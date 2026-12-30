@@ -23,6 +23,8 @@ import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
+    show FushiCard, FushiCardTone;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -124,17 +126,35 @@ void main() {
           find.byKey(const ValueKey<String>('srs-donation-banner')),
           findsOneWidget,
         );
+        final Finder body = find.text(switch (kind) {
+          SrsDonationPromptKind.donate => t.srs_donation_banner_body(n: 3200),
+          SrsDonationPromptKind.update => t.srs_donation_banner_update_body(
+            n: 2000,
+          ),
+          SrsDonationPromptKind.reformat => t.srs_donation_reformat_body,
+          SrsDonationPromptKind.content => t.srs_donation_content_prompt_body,
+        });
+        expect(body, findsOneWidget);
         expect(
-          find.text(switch (kind) {
-            SrsDonationPromptKind.donate => t.srs_donation_banner_body(n: 3200),
-            SrsDonationPromptKind.update => t.srs_donation_banner_update_body(
-              n: 2000,
-            ),
-            SrsDonationPromptKind.reformat => t.srs_donation_reformat_body,
-            SrsDonationPromptKind.content => t.srs_donation_content_prompt_body,
-          }),
-          findsOneWidget,
+          tester.renderObject<RenderBox>(body).constraints.maxWidth,
+          greaterThan(300),
+          reason: '按钮文字再长也不把正文挤成窄柱',
         );
+        // Fushi 外观宽屏压成一行、普通卡底；Apple 维持竖排、主色卡底。
+        final Rect bodyRect = tester.getRect(body);
+        final Rect open = tester.getRect(
+          find.byKey(const ValueKey<String>('srs-donation-banner-open')),
+        );
+        final FushiCard card = tester.widget<FushiCard>(
+          find.byKey(const ValueKey<String>('srs-donation-banner')),
+        );
+        if (apple) {
+          expect(open.top, greaterThanOrEqualTo(bodyRect.bottom));
+          expect(card.tone, FushiCardTone.primary);
+        } else {
+          expect(open.left, greaterThanOrEqualTo(bodyRect.right));
+          expect(card.tone, FushiCardTone.neutral);
+        }
         expect(
           find.text(switch (kind) {
             SrsDonationPromptKind.reformat => t.srs_donation_reformat_title,

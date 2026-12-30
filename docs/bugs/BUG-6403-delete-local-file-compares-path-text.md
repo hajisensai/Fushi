@@ -1,6 +1,7 @@
 ## BUG-6403 · 删除条目并勾选「同时删除本地文件」时只比路径文本，会误删经另一条路径入库、还在用的文件
 - **报告**：2026-12-24（修 #5580 归档误删时盘点同类发现，尚无用户报告）
-- **真实性**：✅ 读代码确认，未复现。`packages/fushi_engine/lib/media/video/video_book_repository.dart:1245`、`:1261` 用 `platformPathKey` 判断文件是否还有别的条目引用，不解析映射盘与目录链接。同一目录既以 `Z:\` 又以 `\\nas\share` 入库时，删一套会把另一套的文件删掉。与 BUG-6384 同一机制。
+- **真实性**：✅ 读代码确认，未复现。`packages/fushi_engine/lib/media/video/video_book_repository.dart:1255`、`:1271` 用 `platformPathKey` 判断文件是否还有别的条目引用，不解析映射盘与目录链接。同一目录既以 `Z:\` 又以 `\\nas\share` 入库时，删一套会把另一套的文件删掉。与 BUG-6384 同一机制。
 - **[ ] ① 未修复** — 改走归档已有的 `packages/fushi_engine/lib/storage/real_path_resolver.dart`，口径一致：真实路径相同算仍在用；在库引用解析不了且末级名相同也算仍在用。
 - **[ ] ② 未加自动化测试** — 用目录链接造两条路径入库同一文件，删一套后另一套文件仍在；链接断开时同样不删。
 - **备注**：盘直接映射成盘符根（`Z:\BDMV`）且断开时没有目录名可比，归档与删除都认不出，一并考虑。
+- **复核**（2026-12-27，`3a5b24fa2cc`）：`video_book_repository.dart:1247–1255,1271` 在筛选视频和外挂字幕时按路径文本排除幸存引用。`video_local_files.dart:290` 真正删除前仍用同一个 `platformPathKey` 比较，不能识别映射盘和目录链接指向的同一文件。仅核对源码，未执行删除。

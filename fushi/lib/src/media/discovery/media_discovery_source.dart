@@ -1,4 +1,4 @@
-/// 发现源契约：一个源 = 一个本类实现（nyaa / AList 站 / shinnku / Mihon 适配…）。
+/// 发现源契约：一个源 = 一个本类实现（nyaa / AList 站 / Mihon 适配…）。
 ///
 /// 加源零框架改动：实现本类 + 在组装点注册进 `MediaDiscoveryService` 即可。
 /// 失败语义沿用全仓统一的 `ProviderBatchResult` / `ExternalProviderFailure`
@@ -38,15 +38,7 @@ abstract class MediaDiscoverySource {
 
   /// 本源是否由**用户自配**（地址/账号来自偏好，条目自带 `enabled` 开关）。
   ///
-  /// true 的源不进「发现来源」开关区（`discovery_source_settings_section.dart`）：
-  /// 那一区读写的是内置源的停用清单 `discovery_disabled_sources`，而自配源的
-  /// 开关是它自己那条记录上的 `enabled`。两套开关同时作用在一个源上会两头对不上——
-  /// 在开关区关掉只影响聚合扇出（自配区仍显示「启用」、单选仍能用），在自配区
-  /// 关掉则源直接离开注册表，把停用清单里那条 id 永久留成再没有 UI 能清的垃圾。
-  ///
-  /// 这条分界与视频域一致：`preferences_repository.dart` 的
-  /// `video_resource_disabled_sources` 注释同样写着「自配 Torznab 各自带 enabled，
-  /// 不进这里」。
+  /// 登记进注册表的源都是 true（安装包不带内置源）；停用的条目不登记。
   bool get isUserConfigured => false;
 
   DiscoveryCapabilities get capabilities;

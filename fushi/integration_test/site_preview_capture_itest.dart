@@ -132,7 +132,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_lookup_events.dart' show SrsLookupSource;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
-    show MokuroBlock, MokuroPayload, parseMangaJson;
+    show MokuroPayload, parseMangaJson;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show VideoSubtitleSegmenterMode;
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;

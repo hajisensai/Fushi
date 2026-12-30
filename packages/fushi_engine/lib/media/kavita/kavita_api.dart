@@ -466,8 +466,8 @@ class KavitaApi {
     return pages > 0 ? pages : null;
   }
 
-  /// 读章节进度，页号是页下标。服务器没有记录时回 pageNum 0 的空进度（`lastModifiedUtc`
-  /// 缺）。
+  /// 读章节进度，页号是页下标。服务器没有记录时回 pageNum 0 的空进度
+  /// （`lastModifiedUtc` 为 null，[KavitaProgress.recordedPage] 随之为 null）。
   ///
   /// [totalPages] 是调用方手里的本章总页数（可能是旧的；不知道传 0）。进度没到它就是普通
   /// 的页下标；到了或超过，才分得出「标已读」还是「服务器加了页、别的设备读到了这里」要看

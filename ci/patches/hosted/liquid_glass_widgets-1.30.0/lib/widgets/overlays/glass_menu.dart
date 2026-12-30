@@ -29,6 +29,58 @@ import '../../src/widgets/overlays/overlay_semantics_host.dart';
 
 part 'shared/glass_menu_internal.dart';
 
+/// Fushi: where a menu or popover opens so that it never covers its trigger.
+///
+/// The panel grows out of [edge], a zero-thickness line (or a point) lying
+/// outside the trigger, and rests against it. All values are in the space
+/// [MediaQuery] describes.
+@immutable
+class GlassAnchorPlacement {
+  /// Creates a placement.
+  const GlassAnchorPlacement({
+    required this.edge,
+    required this.alignment,
+    required this.maxHeight,
+    this.axis = Axis.vertical,
+  });
+
+  /// The line the panel grows from, in place of the trigger's rect.
+  final Rect edge;
+
+  /// Which side of the panel rests on [edge]: `y == -1` opens downwards,
+  /// `y == 1` upwards; `x` aligns it along the line.
+  final Alignment alignment;
+
+  /// The height available on that side of the trigger.
+  final double maxHeight;
+
+  /// The axis that separates the panel from the trigger: vertical when it opens
+  /// below or above, horizontal when it opens beside it.
+  final Axis axis;
+
+  /// [rect] moved back to the panel's own side of [edge] (the current position
+  /// of [this.edge]'s centre): the morph's springs overshoot.
+  Rect keepClear(Rect rect, Offset edge) {
+    double back(double sign, double line, double near, double far) => sign < 0
+        ? math.max(0.0, line - near)
+        : math.min(0.0, line - far);
+    return rect.shift(switch (axis) {
+      Axis.vertical =>
+        Offset(0.0, back(alignment.y, edge.dy, rect.top, rect.bottom)),
+      Axis.horizontal =>
+        Offset(back(alignment.x, edge.dx, rect.left, rect.right), 0.0),
+    });
+  }
+}
+
+/// Fushi: decides the [GlassAnchorPlacement] of a panel of [size] for
+/// [trigger], inside [bounds] (the screen less its safe area and padding).
+typedef GlassAnchorPlacementResolver = GlassAnchorPlacement Function({
+  required Rect trigger,
+  required Size size,
+  required Rect bounds,
+});
+
 /// Controls which edge/corner of the trigger button the menu expands from.
 ///
 /// When [GlassMenu.menuAlignment] is set to one of these values, the menu
@@ -135,6 +187,10 @@ class GlassMenu extends StatefulWidget {
 
   /// The alignment of the menu relative to the trigger.
   final GlassMenuAlignment? menuAlignment;
+
+  /// Fushi: places the menu clear of its trigger instead of morphing over it.
+  /// Overrides [menuAlignment]; use together with [morphFromZero].
+  final GlassAnchorPlacementResolver? placement;
 
   /// Whether to automatically adjust the menu position to keep it on screen.
   final bool autoAdjustToScreen;
@@ -376,6 +432,7 @@ class GlassMenu extends StatefulWidget {
     this.triggerBuilder,
     required this.items,
     this.menuAlignment,
+    this.placement,
     this.autoAdjustToScreen = false,
     this.menuWidth = 250,
     this.menuBorderRadius = 32.0,

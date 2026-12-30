@@ -73,9 +73,12 @@ class KavitaProgressSync {
     bool pageCountVerified = true,
     int Function()? nowMs,
     this.onPushed,
+    this.stillLocal,
+    this.onSending,
     this.onServerNewer,
     this.onPageCountMismatch,
     this.onPushFailed,
+    this.onDeclined,
     RemoteProgressOwnership? ownership,
   }) : _api = api,
        _ownership =
@@ -87,8 +90,8 @@ class KavitaProgressSync {
        _pageCountVerified = pageCountVerified,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
-  /// 接手 [chapterId] 的进度写入：同一章旧会话还没推出去的页从此作废。只由阅读会话在
-  /// 打开时调用（先接手、再拉取与决策，期间旧会话就插不进来），再把它传进构造；不传 =
+  /// 接手 [chapterId] 的进度写入：同一章旧会话还没推出去的页从此作废。只由手动标记
+  /// （`markKavitaChapters`）和阅读会话在打开时调用（先接手、再拉取与决策，期间旧会话就插不进来），再把它传进构造；不传 =
   /// 不接手（[RemoteProgressOwnership.join]），正在读的会话照常推。
   static RemoteProgressOwnership takeOwnership(KavitaApi api, int chapterId) =>
       RemoteProgressOwnership.take(api, chapterId);
@@ -99,6 +102,14 @@ class KavitaProgressSync {
   final Duration debounce;
   final List<Duration> retryBackoff;
   final KavitaPushedCallback? onPushed;
+
+  /// 本机此刻还停在这一页吗。只给不接手写入的一次性推送用（清理缓存）：排队、读服务器的功夫
+  /// 用户可能标了已读 / 未读，那一页就不作数了，这次放弃。阅读会话由写入归属与新的翻页保证。
+  final Future<bool> Function(int page)? stillLocal;
+
+  /// 马上要把这一页发给服务器：先把它存下（失败就不发，按推送失败重排），答复丢了又重启才
+  /// 认得出服务器上那一页可能是自己写的。
+  final Future<void> Function(int page)? onSending;
 
   /// 服务器停着的页不是本机认得的、这次没推时回调，参数是服务器当前进度。调用方据此当场
   /// 问用户，再用 [acceptRuling] / [adoptServerPage] 让本会话恢复推送；不处理则每次翻页都会
@@ -111,6 +122,9 @@ class KavitaProgressSync {
   /// 一次推送（含推送前校验、标已读）失败时回调；失败本身照旧按退避重排，不抛给
   /// [flush] 的调用方。调用方据此记诊断，不然离线 / 服务器报错时推送失败无迹可查。
   final void Function(Object error, StackTrace stack)? onPushFailed;
+
+  /// 用户没选、或选了却没跳成：本会话从此不再推（[decline]）。界面据此说明一句。
+  final void Function()? onDeclined;
   final int Function() _nowMs;
 
   /// 两侧上次一致的页（调用方存着的基线，或对账时确认的）；从没一致过为 null。
@@ -138,6 +152,9 @@ class KavitaProgressSync {
 
   /// 待推的不是用户翻出来的，是 [offerLocalPage] 交来的本地页。
   bool _pendingUnturned = false;
+
+  /// 待推的页是没跟过来的有声书带出来的：服务器哪怕还停在一致的页，也先问再推。
+  bool _pendingLedByAudio = false;
 
   /// 用户还没翻过页时停着的页：打开、关书、换章补报上来的它不是翻页，不往外推。要推的
   /// 本地页由打开时的裁决经 [offerLocalPage] 交来。
@@ -232,6 +249,7 @@ class KavitaProgressSync {
     _needsMarkRead = false;
     _timer?.cancel();
     _timer = null;
+    onDeclined?.call();
   }
 
   /// 此刻报上来的页不推：已释放、页数对不上、没谈拢、正在跳去服务器的页。
@@ -240,11 +258,14 @@ class KavitaProgressSync {
 
   /// 把本地的 [page] 交给本会话去推（裁决要推本地；或打开时没对上账：接手时旧会话没推
   /// 出去的页已经作废，不交过来就没人推它了）。推之前照常校验。
-  void offerLocalPage(int page) {
+  ///
+  /// [ledByAudio] 同 [reportPage]。
+  void offerLocalPage(int page, {bool ledByAudio = false}) {
     if (_muted || _pendingPage != null) return;
     if (_alreadyAgreed(page)) return;
     _pendingPage = page;
     _pendingUnturned = true;
+    _pendingLedByAudio = ledByAudio;
     _schedule(debounce);
   }
 
@@ -252,17 +273,21 @@ class KavitaProgressSync {
     _pendingPage = null;
     _pendingScrollId = null;
     _pendingUnturned = false;
+    _pendingLedByAudio = false;
   }
 
   /// 翻页上报（防抖）。[atLanding] = 还停在打开时的落点（落库 / 关书 / 换章的补报）：落点
   /// 可能与本地存的页不同（读完的章从头看），但同样不是翻页。翻走过再翻回来的照常算。
   ///
   /// [readToEnd] = 从这一页往后翻出了本章：只有一屏的章没有别的页可翻，也算翻页。
+  ///
+  /// [ledByAudio] = 不是用户翻到的，是没跟着采用过来的有声书带过去的：先问再推。
   void reportPage(
     int page, {
     String? bookScrollId,
     bool atLanding = false,
     bool readToEnd = false,
+    bool ledByAudio = false,
   }) {
     if (_muted) return;
     if (page < 0) return;
@@ -279,6 +304,7 @@ class KavitaProgressSync {
     _pendingPage = page;
     _pendingScrollId = bookScrollId;
     _pendingUnturned = false;
+    _pendingLedByAudio = ledByAudio;
     _schedule(debounce);
   }
 
@@ -300,6 +326,14 @@ class KavitaProgressSync {
   Future<KavitaProgress> _readServer() =>
       _api.getProgress(target.chapterId, totalPages: target.totalPages);
 
+  /// 见 [stillLocal]；已经不在那一页的，待推的一并作废。
+  Future<bool> _stillLocal(int page) async {
+    if (await stillLocal?.call(page) ?? true) return true;
+    _dropPending();
+    _needsMarkRead = false;
+    return false;
+  }
+
   Future<bool> _flushOnce() async {
     if (_adopting) return false;
     _timer?.cancel();
@@ -309,8 +343,10 @@ class KavitaProgressSync {
     final bool superseded = !_ownership.isCurrent && _pendingPage != null;
     if (superseded) _dropPending();
     final int? page = _pendingPage;
+    final int lastPage = target.totalPages - 1;
     if (page == null && !_needsMarkRead) return !superseded;
     final String? scrollId = _pendingScrollId;
+    final bool ledByAudio = _pendingLedByAudio;
     final int rulings = _rulings;
     try {
       if (!_pageCountVerified) {
@@ -331,6 +367,7 @@ class KavitaProgressSync {
       KavitaProgress server = await _readServer();
       if (rulings != _rulings) return await _flushOnce(); // 按新裁决重来。
       if (page != null) {
+        if (!await _stillLocal(page)) return false;
         final int? serverPage = server.recordedPage;
         if (serverPage != page) {
           if (serverPage != null &&
@@ -340,6 +377,7 @@ class KavitaProgressSync {
                     // 用户裁决过可以覆盖的那一页，与一致的页同等对待。
                     agreedPage: serverPage == _ruled ? _ruled : agreedPage,
                     unansweredPages: unansweredPages,
+                    ledByAudio: ledByAudio && serverPage != _ruled,
                   ) !=
                   KavitaSyncAction.pushLocal) {
             // 别的设备动过：这一页不推，之后每次也都重新核对。
@@ -348,6 +386,9 @@ class KavitaProgressSync {
             onServerNewer?.call(server);
             return false;
           }
+          await onSending?.call(page);
+          if (!await _stillLocal(page)) return false;
+          if (rulings != _rulings) return await _flushOnce();
           _ownership.sending(page);
           await _api.saveProgress(
             KavitaProgress(
@@ -376,8 +417,8 @@ class KavitaProgressSync {
         }
       }
       if (_needsMarkRead) {
-        if (server.recordedPage != (page ?? agreedPage)) {
-          // 服务器已经不在本机推的末页：别的设备动过，不标。
+        if (server.recordedPage != (page ?? lastPage)) {
+          // 服务器已经不在本机推的末页：别的设备动过、或用户刚标了未读，不标。
           _needsMarkRead = false;
           onServerNewer?.call(server);
           return false;

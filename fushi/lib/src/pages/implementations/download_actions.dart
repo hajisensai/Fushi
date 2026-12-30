@@ -22,7 +22,7 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
   if (!item.isDownloadable) {
     return const DownloadStartResult.declined('这条资源不可下载');
   }
-  // 第三方游戏资源站（真红小站 / 内置 AList）：压缩包、安装程序有恶意软件风险，
+  // 非用户自配的第三方游戏资源站：压缩包、安装程序有恶意软件风险，
   // 先给一次风险说明（勾过「不再提示」就跳过），取消 = 这次不下。
   if (item.kind == DiscoveryMediaKind.game &&
       isExternalDiscoverySource(

@@ -445,7 +445,7 @@
   "external_import_entry_subtitle": "Nhập sách, vị trí đọc và thống kê từ bản sao lưu thư viện của trình đọc khác, như tệp .hoshi của Hoshi Reader",
   "external_import_file_pick": "Chọn tệp sao lưu",
   "external_import_folder_pick": "Choose folder",
-  "external_import_how_to": "Trong Hoshi Reader, mở Cài đặt › Sao lưu và sao lưu sách của bạn, rồi chọn tệp Books_….hoshi được tạo ra tại đây. Sách đã có trong thư viện sẽ không bị nhập hai lần; nhập lại cùng bản sao lưu không thay đổi gì.",
+  "external_import_how_to": "Trong Hoshi Reader, mở Cài đặt › Sao lưu và sao lưu sách của bạn, rồi chọn tệp Books_….hoshi_b / Books_….hoshi được tạo ra tại đây. Sách đã có trong thư viện sẽ không bị nhập hai lần; nhập lại cùng bản sao lưu không thay đổi gì.",
   "external_import_result_audio": "Audiobook positions restored: $count",
   "external_import_result_books": "Sách đã nhập: $imported · khớp trong thư viện: $matched",
   "external_import_result_cancelled": "Đã dừng nhập; các sách đã nhập được giữ lại",

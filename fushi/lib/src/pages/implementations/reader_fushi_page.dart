@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
+import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -63,7 +64,10 @@ import 'package:fushi/src/media/novel/web/web_novel_library.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
+import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/content_font_chain.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -152,7 +156,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_typography_panel.
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_av_sync_panel.dart'
     show showLyricsAvSyncPanel;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart'
-    show showLyricsSpeedPanel;
+    show showLyricsAnchoredPanel, showLyricsSpeedPanel;
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi/src/media/audiobook/audiobook_subtitle_export_flow.dart';
@@ -2222,8 +2226,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 当前可交互文档的 WebView：歌词覆盖层在场时是歌词 WebView，否则是正文。
   /// 选词 / 清选区 / 查词高亮这类「对用户正在看的那份文档」的操作都走它。
-  InAppWebViewController? get _surfaceController =>
-      _lyrics.mode ? _lyrics.controller : _controller;
+  /// 全屏歌词动画盖着时两个 WebView 都看不见，没有可交互文档，为 null：否则按屏幕坐标
+  /// 取词会选中停在屏外的歌词页上的字（BUG-6783）。
+  InAppWebViewController? get _surfaceController => _lyrics.visualizerShown
+      ? null
+      : _lyrics.mode
+      ? _lyrics.controller
+      : _controller;
 
   /// 与 [_surfaceController] 配对的 RenderBox 钥匙。
   GlobalKey get _surfaceWebViewKey =>
@@ -2902,7 +2911,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (_popInProgress) return;
       _popInProgress = true;
       Navigator.of(context).pop();
+    } finally {
+      _markSectionLayoutReady(); // 中途退出的也放行等它的对账。
     }
+  }
+
+  /// 双页 / 图片合并的拼合表建好了（或不会再建）：Kavita 对账等它，才知道哪些章显示在同一屏。
+  final Completer<void> _sectionLayoutReady = Completer<void>();
+
+  void _markSectionLayoutReady() {
+    if (!_sectionLayoutReady.isCompleted) _sectionLayoutReady.complete();
   }
 
   /// BUG-898：打开书时从 Drift 灌入本书已揭开的图片 key（跨 app 重启持久 + 图片库双向
@@ -3119,7 +3137,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _openTrace.markLate('audioSlot');
     });
     await Future.wait(<Future<void>>[
-      _initSpreadMap(appModelNoUpdate.database),
+      _initSpreadMap(
+        appModelNoUpdate.database,
+      ).whenComplete(_markSectionLayoutReady),
       _loadRevealedImageKeys(db),
     ]);
     if (!mounted) return;
@@ -3237,7 +3257,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
-    await _alignAudioToAdoptedKavitaSection();
+    await _settleKavitaLandingOnOpen();
     if (!mounted) return;
 
     _audioCues.markSlotResolved();
@@ -4745,6 +4765,9 @@ $liveConfigJs
   @override
   void onExplicitCueJump(AudioCue cue) => _handleExplicitCueJump(cue);
 
+  @override
+  void onUserAudioSeek(AudioCue? target) => _handleUserAudioSeek(target);
+
   /// 大跨度音频跳转的出发点 → 「跳转回退」历史（jump_history.part.dart）。
   @override
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) =>
@@ -5419,8 +5442,17 @@ $liveConfigJs
   ///   • 命中真空白 → JS fire onTapEmpty，有可见弹窗时在那里 clearDictionaryResult 关栈
   ///     （并由 onAllPopupsDismissed 触发续播BUG-072）。
   /// RenderBox 不可用时（不应发生：barrier 在屏说明 WebView 也在树上）退回默认清栈。
+  ///
+  /// 全屏歌词动画在场时用户看到的字由动画自己画，落点交给它判（BUG-6783）：点中字换词，
+  /// 空白关栈。
   @override
   void onDismissBarrierTap(Offset globalPos) {
+    if (_lyrics.visualizerShown) {
+      if (!_lyrics.visualizerLookup.lookupAt(globalPos)) {
+        clearDictionaryResult();
+      }
+      return;
+    }
     final RenderObject? obj = _surfaceWebViewKey.currentContext
         ?.findRenderObject();
     if (obj is! RenderBox || !obj.attached || !obj.hasSize) {

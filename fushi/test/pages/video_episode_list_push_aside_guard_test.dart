@@ -279,16 +279,72 @@ void main() {
     );
   });
 
-  test('剧集轨道也门控控制条 / rail 可见性（与字幕列表一致）', () {
-    // _applyControlsVisibilityFromMediaKit 的 gated 应含 _episodeListVisible。
-    final String body = ast.bodyCode(
-      '_applyControlsVisibilityFromMediaKit',
-      owner: '_VideoControlsVisibility',
-    );
-    expect(
-      body.contains('_episodeListVisible.value'),
-      isTrue,
-      reason: '剧集列表开着时控制条应被门控（与字幕列表一致）',
-    );
+  // 用户 2026-12-30 选定的 B 稿：面板浮在播放条上方，播放条全程可见可点。
+  group('选集面板开着时播放条照常可用', () {
+    test('不压制控制条，而是按住它不淡出', () {
+      expect(
+        ast
+            .bodyCode(
+              '_applyControlsVisibilityFromMediaKit',
+              owner: '_VideoControlsVisibility',
+            )
+            .contains('_episodeListVisible'),
+        isFalse,
+        reason: '面板不盖播放条，不能把它判成被遮挡',
+      );
+      expect(
+        ast
+            .bodyCode('_syncControlsHold', owner: '_VideoFushiPageState')
+            .contains('_episodeListVisible.value'),
+        isTrue,
+        reason: '面板贴着播放条上沿，播放条不能到点淡出',
+      );
+      expect(
+        src.contains('_episodeListVisible.addListener(_syncControlsHold)'),
+        isTrue,
+        reason: '关闭路径不止一条，按住态必须跟 notifier 走',
+      );
+    });
+
+    test('点外关闭层让出顶栏与播放条', () {
+      final String body = ast.bodyCode(
+        '_videoWithSubtitlePanel',
+        owner: '_VideoLayout',
+      );
+      expect(body.contains('top: _subtitleControlsTopReserve()'), isTrue);
+      expect(body.contains('bottom: _videoBarBottomReserve()'), isTrue);
+    });
+
+    test('字幕抬到面板上方', () {
+      final String body = ast.bodyCode(
+        '_subtitleControlsBottomReserve',
+        owner: '_VideoFushiPageState',
+      );
+      expect(body.contains('_episodeListVisible.value'), isTrue);
+      expect(body.contains('videoSubtitleEpisodePanelReserve('), isTrue);
+      expect(body.contains('_episodePanelHeight'), isTrue);
+    });
+
+    test('面板高度让出顶栏', () {
+      final String body = ast.bodyCode(
+        '_episodeOverlayPanel',
+        owner: '_VideoEpisode',
+      );
+      expect(
+        body.contains('box.maxHeight - _subtitleControlsTopReserve()'),
+        isTrue,
+      );
+    });
+
+    test('鼠标划过音量 / 倍速不收面板，点击才换成轻浮层', () {
+      final String body = ast.bodyCode(
+        '_showControlPopover',
+        owner: '_VideoControlsPopover',
+      );
+      expect(
+        body.contains('if (_episodeListVisible.value && !pinned) return;'),
+        isTrue,
+      );
+    });
   });
 }

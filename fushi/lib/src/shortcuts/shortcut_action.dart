@@ -996,7 +996,7 @@ enum ShortcutAction {
   popupOpenFind(ShortcutScope.dictionaryPopup, 'popup_open_find'),
 
   // 上 / 下一个词典、到结果顶 / 底（反馈 MDu3nqGVHc），执行体 popup.js `fushiPopupJump`，
-  // 与底部跳转按钮排共用；出厂不绑键。
+  // 与侧边跳转按钮排共用；出厂不绑键。
   popupPrevDictionary(ShortcutScope.dictionaryPopup, 'popup_prev_dictionary'),
   popupNextDictionary(ShortcutScope.dictionaryPopup, 'popup_next_dictionary'),
   popupScrollTop(ShortcutScope.dictionaryPopup, 'popup_scroll_top'),

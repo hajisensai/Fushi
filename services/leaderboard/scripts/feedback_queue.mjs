@@ -12,7 +12,9 @@ export function systemGit(platform = process.platform) {
 
 export function mergedCommits() {
   // 不信任反馈里的 SHA 为命令参数。浅克隆、缺远端或离线时宁可待复核。
-  const git = spawnSync(systemGit(), ['--no-lazy-fetch', 'rev-list', 'refs/remotes/origin/develop'], {
+  const git = spawnSync(systemGit(), ['rev-list', 'refs/remotes/origin/develop'], {
+    // 用环境变量，不用 --no-lazy-fetch：系统 Git 低于 2.45 时不认该参数会直接失败，环境变量则忽略。
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
     windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
   return git.status === 0 ? new Set(git.stdout.trim().split(/\r?\n/)) : null;

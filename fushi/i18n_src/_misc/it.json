@@ -445,7 +445,7 @@
   "external_import_entry_subtitle": "Importa libri, posizioni di lettura e statistiche dal backup della libreria di un altro lettore, come un file .hoshi di Hoshi Reader",
   "external_import_file_pick": "Scegli il file di backup",
   "external_import_folder_pick": "Choose folder",
-  "external_import_how_to": "In Hoshi Reader apri Impostazioni › Backup ed esegui il backup dei tuoi libri, poi scegli qui il file Books_….hoshi generato. I libri già presenti nella tua libreria non vengono importati due volte; importare di nuovo lo stesso backup non cambia nulla.",
+  "external_import_how_to": "In Hoshi Reader apri Impostazioni › Backup ed esegui il backup dei tuoi libri, poi scegli qui il file Books_….hoshi_b / Books_….hoshi generato. I libri già presenti nella tua libreria non vengono importati due volte; importare di nuovo lo stesso backup non cambia nulla.",
   "external_import_result_audio": "Audiobook positions restored: $count",
   "external_import_result_books": "Libri importati: $imported · corrispondenti in libreria: $matched",
   "external_import_result_cancelled": "Importazione interrotta; i libri già importati sono stati mantenuti",

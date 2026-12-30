@@ -60,6 +60,7 @@ SchedNode _remote(
   double speed = 1.0,
   bool healthy = true,
   bool standby = false,
+  bool ownPlatformOnly = false,
   String? flutterVersion = _flutter,
   Set<String> capabilities = const <String>{},
   Set<String> cannotPrepare = const <String>{},
@@ -90,6 +91,7 @@ SchedNode _remote(
   speed: speed,
   healthy: healthy,
   standby: standby,
+  ownPlatformOnly: ownPlatformOnly,
   unhealthyWhy: healthy ? null : 'unreachable',
   flutterVersion: flutterVersion,
   cannotPrepare: cannotPrepare,
@@ -988,6 +990,57 @@ void main() {
       expect(first(speed: 6), hasLength(1));
       expect(first(weights: <int>[40000, 21000]), hasLength(1));
       expect(first(limit: 2), hasLength(2));
+    });
+  });
+
+  group('a node its owner keeps for its own platform (BUG-6883)', () {
+    final SchedNode mac = _remote(
+      'mac',
+      platform: DistPlatform.macos,
+      ownPlatformOnly: true,
+    );
+    const Set<DistPlatform> macOnly = <DistPlatform>{DistPlatform.macos};
+    const Set<DistPlatform> macOrWin = <DistPlatform>{
+      DistPlatform.macos,
+      DistPlatform.windows,
+    };
+
+    test('takes what only its platform can run', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[mac],
+          <SchedJob>[_remoteOne('A', 1000, platforms: macOnly)],
+        ),
+      );
+      expect(_nodesOf(ps), <String>{'mac'});
+    });
+
+    test('takes nothing another platform can run, even standing idle while '
+        'the others are full', () {
+      for (final Set<DistPlatform>? ps in <Set<DistPlatform>?>[
+        null,
+        macOrWin,
+      ]) {
+        expect(
+          schedPlace(
+            _world(
+              <SchedNode>[mac],
+              <SchedJob>[_remoteOne('A', 1000, platforms: ps)],
+            ),
+          ),
+          isEmpty,
+        );
+      }
+    });
+
+    test('is no node of the config for such a unit', () {
+      expect(schedNoConfiguredNode(_u(1, 1000), <SchedNode>[mac]), isTrue);
+      expect(
+        schedNoConfiguredNode(_u(1, 1000, platforms: macOnly), <SchedNode>[
+          mac,
+        ]),
+        isFalse,
+      );
     });
   });
 

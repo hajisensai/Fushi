@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -531,9 +532,15 @@ class _LeaderboardUserPageState extends ConsumerState<LeaderboardUserPage> {
       out.add(_buildShelfRow(tokens, item));
     }
     out.add(
-      LeaderboardLoadMore(
-        hasMore: _next != null,
-        loading: _shelfLoading,
+      FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: _next != null,
+          loading: _shelfLoading,
+          failed: _shelfError != null,
+        ),
+        failedText: _shelfError == null
+            ? null
+            : leaderboardErrorText(_shelfError!),
         onLoadMore: () => unawaited(_loadShelf(reset: false)),
       ),
     );

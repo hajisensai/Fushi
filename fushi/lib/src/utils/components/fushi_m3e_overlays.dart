@@ -660,9 +660,12 @@ enum FushiHeroTone {
   destructive,
 }
 
-/// M3E 对话框图标 hero：[size] 见方的形状库装饰底（默认 9 瓣饼干）+ 居中图标，
-/// 进场时弹簧放大并轻转（减弱动态效果下静止）。Apple 设计系统下退化成单色
-/// 图标（iOS / macOS 的 alert 不画装饰底）。
+/// 对话框图标 hero：借 Cupertino 对话框外壳的外观（[usesAppleControls]：Apple 与
+/// Fushi）只画单色图标——iOS / macOS 的 alert 不画装饰底；墨水屏的 M3E 对话框画
+/// [size] 见方的形状库装饰底（[_FushiHeroPlate]）。
+///
+/// 只放在对话框里。整页的大图标用 [FushiPageHeroIcon]：页面不跟着对话框换皮，拿本
+/// 组件当页面头图，Fushi 外观下会只剩一枚小图标（BUG-6874），所以 [size] 有上限。
 class FushiDialogHeroIcon extends StatelessWidget {
   const FushiDialogHeroIcon({
     super.key,
@@ -672,8 +675,8 @@ class FushiDialogHeroIcon extends StatelessWidget {
     this.shape = FushiExpressiveShape.cookie9,
     this.size = 64,
     this.color,
-    this.appleGlyphColor,
-  }) : assert(icon != null || child != null);
+  }) : assert(icon != null || child != null),
+       assert(size <= 64, '整页头图用 FushiPageHeroIcon');
 
   final IconData? icon;
 
@@ -687,9 +690,93 @@ class FushiDialogHeroIcon extends StatelessWidget {
   /// 优先于 [tone]。
   final Color? color;
 
-  /// 只给 Apple 外观的单色字形色（优先于 [color] 与 [tone] 推导）：iOS alert 的
-  /// 状态字形用系统色（完成 = 系统绿……），M3E 的装饰底仍按 [tone] 取色。
+  @override
+  Widget build(BuildContext context) {
+    final Widget glyph = icon != null ? FushiIcon(icon) : child!;
+    if (usesAppleControls(context)) {
+      return _heroGlyph(context, glyph: glyph, tone: tone, color: color);
+    }
+    return _FushiHeroPlate(
+      glyph: glyph,
+      tone: tone,
+      shape: shape,
+      size: size,
+      color: color,
+    );
+  }
+}
+
+/// 整页头图的大图标（新手引导每步、数据迁移 / 备份导入的全屏状态页）。
+///
+/// 页面归 Fushi / Apple 两套设计各画各的（[isGlassDesign]），不跟对话框外壳走：
+/// Fushi 与墨水屏恒画 [size] 见方的形状库装饰底，Apple 只画单色图标。
+class FushiPageHeroIcon extends StatelessWidget {
+  const FushiPageHeroIcon({
+    super.key,
+    required this.icon,
+    this.tone = FushiHeroTone.primary,
+    this.size = 96,
+    this.appleGlyphColor,
+  });
+
+  final IconData icon;
+  final FushiHeroTone tone;
+  final double size;
+
+  /// 只给 Apple 外观的单色字形色（优先于 [tone] 推导）：状态字形用系统色（完成 =
+  /// 系统绿……），装饰底仍按 [tone] 取色。
   final Color? appleGlyphColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget glyph = FushiIcon(icon);
+    if (isGlassDesign(context)) {
+      return _heroGlyph(
+        context,
+        glyph: glyph,
+        tone: tone,
+        color: appleGlyphColor,
+      );
+    }
+    return _FushiHeroPlate(glyph: glyph, tone: tone, size: size);
+  }
+}
+
+/// 不带装饰底的单色 hero 图标。
+Widget _heroGlyph(
+  BuildContext context, {
+  required Widget glyph,
+  required FushiHeroTone tone,
+  Color? color,
+}) => IconTheme.merge(
+  data: IconThemeData(
+    size: 28,
+    color:
+        color ??
+        (tone == FushiHeroTone.destructive
+            ? appleColorsOf(context).destructive
+            : Theme.of(context).colorScheme.primary),
+  ),
+  child: glyph,
+);
+
+/// [size] 见方的形状库装饰底（默认 9 瓣饼干）+ 居中图标，进场时弹簧放大并轻转
+/// （减弱动态效果下静止），墨水屏改描边。画不画由上面两个组件按各自的设计系统判据
+/// 决定，这里不再判。
+class _FushiHeroPlate extends StatelessWidget {
+  const _FushiHeroPlate({
+    required this.glyph,
+    required this.tone,
+    required this.size,
+    this.shape = FushiExpressiveShape.cookie9,
+    this.color,
+  });
+
+  final Widget glyph;
+  final FushiHeroTone tone;
+  final FushiExpressiveShape shape;
+  final double size;
+  final Color? color;
 
   (Color, Color) _colors(ColorScheme cs) {
     if (color != null) {
@@ -709,21 +796,6 @@ class FushiDialogHeroIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final Widget glyph = icon != null ? FushiIcon(icon) : child!;
-    if (usesAppleControls(context)) {
-      return IconTheme.merge(
-        data: IconThemeData(
-          size: 28,
-          color:
-              appleGlyphColor ??
-              color ??
-              (tone == FushiHeroTone.destructive
-                  ? appleColorsOf(context).destructive
-                  : cs.primary),
-        ),
-        child: glyph,
-      );
-    }
     final (Color bg, Color fg) = _colors(cs);
     final bool eink = isEinkTheme(context);
     // 对话框的图标槽给的是横向撑满的紧约束：不居中的话饼干形会被拉成一条横带。

@@ -445,7 +445,7 @@
   "external_import_entry_subtitle": "Импорт книг, позиций чтения и статистики из резервной копии библиотеки другой читалки, например файла .hoshi из Hoshi Reader",
   "external_import_file_pick": "Выбрать файл резервной копии",
   "external_import_folder_pick": "Choose folder",
-  "external_import_how_to": "В Hoshi Reader откройте «Настройки › Резервная копия» и сделайте резервную копию книг, затем выберите здесь созданный файл Books_….hoshi. Книги, уже имеющиеся в вашей библиотеке, не импортируются дважды; повторный импорт той же копии ничего не меняет.",
+  "external_import_how_to": "В Hoshi Reader откройте «Настройки › Резервная копия» и сделайте резервную копию книг, затем выберите здесь созданный файл Books_….hoshi_b / Books_….hoshi. Книги, уже имеющиеся в вашей библиотеке, не импортируются дважды; повторный импорт той же копии ничего не меняет.",
   "external_import_result_audio": "Audiobook positions restored: $count",
   "external_import_result_books": "Импортировано книг: $imported · найдено в библиотеке: $matched",
   "external_import_result_cancelled": "Импорт остановлен; уже импортированные книги сохранены",

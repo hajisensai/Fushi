@@ -767,9 +767,13 @@ class _MaterialVideoControls extends StatefulWidget {
 }
 
 /// {@macro material_video_controls}
-class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
-  late bool mount;
-  late bool visible;
+class _MaterialVideoControlsState extends State<_MaterialVideoControls>
+    with VideoControlsMountState<_MaterialVideoControls> {
+  // Fushi patch (zero-duration fade): `mount` / `visible` live in the mixin.
+  @override
+  Duration get controlsFadeDuration =>
+      _theme(context).controlsTransitionDuration;
+
   Timer? _timer;
   // Fushi patch (TODO-1059): the host's restart-hide-timer signal we are
   // currently subscribed to, kept so dispose() / a theme change can detach the
@@ -1346,13 +1350,7 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
                   curve: Curves.easeInOut,
                   tween: Tween<double>(end: visible ? 1.0 : 0.0),
                   duration: _theme(context).controlsTransitionDuration,
-                  onEnd: () {
-                    setState(() {
-                      if (!visible) {
-                        mount = false;
-                      }
-                    });
-                  },
+                  onEnd: onControlsFadeEnd,
                   builder: (context, opacity, child) => VideoControlsFade(
                     opacity: opacity,
                     builder: _theme(context).controlsFadeBuilder,

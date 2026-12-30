@@ -22,6 +22,7 @@
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show SettingsEmptyState;
@@ -1040,7 +1041,7 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
             if (!_expanded.remove(id)) _expanded.add(id);
           }),
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,

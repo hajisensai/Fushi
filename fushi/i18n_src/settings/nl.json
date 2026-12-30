@@ -162,7 +162,7 @@
   "settings_lookup_summary": "Woordenboeken, opzoekmethoden, weergave van items en popup",
   "settings_lookup_swipe_to_close_hint": "Horizontaal over de popup vegen om hem te sluiten",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "Indexadres van de repository met manga-extensies",
+  "settings_manga_online_base_url_subtitle": "Adres van de Mokuro-catalogussite die je gebruikt. Laat leeg om de catalogus te verbergen.",
   "settings_manga_panel_model_title": "Paneelmodel",
   "settings_media_lock_passcode": "Ontgrendelcode",
   "settings_media_lock_passcode_hint": "De code instellen of wijzigen om vergrendelde titels te tonen. Bij wijzigen wordt eerst om verificatie gevraagd.",

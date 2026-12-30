@@ -530,6 +530,12 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
   final FfmpegAsrPcmSource _pcm;
   final List<String> audioPaths;
   final AsrLanguage language;
+  final List<AsrTranscribedSegment> _segments = <AsrTranscribedSegment>[];
+
+  /// 本次运行已完成的分块，时间相对各自音轨。调用方只取上次游标之后的段。
+  List<AsrTranscribedSegment> segmentsSince(int offset) =>
+      _segments.sublist(offset);
+
   final Directory jobDir;
   final String modelKey;
   final int chunkMs;
@@ -602,7 +608,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
         p.join(jobDir.path, kCloudWhisperChunkCacheDir),
       );
       await cache.create(recursive: true);
-      final List<AsrTranscribedSegment> segments = <AsrTranscribedSegment>[];
+
       for (int index = 0; index < audioPaths.length; index++) {
         currentFile = index;
         final List<CloudWhisperChunk> chunks = await _planChunks(
@@ -632,7 +638,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
             chunkStartMs: chunk.startMs,
             chunkEndMs: chunk.endMs,
           );
-          segments.addAll(part);
+          _segments.addAll(part);
           segmentsDone += part.length;
           processedMs += chunk.durationMs;
           emit(AsrTranscribeProgressEvent(progress()));
@@ -640,7 +646,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
       }
 
       final List<AsrCue> cues = const AsrCueBuilder().build(
-        segments,
+        _segments,
         fileOffsetsMs: asrFileOffsetsFromDurations(durations),
       );
       final File srt = File(p.join(jobDir.path, AsrJobFiles.srt));
@@ -654,7 +660,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
             srtPath: srt.path,
             segmentsPath: p.join(jobDir.path, AsrJobFiles.segments),
             cueCount: cues.where((AsrCue c) => c.text.isNotEmpty).length,
-            segmentCount: segments.length,
+            segmentCount: _segments.length,
             totalMs: totalMs,
             fileDurationsMs: durations,
           ),

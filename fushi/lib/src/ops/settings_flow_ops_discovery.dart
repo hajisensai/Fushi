@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
-import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -10,22 +9,17 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
-/// 「在线服务」里四个编辑页的控制通道入口，各挂在打开该页的那一行之下
-/// （`settings_flow_ops.dart`）（可见性随那一行：内置发现来源在 iOS 隐藏的「资源」节，
+/// 「在线服务」里三个编辑页的控制通道入口，各挂在打开该页的那一行之下
+/// （`settings_flow_ops.dart`）（可见性随那一行：
 /// OPDS / AList / Audiobookshelf 在常显的「媒体服务器」节）。
 ///
-/// 读写走页面同一组 `AppModel` 写回口（`setDiscoverySourceEnabled` /
-/// `setDiscoveryOpdsServers` / `setDiscoveryAListSites` /
+/// 读写走页面同一组 `AppModel` 写回口（`setDiscoveryOpdsServers` / `setDiscoveryAListSites` /
 /// `setDiscoveryAudiobookshelfServers`，落偏好后重建发现源注册表）；记录合法性
 /// 全交给各 `*Config` 构造器（与页面草稿 `toConfig()` 同一真相源）；连接测试 /
 /// 登录走 `discovery_server_probes.dart` 里与页面共用的执行体。
 ///
 /// 凭据（OPDS / AList 密码、ABS 密码 / API key）只收 secret 参数，列表输出只给
 /// `hasPassword` / `signedIn`，不回显。
-List<SettingsItem> discoverySourcesFlowOps() => <SettingsItem>[
-  _builtinSourcesList(),
-];
-
 List<SettingsItem> opdsServerFlowOps() => <SettingsItem>[
   _opdsList(),
   _opdsTest(),
@@ -43,9 +37,7 @@ List<SettingsItem> audiobookshelfServerFlowOps() => <SettingsItem>[
   _absTest(),
 ];
 
-/// 条目 id。schema 里 `services.discovery_sources` 等是导航行，`.cli.` 段避开它们。
-const String kCtlDiscoverySourcesListId =
-    'services.discovery_sources.cli.sources';
+/// 条目 id。schema 里 `services.opds_servers` 等是导航行，`.cli.` 段避开它们。
 const String kCtlOpdsListId = 'services.opds_servers.cli.servers';
 const String kCtlOpdsTestId = 'services.opds_servers.cli.test';
 const String kCtlAListListId = 'services.alist_sites.cli.sites';
@@ -145,58 +137,6 @@ Set<DiscoveryMediaKind> _parseKinds(String raw) {
   if (kinds.isEmpty) throw ArgumentError('kinds 至少要一个');
   return kinds;
 }
-
-// ── 发现来源（内置源开关）──────────────────────────────────────────────────
-
-/// 内置源（不含用户自配服务器——它们的开关是自己记录上的 `enabled`）。
-List<MediaDiscoverySource> _builtinSources(SettingsContext c) => c
-    .appModel
-    .discoveryHost
-    .mediaDiscoveryService
-    .sources
-    .where((MediaDiscoverySource s) => !s.isUserConfigured)
-    .toList(growable: false);
-
-Map<String, Object?> _sourceRecord(
-  MediaDiscoverySource source,
-  Set<String> disabled,
-) => <String, Object?>{
-  'id': source.id,
-  'name': source.displayName,
-  'kinds': _kindsWire(source.capabilities.kinds),
-  'enabled': !disabled.contains(source.id),
-};
-
-SettingsCustomItem _builtinSourcesList() => _listItem(
-  id: kCtlDiscoverySourcesListId,
-  title: t.discovery_sources_settings_title,
-  cli: SettingsCliList(
-    list: (SettingsContext c) async {
-      final Set<String> disabled =
-          c.appModel.discoveryHost.discoveryDisabledSourceIds;
-      return <Map<String, Object?>>[
-        for (final MediaDiscoverySource s in _builtinSources(c))
-          _sourceRecord(s, disabled),
-      ];
-    },
-    update: (SettingsContext c, String id, Map<String, String> fields) async {
-      final bool? enabled = _optBool(fields, 'enabled');
-      if (enabled == null) throw ArgumentError('缺少字段 enabled');
-      final MediaDiscoverySource source = _builtinSources(c).firstWhere(
-        (MediaDiscoverySource s) => s.id == id,
-        orElse: () => throw ArgumentError('没有内置发现源「$id」'),
-      );
-      await c.appModel.discoveryHost.setDiscoverySourceEnabled(id, enabled);
-      return _sourceRecord(
-        source,
-        c.appModel.discoveryHost.discoveryDisabledSourceIds,
-      );
-    },
-    fields: const <SettingsCliParam>[
-      SettingsCliParam('enabled', help: 'true/false：是否进「全部源」聚合'),
-    ],
-  ),
-);
 
 // ── OPDS ────────────────────────────────────────────────────────────────────
 

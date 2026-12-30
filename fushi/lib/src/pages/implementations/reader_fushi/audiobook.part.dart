@@ -938,6 +938,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       _audiobook.controller?.cancelChapterTransition();
       return;
     }
+    // 从这里起正文由音频带着走：途中停留的插图章也不是用户翻到的，停下时就会存位置、上报。
+    _session.kavitaSync?.onAudioLed(newSection);
     // TODO-1037：cue 驱动的跨章会一步跳过「独立成章的纯图片页」（无 cue 故从不
     // 被推进看见），图片等待对它彻底失效。跨章落定前先把中间纯图片章逐个导航过去
     // 并停留 imagePauseSec 秒，让用户看见每张整章插图，再继续到目标文本章。
@@ -1054,6 +1056,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return pausedOnTarget;
   }
 
+  /// 用户把音频挪到了另一章（面板跳章、上下句跨章、拖进度）：那是他挑的地方，正文跟过去不算
+  /// 「音频带走的」。还在音频原来那一章里挪的不算挑章，等同接着播。
+  void _handleUserAudioSeek(AudioCue? target) {
+    final AudiobookPlayerController? controller = _audiobook.controller;
+    final KavitaEpubSyncSession? sync = _session.kavitaSync;
+    if (target == null || controller == null || sync == null) return;
+    final int? section = _sectionOfCue(target);
+    if (section == null || _audioIsInSection(controller, section)) return;
+    sync.onUserJumped(section, withAudio: true);
+  }
+
   Future<void> _handleBoundarySkip(int delta) async {
     final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null) return;
@@ -1072,6 +1085,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (targetCues.isEmpty) {
       // 歌词模式下正文面脱开：没有句子的章在歌词里不存在，不去挪停着的正文。
       if (_lyrics.mode) return;
+      _session.kavitaSync?.onUserJumped(targetSec);
       await _navigateToChapter(targetSec);
       return;
     }

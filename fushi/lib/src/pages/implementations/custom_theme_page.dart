@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
@@ -865,7 +866,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                 ),
               ],
             ),
-            AnimatedSize(
+            FushiAnimatedSize(
               duration: motion.spatialDefault.duration,
               curve: motion.spatialDefault.curve,
               alignment: Alignment.topCenter,
@@ -881,7 +882,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                     )
                   : const SizedBox(width: double.infinity),
             ),
-            AnimatedSize(
+            FushiAnimatedSize(
               duration: motion.spatialDefault.duration,
               curve: motion.spatialDefault.curve,
               alignment: Alignment.topCenter,
@@ -1003,7 +1004,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                         right: 0,
                         child: FushiHeightReporter(
                           onHeight: _onPinnedPreviewHeight,
-                          child: AnimatedSize(
+                          child: FushiAnimatedSize(
                             duration: motion.spatialDefault.duration,
                             curve: motion.spatialDefault.curve,
                             alignment: Alignment.topCenter,
@@ -1624,7 +1625,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           seedRow,
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: motion.spatialDefault.duration,
             curve: motion.spatialDefault.curve,
             alignment: Alignment.topCenter,
@@ -2128,7 +2129,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           header,
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: motion.spatialDefault.duration,
             curve: motion.spatialDefault.curve,
             alignment: Alignment.topCenter,

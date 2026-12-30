@@ -34,10 +34,9 @@ import 'package:fushi/src/platform/host_platform.dart';
 
 /// 一类因商店合规而在 iOS 构建里整体缺席的能力。
 enum StoreRestrictedCapability {
-  /// 内置外部发现源与各库页的「发现 / 浏览」视图。
+  /// 外部发现源与各库页的「发现 / 浏览」视图。
   ///
-  /// 覆盖 [MediaDiscoveryService] 的内置 / 预置源（CoreAudio、预置 AList 站
-  /// erogame.space、Shinnku）、用户添加的 BT 站（Nyaa 式种子索引，落地只有
+  /// 覆盖 [MediaDiscoveryService] 里用户添加的 BT 站（Nyaa 式种子索引，落地只有
   /// torrent，归下载中心那条理由）、视频域的资源索引器与在线发现 provider 目录，
   /// 以及只为它们存在的发现页 / 发现子标签。
   ///
@@ -46,7 +45,7 @@ enum StoreRestrictedCapability {
   /// 用户服务器源，库页「发现」视图在有可用的用户服务器源时照常出现。
   externalDiscovery,
 
-  /// 在线漫画源宿主：Mihon 扩展 / mokuro.moe 卷下载。
+  /// 在线漫画源宿主：Mihon 扩展 / Mokuro 目录卷下载。
   ///
   /// 这两者的共同点是**运行时加载第三方仓库提供的内容源**，而不是读用户自己
   /// 导入的本地漫画。iOS 只保留本地导入 + 阅读。
@@ -132,8 +131,7 @@ enum StoreRestrictedCapability {
 /// 下载中心含外接 qBittorrent（[StoreRestrictedCapability.downloads]）。
 ///
 /// iOS 上也**不预填任何服务器地址**：这些服务器列表默认为空，全部由用户自己添加；
-/// 唯一的预置站（AList erogame.space）属于内置源，留在
-/// [StoreRestrictedCapability.externalDiscovery] 后面。
+/// 其余平台同样没有预置站。
 ///
 /// 恒 true 仍保留成函数：消费端（发现源注册表、库页发现视图、Kavita / ABS 下载
 /// 按钮）一律问这里而不是省掉判据，将来若要收回只改这一行；守卫

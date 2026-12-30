@@ -162,7 +162,7 @@
   "settings_lookup_summary": "Sözlükler, arama yöntemleri, girdi görünümü ve açılır pencere",
   "settings_lookup_swipe_to_close_hint": "Kapatmak için açılır pencerede yatay olarak kaydırın",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "Manga uzantı deposunun dizin adresi",
+  "settings_manga_online_base_url_subtitle": "Kullandığınız Mokuro katalog sitesinin adresi. Kataloğu gizlemek için boş bırakın.",
   "settings_manga_panel_model_title": "Panel modeli",
   "settings_media_lock_passcode": "Kilit açma parolası",
   "settings_media_lock_passcode_hint": "Kilitli başlıkları göstermek için parolayı belirleyin veya değiştirin. Değiştirmek için önce doğrulama istenir.",

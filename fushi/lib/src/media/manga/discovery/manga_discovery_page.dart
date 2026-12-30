@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -62,7 +63,7 @@ part 'apple/apple_manga_discovery.part.dart';
 /// 页头下面一行是与书 / galgame 发现页同形的 [DiscoveryHeaderControls]（来源筛选
 /// 下拉 + 搜索框），正文**只由用户自己启用的来源**构成：
 ///
-/// 1. 「浏览来源」快捷条（[MangaSourceCatalogSection]）：内置 mokuro.moe 目录 +
+/// 1. 「浏览来源」快捷条（[MangaSourceCatalogSection]）：用户填了地址的 Mokuro 目录 +
 ///    已启用 Mihon 在线源 + OPDS 服务器，一源一枚磁贴，点进
 ///    各自的目录页；
 /// 2. 每个已启用在线源的「热门」横滑行（[MangaDiscoverySourceRow]），行头带
@@ -748,8 +749,10 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
               ),
             ),
           ),
-        const SliverToBoxAdapter(
-          child: DiscoveryLoadMoreFooter(loading: false),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: FushiDesignTokens.of(context).spacing.section,
+          ),
         ),
       ],
     );
@@ -1189,28 +1192,17 @@ class _MangaDiscoverySourceGridState extends State<MangaDiscoverySourceGrid>
         ),
       );
     }
-    final Widget footer;
-    if (_loadMoreFailed) {
-      footer = Center(
-        child: FushiTextButton.icon(
-          key: const ValueKey<String>('manga_discovery_load_more_retry'),
-          onPressed: _retryLoadMore,
-          icon: const FushiIcon(FushiIcons.refresh),
-          label: Text(t.retry),
-        ),
-      );
-    } else if (_hasMore && !_loadingMore && loaded != null) {
-      // 自动翻页的键盘 / 手柄兜底：焦点走到页尾也能手动拉下一页。
-      footer = Center(
-        child: FushiTextButton(
-          key: const ValueKey<String>('manga_discovery_load_more'),
-          onPressed: () => unawaited(_loadMore()),
-          child: Text(t.discovery_load_more),
-        ),
-      );
-    } else {
-      footer = DiscoveryLoadMoreFooter(loading: _loadingMore);
-    }
+    // 自动翻页的键盘 / 手柄兜底也在这里：焦点走到页尾能手动拉下一页。
+    final Widget footer = FushiLoadMoreFooter(
+      status: FushiLoadMoreStatus.of(
+        hasMore: _hasMore && loaded != null,
+        loading: _loadingMore,
+        failed: _loadMoreFailed,
+      ),
+      onLoadMore: _retryLoadMore,
+      buttonKey: const ValueKey<String>('manga_discovery_load_more'),
+      retryKey: const ValueKey<String>('manga_discovery_load_more_retry'),
+    );
     return SliverMainAxisGroup(
       slivers: <Widget>[
         SliverToBoxAdapter(

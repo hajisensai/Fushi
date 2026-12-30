@@ -1,6 +1,7 @@
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -2200,7 +2201,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           ),
           SizedBox(height: tokens.spacing.card),
           // 应用进度：M3E 波浪进度条 + 当前步骤，弹簧展开 / 收起。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: motion.spatialDefault.duration,
             curve: motion.spatialDefault.curve,
             alignment: AlignmentDirectional.topStart,
@@ -2359,31 +2360,36 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           alignment: AlignmentDirectional.centerStart,
           child: Row(
             children: <Widget>[
-              if (isConflict) ...<Widget>[
-                FushiIcon(FushiIcons.warning, size: 18, color: accent),
-                const SizedBox(width: 6),
-              ],
-              Flexible(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.fushiType.titleSmallEmphasized.copyWith(
-                    color: accent,
-                  ),
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    if (isConflict) ...<Widget>[
+                      FushiIcon(FushiIcons.warning, size: 18, color: accent),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.fushiType.titleSmallEmphasized.copyWith(
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FushiTag(
+                      text: '$count',
+                      backgroundColor: isConflict
+                          ? cs.errorContainer
+                          : cs.secondaryContainer,
+                      foregroundColor: isConflict
+                          ? cs.onErrorContainer
+                          : cs.onSecondaryContainer,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              FushiTag(
-                text: '$count',
-                backgroundColor: isConflict
-                    ? cs.errorContainer
-                    : cs.secondaryContainer,
-                foregroundColor: isConflict
-                    ? cs.onErrorContainer
-                    : cs.onSecondaryContainer,
-              ),
-              const Spacer(),
               if (trailing != null) trailing,
             ],
           ),

@@ -20,7 +20,9 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_solid_controls.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_music_host.dart';
@@ -421,6 +423,66 @@ void main() {
         expect(find.text(t.music_effects_panel_bitperfect), findsOneWidget);
       });
     }
+  }
+
+  for (final bool apple in <bool>[false, true]) {
+    final String ds = apple ? 'Apple' : 'Fushi';
+    testWidgets('$ds 窄侧栏：推子圆钮不重叠、一样大，读数不折行且贴右', (WidgetTester tester) async {
+      await writeMusicAudioEffectsPrefs(
+        prefs,
+        MusicAudioEffects(
+          enabled: true,
+          gainsDb: List<double>.filled(kMusicEqualizerBandsHz.length, 10.5),
+        ),
+        preset: MusicEqPreset.custom,
+      );
+      final _App app = await makeApp();
+      // 播放页侧栏的内容宽约 324（外加两侧各 16 的边距）。
+      await pump(tester, app, width: 356, apple: apple, panel: true);
+      expect(tester.takeException(), isNull);
+
+      double thumbRadius(Finder fader) {
+        final Finder solid = find.descendant(
+          of: fader,
+          matching: find.byType(FushiSolidSlider),
+        );
+        if (!apple) return tester.widget<FushiSolidSlider>(solid).thumbRadius;
+        return tester
+            .widget<GlassSlider>(
+              find.descendant(of: fader, matching: find.byType(GlassSlider)),
+            )
+            .thumbRadius;
+      }
+
+      final Finder preamp = find.byKey(
+        const ValueKey<String>('music-eq-preamp'),
+      );
+      final double r = thumbRadius(preamp);
+      final Set<double> readoutTops = <double>{};
+      for (final int hz in kMusicEqualizerBandsHz) {
+        final Finder band = find.byKey(ValueKey<String>('music-eq-band-$hz'));
+        expect(thumbRadius(band), closeTo(r, 0.01));
+        // 圆钮横向 = 1.6 r，按住再放大 1.3 倍，仍在自己那一列里。
+        expect(
+          r * 1.6 * 1.3,
+          lessThanOrEqualTo(tester.getSize(band).width + 0.01),
+        );
+        readoutTops.add(tester.getTopLeft(band).dy);
+      }
+      expect(readoutTops, hasLength(1));
+
+      final Finder bass = find.byKey(
+        const ValueKey<String>('music-effects-bass'),
+      );
+      expect(
+        tester
+            .getRect(
+              find.descendant(of: bass, matching: find.text(musicDbLabel(0))),
+            )
+            .right,
+        closeTo(tester.getRect(bass).right, 0.5),
+      );
+    });
   }
 
   testWidgets('托管播放的后端（Apple Music）：页内说明音效不生效', (WidgetTester tester) async {

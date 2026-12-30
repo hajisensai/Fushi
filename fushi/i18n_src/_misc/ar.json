@@ -445,7 +445,7 @@
   "external_import_entry_subtitle": "استيراد الكتب ومواضع القراءة والإحصاءات من نسخة احتياطية لمكتبة قارئ آخر، مثل ملف .hoshi من Hoshi Reader",
   "external_import_file_pick": "اختيار ملف النسخة الاحتياطية",
   "external_import_folder_pick": "Choose folder",
-  "external_import_how_to": "في Hoshi Reader، افتح الإعدادات › النسخ الاحتياطي وانسخ كتبك احتياطيًا، ثم اختر هنا ملف Books_….hoshi الذي تم إنشاؤه. الكتب الموجودة في مكتبتك لا تُستورد مرتين؛ واستيراد النسخة نفسها مجددًا لا يغيّر شيئًا.",
+  "external_import_how_to": "في Hoshi Reader، افتح الإعدادات › النسخ الاحتياطي وانسخ كتبك احتياطيًا، ثم اختر هنا ملف Books_….hoshi_b / Books_….hoshi الذي تم إنشاؤه. الكتب الموجودة في مكتبتك لا تُستورد مرتين؛ واستيراد النسخة نفسها مجددًا لا يغيّر شيئًا.",
   "external_import_result_audio": "Audiobook positions restored: $count",
   "external_import_result_books": "الكتب المستوردة: $imported · المطابقة في المكتبة: $matched",
   "external_import_result_cancelled": "توقف الاستيراد؛ وتم الاحتفاظ بالكتب المستوردة بالفعل",

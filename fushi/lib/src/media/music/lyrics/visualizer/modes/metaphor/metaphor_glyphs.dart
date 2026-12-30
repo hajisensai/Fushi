@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 
 /// 字高在格子里占多少像素、四周留多少（宽模糊要的地方）、一格多大。
 const double metaphorGlyphEm = 56;
@@ -83,14 +84,14 @@ class MetaphorGlyphSource {
 
   /// 歌词字的字重 / 字体（主题的 fontWeight / fontFamily，folia `resolveThemeFontWeight(theme, 300)`）。
   FontWeight _weight = metaphorFontWeight;
-  String? _family;
+  LyricVisualizerFont _font = LyricVisualizerFont.none;
 
   /// 换字体：变了就清掉缓存（量字宽也跟着变），返回是否变了。
-  bool setFont(FontWeight? weight, String? family) {
+  bool setFont(FontWeight? weight, LyricVisualizerFont font) {
     final FontWeight w = weight ?? metaphorFontWeight;
-    if (w == _weight && family == _family) return false;
+    if (w == _weight && font == _font) return false;
     _weight = w;
-    _family = family;
+    _font = font;
     clear();
     return true;
   }
@@ -120,7 +121,8 @@ class MetaphorGlyphSource {
             fontWeight: dense && _weight.value > 500
                 ? FontWeight.w500
                 : _weight,
-            fontFamily: _family,
+            fontFamily: _font.family,
+            fontFamilyFallback: _font.fallback,
           );
     final TextPainter tight = TextPainter(
       text: TextSpan(

@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:material_ui/material_ui.dart';
@@ -124,52 +125,6 @@ enum _DiscoveryIdle {
   queryRequired,
 }
 
-/// BUG-1910：游戏发现页的汉化状态筛选档位。
-///
-/// [unlabelled] 是**必须有**的一档：sukebei / AList 的条目 `gameLocalization` 恒为
-/// null（那两个源不给这个信息，**不是**「未汉化」）。没有这一档的话，用户在聚合搜索
-/// 里一按筛选就把那两个源整个滤没了，还会以为它们挂了。
-enum _GameTypeFilter {
-  all(null),
-  raw(DiscoveryGameLocalization.raw),
-  translated(DiscoveryGameLocalization.translated),
-  mobile(DiscoveryGameLocalization.mobile),
-  unlabelled(null);
-
-  const _GameTypeFilter(this.value);
-
-  /// 对应的分类；[all] 与 [unlabelled] 都没有对应值，靠 [matches] 区分语义。
-  final DiscoveryGameLocalization? value;
-
-  bool matches(DiscoveryGameLocalization? item) {
-    switch (this) {
-      case _GameTypeFilter.all:
-        return true;
-      case _GameTypeFilter.unlabelled:
-        return item == null;
-      case _GameTypeFilter.raw:
-      case _GameTypeFilter.translated:
-      case _GameTypeFilter.mobile:
-        return item == value;
-    }
-  }
-
-  String get label {
-    switch (this) {
-      case _GameTypeFilter.all:
-        return t.discovery_game_type_all;
-      case _GameTypeFilter.raw:
-        return t.discovery_game_type_raw;
-      case _GameTypeFilter.translated:
-        return t.discovery_game_type_translated;
-      case _GameTypeFilter.mobile:
-        return t.discovery_game_type_mobile;
-      case _GameTypeFilter.unlabelled:
-        return t.discovery_game_type_unlabelled;
-    }
-  }
-}
-
 class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     with StateResourceScope<MediaDiscoveryPage> {
   /// Apple macOS 档「来源」货架是否展开成网格（「查看全部」）。
@@ -203,39 +158,6 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
   String _query = '';
 
   final List<DiscoveryEntry> _entries = <DiscoveryEntry>[];
-
-  /// BUG-1910：游戏汉化状态筛选，默认「全部」。
-  ///
-  /// **纯客户端过滤，不重发请求**——分类是条目自带的可判定属性（源在解析时就算好了，
-  /// 见 `shinnkuGameLocalization`），没有任何理由为了换个筛选再打一次网络。与番剧
-  /// 下载对话框的排序切换同一条纪律（就地重排、不重新请求）。
-  _GameTypeFilter _gameTypeFilter = _GameTypeFilter.all;
-
-  /// 筛选是否可用：只有游戏域、且当前结果里确实存在带分类的条目时才出这排 chip。
-  /// 视频/书域，或搜的是压根不给分类的源，不该凭空多一排控件。
-  bool get _gameTypeFilterAvailable =>
-      _kind == DiscoveryMediaKind.game &&
-      _entries.any(
-        (DiscoveryEntry e) =>
-            e is DiscoveryResourceItem && e.gameLocalization != null,
-      );
-
-  /// 应用游戏汉化筛选后的条目。目录条目（[DiscoveryFolder]）永远保留——它们是
-  /// 导航结构，不是资源，把它们筛掉会让用户下不去。
-  List<DiscoveryEntry> get _gameFilteredEntries {
-    // 选了非「全部」就照筛（哪怕当前结果一条带分类的都没有、筛到 0 条）：筛选
-    // chip 此时仍在，用户能切回「全部」，不会被一个看不见的筛选卡住。
-    if (_gameTypeFilter == _GameTypeFilter.all ||
-        _kind != DiscoveryMediaKind.game) {
-      return _entries;
-    }
-    return <DiscoveryEntry>[
-      for (final DiscoveryEntry e in _entries)
-        if (e is! DiscoveryResourceItem ||
-            _gameTypeFilter.matches(e.gameLocalization))
-          e,
-    ];
-  }
 
   /// 「已隐藏 N 条…」被用户点开后的临时显示态；每轮新加载重置。
   ///
@@ -344,7 +266,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
   /// 最终渲染集合 + 三类被隐藏的计数（一条只计一次：先算疑似不相关，再算无人
   /// 做种，最后疑似漫画）。
   ///
-  /// 疑似不相关（反馈 80S7Esbdec）：源后端的匹配口径不可控（shinnku 是字符级
+  /// 疑似不相关（反馈 80S7Esbdec）：源后端的匹配口径不可控（有的站是字符级
   /// 模糊匹配），判据见 `discovery_search_relevance.dart`。**折叠而不删**——源可能
   /// 按作者 / 系列这类聚合层看不到的字段命中，用户点计数行即可展开。不设偏好开关：
   /// 与死种 / 疑似漫画不同，它没有「我就是想看不相关结果」的长期需求。
@@ -355,7 +277,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     int hiddenManga,
   })
   get _visible {
-    final List<DiscoveryEntry> filtered = _gameFilteredEntries;
+    final List<DiscoveryEntry> filtered = _entries;
     final String? query = _activeSearchQuery;
     // 按条目身份记分（条目没有值相等语义），每条只算一次，排序比较直接查表。
     Map<DiscoveryEntry, DiscoverySearchRelevance>? relevance;
@@ -546,9 +468,6 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
           .load(
             request,
             sourceId: _sourceId == kDiscoveryAllSourcesId ? null : _sourceId,
-            disabledSourceIds: _sourceId == kDiscoveryAllSourcesId
-                ? appModel.discoveryHost.discoveryDisabledSourceIds
-                : const <String>{},
             // 渐进交付：快源先上屏，不等慢源（模式与漫画全源搜索一致）。
             onUpdate: append
                 ? null
@@ -704,14 +623,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
 
   String _kindLabel(DiscoveryMediaKind kind) => discoveryMediaKindLabel(kind);
 
-  /// 汉化分类的 i18n 标签（BUG-1910：带类型的字段 + i18n，不是源里的硬编码中文）。
-  static String _localizationLabel(DiscoveryGameLocalization value) =>
-      _GameTypeFilter.values
-          .firstWhere((_GameTypeFilter f) => f.value == value)
-          .label;
-
   /// 结果块副行文字：来源 + 日期 + 做种 / 下载 + 源备注。大小作巨号另排在行尾，
-  /// 汉化分类 / 疑似漫画是副行里的 chip（设计稿第 4 节「结果块」）。
+  /// 疑似漫画是副行里的 chip（设计稿第 4 节「结果块」）。
   String _subtitleFor(
     DiscoveryResourceItem item,
     MediaDiscoveryService service,
@@ -730,14 +643,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     return parts.join(' · ');
   }
 
-  /// 来源块 / 选中页头的 chip：能力（可浏览 / 仅搜索）+ 出处（预置 / 用户添加）。
+  /// 来源块 / 选中页头的 chip：能力（可浏览 / 仅搜索）+ 用户添加。
   List<String> _sourceChips(MediaDiscoverySource source) => <String>[
     source.capabilities.supportsBrowse
         ? t.discovery_source_chip_browsable
         : t.discovery_source_chip_search_only,
-    source.isUserConfigured
-        ? t.discovery_source_chip_user_added
-        : t.discovery_source_chip_preset,
+    t.discovery_source_chip_user_added,
   ];
 
   /// 页面动作：AI 找资源 +「⋯」。在库页 / 浏览外壳里登记进外壳的动作槽（浮动
@@ -839,17 +750,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     );
   }
 
-  /// 汉化筛选是否出现（设计稿「筛选 chip」）：只在游戏域、正在显示结果（有查询
-  /// 或在某源的目录里）时出现；BUG-1910 现状——结果里有带分类的条目才出，
-  /// 但选了非「全部」后一直保留（筛到 0 条也不把自己藏掉）。
-  bool get _gameTypeFilterVisible {
-    if (_kind != DiscoveryMediaKind.game) return false;
-    if (_idleMode(_appModel) != _DiscoveryIdle.none) return false;
-    return _gameTypeFilterAvailable || _gameTypeFilter != _GameTypeFilter.all;
-  }
-
-  /// 搜索框下的筛选行：媒体域 chip（多域时，决定查哪些源，搜索前就常驻）+
-  /// 游戏汉化筛选。两组排进同一条单行，组间一道竖分隔线，放不下由共享头部横滑。
+  /// 搜索框下的筛选行：媒体域 chip（多域时，决定查哪些源，搜索前就常驻），
+  /// 放不下由共享头部横滑。
   Widget? _buildHeaderLeading() {
     final List<List<Widget>> groups = <List<Widget>>[
       if (widget.kinds.length > 1)
@@ -860,17 +762,6 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
               label: _kindLabel(kind),
               selected: _kind == kind,
               onSelected: (_) => _selectKind(kind),
-            ),
-        ],
-      if (_gameTypeFilterVisible)
-        <Widget>[
-          for (final _GameTypeFilter f in _GameTypeFilter.values)
-            FushiSelectableChip(
-              key: ValueKey<String>('discovery_game_type_${f.name}'),
-              label: f.label,
-              selected: _gameTypeFilter == f,
-              // 纯客户端过滤：不重新请求，只换渲染集合。
-              onSelected: (_) => setState(() => _gameTypeFilter = f),
             ),
         ],
     ];
@@ -1435,28 +1326,18 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
               tokens.spacing.page,
               tokens.spacing.section,
             ),
-            child: _loadMoreFailed
-                ? Center(
-                    child: FushiTextButton.icon(
-                      key: const ValueKey<String>('discovery_load_more_retry'),
-                      onPressed: _retryLoadMore,
-                      icon: const FushiIcon(FushiIcons.refresh),
-                      label: Text(t.retry),
-                    ),
-                  )
-                : result != null && result.hasMore
-                ? Center(
-                    // 自动翻页之外的兜底：键盘 / 手柄焦点走到页尾、或首页不满
-                    // 一屏没有滚动事件可等时，仍能手动拉下一页。
-                    child: _loading
-                        ? const FushiLoadingView(compact: true)
-                        : FushiTextButton(
-                            key: const ValueKey<String>('discovery_load_more'),
-                            onPressed: _loadMore,
-                            child: Text(t.discovery_load_more),
-                          ),
-                  )
-                : const SizedBox.shrink(),
+            // 自动翻页之外的兜底：键盘 / 手柄焦点走到页尾、或首页不满一屏没有滚动
+            // 事件可等时，仍能手动拉下一页。
+            child: FushiLoadMoreFooter(
+              status: FushiLoadMoreStatus.of(
+                hasMore: result != null && result.hasMore,
+                loading: _loading && result != null && result.hasMore,
+                failed: _loadMoreFailed,
+              ),
+              onLoadMore: _loadMoreFailed ? _retryLoadMore : _loadMore,
+              buttonKey: const ValueKey<String>('discovery_load_more'),
+              retryKey: const ValueKey<String>('discovery_load_more_retry'),
+            ),
           ),
         ),
       ),
@@ -1574,7 +1455,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     );
   }
 
-  /// 结果块副行：汉化 / 疑似漫画 chip + 来源 · 日期 · 做种。
+  /// 结果块副行：疑似漫画 chip + 来源 · 日期 · 做种。
   Widget _buildResourceMeta(
     BuildContext context,
     DiscoveryResourceItem item,
@@ -1585,15 +1466,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
       material: (BuildContext context) {
         final ({Color background, Color foreground}) tag =
             fushiNeutralTagColors(context);
-        final DiscoveryGameLocalization? localization = item.gameLocalization;
         final List<Widget> chips = <Widget>[
-          if (localization != null)
-            FushiTag(
-              key: ValueKey<String>('discovery_item_localization_${item.id}'),
-              text: _localizationLabel(localization),
-              backgroundColor: tag.background,
-              foregroundColor: tag.foreground,
-            ),
           if (item.contentHint == DiscoveryContentHint.manga)
             FushiTag(
               text: t.discovery_content_hint_manga,

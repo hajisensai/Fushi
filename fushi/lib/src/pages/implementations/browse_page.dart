@@ -1489,9 +1489,9 @@ class _BrowseSwipeSectionsState<T extends Object>
               padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
               child: Row(
                 children: <Widget>[
-                  if (showTabs && masthead && trailing != null)
-                    // 有尾随控件（在线源的「来源 / 扩展」分段）：域选择占满剩余
-                    // 宽度、靠左，摆不下时在自己的宽度里横滑；分段贴右端。不用
+                  if (showTabs && masthead)
+                    // 域选择占满剩余宽度、靠左，摆不下时在自己的宽度里横滑；尾随
+                    // 控件（在线源的「来源 / 扩展」分段）贴右端。不用
                     // Flexible + Spacer——两者平分剩余宽，手机上域选择被压一半。
                     Expanded(
                       child: Align(
@@ -1500,14 +1500,6 @@ class _BrowseSwipeSectionsState<T extends Object>
                           role: FushiMastheadRole.secondary,
                           child: picker,
                         ),
-                      ),
-                    )
-                  else if (showTabs && masthead)
-                    // 摆不下时按钮组在自己的宽度里横滑。
-                    Flexible(
-                      child: FushiMastheadScope(
-                        role: FushiMastheadRole.secondary,
-                        child: picker,
                       ),
                     )
                   else if (showTabs)

@@ -52,6 +52,7 @@ const double kLyricsModernSeekBand = 24;
 /// 按钮布局（[LyricsControlLayout]）。
 const List<LyricsControlItem> kLyricsModernWidePriority = <LyricsControlItem>[
   LyricsControlItem.speed,
+  LyricsControlItem.volume,
   LyricsControlItem.replayCue,
   LyricsControlItem.mask,
   LyricsControlItem.typography,

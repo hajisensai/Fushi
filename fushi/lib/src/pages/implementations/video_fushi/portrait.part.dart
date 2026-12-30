@@ -199,6 +199,7 @@ extension _VideoPortrait on _VideoFushiPageState {
                 emptyHint: _episodeListEmptyHint,
                 seasonLabelOf: _episodeSeasonLabel,
                 fontSize: _episodePanelFontSize,
+                allowNumberGrid: !_liveChannel,
               ),
             ),
           ),

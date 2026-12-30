@@ -10,6 +10,7 @@
 ///   挂在合集上 = 按标签筛选时整组出现；成员模式 = 逐个打到合集里的每一项，合集不变。
 library;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:drift/native.dart' show SqliteException;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -560,7 +561,7 @@ class TagPickerPanelState extends ConsumerState<TagPickerPanel> {
           onClear: () => setState(_search.clear),
         ),
         SizedBox(height: tokens.spacing.gap * 1.5),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.enter,
           alignment: Alignment.topCenter,

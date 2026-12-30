@@ -569,6 +569,13 @@ function Invoke-NativeCratesTogether {
     $running = @()
     $failed = @()
     try {
+        # rustup 会在首次使用时装缺的锁定工具链，几个构建同时装会互相弄坏，所以先逐个 crate 解析一遍。
+        if (Get-Command rustc -ErrorAction SilentlyContinue) {
+            foreach ($crate in $Crates) {
+                Push-Location (Join-Path $root "native/$crate")
+                try { & rustc --version | Out-Null } finally { Pop-Location }
+            }
+        }
         foreach ($crate in $Crates) {
             $out = Join-Path $logs "$crate.out"
             $err = Join-Path $logs "$crate.err"

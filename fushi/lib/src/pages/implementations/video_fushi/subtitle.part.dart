@@ -4992,6 +4992,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!isCurrent() || !context.mounted) return null;
     if (transcribe != null) return transcribe(audioPath);
     return showAsrTranscribeSheet(
+      readAlong: false,
       tone: ImportTone.cyan,
       context: context,
       audioPaths: <String>[audioPath],

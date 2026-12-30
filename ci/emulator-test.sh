@@ -5,7 +5,7 @@
 # Prerequisites:
 #   - Android SDK at D:\android_sdk (emulator + platform-tools)
 #   - AVD "hoshi_test" (x86_64, API 30) already created
-#   - Flutter at D:\flutter_sdk\flutter_extracted\flutter\bin
+#   - Flutter at D:\flutter_sdk\flutter_3.50.3\bin
 
 set -euo pipefail
 
@@ -15,7 +15,7 @@ set -euo pipefail
 # hardcoding one machine's absolute paths. Defaults match the original setup.
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
 EMULATOR="${EMULATOR:-$(command -v emulator 2>/dev/null || echo /d/android_sdk/emulator/emulator)}"
-FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_extracted/flutter/bin/flutter)}"
+FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_3.50.3/bin/flutter)}"
 DEVICE="${DEVICE:-emulator-5554}"
 PKG="${PKG:-app.fushi.reader}"
 APK="build/app/outputs/flutter-apk/app-release.apk"

@@ -368,6 +368,18 @@ void main() {
         isTrue,
         reason: 'crash_dump.cpp must use MiniDumpWriteDump',
       );
+      // 对活着的自己写 dump 会先挂起其余线程再等它们握着的堆锁，整个进程冻死。
+      // 真行为由 windows/runner/tests/crash_dump_live_threads_test.cpp 在构建期验。
+      expect(
+        crashCpp,
+        contains('write_dump(snapshot,'),
+        reason: 'dumps must be taken from a process snapshot',
+      );
+      expect(
+        crashCpp,
+        isNot(contains('write_dump(GetCurrentProcess()')),
+        reason: 'never write a dump of the live process from inside itself',
+      );
       expect(
         crashCpp.contains('SetUnhandledExceptionFilter'),
         isTrue,

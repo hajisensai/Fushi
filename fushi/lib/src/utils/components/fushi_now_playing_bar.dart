@@ -41,6 +41,7 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
@@ -553,7 +554,8 @@ class _BarShellState extends State<_BarShell>
         builder: (BuildContext context, bool _) => FushiPressScale(
           child: Theme(
             data: eink ? theme : _blockTheme(theme, colors),
-            child: surface,
+            // 音量 / 更多菜单浮在条外，不压在条身上。
+            child: FushiMenuClearance(child: surface),
           ),
         ),
       ),

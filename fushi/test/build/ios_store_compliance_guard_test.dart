@@ -429,15 +429,14 @@ void main() {
       expect(
         appModel,
         contains(
-          'finalboolbuiltInSources='
+          'finalboolbtSiteSources='
           'StoreRestrictedCapability.externalDiscovery.isAvailable;'
           'finalbooluserServerSources='
           'userConfiguredServersAvailable;'
           'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
-          'if(builtInSources)...discoveryFeature.required.builtInSources('
-          'prefs:_prefs,'
-          'httpClientFactory:_context.createDownloadHttpClient,),'
+          'if(btSiteSources)'
+          '...discoveryFeature.required.btSiteSources(prefs:_prefs),'
           'if(userServerSources)..._userServerDiscoverySources(),],);',
         ),
         reason: '两类源分别过各自判据，且只在这一处组装。',
@@ -452,15 +451,10 @@ void main() {
         return source.substring(start, source.indexOf('];', start));
       }
 
-      final String builtIn = body(install, 'builtInSources');
+      final String builtIn = body(install, 'btSiteSources');
       final String userServers = body(appModel, '_userServerDiscoverySources');
-      // 内置 / 预置源（含唯一的预置地址 erogame.space）与 BT 站只在内置那半边。
-      for (final String needle in <String>[
-        'CoreAudioDiscoverySource(',
-        'nyaaDiscoverySourcesForBtSites(',
-        "baseUrl:'https://alist.erogame.space'",
-        'ShinnkuDiscoverySource(',
-      ]) {
+      // 内置 / 预置源与 BT 站只在内置那半边。
+      for (final String needle in <String>['nyaaDiscoverySourcesForBtSites(']) {
         expect(builtIn, contains(needle));
         expect(
           userServers,
@@ -654,16 +648,12 @@ void main() {
         expect(resourcesSection, isNot(contains("id:'$id'")), reason: id);
         expect(mediaSection, contains("id:'$id'"), reason: id);
       }
-      // 内置发现来源开关仍在 iOS 隐藏的「资源」节。
-      expect(resourcesSection, contains("id:'services.discovery_sources'"));
       // 控制通道入口（ops/settings_flow_ops.dart）登记在各自那一行之下，可见性
-      // 随那一行所在的节：内置发现来源跟「资源」节一起在 iOS 隐藏，用户自配
-      // 服务器跟「媒体服务器」节常显。
+      // 随那一行所在的节：用户自配服务器跟「媒体服务器」节常显。
       final String registry = compactCode(
         read('lib/src/ops/settings_flow_ops.dart'),
       );
       for (final String entry in <String>[
-        "'services.discovery_sources':discoverySourcesFlowOps,",
         "'services.opds_servers':opdsServerFlowOps,",
         "'services.alist_sites':alistSiteFlowOps,",
         "'services.audiobookshelf_servers':audiobookshelfServerFlowOps,",

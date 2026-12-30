@@ -162,7 +162,7 @@
   "settings_lookup_summary": "القواميس، وطرق البحث، وعرض المداخل، والنافذة المنبثقة",
   "settings_lookup_swipe_to_close_hint": "اسحب أفقيًا على النافذة المنبثقة لإغلاقها",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "عنوان فهرس مستودع إضافات المانغا",
+  "settings_manga_online_base_url_subtitle": "عنوان موقع كتالوج Mokuro الذي تستخدمه. إذا تُرك فارغًا فلن يظهر الكتالوج.",
   "settings_manga_panel_model_title": "نموذج اللوحات",
   "settings_media_lock_passcode": "رمز فتح القفل",
   "settings_media_lock_passcode_hint": "تعيين رمز المرور لإظهار العناوين المقفلة أو تغييره. يُطلب منك التحقق أولًا عند تغييره.",

@@ -1120,6 +1120,9 @@ class _MangaAudioReaderView implements ReaderAudiobookView {
   void onExplicitCueJump(AudioCue cue) {}
 
   @override
+  void onUserAudioSeek(AudioCue? target) {}
+
+  @override
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) {}
 
   @override

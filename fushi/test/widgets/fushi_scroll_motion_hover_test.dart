@@ -101,6 +101,37 @@ Color? _rowFill(WidgetTester tester, Element row) {
 }
 
 void main() {
+  for (final bool cancel in <bool>[false, true]) {
+    testWidgets('按住曲目时行被移除，迟到的指针事件不再刷新旧行 cancel=$cancel', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          Center(
+            child: MusicTrackRowSurface(
+              title: 'Song',
+              subtitle: 'Singer',
+              durationText: '3:05',
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      final TestGesture finger = await tester.startGesture(
+        tester.getCenter(find.byType(MusicTrackRowSurface)),
+      );
+      await tester.pump();
+      expect(_tintedRows(tester), ['Song']);
+      await tester.pumpWidget(_app(const SizedBox.shrink()));
+      if (cancel) {
+        await finger.cancel();
+      } else {
+        await finger.up();
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('音乐曲目行：滚轮滚动全程不铺色、不重建；停稳后指针底下那行铺色', (WidgetTester tester) async {
     _desktopView(tester);
     await tester.pumpWidget(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
@@ -9,7 +10,6 @@ import 'package:fushi/src/second_screen/panel/companion/library/companion_librar
 import 'package:fushi/src/second_screen/panel/companion/library/companion_library_feed.dart';
 import 'package:fushi/src/second_screen/panel/companion/library/companion_library_widgets.dart';
 import 'package:fushi/src/second_screen/panel/companion/modules/companion_module_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -279,7 +279,20 @@ class _DetailsBody extends ConsumerWidget {
         ],
       ),
       if (description != null && description.trim().isNotEmpty)
-        _Description(text: description.trim()),
+        FushiExpandableText(
+          description.trim(),
+          collapsedLines: 2,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            height: 1.45,
+          ),
+          expandLabel: t.second_screen_library_browse_more,
+          collapseLabel: t.second_screen_library_browse_less,
+          textKey: const ValueKey<String>('companion-library-description'),
+          toggleKey: const ValueKey<String>(
+            'companion-library-description-more',
+          ),
+        ),
       Row(
         children: <Widget>[
           Expanded(
@@ -408,73 +421,6 @@ class _DetailsBody extends ConsumerWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// The description: two lines, "More" shows all of it (only when it is
-/// longer than two lines).
-class _Description extends StatefulWidget {
-  const _Description({required this.text});
-
-  final String text;
-
-  @override
-  State<_Description> createState() => _DescriptionState();
-}
-
-class _DescriptionState extends State<_Description> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final TextStyle? style = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-      height: 1.45,
-    );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final TextPainter painter = TextPainter(
-          text: TextSpan(text: widget.text, style: style),
-          maxLines: 2,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: constraints.maxWidth);
-        final bool long = painter.didExceedMaxLines;
-        painter.dispose();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiAnimatedSize(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              curve: fushiMd3StateCurve,
-              alignment: Alignment.topLeft,
-              child: Text(
-                widget.text,
-                key: const ValueKey<String>('companion-library-description'),
-                maxLines: _expanded || !long ? null : 2,
-                overflow: _expanded || !long ? null : TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
-            if (long)
-              FushiTextButton(
-                key: const ValueKey<String>(
-                  'companion-library-description-more',
-                ),
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: () => setState(() => _expanded = !_expanded),
-                child: Text(
-                  _expanded
-                      ? t.second_screen_library_browse_less
-                      : t.second_screen_library_browse_more,
-                ),
-              ),
-          ],
-        );
-      },
     );
   }
 }

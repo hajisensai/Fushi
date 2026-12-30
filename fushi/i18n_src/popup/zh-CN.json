@@ -207,7 +207,7 @@
   "popup_mining_target_switch_failed": "切换制卡目标失败：$error",
   "popup_nav_bottom": "到底部",
   "popup_nav_buttons": "显示跳转按钮",
-  "popup_nav_buttons_hint": "结果底部的一排按钮：上 / 下一本词典、上 / 下一个词条、到顶 / 到底",
+  "popup_nav_buttons_hint": "结果右侧边缘的小把手，点开是：上 / 下一本词典、上 / 下一个词条、到顶 / 到底",
   "popup_nav_more": "更多跳转",
   "popup_nav_next_dictionary": "下一本词典",
   "popup_nav_next_entry": "下一个词条",

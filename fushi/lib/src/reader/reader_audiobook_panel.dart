@@ -21,6 +21,7 @@ import 'package:fushi/src/media/audiobook/audiobook_section_cue_index.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart'
     show AudiobookFollowAudioButton, AudiobookPlayFab;
+import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_read_along.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
@@ -739,6 +740,16 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
             ),
             AudiobookFollowAudioButton(controller: ctrl, foregroundColor: fg),
           ],
+        ),
+        ListenableBuilder(
+          listenable: ctrl,
+          builder: (BuildContext context, Widget? child) =>
+              AudiobookVolumeControl(
+                key: const ValueKey<String>('fushi_audiobook_panel_volume'),
+                color: fg,
+                volume: ctrl.volume,
+                onChanged: (double value) => unawaited(ctrl.setVolume(value)),
+              ),
         ),
       ],
     );

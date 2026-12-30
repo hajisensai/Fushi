@@ -741,6 +741,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       },
       onOpenIllustration: _openVisualizerIllustration,
       agentImages: _lyrics.visualizerAvatars,
+      agentMembers: built.agentMembers,
+      contentFont: _lyrics.visualizerFont,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
       playing: ctrl.isPlaying,
@@ -767,6 +769,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onLookup: (LyricVisualizerTextHit hit) => unawaited(
         _lookupInVisualizer(hit, cues[built.cueIndices[hit.timelineIndex]]),
       ),
+      lookupLink: _lyrics.visualizerLookup,
       onOpenSettings: () =>
           unawaited(_openReaderPanel(_kReaderPanelVisualizer)),
       onSeek: (int ms) => unawaited(ctrl.seekGlobalMs(ms)),
@@ -847,10 +850,33 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
     }
+    final LyricVisualizerFont? font = await _lyricsVisualizerFont();
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
     if (isDictionaryShown) clearDictionaryResult();
-    _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf));
+    _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf, font));
+  }
+
+  /// 动画里歌词的字体：与正文、歌词页同一份（用户设的正文字体 → 按书的内容语言回退），
+  /// 不跟界面字体——中文界面字体会把日文汉字画成中文字形。
+  Future<LyricVisualizerFont?> _lyricsVisualizerFont() async {
+    final String? language = _session.contentLanguage;
+    final FontChainLanguage scope = FontChainLanguage.content(language);
+    final TargetPlatform platform = appModel.themeNotifier.theme.platform;
+    final List<String> families =
+        await AppFontLoader.resolveAndLoadAll(<Map<String, dynamic>>[
+          for (final Map<String, dynamic> font
+              in ReaderFushiSource.readerSettings?.customFonts ??
+                  const <Map<String, dynamic>>[])
+            if (scope.admitsEntry(font)) font,
+        ]);
+    return LyricVisualizerFont.ofChain(
+      contentFontFamilies(
+        languageTag: language,
+        platform: platform,
+        customFamilies: families,
+      ),
+    );
   }
 
   /// 动画里点中的字：走歌词点词同一条链路（暂停、副屏、制卡句子与音频都照旧），只是命中的
@@ -997,6 +1023,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onToggleStatsTimer: _studyClock.toggleManualPause,
       onSpeedPanel: (LyricsMenuAnchor anchor) =>
           unawaited(_showLyricsSpeedPanel(ctrl, anchor)),
+      onVolumePanel: (LyricsMenuAnchor anchor) =>
+          unawaited(_showAudiobookVolume(ctrl, anchor.context)),
       // 音画同步面板：整本偏移，与设置 › 有声书「音画同步」同一个偏好（反馈
       // G5xYgLcp4p：不必离开歌词模式去设置调）。
       onAvSyncPanel: (LyricsMenuAnchor anchor) =>
@@ -1202,6 +1230,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           onPressed: _jumpHistory.isEmpty
               ? null
               : () => unawaited(_openJumpHistoryPanel()),
+        );
+      case LyricsControlItem.volume:
+        return ReaderHeaderAction(
+          icon: icon,
+          label: label,
+          onPressed: () =>
+              unawaited(_showAudiobookVolume(ctrl, anchor.context)),
         );
       case LyricsControlItem.avSync:
         return ReaderHeaderAction(

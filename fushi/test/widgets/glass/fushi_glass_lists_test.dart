@@ -69,6 +69,47 @@ void main() {
     expect(taps, 1);
   });
 
+  // BUG-6885：不透明的高亮渐变到「透明的黑」，半路会比高亮本身更暗。
+  testWidgets('松手淡出途中不比按下时更暗', (WidgetTester tester) async {
+    await _pump(
+      tester,
+      FushiAppleRow(onTap: () {}, child: const Text('row')),
+      glass: false,
+    );
+    Color shown() {
+      final BoxDecoration fill =
+          tester
+                  .widget<DecoratedBox>(
+                    find
+                        .descendant(
+                          of: find.byType(AnimatedContainer),
+                          matching: find.byWidgetPredicate(
+                            (Widget w) =>
+                                w is DecoratedBox &&
+                                w.position == DecorationPosition.background,
+                          ),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration;
+      return Color.alphaBlend(fill.color!, Colors.white);
+    }
+
+    final TestGesture finger = await tester.startGesture(
+      tester.getCenter(find.text('row')),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final double pressed = shown().computeLuminance();
+    expect(pressed, lessThan(1));
+    await finger.up();
+    await tester.pump();
+    for (int i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(shown().computeLuminance(), greaterThanOrEqualTo(pressed - 1e-3));
+    }
+  });
+
   group('FushiListTileControl', () {
     testWidgets('e-ink builds the original ListTile', (
       WidgetTester tester,

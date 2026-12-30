@@ -1294,7 +1294,7 @@ void main() {
       );
       // 播放条右端 = 底栏槽位按钮 + 状态读数（_buildAudiobookBarTrailing）。
       expect(
-        barBuild.contains('trailing: _buildAudiobookBarTrailing(),'),
+        barBuild.contains('trailing: _buildAudiobookBarTrailing(ctrl),'),
         isTrue,
       );
       // 读数走 trailingStatus：播放条给它条尾的真实宽度上界，而不是塞进按钮那段

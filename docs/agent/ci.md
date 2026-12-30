@@ -50,6 +50,13 @@ develop 那条被驱逐，下一个 PR run 就 miss 并在自己的 PR 桶里存
   现下 90～119 s，没命中还要再花 28～62 s 回存。Linux 那条（1.6 GB）几十个 job 共用、命中约 25 s，留着；Windows 本来就不缓存。
 - **develop 会存的，PR 一律只读**：`native-fsrs-gate` 的 rust-cache 带 `save-if`。
   新加缓存先看有没有 develop 生产方，有就照这样写。
+- **每个只读缓存都要有 develop 上的写入者**（BUG-6499）：PR 只读得到自己的桶和 develop 的桶，写入者若只在
+  pull_request 上跑，别的 PR 永远 miss，而步骤照样是绿的。守卫 `fushi/test/build/workflow_cache_develop_writer_guard_test.dart`
+  把每个 `actions/cache/restore` 与带 `save-if` 的 rust-cache 展开成「平台 + path + key」，要求某个 develop push / schedule 会跑的
+  workflow 写同一条。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。
+- **RWKV 权重**（约 13 MB）一律先 `uses: ./.github/actions/rwkv-weights-cache` 再跑 `fetch_model.sh`：key 是 `fetch_model.sh` 的内容哈希，只有
+  `actions-cache-warm.yml` 传 `seed: 'true'` 写缓存，其余只读。权重没有再分发许可，只能放 Actions 缓存，不许进 artifact / release / 仓库
+  （`native/fushi_rwkv/UPSTREAM.md`「小模型权重的许可」）。
 - 上限可以在仓库 Settings › Actions 里调大，超出 10 GB 的部分按占用计费，由所有者决定。先瘦身再调。
 - 这个 10 GB 只管 GitHub。本机与 dist 节点的缓存不受它限制，留得更多：`tool/native_libs.ps1` 每个产物 16 棵源码树、
   测试 kernel seed 12 份、`heavy.dart` 绿结果 30 天；dist 节点空闲磁盘 ≥100 GB 时每个 checkout 留 8 / 12 / 6 份，

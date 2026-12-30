@@ -648,6 +648,7 @@ Future<
     RemoteVideoClient client,
     RemoteVideoInfo info,
     List<RemoteVideoInfo> members,
+    Map<String, VideoBookRow> localMembers,
     int startIndex,
   })
 >
@@ -674,6 +675,8 @@ buildMediaServerLaunch({
   if (config == null) {
     throw const MediaServerLaunchUnavailable('media server is not signed in');
   }
+  // spec 不保存带鉴权的图片地址。保留同批已校验的库行，供选集按本地身份读剧照。
+  final Map<String, VideoBookRow> localMembers = <String, VideoBookRow>{};
   final List<RemoteVideoInfo> members = <RemoteVideoInfo>[];
   if (playlistCollectionId != null && spec.workId != null) {
     final List<MediaCollectionItemRow> items = await database
@@ -712,9 +715,13 @@ buildMediaServerLaunch({
         continue;
       }
       members.add(memberSpec.info);
+      localMembers[memberSpec.itemId] = member;
     }
   }
   if (!members.any((RemoteVideoInfo m) => m.id == spec.itemId)) {
+    localMembers
+      ..clear()
+      ..[spec.itemId] = row;
     members
       ..clear()
       ..add(spec.info);
@@ -743,6 +750,7 @@ buildMediaServerLaunch({
     client: browser.playbackClient,
     info: members[startIndex],
     members: List<RemoteVideoInfo>.unmodifiable(members),
+    localMembers: Map<String, VideoBookRow>.unmodifiable(localMembers),
     startIndex: startIndex,
   );
 }

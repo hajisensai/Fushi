@@ -58,14 +58,12 @@ class FushiSelectableChip extends StatelessWidget {
     // 变成了底色——选中的 chip 比未选中的更没有边，是个负信号。反色填充是墨水
     // 屏上唯一稳定可辨的选中通道（与 segmentedButtonTheme / chipTheme 的处理
     // 同源）。
-    // MD3（2026-10-04 chip 统一）：全胶囊、未选中 surfaceContainerHigh 柔和填充
-    // 无描边，选中 secondaryContainer + 对勾（MD3 filter chip），与全胶囊按钮、
+    // MD3（2026-10-04 chip 统一）：全胶囊、未选中中性灰柔和填充
+    // 无描边，选中 primary + 对勾（MD3 filter chip），与全胶囊按钮、
     // 填充输入框同一语言。
-    final Color selectedFill = eink
-        ? colors.onSurface
-        : colors.secondaryContainer;
+    final Color selectedFill = eink ? colors.onSurface : colors.primary;
     final Color foreground = selected
-        ? (eink ? colors.surface : colors.onSecondaryContainer)
+        ? (eink ? colors.surface : colors.onPrimary)
         : tokens.surfaces.onSurface;
     // 仅图标模式（TODO-640）：图标当作 chip 的 label（不再放进 avatar + 文字），
     // chip 收成正方裸图标；需 leadingIcon 非空才生效，否则退化为普通文字 chip。

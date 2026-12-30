@@ -3,14 +3,14 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
-import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
-// BUG-6469：阅读器顶栏「⋯」是一枚独立的圆胶囊，菜单打开时只有图标交给了形变，
-// 圆底留在菜单底下，从菜单的圆角外露出一条灰边。胶囊里只有这一枚按钮时，整枚
-// 胶囊都要由菜单接管；还有别的按钮时，胶囊留在原位。
+// BUG-6469：阅读器顶栏「⋯」是一枚独立的圆胶囊，菜单盖在它上面时圆底从菜单的圆角外
+// 露出一条灰边。菜单不再压着按钮（用户 2026-12-29）：整枚胶囊都要让开，不只是里面
+// 那个图标。
 void main() {
   Widget host({required bool apple, required int extraItems}) => MaterialApp(
     theme: buildFushiThemeData(
@@ -62,43 +62,24 @@ void main() {
         addTearDown(tester.view.reset);
         await tester.pumpWidget(host(apple: apple, extraItems: extraItems));
         final Finder more = find.byKey(kFushiToolbarOverflowKey);
-        // 最外层的宿主就是整枚胶囊。
-        final RenderFushiMenuTriggerHost capsule = tester
-            .renderObjectList<RenderFushiMenuTriggerHost>(
-              find.ancestor(
-                of: more,
-                matching: find.byType(FushiMenuTriggerHost),
-              ),
-            )
-            .last;
+        final Rect capsule = tester.getRect(find.byType(FushiFloatingPill));
 
         await tester.tap(more);
         for (int i = 0; i < 12; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
         expect(find.byType(GlassMenuItem), findsWidgets);
-        if (extraItems == 0) {
-          expect(capsule.morph, isNotNull, reason: '整枚胶囊由菜单接管');
-          expect(
-            capsule.morph!.frameFor(capsule.size),
-            isNull,
-            reason: '菜单开着时胶囊不画',
-          );
-        } else {
-          expect(capsule.morph, isNull, reason: '胶囊里还有别的按钮，留在原位');
-        }
+        expect(
+          tester.getRect(find.byType(GlassMenuItem).first).top,
+          greaterThanOrEqualTo(capsule.bottom + kFushiMenuGap),
+          reason: '菜单在整枚胶囊之外',
+        );
 
         await tester.tapAt(const Offset(40, 700));
         for (int i = 0; i < 12; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
         expect(find.byType(GlassMenuItem), findsNothing);
-        expect(
-          capsule.morph == null ||
-              capsule.morph!.frameFor(capsule.size) != null,
-          isTrue,
-          reason: '收回后胶囊重新露出',
-        );
         expect(tester.takeException(), isNull);
       });
     }

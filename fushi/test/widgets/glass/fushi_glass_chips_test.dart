@@ -146,11 +146,11 @@ void main() {
         ),
         findsOneWidget,
       );
-      // 选中底是 tonal 容器（chipTheme.selectedColor = secondaryContainer）。
+      // 选中底铺主题色（chipTheme.selectedColor = primary）。
       final BuildContext ctx = tester.element(find.text('selected'));
       expect(
         ChipTheme.of(ctx).selectedColor,
-        Theme.of(ctx).colorScheme.secondaryContainer,
+        Theme.of(ctx).colorScheme.primary,
       );
       // 选中时 RawChip 真把对勾画进前导槽：选中项比未选项宽出对勾槽。
       final double selectedWidth = tester

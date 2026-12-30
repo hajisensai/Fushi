@@ -399,11 +399,11 @@ class MediaServerMetadataSync {
             )
             case final String url when url.isNotEmpty)
           (work.id, kind, url),
-      // 集自己的 Primary 是 16:9 剧照（见 [MediaServerItem.seriesCoverItemId]）。
+      // 与详情页选集一致，优先集 Thumb，缺时取集 Primary。
       if (work.type == MediaServerItemType.series)
         for (final MediaServerLeafRow leaf in leaves)
-          if (browser.coverUrl(leaf.item) case final String url
-              when url.isNotEmpty)
+          if (browser.coverUrl(leaf.item, kind: leaf.item.playbackImageKind)
+              case final String url when url.isNotEmpty)
             (leaf.item.id, VideoMetadataImageKind.thumb, url),
     ];
     final Map<String, Map<VideoMetadataImageKind, String>> urls =

@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoCheckbox;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -68,6 +71,55 @@ void main() {
     expect(value, isTrue);
   });
 
+  testWidgets('checkbox: 点按、键盘可用，键盘焦点有一圈焦点环', (WidgetTester tester) async {
+    bool? value = false;
+    final FocusNode node = FocusNode();
+    addTearDown(node.dispose);
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    addTearDown(
+      () => FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.automatic,
+    );
+    await tester.pumpWidget(
+      host(
+        Center(
+          child: StatefulBuilder(
+            builder: (BuildContext context, StateSetter set) => FushiCheckbox(
+              value: value,
+              focusNode: node,
+              onChanged: (bool? v) => set(() => value = v),
+            ),
+          ),
+        ),
+      ),
+    );
+    final Finder ring = find.descendant(
+      of: find.byType(FushiCheckbox),
+      matching: find.byWidgetPredicate((Widget w) {
+        final Decoration? d = w is DecoratedBox ? w.decoration : null;
+        return d is BoxDecoration && d.shape == BoxShape.circle;
+      }),
+    );
+    await tester.tap(find.byType(FushiSolidCheckMark), warnIfMissed: false);
+    await settle(tester);
+    expect(value, isTrue);
+    node.unfocus();
+    await tester.pump();
+    expect(ring, findsNothing);
+    node.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(ring, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await settle(tester);
+    expect(value, isFalse);
+    expect(
+      tester.getSemantics(find.byType(CupertinoCheckbox)),
+      isSemantics(hasCheckedState: true, isChecked: false),
+    );
+  });
+
   testWidgets('switch: owner rejecting a drag puts the thumb back', (
     WidgetTester tester,
   ) async {
@@ -83,6 +135,41 @@ void main() {
     await settle(tester);
     expect(calls, 1);
     expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('switch: 按住胀出轨道，滑过去拉长、冲过头再回来', (WidgetTester tester) async {
+    bool value = false;
+    await tester.pumpWidget(
+      host(
+        Center(
+          child: StatefulBuilder(
+            builder: (BuildContext context, StateSetter set) => FushiSwitch(
+              value: value,
+              onChanged: (bool v) => set(() => value = v),
+            ),
+          ),
+        ),
+      ),
+    );
+    final Finder control = find.byType(FushiSolidSwitch);
+    Rect thumb() => tester.state<FushiSolidSwitchState>(control).debugThumb;
+    expect(thumb(), const Rect.fromLTWH(2, 2, 38, 24));
+    final TestGesture finger = await tester.startGesture(
+      tester.getCenter(control),
+    );
+    await settle(tester);
+    expect(thumb().height, closeTo(24 * 1.34, 0.1));
+    expect(tester.hasRunningAnimations, isFalse, reason: '按住不动还在跑帧');
+    await finger.up();
+    double furthest = 0;
+    for (int i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      furthest = math.max(furthest, thumb().center.dx);
+    }
+    expect(value, isTrue);
+    expect(furthest, greaterThan(43.1));
+    await settle(tester);
+    expect(thumb(), const Rect.fromLTWH(24, 2, 38, 24));
   });
 
   testWidgets('slider: tap, drag and arrow keys', (WidgetTester tester) async {
@@ -185,7 +272,7 @@ void main() {
         .state<FushiSolidSegmentsState>(find.byType(FushiSolidSegments))
         .debugThumb;
 
-    testWidgets('点按换项：滑块浮起冒出轨道、拉长，停下时压扁回弹，最后落回', (WidgetTester tester) async {
+    testWidgets('点按换项：滑块拉长变薄滑过去，不冒出轨道，最后收回', (WidgetTester tester) async {
       await pump(tester);
       final Rect rest = thumb(tester);
       final double track = tester
@@ -193,21 +280,34 @@ void main() {
           .height;
       await tester.tap(find.text('Three'));
       await tester.pump();
-      double tallest = 0, widest = 0, narrowest = double.infinity;
+      double tallest = 0, thinnest = double.infinity, widest = 0;
       for (int i = 0; i < 90; i++) {
         await tester.pump(const Duration(milliseconds: 16));
         final Rect r = thumb(tester);
-        tallest = r.height > tallest ? r.height : tallest;
-        widest = r.width > widest ? r.width : widest;
-        narrowest = r.width < narrowest ? r.width : narrowest;
+        tallest = math.max(tallest, r.height);
+        thinnest = math.min(thinnest, r.height);
+        widest = math.max(widest, r.width);
       }
-      expect(tallest, greaterThan(track));
-      expect(tallest, lessThan(track + 20));
+      expect(tallest, lessThanOrEqualTo(track));
+      expect(thinnest, lessThan(rest.height - 0.5));
       expect(widest, greaterThan(rest.width * 1.1));
-      expect(narrowest, lessThan(rest.width), reason: '停下时没有压扁回弹');
       await settle(tester);
       expect(thumb(tester).height, closeTo(rest.height, 0.1));
+      expect(thumb(tester).width, closeTo(rest.width, 0.1));
       expect(tester.hasRunningAnimations, isFalse);
+    });
+
+    testWidgets('按住选中块：胀大一点，松手收回', (WidgetTester tester) async {
+      await pump(tester);
+      final Rect rest = thumb(tester);
+      final TestGesture finger = await tester.startGesture(
+        tester.getCenter(find.text('One')),
+      );
+      await settle(tester);
+      expect(thumb(tester).width, greaterThan(rest.width + 4));
+      await finger.up();
+      await settle(tester);
+      expect(thumb(tester).width, closeTo(rest.width, 0.1));
     });
 
     testWidgets('拖过末端还能拽出去一点，松手弹回末段', (WidgetTester tester) async {
@@ -274,9 +374,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       if (thumb().stretch > longest) longest = thumb().stretch;
     }
-    expect(longest, greaterThan(1.05));
+    expect(longest, greaterThan(1.03));
     await settle(tester);
     expect(thumb().lift, closeTo(1, 0.02));
+    await finger.moveBy(const Offset(600, 0));
+    await settle(tester);
+    expect(
+      tester
+          .state<FushiSolidSliderState>(find.byType(FushiSolidSlider))
+          .debugPull,
+      inExclusiveRange(5, 10),
+    );
     expect(thumb().stretch, closeTo(1, 0.02));
     await finger.up();
     await settle(tester);

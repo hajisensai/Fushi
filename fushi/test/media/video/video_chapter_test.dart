@@ -1,7 +1,8 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('parseChapterListJson (TODO-424 / c32 video-36a)', () {
@@ -182,34 +183,47 @@ void main() {
   });
 
   group('chapter first-load readiness guards (TODO-521)', () {
-    final String src = File(
+    const String owner = 'VideoPlayerController';
+    final DartSource controller = DartSource.file(
       'lib/src/media/video/video_player_controller.dart',
-    ).readAsStringSync();
+    );
+    final String src = controller.typeCode(owner);
 
     test('load waits for real duration readiness instead of fixed delay', () {
-      final int loadStart = src.indexOf('Future<void> load({');
-      expect(loadStart, greaterThanOrEqualTo(0));
-      final int loadEnd = src.indexOf(
-        'void _handleCompletedChanged',
-        loadStart,
+      final FunctionBody load = controller.body('load', owner: owner);
+      final FunctionBody started = controller.body(
+        '_afterLoadPlaybackStarted',
+        owner: owner,
       );
-      expect(loadEnd, greaterThan(loadStart));
-      final String loadBody = src.substring(loadStart, loadEnd);
-
+      expect(callsNamed(load, '_afterLoadPlaybackStarted'), isNotEmpty);
       expect(
-        loadBody,
-        contains('_refreshChaptersWhenDurationReady(player, loadToken)'),
+        countExpressions(
+          started,
+          '_refreshChaptersWhenDurationReady(player, loadToken)',
+        ),
+        greaterThan(0),
+        reason: '启动播放后必须等时长就绪再刷新章节',
       );
-      expect(
-        loadBody,
-        isNot(contains('unawaited(refreshChapters())')),
-        reason: 'open() 后立刻读 chapter-list 会复现首次读空竞态',
-      );
-      expect(
-        loadBody,
-        isNot(contains('Future.delayed')),
-        reason: '章节就绪必须由 duration 信号驱动，不能靠固定延迟掩盖竞态',
-      );
+      // 分别检查加载链上的方法，避免切片包含邻近但不相关的方法。
+      for (final String body in <String>[
+        load.toSource(),
+        controller.body('_attachPlaybackStreams', owner: owner).toSource(),
+        started.toSource(),
+        controller
+            .body('_refreshChaptersWhenDurationReady', owner: owner)
+            .toSource(),
+      ]) {
+        expect(
+          body,
+          isNot(contains('unawaited(refreshChapters())')),
+          reason: 'open() 后立刻读 chapter-list 会复现首次读空竞态',
+        );
+        expect(
+          body,
+          isNot(contains('Future.delayed')),
+          reason: '章节就绪必须由 duration 信号驱动，不能靠固定延迟掩盖竞态',
+        );
+      }
     });
 
     test(

@@ -26,6 +26,8 @@ const Map<String, String> _exempt = <String, String>{
       '歌词页「⋯」菜单里的一项，选中后才打开面板',
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showLyricsAvSyncPanel':
       '歌词页「⋯」菜单里的一项，选中后才打开面板',
+  'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showAudiobookVolume':
+      '歌词页「⋯」菜单里的一项，选中后才打开面板',
 };
 
 const String _howToFix =
@@ -151,6 +153,24 @@ class Page {
 }
 '''),
         <String>['Row _open false', 'Row _open true'],
+      );
+    });
+
+    test('把自己的 opensMenu 转给里层控件的，没写 opensMenu 就算漏', () {
+      expect(
+        scan('''
+class Action {
+  final VoidCallback onPressed;
+  final bool opensMenu;
+  Widget toButton() => Inner(onPressed: onPressed, opensMenu: opensMenu);
+}
+class Page {
+  void _open() => showFushiMenu(context: c);
+  Action a() => Action(onPressed: _open);
+  Action b() => Action(onPressed: _open, opensMenu: true);
+}
+'''),
+        <String>['Action _open false', 'Action _open true'],
       );
     });
 

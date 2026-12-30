@@ -630,7 +630,13 @@ extension _VideoEpisode on _VideoFushiPageState {
       if (_videoSidePanel.value != null) {
         _hideVideoSidePanel();
       }
-      _markControlsVisible(false);
+      // 面板浮在播放条上方，播放条全程保持显示（[_syncControlsHold] 按住它）。移动端
+      // 的续命信号不会唤起已隐藏的控制条（手柄 / 键盘打开时），补一次点画面信号。
+      if (_isDesktopVideoControls) {
+        _pokeControlsVisible();
+      } else if (!_mediaKitControlsVisible.value) {
+        _videoSurfaceTapSignal.poke();
+      }
       _focusOwnership.reclaim(FocusReclaimCause.overlayClosed);
     } else {
       _closeEpisodeList();
@@ -670,7 +676,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// [videoPanelEpisodeThumbCandidates] → `videoEpisodeThumbCandidates`）：用户手动
   /// 设置的封面 > 这一集的刮削剧照（[videoFileEpisodeStillImage]，本地文件优先、
   /// 其次远程 URL）> 自动截图 > 合集段回落；首选图加载失败依次回落
-  /// （[VideoEpisodeEntry.coverFallbacks]）。远端集没有剧照，只有 host 封面。
+  /// （[VideoEpisodeEntry.coverFallbacks]）。未入库的远端集没有剧照，只有 host 封面。
   ///
   /// v68 Jellyfin 对齐三件套：
   /// * 集名：集级刮削集名优先（[_PlaylistEpisodeRef.displayTitle]），回落文件名；
@@ -716,16 +722,26 @@ extension _VideoEpisode on _VideoFushiPageState {
     };
     final Map<String, CoverMeta>? coverMeta = _playlistCoverMeta;
     List<ImageProvider> thumbs(_PlaylistEpisodeRef e) {
-      final String? uid = e.bookUid;
+      final String? uid = e.coverUid;
+      // 入库的媒体服务器集有两路图：鉴权 URL 是集剧照，不能盖过手动封面。
+      final bool fromLibrary = e.localCoverUid != null;
       return videoPanelEpisodeThumbCandidates(
         cover: resolveMediaCoverImage(
           kind: MediaKind.video,
           localPath: e.coverPath,
-          remoteUrl: e.coverUrl,
+          remoteUrl: fromLibrary ? null : e.coverUrl,
           remoteFetcher: fetcher,
           remoteCacheKey: e.coverCacheKey,
         ),
-        // 远端集（无 bookUid）没有封面来源表，host 封面就是唯一一张。
+        remoteStill: fromLibrary
+            ? resolveMediaCoverImage(
+                kind: MediaKind.video,
+                remoteUrl: e.coverUrl,
+                remoteFetcher: fetcher,
+                remoteCacheKey: e.coverCacheKey,
+              )
+            : null,
+        // 未入库的远端集没有封面来源表，host 封面就是唯一一张。
         coverIsUserChosen: uid == null
             ? false
             : switch (coverMeta) {
@@ -746,8 +762,20 @@ extension _VideoEpisode on _VideoFushiPageState {
 
     VideoEpisodeEntry entryOf(_PlaylistEpisodeRef e) {
       final List<ImageProvider> images = thumbs(e);
+      final List<VideoFileEpisodeStills> bound =
+          _playlistFileEpisodes[e.coverUid] ?? const <VideoFileEpisodeStills>[];
+      // 媒体服务器入库的集只有「作品名 S02E03 集名」这样的整串标题，集名在绑定的
+      // 分集资料里。一个文件绑多集时没有单一集名，照旧用整串。
+      final String boundTitle = bound.length == 1
+          ? bound.single.title?.trim() ?? ''
+          : '';
+      final int runtimeMinutes = bound.fold<int>(
+        0,
+        (int sum, VideoFileEpisodeStills ep) => sum + (ep.runtimeMinutes ?? 0),
+      );
       return VideoEpisodeEntry(
-        title: e.displayTitle ?? e.title,
+        title: e.displayTitle ?? (boundTitle.isEmpty ? e.title : boundTitle),
+        runtimeMinutes: runtimeMinutes > 0 ? runtimeMinutes : null,
         // 角标集号取**文件名解析值**而非列表下标（BUG-1544）：缺集时下标必然
         // 说谎。远端集无路径 → 退回按标题解析；再解不出由卡片回落顺位号。
         // 播放列表的集号是列表顺位（[_PlaylistEpisodeRef.episodeNumber]），标题里的数字不是。
@@ -789,7 +817,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     List<_PlaylistEpisodeRef> refs,
   ) async {
     final List<String> uids = <String>[
-      for (final _PlaylistEpisodeRef e in refs) ?e.bookUid,
+      for (final _PlaylistEpisodeRef e in refs) ?e.coverUid,
     ];
     if (uids.isEmpty) return;
     final Future<Map<String, CoverMeta>> coverMeta = loadVideoCoverMetaByUid(
@@ -857,8 +885,12 @@ extension _VideoEpisode on _VideoFushiPageState {
     return null;
   }
 
-  /// 剧集列表改为覆盖在**视频底部**的横向轨道：画面继续作为沉浸式背景，不把
-  /// 16:9 视频挤成窄栏。字幕跳转列表仍是 push-aside；两者沿用既有互斥状态。
+  /// 选集面板底边离画面底边的距离：正好落在播放条上方（与字幕避让同一个几何
+  /// 来源）；小窗那一档没有播放条，只留 12。
+  double get _episodePanelBottom => math.max(12, _videoBarBottomReserve());
+
+  /// 剧集列表是浮在**播放条上方**的横向轨道：画面继续作为沉浸式背景，不把
+  /// 16:9 视频挤成窄栏，字幕抬到面板上方（[_subtitleControlsBottomReserve]）。字幕跳转列表仍是 push-aside；两者沿用既有互斥状态。
   ///
   /// 隐藏态留在树里做 slide + fade，经 [FadingChromeGate] 保证不可见层不吃画面点击
   /// **且不可聚焦**（BUG-1301：旧实现只有 [IgnorePointer]，挡不住焦点遍历——手柄
@@ -874,46 +906,68 @@ extension _VideoEpisode on _VideoFushiPageState {
     // M3E 进出场：透明度走 effects 弹簧（不过冲），位移 + 轻微缩放走 spatial
     // 弹簧（带一点回弹）；墨水屏 / 减弱动态效果下 token 时长归零，瞬时到位。
     final FushiMotionScheme motion = context.fushiMotion;
+    final double bottom = _episodePanelBottom;
+    // 定位层铺满播放条以上的区域只为拿到可用高度（面板再让出顶栏，横屏手机上缩小
+    // 剧照而不是压住顶栏）；它自己不吃指针，命中的只有面板。
     return PositionedDirectional(
       start: 0,
       end: 0,
-      bottom: 0,
-      child: FadingChromeGate(
-        visible: visible,
-        duration: motion.effectsDefault.duration,
-        curve: motion.effectsDefault.curve,
-        child: AnimatedSlide(
-          offset: visible ? Offset.zero : const Offset(0, 0.14),
-          duration: motion.spatialDefault.duration,
-          curve: motion.spatialDefault.curve,
-          child: AnimatedScale(
-            scale: visible ? 1 : 0.97,
-            alignment: Alignment.bottomCenter,
-            duration: motion.spatialDefault.duration,
-            curve: motion.spatialDefault.curve,
-            child: _withSidePanelOpaqueCursor(
-              SafeArea(
-                top: false,
-                // 手柄重设计 P3：轨道打开即把焦点领进面板（关闭还给页面焦点），
-                // D-pad 才能选集——本面板常驻挂载靠 FadingChromeGate 显隐，认领
-                // 必须跟 visible 边沿走而非挂载。
-                child: PanelFocusScope(
-                  visible: visible,
-                  restoreFocus: () =>
-                      _focusOwnership.reclaim(FocusReclaimCause.overlayClosed),
-                  child: VideoM3ePanelTheme(
-                    child: VideoEpisodePanel(
-                      key: const ValueKey<String>('video-episode-panel'),
-                      episodes: _episodePanelEntries(),
-                      currentIndex: _currentEpisode,
-                      onTapEpisode: _handleEpisodeListTap,
-                      onClose: _closeEpisodeList,
-                      colorScheme: cs,
-                      title: _episodeListTitle,
-                      emptyHint: _episodeListEmptyHint,
-                      seasonLabelOf: _episodeSeasonLabel,
-                      fontSize: _episodePanelFontSize,
-                      visible: visible,
+      top: 0,
+      bottom: bottom,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) => Align(
+          alignment: Alignment.bottomCenter,
+          child: FadingChromeGate(
+            visible: visible,
+            duration: motion.effectsDefault.duration,
+            curve: motion.effectsDefault.curve,
+            child: AnimatedSlide(
+              offset: visible ? Offset.zero : const Offset(0, 0.14),
+              duration: motion.spatialDefault.duration,
+              curve: motion.spatialDefault.curve,
+              child: AnimatedScale(
+                scale: visible ? 1 : 0.97,
+                alignment: Alignment.bottomCenter,
+                duration: motion.spatialDefault.duration,
+                curve: motion.spatialDefault.curve,
+                child: SafeArea(
+                  top: false,
+                  bottom: false,
+                  child: FushiHeightReporter(
+                    onHeight: (double height) {
+                      if (!mounted || _episodePanelHeight == height) return;
+                      _rebuild(() => _episodePanelHeight = height);
+                    },
+                    // 手柄重设计 P3：轨道打开即把焦点领进面板（关闭还给页面焦点），
+                    // D-pad 才能选集——本面板常驻挂载靠 FadingChromeGate 显隐，认领
+                    // 必须跟 visible 边沿走而非挂载。
+                    child: _withSidePanelOpaqueCursor(
+                      PanelFocusScope(
+                        visible: visible,
+                        restoreFocus: () => _focusOwnership.reclaim(
+                          FocusReclaimCause.overlayClosed,
+                        ),
+                        child: VideoM3ePanelTheme(
+                          child: VideoEpisodePanel(
+                            key: const ValueKey<String>('video-episode-panel'),
+                            episodes: _episodePanelEntries(),
+                            currentIndex: _currentEpisode,
+                            onTapEpisode: _handleEpisodeListTap,
+                            onClose: _closeEpisodeList,
+                            colorScheme: cs,
+                            title: _episodeListTitle,
+                            emptyHint: _episodeListEmptyHint,
+                            seasonLabelOf: _episodeSeasonLabel,
+                            fontSize: _episodePanelFontSize,
+                            visible: visible,
+                            allowNumberGrid: !_liveChannel,
+                            maxHeight: math.max(
+                              0,
+                              box.maxHeight - _subtitleControlsTopReserve(),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),

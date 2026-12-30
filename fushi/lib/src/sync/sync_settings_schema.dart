@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/media/download_tasks/download_execution_host_pref.dart';
 import 'package:clipboard/clipboard.dart';
 import 'package:file_picker/file_picker.dart';
@@ -645,7 +646,7 @@ SettingsDestination buildSyncBackupDestination() {
               ).setBackupMergeSettingsEnabled(value);
             },
           ),
-          // 第三方阅读器的备份：Hoshi Reader（iOS / Android）的 `.hoshi` 书库备份、
+          // 第三方阅读器的备份：Hoshi Reader（iOS / Android）的书库备份、
           // ッツ Ebook Reader 的导出 zip / `ttu-reader-data` 文件夹。书 + 阅读位置 +
           // 统计。五端都给——备份文件本身跨端通用。id 沿用 `sync.hoshi_import`
           // （CLI 已公开的名字，改名会让脚本失效）。
@@ -661,7 +662,7 @@ SettingsDestination buildSyncBackupDestination() {
               params: const <SettingsCliParam>[
                 SettingsCliParam(
                   'value',
-                  help: '备份文件（.hoshi / .zip）或备份文件夹的绝对路径',
+                  help: '备份文件（.hoshi / .hoshi_b / .zip）或备份文件夹的绝对路径',
                   path: true,
                 ),
                 SettingsCliParam(

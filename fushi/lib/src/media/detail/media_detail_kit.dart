@@ -26,6 +26,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem, FushiTopBarOverflowFit;
@@ -54,7 +55,6 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 宽度 ≥ 它时 [MediaDetailLayout] 无条件切两栏。
 const double kMediaDetailTwoPaneMinWidth = 1080;
@@ -1283,10 +1283,10 @@ class _MediaDetailMoreButtonState extends State<MediaDetailMoreButton> {
 // 简介
 // ---------------------------------------------------------------------------
 
-/// 可展开简介：收起时 [collapsedLines] 行，超出至少两行才出「展开 / 收起」；展开用
-/// spring（[AnimatedSize]）。点正文本身也能切换（[selectable] 时只能点按钮，
+/// 可展开简介：收起时 [collapsedLines] 行，超出至少两行才出「展开 / 收起」
+/// （[FushiExpandableText]）。点正文本身也能切换（[selectable] 时只能点按钮，
 /// 正文要留给选词）。
-class MediaDetailSynopsis extends StatefulWidget {
+class MediaDetailSynopsis extends StatelessWidget {
   const MediaDetailSynopsis({
     required this.text,
     super.key,
@@ -1313,90 +1313,23 @@ class MediaDetailSynopsis extends StatefulWidget {
   final bool initiallyExpanded;
 
   @override
-  State<MediaDetailSynopsis> createState() => _MediaDetailSynopsisState();
-}
-
-class _MediaDetailSynopsisState extends State<MediaDetailSynopsis> {
-  late bool _expanded = widget.initiallyExpanded;
-
-  void _toggle() => setState(() => _expanded = !_expanded);
-
-  @override
   Widget build(BuildContext context) {
-    final String text = widget.text.trim();
-    if (text.isEmpty) return const SizedBox.shrink();
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final FushiMotionScheme motion = context.fushiMotion;
-    final int collapsedLines =
-        widget.collapsedLines ??
-        MediaDetailSynopsis.defaultCollapsedLines(context);
-    final TextStyle style = context.fushiType.bodyLarge.copyWith(
-      color: cs.onSurfaceVariant,
-      height: 1.55,
-    );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // 只多出一行时不折叠：收起后只少一行，按钮按了像没反应，还白占一行。
-        final TextPainter painter = TextPainter(
-          text: TextSpan(text: text, style: style),
-          maxLines: collapsedLines + 1,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: constraints.maxWidth);
-        final bool overflows = painter.didExceedMaxLines;
-        painter.dispose();
-        final int? maxLines = overflows && !_expanded ? collapsedLines : null;
-        final Widget body = widget.selectable
-            ? FushiSelectableText(
-                text,
-                key: const ValueKey<String>('media-detail-synopsis-text'),
-                maxLines: maxLines,
-                textAlign: widget.textAlign,
-                style: style,
-              )
-            : Text(
-                text,
-                key: const ValueKey<String>('media-detail-synopsis-text'),
-                maxLines: maxLines,
-                overflow: maxLines == null ? null : TextOverflow.ellipsis,
-                textAlign: widget.textAlign,
-                style: style,
-              );
-        return Column(
-          crossAxisAlignment: widget.textAlign == TextAlign.center
-              ? CrossAxisAlignment.center
-              : CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            AnimatedSize(
-              duration: motion.spatialDefault.duration,
-              curve: motion.spatialDefault.curve,
-              alignment: Alignment.topCenter,
-              child: overflows && !widget.selectable
-                  ? GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _toggle,
-                      child: body,
-                    )
-                  : body,
-            ),
-            if (overflows)
-              FushiTextButton.icon(
-                key: const ValueKey<String>('media-detail-synopsis-toggle'),
-                onPressed: _toggle,
-                icon: AnimatedRotation(
-                  turns: _expanded ? 0.5 : 0,
-                  duration: motion.spatialFast.duration,
-                  curve: motion.spatialFast.curve,
-                  child: const FushiIcon(FushiIcons.expandMore),
-                ),
-                label: Text(
-                  _expanded ? t.collection_collapse : t.collection_expand,
-                ),
-              ),
-          ],
-        );
-      },
+    final String body = text.trim();
+    if (body.isEmpty) return const SizedBox.shrink();
+    return FushiExpandableText(
+      body,
+      style: context.fushiType.bodyLarge.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        height: 1.55,
+      ),
+      collapsedLines: collapsedLines ?? defaultCollapsedLines(context),
+      // 只多出一行时不折叠：收起后只少一行，按了像没反应。
+      minHiddenLines: 2,
+      textAlign: textAlign,
+      selectable: selectable,
+      initiallyExpanded: initiallyExpanded,
+      textKey: const ValueKey<String>('media-detail-synopsis-text'),
+      toggleKey: const ValueKey<String>('media-detail-synopsis-toggle'),
     );
   }
 }

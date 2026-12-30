@@ -4631,9 +4631,6 @@ class AppModel
     await loadedPrefs.settleSrsMiningTargetInstallDefault(
       freshOnboardingPackImport: freshOnboardingPackImport,
     );
-    // 旧内置 BT 站（#2563 删除）→ 用户 BT 站：老用户首次启动迁一次，新装不迁。
-    // 必须在首页首帧写 first_time_setup 之前判、在任何消费方读 btSites 之前跑。
-    await discoveryHost.settleLegacyBuiltinBtSites();
     // 复习默认开之后，新装用户从不经过 [setModuleEnabled] 打开复习，那里「第一次打开
     // 复习时把日界设成凌晨 4 点（与 Anki 一致）」的落点就够不着：在这里补同一条规则。
     // 只在日界从没设过时写（老用户迁移后复习是关的，走不到这里）。

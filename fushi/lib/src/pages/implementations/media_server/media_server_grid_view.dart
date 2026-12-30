@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
@@ -25,7 +26,6 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_error_
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -542,29 +542,17 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
             _blockGrid(tokens, top, prefix)
           else
             _posterGrid(tokens, top, (int _) => _cardDelegate(context, prefix)),
-          if (_loadingMore)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(tokens.spacing.card),
-                child: const FushiLoadingView(compact: true),
+          SliverToBoxAdapter(
+            child: FushiLoadMoreFooter(
+              status: FushiLoadMoreStatus.of(
+                hasMore: _hasMore,
+                loading: _loadingMore,
+                failed: _loadMoreFailed,
               ),
-            )
-          else if (_loadMoreFailed)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(tokens.spacing.card),
-                child: Center(
-                  child: FushiTextButton.icon(
-                    key: const ValueKey<String>('media-server-grid-retry-more'),
-                    onPressed: _retryLoadMore,
-                    icon: const FushiIcon(FushiIcons.refresh),
-                    label: Text(t.retry),
-                  ),
-                ),
-              ),
-            )
-          else
-            SliverToBoxAdapter(child: SizedBox(height: tokens.spacing.section)),
+              onLoadMore: _retryLoadMore,
+              retryKey: const ValueKey<String>('media-server-grid-retry-more'),
+            ),
+          ),
         ],
       ),
     );

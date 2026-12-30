@@ -2205,7 +2205,7 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 查词弹窗 / 查词页底部的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  /// 查词弹窗 / 查词页右侧的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
   bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
 
   Future<void> setPopupNavButtons(bool value) async {
@@ -8755,8 +8755,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 默认站点，由 client 侧
-  /// `normalizeMokuroMoeBaseUrl` 归一；默认地址不写在公共代码里（iOS 不带目录源）。
+  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 没配，漫画来源里不
+  /// 出现这一行；安装包不带默认站点。
   String get mangaOnlineCatalogBaseUrl =>
       prefOf<String>('manga_online_catalog_base_url', '');
 
@@ -8765,7 +8765,7 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Whether the mokuro.moe internet catalog participates in manga browsing.
+  /// Whether the user-configured Mokuro catalog participates in manga browsing.
   /// Defaults to true to preserve the pre-source-toggle behaviour.
   bool get mangaOnlineCatalogEnabled =>
       prefOf<bool>('manga_online_catalog_enabled', true);
@@ -8980,16 +8980,6 @@ class PreferencesRepository extends ChangeNotifier
   /// TODO-1961：内置下载引擎的下载根（新任务落点）。空串 = 未设置 → 用默认根
   /// `<documents>/anime_downloads/content`（与本 key 出现之前逐字节一致）。
   /// 设备本地路径，不进 Profile 快照（见 偏好键登记表 `kFushiPrefRegistry`）。
-  /// 发现页「全部源」聚合排除的**内置**源 id（逗号分隔，默认空）。用户 BT 站
-  /// 展开的发现源各自带 `enabled`，不进这里（旧版默认排除的内置成人站已不存在）。
-  String get discoveryDisabledSources =>
-      prefOf<String>('discovery_disabled_sources', '');
-
-  Future<void> setDiscoveryDisabledSources(String value) async {
-    await setPref('discovery_disabled_sources', value);
-    notifyListeners();
-  }
-
   /// 发现页隐藏 0 做种的种子条目。**默认开**（用户 2026-09-08 拍板；调研里
   /// 交互式 UI 的通行做法是只沉底不隐藏，记录为反对意见）。
   bool get discoveryHideZeroSeeders =>

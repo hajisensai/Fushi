@@ -1124,3 +1124,19 @@ The zone is now resolved once at pointer down
 sideways keeps adjusting what it started with. Null = halves.
 
 Guard: `fushi/test/media/video/video_subtitle_browser_gesture_test.dart`.
+
+## Zero-duration controls fade: `VideoControlsMountState`
+
+`video_controls_fade.dart`, `material.dart`, `material_desktop.dart`.
+
+Fushi passes `controlsTransitionDuration: Duration.zero` on e-ink and with
+reduced motion. An implicit animation with a zero duration calls `onEnd`
+synchronously from `didUpdateWidget`, so the upstream `setState(() => mount =
+false)` there ran during build and asserted ("setState() or markNeedsBuild()
+called during build").
+
+Fork: both control States take `mount` / `visible` from one mixin. When the fade
+has no duration, setting `visible = false` drops `mount` in the same `setState`;
+`onEnd` only acts when there is still something mounted.
+
+Guard: `fushi/test/third_party/media_kit_video_zero_duration_fade_test.dart`.

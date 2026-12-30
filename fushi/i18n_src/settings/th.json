@@ -162,7 +162,7 @@
   "settings_lookup_summary": "พจนานุกรม วิธีค้นหา การแสดงรายการ และป๊อปอัป",
   "settings_lookup_swipe_to_close_hint": "ปัดในแนวนอนบนป๊อปอัปเพื่อปิด",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "ที่อยู่ดัชนีของคลังส่วนขยายมังงะ",
+  "settings_manga_online_base_url_subtitle": "ที่อยู่เว็บไซต์แค็ตตาล็อก Mokuro ที่คุณใช้ เว้นว่างไว้เพื่อซ่อนแค็ตตาล็อก",
   "settings_manga_panel_model_title": "โมเดลช่องการ์ตูน",
   "settings_media_lock_passcode": "รหัสปลดล็อก",
   "settings_media_lock_passcode_hint": "ตั้งหรือเปลี่ยนรหัสผ่านสำหรับแสดงเรื่องที่ล็อกไว้ การเปลี่ยนรหัสจะต้องยืนยันตัวตนก่อน",

@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/manga/extension_management_tile.dart'
@@ -312,7 +313,7 @@ class InstalledOnlineSourceRow extends StatelessWidget {
       Row(
         children: <Widget>[
           // 置顶：钉子图标随 spatial 弹簧展开 / 收起。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: motion.spatialFast.duration,
             curve: motion.spatialFast.curve,
             alignment: AlignmentDirectional.centerStart,

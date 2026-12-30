@@ -45,6 +45,9 @@ enum LyricsControlSlot implements ControlSlotSpec {
 }
 
 enum LyricsControlItem implements ControlItemSpec<LyricsControlSlot> {
+  /// 有声书播放音量。
+  volume('volume'),
+
   /// 倍速面板。
   speed('speed'),
 
@@ -134,7 +137,7 @@ class LyricsControlLayout {
   ) => LyricsControlLayout._(core);
 
   /// 宽屏出厂布局 = 布局化之前 MD3 宽屏的摆法（睡眠定时换成统计计时键）：播放卡
-  /// 工具条 倍速 / 同步 / 计时 / 重播 / 遮罩 / Aa / 歌词动画 / 统计，右上角 书籍模式 / 左右互换，
+  /// 工具条 倍速 / 音量 / 同步 / 计时 / 重播 / 遮罩 / Aa / 歌词动画 / 统计，右上角 书籍模式 / 左右互换，
   /// 「更多」里 进度跳转 / 跳转记录 / 导出当前字幕（存量布局 JSON 缺这几颗时按此
   /// 回填）。
   static final LyricsControlLayout defaults = LyricsControlLayout._(
@@ -143,6 +146,7 @@ class LyricsControlLayout {
       <LyricsControlSlot, List<LyricsControlItem>>{
         LyricsControlSlot.toolbar: <LyricsControlItem>[
           LyricsControlItem.speed,
+          LyricsControlItem.volume,
           LyricsControlItem.avSync,
           LyricsControlItem.studyTimer,
           LyricsControlItem.replayCue,
@@ -186,7 +190,8 @@ class LyricsControlLayout {
           LyricsControlItem.visualizer,
           LyricsControlItem.positionJump,
           LyricsControlItem.jumpHistory,
-          // 音画同步：窄屏顶栏胶囊与播放卡头行都没有空位，出厂收在「更多」。
+          // 音量与音画同步：窄屏顶栏胶囊与播放卡头行都没有空位，出厂收在「更多」。
+          LyricsControlItem.volume,
           LyricsControlItem.avSync,
         ],
       },

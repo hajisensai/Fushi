@@ -41,6 +41,7 @@
   "kavita_name_hint": "任意。既定ではホスト名を使用します",
   "kavita_name_label": "名前",
   "kavita_progress_conflict_body": "このデバイスはセクション ${local}、Kavita サーバーはセクション ${server} にあります。どちらを残しますか？",
+  "kavita_progress_conflict_paused": "今回は進捗を Kavita に同期しません。次に開いたときにもう一度確認します",
   "kavita_progress_conflict_title": "読書の進捗が異なります",
   "kavita_progress_conflict_use_local": "このデバイスを残す",
   "kavita_progress_conflict_use_server": "Kavita を使用",

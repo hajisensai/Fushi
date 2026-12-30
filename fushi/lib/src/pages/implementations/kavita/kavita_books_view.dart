@@ -13,6 +13,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
@@ -106,7 +107,7 @@ class _KavitaBooksViewState extends ConsumerState<KavitaBooksView> {
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final ScrollPosition position = _scroll.position;
-    if (position.pixels >= position.maxScrollExtent - 600) {
+    if (_error == null && position.pixels >= position.maxScrollExtent - 600) {
       unawaited(_loadMore());
     }
   }
@@ -312,47 +313,64 @@ class _KavitaBooksViewState extends ConsumerState<KavitaBooksView> {
         return FushiRefreshIndicator(
           onRefresh: _reload,
           child: FushiEntranceScope(
-            child: GridView.builder(
+            child: CustomScrollView(
               controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                childAspectRatio: 0.62,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-              ),
-              itemCount: visible.length,
-              itemBuilder: fushiStaggeredItemBuilder((
-                BuildContext context,
-                int index,
-              ) {
-                final KavitaSeries series = visible[index];
-                return FushiCard(
-                  key: ValueKey<String>('kavita_book_${series.id}'),
-                  padding: EdgeInsets.zero,
-                  onTap: () => _openSeries(server, series),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Expanded(
-                        child: KavitaSeriesCover(
-                          api: _api(server),
-                          server: server,
-                          series: series,
+              slivers: <Widget>[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      childAspectRatio: 0.62,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                    ),
+                    itemCount: visible.length,
+                    itemBuilder: fushiStaggeredItemBuilder((
+                      BuildContext context,
+                      int index,
+                    ) {
+                      final KavitaSeries series = visible[index];
+                      return FushiCard(
+                        key: ValueKey<String>('kavita_book_${series.id}'),
+                        padding: EdgeInsets.zero,
+                        onTap: () => _openSeries(server, series),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Expanded(
+                              child: KavitaSeriesCover(
+                                api: _api(server),
+                                server: server,
+                                series: series,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Text(
+                                series.displayName,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Text(
-                          series.displayName,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
+                      );
+                    }),
                   ),
-                );
-              }),
+                ),
+                if (_hasMore || _loading)
+                  SliverToBoxAdapter(
+                    child: FushiLoadMoreFooter(
+                      status: FushiLoadMoreStatus.of(
+                        hasMore: _hasMore,
+                        loading: _loading,
+                        failed: _error != null,
+                      ),
+                      onLoadMore: () => unawaited(_loadMore()),
+                    ),
+                  ),
+              ],
             ),
           ),
         );

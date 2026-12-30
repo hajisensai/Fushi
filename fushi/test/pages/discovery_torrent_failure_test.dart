@@ -8,7 +8,6 @@ import 'package:http/http.dart' as http;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/discovery_host.dart';
@@ -60,7 +59,7 @@ void main() {
         ),
       );
       final String selection = discoveryTorrentResolveFailureMessage(
-        const CoreAudioFileMatchException(
+        const DiscoveryTorrentSelectionException(
           'Multiple torrent files match volume',
         ),
       );

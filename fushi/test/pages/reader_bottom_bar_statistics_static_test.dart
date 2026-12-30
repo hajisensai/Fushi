@@ -177,15 +177,16 @@ void main() {
       final String bar = _member(
         src,
         '  Widget _buildAudiobookBar() {',
-        '  Widget? _buildAudiobookBarTrailing() {',
+        '  Widget _buildAudiobookBarTrailing(AudiobookPlayerController ctrl) {',
       );
-      expect(bar, contains('trailing: _buildAudiobookBarTrailing(),'));
+      expect(bar, contains('trailing: _buildAudiobookBarTrailing(ctrl),'));
       final String trailing = _member(
         src,
-        '  Widget? _buildAudiobookBarTrailing() {',
+        '  Widget _buildAudiobookBarTrailing(AudiobookPlayerController ctrl) {',
         '  /// 小说页的窗口全屏切换',
       );
       expect(trailing, contains('_bottomSlotBarButtons('));
+      expect(trailing, contains('_volumeAction(ctrl, anchor)'));
       final String slots = _member(
         src,
         '  List<Widget> _bottomSlotBarButtons(',
@@ -205,6 +206,7 @@ void main() {
         '  void _openReadingStatistics() {',
       );
       expect(floating, contains('omitKeys: _audiobookKeysInBottomSlots(),'));
+      expect(floating, contains('_volumeAction(ctrl, anchor)'));
       expect(
         floating,
         contains(

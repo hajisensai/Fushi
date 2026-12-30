@@ -170,6 +170,13 @@ final class ReaderPageTurnController {
   /// 淡入结束（`AnimatedOpacity.onEnd`）。
   void endChapterFadeIn() => _chapterFadeInPending = false;
 
+  /// 换章遮罩没有淡出时长（墨水屏 / 减弱动态效果）：内容就绪即收尾，不等 `onEnd`——
+  /// 零时长的 `onEnd` 在构建途中同步触发，那时不能再标脏页面。
+  void finishChapterTransitionWithoutFade() {
+    endChapterFadeIn();
+    discardTransitionSnapshot();
+  }
+
   // ── 翻页动画开关 ─────────────────────────────────────────────────
 
   bool? _pageTurnMotion;

@@ -7070,12 +7070,12 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
       },
       // Claude Code 的用户级钩子目录 ~/.claude/hooks，不是 git 的钩子目录。
       'tool/claude_hooks/ci_red_watch.mjs': <String, String>{
-        "const installedIn = (claudeDir) => path.join(claudeDir, "
+        'const installedIn = (claudeDir) => path.join(claudeDir, '
                 "'hooks', HOOK_FILE);":
             'Claude Code 的钩子目录',
       },
       'tool/claude_hooks/install_ci_red_sweep.ps1': <String, String>{
-        r"$script = Join-Path $env:USERPROFILE "
+        r'$script = Join-Path $env:USERPROFILE '
                 r"'.claude\hooks\ci_red_watch.mjs'":
             'Claude Code 的钩子目录',
       },

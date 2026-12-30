@@ -395,15 +395,15 @@ void main() {
     ]);
   });
 
-  // 反馈 80S7Esbdec：shinnku 后端是字符级模糊匹配，搜「ユリアリス」会把
+  // 反馈 80S7Esbdec：fuzzy 后端是字符级模糊匹配，搜「ユリアリス」会把
   // 零散命中 リ / ア / ス 的条目原样透传。聚合层统一按相关度重排（不删条目，
   // 折叠交给 UI），所有消费方（发现页 / AI 下载 / ctl）同一口径。
   test('搜索结果在每个分片内按相关度稳定重排，不删条目、不跨源混排', () async {
-    final _FakeSource shinnku = _FakeSource(
-      id: 'shinnku',
+    final _FakeSource fuzzy = _FakeSource(
+      id: 'fuzzy',
       priority: 1,
       capabilities: novelSearch,
-      onSearch: (DiscoveryRequest _) async => _pageOf('shinnku', <String>[
+      onSearch: (DiscoveryRequest _) async => _pageOf('fuzzy', <String>[
         '天文時計のアリア',
         'ユニオリズム',
         'ユリアリス.7z',
@@ -418,7 +418,7 @@ void main() {
           _pageOf('alist', <String>['ユリアリス']),
     );
     final MediaDiscoveryService service = MediaDiscoveryService(
-      sources: <MediaDiscoverySource>[shinnku, alist],
+      sources: <MediaDiscoverySource>[fuzzy, alist],
     );
 
     final DiscoveryAggregateResult result = await service.load(

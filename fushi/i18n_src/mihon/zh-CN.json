@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "此平台暂不支持 Mihon 扩展。",
   "mihon_signer_fingerprint": "签名者 SHA-256",
   "mihon_signer_trust_title": "信任扩展签名者？",
-  "mihon_source_browse_mokuro": "内置 Mokuro 目录",
+  "mihon_source_browse_mokuro": "Mokuro 目录",
   "mihon_source_clear_data": "清除来源数据",
   "mihon_source_clear_data_hint": "清除该来源的偏好与 Cookie，不会卸载扩展。",
   "mihon_source_empty": "没有已启用的漫画源。请先安装并启用漫画扩展。",

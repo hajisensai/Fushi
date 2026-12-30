@@ -33,6 +33,7 @@ void main() {
         LyricsControlLayout.defaults.itemsIn(LyricsControlSlot.toolbar),
         <LyricsControlItem>[
           LyricsControlItem.speed,
+          LyricsControlItem.volume,
           LyricsControlItem.avSync,
           LyricsControlItem.studyTimer,
           LyricsControlItem.replayCue,
@@ -91,11 +92,12 @@ void main() {
         fallback: LyricsControlLayout.compactDefaults,
       );
       expect(decoded, custom);
-      // 出厂「更多」里已有歌词动画 / 进度跳转 / 跳转记录 / 同步，挪进来的重播排在其后。
+      // 出厂「更多」里已有歌词动画 / 进度跳转 / 跳转记录 / 音量 / 同步，挪进来的重播排在其后。
       expect(decoded.itemsIn(LyricsControlSlot.overflow), <LyricsControlItem>[
         LyricsControlItem.visualizer,
         LyricsControlItem.positionJump,
         LyricsControlItem.jumpHistory,
+        LyricsControlItem.volume,
         LyricsControlItem.avSync,
         LyricsControlItem.replayCue,
       ]);
@@ -132,6 +134,7 @@ void main() {
       expect(partial.itemsIn(LyricsControlSlot.toolbar), <LyricsControlItem>[
         LyricsControlItem.speed,
         LyricsControlItem.mask,
+        LyricsControlItem.volume,
         LyricsControlItem.avSync,
         LyricsControlItem.visualizer,
       ]);
@@ -179,6 +182,7 @@ void main() {
           LyricsControlItem.visualizer,
           LyricsControlItem.positionJump,
           LyricsControlItem.jumpHistory,
+          LyricsControlItem.volume,
           LyricsControlItem.avSync,
         ],
       );
@@ -474,96 +478,102 @@ void main() {
     }
   }
 
-  // 音画同步键（反馈 G5xYgLcp4p）：四种外观在宽 / 窄屏都能摆出，点下去把按钮锚点
-  // 交给页面（页面弹同步面板）；宿主没接回调时不画。
-  LyricsControlLayout syncOnTop(LyricsControlLayout base) {
-    LyricsControlLayout out = base;
-    for (final LyricsControlItem item in <LyricsControlItem>[
-      LyricsControlItem.mask,
-      LyricsControlItem.typography,
-      LyricsControlItem.statistics,
-      LyricsControlItem.replayCue,
-      LyricsControlItem.studyTimer,
-    ]) {
-      out = _moved(out, item, LyricsControlSlot.hidden);
+  // 音量键与音画同步键（反馈 G5xYgLcp4p）：四种外观在宽 / 窄屏都能摆出，点下去把按钮锚点
+  // 交给页面弹出对应面板；宿主没接回调时不画。
+  for (final LyricsControlItem panelItem in <LyricsControlItem>[
+    LyricsControlItem.avSync,
+    LyricsControlItem.volume,
+  ]) {
+    final bool volume = panelItem == LyricsControlItem.volume;
+    LyricsControlLayout panelOnTop(LyricsControlLayout base) {
+      LyricsControlLayout out = base;
+      for (final LyricsControlItem item in <LyricsControlItem>[
+        LyricsControlItem.mask,
+        LyricsControlItem.typography,
+        LyricsControlItem.statistics,
+        LyricsControlItem.replayCue,
+        LyricsControlItem.studyTimer,
+      ]) {
+        out = _moved(out, item, LyricsControlSlot.hidden);
+      }
+      return _moved(out, panelItem, LyricsControlSlot.top);
     }
-    return _moved(out, LyricsControlItem.avSync, LyricsControlSlot.top);
-  }
 
-  for (final MapEntry<String, LyricsPlayerDesign> d in allDesigns.entries) {
-    for (final MapEntry<String, Size> s in sizes.entries) {
-      testWidgets('${d.key} ${s.key}：同步键可摆出，点下去交出锚点；无回调不画', (
-        WidgetTester tester,
-      ) async {
-        final List<LyricsMenuAnchor> anchors = <LyricsMenuAnchor>[];
-        Future<void> pump({required bool wired}) async {
-          tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize = s.value;
-          addTearDown(tester.view.reset);
-          await tester.pumpWidget(
-            MaterialApp(
-              home: Scaffold(
-                body: Builder(
-                  builder: (BuildContext context) => d.value.buildChrome(
-                    context,
-                    LyricsPlayerData(
-                      title: '四つ子ぐらし',
-                      cover: null,
-                      isPlaying: false,
-                      speed: 1,
-                      lyricsMasked: false,
-                      clock: _FakeClock(),
-                      wideControls: syncOnTop(LyricsControlLayout.defaults),
-                      compactControls: syncOnTop(
-                        LyricsControlLayout.compactDefaults,
-                      ),
-                    ),
-                    LyricsPlayerCallbacks(
-                      onClose: () {},
-                      onPlayPause: () {},
-                      onPreviousCue: () {},
-                      onNextCue: () {},
-                      onSeek: (_) {},
-                      onToggleMask: () {},
-                      onOpenStatistics: () {},
-                      onSpeedChanged: (_) {},
-                      onMore: (_) {},
-                      onTapBackground: () {},
-                      onAvSyncPanel: wired ? anchors.add : null,
-                    ),
-                    size: s.value,
-                    padding: EdgeInsets.zero,
-                    lyricsRect: d.value.lyricsRect(
+    for (final MapEntry<String, LyricsPlayerDesign> d in allDesigns.entries) {
+      for (final MapEntry<String, Size> s in sizes.entries) {
+        testWidgets('${d.key} ${s.key}：$panelItem 可摆出，点下去交出锚点；无回调不画', (
+          WidgetTester tester,
+        ) async {
+          final List<LyricsMenuAnchor> anchors = <LyricsMenuAnchor>[];
+          Future<void> pump({required bool wired}) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = s.value;
+            addTearDown(tester.view.reset);
+            await tester.pumpWidget(
+              MaterialApp(
+                home: Scaffold(
+                  body: Builder(
+                    builder: (BuildContext context) => d.value.buildChrome(
                       context,
-                      s.value,
-                      EdgeInsets.zero,
+                      LyricsPlayerData(
+                        title: '四つ子ぐらし',
+                        cover: null,
+                        isPlaying: false,
+                        speed: 1,
+                        lyricsMasked: false,
+                        clock: _FakeClock(),
+                        wideControls: panelOnTop(LyricsControlLayout.defaults),
+                        compactControls: panelOnTop(
+                          LyricsControlLayout.compactDefaults,
+                        ),
+                      ),
+                      LyricsPlayerCallbacks(
+                        onClose: () {},
+                        onPlayPause: () {},
+                        onPreviousCue: () {},
+                        onNextCue: () {},
+                        onSeek: (_) {},
+                        onToggleMask: () {},
+                        onOpenStatistics: () {},
+                        onSpeedChanged: (_) {},
+                        onMore: (_) {},
+                        onTapBackground: () {},
+                        onAvSyncPanel: wired && !volume ? anchors.add : null,
+                        onVolumePanel: wired && volume ? anchors.add : null,
+                      ),
+                      size: s.value,
+                      padding: EdgeInsets.zero,
+                      lyricsRect: d.value.lyricsRect(
+                        context,
+                        s.value,
+                        EdgeInsets.zero,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+            );
+            await tester.pump(const Duration(seconds: 1));
+          }
+
+          final ValueKey<String> panelKey = ValueKey<String>(
+            volume ? 'lyrics_volume_button' : 'lyrics_av_sync_button',
           );
-          await tester.pump(const Duration(seconds: 1));
-        }
+          await pump(wired: true);
+          expect(find.byKey(panelKey), findsOneWidget);
+          await tester.tap(find.byKey(panelKey));
+          await tester.pump();
+          expect(anchors, hasLength(1));
+          expect(anchors.single.rect.isEmpty, isFalse, reason: '面板要锚在按钮上');
 
-        const ValueKey<String> syncKey = ValueKey<String>(
-          'lyrics_av_sync_button',
-        );
-        await pump(wired: true);
-        expect(find.byKey(syncKey), findsOneWidget);
-        await tester.tap(find.byKey(syncKey));
-        await tester.pump();
-        expect(anchors, hasLength(1));
-        expect(anchors.single.rect.isEmpty, isFalse, reason: '面板要锚在按钮上');
-
-        await pump(wired: false);
-        expect(find.byKey(syncKey), findsNothing);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-      });
+          await pump(wired: false);
+          expect(find.byKey(panelKey), findsNothing);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        });
+      }
     }
   }
-
   // 导出当前字幕（反馈 iUtGmIlZiD）：四种外观在宽 / 窄屏都能摆出、点得动；宿主没接
   // 回调时不画。经典两套的窄屏出厂就摆在播放卡工具条（手机右下角那一格）。
   LyricsControlLayout exportOnTop(LyricsControlLayout base) {

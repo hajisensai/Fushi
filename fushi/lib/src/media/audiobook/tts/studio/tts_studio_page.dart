@@ -3111,7 +3111,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       ),
       subtitle: Text(
         '${t.audiobook_studio_heard(text: flag.heard)}'
-        ' · ${(flag.similarity * 100).round()}%',
+        ' · ${(flag.similarity * 100).round()}%'
+        '${flag.tailVocalization ? ' · ${t.audiobook_studio_tail_vocalization}' : ''}',
       ),
       onTap: () => _toggleRegen(flag.sentence),
       trailing: Row(

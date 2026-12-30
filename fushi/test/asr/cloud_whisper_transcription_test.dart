@@ -268,7 +268,18 @@ void main() {
           variant: AsrEncoderVariant.int8,
           preference: AsrAccelerationPreference.auto,
         );
-        final List<AsrTranscribeEvent> events = await running.run().toList();
+        final CloudWhisperRunningTranscription cloud =
+            running as CloudWhisperRunningTranscription;
+        final List<AsrTranscribeEvent> events = <AsrTranscribeEvent>[];
+        final List<AsrTranscribedSegment> live = <AsrTranscribedSegment>[];
+        await for (final AsrTranscribeEvent event in running.run()) {
+          events.add(event);
+          if (event is AsrTranscribeProgressEvent) {
+            live.addAll(cloud.segmentsSince(live.length));
+          }
+        }
+        expect(live, hasLength(6));
+        expect(live[2].startMs, greaterThan(live[1].startMs));
         await running.dispose();
         final AsrTranscribeFinishedEvent done = events
             .whereType<AsrTranscribeFinishedEvent>()

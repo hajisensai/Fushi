@@ -29,7 +29,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 
-/// 「第三方导入」页：选第三方阅读器的备份（Hoshi `.hoshi`、ッツ 导出 zip，或解压 /
+/// 「第三方导入」页：选第三方阅读器的备份（Hoshi 书库、ッツ 导出 zip，或解压 /
 /// 从云盘下载的备份文件夹）→ 扫描并预览 → 逐本导入书、阅读位置与统计 → 结果报告。落库逻辑全在 [ExternalReaderImportService]，
 /// 本页只管选文件、展示与进度；导入结束自己失效书库相关 provider。
 class ExternalReaderImportPage extends ConsumerStatefulWidget {
@@ -201,7 +201,7 @@ class _ExternalReaderImportPageState
         ? await debugPick()
         : await pickSystemFilePath(
             context: context,
-            allowedExtensions: const <String>{'hoshi', 'zip'},
+            allowedExtensions: kExternalReaderBackupExtensions,
           );
     if (path == null || !mounted) return;
     _discardStagedFolder();
@@ -338,7 +338,7 @@ class _ExternalReaderImportPageState
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<Widget> sections = <Widget>[
-      // 起点卡：怎么拿到 .hoshi 备份 + 选文件（tonal，扫描 / 导入中禁用）。
+      // 起点卡：如何导出备份 + 选文件（tonal，扫描 / 导入中禁用）。
       FushiCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -361,7 +361,7 @@ class _ExternalReaderImportPageState
               ],
             ),
             SizedBox(height: tokens.spacing.card),
-            // 备份可以是一个文件（zip / .hoshi），也可以是解压 / 从云盘下载的文件夹。
+            // 备份可以是一个文件，也可以是解压 / 从云盘下载的文件夹。
             Wrap(
               alignment: WrapAlignment.end,
               spacing: tokens.spacing.gap,

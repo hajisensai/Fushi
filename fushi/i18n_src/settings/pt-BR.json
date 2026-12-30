@@ -162,7 +162,7 @@
   "settings_lookup_summary": "Dicionários, métodos de consulta, exibição das entradas e pop-up",
   "settings_lookup_swipe_to_close_hint": "Deslize horizontalmente no pop-up para fechá-lo",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "Endereço do índice do repositório de extensões de mangá",
+  "settings_manga_online_base_url_subtitle": "Endereço do site de catálogo Mokuro que você usa. Deixe vazio para ocultar o catálogo.",
   "settings_manga_panel_model_title": "Modelo de quadros",
   "settings_media_lock_passcode": "Senha de desbloqueio",
   "settings_media_lock_passcode_hint": "Define ou altera a senha para mostrar títulos bloqueados. Para alterá-la, é preciso verificar antes.",

@@ -32,7 +32,7 @@ import 'package:fushi/src/media/online/host/online_sources_section.dart';
 /// - [OnlineSourcesSection.stores]：Mihon 扩展仓库；
 /// - [OnlineSourcesSection.extensions]：可装扩展目录 + 已装扩展启停 / 卸载 +
 ///   导入本地 APK；
-/// - [OnlineSourcesSection.sources]：内置 mokuro.moe 与扩展提供的源并列（启停 /
+/// - [OnlineSourcesSection.sources]：用户填了地址的 Mokuro 目录与扩展提供的源并列（启停 /
 ///   排序 / 偏好 / 清数据 / 置顶，[MihonInstalledSourcesSection]）；点已启用的
 ///   行进该源的浏览页，与小说 / 视频域同一交互。
 ///
@@ -93,7 +93,7 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
     );
   }
 
-  /// 点内置的 mokuro.moe 行进它的目录（与漫画发现页的入口同一个视图）。
+  /// 点 Mokuro 目录行进它的目录（与漫画发现页的入口同一个视图）。
   void _openMokuro() {
     final AppModel appModel = ref.read(appProvider);
     Navigator.of(context).push(
@@ -124,7 +124,7 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
     final bool onlineSourcesAvailable =
         StoreRestrictedCapability.onlineMangaSource.isAvailable;
     // 域说明讲的是 Mihon 扩展：只在宿主真可用时出（组合门）。合规允许但本平台没有
-    // 宿主时这一域照样出现（内置 mokuro.moe），扩展相关的节换成 [_unavailableNote]，
+    // 宿主时这一域照样出现（Mokuro 目录不需要宿主），扩展相关的节换成 [_unavailableNote]，
     // 顶部不再介绍一个用不了的扩展生态。
     final bool hostAvailable = OnlineSourceKind.manga.isAvailable;
     final OnlineSourcesSection section = widget.section;
@@ -146,12 +146,9 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
           MihonInstalledSourcesSection(
             key: const ValueKey<String>('manga_mihon_sources'),
             manager: manager,
-            // 内置在线源与扩展提供的源同节同级：mokuro.moe 是个网站，不是本地
+            // Mokuro 目录与扩展提供的源同节同级：它是个网站，不是本地
             // 扫描根（BUG-1431）。
-            leading: <Widget>[
-              MokuroMoeSourceRow(onOpen: _openMokuro),
-              const SizedBox(height: 8),
-            ],
+            leading: <Widget>[MokuroMoeSourceRow(onOpen: _openMokuro)],
             onOpenSource: _openMihonSource,
             emptyLabel: t.manga_online_sources_empty,
             onBrowseExtensions: () =>
@@ -163,7 +160,6 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 MokuroMoeSourceRow(onOpen: _openMokuro),
-                const SizedBox(height: 8),
                 _unavailableNote(),
               ],
             ),

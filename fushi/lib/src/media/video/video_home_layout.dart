@@ -533,12 +533,16 @@ class VideoFileEpisodeStills {
     required this.episodeNumber,
     required this.runtimeMinutes,
     required this.stills,
+    this.title,
   });
 
   final int episodeId;
   final int? seasonNumber;
   final int episodeNumber;
   final int? runtimeMinutes;
+
+  /// 刮削到的集名；null = 资料里没有。
+  final String? title;
 
   /// 这一集自己的图（未筛 kind，[resumedFileEpisodeStills] 里过 [orderedEpisodeStills]）。
   final List<VideoMetadataImageRow> stills;

@@ -1231,6 +1231,21 @@ void main() {
   });
 
   group('toRemoteVideoInfo', () {
+    test('BUG-6880 Emby 只有 Thumb 的集也向播放器提供详情页缩略图', () {
+      final JellyfinVideoClient c = _client(
+        _Router((_) => _json(<String, Object?>{})).client,
+      );
+      const MediaServerItem item = MediaServerItem(
+        id: 'ep',
+        name: 'Episode',
+        type: MediaServerItemType.episode,
+        hasThumb: true,
+      );
+      final RemoteVideoInfo info = c.toRemoteVideoInfo(item);
+      expect(info.hasCover, isTrue);
+      expect(info.coverUrl, contains('/Items/ep/Images/Thumb?'));
+    });
+
     test('单集：标题与 JellyfinItem.displayTitle 同口径、剧名折叠合集、封面 720、断点', () async {
       final Map<String, Object?> json = _episode(
         'ep2',

@@ -72,6 +72,9 @@ class SchedRemoteNodeState {
   String? flutterVersion;
   int? memTotalMb;
 
+  /// SchedProbe.ownPlatformOnly of the last probe.
+  bool ownPlatformOnly = false;
+
   /// What its last probe that said so found it would have available with
   /// no fushi work on it (SchedProbe.memIdleMb), and when that probe came
   /// back: the node's room (sched_model.dart schedRemoteRoomMb) goes by it
@@ -152,6 +155,7 @@ class SchedRemoteNodeState {
     'unhealthyWhy': unhealthyWhy,
     'flutterVersion': flutterVersion,
     'memTotalMb': memTotalMb,
+    'ownPlatformOnly': ownPlatformOnly,
     'memIdleMb': memIdleMb,
     'memIdleUs': memIdleUs,
     'lastProbeUs': lastProbeUs,
@@ -220,6 +224,7 @@ class SchedRemoteNodeState {
       ..memTotalMb = data['memTotalMb'] is int
           ? data['memTotalMb'] as int
           : null
+      ..ownPlatformOnly = data['ownPlatformOnly'] == true
       ..memIdleMb = data['memIdleMb'] is int ? data['memIdleMb'] as int : null
       ..memIdleUs = integer('memIdleUs')
       ..lastProbeUs = integer('lastProbeUs')

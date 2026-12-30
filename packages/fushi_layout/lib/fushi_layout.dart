@@ -7,6 +7,8 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 
+part 'highlight.dart';
+
 typedef FlVersion = ({int document, int revision});
 typedef FlTap = void Function(FlVersion version, Offset cssPoint);
 
@@ -145,60 +147,6 @@ final class FlRaster {
   late final Rect limits;
   late final Size size;
   late final double dpr;
-}
-
-/// 仅接收 fl_host.overlay_commands 的平面高亮子集。一个层一次合成，重叠不加深。
-final class FlOverlay {
-  FlOverlay._(this.version, this._layers);
-  final FlVersion version;
-  final List<({Color color, Path path})> _layers;
-
-  factory FlOverlay.fromCommands(FlVersion version, List<dynamic> commands) {
-    final List<({Color color, Path path})> layers = [];
-    Path? path;
-    Color? color;
-    double opacity = 0;
-    for (final dynamic op in commands) {
-      switch (op) {
-        case {'op': 'push', 'opacity': num alpha}
-            when path == null && alpha >= 0 && alpha <= 1:
-          opacity = alpha.toDouble();
-          path = Path();
-          color = null;
-        case {
-              'op': 'box',
-              'rect': {'x': num x, 'y': num y, 'width': num w, 'height': num h},
-              'color': [int r, int g, int b, 255],
-            }
-            when path != null:
-          if (![x, y, w, h, x + w, y + h].every((num n) => n.isFinite) ||
-              w < 0 ||
-              h < 0 ||
-              [r, g, b].any((int n) => n < 0 || n > 255)) {
-            throw const FormatException('高亮矩形或颜色无效');
-          }
-          final Color next = Color.fromARGB((255 * opacity).round(), r, g, b);
-          if (color != null && color != next)
-            throw const FormatException('同层颜色不一致');
-          color = next;
-          path.addRect(
-            Rect.fromLTWH(
-              x.toDouble(),
-              y.toDouble(),
-              w.toDouble(),
-              h.toDouble(),
-            ),
-          );
-        case {'op': 'pop'} when path != null && color != null:
-          layers.add((color: color, path: path));
-          path = null;
-        default:
-          throw const FormatException('高亮命令序列无效');
-      }
-    }
-    if (path != null) throw const FormatException('高亮图层未闭合');
-    return FlOverlay._(version, layers);
-  }
 }
 
 class FlView extends StatefulWidget {

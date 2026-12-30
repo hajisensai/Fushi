@@ -7,6 +7,8 @@ import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
+import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
+    show FushiHeightReporter;
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -1065,6 +1067,7 @@ class _PlaylistEpisodeRef {
     this.coverPath,
     this.coverUrl,
     this.coverCacheKey,
+    this.localCoverUid,
     this.completed = false,
     this.started = false,
     this.progress,
@@ -1111,6 +1114,10 @@ class _PlaylistEpisodeRef {
 
   /// 远端封面的稳定磁盘缓存键（用 `RemoteVideoInfo.id`）。
   final String? coverCacheKey;
+
+  /// 远端连播的本地取图身份，不参与换集或进度键计算。
+  final String? localCoverUid;
+  String? get coverUid => localCoverUid ?? bookUid;
 
   /// 看完 / 在看（本地集：`completedAt` / `lastPositionMs`；远端集无口径恒
   /// false）。剧集面板右上角标（Jellyfin played 勾）的数据源——轨道组件本就
@@ -2138,11 +2145,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// - [_controlsHoldJumpPanel]：「跳转记录」面板开着——面板期间控制条保持显示
   ///   （所有者 2026-11-02 定稿：面板与进度条刻度对照着看）；
   /// - [_controlsHoldPopoverPress]：音量 / 倍速轻浮层里有指针按着（拖滑条，BUG-4250）
-  ///   ——拖动发的是 move 不是 hover，没有任何东西续命，控制条到点淡出、浮层随之关掉。
+  ///   ——拖动发的是 move 不是 hover，没有任何东西续命，控制条到点淡出、浮层随之关掉；
+  /// - [_episodeListVisible]：选集面板开着——面板贴着播放条上沿，播放条跟着留住。
   final ValueNotifier<bool> _controlsHeld = ValueNotifier<bool>(false);
   bool _controlsHoldMenuOpen = false;
   bool _controlsHoldJumpPanel = false;
   bool _controlsHoldPopoverPress = false;
+
+  /// 选集面板最近一次排版的高度（[FushiHeightReporter] 上报），字幕据此抬到面板上方。
+  double _episodePanelHeight = 0;
 
   /// Apple 桌面行内进度条拖动中（[_VideoAppleChrome._appleInlineSeekLaneContent]）：
   /// 那条进度条不在 fork 控制条状态里，拖动期间由这里按住控制条。
@@ -3345,11 +3356,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 最近一次按在查词浮层 barrier 上的指针类型（[_onDismissBarrierTap] 只拿得到坐标）。
   PointerDeviceKind _barrierPointerKind = PointerDeviceKind.touch;
 
-  /// media_kit 控制条此刻收不收画面上的指针（沉浸锁 / 侧栏 / 选集列表 / 编辑态拦截）。
+  /// media_kit 控制条此刻收不收画面上的指针（沉浸锁 / 侧栏 / 编辑态拦截）。
   bool get _videoControlsIgnorePointers =>
       _immersiveLocked.value ||
       _videoSidePanel.value != null ||
-      _episodeListVisible.value ||
       _videoControlEditMode.value;
 
   void _forwardSubtitleTapToControls() {
@@ -4749,6 +4759,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 不拼接）。
     _subtitleListVisible.addListener(_logSubtitleListToggleForDiag);
     _episodeListVisible.addListener(_applyControlsVisibilityFromMediaKit);
+    _episodeListVisible.addListener(_syncControlsHold);
     // 聊天回放栏与字幕列表同为推挤式侧栏：进 [_hasVideoOverlay]（光标策略）。
     _liveChatVisible.addListener(_applyControlsVisibilityFromMediaKit);
     _videoControlEditMode.addListener(_applyControlsVisibilityFromMediaKit);
@@ -5480,13 +5491,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         final SyncRepository syncRepo = SyncRepository(appModel.database);
         final RemoteVideoPlaybackBackend remote;
         try {
-          final ({
-            RemoteVideoClient client,
-            RemoteVideoInfo info,
-            List<RemoteVideoInfo> members,
-            int startIndex,
-          })
-          launch = await buildMediaServerLaunch(
+          final launch = await buildMediaServerLaunch(
             row: row,
             database: appModel.database,
             repository: widget.repo,
@@ -5504,6 +5509,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             ownsClient: true,
             handedOver: false,
             members: launch.members,
+            localMembers: launch.localMembers,
             launchStartIndex: launch.startIndex,
           );
           _installDriver(_RemoteStreamPlayerDriver(this, remote));
@@ -5845,6 +5851,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // 此前这里只取 title，剧集列表因此对远端也恒无图。
           _PlaylistEpisodeRef(
             title: m.title,
+            localCoverUid: remote.localMembers[m.id]?.bookUid,
+            coverPath: rootRegistry.tryResolveNullable(
+              remote.localMembers[m.id]?.coverPath,
+            ),
+            positionMs:
+                remote.localMembers[m.id]?.lastPositionMs ?? m.positionMs,
             coverUrl: m.coverUrl,
             coverCacheKey: m.id,
             // 剧集面板看完/在看角标（互联完整支持批次）：host 下发 completedAt +
@@ -5858,6 +5870,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             sectionKey: m.collectionGroupKey,
           ),
       ];
+      if (remote.localMembers.isNotEmpty) {
+        unawaited(_loadPlaylistEpisodeThumbSources(_episodes));
+      }
       remote.activateMember(startIndex);
       _delayMs = await _resolveRemoteInitialDelayMs(
         members[startIndex],
@@ -9091,6 +9106,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _subtitleListVisible.removeListener(_applyControlsVisibilityFromMediaKit);
     _subtitleListVisible.removeListener(_logSubtitleListToggleForDiag);
     _episodeListVisible.removeListener(_applyControlsVisibilityFromMediaKit);
+    _episodeListVisible.removeListener(_syncControlsHold);
     _liveChatVisible.removeListener(_applyControlsVisibilityFromMediaKit);
     _videoControlEditMode.removeListener(_applyControlsVisibilityFromMediaKit);
     _videoSidePanel.removeListener(_syncStudyClockLocalCover);
@@ -11689,6 +11705,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _controlsHoldMenuOpen ||
         _controlsHoldJumpPanel ||
         _controlsHoldPopoverPress ||
+        _episodeListVisible.value ||
         _controlsHoldSeekDrag;
   }
 
@@ -13506,7 +13523,22 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 下面被遮。桌面进度条骑按钮行上沿 → 只让一个按钮行高（保 BUG-228 观感）；移动端
   /// 进度条整体被 [_mobileControlsTheme] 抬到按钮行上方 → 让出其**触摸热区上缘**（含轨道
   /// 上方那段透明可点区），字幕命中区整体清出 seek 命中区、不再挨太近误触（BUG-901）。
-  double _subtitleControlsBottomReserve() {
+  ///
+  /// 选集面板开着时字幕停在面板上方，不被压住（[videoSubtitleEpisodePanelReserve]）。
+  double _subtitleControlsBottomReserve() => _episodeListVisible.value
+      ? videoSubtitleEpisodePanelReserve(
+          barReserve: _videoBarBottomReserve(),
+          panelTop: _episodePanelBottom + _episodePanelHeight,
+          topReserve: _subtitleControlsTopReserve(),
+          viewportHeight: MediaQuery.sizeOf(context).height,
+          fontSize:
+              _subtitleStyle.fontSize *
+              subtitleScreenScaleFactor(MediaQuery.sizeOf(context)),
+        )
+      : _videoBarBottomReserve();
+
+  /// 播放条（按钮行 + 进度条热区）上缘离画面底边的高度。
+  double _videoBarBottomReserve() {
     // 密度档（小窗 / 窄窗）把控制条整体缩小时，字幕避让必须按**缩小后**的几何算，
     // 否则字幕会停在一条已经不存在那么高的控制条上方、凭空浮起一截。控制条 theme
     // 与本处乘的是同一个 [_controlsDensityScale]，两边永远同一口径。

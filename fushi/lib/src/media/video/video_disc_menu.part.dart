@@ -465,7 +465,18 @@ extension VideoDiscMenuController on VideoPlayerController {
       // diagnostic log, and let the post-command sample below decide the menu
       // state — an inactive navigation is surfaced there as
       // 'navigation-open-failed', never inferred from this result.
+      final bool pausedMenuActivation =
+          !player.state.playing && isBlurayMenuActivation(_discState, command);
+      final int revision = remoteControlRevision;
       consumed = await runVideoDiscInputCommand(native, command);
+      if (!_isCurrentLoad(player, token)) return consumed;
+      if (consumed &&
+          pausedMenuActivation &&
+          revision == remoteControlRevision &&
+          !player.state.playing) {
+        await resumePlayback();
+        if (!_isCurrentLoad(player, token)) return consumed;
+      }
       if (!consumed) {
         ErrorLogService.instance.logDiagnostic(
           'VideoDiscMenu.input',

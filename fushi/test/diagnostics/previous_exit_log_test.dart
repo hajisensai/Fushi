@@ -11,6 +11,7 @@ import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/startup/headless_launch_gate.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
 
 void main() {
@@ -18,7 +19,8 @@ void main() {
 
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('prev_exit_'));
-  tearDown(() {
+  tearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
     try {
       tmp.deleteSync(recursive: true);
     } on FileSystemException {
@@ -2036,6 +2038,46 @@ void main() {
     expect(summary.readAsStringSync(), isEmpty);
   });
 
+  test('Windows：别的构建的崩溃行不算到自己头上，留给那份构建认领', () async {
+    final Directory dumps = Directory('${tmp.path}\\Fushi\\crashdumps')
+      ..createSync(recursive: true);
+    const String dev =
+        r'time=2026-12-22 14:25:34 code=0xc0000005 at=ucrtbase.dll+0x1 '
+        r'dump=hibiki-3360-9.dmp pid=3360 exe=D:\my wt\Debug\fushi.exe';
+    const String own =
+        'time=2026-12-22 15:00:00 code=0xe06d7363 at=KERNELBASE.dll+0x2 '
+        r'dump=<not written> pid=77 exe=D:\Fushi\fushi.exe';
+    final File summary = File('${dumps.path}\\crash_summary.log')
+      ..writeAsStringSync('$dev\r\n$own\r\n');
+    Future<List<String>> crashesOf(String exe) async =>
+        (await PreviousExitLog.collect(
+              diagnosticsDir: tmp,
+              version: 'v',
+              isAndroid: false,
+              isWindows: true,
+              isMacOS: false,
+              isIOS: false,
+              localAppData: tmp.path,
+              windowsEventQuery: (String _) async => null,
+              windowsExePath: exe,
+            ))
+            .where(
+              (ExitReportEntry e) => e.source == kWindowsCrashSummarySource,
+            )
+            .map((ExitReportEntry e) => e.text)
+            .toList();
+
+    final List<String> installed = await crashesOf(r'd:\fushi\FUSHI.exe');
+    expect(installed, hasLength(1));
+    expect(installed.single, contains('pid=77'));
+    expect(installed.single, isNot(contains('exe=')), reason: '路径不进报告');
+    expect(summary.readAsStringSync(), '$dev\r\n');
+
+    final List<String> debug = await crashesOf(r'D:\my wt\Debug\fushi.exe');
+    expect(debug.single, contains('pid=3360'));
+    expect(summary.readAsStringSync(), isEmpty);
+  });
+
   test('macOS：.ips 摘要（异常、崩溃线程帧）+ 只取本进程、只取新的', () async {
     final Directory reports = Directory('${tmp.path}/DiagnosticReports')
       ..createSync();
@@ -2442,8 +2484,10 @@ void main() {
         nowMs: 9000,
       );
       expect(
-        File('${tmp.path}/activity_asr_transcribe.breadcrumb').existsSync(),
-        isFalse,
+        File(
+          '${tmp.path}/activity_asr_transcribe.breadcrumb',
+        ).readAsStringSync(),
+        isEmpty,
       );
       return entries.singleWhere(
         (ExitReportEntry e) => e.source == kActivityCrashRecoveredSource,
