@@ -87,7 +87,7 @@ void main() {
           cueCount: 2,
           segmentCount: 2,
           totalMs: 30000,
-          fileDurationsMs: <int>[30000],
+          fileDurationsMs: const <int>[30000],
         ),
       );
       await until(

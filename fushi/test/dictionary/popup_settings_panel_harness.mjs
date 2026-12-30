@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -105,7 +106,7 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
   const dir = host === 'doc' ? popupDir : extDir;
   const css = read(path.join(dir, host === 'doc' ? 'popup.css' : 'content.css'));
   const vars = cls.includes('eink') ? EINK : theme === 'dark' ? DARK : LIGHT;
-  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="${theme}"><head><meta charset="utf-8">
+  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="${theme}"><head><meta charset="utf-8">${HARNESS_FONT_STYLE}
 ${host === 'doc' ? `<style>${css}
 :root,html[data-theme]{${vars}}</style>` : ''}</head><body>
 ${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}${tallPage ? '<div style="height:4000px"></div>' : ''}
@@ -144,7 +145,7 @@ window.__fushiRoot = shadow;`}
 <script>${esc(read(path.join(dir, 'popup.js')))}</script>
 <script>
 window.lookupEntries = ${esc(JSON.stringify(data))};
-window.renderPopup();
+${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 
@@ -355,11 +356,14 @@ const page2 = panel().querySelectorAll('[role=tab]')[1].getAttribute('aria-selec
 await key(panel().querySelector('[role=tab]'), 'Escape'); return { page2, open: !!panel(), focus: d.activeElement.className.includes('head-more') };`,
 (r) => eq(r, { page2: 'true', open: false, focus: true }, '方向键换页，Esc 只关面板'));
 
-add('touch-targets', { cls: 'fushi-m3e fushi-touch', height: 760 }, `
+// 扩展用的是从 popup.css 生成的 content.css，两份都要够大。
+for (const host of ['doc', 'shadow']) {
+  add(`touch-targets-${host}`, { host, cls: 'fushi-m3e fushi-touch', height: 760 }, `
 await ready(3); await openPanel(); const small = [];
 for (let i = 0; i < 4; i++) { await tab(i); for (const b of panel().querySelectorAll('button, input')) { const r = b.getBoundingClientRect();
   const after = getComputedStyle(b, '::after').inset === '-7px 0px' ? 14 : 0; if (r.height + after < 43.5 || r.width < 43.5) small.push(b.className + ' ' + r.width + 'x' + r.height); } }
 return small;`, (r) => eq(r, [], '触屏命中区不小于 44'));
+}
 
 // ── 长按 / 右键「＋」──
 const plus = "entries()[0].querySelector('.mine-button:not(.mine-scheme-button)')";
