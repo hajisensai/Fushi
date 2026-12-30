@@ -183,7 +183,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show DictionaryPopupWebViewState, MinePopupResult;
+    show AdvancedMineFields, DictionaryPopupWebViewState, MinePopupResult;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/book_profile_context.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
@@ -4956,9 +4956,17 @@ $liveConfigJs
   }
 
   @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      _ReaderMiningHandoff(isCurrent, _captureMiningInputs);
+
+  @override
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) {
     // TODO-644 / BUG-357：经制卡串行队列执行，杜绝快速连制两张卡时两次 prepare→mine
     // 在 extractAudioSegment 的 await 处交错。第二张排队等第一张完成（不丢弃请求）。
+    if (fields is AdvancedMineFields &&
+        fields.handoff is _ReaderMiningHandoff) {
+      fields.handoff.captured();
+    }
     return _mining.enqueueMining(() => _onMineFromPopupInner(fields));
   }
 
@@ -4969,6 +4977,10 @@ $liveConfigJs
   ) {
     // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
     // 同一组共享成员），避免「连制 + 覆盖」交错。
+    if (fields is AdvancedMineFields &&
+        fields.handoff is _ReaderMiningHandoff) {
+      fields.handoff.captured();
+    }
     return _mining.enqueueMining(() => _onUpdateFromPopupInner(note, fields));
   }
 

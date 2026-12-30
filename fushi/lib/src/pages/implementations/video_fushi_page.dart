@@ -624,6 +624,7 @@ import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
     show writeDictionaryMediaCache;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show
+        AdvancedMineFields,
         MinePopupResult,
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,

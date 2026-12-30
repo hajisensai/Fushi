@@ -28,6 +28,86 @@ void main() {
     return c;
   }
 
+  test('提交同步冻结选择，销毁输入控制器和改变下一次选择不影响请求', () async {
+    final AdvancedMiningController c = await loaded(
+      AdvancedMiningController(
+        host.capabilities(
+          deck: host.deck(),
+          sentence: host.sentence(),
+          audio: host.audio(),
+          wordAudio: host.wordAudio(),
+          fields: const AdvancedMiningFieldsSection(
+            fields: [
+              AdvancedMiningField(name: 'Extra', template: '{sentence}'),
+            ],
+            visibleFields: {'Extra'},
+          ),
+        ),
+      ),
+    );
+    c.startEdit(SentenceContextSlot.prev, 0, c.prev.first);
+    c.editController!.text = '前の文';
+    await c.commitEdit();
+    c.selectDeck('日语::听力');
+    c.selectWordAudio(1);
+    c.nudgeAudioEdge(start: false, deltaMs: 250);
+    c.fieldController('Extra').text = 'edited';
+    final Future<bool> pending = c.submit();
+    expect(c.submit, throwsStateError);
+    c.selectDeck('日语::动画');
+    c.nudgeAudioEdge(start: false, deltaMs: 250);
+    c.dispose();
+    expect(await pending, isTrue);
+    expect(host.confirms.single.deckName, '日语::听力');
+    expect(host.confirms.single.audioEndDeltaMs, 250);
+    expect(host.confirms.single.fieldValues, {'Extra': 'edited'});
+    expect(host.confirmWordAudioUrls.single, contains('https://audio.test/'));
+    expect(host.edits['prev0'], '前の文');
+  });
+
+  test('窗口销毁后仍使用这一张的漫画页与自定义裁框', () async {
+    final AdvancedMiningController c = await loaded(
+      AdvancedMiningController(host.mangaPage()),
+    );
+    c.setCropRect(const Rect.fromLTRB(0.1, 0.1, 0.5, 0.5));
+    final Future<bool> submitted = c.submit();
+    c.dispose();
+    expect(await submitted, isTrue);
+    final MiningImageCrop crop = host.confirms.single.crop!;
+    expect(crop.pageIndex, 46);
+    expect(crop.left, closeTo(0.1, 1e-9));
+    expect(crop.right, closeTo(0.5, 1e-9));
+  });
+
+  test('提交前取消会释放下次开窗，不进入后台制卡', () async {
+    final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+      () => true,
+    );
+    await handoff.releaseAfterDismissal();
+    await handoff.readyForNextDialog;
+    expect(handoff.detached, isFalse);
+  });
+
+  test('视频回点已返回仍要等引擎接管媒体才能释放', () async {
+    final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+      () => true,
+    );
+    handoff.begin(const MiningRequestOverrides());
+    handoff.reserveMedia();
+    handoff.roundTripEnded();
+    bool released = false;
+    final Future<void> release = handoff.releaseAfterDismissal().then<void>((
+      _,
+    ) {
+      released = true;
+    });
+    await pumpEventQueue();
+    expect(released, isFalse);
+    handoff.captured();
+    await release;
+    expect(released, isTrue);
+  });
+
   test('什么都不动：覆盖项为空，与一键「+」等价', () async {
     final AdvancedMiningController c = await loaded(
       AdvancedMiningController(host.videoPage()),

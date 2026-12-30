@@ -22,6 +22,8 @@ import 'package:fushi_engine/mining/mining_destination.dart'
 import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
+    show AdvancedMiningSubmission;
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
@@ -177,6 +179,48 @@ bool get kPopupEntriesFetchSupported => kInAppPopupFontUrlSupported;
 String get kPopupEntriesUrlPrefix => kPopupDocumentServedViaCustomScheme
     ? '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/popup-entries/'
     : 'https://${ReaderFushiSource.kHost}/popup-entries/';
+
+/// 仅在 Dart 侧携带交接句柄。序列化、普通「+」与方案字段不受影响。
+class AdvancedMineFields extends MapView<String, String> {
+  AdvancedMineFields(super.map, this.handoff);
+  final AdvancedMiningSubmission handoff;
+
+  /// 「新增为重复卡」会复制字段，仍须使用同一份媒体和句子快照。
+  static Map<String, String> preserve(
+    Map<String, String> original,
+    Map<String, String> copy,
+  ) => original is AdvancedMineFields
+      ? AdvancedMineFields(copy, original.handoff)
+      : copy;
+}
+
+class _ExpiredConfirmation implements Exception {
+  const _ExpiredConfirmation();
+}
+
+class _ConfirmRequest {
+  _ConfirmRequest(
+    this.trip,
+    this.releaseWhenConsumed,
+    this.overrides,
+    this.audio,
+    this.handoff,
+  );
+  final ConfirmMineRoundTrip trip;
+  final bool releaseWhenConsumed;
+  final MiningRequestOverrides? overrides;
+  final String? audio;
+  final AdvancedMiningSubmission? handoff;
+  bool claimed = false;
+
+  void hostStarted() {
+    if (releaseWhenConsumed) {
+      trip.markPayloadConsumed();
+    } else {
+      trip.markHostEntered();
+    }
+  }
+}
 
 /// TODO-270 D：制卡（mineEntry）回传给弹窗 JS 的结构化结果。
 ///
@@ -378,8 +422,7 @@ class MinePopupResult {
 /// 包住宿主的制卡回调：制卡**落地之后**（[MinePopupResult.accepted]）按 [action] 经
 /// [applyAfterMiningPopupAction] 处理——要关弹窗就（不续播时先 [dropPauseMark] 撤掉
 /// 「因查词暂停」的标记）调 [closeAll] 关栈，续不续播由关栈汇聚点按标记决定。必须等
-/// 结果回来再关，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子上下文要等排到才
-/// 被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，首个 await 之前
+/// 结果回来再关，且只能处理原查词会话。包装是 async 函数，首个 await 之前
 /// 会同步跑完 [mine] 的同步前缀，BUG-2634 依赖的「宿主在首个 await 前读完 payload」
 /// 时序不变。[action] 每次现读，设置改了立即生效。
 Future<MinePopupResult> Function(Map<String, String> fields)
@@ -391,6 +434,9 @@ closePopupAfterAcceptedMine(
 }) => (Map<String, String> fields) async {
   final MinePopupResult result = await mine(fields);
   if (!result.accepted) return result;
+  if (fields is AdvancedMineFields && !fields.handoff.isCurrent()) {
+    return result;
+  }
   applyAfterMiningPopupAction(
     action(),
     dropPauseMark: dropPauseMark,
@@ -1191,12 +1237,36 @@ class DictionaryPopupWebViewState
   Future<Map<String, Object?>> _runMineBridge(
     Future<MinePopupResult> Function() hostCall, {
     VoidCallback? afterHostEntered,
+    _ConfirmRequest? request,
   }) async {
     final MineOriginOnScreen origin = _captureMineOrigin();
-    final Future<MinePopupResult> pending = hostCall();
-    afterHostEntered?.call();
-    final MinePopupResult result = await pending;
-    return MineFailureNotice.settle(result.toJson(), originOnScreen: origin());
+    final AdvancedMiningSubmission? handoff = request?.handoff;
+    request?.trip.markDispatched();
+    try {
+      final Future<MinePopupResult> pending = hostCall();
+      afterHostEntered?.call();
+      final MinePopupResult result = await pending;
+      final bool stale = handoff != null && !handoff.isCurrent();
+      final Map<String, Object?> reply = MineFailureNotice.settle(
+        result.toJson(),
+        originOnScreen: handoff?.detached != true && !stale && origin(),
+      );
+      if (stale) reply['staleConfirmation'] = true;
+      return reply;
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } catch (error, stack) {
+      if (handoff == null) rethrow;
+      ErrorLogService.instance.log('AdvancedMining.host', error, stack);
+      return MineFailureNotice.settle(<String, Object?>{
+        'ankiConnect': false,
+        'message': t.card_export_failed,
+      }, originOnScreen: false);
+    } finally {
+      // 中止、异常、用户取消覆写都必须归还保留的资源。
+      handoff?.captured();
+      request?.trip.hostFinished(detached: handoff?.detached ?? false);
+    }
   }
 
   /// 测试入口：走与 `mineEntry` / `updateEntry` / `minedCardAction` 三根桥**同一条**
@@ -2225,24 +2295,18 @@ JSON.stringify((function(){
   /// [ConfirmMineRoundTrip]。
   static const Duration _kMineRoundTripTimeout = Duration(seconds: 45);
 
-  /// BUG-2634：当前在路上的那次「确认制卡」往返。没有时为 null，桥 handler 的信号
-  /// 全是 no-op。策略（两个信号各管什么、超时盖哪一段）在 [ConfirmMineRoundTrip]。
-  ConfirmMineRoundTrip? _confirmMineRoundTrip;
+  // 热槽可以复用。超时的旧回点和其间的普通「+」都不能命中另一笔请求。
+  static int _nextConfirmId = 0;
+  final Map<String, _ConfirmRequest> _confirmRequests = {};
 
-  /// 本次往返的宿主是否保证「在首个 await 之前同步读走草稿 / 制卡上下文」。
-  /// 见 [mineEntryByIndex] 的 `releaseWhenPayloadConsumed`。
-  bool _confirmMineReleaseWhenConsumed = false;
-
-  /// 本次「高级制卡」往返要并进制卡 fields 的覆盖项（[mineEntryByIndex] 的
-  /// `overrides`）。与 [_confirmMineRoundTrip] 同生命周期：往返开始时设、`finally`
-  /// 里清，所以只有**这一次**回点触发的桥调用才带——用户普通点「+」时为 null。
-  /// 不挂在页面状态上的理由见 [MiningRequestOverrides] 的类注释（串行队列异步启动）。
-  MiningRequestOverrides? _confirmMineOverrides;
-
-  /// 本次「高级制卡」往返选定的单词音频（[mineEntryByIndex] 的 `wordAudioUrl`）：
-  /// null = 不改（popup.js 自己取的那条）；空串 = 不要；否则改写 fields 的 `audio`。
-  /// 生命周期同 [_confirmMineOverrides]。
-  String? _confirmMineWordAudioUrl;
+  bool Function() captureLookupIdentity() {
+    final int session = widget.lookupSession;
+    final int generation = _documentGeneration;
+    return () =>
+        mounted &&
+        widget.lookupSession == session &&
+        _documentGeneration == generation;
+  }
 
   /// 「选择音频源」的候选 `[{name, variant, url}]`：弹窗 ♪ 菜单（`listWordAudioSources`
   /// 桥）与「高级制卡」的单词音频分区共用这一处，两边列出来的永远是同一份。
@@ -2280,44 +2344,56 @@ JSON.stringify((function(){
     );
   }
 
-  /// 三个制卡桥 handler 解析出 fields 后**同步**调用：本次往返带了覆盖项就并进去。
-  /// 必须在把 fields 交给宿主之前、且不隔 await——否则 finally 清掉之后才到的桥调用
-  /// （或下一次普通「+」）会读错。合并规则见 [applyConfirmMineChoices]。
-  Map<String, String> _withConfirmMineOverrides(Map<String, String> fields) =>
-      applyConfirmMineChoices(
-        fields,
-        overrides: _confirmMineOverrides,
-        wordAudioUrl: _confirmMineWordAudioUrl,
-      );
-
-  /// 宿主已接手 payload：**只解除超时**，不关窗。三个制卡桥 handler 都在把 payload
-  /// 交出去的那一刻调。
-  void _markConfirmMineHostEntered() =>
-      _confirmMineRoundTrip?.markHostEntered();
-
-  /// 宿主已读走草稿 / 制卡上下文：允许提前关窗的宿主才走到这一步，否则退化成上面那条
-  /// 「只解除超时」。调用点必须在宿主的首个 await **之前**，否则就是在猜。
-  void _markConfirmMinePayloadConsumed() {
-    final ConfirmMineRoundTrip? trip = _confirmMineRoundTrip;
-    if (trip == null) return;
-    if (_confirmMineReleaseWhenConsumed) {
-      trip.markPayloadConsumed();
-    } else {
-      trip.markHostEntered();
+  _ConfirmRequest? _confirmationFor(
+    Map<dynamic, dynamic> raw, {
+    bool probe = false,
+  }) {
+    final Object? id = raw['__fushiConfirmId'];
+    if (id == null) return null;
+    final _ConfirmRequest? request = _confirmRequests[id];
+    if (request == null || request.claimed) {
+      throw const _ExpiredConfirmation();
     }
+    // queueOverwrite 拒收后仍要由同一次点击发起 minedCardAction。
+    if (!probe) request.claimed = true;
+    // 收到带标识的 payload 就说明桥已返回。字典媒体落盘也不受桥超时限制。
+    request.trip.markHostEntered();
+    return request;
+  }
+
+  // 落盘外字等准备步骤也可能失败。过期的回点已经报过错，不再画第二条提示。
+  Map<String, Object?> _failedConfirmation(Object? raw) {
+    if (raw is! Map || raw['__fushiConfirmId'] == null) {
+      return const MinePopupResult().toJson();
+    }
+    return MineFailureNotice.settle({
+      'ankiConnect': false,
+      'message': t.card_export_failed,
+    }, originOnScreen: false);
+  }
+
+  Map<String, String> _withConfirmMineOverrides(
+    _ConfirmRequest? request,
+    Map<String, String> fields,
+  ) {
+    fields.remove('__fushiConfirmId');
+    if (request == null) return fields;
+    final Map<String, String> merged = applyConfirmMineChoices(
+      fields,
+      overrides: request.overrides,
+      wordAudioUrl: request.audio,
+    );
+    final AdvancedMiningSubmission? handoff = request.handoff;
+    return handoff == null ? merged : AdvancedMineFields(merged, handoff);
   }
 
   /// [releaseWhenPayloadConsumed]：本次往返的宿主是否保证**在首个 `await` 之前**把
   /// 草稿 / 制卡上下文同步读完。
   ///
   /// * 视频车道（mixin 的 `_openAdvancedMiningDialog`）传 true：`_onMineEntryImpl`
-  ///   在 `await _mineVideoCard(...)` 之前就把草稿、cue、历史快照读完，连当前帧截图
-  ///   的 Future 都在点击当下同步启动，所以提前关窗不会截到别的帧。
-  /// * 阅读器车道（`base_source_page` 的 `_openAdvancedMiningDialog`）传 false：它的
-  ///   `onMineFromPopup` 经制卡串行队列入队（TODO-644 / BUG-357），草稿要等前一次制卡
-  ///   整段跑完才被读走；提前关窗会让弹窗关栈把草稿清掉，排到的任务用空草稿合成——
-  ///   卡制出来、toast 报成功、用户刚调的上下文全丢（BUG-2627 第二轮正是修的这个）。
-  ///   它退回「等落地」这条老路，只是不会再因为宿主慢而误报失败。
+  ///   保留原来的提前自动关闭时机。锁帧与缓存由 handoff 单独保留到引擎接管。
+  /// * 阅读器仍等落地自动关闭。手动退出时，读取的是提交时的独立快照，
+  ///   宿主可以在接管请求后先释放查词层，无需等前一张卡写完。
   ///
   /// [overrides]：「高级制卡」对话框里用户为这张卡做的调整。只并进**本次往返**回点
   /// 出来的 `mineEntry` / `updateEntry` / `minedCardAction` 桥调用的 fields（见
@@ -2331,12 +2407,13 @@ JSON.stringify((function(){
     required bool releaseWhenPayloadConsumed,
     MiningRequestOverrides? overrides,
     String? wordAudioUrl,
+    AdvancedMiningSubmission? handoff,
   }) async {
     final InAppWebViewController? controller = _controller;
-    if (controller == null) {
+    if (controller == null || (handoff != null && !handoff.isCurrent())) {
       ErrorLogService.instance.log(
         'DictPopupWebview.mineEntryByIndex',
-        'no webview controller (popup layer gone before the confirm round-trip)',
+        'original lookup gone before the confirm round-trip',
         StackTrace.current,
       );
       return false;
@@ -2344,12 +2421,14 @@ JSON.stringify((function(){
     final ConfirmMineRoundTrip trip = ConfirmMineRoundTrip(
       preHostTimeout: _kMineRoundTripTimeout,
     );
-    _confirmMineRoundTrip = trip;
-    _confirmMineReleaseWhenConsumed = releaseWhenPayloadConsumed;
-    _confirmMineOverrides = overrides == null || overrides.isEmpty
-        ? null
-        : overrides;
-    _confirmMineWordAudioUrl = wordAudioUrl;
+    final String id = (++_nextConfirmId).toString();
+    _confirmRequests[id] = _ConfirmRequest(
+      trip,
+      releaseWhenPayloadConsumed,
+      overrides == null || overrides.isEmpty ? null : overrides,
+      wordAudioUrl,
+      handoff,
+    );
     try {
       // popup.js 那头的 promise 在 mine 按钮的 onclick（查重 → 取音 → mineEntry
       // 回执）跑完后才 resolve；三条「没点到」的 return false 是同步的。
@@ -2358,7 +2437,7 @@ JSON.stringify((function(){
             functionBody:
                 'return await (window.fushiPopupMineEntryByIndex'
                 ' ? window.fushiPopupMineEntryByIndex('
-                '$idx, null, ${jsonEncode(slot)}) : false);',
+                '$idx, null, ${jsonEncode(slot)}, ${jsonEncode(id)}) : false);',
           )
           .then<bool>(
             (CallAsyncJavaScriptResult? result) {
@@ -2409,12 +2488,7 @@ JSON.stringify((function(){
       }
       return outcome.clickedOrAccepted;
     } finally {
-      if (identical(_confirmMineRoundTrip, trip)) {
-        _confirmMineRoundTrip = null;
-        _confirmMineReleaseWhenConsumed = false;
-        _confirmMineOverrides = null;
-        _confirmMineWordAudioUrl = null;
-      }
+      _confirmRequests.remove(id);
     }
   }
 
@@ -4282,7 +4356,9 @@ JSON.stringify((function(){
             widget.host.mining?.onMineEntry != null) {
           // 「高级制卡」往返的覆盖项在这里同步并进 fields（解析后、交宿主前，
           // 不隔 await），普通点「+」时原样不动。
+          final _ConfirmRequest? request = _confirmationFor(args[0] as Map);
           final fields = _withConfirmMineOverrides(
+            request,
             Map<String, String>.from(
               (args[0] as Map).map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
@@ -4304,13 +4380,17 @@ JSON.stringify((function(){
           // MineFailureNotice 恰好说一次（弹窗已不在就改由宿主 toast）。
           return await _runMineBridge(
             () => widget.host.mining!.onMineEntry!(fields),
-            afterHostEntered: _markConfirmMinePayloadConsumed,
+            afterHostEntered: request?.hostStarted,
+            request: request,
           );
         }
+      } on _ExpiredConfirmation {
+        return {'ankiConnect': false, 'staleConfirmation': true};
       } on NativeLibraryUnavailableError {
         rethrow;
       } catch (e, stack) {
         ErrorLogService.instance.log('DictPopupWebview.mineEntry', e, stack);
+        if (args.isNotEmpty) return _failedConfirmation(args.first);
       }
       return const MinePopupResult().toJson();
     },
@@ -4342,7 +4422,9 @@ JSON.stringify((function(){
             widget.host.mining?.onMinedCardAction != null) {
           // 覆盖项并进这份 fields：宿主的 mineNew / overwrite 两条分支都从它
           // 出发，用户在操作单里选哪条都带着本次的调整。
+          final _ConfirmRequest? request = _confirmationFor(args[0] as Map);
           final fields = _withConfirmMineOverrides(
+            request,
             Map<String, String>.from(
               (args[0] as Map).map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
@@ -4362,7 +4444,6 @@ JSON.stringify((function(){
           //     读走的，关早了就会被弹窗关栈清掉（= 另一头的静默丢草稿）。
           // 对话框在整条链路落地时关，这正是这条路该有的样子：用户本来就在
           // 上面那张模态单里忙着。
-          _markConfirmMineHostEntered();
           // 第二个参数是 popup.js 的手势意图（右键 / 长按 = 管理，必须弹选择单）。
           final Object? intent = args.length > 1 ? args[1] : null;
           final bool openChooser =
@@ -4379,8 +4460,11 @@ JSON.stringify((function(){
               fields,
               openChooser: openChooser,
             ),
+            request: request,
           );
         }
+      } on _ExpiredConfirmation {
+        return {'ankiConnect': false, 'staleConfirmation': true};
       } on NativeLibraryUnavailableError {
         rethrow;
       } catch (e, stack) {
@@ -4389,6 +4473,7 @@ JSON.stringify((function(){
           e,
           stack,
         );
+        if (args.isNotEmpty) return _failedConfirmation(args.first);
       }
       return const MinePopupResult().toJson();
     },
@@ -4402,7 +4487,12 @@ JSON.stringify((function(){
         if (args.isNotEmpty &&
             args[0] is Map &&
             widget.host.mining?.onQueueOverwrite != null) {
+          final _ConfirmRequest? request = _confirmationFor(
+            args[0] as Map,
+            probe: true,
+          );
           final fields = _withConfirmMineOverrides(
+            request,
             Map<String, String>.from(
               (args[0] as Map).map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
@@ -4416,10 +4506,9 @@ JSON.stringify((function(){
           // 锁帧）。只有**收下了**才算读走 payload、允许对话框提前关：没收下时
           // popup.js 会在同一次点击里接着走 minedCardAction（已落地）等正常
           // 路径，那条桥还要读本次往返的覆盖项，提前关窗会把它们清掉。
-          _markConfirmMineHostEntered();
           final QueuedOverwriteReply reply =
               await widget.host.mining!.onQueueOverwrite!(fields);
-          if (reply.accepted) _markConfirmMinePayloadConsumed();
+          if (reply.accepted) request?.hostStarted();
           return reply.toJson();
         }
       } on NativeLibraryUnavailableError {
@@ -4491,7 +4580,9 @@ JSON.stringify((function(){
           }
           // 覆写同样带上本次「高级制卡」的覆盖项（媒体类调整照样生效；
           // 卡组覆盖对覆写无效——卡留在原卡组）。
+          final _ConfirmRequest? request = _confirmationFor(fieldsRaw);
           final fields = _withConfirmMineOverrides(
+            request,
             Map<String, String>.from(
               fieldsRaw.map((k, v) => MapEntry(k.toString(), v.toString())),
             ),
@@ -4505,13 +4596,18 @@ JSON.stringify((function(){
           // 读走草稿），同样按宿主的担保决定是提前关窗还是只解除超时。
           return await _runMineBridge(
             () => widget.host.mining!.onUpdateEntry!(note, fields),
-            afterHostEntered: _markConfirmMinePayloadConsumed,
+            afterHostEntered: request?.hostStarted,
+            request: request,
           );
         }
+      } on _ExpiredConfirmation {
+        return {'ankiConnect': false, 'staleConfirmation': true};
       } on NativeLibraryUnavailableError {
         rethrow;
       } catch (e, stack) {
         ErrorLogService.instance.log('DictPopupWebview.updateEntry', e, stack);
+        if (args.isNotEmpty && args.first is Map)
+          return _failedConfirmation((args.first as Map)['fields']);
       }
       return const MinePopupResult().toJson();
     },

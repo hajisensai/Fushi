@@ -272,8 +272,15 @@ void main() {
 
     test('确认走注入 onConfirm、取消还原快照', () {
       // 覆盖项 + 单词音频选择一起交给 onConfirm（单词音频不进覆盖项 wire）。
-      expect(src.contains('widget.capabilities.onConfirm('), isTrue);
-      expect(src.contains('wordAudioUrl: wordAudioUrl'), isTrue);
+      final String controller = File(
+        'lib/src/mining/advanced_mining/advanced_mining_controller.dart',
+      ).readAsStringSync();
+      expect(src, contains('await _c.submit()'));
+      expect(controller, contains('capabilities.onConfirm,'));
+      expect(
+        controller,
+        contains('confirm(overrides, wordAudioUrl: wordAudioUrl)'),
+      );
       expect(src.contains('restoreSentenceSnapshot()'), isTrue);
     });
   });

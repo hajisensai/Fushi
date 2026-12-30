@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Size;
@@ -554,6 +555,47 @@ AdvancedMiningSections withSurfaceSentenceSection(
   );
 }
 
+/// 一次开窗独占。窗口可以先走，宿主接管前仍由这次提交保留停靠的 WebView
+/// 和媒体会话。没有显式交接的宿主沿用原来的安全释放时机。
+class AdvancedMiningSubmission {
+  AdvancedMiningSubmission(this.isCurrent);
+
+  final bool Function() isCurrent;
+  final Completer<void> _captured = Completer<void>();
+  // 另一个入口可在交接完毕后立即使用同一个 WebView / 播放器，无须等写卡。
+  Future<void> get readyForNextDialog => _captured.future;
+
+  bool _submitted = false;
+  bool _reserved = false;
+  bool _detached = false;
+  bool get detached => _detached;
+
+  void begin(MiningRequestOverrides overrides) {
+    _submitted = true;
+  }
+
+  /// 例如视频需要先等字幕检测和历史日期，再接管锁帧与缓存副本。
+  /// 自动关窗的信号可能更早到，不能据此销毁会话。
+  void reserveMedia() => _reserved = true;
+
+  void roundTripEnded() {
+    if (!_reserved) captured();
+  }
+
+  void captured() {
+    if (!_captured.isCompleted) _captured.complete();
+  }
+
+  Future<void> releaseAfterDismissal() async {
+    if (!_submitted) {
+      captured();
+      return;
+    }
+    _detached = true;
+    await _captured.future;
+  }
+}
+
 /// 对话框收到的全部输入。
 class AdvancedMiningCapabilities {
   const AdvancedMiningCapabilities({
@@ -562,6 +604,7 @@ class AdvancedMiningCapabilities {
     this.wordAudio,
     required this.sections,
     required this.onConfirm,
+    this.handoff,
     this.expression,
     this.fields,
     this.layout,
@@ -595,4 +638,5 @@ class AdvancedMiningCapabilities {
   final AdvancedMiningWordAudioSection? wordAudio;
   final AdvancedMiningSections sections;
   final AdvancedMiningConfirm onConfirm;
+  final AdvancedMiningSubmission? handoff;
 }

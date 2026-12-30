@@ -113,7 +113,7 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult;
+    show AdvancedMineFields, MinePopupResult;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
     show musicCoverLocalFile;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
@@ -1553,6 +1553,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           : ExistingNoteTarget.note(overwriteNote),
     );
     final String rawPayloadJson = jsonEncode(fields);
+    if (fields is AdvancedMineFields) fields.handoff.captured();
     appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
     try {
@@ -1728,7 +1729,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       if (described.success) {
         // 选的前后文已经进卡：清掉，下一次「+」回到单行。期间换过词（代次变了）就不碰
         // ——那份草稿属于新的查词。
-        if (mounted && lookupGeneration == activeLookupGeneration) {
+        if (mounted &&
+            lookupGeneration == activeLookupGeneration &&
+            (fields is! AdvancedMineFields || fields.handoff.isCurrent())) {
           _miningDraft.clear();
         }
         FushiToast.showMine(

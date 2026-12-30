@@ -427,6 +427,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Map<String, String> fields, {
     required bool awaitLocalLanding,
   }) async {
+    if (fields is AdvancedMineFields) fields.handoff.reserveMedia();
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -522,6 +523,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
       // 里把上下文角标归零），下一次查词从空草稿重新累积。与落卡路径同一道门：页面
       // 已销毁或已换集就不碰新页面 / 新集的草稿。
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (fields is AdvancedMineFields && !fields.handoff.isCurrent()) {
+        return result;
+      }
       _miningDraft.clear();
       return result;
     }
@@ -535,6 +539,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
         unawaited(_recordMinedSentenceForVideo(historySnapshot, result.note));
       }
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (fields is AdvancedMineFields && !fields.handoff.isCurrent()) {
+        return result;
+      }
       // TODO-270 E：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，两端在
       // 同一事件归零、不漂移）。下一次查词从空草稿重新累积。
       _miningDraft.clear();
@@ -555,6 +562,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
+    if (fields is AdvancedMineFields) fields.handoff.reserveMedia();
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -597,6 +605,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     if (result.ankiConnect) {
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (fields is AdvancedMineFields && !fields.handoff.isCurrent()) {
+        return result;
+      }
       _miningDraft.clear();
     }
     return result;
@@ -1305,6 +1316,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       onAudioSourceFallback: (SentenceAudioFallbackReason reason) =>
           audioSourceFallback ??= reason,
     );
+    // 引擎已持有这一笔的锁帧 Future 与缓冲副本，此后才可归还试听会话。
+    if (fields is AdvancedMineFields) fields.handoff.captured();
     MinePopupResult land(ImmersionMiningResult res) {
       final _VideoOsdMessage? osdBeforeLanding = _osdNotifier.value;
       final MinePopupResult landed = _landVideoMine(

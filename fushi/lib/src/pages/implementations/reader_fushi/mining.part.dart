@@ -1,36 +1,39 @@
 // GENERATED-NOTE: extracted from reader_fushi_page.dart (TODO-589 batch2).
 part of '../reader_fushi_page.dart';
 
-/// mining (制卡/Anki card creation) domain helpers extracted via part-of
-/// (TODO-589 batch2); shared private scope. Behaviour-preserving: bodies are
-/// byte-for-byte verbatim — these helpers reference neither `setState` nor any
-/// class static, so (unlike some other batches) no `setState(`→`_rebuild(`
-/// rewrite nor static qualification was needed.
-///
-/// The `@override` thin shells `onMineFromPopup` / `onUpdateFromPopup` stay in
-/// the main shell (Dart extensions cannot satisfy a superclass virtual
-/// contract); they delegate into `_onMineFromPopupInner` / `_onUpdateFromPopupInner`
-/// here via `_mining.enqueueMining`.
+/// 在「制卡」被按下时取值。即使刷新音源、等操作单或排队期间又查了别的词，
+/// 也不再回读选区、草稿、播放位置或回看目标。
+typedef _ReaderMiningInputs = ({
+  BaseAnkiRepository repo,
+  SourceReviewSession? review,
+  String sentence,
+  ({String furigana, String reading}) ruby,
+  String? coverPath,
+  String snapshotCueSentence,
+  int? snapshotSentenceOffset,
+  int? snapshotCharPosition,
+  AudioPlaybackRange? sourceAudioRange,
+  CardSourceLink? sourceLink,
+  AudiobookPlayerController? player,
+  AudioCue? cue,
+  double? sentenceAudioTempo,
+  double? sentenceAudioGainDb,
+});
+
+class _ReaderMiningHandoff extends AdvancedMiningSubmission {
+  _ReaderMiningHandoff(super.isCurrent, this.capture);
+  final _ReaderMiningInputs Function(MiningRequestOverrides? overrides) capture;
+  late final _ReaderMiningInputs inputs;
+
+  @override
+  void begin(MiningRequestOverrides overrides) {
+    super.begin(overrides);
+    inputs = capture(overrides);
+  }
+}
+
 extension _ReaderMining on _ReaderFushiPageState {
-  /// TODO-270 D：reader 制卡/覆盖共用的「构造制卡上下文」。返回构造好的
-  /// [AnkiMiningContext] 与一个 `cleanup` 闭包（清理句子音频临时目录，调用方在 mine/
-  /// update 完成后必须调用）。当句子音频导出失败（已弹 toast）时返回 `context: null`，
-  /// 调用方据此直接放弃本次制卡/覆盖。把这段重逻辑抽出来，使制卡与覆盖走完全一致的
-  /// 封面/句子音频/句子偏移/分类标签链路（避免两份漂移）。
-  ///
-  /// [overrides]：「高级制卡」对话框为这一张卡做的调整（调用方从本次请求的 fields 里
-  /// 读出，见 [MiningRequestOverrides]）。阅读器只认句子音频（起止偏移 / 不要音频）与
-  /// 不要卡图；视频图片方式、漫画裁切对书没有意义，忽略。卡组覆盖由后端从同一份
-  /// fields 里读，不经这里。
-  ///
-  /// [into]：这次覆写的那条现存笔记（新建不给）。句子音频要不要抽按**卡真正写进的那条
-  /// 笔记**的类型判：回到出处改卡问回看会话，覆写带 [into] 问 [repo]。
-  Future<({AnkiMiningContext? context, void Function() cleanup})>
-  _prepareMiningContext({
-    required BaseAnkiRepository repo,
-    MiningRequestOverrides? overrides,
-    ExistingNoteTarget? into,
-  }) async {
+  _ReaderMiningInputs _captureMiningInputs(MiningRequestOverrides? overrides) {
     final PreferencesRepository prefs = appModel.prefsRepo;
     final String currentSentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
@@ -54,7 +57,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // BUG-5045：封面与书架字幕书 / 有声书卡同源（[_session.coverFilePath]）——字幕 + 音频
     // 导入的乐曲正文 EPUB 没有 cover-image，封面只在配对 srt_books.cover_path，
     // 以前只看 EPUB，Lapis 的 Picture 一律空。
-    String? coverPath = (overrides?.omitImage ?? false)
+    final String? coverPath = (overrides?.omitImage ?? false)
         ? null
         : _session.coverFilePath;
 
@@ -82,12 +85,6 @@ extension _ReaderMining on _ReaderFushiPageState {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    // 卡写进的那一处有没有字段要句子音频：在任何 await 之前**启动**（不等），下面取完
-    // 可变成员快照后才 await 结果，不拖后快照时刻。
-    final SourceReviewSession? review = _mining.review;
-    final Future<bool> wantsSentenceAudioFuture = review != null
-        ? review.wantsSentenceAudio(overrides: overrides)
-        : repo.wantsSentenceAudio(overrides: overrides, into: into);
     final String? sourceUid = _session.uid;
     final int sourceOffset =
         sourceRange?.offset ?? _position.state.committed?.charOffset ?? -1;
@@ -107,6 +104,77 @@ extension _ReaderMining on _ReaderFushiPageState {
             endMs: sourceAudioRange?.endMs,
           );
 
+    // 倍速制卡：开关开着且有声书正以非 1× 播放时，句子音频按同一倍率变速不变调
+    // （`-af atempo`），卡片听感与阅读时一致。开关关 / 1× 时 tempo 为 null，走
+    // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。
+    // 读的是播放器此刻实际的速度而非落库偏好：用户刚拨的倍速、原速重听时的 1× 都照听到的来。
+    final double? sentenceAudioTempo = prefs.miningAudioFollowPlaybackSpeed
+        ? _audiobook.controller?.actualSpeed
+        : null;
+    // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
+    // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。
+    final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
+      followPlayback: prefs.miningAudioFollowPlaybackVolume,
+      volume: _audiobook.controller?.volume,
+      curve: audiobookPlaybackVolumeCurve,
+    );
+    return (
+      repo: ref.read(ankiRepositoryProvider),
+      review: _mining.review,
+      sentence: sentence,
+      ruby: ruby,
+      coverPath: coverPath,
+      snapshotCueSentence: snapshotCueSentence,
+      snapshotSentenceOffset: snapshotSentenceOffset,
+      snapshotCharPosition: snapshotCharPosition,
+      sourceAudioRange: sourceAudioRange,
+      sourceLink: sourceLink,
+      player: _audiobook.controller,
+      cue: _audiobook.lookupCue,
+      sentenceAudioTempo: sentenceAudioTempo,
+      sentenceAudioGainDb: sentenceAudioGainDb,
+    );
+  }
+
+  _ReaderMiningInputs _inputsFor(
+    Map<String, String> fields,
+    MiningRequestOverrides? overrides,
+  ) {
+    if (fields is AdvancedMineFields) {
+      final AdvancedMiningSubmission handoff = fields.handoff;
+      if (handoff is _ReaderMiningHandoff) return handoff.inputs;
+    }
+    return _captureMiningInputs(overrides);
+  }
+
+  /// 只有队首开始抽取媒体和写卡。新建与覆写使用同一份快照。
+  Future<({AnkiMiningContext? context, void Function() cleanup})>
+  _prepareMiningContext({
+    required BaseAnkiRepository repo,
+    MiningRequestOverrides? overrides,
+    required _ReaderMiningInputs inputs,
+    ExistingNoteTarget? into,
+  }) async {
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    final (
+      :sentence,
+      :ruby,
+      :coverPath,
+      :snapshotCueSentence,
+      :snapshotSentenceOffset,
+      :snapshotCharPosition,
+      :sourceAudioRange,
+      :sourceLink,
+      :player,
+      :cue,
+      :sentenceAudioTempo,
+      :sentenceAudioGainDb,
+      :review,
+      repo: _,
+    ) = inputs;
+    final Future<bool> wantsSentenceAudioFuture = review != null
+        ? review.wantsSentenceAudio(overrides: overrides)
+        : repo.wantsSentenceAudio(overrides: overrides, into: into);
     String? sentenceAudioPath;
     Directory? sentenceAudioTempDir;
     bool requestedSentenceAudioClip = false;
@@ -125,8 +193,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       }
     }
 
-    final AudioCue? cue = _audiobook.lookupCue;
-    final List<File>? audioFiles = _audiobook.controller?.audioFiles;
+    final List<File>? audioFiles = player?.audioFiles;
     // BUG-172 / TODO-104a: do not gate on `cue != null`. Audiobook cue alignment
     // leaves gaps (titles, captions, alignment misses, chapter edges); a word can
     // land in covered-but-uncued text so `_audiobook.lookupCue` is null, yet the sentence
@@ -156,9 +223,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         // 卡片照常做出来，而不是整张卡一起抛掉。
         AudiobookTrackInput? audioInput;
         try {
-          audioInput = await _audiobook.controller!.trackInputFor(
-            clip.audioFileIndex,
-          );
+          audioInput = await player!.trackInputFor(clip.audioFileIndex);
         } catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi.mineEntry.trackInput',
@@ -186,21 +251,6 @@ extension _ReaderMining on _ReaderFushiPageState {
           final String outputPath = p.join(
             sentenceAudioTempDir.path,
             'sentence.${mediaCompression.audioFormat.extension}',
-          );
-          // 倍速制卡：开关开着且有声书正以非 1× 播放时，句子音频按同一倍率变速不变调
-          // （`-af atempo`），卡片听感与阅读时一致。开关关 / 1× 时 tempo 为 null，走
-          // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。
-          // 读的是播放器此刻实际的速度而非落库偏好：用户刚拨的倍速、原速重听时的 1× 都照听到的来。
-          final double? sentenceAudioTempo =
-              prefs.miningAudioFollowPlaybackSpeed
-              ? _audiobook.controller?.actualSpeed
-              : null;
-          // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
-          // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。
-          final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
-            followPlayback: prefs.miningAudioFollowPlaybackVolume,
-            volume: _audiobook.controller?.volume,
-            curve: audiobookPlaybackVolumeCurve,
           );
           sentenceAudioPath = await TtsChannel.instance.extractAudioSegment(
             inputPath: audioInput.input,
@@ -401,15 +451,18 @@ extension _ReaderMining on _ReaderFushiPageState {
   Future<MinePopupResult> _onMineFromPopupInner(
     Map<String, String> fields,
   ) async {
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 「高级制卡」覆盖项随本次请求的 fields 一起冻结在入队闭包里（不挂页面状态：
     // 制卡串行队列是异步启动的，挂在页面上会被前面排队的普通「+」读走）。
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
+    final _ReaderMiningInputs inputs = _inputsFor(fields, overrides);
+    final BaseAnkiRepository repo = inputs.repo;
+    final SourceReviewSession? review = inputs.review;
     final prepared = await _prepareMiningContext(
       repo: repo,
       overrides: overrides,
+      inputs: inputs,
     );
     final AnkiMiningContext? miningContext = prepared.context;
     if (miningContext == null) {
@@ -425,7 +478,6 @@ extension _ReaderMining on _ReaderFushiPageState {
 
     final MineOutcome outcome;
     try {
-      final SourceReviewSession? review = _mining.review;
       outcome = review == null
           ? await repo.mineEntry(
               rawPayloadJson: jsonEncode(fields),
@@ -442,10 +494,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     }
 
     // 牌组名由后端随成功结果带回（outcome.deckName，BUG-1549）。
-    final described = describeMineOutcome(
-      outcome,
-      overwrite: _mining.review != null,
-    );
+    final described = describeMineOutcome(outcome, overwrite: review != null);
     // 制卡成功计入书籍统计（reader 走 BaseSourcePageState.onMineFromPopup，不
     // mixin DictionaryPageMixin，故自调 recordMiningEvent，来源固定 book）。失败吞掉记日志。
     if (described.record) unawaited(_recordMined());
@@ -464,7 +513,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         term: fields['expression'],
         reading: fields['reading'],
         // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-        action: _mining.review != null
+        action: review != null
             ? null
             : mineResultToastAction(
                 repo,
@@ -474,7 +523,9 @@ extension _ReaderMining on _ReaderFushiPageState {
       );
       // TODO-270 F/G：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，
       // 两端在同一事件归零、不漂移）。下一次查词从空草稿重新累积。
-      _mining.draft.clear();
+      if (fields is! AdvancedMineFields || fields.handoff.isCurrent()) {
+        _mining.draft.clear();
+      }
       // TODO-270 D：成功制卡带回笔记句柄（note 非空），让弹窗把这张
       // 标记为「最新可改」第三态；拿不到句柄的后端优雅降级，进不了
       // 第三态。ankiConnect 沿用旧的「成功即可同步刷新 ✓」语义。
@@ -490,13 +541,18 @@ extension _ReaderMining on _ReaderFushiPageState {
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
-    if (_mining.review != null) return _onMineFromPopupInner(fields);
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+    final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
+      fields,
+    );
+    final _ReaderMiningInputs inputs = _inputsFor(fields, overrides);
+    if (inputs.review != null) return _onMineFromPopupInner(fields);
+    final BaseAnkiRepository repo = inputs.repo;
     // 覆写同样认「高级制卡」的媒体类覆盖项（卡组覆盖对覆写无效，卡留在原卡组）。
     // 句子音频要不要抽按被覆写那条笔记自己的类型判，不按当前落点的类型。
     final prepared = await _prepareMiningContext(
       repo: repo,
-      overrides: MiningRequestOverrides.readFrom(fields),
+      overrides: overrides,
+      inputs: inputs,
       into: ExistingNoteTarget.note(note),
     );
     final AnkiMiningContext? miningContext = prepared.context;

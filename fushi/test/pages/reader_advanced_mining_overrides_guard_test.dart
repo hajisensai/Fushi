@@ -55,7 +55,9 @@ void main() {
   });
 
   test('写卡两处（CardSourceLink / 裁音频）用同一个值，且带本次偏移', () {
-    final String prepare = bodyOf(mining, '_prepareMiningContext({');
+    final String prepare =
+        bodyOf(mining, '_ReaderMiningInputs _captureMiningInputs(') +
+        bodyOf(mining, '_prepareMiningContext({');
     expect(
       RegExp(
         r'sourceAudioRange = _miningSentenceAudioClip\(\s*'

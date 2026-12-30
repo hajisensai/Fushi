@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart' show LookupMinedCard;
@@ -109,6 +110,23 @@ void main() {
     }
 
     const MinePopupResult landed = MinePopupResult(ankiConnect: true);
+
+    test('旧高级制卡收下时不关闭新查词，也不撤它的暂停标记', () async {
+      bool current = true;
+      final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+        () => current,
+      );
+      final Completer<MinePopupResult> pending = Completer<MinePopupResult>();
+      final Future<MinePopupResult> result = closePopupAfterAcceptedMine(
+        (_) => pending.future,
+        action: () => AfterMiningPopupAction.close,
+        dropPauseMark: () => fail('旧请求撤掉了新暂停标记'),
+        closeAll: () => fail('旧请求关闭了新查词'),
+      )(AdvancedMineFields({}, handoff));
+      current = false;
+      pending.complete(landed);
+      expect(await result, same(landed));
+    });
 
     test('留弹窗：成功也不关', () async {
       expect(await run(landed, AfterMiningPopupAction.keepOpen), isEmpty);

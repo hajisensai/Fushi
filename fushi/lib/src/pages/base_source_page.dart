@@ -1475,6 +1475,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// BUG-1040 从 bool 改成**计数**：已制卡动作对话框里还能再叠一层 note viewer 对话框，
   /// 用 bool 会被内层 `finally` 提前复位、外层对话框当场被弹窗盖回去。计数支持嵌套。
   int _popupHidingDialogDepth = 0;
+  int _advancedMiningGeneration = 0;
+  Future<void>? _previousMiningCapture;
+
+  /// 宿主可在点击提交时同步冻结自己的制卡输入。
+  @protected
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(isCurrent);
 
   /// BUG-1040：在 [body] 执行期间把查词弹窗停靠屏外的统一入口（收口 setState 增减，
   /// 杜绝各调用点各写一份 try/finally 漏复位）。[body] 抛错时照常复位。
@@ -1515,6 +1522,23 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required String slot,
   }) async {
     if (!mounted) return;
+    // 手动关闭后仍可能在刷新音源或接管锁帧。复用弹窗前只等交接，不等写卡。
+    if (_previousMiningCapture != null) {
+      await _previousMiningCapture;
+      if (!mounted) return;
+    }
+    // 从开窗请求起隔离上一笔，避免准备分区时被旧回包关栈。
+    final int generation = ++_advancedMiningGeneration;
+    final int lookup = activeLookupGeneration;
+    final bool Function()? sameLookup = webViewKey.webViewState
+        ?.captureLookupIdentity();
+    final AdvancedMiningSubmission handoff = createMiningHandoff(
+      () =>
+          mounted &&
+          generation == _advancedMiningGeneration &&
+          lookup == activeLookupGeneration &&
+          (sameLookup?.call() ?? false),
+    );
     final MiningRequestOverrides? preset = ref
         .read(preferencesRepositoryProvider)
         .popupHeaderButtons
@@ -1535,13 +1559,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       final AdvancedMiningSections sections = await buildAdvancedMiningSections(
         matched: matched,
       );
-      if (!mounted) {
+      if (!mounted || !handoff.isCurrent()) {
         await sections.onClosed?.call();
         return;
       }
+      _previousMiningCapture = handoff.readyForNextDialog;
       await showAdvancedMiningDialog(
         context: context,
         capabilities: AdvancedMiningCapabilities(
+          handoff: handoff,
           matched: matched,
           expression: expression.isEmpty ? null : expression,
           deck: deck,
@@ -1577,10 +1603,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
                     slot: slot,
-                    // BUG-2634 第二轮：阅读器的 onMineFromPopup 经制卡串行队列
-                    // 入队（TODO-644 / BUG-357），草稿要等前一次制卡整段跑完才被
-                    // 读走——提前关窗会让弹窗关栈把草稿清掉，排到的任务用空草稿
-                    // 合成。这条车道退回「等落地」，只是不会再因为宿主慢而误报。
+                    handoff: handoff,
+                    // 阅读器仍等落地才自动关窗；手动关窗可在队列快照完成后释放弹窗。
                     releaseWhenPayloadConsumed: false,
                     overrides: overrides,
                     wordAudioUrl: wordAudioUrl,
@@ -1989,7 +2013,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // allowDuplicate，否则两后端的 addNote 仍按全局 allowDupes（默认关）判重拒掉。
       mineNew: () async {
         final res = await onMineFromPopup(
-          AnkiMiningPayload.withAllowDuplicate(fields),
+          AdvancedMineFields.preserve(
+            fields,
+            AnkiMiningPayload.withAllowDuplicate(fields),
+          ),
         );
         minedNew = res;
         if (!res.accepted) failed = res;

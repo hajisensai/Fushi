@@ -28,7 +28,7 @@ void main() {
     source = readReaderPageSource();
 
     // 签名带可选的「高级制卡」覆盖项参数（#2150），按声明前缀定位，不钉参数表。
-    prepareStart = source.indexOf('_prepareMiningContext({');
+    prepareStart = source.indexOf('_ReaderMiningInputs _captureMiningInputs(');
     expect(
       prepareStart,
       greaterThanOrEqualTo(0),

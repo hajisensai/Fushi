@@ -77,8 +77,11 @@ void main() {
     final int fin = src.indexOf('} finally {', start);
     expect(fin, greaterThan(start));
     final String finallyBlock = src.substring(fin, src.indexOf('\n  }\n', fin));
-    expect(finallyBlock, contains('_confirmMineOverrides = null;'));
-    expect(finallyBlock, contains('_confirmMineWordAudioUrl = null;'));
+    expect(finallyBlock, contains('_confirmRequests.remove(id);'));
+    expect(
+      src,
+      contains('final _ConfirmRequest? request = _confirmRequests[id];'),
+    );
     // 四个制卡桥 handler 都必须经同一个合并入口。
     expect(
       RegExp(r'_withConfirmMineOverrides\(').allMatches(src).length,
