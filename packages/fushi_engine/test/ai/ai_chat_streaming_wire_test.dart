@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -77,6 +78,7 @@ Matcher _failure(String code) => isA<AiChatFailure>().having(
 
 AiChatClient _client(http.Client upstream) {
   final AiChatClient c = AiChatClient(
+    feature: AiFeature.agent,
     client: upstream,
     rateLimiter: AiRateLimiter(),
   );
@@ -671,6 +673,7 @@ void main() {
     AiChatClient retryClient(http.Client upstream) {
       DateTime now = DateTime.utc(2026, 12, 20);
       final AiChatClient c = AiChatClient(
+        feature: AiFeature.agent,
         client: upstream,
         clock: () => now,
         rateLimiter: AiRateLimiter(

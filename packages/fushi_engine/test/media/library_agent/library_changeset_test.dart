@@ -267,6 +267,11 @@ void main() {
         LibraryChangeSkip.vetoed,
         LibraryChangeSkip.folderCollection,
       ]);
+      // 整条跳过时每个条目自己的原因也在（外部 AI 写回据此判断哪些算有结论）。
+      expect(
+        (o.skipped.first['itemsSkipped']! as List<Object?>).single,
+        containsPair('reason', LibraryChangeSkip.pinnedByUser),
+      );
       expect(o.runId, isNull, reason: '一处没落不留空记录');
       expect(await db.select(db.libraryOrganizeRuns).get(), isEmpty);
     });

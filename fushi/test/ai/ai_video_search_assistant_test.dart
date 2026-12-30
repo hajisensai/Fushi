@@ -2,6 +2,7 @@
 // 重复 / 缺失补齐 / 坏 JSON 恒等）、三种提示词含全部候选下标、请求函数只喂前 30 条。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -71,6 +72,7 @@ http.Response _openAiReply(String content) => http.Response(
 
 /// 记录发出去的 user 消息文本，回固定 [reply]。
 AiChatClient _client(String reply, {List<String>? userPrompts}) => AiChatClient(
+  feature: AiFeature.videoSearch,
   client: MockClient((http.Request request) async {
     final Map<String, Object?> body =
         jsonDecode(request.body) as Map<String, Object?>;
@@ -255,6 +257,7 @@ void main() {
       int calls = 0;
       final AiRankResult rank = await requestAiResourceRank(
         client: AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((_) async {
             calls++;
             return _openAiReply('{}');
@@ -281,6 +284,7 @@ void main() {
       final SubtitleBackfillReorder reorder = aiSubtitleBackfillReorder(
         resolveProvider: () => null,
         clientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((_) async {
             calls++;
             return _openAiReply('{}');
@@ -303,6 +307,7 @@ void main() {
       final SubtitleBackfillReorder failing = aiSubtitleBackfillReorder(
         resolveProvider: _provider,
         clientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((_) async => http.Response('nope', 500)),
         ),
       );
@@ -332,6 +337,7 @@ void main() {
       final SubtitleBackfillReorder failing = aiSubtitleBackfillReorder(
         resolveProvider: _provider,
         clientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((_) async => http.Response('denied', 401)),
         ),
       );

@@ -60,6 +60,7 @@ class _FakeAi {
   int requests = 0;
 
   AiChatClient create() => AiChatClient(
+    feature: AiFeature.collectionOrder,
     client: MockClient((http.Request request) async {
       requests++;
       if (status != 200) return http.Response('{}', status);

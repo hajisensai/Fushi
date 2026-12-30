@@ -94,6 +94,7 @@ void main() {
   tearDown(() => db.close());
 
   AiChatClient fakeAi() => AiChatClient(
+    feature: AiFeature.collectionOrder,
     client: MockClient((http.Request request) async {
       requests++;
       return http.Response(

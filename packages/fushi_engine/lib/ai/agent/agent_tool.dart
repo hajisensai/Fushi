@@ -164,15 +164,19 @@ class AgentToolResult {
     this.taskId,
     this.userPreview,
   }) : errorCode = null,
-       errorMessage = null;
+       errorMessage = null,
+       errorDetails = null;
 
-  const AgentToolResult.error(String this.errorCode, [this.errorMessage])
-    : data = null,
-      actionId = null,
-      before = null,
-      after = null,
-      taskId = null,
-      userPreview = null;
+  const AgentToolResult.error(
+    String this.errorCode, [
+    this.errorMessage,
+    this.errorDetails,
+  ]) : data = null,
+       actionId = null,
+       before = null,
+       after = null,
+       taskId = null,
+       userPreview = null;
 
   /// 可 JSON 编码的结果（交给模型前包进不可信数据块）。
   final Object? data;
@@ -193,6 +197,9 @@ class AgentToolResult {
 
   final String? errorCode;
   final String? errorMessage;
+
+  /// 给程序读的补充（`CtlFailure.details`）。
+  final Map<String, Object?>? errorDetails;
 
   bool get isError => errorCode != null;
 }

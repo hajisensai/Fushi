@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 
 /// 从偏好里解析「AI 下视频」的提供商；null = 未指派 / 已删 / 没配全。
 AiProviderConfig? resolveVideoAcquireAiProvider(AiSettingsSource prefs) =>
-    prefs.aiFeatureAssignments.resolve(AiFeature.acquire, prefs.aiProviders);
+    prefs.resolveAiFeatureProvider(AiFeature.acquire);
 
 /// 一句话解析的输入：用户原文 + 当前会话的最小快照，让模型知道「在回答哪个问题」。
 class VideoAcquisitionIntentQuery {
@@ -508,7 +508,8 @@ createPreferencesVideoAcquisitionAliasResolver(
 }) => (String query) async {
   final AiProviderConfig? provider = resolveVideoAcquireAiProvider(prefsRepo);
   if (provider == null) return const <String>[];
-  final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+  final AiChatClient client =
+      clientFactory?.call() ?? AiChatClient(feature: AiFeature.acquire);
   final WebKnowledgeClient web =
       webFactory?.call() ??
       WebKnowledgeClient(sites: prefsRepo.aiWebKnowledgeSites);
@@ -547,7 +548,8 @@ VideoAcquisitionIntentParser createPreferencesVideoAcquisitionIntentParser(
 }) => (VideoAcquisitionIntentQuery query) async {
   final AiProviderConfig? provider = resolveVideoAcquireAiProvider(prefsRepo);
   if (provider == null) return null;
-  final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+  final AiChatClient client =
+      clientFactory?.call() ?? AiChatClient(feature: AiFeature.acquire);
   try {
     return await requestVideoAcquisitionIntent(
       client: client,
@@ -579,7 +581,8 @@ AiVideoIdentityDecider createPreferencesVideoAcquisitionIdentityDecider(
     referenceTitle: query.localTitles.firstOrNull,
     logTag: 'VideoAcquisition.identity',
     logSubject: query.localTitles.join(' / '),
-    clientFactory: clientFactory ?? AiChatClient.new,
+    clientFactory:
+        clientFactory ?? (() => AiChatClient(feature: AiFeature.acquire)),
     webFactory: () =>
         webFactory?.call() ??
         WebKnowledgeClient(sites: prefsRepo.aiWebKnowledgeSites),

@@ -1,3 +1,5 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
@@ -62,7 +64,10 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
             '没有给「AI 整理库」指派提供商（或 AI 模块已关闭）：先在 设置 › 模型 › LLM 里指派',
           );
         }
-        if (!rulesOnly && !p.libraryOrganizeConsented) {
+        // 交给外部 AI 自己做时什么都不发给提供商，不需要「会发送什么」的同意。
+        if (!rulesOnly &&
+            !aiFeatureHandedToAgent(AiFeature.libraryOrganize) &&
+            !p.libraryOrganizeConsented) {
           if (call.optBool('yes') != true) {
             throw const CtlFailure.rejected(
               '会把标题、作者或品牌、年份和视频文件夹名发给 AI 提供商（可能计费）；'
@@ -96,6 +101,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
             'proposals': r.proposals,
             'requests': r.requests,
             if (r.error != null) 'error': r.error,
+            if (r.handedOver.isNotEmpty) 'handedOver': r.handedOver.toList(),
           },
           failed: r.status == LibraryOrganizeStatus.failed && r.changes == 0,
           partial: r.status == LibraryOrganizeStatus.failed,

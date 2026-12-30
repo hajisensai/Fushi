@@ -147,6 +147,7 @@ void main() {
       'debugVideoMetadataEntriesHook',
       'srsDebugReadObserver',
       'libraryMediaRelayClientForTesting',
+      'debugOnExternalAiRequest',
     };
     final RegExp installer = RegExp(
       r'^void (install[A-Z]\w*)\(',

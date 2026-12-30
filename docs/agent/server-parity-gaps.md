@@ -313,6 +313,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `leaderboard.recovery-import` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
 | `library.video.archive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
 | `library.video.unarchive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
+| `music.lyrics.theme.get` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
+| `music.lyrics.theme.set` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
 | `music.playlist.sort` | 未接 | 服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列 |
 | `music.playlist.tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
 | `music.playlist.create` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
@@ -331,6 +333,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `profile.work-combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.work-combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.work-combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `srs.model.layout` | 未接 | 可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；服务端可用 `server.srs.model.templates.*` 读写 HTML 模板 |
+| `srs.model.layout.update` | 未接 | 可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；服务端可用 `server.srs.model.templates.*` 读写 HTML 模板 |
 | `debug.remote.status` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.open` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.close` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
@@ -347,6 +351,10 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.studio.render` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.retry` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.manga.annotation.input` | 未接 | 服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」） |
+| `tts.manga.annotation.submit` | 未接 | 服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」） |
+| `library.ocr.blocks.get` | 未接 | 服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作 |
+| `library.ocr.blocks.set` | 未接 | 服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作 |
 | `tts.studio.cast` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.lines` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.annotate` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
@@ -381,6 +389,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `video.discovery.acquire` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.iptv.import` | 未接 | 频道列表导入（建合集、补台标）在 app 侧，服务端没有实现 |
 | `video.cover.frame` | 未接 | 取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现 |
+| `video.subtitle.transcript.get` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
+| `video.subtitle.transcript.set` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
 | `web.search` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `web.read` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `backup.restore-point.list` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
@@ -578,6 +588,14 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   `library.organize.run`, the scrape claims or `links.infer`. Link inference also depends on the
   app-only snapshot loader in `fushi/lib/src/media/links/media_link_inference_host.dart`. Needed
   first: an undoable server `library.organize.run` and a host hook for link inference.
+- **External AI answers (`aiPending`)**: the server keeps, lists and settles them with the same code
+  as the app (`server.ai.pending.list` / `.done`, `serverAiFeatureAgentPathOf` in
+  `server_ai_route.dart`), including the "not recognized" outcome of `.done`, and reports an
+  undeclared AI use as `ai_route_undeclared` (job and assistant session status carry it as
+  `aiRouteError`). What it lacks are operations to write the answers back: it has none for
+  subtitle transcripts, recognized manga text, online subtitle choice or library organizing, so
+  those questions come with an empty `writeBack` and the reason. `video.subtitle.fill` (library-wide
+  fill, where the AI ranks online candidates) and `tts.studio.cast.lines.set` are app-only.
 - **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
   status, unvoiced lines, render / cancel / retry; declarations in
   `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in

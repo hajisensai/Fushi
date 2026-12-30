@@ -78,11 +78,13 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossar
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_transcript_edit.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_work_context_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show isLocalVideoFilePath, localVideoFileCandidates, playlistEntryPaths;
@@ -603,7 +605,10 @@ Future<Directory> defaultVideoSubtitleJobsRoot() async =>
   AiProviderConfig provider, {
   required Future<void> cancelled,
 }) {
-  final AiChatClient client = AiChatClient(cancelled: cancelled);
+  final AiChatClient client = AiChatClient(
+    feature: AiFeature.subtitleProofread,
+    cancelled: cancelled,
+  );
   return (
     completer: AiChatTextCompleter(client: client, provider: provider),
     close: client.close,
@@ -724,6 +729,11 @@ class AppVideoSubtitleService {
       burnedInOcr: burnedInOcr,
     );
   }
+
+  /// 测试替换进程级实例（null = 下次按库重建）。
+  @visibleForTesting
+  static void debugSetShared(AppVideoSubtitleService? service) =>
+      _shared = service;
 
   final FushiDatabase database;
   final AppVideoSubtitleSettings settings;
@@ -1369,7 +1379,45 @@ class AppVideoSubtitleService {
 
   /// 按执行时的作品键找原表，不因文件换合集而跟到另一部作品。只恢复用户
   /// 编辑拥有的 entries / userEditedAt，保留资料指纹和生成时刻。
+  ///
+  /// 操作记录里的表是给外部看的那一份，换词表里的词是占位标记，在这里还原；对应的词条
+  /// 已经删掉时认不出原词，不撤销。
   Future<bool> restoreGlossaryIfCurrent({
+    required String workKey,
+    required VideoSubtitleLanguage language,
+    required SubtitleGlossary expected,
+    required SubtitleGlossary previous,
+  }) async {
+    final SettingMap settings = await SettingMap.load();
+    final SubtitleGlossary written;
+    final SubtitleGlossary old;
+    try {
+      written = _unmasked(expected, settings);
+      old = _unmasked(previous, settings);
+    } on FormatException {
+      return false;
+    }
+    return _restoreGlossary(
+      workKey: workKey,
+      language: language,
+      expected: written,
+      previous: old,
+    );
+  }
+
+  static SubtitleGlossary _unmasked(
+    SubtitleGlossary glossary,
+    SettingMap settings,
+  ) => SubtitleGlossary.fromJson(
+    settings.restoreJson(
+          glossary.toJson(),
+          maskedSource: settings.tokens.values.join(' '),
+          original: true,
+        )!
+        as Map<String, Object?>,
+  );
+
+  Future<bool> _restoreGlossary({
     required String workKey,
     required VideoSubtitleLanguage language,
     required SubtitleGlossary expected,
@@ -1468,6 +1516,91 @@ class AppVideoSubtitleService {
       ai?.close();
       web?.close();
     }
+  }
+
+  /// 专名表给外部 AI 用时要的资料与程序校验（S0 内置生成时发给提供商、并在本机判的同一
+  /// 份）：刮削资料、识别稿抽样，以及对 [entries] 的矛盾与「听到 / 没听到的人名」。还没
+  /// 识别过的集没有稿子可比，`identity` 就只有资料。
+  Future<SubtitleGlossaryReview> reviewGlossary(
+    AppVideoSubtitleTarget target,
+    List<SubtitleGlossaryEntry> entries, {
+    VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
+  }) async {
+    final Directory root = await _jobsRoot();
+    final List<List<String>> texts = <List<String>>[
+      for (final AppVideoSubtitleEpisode e in target.episodes)
+        if (_cachedDrafts(root, e.videoPath, language)
+            case final List<SubtitleDraftCue> drafts)
+          <String>[for (final SubtitleDraftCue c in drafts) c.text],
+    ];
+    return reviewSubtitleGlossary(
+      context: target.work,
+      entries: entries,
+      episodeTexts: texts,
+      language: language,
+    );
+  }
+
+  // ── 字幕稿（外部 AI 读写）───────────────────────────────────────────────
+
+  Future<void> _transcriptGate = Future<void>.value();
+
+  /// 写字幕稿的互斥区。生成任务开跑前也从这里过一次：先进来的写回先写完，任务才开始读
+  /// 缓存；任务一旦登记，后来的写回在区内查 [isGeneratingTranscript] 就会看到它。
+  Future<T> exclusiveTranscript<T>(Future<T> Function() body) {
+    final Future<void> previous = _transcriptGate;
+    final Completer<void> done = Completer<void>();
+    _transcriptGate = done.future;
+    return previous.then((_) => body()).whenComplete(done.complete);
+  }
+
+  /// 有没有正在跑、会重写 [videoPath] 这一集 [language] 字幕稿的任务。
+  bool isGeneratingTranscript(
+    String videoPath,
+    VideoSubtitleLanguage language,
+  ) {
+    final AppVideoSubtitleJob? active = _active;
+    return active != null &&
+        active.isRunning &&
+        active.options.language == language &&
+        active.target.videoPaths.contains(videoPath);
+  }
+
+  /// [videoPath] 这一集的字幕稿；没生成过返回 null。
+  Future<VideoSubtitleTranscript?> openTranscript(
+    String videoPath,
+    VideoSubtitleLanguage language,
+  ) async {
+    final Directory jobsRoot = await _jobsRoot();
+    return VideoSubtitleTranscript.open(
+      Directory(
+        p.join(jobsRoot.path, videoSubtitleJobIdFor(videoPath, language)),
+      ),
+      language,
+      outputs: videoSubtitleDefaultOutputPaths(
+        jobsRoot,
+        videoPath,
+        language.tag,
+      ),
+    );
+  }
+
+  /// 库里这一条选着 [paths] 之一时清掉它缓存的 cue：文件换了字，重进播放页要重新解析。
+  Future<void> forgetCachedSubtitleCues(
+    String bookUid,
+    List<String> paths,
+  ) async {
+    final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
+    final StoredSubtitleSource? source = row?.subtitleSource;
+    final String? current = localSubtitleFileOf(source);
+    if (current == null || !paths.any((String e) => p.equals(e, current))) {
+      return;
+    }
+    await VideoBookRepository(database).saveSubtitleSelection(
+      bookUid: bookUid,
+      subtitleSource: source,
+      cues: const <AudioCue>[],
+    );
   }
 
   // ── 费用预估 ────────────────────────────────────────────────────────────
@@ -1735,6 +1868,8 @@ class AppVideoSubtitleService {
     WebKnowledgeClient? web;
     WebSearchClient? search;
     try {
+      // 等已经在写的字幕稿写回落定（[exclusiveTranscript]）。
+      await exclusiveTranscript(() async {});
       final Directory root = await _jobsRoot();
       final AppVideoSubtitleTarget target = job.target;
       List<String> videoPaths = target.videoPaths;

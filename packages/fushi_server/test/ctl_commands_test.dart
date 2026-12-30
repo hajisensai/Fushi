@@ -1696,7 +1696,9 @@ void main() {
             'DELETE',
             '/api/library/videos/video%2Fx/subtitle',
           ),
-          <String>['videos', 'subtitle', 'backfill', 'v1']: (
+          <String>[
+            'videos', 'subtitle', 'backfill', 'v1', '--ai-route', 'api', //
+          ]: (
             'POST',
             '/api/library/videos/v1/subtitle/backfill',
           ),
@@ -1754,11 +1756,18 @@ void main() {
           'v1',
           '--lang',
           'ja',
+          '--ai-route',
+          'api',
         ]),
         0,
       );
       expect(admin.seen.last.body, <String, Object?>{'language': 'ja'});
-      expect(await ictl(<String>['videos', 'subtitle', 'backfill', 'v1']), 0);
+      expect(
+        await ictl(<String>[
+          'videos', 'subtitle', 'backfill', 'v1', '--ai-route', 'api', //
+        ]),
+        0,
+      );
       expect(admin.seen.last.body, <String, Object?>{});
       expect(
         await ictl(<String>[

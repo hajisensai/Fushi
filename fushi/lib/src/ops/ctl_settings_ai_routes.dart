@@ -238,7 +238,7 @@ Future<Object?> _probeProvider(OpContext context, CtlCall call) async {
     call.params['id']!,
   );
   final bool collectModels = call.optBool('models') ?? false;
-  final AiChatClient client = AiChatClient();
+  final AiChatClient client = AiChatClient.unbound();
   try {
     if (collectModels || target.model.trim().isEmpty) {
       final List<AiUpstreamModel> models = await client.listModels(target);
@@ -294,7 +294,7 @@ Map<String, Object?> _listFeatures(OpContext context) {
         () {
           final String? explicit = assignments.providerIdFor(feature);
           final String? effective = assignments.effectiveProviderIdFor(feature);
-          final AiProviderConfig? resolved = assignments.resolve(
+          final AiProviderConfig? resolved = assignments.configured(
             feature,
             providers,
           );

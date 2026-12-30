@@ -26,6 +26,7 @@ import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_transport.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import '../../helpers/ai_route_test_kit.dart';
 import '../../helpers/real_until.dart';
 
 class _UnusedRef implements WidgetRef {
@@ -1122,6 +1123,49 @@ void main() {
           interval: const Duration(milliseconds: 2),
         );
       }
+
+      test('接着说：不带选择沿用开对话时的，显式改成外部 AI 就照新的来', () async {
+        final MemoryAiRoutes memory = MemoryAiRoutes();
+        for (final CtlRoute route in routes) {
+          route.bindAiRouteHost(memory.host);
+        }
+        final CtlRoute ask = routes.firstWhere(
+          (CtlRoute r) => r.pattern == '/api/admin/ai/agent/ask',
+        );
+        Future<Map<String, Object?>> say(Map<String, Object?> body) async =>
+            (await ask.invoke(
+                  CtlCall(
+                    method: 'POST',
+                    path: ask.pattern,
+                    body: body,
+                    origin: CtlCallOrigin.cli,
+                  ),
+                ))!
+                as Map<String, Object?>;
+        Matcher fails(String code) => throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.code, 'code', code),
+        );
+        await expectLater(
+          say(<String, Object?>{'text': 'a'}),
+          fails(kAiRouteRequiredCode),
+        );
+        final Object? id = (await say(<String, Object?>{
+          'text': 'a',
+          'aiRoute': 'api',
+        }))['sessionId'];
+        await until(() async => !opened.last.sending);
+        await say(<String, Object?>{'text': 'b', 'sessionId': id});
+        await until(() async => !opened.last.sending);
+        await expectLater(
+          say(<String, Object?>{
+            'text': 'c',
+            'sessionId': id,
+            'aiRoute': 'agent',
+          }),
+          fails(kAiRouteAgentCode),
+        );
+        expect(opened, hasLength(1));
+      });
 
       test('回显 askId；进了对话 → running → delivered；重发同一个 id 不再问', () async {
         llm.gate = Completer<void>();

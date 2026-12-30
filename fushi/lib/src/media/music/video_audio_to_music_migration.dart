@@ -348,7 +348,7 @@ Future<({int wrote, bool keepRow})> _carryOverSubtitles(
   final String audio = rootRegistry.localPathOrEmpty(row.videoPath);
   final String dir = p.dirname(audio);
   final String stem = p.basenameWithoutExtension(audio);
-  bool own(String path) => isDefaultVideoSubtitlePipelineOutput(
+  Future<bool> own(String path) => isDefaultVideoSubtitlePipelineOutput(
     jobsRoot: jobsRoot,
     mediaPath: audio,
     path: path,
@@ -368,7 +368,7 @@ Future<({int wrote, bool keepRow})> _carryOverSubtitles(
   ];
   String? generated;
   for (final String c in ownCandidates) {
-    if (await File(c).exists() && own(c)) {
+    if (await File(c).exists() && await own(c)) {
       generated = c;
       break;
     }

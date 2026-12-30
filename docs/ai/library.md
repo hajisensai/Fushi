@@ -1,6 +1,6 @@
 # 整理媒体库
 
-导入文件、认准作品、补封面和资料、归合集。归类用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。
+导入文件、认准作品、补封面和资料、归合集。归合集、认作品、排序、找相关作品都可能用到 AI；命令退出码是 12 时，按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户，带上回答再执行。
 
 ## 1. 导入
 
@@ -15,7 +15,20 @@ fushi_cli library scan
 
 ## 2. 归合集
 
-用户选 API 时，运行 `library organize` 或 `library curate`，再看结果。下面是你自己做的方法。
+可以让 Fushi 来归，规则判断不了的才用 AI。`library organize` 只归合集；`library curate` 是库管家，还会认作品、找相关作品。两个都会直接改库，可以整趟撤销；`--estimate` 只估算要处理多少条、大约发多少次请求：
+
+```bash
+fushi_cli library organize --domain video --json
+fushi_cli library curate --estimate --json
+fushi_cli library curate --no-wait --json
+fushi_cli library curate-status --json
+```
+
+用户选了 API 时，第一次还要单独同意把标题、作者、年份和视频文件夹名发给提供商，同意后再加 `--yes`。
+
+用户选了外部 AI 自己做时，规则能归的照样归好，剩下的在 `aiPending` 里（库管家的从 `curate-status` 取），逐项判断后写回。
+
+也可以不用上面的命令，整库都由你来归：
 
 **先看整库**，再按类看细节。结果分页，用返回的 `nextOffset` 继续：
 
@@ -51,7 +64,7 @@ fushi_cli library organize-history --json
 - 用户钉住的成员不会被移走，不要想办法绕过。
 - 整份可以一次撤销：`library organize-undo RECORD_ID`。
 
-**合集内排序**：`--by ai` 会调用 AI 提供商，你自己做时，规则排不对就手动定顺序：
+**合集内排序**：先用规则排。规则排不对再用 `--by ai`，它主要靠 AI，会先问怎么做；用户选外部 AI 自己做，就由你定好顺序用 `collection order` 写回：
 
 ```bash
 fushi_cli collection sort 12 --by title --dry-run
@@ -65,6 +78,8 @@ fushi_cli video works --json
 fushi_cli video scrape 3 --wait --json
 fushi_cli video confirm --json
 ```
+
+规则分不清是哪部作品时，`video scrape` 会顺带用 AI。用户选了外部 AI 自己做时，分不清的留在 `aiPending` 里，用下面的 `candidates`、`identify` 逐个认。
 
 `3` 是 `library sources` 里的来源 id。作品 id 从 `video works` 取，形如 `collection:12` 或 `book:<uid>`。
 
@@ -112,7 +127,22 @@ fushi_cli game scrape-apply GAME_ID vndb:v17
 
 用户自己有图时用 `library cover KEY "D:\covers\a.jpg"`。
 
-## 5. 验收
+## 5. 找相关作品
+
+把同一部作品的动画、小说、漫画、游戏、音乐连起来。规则定不下来的才用 AI；用户选了外部 AI 自己做时，由你判断结果里 `aiPending` 的每一对，再写回：
+
+```bash
+fushi_cli links infer book:KEY --json
+fushi_cli links ls book:KEY --state suggested --json
+fushi_cli links find video_collection "作品名" --json
+fushi_cli links add book:KEY video_collection:ID --relation same_work
+fushi_cli links accept book:KEY video_collection:ID
+fushi_cli links reject book:KEY video_collection:ID
+```
+
+另一个条目写成 `种类:键`，从 `links ls` 或 `links find` 取；`find` 的第一个词是种类，小说和漫画都是 `book`。`accept` 接受 Fushi 的建议，`reject` 标成不相关。
+
+## 6. 验收
 
 - 重新读一次地图，确认散落的条目数变少、没有重复的合集。
 - 报告改了多少、跳过多少、哪些拿不准留给用户。
@@ -124,9 +154,11 @@ fushi_cli game scrape-apply GAME_ID vndb:v17
 |---|---|
 | `library import` / `source-add` / `sources` / `scan` | `library.item.import` / `library.source.add` / `library.source.list` / `library.scan` |
 | `library map` / `apply-changes` | `library.map` / `library.changes.apply` |
+| `library organize` / `curate` / `curate-status` | `library.organize.run` / `library.curate.run` / `library.curate.status` |
 | `library organize-history` / `organize-undo` | `library.organize.history` / `library.organize.undo` |
 | `collection sort` / `order` | `library.collection.sort` / `library.collection.order` |
 | `video works` / `scrape` / `confirm` | `video.work.list` / `video.scrape.start` / `video.scrape.confirm` |
+| `links infer` / `find` / `ls` / `add` / `accept` / `reject` | `links.infer` / `links.candidates` / `links.list` / `links.add` / `links.accept` / `links.reject` |
 | `video candidates` / `identify` / `detail` / `regroup` | `video.work.candidates` / `video.work.identify` / `video.work.get` / `video.work.regroup` |
 | `video organize --plan` / `organize` | `video.files.organize.plan` / `video.files.organize` |
 | `book search` / `apply` / `art` | `book.scrape.search` / `book.scrape.apply` / `book.art.scrape` |

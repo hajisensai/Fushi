@@ -9,6 +9,7 @@
 /// 返回旧的」静默吞掉；跨书再受全局名额约束，一次导入几十卷也只是排队。
 library;
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
@@ -80,25 +81,28 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
     );
     return const <Future<MangaOcrRunningJob?>>[];
   }
-  return <Future<MangaOcrRunningJob?>>[
-    for (final MangaOcrTarget target in targets)
-      registry.enqueue(
-        job: mangaOcrBackgroundJob(
-          bookKey: target.bookKey,
-          spec: MangaOcrJobSpec(
-            engine: engine,
-            engines: engines,
-            imageDirPath: target.directory,
-            lensLanguage: lensLanguage,
-            onlyMissing: target.onlyMissing,
-            volumeTitle: target.title,
-            remoteTarget: availability.remoteTarget,
-            // 读者正读着这一卷时阅读器会接回任务，经它让识别跟着读者翻页走。
-            focus: MangaOcrPageFocus(),
+  // 下载 / 导入后的自动识别是后台任务，不继承触发它的那次调用。
+  return AiCallContext.detached(
+    () => <Future<MangaOcrRunningJob?>>[
+      for (final MangaOcrTarget target in targets)
+        registry.enqueue(
+          job: mangaOcrBackgroundJob(
+            bookKey: target.bookKey,
+            spec: MangaOcrJobSpec(
+              engine: engine,
+              engines: engines,
+              imageDirPath: target.directory,
+              lensLanguage: lensLanguage,
+              onlyMissing: target.onlyMissing,
+              volumeTitle: target.title,
+              remoteTarget: availability.remoteTarget,
+              // 读者正读着这一卷时阅读器会接回任务，经它让识别跟着读者翻页走。
+              focus: MangaOcrPageFocus(),
+            ),
+            buildEvents: buildEvents,
           ),
-          buildEvents: buildEvents,
+          mangaJsonPath: target.mangaJsonPath,
         ),
-        mangaJsonPath: target.mangaJsonPath,
-      ),
-  ];
+    ],
+  );
 }

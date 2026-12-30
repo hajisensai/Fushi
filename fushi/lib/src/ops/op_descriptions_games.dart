@@ -513,12 +513,11 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       'Replace the text processing pipeline of the selected thread (steps in '
           'the format returned by game.textproc.get).',
       const <OpParam>[
-        // 路由要的是「步骤对象数组」；OpParamType 还没有对象数组，暂用字符串数组
-        // 描述（模型给的步骤会被路由按 kind 校验并 400 回去，见回报）。
-        OpParam.stringList(
+        OpParam.objectList(
           'pipeline',
           description:
-              'Pipeline steps, same shape as game.textproc.get "pipeline".',
+              'Pipeline steps in order, same shape as game.textproc.get '
+              '"pipeline"; an empty array clears it.',
           required: true,
         ),
       ],

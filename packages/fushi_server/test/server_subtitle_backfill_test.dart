@@ -392,6 +392,7 @@ void main() {
           apiKey: 'sk-test',
         ),
         aiClientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((http.Request request) {
             asked.complete();
             return Completer<http.Response>().future;
@@ -442,6 +443,7 @@ void main() {
         aiClientFactory: () {
           clients++;
           return AiChatClient(
+            feature: AiFeature.videoSearch,
             client: MockClient((_) async => http.Response('', 500)),
           );
         },
@@ -459,6 +461,7 @@ void main() {
       await backfill(
         ai: ai,
         aiClientFactory: () => AiChatClient(
+          feature: AiFeature.videoSearch,
           client: MockClient((http.Request request) async {
             aiRequests.add(request.url);
             return http.Response('{"error":"bad request"}', 400);

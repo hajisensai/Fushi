@@ -8,6 +8,7 @@
 library;
 
 export 'src/agent_ask.dart';
+export 'src/ctl_ai_route.dart';
 export 'src/ctl_cli.dart';
 export 'src/ctl_client.dart';
 export 'src/ctl_http_transport.dart';
@@ -22,6 +23,15 @@ export 'src/ctl_command_probe.dart';
 export 'src/ctl_command_registry.dart';
 export 'src/commands/library_commands.dart' show kLibrarySourceKinds;
 export 'src/commands/reader_commands.dart' show kOcrEngineKeys;
+export 'src/commands/settings_ai_commands.dart'
+    show
+        aiPendingCall,
+        aiPendingDoneCall,
+        aiRouteClearCall,
+        aiRouteListCall,
+        aiRouteSetCall,
+        configureAiRouteFeature,
+        renderAiRoutes;
 export 'src/commands/settings_model_commands.dart' show kIrodoriModelCliNames;
 export 'src/commands/srs_commands.dart';
 export 'src/commands/tts_commands.dart' show kTtsMangaLineEmotions;
@@ -35,12 +45,14 @@ export 'src/mcp/mcp_server.dart';
 export 'src/mcp/mcp_stdio_bridge.dart';
 export 'src/process_local_id.dart';
 export 'src/ops/fushi_op.dart';
+export 'src/ops/op_ai_route.dart';
 export 'src/ops/op_catalog.dart';
 export 'src/ops/op_routes.dart';
 export 'src/ops/op_spec.dart';
 export 'src/ops/op_task_watch.dart';
 export 'src/ops/declared_op_specs.dart';
 export 'src/ops/specs/audiobook_export_ops.dart';
+export 'src/ops/specs/ai_route_ops.dart';
 export 'src/ops/specs/audiobook_package_ops.dart';
 export 'src/ops/specs/dictionary_ops.dart';
 export 'src/ops/specs/download_job_ops.dart';
@@ -51,6 +63,9 @@ export 'src/ops/specs/leaderboard_ops.dart';
 export 'src/ops/specs/library_archive_ops.dart';
 export 'src/ops/specs/library_removed_ops.dart';
 export 'src/ops/specs/music_lyrics_ops.dart';
+export 'src/ops/specs/manga_annotation_ops.dart';
+export 'src/ops/specs/manga_ocr_text_ops.dart';
+export 'src/ops/specs/music_lyrics_theme_ops.dart';
 export 'src/ops/specs/music_playlist_ops.dart';
 export 'src/ops/specs/music_visualizer_ops.dart';
 export 'src/ops/specs/profile_combo_ops.dart';
@@ -70,6 +85,7 @@ export 'src/ops/specs/url_import_ops.dart';
 export 'src/ops/specs/video_cover_ops.dart';
 export 'src/ops/specs/video_discovery_ops.dart';
 export 'src/ops/specs/video_iptv_ops.dart';
+export 'src/ops/specs/video_subtitle_transcript_ops.dart';
 export 'src/ops/specs/voice_pack_ops.dart';
 export 'src/ops/specs/web_search_ops.dart';
 export 'src/ops/op_undo_kit.dart';

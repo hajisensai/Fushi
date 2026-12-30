@@ -83,7 +83,7 @@ ArgParser buildCtlCliParser([
       for (final String alias in spec.aliases) {
         groupParser.addCommand(alias, commandParser);
       }
-      spec.configure?.call(commandParser);
+      spec.configureParser(commandParser);
     }
   }
   return parser;
@@ -154,6 +154,7 @@ Future<ExitCode> runFushiCli(
   List<CtlCommandGroup> groups = kCtlCommandGroups,
   Future<String?> Function()? readLine,
   Stream<List<int>>? input,
+  bool? interactive,
 }) async {
   final StringSink stdoutSink = out ?? stdout;
   final StringSink stderrSink = err ?? stderr;
@@ -218,6 +219,7 @@ Future<ExitCode> runFushiCli(
     parser: parser,
     readLine: readLine ?? _readStdinLine,
     input: input ?? stdin,
+    interactive: interactive ?? (stdin.hasTerminal && stdout.hasTerminal),
   );
   try {
     return await cli.run(command);
@@ -250,7 +252,11 @@ class _Cli {
     required this.parser,
     required this.readLine,
     required this.input,
+    required this.interactive,
   });
+
+  /// 标准输入输出都接着终端：有人在，可以当场问。
+  final bool interactive;
 
   /// `fushi_cli mcp` 读 JSON-RPC 的输入流（默认 stdin）。
   final Stream<List<int>> input;
@@ -347,6 +353,7 @@ class _Cli {
         (StringSink sink) => _commandUsage(group, spec, commandParser, sink),
       ),
       readLine: readLine,
+      interactive: interactive,
       delay: () => Future<void>.delayed(pollInterval),
     );
   }

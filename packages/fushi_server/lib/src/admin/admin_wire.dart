@@ -89,6 +89,7 @@ CtlReply adminFailureReply(CtlFailure failure) =>
     CtlReply(failure.status, <String, Object?>{
       'error': failure.message ?? failure.code,
       'reason': failure.code,
+      if (failure.details != null) 'details': failure.details,
     });
 
 /// admin 的路由表：登记端点、HTTP 分发、进程内调用。
@@ -104,6 +105,7 @@ class AdminRouteTable {
   final Set<CtlRoute> _engineRoutes = Set<CtlRoute>.identity();
 
   late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
+    origin: CtlCallOrigin.app,
     routes: () => _routes,
     presenter: _AdminPresenter(this),
   );

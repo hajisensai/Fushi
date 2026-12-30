@@ -231,6 +231,21 @@ void main() {
           facts[p.basename(path)] ?? VideoProbeFacts.empty,
     );
 
+    test('在线下载用的就是单集补字幕那一份服务，连同它的 AI 候选重排', () {
+      final VideoSubtitleBackfillService shared = VideoSubtitleBackfillService(
+        registry: VideoSubtitleRegistry(const <VideoSubtitleProvider>[]),
+        preferredLanguages: const <String>['ja'],
+        maxCandidates: 2,
+        aiReorder:
+            (
+              List<VideoSubtitleCandidate> candidates,
+              SubtitleBackfillTarget target,
+            ) async => candidates,
+      );
+      expect(fill(_FakeHost(root), backfill: shared).backfill, same(shared));
+      expect(shared.aiReorder, isNotNull);
+    });
+
     test('内封日语文本轨：登记 embedded:<n>，不下载不生成', () async {
       final SubtitleFillItem item = await fileItem('a');
       final _FakeHost host = _FakeHost(root);

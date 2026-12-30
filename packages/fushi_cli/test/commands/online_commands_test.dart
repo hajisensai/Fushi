@@ -10,7 +10,7 @@ CtlCommandSpec _spec(String group, String command) => onlineCommandGroups
 CtlRequestSpec _build(String group, String command, List<String> args) {
   final CtlCommandSpec spec = _spec(group, command);
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

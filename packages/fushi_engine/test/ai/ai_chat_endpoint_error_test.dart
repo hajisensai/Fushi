@@ -3,6 +3,7 @@
 // 旧实现当成功应答解析，最终报「AI 没有返回内容」，用户无从判断是地址错了。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -21,6 +22,7 @@ AiProviderConfig _provider(AiWireProtocol protocol) => AiProviderConfig(
 );
 
 AiChatClient _client(Object reply) => AiChatClient(
+  feature: AiFeature.agent,
   client: MockClient(
     (http.Request request) async => http.Response(
       jsonEncode(reply),

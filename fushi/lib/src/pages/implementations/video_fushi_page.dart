@@ -582,6 +582,8 @@ import 'package:fushi/src/media/manga/manga_ocr_provider.dart'
     show createMangaOcrService, mangaOcrModelDownloadsProvider;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
+import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
+    show kSpeechSubtitleFilePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
@@ -590,6 +592,10 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart'
+    show ImageSubtitleTranscript, kImageSubtitleFilePrefix;
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
     show libraryVideoEpisodeBinding;

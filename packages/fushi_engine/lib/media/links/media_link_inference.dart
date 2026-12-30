@@ -21,6 +21,9 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart'
+    show aiFeatureHandedToAgent;
+import 'package:fushi_engine/ai/ai_feature.dart' show AiFeature;
 import 'package:fushi_engine/media/links/work_graph.dart'
     show workSeriesRelations;
 
@@ -363,6 +366,7 @@ class MediaLinkInferenceOutcome {
     required this.discarded,
     this.appliedWrites = const <MediaLinkAiWrite>[],
     this.suggestedIds = const <MediaLinkId>[],
+    this.handedOver = const <(MediaLinkEndpoint, MediaLinkEndpoint)>[],
   });
 
   /// 直接生效的条数（= [appliedWrites] 的长度）。
@@ -381,6 +385,9 @@ class MediaLinkInferenceOutcome {
   /// 本轮新写入的建议行（= [suggested] 条）。建议只在这一对条目之间原本没有任何行时
   /// 才写，撤销 = `FushiDatabase.discardMediaLinkSuggestion`。
   final List<MediaLinkId> suggestedIds;
+
+  /// 交给外部 AI、还没有结论的各对：什么都没写（写成建议的话，之后哪条路都不会再看它）。
+  final List<(MediaLinkEndpoint, MediaLinkEndpoint)> handedOver;
 
   /// 本轮新写入（生效 + 建议）的条数。
   int get written => applied + suggested;
@@ -526,6 +533,9 @@ bool? _earlierByYear(MediaLinkSubject a, MediaLinkSubject b) {
 /// 候选在进 AI 之前就筛掉——用户定过的一对 AI 不改，否决过的不重复提议，也不为它
 /// 白花一次 AI 请求。
 ///
+/// 交给外部 AI 判断的（[aiFeatureHandedToAgent]）不写，列进
+/// [MediaLinkInferenceOutcome.handedOver]：它写回（关联 / 否决）之后这一对就有了行。
+///
 /// AI 结论：不相关 → 丢弃；相关 → `source = ai`，关系 / 方向 / 置信度 / 理由取 AI
 /// 的（理由前缀保留确定性证据）。AI 失败照常抛给调用方（由它决定提示用户并退回只跑
 /// 确定性规则），这里不吞。
@@ -581,9 +591,20 @@ Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
     fresh.length,
     null,
   );
+  final bool handOver =
+      judge != null && aiFeatureHandedToAgent(AiFeature.mediaLinks);
   final List<int> toJudge = <int>[
     for (int i = 0; i < fresh.length; i++)
-      if (!mediaLinkSkipsJudge(fresh[i])) i,
+      if (!mediaLinkSkipsJudge(fresh[i]) &&
+          // 交给外部 AI 时先看规则：证据强到不经 AI 也生效的当场生效，不再问一遍。
+          !(handOver &&
+              mediaLinkDispositionOf(
+                    original: fresh[i],
+                    verdict: null,
+                    trigger: trigger,
+                  ) ==
+                  MediaLinkDisposition.apply))
+        i,
   ];
   if (judge != null && toJudge.isNotEmpty) {
     final List<MediaLinkVerdict?> got = await judge.judge(<MediaLinkCandidate>[
@@ -620,10 +641,16 @@ Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
   final List<MediaLinkAiWrite> writes = <MediaLinkAiWrite>[];
   final List<MediaLinkId> suggestedIds = <MediaLinkId>[];
   int discarded = 0;
+  final Set<int> waiting = <int>{
+    if (handOver)
+      for (final int i in toJudge)
+        if (verdicts[i] == null) i,
+  };
   // 裁决（联网）已经拿到，下面只读写库：一轮推断一次提交、发一次表更新。逐条那次
   // 「这一对有没有行」留着——裁决期间用户可能动过。
   await db.transaction(() async {
     for (int i = 0; i < fresh.length; i++) {
+      if (waiting.contains(i)) continue;
       final MediaLinkCandidate original = fresh[i];
       MediaLinkCandidate c = original;
       final MediaLinkVerdict? v = verdicts[i];
@@ -730,5 +757,9 @@ Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
     discarded: discarded,
     appliedWrites: List<MediaLinkAiWrite>.unmodifiable(writes),
     suggestedIds: List<MediaLinkId>.unmodifiable(suggestedIds),
+    handedOver: <(MediaLinkEndpoint, MediaLinkEndpoint)>[
+      for (final int i in waiting)
+        (fresh[i].from.endpoint, fresh[i].to.endpoint),
+    ],
   );
 }

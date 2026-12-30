@@ -11,7 +11,8 @@
 ///   不合约定（app 的回复缺字段 / 形状不对）、77 鉴权失败、78 配置错误（解析不出控制通道
 ///   目录之类）。fushi_server 远程更新装完要求重启用的是另一个专用码
 ///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。批量写操作有成有败是
-///   [kExitPartial]（11）。**退出码只取本表的常量**：
+///   [kExitPartial]（11）；要用户先选「用 API 还是外部 AI 自己做」是 [kExitChoiceRequired]
+///   （12）。**退出码只取本表的常量**：
 ///   类型 [ExitCode] 的构造函数私有，表外的数字编译不过。
 /// - 输出端：一次调用一个 [CommandIo]，只由 CLI 的分发处按 [CommandIo.forCommand] 从解析
 ///   结果建一次（`--json` 位随之定死），再传给各命令；命令自己不建、不换 json 位。
@@ -90,6 +91,11 @@ const ExitCode kExitSelfUpdated = ExitCode._(10);
 /// 又和「什么都没做成」（[kExitFailure]）分得开。取值理由同 [kExitSelfUpdated]。
 /// 判定只有一处：`ctl_write_outcome.dart` 的 `writeOutcomeExitCode`。
 const ExitCode kExitPartial = ExitCode._(11);
+
+/// 什么都没做，等用户先做一个选择：这个操作会用到 AI，还没决定用 API 还是由外部 AI 自己做。
+/// `--json` 的 `details` 里有要问的内容和重发时要带的参数。单列一个码，外部 AI 只看退出码
+/// 就知道该去问人，而不是当失败重试。取值理由同 [kExitSelfUpdated]。
+const ExitCode kExitChoiceRequired = ExitCode._(12);
 
 // ── 人读文案语言 ────────────────────────────────────────────────────────
 

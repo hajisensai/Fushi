@@ -16,11 +16,14 @@
 /// - `tts.studio.cast` / `tts.studio.cast.lines`：角色表与逐句说话人，只读。
 /// - `tts.studio.cast.annotate`：write + 先确认。把所选章的正文发给指派给「有声书选角」的 AI
 ///   提供商（按量计费），每次都要用户表态（`consentUpload`）；撤销 = 停下并把选角表退回标注
-///   前（发出去的正文收不回；系列角色表里学到的人名保留，只增不改）。
+///   前（发出去的正文收不回；系列角色表里学到的人名保留，只增不改）。外部 AI 发起时先问用户
+///   用 API 还是外部 AI 自己标（[annotate] 的 `aiUses`）；自己标走 `tts.studio.cast.lines` 读、
+///   `tts.studio.cast.lines.set` 写，与内置标注同一套校验。
 /// - `tts.studio.cast.annotate-cancel`：停下标注，没有可撤销的内容（已标完的章保留）。
 /// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` /
-///   `tts.studio.cast.lines.set`（一次改多句，可顺带写情绪，不经 AI 提供商）：write，条件撤销，
-///   只退自己改过的那几条。
+///   `tts.studio.cast.lines.set`（一次改多句，可顺带写情绪；`annotation` = 整章标注，连角色表
+///   一起交；都不经 AI 提供商）：write，条件撤销，只退自己改过的那几条。逐句带读取时的
+///   `rev`，读取之后被改过的句子单独退回，不覆盖。
 /// - `tts.studio.cast.illustrations`：书内插画，只读。
 /// - `tts.studio.cast.avatar.set` / `.remove` / `.mood.set` / `.mood.remove`：角色头像与
 ///   表情图，write，条件撤销；换下来的图片留 30 天供撤销放回。
@@ -36,6 +39,7 @@
 library;
 
 import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class TtsStudioOps {
@@ -274,8 +278,10 @@ abstract final class TtsStudioOps {
         'Cast of an EPUB book for multi-voice audiobooks: characters '
         '(aliases, gender, age, description, line count, voice and whether '
         'it comes from the book or its series, portraits with their image '
-        'file, first volume / chapter and mood images), the narrator and '
-        'unknown speakers, annotated chapters, lines worth reviewing, '
+        'file, first volume / chapter and mood images; fromSeries = known '
+        'from other volumes, no line here yet), the narrator and unknown '
+        'speakers, who tells each first-person chapter (narrators), '
+        'annotated chapters, lines worth reviewing, '
         'whether an AI provider is assigned and the latest AI annotation '
         'task. voice null = the default voice of the render.',
     params: <OpParam>[key],
@@ -326,9 +332,12 @@ abstract final class TtsStudioOps {
     pattern: '$castRoot/lines',
     summary:
         'Who speaks each line of a book, in reading order: line id '
-        '(<section>:<offset>), text, speaker, emotion and acting note (tone) '
-        'when labelled, whether the user or the AI set it, confidence and '
-        'whether it is worth reviewing.',
+        '(<section>:<offset>), rev (fingerprint of the line, needed by '
+        'tts.studio.cast.lines.set), text, dialogue (inside quotation '
+        'marks), speaker, kind, emotion, intensity, beat and acting note '
+        '(tone) when labelled, whether the user or the AI set it, confidence '
+        'and whether it is worth reviewing. Words the user masked appear as '
+        '[[SETTING_...]] markers: keep them as they are.',
     params: <OpParam>[
       key,
       castSection,
@@ -376,6 +385,7 @@ abstract final class TtsStudioOps {
     risk: OpRisk.write,
     confirm: true,
     longRunning: true,
+    aiUses: <OpAiUse>[OpAiUse.primary('audiobookCast')],
     params: <OpParam>[key, annotateSections, annotateAgain, consentUpload],
   );
 
@@ -461,15 +471,21 @@ abstract final class TtsStudioOps {
   static const OpParam assignments = OpParam.objectList(
     'lines',
     description:
-        'Lines to set: [{"line": "<section>:<offset>", "speaker": "<name>", '
-        '"emotion": "joy"}]. line is a line id from tts.studio.cast.lines; '
-        'speaker is a character name or alias, or narrator / unknown. emotion '
-        'is optional: neutral, joy, sadness, anger, surprise, fear, disgust, '
-        'embarrassment, tenderness or tension; omit it to keep the current '
-        'one, none (or null) clears it. It picks the character\'s '
-        'expression picture during playback (joy, sadness, anger) and also '
-        'changes how the line is voiced by the next render.',
-    required: true,
+        'Lines to set: [{"line": "<section>:<offset>", "rev": "<rev>", '
+        '"speaker": "<name>", "emotion": "joy"}]. line and rev come from '
+        'tts.studio.cast.lines; a line changed since then is returned in '
+        'rejected (changed_since_read) with its current content instead of '
+        'being overwritten. speaker is a character name or alias, or '
+        'narrator / unknown. emotion is optional: neutral, joy, sadness, '
+        'anger, surprise, fear, disgust, embarrassment, tenderness or '
+        'tension; omit it to keep the current one, none (or null) clears it. '
+        'It picks the character\'s expression picture during playback (joy, '
+        'sadness, anger) and also changes how the line is voiced by the next '
+        'render. With annotation also accepted: kind (spoken, shout, mutter, '
+        'thought or monologue), intensity (0-100, of the emotion), beat '
+        '(extra pause after the line in ms, 0-10000), tone (short acting '
+        'note in the language of the book), confidence (0-1) and evidence '
+        '(explicit, anaphoric or implicit); fields left out are cleared.',
   );
 
   static const OpParam newCharacters = OpParam.stringList(
@@ -478,20 +494,68 @@ abstract final class TtsStudioOps {
         'Speakers in lines that are new characters, not in the cast yet.',
   );
 
+  static const OpParam castEdits = OpParam.objectList(
+    'characters',
+    description:
+        'Cast changes applied before lines, checked like those of the '
+        'built-in annotation: {"op": "add" or "update", "name", "aliases": '
+        '[], "gender": "female" / "male", "age": "child" / "teen" / "adult" '
+        '/ "elderly", "desc": one short phrase about persona and way of '
+        'speaking} fills in what is missing and never overwrites; {"op": '
+        '"merge", "name", "into"} when two names are one person. Use names as '
+        'the book writes them; words like "I" are not names. When a chapter '
+        'is told in the first person add "pov": true, "self": ["<word used '
+        'for I>"] and "section": <chapter> to the narrator; the narrators of '
+        'that chapter are replaced by the ones given in this call.',
+  );
+
+  static const OpParam annotation = OpParam.boolean(
+    'annotation',
+    description:
+        'Save lines as AI annotation instead of user edits: unsure ones go '
+        'to review, a later annotation may replace them, and lines the user '
+        'edited are left alone (rejected as edited_by_user). Use it when you '
+        'annotate the book in place of tts.studio.cast.annotate.',
+  );
+
+  static const OpParam finishedSections = OpParam.stringList(
+    'finishedSections',
+    description:
+        'Chapters now read to the end: they are marked as annotated, lines '
+        'in quotation marks nobody labelled become unknown (to review) and '
+        'other unlabelled lines the narrator\'s. A chapter with a line '
+        'returned as changed_since_read in this call stays open.',
+  );
+
+  static const OpParam castDryRun = OpParam.boolean(
+    'dryRun',
+    description: 'Only check and report, change nothing.',
+  );
+
   static const OpSpec setLines = OpSpec(
     id: 'tts.studio.cast.lines.set',
     method: 'PUT',
     pattern: '$castRoot/lines',
     summary:
         'Set who speaks many lines at once, and optionally the emotion of '
-        'each line, after reading the chapter with '
-        'tts.studio.cast.lines (all = true). No AI provider is called. All '
-        'or nothing: an unknown line, speaker or emotion refuses the whole '
-        'batch. The '
-        'lines are marked as user-edited: later annotation keeps them. Used '
-        'by the next render.',
+        'each line, after reading the chapter with tts.studio.cast.lines '
+        '(all = true). No AI provider is called. With annotation, characters '
+        'and finishedSections it does the whole job of '
+        'tts.studio.cast.annotate chapter by chapter. An unknown line, '
+        'speaker, kind or emotion refuses the whole batch; lines changed '
+        'since they were read are returned in rejected and the rest is '
+        'written. Without annotation the lines are marked as user-edited: '
+        'later annotation keeps them. Used by the next render.',
     risk: OpRisk.write,
-    params: <OpParam>[key, assignments, newCharacters],
+    params: <OpParam>[
+      key,
+      assignments,
+      newCharacters,
+      castEdits,
+      annotation,
+      finishedSections,
+      castDryRun,
+    ],
   );
 
   /// 表情图的四种表情（与 app `BookMood` 的 name 一致，app 测试对齐）。

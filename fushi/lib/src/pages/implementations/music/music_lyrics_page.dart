@@ -82,6 +82,8 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_learning.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_candidate_scoring.dart'
     show LyricsScript;
 import 'package:fushi/src/media/music/lyrics/music_lyrics_auto_sync.dart';
+import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart'
+    show musicLyricsTrackRefOf;
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
@@ -205,18 +207,6 @@ MusicAudioAnalysisTarget? musicAudioAnalysisTargetOf(MusicPlayItem? item) {
         : null,
   );
 }
-
-/// 播放项 → 歌词解析所需的曲目信息。
-MusicLyricsTrackRef musicLyricsTrackRefOf(MusicPlayItem item) =>
-    MusicLyricsTrackRef(
-      trackUid: item.trackUid,
-      path: item.path,
-      title: item.title,
-      artist: item.artist,
-      album: item.album,
-      durationMs: item.durationMs,
-      cueStartMs: item.startMs,
-    );
 
 /// 播放项旁同名 `.cdg`（CD+G，设计 §9.2）：CUE 曲目不认（一份整轨对应的是整张盘）。
 /// 列目录用同步 API（与歌词 sidecar 同一口径；异步 `Directory.list` 在 widget 测试的

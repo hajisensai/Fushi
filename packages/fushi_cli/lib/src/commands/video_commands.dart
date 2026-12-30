@@ -35,6 +35,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
         usage: '<sourceId|workId>',
         configure: _configureScrape,
         build: _buildScrape,
+        aiEndpoints: <String>['POST /api/admin/video/scrape'],
         render: _renderScrape,
       ),
       CtlCommandSpec(

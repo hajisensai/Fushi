@@ -132,7 +132,8 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
         name: 'cast-lines-set',
         summary:
             '按文件一次改多句的说话人，可带 emotion（表情图与下次合成的语气都跟着它）；'
-            '不经 AI 提供商，有一条认不出就整批不改',
+            '--annotation = 外部 AI 自己标注整章。不经 AI 提供商，有一条认不出就整批不改，'
+            '读取之后被改过的句子单独退回',
         usage: '<key> <json 文件>',
         configure: _configureCastLinesSet,
         op: TtsStudioOps.setLines,
@@ -362,15 +363,34 @@ CtlOpCall _callCastLine(CtlCommandContext c) {
   );
 }
 
-void _configureCastLinesSet(ArgParser parser) => parser.addMultiOption(
-  'new-character',
-  splitCommas: false,
-  help: '文件里角色表还没有的新角色（可重复）',
-);
+void _configureCastLinesSet(ArgParser parser) => parser
+  ..addMultiOption(
+    'new-character',
+    splitCommas: false,
+    help: '文件里角色表还没有的新角色（可重复）',
+  )
+  ..addFlag(
+    'annotation',
+    negatable: false,
+    help: '当 AI 标注存（把握低的进复核，用户手改过的句子不动），连演出字段一起收；不给 = 当手改存',
+  )
+  ..addOption('finished-sections', help: '已经整章读完的章（逗号分隔）：标成已标注，没标的台词记成不明待复核')
+  ..addFlag('dry-run', negatable: false, help: '只检查，列出会退回的句子和角色，不写入');
 
-/// 文件：`[{"line": 行 id, "speaker": 角色名, "emotion": 情绪}]`（`emotion` 可省，省了不改，
-/// none / null 清掉），或带 `lines` 的对象。`cast-lines --json`
-/// 的输出改完 `speaker` 可以直接用（它的行 id 字段叫 `lineId`）。
+/// 每句照抄的字段；`--annotation` 时再带演出字段（不带的声明里会拒收）。
+const List<String> _castLineFields = <String>['rev', 'speaker', 'emotion'];
+const List<String> _castAnnotationFields = <String>[
+  'kind',
+  'intensity',
+  'beat',
+  'tone',
+  'confidence',
+  'evidence',
+];
+
+/// 文件：`[{"line": 行 id, "rev": 读取时的指纹, "speaker": 角色名, "emotion": 情绪}]`
+/// （`emotion` 可省，省了不改，none / null 清掉），或带 `lines`、`characters`（角色表操作）的
+/// 对象。`cast-lines --json` 的输出改完 `speaker` 可以直接用（它的行 id 字段叫 `lineId`）。
 CtlOpCall _callCastLinesSet(CtlCommandContext c) {
   final String path = c.positional(1, 'json 文件');
   final File file = File(ctlAbsolutePath(path));
@@ -381,28 +401,48 @@ CtlOpCall _callCastLinesSet(CtlCommandContext c) {
   } on FormatException catch (e) {
     throw CtlUsageError('不是合法的 JSON：$path（${e.message}）');
   }
+  final Object? characters = decoded is Map ? decoded['characters'] : null;
   final Object? items = decoded is Map ? decoded['lines'] : decoded;
-  if (items is! List) {
-    throw CtlUsageError('JSON 必须是数组，或带 lines 数组的对象：$path');
+  if (items is! List && (items != null || characters == null)) {
+    throw CtlUsageError('JSON 必须是数组，或带 lines / characters 数组的对象：$path');
   }
+  if (characters != null &&
+      (characters is! List || characters.any((Object? e) => e is! Map))) {
+    throw CtlUsageError('characters 必须是对象数组：$path');
+  }
+  final bool annotation = c.flag('annotation');
+  final List<String> finished = <String>[
+    for (final String s in (c.option('finished-sections') ?? '').split(','))
+      if (s.trim().isNotEmpty) s.trim(),
+  ];
   return CtlOpCall(
     pathArgs: _key(c),
     args: <String, Object?>{
-      TtsStudioOps.assignments.name: <Object?>[
-        for (final Object? item in items)
-          if (item is Map)
-            <String, Object?>{
-              'line': item['line'] ?? item['lineId'],
-              'speaker': item['speaker'],
-              if (item.containsKey('emotion')) 'emotion': item['emotion'],
-            }
-          else
-            throw CtlUsageError('每一项都要是 {"line", "speaker"} 对象：$path'),
-      ],
+      if (items is List)
+        TtsStudioOps.assignments.name: <Object?>[
+          for (final Object? item in items)
+            if (item is Map)
+              <String, Object?>{
+                'line': item['line'] ?? item['lineId'],
+                for (final String field in <String>[
+                  ..._castLineFields,
+                  if (annotation) ..._castAnnotationFields,
+                ])
+                  if (item.containsKey(field)) field: item[field],
+              }
+            else
+              throw CtlUsageError('每一项都要是 {"line", "rev", "speaker"} 对象：$path'),
+        ],
       if (c.multiOption('new-character') case final List<String> names
           when names.isNotEmpty)
         TtsStudioOps.newCharacters.name: names,
+      TtsStudioOps.castEdits.name: ?characters,
+      if (annotation) TtsStudioOps.annotation.name: true,
+      if (finished.isNotEmpty) TtsStudioOps.finishedSections.name: finished,
+      if (c.flag('dry-run')) TtsStudioOps.castDryRun.name: true,
     },
+    // 经操作目录执行，留下撤销记录。
+    recordUndo: !c.flag('dry-run'),
   );
 }
 
@@ -662,7 +702,7 @@ String _renderCast(Object? data) {
   final StringBuffer out = StringBuffer('${data['title']}（${data['key']}）\n');
   if (data['series'] != null) out.writeln('系列：${data['series']}');
   if (data['aiAssigned'] != true) {
-    out.writeln('没有指派「有声书选角」的 AI 提供商，不能标注（设置 › AI）');
+    out.writeln('没有指派「有声书选角」的 AI 提供商（设置 › AI），只能由外部 AI 自己标');
   }
   out
     ..writeln(
@@ -696,7 +736,7 @@ String _renderCast(Object? data) {
           ('年龄', 'age'),
           ('说明', 'description'),
         ],
-        empty: '还没有角色（先标注：tts-studio annotate）',
+        empty: '还没有角色（标注：tts-studio annotate，或 cast-lines-set --annotation）',
       ),
     );
   return out.toString();
@@ -768,6 +808,7 @@ String _renderCastAvatar(Object? data) {
 
 const List<(String, String)> _castLineColumns = <(String, String)>[
   ('id', 'lineId'),
+  ('rev', 'rev'),
   ('说话人', 'speaker'),
   ('情绪', 'emotion'),
   ('来源', 'source'),
@@ -794,6 +835,35 @@ String _renderCastLine(Object? data) => data is Map
     ? renderCtlTable(<Object?>[data['line']], _castLineColumns)
     : renderCtlJson(data);
 
-String _renderCastLinesSet(Object? data) => data is Map
-    ? '写了 ${data['set']} 句（${data['changed']} 句有变化），还要复核 ${data['review']} 句'
-    : renderCtlJson(data);
+String _renderCastLinesSet(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final StringBuffer out = StringBuffer(
+    '${data['dryRun'] == true ? '只检查，没有写入：会写' : '写了'} ${data['set']} 句'
+    '（${data['changed']} 句有变化），还要复核 ${data['review']} 句',
+  );
+  if (data['characters'] != null) {
+    out.write('\n角色：收下 ${data['characters']} 条');
+  }
+  if (data['finishedSections'] case final List<Object?> done) {
+    out.write(
+      '\n标成已标注的章：${done.isEmpty ? '无' : done.join(',')}'
+      '（${data['unlabelled']} 句台词没标，记成不明）',
+    );
+  }
+  for (final Object? item
+      in data['rejectedCharacters'] as List<Object?>? ?? const <Object?>[]) {
+    if (item is Map) {
+      out.write('\n没收的角色 ${item['name']}：${item['reason']}');
+    }
+  }
+  for (final Object? item
+      in data['rejected'] as List<Object?>? ?? const <Object?>[]) {
+    if (item is! Map) continue;
+    final Object? now = item['current'];
+    out.write(
+      '\n退回 ${item['line']}：${item['reason']}'
+      '${now is Map ? '（现在是 ${now['speaker']}，rev ${now['rev']}）' : ''}',
+    );
+  }
+  return out.toString();
+}

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
@@ -1029,7 +1030,10 @@ class DownloadCenterHost extends DownloadCenter {
       // 刮削完成 → 给仍缺字幕的视频补字幕。刮削是全仓唯一解析出规范身份
       // （AniDB 主身份 + TMDB/AniList crossref + 原名）的地方，而字幕准确率几乎完全取决于身份准不准
       // ——不接这一刀，播放页只能拿文件名里的中文译名去 AniList 现猜。
-      onWorkScraped: _backfillSubtitlesForScrapedWork,
+      // 刮完自动补字幕是后台任务，不继承发起刮削的那次调用。
+      onWorkScraped: (VideoScrapedWorkNotice notice) => AiCallContext.detached(
+        () => _backfillSubtitlesForScrapedWork(notice),
+      ),
     );
     undo.add(scrape.close);
     final VideoDownloadBackendCache backend = VideoDownloadBackendCache();

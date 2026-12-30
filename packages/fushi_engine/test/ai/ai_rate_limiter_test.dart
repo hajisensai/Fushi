@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -184,6 +185,7 @@ void main() {
     ) {
       final List<int> calls = <int>[0];
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: c.limiter,
         healthStore: InMemoryAiKeyHealthStore(),
         clock: c.now,
@@ -294,6 +296,7 @@ void main() {
       late final AiChatClient client;
       final List<int> calls = <int>[0];
       client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: c.limiter,
         healthStore: InMemoryAiKeyHealthStore(),
         clock: c.now,
@@ -345,6 +348,7 @@ void main() {
       final List<DateTime> at = <DateTime>[];
       final InMemoryAiKeyHealthStore store = InMemoryAiKeyHealthStore();
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: c.limiter,
         healthStore: store,
         clock: c.now,
@@ -462,6 +466,7 @@ void main() {
       final AiProviderConfig p = provider(rpm: 10);
       int calls = 0;
       AiChatClient newClient() => AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: limiter,
         healthStore: InMemoryAiKeyHealthStore(),
         clock: () => clock.now,
@@ -502,6 +507,7 @@ void main() {
       final InMemoryAiKeyHealthStore store = InMemoryAiKeyHealthStore();
       final List<String> calls = <String>[];
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: limiter,
         healthStore: store,
         clock: () => clock.now,
@@ -542,6 +548,7 @@ void main() {
       final InMemoryAiKeyHealthStore store = InMemoryAiKeyHealthStore();
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         rateLimiter: limiter,
         healthStore: store,
         clock: () => clock.now,

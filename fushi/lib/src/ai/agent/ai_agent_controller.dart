@@ -30,9 +30,8 @@ import 'package:fushi/src/ops/op_context.dart';
 const String kAiAgentNoProviderError = 'ai_agent_no_provider';
 
 /// 「AI 助手」当前可用的提供商；null = 未指派（不发任何请求，引导去设置）。
-AiProviderConfig? resolveAiAgentProvider(AiSettingsSource settings) => settings
-    .aiFeatureAssignments
-    .resolve(AiFeature.agent, settings.aiProviders);
+AiProviderConfig? resolveAiAgentProvider(AiSettingsSource settings) =>
+    settings.resolveAiFeatureProvider(AiFeature.agent);
 
 /// AI 页 / 浮层 / 终端共用的界面回调：确认卡片与候选卡片由用户在条目上点。
 ///

@@ -1,8 +1,10 @@
 import 'package:args/args.dart';
 
-import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/ctl_json_input.dart';
 import 'package:fushi_cli/src/commands/music_import_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_theme_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_visualizer_ops.dart';
 
@@ -130,6 +132,24 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
         op: MusicPlaylistOps.orderTracks,
         call: _callPlaylistOrderTracks,
         render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'lyrics-theme',
+        summary: '看一首的歌词与歌词动画主题，附可用取值（外部 AI 设计主题前先读它）',
+        usage: '<trackUid>',
+        op: MusicLyricsThemeOps.read,
+        call: _callLyricsTheme,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'lyrics-theme-set',
+        summary: '写一首的歌词动画主题（形状同 lyrics-theme 返回的 theme）；--clear 改回封面取色，可撤销',
+        usage:
+            '<trackUid> --revision <r> (--set-file <json> | --set-json <json> | --clear)',
+        configure: _configureLyricsThemeSet,
+        op: MusicLyricsThemeOps.write,
+        call: _callLyricsThemeSet,
+        render: renderCtlJson,
       ),
       CtlCommandSpec(
         name: 'scrape',
@@ -463,6 +483,50 @@ CtlOpCall _callVisualizerImport(CtlCommandContext c) {
       MusicVisualizerOps.style.name: style,
       MusicVisualizerOps.pack.name: pack,
       MusicVisualizerOps.paths.name: paths,
+    },
+  );
+}
+
+CtlOpCall _callLyricsTheme(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    MusicLyricsThemeOps.trackUid.name: c.positional(0, 'trackUid'),
+  },
+);
+
+void _configureLyricsThemeSet(ArgParser parser) {
+  addJsonInputOptions(parser, fileHelp: '从 JSON 文件读主题', jsonHelp: '直接给主题 JSON');
+  parser
+    ..addOption(
+      'revision',
+      help: 'lyrics-theme 给的 revision（必填）；之后主题又变过就不写，重新读取再改',
+    )
+    ..addFlag('clear', negatable: false, help: '去掉这首的主题，改回封面取色')
+    ..addFlag('dry-run', negatable: false, help: '只校验，返回会存成什么样、哪些值没被采用');
+}
+
+CtlOpCall _callLyricsThemeSet(CtlCommandContext c) {
+  final ({Object? value})? input = readJsonInput(c);
+  final bool clear = c.flag('clear'), dryRun = c.flag('dry-run');
+  if ((input == null) != clear) {
+    throw const CtlUsageError('--set-file / --set-json / --clear 给一个');
+  }
+  if (input != null && input.value is! Map) {
+    throw const CtlUsageError('主题必须是 JSON 对象');
+  }
+  final String? revision = c.option('revision');
+  if (revision == null || revision.isEmpty) {
+    throw const CtlUsageError('缺少 --revision（lyrics-theme 输出里的 revision）');
+  }
+  return CtlOpCall(
+    recordUndo: !dryRun,
+    pathArgs: <String, String>{
+      MusicLyricsThemeOps.trackUid.name: c.positional(0, 'trackUid'),
+    },
+    args: <String, Object?>{
+      MusicLyricsThemeOps.revision.name: revision,
+      MusicLyricsThemeOps.theme.name: ?input?.value,
+      if (clear) MusicLyricsThemeOps.clear.name: true,
+      if (dryRun) MusicLyricsThemeOps.dryRun.name: true,
     },
   );
 }

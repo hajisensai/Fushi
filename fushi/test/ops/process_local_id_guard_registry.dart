@@ -5,6 +5,8 @@ library;
 
 /// 操作层的 id 字段（键：`<文件>#<类名>.<字段名>`）：id 从哪来。
 const Map<String, String> processLocalIdGuardIdSources = <String, String>{
+  'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
+      '<section>:<offset> of the sentence in the book text',
   // AI 下载会话的 id：引擎会话表 HostAssistantSessions 发的随机 id。
   'lib/src/ops/ctl_ai_download_session.dart#CtlAiDownloadSessionInfo.id':
       'random session id issued by HostAssistantSessions',
@@ -49,6 +51,15 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 选角写回：编一次提交时的对照表，键来自书的正文与角色表。
+  'lib/src/ops/tts_cast_submission.dart#TtsCastView.roster':
+      'character name in the cast table',
+  'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.bySection':
+      'EPUB spine section index',
+  'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
+      '<section>:<offset> of the sentence in the book text',
+  'lib/src/ops/ctl_srs_layout_routes.dart#_LayoutPlan.fieldDescriptions':
+      'persistent note type field id',
   // 跳动数字：一个渲染对象里每个显示字符排好的字形，键就是那个字符。
   'lib/src/utils/components/fushi_counter_text.dart#_RenderCounter._glyphs':
       'single displayed character (glyph painter cache of one render object)',
@@ -117,6 +128,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // ── 操作层 ──
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
+      'persisted agent conversation id',
+  // 每场对话最近一句定下的「AI 由谁做」：键同上。
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.aiContexts':
       'persisted agent conversation id',
   // 最近接过的提问 id → 它进的那场对话（认重发）：键是提问方自己取的随机串
   // （`newAgentAskId`），不是本进程发的号。
@@ -1006,6 +1020,16 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'job kind declared by each HostJobRunner',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._jobs':
       'random job id persisted in job.json',
+  // 排队中的任务是谁在什么 AI 选择下启动的：键同上，轮到它跑、取消、删除时移除；不落盘，
+  // 重启时在跑的任务一律读回成失败，要再启动就重新选。
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._callers':
+      'random job id (Random.secure), persisted in job.json',
+  // 任务 / 会话建立时的 AI 选择：键是「种类/id」，两种 id 都是引擎发的随机串，不会发给
+  // 另一个对象；重启后表空了，再来的调用重新问一遍。
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._chosen':
+      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._latest':
+      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._cancels':
       'random job id persisted in job.json',
   '../packages/fushi_engine/lib/sync/pairing/fushi_pairing_protocol.dart#FushiPinRateLimiter._records':
@@ -1084,6 +1108,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'object id from the DVB stream',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/dvb_subtitle_decoder.dart#_DvbState._regions':
       'region id from the DVB stream',
+  '../packages/fushi_engine/lib/asr/asr_transcript_write_lock.dart#AsrTranscriptWriteLock._lanes':
+      'transcript file path',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart#_tsSessions':
       'media file path',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/pgs_subtitle_parser.dart#_PgsState._objects':
@@ -1122,6 +1148,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
       'scrape cache key derived from file names',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._externalOutcomes':
+      'video source scrape run id (database)',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._localeRegistries':
       'metadata language tag',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
