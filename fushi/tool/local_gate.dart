@@ -229,6 +229,7 @@ class LocalGateOptions {
     this.postStatus = true,
     this.cancelHosted = true,
     this.assistHosted = false,
+    this.assistCloud = true,
   });
 
   /// Throws [FormatException] for anything it does not take.
@@ -348,6 +349,26 @@ class LocalGateOptions {
   /// Contribute only verified units. Never post an item or whole gate,
   /// store a gate verdict, cancel hosted work or wait for hosted results.
   final bool assistHosted;
+
+  /// Whether assistance may use cloud machines. False when none can take this
+  /// head ([assistReachesCloud]): the owner's own machines run its units.
+  final bool assistCloud;
+
+  /// This run on the owner's own machines only.
+  LocalGateOptions withoutCloud() => LocalGateOptions(
+    pr: pr,
+    ref: ref,
+    base: base,
+    repo: repo,
+    items: items,
+    workdir: workdir,
+    keep: keep,
+    dryRun: dryRun,
+    postStatus: postStatus,
+    cancelHosted: cancelHosted,
+    assistHosted: assistHosted,
+    assistCloud: false,
+  );
 
   // A manual --assist-hosted invocation lacks the scheduler launcher's
   // priority override. It must not jump ahead of regular development work.
@@ -1503,7 +1524,7 @@ Future<_Ran> _runDistTest(
       kAssistOutputEnv: args
           .singleWhere((a) => a.startsWith('--output-dir='))
           .substring('--output-dir='.length),
-    if (cloud || options.assistHosted)
+    if (cloud || (options.assistHosted && options.assistCloud))
       ...gateCloudEnvironment(
         options.assistHosted,
         schedCloudAssistNodeNames(
@@ -1628,10 +1649,12 @@ List<String> _gateOtherNodes(String app) {
 
 /// Whether the cloud machines [nodes] can run anything of a commit with the
 /// scheduler [head] while [released] is develop's, as assistance: one of them
-/// must be known to it, or its units would run on this machine. A commit that changes
-/// the scheduler gets one of its own: the shared one it hands its jobs to
-/// does not know them for assistance (kSchedAssistPurpose), and would run
-/// them here too, before the work somebody waits for.
+/// must be known to it, and its word that they may be used must arrive. A
+/// commit that changes the scheduler gets one of its own, which passes that
+/// word on to the shared one since [kGateDelegatesCloudSince]. Where this is
+/// false the units still run, on the owner's own machines
+/// ([LocalGateOptions.withoutCloud]): refusing them left every machine idle
+/// beside a queue on GitHub (BUG-6899).
 bool assistReachesCloud(
   SchedReleased? head,
   SchedReleased? released,
@@ -1640,7 +1663,13 @@ bool assistReachesCloud(
     head != null &&
     released != null &&
     gateNodesKnownTo(head.generation, nodes).isNotEmpty &&
-    (head.generation < released.generation || head == released);
+    (head.generation < released.generation ||
+        head == released ||
+        head.generation >= kGateDelegatesCloudSince);
+
+/// The first scheduler generation whose private daemon hands its jobs to the
+/// shared one with the cloud machines they may go to (BUG-6499).
+const int kGateDelegatesCloudSince = 70;
 
 /// The app directory of this very script.
 final String _toolApp = File(Platform.script.toFilePath()).parent.parent.path;
@@ -2118,10 +2147,10 @@ Future<int> _gate(LocalGateOptions o) async {
         nodes,
       )) {
         stdout.writeln(
-          'LOCAL ASSIST: the scheduler of $sha is not one that hands work to '
-          'cloud machines; its shards are left to GitHub',
+          'LOCAL ASSIST: the scheduler of $sha cannot hand work to cloud '
+          'machines; its shards run on our own machines only',
         );
-        return 1;
+        o = o.withoutCloud();
       }
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
@@ -3453,7 +3482,7 @@ Future<GateVerdict> _runUnits({
       }
     },
     queuedOnly: o.assistHosted,
-    width: o.assistHosted
+    width: o.assistHosted && o.assistCloud
         ? gateAssistWidth(
             app,
             config: heavyOffloadConfig(Platform.environment, _toolApp),

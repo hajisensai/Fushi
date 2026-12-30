@@ -683,7 +683,7 @@ void main() {
     expect(uses(59, released: null), isFalse);
   });
 
-  test('替 GitHub 跑分片：提交自己改了调度器、或旧到不会说可以上云，就不接', () {
+  test('替 GitHub 跑分片：调度器没发布又不会转交云端标记、或旧到不会说可以上云，就不上云', () {
     const SchedReleased now = (generation: 60, behaviourHash: 'y');
     const List<String> nodes = <String>['cloud-1', 'codex-1'];
     bool takes(int head, {String hash = 'x'}) =>
@@ -697,7 +697,31 @@ void main() {
     expect(assistReachesCloud(now, null, nodes), isFalse);
   });
 
-  test('被验检出不认识的云端节点不点它的名；一台都不认识就不接分片', () {
+  test('提交自己改了调度器（没发布）：分片照样上云，自己的机器也接（BUG-6899）', () {
+    // PR #5998：第 84 代没发布、共用的是第 79 代，排队的分片一片都没接。
+    expect(
+      assistReachesCloud(
+        (generation: 84, behaviourHash: 'x'),
+        (generation: 79, behaviourHash: 'y'),
+        <String>['cloud-1', 'codex-1'],
+      ),
+      isTrue,
+    );
+    // 真上不了云的，换成只用自己的机器再跑，不是不跑。
+    final LocalGateOptions own = LocalGateOptions.parse(<String>[
+      '--pr=7',
+      '--assist-hosted',
+    ]).withoutCloud();
+    expect(own.assistHosted, isTrue);
+    expect(own.assistCloud, isFalse);
+    expect(own.pr, 7);
+    expect(own.items, <String>['tests']);
+    expect(own.cancelHosted, isFalse);
+    final String gate = File('tool/local_gate.dart').readAsStringSync();
+    expect(gate, isNot(contains('are left to GitHub')));
+  });
+
+  test('被验检出不认识的云端节点不点它的名；一台都不认识就不上云', () {
     const List<String> nodes = <String>['mac', 'cloud-1', 'codex-1'];
     expect(gateNodesKnownTo(null, nodes), <String>['mac']);
     expect(gateNodesKnownTo(57, nodes), <String>['mac']);
@@ -712,7 +736,7 @@ void main() {
       (generation: 72, behaviourHash: 'y'),
       <String>['codex-1'],
     );
-    expect(takes(70), isFalse, reason: '会全压在本机上跑');
+    expect(takes(70), isFalse, reason: '那一代不会点 codex 的名');
     expect(takes(71), isTrue);
   });
 

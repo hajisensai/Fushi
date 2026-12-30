@@ -84,7 +84,7 @@ void main() {
         '      kAssistOutputEnv: args\n'
         "          .singleWhere((a) => a.startsWith('--output-dir='))\n"
         "          .substring('--output-dir='.length),\n"
-        '    if (cloud || options.assistHosted)\n'
+        '    if (cloud || (options.assistHosted && options.assistCloud))\n'
         '      ...gateCloudEnvironment(\n'
         '        options.assistHosted,\n'
         '        schedCloudAssistNodeNames(\n'
