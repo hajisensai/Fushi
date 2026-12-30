@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/settings/lookup_popup_preview_row.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';

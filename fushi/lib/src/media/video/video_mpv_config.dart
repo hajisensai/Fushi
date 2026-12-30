@@ -973,15 +973,16 @@ const int kMpvNetworkTimeoutSeconds = 30;
 
 /// 下发给 libmpv 的 `stream-lavf-o` 断流重连选项。
 ///
-/// Android / iOS / macOS / Linux 与 HLS/lavf 路径走 FFmpeg `http` 协议，默认仅开
-/// `reconnect=1`（seekable 流 EOF 重连），不覆盖连接阶段网络错误、非 seekable 流与
-/// 5xx 瞬态网关错误（一次 502/503 即直接报提前 EOF）。显式开启五项并与
-/// `AppNativeProxy` 透明续传形成双层防护；**只重连 `5xx`、不重连 `4xx`**，避免死台或
-/// 真 404 空转重试（302 签名过期导致的 401/403/410 已由 `AppNativeProxy` 回源重取
-/// 302 消化）。用户在 [VideoMpvConfig.rawConf] 中手写 `stream-lavf-o` 时仍以后者为准。
+/// Android / iOS / macOS / Linux 与 HLS/lavf 路径走 FFmpeg `http` 协议：这里只管**已经
+/// 打开、读到一半**的连接断了要重连（`reconnect_streamed` 把非 seekable 流也算上）。
+///
+/// 有意不开 `reconnect_on_http_error` / `reconnect_on_network_error`：它们管的是**打开
+/// 阶段**的失败，而 native 的 HTTP 都经 `AppNativeProxy`——上游连不上时中继一律回 502，
+/// 5xx 与 302 签名过期的重试也由中继在传输层做完。FFmpeg 再把这个 502 退避重试几轮，
+/// 只会让死源 / 停播频道的「打不开」晚报几倍的连接超时。用户在
+/// [VideoMpvConfig.rawConf] 中手写 `stream-lavf-o` 时仍以后者为准。
 const String kMpvNetworkStreamLavfOptions =
-    'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
-    'reconnect_on_http_error=5xx,reconnect_delay_max=5';
+    'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5';
 
 Map<String, String> buildNetworkCacheProperties({bool? isMobile}) {
   final bool mobile = isMobile ?? (Platform.isAndroid || Platform.isIOS);

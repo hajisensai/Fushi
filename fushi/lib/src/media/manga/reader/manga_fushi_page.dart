@@ -147,7 +147,6 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;

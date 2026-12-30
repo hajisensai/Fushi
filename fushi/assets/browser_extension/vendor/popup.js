@@ -12417,8 +12417,38 @@ function __fushiReportedContentHeight(){
 // window.__fushiPendingScrollTop（新词 / load-more 写 0 = 不恢复）。内容是分批进
 // DOM 的，首发 popupRendered 时文档往往还不够高、直接 scrollTo 会被夹到底；所以
 // 每个尾批切片后都试一次「够高就恢复」，尾批全部完成（final）时不管够不够高都
-// 应用一次兜底（浏览器自行夹紧）。应用后清零，同一份 pending 绝不影响下一次渲染。
+// 应用一次兜底（浏览器自行夹紧）。只有 final 才清零：尾批期间内容会瞬时变矮（瀑布流重排、
+// 占位换真实高度），浏览器把已经恢复好的位置夹低后不会自己还回来，要等内容定了再落一次。
+// 同一份 pending 绝不影响下一次渲染。期间用户自己滚了就作废（__fushiDropPendingScroll），
+// 不能在 final 把人拽回去。
 window.__fushiPendingScrollTop = 0;
+// 用户直接滚：滚轮、手指、滚动键、拖滚动条（按下的目标就是滚动容器本身）、中键自动滚动。
+// 普通点击不算——尾批没画完就点开设置 / 菜单，位置照样要恢复。
+function __fushiIsUserScrollInput(e) {
+    if (e.type === 'keydown') return NAV_SCROLL_KEYS.includes(e.key);
+    if (e.type !== 'pointerdown' || e.button === 1) return true;
+    const target = typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target;
+    return target === document.documentElement || target === __fushiPopupScroller();
+}
+function __fushiOnPendingScrollInput(e) {
+    if (__fushiIsUserScrollInput(e)) __fushiDropPendingScroll();
+}
+// 只在有待恢复位、尾批还在途的这一小段挂着：扩展的 content script 与网页共用 window，
+// 滚轮 / 按键监听不能常驻（BUG-1078）。
+const PENDING_SCROLL_INPUTS = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+let __fushiPendingScrollWatched = false;
+function __fushiWatchPendingScroll(on) {
+    if (__fushiPendingScrollWatched === on || typeof window.addEventListener !== 'function') return;
+    __fushiPendingScrollWatched = on;
+    for (const type of PENDING_SCROLL_INPUTS) {
+        if (on) window.addEventListener(type, __fushiOnPendingScrollInput, { capture: true, passive: true });
+        else window.removeEventListener(type, __fushiOnPendingScrollInput, { capture: true });
+    }
+}
+function __fushiDropPendingScroll() {
+    window.__fushiPendingScrollTop = 0;
+    __fushiWatchPendingScroll(false);
+}
 
 // 「新查词会话从顶部开始」的唯一实现：in-app 热槽（dictionary_popup_webview.dart 全量
 // 推送前调用）与 app 外查词窗 / galgame 内嵌查词的常驻根 iframe（global_lookup_host.js
@@ -12435,17 +12465,27 @@ window.__fushiResetPopupScroll = function() {
     __fushiNavCursor = null;
     __fushiNavFollowBottom = false;
     __fushiYieldReadingAnchor();
-    __fushiPopupScroller().scrollTop = 0;
+    const scroller = __fushiPopupScroller();
+    scroller.scrollTop = 0;
+    // 整份文档就是弹窗时，真正在滚的可能是视口或 body（随 WebView 与文档模式而定），一起归零。
+    // 弹窗自带滚动容器（扩展）时文档是宿主网页，不能动。
+    if (__fushiIsDocScroller(scroller)) {
+        window.scrollTo(0, 0);
+        document.body.scrollTop = 0;
+    }
 };
 
 function __fushiApplyPendingScrollTop(isFinal) {
     const y = window.__fushiPendingScrollTop || 0;
-    if (!(y > 0)) return;
+    if (!(y > 0)) { __fushiWatchPendingScroll(false); return; }
     const el = __fushiPopupScroller();
-    if (!isFinal && (el.scrollHeight - el.clientHeight) < y) return;
-    __fushiYieldReadingAnchor();
-    el.scrollTop = y;
-    window.__fushiPendingScrollTop = 0;
+    if (isFinal || (el.scrollHeight - el.clientHeight) >= y) {
+        __fushiYieldReadingAnchor(); // 连 pending 一起作废，没到 final 的下面补回
+        el.scrollTop = y;
+    }
+    if (isFinal) return;
+    window.__fushiPendingScrollTop = y;
+    __fushiWatchPendingScroll(true);
 }
 
 // 性能（查词时延）：多词条渲染现在**双发**同一 token 的 popupRendered——首词条
@@ -13060,6 +13100,7 @@ function __fushiReleaseReadingAnchor() {
 }
 // 要主动滚动内容的入口在滚之前调用。预热也一并让路，平滑滚动途中不往同一帧里塞排版。
 function __fushiYieldReadingAnchor() {
+    __fushiDropPendingScroll();
     if (!__fushiLazyEntriesSupported) return;
     __fushiReleaseReadingAnchor();
     __fushiLastScrollAt = performance.now();

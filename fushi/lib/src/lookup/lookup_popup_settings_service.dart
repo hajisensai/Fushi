@@ -78,7 +78,7 @@ class LookupPopupSettingsService {
   final LookupPopupPanelHost host;
   final LookupPopupSurfaceGeometry geometry;
 
-  PreferencesRepository get _prefs => context.appModel.prefsRepo;
+  PreferencesRepository get _prefs => context.prefs;
 
   Future<Map<String, Object?>?> handle(Map<String, Object?> request) async {
     final Size screen = geometry.screen ?? _screenOf(request['screen']);
@@ -96,7 +96,7 @@ class LookupPopupSettingsService {
           ),
         };
       case 'all':
-        await context.focusMainWindow?.call();
+        await context.focusMainWindow();
         if (context.context.mounted) {
           unawaited(pushLookupPopupSettingsPage(context.context));
         }

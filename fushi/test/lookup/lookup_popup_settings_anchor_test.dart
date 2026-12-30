@@ -1,5 +1,5 @@
-import 'dart:io';
-
+// tests-for-changes: fushi/lib/**
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -9,6 +9,10 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 LookupPopupPanelFrame _frame(
   Size screen,
@@ -248,16 +252,16 @@ void main() {
     }
 
     test('每个挂弹窗的宿主都把弹窗里的键交给同一个落地', () {
-      final RegExp sink = RegExp(r'onHostInputToken:\s*([^,]+),');
       final Map<String, List<String>> sinks = <String, List<String>>{};
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        for (final RegExpMatch m in sink.allMatches(f.readAsStringSync())) {
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        if (!f.text.contains('onHostInputToken')) continue;
+        for (final Expression value in namedArgumentNodes(
+          f.unit,
+          'onHostInputToken',
+        )) {
           sinks
-              .putIfAbsent(f.uri.pathSegments.last, () => <String>[])
-              .add(m.group(1)!.trim());
+              .putIfAbsent(f.path.split('/').last, () => <String>[])
+              .add(value.toSource());
         }
       }
       expect(

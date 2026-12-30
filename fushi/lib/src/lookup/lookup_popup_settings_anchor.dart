@@ -333,7 +333,6 @@ class _LookupPopupSettingsRoute extends PopupRoute<void> {
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
         onTap: _close,
-        onSecondaryTap: _close,
         child: const SizedBox.expand(),
       ),
     ),

@@ -245,8 +245,9 @@ class VideoSourceMetadataIndexer {
           (VideoBookRow member) =>
               current.seasonOf(member.videoPath) !=
               directorySeasons.seasonOf(member.videoPath),
-        ))
+        )) {
           return;
+        }
         // 逐文件指定的集也要出现在占位卡片里，否则指定不会有落点。
         final VideoMetadataWork metadata =
             nfo ??

@@ -107,6 +107,15 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
 
+/// TODO-426：查词弹窗的句子上下文加减句（「⋯」菜单里原句下面的「上 N 句 / 下 N 句」）按用户
+/// 要求暂时移除。这里只切断 UI 入口：为 false 时注入的 `window.sentenceDraftEnabled` 恒 false，
+/// 菜单不画加减句与清空按钮（80-entry-head.js 的 `__fushiMoreHasContext`）。后端链路
+/// （[MiningSentenceDraft]、reader / video 的 `onSetSentenceContextToDraft`、制卡时合并）原样
+/// 保留，草稿恒空时退化为「只制当前句」。
+///
+/// 恢复：把本常量改成 true，回调链、JS 处理器、i18n 注入都还在。
+const bool kSentenceContextPickerEnabled = false;
+
 /// board-1117：查词弹窗 WebView 在 Flutter 手势竞技场里挂的 [LongPressGestureRecognizer]
 /// （5deeb754d 加，用途是让长按把手势让给 WebView 的原生选词把手）本来吃 Flutter 默认
 /// `kLongPressTimeout`（500ms）——用户反馈「popup 里长按选中文字的等待时间太长」。
@@ -2997,6 +3006,7 @@ JSON.stringify((function(){
         mobileExternal: widget.transparentDocumentBackground,
         mineShortcutAction: widget.mineShortcutAction,
         sentenceDraftEnabled:
+            kSentenceContextPickerEnabled &&
             widget.host.sentences?.onSetSentenceContext != null,
       ),
     );

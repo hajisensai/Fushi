@@ -849,6 +849,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'upstream origin (scheme + host + port)',
   'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._pinnedClients':
       'upstream origin + pinned certificate',
+  'lib/src/utils/net/native_proxy_stream_resume.dart#RedirectOriginTable._entries':
+      'canonical upstream url',
   'lib/src/utils/net/ffmpeg_relay_route.dart#_routes': 'ffmpeg input url',
   // 页面状态的撤销清单：键是调用方给的槽位键（Symbol / 对象），只在页面状态内换挂用。
   'lib/src/utils/state_resource_scope.dart#StateResourceScope._slots':
@@ -924,6 +926,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 换库租约表：键是规范化的库目录路径，值是本 isolate 持着的租约，不出进程。
   '../packages/fushi_core/lib/src/database/database_swap.dart#_heldLeases':
       'canonicalized database directory path',
+  // 目录指定的季号：键是归一后的目录路径（库里存的那一列）。
+  '../packages/fushi_engine/lib/media/video/metadata/assigned_directory_seasons.dart#AssignedDirectorySeasons._byKey':
+      'directory path',
   // 视频集号映射：键是季号（元数据里的季），值是该季的映射锚点，不是发出去的 id。
   '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart#VideoEpisodeNumbering._anchorsBySeason':
       'season number of the numbering anchors',

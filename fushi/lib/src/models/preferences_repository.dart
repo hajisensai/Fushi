@@ -2218,11 +2218,15 @@ class PreferencesRepository extends ChangeNotifier
       : PopupNavDisplay.folded;
 
   Future<void> setPopupNavDisplay(PopupNavDisplay value) async {
-    await setPrefs(<String, dynamic>{
-      'popup_nav_buttons': value != PopupNavDisplay.off,
-      if (value != PopupNavDisplay.off)
+    // 「不要」只关总开关，不动「一直展开」：下次再打开还是原来那种。
+    if (value == PopupNavDisplay.off) {
+      await setPref('popup_nav_buttons', false);
+    } else {
+      await setPrefs(<String, dynamic>{
+        'popup_nav_buttons': true,
         kPopupNavAlwaysOpenPref.name: value == PopupNavDisplay.open,
-    });
+      });
+    }
     notifyListeners();
   }
 

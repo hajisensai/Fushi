@@ -6,6 +6,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
@@ -327,9 +328,9 @@ void main() {
       //       空结果 / kanji-only 负载才能到达 renderPopup。
 
       // 门控收在 _takeSettingsJs：查词推送与「设置变了当场下发」两条路共用它。
-      final int takeStart = source.indexOf('_takeSettingsJs(\n');
-      expect(takeStart, inInclusiveRange(0, pushStart));
-      final String takeBody = source.substring(takeStart, pushStart);
+      final String takeBody = DartSource.library(
+        'lib/src/pages/implementations/dictionary_popup_webview.dart',
+      ).bodyCode('_takeSettingsJs');
       expect(pushBody, contains('_takeSettingsJs(_buildStaticSettings())'));
 
       // (a) 条件语义：判据是 revision 比较，不是别的东西。
