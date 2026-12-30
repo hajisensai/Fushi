@@ -584,6 +584,27 @@ void main() {
     expect((await call(AudiobookExportOps.cues, 'book:b1'))['total'], 4);
   });
 
+  test('上锁与不存在回同一句话，没挂有声书的也不例外', () async {
+    addTearDown(MediaLockSession.instance.resetForTest);
+    Future<String?> message(String key) async {
+      try {
+        await call(AudiobookExportOps.cues, key);
+      } on CtlFailure catch (e) {
+        expect(e.status, 404);
+        return e.message;
+      }
+      fail('$key 应当 404');
+    }
+
+    expect(await message('book:none'), '书架里没有 book:none');
+    expect(await message('srt:none'), '书架里没有 srt:none');
+    expect(await message('book:plain'), 'book:plain 没有有声书');
+    await db.setMediaLocked(TagHostKind.epub, 'plain', true);
+    await db.setMediaLocked(TagHostKind.srt, 's1', true);
+    expect(await message('book:plain'), '书架里没有 book:plain');
+    expect(await message('srt:s1'), '书架里没有 srt:s1');
+  });
+
   test('片段视频不许写到书自己的音频上，带 overwrite 也不行', () async {
     final File own = File(p.join(tmp.path, 'own.mp4'))..writeAsStringSync('a');
     await AudiobookRepository(

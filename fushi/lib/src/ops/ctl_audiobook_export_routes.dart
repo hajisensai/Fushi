@@ -249,33 +249,35 @@ class _AudiobookExportCtl {
     if (key == null) {
       throw CtlFailure.badRequest('条目键「$raw」格式不对（见 library ls）');
     }
+    final bool exists;
     final AudiobookSessionRecord? record;
     switch (key.store) {
       case LibraryCtlStore.book:
-        if (await _db.getEpubBook(key.id) == null) {
-          throw CtlFailure.notFound('书架里没有 ${key.wire}');
-        }
-        record = await _repo.resolveReaderBook(key.id);
+        exists = await _db.getEpubBook(key.id) != null;
+        record = exists ? await _repo.resolveReaderBook(key.id) : null;
       case LibraryCtlStore.srt:
         record = await _repo.resolveSrtBook(key.id);
+        exists = record != null;
       default:
         throw const CtlFailure.rejected('有声书只挂在书（book:）或字幕书（srt:）上');
     }
-    if (record?.playbackAudiobook == null) {
-      throw CtlFailure.notFound('${key.wire} 没有有声书');
-    }
-    // 上锁（未解锁）的作品与「没有」同样回答（[MediaVisibility]，与列库同一个口径）。正文书与
-    // 它配对的字幕书任一上锁都算，换一种键的写法绕不过去。
+    // 上锁（未解锁）的作品与「没有」回同一句话（[MediaVisibility]，与列库同一个口径），且先于
+    // 「没有有声书」判：否则那句话就说出了它在库里。正文书与它配对的字幕书任一上锁都算，换
+    // 一种键的写法绕不过去。
     final MediaVisibility visibility = await MediaVisibility.load(_db);
-    final String? bookKey = record!.identity.bookKey;
-    final String? srtUid = record.srtBook?.uid;
-    if ((key.store == LibraryCtlStore.book && visibility.hidesBook(key.id)) ||
+    final String? bookKey = record?.identity.bookKey;
+    final String? srtUid = record?.srtBook?.uid;
+    if (!exists ||
+        (key.store == LibraryCtlStore.book && visibility.hidesBook(key.id)) ||
         (key.store == LibraryCtlStore.srt && visibility.hidesSrtBook(key.id)) ||
         (bookKey != null && visibility.hidesBook(bookKey)) ||
         (srtUid != null && visibility.hidesSrtBook(srtUid))) {
       throw CtlFailure.notFound('书架里没有 ${key.wire}');
     }
-    return record;
+    if (record?.playbackAudiobook == null) {
+      throw CtlFailure.notFound('${key.wire} 没有有声书');
+    }
+    return record!;
   }
 
   /// 这本有声书自己的文件：导出一律不许写到它们上面。
