@@ -155,7 +155,35 @@ Future<bool> _seedSnapshotIndex(
 Future<DistSnapshot> createDistSnapshot(
   GitCheckout repo, {
   required Directory scratchDir,
+  // Only an identified generated directory may be excluded. Never leave
+  // tracked files at an earlier version or conceal a staged source.
+  Set<String> generatedDirectories = const <String>{},
 }) async {
+  if (generatedDirectories.isNotEmpty) {
+    for (final String dir in generatedDirectories) {
+      if (dir.contains(RegExp(r'[\\:\x00-\x1f]')) ||
+          dir
+              .split('/')
+              .any(
+                (String s) =>
+                    s.isEmpty ||
+                    s == '..' ||
+                    s == '.' ||
+                    s.toLowerCase() == '.git',
+              )) {
+        throw DistSnapshotError('invalid generated directory');
+      }
+    }
+    final String tracked = await _git(repo, <String>[
+      'ls-files',
+      '--cached',
+      '-z',
+      '--',
+      for (final String dir in generatedDirectories) ':(top,literal)$dir',
+    ]);
+    if (tracked.isNotEmpty)
+      throw DistSnapshotError('generated directory contains tracked files');
+  }
   final flags = await _indexFlags(repo);
   final protectedPaths = flags.protected;
   final String head = await _git(repo, <String>['rev-parse', 'HEAD']);
@@ -178,6 +206,8 @@ Future<DistSnapshot> createDistSnapshot(
     '--',
     ':/',
     for (final String path in protectedPaths) ':(top,exclude,literal)$path',
+    for (final String path in generatedDirectories)
+      ':(top,exclude,literal)$path',
   ], environment: env);
   final String tree = await _git(repo, <String>[
     'write-tree',

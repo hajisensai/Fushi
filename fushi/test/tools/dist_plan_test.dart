@@ -79,6 +79,38 @@ void main() {
       );
     });
 
+    test(
+      'expected data names no executable, actual expressions and computed values still do',
+      () {
+        const String start = "$launch('git', []);";
+        for (final String expected in <String>[
+          "containsAll(<String>[$node, 'chrome'])",
+          "const <String>{$node, 'python'}",
+          "equals($node)",
+          node,
+        ]) {
+          expect(
+            caps('void main() { $start expect(caps, $expected); }'),
+            isEmpty,
+            reason: expected,
+          );
+        }
+        for (final String expr in <String>[
+          'expect(start($node), isTrue)',
+          'expect(result, equals(start($node)))',
+          'expect(result, <String>[run($node)])',
+          'expectLater(start($node), contains($node))',
+          'expect(result, $launch($node, []))',
+        ]) {
+          expect(
+            caps('void main() { $start $expr; }'),
+            contains('node'),
+            reason: expr,
+          );
+        }
+      },
+    );
+
     test('a helper library import or an indirect marker', () {
       expect(
         caps("import '../helpers/node_runtime.dart'; void main() {}"),

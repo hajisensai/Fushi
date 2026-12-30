@@ -1,34 +1,24 @@
 #!/usr/bin/env node
-// Claude Code PreToolUse hook (Bash / PowerShell): a heavy command typed as it is -- `flutter test`, `gradlew`,
-// `cargo test`, ... -- goes through this machine's scheduler (fushi/tool/heavy.dart) without anybody having to
-// remember the prefix. The hook puts `node <here>/heavy_exec.mjs` in front of it and changes nothing else: `cd`,
-// environment prefixes, pipes, redirections, the other commands of the line. heavy_exec.mjs finds the checkout the
-// command runs in, starts its heavy.dart with the same directory, environment and streams, and exits with its code;
-// in a checkout or worktree of another repository registered there (heavy_guest.mjs) it starts the heavy.dart of the
-// checkout this hook is in. In any other directory, and where the scheduler does not apply (CI, FUSHI_HEAVY=off, inside a scheduled run), it runs
-// the command itself.
-//
-// What is heavy comes from heavy_commands.json, written by fushi/tool/gen_heavy_commands.dart from the one list in
-// fushi/tool/test_flow/heavy_commands.dart. Enable in .claude/settings.json:
-//
-//   "hooks": { "PreToolUse": [ { "matcher": "Bash|PowerShell", "hooks": [
-//     { "type": "command", "command": "node tool/claude_hooks/require_heavy_lease.mjs" } ] } ] }
-//
-// Hooks run in parallel, each on the original input, and only one `updatedInput` counts. When another installed one
-// (subagent_wait_slice.mjs, bash_static_path_rewriter.py) changes the same command, which one wins is not defined;
-// losing would let the bare command run. That case alone is refused, with the command to send instead. A subagent's
-// wait limit is put on here, so the common case is not one.
+// PreToolUse for Claude Code (Bash / PowerShell) and Codex (--codex).
+// Both inspect the same command registry and use the same runner. Codex
+// rewrites only a single, literal shell invocation. Compound commands go
+// back to the agent, as do Claude commands changed by another hook.
+// See docs/agent/heavy-lease.md for installation and scope.
 
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { LIST, guestOperand, guestTarget, nativePath, shellOnly } from './heavy_guest.mjs';
+import { applySessionEnvironment } from '../cloud_session/environment.mjs';
+import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from './heavy_guest.mjs';
+import { projectCommand, reviewProjects, withProjectNotices } from './heavy_projects.mjs';
 import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
 
-const RUNNER = fileURLToPath(new URL('./heavy_exec.mjs', import.meta.url)).replace(/\\/g, '/');
+const RUNNER_PATH = fileURLToPath(new URL('./heavy_exec.mjs', import.meta.url));
+const RUNNER = RUNNER_PATH.replace(/\\/g, '/');
 
 const bare = (word) => word.replace(/^['"]|['"]$/g, '').replace(/\)+$/, '');
 
@@ -60,13 +50,59 @@ function runsVerb(entry, verb) {
   return entry.verbs.some((v) => v.includes('/') && path.endsWith(`/${v}`));
 }
 
+/** Cross-project admission. This list permits local scheduling only.
+ * Inspect leading task words, never match "test" in arbitrary arguments. */
+export function workspaceRun(words) {
+  const exe = exeName(words[0]);
+  const patterns = Object.hasOwn(LIST.workspace, exe) ? LIST.workspace[exe] : undefined;
+  if (patterns === undefined) return false;
+  const args = words.slice(1);
+  if (args.some((a) => /^(?:--(?:help|version|watch(?:All)?|listTests|collect-only)|-[hV])(?:=|$)/.test(a))) return false;
+  if (exe === 'tsc' && args.includes('-w')) return false;
+  if (['npm', 'pnpm', 'yarn', 'bun', 'npx'].includes(exe)) {
+    while (args[0]?.startsWith('-')) {
+      const opt = args.shift();
+      if (/^(?:--prefix|--workspace|-w|--filter|-F|-C|--dir|--cwd)$/.test(opt)) args.shift();
+    }
+    if (args[0] === 'run' || args[0] === 'run-script') args.shift();
+  } else if (exe === 'mvn' || exe === 'mvnw') {
+    return args.some((a) => patterns.includes(a));
+  } else if (['python', 'python3', 'py'].includes(exe)) {
+    while (/^(?:-[IBEsOSu]+|-3(?:\.\d+)?)$/.test(args[0])) args.shift();
+  }
+  if (patterns.length === 0) return true;
+  return patterns.some((p) => p.split(' ').every((part, i) =>
+    part.endsWith('*') ? args[i]?.startsWith(part.slice(0, -1)) : args[i] === part));
+}
+
+/** Cargo edit loops inside Fushi have a separate fast path. In other
+ * checkouts even a filtered test can mean a cold dependency build. */
+export function externalCargo(words, dir) {
+  if (exeName(words[0]) !== 'cargo') return false;
+  const operand = guestOperand(words);
+  if (!operand) return false;
+  if (dir === null || shellOnly(operand.file)) return true;
+  const root = rootOf(path.dirname(path.resolve(dir, nativePath(operand.file))));
+  return root === null || !existsSync(path.join(root, 'fushi', 'tool', 'heavy.dart'));
+}
+
+/** The in-tree quick CTest loop stays quick. A test filter elsewhere
+ * can still need a full cloud configure/build/test from a cold checkout. */
+export function externalCTest(words, dir) {
+  if (exeName(words[0]) !== 'ctest' || !projectCommand(words)) return false;
+  if (!dir) return true;
+  const root = rootOf(dir);
+  return !!root && !existsSync(path.join(root, 'fushi', 'tool', 'heavy.dart'));
+}
+
 /** The heavy_commands.json entry the words run, or null. */
 export function heavyEntry(words) {
   const exe = exeName(words[0]);
   const args = words.slice(1);
   const redirect = args.findIndex((a) => /^\d*[<>]/.test(a) || a === '&>');
   const own = redirect < 0 ? args : args.slice(0, redirect);
-  if (own.some((a) => a === '--help' || a === '-h')) return null;
+  if (own.some((a) => a === '--help' || a === '-h' || a === '--version')) return null;
+  if (['gradle','gradlew'].includes(exe) && own.some((a) => ['--status','--stop','-v'].includes(a))) return null;
   const verb = own.find((a) => !a.startsWith('-') && !a.startsWith('+'))?.toLowerCase();
   for (const entry of LIST.commands) {
     if (!entry.exe.includes(exe)) continue;
@@ -74,9 +110,13 @@ export function heavyEntry(words) {
     if (!runsVerb(entry, verb)) continue;
     return isTargeted(entry, verb, own) ? null : entry;
   }
-  // A script: itself, or what a shell is given.
+  return scriptEntry(words[0], own, LIST.scripts);
+}
+
+function scriptEntry(program, own, entries) {
+  const exe = exeName(program);
   const shell = ['bash', 'sh', 'powershell', 'pwsh'].includes(exe);
-  let operand = words[0];
+  let operand = program;
   if (shell) {
     for (let i = 0; i < own.length; i += 1) {
       if (!own[i].startsWith('-')) {
@@ -89,7 +129,7 @@ export function heavyEntry(words) {
   }
   const parts = operand.replace(/\\/g, '/').split('/').filter((p) => !['', '.', '..'].includes(p));
   if (!shell && !/\.(sh|ps1|bat|cmd)$/i.test(operand)) return null;
-  for (const script of LIST.scripts) {
+  for (const script of entries) {
     // As much of the path as was typed (heavy_commands.dart heavyScriptAt): from inside native/<crate>/, the name.
     const want = script.path.split('/');
     const n = Math.min(parts.length, want.length);
@@ -100,6 +140,40 @@ export function heavyEntry(words) {
 }
 
 const escapeRegExp = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+
+/** Only other repositories' ordinary build wrappers. A checkout's own
+ * shell scripts may already acquire a lease for just part of the script. */
+export function workspaceScript(words, dir) {
+  const exe = exeName(words[0]);
+  if (words.some((w) => ['--version', '--help', '-h'].includes(w))) return false;
+  let operand = words[0];
+  if (['bash','sh','powershell','pwsh','python','python3','py','cmd'].includes(exe)) {
+    let i = 1;
+    while (i < words.length && (/^-/.test(words[i]) || (exe === 'cmd' && /^\/[dcs]$/i.test(words[i])))) {
+      if (/^-(c|command|enc.*|lc|m)$/i.test(words[i])) return false;
+      if (/^-(ep|executionpolicy)$/i.test(words[i])) i++;
+      i++;
+    }
+    operand = words[i];
+  }
+  if (!operand || !/\.(sh|bat|cmd|ps1|py)$/i.test(operand)) return false;
+  const file = '/' + operand.replaceAll('\\', '/').toLowerCase();
+  if (!LIST.workspaceScripts.some((name) => file.endsWith('/' + name))) return false;
+  if (dir === null || shellOnly(operand)) return true;
+  const root = rootOf(path.dirname(path.resolve(dir, nativePath(operand))));
+  return !root || !existsSync(path.join(root, 'fushi', 'tool', 'heavy.dart'));
+}
+
+/** An already scheduled run needs only the SDK and session configuration
+ * on a new cloud shell. No such prefix on the desktop or inside a worker. */
+function sessionClient(words) {
+  if (exeName(words[0]) === 'dart') {
+    const script = words[words[1] === 'run' ? 2 : 1];
+    return !!script && LIST.clients.includes(path.posix.basename(script.replaceAll('\\', '/'))) &&
+      (script.endsWith('heavy.dart') ? words.includes('--') : !words.includes('--help'));
+  }
+  return scriptEntry(words[0], words.slice(1), LIST.self) !== null;
+}
 
 /** Where [segment]'s words leave the shell that was in [dir] (null: not known). */
 function dirAfter(words, dir) {
@@ -122,20 +196,31 @@ function isGuestRun(words, dir) {
 }
 
 /** The spans in [command], started in [cwd], of the command words of its bare heavy runs. */
-export function bareHeavyRuns(command, cwd = process.cwd()) {
+export function bareHeavyRuns(command, cwd = process.cwd(), session = false, powershell = false) {
   if (typeof command !== 'string' || command.length === 0) return [];
-  // An explicit opt-out; a heavy.dart run is judged per segment (its command word is `dart` and its first argument
-  // the script, never a verb), so a mention such as `grep heavy.dart x; flutter test` does not hide what follows it.
-  if (/FUSHI_HEAVY\s*=\s*['"]?off/i.test(command)) return [];
   const found = [];
   let dir = cwd;
+  let disabled = false;
   for (const segment of segmentSpans(command)) {
-    const words = commandWords(segment.text);
+    // Only an actual assignment applies. A quoted example or an opt-out
+    // on one shell command cannot exempt a later command.
+    const setting = /^(?:export\s+|\$env:)FUSHI_HEAVY\s*=\s*['"]?(\w*)['"]?\s*$/i.exec(segment.text);
+    if (setting) disabled = setting[1].toLowerCase() === 'off';
+    if (/^unset\s+FUSHI_HEAVY$/i.test(segment.text)) disabled = false;
+    const words = commandWords(segment.text, { keepFvm: true });
     if (words.length === 0) continue;
+    if (powershell && /^["']/.test(words[0].text) && !/^&\s*/.test(segment.text)) continue;
     const said = words.map((w) => bare(w.text));
     dir = dirAfter(said, dir);
-    if (heavyEntry(said) === null && !isGuestRun(said, dir)) continue;
-    found.push({ at: segment.start + words[0].start, text: segment.text });
+    const prefix = segment.text.slice(0, words[0].start);
+    if (disabled || /(?:^|\s)FUSHI_HEAVY=['"]?off['"]?\s/i.test(prefix)) continue;
+    const tool = exeName(said[0]) === 'fvm' ? said.slice(1) : said;
+    if (!tool.length) continue;
+    const envOnly = session && sessionClient(tool);
+    if (!envOnly && heavyEntry(tool) === null && !workspaceRun(tool) &&
+        !workspaceScript(tool, dir) && !externalCargo(tool, dir) && !externalCTest(tool, dir) && !isGuestRun(tool, dir)) continue;
+    const literal = !prefix.trim() && tool === said;
+    found.push({ at: segment.start + words[0].start, text: segment.text, envOnly, dir, words: tool, literal });
   }
   return found;
 }
@@ -146,12 +231,19 @@ export function findBareHeavyCommand(command, cwd) {
 }
 
 /** [command] with its bare heavy runs going through the scheduler, or null when it has none. */
-export function rerouted(command, { waitMaxMin, runner = RUNNER, cwd } = {}) {
-  const runs = bareHeavyRuns(command, cwd);
+export function rerouted(command, { waitMaxMin, runner = RUNNER, cwd, session = false, powershell = false } = {}) {
+  return wrapRuns(command, bareHeavyRuns(command, cwd, session, powershell), runner, waitMaxMin);
+}
+
+function wrapRuns(command, runs, runner, waitMaxMin, local) {
   if (runs.length === 0) return null;
   const wait = waitMaxMin === undefined ? '' : ` --wait-max-min=${waitMaxMin}`;
   let out = command;
-  for (const { at } of runs.reverse()) out = `${out.slice(0, at)}node "${runner}"${wait} ${out.slice(at)}`;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { at, envOnly } = runs[i];
+    const pin = local?.has(i) ? ' --project-local' : '';
+    out = `${out.slice(0, at)}node "${runner}"${envOnly ? ' --session-env' : wait + pin} ${out.slice(at)}`;
+  }
   return out;
 }
 
@@ -168,17 +260,61 @@ function anotherHookMayRewrite(payload) {
   return norm(cd[1] ?? cd[2] ?? cd[3]) === norm(payload.cwd);
 }
 
+/** Only a direct, literal invocation is eligible for a Codex rewrite.
+ * A shell prefix, expansion, operator, second command or redirection must
+ * go back through a fresh tool call. A match inside quotes is not proof. */
+export function singleInvocation(command) {
+  if (!command || /[\r\n\u0000-\u001f|&;<>$`%!#(){}^]/.test(command)) return false;
+  // One bare or quoted literal per argument. A quote escaped by Bash or
+  // PowerShell, a glob or a command substitution is never transparent.
+  const simple = /^(?:[\p{L}\p{N}_./:\\=+,@-]+|"[\p{L}\p{N} _./:\\=+,@-]+"|'[\p{L}\p{N} _./:\\=+,@-]+')$/u;
+  const words = commandWords(command, { keepFvm: true });
+  return words.length > 0 && words[0].start === command.length - command.trimStart().length &&
+    words.every((w) => simple.test(w.text) && !w.text.endsWith('\\"')) &&
+    !words[0].text.includes('=') && !/^["']/.test(words[0].text) &&
+    !words.some((w) => w.text.startsWith('@')) &&
+    !/[\r\n"$`]/.test(RUNNER);
+}
+
 /** The hook's answer to a PreToolUse payload, or null: the call stays as it is. */
-export function answer(payload) {
+export function answer(payload, { codex = false, env = {}, inspect } = {}) {
+  if (env.CI === 'true' || env.FUSHI_HEAVY?.toLowerCase() === 'off' ||
+      env.FUSHI_HEAVY_LEASE || env.DIST_CHECKOUT) return null;
+  if (payload?.hook_event_name && payload.hook_event_name !== 'PreToolUse') return null;
   const input = payload?.tool_input;
   if (input === null || typeof input !== 'object') return null;
   if (payload.tool_name !== 'Bash' && payload.tool_name !== 'PowerShell') return null;
+  // A quoted first word in PowerShell is an expression. The invocation
+  // operator (&) is required to run it. Codex calls Windows shell tools Bash.
+  const powershell = payload.tool_name === 'PowerShell' || (codex && process.platform === 'win32');
   const subagent = typeof payload.agent_id === 'string' && payload.agent_id.length > 0;
-  const command = rerouted(input.command, {
-    waitMaxMin: subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
-  });
-  if (command === null) return null;
+  const effective = { ...env };
+  const session = codex && applySessionEnvironment(RUNNER_PATH, effective);
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd : undefined;
+  const runs = bareHeavyRuns(input.command, cwd, session, powershell);
+  if (!runs.length) return null;
+  const review = inspect?.(runs, effective);
+  const command = wrapRuns(input.command, runs, RUNNER,
+    subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined, review?.local);
+  return withProjectNotices(rewrite(payload, codex, subagent, command), review?.notices, RUNNER, subagent);
+}
+
+function rewrite(payload, codex, subagent, command) {
+  const input = payload.tool_input;
+  // This is exclusively a PreToolUse input rewrite. Codex requires
+  // the decision with updatedInput. Never answer PermissionRequest.
+  if (codex) {
+    if (payload.hook_event_name === 'PreToolUse' && payload.tool_name === 'Bash' &&
+        Object.keys(input).length === 1 && singleInvocation(input.command)) {
+      return { hookSpecificOutput: {
+        hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { command },
+      } };
+    }
+    return { hookSpecificOutput: {
+      hookEventName: 'PreToolUse', permissionDecision: 'deny',
+      permissionDecisionReason: '重活需经调度器。请保留工作目录和原权限，重新提交下列命令：\n' + command,
+    } };
+  }
   if (!anotherHookMayRewrite(payload)) {
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input, command } } };
   }
@@ -204,7 +340,7 @@ async function main() {
   } catch {
     return; // Not ours to judge.
   }
-  const out = answer(payload);
+  const out = answer(payload, { codex: process.argv.includes('--codex'), env: process.env, inspect: reviewProjects });
   if (out !== null) process.stdout.write(JSON.stringify(out));
 }
 

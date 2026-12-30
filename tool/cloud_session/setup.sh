@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# The setup script of a cloud environment that code is written in
-# (docs/agent/cloud-units.md): what a worker machine has, and the hooks that
-# make its heavy commands go through the scheduler. The environment's own
-# setup script is the one line in the docs, which runs this from a checkout.
-#
-# It sees none of the environment's variables: start.sh does, at the start of
-# each session.
+# Install once on a disposable writing machine, from its own seed. Existing
+# Claude environment setup commands omit the host. No credentials at setup.
 set -euo pipefail
+host=${1:-claude}
+case "$host" in
+  claude|codex) ;;
+  *) echo 'usage: setup.sh [claude|codex]' >&2; exit 64 ;;
+esac
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/../cloud_units/setup.sh"
-node "$here/session.mjs" --install
 # shellcheck source=../cloud_units/env.sh
 . "$here/../cloud_units/env.sh"
-cat > "$FUSHI_CLOUD_BASE/bin/fushi-handoff" << EOF
-#!/usr/bin/env bash
-exec "$FUSHI_CLOUD_FLUTTER/bin/dart" --packages="$FUSHI_CLOUD_PACKAGES" "$(cd "$here/../.." && pwd)/fushi/tool/cloud_handoff.dart" "\$@"
-EOF
+seed=$FUSHI_CLOUD_BASE/seed
+node "$seed/tool/cloud_session/session.mjs" --install "$host"
+# Only a session with a Claude session mailbox can actually use handoff.
+{
+  echo '#!/usr/bin/env bash'
+  printf 'exec %q --packages=%q %q "$@"\n' "$FUSHI_CLOUD_FLUTTER/bin/dart" \
+    "$FUSHI_CLOUD_PACKAGES" "$seed/fushi/tool/cloud_handoff.dart"
+} > "$FUSHI_CLOUD_BASE/bin/fushi-handoff"
 chmod +x "$FUSHI_CLOUD_BASE/bin/fushi-handoff"

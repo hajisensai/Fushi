@@ -1,0 +1,430 @@
+// The account that starts a worker is separate from the mailbox it serves.
+// All requests in this file go to a simulated HTTP transport.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/sched/sched_claude_accounts.dart';
+import '../../tool/sched/sched_cloud_box.dart';
+import '../../tool/sched/sched_cloud_standing.dart';
+import '../../tool/sched/sched_remote_cloud.dart';
+import '../../tool/sched/sched_remote_claims.dart';
+import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
+
+void main() {
+  late Directory root;
+  late DateTime now;
+  late List<String> calls;
+  late List<String> log;
+  late Map<String, Object?> first;
+  late Map<String, Object?> second;
+  late SchedClaudePost post;
+  Map<String, Object?> pair(String id) => <String, Object?>{
+    'fireUrl': 'https://api.anthropic.com/v1/claude_code/routines/$id/fire',
+    'tokenFile': '${root.path}/$id.secret',
+  };
+  Map<String, Object?> config({bool both = true, int machines = 2}) =>
+      <String, Object?>{
+        'box': 'https://github.com/example/private-test.git',
+        'machines': machines,
+        ...first,
+        if (both) 'accounts': <Object?>[second],
+      };
+  void configure(SchedClaudeAccounts p, {bool both = true}) =>
+      p.configure(SchedCloudConfig.fromJson(config(both: both)).accounts);
+  SchedClaudeAccounts create({bool both = true}) {
+    final SchedClaudeAccounts p = SchedClaudeAccounts(
+      Directory('${root.path}/state'),
+      clock: () => now,
+      post: (Uri u, String token) async {
+        calls.add(u.pathSegments[3]);
+        return post(u, token);
+      },
+    );
+    configure(p, both: both);
+    return p;
+  }
+
+  Future<bool> fire(SchedClaudeAccounts p, {bool Function()? current}) =>
+      p.fire(current: current ?? () => true, log: log.add);
+  setUp(() {
+    now = DateTime.utc(2026, 12, 26, 12);
+    root = Directory.systemTemp.createTempSync('claude_pool_');
+    first = pair('primary');
+    second = pair('secondary');
+    File(first['tokenFile']! as String).writeAsStringSync('secret-A');
+    File(second['tokenFile']! as String).writeAsStringSync('secret-B');
+    calls = <String>[];
+    log = <String>[];
+    post = (Uri url, String token) async => token == 'secret-A' ? 403 : 200;
+  });
+  tearDown(() {
+    root.deleteSync(recursive: true);
+  });
+
+  test(
+    'legacy pair and one shared mailbox; reject duplicate and unsafe destinations',
+    () {
+      expect(
+        SchedCloudConfig.fromJson(config(both: false)).accounts,
+        hasLength(1),
+      );
+      final SchedCloudConfig c = SchedCloudConfig.fromJson(config());
+      expect(c.machines, 2);
+      expect(
+        SchedCloudConfig.fromJson(<String, Object?>{
+          ...config(),
+          'accounts': 'invalid',
+        }, bad: log.add).accounts,
+        hasLength(1),
+      );
+      expect(c.accounts, hasLength(2));
+      for (final Object? invalid in <Object?>[
+        first,
+        null,
+        <String, Object?>{...second, 'tokenFile': first['tokenFile']},
+        <String, Object?>{...second, 'fireUrl': 'https://example.invalid/fire'},
+        <String, Object?>{
+          ...second,
+          'fireUrl': 'https://api.anthropic.com:5555/v1/key/fire',
+        },
+        <String, Object?>{...second, 'tokenFile': 'relative'},
+      ]) {
+        final Map<String, Object?> bad = <String, Object?>{
+          ...config(),
+          'accounts': <Object?>[invalid],
+        };
+        expect(() => SchedCloudConfig.fromJson(bad), throwsA(anything));
+        expect(
+          SchedCloudConfig.fromJson(bad, bad: log.add).accounts,
+          hasLength(1),
+        );
+      }
+      expect(log.join(' '), isNot(contains('primary.secret')));
+    },
+  );
+
+  test(
+    '403 switches once, persists through restart and retries the renewed account only on demand',
+    () async {
+      SchedClaudeAccounts p = create();
+      expect(await fire(p), isTrue);
+      expect(calls, <String>['primary', 'secondary']);
+      expect(p.blocked, isNull);
+      expect(p.summary, contains('#1 HTTP 403'));
+      expect(p.summary, contains('#2 accepted'));
+      now = now.add(const Duration(minutes: 19, seconds: 59));
+      p = create();
+      expect(await fire(p), isTrue);
+      expect(calls.last, 'secondary');
+      now = now.add(const Duration(seconds: 1));
+      expect(calls, hasLength(3), reason: 'no automatic paid probe while idle');
+      post = (Uri url, String token) async => 200;
+      expect(await fire(p), isTrue);
+      expect(calls, <String>['primary', 'secondary', 'secondary', 'primary']);
+      expect(p.summary, isNot(contains('403')));
+      expect(create().summary, isNot(contains('403')));
+      final String text = <String>[
+        ...log,
+        p.summary,
+        for (final File f in p.dir.listSync().whereType<File>())
+          f.readAsStringSync(),
+      ].join(' ');
+      for (final String sensitive in <String>[
+        'secret-A',
+        'secret-B',
+        'anthropic.com',
+        root.path,
+        'primary.secret',
+      ]) {
+        expect(text, isNot(contains(sensitive)));
+      }
+    },
+  );
+
+  test(
+    'all accounts blocked recover independently; changing the order never clears the other cooldown',
+    () async {
+      post = (Uri u, String t) async => t == 'secret-A' ? 401 : 403;
+      final SchedClaudeAccounts p = create();
+      expect(await fire(p), isFalse);
+      expect(p.blocked, isNotNull);
+      expect(await fire(p), isFalse);
+      expect(calls, hasLength(2));
+      p.configure(
+        SchedCloudConfig.fromJson(<String, Object?>{
+          ...config(),
+          ...second,
+          'accounts': <Object?>[first],
+        }).accounts,
+      );
+      expect(p.blocked, isNotNull);
+      now = now.add(const Duration(minutes: 20));
+      expect(p.blocked, isNull);
+      expect(await fire(p), isFalse);
+      expect(calls, <String>['primary', 'secondary', 'secondary']);
+      now = now.add(const Duration(hours: 5, minutes: 40));
+      configure(p);
+      post = (Uri u, String t) async => 200;
+      expect(await fire(p), isTrue);
+      expect(calls.last, 'primary');
+    },
+  );
+
+  test(
+    'a missing primary token never disables a second account; a new file ends only its own cooldown',
+    () async {
+      final File file = File(first['tokenFile']! as String)..deleteSync();
+      final SchedClaudeAccounts p = create();
+      expect(await fire(p), isTrue);
+      expect(calls, <String>['secondary']);
+      expect(p.summary, contains('token unavailable'));
+      file.writeAsStringSync('fresh');
+      expect(await fire(p), isTrue);
+      expect(calls, <String>['secondary', 'primary']);
+    },
+  );
+
+  test(
+    'one recovery probe for simultaneous requests; each live offer gets one successful trigger',
+    () async {
+      final Completer<int> response = Completer<int>();
+      post = (Uri url, String token) async =>
+          token == 'secret-A' ? response.future : 200;
+      final SchedClaudeAccounts p = create();
+      bool alive = true;
+      final List<Future<bool>> jobs = <Future<bool>>[
+        for (int i = 0; i < 16; i++) fire(p, current: () => i != 15 || alive),
+      ];
+      expect(calls, <String>['primary']);
+      alive = false;
+      response.complete(403);
+      final List<bool> results = await Future.wait(jobs);
+      expect(results.where((bool accepted) => accepted), hasLength(15));
+      expect(calls.where((String a) => a == 'primary'), hasLength(1));
+      expect(calls.where((String a) => a == 'secondary'), hasLength(15));
+    },
+  );
+
+  test('an ambiguous response never issues a duplicate request', () async {
+    for (final int? answer in <int?>[null, 408, 503]) {
+      calls.clear();
+      post = (Uri url, String token) async => answer;
+      final SchedClaudeAccounts p = create();
+      expect(await fire(p), isTrue);
+      expect(calls, <String>['primary']);
+      post = (Uri url, String token) async => 200;
+      expect(await fire(p), isTrue);
+      expect(calls, <String>[
+        'primary',
+        'secondary',
+      ], reason: 'only a separate offer may use the other account');
+      now = now.add(const Duration(minutes: 20));
+    }
+    calls.clear();
+    post = (Uri url, String token) async =>
+        throw const SocketException('synthetic');
+    expect(await fire(create()), isTrue);
+    expect(calls, <String>['primary']);
+  });
+
+  test(
+    'reconfigure an existing worker and grow the pool without splitting its cooldown or retiring the slot',
+    () async {
+      final File workers = File('${root.path}/workers.json')
+        ..writeAsStringSync('{"workers":[]}');
+      final File cloud = File(schedCloudConfigPath(workers.path));
+      final SchedClaudeAccounts accounts = create(both: false);
+      final SchedRemoteClaims claims = SchedRemoteClaims(
+        Directory('${root.path}/claims'),
+        owner: 'test',
+      );
+      List<CloudSchedRemote> read(int n) {
+        cloud.writeAsStringSync(jsonEncode(config(both: n > 1, machines: n)));
+        return <CloudSchedRemote>[
+          for (final e in createCloudRemotes(
+            workers.path,
+            stateDir: root,
+            slotScript: '',
+            workerFiles: () => (files: null, why: 'test'),
+            claims: claims,
+            log: log.add,
+            claudeAccounts: accounts,
+          ))
+            e.make() as CloudSchedRemote,
+        ];
+      }
+
+      final CloudSchedRemote old = read(1).single;
+      expect(await fire(old.accounts!), isFalse);
+      expect(old.askable, isFalse);
+      final List<CloudSchedRemote> added = read(2);
+      expect(added, hasLength(2));
+      expect(added.last.accounts, same(old.accounts));
+      expect(old.askable, isTrue);
+      expect(await fire(old.accounts!), isTrue);
+      expect(calls, <String>['primary', 'secondary']);
+      for (final CloudSchedRemote n in <CloudSchedRemote>[old, ...added]) {
+        await n.close();
+      }
+    },
+  );
+
+  test(
+    'one published offer survives a refusal; all refusals release the offer and never reserve a slot',
+    () async {
+      final SchedClaudeAccounts pool = create(both: false);
+      final _TestLink link = _TestLink(root);
+      final CloudSchedRemote node = CloudSchedRemote(
+        link: link,
+        accounts: pool,
+        make: (DistWorkerConfig c) => throw StateError('no worker'),
+        forget: (DistWorkerConfig c) {},
+        record: File('${root.path}/asked.json'),
+        changed: () => DateTime(2020),
+        clock: () => now,
+      );
+      addTearDown(node.close);
+      Future<void> want() {
+        final Completer<void> done = Completer<void>();
+        node.wanted(
+          const Duration(minutes: 20),
+          log: (String msg) {
+            log.add(msg);
+            if (msg.startsWith('asked for') ||
+                msg.startsWith('no cloud machine'))
+              done.complete();
+          },
+        );
+        return done.future;
+      }
+
+      await want();
+      expect(
+        (node.coming, node.askable, link.offers, link.withdrawals),
+        (false, false, 1, 1),
+      );
+      expect(node.missed!.why, contains('403'));
+      configure(pool);
+      expect(node.askable, isTrue);
+      await want();
+      expect(
+        (node.coming, node.askable, link.offers, link.withdrawals),
+        (true, false, 2, 1),
+      );
+      expect(calls, <String>['primary', 'secondary']);
+      expect(node.missed, isNull);
+    },
+  );
+
+  test(
+    'an older success cannot override a newer subscription refusal',
+    () async {
+      final SchedClaudeAccounts p = create();
+      post = (Uri uri, String token) async => 200;
+      expect(await fire(p), isTrue);
+      final Completer<int> earlier = Completer<int>();
+      post = (Uri uri, String token) async => earlier.future;
+      final Future<bool> delayed = fire(p);
+      post = (Uri uri, String token) async => token == 'secret-A' ? 403 : 200;
+      expect(await fire(p), isTrue);
+      earlier.complete(200);
+      expect(await delayed, isTrue);
+      expect(p.summary, contains('#1 HTTP 403'));
+      expect(await fire(p), isTrue);
+      expect(calls.last, 'secondary');
+      expect(create().summary, contains('#1 HTTP 403'));
+    },
+  );
+
+  test(
+    'cancelling a slot while its offer is being published never sends the POST',
+    () async {
+      final _TestLink link = _TestLink(root);
+      final Completer<void> posted = Completer<void>();
+      link.release = Completer<void>();
+      link.entered = posted;
+      final CloudSchedRemote node = CloudSchedRemote(
+        link: link,
+        accounts: create(),
+        make: (DistWorkerConfig c) => throw StateError('no worker'),
+        forget: (DistWorkerConfig c) {},
+        record: File('${root.path}/slot.json'),
+        changed: () => DateTime(2020),
+        clock: () => now,
+      );
+      node.wanted(const Duration(minutes: 10), log: log.add);
+      await posted.future;
+      await node.close();
+      link.release!.complete();
+      await link.completed.future;
+      expect(calls, isEmpty);
+    },
+  );
+
+  test('previous generation owner records for 403 become retryable', () async {
+    final File record = File('${root.path}/old.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'askedMs': now.millisecondsSinceEpoch,
+          'tries': 1,
+          'owner': true,
+          'why': 'the trigger answered 403',
+        }),
+      );
+    final CloudSchedRemote node = CloudSchedRemote(
+      link: _TestLink(root),
+      accounts: create(),
+      make: (DistWorkerConfig c) => throw StateError('no worker'),
+      forget: (DistWorkerConfig c) {},
+      record: record,
+      changed: () => DateTime(2020),
+      clock: () => now,
+    );
+    addTearDown(node.close);
+    expect(node.missed!.kind, SchedCloudMiss.passes);
+    now = now.add(const Duration(minutes: 20));
+    expect(
+      schedCloudProbeDue(
+        <SchedCloudMissed>[node.missed!],
+        answeredMs: 0,
+        nowMs: now.millisecondsSinceEpoch,
+      ),
+      isTrue,
+    );
+  });
+}
+
+class _TestLink extends CloudLink {
+  _TestLink(Directory tmp)
+    : super(
+        machine: 1,
+        box: CloudBox(
+          repo: '${tmp.path}/box.git',
+          remote: 'not-used',
+          scratch: tmp,
+        ),
+      );
+  int offers = 0;
+  int withdrawals = 0;
+  Completer<void>? entered, release;
+  final Completer<void> completed = Completer<void>();
+  @override
+  Future<void> look() async {}
+  @override
+  Future<void> offer() async {
+    offers++;
+    entered?.complete();
+    if (release != null) {
+      await release!.future;
+      completed.complete();
+    }
+  }
+
+  @override
+  Future<void> withdraw() async {
+    withdrawals++;
+  }
+}

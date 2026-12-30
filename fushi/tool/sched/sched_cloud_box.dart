@@ -41,6 +41,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 import '../test_flow/step_processes.dart' show StepProcesses;
 import 'sched_proc.dart' show collectDistProcess;
 
@@ -147,6 +148,8 @@ class CloudIn {
   const CloudIn({
     this.wake,
     this.wakeAtMs,
+    this.guestSession,
+    this.guestTools = const <String>{},
     this.calls = const <String>[],
     this.stay = Duration.zero,
     this.left = false,
@@ -159,6 +162,21 @@ class CloudIn {
   /// When it was asked for, by the scheduler's clock; null from one that does
   /// not say.
   final int? wakeAtMs;
+  // The worker chooses a fresh nonce per process. Replaying old inbox
+  // contents, even on the same disk, cannot trigger any installation.
+  final String? guestSession;
+  final Set<String> guestTools;
+
+  Set<String> guestPackages(String session, Set<String> available) =>
+      session != guestSession || !kCloudId.hasMatch(session) || left
+      ? const <String>{}
+      : <String>{
+          for (final String tool in guestTools)
+            if (!available.contains('guest-$tool') &&
+                kCloudGuestPackages.containsKey(tool))
+              kCloudGuestPackages[tool]!,
+        };
+
   final List<String> calls;
 
   /// Work for the machine waits here or is being sent: it does not leave for
@@ -173,6 +191,11 @@ class CloudIn {
     'protocol': kCloudBoxProtocol,
     'wake': wake,
     'wakeAtMs': ?wakeAtMs,
+    if (guestSession != null && guestTools.isNotEmpty) ...<String, Object?>{
+      'guestSession': guestSession,
+      'guestTools': guestTools.where(kCloudGuestPackages.containsKey).toList()
+        ..sort(),
+    },
     'calls': calls,
     if (stay > Duration.zero) 'stayMs': stay.inMilliseconds,
     if (left) 'left': true,
@@ -183,10 +206,19 @@ class CloudIn {
     if (m == null || m['protocol'] != kCloudBoxProtocol) return null;
     final Object? wake = m['wake'];
     final Object? wakeAt = m['wakeAtMs'];
+    final Object? session = m['guestSession'], tools = m['guestTools'];
     final Object? calls = m['calls'];
     return CloudIn(
       wake: wake is String && kCloudId.hasMatch(wake) ? wake : null,
       wakeAtMs: wakeAt is int ? wakeAt : null,
+      guestSession: session is String && kCloudId.hasMatch(session)
+          ? session
+          : null,
+      guestTools: <String>{
+        if (tools is List<Object?>)
+          for (final Object? name in tools)
+            if (name is String && kCloudGuestPackages.containsKey(name)) name,
+      },
       calls: <String>[
         if (calls is List<Object?>)
           for (final Object? c in calls)
@@ -451,7 +483,9 @@ class CloudBox {
   /// The places a machine is asked for at and none has answered, the one
   /// that waits longest first, with the tip of its `out` branch (null: there
   /// is none) and what was last said there. [nowMs]: a wake older than
-  /// [kCloudWakeKept] is nobody's any more.
+  /// [kCloudWakeKept] is nobody's any more. Legacy undated offers are
+  /// still accepted when they are all that is left, but must not take a
+  /// worker from a known current request (BUG-6882).
   ///
   /// One fetch of all of them: with a desk for every session there are many.
   Future<
@@ -486,7 +520,7 @@ class CloudBox {
     }
 
     final List<
-      ({CloudPlace place, String wake, String? outTip, CloudOut? last, int at})
+      ({CloudPlace place, String wake, String? outTip, CloudOut? last, int? at})
     >
     found =
         <
@@ -495,7 +529,7 @@ class CloudBox {
             String wake,
             String? outTip,
             CloudOut? last,
-            int at,
+            int? at,
           })
         >[];
     for (final MapEntry<String, String> e in refs.entries) {
@@ -512,16 +546,11 @@ class CloudBox {
           refs[cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk)];
       final CloudOut? last = CloudOut.decode(await state(outTip));
       if (last?.wake == wake) continue;
-      found.add((
-        place: place,
-        wake: wake,
-        outTip: outTip,
-        last: last,
-        at: at ?? 0,
-      ));
+      found.add((place: place, wake: wake, outTip: outTip, last: last, at: at));
     }
     found.sort((a, b) {
-      final int byAge = a.at.compareTo(b.at);
+      if ((a.at == null) != (b.at == null)) return a.at == null ? 1 : -1;
+      final int byAge = (a.at ?? 0).compareTo(b.at ?? 0);
       return byAge != 0 ? byAge : a.place.machine.compareTo(b.place.machine);
     });
     return <({CloudPlace place, String wake, String? outTip, CloudOut? last})>[
@@ -623,6 +652,8 @@ class CloudBox {
   /// [heard]: git said how far it got. [stop]: nobody wants it any more; it
   /// ends, and none of it is running when this returns, so what is sent to
   /// [branch] next is not overtaken by it.
+  /// Guest branches require a live decision at the last local step. A
+  /// permission checked before resolving the base can be stale by then.
   Future<void> publishSnapshot(
     String branch,
     String tree, {
@@ -630,10 +661,12 @@ class CloudBox {
     required Duration within,
     Future<void>? stop,
     void Function()? heard,
+    bool Function()? mayUploadGuest,
   }) async => publishTree(
     branch,
     tree,
     parent: await _snapshotBase(branch, at: at),
+    mayUploadGuest: mayUploadGuest,
     at: at,
     within: within,
     stop: stop,
@@ -683,6 +716,7 @@ class CloudBox {
     String tree, {
     String? parent,
     String? expect,
+    bool Function()? mayUploadGuest,
     String? at,
     Duration? within,
     Future<void>? stop,
@@ -697,6 +731,10 @@ class CloudBox {
       at: at,
       input: '$branch\n',
     )).trim();
+    if (_placeBranch.firstMatch(branch)?[3] == 'guest' &&
+        mayUploadGuest?.call() != true) {
+      throw CloudBoxError('guest snapshot upload is not authorized');
+    }
     await git(
       <String>[
         'push',

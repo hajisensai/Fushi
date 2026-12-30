@@ -185,6 +185,29 @@ class DistHostExecutable {
 /// SchedNativeWork).
 const String kDistCargo = 'cargo';
 
+/// Toolchains used to reproduce guest operations on a cloud worker. Keep
+/// these separate from [kDistHostExecutables]: they are neither requirements
+/// of a Dart test that mentions a program nor promises about a local build
+/// directory. For example, ctest here can consume an existing build made
+/// with Visual Studio. The worker must build from scratch with Unix Makefiles.
+const Map<String, Set<String>> kDistGuestToolchains = <String, Set<String>>{
+  'go': <String>{'go'},
+  'dotnet': <String>{'dotnet-sdk'},
+  'cmake': <String>{'cmake', 'c-cpp'},
+  'cmake-test': <String>{'cmake', 'c-cpp', 'ctest'},
+  'gradle': <String>{'gradle', 'jdk'},
+  'gradlew': <String>{'jdk'},
+};
+
+/// Distinct probe results in the existing exes line. In particular a
+/// pre-83 worker's jdk (javac) is no proof it can launch the wrapper.
+String distGuestToolTag(String tool) => 'guest-$tool';
+
+final Set<String> kDistGuestToolTags = <String>{
+  for (final Set<String> tools in kDistGuestToolchains.values)
+    for (final String tool in tools) distGuestToolTag(tool),
+};
+
 /// Every host executable a test may need. The class of tests this keeps
 /// right: a suite that starts one is sent only to nodes whose probe found
 /// it (2026-11-30: a node script test started node on wight-mac, which has
@@ -1407,6 +1430,60 @@ bool _isLookupKey(List<_Tok> toks, int i) {
   return false;
 }
 
+/// Plain expected values cannot be launch arguments (BUG-6883).
+/// Keep the actual value and any computed matcher input: either can
+/// invoke a program, including via a helper accepting a name.
+Set<int> _literalExpectations(List<_Tok> toks) {
+  const Set<String> matchers = <String>{
+    'contains',
+    'containsAll',
+    'containsAllInOrder',
+    'equals',
+    'orderedEquals',
+    'unorderedEquals',
+  };
+  final Set<int> out = <int>{};
+  for (int i = 0; i + 2 < toks.length; i++) {
+    if (!(toks[i].isWord('expect') || toks[i].isWord('expectLater')) ||
+        !toks[i + 1].isPunct('('))
+      continue;
+    final int comma = _valueEnd(toks, i + 2);
+    if (comma >= toks.length || !toks[comma].isPunct(',')) continue;
+    int from = comma + 1;
+    int end = _valueEnd(toks, from);
+    if (from + 2 < end &&
+        matchers.contains(toks[from].text) &&
+        toks[from + 1].isPunct('(') &&
+        _closing(toks, from + 1) == end - 1) {
+      from += 2;
+      end--;
+    }
+    if (from >= end) continue;
+    if (from + 1 == end && toks[from].string != null) {
+      out.add(from);
+      continue;
+    }
+    if (toks[from].isWord('const')) from++;
+    if (from + 2 < end &&
+        toks[from].isPunct('<') &&
+        toks[from + 1].isWord('String') &&
+        toks[from + 2].isPunct('>'))
+      from += 3;
+    if (from + 1 >= end ||
+        !(toks[from].isPunct('[') || toks[from].isPunct('{')) ||
+        _closing(toks, from) != end - 1)
+      continue;
+    if (toks
+        .getRange(from + 1, end - 1)
+        .every((_Tok t) => t.string != null || t.isPunct(','))) {
+      for (int k = from + 1; k < end - 1; k++) {
+        if (toks[k].string != null) out.add(k);
+      }
+    }
+  }
+  return out;
+}
+
 /// The command words of a shell script line: after its start, a separator or
 /// a word that takes a command, past variable assignments.
 final RegExp _shellCommand = RegExp(
@@ -1729,6 +1806,7 @@ Set<String> _hostExecutablesStarted(
   bool shell = false;
   final Set<String> started = <String>{};
   final Set<String> strings = <String>{};
+  final Set<int> expected = _literalExpectations(toks);
   final List<String> imports = <String>[];
   for (int i = 0; i < toks.length; i++) {
     final _Tok t = toks[i];
@@ -1742,7 +1820,8 @@ Set<String> _hostExecutablesStarted(
         (s == null && !t.punct && t.text.toLowerCase().contains('bash'))) {
       shell = true;
     }
-    if (s != null && !_isLookupKey(toks, i)) strings.add(s);
+    if (s != null && !expected.contains(i) && !_isLookupKey(toks, i))
+      strings.add(s);
     if ((t.isWord('import') || t.isWord('export')) &&
         i + 1 < toks.length &&
         toks[i + 1].string != null) {

@@ -13,9 +13,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart' show YamlException, loadYaml;
 
 import 'bounded_log.dart';
 import 'heavy_commands.dart';
+import 'heavy_project_ops.dart';
+import 'heavy_project_tools.dart';
 
 String _slash(String path) => path.replaceAll(r'\', '/');
 
@@ -59,6 +62,7 @@ class HeavyGuestTarget {
     required this.root,
     required this.dir,
     this.script,
+    this.tool,
   });
 
   final HeavyGuestRepo repo;
@@ -66,11 +70,14 @@ class HeavyGuestTarget {
   /// The checkout, absolute, with `/`.
   final String root;
 
-  /// Where cargo works, from [root], with `/`; empty: the root.
+  /// Where the tool works, from [root], with `/`; empty: the root.
   final String dir;
 
-  /// The entry of [HeavyGuestRepo.scripts] it runs; null: cargo.
+  /// The entry of [HeavyGuestRepo.scripts] it runs, if it wraps a gate.
   final String? script;
+  // Keep the resolved argv local. Only spec.verb and spec.args are ever
+  // serialized, after checking that the actual launch still matches.
+  final ({HeavyToolSpec spec, List<String> original, bool checkOnly})? tool;
 }
 
 String _exe(String word) => p
@@ -103,13 +110,15 @@ HeavyGuestTarget? heavyGuestTarget(
   if (command.isEmpty) return null;
   final List<String> args = command.sublist(1);
   final String file;
-  final bool cargo;
-  switch (_exe(command.first)) {
+  final String exe = _exe(command.first);
+  switch (exe) {
     case 'cargo':
-      cargo = true;
-      file = _manifest(args) ?? p.join(cwd, 'Cargo.toml');
+      file = _manifest(args) ?? 'Cargo.toml';
+    case 'dart':
+      file = 'pubspec.yaml';
+    case 'npm':
+      file = 'package.json';
     case 'node':
-      cargo = false;
       if (args.isEmpty || args.first.startsWith('-')) return null;
       file = args.first;
     default:
@@ -120,8 +129,18 @@ HeavyGuestTarget? heavyGuestTarget(
   final HeavyGuestRepo? repo = root == null ? null : heavyGuestRepoAt(root);
   if (repo == null) return null;
   final String rel = _slash(p.relative(at, from: root));
-  if (cargo) {
-    if (!repo.cargo.contains(_verb(args))) return null;
+  if (exe != 'node') {
+    final bool known = switch (exe) {
+      'cargo' => repo.cargo.contains(_verb(args)),
+      'dart' => repo.dart.contains(args.firstOrNull),
+      'npm' =>
+        rel == 'package.json' &&
+            args.length == 2 &&
+            args.first == 'run' &&
+            repo.npm.contains(args.last),
+      _ => false,
+    };
+    if (!known) return null;
     final String dir = p.posix.dirname(rel);
     return HeavyGuestTarget(
       repo: repo,
@@ -134,16 +153,332 @@ HeavyGuestTarget? heavyGuestTarget(
       : null;
 }
 
-/// What a cargo command is to the other machines.
-class HeavyGuestCargo {
-  const HeavyGuestCargo({
+/// The Git boundary for a project decision, even when a different checkout
+/// supplied the command. Cargo can name a manifest in another worktree.
+String? heavyProjectRoot(List<String> command, {required String cwd}) {
+  if (command.isEmpty) return null;
+  final String? manifest = _exe(command.first) == 'cargo'
+      ? _manifest(command.sublist(1))
+      : null;
+  final String start = manifest == null
+      ? cwd
+      : p.dirname(p.normalize(p.join(p.absolute(cwd), _slash(manifest))));
+  final String? root = heavyRepoRootAbove(start);
+  return root == null ? null : _slash(root);
+}
+
+/// Read-only discovery. Nothing here reads or grants permission, prepares a
+/// snapshot or starts a tool. The caller rechecks both permission and the
+/// actual environment before dispatch.
+HeavyGuestTarget? heavyProjectCandidate(
+  List<String> command, {
+  required String cwd,
+  required String projectId,
+  bool checkOnly = false,
+}) {
+  if (heavyProjectToolCommand(command)) {
+    try {
+      final String? root = heavyProjectRoot(command, cwd: cwd);
+      if (root == null ||
+          heavyGuestRepoAt(root) != null ||
+          heavyIsOwnCheckout(root))
+        return null;
+      final HeavyToolSpec? spec = heavyProjectTool(
+        command,
+        cwd: cwd,
+        root: root,
+        checkOnly: checkOnly,
+      );
+      if (spec == null) return null;
+      final String? family = heavyProjectToolProfile(_exe(command.first));
+      final HeavyGuestRepo? repo = heavyGuestRepo(
+        'project-$family-$projectId',
+        projectMarkers: spec.markers,
+        outputs: spec.outputs,
+      );
+      if (repo == null || !repo.allows(spec.dir, spec.verb, spec.args))
+        return null;
+      return HeavyGuestTarget(
+        repo: repo,
+        root: root,
+        dir: spec.dir,
+        tool: (
+          spec: spec,
+          original: List<String>.unmodifiable(command),
+          checkOnly: checkOnly,
+        ),
+      );
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+  if (command.length < 2 || command.first != p.basename(_slash(command.first)))
+    return null;
+  final String exe = _exe(command.first);
+  final List<String> args = command.sublist(1);
+  final List<String>? prefixes = kHeavyProjectCommands[exe];
+  if (prefixes == null ||
+      !prefixes.any((String prefix) {
+        final List<String> words = prefix.split(' ');
+        return args.length >= words.length &&
+            words.indexed.every(((int, String) w) => args[w.$1] == w.$2);
+      }))
+    return null;
+  final String family = exe == 'python3' || exe == 'py' ? 'python' : exe;
+  final HeavyGuestRepo? repo = heavyGuestRepo('project-$family-$projectId');
+  if (repo == null) return null;
+  try {
+    final String? root = heavyProjectRoot(command, cwd: cwd);
+    if (root == null ||
+        heavyGuestRepoAt(root) != null ||
+        heavyIsOwnCheckout(root))
+      return null;
+    final String? manifest = exe == 'cargo' ? _manifest(args) : null;
+    final String at = manifest == null
+        ? p.normalize(p.absolute(cwd))
+        : p.dirname(p.normalize(p.join(p.absolute(cwd), _slash(manifest))));
+    if (manifest != null && p.posix.basename(_slash(manifest)) != 'Cargo.toml')
+      return null;
+    final String rel = _slash(p.relative(at, from: root));
+    final HeavyGuestTarget target = HeavyGuestTarget(
+      repo: repo,
+      root: root,
+      dir: rel == '.' ? '' : rel,
+    );
+    final HeavyGuestCommand operation = heavyGuestCommand(
+      command,
+      target,
+      environment: const <String, String>{},
+    );
+    if (operation.here != null ||
+        !repo.allows(target.dir, operation.verb, operation.args))
+      return null;
+    // A junction under one checkout can lead into a different project.
+    final String realRoot = Directory(root).resolveSymbolicLinksSync();
+    if (!p.equals(
+      Directory(at).resolveSymbolicLinksSync(),
+      p.join(realRoot, target.dir),
+    ))
+      return null;
+    if (!repo.markers.every((String m) => _regularFile('$root/$m')))
+      return null;
+    if (!_projectInputs(target, operation)) return null;
+    return target;
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  } on YamlException {
+    return null;
+  }
+}
+
+bool _regularFile(String path) =>
+    FileSystemEntity.typeSync(path, followLinks: false) ==
+    FileSystemEntityType.file;
+
+// A pre-tool hook must not block on a special file or consume an
+// unbounded manifest before the user has even considered the project.
+String _projectText(String path) {
+  final File file = File(path);
+  if (!_regularFile(path) || file.lengthSync() > 8 * 1024 * 1024) {
+    throw const FormatException('not a small project file');
+  }
+  return file.readAsStringSync();
+}
+
+bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
+  final String root = t.root;
+  final String dir = t.dir.isEmpty ? root : p.join(root, t.dir);
+  bool localConfig(List<String> names) {
+    // Cargo in particular searches every ancestor for configuration.
+    String base = dir;
+    while (true) {
+      if (names.any(
+        (String name) =>
+            FileSystemEntity.typeSync('$base/$name', followLinks: false) !=
+            FileSystemEntityType.notFound,
+      ))
+        return true;
+      if (p.equals(root, base)) return false;
+      final String parent = p.dirname(base);
+      if (parent == base) return true;
+      base = parent;
+    }
+  }
+
+  switch (t.repo.profile!) {
+    case HeavyProjectProfile.go ||
+        HeavyProjectProfile.dotnet ||
+        HeavyProjectProfile.gradle ||
+        HeavyProjectProfile.cmake:
+      return t.tool != null;
+    case HeavyProjectProfile.cargo:
+      if (!_regularFile('$dir/Cargo.toml') ||
+          (op.args.contains('--locked') && !_regularFile('$root/Cargo.lock')) ||
+          localConfig(<String>[
+            'rust-toolchain',
+            'rust-toolchain.toml',
+            '.cargo/config',
+            '.cargo/config.toml',
+          ]))
+        return false;
+      for (final String base in <String>{root, dir}) {
+        final String manifest = _projectText('$base/Cargo.toml');
+        if (RegExp(r'\b(?:git|registry)\s*=').hasMatch(manifest)) return false;
+        // Local crate references and [lib]/[[bin]] paths are common. Only
+        // literal paths contained in this project's tree are portable.
+        for (final RegExpMatch m in RegExp(
+          r'''\bpath\s*=\s*([^,\n}]+)''',
+        ).allMatches(manifest)) {
+          final RegExpMatch? value = RegExp(
+            r'''^["']([\w./-]+)["']$''',
+          ).firstMatch(m[1]!.trim());
+          if (value == null || value[1]!.startsWith('/')) return false;
+          final String file = p.normalize(p.join(base, value[1]!));
+          if (!p.equals(root, file) && !p.isWithin(root, file)) return false;
+        }
+        for (final String f in <String>['src/main.rs', 'src/lib.rs']) {
+          final File source = File('$base/$f');
+          if (source.existsSync() &&
+              (_platformOnly.hasMatch(_projectText(source.path))))
+            return false;
+        }
+      }
+      return true;
+    case HeavyProjectProfile.dart || HeavyProjectProfile.flutter:
+      if (!_regularFile('$dir/pubspec.yaml') ||
+          localConfig(<String>[
+            '.fvmrc',
+            '.fvm/fvm_config.json',
+            'pubspec_overrides.yaml',
+          ]) ||
+          (op.args.contains('--no-pub') && !_regularFile('$root/pubspec.lock')))
+        return false;
+      for (final String base in <String>{root, dir}) {
+        final Object? spec = loadYaml(_projectText('$base/pubspec.yaml'));
+        if (spec is! Map<Object?, Object?> ||
+            spec['name'] is! String ||
+            (base != root && spec['resolution'] != 'workspace'))
+          return false;
+        for (final String key in <String>[
+          'dependencies',
+          'dev_dependencies',
+          'dependency_overrides',
+        ]) {
+          final Object? deps = spec[key];
+          if (deps == null) continue;
+          if (deps is! Map<Object?, Object?>) return false;
+          for (final Object? dep in deps.values) {
+            if (dep is Map<Object?, Object?> &&
+                (dep.containsKey('path') ||
+                    dep.containsKey('git') ||
+                    dep.containsKey('hosted') ||
+                    (dep.containsKey('sdk') &&
+                        (dep['sdk'] != 'flutter' ||
+                            t.repo.profile != HeavyProjectProfile.flutter))))
+              return false;
+          }
+        }
+      }
+      return true;
+    case HeavyProjectProfile.node || HeavyProjectProfile.npm:
+      if (localConfig(<String>[
+        '.npmrc',
+        '.nvmrc',
+        '.node-version',
+        'npm-shrinkwrap.json',
+      ]))
+        return false;
+      final Object? package = jsonDecode(_projectText('$root/package.json'));
+      if (package is! Map<String, Object?> ||
+          package.containsKey('workspaces') ||
+          package.containsKey('os') ||
+          package.containsKey('cpu'))
+        return false;
+      if (t.repo.profile == HeavyProjectProfile.node) {
+        return const <String>[
+          'dependencies',
+          'devDependencies',
+          'optionalDependencies',
+          'peerDependencies',
+        ].every(
+          (String k) =>
+              !package.containsKey(k) ||
+              (package[k] is Map && (package[k]! as Map).isEmpty),
+        );
+      }
+      final Object? scripts = package['scripts'];
+      final String task = op.verb.substring(4);
+      if (scripts is! Map<String, Object?> ||
+          scripts.containsKey('pre$task') ||
+          scripts.containsKey('post$task') ||
+          scripts[task] is! String)
+        return false;
+      final List<String> words = (scripts[task]! as String).split(' ');
+      if (words.length < 2 ||
+          words[0] != 'node' ||
+          words[1] != '--test' ||
+          !heavyGuestPortableArgs('node-test', words.sublist(2)))
+        return false;
+      final Object? lock = jsonDecode(_projectText('$root/package-lock.json'));
+      if (lock is! Map<String, Object?> ||
+          !const <int>{2, 3}.contains(lock['lockfileVersion']))
+        return false;
+      final Object? packages = lock['packages'];
+      if (packages is! Map<String, Object?> || !packages.containsKey(''))
+        return false;
+      return packages.entries.every((MapEntry<String, Object?> e) {
+        final Object? dep = e.value;
+        return dep is Map<String, Object?> &&
+            (e.key.isEmpty ||
+                (dep['integrity'] is String &&
+                    dep['resolved'] is String &&
+                    (dep['resolved']! as String).startsWith(
+                      'https://registry.npmjs.org/',
+                    )));
+      });
+    case HeavyProjectProfile.python:
+      if (localConfig(<String>[
+        '.venv',
+        '.python-version',
+        'uv.lock',
+        'poetry.lock',
+        'Pipfile',
+        'requirements.txt',
+        'setup.cfg',
+        'setup.py',
+        'unittest.py',
+        'unittest',
+      ]))
+        return false;
+      final String py = _projectText('$root/pyproject.toml');
+      return RegExp(r'^\s*\[project\]', multiLine: true).hasMatch(py) &&
+          !RegExp(
+            r'(?:dependencies|requires-python|tool\.poetry|tool\.uv|dynamic)',
+            caseSensitive: false,
+          ).hasMatch(
+            py.replaceAll(
+              RegExp(r'^\s*dependencies\s*=\s*\[\s*\]\s*$', multiLine: true),
+              '',
+            ),
+          );
+  }
+}
+
+/// A typed guest operation. Only this normalized verb and its portable
+/// arguments can leave the machine. Local commands keep the original argv.
+class HeavyGuestCommand {
+  const HeavyGuestCommand({
     required this.verb,
     required this.args,
     required this.filtered,
     this.here,
   });
 
-  /// `test`, `clippy`, `check` or `build`, whatever short form was typed.
+  /// Checked against the repository by HeavyGuestRepo.accepts.
   final String verb;
 
   /// After the verb, for cargo started in [HeavyGuestTarget.dir]: without what
@@ -156,9 +491,9 @@ class HeavyGuestCargo {
   /// Why only this machine can run it; null: another may.
   final String? here;
 
-  /// It runs tests, so a green run that ran none is no green.
-  bool get runsTests =>
-      verb == 'test' && !args.contains('--no-run') && !args.contains('--list');
+  bool get usesCargo => !verb.contains('-');
+
+  bool get runsTests => heavyGuestRunsTests(verb, args);
 }
 
 const Map<String, String> _aliases = <String, String>{
@@ -255,19 +590,116 @@ const List<String> _cargoEnv = <String>[
   'CXXFLAGS',
 ];
 
+/// A crate that is empty on the Linux guest runner.
+final RegExp _platformOnly = RegExp(
+  r'^\s*#!\[cfg\(\s*(?:windows|target_os\s*=\s*"(?:windows|macos|ios|android)"|target_family\s*=\s*"windows")\s*\)\]',
+  multiLine: true,
+);
+
 /// A source that is empty anywhere but on Windows.
 final RegExp _windowsOnly = RegExp(
   r'^\s*#!\[cfg\(\s*(windows|target_os\s*=\s*"windows"|target_family\s*=\s*"windows")\s*\)\]',
   multiLine: true,
 );
 
-/// [command]'s cargo run of [target]. [checkOnly]: heavy.dart `--check-only`,
-/// so what a build makes is not wanted here.
-HeavyGuestCargo heavyGuestCargo(
+/// Portable Dart operations accept paths inside the snapshot, never SDK
+/// paths, local package configurations, devices, defines or output files.
+/// npm scripts are selected by exact name at the root, with no extra args.
+HeavyGuestCommand heavyGuestCommand(
   List<String> command,
   HeavyGuestTarget target, {
   required Map<String, String> environment,
   bool checkOnly = false,
+}) {
+  if (target.repo.profile?.projectTool == true) {
+    final resolved = target.tool;
+    final bool same =
+        resolved != null &&
+        resolved.checkOnly == checkOnly &&
+        command.length == resolved.original.length &&
+        command.indexed.every(
+          ((int, String) a) => a.$2 == resolved.original[a.$1],
+        );
+    if (!same ||
+        !target.repo.allows(
+          target.dir,
+          resolved.spec.verb,
+          resolved.spec.args,
+        )) {
+      return const HeavyGuestCommand(
+        verb: 'invalid-project',
+        args: <String>[],
+        filtered: false,
+        here: 'the project command changed',
+      );
+    }
+    final HeavyToolSpec spec = resolved.spec;
+    final bool local = environment.entries.any(
+      (MapEntry<String, String> e) =>
+          e.value.isNotEmpty &&
+          _named(e.key.toUpperCase(), target.repo.hereEnv),
+    );
+    return HeavyGuestCommand(
+      verb: spec.verb,
+      args: local ? const <String>[] : spec.args,
+      filtered: spec.args.isNotEmpty,
+      here: local ? 'the command uses the local environment' : null,
+    );
+  }
+  final String exe = _exe(command.first);
+  final bool pinned = command.first != p.basename(_slash(command.first));
+  if (exe == 'cargo') {
+    return _cargoCommand(
+      command,
+      target,
+      environment: environment,
+      checkOnly: checkOnly,
+      pinned: pinned,
+    );
+  }
+  final String verb = switch (exe) {
+    'node' => 'node-test',
+    'python' || 'python3' || 'py' => 'python-unittest',
+    'npm' => 'npm-${command.last}',
+    _ => '$exe-${command[1]}',
+  };
+  final List<String> args = switch (exe) {
+    'npm' => const <String>[],
+    'python' || 'python3' || 'py' => command.sublist(3),
+    _ => command.sublist(2),
+  };
+  String? here;
+  if (pinned) {
+    here = 'it names a particular tool installation';
+  }
+  if ((exe == 'npm' &&
+          !((command.length == 2 && command.last == 'test') ||
+              (command.length == 3 && command[1] == 'run'))) ||
+      !target.repo.allows(target.dir, verb, args)) {
+    here = 'arguments require this checkout or are not portable';
+  }
+  if (environment.entries.any(
+    (MapEntry<String, String> e) =>
+        e.value.isNotEmpty && _named(e.key.toUpperCase(), target.repo.hereEnv),
+  )) {
+    here = 'the command uses the local environment';
+  }
+  return HeavyGuestCommand(
+    verb: verb,
+    args: here == null ? args : const <String>[],
+    filtered: args.isNotEmpty,
+    here: here,
+  );
+}
+
+/// [command]'s cargo run of [target]. [checkOnly]: heavy.dart `--check-only`,
+/// so what a build makes is not wanted here.
+HeavyGuestCommand _cargoCommand(
+  List<String> command,
+  HeavyGuestTarget target, {
+  required Map<String, String> environment,
+  bool checkOnly = false,
+  required bool pinned,
 }) {
   final HeavyGuestRepo repo = target.repo;
   final List<String> args = command.sublist(1);
@@ -278,7 +710,9 @@ HeavyGuestCargo heavyGuestCargo(
   String? here;
   void stays(String why) => here ??= why;
 
-  if (args.take(at).any((String a) => a.startsWith('+'))) {
+  if (pinned) {
+    stays('it names a particular tool installation');
+  } else if (args.take(at).any((String a) => a.startsWith('+'))) {
     stays('it names a toolchain of this machine');
   } else if (at > 0) {
     stays('options before `$verb` are not sent');
@@ -295,6 +729,7 @@ HeavyGuestCargo heavyGuestCargo(
       );
   }
   final List<String> rest = args.sublist(at + 1);
+  bool manifestSeen = false;
   int i = 0;
   for (; i < rest.length && rest[i] != '--'; i++) {
     final String a = rest[i];
@@ -306,9 +741,20 @@ HeavyGuestCargo heavyGuestCargo(
     }
     final int eq = a.indexOf('=');
     final String name = eq < 0 ? a : a.substring(0, eq);
-    if (RegExp(r'^-j\d+$').hasMatch(a)) continue;
+    if (RegExp(r'^-j[1-9]\d*$').hasMatch(a)) continue;
     if (_dropped.contains(name)) {
-      if (eq < 0) i++;
+      final String value = eq < 0
+          ? (i + 1 < rest.length ? rest[++i] : '')
+          : a.substring(eq + 1);
+      if (repo.profile != null) {
+        if (name == '--manifest-path') {
+          if (manifestSeen || value.isEmpty) stays('ambiguous manifest path');
+          manifestSeen = true;
+        } else if (name == '--target-dir' ||
+            !RegExp(r'^[1-9]\d*$').hasMatch(value)) {
+          stays('an option requires this checkout');
+        }
+      }
       continue;
     }
     if (_flags.contains(a)) {
@@ -361,21 +807,26 @@ HeavyGuestCargo heavyGuestCargo(
   final List<String> env = <String>[
     for (final MapEntry<String, String> e in environment.entries)
       if (e.value.isNotEmpty &&
-          (_named(e.key, repo.hereEnv) || _named(e.key, _cargoEnv)))
+          (_named(e.key.toUpperCase(), repo.hereEnv) ||
+              _named(e.key.toUpperCase(), _cargoEnv)))
         e.key,
   ]..sort();
   if (env.isNotEmpty) stays('${env.join(', ')} set: it goes by this machine');
   // -p x and --package=x are one form for the worker.
-  return HeavyGuestCargo(
+  final List<String> normalized = <String>[
+    for (final String a in out)
+      a.startsWith('-p=')
+          ? '--package=${a.substring(3)}'
+          : a.startsWith('-F=')
+          ? '--features=${a.substring(3)}'
+          : a,
+  ];
+  if (repo.profile != null && !repo.allows(target.dir, verb, normalized)) {
+    stays('arguments require this checkout or are not portable');
+  }
+  return HeavyGuestCommand(
     verb: verb,
-    args: <String>[
-      for (final String a in out)
-        a.startsWith('-p=')
-            ? '--package=${a.substring(3)}'
-            : a.startsWith('-F=')
-            ? '--features=${a.substring(3)}'
-            : a,
-    ],
+    args: here != null && repo.profile != null ? const <String>[] : normalized,
     filtered: filtered,
     here: here,
   );
@@ -394,14 +845,19 @@ bool _isWindowsTest(HeavyGuestTarget t, String name) {
     final File f = File('$dir/tests/$name.rs');
     return f.existsSync() &&
         _windowsOnly.hasMatch(
-          utf8.decode(f.readAsBytesSync(), allowMalformed: true),
+          t.repo.profile == null
+              ? utf8.decode(f.readAsBytesSync(), allowMalformed: true)
+              : _projectText(f.path),
         );
   });
 }
 
 /// Its name in --status and the logs: what is run, and of which checkout.
-String heavyGuestLabel(HeavyGuestTarget t, HeavyGuestCargo cargo) {
-  final String what = 'cargo ${cargo.verb} ${cargo.args.join(' ')}'.trim();
+String heavyGuestLabel(HeavyGuestTarget t, HeavyGuestCommand cargo) {
+  if (t.repo.profile != null)
+    return '${heavyGuestDisplay(cargo.verb)} (${t.repo.id})';
+  final String what = '${heavyGuestDisplay(cargo.verb)} ${cargo.args.join(' ')}'
+      .trim();
   return '${what.length <= 90 ? what : '${what.substring(0, 90)}...'} '
       '(${t.repo.id}: ${p.basename(t.root)})';
 }
@@ -447,7 +903,9 @@ typedef HeavyGuestRun = ({
 
 /// What [cargo] builds, whichever tests of it then run: two runs alike in it
 /// use each other's output.
-String heavyGuestBuildKey(HeavyGuestTarget t, HeavyGuestCargo cargo) {
+String heavyGuestBuildKey(HeavyGuestTarget t, HeavyGuestCommand cargo) {
+  if (!cargo.usesCargo)
+    return jsonEncode(<String>[cargo.verb, t.dir, ...cargo.args]);
   final int end = cargo.args.indexOf('--');
   final List<String> built = <String>[
     for (final String a in end < 0 ? cargo.args : cargo.args.sublist(0, end))
@@ -513,13 +971,27 @@ void appendHeavyGuestRun(Directory stateDir, HeavyGuestRun r) {
 /// its target directory, whether a source is newer, and what such runs took.
 ({HeavyGuestHeat heat, int ms}) heavyGuestEstimate(
   HeavyGuestTarget t,
-  HeavyGuestCargo cargo, {
+  HeavyGuestCommand cargo, {
   required List<String> command,
   required Map<String, String> environment,
   required String cwd,
   required List<HeavyGuestRun> runs,
 }) {
   final String build = heavyGuestBuildKey(t, cargo);
+  if (!cargo.usesCargo) {
+    // A Rust target directory tells us nothing about other toolchains.
+    // Until measured, prefer an available cloud machine for whole suites.
+    final List<int> measured = <int>[
+      for (final HeavyGuestRun r in runs.reversed)
+        if (r.root == t.root && r.build == build) r.ms,
+    ].take(5).toList()..sort();
+    return (
+      heat: HeavyGuestHeat.cold,
+      ms: measured.isEmpty
+          ? kHeavyGuestPriorMs[HeavyGuestHeat.cold]!
+          : measured[measured.length ~/ 2],
+    );
+  }
   final Directory target = _targetDir(
     t,
     command,
@@ -571,7 +1043,11 @@ String _anyTest(String build) =>
 
 /// Whether test binaries were built in [profile] of the crate that has the
 /// `--test` file [cargo] names.
-bool _crateBuilt(HeavyGuestTarget t, Directory profile, HeavyGuestCargo cargo) {
+bool _crateBuilt(
+  HeavyGuestTarget t,
+  Directory profile,
+  HeavyGuestCommand cargo,
+) {
   final String? test = _option(cargo, '--test');
   if (cargo.verb != 'test' || test == null) return false;
   final Directory crates = Directory('${t.root}/crates');
@@ -598,7 +1074,7 @@ bool _crateBuilt(HeavyGuestTarget t, Directory profile, HeavyGuestCargo cargo) {
   });
 }
 
-String? _option(HeavyGuestCargo cargo, String name) => cargo.args
+String? _option(HeavyGuestCommand cargo, String name) => cargo.args
     .where((String a) => a.startsWith('$name='))
     .map((String a) => a.substring(name.length + 1))
     .firstOrNull;
@@ -625,7 +1101,7 @@ Directory _targetDir(
       : Directory('${t.root}/target');
 }
 
-String _profileDir(HeavyGuestCargo cargo) {
+String _profileDir(HeavyGuestCommand cargo) {
   for (final String a in cargo.args) {
     if (a == '--release' || a == '-r') return 'release';
     if (a.startsWith('--profile=')) {
@@ -644,7 +1120,7 @@ String _profileDir(HeavyGuestCargo cargo) {
 /// by its own marks; null when it never built them -- or when they do not say:
 /// a check's marks read like a build's, and no list says which binaries a
 /// whole workspace has. Those go by the runs on record.
-int? _builtAtMs(Directory profile, HeavyGuestCargo cargo) {
+int? _builtAtMs(Directory profile, HeavyGuestCommand cargo) {
   if (cargo.verb != 'test') return null;
   final String? package = _option(cargo, '--package');
   final String? test = _option(cargo, '--test');

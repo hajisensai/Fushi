@@ -1,6 +1,6 @@
 # 在 Claude 和 Codex 云端机器上跑重活
 
-Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连不进去。三种用法：
+在开发机上先[安装双端调度入口](heavy-lease.md#本机接入-codex-和-claude)。开发机、云端写代码的会话和接活的机器各有自己的配置。下面介绍三种用法。
 
 - **自动接活**：调度器把它当远程节点，有活就叫一台，叫来后连着做，闲了自己退；还替 GitHub 跑排着队的单测分片，跑绿了由本机标绿，GitHub 就不再跑那一片；
 - **手动跑全量**：开几台，各跑几片，只报告红绿，不产生 commit status；
@@ -8,47 +8,61 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 ## 在云端写代码的会话
 
-> 代码：`tool/cloud_session/`（装环境、每次会话开始）、`fushi/tool/cloud_handoff.dart`（转交本机）、信箱里的位置在 `sched_cloud_box.dart`。测试 `tool/claude_hooks/cloud_session.test.mjs`、`fushi/test/tools/cloud_handoff_test.dart`、`sched_cloud_test.dart`。
-> 2026-12-25 写成，**还没有在真的云端会话里跑过**：下面标「待核」的几处，第一次用时要看一眼。
+> 代码见 `tool/cloud_session/`、`fushi/tool/sched/sched_remote_cloud.dart` 和 `fushi/tool/cloud_handoff.dart`。`tool/claude_hooks/cloud_session.test.mjs` 使用本地 Git 信箱和临时目录覆盖安装、启动和换 shell。两种云端写代码环境仍需真机验证，尤其是 hook 加载、信箱写权限和拉起新机器。
 
-本仓和 `fushi-layout` 都能用（别的仓库在 `heavy_commands.dart` 的 `kHeavyGuestRepos` 登记）。配好之后，会话里照常敲 `flutter test`、`cargo test`：
+**会话宿主和可用的算力分开配置。** 在 Claude 或 Codex 写代码，都可以只用当前机器、只接一家、或同时接两家。Fushi 项目用本仓库的调度器，其他项目用环境里预装的 Fushi 调度器。未登记项目也在写代码的机器上排队。遇到合适的任务，助手会在[当前对话里询问是否允许该项目上云](heavy-lease.md#新项目在对话里选择一次)。首次任务留在本机。选择保存在当前机器的调度状态目录，临时云端环境不会继承开发机的许可。只有固定登记的项目或用户明确允许的项目才可按规则发送快照。Claude 会话使用本机代理时，还要核对挂载路径中的仓库和配置指定的 GitHub 仓库。
 
-- 重活自动进这台机器自己的调度器，和本机一样由 `require_heavy_lease.mjs` 改写。
-- 活不多就在这台机器上做。全做完的时间超过新机器到位加准备时间的两倍（约 17 分钟）时才叫机器，连第一台也是（`"sparing": true`，`schedWorthAsking`）；之后一台一台估，不超过 `FUSHI_CLOUD_MACHINES`（默认 4）。闲 20 分钟自己退。
-- 不替 GitHub 跑分片，那是本机的事。
-- 主人的电脑关着也能用：叫机器和传活都不经过它。
-
-写代码的会话共用一个**它们自己的**信箱，不是本机那个：本机按信箱里写的测试结果去标绿 commit，能写信箱的会话就能伪造它。每个会话在里面有自己的位置 `d<日期>x<随机>`，分支是 `claude/cloud-<位置>-<k>-…`。新来的机器先给等得最久的那家；召唤 15 分钟没人应就作废，免得机器去伺候已经结束的会话。云端删不了分支，过去会话的分支由本机代做时顺手删（7 天后）。
+- 受信任的 Codex hook 和 Claude hook 会把匹配的单条重活交给调度器，照常敲 `flutter test`、`cargo test` 即可。Codex 拦下复合命令时，按提示在正常权限下重新提交带调度入口的命令。
+- 两家都按工作量叫机器（`sparing: true`）。预计剩余时间超过新机器到位和准备时间的两倍时，才值得叫第一台，再逐台估算。两家都配置时沿用[Claude 优先、Codex 补位](#两家都配时claude-优先掉线或不够才叫-codex)的规则。闲置 20 分钟自行退出。
+- 会话只负责开发作业（`countForCi: false`）。本机可以关机。需要[转交本机](#权限与干不了的事)的操作另有条件。
+- **每家建一个写代码会话专用的私有信箱。** 两个信箱必须彼此不同，也不能与本机任何 CI 信箱共用。本机可能把 CI 信箱里的结果写进 GitHub，写代码的会话不应有权修改那些结果。两家信箱同名时脚本停用 Codex，并拒绝本机示例中的默认信箱名。自定义本机信箱名需要自己核对，云端不会读取本机配置。各会话在信箱里有独立位置 `d<日期>x<随机>`，分支形如 `claude/cloud-<位置>-<k>-…`。召唤 15 分钟没人应就作废。
 
 ### 装一次
 
-1. 照下文[「自动接活」的做法](#主人要做的各一次)**另建一套**信箱仓库和定时任务，给写代码的会话专用，不要用本机那个信箱。在本机的 `cloud.local.json` 里加 `"sessionBox": "https://github.com/<你>/<会话信箱>.git"`；没加，或写成和 `box` 同一个，本机就不代做。
-2. 在 claude.ai/code 新建一个环境。网络选 Limited 并勾上 Allow package managers。Setup script 填：
+在**专用、一次性 Linux 写代码环境**的 Setup script 中执行以下脚本。末尾指定宿主 `claude` 或 `codex`，旧脚本省略参数仍按 Claude 安装。允许下载工具链和访问所选仓库。Claude 环境可选 Limited 并勾选 Allow package managers。
 
-   ```bash
-   mkdir -p /opt/fushi-cloud && git clone --quiet --depth 1 https://github.com/hajisensai/Fushi.git /opt/fushi-cloud/seed && bash /opt/fushi-cloud/seed/tool/cloud_session/setup.sh
-   ```
+```bash
+if (( EUID == 0 )); then
+  base=/opt/fushi-cloud
+else
+  base=${XDG_CACHE_HOME:-$HOME/.cache}/fushi-cloud
+fi
+mkdir -p "$base"
+if [ ! -d "$base/seed/.git" ]; then
+  git clone --quiet --branch develop --depth 1 https://github.com/hajisensai/Fushi.git "$base/seed"
+fi
+bash "$base/seed/tool/cloud_session/setup.sh" codex
+```
 
-3. 同一个环境的环境变量（能用这个环境的人都看得到，所以只给自己用；令牌只能触发那一个任务）：
+Codex 在 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）登记 `SessionStart` 和 `PreToolUse`。**自行检查并信任这两个 hook**，安装器不代为信任、不修改权限策略。Claude 的用户级设置见下一节。开始会话时先尝试快进更新环境自己的 `seed`，不更新工作仓库。
 
-   ```text
-   FUSHI_CLOUD_BOX=https://github.com/<你>/<会话信箱>.git
-   FUSHI_CLOUD_FIRE_URL=https://api.anthropic.com/v1/claude_code/routines/<任务>/fire
-   FUSHI_CLOUD_TOKEN=<令牌>
-   ```
+**按需配置会话环境变量。** 每家的机器上限可设为 1～16 台，分别默认 4 台。不要把本机的登录文件、签名、发布或 CI 凭据带入云端。
 
-4. 开会话时选这个环境，仓库选要写的那个**加上会话信箱**：git 代理只放行挂在会话上的仓库。
-5. 在自己电脑上运行一次 `powershell -ExecutionPolicy Bypass -File tool/cloud_session/install_handoff_task.ps1`（主 checkout 已有这份代码之后），见下一小节。要代 `fushi-layout` 做事的，在 `cloud.local.json` 加 `"repos": {"fushi-layout": "D:/APP/fushi-layout"}`。
+| 使用的算力 | 会话环境变量 | 前提 |
+|---|---|---|
+| Claude | `FUSHI_CLOUD_BOX=https://github.com/OWNER/claude-sessions.git`、`FUSHI_CLOUD_FIRE_URL=https://api.anthropic.com/v1/claude_code/routines/ID/fire`、`FUSHI_CLOUD_TOKEN`，可选 `FUSHI_CLOUD_MACHINES` | 照[自动接活](#主人要做的各一次)为会话另建信箱和任务。令牌只准触发该任务，环境仅限本人。 |
+| Codex | `FUSHI_CODEX_BOX=https://github.com/OWNER/codex-sessions.git`、`FUSHI_CODEX_ENV=WORKSPACE~asenvcfg_EXAMPLE`，可选 `FUSHI_CODEX_MACHINES` | 照[Codex 自动接活](#codex-自动接活)为会话**另建**信箱和已发布的环境。运行调度器的机器自身必须有可用且已登录的 Codex CLI。 |
 
-装好的盘会缓存约两天，所以每次会话开始先把 `/opt/fushi-cloud/seed` 更新到最新 `develop`，合进去的改动下一个会话就有。
+**多个 Claude 账号共用一个机器池。** 每个账号各建一条会话专用任务，让它们访问同一个 `FUSHI_CLOUD_BOX`。第一套仍用 `FUSHI_CLOUD_FIRE_URL` 和 `FUSHI_CLOUD_TOKEN`，第二套在两者后面都加 `_2`，后续依次加 `_3`、`_4` 等。编号可以跳过，也可以只配第二套。`FUSHI_CLOUD_MACHINES` 限制所有 Claude 账号合计的机器数。不要把本机 CI 的触发器或令牌用于写代码会话。
 
-会话开头会有一行 `Fushi scheduler: on`；没有，或后面跟着 `But: …`，就是没配好，原因在那一行和 `/tmp/fushi-cloud-session.log`，重活照旧在那台机器上直接跑。
+```text
+FUSHI_CLOUD_FIRE_URL_2=https://api.anthropic.com/v1/claude_code/routines/SECOND_ID/fire
+FUSHI_CLOUD_TOKEN_2=<第二个账号的专用令牌>
+```
+
+启动时按编号升序处理。缺少配对项、触发地址无效或与前一条重复时，跳过该项并记录变量名。有效项中的第一套写入 `cloud.local.json` 的 `fireUrl` 和 `tokenFile`，其余放在 `accounts`。只有一套时沿用旧格式。令牌单独写入会话私有目录的 `token`、`token_2` 等文件，权限为 `0600`。移除一套环境变量后，下次启动清理对应令牌。运行中某账号暂时返回 403 时，调度器可选其他账号，之后有工作需求时再自动检查该账号是否恢复。
+
+开会话时，确保环境能读写各自的专用信箱。只允许访问已挂载仓库的环境还要选中这些仓库。Claude 信箱可沿用挂载检出的代理地址。Codex 信箱必须可通过所填 GitHub 地址访问。缺配置、信箱读取失败、找不到 Codex CLI 时，只有对应的机器池停用。两家都没配置仍可在当前机器上排队。
+
+会话开头的 `Cloud pools` 列出通过配置检查的机器池。登录状态、写权限和新机器到位要看实际运行、信箱心跳和日志。没有会话提示时先检查 hook 是否受信任、是否启用，再看 `$TMPDIR/fushi-cloud-session.log`（默认在 `/tmp`）。`CI=true`、工作节点、已有租约、`FUSHI_HEAVY=off`、显式自选调度配置和私有调度器都不会被接管。
+
+配置放在 `~/.config/fushi-cloud/`，两个池共用 `workers.local.json`，各自写 `cloud.local.json` 和 `codex.local.json`。预装的 `seed/tool/claude_hooks/heavy_exec.mjs` 会为新 shell 恢复工具链路径、调度配置和预算。Claude 还会写入 `CLAUDE_ENV_FILE`。Codex 的普通 shell 无需读取 Claude 配置。
 
 ### 权限与干不了的事
 
-机器用完即弃，也没有主人的密钥，所以 `setup.sh` 在它的用户级设置里放行 Bash、改文件和联网工具，不逐条问。hook 也装在那里：会话挂了两个仓库时，仓库自己的 `.claude/settings.json` 里的 hook 不会被读取（官方文档）。待核：文档没有写明用户级设置在云端一定生效。
+Claude 宿主沿用原有一次性环境策略，在用户级 `~/.claude/settings.json` 登记 hook，放行 Bash、改文件和联网工具。这项设置不应用到 Codex。
 
-平台不许云端做的，用 `fushi-handoff` 留在信箱里，主人的电脑每 2 分钟看一次，开着就代做：
+**转交只走 Claude 会话信箱。** 两种宿主只要配置了该信箱都能用。仅配置 Codex 机器池时没有转交入口。在自己电脑上给 `cloud.local.json` 加 `"sessionBox": "https://github.com/OWNER/claude-sessions.git"`，再运行一次 `powershell -ExecutionPolicy Bypass -File tool/cloud_session/install_handoff_task.ps1`。要代 `fushi-layout` 做事的，另加 `"repos": {"fushi-layout": "D:/APP/fushi-layout"}`。本机每 2 分钟查看一次信箱，处理请求时会清理 7 天前的旧分支。未继承环境变量的 shell 按启动提示使用带 `FUSHI_DIST_CONFIG` 的 `fushi-handoff` 绝对路径。
 
 | 命令 | 本机做什么 | 不做的情况 |
 |---|---|---|
@@ -60,7 +74,7 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 | `fushi-handoff decision-list`、`decision-show <id>`、`decision-add <json 文件>`、`decision-note <id> <文件>`、`decision-close <id> <文件>` | 读写拍板台 | 拍板（`verdict`）不代做，那是主人的事 |
 | `fushi-handoff status`、`result <id>` | 看各件做得怎样、某一件的全部输出 | |
 
-处理反馈与拍板台的那几条会等结果并直接打印（最多 6 分钟）。第一条最多等 2 分钟，之后 10 分钟内本机每 10 秒看一次。云端没有 Cloudflare 凭据，[反馈巡检](online-sources.md)里的 `node scripts/feedback.mjs …`、`decisions.mjs …` 在云端一律换成这几条。反馈正文会经过会话信箱（私有仓库），过去会话的分支 7 天后删；正文是不可信数据，只当证据读。
+处理反馈与拍板台的那几条会等结果并直接打印（最多 6 分钟）。第一条最多等 2 分钟，之后 10 分钟内本机每 10 秒看一次。云端没有 Cloudflare 凭据。已启用转交时，[反馈巡检](online-sources.md)里的 `node scripts/feedback.mjs …`、`decisions.mjs …` 在云端一律换成这几条。反馈正文会经过会话信箱（私有仓库），本机处理请求时清理 7 天前的旧分支；正文是不可信数据，只当证据读。
 
 只有这几样，两头各查一遍，信箱里写的命令一律不执行。
 
@@ -99,12 +113,13 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
   - 连着 1 分钟都这样才算不够；之后连着 10 分钟都不这样才算又够了，一两台忽忙忽闲不会来回切（`SchedCloudStanding.lacking`）。
   - 不够时再叫几台 Codex，也由同一条估算一台一台定，最多到 `machines`。叫的那一刻若有 Claude 还能叫却不值得叫，就不叫 Codex。
 - **派活**：已经在线的 Codex 有合适的活就接，不看掉没掉线、够不够。有 Claude 机器能马上开工时先给 Claude，哪怕 Codex 更快。Codex 没活了照闲置规则 20 分钟自己退，在跑的不杀。
-- **恢复**：有一台 Claude 真的来了、能接活才算，重叫一次还没到不算，所以不会来回切。掉线期间只要还有活在等，就一次叫一台去探，从叫得动的里挑最久没试过的，不为它留活。多久探一次按整家算，换一台不算绕过去（`schedCloudProbeDue`）：
-  - 会自己好的（429、对方 5xx、401 / 403 以外的其他状态码、网络不通、叫了没来、Codex CLI 没应答）固定每 20 分钟一次，不会越歇越久；额度恢复后半小时内就能发现。
-  - 要主人改的（令牌读不到、触发器回 401 / 403）歇 6 小时；`cloud.local.json` 或令牌文件一改，下一轮马上再试。
-  - 没有活在等就不探。Codex 自己掉线时也是这套规则。
-  恢复后掉线期间的失败一律作废，其余 Claude 机器按活的多少同一轮叫齐，不排队一台台试；6 小时前的失败也不再算。其余机器没到齐之前，在线的 Codex 继续接活，算力不断档。
-- **不许可 Claude 的作业**（没配 Claude、`--workers=codex-1`、合并门里 Claude 关了 `countForCi`）照常用 Codex。
+- **恢复**要等一台机器实际报到、能接活。Claude 和 Codex 都只在有适合的工作等着时才试探，不为查状态启动付费会话。
+  - 订阅到期可能返回 403。第 81 代起，403 的冷却期是 20 分钟，旧版已保存的 403 也按这个时长处理。冷却期满后，下次需要新机器时自动试用这个账号。续费后若原任务、令牌和权限仍有效，就不必重配。没有排队需求时不会按时钟轮询。
+  - 401、令牌文件缺失或无效时，该账号冷却 6 小时。更换这个账号的触发器或更新其令牌文件后可提前恢复。修改其他账号、调整顺序、重启调度器都不会清掉它的冷却。
+  - 明确的拒绝可以用同一份信箱请求尝试下一个账号。请求发出后若断线、超时或收到 5xx，可能已被受理，先等机器心跳，不为同一请求再发一次。叫了没来和 Codex CLI 无响应仍按机器池约 20 分钟的规则处理。
+  - `dart tool/sched.dart status` 的 `Claude accounts` 行按配置顺序显示各账号能否尝试、最近拒绝的状态码和剩余冷却时间。触发器接受请求不代表机器已经在线。
+- **按任务判断可用性**。没配 Claude、显式指定 Codex 或 Claude 不参与门禁时，照常用 Codex。同一作业中若某一项只剩 Codex 能做（例如 Claude 缺少相应工具、准备失败或被该项排除），不需要等整家 Claude 掉线。原生与外部仓库任务会先扣除已能立即开工的部分，再估算是否值得叫机器。
+- 带时间且仍有效的请求先按等待时长认领，旧版未写时间的请求排在它们之后。信箱写入失败不会触发机器。机器报告就绪后才开始计空闲时间。掉线时新的失败会更新状态原因，直到机器真正回到队列。
 - 叫不叫、派不派、本机要不要为它留活，用的是同一个判断（`sched_policy.dart` `_reserveBar`，判据 `schedCloudMayUse`；已在线或已在路上的不受它限制），不会再等一台没人去叫的机器（BUG-6500）。
 - 替 GitHub 跑分片的片数和 PR 数用同一个判断（`schedCloudInUse`）：Claude 够用时只数 Claude，不够时两家都数，掉线时只数 Codex。片数在一轮开始时定，中途切换到下一轮才变。
 - 掉没掉线、够不够记在 heavy 目录的 `cloud-standing.*.json`，调度器重启后接着用，`local_gate.dart` 也读它。
@@ -194,6 +209,76 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
    ```
 
    `machines` 是上限（1～16），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
+
+### 为外部仓库准备云端工具链
+
+Claude 和 Codex 工作节点共用 `tool/cloud_units/env.sh`、`toolchain.sh` 和 `guest_tools.sh`。**优先复用镜像与缓存，缺少工具时按获准的任务准备。** 当外部项目有尚未派出的任务，且没有现成的可用节点时，调度器可以请一台符合条件的空闲云机补齐 Go、.NET SDK、JDK、Gradle 或 Make。它只发送预先定义的工具名，不能指定下载地址、工具版本或安装命令。该请求绑定当前 worker 进程，旧信箱请求不能在新进程上重放。安装包按下文的固定版本和官方摘要校验。准备期间机器继续报告心跳，成功后重新探测；证实工具可用之前不发送项目快照。
+
+按需安装仅在专用 Linux 云端 worker 里启用，不会给开发机或普通 SSH 机器安装工具，也不为预装单独唤醒云机。把 worker 环境变量 `FUSHI_CLOUD_GUEST_AUTO` 设为 `0` 可停用按需安装。无法访问下载源、校验失败或缺少基础编译器时，该机器仍可跑其他任务。每个工具在一次 worker 运行中最多尝试一次。非 root CMake wheel 缺失的 `ctest` 入口和 `cc`、`c++` 名称由工具链脚本修复。
+
+下列命令只在工作节点的专用 Linux x86_64 云环境中运行。把它放进云环境的 Setup script，按项目删掉不需要的工具。`FUSHI_CLOUD_GUEST_TOOLS` 由 **setup 进程**读取，已经缓存过的镜像只在下次执行 setup 时才会应用变更。
+
+```bash
+set -eu
+if (( EUID == 0 )); then
+  base=/opt/fushi-cloud
+else
+  base=${XDG_CACHE_HOME:-$HOME/.cache}/fushi-cloud
+fi
+export FUSHI_CLOUD_BASE=${FUSHI_CLOUD_BASE:-$base}
+seed="$FUSHI_CLOUD_BASE/seed"
+if [ ! -d "$seed/.git" ]; then
+  mkdir -p "$FUSHI_CLOUD_BASE"
+  git clone --quiet --depth 1 --branch develop https://github.com/hajisensai/Fushi.git "$seed"
+fi
+FUSHI_CLOUD_GUEST_TOOLS="make go dotnet-sdk jdk" bash "$seed/tool/cloud_units/setup.sh"
+```
+
+如果已有包含这些脚本的 Fushi 检出，可直接在**该检出的根目录**单独补装或做离线检查。下面第一条适用于需要全局 Gradle 的项目，带有可用 `gradlew` 的项目只需装 `jdk`。项目 wrapper 自己要求的 Gradle 发行包与其他依赖仍须在缓存中或能按项目配置获取。
+
+```bash
+bash tool/cloud_units/guest_tools.sh install gradle
+bash tool/cloud_units/guest_tools.sh check python3 cmake ctest c-cpp go dotnet-sdk jdk gradle
+```
+
+- `check` 只做离线工具检查，可只指定本项目需要的几项。`c-cpp` 检查 `cc`、`c++` 和 `make`。只有 .NET 运行时而没有 SDK 的机器不能接 .NET 构建。工作节点上报能力时还有实际编译链接、Python 等检查，调度器以该轮上报为准。
+- `install` 只补缺项，`gradle` 会先检查并按需补齐 `jdk`。下载只走 HTTPS，按脚本内的官方摘要验证，通过后才解包到临时目录并试运行。成功后工具保存在 `$FUSHI_CLOUD_BASE/tools/guest/`，下次启动通过 `PATH` 生效。该步骤不需要 root，也不写 shell profile 或系统安装目录。
+- 单独执行时有缺项会返回非零并列明缺失项，其他工具继续处理。`setup.sh` 把这些错误记入日志，保留原本能运行的作业。镜像需自带 Python 3、Bash、curl、tar 和 GNU coreutils。补装 Make 还需 `dpkg-deb`。库依赖不全、网络受限或项目要求其他版本时，应在受信任的云镜像中提前准备。更换工具版本时建议使用新缓存。
+
+| 可选工具 | 固定发行包与官方校验来源 |
+|---|---|
+| `make` | [Debian Make 4.4.1-2 amd64，SHA-256](https://packages.debian.org/trixie/amd64/make/download) |
+| `go` | [Go 1.27.5 linux-amd64，SHA-256](https://go.dev/dl/#go1.27.5) |
+| `dotnet-sdk` | [Microsoft .NET SDK 10.0.405 linux-x64，SHA-512](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json) |
+| `jdk` | [Eclipse Temurin 21.0.13.1+2 Linux x64，SHA-256](https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz.sha256.txt) |
+| `gradle` | [Gradle 9.2.1 binary-only，SHA-256](https://gradle.org/release-checksums/#v9.2.1) |
+
+### 在本机添加第二个 Claude 账号
+
+**本机只运行一份调度器。** 每个账号各有一个[Claude Code API 触发器](https://code.claude.com/docs/en/routines#add-an-api-trigger)和专用令牌。两个账号都只给本人使用，两条任务按上一节设置相同的工作指令，并各自获得同一个私有信箱的读写权限。无需复制整套环境配置或切换本机 Claude 登录。只有两边都受信任、都允许接收同一份源码和提交结果时才共用信箱。云端写代码的会话继续与本机 CI 信箱隔离。
+
+在 Windows 的 Fushi 检出根目录运行以下命令。默认读取 `FUSHI_DIST_CONFIG` 旁的 `cloud.local.json`。也可以用 `-Config <配置路径>` 明确指定。添加时粘贴第二个账号的触发地址，再在隐藏输入中粘贴专用令牌。令牌写入仓库外的用户私有文件，JSON 只保存文件路径。
+
+```powershell
+.\tool\cloud_session\claude_accounts.ps1 -List
+.\tool\cloud_session\claude_accounts.ps1 -Add
+.\tool\cloud_session\claude_accounts.ps1 -Update 2
+```
+
+`-List` 只检查配置和文件可读性，不会启动云机。`-Update 2` 用于轮换第二套凭据，旧令牌文件会保留。手工配置时，原来的 `fireUrl` 和 `tokenFile` 仍是主账号。在同一对象内加入额外的 `accounts`，每项仅含 `fireUrl`、`tokenFile`。例如第二套可以写成以下字段。
+
+```json
+{
+  "accounts": [
+    {
+      "fireUrl": "https://api.anthropic.com/v1/claude_code/routines/trig_SECOND/fire",
+      "tokenFile": "D:/private/claude-2.token"
+    }
+  ]
+}
+```
+
+调度器首先使用主账号，主账号被拒绝或正在冷却时使用第二个。两个账号共享原有的 `box`、`machines`、`countForCi` 和 `sessionBox` 等配置。即使有多个账号，`machines: 16` 仍表示全池最多 16 台。新配置热加载，不打断原来正在干活的机器。旧版本只识别主账号。
 
 只配一台（`"machines": 1`）时有个已知代价：它正忙着跑分片，新来的开发测试也会等它，不拿空着的本机槽。
 
