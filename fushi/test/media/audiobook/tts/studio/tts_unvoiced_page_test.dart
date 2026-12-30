@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart'
     show TtsUnvoicedLineView;
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_unvoiced_page.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -124,6 +126,25 @@ void main() {
       ),
       '${t.audiobook_studio_unvoiced_exhausted(n: 3)}\n'
       '${t.audiobook_studio_unvoiced_render_busy}',
+    );
+    // 句子补回了、成品还没重做：两件事都要说，原因跟着占用方走。
+    expect(
+      ttsBackfillResultText(
+        const TtsBackfillResult(
+          succeeded: 2,
+          failed: 0,
+          exhausted: 0,
+          renderQueued: false,
+          renderBusy: false,
+          renderRejected: kTtsCastEditingCode,
+        ),
+      ),
+      '${t.audiobook_studio_unvoiced_result(ok: 2, failed: 0)}\n'
+      '${t.audiobook_studio_unvoiced_render_rejected(reason: t.audiobook_studio_failure_cast_editing)}',
+    );
+    expect(
+      ttsRenderFailureText(kTtsCastBackfillingCode),
+      t.audiobook_studio_failure_cast_backfilling,
     );
   });
 }

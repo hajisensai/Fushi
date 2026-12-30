@@ -1204,10 +1204,18 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
   'lookup/Instant scroll touch step':
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
-  // 弹窗底部跳转按钮排（MDu3nqGVHc）：写 prefsRepo；注入 / theme 下发与真 Chrome 里按钮排的
-  // 出现 / 关闭由专项测试覆盖（harness 设置页里没有弹窗）。
-  'lookup/Show jump buttons':
+  // 弹窗跳转按钮（MDu3nqGVHc）与词头行放不下时的去处：写 prefsRepo；注入 / theme 下发与真 Chrome
+  // 里按钮的展开方式、左右、上下位置、分组、第二排由专项测试覆盖（harness 设置页里没有弹窗）。
+  'lookup/Jump buttons':
       'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump buttons on the': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump button position': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Previous / next dictionary':
+      'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Previous / next entry': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Top and bottom': 'test/dictionary/popup_nav_buttons_test.dart',
+  'cardCreation/When pinned buttons do not fit':
+      'test/dictionary/popup_settings_panel_test.dart',
   // TODO-108 / BUG-4713: 底部停靠开关——每个媒体模块一条独立开关 + 非模块宿主一条。
   // 生效点在纯函数 dockedPopupRect 与 base_source_page/dictionary_page_mixin 的路由分流
   // （非 reader CSS / 主题树），无 reader/appearance 探针；由专项纯函数 + widget 测试覆盖。

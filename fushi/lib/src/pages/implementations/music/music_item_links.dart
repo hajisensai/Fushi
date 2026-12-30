@@ -142,7 +142,15 @@ Future<void> openMusicArtistOf(
     );
     return;
   }
-  // 本地：按名字（不分大小写）匹配曲库歌手表。
+  await openLocalMusicArtist(context, app, name);
+}
+
+/// 本地艺人页：按名字（不分大小写）匹配曲库歌手表。
+Future<void> openLocalMusicArtist(
+  BuildContext context,
+  AppModel app,
+  String name,
+) async {
   final FushiDatabase db = app.database;
   final MusicArtistRow? artist = (await db.listMusicArtists())
       .where((MusicArtistRow a) => a.name.toLowerCase() == name.toLowerCase())

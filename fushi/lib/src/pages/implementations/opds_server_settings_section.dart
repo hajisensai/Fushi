@@ -25,7 +25,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -233,13 +232,8 @@ class _OpdsServerSettingsSectionState
                 onPressed: draft.toConfig() == null || probe?.running == true
                     ? null
                     : () => unawaited(_probe(draft)),
-                icon: probe?.running == true
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(FushiIcons.wifi),
+                busy: probe?.running == true,
+                icon: const FushiIcon(FushiIcons.wifi),
                 label: Text(t.discovery_opds_test),
               ),
               if (probe != null && !probe.running) ...<Widget>[

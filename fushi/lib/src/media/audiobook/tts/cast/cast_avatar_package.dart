@@ -7,6 +7,9 @@
 /// 导入：[CastAvatarImport.open] 核对暂存目录里的图片并给每张起本机新名字 →
 /// [CastAvatarImport.unpack] 改写每一层 → 并进本机档案 → 存盘之前 [CastAvatarImport.install]
 /// 只复制真正被引用的图片；没存成就 [CastAvatarImport.discard]。
+///
+/// 表情图跟着头像走：包内名是 `<头像包内名>.<表情>.png`（与本机同一写法），名字由头像名推出，
+/// 不进记录；配额不够时先保头像。
 library;
 
 import 'dart:io';
@@ -18,6 +21,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
+    show BookMood;
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 
 /// 能进出包的头像：是图片、边长不离谱、放得进配额。返回路径 → 字节数，按 [paths] 的顺序。
@@ -47,7 +52,10 @@ class CastAvatarExport {
     this._origins,
   );
 
-  /// 包内路径 → 源图片绝对路径。
+  /// 进包的头像张数（不含表情图）。
+  int get count => _names.length;
+
+  /// 包内路径 → 源图片绝对路径（头像与表情图）。
   final Map<String, String> files;
   final Map<String, String> _names;
   final Map<String, String> _volumeIds;
@@ -74,9 +82,18 @@ Future<CastAvatarExport> planCastAvatarExport(
     for (final String name in castAvatarFiles(layers))
       if (ttsCastAvatarFile(dir, name) case final File file) name: file.path,
   };
+  final Map<String, Map<BookMood, File>> reactions =
+      <String, Map<BookMood, File>>{
+        for (final String name in paths.keys)
+          name: ttsCastReactionFiles(dir, name),
+      };
   final Map<String, int> accepted = paths.isEmpty
       ? const <String, int>{}
-      : await computeWithRoots(_acceptedImages, paths.values.toList());
+      : await computeWithRoots(_acceptedImages, <String>[
+          ...paths.values,
+          for (final Map<BookMood, File> shots in reactions.values)
+            for (final File shot in shots.values) shot.path,
+        ]);
   final Map<String, String> names = <String, String>{};
   final Map<String, String> files = <String, String>{};
   paths.forEach((String name, String path) {
@@ -87,6 +104,11 @@ Future<CastAvatarExport> planCastAvatarExport(
     if (!accepted.containsKey(path) || !isCastAvatarPackageName(packed)) return;
     names[name] = packed;
     files['$kCastAvatarPackageDir/$packed'] = path;
+    reactions[name]!.forEach((BookMood mood, File shot) {
+      if (!accepted.containsKey(shot.path)) return;
+      files['$kCastAvatarPackageDir/${ttsCastReactionName(packed, mood)}'] =
+          shot.path;
+    });
   });
   return CastAvatarExport._(files, names, volumeIds, <String, CastAvatarOrigin>{
     for (final String book in castAvatarBooks(layers))
@@ -97,7 +119,13 @@ Future<CastAvatarExport> planCastAvatarExport(
 
 /// 一次导入里的头像。
 class CastAvatarImport {
-  CastAvatarImport._(this._dir, this._names, this._sources, this._volumes);
+  CastAvatarImport._(
+    this._dir,
+    this._names,
+    this._sources,
+    this._reactions,
+    this._volumes,
+  );
 
   final Directory _dir;
 
@@ -106,6 +134,9 @@ class CastAvatarImport {
 
   /// 本机新文件名 → 暂存里的图片。
   final Map<String, File> _sources;
+
+  /// 本机新文件名 → 它在暂存里的表情图。
+  final Map<String, Map<BookMood, File>> _reactions;
   final Map<String, CastAvatarPackageVolume> _volumes;
 
   /// 核对解在 [stagingDir] 里的头像图片。[layers] 是包里各层的记录（只看它们引用到的图片），
@@ -125,19 +156,34 @@ class CastAvatarImport {
       for (final String name in castAvatarFiles(layers))
         if (isCastAvatarPackageName(name)) name: p.join(root, name),
     };
+    final Map<String, Map<BookMood, File>> shots =
+        <String, Map<BookMood, File>>{
+          for (final String name in paths.keys)
+            name: ttsCastReactionFiles(Directory(root), name),
+        };
     final Map<String, int> accepted = paths.isEmpty
         ? const <String, int>{}
-        : await computeWithRoots(_acceptedImages, paths.values.toList());
+        : await computeWithRoots(_acceptedImages, <String>[
+            ...paths.values,
+            for (final Map<BookMood, File> moods in shots.values)
+              for (final File shot in moods.values) shot.path,
+          ]);
     final int stamp = DateTime.now().microsecondsSinceEpoch;
     final Map<String, String> names = <String, String>{};
     final Map<String, File> sources = <String, File>{};
+    final Map<String, Map<BookMood, File>> reactions =
+        <String, Map<BookMood, File>>{};
     paths.forEach((String name, String path) {
       if (!accepted.containsKey(path)) return;
       final String local = '${stamp}_$name';
       names[name] = local;
       sources[local] = File(path);
+      reactions[local] = <BookMood, File>{
+        for (final MapEntry<BookMood, File> e in shots[name]!.entries)
+          if (accepted.containsKey(e.value.path)) e.key: e.value,
+      };
     });
-    return CastAvatarImport._(dir, names, sources, volumes);
+    return CastAvatarImport._(dir, names, sources, reactions, volumes);
   }
 
   /// 把包里的一层头像换成本机写法。
@@ -148,13 +194,18 @@ class CastAvatarImport {
   List<String> usedBy(Iterable<CastAvatars> layers) =>
       castAvatarFiles(layers).where(_sources.containsKey).toList();
 
-  /// 把 [names]（[usedBy]）复制进本机头像目录；中途失败时已复制的删掉再抛。
+  /// 把 [names]（[usedBy]）连同表情图复制进本机头像目录；中途失败时已复制的删掉再抛。
   Future<void> install(List<String> names) async {
     if (names.isEmpty) return;
     try {
       await _dir.create(recursive: true);
       for (final String name in names) {
         await _sources[name]!.copy(p.join(_dir.path, name));
+        for (final MapEntry<BookMood, File> e in _reactions[name]!.entries) {
+          await e.value.copy(
+            p.join(_dir.path, ttsCastReactionName(name, e.key)),
+          );
+        }
       }
     } catch (_) {
       await discard(names);

@@ -105,6 +105,7 @@ import 'disk_room.dart' show HeavyRoom;
 import 'flutter_sdk_store.dart'
     show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
+import 'sched/sched_session_queue.dart' show sessionMailbox;
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
 import 'sched/sched_launch.dart' show schedStateDir;
@@ -902,16 +903,16 @@ class _Heavy {
 
   /// While a scheduler job runs: the caller gone ends it with
   /// [kHeavyCallerGoneExit], Ctrl-C with 130. Leaving closes the
-  /// connection (the scheduler stops the job's batches elsewhere) and the
-  /// Job Object ends the batches here.
+  /// connection (the scheduler stops the job's batches elsewhere), calls off
+  /// what is in a mailbox (step_processes.dart endToolNow), and the Job
+  /// Object ends the batches here.
   ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) _watchJob() {
     void leave(int code, String why) {
       stderr.writeln(why);
       _record(HeavyRanWhere.here, Duration.zero, code);
-      // This job's local batches: their process groups (POSIX) do not die
-      // with this process.
-      endEveryStepProcessNow();
-      exit(code);
+      // This job's local batches too: their process groups (POSIX) do not
+      // die with this process.
+      unawaited(endToolNow(code));
     }
 
     return (
@@ -987,7 +988,9 @@ class _Heavy {
     // Native work goes out only to a machine that is free now: none is
     // waited for, not even with the snapshot it would need.
     Set<String>? nativeNodes;
-    if (o is HeavyOffloadNative) {
+    // Only the owner knows the shared pool's free native slots.
+    if (o is HeavyOffloadNative &&
+        sessionMailbox(Platform.environment['FUSHI_DIST_CONFIG']) == null) {
       Set<String> free = const <String>{};
       try {
         free = (await entry.client.placeable(

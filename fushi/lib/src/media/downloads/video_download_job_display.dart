@@ -174,3 +174,14 @@ String? videoDownloadJobDisplayStatusLabel(VideoDownloadJobDisplay display) {
     TorrentPhase.error => t.download_task_status_error,
   };
 }
+
+/// 管线阶段的用户可见名（本机任务的步骤、互联主机上的任务共用）。
+String videoDownloadStageLabel(String stage) => switch (stage) {
+  VideoDownloadJobStage.enqueue => t.download_task_stage_enqueue,
+  VideoDownloadJobStage.download => t.download_task_stage_download,
+  VideoDownloadJobStage.organize => t.download_task_stage_organize,
+  VideoDownloadJobStage.subtitle => t.download_task_stage_subtitle,
+  VideoDownloadJobStage.import => t.download_task_stage_import,
+  VideoDownloadJobStage.scrape => t.download_task_stage_scrape,
+  _ => stage,
+};

@@ -4702,11 +4702,13 @@ final RegExp _inertKey = RegExp(
 ///  - `credential.helper` 的值是要执行的助手；空值清空助手列表，什么也不执行。
 ///  - `maintenance.auto`：关掉提交 / 合并后自动起的 `git maintenance run --auto`
 ///    （测试 fixture 用来少起进程）；关掉只会少执行东西，只认 `false`。
+///  - `gc.auto`：松散对象攒到几个就自动整理；`0` 关掉，理由同上，只认 `0`。
 final Map<String, RegExp> _inertOnlyAs = <String, RegExp>{
   'protocol.allow': RegExp(r'^never$'),
   'protocol.ext.allow': RegExp(r'^never$'),
   'credential.helper': RegExp(r'^$'),
   'maintenance.auto': RegExp(r'^false$'),
+  'gc.auto': RegExp(r'^0$'),
 };
 
 /// 引入别的配置文件的键：被引入的文件里能定义驱动 / 别名，扫描看不到。

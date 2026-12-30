@@ -300,7 +300,8 @@ void main() {
 
     await _tapKey(tester, 'bt-site-site1-delete');
     expect(find.text(t.bt_site_delete_confirm_title), findsOneWidget);
-    await tester.tap(find.text(t.dialog_cancel));
+    // 点面板外面 = 取消。
+    await tester.tapAt(const Offset(1, 1));
     await tester.pumpAndSettle();
     expect(store.saves, isEmpty);
     expect(find.text('bt.example.com'), findsOneWidget);

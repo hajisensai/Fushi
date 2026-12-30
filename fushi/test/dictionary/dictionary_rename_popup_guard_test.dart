@@ -201,9 +201,9 @@ void main() {
       // memo，表现就是「改了没反应」——与 languageFingerprint 当年同一个坑。
       expect(
         RegExp(
-              r'memoKey\s*=\s*<Object>\[[^\]]*\bdictionaryDisplayNames,',
+              r'contentKey\s*=\s*<Object>\[[^\]]*\bdictionaryDisplayNames,',
             ).hasMatch(dart) &&
-            dart.contains('listEquals(cached.key, memoKey)'),
+            dart.contains('listEquals(cached.contentKey, contentKey)'),
         isTrue,
         reason: '映射表必须进 memo 判定，否则改名不生效',
       );

@@ -184,6 +184,7 @@ const List<DiskProduct> kDiskProducts = <DiskProduct>[
         'fushi-link-',
         'fushi_db_fixture_',
         'bug_index_merge_',
+        'git_objects_',
         'heavy_guest_',
         'rwkv_fixture_',
         'sched_itest_',
@@ -208,6 +209,7 @@ const List<DiskProduct> kDiskProducts = <DiskProduct>[
         'fushi-vendored-verify-',
         'fushi_db_bench_',
         'fushi_greedy_',
+        'git_objects_',
       ],
       TempMaker.powershell: <String>[
         'fushi-mihon-build-',

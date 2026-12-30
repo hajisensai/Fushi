@@ -135,7 +135,9 @@ void main() {
     // 该整表读的展示源）；写路径 / 迁移 / 备份 / 刮削规划需要与写入一致的读，留在
     // 这里。新增展示类读取请改用 `VideoLibraryProjection.of(db).rows()`；迁走一处就
     // 把基线调小，多了少了都红。
-    const int baseline = 53;
+    // 按目录指定季号的两处留着整表读：assigned_directory_seasons.dart 在写事务里比对改动
+    // 前后的季号，video_metadata_pull_ledger.dart 给同步台账算指纹，都要与写入一致。
+    const int baseline = 55;
     int count = 0;
     for (final SourceFile file in dartSources()) {
       final String path = normalized(file.path);

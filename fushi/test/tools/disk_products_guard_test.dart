@@ -236,15 +236,14 @@ const Set<String> _theirs = <String>{
   // tool/mihon/*.ps1: Join-Path GetTempPath() ("..." + GUID).
   'fushi-mihon-build-',
   'fushi-mihon-smoke-',
-  // fushi/tool/sched/sched_session_queue.dart, which comes with PR 6015; it
-  // leaves them on machines already.
-  'fushi-submit-',
 };
 
 /// Temporary directories that are not in the system's one.
 const Set<String> _elsewhere = <String>{
   // tool/native_cdylib_eval.py: in the checkout's build/.
   'p4-',
+  // sched_session_queue.dart: in its mailbox's scratch directory.
+  'job-',
   // fushi/tool/pack/: beside its output.
   'pack-compat-',
   'pack-deflate-',

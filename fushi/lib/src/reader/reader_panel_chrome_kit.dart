@@ -21,6 +21,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_stat_figure.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -902,33 +903,17 @@ class ReaderStatNumber extends StatelessWidget {
         color ??
         DefaultTextStyle.of(context).style.color ??
         theme.colorScheme.onSurface;
-    final TextStyle? numStyle =
-        (large ? theme.textTheme.displaySmall : theme.textTheme.headlineMedium)
-            ?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w700,
-              height: 1.0,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text.rich(
-          TextSpan(
-            children: <InlineSpan>[
-              TextSpan(text: value, style: numStyle),
-              if (unit != null && unit!.isNotEmpty)
-                TextSpan(
-                  text: ' ${unit!}',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: fg.withValues(alpha: 0.8),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-            ],
-          ),
-          maxLines: 1,
+        FushiStatFigure(
+          unit == null || unit!.isEmpty ? value : '$value ${unit!}',
+          color: fg,
+          unitColor: fg.withValues(alpha: 0.8),
+          style: large
+              ? theme.textTheme.displaySmall
+              : theme.textTheme.headlineMedium,
         ),
         if (label != null && label!.isNotEmpty) ...<Widget>[
           const SizedBox(height: 4),

@@ -220,6 +220,28 @@ double shelfReadFraction({
   return v > kShelfReadFinishedFraction ? 1 : v.clamp(0.0, 1.0);
 }
 
+/// 标过读完的书再打开时该不该从头开（「重读」）：保存位置还停在读完处、或根本没有位置
+/// 才从头；重读到一半退出后位置在中间，要接着那里读，不能再从头盖掉。没标读完恒为 false。
+///
+/// 「停在读完处」与 [shelfReadFraction] 同一个比例口径。[lastScreenUnits] 是最后一屏
+/// 最多占几个单位：漫画双页展开落库的是那一屏的首页，读到末尾也只记到倒数第二页，传 2。
+bool readingRestartsOnOpen({
+  required bool completed,
+  required int position,
+  required int duration,
+  int lastScreenUnits = 1,
+}) =>
+    completed &&
+    (duration <= 0 ||
+        position <= 0 ||
+        position + lastScreenUnits - 1 >= duration ||
+        shelfReadFraction(
+              completed: false,
+              position: position,
+              duration: duration,
+            ) >=
+            1);
+
 /// [shelfReadFraction] 结果的百分比数字：读完（≥1）与未读（≤0）返回 null（卡面
 /// 写「已读完」/「未读」）；其余向下取整并夹在 1–99（不足 1% 记 1%，避免「0%」与
 /// 「未读」混淆，也不在还没读完时写出 100%）。各处一律向下取整，同一本书在不同

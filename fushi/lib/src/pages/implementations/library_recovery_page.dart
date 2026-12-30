@@ -928,6 +928,7 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
       confirmLabel: t.storage_recovery_delete_folder,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {
@@ -1749,12 +1750,8 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
             child: FushiFilledButton.icon(
               key: const ValueKey<String>('library-recovery-orphans-all'),
               onPressed: _busy ? null : () => unawaited(_restoreOrphans(books)),
-              icon: _busy
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const FushiIcon(FushiIcons.restoreBackup),
+              busy: _busy,
+              icon: const FushiIcon(FushiIcons.restoreBackup),
               label: Text(
                 t.storage_recovery_orphans_restore_all(n: books.length),
               ),

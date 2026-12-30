@@ -128,7 +128,7 @@ enum OnlineSourceKind {
   bool get isAvailable => availability == OnlineSourceAvailability.available;
 
   /// 「浏览」模块与库页的来源 / 扩展子标签里这一域该不该出现：宿主可用，或合规上
-  /// 允许且有不需要宿主的内置来源（[hasHostlessSources]）。
+  /// 允许且有不需要宿主的来源（[hasHostlessSources]）。
   bool get isDomainAvailable => switch (availability) {
     OnlineSourceAvailability.available => true,
     OnlineSourceAvailability.noHost => hasHostlessSources,

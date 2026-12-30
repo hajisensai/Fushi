@@ -13,11 +13,55 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/cloud_handoff.dart';
+import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_cloud_box.dart';
+import '../../tool/sched/sched_launch.dart' show schedDartExecutable;
+import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_session_queue.dart';
+import '../../tool/sched/sched_work.dart';
 
 const String _desk = 'd20261225x0123abcd';
 const String _other = 'd20261225xffffffff';
 const String _fushi = 'hajisensai/Fushi';
+
+/// The owner's scheduler, which says what the test tells it to.
+class _Shared implements SchedClient, SchedJobHandle {
+  final StreamController<SchedJobEvent> stream =
+      StreamController<SchedJobEvent>();
+  int submitted = 0;
+  bool cancelled = false;
+  @override
+  Stream<SchedJobEvent> get events => stream.stream;
+  @override
+  SchedJobHandle submit(SchedJobRequest r) {
+    submitted++;
+    return this;
+  }
+
+  @override
+  void cancel() => cancelled = true;
+  @override
+  Future<void> close() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Fails the first fetch of what is asked for, once [when] has come.
+class _Flaky extends CloudBox {
+  _Flaky(this.when, {required super.repo, required super.remote})
+    : super(scratch: Directory(repo).parent);
+  final Future<void> when;
+  int failed = 0;
+  @override
+  Future<Map<String, String>> fetch(String branch) async {
+    if (failed == 0 && branch.endsWith('-ask')) {
+      failed++;
+      await when;
+      throw CloudBoxError('git fetch failed (128): transient');
+    }
+    return super.fetch(branch);
+  }
+}
 
 void main() {
   late Directory tmp;
@@ -161,6 +205,248 @@ void main() {
     expect((await a.outcome(second))?.note, 'of feedback-show');
   }, timeout: const Timeout(Duration(minutes: 2)));
 
+  test('说自己在；还有作业的结果没送到时不收工', () async {
+    // Its session's result, left by a process that ended before it could
+    // send it.
+    const String job = 'claude/cloud-$_desk-job-0123456789abcdef';
+    final CloudBox own = box('owner');
+    await own.publish('$job-result', <String, String>{
+      'accepted': await own.store('claim'),
+    });
+    final Directory jobs = Directory('${tmp.path}/jobs')..createSync();
+    File('${jobs.path}/0123456789abcdef.json').writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'prefix': job,
+        'claim': 'claim',
+        'atMs': DateTime.now().millisecondsSinceEpoch,
+        'submitted': true,
+        'answer': const SessionAnswer().encode(),
+      }),
+    );
+    final SessionQueue queue = SessionQueue(
+      own,
+      () => throw StateError('nothing to submit'),
+      (_) {},
+      records: jobs,
+    );
+    await HandoffServer(
+      box: own,
+      records: Directory('${tmp.path}/asks'),
+      act: (HandoffAsk _) async => done,
+      log: (_) {},
+      poll: const Duration(milliseconds: 50),
+      queue: queue,
+    ).serve();
+    expect(queue.busy, isFalse);
+    final CloudBox theirs = box('session');
+    expect((await theirs.fetch('$job-result')).keys, <String>['result.json']);
+    final Object? beat = jsonDecode(
+      await theirs.read(
+        (await theirs.fetch(kSessionBeatBranch))[kCloudStateFile]!,
+      ),
+    );
+    expect((beat! as Map<String, Object?>)['protocol'], kSessionProtocol);
+  });
+
+  test('本地文件一时用不了、作业记录坏了：服务照跑，坏记录清掉', () async {
+    final Directory jobs = Directory('${tmp.path}/jobs')..createSync();
+    final File bad = File('${jobs.path}/0123.json')
+      ..writeAsBytesSync(<int>[0xff, 0xfe, 0, 1]);
+    final _HeldBox own = _HeldBox(
+      repo: '${tmp.path}/held.git',
+      remote: mailbox,
+      scratch: tmp,
+    );
+    final List<String> said = <String>[];
+    final SessionQueue queue = SessionQueue(
+      own,
+      () => throw StateError('nothing to submit'),
+      said.add,
+      records: jobs,
+    );
+    await HandoffServer(
+      box: own,
+      records: Directory('${tmp.path}/asks'),
+      act: (HandoffAsk _) async => done,
+      log: (_) {},
+      poll: const Duration(milliseconds: 50),
+      queue: queue,
+    ).serve();
+    expect(own.held, isTrue);
+    expect(said.single, contains('sharing violation'));
+    expect(bad.existsSync(), isFalse);
+    expect(queue.busy, isFalse);
+  });
+
+  group('会话的作业在跑', () {
+    late _Shared shared;
+    late SessionJob job;
+    final List<SchedJobEvent> said = <SchedJobEvent>[];
+
+    /// A job of a session, on its way to the owner's machine.
+    Future<SessionQueue> submitted(CloudBox own) async {
+      shared = _Shared();
+      said.clear();
+      final SessionQueue queue = SessionQueue(
+        own,
+        () async => shared,
+        (_) {},
+        records: Directory('${tmp.path}/jobs'),
+      );
+      await queue.beat();
+      final CloudBox theirs = box('source');
+      job = SessionJob(
+        (box: mailbox, desk: _desk),
+        SchedJobRequest(
+          kind: SchedJobKind.test,
+          label: 't',
+          cwd: tmp.path,
+          worktreeRoot: null,
+          units: const <SchedUnit>[
+            SchedUnit(id: 1, path: 'test/x_test.dart', weightMs: 3600000),
+          ],
+          work: const SchedTestWork(package: 'fushi'),
+          localBookMb: 512,
+          localCapMb: 8192,
+          worktreeExclusive: false,
+          snapshot: SchedSnapshot(
+            repoRoot: theirs.repo,
+            commit: 'c',
+            base: 'c',
+            tree: (await theirs.git(<String>[
+              'mktree',
+            ], input: '100644 blob ${await theirs.store('x')}\tf\n')).trim(),
+          ),
+        ),
+        const <String>{'codex-1'},
+        timing: const SessionTiming(poll: Duration(milliseconds: 100)),
+        records: Directory('${tmp.path}/sent'),
+      );
+      job.events.listen(said.add);
+      while (!(await own.tips()).keys.any((String b) => b.contains('-job-'))) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      return queue;
+    }
+
+    Future<void> until(bool Function() ready) async {
+      final Stopwatch wall = Stopwatch()..start();
+      while (!ready()) {
+        if (wall.elapsed.inSeconds > 40) fail('timeout: $said');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+
+    HandoffServer serving(CloudBox own, SessionQueue queue, HandoffDo act) =>
+        HandoffServer(
+          box: own,
+          records: Directory('${tmp.path}/asks'),
+          act: act,
+          log: (_) {},
+          poll: const Duration(milliseconds: 100),
+          queue: queue,
+        );
+
+    test('第一眼就有一次 git 失败：作业照常跑完，留的事也照做', () async {
+      final Completer<void> running = Completer<void>();
+      final _Flaky own = _Flaky(
+        running.future,
+        repo: '${tmp.path}/owner.git',
+        remote: mailbox,
+      );
+      final SessionQueue queue = await submitted(own);
+      await session(_desk).ask('delete-branch', <String>[_fushi, 'claude/x']);
+      await session(_other).ask('delete-branch', <String>[_fushi, 'claude/y']);
+      final List<String> did = <String>[];
+      final Future<void> served = serving(own, queue, (HandoffAsk a) async {
+        did.add(a.args.last);
+        return done;
+      }).serve();
+      await until(() => shared.submitted == 1);
+      running.complete();
+      await until(() => did.length == 2);
+      expect(own.failed, 1);
+      expect(queue.busy, isTrue);
+      shared.stream.add(const SchedJobDone());
+      await served;
+      await until(() => said.any((SchedJobEvent e) => e is SchedJobDone));
+      expect(shared.submitted, 1);
+      expect(said.whereType<SchedJobEnded>(), isEmpty);
+    });
+
+    test('留的事卡住：照样受理、照样取消', () async {
+      await session(_desk).ask('delete-branch', <String>[_fushi, 'claude/x']);
+      final Completer<void> stuck = Completer<void>();
+      final Completer<void> begun = Completer<void>();
+      final CloudBox own = box('owner');
+      // Hangs before there is any job.
+      final SessionQueue queue = SessionQueue(
+        own,
+        () async => shared,
+        (_) {},
+        records: Directory('${tmp.path}/jobs'),
+      );
+      final Future<void> served = serving(own, queue, (_) async {
+        begun.complete();
+        await stuck.future;
+        return done;
+      }).serve();
+      await begun.future;
+      await submitted(own);
+      await until(() => shared.submitted == 1);
+      job.cancel();
+      await until(() => shared.cancelled);
+      stuck.complete();
+      await served;
+      expect((await session(_desk).status()).single.$2, done);
+    });
+  });
+
+  test('结果没推出去：下一轮再推；等的一方断一阵也接着等', () async {
+    final HandoffClient a = session(_desk);
+    // Of its own: [a] is at its repository all the time.
+    final HandoffClient watch = HandoffClient(box: box('watch'), desk: _desk);
+    final String id = await a.ask('delete-branch', <String>[
+      _fushi,
+      'claude/x',
+    ]);
+    final Directory away = Directory('$mailbox.away');
+    final Future<HandoffOutcome?> answer = a.answer(
+      id,
+      within: const Duration(seconds: 40),
+      every: const Duration(milliseconds: 50),
+    );
+    await owner((_) async {
+      Directory(mailbox).renameSync(away.path);
+      return done;
+    }).serve();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    away.renameSync(mailbox);
+    expect((await watch.status()).single.$2, isNot(done));
+    await owner((_) => fail('again')).serve();
+    expect(await answer, done);
+    expect((await watch.status()).single.$2, done);
+  });
+
+  test('一条命令到时限还不回来就结束它', () async {
+    final File script = File('${tmp.path}/hangs.dart')
+      ..writeAsStringSync(
+        "import 'dart:io'; void main() => sleep(const Duration(minutes: 2));",
+      );
+    final Stopwatch wall = Stopwatch()..start();
+    await expectLater(
+      handoffProcess(schedDartExecutable(), <String>[
+        script.path,
+      ], within: const Duration(seconds: 1)),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(wall.elapsed, lessThan(const Duration(seconds: 30)));
+    expect(
+      '${(await handoffProcess('git', <String>['--version'], within: const Duration(minutes: 1))).stdout}',
+      startsWith('git version'),
+    );
+  });
+
   test('做到一半电脑停了：说失败，不重做', () async {
     final HandoffClient a = session(_desk);
     final String id = await a.ask('gate', <String>[_fushi, '12']);
@@ -261,7 +547,7 @@ void main() {
   });
 
   test('别的仓库的门从它的主干跑，不碰人家正在改的检出', () async {
-    String git(String at, List<String> args) {
+    String gitAt(String at, List<String> args) {
       final ProcessResult r = Process.runSync('git', <String>[
         '-C',
         at,
@@ -276,13 +562,13 @@ void main() {
     }
 
     final String root = '${tmp.path}/layout';
-    git(tmp.path, <String>['init', '--quiet', '-b', 'main', root]);
-    git(root, <String>['remote', 'add', 'origin', mailbox]);
+    gitAt(tmp.path, <String>['init', '--quiet', '-b', 'main', root]);
+    gitAt(root, <String>['remote', 'add', 'origin', mailbox]);
     final File gate = File('$root/gate')..writeAsStringSync('1');
-    git(root, <String>['add', 'gate']);
-    git(root, <String>['commit', '--quiet', '-m', 'a']);
-    git(root, <String>['push', '--quiet', 'origin', 'main']);
-    git(root, <String>['checkout', '--quiet', '-b', 'work']);
+    gitAt(root, <String>['add', 'gate']);
+    gitAt(root, <String>['commit', '--quiet', '-m', 'a']);
+    gitAt(root, <String>['push', '--quiet', 'origin', 'main']);
+    gitAt(root, <String>['checkout', '--quiet', '-b', 'work']);
     gate.writeAsStringSync('half done');
 
     final String at = '${tmp.path}/state/fushi-layout';
@@ -290,14 +576,14 @@ void main() {
     expect(File('$at/gate').readAsStringSync(), '1');
 
     final String other = '${tmp.path}/other';
-    git(tmp.path, <String>['clone', '--quiet', '-b', 'main', mailbox, other]);
+    gitAt(tmp.path, <String>['clone', '--quiet', '-b', 'main', mailbox, other]);
     File('$other/gate').writeAsStringSync('2');
-    git(other, <String>['commit', '--quiet', '-am', 'b']);
-    git(other, <String>['push', '--quiet', 'origin', 'main']);
+    gitAt(other, <String>['commit', '--quiet', '-am', 'b']);
+    gitAt(other, <String>['push', '--quiet', 'origin', 'main']);
     await handoffMainCheckout(root, at);
     expect(File('$at/gate').readAsStringSync(), '2');
     expect(gate.readAsStringSync(), 'half done');
-    expect(git(root, <String>['branch', '--show-current']), 'work');
+    expect(gitAt(root, <String>['branch', '--show-current']), 'work');
   });
 
   test('在哪个仓库里敲的，就是哪个仓库的事', () {
@@ -308,4 +594,24 @@ void main() {
     );
     expect(handoffRepoOf('https://github.com/else/fushi'), isNull);
   });
+}
+
+/// Its first file is held by someone else.
+class _HeldBox extends CloudBox {
+  _HeldBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+
+  bool held = false;
+
+  @override
+  Future<String> store(String text) async {
+    if (!held) {
+      held = true;
+      throw const FileSystemException('sharing violation');
+    }
+    return super.store(text);
+  }
 }
