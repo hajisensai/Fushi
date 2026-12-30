@@ -390,6 +390,19 @@ bool _overlapsAny(MokuroRect rect, List<MokuroBlock> layer) {
   return false;
 }
 
+bool _sameBlockLayout(MokuroImage a, MokuroImage b) {
+  if (!_sameSize(a.size, b.size) || a.blocks.length != b.blocks.length) {
+    return false;
+  }
+  for (int i = 0; i < a.blocks.length; i++) {
+    if (a.blocks[i].rectangle != b.blocks[i].rectangle ||
+        a.blocks[i].pdfTextLayer != b.blocks[i].pdfTextLayer) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool _sameSize(MokuroSize a, MokuroSize b) =>
     (a.width - b.width).abs() < 0.5 && (a.height - b.height).abs() < 0.5;
 
@@ -397,10 +410,14 @@ bool _sameSize(MokuroSize a, MokuroSize b) =>
 ///
 /// [incoming] 自己带文字层块就以它为准；否则沿用 [current] 的（尺寸必须一致——
 /// 换了页图坐标系的旧文字层不能套到新图上）。
+///
+/// 块的框与文字层记号逐个相同 = 只换了框里的字（`manga_block_text_edit.dart`），没有
+/// 文字层可丢：原样返回，块的下标不变（演出稿按下标认块）。
 MokuroImage preservePdfTextLayerPage(
   MokuroImage current,
   MokuroImage incoming,
 ) {
+  if (_sameBlockLayout(current, incoming)) return incoming;
   final List<MokuroBlock> own = pdfTextLayerBlocksOf(incoming);
   if (own.isNotEmpty) return composePdfTextLayerPage(incoming, own);
   if (!_sameSize(current.size, incoming.size)) return incoming;

@@ -16,6 +16,10 @@
 /// 3. 做完删日志。日志还在的卷一律当成忙着（[isBlocked]），标注、生成、播放都不碰它；
 ///    启动时 [settleAll]、播放前 [settle]、下一次更新前都会接着做完。
 ///
+/// 只改文字框里的字（`library.ocr.blocks.set`）时目录不换、页号不动，变的只有按内容算的
+/// OCR 签名；[beginInPlace] 写同一种日志，写没写成看书目录里的 `manga.json` 是不是已经是新
+/// 签名，其余步骤完全一样。
+///
 /// 外部导入的清单不在这份日志里：它在用户自己的目录里，可能在一块没接上、或者只读的盘上，
 /// 不能让它拖住演出稿与 app 自己的成品。它单独记一份「欠着哪几次换页」（[_ExternalDebt]），
 /// 补得上就补，补不上（读不到、写不进、断在中途）就继续欠着，只有播放这份清单要等它
@@ -36,6 +40,7 @@ import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/manga_volume_update.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
@@ -44,6 +49,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 
 /// 这一卷正忙着，换页表要等。来源扫描据此把这一卷留到下一轮，不算失败。
@@ -129,10 +135,15 @@ class _Journal {
     this.registered,
     this.positionMs = 0,
     this.restored = const <String, int>{},
+    this.inPlace = false,
   });
 
   final String bookKey;
   final _State state;
+
+  /// 书目录原地改（[MangaAudioPageUpdates.beginInPlace]）：[_State.planned] 时按 `manga.json`
+  /// 的签名而不是标记文件判断改没改成；之后的步骤用不到它。
+  final bool inPlace;
   final MangaAudioPageChange change;
 
   /// 这一轮算出了哪几份新内容：换上去的只有它们（和 [files] 里的清单、退下来的那一份）。
@@ -174,6 +185,7 @@ class _Journal {
     if (registered != null) 'registered': registered!.name,
     'position': positionMs,
     'restored': restored,
+    if (inPlace) 'inPlace': true,
   };
 
   static _Journal fromJson(Object? raw) {
@@ -205,6 +217,7 @@ class _Journal {
             : null,
         positionMs: position,
         restored: _pageMap(restored),
+        inPlace: raw['inPlace'] == true,
       );
     }
     throw const FormatException('not a manga audio page journal');
@@ -474,6 +487,34 @@ abstract final class MangaAudioPageUpdates {
     await File(p.join(stagedDir, _markerName)).writeAsString(id, flush: true);
   }
 
+  /// 改书目录里 `manga.json` 的文字之前（[guarded] 里）写下日志：文字框与页都没动，按这一卷
+  /// 当前内容做的演出稿与成品仍然有效，签名跟着换；本来就过期的仍然过期。签名不变（有引擎
+  /// 签名的卷）或没有任何有声产物时什么都不写。改完（或没改成）之后照样调 [finish]。
+  static Future<void> beginInPlace(
+    FushiDatabase db, {
+    required String bookKey,
+    required int pageCount,
+    required String oldOcrSignature,
+    required String newOcrSignature,
+  }) async {
+    if (oldOcrSignature == newOcrSignature) return;
+    if (!await _hasProducts(db, bookKey)) return;
+    await _write(
+      _Journal(
+        bookKey: bookKey,
+        state: _State.planned,
+        inPlace: true,
+        change: MangaAudioPageChange(
+          id: DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+          pages: MangaPageRelocation.identity(pageCount),
+          oldOcrSignature: oldOcrSignature,
+          newOcrSignature: newOcrSignature,
+        ),
+      ),
+    );
+    await _step('planned');
+  }
+
   /// 目录换完（或没换成）之后照日志做完。做不完不抛：书已经是新版本了，有声产物留着日志、
   /// 当成忙着，之后再补；没换成的日志在这里作废。
   static Future<void> finish(FushiDatabase db, String bookKey) async {
@@ -595,8 +636,8 @@ abstract final class MangaAudioPageUpdates {
       p.join(rootRegistry.localPathOrEmpty(row.extractDir), _markerName),
     );
     if (journal.state == _State.planned) {
-      if (!await _swapped(db, marker, journal.change.id)) {
-        // 目录没换成：产物一个都没动过。
+      if (!await _bookChanged(db, row, marker, journal)) {
+        // 书目录没换成（文字没写成）：产物一个都没动过。
         await _drop(bookKey);
         return;
       }
@@ -622,10 +663,15 @@ abstract final class MangaAudioPageUpdates {
     if (await marker.exists()) await marker.delete();
   }
 
-  /// 书目录换成新版本了没有。目录拷到一半、或旧目录还等着还原（上次在落位途中被杀）时先等
-  /// 清扫收拾好；收拾不了就抛，日志留着——这时下结论，等旧目录还原回来就是「旧页表配新
-  /// 页号」。
-  static Future<bool> _swapped(FushiDatabase db, File marker, String id) async {
+  /// 书目录换成新版本（文字写成了）没有。目录拷到一半、或旧目录还等着还原（上次在落位途中
+  /// 被杀）时先等清扫收拾好；收拾不了就抛，日志留着——这时下结论，等旧目录还原回来就是
+  /// 「旧页表配新页号」。
+  static Future<bool> _bookChanged(
+    FushiDatabase db,
+    EpubBookRow row,
+    File marker,
+    _Journal journal,
+  ) async {
     await EpubImporter.ensureImportResidueSwept(db);
     final Directory bookDir = marker.parent;
     if (!await bookDir.exists() ||
@@ -634,7 +680,14 @@ abstract final class MangaAudioPageUpdates {
         ).exists()) {
       throw FileSystemException('manga volume is incomplete', bookDir.path);
     }
-    return await marker.exists() && await marker.readAsString() == id;
+    if (journal.inPlace) {
+      return mangaPayloadOcrSignature(
+            await readMangaJsonInBackground(p.join(bookDir.path, row.epubPath)),
+          ) ==
+          journal.change.newOcrSignature;
+    }
+    return await marker.exists() &&
+        await marker.readAsString() == journal.change.id;
   }
 
   /// 按旧产物算出新产物，全部写进日志目录；只读旧产物，中途死了重算一遍即可。
