@@ -51,8 +51,8 @@ MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
     appModel.prefsRepo.mangaOcrAiMode,
   );
   if (mode == MangaAiOcrMode.off) return null;
-  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
-      .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
+  final AiProviderConfig? provider = appModel.prefsRepo
+      .resolveAiFeatureProvider(AiFeature.mangaOcr);
   if (provider == null) return null;
   return MangaAiOcrRefiner(provider: provider, mode: mode);
 }
@@ -60,11 +60,7 @@ MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
 /// 「设置 › AI」里给漫画 OCR 解析到了能用的提供商（不看档位）。设置页用它提示
 /// 「档位开了但没人接」。
 bool mangaAiOcrProviderReady(AppModel appModel) =>
-    appModel.prefsRepo.aiFeatureAssignments.resolve(
-      AiFeature.mangaOcr,
-      appModel.prefsRepo.aiProviders,
-    ) !=
-    null;
+    appModel.prefsRepo.resolveAiFeatureProvider(AiFeature.mangaOcr) != null;
 
 /// 生产依赖集的**唯一**装配点。所有入口都必须经此，不得再手抄参数表。
 ///

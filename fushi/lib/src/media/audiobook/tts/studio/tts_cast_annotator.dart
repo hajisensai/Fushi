@@ -51,10 +51,7 @@ const int _kAnnotateMaxTokens = 8192;
 /// 选角（标注说话人 / 判定人名指代）用的 AI 提供商（[AiFeature.audiobookCast]）；没配为
 /// null。小说选角标注与人名指代（`ttsCastNameReferentAsk`）只经这一处取。
 AiProviderConfig? resolveTtsCastProvider(AudioProductionHost appModel) =>
-    appModel.prefsRepo.aiFeatureAssignments.resolve(
-      AiFeature.audiobookCast,
-      appModel.prefsRepo.aiProviders,
-    );
+    appModel.prefsRepo.resolveAiFeatureProvider(AiFeature.audiobookCast);
 
 /// 两遍请 LLM 标注 [sections]（空 = 计划里的全部章）里每句的说话人，并入 [bookKey]
 /// 的选角表并落盘；用户手改过的行保留。返回更新后的选角表。

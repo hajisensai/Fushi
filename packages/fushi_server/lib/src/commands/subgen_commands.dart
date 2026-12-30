@@ -42,6 +42,7 @@ import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
@@ -545,10 +546,7 @@ Future<ExitCode> runSubgen(
   AiProviderConfig? provider;
   if (options.ai && !handedOver) {
     final ServerAiSettings settings = ServerAiSettings(() => rt.config.ai);
-    provider = settings.aiFeatureAssignments.resolve(
-      AiFeature.subtitleProofread,
-      settings.aiProviders,
-    );
+    provider = settings.resolveAiFeatureProvider(AiFeature.subtitleProofread);
     if (provider == null) {
       return io.fail(
         kExitUnavailable,
@@ -606,7 +604,6 @@ Future<ExitCode> runSubgen(
 
   final List<Map<String, Object?>> report = <Map<String, Object?>>[];
   final SubtitleAiUsageTally total = SubtitleAiUsageTally();
-  final List<AiPendingItem> pending = <AiPendingItem>[];
   int groupsDone = 0;
   int failures = 0;
   for (final SubgenGroup group in groups) {
@@ -751,7 +748,7 @@ Future<ExitCode> runSubgen(
           ?e.outputPath,
       ];
       if (handedOver && outputs.isNotEmpty) {
-        pending.add(
+        admission.context!.handOver(
           subtitleProofreadPending(<String, Object?>{
             'work': work.title,
             'files': outputs,
@@ -867,14 +864,12 @@ Future<ExitCode> runSubgen(
       'dryRun': options.dryRun,
       'groups': report,
       if (!options.dryRun) 'usage': total.toJson(),
-      if (pending.isNotEmpty)
-        kAiPendingKey: <Object?>[
-          for (final AiPendingItem item in pending) item.toJson(),
-        ],
+      if (admission.context case final AiCallContext context)
+        ...aiPendingWhole(context.pending),
     });
   } else {
     _printReport(io.out, report, total, dryRun: options.dryRun);
-    if (pending.isNotEmpty) {
+    if (admission.context?.pending.isEmpty == false) {
       io.out.writeln(
         tr(
           '没有发 AI 校对：由外部 AI 校对上面写出的字幕文件',

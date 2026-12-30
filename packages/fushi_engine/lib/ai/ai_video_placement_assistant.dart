@@ -167,10 +167,8 @@ class PreferencesAiVideoPlacementAdvisor {
   final AiSettingsSource _prefs;
   final AiChatClient Function()? _clientFactory;
 
-  AiProviderConfig? _provider() => _prefs.aiFeatureAssignments.resolve(
-    AiFeature.videoIdentify,
-    _prefs.aiProviders,
-  );
+  AiProviderConfig? _provider() =>
+      _prefs.resolveAiFeatureProvider(AiFeature.videoIdentify);
 
   bool get isAssigned => _provider() != null;
 

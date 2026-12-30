@@ -3489,8 +3489,7 @@ class PreferencesRepository extends ChangeNotifier
   })?
   _aiResolveCache;
 
-  /// 「[feature] 当前该用哪家 AI」，与
-  /// `aiFeatureAssignments.resolve(feature, aiProviders)` 同义。
+  /// 「[feature] 当前该用哪家 AI」，与 [AiFeatureProviderResolution] 的同名口同义。
   ///
   /// 调用方可能在热路径上反复问，而 [aiProviders] 每读一次都要
   /// 解 JSON + base64。这里以 `ai_providers` / `ai_feature_providers` 的原始串为

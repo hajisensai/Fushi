@@ -294,7 +294,7 @@ Map<String, Object?> _listFeatures(OpContext context) {
         () {
           final String? explicit = assignments.providerIdFor(feature);
           final String? effective = assignments.effectiveProviderIdFor(feature);
-          final AiProviderConfig? resolved = assignments.resolve(
+          final AiProviderConfig? resolved = assignments.configured(
             feature,
             providers,
           );

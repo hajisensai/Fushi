@@ -86,10 +86,7 @@ AiProviderConfig? resolveMangaAudioProvider(
     }
     return null;
   }
-  return appModel.prefsRepo.aiFeatureAssignments.resolve(
-    AiFeature.mangaAudio,
-    appModel.prefsRepo.aiProviders,
-  );
+  return appModel.prefsRepo.resolveAiFeatureProvider(AiFeature.mangaAudio);
 }
 
 /// 一卷本地漫画：书架行、OCR 结果与页图文件（`relativeUrl` → 文件）。

@@ -156,10 +156,8 @@ class PreferencesAiVideoIdentityAdvisor implements AiVideoIdentityAdvisor {
   final AiChatClient Function()? _clientFactory;
   final WebKnowledgeClient Function()? _webFactory;
 
-  AiProviderConfig? _provider() => _prefs.aiFeatureAssignments.resolve(
-    AiFeature.videoIdentify,
-    _prefs.aiProviders,
-  );
+  AiProviderConfig? _provider() =>
+      _prefs.resolveAiFeatureProvider(AiFeature.videoIdentify);
 
   @override
   String? get capabilityKey {

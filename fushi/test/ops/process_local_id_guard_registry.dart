@@ -118,12 +118,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
       'persisted agent conversation id',
-  // 每场对话开场时定下的「AI 由谁做」：键同上。
+  // 每场对话最近一句定下的「AI 由谁做」：键同上。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.aiContexts':
       'persisted agent conversation id',
-  // 每场 AI 下载会话开场时定下的「AI 由谁做」：键是会话表发的随机 id。
-  'lib/src/ops/ctl_ai_download_routes.dart#_AiDownloadCtl._aiContexts':
-      'random session id issued by HostAssistantSessions',
   // 最近几趟库管家交给外部 AI 判断的项：键是运行记录的 id。
   '../packages/fushi_engine/lib/media/library_curate/library_curator.dart#LibraryCurator._aiPending':
       'persisted library curate run id',
@@ -1007,6 +1004,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'job kind declared by each HostJobRunner',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._jobs':
       'random job id persisted in job.json',
+  // 排队中的任务是谁在什么 AI 选择下启动的：键同上，轮到它跑、取消、删除时移除；不落盘，
+  // 重启时在跑的任务一律读回成失败，要再启动就重新选。
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._callers':
+      'random job id (Random.secure), persisted in job.json',
+  // 任务 / 会话建立时的 AI 选择：键是「种类/id」，两种 id 都是引擎发的随机串，不会发给
+  // 另一个对象；重启后表空了，再来的调用重新问一遍。
+  '../packages/fushi_server/lib/src/admin/admin_host_proxy.dart#AdminHostAiGate._chosen':
+      'random job id (HostJobManager) or random session id (HostAssistantSessions)',
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._cancels':
       'random job id persisted in job.json',
   '../packages/fushi_engine/lib/sync/pairing/fushi_pairing_protocol.dart#FushiPinRateLimiter._records':

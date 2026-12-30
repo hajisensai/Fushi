@@ -24,6 +24,7 @@ import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
@@ -312,10 +313,7 @@ class ServerAgentHistoryPruner {
 
 /// 服务端那一家 AI 是否指派给了 AI 助手（null = 没配 / 没配全）。
 AiProviderConfig? resolveServerAgentProvider(ServerAiSettings settings) =>
-    settings.aiFeatureAssignments.resolve(
-      AiFeature.agent,
-      settings.aiProviders,
-    );
+    settings.resolveAiFeatureProvider(AiFeature.agent);
 
 /// 装配服务端的 AI 助手 provider。[invoke] 现取：admin API 在 host 启动之后才建，
 /// 还没接上时报 `not_ready`。[srs] 现取复习库：给了才带复习库内容的操作

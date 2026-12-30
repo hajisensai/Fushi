@@ -413,10 +413,7 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
   AiProviderConfig? proofreadProvider() {
     final AiSettingsSource? settings = aiSettings?.call();
     if (settings == null) return null;
-    return settings.aiFeatureAssignments.resolve(
-      AiFeature.subtitleProofread,
-      settings.aiProviders,
-    );
+    return settings.resolveAiFeatureProvider(AiFeature.subtitleProofread);
   }
 
   @override

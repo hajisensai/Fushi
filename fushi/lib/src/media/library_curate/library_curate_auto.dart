@@ -41,7 +41,8 @@ LibraryCurateAiAvailability libraryCurateAiOf(
     : kLibraryCurateNoAi;
 
 /// 各步 AI 指派此刻的配置指纹（[LibraryCurator.aiConfig]）：三步各自指派的提供商
-/// 任一换了提供商 / 模型 / 地址 / key 就变。AI 模块关了为空串。
+/// 任一换了提供商 / 模型 / 地址 / key 就变。AI 模块关了为空串。读配置本身：外部 AI 自己做的
+/// 那一趟换上的占位不是配置变化，混进来会让停用记录对不上、提前解除。
 String libraryCurateAiConfigOf(
   AiSettingsSource prefs, {
   required bool aiModuleEnabled,
@@ -53,7 +54,7 @@ String libraryCurateAiConfigOf(
           AiFeature.mediaLinks,
         ])
           aiProviderConfigFingerprint(
-            prefs.aiFeatureAssignments.resolve(feature, prefs.aiProviders),
+            prefs.configuredAiFeatureProvider(feature),
           ),
       ].join('/')
     : '';

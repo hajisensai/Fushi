@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 
 /// 从偏好里解析「AI 下视频」的提供商；null = 未指派 / 已删 / 没配全。
 AiProviderConfig? resolveVideoAcquireAiProvider(AiSettingsSource prefs) =>
-    prefs.aiFeatureAssignments.resolve(AiFeature.acquire, prefs.aiProviders);
+    prefs.resolveAiFeatureProvider(AiFeature.acquire);
 
 /// 一句话解析的输入：用户原文 + 当前会话的最小快照，让模型知道「在回答哪个问题」。
 class VideoAcquisitionIntentQuery {

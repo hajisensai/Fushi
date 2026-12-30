@@ -8,6 +8,7 @@ import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 import 'package:fushi_engine/media/library_curate/library_curator.dart';
 import 'package:fushi_engine/media/links/media_link_inference.dart';
@@ -116,7 +117,13 @@ void main() {
           () => <List<Map<String, Object?>>>[
             for (final CollectionShelfDomain domain
                 in CollectionShelfDomain.values)
-              LibraryOrganizeService.askTarget(domain).writeBack,
+              LibraryOrganizeService.askTarget(
+                domain,
+                const OrganizeChunk(
+                  entries: <OrganizeEntry>[],
+                  collections: <OrganizeCollectionFact>[],
+                ),
+              ).writeBack,
           ],
         ],
     'packages/fushi_engine/lib/media/library_curate/library_curator.dart':
@@ -164,6 +171,20 @@ void main() {
           () => <List<Map<String, Object?>>>[
             aiVideoIdentityAskTarget(workId: 'book:v1', title: 'S').writeBack,
           ],
+          () => const <List<Map<String, Object?>>>[],
+        ],
+    // 按宿主过滤写回时的复制，内容来自上面各处。
+    'packages/fushi_cli/lib/src/ops/ai_pending.dart':
+        <List<List<Map<String, Object?>>> Function()>[
+          () => const <List<Map<String, Object?>>>[],
+        ],
+    // 服务端没有写回字幕稿 / 识别文字的操作，写回如实为空，说明里写怎么改文件。
+    'packages/fushi_server/lib/src/admin/admin_host_proxy.dart':
+        <List<List<Map<String, Object?>>> Function()>[
+          () => const <List<Map<String, Object?>>>[],
+        ],
+    'packages/fushi_server/lib/src/commands/ocr_commands.dart':
+        <List<List<Map<String, Object?>>> Function()>[
           () => const <List<Map<String, Object?>>>[],
         ],
   };

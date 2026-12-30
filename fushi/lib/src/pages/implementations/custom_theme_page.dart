@@ -676,10 +676,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final CustomThemeAiProviderResolver? injected = widget.resolveAiProvider;
     if (injected != null) return injected();
     final PreferencesRepository prefs = appModelNoUpdate.prefsRepo;
-    return prefs.aiFeatureAssignments.resolve(
-      AiFeature.customTheme,
-      prefs.aiProviders,
-    );
+    return prefs.resolveAiFeatureProvider(AiFeature.customTheme);
   }
 
   Future<void> _runAi() async {

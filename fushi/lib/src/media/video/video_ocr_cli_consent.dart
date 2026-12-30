@@ -44,8 +44,8 @@ Future<bool> decideMangaAiOcrDefaultHeadless(
   if (appModel.prefsRepo.mangaOcrAiMode.isNotEmpty) return true;
   // 交给外部 AI 重读的不发请求，档位照旧没定。
   if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) return true;
-  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
-      .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
+  final AiProviderConfig? provider = appModel.prefsRepo
+      .resolveAiFeatureProvider(AiFeature.mangaOcr);
   if (provider == null) return true;
   if (consent == null) return false;
   await appModel.prefsRepo.setMangaOcrAiMode(

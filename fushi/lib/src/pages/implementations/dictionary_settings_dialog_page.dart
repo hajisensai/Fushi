@@ -921,10 +921,7 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog>
     final DictStyleAiProviderResolver? injected = widget.resolveAiProvider;
     if (injected != null) return injected();
     final PreferencesRepository prefs = _appModel.prefsRepo;
-    return prefs.aiFeatureAssignments.resolve(
-      AiFeature.dictStyle,
-      prefs.aiProviders,
-    );
+    return prefs.resolveAiFeatureProvider(AiFeature.dictStyle);
   }
 
   Future<void> _runAi() async {
