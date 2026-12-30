@@ -306,7 +306,7 @@
   "reader_timer_show": "読書タイマーを表示",
   "reader_toolbar_style_docked": "固定",
   "reader_toolbar_style_floating": "フローティング",
-  "reader_toolbar_style_hint": "フローティングツールバーはページの上に浮かび、タップで隠れます。固定バーは画面幅いっぱいに表示されます。",
+  "reader_toolbar_style_hint": "フローティングツールバーはページの上に浮かび、タップで隠れます。固定バーは画面幅いっぱいに表示され、本文はバーを避けて配置されます。",
   "reader_toolbar_style_title": "ツールバーのスタイル",
   "reader_toolbars_hide": "上部バーと下部バーを隠す",
   "reader_toolbars_hide_ball_off": "アプリ内フローティングボールがオフのため、バーは表示されたままです",

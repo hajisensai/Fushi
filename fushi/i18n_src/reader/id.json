@@ -306,7 +306,7 @@
   "reader_timer_show": "Tampilkan pengatur waktu baca",
   "reader_toolbar_style_docked": "Menempel",
   "reader_toolbar_style_floating": "Mengambang",
-  "reader_toolbar_style_hint": "Bilah alat mengambang melayang di atas halaman dan tersembunyi dengan sekali ketuk; bilah menempel membentang selebar layar.",
+  "reader_toolbar_style_hint": "Bilah alat mengambang melayang di atas halaman dan tersembunyi dengan sekali ketuk; bilah menempel membentang selebar layar dan tidak menutupi teks.",
   "reader_toolbar_style_title": "Gaya bilah alat",
   "reader_toolbars_hide": "Sembunyikan bilah atas dan bawah",
   "reader_toolbars_hide_ball_off": "Bola mengambang dalam aplikasi nonaktif, jadi bilah tetap tampil",

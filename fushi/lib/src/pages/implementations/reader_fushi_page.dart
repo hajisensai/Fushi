@@ -2508,10 +2508,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   bool get _topProgressFloating =>
       ReaderFushiSource.instance.topProgressFloating;
 
-  /// 底栏是否悬浮 == 「悬浮控制栏」开关（偏好键沿用旧名 `tap_empty_hide_chrome`）。
-  /// 它只定栏浮在正文上还是占位置；点空白收放两种形态都响应（[_toggleControlBar]）。
-  bool get _bottomBarFloating =>
-      ReaderFushiSource.instance.tapEmptyToHideChrome;
+  /// 控制栏是否浮在正文上（不占位置）：只有悬浮样式才可能，贴边栏恒占位
+  /// （[readerBarsFloatOverText]）。点空白收放两种形态都响应（[_toggleControlBar]）。
+  bool get _bottomBarFloating => readerBarsFloatOverText(
+    toolbarStyle: _toolbarStyle,
+    floatOverText: ReaderFushiSource.instance.tapEmptyToHideChrome,
+  );
 
   /// TODO-975：顶部进度的预留高（单一真相源）。关进度 / 悬浮态恒 0（需求 A：关进度
   /// 回收 18px），挤压且显示时占 [_infoStripHeight]。
