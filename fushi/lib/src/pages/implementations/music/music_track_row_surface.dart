@@ -429,7 +429,8 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
   }
 
   void _refresh() {
-    if (_engaged != _builtEngaged) setState(() {});
+    // 按住时换页或列表重载会销毁行，指针抬起 / 取消仍沿按下时的命中路径分发。
+    if (mounted && _engaged != _builtEngaged) setState(() {});
   }
 
   @override
