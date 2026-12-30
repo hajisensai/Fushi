@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -101,9 +102,9 @@ class FushiExpandableTextState extends State<FushiExpandableText>
     }
     if (!_expanded) {
       // 从长文末尾收起时开头可能在屏幕外，把留下的几行带回来。
-      Scrollable.ensureVisible(
+      FushiFocusScroll.ensureVisible(
         context,
-        duration: time,
+        duration: FushiMotion.medium,
         curve: FushiMotion.standard,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
       );
