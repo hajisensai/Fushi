@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -50,10 +51,11 @@ import 'package:fushi_core/fushi_core.dart';
 /// 各页零接线成本。
 /// [anchor]：右键按下处的全局坐标。调用方若在弹出前要 await（取成员 / 封面），
 /// 必须在入口第一个 await 之前读 `activeContextMenuAnchor` 传进来，否则右键会
-/// 退化成长按的抽屉 / 对话框（同步调用时可省，[showMediaItemActions] 自己读）。
+/// 退化成长按的抽屉 / 对话框；[source] 同理（`activeContextMenuSource`）（同步调用时可省，[showMediaItemActions] 自己读）。
 Future<void> showCollectionContextDialog({
   required BuildContext context,
   Offset? anchor,
+  RenderRepaintBoundary? source,
   required FushiDatabase db,
   required MediaCollectionRow collection,
   required VoidCallback onOpenDetail,
@@ -98,6 +100,7 @@ Future<void> showCollectionContextDialog({
   await showMediaItemActions<void>(
     context: context,
     anchor: anchor,
+    source: source,
     builder: (BuildContext dialogContext) {
       void closeThen(void Function() action) {
         Navigator.pop(dialogContext);

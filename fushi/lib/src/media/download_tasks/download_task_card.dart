@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -293,7 +294,8 @@ class DownloadTaskCard extends StatefulWidget {
     if (statusCarriesProgress || value == null || value <= 0 || value >= 1) {
       return status;
     }
-    return '$status ${(value * 100).round()}%';
+    // 没做完就不写 100%。
+    return '$status ${math.min(99, (value * 100).round())}%';
   }
 
   /// 此刻的速度（「8.4 MB/s」，做种写「↑ 1.8 MB/s」）；没在传输时为 null。
