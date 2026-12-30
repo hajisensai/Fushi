@@ -15,7 +15,9 @@
 //    字体只换变量，不再碰书的样式；改过的声明带着变量名，重复过一遍不会再乘。
 //  - 扫描结果是**与主题无关**的：带文字的元素各归一个「作者字色 + 作者底色」组，组号写在定下
 //    这个颜色的元素（自己声明了字色或底色的那层，不是每个继承它的后代）的 data-fushi-ink 上，
-//    后代照常继承：查词 / 有声书高亮、注音定色这些阅读器写在中间层的颜色才传得下去。换主题只按新纸色重算各组的结论、重写一张生成样式表，不再碰 DOM，
+//    后代照常继承：查词 / 有声书高亮、注音定色这些阅读器写在中间层的颜色才传得下去。「继承」
+//    以外层换色后它跟不跟着变为准，不看颜色相不相等：内外层各写一遍同样的黑色时，内层是自己
+//    定的，也要归组。换主题只按新纸色重算各组的结论、重写一张生成样式表，不再碰 DOM，
 //    所以可逆、幂等；VN 逐屏克隆、无缝邻章在 light / shadow 之间搬家都带着这个属性走。
 //  - 哪些文字算正文、怎么走一遍正文，这里不自己判：活动章读章内文本索引（R.documentText，开章
 //    只走一趟），邻章走 fushiSelection.bodyTextWalker；注音不在正文序列里，按元素另补。
@@ -36,6 +38,8 @@
   var PROBE_TEXT = 'rgba(1, 2, 3, 0.5)';
   var PROBE_LINK = 'rgba(3, 2, 1, 0.5)';
   var PROBE_RUBY = 'rgba(2, 3, 1, 0.5)';
+  // 临时给外层换上的字色，看里面的元素跟不跟着变（见 declaresOwnInk）。
+  var PROBE_OUTER = 'rgba(3, 1, 2, 0.5)';
 
   // ── 作者样式表 ──
   var sheetInfo = new WeakMap();
@@ -54,16 +58,19 @@
   // body { color: #111 } 几乎每本书都有，为它扫一遍整章没有意义。
   var OWNED_SUBJECT = /^(?:(?:html|body|a)(?![\w-])|:root|\.fushi-seamless-(?:html|body))(?:[.#][\w-]+)*(?::[\w-]+)?$/i;
   var INK_DECLARATION = /(?:^|[;\s])(?:color|background(?:-color|-image)?)\s*:/i;
+  var COLOR_DECLARATION = /(?:^|[;\s])color\s*:/i;
   var BACKDROP_DECLARATION = /(?:^|[;\s])background(?:-color|-image)?\s*:/i;
-  function noteInk(rule, info) {
+  function noteInk(rule, info, nested) {
     var text = rule.style.cssText;
     if (!INK_DECLARATION.test(text)) return;
     if (!/!\s*important/i.test(text) &&
         rule.selectorText.split(',').every(function(s) { return OWNED_SUBJECT.test(s.trim()); })) return;
     info.ink = true;
     if (BACKDROP_DECLARATION.test(text)) info.backdrop = true;
+    // 嵌套规则的选择器离开外层规则就没有意义，按「谁都可能命中」算。
+    if (COLOR_DECLARATION.test(text)) info.colored.push(nested ? '*' : rule.selectorText);
   }
-  function visitRules(rules, info) {
+  function visitRules(rules, info, nested) {
     for (var i = 0; i < rules.length; i++) {
       var rule = rules[i];
       if (rule.type === 5) {
@@ -77,19 +84,20 @@
         imported.type = [];
         info.ink = info.ink || imported.ink;
         info.backdrop = info.backdrop || imported.backdrop;
+        info.colored = info.colored.concat(imported.colored);
         continue;
       }
       if (typeof rule.selectorText === 'string' && rule.style) {
-        noteInk(rule, info);
+        noteInk(rule, info, nested);
         if (declaresType(rule.style)) info.type.push(rule);
       }
-      if (rule.cssRules && rule.cssRules.length) visitRules(rule.cssRules, info);
+      if (rule.cssRules && rule.cssRules.length) visitRules(rule.cssRules, info, nested || typeof rule.selectorText === 'string');
     }
   }
   function inspect(sheet) {
     var info = sheetInfo.get(sheet);
     if (info) return info;
-    info = {ink: false, backdrop: false, faces: [], type: []};
+    info = {ink: false, backdrop: false, colored: [], faces: [], type: []};
     sheetInfo.set(sheet, info);
     var rules = rulesOf(sheet);
     if (rules) visitRules(rules, info);
@@ -312,8 +320,35 @@
     for (var node = walker.nextNode(); node; node = walker.nextNode()) out.push(node);
     return out;
   }
+  // 这个元素有没有可能自己定了字色：命中书里写字色的规则、带内联 / 属性颜色，或浏览器自带
+  // （<mark>）。都没有的必然是继承，不必上探针；大多数书到这里就没有剩下的了。
+  function mayDeclareInk(sheets) {
+    var selector = sheets.reduce(function(all, info) { return all.concat(info.colored); }, [INLINE_INK]).join(',');
+    try { document.documentElement.matches(selector); } catch (e) { selector = '*'; }
+    return function(el) { return el.matches(selector); };
+  }
+  // 字色与外层相同的元素里，哪些是自己又写了一遍、而不是继承来的：给外层换上探针色，没跟着变的
+  // 就是。外层自己也在待查之列时，它顶着探针色就看不出它跟不跟，所以按层数的奇偶分两趟；样式
+  // 重算最多两次，与嵌套多深无关。
+  function declaresOwnInk(sameInk) {
+    var level = new Map();
+    function levelOf(el) {
+      if (!sameInk.has(el)) return 1;
+      if (!level.has(el)) level.set(el, 1 - levelOf(el.parentElement));
+      return level.get(el);
+    }
+    var declared = new Set();
+    [0, 1].forEach(function(turn) {
+      var batch = Array.from(sameInk).filter(function(el) { return levelOf(el) === turn; });
+      var outers = new Set(batch.map(function(el) { return el.parentElement; }));
+      outers.forEach(function(el) { el.setAttribute(INK_ATTR, 'probe'); });
+      batch.forEach(function(el) { if (getComputedStyle(el).color !== PROBE_OUTER) declared.add(el); });
+      outers.forEach(function(el) { el.removeAttribute(INK_ATTR); });
+    });
+    return declared;
+  }
   // 给带文字的元素归组。探针样式表在场时读计算样式，读完拿掉：同一个任务里完成，不出画面。
-  function survey(root, content, backdrops) {
+  function survey(root, content, backdrops, sheets) {
     // 重扫（样式表晚到）时，先收起上一次的结论。
     var generated = root.querySelector('#__fushi-author-ink');
     if (generated) generated.disabled = true;
@@ -326,7 +361,9 @@
     probe.textContent = '*{transition:none!important}' +
       (root === document ? 'html,body' : '.fushi-seamless-html,.fushi-seamless-body') +
       '{color:' + PROBE_TEXT + '!important}' +
-      'a{color:' + PROBE_LINK + '!important}';
+      'a{color:' + PROBE_LINK + '!important}' +
+      // 与生成样式表里真正换色的规则同一个形状：探针换得动的，换色才换得动。
+      inkTarget('probe') + '{color:' + PROBE_OUTER + '!important}';
     (root === document ? document.head : root).appendChild(probe);
     var rubyRule = rubyRuleOf(root);
     var rubyInk = rubyRule && rubyRule.style.getPropertyValue('color');
@@ -341,6 +378,26 @@
       return colors.get(el);
     }
     var themed = colorOf(content);
+    var targets = [];
+    bodyTextNodes(root, content).forEach(function(node) {
+      if (/\S/.test(node.data)) targets.push(node.parentElement);
+    });
+    // 列表项的圆点 / 序号跟 <li> 自己的字色走，<li> 里可能没有直属文字。
+    targets = targets.concat(notes, Array.from(content.querySelectorAll('li')));
+    // 字色、底色一次读齐再换探针色，免得来回触发样式重算。继承主题色的不用查：书写不出探针色。
+    var sameInk = new Set();
+    var mayDeclare = mayDeclareInk(sheets);
+    var seen = new Set([content]);
+    targets.forEach(function(el) {
+      for (; !seen.has(el); el = el.parentElement) {
+        seen.add(el);
+        backgroundOf(el);
+        var color = colorOf(el);
+        if (color !== themed && color !== PROBE_LINK && color === colorOf(el.parentElement) &&
+            mayDeclare(el)) sameInk.add(el);
+      }
+    });
+    var declared = declaresOwnInk(sameInk);
     var marks = [];
     // 元素 → 它的字色是不是由某个归了组的元素（自己或外层）定的。
     var visited = new Map([[content, false]]);
@@ -360,8 +417,9 @@
       }
       var ink = color === themed ? null : parseColor(color);
       if (!ink && color !== themed) return false;
-      var inherited = color === colorOf(el.parentElement) && visit(el.parentElement);
-      if (color === colorOf(el.parentElement) && background === backgroundOf(el.parentElement)) {
+      var follows = color === colorOf(el.parentElement) && !declared.has(el);
+      var inherited = follows && visit(el.parentElement);
+      if (follows && background === backgroundOf(el.parentElement)) {
         // 阅读器的注音色落在作者的底色上仍要看得清。
         if (note && background && background !== PAPER) mark(ink, false, true);
         return inherited;
@@ -372,13 +430,7 @@
       mark(ink, inherited, false);
       return true;
     }
-    bodyTextNodes(root, content).forEach(function(node) {
-      if (/\S/.test(node.data)) visit(node.parentElement);
-    });
-    notes.forEach(visit);
-    // 列表项的圆点 / 序号跟 <li> 自己的字色走，<li> 里可能没有直属文字。
-    var items = content.querySelectorAll('li');
-    for (var i = 0; i < items.length; i++) visit(items[i]);
+    targets.forEach(visit);
     probe.remove();
     if (rubyInk) rubyRule.style.setProperty('color', rubyInk);
     if (generated) generated.disabled = false;
@@ -419,6 +471,7 @@
   // !important 和 id 的声明。
   var INK_GUARD = ':not(#fushi-ink):not(.fushi-selection-ruby-active):not(.fushi-sentence-audio-ruby-active)' +
     ':not(.fushi-sentence-audio-active):not(.fushi-dict-highlight)';
+  function inkTarget(group) { return '[' + INK_ATTR + '="' + group + '"]' + INK_GUARD; }
   function inkCss() {
     var body = getComputedStyle(document.body);
     var text = parseColor(body.color);
@@ -431,7 +484,7 @@
     groups.forEach(function(group, i) {
       var color = replacementFor(group, theme);
       if (!color) return;
-      var target = '[' + INK_ATTR + '="' + i + '"]' + INK_GUARD;
+      var target = inkTarget(i);
       out += target + '{color:' + color + '!important}' +
         // SRT / VTT 合成书的当前句：设了自定义字色时让给它（见 ReaderContentStyles._plainCueActiveCss）。
         target + '.fushi-active{color:var(--fushi-plain-cue-text-color,' + color + ')!important}';
@@ -479,9 +532,9 @@
     if (!content) return;
     var sheets = inspectAll(root, content);
     if (sheets.some(function(info) { return info.ink; }) || content.querySelector(INLINE_INK)) {
-      survey(root, content, sheets.some(function(info) { return info.backdrop; }) ||
-        !!content.querySelector(INLINE_BACKDROP));
       relaxInline(content);
+      survey(root, content, sheets.some(function(info) { return info.backdrop; }) ||
+        !!content.querySelector(INLINE_BACKDROP), sheets);
     }
     restyle(root);
   }
