@@ -1,0 +1,11 @@
+## BUG-6922 · 12-30 几次合并后 develop 上 analyze 与四条守卫是红的
+- **报告**：2026-12-31（PR #6029 的 CI，run 52789210612；该 PR 没有改下面任何一个文件）
+- **真实性**：✅ develop 自带的红，在 develop 尖端源码里能对上：
+  - analyze：`fushi/test/srs/donation/srs_donation_widgets_test.dart:27` 从 `fushi_m3e_list_card.dart` 引入 `FushiCard`，而它定义在 `fushi/lib/src/utils/components/fushi_material_components.dart:114`，编译不过（另有两条多余 import 的警告）。
+  - `fushi/test/focus/focus_architecture_static_test.dart`：`fushi/lib/src/utils/components/fushi_expandable_text.dart:104` 自己调 `Scrollable.ensureVisible`，应走 `FushiFocusScroll`。
+  - `fushi/test/settings/m3e_design_system_static_test.dart`：`fushi/lib/src/media/download_tasks/download_task_card.dart` 直接用 `surfaceContainerHighest`。
+  - `fushi/test/startup/app_model_domain_access_ratchet_test.dart`：`fushi/lib/src/pages/implementations/reader_fushi/lyrics.part.dart` 经 AppModel 直取域服务 9 → 10 处。
+  - `fushi/test/build/real_async_wait_ratchet_guard_test.dart`：`leaderboard_ui_test.dart` 30 → 31、`live_transcript_test.dart` 0 → 5、`collection_directory_season_rescrape_test.dart` 0 → 1 处墙钟等待。
+- **[ ] ① 未修复** — 各按守卫给出的写法改源码，不放宽账本。
+- **[x] ② 已有自动化测试** — 就是上面这些守卫与 analyze。
+- **备注**：开着的 PR #6025、#6022 也改到其中的文件，修之前先看它们合没合。
