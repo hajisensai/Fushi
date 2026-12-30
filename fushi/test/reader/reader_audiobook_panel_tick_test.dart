@@ -9,6 +9,7 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/reader/reader_audiobook_panel.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
@@ -222,6 +223,46 @@ void main() {
     await tester.pump();
     expect(_textIn('overview_left', '00:55'), findsOneWidget);
     expect(_textIn('overview_chapter_left', '00:25'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('睡眠定时按钮不靠面板重建：选定即选中，逐分钟递减，到点恢复', (WidgetTester tester) async {
+    AudiobookSleepTimer.now = () => tester.binding.clock.now();
+    addTearDown(() => AudiobookSleepTimer.now = DateTime.now);
+    await _mount(tester);
+    final Finder chip = find.byKey(
+      const ValueKey<String>('fushi_audiobook_sleep_timer'),
+    );
+    bool selected() => tester.widget<FushiChoiceChip>(chip).selected;
+    void shows(String text) => expect(
+      find.descendant(of: chip, matching: find.text(text)),
+      findsOneWidget,
+    );
+    expect(selected(), isFalse);
+    tester.widget<FushiChoiceChip>(chip).onSelected!(true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.stat_format_minutes(n: 15)));
+    await tester.pumpAndSettle();
+    expect(selected(), isTrue);
+    shows(t.reader_audiobook_sleep_remaining(n: 15));
+
+    int panels = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (Element e, bool built) {
+      if (e.widget is ReaderAudiobookPanel) panels++;
+    };
+    try {
+      await tester.pump(const Duration(minutes: 1));
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    shows(t.reader_audiobook_sleep_remaining(n: 14));
+    expect(panels, 0);
+
+    await tester.pump(const Duration(minutes: 14));
+    await tester.pump();
+    expect(selected(), isFalse);
+    shows(t.reader_audiobook_sleep_timer);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
