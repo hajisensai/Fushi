@@ -482,7 +482,6 @@ test/pages/video_remote_subtitle_menu_guard_test.dart	4
 test/pages/video_screenshot_filename_test.dart	1
 test/pages/video_secondary_subtitle_anchor_wiring_guard_test.dart	2
 test/pages/video_sentence_draft_wiring_guard_test.dart	1
-test/pages/video_settings_panel_no_fullscreen_guard_test.dart	1
 test/pages/video_shader_guards_test.dart	4
 test/pages/video_shift_hover_switch_static_test.dart	1
 test/pages/video_side_panel_suppress_controls_guard_test.dart	2
