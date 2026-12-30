@@ -302,7 +302,7 @@ abstract final class PlaybackPlaySites {
       Allowance(
         'fushi/lib/src/media/audiobook/live_transcript_reader.dart',
         justAudioPlay,
-        2,
+        1,
         '边听边读：用户点播放 / 点句跳播',
       ),
       Allowance(

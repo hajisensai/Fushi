@@ -267,19 +267,17 @@ class _SolidCheckboxFace extends StatefulWidget {
   State<_SolidCheckboxFace> createState() => _SolidCheckboxFaceState();
 }
 
-class _SolidCheckboxFaceState extends State<_SolidCheckboxFace> {
+class _SolidCheckboxFaceState extends State<_SolidCheckboxFace>
+    with StateResourceScope<_SolidCheckboxFace> {
   bool _focused = false;
 
   @override
   void initState() {
     super.initState();
     FocusManager.instance.addHighlightModeListener(_onHighlightMode);
-  }
-
-  @override
-  void dispose() {
-    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
-    super.dispose();
+    onTeardown(
+      () => FocusManager.instance.removeHighlightModeListener(_onHighlightMode),
+    );
   }
 
   void _onHighlightMode(FocusHighlightMode _) {

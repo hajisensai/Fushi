@@ -204,7 +204,6 @@ class _SrsTodayCard extends StatelessWidget {
                   key: const ValueKey<String>('srs-home-today-count'),
                   style: context.fushiType.displayLarge.copyWith(
                     color: ink,
-                    fontSize: wide ? 80 : 58,
                     height: 1.05,
                     letterSpacing: -2,
                     fontWeight: FontWeight.w800,
@@ -528,7 +527,10 @@ class _SrsBarKey extends StatelessWidget {
           decoration: BoxDecoration(
             color: filled ? color : null,
             border: Border.all(color: color),
-            borderRadius: BorderRadius.circular(2),
+            // 与柱子同形：只圆上两角。
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(FushiM3eShape.extraSmall),
+            ),
           ),
         ),
       ),
@@ -824,9 +826,9 @@ class _SrsRetentionMeter extends StatelessWidget {
               children: <Widget>[
                 Container(
                   height: _height,
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: scheme.onSurface.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(_height / 2),
+                    shape: const StadiumBorder(),
                   ),
                 ),
                 TweenAnimationBuilder<double>(
@@ -838,9 +840,9 @@ class _SrsRetentionMeter extends StatelessWidget {
                         widthFactor: f,
                         child: Container(
                           height: _height,
-                          decoration: BoxDecoration(
+                          decoration: ShapeDecoration(
                             color: scheme.primary,
-                            borderRadius: BorderRadius.circular(_height / 2),
+                            shape: const StadiumBorder(),
                           ),
                         ),
                       ),

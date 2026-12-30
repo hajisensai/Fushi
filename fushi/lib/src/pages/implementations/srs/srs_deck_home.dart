@@ -271,7 +271,7 @@ abstract class _SrsHomeViewBase extends StatelessWidget {
     required EdgeInsets padding,
     required void Function(SrsDeckSummary deck) onOpen,
     String? selectedId,
-    Widget Function(BuildContext context, Widget? tree)? arrange,
+    List<Widget> Function(BuildContext context, Widget? tree)? arrange,
   }) => _DeckList(
     key: ValueKey<String>('srs-tree-${rootId ?? '<root>'}'),
     data: data,
@@ -404,50 +404,63 @@ class _SrsHomeView extends _SrsHomeViewBase {
           selectedId: selected?.deck.id,
           header: banners,
           arrange: (BuildContext context, Widget? tree) {
+            Widget card(int index, Widget child) => SliverToBoxAdapter(
+              child: FushiStaggeredEntrance(index: index, child: child),
+            );
             final List<Widget> work = <Widget>[
-              if (data.totalCards > 0) _todayPlan(horizontal: true),
+              if (data.totalCards > 0) card(0, _todayPlan(horizontal: true)),
               ?tree,
               if (selected != null)
-                AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.medium),
-                  switchInCurve: FushiMotion.enter,
-                  switchOutCurve: FushiMotion.exit,
-                  layoutBuilder: _srsTopStackLayout,
-                  child: KeyedSubtree(
-                    key: ValueKey<String>(
-                      'srs-home-detail-pane-${selected.deck.id}',
+                card(
+                  2,
+                  AnimatedSwitcher(
+                    duration: fushiMotionDuration(context, FushiMotion.medium),
+                    switchInCurve: FushiMotion.enter,
+                    switchOutCurve: FushiMotion.exit,
+                    layoutBuilder: _srsTopStackLayout,
+                    child: KeyedSubtree(
+                      key: ValueKey<String>(
+                        'srs-home-detail-pane-${selected.deck.id}',
+                      ),
+                      child: _detail(selected, byId),
                     ),
-                    child: _detail(selected, byId),
                   ),
                 ),
             ];
             final List<Widget> record = <Widget>[
               if (s != null) ..._srsHomeRecordCards(s, data),
             ];
-            Widget column(List<Widget> children, {required int from}) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              spacing: _kSrsHomeCardGap,
-              children: <Widget>[
-                for (int i = 0; i < children.length; i++)
-                  FushiStaggeredEntrance(index: from + i, child: children[i]),
+            List<Widget> spaced(List<Widget> slivers) => <Widget>[
+              for (int i = 0; i < slivers.length; i++) ...<Widget>[
+                if (i > 0)
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: _kSrsHomeCardGap),
+                  ),
+                slivers[i],
               ],
-            );
+            ];
             if (!twoColumns || record.isEmpty) {
-              return column(<Widget>[...work, ...record], from: 0);
+              return spaced(<Widget>[
+                ...work,
+                for (int i = 0; i < record.length; i++) card(3 + i, record[i]),
+              ]);
             }
-            return Row(
-              key: const ValueKey<String>('srs-home-band'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: _kSrsHomeCardGap,
-              children: <Widget>[
-                Expanded(child: column(work, from: 0)),
-                SizedBox(
-                  width: (content * 0.3).clamp(380.0, 560.0),
-                  child: column(record, from: 1),
+            return <Widget>[
+              _SrsTwoColumnSliver(
+                key: const ValueKey<String>('srs-home-band'),
+                main: spaced(work),
+                sideWidth: (content * 0.3).clamp(380.0, 560.0),
+                side: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: _kSrsHomeCardGap,
+                  children: <Widget>[
+                    for (int i = 0; i < record.length; i++)
+                      FushiStaggeredEntrance(index: 1 + i, child: record[i]),
+                  ],
                 ),
-              ],
-            );
+              ),
+            ];
           },
           footer: _pairedSection(),
           padding: EdgeInsets.fromLTRB(

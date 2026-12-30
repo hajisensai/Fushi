@@ -2,6 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -37,9 +38,9 @@ void main() {
 
   testWidgets('点一下走一档', (WidgetTester tester) async {
     await pump(tester);
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.tap(find.byIcon(FushiIcons.add));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.remove));
+    await tester.tap(find.byIcon(FushiIcons.remove));
     await tester.pumpAndSettle();
     expect(seen, <double>[6, 5]);
   });
@@ -47,13 +48,14 @@ void main() {
   testWidgets('按住半秒后连发、越来越快，松手不多加', (WidgetTester tester) async {
     await pump(tester, max: 1000);
     final TestGesture finger = await tester.startGesture(
-      tester.getCenter(find.byIcon(Icons.add)),
+      tester.getCenter(find.byIcon(FushiIcons.add)),
     );
     await tester.pump(const Duration(milliseconds: 480));
     expect(seen, isEmpty);
     for (int i = 0; i < 50; i++) {
       await tester.pump(const Duration(milliseconds: 10));
     }
+    expect(find.text(t.increase), findsNothing, reason: '长按归连发，不弹提示');
     final int first = seen.length;
     expect(first, greaterThanOrEqualTo(3));
     for (int i = 0; i < 50; i++) {
@@ -69,7 +71,7 @@ void main() {
   testWidgets('连发到上限就停，到头的一侧点不动', (WidgetTester tester) async {
     await pump(tester, start: 18);
     final TestGesture finger = await tester.startGesture(
-      tester.getCenter(find.byIcon(Icons.add)),
+      tester.getCenter(find.byIcon(FushiIcons.add)),
     );
     for (int i = 0; i < 150; i++) {
       await tester.pump(const Duration(milliseconds: 10));
@@ -77,7 +79,7 @@ void main() {
     await finger.up();
     await tester.pumpAndSettle();
     expect(seen, <double>[19, 20]);
-    await tester.tap(find.byIcon(Icons.add), warnIfMissed: false);
+    await tester.tap(find.byIcon(FushiIcons.add), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(seen, <double>[19, 20]);
   });

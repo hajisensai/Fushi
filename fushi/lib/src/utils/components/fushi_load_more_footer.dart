@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum FushiLoadMoreStatus {
@@ -27,11 +28,11 @@ enum FushiLoadMoreStatus {
   end;
 
   /// 页面各自存的几个 bool 换成一个状态。[failed] 压过 [loading]：重试时调用方会先
-  /// 清掉失败标记。
+  /// 清掉失败标记。三个都必填：漏传 [failed] 的页面失败后没有任何提示（BUG-6886）。
   static FushiLoadMoreStatus of({
     required bool hasMore,
     required bool loading,
-    bool failed = false,
+    required bool failed,
   }) => failed
       ? FushiLoadMoreStatus.failed
       : loading
@@ -86,11 +87,13 @@ class FushiLoadMoreFooter extends StatefulWidget {
   State<FushiLoadMoreFooter> createState() => _FushiLoadMoreFooterState();
 }
 
-class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
+class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter>
+    with StateResourceScope<FushiLoadMoreFooter> {
   late FushiLoadMoreStatus _shown = widget.status;
 
   /// 转圈还要停留多久。进入列表时就在加载的不用停。
   Timer? _wait;
+  static const Object _waitSlot = 'wait';
   bool _holding = false;
 
   @override
@@ -104,9 +107,12 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
         _showLoading();
       } else {
         _wait?.cancel();
-        _wait = Timer(FushiLoadMoreFooter.loadingDelay, () {
-          if (mounted) setState(_showLoading);
-        });
+        _wait = ownTimer(
+          Timer(FushiLoadMoreFooter.loadingDelay, () {
+            if (mounted) setState(_showLoading);
+          }),
+          slot: _waitSlot,
+        );
       }
       return;
     }
@@ -120,18 +126,15 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
     _wait?.cancel();
     _shown = FushiLoadMoreStatus.loading;
     _holding = true;
-    _wait = Timer(FushiLoadMoreFooter.loadingHold, () {
-      _holding = false;
-      if (mounted && _shown != widget.status) {
-        setState(() => _shown = widget.status);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _wait?.cancel();
-    super.dispose();
+    _wait = ownTimer(
+      Timer(FushiLoadMoreFooter.loadingHold, () {
+        _holding = false;
+        if (mounted && _shown != widget.status) {
+          setState(() => _shown = widget.status);
+        }
+      }),
+      slot: _waitSlot,
+    );
   }
 
   @override

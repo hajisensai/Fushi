@@ -23,8 +23,10 @@ import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_sign_in_
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart';
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_user_page.dart';
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_watermelon_page.dart';
+import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_work_page.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -105,6 +107,79 @@ class _FakeServer {
   /// 为 true 时回自己的用户卡 / 书架（分享卡片取数用）；默认 404。
   bool selfShareData = false;
 
+  /// 为 true 时榜单、书架、作品读者都有第二页（用户 / 作品 id 带页号）。
+  bool paged = false;
+
+  Map<String, dynamic> _work(String id) => <String, dynamic>{
+    'id': id,
+    'kind': 'book',
+    'title': id,
+    'author': '',
+    'nsfw': false,
+  };
+
+  http.Response? _pagedResponse(Uri url) {
+    final Map<String, String> q = url.queryParameters;
+    final bool second = q['cursor'] == 'p2';
+    switch (url.path) {
+      case '/v1/rank' when q['limit'] == '$kLeaderboardRankPageSize':
+        final int offset = int.parse(q['offset'] ?? '0');
+        return _json(<String, dynamic>{
+          'metric': q['metric'],
+          'window': q['window'],
+          'scope': q['scope'],
+          'from': '2026-09-21',
+          'computedAt': rankComputedAt,
+          'total': kLeaderboardRankPageSize + 1,
+          'me': rankMe,
+          'rows': <Map<String, dynamic>>[
+            for (
+              int i = offset;
+              i < kLeaderboardRankPageSize + 1 &&
+                  i < offset + kLeaderboardRankPageSize;
+              i++
+            )
+              <String, dynamic>{
+                'rank': i + 1,
+                'value': 100 - i,
+                'account': _account('acc$i', 'User$i', 1),
+              },
+          ],
+        });
+      case '/v1/users/$_otherId/shelf':
+        return _json(<String, dynamic>{
+          'account': _account(_otherId, 'Alice', 7),
+          'status': 'finished',
+          'rows': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'work': _work(second ? 'shelf-2' : 'shelf-1'),
+              'finishedAt': 1,
+              'finishedDate': '2026-09-28',
+              'readers': 1,
+              'wall': <Object?>[],
+            },
+          ],
+          'next': second ? null : 'p2',
+        });
+      case '/v1/works/w1':
+        return _json(<String, dynamic>{
+          'work': _work('w1'),
+          'readers': 2,
+          'rows': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'account': second
+                  ? _account('reader2', 'Reader2', 2)
+                  : _account('reader1', 'Reader1', 1),
+              'finishedAt': 1,
+              'finishedDate': '2026-09-28',
+            },
+          ],
+          'next': second ? null : 'p2',
+        });
+    }
+    return null;
+  }
+
   /// 非 null 时每个请求先交给它：返回 false 则回 503（测试用 Completer 控制先后）。
   Future<bool> Function(http.Request r)? hold;
 
@@ -131,6 +206,10 @@ class _FakeServer {
     final Future<bool> Function(http.Request r)? gate = hold;
     if (gate != null && !await gate(r)) {
       return _json(<String, dynamic>{'error': 'unavailable'}, 503);
+    }
+    if (paged) {
+      final http.Response? page = _pagedResponse(r.url);
+      if (page != null) return page;
     }
     final String path = r.url.path;
     if (accountGone && r.headers.containsKey('X-Fushi-Account')) {
@@ -838,6 +917,116 @@ void main() {
       find.byKey(const ValueKey<String>('leaderboard-user-add-friend')),
       findsNothing,
     );
+  });
+
+  // BUG-6886：下一页失败时已有内容保留，页尾说明原因并给「重试」，重试真的续上。
+  group('下一页失败', () {
+    /// 焦点交给包着这行字的按钮再按 Enter；转圈至少停 500ms，等它收尾。
+    Future<void> press(WidgetTester tester, String label) async {
+      Focus.of(
+        tester.element(find.text(label)),
+        createDependency: false,
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      await settle(tester);
+    }
+
+    bool isSecondPage(http.Request r) =>
+        r.url.queryParameters['cursor'] == 'p2' ||
+        r.url.queryParameters['offset'] == '$kLeaderboardRankPageSize';
+
+    Future<void> check(
+      WidgetTester tester,
+      Widget page, {
+      required String first,
+      required String second,
+    }) async {
+      tester.view.physicalSize = const Size(1000, 9000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final LeaderboardService service = await activeService(tester);
+      server.paged = true;
+      server.hold = (http.Request r) async => !isSecondPage(r);
+      await tester.pumpWidget(wrap(service, page));
+      await settle(tester);
+      expect(find.text(first), findsOneWidget);
+
+      await press(tester, t.discovery_load_more);
+      expect(find.text(first), findsOneWidget);
+      expect(find.text(t.retry), findsOneWidget);
+      expect(
+        find.text(
+          leaderboardErrorText(
+            const LeaderboardApiException(503, 'unavailable'),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(t.discovery_load_more), findsNothing);
+
+      server.hold = null;
+      await press(tester, t.retry);
+      expect(find.text(first), findsOneWidget);
+      expect(find.text(second), findsOneWidget);
+      expect(find.text(t.retry), findsNothing);
+      expect(server.requests.where(isSecondPage), hasLength(2));
+    }
+
+    testWidgets('用户书架', (WidgetTester tester) async {
+      await check(
+        tester,
+        const LeaderboardUserPage(accountId: _otherId),
+        first: 'shelf-1',
+        second: 'shelf-2',
+      );
+    });
+
+    testWidgets('作品读者', (WidgetTester tester) async {
+      await check(
+        tester,
+        const LeaderboardWorkPage(workId: 'w1'),
+        first: 'Reader1#0001',
+        second: 'Reader2#0002',
+      );
+    });
+
+    testWidgets('排行榜', (WidgetTester tester) async {
+      await check(
+        tester,
+        const LeaderboardTab(),
+        first: 'User0#0001',
+        second: 'User$kLeaderboardRankPageSize#0001',
+      );
+    });
+
+    testWidgets('作品页下拉刷新失败：重试从头拉，不说「还没有读者」', (WidgetTester tester) async {
+      tallView(tester);
+      final LeaderboardService service = await activeService(tester);
+      server.paged = true;
+      await tester.pumpWidget(
+        wrap(service, const LeaderboardWorkPage(workId: 'w1')),
+      );
+      await settle(tester);
+      server.hold = (http.Request r) async => r.url.path != '/v1/works/w1';
+      unawaited(
+        tester
+            .widget<FushiRefreshIndicator>(find.byType(FushiRefreshIndicator))
+            .onRefresh(),
+      );
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      await settle(tester);
+      expect(find.text(t.leaderboard_work_no_readers), findsNothing);
+      expect(find.text(t.retry), findsOneWidget);
+
+      server.hold = null;
+      await press(tester, t.retry);
+      expect(find.text('Reader1#0001'), findsOneWidget);
+      expect(find.text(t.retry), findsNothing);
+    });
   });
 
   testWidgets('分享卡片：渲染不抛，RepaintBoundary 能栅格化成 PNG', (

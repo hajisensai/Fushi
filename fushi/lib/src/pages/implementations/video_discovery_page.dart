@@ -148,6 +148,10 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = false;
+
+  /// 下一页所有来源都没拿到时的原因（空 = 没失败）：页码不前进，等用户点「重试」，不随滚动反复重发。
+  List<ExternalProviderFailure> _loadMoreFailures =
+      const <ExternalProviderFailure>[];
   bool _totalFailure = false;
 
   discovery.VideoDiscoveryCategory? _category;
@@ -223,7 +227,8 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   }
 
   void _onScroll() {
-    if (discoveryShouldLoadMore(_scrollController.position)) {
+    if (_loadMoreFailures.isEmpty &&
+        discoveryShouldLoadMore(_scrollController.position)) {
       unawaited(_loadMore());
     }
   }
@@ -263,6 +268,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     setState(() {
       _loading = true;
       _loadingMore = false;
+      _loadMoreFailures = const <ExternalProviderFailure>[];
       _totalFailure = false;
       _page = 1;
       _works = const <discovery.VideoDiscoveryItem>[];
@@ -369,10 +375,21 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     if (_loading || _loadingMore || !_hasMore || _totalFailure) return;
     final int generation = _generation;
     final int nextPage = _page + 1;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailures = const <ExternalProviderFailure>[];
+    });
     final ProviderBatchResult<discovery.VideoDiscoveryPage> result =
         await _safeLoad(_request(page: nextPage));
     if (!mounted || generation != _generation) return;
+    if (result.isTotalFailure) {
+      // 没有一个来源答话，说不出「还有没有」：不能当成到底。
+      setState(() {
+        _loadMoreFailures = result.failures;
+        _loadingMore = false;
+      });
+      return;
+    }
     final _FlattenedDiscoveryBatch flattened = _flatten(result);
     setState(() {
       _page = nextPage;
@@ -1107,11 +1124,14 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
       slivers: <Widget>[
         // 让出叠放在上面的浮动工具区（外壳页签 + 本页搜索 / 筛选行）。
         const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
-        if (_failures.isNotEmpty)
+        if (_failures.isNotEmpty || _loadMoreFailures.isNotEmpty)
           SliverToBoxAdapter(
             child: DiscoveryProviderWarningBanner(
               key: const ValueKey<String>('video-discovery-provider-warning'),
-              failures: _failures,
+              failures: deduplicateDiscoveryFailures(<ExternalProviderFailure>[
+                ..._failures,
+                ..._loadMoreFailures,
+              ]),
               displayNameFor: _controller.displayNameFor,
             ),
           ),
@@ -1221,6 +1241,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
               status: FushiLoadMoreStatus.of(
                 hasMore: _hasMore,
                 loading: _loadingMore,
+                failed: _loadMoreFailures.isNotEmpty,
               ),
               onLoadMore: () => unawaited(_loadMore()),
             ),

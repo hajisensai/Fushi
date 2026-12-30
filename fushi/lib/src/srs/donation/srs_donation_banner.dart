@@ -17,11 +17,12 @@ import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -59,7 +60,7 @@ class SrsDonationBanner extends ConsumerWidget {
         : kind == SrsDonationPromptKind.update && last != null
         ? t.srs_donation_banner_update_body(n: totalReviews - last.reviews)
         : t.srs_donation_banner_body(n: totalReviews);
-    final Widget icon = const FushiIcon(FushiIcons.favorite);
+    const Widget icon = FushiIcon(FushiIcons.favorite);
     final Widget title = Text(
       reformat
           ? t.srs_donation_reformat_title
@@ -142,20 +143,37 @@ class SrsDonationBanner extends ConsumerWidget {
         ),
       ],
     );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints box) {
-        // Fushi 外观宽屏压成一行（Apple / 墨水屏维持原排法）：它是附带的邀请，不该比「今天要复习」还显眼（用户 2026-12-25）。
-        final bool line =
-            !isGlassDesign(context) &&
-            !isEinkTheme(context) &&
-            box.maxWidth >= _lineMin;
-        return FushiCard(
+    Widget card({required FushiCardTone tone, required Widget child}) =>
+        FushiCard(
           key: const ValueKey<String>('srs-donation-banner'),
-          tone: isGlassDesign(context)
-              ? FushiCardTone.primary
-              : FushiCardTone.neutral,
-          child: line
-              ? Row(
+          tone: tone,
+          child: child,
+        );
+    final Widget stacked = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: tokens.spacing.gap,
+      children: <Widget>[
+        Row(
+          spacing: tokens.spacing.gap * 1.5,
+          children: <Widget>[
+            icon,
+            Expanded(child: title),
+          ],
+        ),
+        Text(body),
+        actions,
+      ],
+    );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          card(tone: FushiCardTone.primary, child: stacked),
+      // Fushi 外观宽屏压成一行（墨水屏维持原排法）：它是附带的邀请，不该比「今天要复习」还显眼（用户 2026-12-25）。
+      material: (BuildContext context) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) => card(
+          tone: FushiCardTone.neutral,
+          child: isEinkTheme(context) || box.maxWidth < _lineMin
+              ? stacked
+              : Row(
                   spacing: tokens.spacing.gap * 1.5,
                   children: <Widget>[
                     icon,
@@ -172,24 +190,9 @@ class SrsDonationBanner extends ConsumerWidget {
                       child: actions,
                     ),
                   ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: tokens.spacing.gap,
-                  children: <Widget>[
-                    Row(
-                      spacing: tokens.spacing.gap * 1.5,
-                      children: <Widget>[
-                        icon,
-                        Expanded(child: title),
-                      ],
-                    ),
-                    Text(body),
-                    actions,
-                  ],
                 ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
