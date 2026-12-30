@@ -16,6 +16,7 @@ import { applySessionEnvironment, sessionFile, sessionWorkers } from '../cloud_s
 
 const SESSION = fileURLToPath(new URL('../cloud_session/session.mjs', import.meta.url));
 const ENV = {
+  FUSHI_SESSION_SCHEDULER: 'standalone',
   FUSHI_CLOUD_BOX: 'https://github.com/me/box.git',
   FUSHI_CLOUD_FIRE_URL: 'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
   FUSHI_CLOUD_TOKEN: 'secret-token',
@@ -310,7 +311,15 @@ test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同�
     assert.ok(!readFileSync(file, 'utf8').includes(ENV.FUSHI_CLOUD_TOKEN));
   }
   const token = read(a).tokenFile;
+  const shared = run({ ...ENV, ...CODEX, FUSHI_SESSION_SCHEDULER: 'shared', FUSHI_CLOUD_MACHINES: 'invalid' });
+  assert.equal(shared.FUSHI_SESSION_PROVIDERS, 'shared');
+  const descriptor = shared.FUSHI_DIST_CONFIG + '.session';
+  assert.deepEqual(read(descriptor), { desk, box: ENV.FUSHI_CLOUD_BOX });
+  assert.ok(!existsSync(a) && !existsSync(b) && !existsSync(token));
+  assert.equal(run({ FUSHI_CLOUD_BOX: ENV.FUSHI_CLOUD_BOX }, fushi, 'claude').FUSHI_SESSION_PROVIDERS, 'shared');
+  assert.equal(read(descriptor).desk, desk);
   const codexOnly = run(CODEX, fushi, 'claude');
+  assert.ok(!existsSync(descriptor));
   assert.equal(codexOnly.FUSHI_SESSION_CHECKOUT, fushi);
   assert.equal(codexOnly.FUSHI_SESSION_PROVIDERS, 'codex');
   assert.ok(!existsSync(a) && !existsSync(token));

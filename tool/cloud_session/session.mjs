@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A cloud environment's writing session (docs/agent/cloud-units.md).
-// The host chooses hooks, not the available machines. Each pool has its
-// own session mailbox. The owner's config and credentials never enter here.
+// Shared sessions submit through the handoff mailbox. Only standalone pools
+// launch machines here. Owner credentials stay on the owner machine.
 //
 //   session.mjs --install [claude|codex]      setup.sh, once per environment
 //   session.mjs --configure [claude|codex]    start.sh, on every SessionStart
@@ -147,13 +147,15 @@ function triggerSuffixes(env) {
 }
 
 /** The public config and the names of the variables to save, never their values. */
-export function cloudConfig(env, at) {
-  const base = pool(env, 'FUSHI_CLOUD', ['FUSHI_CLOUD_BOX'], at);
+export function cloudConfig(env, at, submitOnly = false) {
+  const base = pool(submitOnly ? { FUSHI_CLOUD_BOX: env.FUSHI_CLOUD_BOX } : env,
+    'FUSHI_CLOUD', ['FUSHI_CLOUD_BOX'], at);
   if (base.why) return base;
   if (!/^(?:https:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[/:])[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/*$/i
       .test(env.FUSHI_CLOUD_BOX.trim())) {
     return { why: 'FUSHI_CLOUD_BOX must name a dedicated GitHub repository' };
   }
+  if (submitOnly) return base;
   const warnings = [];
   const accounts = [];
   const tokenSources = new Map();
@@ -275,7 +277,8 @@ function configure(env, home, from) {
   const cloud = path.join(dir, 'cloud.local.json');
   const other = path.join(dir, 'codex.local.json');
   const tokenFile = path.join(dir, 'token');
-  const desk = deskFor(oldDesk(cloud) ?? oldDesk(other));
+  const relayFile = sessionWorkers(home) + '.session';
+  const desk = deskFor(oldDesk(relayFile) ?? oldDesk(cloud) ?? oldDesk(other));
   const repos = checkouts(from);
   // A guest uses the installed seed, even when a Fushi checkout is a sibling.
   const cwd = path.resolve(from);
@@ -287,16 +290,22 @@ function configure(env, home, from) {
   clearCloudTokens(gitEnv);
   const attached = wanted && repos.map((dir) => originOf(dir, gitEnv))
     .find((o) => o && slug(o) === slug(wanted) && (/^https?:\/\//.test(o) || path.isAbsolute(o)));
-  const triggers = cloudConfig(env, { desk, box: attached || wanted, tokenFile });
+  const shared = wanted && env.FUSHI_SESSION_SCHEDULER !== 'standalone';
+  const at = { desk, box: attached || wanted, tokenFile };
+  // A shared session only submits jobs. It must never retain launcher
+  // credentials or start a competing pool, even when the mailbox is down.
+  const relay = shared && usable('shared', cloudConfig(env, at, true), gitEnv);
+  writeConfig(relayFile, relay && { desk, box: relay.box });
+  const triggers = shared ? {} : cloudConfig(env, at);
   for (const why of triggers.warnings ?? []) console.error(`claude: ${why}`);
-  const claude = usable('claude', triggers, gitEnv);
-  const codex = usable('codex', codexConfig(env, { desk, box: env.FUSHI_CODEX_BOX?.trim() }), gitEnv);
+  const claude = !shared && usable('claude', triggers, gitEnv);
+  const codex = !shared && usable('codex', codexConfig(env, { desk, box: env.FUSHI_CODEX_BOX?.trim() }), gitEnv);
   saveClaude(cloud, claude, triggers.tokenSources, env);
   writeConfig(other, codex);
   writeConfig(sessionWorkers(home), { workers: [] });
   console.log(`FUSHI_SESSION_CHECKOUT=${checkout}`);
   console.log(`FUSHI_DIST_CONFIG=${sessionWorkers(home)}`);
-  console.log(`FUSHI_SESSION_PROVIDERS=${[claude && 'claude', codex && 'codex'].filter(Boolean).join(',')}`);
+  console.log(`FUSHI_SESSION_PROVIDERS=${[relay && 'shared', claude && 'claude', codex && 'codex'].filter(Boolean).join(',')}`);
 }
 
 async function activate(env, home, checkout) {

@@ -36,6 +36,9 @@ import 'dart:math';
 
 import 'cloud_units.dart' show cloudUnitsRefusal, kCloudUnitsRepo;
 import 'sched/sched_cloud_box.dart';
+import 'sched/sched_client.dart';
+import 'sched/sched_model.dart';
+import 'sched/sched_session_queue.dart';
 import 'sched/sched_remote_cloud.dart' show SchedCloudConfig, schedCloudId;
 import 'test_flow/gh.dart' show runGh;
 import 'test_flow/heavy_job.dart' show heavyStateDir;
@@ -364,6 +367,7 @@ class HandoffServer {
     required this.log,
     this.poll = const Duration(seconds: 30),
     this.linger = Duration.zero,
+    this.queue,
   });
 
   final CloudBox box;
@@ -377,6 +381,7 @@ class HandoffServer {
   /// How long to go on looking after something of [kHandoffDesk] was done:
   /// whoever goes through the feedback asks for the next step soon.
   final Duration linger;
+  final SessionQueue? queue;
   final Stopwatch _sinceDesk = Stopwatch();
 
   final List<(String, HandoffAsk)> _gates = <(String, HandoffAsk)>[];
@@ -396,7 +401,8 @@ class HandoffServer {
   Future<void> serve() async {
     _recover();
     await _look();
-    while (_gates.isNotEmpty ||
+    while (queue?.busy == true ||
+        _gates.isNotEmpty ||
         (_sinceDesk.isRunning && _sinceDesk.elapsed < linger)) {
       if (_gates.isEmpty) {
         await Future<void>.delayed(poll);
@@ -451,7 +457,9 @@ class HandoffServer {
 
   Future<void> _look() async {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    for (final String desk in cloudAskingDesks((await box.tips()).keys)) {
+    final refs = await box.tips();
+    queue?.poll(refs);
+    for (final String desk in cloudAskingDesks(refs.keys)) {
       final Map<String, String> files = _byId(
         await box.fetch(cloudAskBranch(desk)),
       );
@@ -853,14 +861,17 @@ Future<void> main(List<String> argv) async {
   final SchedCloudConfig? config = workers == null
       ? null
       : SchedCloudConfig.usableBeside(workers, bad: stderr.writeln);
-  if (config == null) {
+  final relay = sessionMailbox(workers);
+  if (config == null && (relay == null || args.first == 'serve')) {
     stderr.writeln('no cloud.local.json beside the workers config: no mailbox');
     exit(78);
   }
   final Directory dir = Directory('${heavyStateDir().path}/handoff')
     ..createSync(recursive: true);
   final bool serving = args.first == 'serve';
-  final String? remote = serving ? config.sessionBox : config.box;
+  final String? remote = serving
+      ? config!.sessionBox
+      : relay?.box ?? config?.box;
   if (remote == null) {
     stderr.writeln(
       'cloud.local.json has no "sessionBox": the mailbox of the sessions that '
@@ -876,7 +887,7 @@ Future<void> main(List<String> argv) async {
   int code = 0;
   try {
     if (serving) {
-      if (config.desk != null) _usage('serve is for the owner\'s machine');
+      if (config!.desk != null) _usage('serve is for the owner\'s machine');
       // One at a time, however it was started; the system lets go of it when
       // the process ends.
       final RandomAccessFile lock = File(
@@ -890,6 +901,16 @@ Future<void> main(List<String> argv) async {
       }
       await HandoffServer(
         box: box,
+        queue: SessionQueue(
+          box,
+          () => SchedClient.connect(
+            purpose: schedPurpose(
+              'cloud writing session',
+              Platform.environment,
+            ),
+          ),
+          stdout.writeln,
+        ),
         records: Directory('${dir.path}/asks'),
         act: (HandoffAsk a) => _act(
           a,
@@ -909,7 +930,7 @@ Future<void> main(List<String> argv) async {
       lock.closeSync();
       return;
     }
-    final String? desk = config.desk;
+    final String? desk = relay?.desk ?? config?.desk;
     if (desk == null) _usage('only a cloud session hands over work');
     final HandoffClient client = HandoffClient(box: box, desk: desk);
     if (args.first == 'status') {

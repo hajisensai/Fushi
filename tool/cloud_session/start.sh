@@ -100,10 +100,11 @@ if [ "$host" = codex ]; then
     "Automatic checks require your trust in the Codex PreToolUse hook.")
 fi
 case ",$providers," in
+  *,shared,*) messages+=("The owner's shared scheduler assigns cloud jobs. No session launch tokens or Codex CLI are needed.") ;;
   *,codex,*) messages+=("Codex capacity requires an authenticated CLI here. A mailbox heartbeat confirms the machine.") ;;
 esac
 case ",$providers," in
-  *,claude,*)
+  *,shared,*|*,claude,*)
     printf -v handoff 'FUSHI_DIST_CONFIG=%q %q' "$config" "$FUSHI_CLOUD_BASE/bin/fushi-handoff"
     messages+=("For the gate, merged claude/ branches and feedback, use $handoff.")
     ;;

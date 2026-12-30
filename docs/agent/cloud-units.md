@@ -4,18 +4,18 @@
 
 - **自动接活**：调度器把它当远程节点，有活就叫一台，叫来后连着做，闲了自己退；还替 GitHub 跑排着队的单测分片，跑绿了由本机标绿，GitHub 就不再跑那一片；
 - **手动跑全量**：开几台，各跑几片，只报告红绿，不产生 commit status；
-- **在云端写代码**：会话自己跑一个调度器，活多到值得时自己再叫云端机器，见[下一节](#在云端写代码的会话)。
+- **在云端写代码**：会话通过转交信箱把作业提交到开发机的共用调度器，见[下一节](#在云端写代码的会话)。
 
 ## 在云端写代码的会话
 
 > 代码见 `tool/cloud_session/`、`fushi/tool/sched/sched_remote_cloud.dart` 和 `fushi/tool/cloud_handoff.dart`。`tool/claude_hooks/cloud_session.test.mjs` 使用本地 Git 信箱和临时目录覆盖安装、启动和换 shell。两种云端写代码环境仍需真机验证，尤其是 hook 加载、信箱写权限和拉起新机器。
 
-**会话宿主和可用的算力分开配置。** 在 Claude 或 Codex 写代码，都可以只用当前机器、只接一家、或同时接两家。Fushi 项目用本仓库的调度器，其他项目用环境里预装的 Fushi 调度器。未登记项目也在写代码的机器上排队。遇到合适的任务，助手会在[当前对话里询问是否允许该项目上云](heavy-lease.md#新项目在对话里选择一次)。首次任务留在本机。选择保存在当前机器的调度状态目录，临时云端环境不会继承开发机的许可。只有固定登记的项目或用户明确允许的项目才可按规则发送快照。Claude 会话使用本机代理时，还要核对挂载路径中的仓库和配置指定的 GitHub 仓库。
+**Claude 和 Codex 会话共用开发机上的 CI 调度器。** 开发机照常配置机器池，并按[转交说明](#权限与干不了的事)设置 `sessionBox` 和计划任务。会话只需把 `FUSHI_CLOUD_BOX` 设为这个私有转交仓库的 GitHub 地址，确保能读写它。无需在会话中设置 `FUSHI_CODEX_BOX`、`FUSHI_CODEX_ENV`、触发令牌、机器数或本机登录凭据。开发机、会话的 seed 和 Fushi 检出都要包含共享模式代码。
 
-- 受信任的 Codex hook 和 Claude hook 会把匹配的单条重活交给调度器，照常敲 `flutter test`、`cargo test` 即可。Codex 拦下复合命令时，按提示在正常权限下重新提交带调度入口的命令。
-- 两家都按工作量叫机器（`sparing: true`）。预计剩余时间超过新机器到位和准备时间的两倍时，才值得叫第一台，再逐台估算。两家都配置时沿用[Claude 优先、Codex 补位](#两家都配时claude-优先掉线或不够才叫-codex)的规则。闲置 20 分钟自行退出。
-- 会话只负责开发作业（`countForCi: false`）。本机可以关机。需要[转交本机](#权限与干不了的事)的操作另有条件。
-- **每家建一个写代码会话专用的私有信箱。** 两个信箱必须彼此不同，也不能与本机任何 CI 信箱共用。本机可能把 CI 信箱里的结果写进 GitHub，写代码的会话不应有权修改那些结果。两家信箱同名时脚本停用 Codex，并拒绝本机示例中的默认信箱名。自定义本机信箱名需要自己核对，云端不会读取本机配置。各会话在信箱里有独立位置 `d<日期>x<随机>`，分支形如 `claude/cloud-<位置>-<k>-…`。召唤 15 分钟没人应就作废。
+- 已信任的 hook 仍把普通重活命令交给 `heavy.dart`。可外派的 Fushi 测试、分析、编译检查和原生作业经 `sched_session_queue.dart` 提交。每个请求用独立分支原子发布作业描述和去除本机密钥改动的源码树，不带 Git 历史。转交信箱会接收未提交源码和测试输出，只允许本人写入，禁止填任一 CI 信箱。
+- `cloud_handoff.dart serve` 并行受理，使用现有共享调度器的普通优先级、并发预算、机器上限及 Claude 优先、Codex 补位规则。只允许云节点，不在开发机或 SSH 节点执行会话代码，不回写 CI 状态。会话机器仍管自己的本地租约。仅本地命令和其他项目的快照不经这个入口转交。
+- 开发机须在线。计划任务每两分钟检查一次，有在途作业时每 10 秒检查新提交和取消。请求 5 分钟未获受理即过期，受理后最多运行两小时。作业结束时传回批次日志和结果。共享池明确退回的单元在允许时回到会话机器排队。无法确认是否执行过的作业报告错误，不重复派发。
+- 验证见 `test/tools/sched_session_queue_test.dart`。启动时 `Cloud pools: shared` 代表转交仓库可读，实际受理以 `Shared scheduler accepted the job` 为准。没有配置任何池时只在会话机器排队。
 
 ### 装一次
 
@@ -36,7 +36,9 @@ bash "$base/seed/tool/cloud_session/setup.sh" codex
 
 Codex 在 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）登记 `SessionStart` 和 `PreToolUse`。**自行检查并信任这两个 hook**，安装器不代为信任、不修改权限策略。Claude 的用户级设置见下一节。开始会话时先尝试快进更新环境自己的 `seed`，不更新工作仓库。
 
-**按需配置会话环境变量。** 每家的机器上限可设为 1～16 台，分别默认 4 台。不要把本机的登录文件、签名、发布或 CI 凭据带入云端。
+### 可选的独立调度模式
+
+只有开发机离线且需要自行启动云机器时，才在会话设置 `FUSHI_SESSION_SCHEDULER=standalone` 并按下表配置。只配 Codex 独立信箱时沿用原行为。独立模式中每家使用单独的会话信箱，与开发机的 CI 信箱隔离。 每家的机器上限可设为 1～16 台，分别默认 4 台。不要把本机的登录文件、签名、发布或 CI 凭据带入云端。
 
 | 使用的算力 | 会话环境变量 | 前提 |
 |---|---|---|
@@ -56,7 +58,7 @@ FUSHI_CLOUD_TOKEN_2=<第二个账号的专用令牌>
 
 会话开头的 `Cloud pools` 列出通过配置检查的机器池。登录状态、写权限和新机器到位要看实际运行、信箱心跳和日志。没有会话提示时先检查 hook 是否受信任、是否启用，再看 `$TMPDIR/fushi-cloud-session.log`（默认在 `/tmp`）。`CI=true`、工作节点、已有租约、`FUSHI_HEAVY=off`、显式自选调度配置和私有调度器都不会被接管。
 
-配置放在 `~/.config/fushi-cloud/`，两个池共用 `workers.local.json`，各自写 `cloud.local.json` 和 `codex.local.json`。预装的 `seed/tool/claude_hooks/heavy_exec.mjs` 会为新 shell 恢复工具链路径、调度配置和预算。Claude 还会写入 `CLAUDE_ENV_FILE`。Codex 的普通 shell 无需读取 Claude 配置。
+配置放在 `~/.config/fushi-cloud/`。共享模式只写空节点列表和 `workers.local.json.session`（位置与转交地址），移除之前生成的启动凭据。独立模式两个池共用 `workers.local.json`，各自写 `cloud.local.json` 和 `codex.local.json`。预装的 `seed/tool/claude_hooks/heavy_exec.mjs` 会为新 shell 恢复工具链路径、调度配置和预算。Claude 还会写入 `CLAUDE_ENV_FILE`。Codex 的普通 shell 无需读取 Claude 配置。
 
 ### CI 红了怎么叫醒云端会话
 
@@ -66,7 +68,7 @@ FUSHI_CLOUD_TOKEN_2=<第二个账号的专用令牌>
 
 Claude 宿主沿用原有一次性环境策略，在用户级 `~/.claude/settings.json` 登记 hook，放行 Bash、改文件和联网工具。这项设置不应用到 Codex。
 
-**转交只走 Claude 会话信箱。** 两种宿主只要配置了该信箱都能用。仅配置 Codex 机器池时没有转交入口。在自己电脑上给 `cloud.local.json` 加 `"sessionBox": "https://github.com/OWNER/claude-sessions.git"`，再运行一次 `powershell -ExecutionPolicy Bypass -File tool/cloud_session/install_handoff_task.ps1`。要代 `fushi-layout` 做事的，另加 `"repos": {"fushi-layout": "D:/APP/fushi-layout"}`。本机每 2 分钟查看一次信箱，处理请求时会清理 7 天前的旧分支。未继承环境变量的 shell 按启动提示使用带 `FUSHI_DIST_CONFIG` 的 `fushi-handoff` 绝对路径。
+**转交走 `FUSHI_CLOUD_BOX` 对应的会话信箱。** 两种宿主只要配置了该信箱都能用。仅配置 Codex 机器池时没有转交入口。在自己电脑上给 `cloud.local.json` 加 `"sessionBox": "https://github.com/OWNER/claude-sessions.git"`，再运行一次 `powershell -ExecutionPolicy Bypass -File tool/cloud_session/install_handoff_task.ps1`。要代 `fushi-layout` 做事的，另加 `"repos": {"fushi-layout": "D:/APP/fushi-layout"}`。本机每 2 分钟查看一次信箱，处理请求时会清理 7 天前的旧分支。未继承环境变量的 shell 按启动提示使用带 `FUSHI_DIST_CONFIG` 的 `fushi-handoff` 绝对路径。
 
 | 命令 | 本机做什么 | 不做的情况 |
 |---|---|---|
