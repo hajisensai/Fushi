@@ -201,8 +201,21 @@ void main() {
     expect(
       compactCode(methodBody(page, 'bool get _floatingToolbars')),
       contains(
-        'boolget_floatingToolbars=>'
-        'readerToolbarsFloating(appModel.prefsRepo.readerToolbarStyle);',
+        'boolget_floatingToolbars=>readerToolbarsFloating(_toolbarStyle);',
+      ),
+    );
+    expect(
+      compactCode(methodBody(page, 'String get _toolbarStyle')),
+      contains(
+        'Stringget_toolbarStyle=>appModel.prefsRepo.readerToolbarStyle;',
+      ),
+    );
+    // 占不占正文的位置用同一份样式（BUG-6925）。
+    expect(
+      compactCode(methodBody(page, 'bool get _bottomBarFloating')),
+      contains(
+        'readerBarsFloatOverText(toolbarStyle:_toolbarStyle,'
+        'floatOverText:ReaderFushiSource.instance.tapEmptyToHideChrome,',
       ),
     );
     // 结论真的被用在状态行、顶栏与底栏三处形态分叉上。
