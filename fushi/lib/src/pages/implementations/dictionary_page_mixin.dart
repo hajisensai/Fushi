@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -1576,9 +1577,12 @@ mixin DictionaryPageMixin {
         DictionaryPopupLayer(
           // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
           shortcutRouting: DictionaryPopupShortcutRouting.stack,
-          onLookupMined: (Map<String, String> fields, MinePopupResult result) {
-            final LookupMinedCard? card = result.lookupMinedCard(fields);
-            if (card != null) controller.noteLookupMined(entry, card);
+          onLookupMined: () {
+            final DictionaryPopupLookup lookup = controller.lookupOf(entry);
+            return (Map<String, String> fields, MinePopupResult result) {
+              final LookupMinedCard? card = result.lookupMinedCard(fields);
+              if (card != null) controller.noteLookupMined(lookup, card);
+            };
           },
           result: entry.result,
           restoreScrollTop: entry.restoreScrollTop,
@@ -1760,21 +1764,22 @@ mixin DictionaryPageMixin {
           // （主窗查词宿主补出自那一行原文的例句，反馈 1Mwaro8UTC）。
           onMineEntry: (Map<String, String> fields) =>
               onMineEntry(miningFieldsForLayer(index, controller, fields)),
-          onMineAccepted: () {
-            if (!mounted) return;
-            applyAfterMiningPopupAction(
-              afterMiningPopupAction,
-              dropPauseMark: dropLookupPauseMark,
-              closeAll: () => onPop(0),
-            );
-          },
+          mineSettlement: MineSettlement(
+            captureOrigin: () => controller.captureLookupOnScreen(entry),
+            onAccepted: () {
+              if (!mounted) return;
+              applyAfterMiningPopupAction(
+                afterMiningPopupAction,
+                dropPauseMark: dropLookupPauseMark,
+                closeAll: () => onPop(0),
+              );
+            },
+          ),
           onUpdateEntry: (AnkiNoteHandle note, Map<String, String> fields) =>
               onUpdateEntry(
                 note,
                 miningFieldsForLayer(index, controller, fields),
               ),
-          // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
-          isSessionOnScreen: () => controller.isEntryOnScreen(entry),
           // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。结果来自
           // 别的设备（[popupResourceSource] 非 null，如手机遥控电脑制卡）时卡片落在
           // 那台设备、用它的 Anki 配置，本机的切换对卡片不起作用，不显示。

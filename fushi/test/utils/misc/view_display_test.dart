@@ -2,6 +2,9 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
+// tests-for-changes: ci/patches/hosted/liquid_glass_widgets-1.30.0/**
+
+import 'dart:io';
 import 'dart:ui' show Display, FlutterView, PlatformDispatcher;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -9,13 +12,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_video_hosting_default.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 import 'package:fushi/src/utils/misc/view_display.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show
+        AdaptiveLiquidGlassLayer,
+        GlassAdaptiveScope,
+        GlassQuality,
+        LiquidGlassLayer;
+// 库不导出渲染对象；要读的是它最后拿到的刷新率。
+// ignore: implementation_imports
+import 'package:liquid_glass_widgets/src/engine/liquid_glass_layer.dart'
+    show RenderLiquidGlassLayer;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/product_source_roots.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_mask.dart';
 import '../../helpers/unlisted_display_view.dart';
 
-/// BUG-6232：读「窗口在哪块显示器上」只经 `view_display.dart`。
+/// BUG-6232：读「窗口在哪块显示器上」只经 `view_display.dart`（玻璃库不能反向依赖 app，
+/// 补丁在库内另有一份同语义的 `lib/src/utils/view_display.dart`）。
 void main() {
   final FakeDisplay small = FakeDisplay(
     size: const Size(1920, 1080),
@@ -138,6 +153,59 @@ void main() {
         expect(known.isEmpty, isFalse);
         expect(webVideoHeight, known.height);
       });
+
+      testWidgets('高级档玻璃层照常建出来，刷新率取已知显示器', (WidgetTester tester) async {
+        // 测试引擎不是 Impeller，不打开这个开关就建不到真机走的那棵树。
+        LiquidGlassLayer.debugShaderFilterSupported = true;
+        addTearDown(() => LiquidGlassLayer.debugShaderFilterSupported = null);
+        final TestDisplay known = tester.platformDispatcher.displays.single
+          ..refreshRate = 144;
+        addTearDown(known.resetRefreshRate);
+        const Key content = ValueKey<String>('glass-content');
+        await tester.pumpWidget(
+          View(
+            view: UnlistedDisplayView(tester.view, mode: mode),
+            child: const MaterialApp(
+              home: AdaptiveLiquidGlassLayer(
+                quality: GlassQuality.premium,
+                child: SizedBox(key: content),
+              ),
+            ),
+          ),
+          wrapWithView: false,
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(content), findsOneWidget);
+        expect(
+          tester.allRenderObjects
+              .whereType<RenderLiquidGlassLayer>()
+              // 不带渲染对象的组件会报出同一个下层对象。
+              .toSet()
+              .single
+              .displayRefreshRate,
+          144,
+        );
+      });
+
+      testWidgets('GlassAdaptiveScope 挂载与窗口度量变化都不抛', (
+        WidgetTester tester,
+      ) async {
+        const Key content = ValueKey<String>('scoped-content');
+        await tester.pumpWidget(
+          View(
+            view: UnlistedDisplayView(tester.view, mode: mode),
+            child: const MaterialApp(
+              home: GlassAdaptiveScope(child: SizedBox(key: content)),
+            ),
+          ),
+          wrapWithView: false,
+        );
+        expect(tester.takeException(), isNull);
+        tester.binding.handleMetricsChanged();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(content), findsOneWidget);
+      });
     });
   }
 
@@ -182,6 +250,32 @@ void main() {
         reason:
             '显示器不在引擎的表里时 FlutterView.display 会抛，改用 displayOfView / '
             'displayRefreshRateOfView / displaySizeOfView',
+      );
+    });
+
+    test('打过补丁的玻璃库只有它自己的 view_display.dart 读它', () {
+      // 扫编进 app 的完整副本（上游归档 + 补丁），不只扫补丁目录：上游没被补丁盖住的文件、
+      // 升级后新出现的裸读也要红。
+      const String root =
+          '../.dart_tool/fushi_patched/liquid_glass_widgets/lib';
+      final List<File> sources = <File>[
+        for (final File f in Directory(
+          root,
+        ).listSync(recursive: true).whereType<File>())
+          if (f.path.endsWith('.dart')) f,
+      ];
+      expect(sources.length, greaterThan(100), reason: '扫描面空了');
+      final List<String> offenders = <String>[
+        for (final File f in sources)
+          if (directRead.hasMatch(maskCommentsAndStrings(f.readAsStringSync())))
+            f.path.replaceAll(r'\', '/').substring(root.length + 1),
+      ];
+      expect(
+        offenders,
+        <String>['src/utils/view_display.dart'],
+        reason:
+            '升级 liquid_glass_widgets 后把新的裸读一并换成库内的 displayRefreshRateOfView'
+            '（ci/patches/hosted/liquid_glass_widgets-<版本>/）',
       );
     });
   });

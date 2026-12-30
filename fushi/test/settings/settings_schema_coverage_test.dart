@@ -1397,7 +1397,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/reader/reader_popup_scroll_dismiss_wiring_test.dart',
   // 拍板台 8ldy3d8XFA：「制卡后行为」按模块单选（取代 q16Apecgbg 的全局开关）。与上面
   // 两项同一条 MediaSource 偏好通道，harness 里观测不到写穿；生效点是制卡回调落地后的
-  // 关栈 + 是否续播（DictionaryPopupLayer.onMineAccepted），由专项行为测试、按模块解析的纯
+  // 关栈 + 是否续播（DictionaryPopupLayer.mineSettlement），由专项行为测试、按模块解析的纯
   // 函数测试与两条车道接线守卫覆盖。模块行随模块开关可见，harness 里不一定都出现。
   'lookup/After creating a card in novels':
       'test/pages/close_popup_after_mining_test.dart',

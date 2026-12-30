@@ -19,6 +19,9 @@ class _ScreenSaver implements DBusRemoteObject {
   Completer<void>? gate;
   bool failing = false;
 
+  /// 每次失败返回时叫一下。
+  void Function()? onFailed;
+
   @override
   Future<DBusMethodSuccessResponse> callMethod(
     String? interface,
@@ -32,6 +35,7 @@ class _ScreenSaver implements DBusRemoteObject {
     calls.add(name);
     await gate?.future;
     if (failing) {
+      onFailed?.call();
       throw DBusMethodResponseException(
         DBusMethodErrorResponse('org.freedesktop.DBus.Error.ServiceUnknown'),
       );
@@ -116,6 +120,42 @@ void main() {
     expect(screenSaver.inhibitors, isEmpty);
   });
 
+  test('失败的申请还在路上时又有人要：马上再试，不等下一次变化', () async {
+    screenSaver
+      ..failing = true
+      ..gate = Completer<void>();
+    final Wakelock a = Wakelock()..enable();
+    await settle();
+    final Wakelock b = Wakelock()..enable();
+    final Completer<void> gate = screenSaver.gate!;
+    screenSaver.gate = null;
+    // 第一次调用失败返回，之后服务恢复。
+    gate.complete();
+    screenSaver.onFailed = () => screenSaver.failing = false;
+    await settle();
+    expect(screenSaver.inhibitors, hasLength(1));
+    a.disable();
+    b.disable();
+    await settle();
+    expect(screenSaver.inhibitors, isEmpty);
+  });
+
+  test('撤销失败之后再启用：先撤掉旧的，不泄漏', () async {
+    final Wakelock a = Wakelock()..enable();
+    await settle();
+    screenSaver.failing = true;
+    a.disable();
+    await settle();
+    expect(screenSaver.inhibitors, hasLength(1));
+    screenSaver.failing = false;
+    a.enable();
+    await settle();
+    expect(screenSaver.inhibitors, hasLength(1));
+    a.disable();
+    await settle();
+    expect(screenSaver.inhibitors, isEmpty);
+  });
+
   test('启动对齐：没人需要时也向平台说一次关', () async {
     final List<bool> told = <bool>[];
     wakelockPlusPlatformInstance = _Recording(told);
@@ -154,7 +194,7 @@ void main() {
     testWidgets('开书再返回：没有残留', (WidgetTester tester) async {
       await pumpApp(tester);
       MediaSessionWakelock.holdUntilClosed(
-        navigator.currentState!.push(_route()),
+        navigator.currentState!.push<void>(_route()),
         enable: true,
       );
       await tester.pumpAndSettle();
@@ -167,12 +207,12 @@ void main() {
     testWidgets('换卷替换路由：旧书收尾不会关掉新书的常亮', (WidgetTester tester) async {
       await pumpApp(tester);
       MediaSessionWakelock.holdUntilClosed(
-        navigator.currentState!.push(_route()),
+        navigator.currentState!.push<void>(_route()),
         enable: true,
       );
       await tester.pumpAndSettle();
       MediaSessionWakelock.holdUntilClosed(
-        navigator.currentState!.pushReplacement(_route()),
+        navigator.currentState!.pushReplacement<void, void>(_route()),
         enable: true,
       );
       await tester.pumpAndSettle();
@@ -186,7 +226,7 @@ void main() {
       await pumpApp(tester);
       final Route<void> route = _route();
       MediaSessionWakelock.holdUntilClosed(
-        navigator.currentState!.push(route),
+        navigator.currentState!.push<void>(route),
         enable: true,
       );
       await tester.pumpAndSettle();
@@ -201,7 +241,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(screenSaver.calls, isEmpty, reason: '设置页自己不需要常亮');
       MediaSessionWakelock.holdUntilClosed(
-        navigator.currentState!.push(_route()),
+        navigator.currentState!.push<void>(_route()),
         enable: false,
       );
       await tester.pumpAndSettle();

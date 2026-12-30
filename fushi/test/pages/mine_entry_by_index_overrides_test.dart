@@ -60,7 +60,7 @@ void main() {
           result: makeResult('語'),
           host: testPopupHost(
             mining: PopupMiningBridge(
-              isSessionOnScreen: null,
+              settlement: null,
               onDuplicateCheck: null,
               onOverwriteTargetNoteId: null,
               onOpenInAnki: null,

@@ -212,12 +212,35 @@ frost 会把 `frostWeight` 写进 alpha，真背景的 alpha 落在 `[min(w, 1/w
   物理（先展开后滚动、顶端不回弹）与 `glass_modal_sheet_state.dart` 的到顶、越界判断都用它；
 - `glass_modal_sheet_mechanics.dart`：没到最高档时，下拉也先问内容上面还有没有东西，有就归内容；这一次
   手势归了内容之后上下都能滚（`contentOwnsDrag`），中途改向不会卡死；
+- `glass_modal_sheet_state.dart`：「内容」只认手指按下点所在的、会接这次竖拖的最内层滚动体
+  （`_scrollableUnder`）。上游看的是整个弹层最近一次上报的度量，不管手指在哪：对话列表上面还有前文时，
+  在标题行、输入栏下拉也被判给列表，既不滚也不收；消息里的可选文本、输入框各自带一个滚动体，谁最后上报
+  还会盖掉列表的度量。按在滚动体之外，手势始终归弹层；
 - `glass_modal_sheet_state.dart`：内容滚到顶、把手势交还弹层时从当前手指位置起算，弹层不会一下跳过内容
   已经滚掉的那段。
 
 影响范围：两套设计系统窄屏的全部库弹层。正序列表停在顶端时与上游一致；正序列表在半屏档仍停在中间时，
-下拉先滚回顶端再收起（上游注释写的就是这个意图）。无原生改动。
+下拉先滚回顶端再收起（上游注释写的就是这个意图）。全高档在滚动体之外上拉，弹层
+有橡皮筋回弹（上游没有反应）。无原生改动。
 
 回归测试：`fushi/test/widgets/adaptive_modal_sheet_reversed_list_test.dart`。
 
-**删除条件**：上游按 `axisDirection` 判断内容顶端、并在半屏档先让内容滚完后，升级并删除这三个文件与本节。
+**删除条件**：上游按 `axisDirection` 判断内容顶端、按手指所在的滚动体判归属、并在半屏档先让内容滚完后，升级并删除这三个文件与本节。
+
+# Fushi：显示器不在引擎表里时不抛
+
+`FlutterView.display` 拿视图的 displayId 查引擎的显示器表，查不到就抛（debug `assert`、release 空断言）；
+显示器休眠、插拔、远程桌面切换后视图可能暂时对不上表（BUG-6232）。库有两处裸读它的刷新率：
+高级档玻璃层在 build 里读，抛了整块玻璃连同内容变成错误占位；`GlassAdaptiveScope` 在挂载和窗口度量变化时读。
+
+改法：新增 `lib/src/utils/view_display.dart` 的 `displayRefreshRateOfView`，查不到时退到已知显示器里最大的
+一块，一块都没有或读数无效时按 60 Hz，只接这个 getter 自己的两种「查不到」；语义与应用的
+`fushi/lib/src/utils/misc/view_display.dart` 一致（库不能反向依赖应用，所以各有一份）。
+`lib/src/engine/liquid_glass_layer.dart` 与 `lib/widgets/shared/glass_adaptive_scope.dart` 改用它。
+`LiquidGlassLayer` 另加测试开关 `debugShaderFilterSupported`：测试引擎不是 Impeller，不开就建不到真机走的那棵树。
+
+影响范围：只在显示器查不到时有变化。无原生改动。
+
+回归测试：`fushi/test/utils/misc/view_display_test.dart`（含守卫：整个库只有那一个文件读 `display`）。
+
+**删除条件**：Flutter 让 `FlutterView.display` 查不到时不抛，或上游自己兜住这两处后，升级并删除这三个文件与本节。

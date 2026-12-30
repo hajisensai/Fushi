@@ -53,9 +53,17 @@ class _GlassModalSheetState extends State<GlassModalSheet>
   final GestureArena _gestureArena = GestureArena();
   final ScrollController _scrollController = ScrollController();
 
-  /// Latest vertical metrics seen from the content subtree, including content
-  /// scrolling on a [ScrollController] of its own.
-  ScrollMetrics? _contentMetrics;
+  /// The vertical scrollables seen inside the sheet, whichever
+  /// [ScrollController] they scroll on, each as the context its notifications
+  /// come from ([ScrollContext.notificationContext]). Contexts rather than
+  /// metrics: what a drag meets is asked of the live scrollable under the
+  /// finger, never of whichever one last reported.
+  final Set<BuildContext> _contentScrollables = {};
+
+  /// The scrollable the current touch went down on and that would answer a
+  /// vertical drag there, or null when the touch is on none — a title row, an
+  /// input bar — and so belongs to the sheet alone. See [_scrollableUnder].
+  BuildContext? _touchedScrollable;
 
   /// Physics below the topmost detent. One instance for the sheet's lifetime,
   /// so rebuilding the sheet never looks like a physics change.
@@ -181,14 +189,6 @@ class _GlassModalSheetState extends State<GlassModalSheet>
     if (widget.controller != oldWidget.controller) {
       oldWidget.controller?._detach(this);
       widget.controller?._attach(this);
-    }
-
-    // Metrics outlive the scrollable that sent them. New content may have no
-    // scrollable at all, and stale metrics reporting it scrolled would hand
-    // downward drags to something that no longer exists, leaving the sheet
-    // unable to collapse.
-    if (widget.child != oldWidget.child) {
-      _contentMetrics = null;
     }
 
     final oldGeometry = _measuredGeometry;
@@ -572,6 +572,7 @@ class _GlassModalSheetState extends State<GlassModalSheet>
     // even from buttons or interactive children.
     _gestureArena.beginPointer(
         event.position.dy, event.position.dx, _currentPosition, event.kind);
+    _touchedScrollable = _scrollableUnder(event.position);
     if (_geometry.fitsContent) {
       _fitted.pointer = event.pointer;
       // A resize can be halfway to the measured height. The visible sheet
@@ -626,40 +627,55 @@ class _GlassModalSheetState extends State<GlassModalSheet>
     return scale.isFinite && scale > 0 ? scale : 1.0;
   }
 
-  void _recordContentMetrics(ScrollMetrics metrics) {
-    if (axisDirectionToAxis(metrics.axisDirection) != Axis.vertical) return;
-    _contentMetrics = metrics;
-  }
-
-  /// Whether anything inside the sheet can scroll.
-  ///
-  /// Content is free to keep a controller of its own, which the sheet's
-  /// controller cannot see — without the observed metrics the sheet would read
-  /// that as "no scrollable" and claim every drag.
-  bool get _hasScrollClients =>
-      _scrollController.hasClients || _contentCanScroll;
-
-  /// Whether the observed content has somewhere to scroll to. Content that
-  /// fits its viewport must leave the drag with the sheet, which still has its
-  /// rubber-band to play.
-  bool get _contentCanScroll {
-    final ScrollMetrics? metrics = _contentMetrics;
-    return metrics != null && metrics.maxScrollExtent > metrics.minScrollExtent;
-  }
-
-  /// Whether there is content above the viewport's visual top, so a downward
-  /// drag belongs to the content before it belongs to the sheet.
-  bool get _canScrollListUp {
-    if (_scrollController.positions.any(
-      (position) =>
-          position.hasPixels &&
-          position.hasContentDimensions &&
-          _hasContentAbove(position),
-    )) {
-      return true;
+  void _recordContentScrollable(ScrollMetrics metrics, BuildContext? context) {
+    if (context == null || metrics.axis != Axis.vertical) return;
+    if (_contentScrollables.add(context)) {
+      _contentScrollables.removeWhere((context) => !context.mounted);
     }
-    final ScrollMetrics? metrics = _contentMetrics;
-    return metrics != null && _hasContentAbove(metrics);
+  }
+
+  /// The innermost scrollable at [globalPosition] that takes a vertical drag,
+  /// as the gesture arena would pick it: one that has nothing to scroll (a
+  /// selectable paragraph, a text field whose text fits) refuses the drag and
+  /// leaves it to the one around it.
+  ///
+  /// Hit-tested rather than compared by rectangle, so content that is covered,
+  /// clipped or offstage is not mistaken for what the finger is on.
+  BuildContext? _scrollableUnder(Offset globalPosition) {
+    final RenderObject? sheet = context.findRenderObject();
+    if (sheet is! RenderBox || !sheet.hasSize) return null;
+    final scrollables = <RenderObject, BuildContext>{};
+    for (final scrollable in _contentScrollables) {
+      final RenderObject? renderObject =
+          scrollable.mounted ? scrollable.findRenderObject() : null;
+      if (renderObject != null) scrollables[renderObject] = scrollable;
+    }
+    if (scrollables.isEmpty) return null;
+    final result = BoxHitTestResult();
+    sheet.hitTest(result, position: sheet.globalToLocal(globalPosition));
+    // The path runs from the innermost target outwards.
+    for (final entry in result.path) {
+      final scrollable = scrollables[entry.target];
+      if (scrollable != null && _draggablePosition(scrollable) != null) {
+        return scrollable;
+      }
+    }
+    return null;
+  }
+
+  /// The live position of [scrollable], or null while it wouldn't answer a
+  /// drag. Looked up afresh each time: the sheet changes its content's scroll
+  /// physics at the top detent, and a [Scrollable] then replaces its position.
+  static ScrollPosition? _draggablePosition(BuildContext? scrollable) {
+    if (scrollable == null || !scrollable.mounted) return null;
+    final position =
+        scrollable.findAncestorStateOfType<ScrollableState>()?.position;
+    return position != null &&
+            position.hasPixels &&
+            position.hasContentDimensions &&
+            position.physics.shouldAcceptUserOffset(position)
+        ? position
+        : null;
   }
 
   void _onPointerMove(PointerMoveEvent event) {
@@ -677,6 +693,10 @@ class _GlassModalSheetState extends State<GlassModalSheet>
       return;
     }
 
+    // Only what is under the finger competes with the sheet. Content that
+    // fits its viewport doesn't either: the drag stays with the sheet, which
+    // still has its rubber-band to play.
+    final touchedPosition = _draggablePosition(_touchedScrollable);
     final phaseBefore = _gestureArena.phase;
     final shouldClaim = _gestureArena.evaluateMove(
       event.position.dy,
@@ -684,8 +704,11 @@ class _GlassModalSheetState extends State<GlassModalSheet>
       _currentState,
       _geometry.maxState,
       10.0,
-      hasScrollClients: _hasScrollClients,
-      canScrollListUp: _canScrollListUp,
+      hasScrollClients: touchedPosition != null,
+      // Content above the viewport's visual top takes a downward drag before
+      // the sheet does.
+      canScrollListUp:
+          touchedPosition != null && _hasContentAbove(touchedPosition),
       atTopDetent: _contentScrollProgress > _kTopDetentThreshold,
     );
 
@@ -1495,15 +1518,17 @@ class _GlassModalSheetState extends State<GlassModalSheet>
         );
 
         // ScrollMetricsNotification covers content that has not been dragged
-        // yet, so the first drag already knows whether the content can scroll.
+        // yet, so the first drag already knows the scrollables it can land on.
         result = NotificationListener<ScrollMetricsNotification>(
           onNotification: (notification) {
-            _recordContentMetrics(notification.metrics);
+            _recordContentScrollable(
+                notification.metrics, notification.context);
             return false;
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
-              _recordContentMetrics(notification.metrics);
+              _recordContentScrollable(
+                  notification.metrics, notification.context);
               return false;
             },
             child: result,

@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi_anki/fushi_anki.dart'
@@ -1224,9 +1225,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       child: DictionaryPopupLayer(
         // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
         shortcutRouting: DictionaryPopupShortcutRouting.stack,
-        onLookupMined: (Map<String, String> fields, MinePopupResult result) {
-          final LookupMinedCard? card = result.lookupMinedCard(fields);
-          if (card != null) _popup.noteLookupMined(item, card);
+        onLookupMined: () {
+          final DictionaryPopupLookup lookup = _popup.lookupOf(item);
+          return (Map<String, String> fields, MinePopupResult result) {
+            final LookupMinedCard? card = result.lookupMinedCard(fields);
+            if (card != null) _popup.noteLookupMined(lookup, card);
+          };
         },
         result: item.result,
         restoreScrollTop: item.restoreScrollTop,
@@ -1387,17 +1391,18 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         onMineEntry: cardCreationEnabled
             ? onMineFromPopup
             : _mineBlockedByModuleGate,
-        onMineAccepted: () {
-          if (!mounted) return;
-          applyAfterMiningPopupAction(
-            afterMiningPopupAction,
-            dropPauseMark: dropLookupPauseMark,
-            closeAll: clearDictionaryResult,
-          );
-        },
+        mineSettlement: MineSettlement(
+          captureOrigin: () => _popup.captureLookupOnScreen(item),
+          onAccepted: () {
+            if (!mounted) return;
+            applyAfterMiningPopupAction(
+              afterMiningPopupAction,
+              dropPauseMark: dropLookupPauseMark,
+              closeAll: clearDictionaryResult,
+            );
+          },
+        ),
         onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
-        // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
-        isSessionOnScreen: () => _popup.isEntryOnScreen(item),
         // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。
         showMiningTargetSwitch: cardCreationEnabled,
         // TODO-948②：阅读器/有声书弹窗收藏按钮接线（视频走 mixin，不经此处）。

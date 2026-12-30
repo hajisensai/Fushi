@@ -72,6 +72,34 @@ void main() {
     expect(flushed, <String>['1', '2', '3', '4', '5']);
   });
 
+  test('FileFlushBatch：onFlushed 在一批落盘之后拿到这一批，有失败就不调', () async {
+    final List<String> flushed = <String>[];
+    final List<List<String>> landed = <List<String>>[];
+    final FileFlushBatch batch = FileFlushBatch(
+      flush: (String path) async {
+        if (path == 'bad') throw const FileSystemException('EIO');
+        flushed.add(path);
+      },
+      onFlushed: (List<String> paths) async {
+        expect(flushed, containsAll(paths));
+        landed.add(paths);
+      },
+      maxFiles: 2,
+    );
+    await batch.add('1', 1);
+    await batch.add('2', 1);
+    await batch.add('3', 1);
+    await batch.drain();
+    await batch.drain();
+    expect(landed, <List<String>>[
+      <String>['1', '2'],
+      <String>['3'],
+    ]);
+    await batch.add('4', 1);
+    await expectLater(batch.add('bad', 1), throwsA(isA<FileSystemException>()));
+    expect(landed, hasLength(2));
+  });
+
   test('FileFlushBatch：一个失败也等全批结束再抛', () async {
     int finished = 0;
     final FileFlushBatch batch = FileFlushBatch(
@@ -91,5 +119,6 @@ void main() {
   test('syncDirectoriesToDisk：真目录能刷，不存在的目录不抛', () async {
     await syncDirectoriesToDisk(<String>[tmp.path, p.join(tmp.path, 'gone')]);
     await syncDirectoriesToDisk(const <String>[]);
+    syncDirectoriesToDiskSync(<String>[tmp.path, p.join(tmp.path, 'gone')]);
   });
 }

@@ -65,7 +65,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
   - **初始化流程** (`initialise()`): PackageInfo → 目录创建 → Drift DB 打开 → 偏好加载 → Profile 确保 → 词典缓存 → 媒体历史 → 主题调色板 → 语言/格式/增强/快捷操作注册 → 搜索预热
   - **词典搜索** (`searchDictionary()`): emoji/标点/孤立代理项清洗 → 缓存查找 → FushiDicts FFI lookup → 结果构建
   - **词典导入** (`importDictionary()` / `importDictionaryFromDirectory()`): 格式自动检测(zip/dsl/mdx) → hoshidicts FFI 导入 → 资源目录写入 → 词典类型检测(term/freq/pitch/kanji)
-  - **媒体管理** (`openMedia()` / `closeMedia()`): 沉浸模式 → 自适应路由 → wakelock → 音频服务
+  - **媒体管理** (`openMedia()` / `closeMedia()`): 沉浸模式 → 自适应路由 → 音频服务；屏幕常亮不在这两步里开关，由打开媒体的那条路由持有（`MediaSessionWakelock.holdUntilClosed`），路由关闭时释放
   - **子系统委托**: 主题 → `ThemeNotifier`，偏好 → `PreferencesRepository`，历史 → `MediaHistoryRepository`，词典 → `DictionaryRepository`
   - **弹窗词典入口** (`initialiseForDictionaryPopup()`): 精简初始化路径（跳过 MediaSource、QuickAction）
 - `CreatorModel` -- 卡片创建器状态。

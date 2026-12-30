@@ -327,7 +327,7 @@ void main() {
           bodyBytes: utf8.encode(
             '{"type":"error","error":{"message":"output_config: Extra inputs are not permitted"}}',
           ),
-          sentFields: const <String>{'model', 'output_config'},
+          sentReasoning: true,
           retryAfterHeader: null,
           now: DateTime(2026),
         ).message,

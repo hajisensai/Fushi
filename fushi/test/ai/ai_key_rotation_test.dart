@@ -139,7 +139,7 @@ void main() {
         classifyAiHttpFailure(
           statusCode: status,
           bodyBytes: utf8.encode(body),
-          sentFields: const <String>{},
+          sentReasoning: false,
           retryAfterHeader: retryAfter,
           now: now,
         );

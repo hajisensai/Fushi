@@ -2685,7 +2685,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               },
                             ),
                             mining: PopupMiningBridge(
-                              isSessionOnScreen: null,
+                              settlement: null,
                               // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
                               // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
                               // 释义点出来的词，源文本那句不是它的语境。
@@ -3663,7 +3663,7 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
             onLinkClick: lookupLinkText,
           ),
           mining: PopupMiningBridge(
-            isSessionOnScreen: null,
+            settlement: null,
             onMineEntry: page.onMineEntry,
             onUpdateEntry: page.onUpdateEntry,
             onDuplicateCheck: page.checkDuplicate,

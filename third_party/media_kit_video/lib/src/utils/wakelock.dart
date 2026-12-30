@@ -48,27 +48,54 @@ class Wakelock {
   static bool? _applied;
   static bool _reconciling = false;
 
+  /// Bumped by every request, so that a failed call can tell whether something
+  /// changed while it was in flight.
+  static int _requests = 0;
+
+  /// A disable failed: the platform may still hold the screen on through an
+  /// inhibitor that the next enable would overwrite and leak.
+  static bool _releaseOwed = false;
+
   /// Never throws: a failure (e.g. a Linux session without the ScreenSaver D-Bus
-  /// service) is logged and retried on the next change.
+  /// service) is logged and retried on the next change, including one that came
+  /// in while the failing call was in flight.
   static Future<void> _reconcile() async {
+    _requests++;
     if (_reconciling) return;
     _reconciling = true;
     try {
       while (_applied != _holders.isNotEmpty) {
         final bool target = _holders.isNotEmpty;
-        try {
-          await WakelockPlus.toggle(enable: target);
-        } catch (e) {
-          _applied = null;
-          debugPrint(
-            'Wakelock: ${target ? 'enable' : 'disable'} failed: $e',
-          );
-          return;
+        final int seen = _requests;
+        if (target && _releaseOwed) {
+          // One more try to give the old inhibitor back. If the service refuses
+          // again it no longer knows that inhibitor (it was restarted), so
+          // there is nothing left to leak.
+          await _tell(false);
+          _releaseOwed = false;
+          continue;
         }
-        _applied = target;
+        if (await _tell(target)) {
+          _applied = target;
+          _releaseOwed = false;
+          continue;
+        }
+        _applied = null;
+        if (!target) _releaseOwed = true;
+        if (_requests == seen) return;
       }
     } finally {
       _reconciling = false;
+    }
+  }
+
+  static Future<bool> _tell(bool enable) async {
+    try {
+      await WakelockPlus.toggle(enable: enable);
+      return true;
+    } catch (e) {
+      debugPrint('Wakelock: ${enable ? 'enable' : 'disable'} failed: $e');
+      return false;
     }
   }
 
@@ -78,5 +105,6 @@ class Wakelock {
     _holders.clear();
     _applied = null;
     _reconciling = false;
+    _releaseOwed = false;
   }
 }

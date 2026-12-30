@@ -7,6 +7,7 @@ import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/overlay_window_channel.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
@@ -25,7 +26,9 @@ class _UntouchedModel implements AppModel {
 Future<int> _mine(
   Map<String, Object?> handled, {
   bool overwrite = false,
+  bool originGoneBeforeLanding = false,
 }) async {
+  bool originOnScreen = true;
   int accepted = 0;
   const Map<String, String> fields = <String, String>{
     'expression': '猫',
@@ -49,8 +52,16 @@ Future<int> _mine(
         ({
           required Map<String, String> fields,
           AnkiNoteHandle? updateNote,
-        }) async => handled,
-    onMineAccepted: () => accepted++,
+        }) async {
+          // 制卡在途时用户关掉那张卡、查了下一个词。
+          if (originGoneBeforeLanding) originOnScreen = false;
+          return handled;
+        },
+    mineSettlement: MineSettlement(
+      captureOrigin: () =>
+          () => originOnScreen,
+      onAccepted: () => accepted++,
+    ),
   );
   await replied.future.timeout(const Duration(seconds: 10));
   await Future<void>.delayed(Duration.zero);
@@ -179,6 +190,19 @@ void main() {
       }, overwrite: true),
       0,
     );
+  });
+
+  test('收下时发起的那张卡已不在屏上 -> 不触发（BUG-6908）', () async {
+    for (final bool overwrite in <bool>[true, false]) {
+      expect(
+        await _mine(
+          <String, Object?>{'ankiConnect': true, 'noteId': 7},
+          overwrite: overwrite,
+          originGoneBeforeLanding: true,
+        ),
+        0,
+      );
+    }
   });
 
   test('失败 -> 不触发', () async {

@@ -7,6 +7,7 @@ import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -1240,9 +1241,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
-      onLookupMined: (Map<String, String> fields, MinePopupResult result) {
-        final LookupMinedCard? card = result.lookupMinedCard(fields);
-        if (card != null) _popup.noteLookupMined(entry, card);
+      onLookupMined: () {
+        final DictionaryPopupLookup lookup = _popup.lookupOf(entry);
+        return (Map<String, String> fields, MinePopupResult result) {
+          final LookupMinedCard? card = result.lookupMinedCard(fields);
+          if (card != null) _popup.noteLookupMined(lookup, card);
+        };
       },
       // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
       // BUG-5968），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
@@ -1358,21 +1362,22 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                   (Map<String, String> edited) => onUpdateEntry(note, edited),
                 ),
       // 「制卡后行为」听查词那一行（[lookupHostModule]）。伴屏里嵌着的是常驻面板，没有
-      // 弹窗可关，不接。
-      onMineAccepted: widget.embedded
-          ? null
-          : () {
-              if (!mounted || !_popup.isEntryOnScreen(entry)) return;
-              applyAfterMiningPopupAction(
-                afterMiningPopupAction,
-                dropPauseMark: dropLookupPauseMark,
-                closeAll: () => unawaited(_close()),
-              );
-            },
+      // 弹窗可关，收下后不动它。
+      mineSettlement: MineSettlement(
+        captureOrigin: () => _popup.captureLookupOnScreen(entry),
+        onAccepted: widget.embedded
+            ? null
+            : () {
+                if (!mounted) return;
+                applyAfterMiningPopupAction(
+                  afterMiningPopupAction,
+                  dropPauseMark: dropLookupPauseMark,
+                  closeAll: () => unawaited(_close()),
+                );
+              },
+      ),
       // 反馈 uEnwXmBIR0：应用外查词窗给「编辑例句后制卡」（编辑框就在本窗口弹）。
       preMineSentenceEdit: true,
-      // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
-      isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
       onDuplicateCheck: checkDuplicate,
       onOverwriteTargetNoteId: findOverwriteTargetNote,
       onCopySentence: copySentenceHandlerForLayer(index, _popup),

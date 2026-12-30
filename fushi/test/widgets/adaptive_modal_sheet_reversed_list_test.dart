@@ -1,11 +1,15 @@
 // 反馈 lst0PzQjgG：手机上翻看 AI 长回复，面板被收起。底部弹层按像素轴判断「内容到顶」，
 // 倒序列表（FushiLatestList，停在最新一条时像素为 0）往回看被当成下拉关闭。
 // 反馈 znCfif_38K：弹层停在全高档时贴底的输入栏被屏幕底边切掉。
+// 归谁看手指按下点所在的滚动体：标题行、输入栏不在列表里，在那里下拉始终收起弹层。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_latest_list.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +17,7 @@ const Size _window = Size(400, 800);
 const double _halfTop = 800 * 0.45;
 const double _fullTop = 800 * 0.08;
 const Key _bodyKey = ValueKey<String>('sheet-body');
+const Key _headerKey = ValueKey<String>('sheet-header');
 const Key _composerKey = ValueKey<String>('sheet-composer');
 
 Future<void> _open(
@@ -20,6 +25,8 @@ Future<void> _open(
   required bool glassDesign,
   required Widget list,
   double bottomInset = 0,
+  bool header = false,
+  Widget composer = const SizedBox(height: 40),
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = _window;
@@ -45,8 +52,14 @@ Future<void> _open(
                   builder: (BuildContext _) => Column(
                     key: _bodyKey,
                     children: <Widget>[
+                      if (header)
+                        const SizedBox(
+                          key: _headerKey,
+                          height: 60,
+                          child: Center(child: Text('title')),
+                        ),
                       Expanded(child: list),
-                      const SizedBox(key: _composerKey, height: 40),
+                      KeyedSubtree(key: _composerKey, child: composer),
                     ],
                   ),
                 ),
@@ -201,6 +214,85 @@ void main() {
           }
         }
         expect(find.byKey(_bodyKey), findsNothing);
+      });
+
+      // 列表停在最新一条，上面全是前文；手指不在列表里，前文与这次下拉无关。
+      for (final (String where, Key key) in <(String, Key)>[
+        ('标题行', _headerKey),
+        ('输入栏', _composerKey),
+      ]) {
+        testWidgets('从$where下拉：半屏档关闭，全高档逐档收起，列表不动', (
+          WidgetTester tester,
+        ) async {
+          // 避开顶部 44 的拖动条区：标题行取下沿往里 8。
+          Offset grab() => key == _headerKey
+              ? tester.getRect(find.byKey(key)).bottomCenter -
+                    const Offset(0, 8)
+              : tester.getCenter(find.byKey(key));
+          Future<void> open() => _open(
+            tester,
+            glassDesign: glassDesign,
+            list: chatList(),
+            header: true,
+            composer: const FushiTextFieldControl(minLines: 1, maxLines: 4),
+          );
+
+          await open();
+          expect(chat.position.maxScrollExtent, greaterThan(1000));
+          expect(grab().dy - _sheetTop(tester), greaterThan(44));
+          await _drag(tester, grab(), 330);
+          expect(find.byKey(_bodyKey), findsNothing);
+
+          await open();
+          await _drag(tester, const Offset(200, 600), -400);
+          expect(_sheetTop(tester), closeTo(_fullTop, 12));
+          await _drag(tester, grab(), 260);
+          expect(_sheetTop(tester), closeTo(_halfTop, 12));
+          expect(chat.position.pixels, 0);
+          await _drag(tester, grab(), 330);
+          expect(find.byKey(_bodyKey), findsNothing);
+        });
+      }
+
+      testWidgets('真实消息（可选文本 / Markdown 各自带滚动体）：按在文字上往下拖仍是看前文', (
+        WidgetTester tester,
+      ) async {
+        await _open(
+          tester,
+          glassDesign: glassDesign,
+          header: true,
+          composer: const FushiTextFieldControl(minLines: 1, maxLines: 4),
+          list: FushiLatestList(
+            controller: chat,
+            itemCount: 40,
+            idAt: (int i) => i,
+            itemBuilder: (BuildContext context, int i) => i.isEven
+                ? FushiSelectableText('第 $i 条提问，按在这行字上往下拖')
+                : AiAgentMarkdown(
+                    text: '**第 $i 条回复**\n\n- 第一点\n- 第二点\n\n最后一段说明。',
+                    color: Colors.black,
+                  ),
+          ),
+        );
+        Offset onText() => find
+            .byType(EditableText)
+            .evaluate()
+            .map((Element e) {
+              final RenderBox box = e.renderObject! as RenderBox;
+              return box.localToGlobal(box.size.center(Offset.zero));
+            })
+            .firstWhere((Offset o) => o.dy > 460 && o.dy < 700);
+
+        await _drag(tester, onText(), 240);
+        expect(_sheetTop(tester), closeTo(_halfTop, 12));
+        expect(chat.position.pixels, greaterThan(180));
+
+        await _drag(tester, onText(), -400);
+        expect(_sheetTop(tester), closeTo(_fullTop, 12));
+        final double before = chat.position.pixels;
+        await _drag(tester, onText(), 200);
+        expect(_sheetTop(tester), closeTo(_fullTop, 12));
+        expect(chat.position.pixels, greaterThan(before + 150));
       });
 
       testWidgets('正序列表不变：顶端下拉关闭，滚下去之后下拉先滚回来', (WidgetTester tester) async {

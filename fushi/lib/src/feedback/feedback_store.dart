@@ -8,7 +8,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show copyFileToDisk;
+import 'package:fushi_core/fushi_core.dart'
+    show copyFileToDisk, syncDirectoriesToDisk;
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -346,8 +347,8 @@ class FeedbackPendingStore {
   }
 
   /// 把 [from]（另一处数据根的待传区）里的一个槽位**整项**并进本待传区：本体连同 `.type` /
-  /// `.name` 旁注一起复制（[from] 那份不动，由调用方整目录删）。[from] 里没有这个槽位返回
-  /// false。
+  /// `.name` 旁注一起复制（[from] 那份不动，由调用方整目录删，所以返回之前都已落盘）。
+  /// [from] 里没有这个槽位返回 false。
   ///
   /// 顺序同 [copyFile]：本体先复制成 `<槽位>.part`，旁注写完再 rename 成正式名，[scan] 看到
   /// 本体时旁注一定已齐；中途失败 / 崩溃留下的半成品由 [_deleteInterrupted] /
@@ -364,10 +365,11 @@ class FeedbackPendingStore {
     if (f.existsSync()) await f.delete();
     final File part = _partFile(id, slot);
     try {
-      await source.copy(part.path);
+      await copyFileToDisk(source, part.path);
       await _adoptSidecar(from._typeFile(id, slot), _typeFile(id, slot));
       await _adoptSidecar(from._nameFile(id, slot), _nameFile(id, slot));
       await part.rename(f.path);
+      await syncDirectoriesToDisk(<String>[f.parent.path, _root.path]);
       return true;
     } on Object {
       await _deleteInterrupted(id, slot);
@@ -378,7 +380,7 @@ class FeedbackPendingStore {
   /// [adoptSlot] 的一条旁注：源有就复制过来，源没有就删掉目标上残留的。
   static Future<void> _adoptSidecar(File source, File target) async {
     if (source.existsSync()) {
-      await source.copy(target.path);
+      await copyFileToDisk(source, target.path);
     } else if (target.existsSync()) {
       await target.delete();
     }

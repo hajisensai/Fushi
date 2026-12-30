@@ -34,17 +34,14 @@ bool _accepts(String model, {Uri? baseUrl}) => aiModelAcceptsReasoningEffort(
   model: model,
 );
 
-AiChatFailure _classify(
-  int status,
-  String body, {
-  Set<String> sentFields = const <String>{'model', 'reasoning_effort'},
-}) => classifyAiHttpFailure(
-  statusCode: status,
-  bodyBytes: utf8.encode(body),
-  sentFields: sentFields,
-  retryAfterHeader: null,
-  now: DateTime(2026, 11, 23),
-);
+AiChatFailure _classify(int status, String body, {bool sentReasoning = true}) =>
+    classifyAiHttpFailure(
+      statusCode: status,
+      bodyBytes: utf8.encode(body),
+      sentReasoning: sentReasoning,
+      retryAfterHeader: null,
+      now: DateTime(2026, 11, 23),
+    );
 
 void main() {
   group('aiModelAcceptsReasoningEffort', () {
@@ -443,20 +440,65 @@ void main() {
         "Function tools with reasoning_effort are not supported for some-model "
         "in /v1/chat/completions.";
 
-    test('归类只看真发过的字段', () {
+    test('归类只看这次发没发推理设置', () {
       final String body = jsonEncode(<String, Object?>{
         'error': <String, Object?>{'message': toolsRefused},
       });
       expect(
-        _classify(400, body, sentFields: <String>{'model', 'tools'}).message,
+        _classify(400, body, sentReasoning: false).message,
         kAiReasoningConflictCode,
       );
       expect(_classify(400, body).message, kAiReasoningUnsupportedCode);
-      // 发的是另一家协议的推理字段，点名的不是它。
+    });
+
+    // 没登记停批的话，自动整理会对每个条目再发一次注定被拒的请求。
+    test('两种推理拒绝都停掉整批', () {
+      expect(const AiChatFailure(kAiReasoningConflictCode).stopsBatch, isTrue);
       expect(
-        _classify(400, body, sentFields: <String>{'output_config'}).message,
-        kAiReasoningConflictCode,
+        const AiChatFailure(kAiReasoningUnsupportedCode).stopsBatch,
+        isTrue,
       );
+    });
+
+    // 「关闭」发的是 `thinking: disabled`，不是 `reasoning_effort`，但确实发了推理
+    // 设置：不能告诉用户「没有发送推理设置」。
+    test('推理「关闭」且端点认得开关 → reasoning_unsupported', () async {
+      final List<Map<String, Object?>> requests = <Map<String, Object?>>[];
+      final AiChatClient client = AiChatClient(
+        rateLimiter: AiRateLimiter(),
+        client: MockClient((http.Request request) async {
+          requests.add(
+            (jsonDecode(request.body) as Map).cast<String, Object?>(),
+          );
+          return http.Response(
+            '{"error":{"message":"$toolsRefused"}}',
+            400,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.close);
+      await expectLater(
+        client.complete(
+          provider: _provider(
+            model: 'deepseek-flash',
+            baseUrl: 'https://api.deepseek.com',
+            effort: AiReasoningEffort.off,
+          ),
+          messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+        ),
+        throwsA(
+          isA<AiChatFailure>().having(
+            (AiChatFailure f) => f.message,
+            'message',
+            kAiReasoningUnsupportedCode,
+          ),
+        ),
+      );
+      expect(requests.single['thinking'], <String, Object?>{
+        'type': 'disabled',
+      });
+      expect(requests.single.containsKey('reasoning_effort'), isFalse);
     });
 
     for (final (String how, int status, String contentType, String body)

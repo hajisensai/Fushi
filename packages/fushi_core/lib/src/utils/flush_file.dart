@@ -87,14 +87,20 @@ Future<File> copyFileToDisk(File source, String destination) async {
 ///
 /// 攒够 [maxFiles] 个或 [maxBytes] 字节就刷一次，所以等盘的时间摊在复制过程里，不会全堆到
 /// 最后。任一文件失败时 [add] / [drain] 等这一批全部结束（句柄都关了）再抛第一个错误。
+///
+/// `onFlushed` 在一批全部落盘之后拿到这一批（按 [add] 的顺序），给「落盘之后才能改名就位」的
+/// 调用方用；这一批有失败就不调。
 final class FileFlushBatch {
   FileFlushBatch({
     Future<void> Function(String path) flush = flushFileToDisk,
+    Future<void> Function(List<String> paths)? onFlushed,
     this.maxFiles = 64,
     this.maxBytes = 256 * 1024 * 1024,
-  }) : _flush = flush;
+  }) : _flush = flush,
+       _onFlushed = onFlushed;
 
   final Future<void> Function(String path) _flush;
+  final Future<void> Function(List<String> paths)? _onFlushed;
   final int maxFiles;
   final int maxBytes;
   final List<String> _pending = <String>[];
@@ -113,6 +119,7 @@ final class FileFlushBatch {
     _pending.clear();
     _pendingBytes = 0;
     await Future.wait<void>(batch.map(_flush));
+    if (batch.isNotEmpty) await _onFlushed?.call(batch);
   }
 }
 
@@ -125,8 +132,23 @@ final class FileFlushBatch {
 Future<void> syncDirectoriesToDisk(Iterable<String> directories) async {
   final List<String> paths = directories.toSet().toList(growable: false);
   if (Platform.isWindows || paths.isEmpty) return;
-  // fsync 是会等盘的同步调用，不能占调用方 isolate。
-  await Isolate.run(() => _syncDirectories(paths));
+  try {
+    // fsync 是会等盘的同步调用，不能占调用方 isolate。
+    await Isolate.run(() => _syncDirectories(paths));
+  } on Object {
+    // 起不了 isolate / 查不到 libc 符号：见上，这一步做不成不算失败。
+  }
+}
+
+/// [syncDirectoriesToDisk] 的同步版：会阻塞所在 isolate。同样从不抛错。
+void syncDirectoriesToDiskSync(Iterable<String> directories) {
+  final List<String> paths = directories.toSet().toList(growable: false);
+  if (Platform.isWindows || paths.isEmpty) return;
+  try {
+    _syncDirectories(paths);
+  } on Object {
+    // 同 [syncDirectoriesToDisk]。
+  }
 }
 
 typedef _OpenNative = Int32 Function(Pointer<Utf8>, Int32, VarArgs<(Int32,)>);

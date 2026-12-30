@@ -1153,7 +1153,9 @@ plugin has room for one cookie, so the screen never locks again until exit.
 
 Fork: `Wakelock` is the only caller of `WakelockPlus` in the process. Each
 instance is a holder; the platform hears about changes of the combined state
-only, serialized. The host app takes its own instances through
+only, serialized. A failed call is retried when anything changed while it was in
+flight, and a failed release is repeated before the next enable so that its
+cookie is not overwritten. The host app takes its own instances through
 `package:media_kit_video/wakelock.dart`.
 
 Guard: `fushi/test/utils/screen_wakelock_test.dart`,

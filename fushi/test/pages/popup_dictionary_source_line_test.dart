@@ -10,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/popup_main.dart';
@@ -260,6 +261,7 @@ Widget _buildHostedApp({
   required AppModel appModel,
   required BaseAnkiRepository repo,
   required ValueNotifier<_Push> push,
+  VoidCallback? onClosed,
 }) {
   return ProviderScope(
     overrides: [
@@ -278,7 +280,7 @@ Widget _buildHostedApp({
                 searchTerm: value.text,
                 searchGeneration: value.generation,
                 sourceCharIndex: value.charIndex,
-                closeInApp: () {},
+                closeInApp: onClosed ?? () {},
               ),
         ),
       ),
@@ -355,7 +357,7 @@ void main() {
         ),
       );
       await _settle(tester);
-      _baseLayer(tester).onMineAccepted?.call();
+      _baseLayer(tester).mineSettlement!.begin().settleAccepted();
       await _settle(tester);
       return closed;
     }
@@ -364,6 +366,45 @@ void main() {
     expect(await closesWith(AfterMiningPopupAction.close), 1);
     // 伴屏里嵌着的是常驻面板，不是弹窗。
     expect(await closesWith(AfterMiningPopupAction.close, embedded: true), 0);
+  });
+
+  // BUG-6908：常驻引擎的热槽在两次查词之间是同一层，只有查词代次会变。
+  testWidgets('a card landing after the next lookup leaves the window open', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => ReaderFushiSource.instance.setAfterMiningPopupAction(
+        ModuleId.lookup,
+        AfterMiningPopupAction.close,
+      ),
+    );
+    final _SourceLineAppModel appModel = _SourceLineAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    final ValueNotifier<_Push> push = ValueNotifier<_Push>(
+      const _Push('猫がいる', 0, 1),
+    );
+    addTearDown(push.dispose);
+    int closed = 0;
+    await tester.pumpWidget(
+      _buildHostedApp(
+        appModel: appModel,
+        repo: _RecordingAnkiRepo(),
+        push: push,
+        onClosed: () => closed++,
+      ),
+    );
+    await _settle(tester);
+    final PendingMine first = _baseLayer(tester).mineSettlement!.begin();
+
+    push.value = const _Push('犬がいる', 0, 2);
+    await _settle(tester);
+    first.settleAccepted();
+    await _settle(tester);
+    expect(closed, 0, reason: 'the window now shows a later lookup');
+
+    _baseLayer(tester).mineSettlement!.begin().settleAccepted();
+    await _settle(tester);
+    expect(closed, 1);
   });
 
   testWidgets(
