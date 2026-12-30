@@ -402,7 +402,6 @@ class _AppleItemMenu extends StatelessWidget {
         child: FushiGlassMenu(
           route: route is FushiGlassMenuRouteMixin<Object?> ? route : null,
           focusFirst: true,
-          host: () => null,
           constraints: const BoxConstraints(minWidth: 300, maxWidth: 320),
           semanticLabel: frame.title,
           items: _items,

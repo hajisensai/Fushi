@@ -90,7 +90,7 @@ alert 的两个按钮并排还是竖排，由库按**当前**文字宽逐次判�
 
 影响范围：两套设计系统里靠屏幕一侧的宽触发器的菜单横向位置。无原生改动。
 
-回归测试：`fushi/test/widgets/glass/fushi_settings_popup_morph_test.dart`。
+回归测试：`fushi/test/widgets/glass/fushi_settings_popup_clear_test.dart`。
 
 **删除条件**：上游让靠边的宽触发器按边对齐（或给出只定横向的参数）后，升级并删除这处与本节。
 
@@ -182,3 +182,21 @@ frost 会把 `frostWeight` 写进 alpha，真背景的 alpha 落在 `[min(w, 1/w
 影响范围：显式传 `platformViewBackdrop: true` 的玻璃。无原生改动。
 
 **删除条件**：上游在平台视图上替换（而不是叠加）模糊结果后，升级并删除这处与本节。
+
+# Fushi：菜单 / 弹层不挡触发按钮
+
+库的菜单与弹层是「按钮变成菜单」：面板从按钮的矩形展开、停在按钮上面，按钮和它旁边的键都被盖住
+（音量滑条盖住播放键、歌词页「⋯」菜单盖住整排按钮）。维护者 2026-12-29 定：弹层在任何位置都不许挡住
+触发它的按钮。从外面包不到：展开的终点和形变的起点都由库按触发器的矩形推出。
+
+改法：`GlassMenu` / `GlassPopover` 加可选 `placement`（`GlassAnchorPlacementResolver`）。打开时库把
+触发器矩形、面板尺寸和可用范围交给它，它返回触发器外侧的一条线（`GlassAnchorPlacement.edge`）、对齐
+方向和那一侧的可用高度；之后库把这条线当成触发器，终点、形变起点、子菜单的高度预算都随之落在按钮
+之外，弹簧过冲由 `keepClear` 收回。放哪一侧的规则在应用里（`fushi_menu_placement.dart`），库不含策略。
+不传时与上游一致。
+
+影响范围：两套设计系统的全部库菜单与弹层（都传了 `placement`）。无原生改动。
+
+回归测试：`fushi/test/widgets/glass/fushi_menu_clear_of_trigger_test.dart`。
+
+**删除条件**：上游支持菜单 / 弹层停在触发器之外（含形变起点）后，升级并删除这处与本节。

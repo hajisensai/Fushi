@@ -2,14 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
-import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
-// 设置行尾的当前值按钮：点开后按钮自己变形成菜单、占住原位（iOS 26 pull-down），
-// 不是在按钮下面另开一张、把「关闭」显示两遍；菜单与按钮同侧边对齐，不越过
-// 分组卡（用户 2026-12-23）。
+// 设置行尾的当前值按钮：菜单开在按钮旁边、不挡住它（用户 2026-12-29，取代 12-22 的
+// 「按钮原位变成菜单」）；与按钮同侧边对齐，不越过分组卡（用户 2026-12-23）。
 void main() {
   Widget host({required bool glass, required ValueChanged<int> onChanged}) =>
       MaterialApp(
@@ -38,7 +37,7 @@ void main() {
       );
 
   for (final bool glass in <bool>[false, true]) {
-    testWidgets('value button turns into the menu (glass: $glass)', (
+    testWidgets('value menu opens beside the button (glass: $glass)', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = const Size(1200, 900);
@@ -56,23 +55,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
 
-      final RenderFushiMenuTriggerHost trigger = tester
-          .renderObject<RenderFushiMenuTriggerHost>(
-            find.descendant(
-              of: button,
-              matching: find.byType(FushiMenuTriggerHost),
-            ),
-          );
-      expect(trigger.morph, isNotNull, reason: '按钮由菜单接管');
-      expect(
-        trigger.morph!.frameFor(trigger.size),
-        isNull,
-        reason: '菜单开着时原按钮不画',
-      );
-
       final Rect first = tester.getRect(find.byType(GlassMenuItem).first);
       final Rect last = tester.getRect(find.byType(GlassMenuItem).last);
-      expect(first.top, lessThan(rect.bottom), reason: '菜单压在按钮位置上');
+      expect(
+        first.top,
+        greaterThanOrEqualTo(rect.bottom + kFushiMenuGap),
+        reason: '菜单不挡按钮',
+      );
       expect(first.right, lessThanOrEqualTo(rect.right), reason: '不越过按钮右边');
       expect(first.right, greaterThan(rect.right - 40), reason: '贴着按钮右边');
 
@@ -81,11 +70,6 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(picked, 2);
-      expect(
-        trigger.morph == null || trigger.morph!.frameFor(trigger.size) != null,
-        isTrue,
-        reason: '收回后按钮重新露出',
-      );
       expect(find.byType(GlassMenuItem), findsNothing);
       expect(tester.takeException(), isNull);
     });

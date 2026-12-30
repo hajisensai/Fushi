@@ -39,6 +39,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -347,8 +348,9 @@ class FushiFloatingPill extends StatelessWidget {
 
   // 浮动胶囊统一按 [kFushiFloatingCapsuleScale] 缩（外层已缩过时不叠加）。
   @override
-  Widget build(BuildContext context) =>
-      FushiCapsuleScale(child: _buildCapsule(context));
+  Widget build(BuildContext context) => FushiCapsuleScale(
+    child: FushiMenuClearance(child: _buildCapsule(context)),
+  );
 
   Widget _buildCapsule(BuildContext context) {
     if (FushiBareToolbarScope.of(context)) {
@@ -383,7 +385,7 @@ class FushiFloatingPill extends StatelessWidget {
         ),
       );
     }
-    // 只有一枚弹菜单的按钮时，菜单从整枚胶囊变形展开（Apple 分支由
+    // 只有一枚弹菜单的按钮时，菜单让开整枚胶囊（Apple 分支由
     // [FushiAppleFloatingSurface] 自带）。
     return FushiMenuTriggerHost(
       child: DecoratedBox(
@@ -908,8 +910,9 @@ class FushiFloatingToolbar extends StatelessWidget {
 
   // 浮动胶囊统一按 [kFushiFloatingCapsuleScale] 缩（外层已缩过时不叠加）。
   @override
-  Widget build(BuildContext context) =>
-      FushiCapsuleScale(child: _buildCapsule(context));
+  Widget build(BuildContext context) => FushiCapsuleScale(
+    child: FushiMenuClearance(child: _buildCapsule(context)),
+  );
 
   Widget _buildCapsule(BuildContext context) {
     final ({
@@ -2376,8 +2379,9 @@ class _FushiToolbarFabState extends State<FushiToolbarFab>
 
   // 浮动胶囊统一按 [kFushiFloatingCapsuleScale] 缩（外层已缩过时不叠加）。
   @override
-  Widget build(BuildContext context) =>
-      FushiCapsuleScale(child: _buildCapsule(context));
+  Widget build(BuildContext context) => FushiCapsuleScale(
+    child: FushiMenuClearance(child: _buildCapsule(context)),
+  );
 
   Widget _buildCapsule(BuildContext context) {
     final bool glass = isGlassDesign(context);

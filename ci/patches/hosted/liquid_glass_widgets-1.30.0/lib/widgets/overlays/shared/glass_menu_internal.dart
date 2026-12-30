@@ -255,6 +255,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
 
   Alignment _morphAlignment = Alignment.topLeft;
 
+  /// Fushi: what [GlassMenu.placement] decided for the current open.
+  GlassAnchorPlacement? _placed;
+
   Alignment? _getAlignment(GlassMenuAlignment align) {
     switch (align) {
       case GlassMenuAlignment.none:
@@ -901,15 +904,34 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     final screenWidth = screenSize?.width ?? double.infinity;
     final screenHeight = screenSize?.height ?? double.infinity;
 
+    _placed = null;
+
     // Calculate menu height for vertical boundary check
     final menuHeight = _calculateMenuHeight();
 
     // 1. Determine base alignment (Auto vs Manual)
+    final placement = widget.placement;
     final stripAlignment = verticalBarPresentationAlignment(
       context,
       position & _triggerSize!,
     );
-    if ((widget.menuAlignment == null ||
+    if (placement != null && screenSize != null) {
+      // Fushi: from here on the "trigger" is the line beside the real one, so
+      // the resting rect, the morph's origin and the submenu budget all stay
+      // clear of it.
+      final safe = _safeInsets(position);
+      final placed = placement(
+        trigger: position & _triggerSize!,
+        size: Size(widget.menuWidth.toDouble(), menuHeight),
+        bounds: safe.deflateRect(Offset.zero & screenSize),
+      );
+      _triggerOverlayPosition += placed.edge.topLeft - position;
+      _triggerGlobalPosition = placed.edge.topLeft;
+      _triggerSize = placed.edge.size;
+      _triggerBorderRadius = 0.0;
+      _morphAlignment = placed.alignment;
+      _placed = placed;
+    } else if ((widget.menuAlignment == null ||
             widget.menuAlignment == GlassMenuAlignment.none) &&
         stripAlignment != null) {
       // From iPhone Duo's vertical bar strip: towards the content. Natively a
@@ -972,7 +994,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     }
 
     // 2. Clamping: calculate offsets to keep menu within screen bounds
-    final clamp = _computeClampOffsets(menuHeight);
+    final clamp = _computeClampOffsets(_calculateMenuHeight());
 
     setState(() {
       _horizontalOffset = clamp.dx;
@@ -1027,15 +1049,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     widget.onLevelChanged?.call(0, _targetBodyHeight());
   }
 
-  /// Offsets that keep a menu of [menuHeight] inside the screen's safe area
-  /// (only when [GlassMenu.autoAdjustToScreen] is set), for the trigger
-  /// geometry and alignment captured by the last [_openMenu].
-  Offset _computeClampOffsets(double menuHeight) {
-    if (!widget.autoAdjustToScreen || _triggerSize == null) return Offset.zero;
-    final position = _triggerGlobalPosition;
-    final screenSize = _viewportSize();
-    final screenWidth = screenSize?.width ?? double.infinity;
-    final screenHeight = screenSize?.height ?? double.infinity;
+  /// The screen's safe area plus [GlassMenu.menuPadding], for a trigger at
+  /// [position].
+  EdgeInsets _safeInsets(Offset position) {
     final flutterView = View.of(context);
     final mqPadding = EdgeInsets.fromViewPadding(
       flutterView.padding,
@@ -1048,15 +1064,32 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       context,
       position & _triggerSize!,
     );
-    final double safeTop = math.max(
-      widget.menuPadding.top + mqPadding.top,
-      verticalBarPresentationTop(context, position & _triggerSize!) ?? 0.0,
+    return EdgeInsets.fromLTRB(
+      widget.menuPadding.left + (stripAlignment == null ? mqPadding.left : 0.0),
+      math.max(
+        widget.menuPadding.top + mqPadding.top,
+        verticalBarPresentationTop(context, position & _triggerSize!) ?? 0.0,
+      ),
+      widget.menuPadding.right +
+          (stripAlignment == null ? mqPadding.right : 0.0),
+      widget.menuPadding.bottom + mqPadding.bottom,
     );
-    final double safeBottom = widget.menuPadding.bottom + mqPadding.bottom;
-    final double safeLeft = widget.menuPadding.left +
-        (stripAlignment == null ? mqPadding.left : 0.0);
-    final double safeRight = widget.menuPadding.right +
-        (stripAlignment == null ? mqPadding.right : 0.0);
+  }
+
+  /// Offsets that keep a menu of [menuHeight] inside the screen's safe area
+  /// (only when [GlassMenu.autoAdjustToScreen] is set), for the trigger
+  /// geometry and alignment captured by the last [_openMenu].
+  Offset _computeClampOffsets(double menuHeight) {
+    if (!widget.autoAdjustToScreen || _triggerSize == null) return Offset.zero;
+    final position = _triggerGlobalPosition;
+    final screenSize = _viewportSize();
+    final screenWidth = screenSize?.width ?? double.infinity;
+    final screenHeight = screenSize?.height ?? double.infinity;
+    final safe = _safeInsets(position);
+    final double safeTop = safe.top;
+    final double safeBottom = safe.bottom;
+    final double safeLeft = safe.left;
+    final double safeRight = safe.right;
 
     // Calculate global menu position
     final double targetX =
@@ -2062,7 +2095,8 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     }
 
     return (
-      rect: baseRect,
+      // Fushi: the springs overshoot; the panel still never crosses its edge.
+      rect: _placed?.keepClear(baseRect, originRect.center) ?? baseRect,
       radius: baseRadius,
       anchorDriftX: anchorDriftX,
       anchorDriftY: anchorDriftY,
@@ -3184,7 +3218,10 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       : _cardRect(_submenuStack.length - 1).height;
 
   double get _maximumStackHeight {
-    final external = widget.maxStackHeight ?? double.infinity;
+    final external = math.min(
+      widget.maxStackHeight ?? double.infinity,
+      _placed?.maxHeight ?? double.infinity,
+    );
     if (!widget.autoAdjustToScreen) return external;
     final screenHeight = (_viewportSize() ?? MediaQuery.sizeOf(context)).height;
     final padVertical = _viewportPadding().vertical;
