@@ -508,14 +508,12 @@ void main() {
       await legacy.close();
       final Archive repacked = Archive();
       for (final ArchiveFile f in archive.files) {
-        repacked.addFile(
-          ArchiveFile.bytes(
-            f.name,
-            f.name == dbEntry.name ? packedDb.readAsBytesSync() : f.content,
-          ),
-        );
+        final List<int> bytes = f.name == dbEntry.name
+            ? packedDb.readAsBytesSync()
+            : f.content as List<int>;
+        repacked.addFile(ArchiveFile(f.name, bytes.length, bytes));
       }
-      File(zip).writeAsBytesSync(ZipEncoder().encode(repacked));
+      File(zip).writeAsBytesSync(ZipEncoder().encode(repacked)!);
 
       final String dstDir = p.join(work.path, 'legacy_dst_${seq++}');
       Directory(dstDir).createSync(recursive: true);

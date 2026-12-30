@@ -437,11 +437,12 @@ class _DrivenMangaWebView extends InAppWebViewPlatform {
   /// 收到过的 OCR 窗口（`__mangaSetOcrWindow` 的页号），按发出顺序。
   List<List<int>> get ocrWindows => <List<int>>[
     for (final String source in evaluated)
-      if (RegExp(
-            r'window\.__mangaSetOcrWindow\((\[[\d,]*\])',
-          ).firstMatch(source)
-          case final RegExpMatch match)
-        (jsonDecode(match.group(1)!) as List<dynamic>).cast<int>(),
+      if (source.split('window.__mangaSetOcrWindow([') case [
+        _,
+        final String rest,
+        ...,
+      ])
+        (jsonDecode('[${rest.split(']').first}]') as List<dynamic>).cast<int>(),
   ];
 
   /// 页面脚本的滚动报告：视口顶在第 [topPage] 页、屏上露着 [visiblePages]。
@@ -551,12 +552,15 @@ class _MangaBodyController extends PlatformInAppWebViewController {
     @Deprecated('unused') Uri? iosAllowingReadAccessTo,
     WebUri? allowingReadAccessTo,
   }) async {
-    final RegExpMatch? generation = RegExp(
-      r'window\.__mangaDocumentGeneration=(\d+);',
-    ).firstMatch(data);
+    final int? generation = data
+        .split('window.__mangaDocumentGeneration=')
+        .skip(1)
+        .map((String rest) => int.tryParse(rest.split(';').first))
+        .nonNulls
+        .firstOrNull;
     final Function? ready = handlers[kMangaDocumentReadyHandler];
     if (generation == null || ready == null) return;
-    _generation = int.parse(generation.group(1)!);
+    _generation = generation;
     driver.documents++;
     // 真 WebView 的就绪信号在 loadData 返回之后才到。
     scheduleMicrotask(() => Function.apply(ready, <Object?>[<Object?>[]]));
@@ -1513,6 +1517,10 @@ void main() {
   testWidgets('自动模式 + Google Lens 真同意框：取消就什么都不发，同意才开始', (
     WidgetTester tester,
   ) async {
+    // 600dp：右上角动作平铺，拒绝之后的「识别本卷」直接看得到。
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     await db.prefsCore.load();
@@ -1559,14 +1567,12 @@ void main() {
     Future<void> pumpUntil(String what, bool Function() done) =>
         pumpRealUntil(tester, done, what: what, pumpStep: step);
 
-    // 「什么都没发生」没有状态可等：给够真实轮数，让该排的都排上。
-    Future<void> settle() => pumpRealUntil(
-      tester,
-      () => true,
-      what: 'settle',
-      realStep: const Duration(milliseconds: 20),
-      pumpStep: step,
-      minRounds: 40,
+    // 自动识别这一轮走完的标志：拒绝后页面才给「识别本卷」，没有可用引擎才挂提示。
+    final Finder volumeButton = find.byKey(
+      const ValueKey<String>('manga_reader_ocr_volume_button'),
+    );
+    final Finder noEngineNotice = find.byKey(
+      const ValueKey<String>('manga_ocr_no_engine_notice'),
     );
 
     Future<bool> disclosed() async =>
@@ -1589,10 +1595,14 @@ void main() {
 
     await openReader('google_lens');
     await pumpUntil('consent dialog shown', () => title.evaluate().isNotEmpty);
-    await settle();
+    expect(volumeButton, findsNothing, reason: '框还开着，这一轮没走完');
     expect(runner.requests, isEmpty, reason: '框还开着时不许上传');
     await tester.tap(find.text(t.manga_google_lens_disclosure_decline));
-    await settle();
+    // 屏障：「识别本卷」在拒绝的结果处理完之后才出现，不等同意就上传的话请求早已发出。
+    await pumpUntil(
+      'decline handled',
+      () => title.evaluate().isEmpty && volumeButton.evaluate().isNotEmpty,
+    );
     expect(title, findsNothing);
     expect(runner.requests, isEmpty, reason: '点了取消就一页都不能发出去');
     expect(registry.running(bookKey), isNull);
@@ -1601,11 +1611,14 @@ void main() {
 
     // 换走再换回 Lens：重新问。同意了才开始识别。
     await openReader('local_onnx');
-    await settle();
+    // 屏障：「没有可用引擎」是本机引擎这一轮的终点，要问的话同意框在它之前就弹了。
+    await pumpUntil(
+      'local engine probed',
+      () => noEngineNotice.evaluate().isNotEmpty,
+    );
     expect(title, findsNothing);
     await openReader('google_lens');
     await pumpUntil('consent asked again', () => title.evaluate().isNotEmpty);
-    await settle();
     expect(runner.requests, isEmpty);
     await tester.tap(find.text(t.manga_google_lens_disclosure_accept));
     await pumpRealUntilAsync(

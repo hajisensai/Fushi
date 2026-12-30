@@ -7,6 +7,8 @@ import 'package:fushi/src/utils/misc/updaters/windows_updater.dart'
         kWindowsUpdateLauncherMutex;
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart' show balancedBlockFrom;
+
 /// BUG-4028 回归守卫：安装器替换安装目录期间，新启动的 fushi.exe 必须立即退出。
 ///
 /// 现场（反馈 umcyzpaebn）：旧实例为更新退出后，安装器的清场（`InitializeSetup` 关实例、
@@ -226,7 +228,7 @@ void main() {
       final int startApp = body.indexOf('StartApp(app)');
       expect(wait, greaterThan(0));
       expect(
-        body.substring(wait, waitAlive),
+        balancedBlockFrom(body, wait, what: '等不到安装结束的分支'),
         contains('return;'),
         reason: '等到上限仍有安装在途，绝不拉起 fushi.exe',
       );

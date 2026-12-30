@@ -24,6 +24,7 @@ import 'package:fushi_engine/profile/combo/settings_tree.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/video_quick_settings_harness.dart';
 
 VideoDanmakuItem _item(String text) => VideoDanmakuItem(
@@ -188,12 +189,11 @@ void main() {
         SettingKey(ProfileKeys.categoryPref, e.key): PrefCodec.encode(e.value),
     }, scope: ComboScope.mediaType);
     Future<void> waitForSidecar() async {
-      for (int i = 0; i < 200 && page.debugVisibleDanmakuItems.isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump();
-      }
+      await pumpRealUntil(
+        tester,
+        () => page.debugVisibleDanmakuItems.isNotEmpty,
+        what: 'sidecar danmaku loaded',
+      );
       expect(page.debugVisibleDanmakuItems.single.text, 'sidecar');
     }
 

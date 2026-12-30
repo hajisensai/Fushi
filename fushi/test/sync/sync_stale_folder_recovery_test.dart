@@ -59,13 +59,13 @@ class _Tree {
       final String p = path.substring('/root:'.length);
       return ids.containsKey(p) ? folder(p) : missing;
     }
-    final RegExpMatch m = RegExp(
-      r'^/items/(id\d+)(?::/(.+)|/children)$',
-    ).firstMatch(path)!;
-    final String? parent = pathOf(m[1]!);
+    // `/items/<id>:/<子路径>` 或 `/items/<id>/children`。
+    expect(path, matches(r'^/items/id\d+(:/.+|/children)$'));
+    final String id = path.split('/')[2].split(':').first;
+    final String? parent = pathOf(id);
     if (parent == null) return missing;
-    if (m[2] != null) {
-      final String p = '$parent/${m[2]}';
+    if (!path.endsWith('$id/children')) {
+      final String p = '$parent/${path.substring('/items/$id:/'.length)}';
       return ids.containsKey(p) ? folder(p) : missing;
     }
     if (req.method == 'POST') {
