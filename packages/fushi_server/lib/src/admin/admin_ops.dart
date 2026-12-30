@@ -57,6 +57,7 @@ import 'package:fushi_server/src/config/server_config.dart'
     show isRootedServerPath;
 import 'package:fushi_server/src/dictionary_host.dart'
     show ServerDictionaryHost;
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:path/path.dart' as p;
 
@@ -643,6 +644,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 /// `supported: false`，任务列表为空）——必填，漏传编不过，不会静默退成空能力。
 /// [dictionaries]：现取词典宿主，翻阅的两个只读操作（admin_dictionaries.dart 的
 /// [buildServerDictionaryBrowseOps]）一直在目录里；没有词典引擎传 `() => null`（调用回 409）。
+/// [aiRoute]：给了才带「外部 AI 操作时由谁做」的三个操作。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
   required HostDownloadHost? Function() downloads,
@@ -650,6 +652,7 @@ OpCatalog buildServerAdminOpCatalog(
   required ServerDictionaryHost? Function() dictionaries,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
+  ServerAiRoute? aiRoute,
 }) {
   final List<FushiOp> ops = <FushiOp>[
     ...buildServerAdminOps(invoke),
@@ -662,6 +665,7 @@ OpCatalog buildServerAdminOpCatalog(
       DownloadOpHost.single(downloads),
     ),
     ...buildHostJobOps(HostJobOpMount.server, HostJobOpHost(jobs: jobs)),
+    if (aiRoute != null) ...aiRoute.ops(),
     if (subscriptions != null)
       ...buildSubscriptionOps(
         SubscriptionOpMount.server,

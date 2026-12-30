@@ -1,0 +1,214 @@
+/// `/api/admin/host/<rest>` 代调里会用到 AI 的那几条：转发之前核对由谁做，转发之后把交给
+/// 外部 AI 判断的项并进回包。其余请求原样转发。
+library;
+
+import 'dart:collection';
+import 'dart:convert';
+
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAskTarget;
+import 'package:fushi_engine/sync/host_jobs/host_job.dart';
+import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart'
+    show kVideoSubtitleJobKind;
+import 'package:fushi_server/src/admin/admin_wire.dart';
+import 'package:fushi_server/src/host_ai_endpoints.dart';
+import 'package:fushi_server/src/server_ai_route.dart';
+import 'package:shelf/shelf.dart' as shelf;
+
+/// 记住多少个任务 / 会话的选择；再多就丢最早的（丢了只是下一步要重新带上选择）。
+const int _kRemembered = 256;
+
+class AdminHostAiGate {
+  AdminHostAiGate({
+    required this.route,
+    required HostJobManager? Function() jobs,
+  }) : _jobs = jobs;
+
+  final ServerAiRoute route;
+  final HostJobManager? Function() _jobs;
+
+  /// 任务 / 会话建立时的选择：「只这一次」管到它结束，之后的启动、对话不再问一遍。
+  final LinkedHashMap<String, Map<String, AiRoute>> _chosen =
+      LinkedHashMap<String, Map<String, AiRoute>>();
+
+  /// [admin] 是 `/api/admin/host/...` 的原路径，[forward] 把请求交给互联 host。
+  Future<shelf.Response> handle(
+    shelf.Request request, {
+    required String admin,
+    required CtlCallOrigin origin,
+    required Future<shelf.Response> Function(shelf.Request request) forward,
+  }) async {
+    if (!origin.isExternalAi) return forward(request);
+    final ({HostAiEndpoint endpoint, String? id})? hit = HostAiEndpoint.match(
+      request.method,
+      admin,
+    );
+    if (hit == null) {
+      return _forwardOther(request, admin, forward);
+    }
+    final String text = await request.readAsString();
+    final Map<String, Object?>? body = decodeHostAiBody(text);
+    if (body == null) return forward(request.change(body: text));
+
+    final HostAiEndpoint endpoint = hit.endpoint;
+    final String? id = hit.id;
+    final Map<String, AiRoute> inherited =
+        _chosen['${_kindOf(endpoint)}/$id'] ?? const <String, AiRoute>{};
+    final AiCallContext context;
+    try {
+      context = await route.admit(
+        CtlCall(
+          method: request.method,
+          path: admin,
+          params: const <String, String>{},
+          query: request.requestedUri.queryParameters,
+          body: body,
+          origin: origin,
+        ),
+        op: endpoint.op,
+        uses: <OpAiUse>[
+          for (final OpAiUse use in endpoint.usesFor(
+            body,
+            jobParams: endpoint == HostAiEndpoint.jobStart
+                ? _videoSubtitleJob(id)?.params
+                : null,
+          ))
+            // 从这里开的会话知道是哪项功能；别处开的不知道，两项都要有结论。
+            if (endpoint != HostAiEndpoint.assistantAct ||
+                inherited.isEmpty ||
+                inherited.containsKey(use.feature))
+              use,
+        ],
+        inherited: inherited,
+      );
+    } on CtlFailure catch (failure) {
+      return adminResponse(adminFailureReply(failure));
+    }
+
+    final Map<String, Object?> clean = withoutAiRouteParams(body);
+    final shelf.Request next = request.change(
+      body: text.trim().isEmpty ? text : jsonEncode(clean),
+    );
+    if (endpoint == HostAiEndpoint.relayChat) {
+      // 选择已经定了；代发不绑功能，在外部 AI 的上下文里会被当成漏声明拦下。应答是带心跳的流，
+      // 原样交出去。
+      return AiCallContext.detached(() => forward(next));
+    }
+    final shelf.Request readable = _uncompressed(next);
+    final shelf.Response response = await context.run(
+      () => endpoint == HostAiEndpoint.backfill
+          ? AiAskTarget(
+              subject: <String, Object?>{'videoId': id},
+              writeBack: const <Map<String, Object?>>[],
+            ).run(() => forward(readable))
+          : forward(readable),
+    );
+    if (response.statusCode >= 300) return response;
+    return _rewrite(response, (Map<String, Object?> reply) {
+      final String? made = switch (endpoint) {
+        HostAiEndpoint.jobCreate => reply['jobId'] as String?,
+        HostAiEndpoint.assistantOpen => reply['id'] as String?,
+        _ => id,
+      };
+      if (made != null && context.routes.isNotEmpty) {
+        _remember('${_kindOf(endpoint)}/$made', context.routes);
+      }
+      if (made != null && _isJob(endpoint)) return _withJobPending(reply, made);
+      return withAiPending(reply, context.pending)! as Map<String, Object?>;
+    });
+  }
+
+  static bool _isJob(HostAiEndpoint endpoint) =>
+      endpoint == HostAiEndpoint.jobCreate ||
+      endpoint == HostAiEndpoint.jobStart;
+
+  static String _kindOf(HostAiEndpoint endpoint) => _isJob(endpoint)
+      ? 'job'
+      : endpoint == HostAiEndpoint.backfill
+      ? 'video'
+      : 'session';
+
+  void _remember(String key, Map<String, AiRoute> routes) {
+    if (key.startsWith('video/')) return;
+    _chosen.remove(key);
+    _chosen[key] = routes;
+    if (_chosen.length > _kRemembered) _chosen.remove(_chosen.keys.first);
+  }
+
+  HostJobRecord? _videoSubtitleJob(String? id) {
+    final HostJobManager? jobs = _jobs();
+    if (jobs == null || id == null) return null;
+    try {
+      final HostJobRecord job = jobs.get(id);
+      return job.kind == kVideoSubtitleJobKind ? job : null;
+    } on HostJobNotFound {
+      return null;
+    }
+  }
+
+  /// `GET jobs/<id>`：校对交给了外部 AI 的任务，查状态时一样带着待判断项。
+  Future<shelf.Response> _forwardOther(
+    shelf.Request request,
+    String admin,
+    Future<shelf.Response> Function(shelf.Request request) forward,
+  ) async {
+    const String root = '$kAdminHostProxyRoot/jobs/';
+    final String id = admin.startsWith(root)
+        ? admin.substring(root.length)
+        : '';
+    if (request.method.toUpperCase() != 'GET' || !_handedOver(id)) {
+      return forward(request);
+    }
+    final shelf.Response response = await forward(_uncompressed(request));
+    if (response.statusCode != 200) return response;
+    return _rewrite(
+      response,
+      (Map<String, Object?> reply) => _withJobPending(reply, id),
+    );
+  }
+
+  bool _handedOver(String id) =>
+      _chosen['job/$id']?['subtitleProofread'] == AiRoute.agent;
+
+  Map<String, Object?> _withJobPending(Map<String, Object?> reply, String id) =>
+      !_handedOver(id)
+      ? reply
+      : <String, Object?>{
+          ...reply,
+          kAiPendingKey: <Object?>[
+            subtitleProofreadPending(<String, Object?>{'jobId': id}).toJson(),
+          ],
+        };
+
+  /// 回包要在这里读改的请求：互联 host 按 Accept-Encoding 压缩，压过的读不了。
+  static shelf.Request _uncompressed(shelf.Request request) =>
+      request.change(headers: const <String, Object?>{'accept-encoding': null});
+
+  /// 回包不是 JSON 对象的原样放过。
+  Future<shelf.Response> _rewrite(
+    shelf.Response response,
+    Map<String, Object?> Function(Map<String, Object?> reply) edit,
+  ) async {
+    final String text = await response.readAsString();
+    final Map<String, Object?>? reply = text.trim().isEmpty
+        ? null
+        : decodeHostAiBody(text);
+    return response.change(
+      body: reply == null ? text : jsonEncode(edit(reply)),
+    );
+  }
+}
+
+/// 字幕交给外部 AI 校对时的待判断项。服务端没有写回字幕稿的操作，`writeBack` 如实为空。
+AiPendingItem subtitleProofreadPending(Map<String, Object?> subject) =>
+    AiPendingItem(
+      feature: 'subtitleProofread',
+      question:
+          'Proofread the recognized subtitles: fix misheard words, names and '
+          'punctuation against the work they belong to. The server has no '
+          'operation to write a transcript back; edit the subtitle file '
+          'directly if you can reach it.',
+      input: <String, Object?>{'subject': subject},
+      writeBack: const <Map<String, Object?>>[],
+    );

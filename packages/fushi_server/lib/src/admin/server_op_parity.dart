@@ -38,9 +38,6 @@ const String _remoteDebugClientReason = '这是 app 作为客户端读所连 hos
 const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
 const String _musicPlaylistTracking =
     '服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列';
-const String _aiRouteTracking =
-    '服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端'
-    '接入选择机制一起做';
 const String _musicLyricsThemeReason = '全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面';
 const String _srsLayoutTracking =
     '可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；'
@@ -104,9 +101,9 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notApplicable(MusicLyricsThemeOps.write, _musicLyricsThemeReason),
   _notYetWired(MusicPlaylistOps.setOrder, _musicPlaylistTracking),
   // ── 外部 AI 操作时由谁做 ──
-  _notYetWired(AiRouteOps.list, _aiRouteTracking),
-  _notYetWired(AiRouteOps.set, _aiRouteTracking),
-  _notYetWired(AiRouteOps.clear, _aiRouteTracking),
+  _bound(AiRouteOps.list, ServerAiRouteOps.list.id),
+  _bound(AiRouteOps.set, ServerAiRouteOps.set.id),
+  _bound(AiRouteOps.clear, ServerAiRouteOps.clear.id),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),

@@ -18,6 +18,8 @@ import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
+import 'package:fushi_server/src/ctl/interconnect_ai_gate.dart';
+import 'package:fushi_server/src/host_ai_endpoints.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:path/path.dart' as p;
 
@@ -47,6 +49,10 @@ String get kCtlUsage => [
   tr(
     '  直连互联 host 用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD（也可 --password，同样会留在命令行里）。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
     '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD (--password also works, with the same exposure). Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
+  ),
+  tr(
+    '  会用到 AI 的动作没决定由谁做时退出码 12：带 --ai-route api|agent，或先 ctl ai route-set api 一次性选定（--interconnect 直连时每次都要带）。',
+    '  Actions that use AI exit with 12 until it is decided who does that part: pass --ai-route api|agent, or decide once with ctl ai route-set api (with --interconnect pass it every time).',
   ),
   '',
   for (final CtlCommandGroup group in kServerCtlGroups) ...<String>[
@@ -83,6 +89,7 @@ ArgParser buildCtlParser() {
   addCtlHostOptions(parser);
   addCtlDownloadOptions(parser);
   addCtlSrsOptions(parser);
+  addAiRouteOptions(parser);
   return parser;
 }
 
@@ -336,7 +343,8 @@ String? _flagOrEnv(String? flag, String? env) {
 
 /// 对一个现成的 [client] 执行 [command] 里的动作。
 ///
-/// 退出码：0 成功；1 服务端拒绝（4xx/5xx，或返回 `ok: false`）；64 用法错误；
+/// 退出码：0 成功；1 服务端拒绝（4xx/5xx，或返回 `ok: false`）；12 会用到 AI、还没决定由谁做
+/// （带 `--ai-route`，或先 `ctl ai route-set`）；64 用法错误；
 /// 69 连不上服务；75 冲突（409，状态变了再试）；77 鉴权失败（401）。
 ///
 /// [readSecret] 读机密（Anki 密码），缺省先看环境变量再读 stdin 一行；
@@ -354,6 +362,8 @@ Future<ExitCode> runCtlAction(
   bool Function()? keepFollowing,
   CtlTorrentFetcher? fetchTorrent,
   bool localServer = false,
+  bool? interactive,
+  Future<String?> Function()? readLine,
 }) async {
   // ctl 动作自己的入口（测试与 [runCtl] 都从这里进）：输出端照样从命令本身定 json 位。
   final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
@@ -392,7 +402,11 @@ Future<ExitCode> runCtlAction(
       localServer: localServer,
     ),
     io: io,
-    connect: () async => client,
+    connect: () async => client.interconnect && spec.usesAi
+        ? InterconnectAiGate(client)
+        : client,
+    interactive: interactive ?? (stdin.hasTerminal && stdout.hasTerminal),
+    readLine: readLine,
     usage: tr('用法: fushi_server ctl $usage', 'Usage: fushi_server ctl $usage'),
     filter: grep == null || grep.trim().isEmpty
         ? null

@@ -385,6 +385,41 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
     ],
   ),
   const CtlCommandGroup(
+    name: 'ai',
+    summary: '外部 AI 操作时，用到 AI 的部分由谁做',
+    summaryEn: 'Who does the AI part when an external AI operates this server',
+    defaultCommand: 'route-ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'route-ls',
+        summary: '记住的决定与各功能的做法',
+        summaryEn: 'Remembered choices and what each feature does',
+        op: ServerAiRouteOps.list,
+        call: aiRouteListCall,
+        render: renderAiRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'route-set',
+        summary: '记住由谁做：api = 用 API，agent = 外部 AI 自己做；脚本先跑一次就不再问',
+        summaryEn:
+            'Remember it: api = the configured API, agent = the external AI itself; run once and scripts are not asked again',
+        usage: '<api|agent> [--feature f]',
+        op: ServerAiRouteOps.set,
+        call: aiRouteSetCall,
+        render: renderAiRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'route-clear',
+        summary: '忘掉记住的决定，回到每次询问',
+        summaryEn: 'Forget the remembered choice and ask each time again',
+        usage: '[--feature f]',
+        op: ServerAiRouteOps.clear,
+        call: aiRouteClearCall,
+        render: renderAiRoutes,
+      ),
+    ],
+  ),
+  const CtlCommandGroup(
     name: 'resource-indexers',
     summary: '资源索引器',
     summaryEn: 'Resource indexers',

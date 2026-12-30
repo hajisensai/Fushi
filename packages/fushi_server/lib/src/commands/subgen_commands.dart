@@ -15,6 +15,9 @@
 ///   日文名），否则 `--title` 或目录名 + `fallbackSubtitleWorkKey`。
 /// - AI：配置文件 `ai:` 段那一家（`ServerAiSettings` 把字幕校对指给它）；没配又没给
 ///   `--no-ai` 时直接报错（69），不悄悄跳过校对。
+/// - 命令行算外部 AI 发起：校对由谁做没决定过就不开跑、退出码 12（`--ai-route`，或先
+///   `ai route-set` 一次性选定，见 `ai_route_commands.dart`）。选了外部 AI 自己做时出不校对的
+///   字幕，结果带 `aiPending`。
 /// - 画面参考：配置 `ai:` 段写了 `images: true`（模型能看图）时，AI 校对每批附上
 ///   对应时刻的视频画面；`--no-frames` 关掉。没写 `images: true` 时不发画面。
 /// - `--glossary`：导入 / 覆盖这部作品的专名表（JSON：`{"entries":[...]}` 或条目
@@ -57,7 +60,11 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
+import 'package:fushi_server/src/admin/admin_host_proxy.dart'
+    show subtitleProofreadPending;
+import 'package:fushi_server/src/commands/ai_route_commands.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
@@ -71,13 +78,17 @@ subgen <视频或目录>... [--title T] [--no-ai] [--segmenter auto|moss|window]
        [--moss-backend auto|cuda|vulkan|cpu] [--language ja|zh] [--suffix ja]
        [--regen-glossary] [--no-frames] [--glossary g.json] [--dry-run] [--season]
        [--out-dir D] [--moss-cli audiocpp_cli] [--moss-model moss.gguf] [--json]
-  目录 = 递归找视频、默认整季（已有字幕的集跳过）；AI 用配置 ai: 段那一家''',
+       [--ai-route api|agent [--ai-route-scope once|feature|all]]
+  目录 = 递归找视频、默认整季（已有字幕的集跳过）；AI 用配置 ai: 段那一家
+  配了 AI 又没决定校对由谁做时不开跑、退出码 12；一次性选定：fushi_server ai route-set api（或 agent）''',
   '''
 subgen <video-or-folder>... [--title T] [--no-ai] [--segmenter auto|moss|window]
        [--moss-backend auto|cuda|vulkan|cpu] [--language ja|zh] [--suffix ja]
        [--regen-glossary] [--no-frames] [--glossary g.json] [--dry-run] [--season]
        [--out-dir D] [--moss-cli audiocpp_cli] [--moss-model moss.gguf] [--json]
-  A folder = find videos recursively, whole season by default (episodes that already have subtitles are skipped); AI uses the provider from the ai: section of the config''',
+       [--ai-route api|agent [--ai-route-scope once|feature|all]]
+  A folder = find videos recursively, whole season by default (episodes that already have subtitles are skipped); AI uses the provider from the ai: section of the config
+  With AI configured but nobody chosen to proofread it does not start and exits with 12; decide once with: fushi_server ai route-set api (or agent)''',
 );
 
 /// 解析后的 `subgen` 参数。
@@ -98,6 +109,7 @@ class SubgenOptions {
     this.outDir,
     this.mossCli,
     this.mossModel,
+    this.aiRoute,
   }) : _suffix = suffix;
 
   final List<String> inputs;
@@ -120,10 +132,14 @@ class SubgenOptions {
   final String? outDir;
   final String? mossCli;
   final String? mossModel;
+
+  /// `--ai-route`：这次校对由谁做；null = 用记住的决定。
+  final AiRouteAnswer? aiRoute;
 }
 
 /// 给 `subgen` 登记参数表。
 void buildSubgenParser(ArgParser parser) {
+  addAiRouteOptions(parser);
   addJsonFlag(parser)
     ..addOption(
       'title',
@@ -280,6 +296,7 @@ SubgenOptions parseSubgenOptions(ArgResults command) {
     outDir: command['out-dir'] as String?,
     mossCli: command['moss-cli'] as String?,
     mossModel: command['moss-model'] as String?,
+    aiRoute: parseAiRouteOptions(command),
   );
 }
 
@@ -380,7 +397,13 @@ class SubgenDeps {
     this.probeDurationMs = probeVideoDurationMs,
     this.completerFactory,
     this.frameSource = ffmpegSubtitleFrameSource,
+    this.interactive,
+    this.readLine,
   });
+
+  /// 能不能当场问「由谁做」（null = 看标准输入输出是不是终端）与读一行答案。
+  final bool? interactive;
+  final Future<String?> Function()? readLine;
 
   final Future<VideoSubtitleRecognizerChoice> Function(
     VideoSubtitleSegmenterMode mode,
@@ -437,6 +460,8 @@ class SubgenModule extends CliModule {
     try {
       options = parseSubgenOptions(command);
     } on FormatException catch (e) {
+      return io.usage(e.message, _usage);
+    } on CtlUsageError catch (e) {
       return io.usage(e.message, _usage);
     }
     return ctx.withRuntime(
@@ -498,8 +523,27 @@ Future<ExitCode> runSubgen(
     }
   }
 
+  // --dry-run 不发请求，不问。
+  final CommandAiAdmission admission = options.ai && !options.dryRun
+      ? await admitCommandAi(
+          rt,
+          io,
+          command: 'subgen',
+          feature: AiFeature.subtitleProofread,
+          given: options.aiRoute,
+          interactive: deps.interactive,
+          readLine: deps.readLine,
+        )
+      : (context: null, refused: null);
+  final ExitCode? refused = admission.refused;
+  if (refused != null) return refused;
+  final bool handedOver = commandAiHandedOver(
+    admission,
+    AiFeature.subtitleProofread,
+  );
+
   AiProviderConfig? provider;
-  if (options.ai) {
+  if (options.ai && !handedOver) {
     final ServerAiSettings settings = ServerAiSettings(() => rt.config.ai);
     provider = settings.aiFeatureAssignments.resolve(
       AiFeature.subtitleProofread,
@@ -510,17 +554,17 @@ Future<ExitCode> runSubgen(
         kExitUnavailable,
         tr(
           '没有可用的 AI 提供商（配置文件 ai: 段${rt.config.ai?.problem() == null ? '未配置' : '：${rt.config.ai!.problem()}'}）；'
-              '配好后重试，或加 --no-ai 只识别不校对',
+              '配好后重试，或加 --no-ai 只识别不校对，或加 --ai-route agent 由外部 AI 自己校对',
           'No usable AI provider (ai: section of the config file ${rt.config.ai?.problem() == null ? 'is not configured' : ': ${rt.config.ai!.problem()}'}); '
-              'configure it and retry, or add --no-ai to only recognize without proofreading',
+              'configure it and retry, add --no-ai to only recognize without proofreading, or add --ai-route agent to let the external AI proofread',
         ),
       );
     }
   } else if (options.glossaryFile != null) {
     io.err.writeln(
       tr(
-        '提示：--no-ai 时不校对，--glossary 只会存进库里、本次用不上',
-        'Note: with --no-ai there is no proofreading; --glossary is only stored in the library and unused this run',
+        '提示：这次不发 AI 校对，--glossary 只会存进库里、本次用不上',
+        'Note: no AI proofreading this run; --glossary is only stored in the library and unused this run',
       ),
     );
   }
@@ -562,6 +606,7 @@ Future<ExitCode> runSubgen(
 
   final List<Map<String, Object?>> report = <Map<String, Object?>>[];
   final SubtitleAiUsageTally total = SubtitleAiUsageTally();
+  final List<AiPendingItem> pending = <AiPendingItem>[];
   int groupsDone = 0;
   int failures = 0;
   for (final SubgenGroup group in groups) {
@@ -648,11 +693,14 @@ Future<ExitCode> runSubgen(
         continue;
       }
       final Stopwatch watch = Stopwatch()..start();
-      final VideoSubtitlePipelineResult result = await pipeline.run(
-        videoPaths: group.videos,
-        work: work,
-        wholeSeason: group.wholeSeason,
-        onProgress: _progressPrinter(io.err),
+      final VideoSubtitlePipelineResult result = await AiCallContext.runIn(
+        admission.context,
+        () => pipeline.run(
+          videoPaths: group.videos,
+          work: work,
+          wholeSeason: group.wholeSeason,
+          onProgress: _progressPrinter(io.err),
+        ),
       );
       watch.stop();
       io.err.writeln();
@@ -698,6 +746,18 @@ Future<ExitCode> runSubgen(
             },
         ],
       });
+      final List<String> outputs = <String>[
+        for (final VideoSubtitleEpisodeResult e in result.episodes)
+          ?e.outputPath,
+      ];
+      if (handedOver && outputs.isNotEmpty) {
+        pending.add(
+          subtitleProofreadPending(<String, Object?>{
+            'work': work.title,
+            'files': outputs,
+          }),
+        );
+      }
       groupsDone++;
     } on SubtitlePipelineCancelled {
       return io.fail(
@@ -807,9 +867,21 @@ Future<ExitCode> runSubgen(
       'dryRun': options.dryRun,
       'groups': report,
       if (!options.dryRun) 'usage': total.toJson(),
+      if (pending.isNotEmpty)
+        kAiPendingKey: <Object?>[
+          for (final AiPendingItem item in pending) item.toJson(),
+        ],
     });
   } else {
     _printReport(io.out, report, total, dryRun: options.dryRun);
+    if (pending.isNotEmpty) {
+      io.out.writeln(
+        tr(
+          '没有发 AI 校对：由外部 AI 校对上面写出的字幕文件',
+          'No AI proofreading was sent: the external AI proofreads the subtitle files written above',
+        ),
+      );
+    }
   }
   return batchExitCode(done: groupsDone, failed: failures);
 }

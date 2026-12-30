@@ -493,6 +493,7 @@ fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互�
 地址按配置的 `admin_bind` / `admin_port` / `tls` 推本机地址（通配 bind 换回环），token 读
 `admin_token`；TLS 下按数据目录里服务端证书的指纹钉扎。远程用 `--url` / `--fingerprint` 指定，令牌放环境变量
 `FUSHI_ADMIN_TOKEN`（只在给了 `--url` 时读；也可用 `--token`，但会留在进程列表与 shell 历史里）。`--json` 原样输出。退出码：0 成功、1 服务端拒绝、
+12 会用到 AI、还没决定由谁做（见下一段）、
 11 批量写操作只做成了一部分（离线的 `import` / `scan` 等同；`--json` 里
 是 `partial: true` 而不是 `ok: false`；`ctl upload` 中途断线或鉴权失效仍退对应的原因码，已传完的
 列在 `uploaded` 里；离线 `scan` 的补刮整个没做成也算一项失败）、64 用法错误、
@@ -500,6 +501,22 @@ fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互�
 
 命令中途遇到网络断开、超时、外部程序起不来退 69，文件读写失败退 1，只报一句原因，堆栈加 `--verbose` 看；程序自己的
 错误不在此列，照旧带堆栈以 255 退出。
+
+**外部 AI 操作时，用到 AI 的部分由谁做**：命令行和拿 `admin_token` 的调用都算外部 AI 发起。配了 `ai:` 段时，
+会向提供商发请求的动作（`ctl` 的补字幕、带校对的字幕任务、助手会话、AI 代发，离线的 `subgen` 与
+`ocr manga --ai-refine`）要先选定：`api` = 用配置的提供商，`agent` = 外部 AI 自己做、不发请求。没选定时什么都不执行，
+退出码 12，`--json` 是 `{"ok":false,"code":"ai_route_required","details":{...}}`；admin 接口回 422，`reason` 与 `details` 同样。
+
+```bash
+fushi_server ctl ai route-set api        # serve 在跑：一次性选定，之后的脚本不再问
+fushi_server ai route-set api            # serve 没在跑：写同一份决定
+fushi_server subgen /media/show --ai-route api   # 只管这一次（--ai-route-scope feature|all 顺便记住）
+fushi_server ctl ai                      # 看记住的决定；route-clear 忘掉
+```
+
+选 `agent` 时，补字幕、字幕校对和漫画识别照常出不经 AI 的结果，待判断的项放进 `aiPending`；助手会话与 AI 代发本身就是
+AI，直接拒绝（退出码 1，`ai_route_agent`）。WebUI、已配对设备、定时任务和下载 / 刮削后的后续不受影响；没配 `ai:` 段也不会问。
+`ctl --interconnect` 直连时对端记不住选择，每次都要带 `--ai-route api`。
 
 **`downloads add` 的 .torrent 与文件选择**：`--torrent` 是 http(s) 地址时 CLI 自己下载（走
 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`），用引擎的同一个解析器读文件清单；`--select`（不区分大小写的
