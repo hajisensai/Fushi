@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAlertDialog;
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show FushiGlassScope;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -375,4 +378,110 @@ void main() {
       expect(tester.getCenter(plate).dx, closeTo(dialogCenter, 0.5));
     });
   }
+
+  // BUG-6874：整页头图借用了对话框图标，对话框改用 Cupertino 外壳后，Fushi 外观的
+  // 引导页头图只剩一枚 28px 小图标，旁边的点缀孤零零飘着。
+  for (final (String name, bool glass, bool eink, bool plated)
+      in <(String, bool, bool, bool)>[
+        ('Fushi', false, false, true),
+        ('墨水屏', false, true, true),
+        ('Apple', true, false, false),
+      ]) {
+    testWidgets('整页头图的装饰底：$name', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFushiThemeData(
+            scheme: ColorScheme.fromSeed(seedColor: Colors.blue),
+            textTheme: const TextTheme(),
+            eink: eink,
+            glassDesign: glass,
+          ),
+          home: const Scaffold(
+            body: Center(
+              child: FushiPageHeroIcon(icon: FushiIcons.home, size: 104),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final Finder plate = find.descendant(
+        of: find.byType(FushiPageHeroIcon),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w is DecoratedBox && w.decoration is ShapeDecoration,
+        ),
+      );
+      if (plated) {
+        expect(tester.getSize(plate), const Size(104, 104));
+        expect(
+          tester.getCenter(find.byIcon(FushiIcons.home)),
+          within<Offset>(distance: 0.5, from: tester.getCenter(plate)),
+        );
+      } else {
+        expect(plate, findsNothing);
+      }
+    });
+  }
+
+  // 借来的 Cupertino 对话框外壳由库按明暗取字色：要跟应用主题，不跟系统（BUG-6876）。
+  for (final bool glass in <bool>[false, true]) {
+    for (final Brightness app in Brightness.values) {
+      testWidgets('确认框正文跟应用明暗、不跟系统：${glass ? 'Apple' : 'Fushi'} $app', (
+        WidgetTester tester,
+      ) async {
+        tester.platformDispatcher.platformBrightnessTestValue =
+            app == Brightness.dark ? Brightness.light : Brightness.dark;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        late BuildContext host;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(
+                seedColor: Colors.blue,
+                brightness: app,
+              ),
+              textTheme: const TextTheme(),
+              glassDesign: glass,
+            ),
+            builder: (BuildContext _, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: Builder(
+              builder: (BuildContext context) {
+                host = context;
+                return const Scaffold();
+              },
+            ),
+          ),
+        );
+        unawaited(
+          showFushiConfirmDialog(
+            context: host,
+            title: 'title',
+            message: 'message',
+            icon: FushiIcons.flag,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final RichText message = tester.widget<RichText>(
+          find.descendant(
+            of: find.text('message'),
+            matching: find.byType(RichText),
+          ),
+        );
+        final double luminance = message.text.style!.color!
+            .withValues(alpha: 1)
+            .computeLuminance();
+        expect(
+          luminance,
+          app == Brightness.dark ? greaterThan(0.5) : lessThan(0.5),
+        );
+      });
+    }
+  }
+
+  test('对话框图标不收整页尺寸（整页头图用 FushiPageHeroIcon）', () {
+    expect(
+      () => FushiDialogHeroIcon(icon: FushiIcons.home, size: 65),
+      throwsAssertionError,
+    );
+  });
 }

@@ -47,11 +47,19 @@ class FushiGlassScope extends StatelessWidget {
       child: child,
     );
     final GlassThemeVariant variant = fushiGlassVariant(context);
+    // 两套设计都把应用自己的明暗交给库。库只认 Flutter 自带的 CupertinoTheme，看不见
+    // 本 app 的 cupertino_ui 主题，不给就退回系统明暗：系统浅色 + 应用深色时，借来的
+    // 对话框会在深底上画深字（BUG-6876）。
+    final Brightness brightness = Theme.of(context).colorScheme.brightness;
     // Fushi 设计不用液态玻璃：借用的库组件（菜单 / 弹层 / 对话框的外壳）一律落到
     // 实色档，不按库默认挂着色器透镜。
     if (!isGlassDesign(context)) {
       return GlassTheme(
-        data: GlassThemeData(light: variant, dark: variant),
+        data: GlassThemeData(
+          light: variant,
+          dark: variant,
+          brightness: brightness,
+        ),
         child: scoped,
       );
     }
@@ -60,7 +68,7 @@ class FushiGlassScope extends StatelessWidget {
         light: variant,
         dark: variant,
         style: GlassStyle.ios27,
-        brightness: Theme.of(context).colorScheme.brightness,
+        brightness: brightness,
       ),
       child: scoped,
     );
