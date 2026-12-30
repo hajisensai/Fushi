@@ -28,12 +28,14 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_truncated_package.dart';
+import 'package:ftpconnect/ftpconnect.dart' show FTPEntry;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
+import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:path/path.dart' as p;
 
 import 'local_audio_db_fixture.dart';
@@ -96,6 +98,9 @@ class _MemorySftp implements SftpClient {
     SftpFileOpenMode mode = SftpFileOpenMode.read,
   }) async {
     final String abs = _abs(path);
+    if (!remote.dirs.contains(p.posix.dirname(abs))) {
+      throw SftpStatusError(SftpStatusCode.noSuchFile, 'No such file');
+    }
     if (mode.flag & SftpFileOpenMode.truncate.flag != 0) {
       remote.files[abs] = <int>[];
     } else if (!remote.files.containsKey(abs)) {
@@ -121,6 +126,9 @@ class _MemorySftp implements SftpClient {
 
   @override
   Future<void> mkdir(String path, [SftpFileAttrs? attrs]) async {
+    if (!remote.dirs.contains(p.posix.dirname(_abs(path)))) {
+      throw SftpStatusError(SftpStatusCode.noSuchFile, 'No such file');
+    }
     remote.dirs.add(_abs(path));
   }
 
@@ -139,18 +147,23 @@ class _MemorySftp implements SftpClient {
   }
 
   @override
-  Future<List<SftpName>> listdir(String path) async => <SftpName>[
-    for (final String d in remote.dirsIn(_abs(path)))
-      SftpName(filename: d, longname: d, attr: _dirAttrs),
-    for (final String f in remote.namesIn(_abs(path)))
-      SftpName(
-        filename: f,
-        longname: f,
-        attr: SftpFileAttrs(
-          size: remote.files[p.posix.join(_abs(path), f)]!.length,
+  Future<List<SftpName>> listdir(String path) async {
+    if (!remote.dirs.contains(_abs(path))) {
+      throw SftpStatusError(SftpStatusCode.noSuchFile, 'No such file');
+    }
+    return <SftpName>[
+      for (final String d in remote.dirsIn(_abs(path)))
+        SftpName(filename: d, longname: d, attr: _dirAttrs),
+      for (final String f in remote.namesIn(_abs(path)))
+        SftpName(
+          filename: f,
+          longname: f,
+          attr: SftpFileAttrs(
+            size: remote.files[p.posix.join(_abs(path), f)]!.length,
+          ),
         ),
-      ),
-  ];
+    ];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -220,23 +233,41 @@ enum _Retrieve {
   stall,
 }
 
-/// 只会用到的那几条命令的 FTP 服务端（被动模式，明文）。登录后是协议默认的 ASCII 模式：
+/// 只会用到的那几条命令的 FTP 服务端（被动模式）。给了 [tls] 就是隐式 FTPS：控制连接是
+/// TLS，数据连接在答应了 `PROT P` 之后也是。登录后是协议默认的 ASCII 模式：
 /// 收发都改写换行（行尾 CRLF 存成 LF、取的时候再换回来），与 Unix 上的真实服务器一致。
 class _FtpServer {
-  _FtpServer(this.remote, this._control) {
-    _control.listen(_serve);
+  _FtpServer(this.remote, this._control, {this.tls}) {
+    _control.listen((Socket raw) async {
+      raw.done.ignore();
+      final SecurityContext? context = tls;
+      await _serve(
+        context == null ? raw : await SecureSocket.secureServer(raw, context),
+      );
+    });
   }
 
   final _Remote remote;
   final ServerSocket _control;
+  final SecurityContext? tls;
+
+  /// 对 `PROT P` 的应答。
+  bool acceptProtection = true;
+
+  /// 上了 TLS 的数据连接数。
+  int protectedTransfers = 0;
   _Retrieve retrieve = _Retrieve.normal;
   final List<int> rest = <int>[];
   final List<(String, int)> sent = <(String, int)>[];
   int sessions = 0;
 
-  static Future<_FtpServer> start(_Remote remote) async => _FtpServer(
+  static Future<_FtpServer> start(
+    _Remote remote, {
+    SecurityContext? tls,
+  }) async => _FtpServer(
     remote,
     await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+    tls: tls,
   );
 
   int get port => _control.port;
@@ -252,7 +283,20 @@ class _FtpServer {
     bool ascii = true;
     int restart = 0;
     ServerSocket? passive;
+    bool protected = false;
     String abs(String path) => p.posix.normalize(p.posix.join(cwd, path));
+
+    // 与真实服务器同序：先接受 TCP、应答 150，再在数据连接上握手。
+    Future<Socket> openData() async {
+      final Socket data = await passive!.first;
+      data.done.ignore();
+      reply('150 go');
+      if (!protected) return data;
+      protectedTransfers++;
+      final Socket secured = await SecureSocket.secureServer(data, tls);
+      secured.done.ignore();
+      return secured;
+    }
 
     reply('220 ready');
     try {
@@ -267,6 +311,11 @@ class _FtpServer {
         final String arg = space < 0 ? '' : line.substring(space + 1);
         if (cmd != 'RETR') restart = 0;
         switch (cmd) {
+          case 'PBSZ':
+            reply('200 ok');
+          case 'PROT':
+            protected = acceptProtection;
+            reply(protected ? '200 private' : '536 not supported');
           case 'USER':
             reply('331 password');
           case 'PASS':
@@ -284,8 +333,14 @@ class _FtpServer {
               reply('550 no such directory');
             }
           case 'MKD':
-            remote.dirs.add(abs(arg));
-            reply('257 created');
+            if (remote.dirs.contains(p.posix.dirname(abs(arg)))) {
+              remote.dirs.add(abs(arg));
+              reply('257 created');
+            } else {
+              reply('550 no such directory');
+            }
+          case 'RMD':
+            reply(remote.dirs.remove(abs(arg)) ? '250 ok' : '550 no');
           case 'SIZE':
             final List<int>? content = remote.files[abs(arg)];
             reply(content == null ? '550 no' : '213 ${content.length}');
@@ -303,8 +358,7 @@ class _FtpServer {
               '227 ok (127,0,0,1,${passive.port >> 8},${passive.port & 255})',
             );
           case 'STOR':
-            final Socket data = await passive!.first;
-            reply('150 go');
+            final Socket data = await openData();
             reply(await _receive(data, abs(arg), ascii: ascii));
           case 'REST':
             rest.add(int.parse(arg));
@@ -320,9 +374,7 @@ class _FtpServer {
               reply('550 no');
               break;
             }
-            final Socket data = await passive!.first;
-            data.done.ignore();
-            reply('150 go');
+            final Socket data = await openData();
             if (retrieve == _Retrieve.stall) {
               await data.drain<void>();
               data.destroy();
@@ -347,8 +399,7 @@ class _FtpServer {
               _ => '226 done',
             });
           case 'MLSD':
-            final Socket data = await passive!.first;
-            reply('150 go');
+            final Socket data = await openData();
             for (final String d in remote.dirsIn(cwd)) {
               data.write('type=dir; $d\r\n');
             }
@@ -639,6 +690,57 @@ void main() {
         });
       }
 
+      test('BUG-2169：书文件夹 / 同步根在别处被删掉，下次同步重建，登录目录不受影响', () async {
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: '書',
+            title: '書',
+            epubPath: '/fake/book.epub',
+            extractDir: rootRegistry.toStored('/fake/book'),
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1,
+          ),
+        );
+        Future<SyncBookResult> sync() async =>
+            SyncManager(db: db, backend: backend).syncBook(
+              book: (await db.getAllEpubBooks()).single,
+              syncStats: false,
+              statsSyncMode: StatisticsSyncMode.merge,
+              syncAudioBook: false,
+            );
+        remote.files['/home.txt'] = <int>[1];
+        expect((await sync()).error, isNull);
+        for (final String gone in <String>[folder, '/$kSyncRootFolderName']) {
+          remote.dirs.removeWhere((String d) => d.startsWith(gone));
+          backend.clearCache(); // 重启 app：只剩磁盘上的旧定位符。
+          expect((await sync()).error, isNull);
+          expect(remote.dirs, contains(folder));
+        }
+        expect(remote.files.keys, <String>['/home.txt']);
+      });
+
+      test('BUG-2169：文件夹已不存在时读写都报「不存在」，不落到登录目录', () async {
+        remote.dirs.remove(folder);
+        remote.files['/home.txt'] = <int>[1];
+        final Matcher missing = throwsA(isA<SyncNotFoundError>());
+        await expectLater(backend.listSyncFiles(folderId), missing);
+        await expectLater(upload(), missing);
+        await expectLater(
+          backend.putJsonAsset(folderId, 'a.json', <String, Object?>{}),
+          missing,
+        );
+        await expectLater(
+          backend.downloadContentFile(
+            fileId: '$folderId/home.txt',
+            destination: File(p.join(temp.path, 'out')),
+          ),
+          missing,
+        );
+        await backend.deleteAsset(folderId, isFolder: true); // 幂等。
+        expect(remote.files.keys, <String>['/home.txt']);
+      });
+
       test('传到一半断线：最终名下没有文件，列举不出残留，重传后完整', () async {
         remote.dropAfterBytes = 100000;
         await expectLater(upload(), throwsRetryable);
@@ -922,6 +1024,64 @@ void main() {
         await syncBook();
         expect(remote.files[path], same(healed));
       });
+    });
+  }
+
+  for (final bool protect in <bool>[true, false]) {
+    test('FTPS：PROT P ${protect ? '答应' : '被拒'}时，列目录、上传、下载、读尾段'
+        '走同一种数据连接', () async {
+      final ({String certificatePem, String privateKeyPem}) cert =
+          FushiSelfSignedCertGenerator.generate(
+            commonName: 'ftps',
+            sanIpAddresses: <String>['127.0.0.1'],
+          );
+      final _Remote remote = _Remote();
+      final _FtpServer server = await _FtpServer.start(
+        remote,
+        tls: SecurityContext()
+          ..useCertificateChainBytes(cert.certificatePem.codeUnits)
+          ..usePrivateKeyBytes(cert.privateKeyPem.codeUnits),
+      );
+      addTearDown(server.close);
+      server.acceptProtection = protect;
+      final Directory temp = Directory.systemTemp.createTempSync('fushi_ftps');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final List<int> bytes = List<int>.generate(200000, (int i) => i % 251);
+      final File source = File(p.join(temp.path, 'src'))
+        ..writeAsBytesSync(bytes);
+      final File copy = File(p.join(temp.path, 'copy'));
+
+      final connection = await connectFtp(
+        host: '127.0.0.1',
+        port: server.port,
+        username: 'u',
+        password: 'p',
+        useTls: true,
+        timeoutSeconds: 10,
+      );
+      addTearDown(connection.client.disconnect);
+      expect(
+        await connection.client.uploadFile(source, sRemoteName: 'a'),
+        isTrue,
+      );
+      expect(remote.files['/a'], bytes);
+      expect(
+        (await connection.client.listDirectoryContent()).map(
+          (FTPEntry e) => e.name,
+        ),
+        <String>['a'],
+      );
+      expect(await connection.client.downloadFile('a', copy), isTrue);
+      expect(copy.readAsBytesSync(), bytes);
+      expect(
+        await connection.client.downloadTail(
+          'a',
+          offset: bytes.length - 1000,
+          length: 1000,
+        ),
+        bytes.sublist(bytes.length - 1000),
+      );
+      expect(server.protectedTransfers, protect ? 4 : 0);
     });
   }
 

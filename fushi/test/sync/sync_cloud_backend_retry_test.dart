@@ -8,7 +8,8 @@
 //    - 瞬时超时 / 断流 / 5xx / 429（采信 Retry-After）自动重试并成功；
 //    - 非 429 的 4xx 与 507 配额永不重试；
 //    - 耗尽重试后返回明确的 SyncBackendError（isRetryable == false）；
-// 3. 负向测试：404 在 SyncManager 里不再触发清缓存重试；已耗尽重试的后端错误不再在
+// 3. 负向测试：不是缓存来的 404 在 SyncManager 里不触发清缓存重试（缓存来的见
+//    sync_stale_folder_recovery_test.dart）；已耗尽重试的后端错误不再在
 //    SyncManager 里叠成双重重试；
 // 4. 负向守卫：SFTP / FTP 不得再包一层 retryTransientSync / isTransientSyncError。
 
@@ -53,7 +54,7 @@ Future<EpubBookRow> _insertBook(FushiDatabase db, String title) async {
   return (await db.getAllEpubBooks()).single;
 }
 
-/// 仅用于验证 SyncManager 遇到 SyncNotFoundError 时不再走清缓存重试的最小假后端。
+/// 文件夹是本轮新解析出来的（没有缓存值），列举却回「不存在」的最小假后端。
 class _NotFoundOnListBackend implements SyncBackend {
   int clearCacheCalls = 0;
   int listSyncFilesCalls = 0;
@@ -84,12 +85,10 @@ class _NotFoundOnListBackend implements SyncBackend {
   }) {}
 
   @override
-  String? get cachedRootFolderId => 'root-1';
+  String? get cachedRootFolderId => null;
 
   @override
-  Map<String, String> get cachedFolderIds => const <String, String>{
-    'Book': 'folder-1',
-  };
+  Map<String, String> get cachedFolderIds => const <String, String>{};
 
   @override
   void cacheBookFolderIds(List<SyncFileRef> folders) {}
@@ -892,7 +891,7 @@ void main() {
   });
 
   group('BUG-2169 负向测试：404 不走清缓存重试、耗尽不双重重试、SFTP/FTP 不重复包裹', () {
-    test('404（SyncNotFoundError）在 SyncManager.syncBook 里不再触发清缓存重试', () async {
+    test('不是缓存来的文件夹回 404：SyncManager.syncBook 直接失败，不清缓存重试', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final EpubBookRow book = await _insertBook(db, 'Book');

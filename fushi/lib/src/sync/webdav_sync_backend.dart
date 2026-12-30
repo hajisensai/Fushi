@@ -51,7 +51,8 @@ class WebDavSyncBackend extends SyncBackend
     baseUrl: baseUrl,
     username: username,
     password: password,
-    transientRetryMaxAttempts: debugMaxRetryAttempts,
+    transientRetryMaxAttempts:
+        debugMaxRetryAttempts ?? kSyncTransientMaxAttempts,
     retrySleep: debugRetrySleep,
     clock: debugClock,
   );
@@ -242,6 +243,7 @@ class WebDavSyncBackend extends SyncBackend
       final response = await ops.closeRequest(request);
       await response.drain<void>();
       ops.throwIfTransientStatus(response, 'PUT $path');
+      ops.throwIfParentMissing(response.statusCode, 'PUT $path');
       ops.checkStatus(response.statusCode, 'PUT $path');
     });
   }

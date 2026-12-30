@@ -215,7 +215,7 @@ class WebDavOps implements DavPathOps {
     void Function()? onConnectivityError,
     SyncAuthFailureKind unauthorizedKind = SyncAuthFailureKind.credentials,
     Duration? requestTimeout,
-    int? transientRetryMaxAttempts,
+    int transientRetryMaxAttempts = 1,
     Duration transientRetryBackoff = kSyncTransientRetryBackoff,
     SyncRetrySleep? retrySleep,
     DateTime Function()? clock,
@@ -228,11 +228,10 @@ class WebDavOps implements DavPathOps {
        _pinnedFingerprint = pinnedFingerprint,
        _onConnectivityError = onConnectivityError,
        _unauthorizedKind = unauthorizedKind,
-       // 互联故障切换模式（带 onConnectivityError）走候选地址轮询，不在死地址上
-       // 原地重试；普通云 WebDAV 默认启用有界瞬时重试（BUG-2169）。
-       _transientRetryMaxAttempts =
-           transientRetryMaxAttempts ??
-           (onConnectivityError != null ? 1 : kSyncTransientMaxAttempts),
+       // 默认不重试：媒体库浏览 / 扫描、连接测试与互联故障切换都要尽快知道地址不通，
+       // NAS 离线时原地重试只会让一次列目录慢几倍。要重试的（云同步的 WebDAV 后端）
+       // 自己传次数（BUG-2169）。
+       _transientRetryMaxAttempts = transientRetryMaxAttempts,
        _transientRetryBackoff = transientRetryBackoff,
        _retrySleep = retrySleep,
        _clock = clock,
@@ -402,6 +401,17 @@ class WebDavOps implements DavPathOps {
     }
   }
 
+  /// PUT / MKCOL 的 409 = 父目录不存在（RFC 4918 §9.7.1、§9.3.1；有的服务器回 404）：
+  /// 缓存的文件夹被别处删掉后，写操作就是这样失败的。
+  void throwIfParentMissing(int statusCode, String context) {
+    if (statusCode == 409 || statusCode == 404) {
+      throw SyncNotFoundError(
+        'Parent folder not found: $context',
+        statusCode: statusCode,
+      );
+    }
+  }
+
   Future<void> testConnection() async {
     try {
       final request = await buildRequest('PROPFIND', _baseUrl);
@@ -459,6 +469,7 @@ class WebDavOps implements DavPathOps {
       await _drain(mkcolResp);
       if (mkcolResp.statusCode == 405) return;
       throwIfTransientStatus(mkcolResp, 'MKCOL $path');
+      throwIfParentMissing(mkcolResp.statusCode, 'MKCOL $path');
       if (mkcolResp.statusCode >= 400) {
         throw SyncBackendError(
           'Failed to create folder: ${mkcolResp.statusCode}',
@@ -884,6 +895,7 @@ class WebDavOps implements DavPathOps {
         final response = await closeRequest(request);
         await _drain(response);
         throwIfTransientStatus(response, 'PUT $path');
+        throwIfParentMissing(response.statusCode, 'PUT $path');
         checkStatus(response.statusCode, 'PUT $path');
       });
 

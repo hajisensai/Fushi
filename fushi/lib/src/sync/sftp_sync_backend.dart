@@ -430,10 +430,11 @@ class SftpSyncBackend extends SyncBackend
   Future<Object?> getJsonAsset(String assetId) async {
     // Delegates to the already-`_guarded` _downloadJson (no re-wrap). A missing
     // or non-JSON asset yields null per the contract; a missing file surfaces
-    // as a (retryable) SyncBackendError from `_guarded`, which we map to null.
+    // as SyncNotFoundError from `_guarded`. A dropped connection is not a
+    // missing file and must reach the caller.
     try {
       return await _downloadJson(assetId);
-    } on SyncBackendError {
+    } on SyncNotFoundError {
       return null;
     } on FormatException {
       return null;
@@ -449,10 +450,10 @@ class SftpSyncBackend extends SyncBackend
 
   @override
   Future<Uint8List?> getBytesAsset(String assetId) async {
-    // 与 getJsonAsset 同律：缺失的文件经 `_guarded` 变成 SyncBackendError，映射成 null。
+    // 与 getJsonAsset 同律：只有缺失的文件映射成 null，断线照常抛出。
     try {
       return await _downloadBytes(assetId);
-    } on SyncBackendError {
+    } on SyncNotFoundError {
       return null;
     }
   }
@@ -612,10 +613,11 @@ class SftpSyncBackend extends SyncBackend
 
   /// Runs [op] under the op lock and translates raw SFTP failures into the
   /// SyncBackend error contract. SyncAuthError/SyncBackendError pass through;
-  /// a per-file [SftpStatusError] or any other transport failure becomes a
-  /// RETRYABLE SyncBackendError so SyncManager retries (recreating folders as
-  /// needed) — matching FTP/WebDAV — instead of escaping uncaught and the sync
-  /// being silently skipped (HBK-AUDIT-161).
+  /// `noSuchFile` becomes [SyncNotFoundError] (a cached folder is re-resolved,
+  /// BUG-2169); any other [SftpStatusError] or transport failure becomes a
+  /// RETRYABLE SyncBackendError so SyncManager retries — matching FTP/WebDAV —
+  /// instead of escaping uncaught and the sync being silently skipped
+  /// (HBK-AUDIT-161).
   Future<T> _guarded<T>(Future<T> Function() op) {
     return _opLock.withLock(() async {
       try {
@@ -633,6 +635,9 @@ class SftpSyncBackend extends SyncBackend
         rethrow;
       } on SftpStatusError catch (e) {
         // Per-file failure; the connection is still usable, so keep it.
+        if (e.code == SftpStatusCode.noSuchFile) {
+          throw SyncNotFoundError('SFTP error: $e');
+        }
         throw SyncBackendError('SFTP error: $e', isRetryable: true);
       } catch (e) {
         // Everything reaching here is a transport/IO failure (SocketException,

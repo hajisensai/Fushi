@@ -31,6 +31,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart'
     show deleteCloudBookFolder, isReservedSyncFolderName;
 import 'package:fushi/src/sync/sync_file_ref.dart' show SyncFileRef;
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 
 /// 把任意云盘备份后端（Google Drive / WebDAV / OneDrive / Dropbox / FTP / SFTP）
@@ -131,7 +132,15 @@ class CloudRemoteBookClient implements RemoteBookClient {
 
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async {
-    final List<SyncFileRef> folders = await backend.listBooks(rootFolderId);
+    final List<SyncFileRef> folders;
+    try {
+      folders = await backend.listBooks(rootFolderId);
+    } on SyncNotFoundError {
+      // 根在别处被删 / 被换掉：作废缓存，下一次建书架来源时按名重新找。
+      final FushiDatabase? db = database;
+      if (db != null) await forgetSyncRoot(backend, SyncRepository(db));
+      rethrow;
+    }
     final List<SyncFileRef> bookFolders = <SyncFileRef>[
       for (final SyncFileRef f in folders)
         if (!isReservedSyncFolderName(f.name)) f,

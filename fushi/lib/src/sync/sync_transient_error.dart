@@ -15,8 +15,9 @@ const int kSyncTransientMaxAttempts = 4;
 /// 无 `Retry-After` 时的线性退避基数（第 n 次重试等 `backoff * n`）。
 const Duration kSyncTransientRetryBackoff = Duration(milliseconds: 400);
 
-/// 服务端 `Retry-After` 头被采信的上限（防异常超大值卡死同步）。
-const Duration kSyncRetryAfterMaxDelay = Duration(minutes: 5);
+/// 服务端 `Retry-After` 头被采信的上限。等待期间不看取消，所以取得短：最坏也只是
+/// 几个半分钟；要更久的限流留给下一轮同步。
+const Duration kSyncRetryAfterMaxDelay = Duration(seconds: 30);
 
 /// 瞬时 HTTP 状态码（请求超时 / 限流 / 网关或服务端临时故障），适合有界退避重试。
 ///

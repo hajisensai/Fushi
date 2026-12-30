@@ -312,7 +312,8 @@ import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
         kBackupMirrorErrorCloudUnreachable;
 import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
 import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
-import 'package:fushi/src/sync/sync_remote_channel.dart' show liveHostOf;
+import 'package:fushi/src/sync/sync_remote_channel.dart'
+    show fileStoreOf, liveHostOf;
 import 'package:fushi/src/sync/sync_backend.dart'
     show
         SyncAuthError,
@@ -343,6 +344,7 @@ import 'package:fushi/src/sync/host_keyed_state.dart'
     show bindSrsDirectoryRenamer;
 import 'package:fushi/src/mining/local_mining_inputs.dart'
     show localMiningInputs;
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -8072,6 +8074,14 @@ class _AppAutoBackupHost implements AutoBackupHost {
           store: backend,
           namespace: () async {
             // FTP / SFTP / WebDAV 的 ensureNamespace 不建同步根，先确保它在。
+            final SyncBackend? store = fileStoreOf(backend);
+            if (store != null) {
+              return withSyncRoot(
+                store,
+                repo,
+                (String _) => store.ensureNamespace(kCloudBackupNamespace),
+              );
+            }
             await backend.findOrCreateRootFolder();
             return backend.ensureNamespace(kCloudBackupNamespace);
           },

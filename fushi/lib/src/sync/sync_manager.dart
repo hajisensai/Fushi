@@ -24,6 +24,7 @@ import 'package:fushi_engine/sync/register/register_semantics.dart'
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -315,74 +316,87 @@ class SyncManager {
       );
     }
 
-    try {
-      final result = await _syncBookOnce(
-        book: book,
-        direction: direction,
-        syncStats: syncStats,
-        statsSyncMode: statsSyncMode,
-        syncAudioBook: syncAudioBook,
-        syncContent: contentEnabled,
-        importOnly: importOnly,
-        listing: listing,
-        observations: observations,
-        prefetchedSyncFiles: prefetchedSyncFiles,
-        onStage: onStage,
-        onProgressResult: (SyncBookResult result) => progressResult = result,
-      );
-      await _persistDriveCache();
-      return result;
-    } on SyncBackendError catch (e, stack) {
-      // [SyncPeerUnreachableError] 也是 SyncBackendError：对端整个探不到，重试与逐本
-      // 记失败都没有意义。
-      if (syncErrorAbortsRound(e)) rethrow;
-      if (e.isRetryable) {
-        // 仅丢内存态让重试重新解析；不清磁盘 folder 缓存。否则一次瞬时错误
-        // （网络超时等）会逼着重试及之后每个会话对每本书全量重做文件夹查找，
-        // 直到下次完全成功。陈旧 ID 会被后端拒绝(404/auth)后在错误路径自愈。
-        // 后端切换/登出仍显式 clearFolderCache（那才是有意失效）。
-        _backend.clearCache();
-        try {
-          final result = await _syncBookOnce(
-            book: book,
-            direction: direction,
-            syncStats: syncStats,
-            statsSyncMode: statsSyncMode,
-            syncAudioBook: syncAudioBook,
-            syncContent: contentEnabled,
-            importOnly: importOnly,
-            // 重试是因为一次瞬时后端错误；此时快照多半已经陈旧，不再复用它，
-            // 老老实实逐本列举拿最新状态。
-            listing: null,
-            observations: observations,
-            onStage: onStage,
-            onProgressResult: (SyncBookResult result) =>
-                progressResult = result,
-          );
-          await _persistDriveCache();
-          return result;
-        } on SyncBackendError catch (retryError, retryStack) {
-          if (syncErrorAbortsRound(retryError)) rethrow;
-          return failure(retryError.message, retryStack);
-        } on SyncAuthError {
-          rethrow;
-        } on NativeLibraryUnavailableError {
-          rethrow;
-        } catch (retryError, retryStack) {
-          if (syncErrorAbortsRound(retryError)) rethrow;
-          return failure(retryError.toString(), retryStack);
+    // 第一遍用本轮的快照 / 预取；重跑时它们多半已陈旧（或就是它们惹的祸），不再复用，
+    // 逐本列举拿最新状态。
+    bool firstPass = true;
+    bool retriedTransient = false;
+    bool forgotRoot = false;
+    bool forgotFolder = false;
+    while (true) {
+      String? cachedRoot;
+      String? cachedFolder;
+      try {
+        await _restoreDriveCache();
+        cachedRoot = _backend.cachedRootFolderId;
+        cachedFolder =
+            _backend.cachedFolderIds[sanitizeTtuFilename(book.title)];
+        final SyncBookResult result = await _syncBookOnce(
+          book: book,
+          direction: direction,
+          syncStats: syncStats,
+          statsSyncMode: statsSyncMode,
+          syncAudioBook: syncAudioBook,
+          syncContent: contentEnabled,
+          importOnly: importOnly,
+          listing: firstPass ? listing : null,
+          observations: observations,
+          prefetchedSyncFiles: firstPass
+              ? prefetchedSyncFiles
+              : const <String, Future<SyncFileTrio?>>{},
+          onStage: onStage,
+          onProgressResult: (SyncBookResult result) => progressResult = result,
+        );
+        await _persistDriveCache();
+        return result;
+      } on SyncBackendError catch (e, stack) {
+        // [SyncPeerUnreachableError] 也是 SyncBackendError：对端整个探不到，重试与逐本
+        // 记失败都没有意义。
+        if (syncErrorAbortsRound(e)) rethrow;
+        firstPass = false;
+        // 「不存在」而定位符来自缓存：文件夹在别处被删 / 被换掉了，内存与磁盘上的旧值
+        // 一起作废，按名重新解析再跑。每种最多一次——作废之后就不再是缓存值，这一遍里
+        // 刚解析出来的仍回「不存在」就是真失败（BUG-2169）。
+        if (e is SyncNotFoundError) {
+          if (stage == SyncBookStage.folder &&
+              cachedRoot != null &&
+              !forgotRoot) {
+            forgotRoot = true;
+            await forgetSyncRoot(_backend, _repo);
+            _persistedRootFolderId = null;
+            _persistedFolderCache = const <String, String>{};
+            continue;
+          }
+          if (stage != SyncBookStage.folder &&
+              cachedFolder != null &&
+              !forgotFolder) {
+            forgotFolder = true;
+            await forgetBookFolder(_backend, _repo, cachedFolder);
+            _persistedFolderCache = Map<String, String>.unmodifiable(
+              _backend.cachedFolderIds,
+            );
+            continue;
+          }
         }
+        if (e.isRetryable && !retriedTransient) {
+          // 仅丢内存态让重试重新解析；不清磁盘 folder 缓存。否则一次瞬时错误
+          // （网络超时等）会逼着重试及之后每个会话对每本书全量重做文件夹查找，
+          // 直到下次完全成功。陈旧 ID 走上面那条「不存在」的路。
+          // 后端切换/登出仍显式 clearFolderCache（那才是有意失效）。
+          retriedTransient = true;
+          _backend.clearCache();
+          continue;
+        }
+        return failure(e.message, stack);
+      } on SyncAuthError {
+        rethrow;
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (e, stack) {
+        // 取消 / 对端整个探不到不是这一本书的失败：记成逐本失败会让后面每本书各撞一遍，
+        // 取消也形同虚设。判据与编排器的阶段错误边界是同一个（BUG-5614）。
+        if (syncErrorAbortsRound(e)) rethrow;
+        return failure(e.toString(), stack);
       }
-      return failure(e.message, stack);
-    } on SyncAuthError {
-      rethrow;
-    } on NativeLibraryUnavailableError {
-      rethrow;
-    } catch (e, stack) {
-      // 取消 / 对端整个探不到不是这一本书的失败：记成逐本失败会让后面每本书各撞一遍，
-      // 取消也形同虚设。判据与编排器的阶段错误边界是同一个（BUG-5614）。
-      if (syncErrorAbortsRound(e)) rethrow;
-      return failure(e.toString(), stack);
     }
   }
 
@@ -746,8 +760,6 @@ class SyncManager {
     if (sanitizeTtuFilename(book.title).isEmpty) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }
-
-    await _restoreDriveCache();
 
     final rootId = await _backend.findOrCreateRootFolder();
 
