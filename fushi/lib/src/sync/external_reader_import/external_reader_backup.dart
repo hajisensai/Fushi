@@ -4,9 +4,16 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 
+/// 只用于选文件。Hoshi 两种后缀共用同一套按内容识别的扫描逻辑。
+const Set<String> kExternalReaderBackupExtensions = <String>{
+  'hoshi',
+  'hoshi_b',
+  'zip',
+};
+
 /// 第三方阅读器备份的来源种类。以后再接别家时在这里加值，而不是另起一套模型。
 enum ExternalReaderBackupKind {
-  /// Hoshi Reader（iOS / Android 共用同一 `.hoshi` 书库备份格式）。
+  /// Hoshi Reader（iOS / Android 共用同一书库备份格式）。
   hoshi,
 
   /// ッツ Ebook Reader 的导出 zip（`ttu-reader-export-*.zip`），或它的云同步
