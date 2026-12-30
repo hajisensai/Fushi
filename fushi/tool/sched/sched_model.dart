@@ -340,6 +340,7 @@ class SchedNode {
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
     this.standby = false,
+    this.ownPlatformOnly = false,
     this.cloud = false,
     this.coming = false,
     this.sparing = false,
@@ -392,6 +393,12 @@ class SchedNode {
   /// A remote node its owner keeps in reserve (workers.local.json
   /// `standby`): its time costs more than a regular remote's ([timePrice]).
   final bool standby;
+
+  /// A remote node whose owner lets it take only the units pinned to its
+  /// platform and no other (worker_shim limits `OWN_PLATFORM_ONLY`): what
+  /// any other machine can run stays off it (sched_policy.dart
+  /// _unitNeedsBar).
+  final bool ownPlatformOnly;
 
   /// What a millisecond of a batch's run here costs, in milliseconds on a
   /// regular remote node: [kSchedLocalTimePrice] for this machine,

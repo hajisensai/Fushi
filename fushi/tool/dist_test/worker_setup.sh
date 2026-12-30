@@ -91,6 +91,9 @@ MIN_FREE_DISK_GB=20
 # Compile checks (Android / desktop builds whose output never leaves this
 # machine); 0 turns them off.
 # ALLOW_BUILD=0
+# 1: only what no other platform can do (tests and compile checks pinned to
+# this one); keeps the disk free on a machine you use yourself.
+# OWN_PLATFORM_ONLY=0
 # 1 lets the requester ask the shim to update its own scripts from the
 # official repository (github.com/hajisensai/Fushi, develop); 0 never.
 AUTO_UPDATE=0

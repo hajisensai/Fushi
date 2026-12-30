@@ -644,7 +644,12 @@ const int kSchedProtocol = 1;
 /// 85: a suite that only Windows skips goes to a Linux machine as well as to
 /// a Mac (BUG-6901). Message fields unchanged: a unit always named a set of
 /// platforms.
-const int kSchedGeneration = 85;
+///
+/// 86: a shim worker whose owner set `OWN_PLATFORM_ONLY=1` (hello
+/// `own_platform_only`) takes only units pinned to its platform
+/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6883). Message fields
+/// unchanged.
+const int kSchedGeneration = 86;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

@@ -1561,16 +1561,19 @@ void main() {
     expect(p.reachable, isTrue);
     expect(p.flutterVersion, '3.50.0');
     expect(p.paused, isFalse);
+    expect(p.ownPlatformOnly, isFalse, reason: 'a shim that does not say');
     expect(p.freeDiskGb, 12);
     expect(p.memTotalMb, 15917);
     expect(p.minFreeDiskGb, 20, reason: 'the default when hello does not say');
     expect(p.unhealthyWhy, contains('only 12 GB free disk'));
 
     t.reply = (_Call c) => _ok(
-      'flutter=3.50.0\nfree_disk_gb=80\nmin_free_disk_gb=40\npaused=yes\n',
+      'flutter=3.50.0\nfree_disk_gb=80\nmin_free_disk_gb=40\npaused=yes\n'
+      'own_platform_only=yes\n',
     );
     final SchedProbe paused = await node.probe();
     expect(paused.minFreeDiskGb, 40);
+    expect(paused.ownPlatformOnly, isTrue);
     expect(
       paused.memTotalMb,
       isNull,
