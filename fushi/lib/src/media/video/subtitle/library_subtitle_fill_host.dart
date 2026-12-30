@@ -1,7 +1,7 @@
 /// 整库补字幕（`library_subtitle_fill.dart`）在 app 侧的三个端口：本地 ASR 生成、
 /// 内封图形轨离线 OCR、按 ASR 稿逐句重定时。与设计系统无关（无 UI）。
 ///
-/// 三条都不发 AI 请求：生成关校对；OCR 去掉 AI 重读（[MangaOcrWizardEngines.withoutAiRefinement]），
+/// 这里的三条都不发 AI 请求（在线下载的候选排序不在这里，由下载服务问）：生成关校对；OCR 去掉 AI 重读（[MangaOcrWizardEngines.withoutAiRefinement]），
 /// 也不弹任何确认框（Lens 上传一律拒）——整库任务无人值守，用户拍板「不用 API key」。
 ///
 /// 不碰 AppModel：偏好、字幕服务、OCR 引擎装配都由装配方注入（生产装配在

@@ -203,16 +203,6 @@ class VideoSubtitleBackfillService {
   /// 真下载前的可选重排（AI）。null = 按语言偏好排完就取前 [maxCandidates] 条。
   final SubtitleBackfillReorder? aiReorder;
 
-  /// 同一套来源与判据，只是不问 AI：给承诺「不发 AI 请求」的流程用。
-  VideoSubtitleBackfillService withoutAiReorder() =>
-      VideoSubtitleBackfillService(
-        registry: registry,
-        preferredLanguages: preferredLanguages,
-        defaultContentLanguage: defaultContentLanguage,
-        maxCandidates: maxCandidates,
-        subtitleAligner: subtitleAligner,
-      );
-
   Future<SubtitleBackfillResult> backfill(SubtitleBackfillTarget target) async {
     if (target.hasExistingSubtitle) {
       return const SubtitleBackfillResult(
@@ -769,11 +759,6 @@ String sidecarSubtitleExtension(String fileName) {
 // ---------------------------------------------------------------------------
 // 自动补字幕的接线
 // ---------------------------------------------------------------------------
-      answeredBy: (AiWriteBack write) =>
-          write.op == 'video.subtitle.download' &&
-              write.result['outcome'] == SubtitleBackfillOutcome.installed.name
-          ? <String>['${write.result['bookUid']}']
-          : const <String>[],
 
 /// [aiSubtitleBackfillReorder] 失败回退时诊断日志的 source tag。
 const String kAiSubtitleBackfillReorderLogSource =
@@ -784,6 +769,11 @@ AiAskTarget subtitleBackfillAskTarget(SubtitleBackfillTarget target) =>
     AiAskTarget(
       subject: <String, Object?>{'bookUid': target.bookUid},
       keys: <String>{target.bookUid},
+      answeredBy: (AiWriteBack write) =>
+          write.op == 'video.subtitle.download' &&
+              write.result['outcome'] == SubtitleBackfillOutcome.installed.name
+          ? <String>['${write.result['bookUid']}']
+          : const <String>[],
       note:
           'The first candidate that passed the checks is installed without '
           'waiting for you. To use another one, undo that installation '

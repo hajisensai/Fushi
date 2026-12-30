@@ -231,7 +231,7 @@ void main() {
           facts[p.basename(path)] ?? VideoProbeFacts.empty,
     );
 
-    test('整库补字幕不问 AI：共用的下载服务带着 AI 重排也不用', () {
+    test('在线下载用的就是单集补字幕那一份服务，连同它的 AI 候选重排', () {
       final VideoSubtitleBackfillService shared = VideoSubtitleBackfillService(
         registry: VideoSubtitleRegistry(const <VideoSubtitleProvider>[]),
         preferredLanguages: const <String>['ja'],
@@ -240,16 +240,10 @@ void main() {
             (
               List<VideoSubtitleCandidate> candidates,
               SubtitleBackfillTarget target,
-            ) async => throw StateError('不该问 AI'),
+            ) async => candidates,
       );
-      final VideoSubtitleBackfillService used = fill(
-        _FakeHost(root),
-        backfill: shared,
-      ).backfill!;
-      expect(used.aiReorder, isNull);
-      expect(used.registry, same(shared.registry));
-      expect(used.preferredLanguages, shared.preferredLanguages);
-      expect(used.maxCandidates, 2);
+      expect(fill(_FakeHost(root), backfill: shared).backfill, same(shared));
+      expect(shared.aiReorder, isNotNull);
     });
 
     test('内封日语文本轨：登记 embedded:<n>，不下载不生成', () async {

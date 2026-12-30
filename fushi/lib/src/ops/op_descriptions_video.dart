@@ -1155,13 +1155,18 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'select a matching embedded text track, download one online (Blu-ray '
         'discs: retimed line by line against an on-device ASR pass, rejected '
         'when the download is another version), OCR a matching embedded '
-        'graphic (PGS) track, or generate one with on-device ASR. Never calls an AI provider. Returns a job id '
-        '(video.job.get); undo deletes the written files and restores the '
+        'graphic (PGS) track, or generate one with on-device ASR. When an AI '
+        'provider is assigned to video search it ranks the online candidates; '
+        'OCR and ASR never use it. Returns a job id (video.job.get; '
+        'aiPending is in video.subtitle.fill.status); undo deletes the written files and restores the '
         'previous subtitle selections.',
     risk: OpRisk.write,
     longRunning: true,
     taskIdOf: (Object? result) => _map(result)['videoJob']?.toString(),
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
+    aiUses: const <OpAiUse>[
+      OpAiUse.assist('videoSearch', when: _subtitleFillDownloads),
+    ],
     params: const <OpParam>[
       OpParam.string(
         'language',
@@ -1233,7 +1238,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     method: 'GET',
     pattern: '$_video/subtitle-fill',
     summary:
-        'Progress and per-episode report of the latest library subtitle fill.',
+        'Progress and per-episode report of the latest library subtitle fill, '
+        'with aiPending when the user chose the external AI: the candidates '
+        'it should pick from.',
   ),
   OpDescription(
     id: 'video.subtitle.fill.undo',
@@ -1322,6 +1329,10 @@ const Set<String> _subtitleFillFields = <String>{
   'subtitleSource',
   'subtitleFiles',
 };
+
+/// 只有在线下载那一步会让 AI 给候选排序；试跑只判缺，不搜。
+bool _subtitleFillDownloads(CtlCall call) =>
+    (call.optBool('download') ?? true) && !(call.optBool('dryRun') ?? false);
 
 bool _generatesWithProofread(CtlCall call) =>
     call.optBool('proofread') != false;
