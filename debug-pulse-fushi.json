@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T18:46:48Z",
+ "generatedAt": "2026-12-30T18:57:00Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "5291199caf9d433baa09bb13c96affabbcf4941f",
-  "seq": 40776
+  "sha": "b4de834a21c5847d3caaf84e35d665cbb2bdc551",
+  "seq": 40784
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "5291199caf9d433baa09bb13c96affabbcf4941f",
-  "headSeq": 40776,
+  "headSha": "b4de834a21c5847d3caaf84e35d665cbb2bdc551",
+  "headSeq": 40784,
   "prs": [
+   6038,
    6037,
    6036,
    6033,
@@ -250,6 +251,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "b4de834a21c5847d3caaf84e35d665cbb2bdc551",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 22fbd8f7b [skip ci]"
+   },
    {
     "sha": "5291199caf9d433baa09bb13c96affabbcf4941f",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 17aaf7364 [skip ci]"
@@ -278,19 +283,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315391"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52815308587"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315382"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52815308587"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315382"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52815308587"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315382"
    }
   }
  },
@@ -545,6 +551,15 @@
    "mergedAt": "2026-12-30T18:40:26Z",
    "additions": 3525,
    "deletions": 243,
+   "labels": []
+  },
+  "6038": {
+   "number": 6038,
+   "title": "修 develop 全量红：歌词动画按帧时间推进、弹窗按钮命中区、测试与守卫跟上改版",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T18:52:00Z",
+   "additions": 448,
+   "deletions": 91,
    "labels": []
   }
  }
