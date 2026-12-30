@@ -344,54 +344,101 @@ void main() {
     );
   });
 
-  test('cast-lines-set：读文件，cast-lines 的输出改完能直接用', () {
+  test('cast-lines-set：读文件，cast-lines 的输出改完能直接用；经操作目录执行（可撤销）', () {
     final Directory dir = Directory.systemTemp.createTempSync('cast_lines');
     addTearDown(() => dir.deleteSync(recursive: true));
     final File file = File('${dir.path}/ch.json');
-    CtlRequestSpec build(Object? content) {
+    CtlRequestSpec build(
+      Object? content, [
+      List<String> flags = const <String>[],
+    ]) {
       file.writeAsStringSync(content is String ? content : jsonEncode(content));
-      return _build('cast-lines-set', <String>[
-        _key,
-        file.path,
-        '--new-character',
-        'Dave',
-      ]);
+      return _build('cast-lines-set', <String>[_key, file.path, ...flags]);
     }
 
+    Object? args(Object? content, [List<String> flags = const <String>[]]) =>
+        (build(content, flags).body! as Map<Object?, Object?>)['args'];
+
+    const List<String> dave = <String>['--new-character', 'Dave'];
     final CtlRequestSpec plain = build(<Object?>[
-      <String, Object?>{'line': '3:0', 'speaker': 'Dave'},
-    ]);
-    expect(plain.method, 'PUT');
-    expect(plain.path, '$_path/cast/lines');
+      <String, Object?>{'line': '3:0', 'rev': 'r1', 'speaker': 'Dave'},
+    ], dave);
+    expect(plain.method, 'POST');
+    expect(plain.path, '/api/admin/ops/call');
     expect(plain.body, <String, Object?>{
-      'lines': <Object?>[
-        <String, Object?>{'line': '3:0', 'speaker': 'Dave'},
-      ],
-      'newCharacters': <String>['Dave'],
-    });
-    expect(
-      build(<String, Object?>{
-        'total': 1,
+      'id': 'tts.studio.cast.lines.set',
+      'args': <String, Object?>{
+        'key': _key,
         'lines': <Object?>[
-          <String, Object?>{'lineId': '3:0', 'text': 'x', 'speaker': 'Dave'},
+          <String, Object?>{'line': '3:0', 'rev': 'r1', 'speaker': 'Dave'},
         ],
-      }).body,
-      plain.body,
-    );
+        'newCharacters': <String>['Dave'],
+      },
+    });
+    final Map<String, Object?> read = <String, Object?>{
+      'total': 1,
+      'lines': <Object?>[
+        <String, Object?>{
+          'lineId': '3:0',
+          'rev': 'r1',
+          'text': 'x',
+          'speaker': 'Dave',
+          'review': true,
+          'tone': 'low',
+        },
+      ],
+    };
+    // 不当标注存时演出字段不带（会被拒收）。
+    expect(build(read, dave).body, plain.body);
     // emotion 给了才带（null = 清掉），没给就不带（不改）。
     expect(
-      build(<Object?>[
+      args(<Object?>[
         <String, Object?>{'line': '3:0', 'speaker': 'Dave', 'emotion': 'joy'},
         <String, Object?>{'line': '3:9', 'speaker': 'Dave', 'emotion': null},
-      ]).body,
+      ]),
       <String, Object?>{
+        'key': _key,
         'lines': <Object?>[
           <String, Object?>{'line': '3:0', 'speaker': 'Dave', 'emotion': 'joy'},
           <String, Object?>{'line': '3:9', 'speaker': 'Dave', 'emotion': null},
         ],
-        'newCharacters': <String>['Dave'],
       },
     );
+    // 整章标注。
+    final Object characters = <Object?>[
+      <String, Object?>{'op': 'add', 'name': 'Dave'},
+    ];
+    expect(
+      args(
+        <String, Object?>{...read, 'characters': characters},
+        <String>['--annotation', '--finished-sections', '3, 4'],
+      ),
+      <String, Object?>{
+        'key': _key,
+        'lines': <Object?>[
+          <String, Object?>{
+            'line': '3:0',
+            'rev': 'r1',
+            'speaker': 'Dave',
+            'tone': 'low',
+          },
+        ],
+        'characters': characters,
+        'annotation': true,
+        'finishedSections': <String>['3', '4'],
+      },
+    );
+    // 只检查：直接打路由，不留撤销记录。
+    final CtlRequestSpec dry = build(
+      <String, Object?>{'characters': characters},
+      <String>['--dry-run'],
+    );
+    expect(dry.method, 'PUT');
+    expect(dry.path, '$_path/cast/lines');
+    expect(dry.body, <String, Object?>{
+      'characters': characters,
+      'dryRun': true,
+    });
     expect(() => build('{'), _usageError());
     expect(() => build(<Object?>['x']), _usageError());
     expect(() => build(<String, Object?>{'a': 1}), _usageError());
@@ -399,6 +446,33 @@ void main() {
       () => _build('cast-lines-set', <String>[_key, '${dir.path}/none.json']),
       _usageError(),
     );
+  });
+
+  test('cast-lines-set 的输出列出退回的句子与角色', () {
+    final String out = _group().find('cast-lines-set')!.render!(
+      <String, Object?>{
+        'set': 3,
+        'changed': 2,
+        'review': 1,
+        'characters': 1,
+        'rejectedCharacters': <Object?>[
+          <String, Object?>{'name': '僕', 'reason': 'not_a_name'},
+        ],
+        'finishedSections': <int>[3],
+        'unlabelled': 1,
+        'rejected': <Object?>[
+          <String, Object?>{
+            'line': '3:9',
+            'reason': 'changed_since_read',
+            'current': <String, Object?>{'speaker': 'Bob', 'rev': 'r9'},
+          },
+        ],
+      },
+    );
+    expect(out, contains('写了 3 句（2 句有变化），还要复核 1 句'));
+    expect(out, contains('退回 3:9：changed_since_read（现在是 Bob，rev r9）'));
+    expect(out, contains('没收的角色 僕：not_a_name'));
+    expect(out, contains('标成已标注的章：3（1 句台词没标，记成不明）'));
   });
 
   test('枚举与档位与声明一致（app 侧另有测试对齐引擎）', () {
