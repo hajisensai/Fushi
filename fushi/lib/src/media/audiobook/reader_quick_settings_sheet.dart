@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -642,6 +643,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     }
     _sideSheetTabController?.dispose();
     _navTabController?.dispose();
+    for (final ScrollController controller in _navScrollControllers.values) {
+      controller.dispose();
+    }
     _searchController.dispose();
     _charJumpController.dispose();
     super.dispose();
@@ -800,6 +804,13 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
 
   TabController? _navTabController;
 
+  /// 导航侧板各页自己的滚动位置：滚动条（[FushiScrollbar]）拖的就是它。每页一个——三页
+  /// 都活在同一个 TabBarView 里，切页转场中两页同时在场，共用一个会挂上两个滚动视图。
+  late final Map<_ReaderNavTab, ScrollController> _navScrollControllers =
+      <_ReaderNavTab, ScrollController>{
+        for (final _ReaderNavTab tab in _navTabs) tab: ScrollController(),
+      };
+
   /// 导航侧板「打开即滚到当前章」只做一次（之后由用户自己滚）。
   bool _scrolledToCurrentTocRow = false;
 
@@ -862,11 +873,19 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       left: tokens.spacing.page - tokens.spacing.gap / 2,
       right: tokens.spacing.page - tokens.spacing.gap / 2,
     );
-    Widget page(_ReaderNavTab tab, Widget child) => SingleChildScrollView(
-      key: PageStorageKey<String>('fushi_nav_tab_${tab.name}'),
-      padding: pagePadding,
-      child: FushiEntranceScope(
-        child: FushiStaggeredEntrance(index: 0, child: child),
+    // 滚动时出现、停下后淡出，手指也能拖（几百章的目录一拖到底，反馈 xwKQQxssPi）。拇指
+    // 画在页右边距里（[pagePadding] 比拇指 + 外边距宽），不压行尾的页码。
+    Widget page(_ReaderNavTab tab, Widget child) => FushiScrollbar(
+      key: ValueKey<String>('fushi_nav_scrollbar_${tab.name}'),
+      controller: _navScrollControllers[tab]!,
+      thumbVisibility: false,
+      child: SingleChildScrollView(
+        key: PageStorageKey<String>('fushi_nav_tab_${tab.name}'),
+        controller: _navScrollControllers[tab],
+        padding: pagePadding,
+        child: FushiEntranceScope(
+          child: FushiStaggeredEntrance(index: 0, child: child),
+        ),
       ),
     );
     return LayoutBuilder(

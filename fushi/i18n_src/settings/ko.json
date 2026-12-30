@@ -209,7 +209,7 @@
   "settings_reading_blur_images_hint": "삽화를 기본적으로 흐리게 하고 탭하면 표시합니다.",
   "settings_reading_floating_chrome_hint": "자리를 차지하지 않고 본문 위에 떠 있습니다. 본문의 빈 곳을 탭하면 컨트롤 막대를 표시하거나 숨깁니다.",
   "settings_reading_furigana_mode_hint": "책에 포함된 후리가나에만 적용됩니다: 그대로 표시, 탭하면 표시, 숨기기 또는 흐리게.",
-  "settings_reading_prioritize_book_styles_hint": "책 자체의 글꼴, 크기, 줄 간격이 위의 조판 설정보다 우선합니다.",
+  "settings_reading_prioritize_book_styles_hint": "켜면 책 자체의 글꼴과 줄 간격을 씁니다. 끄면 선택한 글꼴로 바뀌고 줄 간격도 설정에 맞춰 조정됩니다. 책에 고정된 글자 크기는 항상 설정한 크기에 비례해 바뀝니다.",
   "settings_reading_reverse_bottom_bar_hint": "하단 막대 버튼의 좌우 순서를 뒤집습니다.",
   "settings_reading_section_advanced": "고급",
   "settings_reading_section_display": "정보 표시 및 화면",

@@ -306,7 +306,7 @@
   "reader_timer_show": "Okuma zamanlayıcısını göster",
   "reader_toolbar_style_docked": "Sabitlenmiş",
   "reader_toolbar_style_floating": "Yüzen",
-  "reader_toolbar_style_hint": "Yüzen araç çubukları sayfanın üzerinde durur ve bir dokunuşla gizlenir; sabitlenmiş çubuklar tüm genişliği kaplar.",
+  "reader_toolbar_style_hint": "Yüzen araç çubukları sayfanın üzerinde durur ve bir dokunuşla gizlenir; sabitlenmiş çubuklar tüm genişliği kaplar ve metni örtmez.",
   "reader_toolbar_style_title": "Araç çubuğu stili",
   "reader_toolbars_hide": "Üst ve alt çubukları gizle",
   "reader_toolbars_hide_ball_off": "Uygulama içi yüzen top kapalı, bu yüzden çubuklar görünür kalır",

@@ -306,7 +306,7 @@
   "reader_timer_show": "إظهار مؤقت القراءة",
   "reader_toolbar_style_docked": "مثبّت",
   "reader_toolbar_style_floating": "عائم",
-  "reader_toolbar_style_hint": "أشرطة الأدوات العائمة تطفو فوق الصفحة وتختفي بنقرة؛ أما المثبّتة فتمتد بعرض الشاشة كاملًا.",
+  "reader_toolbar_style_hint": "أشرطة الأدوات العائمة تطفو فوق الصفحة وتختفي بنقرة؛ أما المثبّتة فتمتد بعرض الشاشة كاملًا ولا تغطي النص.",
   "reader_toolbar_style_title": "نمط شريط الأدوات",
   "reader_toolbars_hide": "إخفاء الشريطين العلوي والسفلي",
   "reader_toolbars_hide_ball_off": "الكرة العائمة داخل التطبيق متوقفة، لذا يبقى الشريطان ظاهرين",

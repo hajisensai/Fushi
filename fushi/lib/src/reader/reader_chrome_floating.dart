@@ -350,3 +350,14 @@ bool topProgressPillShowsBlur({
 /// 未知值一律悬浮（M3 Expressive floating toolbar 是默认形态）。阅读器页的
 /// `_floatingToolbars` 只经这里换算，设置页与页面不各写一份判据。
 bool readerToolbarsFloating(String toolbarStyle) => toolbarStyle != 'docked';
+
+/// 顶栏 / 底栏此刻是「浮在正文上、不占位置」还是「占位置、正文让开」的唯一判据。
+///
+/// 占不占位置由栏的样式决定（反馈 Iyvz3SsMzv 拍板）：贴边栏是一条整宽实体条，浮着就
+/// 盖住底下几行字，所以恒占位；「悬浮控制栏」开关（[floatOverText]，偏好键
+/// `tap_empty_hide_chrome`）只管悬浮样式。阅读器页的预留 / 收放 / 底色与设置页
+/// 相关行的显隐都读这里，不各自拼两个偏好。
+bool readerBarsFloatOverText({
+  required String toolbarStyle,
+  required bool floatOverText,
+}) => floatOverText && readerToolbarsFloating(toolbarStyle);

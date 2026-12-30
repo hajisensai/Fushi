@@ -166,12 +166,28 @@ void main() {
       lessThan(floatingBand),
     );
 
+    // 贴边栏恒占位置：「悬浮控制栏」和它名下两行没有作用，不显示（BUG-6925）。
+    const List<String> floatingOnlyRows = <String>[
+      'reading_controls.tap_empty_hide_chrome',
+      'reading_controls.auto_hide_chrome_duration',
+      'reading_controls.status_footer_persistent',
+    ];
+    bool rowVisible(String id) => allItems(
+      buildReadingDestination(),
+    ).singleWhere((SettingsItem i) => i.id == id).isVisible(settingsContext);
+    for (final String id in floatingOnlyRows) {
+      expect(rowVisible(id), isFalse, reason: id);
+    }
+
     // 选回悬浮：胶囊回来。
     await tester.runAsync(
       () async => row.onChanged(settingsContext, 'floating'),
     );
     await pumpFooter(tester);
     expect(pill, findsOneWidget);
+    for (final String id in floatingOnlyRows) {
+      expect(rowVisible(id), isTrue, reason: id);
+    }
   });
 
   test('only an explicit docked style is docked', () {
@@ -185,8 +201,21 @@ void main() {
     expect(
       compactCode(methodBody(page, 'bool get _floatingToolbars')),
       contains(
-        'boolget_floatingToolbars=>'
-        'readerToolbarsFloating(appModel.prefsRepo.readerToolbarStyle);',
+        'boolget_floatingToolbars=>readerToolbarsFloating(_toolbarStyle);',
+      ),
+    );
+    expect(
+      compactCode(methodBody(page, 'String get _toolbarStyle')),
+      contains(
+        'Stringget_toolbarStyle=>appModel.prefsRepo.readerToolbarStyle;',
+      ),
+    );
+    // 占不占正文的位置用同一份样式（BUG-6925）。
+    expect(
+      compactCode(methodBody(page, 'bool get _bottomBarFloating')),
+      contains(
+        'readerBarsFloatOverText(toolbarStyle:_toolbarStyle,'
+        'floatOverText:ReaderFushiSource.instance.tapEmptyToHideChrome,',
       ),
     );
     // 结论真的被用在状态行、顶栏与底栏三处形态分叉上。

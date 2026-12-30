@@ -306,7 +306,7 @@
   "reader_timer_show": "Mostrar temporizador de lectura",
   "reader_toolbar_style_docked": "Fija",
   "reader_toolbar_style_floating": "Flotante",
-  "reader_toolbar_style_hint": "Las barras flotantes se sitúan sobre la página y se ocultan con un toque; las fijas ocupan todo el ancho.",
+  "reader_toolbar_style_hint": "Las barras flotantes se sitúan sobre la página y se ocultan con un toque; las fijas ocupan todo el ancho y no tapan el texto.",
   "reader_toolbar_style_title": "Estilo de la barra de herramientas",
   "reader_toolbars_hide": "Ocultar barras superior e inferior",
   "reader_toolbars_hide_ball_off": "La bola flotante de la app está desactivada, así que las barras siguen visibles",

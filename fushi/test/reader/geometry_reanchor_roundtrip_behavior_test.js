@@ -77,6 +77,7 @@ function createModel(installProductionShell, initialTop = 0,
       return { left: 0, top: 0, right: width(), bottom: height(), width: width(), height: height() };
     },
     addEventListener() {},
+    querySelector() { return null; }, querySelectorAll() { return []; },
     // The production highlight lane layer (selection.js `__fushiLanes`) repaints
     // after every settle: it mounts one layer element on <body> and queries the
     // highlighted elements. This document has no highlights, so nothing matches.
@@ -192,6 +193,8 @@ function createModel(installProductionShell, initialTop = 0,
   const targets = new Map([['__fushi-image-box', fakeImageBoxElement(style)]]);
   const document = {
     body, documentElement: root, hidden, readyState: 'loading', createRange: range,
+    // 这一章没有自己的样式表（author_styles 装章时会过一遍）。
+    styleSheets: [], addEventListener() {},
     createElement: layerElement,
     createTreeWalker() { let i = 0; return { nextNode() { return nodes[i++] || null; } }; },
     caretRangeFromPoint(x, y) {
