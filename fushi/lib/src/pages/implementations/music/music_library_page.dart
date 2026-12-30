@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/music/music_folder_playlist.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
@@ -727,7 +728,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       );
       // 解锁 / 重新隐藏上锁的作品。
       listenTo(MediaLockSession.instance.unlocked, _onLockSessionChanged);
-      _shownPlaylistSort = _prefs.musicPlaylistSort;
+      _shownPlaylistSort = MusicPreferences(_prefs).musicPlaylistSort;
       listenTo(_prefs, _onPrefsChanged);
     }
     // 首载起跑就撤不回来（只认 mounted），放在同步装配全部完成之后（BUG-5604）。
@@ -858,7 +859,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   })?
   get _playlistSorting {
     if (widget.snapshotLoader != null || !_app.isDatabaseReady) return null;
-    final MusicPlaylistSort current = _prefs.musicPlaylistSort;
+    final MusicPlaylistSort current = MusicPreferences(
+      _prefs,
+    ).musicPlaylistSort;
     return (
       current: current,
       select: _setPlaylistSort,
@@ -870,15 +873,15 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   /// 换歌单列表的排序；重读由 [_onPrefsChanged] 触发。
   Future<void> _setPlaylistSort(MusicPlaylistSort sort) async {
-    final PreferencesRepository prefs = _prefs;
-    final MusicPlaylistSort current = prefs.musicPlaylistSort;
+    final MusicPreferences musicPrefs = MusicPreferences(_prefs);
+    final MusicPlaylistSort current = musicPrefs.musicPlaylistSort;
     try {
       await switchMusicPlaylistSort(
         _app.database,
         current: current,
         next: sort,
         at: DateTime.now().millisecondsSinceEpoch,
-        write: prefs.setMusicPlaylistSort,
+        write: musicPrefs.setMusicPlaylistSort,
       );
     } on Object catch (e) {
       FushiToast.show(
@@ -892,7 +895,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   MusicPlaylistSort? _shownPlaylistSort;
 
   void _onPrefsChanged() {
-    final MusicPlaylistSort sort = _prefs.musicPlaylistSort;
+    final MusicPlaylistSort sort = MusicPreferences(_prefs).musicPlaylistSort;
     if (sort == _shownPlaylistSort) return;
     setState(() => _shownPlaylistSort = sort);
     unawaited(_reload());

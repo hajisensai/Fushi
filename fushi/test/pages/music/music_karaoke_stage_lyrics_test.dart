@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_mv_page.dart';
@@ -103,16 +104,15 @@ void main() {
         .blurInactive;
     expect(viewBlurs(), isTrue, reason: '默认开');
 
+    final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
     await tester.runAsync(
-      () =>
-          app.prefsRepo.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
+      () => musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
     );
     await tester.pump();
     expect(viewBlurs(), isFalse, reason: '页面开着时关掉，不必退出重进');
 
     await tester.runAsync(
-      () =>
-          app.prefsRepo.setMusicLyricsInactiveLines(KaraokeInactiveLines.blur),
+      () => musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.blur),
     );
     await tester.pump();
     expect(viewBlurs(), isTrue);
