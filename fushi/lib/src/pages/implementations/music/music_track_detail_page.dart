@@ -12,9 +12,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart'
     show MediaDetailMenuItem;
-import 'package:fushi/src/media/detail/media_poster_detail.dart'
-    show MediaPosterFactList;
 import 'package:fushi/src/media/detail/music_detail_data.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart'
+    show WorkDetailFacts;
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart'
     show MusicLyricsTrackRef;
 import 'package:fushi/src/media/links/media_link_entries.dart';
@@ -437,11 +437,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage>
       aside: <Widget>[
         if (_listening.hasStats.value)
           MusicDetailListeningCard(watch: _listening),
-        if (facts.isNotEmpty)
-          MediaPosterFactList(
-            heading: t.book_detail_info_heading,
-            facts: facts,
-          ),
+        if (facts.isNotEmpty) WorkDetailFacts(facts: facts),
         MediaLinksSection(
           embedded: true,
           remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),

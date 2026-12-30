@@ -21,9 +21,9 @@ import 'package:fushi/src/media/detail/media_detail_kit.dart'
         MediaDetailMenuItem,
         MediaDetailPrimaryButton,
         MediaDetailSecondaryButton;
-import 'package:fushi/src/media/detail/media_poster_detail.dart'
-    show MediaPosterDetailChrome, MediaPosterDetailTheme;
 import 'package:fushi/src/media/detail/music_detail_data.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart'
+    show WorkDetailScaffold;
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_view_style.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
@@ -35,8 +35,6 @@ import 'package:fushi/src/pages/implementations/music/music_track_row_surface.da
     show MusicTrackPanelScope;
 import 'package:fushi/src/stats/study_goals.dart' show formatStudyGoalDuration;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -44,12 +42,8 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_row_selector.dart';
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
-    show fushiPageBackgroundColor;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
-    show FushiAppBar;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
@@ -59,8 +53,9 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 曲目区够宽才排得下双列（也才给切换键）。
 const double kMusicDetailTwoColumnMinWidth = 600;
 
-/// 详情页外壳：重设计外壳按封面换色 + 只有返回键的页头（页名滚过标题后淡入）；墨水屏是
-/// 纸面原色 + 顶栏。底下照常浮着播放条。[body] 拿到的 context 在换过色的主题之下。
+/// 详情页外壳：作品详情页同一个 [WorkDetailScaffold]（按封面换色，页名滚过标题后才进
+/// 页头；墨水屏是纸面原色），多出音乐封面的取色与底下浮着的播放条。[body] 拿到的
+/// context 在换过色的主题之下。
 class MusicDetailScaffold extends StatelessWidget {
   const MusicDetailScaffold({
     required this.title,
@@ -78,37 +73,18 @@ class MusicDetailScaffold extends StatelessWidget {
   final WidgetBuilder body;
 
   @override
-  Widget build(BuildContext context) {
-    final Widget content = FushiEntranceScope(child: Builder(builder: body));
-    if (!shellRedesignActive(context)) {
-      return MusicFloatingBarHost(
-        child: Scaffold(
-          extendBodyBehindAppBar: true,
-          appBar: FushiAppBar(),
-          body: content,
-        ),
-      );
-    }
-    return MusicFloatingBarHost(
-      child: Scaffold(
-        backgroundColor: fushiPageBackgroundColor(context),
-        body: MusicCoverTintSource(
-          coverPath: coverPath,
-          embeddedFromPath: embeddedFromPath,
-          builder: (BuildContext context, ImageProvider? tint) =>
-              MediaPosterDetailTheme(
-                image: tint,
-                fallbackKey: title,
-                child: MediaPosterDetailChrome(
-                  title: title,
-                  ownPrimaryScroll: true,
-                  child: content,
-                ),
-              ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MusicFloatingBarHost(
+    child: MusicCoverTintSource(
+      coverPath: coverPath,
+      embeddedFromPath: embeddedFromPath,
+      builder: (BuildContext context, ImageProvider? tint) =>
+          WorkDetailScaffold(
+            title: title,
+            coverImage: tint,
+            child: FushiEntranceScope(child: Builder(builder: body)),
+          ),
+    ),
+  );
 }
 
 /// 播放（占满）+ 圆形随机播放。[shuffle] 为 null（单曲）时只有播放。

@@ -11,9 +11,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart'
-    show MediaPosterFactList;
 import 'package:fushi/src/media/detail/music_detail_data.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart'
+    show WorkDetailFacts;
 import 'package:fushi/src/media/links/media_link_entries.dart'
     show MediaLinkEntry;
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
@@ -612,11 +612,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
       aside: <Widget>[
         if (listening != null && listening.hasStats.value)
           MusicDetailListeningCard(watch: listening),
-        if (facts.isNotEmpty)
-          MediaPosterFactList(
-            heading: t.book_detail_info_heading,
-            facts: facts,
-          ),
+        if (facts.isNotEmpty) WorkDetailFacts(facts: facts),
         // 跨模块「同一作品」（作品图谱 media_links）：专辑 → 动画合集 / 游戏，与曲目
         // 详情页同一个区块与「查找相关作品」入口。
         MediaLinksSection(
