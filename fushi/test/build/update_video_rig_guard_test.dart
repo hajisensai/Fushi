@@ -91,7 +91,7 @@ void main() {
     }
   });
 
-  test('3D 短片的示例分镜：字段齐全，每个音效都有对应的合成函数', () {
+  test('3D 短片的示例分镜：字段齐全，正好一个查词段，每个音效都有出处', () {
     final Map<String, dynamic> spec = _json(
       'tool/update_video/film3d/sample.json',
     );
@@ -104,8 +104,8 @@ void main() {
         'titles',
         'wall',
         'pages',
-        'lookup',
         'features',
+        'recap',
         'outro',
         'sfx',
       ]),
@@ -119,11 +119,26 @@ void main() {
         );
       }
     }
+    expect(
+      (spec['features'] as List<dynamic>).where(
+        (Object? p) => (p! as Map<String, dynamic>).containsKey('word'),
+      ),
+      hasLength(1),
+      reason: '点字幕飞出立体字的那段，全片正好一个',
+    );
     final String sfx = File(
       'tool/update_video/film3d/sfx.py',
     ).readAsStringSync();
     for (final Object? cue in spec['sfx'] as List<dynamic>) {
       final String sound = (cue! as Map<String, dynamic>)['sound'] as String;
+      if (sound.startsWith('file:')) {
+        expect(
+          sound,
+          startsWith('file:foley/kenney-'),
+          reason: '实录音效只用确认过 CC0 的素材包',
+        );
+        continue;
+      }
       expect(sfx, contains('def $sound('), reason: '没有「$sound」这个音效');
     }
   });
