@@ -19,7 +19,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 
 import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
-import 'package:fushi/src/restricted/online_novel_feature.dart';
 import 'package:fushi/src/storage/app_layout_step.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart'

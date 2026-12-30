@@ -442,7 +442,7 @@
   "external_book_open_import_new": "新規としてインポート",
   "external_import_book_running": "インポート中 $current / $total: $title",
   "external_import_entry": "サードパーティからインポート",
-  "external_import_entry_subtitle": "Hoshi Reader の .hoshi_b / .hoshi ファイルや ッツ Ebook Reader のエクスポートなど、他のリーダーのバックアップから、本・読書位置・統計をインポートします",
+  "external_import_entry_subtitle": "Hoshi Reader の .hoshi ファイルや ッツ Ebook Reader のエクスポートなど、他のリーダーのバックアップから、本・読書位置・統計をインポートします",
   "external_import_file_pick": "バックアップファイルを選択",
   "external_import_folder_pick": "フォルダーを選択",
   "external_import_how_to": "Hoshi Reader：「設定 › バックアップ」で本をバックアップし、生成された Books_….hoshi_b / Books_….hoshi ファイルを選択してください。ッツ Ebook Reader：エクスポートした ttu-reader-export-….zip ファイル、またはダウンロードした ttu-reader-data フォルダーを選択してください。すでにライブラリにある本は重複してインポートされません。同じバックアップを再度インポートしても何も変わりません。",

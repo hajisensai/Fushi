@@ -49,6 +49,12 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 跳动数字：一个渲染对象里每个显示字符排好的字形，键就是那个字符。
+  'lib/src/utils/components/fushi_counter_text.dart#_RenderCounter._glyphs':
+      'single displayed character (glyph painter cache of one render object)',
+  // 退出诊断：本进程正占着的活动标记文件，键是标记文件路径。
+  'lib/src/diagnostics/previous_exit_log.dart#ActivityBreadcrumb._held':
+      'breadcrumb file path',
   // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
       'bookKey of a volume not exported together',
@@ -553,8 +559,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'danmaku comment index',
   'lib/src/media/video/video_danmaku_overlay.dart#_VideoDanmakuOverlayState._texts':
       'danmaku comment index',
-  'lib/src/media/video/video_episode_panel.dart#_VideoEpisodePanelState._railKeys':
-      'season index of the episode panel',
   'lib/src/media/video/video_graphic_subtitle_regions.dart#FfmpegGraphicSubtitleRegionLoader._inflight':
       'media file + track cache key',
   'lib/src/media/video/video_graphic_subtitle_regions.dart#FfmpegGraphicSubtitleRegionLoader._memory':

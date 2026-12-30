@@ -442,7 +442,7 @@
   "external_book_open_import_new": "Impor sebagai baru",
   "external_import_book_running": "Mengimpor $current / $total: $title",
   "external_import_entry": "Impor pihak ketiga",
-  "external_import_entry_subtitle": "Impor buku, posisi membaca, dan statistik dari cadangan pustaka pembaca lain, seperti file .hoshi_b / .hoshi Hoshi Reader",
+  "external_import_entry_subtitle": "Impor buku, posisi membaca, dan statistik dari cadangan pustaka pembaca lain, seperti file .hoshi Hoshi Reader",
   "external_import_file_pick": "Pilih file cadangan",
   "external_import_folder_pick": "Choose folder",
   "external_import_how_to": "Di Hoshi Reader, buka Pengaturan › Cadangan dan cadangkan buku Anda, lalu pilih file Books_….hoshi_b / Books_….hoshi yang dihasilkan di sini. Buku yang sudah ada di pustaka Anda tidak diimpor dua kali; mengimpor cadangan yang sama lagi tidak mengubah apa pun.",

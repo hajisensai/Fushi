@@ -143,7 +143,6 @@ Widget _recommendCarousel({
 /// 与 [onTap] 是两个动作（歌单：播放 / 打开），相同动作（曲目）时只给 [onTap]。
 class _RecommendCoverCard extends StatelessWidget {
   const _RecommendCoverCard({
-    super.key,
     required this.title,
     required this.cover,
     required this.onTap,

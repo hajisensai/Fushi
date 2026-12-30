@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// BUG-930：视频字幕列表左边缘的宽度拖拽把手（[_subtitleListResizeHandle]，BUG-877）在桌面
@@ -58,7 +59,7 @@ void main() {
       final MethodInvocation invoke = nodesOf<MethodInvocation>(body)
           .singleWhere(
             (MethodInvocation call) =>
-                call.target?.toSource() == 'SystemChannels.mouseCursor' &&
+                receiverOf(call)?.toSource() == 'SystemChannels.mouseCursor' &&
                 call.methodName.name == 'invokeMethod',
           );
       expect(gate.end, lessThan(invoke.offset), reason: '让位门控必须在原生强设光标之前');

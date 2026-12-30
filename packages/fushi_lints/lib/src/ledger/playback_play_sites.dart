@@ -300,6 +300,12 @@ abstract final class PlaybackPlaySites {
         _toggle,
       ),
       Allowance(
+        'fushi/lib/src/media/audiobook/live_transcript_reader.dart',
+        justAudioPlay,
+        2,
+        '边听边读：用户点播放 / 点句跳播',
+      ),
+      Allowance(
         'fushi/lib/src/media/audiobook/tts/studio/tts_studio_page.dart',
         justAudioPlay,
         1,
@@ -478,6 +484,12 @@ abstract final class PlaybackPlaySites {
         videoResume,
         1,
         'PlaybackHoldSet 适配 / 系统媒体会话的播放键',
+      ),
+      Allowance(
+        'fushi/lib/src/media/video/video_disc_menu.part.dart',
+        videoResume,
+        1,
+        '用户在暂停的蓝光主菜单上确认 / 点按钮：菜单分支要播放时钟推进才执行',
       ),
       Allowance(
         'fushi/lib/src/mining/mined_origin_navigation.dart',

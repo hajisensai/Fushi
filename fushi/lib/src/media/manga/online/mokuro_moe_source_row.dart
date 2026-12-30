@@ -27,11 +27,11 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 
 /// Mokuro 目录是否参与漫画浏览：填了地址且没关掉（偏好已装载：漫画浏览只在初始化
 /// 完成后的界面里出现）。
-bool isMokuroMoeSourceEnabled(AppModel appModel) =>
-    appModel.prefsRepo.mangaOnlineCatalogEnabled &&
-    normalizeMokuroMoeBaseUrl(
-      appModel.prefsRepo.mangaOnlineCatalogBaseUrl,
-    ).isNotEmpty;
+bool isMokuroMoeSourceEnabled(AppModel appModel) {
+  final PreferencesRepository prefs = appModel.prefsRepo;
+  return prefs.mangaOnlineCatalogEnabled &&
+      normalizeMokuroMoeBaseUrl(prefs.mangaOnlineCatalogBaseUrl).isNotEmpty;
+}
 
 /// 见文件头：与扩展源行同一形态（[InstalledOnlineSourceRow]，M3E 分段列表行），
 /// 放在「漫画源」一节最前，自成一组（没有排序 / 置顶 / 清数据）。

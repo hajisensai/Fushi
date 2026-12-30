@@ -186,18 +186,22 @@ void main() {
     expect(remoteSwitchViolation(page.body('_loadRemoteStream')), isNull);
     // 远端开新一程的入口都把那一程交给 _loadRemoteStream（没有绕开它直接起播的远端开程）。
     expect(
-      invocationsNamed(
-        page.body('_openRemoteEpisode'),
-        '_loadRemoteStream',
-      ).single.target,
-      isNull,
+      isBareCall(
+        invocationsNamed(
+          page.body('_openRemoteEpisode'),
+          '_loadRemoteStream',
+        ).single,
+      ),
+      isTrue,
     );
     // 同一集重载必须经来源 driver，且远端实现实际回到同一个取消入口。
     expect(
-      invocationsNamed(
-        page.body('_reloadRemoteEpisode'),
-        'reloadStream',
-      ).single.target?.toSource(),
+      receiverOf(
+        invocationsNamed(
+          page.body('_reloadRemoteEpisode'),
+          'reloadStream',
+        ).single,
+      )?.toSource(),
       '_driver',
     );
     final FunctionBody reload = page.body(
@@ -205,7 +209,9 @@ void main() {
       owner: '_RemoteStreamPlayerDriver',
     );
     expect(
-      invocationsNamed(reload, '_loadRemoteStream').single.target?.toSource(),
+      receiverOf(
+        invocationsNamed(reload, '_loadRemoteStream').single,
+      )?.toSource(),
       '_state',
     );
   });

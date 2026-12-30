@@ -442,7 +442,7 @@
   "external_book_open_import_new": "Yeni olarak içe aktar",
   "external_import_book_running": "İçe aktarılıyor $current / $total: $title",
   "external_import_entry": "Üçüncü taraf içe aktarma",
-  "external_import_entry_subtitle": "Başka bir okuyucunun kitaplık yedeğinden (ör. Hoshi Reader .hoshi_b / .hoshi dosyası) kitapları, okuma konumlarını ve istatistikleri içe aktarın",
+  "external_import_entry_subtitle": "Başka bir okuyucunun kitaplık yedeğinden (ör. Hoshi Reader .hoshi dosyası) kitapları, okuma konumlarını ve istatistikleri içe aktarın",
   "external_import_file_pick": "Yedek dosyasını seç",
   "external_import_folder_pick": "Choose folder",
   "external_import_how_to": "Hoshi Reader'da Ayarlar › Yedekleme'yi açıp kitaplarınızı yedekleyin, ardından oluşturulan Books_….hoshi_b / Books_….hoshi dosyasını burada seçin. Kitaplığınızda zaten bulunan kitaplar iki kez içe aktarılmaz; aynı yedeği yeniden içe aktarmak hiçbir şeyi değiştirmez.",

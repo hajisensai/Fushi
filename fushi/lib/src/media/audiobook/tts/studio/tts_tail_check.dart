@@ -1,11 +1,11 @@
 /// 有声书校对的声学补充。仅标记供试听，绝不按波形裁掉可能有意义的对白。
 library;
 
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_asr_core/asr_core.dart' show AsrPcmChunk;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
 
@@ -63,7 +63,7 @@ Future<Set<int>> _checkBlock(
   Float32List pcm,
   int origin,
   List<TtsVerifySentence> windows,
-) => Isolate.run(() {
+) => runIsolateWithRoots(() {
   final Set<int> hits = <int>{};
   for (final TtsVerifySentence line in windows) {
     final int end = math.min(pcm.length, line.endMs * 16 - origin);

@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫（TODO-658/BUG-383）：视频左 / 右浮动侧栏在圆角 / 刘海手机上**不得**把系统
@@ -44,7 +45,7 @@ void main() {
     );
     final MethodInvocation call =
         nodesOf<ReturnStatement>(helper).single.expression! as MethodInvocation;
-    expect(call.target?.toSource(), 'EdgeInsets');
+    expect(receiverOf(call)?.toSource(), 'EdgeInsets');
     expect(call.methodName.name, 'fromLTRB');
     expect(
       call.argumentList.arguments.map((Argument e) => e.toSource()),

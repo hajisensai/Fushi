@@ -1120,6 +1120,10 @@ class AnotherPopupPart {
           'and playback state as video-subsystem content in the player overlay '
           'and collection hero; card typography scales with appUiScale in the '
           'player, the same reviewed content exception as video_episode_panel.',
+      'lib/src/media/video/video_episode_number_grid.dart':
+          'Episode number grid is the compact sibling of video_episode_rail in '
+          'the player overlay: watched / current state is a tonal cell fill and '
+          'the number scales with the cell, not ordinary page chrome.',
       'lib/src/media/video/web_video_mode_chip.dart':
           'Web video mode chip lives in the video player top bar next to the '
           'other player chrome buttons; its label is the labelLarge token size '
@@ -1729,6 +1733,10 @@ class AnotherPopupPart {
       },
       'lib/src/media/video/video_episode_panel.dart': <String>{'fontSize:'},
       'lib/src/media/video/video_episode_rail.dart': <String>{'fontSize:'},
+      'lib/src/media/video/video_episode_number_grid.dart': <String>{
+        'surfaceContainerHighest',
+        'fontSize:',
+      },
       'lib/src/media/video/web_video_mode_chip.dart': <String>{'fontSize:'},
       // 本文件只是 M3E 分支（Apple 播放器 chrome 在 video_apple_chrome.dart），
       // 色调容器是半透明深色 chrome 方案的容器，见上面理由。

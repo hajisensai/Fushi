@@ -179,7 +179,6 @@ test/media/audiobook/reader_quick_settings_sheet_static_test.dart	3
 test/media/audiobook/study_clock_gap_test.dart	2
 test/media/audiobook/transcript_book_tap_lookup_only_guard_test.dart	1
 test/media/collection_add_failure_test.dart	1
-test/media/discovery/game_localization_filter_test.dart	1
 test/media/drag_drop/drag_drop_platform_guard_test.dart	1
 test/media/import/book_format_whitelist_sync_guard_test.dart	1
 test/media/import/import_inbox_test.dart	2

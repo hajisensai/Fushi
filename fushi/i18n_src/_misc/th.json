@@ -442,7 +442,7 @@
   "external_book_open_import_new": "นำเข้าเป็นเล่มใหม่",
   "external_import_book_running": "กำลังนำเข้า $current / $total: $title",
   "external_import_entry": "นำเข้าจากบุคคลที่สาม",
-  "external_import_entry_subtitle": "นำเข้าหนังสือ ตำแหน่งการอ่าน และสถิติจากข้อมูลสำรองคลังของตัวอ่านอื่น เช่นไฟล์ .hoshi_b / .hoshi ของ Hoshi Reader",
+  "external_import_entry_subtitle": "นำเข้าหนังสือ ตำแหน่งการอ่าน และสถิติจากข้อมูลสำรองคลังของตัวอ่านอื่น เช่นไฟล์ .hoshi ของ Hoshi Reader",
   "external_import_file_pick": "เลือกไฟล์สำรองข้อมูล",
   "external_import_folder_pick": "Choose folder",
   "external_import_how_to": "ใน Hoshi Reader เปิด การตั้งค่า › สำรองข้อมูล แล้วสำรองหนังสือของคุณ จากนั้นเลือกไฟล์ Books_….hoshi_b / Books_….hoshi ที่สร้างขึ้นที่นี่ หนังสือที่อยู่ในคลังแล้วจะไม่ถูกนำเข้าซ้ำ การนำเข้าข้อมูลสำรองเดิมอีกครั้งไม่เปลี่ยนแปลงอะไร",

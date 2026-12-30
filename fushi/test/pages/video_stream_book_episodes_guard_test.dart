@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫（拍板台 zGXhhMAglH）：有列表上下文的流媒体书（合集里的流媒体书 / 从 YouTube
@@ -98,7 +99,7 @@ void main() {
       callsNamed(
         reload,
         'reload',
-      ).map((Expression e) => (e as MethodInvocation).target?.toSource()),
+      ).map((Expression e) => receiverOf(e)?.toSource()),
       contains('_episodeSlot'),
     );
     expect(identifiersIn(reload), isNot(contains('_currentEpisode')));

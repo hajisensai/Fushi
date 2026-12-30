@@ -19,6 +19,7 @@ import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/source_guard.dart';
 
 class _BarrierTapAppModel extends AppModel {
   _BarrierTapAppModel() : super(testPlatformServices()) {
@@ -343,7 +344,10 @@ void main() {
         greaterThan(0),
         reason: 'reader must override the barrier-tap hook (TODO-1027)',
       );
-      final String body = corpus.substring(idx, corpus.indexOf('\n  }\n', idx));
+      final String body = methodBody(
+        corpus,
+        'void onDismissBarrierTap(Offset globalPos)',
+      );
       // BUG-6783：全屏歌词动画盖着时歌词 WebView 停在屏外，落点必须先交给动画判，
       // 不能按屏幕坐标去看不见的页面上取词；取词面此时也为 null（悬停等同一出口）。
       final int visualizer = body.indexOf('if (_lyrics.visualizerShown) {');

@@ -1,6 +1,14 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/assets/**
+// tests-for-changes: fushi/i18n_src/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 随包代码与资源里不许出现内容站的地址（2026-12-30，腾讯天御以「色情内容」拒掉
 /// v3.4.2 的申诉）：用户要用哪个站由用户自己添加，安装包里不带预置源、站点规则，也不为
@@ -30,10 +38,6 @@ const List<String> _kContentSites = <String>[
   'lnreader/lnreader-plugins/plugins',
 ];
 
-/// 注释不进包，且要能解释来由，所以整行注释不算。
-bool _isComment(String path, String line) =>
-    path.endsWith('.dart') && line.trimLeft().startsWith('//');
-
 void main() {
   test('随包代码与资源不带内容站地址', () {
     final List<Directory> roots = <Directory>[
@@ -56,9 +60,13 @@ void main() {
           continue;
         }
         scanned++;
-        final List<String> lines = file.readAsLinesSync();
+        // 注释不进包，且要能解释来由，所以 Dart 注释不算。
+        final String source = file.readAsStringSync();
+        final List<String> lines =
+            (file.path.endsWith('.dart') ? maskComments(source) : source).split(
+              '\n',
+            );
         for (int i = 0; i < lines.length; i++) {
-          if (_isComment(file.path, lines[i])) continue;
           final String lower = lines[i].toLowerCase();
           for (final String site in <String>[
             ..._kAdultSites,

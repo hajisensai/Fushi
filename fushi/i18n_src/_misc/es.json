@@ -442,7 +442,7 @@
   "external_book_open_import_new": "Importar como nuevo",
   "external_import_book_running": "Importando $current / $total: $title",
   "external_import_entry": "Importación de terceros",
-  "external_import_entry_subtitle": "Importa libros, posiciones de lectura y estadísticas desde la copia de seguridad de la biblioteca de otro lector, como un archivo .hoshi_b / .hoshi de Hoshi Reader",
+  "external_import_entry_subtitle": "Importa libros, posiciones de lectura y estadísticas desde la copia de seguridad de la biblioteca de otro lector, como un archivo .hoshi de Hoshi Reader",
   "external_import_file_pick": "Elegir archivo de copia de seguridad",
   "external_import_folder_pick": "Choose folder",
   "external_import_how_to": "En Hoshi Reader, abre Ajustes › Copia de seguridad y haz una copia de tus libros; luego elige aquí el archivo Books_….hoshi_b / Books_….hoshi generado. Los libros que ya están en tu biblioteca no se importan dos veces; importar de nuevo la misma copia no cambia nada.",

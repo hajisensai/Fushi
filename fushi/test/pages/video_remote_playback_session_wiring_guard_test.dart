@@ -8,6 +8,7 @@ library;
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 void main() {
@@ -52,7 +53,7 @@ void main() {
     final AwaitExpression start = choice.thenExpression as AwaitExpression;
     final MethodInvocation call = start.expression as MethodInvocation;
     expect(call.methodName.name, 'startPositionFor');
-    expect(call.target?.toSource(), '_remoteSessionFor(startHost)');
+    expect(receiverOf(call)?.toSource(), '_remoteSessionFor(startHost)');
   });
 
   test('互联分支的实时上报经同一个远端播放会话', () {
@@ -69,6 +70,6 @@ void main() {
     ).singleWhere((node) => node.expression.toSource() == 'reportHost != null');
     final MethodInvocation report =
         callsNamed(branch.thenStatement, 'report').single as MethodInvocation;
-    expect(report.target?.toSource(), '_remoteSessionFor(reportHost)');
+    expect(receiverOf(report)?.toSource(), '_remoteSessionFor(reportHost)');
   });
 }

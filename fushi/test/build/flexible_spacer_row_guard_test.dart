@@ -7,17 +7,17 @@
 //
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/source_corpus.dart';
+
 /// 未解析的树里 `Foo(...)` 是方法调用，`const Foo(...)` 是构造表达式，两种都认。
 String? _widgetName(AstNode node) => switch (node) {
-  MethodInvocation(target: null, :final SimpleIdentifier methodName) =>
-    methodName.name,
+  final MethodInvocation call when isBareCall(call) => call.methodName.name,
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.type.name.lexeme,
   _ => null,
@@ -89,17 +89,13 @@ void main() {
 
   test('lib/ 里没有 Flexible 与 Spacer 混用的行', () {
     final List<String> bad = <String>[];
-    for (final File f in Directory(
-      'lib',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!f.path.endsWith('.dart')) continue;
-      final String source = f.readAsStringSync();
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String source = f.text;
       if (!source.contains('Spacer(') || !source.contains('Flexible(')) {
         continue;
       }
       bad.addAll(<String>[
-        for (final int line in flexibleSpacerRows(source))
-          '${f.path.replaceAll(r'\', '/')}:$line',
+        for (final int line in flexibleSpacerRows(source)) '${f.path}:$line',
       ]);
     }
     expect(bad, isEmpty, reason: '前半段收进 Expanded(child: Row(...))，去掉 Spacer');
