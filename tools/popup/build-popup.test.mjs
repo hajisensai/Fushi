@@ -20,7 +20,7 @@ test('src 按字节拼装出 fushi/assets/popup/popup.js', () => {
   assert.equal(result.ok, true, `popup.js drifted: ${JSON.stringify(result)}`);
 });
 
-test('各已拆模块职责边界清晰、归属唯一', () => {
+test('目录 + 内容内搜索、底部跳转按钮排各归各的模块', () => {
   const core = sourceOf('00-core.js');
   const interactions = sourceOf('80-interactions.js');
   const articleBrowse = sourceOf('85-article-browse.js');
