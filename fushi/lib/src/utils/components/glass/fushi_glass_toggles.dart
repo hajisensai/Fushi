@@ -274,10 +274,9 @@ class _SolidCheckboxFaceState extends State<_SolidCheckboxFace>
   @override
   void initState() {
     super.initState();
-    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
-    onTeardown(
-      () => FocusManager.instance.removeHighlightModeListener(_onHighlightMode),
-    );
+    final FocusManager focus = FocusManager.instance;
+    focus.addHighlightModeListener(_onHighlightMode);
+    onTeardown(() => focus.removeHighlightModeListener(_onHighlightMode));
   }
 
   void _onHighlightMode(FocusHighlightMode _) {
