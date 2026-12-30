@@ -7,6 +7,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_exchange.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
@@ -138,7 +139,7 @@ void main() {
     final MangaScriptLine line = runner.script.lines.single;
     expect(line.textFixes[0], 't0!');
     expect(line.tone, 't0');
-    expect(runner.textOf(line), contains('[[SETTING_WORD]]'));
+    expect(runner.exchange.textOf(line), contains('[[SETTING_WORD]]'));
   });
 
   test('漏标、增标、跨块移动、凭空引入与破损占位均进失败账本', () async {
@@ -704,5 +705,55 @@ void main() {
     expect(script.voices.byCharacter['宮城'], 'voice-1');
     expect(ledger.isEmpty, isTrue);
     expect(resetStaleMangaScript(script, ledger, 'new'), isFalse);
+  });
+
+  group('外部交回来的一批（submit）', () {
+    MangaAnnotateExchange exchange({
+      MangaAudioScript? script,
+      MangaAnnotationLedger? ledger,
+      SettingMap settings = SettingMap.empty,
+    }) => MangaAnnotateExchange(
+      payload: _payload(),
+      script: script ?? MangaAudioScript(),
+      ledger: ledger ?? MangaAnnotationLedger(),
+      seriesRoster: const <String, TtsCastCharacter>{},
+      settings: settings,
+    );
+
+    test('角色表先落，各页互不牵连：坏的列出原因，没字的页顺手记完', () {
+      final MangaAnnotateExchange e = exchange();
+      final MangaAnnotateSubmission r = e.submit(
+        roster: '{"characters":[{"name":"宮城","gender":"female"}]}',
+        pages: <int, String>{
+          3: '{"lines":[{"b":[9],"s":"宮城","k":"spoken"}]}',
+          1: '{"lines":[{"b":[0],"s":"宮城","k":"spoken"},{"b":[1],"s":"知らない人","k":"spoken"}]}',
+          0: '{"nope":1}',
+        },
+      );
+      expect(r.roster!.code, isNull);
+      expect(r.pages.keys, <int>[0, 1, 3]);
+      expect(r.pages[0]!.code, MangaAnnotateFailureCode.badOutput);
+      expect(r.pages[1]!.landed, isTrue);
+      expect(r.pages[3]!.code, MangaAnnotateFailureCode.validation);
+      expect(r.pages[3]!.annotation!.validation.rejected, hasLength(1));
+      expect(r.anyLanded, isTrue);
+      expect(e.script.annotatedPages, <int>{1, 2});
+      expect(e.script.engineSignature, 'sig-1');
+      expect(e.script.roster.keys, contains('宮城'));
+    });
+
+    test('占位符照样还原，改坏的占位符整页不收', () {
+      final MangaAnnotateExchange e = exchange(settings: settings);
+      expect(e.pagePrompt(1).user, contains('[[SETTING_WORD]]'));
+      final MangaAnnotateSubmission r = e.submit(
+        pages: const <int, String>{
+          1: '{"lines":[{"b":[0,1],"s":"NARRATOR","k":"narration","fix":{"0":"[[SETTING_WORD]]!"}}]}',
+          3: '{"lines":[{"b":[0],"s":"NARRATOR","k":"narration","fix":{"0":"[[SETTING_GONE]]"}}]}',
+        },
+      );
+      expect(r.pages[1]!.landed, isTrue);
+      expect(e.script.lines.single.textFixes[0], 't0!');
+      expect(r.pages[3]!.code, MangaAnnotateFailureCode.badOutput);
+    });
   });
 }
