@@ -31,11 +31,12 @@ class SonnetDirector {
     this.themeName,
     this.themeDescription,
     this.icons = const <IconData>[],
-    String? fontFamily,
+    LyricVisualizerFont font = LyricVisualizerFont.none,
     FontWeight? fontWeight,
   }) : finalEnd = _finalEndOf(program),
        measurer = SonnetTextMeasurer(
-         fontFamily: fontFamily,
+         fontFamily: font.family,
+         fontFamilyFallback: font.fallback,
          manualWeight: fontWeight,
        );
 

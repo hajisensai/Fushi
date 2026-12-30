@@ -197,6 +197,96 @@ void main() {
     });
   });
 
+  group('合声', () {
+    TtsCastCharacter who(String name, [List<String> aliases = const []]) =>
+        TtsCastCharacter(name: name, aliases: aliases);
+    AudiobookLyricTimeline built(
+      String speaker,
+      List<TtsCastCharacter> roster,
+    ) => _build(
+      <AudioCue>[
+        _cue(0, '「お邪魔します」', end: 8),
+        _cue(1, '「うん」', start: 8, end: 12),
+      ],
+      speakers: AudiobookSpeakerIndex.of(
+        TtsCast(
+          annotatedSections: <int>{0},
+          lines: <String, TtsCastLine>{
+            ttsLineKey(0, 0): _by(speaker),
+            ttsLineKey(0, 8): _by('仙台'),
+          },
+          roster: <String, TtsCastCharacter>{
+            for (final TtsCastCharacter c in roster) c.name: c,
+          },
+        ),
+      ),
+    );
+    List<String> members(AudiobookLyricTimeline t) => <String>[
+      for (final int m
+          in t.agentMembers[t.timeline.lines.first.agent] ?? const <int>[])
+        t.timeline.agents[m].name,
+    ];
+
+    test('连起来的名字拆成里面的每个人，没单独开过口的也有编号', () {
+      final List<TtsCastCharacter> roster = <TtsCastCharacter>[
+        who('宮城', <String>['志緒理']),
+        who('仙台'),
+        who('宇都宮舞香'),
+      ];
+      expect(members(built('宮城・仙台', roster)), <String>['宮城', '仙台']);
+      expect(members(built('志緒理+仙台', roster)), <String>['宮城', '仙台']);
+      expect(members(built('仙台・宮城・宇都宮舞香', roster)), <String>[
+        '仙台',
+        '宮城',
+        '宇都宮舞香',
+      ]);
+    });
+
+    test('合声里全是主角才在主角那一侧', () {
+      AudiobookLyricTimeline withLeads(List<String> leads) => _build(
+        <AudioCue>[
+          _cue(0, '「お邪魔します」', end: 8),
+          _cue(1, '「うん」', start: 8, end: 12),
+        ],
+        speakers: AudiobookSpeakerIndex.of(
+          TtsCast(
+            annotatedSections: <int>{0},
+            lines: <String, TtsCastLine>{
+              ttsLineKey(0, 0): _by('宮城・仙台'),
+              ttsLineKey(0, 8): _by('仙台'),
+            },
+            leads: <int, List<String>>{0: leads},
+            roster: <String, TtsCastCharacter>{
+              '宮城': TtsCastCharacter(name: '宮城'),
+              '仙台': TtsCastCharacter(name: '仙台'),
+            },
+          ),
+        ),
+      );
+      Set<String?> right(AudiobookLyricTimeline t) => <String?>{
+        for (final int a in t.leadAgents) t.timeline.agents[a].name,
+      };
+      expect(right(withLeads(<String>['仙台'])), <String>{'仙台'});
+      expect(right(withLeads(<String>['宮城', '仙台'])), <String>{
+        '宮城',
+        '仙台',
+        '宮城・仙台',
+      });
+    });
+
+    test('本来就带「・」的人名、有一段认不出的不拆', () {
+      expect(
+        members(
+          built('ジョン・スミス', <TtsCastCharacter>[
+            who('ジョン・スミス', <String>['ジョン', 'スミス']),
+          ]),
+        ),
+        isEmpty,
+      );
+      expect(members(built('謎の人・仙台', <TtsCastCharacter>[who('仙台')])), isEmpty);
+    });
+  });
+
   test('没有选角：台词一侧、旁白一侧，都不标名字', () {
     final AudiobookLyricTimeline t = _build(<AudioCue>[
       _cue(0, '彼は笑った。'),

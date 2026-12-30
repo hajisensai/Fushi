@@ -30,7 +30,7 @@ class CappellaViewport {
     this.speakerFontSize = kCappellaSpeakerFontSize,
     this.timestampFontSize = kCappellaTimestampFontSize,
     this.fontWeight = kCappellaBubbleFontWeight,
-    this.fontFamily,
+    this.font = LyricVisualizerFont.none,
   });
 
   /// folia：`px-4 sm:px-8 lg:px-14`、`pt-12 sm:pt-16 lg:pt-20`、面板 `max-w-4xl`、
@@ -42,7 +42,7 @@ class CappellaViewport {
     Size size,
     double fontScale, {
     FontWeight fontWeight = kCappellaBubbleFontWeight,
-    String? fontFamily,
+    LyricVisualizerFont font = LyricVisualizerFont.none,
   }) {
     final double w = size.width;
     final double padX = w >= 1024 ? 56 : (w >= 640 ? 32 : 16);
@@ -78,7 +78,7 @@ class CappellaViewport {
       speakerFontSize: kCappellaSpeakerFontSize * fontScale,
       timestampFontSize: kCappellaTimestampFontSize * fontScale,
       fontWeight: fontWeight,
-      fontFamily: fontFamily,
+      font: font,
     );
   }
 
@@ -99,7 +99,7 @@ class CappellaViewport {
 
   /// 气泡字重 / 字体（主题：folia `resolveThemeFontWeight(theme, 400)` / `resolveThemeFontStack`）。
   final FontWeight fontWeight;
-  final String? fontFamily;
+  final LyricVisualizerFont font;
 
   double get panelRight => panelLeft + panelWidth;
 
@@ -109,10 +109,10 @@ class CappellaViewport {
       other.size == size &&
       other.baseFontSize == baseFontSize &&
       other.fontWeight == fontWeight &&
-      other.fontFamily == fontFamily;
+      other.font == font;
 
   @override
-  int get hashCode => Object.hash(size, baseFontSize, fontWeight, fontFamily);
+  int get hashCode => Object.hash(size, baseFontSize, fontWeight, font);
 }
 
 /// 一种气泡排版（字号 + 内边距）。
@@ -125,7 +125,7 @@ class CappellaBubbleStyle {
     required this.minHeight,
     required this.minWidth,
     this.fontWeight = kCappellaBubbleFontWeight,
-    this.fontFamily,
+    this.font = LyricVisualizerFont.none,
   });
 
   /// folia `CappellaMessageRow`：当前行放大字号与内边距、最小高 / 宽；标题用基准字号。
@@ -135,7 +135,7 @@ class CappellaBubbleStyle {
     required double baseFontSize,
     required CappellaMotion motion,
     FontWeight fontWeight = kCappellaBubbleFontWeight,
-    String? fontFamily,
+    LyricVisualizerFont font = LyricVisualizerFont.none,
   }) {
     final double fontSize = active
         ? baseFontSize * motion.activeFontMultiplier
@@ -158,7 +158,7 @@ class CappellaBubbleStyle {
       ),
       minWidth: active ? kCappellaActiveMinWidth : 0,
       fontWeight: fontWeight,
-      fontFamily: fontFamily,
+      font: font,
     );
   }
 
@@ -168,7 +168,7 @@ class CappellaBubbleStyle {
   final double minHeight;
   final double minWidth;
   final FontWeight fontWeight;
-  final String? fontFamily;
+  final LyricVisualizerFont font;
 
   double get lineHeightPx => fontSize * kCappellaLineHeight;
 
@@ -185,10 +185,10 @@ class CappellaBubbleStyle {
       other.padX == padX &&
       other.padY == padY &&
       other.fontWeight == fontWeight &&
-      other.fontFamily == fontFamily;
+      other.font == font;
 
   @override
-  int get hashCode => Object.hash(fontSize, padX, padY, fontWeight, fontFamily);
+  int get hashCode => Object.hash(fontSize, padX, padY, fontWeight, font);
 }
 
 /// 气泡字重（folia `CAPPELLA_BUBBLE_FONT_WEIGHT`）。
@@ -199,11 +199,12 @@ TextStyle cappellaBubbleTextStyle(
   double fontSize,
   Color color, {
   FontWeight fontWeight = kCappellaBubbleFontWeight,
-  String? fontFamily,
+  LyricVisualizerFont font = LyricVisualizerFont.none,
 }) => TextStyle(
   fontSize: fontSize,
   fontWeight: fontWeight,
-  fontFamily: fontFamily,
+  fontFamily: font.family,
+  fontFamilyFallback: font.fallback,
   height: kCappellaLineHeight,
   leadingDistribution: TextLeadingDistribution.even,
   color: color,
@@ -216,7 +217,7 @@ TextPainter cappellaLayoutText(
   double maxTextWidth,
   Color color, {
   FontWeight fontWeight = kCappellaBubbleFontWeight,
-  String? fontFamily,
+  LyricVisualizerFont font = LyricVisualizerFont.none,
 }) => TextPainter(
   text: TextSpan(
     text: text,
@@ -224,7 +225,7 @@ TextPainter cappellaLayoutText(
       fontSize,
       color,
       fontWeight: fontWeight,
-      fontFamily: fontFamily,
+      font: font,
     ),
   ),
   textDirection: TextDirection.ltr,
@@ -243,7 +244,7 @@ Size cappellaMeasureBubble(
     maxTextWidth,
     const Color(0xFF000000),
     fontWeight: style.fontWeight,
-    fontFamily: style.fontFamily,
+    font: style.font,
   );
   final int lines = math.max(1, tp.computeLineMetrics().length);
   final double textWidth = math.max(tp.width, style.fontSize);
@@ -357,7 +358,7 @@ double cappellaEstimatedHeight({
     baseFontSize: viewport.baseFontSize,
     motion: motion,
     fontWeight: viewport.fontWeight,
-    fontFamily: viewport.fontFamily,
+    font: viewport.font,
   );
   final double h = style
       .clamp(cache.sizeFor(message.displayText, style, viewport.maxTextWidth))

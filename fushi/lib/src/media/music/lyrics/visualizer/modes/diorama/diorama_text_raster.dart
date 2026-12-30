@@ -19,6 +19,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_gpu/gpu.dart' as gpu;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/diorama/diorama_sequencer.dart';
 
 /// 一个单元在图集里的位置与在整行排版里的位置。
@@ -126,16 +127,23 @@ class DioramaLineRaster {
 
   static const double _maxImageSide = 4000;
 
-  static TextStyle _style(double fontPx) => TextStyle(
+  static TextStyle _style(double fontPx, LyricVisualizerFont font) => TextStyle(
     fontSize: fontPx,
+    fontFamily: font.family,
+    fontFamilyFallback: font.fallback,
     fontWeight: FontWeight.w700,
     height: 1.15,
     color: const Color(0xFFFFFFFF),
   );
 
-  static TextPainter _layout(String text, double fontPx, double maxWidthPx) {
+  static TextPainter _layout(
+    String text,
+    double fontPx,
+    double maxWidthPx,
+    LyricVisualizerFont font,
+  ) {
     final TextPainter tp = TextPainter(
-      text: TextSpan(text: text, style: _style(fontPx)),
+      text: TextSpan(text: text, style: _style(fontPx, font)),
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
       textWidthBasis: TextWidthBasis.longestLine,
@@ -151,16 +159,17 @@ class DioramaLineRaster {
     required double fontPx,
     required double wrapEm,
     required bool withUnits,
+    LyricVisualizerFont font = LyricVisualizerFont.none,
     bool forGpu = false,
   }) {
     double px = fontPx;
-    TextPainter tp = _layout(line.layoutText, px, wrapEm * px);
+    TextPainter tp = _layout(line.layoutText, px, wrapEm * px, font);
     // 图太大就整体降分辨率（贴图边长上限）。
     final double longest = math.max(tp.width, tp.height) + px * 0.5;
     if (longest > _maxImageSide) {
       tp.dispose();
       px = px * _maxImageSide / longest;
-      tp = _layout(line.layoutText, px, wrapEm * px);
+      tp = _layout(line.layoutText, px, wrapEm * px, font);
     }
     final double pad = (px * 0.25).ceilToDouble();
     final double w = tp.width;
@@ -201,7 +210,7 @@ class DioramaLineRaster {
         for (final TextBox b in boxes.skip(1)) {
           box = box.expandToInclude(b.toRect());
         }
-        final TextPainter up = _layout(u.text, px, double.infinity);
+        final TextPainter up = _layout(u.text, px, double.infinity, font);
         final double cellW = up.width + gpad * 2;
         final double cellH = up.height + gpad * 2;
         if (cursorX > 0 && cursorX + cellW > shelfMax) {

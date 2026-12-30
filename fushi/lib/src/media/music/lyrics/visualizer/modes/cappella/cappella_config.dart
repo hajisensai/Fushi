@@ -48,6 +48,9 @@ const int kCappellaInterludeGapMs = 3000;
 /// 头像边长。
 const double kCappellaAvatarSize = 40;
 
+/// 合声的头像位里最多画几张脸。
+const int kCappellaMaxFaces = 4;
+
 /// 行间距 / 头像与气泡间距（Tailwind gap-3）。
 const double kCappellaGap = 12;
 

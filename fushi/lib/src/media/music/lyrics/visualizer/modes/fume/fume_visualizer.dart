@@ -174,6 +174,7 @@ class _FumeVisualizerState extends State<FumeVisualizer> {
       c.motion,
       c.seed,
       c.theme,
+      c.hostFont,
       c.intensity,
       c.audio,
       c.offsetMs,
@@ -187,7 +188,8 @@ class _FumeVisualizerState extends State<FumeVisualizer> {
     final String seedKey = 'fume:${c.seed}';
     final FumeFont font = FumeFont(
       weight: c.theme?.fontWeight,
-      family: c.theme?.fontFamily,
+      family: c.font.family,
+      fallback: c.font.fallback,
     );
     final FumeArticle? article = FumeArticleCache.resolve(
       FumeArticleCache.keyOf(

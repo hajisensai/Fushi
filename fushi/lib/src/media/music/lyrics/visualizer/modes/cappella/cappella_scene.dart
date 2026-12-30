@@ -142,12 +142,13 @@ class CappellaSceneConfig {
     required this.motionEnabled,
     required this.initials,
     this.fontWeight = kCappellaBubbleFontWeight,
-    this.fontFamily,
+    this.font = LyricVisualizerFont.none,
     this.avatarPool,
     this.emojiPool,
     this.illustrationPool,
     this.lockedIllustrations = const <int>{},
     this.agentImagePool,
+    this.agentMembers = const <int, List<int>>{},
   });
 
   final List<CappellaLine> lines;
@@ -164,7 +165,7 @@ class CappellaSceneConfig {
 
   /// 气泡字重 / 字体（主题）。
   final FontWeight fontWeight;
-  final String? fontFamily;
+  final LyricVisualizerFont font;
 
   /// 用户头像包（[avatarSource] 为 custom 时用）。
   final CappellaImagePool? avatarPool;
@@ -178,6 +179,9 @@ class CappellaSceneConfig {
 
   /// 用户给说话人设的头像（有声书，按说话人下标）；没设的照 [avatarSource] 画。
   final CappellaLazyImagePool? agentImagePool;
+
+  /// 合声的说话人 → 里面的每个人（按说话人下标），见 [cappellaFacesOf]。
+  final Map<int, List<int>> agentMembers;
 }
 
 /// 点中的一个歌词字。
@@ -241,7 +245,7 @@ class CappellaScene {
     size,
     _config.fontScale,
     fontWeight: _config.fontWeight,
-    fontFamily: _config.fontFamily,
+    font: _config.font,
   );
 
   /// 换配置：消息表变了就清掉行状态与测量缓存（下一帧当首帧处理，不播进出场）。
@@ -251,7 +255,7 @@ class CappellaScene {
         !identical(next.lines, _config.lines) ||
         next.fontScale != _config.fontScale ||
         next.fontWeight != _config.fontWeight ||
-        next.fontFamily != _config.fontFamily ||
+        next.font != _config.font ||
         !identical(next.intensity, _config.intensity);
     _config = next;
     _lastTick = null;
@@ -349,7 +353,7 @@ class CappellaScene {
             baseFontSize: vp.baseFontSize,
             motion: motion,
             fontWeight: vp.fontWeight,
-            fontFamily: vp.fontFamily,
+            font: vp.font,
           ),
           vp.maxTextWidth,
         );
@@ -457,7 +461,7 @@ class CappellaScene {
         baseFontSize: vp.baseFontSize,
         motion: motion,
         fontWeight: vp.fontWeight,
-        fontFamily: vp.fontFamily,
+        font: vp.font,
       );
       row.style = style;
       if (m.kind == CappellaMessageKind.lyric && active) {
@@ -621,24 +625,26 @@ class CappellaScene {
       );
     }
 
-    if (_avatarOf(r, vp) case final Rect avatar) {
+    for (final (Rect rect, CappellaSender face) in _facesOf(r, vp)) {
       paintCappellaAvatar(
         canvas,
-        avatar,
+        rect,
         source: c.avatarSource,
-        sender: m.sender,
+        sender: face,
         seed: c.seed,
         palette: c.palette,
         opacity: avatarFade,
         cover: cover,
-        initial: c.initials[m.sender],
+        initial: c.initials[face],
+        font: c.font,
         customPool: c.avatarPool,
-        own: switch (cappellaAgentOf(m.sender)) {
+        own: switch (cappellaAgentOf(face)) {
           final int agent => c.agentImagePool?.imageOf(agent),
           null => null,
         },
       );
     }
+
     final Rect box = _boxOf(r, vp);
 
     if (m.kind == CappellaMessageKind.emo) {
@@ -683,6 +689,20 @@ class CappellaScene {
           r.avatarSize,
           r.avatarSize,
         );
+
+  /// 头像位里的每张脸和它的主人，按绘制顺序（合声有好几张）。
+  List<(Rect, CappellaSender)> _facesOf(_Row r, CappellaViewport vp) {
+    final Rect? avatar = _avatarOf(r, vp);
+    if (avatar == null) return const <(Rect, CappellaSender)>[];
+    final List<CappellaSender> faces = cappellaFacesOf(
+      r.message.sender,
+      _config.agentMembers,
+    );
+    final List<Rect> rects = cappellaFaceRects(avatar, faces.length);
+    return <(Rect, CappellaSender)>[
+      for (int i = 0; i < faces.length; i++) (rects[i], faces[i]),
+    ];
+  }
 
   /// 文字在画布上的左上角。
   Offset _textOriginOf(Rect box, _Row row, TextPainter painter) {
@@ -730,13 +750,12 @@ class CappellaScene {
     return item != null && _boxOf(r, vp).contains(local) ? item.id : null;
   });
 
-  /// [position] 处头像的主人（点开大图用）；不在头像上为 null。
+  /// [position] 处头像的主人（点开大图用，合声是点中的那个人）；不在头像上为 null。
   CappellaSender? avatarAt(Offset position) => _hit(position, (r, local, vp) {
-    final Rect? avatar = _avatarOf(r, vp);
-    if (avatar == null) return null;
-    return (local - avatar.center).distance <= avatar.width / 2
-        ? r.message.sender
-        : null;
+    for (final (Rect rect, CappellaSender face) in _facesOf(r, vp).reversed) {
+      if ((local - rect.center).distance <= rect.width / 2) return face;
+    }
+    return null;
   });
 
   /// [position] 处的歌词字（查词用）；点在字外、标题、间奏点或还没出现的字上为 null。
@@ -770,7 +789,7 @@ class CappellaScene {
             style.fontSize,
             const Color(0xFF000000),
             fontWeight: style.fontWeight,
-            fontFamily: style.fontFamily,
+            font: style.font,
           ),
         )
         ..layout(maxWidth: math.max(1, vp.maxTextWidth));
@@ -1011,7 +1030,7 @@ class CappellaScene {
       r.style!.fontSize,
       color,
       fontWeight: r.style!.fontWeight,
-      fontFamily: r.style!.fontFamily,
+      font: r.style!.font,
     );
     final List<InlineSpan> spans = <InlineSpan>[];
     final StringBuffer run = StringBuffer();
@@ -1120,7 +1139,7 @@ class CappellaScene {
       color,
       maxWidth,
       fontSize,
-      _config.fontFamily,
+      _config.font,
     );
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
@@ -1131,7 +1150,8 @@ class CappellaScene {
         style: TextStyle(
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
-          fontFamily: _config.fontFamily,
+          fontFamily: _config.font.family,
+          fontFamilyFallback: _config.font.fallback,
           color: color,
         ),
       ),
@@ -1154,7 +1174,7 @@ class CappellaScene {
       maxTextWidth,
       color,
       _config.fontWeight,
-      _config.fontFamily,
+      _config.font,
     );
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
@@ -1165,12 +1185,12 @@ class CappellaScene {
       maxTextWidth,
       color,
       fontWeight: _config.fontWeight,
-      fontFamily: _config.fontFamily,
+      font: _config.font,
     );
   }
 
   TextPainter _timestampPainter(String text, Color color, double fontSize) {
-    final Object key = ('ts', text, color, fontSize);
+    final Object key = ('ts', text, color, fontSize, _config.font);
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
     _evictPainters();
@@ -1180,6 +1200,8 @@ class CappellaScene {
         style: TextStyle(
           fontSize: fontSize,
           fontWeight: FontWeight.w500,
+          fontFamily: _config.font.family,
+          fontFamilyFallback: _config.font.fallback,
           color: color,
           fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
         ),
