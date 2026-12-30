@@ -392,8 +392,15 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   writeFileSync(path.join(seed, '.dart_tool', 'package_config.json'), JSON.stringify({
     flutterRoot: pathToFileURL(flutter).href,
   }));
-  writeFileSync(dart, '#!/bin/sh\nprintf "%s\\n" "$FUSHI_DIST_CONFIG" "$FUSHI_SCHED_SCOPE" "$FUSHI_HEAVY_BUDGET_MB"\n',
-    { mode: 0o755 });
+  writeFileSync(dart, ['#!/bin/sh', 'case "$2 $3" in',
+    '*/git_transfer.dart*update) echo update >> "$TMPDIR/steps"; echo "it took more than 90s"; exit 1 ;;',
+    '*/disk_room.dart*session) echo "$4" >> "$TMPDIR/steps"',
+    '  if [ "$4" = --if-short ]; then',
+    '    if [ -e "$TMPDIR/short" ]; then echo "Disk: 16.0 GB free after deleting 9.0 GB nobody used."; fi; exit 0',
+    '  fi',
+    '  echo "$4" >> "$TMPDIR/cleaned"; echo "Disk: 20.0 GB free, nothing to delete." ;;',
+    '*) printf "%s\\n" "$FUSHI_DIST_CONFIG" "$FUSHI_SCHED_SCOPE" "$FUSHI_HEAVY_BUDGET_MB" ;;',
+    'esac', ''].join('\n'), { mode: 0o755 });
   const run = (file, host, extra = {}) => execFileSync(bash, [
     '--noprofile', '--norc', path.join(dir, file), host,
   ], {
@@ -405,6 +412,8 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   });
   run('setup.sh', 'codex');
   assert.ok(existsSync(path.join(home, '.codex', 'hooks.json')));
+  // fushi/tool/disk/room.dart kDisposableMark.
+  assert.ok(existsSync(path.join(base, 'disposable-machine')));
   assert.ok(!existsSync(path.join(home, '.claude')));
   const codex = JSON.parse(run('start.sh', 'codex', CODEX)).hookSpecificOutput;
   const log = path.join(home, 'fushi-cloud-session.log');
@@ -462,6 +471,25 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   assert.match(claude, /fushi-handoff/);
   assert.match(readFileSync(shellEnv, 'utf8'), /export FUSHI_DIST_CONFIG=/);
   assert.match(readFileSync(shellEnv, 'utf8'), /unset FUSHI_CLOUD_TOKEN_2/);
+  assert.doesNotMatch(claude, /cached seed/);
+  if (!win) {
+    // Cleaned up once a start, before the dependencies are prepared.
+    assert.match(claude, /^Disk: 20\.0 GB free, nothing to delete\.$/m, diagnostic());
+    const cleaned = readFileSync(path.join(home, 'cleaned'), 'utf8').trim().split('\n');
+    assert.deepEqual([...new Set(cleaned)], [`--checkout=${seed}`]);
+    // An update that failed keeps the seed it had, and says why.
+    const stale = run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' });
+    assert.match(stale, /Using the cached seed because its update failed: it took more than 90s\./, diagnostic());
+    assert.match(stale, /Cloud pools: claude\./);
+    assert.doesNotMatch(stale, /Before updating the seed/);
+    // A full disk is made room on before the seed is written to, and it says so.
+    const steps = path.join(home, 'steps');
+    rmSync(steps);
+    writeFileSync(path.join(home, 'short'), '');
+    const full = run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' });
+    assert.match(full, /Before updating the seed: Disk: 16\.0 GB free after deleting 9\.0 GB/, diagnostic());
+    assert.deepEqual(readFileSync(steps, 'utf8').trim().split('\n'), ['--if-short', 'update', `--checkout=${seed}`]);
+  }
   assert.doesNotMatch(claude + diagnostic() + readFileSync(shellEnv, 'utf8'), /secret-token|private-trigger/);
   assert.equal(execFileSync(process.execPath, [runner, '--session-env', process.execPath, '-p',
     'Object.keys(process.env).filter((k) => k.startsWith("FUSHI_CLOUD_TOKEN")).length'], {

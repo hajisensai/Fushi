@@ -392,6 +392,38 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     <String, int>{r"'shal¦low',": 2},
   ),
   ...reviewedIn(
+    'fushi/test/tools/git_transfer_test.dart',
+    ReviewedKind.newDirectory,
+    '从本机假远端克隆进测试自己的临时目录（一处是其中挂的小盘）',
+    <String, int>{r"'clone', '--quiet', '-¦-depth=1', remote.url, seed, //": 2},
+  ),
+  ...reviewedIn(
+    'fushi/test/tools/git_transfer_test.dart',
+    ReviewedKind.ownRepository,
+    'seed 是 setUp 里克隆进临时目录的仓库',
+    <String, int>{
+      r"'fetch', '--quiet', '-¦-depth=1', 'origin', 'develop', //": 2,
+    },
+  ),
+  ...reviewedIn(
+    'fushi/test/tools/git_transfer_test.dart',
+    ReviewedKind.boundaryFile,
+    '在临时仓库里摆一个被杀的 git 留下的锁文件，不碰浅边界本身',
+    <String, int>{
+      r"File('$seed/.git/shal¦low.lock').writeAsStringSync('');": 1,
+    },
+  ),
+  ...reviewedIn(
+    'fushi/tool/git_transfer.dart',
+    ReviewedKind.boundaryFile,
+    '第一行只读：HEAD 在不在浅边界上，用来认它是取来的；第二行是锁文件名单里的名字，'
+        '只删没有进程打开的旧 <名字>.lock，不写浅边界',
+    <String, int>{
+      r"final File shallow = File('$dir/shal¦low');": 1,
+      r"'shal¦low',": 1,
+    },
+  ),
+  ...reviewedIn(
     'fushi/tool/apple/macos_widgets_sign.sh',
     ReviewedKind.notGit,
     _codesignText,
@@ -692,7 +724,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 57;
+const int reviewedTotal = 64;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

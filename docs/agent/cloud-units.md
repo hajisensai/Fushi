@@ -34,7 +34,7 @@ fi
 bash "$base/seed/tool/cloud_session/setup.sh" codex
 ```
 
-Codex 在 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）登记 `SessionStart` 和 `PreToolUse`。**自行检查并信任这两个 hook**，安装器不代为信任、不修改权限策略。Claude 的用户级设置见下一节。开始会话时先尝试快进更新环境自己的 `seed`，不更新工作仓库。
+Codex 在 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）登记 `SessionStart` 和 `PreToolUse`。**自行检查并信任这两个 hook**，安装器不代为信任、不修改权限策略。Claude 的用户级设置见下一节。开始会话时先更新环境自己的 `seed`，不更新工作仓库。
 
 **按需配置会话环境变量。** 每家的机器上限可设为 1～16 台，分别默认 4 台。不要把本机的登录文件、签名、发布或 CI 凭据带入云端。
 
@@ -55,6 +55,13 @@ FUSHI_CLOUD_TOKEN_2=<第二个账号的专用令牌>
 开会话时，确保环境能读写各自的专用信箱。只允许访问已挂载仓库的环境还要选中这些仓库。Claude 信箱可沿用挂载检出的代理地址。Codex 信箱必须可通过所填 GitHub 地址访问。缺配置、信箱读取失败、找不到 Codex CLI 时，只有对应的机器池停用。两家都没配置仍可在当前机器上排队。
 
 会话开头的 `Cloud pools` 列出通过配置检查的机器池。登录状态、写权限和新机器到位要看实际运行、信箱心跳和日志。没有会话提示时先检查 hook 是否受信任、是否启用，再看 `$TMPDIR/fushi-cloud-session.log`（默认在 `/tmp`）。`CI=true`、工作节点、已有租约、`FUSHI_HEAVY=off`、显式自选调度配置和私有调度器都不会被接管。
+
+会话启动时先把 `seed` 更新到 `develop` 的最新提交，**只取那一个提交**，最多 90 秒（`fushi/tool/git_transfer.dart update`）。更新失败或超时就继续用原来的 `seed`，启动信息里写明原因，收到一半的数据当场删掉。中途被杀、或磁盘写满只写了一半也没关系：能撤回的当场撤回旧版，撤不回的留着记号，下次启动接着来；磁盘不足时先清理再更新；`seed` 里真有自己的提交或改过的文件时保留原样，并写明原因。不要在 `seed` 里跑 `git pull`：它是浅克隆，`pull` 会先补全部历史（BUG-6922：每次被杀留下约 2 GB）。随后清理闲置的可再生产物，结果占启动信息的一行；规则和只看不删的用法见 [heavy-lease.md](heavy-lease.md#7c-磁盘清理)。
+
+**启动脚本自己的修复怎么到已有机器上。** 会话开头跑的是 `seed` 里那份 `start.sh`，更新 `seed` 的也是它，所以它更新不了自己时要从外面更新一次。
+
+- 开着的会话：在工作仓库的 `develop` 最新检出里跑 `dart fushi/tool/git_transfer.dart update /opt/fushi-cloud/seed --limit=600`，用的是工作仓库的代码，不依赖 `seed` 里的旧脚本。
+- 新会话：Claude 环境缓存约两天到期后会重跑 Setup script，重新克隆 `develop`。要立刻生效，就在环境设置里改一下 Setup script（加一行注释即可），缓存随之重建。
 
 配置放在 `~/.config/fushi-cloud/`，两个池共用 `workers.local.json`，各自写 `cloud.local.json` 和 `codex.local.json`。预装的 `seed/tool/claude_hooks/heavy_exec.mjs` 会为新 shell 恢复工具链路径、调度配置和预算。Claude 还会写入 `CLAUDE_ENV_FILE`。Codex 的普通 shell 无需读取 Claude 配置。
 

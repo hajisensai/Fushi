@@ -298,6 +298,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 ## 5. 入口行为
 
 - **heavy 排队前的检查**：先 `fushi/tool/flutter_sdk_store.dart ensure` 本 checkout 的 Flutter SDK 条目（安装版 SDK + 本 checkout 的补丁集，内容寻址；已是当前条目时只读几份文件），裸 `flutter` / `dart` 再按 `FUSHI_FLUTTER` → 本 checkout 记录的 SDK 条目 → `FLUTTER_ROOT` → 跑 heavy 的 SDK → `PATH` 解析，版本与 `fushi/.fvmrc` 不符退 2（2026-10-25：PATH 上的旧 SDK 曾编 155 秒后整批装载失败、还污染 hooks_runner）；可执行文件找不到退 127 并写明从哪个目录找的（2026-11-20：74 次失败的 gradle 有 23 次是 `gradlew` 找不到；`./gradlew.bat` 在 cmd 下起不来）；测试入口按包的 pubspec 定（`test_entry.dart`，2026-11-29）：纯 Dart 包里的 `flutter test` 改成同参数 `dart test`，带 flutter 专有参数或在 Flutter 包里敲 `dart test` 退 64。没给 `--concurrency` / `-j` 的 `flutter test` 补 `--concurrency=4`（只管本机，不外传；显式 `-j N` 会给每台 worker 封顶）。
+- **磁盘空间**（BUG-6922，`fushi/tool/disk_room.dart`；规则见 [7c](#7c-磁盘清理)）：写任何东西（包括 SDK 条目）之前看一眼剩余可用字节，提交给调度器之前再判一次够不够。低于 10 GB 先清理再继续；清完仍低于 3 GB（构建和原生编译 6 GB）就不开始，退 75，末段以 `heavy: NOT STARTED - the disk is full` 开头，列出谁占了多少、哪些可以删，以及确认不需要这么多时怎么放行（`FUSHI_DISK_FLOOR_GB` / `FUSHI_DISK_BUILD_FLOOR_GB`、`FUSHI_DISK_ROOM=off`）。只看这条命令要写的盘：它的检出、临时目录、调度器状态目录。这个 75 与「等不完」同义：命令没跑，腾出空间后重跑。已经在跑的不受影响。
 - **本机前置步骤**（真在本机跑之前、排队之前）：`fushi/` 下会编译 app 的命令先用命令自己的 SDK 跑 `gen_i18n.dart`（有戳记，没变化只算哈希）；需要宿主原生库的命令先让 prebuilt 对上源码（`host_native_libs.dart`；对不上又备不出退 69），拿到 worktree 锁后再核一次；app 的 analyze 先跑 `gen_shader_bundles.dart`（pubspec 列了、analyze 不跑 hook）；app 的 release 签名构建在没有 `android/key.properties` 时用本机复用的**检查 key**（首次 keytool 生成在 `~/.fushi/android-check-key/`，拷成 `fushi/android/fushi-check.jks`，key.properties 首行带标记；**不要手工造一次性 key**，2026-11-21 用户；没标记的 key.properties 是真 key，不碰；检查 key 签的包只证明能编过、能打包）；`fushi/android/` 下的 app gradle 先 `flutter build apk --config-only` 重写插件注册与 `local.properties`（pub get / flutter test 留下的 debug 注册表会让 release 编译在 `GeneratedPluginRegistrant.java` 上失败）。
 - **可外包判定**（`heavy_offload.dart`，纯函数）：`fushi/` 下 app 的 `flutter test`、`packages/<名>/` 下的 `flutter test` / `dart test`（`--coverage` 含在内，lcov 合并写回本机）、`fushi/` 或 `packages/<名>/` 下的 `flutter analyze` / `dart analyze`（见下条）、带 `--check-only` 的编译检查。其余（不带 `--check-only` 的构建、集成测试启动、`--update-goldens`、分片 / file reporter、shim 传不过去的参数）只在本机；test / analyze / 编译检查留在本机时 heavy 在 stderr 打一行 `heavy: no other machine can run this one (<原因>); it runs here`。
 - **analyze 作业 = 敲的那个分析器 + 敲的那个目录 + 仓库相对路径（2026-12-01）**：起因是本机每条 analyze 约 16 GB、排队预测 3～5 小时，而 `dart analyze`、从 `fushi/` 带 `../packages/<名>/...` 的路径、在 `packages/<名>/` 下跑的 analyze 全都落回本机。现在 `dist_plan.dart` `parseDistAnalyze` 是唯一判定（heavy 与 `dist_test.dart --analyze` 共用）：运行目录须是 dist 包目录（`isDistPackageDir`：`fushi` 或 `packages/<名>`），每个路径按运行目录解析成仓库相对路径、逐段校验（`kDistAnalyzeRepoPathPattern`：落在 `fushi/` 或 `packages/<名>/` 内，段只含字母数字 `_.-` 且不以 `.` / `-` 开头——没有 `..`、绝对路径、隐藏目录、空格和 shell 字符），且本机存在；选项只认 `--[no-]fatal-infos|warnings`，`--no-pub` 对 flutter 丢掉（远端固定带）、对 dart 拒绝（`dart analyze` 没有这个选项）。远端在同一个包目录里跑**敲的那个分析器**（`flutter analyze --no-pub` 或 SDK 自带的 `dart analyze`），路径换回相对该目录的写法（`distAnalyzeRelative`，`../packages/...` 原样），一次分析器运行覆盖全部路径——所以输出、info 是否算红、退出码都和本机跑同一条命令一致（`flutter analyze` 默认 info 也致命、退 1；`dart analyze` 默认 info 不致命、按严重度退 3/2/1，要 info 也算红就写 `--fatal-infos` 或用 `flutter analyze`）。**不按包挑分析器**：两者是同一 SDK 的同一个 analysis server，诊断相同，只差默认致命级别与退出码；按包改用另一个会让同一条命令在本机与远端的退出码不同。跨包路径不拆分：工作区里每个包本来就是独立的分析上下文，一次运行与按包分几次结果相同，还少起几个 analysis server。线上格式：`SchedAnalyzeWork` 带 `tool` / `dir` 与仓库相对 `paths`；`worker_analyze.sh` 从 stdin 先读 `<flutter|dart> <fushi|packages/<名>>` 一行、再逐行读路径，按同一模式复核、确认存在后才跑；碰到 `fushi/` 时先生成 shader bundles。shim 的 `analyze` 动词与选项白名单没变（stdin 原样交给快照里的 `worker_analyze.sh`），**worker 不用重跑 `worker_setup`**，脚本随快照下发。调度器代数 12 起是这个格式；代数 11 客户端的旧格式（无 `tool` / `dir`、路径相对 `fushi/`）曾由兼容层照旧下发，代数 32 起改由客户端代数下限在 hello 拒绝（[BUG-5737](../bugs/BUG-5737-sched-legacy-analyze-compat.md)）。仍在本机：运行目录不是包目录（仓库根、`fushi/android` 等）、路径落在包外（如仓库根 `tool/`）或不存在、其它选项（`--format=machine`、`--watch`、`--write` 等）。
@@ -382,6 +383,31 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 - **原因**：2026-11-30 守护进程崩溃后，它发出的本机授权还在跑，下一个守护进程看不见，又把同一份槽与内存发了出去。
 - **做法**：守护进程给出本机授权（租约 `granted`、作业 `runLocal`）时在 `<heavy>/` 写 `grant-<守护进程标记>-<任务>.json`（slot-N.json 格式加 `slot`），并在消息的 `hold` 里给出同名 `.lock`；拿到授权的客户端进程（heavy.dart / dist_test.dart）自己锁住它（`sched_launch.dart` `SchedGrantHold`），租约 `release`、作业 `localDone` 之前先放锁、删文件。任何守护进程（`compat` 关着也一样）扫到被别人锁着的 grant 文件就记为 foreign，占它的槽并按登记的记账计入预算。授权消息发出到客户端加锁之间文件还没人锁：每个守护进程从启动到退出（含退休期）都锁着自己的 `grant-<标记>.alive`，签发方还活着的未领取授权同样记为 foreign（代数 10；`.alive` 在 `admission.lock` 下建并加锁（代数 11），与删无人持有 `.alive` 的扫描互斥；此前这段空窗只靠兼容层的 slot 文件挡着，继任者会把它当没人持有删掉、重复授予）；签发方在任务结束时删掉没人领取的 grant 文件（客户端加锁前断线不留残余）。签发方已不在、又没人锁着的才是持有者已放手或已死，直接删；没人锁着的 `.alive` 同样删。自己的在跑任务的 grant 文件不算 foreign。退休交接时同一槽既有旧守护进程的 slot 文件又有客户端的 grant 文件，按槽只算一次。
 - **没做的**：不让客户端向新守护进程「重新登记」授权——占用的真相是持有者手里的锁，新守护进程看锁即可，另立一份登记会和锁不一致；代价是孤儿授权在新守护进程的 `--status` 里显示为 foreign、它的 `release` 记录随旧守护进程一起丢失（heavy 自己的 `history.jsonl` 照记）。还没 rebase 的旧 heavy.dart 不认 grant 文件，旧守护进程死后它可能拿到孤儿授权的槽号，这属 §8 过渡期的已知缺口。
+
+## 7c. 磁盘清理
+
+`fushi/tool/disk_room.dart` 是本机可再生产物的统一清理（BUG-6922）。
+
+```
+dart fushi/tool/disk_room.dart            # 只看不删：会删什么、什么留着和原因、谁占得最多
+dart fushi/tool/disk_room.dart --short    # 只看不删，按「空间紧」判
+dart fushi/tool/disk_room.dart clean      # 真删
+```
+
+- **何时跑**：云端会话启动时（`tool/cloud_session/start.sh`，结果占一行）；每条重活提交前剩余空间低于阈值时；空间够时每 6 小时在后台清一次闲置的。同一时刻全机只有一个在清。
+- **阈值按剩余可用字节**，不看百分比（容器里 `df` 的百分比按宿主盘算，会误导）：低于 10 GB 开始清，清到 16 GB；低于 3 GB（构建 6 GB）不开新重活；小盘（例如内存里的 `/tmp`）按总容量的 1/2、3/4、1/8、1/4 封顶。
+- **盘上一个字节都写不进时也要能清**：不用写盘就能删的先删（git 残留、临时目录），再删要拿检出锁、要先挪开的；某一项做不成（检出只读、锁文件建不出来）只跳过那一项并写进日志，腾出空间后再试一次。清理自己的锁、日志、状态写不进去也照样清。
+- **每块盘各算各的**：按文件系统（Linux / macOS 看 `df` 的设备，Windows 看卷 GUID）分组，分别判断是否短缺、分别排序和计目标水位，只删短缺那块盘上的东西。C 盘满了不会去删 D 盘的构建产物。
+- 阈值用 `FUSHI_DISK_LOW_GB` / `TARGET_GB` / `FLOOR_GB` / `BUILD_FLOOR_GB` 改，`FUSHI_DISK_ROOM=off` 整个关掉。
+- **登记表** `fushi/tool/disk/products.dart`：每类产物写明路径规则、谁生成、怎么重建、闲置多久清（`target`、测试产物与临时目录 3 天，CMake 7 天，app 构建 14 天）。空间紧时用更短的时限，按最久未用先删；自己的电脑上这个时限不短于 1 天。没登记的一律不删。
+- **临时目录只认工具自己传给 `createTemp` / `mkdtemp` 的前缀加随机后缀**，不用 `fushi-*` 一类通配：人和 app 也往那里放东西。后缀按创建它的工具在各系统上的确切格式认（`products.dart` `tempEntry`：Linux 上的 Dart 是 6 个大写字母，Python 是 8 个小写字母数字，等等），像数字、日期、单词的留着；Linux / macOS 上还要求目录只有本人能进（`createTemp` / `mkdtemp` 都这样建，手工 `mkdir` 不是）。`kDiskKeptTemp` 写明故意不删的（app 的 `fushi_scratch`、语音 Hook 的 `fushi_gal_voice` 等）。
+- **「自己的电脑」是默认值**。只有 `CLAUDE_CODE_REMOTE=true`，或 `tool/cloud_session/setup.sh` 留下的 `<FUSHI_CLOUD_BASE>/disposable-machine`，才算用完即弃的机器。
+- **不删的**：检出和克隆，藏在登记过的目录里多深都算（整棵树里有 `.git` 或裸仓库就整个留着；例外是 CMake 的 `_deps`，和登记为工具自己放进去的 `ownRepositories`）；git 跟踪或没忽略的内容；链接指向的目录（删掉的目录里若有链接，只删链接）；有进程打开着的；重活占着的检出里的产物（清理时持有它的 worktree 锁，拿到锁后重新量一次闲置时间）；马上要用的检出。`kDiskKept` 列出可再生但故意不删的，附理由。
+- **各存储自己的规则照用**：SDK 条目、打过补丁的 pub 包、调度器的本机检出、vendored 缓存，由它们自己的清理函数执行，空间紧时只把时限缩短。批次日志、原生库缓存、远端 worker 的检出本来就有上限，这里不碰。
+- **新增大目录**：写进 `.gitignore` 的目录、新的 Cargo 工作区、工具建的临时目录，没登记就红（`disk_products_guard_test.dart`）。
+- **给 git 传输套超时**必须走 `fushi/tool/git_transfer.dart` 的 `runTransfer`：git 被杀时不删收到一半的包，每次留下一份（`git_transfer_guard_test.dart`）。它只删这次传输期间新出现的文件；历史残留由清理顺带删（一小时没动、没有进程打开）。
+- **要人决定的只报告**：别人的工作树、`.git` 里上万个包。重新打包实测要 6 分钟以上 CPU 和约 2 GB 内存，不自动做，报告里给出命令。
+- **日志**：`<heavyStateDir>/disk-room/log.txt`，每一项删了什么、多大、为什么，上限 1 MB。
 
 ## 8. 过渡兼容层登记表
 

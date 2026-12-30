@@ -31,6 +31,15 @@ macOS), the dist_test workers and a dev box before Flutter is installed.
       Upload every manifest file that the release does not have yet (gh CLI),
       then download each new asset back and compare its sha256.
 
+  python3 tool/vendored_binaries.py share [--dry-run] [--json] [CHECKOUT ...]
+      Make files that checkouts already have share their data with the cache
+      (see "One copy per machine"). Default: this checkout.
+
+  python3 tool/vendored_binaries.py gc --unused-days N [--dry-run] [--json] CHECKOUT ...
+      Drop cache entries that no given checkout's manifest names, that no
+      checkout is linked to and that nothing used for N days. Both are what
+      fushi/tool/disk_room.dart runs to keep the disk from filling up.
+
   python3 tool/vendored_binaries.py digest [--group G ...]
       Print one sha256 over "path sha256" of the selected entries: the
       content address under which .github/actions/fetch-vendored-binaries
@@ -45,6 +54,27 @@ macOS), the dist_test workers and a dev box before Flutter is installed.
 Cache: downloads are kept content-addressed in $FUSHI_VENDORED_CACHE (default
 ~/.cache/fushi/vendored-binaries, %LOCALAPPDATA%\\fushi\\vendored-binaries on
 Windows), so every worktree / CI cache restore reuses them.
+
+One copy per machine: every checkout used to hold its own copy of all of it,
+1.4 GB each (2026-12-30: eleven checkouts filled a cloud machine's disk with 13
+GB of the same bytes). Where the cache is on the checkout's file system, an
+archive (LINKED_SUFFIXES: 95 % of the bytes) is therefore a hard link to its
+cache entry. Loose binaries (DLL, Mach-O) are still copied: signing, stripping
+and install_name_tool rewrite such files in place. Writing an archive in place
+would change the cache and every other checkout with it. What prevents that:
+  * who makes a new version of one at its path does it through `replacing`
+    below: a new file, renamed over the old one, which leaves the shared data
+    alone. This tool and tool/mihon/pack_gradle_dep_cache.py are the only two;
+    everything else that names an archive reads it (listed and checked in
+    fushi/test/build/vendored_archive_writers_guard_test.dart; what that cannot
+    see is a script that is only handed the path);
+  * a shared entry is read-only (not on Windows, where deleting a read-only
+    file fails and a hard link shares the attribute): `cp new.7z <path>` over it
+    fails; remove the file first, or `mv` over it;
+  * whatever got past that (root) is found by the sha256 every fetch checks in
+    checkout and cache: both are then fetched again, as new files.
+$FUSHI_VENDORED_LINK: 0 copies everything, 1 links everything (checkouts nobody
+edits). Another disk, or a file system without hard links: copied.
 
 The cache is shared by every process on the machine (parallel worktree
 bootstraps, the dist_test worker slots), so each cached file <sha256> is
@@ -95,6 +125,10 @@ RETRY_BACKOFF_SECONDS: float = 2.0
 # lock file, instead of waiting forever.
 LOCK_TIMEOUT_SECONDS: float = 1800.0
 LOCK_POLL_SECONDS: float = 0.2
+# What is shared with the cache unless $FUSHI_VENDORED_LINK says otherwise.
+LINKED_SUFFIXES: tuple[str, ...] = (".7z", ".aar", ".jar", ".tar.gz", ".zip")
+# A download that was cut off with its process, once it is this old.
+STALE_PART_SECONDS: float = 86400.0
 
 
 class VendoredError(Exception):
@@ -109,8 +143,8 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
-def load_manifest() -> dict:
-    with MANIFEST.open("r", encoding="utf-8") as handle:
+def load_manifest(path: Optional[Path] = None) -> dict:
+    with (path or MANIFEST).open("r", encoding="utf-8") as handle:
         manifest = json.load(handle)
     seen_paths: set[str] = set()
     seen_assets: dict[str, str] = {}
@@ -359,38 +393,70 @@ def _unique_sibling(path: Path, suffix: str) -> Path:
         return Path(handle.name)
 
 
-def _link(cached: Path, staging: Path) -> bool:
-    """$FUSHI_VENDORED_LINK=1: make `staging` a hard link to `cached`.
+@contextlib.contextmanager
+def replacing(target: Path) -> Iterator[Path]:
+    """Write a new version of `target` to the path this gives; it becomes
+    `target` when the block ends without an exception. The old one may share its
+    data with the cache and other checkouts: never open that for writing."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = _unique_sibling(target, ".new-part")
+    try:
+        yield staging
+        if os.name != "nt":
+            # The temporary file was made for its owner alone.
+            os.chmod(staging, 0o644)
+        os.replace(staging, target)
+    finally:
+        if staging.exists():
+            staging.unlink()
 
-    For the checkouts the scheduler keeps on this machine
-    (fushi/tool/sched/sched_local_checkouts.dart), where nobody edits these
-    files: more than a gigabyte each that takes no room. False (copy it) when
-    not asked for, or when the file system cannot (another disk).
-    """
-    if os.environ.get("FUSHI_VENDORED_LINK") != "1":
-        return False
+
+def links(path: str) -> bool:
+    """Whether the file at manifest path `path` shares its data with the cache."""
+    asked = os.environ.get("FUSHI_VENDORED_LINK", "")
+    if asked in ("0", "1"):
+        return asked == "1"
+    return path.endswith(LINKED_SUFFIXES)
+
+
+def _link(cached: Path, staging: Path) -> bool:
+    """Make `staging` a hard link to `cached`. False (copy it instead) when the
+    file system cannot: another disk, no hard links, too many of them."""
     staging.unlink()
     try:
         os.link(cached, staging)
     except OSError:
         return False
+    if os.name != "nt":
+        os.chmod(staging, 0o444)
     return True
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def materialize(entry: dict, cache: Path) -> str:
     target = ROOT / entry["path"]
+    with _target_lock(cache, target):
+        return _materialize_locked(entry, cache, target)
+
+
+def _target_lock(cache: Path, target: Path) -> contextlib.AbstractContextManager[None]:
     # Two fetches into the same checkout (bootstrap + melos post hook, two dist
     # slots on one worktree) must not hash `target` while the other replaces it
     # (PermissionError on Windows): serialize per target path. Lock order is
     # always target -> cache entry, so the two locks cannot deadlock.
-    target_key = "target-" + hashlib.sha256(str(target.resolve()).lower().encode("utf-8")).hexdigest()
-    with cache_lock(cache, target_key):
-        return _materialize_locked(entry, cache, target)
+    key = hashlib.sha256(str(target.resolve()).lower().encode("utf-8")).hexdigest()
+    return cache_lock(cache, "target-" + key)
 
 
 def _materialize_locked(entry: dict, cache: Path, target: Path) -> str:
     if matches(target, entry):
-        return "ok"
+        return "ok, now shared" if links(entry["path"]) and _share_locked(entry, cache, target) else "ok"
     action = "replaced" if target.exists() else "fetched"
     if target.exists():
         log(f"  {entry['path']}: local file differs from the manifest; replacing it")
@@ -414,7 +480,7 @@ def _materialize_locked(entry: dict, cache: Path, target: Path) -> str:
                         part_path.unlink()
             # Still under the lock: no other process can os.replace `cached`
             # while it is being read.
-            if not _link(cached, staging):
+            if not (links(entry["path"]) and _link(cached, staging)):
                 shutil.copyfile(cached, staging)
         if not matches(staging, entry):
             raise VendoredError(f"{entry['path']}: copy from {cached} does not match the manifest")
@@ -423,6 +489,139 @@ def _materialize_locked(entry: dict, cache: Path, target: Path) -> str:
         if staging.exists():
             staging.unlink()
     return action
+
+
+def _shareable(entry: dict, cache: Path, target: Path) -> bool:
+    """Whether `target` (its bytes are entry's) is a copy that could be a link."""
+    cached = cache / entry["sha256"]
+    try:
+        if _same_file(target, cached) or target.stat().st_dev != cache.stat().st_dev:
+            return False
+        return not cached.exists() or cached.stat().st_size == entry["size"]
+    except OSError:
+        return False
+
+
+def _share_locked(entry: dict, cache: Path, target: Path) -> bool:
+    """Replaces `target`, whose bytes are known to be entry's, by a link to the
+    cache entry, or makes it the cache entry when there is none. False when it
+    is one already or cannot be. Its reader, if any, keeps what it opened."""
+    if not _shareable(entry, cache, target):
+        return False
+    cached = cache / entry["sha256"]
+    with cache_lock(cache, entry["sha256"]):
+        if not cached.exists():
+            try:
+                os.link(target, cached)
+            except OSError:
+                return False
+            if os.name != "nt":
+                os.chmod(cached, 0o444)
+            return True
+        if not matches(cached, entry):
+            return False
+        staging = _unique_sibling(target, ".vendored-part")
+        try:
+            if not _link(cached, staging):
+                return False
+            os.replace(staging, target)
+        except OSError:
+            # In use (Windows): it stays the copy it is.
+            return False
+        finally:
+            if staging.exists():
+                staging.unlink()
+    return True
+
+
+def _checkout_manifest(checkout: Path) -> Optional[dict]:
+    path = checkout / "tool" / "vendored_binaries.json"
+    return load_manifest(path) if path.is_file() else None
+
+
+def command_share(args: argparse.Namespace) -> int:
+    cache = cache_dir()
+    freed = 0
+    shared: list[str] = []
+    for checkout in [Path(c) for c in args.checkouts] or [ROOT]:
+        manifest = _checkout_manifest(checkout)
+        if manifest is None or not cache.is_dir():
+            continue
+        for entry in manifest["files"]:
+            target = checkout / entry["path"]
+            if not links(entry["path"]) or target.is_symlink() or not _shareable(entry, cache, target):
+                continue
+            # A link already (to an older cache entry, a reference copy): it
+            # frees nothing.
+            frees = target.stat().st_nlink == 1 and (cache / entry["sha256"]).exists()
+            if not args.dry_run:
+                try:
+                    with _target_lock(cache, target):
+                        if not matches(target, entry) or not _share_locked(entry, cache, target):
+                            continue
+                except OSError as error:
+                    # This one stays a copy; the others are shared all the same.
+                    print(f"{target}: not shared: {error}", file=sys.stderr)
+                    continue
+            shared.append(str(target))
+            freed += entry["size"] if frees else 0
+    return _report(args, "shared with the cache", shared, freed)
+
+
+def _last_use(path: Path) -> float:
+    # A link made or removed changes the inode (ctime); on Windows that is the
+    # creation time, and never the later of the two.
+    stat = path.stat()
+    return max(stat.st_mtime, stat.st_ctime)
+
+
+def command_gc(args: argparse.Namespace) -> int:
+    cache = cache_dir()
+    named: set[str] = set()
+    for checkout in args.checkouts:
+        manifest = _checkout_manifest(Path(checkout))
+        if manifest is not None:
+            named.update(entry["sha256"] for entry in manifest["files"])
+    if not named or not cache.is_dir():
+        # Nothing says what is still wanted: keep everything.
+        return _report(args, "deleted", [], 0)
+    now = time.time()
+    freed = 0
+    gone: list[str] = []
+    for path in sorted(cache.iterdir()):
+        sha256, dot, _ = path.name.partition(".")
+        if path.is_symlink() or not path.is_file() or len(sha256) != 64:
+            continue
+        part = bool(dot) and path.suffix == ".part"
+        if dot and not part:
+            continue
+        try:
+            with cache_lock(cache, sha256):
+                age = now - _last_use(path)
+                size = path.stat().st_size
+                unused = age > STALE_PART_SECONDS if part else (
+                    sha256 not in named and path.stat().st_nlink == 1 and age > args.unused_days * 86400
+                )
+                if not unused:
+                    continue
+                if not args.dry_run:
+                    path.unlink()
+        except OSError:
+            continue
+        gone.append(str(path))
+        freed += size
+    return _report(args, "deleted", gone, freed)
+
+
+def _report(args: argparse.Namespace, what: str, paths: list[str], freed: int) -> int:
+    if args.json:
+        log(json.dumps({"paths": paths, "bytes": freed}))
+        return 0
+    for path in paths:
+        log(f"  {path}")
+    would = "would be " if args.dry_run else ""
+    log(f"vendored binaries: {len(paths)} file(s) {would}{what}, {freed / 1048576:.0f} MiB")
+    return 0
 
 
 def command_fetch(args: argparse.Namespace) -> int:
@@ -493,6 +692,8 @@ def command_register(args: argparse.Namespace) -> int:
             "url": asset_url(manifest, path, digest),
         }
         previous = by_path.get(path)
+        if previous is not None and previous["sha256"] != digest:
+            _forget_overwritten(previous["sha256"], file)
         if previous is None:
             manifest["files"].append(entry)
         else:
@@ -501,6 +702,16 @@ def command_register(args: argparse.Namespace) -> int:
     save_manifest(manifest)
     log("next: python3 tool/vendored_binaries.py publish; add each new path to .gitignore")
     return 0
+
+
+def _forget_overwritten(sha256: str, file: Path) -> None:
+    """The new version was written into the old one's data (as root, say): the
+    old cache entry holds the new bytes. Drop it; whoever wants the old version
+    fetches it again."""
+    cached = cache_dir() / sha256
+    if _same_file(cached, file):
+        with cache_lock(cached.parent, sha256):
+            cached.unlink()
 
 
 def gh(*arguments: str) -> str:
@@ -590,6 +801,13 @@ def parse(argv: Iterable[str]) -> argparse.Namespace:
         command.add_argument("--group", action="append", help="limit to a group (repeatable; default $FUSHI_VENDORED_GROUPS, else all)")
         if name == "fetch":
             command.add_argument("--cache-dir", help="override $FUSHI_VENDORED_CACHE")
+    for name in ("share", "gc"):
+        command = sub.add_parser(name)
+        command.add_argument("--dry-run", action="store_true", help="only say what it would do")
+        command.add_argument("--json", action="store_true", help="one JSON line: paths, bytes")
+        if name == "gc":
+            command.add_argument("--unused-days", type=float, required=True)
+        command.add_argument("checkouts", nargs="*" if name == "share" else "+")
     register = sub.add_parser("register")
     register.add_argument("--group", required=True)
     register.add_argument("paths", nargs="+")
@@ -608,6 +826,8 @@ def main(argv: Iterable[str]) -> int:
     handlers = {
         "fetch": command_fetch,
         "check": command_check,
+        "share": command_share,
+        "gc": command_gc,
         "register": command_register,
         "publish": command_publish,
         "identity": command_identity,

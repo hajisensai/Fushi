@@ -4679,6 +4679,8 @@ final RegExp _inertKey = RegExp(
   // 改名检测开关（true / false / copies），只影响 diff 列路径的方式。
   r'|diff\.renames'
   r'|http\.(?:lowspeedlimit|lowspeedtime)|receive\.autogc'
+  // 收到多少个对象以内就地解开而不存成包，只是个数目。
+  r'|fetch\.unpacklimit'
   // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
   // （只认关掉，见 [_inertOnlyAs]）。
   r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'

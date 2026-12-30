@@ -40,16 +40,27 @@ root=$(cd "$here/../.." && pwd)
 . "$here/../cloud_units/env.sh"
 log=${TMPDIR:-/tmp}/fushi-cloud-session.log
 
-# The cached disk may predate the last merge. Never pull in the working repo.
+seed_tool() {
+  "$FUSHI_CLOUD_FLUTTER/bin/cache/dart-sdk/bin/dart" --packages="$root/.dart_tool/package_config.json" \
+    "$root/fushi/tool/$1" "${@:2}" < /dev/null 2>> "$log"
+}
+# The cached disk may predate the last merge. Never update the working repo.
+# Only the newest commit, never with `git pull`: this shallow seed would first
+# download all the history before it, and a pull killed at its time limit left
+# 2 GB behind each time (BUG-6922, fushi/tool/git_transfer.dart).
 if [ -z "${FUSHI_SESSION_FRESH:-}" ]; then
-  if ! timeout 90 git -C "$root" pull --quiet --ff-only < /dev/null > "$log" 2>&1; then
-    export FUSHI_SESSION_CACHED=1
+  : > "$log"
+  # An update of a full disk fails, and goes on failing: make room first. Only
+  # then; what is merely unused goes below, once the checkout is known.
+  made_room=$(seed_tool disk_room.dart session --if-short | tail -n 1)
+  [ -z "$made_room" ] || export FUSHI_SESSION_MADE_ROOM="$made_room"
+  if ! said=$(seed_tool git_transfer.dart update "$root" --limit=90); then
+    export FUSHI_SESSION_CACHED="${said:-see $log}"
   fi
   export_tokens
   FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh" "$host"
 fi
 
-if [ -z "${FUSHI_SESSION_CACHED:-}" ]; then : > "$log"; fi
 if ! said=$(export_tokens; node "$here/session.mjs" --configure "$host" --hook 2>> "$log"); then
   status "Fushi scheduler: session configuration failed or overridden, see $log."
   exit 0
@@ -62,6 +73,8 @@ if [ -z "$checkout" ] || [ ! -f "$config" ]; then
   exit 0
 fi
 if (( ${#tokens[@]} )); then unset "${tokens[@]}"; fi
+# Before anything more is written: what nobody uses goes (docs/agent/heavy-lease.md).
+disk=$(seed_tool disk_room.dart session --checkout="$checkout" | tail -n 1)
 for dir in "$root" "$checkout"; do
   if [ ! -f "$dir/.dart_tool/package_config.json" ] ||
     [ "$dir/pubspec.lock" -nt "$dir/.dart_tool/package_config.json" ]; then
@@ -92,8 +105,12 @@ if [ "$host" = claude ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
 fi
 messages=("Fushi scheduler: session configured for $host. Cloud pools: ${providers:-none (local only)}. See $log for unavailable pools.")
 if [ -n "${FUSHI_SESSION_CACHED:-}" ]; then
-  messages+=("Using the cached seed because its update failed.")
+  messages+=("Using the cached seed because its update failed: $FUSHI_SESSION_CACHED.")
 fi
+if [ -n "${FUSHI_SESSION_MADE_ROOM:-}" ]; then
+  messages+=("Before updating the seed: $FUSHI_SESSION_MADE_ROOM")
+fi
+messages+=("${disk:-Disk: the cleanup did not run, see $log.}")
 if [ "$host" = codex ]; then
   printf -v runner '%q' "$root/tool/claude_hooks/heavy_exec.mjs"
   messages+=("Run a single heavy command as usual. The trusted hook routes matching commands through node $runner. If it rejects a compound command, resubmit the suggested scheduled command under normal permissions."

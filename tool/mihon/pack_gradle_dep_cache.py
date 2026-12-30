@@ -10,6 +10,9 @@ and gc.properties, which is exactly the layout Gradle's read-only dependency cac
 (GRADLE_RO_DEP_CACHE) expects; the build scripts extract it and run `--offline`
 against it. Entries are sorted with zeroed owner / mtime, so packing the same cache
 twice gives the same bytes. Procedure: third_party/mihon_build/README.md.
+
+OUTPUT is written as a new file that replaces the old one: the old one is a hard
+link to the machine's cache and to every other checkout (tool/vendored_binaries.py).
 """
 
 from __future__ import annotations
@@ -19,6 +22,9 @@ import io
 import sys
 import tarfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import vendored_binaries  # noqa: E402
 
 # Gradle's own bookkeeping, never part of a read-only cache (Gradle docs:
 # "Sharing dependency caches with other hosts" -> remove *.lock and gc.properties).
@@ -47,9 +53,9 @@ def pack(gradle_user_home: Path, output: Path) -> int:
             info.uname = info.gname = ""
             with path.open("rb") as handle:
                 archive.addfile(info, handle)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as gz:
-        gz.write(buffer.getvalue())
+    with vendored_binaries.replacing(output) as new, new.open("wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as gz:
+            gz.write(buffer.getvalue())
     print(f"packed {len(files)} file(s) from {modules} into {output} ({output.stat().st_size} bytes)")
     return 0
 

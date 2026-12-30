@@ -30,6 +30,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -266,23 +267,202 @@ print(vb.materialize(entry, Path(sys.argv[3])), flush=True)
 
 
 class LinkTest(unittest.TestCase):
-    def test_a_link_to_the_cache_only_when_asked_for(self) -> None:
-        for asked in ("", "1"):
-            with tempfile.TemporaryDirectory(prefix="vendored-link-test-") as tmp:
-                cache = Path(tmp) / "cache"
-                cache.mkdir()
-                (cache / PAYLOAD_SHA).write_bytes(PAYLOAD)
-                entry = _entry("http://127.0.0.1:9")
-                child = subprocess.run(
-                    [sys.executable, "-c", _CHILD, str(HERE), str(Path(tmp) / "root"), str(cache),
-                     json.dumps(entry)],
-                    capture_output=True,
-                    env={**os.environ, "FUSHI_VENDORED_LINK": asked},
-                )
-                self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", "replace"))
-                target = Path(tmp) / "root" / entry["path"]
-                self.assertEqual(target.read_bytes(), PAYLOAD)
-                self.assertEqual(os.path.samefile(target, cache / PAYLOAD_SHA), asked == "1")
+    """One copy per machine: what shares its data with the cache, and that no
+    ordinary write to a checkout reaches the cache or another checkout."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="vendored-link-test-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.cache = self.tmp / "cache"
+        self.cache.mkdir()
+        self.cached = self.cache / PAYLOAD_SHA
+        self.env = {k: v for k, v in os.environ.items() if k != "FUSHI_VENDORED_LINK"}
+        self.env["FUSHI_VENDORED_CACHE"] = str(self.cache)
+
+    def fetch(self, name: str, path: str = "bin/a.zip", link: str = "", url: str = "http://127.0.0.1:9") -> Path:
+        entry = {**_entry(url), "path": path}
+        child = subprocess.run(
+            [sys.executable, "-c", _CHILD, str(HERE), str(self.tmp / name), str(self.cache), json.dumps(entry)],
+            capture_output=True,
+            env={**self.env, "FUSHI_VENDORED_LINK": link} if link else self.env,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", "replace"))
+        return self.tmp / name / path
+
+    def run_tool(self, *args: str) -> dict:
+        child = subprocess.run(
+            [sys.executable, str(HERE / "vendored_binaries.py"), *args, "--json"], capture_output=True, env=self.env
+        )
+        self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", "replace"))
+        return json.loads(child.stdout)
+
+    def manifest(self, name: str, path: str, sha256: str = PAYLOAD_SHA) -> str:
+        root = self.tmp / name
+        (root / "tool").mkdir(parents=True, exist_ok=True)
+        entry = {**_entry("http://127.0.0.1:9"), "path": path, "sha256": sha256}
+        (root / "tool" / "vendored_binaries.json").write_text(json.dumps({"files": [entry]}))
+        return str(root)
+
+    def test_one_that_cannot_be_shared_stops_no_other(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        roots = [self.manifest(name, "bin/a.zip") for name in ("one", "two")]
+        targets = [self.fetch(name, link="0") for name in ("one", "two")]
+        # Its lock cannot be made: the disk is full.
+        code = (
+            "import sys, contextlib; sys.path.insert(0, sys.argv[1]); import vendored_binaries as v\n"
+            "real = v._target_lock\n"
+            "def lock(cache, target):\n"
+            "    if 'one' in target.parts: raise OSError(28, 'No space left on device')\n"
+            "    return real(cache, target)\n"
+            "v._target_lock = lock; sys.exit(v.main(sys.argv[2:]))"
+        )
+        child = subprocess.run(
+            [sys.executable, "-c", code, str(HERE), "share", "--json", *roots], capture_output=True, env=self.env
+        )
+        self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", "replace"))
+        self.assertIn("No space left", child.stderr.decode("utf-8", "replace"))
+        self.assertEqual(json.loads(child.stdout)["paths"], [str(targets[1])])
+        self.assertFalse(os.path.samefile(targets[0], self.cached))
+        self.assertTrue(os.path.samefile(targets[1], self.cached))
+
+    def test_archives_are_links_and_loose_binaries_copies(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        for i, (path, link, linked) in enumerate(
+            [("bin/a.zip", "", True), ("bin/a.dll", "", False), ("bin/a", "1", True), ("bin/a.zip", "0", False)]
+        ):
+            target = self.fetch(f"r{i}", path, link)
+            self.assertEqual(target.read_bytes(), PAYLOAD)
+            self.assertEqual(os.path.samefile(target, self.cached), linked, (path, link))
+
+    def test_a_copy_where_the_file_system_cannot_link(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        entry = {**_entry("http://127.0.0.1:9"), "path": "a.zip"}
+        old = vb.ROOT
+        vb.ROOT = self.tmp / "r"
+        with mock.patch.object(vb.os, "link", side_effect=OSError("cross-device")):
+            try:
+                vb.materialize(entry, self.cache)
+            finally:
+                vb.ROOT = old
+        self.assertEqual((self.tmp / "r" / "a.zip").read_bytes(), PAYLOAD)
+        self.assertFalse(os.path.samefile(self.tmp / "r" / "a.zip", self.cached))
+
+    def test_replacing_a_checkouts_file_leaves_cache_and_others_alone(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        a, b = self.fetch("a"), self.fetch("b")
+        new = self.tmp / "new"
+        new.write_bytes(b"new version")
+        os.replace(new, a)
+        self.assertEqual((a.read_bytes(), b.read_bytes(), self.cached.read_bytes()), (b"new version", PAYLOAD, PAYLOAD))
+        a.unlink()
+        self.assertEqual((b.read_bytes(), self.cached.read_bytes()), (PAYLOAD, PAYLOAD))
+        self.assertEqual(self.fetch("a").read_bytes(), PAYLOAD)
+
+    @unittest.skipIf(os.name == "nt", "read-only is not used on Windows")
+    def test_what_is_shared_is_read_only(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        a = self.fetch("a")
+        self.assertEqual(a.stat().st_mode & 0o777, 0o444)
+        if os.geteuid() != 0:
+            with self.assertRaises(PermissionError):
+                a.open("r+b")
+
+    def test_a_write_that_got_through_is_found_and_undone(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        a, b = self.fetch("a"), self.fetch("b")
+        os.chmod(a, 0o644)
+        a.write_bytes(b"x" * len(PAYLOAD))
+        self.assertNotEqual(b.read_bytes(), PAYLOAD, "one file: the write reaches both")
+        with _Server(lambda hit, handler: _send(handler, PAYLOAD)) as server:
+            for name in ("b", "a"):
+                self.assertEqual(self.fetch(name, url=server.url).read_bytes(), PAYLOAD)
+            self.assertEqual(server.hits, 1)
+        self.assertEqual(self.cached.read_bytes(), PAYLOAD)
+
+    def test_existing_copies_become_links_and_a_dry_run_changes_nothing(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        roots = []
+        for name in ("a", "b"):
+            roots.append(self.manifest(name, "bin/a.zip"))
+            self.fetch(name, link="0")
+        files = [Path(r) / "bin/a.zip" for r in roots]
+        would = self.run_tool("share", "--dry-run", *roots)
+        self.assertEqual((len(would["paths"]), would["bytes"]), (2, 2 * len(PAYLOAD)))
+        self.assertFalse(any(os.path.samefile(f, self.cached) for f in files))
+        self.assertEqual(self.run_tool("share", *roots), would)
+        self.assertTrue(all(os.path.samefile(f, self.cached) for f in files))
+        self.assertEqual(self.run_tool("share", *roots)["paths"], [])
+        self.assertEqual([p.name for p in files[0].parent.iterdir()], ["a.zip"])
+
+    def test_a_locally_changed_file_is_not_replaced_by_share(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        root = self.manifest("a", "bin/a.zip")
+        target = self.fetch("a", link="0")
+        target.write_bytes(b"y" * len(PAYLOAD))
+        self.assertEqual(self.run_tool("share", root)["paths"], [])
+        self.assertEqual(target.read_bytes(), b"y" * len(PAYLOAD))
+
+    def test_the_only_copy_becomes_the_cache_entry(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        root = self.manifest("a", "bin/a.zip")
+        target = self.fetch("a", link="0")
+        self.cached.unlink()
+        self.assertEqual(self.run_tool("share", root)["bytes"], 0)
+        self.assertTrue(os.path.samefile(target, self.cached))
+
+    def test_gc_drops_only_what_nobody_names_links_or_used(self) -> None:
+        old = time.time() - 30 * 86400
+        contents = {name: hashlib.sha256(name.encode()).hexdigest() for name in ("named", "linked", "unused")}
+        for name, sha in contents.items():
+            (self.cache / sha).write_bytes(name.encode())
+            os.utime(self.cache / sha, (old, old))
+        os.link(self.cache / contents["linked"], self.tmp / "somewhere")
+        root = self.manifest("a", "bin/a.zip", contents["named"])
+        self.assertEqual(self.run_tool("gc", "--unused-days", "1", root)["paths"], [], "all just made (ctime)")
+        would = self.run_tool("gc", "--unused-days", "-1", "--dry-run", root)
+        self.assertEqual(would["paths"], [str(self.cache / contents["unused"])])
+        self.assertTrue((self.cache / contents["unused"]).exists())
+        self.run_tool("gc", "--unused-days", "-1", root)
+        left = {p.name for p in self.cache.iterdir() if len(p.name) == 64}
+        self.assertEqual(left, {contents["named"], contents["linked"]})
+        no_manifest = self.tmp / "empty"
+        no_manifest.mkdir()
+        self.assertEqual(self.run_tool("gc", "--unused-days", "-1", str(no_manifest))["paths"], [])
+
+
+    def test_packing_an_archive_again_leaves_cache_and_others_alone(self) -> None:
+        # The procedure of third_party/mihon_build/README.md, whose output is a
+        # hard link. It opened that for writing: every checkout and the cache
+        # changed (as root, and on Windows; else it failed).
+        self.cached.write_bytes(PAYLOAD)
+        path = "third_party/mihon_build/gradle-ro-dep-cache.tar.gz"
+        a, b = self.fetch("a", path), self.fetch("b", path)
+        self.assertTrue(os.path.samefile(a, b))
+        files = self.tmp / "home" / "caches" / "modules-2" / "files-2.1"
+        files.mkdir(parents=True)
+        (files / "x.jar").write_bytes(b"x")
+        pack = [sys.executable, str(HERE / "mihon" / "pack_gradle_dep_cache.py"), str(self.tmp / "home"), str(a)]
+        child = subprocess.run(pack, capture_output=True, env=self.env)
+        self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", "replace"))
+        self.assertEqual((b.read_bytes(), self.cached.read_bytes()), (PAYLOAD, PAYLOAD))
+        packed = a.read_bytes()
+        self.assertEqual(packed[:2], b"\x1f\x8b")
+        subprocess.run(pack, capture_output=True, check=True, env=self.env)
+        self.assertEqual(a.read_bytes(), packed, "the same bytes each time")
+        self.assertEqual([p.name for p in a.parent.iterdir()], [a.name])
+        if os.name != "nt":
+            self.assertEqual(a.stat().st_mode & 0o777, 0o644)
+
+    def test_a_new_version_that_fails_leaves_the_old_one(self) -> None:
+        target = self.tmp / "a.zip"
+        target.write_bytes(PAYLOAD)
+        with self.assertRaises(ValueError):
+            with vb.replacing(target) as new:
+                new.write_bytes(b"half")
+                raise ValueError
+        self.assertEqual(target.read_bytes(), PAYLOAD)
+        self.assertEqual([p.name for p in self.tmp.glob("a.zip*")], ["a.zip"])
 
 
 class SharedCacheTest(unittest.TestCase):

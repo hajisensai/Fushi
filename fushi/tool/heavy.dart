@@ -101,6 +101,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'disk_room.dart' show HeavyRoom;
 import 'flutter_sdk_store.dart'
     show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
@@ -207,6 +208,13 @@ Future<void> main(List<String> args) async {
   final String? checkout = around != null && heavyIsOwnCheckout(around)
       ? around
       : null;
+  // Before anything is written: on a disk with nothing left the next step fails
+  // (disk_room.dart).
+  final HeavyRoom? room = HeavyRoom.forRun(
+    checkout: checkout,
+    log: stderr.writeln,
+  );
+  await room?.clear();
   // This checkout's Flutter SDK entry first (flutter_sdk_store.dart: the
   // installed SDK + this checkout's patch set, content-addressed; a no-op
   // when the recorded one is current): a bare flutter / dart below resolves
@@ -218,6 +226,15 @@ Future<void> main(List<String> args) async {
     } on FlutterSdkStoreException catch (e) {
       stderr.writeln('heavy: Flutter SDK entry: ${e.message}');
       exit(kHeavyCannotStartExit);
+    } on FileSystemException {
+      // Of a full disk, say that.
+      final String? full = await room?.refusal(
+        what: heavyRunLabel(original),
+        build: false,
+      );
+      if (full == null) rethrow;
+      stderr.writeln(full);
+      exit(kHeavyHopelessExit);
     }
   }
   final HeavySdkCheck sdk = checkHeavyCommandSdk(
@@ -368,6 +385,20 @@ Future<void> main(List<String> args) async {
       _noteCacheHit(label, hit.ranS);
       exit(kHeavyOkExit);
     }
+  }
+
+  // A run that would fill the disk fails halfway, and every other one with it:
+  // do not start without room.
+  final String? full = await room?.refusal(
+    what: label,
+    build: const <HeavyKind>{
+      HeavyKind.build,
+      HeavyKind.native,
+    }.contains(classified.kind),
+  );
+  if (full != null) {
+    stderr.writeln(full);
+    exit(kHeavyHopelessExit);
   }
 
   final _Heavy run = _Heavy(
