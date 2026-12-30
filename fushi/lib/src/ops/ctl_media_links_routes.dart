@@ -314,9 +314,8 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       if (infer == null) {
         throw const CtlFailure.rejected('这个条目没有推断来源，不能查找相关作品');
       }
-      final bool ai =
-          gates.isModuleOn(ModuleId.ai) &&
-          resolveMediaLinkAiProvider(app().prefsRepo) != null;
+      // AI 模块关着时也是 null（`resolveAiFeatureProvider` 里那一处门）。
+      final bool ai = resolveMediaLinkAiProvider(app().prefsRepo) != null;
       final Map<String, MediaLinkRow> before = <String, MediaLinkRow>{
         for (final MediaLinkRow r in await db().mediaLinksForEndpoint(
           self.kind,

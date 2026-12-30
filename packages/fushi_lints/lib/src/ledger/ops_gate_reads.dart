@@ -54,12 +54,6 @@ abstract final class OpsGateReads {
       '列条目 / 列来源按模块可见性过滤（不拒绝调用）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_media_links_routes.dart',
-      module,
-      1,
-      'AI 模块关着时关联推断只用规则',
-    ),
-    Allowance(
       'fushi/lib/src/ops/ctl_music_plugin_routes.dart',
       store,
       1,
