@@ -13,6 +13,15 @@ import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
+/// [RemoteLookupRoutes.dictionaryMedia] 的 CSP。词典是用户装进来的第三方内容，里面的
+/// SVG / HTML 按原 MIME 从本服务的源下发，直接当网页打开就成了同源文档。`sandbox` 不给
+/// 任何放行（不执行脚本、不提交表单、源变成不透明源），`default-src 'none'` 让它发不出请求；
+/// 内联样式与内嵌（`data:`）图片 / 字体放行，词典自己画的图照样显示。弹窗用 `<img>` 取图，
+/// 本来就不执行其中的脚本，加这条不改变它的样子。
+const String kDictionaryMediaContentSecurityPolicy =
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; "
+    'img-src data:; font-src data:';
+
 /// 单词音频短命 token：`/api/lookup/audio` 存字节、返回免鉴权的
 /// `/api/lookup/audio/file?id=` URL；命中即续期，TTL 内无访问后 prune。
 ///
@@ -303,6 +312,9 @@ class RemoteLookupRoutes {
       headers: <String, String>{
         'Content-Type': dictionaryMediaMimeType(path),
         'Content-Length': '${bytes.length}',
+        'Content-Security-Policy': kDictionaryMediaContentSecurityPolicy,
+        // 按声明的 MIME 用：不许把别的文件嗅探成 HTML / 脚本。
+        'X-Content-Type-Options': 'nosniff',
         if (allowAnyOrigin) 'Access-Control-Allow-Origin': '*',
       },
     );

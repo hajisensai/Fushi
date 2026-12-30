@@ -49,6 +49,8 @@ void main() {
   final Map<(String, String), Uint8List> media = <(String, String), Uint8List>{
     (_dict, 'img/落ちる.png'): _png,
     (_dict, 'gaiji/a.svg'): utf8.encode(_svg),
+    (_dict, 'page/evil.html'): utf8.encode('<script>alert(1)</script>'),
+    (_dict, 'style/dict.css'): utf8.encode('b { color: red }'),
   };
   final List<(String, String)> asked = <(String, String)>[];
 
@@ -152,6 +154,61 @@ void main() {
     expect(svg.status, 200);
     expect(svg.headers.contentType?.mimeType, 'image/svg+xml');
     expect(utf8.decode(svg.body), contains('fill="#e0e0e0"'));
+  });
+
+  test('词典里的 SVG / HTML 当网页打开也不能执行脚本：GET / HEAD 都带沙箱 CSP 与 nosniff', () async {
+    final int port = await startServer();
+    for (final String path in <String>[
+      'gaiji/a.svg',
+      'page/evil.html',
+      'style/dict.css',
+      'img/落ちる.png',
+    ]) {
+      for (final String method in <String>['GET', 'HEAD']) {
+        final _Reply reply = await send(
+          port,
+          method: method,
+          path: path,
+          token: _key,
+        );
+        expect(reply.status, 200, reason: '$method $path');
+        expect(
+          reply.headers.value('x-content-type-options'),
+          'nosniff',
+          reason: '$method $path',
+        );
+        final List<String> directives = reply.headers
+            .value('content-security-policy')!
+            .split(';')
+            .map((String d) => d.trim())
+            .toList();
+        expect(
+          directives,
+          containsAll(<String>[
+            // 整条就是 `sandbox`：后面跟着 allow-scripts 之类的放行就不相等。
+            'sandbox',
+            "default-src 'none'",
+            // 词典 SVG / HTML 自带的内联样式仍然可用。
+            "style-src 'unsafe-inline'",
+          ]),
+          reason: '$method $path',
+        );
+        expect(
+          directives.where((String d) => d.startsWith('script-src')),
+          isEmpty,
+          reason: '$method $path',
+        );
+      }
+    }
+    // nosniff 下样式表只有 MIME 对才会被浏览器采用。
+    expect(
+      (await send(
+        port,
+        path: 'style/dict.css',
+        token: _key,
+      )).headers.contentType?.mimeType,
+      'text/css',
+    );
   });
 
   test('没有这张图 / 越级路径 / 空参数 → 404', () async {
