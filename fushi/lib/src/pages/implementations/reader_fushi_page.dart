@@ -2902,7 +2902,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (_popInProgress) return;
       _popInProgress = true;
       Navigator.of(context).pop();
+    } finally {
+      _markSectionLayoutReady(); // 中途退出的也放行等它的对账。
     }
+  }
+
+  /// 双页 / 图片合并的拼合表建好了（或不会再建）：Kavita 对账等它，才知道哪些章显示在同一屏。
+  final Completer<void> _sectionLayoutReady = Completer<void>();
+
+  void _markSectionLayoutReady() {
+    if (!_sectionLayoutReady.isCompleted) _sectionLayoutReady.complete();
   }
 
   /// BUG-898：打开书时从 Drift 灌入本书已揭开的图片 key（跨 app 重启持久 + 图片库双向
@@ -3119,7 +3128,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _openTrace.markLate('audioSlot');
     });
     await Future.wait(<Future<void>>[
-      _initSpreadMap(appModelNoUpdate.database),
+      _initSpreadMap(
+        appModelNoUpdate.database,
+      ).whenComplete(_markSectionLayoutReady),
       _loadRevealedImageKeys(db),
     ]);
     if (!mounted) return;
@@ -3237,7 +3248,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
-    await _alignAudioToAdoptedKavitaSection();
+    await _settleKavitaLandingOnOpen();
     if (!mounted) return;
 
     _audioCues.markSlotResolved();
@@ -4744,6 +4755,9 @@ $liveConfigJs
   /// audiobook.part.dart 的 [_handleExplicitCueJump]。
   @override
   void onExplicitCueJump(AudioCue cue) => _handleExplicitCueJump(cue);
+
+  @override
+  void onUserAudioSeek(AudioCue? target) => _handleUserAudioSeek(target);
 
   /// 大跨度音频跳转的出发点 → 「跳转回退」历史（jump_history.part.dart）。
   @override

@@ -170,6 +170,8 @@ class KavitaMangaSyncSession {
   ///
   /// 网络 / 解析失败不抛错，按「不同步本章」或「离线放行」处理。
   ///
+  /// [onSyncPaused]：用户没选（或选了没跳成），本会话不再上传。
+  ///
   /// [reachability] 记着这台服务器不可达时不等拉取（见 [KavitaReachability]）；
   /// 缺省用进程级的 [KavitaReachability.session]。
   static Future<KavitaMangaSyncSession?> attach({
@@ -181,6 +183,7 @@ class KavitaMangaSyncSession {
     required KavitaApi Function(KavitaServerConfig) apiFor,
     required KavitaMangaSyncStampStore stamps,
     KavitaMangaConflictPrompt? promptConflict,
+    void Function()? onSyncPaused,
     KavitaReachability? reachability,
     Duration pullTimeout = kPullTimeout,
     Duration debounce = const Duration(seconds: 10),
@@ -292,6 +295,7 @@ class KavitaMangaSyncSession {
       bookUid: bookUid,
       nowMs: now,
     );
+    ownership.recallUnanswered(ledger.unansweredPages(chapterKey));
     int? agreedPage = ownership.confirmedPage ?? ledger.agreedPage(chapterKey);
     int? adoptedPage;
     int? ruledPage;
@@ -335,6 +339,7 @@ class KavitaMangaSyncSession {
         case KavitaSyncAction.conflict:
           // 没谈拢：两边原样保留，下次还问。
           declined = ruling.asked;
+          if (declined) onSyncPaused?.call();
       }
     } else {
       // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推（探针随后对上账的，
@@ -359,11 +364,13 @@ class KavitaMangaSyncSession {
       agreedPage: agreedPage,
       ruledPage: ruledPage,
       declined: declined,
+      onDeclined: onSyncPaused,
       restingPage: adoptedPage ?? local?.lastPage ?? 0,
       ownership: ownership,
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) =>
           ledger.confirmAgreed(chapterKey, page),
+      onSending: (int page) => ledger.noteSending(chapterKey, page),
       onServerNewer: (KavitaProgress server) =>
           unawaited(session._askAboutServer(server)),
       onPushFailed: (Object error, StackTrace stack) => reportKavitaSyncFailure(
@@ -709,8 +716,8 @@ Future<void> alignKavitaMangaChapterMark({
 /// `knownServerPage`，即作品页最近一次从服务器取到的这一章进度），于是本机页 !=
 /// 基线 = 「本地动过、还没推」：开章时 attach 把它推上去，作品页刷新时的
 /// [reconcileKavitaChapterStates] 也不会按服务器的旧状态把它改回去。
-/// 永不抛错。
-Future<void> alignKavitaMangaChapterMarks({
+/// 永不抛错。返回两侧从此一致的页（章 key → 页），没标成 / 没写成时为空。
+Future<Map<String, int>> alignKavitaMangaChapterMarks({
   required FushiDatabase db,
   required KavitaMangaSyncStampStore stamps,
   required String bookUid,
@@ -723,7 +730,7 @@ Future<void> alignKavitaMangaChapterMarks({
     for (final KavitaChapterMarkTarget c in chapters)
       if (c.chapterKey.isNotEmpty) c,
   ];
-  if (bookUid.isEmpty || targets.isEmpty) return;
+  if (bookUid.isEmpty || targets.isEmpty) return const <String, int>{};
   final KavitaMangaLedger ledger = KavitaMangaLedger(
     db: db,
     stamps: stamps,
@@ -759,9 +766,17 @@ Future<void> alignKavitaMangaChapterMarks({
       );
     }
     // 书已删：本地没写，基线也不记（记了就是给不存在的书留孤儿账）。
-    if (!await ledger.land(landings)) _logBookGone('alignMark', bookUid);
+    if (!await ledger.land(landings)) {
+      _logBookGone('alignMark', bookUid);
+      return const <String, int>{};
+    }
+    return <String, int>{
+      if (serverConfirmed)
+        for (final KavitaMangaLanding l in landings) l.chapterKey: l.page,
+    };
   } on Object catch (e, stack) {
     // 对齐失败：下次开章由逐章对账兜底。
     _logSyncError('alignMark', e, stack);
+    return const <String, int>{};
   }
 }

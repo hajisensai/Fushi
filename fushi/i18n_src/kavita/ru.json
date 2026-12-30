@@ -41,6 +41,7 @@
   "kavita_name_hint": "Необязательно, по умолчанию — имя хоста",
   "kavita_name_label": "Название",
   "kavita_progress_conflict_body": "Это устройство на разделе ${local}, сервер Kavita — на разделе ${server}. Какой прогресс сохранить?",
+  "kavita_progress_conflict_paused": "На этот раз прогресс не будет синхронизирован с Kavita. При следующем открытии вопрос появится снова",
   "kavita_progress_conflict_title": "Прогресс чтения различается",
   "kavita_progress_conflict_use_local": "Оставить с этого устройства",
   "kavita_progress_conflict_use_server": "Взять из Kavita",

@@ -110,9 +110,14 @@ void main() {
         methodBody(corpus, 'Future<bool> _navigateToChapterAndWait('),
       );
       final int started = body.indexOf('if (!started) return false;');
-      final int wait = body.indexOf('_restoreCompleter?.future');
+      final int wait = body.indexOf('await settled');
       expect(started, isNonNegative);
       expect(wait, greaterThan(started), reason: '被拒必须在等待 completer 之前返回');
+      expect(
+        body,
+        isNot(contains('_restoreCompleter')),
+        reason: '只等导航开始时交出的那一代；事后去取，恢复先落定就取到空、换代就取到别人的',
+      );
     });
   });
 

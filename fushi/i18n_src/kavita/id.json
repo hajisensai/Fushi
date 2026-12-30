@@ -41,6 +41,7 @@
   "kavita_name_hint": "Opsional, default ke nama host",
   "kavita_name_label": "Nama",
   "kavita_progress_conflict_body": "Perangkat ini ada di bagian ${local}, server Kavita ada di bagian ${server}. Mana yang ingin Anda simpan?",
+  "kavita_progress_conflict_paused": "Kali ini progres tidak akan disinkronkan ke Kavita. Anda akan ditanya lagi saat membukanya berikutnya",
   "kavita_progress_conflict_title": "Progres membaca berbeda",
   "kavita_progress_conflict_use_local": "Pakai perangkat ini",
   "kavita_progress_conflict_use_server": "Pakai Kavita",
