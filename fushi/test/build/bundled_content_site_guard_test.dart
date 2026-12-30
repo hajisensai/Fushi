@@ -19,15 +19,14 @@ const List<String> _kAdultSites = <String>[
   'hanime1',
 ];
 
-/// 下载 / 目录 / 扩展仓库站的地址。只列完整地址：`nyaa` 这类解析格式名和
-/// `engineSignature: 'mokuro.moe'` 这个冻结的持久化签名不是来源。
+/// 下载 / 目录 / 扩展仓库站的地址。只列域名：`nyaa` 这类解析格式名不是来源。
 const List<String> _kContentSites = <String>[
   'coreaudio.netlify.app',
   'nyaa.si',
   'apibay.org',
   'knaben.org',
   'knaben.eu',
-  'https://mokuro.moe',
+  'mokuro.moe',
   'lnreader/lnreader-plugins/plugins',
 ];
 
