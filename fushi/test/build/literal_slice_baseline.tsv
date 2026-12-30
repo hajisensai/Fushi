@@ -493,7 +493,6 @@ test/pages/video_subtitle_list_hover_popover_guard_test.dart	3
 test/pages/video_subtitle_list_panel_guards_test.dart	3
 test/pages/video_subtitle_menu_refresh_guard_test.dart	2
 test/pages/video_subtitle_reference_sync_delay_guard_test.dart	1
-test/pages/video_subtitle_resize_handle_cursor_guard_test.dart	2
 test/pages/video_theme_color_static_test.dart	1
 test/pages/video_volume_and_settings_dedupe_guard_test.dart	4
 test/pages/video_volume_osd_guard_test.dart	2
