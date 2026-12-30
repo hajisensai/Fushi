@@ -13,12 +13,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_remote_cloud.dart' show CloudLink;
 import '../../tool/sched/sched_worker_config.dart' show kDistPushStall;
 import '../../tool/test_flow/git_objects.dart';
+import '../helpers/source_mask.dart';
 
 const String _nowhere = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
 
@@ -207,17 +209,20 @@ void main() {
         if (!RegExp(r'\.(dart|py|mjs|cjs|js|sh|ps1)$').hasMatch(f.path)) {
           continue;
         }
-        final List<String> lines = const LineSplitter().convert(
-          utf8.decode(f.readAsBytesSync(), allowMalformed: true),
+        final String source = utf8.decode(
+          f.readAsBytesSync(),
+          allowMalformed: true,
         );
-        for (final String line in lines) {
-          final String code = line.trimLeft();
+        final String code = switch (p.extension(f.path)) {
+          '.dart' => maskComments(source),
+          '.mjs' || '.cjs' || '.js' => maskJsComments(source),
+          _ => maskHashComments(source),
+        };
+        for (final String line in const LineSplitter().convert(code)) {
           if (RegExp(
-                r'''['"]?GIT_NO_LAZY_FETCH['"]?\s*[:=]''',
-              ).hasMatch(code) &&
-              !code.startsWith('//') &&
-              !code.startsWith('#')) {
-            bad.add('${f.path}: $code');
+            r'''['"]?GIT_NO_LAZY_FETCH['"]?\s*[:=]''',
+          ).hasMatch(line)) {
+            bad.add('${f.path}: ${line.trim()}');
           }
         }
       }
