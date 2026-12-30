@@ -1,25 +1,41 @@
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
+import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_changes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart'
-    show restoreCancelledTtsJob, ttsRenderJobJson;
+    show
+        TtsMutationResult,
+        restoreCancelledTtsJob,
+        ttsRenderJobJson,
+        ttsSpeakerFromWire,
+        ttsSpeakerWire;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
@@ -41,6 +57,10 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - cancel：撤销 = 重新排上（队列的 retry，从已编码的章之后接着做）；任务之后又被
 ///   新任务取代 → superseded；还没停稳 → failed（稍后再撤销）；
 /// - retry：不可逆，先确认（同 render）。
+/// - cast.annotate：先确认、每次表态同意发送正文；撤销 = 停下并把这次标注改过的条目退回去
+///   （改动记录随任务留在进程内，重启后撤销报 superseded）；
+/// - cast.voice.set / cast.line.set / cast.lines.set：条件撤销，凭据只记真正变了的条目
+///   （`tts_cast_changes.dart`），之后又被改过的不覆盖。
 List<FushiOp> buildTtsStudioOps(OpDescribeKit kit) =>
     buildTtsStudioOpsFor(kit, TtsStudioOpsDeps.of(kit.context));
 
@@ -58,6 +78,10 @@ class TtsStudioOpsDeps {
     required this.castBundle,
     required this.voicing,
     required this.verifySupported,
+    required this.castStore,
+    required this.seriesStore,
+    required this.annotateTasks,
+    required this.aiAssigned,
   });
 
   factory TtsStudioOpsDeps.of(OpContext context) {
@@ -80,6 +104,10 @@ class TtsStudioOpsDeps {
       voicing: (String bookKey) =>
           ttsVoicingStoreFor(context.appModel).load(bookKey),
       verifySupported: () => isAsrSupported,
+      castStore: () => ttsCastStoreFor(context.appModel),
+      seriesStore: () => seriesCastStoreFor(context.appModel),
+      annotateTasks: () => ttsCastAnnotateTasksFor(context.appModel),
+      aiAssigned: () => resolveTtsCastProvider(context.appModel) != null,
     );
   }
 
@@ -110,6 +138,16 @@ class TtsStudioOpsDeps {
 
   /// 本机能跑语音识别校对。
   final bool Function() verifySupported;
+
+  /// 选角表与系列档案的存储（写入都走它们的串行读-改-写）。
+  final TtsCastStore Function() castStore;
+  final SeriesCastStore Function() seriesStore;
+
+  /// 全应用的标注任务表（制作台页面同一张）。
+  final TtsCastAnnotateTasks Function() annotateTasks;
+
+  /// 指派了「有声书选角」（[AiFeature.audiobookCast]）的 AI 提供商。
+  final bool Function() aiAssigned;
 }
 
 /// 操作本体。参数在进实现之前由 [OpArgs.parse] 按 [TtsStudioOps] 的声明校验完
@@ -167,6 +205,65 @@ List<FushiOp> buildTtsStudioOpsFor(OpDescribeKit kit, TtsStudioOpsDeps deps) {
       handler: ctl.retry,
       taskStatus: ctl.taskStatus,
     ),
+    TtsStudioOps.cast.bind(availability: books, handler: ctl.cast),
+    TtsStudioOps.castLines.bind(availability: books, handler: ctl.castLines),
+    TtsStudioOps.annotate.bind(
+      availability: books,
+      availabilityFor: writes,
+      gates: <OpParam, OpGateRule>{
+        TtsStudioOps.consentUpload: OpGateRule(
+          refusal: () => const CtlFailure(
+            400,
+            'consent_required',
+            '标注会把这些章的正文发给「有声书选角」指派的 AI 提供商（可能计费）：用户同意后'
+                '带 consentUpload=true 再发起（CLI 加 --consent-upload）',
+          ),
+        ),
+      },
+      handler: ctl.annotate,
+      taskStatus: ctl.annotateStatus,
+      undo: opCustomUndo(
+        ownedFields: kTtsCastAnnotateFields,
+        affectedFields: opUndoFieldsWhen(
+          (Map<String, Object?> p) => p['taskId'] is String,
+          kTtsCastAnnotateFields,
+        ),
+        payloadOf:
+            (CtlCall call, Map<String, Object?> before, Object? result) =>
+                <String, Object?>{
+                  'taskId': result is Map ? result['taskId'] : null,
+                },
+        describe: (Map<String, Object?> p) =>
+            'speaker annotation ${p['taskId']}',
+        restore: ConditionalRestore(ctl.revertAnnotate),
+      ),
+    ),
+    TtsStudioOps.annotateCancel.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.annotateCancel,
+    ),
+    TtsStudioOps.setVoice.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.setVoice,
+      undo: ctl.castEditUndo(const <String>{
+        'voices',
+        kTtsCastSeriesVoicesField,
+      }),
+    ),
+    TtsStudioOps.setLine.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.setLine,
+      undo: ctl.castEditUndo(const <String>{'lines'}),
+    ),
+    TtsStudioOps.setLines.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.setLines,
+      undo: ctl.castEditUndo(const <String>{'lines'}),
+    ),
   ];
 }
 
@@ -189,6 +286,35 @@ Map<String, Object?> ttsStudioJobJson(TtsRenderJob job) => <String, Object?>{
 /// 那一次」。
 String ttsStudioTaskId(String bookKey, TtsRenderJob job) =>
     '${LibraryCtlKey(LibraryCtlStore.book, bookKey).wire}@${job.id}';
+
+/// 一次标注任务给调用方看的样子。
+Map<String, Object?> ttsCastAnnotateTaskJson(
+  TtsCastAnnotateTask task,
+) => <String, Object?>{
+  'taskId': ttsCastAnnotateTaskId(task),
+  'status': task.status.name,
+  if (task.phase != null) 'phase': task.phase,
+  'done': task.done,
+  'total': task.total,
+  if (task.failure case final TtsCastAnnotateFailure f) ...<String, Object?>{
+    'error': f.code,
+    if (f.detail != null) 'detail': f.detail,
+  },
+};
+
+/// 标注任务 id = `<条目键>@<开始时刻>`：同一本书之后再起的标注换了 id。任务只在进程内。
+String ttsCastAnnotateTaskId(TtsCastAnnotateTask task) =>
+    '${LibraryCtlKey(LibraryCtlStore.book, task.bookKey).wire}'
+    '@${task.startedAt.microsecondsSinceEpoch}';
+
+/// 选角表现在不能改 / 不能标注（[code] = [ttsCastEditBlocker] / [TtsCastEditBlocked]）。
+CtlFailure _castBusyFailure(String code) =>
+    CtlFailure(409, code, switch (code) {
+      kTtsCastPackageBusyCode => '这本书正在导入 / 导出有声书包，等它结束',
+      kTtsCastRenderQueuedCode =>
+        '这本书的制作任务在排队，开始时会读到标了一半的选角表：先取消它（tts-studio cancel）或等它开始',
+      _ => 'AI 正在标注这本书，等它结束或先取消（tts-studio annotate-cancel）',
+    });
 
 class _TtsStudioCtl {
   _TtsStudioCtl(this.deps);
@@ -391,9 +517,20 @@ class _TtsStudioCtl {
     TtsStudioBook book,
     TtsExistingAudiobook existing,
   ) {
+    final Set<int> selected = _sectionNumbers(args, TtsStudioOps.sections);
+    if (selected.isNotEmpty) return selected;
+    return ttsStudioDefaultSelection(
+      sections: <int>[
+        for (final TtsStudioChapter c in book.chapters) c.section,
+      ],
+      existing: existing,
+    );
+  }
+
+  /// [param] 给的章编号；没给为空集，不是整数 400。
+  static Set<int> _sectionNumbers(OpArgs args, OpParam param) {
     final List<String> raw = <String>[
-      for (final String item in args.strings(TtsStudioOps.sections))
-        ...item.split(','),
+      for (final String item in args.strings(param)) ...item.split(','),
     ];
     final Set<int> selected = <int>{};
     for (final String item in raw) {
@@ -406,13 +543,7 @@ class _TtsStudioCtl {
       }
       selected.add(section);
     }
-    if (selected.isNotEmpty) return selected;
-    return ttsStudioDefaultSelection(
-      sections: <int>[
-        for (final TtsStudioChapter c in book.chapters) c.section,
-      ],
-      existing: existing,
-    );
+    return selected;
   }
 
   static List<int> _sorted(Set<int> sections) => sections.toList()..sort();
@@ -523,6 +654,9 @@ class _TtsStudioCtl {
         'voice_incomplete',
         '声音配置不完整，缺$detail（在朗读设置里补全）',
       ),
+      'rejected' when e.detail == kTtsCastEditingCode => _castBusyFailure(
+        kTtsCastEditingCode,
+      ),
       _ => CtlFailure(422, e.code, '制作被拒$detail'),
     };
   }
@@ -548,7 +682,11 @@ class _TtsStudioCtl {
             job.status != TtsRenderJobStatus.cancelled)) {
       throw const CtlFailure.notFound('这本书没有失败 / 已取消的制作任务可以重试');
     }
-    await deps.queue().retry(job.id);
+    try {
+      await deps.queue().retry(job.id);
+    } on TtsRenderRejected catch (e) {
+      throw _startFailure(TtsStudioStartRejected('rejected', e.reason));
+    }
     return <String, Object?>{
       'taskId': ttsStudioTaskId(bookKey, job),
       'key': _wire(bookKey),
@@ -590,4 +728,582 @@ class _TtsStudioCtl {
       data: ttsStudioJobJson(job),
     );
   }
+
+  // ── 选角（多角色配音） ──
+
+  /// 角色声音：现在用哪个、是本书设的还是从系列继承的（null = 制作时的默认声音）。
+  static Map<String, Object?> _castVoiceJson(TtsCast cast, String speaker) {
+    final String? voice = cast.voiceOf(speaker);
+    return <String, Object?>{
+      'voice': voice,
+      if (voice != null)
+        'voiceFrom': cast.voices.containsKey(speaker)
+            ? 'book'
+            : cast.voiceInherited(speaker)
+            ? 'series'
+            // 合声没单独配：跟里面第一个配了声音的人。
+            : 'member',
+    };
+  }
+
+  Map<String, Object?> _characterJson(TtsCast cast, String name, int lines) {
+    final TtsCastCharacter? c = cast.roster[name];
+    return <String, Object?>{
+      'name': ttsSpeakerWire(name),
+      if (c != null && c.aliases.isNotEmpty) 'aliases': c.aliases,
+      'gender': ?c?.gender,
+      'age': ?c?.age,
+      'description': ?c?.description,
+      'lines': lines,
+      ..._castVoiceJson(cast, name),
+    };
+  }
+
+  Future<Object?> cast(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsStudioBook book = await _book(bookKey);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final TtsCast cast = bundle.cast;
+    final List<({String speaker, int count})> speakers = cast.speakers();
+    final TtsCastAnnotateTask? task = deps.annotateTasks().taskFor(bookKey);
+    return <String, Object?>{
+      'key': _wire(bookKey),
+      'title': book.title,
+      'series': bundle.series?.title,
+      'aiAssigned': deps.aiAssigned(),
+      'annotatedSections': <int>[
+        for (final TtsStudioChapter c in book.chapters)
+          if (cast.annotatedSections.contains(c.section)) c.section,
+      ],
+      'pendingSections': <int>[
+        for (final TtsStudioChapter c in book.chapters)
+          if (!cast.annotatedSections.contains(c.section)) c.section,
+      ],
+      'review': cast.reviewCount,
+      'narrator': _castVoiceJson(cast, kTtsNarrator),
+      'unknown': <String, Object?>{
+        'lines': ttsCastUnknownCount(speakers),
+        ..._castVoiceJson(cast, kTtsUnknown),
+      },
+      'characters': <Map<String, Object?>>[
+        for (final ({String speaker, int count}) s in ttsCastCharacterRows(
+          cast,
+          speakers,
+        ))
+          _characterJson(cast, s.speaker, s.count),
+      ],
+      'annotate': task == null ? null : ttsCastAnnotateTaskJson(task),
+    };
+  }
+
+  Map<String, Object?> _castLineJson(TtsCast cast, TtsPlanSentence s) {
+    final String lineId = ttsLineKey(s.section, s.matchStart);
+    final TtsCastLine? line = cast.lines[lineId];
+    return <String, Object?>{
+      'lineId': lineId,
+      'text': s.text,
+      'speaker': ttsSpeakerWire(line?.speaker ?? kTtsNarrator),
+      if (line != null) ...<String, Object?>{
+        'source': line.source.name,
+        'confidence': ?line.confidence,
+        'evidence': ?line.evidence?.name,
+        'review': line.needsReview,
+        'voice': ?line.voice,
+      },
+    };
+  }
+
+  Future<Object?> castLines(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsStudioBook book = await _book(bookKey);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final TtsCast cast = bundle.cast;
+    final int? section = args.integer(TtsStudioOps.castSection);
+    if (section != null &&
+        !book.chapters.any((TtsStudioChapter c) => c.section == section)) {
+      throw CtlFailure.badRequest('没有第 $section 章（章编号见 tts-studio book）');
+    }
+    final String? wanted = args.text(TtsStudioOps.castSpeaker);
+    final String? speaker = wanted == null
+        ? null
+        : _speaker(bundle, wanted) ??
+              (throw CtlFailure.notFound('选角表里没有「$wanted」（见 tts-studio cast）'));
+    final bool review = args.boolean(TtsStudioOps.castReview) ?? false;
+    // 点名看旁白 / 要求全列时不按「像不像台词」筛。
+    final bool all =
+        !review &&
+        ((args.boolean(TtsStudioOps.castAll) ?? false) ||
+            speaker == kTtsNarrator);
+    final List<TtsPlanSentence> lines = <TtsPlanSentence>[
+      for (final TtsPlanSentence s in book.plan.sentences)
+        if ((section == null || s.section == section) &&
+            (speaker == null ||
+                cast.speakerOf(s.section, s.matchStart) == speaker) &&
+            (all || ttsCastIsReviewLine(cast, s, reviewOnly: review)))
+          s,
+    ];
+    final int start = (args.integer(TtsStudioOps.castOffset) ?? 0).clamp(
+      0,
+      lines.length,
+    );
+    final int limit =
+        (args.integer(TtsStudioOps.castLimit) ??
+                TtsStudioOps.castLinesDefaultLimit)
+            .clamp(1, TtsStudioOps.castLinesMaxLimit);
+    final int end = (start + limit).clamp(0, lines.length);
+    return <String, Object?>{
+      'key': _wire(bookKey),
+      'total': lines.length,
+      'offset': start,
+      'lines': <Map<String, Object?>>[
+        for (final TtsPlanSentence s in lines.sublist(start, end))
+          _castLineJson(cast, s),
+      ],
+      'nextOffset': end < lines.length ? end : null,
+    };
+  }
+
+  /// 线上的说话人名 → 选角表里的规范名：旁白 / 不明、角色表里的名字或别名、只在台词上
+  /// 出现过的名字、系列里记住的人。都不是 = null。
+  static String? _speaker(TtsCastBundle bundle, String wire) {
+    final String name = ttsSpeakerFromWire(wire.trim());
+    if (name == kTtsNarrator || name == kTtsUnknown) return name;
+    final TtsCast cast = bundle.cast;
+    if (cast.lines.values.any((TtsCastLine l) => l.speaker == name)) {
+      return name;
+    }
+    return canonicalCastName(cast.roster, name) ??
+        canonicalCastName(
+          bundle.series?.roster ?? const <String, TtsCastCharacter>{},
+          name,
+        );
+  }
+
+  Future<Object?> annotate(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    if (!deps.aiAssigned()) {
+      throw const CtlFailure(
+        422,
+        'no_ai_provider',
+        '没有指派「有声书选角」的 AI 提供商（设置 › AI 里指派）',
+      );
+    }
+    final TtsStudioBook book = await _book(bookKey);
+    await deps.queue().load();
+    final Set<int> known = <int>{
+      for (final TtsStudioChapter c in book.chapters) c.section,
+    };
+    if (known.isEmpty) {
+      throw const CtlFailure(422, 'empty_book', '这本书没有可朗读的正文');
+    }
+    final Set<int> selected = _sectionNumbers(
+      args,
+      TtsStudioOps.annotateSections,
+    );
+    final Set<int> stray = selected.difference(known);
+    if (stray.isNotEmpty) {
+      throw CtlFailure(
+        400,
+        'unknown_chapters',
+        '这些章没有可朗读的正文（${_sorted(stray).join(',')}）（章编号见 tts-studio book）',
+      );
+    }
+    final bool again = args.boolean(TtsStudioOps.annotateAgain) ?? false;
+    final Set<int> done = (await deps.castBundle(
+      bookKey,
+    )).cast.annotatedSections;
+    final Set<int> todo = <int>{
+      for (final int s in selected.isEmpty ? known : selected)
+        if (again || !done.contains(s)) s,
+    };
+    if (todo.isEmpty) {
+      throw const CtlFailure(
+        422,
+        'already_annotated',
+        '这些章都标注过了；要重新标注加 again=true（CLI 加 --again）',
+      );
+    }
+    final TtsCastAnnotateTask task;
+    try {
+      task = deps.annotateTasks().start(
+        TtsCastAnnotateRequest(
+          bookKey: bookKey,
+          plan: book.plan,
+          sections: todo,
+          again: again,
+        ),
+      );
+    } on TtsCastEditBlocked catch (e) {
+      throw _castBusyFailure(e.code);
+    }
+    return <String, Object?>{
+      'taskId': ttsCastAnnotateTaskId(task),
+      'key': _wire(bookKey),
+      'sections': _sorted(todo),
+      'annotate': ttsCastAnnotateTaskJson(task),
+    };
+  }
+
+  Future<Object?> annotateCancel(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastAnnotateTasks tasks = deps.annotateTasks();
+    final TtsCastAnnotateTask? task = tasks.runningFor(bookKey);
+    if (task == null) throw const CtlFailure.notFound('这本书没有正在跑的标注');
+    tasks.cancel(bookKey);
+    return <String, Object?>{
+      'key': _wire(bookKey),
+      'annotate': ttsCastAnnotateTaskJson(task),
+    };
+  }
+
+  /// [taskId] 指的那一次标注；已被后来的取代 / 应用重启过为 null。
+  TtsCastAnnotateTask? _annotateTask(String taskId) {
+    final int at = taskId.lastIndexOf('@');
+    final LibraryCtlKey? key = at <= 0
+        ? null
+        : LibraryCtlKey.tryParse(taskId.substring(0, at));
+    if (key == null) return null;
+    final TtsCastAnnotateTask? task = deps.annotateTasks().taskFor(key.id);
+    return task != null && ttsCastAnnotateTaskId(task) == taskId ? task : null;
+  }
+
+  Future<OpTaskStatus> annotateStatus(String taskId) async {
+    final TtsCastAnnotateTask? task = _annotateTask(taskId);
+    if (task == null) {
+      return OpTaskStatus(
+        terminal: true,
+        summary:
+            'annotation $taskId is no longer tracked (replaced by a newer one, '
+            'or the app restarted)',
+      );
+    }
+    return OpTaskStatus(
+      terminal: !task.isRunning,
+      succeeded: task.status == TtsCastAnnotateStatus.completed,
+      summary:
+          'annotation ${task.status.name} ${task.phase ?? ''} '
+          '${task.done}/${task.total}'
+          '${task.failure == null ? '' : ': ${task.failure!.code}'}',
+      data: ttsCastAnnotateTaskJson(task),
+    );
+  }
+
+  /// 撤销标注：还在跑就先停下等它收尾，再把它改过的条目退回去。
+  Future<OpUndoOutcome> revertAnnotate(
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final TtsCastAnnotateTask? task = _annotateTask('${payload['taskId']}');
+    if (task == null) {
+      return const OpUndoOutcome.superseded('这次标注已被后来的取代，或应用重启过');
+    }
+    if (task.isRunning) {
+      deps.annotateTasks().cancel(task.bookKey);
+      await task.finished;
+    }
+    final OpUndoOutcome outcome = await _revertCast(
+      task.bookKey,
+      null,
+      task.changes,
+      fields,
+    );
+    if (outcome.status == OpUndoStatus.done) task.clearChanges();
+    return outcome;
+  }
+
+  /// 改选角表（和所属系列的声音）：两份档案的写锁按「系列 → 本书」嵌套拿，前后态都在锁内
+  /// 取。[edit] 收到的系列档案在 [seriesKey] 为空时是 null。
+  Future<List<TtsCastChange>> _editCast(
+    String bookKey,
+    String? seriesKey,
+    void Function(TtsCast cast, SeriesCastProfile? series) edit,
+  ) async {
+    List<TtsCastChange> changes = const <TtsCastChange>[];
+    Future<void> onBook(SeriesCastProfile? series) =>
+        deps.castStore().update(bookKey, (TtsCast cast) {
+          _requireCastFree(bookKey);
+          changes = recordTtsCastChanges(
+            cast,
+            (TtsCast cast) => edit(cast, series),
+          );
+        });
+    if (seriesKey == null) {
+      await onBook(null);
+      return changes;
+    }
+    await deps.seriesStore().update(seriesKey, (
+      SeriesCastProfile series,
+    ) async {
+      final SeriesCastProfile draft = SeriesCastProfile(
+        seriesKey: seriesKey,
+        voices: series.voices.copy(),
+      );
+      await onBook(draft);
+      changes = <TtsCastChange>[
+        ...changes,
+        ...recordTtsSeriesVoiceChanges(
+          series.voices,
+          (CastVoiceAssignment v) => v.assignFrom(draft.voices),
+        ),
+      ];
+    });
+    return changes;
+  }
+
+  static void _requireCastFree(String bookKey) {
+    if (ttsCastEditBlocker(bookKey) case final String code) {
+      throw _castBusyFailure(code);
+    }
+  }
+
+  Future<OpUndoOutcome> _revertCast(
+    String bookKey,
+    String? seriesKey,
+    List<TtsCastChange> changes,
+    Set<String> fields,
+  ) async {
+    if (changes.any((TtsCastChange c) => !fields.contains(c.field))) {
+      return const OpUndoOutcome.superseded('凭据里有这个操作不拥有的字段');
+    }
+    Future<void> onBook() => deps.castStore().update(bookKey, (TtsCast cast) {
+      _requireCastFree(bookKey);
+      if (!revertTtsCastChanges(cast, changes)) throw const _CastSuperseded();
+    });
+    try {
+      if (seriesKey == null) {
+        await onBook();
+      } else {
+        await deps.seriesStore().update(seriesKey, (
+          SeriesCastProfile series,
+        ) async {
+          if (!revertTtsSeriesVoiceChanges(series.voices, changes)) {
+            throw const _CastSuperseded();
+          }
+          await onBook();
+        });
+      }
+    } on _CastSuperseded {
+      return const OpUndoOutcome.superseded('选角表之后又被改过，没有覆盖');
+    }
+    notifyTtsCastExternalEdit(bookKey);
+    return const OpUndoOutcome.done();
+  }
+
+  static List<TtsCastChange> _changesOf(Map<String, Object?> payload) =>
+      <TtsCastChange>[
+        if (payload['changes'] case final List<Object?> list)
+          for (final Object? raw in list) ?TtsCastChange.fromJson(raw),
+      ];
+
+  /// 改声音 / 改一句说话人的撤销：凭据 = 那次写入真正改了的条目。
+  OpUndo castEditUndo(Set<String> owned) => opCustomUndo(
+    ownedFields: owned,
+    affectedFields: (Map<String, Object?> payload) => <String>{
+      for (final TtsCastChange c in _changesOf(payload)) c.field,
+    },
+    payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+        (result! as TtsMutationResult).undoPayload,
+    describe: (Map<String, Object?> p) => 'cast of ${_wire('${p['bookKey']}')}',
+    restore: ConditionalRestore((
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final Object? bookKey = payload['bookKey'];
+      if (bookKey is! String) {
+        return const OpUndoOutcome.superseded('凭据里没有书');
+      }
+      return _revertCast(
+        bookKey,
+        payload['seriesKey'] as String?,
+        _changesOf(payload),
+        fields,
+      );
+    }),
+  );
+
+  static Map<String, Object?> _editPayload(
+    String bookKey,
+    String? seriesKey,
+    List<TtsCastChange> changes,
+  ) => <String, Object?>{
+    'bookKey': bookKey,
+    'seriesKey': ?seriesKey,
+    'changes': <Object?>[for (final TtsCastChange c in changes) c.toJson()],
+  };
+
+  Future<Object?> setVoice(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final String wanted = args.requiredText(TtsStudioOps.character);
+    final String? speaker = _speaker(bundle, wanted);
+    if (speaker == null) {
+      throw CtlFailure.notFound('选角表里没有「$wanted」（见 tts-studio cast）');
+    }
+    final String voiceId = args.rawText(TtsStudioOps.castVoice)!.trim();
+    if (voiceId.isNotEmpty &&
+        !deps.presets().any((TtsVoicePreset p) => p.id == voiceId)) {
+      throw CtlFailure.badRequest('没有声音「$voiceId」（见 tts-studio voices）');
+    }
+    final String? scopeName = args.text(TtsStudioOps.scope);
+    final String? seriesKey = bundle.series?.seriesKey;
+    if (scopeName == TtsVoiceScope.series.name && seriesKey == null) {
+      throw const CtlFailure.rejected('这本书不属于任何系列，只能 scope=book');
+    }
+    // 不给 = 与制作台同一默认：有系列写系列，没有写本书。
+    final TtsVoiceScope scope = scopeName != null
+        ? TtsVoiceScope.values.byName(scopeName)
+        : seriesKey == null
+        ? TtsVoiceScope.book
+        : TtsVoiceScope.series;
+    final String? target = scope == TtsVoiceScope.series ? seriesKey : null;
+    final List<TtsCastChange> changes = await _editCast(
+      bookKey,
+      target,
+      (TtsCast cast, SeriesCastProfile? series) => setTtsCastVoice(
+        cast: cast,
+        series: series,
+        speaker: speaker,
+        presetId: voiceId.isEmpty ? null : voiceId,
+        scope: scope,
+      ),
+    );
+    notifyTtsCastExternalEdit(bookKey);
+    final TtsCast after = (await deps.castBundle(bookKey)).cast;
+    return TtsMutationResult(<String, Object?>{
+      'key': _wire(bookKey),
+      'scope': scope.name,
+      'character': <String, Object?>{
+        'name': ttsSpeakerWire(speaker),
+        ..._castVoiceJson(after, speaker),
+      },
+    }, _editPayload(bookKey, target, changes));
+  }
+
+  Future<Object?> setLine(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final String speaker = args.requiredText(TtsStudioOps.speaker);
+    final ({
+      List<TtsPlanSentence> lines,
+      TtsCast cast,
+      List<TtsCastChange> changes,
+    })
+    r = await _setSpeakers(
+      bookKey,
+      <String, String>{args.requiredText(TtsStudioOps.line): speaker},
+      <String>{if (args.boolean(TtsStudioOps.newCharacter) ?? false) speaker},
+      newCharacterHint: 'newCharacter=true（CLI 加 --new-character）',
+    );
+    return TtsMutationResult(<String, Object?>{
+      'key': _wire(bookKey),
+      'line': _castLineJson(r.cast, r.lines.single),
+    }, _editPayload(bookKey, null, r.changes));
+  }
+
+  Future<Object?> setLines(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final Map<String, String> wanted = <String, String>{};
+    for (final Map<String, Object?> item in args.objects(
+      TtsStudioOps.assignments,
+    )!) {
+      final Object? line = item['line'];
+      final Object? speaker = item['speaker'];
+      if (line is! String ||
+          line.trim().isEmpty ||
+          speaker is! String ||
+          speaker.trim().isEmpty) {
+        throw const CtlFailure.badRequest(
+          'lines 的每一项都要有非空的 line（行 id）与 speaker（角色名）',
+        );
+      }
+      if (wanted.containsKey(line.trim())) {
+        throw CtlFailure.badRequest('同一句给了两次：${line.trim()}');
+      }
+      wanted[line.trim()] = speaker.trim();
+    }
+    if (wanted.isEmpty) throw const CtlFailure.badRequest('lines 是空的');
+    final ({
+      List<TtsPlanSentence> lines,
+      TtsCast cast,
+      List<TtsCastChange> changes,
+    })
+    r = await _setSpeakers(
+      bookKey,
+      wanted,
+      args.strings(TtsStudioOps.newCharacters).toSet(),
+      newCharacterHint: 'newCharacters 里列出（CLI 用 --new-character）',
+    );
+    return TtsMutationResult(<String, Object?>{
+      'key': _wire(bookKey),
+      'set': r.lines.length,
+      'changed': r.changes.length,
+      'review': r.cast.reviewCount,
+    }, _editPayload(bookKey, null, r.changes));
+  }
+
+  /// 把 [wanted]（行 id → 说话人）写进选角表；有一条认不出就整批不写。[added] 是允许新增的
+  /// 角色名。
+  Future<
+    ({List<TtsPlanSentence> lines, TtsCast cast, List<TtsCastChange> changes})
+  >
+  _setSpeakers(
+    String bookKey,
+    Map<String, String> wanted,
+    Set<String> added, {
+    required String newCharacterHint,
+  }) async {
+    final TtsStudioBook book = await _book(bookKey);
+    final Map<String, TtsPlanSentence> byId = <String, TtsPlanSentence>{
+      for (final TtsPlanSentence s in book.plan.sentences)
+        if (wanted.containsKey(ttsLineKey(s.section, s.matchStart)))
+          ttsLineKey(s.section, s.matchStart): s,
+    };
+    final List<String> missing = <String>[
+      for (final String id in wanted.keys)
+        if (!byId.containsKey(id)) id,
+    ];
+    if (missing.isNotEmpty) {
+      throw CtlFailure.notFound(
+        '没有这些句子：${_some(missing)}（行 id 见 tts-studio cast-lines）',
+      );
+    }
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final Map<String, String?> speakers = <String, String?>{
+      for (final String name in wanted.values.toSet())
+        name: _speaker(bundle, name) ?? (added.contains(name) ? name : null),
+    };
+    final List<String> strangers = <String>[
+      for (final MapEntry<String, String?> e in speakers.entries)
+        if (e.value == null) e.key,
+    ];
+    if (strangers.isNotEmpty) {
+      throw CtlFailure.badRequest(
+        '选角表里没有：${_some(strangers)}（见 tts-studio cast）；确实是新角色就在 '
+        '$newCharacterHint',
+      );
+    }
+    final List<TtsCastChange> changes = await _editCast(bookKey, null, (
+      TtsCast cast,
+      SeriesCastProfile? _,
+    ) {
+      byId.forEach((String id, TtsPlanSentence s) {
+        cast.setUserSpeaker(s.section, s.matchStart, speakers[wanted[id]]!);
+      });
+    });
+    notifyTtsCastExternalEdit(bookKey);
+    return (
+      lines: byId.values.toList(),
+      cast: (await deps.castBundle(bookKey)).cast,
+      changes: changes,
+    );
+  }
+
+  /// 报错里最多点名几个，其余只报数。
+  static String _some(List<String> items) => items.length <= 10
+      ? items.join('、')
+      : '${items.take(10).join('、')} 等 ${items.length} 个';
+}
+
+/// 条件还原时发现之后又被改过：从写锁里退出来、不存盘。
+class _CastSuperseded implements Exception {
+  const _CastSuperseded();
 }

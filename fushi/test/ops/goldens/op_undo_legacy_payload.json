@@ -959,6 +959,48 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "tts.studio.cast.annotate": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.line.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.lines.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.voice.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.voice-pack.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
+  "tts.voice-pack.delete": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
+  "tts.voice-pack.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
   "url.import": {
     "empty": "superseded",
     "snapshot": "superseded",

@@ -15,6 +15,8 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
 
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart'
+    show kTtsCastEditingCode, ttsCastAiEditing;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart'
     show ttsReplacedAudiobook;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_runner.dart';
@@ -25,6 +27,13 @@ import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
 TtsRenderQueue? _queue;
+
+/// 制作队列的准入判据（排新任务与重试都过）：正在导入或导出包的不收，避免和导入落库抢写、
+/// 或导出期间改动成品；AI 正在改选角表的不收，制作会照标了一半的分配念
+/// （[kTtsCastEditingCode]）。
+String? ttsRenderAdmissionCode(String bookKey) =>
+    mangaVolumePackageAdmissionCode(bookKey) ??
+    (ttsCastAiEditing(bookKey) ? kTtsCastEditingCode : null);
 
 /// 制作任务从「运行中」结束（完成 / 失败 / 取消）时调用一次。根组件启动时由界面层挂上
 /// （`registerTtsRenderJobNotices`：失败、或完成但成品里有静音占位时弹提示），本文件
@@ -42,8 +51,7 @@ TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
     ),
     workRoot: ttsRenderWorkRoot(appModel),
     runner: AppTtsRenderRunner(appModel: appModel),
-    // 正在导入或导出包的漫画卷不收新任务：避免和导入落库抢写，或导出期间改动成品。
-    admission: (String bookKey) => mangaVolumePackageAdmissionCode(bookKey),
+    admission: ttsRenderAdmissionCode,
     replacedAudiobook: (String bookKey) async => ttsReplacedAudiobook(
       db: appModel.database,
       bookKey: bookKey,

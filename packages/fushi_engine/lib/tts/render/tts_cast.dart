@@ -680,6 +680,33 @@ class TtsCast {
     }
   }
 
+  /// 除挂上的系列声音（[series]）外整份换成 [source] 的内容（撤销时放回原样）。
+  void assignFrom(TtsCast source) {
+    lines
+      ..clear()
+      ..addAll(source.lines);
+    voices
+      ..clear()
+      ..addAll(source.voices);
+    roster
+      ..clear()
+      ..addAll(source.roster);
+    pov
+      ..clear()
+      ..addAll(source.pov);
+    leads
+      ..clear()
+      ..addAll(source.leads);
+    avatars
+      ..clear()
+      ..addAll(source.avatars);
+    retryVoices
+      ..clear()
+      ..addAll(source.retryVoices);
+    annotatedSections = source.annotatedSections;
+    defaultSeed = source.defaultSeed;
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'v': 1,
     'lines': <String, Object?>{

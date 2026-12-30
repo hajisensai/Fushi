@@ -13,6 +13,17 @@
 ///   确认卡，CLI 要 `--yes`（表态参数 `confirm`，实现读不到，由绑定时的门判）。
 ///   排队 / 在跑时可用 `tts.studio.cancel` 停下。
 /// - `tts.studio.cancel`：write，撤销 = 重新排上（`retry`，从停下处接着做）。
+/// - `tts.studio.cast` / `tts.studio.cast.lines`：角色表与逐句说话人，只读。
+/// - `tts.studio.cast.annotate`：write + 先确认。把所选章的正文发给指派给「有声书选角」的 AI
+///   提供商（按量计费），每次都要用户表态（`consentUpload`）；撤销 = 停下并把选角表退回标注
+///   前（发出去的正文收不回；系列角色表里学到的人名保留，只增不改）。
+/// - `tts.studio.cast.annotate-cancel`：停下标注，没有可撤销的内容（已标完的章保留）。
+/// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` /
+///   `tts.studio.cast.lines.set`（一次改多句，不经 AI 提供商）：write，条件撤销，只退自己
+///   改过的那几条。
+/// - 互斥：一本书同时只有一处 AI 在改选角表；标注期间不能制作 / 重试 / 改选角，导入导出
+///   有声书包期间不能改选角，制作在排队时不能标注（判据在 app 的 `ttsCastEditBlocker` /
+///   `ttsRenderAdmissionCode`，与制作台页面同一份）。
 /// - `tts.studio.retry`：irreversible（续跑同样会请求在线服务、做完同样换掉所做章的音频），
 ///   与制作台「重试」按钮一样不另要 `--yes`；AI 照不可逆操作出确认卡。
 ///
@@ -236,5 +247,238 @@ abstract final class TtsStudioOps {
     risk: OpRisk.irreversible,
     longRunning: true,
     params: <OpParam>[key],
+  );
+
+  /// 选角表。
+  static const String castRoot = '$book/cast';
+
+  /// 旁白 / 不明说话人在线上的名字（与漫画有声 `tts.manga.*` 相同）。
+  static const String narrator = 'narrator';
+  static const String unknown = 'unknown';
+
+  /// 角色声音写到哪一层。
+  static const List<String> voiceScopes = <String>['book', 'series'];
+
+  /// 逐句说话人一页默认 / 最多几句。
+  static const int castLinesDefaultLimit = 100;
+  static const int castLinesMaxLimit = 500;
+
+  static const OpSpec cast = OpSpec(
+    id: 'tts.studio.cast',
+    method: 'GET',
+    pattern: castRoot,
+    summary:
+        'Cast of an EPUB book for multi-voice audiobooks: characters '
+        '(aliases, gender, age, description, line count, voice and whether '
+        'it comes from the book or its series), the narrator and '
+        'unknown-speaker voices, annotated chapters, lines worth reviewing, '
+        'whether an AI provider is assigned and the latest AI annotation '
+        'task. voice null = the default voice of the render.',
+    params: <OpParam>[key],
+  );
+
+  static const OpParam castSection = OpParam.integer(
+    'section',
+    description: 'Only this chapter (section number from tts.studio.book).',
+    min: 0,
+  );
+
+  static const OpParam castSpeaker = OpParam.string(
+    'speaker',
+    description: 'Only lines of this character, or narrator / unknown.',
+  );
+
+  static const OpParam castReview = OpParam.boolean(
+    'review',
+    description:
+        'Only lines worth checking: unknown speaker, low confidence or '
+        'guessed without any cue.',
+  );
+
+  static const OpParam castAll = OpParam.boolean(
+    'all',
+    description:
+        'Also list plain narration (default: labelled lines and lines with '
+        'quotation marks).',
+  );
+
+  static const OpParam castOffset = OpParam.integer(
+    'offset',
+    description: 'Skip this many lines (paging).',
+    min: 0,
+  );
+
+  static const OpParam castLimit = OpParam.integer(
+    'limit',
+    description:
+        'Lines per page (default $castLinesDefaultLimit, at most '
+        '$castLinesMaxLimit).',
+    min: 1,
+  );
+
+  static const OpSpec castLines = OpSpec(
+    id: 'tts.studio.cast.lines',
+    method: 'GET',
+    pattern: '$castRoot/lines',
+    summary:
+        'Who speaks each line of a book, in reading order: line id '
+        '(<section>:<offset>), text, speaker, whether the user or the AI set '
+        'it, confidence and whether it is worth reviewing.',
+    params: <OpParam>[
+      key,
+      castSection,
+      castSpeaker,
+      castReview,
+      castAll,
+      castOffset,
+      castLimit,
+    ],
+  );
+
+  static const OpParam annotateSections = OpParam.stringList(
+    'sections',
+    description:
+        'Chapters to annotate: section numbers from tts.studio.book. Omit '
+        'for every chapter not annotated yet.',
+  );
+
+  static const OpParam annotateAgain = OpParam.boolean(
+    'again',
+    description:
+        'Also redo chapters that are already annotated (lines the user '
+        'edited are kept).',
+  );
+
+  static const OpParam consentUpload = OpParam.userGate(
+    'consentUpload',
+    description:
+        'User agreed to send the text of these chapters to the AI provider '
+        'assigned to audiobook casting (may be billed).',
+  );
+
+  static const OpSpec annotate = OpSpec(
+    id: 'tts.studio.cast.annotate',
+    method: 'POST',
+    pattern: '$castRoot/annotate',
+    summary:
+        'Start AI speaker annotation of a book in the background, like '
+        'Annotate speakers in the Audiobook studio: builds the character '
+        'list, then assigns every line. Sends the chapter text to the AI '
+        'provider assigned to audiobook casting (may be billed). Refused '
+        'while a render of the book is queued or its audiobook package is '
+        'being imported / exported. Undo stops it and restores the cast from '
+        'before (until the app restarts).',
+    risk: OpRisk.write,
+    confirm: true,
+    longRunning: true,
+    params: <OpParam>[key, annotateSections, annotateAgain, consentUpload],
+  );
+
+  static const OpSpec annotateCancel = OpSpec(
+    id: 'tts.studio.cast.annotate-cancel',
+    method: 'POST',
+    pattern: '$castRoot/annotate/cancel',
+    summary:
+        'Stop the running speaker annotation of a book (chapters already '
+        'annotated are kept).',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[key],
+  );
+
+  static const OpParam character = OpParam.string(
+    'name',
+    description:
+        'Character name or alias from tts.studio.cast, or narrator / unknown.',
+    required: true,
+    inPath: true,
+  );
+
+  static const OpParam castVoice = OpParam(
+    'voice',
+    OpParamType.string,
+    description:
+        'Voice id from tts.studio.voices; empty string clears the assignment '
+        'of that scope.',
+    required: true,
+    blankIsValue: true,
+  );
+
+  static const OpParam scope = OpParam.string(
+    'scope',
+    description:
+        'Where the assignment goes: series (default when the book belongs to '
+        'one: every volume uses it) or book (this book only).',
+    enumValues: voiceScopes,
+  );
+
+  static const OpSpec setVoice = OpSpec(
+    id: 'tts.studio.cast.voice.set',
+    method: 'PUT',
+    pattern: '$castRoot/voices/:name',
+    summary:
+        'Choose the voice of a character (or the narrator / unknown '
+        'speakers) in a book\'s audiobook. Used by the next render; chapters '
+        'whose voices changed have to be rendered again.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, character, castVoice, scope],
+  );
+
+  static const OpParam line = OpParam.string(
+    'line',
+    description: 'Line id <section>:<offset> from tts.studio.cast.lines.',
+    required: true,
+    inPath: true,
+  );
+
+  static const OpParam speaker = OpParam.string(
+    'speaker',
+    description:
+        'Character name or alias from tts.studio.cast, or narrator / unknown.',
+    required: true,
+  );
+
+  static const OpParam newCharacter = OpParam.boolean(
+    'newCharacter',
+    description: 'speaker is a new character that is not in the cast yet.',
+  );
+
+  static const OpSpec setLine = OpSpec(
+    id: 'tts.studio.cast.line.set',
+    method: 'PUT',
+    pattern: '$castRoot/lines/:line',
+    summary:
+        'Set who speaks one line. The line is marked as user-edited: later '
+        'annotation keeps it. Used by the next render.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, line, speaker, newCharacter],
+  );
+
+  static const OpParam assignments = OpParam.objectList(
+    'lines',
+    description:
+        'Lines to set: [{"line": "<section>:<offset>", "speaker": "<name>"}]. '
+        'line is a line id from tts.studio.cast.lines; speaker is a character '
+        'name or alias, or narrator / unknown.',
+    required: true,
+  );
+
+  static const OpParam newCharacters = OpParam.stringList(
+    'newCharacters',
+    description:
+        'Speakers in lines that are new characters, not in the cast yet.',
+  );
+
+  static const OpSpec setLines = OpSpec(
+    id: 'tts.studio.cast.lines.set',
+    method: 'PUT',
+    pattern: '$castRoot/lines',
+    summary:
+        'Set who speaks many lines at once, after reading the chapter with '
+        'tts.studio.cast.lines (all = true). No AI provider is called. All '
+        'or nothing: an unknown line or speaker refuses the whole batch. The '
+        'lines are marked as user-edited: later annotation keeps them. Used '
+        'by the next render.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, assignments, newCharacters],
   );
 }

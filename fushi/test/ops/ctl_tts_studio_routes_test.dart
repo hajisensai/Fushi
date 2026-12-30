@@ -1,12 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_changes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
+    show TtsVoiceScope;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -18,6 +25,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show EpubBookRow, StoredPath;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -238,6 +246,15 @@ void main() {
   late String? active;
   late TtsCast cast;
   late CastVoicingLedger ledger;
+  late TtsCastStore castStore;
+  late SeriesCastStore seriesStore;
+  late TtsCastAnnotateTasks tasks;
+  late Future<void> Function(TtsCastAnnotateTask task) annotator;
+  late String? annotateBlocker;
+  late bool aiAssigned;
+
+  /// 非空 = 选角表从磁盘读，书属于这个系列（空串 = 不属于任何系列）。
+  late String? series;
 
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
@@ -253,6 +270,16 @@ void main() {
     active = 'local';
     cast = TtsCast();
     ledger = CastVoicingLedger();
+    castStore = TtsCastStore(Directory(p.join(tmp.path, 'cast')));
+    seriesStore = SeriesCastStore(Directory(p.join(tmp.path, 'series')));
+    annotator = (TtsCastAnnotateTask _) async {};
+    annotateBlocker = null;
+    aiAssigned = true;
+    series = null;
+    tasks = TtsCastAnnotateTasks(
+      runner: (TtsCastAnnotateTask task) => annotator(task),
+      blocker: (String _) => annotateBlocker,
+    );
     final TtsStudioOpsDeps deps = TtsStudioOpsDeps(
       gates: OpGates.fake(
         moduleOn: (ModuleId m) => m != ModuleId.books || booksOn,
@@ -269,9 +296,22 @@ void main() {
       presets: () => const <TtsVoicePreset>[_local, _cloud, _broken],
       voiceCheck: _check,
       activePresetId: () => active,
-      castBundle: (String _) async => (cast: cast, series: null),
+      castBundle: (String bookKey) async {
+        final String? key = series;
+        if (key == null) return (cast: cast, series: null);
+        final TtsCast stored = await castStore.load(bookKey);
+        final SeriesCastProfile? profile = key.isEmpty
+            ? null
+            : await seriesStore.load(key);
+        stored.series = profile?.voices;
+        return (cast: stored, series: profile);
+      },
       voicing: (String _) async => ledger,
       verifySupported: () => true,
+      castStore: () => castStore,
+      seriesStore: () => seriesStore,
+      annotateTasks: () => tasks,
+      aiAssigned: () => aiAssigned,
     );
     ops = buildTtsStudioOpsFor(
       OpDescribeKit(OpContext(ref: _UnusedRef())),
@@ -616,6 +656,454 @@ void main() {
     );
     await expectLater(() => render('b1'), throwsA(isA<CtlFailure>()));
     expect(queue.jobs, isEmpty);
+  });
+
+  /// 过操作目录入口执行，带回撤销凭据。
+  Future<({Map<Object?, Object?> result, Map<String, Object?> receipt})> edit(
+    OpSpec spec,
+    String method,
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final FushiOp op = opOf(spec);
+    final OpArgs call = op.parse(
+      CtlCall(
+        method: method,
+        path: path,
+        params: op.route.match(path)!,
+        body: body,
+      ),
+    );
+    final Map<String, Object?> before =
+        await op.undo!.capture?.call(call) ?? const <String, Object?>{};
+    final Object? result = await op.route.invoke(call);
+    // 与记进操作记录表一致：过一遍 JSON。
+    return (
+      result: result! as Map<Object?, Object?>,
+      receipt:
+          jsonDecode(jsonEncode(op.undo!.record(call, before, result).payload))
+              as Map<String, Object?>,
+    );
+  }
+
+  /// 第 1 章两句：一句 AI 标给 Alice、一句说话人不明；Alice 有别名。
+  Future<void> seedCast() => castStore.update('b1', (TtsCast c) {
+    c.roster['Alice'] = const TtsCastCharacter(
+      name: 'Alice',
+      aliases: <String>['アリス'],
+      gender: 'female',
+    );
+    c.lines[ttsLineKey(1, 0)] = const TtsCastLine(
+      speaker: 'Alice',
+      source: TtsCastSource.llm,
+      confidence: 0.9,
+    );
+    c.lines[ttsLineKey(1, 10)] = const TtsCastLine(
+      speaker: kTtsUnknown,
+      source: TtsCastSource.llm,
+    );
+    c.annotatedSections = <int>{...c.annotatedSections, 1};
+  });
+
+  Future<Map<Object?, Object?>> annotate([
+    Map<String, Object?> body = const <String, Object?>{},
+  ]) async =>
+      await _call(
+            routes,
+            'POST',
+            _path('b1', '/cast/annotate'),
+            body: <String, Object?>{'consentUpload': true, ...body},
+          )
+          as Map<Object?, Object?>;
+
+  List<Object?> lineIds(Map<Object?, Object?> page) => <Object?>[
+    for (final Object? l in page['lines']! as List<Object?>)
+      (l! as Map<Object?, Object?>)['lineId'],
+  ];
+
+  test('声明里的声音层与选角表一致', () {
+    expect(TtsStudioOps.voiceScopes.toSet(), <String>{
+      for (final TtsVoiceScope v in TtsVoiceScope.values) v.name,
+    });
+    expect(TtsStudioOps.narrator, 'narrator');
+    expect(TtsStudioOps.unknown, 'unknown');
+  });
+
+  test('cast：角色、声音来自哪一层、标注过的章、不明句数', () async {
+    series = 's1';
+    await seedCast();
+    await seriesStore.update('s1', (SeriesCastProfile s) {
+      s.title = 'Series';
+      s.voices.byCharacter['Alice'] = 'cloud';
+    });
+    final Map<Object?, Object?> r =
+        await _call(routes, 'GET', _path('b1', '/cast'))
+            as Map<Object?, Object?>;
+    expect(r['series'], 'Series');
+    expect(r['aiAssigned'], isTrue);
+    expect(r['annotatedSections'], <int>[1]);
+    expect(r['pendingSections'], <int>[2]);
+    expect(r['unknown'], containsPair('lines', 1));
+    expect(r['annotate'], isNull);
+    final Map<Object?, Object?> alice =
+        (r['characters']! as List<Object?>).single! as Map<Object?, Object?>;
+    expect(alice, containsPair('name', 'Alice'));
+    expect(alice, containsPair('lines', 1));
+    expect(alice, containsPair('voice', 'cloud'));
+    expect(alice, containsPair('voiceFrom', 'series'));
+  });
+
+  test('cast.lines：默认只列标注过的；按章 / 说话人（含别名）/ 复核筛；分页', () async {
+    series = '';
+    await seedCast();
+    Future<Map<Object?, Object?>> lines([
+      Map<String, String> query = const <String, String>{},
+    ]) async =>
+        await _call(routes, 'GET', _path('b1', '/cast/lines'), query: query)
+            as Map<Object?, Object?>;
+    expect(lineIds(await lines()), <String>['1:0', '1:10']);
+    expect(lineIds(await lines(<String, String>{'all': 'true'})), <String>[
+      '1:0',
+      '1:10',
+      '2:0',
+    ]);
+    expect(lineIds(await lines(<String, String>{'speaker': 'アリス'})), <String>[
+      '1:0',
+    ]);
+    expect(lineIds(await lines(<String, String>{'review': 'true'})), <String>[
+      '1:10',
+    ]);
+    expect((await lines(<String, String>{'section': '2'}))['total'], 0);
+    final Map<Object?, Object?> page = await lines(<String, String>{
+      'limit': '1',
+    });
+    expect(page['nextOffset'], 1);
+    await expectLater(
+      () => lines(<String, String>{'section': '9'}),
+      _failure(400),
+    );
+    await expectLater(
+      () => lines(<String, String>{'speaker': 'Nobody'}),
+      _failure(404),
+    );
+  });
+
+  test('annotate：没同意发送正文不跑；没指派提供商 / 章不存在 / 都标过 / 被占用各自拒绝', () async {
+    series = '';
+    int runs = 0;
+    annotator = (TtsCastAnnotateTask _) async => runs++;
+    await expectLater(
+      () => annotate(<String, Object?>{'consentUpload': false}),
+      _failure(400, 'consent_required'),
+    );
+    aiAssigned = false;
+    await expectLater(annotate, _failure(422, 'no_ai_provider'));
+    aiAssigned = true;
+    await expectLater(
+      () => annotate(<String, Object?>{
+        'sections': <String>['9'],
+      }),
+      _failure(400, 'unknown_chapters'),
+    );
+    await seedCast();
+    await expectLater(
+      () => annotate(<String, Object?>{
+        'sections': <String>['1'],
+      }),
+      _failure(422, 'already_annotated'),
+    );
+    annotateBlocker = kTtsCastPackageBusyCode;
+    await expectLater(annotate, _failure(409, kTtsCastPackageBusyCode));
+    expect(runs, 0);
+    expect(tasks.taskFor('b1'), isNull);
+  });
+
+  test('annotate：只标没标过的章，可查可停；再起一次报 409；撤销在跑的 = 停下并退回', () async {
+    series = '';
+    await seedCast();
+    annotator = (TtsCastAnnotateTask task) async {
+      expect(task.request.sections, <int>{2});
+      task.reportPhase('lines', 0, 1);
+      // 与真实标注器同一顺序：存盘之后才报改动。
+      List<TtsCastChange> changes = const <TtsCastChange>[];
+      await castStore.update('b1', (TtsCast c) {
+        changes = recordTtsCastChanges(c, (TtsCast c) {
+          c.lines[ttsLineKey(2, 0)] = const TtsCastLine(
+            speaker: 'Bob',
+            source: TtsCastSource.llm,
+          );
+          c.annotatedSections = <int>{...c.annotatedSections, 2};
+        });
+      });
+      task.reportChanges(changes);
+      await task.cancelled;
+      throw const TtsCastAnnotateFailure('cancelled');
+    };
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await edit(
+          TtsStudioOps.annotate,
+          'POST',
+          _path('b1', '/cast/annotate'),
+          <String, Object?>{'consentUpload': true},
+        );
+    expect(r.result['sections'], <int>[2]);
+    final String id = r.result['taskId']! as String;
+    await expectLater(annotate, _failure(409, kTtsCastEditingCode));
+    await _until(() => tasks.taskFor('b1')!.changes.isNotEmpty);
+    expect(
+      (await opOf(TtsStudioOps.annotate).taskStatus!(id)).terminal,
+      isFalse,
+    );
+    expect((await castStore.load('b1')).lines, contains('2:0'));
+
+    // 'tts.studio.cast.annotate' 的条件撤销：第一次退回，用掉之后没有可退的。
+    final OpUndo undo = opOf(TtsStudioOps.annotate).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    final TtsCast after = await castStore.load('b1');
+    expect(after.lines, isNot(contains('2:0')));
+    expect(after.annotatedSections, <int>{1});
+    expect(after.lines['1:0']!.speaker, 'Alice');
+    final OpTaskStatus ended = await opOf(TtsStudioOps.annotate).taskStatus!(
+      id,
+    );
+    expect(ended.terminal, isTrue);
+    expect(ended.succeeded, isFalse);
+  });
+
+  test('annotate 撤销：标过的句子之后被手改 / 任务被取代 → superseded，不覆盖', () async {
+    series = '';
+    annotator = (TtsCastAnnotateTask task) =>
+        castStore.update('b1', (TtsCast c) {
+          task.reportChanges(
+            recordTtsCastChanges(
+              c,
+              (TtsCast c) => c.lines[ttsLineKey(1, 0)] = const TtsCastLine(
+                speaker: 'Bob',
+                source: TtsCastSource.llm,
+              ),
+            ),
+          );
+        });
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await edit(
+          TtsStudioOps.annotate,
+          'POST',
+          _path('b1', '/cast/annotate'),
+          <String, Object?>{'consentUpload': true},
+        );
+    await tasks.taskFor('b1')!.finished;
+    await castStore.update(
+      'b1',
+      (TtsCast c) => c.setUserSpeaker(1, 0, 'Carol'),
+    );
+    final OpUndo undo = opOf(TtsStudioOps.annotate).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
+    expect((await castStore.load('b1')).lines['1:0']!.speaker, 'Carol');
+
+    await annotate();
+    await tasks.taskFor('b1')!.finished;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
+  });
+
+  test('annotate-cancel：停下在跑的；没有在跑 404', () async {
+    series = '';
+    await expectLater(
+      () => _call(routes, 'POST', _path('b1', '/cast/annotate/cancel')),
+      _failure(404),
+    );
+    annotator = (TtsCastAnnotateTask task) async {
+      await task.cancelled;
+      throw const TtsCastAnnotateFailure('cancelled');
+    };
+    await annotate();
+    await _call(routes, 'POST', _path('b1', '/cast/annotate/cancel'));
+    await tasks.taskFor('b1')!.finished;
+    expect(tasks.taskFor('b1')!.status, TtsCastAnnotateStatus.cancelled);
+  });
+
+  // 'tts.studio.cast.voice.set'
+  test('voice.set：默认写系列（别名也认）；撤销退回；之后又改过 → superseded', () async {
+    series = 's1';
+    await seedCast();
+    await castStore.update('b1', (TtsCast c) => c.voices['Alice'] = 'local');
+    final String path = _path(
+      'b1',
+      '/cast/voices/${Uri.encodeComponent('アリス')}',
+    );
+    Future<({Map<Object?, Object?> result, Map<String, Object?> receipt})> set(
+      Map<String, Object?> body,
+    ) => edit(TtsStudioOps.setVoice, 'PUT', path, body);
+
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await set(<String, Object?>{'voice': 'cloud'});
+    expect(r.result['scope'], 'series');
+    expect(r.result['character'], <String, Object?>{
+      'name': 'Alice',
+      'voice': 'cloud',
+      'voiceFrom': 'series',
+    });
+    expect((await seriesStore.load('s1')).voices.byCharacter, <String, String>{
+      'Alice': 'cloud',
+    });
+    final OpUndo undo = opOf(TtsStudioOps.setVoice).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    expect((await seriesStore.load('s1')).voices.byCharacter, isEmpty);
+    expect((await castStore.load('b1')).voices['Alice'], 'local');
+
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) again =
+        await set(<String, Object?>{'voice': 'cloud'});
+    await set(<String, Object?>{'voice': 'broken'});
+    expect((await undo.revert(again.receipt)).status, OpUndoStatus.superseded);
+    expect(
+      (await seriesStore.load('s1')).voices.byCharacter['Alice'],
+      'broken',
+    );
+
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) book =
+        await set(<String, Object?>{'voice': 'local', 'scope': 'book'});
+    expect(book.result['character'], containsPair('voiceFrom', 'book'));
+    // 空串 = 清掉。
+    await set(<String, Object?>{'voice': '', 'scope': 'book'});
+    expect((await castStore.load('b1')).voices, isNot(contains('Alice')));
+  });
+
+  test('voice.set：旁白；声音 / 角色不存在、没有系列却写系列、AI 正在改 → 拒绝', () async {
+    series = '';
+    await seedCast();
+    Future<Object?> set(String name, Map<String, Object?> body) =>
+        _call(routes, 'PUT', _path('b1', '/cast/voices/$name'), body: body);
+    await set('narrator', <String, Object?>{'voice': 'cloud'});
+    expect((await castStore.load('b1')).voices[kTtsNarrator], 'cloud');
+    await expectLater(
+      () => set('Alice', <String, Object?>{'voice': 'nope'}),
+      _failure(400),
+    );
+    await expectLater(
+      () => set('Nobody', <String, Object?>{'voice': 'cloud'}),
+      _failure(404),
+    );
+    await expectLater(
+      () =>
+          set('Alice', <String, Object?>{'voice': 'cloud', 'scope': 'series'}),
+      _failure(422),
+    );
+    await runTtsCastAiEdit('b1', () async {
+      await expectLater(
+        () => set('Alice', <String, Object?>{'voice': 'cloud'}),
+        _failure(409, kTtsCastEditingCode),
+      );
+    });
+    expect((await castStore.load('b1')).voices, isNot(contains('Alice')));
+  });
+
+  // 'tts.studio.cast.line.set'
+  test('line.set：已有角色直接改；新角色要 newCharacter；撤销只退这一句', () async {
+    series = '';
+    await seedCast();
+    final String path = _path(
+      'b1',
+      '/cast/lines/${Uri.encodeComponent('1:10')}',
+    );
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        path,
+        body: <String, Object?>{'speaker': 'Dave'},
+      ),
+      _failure(400),
+    );
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        _path('b1', '/cast/lines/9%3A0'),
+        body: <String, Object?>{'speaker': 'Alice'},
+      ),
+      _failure(404),
+    );
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await edit(TtsStudioOps.setLine, 'PUT', path, <String, Object?>{
+          'speaker': 'アリス',
+        });
+    expect(r.result['line'], containsPair('speaker', 'Alice'));
+    expect(r.result['line'], containsPair('source', 'user'));
+    await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(1, 0, 'Bob'));
+    final OpUndo undo = opOf(TtsStudioOps.setLine).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    TtsCast stored = await castStore.load('b1');
+    expect(stored.lines['1:10']!.speaker, kTtsUnknown);
+    expect(stored.lines['1:0']!.speaker, 'Bob');
+
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) dave =
+        await edit(TtsStudioOps.setLine, 'PUT', path, <String, Object?>{
+          'speaker': 'Dave',
+          'newCharacter': true,
+        });
+    await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(1, 10, 'Bob'));
+    expect((await undo.revert(dave.receipt)).status, OpUndoStatus.superseded);
+    stored = await castStore.load('b1');
+    expect(stored.lines['1:10']!.speaker, 'Bob');
+  });
+
+  // 'tts.studio.cast.lines.set'
+  test('lines.set：整批写回；有一条认不出就都不写；撤销整批退回，之后改过 → superseded', () async {
+    series = '';
+    await seedCast();
+    final String path = _path('b1', '/cast/lines');
+    Map<String, Object?> body(Map<String, String> lines) => <String, Object?>{
+      'lines': <Object?>[
+        for (final MapEntry<String, String> e in lines.entries)
+          <String, Object?>{'line': e.key, 'speaker': e.value},
+      ],
+    };
+    final Map<String, Object?> before = (await castStore.load('b1')).toJson();
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        path,
+        body: body(<String, String>{'1:10': 'Alice', '9:0': 'Alice'}),
+      ),
+      _failure(404),
+    );
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        path,
+        body: body(<String, String>{'1:10': 'Alice', '2:0': 'Dave'}),
+      ),
+      _failure(400),
+    );
+    expect((await castStore.load('b1')).toJson(), before);
+
+    final Map<String, Object?> batch = <String, Object?>{
+      ...body(<String, String>{
+        '1:0': 'narrator',
+        '1:10': 'アリス',
+        '2:0': 'Dave',
+      }),
+      'newCharacters': <String>['Dave'],
+    };
+    ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await edit(TtsStudioOps.setLines, 'PUT', path, batch);
+    expect(r.result['set'], 3);
+    TtsCast stored = await castStore.load('b1');
+    expect(stored.lines['1:0']!.speaker, kTtsNarrator);
+    expect(stored.lines['1:10']!.speaker, 'Alice');
+    expect(stored.lines['2:0']!.speaker, 'Dave');
+    expect(stored.lines['2:0']!.source, TtsCastSource.user);
+
+    final OpUndo undo = opOf(TtsStudioOps.setLines).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    expect((await castStore.load('b1')).toJson(), before);
+
+    r = await edit(TtsStudioOps.setLines, 'PUT', path, batch);
+    await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(2, 0, 'Bob'));
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
+    stored = await castStore.load('b1');
+    expect(stored.lines['1:10']!.speaker, 'Alice');
   });
 
   test('默认声音：上一次 / 当前选中 → 当前朗读声音 → 第一个', () {

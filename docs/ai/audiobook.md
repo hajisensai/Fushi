@@ -67,7 +67,56 @@ fushi_cli voice-pack ls --json
 
 **3. 要不要分角色配音**
 
-默认全书一个声音。想让不同角色用不同声音，**目前没有命令行入口**，请用户在 app 里打开这本书的「制作有声书」，在「角色与配音」里点「AI 标注说话人」并给角色分配声音。做完后，第 5 步的制作会自动用上这些分配。
+默认全书一个声音，不需要分角色就跳过这一步。要分角色，先看角色表：
+
+```bash
+fushi_cli tts-studio cast book:KEY --json
+```
+
+标说话人有两种做法，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。**你自己做**时：
+
+1. 逐章导出全部句子，按原文顺序排列。看返回的 `nextOffset`，不是空的就加 `--offset` 接着取：
+
+   ```bash
+   fushi_cli tts-studio cast-lines book:KEY --section 3 --all --limit 500 --json
+   ```
+
+2. 连着前后文读完整章，判断每句对白是谁说的。不要只看引号和「某某说」：留意轮流对话、称呼、口癖和上一章的场景。拿不准的写 `unknown`，不要猜。
+3. 只把要改的句子写成 JSON 文件，如 `[{"line": "3:120", "speaker": "角色名"}]`，然后整批写回。旁白写 `narrator`；角色表里还没有的人用 `--new-character` 列出：
+
+   ```bash
+   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --new-character "新角色"
+   ```
+
+   有一句认不出就整批不写。可以撤销。
+4. 整卷做完后，再查一遍同一个人有没有写成两个名字，以及 `cast` 里的 `review` 还剩多少。
+
+**走 API** 时用自动标注。`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
+
+标注会把这些章的正文发给 AI 提供商，可能计费。**先问用户**，同意后才加 `--consent-upload`；建议先标要试做的那一章：
+
+```bash
+fushi_cli tts-studio annotate book:KEY --sections 3 --consent-upload
+fushi_cli tts-studio cast book:KEY --json
+```
+
+标注在后台跑，反复查 `cast`，等 `annotate.status` 变成 `completed`。`failed` 时看 `annotate.error`；标完的章会保留，再执行一次 `annotate` 只做剩下的。标注期间不能制作，也不能改声音和说话人；要停下用 `tts-studio annotate-cancel`。
+
+自动标注会标错，标完要按上面的办法复核。先看拿不准的句子，单句可以直接改。`narrator` 是旁白，`unknown` 是说话人不明；角色表里没有的新角色要加 `--new-character`：
+
+```bash
+fushi_cli tts-studio cast-lines book:KEY --review --json
+fushi_cli tts-studio cast-line book:KEY LINE_ID --speaker "角色名"
+```
+
+最后给角色分配声音（声音编号来自第 2 步）。没分配的角色用制作时的默认声音：
+
+```bash
+fushi_cli tts-studio cast-voice book:KEY "角色名" --voice VOICE_ID
+fushi_cli tts-studio cast-voice book:KEY narrator --voice VOICE_ID
+```
+
+书属于某个系列时，默认同系列各卷都用这个声音；只改这一本加 `--scope book`。分好后，下面的制作会自动用上，`--voice` 只管没分配声音的部分。合并重复的角色目前只能请用户在 app 的「制作有声书」里做。
 
 **4. 先试做一章**
 
@@ -189,7 +238,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
-用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。下面写的是你或子代理自己做的方法。**目前写回 Fushi 还没有命令行入口**，只能在 app 的「制作有声书」里改；你先整理好清单（章、原句、改成什么、理由）交给用户。
+用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。下面写的是你或子代理自己做的方法。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。**头像、表情、没对齐的句子目前还没有命令行入口**：头像在 app 的「制作有声书」里设；其余你先整理好清单（章、原句、改成什么、理由）交给用户。
 
 - **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。一章派一个子代理时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
 - **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。
@@ -201,6 +250,9 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | 命令 | 操作 id |
 |---|---|
 | `tts-studio voices` / `book` / `status` / `unvoiced` | `tts.studio.voices` / `tts.studio.book` / `tts.studio.status` / `tts.studio.unvoiced` |
+| `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
+| `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
+| `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
 | `tts-studio render` / `retry` / `cancel` | `tts.studio.render` / `tts.studio.retry` / `tts.studio.cancel` |
 | `voice-pack ls` / `add` / `edit` / `rm` | `tts.voice-pack.list` / `tts.voice-pack.add` / `tts.voice-pack.update` / `tts.voice-pack.delete` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
