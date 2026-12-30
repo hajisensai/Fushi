@@ -35,7 +35,7 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 用户 2026-12-30：合并不再强制 `gate`，「但是发包之前强制gate。也就是调试版测试版正式版的包推送之前」。
 
 - **凭证**：提交上的 commit status `release-gate`=success。只有 `release.yml` 的 `mark-publishable` job 会写，且只在同一轮 Android 构建与 `tests`（analyze + 全量单测 + 各 package）都绿后写；红的、取消的、跳过的都不写，也没有手动开关。
-- **谁要它**：Android（`publish-android` 直接要求 `tests` 成功）；桌面 / iOS / TestFlight（`release-desktop.yml` 的 `release-gate` job 跑 `tool/release_gate.py` 等同一提交的 `release.yml` 出结果，`testflight` 与 `publish` 都要它通过）；服务端（`tool/server_release_plan.py` 只挑带凭证的提交，debug 取最新一个绿的、不往回退，显式指定通道而提交没过就拒绝）。
+- **谁要它**：Android（`publish-android` 直接要求 `tests` 成功）；桌面 / iOS / TestFlight（`release-desktop.yml` 的 `release-gate` job 跑 `tool/release_gate.py` 等同一提交的 `release.yml` 出结果，`testflight` 与 `publish` 都要它通过）；服务端（`tool/server_release_plan.py` 只挑带凭证、且到它为止最近一次 `server-gate.yml` 也绿的提交，缺记录不算绿，debug 取最新一个绿的、不往回退，显式指定通道而提交没过就拒绝）。
 - **没过时**：push 的那一轮桌面构建照跑、但不发布，job 是绿的并带一条警告；手动触发的 beta / formal 直接红，并写明怎么补。修好 `develop`、新提交过门后自动恢复发包。
 - **被顶掉的提交**：短时间内连续合并时，正在跑的那轮 `release.yml` 会跑完，还在排队的会被更新的 push 顶掉；被顶掉的提交没有凭证，它的桌面包也不发，由后面的提交发。
 - **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。

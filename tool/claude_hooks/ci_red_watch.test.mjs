@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checksOf, IDLE_LIMIT_MS, newOnDevelop, onRed, OWNERS, redNow, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { checksOf, describe, IDLE_LIMIT_MS, isTrusted, newOnDevelop, onRed, OWNERS, redNow, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -152,6 +152,17 @@ test('setup installs it for who may push, once per version, and respects switchi
   process.env.CI = '1';
   writeFileSync(copy, 'const VERSION = 1;\n');
   assert.equal(await wanted(home, may(true)), false, 'CI');
+});
+
+test('only names from our own branches reach a conversation, as one plain line', () => {
+  const pull = (login, full_name) => ({ user: { login }, head: { repo: full_name && { full_name } } });
+  assert.equal(isTrusted(pull('W1ght', 'hajisensai/fushi')), true);
+  assert.equal(isTrusted(pull('W1ght', 'W1ght/fushi')), false);
+  assert.equal(isTrusted(pull('stranger', 'hajisensai/fushi')), false);
+  assert.equal(isTrusted(pull('W1ght', null)), false);
+  const text = describe([{ name: 'a\n\nb\u001b', url: 'u', jobs: ['x\r\ny'.padEnd(500, 'z')], at: 0 }]);
+  assert.equal(text.split('\n').length, 2);
+  assert.ok(text.startsWith('- a b：x y') && text.length < 200);
 });
 
 test('installing keeps other hooks and is idempotent', () => {

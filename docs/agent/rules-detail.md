@@ -35,13 +35,13 @@
 
 ## 合并 PR 看作者
 
-- **合并 PR 要看作者**：只有 `hajisensai`（仓库所有者）与 `W1ght` 的 PR 可以在常规审查后直接合并；**其他任何人的 PR 一律先问用户拿许可再合**，哪怕用户说过「全部合并」——那句话不覆盖后来新出现的第三方 PR。许可的可追溯形态是给 PR 打 `merge-approved` 标签。CI 侧由 `gate` 兜住外部 PR：本机门 `local_gate.dart --pr` 与 main.yml 的 `gate-status`（经 `ci-required` 依赖 `merge-permission` job）写 `gate` 前都按 `.github/workflows/pr-merge-gate.yml` 的 `ALLOWED_AUTHORS`（从 base 分支读）与 `merge-approved` 标签判作者，名单外又没许可就不写 `gate`（本机门退出 77、连 PR 代码都不在本机跑）；白名单被守卫测试 `fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart` 钉死。2026-12-30 起两位管理员能用 `--admin` 跳过 `gate`，GitHub 分不清被跳过的是谁的 PR，所以「`--admin` 只用在这两人的 PR 上」靠这条规则守。`pr-merge-gate.yml` 自身用 `pull_request` 触发，只在 PR 上出一个可见的 check。要改白名单必须用户点头。
+- **合并 PR 要看作者**：只有 `hajisensai`（仓库所有者）与 `W1ght` 的 PR 可以在常规审查后直接合并；**其他任何人的 PR 一律先问用户拿许可再合**，哪怕用户说过「全部合并」——那句话不覆盖后来新出现的第三方 PR。许可的可追溯形态是给 PR 打 `merge-approved` 标签。CI 侧由 `gate` 兜住外部 PR：本机门 `local_gate.dart --pr` 与 main.yml 的 `gate-status`（经 `ci-required` 依赖 `merge-permission` job）写 `gate` 前都按 `.github/workflows/pr-merge-gate.yml` 的 `ALLOWED_AUTHORS`（从 base 分支读）与 `merge-approved` 标签判作者，名单外又没许可就不写 `gate`（本机门退出 77、连 PR 代码都不在本机跑）；白名单被守卫测试 `fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart` 钉死。2026-12-30 起 `gate` 不再是必过检查，GitHub 不会拦下没许可的外部 PR（能点合并的只有两位管理员和代他们操作的 agent），所以合并前必须自己核对作者。`pr-merge-gate.yml` 自身用 `pull_request` 触发，只在 PR 上出一个可见的 check。要改白名单必须用户点头。
 
-## 合并走集成 PR（外部 PR 有必过检查）
+## 合并走集成 PR
 
-- **2026-12-30 起两位管理员合并不用等 `gate`**（用户：「给管理员也就是我和我朋友取消合并gate、prgate之类的强制规定吧。但是发包之前强制gate……gate和ci实在是太影响开发效率了。只需要让他们红的时候，自动处理不就好了」）。门从「合并前」挪到「发包前」（[release.md「发包门」](release.md#发包门)），合并后的红由[自动转交](#ci-红了自动转交)接手。取代 2026-12-07 的「CI 红就不能合、人和 agent 都没有绕过权」。
-- **ruleset（id 28909577）**：改动只能经 PR 进 `develop`（0 个审批即可，只许 merge commit），不许强推、不许删；PR 头提交上 commit status `gate` 要绿。bypass 名单里有仓库角色 admin 与 write（目前就是 `hajisensai` 与 `W1ght`），方式是 `pull_request`：只能在合并 PR 时跳过，直推照样被拒。**以后给别人写权限前先想到这一条：有写权限就能跳过。**
-- **`gate` 仍由两边写、谁先绿谁算**，现在只有外部 PR 靠它放行，对两人的 PR 只是参考：main.yml 的 `gate-status` job 在托管快门汇总 `ci-required` 绿了后挂 `gate`=success（描述 `hosted: …`）；本机门 `local_gate.dart` 全部项绿了挂 `gate`=success（描述 `local: …`）。
+- **2026-12-30 起合并不等 `gate`**（用户：「给管理员也就是我和我朋友取消合并gate、prgate之类的强制规定吧。但是发包之前强制gate……gate和ci实在是太影响开发效率了。只需要让他们红的时候，自动处理不就好了」；随后：「为什么要指令，默认就不要等gate。反正只要发包的时候gate是绿的不就行了」）。门从「合并前」挪到「发包前」（[release.md「发包门」](release.md#发包门)），合并后的红由[自动转交](#ci-红了自动转交)接手。取代 2026-12-07 的「CI 红就不能合」。
+- **ruleset（id 28909577）**：改动只能经 PR 进 `develop`（0 个审批即可，只许 merge commit），不许强推、不许删。没有必过检查。留着「只收 PR」是因为多个会话并行时直推会互相覆盖，而且红了自动转交要靠 PR 找到是谁改的。
+- **`gate` 仍由两边写、谁先绿谁算**，现在只是参考，外部 PR 合并前按规则要看它：下文写到「必过」「拦住」的是 2026-12-30 之前的情形。main.yml 的 `gate-status` job 在托管快门汇总 `ci-required` 绿了后挂 `gate`=success（描述 `hosted: …`）；本机门 `local_gate.dart` 全部项绿了挂 `gate`=success（描述 `local: …`）。
 - **全量时两边分摊单测，不各跑一遍（2026-12-09）**：提交的托管 run 是全量时（判据就是 main.yml plan 那一条，本机门从该提交的 main.yml 读 pattern 照判；`--ref` 等同手动触发，算全量），全量单测按 `unit-tests` 矩阵的片数（main.yml 只在 matrix 写一次，`parseUnitShardCount`）成为同样多个工作单元，单元 i 做完 = 头提交上 `unit-tests/<i>-of-<n>`=success 且描述里的分区 digest 一致。托管分片开跑前查、已绿就跳过；本机门从最大序号往下认领（托管正在跑的放最后），每个开跑前重查，经 `dist_test --priority=gate` 跑该片的文件清单，按上面「不带进新红」同一套 merge-base 比较判；**只有整片每个 suite 都在本机跑完且全绿才写 success**（既有红、留给 CI 的 suite 都不写，托管分片照跑）。两边按同一张钉住的耗时表（`unit-tests/table`，最早的那份）分区；单元只写 success。托管 `ci-required` 在同一任务内以 `units-green` 步骤要求每个单元对同一 digest 全绿；本机门要求每个单元要么已是 success、要么在本机跑过且无新红。为什么不是「集成 PR 一律全量」：`gate` 哪边写都得是同一个含义，托管快门时本机也只跑快门的选测。
 - **`gate` 的唯一含义：这次改动不带进新红**（2026-12-08，用户「全部根本性修复」）。起因：`gate` 原先要求「全部项全绿」，develop 自己带着 17 个红 suite 时任何集成 PR 都拿不到 `gate`，修这些红的 PR 也被同一批红挡住——死锁（#5013 一轮门 356 分钟、12931 个测试、22 个红 suite 里 17 个是 develop 既有的）；另外 head 一变（哪怕只补一行 BUG 文档）所有已绿项从头再跑，#5017 为此不敢提交备注（BUG-5979）。两个写入方证明同一件事的方式不同：
   - 本机门：tests / packages 项红了，只把红的 suite 在 merge-base 的临时 worktree 上、**在它红的那台节点上**复跑（`dist_test --workers=<节点>`），逐条**失败测试**比：head 红、merge-base 同节点同一条测试也红才算既有红；merge-base 没有这个 suite、merge-base 复跑没跑完、失败挂不到具体测试（批次崩溃）或 suite 根本没起来（没有任何事件）、merge-base 上这条测试是绿的，一律算新红。**节点伪红不洗成既有红**：head 上红的 suite 换一台节点是绿的，不管 merge-base 在那台节点上怎样都不登记成 develop 的红；它按 fast-workflow.md「只在一台机器上红」的规则自动判：够证据的记成「该机器问题」（列出、不挡），不够的算新红（2026-12-25，BUG-6868）；同一提交再跑一次门时绿过的 suite 直接复用、只重跑红的。加载失败按编译错误比（去掉路径与行列号），既有加载失败的 suite 里新增的编译错误照样是新红。analyze 项按诊断（严重度、文件、规则、消息，不含行号）做多重集比较，比 merge-base 多一条就是新红。head 那次跑本身不完整（基础设施失败、有 suite 被调度器交回没跑、超时）时不比较，按原样判红。实现与单测：`fushi/tool/test_flow/local_gate_baseline.dart`、`fushi/test/tools/local_gate_baseline_test.dart`。
@@ -67,13 +67,13 @@
   - **没覆盖的**：只改文档的 PR 不单独排除（门的按输入复用让它很便宜）；守护进程要有客户端拉起过才在（重启后第一次 `heavy.dart` / `dist_test.dart` 调用会拉起它）。
 - **外部 fork PR**：fork PR 的 `pull_request` run 拿到的 `GITHUB_TOKEN` 只读，写不了 status，`gate-status` 对 fork 直接跳过；所以外部 PR 只能靠本机门拿到 `gate`，与「其他人的 PR 先问用户拿许可」一致——许可后由仓主 / 合并任务对它的头提交跑 `dart tool/local_gate.dart --pr=<N>`。调度器的自动认领不碰 fork PR（见上一条），这一步始终是人点名。`pr-merge-gate` 的 `author-allowlist` 本该一起必过，但它靠 `pull_request_target`，被 GitHub 2026-12-02 起的默认策略拦成 startup_failure、在 PR 头上不出结论，放开前不能设必过（拍板项 infra-pr-merge-gate-prt-policy）。
 - **合并任务的流程**：
-  1. 单条 PR（作者是两位管理员之一）：读一次 `gh pr checks <N>`，已红的按根因修，其余直接 `gh pr merge <N> --merge --admin`。
-  2. 多条一起合：从 `origin/develop` 建干净 worktree 与集成分支 `integ/<日期-序号>`，`git merge --no-ff` 逐条合入，解冲突，对冲突涉及的文件跑定向测试；`git push origin HEAD:refs/heads/integ/<日期-序号>`，`gh pr create --base develop --head integ/<日期-序号>`，正文逐行列出被集成的 PR（`#N`），然后同样 `--merge --admin`。
+  1. 单条 PR（作者是两位管理员之一）：读一次 `gh pr checks <N>`，已红的按根因修，其余直接 `gh pr merge <N> --merge`。
+  2. 多条一起合：从 `origin/develop` 建干净 worktree 与集成分支 `integ/<日期-序号>`，`git merge --no-ff` 逐条合入，解冲突，对冲突涉及的文件跑定向测试；`git push origin HEAD:refs/heads/integ/<日期-序号>`，`gh pr create --base develop --head integ/<日期-序号>`，正文逐行列出被集成的 PR（`#N`），然后同样 `--merge`。
   3. **必须是 merge commit**：不 `--squash` / `--rebase`，否则被集成 PR 的头提交在 `develop` 上不可达，GitHub 不会把它们标成 MERGED（2026-12-07 #5001 合入后 #5000 自动标 MERGED，已实测）。合完逐条 `gh pr view <N> --json state` 核对。
-  4. 外部 PR：用户许可（`merge-approved`）后在 `fushi/` 下对它跑 `dart tool/local_gate.dart --pr=<N>`，`gate` 绿了 `gh pr merge <N> --merge`，不用 `--admin`；也不把没许可的外部 PR 夹进集成 PR。
+  4. 外部 PR：用户许可（`merge-approved`）后在 `fushi/` 下对它跑 `dart tool/local_gate.dart --pr=<N>`，`gate` 绿了 `gh pr merge <N> --merge`；也不把没许可的外部 PR 夹进集成 PR。
 - **自动化的 bypass**：用户仓库的 ruleset 不许把 GitHub Actions 集成列进 bypass（API 报 `Actor GitHub Actions integration must be part of the ruleset source or owner organization`），所以给它们的是部署密钥（bypass 方式 `always`）。推回 `develop` 的三条自动化（`bug-number-settle.yml`、`dev-activity.yml`、`star-history.yml`）改用 `develop-push` 环境的密钥 `DEVELOP_PUSH_KEY`（可写部署密钥，私钥只存在这个环境密钥里）；环境的部署分支策略只放行 `develop`，PR 和别的分支上的 workflow 拿不到它。部署密钥的推送会触发 workflow，这三条的提交都带跳过 CI 的标记。
-- **`develop` 自身红时**：不挡两位管理员合并，但**一个包也发不出去**，直到 `develop` 尖端的全量测试重新变绿；所以修 `develop` 的红优先于继续合新功能。外部 PR 两边的门也会红，等修好再跑。停用 ruleset 属于用户决策，先问。
-- **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`——改开 PR；`gh pr merge` 报 `Required status check "gate" is expected`——两人的 PR 加 `--admin`，外部 PR 走上面第 4 步。
+- **`develop` 自身红时**：不挡合并，但**一个包也发不出去**，直到 `develop` 尖端的全量测试重新变绿；所以修 `develop` 的红优先于继续合新功能。外部 PR 两边的门也会红，等修好再跑。停用 ruleset 属于用户决策，先问。
+- **被拒的样子**：`git push` 到 `develop` 报 `remote: error: GH013: Repository rule violations found for refs/heads/develop`、`Changes must be made through a pull request`——改开 PR。
 - **PR 头提交的信息里不许出现 `[skip ci]` 一类字样**（`[ci skip]`、`[no ci]`、`[skip actions]`、`[actions skip]`，连在正文里提一句也算）：GitHub 见到就不给这个提交建 pull_request 的 run（2026-12-07 #5002 实测：整条 PR 只剩 pr-merge-gate 一个 run）。本机门不受它影响，但托管那一边整条没有。只有推回 `develop` 的自动化提交才该带它。
 
 ## CI 红了自动转交

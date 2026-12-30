@@ -31,7 +31,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 2;
+const VERSION = 3;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -215,8 +215,11 @@ export async function newOnDevelop(api, reds) {
   return out;
 }
 
+/** A name out of GitHub as one short line of plain text. */
+const plain = (text) => String(text).replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 120);
+
 export function describe(reds) {
-  return reds.map((red) => `- ${red.name}：${red.jobs.slice(0, 6).join('、') || '整条失败'}${red.jobs.length > 6 ? ` 等 ${red.jobs.length} 项` : ''}\n  ${red.url}`).join('\n');
+  return reds.map((red) => `- ${plain(red.name)}：${red.jobs.slice(0, 6).map(plain).join('、') || '整条失败'}${red.jobs.length > 6 ? ` 等 ${red.jobs.length} 项` : ''}\n  ${red.url}`).join('\n');
 }
 
 function readJson(file) {
@@ -279,6 +282,14 @@ export function onRed({ told, redAt, now, turnEnded: ended }) {
   return ended ? 'wake' : 'wait';
 }
 
+/**
+ * Whether what a PR's checks say may be shown to a conversation: a fork writes its own workflow and job names.
+ * @param {{ user: { login: string }, head: { repo: { full_name: string } | null } }} pull
+ */
+export function isTrusted(pull) {
+  return OWNERS.includes(pull.user.login.toLowerCase()) && pull.head.repo?.full_name.toLowerCase() === REPO.toLowerCase();
+}
+
 /** The PR and commit to watch, or null when nothing of it runs CI. */
 async function resolveTarget(target) {
   let number = target.pr;
@@ -291,7 +302,7 @@ async function resolveTarget(target) {
     number = pulls[0].number;
   }
   const pull = await gh(`pulls/${number}`);
-  if (target.kind !== 'merge') return pull.state === 'open' ? { key: `pr-${number}`, pr: number, sha: pull.head.sha, develop: false } : null;
+  if (target.kind !== 'merge') return pull.state === 'open' && isTrusted(pull) ? { key: `pr-${number}`, pr: number, sha: pull.head.sha, develop: false } : null;
   if (!pull.merged || pull.base.ref !== 'develop') return null;
   return { key: `develop-${pull.merge_commit_sha}`, pr: number, sha: pull.merge_commit_sha, develop: true };
 }

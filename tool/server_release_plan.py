@@ -118,46 +118,60 @@ def source_is_buildable(fetch: Fetch, source_repo: str, sha: str) -> bool:
     return isinstance(compare, dict) and compare.get("status") in ("ahead", "identical")
 
 
+def _develop_pushes(fetch: Fetch, source_repo: str, workflow: str) -> List[dict]:
+    """The newest runs of `workflow` for pushes to develop, newest first."""
+    got = fetch(
+        f"repos/{source_repo}/actions/workflows/{workflow}/runs"
+        "?branch=develop&event=push&per_page=20"
+    )
+    return got.get("workflow_runs", []) if isinstance(got, dict) else []
+
+
+def _server_gate_run(fetch: Fetch, source_repo: str, sha: str) -> Optional[dict]:
+    """The server-gate.yml run that speaks for `sha`: its own, else that of the
+    nearest develop commit before it (the gate only runs when its paths change)."""
+    got = fetch(
+        f"repos/{source_repo}/actions/workflows/server-gate.yml/runs?head_sha={sha}&per_page=100"
+    )
+    for run in got.get("workflow_runs", []) if isinstance(got, dict) else []:  # newest first
+        # A pull request run tested the PR's merge, not necessarily this commit.
+        if run.get("event") != "pull_request":
+            return run
+    for run in _develop_pushes(fetch, source_repo, "server-gate.yml"):
+        compare = fetch(f"repos/{source_repo}/compare/{run['head_sha']}...{sha}")
+        if isinstance(compare, dict) and compare.get("status") in ("ahead", "identical"):
+            return run
+    return None
+
+
 def release_gate(fetch: Fetch, source_repo: str, sha: str) -> str:
     """Why `sha` may not be published, or '' when it may.
 
-    release.yml marks a fully tested commit with the status `release-gate`; the
-    server's own gate is server-gate.yml. Each only runs when its paths change,
-    so: every one of the two that ran for the commit is green, and one did run.
+    Both must be proven, and a missing result is not a green one: release.yml
+    tested the commit and marked it with the status `release-gate`, and the
+    server's own gate (server-gate.yml, which release.yml does not cover) is
+    green as of that commit.
     """
     status = fetch(f"repos/{source_repo}/commits/{sha}/status?per_page=100")
     statuses = status.get("statuses", []) if isinstance(status, dict) else []
-    proven = any(
-        s.get("context") == "release-gate" and s.get("state") == "success" for s in statuses
-    )
-
-    def runs_of(workflow: str) -> List[dict]:
-        got = fetch(f"repos/{source_repo}/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100")
-        runs = got.get("workflow_runs", []) if isinstance(got, dict) else []
-        # A pull request run tested the PR's merge, not necessarily this commit.
-        return [r for r in runs if r.get("event") != "pull_request"]
-
-    if not proven and runs_of("release.yml"):
-        return "release.yml's tests are not green on it"
-    server = runs_of("server-gate.yml")  # newest first
-    if server and server[0].get("conclusion") != "success":
-        return f"server-gate.yml is {server[0].get('conclusion') or server[0].get('status')} on it"
-    if not proven and not server:
-        return "neither release.yml nor server-gate.yml tested it"
+    if not any(s.get("context") == "release-gate" and s.get("state") == "success" for s in statuses):
+        return "it carries no release-gate mark: release.yml's tests are not (yet) green on it"
+    server = _server_gate_run(fetch, source_repo, sha)
+    if server is None:
+        return "no server-gate.yml run covers it (dispatch server-gate.yml on it)"
+    if server.get("conclusion") != "success":
+        return f"server-gate.yml is {server.get('conclusion') or server.get('status')} as of it"
     return ""
 
 
 def newest_publishable(fetch: Fetch, source_repo: str) -> Optional[str]:
     """The newest commit pushed to develop that passes `release_gate`."""
-    pushed: Dict[str, str] = {}
-    for workflow in ("release.yml", "server-gate.yml"):
-        got = fetch(
-            f"repos/{source_repo}/actions/workflows/{workflow}/runs"
-            "?branch=develop&event=push&per_page=20"
-        )
-        for run in got.get("workflow_runs", []) if isinstance(got, dict) else []:
-            pushed[run["head_sha"]] = max(run["created_at"], pushed.get(run["head_sha"], ""))
-    for sha in sorted(pushed, key=lambda s: pushed[s], reverse=True)[:20]:
+    seen: List[str] = []
+    for run in _develop_pushes(fetch, source_repo, "release.yml"):
+        sha = run["head_sha"]
+        if sha in seen:
+            continue
+        seen.append(sha)
         if not release_gate(fetch, source_repo, sha):
             return sha
     return None

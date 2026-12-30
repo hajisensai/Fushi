@@ -48,6 +48,12 @@ def _pushes(workflow: str) -> str:
     return f"repos/{SRC}/actions/workflows/{workflow}/runs?branch=develop&event=push&per_page=20"
 
 
+def _covered(*shas: str) -> Dict[str, object]:
+    """server-gate.yml ran green on the commit itself."""
+    return {_runs("server-gate.yml", sha): {"workflow_runs": [{"event": "push", "conclusion": "success"}]}
+            for sha in shas}
+
+
 class FakeApi:
     def __init__(self, routes: Dict[str, object]) -> None:
         self.routes = routes
@@ -90,6 +96,7 @@ def _routes(**overrides: object) -> Dict[str, object]:
         f"repos/{SRC}/compare/{SERVER_BUILD_FLOOR}...{FORMAL_SHA}": {"status": "ahead"},
         f"repos/{SRC}/compare/{SERVER_BUILD_FLOOR}...{BETA_SHA}": {"status": "ahead"},
     }
+    routes.update(_covered(HEAD, OLD, FORMAL_SHA, BETA_SHA))
     for k, v in overrides.items():
         routes[k.replace("SRC", SRC).replace("SRV", SRV)] = v
     return routes
@@ -217,6 +224,7 @@ class ReleaseGateTest(unittest.TestCase):
         routes[_runs("release.yml", HEAD)] = {"workflow_runs": [
             {"event": "push", "conclusion": "failure"}]}
         routes[_status(mid)] = GREEN
+        routes.update(_covered(mid))
         self.assertEqual(_plan(routes).source_ref, mid)
 
     def test_red_develop_publishes_nothing(self) -> None:
@@ -237,26 +245,32 @@ class ReleaseGateTest(unittest.TestCase):
         del routes[_status(FORMAL_SHA)]
         self.assertEqual(_plan(routes).channel, "debug")
 
-    def test_every_gate_that_ran_must_be_green(self) -> None:
-        def ask(status: object, release: List[dict], server: List[dict]) -> str:
+    def test_both_gates_must_be_proven_green(self) -> None:
+        older = "e" * 40
+
+        def ask(status: object, server: List[dict], before: Optional[dict] = None,
+                compare: str = "ahead") -> str:
             return release_gate(FakeApi({
                 _status(HEAD): status,
-                _runs("release.yml", HEAD): {"workflow_runs": release},
                 _runs("server-gate.yml", HEAD): {"workflow_runs": server},
+                _pushes("server-gate.yml"): {
+                    "workflow_runs": [{**before, "head_sha": older}] if before else []},
+                f"repos/{SRC}/compare/{older}...{HEAD}": {"status": compare},
             }), SRC, HEAD)
 
         ok = {"event": "push", "conclusion": "success"}
         red = {"event": "push", "conclusion": "failure"}
         running = {"event": "push", "status": "in_progress", "conclusion": None}
         none: Dict[str, object] = {"statuses": []}
-        self.assertEqual(ask(GREEN, [ok], []), "")
-        self.assertEqual(ask(GREEN, [ok], [ok]), "")
-        self.assertEqual(ask(none, [], [ok]), "")  # server-only push
-        self.assertTrue(ask(none, [], []))
-        self.assertTrue(ask(none, [red], [ok]))
-        self.assertTrue(ask(GREEN, [ok], [red]))
-        self.assertTrue(ask(GREEN, [ok], [running]))
-        self.assertTrue(ask(none, [], [{**ok, "event": "pull_request"}]))
+        self.assertEqual(ask(GREEN, [ok]), "")
+        self.assertEqual(ask(GREEN, [], ok), "")  # the commit touched nothing of the server
+        self.assertTrue(ask(none, [ok]))  # untested by release.yml, however green the server gate
+        self.assertTrue(ask(GREEN, [red], ok))
+        self.assertTrue(ask(GREEN, [running], ok))
+        self.assertTrue(ask(GREEN, [], red))  # red before, and nothing since
+        self.assertTrue(ask(GREEN, []))
+        self.assertTrue(ask(GREEN, [], ok, compare="diverged"))
+        self.assertTrue(ask(GREEN, [{**ok, "event": "pull_request"}]))
 
 
 class HelpersTest(unittest.TestCase):
