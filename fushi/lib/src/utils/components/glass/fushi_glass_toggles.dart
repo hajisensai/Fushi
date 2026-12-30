@@ -155,10 +155,20 @@ double _appleToggleSize(BuildContext context, double scale) =>
     (_appleDesktopMetrics(context) ? 16 * fushiAppleMacScale(context) : 22) *
     scale;
 
+/// 复选框的边长：Apple 同 [_appleToggleSize]；Fushi 的圆形勾选触屏 24，桌面行矮，
+/// 用 20。
+double _checkboxSize(BuildContext context, double scale) =>
+    isGlassDesign(context)
+    ? _appleToggleSize(context, scale)
+    : (_appleDesktopMetrics(context) ? 20 : 24) * scale;
+
 /// cupertino_ui 的 [CupertinoCheckbox]，按平台档缩放（库固定画 14 的方框）：
 /// 触屏是 iOS 圆形勾选（[CircleBorder]，未选中只有一圈 tertiaryLabel 细边），
 /// 桌面是库默认的 macOS 圆角方框。选中底是强调色（[isError] 时 destructive），
 /// 勾是它的 onAccent；禁用态配色走库默认。
+///
+/// Fushi 设计：同一个 [CupertinoCheckbox] 只负责点按、焦点与读屏，画面换成
+/// [FushiSolidCheckMark]。
 Widget _appleCheckbox(
   BuildContext context, {
   required bool? value,
@@ -177,12 +187,13 @@ Widget _appleCheckbox(
   final FushiAppleColors apple = appleColorsOf(context);
   final bool desktop = _appleDesktopMetrics(context);
   final bool enabled = onChanged != null;
-  final double size = _appleToggleSize(context, scale);
+  final bool solid = !isGlassDesign(context);
+  final double size = _checkboxSize(context, scale);
   final double factor = size / CupertinoCheckbox.width;
   final Color tint = isError
       ? apple.destructive
       : (fillColor?.resolve(_kSelectedStates) ?? activeColor ?? apple.accent);
-  return SizedBox.square(
+  final Widget control = SizedBox.square(
     dimension: size,
     child: FittedBox(
       child: CupertinoCheckbox(
@@ -218,6 +229,102 @@ Widget _appleCheckbox(
       ),
     ),
   );
+  if (!solid) return control;
+  return Opacity(
+    opacity: enabled ? 1 : 0.38,
+    child: _SolidCheckboxFace(
+      focusColor: apple.accent.withValues(alpha: 0.6),
+      mark: FushiSolidCheckMark(
+        value: value,
+        size: size,
+        fill: tint,
+        check: checkColor ?? appleOnAccent(tint),
+        ring: isError
+            ? apple.destructive
+            : Theme.of(
+                context,
+              ).colorScheme.onSurfaceVariant.withValues(alpha: 0.45),
+      ),
+      control: control,
+    ),
+  );
+}
+
+/// Fushi 复选框的画面：[control] 全透明、只负责交互，看得见的是 [mark]。
+/// [control] 自带的焦点环跟着透明了，键盘 / 手柄焦点由这里另画一圈。
+class _SolidCheckboxFace extends StatefulWidget {
+  const _SolidCheckboxFace({
+    required this.focusColor,
+    required this.mark,
+    required this.control,
+  });
+
+  final Color focusColor;
+  final Widget mark;
+  final Widget control;
+
+  @override
+  State<_SolidCheckboxFace> createState() => _SolidCheckboxFaceState();
+}
+
+class _SolidCheckboxFaceState extends State<_SolidCheckboxFace> {
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
+
+  void _onHighlightMode(FocusHighlightMode _) {
+    if (mounted && _focused) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool ring =
+        _focused &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Stack(
+      alignment: Alignment.center,
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        widget.mark,
+        if (ring)
+          Positioned(
+            left: -3,
+            top: -3,
+            right: -3,
+            bottom: -3,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: widget.focusColor, width: 2),
+                ),
+              ),
+            ),
+          ),
+        Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          includeSemantics: false,
+          onFocusChange: (bool value) => setState(() => _focused = value),
+          child: Opacity(
+            opacity: 0,
+            alwaysIncludeSemantics: true,
+            child: widget.control,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// [CupertinoRadio] 圆钮的固有边长（外径 14 + 焦点环余量），见 cupertino_ui
@@ -1485,7 +1592,7 @@ class FushiCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (usesAppleControls(context)) {
-      final double size = _appleToggleSize(context, 1);
+      final double size = _checkboxSize(context, 1);
       return _AppleTapTarget(
         dimension: _appleToggleTapTarget(
           desktop: _appleDesktopMetrics(context),
@@ -2770,9 +2877,9 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
         .copyWith(fontSize: compact ? 13 * macScale : 15, letterSpacing: -0.1);
     // iOS 27 `UISegmentedControl`：选中段 semibold、未选段 regular，都是 label
     // 色（不着强调色）。
-    // Fushi 设计的滑块是主题色（prism_ui 的分段），上面的字反白。
+    // Fushi 设计同样不着强调色（滑块见 [fushiSolidSegmentThumbColor]）。
     final TextStyle selectedStyle = base.copyWith(
-      color: isGlassDesign(context) ? apple.label : theme.colorScheme.onPrimary,
+      color: isGlassDesign(context) ? apple.label : theme.colorScheme.onSurface,
       fontWeight: FontWeight.w600,
     );
     final TextStyle unselectedStyle = base.copyWith(
