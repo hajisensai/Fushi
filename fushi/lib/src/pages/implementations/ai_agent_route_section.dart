@@ -7,7 +7,8 @@ import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_section_container.dart';
 import 'package:fushi/src/settings/settings_section_footer.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/utils.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart';
 
 /// 设置 › AI「外部 AI 操作时」：外部 AI 经命令行 / MCP 操作 Fushi 时，用到 AI 的部分由
 /// 谁做（`docs/specs/2026-12-30-ai-agent-route-choice-design.md`）。
