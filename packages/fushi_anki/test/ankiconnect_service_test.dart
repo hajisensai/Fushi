@@ -5,7 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:fushi_anki/src/anki_models.dart' show AnkiDuplicateScope;
+import 'package:fushi_anki/src/anki_models.dart'
+    show AnkiDuplicateScope, AnkiErrorCode;
 import 'package:fushi_anki/src/ankiconnect/ankiconnect_service.dart';
 
 // HBK-AUDIT-051: the AnkiConnect network IPC layer was untested — only model
@@ -1064,6 +1065,316 @@ void main() {
       },
     );
   });
+
+  group('BUG-6880: default transport HTTPS / TLS', () {
+    late HttpServer tlsServer;
+    late String leafCertPem;
+    late List<int> rootCertBytes;
+
+    setUpAll(() async {
+      final String chainPem = _readNetTrustFixture('server_chain.pem');
+      leafCertPem =
+          '${chainPem.split('-----END CERTIFICATE-----').first}'
+          '-----END CERTIFICATE-----\n';
+      final List<int> keyBytes = utf8.encode(
+        _readNetTrustFixture('leaf_key.pem'),
+      );
+      rootCertBytes = utf8.encode(_readNetTrustFixture('root.pem'));
+      final SecurityContext serverContext = SecurityContext()
+        ..useCertificateChainBytes(utf8.encode(chainPem))
+        ..usePrivateKeyBytes(keyBytes);
+      tlsServer = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        serverContext,
+      );
+      tlsServer.listen((HttpRequest req) async {
+        final String raw = await utf8.decoder.bind(req).join();
+        final Map<String, dynamic> decoded =
+            jsonDecode(raw) as Map<String, dynamic>;
+        final Object? result = switch (decoded['action']) {
+          'version' => 6,
+          'deckNames' => <String>['Default', '日本語'],
+          'addNote' => 4242,
+          _ => null,
+        };
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode(<String, Object?>{'result': result, 'error': null}),
+          );
+        await req.response.close();
+      });
+    });
+
+    tearDownAll(() async {
+      await tlsServer.close(force: true);
+    });
+
+    test(
+      'direct HTTPS upgrades to SecureSocket and completes JSON-RPC calls',
+      () async {
+        String? verifiedHost;
+        int? verifiedPort;
+        final AnkiConnectService service = AnkiConnectService(
+          host: 'localhost',
+          port: tlsServer.port,
+          useHttps: true,
+          securityContext: SecurityContext(withTrustedRoots: false),
+          badCertificateCallback:
+              (X509Certificate cert, String host, int port) {
+                verifiedHost = host;
+                verifiedPort = port;
+                return cert.pem.trim() == leafCertPem.trim();
+              },
+        );
+
+        expect(await service.checkConnection(), isNull);
+        expect(await service.getDeckNames(), <String>['Default', '日本語']);
+        expect(
+          await service.addNote(
+            deckName: 'Default',
+            modelName: 'Basic',
+            fields: const <String, String>{'Front': '勉強'},
+          ),
+          4242,
+        );
+        expect(verifiedHost, 'localhost');
+        expect(verifiedPort, tlsServer.port);
+      },
+    );
+
+    test(
+      'direct HTTPS verifies against trusted root in SecurityContext without badCertificateCallback',
+      () async {
+        final SecurityContext clientContext = SecurityContext(
+          withTrustedRoots: false,
+        )..setTrustedCertificatesBytes(rootCertBytes);
+        final AnkiConnectService service = AnkiConnectService(
+          host: 'localhost',
+          port: tlsServer.port,
+          useHttps: true,
+          securityContext: clientContext,
+        );
+
+        expect(await service.checkConnection(), isNull);
+        expect(await service.getDeckNames(), <String>['Default', '日本語']);
+      },
+      // BUG-6408：macOS 上 SecurityContext 追加的信任根不生效，同 app_tls_trust_test。
+      skip: Platform.isMacOS ? 'BUG-6408：macOS 上追加的信任根不生效' : null,
+    );
+
+    test(
+      'HTTPS through HTTP CONNECT proxy keeps proxy socket plain for HttpClient tunnel upgrade',
+      () async {
+        final ServerSocket proxy = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        String? connectLine;
+        proxy.listen((Socket client) async {
+          final StreamIterator<List<int>> it = StreamIterator<List<int>>(
+            client,
+          );
+          if (!await it.moveNext()) return;
+          final String header = utf8.decode(it.current, allowMalformed: true);
+          connectLine = header.split('\r\n').first;
+          if (!header.startsWith('CONNECT ')) {
+            client.destroy();
+            return;
+          }
+          final List<String> hostPort = header.split(' ')[1].split(':');
+          final Socket upstream = await Socket.connect(
+            hostPort[0],
+            int.parse(hostPort[1]),
+          );
+          client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          await client.flush();
+          upstream.listen(
+            client.add,
+            onDone: client.destroy,
+            onError: (_) => client.destroy(),
+          );
+          unawaited(
+            Future<void>(() async {
+              try {
+                while (await it.moveNext()) {
+                  upstream.add(it.current);
+                }
+              } catch (_) {}
+              upstream.destroy();
+            }),
+          );
+        });
+        addTearDown(() => proxy.close());
+
+        final List<String> decks =
+            await HttpOverrides.runZoned<Future<List<String>>>(
+              () {
+                final AnkiConnectService service = AnkiConnectService(
+                  host: 'localhost',
+                  port: tlsServer.port,
+                  useHttps: true,
+                  securityContext: SecurityContext(withTrustedRoots: false),
+                  badCertificateCallback:
+                      (X509Certificate cert, String host, int port) =>
+                          host == 'localhost' &&
+                          port == tlsServer.port &&
+                          cert.pem.trim() == leafCertPem.trim(),
+                );
+                return service.getDeckNames();
+              },
+              findProxyFromEnvironment: (_, _) =>
+                  'PROXY 127.0.0.1:${proxy.port}',
+            );
+
+        expect(connectLine, 'CONNECT localhost:${tlsServer.port} HTTP/1.1');
+        expect(decks, <String>['Default', '日本語']);
+      },
+    );
+
+    test(
+      'untrusted HTTPS certificate fails pre-delivery as tlsError without retrying or commit-unknown',
+      () async {
+        final ServerSocket counter = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        int connections = 0;
+        counter.listen((Socket client) async {
+          connections += 1;
+          final Socket upstream = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            tlsServer.port,
+          );
+          client.listen(
+            upstream.add,
+            onDone: upstream.destroy,
+            onError: (_) => upstream.destroy(),
+          );
+          upstream.listen(
+            client.add,
+            onDone: client.destroy,
+            onError: (_) => client.destroy(),
+          );
+        });
+        addTearDown(() => counter.close());
+
+        final AnkiConnectService service = AnkiConnectService(
+          host: 'localhost',
+          port: counter.port,
+          useHttps: true,
+          securityContext: SecurityContext(withTrustedRoots: false),
+        );
+
+        await expectLater(
+          service.getDeckNames(),
+          throwsA(
+            isA<AnkiConnectPreDeliveryException>()
+                .having(
+                  (AnkiConnectPreDeliveryException e) => e.cause,
+                  'cause',
+                  isA<TlsException>(),
+                )
+                .having(
+                  classifyAnkiConnectError,
+                  'errorCode',
+                  AnkiErrorCode.tlsError,
+                ),
+          ),
+        );
+        expect(
+          connections,
+          1,
+          reason: 'deterministic TLS certificate error must not retry',
+        );
+
+        connections = 0;
+        await expectLater(
+          service.addNote(
+            deckName: 'Default',
+            modelName: 'Basic',
+            fields: const <String, String>{'Front': '勉強'},
+          ),
+          throwsA(
+            isA<AnkiConnectPreDeliveryException>().having(
+              (AnkiConnectPreDeliveryException e) => e.cause,
+              'cause',
+              isA<TlsException>(),
+            ),
+          ),
+        );
+        expect(
+          connections,
+          1,
+          reason: 'addNote TLS failure is pre-delivery and must not retry',
+        );
+
+        final String? hint = await service.checkConnection();
+        expect(hint, isNotNull);
+        expect(hint, contains('TLS/HTTPS'));
+        expect(hint, isNot(contains('Anki Desktop running')));
+      },
+    );
+
+    test(
+      'TLS handshake tarpit stays bounded by connectionTimeout as pre-delivery (not commit-unknown)',
+      () async {
+        final ServerSocket tarpit = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        final List<Socket> accepted = <Socket>[];
+        tarpit.listen(accepted.add);
+        addTearDown(() async {
+          for (final Socket s in accepted) {
+            s.destroy();
+          }
+          await tarpit.close();
+        });
+
+        final Stopwatch sw = Stopwatch()..start();
+        final AnkiConnectService service = AnkiConnectService(
+          host: 'localhost',
+          port: tarpit.port,
+          useHttps: true,
+          timeout: const Duration(seconds: 5),
+          connectionTimeout: const Duration(milliseconds: 250),
+        );
+
+        await expectLater(
+          service.addNote(
+            deckName: 'Default',
+            modelName: 'Basic',
+            fields: const <String, String>{'Front': '勉強'},
+          ),
+          throwsA(
+            isA<AnkiConnectPreDeliveryException>().having(
+              (AnkiConnectPreDeliveryException e) => e.cause,
+              'cause',
+              isA<TimeoutException>(),
+            ),
+          ),
+        );
+        sw.stop();
+        // Initial attempt + 1 pre-delivery retry = ~500ms, well under the 5s
+        // response timeout (SecureSocket.connect's timeout would have hung).
+        expect(sw.elapsedMilliseconds, lessThan(2500));
+      },
+    );
+  });
+}
+
+String _readNetTrustFixture(String name) {
+  for (final String path in <String>[
+    '../fushi_net_trust/test/fixtures/$name',
+    'packages/fushi_net_trust/test/fixtures/$name',
+  ]) {
+    final File file = File(path);
+    if (file.existsSync()) return file.readAsStringSync();
+  }
+  throw StateError('Missing fushi_net_trust test fixture: $name');
 }
 
 /// Stand-in for package:http's private `_ClientSocketException`, which

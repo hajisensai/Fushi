@@ -116,6 +116,7 @@ import 'package:meta/meta.dart' show immutable, visibleForTesting;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/library_scan/audiobook_source_scan.dart';
 import 'package:fushi_engine/media/library_scan/library_scan_host.dart';
+import 'package:fushi_engine/media/library_scan/playlist_scan.dart';
 import 'package:fushi_engine/media/library_scan/source_file_system.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
     show LibraryPruneReport;
@@ -3301,11 +3302,13 @@ class SourceLibraryScanner {
       ...out.grouping.createdCollectionIds,
       ...out.grouping.updatedCollectionIds,
     ]);
+    final Set<String> audioOnlyPlaylists = <String>{};
     final ({int imported, List<String> failedPaths, Object? firstError})
     playlists = await _importPlaylists(
       run.plan,
       run.source.id,
       run.files,
+      audioOnlyPlaylists: audioOnlyPlaylists,
       restoreDissolvedGroups: run.restoreDissolvedGroups,
     );
     out.mediaCount += playlists.imported;
@@ -3360,8 +3363,10 @@ class SourceLibraryScanner {
       final List<String> videoMediaDirs = <String>[
         for (final ScanVideoItem item in run.plan.videos)
           ctx.dirname(item.videoPath),
+        // CD 抓轨清单不应把同目录的音轨变成视频的外挂音轨。
         for (final ScanPlaylistItem item in run.plan.playlists)
-          ctx.dirname(item.playlistPath),
+          if (!audioOnlyPlaylists.contains(item.playlistPath))
+            ctx.dirname(item.playlistPath),
         for (final ScanBlurayDiscItem item in run.plan.blurayDiscs)
           item.discRootPath,
         // DVD 盘根是目录；`.iso` 镜像是文件，算它所在目录。
@@ -5364,6 +5369,7 @@ class SourceLibraryScanner {
     ScanPlan plan,
     int sourceId,
     SourceFileSystem fs, {
+    required Set<String> audioOnlyPlaylists,
     required bool restoreDissolvedGroups,
   }) async {
     final List<String> failedPaths = <String>[];
@@ -5417,10 +5423,12 @@ class SourceLibraryScanner {
             hlsStreams.add(ScanVideoItem(videoPath: item.playlistPath));
             continue;
           }
-          final List<PlaylistEntry> entries = parseM3u8(
-            content: content,
-            baseDir: baseDir,
+          final ScannedPlaylist playlist = await scanPlaylistEntries(
+            parseM3u8(content: content, baseDir: baseDir),
+            local: fs.isLocal,
           );
+          if (playlist.audioOnly) audioOnlyPlaylists.add(item.playlistPath);
+          final List<PlaylistEntry> entries = playlist.entries;
           // 空 / 不可解析清单：跳过（不当成「清单变空 → 清光成员」，避免读盘瞬时失败
           // 误删已存在合集，保守降级）。
           if (entries.isEmpty) continue;
@@ -5432,6 +5440,7 @@ class SourceLibraryScanner {
             await VideoLibraryIntake(_db).reconcileSplitPlaylist(
               collectionId: existingId,
               entries: entries,
+              offlinePaths: playlist.offlinePaths,
               sourceId: sourceId,
             );
             continue;

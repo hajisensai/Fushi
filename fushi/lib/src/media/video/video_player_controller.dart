@@ -543,12 +543,13 @@ class VideoPlayerController extends ChangeNotifier
   /// 下一句、点列表、拖进度条），循环的就是新进入的那句。
   final ValueNotifier<bool> _loopCurrentCue = ValueNotifier<bool>(false);
 
-  /// 循环的武装目标：播放位置**落在句内**时记下的那句下标。只有它越过句尾才回绕。
+  /// 循环目标：跟随画面上的代表句，开启循环后保留到句尾。后一句可能在本句尚未
+  /// 结束时就已上屏，因此不能用下一拍的代表句替换已选的循环目标。
   ///
   /// 任何一次显式 seek（[_noteSeekIssued]：[seekMs] / [_rawSeekMs] / [notifyExternalSeek]，
   /// 以及进度条开始拖动的 [clearSeekTargetSnap]）都先撤掉武装——否则从句内 seek 到句后，
   /// 下一拍「位置已越过句尾」会被误判成自然播完、把人拽回原句；回绕自己也走
-  /// [skipToCue]，于是落回句首、真正进入句内才重新武装，滞后的旧位置 tick 不会连发回绕。
+  /// [_seekToCue]，于是落回句首、真正进入句内才重新武装，滞后的旧位置 tick 不会连发回绕。
   int? _loopArmedCueIndex;
 
   /// 「循环当前句」还要回绕的次数；null = 无限循环（或循环没开）。只由 [startCueLoop]
@@ -5393,8 +5394,8 @@ class VideoPlayerController extends ChangeNotifier
   /// 取样时新事件最多晚 125ms 才上屏、已结束的事件最多多留 125ms（按超出时长的进度
   /// 定格画着）——就是用户看到的「刷新率低」与光晕残影。这里在 libmpv 每次推位置时按
   /// [subtitleClockMs]（seek 在途时已调和成跳转目标，与动画同一个时钟、无副作用）重算
-  /// 渲染活动集；代表 cue、句尾暂停、循环、进度保存、seek 落地宽限仍归 tick 管
-  /// （它们按拍计数，不能被位置事件加速）。
+  /// 渲染活动集，同步跟踪可供快捷键选中的循环目标。代表 cue、句尾暂停、回绕、
+  /// 进度保存、seek 落地宽限仍归 tick 管。
   void _syncRenderActivityToClock() {
     if (isBlurayNavigationSession) return;
     // 汇点：按字幕时钟重算渲染活动集。
@@ -5407,14 +5408,17 @@ class VideoPlayerController extends ChangeNotifier
       // 「循环当前句」回到句首。这段 overshoot 里渲染集原样冻结（仍是本句），不让
       // 下一句先上屏又被拉回。
       if (_subtitleEndHoldPendingAt(effectiveMs) ||
-          _shouldLoopCurrentCue(effectiveMs)) {
+          _loopCueToRewind(effectiveMs) != null) {
         if (changed) notifyListeners();
         return;
       }
-      final List<int> nextActive = _activeRenderIndices(
-        _clockRepresentativeIndex(effectiveMs),
-        effectiveMs,
-      );
+      final int primary = _clockRepresentativeIndex(effectiveMs);
+      // 两拍之间画面可能已经换句。跳句在途时渲染时钟会预显目标句，实际位置仍
+      // 可能在它之后，不能据此提前武装；落地事件会立即按可信位置同步一次。
+      if (!_seekTracker.isInFlight(SeekKind.cue)) {
+        _trackLoopCue(primary, effectiveMs);
+      }
+      final List<int> nextActive = _activeRenderIndices(primary, effectiveMs);
       if (!_intListEquals(nextActive, _activeCueIndices)) {
         _activeCueIndices = nextActive;
         changed = true;
@@ -5443,7 +5447,14 @@ class VideoPlayerController extends ChangeNotifier
   int _clockRepresentativeIndex(int effectiveMs) {
     final int current = _currentCueIndex;
     final int? target = _seekTargetCueIndex;
-    if (target != null && current == target) return current;
+    if (target != null &&
+        current == target &&
+        effectiveMs >= _cues[target].startMs &&
+        effectiveMs <= _cues[target].endMs) {
+      return current;
+    }
+    // 字幕时钟已把在途与前导窗口对齐到目标句起点。若此刻已离开目标句，
+    // 即便下一拍还没清掉跳句快照，也要让画面和循环目标一起跟到新句。
     return JsonAlignmentParser.findCueIndex(
       cues: _cues,
       positionMs: effectiveMs,
@@ -5452,7 +5463,7 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 代表句开着句尾暂停、时钟已越过其 endMs 而这句还没停过：下一拍 tick 必然暂停并
   /// seek 回句尾（[_shouldHoldAtSubtitleEnd]）。「循环当前句」的回绕待触发由
-  /// [_shouldLoopCurrentCue] 判（同为纯判定，tick 与时钟路径共用一份口径）。
+  /// [_loopCueToRewind] 判（同为纯判定，tick 与时钟路径共用一份口径）。
   bool _subtitleEndHoldPendingAt(int effectiveMs) {
     final int current = _currentCueIndex;
     if (current < 0 || current >= _cues.length) return false;
@@ -5502,16 +5513,13 @@ class VideoPlayerController extends ChangeNotifier
     }
     // Ix4j5SKUth：循环当前句——武装的那句被自然播过句尾就回到它的句首（一次性「播完
     // 就停」的 hold 优先，它已在上面返回或在 gap 路径停下）。
-    if (_shouldLoopCurrentCue(effectiveMs)) {
+    final AudioCue? rewind = _loopCueToRewind(effectiveMs);
+    if (rewind != null) {
       _consumeLoopRepeat();
-      _rewindLoopCue(_cues[_currentCueIndex]);
+      _rewindLoopCue(rewind);
       return;
     }
-    if (idx >= 0 &&
-        effectiveMs >= _cues[idx].startMs &&
-        effectiveMs <= _cues[idx].endMs) {
-      _loopArmedCueIndex = idx;
-    }
+    _trackLoopCue(idx, effectiveMs);
 
     // TODO-1312：主字幕活动集（重叠 cue 全渲染）= 时间上区间覆盖 effective 的所有 cue，
     // 并入被 snap 选中的代表 cue（[skipToCue] preRoll 期间 idx 已 snap 到目标句、但它此刻
@@ -6825,22 +6833,50 @@ class VideoPlayerController extends ChangeNotifier
     return true;
   }
 
-  /// 武装的那句正被**播放中**越过句尾（[_loopArmedCueIndex] 只在位置落在句内时置、
-  /// 显式 seek 即撤，故这里不会把 seek 跳走误判成播完）。
-  bool _shouldLoopCurrentCue(int effectiveMs) {
-    if (!_loopCurrentCue.value) return false;
-    final int current = _currentCueIndex;
-    if (current < 0 || current >= _cues.length) return false;
-    if (_loopArmedCueIndex != current) return false;
-    if (_holdEnabledForCue(current)) return false;
-    if (effectiveMs <= _cues[current].endMs) return false;
-    return _isPlayingForSubtitleEnd();
+  /// 时钟和 tick 使用相同的选句规则。开关未打开时连空白也跟踪，防止在空白里
+  /// 打开循环仍追回前句。播放中已选的目标不会因下一句提前上屏或恰好踩在交界
+  /// 而转移；暂停逐帧、显式跳走后则跟随新位置。
+  void _trackLoopCue(int index, int effectiveMs) {
+    final AudioCue? playing = _playingLoopCue;
+    if (playing != null && effectiveMs >= playing.startMs) return;
+    _loopArmedCueIndex =
+        index >= 0 &&
+            effectiveMs >= _cues[index].startMs &&
+            effectiveMs <= _cues[index].endMs
+        ? index
+        : null;
   }
 
-  /// 回到 [cue] 句首接着播。走 [skipToCue]（前导余量 + cue-snap 与跳句同一套），
+  /// 回绕判定与回跳必须用同一个目标，即使当前 tick 的代表句尚未追上画面，
+  /// 或重叠字幕已使代表句换成下一句。
+  AudioCue? get _playingLoopCue {
+    final int? index = _loopArmedCueIndex;
+    if (!_loopCurrentCue.value || index == null || _holdEnabledForCue(index)) {
+      return null;
+    }
+    return _isPlayingForSubtitleEnd() ? _cues[index] : null;
+  }
+
+  AudioCue? _loopCueToRewind(int effectiveMs) {
+    final AudioCue? cue = _playingLoopCue;
+    return cue != null && effectiveMs >= cue.endMs ? cue : null;
+  }
+
+  /// 回到 [cue] 句首接着播。与 [skipToCue] 共用跳句快照，前导只取句间空白，
   /// 以「自动」身份登记，不计入遥控修订号（与句尾自动停下同口径）。
   void _rewindLoopCue(AudioCue cue) {
-    unawaited(_runSubtitleEndHold(() => skipToCue(cue)));
+    // 只有 startMs 有序：前一句还没结束时，可能有更短的字幕插在中间。
+    // 任意先出现的字幕仍在屏上，就不能把循环起点提前到那一句里。
+    final int first = _cueStartMsBinaryBound(
+      _cues,
+      cue.startMs,
+      inclusive: false,
+    );
+    int preRoll = kCueSeekPreRollMs;
+    for (int i = first - 1; i >= 0 && preRoll > 0; i--) {
+      preRoll = (cue.startMs - _cues[i].endMs).clamp(0, preRoll);
+    }
+    unawaited(_runSubtitleEndHold(() => _seekToCue(cue, preRoll)));
   }
 
   bool _shouldHoldAtSubtitleEnd(int nextCueIndex, int effectiveMs) {
@@ -7089,21 +7125,19 @@ class VideoPlayerController extends ChangeNotifier
   /// 用 [kCueSeekPreRollMs] 前导余量吸收 media_kit 关键帧吸附（BUG-259），并把下界
   /// 钳到「上一句起点」以免余量过大串回前一句。上一句起点经 [_prevCueStartMsBefore]
   /// 在升序 [_cues] 上二分求得（无上一句时为 null）。
-  Future<void> skipToCue(AudioCue cue) async {
+  Future<void> skipToCue(AudioCue cue) => _seekToCue(cue, kCueSeekPreRollMs);
+
+  Future<void> _seekToCue(AudioCue cue, int preRollMs) async {
     // 解析目标下标（TODO-565）：seek 落点因 preRoll 偏到目标句之前，落地后那一瞬 position
     // 反推会判成上一句，靠这个快照让 [_syncCueForPosition] 在 preRoll 引导窗口内把高亮
     // snap 回目标句，消除「点第 N 行高亮 N-1」。解析不到下标（cue 不在 _cues）时为 null，
     // 退回纯位置推导。**在 seek 之前先算好**，避免下面 await 期间 _cues 被异步改写。
     final int? targetIndex = _resolveCueIndex(cue);
-    // **顺序关键（TODO-565 复核退回的必修项）**：先 await [_rawSeekMs] 发出 seek——它开头
-    // 会把**上一个**主动跳转快照清掉（统一清除点），故本句快照必须在它**之后**才置，否则会被
-    // 自清成 off-by-one 又复发。await 与同步置快照在单线程事件循环里对后续 tick 等价可见
-    // （tick 不会插在 await 与置快照之间读到半截状态）。用 [_rawSeekMs] 而非 [seekMs]：后者
-    // 会挂普通 seek 在途保护 + 权威同步，与本路径自带的 cue-snap 抑制重复且会引入闪烁。
+    // 用 [_rawSeekMs]：普通 [seekMs] 会先把目标句清成前导处的 gap，导致闪烁。
     final int landingMs = cueSeekTargetMs(
       cueStartMs: cue.startMs,
       delayMs: _delayMs,
-      preRollMs: kCueSeekPreRollMs,
+      preRollMs: preRollMs,
       prevCueStartMs: _prevCueStartMsBefore(cue.startMs),
     ).clamp(0, 1 << 30);
     // [_rawSeekMs] 的同步前缀已清掉上一个快照并登记了在途记录；本句快照紧跟着同步置上，

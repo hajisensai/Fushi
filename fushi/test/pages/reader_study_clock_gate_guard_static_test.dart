@@ -42,16 +42,20 @@ void main() {
       );
     });
 
-    test('生命周期 paused/inactive 置旗停表、resumed 清旗后经判据续表', () {
-      final String body = _functionSource(
+    test('阅读生命周期只经 controller 置旗，再由统一判据决定起停', () {
+      final String body = methodBody(
         corpus,
-        '  void didChangeAppLifecycleState(AppLifecycleState state) {',
-        '\n  }\n',
+        'void didChangeAppLifecycleState(',
       );
-      expect(body, contains('_studyClock.setLifecycleStopped(true);'));
-      expect(body, contains('_studyClock.setLifecycleStopped(false);'));
+      expect(body, isNot(contains('setLifecycleStopped')));
       expect(body, isNot(contains('.start()')));
       expect(body, isNot(contains('.stop()')));
+      expect(
+        compactCode(methodBody(corpus, 'void initState(')),
+        contains(
+          'watchReadingClockLifecycle(setStopped:_studyClock.setLifecycleStopped,',
+        ),
+      );
       final String flag = _functionSource(
         corpus,
         '  void setLifecycleStopped(bool stopped) {',

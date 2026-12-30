@@ -23,6 +23,7 @@ import 'package:fushi/src/media/music/asr/music_plugin_asr_audio.dart';
 import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart';
 import 'package:fushi/src/media/music/asr/music_subtitle_target.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
@@ -128,7 +129,7 @@ void main() {
           server: bindings[browser.serverId],
         )!;
         expect(libraryItem.rgTrackGain, isNull, reason: 'v149 行里不存响度');
-        await appModel.prefsRepo.setMusicReplayGain(true);
+        await MusicPreferences(appModel.prefsRepo).setMusicReplayGain(true);
         if (serverHasGain) {
           await appModel.musicHost.musicSession.engine.playQueue(
             <MusicPlayItem>[libraryItem],

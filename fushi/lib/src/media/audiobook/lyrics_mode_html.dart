@@ -1925,6 +1925,30 @@ window.__lyricsSelectionRows = function(parts) {
     var gap = rowOf(part, '.ly-gap');
     return gap ? parseInt(gap.getAttribute('data-after'), 10) : null;
   }
+  // BUG-6394：只传首尾行没选中的正文。和选区共用 walker，跳过 rt / rp 等，
+  // 节点内偏移不能跨 ruby 相加，也不能按选中文字在重复句里反查。
+  function outside(part, leading) {
+    var row = rowOf(part, '.cue, .ly-gap');
+    if (!row) return null;
+    var walker = window.fushiSelection.createWalker(row);
+    var text = '', found = false, node;
+    while ((node = walker.nextNode())) {
+      if (node === part.node) {
+        if (leading) return text + node.data.slice(0, part.start);
+        found = true;
+        text = node.data.slice(part.end);
+      } else if (leading || found) {
+        text += node.data;
+      }
+    }
+    return found ? text : null;
+  }
+  function gapNeighbor(part, leading) {
+    var gap = rowOf(part, '.ly-gap');
+    if (!gap) return null;
+    var cue = leading ? gap.previousElementSibling : gap.nextElementSibling;
+    return cue && cue.getAttribute('data-text-fragment-id');
+  }
   var cues = [];
   var last = null;
   for (var i = 0; i < parts.length; i++) {
@@ -1940,6 +1964,10 @@ window.__lyricsSelectionRows = function(parts) {
     cues: cues,
     leadingGapAfter: gapAfter(parts[0]),
     trailingGapAfter: gapAfter(parts[parts.length - 1]),
+    prefix: outside(parts[0], true),
+    suffix: outside(parts[parts.length - 1], false),
+    leadingGapNeighbor: gapNeighbor(parts[0], true),
+    trailingGapNeighbor: gapNeighbor(parts[parts.length - 1], false),
   };
 };
 

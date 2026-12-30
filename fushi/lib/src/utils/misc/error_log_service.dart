@@ -936,6 +936,8 @@ String? localizeAnkiMineError(String? code) {
       return t.anki_error_connection_refused;
     case AnkiErrorCode.connectionTimeout:
       return t.anki_error_connection_timeout;
+    case AnkiErrorCode.tlsError:
+      return t.anki_error_tls;
     case AnkiErrorCode.httpError:
       return t.anki_error_http;
     case AnkiErrorCode.connectionUnknown:

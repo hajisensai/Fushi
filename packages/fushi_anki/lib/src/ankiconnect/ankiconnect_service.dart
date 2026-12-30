@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../anki_note_type_definition.dart';
@@ -61,6 +62,10 @@ class AnkiConnectService {
   /// 5s is generous while still failing an unreachable host fast.
   final Duration _connectionTimeout;
 
+  final SecurityContext? _securityContext;
+  final bool Function(X509Certificate cert, String host, int port)?
+  _badCertificateCallback;
+
   http.Client? _builtDefaultClient;
 
   /// The transport. The default client is built on the **first request**, not
@@ -69,7 +74,11 @@ class AnkiConnectService {
   /// `HttpClient()` — never trigger a real [HttpClient] at construction time.
   http.Client get _client =>
       _injectedClient ??
-      (_builtDefaultClient ??= _defaultClient(_connectionTimeout));
+      (_builtDefaultClient ??= _defaultClient(
+        _connectionTimeout,
+        securityContext: _securityContext,
+        badCertificateCallback: _badCertificateCallback,
+      ));
 
   AnkiConnectService({
     this.host = 'localhost',
@@ -79,9 +88,15 @@ class AnkiConnectService {
     http.Client? client,
     Duration timeout = const Duration(seconds: 10),
     Duration connectionTimeout = const Duration(seconds: 5),
+    @visibleForTesting SecurityContext? securityContext,
+    @visibleForTesting
+    bool Function(X509Certificate cert, String host, int port)?
+    badCertificateCallback,
   }) : _injectedClient = client,
        _timeout = timeout,
-       _connectionTimeout = connectionTimeout;
+       _connectionTimeout = connectionTimeout,
+       _securityContext = securityContext,
+       _badCertificateCallback = badCertificateCallback;
 
   /// Default HTTP client with a phase-tagged connection-establishment timeout.
   ///
@@ -95,33 +110,92 @@ class AnkiConnectService {
   /// prove delivery phase. The connection factory is the only layer that knows
   /// no HTTP request exists yet, so only failures raised there receive the
   /// explicit [AnkiConnectPreDeliveryException] marker.
-  static http.Client _defaultClient(Duration connectionTimeout) {
-    final HttpClient ioClient = createTrustedHttpClient()
-      ..connectionTimeout = null
-      ..connectionFactory = (Uri url, String? proxyHost, int? proxyPort) async {
-        final String targetHost = proxyHost ?? url.host;
-        final int targetPort = proxyPort ?? url.port;
-        try {
-          final Socket socket = await Socket.connect(
-            targetHost,
-            targetPort,
-            timeout: connectionTimeout,
-          );
-          return ConnectionTask.fromSocket(
-            Future<Socket>.value(socket),
-            socket.destroy,
-          );
-        } catch (error, stackTrace) {
-          Error.throwWithStackTrace(
-            AnkiConnectPreDeliveryException(
-              'AnkiConnect connection failed before the HTTP request started',
-              url,
-              error,
-            ),
-            stackTrace,
-          );
-        }
-      };
+  ///
+  /// BUG-6880: dart:io skips automatic TLS wrapping whenever a custom
+  /// `connectionFactory` is installed for direct `https://` requests, so this
+  /// factory must upgrade direct HTTPS connections to [SecureSocket] itself
+  /// (keeping proxy connections plain so [HttpClient] can run `CONNECT` +
+  /// `createProxyTunnel`). Using [Socket.connect] followed by a deadline-bounded
+  /// [SecureSocket.secure] keeps both TCP connect and TLS handshake inside
+  /// [connectionTimeout] — [SecureSocket.connect]'s `timeout` only bounds TCP.
+  static http.Client _defaultClient(
+    Duration connectionTimeout, {
+    SecurityContext? securityContext,
+    bool Function(X509Certificate cert, String host, int port)?
+    badCertificateCallback,
+  }) {
+    final HttpClient ioClient = createTrustedHttpClient(
+      context: securityContext,
+    )..connectionTimeout = null;
+    if (badCertificateCallback != null) {
+      ioClient.badCertificateCallback = badCertificateCallback;
+    }
+    ioClient.connectionFactory =
+        (Uri url, String? proxyHost, int? proxyPort) async {
+          final String targetHost = proxyHost ?? url.host;
+          final int targetPort = proxyPort ?? url.port;
+          final Stopwatch elapsed = Stopwatch()..start();
+          try {
+            final Socket rawSocket = await Socket.connect(
+              targetHost,
+              targetPort,
+              timeout: connectionTimeout,
+            );
+            if (proxyHost == null && url.isScheme('https')) {
+              final Duration remaining = connectionTimeout - elapsed.elapsed;
+              if (remaining <= Duration.zero) {
+                rawSocket.destroy();
+                throw TimeoutException(
+                  'AnkiConnect TLS handshake timed out',
+                  connectionTimeout,
+                );
+              }
+              final Future<SecureSocket> handshake = SecureSocket.secure(
+                rawSocket,
+                host: url.host,
+                context: securityContext,
+                onBadCertificate: badCertificateCallback == null
+                    ? null
+                    : (X509Certificate cert) =>
+                          badCertificateCallback(cert, url.host, url.port),
+              );
+              try {
+                final SecureSocket secureSocket = await handshake.timeout(
+                  remaining,
+                );
+                return ConnectionTask.fromSocket(
+                  Future<Socket>.value(secureSocket),
+                  secureSocket.destroy,
+                );
+              } catch (_) {
+                // Destroying rawSocket after a timeout can reject (or race with)
+                // the in-flight handshake Future; observe it so no unhandled
+                // async error or leaked SecureSocket escapes.
+                unawaited(
+                  handshake.then<void>(
+                    (SecureSocket lateSocket) => lateSocket.destroy(),
+                    onError: (Object _, StackTrace _) {},
+                  ),
+                );
+                rawSocket.destroy();
+                rethrow;
+              }
+            }
+            return ConnectionTask.fromSocket(
+              Future<Socket>.value(rawSocket),
+              rawSocket.destroy,
+            );
+          } catch (error, stackTrace) {
+            Error.throwWithStackTrace(
+              AnkiConnectPreDeliveryException(
+                'AnkiConnect connection failed before the HTTP request started',
+                url,
+                error,
+              ),
+              stackTrace,
+            );
+          }
+        };
     return IOClient(ioClient);
   }
 
@@ -254,7 +328,7 @@ class AnkiConnectService {
     } on http.ClientException catch (e) {
       final bool retryable = idempotent
           ? _isConnectionDrop(e)
-          : _isPreDeliveryFailure(e);
+          : _isRetryablePreDeliveryFailure(e);
       if (retryable) {
         try {
           return await _post(body, path: path);
@@ -300,6 +374,13 @@ class AnkiConnectService {
   static bool _isPreDeliveryFailure(http.ClientException e) =>
       e is AnkiConnectPreDeliveryException;
 
+  /// Pre-delivery failures that are transient enough to warrant a single retry
+  /// (e.g. connect race / timeout). Deterministic TLS/certificate errors fail
+  /// the exact same way on retry, so surface them immediately while keeping the
+  /// pre-delivery guarantee (not commit-unknown).
+  static bool _isRetryablePreDeliveryFailure(http.ClientException e) =>
+      e is AnkiConnectPreDeliveryException && e.cause is! TlsException;
+
   /// [path] 为空 = 旧协议（`/`，body 里带 `action` / `version` / `key`）；
   /// [kApiV1Path] = 新协议（JSON-RPC 2.0），apiKey 改走 `Authorization: Bearer`。
   Future<http.Response> _post(String body, {String path = ''}) {
@@ -325,7 +406,9 @@ class AnkiConnectService {
   /// implements both [http.ClientException] and [SocketException], so [osError]
   /// is usually reachable here.
   static bool _isConnectionDrop(http.ClientException e) {
-    if (e is AnkiConnectPreDeliveryException) return true;
+    if (e is AnkiConnectPreDeliveryException) {
+      return e.cause is! TlsException;
+    }
     if (e is SocketException) {
       final int? code = (e as SocketException).osError?.errorCode;
       if (code != null) {
@@ -1488,11 +1571,20 @@ String _escapeAnkiQuery(String value) => value.replaceAll('"', '\\"');
 /// 取代各处对 SocketException / http.ClientException 的 toString() 透传。
 String classifyAnkiConnectError(Object error) {
   if (error is AnkiConnectPreDeliveryException) {
+    // TLS 握手 / 证书校验失败与「端口没人监听」不是同一件事（BUG-6880）：
+    // 分出 tlsError 避免误报「请确认 Anki 已运行」，也避免把它当临时离线入队。
+    if (error.cause is TlsException) {
+      return AnkiErrorCode.tlsError;
+    }
     // 建连阶段就失败：一个 HTTP 请求都还没发出去。底层抛的是 SocketException
-    // 还是 `Socket.connect` 的超时，对用户是同一件事——那个地址上没人接。一律归
+    // 还是 `Socket.connect` / 握手超时，对用户是同一件事——那个地址上没人接。一律归
     // refused，好让 connectionTimeout 保持**单一含义**（见下）。此前这里递归看
     // cause，两个阶段的超时会撞进同一个码，提示也就只能含糊说「检查防火墙」。
     return AnkiErrorCode.connectionRefused;
+  }
+  if (error is TlsException) {
+    // 经代理 CONNECT 隧道升级 TLS 失败等未经过 connectionFactory 包装的 TLS 异常。
+    return AnkiErrorCode.tlsError;
   }
   if (error is TimeoutException) {
     // 走到这里的超时**一定是应答阶段**的：连接工厂已经把建连失败标成
@@ -1514,13 +1606,14 @@ String classifyAnkiConnectError(Object error) {
   return AnkiErrorCode.connectionUnknown;
 }
 
-/// 是否是**传输层**失败（socket / 超时 / http），而不是 AnkiConnect 应答的业务错误、
+/// 是否是**传输层**失败（socket / TLS / 超时 / http），而不是 AnkiConnect 应答的业务错误、
 /// 也不是本地编程错误（payload 解析、空列表 firstWhere 之类）。
 ///
 /// 这三选一原本在制卡失败映射、查重冷却、Lapis 一键配置三处各写了一份；判据同源才
 /// 不会漂成「一处认它是网络错、另一处不认」。
 bool isAnkiConnectTransportError(Object error) =>
     error is SocketException ||
+    error is TlsException ||
     error is TimeoutException ||
     error is http.ClientException;
 
@@ -1541,6 +1634,9 @@ String ankiConnectErrorHint(String code, {String? host, int? port}) {
           'Something is listening on that port and it is not answering as '
           'AnkiConnect - the port is probably taken by another program '
           '(or Anki is frozen). Switch AnkiConnect to a free port.';
+    case AnkiErrorCode.tlsError:
+      return 'TLS/HTTPS handshake failed$where.\n'
+          'Check the server certificate and HTTPS configuration.';
     case AnkiErrorCode.httpError:
       return 'HTTP error connecting to AnkiConnect$where.';
     default:

@@ -37,6 +37,10 @@ void main() {
           'final FushiDensityTokens density',
           'static FushiDesignTokens of',
         ],
+        'lib/src/utils/components/fushi_card.dart': <String>[
+          'class FushiCard',
+          'onLongPress',
+        ],
         'lib/src/utils/components/fushi_chips_and_badge.dart': <String>[
           'class FushiSelectableChip',
           'class FushiActionChip',
@@ -47,11 +51,20 @@ void main() {
           'class FushiColorSwatch',
           'class FushiPreviewSwitch',
         ],
-        'lib/src/utils/components/fushi_material_components.dart': <String>[
-          'class FushiCard',
+        'lib/src/utils/components/fushi_dialogs_and_sheets.dart': <String>[
+          'class FushiModalSheetFrame',
+          'class FushiDialogFrame',
+        ],
+        'lib/src/utils/components/fushi_list_item.dart': <String>[
           'class FushiListItem',
           'enum FushiListDensity',
           'FushiListDensity.compact',
+        ],
+        'lib/src/utils/components/fushi_log_and_editor_panels.dart': <String>[
+          'class FushiLogPanel',
+          'class FushiEditorPanel',
+        ],
+        'lib/src/utils/components/fushi_material_components.dart': <String>[
           'class FushiSearchField',
           'class FushiTextField',
           'class FushiPageHeader',
@@ -59,16 +72,11 @@ void main() {
           'class FushiToolScaffold',
           'class FushiTransientScaffold',
           'class FushiOverlayScaffold',
-          'class FushiModalSheetFrame',
-          'class FushiDialogFrame',
           'class FushiOverflowMenu',
           'class FushiPopupMenuItem',
           'class FushiFilePickerRow',
-          'class FushiLogPanel',
           'class FushiPopupSurface',
           'class FushiCompactSearchRow',
-          'class FushiEditorPanel',
-          'onLongPress',
         ],
         'lib/src/utils/components/settings_shared.dart': <String>[
           'class AdaptiveSettingsTextField',
@@ -796,6 +804,10 @@ void main() {
       'lib/src/utils/components/fushi_chips_and_badge.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_color_swatches.dart':
+          kSharedComponentImplementation,
+      'lib/src/utils/components/fushi_dialogs_and_sheets.dart':
+          kSharedComponentImplementation,
+      'lib/src/utils/components/fushi_list_item.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
@@ -1863,6 +1875,10 @@ void main() {
       'lib/src/utils/components/fushi_color_swatches.dart': <String>{
         'fontSize:',
       },
+      'lib/src/utils/components/fushi_dialogs_and_sheets.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_list_item.dart': <String>{'fontSize:'},
       'lib/src/utils/components/fushi_material_components.dart': <String>{
         'fontSize:',
       },
@@ -3297,8 +3313,11 @@ void main() {
     expect(motion, contains('Durations.short4'));
     expect(motion, contains('Easing.standard'));
 
-    final DartSource componentsAst = DartSource.file(
-      'lib/src/utils/components/fushi_material_components.dart',
+    final DartSource cardAst = DartSource.file(
+      'lib/src/utils/components/fushi_card.dart',
+    );
+    final DartSource listItemAst = DartSource.file(
+      'lib/src/utils/components/fushi_list_item.dart',
     );
     final DartSource chipsAst = DartSource.file(
       'lib/src/utils/components/fushi_chips_and_badge.dart',
@@ -3307,8 +3326,8 @@ void main() {
       'lib/src/utils/components/fushi_color_swatches.dart',
     );
     for (final (DartSource source, String widgetName) in <(DartSource, String)>[
-      (componentsAst, 'FushiCard'),
-      (componentsAst, 'FushiListItem'),
+      (cardAst, 'FushiCard'),
+      (listItemAst, 'FushiListItem'),
       (chipsAst, 'FushiTagChip'),
       (swatchesAst, 'FushiColorSwatch'),
     ]) {
@@ -3353,9 +3372,7 @@ void main() {
     'selected list items use primary foreground without stacking an outline',
     () {
       final String listItem = _astWidget(
-        DartSource.file(
-          'lib/src/utils/components/fushi_material_components.dart',
-        ),
+        DartSource.file('lib/src/utils/components/fushi_list_item.dart'),
         'FushiListItem',
       );
 

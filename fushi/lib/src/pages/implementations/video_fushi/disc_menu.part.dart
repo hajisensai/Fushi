@@ -492,7 +492,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         generation.session.state.importedSubtitleSources =
             const <SubtitleSource>[];
         _favoritedVideoSentences.clear();
-        _danmakuVisibleItems = const <VideoDanmakuItem>[];
+        _danmakuControllerField?.clear();
         _subtitleMenuSourcesPath = null;
         _subtitleMenuLoading = false;
       });

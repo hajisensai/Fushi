@@ -145,38 +145,27 @@ void main() {
       );
     });
 
-    test('进后台/失焦时停掉阅读时钟', () {
-      final int i = src.indexOf('didChangeAppLifecycleState');
-      expect(i, greaterThanOrEqualTo(0));
-      final int resumed = src.indexOf('AppLifecycleState.resumed', i);
-      // paused/inactive 分支（resumed 之前）里停时钟。
-      final String pausedBranch = src.substring(i, resumed);
-      // BUG-2209：不再直接停时钟，改置生命周期旗 + 统一判据同步（controller 的
-      // ensure 在后台到达时看到旗子不会把时钟重新起起来）。
+    test('真失焦和恢复都经统一判据，阅读器不重锚前台时间', () {
+      final String init = compactCode(methodBody(src, 'void initState('));
       expect(
-        pausedBranch.contains('_studyClock.setLifecycleStopped(true);'),
-        isTrue,
-        reason: 'BUG-892 / BUG-2209 回归：后台不置停表旗 → 挂起时长被计入 / 后台听书重启时钟',
+        init,
+        contains(
+          'watchReadingClockLifecycle(setStopped:_studyClock.setLifecycleStopped,',
+        ),
       );
-    });
-
-    test('恢复前台时重启时钟（后台段靠「时钟停着」丢弃，不靠重锚墙钟）', () {
-      final int resumed = src.indexOf('AppLifecycleState.resumed');
-      final String resumedBranch = src.substring(resumed, resumed + 900);
-      expect(
-        resumedBranch.contains('_studyClock.setLifecycleStopped(false);'),
-        isTrue,
-        reason: 'BUG-892 / BUG-2209：不清停表旗 → 回前台后时钟永远起不来',
+      final String lifecycle = maskComments(
+        File('lib/src/stats/reading_clock_lifecycle.dart').readAsStringSync(),
       );
-      // BUG-1052：这里曾经是 `_sessionStartTime = DateTime.now()`。那个重锚在丢弃
-      // 后台段的同时，把**重锚前那段还没落库的前台阅读时长**一并抹掉（`_flushReadingStats`
-      // 以 `_sessionCharsRead <= 0` 早退时根本不消费它）。查词频繁 = 失焦/回前台频繁
-      // = 几乎全部时长蒸发。现在后台段由「时钟停着不 tick」天然排除，无需重锚。
-      expect(
-        resumedBranch.contains('_sessionStartTime'),
-        isFalse,
-        reason: 'BUG-1052 回归：resumed 重锚墙钟基准会吃掉未落库的前台阅读时长',
-      );
+      expect(lifecycle, contains('setStopped(true);'));
+      expect(lifecycle, contains('setStopped(false);'));
+      expect(lifecycle, contains('setStopped(next);'));
+      for (final String source in <String>[src, lifecycle]) {
+        expect(
+          source,
+          isNot(contains('_sessionStartTime')),
+          reason: 'BUG-1052 回归：重锚墙钟会吃掉未落库的前台阅读时长',
+        );
+      }
     });
   });
 

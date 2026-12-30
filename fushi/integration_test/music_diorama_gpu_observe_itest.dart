@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/diorama/diorama_gpu.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -42,8 +43,9 @@ void main() {
       File(lrc).writeAsStringSync(_lrc);
     });
 
-    final String userMode = appModel.prefsRepo.musicVisualizerMode;
-    final bool userRandom = appModel.prefsRepo.musicVisualizerRandom;
+    final MusicPreferences musicPrefs = MusicPreferences(appModel.prefsRepo);
+    final String userMode = musicPrefs.musicVisualizerMode;
+    final bool userRandom = musicPrefs.musicVisualizerRandom;
     final NavigatorState nav = tester.state<NavigatorState>(
       find.byType(Navigator).first,
     );
@@ -54,7 +56,7 @@ void main() {
     }
 
     try {
-      await appModel.prefsRepo.setMusicVisualizerRandom(false);
+      await musicPrefs.setMusicVisualizerRandom(false);
       await appModel.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
         MusicPlayItem(
           trackUid: 'obs-diorama',
@@ -199,8 +201,8 @@ void main() {
       }
 
       await step('prefs', () async {
-        await appModel.prefsRepo.setMusicVisualizerMode(userMode);
-        await appModel.prefsRepo.setMusicVisualizerRandom(userRandom);
+        await musicPrefs.setMusicVisualizerMode(userMode);
+        await musicPrefs.setMusicVisualizerRandom(userRandom);
       });
       await step('pop', () async {
         if (nav.canPop()) nav.pop();

@@ -15,6 +15,32 @@ import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 /// → 兜底挂最前段；`bytes` = 已按需降采样的 PNG/JPEG）。
 typedef ReaderSelectionImages = List<({int normOffset, Uint8List bytes})>;
 
+/// 选区菜单打开时一次捕获原始 payload 与收藏 / 批注的正文位置。歌词页无法
+/// 确认位置时只保留文字，不能用另一条查词 cue 或停在后台的正文章号代填。
+class ReaderMenuSelection {
+  ReaderMenuSelection.body(this.data, int section)
+    : sectionIndex = section,
+      offset = data.normalizedOffset,
+      length = data.normalizedLength,
+      canAnnotateInActionBar = true;
+
+  ReaderMenuSelection.lyrics(
+    this.data,
+    ({int sectionIndex, int offset, int length})? position,
+  ) : sectionIndex = position?.sectionIndex,
+      offset = position?.offset,
+      length = position?.length,
+      canAnnotateInActionBar = position != null;
+
+  final ReaderSelectionData data;
+  final int? sectionIndex;
+  final int? offset;
+  final int? length;
+
+  /// 正文沿用原有菜单，歌词页只有定位到正文才能添加批注。
+  final bool canAnnotateInActionBar;
+}
+
 /// 小说阅读器「选区与悬停查词」子域（G6 从阅读器 State 拆出）。
 ///
 /// 页面只做编排（跑 JS、弹查词、写 currentSentence / 查词 cue），这一子域的状态全在这里：
@@ -236,23 +262,20 @@ class ReaderSelectionController {
   // ── 移动端选区操作条（BUG-1236）────────────────────────────────────
 
   OverlayEntry? _actionBarEntry;
-  ReaderSelectionData? _actionBarData;
-  int? _actionBarSectionIndex;
+  ReaderMenuSelection? _actionBarData;
 
   /// 操作条当前展示的选区；没有操作条时为 null。
-  ReaderSelectionData? get actionBarData => _actionBarData;
+  ReaderMenuSelection? get actionBarSelection => _actionBarData;
 
   /// 展示（或原地刷新）选区操作条。必须是非模态 OverlayEntry：showMenu 会 push 带全屏
   /// ModalBarrier 的 PopupRoute，菜单在场时 WebView 里的选区手柄收不到触摸。
-  /// [sectionIndex] 是选区那一刻的章号快照（收藏写入用）；[overlay] 只在第一次插入时求值。
+  /// [selection] 与正文位置一并更新；[overlay] 只在第一次插入时求值。
   void showActionBar(
-    ReaderSelectionData data, {
-    required int sectionIndex,
+    ReaderMenuSelection selection, {
     required OverlayState? Function() overlay,
     required WidgetBuilder builder,
   }) {
-    _actionBarData = data;
-    _actionBarSectionIndex = sectionIndex;
+    _actionBarData = selection;
     final OverlayEntry? existing = _actionBarEntry;
     if (existing != null) {
       existing.markNeedsBuild();
@@ -267,12 +290,11 @@ class ReaderSelectionController {
 
   /// 用户点了操作条上的动作：取出选区与章号快照并撤掉操作条；没有选区时返回 null、
   /// 什么都不动。
-  ({ReaderSelectionData data, int? sectionIndex})? takeActionBar() {
-    final ReaderSelectionData? data = _actionBarData;
-    if (data == null) return null;
-    final int? section = _actionBarSectionIndex;
+  ReaderMenuSelection? takeActionBar() {
+    final ReaderMenuSelection? selection = _actionBarData;
+    if (selection == null) return null;
     removeActionBar();
-    return (data: data, sectionIndex: section);
+    return selection;
   }
 
   /// 撤掉操作条（幂等）。
@@ -282,7 +304,6 @@ class ReaderSelectionController {
       ..dispose();
     _actionBarEntry = null;
     _actionBarData = null;
-    _actionBarSectionIndex = null;
   }
 
   // ── Windows 文字右键菜单（TODO-954）────────────────────────────────

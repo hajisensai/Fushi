@@ -254,7 +254,7 @@ abstract final class DesignControls {
       _m3ePending,
     ),
     Allowance(
-      'fushi/lib/src/utils/components/fushi_material_components.dart',
+      'fushi/lib/src/utils/components/fushi_log_and_editor_panels.dart',
       'Tooltip',
       1,
       _m3ePending,

@@ -3,12 +3,12 @@ import 'package:fushi/src/stats/interval_coverage.dart';
 /// 阅读三域（EPUB / 漫画 / PDF）共用的**唯一**「读过」判据（用户 2026-09-06 两次裁定，
 /// 决策与全口径对照见 `docs/plans/2026-09-06-read-unit-ledger.md`）：
 ///
-/// > **入账额 = 本会话翻过的单元并集 ∩ [0, 当前位置)**。
+/// > **连续计时下，入账额 = 本会话翻过的单元并集 ∩ [0, 当前位置)**。
 ///
 /// 单元 = 半开区间 `[start, end)`：EPUB 是全书绝对字符偏移（分页 = 当前页可见区间、
 /// 连续 = 一次停下时的可见区间、VN = 一屏），漫画 / PDF 是页号。**离开**一个单元那一刻
-/// （翻到别的单元 / 跳走）它并入「翻过的并集」；每次位置落定后按上式重算应入账
-/// 集合，与已入账集合的差分交给回调：新增的子区间 → [onCredit]，不再满足的 → [onRetract]。
+/// （翻到别的单元 / 跳走）它并入「翻过的并集」。计时中只结算本次跨过的区间，
+/// 与已入账集合的差分交给回调：新增的子区间 → [onCredit]，撤回的 → [onRetract]。
 /// 并集只活在一个阅读器 State（会话）里，不持久化——关书重开再读同一页照常计。
 ///
 /// **关书 / 退后台 / 进程退出不是翻走**（用户 2026-09-08 报「只要重复打开书统计就涨」）：
@@ -35,17 +35,24 @@ import 'package:fushi/src/stats/interval_coverage.dart';
 ///    让下一次 [arrive] 只替换当前单元边界、不并入。EPUB 已不用它（BUG-2225）。
 ///  * 坐标系整体变更（章字数后台补算）：[reset] 清并集 + 丢当前；此前已入账的**沉没**
 ///    （不撤回——那是坐标精化，不是重读），之后按新坐标从零起。
-///  * 停表期间的丢弃（BUG-2210）由 `StudyClock.addChars/addPages` 与 `retractChars/retractPages`
-///    对称地保持，账本不管。
+///  * 停表时照常更新当前位置和翻过的并集，冻结实际入账集合（BUG-2210、BUG-6882）。
+///    续表时不追补暂停期间翻走的内容，也不重复计入停表前已经读过的内容。
 class ReadUnitLedger {
-  ReadUnitLedger({required this.onCredit, required this.onRetract});
+  ReadUnitLedger({
+    required this.onCredit,
+    required this.onRetract,
+    this.isRunning,
+  });
+
+  /// 有计时门的阅读器传入时钟的实时状态，在首次翻页自动起表之后读取。
+  final bool Function()? isRunning;
 
   /// 入账回调：本次新应入账的子区间（升序、不相交、非空）。消费方按域换算成字数 /
   /// 页数再 `StudyClock.addChars/addPages`。
   final void Function(List<(int, int)> fresh) onCredit;
 
   /// 撤回回调：本次不再应入账的子区间（升序、不相交、非空）。消费方按域换算后
-  /// `StudyClock.retractChars/retractPages`。同一次落定里先撤回后入账。
+  /// `StudyClock.retractChars/retractPages`。
   final void Function(List<(int, int)> retracted) onRetract;
 
   final IntervalCoverage _coverage = IntervalCoverage();
@@ -63,7 +70,7 @@ class ReadUnitLedger {
   /// 本会话翻过的单元并集（只读视图）。
   IntervalCoverage get coverage => _coverage;
 
-  /// 当前已入账集合（只读视图）= [coverage] ∩ `[0, position)`。
+  /// 实际已入账集合（只读视图）。停表时移动过，可能与当前位置截出的覆盖不同。
   IntervalCoverage get credited => _credited;
 
   /// 当前已入账总长（字数 / 页数口径由消费方决定）。
@@ -117,13 +124,30 @@ class ReadUnitLedger {
   }
 
   void _reconcile(int position) {
+    final int? previous = _position;
     _position = position;
-    final IntervalCoverage target = _coverage.clipBelow(position);
-    final List<(int, int)> retracted = _credited.subtract(target);
-    final List<(int, int)> fresh = target.subtract(_credited);
+    if (previous == null ||
+        previous == position ||
+        isRunning?.call() == false) {
+      return;
+    }
+
+    // 新并入的单元始于 previous。前进时只取跨过范围内翻过的部分，回退时
+    // 只撤回该范围里实际记过的部分。全量按当前位置重算会补记或补扣暂停段。
+    final bool forward = position > previous;
+    final IntervalCoverage target = forward
+        ? _credited.replacingRange(previous, position, source: _coverage)
+        : _credited.replacingRange(position, previous);
+    final List<(int, int)> changed = forward
+        ? target.subtract(_credited)
+        : _credited.subtract(target);
     _credited = target;
-    if (retracted.isNotEmpty) onRetract(retracted);
-    if (fresh.isNotEmpty) onCredit(fresh);
+    if (changed.isEmpty) return;
+    if (forward) {
+      onCredit(changed);
+    } else {
+      onRetract(changed);
+    }
   }
 }
 
