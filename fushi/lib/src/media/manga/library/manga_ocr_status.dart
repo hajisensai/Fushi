@@ -221,6 +221,12 @@ List<_OcrUnitCandidate> _ocrUnitCandidates(EpubBookRow row) {
   ];
 }
 
+/// [row] 的全部识别单元（纯计算，不看下没下载）：本地卷一个，在线作品每章一个，按阅读
+/// 顺序（旧到新）——`chapter` 参数的「第几章」就是在这张表里数的。
+List<MangaOcrTarget> mangaOcrUnitTargets(EpubBookRow row) => <MangaOcrTarget>[
+  for (final _OcrUnitCandidate unit in _ocrUnitCandidates(row)) unit.target,
+];
+
 /// 后台 isolate 入口：逐个单元读识别状态，未下载的章回 null。
 Future<List<MangaOcrResultState?>> _probeOcrUnits(List<_OcrUnitProbe> probes) =>
     Future.wait(<Future<MangaOcrResultState?>>[

@@ -20,6 +20,8 @@ import 'package:fushi/src/ops/ctl_media_links_routes.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_mined_import_routes.dart';
+import 'package:fushi/src/ops/ctl_manga_annotation_routes.dart';
+import 'package:fushi/src/ops/ctl_manga_ocr_text_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
@@ -141,6 +143,8 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSrsCtlRoutes(context),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
+    ..._routesOf(buildMangaAnnotationOps(context)),
+    ..._routesOf(buildMangaOcrTextOps(context)),
     ..._routesOf(buildTtsStudioOps(kit)),
     ..._routesOf(buildAudiobookPackageOps(kit)),
     ...buildBookMetadataCtlRoutes(context),

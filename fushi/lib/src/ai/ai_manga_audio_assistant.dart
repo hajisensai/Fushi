@@ -31,6 +31,7 @@ import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_exchange.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
@@ -40,6 +41,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_name_readings.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
@@ -203,17 +205,61 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
   }
 }
 
+/// [path] 能原样发给 AI 的格式；null = 要转 JPEG。
+String? _sendableMime(String path) => switch (p.extension(path).toLowerCase()) {
+  '.jpg' || '.jpeg' => 'image/jpeg',
+  '.png' => 'image/png',
+  '.webp' => 'image/webp',
+  _ => null,
+};
+
+/// 第 [page] 页交给外部 AI 看的图（本机文件）：内容与 [loadMangaAnnotatePageImage] 发给
+/// 服务商的逐字节相同——原样发的那些直接给原文件的路径，缩过 / 重绘过的写进 [cache]
+/// （文件名是内容摘要，同一内容只有一份）。读不出或替换失败返回 null。
+Future<String?> materializeMangaAnnotatePageImage(
+  MangaAnnotateVolume volume,
+  int page, {
+  required Directory cache,
+  List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+}) async {
+  if (page < 0 || page >= volume.payload.images.length) return null;
+  final MokuroImage image = volume.payload.images[page];
+  final File? file = volume.pageFiles[image.url];
+  if (file == null || !await file.exists()) return null;
+  if (_sendableMime(file.path) != null &&
+      mangaAnnotateImageTarget(image.size.width, image.size.height) == null &&
+      !mangaPageHasSubstitutions(image, substitutions)) {
+    return p.normalize(p.absolute(file.path));
+  }
+  final AiChatImage? prepared = await loadMangaAnnotatePageImage(
+    volume,
+    page,
+    substitutions: substitutions,
+  );
+  if (prepared == null) return null;
+  final String extension = switch (prepared.mimeType) {
+    'image/png' => 'png',
+    'image/webp' => 'webp',
+    _ => 'jpg',
+  };
+  final File out = File(
+    p.join(cache.path, '${sha1.convert(prepared.bytes)}.$extension'),
+  );
+  if (!await out.exists()) {
+    await cache.create(recursive: true);
+    final File temporary = File('${out.path}.tmp');
+    await temporary.writeAsBytes(prepared.bytes, flush: true);
+    await temporary.rename(out.path);
+  }
+  return p.normalize(p.absolute(out.path));
+}
+
 ({Uint8List bytes, String mime})? _preparePageImage(
   String path, {
   required bool shrink,
 }) {
   final Uint8List bytes = File(path).readAsBytesSync();
-  final String? mime = switch (p.extension(path).toLowerCase()) {
-    '.jpg' || '.jpeg' => 'image/jpeg',
-    '.png' => 'image/png',
-    '.webp' => 'image/webp',
-    _ => null,
-  };
+  final String? mime = _sendableMime(path);
   if (!shrink && mime != null) return (bytes: bytes, mime: mime);
   // 太大，或格式不在三家共同支持的集合里：缩到长边上限的 JPEG。
   final FittedJpeg? fitted = fitImageLongEdgeAsJpeg(
@@ -268,12 +314,17 @@ class MangaAudioAnnotateSession {
 
   String get bookKey => volume.bookKey;
 
+  /// [ownsVolume] = 调用方已经占着这一卷的读写闸：补换页要再拿同一把锁，只能由它在拿锁
+  /// 之前做（[MangaAudioPageUpdates.settle]），这里只核对。
   static Future<MangaAudioAnnotateSession> open(
     AudioProductionHost appModel,
-    String bookKey,
-  ) async {
+    String bookKey, {
+    bool ownsVolume = false,
+  }) async {
     // 上次卷更新没把页号对完的先补完：拿旧页号的演出稿来看、来改都会错位。
-    if (!await MangaAudioPageUpdates.settle(appModel.database, bookKey)) {
+    if (ownsVolume
+        ? MangaAudioPageUpdates.isBlocked(bookKey)
+        : !await MangaAudioPageUpdates.settle(appModel.database, bookKey)) {
       throw const MangaAudioAnnotateError(kMangaAudioPagesUpdating);
     }
     final MangaAnnotateVolume volume = await loadMangaAnnotateVolume(
@@ -358,6 +409,20 @@ class MangaAudioAnnotateSession {
         for (final int p in pages) volume.payload.images[p].blocks.length,
       ], withRoster: withRoster);
 
+  /// 这一卷此刻「问什么、怎么收回复」（[MangaAnnotateExchange]）：app 请求服务商、
+  /// 外部 AI 经操作取材 / 提交都用它。同一次运行的文字与页图必须使用同一份替换表，不能因
+  /// checkpoint 后系列快照刷新而漂移，所以这里拷一份。
+  MangaAnnotateExchange exchange(SettingMap settings) => MangaAnnotateExchange(
+    payload: volume.payload,
+    script: script,
+    ledger: ledger,
+    seriesRoster: series?.roster ?? const <String, TtsCastCharacter>{},
+    settings: settings,
+    substitutions: List<CastTextSubstitution>.unmodifiable(
+      series?.substitutions ?? const <CastTextSubstitution>[],
+    ),
+  );
+
   MangaAnnotateRunner _runner(
     AiProviderConfig provider,
     AiChatClient client, {
@@ -365,18 +430,9 @@ class MangaAudioAnnotateSession {
     required Future<void> cancelled,
     void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
   }) {
-    // 同一次运行的文字与页图必须使用同一份表，不能因 checkpoint 后系列快照刷新而漂移。
-    final List<CastTextSubstitution> substitutions =
-        List<CastTextSubstitution>.unmodifiable(
-          series?.substitutions ?? const <CastTextSubstitution>[],
-        );
-    return MangaAnnotateRunner(
-      payload: volume.payload,
-      script: script,
-      ledger: ledger,
-      seriesRoster: series?.roster ?? const <String, TtsCastCharacter>{},
-      settings: settings,
-      substitutions: substitutions,
+    final MangaAnnotateExchange exchange = this.exchange(settings);
+    return MangaAnnotateRunner.of(
+      exchange,
       ask: (List<AiChatMessage> messages) => client.complete(
         provider: provider,
         messages: messages,
@@ -385,7 +441,7 @@ class MangaAudioAnnotateSession {
       imageFor: (int page) => loadMangaAnnotatePageImage(
         volume,
         page,
-        substitutions: settings.maskingTable(substitutions),
+        substitutions: exchange.substitutions,
       ),
       providerId: provider.id,
       model: provider.model,
@@ -459,12 +515,46 @@ class MangaAudioAnnotateSession {
       return await body(runner);
     } finally {
       client.close();
-      final List<TtsCastCharacter> found = runner.workingRoster.values.toList();
-      _editSeries((SeriesCastProfile p) => p.learnRoster(found));
-      _collectNameRuby(found);
-      await save();
-      await _saveSeries();
+      await _learnAndSave(runner.exchange);
     }
+  }
+
+  /// OCR 在上次标注之后变过就把旧锚点、旧时间表与旧失败整卷清掉（只改内存里这一份）；
+  /// 返回清没清掉东西。
+  bool resetStale() {
+    final bool annotated =
+        script.lines.isNotEmpty || script.annotatedPages.isNotEmpty;
+    return resetStaleMangaScript(script, ledger, volume.ocrSignature) &&
+        annotated;
+  }
+
+  /// 外部 AI 交回来的一批标注：与 [annotate] 同一套落地（OCR 变过先整卷清掉旧锚点、校验、
+  /// 账本、把认出的人学回系列），只是回复不由 app 去请求。[pages] 是页（0 起）→ 那一页的
+  /// 回复。[dryRun] 走完同一条路但不存盘；一项都没落地时也不存盘。用完这份会话作废。
+  Future<({MangaAnnotateSubmission result, bool reset, bool saved})> submit({
+    String? roster,
+    Map<int, String> pages = const <int, String>{},
+    required SettingMap settings,
+    bool dryRun = false,
+  }) async {
+    final bool reset = resetStale();
+    final MangaAnnotateExchange exchange = this.exchange(settings);
+    final MangaAnnotateSubmission result = exchange.submit(
+      roster: roster,
+      pages: pages,
+    );
+    final bool save = !dryRun && result.anyLanded;
+    if (save) await _learnAndSave(exchange);
+    return (result: result, reset: reset, saved: save);
+  }
+
+  /// 标完一次：认出的人学回系列，演出稿、账本与系列档案一起存。
+  Future<void> _learnAndSave(MangaAnnotateExchange exchange) async {
+    final List<TtsCastCharacter> found = exchange.workingRoster.values.toList();
+    _editSeries((SeriesCastProfile p) => p.learnRoster(found));
+    _collectNameRuby(found);
+    await save();
+    await _saveSeries();
   }
 
   /// 角色表认出之后的「人名读法」一步（拍板 TW9ete_FHX）：本卷页面上注音恰好注在

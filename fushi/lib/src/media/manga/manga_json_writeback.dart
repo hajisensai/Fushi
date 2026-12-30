@@ -22,6 +22,8 @@
 ///      都走它
 ///    - `ocr/manga_ai_ocr_stream.dart` 的大模型回写（[patchMangaJsonPages]）与
 ///      `pdf_text_layer_backfill.dart` 的文字层提取（[writeMangaJsonAtomically]）
+///    - `library/manga_block_text_store.dart` 的 [patchMangaJsonPages]：外部按块改识别文字
+///      （`library.ocr.blocks.set`）与它的撤销
 ///    - `download/manga_download_service.dart` 的 `_download`（章下载完成后写章
 ///      `manga.json`；2026-09-12 起阅读器不再写任何 manga.json——在线几何回填与
 ///      章节引导重写随「先下载再读」一起删除）

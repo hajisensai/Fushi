@@ -131,6 +131,11 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/downloads/:id/import-early': _Change.newRoute,
   'GET /api/admin/audiobook-packages/tasks/:id': _Change.newRoute,
   'POST /api/admin/audiobook-packages/tasks/:id/cancel': _Change.newRoute,
+  // 漫画标注交给外部 AI（`MangaAnnotationOps`）：漫画模块门，提交再过存储只读门。
+  // `library.ocr.blocks.*` 必带 `key`（query / body），本用例不带、三种状态都回同一个 400，
+  // 没有条目。
+  'GET /api/admin/tts/manga/:key/annotation': _Change.newRoute,
+  'POST /api/admin/tts/manga/:key/annotation': _Change.newWriteRoute,
   'GET /api/admin/tts/studio/voices': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/status': _Change.newRoute,
