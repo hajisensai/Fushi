@@ -183,6 +183,7 @@ import 'test_flow/hosted_queue.dart';
 import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
+import 'test_flow/git_objects.dart' show gitCommitsHere;
 import 'test_flow/local_gate_baseline.dart';
 import 'test_flow/local_gate_lock.dart';
 import 'test_flow/local_gate_reads.dart';
@@ -1897,15 +1898,21 @@ typedef GatePrior = ({GateRecord record, List<String> changed});
 /// with a tests / packages result and only documentation changed since.
 GatePrior? _priorFor(String root, String sha, List<GateRecord> records) {
   GatePrior? best;
-  for (final GateRecord r in records.take(30)) {
-    if (!r.items.containsKey('tests') && !r.items.containsKey('packages')) {
-      continue;
-    }
+  final List<GateRecord> able = <GateRecord>[
+    for (final GateRecord r in records.take(30))
+      if (r.items.containsKey('tests') || r.items.containsKey('packages')) r,
+  ];
+  // The head of a PR pushed over since may be gone here.
+  final Set<String> here = gitCommitsHere(root, <String>[
+    for (final GateRecord r in able) r.sha,
+  ]);
+  for (final GateRecord r in able) {
+    if (!here.contains(r.sha)) continue;
     final List<String> changed;
     try {
       changed = gitChangedPathsBetween(root, r.sha, sha);
     } on ProcessException {
-      continue; // The recorded commit is gone.
+      continue; // Its trees are gone.
     }
     if (!changed.every(isGateDocsPath)) continue;
     if (best == null || changed.length < best.changed.length) {

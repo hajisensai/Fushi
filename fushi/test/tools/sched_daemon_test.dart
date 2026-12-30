@@ -4455,10 +4455,29 @@ void main() {
         contains('quarantined after 3 infra failure(s)'),
       );
 
-      // Rest over, the node works again: one trial batch of one unit.
+      // Rest over, but a scheduler that was killed left its trial out: let
+      // go, and ours is the trial (BUG-6929). Two hours off otherwise.
+      final SchedRemoteNodeStore shared = SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      );
+      final String dead = schedTrialClaim(
+        'gone:s1/j1 on r1#1',
+        issuer: 'grant-1xdead.alive',
+      );
+      shared.update((SchedRemoteNodeState s) {
+        s.quarantineUntilUs = 0;
+        expect(
+          s.claimTrial(dead, nowUs: DateTime.now().microsecondsSinceEpoch),
+          isTrue,
+        );
+      });
+
+      // And the node works again: one trial batch of one unit.
       broken = false;
-      d.debugEndQuarantineRest('r1');
       await _until(() => r1.running.isNotEmpty);
+      expect(shared.read().state.trialBy, isNot(dead));
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(r1.batchSizes, <int>[1], reason: 'the trial is one unit');
       expect(r1.running, hasLength(1), reason: 'and the only batch out');

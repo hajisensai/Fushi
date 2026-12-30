@@ -5,8 +5,12 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from git_objects import missing_objects  # noqa: E402
 
 CODE_EXT: tuple[str, ...] = ('.dart', '.rs')
 # meta 键：构建时没收全的目录（逗号分隔，相对仓库根），见 HBK-AUDIT-018
@@ -56,7 +60,11 @@ def git_paths(repo: Path, *args: str) -> list[str] | None:
 
 def changed_files(repo: Path, base: str) -> set[str] | None:
     """当前 worktree（含未提交、未跟踪、删除）相对 base 改过的文件；base 不可用或 git 失败时返回 None（整体降级）。"""
-    if git(repo, 'cat-file', '-e', f'{base}^{{commit}}').returncode != 0:
+    try:
+        # 索引建于的提交可能已被清掉：在部分克隆里直接问 git 要一分钟（tool/git_objects.py）。
+        if missing_objects(str(repo), [base]):
+            return None
+    except subprocess.CalledProcessError:
         return None
     diff: list[str] | None = git_paths(repo, 'diff', '--name-only', '-z', '--no-renames', base)
     untracked: list[str] | None = git_paths(repo, 'ls-files', '-z', '-o', '--exclude-standard')
