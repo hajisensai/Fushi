@@ -173,9 +173,10 @@ void main() {
           ],
           () => const <List<Map<String, Object?>>>[],
         ],
-    // 按宿主过滤写回时的复制，内容来自上面各处。
+    // 按宿主过滤写回时的复制，内容来自上面各处；超出上限不留正文的那份没有写回可给。
     'packages/fushi_cli/lib/src/ops/ai_pending.dart':
         <List<List<Map<String, Object?>>> Function()>[
+          () => const <List<Map<String, Object?>>>[],
           () => const <List<Map<String, Object?>>>[],
         ],
     // 服务端没有写回字幕稿 / 识别文字的操作，写回如实为空，说明里写怎么改文件。
@@ -229,7 +230,7 @@ void main() {
 
   test('每个构造点都登记', () {
     final RegExp site = RegExp(
-      r'(?<!const )(?<!class )\b(?:AiAskTarget|AiPendingItem)\((?!\{)',
+      r'(?<!class )\b(?:AiAskTarget|AiPendingItem)\((?!\{)',
     );
     expect(
       <String, int>{

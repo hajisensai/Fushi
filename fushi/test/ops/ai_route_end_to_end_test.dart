@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/media/manga/reader/manga_stream_ocr_types.dart';
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
@@ -19,6 +20,8 @@ import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
 import 'package:fushi_engine/ai/ai_video_search_assistant.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -55,6 +58,9 @@ import '../helpers/memory_prefs.dart';
 /// 路由、处理器、AI 选择的核对、`AiChatClient` 都是真的，只在 TCP 上换成本机假服务器数请求
 /// （`ai_route_e2e_kit.dart`）。换掉的只有测试机跑不了的东西，逐条写在各自的
 /// [_Case.substitute]。
+///
+/// 每次跑都在 `AiChatClient` 的出口记下（操作，功能），与操作的声明比对：实际用到的都声明
+/// 了，声明的都真的用到——不靠手写的对照表。
 
 /// 一个操作怎么跑。
 class _Case {
@@ -298,6 +304,35 @@ Future<void> _identity(AiRouteE2eEnv env, String uid) async {
   );
 }
 
+VideoSubtitleBackfillService _twoSubtitleBackfill(AiRouteE2eEnv env) =>
+    VideoSubtitleBackfillService(
+      registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[_TwoSubtitles()]),
+      aiReorder: aiSubtitleBackfillReorder(
+        resolveProvider: () =>
+            resolveVideoSearchAiProvider(env.model.prefsRepo),
+      ),
+    );
+
+/// 识别任务归 app 级的注册表，操作一返回就不再有人等它：识别完之后大模型还在逐页重读，
+/// 边读边写库。拆环境（关库、拆 Provider）之前等它们真正收尾。
+void _ocrJobsFinishBeforeDispose(AiRouteE2eEnv env) {
+  final MangaOcrJobRegistry registry = env.container.read(
+    mangaOcrJobRegistryProvider,
+  );
+  final Set<MangaOcrRunningJob> jobs = <MangaOcrRunningJob>{};
+  final StreamSubscription<void> started = registry.changes.listen(
+    (_) => jobs.addAll(registry.all),
+  );
+  env.onDispose(() async {
+    for (final MangaOcrRunningJob job in jobs) {
+      await job.whenStopped;
+      // 观察者流等重读也做完才关。
+      await job.events.drain<void>();
+    }
+    await started.cancel();
+  });
+}
+
 final Map<String, _Case> _cases = <String, _Case>{
   'library.organize.run': _Case(
     setUp: (AiRouteE2eEnv env) async {
@@ -340,6 +375,7 @@ final Map<String, _Case> _cases = <String, _Case>{
   'library.ocr.start': _Case(
     setUp: (AiRouteE2eEnv env) async {
       await env.prefs.setMangaOcrAiMode(MangaAiOcrMode.all.storageKey);
+      _ocrJobsFinishBeforeDispose(env);
       return <String, Object?>{
         ...await _manga(env, recognized: false),
         'engine': MangaOcrEngineId.localOnnx.wireName,
@@ -417,16 +453,23 @@ final Map<String, _Case> _cases = <String, _Case>{
     setUp: (AiRouteE2eEnv env) async {
       await _video(env, 'video/movie', 'Movie');
       await _identity(env, 'video/movie');
-      env.subtitleBackfill = VideoSubtitleBackfillService(
-        registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
-          _TwoSubtitles(),
-        ]),
-        aiReorder: aiSubtitleBackfillReorder(
-          resolveProvider: () =>
-              resolveVideoSearchAiProvider(env.model.prefsRepo),
-        ),
-      );
+      env.subtitleBackfill = _twoSubtitleBackfill(env);
       return <String, Object?>{'bookUid': 'video/movie', 'language': 'ja'};
+    },
+    substitute: '在线字幕来源：要用户的 key，换成固定给两条候选的来源',
+  ),
+  'video.subtitle.fill': _Case(
+    setUp: (AiRouteE2eEnv env) async {
+      await _video(env, 'video/movie', 'Movie');
+      await _identity(env, 'video/movie');
+      env.subtitleBackfill = _twoSubtitleBackfill(env);
+      return <String, Object?>{
+        'language': 'ja',
+        'bookUids': <String>['video/movie'],
+        'generate': false,
+        'ocr': false,
+        'wait': true,
+      };
     },
     substitute: '在线字幕来源：要用户的 key，换成固定给两条候选的来源',
   ),
@@ -502,6 +545,43 @@ void main() {
 
   Matcher fails(String code) =>
       throwsA(isA<CtlFailure>().having((CtlFailure f) => f.code, 'code', code));
+
+  /// 这一次跑里外部 AI 走到「要问 AI」的每一处：从最里层到最外层的操作，与功能键。
+  final List<({List<String?> ops, String? feature})> reached =
+      <({List<String?> ops, String? feature})>[];
+  setUp(() {
+    reached.clear();
+    debugOnExternalAiRequest = (AiCallContext context, AiFeature? feature) =>
+        reached.add((
+          ops: context.opChain.toList(),
+          feature: feature?.storageKey,
+        ));
+  });
+  tearDown(() => debugOnExternalAiRequest = null);
+
+  Set<String> featuresOf(String op) => <String>{
+    for (final OpAiUse use in gates[op]?.uses ?? const <OpAiUse>[]) use.feature,
+  };
+
+  /// 实际用到的功能，沿途每个操作都声明了；声明的也都用到了。[handedOver]：整件事一开始就
+  /// 交给外部 AI 的那些（识别不装重读、字幕不校对）不会走到出口，看它交出去的是哪项功能。
+  void matchesDeclaration(
+    String op, {
+    Iterable<Object?> handedOver = const <Object?>[],
+  }) {
+    for (final ({List<String?> ops, String? feature}) hit in reached) {
+      expect(hit.ops.last, op, reason: '$hit');
+      for (final String? each in hit.ops) {
+        if (each == null || !gates.containsKey(each) && each != op) continue;
+        expect(featuresOf(each), contains(hit.feature), reason: '$hit');
+      }
+    }
+    expect(
+      <Object?>{for (final hit in reached) hit.feature, ...handedOver},
+      featuresOf(op),
+      reason: '$op 声明的功能与真正用到的',
+    );
+  }
 
   /// 真实 IO 都在 `runAsync` 里；界面只有识别要用的导航壳。
   void run(String name, Future<void> Function(AiRouteE2eEnv env) body) {
@@ -579,6 +659,12 @@ void main() {
               reason: jsonEncode(item),
             );
           }
+          matchesDeclaration(
+            op,
+            handedOver: <Object?>[
+              for (final Map<String, Object?> item in pending) item['feature'],
+            ],
+          );
         }
         expect(env.net.aiRequests, 0);
       });
@@ -597,6 +683,13 @@ void main() {
           if (env.net.aiRequests == 0) rethrow;
         }
         await env.until(() => env.net.aiRequests > 0, what: '$op 发出 AI 请求');
+        await env.until(
+          () => <String?>{
+            for (final hit in reached) hit.feature,
+          }.containsAll(featuresOf(op)),
+          what: '$op 声明的功能都用到（已用到 $reached）',
+        );
+        matchesDeclaration(op);
       });
     });
   }

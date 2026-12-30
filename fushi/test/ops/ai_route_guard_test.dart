@@ -59,6 +59,7 @@ void main() {
         'video.player.subtitle.ocr': <String>['assist:mangaOcr'],
         'video.scrape.start': <String>['assist:videoIdentify'],
         'video.subtitle.fetch': <String>['assist:videoSearch'],
+        'video.subtitle.fill': <String>['assist:videoSearch'],
         'video.subtitle.generate': <String>['assist:subtitleProofread'],
       },
     );
@@ -96,6 +97,10 @@ void main() {
         ],
         'video.subtitle.generate': <Map<String, Object?>>[
           <String, Object?>{'proofread': false},
+        ],
+        'video.subtitle.fill': <Map<String, Object?>>[
+          <String, Object?>{'download': false},
+          <String, Object?>{'dryRun': true},
         ],
       };
 
@@ -222,6 +227,9 @@ void main() {
 
   /// 每个建 [AiChatClient] 的地方，外部 AI 从哪些操作走得到；走不到的写理由。新增一处
   /// 会红：先弄清外部 AI 走不走得到，走得到就给那条操作声明 `aiUses`。
+  ///
+  /// 这张表只提醒新增的地方；声明与实际用到的功能对不对得上，由
+  /// `ai_route_end_to_end_test.dart` 真跑操作、在 `AiChatClient` 出口记下来比对。
   const String ui = '只有界面里的人能点到';
   const Map<String, Object> clientSites = <String, Object>{
     'lib/src/ai/ai_manga_audio_assistant.dart#mangaAudio': <String>[
@@ -282,7 +290,7 @@ void main() {
     'packages/fushi_engine/lib/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart#subtitleProofread':
         '互联主机的任务：app 里只有配对设备能建；服务端在 server_ai_route 里核对',
     'packages/fushi_engine/lib/media/video/subtitle/video_subtitle_backfill.dart#videoSearch':
-        <String>['video.subtitle.fetch'],
+        <String>['video.subtitle.fetch', 'video.subtitle.fill'],
     'packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart#mangaOcr':
         <String>['library.ocr.start'],
     'packages/fushi_server/lib/src/commands/subgen_commands.dart#subtitleProofread':

@@ -82,7 +82,9 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 - `provider` 为空表示还没指派，选 API 前要先去设置里配。
 - `estimatedRequests` 算不出来时为空，不编数字。
 
-已选「代理做」而操作的主要工作就是 AI 时，返回 `ai_route_agent`，同样带 `agentPath`，不发请求。
+已选「代理做」而操作的主要工作就是 AI 时，返回 `ai_route_agent`，同样带 `agentPath`，不发请求。一个操作有几项主要工作、其中一项已经定了由外部 AI 做的，也直接返回它，不再问其余几项。
+
+解析时功能级优先：`aiRouteScope=all` 只定没单独定过的功能，不盖过单独定过的。
 
 「代理不能替用户选」这一条，程序只能做到：没有答案就不执行、每次选择都记进操作记录（时间、来源、范围）、设置里可见可改。代理谎称用户选过，程序识别不了，CLI 和 MCP 都一样。MCP 下不可逆或标了强制确认的操作，原有的 app 内确认弹窗仍在。
 
@@ -111,7 +113,7 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 | `collectionOrder` | `library.collection.sort`（`by=ai`） | `library.collection.get` + `library.collection.order` | 已有 |
 | `mediaLinks` | `links.infer`、`library.curate.links.infer`、`library.curate.run` | `links.candidates` + `links.add` / `links.accept` / `links.reject` | 已有 |
 | `videoIdentify` | `video.scrape.start`、`library.curate.run`、`library.curate.scrape.retry` | `video.work.candidates` + `video.work.identify` | 已有 |
-| `videoSearch` | 走补字幕服务自动挑选的操作，实现时逐条核对 | `video.subtitle.search` + `video.subtitle.download` | 已有 |
+| `videoSearch` | `video.subtitle.fetch`、`video.subtitle.fill`（给在线候选排序） | `video.subtitle.search` + `video.subtitle.download` | 已有 |
 | `acquire` | `downloads.ai-session.*` | `video.discovery.search` / `resources` / `acquire`、`online.discovery.search` / `acquire` | 已有 |
 | `srsTemplate` | 无 | 读写可视化布局与字段说明 | 现有 `srs.model.templates*` 只有 HTML 模板，**要补** 可视化布局 |
 | `srsNoteField` | 无 | `srs note` + `srs set-field` | 已有 |
@@ -138,13 +140,13 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 
 1. 照常跑规则部分，不发 AI 请求。
 2. 规则判不出来、原本要问 AI 的每一项，放进结果的 `aiPending`：功能键、要判断什么、判断所需的输入（候选、标题等，与原本发给提供商的内容同源）、用哪个操作写回。
-3. 外部 AI 逐项判断后用写回操作提交。写回成功的项自动移除；判断完不用改的（保持原样、规则结果就是对的）用 `ai.pending.done` 说一声。
+3. 外部 AI 逐项判断后用写回操作提交。真正写进去了的项自动移除：批量写回逐条被拒时照样返回成功，所以看结果里生效的条目（本来就是那样的也算），被钉住、被否决、排队未生效的不算；判断完不用改的（保持原样、规则结果就是对的、候选里没有）用 `ai.pending.done` 说一声。
 
-`aiPending` 只带第一页（50 项、64 KB 以内），并列的 `aiPendingInfo` 给出总数、续读位置与提示词（同一段提示词只给一份，各项用编号引用），其余用 `ai.pending.list` 续读。一次调用最多留 1000 项、8 MB 正文，超出的只计数（`notKept`），编排器照样按没做完处理，下一趟会重新交出来。只在内存里，重启即清空。
+`aiPending` 只带第一页（50 项、64 KB 以内），并列的 `aiPendingInfo` 给出总数、续读位置与提示词（同一段提示词只给一份，各项用编号引用），其余用 `ai.pending.list` 续读。一次调用最多留 1000 项、8 MB 正文，超出的只计数（`notKept`，同一问只计一次，写回答掉的减掉），编排器照样按没做完处理，下一趟会重新交出来。只在内存里，重启即清空；最多留最近 32 份，任务的状态操作还拿着的不淘汰。
 
 写回操作在交出去的那一处按宿主的操作目录过滤：引擎共用的流程按 app 的操作写，服务端没有的去掉；一条都不剩时换成服务端给这项功能登记的那套，或写明做不了的理由。
 
-**交出去不等于做完**：编排器（库管家）对交出去的条目不推进水位、不写建议。写回之后下一趟自然不再是待办；「放着不动」在库里看不出来的（合集归属、视频摆放）记进库管家状态，下一趟不再问。
+**交出去不等于做完**：编排器（库管家）对交出去的条目不推进水位、不写建议。写回之后下一趟自然不再是待办；`ai.pending.done` 等同「问过 AI，它没认出来 / 保持原样」，由提问的流程落成与自己问 AI 时同样的结论：作品身份、书、游戏留待确认、自动路径不再问，关联记「不相关」裁决，合集归属进进度，摆放记「没问题」。这些结论不挂在哪家提供商名下，换成用 API 之后也不再付费重问。落账失败就不算答完；撤销把结论一并收回，已经收不回的（整理已经据此推进）如实报失败。
 
 后台任务型操作（`video.scrape.start`、`library.curate.run`）的 `aiPending` 从各自的状态操作里取，任务结束后仍能读到。`primary` 操作没有规则部分，直接返回 `ai_route_agent` 并指向读写操作。
 
@@ -171,8 +173,8 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 - 每个 `AiFeature` 必须登记代理路径或「做不了」的理由，路径里的操作 id 必须真实存在。用不带默认分支的 `switch` 写，漏了编译不过。
 - `aiUses` 里的键必须是 `AiFeature` 的键。
 - 提供商只经 `resolveAiFeatureProvider` / `configuredAiFeatureProvider` 取，除解析器外不得直接调用 `aiFeatureAssignments.resolve(...)` / `configured(...)`。
-- 每个建 `AiChatClient` 的地方登记外部 AI 从哪些操作走得到（或为什么走不到），登记的操作必须声明了那项功能。
-- 从代理来源触发、没有声明却走到 `AiChatClient` 的，运行时抛错；中途被「问不到 AI 就退回规则」的 catch 吞掉也不算数，路由返回前会重新抛出，后台任务里的另记进错误日志；测试把每个声明了 `aiUses` 的操作都跑一遍，断言未选择时请求数为 0。
+- 运行时比对：测试以外部来源把每个声明了 AI 的操作真跑一遍，在 `AiChatClient` 出口记下（操作，功能），与声明逐一核对，多了少了都红。每个建 `AiChatClient` 的地方另外登记外部 AI 从哪些操作走得到（或为什么走不到）。
+- 从代理来源触发、没有声明却走到 `AiChatClient` 的，运行时抛错；中途被「问不到 AI 就退回规则」的 catch 吞掉也不算数，每个替外部 AI 起执行的入口（路由、服务端代调、AI 下载会话的后续动作）返回前都会报 `ai_route_undeclared`：说明规则那部分可能已经生效、不要重试，带上结果与撤销记录。一次漏声明只算在它自己和外层头上，不连累同一趟里的其他内层调用。后台任务里的记进错误日志；测试把每个声明了 `aiUses` 的操作都跑一遍，断言未选择时请求数为 0。
 
 ## 分批
 
