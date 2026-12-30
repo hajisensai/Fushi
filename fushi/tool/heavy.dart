@@ -116,7 +116,8 @@ import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
-import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedGuestWork, SchedWork;
+import 'sched/sched_work.dart'
+    show SchedAnalyzeWork, SchedGuestWork, SchedTestWork, SchedWork;
 import 'test_flow/bounded_log.dart';
 import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
@@ -933,13 +934,18 @@ class _Heavy {
     // The local batches compile the app against this tree's patched packages
     // and strings.g.dart (_localTreeReady). The native libraries are the
     // local executor's own first step (sched_local_runner.dart prepare).
-    final int gen = await _localTreeReady();
+    final int gen = await _localTreeReady(hookDownloads: false);
     if (gen != 0) return gen;
+    // What the build hooks here cannot download, another machine may have:
+    // the run goes there, and none of it here, where it would hang.
+    final int hooks = await _hookDownloads(_repoRoot);
+    if (hooks != 0 && !await _runsElsewhere(entry, t)) return hooks;
     final String runId = schedRunId();
     final Directory out = Directory('$_repoRoot/.codex-test/dist/$runId');
     stderr.writeln(
       'heavy: submitting this test run to the scheduler as a job other '
-      'machines may share (dist_test.dart ${t.distArgs.join(' ')})',
+      'machines ${hooks == 0 ? 'may share' : 'run; not this one'} '
+      '(dist_test.dart ${t.distArgs.join(' ')})',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -956,6 +962,7 @@ class _Heavy {
           coverage: t.coverageOut != null,
           coverageOut: t.coverageOut,
           remoteAllowed: true,
+          noLocal: hooks != 0,
           localBookMb: need.bookedMb,
           localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
@@ -978,6 +985,36 @@ class _Heavy {
     _record(o.where, o.queued, code, ran: sw.elapsed - o.queued);
     _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
     return code;
+  }
+
+  /// Whether another machine could run [t] at all, free or not.
+  Future<bool> _runsElsewhere(SchedEntry entry, HeavyOffloadTest t) async {
+    if (entry.off != null) return false;
+    try {
+      final Set<String> nodes = (await entry.client.placeable(
+        SchedPlaceableRequest(
+          kind: SchedJobKind.test,
+          works: <SchedWork>[
+            SchedTestWork(
+              package: t.package,
+              flutterArgs: t.flutterArgs,
+              concurrency: t.concurrency,
+              coverage: t.coverageOut != null,
+              memScope: remoteTestMemScope,
+            ),
+          ],
+          capMb: need.capMb,
+          flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+        ),
+      )).single;
+      stderr.writeln(
+        'heavy: ${nodes.isEmpty ? 'no other machine could run it either' : 'left to the other machines (${(nodes.toList()..sort()).join(', ')})'}',
+      );
+      return nodes.isNotEmpty;
+    } on SchedFailed catch (e) {
+      stderr.writeln('heavy: cannot ask where else it could run ($e)');
+      return false;
+    }
   }
 
   Future<int> _single(SchedEntry entry, HeavyOffload o) async {
@@ -1409,7 +1446,10 @@ class _Heavy {
   /// or [kHeavyCannotStartExit]: a failed step's own code is not passed
   /// through, since 1 would read as a red verdict of the command that never
   /// started.
-  Future<int> _localTreeReady() async {
+  ///
+  /// [hookDownloads]: also what the build hooks here download; off for a run
+  /// that other machines may do without them ([_offloadTest]).
+  Future<int> _localTreeReady({bool hookDownloads = true}) async {
     final String? root = checkout;
     if (root == null) return 0;
     if (File('$root/fushi/tool/patched_pub.dart').existsSync()) {
@@ -1422,7 +1462,7 @@ class _Heavy {
         return kHeavyCannotStartExit;
       }
     }
-    final int hooks = await _hookDownloads(root);
+    final int hooks = hookDownloads ? await _hookDownloads(root) : 0;
     return hooks != 0 ? hooks : _i18nIfNeeded(root);
   }
 
@@ -1449,7 +1489,7 @@ class _Heavy {
     );
     if (code == 0) return 0;
     stderr.writeln(
-      'heavy: not running $label: its build hooks would wait for the '
+      'heavy: not running $label here: its build hooks would wait for the '
       'download that just failed',
     );
     return kHeavyCannotStartExit;

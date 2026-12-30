@@ -77,25 +77,31 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 #### Dart 测试的各种写法（2026-12-30）
 
-- **登记源**：`flutter test` / `dart test` 在 `heavy_commands.dart`，其余写法（`dart run test:test`、`dart test/a_test.dart`、`flutter pub run test`……）和它们能站在后面的包装、shell 都在 `fushi/tool/test_flow/heavy_dart_test.dart`，生成进 `heavy_commands.json` 与下表。单独一个文件是因为调度器守护进程从 `heavy_commands.dart` 编出来、改它就动行为哈希，而写法只到 `heavy.dart` 为止，守护进程看不到。
+- **登记源**：`flutter test` / `dart test` 在 `heavy_commands.dart`，其余写法（`dart run test:test`、`dart test/a_test.dart`、`flutter pub run test`……）、它们能站在后面的程序（`timeout`、`env`、`nohup`、`xargs`……，连同各自带值的选项）和收文本的 shell 都在 `fushi/tool/test_flow/heavy_dart_test.dart`，生成进 `heavy_commands.json` 与下表。不是数据、写在解析器（`tool/claude_hooks/shell_segments.mjs`、`shell_inner.mjs`）里的只有 shell 自己的语法：关键字、赋值、重定向（含紧贴与在前）、续行、`case`、函数、heredoc、`<<<`、管道。单独一个文件是因为调度器守护进程从 `heavy_commands.dart` 编出来、改它就动行为哈希，而写法只到 `heavy.dart` 为止，守护进程看不到。
 - **什么算测试文件**：文件名以 `_test.dart` 结尾、且不是 `kHeavyDartClients` 里的工具（`dist_test.dart`）。仓库里别处再出现这样命名的可执行工具，守卫会红。
-- **与 `dart test` 同义的**，`heavy.dart` 一开头就换成同参数的 `dart test`，之后记账、能否外包、结果缓存、挑 runner、判绿（实际执行数）都只看这一种写法。带了会改变运行的选项（`--define` 等）时不换，按测试记账、原样跑。
+- **与 `dart test` 同义的**，`heavy.dart` 一开头就换成同参数的 `dart test`，之后记账、能否外包、结果缓存、挑 runner、判绿（实际执行数）都只看这一种写法。所以在 `fushi/` 这类 Flutter 包里敲 `dart run test:test`，会和直接敲 `dart test` 一样退 64，提示改用 `flutter test`。带了会改变运行的选项（`--define` 等）时不换，按测试记账、原样跑。
 - **直接执行测试文件的**（`dart [run] x_test.dart`）按测试记账、排队，但**原样执行**：参数、退出码、没有 runner（没有并发、超时、`dart_test.yaml`、`@TestOn`）都保留，不偷偷换成 `dart test`。代价是退出码 0 不说明跑了几条，所以不外包、不进绿结果缓存，开跑时打一行说明；要判绿请用 `dart test <文件>`。
-- **变量、`xargs`、`for` 循环里的**，hook 看不到展开后的样子，就把 `heavy_exec.mjs` 放在原位，运行时按真实参数再判，不是重活就原样执行。
-- **代理自己写的脚本**（不在仓库脚本登记表里、不属于别的仓库）里直接起测试 / 分析 / 构建的，hook 拒绝并指出第几行；脚本里写 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。
-- **认不出的**：整条命令都在一个变量里（`$CMD`）、`eval`、Python / Node 等程序自己起的子进程、`Start-Process`、先 `dart compile` 再跑产物。
+- **变量、`xargs`、`for` 循环里的**，hook 看不到展开后的样子，就把 `heavy_exec.mjs` 放在原位，运行时按真实参数再判，不是重活就原样执行。只有 `dart` 的文件名本身含变量才算看不到：`$W/tool/heavy.dart`、`$S/probe.dart` 按文件名直接判，`dart $P tool/x.dart` 里的 `$P` 当作选项。
+- **代理自己写的脚本**（不在仓库脚本登记表里、不属于别的仓库）里直接起测试 / 分析 / 构建的，hook 拒绝并指出第几行，同一条命令里先 `cat > x.sh <<EOF` / `tee x.sh <<EOF` 再跑的也算；脚本里写 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。
+- **认不出的**（都会直接跑，不排队；要用就自己在前面写 `dart tool/heavy.dart --`）：
+  - 文本不在命令行上：整条命令在一个变量里（`$CMD`、`eval "$CMD"`）、`bash < x.sh`、`cat x.sh | bash`、经 `sed` 等加工后再管给 shell、`bash < <(…)`、`pwsh -EncodedCommand`、`$(…)` 拼出来的命令、`d"ar"t` 这类拆开写的程序名。
+  - 没登记的包装：`parallel`、`systemd-run`、`prlimit`、`chrt`、`doas`、`su -c`、`script -c`、`tmux` / `screen`、`busybox`、`setarch`、`cgexec`、`firejail`、`entr`、`watchexec`、`git bisect run`、`git rebase --exec`、`trap`、`wsl`、`fvm exec` / `fvm spawn`、`puro`、`mise`。要认就在 `kHeavyWrappers` / `kHeavyShells` 加一项，并在样例表加一行。
+  - 没登记的写法：`flutter packages pub run test`、`dart pub global run test`、`pub run test`、`dartvm`、`dart run <包>:<名字>`、名字不以 `_test.dart` 结尾的测试入口（`dart test/run_all.dart`）、`flutter run -t <测试>`、`patrol`、`very_good`、不带 `--` 的 `melos exec`。
+  - 别的程序自己起的子进程（Python / Node / `make`）、PowerShell 的 `Start-Process` / `Invoke-Expression`、先 `dart compile` 再跑产物。
+  - 关调度器的 `Set-Item env:FUSHI_HEAVY off`、`FUSHI_HEAVY=$X` 不会被拒。
+  - 别的机器上的不归这里管：`ssh host …`、`docker run …`。
 - **为什么不在 dart 入口再设一道**：代理 PATH 上的 `dart` 是装好的 SDK，不是本仓的 SDK 条目，而条目明确不写装好的 SDK；CI 反而把条目放在 PATH 最前，`bin/cache/dart-sdk/bin/dart` 与 IDE 又绕过入口脚本——该拦的拦不到，拦到的是不该拦的。各包 `dart_test.yaml` 不能执行代码，直接执行测试文件时也不读它。改 `test_core` 能看见每个测试进程，但要给它维护一份补丁，五端与 CI、worker、IDE 的每次测试都经过它，而此时 VM 与编译的内存已经花掉，只能中止、不能排队。
-- **守卫**：`tool/claude_hooks/heavy_spellings.json` 是全部已知写法与应有结论，hook（`require_heavy_lease.test.mjs`）和 `heavy.dart`（`heavy_commands_test.dart`）各自对它断言；从登记源删掉任何一种写法、包装或 shell 都会红。同一个 Dart 守卫还扫仓库脚本、melos 脚本、文档与 `.claude/agents` 里教人直接跑的写法。
+- **守卫**：`tool/claude_hooks/heavy_spellings.json` 是登记过的写法与应有结论（不是全部可能的写法，见上一条「认不出的」），hook（`require_heavy_lease.test.mjs`）和 `heavy.dart`（`heavy_commands_test.dart`）各自对它断言；从登记源删掉任何一种写法、包装、shell，或它们的任何一个选项，都会红。同一个 Dart 守卫还扫仓库脚本、melos 脚本、文档与 `.claude/agents` 里教人直接跑的写法。
 
 #### `dart test` 卡在 build hooks（BUG-6921）
 
 `dart test` / `flutter test` / `dart run` 开跑前先跑当前包依赖到的 build hooks。pdfium_dart 与 sqlite3 的 hook 各从 GitHub 下一个库，**下载没有时限**，hooks_runner 的 5 分钟只管它自己的锁；连接停住时屏幕上只有「Running build hooks」。只看当前包的依赖：`fushi_cli`、`fushi_layout` 等没有这两个库，`fushi_engine`、`fushi_server` 两个都有，`fushi_core`、`fushi_dictionary` 等只有 sqlite3。
 
-`heavy.dart` 在排队之前先备好它们（`worktree_seed.dart hooks --fetch`）：机器缓存 → 兄弟 worktree → 自己下，30 秒没有数据就停，校验 sha256 后存进机器缓存，之后每个 worktree 都是拷贝。下不来就不开跑（没能开始的退出码，不算测试红），打出地址、原因和可以手工放文件的位置。CI、worker 与 off 模式不走这一步，仍由 hook 自己下。
+`heavy.dart` 在排队之前先备好它们（`worktree_seed.dart hooks --fetch`）：机器缓存 → 兄弟 worktree → 自己下，30 秒没有数据就停，校验 sha256 后存进机器缓存，之后每个 worktree 都是拷贝。下不来就不在本机跑：能外包且另有机器跑得了的，整份交给别的机器（本机一批都不接，否则会卡住）；没有别的机器、或只能在本机跑的，不开跑（没能开始的退出码 127，不算测试红）。两种都打出地址、原因和可以手工放文件的位置。CI、worker 与 off 模式不走这一步，仍由 hook 自己下。
 
 #### 不许手敲绕过
 
-`FUSHI_HEAVY=off`（以及手工设 `FUSHI_HEAVY_LEASE`、`DIST_CHECKOUT`，或对本仓工具设 `CI=true`）写在命令里——前缀、`env`、`export`、`$env:`、`bash -c` 里——而那条命令是重活时，hook 直接拒绝并给出替代。会话本身的环境（CI、worker、用户自己设的）不受影响。合法用途只剩三处：CI 与 worker 脚本自己设、父进程给子进程的租约、调度器测试在测试内部给被测代码传环境（`heavy_entry_fixture.dart`、`SchedClient.connect(environment: …)`）。替代办法：重跑绿的用 `--no-cache`；不想久等用 `--wait-max-min=N`；卡住或连不上调度器就把 `--status` 写进回报。
+`FUSHI_HEAVY=off`（以及手工设 `FUSHI_HEAVY_LEASE`、`DIST_CHECKOUT`，或对本仓工具设 `CI=true`）写在命令里——前缀、`env`、`export`、`$env:`、`bash -c` 里——而那条命令是重活、是 `heavy.dart` 等客户端或 `node …/heavy_exec.mjs` 时，hook 直接拒绝并给出替代。会话本身的环境（CI、worker、用户自己设的）不受影响。合法用途只剩三处：CI 与 worker 脚本自己设、父进程给子进程的租约、调度器测试在测试内部给被测代码传环境（`heavy_entry_fixture.dart`、`SchedClient.connect(environment: …)`）。替代办法：重跑绿的用 `--no-cache`；不想久等用 `--wait-max-min=N`；卡住或连不上调度器就把 `--status` 写进回报。
 
 <!-- heavy-commands:begin（由 fushi/tool/gen_heavy_commands.dart 生成，勿手改） -->
 
@@ -111,18 +117,18 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 | `cargo build / b / test / t / bench / nextest / ndk` | native | 改写进调度器；build / b 不带 -r / --release / --profile=release、test / t / nextest 带名字过滤且不带 -r的不动 |
 | `cmake --build` | native | 改写进调度器 |
 | `ctest` | native | 改写进调度器；带 -R 等定向参数的不动 |
-| `dart run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑 |
-| `dart run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑 |
-| `dart pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑 |
-| `dart pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑 |
-| `flutter pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑 |
-| `flutter pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑 |
+| `dart run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `flutter pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `flutter pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
 | `dart run coverage:test_with_coverage` | test | 改写进调度器 |
 | `dart pub global run coverage:test_with_coverage` | test | 改写进调度器 |
 | `flutter drive` | build | 改写进调度器 |
 | `dart [run] <文件>_test.dart`（`dist_test.dart` 是工具，不算） | test | 改写进调度器；原样执行、不记绿 |
 
-上表的命令站在这些后面也认：包装 `xargs`、`find`、`nice`、`ionice`、`stdbuf`、`setsid`、`winpty`、`unbuffer`、`caffeinate`、`sudo`、`watch`、`taskset`、`flock`、`strace`、`melos`、`ensure_native_libs.dart`；交给 shell 的文本 `bash -c`、`sh -c`、`zsh -c`、`dash -c`、`powershell -command`、`pwsh -command`、`cmd /c`；命令替换 `$(…)` 与反引号、PowerShell 的 `{…}`、`fvm`、`env` / `timeout` / `nohup` 等前缀。`dart` 或文件写在变量里的，运行时展开后再判。
+上表的命令站在这些后面也认：包装 `timeout`、`gtimeout`、`env`、`time`、`nohup`、`exec`、`command`、`eval`、`xargs`、`find`、`nice`、`ionice`、`stdbuf`、`setsid`、`winpty`、`unbuffer`、`caffeinate`、`sudo`、`watch`、`taskset`、`flock`、`strace`、`melos`、`ensure_native_libs.dart`；交给 shell 的文本 `bash -c`、`sh -c`、`zsh -c`、`dash -c`、`powershell -command`、`pwsh -command`、`cmd /c` / `cmd //c` / `cmd /k` / `cmd //k`、`env -S` / `env --split-string`（`bash`、`sh`、`zsh`、`dash` 还认合写的选项 `-xec`、heredoc、`<<<` 和 `echo … |`）；以及 `fvm`、命令替换 `$(…)` 与反引号、PowerShell 的 `(…)` 与 `{…}`。`dart` 或测试文件的文件名写在变量里的，运行时展开后再判。
 
 | 脚本 | 怎么进调度器 | 说明 |
 |---|---|---|

@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_remote.dart';
 import '../../tool/test_flow/dist_plan.dart' show distHostPlatform;
 import '../../tool/test_flow/heavy_budget.dart';
 
@@ -119,11 +120,19 @@ class HeavyEntryFixture {
   }
 
   /// [budgetMb]: this machine's budget there; null: none (slots alone).
-  Future<SchedDaemon> startDaemon({int slots = 2, int? budgetMb}) async {
+  /// [remotes]: the other machines it has; none by default.
+  Future<SchedDaemon> startDaemon({
+    int slots = 2,
+    int? budgetMb,
+    List<SchedRemote> remotes = const <SchedRemote>[],
+  }) async {
     final SchedDaemon d = SchedDaemon(
       stateDir: Directory('${tmp.path}/heavy/sched'),
       environment: env,
-      remotes: (String _) => const <Never>[],
+      remotes: (String _) => <SchedRemoteEntry>[
+        for (final SchedRemote r in remotes)
+          SchedRemoteEntry(name: r.name, spec: r.name, make: () => r),
+      ],
       localSlots: slots,
       budgetUnlimited: budgetMb == null,
       localBudgetMb: budgetMb,

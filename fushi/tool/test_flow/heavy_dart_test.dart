@@ -7,7 +7,10 @@
 //     it books by [heavyNeedOf] and runs as typed;
 //   * the hook tool/claude_hooks/require_heavy_lease.mjs reads the same data
 //     from heavy_commands.json (`dart tool/gen_heavy_commands.dart`), with
-//     the wrappers a run can stand behind ([kHeavyWrappers], [kHeavyShells]);
+//     every program a run can stand behind ([kHeavyWrappers]) and every shell
+//     that can be told it ([kHeavyShells]). What is not data is the shells'
+//     own grammar (tool/claude_hooks/shell_segments.mjs, shell_inner.mjs):
+//     keywords, assignments, redirections, `case`, heredocs, `|`;
 //   * the table in docs/agent/heavy-lease.md, written by the same tool;
 //   * tool/claude_hooks/heavy_spellings.json lists the known spellings with
 //     the verdict each must get; heavy_commands_test.dart and
@@ -106,8 +109,10 @@ class HeavyWrapper {
   const HeavyWrapper({
     this.valueOptions = const <String>{},
     this.after = const <String>{},
+    this.asks = const <String>{},
     this.skip = 0,
     this.input = false,
+    this.line = false,
   });
 
   /// Its options that take the next word as their value.
@@ -116,20 +121,44 @@ class HeavyWrapper {
   /// The command starts after one of these words; empty: after its options
   /// and [skip] more words.
   final Set<String> after;
+
+  /// With one of these it runs nothing: `command -v dart`.
+  final Set<String> asks;
   final int skip;
 
   /// It appends words of its input: the command may be without its file.
   final bool input;
 
+  /// One quoted word is a command line it gives to a shell.
+  final bool line;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'valueOptions': valueOptions.toList()..sort(),
     'after': after.toList()..sort(),
+    'asks': asks.toList()..sort(),
     'skip': skip,
     'input': input,
+    'line': line,
   };
 }
 
+const HeavyWrapper _timeout = HeavyWrapper(
+  valueOptions: <String>{'-k', '-s', '--kill-after', '--signal'},
+  skip: 1,
+);
+
 const Map<String, HeavyWrapper> kHeavyWrappers = <String, HeavyWrapper>{
+  'timeout': _timeout,
+  // Homebrew's coreutils.
+  'gtimeout': _timeout,
+  'env': HeavyWrapper(valueOptions: <String>{'-u', '-C', '--unset', '--chdir'}),
+  'time': HeavyWrapper(
+    valueOptions: <String>{'-f', '-o', '--format', '--output'},
+  ),
+  'nohup': HeavyWrapper(),
+  'exec': HeavyWrapper(valueOptions: <String>{'-a'}),
+  'command': HeavyWrapper(asks: <String>{'-v', '-V'}),
+  'eval': HeavyWrapper(line: true),
   'xargs': HeavyWrapper(
     valueOptions: <String>{'-I', '-n', '-P', '-L', '-s', '-a', '-d', '-E'},
     input: true,
@@ -146,25 +175,75 @@ const Map<String, HeavyWrapper> kHeavyWrappers = <String, HeavyWrapper>{
   'unbuffer': HeavyWrapper(),
   'caffeinate': HeavyWrapper(),
   'sudo': HeavyWrapper(valueOptions: <String>{'-u', '-g'}),
-  'watch': HeavyWrapper(valueOptions: <String>{'-n'}),
+  'watch': HeavyWrapper(valueOptions: <String>{'-n'}, line: true),
   'taskset': HeavyWrapper(skip: 1),
   'flock': HeavyWrapper(valueOptions: <String>{'-w', '-E'}, skip: 1),
   'strace': HeavyWrapper(valueOptions: <String>{'-o', '-e', '-p', '-s'}),
   // `melos exec -- "flutter test"`, one run per package.
-  'melos': HeavyWrapper(after: <String>{'--'}),
+  'melos': HeavyWrapper(after: <String>{'--'}, line: true),
   // Makes the native libraries match and runs the rest; no scheduler in it.
   'ensure_native_libs.dart': HeavyWrapper(after: <String>{'--'}),
 };
 
-/// Shells that take commands as text: the options the text follows.
-const Map<String, List<String>> kHeavyShells = <String, List<String>>{
-  'bash': <String>['-c', '-lc', '-ec', '-ic', '-xc', '-euc', '-exc', '-cx'],
-  'sh': <String>['-c', '-lc', '-ec', '-xc', '-euc'],
-  'zsh': <String>['-c', '-lc', '-ec'],
-  'dash': <String>['-c', '-ec'],
-  'powershell': <String>['-command', '-c'],
-  'pwsh': <String>['-command', '-c'],
-  'cmd': <String>['/c', '/k'],
+/// A program that is given commands as text.
+class HeavyShell {
+  const HeavyShell(
+    this.text, {
+    this.valueOptions = const <String>{},
+    this.clusters = false,
+    this.abbreviated = false,
+    this.reads = false,
+  });
+
+  /// The options the text follows.
+  final Set<String> text;
+
+  /// Its options that take the next word as their value.
+  final Set<String> valueOptions;
+
+  /// Several one-letter options may be one word: `-xec`.
+  final bool clusters;
+
+  /// Any beginning of an option's name is the option: `-Com`. What the text
+  /// then is written in is PowerShell.
+  final bool abbreviated;
+
+  /// Without a script it runs what it reads: a heredoc, `<<<`, a pipe.
+  final bool reads;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'text': text.toList(),
+    'valueOptions': valueOptions.toList()..sort(),
+    'clusters': clusters,
+    'abbreviated': abbreviated,
+    'reads': reads,
+  };
+}
+
+const HeavyShell _posixShell = HeavyShell(
+  <String>{'-c'},
+  valueOptions: <String>{'-o', '+o'},
+  clusters: true,
+  reads: true,
+);
+const HeavyShell _powershell = HeavyShell(<String>{
+  '-command',
+}, abbreviated: true);
+
+const Map<String, HeavyShell> kHeavyShells = <String, HeavyShell>{
+  'bash': _posixShell,
+  'sh': _posixShell,
+  'zsh': _posixShell,
+  'dash': _posixShell,
+  'powershell': _powershell,
+  'pwsh': _powershell,
+  // Git Bash turns `/c` into a path: `//c` is what reaches cmd.exe as `/c`.
+  'cmd': HeavyShell(<String>{'/c', '//c', '/k', '//k'}),
+  // `env -S "A=1 dart test"`: a command line in one word.
+  'env': HeavyShell(
+    <String>{'-S', '--split-string'},
+    valueOptions: <String>{'-u', '-C', '--unset', '--chdir'},
+  ),
 };
 
 /// What [kHeavyTestForms] and the rest are in heavy_commands.json.
@@ -176,7 +255,10 @@ Map<String, Object?> heavyDartTestsJson() => <String, Object?>{
     for (final MapEntry<String, HeavyWrapper> e in kHeavyWrappers.entries)
       e.key: e.value.toJson(),
   },
-  'shells': kHeavyShells,
+  'shells': <String, Object?>{
+    for (final MapEntry<String, HeavyShell> e in kHeavyShells.entries)
+      e.key: e.value.toJson(),
+  },
 };
 
 /// The Dart tests a command line starts by one of these ways.
@@ -291,7 +373,28 @@ List<String> heavyCanonicalCommand(List<String> argv) =>
 /// What [argv] books: classifyHeavyCommand, with every way above known.
 HeavyNeed heavyNeedOf(List<String> argv) {
   final HeavyDartTest? test = heavyDartTestOf(argv);
-  return test == null ? classifyHeavyCommand(argv) : heavyNeedFor(test.kind);
+  return test == null
+      ? classifyHeavyCommand(_verbFirst(argv))
+      : heavyNeedFor(test.kind);
+}
+
+/// [argv] without the options in front of the verb of `dart` / `flutter` that
+/// have a value: `flutter -d linux test` is a `test`, not a `linux`.
+List<String> _verbFirst(List<String> argv) {
+  if (argv.isEmpty) return argv;
+  final int at = _tool(argv.first) == 'fvm' ? 1 : 0;
+  if (at >= argv.length) return argv;
+  if (!const <String>{'dart', 'flutter'}.contains(_tool(argv[at]))) return argv;
+  int i = at + 1;
+  final List<String> kept = <String>[];
+  while (i < argv.length && argv[i].startsWith('-')) {
+    if (kHeavyDartValueOptions.contains(argv[i])) {
+      i += 2;
+    } else {
+      kept.add(argv[i++]);
+    }
+  }
+  return <String>[...argv.take(at + 1), ...kept, ...argv.skip(i)];
 }
 
 /// Whether [argv] runs the build hooks of what its package depends on first:

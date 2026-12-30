@@ -354,6 +354,95 @@
       "-d"
     ],
     "wrappers": {
+      "timeout": {
+        "valueOptions": [
+          "--kill-after",
+          "--signal",
+          "-k",
+          "-s"
+        ],
+        "after": [],
+        "asks": [],
+        "skip": 1,
+        "input": false,
+        "line": false
+      },
+      "gtimeout": {
+        "valueOptions": [
+          "--kill-after",
+          "--signal",
+          "-k",
+          "-s"
+        ],
+        "after": [],
+        "asks": [],
+        "skip": 1,
+        "input": false,
+        "line": false
+      },
+      "env": {
+        "valueOptions": [
+          "--chdir",
+          "--unset",
+          "-C",
+          "-u"
+        ],
+        "after": [],
+        "asks": [],
+        "skip": 0,
+        "input": false,
+        "line": false
+      },
+      "time": {
+        "valueOptions": [
+          "--format",
+          "--output",
+          "-f",
+          "-o"
+        ],
+        "after": [],
+        "asks": [],
+        "skip": 0,
+        "input": false,
+        "line": false
+      },
+      "nohup": {
+        "valueOptions": [],
+        "after": [],
+        "asks": [],
+        "skip": 0,
+        "input": false,
+        "line": false
+      },
+      "exec": {
+        "valueOptions": [
+          "-a"
+        ],
+        "after": [],
+        "asks": [],
+        "skip": 0,
+        "input": false,
+        "line": false
+      },
+      "command": {
+        "valueOptions": [],
+        "after": [],
+        "asks": [
+          "-V",
+          "-v"
+        ],
+        "skip": 0,
+        "input": false,
+        "line": false
+      },
+      "eval": {
+        "valueOptions": [],
+        "after": [],
+        "asks": [],
+        "skip": 0,
+        "input": false,
+        "line": true
+      },
       "xargs": {
         "valueOptions": [
           "-E",
@@ -366,8 +455,10 @@
           "-s"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": true
+        "input": true,
+        "line": false
       },
       "find": {
         "valueOptions": [],
@@ -377,16 +468,20 @@
           "-ok",
           "-okdir"
         ],
+        "asks": [],
         "skip": 0,
-        "input": true
+        "input": true,
+        "line": false
       },
       "nice": {
         "valueOptions": [
           "-n"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "ionice": {
         "valueOptions": [
@@ -394,8 +489,10 @@
           "-n"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "stdbuf": {
         "valueOptions": [
@@ -404,32 +501,42 @@
           "-o"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "setsid": {
         "valueOptions": [],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "winpty": {
         "valueOptions": [],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "unbuffer": {
         "valueOptions": [],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "caffeinate": {
         "valueOptions": [],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "sudo": {
         "valueOptions": [
@@ -437,22 +544,28 @@
           "-u"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "watch": {
         "valueOptions": [
           "-n"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": true
       },
       "taskset": {
         "valueOptions": [],
         "after": [],
+        "asks": [],
         "skip": 1,
-        "input": false
+        "input": false,
+        "line": false
       },
       "flock": {
         "valueOptions": [
@@ -460,8 +573,10 @@
           "-w"
         ],
         "after": [],
+        "asks": [],
         "skip": 1,
-        "input": false
+        "input": false,
+        "line": false
       },
       "strace": {
         "valueOptions": [
@@ -471,65 +586,126 @@
           "-s"
         ],
         "after": [],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       },
       "melos": {
         "valueOptions": [],
         "after": [
           "--"
         ],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": true
       },
       "ensure_native_libs.dart": {
         "valueOptions": [],
         "after": [
           "--"
         ],
+        "asks": [],
         "skip": 0,
-        "input": false
+        "input": false,
+        "line": false
       }
     },
     "shells": {
-      "bash": [
-        "-c",
-        "-lc",
-        "-ec",
-        "-ic",
-        "-xc",
-        "-euc",
-        "-exc",
-        "-cx"
-      ],
-      "sh": [
-        "-c",
-        "-lc",
-        "-ec",
-        "-xc",
-        "-euc"
-      ],
-      "zsh": [
-        "-c",
-        "-lc",
-        "-ec"
-      ],
-      "dash": [
-        "-c",
-        "-ec"
-      ],
-      "powershell": [
-        "-command",
-        "-c"
-      ],
-      "pwsh": [
-        "-command",
-        "-c"
-      ],
-      "cmd": [
-        "/c",
-        "/k"
-      ]
+      "bash": {
+        "text": [
+          "-c"
+        ],
+        "valueOptions": [
+          "+o",
+          "-o"
+        ],
+        "clusters": true,
+        "abbreviated": false,
+        "reads": true
+      },
+      "sh": {
+        "text": [
+          "-c"
+        ],
+        "valueOptions": [
+          "+o",
+          "-o"
+        ],
+        "clusters": true,
+        "abbreviated": false,
+        "reads": true
+      },
+      "zsh": {
+        "text": [
+          "-c"
+        ],
+        "valueOptions": [
+          "+o",
+          "-o"
+        ],
+        "clusters": true,
+        "abbreviated": false,
+        "reads": true
+      },
+      "dash": {
+        "text": [
+          "-c"
+        ],
+        "valueOptions": [
+          "+o",
+          "-o"
+        ],
+        "clusters": true,
+        "abbreviated": false,
+        "reads": true
+      },
+      "powershell": {
+        "text": [
+          "-command"
+        ],
+        "valueOptions": [],
+        "clusters": false,
+        "abbreviated": true,
+        "reads": false
+      },
+      "pwsh": {
+        "text": [
+          "-command"
+        ],
+        "valueOptions": [],
+        "clusters": false,
+        "abbreviated": true,
+        "reads": false
+      },
+      "cmd": {
+        "text": [
+          "/c",
+          "//c",
+          "/k",
+          "//k"
+        ],
+        "valueOptions": [],
+        "clusters": false,
+        "abbreviated": false,
+        "reads": false
+      },
+      "env": {
+        "text": [
+          "-S",
+          "--split-string"
+        ],
+        "valueOptions": [
+          "--chdir",
+          "--unset",
+          "-C",
+          "-u"
+        ],
+        "clusters": false,
+        "abbreviated": false,
+        "reads": false
+      }
     }
   },
   "workspace": {

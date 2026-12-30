@@ -71,7 +71,7 @@ String heavyCommandsTable() {
   for (final HeavyTestForm f in kHeavyTestForms) {
     out.writeln(
       '| `${f.exe} ${f.words.join(' ')}` | ${f.kind.name} | 改写进调度器'
-      '${f.isDartTest ? '；换成同参数的 `dart test` 再跑' : ''} |',
+      '${f.isDartTest ? '；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`）' : ''} |',
     );
   }
   out
@@ -82,9 +82,11 @@ String heavyCommandsTable() {
     ..writeln()
     ..writeln(
       '上表的命令站在这些后面也认：包装 ${kHeavyWrappers.keys.map((String w) => '`$w`').join('、')}；'
-      '交给 shell 的文本 ${kHeavyShells.entries.map((MapEntry<String, List<String>> e) => '`${e.key} ${e.value.first}`').join('、')}；'
-      '命令替换 `\$(…)` 与反引号、PowerShell 的 `{…}`、`fvm`、`env` / `timeout` / `nohup` 等前缀。'
-      '`dart` 或文件写在变量里的，运行时展开后再判。',
+      '交给 shell 的文本 ${kHeavyShells.entries.map((MapEntry<String, HeavyShell> e) => e.value.text.map((String o) => '`${e.key} $o`').join(' / ')).join('、')}'
+      '（${kHeavyShells.entries.where((MapEntry<String, HeavyShell> e) => e.value.reads).map((MapEntry<String, HeavyShell> e) => '`${e.key}`').join('、')} 还认合写的选项 `-xec`、'
+      'heredoc、`<<<` 和 `echo … |`）；'
+      '以及 `fvm`、命令替换 `\$(…)` 与反引号、PowerShell 的 `(…)` 与 `{…}`。'
+      '`dart` 或测试文件的文件名写在变量里的，运行时展开后再判。',
     )
     ..writeln()
     ..writeln('| 脚本 | 怎么进调度器 | 说明 |')

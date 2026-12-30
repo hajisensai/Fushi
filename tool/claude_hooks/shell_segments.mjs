@@ -13,22 +13,30 @@
 /**
  * @typedef {{ text: string, start: number, end: number }} Span
  *   A piece of the command line; `text === command.slice(start, end)`.
+ * @typedef {Span & { piped: boolean, heredocs: { start: number, end: number, literal: boolean }[] }} Segment
+ *   `piped`: it reads what the segment before it writes. `heredocs`: the bodies it reads; `literal`: as they stand
+ *   (the delimiter was quoted).
  */
 
 /**
  * Splits a shell command line into its command segments at `&&`, `||`, `;`,
  * `|`, `&` and newlines that stand outside quotes, and drops heredoc bodies.
  * Each segment keeps its offsets in [command] so a caller can edit the
- * original text at a word it found.
+ * original text at a word it found. A line the shell joins to the next one
+ * (`\` at its end, a backquote in PowerShell) does not end a segment.
  *
  * @param {string} command
- * @returns {Span[]}
+ * @param {{ powershell?: boolean }} [options]
+ * @returns {Segment[]}
  */
-export function segmentSpans(command) {
-  /** @type {Span[]} */
+export function segmentSpans(command, { powershell = false } = {}) {
+  /** @type {Segment[]} */
   const segments = [];
-  /** @type {string[]} */
+  /** @type {{ delimiter: string, literal: boolean, into: object[] }[]} */
   const pendingHeredocs = [];
+  const joins = powershell ? '`' : '\\';
+  let heredocs = [];
+  let piped = false;
   let start = 0;
   let quote = null; // "'" | '"' | null
   let i = 0;
@@ -36,7 +44,11 @@ export function segmentSpans(command) {
     const raw = command.slice(start, end);
     const lead = raw.length - raw.trimStart().length;
     const text = raw.trim();
-    if (text.length > 0) segments.push({ text, start: start + lead, end: start + lead + text.length });
+    if (text.length > 0) {
+      segments.push({ text, start: start + lead, end: start + lead + text.length, piped, heredocs });
+      heredocs = [];
+    }
+    piped = false;
   };
   while (i < command.length) {
     const ch = command[i];
@@ -47,6 +59,10 @@ export function segmentSpans(command) {
       }
       if (ch === quote) quote = null;
       i += 1;
+      continue;
+    }
+    if (ch === joins && /^\r?\n/.test(command.slice(i + 1, i + 3))) {
+      i = command.indexOf('\n', i) + 1;
       continue;
     }
     if (ch === '\\' && i + 1 < command.length && command[i + 1] !== '\n') {
@@ -66,10 +82,15 @@ export function segmentSpans(command) {
       i = start = nl < 0 ? command.length : nl;
       continue;
     }
-    if (ch === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
+    if (command.startsWith('<<<', i)) {
+      i += 3;
+      continue;
+    }
+    if (ch === '<' && command.startsWith('<<', i)) {
       const m = /^<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w]*))/.exec(command.slice(i));
       if (m) {
-        pendingHeredocs.push(m[1] ?? m[2] ?? m[3]);
+        const literal = m[3] === undefined || m[0].includes('\\');
+        pendingHeredocs.push({ delimiter: m[1] ?? m[2] ?? m[3], literal, into: heredocs });
         i += m[0].length;
         continue;
       }
@@ -79,13 +100,20 @@ export function segmentSpans(command) {
       i += 1;
       // Heredoc bodies are data for the command, not commands of their own.
       while (pendingHeredocs.length > 0) {
-        const delimiter = pendingHeredocs.shift();
+        const { delimiter, literal, into } = pendingHeredocs.shift();
+        const from = i;
+        let to = command.length;
         while (i < command.length) {
           const end = command.indexOf('\n', i);
           const line = command.slice(i, end === -1 ? command.length : end);
+          const at = i;
           i = end === -1 ? command.length : end + 1;
-          if (line.replace(/^\t+/, '').replace(/\r$/, '') === delimiter) break;
+          if (line.replace(/^\t+/, '').replace(/\r$/, '') === delimiter) {
+            to = at;
+            break;
+          }
         }
+        into.push({ start: from, end: to, literal });
       }
       start = i;
       continue;
@@ -104,6 +132,7 @@ export function segmentSpans(command) {
       push(i);
       i += 1;
       start = i;
+      piped = ch === '|';
       continue;
     }
     i += 1;
@@ -121,23 +150,93 @@ export function splitSegments(command) {
   return segmentSpans(command).map((s) => s.text);
 }
 
+/** Where the bracket closing the one before [from] is, or the end of [text]: quotes are skipped. */
+export function closing(text, from, open, close) {
+  let depth = 1;
+  let quote = null;
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '\\') {
+      i += 1;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === open) {
+      depth += 1;
+    } else if (ch === close && --depth === 0) {
+      return i;
+    }
+  }
+  return text.length;
+}
+
 /**
- * Whitespace-separated words of one segment with their offsets in it, quotes
- * kept on the word they belong to so `"C:/Program Files/flutter/bin/flutter"`
- * stays one word.
+ * Words of one segment with their offsets in it, quotes kept on the word they
+ * belong to so `"C:/Program Files/flutter/bin/flutter"` stays one word, and
+ * so does a substitution, `$(which dart)`. A joined line end is no word.
  *
  * @param {string} segment
+ * @param {{ powershell?: boolean }} [options]
  * @returns {Span[]}
  */
-export function wordSpans(segment) {
+export function wordSpans(segment, { powershell = false } = {}) {
   /** @type {Span[]} */
   const out = [];
-  const re = /(?:"(?:\\.|[^"\\])*"|'[^']*'|\S)+/g;
-  for (let m = re.exec(segment); m !== null; m = re.exec(segment)) {
-    out.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+  const joined = powershell ? /^`\r?\n/ : /^\\\r?\n/;
+  const ends = (i) => i >= segment.length || /\s/.test(segment[i]) || joined.test(segment.slice(i, i + 3));
+  // Past the piece of a word at [i]: a quoted text, a substitution or one character.
+  const past = (i) => {
+    if (segment[i] === "'" || segment[i] === '"') {
+      const quoted = /^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*")/.exec(segment.slice(i));
+      if (quoted !== null) return i + quoted[0].length;
+    } else if (segment.startsWith('$(', i)) {
+      return Math.min(closing(segment, i + 2, '(', ')') + 1, segment.length);
+    } else if (segment[i] === '`' && !powershell) {
+      const end = segment.indexOf('`', i + 1);
+      if (end > 0) return end + 1;
+    }
+    return i + 1;
+  };
+  for (let i = 0; i < segment.length; ) {
+    if (ends(i)) {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (!ends(i)) i = past(i);
+    out.push({ text: segment.slice(start, i), start, end: i });
   }
   return out;
 }
+
+/** A redirection without its target, at the start of a word: `2>&`, `>>`, `<<<`. Not `<(...)`. */
+const REDIRECT = /^(?:\d+|&|\*)?(?:<<<|<<-?|<>|<&|>&|>>|>\||[<>])(?!\()/;
+
+/** Whether [word] begins a redirection. */
+export const isRedirect = (word) => REDIRECT.test(word);
+
+/** [words] with a redirection a word of its own where it stands against one: `test>x.log`. */
+function apart(words) {
+  return words.flatMap((w) => {
+    if (isRedirect(w.text)) return [w];
+    const bare = w.text.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\$\([\s\S]*\)|\\./g, (m) => 'x'.repeat(m.length));
+    const at = bare.search(/[<>](?!\()/);
+    if (at <= 0) return [w];
+    return [
+      { text: w.text.slice(0, at), start: w.start, end: w.start + at },
+      { text: w.text.slice(at), start: w.start + at, end: w.end },
+    ];
+  });
+}
+
+/**
+ * How many words the redirection at the front of [words] takes: itself, and its target when that is a word of its own.
+ * @param {Span[]} words
+ */
+export const redirectLength = ([first]) => (first.text.replace(REDIRECT, '') === '' ? 2 : 1);
 
 /**
  * Base name without directory, quotes or a `.bat` / `.cmd` / `.exe` / `.ps1`
@@ -159,42 +258,46 @@ export function baseName(token) {
   return bare.split('/').pop().toLowerCase();
 }
 
-/** Words that run what follows them, in this shell. */
-const PREFIX_WORDS = new Set([
-  '!', '{', 'if', 'elif', 'then', 'else', 'while', 'until', 'do', 'nohup', 'exec', 'command',
-]);
+/** The shell's own words in front of a command. The programs that run another one are data (shell_inner.mjs). */
+const KEYWORDS = new Set(['!', '{', 'if', 'elif', 'then', 'else', 'while', 'until', 'do', 'coproc']);
 
 /**
- * The words of one segment from its command word on. What stands before it
- * and runs it as it is -- a leading PowerShell call operator `&`, `VAR=x`
- * prefixes, `(`, a shell keyword, `f() {`, `time` / `nohup` / `exec` / `env` /
- * `timeout <duration>` -- is dropped, and `fvm <tool>` is read as `<tool>`.
+ * The words of one segment from its command word on. What the shell's
+ * grammar allows before it -- a leading PowerShell call operator `&`, `VAR=x`
+ * prefixes, redirections, `(`, a keyword, `f() {`, `case x in a)` -- is
+ * dropped, and `fvm <tool>` is read as `<tool>`. A program that runs another
+ * one (`timeout 60 dart test`) stays: shell_inner.mjs looks behind it.
  *
  * @param {string} segment
- * @param {{ keepFvm?: boolean }} [options] Keep a toolchain selector in the executed argv.
+ * @param {{ keepFvm?: boolean, powershell?: boolean }} [options] keepFvm: keep a toolchain selector in the argv.
  * @returns {Span[]}
  */
-export function commandWords(segment, { keepFvm = false } = {}) {
-  const all = wordSpans(segment);
+export function commandWords(segment, { keepFvm = false, powershell = false } = {}) {
+  const all = apart(wordSpans(segment, { powershell }));
   let i = 0;
   if (all[i]?.text === '&') i += 1;
   while (i < all.length) {
     const word = all[i];
-    if (/^\(+/.test(word.text)) {
+    const next = all[i + 1]?.text ?? '';
+    if (/^\(\)\{?$/.test(word.text)) {
+      i += 1; // of `f () {`
+    } else if (/^\(+/.test(word.text)) {
       const text = word.text.replace(/^\(+/, '');
       if (text.length === 0) i += 1;
       else all[i] = { text, start: word.end - text.length, end: word.end };
-    } else if (word.text === 'timeout') {
-      i += 1;
-      while (i < all.length && all[i].text.startsWith('-')) i += /^-[ks]$/.test(all[i].text) ? 2 : 1;
-      i += 1;
-    } else if (word.text === 'env' || word.text === 'time') {
-      i += 1;
-      while (i < all.length && all[i].text.startsWith('-')) i += /^-[uCfo]$/.test(all[i].text) ? 2 : 1;
     } else if (word.text === 'function') {
       i += 2;
-    } else if (PREFIX_WORDS.has(word.text) || /^\w+=/.test(word.text) || /^[\w-]+\(\)\{?$/.test(word.text)) {
+    } else if (word.text === 'case') {
+      const at = all.findIndex((w, j) => j > i && w.text === 'in');
+      i = at < 0 ? all.length : at + 1;
+    } else if (isRedirect(word.text)) {
+      i += redirectLength(all.slice(i));
+    } else if (KEYWORDS.has(word.text) || /^\w+\+?=/.test(word.text) || /^[\w-]+\(\)\{?$/.test(word.text)) {
       i += 1;
+    } else if (/^[\w-]+$/.test(word.text) && /^\(\)\{?$/.test(next)) {
+      i += 2; // `f () {`
+    } else if (i + 1 < all.length && /^[^()]*\)$/.test(word.text)) {
+      i += 1; // a pattern of a `case`
     } else {
       break;
     }
