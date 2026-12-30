@@ -1,6 +1,8 @@
 # AI 功能改由外部代理完成：选择机制
 
-状态：待拍板（拍板台 `design-ai-route`、`design-ai-route-assist`、`design-ai-route-ocr`）。拍板前不写实现代码。
+状态：2026-12-30 已拍板（拍板台 `design-ai-route` 做；`design-ai-route-assist`、`design-ai-route-ocr` 你定，按留言执行），实现中。
+
+**用词**：本文的「代理」指正在经命令行或 MCP 操作 Fushi 的 AI（Codex、Claude Code 等）。维护者留言说「代理」这个词看不懂，所以界面、命令行帮助、错误文案一律写「外部 AI」（与已有的「外部 AI 访问（MCP）」一致），选项写「用 API」和「外部 AI 自己做」。线上取值仍是 `api` / `agent`。
 
 ## 要解决的问题
 
@@ -37,7 +39,7 @@
 `OpSpec` 与旧的 `OpDescription` 都加一项 `aiUses`，每条写功能键和角色：
 
 - `primary`：没有 AI 这个操作就没有意义，例如 `tts.manga.annotate`。
-- `assist`：AI 只是顺带帮忙，没有它操作照样有结果，例如 `video.scrape.start`。
+- `assist`：规则先判，判不出来才问 AI，例如 `video.scrape.start`。
 
 声明了 `aiUses` 的操作自动得到两个参数，不用各自手写：
 
@@ -102,7 +104,7 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 | 功能 | 会触发它的操作 | 代理路径 | 现状 |
 |---|---|---|---|
 | `mangaAudio` | `tts.manga.annotate` | 读页图、OCR 块、现有角色表；提交整份或部分页的角色表与逐句标注 | **要补** 读、写两条 |
-| `mangaOcr` | `library.ocr.start`、`video.player.subtitle.ocr`（开了大模型重读时） | 见「漫画 OCR」一节 | 等拍板 |
+| `mangaOcr` | `library.ocr.start`、`video.player.subtitle.ocr`（开了大模型重读时） | 读文字块与页图；按块提交文字 | **要补** 读、写两条 |
 | `subtitleProofread` | `video.subtitle.generate` | `--no-ai` 出稿，再读写字幕稿和专名表 | 专名表已有 `glossary.get` / `glossary.set`；字幕稿现在只能直接改文件，绕过校验且不能撤销，**要补** 读、写两条 |
 | `audiobookCast` | 另一个会话在做 | 由该会话的读写命令提供 | 这里只接选择机制 |
 | `libraryOrganize` | `library.organize.run`、`library.curate.run` | `library.map` + `library.changes.apply` | 已有 |
@@ -130,27 +132,29 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 - 可撤销，进操作记录。
 - 用 `OpSpec` 声明。
 
-## 顺带用 AI 的操作（待拍板 `design-ai-route-assist`）
+## 顺带用 AI 的操作
 
-`video.scrape.start`、`library.curate.run`、`links.infer` 这类操作，AI 只是规则判不出来时的补充。用户选了「代理做」以后：
+维护者留言：「视频刮削、库管家整理、查找相关作品。这个也可以代理做啊」。所以选「外部 AI 自己做」时，这类操作既不拒绝，也不是跳过 AI 就算完：
 
-- **a（建议）**：照常跑规则部分，不发 AI 请求，结果里用 `aiSkipped` 列出跳过了哪个功能、代理接下来该用什么操作补上。
-- **b**：整条拒绝，代理要加参数才能只跑规则部分。
+1. 照常跑规则部分，不发 AI 请求。
+2. 规则判不出来、原本要问 AI 的每一项，放进结果的 `aiPending`：功能键、要判断什么、判断所需的输入（候选、标题等，与原本发给提供商的内容同源）、用哪个操作写回。
+3. 外部 AI 逐项判断后用写回操作提交。
 
-任务原文写的是「明确拒绝」。但按 b，用户选一次「全部由代理做」，刮削和整理就都跑不起来了，而它们不用 AI 也能完成大部分工作。`primary` 操作两种方案下都是拒绝。
+后台任务型操作（`video.scrape.start`、`library.curate.run`）的 `aiPending` 从各自的状态操作里取，任务结束后仍能读到。`primary` 操作没有规则部分，直接返回 `ai_route_agent` 并指向读写操作。
 
-## 漫画 OCR（待拍板 `design-ai-route-ocr`）
+## 漫画 OCR
 
-`feature-blacklist.md` 里「漫画 OCR 文本手动校订」是永远不做：在漫画里逐处手改已识别文字，并在重识别时保护。让代理提交重读结果与它接近。
+维护者留言：把「漫画 OCR 文本手动校订」从永远不做里去掉。已从 `feature-blacklist.md` 删除。
 
-- **a（建议）**：只允许提交本机标为低置信的文字块；走 `parseMangaAiOcrReply` 同一套校验；没有界面；重新识别时照常覆盖，不保护。它只是把「谁来重读」从 API 换成代理。
-- **b**：不做。选「代理做」时跳过重读、保留本机识别结果，并告诉代理这一项没有替代路径。
+- 读：列出一卷或若干页的文字块、当前文字、置信度，页图可取。
+- 写：按块提交新文字，任何块都可以改，不限低置信；走 `parseMangaAiOcrReply` 同一套校验，支持 `dryRun`，可撤销。
+- 重新识别整卷（`force`）照旧覆盖全部结果。这次不做编辑界面，也不做重识别时的保护：都不在这个任务里，需要时另提。
 
 ## 设置里的位置
 
-设置 › AI，「各功能单独指定」下面加一节「代理操作时」：
+设置 › AI，「各功能单独指定」下面加一节「外部 AI 操作时」：
 
-- 第一行「全部功能」：每次询问 / 用 API / 代理做。
+- 第一行「全部功能」：每次询问 / 用 API / 外部 AI 自己做。
 - 下面每个做过单独决定的功能一行，可改，可恢复成跟随全部。
 - 「全部清除」。
 
@@ -167,7 +171,7 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 
 1. 选择机制、返回结构、来源标记、出口兜底、守卫、设置与 CLI；接上全部现有操作。这一批完成后，不会再有未经选择的请求。
 2. `mangaAudio` 读写、字幕稿读写。
-3. `srsTemplate`、`musicVisualizerTheme` 读写，`game.textproc.set` 声明修正，`mangaOcr`（按拍板）。
+3. `srsTemplate`、`musicVisualizerTheme` 读写，`game.textproc.set` 声明修正，`mangaOcr` 读写。
 4. 服务端接入；`docs/ai/` 改用这个机制并重新生成内置指南（依赖 PR 6019 先合入）。
 
 每个能被操作触发的功能都要有四组测试：未选择时不发请求；选代理时不发请求；选 API 时正常；三种范围各自的记忆。
