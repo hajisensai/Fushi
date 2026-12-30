@@ -259,20 +259,6 @@ abstract final class TtsStudioOps {
   /// 角色声音写到哪一层。
   static const List<String> voiceScopes = <String>['book', 'series'];
 
-  /// 逐句情绪的取值（与引擎 `CastEmotion` 的 wire 名一致，app 测试对齐）。
-  static const List<String> emotions = <String>[
-    'neutral',
-    'joy',
-    'sadness',
-    'anger',
-    'surprise',
-    'fear',
-    'disgust',
-    'embarrassment',
-    'tenderness',
-    'tension',
-  ];
-
   /// 逐句说话人一页默认 / 最多几句。
   static const int castLinesDefaultLimit = 100;
   static const int castLinesMaxLimit = 500;
@@ -476,7 +462,7 @@ abstract final class TtsStudioOps {
         'speaker is a character name or alias, or narrator / unknown. emotion '
         'is optional: neutral, joy, sadness, anger, surprise, fear, disgust, '
         'embarrassment, tenderness or tension; omit it to keep the current '
-        'one, null or an empty string clears it. It picks the character\'s '
+        'one, none (or null) clears it. It picks the character\'s '
         'expression picture during playback (joy, sadness, anger) and also '
         'changes how the line is voiced by the next render.',
     required: true,

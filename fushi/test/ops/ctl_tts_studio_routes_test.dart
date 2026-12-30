@@ -1107,7 +1107,7 @@ void main() {
     expect(stored.lines['1:10']!.speaker, 'Alice');
   });
 
-  test('lines.set 带 emotion：读得到、只改给了的句子、null 清掉、认不出整批不写、可撤销', () async {
+  test('lines.set 带 emotion：读得到、只改给了的句子、none / null 清掉、认不出整批不写、可撤销', () async {
     series = '';
     await seedCast();
     await castStore.update(
@@ -1120,10 +1120,9 @@ void main() {
         tone: 'low',
       ),
     );
-    expect(
-      TtsStudioOps.emotions,
-      CastEmotion.values.map((CastEmotion e) => e.wire),
-    );
+    for (final CastEmotion e in CastEmotion.values) {
+      expect(TtsStudioOps.assignments.description, contains(e.wire));
+    }
     final String path = _path('b1', '/cast/lines');
     Map<String, Object?> body(List<Map<String, Object?>> lines) =>
         <String, Object?>{'lines': lines};
@@ -1145,7 +1144,7 @@ void main() {
 
     expect(await emotions(), <String, Object?>{'1:0': 'anger'});
     final Map<String, Object?> before = (await castStore.load('b1')).toJson();
-    for (final Object bad in <Object>['happy', 3]) {
+    for (final Object bad in <Object>['happy', '', 3]) {
       await expectLater(
         () => _call(
           routes,
@@ -1182,6 +1181,19 @@ void main() {
     expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
     expect((await castStore.load('b1')).toJson(), before);
 
+    await edit(
+      TtsStudioOps.setLines,
+      'PUT',
+      path,
+      body(<Map<String, Object?>>[
+        <String, Object?>{
+          'line': '1:10',
+          'speaker': 'Alice',
+          'emotion': 'none',
+        },
+      ]),
+    );
+    expect(await emotions(), <String, Object?>{'1:0': 'anger'});
     final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) clear =
         await edit(
           TtsStudioOps.setLines,

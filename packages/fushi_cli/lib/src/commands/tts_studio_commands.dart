@@ -324,7 +324,7 @@ void _configureCastLinesSet(ArgParser parser) => parser.addMultiOption(
 );
 
 /// 文件：`[{"line": 行 id, "speaker": 角色名, "emotion": 情绪}]`（`emotion` 可省，省了不改，
-/// null / 空串清掉），或带 `lines` 的对象。`cast-lines --json`
+/// none / null 清掉），或带 `lines` 的对象。`cast-lines --json`
 /// 的输出改完 `speaker` 可以直接用（它的行 id 字段叫 `lineId`）。
 CtlOpCall _callCastLinesSet(CtlCommandContext c) {
   final String path = c.positional(1, 'json 文件');

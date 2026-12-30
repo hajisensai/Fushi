@@ -1249,13 +1249,14 @@ class _TtsStudioCtl {
     }, _editPayload(bookKey, null, r.changes));
   }
 
-  /// 线上的情绪：null / 空串 = 清掉；不在词表里的拒绝。
+  /// 线上的情绪（与漫画有声同一词表 [kTtsMangaLineEmotions]）：none / null = 清掉；不在词表里
+  /// 的拒绝。
   static CastEmotion? _emotion(Object? raw) {
     final Object? wire = raw is String ? raw.trim() : raw;
-    if (wire == null || wire == '') return null;
+    if (wire == null || wire == 'none') return null;
     return CastEmotion.parse(wire) ??
         (throw CtlFailure.badRequest(
-          '没有情绪「$wire」，可用：${TtsStudioOps.emotions.join(' / ')}（null 或空串清掉）',
+          '没有情绪「$wire」，可用：${kTtsMangaLineEmotions.join(' / ')}（none = 清掉）',
         ));
   }
 
