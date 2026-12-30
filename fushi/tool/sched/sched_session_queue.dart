@@ -1253,7 +1253,9 @@ class SessionQueue {
     } on Object catch (e) {
       log('shared scheduler ${taken.prefix}: $e');
       return SessionAnswer(
-        end: taken.submitted ? e : SessionNotRun('not taken: $e'),
+        end: taken.submitted
+            ? (e is Exception ? e : SchedFailed('$e'))
+            : SessionNotRun('not taken: $e'),
       );
     } finally {
       // Also the one that comes when nobody waits for it any more; and the
