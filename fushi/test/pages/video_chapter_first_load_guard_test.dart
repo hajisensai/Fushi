@@ -1,47 +1,53 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 void main() {
   group('VideoFushiPage chapter first-load guards (TODO-521)', () {
-    // 章节监听 / 同步方法已搬进 video_fushi/chapter.part.dart（TODO-590 batch8）；
-    // 主壳的 _applyLoad 调用点与 part 的定义都要在合并语料里才能断言。
-    final String src = readVideoFushiSource();
+    final DartSource page = DartSource.files(videoFushiPageFiles());
 
     test('controller and _hasChapters are aligned in the same setState', () {
-      final int applyLoad = src.indexOf('Future<void> _applyLoad({');
-      expect(applyLoad, greaterThanOrEqualTo(0));
-      final int syncCall = src.indexOf(
+      final FunctionBody load = page.body(
+        '_applyLoad',
+        owner: '_VideoFushiPageState',
+      );
+      final Statement sync = statementsMatching(
+        load,
         '_syncControllerChapterAvailability(controller);',
-        applyLoad,
+      ).single;
+      final Iterable<Expression> updates = callsNamed(load, 'setState').where(
+        (Expression call) =>
+            call.end <= sync.offset &&
+            hasAssignment(call, '_controller', 'controller') &&
+            hasAssignment(
+              call,
+              '_hasChapters',
+              'controller.chapters.isNotEmpty',
+            ),
       );
-      expect(syncCall, greaterThan(applyLoad));
-      final String body = src.substring(applyLoad, syncCall);
-
-      expect(body, contains('_controller = controller;'));
-      expect(
-        body,
-        contains('_hasChapters = controller.chapters.isNotEmpty;'),
-        reason: '首次章节通知早到时，页面仍要在 controller 赋值同帧对齐章节入口',
-      );
+      expect(updates, isNotEmpty, reason: '首次章节同步前要在同一 setState 对齐控制器和章节入口');
     });
 
     test('chapter listener captures the notifying controller identity', () {
-      expect(src, contains('void listener() =>'));
-      expect(src, contains('_onControllerChaptersChanged(controller);'));
+      final String attach = page.bodyCode('_attachControllerChapterListener');
       expect(
-        src,
+        attach,
+        contains(
+          'void listener() => _onControllerChaptersChanged(controller);',
+        ),
+      );
+      expect(
+        page.bodyCode('_syncControllerChapterAvailability'),
         contains('if (_controller != controller) return;'),
         reason: 'listener 早到/旧 controller 迟到都不能读 null 或旧 controller',
       );
-      expect(
-        src,
-        contains('_detachControllerChapterListener();'),
-        reason: '换 controller / dispose 必须移除闭包 listener',
-      );
+      expect(attach, contains('_detachControllerChapterListener();'));
     });
 
     test('integration hooks expose first-load chapter evidence only', () {
+      final String src = page.units.map(page.code).join('\n');
       expect(src, contains('int get debugChapterCount;'));
       expect(src, contains('int? get debugDurationMs;'));
       expect(src, contains('void debugShowChapterPanel();'));

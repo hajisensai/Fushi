@@ -238,8 +238,6 @@ test/media/video/seek_tracker_guard_test.dart	4
 test/media/video/separated_audio_fallback_test.dart	2
 test/media/video/session/video_episode_session_guard_test.dart	1
 test/media/video/subtitle_cue_load_failure_test.dart	2
-test/media/video/video_chapter_markers_test.dart	1
-test/media/video/video_chapter_test.dart	1
 test/media/video/video_custom_action_bindings_test.dart	1
 test/media/video/video_disc_track_refresh_gate_test.dart	1
 test/media/video/video_drag_gesture_test.dart	1
@@ -442,7 +440,6 @@ test/pages/video_background_mine_refreshes_popup_guard_test.dart	3
 test/pages/video_background_resume_guard_test.dart	1
 test/pages/video_bottom_bar_tooltips_guard_test.dart	2
 test/pages/video_center_controls_guard_test.dart	2
-test/pages/video_chapter_first_load_guard_test.dart	1
 test/pages/video_controls_cleanup_guard_test.dart	4
 test/pages/video_controls_size_parity_static_test.dart	5
 test/pages/video_danmaku_wiring_guard_test.dart	2
