@@ -19,7 +19,7 @@ import '../../../helpers/glass_unwrap.dart';
 
 /// fake client：内存数据，零网络（封面留空走占位图标路径）。
 class _FakeClient extends MokuroMoeClient {
-  _FakeClient(this.library);
+  _FakeClient(this.library) : super(baseUrl: 'https://mokuro.example');
 
   final List<MokuroMoeSeries> library;
   Exception? libraryError;
@@ -41,7 +41,7 @@ class _FakeClient extends MokuroMoeClient {
 /// （library 条目自带 volumes），所以「点开系列一片空白」这条从来没被测到 —— 生产
 /// 代码里 fetchSeries 一个调用点都没有，详情页直接拿浏览列表那个空 volumes 去画。
 class _ServerShapedClient extends MokuroMoeClient {
-  _ServerShapedClient(this.detail);
+  _ServerShapedClient(this.detail) : super(baseUrl: 'https://mokuro.example');
 
   /// 系列名 → `api/series` 会回的详情。
   final Map<String, MokuroMoeSeries> detail;

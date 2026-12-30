@@ -30,7 +30,6 @@ void main() {
   late Directory tempDir;
 
   final List<SettingsItem> items = <SettingsItem>[
-    ...discoverySourcesFlowOps(),
     ...opdsServerFlowOps(),
     ...alistSiteFlowOps(),
     ...audiobookshelfServerFlowOps(),

@@ -15,7 +15,8 @@ const List<String> _kAdultSites = <String>[
   'e-hentai',
   'exhentai',
   'nhentai',
-  'hanime',
+  'hanime.tv',
+  'hanime1',
 ];
 
 /// 下载 / 目录 / 扩展仓库站的地址。只列完整地址：`nyaa` 这类解析格式名和
