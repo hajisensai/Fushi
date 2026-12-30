@@ -306,8 +306,11 @@
     return sorted;
   }
 
-  // 仅在内置网页播放器 timedtext 失败时尝试站点转写文稿。
-  var limited = null;
+  // 站点转写文稿只在内置网页播放器里、且各路 JSON3 都取空之后才用（见 acquire / fetchLazyTrack）：
+  // 文稿没有词级时间、句尾是估的，抢在后面的来源之前会把好字幕换成差的。
+  //
+  // 429 按请求地址记：同一地址在窗口期内不再打，换一路来源给的地址照常试。
+  var limited = new Map();
   var transcriptRun = null;
   // 用每段跳转目标的 videoId 排除 SPA 换片后残留的文稿。优先用带小数的
   // 跳转时间；面板只给起点时，按下一段起点截断，不虚构词级时间。
@@ -454,7 +457,8 @@
     return [];
   }
 
-  function fallbackTranscript(track, id, url) {
+  function fallbackTranscript(track, id) {
+    var url = new URL(track.url || track.baseUrl, location.href);
     if (!window.__fushiWebVideoGlue || !/^[\w-]{11}$/.test(id) || videoId() !== id ||
         location.pathname !== '/watch' || url.searchParams.has('tlang') || !isAsrTrack(track)) return [];
     var response = currentPlayerResponse(id);
@@ -476,7 +480,7 @@
     return transcriptRun.promise;
   }
 
-  async function fetchTrack(track, id) {
+  async function fetchTrack(track) {
     var raw = track && (track.url || track.baseUrl);
     if (!raw) return [];
     var url = new URL(raw, location.href);
@@ -494,19 +498,32 @@
         url.searchParams.set('c', window.ytcfg.get('INNERTUBE_CLIENT_NAME') || 'WEB');
       }
     } catch (_) {}
-    if (!window.__fushiWebVideoGlue || !limited || limited.id !== id || Date.now() >= limited.until) {
-      try {
-        var jsonResponse = await fetch(url.toString(), { credentials: 'include' });
-        if (jsonResponse.ok) {
-          var cues = finishTrackCues(track, parseJson3(await jsonResponse.json(), isAsrTrack(track)));
-          if (cues.length) return cues;
-        } else if (jsonResponse.status === 429) {
-          var delay = Number(jsonResponse.headers && jsonResponse.headers.get('retry-after'));
-          limited = { id: id, until: Date.now() + Math.max(60, Number.isFinite(delay) ? delay : 0) * 1000 };
-        }
-      } catch (_) {}
+    var key = url.toString();
+    if (window.__fushiWebVideoGlue && Date.now() < (limited.get(key) || 0)) return [];
+    try {
+      var jsonResponse = await fetch(key, { credentials: 'include' });
+      if (jsonResponse.ok) {
+        return finishTrackCues(track, parseJson3(await jsonResponse.json(), isAsrTrack(track)));
+      }
+      if (jsonResponse.status === 429) {
+        var delay = Number(jsonResponse.headers && jsonResponse.headers.get('retry-after'));
+        limited.set(key, Date.now() + Math.max(60, Number.isFinite(delay) ? delay : 0) * 1000);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  // 三路来源都没取到字幕后的最后手段：给急取的自动字幕轨读站点转写文稿。
+  async function publishTranscripts(id) {
+    var byLabel = pendingTracks.get('yt-' + id);
+    var applied = 0;
+    for (var track of Array.from(byLabel ? byLabel.values() : []).slice(0, EAGER_TRACKS)) {
+      var cues = await fallbackTranscript(track, id);
+      if (!cues.length || id !== videoId()) continue;
+      publish(id, track, cues);
+      applied++;
     }
-    return fallbackTranscript(track, id, url);
+    return applied;
   }
 
   function cacheMessage(key, message) {
@@ -547,7 +564,7 @@
     try { window.postMessage(list, '/'); } catch (_) {}
     var eager = Array.from(byLabel.values()).slice(0, EAGER_TRACKS);
     var results = await Promise.all(eager.map(async function (track) {
-      var cues = await fetchTrack(track, id);
+      var cues = await fetchTrack(track);
       if (!cues.length || id !== videoId()) return false;
       publish(id, track, cues);
       return true;
@@ -577,8 +594,10 @@
       var byLabel = pendingTracks.get(videoKey);
       var track = byLabel && byLabel.get(lang);
       if (!track) { publishFailed(videoKey, lang, 'unknown track'); return; }
-      var cues = await fetchTrack(track, videoKey.slice(3));
-      if (cues.length) publish(videoKey.slice(3), track, cues);
+      var id = videoKey.slice(3);
+      var cues = await fetchTrack(track);
+      if (!cues.length) cues = await fallbackTranscript(track, id);
+      if (cues.length) publish(id, track, cues);
       else publishFailed(videoKey, lang, 'no cues');
     } catch (e) {
       publishFailed(videoKey, lang, String((e && e.message) || e || 'error'));
@@ -636,6 +655,7 @@
         source = responseTracks(id);
         applied = source.tracks.length ? await fetchAndPublish(id, source) : 0;
       }
+      if (!applied) applied = await publishTranscripts(id);
       if (applied) { if (backoff.id === id) resetBackoff(); }
       else noteAcquireFailure(id);
     } catch (_) { noteAcquireFailure(id); }
@@ -655,6 +675,7 @@
 
   document.addEventListener('yt-navigate-finish', function () {
     fetchingFor = '';
+    limited.clear();
     resetBackoff(); // 换视频 = 换账本：上一个视频的失败次数不该拖累新视频的首次取轨
     acquire(true);
   }, true);

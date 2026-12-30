@@ -105,6 +105,9 @@ function setup(opts = {}) {
     postMessage: m => events.push(m),
     addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
   };
+  if (opts.android) {
+    window.ytcfg = { get: key => ({ INNERTUBE_API_KEY: 'k', INNERTUBE_CLIENT_NAME: 'WEB' })[key] };
+  }
   const document = {
     addEventListener() {},
     querySelectorAll: () => step ? [menuSheet] : [],
@@ -114,8 +117,20 @@ function setup(opts = {}) {
   vm.runInNewContext(bridge, {
     document, window, location, URL, URLSearchParams,
     setTimeout: fn => queueMicrotask(fn), setInterval() {},
-    fetch: async () => {
+    fetch: async (url) => {
+      if (opts.android && String(url).includes('/youtubei/v1/player')) {
+        const captionTracks = [{ ...track, baseUrl: 'https://www.youtube.com/api/timedtext?lang=ja&from=android' }];
+        return { ok: true, json: async () => ({
+          captions: { playerCaptionsTracklistRenderer: { captionTracks } },
+        }) };
+      }
       requests++;
+      if (opts.android && String(url).includes('from=android')) {
+        if (opts.android === 'empty') return { ok: true, json: async () => ({}) };
+        const segs = [{ utf8: '前' }, { utf8: '後', tOffsetMs: 400 }];
+        return { ok: true, json: async () => ({ events: [{ tStartMs: 1500, dDurationMs: 900, segs }] }) };
+      }
+      if (opts.runtimeEmpty) return { ok: true, json: async () => ({}) };
       if (!opts.ok) return { status: 429, ok: false };
       const events = [{ tStartMs: 1500, dDurationMs: 500, segs: [{ utf8: 'native' }] }];
       return { ok: true, json: async () => ({ events }) };
@@ -203,4 +218,18 @@ test('同一视频的日英自动轨不会共享另一语言的读取结果', as
 test('合并面板没有语言选项时不把默认稿当作目标轨', async () => {
   const r = await setup({ menu: true, noMenu: true, hiddenOriginal: true });
   assert.deepEqual([r.closes, r.tracks.length], [1, 0]);
+});
+
+test('运行态取空或 429 时先走 Android 来源，不点开面板且保留词级时间', async () => {
+  for (const runtimeEmpty of [true, false]) {
+    const r = await setup({ android: true, runtimeEmpty });
+    assert.deepEqual([r.clicks, r.requests, r.tracks.length], [0, 2, 1]);
+    assert.deepEqual(Array.from(r.tracks[0].cues[0].words, w => [w.offsetMs, w.text]), [[0, '前'], [400, '後']]);
+  }
+});
+
+test('各路来源都取空后才读转写文稿，且只点开一次', async () => {
+  const r = await setup({ android: 'empty', runtimeEmpty: true });
+  assert.deepEqual([r.clicks, r.closes, r.tracks.length], [1, 1, 1]);
+  assert.equal(r.tracks[0].cues[0].startMs, 2960);
 });
