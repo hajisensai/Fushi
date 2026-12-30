@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_work_co
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/commands/ai_route_commands.dart';
 import 'package:fushi_server/src/commands/subgen_commands.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -114,29 +115,32 @@ void main() {
   });
   tearDown(() => h.dispose());
 
-  SubgenModule module({_Completer? completer}) => SubgenModule(
-    deps: SubgenDeps(
-      resolveRecognizer:
-          (
-            VideoSubtitleSegmenterMode mode,
-            MossBackendPreference backend, {
-            String? mossCli,
-            String? mossModel,
-            VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
-          }) async {
-            asked.add((mode, backend, mossCli));
-            askedLanguages.add(language);
-            return VideoSubtitleRecognizerChoice(recognizer: recognizer);
-          },
-      probeDurationMs: (String _) async => 1440000,
-      completerFactory: completer == null
-          ? null
-          : (AiProviderConfig _) => completer,
-      // 测试里不起真 ffmpeg：每个时刻回一张假图。
-      frameSource: (String videoPath, int atMs) async =>
-          Uint8List.fromList(<int>[1]),
-    ),
-  );
+  SubgenModule module({_Completer? completer, List<String>? answers}) =>
+      SubgenModule(
+        deps: SubgenDeps(
+          resolveRecognizer:
+              (
+                VideoSubtitleSegmenterMode mode,
+                MossBackendPreference backend, {
+                String? mossCli,
+                String? mossModel,
+                VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
+              }) async {
+                asked.add((mode, backend, mossCli));
+                askedLanguages.add(language);
+                return VideoSubtitleRecognizerChoice(recognizer: recognizer);
+              },
+          probeDurationMs: (String _) async => 1440000,
+          completerFactory: completer == null
+              ? null
+              : (AiProviderConfig _) => completer,
+          interactive: answers != null,
+          readLine: () async => answers!.isEmpty ? null : answers.removeAt(0),
+          // 测试里不起真 ffmpeg：每个时刻回一张假图。
+          frameSource: (String videoPath, int atMs) async =>
+              Uint8List.fromList(<int>[1]),
+        ),
+      );
 
   Future<void> configureAi({bool images = false}) async {
     final ServerConfig config = await ServerConfig.load(h.configFile);
@@ -173,6 +177,8 @@ void main() {
           glossary.path,
           '--out-dir',
           p.join(h.tmp.path, out),
+          '--ai-route',
+          'api',
           ...extra,
         ]),
         0,
@@ -506,6 +512,8 @@ void main() {
         glossary.path,
         '--out-dir',
         outDir,
+        '--ai-route',
+        'api',
       ]),
       0,
       reason: '${h.err}',
@@ -540,6 +548,8 @@ void main() {
         p.join(season.path, 'Show - 01.mkv'),
         '--out-dir',
         p.join(h.tmp.path, 'out'),
+        '--ai-route',
+        'api',
         '--json',
       ]),
       1,
@@ -555,6 +565,109 @@ void main() {
     expect(File('${group['glossaryCandidate']}').existsSync(), isTrue);
     expect((h.json()['usage']! as Map<Object?, Object?>)['calls'], 3);
     expect(h.err.toString(), contains('AI called 3 times before the failure'));
+  });
+
+  group('AI 校对由谁做（命令行算外部 AI 发起）', () {
+    late String outDir;
+    late List<String> args;
+    setUp(() async {
+      await configureAi();
+      outDir = p.join(h.tmp.path, 'out');
+      args = <String>[
+        'subgen',
+        p.join(season.path, 'Show - 01.mkv'),
+        '--title',
+        'けいおん!',
+        '--out-dir',
+        outDir,
+      ];
+    });
+
+    test('没决定：12，识别都没开始；--json 带 code 与 details', () async {
+      final _Completer completer = _Completer();
+      final int code = await h.run(module(completer: completer), <String>[
+        ...args,
+        '--json',
+      ]);
+      expect(code, kExitChoiceRequired);
+      final Map<String, Object?> json = h.json();
+      expect(json['ok'], isFalse);
+      expect(json['code'], 'ai_route_required');
+      expect((json['details']! as Map)['features'], hasLength(1));
+      expect(await h.run(module(completer: completer), args), 12);
+      expect(h.err.toString(), contains('--ai-route api|agent'));
+      expect(asked, isEmpty);
+      expect(recognizer.seen, isEmpty);
+      expect(completer.prefixes, isEmpty);
+    });
+
+    test('外部 AI 自己做：照常出字幕、不发请求，aiPending 指向字幕文件', () async {
+      final _Completer completer = _Completer();
+      expect(
+        await h.run(module(completer: completer), <String>[
+          ...args,
+          '--ai-route',
+          'agent',
+          '--json',
+        ]),
+        0,
+        reason: '${h.err}',
+      );
+      expect(completer.prefixes, isEmpty);
+      final Map<Object?, Object?> pending =
+          (h.json()['aiPending']! as List<Object?>).single! as Map;
+      expect(pending['feature'], 'subtitleProofread');
+      expect(pending['writeBack'], isEmpty);
+      final List<Object?> files =
+          ((pending['input']! as Map)['subject'] as Map)['files']!
+              as List<Object?>;
+      expect(File(files.single! as String).existsSync(), isTrue);
+    });
+
+    test('ai route-set 一次性选定，之后的脚本不再问；route-clear 恢复', () async {
+      const AiRouteModule ai = AiRouteModule();
+      expect(await h.run(ai, <String>['ai', 'route-set', 'agent']), 0);
+      expect(await h.run(module(), args), 0, reason: '${h.err}');
+      expect(
+        await h.run(ai, <String>[
+          'ai',
+          'route-set',
+          'api',
+          '--feature',
+          'subtitleProofread',
+          '--json',
+        ]),
+        0,
+      );
+      expect(h.json()['all'], 'agent');
+      expect(await h.run(ai, <String>['ai', 'route-ls']), 0);
+      expect(h.out.toString(), contains('subtitleProofread'));
+      expect(await h.run(ai, <String>['ai', 'route-clear']), 0);
+      expect(await h.run(module(), args), kExitChoiceRequired);
+      expect(await h.run(ai, <String>['ai', 'route-set', 'both']), kExitUsage);
+      expect(
+        await h.run(ai, <String>['ai', 'route-set', 'api', '--feature', 'x']),
+        kExitUsage,
+      );
+    });
+
+    test('终端里当场问；没答就按没决定处理', () async {
+      expect(
+        await h.run(module(answers: <String>['2', '3']), args),
+        0,
+        reason: '${h.err}',
+      );
+      expect(
+        await h.run(module(answers: <String>[]), args),
+        kExitChoiceRequired,
+        reason: '只这一次的选择不留到下一次',
+      );
+    });
+
+    test('--dry-run 与 --no-ai 不问', () async {
+      expect(await h.run(module(), <String>[...args, '--dry-run']), 0);
+      expect(await h.run(module(), <String>[...args, '--no-ai']), 0);
+    });
   });
 }
 

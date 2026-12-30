@@ -86,25 +86,25 @@ const List<CtlCommandGroup> settingsAiCommandGroups = <CtlCommandGroup>[
         name: 'route-ls',
         summary: '外部 AI 操作时用到 AI 的部分由谁做：记住的决定与各功能的做法',
         op: AiRouteOps.list,
-        call: _callRouteLs,
-        render: _renderRoutes,
+        call: aiRouteListCall,
+        render: renderAiRoutes,
       ),
       CtlCommandSpec(
         name: 'route-set',
         summary: '记住由谁做：api = 用 API，agent = 外部 AI 自己做；--feature 只管一个功能',
         usage: '<api|agent>',
-        configure: _configureRouteFeature,
+        configure: configureAiRouteFeature,
         op: AiRouteOps.set,
-        call: _callRouteSet,
-        render: _renderRoutes,
+        call: aiRouteSetCall,
+        render: renderAiRoutes,
       ),
       CtlCommandSpec(
         name: 'route-clear',
         summary: '忘掉记住的决定，回到每次询问；--feature 只清一个功能（回到跟随全部）',
-        configure: _configureRouteFeature,
+        configure: configureAiRouteFeature,
         op: AiRouteOps.clear,
-        call: _callRouteClear,
-        render: _renderRoutes,
+        call: aiRouteClearCall,
+        render: renderAiRoutes,
       ),
     ],
   ),
@@ -268,15 +268,15 @@ CtlRequestSpec _buildDefault(CtlCommandContext context) => CtlRequestSpec.put(
   body: <String, Object?>{'provider': context.joinedRest(0, 'id|名字|none')},
 );
 
-void _configureRouteFeature(ArgParser parser) => parser.addOption(
+void configureAiRouteFeature(ArgParser parser) => parser.addOption(
   'feature',
   valueHelp: '功能',
   help: '只管这一个 AI 功能（键见 ai route-ls）；不给 = 全部功能',
 );
 
-CtlOpCall _callRouteLs(CtlCommandContext context) => const CtlOpCall();
+CtlOpCall aiRouteListCall(CtlCommandContext context) => const CtlOpCall();
 
-CtlOpCall _callRouteSet(CtlCommandContext context) => CtlOpCall(
+CtlOpCall aiRouteSetCall(CtlCommandContext context) => CtlOpCall(
   recordUndo: true,
   args: <String, Object?>{
     AiRouteOps.route.name: context.positional(0, 'api|agent'),
@@ -284,7 +284,7 @@ CtlOpCall _callRouteSet(CtlCommandContext context) => CtlOpCall(
   },
 );
 
-CtlOpCall _callRouteClear(CtlCommandContext context) => CtlOpCall(
+CtlOpCall aiRouteClearCall(CtlCommandContext context) => CtlOpCall(
   recordUndo: true,
   args: <String, Object?>{AiRouteOps.feature.name: ?context.option('feature')},
 );
@@ -295,7 +295,7 @@ String _aiRouteLabel(Object? route) => switch (route) {
   _ => '每次询问',
 };
 
-String _renderRoutes(Object? data) {
+String renderAiRoutes(Object? data) {
   if (data is! Map || data['features'] is! List) return renderCtlJson(data);
   return <String>[
     '全部功能：${_aiRouteLabel(data['all'])}',

@@ -63,6 +63,8 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart'
+    show aiFeatureHandedToAgent;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -560,7 +562,9 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
     AiChatClient? client;
     WebKnowledgeClient? web;
     WebSearchClient? search;
-    if (params.proofread) {
+    // 交给外部 AI 校对的：照 `proofread=false` 出识别稿，不发请求。
+    if (params.proofread &&
+        !aiFeatureHandedToAgent(AiFeature.subtitleProofread)) {
       final AiProviderConfig? provider = proofreadProvider();
       if (provider == null) {
         throw const VideoSubtitleJobPaused(

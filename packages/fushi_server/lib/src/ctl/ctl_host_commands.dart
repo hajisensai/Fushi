@@ -1,7 +1,7 @@
 part of 'ctl_commands.dart';
 
 /// 互联路径去掉 /api/ 前缀后，通过 admin 代理或直连 host 调用。
-const String kHostProxy = '$_api/host';
+const String kHostProxy = kAdminHostProxyRoot;
 
 const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
   CtlCommandGroup(
@@ -77,6 +77,7 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         summaryEn: 'Backfill subtitles',
         usage: '<id> [--lang ja]',
         build: _videoBackfill,
+        aiEndpoints: <String>[kHostAiBackfill],
       ),
     ],
   ),
@@ -269,6 +270,7 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         summaryEn: 'Start a session',
         usage: '--feature <f> [--locale <locale>]',
         build: _assistantStart,
+        aiEndpoints: <String>[kHostAiAssistantOpen],
       ),
       CtlCommandSpec(
         name: 'show',
@@ -283,6 +285,7 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         summaryEn: 'Act on a session',
         usage: "<id> '<json>'",
         build: _assistantAct,
+        aiEndpoints: <String>[kHostAiAssistantAct],
       ),
       CtlCommandSpec(
         name: 'stop',
@@ -308,6 +311,14 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         usageEn:
             "<GET|POST|PUT|DELETE> <interconnect path, e.g. library/books> ['<json>'] [--yes]",
         build: _host,
+        aiEndpoints: <String>[
+          kHostAiBackfill,
+          kHostAiJobCreate,
+          kHostAiJobStart,
+          kHostAiAssistantOpen,
+          kHostAiAssistantAct,
+          kHostAiRelayChat,
+        ],
       ),
     ],
   ),
@@ -333,6 +344,7 @@ const List<CtlCommandSpec> _hostJobs = <CtlCommandSpec>[
     usageEn:
         '[<video>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o output [--force]] [--wait]',
     run: _submitVideoSubtitleJob,
+    aiEndpoints: <String>[kHostAiJobCreate, kHostAiJobStart],
   ),
   CtlCommandSpec(
     name: 'get',
@@ -755,7 +767,7 @@ Future<ExitCode> _submitAsr(
     ).name,
   };
   return _submitJob(
-    await connect() as AdminClient,
+    await connect(),
     ctx,
     io,
     kind: 'asr',
@@ -816,7 +828,7 @@ Future<ExitCode> _submitVideoSubtitleJob(
   final ExitCode? refused = _refuseJobOutput(ctx, io, input: video);
   if (refused != null) return refused;
   return _submitJob(
-    await connect() as AdminClient,
+    await connect(),
     ctx,
     io,
     kind: kVideoSubtitleJobKind,
@@ -825,9 +837,18 @@ Future<ExitCode> _submitVideoSubtitleJob(
   );
 }
 
+/// [transport] 底下那条 admin 连接（会用到 AI 的命令拿到的是包过一层的）。
+AdminClient _adminClientOf(CtlTransport transport) => switch (transport) {
+  final AiRouteTransport routed => _adminClientOf(routed.inner),
+  final InterconnectAiGate gated => gated.client,
+  _ => transport as AdminClient,
+};
+
 /// 提交 → 可选上传 → 启动 → 可选等待及提取产物，两种任务共用同一套状态处理。
+///
+/// 建任务与启动经 [transport]（带上「AI 由谁做」的选择），上传与查询直接用底下的 admin 连接。
 Future<ExitCode> _submitJob(
-  AdminClient client,
+  CtlTransport transport,
   CtlCommandContext ctx,
   CommandIo io, {
   required String kind,
@@ -835,7 +856,9 @@ Future<ExitCode> _submitJob(
   required Map<String, Object?> params,
 }) async {
   final ArgResults command = ctx.args;
-  final Object? created = await client.post(
+  final AdminClient client = _adminClientOf(transport);
+  final Object? created = await transport.call(
+    'POST',
     '$kHostProxy/jobs',
     body: <String, Object?>{'kind': kind, 'params': params},
   );
@@ -861,10 +884,11 @@ Future<ExitCode> _submitJob(
     );
   }
 
-  await client.post('$base/start');
+  final Object? started = await transport.call('POST', '$base/start');
+  final Object? pending = started is Map ? started[kAiPendingKey] : null;
   final bool wait = command['wait'] as bool || command['out'] != null;
   if (!wait) {
-    io.emit(<String, Object?>{'jobId': id}, id);
+    io.emit(<String, Object?>{'jobId': id, kAiPendingKey: ?pending}, id);
     return kExitOk;
   }
   while (true) {

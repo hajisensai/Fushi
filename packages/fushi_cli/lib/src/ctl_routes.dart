@@ -570,6 +570,7 @@ class CtlRoute {
             op: gate?.op ?? op?.id,
             routes: inherited,
             pending: nested ? AiPendingLog(outer!.pending) : null,
+            host: nested ? outer!.host : null,
           ),
         );
       }
@@ -584,6 +585,7 @@ class CtlRoute {
             inherited: inherited,
           ),
           pending: nested ? AiPendingLog(outer!.pending) : null,
+          host: _aiHost,
         );
         return withAiPending(await run(context), context.pending);
       }();

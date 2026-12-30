@@ -10,6 +10,7 @@ import 'package:fushi_server/src/backup/server_backup_service.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -90,22 +91,25 @@ class AdminContext {
   Future<ScanSummary> scanLibraries({bool? prune}) {
     final Future<ScanSummary>? running = _scanInFlight;
     if (running != null) return running;
-    final Future<ScanSummary> f =
-        LibraryScanner(
-              db: db,
-              subtitleLanguage: config.subtitleLanguage,
-              // 优先级：请求里显式给的 > 启动参数 > 配置里的 `scan_prune`（默认开）。
-              pruneMissing: prune ?? pruneOverride ?? config.scanPrune,
-              organizer: serverLibraryOrganizer(db, config.ai),
-            )
-            .scanAll(config.libraries)
-            .then((ScanSummary s) {
-              lastScan = s;
-              lastScanAt = DateTime.now();
-              _scrapeAfterScan();
-              return s;
-            })
-            .whenComplete(() => _scanInFlight = null);
+    // 扫描后的自动整理与补刮按配置照旧，不算进触发它的那次调用。
+    final Future<ScanSummary> f = AiCallContext.detached(
+      () =>
+          LibraryScanner(
+                db: db,
+                subtitleLanguage: config.subtitleLanguage,
+                // 优先级：请求里显式给的 > 启动参数 > 配置里的 `scan_prune`（默认开）。
+                pruneMissing: prune ?? pruneOverride ?? config.scanPrune,
+                organizer: serverLibraryOrganizer(db, config.ai),
+              )
+              .scanAll(config.libraries)
+              .then((ScanSummary s) {
+                lastScan = s;
+                lastScanAt = DateTime.now();
+                _scrapeAfterScan();
+                return s;
+              })
+              .whenComplete(() => _scanInFlight = null),
+    );
     _scanInFlight = f;
     return f;
   }

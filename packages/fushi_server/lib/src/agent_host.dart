@@ -38,6 +38,7 @@ import 'package:fushi_server/src/dictionary_host.dart'
     show ServerDictionaryHost;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_srs.dart';
 
 /// 常驻工具（每轮都带上）；其余经 `ops.search` → `ops.describe` 现取。
@@ -160,6 +161,8 @@ class ServerAgentToolbox implements AgentToolbox {
         invocation.name,
         invocation.arguments,
         caller: OpCaller.model,
+        // 用户在助手里说话就是在用 API：工具调用不受「外部 AI 操作时」的选择约束。
+        origin: CtlCallOrigin.assistant,
         grantedGates: gates,
         captureUndo: op.undo != null,
       );
@@ -329,6 +332,7 @@ AgentAssistantHost createServerAgentAssistantHost({
   required ServerDictionaryHost? Function() dictionaries,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
+  ServerAiRoute? aiRoute,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
   Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
@@ -349,6 +353,7 @@ AgentAssistantHost createServerAgentAssistantHost({
         dictionaries: dictionaries,
         srs: srs,
         subscriptions: subscriptions,
+        aiRoute: aiRoute,
       ),
     );
   }

@@ -14,6 +14,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_video_search_assistant.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -145,9 +146,13 @@ class ServerSubtitleBackfill {
   /// 异常照抛：协调器把它记成这部作品的刮削 warning，不影响刮削结论。
   Future<void> onWorkScraped(VideoScrapedWorkNotice notice) async {
     if (!automaticEnabled) return;
-    await _withRegistry('video.scrapedSubtitleBackfill', (
-      VideoSubtitleRegistry registry,
-    ) async {
+    // 自动后续，不算进触发刮削的那次调用。
+    await AiCallContext.detached(() => _backfillScraped(notice));
+  }
+
+  Future<void> _backfillScraped(VideoScrapedWorkNotice notice) => _withRegistry(
+    'video.scrapedSubtitleBackfill',
+    (VideoSubtitleRegistry registry) async {
       // 一家来源都没配：别为空结果去探一堆视频时长。
       if (registry.providers.isEmpty) return;
       if (!await _hasDownloadedMember(notice)) return;
@@ -157,8 +162,8 @@ class ServerSubtitleBackfill {
         notice: notice,
         seriesLanguage: _seriesLanguage,
       );
-    });
-  }
+    },
+  );
 
   Future<bool> _hasDownloadedMember(VideoScrapedWorkNotice notice) async {
     final Set<String> downloaded = <String>{
@@ -179,7 +184,10 @@ class ServerSubtitleBackfill {
 
   /// 跑一轮下载后缺字幕重试。开关关了 / 没配字幕来源 / 上一轮还没跑完时返回 null
   /// （本轮跳过）。失败记日志后返回 null：这是后台定时任务，下一轮照常再看。
-  Future<DownloadSubtitleRetryReport?> retryDownloadsOnce() async {
+  Future<DownloadSubtitleRetryReport?> retryDownloadsOnce() =>
+      AiCallContext.detached(_retryDownloadsOnce);
+
+  Future<DownloadSubtitleRetryReport?> _retryDownloadsOnce() async {
     if (_retryRunning || !automaticEnabled) return null;
     _retryRunning = true;
     try {
