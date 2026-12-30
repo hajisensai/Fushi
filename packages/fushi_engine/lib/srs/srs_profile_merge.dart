@@ -24,6 +24,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/storage/directory_move.dart' show copyTreeMerging;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -155,15 +156,10 @@ String _join(String a, String b) => '$a${Platform.pathSeparator}$b';
 Future<void> _copyMedia(Directory root, String oldUid, String newUid) async {
   final Directory from = Directory(_join(root.path, oldUid));
   if (!from.existsSync()) return;
-  final Directory to = Directory(_join(root.path, newUid));
-  await to.create(recursive: true);
-  await for (final FileSystemEntity f in from.list(followLinks: false)) {
-    if (f is! File) continue;
-    final String name = f.uri.pathSegments.last;
-    final File dest = File(_join(to.path, name));
-    if (dest.existsSync()) continue;
-    final File tmp = File('${dest.path}.merge-tmp');
-    await f.copy(tmp.path);
-    await tmp.rename(dest.path);
-  }
+  // 拷完之后旧目录整个删掉。
+  await copyTreeMerging(
+    from,
+    Directory(_join(root.path, newUid)),
+    skip: (File _, String target) => File(target).existsSync(),
+  );
 }

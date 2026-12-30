@@ -327,6 +327,59 @@ void main() {
     expect(result.single.sentence, 'Hello world');
   });
 
+  // 反馈 q1aeUzHshm：识别语言是日语（默认）时，画面里的英文也要留词间空格；日文行里
+  // 识别器切词留下的空格照旧去掉。
+  test('Japanese decode keeps spaces between Latin words only', () {
+    String decode(String text, {String language = 'ja'}) =>
+        GoogleLensProtocol.decodeResponse(
+          makeGoogleLensFixture(firstWord: text, secondWord: ''),
+          language: language,
+          imageWidth: 1000,
+          imageHeight: 1000,
+        ).single.sentence;
+    for (final String language in <String>['ja', 'zh']) {
+      expect(
+        decode('Did  you say "Hello, world" - or not?', language: language),
+        'Did you say "Hello, world" - or not?',
+      );
+      expect(
+        decode('Chapter 3 begins', language: language),
+        'Chapter 3 begins',
+      );
+      expect(decode('日 本 語 を 話 す', language: language), '日本語を話す');
+      expect(
+        decode('彼 は Good morning と 言 っ た 。', language: language),
+        '彼はGood morningと言った。',
+      );
+      expect(decode('すごい ! OK だ', language: language), 'すごい!OKだ');
+      expect(decode('1 0 月 3 日', language: language), '10月3日');
+    }
+  });
+
+  test('kept Latin spaces do not shift the per-character regions', () {
+    final GoogleLensParagraph paragraph = GoogleLensProtocol.decodeResponse(
+      makeGoogleLensFixture(
+        words: <({String text, Rect? box})>[
+          (text: '彼 ', box: const Rect.fromLTRB(0.1, 0.4, 0.2, 0.5)),
+          (text: 'So ', box: const Rect.fromLTRB(0.2, 0.4, 0.4, 0.5)),
+          (text: 'long', box: const Rect.fromLTRB(0.5, 0.4, 0.9, 0.5)),
+        ],
+      ),
+      language: 'ja',
+      imageWidth: 1000,
+      imageHeight: 1000,
+    ).single;
+    expect(paragraph.sentence, '彼So long');
+    expect(
+      <String>[
+        for (final GoogleLensTextRegion r in paragraph.regions)
+          paragraph.sentence.substring(r.utf16Start, r.utf16End),
+      ],
+      <String>['彼', 'S', 'o', 'l', 'o', 'n', 'g'],
+    );
+    expect(paragraph.regions[3].normalizedBounds.left, closeTo(0.5, 1e-4));
+  });
+
   // BUG-4179（反馈 vXYKPudf7U）：段落只有一行 sentence，拉丁文行界必须补空格，
   // 否则「SO / LONG」粘成 SOLONG，下游取词与查词都认不出词界。
   test('English multi-line paragraph joins lines with a word space', () {

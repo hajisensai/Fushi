@@ -23,8 +23,12 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_status_bar_color_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+
+/// 全景页的底色（星空深蓝黑，与 app 主题无关）。
+const Color _kPanoramaBackground = Color(0xFF05070F);
 
 /// 打开一部作品（由首页按各域既有路径实现）。
 typedef PanoramaOpenWork = Future<void> Function(PanoramaWork work);
@@ -203,95 +207,100 @@ class _PanoramaPageState extends ConsumerState<PanoramaPage> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final PanoramaAssets? ready = assets.valueOrNull;
     final bool hasWorks = ready != null && !ready.library.isEmpty;
-    return Scaffold(
-      backgroundColor: const Color(0xFF05070F),
-      body: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          if (hasWorks)
-            PanoramaStage(
-              key: const ValueKey<String>('panorama-page-stage'),
-              assets: ready,
-              onOpen: widget.onOpen,
-              controller: _stage,
-              idleDrift: kPanoramaPageIdleDrift,
-              autofocus: true,
-            )
-          else
-            Center(
-              child: Text(
-                assets.hasError
-                    ? t.panorama_load_failed
-                    : assets.isLoading
-                    ? t.panorama_loading
-                    : t.panorama_empty,
-                style: tokens.type.metadata.copyWith(color: Colors.white70),
-              ),
-            ),
-          // 顶栏贴顶：不给它整屏高度（否则悬浮条在屏幕中间）。
-          Positioned(
-            left: 0,
-            top: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  tokens.spacing.page,
-                  tokens.spacing.gap,
-                  tokens.spacing.page,
-                  0,
+    return FushiStatusBarColorScope(
+      background: _kPanoramaBackground,
+      child: Scaffold(
+        backgroundColor: _kPanoramaBackground,
+        body: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (hasWorks)
+              PanoramaStage(
+                key: const ValueKey<String>('panorama-page-stage'),
+                assets: ready,
+                onOpen: widget.onOpen,
+                controller: _stage,
+                idleDrift: kPanoramaPageIdleDrift,
+                autofocus: true,
+              )
+            else
+              Center(
+                child: Text(
+                  assets.hasError
+                      ? t.panorama_load_failed
+                      : assets.isLoading
+                      ? t.panorama_loading
+                      : t.panorama_empty,
+                  style: tokens.type.metadata.copyWith(color: Colors.white70),
                 ),
-                child: ListenableBuilder(
-                  listenable: _stage,
-                  builder: (BuildContext context, _) => FushiFloatingTopBar(
-                    key: const ValueKey<String>('panorama-top-bar'),
-                    leading: <FushiToolbarItem>[
-                      fushiBackToolbarItem(
-                        context,
-                        key: const ValueKey<String>('panorama-back'),
-                      ),
-                    ],
-                    title: t.home_panel_panorama_title,
-                    subtitle: ready == null
-                        ? ''
-                        : panoramaSummary(ready.library),
-                    actions: <List<FushiToolbarItem>>[
-                      <FushiToolbarItem>[
-                        FushiToolbarItem(
-                          key: const ValueKey<String>('panorama-stage-toggle'),
-                          icon: _stage.sphere
-                              ? FushiIcons.blur
-                              : FushiIcons.globe,
-                          label: _stage.sphere
-                              ? t.panorama_stage_to_galaxy
-                              : t.panorama_stage_to_sphere,
-                          onPressed: hasWorks ? _stage.toggleStage : null,
-                        ),
-                        FushiToolbarItem(
-                          key: const ValueKey<String>(
-                            'panorama-share-animation',
-                          ),
-                          icon: FushiIcons.share,
-                          label: t.panorama_share_animation,
-                          onPressed: hasWorks
-                              ? () => unawaited(
-                                  playPanoramaCinematic(
-                                    context,
-                                    ready.library,
-                                    widget.onOpen,
-                                  ),
-                                )
-                              : null,
+              ),
+            // 顶栏贴顶：不给它整屏高度（否则悬浮条在屏幕中间）。
+            Positioned(
+              left: 0,
+              top: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.spacing.page,
+                    tokens.spacing.gap,
+                    tokens.spacing.page,
+                    0,
+                  ),
+                  child: ListenableBuilder(
+                    listenable: _stage,
+                    builder: (BuildContext context, _) => FushiFloatingTopBar(
+                      key: const ValueKey<String>('panorama-top-bar'),
+                      leading: <FushiToolbarItem>[
+                        fushiBackToolbarItem(
+                          context,
+                          key: const ValueKey<String>('panorama-back'),
                         ),
                       ],
-                    ],
+                      title: t.home_panel_panorama_title,
+                      subtitle: ready == null
+                          ? ''
+                          : panoramaSummary(ready.library),
+                      actions: <List<FushiToolbarItem>>[
+                        <FushiToolbarItem>[
+                          FushiToolbarItem(
+                            key: const ValueKey<String>(
+                              'panorama-stage-toggle',
+                            ),
+                            icon: _stage.sphere
+                                ? FushiIcons.blur
+                                : FushiIcons.globe,
+                            label: _stage.sphere
+                                ? t.panorama_stage_to_galaxy
+                                : t.panorama_stage_to_sphere,
+                            onPressed: hasWorks ? _stage.toggleStage : null,
+                          ),
+                          FushiToolbarItem(
+                            key: const ValueKey<String>(
+                              'panorama-share-animation',
+                            ),
+                            icon: FushiIcons.share,
+                            label: t.panorama_share_animation,
+                            onPressed: hasWorks
+                                ? () => unawaited(
+                                    playPanoramaCinematic(
+                                      context,
+                                      ready.library,
+                                      widget.onOpen,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -339,48 +348,53 @@ class _PanoramaCinematicPageState extends ConsumerState<PanoramaCinematicPage>
   Widget build(BuildContext context) {
     final AsyncValue<PanoramaAssets> assets = ref.watch(panoramaAssetsProvider);
     final PanoramaAssets? ready = assets.valueOrNull;
-    return Scaffold(
-      backgroundColor: const Color(0xFF05070F),
-      body: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          if (ready != null && widget.target < ready.library.works.length)
-            PanoramaStage(
-              key: const ValueKey<String>('panorama-cinematic-stage'),
-              assets: ready,
-              mode: FfcPanoMode.cinematic,
-              cinematicTarget: widget.target,
-              onOpen: widget.onOpen,
-              onCinematicDone: () {
-                if (mounted) unawaited(Navigator.of(context).maybePop());
-              },
-            )
-          else
-            Center(
-              child: Text(
-                assets.hasError ? t.panorama_load_failed : t.panorama_loading,
-                style: FushiDesignTokens.of(
-                  context,
-                ).type.metadata.copyWith(color: Colors.white70),
+    return FushiStatusBarColorScope(
+      background: _kPanoramaBackground,
+      child: Scaffold(
+        backgroundColor: _kPanoramaBackground,
+        body: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (ready != null && widget.target < ready.library.works.length)
+              PanoramaStage(
+                key: const ValueKey<String>('panorama-cinematic-stage'),
+                assets: ready,
+                mode: FfcPanoMode.cinematic,
+                cinematicTarget: widget.target,
+                onOpen: widget.onOpen,
+                onCinematicDone: () {
+                  if (mounted) unawaited(Navigator.of(context).maybePop());
+                },
+              )
+            else
+              Center(
+                child: Text(
+                  assets.hasError ? t.panorama_load_failed : t.panorama_loading,
+                  style: FushiDesignTokens.of(
+                    context,
+                  ).type.metadata.copyWith(color: Colors.white70),
+                ),
               ),
-            ),
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topRight,
-              child: AnimatedOpacity(
-                opacity: _chrome ? 1 : 0,
-                duration: fushiMotionDuration(context, FushiMotion.long),
-                child: FushiIconButton(
-                  key: const ValueKey<String>('panorama-cinematic-close'),
-                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                  enabledColor: Colors.white70,
-                  icon: FushiIcons.close,
-                  onTap: () => unawaited(Navigator.of(context).maybePop()),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: AnimatedOpacity(
+                  opacity: _chrome ? 1 : 0,
+                  duration: fushiMotionDuration(context, FushiMotion.long),
+                  child: FushiIconButton(
+                    key: const ValueKey<String>('panorama-cinematic-close'),
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).closeButtonTooltip,
+                    enabledColor: Colors.white70,
+                    icon: FushiIcons.close,
+                    onTap: () => unawaited(Navigator.of(context).maybePop()),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

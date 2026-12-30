@@ -21,6 +21,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_asr_core/asr_core.dart' as asr;
+import 'package:fushi_core/fushi_core.dart' show copyFileToDisk;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:path/path.dart' as p;
@@ -169,7 +170,8 @@ class AsrHostJobRunner implements HostJobRunner {
         result ??
         (throw StateError('asr transcription ended without a result'));
     final File srt = File(done.srtPath);
-    await srt.copy(ctx.output(asr.AsrJobFiles.srt).path);
+    // 下面 discard 会删掉整个识别作业目录，产物先落盘。
+    await copyFileToDisk(srt, ctx.output(asr.AsrJobFiles.srt).path);
     final Map<String, String> outputs = <String, String>{
       asr.AsrJobFiles.srt: asr.AsrJobFiles.srt,
     };
@@ -177,7 +179,7 @@ class AsrHostJobRunner implements HostJobRunner {
       p.join(p.dirname(done.srtPath), asr.AsrJobFiles.cueTokens),
     );
     if (await tokens.exists()) {
-      await tokens.copy(ctx.output(asr.AsrJobFiles.cueTokens).path);
+      await copyFileToDisk(tokens, ctx.output(asr.AsrJobFiles.cueTokens).path);
       outputs[asr.AsrJobFiles.cueTokens] = asr.AsrJobFiles.cueTokens;
     }
     // 成功后中间产物（segments/state）即弃：同一音频再来一次会重新转。取消 /

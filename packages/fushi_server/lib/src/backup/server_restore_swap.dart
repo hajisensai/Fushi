@@ -21,6 +21,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_core/fushi_core.dart' show flushFileToDisk;
+import 'package:fushi_core/storage/directory_move.dart'
+    show TreeLinks, copyTreeToDisk;
 import 'package:fushi_core/storage/long_path_tree.dart' show listTreeSync;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -370,22 +373,17 @@ Future<void> _copy(String from, String to) async {
     case final Link link:
       await Link(to).create(await link.target());
     case final Directory dir:
-      await Directory(to).create();
-      await for (final FileSystemEntity e in dir.list(followLinks: false)) {
-        await _copy(e.path, p.join(to, p.basename(e.path)));
-      }
+      await copyTreeToDisk(
+        dir,
+        Directory(to),
+        links: TreeLinks.copy,
+        keepModified: true,
+      );
     case final File file:
       // copy 保留权限位；修改时间另外带过去（受管文件账本按它认文件）。落盘之后才会移走原件。
       final File copied = await file.copy(to);
       await copied.setLastModified(await file.lastModified());
-      final RandomAccessFile out = await copied.open(
-        mode: FileMode.writeOnlyAppend,
-      );
-      try {
-        await out.flush();
-      } finally {
-        await out.close();
-      }
+      await flushFileToDisk(copied.path);
   }
 }
 

@@ -363,6 +363,7 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/disk/open_paths.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/disk/room.dart': (sites: 5, reason: _toolRuntime),
   'fushi/tool/git_transfer.dart': (sites: 2, reason: _toolRuntime),
+  // 会话转交队列自己的作业目录（调度器状态目录下，运行时给）。
   'fushi/tool/sched/sched_session_queue.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (

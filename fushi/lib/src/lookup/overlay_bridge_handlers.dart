@@ -34,6 +34,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/mining/popup_mining_decks.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
     show popupMiningSchemeDecksBridgeReply;
@@ -171,10 +172,10 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
 /// intent). [resolveMineSentence] still prefers a JS-sent `fields['sentence']`
 /// when present, so this is a pure fallback and never overrides real data.
 ///
-/// [isOriginOnScreen]（BUG-3652 续）：制卡 / 覆写回包这一刻，发起这次请求的那张查词卡
-/// 是否还在屏上（调用方在派发这条消息时捕获自己的查词 route，回包时核对它仍是当前
-/// 且未作废）。为假时失败原因改由宿主 toast（[MineFailureNotice.settle]）。null =
-/// 视为一直在屏上。
+/// [mineSettlement]：制卡 / 覆写 / 重写怎样收尾，派发这条消息时就记下是哪张查词卡发起的
+/// （[MineSettlement.begin]）。回包时那张卡已不在：失败原因改由宿主 toast（BUG-3652 续，
+/// [MineFailureNotice.settle]），卡被收下也不执行「制卡后行为」（屏上的已是后来的查词，
+/// BUG-6937）。null = 视为一直在屏上、收下后不动弹窗。
 ///
 /// [sentenceAudio]（拍板 design-cross-app-audio-desktop）：应用外查词那一刻钉住的
 /// 「最近一段其他 app 声音」（跨应用语音缓存开着才有）。默认制卡 / 覆写路径（没有
@@ -196,11 +197,10 @@ bool maybeHandleOverlayDeferredBridge({
   required OverlayBridgeResolver resolveBridge,
   String sentenceContext = '',
   OverlayMiningHandler? miningHandler,
-  MineOriginOnScreen? isOriginOnScreen,
+  MineSettlement? mineSettlement,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   Future<bool> Function(bool active)? cardTextInput,
-  VoidCallback? onMineAccepted,
   OverlayLookupMined? onLookupMined,
   LookupPopupSettingsSurface settingsSurface =
       LookupPopupSettingsSurface.overlay,
@@ -276,10 +276,9 @@ bool maybeHandleOverlayDeferredBridge({
           resolveBridge,
           sentenceContext,
           miningHandler,
-          isOriginOnScreen,
+          mineSettlement?.begin(),
           sentenceAudio,
           preMineSentenceEditor,
-          onMineAccepted,
           onLookupMined,
         ),
       );
@@ -479,6 +478,7 @@ bool maybeHandleOverlayDeferredBridge({
           resolveBridge(retryBridgeId, <String, Object?>{'accepted': accepted}),
         );
       }
+      if (accepted) _settleMineAccepted(mineSettlement?.begin());
       return true;
     case PopupBridge.updateEntry:
       unawaited(
@@ -488,7 +488,7 @@ bool maybeHandleOverlayDeferredBridge({
           resolveBridge,
           sentenceContext,
           miningHandler,
-          isOriginOnScreen,
+          mineSettlement?.begin(),
           sentenceAudio,
           preMineSentenceEditor,
         ),
@@ -760,10 +760,9 @@ Future<void> _handleMineBridge(
   OverlayBridgeResolver resolveBridge,
   String sentenceContext,
   OverlayMiningHandler? miningHandler,
-  MineOriginOnScreen? isOriginOnScreen,
+  PendingMine? pending,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
-  VoidCallback? onMineAccepted,
   OverlayLookupMined? onLookupMined,
 ) async {
   final int? id = _bridgeIdOf(message);
@@ -855,7 +854,7 @@ Future<void> _handleMineBridge(
     try {
       reply = MineFailureNotice.settle(
         reply,
-        originOnScreen: isOriginOnScreen?.call() ?? true,
+        originOnScreen: pending?.originOnScreen() ?? true,
       );
     } catch (error, stack) {
       ErrorLogService.instance.log('overlay.mine.settle', error, stack);
@@ -878,8 +877,7 @@ Future<void> _handleMineBridge(
         ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
       }
     }
-    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
-    // 之后——按钮先翻成已制，再关窗。
+    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。
     if (reply['ankiConnect'] == true || reply['queued'] == true) {
       final Map<String, String>? accepted = minedFields;
       if (accepted != null) {
@@ -893,16 +891,18 @@ Future<void> _handleMineBridge(
             : const MinePopupResult.queued();
         onLookupMined?.call(result.lookupMinedCard(accepted)!);
       }
-      try {
-        onMineAccepted?.call();
-      } catch (error, stack) {
-        ErrorLogService.instance.log(
-          'overlay.mine.afterAccepted',
-          error,
-          stack,
-        );
-      }
+      _settleMineAccepted(pending);
     }
+  }
+}
+
+/// 卡被收下后交宿主按「制卡后行为」处理弹窗。应用外的每个制卡出口（新制 / 覆写 / 后台
+/// 写卡失败后重写）都经这里，回包之后调——按钮先翻成已制，再关窗。
+void _settleMineAccepted(PendingMine? pending) {
+  try {
+    pending?.settleAccepted();
+  } catch (error, stack) {
+    ErrorLogService.instance.log('overlay.mine.afterAccepted', error, stack);
   }
 }
 
@@ -1494,7 +1494,7 @@ Future<void> _handleUpdateBridge(
   OverlayBridgeResolver resolveBridge,
   String sentenceContext,
   OverlayMiningHandler? miningHandler,
-  MineOriginOnScreen? isOriginOnScreen,
+  PendingMine? pending,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
 ) async {
@@ -1559,11 +1559,14 @@ Future<void> _handleUpdateBridge(
   }
   reply = MineFailureNotice.settle(
     reply,
-    originOnScreen: isOriginOnScreen?.call() ?? true,
+    originOnScreen: pending?.originOnScreen() ?? true,
   );
   if (id != null) {
     glog('update: updateEntry -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
+  }
+  if (reply['ankiConnect'] == true || reply['queued'] == true) {
+    _settleMineAccepted(pending);
   }
 }
 
