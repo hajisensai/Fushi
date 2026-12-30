@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_counter_text.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -215,88 +216,100 @@ class _BarLayout extends StatelessWidget {
         ) +
         2;
     final double exit = bar.onExit == null ? 0 : _kSlot + gap;
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double width = constraints.maxWidth;
-        double room(double select) =>
-            width - exit - select - gap - countWidth - gap;
-        // 文字放不下「一个动作 + ⋯」就换图标。
-        final int wanted = math.min(2, bar.actions.length);
-        final bool text =
-            !isGlassDesign(context) && room(textButtons) >= wanted * _kSlot;
-        final double select = text ? textButtons : 2 * _kSlot;
-        // 前两个动作总在外面；再窄就让数量缩小，不把动作全藏进「⋯」。
-        final int slots = math.max(wanted, (room(select) / _kSlot).floor());
-        final bool overflow = bar.actions.length > slots;
-        final int shown = overflow ? slots - 1 : bar.actions.length;
-        final double trailing = (shown + (overflow ? 1 : 0)) * _kSlot;
-        // 两侧都不超过一半时数量严格居中，否则夹在两侧剩下的空当中间。
-        final bool centered =
-            math.max(exit + select, trailing) * 2 + 2 * gap + countWidth <=
-            width;
-        final Widget leading = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (bar.onExit case final VoidCallback onExit) ...<Widget>[
-              group(
-                _icon(
-                  key: 'batch_exit',
-                  icon: FushiIcons.close,
-                  label: MaterialLocalizations.of(context).closeButtonTooltip,
-                  onTap: onExit,
+    // 宽度够不够要到布局时才知道；固有尺寸由外层回答，放进对话框才不崩。
+    return FushiIntrinsicSize(
+      width:
+          exit +
+          textButtons +
+          2 * gap +
+          countWidth +
+          bar.actions.length * _kSlot,
+      minWidth: exit + 2 * _kSlot + math.min(2, bar.actions.length) * _kSlot,
+      height: _kSlot,
+      fillsBoundedWidth: true,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double width = constraints.maxWidth;
+          double room(double select) =>
+              width - exit - select - gap - countWidth - gap;
+          // 文字放不下「一个动作 + ⋯」就换图标。
+          final int wanted = math.min(2, bar.actions.length);
+          final bool text =
+              !isGlassDesign(context) && room(textButtons) >= wanted * _kSlot;
+          final double select = text ? textButtons : 2 * _kSlot;
+          // 前两个动作总在外面；再窄就让数量缩小，不把动作全藏进「⋯」。
+          final int slots = math.max(wanted, (room(select) / _kSlot).floor());
+          final bool overflow = bar.actions.length > slots;
+          final int shown = overflow ? slots - 1 : bar.actions.length;
+          final double trailing = (shown + (overflow ? 1 : 0)) * _kSlot;
+          // 两侧都不超过一半时数量严格居中，否则夹在两侧剩下的空当中间。
+          final bool centered =
+              math.max(exit + select, trailing) * 2 + 2 * gap + countWidth <=
+              width;
+          final Widget leading = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (bar.onExit case final VoidCallback onExit) ...<Widget>[
+                group(
+                  _icon(
+                    key: 'batch_exit',
+                    icon: FushiIcons.close,
+                    label: MaterialLocalizations.of(context).closeButtonTooltip,
+                    onTap: onExit,
+                  ),
+                ),
+                SizedBox(width: gap),
+              ],
+              group(_select(text, labelStyle)),
+            ],
+          );
+          final Widget middle = group(
+            SizedBox(
+              height: _kSlot,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(
+                  widthFactor: 1,
+                  child: FushiCounterText(count, style: countStyle),
                 ),
               ),
-              SizedBox(width: gap),
-            ],
-            group(_select(text, labelStyle)),
-          ],
-        );
-        final Widget middle = group(
-          SizedBox(
-            height: _kSlot,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                widthFactor: 1,
-                child: FushiCounterText(count, style: countStyle),
-              ),
             ),
-          ),
-        );
-        final Widget? end = bar.actions.isEmpty
-            ? null
-            : group(_actions(context, shown));
-        return Row(
-          children: centered
-              ? <Widget>[
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      heightFactor: 1,
-                      child: leading,
+          );
+          final Widget? end = bar.actions.isEmpty
+              ? null
+              : group(_actions(context, shown));
+          return Row(
+            children: centered
+                ? <Widget>[
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        heightFactor: 1,
+                        child: leading,
+                      ),
                     ),
-                  ),
-                  middle,
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      heightFactor: 1,
-                      child: end,
+                    middle,
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        heightFactor: 1,
+                        child: end,
+                      ),
                     ),
-                  ),
-                ]
-              : <Widget>[
-                  leading,
-                  Expanded(
-                    child: Center(
-                      heightFactor: 1,
-                      child: FittedBox(fit: BoxFit.scaleDown, child: middle),
+                  ]
+                : <Widget>[
+                    leading,
+                    Expanded(
+                      child: Center(
+                        heightFactor: 1,
+                        child: FittedBox(fit: BoxFit.scaleDown, child: middle),
+                      ),
                     ),
-                  ),
-                  ?end,
-                ],
-        );
-      },
+                    ?end,
+                  ],
+          );
+        },
+      ),
     );
   }
 

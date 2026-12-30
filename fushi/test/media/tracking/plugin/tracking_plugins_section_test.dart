@@ -524,7 +524,10 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(
-      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text(t.media_tracking_plugins_remove_action),
+      ),
     );
     await settle(tester);
     expect(tile(includedId), findsNothing);

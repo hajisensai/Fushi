@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/components/fushi_list_tile.dart';
 import 'package:fushi/src/utils/components/fushi_marquee.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
@@ -76,6 +77,23 @@ final List<_Control> _controls = <_Control>[
   _Control(
     'FushiExpandableText',
     (_) => FushiExpandableText(List<String>.filled(80, 'synopsis').join(' ')),
+  ),
+  _Control(
+    'BatchActionBar',
+    (_) => BatchActionBar(
+      selectedCount: 3,
+      onSelectAll: () {},
+      onInvertSelection: () {},
+      onExit: () {},
+      actions: <BatchAction>[
+        BatchAction(
+          key: 'share',
+          label: 'Share',
+          icon: Icons.share,
+          onPressed: () {},
+        ),
+      ],
+    ),
   ),
   _Control('FushiSwitch', (_) => FushiSwitch(value: true, onChanged: _noop)),
   _Control(
@@ -517,6 +535,8 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_bars.dart': 6,
   // 表单行里的数值字段（FushiIntrinsicSize）。
   'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
+  // 多选栏（FushiIntrinsicSize）。
+  'lib/src/utils/components/batch_action_bar.dart': 1,
   // 可展开的长文（_ExpandableIntrinsics，高度随宽度变）。
   'lib/src/utils/components/fushi_expandable_text.dart': 1,
   // 跑马灯（_MarqueeIntrinsics，带基线）。

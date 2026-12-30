@@ -127,10 +127,14 @@ class _ConfirmPanel extends StatelessWidget {
               FushiListItem(
                 key: const ValueKey<String>('fushi-confirm-popover-action'),
                 autofocus: true,
-                title: Text(
-                  confirmLabel,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: destructive ? scheme.error : null),
+                // 列表行的标题只占文字那么宽，撑满才谈得上居中。
+                title: SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    confirmLabel,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: destructive ? scheme.error : null),
+                  ),
                 ),
                 onTap: () => Navigator.of(context).pop(true),
               ),

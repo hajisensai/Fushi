@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/components/fushi_blur_swap.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 把 [busy] 换成「转圈该不该露面」：等 [showDelay] 才出现（一闪而过的不打扰人），
@@ -36,20 +37,23 @@ class FushiBusyGate extends StatefulWidget {
   State<FushiBusyGate> createState() => _FushiBusyGateState();
 }
 
-class _FushiBusyGateState extends State<FushiBusyGate> {
+class _FushiBusyGateState extends State<FushiBusyGate>
+    with StateResourceScope<FushiBusyGate> {
   late bool _shown = widget.busy;
   bool _holding = false;
-  Timer? _timer;
+
+  /// 等着露面 / 露面后还要停多久，同一时刻只有一个。
+  static const Object _timer = 'busy-gate';
 
   @override
   void didUpdateWidget(FushiBusyGate oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.busy == widget.busy || _holding) return;
-    _timer?.cancel();
+    releaseSlot(_timer);
     if (!widget.busy) {
       _shown = false;
     } else if (!_shown) {
-      _timer = Timer(FushiBusyGate.showDelay, _show);
+      ownTimer(Timer(FushiBusyGate.showDelay, _show), slot: _timer);
     }
   }
 
@@ -57,16 +61,13 @@ class _FushiBusyGateState extends State<FushiBusyGate> {
     if (!mounted) return;
     setState(() => _shown = true);
     _holding = true;
-    _timer = Timer(FushiBusyGate.minShown, () {
-      _holding = false;
-      if (mounted && !widget.busy) setState(() => _shown = false);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+    ownTimer(
+      Timer(FushiBusyGate.minShown, () {
+        _holding = false;
+        if (mounted && !widget.busy) setState(() => _shown = false);
+      }),
+      slot: _timer,
+    );
   }
 
   @override

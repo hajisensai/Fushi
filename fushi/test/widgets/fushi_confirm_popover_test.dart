@@ -65,6 +65,13 @@ void main() {
           .getRect(find.byKey(action))
           .expandToInclude(tester.getRect(find.text('删除这个书签？')));
       expect(panel.overlaps(button), isFalse, reason: '$at');
+      final Rect label = tester.getRect(
+        find.descendant(
+          of: find.byKey(action),
+          matching: find.byType(RichText),
+        ),
+      );
+      expect(label.center.dx, moreOrLessEquals(panel.center.dx, epsilon: 1));
       await tester.tap(find.byKey(action));
       await tester.pumpAndSettle();
       expect(answers, <bool>[true]);
