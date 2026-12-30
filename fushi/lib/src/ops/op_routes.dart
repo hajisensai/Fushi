@@ -14,6 +14,7 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
 import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_route_routes.dart';
+import 'package:fushi/src/ops/ctl_voice_pack_routes.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
 import 'package:fushi/src/ops/ctl_web_search_routes.dart';
 import 'package:fushi/src/ops/ctl_url_import_routes.dart';
@@ -164,6 +165,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildMangaAnnotationOps(context)),
     ..._routesOf(buildMangaOcrTextOps(context)),
     ..._routesOf(buildTtsStudioOps(kit)),
+    ..._routesOf(buildVoicePackOps(context)),
     ..._routesOf(buildAudiobookPackageOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),

@@ -757,6 +757,17 @@ class _RemoteNode {
       _state.quarantineLevel == 0 &&
       _state.trialBy == null;
 
+  /// The claim of a trial that is out while its scheduler is not [alive].
+  String? deadTrialBy(bool Function(String issuer) alive) {
+    final String? issuer = schedTrialIssuer(_state.trialBy);
+    if (issuer == null ||
+        quarantine?.state != SchedQuarantineState.trialOut ||
+        alive(issuer)) {
+      return null;
+    }
+    return _state.trialBy;
+  }
+
   /// Its quarantine as of now (sched_remote_nodes.dart), null when none.
   SchedQuarantine? get quarantine =>
       _state.quarantineAt(DateTime.now().microsecondsSinceEpoch);
@@ -4409,7 +4420,7 @@ class SchedDaemon {
         continue;
       }
       final File f = File(e.path);
-      if (_heldByAnother(f)) {
+      if (_heldByAnother(f, unknown: true)) {
         aliveIssuers.add(
           '${name.substring(0, name.length - kSchedGrantAliveSuffix.length)}-',
         );
@@ -4483,8 +4494,11 @@ class SchedDaemon {
     return <_Foreign>[...bySlot.values, ...unslotted];
   }
 
-  /// Whether someone other than this daemon holds lock file [f] now.
-  bool _heldByAnother(File f) {
+  /// Whether someone other than this daemon holds lock file [f] now;
+  /// [unknown] when it cannot be opened to tell. A daemon's `.alive` file
+  /// that cannot be asked counts as held: taken for dead, a running
+  /// scheduler would lose its grants' record and its trial (BUG-6929).
+  bool _heldByAnother(File f, {bool unknown = false}) {
     final Object? owner = schedProcessLocks[schedLockKey(f)];
     if (identical(owner, this)) return false;
     if (owner != null) return true;
@@ -4493,7 +4507,7 @@ class SchedDaemon {
       probe = schedTryLock(f);
     } on FileSystemException catch (err) {
       _log('probe ${f.path}: $err');
-      return false;
+      return unknown;
     }
     if (probe == null) return true;
     probe.closeSync();
@@ -5344,16 +5358,48 @@ class SchedDaemon {
   String _machineWide(String key) =>
       '${stateDir.path.replaceAll(r'\', '/')}:$key';
 
+  /// Who holds the trial of [node] that a batch of [job] on [slot] is.
+  String _trialClaim(Object job, String node, int slot) => schedTrialClaim(
+    _machineWide('$job on ${schedSlotLabel(node, slot)}'),
+    issuer: _aliveName,
+  );
+
+  /// Whether the scheduler whose `.alive` file is [name] runs.
+  bool _issuerAlive(String name) {
+    if (name == _aliveName) return true;
+    final File f = File('${heavyDir.path}/$name');
+    return f.existsSync() && _heldByAnother(f, unknown: true);
+  }
+
+  /// A trial batch a scheduler that is gone left out on [n] is let go, so
+  /// that the next batch here is the trial (BUG-6929).
+  bool _dropDeadTrial(_RemoteNode n) {
+    final String? by = n.deadTrialBy(_issuerAlive);
+    if (by == null) return false;
+    bool dropped = false;
+    try {
+      n.update(
+        (SchedRemoteNodeState s) =>
+            dropped = s.dropDeadTrial(_issuerAlive, nowUs: _nowUs),
+      );
+    } on Object catch (e, st) {
+      _log('${n.name}: letting the trial of $by go failed: $e\n$st');
+      return false;
+    }
+    if (dropped) {
+      _log('${n.name}: its trial is over, its scheduler is gone: $by');
+    }
+    return dropped;
+  }
+
   /// Claims [n]'s trial batch for placement [p] in the machine's record;
   /// false when another placement (this daemon's or another scheduler's)
   /// has it.
   bool _claimTrial(_RemoteNode n, SchedPlacement p) {
     bool got = false;
     n.update(
-      (SchedRemoteNodeState s) => got = s.claimTrial(
-        _machineWide('${p.job} on ${schedSlotLabel(n.name, p.slot)}'),
-        nowUs: _nowUs,
-      ),
+      (SchedRemoteNodeState s) =>
+          got = s.claimTrial(_trialClaim(p.job, n.name, p.slot), nowUs: _nowUs),
     );
     return got;
   }
@@ -5380,9 +5426,7 @@ class SchedDaemon {
       n.sync();
       if (n.healthClean) return;
     }
-    final String trialBy = _machineWide(
-      '${t.job} on ${schedSlotLabel(n.name, t.slot)}',
-    );
+    final String trialBy = _trialClaim(t.job, n.name, t.slot);
     final String? was = n.quarantine?.why;
     bool lifted = false;
     bool closed = false;
@@ -5774,6 +5818,7 @@ class SchedDaemon {
     bool changed = false;
     for (final _RemoteNode n in _remotes.values) {
       if (n.sync()) changed = true;
+      if (_dropDeadTrial(n)) changed = true;
     }
     if (changed) {
       _kick();

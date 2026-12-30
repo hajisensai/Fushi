@@ -45,6 +45,10 @@ Download the latest release from the [Fushi website](https://fushi.moe/) — And
 
 > Requires Android 8.0 (API 26) or higher.
 
+## Using Fushi with AI Agents
+
+AI agents can operate desktop Fushi through its command line or MCP. Point yours at [docs/ai/README.md](docs/ai/README.md) (in Chinese), which has step-by-step workflows for making audiobooks, voiced manga and subtitles.
+
 ## Building
 
 One-command prep (`flutter pub get` + apply patches), then build:

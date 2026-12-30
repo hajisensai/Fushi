@@ -6,12 +6,14 @@
 /// 1. 已有目标语言字幕（登记的文件 / 同目录 sidecar / 原盘托管文件）或用户显式
 ///    关了字幕 → 不动；
 /// 2. 内封文本轨是目标语言 → 选中这条轨（登记 `embedded:<n>`）；
-/// 3. 内封图形轨（PGS / VobSub）是目标语言 → 离线 OCR 成 SRT；
-/// 4. 在线下载（[VideoSubtitleBackfillService]，身份取刮削结论）；原盘成员下到之后
+/// 3. 在线下载（[VideoSubtitleBackfillService]，身份取刮削结论）；原盘成员下到之后
 ///    **版本适配**：本地 ASR 转录一遍当参照，把 TV 版字幕逐句重定时到 BD 的时间轴
 ///    （BD 与 TV 版台词大体相同，差在剪辑），命中率不够就判「不是这个版本」改用
-///    ASR 稿；
-/// 5. 下不到 → 本地 ASR 生成（不校对、不发 AI 请求）。
+///    下一档；
+/// 4. 下不到、不是这个版本，或原盘成员没法核对版本（关了生成 / 重定时、识别失败），
+///    内封图形轨（PGS / VobSub）是目标语言 → 离线 OCR 成 SRT
+///    （OCR 会认错字，排在人工做的字幕后面，2026-12-30 用户拍板）；
+/// 5. 都没有 → 本地 ASR 生成（不校对、不发 AI 请求）。
 ///
 /// 本层只做编排与落库登记；OCR / ASR / 重定时要 Flutter 侧的模型与 ffmpeg 后端，经
 /// [LibrarySubtitleFillHost] 注入。全函数：单集失败只记进它自己的结果，不中断整批。
@@ -637,8 +639,15 @@ class LibrarySubtitleFill {
     }
 
     final List<String> notes = <String>[];
-    if (coverage.kind == SubtitleCoverageKind.embeddedGraphic &&
-        options.allowOcr) {
+    // 内封图形轨 OCR：没有可用的下载件时才用。没有这种轨 / 关了 / 失败回 null。
+    Future<SubtitleFillOutcome?> tryOcr({
+      required bool mayTake,
+      List<String> extraFiles = const <String>[],
+    }) async {
+      if (coverage.kind != SubtitleCoverageKind.embeddedGraphic ||
+          !options.allowOcr) {
+        return null;
+      }
       try {
         final SubtitleFillProduct product = await host.ocrGraphicTrack(
           item,
@@ -654,13 +663,17 @@ class LibrarySubtitleFill {
           mayTake: mayTake && !product.registered,
           alreadyRegistered: product.registered,
           detail: coverage.detail,
+          extraFiles: extraFiles,
+          notes: notes,
         );
       } on SubtitlePipelineCancelled {
         rethrow;
       } on Object catch (error) {
         notes.add('ocr: $error');
+        return null;
       }
     }
+
     throwIfSubtitleCancelled(cancel);
 
     String? downloaded;
@@ -704,18 +717,39 @@ class LibrarySubtitleFill {
         facts.durationMs == null ||
         facts.durationMs! >= options.minGenerateDurationMs;
     if (downloaded != null) {
-      if (cancel.isCancelled ||
-          !(item.isDisc &&
-              options.retimeDiscDownloads &&
-              options.allowGenerate)) {
+      final String installed = downloaded;
+      // 下载件没经过版本核对就收尾。原盘成员只有重定时命中率达标才算核对过：盘里有目标
+      // 语言图形轨时先 OCR（时间轴出自这张盘），做不成才退回这份下载件。取消时直接按
+      // 「下载」收尾——它已经在盘上，不进报告就撤销不掉。
+      Future<SubtitleFillOutcome> finishUnverified() async {
+        if (item.isDisc && !cancel.isCancelled) {
+          try {
+            final SubtitleFillOutcome? recognized = await tryOcr(
+              mayTake: mayTake,
+            );
+            if (recognized != null) {
+              await _deleteQuietly(installed);
+              return recognized;
+            }
+          } on SubtitlePipelineCancelled {
+            notes.add('ocr: cancelled');
+          }
+        }
         return _finish(
           item,
           book,
           SubtitleFillAction.downloaded,
-          downloaded,
+          installed,
           mayTake: mayTake,
           notes: notes,
         );
+      }
+
+      if (cancel.isCancelled ||
+          !(item.isDisc &&
+              options.retimeDiscDownloads &&
+              options.allowGenerate)) {
+        return finishUnverified();
       }
       // 原盘版本适配：ASR 稿既是参照，也是命中率不够时的退路——只识别一遍。
       final SubtitleFillProduct reference;
@@ -728,14 +762,7 @@ class LibrarySubtitleFill {
               ? 'retime: cancelled'
               : 'retime: asr failed: $error',
         );
-        return _finish(
-          item,
-          book,
-          SubtitleFillAction.downloaded,
-          downloaded,
-          mayTake: mayTake,
-          notes: notes,
-        );
+        return finishUnverified();
       }
       try {
         final SubtitleFillRetimed retimed = await host.retime(
@@ -761,7 +788,7 @@ class LibrarySubtitleFill {
         }
         notes.add(
           'retime: only ${retimed.matchPercent}% of lines matched; '
-          'the downloaded subtitle is not this version, using ASR',
+          'the downloaded subtitle is not this version',
         );
         await _deleteQuietly(retimed.path);
       } on SubtitlePipelineCancelled {
@@ -780,6 +807,16 @@ class LibrarySubtitleFill {
         notes.add('retime: $error');
       }
       await _deleteQuietly(downloaded);
+      try {
+        final SubtitleFillOutcome? recognized = await tryOcr(
+          mayTake: mayTake || reference.registered,
+          extraFiles: <String>[reference.path],
+        );
+        if (recognized != null) return recognized;
+      } on SubtitlePipelineCancelled {
+        // ASR 稿已经在盘上：用它收尾才进得了报告。
+        notes.add('ocr: cancelled');
+      }
       return _finish(
         item,
         book,
@@ -790,6 +827,10 @@ class LibrarySubtitleFill {
         notes: notes,
       );
     }
+
+    final SubtitleFillOutcome? recognized = await tryOcr(mayTake: mayTake);
+    if (recognized != null) return recognized;
+    throwIfSubtitleCancelled(cancel);
 
     if (!options.allowGenerate) {
       return _outcome(

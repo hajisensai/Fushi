@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'work_links_test_seed.dart';
+import '../../helpers/pump_undo_notice.dart';
 
 /// 「同一作品」区块列整部作品（AI 库管家 spec §4.3）+ 卡片角标。
 void main() {
@@ -163,7 +164,7 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('media-link-ai-remove')),
     );
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(find.text(t.media_link_removed), findsOneWidget);
     final Finder undo = find.byKey(
       const ValueKey<String>('media-link-removed-undo'),

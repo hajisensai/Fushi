@@ -39,6 +39,7 @@ export 'src/ctl_commands.dart';
 export 'src/ctl_server.dart';
 export 'src/ctl_write_outcome.dart' show ctlBatchOutcome, ctlWriteOutcome;
 export 'src/ctl_shelf.dart';
+export 'src/guide/ai_guide.dart';
 export 'src/mcp/mcp_http.dart';
 export 'src/mcp/mcp_server.dart';
 export 'src/mcp/mcp_stdio_bridge.dart';
@@ -78,6 +79,7 @@ export 'src/ops/specs/tts_studio_ops.dart';
 export 'src/ops/specs/url_import_ops.dart';
 export 'src/ops/specs/video_discovery_ops.dart';
 export 'src/ops/specs/video_subtitle_transcript_ops.dart';
+export 'src/ops/specs/voice_pack_ops.dart';
 export 'src/ops/specs/web_search_ops.dart';
 export 'src/ops/op_undo_kit.dart';
 

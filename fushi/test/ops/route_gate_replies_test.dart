@@ -123,6 +123,17 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'GET /api/admin/video/discovery/search': _Change.paramsBeforeModule,
   'POST /api/admin/video/discovery/acquire': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
+  // 小说有声书选角（`TtsStudioOps`）：读只挂书架模块门，写另挂只读门。
+  'GET /api/admin/tts/studio/books/:key/cast': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/cast/lines': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/cast/illustrations': _Change.newRoute,
+  'POST /api/admin/tts/studio/books/:key/cast/avatars/:name':
+      _Change.newWriteRoute,
+  'DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name':
+      _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/cast/annotate': _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/cast/annotate/cancel':
+      _Change.newWriteRoute,
   // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
   // 与同表其余任务操作同一道「浏览」模块门。
   'POST /api/admin/downloads/:id/relocate': _Change.newRoute,
@@ -137,6 +148,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'GET /api/admin/library/ocr/blocks': _Change.newRoute,
   'GET /api/admin/tts/manga/:key/annotation': _Change.newRoute,
   'POST /api/admin/tts/manga/:key/annotation': _Change.newWriteRoute,
+  'GET /api/admin/tts/voice-packs': _Change.newRoute,
+  'PUT /api/admin/tts/voice-packs/:id': _Change.newWriteRoute,
+  'DELETE /api/admin/tts/voice-packs/:id': _Change.newWriteRoute,
   'GET /api/admin/tts/studio/voices': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/status': _Change.newRoute,

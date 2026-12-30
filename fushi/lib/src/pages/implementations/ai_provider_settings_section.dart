@@ -17,7 +17,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show mapEquals;
 
@@ -719,28 +718,7 @@ class _AiProviderSettingsSectionState
                 )
                 case final List<AiReasoningEffort> choices
                 when choices.length > 1)
-              KeyedSubtree(
-                key: ValueKey<String>('ai-provider-$index-reasoning'),
-                child: AdaptiveSettingsRow(
-                  title: t.ai_provider_reasoning,
-                  trailing: _AiChoiceButton(
-                    semanticLabel: t.ai_provider_reasoning,
-                    labels: <String>[
-                      for (final AiReasoningEffort effort in choices)
-                        _reasoningLabel(effort),
-                    ],
-                    // 存着的档位这家不生效时显示「默认」（实际就是不发）。
-                    selectedIndex: math.max(
-                      0,
-                      choices.indexOf(draft.reasoningEffort),
-                    ),
-                    onChanged: (int value) => _update(
-                      index,
-                      draft.copyWith(reasoningEffort: choices[value]),
-                    ),
-                  ),
-                ),
-              ),
+              ..._reasoningRows(index, draft, choices),
             KeyedSubtree(
               key: ValueKey<String>('ai-provider-$index-tool-calling'),
               child: AdaptiveSettingsRow(
@@ -1930,6 +1908,89 @@ class _AiProviderSettingsSectionState
       t.ai_feature_music_visualizer_theme_summary,
     AiFeature.agent => t.ai_feature_agent_summary,
   };
+
+  /// 推理：先选「默认」（不发字段）还是「自定义」，自定义时下面多一条强度滑条。
+  /// 「默认」不是强弱里的一档，不放进滑条。能选的强弱不足两档时没有滑条可调，
+  /// 整行是普通选项。
+  List<Widget> _reasoningRows(
+    int index,
+    _AiProviderDraft draft,
+    List<AiReasoningEffort> choices,
+  ) {
+    // 存着的档位这家不生效时按「默认」显示（实际就是不发）。
+    final AiReasoningEffort current = choices.contains(draft.reasoningEffort)
+        ? draft.reasoningEffort
+        : AiReasoningEffort.none;
+    void choose(AiReasoningEffort effort) {
+      if (effort != current) {
+        _update(index, draft.copyWith(reasoningEffort: effort));
+      }
+    }
+
+    // 从弱到强（枚举声明顺序）。
+    final List<AiReasoningEffort> levels = <AiReasoningEffort>[
+      for (final AiReasoningEffort effort in choices)
+        if (effort != AiReasoningEffort.none) effort,
+    ];
+    final Key key = ValueKey<String>('ai-provider-$index-reasoning');
+    if (levels.length < 2) {
+      return <Widget>[
+        KeyedSubtree(
+          key: key,
+          child: AdaptiveSettingsRow(
+            title: t.ai_provider_reasoning,
+            trailing: _AiChoiceButton(
+              semanticLabel: t.ai_provider_reasoning,
+              labels: choices.map(_reasoningLabel).toList(),
+              selectedIndex: choices.indexOf(current),
+              onChanged: (int value) => choose(choices[value]),
+            ),
+          ),
+        ),
+      ];
+    }
+    final int last = levels.length - 1;
+    final int at = levels.indexOf(current);
+    return <Widget>[
+      KeyedSubtree(
+        key: key,
+        child: AdaptiveSettingsSegmentedRow<bool>(
+          title: t.ai_provider_reasoning,
+          segments: <ButtonSegment<bool>>[
+            ButtonSegment<bool>(
+              value: false,
+              label: Text(t.ai_provider_reasoning_default),
+            ),
+            ButtonSegment<bool>(
+              value: true,
+              label: Text(t.ai_provider_reasoning_custom),
+            ),
+          ],
+          selected: at >= 0,
+          onChanged: (bool custom) => choose(
+            custom
+                ? (levels.contains(AiReasoningEffort.medium)
+                      ? AiReasoningEffort.medium
+                      : levels.last)
+                : AiReasoningEffort.none,
+          ),
+        ),
+      ),
+      if (at >= 0)
+        KeyedSubtree(
+          key: ValueKey<String>('ai-provider-$index-reasoning-level'),
+          child: AdaptiveSettingsSliderRow(
+            title: t.ai_provider_reasoning_level,
+            intensity: true,
+            value: at.toDouble(),
+            max: last.toDouble(),
+            divisions: last,
+            readout: _reasoningLabel(current),
+            onChanged: (double value) => choose(levels[value.round()]),
+          ),
+        ),
+    ];
+  }
 
   /// 三档显示的就是**发到 wire 上的那个值**（`reasoning_effort`），翻译它反而会让
   /// 用户对不上厂商文档；「默认」与「关闭」不是发出去的档位名，走翻译。

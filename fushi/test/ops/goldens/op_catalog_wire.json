@@ -483,6 +483,22 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "GET /api/admin/tts/studio/books/:key/cast",
+    "GET /api/admin/tts/studio/books/:key/cast/lines",
+    "POST /api/admin/tts/studio/books/:key/cast/annotate",
+    "POST /api/admin/tts/studio/books/:key/cast/annotate/cancel",
+    "PUT /api/admin/tts/studio/books/:key/cast/voices/:name",
+    "PUT /api/admin/tts/studio/books/:key/cast/lines/:line",
+    "PUT /api/admin/tts/studio/books/:key/cast/lines",
+    "GET /api/admin/tts/studio/books/:key/cast/illustrations",
+    "POST /api/admin/tts/studio/books/:key/cast/avatars/:name",
+    "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name",
+    "PUT /api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+    "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+    "GET /api/admin/tts/voice-packs",
+    "POST /api/admin/tts/voice-packs",
+    "PUT /api/admin/tts/voice-packs/:id",
+    "DELETE /api/admin/tts/voice-packs/:id",
     "POST /api/admin/audiobook-packages/export",
     "GET /api/admin/audiobook-packages/plan",
     "POST /api/admin/audiobook-packages/import",
@@ -20988,6 +21004,806 @@
       },
       "needsConfirmation": false
     },
+    "tts.studio.cast": {
+      "describe": {
+        "id": "tts.studio.cast",
+        "summary": "Cast of an EPUB book for multi-voice audiobooks: characters (aliases, gender, age, description, line count, voice and whether it comes from the book or its series, portraits with their image file, first volume / chapter and mood images), the narrator and unknown speakers, annotated chapters, lines worth reviewing, whether an AI provider is assigned and the latest AI annotation task. voice null = the default voice of the render.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.annotate": {
+      "describe": {
+        "id": "tts.studio.cast.annotate",
+        "summary": "Start AI speaker annotation of a book in the background, like Annotate speakers in the Audiobook studio: builds the character list, then assigns every line. Sends the chapter text to the AI provider assigned to audiobook casting (may be billed). Refused while a render of the book is queued or its audiobook package is being imported / exported. Undo stops it and restores the cast from before (until the app restarts).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/annotate",
+        "risk": "write",
+        "longRunning": true,
+        "confirm": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "sections",
+            "type": "stringList",
+            "description": "Chapters to annotate: section numbers from tts.studio.book. Omit for every chapter not annotated yet."
+          },
+          {
+            "name": "again",
+            "type": "boolean",
+            "description": "Also redo chapters that are already annotated (lines the user edited are kept)."
+          },
+          {
+            "name": "consentUpload",
+            "type": "boolean",
+            "description": "User agreed to send the text of these chapters to the AI provider assigned to audiobook casting (may be billed).",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "sections": {
+            "type": "array",
+            "description": "Chapters to annotate: section numbers from tts.studio.book. Omit for every chapter not annotated yet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "again": {
+            "type": "boolean",
+            "description": "Also redo chapters that are already annotated (lines the user edited are kept)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.cast.annotate-cancel": {
+      "describe": {
+        "id": "tts.studio.cast.annotate-cancel",
+        "summary": "Stop the running speaker annotation of a book (chapters already annotated are kept).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/annotate/cancel",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.cast.avatar.mood.remove": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.mood.remove",
+        "summary": "Remove the mood image of a portrait; lines with that mood show the portrait again. Undo puts it back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "mood",
+            "type": "string",
+            "description": "Mood of the image.",
+            "required": true,
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ],
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Mood of the image.",
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ]
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "mood"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.mood.set": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.mood.set",
+        "summary": "Add or replace the mood image of a portrait (smile, laugh, sad, angry): shown instead of the portrait on lines with that mood. Has to show the same character.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "mood",
+            "type": "string",
+            "description": "Mood of the image.",
+            "required": true,
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ],
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          {
+            "name": "illustration",
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          {
+            "name": "crop",
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Mood of the image.",
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ]
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          },
+          "image": {
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          "illustration": {
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          "crop": {
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "mood"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.remove": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.remove",
+        "summary": "Remove a portrait of a character together with its mood images. Undo puts them back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.set": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.set",
+        "summary": "Give a character (or the narrator / unknown speakers) a portrait from a local image or an illustration of the book, shown while the audiobook plays. A character can have several, each used from a given volume and chapter on. Mood images belong to one portrait: a new portrait starts without them.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          {
+            "name": "illustration",
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          {
+            "name": "crop",
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          },
+          {
+            "name": "startVolume",
+            "type": "string",
+            "description": "Volume the portrait is used from: item key book:<bookKey> of a book in the series. Default: the volume of the illustration (scope series), else this book."
+          },
+          {
+            "name": "startSection",
+            "type": "integer",
+            "description": "Chapter of that volume the portrait is used from (section number). Default: the chapter of the illustration, else 0. A portrait that already starts at the same place is replaced."
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Where the portrait goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "image": {
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          "illustration": {
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          "crop": {
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          },
+          "startVolume": {
+            "type": "string",
+            "description": "Volume the portrait is used from: item key book:<bookKey> of a book in the series. Default: the volume of the illustration (scope series), else this book."
+          },
+          "startSection": {
+            "type": "integer",
+            "description": "Chapter of that volume the portrait is used from (section number). Default: the chapter of the illustration, else 0. A portrait that already starts at the same place is replaced."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where the portrait goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.illustrations": {
+      "describe": {
+        "id": "tts.studio.cast.illustrations",
+        "summary": "Illustrations inside a book that can be used as character portraits: number, image file, chapter and pixel size, plus the volumes of its series. Look at the image files to find a face and its crop square.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/illustrations",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.line.set": {
+      "describe": {
+        "id": "tts.studio.cast.line.set",
+        "summary": "Set who speaks one line. The line is marked as user-edited: later annotation keeps it. Used by the next render.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines/:line",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "line",
+            "type": "string",
+            "description": "Line id <section>:<offset> from tts.studio.cast.lines.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "speaker",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true
+          },
+          {
+            "name": "newCharacter",
+            "type": "boolean",
+            "description": "speaker is a new character that is not in the cast yet."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "line": {
+            "type": "string",
+            "description": "Line id <section>:<offset> from tts.studio.cast.lines."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "newCharacter": {
+            "type": "boolean",
+            "description": "speaker is a new character that is not in the cast yet."
+          }
+        },
+        "required": [
+          "key",
+          "line",
+          "speaker"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.lines": {
+      "describe": {
+        "id": "tts.studio.cast.lines",
+        "summary": "Who speaks each line of a book, in reading order: line id (<section>:<offset>), text, speaker, emotion and acting note (tone) when labelled, whether the user or the AI set it, confidence and whether it is worth reviewing.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "section",
+            "type": "integer",
+            "description": "Only this chapter (section number from tts.studio.book)."
+          },
+          {
+            "name": "speaker",
+            "type": "string",
+            "description": "Only lines of this character, or narrator / unknown."
+          },
+          {
+            "name": "review",
+            "type": "boolean",
+            "description": "Only lines worth checking: unknown speaker, low confidence or guessed without any cue."
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Also list plain narration (default: labelled lines and lines with quotation marks)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "section": {
+            "type": "integer",
+            "description": "Only this chapter (section number from tts.studio.book)."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Only lines of this character, or narrator / unknown."
+          },
+          "review": {
+            "type": "boolean",
+            "description": "Only lines worth checking: unknown speaker, low confidence or guessed without any cue."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Also list plain narration (default: labelled lines and lines with quotation marks)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.lines.set": {
+      "describe": {
+        "id": "tts.studio.cast.lines.set",
+        "summary": "Set who speaks many lines at once, and optionally the emotion of each line, after reading the chapter with tts.studio.cast.lines (all = true). No AI provider is called. All or nothing: an unknown line, speaker or emotion refuses the whole batch. The lines are marked as user-edited: later annotation keeps them. Used by the next render.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "lines",
+            "type": "objectList",
+            "description": "Lines to set: [{\"line\": \"<section>:<offset>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. line is a line id from tts.studio.cast.lines; speaker is a character name or alias, or narrator / unknown. emotion is optional: neutral, joy, sadness, anger, surprise, fear, disgust, embarrassment, tenderness or tension; omit it to keep the current one, none (or null) clears it. It picks the character's expression picture during playback (joy, sadness, anger) and also changes how the line is voiced by the next render.",
+            "required": true
+          },
+          {
+            "name": "newCharacters",
+            "type": "stringList",
+            "description": "Speakers in lines that are new characters, not in the cast yet."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "lines": {
+            "type": "array",
+            "description": "Lines to set: [{\"line\": \"<section>:<offset>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. line is a line id from tts.studio.cast.lines; speaker is a character name or alias, or narrator / unknown. emotion is optional: neutral, joy, sadness, anger, surprise, fear, disgust, embarrassment, tenderness or tension; omit it to keep the current one, none (or null) clears it. It picks the character's expression picture during playback (joy, sadness, anger) and also changes how the line is voiced by the next render.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "newCharacters": {
+            "type": "array",
+            "description": "Speakers in lines that are new characters, not in the cast yet.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "lines"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.voice.set": {
+      "describe": {
+        "id": "tts.studio.cast.voice.set",
+        "summary": "Choose the voice of a character (or the narrator / unknown speakers) in a book's audiobook. Used by the next render; chapters whose voices changed have to be rendered again.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/voices/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "voice",
+            "type": "string",
+            "description": "Voice id from tts.studio.voices; empty string clears the assignment of that scope.",
+            "required": true
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Where the assignment goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "voice": {
+            "type": "string",
+            "description": "Voice id from tts.studio.voices; empty string clears the assignment of that scope."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where the assignment goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "voice"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "tts.studio.render": {
       "describe": {
         "id": "tts.studio.render",
@@ -21246,6 +22062,245 @@
         "type": "object",
         "properties": {},
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.add": {
+      "describe": {
+        "id": "tts.voice-pack.add",
+        "summary": "Add a voice pack from local reference audio (optionally with a LoRA adapter). Each group becomes a voice for audiobook and manga renders. Files are referenced in place, not copied: they must stay where they are. Undo removes the pack.",
+        "method": "POST",
+        "path": "/api/admin/tts/voice-packs",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "character",
+            "type": "string",
+            "description": "Character name shown in voice lists.",
+            "required": true
+          },
+          {
+            "name": "groups",
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default.",
+            "required": true
+          },
+          {
+            "name": "adapter",
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          {
+            "name": "steps",
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          {
+            "name": "cfgText",
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          {
+            "name": "cfgSpeaker",
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          {
+            "name": "seed",
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "character": {
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          "groups": {
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default."
+          },
+          "adapter": {
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          "cfgText": {
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          "cfgSpeaker": {
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        },
+        "required": [
+          "character",
+          "groups"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.delete": {
+      "describe": {
+        "id": "tts.voice-pack.delete",
+        "summary": "Remove a voice pack from the list. Its audio and adapter files are not deleted. Undo puts it back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/voice-packs/:id",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.list": {
+      "describe": {
+        "id": "tts.voice-pack.list",
+        "summary": "List voice packs: character, reference audio groups, LoRA adapter, sampling, the voice ids they add to the audiobook / manga voice lists and any missing files.",
+        "method": "GET",
+        "path": "/api/admin/tts/voice-packs",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.update": {
+      "describe": {
+        "id": "tts.voice-pack.update",
+        "summary": "Change a voice pack; only the given fields change. Undo restores the previous version.",
+        "method": "PUT",
+        "path": "/api/admin/tts/voice-packs/:id",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "character",
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          {
+            "name": "groups",
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default. Replaces all existing groups."
+          },
+          {
+            "name": "adapter",
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          {
+            "name": "clearAdapter",
+            "type": "boolean",
+            "description": "Stop using a LoRA adapter."
+          },
+          {
+            "name": "steps",
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          {
+            "name": "cfgText",
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          {
+            "name": "cfgSpeaker",
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          {
+            "name": "seed",
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list."
+          },
+          "character": {
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          "groups": {
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default. Replaces all existing groups."
+          },
+          "adapter": {
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          "clearAdapter": {
+            "type": "boolean",
+            "description": "Stop using a LoRA adapter."
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          "cfgText": {
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          "cfgSpeaker": {
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        },
+        "required": [
+          "id"
+        ]
       },
       "needsConfirmation": false
     },
@@ -23150,7 +24205,7 @@
     "video.subtitle.fill": {
       "describe": {
         "id": "video.subtitle.fill",
-        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, OCR a matching embedded graphic (PGS) track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, falling back to the ASR transcript when the download is another version), or generate one with on-device ASR. Never calls an AI provider. Returns a job id (video.job.get); undo deletes the written files and restores the previous subtitle selections.",
+        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, rejected when the download is another version), OCR a matching embedded graphic (PGS) track, or generate one with on-device ASR. Never calls an AI provider. Returns a job id (video.job.get); undo deletes the written files and restores the previous subtitle selections.",
         "method": "POST",
         "path": "/api/admin/video/subtitle-fill",
         "risk": "write",

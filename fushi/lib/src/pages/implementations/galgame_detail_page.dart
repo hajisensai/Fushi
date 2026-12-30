@@ -287,6 +287,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     await _repo.deleteSession(row.id);

@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart' show TestWidgetsFlutterBinding;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -23,6 +24,7 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
+import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -390,6 +392,42 @@ void main() {
     expect(TtsSeriesRunMode.render.annotates, isFalse);
   });
 
+  test('补回后队列此刻不收：带回原因，不当成补回失败', () async {
+    final Directory tmp = await Directory.systemTemp.createTemp(
+      'tts_backfill_q_',
+    );
+    String? admission = kTtsCastEditingCode;
+    final TtsRenderQueue queue = TtsRenderQueue(
+      store: File(p.join(tmp.path, 'jobs.json')),
+      workRoot: Directory(p.join(tmp.path, 'work')),
+      runner: _IdleRunner(),
+      admission: (String _) => admission,
+    );
+    addTearDown(() async {
+      await queue.close();
+      queue.dispose();
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    });
+    Future<String?> enqueue() => enqueueTtsBackfillRender(
+      queue,
+      bookKey: 'b1',
+      title: 'B',
+      render: (
+        sections: <int>[1],
+        presetId: 'v',
+        pausePreset: 'standard',
+        normalizeLoudness: true,
+        opus: false,
+        verify: false,
+      ),
+    );
+    expect(await enqueue(), kTtsCastEditingCode);
+    expect(queue.latestFor('b1'), isNull);
+    admission = null;
+    expect(await enqueue(), isNull);
+    expect(queue.latestFor('b1')!.sections, <int>[1]);
+  });
+
   group('并发写入选角表与未配音账本（BUG-6321）', () {
     test('backfillTtsUnvoiced 合成挂起期间并发写入账本失败 F 与选角表覆盖：双方增量都保留', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -481,6 +519,20 @@ void main() {
 
       await inSynthesis.future;
 
+      // 补回期间占着这本书：标注与制作都不收，免得收尾时排不上重做。
+      expect(ttsCastEditBlocker(bookKey), kTtsCastBackfillingCode);
+      expect(ttsRenderAdmissionCode(bookKey), kTtsCastBackfillingCode);
+      await expectLater(
+        runTtsCastAiEdit(bookKey, () async {}),
+        throwsA(
+          isA<TtsCastEditBlocked>().having(
+            (TtsCastEditBlocked e) => e.code,
+            'code',
+            kTtsCastBackfillingCode,
+          ),
+        ),
+      );
+
       // 并发 1：渲染入库把另一句的失败 F 写入未配音账本。
       await voicingStore.update(
         bookKey,
@@ -517,6 +569,29 @@ void main() {
       final TtsBackfillResult result = await running;
       expect(result.succeeded, 1);
       expect(result.failed, 0);
+      expect(ttsCastEditBlocker(bookKey), isNull);
+
+      // 反过来，选角表正被标注占着时补回一句都不试。
+      await runTtsCastAiEdit(bookKey, () async {
+        await expectLater(
+          backfillTtsUnvoiced(
+            appModel: host,
+            bookKey: bookKey,
+            requests: <TtsBackfillRequest>[
+              TtsBackfillRequest.voice(id1, 'v-retry'),
+            ],
+            synthesize: (TtsBackfillAttempt attempt) async =>
+                fail('must not synthesize'),
+          ),
+          throwsA(
+            isA<TtsBackfillFailure>().having(
+              (TtsBackfillFailure e) => e.code,
+              'code',
+              kTtsCastEditingCode,
+            ),
+          ),
+        );
+      });
 
       // 账本：id0 被补回销账，并发写入的失败 F (id1) 完整保留。
       final CastVoicingLedger ledgerAfter = await voicingStore.load(bookKey);
@@ -644,4 +719,13 @@ class _BackfillHost implements AudioProductionHost {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _IdleRunner implements TtsRenderRunner {
+  @override
+  Future<({bool verified, List<TtsRenderFlag> flags})> run(
+    TtsRenderJob job, {
+    required TtsRenderProgress onProgress,
+    required TtsRenderCancelToken cancel,
+  }) async => (verified: false, flags: const <TtsRenderFlag>[]);
 }

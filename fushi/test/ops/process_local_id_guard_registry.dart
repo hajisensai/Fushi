@@ -63,6 +63,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
       'bookKey of a volume not exported together',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._reactions':
+      'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._sources':
       'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':
@@ -182,6 +184,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persisted TTS voice preset id',
   'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceEditorPageState._controllers':
       'form field names of the voice editor',
+  // 每本小说最近一次说话人标注任务：键是 bookKey（一本同时只有一个）。
+  'lib/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart#TtsCastAnnotateTasks._latest':
+      'bookKey of the book',
   // 每卷最近一次标注任务：键是 bookKey（一卷同时只有一个）。
   'lib/src/media/manga/audio/manga_audio_annotate_tasks.dart#MangaAnnotateTasks._latest':
       'bookKey of the volume',
@@ -203,6 +208,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._sections':
+      'spine section number of the book, from the persisted cast line keys',
   'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart#LyricVisualizerAiThemeController._untraced':
       'persistent track uid (database)',
   'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':

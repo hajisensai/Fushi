@@ -1672,6 +1672,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
             cancelLabel: t.cancel,
             icon: FushiIcons.delete,
             destructive: true,
+            nearTrigger: true,
           ),
         );
         if (!ok) return;

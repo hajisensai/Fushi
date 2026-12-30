@@ -853,13 +853,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                 FushiFilledButton.icon(
                   key: const ValueKey<String>('custom-theme-ai-generate'),
                   onPressed: _aiBusy ? null : () => unawaited(_runAi()),
-                  icon: _aiBusy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const FushiIcon(FushiIcons.ai),
+                  busy: _aiBusy,
+                  icon: const FushiIcon(FushiIcons.ai),
                   label: Text(t.ai_assist_generate),
                 ),
               ],

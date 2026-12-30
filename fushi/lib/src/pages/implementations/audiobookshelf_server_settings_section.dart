@@ -28,7 +28,6 @@ import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
@@ -220,17 +219,10 @@ class _AudiobookshelfServerSettingsSectionState
               onPressed: !draft.canConnect || probe?.running == true
                   ? null
                   : () => unawaited(_connect(draft.id)),
-              icon: probe?.running == true
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      signedIn
-                          ? Icons.network_check_outlined
-                          : Icons.login_outlined,
-                    ),
+              busy: probe?.running == true,
+              icon: Icon(
+                signedIn ? Icons.network_check_outlined : Icons.login_outlined,
+              ),
               label: Text(
                 signedIn
                     ? t.discovery_audiobookshelf_session_test

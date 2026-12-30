@@ -73,6 +73,7 @@ class _MihonInstalledSourcesSectionState
       icon: FushiIcons.deleteSweep,
       confirmLabel: t.dialog_clear,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {
@@ -258,6 +259,7 @@ class _MihonInstalledSourcesSectionState
       icon: FushiIcons.deleteSweep,
       confirmLabel: t.dialog_clear,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {

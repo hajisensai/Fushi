@@ -1468,12 +1468,8 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage>
               child: FushiFilledButton.icon(
                 key: const ValueKey<String>('feedback-submit'),
                 onPressed: _busy ? null : () => unawaited(_submit()),
-                icon: stage == null
-                    ? const FushiIcon(FushiIcons.upload)
-                    : const SizedBox.square(
-                        dimension: 18,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      ),
+                busy: stage != null,
+                icon: const FushiIcon(FushiIcons.upload),
                 label: Text(
                   stage == null
                       ? t.feedback_compose_submit

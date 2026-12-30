@@ -39,7 +39,6 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -986,13 +985,8 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
               FushiFilledButton.icon(
                 key: const ValueKey<String>('gtp-ai-generate'),
                 onPressed: _aiBusy ? null : () => unawaited(_runAi()),
-                icon: _aiBusy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(Icons.auto_awesome_outlined),
+                busy: _aiBusy,
+                icon: const FushiIcon(Icons.auto_awesome_outlined),
                 label: Text(t.game_text_process_ai_generate),
               ),
               if (widget.savedPromptStoreOf
