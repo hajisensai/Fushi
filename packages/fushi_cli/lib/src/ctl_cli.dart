@@ -410,10 +410,6 @@ class _Cli {
     return kExitOk;
   }
 
-  /// `fushi_cli mcp`：stdio ↔ app 控制通道 `/mcp` 的桥（[McpStdioBridge]）。
-  ///
-  /// 每条消息现读发现文件；app 没在运行时按全局 `--launch` 拉起（并发的消息共用
-  /// 同一次拉起），`--no-launch` 时直接回「Fushi 没有在运行」。
   /// 读内置的操作流程。文字编在程序里，不连 app。
   ExitCode _guide(ArgResults command) {
     final String topics = aiGuideTopics.join(' | ');
@@ -435,6 +431,10 @@ class _Cli {
     return kExitOk;
   }
 
+  /// `fushi_cli mcp`：stdio ↔ app 控制通道 `/mcp` 的桥（[McpStdioBridge]）。
+  ///
+  /// 每条消息现读发现文件；app 没在运行时按全局 `--launch` 拉起（并发的消息共用
+  /// 同一次拉起），`--no-launch` 时直接回「Fushi 没有在运行」。
   Future<ExitCode> _mcp(ArgResults command) async {
     if (command['help'] as bool) {
       out
