@@ -263,6 +263,7 @@ class _CountingRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     fetched.add(title);
     await _gate.future;

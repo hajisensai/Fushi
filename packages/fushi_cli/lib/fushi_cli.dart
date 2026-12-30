@@ -52,6 +52,7 @@ export 'src/ops/specs/music_lyrics_ops.dart';
 export 'src/ops/specs/music_playlist_ops.dart';
 export 'src/ops/specs/music_visualizer_ops.dart';
 export 'src/ops/specs/profile_combo_ops.dart';
+export 'src/ops/specs/remote_book_ops.dart';
 export 'src/ops/specs/remote_debug_ops.dart';
 export 'src/ops/specs/restore_point_ops.dart';
 export 'src/ops/specs/server_storage_ops.dart';

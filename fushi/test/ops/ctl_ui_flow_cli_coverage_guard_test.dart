@@ -129,7 +129,6 @@ const Map<String, String> _notRouted = <String, String>{
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',
-  // ── 待补（docs/bugs/BUG-*-cli-ui-only-ops-gaps.md 盘点清单） ────────────────────────────────────────
   'lib/src/media/music/music_audio_intake_port.dart#importMusicFiles':
       'covered: 端口接口声明；实现 MusicAudioIntake.importMusicFiles 经 fushi_cli music import 调用',
   'importMusicFolder':
@@ -146,7 +145,8 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: fushi_cli audiobook export-m4b（管线本体，exportTtsAudiobookM4b 读库后调它）',
   'lib/src/media/manga/reader/page/manga_read_aloud_support.dart#exportClip':
       'covered: fushi_cli tts clip（MangaReadAloud.exportClip 与它同走 exportMangaLineClipVideo）',
-  'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
+  'importSyncedBookFile':
+      'covered: fushi_cli peer book-download（书架页下载与它同走 RemoteBookDownloader；云同步对比那条是 config run sync.compare_apply）',
 };
 
 final RegExp _flowDecl = RegExp(

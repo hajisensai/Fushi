@@ -751,6 +751,7 @@ class _FakeCloudClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {}
 
   @override

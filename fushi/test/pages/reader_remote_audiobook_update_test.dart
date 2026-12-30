@@ -514,6 +514,7 @@ class _FakeHost extends InterconnectSyncBackend {
     File dest, {
     void Function(double progress)? onProgress,
     bool fresh = false,
+    Future<void>? cancelSignal,
   }) async {
     fetches.add(fresh);
     dest.parent.createSync(recursive: true);
