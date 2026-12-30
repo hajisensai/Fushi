@@ -557,7 +557,9 @@ class MangaWindowDocumentLoader {
     final Set<int> pages = loadedPageIndices();
     if (onlyIfChanged && setEquals(pages, previousPages)) return;
     await controller.evaluateJavascript(
-      source: '${mangaOcrWindowScript(pages, payload.images)}$afterScript',
+      source:
+          '${mangaOcrWindowScript(pages, payload.images, alreadyMounted: previousPages)}'
+          '$afterScript',
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 
 /// BUG-6881 / BUG-535：manifest 必须**明确**关掉 HCPP
 /// （`io.flutter.embedding.android.EnableHcpp` = `false`）。
@@ -14,17 +15,15 @@ import 'package:test/test.dart';
 /// 合成结果只有真机看得见，这里守 manifest 契约。
 void main() {
   // Tests run with CWD = `fushi/`.
-  final String manifest = File(
-    'android/app/src/main/AndroidManifest.xml',
-  ).readAsStringSync().replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
+  final XmlDocument manifest = XmlDocument.parse(
+    File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+  );
 
-  /// manifest 里名为 [name] 的 `<meta-data>` 的值（属性顺序不限），没有为 null。
+  /// manifest 里名为 [name] 的 `<meta-data>` 的值，没有为空表。
   List<String?> metaValues(String name) => <String?>[
-    for (final RegExpMatch tag in RegExp(
-      r'<meta-data\b[^>]*>',
-    ).allMatches(manifest))
-      if (tag.group(0)!.contains('android:name="$name"'))
-        RegExp(r'android:value="([^"]*)"').firstMatch(tag.group(0)!)?.group(1),
+    for (final XmlElement tag in manifest.findAllElements('meta-data'))
+      if (tag.getAttribute('android:name') == name)
+        tag.getAttribute('android:value'),
   ];
 
   test('manifest 明确关掉 HCPP', () {

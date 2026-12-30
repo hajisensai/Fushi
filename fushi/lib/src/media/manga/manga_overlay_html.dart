@@ -720,17 +720,28 @@ String mangaPageOcrResultScript(
 
 /// 把正文文档的 OCR 窗口挪到 [pageIndices]（翻页 / 滚动换了顶页 / 跳页）：窗口外的页摘掉
 /// OCR 节点，窗口里还没挂的页按 [images] 里的识别结果挂上。
-String mangaOcrWindowScript(Set<int> pageIndices, List<MokuroImage> images) {
+///
+/// 页号列表是全量（文档按它摘离场的页），文字层只带 [alreadyMounted] 之外的页：早已挂着的
+/// 页文档会跳过，它们的 HTML 送过去也是白送。
+String mangaOcrWindowScript(
+  Set<int> pageIndices,
+  List<MokuroImage> images, {
+  Set<int> alreadyMounted = const <int>{},
+}) {
   final List<int> pages = <int>[
     for (final int pageIndex in pageIndices)
       if (pageIndex >= 0 && pageIndex < images.length) pageIndex,
   ]..sort();
-  final Map<String, String> htmlByPage = <String, String>{
+  final List<int> entering = <int>[
     for (final int pageIndex in pages)
+      if (!alreadyMounted.contains(pageIndex)) pageIndex,
+  ];
+  final Map<String, String> htmlByPage = <String, String>{
+    for (final int pageIndex in entering)
       '$pageIndex': mangaOcrBoxesHtml(images[pageIndex]),
   };
   final Map<String, String> signatureByPage = <String, String>{
-    for (final int pageIndex in pages)
+    for (final int pageIndex in entering)
       '$pageIndex': mangaTextBoxSignature(mangaTextBoxesOf(images[pageIndex])),
   };
   return 'window.__mangaSetOcrWindow && window.__mangaSetOcrWindow('
@@ -2768,8 +2779,9 @@ String _mangaGestureJs({
         if (loaded) _unmountPageOcr(page);
         continue;
       }
-      if (loaded) continue;
-      _mountPageOcr(page, htmlByPage[String(index)] || '',
+      // 没带文字层的页是宿主认为早已挂着的：不拿空层顶上，否则真的识别结果会被当成已挂。
+      if (loaded || !(String(index) in htmlByPage)) continue;
+      _mountPageOcr(page, htmlByPage[String(index)],
           sigByPage ? sigByPage[String(index)] : null);
     }
     // 刚挂上的页里可能有朗读中的那句：只补高亮，不滚（滚动换窗不能把读者拽回去）。

@@ -56,6 +56,7 @@ import 'package:fushi/src/media/manga/reader/page/manga_reader_chrome_layer.dart
     show showMangaPageJumpDialog;
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
@@ -1554,25 +1555,25 @@ void main() {
       );
     }
 
-    Future<void> pumpUntil(String what, bool Function() done) => untilRealAsync(
-      () async {
-        await tester.pump(const Duration(milliseconds: 50));
-        return done();
-      },
-      what: what,
-      timeout: const Duration(seconds: 30),
-      interval: const Duration(milliseconds: 20),
+    const Duration step = Duration(milliseconds: 50);
+    Future<void> pumpUntil(String what, bool Function() done) =>
+        pumpRealUntil(tester, done, what: what, pumpStep: step);
+
+    // 「什么都没发生」没有状态可等：给够真实轮数，让该排的都排上。
+    Future<void> settle() => pumpRealUntil(
+      tester,
+      () => true,
+      what: 'settle',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: step,
+      minRounds: 40,
     );
 
-    Future<void> settle() async {
-      for (int i = 0; i < 40; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    }
+    Future<bool> disclosed() async =>
+        (await tester.runAsync(hasGoogleLensDisclosure))!;
 
-    await tester.runAsync(() async {
-      await db.insertEpubBook(
+    await tester.runAsync(
+      () => db.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: bookKey,
           title: bookKey,
@@ -1583,35 +1584,38 @@ void main() {
           importedAt: DateTime.now().millisecondsSinceEpoch,
           format: const Value<String>('manga'),
         ),
-      );
+      ),
+    );
 
-      await openReader('google_lens');
-      await pumpUntil(
-        'consent dialog shown',
-        () => title.evaluate().isNotEmpty,
-      );
-      await settle();
-      expect(runner.requests, isEmpty, reason: '框还开着时不许上传');
-      await tester.tap(find.text(t.manga_google_lens_disclosure_decline));
-      await settle();
-      expect(title, findsNothing);
-      expect(runner.requests, isEmpty, reason: '点了取消就一页都不能发出去');
-      expect(registry.running(bookKey), isNull);
-      expect(registry.queuedDirectories(bookKey), isEmpty);
-      expect(await hasGoogleLensDisclosure(), isFalse);
+    await openReader('google_lens');
+    await pumpUntil('consent dialog shown', () => title.evaluate().isNotEmpty);
+    await settle();
+    expect(runner.requests, isEmpty, reason: '框还开着时不许上传');
+    await tester.tap(find.text(t.manga_google_lens_disclosure_decline));
+    await settle();
+    expect(title, findsNothing);
+    expect(runner.requests, isEmpty, reason: '点了取消就一页都不能发出去');
+    expect(registry.running(bookKey), isNull);
+    expect(registry.queuedDirectories(bookKey), isEmpty);
+    expect(await disclosed(), isFalse);
 
-      // 换走再换回 Lens：重新问。同意了才开始识别。
-      await openReader('local_onnx');
-      await settle();
-      expect(title, findsNothing);
-      await openReader('google_lens');
-      await pumpUntil('consent asked again', () => title.evaluate().isNotEmpty);
-      await settle();
-      expect(runner.requests, isEmpty);
-      await tester.tap(find.text(t.manga_google_lens_disclosure_accept));
-      await pumpUntil('Lens started', () => runner.requests.isNotEmpty);
-      expect(await hasGoogleLensDisclosure(), isTrue);
-    });
+    // 换走再换回 Lens：重新问。同意了才开始识别。
+    await openReader('local_onnx');
+    await settle();
+    expect(title, findsNothing);
+    await openReader('google_lens');
+    await pumpUntil('consent asked again', () => title.evaluate().isNotEmpty);
+    await settle();
+    expect(runner.requests, isEmpty);
+    await tester.tap(find.text(t.manga_google_lens_disclosure_accept));
+    await pumpRealUntilAsync(
+      tester,
+      () async => runner.requests.isNotEmpty && await disclosed(),
+      what: 'Lens started, consent recorded',
+      pumpStep: step,
+    );
+    expect(runner.requests, isNotEmpty);
+    expect(await disclosed(), isTrue);
   });
 
   testWidgets('自动模式 + Google Lens：先过上传同意闸门，拒绝则不排任务、本次不再追问', (
