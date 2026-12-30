@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
@@ -208,16 +209,9 @@ void main() {
     });
 
     test('🔴 唤栏助手每次都重新武装自动收起，且绝不 toggle 关掉底栏', () {
-      final int start = chrome.indexOf(
-        'void _revealFloatingChromeForVnAdvance()',
-      );
-      expect(start, greaterThanOrEqualTo(0), reason: 'VN 推进专用的唤栏助手必须存在');
-      final int end = chrome.indexOf(
-        'bool _handleFloatingChromeReveal()',
-        start,
-      );
-      expect(end, greaterThan(start));
-      final String body = chrome.substring(start, end);
+      final String body = DartSource(
+        chrome,
+      ).bodyCode('_revealFloatingChromeForVnAdvance');
 
       expect(
         body.contains('_armChromeAutoHide()'),
@@ -279,14 +273,14 @@ void main() {
       expect(callAt, greaterThan(0));
       // 回传点之前最近的分支条件必须问 mode 的策略 blankTapAdvances()：只有 VN 且开了
       // 「点击前进」时为真（分页 / 连续是 R.wholeDocumentSemantics 的恒 false）。
-      final String before = code.substring(0, callAt);
-      final int branchAt = before.lastIndexOf('blankTapAdvances()');
+      final int branchAt = code.lastIndexOf('blankTapAdvances()', callAt);
       expect(
         branchAt,
         greaterThan(0),
         reason: 'onVnBlankTap 必须落在 blankTapAdvances() 门控之内',
       );
-      final String guard = before.substring(branchAt);
+      final int hitTest = code.indexOf('_fushiVnTapIsBlank(', branchAt);
+      expect(hitTest, greaterThan(branchAt));
       final String vn = readerEngineFile('mode_vn');
       expect(
         vn.contains('var vnClickAdvance = !!C.vnClickAdvance;') &&
@@ -301,11 +295,7 @@ void main() {
         contains('blankTapAdvances: function() { return false; },'),
         reason: '分页 / 连续不得回传 onVnBlankTap',
       );
-      expect(
-        guard.contains('_fushiVnTapIsBlank('),
-        isTrue,
-        reason: '只有落在字面外的点才算空白点；点到文字仍应查词',
-      );
+      expect(hitTest < callAt, isTrue, reason: '只有落在字面外的点才算空白点；点到文字仍应查词');
       // 全文只有这一处回传：多一处就意味着某条非 VN 路径也在发这个信号。
       expect(
         RegExp(r"fushiBridge\.emit\('onVnBlankTap'\)").allMatches(code).length,
@@ -327,11 +317,9 @@ void main() {
         isTrue,
         reason: '既有悬浮唤出/收起状态机必须保留给非 VN 路径',
       );
-      final int start = chrome.indexOf('bool _handleFloatingChromeReveal()');
-      final int end = chrome.indexOf('\n  ///', start + 10);
-      final String body = end > start
-          ? chrome.substring(start, end)
-          : chrome.substring(start);
+      final String body = DartSource(
+        chrome,
+      ).bodyCode('_handleFloatingChromeReveal');
       expect(
         body.contains('_chromeTransientVisible = !_chromeTransientVisible'),
         isTrue,
@@ -359,18 +347,7 @@ void main() {
 
 /// 取 `_handleVnBlankTap` 的函数体源码（到下一个成员为止）。
 String _vnBlankTapBody(String chrome) {
-  final int start = chrome.indexOf('void _handleVnBlankTap()');
-  expect(
-    start,
-    greaterThanOrEqualTo(0),
-    reason: '_handleVnBlankTap must exist in chrome.part.dart',
-  );
-  final int end = chrome.indexOf(
-    'Future<void> _reanchorContinuousForUiScale',
-    start,
-  );
-  expect(end, greaterThan(start));
-  return chrome.substring(start, end);
+  return DartSource(chrome).bodyCode('_handleVnBlankTap');
 }
 
 /// 去掉行注释（Dart 与注入 JS 同用 `//`），使守卫只看真代码——注释里正当地引用了

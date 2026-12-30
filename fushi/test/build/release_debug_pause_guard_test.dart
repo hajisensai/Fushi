@@ -89,7 +89,9 @@ void main() {
             as String;
     final int at = yaml.indexOf(RegExp(r'^\s*push\)$', multiLine: true));
     expect(at, greaterThan(0), reason: 'channel 解析里找不到 push) 分支');
-    final String branch = yaml.substring(at, yaml.indexOf(';;', at));
+    final List<String> parts = yaml.substring(at).split(';;');
+    expect(parts.length, greaterThan(1));
+    final String branch = parts.first;
     expect(
       branch,
       contains('CHANNEL=debug'),

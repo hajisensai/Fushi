@@ -1,12 +1,14 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show ExpressionFunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupMaxWidth;
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../../tool/i18n_source.dart';
 
 /// 查词弹窗 / 查词页布局默认值守卫：
@@ -56,18 +58,16 @@ void main() {
     });
 
     test('弹窗最大宽度滑块上限放宽到 2000', () {
-      final String src = File(
+      final DartSource schema = DartSource.file(
         'lib/src/settings/settings_schema_lookup.dart',
-      ).readAsStringSync();
-      // 定位 popup_max_width 滑块的 max。
-      final int idx = src.indexOf("id: 'lookup.popup_max_width'");
-      expect(idx, greaterThan(-1));
-      // 块的终点取**下一个 item 的 id**，不要用固定字符窗口：往这个滑块里加
-      // 一行（如 #1402 的 visible: 全宽时隐藏）就会把 max 挤出窗口，让守卫在
-      // 判据一字未变的情况下变红。
-      final int next = src.indexOf("id: 'lookup.", idx + 10);
-      expect(next, greaterThan(idx), reason: '找不到下一个 item，块划不出来');
-      final String block = src.substring(idx, next);
+      );
+      final String block = schema.code(
+        callsNamed(schema.unit, 'SettingsSliderItem').singleWhere(
+          (call) =>
+              namedArgumentOf(call, 'id')?.toSource() ==
+              "'lookup.popup_max_width'",
+        ),
+      );
       // 滑块上限改为引用与 clamp 同源的 kLookupPopupMaxWidth（不再写字面量）；
       // 判据不变：上限必须是 2000。
       expect(
@@ -135,7 +135,7 @@ void main() {
       final int idx = css.indexOf(
         '.pitch-entries > li:not(:last-child)::after',
       );
-      final String block = css.substring(idx, idx + 160);
+      final String block = balancedBlockFrom(css, idx);
       expect(block.contains('content: " | "'), isTrue);
       expect(block.contains('opacity: 0.6'), isTrue);
     });
@@ -301,11 +301,15 @@ void main() {
         reason: '「最多列数」移动默认也放宽到 3（宽屏手机多列、窄屏自动收回）',
       );
       // 自动展开 getter：未显式设过时默认 1 **行**（BUG-1271）。
-      final int expAt = src.indexOf('int get popupAutoExpandDictionaries =>');
-      expect(expAt, isNonNegative);
-      final int expEnd = src.indexOf(';', expAt);
-      expect(expEnd, greaterThan(expAt));
-      final String expBody = src.substring(expAt, expEnd);
+      final DartSource entry = DartSource(src);
+      final String expBody = entry.code(
+        (entry.body(
+                  'popupAutoExpandDictionaries',
+                  owner: 'PopupDictionaryEntry',
+                )
+                as ExpressionFunctionBody)
+            .expression,
+      );
       expect(
         expBody.contains('hasExplicitPopupAutoExpandDictionaries'),
         isTrue,

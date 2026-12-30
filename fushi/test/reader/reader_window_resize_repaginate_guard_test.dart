@@ -1,8 +1,8 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-690 / BUG-399：桌面拖窗口边框 resize 后阅读器文字渲染错乱、不自动重排，翻页
@@ -89,11 +89,9 @@ void main() {
     );
 
     test('noteLayoutConstraints 用纯谓词判定 + 共享 50ms 尾沿防抖调 _syncPageSize', () {
-      final int idx = viewport.indexOf(
-        'void noteLayoutConstraints(BoxConstraints constraints) {',
-      );
-      expect(idx, greaterThan(0), reason: 'noteLayoutConstraints 必须存在');
-      final String body = _window(viewport, idx, 1200);
+      final String body = DartSource(
+        viewport,
+      ).bodyCode('noteLayoutConstraints');
       // 判定复用纯谓词，不另写阈值（保 BUG-210 的 1px 容差/lastWidth>0 门控）。
       expect(
         body.contains('readerLayoutResizeNeedsRepaginate('),
@@ -111,15 +109,7 @@ void main() {
     test(
       'armResizeDebounce 先取消旧 timer 再起 50ms Timer，到点经 onResizeSettled 调 _syncPageSize',
       () {
-        final int idx = viewport.indexOf('void armResizeDebounce() {');
-        expect(
-          idx,
-          greaterThan(0),
-          reason:
-              '共享防抖武装点 armResizeDebounce 必须存在'
-              '（didChangeMetrics 与 noteLayoutConstraints 共用）',
-        );
-        final String body = _window(viewport, idx, 400);
+        final String body = DartSource(viewport).bodyCode('armResizeDebounce');
         // 尾沿防抖：先取消旧 timer 再起新的。
         final int idxCancel = body.indexOf('_resizeDebounce?.cancel()');
         final int idxNewTimer = body.indexOf('_resizeDebounce = Timer(');
@@ -140,15 +130,12 @@ void main() {
         );
         // timer 回调直接调 _syncPageSize（含 readerViewportNeedsRepaginate 判定与基线去重）。
         expect(body.contains('_onResizeSettled'), isTrue);
-        final int idxWire = src.indexOf('ReaderViewportController(');
-        expect(
-          idxWire,
-          greaterThan(0),
-          reason: '页面必须构造 ReaderViewportController',
+        final DartSource page = DartSource.file(
+          'lib/src/pages/implementations/reader_fushi_page.dart',
         );
         expect(
-          src
-              .substring(idxWire, idxWire + 300)
+          page
+              .code(callsNamed(page.unit, 'ReaderViewportController').single)
               .contains('if (mounted) unawaited(_syncPageSize())'),
           isTrue,
           reason:
@@ -164,27 +151,25 @@ void main() {
     );
 
     test('防抖 timer 在 dispose 取消（不泄漏）', () {
-      final int idxDispose = src.indexOf('void dispose() {');
-      expect(idxDispose, greaterThan(0), reason: 'dispose 必须存在');
-      final int idxSuperDispose = src.indexOf('super.dispose()', idxDispose);
-      expect(idxSuperDispose, greaterThan(idxDispose));
-      final String body = src.substring(idxDispose, idxSuperDispose);
+      final String body = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi_page.dart',
+      ).bodyCode('dispose');
+      expect(
+        body.indexOf('_viewport.dispose()'),
+        lessThan(body.indexOf('super.dispose()')),
+      );
       expect(
         body.contains('_viewport.dispose()'),
         isTrue,
         reason:
             'dispose 必须经 _viewport.dispose() 取消 resize 防抖，否则 timer 在页面销毁后回调泄漏',
       );
-      final int idxVpDispose = viewport.indexOf('void dispose() {');
-      expect(idxVpDispose, greaterThan(0));
       expect(
-        viewport.substring(idxVpDispose).contains('_resizeDebounce?.cancel()'),
+        DartSource(
+          viewport,
+        ).bodyCode('dispose').contains('_resizeDebounce?.cancel()'),
         isTrue,
       );
     });
   });
 }
-
-/// [source] 从 [from] 起至多 [length] 个字符（controller 文件短，窗口不越界）。
-String _window(String source, int from, int length) =>
-    source.substring(from, math.min(source.length, from + length));

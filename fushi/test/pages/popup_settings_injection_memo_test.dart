@@ -32,9 +32,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi/src/reader/font_file_health.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_sfnt.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -162,8 +163,8 @@ void main() {
             '依此顺序着色）',
       );
       expect(
-        composed.substring(entriesMarker, tailMarker),
-        contains('語'),
+        composed.indexOf('語', entriesMarker),
+        inInclusiveRange(entriesMarker, tailMarker - 1),
         reason: '词条内容必须真的进了整帧，不是空壳',
       );
 
@@ -980,17 +981,9 @@ void main() {
             '改成 == 内容比较就把本次性能修复抵消了',
       );
 
-      final String webview = File(
+      final String body = DartSource.file(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
-      ).readAsStringSync();
-      final int jsonAt = webview.indexOf(
-        'static String dictionaryStylesJson()',
-      );
-      expect(jsonAt, greaterThanOrEqualTo(0));
-      final String body = webview.substring(
-        jsonAt,
-        webview.indexOf('\n  }', jsonAt),
-      );
+      ).bodyCode('dictionaryStylesJson');
       expect(
         body,
         contains('identical(styles, _cachedStylesRef)'),

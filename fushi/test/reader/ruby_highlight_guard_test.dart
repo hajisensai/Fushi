@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// BUG-110 回归守卫（源码扫描；`::highlight` 在真 WebView 内的 ruby 渲染 headless
@@ -90,18 +92,11 @@ void main() {
         isFalse,
         reason: 'sentenceAudioHighlight 普通正文不能再走 CSS Highlight；竖排下它会按行盒刷宽背景',
       );
-      final int applyStart = pagination.indexOf(
+      final String applyBody = methodBody(
+        pagination,
         'applySentenceAudioCues: function(cues)',
+        lexicon: SourceLexicon.js,
       );
-      expect(applyStart, isNonNegative);
-      // rubyForNode 等 ruby 缝方法已搬进共享片段 readerEngineFile('part_ruby_gap')（BUG-2917），
-      // 这里以紧随其后的方法为终点，只切 applySentenceAudioCues 本体。
-      final int applyEnd = pagination.indexOf(
-        'highlightSentenceAudioCue: function',
-        applyStart,
-      );
-      expect(applyEnd, isNonNegative);
-      final String applyBody = pagination.substring(applyStart, applyEnd);
       expect(
         applyBody,
         contains("wrapper.className = 'fushi-sentence-audio-cue'"),
@@ -138,18 +133,15 @@ void main() {
       // 拍板台 -8azTfJh_v 起允许一条只管字色的 rt 规则（查词高亮文字色换了 ruby 的字色时，
       // 让不在窄条底色上的振假名留原色）；任何给 rt 铺底色的规则仍禁止。
       const String rtSelector = 'ruby.fushi-selection-ruby-active > rt';
-      for (
-        int i = styles.indexOf(rtSelector);
-        i >= 0;
-        i = styles.indexOf(rtSelector, i + rtSelector.length)
-      ) {
-        final String rule = styles.substring(i, styles.indexOf('}', i));
-        expect(
-          rule.contains('background'),
-          isFalse,
-          reason: 'rt 遮罩会抹掉基字右缘，必须删除（BUG-125）：$rule',
-        );
-      }
+      final DartSource dart = DartSource(styles);
+      final String rule = dart.code(dart.initializer('selectionRubyTextCss'));
+      expect(rule, contains(rtSelector));
+      expect(
+        rtSelector.allMatches(styles).length,
+        rtSelector.allMatches(rule).length,
+        reason: '所有 rt/rtc 样式都必须纳入背景检查',
+      );
+      expect(rule, isNot(contains('background')));
       expect(
         styles.contains('ruby.fushi-selection-ruby-active > rp'),
         isFalse,
@@ -168,14 +160,29 @@ void main() {
         contains('selectionOpaque'),
         reason: 'css() 须算出 selectionOpaque 并用于查词高亮各处',
       );
-      // ::highlight(fushi-selection) 的背景用 selectionOpaque（不是半透明 selectionColor）。
-      final int selIdx = styles.indexOf('::highlight(fushi-selection)');
-      final int bgIdx = styles.indexOf('background-color', selIdx);
-      final int lineEnd = styles.indexOf(';', bgIdx);
-      expect(
-        styles.substring(bgIdx, lineEnd).contains('selectionOpaque'),
-        isTrue,
-        reason: '::highlight(fushi-selection) 背景须用 selectionOpaque',
+      // 窄条层画底色。::highlight 只保留字色，避免文字盒上重复绘制。
+      void checkBackground(String selector, String value) {
+        final String header = '\n$selector {';
+        expect(header.allMatches(styles), hasLength(1));
+        final int start = styles.indexOf(header);
+        final int end = styles.indexOf('}', start);
+        final int background = styles.indexOf('background-color:', start);
+        expect(background, inInclusiveRange(start, end - 1));
+        expect(
+          styles.startsWith('background-color: $value;', background),
+          isTrue,
+          reason: selector,
+        );
+        expect(
+          styles.indexOf('background-color:', background + 1),
+          isNot(inInclusiveRange(start, end - 1)),
+        );
+      }
+
+      checkBackground('::highlight(fushi-selection)', 'transparent');
+      checkBackground(
+        'fushi-hl-lane[data-hl="fushi-selection"]',
+        r'$selectionOpaque',
       );
     });
 

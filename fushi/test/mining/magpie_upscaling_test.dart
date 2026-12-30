@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
 import 'package:fushi/src/mining/magpie_upscaling_service.dart';
@@ -18,6 +19,7 @@ import 'package:fushi/src/mining/magpie_upscaling_text.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 一份「Magpie 已经跑过一次、配置完整」的最小 config。
@@ -1291,15 +1293,9 @@ void main() {
     });
 
     test('预热起的进程必须被收掉（不能留游离 Magpie 顶掉单实例互斥体）', () {
-      final int bootstrapIndex = serviceSource.indexOf(
-        'Future<void> _ensureConfigMaterialized()',
-      );
-      expect(bootstrapIndex, greaterThan(0));
-      final int endIndex = serviceSource.indexOf(
-        'Future<void> _waitForConfig()',
-        bootstrapIndex,
-      );
-      final String body = serviceSource.substring(bootstrapIndex, endIndex);
+      final String body = DartSource(
+        serviceSource,
+      ).bodyCode('_ensureConfigMaterialized');
       expect(
         body.contains('_waitForExit(warmup)'),
         isTrue,
@@ -1366,18 +1362,10 @@ void main() {
       );
 
       // 关的挂钩只能出现在对齐函数与退出收尾里，不许散回 stopCapture。
-      final int stopCaptureIndex = sessionSource.indexOf(
-        'Future<void> stopCapture(',
-      );
-      final int stopCaptureEnd = sessionSource.indexOf(
-        'static bool sameTrackMembership(',
-      );
-      expect(stopCaptureIndex, greaterThan(0));
-      expect(stopCaptureEnd, greaterThan(stopCaptureIndex));
       expect(
-        sessionSource
-            .substring(stopCaptureIndex, stopCaptureEnd)
-            .contains('_notifyMagpieSessionEnded'),
+        DartSource(
+          sessionSource,
+        ).bodyCode('stopCapture').contains('_notifyMagpieSessionEnded'),
         isFalse,
         reason: 'stopCapture 里再手写一次关闭，就又长回「某条早退分支漏关」',
       );
@@ -1431,16 +1419,21 @@ void main() {
     });
 
     test('BUG-1292 契约：正式包缺 Magpie 必须进入 failed，不得伪装成 unavailable', () {
-      final int missingCase = serviceSource.indexOf(
-        'case MagpieInstallResult.bundleMissing:',
+      final cases = nodesOf<SwitchMember>(DartSource(serviceSource).unit);
+      final missing = cases.singleWhere(
+        (node) => node.toSource().startsWith(
+          'case MagpieInstallResult.bundleMissing:',
+        ),
       );
-      final int invalidCase = serviceSource.indexOf(
-        'case MagpieInstallResult.verificationFailed:',
+      expect(
+        cases.any(
+          (node) => node.toSource().startsWith(
+            'case MagpieInstallResult.verificationFailed:',
+          ),
+        ),
+        isTrue,
       );
-      expect(missingCase, greaterThan(0));
-      expect(invalidCase, greaterThan(missingCase));
-
-      final String branch = serviceSource.substring(missingCase, invalidCase);
+      final String branch = missing.toSource();
       expect(branch, contains('status: MagpieUpscalingStatus.failed'));
       expect(branch, contains('MagpieUpscalingFailureReason.bundleMissing'));
       expect(branch, isNot(contains('MagpieUpscalingStatus.unavailable')));

@@ -25,8 +25,7 @@ void main() {
   String ruleBody(String selector) {
     final int at = css.indexOf('$selector {');
     expect(at, isNonNegative, reason: '缺少规则：$selector');
-    final int open = css.indexOf('{', at);
-    return css.substring(open + 1, css.indexOf('}', open));
+    return balancedBlockFrom(css, at);
   }
 
   test('Android tap highlight is transparent on the document root', () {
@@ -215,13 +214,10 @@ void main() {
     final String webview = File(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     ).readAsStringSync();
-    final int apply = webview.indexOf(
+    final String applyBody = methodBody(
+      webview,
       'window.__fushiApplyPopupViewport = function(){',
-    );
-    expect(apply, isNonNegative);
-    final String applyBody = webview.substring(
-      apply,
-      webview.indexOf('window.__fushiApplyPopupViewport();', apply),
+      lexicon: SourceLexicon.js,
     );
     expect(applyBody.contains('window.__fushiRelayoutPopupColumns'), isTrue);
   });

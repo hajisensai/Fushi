@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show VariableDeclaration, IfStatement;
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +11,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1416：Netflix（沉浸捕获）选「静态帧」时，取的必须是**制卡那一刻**对应时间点的帧。
@@ -409,17 +411,29 @@ void main() {
 
     test('mineImmersion 的 Netflix 段必须把静态帧目标下发给 transcodeClipToCapture', () {
       // 沉浸制卡的唯一媒体管线（主机替扩展制卡与 app 内浏览器弹窗制卡共用），注释已掩成空白。
-      final String body = DartSource.library(
+      final ast = DartSource.library(
         'lib/src/mining/immersion_payload_mining.dart',
-      ).declarationCode('mineImmersionPayload');
-      final int netflix = body.indexOf('ImmersionCaptureResult cap =');
-      expect(
-        netflix,
-        greaterThan(0),
-        reason: 'YouTube/Netflix 分界锚点失效，请同步更新守卫。',
       );
-      final String nf = body.substring(netflix);
-
+      final scope = ast.body('mineImmersionPayload');
+      final String body = ast.code(scope);
+      final vars = nodesOf<VariableDeclaration>(scope);
+      final cap = vars.singleWhere((v) => v.name.lexeme == 'cap');
+      final clip = nodesOf<IfStatement>(scope).singleWhere(
+        (e) =>
+            e.expression.toSource() == 'payload.clipBytes != null' &&
+            callsNamed(e.thenStatement, 'transcodeClipToCapture').isNotEmpty,
+      );
+      expect(clip.offset, greaterThan(cap.end));
+      final String nf = clip.thenStatement.toSource();
+      final transcode = callsNamed(
+        clip.thenStatement,
+        'transcodeClipToCapture',
+      ).single;
+      expect(namedArgumentOf(transcode, 'imageMode')?.toSource(), 'imageMode');
+      expect(
+        namedArgumentOf(transcode, 'stillTarget')?.toSource(),
+        'stillTarget',
+      );
       expect(
         nf,
         contains('resolveClipStillTarget('),
@@ -429,12 +443,9 @@ void main() {
       );
       // 生效模式 = 偏好经目标模板裁决（BUG-2869：Kiku 这类模板承载不了同步片段），
       // 声明紧挨在分界锚点之前。
-      final int modeDecl = body.lastIndexOf(
-        'final VideoMiningImageMode imageMode =',
-        netflix,
-      );
-      expect(modeDecl, greaterThan(0), reason: 'Netflix 段的生效模式声明不见了，守卫锚点失效。');
-      final String decision = body.substring(modeDecl, netflix);
+      final mode = vars.singleWhere((v) => v.name.lexeme == 'imageMode');
+      expect(mode.end, lessThan(cap.offset));
+      final String decision = mode.initializer!.toSource();
       expect(
         decision,
         contains('resolveTargetMiningImageMode('),
