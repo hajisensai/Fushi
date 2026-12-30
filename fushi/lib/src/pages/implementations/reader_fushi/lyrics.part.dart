@@ -743,6 +743,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onOpenIllustration: _openVisualizerIllustration,
       agentImages: _lyrics.visualizerAvatars,
       agentMembers: built.agentMembers,
+      lineMoods: built.lineMoods,
       contentFont: _lyrics.visualizerFont,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
@@ -863,7 +864,6 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<LyricVisualizerFont?> _lyricsVisualizerFont() async {
     final String? language = _session.contentLanguage;
     final FontChainLanguage scope = FontChainLanguage.content(language);
-    final TargetPlatform platform = appModel.themeNotifier.theme.platform;
     final List<String> families =
         await AppFontLoader.resolveAndLoadAll(<Map<String, dynamic>>[
           for (final Map<String, dynamic> font
@@ -874,7 +874,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     return LyricVisualizerFont.ofChain(
       contentFontFamilies(
         languageTag: language,
-        platform: platform,
+        platform: defaultTargetPlatform,
         customFamilies: families,
       ),
     );

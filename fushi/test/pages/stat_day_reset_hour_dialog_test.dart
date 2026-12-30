@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/stat_day_reset_hour_dialog.dart';
@@ -86,7 +87,7 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(find.byIcon(Icons.add));
+      await tester.tap(find.byIcon(FushiIcons.add));
       await tester.pumpAndSettle();
       expect(find.text('01:00'), findsOneWidget);
       expect(appModel.prefsRepo.statDayResetHour, 1);
@@ -101,13 +102,13 @@ void main() {
       await reread.loadFromDb();
       expect(reread.statDayResetHour, 1);
 
-      await tester.tap(find.byIcon(Icons.remove));
+      await tester.tap(find.byIcon(FushiIcons.remove));
       await tester.pumpAndSettle();
       expect(find.text('00:00'), findsOneWidget);
       expect(appModel.prefsRepo.statDayResetHour, 0);
 
       // 下限夹紧：0 再减仍是 0。
-      await tester.tap(find.byIcon(Icons.remove));
+      await tester.tap(find.byIcon(FushiIcons.remove));
       await tester.pumpAndSettle();
       expect(find.text('00:00'), findsOneWidget);
       expect(appModel.prefsRepo.statDayResetHour, 0);
@@ -147,7 +148,7 @@ void main() {
     expect(find.text(t.stat_center_day_reset_hour), findsOneWidget);
     expect(find.text('00:00'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.tap(find.byIcon(FushiIcons.add));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('01:00'), findsOneWidget);
@@ -194,7 +195,7 @@ void main() {
       reason: '定宽 480 的内容在 360dp 窄屏必须被对话框约束夹住而不是溢出',
     );
     expect(find.text('00:00'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.tap(find.byIcon(FushiIcons.add));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('01:00'), findsOneWidget);

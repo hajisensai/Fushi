@@ -19,7 +19,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
@@ -353,16 +352,12 @@ class _LeaderboardSignInPageState extends ConsumerState<LeaderboardSignInPage>
             FushiFilledButton(
               key: const ValueKey<String>('leaderboard-signin-submit'),
               onPressed: _canSubmit ? () => unawaited(_submit()) : null,
-              child: _submitting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(
-                      _register
-                          ? t.leaderboard_signin_register_action
-                          : t.leaderboard_signin_login_action,
-                    ),
+              busy: _submitting,
+              child: Text(
+                _register
+                    ? t.leaderboard_signin_register_action
+                    : t.leaderboard_signin_login_action,
+              ),
             ),
           ],
         ),

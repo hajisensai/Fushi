@@ -329,7 +329,7 @@ test/pages/favorite_video_jump_collection_memory_guard_test.dart	1
 test/pages/favorited_sentence_stats_bug893_test.dart	1
 test/pages/floating_lyric_lock_icon_static_test.dart	1
 test/pages/fushi_settings_dialog_md3_static_test.dart	1
-test/pages/header_action_focus_static_test.dart	4
+test/pages/header_action_focus_static_test.dart	3
 test/pages/home_dashboard_page_test.dart	1
 test/pages/home_dictionary_source_scan_test.dart	1
 test/pages/home_game_capture_strip_guard_test.dart	2

@@ -334,6 +334,22 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.studio.render` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.retry` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.lines` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.annotate` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.annotate-cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.voice.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.line.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.lines.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.illustrations` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.avatar.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.avatar.remove` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.avatar.mood.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.avatar.mood.remove` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.voice-pack.list` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.voice-pack.add` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.voice-pack.update` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.voice-pack.delete` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `audiobook.package.export` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `audiobook.package.plan` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `audiobook.package.import` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |

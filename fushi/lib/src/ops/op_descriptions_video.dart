@@ -1123,11 +1123,10 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'Fill missing subtitles in one language across the whole video library '
         '(or one collection / listed videos). Per episode: skip if a subtitle '
         'in that language already exists or subtitles are switched off; else '
-        'select a matching embedded text track, OCR a matching embedded '
-        'graphic (PGS) track, download one online (Blu-ray discs: retimed '
-        'line by line against an on-device ASR pass, falling back to the ASR '
-        'transcript when the download is another version), or generate one '
-        'with on-device ASR. Never calls an AI provider. Returns a job id '
+        'select a matching embedded text track, download one online (Blu-ray '
+        'discs: retimed line by line against an on-device ASR pass, rejected '
+        'when the download is another version), OCR a matching embedded '
+        'graphic (PGS) track, or generate one with on-device ASR. Never calls an AI provider. Returns a job id '
         '(video.job.get); undo deletes the written files and restores the '
         'previous subtitle selections.',
     risk: OpRisk.write,
