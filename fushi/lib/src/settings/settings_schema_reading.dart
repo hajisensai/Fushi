@@ -25,6 +25,7 @@ import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/reader/reader_vertical_quote_font.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -42,6 +43,10 @@ import 'package:material_ui/material_ui.dart';
 
 bool _isVertical(SettingsContext c) =>
     c.readerSource.readerWritingMode.startsWith('vertical');
+
+/// 「直角引号」只在会真的注入引号字体的平台显示（见 [ReaderVerticalQuoteFont.supported]）。
+bool _cornerQuotesApply(SettingsContext c) =>
+    _isVertical(c) && ReaderVerticalQuoteFont.supported();
 
 /// 「竖排比例字距」只在会真的下发 vpal 的平台显示（Linux 上不发，见 [VerticalGlyphFeatures]）。
 bool _vpalApplies(SettingsContext c) =>
@@ -1411,6 +1416,20 @@ SettingsSection _readingAdvancedTypographySection() => SettingsSection(
       onChanged: (SettingsContext c, bool value) async {
         await c.readerSource.setReaderPrioritizeReaderStyles(value);
         notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.vert_corner_quotes',
+      title: t.reader_vert_corner_quotes,
+      subtitle: t.settings_reading_vert_corner_quotes_hint,
+      icon: FushiIcons.textVertical,
+      defaultValue: true,
+      visible: _cornerQuotesApply,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 35),
+      value: (SettingsContext c) => c.readerSource.readerVerticalCornerQuotes,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.setReaderVerticalCornerQuotes(value);
+        notifyReaderSettingsChanged(c);
       },
     ),
     SettingsSwitchItem(

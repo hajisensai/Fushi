@@ -220,6 +220,7 @@
   "settings_reading_spread_mode_hint": "Gabungkan bab ilustrasi satu halaman penuh yang berdampingan menjadi satu bentangan, seperti halaman berhadapan. Otomatis mengikuti petunjuk bentangan dari buku, lalu pencocokan tepi gambar.",
   "settings_reading_summary": "Tata letak, pembalikan halaman, dan antarmuka pembaca",
   "settings_reading_text_justify_hint": "Ratakan setiap baris ke kedua tepi halaman.",
+  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
   "settings_reading_vert_kerning_hint": "Rapatkan jarak antara tanda baca dan kana pada teks vertikal.",
   "settings_reading_vpal_hint": "Gunakan lebar vertikal proporsional font (OpenType vpal) untuk tanda baca yang lebih rapat.",
   "settings_reset_to_default": "Atur ulang ke default",

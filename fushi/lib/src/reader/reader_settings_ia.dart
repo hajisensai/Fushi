@@ -172,6 +172,7 @@ final List<ReaderSettingsSectionSpec> kReaderSettingsSections =
           'reading_display.paragraph_spacing',
           'reading_display.text_justify',
           'reading_display.vert_text_orient',
+          'reading_display.vert_corner_quotes',
           'reading_display.vert_kerning',
           'reading_display.font_vpal',
           'reading_display.prioritize_reader_styles',

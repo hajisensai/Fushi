@@ -289,6 +289,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       contentLanguage: _session.contentLanguage,
       verticalTextOrientation:
           ReaderFushiSource.readerSettings?.verticalTextOrientation ?? 'mixed',
+      verticalCornerQuotes:
+          ReaderFushiSource.instance.readerVerticalCornerQuotes,
       keyBridgeScript: webViewKeyBridgeScript(
         handlerName: 'onLyricsKey',
         keys: lyricsKeyBridgeTokens(appModel.shortcutRegistry),

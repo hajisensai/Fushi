@@ -132,11 +132,14 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final String path = url.path;
 
     // BUG-3606：竖排标点子集（随包资产，见 ReaderVerticalPunctuationFont）。只认这一个
-    // 固定路径，不按 URL 拼资产 key。正文与歌词 WebView 共用本拦截器。
-    if (path == ReaderVerticalPunctuationFont.urlPath) {
-      final ByteData asset = await rootBundle.load(
-        ReaderVerticalPunctuationFont.assetKey,
-      );
+    // 固定路径，不按 URL 拼资产 key。正文与歌词 WebView 共用本拦截器。中文竖排的直角
+    // 引号字体（ReaderVerticalQuoteFont）同理，只认它登记的路径。
+    final String? bundledFontAsset =
+        path == ReaderVerticalPunctuationFont.urlPath
+        ? ReaderVerticalPunctuationFont.assetKey
+        : ReaderVerticalQuoteFont.forUrlPath(path)?.assetKey;
+    if (bundledFontAsset != null) {
+      final ByteData asset = await rootBundle.load(bundledFontAsset);
       return _ReaderResourceResponse(
         contentType: 'font/woff2',
         statusCode: 200,

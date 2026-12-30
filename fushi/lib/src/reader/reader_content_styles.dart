@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_book_font_aliases.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_vertical_quote_font.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 
 class ReaderLayoutDefaults {
@@ -679,6 +680,16 @@ body::after {
         custom.fontFamily.isNotEmpty ? custom.fontFamily : null,
         contentLanguage,
       );
+    }
+    // 中文竖排的弯引号 “ ” 画成直角引号（只换字形），判据见 [ReaderVerticalQuoteFont]。
+    final ReaderVerticalQuoteFont? quoteFont = ReaderVerticalQuoteFont.resolve(
+      enabled: settings.verticalCornerQuotes,
+      vertical: isVertical,
+      contentLanguage: contentLanguage,
+    );
+    if (quoteFont != null) {
+      resolvedFontFaces = '${quoteFont.fontFace}\n$resolvedFontFaces';
+      resolvedFontFamily = quoteFont.prependTo(resolvedFontFamily);
     }
     // BUG-3606：竖排时标点子集排在链首，「」、。ー 等一律取带 `vert` 的竖排字形——正文
     // 字体缺 `vert` 时 Blink 不旋转、直接画横排字形，同页与 …… 方向不一致。横排不注入。
