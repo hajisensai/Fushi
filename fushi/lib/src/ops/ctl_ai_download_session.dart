@@ -12,7 +12,8 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure, ProcessLocalId;
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, CtlFailure, ProcessLocalId;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
@@ -434,11 +435,16 @@ class CtlAiDownloadSessionInfo {
     required this.id,
     required this.feature,
     required this.createdAt,
+    required this.aiContext,
   });
 
   final String id;
   final CtlAiDownloadFeature feature;
   final int createdAt;
+
+  /// 开会话那次调用的上下文：用不用 API 在开会话时问过，之后每一句回答都按它核对。
+  /// 与会话登记同生死，没有「会话在、上下文不在」的时候；null = app 自己开的。
+  final AiCallContext? aiContext;
 }
 
 /// 开一场会话：按种类分派到视频 host 或「AI 下载」会话。
@@ -514,6 +520,7 @@ class CtlAiDownloadSessions {
       id: id,
       feature: feature,
       createdAt: _clock(),
+      aiContext: AiCallContext.current,
     );
     return act(id, <String, Object?>{'type': 'text', 'text': text});
   }
@@ -551,10 +558,13 @@ class CtlAiDownloadSessions {
     String id,
     Map<String, Object?> action,
   ) async {
-    info(id);
+    final AiCallContext? aiContext = info(id).aiContext;
     final Map<String, Object?>? envelope;
     try {
-      envelope = await _sessions.act(id, action);
+      envelope = await AiCallContext.runIn(
+        aiContext,
+        () => _sessions.act(id, action),
+      );
     } on ArgumentError catch (error) {
       throw CtlFailure.badRequest('${error.message}');
     } on StateError catch (error) {

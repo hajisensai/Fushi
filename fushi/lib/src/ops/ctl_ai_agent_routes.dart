@@ -52,7 +52,7 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
     return controller;
   }
 
-  // 每场对话按开它那次调用的选择核对，接着说的话不再问一遍。
+  // 每场对话最近一句是在什么选择下说的：接着说的话沿用，不再问一遍；显式改了就换。
   final Map<String, AiCallContext?> aiContexts = <String, AiCallContext?>{};
 
   final CtlRoute ask = CtlRoute.post('/api/admin/ai/agent/ask', (
@@ -94,10 +94,8 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
     }
     final AgentSession agent = controller.ensureSession(scene: 'cli');
     sessions[agent.id] = controller;
-    final AiCallContext? aiContext = aiContexts.putIfAbsent(
-      agent.id,
-      () => AiCallContext.current,
-    );
+    final AiCallContext? aiContext = AiCallContext.current;
+    aiContexts[agent.id] = aiContext;
     // 不等这一轮跑完：终端轮询 `sessions/:id` 渲染进度并回答确认卡片，这句话
     // 的下场（进了对话 / 被作废）按 askId 从同一个回包的 asks 里读。
     unawaited(
@@ -119,10 +117,11 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
       op: 'ai.agent.ask',
       uses: <OpAiUse>[OpAiUse.primary(AiFeature.agent.storageKey)],
       runtime: OpAiRuntime(
-        // 接着已开的对话说、或重发同一句：开对话时已经定过。
+        // 重发同一句只回它进的那场对话，什么都不发。
         needed: (CtlCall call, String feature) =>
-            !aiContexts.containsKey(call.optString('sessionId')) &&
             !askSessions.containsKey('${call.body[kAgentAskIdKey]}'),
+        decided: (CtlCall call, String feature) =>
+            aiContexts[call.optString('sessionId')]?.routes[feature],
       ),
     ),
   );

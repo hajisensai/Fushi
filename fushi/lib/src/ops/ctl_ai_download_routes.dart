@@ -112,12 +112,6 @@ class _AiDownloadCtl {
 
   AppModel get appModel => context.appModel;
 
-  /// 开会话那次调用的上下文：用不用 API 在开会话时问过，之后每一句回答都按它核对。
-  final Map<String, AiCallContext?> _aiContexts = <String, AiCallContext?>{};
-
-  Future<Map<String, Object?>> _act(String id, Map<String, Object?> action) =>
-      AiCallContext.runIn(_aiContexts[id], () => sessions.act(id, action));
-
   // ── 开会话 ──────────────────────────────────────────────────────────────
 
   Future<HostAssistantSession> _open(CtlAiDownloadFeature feature) {
@@ -226,7 +220,6 @@ class _AiDownloadCtl {
     );
     final String text = call.requireString('text');
     final Map<String, Object?> envelope = await sessions.start(feature, text);
-    _aiContexts['${envelope['id']}'] = AiCallContext.current;
     return _maybeWait(call, envelope);
   }
 
@@ -250,7 +243,6 @@ class _AiDownloadCtl {
 
   Future<Object?> close(CtlCall call) async {
     final String id = call.params['id']!;
-    _aiContexts.remove(id);
     if (!await sessions.close(id)) {
       throw CtlFailure.notFound('没有这个会话：$id');
     }
@@ -259,7 +251,7 @@ class _AiDownloadCtl {
 
   Future<Object?> say(CtlCall call) async => _maybeWait(
     call,
-    await _act(call.params['id']!, <String, Object?>{
+    await sessions.act(call.params['id']!, <String, Object?>{
       'type': 'text',
       'text': call.requireString('text'),
     }),
@@ -293,19 +285,25 @@ class _AiDownloadCtl {
     } else {
       action = <String, Object?>{'type': 'choose', 'optionIds': answers};
     }
-    return _maybeWait(call, await _act(id, action));
+    return _maybeWait(call, await sessions.act(id, action));
   }
 
   Future<Object?> confirm(CtlCall call) async => _maybeWait(
     call,
-    await _act(call.params['id']!, const <String, Object?>{'type': 'confirm'}),
+    await sessions.act(call.params['id']!, const <String, Object?>{
+      'type': 'confirm',
+    }),
   );
 
-  Future<Object?> cancel(CtlCall call) async =>
-      _act(call.params['id']!, const <String, Object?>{'type': 'cancel'});
+  Future<Object?> cancel(CtlCall call) async => sessions.act(
+    call.params['id']!,
+    const <String, Object?>{'type': 'cancel'},
+  );
 
-  Future<Object?> restart(CtlCall call) async =>
-      _act(call.params['id']!, const <String, Object?>{'type': 'restart'});
+  Future<Object?> restart(CtlCall call) async => sessions.act(
+    call.params['id']!,
+    const <String, Object?>{'type': 'restart'},
+  );
 
   /// 视频「整个系列」清单里勾 / 取消一部（1 起序号）。
   Future<Object?> toggleFranchise(CtlCall call) async {
@@ -317,7 +315,7 @@ class _AiDownloadCtl {
     if (index == null || index < 1) {
       throw const CtlFailure.badRequest('index 从 1 开始');
     }
-    return _act(id, <String, Object?>{
+    return sessions.act(id, <String, Object?>{
       'type': 'toggleFranchise',
       'index': index - 1,
     });

@@ -137,7 +137,47 @@ class _FakeVideoSession implements HostAssistantSession {
   }
 }
 
+/// 只记每一步动作是在什么许可下执行的。
+class _PermissionSession extends _FakeVideoSession {
+  _PermissionSession(this.seen);
+
+  final List<AiPermission> seen;
+
+  @override
+  Future<void> act(Map<String, Object?> action) {
+    seen.add(AiCallContext.permissionFor('videoAcquire'));
+    return super.act(action);
+  }
+}
+
 void main() {
+  test('会话里的每一步都按开会话那次的选择核对，与谁来推无关', () async {
+    final List<AiPermission> seen = <AiPermission>[];
+    final CtlAiDownloadSessions sessions = CtlAiDownloadSessions(
+      (CtlAiDownloadFeature _) async => _PermissionSession(seen),
+    );
+    AiCallContext external(AiRoute? route) => AiCallContext(
+      origin: CtlCallOrigin.cli,
+      routes: <String, AiRoute>{'videoAcquire': ?route},
+    );
+    final Map<String, Object?> opened = await external(
+      AiRoute.api,
+    ).run(() => sessions.start(CtlAiDownloadFeature.novel, '找书'));
+    final String id = '${opened['id']}';
+    // 往里说话的那次调用自己没有选择。
+    await external(
+      null,
+    ).run(() => sessions.act(id, const <String, Object?>{'type': 'confirm'}));
+    expect(seen, <AiPermission>[AiPermission.api, AiPermission.api]);
+    // 登记没了（关闭 / 过期）就没有上下文，也不放行。
+    await sessions.close(id);
+    await expectLater(
+      sessions.act(id, const <String, Object?>{'type': 'confirm'}),
+      throwsA(isA<CtlFailure>()),
+    );
+    expect(seen, hasLength(2));
+  });
+
   group('CtlMediaAcquisitionSession', () {
     test('一句话 → 候选（推荐在前）→ choose → confirm 才下载', () async {
       final _FakeBackend backend = _FakeBackend(<String>['甲', '乙', '丙']);
