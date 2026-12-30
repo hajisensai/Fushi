@@ -36,8 +36,10 @@
 // With G the grace, B the longest batch of the favoured work and O the others'
 // a debt is never under -G, nor over G + O + B: it grows only while such a
 // batch runs or memory is kept free for the next, and only one that began in
-// its turn can keep out somebody who waited then. So, whatever the machine and
-// the work:
+// its turn, or was let in beside a batch of theirs as over before it
+// (sched_policy.dart _Round.leavesRoom), can keep out somebody who waited then.
+// B and O are what they take, not what they were estimated at. So, whatever the
+// machine and the work:
 //
 //  - above: over any time in which somebody waits who could have the machine,
 //    the part of it taken from them is on average at most the share, and half

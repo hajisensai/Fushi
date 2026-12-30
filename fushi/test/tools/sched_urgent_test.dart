@@ -1227,6 +1227,72 @@ void main() {
       expect(starts(foreignMb: 3000), <String>['urgent']);
     });
 
+    test('what is over soon is let in while the others\' own work runs, not '
+        'while only other urgent work does', () {
+      List<String> starts({required bool urgentRuns}) => <String>[
+        for (final SchedPlacement p in schedPlace(
+          SchedWorld(
+            nowUs: _now,
+            nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 30000)],
+            jobs: <SchedJob>[
+              _job('next', priority: _urgent, memMb: 14000, minutes: 7),
+              _job('gate', priority: _gate, memMb: 20000),
+              SchedJob(
+                id: 'R0',
+                session: 'R0',
+                kind: SchedJobKind.build,
+                submittedUs: _now - 20 * _min,
+                pending: const <SchedUnit>[],
+                running: 1,
+                flutterVersion: '3.50.0',
+                memMb: 14000,
+                capMb: 14000,
+                priority: urgentRuns ? _urgent : _normal,
+              ),
+            ],
+            // It was to take 4 minutes and has taken 10: 10 more, says the
+            // rule for one so late, and that again at the next look.
+            running: const <SchedRunning>[
+              SchedRunning(
+                task: 'r0',
+                job: 'R0',
+                node: kSchedLocalNode,
+                slot: 0,
+                units: <int>[99],
+                memMb: 14000,
+                startedUs: _now - 10 * _min,
+                estMs: 4 * 60000,
+              ),
+            ],
+          ),
+          extras: _share(left: false),
+        ))
+          p.job,
+      ];
+      expect(starts(urgentRuns: true), isEmpty);
+      expect(starts(urgentRuns: false), <String>['next']);
+    });
+
+    test('it goes beside a batch of the others only if whoever claims what '
+        'then is left has room beside it too', () {
+      List<String> starts({required int secondMb}) => <String>[
+        for (final SchedPlacement p in schedPlace(
+          _world(
+            <SchedJob>[
+              _job('urgent', priority: _urgent, memMb: 6000, minutes: 12),
+              _job('small', priority: _gate, memMb: 14000),
+              _job('big', priority: _gate, memMb: secondMb, minutes: 5),
+            ],
+            nodes: <SchedNode>[_local(slots: 4, memBudgetMb: 20000)],
+          ),
+          extras: _share(left: false),
+        ))
+          p.job,
+      ];
+      expect(starts(secondMb: 15000), <String>['small']);
+      expect(starts(secondMb: 14000), <String>['small', 'urgent']);
+    });
+
     test('goes after the others in the line only where it owes them '
         'everywhere', () {
       Set<String> last(SchedShare owed, {bool remote = false}) =>
@@ -1266,6 +1332,41 @@ void main() {
     // What has room beside it all the same is not held up.
     expect(starts(left: true, memMb: 4000), <String>['n']);
     expect(starts(left: false), <String>['n']);
+  });
+
+  test('the slot it needs is not given away while it waits for memory', () {
+    List<String> starts({required int slots}) => <String>[
+      for (final SchedPlacement p in schedPlace(
+        _world(
+          <SchedJob>[
+            _job('urgent', priority: _urgent, memMb: 14000),
+            _job('n', memMb: 5000),
+          ],
+          nodes: <SchedNode>[
+            _local(slots: slots, lightSlots: 2, memBudgetMb: 20000),
+          ],
+          running: <SchedRunning>[
+            for (final int lane in <int>[0, 1])
+              SchedRunning(
+                task: 'a$lane',
+                job: 'A$lane',
+                node: kSchedLocalNode,
+                slot: kLightSlotBase + lane,
+                light: true,
+                units: const <int>[99],
+                memMb: 7000,
+                startedUs: _now,
+                estMs: 60000,
+              ),
+          ],
+        ),
+        extras: _share(),
+      ))
+        p.job,
+    ];
+    // Beside it there is room for the other's memory, and no second slot.
+    expect(starts(slots: 1), isEmpty);
+    expect(starts(slots: 2), <String>['n']);
   });
 
   test('what it has to do counts when a cloud machine is asked for', () {

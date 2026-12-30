@@ -2220,6 +2220,9 @@ bool _startsAtOnce(SchedJob job, SchedNode node) =>
 /// A free slot a job may take.
 typedef _Slot = ({int slot, bool light});
 
+/// What batches take of a machine.
+typedef _Taken = ({int mb, int slots, int lanes});
+
 /// A batch that would start, in a light lane or a slot.
 typedef _Starts = ({_JobState job, bool light});
 
@@ -2910,11 +2913,14 @@ class _Round {
   /// Who of those who wait for [node], urgent work aside, would start there
   /// now if [beside] and native work were all that ran on it, and in which kind
   /// of place: in their order, one batch each in turn within a class, with
-  /// memory kept free for whoever may claim it. Not [without].
+  /// memory kept free for whoever may claim it: from the first whom [beside]
+  /// itself leaves none, as in a round ([_reserve]). Not [without]. [stays]:
+  /// [beside] is there for so long that everybody may claim by then.
   List<_Starts> _servedOn(
     SchedNode node,
     List<_Run> beside, {
     Set<_JobState> without = const <_JobState>{},
+    bool stays = false,
   }) {
     final List<_JobState> line = <_JobState>{
       for (final bool light in _lanesOf(node))
@@ -2932,7 +2938,27 @@ class _Round {
     }
     final List<_Starts> out = <_Starts>[];
     final Map<_JobState, int> had = <_JobState, int>{};
-    final Set<_JobState> claims = <_JobState>{};
+    final Set<_JobState> claims = <_JobState>{
+      for (final _JobState o in line)
+        if ((stays || _mayClaim(o, node)) &&
+            (slots > 0 || o.job.light && lanes > 0) &&
+            !schedBudgetFits(
+              node,
+              bookedMb: booked,
+              needMb: o.job.bookMbOn(node),
+            ))
+          o,
+    };
+    // [holdsAgainst], by who claims here and not by who does as things are: one
+    // whom only an urgent batch leaves no room claims because of it, and would
+    // be held back without it. Taken for kept out by it he kept what is owed
+    // from ever being paid, and urgent work from its turn (2026-12-30).
+    bool against(_JobState c, _JobState o) {
+      final int byClass = rankOn(c, node).compareTo(rankOn(o, node));
+      if (byClass != 0) return byClass > 0;
+      return !claims.contains(o) || _reservedBefore(c.job, o.job);
+    }
+
     bool starts(_JobState o) {
       final SchedWorktree? w = node.local ? o.job.worktreeExclusive : null;
       final int most = w == null && _splits(o.job.kind) ? o.pending.length : 1;
@@ -2948,10 +2974,10 @@ class _Round {
         bookedMb: booked,
         needMb: mb,
         reservedMb: claims
-            .where((_JobState c) => holdsAgainst(c, o, node))
+            .where((_JobState c) => against(c, o))
             .fold<int>(0, (int mb, _JobState c) => mb + c.job.bookMbOn(node)),
       )) {
-        if (_mayClaim(o, node)) claims.add(o);
+        if (stays || _mayClaim(o, node)) claims.add(o);
         return false;
       }
       claims.remove(o);
@@ -3049,15 +3075,22 @@ class _Round {
   }
 
   /// Whether a batch of [s], which does not go first on [node], would take
-  /// nothing there from those who do: not what they are to have once the urgent
-  /// work there has ended, and not what they would have of the machine to
-  /// themselves, which is what comes free as their own ends. Else small urgent
-  /// batches would take what each one leaves, and who needs the room of two
-  /// never start; or a long one what lies idle beside a build, and keep out the
-  /// next one, longer than it had run.
+  /// nothing there from those who do, in whatever order what runs there ends:
+  /// whoever of them would start beside what is left of it, down to the machine
+  /// to themselves, would beside this batch too. That is more than room for his:
+  /// whom it leaves none, and somebody else does, claims that then, and nobody
+  /// passes him. Else small urgent batches would take what each one leaves, and
+  /// who needs the room of two never start; or a long one what lies idle beside
+  /// a build, and keep out the next one, longer than it had run.
   ///
-  /// One that is over, by its estimate, before anything else that runs there is
-  /// takes nothing from them either: they wait at least that long.
+  /// One that is over, by its estimate, before the first of their own that runs
+  /// there may have what comes free as those end. Only of theirs: to be over
+  /// before the urgent work already there is no reason, since each such batch
+  /// lets the next one in. By estimates that were too short one followed the
+  /// other for as long as there were any, and a merge gate that needed the room
+  /// of both got no batch in 40 hours (2026-12-30). So whatever the estimates
+  /// are worth, those that began before the last of theirs ended are all that
+  /// can still be in the way after it.
   ///
   /// Who could start now and does not (it waits for a faster machine) wants
   /// nothing here. A small job goes on as a small one, by its own share. And
@@ -3077,43 +3110,66 @@ class _Round {
         ..._waitersAt(node, light: light).now,
     };
     if (waiting.any((_JobState o) => _crowdedOut(o.job, node))) return false;
-    // None of them gets anything before something that runs here ends.
-    final int nextUs = runs
-        .where((_Run r) => r.node == node.name && !r.atOnce)
-        .fold<int>(1 << 62, (int us, _Run r) => math.min(us, r.endUs));
-    if (nextUs < 1 << 62 && world.nowUs + estMs * 1000 <= nextUs) return true;
     final Set<_JobState> declined = <_JobState>{
       for (final _JobState o in waiting)
         if (_couldStart(o, node)) o,
     };
-    final List<_Run> mine = _urgentOn(node);
     final List<_Run> others = _othersOn(node);
-    bool beside(List<_Run> there, List<_Starts> theirs) {
-      final int taken =
-          there.where((_Run r) => r.light == light).length +
-          theirs.where((_Starts o) => o.light == light).length;
-      final int most = light
-          ? _lanesFree(node, const <_Run>[])
-          : node.slots - node.foreignSlots - node.busySlots.length;
-      return taken < most &&
-          schedBudgetFits(
-            node,
-            bookedMb:
-                _nativeMbOn(node) +
-                there.fold<int>(0, (int mb, _Run r) => mb + r.memMb) +
-                theirs.fold<int>(
-                  0,
-                  (int mb, _Starts o) => mb + o.job.job.bookMbOn(node),
-                ),
-            needMb: s.job.bookMbOn(node),
-          );
+    final int endUs = world.nowUs + estMs * 1000;
+    final _Run it = _Run(
+      job: s.job.id,
+      node: node.name,
+      slot: -1,
+      light: light,
+      memMb: s.job.bookMbOn(node),
+      startedUs: world.nowUs,
+      endUs: endUs,
+      worktreeExclusive: null,
+    );
+    // Whether who starts beside [left] of what runs does so beside it too.
+    bool leaves(List<_Run> left) {
+      final List<_Starts> theirs = _servedOn(node, left, without: declined);
+      if (theirs.isEmpty) return true;
+      final List<_JobState> then = <_JobState>[
+        for (final _Starts o in _servedOn(
+          node,
+          <_Run>[...left, it],
+          without: declined,
+          stays: true,
+        ))
+          o.job,
+      ];
+      return theirs.every((_Starts o) => then.remove(o.job));
     }
 
-    return beside(<_Run>[
-          ...mine,
-          ...others,
-        ], _servedOn(node, others, without: declined)) &&
-        beside(mine, _servedOn(node, const <_Run>[], without: declined));
+    final bool overBeforeTheirs =
+        others.isNotEmpty && others.every((_Run r) => endUs <= r.endUs);
+    return _partsOf(<_Run>[
+      ..._urgentOn(node),
+      if (!overBeforeTheirs) ...others,
+    ]).every(
+      (List<_Run> left) =>
+          leaves(<_Run>[...left, if (overBeforeTheirs) ...others]),
+    );
+  }
+
+  /// What may be left of [runs] when some have ended, in whatever order, each
+  /// that takes the same once; the least first.
+  static List<List<_Run>> _partsOf(List<_Run> runs) {
+    final Map<String, List<_Run>> parts = <String, List<_Run>>{
+      '': const <_Run>[],
+    };
+    for (final _Run r in runs) {
+      for (final List<_Run> part in parts.values.toList()) {
+        final List<_Run> more = <_Run>[...part, r];
+        final List<String> takes = <String>[
+          for (final _Run o in more)
+            '${o.light} ${o.memMb} ${o.worktreeExclusive}',
+        ]..sort();
+        parts.putIfAbsent(takes.join('|'), () => more);
+      }
+    }
+    return parts.values.toList();
   }
 
   final List<_JobState> states;
@@ -3137,25 +3193,45 @@ class _Round {
     return sum;
   }
 
-  /// Whether [s] on [node] would not make waiting [r] wait longer: what it books
-  /// fits beside [r] and what then still runs, by the estimates, when [r] has
-  /// the memory of a batch. What a claim keeps free beyond that lies idle: the
-  /// 7 GB beside urgent builds of 13 on a machine of 20, turn after turn.
+  /// Whether [s] on [node] would not make waiting [r] wait longer, in whatever
+  /// order what runs there ends: wherever [r] has the memory and the place of a
+  /// batch beside some of it, it has them beside [s] too. Not by the estimates:
+  /// the wrong one ended first, and what had been let in beside it was in the
+  /// way then. And the place as well: an urgent build whose memory two analyzes
+  /// had saw the only slot go to the next small build, for 12 hours
+  /// (2026-12-30).
+  ///
+  /// What a claim keeps free beyond that lies idle: the 7 GB beside urgent
+  /// builds of 13 on a machine of 20, turn after turn.
   bool _besideOf(_JobState r, _JobState s, SchedNode node) {
-    final List<_Run> left = <_Run>[
-      for (final _Run o in runs)
-        if (o.node == node.name) o,
-    ]..sort((_Run a, _Run b) => b.endUs.compareTo(a.endUs));
+    final int allSlots = node.slots - node.foreignSlots - node.busySlots.length;
+    final int allLanes = _lanesFree(node, const <_Run>[]);
     final int needMb = r.job.bookMbOn(node);
-    int booked = left.fold<int>(0, (int mb, _Run o) => mb + o.memMb);
-    while (left.isNotEmpty &&
-        !schedBudgetFits(node, bookedMb: booked, needMb: needMb)) {
-      booked -= left.removeLast().memMb;
+    bool fits(_Taken t) =>
+        (t.slots < allSlots || r.job.light && t.lanes < allLanes) &&
+        schedBudgetFits(node, bookedMb: t.mb, needMb: needMb);
+    _Taken plus(_Taken t, int mb, {required bool light}) => (
+      mb: t.mb + mb,
+      slots: t.slots + (light ? 0 : 1),
+      lanes: t.lanes + (light ? 1 : 0),
+    );
+    final int sMb = s.job.bookMbOn(node);
+    final bool sLight = s.job.light && _lanesFree(node, runs) > 0;
+    // What each part of what runs takes. Native work, which nothing waits for,
+    // may be there as long as any.
+    Set<_Taken> parts = <_Taken>{(mb: _nativeMbOn(node), slots: 0, lanes: 0)};
+    for (final _Run o in runs) {
+      if (o.node != node.name || o.atOnce) continue;
+      parts = <_Taken>{
+        ...parts,
+        for (final _Taken t in parts)
+          if (plus(t, o.memMb, light: o.light) case final _Taken more
+              when fits(more))
+            more,
+      };
     }
-    return schedBudgetFits(
-      node,
-      bookedMb: booked + needMb,
-      needMb: s.job.bookMbOn(node),
+    return parts.every(
+      (_Taken t) => !fits(t) || fits(plus(t, sMb, light: sLight)),
     );
   }
 
