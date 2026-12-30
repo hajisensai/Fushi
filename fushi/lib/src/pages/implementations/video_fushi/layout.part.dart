@@ -409,6 +409,7 @@ extension _VideoLayout on _VideoFushiPageState {
       listenable: Listenable.merge(<Listenable>[
         controller,
         _controlLayoutNotifier,
+        _videoOverlayPrefs,
         _subtitleListVisible,
         _episodeListVisible,
         _liveChatVisible,

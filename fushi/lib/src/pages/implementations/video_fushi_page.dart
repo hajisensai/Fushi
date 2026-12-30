@@ -614,6 +614,8 @@ import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart'
+    show PrefKeysListenable;
 import 'package:fushi/src/profile/book_profile_context.dart'
     show resolveVideoProfileContext;
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -1673,6 +1675,11 @@ abstract class VideoFushiTestHooks {
   /// 页面当前的字幕外观快照。
   VideoSubtitleStyle get debugSubtitleStyle;
 
+  /// 走弹幕加载完成时的同一入口，供切配置测试检查原始数据是否按新规则重筛。
+  void debugSetDanmakuItems(List<VideoDanmakuItem> items);
+  List<VideoDanmakuItem> get debugVisibleDanmakuItems;
+  VideoFitMode get debugVideoFitMode;
+
   /// 走与打开视频同一条路径从库里重填收藏镜像（video-25）。
   Future<void> debugRefreshFavoritedCueCache();
 
@@ -2390,6 +2397,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   VideoSubtitleStyle get debugSubtitleStyle => _subtitleStyle;
 
   @override
+  void debugSetDanmakuItems(List<VideoDanmakuItem> items) =>
+      _applyDanmakuItems(items);
+
+  @override
+  List<VideoDanmakuItem> get debugVisibleDanmakuItems => _danmakuVisibleItems;
+
+  @override
+  VideoFitMode get debugVideoFitMode => _videoFitMode;
+
+  @override
   Future<void> debugRefreshFavoritedCueCache() => _refreshFavoritedCueCache();
 
   @override
@@ -2720,7 +2737,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// TODO-1376：屏蔽规则过滤后、真正送进 overlay 的弹幕（[_danmakuItems] 为原始全集）。
   /// 缓存而非每帧重算：overlay ticker 每帧 rebuild，过滤上千条会拖慢。规则或原始集
-  /// 变化时经 [_applyDanmakuItems] / [_setVideoDanmakuBlockRules] 重算一次。
+  /// 变化时经 [_applyDanmakuItems] 重算一次。
   List<VideoDanmakuItem> _danmakuVisibleItems = const <VideoDanmakuItem>[];
 
   /// TODO-1376：弹幕样式（字号/不透明度/速度/显示区域）与屏蔽规则，源自全局偏好。
@@ -4557,6 +4574,33 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 本页（含各 part）新写的偏好读写走这一个口，不各自 `appModel.prefsRepo`（F7 棘轮）。
   PreferencesRepository get _prefs => _appModel.prefsRepo;
 
+  /// 整体切换配置时，生效键可能早在事务提交时就已通知，随后重载的快照差集为空。
+  /// 跟随生效键能同时覆盖全局切换和作品层进出，也不会因无关设置变化而冲掉滑条预览。
+  late final ScopedRelease _playbackPrefsRelease;
+
+  void _onPlaybackPrefsChanged(Set<String> keys) {
+    if (!mounted) return;
+    if (keys.contains('video_subtitle_style')) {
+      _subtitleStyle = VideoSubtitleStyle.decode(_prefs.videoSubtitleStyle);
+    }
+    if (keys.contains('video_fit_mode') &&
+        _videoFitMode != _prefs.videoFitMode) {
+      setState(() => _videoFitMode = _prefs.videoFitMode);
+    }
+    _syncDanmakuPrefs(keys);
+  }
+
+  /// 全屏路由有独立的控件树，窗口侧 setState 到不了它。字幕样式本身由
+  /// [_subtitleStyleNotifier] 局部刷新，这里只订其余直接影响叠层的键。
+  late final Listenable _videoOverlayPrefs =
+      PrefKeysListenable(_prefs.core, const <String>{
+        'video_danmaku_style',
+        'video_danmaku_block_rules',
+        'video_danmaku_max_active',
+        'video_danmaku_enabled',
+        'video_respect_ass_style',
+      });
+
   /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
   /// 成员、网页档会话、流式原盘都在它上面。它就是 [_driver] 持有的那个——后端与 driver
   /// 同一刻换（[_installDriver]），不会错配。
@@ -4796,6 +4840,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     listenTo(_prefs, _onPortraitPrefsChanged);
     _liveChatShowAuthorPref = _prefs.videoLiveChatShowAuthor;
     listenTo(_prefs, _onLiveChatPrefsChanged);
+    final PrefsCore core = _prefs.core;
+    _playbackPrefsRelease = onTeardown(
+      () => core.removeChangeListener(_onPlaybackPrefsChanged),
+    );
+    core.addChangeListener(_onPlaybackPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
     );
@@ -9056,6 +9105,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _backgroundMediaSession?.dispose();
     _backgroundMediaSession = null;
     // 反馈 kEFPY4cuKZ：离开这部作品 = 撤掉它的作品级配置覆盖层。
+    _playbackPrefsRelease.release();
     WorkProfileScope.instance.leave(this);
     _playbackRouteMark.dispose();
     _subtitleMaskDraft.dispose();
@@ -13808,9 +13858,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (mounted) setState(() {});
   }
 
-  /// 切画面缩放/比例模式（TODO-152 子B）：落盘 + setState 重建窗口 Video（fit 换算变化）。
-  /// 全屏路由的 Video 在其 builder 内读 [_videoFitMode] 经 [videoFitModeToBoxFit] 换算，
-  /// 故全屏在栈上时本 setState 不重建它，但下次进全屏/退回窗口都跟随新偏好。
+  /// 窗口 Video 的 fit 变化会经 media_kit 的 videoViewParametersNotifier 通知全屏
+  /// 路由重建。面板手动切换和 [_onPlaybackPrefsChanged] 都只需重建窗口侧。
   Future<void> _setVideoFitMode(VideoFitMode mode) async {
     if (_videoFitMode == mode) return;
     _videoFitMode = mode;
