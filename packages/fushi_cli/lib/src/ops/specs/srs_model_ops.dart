@@ -64,6 +64,14 @@ abstract final class SrsModelOps {
         'Blocks reference existing fields by id; "options" of '
         'srs.model.layout lists the allowed values.',
   );
+  static const OpParam revision = OpParam.string(
+    'revision',
+    required: true,
+    description:
+        'The `revision` of this template as returned by srs.model.layout. '
+        'When the template or the field descriptions were edited after that, '
+        'the write is refused with 409: read again and redo it.',
+  );
   static const OpParam replaceCode = OpParam.boolean(
     'replaceCode',
     description:
@@ -87,7 +95,8 @@ abstract final class SrsModelOps {
         'field descriptions of the note type. Each side has a state: visual '
         '(blocks describe it), edited (built from blocks, then hand-edited: '
         'the blocks no longer describe it), code (hand-written HTML, no '
-        'blocks; see srs.model.templates) or empty.',
+        'blocks; see srs.model.templates) or empty. Each template has a '
+        '`revision` to send back when writing.',
     params: <OpParam>[modelName, template],
   );
   static const OpSpec updateLayout = OpSpec(
@@ -96,8 +105,16 @@ abstract final class SrsModelOps {
     pattern: '/api/admin/srs/model/layout',
     summary:
         'Replace the visual layout of a review card template and / or field '
-        'descriptions. Rejected values are listed in the result.',
+        'descriptions. Rejected values are listed in the result, together '
+        'with the new `revision`.',
     risk: OpRisk.write,
-    params: <OpParam>[modelName, template, layoutValue, replaceCode, dryRun],
+    params: <OpParam>[
+      modelName,
+      template,
+      revision,
+      layoutValue,
+      replaceCode,
+      dryRun,
+    ],
   );
 }

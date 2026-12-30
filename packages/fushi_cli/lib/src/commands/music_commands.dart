@@ -86,7 +86,8 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'lyrics-theme-set',
         summary: '写一首的歌词动画主题（形状同 lyrics-theme 返回的 theme）；--clear 改回封面取色，可撤销',
-        usage: '<trackUid> (--set-file <json> | --set-json <json> | --clear)',
+        usage:
+            '<trackUid> --revision <r> (--set-file <json> | --set-json <json> | --clear)',
         configure: _configureLyricsThemeSet,
         op: MusicLyricsThemeOps.write,
         call: _callLyricsThemeSet,
@@ -275,6 +276,10 @@ CtlOpCall _callLyricsTheme(CtlCommandContext c) => CtlOpCall(
 void _configureLyricsThemeSet(ArgParser parser) {
   addJsonInputOptions(parser, fileHelp: '从 JSON 文件读主题', jsonHelp: '直接给主题 JSON');
   parser
+    ..addOption(
+      'revision',
+      help: 'lyrics-theme 给的 revision（必填）；之后主题又变过就不写，重新读取再改',
+    )
     ..addFlag('clear', negatable: false, help: '去掉这首的主题，改回封面取色')
     ..addFlag('dry-run', negatable: false, help: '只校验，返回会存成什么样、哪些值没被采用');
 }
@@ -288,12 +293,17 @@ CtlOpCall _callLyricsThemeSet(CtlCommandContext c) {
   if (input != null && input.value is! Map) {
     throw const CtlUsageError('主题必须是 JSON 对象');
   }
+  final String? revision = c.option('revision');
+  if (revision == null || revision.isEmpty) {
+    throw const CtlUsageError('缺少 --revision（lyrics-theme 输出里的 revision）');
+  }
   return CtlOpCall(
     recordUndo: !dryRun,
     pathArgs: <String, String>{
       MusicLyricsThemeOps.trackUid.name: c.positional(0, 'trackUid'),
     },
     args: <String, Object?>{
+      MusicLyricsThemeOps.revision.name: revision,
       MusicLyricsThemeOps.theme.name: ?input?.value,
       if (clear) MusicLyricsThemeOps.clear.name: true,
       if (dryRun) MusicLyricsThemeOps.dryRun.name: true,

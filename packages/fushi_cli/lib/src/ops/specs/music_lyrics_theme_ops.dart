@@ -28,6 +28,15 @@ abstract final class MusicLyricsThemeOps {
         'clear.',
   );
 
+  static const OpParam revision = OpParam.string(
+    'revision',
+    required: true,
+    description:
+        'The `revision` returned by music.lyrics.theme.get. When the theme was '
+        'generated again, reverted or cleared after that, the write is '
+        'refused with 409: read again first.',
+  );
+
   static const OpParam clear = OpParam.boolean(
     'clear',
     description: 'Go back to the colours taken from the cover.',
@@ -47,7 +56,8 @@ abstract final class MusicLyricsThemeOps {
     summary:
         'Read the lyrics of a track (the text word colours may use), its '
         'current theme for the full-screen lyrics animation (null = colours '
-        'from the cover), the allowed values and the contrast limits.',
+        'from the cover) with its `revision`, the allowed values and the '
+        'contrast limits.',
     params: <OpParam>[trackUid],
   );
 
@@ -58,9 +68,9 @@ abstract final class MusicLyricsThemeOps {
     summary:
         'Set the theme of the full-screen lyrics animation for one track. '
         'Unreadable colours are replaced and words that are not in the lyrics '
-        'are dropped; both are listed in the result. Shown at once when the '
-        'track is on screen.',
+        'are dropped; both are listed in the result, together with the new '
+        '`revision`. Shown at once when the track is on screen.',
     risk: OpRisk.write,
-    params: <OpParam>[trackUid, theme, clear, dryRun],
+    params: <OpParam>[trackUid, revision, theme, clear, dryRun],
   );
 }

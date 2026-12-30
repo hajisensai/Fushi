@@ -84,8 +84,11 @@ void main() {
         caller: OpCaller.model,
         captureUndo: true,
       );
-  Future<OpInvocation> set(Map<String, Object?> args) =>
-      run('music.lyrics.theme.set', args);
+  // 不另给就是「刚读完就写」。
+  Future<OpInvocation> set(Map<String, Object?> args) async => run(
+    'music.lyrics.theme.set',
+    <String, Object?>{'revision': (await store.load('t')).revision, ...args},
+  );
   Future<Map<String, Object?>> get() async =>
       (await run('music.lyrics.theme.get', const <String, Object?>{})).result!
           as Map<String, Object?>;
@@ -170,6 +173,47 @@ void main() {
       }),
       failure(400),
     );
+  });
+
+  test('读完之后用户生成 / 改回过 → 409、不动用户的；没带 revision 400', () async {
+    final Object? read = (await get())['revision'];
+    await store.change(
+      't',
+      (LyricVisualizerAiThemeRecord r) => r.replacedWith(
+        AiMusicVisualizerTheme.fromJson(theme('#202030')),
+        nowMs: 9,
+      ),
+    );
+    final Map<String, Object?> mine = (await store.load('t')).toJson();
+    for (final Map<String, Object?> args in <Map<String, Object?>>[
+      <String, Object?>{'theme': theme('#101020')},
+      <String, Object?>{'theme': theme('#101020'), 'dryRun': true},
+      <String, Object?>{'clear': true},
+    ]) {
+      await expectLater(
+        set(<String, Object?>{...args, 'revision': read}),
+        failure(409),
+      );
+    }
+    expect((await store.load('t')).toJson(), mine);
+
+    // 改过又改回：看着一样，上一版已经不同，照样算变过。
+    final Object? shown = (await get())['revision'];
+    await store.change(
+      't',
+      (LyricVisualizerAiThemeRecord r) => r.reverted(nowMs: 10),
+    );
+    expect((await get())['revision'], isNot(shown));
+
+    await expectLater(
+      run('music.lyrics.theme.set', const <String, Object?>{'clear': true}),
+      failure(400),
+    );
+    final OpInvocation done = await set(<String, Object?>{
+      'theme': theme('#101020'),
+      'revision': (await get())['revision'],
+    });
+    expect(map(done.result)['revision'], (await get())['revision']);
   });
 
   test('写后用户又生成 / 改回过 → superseded，不覆盖', () async {
