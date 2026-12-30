@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -38,7 +39,7 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
   const body = host === 'doc'
     ? '<div id="entries-container"></div>'
     : '<div id="fushi-popup-host"></div>';
-  const inner = `<!doctype html><html class="${host === 'doc' ? cls : ''}"><head><meta charset="utf-8">
+  const inner = `<!doctype html><html class="${host === 'doc' ? cls : ''}"><head><meta charset="utf-8">${HARNESS_FONT_STYLE}
 ${host === 'doc' ? `<style>:root{--background-color:#fff;--text-color:#222}${css}</style>` : ''}</head><body>${body}
 <script>
 window.__errors = [];
@@ -62,7 +63,7 @@ window.__fushiRoot = shadow;`}
 <script>
 window.lookupEntries = ${esc(JSON.stringify(data))};
 window.popupNavButtons = ${on};
-window.renderPopup();
+${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
   return inner;
 }

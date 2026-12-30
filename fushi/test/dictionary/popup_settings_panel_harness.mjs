@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -105,7 +106,7 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
   const dir = host === 'doc' ? popupDir : extDir;
   const css = read(path.join(dir, host === 'doc' ? 'popup.css' : 'content.css'));
   const vars = cls.includes('eink') ? EINK : theme === 'dark' ? DARK : LIGHT;
-  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="${theme}"><head><meta charset="utf-8">
+  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="${theme}"><head><meta charset="utf-8">${HARNESS_FONT_STYLE}
 ${host === 'doc' ? `<style>${css}
 :root,html[data-theme]{${vars}}</style>` : ''}</head><body>
 ${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}${tallPage ? '<div style="height:4000px"></div>' : ''}
@@ -144,7 +145,7 @@ window.__fushiRoot = shadow;`}
 <script>${esc(read(path.join(dir, 'popup.js')))}</script>
 <script>
 window.lookupEntries = ${esc(JSON.stringify(data))};
-window.renderPopup();
+${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 

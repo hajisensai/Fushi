@@ -103,6 +103,7 @@ void main() {
       beat: const Duration(milliseconds: 300),
       idleTick: const Duration(milliseconds: 100),
       idleBeat: const Duration(milliseconds: 300),
+      retryAfter: const Duration(milliseconds: 100),
       environment: environment,
       log: said.add,
     );
@@ -148,8 +149,16 @@ void main() {
   test('a failed poll does not suppress the pending ready heartbeat', () async {
     final CloudLink l = link();
     await l.offer();
+    // Probing this machine's real toolchain (compilers, JDK, Gradle, SDKs) can
+    // take longer than the test may; what it finds does not matter here.
+    final Directory tools = Directory('${tmp.path}/probe')..createSync();
+    File(
+      '${tools.path}/worker_slot.sh',
+    ).writeAsStringSync('echo exes=python3\n');
+    File('${tools.path}/worker_prepare.sh').writeAsStringSync('true\n');
     final CloudWorker w = worker(
       'failed-read',
+      scripts: tools.path,
       useBox: (String checkout) =>
           _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp),
       idle: const Duration(seconds: 1),
