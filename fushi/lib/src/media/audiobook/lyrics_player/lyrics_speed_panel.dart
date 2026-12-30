@@ -30,9 +30,6 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 /// 面板宽度（窄屏再按屏宽收窄）。
 const double _kPanelWidth = 320;
 
-/// 面板与倍速按钮之间的间隙。
-const double _kAnchorGap = 10;
-
 /// 面板离屏幕边缘的最小留白。
 const double _kScreenMargin = 12;
 
@@ -70,8 +67,8 @@ Future<void> showLyricsSpeedPanel({
 }
 
 /// 从 [anchorContext]（覆盖层控件条上的按钮）弹出一块锚定小面板：与菜单 / 下拉
-/// 同一套流体形变，从按钮长出（[FushiAnchoredPopoverRoute]）；墨水屏直接摆在按钮上方，
-/// 放不下翻到下方。主题沿用按钮所在的歌词模式主题。倍速面板与「Aa」文字
+/// 同一套定位与流体形变，在按钮旁边长出、不挡住按钮（[FushiAnchoredPopoverRoute]）；
+/// 墨水屏直接出现在同一位置。主题沿用按钮所在的歌词模式主题。倍速面板与「Aa」文字
 /// 面板共用。面板关闭时 Future 完成。
 Future<void> showLyricsAnchoredPanel({
   required BuildContext anchorContext,
@@ -110,61 +107,11 @@ Future<void> showLyricsAnchoredPanel({
             ),
           ),
           contentBuilder: builder,
-          flatBuilder: (BuildContext context) => CustomSingleChildLayout(
-            delegate: _AnchoredPanelLayout(
-              anchor: anchor,
-              padding: MediaQuery.paddingOf(context),
-            ),
-            child: Builder(builder: builder),
-          ),
+          flatBuilder: builder,
         ),
       ),
     ),
   );
-}
-
-/// 面板优先放在按钮上方（控制条都在屏幕下半），放不下才翻到下方；水平居中于
-/// 按钮并夹进屏幕留白。
-class _AnchoredPanelLayout extends SingleChildLayoutDelegate {
-  const _AnchoredPanelLayout({required this.anchor, required this.padding});
-
-  final Rect anchor;
-  final EdgeInsets padding;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final double width = math.max(
-      0,
-      math.min(_kPanelWidth, constraints.maxWidth - 2 * _kScreenMargin),
-    );
-    return BoxConstraints.tightFor(width: width).copyWith(
-      maxHeight: math.max(
-        0,
-        constraints.maxHeight - padding.vertical - 2 * _kScreenMargin,
-      ),
-    );
-  }
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final double left = (anchor.center.dx - childSize.width / 2).clamp(
-      _kScreenMargin,
-      math.max(_kScreenMargin, size.width - childSize.width - _kScreenMargin),
-    );
-    final double above = anchor.top - _kAnchorGap - childSize.height;
-    final double minTop = padding.top + _kScreenMargin;
-    final double top = above >= minTop
-        ? above
-        : math.min(
-            anchor.bottom + _kAnchorGap,
-            size.height - padding.bottom - _kScreenMargin - childSize.height,
-          );
-    return Offset(left, math.max(minTop, top));
-  }
-
-  @override
-  bool shouldRelayout(_AnchoredPanelLayout oldDelegate) =>
-      anchor != oldDelegate.anchor || padding != oldDelegate.padding;
 }
 
 /// 倍速面板本体（两套设计系统共用骨架，表面与复位键按设计系统分派）。公开

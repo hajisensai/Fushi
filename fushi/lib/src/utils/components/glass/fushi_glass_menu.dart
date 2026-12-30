@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -32,7 +33,7 @@ import 'package:material_ui/material_ui.dart';
 // `GlassMenuLabel`（自由内容用 `GlassPopover`）。这里只做两件库不管的事：
 // 1. 把仓库里两种菜单项写法（[PopupMenuEntry]、[MenuItemButton] 一族）翻译成库的
 //    菜单项（[fushiGlassPopupItems] / [fushiGlassAnchorItems]）；
-// 2. 菜单与按钮不在同一棵子树时，把真按钮交给形变（[FushiMenuTriggerHost]）。
+// 2. 定菜单放在按钮哪一侧，任何情况都不挡住它（[fushiMenuPlacement]）。
 
 /// 浮层面板（对话框 / 菜单 / 提示条）的玻璃参数。着色器档（standard /
 /// premium）取库 iOS 27 预设（[fushiGlassSettings]），但对话框与菜单（[thick]）要承载
@@ -872,13 +873,36 @@ typedef _MenuFocus = ({int depth, Key? row, bool placed});
 /// 行上（退出要还给父项）、是不是悬停开的（移出就退回）。
 typedef _MenuLevel = ({Key? row, bool keyboard, bool hover});
 
+/// 库菜单 / 弹层的 `placement`：把真按钮与它所在的工具条换算到库给的坐标系，再交给
+/// [fushiMenuPlacement]。[context] 是库当触发器的那一格。
+GlassAnchorPlacementResolver _fushiPlacementOf(
+  BuildContext context, {
+  RenderBox? Function()? button,
+  RenderBox? Function()? bar,
+}) => ({required Rect trigger, required Size size, required Rect bounds}) {
+  final RenderObject? cell = context.findRenderObject();
+  final Rect real =
+      fushiMenuRectIn(button?.call(), cell)?.shift(trigger.topLeft) ?? trigger;
+  final Rect? region = fushiMenuRectIn(
+    bar == null ? FushiMenuClearance.of(context) : bar(),
+    cell,
+  )?.shift(trigger.topLeft);
+  return fushiMenuPlacement(
+    trigger: real,
+    size: size,
+    bounds: bounds,
+    region: region != null && region.contains(real.center) ? region : null,
+  );
+};
+
 /// 库的 [GlassMenu]，从本组件所占的矩形长出。真按钮不在它里面（菜单是路由、或按钮
 /// 在页头里），由 [host] 找到并交给形变。
 class FushiGlassMenu extends StatefulWidget {
   const FushiGlassMenu({
     required this.items,
-    required this.host,
     super.key,
+    this.trigger,
+    this.region,
     this.constraints,
     this.minWidth = 0,
     this.maxHeight,
@@ -890,8 +914,11 @@ class FushiGlassMenu extends StatefulWidget {
 
   final WidgetBuilderList items;
 
-  /// 菜单从哪枚按钮长出；返回 null = 从零长出（右键点、列表行）。
-  final FushiMenuTriggerRef? Function() host;
+  /// 菜单要让开的真按钮；null / 返回 null = 本组件所占的矩形就是按钮。
+  final RenderBox? Function()? trigger;
+
+  /// 按钮所在的工具条（[FushiMenuClearance]）；null = 按本组件所在处找。
+  final RenderBox? Function()? region;
 
   /// 调用方显式要的宽度范围；null 用菜单默认。
   final BoxConstraints? constraints;
@@ -926,17 +953,8 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     canRequestFocus: false,
     onKeyEvent: _onKey,
   );
-  late final FushiMenuTriggerMorph _trigger = FushiMenuTriggerMorph(
-    vsync: this,
-  );
-  FushiMenuTriggerRef? _host;
-
-  /// 本次从按钮长出（而不是从零）：打开时定下，按钮中途被换掉也不改形变方式。
-  bool _fromTrigger = false;
   FocusNode? _returnFocus;
 
-  /// 从一个点（右键）打开时它的横坐标：菜单的一个上角贴住它，不居中。
-  double? _pointX;
   bool _open = false;
 
   /// 打开着的各级子菜单。
@@ -1007,15 +1025,8 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     );
     _returnFocus = FocusManager.instance.primaryFocus;
     _scope.canRequestFocus = true;
-    _host?.release();
-    final Rect? rect = _rectInOverlay();
-    setState(() {
-      _host = widget.host();
-      _fromTrigger = _host != null;
-      _overPlatformView = fushiPlatformViewOnScreen(context);
-      _pointX = rect != null && rect.longestSide <= 2 ? rect.left : null;
-    });
-    // 等这一帧把 morphFromZero 与最新菜单项交给库再开。
+    setState(() => _overPlatformView = fushiPlatformViewOnScreen(context));
+    // 等这一帧把 platformViewBackdrop 与最新菜单项交给库再开。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_open) return;
       _menu.open();
@@ -1252,17 +1263,6 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     }
   }
 
-  /// 触发器在菜单所在 Overlay 里的矩形，与 [MediaQuery] 同一坐标系。窗口坐标在界面
-  /// 缩放（FushiAppUiScale）下差一个倍数，不能拿来和 `MediaQuery.sizeOf` 比。
-  Rect? _rectInOverlay() {
-    final RenderObject? box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return null;
-    return MatrixUtils.transformRect(
-      box.getTransformTo(Overlay.maybeOf(context)?.context.findRenderObject()),
-      Offset.zero & box.size,
-    );
-  }
-
   static Rect? _rectOf(BuildContext? context) {
     final RenderObject? box = context?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
@@ -1289,7 +1289,6 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     FushiHeldFinger.instance.unfollow(_followFinger);
     releaseSlot(_pointerSlot);
     releaseSlot(_hoverSlot);
-    if (_fromTrigger) _trigger.close();
     final FocusNode? back = _returnFocus;
     _returnFocus = null;
     final bool hadFocus = _scope.hasFocus;
@@ -1311,9 +1310,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
   /// 首项，退出回到父项。
   void _levelChanged(int depth, double height) {
     releaseSlot(_hoverSlot);
-    if (depth == _levels.length) {
-      _morphTrigger(height);
-    } else if (depth > _levels.length) {
+    if (depth > _levels.length) {
       final GlassMenuItem? focused = _focusedRow;
       final Key? hovered = _hoverPush;
       _levels.add((
@@ -1325,7 +1322,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
       _hoverAdopt = false;
       _hoverInCard = false;
       if (focused != null) _requestFocus(depth);
-    } else {
+    } else if (depth < _levels.length) {
       final _MenuLevel level = _levels.removeLast();
       _hoverRow = level.row;
       _hoverAdopt = level.row == null;
@@ -1336,25 +1333,8 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     }
   }
 
-  /// 按钮的反冲方向取决于菜单在它上面还是下面。
-  void _morphTrigger(double height) {
-    final FushiMenuTriggerRef? host = _host;
-    final Rect? rect = _rectInOverlay();
-    if (host == null || rect == null) return;
-    final double below = MediaQuery.sizeOf(context).height - rect.bottom;
-    final bool above = below < height && rect.top > height;
-    host.drive(_trigger);
-    _trigger.open(
-      travelY: (height - rect.height) / 2 * (above ? -1 : 1),
-      quality: fushiGlassQuality(context, prominent: true),
-      kick: isGlassDesign(context),
-    );
-  }
-
   @override
   void dispose() {
-    _host?.release();
-    _trigger.dispose();
     _scope.dispose();
     super.dispose();
   }
@@ -1399,7 +1379,6 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     final _MenuMetrics m = _MenuMetrics.of(context);
     final List<Widget> items = widget.items(context);
     final double width = _width(context, items, m);
-    final double? pointX = _pointX;
     final ({Color color, List<BoxShadow> shadows})? solid = fushiMenuSolid(
       context,
     );
@@ -1421,7 +1400,12 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
             controller: _menu,
             triggerBuilder: (BuildContext context, VoidCallback toggle) =>
                 const SizedBox.expand(),
-            morphFromZero: !_fromTrigger,
+            morphFromZero: true,
+            placement: _fushiPlacementOf(
+              this.context,
+              button: widget.trigger,
+              bar: widget.region,
+            ),
             showDismissBarrier: true,
             autoAdjustToScreen: true,
             menuPadding: EdgeInsets.fromLTRB(
@@ -1431,11 +1415,6 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
               8 + MediaQuery.viewInsetsOf(context).bottom,
             ),
             menuWidth: width,
-            menuAlignment: pointX == null
-                ? null
-                : pointX + width + 8 <= MediaQuery.sizeOf(context).width
-                ? GlassMenuAlignment.topLeft
-                : GlassMenuAlignment.topRight,
             settings: fushiOverlayGlassSettings(
               context,
               thick: true,
@@ -1474,16 +1453,24 @@ class FushiPopoverSurfaceScope extends InheritedWidget {
   bool updateShouldNotify(FushiPopoverSurfaceScope oldWidget) => false;
 }
 
-/// 库的 [GlassPopover]（自由内容的弹层），从本组件所占的矩形长出，与菜单同一套
-/// 形变、面与投影（[fushiMenuSolid]）。
+/// 库的 [GlassPopover]（自由内容的弹层），在本组件所占的矩形旁边长出，与菜单同一套
+/// 定位、形变、面与投影（[fushiMenuSolid]）。
 class FushiGlassPopover extends StatefulWidget {
   const FushiGlassPopover({
     required this.width,
     required this.contentBuilder,
     super.key,
+    this.trigger,
+    this.region,
     this.route,
     this.onClose,
   });
+
+  /// 同 [FushiGlassMenu.trigger]。
+  final RenderBox? Function()? trigger;
+
+  /// 同 [FushiGlassMenu.region]。
+  final RenderBox? Function()? region;
 
   final double width;
   final Widget Function(BuildContext context, VoidCallback close)
@@ -1566,6 +1553,11 @@ class FushiGlassPopoverState extends State<FushiGlassPopover>
     return GlassPopover(
       controller: _controller,
       popoverWidth: widget.width,
+      placement: _fushiPlacementOf(
+        this.context,
+        button: widget.trigger,
+        bar: widget.region,
+      ),
       platformViewBackdrop: _overPlatformView,
       settings: fushiOverlayGlassSettings(
         context,
@@ -1595,7 +1587,7 @@ class FushiGlassPopoverState extends State<FushiGlassPopover>
   }
 }
 
-/// 从锚点按钮长出一块自由内容面板的路由（库页筛选、歌词倍速 / 文字 / 音画同步）：
+/// 在锚点按钮旁边长出一块自由内容面板的路由（库页筛选、歌词倍速 / 文字 / 音画同步）：
 /// 与菜单 / 下拉同一套流体形变；墨水屏不形变、没有时长。页面里摆
 /// [FushiAnchoredPopover]。[context] 是锚点所在处（按它的主题定外观）。
 class FushiAnchoredPopoverRoute<T> extends RawDialogRoute<T>
@@ -1605,6 +1597,7 @@ class FushiAnchoredPopoverRoute<T> extends RawDialogRoute<T>
     required WidgetBuilder builder,
     super.traversalEdgeBehavior,
   }) : usesGlassMenu = usesFluidMenu(context),
+       region = FushiMenuClearance.of(context),
        super(
          pageBuilder: (BuildContext context, _, _) => builder(context),
          // 锚定面板不压暗页面，点外部即关。
@@ -1614,6 +1607,9 @@ class FushiAnchoredPopoverRoute<T> extends RawDialogRoute<T>
            context,
          ).modalBarrierDismissLabel,
        );
+
+  /// 锚点按钮所在的工具条，弹层整条让开。
+  final RenderBox? region;
 
   @override
   final bool usesGlassMenu;
@@ -1638,8 +1634,11 @@ class FushiAnchoredPopoverRoute<T> extends RawDialogRoute<T>
   ) => child;
 }
 
+/// 墨水屏的锚定面板离屏幕边缘的最小留白。
+const double _kFlatPopoverMargin = 12;
+
 /// [FushiAnchoredPopoverRoute] 里的面板：流体外观从 [anchor]（路由坐标）长出，面与
-/// 投影由弹层画；墨水屏由 [flatBuilder] 自己定位、画底。
+/// 投影由弹层画；墨水屏由 [flatBuilder] 自己画底，位置同一条规则。
 class FushiAnchoredPopover extends StatelessWidget {
   const FushiAnchoredPopover({
     required this.anchor,
@@ -1658,7 +1657,25 @@ class FushiAnchoredPopover extends StatelessWidget {
   Widget build(BuildContext context) {
     final ModalRoute<Object?>? route = ModalRoute.of(context);
     if (route is! FushiAnchoredPopoverRoute<Object?> || !route.usesGlassMenu) {
-      return FushiHeldFingerSurface(child: Builder(builder: flatBuilder));
+      final RenderBox? region = route is FushiAnchoredPopoverRoute<Object?>
+          ? route.region
+          : null;
+      return FushiHeldFingerSurface(
+        child: CustomSingleChildLayout(
+          delegate: FushiMenuPlacementLayout(
+            trigger: anchor,
+            width: width,
+            padding:
+                MediaQuery.paddingOf(context) +
+                const EdgeInsets.all(_kFlatPopoverMargin),
+            region: fushiMenuRectIn(
+              region,
+              Overlay.maybeOf(context)?.context.findRenderObject(),
+            ),
+          ),
+          child: Builder(builder: flatBuilder),
+        ),
+      );
     }
     return Stack(
       children: <Widget>[
@@ -1666,6 +1683,7 @@ class FushiAnchoredPopover extends StatelessWidget {
           rect: anchor,
           child: FushiGlassPopover(
             route: route,
+            region: () => route.region,
             width: width,
             contentBuilder: (BuildContext context, VoidCallback _) =>
                 contentBuilder(context),
@@ -1703,7 +1721,7 @@ class FushiGlassMenuAnchor extends StatefulWidget {
   final VoidCallback? onOpen;
   final VoidCallback? onClose;
 
-  /// 真按钮不在 [builder] 里时（页头排序菜单），告诉形变它是哪一枚。
+  /// 真按钮不在 [builder] 里时（页头排序菜单），告诉菜单它是哪一枚。
   final BuildContext? Function()? trigger;
   final MenuAnchorChildBuilder? builder;
   final Widget? child;
@@ -1739,13 +1757,18 @@ class _FushiGlassMenuAnchorState extends State<FushiGlassMenuAnchor> {
     }
   }
 
-  FushiMenuTriggerRef? _host() {
+  BuildContext get _button {
     final BuildContext? outside = widget.trigger?.call();
-    final BuildContext target = outside != null && outside.mounted
-        ? outside
-        : context;
-    return FushiMenuTriggerRef.of(target.findRenderObject());
+    return outside != null && outside.mounted ? outside : context;
   }
+
+  /// 单按钮的胶囊整枚让开，否则就是按钮自己。
+  RenderBox? _triggerBox() {
+    final RenderObject? box = _button.findRenderObject();
+    return FushiMenuTriggerHost.of(box) ?? (box is RenderBox ? box : null);
+  }
+
+  RenderBox? _region() => FushiMenuClearance.of(_button);
 
   @override
   Widget build(BuildContext context) {
@@ -1787,7 +1810,8 @@ class _FushiGlassMenuAnchorState extends State<FushiGlassMenuAnchor> {
                       key: _menu,
                       items: (BuildContext context) =>
                           fushiGlassAnchorItems(context, widget.menuChildren),
-                      host: _host,
+                      trigger: _triggerBox,
+                      region: _region,
                       minWidth: min?.width ?? 0,
                       maxHeight: max != null && max.height.isFinite
                           ? max.height
@@ -1805,15 +1829,20 @@ class _FushiGlassMenuAnchorState extends State<FushiGlassMenuAnchor> {
     final Widget first = widget.menuChildren.first;
     return FushiGlassPopover(
       key: _popover,
+      trigger: _triggerBox,
+      region: _region,
       // 自由内容用最外层 [SizedBox] 声明宽度。
       width: first is SizedBox ? first.width ?? 280 : 280,
       onClose: _controller.close,
       contentBuilder: (BuildContext context, VoidCallback close) => Material(
         type: MaterialType.transparency,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: widget.menuChildren,
+        // 按钮旁边放不下整块时在里面滚动。
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: widget.menuChildren,
+          ),
         ),
       ),
     );
