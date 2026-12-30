@@ -12,6 +12,7 @@
 // page back (BUG-3431 paged side). The spread additionally checks its axis and
 // a backward walk that retraces the forward pages.
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from '../dictionary/popup_harness_font.mjs';
 import { readPayload } from './reader_harness_support.js';
 
 const payload = readPayload();
@@ -33,18 +34,23 @@ const CONFIG = {
 
 // One line of the BUG-3651 case: ends on 「。」, starts with a character that may
 // begin a line, and has an inner 「。」 so the stop is not only at paragraph ends.
+// The case draws in the harness font (every fullwidth glyph exactly 1em): with a
+// system fallback the advance depends on the machine and on which text it is
+// shaped with, and a line measured alone did not wrap where the chapter did.
+const STOP_FONT = 'font-family:"Hiragino Sans";';
 const STOP_LINE = 'これはテスト本文です。ページ分割の幾何を検証します。';
 
 // Viewport [width, height] whose line length (the vertical body's content height,
-// 100vh - PT - PB) holds exactly one STOP_LINE: at least its measured advance in
-// this Chrome's fonts, less than that plus one more glyph. Measured in the same
+// 100vh - PT - PB) holds exactly one STOP_LINE: at least its measured advance,
+// less than that plus one more glyph. Measured in the same
 // body CSS the case renders with, so the line ends on the 「。」 on every platform.
 async function stopLineViewport(driver, width, fontSize) {
-  const html = '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0}'
-    + `body{writing-mode:vertical-rl;font-size:${fontSize}px;line-height:1.8}</style></head>`
+  const html = '<!doctype html><html><head><meta charset="utf-8">' + HARNESS_FONT_STYLE
+    + '<style>html,body{margin:0;padding:0}'
+    + `body{${STOP_FONT}writing-mode:vertical-rl;font-size:${fontSize}px;line-height:1.8}</style></head>`
     + `<body><span id="a">${STOP_LINE}</span><span id="g">こ</span></body></html>`;
-  const m = await driver.evalOnPage(html, "({ line: document.getElementById('a').getBoundingClientRect().height,"
-    + " glyph: document.getElementById('g').getBoundingClientRect().height })");
+  const m = await driver.evalOnPage(html, HARNESS_FONT_READY + ".then(() => ({ line: document.getElementById('a').getBoundingClientRect().height,"
+    + " glyph: document.getElementById('g').getBoundingClientRect().height }))");
   // The viewport is integral, so the line is ceil(advance): STOP_LINE fits (a
   // line it exactly fills still holds it) and the next glyph does not.
   const line = Math.ceil(m.line);
@@ -57,7 +63,7 @@ async function stopLineViewport(driver, width, fontSize) {
 function page({ writingMode, spread, paragraphs, fontSize = 22, stopLines = 0 }) {
   const vertical = writingMode === 'vertical-rl';
   const css = 'html,body{margin:0;padding:0}html{overflow:hidden}'
-    + `body{width:100vw;height:100vh;box-sizing:border-box;padding:${PT}px ${PR}px ${PB}px ${PL}px;`
+    + `body{${stopLines ? STOP_FONT : ''}width:100vw;height:100vh;box-sizing:border-box;padding:${PT}px ${PR}px ${PB}px ${PL}px;`
     + `writing-mode:${writingMode};`
     + `column-width:${vertical ? `calc(100vh - ${PT + PB}px)` : `calc(100vw - ${PL + PR}px)`};`
     + `column-gap:22px;column-fill:auto;font-size:${fontSize}px;line-height:1.8;overflow:hidden}`
@@ -75,7 +81,7 @@ function page({ writingMode, spread, paragraphs, fontSize = 22, stopLines = 0 })
     : `P${i} これはテスト本文です。ページ分割の幾何を検証するための十分な長さのダミーテキストを`
       + '並べています。文章文章文章文章文章文章文章文章。');
   const paras = Array.from({ length: paragraphs }, (_, i) => `<p>${body(i)}</p>`).join('\n');
-  return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style>`
+  return `<!doctype html><html><head><meta charset="utf-8">${stopLines ? HARNESS_FONT_STYLE : ''}<style>${css}</style>`
     + (spread ? `<style>${payload.spreadCss}</style>` : '')
     + `</head><body>${paras}\n${payload.engine}\n`
     + `<script>window.__fushiInstallShell(${JSON.stringify(CONFIG)});</script></body></html>`;

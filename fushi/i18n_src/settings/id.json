@@ -209,7 +209,7 @@
   "settings_reading_blur_images_hint": "Buramkan ilustrasi secara default dan tampilkan saat diketuk.",
   "settings_reading_floating_chrome_hint": "Mengambang di atas teks tanpa memakan ruang. Ketuk area kosong pada teks untuk menampilkan atau menyembunyikan bilah kontrol.",
   "settings_reading_furigana_mode_hint": "Hanya memengaruhi furigana bawaan buku: tampilkan seperti biasa, tampilkan saat diketuk, sembunyikan, atau redupkan.",
-  "settings_reading_prioritize_book_styles_hint": "Font, ukuran, dan spasi baris bawaan buku mengalahkan pengaturan tipografi di atas.",
+  "settings_reading_prioritize_book_styles_hint": "Aktif: font dan spasi baris bawaan buku yang dipakai. Nonaktif: font pilihan Anda dipakai dan spasi baris mengikuti setelan Anda. Ukuran yang ditetapkan buku selalu menyesuaikan ukuran font Anda.",
   "settings_reading_reverse_bottom_bar_hint": "Tukar urutan tombol bilah bawah dari kiri ke kanan.",
   "settings_reading_section_advanced": "Lanjutan",
   "settings_reading_section_display": "Informasi dan layar",

@@ -25,7 +25,7 @@ void main() {
       'test/reader/seamless_promote_anchor_harness.mjs',
       <String, String>{
         'core': readerEngineModuleScript('core'),
-        'seamless': readerEngineModuleScript('part_seamless_chapters'),
+        'seamless': seamlessModuleScript(),
       },
     );
     if (result.exitCode == 77) {
