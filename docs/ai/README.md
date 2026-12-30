@@ -7,7 +7,12 @@
 | 把小说做成有声书；给书挂上已有的音频；给录音配上文字 | [audiobook.md](audiobook.md) |
 | 给漫画配音，做成有声漫画 | [manga-audio.md](manga-audio.md) |
 | 给视频生成、下载或补齐字幕 | [subtitles.md](subtitles.md) |
-| 其他事（下载、设置、整理库、复习……） | 本页「找到没写进流程的操作」 |
+| 找资源、下载、追更 | [find-download.md](find-download.md) |
+| 导入文件、整理合集、认准作品、补封面 | [library.md](library.md) |
+| 装词典、制卡、整理复习笔记 | [cards.md](cards.md) |
+| 玩 galgame 时取台词、语音、制卡 | [galgame.md](galgame.md) |
+| 备份、恢复、换设备、同步 | [backup.md](backup.md) |
+| 其他事（设置、快捷键、播放控制……） | 本页「找到没写进流程的操作」 |
 
 ## 怎么连上 Fushi
 
@@ -31,6 +36,7 @@ fushi_cli start
 
 ## 每个任务都要守的规则
 
+0. **能自己判断的就自己做**：校对、认说话人、归类、排序这类判断，由你或你派的子代理读内容、用命令写回，不要去调设置里的 AI 提供商。只有用户点名要用，或做不到时（例如你看不了图），才走提供商。
 1. **先问再做的事**：下面这些参数代表「用户已经同意」，用户没有明确同意就不要加。
    - `--consent-upload`：把漫画页图发给第三方（AI 提供商或 Google Lens）。
    - `--consent-ai`：把字幕文本和视频画面发给 AI 提供商。

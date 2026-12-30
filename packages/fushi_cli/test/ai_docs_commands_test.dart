@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -46,8 +47,9 @@ List<(String, String)> _commandsIn(File file) {
   final List<String> lines = file.readAsLinesSync();
   bool fenced = false;
   for (int i = 0; i < lines.length; i++) {
-    final String line = lines[i];
-    if (line.trimLeft().startsWith('```')) {
+    // 列表项里的代码块带缩进。
+    final String line = lines[i].trim();
+    if (line.startsWith('```')) {
       fenced = !fenced;
       continue;
     }
@@ -86,7 +88,10 @@ String? _problemOf(String command) {
     return e.message;
   } on CtlUsageError catch (e) {
     // 选项与位置参数都对，只是示例里的文件本机没有。
-    return e.message.startsWith('文件不存在：') ? null : e.message;
+    return e.message.startsWith('文件不存在：') ||
+            e.message.contains('Cannot open file')
+        ? null
+        : e.message;
   }
   return null;
 }
@@ -125,25 +130,16 @@ void main() {
   });
 
   test('docs/ai「MCP 对照」表里的操作 id 都有声明', () {
-    final StringBuffer sources = StringBuffer();
-    for (final String dir in <String>[
-      'fushi/lib/src/ops',
-      'packages/fushi_cli/lib/src/ops/specs',
-    ]) {
-      for (final FileSystemEntity f in Directory(
-        '${root.path}/$dir',
-      ).listSync()) {
-        if (f is File && f.path.endsWith('.dart')) {
-          sources.write(f.readAsStringSync());
-        }
-      }
-    }
-    final Set<String> declared = <String>{
-      for (final RegExpMatch m in RegExp(
-        r"\bid:\s*'([a-z0-9.-]+)'",
-      ).allMatches(sources.toString()))
-        m[1]!,
-    };
+    // 操作目录快照是全量 id（按源码找 `id: '…'` 会漏掉拼出来的）。
+    final Map<String, Object?> catalog =
+        jsonDecode(
+              File(
+                '${root.path}/fushi/test/ops/goldens/op_catalog_wire.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, Object?>;
+    final Set<String> declared = (catalog['ops']! as Map<String, Object?>).keys
+        .toSet();
     final List<String> missing = <String>[];
     int checked = 0;
     for (final File doc in docs) {

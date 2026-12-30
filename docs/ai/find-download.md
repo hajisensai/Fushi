@@ -1,0 +1,102 @@
+# 找资源、下载、追更
+
+先问清三件事：作品的准确名字、要哪几集或哪几卷、下到哪个库。只下载用户指明的内容，不要顺手多下。
+
+| 用户想要 | 走哪条 |
+|---|---|
+| 动画、电影、剧集的种子 | [A. 视频](#a-视频) |
+| 电子书、有声书、漫画、游戏 | [B. 书、漫画、游戏](#b-书漫画游戏) |
+| 从已装的在线源看或下 | [C. 在线源](#c-在线源) |
+| 手里已经有磁力链接、种子文件或网址 | [D. 已有链接](#d-已有链接) |
+| 以后出新集自动下 | [E. 追更](#e-追更) |
+
+## A. 视频
+
+```bash
+fushi_cli anime search "作品名" --json
+fushi_cli anime torrents WORK_ID --pack batch --json
+fushi_cli anime get TORRENT_ID --subtitles bestEffort --json
+```
+
+- 动画以外的电影、剧集用 `video discover`、`video resources`、`video get`，用法相同。
+- 只要某一集就用 `--episode 5`；整季用 `--pack batch`，单集用 `--pack single`。
+- 选种看四点：标题与季数对得上、包含要的集、有人做种、体积合理。有几个都合适时，把字幕组、分辨率、体积列给用户选。
+- 搜不到就用 `--query` 换原文标题或罗马字。
+
+## B. 书、漫画、游戏
+
+```bash
+fushi_cli discover sources --json
+fushi_cli discover search "书名" --domain book --json
+fushi_cli discover get RESULT_ID --json
+```
+
+`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。
+
+## C. 在线源
+
+```bash
+fushi_cli source ls --kind manga --json
+fushi_cli source search SOURCE_ID "作品名" --kind manga --json
+fushi_cli source get SOURCE_ID URL --kind manga --json
+fushi_cli source add SOURCE_ID URL --kind manga
+fushi_cli source dl SOURCE_ID URL --kind manga --chapters 1-10
+```
+
+- `--kind` 可选 `manga`、`anime`、`novel`。`add` 只加入书架，`dl` 才下载到本机。
+- 章节序号以 `source get` 列出的为准，不一定等于第几话。
+- 一个源都没有时，要先装扩展。扩展会执行第三方代码，仓库地址由用户给，安装前说清名字和来源并等用户同意：
+
+  ```bash
+  fushi_cli ext ls --available --json
+  fushi_cli ext install EXTENSION_ID --kind manga
+  ```
+
+- 提示签名者未受信任时，把签名者告诉用户，用户同意后才加 `--trust-signer`。
+
+## D. 已有链接
+
+```bash
+fushi_cli dl targets --json
+fushi_cli dl add "magnet:?xt=urn:btih:HASH" --kind tv --subtitles bestEffort --json
+fushi_cli dl add "D:\torrents\show.torrent" --kind movie --files 0,2 --json
+```
+
+`--kind` 决定下完按什么入库，不要漏：视频用 `movie` 或 `tv`，其他用 `novel`、`audiobook`、`game`、`manga`。
+
+## E. 追更
+
+```bash
+fushi_cli sub ls --json
+fushi_cli sub add --title "作品名" --query "搜索词" --kind tv --provider PROVIDER --season 1 --start-after 5
+fushi_cli sub check SUBSCRIPTION_ID
+fushi_cli sub items SUBSCRIPTION_ID --json
+```
+
+- `PROVIDER` 取自 `sub ls` 返回的 `providerOptions`。
+- 已经有前几集时用 `--start-after`，否则会从头下。
+- 建好后马上 `sub check`，再看 `sub items`，确认匹配到的是对的作品和版本。
+
+## 看进度与验收
+
+```bash
+fushi_cli dl get JOB_ID --json
+fushi_cli dl detail JOB_ID --json
+fushi_cli dl retry JOB_ID
+```
+
+- 一直没有速度，多半是没人做种，换一个资源，不要反复重试。
+- 下完后用 `library ls --search` 确认已经入库，集数齐全。名字或季集认错时，接着做 [library.md](library.md)。
+- 视频没有字幕时，接着做 [subtitles.md](subtitles.md)。
+- `dl rm --delete-files` 会删掉文件，先问用户。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `anime` / `video discover` / `resources` / `get` | `video.discovery.search` / `video.discovery.resources` / `video.discovery.acquire` |
+| `discover sources` / `search` / `get` | `online.discovery.sources` / `online.discovery.search` / `online.discovery.acquire` |
+| `source ls` / `search` / `get` / `add` / `dl` | `online.source.list` / `online.source.search` / `online.source.get` / `online.source.add` / `online.source.download` |
+| `ext ls` / `install` | `online.extension.list` / `online.extension.install` |
+| `dl targets` / `add` / `get` / `detail` / `retry` | `downloads.job.targets` / `downloads.job.add` / `downloads.job.get` / `downloads.job.detail` / `downloads.job.retry` |
+| `sub ls` / `add` / `check` / `items` | `downloads.subscription.list` / `downloads.subscription.create` / `downloads.subscription.check` / `downloads.subscription.items` |

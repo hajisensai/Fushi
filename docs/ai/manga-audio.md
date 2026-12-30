@@ -55,6 +55,8 @@ fushi_cli tts status book:KEY --json
 
 ## 4. 检查演出稿
 
+第一版演出稿目前只能由第 3 步的 AI 提供商生成，还没有让你直接提交整份稿子的命令。**复核由你或子代理做**：整卷通读，对照前后页判断是谁在说话，改错用下面的 `tts line` 和 `tts character`，不要重新请求提供商。
+
 ```bash
 fushi_cli tts script book:KEY --json
 fushi_cli tts page book:KEY 12 --json

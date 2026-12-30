@@ -28,7 +28,10 @@ enum _AppCommand {
   lookup('弹出查词', '<词>'),
   quit('落库后退出 app'),
   mcp('MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录'),
-  guide('给 AI 照着执行的操作流程：有声书 / 有声漫画 / 字幕（不需要 app）', '[<主题>]');
+  guide(
+    '给 AI 照着执行的操作流程：有声书 / 有声漫画 / 字幕 / 下载 / 整理库 / 制卡 / galgame / 备份（不需要 app）',
+    '[<主题>]',
+  );
 
   const _AppCommand(this.summary, [this.usage = '']);
   final String summary;

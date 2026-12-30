@@ -9,8 +9,9 @@
 | 用户想要 | 走哪条 |
 |---|---|
 | 一整季或整个库缺字幕，哪种来源都行 | [A. 自动补齐](#a-自动补齐)（首选） |
-| 指定要网上现成的字幕 | [B. 在线下载](#b-在线下载) |
-| 网上没有，要从声音识别，并让 AI 校对 | [C. 语音识别生成](#c-语音识别生成) |
+| 指定要网上现成的字幕，或自动没找到 | [B. 搜索和下载](#b-搜索和下载) |
+| 网上没有，要从声音识别 | [C. 语音识别生成](#c-语音识别生成)，再做 [E. 校对](#e-校对) |
+| 要另一种语言的字幕，或双语 | [F. 其他语言](#f-其他语言) |
 | 正在播放的视频，字幕是图片、时间不准 | [D. 处理正在播放的字幕](#d-处理正在播放的字幕) |
 
 有现成字幕时不要先去生成，人工字幕通常更准。
@@ -30,7 +31,7 @@ fushi_cli library import "D:\video\Anime" --kind video --json
 
 ## A. 自动补齐
 
-每一集依次尝试：视频自带的文字字幕 → 识别自带的图形字幕 → 在线下载 → 本机语音识别。已有目标语言字幕的集会跳过。**不会调用 AI 提供商**，可以撤销。
+每一集依次尝试：视频自带的文字字幕 → 在线下载 → 识别自带的图形字幕 → 本机语音识别。已有目标语言字幕的集会跳过。**不会调用 AI 提供商**，可以撤销。
 
 **1. 先看计划**，什么都不会改：
 
@@ -45,15 +46,15 @@ fushi_cli video sub-fill --lang ja --collection 12 --json
 fushi_cli video sub-fill --status --json
 ```
 
-不想本机识别就加 `--no-generate`，不想联网下载就加 `--no-download`。
+不想本机语音识别就加 `--no-generate`，不想识别图形字幕就加 `--no-ocr`，不想联网下载就加 `--no-download`。
 
-**3. 验收**：读 `--status` 的逐集报告，告诉用户每集用了哪种来源、哪几集没补上以及原因。不满意可以整次撤销，会删掉这次写的字幕：
+**3. 验收**：读 `--status` 的逐集报告，告诉用户每集用了哪种来源、哪几集没补上以及原因。来源是 `ocr` 或 `generated` 的集容易有错字，接着做 [E. 校对](#e-校对)。不满意可以整次撤销，会删掉这次写的字幕：
 
 ```bash
 fushi_cli video sub-fill-undo FILL_JOB_ID
 ```
 
-## B. 在线下载
+## B. 搜索和下载
 
 视频要先识别出是哪部作品，否则搜不准。
 
@@ -67,9 +68,11 @@ fushi_cli video sub-fetch UID --lang ja --json
 
 ```bash
 fushi_cli video sub-search UID --lang ja --json
+fushi_cli video sub-search UID --lang ja --query "原版标题" --episode 3 --json
 fushi_cli video sub-get CANDIDATE_ID
 ```
 
+- 搜不到时换检索词：原文标题、罗马字、去掉季数；集号不对就用 `--episode` 指定。某个来源报错要告诉用户，不要当成没有字幕。
 - 候选带 `mismatch` 说明是别的作品，不要选。
 - 拿不准时，把候选的名字和来源列给用户选。
 - 下载的字幕放在视频旁边，不会覆盖已有的同名字幕。
@@ -86,42 +89,18 @@ fushi_cli models status asr ja --json
 fushi_cli models download asr ja
 ```
 
-**2. 选要不要 AI 校对**
-
-| | 发出去的内容 | 费用 | 质量 |
-|---|---|---|---|
-| 只识别（`--no-ai`） | 无，全在本机 | 无 | 人名和同音字容易错 |
-| AI 校对（默认） | 识别文本、已有字幕的台词、专名表，可能还有视频画面 | 按提供商计费 | 更好 |
-
-把上表告诉用户，让用户选。AI 校对要先指派提供商：
-
-```bash
-fushi_cli ai features
-fushi_cli ai assign subtitleProofread PROVIDER_ID
-```
-
-**3. 先做一集，满意了再做整季**
+**2. 只做识别**，先做一集，满意了再做整季：
 
 ```bash
 fushi_cli video subtitle-gen UID --language ja --no-ai --json
-fushi_cli video subtitle-gen UID --language ja --consent-ai --json
 fushi_cli video job JOB_ID --wait
-fushi_cli video subtitle-gen --collection 12 --language ja --json
+fushi_cli video subtitle-gen --collection 12 --language ja --no-ai --json
 ```
 
-- `--consent-ai` 只在用户同意后加，每台设备一次。不想发视频画面就加 `--no-frames`。
+- 用 `--no-ai`：校对由你自己做（见 [E. 校对](#e-校对)），不需要 API，也不另外计费。
 - 提示已有任务在跑时，等那个任务结束，不要取消用户的任务。
 
-**4. 人名总是错**：校对会用一张作品专名表。先导出，改好后整表写回，再重新生成：
-
-```bash
-fushi_cli video subtitle-glossary UID --json
-fushi_cli video subtitle-glossary UID --set "D:\work\glossary.json"
-```
-
-写回的是**整张表**，没写进文件的条目会消失，所以要在导出的内容上改。
-
-**5. 验收**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
+**3. 验收**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
 
 ## D. 处理正在播放的字幕
 
@@ -143,12 +122,62 @@ fushi_cli video subs --json
 
 表里的序号来自 `video subs`。对时间轴会另存新文件，原字幕不变。
 
+## E. 校对
+
+识别出来的字幕（`subtitle-gen`、图形字幕识别）要校对。**由你自己或你派的子代理读写字幕文件**，不要去调 API。
+
+1. **备份**：把 `.srt` 复制一份到视频目录之外再改。
+2. **准备专名表**：导出作品的专名表；没有就从作品资料、已有的其他语言字幕里列出人名、地名和术语。
+
+   ```bash
+   fushi_cli video subtitle-glossary UID --json
+   ```
+
+3. **找参照**：同一集有其他语言字幕时一起读，用来判断同音字和漏句。
+4. **分段校对**：先通读全集了解剧情，再按每段 100～200 句改，段与段重叠 10 句左右。多集可以每集派一个子代理，专名表给同一份。
+5. **只改认错的字**：人名、同音字、断句、标点和明显的重复句。序号、时间轴和句子顺序不动；不润色、不补没听到的台词；拿不准的保留原文并记下来。
+6. **检查**：和备份比较，句数与时间轴应该完全一致（有意删掉的重复句除外），文件是 UTF-8。把改动列表和拿不准的句子告诉用户。
+7. **核对显示**：重新打开视频，确认显示的是改过的内容。
+
+专名表有改进时可以写回，供以后使用。写回的是**整张表**，没写进文件的条目会消失，所以要在导出的内容上改：
+
+```bash
+fushi_cli video subtitle-glossary UID --set "D:\work\glossary.json"
+```
+
+用户明确要用设置里的 AI 提供商时，才去掉 `--no-ai`。它会把识别文本、已有字幕、专名表，可能还有视频画面发给提供商，并按提供商计费；先征得同意再加 `--consent-ai`：
+
+```bash
+fushi_cli ai assign subtitleProofread PROVIDER_ID
+fushi_cli video subtitle-gen UID --language ja --consent-ai --json
+```
+
+## F. 其他语言
+
+- **下载**：`--lang` 换成要的语言（`zh`、`en` 等），`sub-fill`、`sub-fetch`、`sub-search` 都支持。每种语言单独判断缺不缺，已有日语字幕不影响补中文。
+
+  ```bash
+  fushi_cli video sub-fill --lang zh --collection 12 --dry-run --json
+  fushi_cli video sub-search UID --lang en --json
+  ```
+
+- **从声音识别**：只能得到音频本身的语言。`subtitle-gen` 支持日语和普通话，其他语言先打开视频，再用 `video sub-asr`。
+- **不做翻译**：Fushi 不提供 AI 翻译字幕。网上没有那种语言时如实告诉用户，不要自己翻一份放进去。
+- **双语显示**：打开视频后，主字幕用 `video sub`，副字幕用 `video sub2`，序号来自 `video subs`。
+
+  ```bash
+  fushi_cli video subs --json
+  fushi_cli video sub 1
+  fushi_cli video sub2 2
+  ```
+
 ## MCP 对照
 
 | 命令 | 操作 id |
 |---|---|
 | `video sub-fill` / `--status` / `sub-fill-undo` | `video.subtitle.fill` / `video.subtitle.fill.status` / `video.subtitle.fill.undo` |
 | `video sub-fetch` / `sub-search` / `sub-get` | `video.subtitle.fetch` / `video.subtitle.search` / `video.subtitle.download` |
+| `video subs` / `sub` / `sub2` | `video.player.subtitle.list` / `video.player.subtitle.select`（副字幕也是它，看参数） |
 | `video subtitle-gen` | `video.subtitle.generate` |
 | `video subtitle-glossary` | `video.subtitle.glossary.get` / `video.subtitle.glossary.set` |
 | `video job` | `video.job.get` |

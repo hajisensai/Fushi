@@ -12,7 +12,12 @@ const Map<String, String> kAiGuideMarkdown = <String, String>{
 | 把小说做成有声书；给书挂上已有的音频；给录音配上文字 | [audiobook.md](guide:audiobook) |
 | 给漫画配音，做成有声漫画 | [manga-audio.md](guide:manga-audio) |
 | 给视频生成、下载或补齐字幕 | [subtitles.md](guide:subtitles) |
-| 其他事（下载、设置、整理库、复习……） | 本页「找到没写进流程的操作」 |
+| 找资源、下载、追更 | [find-download.md](guide:find-download) |
+| 导入文件、整理合集、认准作品、补封面 | [library.md](guide:library) |
+| 装词典、制卡、整理复习笔记 | [cards.md](guide:cards) |
+| 玩 galgame 时取台词、语音、制卡 | [galgame.md](guide:galgame) |
+| 备份、恢复、换设备、同步 | [backup.md](guide:backup) |
+| 其他事（设置、快捷键、播放控制……） | 本页「找到没写进流程的操作」 |
 
 ## 怎么连上 Fushi
 
@@ -36,6 +41,7 @@ fushi_cli start
 
 ## 每个任务都要守的规则
 
+0. **能自己判断的就自己做**：校对、认说话人、归类、排序这类判断，由你或你派的子代理读内容、用命令写回，不要去调设置里的 AI 提供商。只有用户点名要用，或做不到时（例如你看不了图），才走提供商。
 1. **先问再做的事**：下面这些参数代表「用户已经同意」，用户没有明确同意就不要加。
    - `--consent-upload`：把漫画页图发给第三方（AI 提供商或 Google Lens）。
    - `--consent-ai`：把字幕文本和视频画面发给 AI 提供商。
@@ -141,7 +147,7 @@ fushi_cli op call library.ocr.status
 
 ## A. 用语音合成制作
 
-只支持 EPUB，PDF 不行。
+只支持 EPUB，PDF 不行。整个过程是：准备声音 → 标说话人 → 给角色配声音 → 试做一章 → 做全书 → 验收。
 
 **1. 找到书，看它的情况**
 
@@ -186,7 +192,7 @@ fushi_cli voice-pack ls --json
 ```
 
 - 参考音频用几段干净的短句，合计约 30 秒。不同语气可以分成几组，每组是一个可选的声音。录音来源由用户决定，不要自己去网上找真人或角色的声音。
-- 有训练好的 LoRA 时加 `--adapter <目录>`，目录里要有 `adapter_model.safetensors`。
+- 有训练好的 LoRA 时加 `--adapter <目录>`，目录里要有 `adapter_model.safetensors`。先听只用参考音频的效果，不像时再考虑训练：需要显卡和干净台词（7 分钟以上且 75 条以上才适合正常训练，1050 步约 45 分钟），步骤见 [LoRA 训练流程](https://github.com/hajisensai/Fushi/blob/develop/docs/agent/voice-lora-training.md)。
 - Fushi 只记路径、不复制文件，添加后不要移动或改名。`missingFiles` 不是空的就是文件找不到了。
 - 返回的 `voices` 就是声音 id，也会出现在 `tts-studio voices` 里。改用 `voice-pack edit`，移除用 `voice-pack rm`（只移出清单，不删音频）。经 MCP 或 `op call` 做的这些改动可以撤销。
 
@@ -312,6 +318,15 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 - 导出时，同名文件会被覆盖。
 - 导入前先 `show`，看会对应到哪本书、替换什么。需要替换时，用户同意后加 `--replace`。
 
+## E. 精修：说话人、头像、表情、未对齐的句子
+
+这几项的判断由你自己或子代理读原文来做，不需要调 API。**目前写回 Fushi 还没有命令行入口**，只能在 app 的「制作有声书」里改；你先整理好清单（章、原句、改成什么、理由）交给用户。
+
+- **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。一章派一个子代理时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
+- **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。
+- **表情**：微笑、大笑、难过、生气各一张，必须是同一个角色的图。没有合适的图就不加，会一直显示普通头像。
+- **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。报幕归旁白；第二类先用 `audiobook rematch` 重新匹配；剩下的按前后文判断说话人。
+
 ## MCP 对照
 
 | 命令 | 操作 id |
@@ -323,6 +338,487 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
 | `audiobook-package export` / `show` / `import` | `audiobook.package.export` / `audiobook.package.plan` / `audiobook.package.import` |
 | `models status` / `download` | `settings.model.get` / `settings.model.download` |
+''',
+  'backup': r'''
+# 备份、恢复、换设备
+
+恢复会改动整个资料库，并让 Fushi 重启。先备份，再动手。
+
+## A. 备份
+
+```bash
+fushi_cli storage usage --json
+fushi_cli backup create --output "E:\backup" --json
+fushi_cli backup info "E:\backup\FILE.zip" --json
+```
+
+- 默认**不包含**视频文件和本地音频库。要全部带上用 `--all`，先按 `storage usage` 告诉用户大概多大。
+- 只备份几本书：`--book KEY`，可以写多次。
+- 做完用 `backup info` 看一遍，确认要的分类都在里面。
+- 自动备份的状态：`backup auto`；立即做一份：`backup auto-run`。
+
+## B. 恢复
+
+先问用户要哪一种：
+
+| 方式 | 结果 |
+|---|---|
+| `--merge` | 保留本机的，只补上缺的 |
+| `--replace` | 用备份换掉本机的资料库 |
+
+拿不准就选 `--merge`。用 `--replace` 之前，先给当前数据做一份备份。用户明确同意后才加 `--yes`：
+
+```bash
+fushi_cli backup restore "E:\backup\FILE.zip" --merge --yes
+```
+
+误操作或更新后出了问题，先看还原点。`--fill` 只补回缺的：
+
+```bash
+fushi_cli backup points --json
+fushi_cli backup point-restore POINT_ID --fill --yes
+```
+
+## C. 换设备
+
+1. 旧设备：`backup create --all`，把文件复制过去。
+2. 新设备：装好 Fushi，`backup info` 确认能读，再 `backup restore`。
+3. 视频和音乐文件夹在新设备上位置变了，要重新用 `library source-add` 添加。
+4. 登录信息和 API key 让用户自己重新填。
+
+只搬一本有声书或一卷有声漫画，不用整库备份，见 [audiobook.md](guide:audiobook) 和 [manga-audio.md](guide:manga-audio) 的导出导入。
+
+## D. 多设备同步
+
+```bash
+fushi_cli sync ls --json
+fushi_cli sync run --wait --json
+fushi_cli sync compare --json
+```
+
+- 云盘账号、互联配对的首次设置请用户在 app 里完成。
+- 有冲突时先用 `sync compare` 列出两边的差异，让用户决定保留哪边，再逐本应用：
+
+  ```bash
+  fushi_cli sync compare-apply --keep skip --item BOOK_ID=local --yes
+  ```
+
+- 不要用 `--conflicts keep-local` 或 `keep-remote` 整批裁决，除非用户明确这样要求。
+
+## 验收
+
+Fushi 重启后，用 `library ls` 对照条目数量，打开一本书和一个视频，确认进度还在。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `backup create` / `info` / `restore` | `backup.create` / `backup.info` / `backup.restore` |
+| `backup points` / `point-restore` | `backup.restore-point.list` / `backup.restore-point.restore` |
+| `backup auto` / `auto-run` | `backup.auto.status` / `backup.auto.run` |
+| `sync ls` / `run` | `sync.status` / `sync.run` |
+| `storage usage` | `storage.usage` |
+''',
+  'cards': r'''
+# 词典、制卡、复习
+
+## A. 装词典
+
+```bash
+fushi_cli dict ls --json
+fushi_cli dict recommended --json
+fushi_cli dict install --defaults --wait --json
+fushi_cli dict import "D:\dicts\dict.zip"
+fushi_cli dict search "食べる" --json
+```
+
+装完用一个常见词查一次，确认能出释义。用户觉得顺序不对时用 `dict order` 调整。
+
+## B. 制卡
+
+**1. 确认目标**：先看 Anki 是否可用、当前的牌组和笔记类型。换牌组前问用户：
+
+```bash
+fushi_cli anki status --json
+fushi_cli anki decks --json
+fushi_cli anki models --json
+fushi_cli anki set --deck "日语" --model "Lapis"
+```
+
+**2. 先做一张**，让用户在 Anki 里看过字段，再做其余的：
+
+```bash
+fushi_cli anki duplicate "食べる" --json
+fushi_cli anki mine --word "食べる" --sentence "ご飯を食べる。" --source "书名" --json
+```
+
+- 例句必须是原文里真实出现的句子，不要自己编。
+- 同形词有几个读音时，按句子判断并用 `--reading` 指定。读音拿不准就问用户。
+- 已有同词卡片时默认不重复做，用户要求才加 `--allow-duplicate`。
+- 正在播放的视频用 `video mine WORD`，游戏用 `game mine WORD`，会带上画面和声音。
+
+**3. 检查没发出去的卡**：Anki 没开时，卡片会先排队：
+
+```bash
+fushi_cli anki pending --json
+fushi_cli anki send
+```
+
+## C. 整理复习笔记
+
+这些命令改的是 Fushi 自带的复习库，不是 Anki。批量修改一律先 `--dry-run`，把条数和样例给用户看：
+
+```bash
+fushi_cli srs decks --json
+fushi_cli srs notes "deck:日语 食べる" --json
+fushi_cli srs find-replace "旧文字" "新文字" --q "deck:日语" --in-field Sentence --dry-run --json
+fushi_cli srs set-field Hint --value "提示" --note NOTE_ID --dry-run --json
+fushi_cli srs card-type sentence --q "deck:日语" --dry-run --json
+```
+
+- **重复笔记**：`srs conflicts` 列出疑似重复。逐组比较字段，确认是同一个词的同一个意思才合并，保留内容更全的那条。同形不同义的标成不重复：
+
+  ```bash
+  fushi_cli srs conflicts --json
+  fushi_cli srs merge KEEP_NOTE_ID OTHER_NOTE_ID
+  fushi_cli srs not-duplicate NOTE_ID1 NOTE_ID2
+  ```
+
+- `srs rebuild`、`srs retained-delete`、`srs conflict-keep` 影响整个复习库或不能撤销，用户没点名就不要用。
+
+## D. 看学习情况
+
+```bash
+fushi_cli srs stats --json
+fushi_cli stats show --json
+```
+
+只报告数据里有的内容，不要推测用户的水平。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `dict ls` / `recommended` / `install` / `import` / `search` | `dict.list` / `dict.recommended.list` / `dict.install` / `dict.import` / `dict.search` |
+| `anki status` / `decks` / `models` / `set` | `anki.status` / `anki.deck.list` / `anki.model.list` / `anki.settings.set` |
+| `anki duplicate` / `mine` / `pending` / `send` | `anki.duplicate.check` / `anki.mine` / `anki.pending.list` / `anki.pending.send` |
+| `srs decks` / `notes` / `stats` / `conflicts` | `srs.decks.list` / `srs.notes.search` / `srs.stats` / `srs.conflicts.list` |
+| `srs find-replace` / `set-field` / `card-type` | `srs.notes.find-replace` / `srs.notes.set-field` / `srs.notes.card-type` |
+''',
+  'find-download': r'''
+# 找资源、下载、追更
+
+先问清三件事：作品的准确名字、要哪几集或哪几卷、下到哪个库。只下载用户指明的内容，不要顺手多下。
+
+| 用户想要 | 走哪条 |
+|---|---|
+| 动画、电影、剧集的种子 | [A. 视频](#a-视频) |
+| 电子书、有声书、漫画、游戏 | [B. 书、漫画、游戏](#b-书漫画游戏) |
+| 从已装的在线源看或下 | [C. 在线源](#c-在线源) |
+| 手里已经有磁力链接、种子文件或网址 | [D. 已有链接](#d-已有链接) |
+| 以后出新集自动下 | [E. 追更](#e-追更) |
+
+## A. 视频
+
+```bash
+fushi_cli anime search "作品名" --json
+fushi_cli anime torrents WORK_ID --pack batch --json
+fushi_cli anime get TORRENT_ID --subtitles bestEffort --json
+```
+
+- 动画以外的电影、剧集用 `video discover`、`video resources`、`video get`，用法相同。
+- 只要某一集就用 `--episode 5`；整季用 `--pack batch`，单集用 `--pack single`。
+- 选种看四点：标题与季数对得上、包含要的集、有人做种、体积合理。有几个都合适时，把字幕组、分辨率、体积列给用户选。
+- 搜不到就用 `--query` 换原文标题或罗马字。
+
+## B. 书、漫画、游戏
+
+```bash
+fushi_cli discover sources --json
+fushi_cli discover search "书名" --domain book --json
+fushi_cli discover get RESULT_ID --json
+```
+
+`--domain` 可选 `book`、`audiobook`、`manga`、`game`。下完会自动入库。
+
+## C. 在线源
+
+```bash
+fushi_cli source ls --kind manga --json
+fushi_cli source search SOURCE_ID "作品名" --kind manga --json
+fushi_cli source get SOURCE_ID URL --kind manga --json
+fushi_cli source add SOURCE_ID URL --kind manga
+fushi_cli source dl SOURCE_ID URL --kind manga --chapters 1-10
+```
+
+- `--kind` 可选 `manga`、`anime`、`novel`。`add` 只加入书架，`dl` 才下载到本机。
+- 章节序号以 `source get` 列出的为准，不一定等于第几话。
+- 一个源都没有时，要先装扩展。扩展会执行第三方代码，仓库地址由用户给，安装前说清名字和来源并等用户同意：
+
+  ```bash
+  fushi_cli ext ls --available --json
+  fushi_cli ext install EXTENSION_ID --kind manga
+  ```
+
+- 提示签名者未受信任时，把签名者告诉用户，用户同意后才加 `--trust-signer`。
+
+## D. 已有链接
+
+```bash
+fushi_cli dl targets --json
+fushi_cli dl add "magnet:?xt=urn:btih:HASH" --kind tv --subtitles bestEffort --json
+fushi_cli dl add "D:\torrents\show.torrent" --kind movie --files 0,2 --json
+```
+
+`--kind` 决定下完按什么入库，不要漏：视频用 `movie` 或 `tv`，其他用 `novel`、`audiobook`、`game`、`manga`。
+
+## E. 追更
+
+```bash
+fushi_cli sub ls --json
+fushi_cli sub add --title "作品名" --query "搜索词" --kind tv --provider PROVIDER --season 1 --start-after 5
+fushi_cli sub check SUBSCRIPTION_ID
+fushi_cli sub items SUBSCRIPTION_ID --json
+```
+
+- `PROVIDER` 取自 `sub ls` 返回的 `providerOptions`。
+- 已经有前几集时用 `--start-after`，否则会从头下。
+- 建好后马上 `sub check`，再看 `sub items`，确认匹配到的是对的作品和版本。
+
+## 看进度与验收
+
+```bash
+fushi_cli dl get JOB_ID --json
+fushi_cli dl detail JOB_ID --json
+fushi_cli dl retry JOB_ID
+```
+
+- 一直没有速度，多半是没人做种，换一个资源，不要反复重试。
+- 下完后用 `library ls --search` 确认已经入库，集数齐全。名字或季集认错时，接着做 [library.md](guide:library)。
+- 视频没有字幕时，接着做 [subtitles.md](guide:subtitles)。
+- `dl rm --delete-files` 会删掉文件，先问用户。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `anime` / `video discover` / `resources` / `get` | `video.discovery.search` / `video.discovery.resources` / `video.discovery.acquire` |
+| `discover sources` / `search` / `get` | `online.discovery.sources` / `online.discovery.search` / `online.discovery.acquire` |
+| `source ls` / `search` / `get` / `add` / `dl` | `online.source.list` / `online.source.search` / `online.source.get` / `online.source.add` / `online.source.download` |
+| `ext ls` / `install` | `online.extension.list` / `online.extension.install` |
+| `dl targets` / `add` / `get` / `detail` / `retry` | `downloads.job.targets` / `downloads.job.add` / `downloads.job.get` / `downloads.job.detail` / `downloads.job.retry` |
+| `sub ls` / `add` / `check` / `items` | `downloads.subscription.list` / `downloads.subscription.create` / `downloads.subscription.check` / `downloads.subscription.items` |
+''',
+  'galgame': r'''
+# 玩 galgame：取台词、配语音、制卡
+
+只支持 Windows。目标是：游戏里每出一句台词，Fushi 都能拿到文字和这句的语音。
+
+## 1. 启动
+
+```bash
+fushi_cli game ls --json
+fushi_cli game launch GAME_ID --json
+```
+
+游戏不在库里时先导入：`library import "D:\games\title\game.exe" --kind game`。游戏已经开着时改用附着：
+
+```bash
+fushi_cli game windows --json
+fushi_cli game attach --pid 1234 --json
+```
+
+已有别的游戏在捕获时，加 `--replace` 会结束那一局，先问用户。
+
+## 2. 选文本线程
+
+请用户在游戏里往下点几句，然后：
+
+```bash
+fushi_cli game status --json
+fushi_cli game threads --json
+fushi_cli game select THREAD_KEY
+fushi_cli game text --limit 5 --json
+```
+
+选内容是完整台词的那条，不要选菜单、人名、重复字或乱码。选完再请用户点两句，确认读到的和画面一致。
+
+- 启动失败或乱码：试 `game config GAME_ID --locale on`，下次启动生效。
+- 所有线程都不对：改用画面识别。`--area` 是对话框在窗口里的位置（左、上、宽、高，取 0～1）：
+
+  ```bash
+  fushi_cli game screenshot --json
+  fushi_cli game ocr-start --pid 1234 --area 0.05,0.7,0.9,0.25
+  fushi_cli game ocr-region --binarize
+  ```
+
+## 3. 核对语音
+
+```bash
+fushi_cli game line-preview LINE_ID --play
+fushi_cli game line-tracks LINE_ID --json
+fushi_cli game line-track LINE_ID 140234
+```
+
+- 台词 id 来自 `game text`，最后那个数字是 `line-tracks` 列出的音轨 `ptr`。你听不到声音，请用户听过再判断对不对。
+- 混进背景音乐时，用 `game tracks` 找到那条音轨，再用 `game track-exclude <ptr>` 排除。
+- 某一句没录到：`game recapture LINE_ID start`，请用户在游戏里重播，再 `game recapture LINE_ID finish`。
+
+## 4. 制卡
+
+```bash
+fushi_cli game mine "単語" --line LINE_ID --json
+```
+
+先做一张请用户检查画面和声音，规则同 [cards.md](guide:cards)。
+
+## 5. 结束
+
+`game stop` 停止捕获并记下这次的游玩时长。游戏资料和封面见 [library.md](guide:library)。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `game ls` / `launch` / `windows` / `attach` / `stop` | `game.list` / `game.launch` / `game.window.list` / `game.attach` / `game.stop` |
+| `game status` / `threads` / `select` / `text` | `game.status` / `game.thread.list` / `game.thread.select` / `game.text` |
+| `game config` / `screenshot` / `ocr-start` / `ocr-region` | `game.config.set` / `game.screenshot` / `game.ocr.start` / `game.ocr.region.set` |
+| `game line-preview` / `line-tracks` / `line-track` / `recapture` | `game.line.preview` / `game.line.tracks` / `game.line.track.set` / `game.line.recapture` |
+| `game tracks` / `track-exclude` / `mine` | `game.track.list` / `game.track.exclude` / `game.mine` |
+''',
+  'library': r'''
+# 整理媒体库
+
+导入文件、认准作品、补封面和资料、归合集。**判断由你自己做**：先读整库地图，再一次提交改动，不需要调 API。
+
+## 1. 导入
+
+```bash
+fushi_cli library import "D:\books" --kind book --json
+fushi_cli library source-add "D:\video" --kind video
+fushi_cli library sources --json
+fushi_cli library scan
+```
+
+长期存放视频或书的文件夹用 `source-add`，以后新文件能扫描进来。同名条目默认跳过，要留副本才加 `--duplicate suffix`。
+
+## 2. 归合集
+
+**先看整库**，再按类看细节。结果分页，用返回的 `nextOffset` 继续：
+
+```bash
+fushi_cli library map --json
+fushi_cli library map --view video --json
+fushi_cli library map --view books --offset 400 --json
+```
+
+**写变更集**：一个 JSON 文件，条目和合集的引用都从地图里抄，每条写明理由：
+
+```json
+{
+  "changes": [
+    {"op": "move", "items": ["<条目引用>"], "to": "new:作品名", "why": "同一部的第 1、2 季"},
+    {"op": "merge", "into": "C12", "from": ["C30"], "why": "同一系列重复的合集"},
+    {"op": "rename", "collection": "C12", "name": "作品名", "why": "原名是文件夹名"}
+  ]
+}
+```
+
+还有 `dissolve`（拆散合集）、`link` / `unlink` / `relink`（作品关系）。
+
+**先预演，再提交**：
+
+```bash
+fushi_cli library apply-changes "D:\work\changes.json" --dry-run --json
+fushi_cli library apply-changes "D:\work\changes.json" --json
+fushi_cli library organize-history --json
+```
+
+- 把预演结果给用户看，同意后再提交。被拒的改动在 `skipped` 里，写着原因。
+- 用户钉住的成员不会被移走，不要想办法绕过。
+- 整份可以一次撤销：`library organize-undo RECORD_ID`。
+- `library organize`、`library curate` 做同样的事，但会调用设置里的 AI 提供商并计费。用户明确要用时才用。
+
+**合集内排序**：`--by ai` 会调用 AI 提供商，规则排不对时由你自己定顺序：
+
+```bash
+fushi_cli collection sort 12 --by title --dry-run
+fushi_cli collection order 12 book:KEY1 book:KEY2
+```
+
+## 3. 认准视频作品
+
+```bash
+fushi_cli video works --json
+fushi_cli video scrape 3 --wait --json
+fushi_cli video confirm --json
+```
+
+`3` 是 `library sources` 里的来源 id。作品 id 从 `video works` 取，形如 `collection:12` 或 `book:<uid>`。
+
+认错或没认出来时，搜候选，核对标题、年份、集数，再指定：
+
+```bash
+fushi_cli video candidates collection:12 --query "原文标题" --json
+fushi_cli video identify collection:12 --provider anidb --id 12345
+```
+
+季集对错了，先看对应关系，再改单个文件：
+
+```bash
+fushi_cli video detail collection:12 --all --json
+fushi_cli video pin BOOK_UID --season 1 --episode 3
+fushi_cli video section BOOK_UID --extras
+fushi_cli video regroup BOOK_UID1 BOOK_UID2 --to new --name "作品名"
+```
+
+要改磁盘上的文件名时，先预览，用户同意后再执行。做种中的文件改名会断种，不要加 `--allow-unverified-torrents`：
+
+```bash
+fushi_cli video organize collection:12 --plan --json
+fushi_cli video organize collection:12
+```
+
+## 4. 补封面和资料
+
+书和漫画（`--source` 换资料源，如 `mangabaka`、`openbd`）：
+
+```bash
+fushi_cli book search "书名" --json
+fushi_cli book apply book:KEY CANDIDATE_ID --source bangumi
+fushi_cli book art 12 --dry-run --json
+```
+
+音乐和游戏：
+
+```bash
+fushi_cli music scrape-all
+fushi_cli music scrape-status --json
+fushi_cli game scrape GAME_ID --json
+fushi_cli game scrape-apply GAME_ID vndb:v17
+```
+
+用户自己有图时用 `library cover KEY "D:\covers\a.jpg"`。
+
+## 5. 验收
+
+- 重新读一次地图，确认散落的条目数变少、没有重复的合集。
+- 报告改了多少、跳过多少、哪些拿不准留给用户。
+- `library rm`、`library archive`、`library reset` 会删除记录、视频文件或进度，整理时不要用，除非用户点名。
+
+## MCP 对照
+
+| 命令 | 操作 id |
+|---|---|
+| `library import` / `source-add` / `sources` / `scan` | `library.item.import` / `library.source.add` / `library.source.list` / `library.scan` |
+| `library map` / `apply-changes` | `library.map` / `library.changes.apply` |
+| `library organize-history` / `organize-undo` | `library.organize.history` / `library.organize.undo` |
+| `collection sort` / `order` | `library.collection.sort` / `library.collection.order` |
+| `video works` / `scrape` / `confirm` | `video.work.list` / `video.scrape.start` / `video.scrape.confirm` |
+| `video candidates` / `identify` / `detail` / `regroup` | `video.work.candidates` / `video.work.identify` / `video.work.get` / `video.work.regroup` |
+| `video organize --plan` / `organize` | `video.files.organize.plan` / `video.files.organize` |
+| `book search` / `apply` / `art` | `book.scrape.search` / `book.scrape.apply` / `book.art.scrape` |
+| `music scrape-all` / `game scrape` / `scrape-apply` | `music.scrape.start` / `game.scrape.search` / `game.scrape.apply` |
 ''',
   'manga-audio': r'''
 # 制作有声漫画
@@ -381,6 +877,8 @@ fushi_cli tts status book:KEY --json
 等 `annotate.status` 变成 `completed`。`summary.failedPages` 里的页用 `--pages` 单独重标。
 
 ## 4. 检查演出稿
+
+第一版演出稿目前只能由第 3 步的 AI 提供商生成，还没有让你直接提交整份稿子的命令。**复核由你或子代理做**：整卷通读，对照前后页判断是谁在说话，改错用下面的 `tts line` 和 `tts character`，不要重新请求提供商。
 
 ```bash
 fushi_cli tts script book:KEY --json
@@ -500,8 +998,9 @@ fushi_cli tts import-package "D:\export\vol1.fushi-manga-audio"
 | 用户想要 | 走哪条 |
 |---|---|
 | 一整季或整个库缺字幕，哪种来源都行 | [A. 自动补齐](#a-自动补齐)（首选） |
-| 指定要网上现成的字幕 | [B. 在线下载](#b-在线下载) |
-| 网上没有，要从声音识别，并让 AI 校对 | [C. 语音识别生成](#c-语音识别生成) |
+| 指定要网上现成的字幕，或自动没找到 | [B. 搜索和下载](#b-搜索和下载) |
+| 网上没有，要从声音识别 | [C. 语音识别生成](#c-语音识别生成)，再做 [E. 校对](#e-校对) |
+| 要另一种语言的字幕，或双语 | [F. 其他语言](#f-其他语言) |
 | 正在播放的视频，字幕是图片、时间不准 | [D. 处理正在播放的字幕](#d-处理正在播放的字幕) |
 
 有现成字幕时不要先去生成，人工字幕通常更准。
@@ -521,7 +1020,7 @@ fushi_cli library import "D:\video\Anime" --kind video --json
 
 ## A. 自动补齐
 
-每一集依次尝试：视频自带的文字字幕 → 识别自带的图形字幕 → 在线下载 → 本机语音识别。已有目标语言字幕的集会跳过。**不会调用 AI 提供商**，可以撤销。
+每一集依次尝试：视频自带的文字字幕 → 在线下载 → 识别自带的图形字幕 → 本机语音识别。已有目标语言字幕的集会跳过。**不会调用 AI 提供商**，可以撤销。
 
 **1. 先看计划**，什么都不会改：
 
@@ -536,15 +1035,15 @@ fushi_cli video sub-fill --lang ja --collection 12 --json
 fushi_cli video sub-fill --status --json
 ```
 
-不想本机识别就加 `--no-generate`，不想联网下载就加 `--no-download`。
+不想本机语音识别就加 `--no-generate`，不想识别图形字幕就加 `--no-ocr`，不想联网下载就加 `--no-download`。
 
-**3. 验收**：读 `--status` 的逐集报告，告诉用户每集用了哪种来源、哪几集没补上以及原因。不满意可以整次撤销，会删掉这次写的字幕：
+**3. 验收**：读 `--status` 的逐集报告，告诉用户每集用了哪种来源、哪几集没补上以及原因。来源是 `ocr` 或 `generated` 的集容易有错字，接着做 [E. 校对](#e-校对)。不满意可以整次撤销，会删掉这次写的字幕：
 
 ```bash
 fushi_cli video sub-fill-undo FILL_JOB_ID
 ```
 
-## B. 在线下载
+## B. 搜索和下载
 
 视频要先识别出是哪部作品，否则搜不准。
 
@@ -558,9 +1057,11 @@ fushi_cli video sub-fetch UID --lang ja --json
 
 ```bash
 fushi_cli video sub-search UID --lang ja --json
+fushi_cli video sub-search UID --lang ja --query "原版标题" --episode 3 --json
 fushi_cli video sub-get CANDIDATE_ID
 ```
 
+- 搜不到时换检索词：原文标题、罗马字、去掉季数；集号不对就用 `--episode` 指定。某个来源报错要告诉用户，不要当成没有字幕。
 - 候选带 `mismatch` 说明是别的作品，不要选。
 - 拿不准时，把候选的名字和来源列给用户选。
 - 下载的字幕放在视频旁边，不会覆盖已有的同名字幕。
@@ -577,42 +1078,18 @@ fushi_cli models status asr ja --json
 fushi_cli models download asr ja
 ```
 
-**2. 选要不要 AI 校对**
-
-| | 发出去的内容 | 费用 | 质量 |
-|---|---|---|---|
-| 只识别（`--no-ai`） | 无，全在本机 | 无 | 人名和同音字容易错 |
-| AI 校对（默认） | 识别文本、已有字幕的台词、专名表，可能还有视频画面 | 按提供商计费 | 更好 |
-
-把上表告诉用户，让用户选。AI 校对要先指派提供商：
-
-```bash
-fushi_cli ai features
-fushi_cli ai assign subtitleProofread PROVIDER_ID
-```
-
-**3. 先做一集，满意了再做整季**
+**2. 只做识别**，先做一集，满意了再做整季：
 
 ```bash
 fushi_cli video subtitle-gen UID --language ja --no-ai --json
-fushi_cli video subtitle-gen UID --language ja --consent-ai --json
 fushi_cli video job JOB_ID --wait
-fushi_cli video subtitle-gen --collection 12 --language ja --json
+fushi_cli video subtitle-gen --collection 12 --language ja --no-ai --json
 ```
 
-- `--consent-ai` 只在用户同意后加，每台设备一次。不想发视频画面就加 `--no-frames`。
+- 用 `--no-ai`：校对由你自己做（见 [E. 校对](#e-校对)），不需要 API，也不另外计费。
 - 提示已有任务在跑时，等那个任务结束，不要取消用户的任务。
 
-**4. 人名总是错**：校对会用一张作品专名表。先导出，改好后整表写回，再重新生成：
-
-```bash
-fushi_cli video subtitle-glossary UID --json
-fushi_cli video subtitle-glossary UID --set "D:\work\glossary.json"
-```
-
-写回的是**整张表**，没写进文件的条目会消失，所以要在导出的内容上改。
-
-**5. 验收**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
+**3. 验收**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
 
 ## D. 处理正在播放的字幕
 
@@ -634,12 +1111,62 @@ fushi_cli video subs --json
 
 表里的序号来自 `video subs`。对时间轴会另存新文件，原字幕不变。
 
+## E. 校对
+
+识别出来的字幕（`subtitle-gen`、图形字幕识别）要校对。**由你自己或你派的子代理读写字幕文件**，不要去调 API。
+
+1. **备份**：把 `.srt` 复制一份到视频目录之外再改。
+2. **准备专名表**：导出作品的专名表；没有就从作品资料、已有的其他语言字幕里列出人名、地名和术语。
+
+   ```bash
+   fushi_cli video subtitle-glossary UID --json
+   ```
+
+3. **找参照**：同一集有其他语言字幕时一起读，用来判断同音字和漏句。
+4. **分段校对**：先通读全集了解剧情，再按每段 100～200 句改，段与段重叠 10 句左右。多集可以每集派一个子代理，专名表给同一份。
+5. **只改认错的字**：人名、同音字、断句、标点和明显的重复句。序号、时间轴和句子顺序不动；不润色、不补没听到的台词；拿不准的保留原文并记下来。
+6. **检查**：和备份比较，句数与时间轴应该完全一致（有意删掉的重复句除外），文件是 UTF-8。把改动列表和拿不准的句子告诉用户。
+7. **核对显示**：重新打开视频，确认显示的是改过的内容。
+
+专名表有改进时可以写回，供以后使用。写回的是**整张表**，没写进文件的条目会消失，所以要在导出的内容上改：
+
+```bash
+fushi_cli video subtitle-glossary UID --set "D:\work\glossary.json"
+```
+
+用户明确要用设置里的 AI 提供商时，才去掉 `--no-ai`。它会把识别文本、已有字幕、专名表，可能还有视频画面发给提供商，并按提供商计费；先征得同意再加 `--consent-ai`：
+
+```bash
+fushi_cli ai assign subtitleProofread PROVIDER_ID
+fushi_cli video subtitle-gen UID --language ja --consent-ai --json
+```
+
+## F. 其他语言
+
+- **下载**：`--lang` 换成要的语言（`zh`、`en` 等），`sub-fill`、`sub-fetch`、`sub-search` 都支持。每种语言单独判断缺不缺，已有日语字幕不影响补中文。
+
+  ```bash
+  fushi_cli video sub-fill --lang zh --collection 12 --dry-run --json
+  fushi_cli video sub-search UID --lang en --json
+  ```
+
+- **从声音识别**：只能得到音频本身的语言。`subtitle-gen` 支持日语和普通话，其他语言先打开视频，再用 `video sub-asr`。
+- **不做翻译**：Fushi 不提供 AI 翻译字幕。网上没有那种语言时如实告诉用户，不要自己翻一份放进去。
+- **双语显示**：打开视频后，主字幕用 `video sub`，副字幕用 `video sub2`，序号来自 `video subs`。
+
+  ```bash
+  fushi_cli video subs --json
+  fushi_cli video sub 1
+  fushi_cli video sub2 2
+  ```
+
 ## MCP 对照
 
 | 命令 | 操作 id |
 |---|---|
 | `video sub-fill` / `--status` / `sub-fill-undo` | `video.subtitle.fill` / `video.subtitle.fill.status` / `video.subtitle.fill.undo` |
 | `video sub-fetch` / `sub-search` / `sub-get` | `video.subtitle.fetch` / `video.subtitle.search` / `video.subtitle.download` |
+| `video subs` / `sub` / `sub2` | `video.player.subtitle.list` / `video.player.subtitle.select`（副字幕也是它，看参数） |
 | `video subtitle-gen` | `video.subtitle.generate` |
 | `video subtitle-glossary` | `video.subtitle.glossary.get` / `video.subtitle.glossary.set` |
 | `video job` | `video.job.get` |

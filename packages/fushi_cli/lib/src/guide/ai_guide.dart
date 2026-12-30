@@ -73,8 +73,9 @@ McpTool get mcpGuideTool => McpTool(
   title: kMcpGuideTool,
   description:
       'Read the step-by-step workflows for using Fushi (in Chinese): making '
-      'audiobooks, voiced manga and subtitles, plus the rules on what needs '
-      'the user\'s consent, how to wait for background jobs and how to verify '
+      'audiobooks, voiced manga and subtitles, finding and downloading, '
+      'organizing the library, dictionaries and flashcards, visual novels, '
+      'backup and sync, plus the rules on what needs the user\'s consent, how to wait for background jobs and how to verify '
       'results. Read it before starting any multi-step task. Omit topic for '
       'the index.\n\nRead-only.',
   inputSchema: <String, Object?>{
