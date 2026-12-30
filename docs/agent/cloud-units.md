@@ -296,10 +296,10 @@ bash tool/cloud_units/guest_tools.sh check python3 cmake ctest c-cpp go dotnet-s
 
 > 代码：`fushi/tool/cloud_units.dart`（跑哪些、怎么跑）、`tool/cloud_units/`（装环境、入口）。测试 `fushi/test/tools/cloud_units_test.dart`。
 
-同时开 m 台，每台带编号 `lane=k/m`，合起来正好把全量单测（`main.yml` 的 12 片）跑一遍，不占托管 runner，也不占自己的机器：
+同时开 m 台，每台带编号 `lane=k/m`，合起来正好把全量单测（`main.yml` 的 16 片）跑一遍，不占托管 runner，也不占自己的机器：
 
 ```bash
-bash tool/cloud_units/run.sh pr=5514 lane=0/9       # 第 0 台，共 9 台
+bash tool/cloud_units/run.sh pr=5514 lane=0/16      # 第 0 台，共 16 台
 bash tool/cloud_units/run.sh ref=develop units=3,5  # 只跑这两片
 ```
 
@@ -337,7 +337,7 @@ curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud
 
 7 台同时开、每台一片，从第一台开机到最后一台结束 46 分钟。单台 38～46 分钟：装环境 3 分钟，现编原生测试库 9～13 分钟，跑一片 25～31 分钟（托管约 19 分钟）。台数少时每台多跑几片，约为「14 分钟 + 每台片数 × 27 分钟」（推算）。
 
-机器没有交换空间，16 GB 刚好够：照托管当时的每批 400 个文件跑，9 片里有 2 片的测试进程中途没了，当时只剩约 1 GB 内存。所以这里每批 200（`kCloudSuitesPerRun`），一次只跑一批；托管 runner 有交换空间，也是每批 200，但同时跑两批。
+机器没有交换空间，16 GB 刚好够：照托管的每批 400 个文件跑，9 片里有 2 片的测试进程中途没了，当时只剩约 1 GB 内存。所以这里每批 200（`kCloudSuitesPerRun`）。
 
 跑出完整结果的 6 片共 43743 条，红 19 条。查到的都是环境不同，不是代码的问题：
 

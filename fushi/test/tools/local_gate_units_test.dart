@@ -253,10 +253,12 @@ void main() {
     ).readAsStringSync();
 
     test('reads the shard count and the full-suite pattern of main.yml', () {
-      expect(parseUnitShardCount(mainYml), 12);
+      expect(parseUnitShardCount(mainYml), 16);
       expect(
         mainYml,
-        contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]'),
+        contains(
+          'shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]',
+        ),
       );
       expect(parseUnitShardCount('jobs: {}'), isNull);
       expect(

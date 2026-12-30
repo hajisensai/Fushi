@@ -41,7 +41,7 @@ jobs:
   #   * build：analyze + JS 测试；package-tests 独立并行（快门仅 packages/ 有改动）；
   #   * affected-tests：目录枚举守卫整批 + 按路径字面量点名的守卫 + 直接 import 改动库的
   #     测试 + 改动的测试文件（tool/pre_push_check.dart 的选测，本地预检同一套）。
-  # **全量**（unit-tests 12 片 + 包测试 + R8 / JVM）只在下列情况跑：
+  # **全量**（unit-tests 16 片 + 包测试 + R8 / JVM）只在下列情况跑：
   #   * 不是 pull_request 事件：`gh workflow run main.yml --ref <分支>` 就是「在这条分支上
   #     跑全量」，结果挂在同一个 head commit 上，PR 页看得到；
   #   * 目标分支不是 develop（进 main 的 PR）；fork PR 不再一律全量（2026-12-24：一位外来作者
@@ -340,7 +340,7 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
-    # Every relevant test mode fans out across multiple jobs (12 unit-tests shards or
+    # Every relevant test mode fans out across multiple jobs (16 unit-tests shards or
     # 6 affected-tests shards, plus package-tests when packages/ changed). Reuse the
     # plan runner on a cache hit (never compiles here) and stage the verified files
     # once as a workflow artifact so a cache miss or eviction cannot fan out parallel
@@ -676,7 +676,9 @@ jobs:
   # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门从这个
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
-  # 约 6900 个文件分九片，每片通常只需两批（每批最多 400），避免六片时的第三轮冷启动。
+  # 2026-12-30 由 9 片改 16 片：瓶颈是测试步骤，9 片时每片 20～27 分钟，准备只占约 2.5 分钟。
+  # 不在一片里同时跑两批：两个测试进程加编译器用到 20～25 GB（16 GB 内存 + 11 GB 交换），
+  # 有的 runner 直接失去响应（run 52708318074、52714429655），日志也留不下来。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   # 每片是一个工作单元：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
   # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
@@ -697,7 +699,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     permissions:
       contents: read
@@ -871,13 +873,11 @@ jobs:
     #   （守卫 fushi/test/build/ffi_typed_list_view_guard_test.dart）。
     # * --concurrency=1：轻量 engine 共用 flutter_tester 唯一的 UI 线程，并发只会让同步重活的
     #   suite 饿死邻居、撞 30 s 超时（默认并发 2 时 8 片里 5 片因此红），换不来并行。
-    # * --max-suites-per-run=200：一片拆成几个 flutter test 进程，为的是隔离和内存——原生崩溃只带走
-    #   一批，suite 漏下的定时器 / 句柄随本批进程退出释放；进程与编译器的内存随 suite 数一直涨，一批
-    #   380 个时单个进程就把 16 GB runner 用到 11 GB（2026-12-30）。按耗时均衡切批
-    #   （test_file_shards.dart splitIntoBatches），日志打印每批预测分钟数与实际秒数。
-    # * --lanes=2：同时跑两批，第二道在检出的一份副本里（test_flow/shard_lanes.dart：两个 flutter test
-    #   不能共用目录）。每批只用一个 UI 线程，依次跑时四核大半闲着。2026-12-30 实测（run 52708318074，
-    #   9 片、每批 400）：两道每片 23.4 → 18.4 分钟；三道换页到 9 GB 以上，有两片 30 分钟还没跑完，不用。
+    # * --max-suites-per-run=400：一片拆成几个依次跑的 flutter test 进程，为的是隔离——原生崩溃
+    #   只带走一批，某个 suite 漏下的定时器 / 句柄随本批进程退出释放。**不是**因为进程内越跑越慢：
+    #   2026-12-08（run 48191363145）逐 suite 实测 / 表值之比每批都约 1.0，后两批 13 分钟、前两批
+    #   5.5 分钟只是当时按路径顺序切批，重的 test/srs、test/tools 全落在末尾；现在按耗时均衡切批
+    #   （test_file_shards.dart splitIntoBatches），日志打印每批预测分钟数，某批明显超预测才值得查。
     # * --suite-timings：上一步取到的表；不给就用入库表。
     - name: Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})
       if: ${{ !cancelled() && steps.unit.outputs.run == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
@@ -887,7 +887,7 @@ jobs:
       working-directory: fushi
       run: |
         ulimit -c unlimited
-        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=200 --lanes=2 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
+        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
     # Flutter GPU 测试（标签 flutter-gpu）要 Impeller + Flutter GPU 开着的 flutter_tester：它在 Linux 上
     # 走 Vulkan，GitHub runner 没有 GPU，用 Mesa 的软件 Vulkan（lavapipe）。上面的分片不带这两个开关
     # （--enable-impeller 会把全部测试换成 Impeller 渲染），这些文件在那里自行跳过、在这里真跑；

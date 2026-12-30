@@ -35,8 +35,8 @@ void main() {
       // (test/build/ffi_typed_list_view_guard_test.dart). --concurrency=1
       // because the lightweight engines share flutter_tester's single UI
       // thread (more concurrency only starves suites into 30 s timeouts), and
-      // --max-suites-per-run splits a shard into separate processes, of which
-      // --lanes run at the same time (tool/test_flow/shard_lanes.dart).
+      // --max-suites-per-run splits a shard into separate processes, one
+      // after another: two at once take more memory than the runner has.
       for (final String workflow in <String>[mainWorkflow, releaseWorkflow]) {
         final List<String> shardRuns = workflow
             .split('\n')
@@ -50,13 +50,13 @@ void main() {
         for (final String line in shardRuns) {
           expect(line, contains('--experimental-faster-testing'));
           expect(line, contains('--concurrency=1'));
-          expect(line, contains('--max-suites-per-run=200 --lanes=2 '));
+          expect(line, contains('--max-suites-per-run=400'));
         }
       }
       // 分母取 strategy.job-total，矩阵必须是从 0 起的连续片号，否则有片号永远没人跑。
       expect(
         workflowJob('main.yml', 'unit-tests')['strategy']['matrix']['shard'],
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       );
       expect(
         workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
