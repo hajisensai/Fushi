@@ -1,4 +1,4 @@
-## BUG-6886 · 分页列表下一页失败时没有提示也没有重试
+## BUG-6918 · 分页列表下一页失败时没有提示也没有重试
 - **报告**：2026-12-30（组件重设计把页尾收成公共组件时盘点发现）
 - **真实性**：✅ 真 bug，同一类六处。各分页列表自己拼页尾，漏写失败分支不会有任何提示：
   - `fushi/lib/src/pages/implementations/kavita/kavita_browse_page.dart`、`kavita_books_view.dart`：`_error` 只在列表为空时显示，且失败后每次滚动都重发请求

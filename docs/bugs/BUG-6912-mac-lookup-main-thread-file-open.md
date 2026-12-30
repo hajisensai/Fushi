@@ -1,4 +1,4 @@
-## BUG-6879 · Mac 查词偶发卡住：主线程每次查词都新建 / 删除标记文件
+## BUG-6912 · Mac 查词偶发卡住：主线程每次查词都新建 / 删除标记文件
 - **报告**：2026-12-25（用户：「mac查词慢 优化一下」）
 - **真实性**：✅ 真 bug。用户 Mac 的 `jank_log.txt` 里，视频页查词前后主线程反复卡 0.4–1.0 s，而进程 CPU 只有 3%–14%：在等，不在算。对运行中的 app 采样，主线程有数百个样本停在 Dart 同步 `File.open` 的 `open()` 系统调用里（AOT 无符号，具体调用点按代码路径推定）。
   根因：`ErrorLogService.markLookupStackDepth` / `clearLookupBreadcrumb`（`fushi/lib/src/utils/misc/error_log_service.dart`）在弹窗每次显示时同步新建 `lookup_crash_breadcrumb.txt`、关闭时删除；`SessionMarker._write`、`ActivityBreadcrumb.mark/clear`（`fushi/lib/src/diagnostics/previous_exit_log.dart`）同样每次「打开 + 截断 + 写 + 关闭」。BUG-4943 去掉了 fsync，但打开 / 新建 / 删除仍要改文件系统元数据，磁盘忙时会排队。

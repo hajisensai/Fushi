@@ -647,7 +647,7 @@ const int kSchedProtocol = 1;
 ///
 /// 86: a shim worker whose owner set `OWN_PLATFORM_ONLY=1` (hello
 /// `own_platform_only`) takes only units pinned to its platform
-/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6883). Message fields
+/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6915). Message fields
 /// unchanged.
 const int kSchedGeneration = 86;
 

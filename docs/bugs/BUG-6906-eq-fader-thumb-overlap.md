@@ -1,4 +1,4 @@
-## BUG-6503 · eq-fader-thumb-overlap
+## BUG-6906 · eq-fader-thumb-overlap
 - **报告**：2026-12-25（用户：播放页「声音」侧栏里均衡器 10 个推子的圆钮挤在一起，「面板不够放」）
 - **真实性**：✅ 真 bug，两处根因。
   1. `fushi_glass_toggles.dart` 的 `_appleSliderMetrics` 给固定圆钮尺寸（横向 24），从不看可用空间；侧栏里每段推子只有约 23 宽，圆钮必然互相盖住，按住放大 1.3 倍时更严重。
