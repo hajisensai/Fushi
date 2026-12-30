@@ -812,7 +812,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterSelection(tester);
-      await tester.tap(_batchSelectAll);
+      // 窄屏「全选」只剩图标。
+      await tester.tap(find.byKey(const ValueKey<String>('batch_select_all')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -1062,10 +1063,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterSelection(tester);
-      await tester.tap(_batchSelectAll);
+      await tester.tap(find.byKey(const ValueKey<String>('batch_select_all')));
       await tester.pumpAndSettle();
 
       expect(find.byType(BatchActionBar), findsOneWidget);
+      // 放不下的动作收在「⋯」里。
+      await tester.tap(find.byKey(const ValueKey<String>('batch_more')));
+      await tester.pumpAndSettle();
       for (final String id in <String>[
         'resume',
         'pause',
