@@ -474,7 +474,7 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
   Widget _cover(BuildContext context, MediaLinkEntry entry, double width) {
     final MediaKind? kind = mediaKindOfLinkKind(entry.endpoint.kind);
     final ImageProvider? local = kind == null
-        ? null
+        ? mediaLinkLocalCoverImage(entry)
         : resolveMediaCoverImage(kind: kind, localPath: entry.coverPath);
     // 没有本地封面的远端合集：取 [_loadRemotePosters] 查到的服务器海报。
     final ImageProvider? image = local ?? _remotePosters[entry.endpoint];
