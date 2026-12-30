@@ -4,9 +4,9 @@ library;
 
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
     show kMusicLyricsNoneFormat;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
@@ -85,13 +85,14 @@ Future<MusicListeningStats?> loadMusicListeningStats(
 /// 一批曲目的收听记录，跟着播放流更新（在本页听完一首，卡片上的数就变）。
 class MusicListeningStatsWatch extends ChangeNotifier {
   MusicListeningStatsWatch(this._db) {
-    _updates = _db
-        .tableUpdates(TableUpdateQuery.onTable(_db.musicPlayEvents))
-        .listen((Set<TableUpdate> _) => unawaited(_load()));
+    _updates = MusicLibraryProjection.of(_db)
+        .deltas()
+        .where((MusicLibraryDelta? d) => d == null || d.playEventsChanged)
+        .listen((MusicLibraryDelta? _) => unawaited(_load()));
   }
 
   final FushiDatabase _db;
-  late final StreamSubscription<Set<TableUpdate>> _updates;
+  late final StreamSubscription<MusicLibraryDelta?> _updates;
   Set<String> _uids = const <String>{};
   int _generation = 0;
   bool _disposed = false;

@@ -4,10 +4,13 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 
 import 'package:fushi/src/media/detail/music_detail_data.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart'
     show kMusicLyricsNoneFormat;
+
+import '../../helpers/real_until.dart';
 
 void main() {
   late FushiDatabase db;
@@ -57,6 +60,21 @@ void main() {
       90000,
       reason: '40 天前那次只进总数',
     );
+  });
+
+  test('收听记录跟着播放流更新，别的曲目播放不改数', () async {
+    addTearDown(() => MusicLibraryProjection.release(db));
+    final MusicListeningStatsWatch watch = MusicListeningStatsWatch(db);
+    addTearDown(watch.dispose);
+    watch.watch(<String>{'a'});
+    final DateTime now = DateTime.now();
+    await play('a', now);
+    await untilReal(() => watch.stats?.plays == 1, what: '第一次播放进收听记录');
+    await play('other', now);
+    await play('a', now);
+    await untilReal(() => watch.stats?.plays == 2, what: '第二次播放进收听记录');
+    expect(watch.stats!.totalMs, 120000);
+    expect(watch.hasStats.value, isTrue);
   });
 
   test('有歌词的曲目：「确认没有歌词」的占位行不算', () async {
