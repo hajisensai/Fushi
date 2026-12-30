@@ -11,6 +11,8 @@ import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/poll_until.dart';
+
 /// 内存里的 helper：本地库 = [local]，服务器 = [server]。
 class _FakeHelper implements FushiAnkiSyncClient {
   @override
@@ -208,7 +210,10 @@ void main() {
     expect(files(), isNot(contains('a1.json')));
 
     // 加卡后会话自己排一次同步。
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pollUntil(
+      () => helper.server.isNotEmpty && session.state.unsynced == 0,
+      reason: '加卡后的那次同步做完',
+    );
     expect(helper.server.single.first, '猫');
     expect(session.state.unsynced, 0);
   });
