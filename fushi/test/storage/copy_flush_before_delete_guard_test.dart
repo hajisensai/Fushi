@@ -2,8 +2,11 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 
@@ -66,7 +69,7 @@ _rawCopies = <(String, Map<String, int>)>[
   (
     '源留着：复制的是库里还在用的那份',
     <String, int>{
-      'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart': 1,
+      'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart': 2,
       'lib/src/media/manga/reader/page/manga_selection_dispatch.dart': 1,
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart': 1,
       'lib/src/pages/implementations/video_fushi/subtitle.part.dart': 1,
@@ -90,6 +93,7 @@ _rawCopies = <(String, Map<String, int>)>[
   (
     '撤销 / 回滚用的备份，断电丢的只是「能撤销」',
     <String, int>{
+      'lib/src/media/audiobook/tts/studio/tts_cast_avatar_retention.dart': 2,
       'lib/src/media/manga/audio/manga_audio_package_import.dart': 1,
       'lib/src/media/metadata/book_art_store.dart': 2,
       'lib/src/media/metadata/book_metadata_scrape_facade.dart': 1,
@@ -202,20 +206,28 @@ void main() {
   });
 
   test('复制后删原件的地方都先落盘', () {
-    final RegExp copy = RegExp(r'([\w!.]+(?:\([^()]*\))?)\s*\.copy(?:Sync)?\(');
     final Set<String> offenders = <String>{};
     for (final SourceFile file in productDartSources()) {
-      final String text = file.masked;
-      for (final Match match in copy.allMatches(text)) {
-        final int end = match.end + 700;
-        final String after = text.substring(
-          match.end,
-          end > text.length ? text.length : end,
+      // 先按文本粗筛：几千个文件逐个解析语法树太慢。
+      if (!file.text.contains('copy') || !file.text.contains('delete')) {
+        continue;
+      }
+      final DartSource source = DartSource.file(file.path);
+      final List<MethodInvocation> calls = <MethodInvocation>[
+        for (final CompilationUnit unit in source.units)
+          ...nodesOf<MethodInvocation>(unit),
+      ];
+      for (final MethodInvocation copy in calls) {
+        final Expression? original = receiverOf(copy);
+        if (original == null || !_named(copy, 'copy')) continue;
+        final bool deleted = calls.any(
+          (MethodInvocation c) =>
+              _named(c, 'delete') &&
+              c.offset > copy.offset &&
+              c.offset < copy.end + 700 &&
+              receiverOf(c)?.toSource() == original.toSource(),
         );
-        final RegExp delete = RegExp(
-          '${RegExp.escape(match.group(1)!)}\\s*\\.delete(?:Sync)?\\(',
-        );
-        if (delete.hasMatch(after)) offenders.add(file.path);
+        if (deleted) offenders.add(file.path);
       }
     }
     expect(
@@ -225,3 +237,7 @@ void main() {
     );
   });
 }
+
+/// [call] 是 [name] 或它的同步版。
+bool _named(MethodInvocation call, String name) =>
+    call.methodName.name == name || call.methodName.name == '${name}Sync';

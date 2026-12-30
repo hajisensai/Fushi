@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/pump_real_until.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// BUG-5445：媒体服务器列表「去设置添加服务器」在「在线服务」模块关着时点了没
@@ -88,14 +89,44 @@ void main() {
     },
   );
 
-  Future<void> settle(WidgetTester tester) async {
-    for (int i = 0; i < 3; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pumpAndSettle();
-    }
+  /// 等到 [done]（真实 IO 与页面切换都落定），再多转几轮：当帧弹回的页会在这里露出来。
+  Future<void> settle(
+    WidgetTester tester,
+    bool Function() done, {
+    required String what,
+  }) async {
+    await pumpRealUntil(tester, done, what: what, minRounds: 3);
+    await tester.pumpAndSettle();
   }
+
+  bool shown(Finder finder) => finder.evaluate().isNotEmpty;
+
+  Future<void> settleList(WidgetTester tester, {required bool empty}) => settle(
+    tester,
+    () => shown(
+      find.byKey(
+        ValueKey<String>(
+          empty ? 'media-server-list-go-settings' : 'media-server-list-add',
+        ),
+      ),
+    ),
+    what: '媒体服务器列表里的添加入口出现',
+  );
+
+  Future<void> settleServersPage(WidgetTester tester) => settle(
+    tester,
+    () => shown(find.text(t.kavita_settings_title)),
+    what: '媒体服务器设置页的正文出现',
+  );
+
+  /// 等最上面的设置页是标题为 [title] 的子页。
+  Future<void> settleSubPage(WidgetTester tester, String title) => settle(
+    tester,
+    () => tester
+        .widgetList<SettingsDetailPage>(find.byType(SettingsDetailPage))
+        .any((SettingsDetailPage p) => p.subPageBuilder?.call().title == title),
+    what: '子页「$title」停在最上面',
+  );
 
   Future<void> teardown(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -132,7 +163,7 @@ void main() {
         await tester.pumpWidget(
           host(app, apple: apple, home: list(empty: false)),
         );
-        await settle(tester);
+        await settleList(tester, empty: false);
         expect(
           find.byKey(const ValueKey<String>('media-server-list-add')),
           findsOneWidget,
@@ -142,7 +173,7 @@ void main() {
         await tester.tap(
           find.byKey(const ValueKey<String>('media-server-list-add')),
         );
-        await settle(tester);
+        await settleServersPage(tester);
         expectMediaServersPageShown(tester);
         await teardown(tester);
       });
@@ -155,7 +186,7 @@ void main() {
         await tester.pumpWidget(
           host(app, apple: apple, home: list(empty: false)),
         );
-        await settle(tester);
+        await settleList(tester, empty: false);
 
         // 行内文字向上最近的 Focus = 行的点按目标（Apple FocusableActionDetector /
         // MD3 InkWell）的焦点节点。
@@ -166,7 +197,7 @@ void main() {
         Focus.of(tester.element(label)).requestFocus();
         await tester.pump();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await settle(tester);
+        await settleServersPage(tester);
         expectMediaServersPageShown(tester);
         await teardown(tester);
       });
@@ -177,12 +208,12 @@ void main() {
         await tester.pumpWidget(
           host(app, apple: apple, home: list(empty: true)),
         );
-        await settle(tester);
+        await settleList(tester, empty: true);
 
         await tester.tap(
           find.byKey(const ValueKey<String>('media-server-list-go-settings')),
         );
-        await settle(tester);
+        await settleServersPage(tester);
         expectMediaServersPageShown(tester);
         await teardown(tester);
       });
@@ -201,11 +232,11 @@ void main() {
       addTearDown(tester.view.reset);
       final AppModel app = await env(tester, services: false);
       await tester.pumpWidget(host(app, apple: apple, home: list(empty: true)));
-      await settle(tester);
+      await settleList(tester, empty: true);
       await tester.tap(
         find.byKey(const ValueKey<String>('media-server-list-go-settings')),
       );
-      await settle(tester);
+      await settleServersPage(tester);
       expectMediaServersPageShown(tester);
 
       final List<SettingsItem> rows = buildMediaServersSection().items;
@@ -213,7 +244,7 @@ void main() {
       for (final SettingsItem row in rows) {
         final String title = row.subPage!().title;
         await tester.tap(find.text(title).first);
-        await settle(tester);
+        await settleSubPage(tester, title);
         final SettingsDetailPage top = tester.widget<SettingsDetailPage>(
           find.byType(SettingsDetailPage),
         );
@@ -223,7 +254,7 @@ void main() {
           reason: '${row.id}：点进去的子页被弹回了媒体服务器管理页',
         );
         Navigator.of(tester.element(find.byType(SettingsDetailPage))).pop();
-        await settle(tester);
+        await settleServersPage(tester);
         expectMediaServersPageShown(tester);
       }
       await teardown(tester);
@@ -247,6 +278,7 @@ void main() {
       ),
     );
     final NavigatorState navigator = Navigator.of(root);
+    final String plexTitle = buildPlexSettingsDestination().title;
     unawaited(
       navigator.push<void>(
         MaterialPageRoute<void>(
@@ -255,7 +287,11 @@ void main() {
         ),
       ),
     );
-    await settle(tester);
+    await settle(
+      tester,
+      () => shown(find.byType(SettingsDetailPage)),
+      what: '在线服务分类页打开',
+    );
     unawaited(
       navigator.push<void>(
         MaterialPageRoute<void>(
@@ -264,10 +300,10 @@ void main() {
         ),
       ),
     );
-    await settle(tester);
+    await settleSubPage(tester, plexTitle);
 
     await tester.runAsync(() => app.setModuleEnabled(ModuleId.services, false));
-    await settle(tester);
+    await settleSubPage(tester, plexTitle);
     expect(
       tester
           .widget<SettingsDetailPage>(find.byType(SettingsDetailPage))
@@ -275,7 +311,11 @@ void main() {
       equals(buildPlexSettingsDestination),
     );
     navigator.pop();
-    await settle(tester);
+    await settle(
+      tester,
+      () => shown(find.text('settings-home')),
+      what: '回到最底下的页',
+    );
     expect(find.byType(SettingsDetailPage), findsNothing);
     expect(find.text('settings-home'), findsOneWidget);
     await teardown(tester);
@@ -298,6 +338,13 @@ void main() {
     WidgetTester tester,
   ) async {
     useWideView(tester);
+    Future<void> settleHome() => settle(
+      tester,
+      () =>
+          shown(find.text('open-services-category')) &&
+          !shown(find.byType(SettingsDetailPage)),
+      what: '停在分类之前的页',
+    );
     final AppModel app = await env(tester, services: false);
     await tester.pumpWidget(
       host(
@@ -316,9 +363,9 @@ void main() {
         ),
       ),
     );
-    await settle(tester);
+    await settleHome();
     await tester.tap(find.text('open-services-category'));
-    await settle(tester);
+    await settleHome();
     expect(find.byType(SettingsDetailPage), findsNothing);
     expect(find.text('open-services-category'), findsOneWidget);
     await teardown(tester);

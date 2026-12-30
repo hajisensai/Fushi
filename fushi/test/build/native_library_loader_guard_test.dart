@@ -190,9 +190,9 @@ const Set<String> _computedOrProcess = <String>{
   'fushi/lib/src/media/video/metadata/video_scrape_cleanup_service.dart',
   'fushi/lib/src/pdf/pdf_engine.dart',
   'fushi/lib/src/platform/ios/ios_device_family.dart',
-  'packages/fushi_core/lib/src/utils/process_directory_lock.dart',
+  // 系统 libc 只在这里取（锁、落盘、硬链接共用）。
+  'packages/fushi_core/lib/platform/posix_libc.dart',
   'packages/fushi_core/lib/src/utils/process_start_stamp.dart',
   'packages/fushi_engine/lib/media/torrent/torrent_memory.dart',
-  'packages/fushi_engine/lib/platform/file_hard_link.dart',
   'packages/fushi_server/lib/src/json_stdout_isolation.dart',
 };

@@ -10,6 +10,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
+import '../../platform/posix_libc.dart';
 import 'local_file_deletion.dart';
 
 /// 把 [path] 已写进系统缓存的内容刷到盘上（`fsync` / `FlushFileBuffers`）。
@@ -160,9 +161,7 @@ typedef _Fcntl = int Function(int, int);
 
 void _syncDirectories(List<String> paths) {
   final bool apple = Platform.isMacOS || Platform.isIOS;
-  final DynamicLibrary libc = Platform.isAndroid
-      ? DynamicLibrary.open('libc.so')
-      : DynamicLibrary.process();
+  final DynamicLibrary libc = posixLibc;
   final _Open open = libc.lookupFunction<_OpenNative, _Open>('open');
   final _Fd fsync = libc.lookupFunction<_FdNative, _Fd>('fsync');
   final _Fd close = libc.lookupFunction<_FdNative, _Fd>('close');

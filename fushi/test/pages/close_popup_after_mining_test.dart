@@ -14,6 +14,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart' show LookupMinedCard;
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/lookup_pause_host_scan.dart';
 import '../helpers/memory_prefs.dart';
@@ -507,7 +508,7 @@ void main() {
       );
       final String webview = webviewSource.code(webviewSource.unit);
       const String outlets =
-          'on(MineEntry|UpdateEntry|MinedCardAction|QueueOverwrite)';
+          'on(?:MineEntry|UpdateEntry|MinedCardAction|QueueOverwrite)';
       expect(
         RegExp('widget\\.host\\.mining[!?]*\\.$outlets!').hasMatch(webview),
         isFalse,
@@ -820,7 +821,7 @@ List<Expression> _constructions(String path) => <Expression>[
     path,
   ).units) ...<Expression>[
     for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
-      if (call.target == null && call.methodName.name == 'DictionaryPopupLayer')
+      if (isBareCall(call) && call.methodName.name == 'DictionaryPopupLayer')
         call,
     for (final InstanceCreationExpression call
         in nodesOf<InstanceCreationExpression>(unit))
