@@ -5,6 +5,8 @@ import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/highlight_style_page.dart';
@@ -1160,9 +1162,13 @@ SettingsSection _readingMarginsSection() => SettingsSection(
   ],
 );
 
+/// 阅读器工具栏样式（悬浮 / 贴边）。
+String _readerToolbarStyle(SettingsContext c) =>
+    c.ref.read(preferencesRepositoryProvider).readerToolbarStyle;
+
 /// 控制栏浮在正文上（[readerBarsFloatOverText]）时才起作用的行的显隐判据。
 bool _readerBarsFloatOverText(SettingsContext c) => readerBarsFloatOverText(
-  toolbarStyle: c.appModel.prefsRepo.readerToolbarStyle,
+  toolbarStyle: _readerToolbarStyle(c),
   floatOverText: c.readerSource.tapEmptyToHideChrome,
 );
 
@@ -1196,7 +1202,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
           icon: FushiIcons.webAsset,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.prefsRepo.readerToolbarStyle,
+      selected: _readerToolbarStyle,
       onChanged: (SettingsContext c, String value) async {
         await c.appModel.prefsRepo.setReaderToolbarStyle(value);
         notifyReaderChromeReanchored(c);
@@ -1217,7 +1223,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       // 贴边栏恒占位置（[readerBarsFloatOverText]），这一行只对悬浮样式有意义。
       visibleParentId: 'reading_controls.toolbar_style',
       visible: (SettingsContext c) =>
-          readerToolbarsFloating(c.appModel.prefsRepo.readerToolbarStyle),
+          readerToolbarsFloating(_readerToolbarStyle(c)),
       reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 18),
       value: (SettingsContext settingsContext) =>
           settingsContext.readerSource.tapEmptyToHideChrome,
@@ -1974,7 +1980,7 @@ Widget buildReaderControlLayoutEditor(SettingsContext context) {
           }
           notifyReaderChromeReanchored(context);
         },
-        floating: context.appModel.prefsRepo.readerToolbarStyle != 'docked',
+        floating: readerToolbarsFloating(_readerToolbarStyle(context)),
         isTouchControls: !isDesktopPlatform,
       ),
     ],

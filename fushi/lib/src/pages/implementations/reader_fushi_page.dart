@@ -2512,7 +2512,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 控制栏是否浮在正文上（不占位置）：只有悬浮样式才可能，贴边栏恒占位
   /// （[readerBarsFloatOverText]）。点空白收放两种形态都响应（[_toggleControlBar]）。
   bool get _bottomBarFloating => readerBarsFloatOverText(
-    toolbarStyle: appModel.prefsRepo.readerToolbarStyle,
+    toolbarStyle: _toolbarStyle,
     floatOverText: ReaderFushiSource.instance.tapEmptyToHideChrome,
   );
 

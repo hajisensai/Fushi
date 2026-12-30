@@ -24,14 +24,19 @@ void main() {
     expect(floats('docked', pref: false), isFalse);
   });
 
-  final RegExp insets = RegExp(r'setChromeInsets\(([\d.]+), ([\d.]+),');
-
+  // 最近一次下发的 `fushiReader.setChromeInsets(top, bottom, left, right)`。
   ({double top, double bottom}) lastInsets(DrivenReaderPage reader) {
-    final RegExpMatch m = reader.evaluated.reversed
-        .map(insets.firstMatch)
-        .whereType<RegExpMatch>()
-        .first;
-    return (top: double.parse(m.group(1)!), bottom: double.parse(m.group(2)!));
+    const String call = 'setChromeInsets(';
+    final List<double> args = reader.evaluated
+        .lastWhere((String js) => js.contains(call))
+        .split(call)
+        .last
+        .split(')')
+        .first
+        .split(',')
+        .map(double.parse)
+        .toList();
+    return (top: args[0], bottom: args[1]);
   }
 
   Future<DrivenReaderPage> open(
