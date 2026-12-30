@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T14:07:18Z",
+ "generatedAt": "2026-12-30T15:05:39Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "666cdfde455976fdef79f5c9b5221861aa6f3483",
-  "seq": 40611
+  "sha": "5e87b547a98f9dabb1c6e57cf5eba01b7ccf0c3c",
+  "seq": 40613
  },
  "builds": [
   {
@@ -102,8 +102,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526649"
+     "state": "none"
     },
     "windows": {
      "state": "ok"
@@ -142,8 +141,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51776182072"
+     "state": "none"
     },
     "windows": {
      "state": "ok"
@@ -206,10 +204,8 @@
    "unknown": false,
    "publishedAt": "2026-12-25T07:16:26Z",
    "testflight": false,
-   "baseSeq": 40245,
-   "prs": [
-    5839
-   ],
+   "baseSeq": null,
+   "prs": [],
    "direct": [],
    "truncated": false,
    "platforms": {
@@ -217,24 +213,22 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+     "state": "none"
     },
     "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+     "state": "none"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+     "state": "none"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "666cdfde455976fdef79f5c9b5221861aa6f3483",
-  "headSeq": 40611,
+  "headSha": "5e87b547a98f9dabb1c6e57cf5eba01b7ccf0c3c",
+  "headSeq": 40613,
   "prs": [
+   6020,
    6018,
    6017,
    6016,
@@ -255,20 +249,16 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873612"
+    "state": "none"
    },
    "windows": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
+    "state": "none"
    },
    "macos": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
+    "state": "none"
    },
    "ios": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
+    "state": "none"
    }
   }
  },
@@ -289,15 +279,6 @@
    "mergedAt": "2026-12-25T08:47:54Z",
    "additions": 6888,
    "deletions": 719,
-   "labels": []
-  },
-  "5839": {
-   "number": 5839,
-   "title": "启用更新清单签名：内置主备公钥",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-25T06:16:45Z",
-   "additions": 9,
-   "deletions": 4,
    "labels": []
   },
   "5840": {
@@ -460,6 +441,15 @@
    "mergedAt": "2026-12-30T14:04:04Z",
    "additions": 50,
    "deletions": 29,
+   "labels": []
+  },
+  "6020": {
+   "number": 6020,
+   "title": "修合并后的守卫红：登记表重复键、内容站守卫自己列源码树",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T14:28:09Z",
+   "additions": 32,
+   "deletions": 32,
    "labels": []
   }
  }
