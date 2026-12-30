@@ -91,6 +91,7 @@
   "sync_error": "Erreur de synchronisation : $message",
   "sync_exit_warning": "La synchronisation est toujours en cours. Quitter maintenant peut entraîner une perte de données.",
   "sync_exit_warning_title": "Sync en cours",
+  "sync_favorites": "Synchroniser les favoris",
   "sync_host": "Hôte",
   "sync_host_key_changed_body": "$server now presents a different SSH host key. Trust it only if you replaced or reinstalled the server; otherwise someone may be impersonating it to get your password.\n\nTrusted: $trusted\nNew: $offered",
   "sync_host_key_changed_title": "Trust the new host key?",

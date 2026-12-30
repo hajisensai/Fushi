@@ -12,4 +12,7 @@
   2. **缺口 B**：新增云通道独立偏好键 `sync_favorites_enabled`（`fushi/lib/src/sync/sync_repository.dart` / `preference_keys.dart`），缺行时沿用 `_interconnectAggregateFlag` 纪律继承旧键 `sync_stats_enabled`（不复位存量用户）；`resolveChannelSyncFlags` 云通道读 `isSyncFavoritesEnabled()`，`SyncKindId.aggregate.fileStore` 放行 `SyncToggle.favorites`，`AggregateSyncService.sync` 新增 `shareFavorites`（省略默认随 `shareStats` 兼容旧调用点）并由 `SyncOrchestrator._syncAggregate` 传入 `syncFavorites`。
   3. **缺口 C**：`favorite_words` 从 `_statisticsTables` 移出，在 `backupTableRules` 归入 `BackupCategory.books`（与 `favorite_sentences` 同档，`backupCategoryRulesSince` 的 `books` / `statistics` 同步推进至 `193`），覆盖导入 `_reapplyExcludedContentRegistry` 在 `reapplyFavorites` 时同步回灌 `favorite_words`，合并导入 `BackupMergeEngine` 将 `_mergeFavoriteWords()` 移出 `if (_wants('statistics'))` 与 `_mergeFavoriteSentences()` 同列。
 - **[x] ② 已加自动化测试** — `fushi/test/sync/bug_2421_favorite_words_sync_test.dart`（覆盖 wire 保留 `bookKey`/`title`/`createdAt` 与老 6 字段 JSON 兼容、云同步 round-trip 与二次收敛、云收藏与统计开关独立及存量缺行继承、不勾统计备份/合并导入保留 `favorite_words` 与不勾书覆盖导入回灌本机 `favorite_words`），同步更新 `packages/fushi_engine/test/sync/kinds/sync_kind_registry_test.dart`、`fushi/test/sync/backup_category_rules_epoch_guard_test.dart`、`fushi/test/sync/backup_presence_matches_strip_test.dart` 与 `fushi/test/sync/pref_redaction_policy_test.dart`。
-- **备注**：云同步独立开关已完成存储/通道/编排/聚合全链路解绑；若后续需要在云同步设置页展示单独的 UI 开关（涉及多语言文案与 `sync_settings_visibility_test` 版面），可另开薄 UI PR。原「待确认」中用户截图仍可用于后续核对是否还涉及本地浮动词典无书上下文场景。
+- **备注**：
+  - 云通道的开关在「同步备份 → 同步内容 → 同步收藏夹」（`sync.favorites`），只在云备份通道会跑时显示；没单独设过时跟着「同步统计」。
+  - 收藏词换归属不升 schema，之前没勾书籍、勾着统计导出的包版本号上认不出来：覆盖导入按包里实际有没有收藏词判断，带了就用包里的（`restore.part.dart` `_reapplyExcludedContentRegistry`）。
+  - 原「待确认」中用户截图仍可用于后续核对是否还涉及本地浮动词典无书上下文场景。

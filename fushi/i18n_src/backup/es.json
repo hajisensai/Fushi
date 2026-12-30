@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "Audio de audiolibros",
   "backup_category_audiobooks_desc": "Audio y alineación de audiolibros",
   "backup_category_books": "Libros",
-  "backup_category_books_desc": "Archivos de libros (EPUB y contenido extraído)",
+  "backup_category_books_desc": "Archivos de libros (EPUB y contenido extraído), palabras y oraciones favoritas",
   "backup_category_dictionary": "Diccionarios",
   "backup_category_dictionary_desc": "Diccionarios importados y sus archivos",
   "backup_category_fonts": "Fuentes personalizadas",

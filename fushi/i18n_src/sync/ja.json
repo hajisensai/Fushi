@@ -91,6 +91,7 @@
   "sync_error": "同期エラー：$message",
   "sync_exit_warning": "同期がまだ進行中です。今終了するとデータが失われる可能性があります。",
   "sync_exit_warning_title": "同期中",
+  "sync_favorites": "お気に入りを同期",
   "sync_host": "ホスト",
   "sync_host_key_changed_body": "$server now presents a different SSH host key. Trust it only if you replaced or reinstalled the server; otherwise someone may be impersonating it to get your password.\n\nTrusted: $trusted\nNew: $offered",
   "sync_host_key_changed_title": "Trust the new host key?",

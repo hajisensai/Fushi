@@ -465,6 +465,81 @@ void main() {
       expect(preserved.title, '本机书');
     });
 
+    test('旧口径的包（没勾书籍、勾着统计，带着收藏词）覆盖导入：恢复包里的收藏词', () async {
+      final String srcDir = p.join(work.path, 'legacy_src_${seq++}');
+      Directory(srcDir).createSync(recursive: true);
+      final FushiDatabase srcDb = FushiDatabase(srcDir);
+      final String zip = p.join(work.path, 'legacy_no_books.zip');
+      await BackupService(
+        db: srcDb,
+        dbDirectory: srcDir,
+        appVersion: '1.0.0',
+      ).createBackup(
+        zip,
+        categories: BackupCategory.values
+            .where((BackupCategory c) => c != BackupCategory.books)
+            .toSet(),
+      );
+      await srcDb.close();
+
+      // 当时收藏词归「统计」，这样导出的包里仍有它：把一行写回包内的库。
+      final Archive archive = ZipDecoder().decodeBytes(
+        File(zip).readAsBytesSync(),
+      );
+      final ArchiveFile dbEntry = archive.files.singleWhere(
+        (ArchiveFile f) => p.extension(f.name) == '.db',
+      );
+      final Directory packed = Directory(p.join(work.path, 'packed_${seq++}'))
+        ..createSync();
+      final File packedDb = File(p.join(packed.path, p.basename(dbEntry.name)))
+        ..writeAsBytesSync(dbEntry.content);
+      final FushiDatabase legacy = FushiDatabase.forTesting(
+        NativeDatabase(packedDb),
+      );
+      await legacy.addFavoriteWord(
+        expression: '包里的词',
+        reading: '',
+        glossary: 'src',
+        sourceType: 'book',
+        dateKey: '2026-09-10',
+        createdAt: 100,
+      );
+      await legacy.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+      await legacy.close();
+      final Archive repacked = Archive();
+      for (final ArchiveFile f in archive.files) {
+        repacked.addFile(
+          ArchiveFile.bytes(
+            f.name,
+            f.name == dbEntry.name ? packedDb.readAsBytesSync() : f.content,
+          ),
+        );
+      }
+      File(zip).writeAsBytesSync(ZipEncoder().encode(repacked));
+
+      final String dstDir = p.join(work.path, 'legacy_dst_${seq++}');
+      Directory(dstDir).createSync(recursive: true);
+      final FushiDatabase dstDb = FushiDatabase(dstDir);
+      await dstDb.addFavoriteWord(
+        expression: '本机收藏词',
+        reading: '',
+        glossary: 'local',
+        sourceType: 'book',
+        dateKey: '2026-09-10',
+        createdAt: 999,
+      );
+      await dstDb.close();
+
+      await BackupRestoreService.restoreBackup(
+        zipPath: zip,
+        dbDirectory: dstDir,
+      );
+
+      final FushiDatabase after = FushiDatabase(dstDir);
+      addTearDown(after.close);
+      expect((await after.getAllFavoriteWords()).single.expression, '包里的词');
+    });
+
     test('合并导入取消勾选 statistics 时仍并入备份里的 favorite_words', () async {
       final String srcDir = p.join(work.path, 'msrc_${seq++}');
       Directory(srcDir).createSync(recursive: true);

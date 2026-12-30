@@ -871,6 +871,9 @@ class BackupRestoreService {
           where: 'key IN ($inList)',
         );
         // v166 起收藏句与收藏词都是表、同归 `books`（BUG-2421）：整表换回本机的。
+        // 收藏词此前归「统计」：那时不勾书籍、勾着统计导出的包，排除了书却带着收藏词，
+        // 版本号上也认不出来（归类改动不升 schema）。所以看包里实际有没有：带了就是用户
+        // 要恢复的内容，不能换掉。
         if (reapplyFavorites) {
           for (final String table in const <String>[
             _favoriteSentencesTable,
@@ -885,6 +888,11 @@ class BackupRestoreService {
                 .get()
                 .then((List<QueryRow> r) => r.isNotEmpty);
             if (!exists) continue;
+            if (table == _favoriteWordsTable &&
+                (await db.customSelect('SELECT 1 FROM $table LIMIT 1').get())
+                    .isNotEmpty) {
+              continue;
+            }
             await db.customStatement('DELETE FROM $table');
             await _reapplyTableFromSnapshot(db, schema: 'crbak', table: table);
           }
