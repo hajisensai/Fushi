@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T12:39:06Z",
+ "generatedAt": "2026-12-30T14:01:52Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b7f665007cea5366470b5882ccaef79696587208",
-  "seq": 40444
+  "sha": "afc7e362a89de2eca0a0f9c2e243534771cb7a87",
+  "seq": 40608
  },
  "builds": [
   {
@@ -232,9 +232,11 @@
   }
  ],
  "pending": {
-  "headSha": "b7f665007cea5366470b5882ccaef79696587208",
-  "headSeq": 40444,
+  "headSha": "afc7e362a89de2eca0a0f9c2e243534771cb7a87",
+  "headSeq": 40608,
   "prs": [
+   6017,
+   6016,
    6011,
    6010,
    6006
@@ -248,20 +250,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746197860"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873612"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746198247"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746198247"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746198247"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
    }
   }
  },
@@ -426,6 +428,24 @@
    "mergedAt": "2026-12-30T12:28:08Z",
    "additions": 29,
    "deletions": 18,
+   "labels": []
+  },
+  "6016": {
+   "number": 6016,
+   "title": "集成：第一批已审查 PR 合入（组件重设计、复习首页、选集面板、有声书边听边读等）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T13:56:34Z",
+   "additions": 25410,
+   "deletions": 13947,
+   "labels": []
+  },
+  "6017": {
+   "number": 6017,
+   "title": "集成：补合 #6009 的后续提交",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T13:58:21Z",
+   "additions": 165,
+   "deletions": 59,
    "labels": []
   }
  }
