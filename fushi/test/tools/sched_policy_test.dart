@@ -993,7 +993,7 @@ void main() {
     });
   });
 
-  group('a node its owner keeps for its own platform (BUG-6883)', () {
+  group('a node its owner keeps for its own platform (BUG-6915)', () {
     final SchedNode mac = _remote(
       'mac',
       platform: DistPlatform.macos,

@@ -1,4 +1,4 @@
-## BUG-6876 · 系统浅色、应用深色时，确认框正文是深字压深底
+## BUG-6910 · 系统浅色、应用深色时，确认框正文是深字压深底
 - **报告**：2026-12-25（用户：引导页截图两张，「修一下」「弹框颜色也不对」）
 - **真实性**：✅ 真 bug。`fushi/lib/src/utils/components/glass/fushi_glass_scope.dart` 的 Fushi 分支没给 `GlassThemeData.brightness`（Apple 分支给了）。玻璃库只认 Flutter 自带的 CupertinoTheme，看不见本 app 的 cupertino_ui 主题，于是退回系统明暗取字色。
 - **[x] ① 已修复** — 两个分支都把应用主题的明暗交给库。

@@ -919,7 +919,7 @@ void main() {
     );
   });
 
-  // BUG-6886：下一页失败时已有内容保留，页尾说明原因并给「重试」，重试真的续上。
+  // BUG-6918：下一页失败时已有内容保留，页尾说明原因并给「重试」，重试真的续上。
   group('下一页失败', () {
     /// 焦点交给包着这行字的按钮再按 Enter；转圈至少停 500ms，等它收尾。
     Future<void> press(WidgetTester tester, String label) async {

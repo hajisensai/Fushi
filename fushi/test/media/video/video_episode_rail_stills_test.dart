@@ -19,7 +19,7 @@ void main() {
     final ImageProvider still = FileImage(File('still.jpg'));
     final ImageProvider series = FileImage(File('series.jpg'));
 
-    test('BUG-6880 入库集的服务器图片在本地剧照之后，保留手动封面优先级', () {
+    test('BUG-6913 入库集的服务器图片在本地剧照之后，保留手动封面优先级', () {
       final ImageProvider remote = FileImage(File('server.jpg'));
       List<ImageProvider> candidates(bool manual) =>
           videoPanelEpisodeThumbCandidates(

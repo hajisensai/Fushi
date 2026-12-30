@@ -1231,7 +1231,7 @@ void main() {
   });
 
   group('toRemoteVideoInfo', () {
-    test('BUG-6880 Emby 只有 Thumb 的集也向播放器提供详情页缩略图', () {
+    test('BUG-6913 Emby 只有 Thumb 的集也向播放器提供详情页缩略图', () {
       final JellyfinVideoClient c = _client(
         _Router((_) => _json(<String, Object?>{})).client,
       );

@@ -665,7 +665,7 @@ enum FushiHeroTone {
 /// [size] 见方的形状库装饰底（[_FushiHeroPlate]）。
 ///
 /// 只放在对话框里。整页的大图标用 [FushiPageHeroIcon]：页面不跟着对话框换皮，拿本
-/// 组件当页面头图，Fushi 外观下会只剩一枚小图标（BUG-6874），所以 [size] 有上限。
+/// 组件当页面头图，Fushi 外观下会只剩一枚小图标（BUG-6908），所以 [size] 有上限。
 class FushiDialogHeroIcon extends StatelessWidget {
   const FushiDialogHeroIcon({
     super.key,
