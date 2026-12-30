@@ -52,7 +52,7 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 
 `CtlFailure` 增加可选的 `details`（只增字段，旧客户端不受影响），HTTP 与 MCP 都带出。
 
-没有决定时，HTTP 422，CLI 退出码新增 76：
+没有决定时，HTTP 422，CLI 退出码新增 12（`kExitChoiceRequired`，加在 `cli_output.dart` 那张表里；76 已是 `kExitProtocol`）：
 
 ```json
 {
