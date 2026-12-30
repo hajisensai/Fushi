@@ -1040,6 +1040,66 @@ void main() {
     expect(stored.lines['1:10']!.speaker, 'Bob');
   });
 
+  // 'tts.studio.cast.lines.set'
+  test('lines.set：整批写回；有一条认不出就都不写；撤销整批退回，之后改过 → superseded', () async {
+    series = '';
+    await seedCast();
+    final String path = _path('b1', '/cast/lines');
+    Map<String, Object?> body(Map<String, String> lines) => <String, Object?>{
+      'lines': <Object?>[
+        for (final MapEntry<String, String> e in lines.entries)
+          <String, Object?>{'line': e.key, 'speaker': e.value},
+      ],
+    };
+    final Map<String, Object?> before = (await castStore.load('b1')).toJson();
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        path,
+        body: body(<String, String>{'1:10': 'Alice', '9:0': 'Alice'}),
+      ),
+      _failure(404),
+    );
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        path,
+        body: body(<String, String>{'1:10': 'Alice', '2:0': 'Dave'}),
+      ),
+      _failure(400),
+    );
+    expect((await castStore.load('b1')).toJson(), before);
+
+    final Map<String, Object?> batch = <String, Object?>{
+      ...body(<String, String>{
+        '1:0': 'narrator',
+        '1:10': 'アリス',
+        '2:0': 'Dave',
+      }),
+      'newCharacters': <String>['Dave'],
+    };
+    ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await edit(TtsStudioOps.setLines, 'PUT', path, batch);
+    expect(r.result['set'], 3);
+    TtsCast stored = await castStore.load('b1');
+    expect(stored.lines['1:0']!.speaker, kTtsNarrator);
+    expect(stored.lines['1:10']!.speaker, 'Alice');
+    expect(stored.lines['2:0']!.speaker, 'Dave');
+    expect(stored.lines['2:0']!.source, TtsCastSource.user);
+
+    final OpUndo undo = opOf(TtsStudioOps.setLines).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    expect((await castStore.load('b1')).toJson(), before);
+
+    r = await edit(TtsStudioOps.setLines, 'PUT', path, batch);
+    await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(2, 0, 'Bob'));
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
+    stored = await castStore.load('b1');
+    expect(stored.lines['1:10']!.speaker, 'Alice');
+  });
+
   test('默认声音：上一次 / 当前选中 → 当前朗读声音 → 第一个', () {
     const List<TtsVoicePreset> presets = <TtsVoicePreset>[_local, _cloud];
     expect(

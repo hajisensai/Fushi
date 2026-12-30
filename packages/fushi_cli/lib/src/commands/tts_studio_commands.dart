@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
@@ -124,6 +127,15 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
         op: TtsStudioOps.setLine,
         call: _callCastLine,
         render: _renderCastLine,
+      ),
+      CtlCommandSpec(
+        name: 'cast-lines-set',
+        summary: '按文件一次改多句的说话人（不经 AI 提供商；有一条认不出就整批不改）',
+        usage: '<key> <json 文件>',
+        configure: _configureCastLinesSet,
+        op: TtsStudioOps.setLines,
+        call: _callCastLinesSet,
+        render: _renderCastLinesSet,
       ),
     ],
   ),
@@ -299,6 +311,48 @@ CtlOpCall _callCastLine(CtlCommandContext c) {
     args: <String, Object?>{
       TtsStudioOps.speaker.name: speaker,
       if (c.flag('new-character')) TtsStudioOps.newCharacter.name: true,
+    },
+  );
+}
+
+void _configureCastLinesSet(ArgParser parser) => parser.addMultiOption(
+  'new-character',
+  splitCommas: false,
+  help: '文件里角色表还没有的新角色（可重复）',
+);
+
+/// 文件：`[{"line": 行 id, "speaker": 角色名}]`，或带 `lines` 的对象。`cast-lines --json`
+/// 的输出改完 `speaker` 可以直接用（它的行 id 字段叫 `lineId`）。
+CtlOpCall _callCastLinesSet(CtlCommandContext c) {
+  final String path = c.positional(1, 'json 文件');
+  final File file = File(ctlAbsolutePath(path));
+  if (!file.existsSync()) throw CtlUsageError('文件不存在：$path');
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(file.readAsStringSync());
+  } on FormatException catch (e) {
+    throw CtlUsageError('不是合法的 JSON：$path（${e.message}）');
+  }
+  final Object? items = decoded is Map ? decoded['lines'] : decoded;
+  if (items is! List) {
+    throw CtlUsageError('JSON 必须是数组，或带 lines 数组的对象：$path');
+  }
+  return CtlOpCall(
+    pathArgs: _key(c),
+    args: <String, Object?>{
+      TtsStudioOps.assignments.name: <Object?>[
+        for (final Object? item in items)
+          if (item is Map)
+            <String, Object?>{
+              'line': item['line'] ?? item['lineId'],
+              'speaker': item['speaker'],
+            }
+          else
+            throw CtlUsageError('每一项都要是 {"line", "speaker"} 对象：$path'),
+      ],
+      if (c.multiOption('new-character') case final List<String> names
+          when names.isNotEmpty)
+        TtsStudioOps.newCharacters.name: names,
     },
   );
 }
@@ -517,4 +571,8 @@ String _renderCastVoice(Object? data) {
 
 String _renderCastLine(Object? data) => data is Map
     ? renderCtlTable(<Object?>[data['line']], _castLineColumns)
+    : renderCtlJson(data);
+
+String _renderCastLinesSet(Object? data) => data is Map
+    ? '写了 ${data['set']} 句（${data['changed']} 句有变化），还要复核 ${data['review']} 句'
     : renderCtlJson(data);

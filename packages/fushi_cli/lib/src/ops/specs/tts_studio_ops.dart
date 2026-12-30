@@ -18,8 +18,9 @@
 ///   提供商（按量计费），每次都要用户表态（`consentUpload`）；撤销 = 停下并把选角表退回标注
 ///   前（发出去的正文收不回；系列角色表里学到的人名保留，只增不改）。
 /// - `tts.studio.cast.annotate-cancel`：停下标注，没有可撤销的内容（已标完的章保留）。
-/// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set`：write，条件撤销，只退自己改过
-///   的那几条。
+/// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` /
+///   `tts.studio.cast.lines.set`（一次改多句，不经 AI 提供商）：write，条件撤销，只退自己
+///   改过的那几条。
 /// - 互斥：一本书同时只有一处 AI 在改选角表；标注期间不能制作 / 重试 / 改选角，导入导出
 ///   有声书包期间不能改选角，制作在排队时不能标注（判据在 app 的 `ttsCastEditBlocker` /
 ///   `ttsRenderAdmissionCode`，与制作台页面同一份）。
@@ -450,5 +451,34 @@ abstract final class TtsStudioOps {
         'annotation keeps it. Used by the next render.',
     risk: OpRisk.write,
     params: <OpParam>[key, line, speaker, newCharacter],
+  );
+
+  static const OpParam assignments = OpParam.objectList(
+    'lines',
+    description:
+        'Lines to set: [{"line": "<section>:<offset>", "speaker": "<name>"}]. '
+        'line is a line id from tts.studio.cast.lines; speaker is a character '
+        'name or alias, or narrator / unknown.',
+    required: true,
+  );
+
+  static const OpParam newCharacters = OpParam.stringList(
+    'newCharacters',
+    description:
+        'Speakers in lines that are new characters, not in the cast yet.',
+  );
+
+  static const OpSpec setLines = OpSpec(
+    id: 'tts.studio.cast.lines.set',
+    method: 'PUT',
+    pattern: '$castRoot/lines',
+    summary:
+        'Set who speaks many lines at once, after reading the chapter with '
+        'tts.studio.cast.lines (all = true). No AI provider is called. All '
+        'or nothing: an unknown line or speaker refuses the whole batch. The '
+        'lines are marked as user-edited: later annotation keeps them. Used '
+        'by the next render.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, assignments, newCharacters],
   );
 }

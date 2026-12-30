@@ -58,7 +58,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - retry：不可逆，先确认（同 render）。
 /// - cast.annotate：先确认、每次表态同意发送正文；撤销 = 停下并把这次标注改过的条目退回去
 ///   （改动记录随任务留在进程内，重启后撤销报 superseded）；
-/// - cast.voice.set / cast.line.set：条件撤销，凭据只记真正变了的条目
+/// - cast.voice.set / cast.line.set / cast.lines.set：条件撤销，凭据只记真正变了的条目
 ///   （`tts_cast_changes.dart`），之后又被改过的不覆盖。
 List<FushiOp> buildTtsStudioOps(OpDescribeKit kit) =>
     buildTtsStudioOpsFor(kit, TtsStudioOpsDeps.of(kit.context));
@@ -255,6 +255,12 @@ List<FushiOp> buildTtsStudioOpsFor(OpDescribeKit kit, TtsStudioOpsDeps deps) {
       availability: books,
       availabilityFor: writes,
       handler: ctl.setLine,
+      undo: ctl.castEditUndo(const <String>{'lines'}),
+    ),
+    TtsStudioOps.setLines.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.setLines,
       undo: ctl.castEditUndo(const <String>{'lines'}),
     ),
   ];
@@ -1174,39 +1180,126 @@ class _TtsStudioCtl {
 
   Future<Object?> setLine(OpArgs args) async {
     final String bookKey = await _bookKey(args);
-    final TtsStudioBook book = await _book(bookKey);
-    final String lineId = args.requiredText(TtsStudioOps.line);
-    final TtsPlanSentence? sentence = book.plan.sentences
-        .where(
-          (TtsPlanSentence s) => ttsLineKey(s.section, s.matchStart) == lineId,
-        )
-        .firstOrNull;
-    if (sentence == null) {
-      throw CtlFailure.notFound('没有这一句「$lineId」（见 tts-studio cast-lines）');
-    }
-    final String wanted = args.requiredText(TtsStudioOps.speaker);
-    final String? speaker =
-        _speaker(await deps.castBundle(bookKey), wanted) ??
-        ((args.boolean(TtsStudioOps.newCharacter) ?? false) ? wanted : null);
-    if (speaker == null) {
-      throw CtlFailure.badRequest(
-        '选角表里没有「$wanted」（见 tts-studio cast）；确实是新角色就带 newCharacter=true'
-        '（CLI 加 --new-character）',
-      );
-    }
-    final List<TtsCastChange> changes = await _editCast(
+    final String speaker = args.requiredText(TtsStudioOps.speaker);
+    final ({
+      List<TtsPlanSentence> lines,
+      TtsCast cast,
+      List<TtsCastChange> changes,
+    })
+    r = await _setSpeakers(
       bookKey,
-      null,
-      (TtsCast cast, SeriesCastProfile? _) =>
-          cast.setUserSpeaker(sentence.section, sentence.matchStart, speaker),
+      <String, String>{args.requiredText(TtsStudioOps.line): speaker},
+      <String>{if (args.boolean(TtsStudioOps.newCharacter) ?? false) speaker},
+      newCharacterHint: 'newCharacter=true（CLI 加 --new-character）',
     );
-    notifyTtsCastExternalEdit(bookKey);
-    final TtsCast after = (await deps.castBundle(bookKey)).cast;
     return TtsMutationResult(<String, Object?>{
       'key': _wire(bookKey),
-      'line': _castLineJson(after, sentence),
-    }, _editPayload(bookKey, null, changes));
+      'line': _castLineJson(r.cast, r.lines.single),
+    }, _editPayload(bookKey, null, r.changes));
   }
+
+  Future<Object?> setLines(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final Map<String, String> wanted = <String, String>{};
+    for (final Map<String, Object?> item in args.objects(
+      TtsStudioOps.assignments,
+    )!) {
+      final Object? line = item['line'];
+      final Object? speaker = item['speaker'];
+      if (line is! String ||
+          line.trim().isEmpty ||
+          speaker is! String ||
+          speaker.trim().isEmpty) {
+        throw const CtlFailure.badRequest(
+          'lines 的每一项都要有非空的 line（行 id）与 speaker（角色名）',
+        );
+      }
+      if (wanted.containsKey(line.trim())) {
+        throw CtlFailure.badRequest('同一句给了两次：${line.trim()}');
+      }
+      wanted[line.trim()] = speaker.trim();
+    }
+    if (wanted.isEmpty) throw const CtlFailure.badRequest('lines 是空的');
+    final ({
+      List<TtsPlanSentence> lines,
+      TtsCast cast,
+      List<TtsCastChange> changes,
+    })
+    r = await _setSpeakers(
+      bookKey,
+      wanted,
+      args.strings(TtsStudioOps.newCharacters).toSet(),
+      newCharacterHint: 'newCharacters 里列出（CLI 用 --new-character）',
+    );
+    return TtsMutationResult(<String, Object?>{
+      'key': _wire(bookKey),
+      'set': r.lines.length,
+      'changed': r.changes.length,
+      'review': r.cast.reviewCount,
+    }, _editPayload(bookKey, null, r.changes));
+  }
+
+  /// 把 [wanted]（行 id → 说话人）写进选角表；有一条认不出就整批不写。[added] 是允许新增的
+  /// 角色名。
+  Future<
+    ({List<TtsPlanSentence> lines, TtsCast cast, List<TtsCastChange> changes})
+  >
+  _setSpeakers(
+    String bookKey,
+    Map<String, String> wanted,
+    Set<String> added, {
+    required String newCharacterHint,
+  }) async {
+    final TtsStudioBook book = await _book(bookKey);
+    final Map<String, TtsPlanSentence> byId = <String, TtsPlanSentence>{
+      for (final TtsPlanSentence s in book.plan.sentences)
+        if (wanted.containsKey(ttsLineKey(s.section, s.matchStart)))
+          ttsLineKey(s.section, s.matchStart): s,
+    };
+    final List<String> missing = <String>[
+      for (final String id in wanted.keys)
+        if (!byId.containsKey(id)) id,
+    ];
+    if (missing.isNotEmpty) {
+      throw CtlFailure.notFound(
+        '没有这些句子：${_some(missing)}（行 id 见 tts-studio cast-lines）',
+      );
+    }
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final Map<String, String?> speakers = <String, String?>{
+      for (final String name in wanted.values.toSet())
+        name: _speaker(bundle, name) ?? (added.contains(name) ? name : null),
+    };
+    final List<String> strangers = <String>[
+      for (final MapEntry<String, String?> e in speakers.entries)
+        if (e.value == null) e.key,
+    ];
+    if (strangers.isNotEmpty) {
+      throw CtlFailure.badRequest(
+        '选角表里没有：${_some(strangers)}（见 tts-studio cast）；确实是新角色就在 '
+        '$newCharacterHint',
+      );
+    }
+    final List<TtsCastChange> changes = await _editCast(bookKey, null, (
+      TtsCast cast,
+      SeriesCastProfile? _,
+    ) {
+      byId.forEach((String id, TtsPlanSentence s) {
+        cast.setUserSpeaker(s.section, s.matchStart, speakers[wanted[id]]!);
+      });
+    });
+    notifyTtsCastExternalEdit(bookKey);
+    return (
+      lines: byId.values.toList(),
+      cast: (await deps.castBundle(bookKey)).cast,
+      changes: changes,
+    );
+  }
+
+  /// 报错里最多点名几个，其余只报数。
+  static String _some(List<String> items) => items.length <= 10
+      ? items.join('、')
+      : '${items.take(10).join('、')} 等 ${items.length} 个';
 }
 
 /// 条件还原时发现之后又被改过：从写锁里退出来、不存盘。

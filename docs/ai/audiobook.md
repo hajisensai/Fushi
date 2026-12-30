@@ -63,7 +63,25 @@ fushi_cli models start irodori
 fushi_cli tts-studio cast book:KEY --json
 ```
 
-`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
+标说话人有两种做法。**优先自己读、自己标**，不用 AI 提供商，也不花钱：
+
+1. 逐章导出全部句子，按原文顺序排列。看返回的 `nextOffset`，不是空的就加 `--offset` 接着取：
+
+   ```bash
+   fushi_cli tts-studio cast-lines book:KEY --section 3 --all --limit 500 --json
+   ```
+
+2. 连着前后文读完整章，判断每句对白是谁说的。不要只看引号和「某某说」：留意轮流对话、称呼、口癖和上一章的场景。拿不准的写 `unknown`，不要猜。
+3. 只把要改的句子写成 JSON 文件，如 `[{"line": "3:120", "speaker": "角色名"}]`，然后整批写回。旁白写 `narrator`；角色表里还没有的人用 `--new-character` 列出：
+
+   ```bash
+   fushi_cli tts-studio cast-lines-set book:KEY "D:\cast\ch3.json" --new-character "新角色"
+   ```
+
+   有一句认不出就整批不写。可以撤销。
+4. 整卷做完后，再查一遍同一个人有没有写成两个名字，以及 `cast` 里的 `review` 还剩多少。
+
+书很长、用户愿意用 AI 提供商时，才用自动标注。`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
 
 标注会把这些章的正文发给 AI 提供商，可能计费。**先问用户**，同意后才加 `--consent-upload` 和 `--yes`；建议先标要试做的那一章：
 
@@ -74,7 +92,7 @@ fushi_cli tts-studio cast book:KEY --json
 
 标注在后台跑，反复查 `cast`，等 `annotate.status` 变成 `completed`。`failed` 时看 `annotate.error`；标完的章会保留，再执行一次 `annotate` 只做剩下的。标注期间不能制作，也不能改声音和说话人；要停下用 `tts-studio annotate-cancel`。
 
-标完后看拿不准的句子，根据上下文改正。`narrator` 是旁白，`unknown` 是说话人不明；角色表里没有的新角色要加 `--new-character`：
+自动标注会标错，标完要按上面的办法复核。先看拿不准的句子，单句可以直接改。`narrator` 是旁白，`unknown` 是说话人不明；角色表里没有的新角色要加 `--new-character`：
 
 ```bash
 fushi_cli tts-studio cast-lines book:KEY --review --json
@@ -215,7 +233,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | `tts-studio voices` / `book` / `status` / `unvoiced` | `tts.studio.voices` / `tts.studio.book` / `tts.studio.status` / `tts.studio.unvoiced` |
 | `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
 | `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
-| `tts-studio cast-voice` / `cast-line` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` |
+| `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
 | `tts-studio render` / `retry` / `cancel` | `tts.studio.render` / `tts.studio.retry` / `tts.studio.cancel` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
