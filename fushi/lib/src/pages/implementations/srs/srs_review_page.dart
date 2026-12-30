@@ -2549,8 +2549,34 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
             offset: preview!.offset,
             progress: preview.progress,
             action: action,
+            interval: _gestureInterval(action),
           );
   }
+
+  /// 滑动提示上跟着评分名显示的下次间隔（与评分按钮同一份，同受「显示间隔」管）；不是评分
+  /// 为空串。评分按钮藏掉后只有这里看得到。
+  String _gestureInterval(SrsReviewGestureAction action) {
+    final int? rating = action.rating;
+    if (rating == null || !ref.read(srsReviewShowIntervalsProvider)) return '';
+    return _ratingInterval(rating);
+  }
+
+  /// 答案面不显示评分按钮：用户开了「隐藏评分按钮」，而且不靠按钮也评得了（现算，手势被
+  /// 清掉按钮当场回来）。读屏开着时手势归读屏，按钮照常显示。
+  bool _ratingBarHidden(BuildContext context) =>
+      ref.watch(srsReviewHideRatingBarProvider) &&
+      ref.watch(srsReviewRatingBarHideableProvider) &&
+      !MediaQuery.accessibleNavigationOf(context);
+
+  /// 答案面底栏里一样东西都没有：评分按钮藏着、没开直接编辑、没有重播键与朗读键。这时
+  /// 四周的留白也收掉，卡面铺满。
+  bool _bottomBarEmpty(BuildContext context) =>
+      _showingAnswer &&
+      _ratingBarHidden(context) &&
+      !ref.watch(srsReviewInlineEditProvider) &&
+      _bottomReplaySlots().isEmpty &&
+      !(ref.watch(srsReviewTtsProvider).speakSelection &&
+          (_editSelection?.key ?? '').isNotEmpty);
 
   /// 执行手势绑定的动作：一律走复习页现成的实现（与按钮 / 快捷键同一条路径），按钮在
   /// 忙碌时禁用的（评分、撤销）这里同样不响应。
@@ -3190,12 +3216,14 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
                 onHeight: _onBottomBarHeight,
                 child: SafeArea(
                   top: false,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
-                      tokens.spacing.gap * 1.5,
-                      tokens.spacing.page,
-                      tokens.spacing.gap * 1.5,
+                  child: AnimatedPadding(
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    curve: FushiMotion.standard,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: tokens.spacing.page,
+                      vertical: _bottomBarEmpty(context)
+                          ? 0
+                          : tokens.spacing.gap * 1.5,
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -3287,6 +3315,13 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 辅助操作，单独一行放在评分按钮上方，不和评分按钮并排抢同一高度（#17）。
   static const double _kReplayButtonExtent = 48;
 
+  /// 底栏重播行的键位（空 = 没有这一行：没选位置 / 还没有卡 / 这张卡没有音频）。
+  List<String> _bottomReplaySlots() =>
+      ref.watch(srsReviewReplayButtonProvider) == SrsReviewReplayButton.off ||
+          _detail == null
+      ? const <String>[]
+      : _replayNames(includeQuestion: true, answerSide: true, layout: true);
+
   /// 底栏重播键（⋯「复习选项」里选左 / 右，默认不放）：单独一行、放在「显示答案」/ 评分
   /// 按钮**上方**，靠选定那一侧（#17：以前与评分按钮并排同高，挤在同一行里很怪）。
   ///
@@ -3301,9 +3336,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final bool off = side == SrsReviewReplayButton.off || _detail == null;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     const double extent = _kReplayButtonExtent;
-    final List<String> slots = off
-        ? const <String>[]
-        : _replayNames(includeQuestion: true, answerSide: true, layout: true);
+    final List<String> slots = _bottomReplaySlots();
     final Set<String> playable = off
         ? const <String>{}
         : _replayNames(includeQuestion: true).toSet();
@@ -3469,13 +3502,15 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
   }
 
-  /// 答案面底栏：评分按钮；开着「复习时直接编辑」时上面多一排编辑键（[SrsReviewEditBar]）。
+  /// 答案面底栏：评分按钮（[_ratingBarHidden] 时没有）；开着「复习时直接编辑」时上面多一排
+  /// 编辑键（[SrsReviewEditBar]）。
   Widget _buildAnswerBar(BuildContext context) {
-    final Widget rating = _buildRatingRow(context);
+    final bool showRating = !_ratingBarHidden(context);
     final bool inlineEdit = ref.watch(srsReviewInlineEditProvider);
     final SrsCardDetail? detail = _detail;
     // 第一次复习：评分按钮上方说明四颗按钮各在什么时候点（点「知道了」后不再出现）。
-    final bool guide = ref.watch(srsRatingGuideVisibleProvider);
+    // 说明讲的是按钮，按钮藏着就不出。
+    final bool guide = showRating && ref.watch(srsRatingGuideVisibleProvider);
     return FushiAnimatedSize(
       key: const ValueKey<String>('srs-answer-bar'),
       duration: fushiMotionDuration(context, FushiMotion.short),
@@ -3483,8 +3518,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: FushiDesignTokens.of(context).spacing.gap,
         children: <Widget>[
-          if (inlineEdit && detail != null) ...<Widget>[
+          if (inlineEdit && detail != null)
             SrsReviewEditBar(
               hasSelection: (_editSelection?.key ?? '').isNotEmpty,
               enabled: !_busy,
@@ -3497,15 +3533,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
                   ? () => unawaited(_speakSelection())
                   : null,
             ),
-            SizedBox(height: FushiDesignTokens.of(context).spacing.gap),
-          ],
-          if (guide) ...<Widget>[
+          if (guide)
             SrsRatingGuide(
               twoButtons: ref.watch(srsReviewHideHardEasyProvider),
             ),
-            SizedBox(height: FushiDesignTokens.of(context).spacing.gap),
-          ],
-          rating,
+          if (showRating) _buildRatingRow(context),
         ],
       ),
     );
@@ -3737,11 +3769,15 @@ class SrsSwipeHint {
     required this.offset,
     required this.progress,
     required this.action,
+    this.interval = '',
   });
 
   final Offset offset;
   final double progress;
   final SrsReviewGestureAction action;
+
+  /// 评分动作的下次间隔；不是评分 / 不显示间隔为空串。
+  final String interval;
 
   bool get committed => progress >= 1;
 
@@ -3750,10 +3786,11 @@ class SrsSwipeHint {
       other is SrsSwipeHint &&
       other.offset == offset &&
       other.progress == progress &&
-      other.action == action;
+      other.action == action &&
+      other.interval == interval;
 
   @override
-  int get hashCode => Object.hash(offset, progress, action);
+  int get hashCode => Object.hash(offset, progress, action, interval);
 }
 
 /// 卡面跟手：滑动途中按拖动位移的一部分平移卡面，松手 / 作废时弹回（[FushiMotion.release]）。
@@ -4061,6 +4098,14 @@ class _SrsSwipeHintBadgeState extends State<SrsSwipeHintBadge> {
                 context,
               ).textTheme.titleMedium?.copyWith(color: colors.foreground),
             ),
+            if (h.interval.isNotEmpty)
+              Text(
+                h.interval,
+                key: const ValueKey<String>('srs-swipe-hint-interval'),
+                style: Theme.of(
+                  context,
+                ).textTheme.labelLarge?.copyWith(color: colors.foreground),
+              ),
           ],
         ),
       ),

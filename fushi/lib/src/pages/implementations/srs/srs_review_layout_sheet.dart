@@ -60,6 +60,10 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
     final bool inlineEdit = ref.watch(srsReviewInlineEditProvider);
     final bool floating = ref.watch(srsReviewChromeFloatingProvider);
     final bool hideHardEasy = ref.watch(srsReviewHideHardEasyProvider);
+    final bool hideRatingBar = ref.watch(srsReviewHideRatingBarProvider);
+    final bool ratingBarHideable = ref.watch(
+      srsReviewRatingBarHideableProvider,
+    );
     final double volume = ref.watch(srsReviewVolumeProvider);
     final SrsReviewImageSize imageSize = ref.watch(srsReviewImageSizeProvider);
     // 「左 / 右」按视觉方向标：RTL 下行首在右边。
@@ -141,6 +145,23 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             subtitle: t.srs_review_hide_hard_easy_hint,
             value: hideHardEasy,
             onChanged: (bool v) => prefs.setSrsReviewHideHardEasy(v),
+          ),
+          // 手势评不了「重来 / 良好」时不能打开（藏了就没法评分）；开着之后手势被清掉，
+          // 开关留着能关，按钮已经自己回来了。
+          AdaptiveSettingsSwitchRow(
+            key: const ValueKey<String>('srs-review-layout-hide-rating-bar'),
+            title: t.srs_review_hide_rating_bar,
+            subtitle: ratingBarHideable
+                ? t.srs_review_hide_rating_bar_hint
+                : t.srs_review_hide_rating_bar_needs_gestures(
+                    gestures: t.srs_review_gestures_title,
+                    again: t.srs_rating_again,
+                    good: t.srs_rating_good,
+                  ),
+            value: hideRatingBar,
+            onChanged: ratingBarHideable || hideRatingBar
+                ? (bool v) => prefs.setSrsReviewHideRatingBar(v)
+                : null,
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-floating-top-bar'),
