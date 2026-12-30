@@ -3,9 +3,15 @@ import 'dart:typed_data';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart'
+    show sentenceTtsAppliesTo;
 import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show MiningMosaicRegion, SubtitleTrackTexts;
+    show
+        AnkiMiningContext,
+        AnkiMiningSource,
+        MiningMosaicRegion,
+        SubtitleTrackTexts;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
@@ -256,6 +262,37 @@ void main() {
       );
       expect(req.providedCoverBytes, [1, 2, 3]);
       expect(req.requireAudio, false, reason: '截图卡本就无音频，不算失败');
+      expect(req.source, AnkiMiningSource.video);
+      expect(
+        sentenceTtsAppliesTo(
+          AnkiMiningContext(sentence: req.sentence, source: req.source),
+        ),
+        isFalse,
+        reason: '视频帧来源不拿例句 TTS 顶替',
+      );
+    });
+
+    test('普通网页手动框选区域截图（pageOrigin=true）：不标成 video，允许例句 TTS 兜底', () {
+      final req = buildImmersionRequest(
+        ImmersionMinePayload(
+          fields: const {'expression': '正道'},
+          sentence: '正道ではなく邪道',
+          screenshotBytes: Uint8List.fromList([1, 2, 3]),
+          pageOrigin: true,
+        ),
+        const ImmersionCaptureResult(),
+        audioExpected: false,
+      );
+      expect(req.providedCoverName, 'web_shot.jpg');
+      expect(req.source, isNull);
+      expect(req.requireAudio, isFalse);
+      expect(
+        sentenceTtsAppliesTo(
+          AnkiMiningContext(sentence: req.sentence, source: req.source),
+        ),
+        isTrue,
+        reason: '普通网页框选截图没有原声，应允许例句 TTS 兜底',
+      );
     });
 
     test('扩展带上来的页面标题优先于任何回落', () {

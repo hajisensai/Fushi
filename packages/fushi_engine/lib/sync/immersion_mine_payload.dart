@@ -24,6 +24,7 @@ class ImmersionMinePayload {
     this.clipSourcePlayurlBody,
     this.clipSourcePart,
     this.screenshotBytes,
+    this.pageOrigin = false,
     this.clipBytes,
     this.clipDurationMs,
     this.clipAnchorMs,
@@ -78,6 +79,10 @@ class ImmersionMinePayload {
   /// 分 P / 分集号，1 基（bilibili URL 的 `?p=`）。缺省视作第 1 P。
   final int? clipSourcePart;
   final Uint8List? screenshotBytes;
+
+  /// true = 查词来自普通网页正文（如框选区域截图），并非视频帧/录屏片段；不按视频来源
+  /// 打标，也不拦例句 TTS 兜底。
+  final bool pageOrigin;
 
   /// TODO-1000：浏览器扩展在播放中录到的字幕片段（webm/mp4 字节，DRM 需关硬件加速才非黑）。
   /// 非空时服务端用 ffmpeg 转 GIF + 抽音频 → 组卡（Netflix 唯一「不回放」的 GIF 路径）。
@@ -158,6 +163,7 @@ class ImmersionMinePayload {
       // 截图 / clip 是**可选媒体**：base64 坏了就当没这个媒体（降级到截图/文本卡），
       // 绝不 throw 把整张卡 400 掉——只有 fields 缺失才是真正的坏请求。
       screenshotBytes: _tryDecodeBase64(json['screenshotBase64']),
+      pageOrigin: json['pageOrigin'] == true,
       clipBytes: _tryDecodeBase64(json['clipBase64']),
       clipDurationMs: (json['clipDurationMs'] as num?)?.round(),
       clipAnchorMs: (json['clipAnchorMs'] as num?)?.round(),

@@ -83,6 +83,7 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
     sourceUrl: sourceUrl,
     // YouTube 从流里裁画面，不用页面解码帧。
     screenshotBytes: youtubeId == null ? screenshot : null,
+    pageOrigin: body['pageOrigin'] == true,
     youtubeVideoId: youtubeId,
     cueStartMs: cueStartMs,
     mineAtMs: ms(body['mineAtMs']),

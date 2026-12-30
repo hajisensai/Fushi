@@ -186,6 +186,15 @@ ImmersionMiningRequest buildImmersionRequest(
   // 一张 B 站的卡标着 netflix——与该命名的用途正相反。判据取 Netflix 那条路**独有**的两个
   // 字段：录制片段字节、或扩展上报的 netflixVideoId；两者皆无即非 Netflix 来源。
   final bool fromNetflix = immersionPayloadFromNetflix(p);
+  final Uint8List? audio = useCapture ? cap.audioBytes : null;
+  // 普通网页正文手动框选截图（pageOrigin 且无录制片段/音轨）：不是视频来源，不打 video
+  // 标签，也不阻断例句 TTS 兜底。
+  final bool pageRegion =
+      p.pageOrigin &&
+      !fromNetflix &&
+      !coverFromCapture &&
+      audio == null &&
+      p.clipBytes == null;
   final String origin = fromNetflix ? 'netflix' : 'web';
   // BUG-1416：三种封面各自的名字（Anki 按扩展名判 MIME），分开命名——媒体库里一眼看得出
   // 这张卡的封面是哪条路产出的。片段里抽的静态帧跟随 [ImmersionCaptureResult.stillFormat]
@@ -197,7 +206,6 @@ ImmersionMiningRequest buildImmersionRequest(
       : coverFromCapture
       ? '${origin}_frame.${cap.stillFormat.fileExtension}'
       : '${origin}_shot.jpg';
-  final Uint8List? audio = useCapture ? cap.audioBytes : null;
   return ImmersionMiningRequest(
     fields: p.fields,
     mediaSource: null,
@@ -224,7 +232,7 @@ ImmersionMiningRequest buildImmersionRequest(
     // 老版扩展/标题为空时触发。
     documentTitle: p.documentTitle ?? (fromNetflix ? 'Netflix' : 'Web'),
     sourceUrl: p.sourceUrl,
-    source: AnkiMiningSource.video,
+    source: pageRegion ? null : AnkiMiningSource.video,
     imageMode: imageMode,
     providedCoverBytes: cover,
     // 扩展名跟随**实际产出格式**，不是用户所选：编码器缺失时捕获内部已降级 GIF，按所选
