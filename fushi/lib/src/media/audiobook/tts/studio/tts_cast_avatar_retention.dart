@@ -15,10 +15,10 @@ import 'package:fushi_core/entity_write_gate.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
+import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/metadata/undo_backup_retention.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
     show BookMood;
-import 'package:fushi/src/utils/cover_image.dart' show evictLocalCoverCache;
 
 /// 换下来的头像图片留多久。
 const Duration kTtsCastAvatarUndoRetention = Duration(days: 30);
@@ -76,7 +76,8 @@ class TtsCastAvatarRetention {
   Future<T> _locked<T>(String avatar, Future<T> Function() body) =>
       _writes.run(p.normalize(p.join(dir.absolute.path, avatar)), body);
 
-  Future<String> _backUp(File file) async {
+  /// 留一份 [file] 的备份，返回备份名；[keep] 时原件不动（随后由新图原子替换），否则移走。
+  Future<String> _backUp(File file, {bool keep = false}) async {
     await _undoDir.create(recursive: true);
     await pruneUndoBackups(
       _undoDir,
@@ -85,7 +86,8 @@ class TtsCastAvatarRetention {
     );
     final String name =
         '${DateTime.now().microsecondsSinceEpoch}_${p.basename(file.path)}';
-    await file.rename(p.join(_undoDir.path, name));
+    final String to = p.join(_undoDir.path, name);
+    await (keep ? file.copy(to) : file.rename(to));
     return name;
   }
 
@@ -150,17 +152,14 @@ class TtsCastAvatarRetention {
     final File? old = ttsCastAvatarFile(dir, name);
     if (png == null && old == null) return null;
     final String path = p.join(dir.path, name);
-    final File tmp = File('$path.tmp');
-    if (png != null) await tmp.writeAsBytes(png, flush: true);
-    final String? backup;
-    try {
-      backup = old == null ? null : await _backUp(old);
-    } on FileSystemException {
-      if (png != null) await tmp.delete();
-      rethrow;
+    final String? backup = old == null
+        ? null
+        : await _backUp(old, keep: png != null);
+    if (png != null) {
+      await MediaCoverService.applyCoverBytes(bytes: png, destPath: path);
+    } else {
+      await MediaCoverService.applyCoverRemoval(destPath: path);
     }
-    if (png != null) await tmp.rename(path);
-    await evictLocalCoverCache(path);
     return TtsCastReactionChange(
       avatar: avatar,
       mood: mood,
@@ -184,11 +183,12 @@ class TtsCastAvatarRetention {
         if (backup != null && old == null) return false;
         final String path = p.join(dir.path, name);
         if (old != null) {
-          await old.rename(path);
+          await MediaCoverService.applyCoverFile(source: old, destPath: path);
+          await old.delete();
         } else {
           await now?.delete();
+          await MediaCoverService.applyCoverRemoval(destPath: path);
         }
-        await evictLocalCoverCache(path);
         return true;
       });
 }
