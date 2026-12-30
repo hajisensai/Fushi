@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T16:21:21Z",
+ "generatedAt": "2026-12-30T16:37:41Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "316c4605c21bb7305ed770a0776576f4fcc02c21",
-  "seq": 40693
+  "sha": "7b95193c6e4b4c1ea3ccf80641d50221380b2c10",
+  "seq": 40695
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "316c4605c21bb7305ed770a0776576f4fcc02c21",
-  "headSeq": 40693,
+  "headSha": "7b95193c6e4b4c1ea3ccf80641d50221380b2c10",
+  "headSeq": 40695,
   "prs": [
+   6032,
    6030,
    6028,
    6020,
@@ -266,15 +267,15 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52789239245"
    },
    "windows": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
    }
   }
@@ -494,6 +495,15 @@
    "mergedAt": "2026-12-30T16:14:22Z",
    "additions": 1685,
    "deletions": 221,
+   "labels": []
+  },
+  "6032": {
+   "number": 6032,
+   "title": "功能黑名单：登记三条永远不做，移除一条",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T16:32:30Z",
+   "additions": 3,
+   "deletions": 1,
    "labels": []
   }
  }
