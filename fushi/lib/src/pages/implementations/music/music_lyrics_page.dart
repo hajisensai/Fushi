@@ -651,11 +651,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     super.initState();
     listenTo(_engine, _onEngine);
     listenTo(_musicSession, _onSessionCover);
-    // 生成字幕写进当前这首（任务常在页面打开期间或之后才结束）：重新解析显示它。
+    // 生成字幕写进当前这首（任务常在页面打开期间或之后才结束）、或控制通道换了它的歌词
+    // 来源：重新解析显示它。原来的循环行号对不上了（同 [_afterSourceChanged]）。
     ownSubscription(
       _service.generatedUpdates.listen((String uid) {
         final MusicPlayItem? item = _engine.current;
         if (!mounted || item == null || uid != item.trackUid) return;
+        if (_loopLines != null) unawaited(_engine.setAbLoop(null));
         unawaited(_load(item));
       }),
     );

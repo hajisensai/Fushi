@@ -6,6 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:path/path.dart' as p;
@@ -99,6 +100,8 @@ class LyricVisualizerAssetStore {
   }
 
   /// 把 [sources] 复制进包（不认识的扩展名跳过；超出 [maxFiles] 的丢掉）。返回新复制的文件。
+  /// 文件名先独占建出来再写内容：界面与控制通道同时导入也不会写到同一个名字上盖掉已有的图。
+  /// 中途失败（盘满 / 读不了）删掉这次已复制的再抛出，不留半批。
   Future<List<File>> importFiles(
     String style,
     String pack,
@@ -115,23 +118,102 @@ class LyricVisualizerAssetStore {
       if (n != null && n >= seq) seq = n + 1;
     }
     final List<File> added = <File>[];
-    for (final String src in sources) {
-      if (next >= maxFiles) break;
-      final String ext = p.extension(src).toLowerCase();
-      if (!kLyricVisualizerAssetExtensions.contains(ext)) continue;
-      final File source = File(src);
-      if (!source.existsSync()) continue;
-      final String base = p
-          .basenameWithoutExtension(src)
-          .replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
-      final String name =
-          '${seq.toString().padLeft(4, '0')}_${base.isEmpty ? 'image' : base}$ext';
-      added.add(await source.copy(p.join(dir.path, name)));
-      seq++;
-      next++;
+    try {
+      for (final String src in sources) {
+        if (next >= maxFiles) break;
+        final String ext = p.extension(src).toLowerCase();
+        if (!kLyricVisualizerAssetExtensions.contains(ext)) continue;
+        final File source = File(src);
+        if (!source.existsSync()) continue;
+        final String base = p
+            .basenameWithoutExtension(src)
+            .replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
+        final (File target, int used) = await _claimName(
+          dir,
+          seq,
+          '${base.isEmpty ? 'image' : base}$ext',
+        );
+        added.add(target);
+        await _writeInto(target, source);
+        seq = used + 1;
+        next++;
+      }
+    } on FileSystemException {
+      for (final File f in added) {
+        if (f.existsSync()) await f.delete();
+      }
+      rethrow;
     }
     if (added.isNotEmpty) _changed();
     return added;
+  }
+
+  /// 从序号 [seq] 起独占建一个还没人用的 `序号_[suffix]`，返回它与用掉的序号。
+  static Future<(File, int)> _claimName(
+    Directory dir,
+    int seq,
+    String suffix,
+  ) async {
+    for (int n = seq; ; n++) {
+      final File f = File(
+        p.join(dir.path, '${n.toString().padLeft(4, '0')}_$suffix'),
+      );
+      try {
+        return (await f.create(exclusive: true), n);
+      } on PathExistsException {
+        continue;
+      }
+    }
+  }
+
+  /// 把 [source] 的内容写进已经占住的 [target]。不用 `File.copy`：让它去替换一个已存在的目标，
+  /// Windows 上两批同时导入时实测会失败。
+  static Future<void> _writeInto(File target, File source) async {
+    final RandomAccessFile out = await target.open(mode: FileMode.writeOnly);
+    try {
+      await for (final List<int> chunk in source.openRead()) {
+        await out.writeFrom(chunk);
+      }
+    } finally {
+      await out.close();
+    }
+  }
+
+  /// 图片内容的摘要（撤销导入时认「还是那次复制进来的样子」）。
+  static Future<String> digestOf(File file) async =>
+      (await sha256.bind(file.openRead()).first).toString();
+
+  /// 撤销一次导入：[digests]（文件名 → 导入时的 [digestOf]）里内容没变、也没被设过摆放的删掉，
+  /// 其余留着；已经不在的不算。返回删掉与留下的文件名。[removeEmptyPack]：包是那次导入新建的，
+  /// 删空了就连目录一起去掉。
+  Future<({List<String> removed, List<String> kept})> removeImported(
+    String style,
+    String pack,
+    Map<String, String> digests, {
+    required bool removeEmptyPack,
+  }) async {
+    final Directory dir = packDir(style, pack);
+    final Map<String, Object?> placed = await _readPlacements(dir);
+    final List<String> removed = <String>[];
+    final List<String> kept = <String>[];
+    for (final MapEntry<String, String> e in digests.entries) {
+      if (p.basename(e.key) != e.key) {
+        throw ArgumentError.value(e.key, 'digests', 'not a plain file name');
+      }
+      final File f = File(p.join(dir.path, e.key));
+      if (!f.existsSync()) continue;
+      if (placed.containsKey(e.key) || await digestOf(f) != e.value) {
+        kept.add(e.key);
+        continue;
+      }
+      await f.delete();
+      removed.add(e.key);
+    }
+    if (removeEmptyPack && dir.existsSync() && await dir.list().isEmpty) {
+      await dir.delete();
+    }
+    if (removed.isNotEmpty) _changed();
+    return (removed: removed, kept: kept);
   }
 
   /// 删一张图（只认包目录里的文件，防误删别处）；它的摆放记录一起删。
