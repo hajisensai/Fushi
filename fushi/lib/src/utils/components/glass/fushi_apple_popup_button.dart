@@ -242,14 +242,19 @@ class FushiApplePopUpButtonFace extends StatelessWidget {
         top: multiline ? (desktop ? 3 * k : 6) : (desktop ? 1.5 * k : 2),
         bottom: multiline ? (desktop ? 3 * k : 6) : (desktop ? 1.5 * k : 2),
       ),
-      alignment: expand
-          ? AlignmentDirectional.centerStart
-          : AlignmentDirectional.center,
       decoration: BoxDecoration(
         color: paintFill ? fillOf(context, active: active) : null,
         borderRadius: FushiAppleRadii.of(context).capsuleRadius,
       ),
-      child: row,
+      // 高度贴着内容（不低于 minHeight）：父级只给上限时 Container 的 alignment 会把
+      // 按钮撑到整块可用高度，菜单要让开它就没有地方放了。
+      child: Align(
+        alignment: expand
+            ? AlignmentDirectional.centerStart
+            : AlignmentDirectional.center,
+        heightFactor: 1,
+        child: row,
+      ),
     );
   }
 }

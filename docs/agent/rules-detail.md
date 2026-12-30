@@ -16,7 +16,7 @@
 
 - **默认 Fushi 外观用自绘实色件与流体菜单（维护者 2026-12-24 拍板，pr5496 选 a，PR #5496）**：此前「公共组件 = M3E 分支 + Cupertino 分支」里，默认外观的开关 / 滑条 / 分段 / 菜单是 M3E 件；现在默认 Fushi 外观改为：
   - 开关 / 滑条 / 分段 = `fushi/lib/src/utils/components/fushi_solid_controls.dart` 的 `FushiSolidSwitch` / `FushiSolidSlider` / `FushiSolidSegments`（主题色、实色、不用液态玻璃），外层行为与 Apple 同一份（`fushi_glass_toggles.dart`）；播放器音量滑条同样如此。
-  - 菜单与下拉 = 从触发按钮里长出、收回时并回按钮的流体菜单，恒为不透明实色。
+  - 菜单与下拉 = 流体菜单，恒为不透明实色，从触发按钮旁边长出、收回到同一条边。任何弹层都不许挡住触发它的按钮（用户 2026-12-29「全局都不应该挡住的」，取代 12-22 的「按钮原位变成菜单」）：隔 8，先下后上再左右，仍放不下就限高滚动；工具条 / 播放条里的按钮让开整条（`FushiMenuClearance`）。位置只由 `fushiMenuPlacement` 决定，三种外观同一条规则，守卫 `fushi_menu_clear_of_trigger_test.dart`。
   - 列表行、分组卡、输入框、对话框结构与 Apple 共用，只保留主题色当强调色；导航、栏、按钮仍按 `isGlassDesign` 分两套。
   - **例外：墨水屏一律仍走 M3E**（不挂动画、可读性调校都在 M3E 组件上）；读不到 Fushi 主题扩展的裸 `ThemeData` 同样按 M3E。判据只有 `usesAppleControls` / `usesFluidMenu` / `usesAppleContentLayer`（`fushi/lib/src/utils/adaptive/adaptive_platform.dart`），不另写。
   - **不许丢的裁字规矩**：这些控件与 Apple 件一样随系统字号长高、只给最小高；分段单行放不下先折两行（不拆词）、仍放不下才横向滚动，不许定高裁字或省略（`shared_components_text_clipping_matrix_test.dart`、`fushi_solid_segments_text_scale_test.dart`）。带倒计时的确认框按整段倒计时里最宽的文字定排布，归零时按键不移位（`fushi_confirm_countdown_alert_layout_test.dart`）。

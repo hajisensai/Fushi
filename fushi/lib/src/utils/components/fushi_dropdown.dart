@@ -307,7 +307,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
   }
 
   /// Apple 路径：触发器原样（[_trigger]），点开推 [showFushiMenu] 的菜单
-  /// 路由——触发器下方 6px、至少与触发器同宽、从触发器变形展开；焦点落在
+  /// 路由——在触发器旁边、至少与触发器同宽、不挡住它；焦点落在
   /// 当前项，方向键 / 手柄 D-pad 在项间移动，A / Enter 选中，B / Esc 关闭并
   /// 把焦点还给触发器。
   Widget _appleMenuTrigger(BuildContext context) {

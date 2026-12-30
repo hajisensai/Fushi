@@ -39,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -1273,31 +1274,18 @@ class FushiDialog extends StatelessWidget {
 //
 // 两套设计系统同一条定位规则（showFushiMenu / FushiPopupMenuButton /
 // FushiOverflowMenu / 各下拉都走这里）：
-// - 菜单在触发器**下方 6px** 展开、起始缘对齐触发器起始缘（RTL 对齐右缘），
-//   宽度不小于触发器（不超过各自的最大宽度）；**不再盖住触发器**（Material
-//   PopupMenuButton 默认 over 会把菜单顶对齐按钮顶）；
-// - 下方放不下就翻到上方（同样 6px）；水平越界向内平移；距屏幕 / 窗口边至少
-//   8px（再让开系统安全区与软键盘）；两侧都放不下时限高、菜单内滚动。
-// - 右键菜单这类「点」锚（≤2px）不留间距，左上角落在点上。
-// 动效：Apple = liquid_glass_widgets `GlassMenu` 的原生形变（水滴拉出、液态脖子、
-// 文字随面板缩放聚焦、收回时按钮被顶一下），菜单从按钮处长出并盖住按钮（iOS 27
-// 同）；上面的 6px 间距只用于 MD3 与减弱动态效果。见 [FushiGlassMenu]。
-// MD3 = 淡入 + 从锚定边向外的下拉展开（翻到上方时自下而上）。
+// - 放在触发器哪一侧只由 [fushiMenuPlacement] 定（下 → 上 → 左右 → 限高滚动），
+//   **任何情况都不盖住触发器**；宽度不小于触发器（不超过各自的最大宽度）；距屏幕 /
+//   窗口边至少 8px（再让开系统安全区与软键盘）。
+// - 右键菜单这类「点」锚（≤2px）不留间距，角落在点上。
+// 动效：两套设计 = liquid_glass_widgets `GlassMenu` 的形变，从触发器外侧那条边长出、
+// 收回到那条边，按钮全程可见。见 [FushiGlassMenu]。
+// 墨水屏 = 从锚定边向外展开的 Material 菜单面。
 // 系统「减少动态效果」与墨水屏（fushiMotionEnabled）下直接出现。
 // ---------------------------------------------------------------------------
 
-/// 菜单与触发器之间的间距。
-const double _kMenuAnchorGap = 6;
-
 /// 菜单与屏幕 / 窗口边（安全区内）的最小距离。
 const double _kMenuScreenMargin = 8;
-
-/// 限高滚动时菜单至少保留的高度：锚点上下都只剩一条缝时不硬塞进缝里，
-/// 改为在安全区内平移（允许压住触发器），避免菜单只剩一两行。
-const double _kMenuMinScrollHeight = 120;
-
-/// 尺寸 ≤ 这个值的锚视为「点」（右键 / 长按位置），不留间距、不变形圆角。
-const double _kMenuPointAnchorExtent = 2;
 
 /// MD3 菜单默认时长（调用方给了 popUpAnimationStyle 就用调用方的）：M3E
 /// fast spatial 弹簧展开（[fushiM3eMenuAnimationStyle]）。
@@ -1348,14 +1336,14 @@ Offset fushiMenuOverlayLocalPosition(
   Offset globalPosition,
 ) => _menuOverlayBox(context)?.globalToLocal(globalPosition) ?? globalPosition;
 
-/// 以渲染盒 [box] 为锚的菜单位置：默认整块盒子矩形（菜单在其下方 6px 展开、至少
+/// 以渲染盒 [box] 为锚的菜单位置：默认整块盒子矩形（菜单在它旁边展开、至少
 /// 与它同宽）；[rect] 给出盒内的一块子矩形（如只取底边 / 右缘）时以它为锚。
 PopupMenuPositionBuilder fushiMenuBoxPosition(
   RenderBox box, {
   Rect Function(Size size)? rect,
 }) => _boxPosition(() => box, rect);
 
-/// 以 [anchor] 的渲染盒为锚的菜单位置（整块触发器矩形，菜单在其下方 6px
+/// 以 [anchor] 的渲染盒为锚的菜单位置（整块触发器矩形，菜单在它旁边
 /// 展开、至少与它同宽）。下拉 / 自定义触发器调 [showFushiMenu] 时用它；[rect]
 /// 同 [fushiMenuBoxPosition]。
 PopupMenuPositionBuilder fushiMenuAnchorPosition(
@@ -1520,9 +1508,8 @@ Future<T?> showFushiMenu<T>({
       returnFocus is! FocusScopeNode;
   final _FushiMenuRoute<T> route = _FushiMenuRoute<T>(
     apple: apple,
-    triggerHost: apple
-        ? FushiMenuTriggerRef.of(context.findRenderObject())
-        : null,
+    triggerBox: FushiMenuTriggerHost.of(context.findRenderObject()),
+    region: FushiMenuClearance.of(context),
     focusItemOnOpen: keyboardOpened,
     positionBuilder: positionBuilder,
     items: items,
@@ -1572,7 +1559,8 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
     with FushiGlassMenuRouteMixin<T> {
   _FushiMenuRoute({
     required this.apple,
-    required this.triggerHost,
+    required this.triggerBox,
+    required this.region,
     required this.focusItemOnOpen,
     required this.positionBuilder,
     required this.items,
@@ -1598,8 +1586,11 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
   @override
   bool get usesGlassMenu => apple;
 
-  /// Apple：菜单从哪枚按钮长出来（null = 锚点不是按钮，菜单从零长出）。
-  final FushiMenuTriggerRef? triggerHost;
+  /// 打开菜单的那枚按钮的外壳（单按钮胶囊是整枚胶囊）；null = 锚点不是按钮。
+  final RenderBox? triggerBox;
+
+  /// 按钮所在的工具条，菜单整条让开。
+  final RenderBox? region;
 
   /// 打开时是否把焦点落进菜单项（当前项，否则第一项）。
   final bool focusItemOnOpen;
@@ -1703,7 +1694,6 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
   void dispose() {
     // Navigator 整体销毁时路由只 dispose、不 didComplete：这里兜住，登记不泄漏。
     _releasePresence();
-    triggerHost?.release();
     _progress?.dispose();
     _opacity?.dispose();
     super.dispose();
@@ -1721,8 +1711,8 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
         final RelativeRect relative = positionBuilder(context, box);
         final Rect anchor = relative.toRect(Offset.zero & box.biggest);
         final bool point =
-            anchor.width <= _kMenuPointAnchorExtent &&
-            anchor.height <= _kMenuPointAnchorExtent;
+            anchor.width <= kFushiMenuPointExtent &&
+            anchor.height <= kFushiMenuPointExtent;
         if (apple) {
           return capturedThemes.wrap(
             _FushiGlassMenuPage<T>(
@@ -1757,6 +1747,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
         );
         return _FushiMenuLayout(
           anchor: anchor,
+          region: fushiMenuRectIn(region, _menuOverlayBox(context)),
           progress: _progress!,
           textDirection: Directionality.of(context),
           safeArea: safeArea,
@@ -1787,24 +1778,17 @@ class _FushiGlassMenuPage<T> extends StatefulWidget {
 }
 
 class _FushiGlassMenuPageState<T> extends State<_FushiGlassMenuPage<T>> {
-  /// 锚点就是那枚按钮时的宿主与它的矩形。
-  FushiMenuTriggerRef? _host;
   late final Rect _origin = _resolveOrigin();
 
   Rect _resolveOrigin() {
     final Rect anchor = widget.anchor;
-    final RenderFushiMenuTriggerHost? host = widget.route.triggerHost?.host;
-    final RenderBox? overlay = _menuOverlayBox(context);
-    if (host != null && host.attached && host.hasSize && overlay != null) {
-      final Rect rect = MatrixUtils.transformRect(
-        host.getTransformTo(overlay),
-        Offset.zero & host.size,
-      );
-      // 调用方锚在按钮的一条边上（rect 参数）时不算从按钮长出。
-      if (fushiRectOverlap(rect, anchor) >= 0.6) {
-        _host = widget.route.triggerHost;
-        return rect;
-      }
+    final Rect? button = fushiMenuRectIn(
+      widget.route.triggerBox,
+      _menuOverlayBox(context),
+    );
+    // 调用方锚在按钮的一条边上（rect 参数）时以那条边为准。
+    if (button != null && fushiRectOverlap(button, anchor) >= 0.6) {
+      return button;
     }
     // 右键点：库要一个有尺寸的起点。
     return anchor.topLeft &
@@ -1831,7 +1815,7 @@ class _FushiGlassMenuPageState<T> extends State<_FushiGlassMenuPage<T>> {
             child: FushiGlassMenu(
               route: route,
               focusFirst: route.requestFocus && route.focusItemOnOpen,
-              host: () => _host,
+              region: () => route.region,
               constraints: route.constraints,
               minWidth: widget.minWidth,
               semanticLabel: route.semanticLabel,
@@ -1855,6 +1839,7 @@ class _FushiGlassMenuPageState<T> extends State<_FushiGlassMenuPage<T>> {
 class _FushiMenuLayout extends MultiChildRenderObjectWidget {
   const _FushiMenuLayout({
     required this.anchor,
+    required this.region,
     required this.progress,
     required this.textDirection,
     required this.safeArea,
@@ -1862,6 +1847,7 @@ class _FushiMenuLayout extends MultiChildRenderObjectWidget {
   });
 
   final Rect anchor;
+  final Rect? region;
   final Animation<double> progress;
   final TextDirection textDirection;
   final EdgeInsets safeArea;
@@ -1870,6 +1856,7 @@ class _FushiMenuLayout extends MultiChildRenderObjectWidget {
   _RenderFushiMenuLayout createRenderObject(BuildContext context) {
     return _RenderFushiMenuLayout(
       anchor: anchor,
+      region: region,
       progress: progress,
       textDirection: textDirection,
       safeArea: safeArea,
@@ -1883,6 +1870,7 @@ class _FushiMenuLayout extends MultiChildRenderObjectWidget {
   ) {
     renderObject
       ..anchor = anchor
+      ..region = region
       ..progress = progress
       ..textDirection = textDirection
       ..safeArea = safeArea;
@@ -1897,10 +1885,12 @@ class _RenderFushiMenuLayout extends RenderBox
         RenderBoxContainerDefaultsMixin<RenderBox, _FushiMenuLayoutParentData> {
   _RenderFushiMenuLayout({
     required Rect anchor,
+    required Rect? region,
     required Animation<double> progress,
     required TextDirection textDirection,
     required EdgeInsets safeArea,
   }) : _anchor = anchor,
+       _region = region,
        _progress = progress,
        _textDirection = textDirection,
        _safeArea = safeArea;
@@ -1910,6 +1900,14 @@ class _RenderFushiMenuLayout extends RenderBox
   set anchor(Rect value) {
     if (value == _anchor) return;
     _anchor = value;
+    markNeedsLayout();
+  }
+
+  Rect? get region => _region;
+  Rect? _region;
+  set region(Rect? value) {
+    if (value == _region) return;
+    _region = value;
     markNeedsLayout();
   }
 
@@ -1995,31 +1993,27 @@ class _RenderFushiMenuLayout extends RenderBox
         size.height - _safeArea.bottom - _kMenuScreenMargin,
       ),
     );
-    final bool point =
-        _anchor.width <= _kMenuPointAnchorExtent &&
-        _anchor.height <= _kMenuPointAnchorExtent;
-    final double gap = point ? 0 : _kMenuAnchorGap;
-    final double spaceBelow = safe.bottom - (_anchor.bottom + gap);
-    final double spaceAbove = _anchor.top - gap - safe.top;
-
     content.layout(
       BoxConstraints(maxWidth: safe.width, maxHeight: safe.height),
       parentUsesSize: true,
     );
     Size menu = content.size;
-    final bool fitsBelow = menu.height <= spaceBelow;
-    final bool fitsAbove = menu.height <= spaceAbove;
-    _above = !fitsBelow && (fitsAbove || spaceAbove > spaceBelow);
-    final double room = _above ? spaceAbove : spaceBelow;
-    if (menu.height > room &&
-        room >= math.min(menu.height, _kMenuMinScrollHeight)) {
-      // 两侧都放不下全部：限在较宽裕的一侧，菜单内滚动。
+    final Rect? bar = _region;
+    final GlassAnchorPlacement placed = fushiMenuPlacement(
+      trigger: _anchor,
+      size: menu,
+      bounds: safe,
+      region: bar != null && bar.contains(_anchor.center) ? bar : null,
+    );
+    if (menu.height > placed.maxHeight) {
+      // 哪一侧都放不下全部：限在较宽裕的一侧，菜单内滚动。
       content.layout(
-        BoxConstraints(maxWidth: safe.width, maxHeight: math.max(0, room)),
+        BoxConstraints(maxWidth: safe.width, maxHeight: placed.maxHeight),
         parentUsesSize: true,
       );
       menu = content.size;
     }
+    _above = placed.alignment.y > 0;
     // Apple（有玻璃面板 [_surface]）：锚点在屏幕后半边时面板末端对齐锚点末端、
     // 向内展开（iOS / macOS 菜单从屏幕边上的按钮往里长，不贴着锚点起始边伸出
     // 去再被屏幕边推回）。MD3 维持起始边对齐。
@@ -2029,8 +2023,12 @@ class _RenderFushiMenuLayout extends RenderBox
         ? _anchor.center.dx < safe.center.dx
         : _anchor.center.dx > safe.center.dx;
     final bool alignEnd = rtl != (apple && inTrailingHalf);
-    double x = alignEnd ? _anchor.right - menu.width : _anchor.left;
-    double y = _above ? _anchor.top - gap - menu.height : _anchor.bottom + gap;
+    double x = placed.axis == Axis.horizontal
+        ? placed.edge.left - (placed.alignment.x > 0 ? menu.width : 0)
+        : alignEnd
+        ? _anchor.right - menu.width
+        : _anchor.left;
+    double y = placed.edge.top - (_above ? menu.height : 0);
     x = x.clamp(safe.left, math.max(safe.left, safe.right - menu.width));
     y = y.clamp(safe.top, math.max(safe.top, safe.bottom - menu.height));
     _menuRect = Offset(x, y) & menu;
@@ -2292,7 +2290,7 @@ class _FushiMenuBodyState<T> extends State<_FushiMenuBody<T>>
 /// [PopupMenuButton] 的设计系统分派版。**继承** [PopupMenuButton]，State 也是
 /// [PopupMenuButtonState] 子类——仓库里 `GlobalKey<PopupMenuButtonState<T>>`
 /// + `showButtonMenu()` 的写法（`FushiOverflowMenu`）改名后照常工作。
-/// 两套设计系统的菜单都走 [showFushiMenu]（统一定位：按钮下方 6px、不盖住
+/// 两套设计系统的菜单都走 [showFushiMenu]（统一定位：在按钮旁边、不盖住
 /// 按钮；`position` 的 over / under 不再区分）。MD3 下按钮外观走父类 build；
 /// 玻璃下按钮是玻璃按钮（`color` / `shape` / `elevation` 这类 MD3 表面参数在
 /// 玻璃菜单里不生效）。
@@ -2720,10 +2718,10 @@ class FushiMenuAnchor extends StatelessWidget {
       controller: controller,
       childFocusNode: childFocusNode,
       style: style,
-      // 与 showFushiMenu 同一条定位：菜单在锚下方 6px（翻到上方时 MenuAnchor
-      // 自己把这 6px 镜像到上方）；调用方显式给了非零偏移就照用。
+      // 与 showFushiMenu 同一条定位：菜单在锚下方 [kFushiMenuGap]（翻到上方时 MenuAnchor
+      // 自己把这段间距镜像到上方）；调用方显式给了非零偏移就照用。
       alignmentOffset: alignmentOffset == null || alignmentOffset == Offset.zero
-          ? const Offset(0, _kMenuAnchorGap)
+          ? const Offset(0, kFushiMenuGap)
           : alignmentOffset,
       reservedPadding: reservedPadding,
       layerLink: layerLink,
