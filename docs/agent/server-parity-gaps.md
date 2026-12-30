@@ -316,9 +316,6 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `music.lyrics.theme.get` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
 | `music.lyrics.theme.set` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
 | `music.playlist.sort` | 未接 | 服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列 |
-| `settings.ai.route.list` | 未接 | 服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端接入选择机制一起做 |
-| `settings.ai.route.set` | 未接 | 服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端接入选择机制一起做 |
-| `settings.ai.route.clear` | 未接 | 服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端接入选择机制一起做 |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
