@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T15:18:17Z",
+ "generatedAt": "2026-12-30T16:21:21Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "5e87b547a98f9dabb1c6e57cf5eba01b7ccf0c3c",
-  "seq": 40613
+  "sha": "316c4605c21bb7305ed770a0776576f4fcc02c21",
+  "seq": 40693
  },
  "builds": [
   {
@@ -232,9 +232,11 @@
   }
  ],
  "pending": {
-  "headSha": "5e87b547a98f9dabb1c6e57cf5eba01b7ccf0c3c",
-  "headSeq": 40613,
+  "headSha": "316c4605c21bb7305ed770a0776576f4fcc02c21",
+  "headSeq": 40693,
   "prs": [
+   6030,
+   6028,
    6020,
    6018,
    6017,
@@ -244,6 +246,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "316c4605c21bb7305ed770a0776576f4fcc02c21",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on bdb20026b [skip ci]"
+   },
    {
     "sha": "666cdfde455976fdef79f5c9b5221861aa6f3483",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 3c182b412 [skip ci]"
@@ -256,19 +262,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52789239245"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
    }
   }
  },
@@ -469,6 +476,24 @@
    "mergedAt": "2026-12-30T14:28:09Z",
    "additions": 32,
    "deletions": 32,
+   "labels": []
+  },
+  "6028": {
+   "number": 6028,
+   "title": "集成：目录季号、断流续传、查词弹窗即时调整、三栏详情页（9 个 PR）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T16:04:10Z",
+   "additions": 114592,
+   "deletions": 59503,
+   "labels": []
+  },
+  "6030": {
+   "number": 6030,
+   "title": "调度器：本机过载、限等测试排队时也叫得来云机（BUG-6903，第 87 代）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T16:14:22Z",
+   "additions": 1685,
+   "deletions": 221,
    "labels": []
   }
  }
