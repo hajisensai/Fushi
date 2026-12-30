@@ -132,6 +132,48 @@ void main() {
     expect(copied, endsWith('结尾'));
   });
 
+  // 同一行里两块不等高：符号只有一行、正文折成好几行，或表格一行里各格行数不同。
+  final String long = 'あ' * 90;
+  for (final (String name, String markdown, String copied)
+      in <(String, String, String)>[
+        ('无序列表', '- $long\n- 乙项', '• $long\n• 乙项'),
+        ('有序列表', '1. $long\n2. 乙项', '1. $long\n2. 乙项'),
+        ('嵌套列表', '- $long\n  - $long\n- 乙项', '• $long\n• $long\n• 乙项'),
+        (
+          '表格右格高',
+          '| 词 | 义 |\n|---|---|\n| 猫 | $long |\n| 犬 | dog |',
+          '词 义\n猫 $long\n犬 dog',
+        ),
+        (
+          '表格左格高',
+          '| 词 | 义 |\n|---|---|\n| $long | cat |\n| 犬 | dog |',
+          '词 义\n$long cat\n犬 dog',
+        ),
+      ]) {
+    testWidgets('窄屏折行后复制，同一行不拆开：$name', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester, markdown);
+      final Finder tall = block(long).first;
+      expect(
+        tester.getSize(tall).height,
+        greaterThan(
+          tester
+                  .getSize(block(name.startsWith('表格') ? '犬' : '乙项').first)
+                  .height *
+              2.5,
+        ),
+        reason: '要折到 3 行以上才测得到',
+      );
+      tester
+          .state<SelectableRegionState>(find.byType(SelectableRegion))
+          .selectAll(SelectionChangedCause.toolbar);
+      await tester.pumpAndSettle();
+      expect(await copySelection(tester), copied);
+    });
+  }
+
   testWidgets('长按选词不崩', (WidgetTester tester) async {
     await pump(tester, '一段可以选中的回复');
     await tester.longPress(block('一段可以选中的回复').first);

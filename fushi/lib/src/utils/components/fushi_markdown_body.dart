@@ -51,7 +51,8 @@ class _FushiMarkdownBodyState extends State<FushiMarkdownBody> {
 }
 
 /// SDK 的选区把各块文字**直接首尾相接**，跨段复制出来是连成一行的。按版面补回分隔：
-/// 下一块在上一块下方 → 换行，同一行（列表符号与正文、表格的单元格）→ 空格。
+/// 下一块从上一块的下边之后才开始 → 换行；上下有重叠就是同一行（列表符号与正文、表格的
+/// 单元格）→ 空格。不能比中心：同一行里正文折成好几行时，中心会落到符号的下面。
 class _BlockSelectionDelegate extends StaticSelectionContainerDelegate {
   @override
   SelectedContent? getSelectedContent() {
@@ -65,7 +66,8 @@ class _BlockSelectionDelegate extends StaticSelectionContainerDelegate {
         Offset.zero & block.size,
       );
       if (previous != null) {
-        out.write(rect.center.dy > previous.bottom ? '\n' : ' ');
+        // 半像素容差：紧挨着的两块换算到屏幕坐标有舍入误差。
+        out.write(rect.top >= previous.bottom - 0.5 ? '\n' : ' ');
       }
       out.write(text);
       previous = rect;
