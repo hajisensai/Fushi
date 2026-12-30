@@ -191,7 +191,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/video/metadata/video_sidecar_writer_test.dart': (
-    sites: 1,
+    sites: 3,
     reason: _fixture,
   ),
   'fushi/test/media/video/subtitle/video_stream_subtitle_audio_test.dart': (
