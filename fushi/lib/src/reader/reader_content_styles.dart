@@ -1428,7 +1428,12 @@ ruby.fushi-hl-$color-ruby-active {
     final String color = customText
         ? '  color: var(--fushi-sentence-audio-text-color) !important;\n'
         : '';
-    return '.fushi-active {\n'
+    // 引擎的 author_styles.js 换掉看不清的作者字色时，当前句让给这里的自定义字色。
+    final String inkOverride = customText
+        ? ':root { --fushi-plain-cue-text-color: '
+              'var(--fushi-sentence-audio-text-color); }\n'
+        : '';
+    return '$inkOverride.fushi-active {\n'
         '$color'
         '  background-color: transparent !important;\n'
         '}';

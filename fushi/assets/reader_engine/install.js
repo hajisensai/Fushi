@@ -41,6 +41,8 @@ install: function(C) {
   if (C.textMap) {
     window.__fushiReaderCore.reconcileTextMap(C, 'document', window.__fushiReaderCore.countDocumentText());
   }
+  // 书自带样式与阅读器设置的协调：要在 mode 首次排版、VN 把正文摘出文档之前。
+  M.author_styles(C, K);
   M.part_ruby_gap(C, K);
   window.__fushiEngineModeModules.forEach(function(run) { run(C, K); });
   window.__fushiInstallShell(C);
