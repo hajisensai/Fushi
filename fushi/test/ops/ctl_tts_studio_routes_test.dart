@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
+    show TtsVoiceScope;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -663,17 +666,23 @@ void main() {
     Map<String, Object?> body,
   ) async {
     final FushiOp op = opOf(spec);
-    final CtlCall call = CtlCall(
-      method: method,
-      path: path,
-      params: op.route.match(path)!,
-      body: body,
+    final OpArgs call = op.parse(
+      CtlCall(
+        method: method,
+        path: path,
+        params: op.route.match(path)!,
+        body: body,
+      ),
     );
-    final Map<String, Object?> before = await op.undo!.capture(call);
+    final Map<String, Object?> before =
+        await op.undo!.capture?.call(call) ?? const <String, Object?>{};
     final Object? result = await op.route.invoke(call);
+    // 与记进操作记录表一致：过一遍 JSON。
     return (
       result: result! as Map<Object?, Object?>,
-      receipt: op.undo!.payloadOf(call, before, result),
+      receipt:
+          jsonDecode(jsonEncode(op.undo!.record(call, before, result).payload))
+              as Map<String, Object?>,
     );
   }
 
@@ -693,7 +702,7 @@ void main() {
       speaker: kTtsUnknown,
       source: TtsCastSource.llm,
     );
-    c.annotatedSections.add(1);
+    c.annotatedSections = <int>{...c.annotatedSections, 1};
   });
 
   Future<Map<Object?, Object?>> annotate([
@@ -826,7 +835,7 @@ void main() {
               speaker: 'Bob',
               source: TtsCastSource.llm,
             );
-            c.annotatedSections.add(2);
+            c.annotatedSections = <int>{...c.annotatedSections, 2};
           }),
         );
       });

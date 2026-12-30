@@ -118,7 +118,7 @@ void main() {
       cast.roster['A'] = const TtsCastCharacter(name: 'A');
       cast.lines['1:0'] = _line('A');
       cast.voices['A'] = 'v1';
-      cast.annotatedSections.add(1);
+      cast.annotatedSections = <int>{...cast.annotatedSections, 1};
       final Map<String, Object?> before = cast.toJson();
       final List<TtsCastChange> changes = recordTtsCastChanges(cast, (
         TtsCast c,
@@ -127,7 +127,7 @@ void main() {
         c.lines['1:0'] = _line('B');
         c.lines['2:0'] = _line('A');
         c.voices.remove('A');
-        c.annotatedSections.add(2);
+        c.annotatedSections = <int>{...c.annotatedSections, 2};
       });
       expect(changes.map((TtsCastChange c) => c.field).toSet(), <String>{
         'roster',
