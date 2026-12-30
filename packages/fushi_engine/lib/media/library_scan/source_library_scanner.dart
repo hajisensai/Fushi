@@ -123,6 +123,7 @@ import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
 import 'package:fushi_engine/media/video/stream_video_spec.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
@@ -924,6 +925,7 @@ class _MangaSourceIdentity {
               verdict.kind == SourceDuplicateKind.sameSource ||
               // 走到这里仍可恢复的只有索引轮（见 [indexOnly]）。
               (restorable != null && restorable.sourceId == null),
+          uid: verdict.uid!,
           path: path,
           rel: rel,
           title: title,
@@ -932,26 +934,36 @@ class _MangaSourceIdentity {
   }
 
   /// [policyFor] 里撞上本来源旧行 / 别处的书、且不可恢复时：本来源旧行认领回索引，
-  /// 别处的书跳过。两种都不导入（返回 null）。
+  /// 别处的书（[uid]）跳过，只记下这个文件就是那一本（[SourceEntryIndex.link]）。两种都不导入
+  /// （返回 null）。
   Future<DuplicatePolicy?> _adoptOrSkip({
     required bool sameSource,
+    required String uid,
     required String path,
     required String rel,
     required String title,
   }) async {
     if (!sameSource) {
+      _link(rel, uid);
       _log('SourceLibraryScanner skip duplicate manga $title ($path)');
       return null;
     }
-    final String? uid = await adoptExistingBookForSource(
+    final String? adopted = await adoptExistingBookForSource(
       db: db,
       sourceId: sourceId,
       proposedTitle: title,
       format: BookFormat.manga,
     );
-    if (uid != null) index.put(rel, uid);
+    if (adopted != null) index.put(rel, adopted);
     _log('SourceLibraryScanner manga already imported: $title ($path)');
     return null;
+  }
+
+  /// 卷 [rel] 就是库里的 [uid]、但本来源没有认领权：记下来并随逐卷落盘写回（用户在扫描途中
+  /// 删掉那一本时也认得出）。每轮重扫都会走到这里，没变就不写。
+  void _link(String rel, String uid) {
+    index.link(rel, uid);
+    _unsavedRels.add(rel);
   }
 
   /// BUG-5569：卷 [path] 已在索引里（本来源早先导进来的那一行），但它的书目录丢了：
@@ -994,6 +1006,7 @@ class _MangaSourceIdentity {
       final String? restoredUid = _restoringUids.remove(path);
       if (restoredUid != null &&
           (await db.getEpubBook(bookKey))?.uid == restoredUid) {
+        _link(relOf(path), restoredUid);
         _log(
           'SourceLibraryScanner restored missing manga content of $bookKey '
           'from $path',
@@ -1339,6 +1352,46 @@ class ScanPlan {
 
   /// 有声书音频可能属于多本书、因而放弃配对的书（宁可漏配）。
   final List<String> ambiguousAudiobookBookPaths;
+
+  /// 去掉 [skipped] 判真的归组单元（用户从库里移除过的，[settleSourceDismissals]）之后的
+  /// 计划。纯音频与没人认领的有声书音频不是库条目，照原样留着。
+  ScanPlan without(bool Function(String path) skipped) => ScanPlan(
+    books: <ScanBookItem>[
+      for (final ScanBookItem i in books)
+        if (!skipped(i.bookPath)) i,
+    ],
+    videos: <ScanVideoItem>[
+      for (final ScanVideoItem i in videos)
+        if (!skipped(i.videoPath)) i,
+    ],
+    playlists: <ScanPlaylistItem>[
+      for (final ScanPlaylistItem i in playlists)
+        if (!skipped(i.playlistPath)) i,
+    ],
+    mangas: <ScanMangaItem>[
+      for (final ScanMangaItem i in mangas)
+        if (!skipped(i.mokuroPath)) i,
+    ],
+    mangaArchives: <ScanMangaArchiveItem>[
+      for (final ScanMangaArchiveItem i in mangaArchives)
+        if (!skipped(i.archivePath)) i,
+    ],
+    mangaFolders: <ScanMangaFolderItem>[
+      for (final ScanMangaFolderItem i in mangaFolders)
+        if (!skipped(i.folderPath)) i,
+    ],
+    blurayDiscs: <ScanBlurayDiscItem>[
+      for (final ScanBlurayDiscItem i in blurayDiscs)
+        if (!skipped(i.discRootPath)) i,
+    ],
+    dvdDiscs: <ScanDvdDiscItem>[
+      for (final ScanDvdDiscItem i in dvdDiscs)
+        if (!skipped(i.discRootPath)) i,
+    ],
+    pureAudioPaths: pureAudioPaths,
+    unclaimedAudiobookUnits: unclaimedAudiobookUnits,
+    ambiguousAudiobookBookPaths: ambiguousAudiobookBookPaths,
+  );
 }
 
 /// 一次来源扫描的可核对摘要。
@@ -1544,6 +1597,8 @@ class _KindScanRun {
     required this.scanRoot,
     required this.entries,
     required this.plan,
+    required this.listedPlan,
+    required this.dismissedPaths,
     required this.prune,
     required this.restoreDissolvedGroups,
     required this.oneShot,
@@ -1554,7 +1609,15 @@ class _KindScanRun {
   final SourceFileSystem files;
   final String scanRoot;
   final List<SourceFileEntry> entries;
+
+  /// 要导入的计划：已去掉用户从库里移除过的单元。
   final ScanPlan plan;
+
+  /// 列目录划出的整份计划（含用户移除过的）：只用来判「磁盘上现存什么」。
+  final ScanPlan listedPlan;
+
+  /// 用户移除过的视频文件（[normalizeVideoPath] 归一）：清单与原盘展开出来的各集也要跳过它们。
+  final Set<String> dismissedPaths;
 
   /// 本轮做缺失对账（种类在本宿主上是 prune、宿主没关、来源是本地）。
   final bool prune;
@@ -2098,8 +2161,9 @@ class _BookImportTally {
 ///   的标题本来就是文件名。预判的标题撞上库里的书 = 导入器用 [DuplicatePolicy.skip]
 ///   也会判重复，结论相同，只是省掉整本解析。远端 EPUB 不下载拿不到标题，照旧下载。
 ///
-/// 认领只在整轮收尾时写回一次：丢了能找回来（下一轮标题预判 / 导入器判重复时按
-/// [record] 的同一判据重新认领），不必逐本落盘。
+/// 新导入的书认领当场落库（用户可能在扫描途中就把它删了，见 `_importOneBook`）；其余改动只在
+/// 整轮收尾时写回一次：丢了能找回来（下一轮标题预判 / 导入器判重复时按 [record] 的同一判据
+/// 重新认领），不必逐本落盘。
 class _BookSourceIdentity {
   _BookSourceIdentity._({
     required this.db,
@@ -2235,7 +2299,7 @@ class _BookSourceIdentity {
   /// 本来源这个文件导进来的（`sourceId` 是本来源、PDF / EPUB 格式一致；EPUB 还要源
   /// 文件名一致——PDF 行的 `epubPath` 恒为书目录里的 `document.pdf`，书名就是文件名，
   /// 书名对上即文件名对上）才记进索引并记下内容指纹；别的来源 / 手动导入的同名书不
-  /// 认领——它不进索引，下一轮仍按标题预判跳过。
+  /// 认领，只记下这个文件就是那一本（[SourceEntryIndex.link]），下一轮仍按标题预判跳过。
   ///
   /// [contentCurrent]：库里这本书的内容就是由 [path] **现在这份**原件产出的（刚导入、
   /// 或本轮拿它重建过）。为 false 且 [path] 早已认领这一行、指纹又与入库时记下的确实
@@ -2250,8 +2314,11 @@ class _BookSourceIdentity {
   }) {
     _rowByTitleKey[sanitizeTtuFilename(row.title)] = row;
     if (row.uid.isNotEmpty) _rowByUid[row.uid] = row;
-    if (!owns(path, item, row)) return false;
     final String rel = relOf(path);
+    if (!owns(path, item, row)) {
+      index.link(rel, row.uid, signature: isLocal ? null : fingerprintOf(path));
+      return false;
+    }
     if (!contentCurrent &&
         index.uidOf(rel) == row.uid &&
         fingerprintChanged(path)) {
@@ -2264,6 +2331,11 @@ class _BookSourceIdentity {
     index.setChanged(rel, changed: false);
     return false;
   }
+
+  /// 把 [record] 刚给 [path] 记下的认领 / 关联当场落库（没改动时不写）：扫描还没跑完用户就把
+  /// 那本书删了时，删除事务靠它认出是哪个文件。
+  Future<void> persistRecorded(String path) =>
+      index.persist(db, <String>[relOf(path)]);
 
   /// 撞上的同名行 [row] 没有来源、且宿主认这类行是早年扫描进来的旧行
   /// （[claimUnsourcedRows]）：按引擎 [adoptExistingBookForSource] 的保守判据（格式一致、
@@ -3053,7 +3125,16 @@ class SourceLibraryScanner {
             subtitleLanguage: _host.preferredSubtitleLanguage,
           );
       final List<SourceFileEntry> entries = classified.entries;
-      final ScanPlan plan = classified.plan;
+      final ({ScanPlan plan, Set<String> dismissedPaths}) settled =
+          await _settleDismissals(
+            source,
+            kind,
+            classified.plan,
+            scanRoot: scanRoot,
+            isLocal: files.isLocal,
+            entries: entries,
+          );
+      final ScanPlan plan = settled.plan;
       out.discoveredPaths = <String>[
         for (final ScanBookItem item in plan.books) item.bookPath,
         for (final ScanVideoItem item in plan.videos) item.videoPath,
@@ -3084,6 +3165,8 @@ class SourceLibraryScanner {
           scanRoot: scanRoot,
           entries: entries,
           plan: plan,
+          listedPlan: classified.plan,
+          dismissedPaths: settled.dismissedPaths,
           prune:
               kind.missingPolicyOn(_host.host) == SourceMissingPolicy.prune &&
               _host.prune.enabled &&
@@ -3142,6 +3225,90 @@ class SourceLibraryScanner {
       error: scanError,
     );
   }
+
+  /// 从计划里去掉用户移除过的单元（[settleSourceDismissals]，全部种类同一个入口；有声书的
+  /// 归组单元在 [importAudiobookSource] 里才划出来，那里调同一个函数）。
+  ///
+  /// 原盘以整张盘为单位：盘内有标题被移除、又一条都不在库里了，整张盘不再导入；还有别的
+  /// 标题在库的盘照常对齐，被移除的那几条由 [_KindScanRun.dismissedPaths] 挡掉。
+  Future<({ScanPlan plan, Set<String> dismissedPaths})> _settleDismissals(
+    SourceLibraryRow source,
+    SourceLibraryKind kind,
+    ScanPlan plan, {
+    required String scanRoot,
+    required bool isLocal,
+    required List<SourceFileEntry> entries,
+  }) async {
+    if (kind == SourceLibraryKind.audiobook) {
+      return (plan: plan, dismissedPaths: const <String>{});
+    }
+    final p.Context context = isLocal ? p.context : p.url;
+    String relOf(String path) => isLocal
+        ? bookSourceRelPath(scanRoot, path)
+        : p.url.relative(
+            p.url.normalize(path),
+            from: p.url.normalize(scanRoot),
+          );
+    final List<String> discRoots = <String>[
+      for (final ScanBlurayDiscItem i in plan.blurayDiscs) i.discRootPath,
+      for (final ScanDvdDiscItem i in plan.dvdDiscs) i.discRootPath,
+    ];
+    Map<String, String?>? remoteFingerprints;
+    final Set<String> skipped = await settleSourceDismissals(
+      _db,
+      sourceId: source.id,
+      units: <String, String>{
+        for (final String path in <String>[
+          for (final ScanBookItem i in plan.books) i.bookPath,
+          for (final ScanVideoItem i in plan.videos) i.videoPath,
+          for (final ScanPlaylistItem i in plan.playlists) i.playlistPath,
+          for (final ScanMangaItem i in plan.mangas) i.mokuroPath,
+          for (final ScanMangaArchiveItem i in plan.mangaArchives)
+            i.archivePath,
+          for (final ScanMangaFolderItem i in plan.mangaFolders) i.folderPath,
+        ])
+          relOf(path): path,
+      },
+      containers: <String>[for (final String root in discRoots) relOf(root)],
+      isLocal: isLocal,
+      fingerprintOf: (String path) =>
+          (remoteFingerprints ??= _remoteFingerprints(entries))[path],
+    );
+    if (skipped.isEmpty) {
+      return (plan: plan, dismissedPaths: const <String>{});
+    }
+    final Set<String> goneDiscs = <String>{};
+    if (discRoots.isNotEmpty) {
+      final List<String> inLibrary = <String>[
+        for (final SourceEntryRow row in await SourceEntryStore(
+          _db,
+        ).entriesOf(source.id))
+          if (row.entryRole == SourceEntryRole.primary.dbValue) row.relPath,
+      ];
+      for (final String root in discRoots) {
+        final String rel = relOf(root);
+        bool onDisc(String member) => sourceUnitContains(rel, member);
+        if (skipped.any(onDisc) && !inLibrary.any(onDisc)) goneDiscs.add(root);
+      }
+    }
+    return (
+      plan: plan.without(
+        (String path) =>
+            goneDiscs.contains(path) || skipped.contains(relOf(path)),
+      ),
+      dismissedPaths: <String>{
+        for (final String rel in skipped)
+          normalizeVideoPath(context.join(scanRoot, rel)),
+      },
+    );
+  }
+
+  static Map<String, String?> _remoteFingerprints(
+    List<SourceFileEntry> entries,
+  ) => <String, String?>{
+    for (final SourceFileEntry e in entries)
+      if (!e.isDirectory) e.path: e.contentFingerprint,
+  };
 
   Future<void> _scanBookKind(_KindScanRun run, _KindScanOutcome out) async {
     _host.activity.beginImport(run.source.id, run.plan.books.length);
@@ -3212,7 +3379,8 @@ class SourceLibraryScanner {
             for (final SourceEntryRow e in await SourceEntryStore(
               _db,
             ).entriesOf(run.source.id))
-              if (e.mediaType == SourceLibraryKind.video.dbValue &&
+              if (e.entryRole == SourceEntryRole.primary.dbValue &&
+                  e.mediaType == SourceLibraryKind.video.dbValue &&
                   e.mediaUid != null)
                 e.mediaUid!,
           }
@@ -3247,7 +3415,10 @@ class SourceLibraryScanner {
     }
     // 成员对齐 + 收尾本轮：计划见到的文件（光盘按盘根）在场，其余成员标缺失。缺失
     // 策略按宿主：app 只记状态（保留行），服务端接着对账回收。
-    final Set<String> foundVideoPaths = scanPlanVideoFoundPaths(run.plan);
+    final Set<String> foundVideoPaths = scanPlanVideoFoundPaths(run.listedPlan);
+    final Map<String, String?> remoteFingerprints = run.files.isLocal
+        ? const <String, String?>{}
+        : _remoteFingerprints(run.entries);
     await syncVideoSourceMembers(
       _db,
       sourceId: run.source.id,
@@ -3255,10 +3426,12 @@ class SourceLibraryScanner {
       isLocal: run.files.isLocal,
       foundPaths: foundVideoPaths,
       discRoots: <String>[
-        for (final ScanBlurayDiscItem item in run.plan.blurayDiscs)
+        for (final ScanBlurayDiscItem item in run.listedPlan.blurayDiscs)
           item.discRootPath,
-        for (final ScanDvdDiscItem item in run.plan.dvdDiscs) item.discRootPath,
+        for (final ScanDvdDiscItem item in run.listedPlan.dvdDiscs)
+          item.discRootPath,
       ],
+      fingerprintOf: (String path) => remoteFingerprints[path],
     );
     if (baselineVideoUids != null) {
       out.pruneReport = await pruneMissingVideoRows(
@@ -3310,6 +3483,7 @@ class SourceLibraryScanner {
       run.files,
       audioOnlyPlaylists: audioOnlyPlaylists,
       restoreDissolvedGroups: run.restoreDissolvedGroups,
+      dismissedPaths: run.dismissedPaths,
     );
     out.mediaCount += playlists.imported;
     if (playlists.failedPaths.isNotEmpty) {
@@ -3324,11 +3498,13 @@ class SourceLibraryScanner {
       run.plan,
       run.source.id,
       restoreDissolvedGroups: run.restoreDissolvedGroups,
+      dismissedPaths: run.dismissedPaths,
     );
     final ({int imported, List<String> failed}) dvd = await _importDvdDiscs(
       run.plan,
       run.source.id,
       restoreDissolvedGroups: run.restoreDissolvedGroups,
+      dismissedPaths: run.dismissedPaths,
     );
     out.mediaCount += dvd.imported;
     // IFO 损坏的盘明确报出来（与 BUG-2570 部分失败同语义：其余盘照常入库）。
@@ -3345,6 +3521,7 @@ class SourceLibraryScanner {
       sourceId: run.source.id,
       rootPath: run.scanRoot,
       isLocal: run.files.isLocal,
+      fingerprintOf: (String path) => remoteFingerprints[path],
     );
     if (run.source.videoGroupingMode != 'folder') {
       await VideoSourceMetadataIndexer(_db).index(run.source);
@@ -3361,22 +3538,22 @@ class SourceLibraryScanner {
         (run.files.isLocal || run.plan.pureAudioPaths.isNotEmpty)) {
       final p.Context ctx = run.files.isLocal ? p.context : p.url;
       final List<String> videoMediaDirs = <String>[
-        for (final ScanVideoItem item in run.plan.videos)
+        for (final ScanVideoItem item in run.listedPlan.videos)
           ctx.dirname(item.videoPath),
         // CD 抓轨清单不应把同目录的音轨变成视频的外挂音轨。
-        for (final ScanPlaylistItem item in run.plan.playlists)
+        for (final ScanPlaylistItem item in run.listedPlan.playlists)
           if (!audioOnlyPlaylists.contains(item.playlistPath))
             ctx.dirname(item.playlistPath),
-        for (final ScanBlurayDiscItem item in run.plan.blurayDiscs)
+        for (final ScanBlurayDiscItem item in run.listedPlan.blurayDiscs)
           item.discRootPath,
         // DVD 盘根是目录；`.iso` 镜像是文件，算它所在目录。
-        for (final ScanDvdDiscItem item in run.plan.dvdDiscs)
+        for (final ScanDvdDiscItem item in run.listedPlan.dvdDiscs)
           ctx.extension(item.discRootPath).toLowerCase() == '.iso'
               ? ctx.dirname(item.discRootPath)
               : item.discRootPath,
       ];
       final List<String> videoFilePaths = <String>[
-        for (final ScanVideoItem item in run.plan.videos) item.videoPath,
+        for (final ScanVideoItem item in run.listedPlan.videos) item.videoPath,
       ];
       final List<String> musicErrors = run.files.isLocal
           ? await pureAudio.adoptLocal(
@@ -3810,6 +3987,7 @@ class SourceLibraryScanner {
             )) {
               tally.changedPaths.add(item.bookPath);
             }
+            await identity.persistRecorded(item.bookPath);
             bookKey = taken.bookKey;
             _log(
               'SourceLibraryScanner skip duplicate book '
@@ -3937,6 +4115,7 @@ class SourceLibraryScanner {
       final BookSourceRow? row = await identity.rowOf(bookKey);
       if (row != null) {
         identity.record(item.bookPath, item, row, contentCurrent: true);
+        await identity.persistRecorded(item.bookPath);
       }
     } on DuplicateImportCancelledException catch (e) {
       // TODO-1284：书已导入过。纯重扫时静默跳过是对的（对齐 _importVideos），但若
@@ -3968,6 +4147,7 @@ class SourceLibraryScanner {
         )) {
           tally.changedPaths.add(item.bookPath);
         }
+        await identity.persistRecorded(item.bookPath);
       }
       _log(
         'SourceLibraryScanner skip duplicate book '
@@ -5371,6 +5551,7 @@ class SourceLibraryScanner {
     SourceFileSystem fs, {
     required Set<String> audioOnlyPlaylists,
     required bool restoreDissolvedGroups,
+    required Set<String> dismissedPaths,
   }) async {
     final List<String> failedPaths = <String>[];
     Object? firstError;
@@ -5424,7 +5605,15 @@ class SourceLibraryScanner {
             continue;
           }
           final ScannedPlaylist playlist = await scanPlaylistEntries(
-            parseM3u8(content: content, baseDir: baseDir),
+            // 清单列的集也落在来源文件夹里时，用户移除过的那几集不借着清单回来。
+            <PlaylistEntry>[
+              for (final PlaylistEntry entry in parseM3u8(
+                content: content,
+                baseDir: baseDir,
+              ))
+                if (!dismissedPaths.contains(normalizeVideoPath(entry.path)))
+                  entry,
+            ],
             local: fs.isLocal,
           );
           if (playlist.audioOnly) audioOnlyPlaylists.add(item.playlistPath);
@@ -5533,6 +5722,7 @@ class SourceLibraryScanner {
     ScanPlan plan,
     int sourceId, {
     required bool restoreDissolvedGroups,
+    required Set<String> dismissedPaths,
   }) async {
     if (plan.blurayDiscs.isEmpty) return 0;
     final DiscLibraryImportReport report = await DiscLibraryImporter(_db)
@@ -5543,6 +5733,7 @@ class SourceLibraryScanner {
           ],
           sourceId: sourceId,
           restoreDissolvedGroups: restoreDissolvedGroups,
+          dismissedPaths: dismissedPaths,
           onCollectionReady: _host.applyDiscArtwork,
         );
     return report.imported;
@@ -5556,6 +5747,7 @@ class SourceLibraryScanner {
     ScanPlan plan,
     int sourceId, {
     required bool restoreDissolvedGroups,
+    required Set<String> dismissedPaths,
   }) async {
     if (plan.dvdDiscs.isEmpty) {
       return (imported: 0, failed: const <String>[]);
@@ -5567,6 +5759,7 @@ class SourceLibraryScanner {
           ],
           sourceId: sourceId,
           restoreDissolvedGroups: restoreDissolvedGroups,
+          dismissedPaths: dismissedPaths,
         );
     return (imported: report.imported, failed: report.failed);
   }

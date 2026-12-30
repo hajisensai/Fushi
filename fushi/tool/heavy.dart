@@ -46,6 +46,11 @@
 //     --concurrency gets a default of 4; a worktree-exclusive run (a test, a
 //     build) also holds this checkout's worktree lock while it runs.
 //
+// `dart run test:test ...`, `dart pub run test ...` and the like become the
+// `dart test ...` they are; a test file run by dart itself (`dart
+// test/a_test.dart`) is booked as a test and run as typed
+// (test_flow/heavy_dart_test.dart).
+//
 // A bare flutter / dart is resolved like the other repo tools (FUSHI_FLUTTER,
 // the checkout's Flutter SDK entry -- built / reused first by
 // flutter_sdk_store.dart --, FLUTTER_ROOT, the SDK running this script, PATH)
@@ -112,7 +117,8 @@ import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
-import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedGuestWork, SchedWork;
+import 'sched/sched_work.dart'
+    show SchedAnalyzeWork, SchedGuestWork, SchedTestWork, SchedWork;
 import 'test_flow/bounded_log.dart';
 import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
@@ -126,6 +132,7 @@ import 'test_flow/heavy_guest.dart';
 import 'test_flow/heavy_guest_snapshot.dart';
 import 'test_flow/heavy_project_review.dart';
 import 'test_flow/heavy_command_check.dart';
+import 'test_flow/heavy_dart_test.dart';
 import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
@@ -139,6 +146,7 @@ import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
+import 'worktree_seed/hook_needs.dart';
 
 Future<void> main(List<String> args) async {
   // Only arguments before the first separator belong to this client.
@@ -174,7 +182,16 @@ Future<void> main(List<String> args) async {
   // Machine admission alone never grants upload permission. Only the
   // installed agent runner enables review of an unregistered workspace.
   final bool workspace = own.contains('--workspace');
-  final List<String> original = args.sublist(sep + 1);
+  final List<String> typed = args.sublist(sep + 1);
+  // `dart run test:test x` and the like are `dart test x`: from here on that
+  // is the command, for every decision below (test_flow/heavy_dart_test.dart).
+  // Another project's runs exactly as typed.
+  final List<String> original = workspace
+      ? typed
+      : heavyCanonicalCommand(typed);
+  if (!identical(original, typed)) {
+    stderr.writeln('heavy: `${typed.join(' ')}` is `${original.join(' ')}`');
+  }
   final HeavyProjectReview? review =
       workspace && own.contains('--review-project')
       ? heavyReviewProject(
@@ -222,7 +239,7 @@ Future<void> main(List<String> args) async {
     }
   }
   final HeavySdkCheck sdk = checkHeavyCommandSdk(
-    args.sublist(sep + 1),
+    original,
     pinned: checkout == null ? null : readPinnedFlutterVersion(checkout),
   );
   if (sdk.error != null) {
@@ -235,7 +252,7 @@ Future<void> main(List<String> args) async {
   final HeavyNeed classified = workspace
       ? heavyNeedFor(HeavyKind.guest)
       : guest == null
-      ? classifyHeavyCommand(asTyped)
+      ? heavyNeedOf(asTyped)
       : guest.script != null
       ? kHeavyGuestScriptNeed
       : heavyNeedFor(HeavyKind.guest);
@@ -351,12 +368,24 @@ Future<void> main(List<String> args) async {
       : operation != null
       ? heavyGuestLabel(guest!, operation)
       : heavyRunLabel(command);
-  final ({String key, String tree})? cache = await _resultCacheKey(
-    kind: classified.kind,
-    argv: sdk.command,
-    own: own,
-    checkout: checkout,
-  );
+  // Tests started without the runner the repository knows: exit 0 does not
+  // say that any ran, so a green one is not remembered for the next caller.
+  final bool uncounted = !workspace && heavyDartTestOf(asTyped) != null;
+  if (uncounted && classified.kind == HeavyKind.test) {
+    stderr.writeln(
+      'heavy: running it as typed, without the test runner: its exit code '
+      'does not say how many tests ran (`dart test <file>` / `flutter test '
+      '<file>` do), and a green one is not remembered',
+    );
+  }
+  final ({String key, String tree})? cache = uncounted
+      ? null
+      : await _resultCacheKey(
+          kind: classified.kind,
+          argv: sdk.command,
+          own: own,
+          checkout: checkout,
+        );
   final String? cacheKey = cache?.key;
   if (cacheKey != null) {
     final HeavyCachedResult? hit = readHeavyResult(
@@ -906,13 +935,18 @@ class _Heavy {
     // The local batches compile the app against this tree's patched packages
     // and strings.g.dart (_localTreeReady). The native libraries are the
     // local executor's own first step (sched_local_runner.dart prepare).
-    final int gen = await _localTreeReady();
+    final int gen = await _localTreeReady(hookDownloads: false);
     if (gen != 0) return gen;
+    // What the build hooks here cannot download, another machine may have:
+    // the run goes there, and none of it here, where it would hang.
+    final int hooks = await _hookDownloads(_repoRoot);
+    if (hooks != 0 && !await _runsElsewhere(entry, t)) return hooks;
     final String runId = schedRunId();
     final Directory out = Directory('$_repoRoot/.codex-test/dist/$runId');
     stderr.writeln(
       'heavy: submitting this test run to the scheduler as a job other '
-      'machines may share (dist_test.dart ${t.distArgs.join(' ')})',
+      'machines ${hooks == 0 ? 'may share' : 'run; not this one'} '
+      '(dist_test.dart ${t.distArgs.join(' ')})',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -929,6 +963,7 @@ class _Heavy {
           coverage: t.coverageOut != null,
           coverageOut: t.coverageOut,
           remoteAllowed: true,
+          noLocal: hooks != 0,
           localBookMb: need.bookedMb,
           localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
@@ -951,6 +986,36 @@ class _Heavy {
     _record(o.where, o.queued, code, ran: sw.elapsed - o.queued);
     _remember(o.where, code, ran: sw.elapsed - o.queued, tail: o.tail);
     return code;
+  }
+
+  /// Whether another machine could run [t] at all, free or not.
+  Future<bool> _runsElsewhere(SchedEntry entry, HeavyOffloadTest t) async {
+    if (entry.off != null) return false;
+    try {
+      final Set<String> nodes = (await entry.client.placeable(
+        SchedPlaceableRequest(
+          kind: SchedJobKind.test,
+          works: <SchedWork>[
+            SchedTestWork(
+              package: t.package,
+              flutterArgs: t.flutterArgs,
+              concurrency: t.concurrency,
+              coverage: t.coverageOut != null,
+              memScope: remoteTestMemScope,
+            ),
+          ],
+          capMb: need.capMb,
+          flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+        ),
+      )).single;
+      stderr.writeln(
+        'heavy: ${nodes.isEmpty ? 'no other machine could run it either' : 'left to the other machines (${(nodes.toList()..sort()).join(', ')})'}',
+      );
+      return nodes.isNotEmpty;
+    } on SchedFailed catch (e) {
+      stderr.writeln('heavy: cannot ask where else it could run ($e)');
+      return false;
+    }
   }
 
   Future<int> _single(SchedEntry entry, HeavyOffload o) async {
@@ -1384,7 +1449,10 @@ class _Heavy {
   /// or [kHeavyCannotStartExit]: a failed step's own code is not passed
   /// through, since 1 would read as a red verdict of the command that never
   /// started.
-  Future<int> _localTreeReady() async {
+  ///
+  /// [hookDownloads]: also what the build hooks here download; off for a run
+  /// that other machines may do without them ([_offloadTest]).
+  Future<int> _localTreeReady({bool hookDownloads = true}) async {
     final String? root = checkout;
     if (root == null) return 0;
     if (File('$root/fushi/tool/patched_pub.dart').existsSync()) {
@@ -1397,7 +1465,37 @@ class _Heavy {
         return kHeavyCannotStartExit;
       }
     }
-    return _i18nIfNeeded(root);
+    final int hooks = hookDownloads ? await _hookDownloads(root) : 0;
+    return hooks != 0 ? hooks : _i18nIfNeeded(root);
+  }
+
+  /// The libraries the build hooks in front of a test run download with no
+  /// time limit (worktree_seed/hook_needs.dart), from the machine cache, a
+  /// sibling worktree or the network with one. Before the queue: a stalled
+  /// connection must not hold a memory slot. CI and workers prepare their
+  /// own. 0, or [kHeavyCannotStartExit].
+  Future<int> _hookDownloads(String root) async {
+    if (classified.kind != HeavyKind.test ||
+        !heavyRunsBuildHooks(command) ||
+        heavyLeaseSkipReason(Platform.environment) != null ||
+        missingHookDownloads(root: root, packageDir: _cwd).isEmpty) {
+      return 0;
+    }
+    final int code = await _toStderr(
+      heavyI18nDart(
+        command,
+        checkout: root,
+        fallback: Platform.resolvedExecutable,
+        isWindows: Platform.isWindows,
+      ),
+      hookFetchCommand(root: root, packageDir: _cwd),
+    );
+    if (code == 0) return 0;
+    stderr.writeln(
+      'heavy: not running $label here: its build hooks would wait for the '
+      'download that just failed',
+    );
+    return kHeavyCannotStartExit;
   }
 
   /// strings.g.dart is not tracked, so a checkout / merge since the last run
@@ -2018,7 +2116,11 @@ _TestPlan _testPlan(List<String> command) {
       'the remote nodes and CI',
     );
   }
-  final bool flutter = typedTestRunnerOf(local) != TestRunner.dart;
+  // A test file run by dart itself, or by a tool around `dart test`, is one
+  // VM as `dart test` is.
+  final bool flutter =
+      typedTestRunnerOf(local) != TestRunner.dart &&
+      heavyDartTestOf(local) == null;
   final int concurrency = testConcurrencyOf(command) ?? kDefaultTestConcurrency;
   final int testers = targets == null
       ? concurrency

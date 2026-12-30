@@ -477,6 +477,14 @@ void main() {
       expect((png.width, png.height), (12, 30));
     });
 
+    test('JPEG XL 先转成 PNG（平台解码器多半不认）', () async {
+      final Uint8List jxl = File(
+        '../native/fushi_compute/testdata/jxl/gray_lossless.jxl',
+      ).readAsBytesSync();
+      final img.Image png = img.decodePng(await systemOcrDecodableBytes(jxl))!;
+      expect((png.width, png.height), (37, 53));
+    });
+
     test('非 AVIF 原样透传（同一对象，不重编码）', () async {
       final Uint8List png = Uint8List.fromList(
         img.encodePng(img.Image(width: 8, height: 4)),

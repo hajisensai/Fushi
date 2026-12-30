@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_preview_frame.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -50,7 +50,14 @@ class FushiThemePresetCard extends StatelessWidget {
   static const double _blockSize = 36;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiContentSkinSwitch(
+    material: _swatchCard,
+    apple: (BuildContext context) =>
+        FushiSkinSwitch(material: _previewCard, apple: _swatchCard),
+  );
+
+  /// Apple 与墨水屏：种子色块 + 三色条。
+  Widget _swatchCard(BuildContext context) {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Color onSeed = seed.computeLuminance() > 0.5
@@ -104,45 +111,6 @@ class FushiThemePresetCard extends StatelessWidget {
         ),
       ),
     );
-    // Fushi 外观：缩小的真实界面 + 选框（[FushiPreviewFrame]）。
-    if (usesAppleControls(context) && !isGlassDesign(context)) {
-      return Semantics(
-        selected: selected,
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        child: FushiCard(
-          color: const Color(0x00000000),
-          borderRadius: const BorderRadius.all(
-            Radius.circular(FushiPreviewFrame.radius),
-          ),
-          padding: EdgeInsets.zero,
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: SizedBox(
-            width: cellWidth,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                FushiPreviewFrame(
-                  selected: selected,
-                  child: _MiniInterface(scheme: scheme, overlay: overlay),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: context.fushiType.labelMedium,
-                ),
-                const SizedBox(height: 4),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
     return Semantics(
       selected: selected,
       button: true,
@@ -173,6 +141,46 @@ class FushiThemePresetCard extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: context.fushiType.labelMedium,
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Fushi 外观：缩小的真实界面 + 选框（[FushiPreviewFrame]）。
+  Widget _previewCard(BuildContext context) {
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: FushiCard(
+        color: const Color(0x00000000),
+        borderRadius: const BorderRadius.all(
+          Radius.circular(FushiPreviewFrame.radius),
+        ),
+        padding: EdgeInsets.zero,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: SizedBox(
+          width: cellWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiPreviewFrame(
+                selected: selected,
+                child: _MiniInterface(scheme: scheme, overlay: overlay),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: context.fushiType.labelMedium,
+              ),
+              const SizedBox(height: 4),
             ],
           ),
         ),

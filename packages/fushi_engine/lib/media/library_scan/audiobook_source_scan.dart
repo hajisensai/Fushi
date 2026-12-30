@@ -41,7 +41,9 @@ import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.d
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 
 /// 一个书 / 漫画 / 有声书来源本轮扫描的「认领」：来源成员工作集、本轮扫描计划见到的源
 /// （rel 形态，收尾时 [SourceEntryIndex.save] 据此标出缺失）与导入前已被认领的书 uid
@@ -94,7 +96,8 @@ class AudiobookSourceTally {
 /// 散放音频文件的相对路径）。索引里已有、书还在库的不再导入，而是按目录签名
 /// （[_AudiobookFolderState]）判断音频 / 字幕变没变，变了就地更新
 /// （[_refreshAudiobookFolder]）；同名书已在库（别的来源 / 手动导入 / 代下载）一律
-/// 跳过、不认领——那本书不是这个来源导入的，来源不替用户改它。单本失败只记进
+/// 跳过、不认领——那本书不是这个来源导入的，来源不替用户改它——只记下这个目录就是那一本
+/// （[SourceEntryIndex.link]）。单本失败只记进
 /// [AudiobookSourceTally.failedPaths]，不中断整批。
 ///
 /// [files] 是本轮列目录（已滤掉系统 / 垃圾条目）得到的文件路径；[onBegin] 在划完书、
@@ -107,6 +110,34 @@ Future<AudiobookSourceTally> importAudiobookSource({
   void Function(int total)? onBegin,
   void Function(String path)? onItem,
 }) async {
+  final String rootPath = source.rootPath;
+  final List<AudiobookFolder> planned = planAudiobookFolders(
+    rootPath: rootPath,
+    files: files,
+  );
+  final Map<String, String> unitByMember = <String, String>{
+    for (final AudiobookFolder folder in planned)
+      for (final String file in folder.files)
+        bookSourceRelPath(rootPath, file): bookSourceRelPath(
+          rootPath,
+          folder.path,
+        ),
+  };
+  // 用户从书架移除过的书目录：不再自动加回来。
+  final Set<String> dismissed = await settleSourceDismissals(
+    db,
+    sourceId: source.id,
+    units: <String, String>{
+      for (final AudiobookFolder folder in planned)
+        bookSourceRelPath(rootPath, folder.path): folder.path,
+    },
+    isLocal: true,
+    unitOfMember: (String rel) => unitByMember[rel],
+  );
+  final List<AudiobookFolder> folders = <AudiobookFolder>[
+    for (final AudiobookFolder folder in planned)
+      if (!dismissed.contains(bookSourceRelPath(rootPath, folder.path))) folder,
+  ];
   final SourceEntryIndex index = await SourceEntryIndex.load(
     db,
     source.id,
@@ -121,12 +152,7 @@ Future<AudiobookSourceTally> importAudiobookSource({
     found: <String>{},
     baseline: index.uids,
   ));
-  final String rootPath = source.rootPath;
   int untracked = 0;
-  final List<AudiobookFolder> folders = planAudiobookFolders(
-    rootPath: rootPath,
-    files: files,
-  );
   // 本轮见到的源一开始就全部记下：中途失败 / 被取消时收尾标缺失也只按计划算，不会把
   // 还没轮到的书目录当成消失。
   tally.claims.found.addAll(<String>[
@@ -173,6 +199,15 @@ Future<AudiobookSourceTally> importAudiobookSource({
           source.id,
           subtitleLanguage,
           tally,
+          onDuplicate: (String title) async {
+            final String? uid = await bookUidForKey(
+              db,
+              sanitizeTtuFilename(title),
+            );
+            if (uid == null) return;
+            index.link(rel, uid);
+            await index.persist(db, <String>[rel]);
+          },
         );
         if (bookKey == null) continue;
         final String? uid = await bookUidForKey(db, bookKey);
@@ -190,6 +225,8 @@ Future<AudiobookSourceTally> importAudiobookSource({
                 subtitleLanguage,
               ).signature,
             );
+          // 认领当场落库：扫描途中用户把这本删了，删除事务才认得出它来自哪个目录。
+          await index.persist(db, <String>[rel]);
         }
         tally.added++;
       } on DatabaseWorkCancelledException {
@@ -211,14 +248,16 @@ Future<AudiobookSourceTally> importAudiobookSource({
   return tally;
 }
 
-/// 导入一本有声书，返回正文 bookKey；没导入（只有音频 / 同名书已在库）返回 null 并记数。
+/// 导入一本有声书，返回正文 bookKey；没导入（只有音频 / 同名书已在库）返回 null 并记数，同名书
+/// 已在库时先把撞上的书名交给 [onDuplicate]。
 Future<String?> _importAudiobookFolder(
   FushiDatabase db,
   AudiobookFolder folder,
   int sourceId,
   String subtitleLanguage,
-  AudiobookSourceTally tally,
-) async {
+  AudiobookSourceTally tally, {
+  required Future<void> Function(String title) onDuplicate,
+}) async {
   final DiscoveryImportPlan plan = classifyDiscoveryDirectory(
     DiscoveryMediaKind.audiobook,
     folder.files,
@@ -235,8 +274,9 @@ Future<String?> _importAudiobookFolder(
           policy: const DuplicatePolicy.skip(),
           sourceId: sourceId,
         );
-      } on DuplicateImportCancelledException {
+      } on DuplicateImportCancelledException catch (e) {
         tally.skipped++;
+        await onDuplicate(e.title);
         return null;
       }
       try {
@@ -271,11 +311,13 @@ Future<String?> _importAudiobookFolder(
               audioPaths: plan.audioPaths,
               copyAudio: false,
               policy: const DuplicatePolicy.skip(),
+              scannedBySource: sourceId,
             );
         book = imported.book;
         tally._noteCuesNotSplit(folder.path, imported.cuesNotSplit);
-      } on DuplicateImportCancelledException {
+      } on DuplicateImportCancelledException catch (e) {
         tally.skipped++;
+        await onDuplicate(e.title);
         return null;
       }
       if (book.bookKey.isEmpty) {

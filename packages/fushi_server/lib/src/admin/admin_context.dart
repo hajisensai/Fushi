@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_server/src/backup/server_backup_service.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -16,6 +17,7 @@ import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
+import 'package:path/path.dart' as p;
 
 class AdminContext {
   AdminContext({
@@ -74,7 +76,24 @@ class AdminContext {
   /// 调用方据 `identical(config, next)` 判断这次改动有没有落地。
   Future<void> updateConfig(ServerConfig next) async {
     await next.save(configFile);
+    final List<LibraryRootConfig> before = _config.libraries;
     _config = next;
+    // 新加进来的库根从头开始，不记得它上次在配置里时用户移除过哪些条目（反馈 XuYRmdvJOi）：
+    // 「把根移掉再加回来」就是要它重新导入，与 app 里移除来源再添加一致。
+    for (final LibraryRootConfig root in next.libraries) {
+      if (before.any(
+        (LibraryRootConfig b) =>
+            b.kind == root.kind && p.equals(b.path, root.path),
+      )) {
+        continue;
+      }
+      final SourceLibraryRow? source = await LibraryScanner.findLocalSource(
+        db,
+        root.path,
+        root.kind,
+      );
+      if (source != null) await db.forgetDismissedSourceEntries(source.id);
+    }
     // 界面语言即时生效：之后的日志 / admin API 错误文案按新语言出。
     outputLanguage = next.language;
     await host.applyConfig(next);

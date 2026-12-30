@@ -257,7 +257,7 @@ void main() {
     expect(state.controller.entries.single.webViewKey, same(warmKey));
   });
 
-  // BUG-6908：点「✓↩」覆写 → 手动关掉弹窗 → 查下一个词 → 覆写才落地。
+  // BUG-6937：点「✓↩」覆写 → 手动关掉弹窗 → 查下一个词 → 覆写才落地。
   testWidgets('slow overwrite does not close the popup of the next lookup', (
     WidgetTester tester,
   ) async {

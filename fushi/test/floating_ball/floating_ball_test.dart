@@ -106,13 +106,15 @@ void main() {
           FloatingBallGlobalAction.ai,
         },
       );
-      // 应用内的球仍按平台能力（桌面没有独立查词窗），与查词模块无关。
+      // 应用内的球仍按平台能力（桌面没有独立查词窗、没有拍照），与查词模块无关；
+      // 截屏识字应用内外都有（反馈 3cmHoDVrjN）。
       for (final bool enabled in <bool>[true, false]) {
         expect(
           onDesktop(FloatingBallScope.general, lookupModuleEnabled: enabled),
           <FloatingBallGlobalAction>{
             FloatingBallGlobalAction.lookup,
             FloatingBallGlobalAction.clipboard,
+            FloatingBallGlobalAction.screenOcr,
             FloatingBallGlobalAction.sync,
             FloatingBallGlobalAction.switchProfile,
             FloatingBallGlobalAction.feedback,
@@ -303,7 +305,31 @@ void main() {
       );
     });
 
-    test('截屏识字只在 Android / iOS 提供', () {
+    test('截屏识字：桌面应用内各场景也有，没有全局查词卡就不出现；普通页出厂勾上、媒体页不勾', () {
+      const FloatingBallGlobalAction ocr = FloatingBallGlobalAction.screenOcr;
+      for (final FloatingBallScope scope in FloatingBallScope.values) {
+        for (final bool card in <bool>[true, false]) {
+          expect(
+            ocr.availableIn(
+              scope,
+              isAndroid: false,
+              isIOS: false,
+              isDesktop: true,
+              lookupModuleEnabled: true,
+              globalLookupSupported: card,
+            ),
+            card,
+            reason: '$scope card=$card',
+          );
+        }
+      }
+      expect(ocr.onByDefaultIn(FloatingBallScope.general), isTrue);
+      expect(ocr.onByDefaultIn(FloatingBallScope.reader), isFalse);
+      expect(ocr.onByDefaultIn(FloatingBallScope.manga), isFalse);
+      expect(ocr.onByDefaultIn(FloatingBallScope.video), isFalse);
+    });
+
+    test('移动端的截屏识字只有 Android / iOS', () {
       const FloatingBallGlobalAction ocr = FloatingBallGlobalAction.screenOcr;
       expect(ocr.availableOn(isAndroid: true, isIOS: false), isTrue);
       expect(ocr.availableOn(isAndroid: false, isIOS: true), isTrue);

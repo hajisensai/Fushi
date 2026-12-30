@@ -206,6 +206,7 @@
   "popup_mining_scheme_edit": "Edit mining button",
   "popup_mining_scheme_field_blank": "Leave this field empty",
   "popup_mining_scheme_field_blank_hint": "Left empty by this button",
+  "popup_mining_scheme_field_insert": "Pilih nilai untuk disisipkan",
   "popup_mining_scheme_fields": "Fields",
   "popup_mining_scheme_fields_changed": "Changed fields",
   "popup_mining_scheme_fields_hint": "Only fill in the fields this button should change. Empty fields use the field mapping.",

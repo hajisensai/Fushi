@@ -133,7 +133,7 @@ Android 应用外球「点按悬浮球」：偏好 `floating_ball.tap_action`（
 | `lookup` | 主窗查词：应用内是输入框 → 应用内查词弹窗（`FloatingLyricLookupHost`）；应用外球把 Fushi 唤到前台并打开查词页（`requestHomeDictionaryTab(focusSearch: true)`，与桌面「唤起主窗并打开查词页」同一语义） | 全部 |
 | `popup_lookup` | 应用外查词：不进主窗，弹出与系统「处理文本」/ 截屏识字同一个独立查词窗 `PopupDictFlutterActivity`（只有搜索栏）。2026-09-29 用户提出：两个查词按钮是相反的取舍，别合并 | Android |
 | `clipboard` | 读剪贴板 → 查词 | 全部 |
-| `screen_ocr` | 截屏 → 系统 OCR → 点选文字行查词 | Android、iOS |
+| `screen_ocr` | 截屏 → OCR → 点选文字查词 | Android、iOS；桌面要有全局查词卡（Linux 仅 X11 且带 `fushi_lookup_card`） |
 | `camera_ocr` | 拍照查词：系统相机拍一张 → 转正方向 → 系统 OCR → 点选文字行查词（2026-09-29 用户提出：悬浮球支持拍照，拍完识字查词） | Android、iOS |
 | `sync` | 立即同步：与设置页「立即同步」、媒体页下拉刷新同一个入口 `runManualSyncWithFeedback`（重入、结果提示、逐通道冲突裁决、鉴权失效登出都由它管）。应用外球先把 Fushi 唤到前台再同步，结果在主窗里给。**出厂不勾**（多数人没配同步后端，出厂按钮点了只会说「同步不可用」），在设置里自己勾（2026-10-03 用户提出） | 全部 |
 
@@ -146,7 +146,9 @@ Android 应用外球「点按悬浮球」：偏好 `floating_ball.tap_action`（
 - **iOS**：只能截自己的窗口（`drawHierarchy`，含 WKWebView 内容），交 Vision OCR，
   Flutter 选取页点字 → 应用内查词弹窗。看不到别的 app 的屏幕（系统限制，不做
   ReplayKit 广播扩展）。
-- 桌面：不提供（按钮不出现）。
+- 桌面：应用内球与应用外球走同一条路（截光标 / 球所在的整块显示器 → 冻结层点字 → 全局查词卡，
+  契约见 [2026-09-30-desktop-system-floating-ball.md](2026-09-30-desktop-system-floating-ball.md)）；
+  截之前先藏掉应用内球。普通页面出厂勾上，阅读器 / 漫画 / 视频仍要自己勾（反馈 3cmHoDVrjN）。
 
 ### 拍照查词
 

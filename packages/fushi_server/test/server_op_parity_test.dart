@@ -26,6 +26,7 @@ OpCatalog _serverCatalog() => buildServerAdminOpCatalog(
   ),
   downloads: () => null,
   jobs: () => null,
+  database: () => throw StateError('unused'),
   dictionaries: () => null,
   srs: () => null,
   subscriptions: () => null,

@@ -20,6 +20,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/updates/debug_pulse_service.dart';
+import 'package:fushi/src/utils/components/fushi_markdown_body.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -441,18 +442,8 @@ class ChangelogReleaseCard extends StatelessWidget {
           ],
           if (body.isNotEmpty) ...<Widget>[
             SizedBox(height: tokens.spacing.gap),
-            MarkdownBody(
+            FushiMarkdownBody(
               data: body,
-              selectable: true,
-              // TODO-966: flutter_markdown 0.6.23 在 selectable 时会无条件解引用
-              // onSelectionChanged!，不传则选中文本即崩；补空回调保留可选能力
-              // （与 UpdateAvailableDialog 同一约定）。
-              onSelectionChanged:
-                  (
-                    String? text,
-                    TextSelection selection,
-                    SelectionChangedCause? cause,
-                  ) {},
               onTapLink: (_, String? href, __) {
                 if (href == null) return;
                 launchUrl(

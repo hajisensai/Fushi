@@ -220,7 +220,7 @@ void main() {
     });
   });
 
-  // BUG-6908：覆写要等整张卡落地，这期间用户可能已经关掉弹窗、查了下一个词。
+  // BUG-6937：覆写要等整张卡落地，这期间用户可能已经关掉弹窗、查了下一个词。
   group('在途的制卡落地时只作用于发起它的那次查词', () {
     const MinePopupResult landed = MinePopupResult(ankiConnect: true);
 

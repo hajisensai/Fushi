@@ -3,12 +3,13 @@
 // fushi/tool/test_flow/heavy_guest.dart: which checkout a command is about, by --manifest-path or the script's path
 // before the directory it is typed in.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { LIST } from './shell_inner.mjs';
 import { exeName } from './shell_segments.mjs';
 
-export const LIST = JSON.parse(readFileSync(new URL('./heavy_commands.json', import.meta.url), 'utf8'));
+export { LIST };
 
 /** The closest checkout, including a linked worktree. Never cross a nested repository. */
 export function rootOf(from) {

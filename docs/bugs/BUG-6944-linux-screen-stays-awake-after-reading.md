@@ -1,4 +1,4 @@
-## BUG-6915 · Linux 打开过书之后系统不再自动锁屏，直到退出 Fushi
+## BUG-6944 · Linux 打开过书之后系统不再自动锁屏，直到退出 Fushi
 - **报告**：2026-12-30（应用内反馈 Lwa2oe4PyN；附 D-Bus 记录：两次 Inhibit、一次 UnInhibit）
 - **真实性**：✅ 真 bug。开书时常亮申请两次：`fushi/lib/src/models/app_model.dart:6306`（openMedia）与 `fushi/lib/src/pages/implementations/reader_fushi_page.dart:3240`（reader open）。`wakelock_plus` 1.1.6 的 `wakelock_plus_linux_plugin.dart` 每次启用都覆盖唯一的 `_cookie`，关书只放得掉最后一个。漫画只走 openMedia，所以没有这个问题。结构上的原因是平台状态有多个写者：`screen_wakelock.dart:13` 与 `third_party/media_kit_video/lib/src/utils/wakelock.dart:38` 各自直接开关，互不知情；两个视频同时播放同样会泄漏。
 - **[x] ① 已修复** — `Wakelock`（media_kit_video 分支内，应用与播放器共用）成为平台状态的唯一主人：每个需要常亮的一方是一个持有者，只在合并结果变化时、一次一个地调平台；调用失败时若等待期间又有变化就马上再试，撤销失败的下次启用之前先再撤一次，不让插件里的旧凭据被覆盖。媒体页的常亮归打开它的路由（`MediaSessionWakelock.holdUntilClosed`），返回、替换、移除都会释放；删掉阅读器和 closeMedia 里的开关。

@@ -8845,7 +8845,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
     );
     if (confirmed != true || !mounted) return;
-    await widget.repo.deleteVideoBookAndReclaimAssets(row.bookUid);
+    await widget.repo.deleteVideoBookAndReclaimAssets(
+      row.bookUid,
+      dismissFromSources: true,
+    );
     if (mounted) nav.pop();
   }
 

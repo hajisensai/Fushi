@@ -4021,6 +4021,7 @@ class FushiPopupMenuItem<T> extends PopupMenuItem<T>
     this.icon,
     this.color,
     this.selected = false,
+    this.detail,
     bool enabled = true,
   }) : super(
          value: value,
@@ -4029,6 +4030,7 @@ class FushiPopupMenuItem<T> extends PopupMenuItem<T>
          padding: EdgeInsets.zero,
          child: _FushiPopupMenuItemContent(
            label: label,
+           detail: detail,
            icon: icon,
            color: color,
            selected: selected,
@@ -4043,6 +4045,8 @@ class FushiPopupMenuItem<T> extends PopupMenuItem<T>
   final Color? color;
   @override
   final bool selected;
+  @override
+  final String? detail;
 
   @override
   PopupMenuItemState<T, FushiPopupMenuItem<T>> createState() =>
@@ -4106,12 +4110,14 @@ class _FushiPopupMenuItemState<T>
 class _FushiPopupMenuItemContent extends StatelessWidget {
   const _FushiPopupMenuItemContent({
     required this.label,
+    this.detail,
     this.icon,
     this.color,
     this.selected = false,
   });
 
   final String label;
+  final String? detail;
   final IconData? icon;
   final Color? color;
   final bool selected;
@@ -4132,6 +4138,12 @@ class _FushiPopupMenuItemContent extends StatelessWidget {
       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
     );
 
+    final Text title = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: textStyle,
+    );
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: Row(
@@ -4147,12 +4159,24 @@ class _FushiPopupMenuItemContent extends StatelessWidget {
             const SizedBox(width: 12),
           ],
           Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textStyle,
-            ),
+            child: detail == null
+                ? title
+                : Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        title,
+                        Text(
+                          detail!,
+                          style: tt.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
           if (selected) ...<Widget>[
             const SizedBox(width: 12),

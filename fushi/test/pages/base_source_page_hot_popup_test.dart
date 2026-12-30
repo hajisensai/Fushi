@@ -207,7 +207,7 @@ void main() {
     expect(secondLayer.webViewKey, same(firstLayer.webViewKey));
   });
 
-  // BUG-6908：制卡在途时关掉弹窗查了下一个词，落地不能关掉新弹窗。
+  // BUG-6937：制卡在途时关掉弹窗查了下一个词，落地不能关掉新弹窗。
   for (final bool lowMemory in <bool>[false, true]) {
     testWidgets('a card landing after the next lookup keeps its popup open '
         '(low memory: $lowMemory)', (WidgetTester tester) async {

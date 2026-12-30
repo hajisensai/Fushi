@@ -223,6 +223,7 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
     // （`textContextMenuAnchorsInOverlay`），这里只给窗口坐标，不再自己换算一遍。
     final Offset anchor = _lastPointerDownGlobalPosition ?? Offset.zero;
     return FushiTextContextMenu(
+      fieldContext: selectableRegionState.context,
       // TODO-1380/BUG-694：锚点自持（[_lastPointerDownGlobalPosition]），不读
       // selectableRegionState.contextMenuAnchors——其 glyph 回退路径对选区端点
       // 空断言，toolbar 重建即崩。null 分支不可达（菜单必由面板内 pointer down

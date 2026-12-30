@@ -192,7 +192,7 @@ void main() {
     );
   });
 
-  test('收下时发起的那张卡已不在屏上 -> 不触发（BUG-6908）', () async {
+  test('收下时发起的那张卡已不在屏上 -> 不触发（BUG-6937）', () async {
     for (final bool overwrite in <bool>[true, false]) {
       expect(
         await _mine(

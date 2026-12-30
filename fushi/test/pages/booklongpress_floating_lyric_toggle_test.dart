@@ -135,8 +135,6 @@ void main() {
       'Future<void> _addEpubToCollection(MediaItem item, String bookKey)',
       '  Future<void> _toggleBookCompleted(',
     );
-    // P5：mediaType 走 MediaKind 枚举（落库串仍 'epub'，见 media_kind_test）。
-    expect(addToCollectionBody, contains('mediaType: MediaKind.epub'));
     expect(
       addToCollectionBody,
       contains('resolveEpubBookUid(bookKey) ?? bookKey'),
@@ -146,7 +144,7 @@ void main() {
     );
     expect(
       addToCollectionBody,
-      contains('entryKey: entryKey'),
+      contains('CollectionMemberAddition.of(MediaKind.epub, entryKey)'),
       reason: '落库传换算后的 entryKey（uid）。',
     );
     expect(
@@ -160,8 +158,10 @@ void main() {
       'Future<void> _addSrtToCollection(SrtBook book)',
       '  Future<void> _showSrtBookDialog(',
     );
-    expect(addSrtBody, contains('mediaType: MediaKind.srt'));
-    expect(addSrtBody, contains('entryKey: book.uid'));
+    expect(
+      addSrtBody,
+      contains('CollectionMemberAddition.of(MediaKind.srt, book.uid)'),
+    );
     // 合集详情页渲染路径必须真的把「移出合集」交给构建点（它同时藏掉「加入合集」）。
     final String epubDialog = _sectionSource(
       src,
