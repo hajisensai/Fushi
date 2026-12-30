@@ -484,11 +484,7 @@ mixin _FushiDbVideoMetadataBatch
       Map<int, List<VideoMetadataImageRow>> episodeImages,
     ) = await (
       getVideoMetadataIdentitiesOfWorks(works),
-      _identitiesByOwner<int>(
-        seasonIds,
-        videoMetadataProviderIdentities.seasonId.isInKeys,
-        (VideoMetadataProviderIdentityRow row) => row.seasonId,
-      ),
+      getVideoMetadataIdentitiesOfSeasons(seasonIds),
       _identitiesByOwner<int>(
         episodeIds,
         videoMetadataProviderIdentities.episodeId.isInKeys,

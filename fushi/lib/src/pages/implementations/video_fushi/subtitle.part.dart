@@ -1615,16 +1615,53 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return episode != null && episode > 0 ? episode : null;
   }
 
-  /// 当前视频的季号：本地看文件名（`S04E18` / `4th season - 18`），远端看来源给的
-  /// 标题（Jellyfin/Emby 单集标题拼了 `剧名 S04E18 集名`）。解析不出 null——面板会再从
-  /// 番名/合集名里的季度记号推断，这里不猜。
-  int? _jimakuSeasonNumber() => _driver.subtitleRoute.searchSeasonNumber();
+  /// 本机视频 [videoPath] 检索用的番名与季号：文件名写着季号（`S04E18` / `4th season -
+  /// 18`）的照用，番名末尾的裸数字按刮削绑定核对。季号解析不出为 null——面板会再从番名/合集
+  /// 名里的季度记号推断，这里不猜。
+  Future<VideoSubtitleTerms> _librarySubtitleTerms(String videoPath) async {
+    try {
+      final ({int season, int episode, int? runtimeMinutes})? bound =
+          await libraryVideoEpisodeBinding(appModel.database, _activeBookUid);
+      return videoSubtitleTerms(
+        videoPath,
+        directorySeason: await _librarySubtitleDirectorySeason(),
+        bound: bound == null ? null : (bound.season, bound.episode),
+      );
+    } on Object catch (error) {
+      // 绑定读不到只是少了核对，照旧按文件名搜（不挡住搜索）。
+      ErrorLogService.instance.logDiagnostic(
+        'VideoFushiPage._librarySubtitleTerms',
+        error,
+      );
+      return videoSubtitleTerms(videoPath, directorySeason: null);
+    }
+  }
 
-  /// 本机视频的 [_jimakuSeasonNumber]：看文件名。
-  int? _librarySubtitleSearchSeason() {
-    final String? videoPath = _currentVideoPath;
-    if (videoPath == null || videoPath.trim().isEmpty) return null;
-    return subtitleSeasonFromName(p.basename(videoPath));
+  /// 用户给本机视频所在目录指定的季号；没有、或逐文件指定过季集为 null。
+  Future<int?> _librarySubtitleDirectorySeason() async {
+    final VideoBookRow? book = await appModel.database.getVideoBookByBookUid(
+      _activeBookUid,
+    );
+    if (book == null) return null;
+    return (await assignedDirectorySeasonsOf(appModel.database, <VideoBookRow>[
+      book,
+    ]))[book.bookUid];
+  }
+
+  /// 远端视频的检索番名与季号：季号看来源给的标题（Jellyfin/Emby 单集标题拼了 `剧名 S04E18
+  /// 集名`）。
+  VideoSubtitleTerms? _remoteSubtitleTerms(RemoteVideoPlaybackBackend remote) {
+    final String? query = _remoteSubtitleSearchQuery(remote);
+    if (query == null) return null;
+    final String title = remote.info.title;
+    final VideoSubtitleTerms terms = videoSubtitleTerms(
+      title,
+      directorySeason: null,
+    );
+    return (
+      series: query == parseVideoFilename(title).series ? terms.series : query,
+      season: terms.season,
+    );
   }
 
   /// 组装在线字幕检索的**身份种子**：优先用刮削早就存下的外部 ID 与日文原名，而不是
@@ -1721,7 +1758,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       if (members.isEmpty) return null;
       // 「当前季」= 正在播的这一集在面板分季里的季，与合集详情页季 tab 同口径；
-      // 不用 [_jimakuSeasonNumber]：它只认文件名里的显式季号，`Season 2/01.mkv`
+      // 不用 [_librarySubtitleTerms]：它只认文件名里的显式季号，`Season 2/01.mkv`
       // 这类父目录写季号的集会被当成「不知道」。
       // 正在播的文件按逻辑路径认（列值解析成本机文本再比，本机解析不了的读成「没有」）。
       final StoredPath? playingPath = rootRegistry.toStoredNullable(
@@ -1742,6 +1779,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         collection: collection,
         members: members,
         sectionKeys: sectionKeys,
+        directorySeasons: await assignedDirectorySeasonsOf(
+          appModel.database,
+          members,
+        ),
         initialSeason: playing == null
             ? null
             : subtitleCollectionSeasonOfMember(
@@ -1773,7 +1814,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // PreferencesRepository 的 map key 约定一致。打开时读上次语言、选中时写回。
     // 身份种子（外部 ID + 日文原名）；seriesKey 仍按原 query 算，免得预填词一换就把
     // 用户此前的语言记忆全对不上。
-    final SubtitleSearchSeed seed = await _buildJimakuSeed(query);
+    final VideoSubtitleTerms? terms = await _driver.subtitleRoute.searchTerms();
+    final String series = terms?.series ?? query;
+    final SubtitleSearchSeed seed = await _buildJimakuSeed(series);
     final SubtitleCollectionSpec? collection = await _subtitleCollectionSpec();
     if (!context.mounted) return;
     // BUG-4496：「整个合集」批量下载只把字幕写进存储（本地 DB / 远端 prefs），本页
@@ -1799,13 +1842,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
       host: AppSubtitleWorkbenchHost(appModel),
       saveDirectory: saveDir,
       episode: SubtitleEpisodeSearchSpec(
-        initialQuery: seed.primaryQuery.isEmpty ? query : seed.primaryQuery,
+        initialQuery: seed.primaryQuery.isEmpty ? series : seed.primaryQuery,
         seriesKey: query.trim().toLowerCase(),
         seed: seed,
         // BUG-2626：预填当前集号（算不出就留空 = 列出全部，旧行为）。刮成电影的
         // 不预填：「Doraemon Movie 25」里的 25 是系列序号，不是集号。
         episode: seed.isMovie ? null : _jimakuEpisodeNumber(),
-        season: _jimakuSeasonNumber(),
+        season: terms?.season,
         // 本地视频才有指纹可算（远端流恒 null），OpenSubtitles 据此按文件哈希精确匹配。
         videoPath: _driver.onlineSubtitleVideoPath,
       ),
@@ -1916,6 +1959,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (names == null) return null;
     return matchEpisodeSubtitleInDirectory(
       videoPath: videoPath,
+      videoSeason: (await _librarySubtitleTerms(videoPath)).season,
+      directorySeason: await _librarySubtitleDirectorySeason(),
       fileNames: names,
       langCode: _subtitleLanguageTag,
       templateFileName: folder.templateFileName,
@@ -1960,6 +2005,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
     final SubtitleDirectoryMatch match = matchEpisodeSubtitleInDirectory(
       videoPath: videoPath,
+      videoSeason: (await _librarySubtitleTerms(videoPath)).season,
+      directorySeason: await _librarySubtitleDirectorySeason(),
       fileNames: names,
       langCode: _subtitleLanguageTag,
       templateFileName: fileName,

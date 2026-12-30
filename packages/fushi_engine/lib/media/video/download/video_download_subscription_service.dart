@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/due_work_round.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
@@ -18,6 +19,7 @@ import 'package:fushi_engine/media/video/download/subscription_release_scope.dar
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
+import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -559,7 +561,7 @@ class VideoDownloadSubscriptionService {
     existingItems = await _renumberExistingItems(
       subscription,
       existingItems,
-      presence.episodeNumbering,
+      presence,
     );
     final Map<String, List<_SubscriptionRelease>> releasesByItem =
         <String, List<_SubscriptionRelease>>{};
@@ -568,7 +570,7 @@ class VideoDownloadSubscriptionService {
       final _SubscriptionLogicalItem? logicalItem = _logicalItem(
         subscription,
         candidate.title,
-        presence.episodeNumbering,
+        presence,
       );
       if (logicalItem == null) continue;
       releasesByItem
@@ -597,6 +599,12 @@ class VideoDownloadSubscriptionService {
           ]))
         job.jobId: job.lifecycle,
     };
+    // 写着用户要的那一季的发布，按「那一季」读是哪几集。
+    final Set<String> requestedKeys = <String>{
+      for (final List<_SubscriptionRelease> releases in releasesByItem.values)
+        for (final _SubscriptionRelease release in releases)
+          ?release.logicalItem.requestedKey,
+    };
     final List<String> keys = releasesByItem.keys.toList()
       ..sort(_compareLogicalItemKeys);
     bool hasPersistentJob = false;
@@ -609,8 +617,18 @@ class VideoDownloadSubscriptionService {
         continue;
       }
       final List<_SubscriptionRelease> choices = releasesByItem[key]!;
+      final List<_SubscriptionRelease> numbered = _numberedReleases(
+        choices,
+        presence.releaseSeasons,
+        requested: subscription.season,
+      );
+      // 资料把两季并成一季时，`Show 2 - 03` 换算到了 S01E15；同一批里的 `Show - 03` 照缺省算成
+      // S02E03，说的是同一集，不另下一份。
+      if (existing == null && numbered.isEmpty && requestedKeys.contains(key)) {
+        continue;
+      }
       final _SubscriptionRelease? release = existing == null
-          ? _bestRelease(choices)
+          ? _bestRelease(numbered.isEmpty ? choices : numbered)
           : _findPersistedRelease(existing, choices, sameProvider);
       if (release == null) {
         firstError ??= ExternalProviderFailure(
@@ -625,7 +643,8 @@ class VideoDownloadSubscriptionService {
       try {
         final VideoDownloadSubscriptionItemRow item =
             existing ?? await _persistDiscoveredItem(subscription, release);
-        if (managedEpisodeKeys.contains(release.logicalItem.key)) {
+        if (managedEpisodeKeys.contains(release.logicalItem.key) ||
+            managedEpisodeKeys.contains(release.logicalItem.requestedKey)) {
           await _markItemSkipped(item.id);
           continue;
         }
@@ -660,7 +679,11 @@ class VideoDownloadSubscriptionService {
     database,
     metadataProvider: subscription.metadataProvider ?? '',
     externalId: subscription.externalId ?? '',
+    sameWorkIdentities: videoDiscoverySameScopeIdentities(
+      _mediaReference(subscription),
+    ),
     mediaKind: _mediaKind(subscription.mediaKind),
+    mainTitles: _mediaReference(subscription).mainTitles,
   );
 
   /// 把逐集条目的键重排到当前的规范编号，返回重排后的条目。
@@ -676,7 +699,7 @@ class VideoDownloadSubscriptionService {
   Future<List<VideoDownloadSubscriptionItemRow>> _renumberExistingItems(
     VideoDownloadSubscriptionRow subscription,
     List<VideoDownloadSubscriptionItemRow> items,
-    VideoEpisodeNumbering numbering,
+    VideoLibraryPresence presence,
   ) async {
     final Map<String, List<VideoDownloadSubscriptionItemRow>> byTarget =
         <String, List<VideoDownloadSubscriptionItemRow>>{};
@@ -686,7 +709,7 @@ class VideoDownloadSubscriptionService {
       final _SubscriptionLogicalItem? target = _episodeItemOfTitle(
         subscription,
         item.title,
-        numbering,
+        presence,
       );
       if (target != null) targets[item.id] = target;
       final String key = target?.key ?? item.logicalItemKey;
@@ -736,6 +759,14 @@ class VideoDownloadSubscriptionService {
             logicalItemKey: Value<String>(target.key),
             season: Value<int?>(target.season),
             episode: Value<int?>(target.episode),
+            // 「已有、跳过」说的是换算前的那一集；换成另一集就要重新看有没有。
+            status:
+                target.key != item.logicalItemKey &&
+                    item.status == VideoDownloadSubscriptionItemStatus.skipped
+                ? const Value<String>(
+                    VideoDownloadSubscriptionItemStatus.discovered,
+                  )
+                : const Value<String>.absent(),
             updatedAt: Value<int>(nowAt),
           ),
         );
@@ -1208,11 +1239,16 @@ class _SubscriptionLogicalItem {
     required this.key,
     this.season,
     this.episode,
+    this.requestedKey,
   });
 
   final String key;
   final int? season;
   final int? episode;
+
+  /// 用户要的季正是发布名末尾的数字时，按「那一季」读出来的 [videoEpisodeKey]：库里已经有它
+  /// 就是有了，哪怕同名的发布换算到了别的季。别的情况为 null。
+  final String? requestedKey;
 }
 
 class _SubscriptionRelease {
@@ -1466,7 +1502,7 @@ VideoDownloadSubtitlePolicy _subtitlePolicy(String raw) {
 _SubscriptionLogicalItem? _logicalItem(
   VideoDownloadSubscriptionRow subscription,
   String title,
-  VideoEpisodeNumbering numbering,
+  VideoLibraryPresence presence,
 ) {
   if (_mediaKind(subscription.mediaKind) == VideoMetadataMediaKind.movie) {
     return const _SubscriptionLogicalItem(key: 'movie');
@@ -1496,10 +1532,26 @@ _SubscriptionLogicalItem? _logicalItem(
   // 的后续页，就会被 oneShot 订阅当成「要下的一集」，于是整包 + 每一集各入队一次，
   // 一次检查就把整季下两遍。与 ongoing 丢弃整包对称，这里丢弃单集。
   if (subscription.mode == 'oneShot') return null;
-  final (int, int)? release = _releaseEpisodeNumber(subscription, parsed);
+  final (int, int)? release = _releaseEpisodeNumber(
+    subscription,
+    parsed,
+    presence.releaseSeasons,
+  );
   if (release == null) return null;
   final (int season, int episode) = release;
-  if (subscription.season != null && subscription.season != season) {
+  final _SubscriptionLogicalItem? item = _canonicalEpisodeItem(
+    subscription,
+    parsed,
+    release,
+    presence.episodeNumbering,
+  );
+  // 用户要的季可能按发布组的编号说，也可能按资料的编号说（资料把两季并成了一季）；还可能就是
+  // 当初从标题末尾的数字读出来的。对上一种就是要的那一季。
+  if (subscription.season case final int wanted
+      when presence.releaseSeasons.requestedSeasonOf(parsed, wanted) !=
+              season &&
+          wanted != parsed.trailingSeason &&
+          wanted != item?.season) {
     return null;
   }
   // 起始集是用户在发现页选中的发布的集号（发布编号），在换算之前比。
@@ -1516,37 +1568,47 @@ _SubscriptionLogicalItem? _logicalItem(
         : episode <= subscription.startAfterEpisode!;
     if (beforeWindow) return null;
   }
-  return _canonicalEpisodeItem(season, episode, numbering);
+  return item;
 }
 
-/// 逐集发布标题的发布编号 `(季, 集)`：季取标题里的、其次订阅的、缺省 1；集号解析
+/// 逐集发布标题的发布编号 `(季, 集)`：季取标题里的（末尾裸数字按 [VideoReleaseSeasons]
+/// 判）、其次订阅的、缺省 1；集号解析
 /// 不出、季 ≤ 0 或集号为负时 null。集号 0 照收——从 `[00]` 起编的发布组的第一集，
 /// 是不是正片集由换算后的规范集号决定。
 (int, int)? _releaseEpisodeNumber(
   VideoDownloadSubscriptionRow subscription,
   VideoNameInfo parsed,
+  VideoReleaseSeasons seasons,
 ) {
   final int? episode = parsed.episode;
-  final int season = parsed.season ?? subscription.season ?? 1;
+  final int season = seasons.seasonOf(parsed, requested: subscription.season);
   if (episode == null || season <= 0 || episode < 0) return null;
   return (season, episode);
 }
 
-/// 发布编号 `(season, episode)` 经作品换算后的逐集条目；换出来不是正片集时 null。
+/// 发布编号 [release] 经作品换算后的逐集条目；换出来不是正片集时 null。
 _SubscriptionLogicalItem? _canonicalEpisodeItem(
-  int season,
-  int episode,
+  VideoDownloadSubscriptionRow subscription,
+  VideoNameInfo parsed,
+  (int, int) release,
   VideoEpisodeNumbering numbering,
 ) {
+  final (int season, int episode) = release;
   final (int canonicalSeason, int canonicalEpisode) = numbering.canonicalOf(
     season,
     episode,
+    clue: VideoReleaseSeasons.clueOf(parsed),
   );
   if (canonicalSeason <= 0 || canonicalEpisode <= 0) return null;
   return _SubscriptionLogicalItem(
     key: videoEpisodeKey(canonicalSeason, canonicalEpisode),
     season: canonicalSeason,
     episode: canonicalEpisode,
+    requestedKey:
+        subscription.season != null &&
+            subscription.season == parsed.trailingSeason
+        ? videoEpisodeKey(subscription.season!, episode)
+        : null,
   );
 }
 
@@ -1555,18 +1617,25 @@ _SubscriptionLogicalItem? _canonicalEpisodeItem(
 _SubscriptionLogicalItem? _episodeItemOfTitle(
   VideoDownloadSubscriptionRow subscription,
   String title,
-  VideoEpisodeNumbering numbering,
+  VideoLibraryPresence presence,
 ) {
   if (_mediaKind(subscription.mediaKind) == VideoMetadataMediaKind.movie) {
     return null;
   }
   if (subscriptionReleaseIsBatch(title)) return null;
+  final VideoNameInfo parsed = parseVideoFilename(title);
   final (int, int)? release = _releaseEpisodeNumber(
     subscription,
-    parseVideoFilename(title),
+    parsed,
+    presence.releaseSeasons,
   );
   if (release == null) return null;
-  return _canonicalEpisodeItem(release.$1, release.$2, numbering);
+  return _canonicalEpisodeItem(
+    subscription,
+    parsed,
+    release,
+    presence.episodeNumbering,
+  );
 }
 
 /// 换算后撞到同一集的条目谁留下：派过任务的优先，其次已有终态的，再其次先发现的。
@@ -1586,6 +1655,32 @@ int _compareRenumberPreference(
   final int byDiscovered = a.discoveredAt.compareTo(b.discoveredAt);
   if (byDiscovered != 0) return byDiscovered;
   return a.id.compareTo(b.id);
+}
+
+/// 同一集的候选里写明是哪一部的（[VideoReleaseSeasons.isNumbered]）。有它们就不要没写的：订阅第 2
+/// 季或条目 `Show 2` 时，同一批结果里的 `Show - 03` 只是照缺省算成了这一集，多半是第 1 季的。名字就是作品自己的
+/// （[VideoReleaseSeasons.isOwn]）留着一起比。没有一条写明时为空。
+List<_SubscriptionRelease> _numberedReleases(
+  List<_SubscriptionRelease> releases,
+  VideoReleaseSeasons seasons, {
+  required int? requested,
+}) {
+  final List<(_SubscriptionRelease, VideoNameInfo)> episodes =
+      <(_SubscriptionRelease, VideoNameInfo)>[
+        for (final _SubscriptionRelease release in releases)
+          if (release.logicalItem.episode != null)
+            (release, parseVideoFilename(release.candidate.title)),
+      ];
+  if (!episodes.any(
+    ((_SubscriptionRelease, VideoNameInfo) each) => seasons.isNumbered(each.$2),
+  )) {
+    return const <_SubscriptionRelease>[];
+  }
+  return <_SubscriptionRelease>[
+    for (final (_SubscriptionRelease release, VideoNameInfo info) in episodes)
+      if (seasons.isNumbered(info) || seasons.isOwn(info, requested: requested))
+        release,
+  ];
 }
 
 _SubscriptionRelease? _bestRelease(List<_SubscriptionRelease> releases) {

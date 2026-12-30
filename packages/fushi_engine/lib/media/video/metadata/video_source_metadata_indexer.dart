@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -100,6 +101,8 @@ class VideoSourceMetadataIndexer {
         min(start + _blockSize, works.length),
       );
       final _KnownWorks known = await _knownWorks(block);
+      final AssignedDirectorySeasons directorySeasons =
+          await AssignedDirectorySeasons.load(database);
       final List<_WorkToSettle> unsettled = <_WorkToSettle>[];
       for (final VideoSourceScrapeWork work in block) {
         final VideoMetadataWorkRow? existing = known.of(work);
@@ -132,6 +135,7 @@ class VideoSourceMetadataIndexer {
               sourceRoot: scopeRoot,
               fallbackTitle: work.title,
               videoPaths: videoPaths,
+              directorySeasons: directorySeasons,
             ),
           ),
         );
@@ -205,6 +209,64 @@ class VideoSourceMetadataIndexer {
     return changed;
   }
 
+  /// 还没有资料源认出过的 [works] 按现在的季号重建本地资料（外部 NFO，没有就是占位），绑定跟着
+  /// 更新。目录指定变了之后用：[index] 不动已建档的作品，它们又没有身份可以重刮。
+  Future<void> rebuildUnidentified(
+    SourceLibraryRow source,
+    List<VideoSourceScrapeWork> works,
+  ) async {
+    final VideoMetadataDatabaseStore store = VideoMetadataDatabaseStore(
+      database,
+    );
+    final VideoNfoReader nfoReader = VideoNfoReader(
+      generatedArtifactChecker: DatabaseSidecarGeneratedArtifactChecker(
+        database,
+      ),
+    );
+    final AssignedDirectorySeasons directorySeasons =
+        await AssignedDirectorySeasons.load(database);
+    for (final VideoSourceScrapeWork work in works) {
+      final List<String> videoPaths = <String>[
+        for (final VideoBookRow member in work.members)
+          rootRegistry.localPathOrEmpty(member.videoPath),
+      ];
+      final VideoMetadataWork? nfo = await nfoReader.readForPaths(
+        sourceRoot: videoScrapeRootFor(source, videoPaths),
+        fallbackTitle: work.title,
+        videoPaths: videoPaths,
+        directorySeasons: directorySeasons,
+      );
+      await database.transaction(() async {
+        // 读 NFO 期间可能已有新的指定或作品身份。过期的重建不能盖掉更新一轮的结果。
+        if (await store.confirmedLookup(work) != null) return;
+        final AssignedDirectorySeasons current =
+            await AssignedDirectorySeasons.load(database);
+        if (work.members.any(
+          (VideoBookRow member) =>
+              current.seasonOf(member.videoPath) !=
+              directorySeasons.seasonOf(member.videoPath),
+        ))
+          return;
+        // 逐文件指定的集也要出现在占位卡片里，否则指定不会有落点。
+        final VideoMetadataWork metadata =
+            nfo ??
+            _provisional(
+              work,
+              current,
+              pins: await database.getPinnedVideoEpisodes(
+                work.members.map((VideoBookRow member) => member.bookUid),
+              ),
+            );
+        await store.apply(
+          work,
+          metadata,
+          preserveExistingLegacyProjection: true,
+          seasonEpisodesAuthoritative: metadata.seasons.isNotEmpty,
+        );
+      });
+    }
+  }
+
   /// 把 [works] 建档：已有作品行的保留，没有的写 NFO 资料或占位，返回同序的作品行 id。
   /// 调用方已开事务——「有没有作品行」在同一个事务里现读，别的写手在读 NFO 的那段时间里
   /// 刮好的作品不会被占位资料顶掉。
@@ -243,10 +305,15 @@ class VideoSourceMetadataIndexer {
       }
     }
     if (placeholders.isNotEmpty) {
+      final AssignedDirectorySeasons directorySeasons =
+          await AssignedDirectorySeasons.load(database);
       final List<int> ids = await store.applyPlaceholders(
         <({VideoSourceScrapeWork work, VideoMetadataWork metadata})>[
           for (final int i in placeholders)
-            (work: works[i].work, metadata: _provisional(works[i].work)),
+            (
+              work: works[i].work,
+              metadata: _provisional(works[i].work, directorySeasons),
+            ),
         ],
       );
       for (int k = 0; k < placeholders.length; k++) {
@@ -437,13 +504,18 @@ class VideoSourceMetadataIndexer {
     return changed;
   }
 
-  static VideoMetadataWork _provisional(VideoSourceScrapeWork work) {
+  static VideoMetadataWork _provisional(
+    VideoSourceScrapeWork work,
+    AssignedDirectorySeasons directorySeasons, {
+    Map<String, (int, int)> pins = const <String, (int, int)>{},
+  }) {
     final Map<int, List<VideoMetadataEpisode>> episodes =
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
       final (int, int)? key = localEpisodeKeyFor(
         member,
-        const <String, (int, int)>{},
+        pins,
+        directorySeasons,
       )?.key;
       if (key == null) continue;
       final (int season, int episode) = key;
