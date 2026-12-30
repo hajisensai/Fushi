@@ -48,6 +48,8 @@ const String _urlImportTracking = '服务端没有网址导入（下载只收 ma
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
     '没有操作';
+const String _iptvImportTracking = '频道列表导入（建合集、补台标）在 app 侧，服务端没有实现';
+const String _coverFrameTracking = '取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现';
 const String _webSearchTracking =
     '服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作';
 const String _relocateTracking =
@@ -151,6 +153,9 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(VideoDiscoveryOps.search, _discoveryTracking),
   _notYetWired(VideoDiscoveryOps.resources, _discoveryTracking),
   _notYetWired(VideoDiscoveryOps.acquire, _discoveryTracking),
+  // ── 频道列表导入 / 取帧封面 ──
+  _notYetWired(VideoIptvOps.importList, _iptvImportTracking),
+  _notYetWired(VideoCoverOps.frame, _coverFrameTracking),
   // ── 网页检索 ──
   _notYetWired(WebSearchOps.search, _webSearchTracking),
   _notYetWired(WebSearchOps.read, _webSearchTracking),

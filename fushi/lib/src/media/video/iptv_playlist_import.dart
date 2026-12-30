@@ -28,6 +28,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_audio/fushi_audio.dart' show readTextWithEncoding;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
@@ -253,6 +254,94 @@ Future<IptvPlaylistSource> fetchRemoteIptvPlaylist(
   }
 }
 
+/// 读到并判过性质的一份列表。
+class LoadedIptvPlaylist {
+  const LoadedIptvPlaylist({
+    required this.source,
+    required this.kind,
+    required this.channels,
+  });
+
+  final IptvPlaylistSource source;
+
+  /// 频道列表才能交给 [importLoadedIptvPlaylist]；HLS 流按单个视频导入。
+  final M3uPlaylistKind kind;
+
+  /// [kind] 不是频道列表时为空。
+  final List<M3uChannel> channels;
+}
+
+/// 读列表（[url] / [localPath] 恰给一个）→ 判性质 → 解析频道。导入对话框与操作
+/// `video.iptv.import` 同一条。读取失败照 [readLocalIptvPlaylist] /
+/// [fetchRemoteIptvPlaylist] 抛。
+Future<LoadedIptvPlaylist> loadIptvPlaylist({
+  String? url,
+  String? localPath,
+  http.Client? httpClient,
+}) async {
+  if ((url == null) == (localPath == null)) {
+    throw ArgumentError(
+      'loadIptvPlaylist: give exactly one of url / localPath',
+    );
+  }
+  final IptvPlaylistSource source = localPath != null
+      ? await readLocalIptvPlaylist(localPath)
+      : await fetchRemoteIptvPlaylist(url!, httpClient: httpClient);
+  // 与导入同一基址判：远端列表里被解析层拒收的本地条目不算频道。
+  final M3uPlaylistKind kind = classifyM3uPlaylist(
+    source.content,
+    baseDir: source.baseDir,
+  );
+  return LoadedIptvPlaylist(
+    source: source,
+    kind: kind,
+    channels: kind == M3uPlaylistKind.channelList
+        ? parseM3uChannels(content: source.content, baseDir: source.baseDir)
+        : const <M3uChannel>[],
+  );
+}
+
+/// 把读好的频道列表入库：落行与合集（[importIptvChannels]）、记一条「新增」活动、后台补
+/// 台标封面。导入对话框与操作 `video.iptv.import` 同一条，只有 [missing] 不同。
+Future<IptvPlaylistImportResult> importLoadedIptvPlaylist({
+  required FushiDatabase db,
+  required VideoBookRepository repo,
+  required LoadedIptvPlaylist playlist,
+  IptvMissingChannels missing = IptvMissingChannels.remove,
+  void Function(Map<String, Object?> receipt)? onImported,
+}) async {
+  final IptvPlaylistSource source = playlist.source;
+  final IptvPlaylistImportResult result = await importIptvChannels(
+    db: db,
+    repo: repo,
+    source: source,
+    channels: playlist.channels,
+    missing: missing,
+    onImported: onImported,
+  );
+  final String? firstUid = result.firstBookUid;
+  if (firstUid != null) {
+    await repo.recordVideoImportActivity(
+      bookUid: firstUid,
+      title: source.listName,
+    );
+  }
+  // 台标封面是 best-effort 的后台增强：几百个频道逐个下载不该挡住导入返回。
+  // 同一列表再导入时取消上一路还没跑完的台标任务（beginIptvLogoJob）。
+  unawaited(
+    applyIptvChannelLogos(
+      repo: repo,
+      source: source,
+      channels: playlist.channels,
+      cancelToken: beginIptvLogoJob(source.sourceKey),
+    ).catchError((Object e) {
+      debugPrint('[iptv-import] channel logos failed: $e');
+      return 0;
+    }),
+  );
+  return result;
+}
+
 /// 按 `group-title` 切出的一组频道（= 一个 playlist 合集）。
 class IptvChannelGroup {
   const IptvChannelGroup({
@@ -306,6 +395,17 @@ List<M3uChannel> acceptedIptvChannels(
     if (c.url.trim().isNotEmpty && (!remote || isNetworkStreamUrl(c.url))) c,
 ];
 
+/// 重复导入时，清单里已经没有的本来源频道怎么办。
+enum IptvMissingChannels {
+  /// 移出本来源的合集；没被用户放进别的合集的整行删除（导入对话框）。连同该频道的标签 /
+  /// 进度一起没，收不回来。
+  remove,
+
+  /// 原样留在原来的合集里，只加不减（操作 `video.iptv.import`：可撤销，所以这次导入
+  /// 不能删任何已有的东西）。
+  keep,
+}
+
 /// [importIptvChannels] 的结果。
 class IptvPlaylistImportResult {
   const IptvPlaylistImportResult({
@@ -313,6 +413,8 @@ class IptvPlaylistImportResult {
     required this.channelCount,
     this.firstBookUid,
     this.removedChannelCount = 0,
+    this.addedChannelCount = 0,
+    this.missingChannelCount = 0,
   });
 
   /// 本来源当前对应的合集（按分组顺序）。
@@ -327,7 +429,38 @@ class IptvPlaylistImportResult {
 
   /// 本次从本来源合集移出的频道行数（清单里已没有的旧地址）。
   final int removedChannelCount;
+
+  /// 本次新建的频道行数（其余是已有的）。
+  final int addedChannelCount;
+
+  /// 本来源里清单已没有、但按 [IptvMissingChannels.keep] 留着的频道行数。
+  final int missingChannelCount;
 }
+
+String _shortDigest(Map<String, Object?> json) => sha256
+    .convert(
+      utf8.encode(
+        jsonEncode(
+          json,
+          toEncodable: (Object? value) => switch (value) {
+            StoredPath path => path.encode(),
+            StoredSubtitleSource source => source.encode(),
+            _ => throw ArgumentError('iptv digest: ${value.runtimeType}'),
+          },
+        ),
+      ),
+    )
+    .toString()
+    .substring(0, 16);
+
+/// 频道行此刻的摘要：撤销导入时据此认「还是导入写下的样子」。封面不算在内——台标是导入
+/// 之后后台补的，用户换的封面另按封面来源认。
+String iptvChannelRowDigest(VideoBookRow row) =>
+    _shortDigest(row.toJson()..remove('coverPath'));
+
+/// 合集行此刻的摘要（不含它在库页里的排序位置）。
+String iptvCollectionDigest(MediaCollectionRow row) =>
+    _shortDigest(row.toJson()..remove('sortOrder'));
 
 /// 在 [taken] 里给 [name] 找一个没被占用的合集名（`name` / `name (2)` / …）。
 String _uniqueCollectionName(String name, Set<String> taken) {
@@ -339,12 +472,19 @@ String _uniqueCollectionName(String name, Set<String> taken) {
 }
 
 /// 把 [channels] 按分组落成 [source] 这份列表的 playlist 合集（身份规则见文件头）。
+///
+/// [onImported]：落库事务提交后交回这次写下了什么（可 JSON 编码，撤销凭据）——只记本次
+/// 新建的频道行、本次加的合集成员、被重排的成员次序。频道一律只记 uid 去掉来源前缀的
+/// 那一段。
 Future<IptvPlaylistImportResult> importIptvChannels({
   required FushiDatabase db,
   required VideoBookRepository repo,
   required IptvPlaylistSource source,
   required List<M3uChannel> channels,
+  IptvMissingChannels missing = IptvMissingChannels.remove,
+  void Function(Map<String, Object?> receipt)? onImported,
 }) async {
+  final bool keepMissing = missing == IptvMissingChannels.keep;
   final List<M3uChannel> accepted = acceptedIptvChannels(
     channels,
     remote: source.isRemote,
@@ -361,6 +501,8 @@ Future<IptvPlaylistImportResult> importIptvChannels({
   String? firstUid;
   int removed = 0;
   Set<String> staleUids = <String>{};
+  final Set<String> createdUids = <String>{};
+  Map<String, Object?>? receipt;
 
   await db.transaction(() async {
     final List<MediaCollectionRow> collections = await db
@@ -423,13 +565,13 @@ Future<IptvPlaylistImportResult> importIptvChannels({
     final List<MediaCollectionDraft> drafts = <MediaCollectionDraft>[];
 
     // 缺的频道行一批建好（同一地址跨分组只建一次），再逐个分组对齐合集。
-    final List<RemoteVideoReferenceAdmission> missing =
+    final List<RemoteVideoReferenceAdmission> admissions =
         <RemoteVideoReferenceAdmission>[];
     for (final IptvChannelGroup group in groups) {
       for (final M3uChannel c in group.channels) {
         final String uid = iptvChannelBookUid(sourceKey, c.url);
         if (!existingOwnUids.add(uid)) continue;
-        missing.add(
+        admissions.add(
           RemoteVideoReferenceAdmission(
             path: c.url,
             identity: VideoUidIdentity(uid),
@@ -446,11 +588,15 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         );
       }
     }
-    if (missing.isNotEmpty) {
-      await VideoLibraryIntake(db).admitRemoteReferences(
-        missing,
-        atomicity: VideoAdmissionAtomicity.allOrNothing,
-      );
+    if (admissions.isNotEmpty) {
+      for (final VideoAdmissionOutcome outcome
+          in await VideoLibraryIntake(db).admitRemoteReferences(
+            admissions,
+            atomicity: VideoAdmissionAtomicity.allOrNothing,
+          )) {
+        final VideoAdmitted ok = outcome.admittedOrThrow;
+        if (ok.isNew) createdUids.add(ok.bookUid);
+      }
     }
 
     for (int i = 0; i < groups.length; i++) {
@@ -508,9 +654,20 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         ];
       }
     }
+    // 本来源成员在 [collectionId] 里此刻的次序。
+    Future<List<String>> ownOrder(int collectionId) async => <String>[
+      for (final MediaCollectionItemRow i in await db.getCollectionItems(
+        collectionId,
+      ))
+        if (ownsMember(i)) i.entryKey.substring(prefix.length),
+    ];
+    final Map<int, List<String>> orderBefore = <int, List<String>>{
+      if (onImported != null)
+        for (final int id in reordering.keys) id: await ownOrder(id),
+    };
     // 先加后删：合集绝不瞬时变空（移空会被自动删掉）。
     await db.addAllToCollections(joining, userIntent: false);
-    for (int i = 0; i < groups.length; i++) {
+    for (int i = 0; i < groups.length && !keepMissing; i++) {
       final int collectionId = ids[i];
       final Set<String> desiredSet = desiredByGroup[i].toSet();
       final List<MediaCollectionItemRow> current =
@@ -530,7 +687,8 @@ Future<IptvPlaylistImportResult> importIptvChannels({
     await db.reorderCollectionsAutomatically(reordering);
 
     // 清单里已没有对应分组的本来源合集：移出本来源的频道（移空即随之删除）。
-    for (final MediaCollectionRow c in unmatched) {
+    for (final MediaCollectionRow c
+        in keepMissing ? const <MediaCollectionRow>[] : unmatched) {
       final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
         for (final MediaCollectionItemRow item
             in itemsByCollection[c.id] ?? const <MediaCollectionItemRow>[])
@@ -541,11 +699,49 @@ Future<IptvPlaylistImportResult> importIptvChannels({
       removed += leaving.length;
     }
     staleUids = existingOwnUids.difference(desiredAll);
+    if (onImported != null) {
+      final Set<int> existingIds = <int>{
+        for (final MediaCollectionRow? c in targets) ?c?.id,
+      };
+      receipt = <String, Object?>{
+        'prefix': prefix,
+        'channels': <String, Object?>{
+          for (final VideoBookRow row in await db.getVideoBooksByBookUids(
+            createdUids,
+          ))
+            row.bookUid.substring(prefix.length): iptvChannelRowDigest(row),
+        },
+        'collections': <Object?>[
+          for (final MapEntry<int, List<CollectionMemberAddition>> e
+              in joining.entries)
+            if (e.value.isNotEmpty)
+              <String, Object?>{
+                'id': e.key,
+                // 只有本次新建的合集带摘要：撤销时据此认「建好之后没被动过」。
+                if (!existingIds.contains(e.key))
+                  'digest': iptvCollectionDigest(
+                    (await db.getMediaCollectionById(e.key))!,
+                  ),
+                'added': <String>[
+                  for (final CollectionMemberAddition m in e.value)
+                    m.entryKey.substring(prefix.length),
+                ],
+                if (orderBefore[e.key] case final List<String> before) ...{
+                  'orderBefore': before,
+                  'orderAfter': await ownOrder(e.key),
+                },
+              },
+        ],
+      };
+    }
   });
+  if (receipt case final Map<String, Object?> written) {
+    onImported!(written);
+  }
 
   // 不在新清单里的本来源频道行：已经不属于任何合集（没被用户放进别的合集）
   // 的整行删除，连同台标封面等 app 自有资产；仍被其它合集引用的保留。
-  if (staleUids.isNotEmpty) {
+  if (staleUids.isNotEmpty && !keepMissing) {
     final Set<String> referenced = <String>{
       for (final MediaCollectionItemRow item
           in await db.getAllCollectionItems())
@@ -574,6 +770,8 @@ Future<IptvPlaylistImportResult> importIptvChannels({
     channelCount: accepted.length,
     firstBookUid: firstUid,
     removedChannelCount: removed,
+    addedChannelCount: createdUids.length,
+    missingChannelCount: keepMissing ? staleUids.length : 0,
   );
 }
 
@@ -586,17 +784,23 @@ class IptvLogoCancelToken {
   void cancel() => _cancelled = true;
 }
 
+/// 键 = [iptvSourceBookUidPrefix]。
 final Map<String, IptvLogoCancelToken> _activeLogoJobs =
     <String, IptvLogoCancelToken>{};
 
 /// 为来源 [sourceKey] 开一个台标任务：同一来源上一个还没跑完的任务先取消
 /// （重复导入同一列表不叠两路后台下载）。
 IptvLogoCancelToken beginIptvLogoJob(String sourceKey) {
-  _activeLogoJobs.remove(sourceKey)?.cancel();
+  final String prefix = iptvSourceBookUidPrefix(sourceKey);
+  cancelIptvLogoJob(prefix);
   final IptvLogoCancelToken token = IptvLogoCancelToken();
-  _activeLogoJobs[sourceKey] = token;
+  _activeLogoJobs[prefix] = token;
   return token;
 }
+
+/// 取消来源前缀 [sourcePrefix]（[iptvSourceBookUidPrefix]）在跑的台标任务。
+void cancelIptvLogoJob(String sourcePrefix) =>
+    _activeLogoJobs.remove(sourcePrefix)?.cancel();
 
 /// 取消所有在跑的台标任务。
 void cancelAllIptvLogoJobs() {
@@ -707,6 +911,8 @@ Future<int> _applyIptvChannelLogosInWork(
         try {
           final bool ok = await VideoCoverMutationGate.runExclusive<bool>(
             () async {
+              // 排队等门时可能刚被撤销导入取消：行已经不在，别再落一张没主的封面。
+              if (cancelToken?.isCancelled ?? false) return false;
               if (!await store.allowsAutoFrameWrite(row.bookUid)) return false;
               final String out = p.join(
                 coverDir.path,

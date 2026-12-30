@@ -28,15 +28,13 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
-import 'package:fushi/src/media/video/video_playback_remote.dart'
-    show videoPlaybackRemotes;
 import 'package:fushi/src/media/video/video_subtitle_attach.dart';
+import 'package:fushi/src/media/video/video_user_traces.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show shouldOpenInWebVideoPlayer;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
-import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsService;
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -405,7 +403,6 @@ class StreamVideoUrlImporter {
     int? sourceId,
   }) async {
     final FushiDatabase db = repo.database;
-    final VideoProgressStore progress = VideoProgressStore.of(db);
     if (receipt is! Map ||
         receipt['epoch'] is! int ||
         receipt['seq'] is! int ||
@@ -445,44 +442,12 @@ class StreamVideoUrlImporter {
         .readVideoScrapePresentationDelta(cursor);
     if (metadata == null ||
         metadata.bookUids.contains(uid) ||
-        await db.getVideoEpisodeBindingOverride(uid) != null ||
-        (await db.getVideoCollectionSectionOverrides(<String>[
-          uid,
-        ])).isNotEmpty ||
-        (await db.getTagsForVideoBook(uid)).isNotEmpty ||
         (await (db.select(db.mediaCollectionItems)
                   ..where((t) => t.entryKey.equals(uid))
                   ..limit(1))
                 .get())
             .isNotEmpty ||
-        (await (db.select(db.collectionRelations)
-                  ..where((t) => t.bookUid.equals(uid))
-                  ..limit(1))
-                .get())
-            .isNotEmpty ||
-        (await (db.select(db.collectionRelations)
-                  ..where((t) => t.targetBookUid.equals(uid))
-                  ..limit(1))
-                .get())
-            .isNotEmpty ||
-        (await (db.select(db.videoPlaybackSettings)
-                  ..where((t) => t.videoUid.equals(uid))
-                  ..limit(1))
-                .get())
-            .isNotEmpty ||
-        // 新建视频的触发器会补一行全零进度；只有实际进度或写入戳
-        // 才算发生过播放 / 用户操作，同 uid 遗留的远端进度也要保留。
-        (await progress.readMany(<String>[uid])).values.any(
-          (VideoProgress p) =>
-              p.positionMs != 0 ||
-              p.positionAt != 0 ||
-              p.playedAt != null ||
-              p.durationMs != null ||
-              p.completedAt != null ||
-              p.completedStampAt != 0,
-        ) ||
-        await StatFactsService.of(db).hasRecordedVideoWatch(uid) ||
-        videoPlaybackRemotes.current.value?.snapshot()?.bookUid == uid) {
+        (await videoBookUidsWithUserTraces(db, <String>[uid])).isNotEmpty) {
       return false;
     }
     // 只撤销这一行。使用稳定主键，无资产回收或用户磁盘操作。

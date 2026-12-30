@@ -37,6 +37,8 @@ import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
 import 'package:fushi/src/ops/ctl_music_playlist_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
+import 'package:fushi/src/ops/ctl_video_cover_routes.dart';
+import 'package:fushi/src/ops/ctl_video_iptv_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -147,6 +149,8 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildMediaLinksCtlRoutes(context),
     ...buildDiscCtlRoutes(context),
     ..._routesOf(buildUrlImportOps(kit)),
+    ..._routesOf(buildVideoIptvOps(context)),
+    ..._routesOf(buildVideoCoverOps(context)),
     ...buildWebCtlRoutes(context),
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
