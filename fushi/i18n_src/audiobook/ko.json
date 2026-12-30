@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "실패: ${reason}",
   "audiobook_studio_status_queued": "대기 중",
   "audiobook_studio_summary": "${sentences}문장, ${chars}자",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "오디오북 만들기",
   "audiobook_studio_unvoiced_attempts": "${n}회 시도 실패 · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: 대사 ${n}개 · ${reason}",

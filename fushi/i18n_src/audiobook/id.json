@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Gagal: ${reason}",
   "audiobook_studio_status_queued": "Dalam antrean",
   "audiobook_studio_summary": "${sentences} kalimat, ${chars} karakter",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Buat buku audio",
   "audiobook_studio_unvoiced_attempts": "${n} percobaan gagal · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} baris · ${reason}",

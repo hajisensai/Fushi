@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "فشل: ${reason}",
   "audiobook_studio_status_queued": "في قائمة الانتظار",
   "audiobook_studio_summary": "${sentences} جملة، ${chars} حرف",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "صنع كتاب صوتي",
   "audiobook_studio_unvoiced_attempts": "${n} محاولة فاشلة · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} سطر · ${reason}",

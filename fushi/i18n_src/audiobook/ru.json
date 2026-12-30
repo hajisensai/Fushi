@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Ошибка: ${reason}",
   "audiobook_studio_status_queued": "В очереди",
   "audiobook_studio_summary": "Предложений: ${sentences}, символов: ${chars}",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Создать аудиокнигу",
   "audiobook_studio_unvoiced_attempts": "Неудачных попыток: ${n} · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: реплик ${n} · ${reason}",
