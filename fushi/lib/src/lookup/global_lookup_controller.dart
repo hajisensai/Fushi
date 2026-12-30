@@ -50,6 +50,7 @@ import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart'
     show FloatingLyricLookupNotifier;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -1900,14 +1901,13 @@ class GlobalLookupController {
   /// 查词的调用方声明的 [hostModule]（galgame 台词浮窗 = 游戏、网页视频 = 视频、音乐
   /// 桌面歌词 = 音乐），不属于任何模块的（热键 / 悬浮球 / 截屏识字等）归「查词」行——与
   /// app 内弹窗栈同一判据（[afterMiningPopupModuleFor]）。卡已关 / 换了词就不动（别把
-  /// 后来的查词关掉）。「关闭、不续播」先撤查词暂停标记（音乐桌面歌词的暂停方听
-  /// [FloatingLyricLookupNotifier.lookupPauseDropped]，与 app 内悬浮歌词宿主同一信号），
-  /// 关窗后的 hidden 回调就不续播。
+  /// 后来的查词关掉），由 [MineSettlement] 按发起时的身份统一判。「关闭、不续播」先撤查词
+  /// 暂停标记（音乐桌面歌词的暂停方听 [FloatingLyricLookupNotifier.lookupPauseDropped]，
+  /// 与 app 内悬浮歌词宿主同一信号），关窗后的 hidden 回调就不续播。
   VoidCallback _afterMineAcceptedFor(
     GlobalLookupRoute origin,
     ModuleId? hostModule,
   ) => () {
-    if (!mineOriginOnScreen(origin)) return;
     applyAfterMiningPopupAction(
       ReaderFushiSource.instance.afterMiningPopupAction(
         afterMiningRowFor(origin, hostModule),
@@ -1936,8 +1936,29 @@ class GlobalLookupController {
   /// BUG-3652 续：制卡回包时「发起它的那张卡还在不在」——[origin] 是派发时捕获的
   /// 查词 route；真正关窗（[_onOverlayHidden]）与下一次查词（[_activateRoute]）都会
   /// 作废它，所以「仍是当前 route 且有效」就是这张卡还在屏上。
-  MineOriginOnScreen _mineOriginProbe(GlobalLookupRoute origin) =>
-      () => mineOriginOnScreen(origin);
+  ///
+  /// [card] 是发起它的那张卡（[_lookupEventKeyForMessage]，派发时取）：窗口还在、但那张
+  /// 嵌套卡已被单独关掉，或根卡在同一条 route 里换了词，也算不在——与 app 内弹窗栈按
+  /// 「层 + 查词代次」判同一个口径（BUG-6908）。
+  MineOriginOnScreen _mineOriginProbe(
+    GlobalLookupRoute origin,
+    (int, String)? card,
+  ) =>
+      () => mineOriginOnScreen(origin) && _isLookupCardLive(card);
+
+  bool _isLookupCardLive((int, String)? card) =>
+      card == null ||
+      (card.$1 == _lookupEventEpoch && _layerIndexForFrameId(card.$2) >= 0);
+
+  /// 覆盖窗上一次制卡的收尾。身份在派发这条消息时就取定（[origin] / [card]）。
+  MineSettlement _mineSettlementFor(
+    GlobalLookupRoute origin,
+    (int, String)? card,
+    ModuleId? hostModule,
+  ) => MineSettlement(
+    captureOrigin: () => _mineOriginProbe(origin, card),
+    onAccepted: _afterMineAcceptedFor(origin, hostModule),
+  );
 
   /// [origin]（某次制卡派发时捕获的查词 route）那张卡此刻还在不在屏上，判据同
   /// [_mineOriginProbe]。后台写卡落地时用（pr4413-mine-fail-closed-card）：卡已关
@@ -2851,8 +2872,12 @@ class GlobalLookupController {
       miningHandler: _currentMiningHandler,
       sentenceAudio: _currentSentenceAudio,
       // BUG-3652 续：本消息在发起它的查词 route 的 zone 里派发；回包时这张卡还在屏上
-      // ⇔ 那条 route 仍是当前 route 且未作废（关窗、换词都会作废它）。
-      isOriginOnScreen: _mineOriginProbe(GlobalLookupChannel.currentRoute),
+      // ⇔ 那条 route 仍是当前 route 且未作废（关窗、换词都会作废它），卡也没被单独关掉。
+      mineSettlement: _mineSettlementFor(
+        GlobalLookupChannel.currentRoute,
+        _lookupEventKeyForMessage(message),
+        _currentHostModule,
+      ),
       // 反馈 uEnwXmBIR0：「编辑例句后制卡」。Windows / macOS 在卡里改（[canTypeInCard]）；
       // Linux 的编辑框借主窗弹。游戏内查词卡（galCard）画在游戏画面里，两样都不给。
       preMineSentenceEditor:
@@ -2863,10 +2888,6 @@ class GlobalLookupController {
       cardTextInput: _cardTextInputAvailable(GlobalLookupChannel.currentRoute)
           ? GlobalLookupChannel.setCardTextInput
           : null,
-      onMineAccepted: _afterMineAcceptedFor(
-        GlobalLookupChannel.currentRoute,
-        _currentHostModule,
-      ),
       onLookupMined: _lookupMinedFor(_lookupEventKeyForMessage(message)),
       settingsSurface: GlobalLookupChannel.currentRoute.source == 'galCard'
           ? LookupPopupSettingsSurface.gameCard

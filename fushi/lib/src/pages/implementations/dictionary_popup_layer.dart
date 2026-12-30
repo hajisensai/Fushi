@@ -25,6 +25,7 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
@@ -1306,7 +1307,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onOpenInAnki,
     this.onCopySentence,
     this.onUpdateEntry,
-    this.isSessionOnScreen,
+    this.mineSettlement,
     this.onFavoriteEntry,
     this.onFavoriteCheck,
     this.onAppendSentence,
@@ -1421,10 +1422,14 @@ class DictionaryPopupLayer extends StatelessWidget {
   onMineEntry;
 
   /// 这一层经 [onMineEntry] 制的卡**被收下**（[MinePopupResult.accepted]）之后调：宿主把它交给这一页的查词事件
-  /// （controller 管的层：`controller.noteLookupMined(entry, result.lookupMinedCard(fields)!)`；自己管查词的
+  /// （controller 管的层：`controller.noteLookupMined(lookup, result.lookupMinedCard(fields)!)`；自己管查词的
   /// 表面交给自己的 [LookupEventSessionSet]）。app 里每个构造点都要接（停驻层这种不是查词的除外），源码守卫
   /// `lookup_event_recorder_guard_test.dart` 钉住。
-  final void Function(Map<String, String> fields, MinePopupResult result)?
+  ///
+  /// 制卡发起时取一次、收下后才调取到的那个：宿主在外层记下是哪一次查词（`controller.lookupOf(entry)`），
+  /// 结果回来时同一层可能已经换成别的词。
+  final void Function(Map<String, String> fields, MinePopupResult result)
+  Function()?
   onLookupMined;
 
   /// TODO-270 D：覆盖「最新制的那张卡」（笔记句柄 + 新字段）。null 时弹窗不进
@@ -1435,11 +1440,14 @@ class DictionaryPopupLayer extends StatelessWidget {
   )?
   onUpdateEntry;
 
-  /// BUG-3652 续：这一层此刻是否仍在屏上（宿主模型真值，通常是
-  /// `controller.isEntryOnScreen(entry)`）。透传给 [DictionaryPopupWebView]：制卡失败
-  /// 回包回来时弹窗已不在，原因就改由宿主 toast，而不是交给一个没人看的弹窗。null =
-  /// 挂载期间一直在屏上。
-  final bool Function()? isSessionOnScreen;
+  /// 这一层任何一个制卡出口（新制 / 给已有卡的词再制一张 / 覆写 / 排队覆写）怎样收尾：
+  /// 发起时记下是哪一次查词（通常是 `controller.captureLookupOnScreen(entry)`），卡被
+  /// 收下且那次查词仍在屏上时执行「制卡后行为」（拍板台 8ldy3d8XFA，
+  /// [applyAfterMiningPopupAction]）；失败而弹窗已不在时原因改由宿主 toast（BUG-3652 续）。
+  /// 两件事共用一个身份，见 [MineSettlement]；层统一经 [PopupMiningBridge.begin] 包住全部
+  /// 出口，宿主不逐个出口接。null = 挂载期间一直在屏上、也没有弹窗可关；构造点守卫见
+  /// `close_popup_after_mining_test.dart`。
+  final MineSettlement? mineSettlement;
 
   /// 查重（词条渲染时问 Anki「这张卡已经有了吗」）。**可空**：与 [onMineEntry] 同
   /// 进同退——制卡不可用时传 null，弹窗既不画 ✓ 也不发查重探测。
@@ -1710,10 +1718,13 @@ class DictionaryPopupLayer extends StatelessWidget {
   _mineEntryReportingLookup() {
     final Future<MinePopupResult> Function(Map<String, String> fields)? mine =
         onMineEntry;
-    final void Function(Map<String, String> fields, MinePopupResult result)?
-    report = onLookupMined;
-    if (mine == null || report == null) return mine;
+    final void Function(Map<String, String> fields, MinePopupResult result)
+    Function()?
+    beginReport = onLookupMined;
+    if (mine == null || beginReport == null) return mine;
     return (Map<String, String> fields) async {
+      final void Function(Map<String, String> fields, MinePopupResult result)
+      report = beginReport();
       final MinePopupResult result = await mine(fields);
       if (result.accepted) report(fields, result);
       return result;
@@ -1976,6 +1987,20 @@ class DictionaryPopupLayer extends StatelessWidget {
         isSearching: isSearching,
         result: result,
       );
+      final PopupMiningBridge? mining = onMineEntry == null
+          ? null
+          : PopupMiningBridge(
+              onMineEntry: _mineEntryReportingLookup(),
+              onUpdateEntry: onUpdateEntry,
+              settlement: mineSettlement,
+              onDuplicateCheck: onDuplicateCheck,
+              onOverwriteTargetNoteId: onOverwriteTargetNoteId,
+              onMinedCardAction: onMinedCardAction,
+              onQueueOverwrite: onQueueOverwrite,
+              onOpenInAnki: onOpenInAnki,
+              onOpenAdvancedMining: onOpenAdvancedMining,
+              deckChoice: miningDeckChoice,
+            );
       final Widget webViewWidget = popupWebViewOverflow(
         overflowHeight: webViewOverflowHeight,
         builder: (double? visibleHeight) => DictionaryPopupWebView(
@@ -1996,20 +2021,7 @@ class DictionaryPopupLayer extends StatelessWidget {
               onTextSelected: onTextSelected,
               onLinkClick: onLinkClick,
             ),
-            mining: onMineEntry == null
-                ? null
-                : PopupMiningBridge(
-                    onMineEntry: _mineEntryReportingLookup(),
-                    onUpdateEntry: onUpdateEntry,
-                    isSessionOnScreen: isSessionOnScreen,
-                    onDuplicateCheck: onDuplicateCheck,
-                    onOverwriteTargetNoteId: onOverwriteTargetNoteId,
-                    onMinedCardAction: onMinedCardAction,
-                    onQueueOverwrite: onQueueOverwrite,
-                    onOpenInAnki: onOpenInAnki,
-                    onOpenAdvancedMining: onOpenAdvancedMining,
-                    deckChoice: miningDeckChoice,
-                  ),
+            mining: mining,
             favorites: onFavoriteEntry == null && onFavoriteCheck == null
                 ? null
                 : PopupFavoriteBridge(
@@ -2064,7 +2076,10 @@ class DictionaryPopupLayer extends StatelessWidget {
               resourceSource: resourceSource,
               onTextSelected: onTextSelected,
               onLinkClick: onLinkClick,
-              onMineEntry: _mineEntryReportingLookup(),
+              onMineEntry: mining == null
+                  ? null
+                  : (Map<String, String> fields) =>
+                        mining.begin().onMineEntry!(fields),
               onRendered: onRendered,
               onContentMetrics: onContentMetrics,
               onRenderError: onRenderError,

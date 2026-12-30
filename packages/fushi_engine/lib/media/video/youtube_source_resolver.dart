@@ -1262,7 +1262,7 @@ int? youtubeStreamExpiresAtMs(String url) {
   return seconds * 1000;
 }
 
-/// IO：取 [videoId] 的最高码率 audio-only 流（音乐播放 / 制卡截音频用）。与视频播放同一条
+/// IO：取 [videoId] 原声音轨的最高码率 audio-only 流（音乐播放 / 制卡截音频用）。与视频播放同一条
 /// 多 client 兜底链（[_getManifestWithClientFallback]）与出站装配；该视频没有分离音频流时
 /// 回落最高码率 muxed（mpv 只取其音轨）。不取标题 / 字幕：音乐侧元数据来自搜索结果。
 Future<YoutubeAudioStream> resolveYoutubeAudioStream(
@@ -1283,7 +1283,9 @@ Future<YoutubeAudioStream> resolveYoutubeAudioStream(
     final String? codec;
     final int? kbps;
     if (manifest.audioOnly.isNotEmpty) {
-      final yt.AudioOnlyStreamInfo a = manifest.audioOnly.withHighestBitrate();
+      final yt.AudioOnlyStreamInfo a = pickYoutubeAudioStream(
+        manifest.audioOnly,
+      );
       url = a.url.toString();
       codec = a.audioCodec;
       kbps = a.bitrate.kiloBitsPerSecond.round();
@@ -1305,6 +1307,58 @@ Future<YoutubeAudioStream> resolveYoutubeAudioStream(
   } finally {
     client.close();
   }
+}
+
+/// 从 audio-only 流里取要播的一条：**原声**音轨里码率最高的（播放 / 音乐 / 画质菜单
+/// 三处共用）。[streams] 不能为空。
+///
+/// 多语言配音的视频，每种语言各有一组 audio-only 流。youtube_explode 的
+/// `withHighestBitrate()` 只收 `audioIsDefault` 的那组，而那是 YouTube 给**这次请求**
+/// 挑的默认语言（随访客身份 / 出口地区变），不等于原声：英文原片会时而回日语自动配音。
+/// 访客身份取到能用的就一直复用（[YoutubeVisitorIdentities]），于是一旦回了配音就很难
+/// 再变回来。没有任何一组标成默认时，它还会在空列表上取 `.first` 抛错。
+///
+/// 依次取：标明原声的（[isYoutubeOriginalAudio]）→ YouTube 标默认的 / 没有音轨信息的
+/// （单音轨视频）→ 全部。
+yt.AudioOnlyStreamInfo pickYoutubeAudioStream(
+  Iterable<yt.AudioOnlyStreamInfo> streams,
+) {
+  final List<yt.AudioOnlyStreamInfo> original = streams
+      .where(
+        (yt.AudioOnlyStreamInfo s) => isYoutubeOriginalAudio(
+          url: s.url,
+          trackDisplayName: s.audioTrack?.displayName,
+        ),
+      )
+      .toList();
+  final List<yt.AudioOnlyStreamInfo> byDefault = streams
+      .where((yt.AudioOnlyStreamInfo s) => s.audioTrack?.audioIsDefault ?? true)
+      .toList();
+  final Iterable<yt.AudioOnlyStreamInfo> candidates = original.isNotEmpty
+      ? original
+      : byDefault.isNotEmpty
+      ? byDefault
+      : streams;
+  return candidates.reduce(
+    (yt.AudioOnlyStreamInfo best, yt.AudioOnlyStreamInfo s) =>
+        s.bitrate.compareTo(best.bitrate) > 0 ? s : best,
+  );
+}
+
+/// 纯函数：这条音频流是不是视频的原声。
+///
+/// 先看直链 `xtags` 参数里的 `acont`（`original` / `dubbed` / `dubbed-auto` /
+/// `descriptive` …，与界面语言无关）；没有这个标记时看音轨显示名里的 "original"——
+/// 兜底链上每个 client 的请求都带 `hl: en`，显示名恒为英文（yt-dlp 认原声用的也是它）。
+bool isYoutubeOriginalAudio({
+  required Uri url,
+  required String? trackDisplayName,
+}) {
+  const String key = 'acont=';
+  for (final String tag in (url.queryParameters['xtags'] ?? '').split(':')) {
+    if (tag.startsWith(key)) return tag.substring(key.length) == 'original';
+  }
+  return trackDisplayName?.toLowerCase().contains('original') ?? false;
 }
 
 Future<YoutubeResolvedSource> _resolveYoutubeSourceInner(
@@ -1335,13 +1389,13 @@ Future<YoutubeResolvedSource> _resolveYoutubeSourceInner(
     videoId,
     ytClients,
   );
-  // 优先「video-only（编码优先 avc1>vp9>av01，≤1080p 最高清）+ 最高码率 audio-only」分离流；两者齐备才用，
+  // 优先「video-only（编码优先 avc1>vp9>av01，≤1080p 最高清）+ 原声最高码率 audio-only」分离流；两者齐备才用，
   // 否则回落 muxed（YouTube 把 muxed 限 ≤360p，故仅作最后兜底）。
   String streamUrl;
   String? audioStreamUrl;
   if (manifest.videoOnly.isNotEmpty && manifest.audioOnly.isNotEmpty) {
     streamUrl = _pickPlaybackVideoUrl(manifest, playbackTargetHeight);
-    audioStreamUrl = manifest.audioOnly.withHighestBitrate().url.toString();
+    audioStreamUrl = pickYoutubeAudioStream(manifest.audioOnly).url.toString();
   } else {
     streamUrl = manifest.muxed.withHighestBitrate().url.toString();
     audioStreamUrl = null;
@@ -1630,7 +1684,7 @@ YoutubeVariantSet youtubeVariantSetFromManifest(
   if (defaultIndex < 0) defaultIndex = 0;
   return YoutubeVariantSet(
     variants: variants,
-    audioStreamUrl: manifest.audioOnly.withHighestBitrate().url.toString(),
+    audioStreamUrl: pickYoutubeAudioStream(manifest.audioOnly).url.toString(),
     defaultIndex: defaultIndex,
   );
 }

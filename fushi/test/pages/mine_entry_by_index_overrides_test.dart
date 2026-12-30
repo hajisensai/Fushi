@@ -60,11 +60,12 @@ void main() {
           result: makeResult('語'),
           host: testPopupHost(
             mining: PopupMiningBridge(
-              isSessionOnScreen: null,
+              settlement: null,
               onDuplicateCheck: null,
               onOverwriteTargetNoteId: null,
               onOpenInAnki: null,
               onOpenAdvancedMining: null,
+              deckChoice: true,
               onMineEntry: (Map<String, String> fields) async {
                 mined.add(fields);
                 return const MinePopupResult(

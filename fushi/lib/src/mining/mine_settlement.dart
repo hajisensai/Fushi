@@ -1,0 +1,41 @@
+import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:fushi/src/anki/mine_failure_notice.dart';
+
+/// 查词弹窗发起的一次制卡怎样收尾：发起它的是哪一次查词、卡被收下后弹窗怎么办。
+///
+/// 制卡 / 覆写要等裁音频、截图、写 Anki，结果回来时用户可能已经关掉弹窗、查了下一个词
+/// （BUG-6908）。所以收尾动作不能单独交出去：两个字段都必填，宿主接「制卡后行为」就必须
+/// 同时回答「发起它的那次查词还在不在屏上」。app 内三个弹窗宿主与应用外查词窗共用
+/// [begin] → [PendingMine] 这一条收尾。
+final class MineSettlement {
+  const MineSettlement({required this.captureOrigin, required this.onAccepted});
+
+  /// 制卡发起那一刻调一次，记下此刻的查词身份，返回「那一次查词还在屏上吗」。
+  ///
+  /// 身份必须含查词代次，不能只比弹窗层对象：热槽复用、原地跳转都沿用同一层
+  /// （见 `DictionaryPopupController.captureLookupOnScreen`）。
+  final MineOriginOnScreen Function() captureOrigin;
+
+  /// 「制卡后行为」（拍板台 8ldy3d8XFA）：卡被收下、且发起它的那次查词仍在屏上时调。
+  /// null = 常驻面板，没有弹窗可关。
+  final VoidCallback? onAccepted;
+
+  /// 制卡发起：此刻的查词身份从这里起固定。
+  PendingMine begin() => PendingMine._(captureOrigin(), onAccepted);
+}
+
+/// 一次在途的制卡（[MineSettlement.begin]）。
+final class PendingMine {
+  const PendingMine._(this.originOnScreen, this._onAccepted);
+
+  /// 发起它的那次查词此刻还在不在屏上。
+  final MineOriginOnScreen originOnScreen;
+
+  final VoidCallback? _onAccepted;
+
+  /// 卡被收下。发起它的那次查词已经不在屏上就什么都不做：此刻屏上的弹窗是用户后来
+  /// 打开的，不归这张卡关，播放也不由它续。
+  void settleAccepted() {
+    if (originOnScreen()) _onAccepted?.call();
+  }
+}

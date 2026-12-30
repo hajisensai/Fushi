@@ -3242,8 +3242,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `_currentMediaItem` 仍指旧书。链的三段按各自性质分开等：
   /// - 位置 / 统计 flush（[onSourcePagePop]）是 drift 写，**不等**（BUG-2119 口径：
   ///   一条毒化连接能让它永远挂住，等它 = 切卷按钮静默失灵）；
-  /// - [AppModel.closeMedia] 是平台态复位（wakelock / 系统栏 / 会话指针），**必须等
-  ///   完再 open**：它在后台跑会把新书刚设好的 `mediaOpenNotifier` / wakelock 复位；
+  /// - [AppModel.closeMedia] 是平台态复位（系统栏 / 会话指针），**必须等
+  ///   完再 open**：它在后台跑会把新书刚设好的 `mediaOpenNotifier` 复位；
   /// - 关书自动同步照旧触发。
   ///
   /// [chapterIndex] null = 按该卷保存位置打开；非 null = 落到该章章首（Bookmark

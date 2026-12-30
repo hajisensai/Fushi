@@ -3,13 +3,13 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 回包这一刻「发起这次制卡的那个查词弹窗还在屏上」的判据（宿主自己的生命周期真值）。
 ///
-/// * app 内 WebView 弹窗：State 仍挂载 + 同一份文档 + 这一层仍在弹窗栈里且未停驻
-///   （[DictionaryPopupController.isEntryOnScreen]）。
+/// * app 内 WebView 弹窗：State 仍挂载 + 同一份文档 + 发起时的那一次查词仍在弹窗栈里、
+///   未停驻、没换成别的词（[DictionaryPopupController.isLookupOnScreen]）。
 /// * app 外覆盖窗（桌面 / gal 卡片 / 网页视频全局查词）：发起时的查词 route 仍是当前
-///   route 且未作废（关窗、换词都会作废它）。
+///   route 且未作废（关窗、换词都会作废它），发起它的那张卡也没被单独关掉。
 ///
-/// 「还是不是同一次查词」的后一半由 popup.js 自己判：发起的那颗按钮已被重渲染摘掉
-/// （换词 / 原地跳转 / 热槽复用）时回 `mineFailureUnseen`，见 [MineFailureNotice.reportUnseen]。
+/// 这里答「还在」、但发起的那颗按钮恰好已被重渲染摘掉时，popup.js 回 `mineFailureUnseen`，
+/// 见 [MineFailureNotice.reportUnseen]。
 typedef MineOriginOnScreen = bool Function();
 
 /// 失败提示的 toast 出口。生产是 [FushiToast.showMine]；测试经

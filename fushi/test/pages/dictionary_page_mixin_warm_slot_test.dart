@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -115,6 +121,18 @@ class MixinHostPageState extends ConsumerState<MixinHostPage>
     lowMemory: false,
   );
 
+  /// 宿主被要求关掉的层下标。
+  final List<int> popped = <int>[];
+
+  /// 覆写的落地由测试决定（视频裁音频、截图、写 Anki 要几秒）。
+  Completer<MinePopupResult>? overwriteLanding;
+
+  @override
+  Future<MinePopupResult> onUpdateEntry(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => overwriteLanding?.future ?? super.onUpdateEntry(note, fields);
+
   @override
   AppModel get mixinAppModel => ref.read(appProvider);
 
@@ -167,7 +185,7 @@ class MixinHostPageState extends ConsumerState<MixinHostPage>
                 screen: screen,
                 controller: controller,
                 onPush: (text, rect, rubySpans, contextSentence) async => 0,
-                onPop: (index) {},
+                onPop: popped.add,
               ),
           ],
         );
@@ -237,6 +255,59 @@ void main() {
     await tester.pump();
     expect(state.controller.entries, hasLength(1));
     expect(state.controller.entries.single.webViewKey, same(warmKey));
+  });
+
+  // BUG-6908：点「✓↩」覆写 → 手动关掉弹窗 → 查下一个词 → 覆写才落地。
+  testWidgets('slow overwrite does not close the popup of the next lookup', (
+    WidgetTester tester,
+  ) async {
+    await tester.runAsync(
+      () => ReaderFushiSource.instance.setAfterMiningPopupAction(
+        ModuleId.lookup,
+        AfterMiningPopupAction.close,
+      ),
+    );
+    final key = GlobalKey<MixinHostPageState>();
+    await tester.pumpWidget(
+      await ensuredWrap(tester, MixinTestAppModel(), key),
+    );
+    final MixinHostPageState state = key.currentState!;
+    state.seedWarmSlot();
+    await tester.pump();
+
+    Future<MinePopupResult> overwrite() {
+      state.overwriteLanding = Completer<MinePopupResult>();
+      return tester
+          .widget<DictionaryPopupWebView>(find.byType(DictionaryPopupWebView))
+          .host
+          .mining!
+          .begin()
+          .onUpdateEntry!(
+        const AnkiNoteHandle(collection: null, noteId: 1),
+        <String, String>{'expression': '一'},
+      );
+    }
+
+    await state.lookup('一');
+    await tester.pump();
+    final DictionaryPopupEntry entry = state.controller.entries.single;
+    final Future<MinePopupResult> pending = overwrite();
+
+    state.controller.dismissAt(0);
+    await tester.pump();
+    await state.lookup('二');
+    await tester.pump();
+    expect(state.controller.entries.single, same(entry), reason: '热槽复用同一层');
+
+    state.overwriteLanding!.complete(const MinePopupResult(ankiConnect: true));
+    await pending;
+    expect(state.popped, isEmpty, reason: '新弹窗不归上一张卡关');
+
+    // 对照：发起它的查词还在屏上，照设置关整栈。
+    final Future<MinePopupResult> second = overwrite();
+    state.overwriteLanding!.complete(const MinePopupResult(ankiConnect: true));
+    await second;
+    expect(state.popped, <int>[0]);
   });
 
   testWidgets(

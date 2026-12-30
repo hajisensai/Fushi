@@ -952,7 +952,7 @@ void main() {
         ),
       ),
     );
-    final MangaVolumeCarry carry = carryMangaVolumeState(
+    final MangaVolumeCarry carry = await carryMangaVolumeState(
       oldDir: live.path,
       stagedDir: staged.path,
     );

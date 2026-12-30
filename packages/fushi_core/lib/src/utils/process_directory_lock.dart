@@ -52,6 +52,8 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_failures/fushi_failures.dart';
 import 'package:path/path.dart' as p;
 
+import '../../platform/posix_libc.dart';
+
 /// 认领中的临时名的后缀：`<名字>.<随机>.claim`。
 const String kProcessDirectoryClaimSuffix = '.claim';
 
@@ -261,9 +263,7 @@ final _Posix _posix = _Posix();
 
 final class _Posix {
   _Posix() {
-    final DynamicLibrary libc = Platform.isAndroid
-        ? DynamicLibrary.open('libc.so')
-        : DynamicLibrary.process();
+    final DynamicLibrary libc = posixLibc;
     // leaf：返回后不经过安全点，紧接着读到的 errno 就是这次调用留下的。两个调用都不等锁。
     _open = libc.lookupFunction<_OpenNative, _Open>('open', isLeaf: true);
     _flock = libc.lookupFunction<_FlockNative, _Flock>('flock', isLeaf: true);
@@ -471,9 +471,7 @@ final AdvisoryFileLocks advisoryFileLocks = Platform.isWindows
 
 final class _PosixFileLocks implements AdvisoryFileLocks {
   _PosixFileLocks() {
-    final DynamicLibrary libc = Platform.isAndroid
-        ? DynamicLibrary.open('libc.so')
-        : DynamicLibrary.process();
+    final DynamicLibrary libc = posixLibc;
     _open = libc.lookupFunction<_OpenNative, _Open>('open');
     _flock = libc.lookupFunction<_FlockNative, _Flock>('flock');
     _close = libc.lookupFunction<_CloseNative, _Close>('close');

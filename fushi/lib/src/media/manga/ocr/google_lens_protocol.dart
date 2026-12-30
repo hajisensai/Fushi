@@ -676,11 +676,10 @@ class GoogleLensProtocol {
   }
 
   static String _normalize(String text, String language) {
-    final String trimmed = text.trim();
     if (language == 'ja' || language == 'zh') {
-      return trimmed.replaceAll(RegExp(r'\s+'), '');
+      return mangaOcrStripCjkSpaces(text);
     }
-    return trimmed.split(RegExp(r'\s+')).join(' ');
+    return text.trim().split(RegExp(r'\s+')).join(' ');
   }
 
   static int _randomRequestId() {

@@ -292,7 +292,7 @@ void _flattenPageInto(
         continue;
       }
       final SettingsDestination child = childBuilder();
-      if (!child.isVisible(context)) continue;
+      if (!child.isSubPageVisible(context)) continue;
       _flattenPageInto(
         entries,
         root: root,

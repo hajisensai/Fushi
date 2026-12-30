@@ -1,0 +1,6 @@
+## BUG-6909 · 「在线服务」模块关着时，媒体服务器页里点任何一种服务器都弹回
+- **报告**：2026-12-30（应用内反馈 YMXmO5xBn4：媒体服务器页七行都是「未配置」，点哪一行都没反应；日志里每次都是推入 SettingsDetailPage 后 3～7 毫秒弹出）
+- **真实性**：✅ 真 bug。子页的 `SettingsDestination.id` 是向父分类借的（枚举不为子页扩容），而 `3c283bdf08d` / `962ab2e7f6b`（2026-12-11）把整页模块门改成在 `SettingsDestination.isVisible`（`fushi/lib/src/settings/settings_destination.dart`）里按 id 归属派生，`SettingsDetailPage.build`（`fushi/lib/src/settings/settings_detail_page.dart`）对子页也用同一个判据，于是「在线服务」模块关着时，凡借用 `services` id 的子页一推入就被判不可见、当帧自 pop。`d4f16d41132` 只给媒体服务器管理页打了 `followsModuleOwnership: false` 的豁免（BUG-5445 的回归），从那一页再点进去的 Jellyfin / Plex / OPDS / AList / Kavita / Audiobookshelf / 服务器曲库、曲库「添加 › 服务器」、BT 来源设置都没有豁免。「用户关掉了在线服务模块」由现象推断，日志没有直接写明。
+- **[x] ① 已修复** — 按类修判据，不逐页补豁免：新增 `SettingsDestination.isSubPageVisible`，子页只看自己的 `visible`，不看借来的 id 归哪个模块（通往子页的路上模块门已判过：分类不可见时入口行本来就不在）；`SettingsDetailPage.subPage`、设置搜索（`settings_search.dart`）、控制通道索引（`settings_index.dart`，仍与父页可见性相与）改用它。一级分类照旧按 id 判。`followsModuleOwnership` 豁免位随之删除。`_popInvisibleDestination` 同时改成撤本页自己的路由：此前弹栈顶，子页不再跟着自弹后，底下的分类页会把压在上面的子页弹掉、自己留一屏空白。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/media_server/media_server_settings_entry_test.dart`：MD3 / Apple、模块关，从 schema 枚举媒体服务器一节的每一行，逐行点开都停在对应子页；子页开着时关模块，撤掉的是底下的分类页。
+- **备注**：BT 来源设置（`pushBtSiteSettingsPage` / `openVideoResourceSiteSettings`）的入口在模块关着时一直显示，恢复成 12-11 之前的行为：点了进得去。

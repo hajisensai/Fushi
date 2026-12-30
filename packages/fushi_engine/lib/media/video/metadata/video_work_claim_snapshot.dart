@@ -1010,7 +1010,8 @@ class _FileJournal {
   Future<void> rollback() async {
     for (final (String target, String? staged) in _entries.reversed) {
       if (staged != null) {
-        await File(staged).copy(target);
+        // 还原之后暂存目录整个删掉，那是原文件唯一的副本。
+        await copyFileToDisk(File(staged), target);
       } else if (File(target).existsSync()) {
         await File(target).delete();
       }

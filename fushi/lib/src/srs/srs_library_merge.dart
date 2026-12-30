@@ -33,6 +33,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show ProfileRow;
+import 'package:fushi_core/storage/directory_move.dart' show copyTreeMerging;
 import 'package:fushi_engine/profile/combo/combo_srs_library.dart';
 import 'package:fushi_engine/srs/srs_collection_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -42,11 +43,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart'
     show srsDeleteRwkvSnapshots;
 import 'package:fushi_engine/srs/srs_storage.dart';
-import 'package:fushi_engine/storage/long_path_tree.dart';
-import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show copyFileAtomically;
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
-import 'package:path/path.dart' as p;
 
 export 'package:fushi_engine/srs/srs_collection_merge.dart'
     show
@@ -331,15 +328,14 @@ class SrsLibraryMerger {
   /// 比来源短的不算已有：同名必同内容，短了就是以前拷到一半留下的（BUG-6481）。
   static Future<void> _copyMissing(Directory from, Directory into) async {
     if (!from.existsSync()) return;
-    await for (final FileSystemEntity e in listTree(from.path)) {
-      if (e is! File) continue;
-      final File target = File(
-        p.join(into.path, p.relative(e.path, from: from.path)),
-      );
-      if (target.existsSync() && target.lengthSync() >= e.lengthSync()) {
-        continue;
-      }
-      await copyFileAtomically(e, target);
-    }
+    await copyTreeMerging(
+      from,
+      into,
+      skip: (File file, String target) {
+        final File existing = File(target);
+        return existing.existsSync() &&
+            existing.lengthSync() >= file.lengthSync();
+      },
+    );
   }
 }

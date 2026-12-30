@@ -352,7 +352,8 @@ class VideoMineQueue {
     if (!file.existsSync()) return null;
     final String ext = p.extension(source);
     final String name = '$stem$ext';
-    await file.copy(p.join(dir.path, name));
+    // 源是制卡的临时文件，随后会被清掉；队列要跨重启留到交付。
+    await copyFileToDisk(file, p.join(dir.path, name));
     return name;
   }
 }

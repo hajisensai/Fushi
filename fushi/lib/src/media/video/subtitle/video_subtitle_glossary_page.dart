@@ -21,9 +21,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossar
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show VideoSubtitleEpisodeResult;
 
+import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
-import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart'
-    show videoSubtitleAiFailureText;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -260,7 +259,7 @@ class _VideoSubtitleGlossaryPageState extends State<VideoSubtitleGlossaryPage> {
       if (mounted) {
         setState(
           () => _notice = t.video_subtitle_ai_status_paused(
-            reason: videoSubtitleAiFailureText(failure.reason),
+            reason: aiFailureText(failure.reason),
           ),
         );
       }
@@ -458,7 +457,7 @@ class _VideoSubtitleGlossaryPageState extends State<VideoSubtitleGlossaryPage> {
         t.video_subtitle_ai_status_cancelled,
       AppVideoSubtitleJobStatus.pausedAiFailure =>
         t.video_subtitle_ai_status_paused(
-          reason: videoSubtitleAiFailureText(job.aiFailure?.reason ?? ''),
+          reason: aiFailureText(job.aiFailure?.reason ?? ''),
         ),
       AppVideoSubtitleJobStatus.glossaryInvalid =>
         t.video_subtitle_ai_status_glossary_conflicts,
