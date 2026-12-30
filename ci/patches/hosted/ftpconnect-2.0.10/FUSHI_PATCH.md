@@ -11,13 +11,22 @@
 `lib/src/ftpconnect_base.dart` 转发到 `lib/src/commands/file.dart` 的
 `downloadTail`（BUG-6477）。用同一条控制连接发 `PASV` → `REST` → `RETR`，
 按调用方从 `SIZE` 算出的尾段长度限制接收，读完最终应答才算成功。
-FTPS 读够预期长度后先关闭发送方向，避免双方等对面断开。仍读到 EOF，
+读够预期长度后先关闭发送方向，避免双方等对面断开。仍读到 EOF，
 多收一个字节也拒绝这次检查。
 上游只提供下载到文件的接口，会在 `RETR` 前再发 `SIZE` 和 `PASV`，无法保留偏移。
 
+`lib/src/ftp_socket.dart` 的 `connectData` / `protectData` 是开数据连接的唯一出口，
+`commands/directory.dart` 的列目录和 `commands/file.dart` 的上传、下载、读尾段都走它：
+
+- 原版连 FTPS 时发了 `PROT P` 却不看应答，数据连接一律明文，照规范要求 TLS 的服务器
+  列目录就会失败。现在服务器答应 `PROT P` 就给每条数据连接上 TLS，拒绝才走明文；
+  握手失败直接报错，不退回明文。
+- 证书策略与控制连接一致（原版对控制连接接受任何证书）。
+- 只连配置里的主机，不用 `PASV` 应答里的地址；列目录被拒时也销毁数据连接。
+
 用例见 `fushi/test/sync/sftp_ftp_staged_upload_test.dart` 的 FTP 组。
 
-**删除条件**：上游修掉断线释放问题并提供可校验的偏移读取后，升级并删除本目录。
+**删除条件**：上游修掉断线释放问题与 `PROT P` 明文数据通道，并提供可校验的偏移读取后，升级并删除本目录。
 
 ## Upstream license
 

@@ -7,7 +7,6 @@ import 'package:path/path.dart';
 import '../../ftpconnect.dart';
 import '../ftp_reply.dart';
 import '../ftp_socket.dart';
-import '../utils.dart';
 
 typedef FileProgress = void Function(
     double progressInPercent, int totalReceived, int fileSize);
@@ -74,10 +73,6 @@ class FTPFile {
     }
     final Duration timeout = Duration(seconds: _socket.timeout);
     final FTPReply passive = await _socket.openDataTransferChannel();
-    final int port = Utils.parsePort(passive.message, _socket.supportIPV6);
-    if (port <= 0 || port > 65535) {
-      throw FTPConnectException('Invalid passive port');
-    }
     // RFC 3659: no intervening command (including PASV or SIZE) before RETR.
     if (offset > 0) {
       final FTPReply rest = await _socket.sendCommand('REST $offset');
@@ -86,11 +81,7 @@ class FTPFile {
         throw FTPConnectException('FTP REST failed (${rest.code})');
       }
     }
-    // Only use the configured host, never the address in the PASV reply.
-    // Keep the raw socket until TLS is ready, so even a stalled handshake
-    // can be closed in finally. Never fall back to clear text under PROT P.
-    RawSocket data =
-        await RawSocket.connect(_socket.host, port, timeout: timeout);
+    Socket data = await _socket.connectData(passive);
     final BytesBuilder bytes = BytesBuilder(copy: false);
     final FTPReply initial;
     // ftpconnect uses the last code in a batch. A 226 after a 426 can
@@ -103,33 +94,23 @@ class FTPFile {
       if (initial.code != 125 && initial.code != 150 && !completed(initial)) {
         throw FTPConnectException('FTP RETR failed (${initial.code})');
       }
-      if (_socket.securityType != SecurityType.ftp) {
-        data = await RawSecureSocket.secure(data, host: _socket.host)
-            .timeout(timeout);
-      }
-      data.writeEventsEnabled = false;
-      await for (final RawSocketEvent event in data.timeout(timeout)) {
-        if (event == RawSocketEvent.readClosed ||
-            event == RawSocketEvent.closed) break;
-        if (event != RawSocketEvent.read) continue;
-        final int remaining = length - bytes.length;
-        // At most one extra byte is needed to detect a server ignoring REST.
-        final Uint8List? chunk = data.read(remaining + 1);
-        if (chunk == null) continue;
-        if (chunk.length > remaining) {
+      data = await _socket.protectData(data);
+      await for (final Uint8List chunk in data.timeout(timeout)) {
+        // One extra byte is enough to detect a server ignoring REST.
+        if (bytes.length + chunk.length > length) {
           throw FTPConnectException(
               'FTP tail too long (REST ignored or size changed)');
         }
         bytes.add(chunk);
-        if (bytes.length == length && data is RawSecureSocket) {
+        if (bytes.length == length) {
           // Some FTPS servers wait for the peer to finish TLS shutdown
           // before closing the data connection. Keep reading to EOF so a
           // server ignoring REST cannot make an oversized tail look valid.
-          data.shutdown(SocketDirection.send);
+          unawaited(data.close().catchError((_) {}));
         }
       }
     } finally {
-      await data.close();
+      data.destroy();
     }
     // ftpconnect reports the last reply code if 150 and 226 arrive together.
     if (initial.code == 125 || initial.code == 150) {
@@ -165,10 +146,7 @@ class FTPFile {
     _socket.sendCommandWithoutWaitingResponse('RETR $sRemoteName');
 
     // Data Transfer Socket
-    int lPort = Utils.parsePort(response.message, _socket.supportIPV6);
-    _socket.logger.log('Opening DataSocket to Port $lPort');
-    final Socket dataSocket = await Socket.connect(_socket.host, lPort,
-        timeout: Duration(seconds: _socket.timeout));
+    Socket dataSocket = await _socket.connectData(response);
     // Test if second socket connection accepted or not
     response = await _socket.readResponse();
     //some server return two lines 125 and 226 for transfer finished
@@ -177,6 +155,8 @@ class FTPFile {
       dataSocket.destroy();
       throw FTPConnectException('Connection refused. ', response.message);
     }
+
+    dataSocket = await _socket.protectData(dataSocket);
 
     // Changed to listen mode instead so that it's possible to send information back on downloaded amount
     _socket.logger.log('Start downloading...');
@@ -238,9 +218,7 @@ class FTPFile {
     _socket.sendCommandWithoutWaitingResponse('STOR $sFilename');
 
     // Data Transfer Socket
-    int iPort = Utils.parsePort(response.message, _socket.supportIPV6);
-    _socket.logger.log('Opening DataSocket to Port $iPort');
-    final Socket dataSocket = await Socket.connect(_socket.host, iPort);
+    Socket dataSocket = await _socket.connectData(response);
     //Test if second socket connection accepted or not
     response = await _socket.readResponse();
     //some server return two lines 125 and 226 for transfer finished
@@ -249,6 +227,8 @@ class FTPFile {
       dataSocket.destroy();
       throw FTPConnectException('Connection refused. ', response.message);
     }
+
+    dataSocket = await _socket.protectData(dataSocket);
 
     _socket.logger.log('Start uploading...');
 
