@@ -15,8 +15,14 @@ import '../test_flow/dist_plan.dart'
         kDistCargo,
         kDistGuestToolchains,
         distTestFilterActive,
+        isDistItestPath,
+        isDistPackageDir,
+        isSafeDistAnalyzeRepoPath,
+        isSafeDistTestPath,
+        kDistAnalyzeOptions,
+        kDistAnalyzeTools,
         kDistMinBatchWall;
-import 'sched_model.dart' show SchedJobKind, SchedUnit;
+import 'sched_model.dart' show SchedJobKind, SchedNode, SchedUnit;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -134,6 +140,48 @@ class SchedTestWork extends SchedWork {
   };
 }
 
+/// Why no worker takes [units] of [work], or null: what goes on a worker's
+/// command line or stdin is checked before it is sent (sched_remote_ssh.dart),
+/// and before a request from a mailbox gets a machine at all
+/// (sched_session_queue.dart), where a refusal would count against the machine.
+String? schedWorkRefusal(SchedWork work, List<String> units) {
+  switch (work) {
+    case SchedTestWork():
+      for (final String f in units) {
+        if (!isSafeDistTestPath(f)) {
+          return 'refusing to send unsafe test path "$f"';
+        }
+      }
+      if (!isDistPackageDir(work.package)) {
+        return 'refusing to send package "${work.package}"';
+      }
+      return (work.itest || units.any(isDistItestPath)) &&
+              !units.every(isDistItestPath)
+          ? 'integration tests run alone and never through the shim'
+          : null;
+    case SchedAnalyzeWork():
+      for (final String o in work.options) {
+        if (!kDistAnalyzeOptions.contains(o)) {
+          return 'refusing to send analyze option "$o"';
+        }
+      }
+      if (!kDistAnalyzeTools.contains(work.tool) ||
+          !isDistPackageDir(work.dir)) {
+        return 'refusing to send analyze "${work.tool}" in "${work.dir}"';
+      }
+      for (final String p in work.paths) {
+        if (!isSafeDistAnalyzeRepoPath(p)) {
+          return 'refusing to send unsafe analyze path "$p"';
+        }
+      }
+      return null;
+    // These say it themselves: DistBuild is only what distBuildOf made,
+    // `request` throws.
+    case SchedBuildWork() || SchedNativeWork() || SchedGuestWork():
+      return null;
+  }
+}
+
 /// The weight a batch of [units] times its node by, or null when its time says
 /// nothing about how fast the node is next to others (dist_plan.dart
 /// DistSpeed): what a node takes per weight compares only where the weights
@@ -173,9 +221,9 @@ const int kSchedGuessMostMs = 22 * 1000;
 /// [kSchedGuessMostMs] or more; [schedSpeedWeightMs] where that is known. A
 /// batch that takes longer than this says that its node is slow; one that
 /// does not says nothing. 2026-12-30: six suites, two of them new, estimated
-/// at 7 s, had run for 8 minutes on an overloaded machine, which went on
+/// at 3 s, had run for 8 minutes on an overloaded machine, which went on
 /// counting as speed 1.0, because more than a quarter of the batch was a guess
-/// (BUG-6903). Null as [schedSpeedWeightMs] for all other reasons.
+/// (BUG-6921). Null as [schedSpeedWeightMs] for all other reasons.
 int? schedSpeedMostWeightMs(
   SchedJobKind kind,
   SchedWork? work,
@@ -227,6 +275,17 @@ bool _picksTests(List<String> args) {
 /// not make the next full batch look 42x slower -- on this machine no less
 /// than on another.
 final int kSchedSpeedLeastMs = kDistMinBatchWall.inMilliseconds;
+
+/// What a test batch is at before its first test, starting its process and
+/// compiling, where that was not measured ([SchedNode.loadMs]). 2026-12-30, on
+/// a 4-core machine with other work going: 40 to 74 s in five of eight batches
+/// of one to four suites.
+const int kSchedLoadUsualMs = 60 * 1000;
+
+/// How long this machine must have had nothing to run for what it was measured
+/// at to count no more (sched_daemon.dart _restedHere): batches of a queue
+/// follow each other within seconds.
+const Duration kSchedRested = Duration(minutes: 1);
 
 /// [schedSpeedWeightMs] of a finished batch, null also for a test batch under
 /// [kSchedSpeedLeastMs].

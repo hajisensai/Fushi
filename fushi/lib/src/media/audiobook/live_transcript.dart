@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:path/path.dart' as p;
 
@@ -79,7 +79,7 @@ Future<TranscriptBatch> readTranscriptBatch(File file, int offset) async {
   }
   final int length = bytes.lastIndexOf(10) + 1;
   if (length == 0) return (offset: offset, cues: <AsrCue>[]);
-  final List<AsrCue> cues = await compute(
+  final List<AsrCue> cues = await computeWithRoots(
     _decode,
     Uint8List.sublistView(bytes, 0, length),
   );

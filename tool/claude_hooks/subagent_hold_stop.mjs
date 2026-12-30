@@ -188,17 +188,67 @@ function lastHeard(transcript) {
   return Date.now();
 }
 
+/** The agent id in the result [row] of an Agent call: Claude Code's own field, else its notice, which ends the text. */
+function launchedAgent(row, block) {
+  const own = row.toolUseResult?.agentId ?? row.toolUseResult?.agent_id;
+  if (typeof own === 'string') return own;
+  const text = typeof block.content === 'string'
+    ? block.content
+    : (block.content ?? []).map((part) => part?.text ?? '').join('\n');
+  return [...text.matchAll(/^agent(?:Id|_id): (\S+)/gm)].at(-1)?.[1] ?? null;
+}
+
+const CHUNK = 4 * 1024 * 1024;
+
 /**
  * Tells whether the main conversation has sent agent [id] a message after [since]. Such a message reaches the agent only
  * when it goes on, so a long wait would sit on it. Each call reads what was added to the main transcript [file].
+ *
+ * A named agent is addressed by its name, which only its launch ties to the id: the first call therefore reads the whole
+ * transcript. A name belongs to the agent launched with it last, as SendMessage itself has it.
  * @param {string | undefined} file
  * @param {string} id
  * @param {number} since
  * @returns {() => boolean}
  */
 export function messageWatch(file, id, since) {
-  let at = -1;
+  let at = 0;
   let rest = Buffer.alloc(0);
+  /** @type {Map<string, string>} Agent calls without a result yet: tool use id -> name. */
+  const launching = new Map();
+  /** @type {Map<string, string>} name -> agent id. */
+  const named = new Map();
+
+  /** Takes in one line; true when it sends the agent a new message. */
+  const sends = (/** @type {string} */ line) => {
+    const calls = line.includes('"SendMessage"') || line.includes('"Agent"') || line.includes('"Task"');
+    if (!calls && !(launching.size > 0 && line.includes('"tool_result"'))) return false;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    const content = row?.message?.content;
+    if (!Array.isArray(content)) return false;
+    let sent = false;
+    for (const block of content) {
+      if (row.type === 'user' && block?.type === 'tool_result' && launching.has(block.tool_use_id)) {
+        const agent = launchedAgent(row, block);
+        if (agent !== null) named.set(launching.get(block.tool_use_id), agent);
+        launching.delete(block.tool_use_id);
+      }
+      if (row.type !== 'assistant' || block?.type !== 'tool_use') continue;
+      if (['Agent', 'Task'].includes(block.name) && typeof block.input?.name === 'string') {
+        launching.set(block.id, block.input.name);
+      }
+      if (block.name !== 'SendMessage' || typeof block.input?.to !== 'string' || !(Date.parse(row.timestamp) > since)) continue;
+      const to = block.input.to.replace(/ \[[^\]]*\]$/, ''); // a listing shows, and SendMessage takes, "name [ref]"
+      if (to === id || named.get(to) === id) sent = true;
+    }
+    return sent;
+  };
+
   return () => {
     let fd;
     try {
@@ -208,24 +258,19 @@ export function messageWatch(file, id, since) {
     }
     try {
       const size = fstatSync(fd).size;
-      if (at === -1) at = Math.max(0, size - 4 * 1024 * 1024); // the turn that may have sent it, not a whole history
-      if (size <= at) return false;
-      const added = Buffer.alloc(size - at);
-      const got = readSync(fd, added, 0, added.length, at);
-      at += got;
-      const lines = Buffer.concat([rest, added.subarray(0, got)]);
-      const end = lines.lastIndexOf(10) + 1;
-      rest = lines.subarray(end);
-      return lines.subarray(0, end).toString('utf8').split('\n').some((line) => {
-        if (!line.includes('"SendMessage"') || !line.includes(id)) return false;
-        try {
-          const row = JSON.parse(line);
-          return row.type === 'assistant' && Date.parse(row.timestamp) > since && (row.message?.content ?? []).some(
-            (b) => b?.type === 'tool_use' && b.name === 'SendMessage' && b.input?.to === id);
-        } catch {
-          return false;
-        }
-      });
+      let sent = false;
+      while (at < size) {
+        const added = Buffer.alloc(Math.min(size - at, CHUNK));
+        const got = readSync(fd, added, 0, added.length, at);
+        if (got === 0) break;
+        at += got;
+        const lines = Buffer.concat([rest, added.subarray(0, got)]);
+        const end = lines.lastIndexOf(10) + 1;
+        rest = lines.subarray(end);
+        // Every line is taken in, also after a hit: later ones may carry launches.
+        for (const line of lines.subarray(0, end).toString('utf8').split('\n')) sent = sends(line) || sent;
+      }
+      return sent;
     } finally {
       closeSync(fd);
     }

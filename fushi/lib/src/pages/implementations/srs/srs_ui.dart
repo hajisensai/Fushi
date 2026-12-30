@@ -691,6 +691,7 @@ Future<bool> confirmSrsNoteDelete(BuildContext context) =>
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
 
 /// Lapis 里最常用、放在编辑页最前面的字段（其余折进「更多字段」）。由

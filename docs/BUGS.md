@@ -46,16 +46,46 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5860 条。点号进各自文件。
+> 共 5895 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6933](bugs/BUG-6933-lyric-visualizer-wall-clock-frames.md) | ✅ | ✅ | 全屏歌词动画按墙钟推进，与出帧时间对不上 |
+| [BUG-6932](bugs/BUG-6932-cloud-batch-outlives-session.md) | ✅ | ✅ | 云机上会话已经断开，批次还照跑 |
+| [BUG-6931](bugs/BUG-6931-popup-settings-chip-touch-width.md) | ✅ | ✅ | 弹窗设置面板里的短名按钮块触屏命中区不足 44 |
+| [BUG-6930](bugs/BUG-6930-develop-batch1-leftover-reds.md) | 🚧 | 🚧 | 2026-12-30 第一批集成合入后 develop 自己还红的几处，所有 PR 的 CI 必红 |
+| [BUG-6929](bugs/BUG-6929-dead-scheduler-trial-holds-node.md) | ✅ | ✅ | 调度器退出后，它派出的「试跑批」还占着云机两小时，健康的机器没人用 |
+| [BUG-6923](bugs/BUG-6923-cloud-push-promisor-lookup.md) | ✅ | ✅ | 推快照给云机前在部分克隆里问「有没有这个提交」，一问一分多钟，被当成推送卡住杀掉 |
+| [BUG-6921](bugs/BUG-6921-sched-cloud-not-asked-while-overloaded.md) | ✅ | ✅ | 本机过载、排着一个多小时的测试，云端机器一台也没叫 |
+| [BUG-6920](bugs/BUG-6920-emby-uhd-stream-disconnect-seamless-resume.md) | ✅ | ✅ | emby-uhd-stream-disconnect-seamless-resume |
+| [BUG-6919](bugs/BUG-6919-ajatt-sequel-season-not-found.md) | ✅ | ✅ | ajatt-sequel-season-not-found |
+| [BUG-6918](bugs/BUG-6918-paged-list-next-page-failure-silent.md) | ✅ | ✅ | 分页列表下一页失败时没有提示也没有重试 |
+| [BUG-6917](bugs/BUG-6917-settings-row-release-dark-flash.md) | ✅ | ✅ | 设置行松手时整行闪一下深灰 |
+| [BUG-6916](bugs/BUG-6916-video-controls-zero-duration-fade.md) | ✅ | ✅ | 墨水屏或减弱动态效果下，控制条与阅读器换章遮罩在构建途中标脏 |
+| [BUG-6915](bugs/BUG-6915-dist-mac-flutter-test-disk-writes.md) | ✅ | ✅ | dist-mac-flutter-test-disk-writes |
+| [BUG-6914](bugs/BUG-6914-popover-covers-trigger.md) | ✅ | ✅ | 菜单、音量条等弹层盖住触发它的按钮 |
+| [BUG-6913](bugs/BUG-6913-emby-episode-art.md) | ✅ | ✅ | Emby 合集已有分集封面，播放时选集缺图 |
+| [BUG-6912](bugs/BUG-6912-mac-lookup-main-thread-file-open.md) | ✅ | ✅ | Mac 查词偶发卡住：主线程每次查词都新建 / 删除标记文件 |
+| [BUG-6911](bugs/BUG-6911-lyric-visualizer-ignores-font-settings.md) | ✅ | ✅ | 歌词动画八种样式不跟字体设置，落到系统默认字体 |
+| [BUG-6910](bugs/BUG-6910-fushi-dialog-follows-system-brightness.md) | ✅ | ✅ | 系统浅色、应用深色时，确认框正文是深字压深底 |
+| [BUG-6909](bugs/BUG-6909-onboarding-last-step-back-asks-skip.md) | ✅ | ✅ | 新手引导走到最后一步，按返回还问「确定跳过新手引导？」 |
+| [BUG-6908](bugs/BUG-6908-onboarding-hero-blob-missing.md) | ✅ | ✅ | 新手引导头图的花形底板不见了，只剩小图标和两枚孤立的点缀 |
+| [BUG-6907](bugs/BUG-6907-slow-ci-wall-clock-tests.md) | ✅ | ✅ | 两条测试靠机器够快才绿：慢 CI 上误红，挡住无关 PR |
+| [BUG-6906](bugs/BUG-6906-eq-fader-thumb-overlap.md) | ✅ | ✅ | eq-fader-thumb-overlap |
+| [BUG-6905](bugs/BUG-6905-crash-summary-wrong-build.md) | ✅ | ✅ | 开发构建的崩溃被记到安装版头上 |
+| [BUG-6904](bugs/BUG-6904-rwkv-weights-cache-no-develop-writer.md) | ✅ | ✅ | RWKV 权重的 CI 缓存在 develop 上没有写入者，每次都去第三方现下载 |
+| [BUG-6903](bugs/BUG-6903-analyze-double-quotes-hook-registry.md) | ✅ | 🚧 | develop 的 analyze 因守卫登记表双引号报 2 条 info，所有 PR 的 build 必红 |
 | [BUG-6902](bugs/BUG-6902-codex-recompiles-what-claude-compiled.md) | ✅ | ✅ | codex-recompiles-what-claude-compiled |
 | [BUG-6901](bugs/BUG-6901-posix-suites-pinned-to-mac.md) | ✅ | ✅ | 只跳过 Windows 的测试被钉在 Mac 上：Linux 机器闲着不接 |
 | [BUG-6900](bugs/BUG-6900-unit-voided-by-unserved-mac-copy.md) | ✅ | ✅ | 替 GitHub 跑的分片：Mac 没空跑额外一份就整片作废 |
 | [BUG-6899](bugs/BUG-6899-assist-refuses-own-machines.md) | ✅ | ✅ | 排队分片：PR 改了调度器时自己的机器闲着不接 |
 | [BUG-6898](bugs/BUG-6898-native-stamp-rename-sharing-violation.md) | 🚧 | 🚧 | Windows 并发备原生库时戳记改名偶发共享冲突（错误 32） |
 | [BUG-6897](bugs/BUG-6897-setup-worktree-wrong-checkout.md) | ✅ | ✅ | setup_worktree.ps1 从别的检出启动时初始化错目录还报就绪 |
+| [BUG-6896](bugs/BUG-6896-music-android-fdsan.md) | 🚧 | 🚧 | Android 互联音乐切换整首时出现 fdsan 原生崩溃 |
+| [BUG-6895](bugs/BUG-6895-music-row-pointer-dispose.md) | ✅ | ✅ | 曲目行被移除后抬手触发已销毁状态更新 |
+| [BUG-6894](bugs/BUG-6894-music-host-open-failure.md) | ✅ | ✅ | 互联音乐切歌或预排取流失败抛出未处理异常 |
+| [BUG-6893](bugs/BUG-6893-layout-nested-overlays.md) | ✅ | ✅ | 桌面自研排版滚动后点词报错，选区高亮未按嵌套裁剪及变换绘制 |
+| [BUG-6889](bugs/BUG-6889-paused-bluray-menu-activation.md) | ✅ | ✅ | 蓝光主菜单暂停时确认后画面停在菜单 |
 | [BUG-6887](bugs/BUG-6887-heavy-guest-tool-path.md) | ✅ | ✅ | 指定 Cargo 安装路径的作业仍可能改用云端工具链 |
 | [BUG-6886](bugs/BUG-6886-heavy-windows-argv.md) | ✅ | ✅ | Windows 重活经 cmd 转发时把正则参数误当成管道 |
 | [BUG-6885](bugs/BUG-6885-heavy-status-argument.md) | ✅ | ✅ | 调度入口把子命令的 --status 当成状态查询 |
@@ -66,6 +96,8 @@
 | [BUG-6880](bugs/BUG-6880-sched-cloud-unit-capacity.md) | ✅ | ✅ | 云端补位只看提供商许可，忽略具体机器能接的单元 |
 | [BUG-6879](bugs/BUG-6879-cloud-step-before-start.md) | ✅ | ✅ | 云端步骤读取或启动失败后，机器一直忙碌且无法回收 |
 | [BUG-6878](bugs/BUG-6878-cloud-wake-after-publish-failed.md) | ✅ | ✅ | 信箱无法写入时仍唤醒云端机器 |
+| [BUG-6877](bugs/BUG-6877-windows-hang-dump-self-deadlock.md) | ✅ | ✅ | Windows 卡顿监视写 dump 时把整个进程冻死 |
+| [BUG-6876](bugs/BUG-6876-cappella-joint-speaker-single-avatar.md) | ✅ | ✅ | 两个人一起说的台词在群唱气泡里只有一个首字头像 |
 | [BUG-6875](bugs/BUG-6875-heavy-foreign-repo-exit-255.md) | ✅ | ✅ | 在别的仓库目录里跑 heavy.dart 以 255 崩溃（FormatException: Missing extension byte） |
 | [BUG-6874](bugs/BUG-6874-codex-late-by-claudes-clock.md) | ✅ | ✅ | codex-late-by-claudes-clock |
 | [BUG-6873](bugs/BUG-6873-real-libmpv-tests-skipped-everywhere.md) | ✅ | ✅ | 依赖真 libmpv 的实机测试在所有机器上一直跳过 |
@@ -74,6 +106,7 @@
 | [BUG-6870](bugs/BUG-6870-codex-umask-077-modes.md) | ✅ | ✅ | codex-umask-077-modes |
 | [BUG-6869](bugs/BUG-6869-sched-local-one-batch-per-worktree.md) | ✅ | ✅ | 同一份代码在本机一次只能跑一批测试，合并门收尾时本机的槽空着排队 |
 | [BUG-6868](bugs/BUG-6868-gate-machine-own-red-needs-whole-rerun.md) | ✅ | ✅ | gate-machine-own-red-needs-whole-rerun |
+| [BUG-6867](bugs/BUG-6867-cappella-old-bubbles-flash-back.md) | ✅ | ✅ | 歌词动画「群唱」一句唱完到下一句之间，顶上已滚走的旧消息闪回一下 |
 | [BUG-6866](bugs/BUG-6866-epub-image-index-cache-replace-denied-by-lockless-handles.md) | ✅ | ✅ | Windows 上插图表缓存的替换会被不经锁打开缓存文件的探测 / 扫描挡住 |
 | [BUG-6865](bugs/BUG-6865-sched-slow-machines-hoard-tests.md) | ✅ | ✅ | sched-slow-machines-hoard-tests |
 | [BUG-6864](bugs/BUG-6864-node-kept-getting-suites-it-gets-wrong.md) | ✅ | ✅ | node-kept-getting-suites-it-gets-wrong |
@@ -118,7 +151,7 @@
 | [BUG-6825](bugs/BUG-6825-popup-dict-header-crumb-jitter.md) | ✅ | ✅ | 查词标题行随位置条文字在一行与两行之间来回抽搐 |
 | [BUG-6824](bugs/BUG-6824-download-pipeline-wake-dropped-while-draining.md) | ✅ | ✅ | 下载管线运行期间的唤醒被丢掉，任务要等下一次轮询才开始 |
 | [BUG-6823](bugs/BUG-6823-youtube-search-streamed-date.md) | ✅ | ✅ | YouTube 搜索结果里有直播回放时整次搜索失败 |
-| [BUG-6822](bugs/BUG-6822-filename-trailing-title-number-as-season.md) | 🚧 | 🚧 | 文件名里作品名末尾的数字被当成季号 |
+| [BUG-6822](bugs/BUG-6822-filename-trailing-title-number-as-season.md) | ✅ | ✅ | 文件名里作品名末尾的数字被当成季号 |
 | [BUG-6821](bugs/BUG-6821-dsl-multiple-headwords-lost.md) | ✅ | ✅ | DSL 词典一张卡片有多个词头时，只有最后一个能查到 |
 | [BUG-6820](bugs/BUG-6820-remote-local-episode-season-mismatch.md) | ✅ | ✅ | 季号只写在目录上时，本机与远端的同一集出两张卡 |
 | [BUG-6819](bugs/BUG-6819-anki-deck-id-list-index.md) | ✅ | ✅ | AnkiConnect / AnkiMobile 刷新后选中的牌组变成另一个 |
@@ -157,9 +190,11 @@
 | [BUG-6786](bugs/BUG-6786-android-mihon-injekt-context.md) | ✅ | ✅ | Android：带设置项的 Mihon 漫画源全部 InjektionException（宿主没注册 Context） |
 | [BUG-6785](bugs/BUG-6785-subagent-foreground-polling.md) | ✅ | ✅ | 子代理前台轮询自己的日志：代理定义教分片等，停轮钩子也在等，两套规则打架 |
 | [BUG-6784](bugs/BUG-6784-sched-small-dev-jobs-wait-behind-gate.md) | ✅ | ✅ | 写代码时的小测试排在合并门后面，几分钟的活要等很久 |
+| [BUG-6783](bugs/BUG-6783-visualizer-blank-tap-looks-up-hidden-lyrics.md) | ✅ | ✅ | 全屏歌词动画里查词弹窗开着时点空白，会查到停在屏外的歌词页上的字 |
 | [BUG-6504](bugs/BUG-6504-rtl-subtitle-shaping.md) | ✅ | ✅ | 波斯语 / 阿拉伯语等连写文字幕与查词表面逐字拆分导致断字与反排 |
 | [BUG-6503](bugs/BUG-6503-linux-vertical-glyphs-missing.md) | ✅ | ✅ | Linux 竖排的标点、长音符、破折号画成横排形 |
 | [BUG-6502](bugs/BUG-6502-sched-speed-from-guessed-weights.md) | ✅ | ✅ | 小包测试把一台机器的速度量成 25 倍，整套门排队时云端机器一台也不叫 |
+| [BUG-6501](bugs/BUG-6501-fushi-dialog-apple-gray.md) | ✅ | ✅ | Fushi 外观的确认框与弹层用了 Apple 系统灰，不跟主题色 |
 | [BUG-6500](bugs/BUG-6500-sched-waits-for-cloud-machine-never-asked.md) | ✅ | ✅ | 两家云端都配置时，本机一直等一台没叫过的 Codex 机器 |
 | [BUG-6499](bugs/BUG-6499-local-machine-takes-offloadable-work.md) | ✅ | ✅ | 能外派的测试压在本机：改了调度器的分支整轮上不了云，`--here` 不用理由就能钉住 |
 | [BUG-6498](bugs/BUG-6498-local-gate-skips-jsdom-tests.md) | 🚧 | 🚧 | 本机合并门的 browser-extension 项不跑 test/js（jsdom），绿了也可能盖过托管的红 |
@@ -253,7 +288,7 @@
 | [BUG-6409](bugs/BUG-6409-local-screen-ocr-idle-close-during-decode.md) | ✅ | ✅ | 本机屏幕识别：连续识别时，截图还在解码，会话就可能被空闲计时器关掉、又重新加载模型 |
 | [BUG-6408](bugs/BUG-6408-macos-added-trust-roots-ignored.md) | 🚧 | 🚧 | macOS 上用 SecurityContext 追加的信任根不生效，证书链仍被判不受信 |
 | [BUG-6407](bugs/BUG-6407-windows-posix-rename-access-denied-under-contention.md) | ✅ | ✅ | Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」 |
-| [BUG-6406](bugs/BUG-6406-raw-animated-size-zero-duration-relayout.md) | 🚧 | 🚧 | 墨水屏或减弱动态效果下，直接用 AnimatedSize 的地方会报「mutated in its own performLayout」 |
+| [BUG-6406](bugs/BUG-6406-raw-animated-size-zero-duration-relayout.md) | ✅ | ✅ | 墨水屏或减弱动态效果下，直接用 AnimatedSize 的地方会报「mutated in its own performLayout」 |
 | [BUG-6405](bugs/BUG-6405-sched-daemon-shared-probe-health-flake.md) | 🚧 | 🚧 | sched-daemon-shared-probe-health-flake |
 | [BUG-6404](bugs/BUG-6404-data-root-copy-not-flushed-before-source-delete.md) | 🚧 | 🚧 | 跨盘搬数据目录：复制出的文件内容没有强制落盘就删源，紧接着断电可能丢数据 |
 | [BUG-6403](bugs/BUG-6403-delete-local-file-compares-path-text.md) | 🚧 | 🚧 | 删除条目并勾选「同时删除本地文件」时只比路径文本，会误删经另一条路径入库、还在用的文件 |

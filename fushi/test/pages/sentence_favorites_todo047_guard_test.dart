@@ -18,18 +18,19 @@ void main() {
   group('B 视频端收藏句子按钮', () {
     // TODO-590 batch13: `_toggleFavoriteSentenceForVideo` / `_matchingVideoFavorites`
     // 等收藏方法已搬进 lookup_favorite.part.dart，改读合并语料（header 的
-    // `buildPopupHeaderFor` 仍在主壳，合并语料含主壳，断言不受影响）。
+    // `popupHostActionsFor` 仍在主壳，合并语料含主壳，断言不受影响）。
     final String src = readVideoFushiSource();
 
-    test('视频查词浮层 header 渲染句子收藏星标（star/star_border）', () {
-      expect(
+    test('视频查词弹窗把「收藏句子」声明成宿主动作，图标与文案跟着收藏态', () {
+      final String body = methodBody(
         src,
-        contains('buildPopupHeaderFor'),
-        reason: '应覆写 mixin 的 buildPopupHeaderFor 注入句子收藏星标',
+        'List<DictionaryPopupHostAction> _videoPopupHostActions()',
       );
-      expect(src, contains("Key('video_favorite_sentence_button')"));
-      expect(src, contains('Icons.star'));
-      expect(src, contains('Icons.star_border'));
+      expect(body, contains('slot: PopupHeaderButton.favoriteSentence'));
+      expect(body, contains('DictionaryPopupHostGlyph.sentenceFavorited'));
+      expect(body, contains('DictionaryPopupHostGlyph.sentenceFavorite,'));
+      expect(body, contains('active: favorited'));
+      expect(body, contains('onTap: _toggleFavoriteSentenceForVideo'));
     });
 
     test('收藏句子来源标 video、记 dateKey=今日键', () {
@@ -75,15 +76,12 @@ void main() {
     });
 
     test('只在顶层(index==0)显示，嵌套递归层不显示', () {
-      // 窗口=该覆写方法体（花括号配对），不再是 `idx + 200` 定长窗口：早退语句前
-      // 多插一行局部变量、或 header 结构改动，都不该让守卫塌掉。
-      final String body = methodBody(
-        src,
-        'Widget? buildPopupHeaderFor(int index)',
-      );
       expect(
-        body.contains('if (index != 0) return null'),
-        isTrue,
+        src.replaceAll(RegExp(r'\s+'), ' '),
+        contains(
+          'popupHostActionsFor(int index) => '
+          'index == 0 ? _videoPopupHostActions : null;',
+        ),
         reason: 'index>0 是递归查词层，不属于某条字幕句',
       );
     });
@@ -94,13 +92,16 @@ void main() {
     });
   });
 
-  group('B mixin header 钩子默认 null（其它 mixin 使用方零行为变化）', () {
+  group('B mixin 宿主动作钩子默认 null（其它 mixin 使用方零行为变化）', () {
     final String src = read(
       'lib/src/pages/implementations/dictionary_page_mixin.dart',
     );
-    test('buildPopupHeaderFor 默认返回 null 并注入 headerWidget', () {
-      expect(src, contains('Widget? buildPopupHeaderFor(int index) => null'));
-      expect(src, contains('headerWidget: buildPopupHeaderFor(index)'));
+    test('popupHostActionsFor 默认没有动作，并传进弹窗层', () {
+      expect(
+        src.replaceAll(RegExp(r'\s+'), ' '),
+        contains('popupHostActionsFor(int index) => null;'),
+      );
+      expect(src, contains('hostActions: popupHostActionsFor(index)'));
     });
   });
 

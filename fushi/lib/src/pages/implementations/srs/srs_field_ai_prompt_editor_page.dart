@@ -567,6 +567,7 @@ class _SrsFieldAiPromptEditorPageState extends State<SrsFieldAiPromptEditorPage>
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     await _write(_actions.removeVariant(v.id));

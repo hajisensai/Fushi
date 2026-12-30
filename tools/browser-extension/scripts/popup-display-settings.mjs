@@ -3,8 +3,13 @@ import path from 'node:path';
 
 // 只接受描述表中三种有明确定义的 Dart 类型与字面量字段。整段消费，不能因
 // 某一行改了格式 / 类型而悄悄少发一个设置。Dart 侧另用真实对象对照生成的 JSON。
+// 每行第四列 = 改了只需重排、不用重建词条（kPopupLayoutOnlyGlobals）。
 export function popupDisplaySettings(source) {
-  const body = source.replace(/\/\/[^\n]*/g, '').match(
+  const code = source.replace(/\/\/[^\n]*/g, '');
+  const layoutBody = code.match(/\bkPopupLayoutOnlyGlobals\s*=\s*<String>\{([\s\S]*?)\};/)?.[1];
+  if (!layoutBody) throw new Error('缺少 kPopupLayoutOnlyGlobals');
+  const layoutOnly = new Set([...layoutBody.matchAll(/'([a-zA-Z_]\w*)'/g)].map((m) => m[1]));
+  const body = code.match(
     /\bkPopupDisplaySettings\s*=\s*<PopupSetting<Object>>\[([\s\S]*?)\];/
   )?.[1]?.trim();
   if (!body) throw new Error('缺少 kPopupDisplaySettings');
@@ -22,7 +27,10 @@ export function popupDisplaySettings(source) {
     }
     names.add(jsGlobal);
     keys.add(themeKey);
-    settings.push([jsGlobal, themeKey, type]);
+    settings.push([jsGlobal, themeKey, type, layoutOnly.has(jsGlobal)]);
+  }
+  for (const name of layoutOnly) {
+    if (!names.has(name)) throw new Error('kPopupLayoutOnlyGlobals 里没有这项弹窗显示设置 ' + name);
   }
   return settings;
 }

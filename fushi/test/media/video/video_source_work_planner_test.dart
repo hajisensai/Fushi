@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
@@ -428,7 +429,10 @@ void main() {
       work.members.map((VideoBookRow row) => row.videoPath),
       paths.map(rootRegistry.toStored),
     );
-    final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(work);
+    final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(
+      work,
+      AssignedDirectorySeasons.none,
+    );
     expect(
       <(int, int)>[
         for (final VideoBookRow member in work.members)
@@ -453,6 +457,9 @@ void main() {
       db,
     ).plan(source)).single;
     expect(work.isEpisodic, isTrue);
-    expect(discOrdinalEpisodeOverrides(work), isEmpty);
+    expect(
+      discOrdinalEpisodeOverrides(work, AssignedDirectorySeasons.none),
+      isEmpty,
+    );
   });
 }

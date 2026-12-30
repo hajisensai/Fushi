@@ -874,7 +874,7 @@ bool patchesTool(List<File> patches) => patches.any(
 /// Makes the entry's flutter tool the patched one. The snapshot it took from
 /// the base ([seedEntryCache]) was compiled from the base's sources, and the
 /// launcher rebuilds one only for another SDK revision: a patch to
-/// packages/flutter_tools would change nothing (BUG-6883).
+/// packages/flutter_tools would change nothing (BUG-6915).
 ///
 /// It is compiled here, with exactly the versions of the base's pubspec.lock
 /// ([_carryToolLock]), not left to the launcher: that one starts with a

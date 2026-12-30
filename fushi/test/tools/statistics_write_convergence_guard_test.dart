@@ -96,6 +96,10 @@ const List<String> kStatPages = <String>[
   // 游戏详情页「今日」与每日时长柱：按 StatWindow.todayKey / lastDayKeys 取统计日
   // （BUG-5700，与会话行 dateKey 同一语义）。
   'lib/src/pages/implementations/galgame_detail_page.dart',
+  // 书 / 漫画详情页「阅读记录」卡：近 14 天柱按 StatWindow.lastDayKeys 取统计日。
+  'lib/src/media/detail/book_detail_data.dart',
+  // 音乐详情页「收听记录」卡：近 14 天柱按 StatWindow.lastDayKeys 取统计日。
+  'lib/src/media/detail/music_detail_data.dart',
   'lib/src/pages/implementations/stat_activity.dart',
   'lib/src/pages/implementations/stat_source_totals.dart',
   'lib/src/pages/implementations/activity_feed.dart',

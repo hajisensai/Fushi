@@ -1,211 +1,186 @@
-// Who had how much where, for work that goes before other work and may not
-// starve it (sched_urgent.dart). Pure: the daemon and the forecast of a wait
-// (sched_policy.dart schedEta) keep the same account.
+// How long work that goes before other work (sched_urgent.dart) may do so.
+// Pure: the daemon and the forecast of a wait (sched_policy.dart schedEta) keep
+// the same account.
 //
-// One account for each place. A place is what is really competed for: a
-// machine's slots, or its light lanes (sched_policy.dart _placeOf). An account
-// of several machines would let what runs on one pay for another, and what can
-// run only on that other would never get there.
+// What is counted is time that passes, on each machine by itself. Somebody is
+// *kept out* while he would start on it now if none of the favoured work ran
+// there or had memory kept free, and cannot. Of the batches in the kind of
+// place he waits for, a slot or a light lane, [SchedShareNow.taken] of
+// [SchedShareNow.of] are the favoured work's then (where both are waited for,
+// the one of which it has more), else none:
 //
-//  - Debt: while a batch of the favoured work keeps somebody waiting for a
-//    place ([SchedShareRun.keeps]), it owes the time it does so there, from its
-//    start or from when he came. That is the place it is on, and any other of
-//    the machine whose memory it has. All it is expected to take is owed at
-//    once, and put right as it takes less or more, or as he is served.
-//  - Payment: what the others really had there, slot time for slot time. How
-//    many slots there are, or how many memory or other schedulers leave, does
-//    not come into it: where the others get nothing, nothing is paid.
-//  - While those who wait cannot have the place whatever this scheduler does
-//    (the machine is down, others hold all of it), its clock stands still:
-//    nothing is owed for that time, and nothing paid.
-//  - While nobody waits there nothing new is owed, and what the favoured work
-//    has, or one slot where it has none, pays too: the others could have had it.
-//  - A batch that starts where too much is owed already has what the others
-//    left ([SchedShareRun.yields]), and owes nothing for that.
+//  - The debt changes by share-to-one of that: with a share of a half, for
+//    every minute, by a minute if it has all of them, by nothing if it has half,
+//    and by minus one if nobody is kept out.
+//  - So it is paid whatever the others make of that time: they had the machine
+//    or could have had it. An account paid by what they run is never paid where
+//    only their own work keeps them from running, and then the favoured work
+//    waits for good (2026-12-30: 0.3 % of a machine of 64 GB, whose room for
+//    an ordinary analyze the merge gate always had).
+//  - While those who wait could not start there even without any of this
+//    scheduler's work (it is down, others hold it), its clock stands still. Then
+//    it binds nobody either: there is nobody to let go first.
 //
-// The favoured work goes first where it owes less than [SchedShare.grace], and
-// nothing that runs is stopped. So at every place, whatever its size, for any
-// stretch of time in which somebody waits there who would take it, with B its
-// longest batch:
-//    kept waiting - others' <= grace + B + the rest of what ran as it began,
-// which leaves it its share in the long run. And who waits there and fits is
-// not passed over for longer than what runs and [SchedShare.grace] take: one
-// whole batch, at the longest, that began with some of the grace left.
+// It is the favoured work's turn on a machine until it owes [SchedShare.grace],
+// then the others' until that is made up for. What more time passes in which
+// nobody is kept out, because what they run takes longer or nobody waits, is
+// kept for its next one, up to as much again. While it is theirs it starts there only what those who wait would
+// not have. What runs is not stopped.
+//
+// Memory for the first of the favoured work is kept free from the start of its
+// turn, and may not be there before what the others run has ended. That time
+// is owed like any other, but the turn does not end before one has started
+// ([SchedShareNow.runs], [SchedShareNow.waits]): else it would be over with
+// nothing begun wherever they run for longer than the grace, turn after turn.
+//
+// With G the grace, B the longest batch of the favoured work and O the others'
+// a debt is never under -G, nor over G + O + B: it grows only while such a
+// batch runs or memory is kept free for the next, and only one that began in
+// its turn can keep out somebody who waited then. So, whatever the machine and
+// the work:
+//
+//  - above: over any time in which somebody waits who could have the machine,
+//    the part of it taken from them is on average at most the share, and half
+//    of G + O + B more in all. Who is first in line starts when what runs is
+//    over and at most 2 G + B later.
+//  - below: once what it has there has ended nobody is kept out, and the debt
+//    falls by a minute a minute. So after at most G + O + B it is its turn
+//    again, and then until it had as much, one batch at least. No debt is there
+//    that cannot be paid. Where a batch of the others takes longer than 2 G it
+//    has 2 G, or that one batch, for each of them, which may be less than half.
+//
+// One account a machine is enough, since the kind of place where it has more is
+// what counts. Two (until 2026-12-30) say different things as soon as one of
+// them stands still, and then each side waits for the other.
 import 'dart:math' as math;
 
-/// A batch that runs: of the favoured work ([first]) or of the others, at
-/// [place], expected to end at [endUs]. [yields]: once its work owes too much
-/// it starts only where the others would not. [keeps]: the places where it
-/// keeps somebody waiting now, its own or, by its memory, others.
-typedef SchedShareRun = ({
-  String task,
-  String place,
-  bool first,
-  bool yields,
-  int endUs,
-  Set<String> keeps,
+/// A machine now: of the [of] batches that run or would run there [taken] are
+/// the favoured work's while it keeps somebody out. [of] 0: those who wait
+/// could not have it. [sinceUs]: when the oldest batch the favoured work has
+/// there began. [runs]: it has one there that no other of it had to let go
+/// first. [waits]: the first of it that waits starts there as soon as what runs
+/// has ended, if it is its turn.
+typedef SchedShareNow = ({
+  int taken,
+  int of,
+  int sinceUs,
+  bool runs,
+  bool waits,
 });
-
-/// What the account knows of a batch: at each place from and until when what
-/// it has is owed, less what of that the clock there stood still; from when it
-/// was ([since]), be it so now or not; and whether the others left it its
-/// place.
-typedef _Known = ({
-  String place,
-  bool first,
-  Map<String, _Span> owed,
-  Map<String, int> since,
-  bool left,
-});
-typedef _Span = ({int fromUs, int toUs, int stillUs});
 
 class SchedShare {
-  /// Nobody owes anything. [share]: the most the favoured work gets of the
-  /// time of a place that others wait for.
+  /// Nobody owes anything. [share]: the most the favoured work takes of a
+  /// machine that others wait for.
   const SchedShare({required this.share, required this.grace})
     : _atUs = 0,
-      _owedUs = const <String, int>{},
-      _known = const <String, _Known>{},
-      _wanted = const <String>{},
-      _still = const <String>{};
+      _accounts = const <String, _Account>{},
+      _now = const <String, SchedShareNow>{};
 
   const SchedShare._(
     this.share,
     this.grace,
     this._atUs,
-    this._owedUs,
-    this._known,
-    this._wanted,
-    this._still,
+    this._accounts,
+    this._now,
   );
 
   final double share;
   final Duration grace;
   final int _atUs;
-  final Map<String, int> _owedUs;
-  final Map<String, _Known> _known;
+  final Map<String, _Account> _accounts;
 
-  /// The places somebody waited for from [_atUs] on.
-  final Set<String> _wanted;
+  /// The machines as they are from [_atUs] on; one that is not there: nobody
+  /// is kept out of it.
+  final Map<String, SchedShareNow> _now;
 
-  /// Those whose clock stood still from then on.
-  final Set<String> _still;
+  bool get owes => _accounts.values.any((_Account a) => a.owedUs > 0);
 
-  bool get owes => _owedUs.isNotEmpty;
+  /// Time by machine, of those where any is owed.
+  Map<String, int> get owedUs => <String, int>{
+    for (final MapEntry<String, _Account> e in _accounts.entries)
+      if (e.value.owedUs > 0) e.key: e.value.owedUs,
+  };
 
-  /// Slot time by place, of those where any is owed.
-  Map<String, int> get owedUs => _owedUs;
+  /// Whether it is the favoured work's turn on [node]: until it owes [grace]
+  /// and has started one, and after that not before all is made up for.
+  bool goesFirst(String node) => !(_accounts[node]?.behind ?? false);
 
-  /// How much more the favoured work may owe at [place]: it goes first there
-  /// where that is more than nothing.
-  int leftUs(String place) => _leftUs(_owedUs, place);
-  static int _lengthUs(_Span span) =>
-      math.max(0, span.toUs - span.fromUs - span.stillUs);
+  /// What a minute adds to the debt of [node], in minutes.
+  double _rate(String node) => switch (_now[node]) {
+    null => -share / (1 - share),
+    SchedShareNow(of: 0) => 0,
+    SchedShareNow(:final int taken, :final int of) =>
+      (taken / of - share) / (1 - share),
+  };
 
-  int _leftUs(Map<String, int> owed, String place) =>
-      grace.inMicroseconds - (owed[place] ?? 0);
+  Set<String> get _nodes => <String>{..._accounts.keys, ..._now.keys};
 
-  /// This at [nowUs], when [runs] run, others wait for the places [wanted],
-  /// and for those [still] only others who could not have them now. To be
-  /// asked whenever a batch starts or ends or somebody begins or ceases to
-  /// wait; one that is no longer among [runs] ended now.
-  SchedShare at(
-    int nowUs, {
-    required Iterable<SchedShareRun> runs,
-    required Set<String> wanted,
-    Set<String> still = const <String>{},
-  }) {
+  /// This at [nowUs], from when on the machines are [nodes] (null: as
+  /// before).
+  /// To be asked whenever a batch starts or ends or somebody begins or ceases
+  /// to wait.
+  SchedShare at(int nowUs, [Map<String, SchedShareNow>? nodes]) {
     final int now = math.max(nowUs, _atUs);
-    final int passedUs = now - _atUs;
-    final Map<String, int> owed = Map<String, int>.of(_owedUs);
-    void add(String place, int us) => owed[place] = (owed[place] ?? 0) + us;
-    final Map<String, SchedShareRun> running = <String, SchedShareRun>{
-      for (final SchedShareRun r in runs) r.task: r,
-    };
+    final Map<String, SchedShareNow> then = nodes ?? _now;
+    return SchedShare._(share, grace, now, <String, _Account>{
+      for (final String node in <String>{..._nodes, ...then.keys})
+        node: _accountAt(node, now, then[node]),
+    }, then);
+  }
 
-    // What had begun by then: longer or shorter than expected, and paid.
-    final Map<String, int> paid = <String, int>{};
-    final Map<String, _Known> known = <String, _Known>{};
-    for (final MapEntry<String, _Known>(key: String task, value: _Known k)
-        in _known.entries) {
-      final SchedShareRun? r = running[task];
-      final Map<String, _Span> spans = <String, _Span>{};
-      for (final MapEntry<String, _Span>(key: String place, value: _Span span)
-          in k.owed.entries) {
-        final bool goesOn =
-            r != null && (r.keeps.contains(place) || still.contains(place));
-        final int toUs = goesOn ? math.max(now, r.endUs) : now;
-        final _Span then = (
-          fromUs: span.fromUs,
-          toUs: toUs,
-          stillUs: _still.contains(place)
-              ? span.stillUs + math.max(0, now - math.max(_atUs, span.fromUs))
-              : span.stillUs,
-        );
-        add(place, _lengthUs(then) - _lengthUs(span));
-        if (goesOn) spans[place] = then;
-      }
-      if (!_still.contains(k.place) &&
-          (!k.first || !_wanted.contains(k.place))) {
-        paid[k.place] = (paid[k.place] ?? 0) + passedUs;
-      }
-      if (r != null) {
-        known[task] = (
-          place: k.place,
-          first: k.first,
-          owed: spans,
-          since: k.since,
-          left: k.left && (wanted.contains(k.place) || still.contains(k.place)),
-        );
-      }
+  _Account _accountAt(String node, int now, SchedShareNow? then) {
+    final _Account a =
+        _accounts[node] ??
+        const (owedUs: 0, behind: false, had: false, waitedUs: 0);
+    final int graceUs = grace.inMicroseconds;
+    // One nobody knew yet owes nothing and has nothing left either.
+    final int added = _accounts.containsKey(node) || _now.containsKey(node)
+        ? ((now - _atUs) * _rate(node)).round()
+        : 0;
+    int owed = a.owedUs + added;
+    int waited = a.waitedUs;
+    if (added > 0 && !a.behind && !a.had) {
+      waited += math.max(0, owed - math.max(a.owedUs, graceUs));
+    } else if (added > 0) {
+      // Work that began when nobody waited, or as a small job, may keep out who
+      // came since, one batch after the other. That is forgiven beyond what one
+      // that went first can come to.
+      final int most = graceUs + waited + now - _now[node]!.sinceUs;
+      owed = math.max(a.owedUs, math.min(owed, most));
     }
-    final double rate = share / (1 - share);
-    owed.updateAll((String place, int us) {
-      final int had = paid[place] ?? 0;
-      final int could = _wanted.contains(place) || _still.contains(place)
-          ? had
-          : math.max(had, passedUs);
-      return us - (could * rate).round();
-    });
-    owed.removeWhere((String _, int us) => us <= 0);
+    owed = math.max(owed, -graceUs);
+    if (owed <= 0) waited = 0;
+    final bool had = owed > 0 && a.had || (then?.runs ?? false);
+    return (
+      owedUs: owed,
+      behind: a.behind
+          ? owed > 0
+          : owed >= graceUs && (had || !(then?.waits ?? false)),
+      had: had,
+      waitedUs: waited,
+    );
+  }
 
-    // What began, or has somebody waiting for its place, now.
-    for (final SchedShareRun r in running.values) {
-      final _Known? k = known[r.task];
-      final bool first = k?.first ?? r.first;
-      bool left = k?.left ?? false;
-      final Map<String, _Span> spans = <String, _Span>{...?k?.owed};
-      final Map<String, int> since = <String, int>{...?k?.since};
-      for (final String place in first ? r.keeps : const <String>{}) {
-        if (spans.containsKey(place)) continue;
-        final int leftUs = _leftUs(owed, place);
-        if (place == r.place) {
-          left = left || (k == null && r.yields && leftUs <= 0);
-          if (left) continue;
-        }
-        final int toUs = math.max(now, r.endUs);
-        // Of several that keep him waiting only since he came, or since memory
-        // is what he lacks, no more than makes the debt that of one: they
-        // passed nobody over, and one job after another that finds them there
-        // would add to it without end. One that owed there before does again:
-        // between two of theirs there is room for a moment.
-        final int fromUs = (k == null && place == r.place) || leftUs >= 0
-            ? now
-            : math.min(toUs, math.max(now, since[place] ?? now - leftUs));
-        since[place] = math.min(since[place] ?? fromUs, fromUs);
-        final _Span span = (fromUs: fromUs, toUs: toUs, stillUs: 0);
-        spans[place] = span;
-        add(place, _lengthUs(span));
-      }
-      known[r.task] = (
-        place: r.place,
-        first: first,
-        owed: spans,
-        since: since,
-        left: left,
-      );
+  /// When, as things are, the turn next changes on one of the machines; null:
+  /// not by itself.
+  int? get turnUs {
+    int? next;
+    for (final String node in _nodes) {
+      final double rate = _rate(node);
+      final int left =
+          (goesFirst(node) ? grace.inMicroseconds : 0) -
+          (_accounts[node]?.owedUs ?? 0);
+      if (left == 0 || rate == 0 || (rate > 0) != goesFirst(node)) continue;
+      if (left < 0 && rate > 0) continue;
+      final int us = _atUs + (left / rate).ceil();
+      if (next == null || us < next) next = us;
     }
-    owed.removeWhere((String _, int us) => us <= 0);
-    return SchedShare._(share, grace, now, owed, known, wanted, still);
+    return next;
   }
 }
+
+/// Of a machine. [owedUs] under 0: what is left for the favoured work's next
+/// turn. [behind]: it is the others' turn. [had]: since it last owed nothing the
+/// favoured work had a batch, and [waitedUs] how long, past the grace, it had to
+/// wait for that one.
+typedef _Account = ({int owedUs, bool behind, bool had, int waitedUs});

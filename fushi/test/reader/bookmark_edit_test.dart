@@ -278,7 +278,8 @@ void main() {
     await tester.tap(deleteEdited);
     await tester.pumpAndSettle();
     expect(find.text(t.reader_bookmark_note_delete_message), findsOneWidget);
-    await tester.tap(find.text(t.dialog_cancel));
+    // 点面板外面 = 取消。
+    await tester.tapAt(const Offset(1, 1));
     await tester.pumpAndSettle();
     expect(deleted, isEmpty);
     await tester.tap(deleteEdited);

@@ -1704,16 +1704,8 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
             children: <Widget>[
               FushiFilledButton.tonalIcon(
                 onPressed: _autoAligning ? null : _runAutoAlign,
-                icon: _autoAligning
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: FushiCircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: cs.onSecondaryContainer,
-                        ),
-                      )
-                    : const FushiIcon(FushiIcons.ai, size: 18),
+                busy: _autoAligning,
+                icon: const FushiIcon(FushiIcons.ai, size: 18),
                 label: Text(t.video_subtitle_auto_align),
               ),
               // 低置信提示：共享提示横幅（中性底 + 警告色图标）。

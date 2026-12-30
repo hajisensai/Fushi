@@ -11,6 +11,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/tracking/page/tracking_filter_bar.dart';
@@ -69,6 +70,9 @@ Future<void> openTrackingPage(
     ),
   ),
 );
+
+/// The undo button of a notice.
+typedef _UndoAction = ({String label, VoidCallback run});
 
 class TrackingPage extends StatefulWidget {
   const TrackingPage({
@@ -308,25 +312,27 @@ class _TrackingPageState extends State<TrackingPage>
     if (mounted) await _reload();
   }
 
-  void _snack(String message, {SnackBarAction? action}) {
+  void _snack(String message, {_UndoAction? undo}) {
     if (!mounted) return;
-    _showSnack(ScaffoldMessenger.of(context), message, action: action);
+    _showSnack(ScaffoldMessenger.of(context), message, undo: undo);
   }
 
   static ScaffoldFeatureController<SnackBar, SnackBarClosedReason> _showSnack(
     ScaffoldMessengerState messenger,
     String message, {
-    SnackBarAction? action,
+    _UndoAction? undo,
     Duration duration = const Duration(milliseconds: 4000),
   }) {
     messenger.hideCurrentSnackBar();
     return messenger.showSnackBar(
-      FushiSnackBar(
-        content: Text(message),
-        action: action,
-        persist: false,
-        duration: duration,
-      ),
+      undo == null
+          ? FushiSnackBar(content: Text(message), duration: duration)
+          : FushiUndoSnackBar(
+              message: message,
+              undoLabel: undo.label,
+              onUndo: undo.run,
+              visible: duration,
+            ),
     );
   }
 
@@ -407,9 +413,9 @@ class _TrackingPageState extends State<TrackingPage>
                   site: outcome.siteName,
                 ),
           duration: kTrackingLinkUndoVisible,
-          action: SnackBarAction(
+          undo: (
             label: t.undo,
-            onPressed: () =>
+            run: () =>
                 unawaited(_undoLink(messenger, outcome.undo, outcome.siteName)),
           ),
         );
@@ -506,6 +512,7 @@ class _TrackingPageState extends State<TrackingPage>
       confirmLabel: t.media_tracking_page_remove_link,
       icon: FushiIcons.linkOff,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await _service.removeLink(mapping);
@@ -528,9 +535,9 @@ class _TrackingPageState extends State<TrackingPage>
     );
     _snack(
       t.media_tracking_ignore_done(title: title),
-      action: SnackBarAction(
+      undo: (
         label: t.media_tracking_ignore_undo,
-        onPressed: () => unawaited(_trackAgain(type.value, key, title)),
+        run: () => unawaited(_trackAgain(type.value, key, title)),
       ),
     );
     await _reload();

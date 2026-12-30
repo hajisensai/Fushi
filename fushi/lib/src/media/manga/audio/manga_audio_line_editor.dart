@@ -35,10 +35,16 @@ import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_counter_text.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 改一句的动作。[regenerate] 不改演出稿，只在调用方允许时列出（这句已生成过）。
 enum MangaLineEditAction {
@@ -296,24 +302,12 @@ Future<MangaScriptLine?> _pickTone(
   if (picked is! CastEmotion) {
     return line.emotion == null ? null : line.copyWith(clearEmotion: true);
   }
-  final String? typed = await showFushiTextInputDialog(
-    context: context,
-    title: t.manga_audio_line_intensity,
-    message: t.manga_audio_line_intensity_hint,
-    initialValue: line.emotion == null ? '' : line.intensity?.toString() ?? '',
-    keyboardType: TextInputType.number,
-    allowEmpty: true,
-    icon: FushiIcons.speed,
+  final ({int? intensity})? chosen = await showMangaToneIntensityDialog(
+    context,
+    initial: line.emotion == null ? null : line.intensity,
   );
-  if (typed == null) return null;
-  final int? intensity = mangaToneIntensityFrom(typed);
-  if (typed.trim().isNotEmpty && intensity == null) {
-    FushiToast.show(
-      msg: t.manga_audio_line_intensity_hint,
-      severity: ToastSeverity.warning,
-    );
-    return null;
-  }
+  if (chosen == null) return null;
+  final int? intensity = chosen.intensity;
   final MangaScriptLine next = intensity == null
       ? line.copyWith(emotion: picked, clearIntensity: true)
       : line.copyWith(emotion: picked, intensity: intensity);
@@ -331,9 +325,87 @@ MangaScriptLine? mangaLineWithTone(MangaScriptLine line, String typed) {
       : line.copyWith(tone: tone);
 }
 
-/// 强度输入 → 0..100（越界夹到范围）；空或不是整数返回 null。
-int? mangaToneIntensityFrom(String typed) =>
-    int.tryParse(typed.trim())?.clamp(0, CastLineLimits.maxIntensity);
+/// 没标过强度时滑条停在哪。
+const int _kDefaultToneIntensity = 50;
+
+/// 选语气强度（0..[CastLineLimits.maxIntensity]）。返回的 `intensity` 为 null =
+/// 不标强度；取消返回 null。
+Future<({int? intensity})?> showMangaToneIntensityDialog(
+  BuildContext context, {
+  int? initial,
+}) => showAppDialog<({int? intensity})>(
+  context: context,
+  builder: (_) =>
+      _ToneIntensityDialog(initial: initial ?? _kDefaultToneIntensity),
+);
+
+class _ToneIntensityDialog extends StatefulWidget {
+  const _ToneIntensityDialog({required this.initial});
+
+  final int initial;
+
+  @override
+  State<_ToneIntensityDialog> createState() => _ToneIntensityDialogState();
+}
+
+class _ToneIntensityDialogState extends State<_ToneIntensityDialog> {
+  late int _value = widget.initial.clamp(0, CastLineLimits.maxIntensity);
+
+  void _pop(int? intensity) =>
+      Navigator.pop<({int? intensity})>(context, (intensity: intensity));
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return FushiAlertDialog(
+      icon: const Icon(FushiIcons.speed),
+      title: Text(t.manga_audio_line_intensity),
+      content: Row(
+        children: <Widget>[
+          Expanded(
+            child: gamepadSeekableSlider(
+              value: _value.toDouble(),
+              max: CastLineLimits.maxIntensity.toDouble(),
+              step: 5,
+              autofocus: true,
+              intensity: true,
+              onChanged: (double v) => setState(() => _value = v.round()),
+            ),
+          ),
+          SizedBox(width: tokens.spacing.gap),
+          SizedBox(
+            width: 40,
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: FushiCounterText(
+                '$_value',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        adaptiveDialogAction(
+          context: context,
+          onPressed: () => Navigator.pop(context),
+          child: Text(t.dialog_cancel),
+        ),
+        adaptiveDialogAction(
+          context: context,
+          onPressed: () => _pop(null),
+          child: Text(t.manga_audio_line_intensity_none),
+        ),
+        adaptiveDialogAction(
+          context: context,
+          isDefaultAction: true,
+          onPressed: () => _pop(_value),
+          child: Text(t.dialog_ok),
+        ),
+      ],
+    );
+  }
+}
 
 Future<String?> _pickSpeaker(
   BuildContext context,

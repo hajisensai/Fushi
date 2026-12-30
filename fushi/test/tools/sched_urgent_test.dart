@@ -109,29 +109,17 @@ SchedWorld _world(
   running: running,
 );
 
-/// What urgent work owes when it had [minutes] of each place ahead of others.
+/// What urgent work owes that kept others out of every machine for [minutes].
 SchedShare _owing(int minutes) => kSchedUrgentNone
-    .at(
-      _now - minutes * _min,
-      runs: <SchedShareRun>[
-        for (final String place in _places)
-          (
-            task: 'before $place',
-            place: place,
-            first: true,
-            yields: true,
-            endUs: _now,
-            keeps: <String>{place},
-          ),
-      ],
-      wanted: _places,
-    )
-    .at(_now, runs: const <SchedShareRun>[], wanted: _places);
-const Set<String> _places = <String>{
-  kSchedLocalNode,
-  '$kSchedLocalNode$kSchedLightPlace',
-  'cloud-1',
-};
+    .at(_now - minutes * _min, <String, SchedShareNow>{
+      for (final String node in <String>[kSchedLocalNode, 'cloud-1'])
+        node: _all(sinceUs: _now - minutes * _min),
+    })
+    .at(_now, const <String, SchedShareNow>{});
+
+/// A machine of which urgent work has all while somebody waits.
+SchedShareNow _all({required int sinceUs, bool waits = false}) =>
+    (taken: 1, of: 1, sinceUs: sinceUs, runs: true, waits: waits);
 
 /// It may go first, or (it owes an hour) not.
 SchedWorldExtras _share({bool left = true, int quickMs = 600000}) =>
@@ -350,6 +338,7 @@ _Sim _simulate({
       for (final int us in busyUntil.values)
         if (us > now) us,
       if (downMinutes != null) now + _min - (now - _now) % _min,
+      if (owed.turnUs case final int us when us > now) us,
     ].fold<int>(untilUs, math.min);
     for (final r in running.values) {
       final double m = (next - now) / _min;
@@ -447,269 +436,215 @@ void main() {
 
   group('the account', () {
     const String here = kSchedLocalNode;
-    SchedShareRun run(
-      String task,
-      int endMinute, {
-      bool first = true,
-      bool yields = true,
-      String place = here,
-    }) => (
-      task: task,
-      place: place,
-      first: first,
-      yields: yields,
-      endUs: _now + endMinute * _min,
-      keeps: const <String>{},
-    );
+
+    /// [from] at [minute], from when on urgent work has [taken] of [of]
+    /// batches, the oldest since [since]; of 0: nobody can have the machine.
     SchedShare at(
       SchedShare from,
-      int minute,
-      List<SchedShareRun> runs, {
-      Set<String> wanted = const <String>{here},
-      Set<String> still = const <String>{},
-      Set<String> besides = const <String>{},
-    }) => from.at(
-      _now + minute * _min,
-      runs: <SchedShareRun>[
-        for (final SchedShareRun r in runs)
-          (
-            task: r.task,
-            place: r.place,
-            first: r.first,
-            yields: r.yields,
-            endUs: r.endUs,
-            keeps: <String>{
-              if (r.first && wanted.contains(r.place)) r.place,
-              if (r.first) ...besides,
-            },
-          ),
-      ],
-      wanted: wanted,
-      still: still,
-    );
-    int owed(SchedShare s, [String place = here]) =>
-        (s.owedUs[place] ?? 0) ~/ _min;
+      int minute, {
+      int taken = 0,
+      int of = 1,
+      int since = 0,
+      bool runs = true,
+      bool waits = false,
+      String node = here,
+    }) => from.at(_now + minute * _min, <String, SchedShareNow>{
+      node: (
+        taken: taken,
+        of: of,
+        sinceUs: _now + since * _min,
+        runs: runs,
+        waits: waits,
+      ),
+    });
+    int owed(SchedShare s, [String node = here]) =>
+        (s.owedUs[node] ?? 0) ~/ _min;
 
-    test('all of a batch is owed from its start, and paid by what the others '
-        'have there, slot time for slot time', () {
-      final SchedShareRun long = run('u', 200);
-      SchedShare s = at(kSchedUrgentNone, 0, <SchedShareRun>[long]);
-      expect(owed(s), 200);
-      expect(s.leftUs(here), (15 - 200) * _min);
-      // Time alone pays nothing while somebody waits, however many slots.
-      s = at(s, 100, <SchedShareRun>[long]);
-      expect(owed(s), 200);
-      s = at(s, 100, <SchedShareRun>[
-        long,
-        run('a', 130, first: false),
-        run('b', 130, first: false),
-        run('far', 130, first: false, place: 'r0'),
-      ]);
-      s = at(s, 130, <SchedShareRun>[long]);
-      expect(owed(s), 140, reason: '30 minutes of two; none of another place');
-      s = at(s, 200, const <SchedShareRun>[]);
-      expect(owed(s), 140, reason: 'none of it is forgotten');
-      s = at(s, 200, <SchedShareRun>[run('c', 500, first: false)]);
+    test('grows by a minute a minute while urgent work has all that somebody '
+        'waits for, not at half, and is paid as soon as nobody is kept out, '
+        'whatever runs then', () {
+      SchedShare s = at(kSchedUrgentNone, 0, taken: 1);
+      s = at(s, 40, taken: 1, of: 2);
+      expect(owed(s), 40);
+      s = at(s, 100, taken: 1, of: 4);
+      expect(owed(s), 40);
+      s = at(s, 120);
+      expect(owed(s), 30, reason: 'a quarter of it: half as fast as none');
       // Asked in between or not.
-      for (int m = 201; m < 340; m++) {
-        s = at(s, m, <SchedShareRun>[run('c', 500, first: false)]);
+      for (int m = 121; m < 149; m++) {
+        s = at(s, m);
       }
+      expect(owed(s), 2);
+      expect(at(s, 150).owes, isFalse);
+    });
+
+    test('is that of one machine', () {
+      SchedShare s = at(kSchedUrgentNone, 0, taken: 1);
+      s = at(s, 20, taken: 1, node: 'r0');
+      s = at(s, 30, node: 'r0');
+      expect(owed(s), 10);
+      expect(owed(s, 'r0'), 10);
+      expect(s.goesFirst('r0'), isTrue);
+      expect(s.goesFirst(here), isFalse);
+    });
+
+    test('the turn is urgent work\'s until it owes 15 minutes, then the '
+        'others\' until all is made up for; when it changes is known', () {
+      SchedShare s = at(kSchedUrgentNone, 0, taken: 1);
+      expect(s.turnUs, _now + 15 * _min);
+      s = at(s, 14, taken: 1);
+      expect(s.goesFirst(here), isTrue);
+      s = at(s, 20);
+      expect(s.goesFirst(here), isFalse);
+      expect(s.turnUs, _now + 40 * _min);
+      s = at(s, 39);
       expect(owed(s), 1);
-      s = at(s, 500, const <SchedShareRun>[]);
-      expect(s.owes, isFalse, reason: 'nothing is saved up');
+      expect(s.goesFirst(here), isFalse);
+      s = at(s, 40);
+      expect(s.goesFirst(here), isTrue);
+      expect(s.turnUs, isNull, reason: 'nobody is kept out');
     });
 
-    test('a batch that takes less than expected owes that, and more, more', () {
-      SchedShare s = at(kSchedUrgentNone, 0, <SchedShareRun>[run('u', 60)]);
-      expect(owed(at(s, 10, const <SchedShareRun>[])), 10);
-      s = at(s, 90, <SchedShareRun>[run('u', 60)]);
-      expect(owed(s), 90);
-      expect(owed(at(s, 95, const <SchedShareRun>[])), 95);
-    });
-
-    test('nothing is owed while nobody waits, and what it has then pays: the '
-        'others could have had it', () {
-      const Set<String> nobody = <String>{};
-      final List<SchedShareRun> two = <SchedShareRun>[
-        run('u', 100),
-        run('v', 100),
-      ];
-      SchedShare s = at(kSchedUrgentNone, 0, two, wanted: nobody);
-      s = at(s, 60, two, wanted: nobody);
+    test('time in which nobody is kept out is kept for the next turn, up to 15 '
+        'minutes', () {
+      SchedShare s = at(kSchedUrgentNone, 0, taken: 1);
+      s = at(s, 15);
+      s = at(s, 500, taken: 1, since: 500);
+      expect(s.turnUs, _now + 530 * _min);
       expect(s.owes, isFalse);
-      // Somebody comes: the rest of what runs; and is served 10 minutes later:
-      // what it had of that.
-      s = at(s, 90, two);
+      expect(owed(at(s, 529)), 14);
+    });
+
+    test('while nobody can have the machine its clock stands still, however '
+        'often', () {
+      SchedShare s = at(kSchedUrgentNone, 0, taken: 1);
+      s = at(s, 20, of: 0);
+      expect(s.turnUs, isNull);
+      s = at(s, 500);
       expect(owed(s), 20);
-      s = at(s, 95, two, wanted: nobody);
-      expect(owed(s), 10);
-      s = at(s, 96, two, wanted: nobody);
-      expect(owed(s), 8);
-      // The next one: 2 * 4 and those 8.
-      expect(owed(at(s, 96, two)), 16);
-      // With none of it there: one slot's time.
-      SchedShare idle = at(kSchedUrgentNone, 0, <SchedShareRun>[run('w', 50)]);
-      idle = at(idle, 50, const <SchedShareRun>[], wanted: nobody);
-      expect(owed(at(idle, 70, const <SchedShareRun>[])), 30);
+      s = at(s, 505, of: 0);
+      s = at(s, 900);
+      expect(owed(s), 15);
+      expect(s.goesFirst(here), isFalse);
     });
 
-    test('several that were there before anybody waited owe together no more '
-        'than one past the grace', () {
-      const Set<String> nobody = <String>{};
-      final List<SchedShareRun> four = <SchedShareRun>[
-        for (int i = 0; i < 4; i++) run('u$i', 40),
-      ];
-      SchedShare s = at(kSchedUrgentNone, 0, four, wanted: nobody);
-      s = at(s, 0, four);
-      expect(owed(s), 40 + 15);
-      // The first of them is what is owed; the second from its 25th minute on.
-      s = at(s, 10, four.sublist(1));
-      expect(owed(s), 10 + 15);
-      s = at(s, 20, const <SchedShareRun>[]);
-      expect(owed(s), 10);
+    test('several that began before anybody waited owe together no more than '
+        'one past the grace', () {
+      SchedShare s = at(kSchedUrgentNone, 0);
+      // The last of them ends, and the next one is as old.
+      s = at(s, 100, taken: 1, since: 90);
+      s = at(s, 130, taken: 1, since: 95);
+      expect(owed(s), 15);
+      s = at(s, 160);
+      expect(owed(s), 45);
+      s = at(s, 160, taken: 1, since: 140);
+      expect(owed(at(s, 170)), 45, reason: '15 and its 30 minutes');
+      expect(owed(at(s, 180)), 55);
     });
 
-    test('what the others leave it when it owes too much is not owed, until '
-        'somebody else comes; a small job\'s is', () {
-      final SchedShareRun u = run('u', 60);
-      SchedShare s = at(kSchedUrgentNone, 0, <SchedShareRun>[u]);
-      s = at(s, 10, <SchedShareRun>[u, run('left', 500)]);
-      expect(owed(s), 60);
-      s = at(s, 60, <SchedShareRun>[run('left', 500)]);
-      expect(owed(s), 60);
-      expect(
-        owed(at(s, 60, <SchedShareRun>[run('small', 65, yields: false)])),
-        65,
-      );
-      s = at(s, 60, <SchedShareRun>[
-        run('left', 500),
-      ], wanted: const <String>{});
-      s = at(s, 110, <SchedShareRun>[run('left', 500)]);
-      expect(owed(s), 10 + 390);
-    });
-
-    test('while nobody can have the place its clock stands still: nothing is '
-        'paid and nothing owed, however often', () {
-      const Set<String> none = <String>{};
-      SchedShare s = at(kSchedUrgentNone, 0, <SchedShareRun>[run('u', 20)]);
-      s = at(
-        s,
-        20,
-        const <SchedShareRun>[],
-        wanted: none,
-        still: <String>{here},
-      );
-      s = at(s, 500, const <SchedShareRun>[]);
-      expect(owed(s), 20);
-      // What runs through it owes what it had with somebody able to come.
-      s = at(kSchedUrgentNone, 0, <SchedShareRun>[run('u', 100)]);
-      for (int m = 10; m < 90; m += 20) {
-        s = at(
-          s,
-          m,
-          <SchedShareRun>[run('u', 100)],
-          wanted: none,
-          still: <String>{here},
+    test(
+      'the turn does not end before a batch has started in it that waits for '
+      'what the others run to end; that wait is owed too',
+      () {
+        SchedShare s = at(
+          kSchedUrgentNone,
+          0,
+          taken: 1,
+          runs: false,
+          waits: true,
         );
-        s = at(s, m + 10, <SchedShareRun>[run('u', 100)]);
-      }
-      expect(owed(s), 60);
-      expect(owed(at(s, 100, const <SchedShareRun>[])), 60);
-      // What the others have then is not theirs instead of what it had.
-      s = at(
-        s,
-        100,
-        <SchedShareRun>[run('o', 300, first: false)],
-        wanted: none,
-        still: <String>{here},
-      );
-      s = at(s, 200, <SchedShareRun>[run('o', 300, first: false)]);
-      expect(owed(s), 60);
-      expect(owed(at(s, 230, const <SchedShareRun>[])), 30);
-    });
-
-    test('is of every place where it keeps somebody waiting, and paid at each '
-        'by what they have there', () {
-      final SchedShareRun lane = run('u', 40, place: 'lane');
-      SchedShare s = at(
-        kSchedUrgentNone,
-        0,
-        <SchedShareRun>[lane],
-        besides: <String>{here},
-      );
-      expect(owed(s), 40);
-      expect(owed(s, 'lane'), 0);
-      // One of theirs ends and the next starts at the same moment.
-      for (final Set<String> besides in <Set<String>>[
-        const <String>{},
-        <String>{here},
-      ]) {
-        s = at(s, 5, <SchedShareRun>[lane], besides: besides);
-      }
-      expect(owed(s), 40);
-      // It fits beside them now.
-      s = at(s, 10, <SchedShareRun>[lane, run('o', 15, first: false)]);
-      expect(owed(s), 10);
-      expect(owed(at(s, 15, <SchedShareRun>[lane])), 5);
-    });
+        s = at(s, 40, taken: 1, since: 40, waits: true);
+        expect(owed(s), 40);
+        expect(s.goesFirst(here), isFalse, reason: 'it has started');
+        SchedShare late = at(
+          kSchedUrgentNone,
+          0,
+          taken: 1,
+          runs: false,
+          waits: true,
+        );
+        late = at(late, 40, taken: 1, since: 40, runs: false, waits: true);
+        expect(late.goesFirst(here), isTrue, reason: 'only what is in its way');
+        // Nor does it stay for one that nobody starts any more.
+        late = at(late, 41, runs: false);
+        expect(late.goesFirst(here), isFalse);
+        // The batch after that wait counts in full.
+        s = at(s, 100);
+        expect(owed(s), 100);
+      },
+    );
 
     test('its share is a number of the account, not of the code', () {
       const SchedShare tenth = SchedShare(
         share: 0.1,
-        grace: Duration(minutes: 1),
+        grace: Duration(minutes: 100),
       );
-      SchedShare s = at(tenth, 0, <SchedShareRun>[run('u', 10)]);
-      s = at(s, 0, <SchedShareRun>[run('u', 10), run('o', 90, first: false)]);
-      s = at(s, 10, <SchedShareRun>[run('o', 90, first: false)]);
-      expect(owed(at(s, 45, const <SchedShareRun>[])), 5);
+      SchedShare s = at(tenth, 0, taken: 1);
+      s = at(s, 10, taken: 1, of: 10);
+      expect(owed(s), 10);
+      s = at(s, 40);
+      expect(owed(s), 10);
+      expect(owed(at(s, 85)), 5);
     });
 
-    test('counts where somebody waits for the same place', () {
-      Map<String, int> owes(List<SchedJob> others, {bool light = false}) =>
-          schedUrgentSettle(
-            SchedWorld(
-              nowUs: _now,
-              nodes: <SchedNode>[_local(lightSlots: 1)],
-              jobs: <SchedJob>[
-                _job('u', priority: _urgent),
-                ...others,
-              ],
-              running: <SchedRunning>[
-                SchedRunning(
-                  task: 't',
-                  job: 'u',
-                  node: here,
-                  slot: light ? kLightSlotBase : 0,
-                  light: light,
-                  units: const <int>[0],
-                  memMb: 1000,
-                  startedUs: _now,
-                  estMs: 60000,
-                ),
-              ],
+    /// What is owed after a minute as in [world].
+    Map<String, int> owes(SchedWorld world) {
+      final SchedShare s = schedUrgentSettle(world, kSchedUrgentNone).owed;
+      return <String, int>{
+        for (final MapEntry<String, int> e
+            in s.at(world.nowUs + _min).owedUs.entries)
+          e.key: e.value,
+      };
+    }
+
+    test('counts while somebody could start but for urgent work', () {
+      Map<String, int> of(List<SchedJob> others, {bool light = false}) => owes(
+        SchedWorld(
+          nowUs: _now,
+          nodes: <SchedNode>[_local(lightSlots: 1)],
+          jobs: <SchedJob>[
+            _job('u', priority: _urgent),
+            ...others,
+          ],
+          running: <SchedRunning>[
+            SchedRunning(
+              task: 't',
+              job: 'u',
+              node: here,
+              slot: light ? kLightSlotBase : 0,
+              light: light,
+              units: const <int>[0],
+              memMb: 1000,
+              startedUs: _now,
+              estMs: 60000,
             ),
-            kSchedUrgentNone,
-          ).owed.owedUs;
-      expect(owes(<SchedJob>[]), isEmpty);
-      expect(owes(<SchedJob>[_job('v', priority: _urgent)]), isEmpty);
-      expect(owes(<SchedJob>[_job('n')]), <String, int>{here: _min});
-      expect(owes(<SchedJob>[_job('g', priority: _gate)]), <String, int>{
-        here: _min,
-      });
-      // Its light lane is no place for a build.
-      expect(owes(<SchedJob>[_job('n')], light: true), isEmpty);
+          ],
+        ),
+      );
+      const Map<String, int> all = <String, int>{here: _min};
+      expect(of(<SchedJob>[]), isEmpty);
+      expect(of(<SchedJob>[_job('v', priority: _urgent)]), isEmpty);
+      expect(of(<SchedJob>[_job('n')]), all);
+      expect(of(<SchedJob>[_job('g', priority: _gate)]), all);
+      // Its light lane is no place for a build, whose slot is free.
+      expect(of(<SchedJob>[_job('n')], light: true), isEmpty);
+      final SchedJob analyze = _job(
+        'a',
+        light: true,
+        kind: SchedJobKind.analyze,
+      );
+      expect(of(<SchedJob>[analyze]), isEmpty);
       expect(
-        owes(<SchedJob>[
-          _job('a', light: true, kind: SchedJobKind.analyze),
-        ], light: true),
-        <String, int>{'$here$kSchedLightPlace': _min},
+        of(<SchedJob>[analyze], light: true),
+        isEmpty,
+        reason: 'it has the free slot instead',
       );
       // What cannot run here does not wait here; native work waits for nothing.
-      expect(owes(<SchedJob>[_job('n', kind: SchedJobKind.native)]), isEmpty);
+      expect(of(<SchedJob>[_job('n', kind: SchedJobKind.native)]), isEmpty);
     });
 
-    test('a machine nobody can have for now keeps the debt; one that nobody '
-        'waits for does not', () {
+    test('a machine nobody can have for now keeps the debt; one that somebody '
+        'could have, or nobody waits for, does not', () {
       int left(SchedNode node, {SchedJob? job}) {
         final SchedJob n = job ?? _job('n', remote: true);
         SchedWorld world(int minute) => SchedWorld(
@@ -755,7 +690,7 @@ void main() {
         memShortWhy: const <String, String>{'cloud-1': 'no room'},
         memShortCongested: congested,
       );
-      expect(left(r()), 60);
+      expect(left(r()), 30);
       expect(left(r(healthy: false)), 60);
       expect(left(r(busy: <int>{0})), 60);
       expect(left(r(flutter: null)), 60);
@@ -816,13 +751,9 @@ void main() {
             ),
         ],
       );
-      expect(
-        schedUrgentSettle(
-          world(runs: true, short: true),
-          kSchedUrgentNone,
-        ).owed.owedUs,
-        <String, int>{'cloud-1': 40 * _min},
-      );
+      expect(owes(world(runs: true, short: true)), <String, int>{
+        'cloud-1': _min,
+      });
       List<String> starts(SchedWorld w) => <String>[
         for (final SchedPlacement p in schedPlace(
           w,
@@ -839,13 +770,13 @@ void main() {
 
     test('memory is the whole machine\'s: an urgent analyze owes a build that '
         'has a slot and no room, and a build an analyze that has a lane', () {
-      Map<String, int> owes({
+      Map<String, int> of({
         required bool light,
         required SchedJob other,
         int memMb = 14000,
         int budgetMb = 20000,
         int otherRunsMb = 0,
-      }) => schedUrgentSettle(
+      }) => owes(
         SchedWorld(
           nowUs: _now,
           nodes: <SchedNode>[
@@ -870,8 +801,7 @@ void main() {
             if (otherRunsMb > 0) _run(9, slot: 1, memMb: otherRunsMb),
           ],
         ),
-        kSchedUrgentNone,
-      ).owed.owedUs;
+      );
       final SchedJob build = _job('b', memMb: 12000);
       final SchedJob analyze = _job(
         'a',
@@ -879,39 +809,38 @@ void main() {
         light: true,
         kind: SchedJobKind.analyze,
       );
-      const String lanes = '$here$kSchedLightPlace';
-      expect(owes(light: true, other: build), <String, int>{here: _min});
-      expect(owes(light: false, other: analyze), <String, int>{lanes: _min});
+      const Map<String, int> all = <String, int>{here: _min};
+      expect(of(light: true, other: build), all);
+      expect(of(light: false, other: analyze), all);
       // There is room for both, or none for him without it either.
-      expect(owes(light: true, other: build, budgetMb: 30000), isEmpty);
-      expect(owes(light: true, other: build, otherRunsMb: 10000), isEmpty);
+      expect(of(light: true, other: build, budgetMb: 30000), isEmpty);
+      expect(of(light: true, other: build, otherRunsMb: 10000), isEmpty);
     });
 
-    test('used up in the middle of a round: the rest of the slots go to the '
-        'others', () {
-      final List<SchedPlacement> ps = schedPlace(
-        _world(
-          <SchedJob>[
-            _job('urgent', priority: _urgent, units: 8, minutes: 10),
-            _job('gate', priority: _gate, units: 8),
-          ],
-          nodes: <SchedNode>[_local(slots: 4)],
-        ),
-        extras: _share(),
-      );
-      // The second batch overdraws the 15 minutes.
-      expect(
-        <String>[for (final SchedPlacement p in ps) p.job],
-        <String>['urgent', 'urgent', 'gate', 'gate'],
-      );
+    test('all slots are of whoever\'s turn it is', () {
+      Set<String> starts({required bool left}) => <String>{
+        for (final SchedPlacement p in schedPlace(
+          _world(
+            <SchedJob>[
+              _job('urgent', priority: _urgent, units: 8, minutes: 10),
+              _job('gate', priority: _gate, units: 8),
+            ],
+            nodes: <SchedNode>[_local(slots: 4)],
+          ),
+          extras: _share(left: left),
+        ))
+          p.job,
+      };
+      expect(starts(left: true), <String>{'urgent'});
+      expect(starts(left: false), <String>{'gate'});
     });
   });
 
   group('endless urgent work', () {
-    // What sched_share.dart promises, at every place and whatever its size:
-    // the time urgent work had there while somebody waited is at most what the
-    // others had, the grace and one batch; and who waits is started after at
-    // most what runs, the grace and one batch.
+    // What sched_share.dart promises, on every machine: while somebody waits
+    // urgent work has a slot for no longer than the others, the grace and a
+    // batch of each side; and who waits is started after at most what runs,
+    // twice the grace and one batch.
     final int graceMin = kSchedUrgentGrace.inMinutes;
 
     void check(
@@ -928,6 +857,7 @@ void main() {
       int others = 5,
       bool several = false,
       bool light = false,
+      bool beside = false,
       int busyMinutes = 0,
       ({int up, int every})? downMinutes,
     }) => test(name, () {
@@ -966,12 +896,13 @@ void main() {
                 '${s.waitMin.toStringAsFixed(0)} min';
             printOnFailure(reason);
             final double batch = minutes * took;
+            final int slots = local?.slots ?? 1;
             // Of a machine whose memory lanes and slots share, urgent work has
             // more of the time than the others where they had no use for it
             // (beside one build there is room for an analyze and for no
             // second build). They have half of what they had without it; one at
             // a time less, as below.
-            if (light) {
+            if (light || beside) {
               final _Sim alone = _simulate(
                 local: local,
                 othersMemMb: othersMemMb ?? memMb,
@@ -998,14 +929,16 @@ void main() {
             // One at a time cannot be in several slots that come free together:
             // the rest of them nobody waits for.
             for (final MapEntry<String, ({double urgent, double others})> e
-                in light || (several && waiting == 1)
+                in light || beside || (several && waiting == 1)
                     ? const <
                         MapEntry<String, ({double urgent, double others})>
                       >[]
                     : s.places.entries) {
               expect(
                 e.value.urgent - e.value.others,
-                lessThanOrEqualTo(graceMin + batch + 1),
+                lessThanOrEqualTo(
+                  slots * (graceMin + batch + others * took) + 1,
+                ),
                 reason: '$reason at ${e.key}',
               );
             }
@@ -1013,7 +946,7 @@ void main() {
             if (busyMinutes == 0 && downMinutes == null) {
               expect(
                 s.waitMin,
-                lessThanOrEqualTo(graceMin + batch + others * took),
+                lessThanOrEqualTo(2 * graceMin + batch + others * took),
                 reason: reason,
               );
             }
@@ -1071,6 +1004,7 @@ void main() {
       local: _local(slots: 3, memBudgetMb: 12000),
       memMb: 4000,
       othersMemMb: 8000,
+      beside: true,
       least: 30,
     );
     for (final int busy in <int>[3, 10, 40]) {
@@ -1197,14 +1131,13 @@ void main() {
         ).owed;
         minute += p.estMs ~/ 60000;
       }
-      // 40 owed, less than 15 after six batches of 5; then 40 more on top.
+      // 40 owed are 8 batches of 5.
       expect(order, <String>[
-        'urgent',
-        for (int i = 0; i < 6; i++) 'gate',
         'urgent',
         for (int i = 0; i < 8; i++) 'gate',
         'urgent',
-        for (int i = 0; i < 2; i++) 'gate',
+        for (int i = 0; i < 8; i++) 'gate',
+        'urgent',
       ]);
     });
 
@@ -1224,7 +1157,9 @@ void main() {
         );
         expect(
           schedEta(world, 'gate', extras: _share()),
-          const Duration(minutes: 16),
+          // The first minute keeps nobody out: 16 are its turn, and the batch
+          // that begins in the last of them is not cut.
+          const Duration(minutes: 21),
           reason: '${node.slots} slot(s)',
         );
         expect(
@@ -1232,7 +1167,7 @@ void main() {
           const Duration(minutes: 1),
         );
       }
-      // An urgent job that owes waits for the others until they had as much.
+      // An urgent job that owes waits for the others until that is made up for.
       expect(
         schedEta(
           _world(<SchedJob>[
@@ -1242,7 +1177,7 @@ void main() {
           'urgent',
           extras: SchedWorldExtras(urgent: _owing(60)),
         ),
-        const Duration(minutes: 50),
+        const Duration(minutes: 60),
       );
     });
 
@@ -1269,12 +1204,12 @@ void main() {
 
     test('what needs the room of two of its batches is not kept waiting by '
         'small ones that owe', () {
-      List<String> starts({int foreignMb = 0}) => <String>[
+      List<String> starts({int foreignMb = 0, int minutes = 20}) => <String>[
         for (final SchedPlacement p in schedPlace(
           _world(
             <SchedJob>[
-              _job('urgent', priority: _urgent, memMb: 2000),
-              _job('big', memMb: 8000),
+              _job('urgent', priority: _urgent, memMb: 2000, minutes: minutes),
+              _job('big', memMb: 9000),
             ],
             nodes: <SchedNode>[
               _local(slots: 3, memBudgetMb: 10000, foreignBookedMb: foreignMb),
@@ -1286,6 +1221,8 @@ void main() {
           p.job,
       ];
       expect(starts(), isEmpty);
+      // One that is over before the 4 GB are free is in nobody's way.
+      expect(starts(minutes: 9), <String>['urgent']);
       // It would not fit once that has ended either: nothing is kept idle.
       expect(starts(foreignMb: 3000), <String>['urgent']);
     });
@@ -1311,14 +1248,14 @@ void main() {
 
   test('memory that keeps it off here is kept free for it at once, while its '
       'share lasts', () {
-    List<String> starts({required bool left}) => <String>[
+    List<String> starts({required bool left, int memMb = 5000}) => <String>[
       for (final SchedPlacement p in schedPlace(
         _world(
           <SchedJob>[
-            _job('urgent', priority: _urgent, memMb: 6000),
-            _job('n', memMb: 3000, submittedUs: _now - 1),
+            _job('urgent', priority: _urgent, memMb: 8000),
+            _job('n', memMb: memMb, submittedUs: _now - 1),
           ],
-          nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 10000)],
+          nodes: <SchedNode>[_local(slots: 3, memBudgetMb: 12000)],
           running: <SchedRunning>[_run(9, memMb: 6000)],
         ),
         extras: _share(left: left),
@@ -1326,6 +1263,8 @@ void main() {
         p.job,
     ];
     expect(starts(left: true), isEmpty);
+    // What has room beside it all the same is not held up.
+    expect(starts(left: true, memMb: 4000), <String>['n']);
     expect(starts(left: false), <String>['n']);
   });
 
@@ -1351,7 +1290,6 @@ void main() {
         running: <SchedRunning>[_run(60)],
       ),
       _remote('cloud-1', cloud: true, healthy: false),
-      arrivingMs: const <String, int>{},
       startMs: 300000,
       extras: _share(),
     );

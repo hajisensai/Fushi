@@ -29,6 +29,11 @@ const Set<String> kMenuOpeners = <String>{
   'FushiAnchoredPopoverRoute',
 };
 
+/// 从锚定面板里问一句「删不删」的确认框不是菜单：按住即开会让手指滑过去松手就删掉，
+/// 所以不从这个文件往外找。
+const String kConfirmPopoverPath =
+    'lib/src/utils/components/fushi_confirm_popover.dart';
+
 /// 点按回调的参数名：接到这些参数上就是「点按打开菜单」。
 const Set<String> kTapLabels = <String>{
   'onTap',
@@ -171,6 +176,7 @@ class _Scan {
       final Set<String> global = <String>{..._global};
       final Set<_Opener> openers = <_Opener>{..._openers};
       for (final SourceFile file in files) {
+        if (file.path == kConfirmPopoverPath) continue;
         if (!_mentions(file, newGlobal, newOpeners)) continue;
         final _FileVisitor visitor = _FileVisitor(this, file);
         file.unit.accept(visitor);
@@ -202,7 +208,7 @@ class _Scan {
         return calls.calls.any((Expression call) {
           final Expression? handler = _calleeOf(call) == 'FushiMenuPressHold'
               ? _argument(call, 'onOpen')
-              : _opensMenu(call)
+              : _opensMenu(call) && !_forwardsOpensMenu(call)
               ? _argument(call, 'onTap') ?? _argument(call, 'onPressed')
               : null;
           return handler != null && _forwards(handler, label, declaration);
@@ -211,7 +217,8 @@ class _Scan {
       false;
 
   /// [handler] 触发时调用名为 [label] 的形参 / 字段。由 `opensMenu` 决定接不接的
-  /// （`opensMenu ? onTap : null`）不算：那要看使用处传没传。
+  /// （`opensMenu ? onTap : null`、把自己的 `opensMenu` 原样转给里层的
+  /// [_forwardsOpensMenu]）不算：那要看使用处传没传。
   /// 先存进局部变量的（`final VoidCallback? open = …onTap…`）顺着变量看。
   static bool _forwards(
     Expression handler,
@@ -457,6 +464,10 @@ bool _opensMenu(Expression call) {
   final Expression? value = _argument(call, 'opensMenu');
   return value != null && value.toSource() != 'false';
 }
+
+/// `opensMenu: opensMenu` / `opensMenu: widget.opensMenu`：接不接由外面的调用处定。
+bool _forwardsOpensMenu(Expression call) =>
+    _argument(call, 'opensMenu')?.toSource().contains('opensMenu') ?? false;
 
 /// 被调用的类 / 函数名：`Name(...)`、`Name.ctor(...)`、`const Name(...)`。
 String? _calleeOf(Expression call) => switch (call) {

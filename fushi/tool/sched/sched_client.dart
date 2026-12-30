@@ -402,7 +402,9 @@ abstract class SchedJobHandle {
   String get id;
   Stream<SchedJobEvent> get events;
 
-  /// A local task ended (or was cancelled: [exitCode] null). [infra]
+  /// A local task ended (or was cancelled: [exitCode] null). [ran]: of a test
+  /// batch its tests alone, from the first of them on (sched_stats.dart
+  /// schedBatchTested); the daemon takes the rest for compiling. [infra]
   /// non-null: it came to no verdict (it could not run here); the daemon
   /// then lets a copy of it, or the original it copies, go on instead of
   /// stopping that one as beaten.
@@ -709,6 +711,117 @@ SchedJobRequest schedJobHereOnly(SchedJobRequest r) => SchedJobRequest(
   priority: r.priority,
   urgent: r.urgent,
 );
+
+/// [r] as the message `submit`: with [schedRequestOf] the one place that names
+/// every field, for the daemon's connection and the session mailbox
+/// (sched_session_queue.dart) alike. A field that is missing in either is
+/// caught by sched_session_queue_test.dart. [generation]: of the daemon it goes
+/// to, which gets only what it knows; null: everything.
+SchedSubmitWire schedSubmitOf(
+  String id,
+  SchedJobRequest r, {
+  int? generation,
+}) => SchedSubmitWire(
+  id: id,
+  kind: r.kind,
+  label: r.label,
+  cwd: r.cwd,
+  worktreeRoot: r.worktreeRoot,
+  units: generation == null ? r.units : schedUnitsKnownTo(r.units, generation),
+  work: r.work,
+  localBookMb: r.localBookMb,
+  localBookMeasured: r.localBookMeasured,
+  localCapMb: r.localCapMb,
+  localAllowed: r.localAllowed,
+  snapshot: generation == null || _canSendSnapshot(r, generation)
+      ? r.snapshot
+      : null,
+  flutterVersion: r.flutterVersion,
+  prepareKey: r.prepareKey,
+  nodes: r.nodes,
+  light: r.light,
+  worktreeExclusive:
+      r.worktreeExclusive &&
+      !(r.localCopies &&
+          generation != null &&
+          generation >= kSchedLocalCopiesGeneration),
+  runKey: r.runKey,
+  waitMax: r.waitMax,
+  maxRun: r.maxRun,
+  priority: r.priority,
+  urgent: r.urgent,
+);
+
+/// The request [w] is; the inverse of [schedSubmitOf]. [localCopies] is not on
+/// the wire.
+SchedJobRequest schedRequestOf(SchedSubmitWire w, {bool localCopies = false}) =>
+    SchedJobRequest(
+      kind: w.kind,
+      label: w.label,
+      cwd: w.cwd,
+      worktreeRoot: w.worktreeRoot,
+      units: w.units,
+      work: w.work,
+      localBookMb: w.localBookMb,
+      localBookMeasured: w.localBookMeasured,
+      localCapMb: w.localCapMb,
+      localAllowed: w.localAllowed,
+      snapshot: w.snapshot,
+      flutterVersion: w.flutterVersion,
+      prepareKey: w.prepareKey,
+      nodes: w.nodes,
+      light: w.light,
+      worktreeExclusive: w.worktreeExclusive,
+      localCopies: localCopies,
+      runKey: w.runKey,
+      waitMax: w.waitMax,
+      maxRun: w.maxRun,
+      priority: w.priority,
+      urgent: w.urgent,
+    );
+
+/// [r] with the `submit` fields of [changes] instead of its own (null: without
+/// that field). Every other field stays, also one added later.
+SchedJobRequest schedRequestWith(
+  SchedJobRequest r,
+  Map<String, Object?> changes,
+) => schedRequestOf(
+  SchedSubmitWire.fromJson(<String, Object?>{
+    ...schedSubmitOf('', r).toJson(),
+    ...changes,
+  }),
+  localCopies: r.localCopies,
+);
+
+/// Why a job ended, from the fields of `jobEnded`.
+Exception schedEndOf(Map<String, Object?> m) => switch (m['reason']) {
+  kSchedEndHopeless => SchedHopeless(
+    schedMs(m['etaMs']),
+    schedMs(m['waitedMs']) ?? Duration.zero,
+  ),
+  kSchedEndSuperseded => const SchedSuperseded(),
+  kSchedEndTimedOut => SchedJobTimedOut(schedMs(m['limitMs']) ?? Duration.zero),
+  kSchedEndCancelled => const SchedJobCancelled(),
+  _ => SchedFailed('${m['why'] ?? m['reason']}'),
+};
+
+/// [e] as the fields of `jobEnded`; [schedEndOf] reads them. What is none of
+/// the scheduler's own is a failure.
+Map<String, Object?> schedEndFields(Object e) => <String, Object?>{
+  'reason': switch (e) {
+    SchedHopeless() => kSchedEndHopeless,
+    SchedSuperseded() => kSchedEndSuperseded,
+    SchedJobTimedOut() => kSchedEndTimedOut,
+    SchedJobCancelled() => kSchedEndCancelled,
+    _ => kSchedEndFailed,
+  },
+  if (e is SchedHopeless) ...<String, Object?>{
+    'etaMs': ?e.eta?.inMilliseconds,
+    'waitedMs': e.waited.inMilliseconds,
+  },
+  if (e is SchedJobTimedOut) 'limitMs': e.limit.inMilliseconds,
+  'why': e is SchedFailed ? e.why : '$e',
+};
 
 /// Starts the released scheduler as the machine's shared daemon unless a
 /// current one already runs (sched_launch.dart schedEnsureReleased).
@@ -1174,34 +1287,7 @@ class _DaemonClient implements SchedClient {
       return job;
     }
     _jobs[id] = job;
-    _send(
-      SchedSubmitWire(
-        id: id,
-        kind: r.kind,
-        label: r.label,
-        cwd: r.cwd,
-        worktreeRoot: r.worktreeRoot,
-        units: schedUnitsKnownTo(r.units, generation),
-        work: r.work,
-        localBookMb: r.localBookMb,
-        localBookMeasured: r.localBookMeasured,
-        localCapMb: r.localCapMb,
-        localAllowed: r.localAllowed,
-        snapshot: _canSendSnapshot(r, generation) ? r.snapshot : null,
-        flutterVersion: r.flutterVersion,
-        prepareKey: r.prepareKey,
-        nodes: r.nodes,
-        light: r.light,
-        worktreeExclusive:
-            r.worktreeExclusive &&
-            !(r.localCopies && generation >= kSchedLocalCopiesGeneration),
-        runKey: r.runKey,
-        waitMax: r.waitMax,
-        maxRun: r.maxRun,
-        priority: r.priority,
-        urgent: r.urgent,
-      ).toJson(),
-    );
+    _send(schedSubmitOf(id, r, generation: generation).toJson());
     return job;
   }
 
@@ -1513,7 +1599,7 @@ class _DaemonJob implements SchedJobHandle {
         _doneSeqs.add(m['seq'] as int? ?? 0);
         _event(const SchedJobDone());
       case 'jobEnded':
-        _event(SchedJobEnded(_endReason(m)));
+        _event(SchedJobEnded(schedEndOf(m)));
       case 'failed':
         _event(
           SchedJobEnded(
@@ -1522,19 +1608,6 @@ class _DaemonJob implements SchedJobHandle {
         );
     }
   }
-
-  static Exception _endReason(Map<String, Object?> m) => switch (m['reason']) {
-    kSchedEndHopeless => SchedHopeless(
-      schedMs(m['etaMs']),
-      schedMs(m['waitedMs']) ?? Duration.zero,
-    ),
-    kSchedEndSuperseded => const SchedSuperseded(),
-    kSchedEndTimedOut => SchedJobTimedOut(
-      schedMs(m['limitMs']) ?? Duration.zero,
-    ),
-    kSchedEndCancelled => const SchedJobCancelled(),
-    _ => SchedFailed('${m['why'] ?? m['reason']}'),
-  };
 
   @override
   void localDone(

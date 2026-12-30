@@ -131,6 +131,8 @@ void main() {
         String text, {
         bool enabled = true,
         int agent = 3,
+        BookMood image = BookMood.smile,
+        Map<int, BookMood?> moods = const <int, BookMood?>{},
       }) =>
           buildCappellaMessages(
                 lines: buildCappellaLines(
@@ -143,7 +145,8 @@ void main() {
                 showEmo: enabled,
                 stickerPoolSize: 2,
                 leadAgents: const <int>{2},
-                bookStickers: <BookReaction, int>{(agent, BookMood.smile): 1},
+                bookStickers: <BookReaction, int>{(agent, image): 1},
+                lineMoods: moods,
               )
               .where((CappellaMessage m) => m.kind == CappellaMessageKind.emo)
               .toList();
@@ -157,6 +160,24 @@ void main() {
       expect(reactions('悲しい'), isEmpty);
       expect(reactions('ありがとう', agent: 7), isEmpty);
       expect(reactions('ありがとう', enabled: false), isEmpty);
+      // 标注过的句子只认标注：盖过短句判断，对不上表情就不插；没有那张图的照旧不插。
+      final CappellaMessage marked = reactions(
+        'さすが仙台さん。',
+        image: BookMood.angry,
+        moods: const <int, BookMood?>{5: BookMood.angry},
+      ).single;
+      expect(marked.line!.source!.timelineIndex, 5);
+      expect(
+        reactions('さすが仙台さん。', moods: const <int, BookMood?>{5: BookMood.angry}),
+        isEmpty,
+      );
+      expect(
+        reactions(
+          'ありがとう',
+          moods: const <int, BookMood?>{1: null, 2: BookMood.sad, 5: null},
+        ),
+        isEmpty,
+      );
       expect(BookMood.of('「あはは！」'), BookMood.laugh);
       expect(BookMood.of('寂しい'), BookMood.sad);
       expect(BookMood.of('むかつく'), BookMood.angry);

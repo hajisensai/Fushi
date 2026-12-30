@@ -174,6 +174,7 @@
   "media_link_role_original": "Оригинал",
   "media_link_saved": "Связано",
   "media_link_search_missing": "Нет в библиотеке · Искать",
+  "media_link_section_empty": "Nothing linked yet. Connect the anime, manga or audiobook of the same story here.",
   "media_link_section_title": "То же произведение",
   "media_link_series_more": "И ещё $count",
   "media_link_series_movie": "Фильм",

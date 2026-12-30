@@ -1,4 +1,4 @@
-/// 全屏歌词动画的逐帧驱动：一个 Ticker 每帧读插值时钟，把「歌词显示时间」和「墙钟秒数」
+/// 全屏歌词动画的逐帧驱动：一个 Ticker 每帧读插值时钟，把「歌词显示时间」和「帧时间秒数」
 /// 交给 builder / painter。样式不自己建 Ticker，统一走这里，暂停与减弱动态效果的策略只写一次。
 library;
 
@@ -22,11 +22,11 @@ class LyricVisualizerTick {
   /// 歌词显示时间（毫秒，含偏移）。
   final int timeMs;
 
-  /// 宿主挂上以来的墙钟秒数（暂停时也走，给漂移 / 粒子之类的闲置动画用；
+  /// 宿主挂上以来出帧的秒数（按帧时间累计；暂停时也走，给漂移 / 粒子之类的闲置动画用；
   /// 减弱动态效果时恒为 0）。
   final double elapsed;
 
-  /// 距上一帧的墙钟秒数（钳在 0–0.1，防切后台回来一大步；第一帧、减弱动态效果时为 0）。
+  /// 距上一帧的秒数（钳在 0–0.1，防切后台回来一大步；第一帧、减弱动态效果时为 0）。
   /// 给按帧积分的物理 / 平滑用，不用自己记上一帧时间。
   final double dt;
 }
@@ -80,7 +80,7 @@ class LyricVisualizerFrame extends StatefulWidget {
 
   final LyricVisualizerContext context;
 
-  /// 画面是否用到墙钟（[LyricVisualizerTick.elapsed] / [LyricVisualizerTick.dt]：暂停时也走的漂移、粒子）。
+  /// 画面是否用到帧时间（[LyricVisualizerTick.elapsed] / [LyricVisualizerTick.dt]：暂停时也走的漂移、粒子）。
   /// false = 画面只由歌词时间决定，暂停时 Ticker 停掉、不再逐帧要帧——不然整窗照刷新率重合成，
   /// 重样式（如花火）暂停时的 GPU 占用和播放中一样高。
   final bool idleAnimation;
@@ -97,11 +97,16 @@ class LyricVisualizerFrame extends StatefulWidget {
 class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_onTick);
-  late final LyricVisualizerTicks _ticks = LyricVisualizerTicks(_read(0));
-  final Stopwatch _wall = Stopwatch()..start();
+  late final LyricVisualizerTicks _ticks = LyricVisualizerTicks(_read());
+
+  /// 累计的帧时间（秒）：Ticker 每次重新启动都从 0 计，[_base] 接上此前走过的。只取帧时间、
+  /// 不另读墙钟：同一帧里读几次都一样，动画也只在真的出帧时前进。
+  double _elapsed = 0;
+  double _base = 0;
   double _lastElapsed = -1;
 
-  LyricVisualizerTick _read(double elapsed) {
+  LyricVisualizerTick _read() {
+    final double elapsed = _elapsed;
     final bool motion = widget.context.motion;
     final double dt = !motion || _lastElapsed < 0
         ? 0
@@ -114,8 +119,9 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
     );
   }
 
-  void _onTick(Duration _) {
-    _ticks.value = _read(_wall.elapsedMicroseconds / 1e6);
+  void _onTick(Duration sinceStart) {
+    _elapsed = _base + sinceStart.inMicroseconds / 1e6;
+    _ticks.value = _read();
   }
 
   bool get _wantsTicker =>
@@ -123,10 +129,13 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
 
   void _sync() {
     if (_wantsTicker) {
-      if (!_ticker.isActive) unawaited(_ticker.start());
+      if (!_ticker.isActive) {
+        _base = _elapsed;
+        unawaited(_ticker.start());
+      }
     } else {
       if (_ticker.isActive) _ticker.stop();
-      _onTick(Duration.zero);
+      _ticks.value = _read();
     }
   }
 
@@ -140,7 +149,7 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
   void didUpdateWidget(covariant LyricVisualizerFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
     _sync();
-    _ticks.forceNotify(_read(_wall.elapsedMicroseconds / 1e6));
+    _ticks.forceNotify(_read());
   }
 
   @override

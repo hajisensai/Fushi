@@ -1391,11 +1391,14 @@ final Map<String, String> _released = <String, String>{
   '1/84': _fields44,
   '1/85': _fields44,
   '1/86': _fields44,
-  '1/87': _fields87,
+  '1/87': _fields44,
+  '1/88': _fields44,
+  '1/89': _fields44,
+  '1/90': _fields90,
 };
 
 /// `lease` and `submit` may say why they are `urgent`.
-final String _fields87 = _fields44
+final String _fields90 = _fields44
     .replaceFirst(',runKey,via,', ',runKey,urgent,via,')
     .replaceFirst('units,waitMaxMs,', 'units,urgent,waitMaxMs,');
 

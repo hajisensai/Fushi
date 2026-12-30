@@ -19,7 +19,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// 用户反馈（漫画 →「导入」tab 截图）：扩展列表里每个扩展下面铺着几十行
 /// 「Akuma (xx) — https://akuma.moe」，整页看不到头 —— 「这里支持下根据仓库折叠」。
 ///
-/// 两处都要治：① 扩展按**仓库**分组、可折叠；② 每个扩展的「包含的源」默认只露几条。
+/// 两处都要治：① 扩展按**仓库**分组、可折叠；② 每个扩展的「包含的源」默认收着，点行才展开。
 const String kStoreA = 'https://repo-a.example/index.json';
 const String kStoreB = 'https://repo-b.example/index.json';
 
@@ -361,10 +361,11 @@ void main() {
         for (int i = 0; i < 3; i++) _ext('ext$i', storeUrl: kStoreA),
       ];
       await pump(tester);
-      // 断言用条目**独有**的文本：搜索框自己也画着 'ext1'，find.text('ext1')
-      // 会连 EditableText 一起命中（2 个），把断言变成一道谜题。
+      // 按行 key 断言：搜索框自己也画着 'ext1'。
       expect(
-        find.textContaining('ext1 source 0'),
+        find.byKey(
+          const ValueKey<String>('mihon-sources-toggle-org.example.ext1'),
+        ),
         findsOneWidget,
         reason: '前置：小仓库默认展开',
       );
@@ -374,7 +375,9 @@ void main() {
       );
       await tester.pump();
       expect(
-        find.textContaining('ext1 source 0'),
+        find.byKey(
+          const ValueKey<String>('mihon-sources-toggle-org.example.ext1'),
+        ),
         findsNothing,
         reason: '前置：用户手动收起，override=false 已写下',
       );
@@ -386,92 +389,66 @@ void main() {
       await tester.pump();
 
       expect(
-        find.textContaining('ext1 source 0'),
+        find.byKey(
+          const ValueKey<String>('mihon-sources-toggle-org.example.ext1'),
+        ),
         findsOneWidget,
         reason: '搜索必须盖过用户的收起，否则结果躲在收起的分组里等于搜索失效',
       );
     });
 
-    testWidgets('「包含的源」默认只露前 3 条，可展开全部', (WidgetTester tester) async {
+    testWidgets('「包含的源」默认不铺开，点行才展开、再点收起', (WidgetTester tester) async {
       manager.available = <MihonAvailableExtension>[
         _ext('many', storeUrl: kStoreA, sourceCount: 12),
       ];
       await pump(tester);
 
-      expect(find.textContaining('many source 0'), findsOneWidget);
-      expect(find.textContaining('many source 2'), findsOneWidget);
       expect(
-        find.textContaining('many source 3'),
+        find.textContaining('many source 0'),
         findsNothing,
         reason: '截图里那一屏的主因就是这里：一个扩展铺了几十行源。',
       );
-
       final Finder toggle = find.byKey(
         const ValueKey<String>('mihon-sources-toggle-org.example.many'),
       );
-      expect(toggle, findsOneWidget);
       await tester.tap(toggle);
-      await tester.pump();
-
+      await tester.pumpAndSettle();
       expect(find.textContaining('many source 11'), findsOneWidget);
+      await tester.tap(find.text('many'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('many source 11'), findsNothing);
     });
 
-    testWidgets('「展开全部源」的状态不得随行表位移串到别的扩展上', (WidgetTester tester) async {
-      // `_AvailableExtensionTile` 是 StatefulWidget，自己持有 `_showAllSources`；
-      // 而 SliverChildBuilderDelegate 按**位置槽**复用 Element，没有
-      // findChildIndexCallback。两者都没有 key 时 `Widget.canUpdate` 恒真，同一个
-      // index 上换了扩展，State 连同 `_showAllSources` 被原样复用 —— 另一个扩展
-      // 显示成「已展开全部源」，按钮还写着「收起源列表」。
+    testWidgets('展开状态不得随行表位移串到别的扩展上', (WidgetTester tester) async {
+      // 行自己持有展开态，而 SliverChildBuilderDelegate 按**位置槽**复用 Element：
+      // 没有身份 key 时同一个 index 上换了扩展，State 会被原样复用。
       manager.available = <MihonAvailableExtension>[
         _ext('aaa', storeUrl: kStoreA, sourceCount: 12),
         _ext('bbb', storeUrl: kStoreA, sourceCount: 12),
       ];
       await pump(tester);
-
-      // 展开第一条（它占着 aaa 之后的那个位置槽）。
-      await tester.tap(
-        find.byKey(
-          const ValueKey<String>('mihon-sources-toggle-org.example.aaa'),
-        ),
-      );
-      await tester.pump();
+      await tester.tap(find.text('aaa'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('aaa source 11'), findsOneWidget);
-      expect(
-        find.textContaining('bbb source 3'),
-        findsNothing,
-        reason: '前置：bbb 仍是默认的只露前 3 条',
-      );
+      expect(find.textContaining('bbb source 0'), findsNothing);
 
       // 搜索把 aaa 过滤掉 → bbb 上移，落进 aaa 刚才那个位置槽。
       await tester.enterText(
         find.byKey(const ValueKey<String>('mihon_extension_search_field')),
         'bbb',
       );
-      await tester.pump();
-
+      await tester.pumpAndSettle();
       expect(
-        find.textContaining('bbb source 0'),
+        find.byKey(
+          const ValueKey<String>('mihon-sources-toggle-org.example.bbb'),
+        ),
         findsOneWidget,
         reason: '前置：搜到 bbb 了',
       );
       expect(
-        find.textContaining('bbb source 3'),
+        find.textContaining('bbb source 0'),
         findsNothing,
-        reason: 'bbb 没被展开过，不该继承 aaa 的「已展开全部源」状态',
-      );
-    });
-
-    testWidgets('源数不超过 3 条时不出「展开全部」按钮', (WidgetTester tester) async {
-      manager.available = <MihonAvailableExtension>[
-        _ext('few', storeUrl: kStoreA, sourceCount: 2),
-      ];
-      await pump(tester);
-
-      expect(
-        find.byKey(
-          const ValueKey<String>('mihon-sources-toggle-org.example.few'),
-        ),
-        findsNothing,
+        reason: 'bbb 没被展开过，不该继承 aaa 的展开状态',
       );
     });
   });

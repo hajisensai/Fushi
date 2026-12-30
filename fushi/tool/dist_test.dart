@@ -234,8 +234,7 @@ Future<void> main(List<String> args) async {
   void leave(int code, String why) {
     stderr.writeln(why);
     // The build / analyze started here, with all it started.
-    endEveryStepProcessNow();
-    exit(code);
+    unawaited(endToolNow(code));
   }
 
   final Timer? watch = caller.watching

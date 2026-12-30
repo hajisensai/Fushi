@@ -968,11 +968,13 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.video,
     this.controlBelow = true,
     this.dropdown = false,
+    this.intensity = false,
     this.defaultValue,
     this.defaultValueBuilder,
     this.storedChoice,
     this.enabled,
     this.optionsBuilder,
+    this.fromSwitch,
   }) : assert(
          defaultValueBuilder == null || storedChoice != null,
          '出厂默认随别的设置变的行必须声明 storedChoice：恢复默认要删掉自己的'
@@ -1016,12 +1018,20 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
 
   final SettingsValueGetter<T> selected;
   final SettingsValueChanged<T> onChanged;
+
+  /// 从开关改成多选一的行声明它：旧的 true / false 写入（`config set`、控制接口）对应哪一项。
+  /// 声明了它的行，选项 token 不能与布尔写法（on / off……）撞成别的意思。
+  final T Function(bool value)? fromSwitch;
+
   final bool controlBelow;
 
   /// true = 渲染成下拉单选（AdaptiveSettingsPickerRow）而非分段条。用于标签长 /
   /// 选项多、分段条在窄 pane 只能横向滚动裁断的行（TODO-209 沉浸模式四态、mpv
   /// 解码/几何/声道等）；数据模型不变，仅换行控件。
   final bool dropdown;
+
+  /// true = 渲染成分档的强度滑条：选项按从弱到强排列时用。数据模型不变，仅换行控件。
+  final bool intensity;
 
   /// 渲染器持有的是 `SettingsSegmentedItem<Object>`，静态读 [onChanged]（实际签名
   /// `(ctx, T)`）会因函数参数逆变抛 `_TypeError`——故在真实 [T] 上下文里转回再调。

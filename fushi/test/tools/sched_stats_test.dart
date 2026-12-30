@@ -42,6 +42,39 @@ Map<String, Object?> _line(
 SchedTaskRecord _rec(Map<String, Object?> j) => SchedTaskRecord.fromJson(j)!;
 
 void main() {
+  test('what a batch was at before its first test is none of what its tests '
+      'took (BUG-6921)', () {
+    String start(int id, String name, int ms) => jsonEncode(<String, Object?>{
+      'test': <String, Object?>{'id': id, 'name': name, 'suiteID': id},
+      'type': 'testStart',
+      'time': ms,
+    });
+    String done(int ms) => jsonEncode(<String, Object?>{
+      'success': true,
+      'type': 'done',
+      'time': ms,
+    });
+    const Duration ran = Duration(seconds: 160);
+    final List<String> run = <String>[
+      'Resolving dependencies',
+      start(1, 'loading /r/fushi/test/a_test.dart', 0),
+      start(2, 'a "testStart" of its own', 103000),
+      start(3, 'b', 110000),
+      done(140000),
+    ];
+    expect(run.map(schedFirstTestMs).nonNulls.first, 103000);
+    expect(schedFirstTestMs('{"testStart"'), isNull);
+    expect(schedBatchTested(ran, run), const Duration(seconds: 37));
+    expect(
+      schedBatchTested(ran, <String>[...run, ...run]),
+      const Duration(seconds: 74),
+      reason: 'a batch in two runs of the runner',
+    );
+    // None of its suites loaded.
+    expect(schedBatchTested(ran, <String>[run[1], done(81000)]), Duration.zero);
+    expect(schedBatchTested(ran, run.sublist(0, 3)), ran, reason: 'cut off');
+  });
+
   group('SchedTaskOutcome.of', () {
     test('stopped wins, then busy, then infra, then the exit code', () {
       expect(

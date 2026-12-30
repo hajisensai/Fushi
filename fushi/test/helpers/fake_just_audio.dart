@@ -70,6 +70,11 @@ void playFakeAudioBy(int ms) {
   player._emit(player._lastMs + ms);
 }
 
+/// 之后的平台播放请求都以 [error] 失败；传 null 恢复正常。播放器载入后才能调。
+void failFakeAudioPlay(Exception? error) =>
+    (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._playError =
+        error;
+
 class _FakeJustAudioPlatform extends JustAudioPlatform {
   _FakeJustAudioPlatform(this.duration);
 
@@ -108,6 +113,7 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
       StreamController<PlaybackEventMessage>.broadcast();
 
   int _lastMs = 0;
+  Exception? _playError;
 
   void _emit(int ms) {
     _lastMs = ms;
@@ -138,7 +144,11 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
   Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
 
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<PlayResponse> play(PlayRequest request) async {
+    final Exception? error = _playError;
+    if (error != null) throw error;
+    return PlayResponse();
+  }
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {

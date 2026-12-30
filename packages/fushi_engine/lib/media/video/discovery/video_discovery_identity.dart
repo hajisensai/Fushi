@@ -81,3 +81,23 @@ Future<List<VideoDownloadSubscriptionRow>> matchingVideoDiscoverySubscriptions(
       ),
     )
     .toList(growable: false);
+
+/// 一个 id 管整部剧的资料源；别的都是一个 id 一季（一个条目）。
+const Set<String> _wholeShowProviders = <String>{'tmdb', 'tvdb', 'imdb'};
+
+/// [videoDiscoveryIdentityKeys] 里与主身份管同样大一块的那些。
+///
+/// 续作的 AniList 条目常带着整部剧的 TMDB id：拿它去查，查到的是整部剧的下载，第 1 季的集会被
+/// 当成续作的集。只有同样是「一季一个 id」（或同样是「整部剧一个 id」）的才真是同一样东西。
+Set<({String provider, String externalId})> videoDiscoverySameScopeIdentities(
+  VideoMediaReference reference,
+) {
+  final bool whole = _wholeShowProviders.contains(
+    videoIdentityFold(reference.providerId),
+  );
+  return <({String provider, String externalId})>{
+    for (final ({String provider, String externalId}) key
+        in videoDiscoveryIdentityKeys(reference))
+      if (_wholeShowProviders.contains(key.provider) == whole) key,
+  };
+}

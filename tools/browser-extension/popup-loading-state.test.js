@@ -196,7 +196,7 @@ test('空结果：有宿主提示就画提示（转义），没有就画「没�
   const render = (notice) => {
     const ctx = {
       container: { innerHTML: '' }, entries: [], kanjiSection: null, t0: 0,
-      uiTextAttrs: () => '', iconSvg: () => '', _firePopupRendered() {}, _emitPopupRenderPerf() {},
+      uiTextAttrs: () => '', __fushiMountBareHead() {}, iconSvg: () => '', _firePopupRendered() {}, _emitPopupRenderPerf() {},
       _noResultsMessage: 'NO RESULTS', _noResultsHint: 'STALE HINT', __fushiNotice: notice,
     };
     ctx.window = ctx;

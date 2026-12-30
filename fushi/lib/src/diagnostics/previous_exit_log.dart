@@ -1192,7 +1192,7 @@ List<ExitReportEntry> reclassifyBreadcrumbsForIntentionalExit(
 /// `crash_summary.log` 行尾的 ` exe=<程序完整路径>`（`crash_dump.cpp` 写的最后一个字段）。
 final RegExp _crashSummaryExe = RegExp(r' exe=(.+)$');
 
-/// 开发构建与安装版共用一份 `crash_summary.log`：按行尾的程序路径分开（BUG-6502）。
+/// 开发构建与安装版共用一份 `crash_summary.log`：按行尾的程序路径分开（BUG-6905）。
 /// [own] 是 [exePath] 这份程序自己的崩溃（路径已去掉），没带路径的旧格式行也算；[others]
 /// 是别的构建的，原样留给它们自己下次启动时认领，最多留 [kExitReportMaxPerSource] 行。
 ({String own, String others}) splitWindowsCrashSummary(

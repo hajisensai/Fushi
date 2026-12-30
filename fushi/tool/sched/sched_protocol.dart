@@ -652,11 +652,24 @@ const int kSchedProtocol = 1;
 ///
 /// 87: a cloud machine is asked for by the time it saves the machines that are
 /// there, not by how long it works itself, and a batch with new suites shows an
-/// overloaded machine too (BUG-6903). A `lease` or a `submit` may say why it is
-/// `urgent`: it goes before every other job within a share of each machine's
-/// time (sched_urgent.dart). A daemon that does not know the field takes it for an
+/// overloaded machine too; how long a job waits and what is asked for go by one
+/// prediction, with the machines on their way in it, and jobs that give up when
+/// they wait too long are counted for as many machines as can be asked for, not
+/// for the next one alone; compiling is no part of a machine's speed, and
+/// `localDone` of a test batch says in `ranMs` what its tests took alone
+/// (BUG-6921). Message fields unchanged.
+/// 88: a trial batch is let go once the scheduler that sent it is gone
+/// (BUG-6929); what a snapshot for a cloud machine needs is asked of the
+/// mailbox repository, each step with its own time (BUG-6923).
+///
+/// 89: jobs of coding sessions, taken from their mailbox
+/// (sched_session_queue.dart).
+///
+/// 90: a `lease`, a `submit` or a session's job may say why it is `urgent`: it
+/// goes before every other job for up to half of each machine's time
+/// (sched_urgent.dart). A daemon that does not know the field takes it for an
 /// ordinary one, over the delegate wire too ([kSchedDelegateOptional]).
-const int kSchedGeneration = 87;
+const int kSchedGeneration = 90;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

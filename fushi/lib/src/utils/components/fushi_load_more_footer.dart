@@ -6,13 +6,14 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_blur_swap.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum FushiLoadMoreStatus {
@@ -27,11 +28,11 @@ enum FushiLoadMoreStatus {
   end;
 
   /// 页面各自存的几个 bool 换成一个状态。[failed] 压过 [loading]：重试时调用方会先
-  /// 清掉失败标记。
+  /// 清掉失败标记。三个都必填：漏传 [failed] 的页面失败后没有任何提示（BUG-6918）。
   static FushiLoadMoreStatus of({
     required bool hasMore,
     required bool loading,
-    bool failed = false,
+    required bool failed,
   }) => failed
       ? FushiLoadMoreStatus.failed
       : loading
@@ -86,11 +87,12 @@ class FushiLoadMoreFooter extends StatefulWidget {
   State<FushiLoadMoreFooter> createState() => _FushiLoadMoreFooterState();
 }
 
-class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
+class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter>
+    with StateResourceScope<FushiLoadMoreFooter> {
   late FushiLoadMoreStatus _shown = widget.status;
 
-  /// 转圈还要停留多久。进入列表时就在加载的不用停。
-  Timer? _wait;
+  /// 等着转圈 / 转圈还要停留多久，同一时刻只有一个。进入列表时就在加载的不用停。
+  static const Object _wait = 'load-more-wait';
   bool _holding = false;
 
   @override
@@ -103,35 +105,33 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
       if (widget.showButton || _shown == FushiLoadMoreStatus.failed) {
         _showLoading();
       } else {
-        _wait?.cancel();
-        _wait = Timer(FushiLoadMoreFooter.loadingDelay, () {
-          if (mounted) setState(_showLoading);
-        });
+        ownTimer(
+          Timer(FushiLoadMoreFooter.loadingDelay, () {
+            if (mounted) setState(_showLoading);
+          }),
+          slot: _wait,
+        );
       }
       return;
     }
     // 停留期内等到点再换，换成那时的状态。
     if (_holding) return;
-    _wait?.cancel();
+    releaseSlot(_wait);
     _shown = widget.status;
   }
 
   void _showLoading() {
-    _wait?.cancel();
     _shown = FushiLoadMoreStatus.loading;
     _holding = true;
-    _wait = Timer(FushiLoadMoreFooter.loadingHold, () {
-      _holding = false;
-      if (mounted && _shown != widget.status) {
-        setState(() => _shown = widget.status);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _wait?.cancel();
-    super.dispose();
+    ownTimer(
+      Timer(FushiLoadMoreFooter.loadingHold, () {
+        _holding = false;
+        if (mounted && _shown != widget.status) {
+          setState(() => _shown = widget.status);
+        }
+      }),
+      slot: _wait,
+    );
   }
 
   @override
@@ -155,7 +155,12 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
           duration: fushiMotionDuration(context, FushiMotion.medium),
           reverseDuration: fushiMotionDuration(context, FushiMotion.short),
           transitionBuilder: (Widget child, Animation<double> p) =>
-              _BlurSwap(progress: p, child: child),
+              AnimatedBuilder(
+                animation: p,
+                child: child,
+                builder: (BuildContext context, Widget? child) =>
+                    FushiBlurSwap(progress: p.value, child: child!),
+              ),
           layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
             alignment: Alignment.center,
             children: <Widget>[
@@ -234,36 +239,5 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
     ),
     onPressed: widget.onLoadMore,
     child: Text(label),
-  );
-}
-
-/// 糊着缩小退场、从略小放大着变清楚进场。静止时不挂任何图层。
-class _BlurSwap extends StatelessWidget {
-  const _BlurSwap({required this.progress, required this.child});
-
-  final Animation<double> progress;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: progress,
-    child: child,
-    builder: (BuildContext context, Widget? child) {
-      final double p = FushiMotion.standard.transform(
-        progress.value.clamp(0.0, 1.0),
-      );
-      final double blur = 3.5 * (1 - p);
-      return Opacity(
-        opacity: p,
-        child: Transform.scale(
-          scale: 0.96 + 0.04 * p,
-          child: ImageFiltered(
-            enabled: blur > 0.05,
-            imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-            child: child,
-          ),
-        ),
-      );
-    },
   );
 }

@@ -213,6 +213,7 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
       confirmLabel: t.dialog_delete,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     setState(() => _status.remove(site.id));

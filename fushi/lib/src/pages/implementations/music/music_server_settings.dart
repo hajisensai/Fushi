@@ -103,6 +103,7 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
       title: t.music_server_remove,
       message: t.music_server_remove_confirm(name: server.displayName),
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok) return;
     await widget.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[

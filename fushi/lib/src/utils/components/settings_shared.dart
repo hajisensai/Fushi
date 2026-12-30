@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_intensity_slider.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_backdrop_frost.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -4342,12 +4343,16 @@ class _StepperPills extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: <Widget>[
       _StepperPill(
-        icon: Icons.remove,
+        icon: FushiIcons.remove,
         tooltip: t.decrease,
         onStep: onDecrement,
       ),
       const SizedBox(width: 2),
-      _StepperPill(icon: Icons.add, tooltip: t.increase, onStep: onIncrement),
+      _StepperPill(
+        icon: FushiIcons.add,
+        tooltip: t.increase,
+        onStep: onIncrement,
+      ),
     ],
   );
 }
@@ -4424,6 +4429,8 @@ class _StepperPillState extends State<_StepperPill>
     final bool enabled = widget.onStep != null;
     return FushiTooltip(
       message: widget.tooltip,
+      // 长按归连发：默认触发方式也是按住半秒，会一边连加一边弹提示。鼠标悬停照旧出。
+      triggerMode: TooltipTriggerMode.manual,
       child: MouseRegion(
         cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
         child: Listener(
@@ -4498,6 +4505,7 @@ class _KeyboardSlider extends StatefulWidget {
     this.step,
     this.autofocus = false,
     this.stepButtonsTitle,
+    this.intensity = false,
   });
 
   final double value;
@@ -4514,6 +4522,9 @@ class _KeyboardSlider extends StatefulWidget {
   /// 「减小 / 增大 <本值>」。点按与方向键同一步长、同一提交节奏（onChanged +
   /// onChangeEnd 各一次）。
   final String? stepButtonsTitle;
+
+  /// 换成强度滑条（[FushiIntensitySlider]）的外观，调值方式不变。
+  final bool intensity;
 
   @override
   State<_KeyboardSlider> createState() => _KeyboardSliderState();
@@ -4631,17 +4642,30 @@ class _KeyboardSliderState extends State<_KeyboardSlider> {
         onIncrease: value < widget.max ? () => _adjust(_step) : null,
         onDecrease: value > widget.min ? () => _adjust(-_step) : null,
         excludeSemantics: true,
-        child: adaptiveSlider(
-          context: context,
-          value: value,
-          min: widget.min,
-          max: widget.max,
-          divisions: widget.divisions,
-          label: widget.label,
-          onChanged: _handleChanged,
-          onChangeEnd: _handleChangeEnd,
-        ),
+        child: widget.intensity
+            ? _buildIntensity(value)
+            : adaptiveSlider(
+                context: context,
+                value: value,
+                min: widget.min,
+                max: widget.max,
+                divisions: widget.divisions,
+                label: widget.label,
+                onChanged: _handleChanged,
+                onChangeEnd: _handleChangeEnd,
+              ),
       ),
+    );
+  }
+
+  Widget _buildIntensity(double value) {
+    final double range = widget.max - widget.min;
+    double at(double fraction) => widget.min + fraction * range;
+    return FushiIntensitySlider(
+      value: range <= 0 ? 0 : (value - widget.min) / range,
+      divisions: widget.divisions,
+      onChanged: (double f) => _handleChanged(at(f)),
+      onChangeEnd: (double f) => _handleChangeEnd(at(f)),
     );
   }
 }
@@ -4661,6 +4685,7 @@ Widget gamepadSeekableSlider({
   ValueChanged<double>? onChangeEnd,
   double? step,
   bool autofocus = false,
+  bool intensity = false,
 }) {
   return _KeyboardSlider(
     value: value,
@@ -4672,6 +4697,7 @@ Widget gamepadSeekableSlider({
     onChangeEnd: onChangeEnd,
     step: step,
     autofocus: autofocus,
+    intensity: intensity,
   );
 }
 
@@ -4693,6 +4719,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
     this.step,
     this.readout,
     this.stepButtons = false,
+    this.intensity = false,
   });
 
   final String title;
@@ -4706,6 +4733,9 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
   /// 玻璃触屏形态本来就带；MD3 与玻璃桌面形态默认不带，由本开关显式打开——给在
   /// 大缩放下难以精确落点的滑条（界面大小）用，不另立一行步进项。
   final bool stepButtons;
+
+  /// 用强度滑条（过半后带流光）。只给「越往右越强」的设置，普通数值别开。
+  final bool intensity;
   final double value;
   final double min;
   final double max;
@@ -4762,14 +4792,17 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
               onChangeEnd: onChangeEnd,
               step: step,
               stepButtonsTitle: stepButtons ? title : null,
+              intensity: intensity,
             ),
           ),
           if (valueText != null && valueText.isNotEmpty)
             // 读数槽定宽（不是 minWidth）：读数长短不一（「28」与「1.0x」），
             // 槽宽随字变时同一页各行滑条的右端就参差不齐；超长读数在槽内
             // 等比缩小而不是把滑条挤短。
-            SizedBox(
+            Container(
               width: 56,
+              // 文字读数（「medium」）会占满整个槽，留一道缝不贴着滑轨。
+              padding: const EdgeInsetsDirectional.only(start: 8),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
@@ -4819,6 +4852,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
           onChangeEnd: onChangeEnd,
           step: step,
           stepButtonsTitle: title,
+          intensity: intensity,
         ),
       ),
     );
@@ -4857,6 +4891,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
                     onChangeEnd: onChangeEnd,
                     step: step,
                     stepButtonsTitle: stepButtons ? title : null,
+                    intensity: intensity,
                   ),
                 ),
                 if (valueText != null && valueText.isNotEmpty) ...<Widget>[

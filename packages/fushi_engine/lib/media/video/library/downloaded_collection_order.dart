@@ -34,7 +34,11 @@ List<CollectionMemberKey> orderDownloadedCollectionMembers(
   final Map<CollectionMemberKey, VideoNameInfo> infoOf =
       <CollectionMemberKey, VideoNameInfo>{
         for (final CollectionMemberKey m in videos)
-          m: parseVideoPath(videoPathByUid[m.entryKey] ?? m.entryKey),
+          // 目录指定不影响这里：对端没有那张表，两端排出来的先后必须一样；分栏另算。
+          m: parseVideoPath(
+            videoPathByUid[m.entryKey] ?? m.entryKey,
+            directorySeason: null,
+          ),
       };
   videos.sort((CollectionMemberKey a, CollectionMemberKey b) {
     final VideoNameInfo ia = infoOf[a]!;
