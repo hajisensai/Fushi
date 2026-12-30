@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
 import '../../tool/cloud_worker.dart';
@@ -1210,11 +1211,18 @@ fi
 
     CloudSchedRemote node(
       int k, {
+      CloudLink? link,
       SchedCloudProvider provider = SchedCloudProvider.claude,
       CloudBox? box,
     }) => CloudSchedRemote(
       provider: provider,
-      link: CloudLink(machine: k, box: box ?? end('pc-$k'), clock: () => now),
+      link:
+          link ??
+          CloudLink(
+            machine: k,
+            box: box ?? end('pc-$k'),
+            clock: () => now,
+          ),
       make: (DistWorkerConfig _) => throw StateError('no machine'),
       forget: (DistWorkerConfig _) {},
       wake: () async {
@@ -1226,12 +1234,12 @@ fi
       clock: () => now,
     );
 
-    Future<void> want(CloudSchedRemote n, Duration waiting) async {
+    // 只用于会尝试唤醒的离线节点。成功、被拒和信箱错误都在记录结果后发日志。
+    Future<void> want(CloudSchedRemote n, Duration waiting) {
+      expect(n.askable, isTrue);
       final Completer<void> logged = Completer<void>();
       n.wanted(waiting, log: (String _) => logged.complete());
-      // The wake finishes when its log event arrives. A slow git command
-      // is still in progress, and must not be mistaken for a refusal.
-      await logged.future;
+      return logged.future;
     }
 
     test('两家都要先写成召唤，读得到却写不进时不触发、不等机器（BUG-6878）', () async {
@@ -1259,6 +1267,30 @@ fi
       expect(fired, 0);
     });
 
+    test('BUG-6442 信箱还没读完时不提前结束，触发器答复后才返回', () {
+      final CloudBox box = end('slow');
+      fakeAsync((FakeAsync time) {
+        final _WakeLink link = _WakeLink(machine: 1, box: box);
+        final CloudSchedRemote remote = node(1, link: link);
+        bool done = false;
+        unawaited(
+          want(remote, const Duration(minutes: 1)).then<void>((_) {
+            done = true;
+          }),
+        );
+        time.elapse(const Duration(minutes: 1));
+        expect(done, isFalse);
+        expect(link.reads, 1);
+        expect(fired, 0);
+
+        link.ready.complete();
+        time.flushMicrotasks();
+        expect(done, isTrue);
+        expect(fired, 1);
+        expect(remote.askable, isFalse);
+      });
+    });
+
     test('叫过的这一台 15 分钟内不再叫，两家一样，换个调度器也认；没来几次都不长歇', () async {
       const Duration work = Duration(minutes: 1);
       for (final SchedCloudProvider p in SchedCloudProvider.values) {
@@ -1269,9 +1301,12 @@ fi
           await want(again(), work);
           expect(fired, i);
           now = now.add(kSchedCloudWakePatience ~/ 2);
-          expect(again().askable, isFalse);
-          again().wanted(work, log: (String l) => fail(l));
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          // 冷却期同步返回，没有完成日志可等。断言连第一步读取信箱都没开始。
+          final _WakeLink link = _WakeLink(machine: k, box: end('resting'));
+          final CloudSchedRemote resting = node(k, provider: p, link: link);
+          expect(resting.askable, isFalse);
+          resting.wanted(work, log: (String l) => fail(l));
+          expect(link.reads, 0);
           expect(fired, i);
           expect(again().missed?.kind, SchedCloudMiss.passes);
           now = now.add(kSchedCloudWakePatience);
@@ -1508,9 +1543,9 @@ fi
     test('叫的那一刻起就算在路上，按时间倒数；没叫过、迟到、被拒的不算（BUG-6451）', () async {
       final CloudSchedRemote n = node(9);
       expect(n.arriving, isNull);
-      n.wanted(const Duration(minutes: 1), log: (String _) {});
+      final Future<void> asked = want(n, const Duration(minutes: 1));
       expect(n.arriving, kSchedCloudStart, reason: '同一轮里不能再多叫一台');
-      await untilReal(() => fired > 0, what: '触发器被叫了一次');
+      await asked;
       expect(fired, 1);
       now = now.add(const Duration(minutes: 1));
       expect(
@@ -2678,4 +2713,21 @@ class _ReadFailureBox extends CloudBox {
     }
     claimed = true;
   }
+}
+
+/// 用可控的信箱读取完成信号走真实的 wanted 流程，不在虚拟时钟内跑 Git。
+class _WakeLink extends CloudLink {
+  _WakeLink({required super.machine, required super.box});
+
+  final Completer<void> ready = Completer<void>();
+  int reads = 0;
+
+  @override
+  Future<void> look() {
+    reads++;
+    return ready.future;
+  }
+
+  @override
+  Future<void> offer() async {}
 }
