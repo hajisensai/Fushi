@@ -306,7 +306,7 @@
   "reader_timer_show": "Leestimer tonen",
   "reader_toolbar_style_docked": "Vastgezet",
   "reader_toolbar_style_floating": "Zwevend",
-  "reader_toolbar_style_hint": "Zwevende werkbalken hangen boven de pagina en verdwijnen met een tik; vastgezette balken beslaan de volle breedte.",
+  "reader_toolbar_style_hint": "Zwevende werkbalken hangen boven de pagina en verdwijnen met een tik; vastgezette balken beslaan de volle breedte en bedekken de tekst niet.",
   "reader_toolbar_style_title": "Werkbalkstijl",
   "reader_toolbars_hide": "Boven- en onderbalk verbergen",
   "reader_toolbars_hide_ball_off": "De zwevende bal in de app staat uit, dus de balken blijven zichtbaar",

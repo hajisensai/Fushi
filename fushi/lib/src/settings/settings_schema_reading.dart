@@ -13,7 +13,10 @@ import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart'
-    show kDefaultAutoHideChromeMillis;
+    show
+        kDefaultAutoHideChromeMillis,
+        readerBarsFloatOverText,
+        readerToolbarsFloating;
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
@@ -1157,6 +1160,12 @@ SettingsSection _readingMarginsSection() => SettingsSection(
   ],
 );
 
+/// 控制栏浮在正文上（[readerBarsFloatOverText]）时才起作用的行的显隐判据。
+bool _readerBarsFloatOverText(SettingsContext c) => readerBarsFloatOverText(
+  toolbarStyle: c.appModel.prefsRepo.readerToolbarStyle,
+  floatOverText: c.readerSource.tapEmptyToHideChrome,
+);
+
 // 工具栏：样式、显隐行为与按钮布局；「恢复默认」动作行紧跟布局编辑器。
 SettingsSection _readingToolbarSection() => SettingsSection(
   id: 'reading.section.toolbar',
@@ -1205,6 +1214,10 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       subtitle: t.settings_reading_floating_chrome_hint,
       icon: FushiIcons.fullscreen,
       defaultValue: true,
+      // 贴边栏恒占位置（[readerBarsFloatOverText]），这一行只对悬浮样式有意义。
+      visibleParentId: 'reading_controls.toolbar_style',
+      visible: (SettingsContext c) =>
+          readerToolbarsFloating(c.appModel.prefsRepo.readerToolbarStyle),
       reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 18),
       value: (SettingsContext settingsContext) =>
           settingsContext.readerSource.tapEmptyToHideChrome,
@@ -1228,7 +1241,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       divisions: 9,
       defaultValue: kDefaultAutoHideChromeMillis / 1000.0,
       visibleParentId: 'reading_controls.tap_empty_hide_chrome',
-      visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
+      visible: _readerBarsFloatOverText,
       // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
       // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
       commitOnRelease: true,
@@ -1250,7 +1263,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       icon: FushiIcons.pin,
       defaultValue: true,
       visibleParentId: 'reading_controls.tap_empty_hide_chrome',
-      visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
+      visible: _readerBarsFloatOverText,
       reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 29),
       value: (SettingsContext c) => c.readerSource.statusFooterPersistent,
       onChanged: (SettingsContext c, bool value) {

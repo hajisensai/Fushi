@@ -166,12 +166,28 @@ void main() {
       lessThan(floatingBand),
     );
 
+    // 贴边栏恒占位置：「悬浮控制栏」和它名下两行没有作用，不显示（BUG-6925）。
+    const List<String> floatingOnlyRows = <String>[
+      'reading_controls.tap_empty_hide_chrome',
+      'reading_controls.auto_hide_chrome_duration',
+      'reading_controls.status_footer_persistent',
+    ];
+    bool rowVisible(String id) => allItems(
+      buildReadingDestination(),
+    ).singleWhere((SettingsItem i) => i.id == id).isVisible(settingsContext);
+    for (final String id in floatingOnlyRows) {
+      expect(rowVisible(id), isFalse, reason: id);
+    }
+
     // 选回悬浮：胶囊回来。
     await tester.runAsync(
       () async => row.onChanged(settingsContext, 'floating'),
     );
     await pumpFooter(tester);
     expect(pill, findsOneWidget);
+    for (final String id in floatingOnlyRows) {
+      expect(rowVisible(id), isTrue, reason: id);
+    }
   });
 
   test('only an explicit docked style is docked', () {
