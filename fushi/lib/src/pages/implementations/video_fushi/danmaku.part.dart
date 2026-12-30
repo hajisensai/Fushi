@@ -70,12 +70,12 @@ extension _VideoDanmaku on _VideoFushiPageState {
     _danmakuControllerField?.clear();
   }
 
-  /// 只写偏好：加载 / 清空由 [_syncDanmakuPrefs] 响应生效键统一做，手动开关与切配置
-  /// 走同一条路，不会各加载一遍。
+  /// 经控制器落盘，写完按生效值清空可见集或通知 overlay；这里不加载弹幕：加载由
+  /// [_syncDanmakuPrefs] 响应生效键统一做，手动开关与切配置走同一条路，不会各加载一遍。
   Future<void> _setVideoDanmakuEnabled(bool value) =>
       _danmakuController.setEnabled(value);
 
-  /// 同 [_setVideoDanmakuEnabled]，只写偏好。
+  /// 同 [_setVideoDanmakuEnabled]：经控制器落盘并通知，加载同样交给 [_syncDanmakuPrefs]。
   Future<void> _setVideoDanmakuOnlineEnabled(bool value) =>
       _danmakuController.setOnlineEnabled(value);
 

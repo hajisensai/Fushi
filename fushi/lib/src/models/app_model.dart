@@ -317,6 +317,7 @@ import 'package:fushi/src/sync/sync_remote_channel.dart'
 import 'package:fushi/src/sync/sync_backend.dart'
     show
         SyncAuthError,
+        SyncBackend,
         SyncBackendType,
         SyncPeerUnreachableError,
         SyncRemote,
