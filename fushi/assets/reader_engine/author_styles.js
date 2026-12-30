@@ -5,14 +5,18 @@
 //
 //   字色（反馈 -qaLcrCGA8）：书写死的字色在当前纸色上看不清时换成看得清的颜色，其余作者颜色
 //   原样保留。
+//   字号 / 行高 / 字体（反馈 faNr7qYulV、y638RgXk6b）：书写死的绝对字号乘上用户字号的倍率，标题
+//   与正文的大小关系不变；行高倍率与正文字体只在关掉「优先书籍样式」时下发。
 //
 // 模型：
 //  - 每张作者样式表（<link> / <style> / @import）只过一次，结论记在 WeakMap 里；阅读器和引擎
 //    自己的样式表（id 以 fushi / __fushi 开头，shadow root 里 data-role 不是 epub 的）不碰。
+//  - 排版声明改写成「原值 × 变量」，变量由 ReaderContentStyles 写在 :root 上，所以改字号 / 行高 /
+//    字体只换变量，不再碰书的样式；改过的声明带着变量名，重复过一遍不会再乘。
 //  - 扫描结果是**与主题无关**的：带文字的元素各归一个「作者字色 + 作者底色」组，组号写在元素的
 //    data-fushi-ink 属性上。换主题只按新纸色重算各组的结论、重写一张生成样式表，不再碰 DOM，
 //    所以可逆、幂等；VN 逐屏克隆、无缝邻章在 light / shadow 之间搬家都带着这个属性走。
-//  - 只改 color，不动盒模型，不引起重排。
+//  - 换色只改 color，不动盒模型，不引起重排。
 (function() {
   if (window.__fushiAuthorStyles) return;
 
@@ -58,34 +62,129 @@
   function visitRules(rules, info) {
     for (var i = 0; i < rules.length; i++) {
       var rule = rules[i];
+      if (rule.type === 5) {
+        info.faces.push(familyName(rule.style.getPropertyValue('font-family')));
+        continue;
+      }
       if (rule.styleSheet) {
         var imported = inspect(rule.styleSheet);
+        info.faces = info.faces.concat(imported.faces);
+        info.type = info.type.concat(imported.type);
+        imported.type = [];
         info.ink = info.ink || imported.ink;
         info.backdrop = info.backdrop || imported.backdrop;
         continue;
       }
-      if (typeof rule.selectorText === 'string' && rule.style) noteInk(rule, info);
+      if (typeof rule.selectorText === 'string' && rule.style) {
+        noteInk(rule, info);
+        if (declaresType(rule.style)) info.type.push(rule);
+      }
       if (rule.cssRules && rule.cssRules.length) visitRules(rule.cssRules, info);
     }
   }
   function inspect(sheet) {
     var info = sheetInfo.get(sheet);
     if (info) return info;
-    info = {ink: false, backdrop: false};
+    info = {ink: false, backdrop: false, faces: [], type: []};
     sheetInfo.set(sheet, info);
     var rules = rulesOf(sheet);
     if (rules) visitRules(rules, info);
     return info;
   }
-  function inspectAll(root) {
+  function inspectAll(root, content) {
     var out = [];
+    var faces = Object.create(null);
     var sheets = root.styleSheets;
     for (var i = 0; i < sheets.length; i++) {
       if (!isAuthorSheet(sheets[i])) continue;
       var info = inspect(sheets[i]);
+      info.faces.forEach(function(name) { faces[name] = true; });
       out.push(info);
     }
+    // 书自带哪些字体要全部过完才知道，所以改写放在后面。
+    out.forEach(function(info) {
+      info.type.forEach(function(rule) { scaleRule(rule, root, content, faces); });
+      info.type = [];
+    });
+    scaleInline(content, faces);
     return out;
+  }
+
+  // ── 字号 / 行高 / 字体 ──
+  var FONT_SCALE = 'var(--fushi-font-scale, 1)';
+  var LINE_SCALE = 'var(--fushi-line-scale, 1)';
+  var BOOK_FONT = 'var(--fushi-book-font-prefix,) ';
+  // font-size 关键字的绝对大小（medium = 16px，css-fonts-4 的对照表）。
+  var KEYWORD_PX = {'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18,
+    'x-large': 24, 'xx-large': 32, 'xxx-large': 48};
+  var CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+  var ABSOLUTE_LENGTH = /-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|pt|pc|in|cm|mm|q|[sld]?v(?:w|h|i|b|min|max))(?![\w%])/gi;
+  function familyName(text) { return text.trim().replace(/^["']|["']$/g, '').toLowerCase(); }
+  function firstFamily(list) { return familyName(/^\s*(?:"[^"]*"|'[^']*'|[^,]*)/.exec(list)[0]); }
+  function declaresType(style) {
+    return !!(style.getPropertyValue('font-size') || style.getPropertyValue('line-height') ||
+      style.getPropertyValue('font-family'));
+  }
+  function scaleLengths(text) {
+    return text.replace(ABSOLUTE_LENGTH, function(length) { return '(' + length + ' * ' + FONT_SCALE + ')'; });
+  }
+  // rem 和根元素自己的 % / em 都以浏览器默认字号为基准，对阅读器来说同样是写死的。
+  function scaledFontSize(value, onRoot) {
+    var keyword = KEYWORD_PX[value.toLowerCase()];
+    if (keyword) return 'calc(' + keyword + 'px * ' + FONT_SCALE + ')';
+    if (onRoot && /^[\d.]+(?:%|r?em)$/i.test(value)) return 'calc(' + value + ' * ' + FONT_SCALE + ')';
+    var scaled = scaleLengths(value);
+    return scaled === value ? null : 'calc(' + scaled + ')';
+  }
+  function scaledLineHeight(value) {
+    return value === 'normal' ? null : 'calc(' + scaleLengths(value) + ' * ' + LINE_SCALE + ')';
+  }
+  // 用户的字体排在书的字体前面，书的字体留作逐字回退：用户字体里没有的字（外字、私用区）仍由
+  // 书自带的字体画。等宽与数学字体是内容的一部分，不换。
+  function prefixedFamily(value) {
+    return /(?:^|,)\s*(?:ui-)?(?:monospace|math)\s*(?:,|$)/i.test(value) ? null : BOOK_FONT + value;
+  }
+  function scaleDeclarations(style, onRoot, keepFamily) {
+    function apply(name, scaled) {
+      var value = style.getPropertyValue(name);
+      if (!value || value.indexOf('var(') >= 0 || CSS_WIDE.test(value)) return;
+      var next = scaled(value);
+      if (next) style.setProperty(name, next, style.getPropertyPriority(name));
+    }
+    apply('font-size', function(value) { return scaledFontSize(value, onRoot); });
+    apply('line-height', scaledLineHeight);
+    if (!keepFamily) apply('font-family', prefixedFamily);
+  }
+  // 书自带字体只用在零星一两个字上：是拿专门的字体画生僻字，码位可能是借用的，换字体就换了字。
+  function isGaijiText(el) { return Array.from(el.textContent.trim()).length <= 2; }
+  function isGaijiRule(rule, content, faces) {
+    if (!faces[firstFamily(rule.style.getPropertyValue('font-family'))]) return false;
+    var hit = queryAll(content, rule.selectorText);
+    return hit.length > 0 && Array.prototype.every.call(hit, isGaijiText);
+  }
+  function queryAll(content, selector) {
+    try { return content.querySelectorAll(selector); } catch (e) { return []; }
+  }
+  function matchesRoot(root, selector) {
+    if (root !== document) return false;
+    try { return document.documentElement.matches(selector); } catch (e) { return false; }
+  }
+  function scaleRule(rule, root, content, faces) {
+    scaleDeclarations(rule.style, matchesRoot(root, rule.selectorText), isGaijiRule(rule, content, faces));
+  }
+  function scaleInline(content, faces) {
+    var styled = content.querySelectorAll('[style*="font" i], [style*="line-height" i]');
+    for (var i = 0; i < styled.length; i++) {
+      var style = styled[i].style;
+      scaleDeclarations(style, false,
+        !!faces[firstFamily(style.getPropertyValue('font-family'))] && isGaijiText(styled[i]));
+    }
+    var faced = content.querySelectorAll('font[face]');
+    for (var j = 0; j < faced.length; j++) {
+      var face = faced[j].getAttribute('face');
+      if (faced[j].style.fontFamily || (faces[firstFamily(face)] && isGaijiText(faced[j]))) continue;
+      faced[j].style.fontFamily = prefixedFamily(face) || face;
+    }
   }
 
   // ── 颜色 ──
@@ -278,7 +377,7 @@
   }
   // 根里的作者样式表变了、正文没变（正文带着组号搬家）时用。
   function restyle(root) {
-    inspectAll(root);
+    inspectAll(root, contentOf(root));
     if (roots.indexOf(root) < 0) roots.push(root);
     refresh();
   }
@@ -294,7 +393,7 @@
   function adopt(root) {
     var content = contentOf(root);
     if (!content) return;
-    var sheets = inspectAll(root);
+    var sheets = inspectAll(root, content);
     if (sheets.some(function(info) { return info.ink; }) || content.querySelector(INLINE_INK)) {
       survey(root, content, sheets.some(function(info) { return info.backdrop; }) ||
         !!content.querySelector(INLINE_BACKDROP));

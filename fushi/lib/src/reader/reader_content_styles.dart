@@ -529,6 +529,51 @@ body::after {
 ''',
   };
 
+  /// 书自己写死的字号 / 行高 / 字体怎么跟用户设置走：这里只下发变量，把书的声明改写成
+  /// 「原值 × 变量」的是引擎的 author_styles.js（装章时做一次）。换字号 / 行高 / 字体只换这段
+  /// 文本，所以可逆。
+  ///
+  /// 字号倍率始终下发；行高倍率和字体只在关掉「优先书籍样式」时下发。`:where()` 特异性为 0，
+  /// 书自己的规则照样赢。
+  static String _authorTypeCss(ReaderSettings settings, String userFontFamily) {
+    final bool bookFirst = settings.prioritizeReaderStyles;
+    // `<font size>` 1～7 的绝对大小（px）；带符号的以 3 为基准。
+    const Map<String, int> fontSizes = <String, int>{
+      '1': 10,
+      '2': 13,
+      '3': 16,
+      '4': 18,
+      '5': 24,
+      '6': 32,
+      '7': 48,
+      '-2': 10,
+      '-1': 13,
+      '+1': 18,
+      '+2': 24,
+      '+3': 32,
+      '+4': 48,
+    };
+    return <String>[
+      ':root {',
+      '  --fushi-font-scale: ${settings.fontSize / ReaderSettings.defaultFontSize};',
+      if (!bookFirst)
+        '  --fushi-line-scale: ${settings.lineHeight / ReaderSettings.defaultLineHeight};',
+      if (!bookFirst && userFontFamily.isNotEmpty)
+        '  --fushi-book-font-prefix: $userFontFamily,;',
+      '}',
+      // rem 与根元素上的比例字号以它为基准。
+      ':where(html) { font-size: calc(100% * var(--fushi-font-scale, 1)); }',
+      for (final MapEntry<String, int> e in fontSizes.entries)
+        ':where(font[size="${e.key}"]) '
+            '{ font-size: calc(${e.value}px * var(--fushi-font-scale, 1)); }',
+      // 图里的字随图缩放；代码、公式、注音各用各的字体。
+      'svg { --fushi-font-scale: initial; }',
+      'pre, code, kbd, samp, tt, math, svg { --fushi-line-scale: initial; }',
+      'pre, code, kbd, samp, tt, math, svg, rt, rtc '
+          '{ --fushi-book-font-prefix: initial; }',
+    ].join('\n');
+  }
+
   static String _bodyFontFamily(String? customCssFamilies, String? language) {
     final String chain = contentFontFamilyCss(
       languageTag: language,
@@ -665,7 +710,10 @@ body::after {
     String resolvedFontFaces;
     String resolvedFontFamily;
     String resolvedFontVariation;
+    // 用户自己选的字体（不含按内容语言补的系统链）：关掉「优先书籍样式」时排到书的字体前面。
+    String userFontFamily;
     if (fontFaces != null && fontFamily != null) {
+      userFontFamily = fontFamily;
       resolvedFontFaces = fontFaces;
       resolvedFontFamily = _bodyFontFamily(fontFamily, contentLanguage);
       resolvedFontVariation = fontVariationSettings ?? '';
@@ -675,6 +723,7 @@ body::after {
       );
       resolvedFontFaces = custom.fontFaces;
       resolvedFontVariation = custom.fontVariationSettings;
+      userFontFamily = custom.fontFamily;
       resolvedFontFamily = _bodyFontFamily(
         custom.fontFamily.isNotEmpty ? custom.fontFamily : null,
         contentLanguage,
@@ -693,6 +742,11 @@ body::after {
       resolvedFontFamily = ReaderVerticalPunctuationFont.prependTo(
         resolvedFontFamily,
       );
+      if (userFontFamily.isNotEmpty) {
+        userFontFamily = ReaderVerticalPunctuationFont.prependTo(
+          userFontFamily,
+        );
+      }
     }
     // 電書協黑体别名（`.gfont` / 标题的 `sans-serif-ja`）：Android 上钉到系统 Noto Sans
     // CJK JP，不落进可被 OEM 主题字体替换的 generic `sans-serif`。见 [ReaderBookFontAliases]。
@@ -1035,6 +1089,7 @@ $pageBreakCss
   --fushi-sentence-audio-text-color: ${sentenceAudioTextColor ?? colors.textColor};
   --fushi-sentence-audio-background-color: ${sentenceAudioHighlightColor ?? colors.sentenceAudioHighlightColor};
 ${highlightStrokeCssVariables(settings.highlightStrokeConfigs, einkMode: einkMode, darkBackground: isDarkBackground(colors.backgroundColor), paperColor: colors.backgroundColor, inkColor: colors.textColor, motionEnabled: motionEnabled)}}
+${_authorTypeCss(settings, userFontFamily)}
 html {
   /* TODO-1308 (BUG): the legacy WebKit property
      `-webkit-line-box-contain: block glyphs replaced` (cargo-ported from Hoshi

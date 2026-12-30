@@ -209,7 +209,7 @@
   "settings_reading_blur_images_hint": "Sfoca le illustrazioni per impostazione predefinita e mostrale al tocco.",
   "settings_reading_floating_chrome_hint": "Fluttua sopra il testo invece di occupare spazio. Tocca un'area vuota del testo per mostrare o nascondere la barra dei controlli.",
   "settings_reading_furigana_mode_hint": "Riguarda solo i furigana inclusi nel libro: mostra normalmente, mostra al tocco, nascondi o attenua.",
-  "settings_reading_prioritize_book_styles_hint": "Il font, la dimensione e l'interlinea del libro prevalgono sulle impostazioni tipografiche qui sopra.",
+  "settings_reading_prioritize_book_styles_hint": "Attivo: prevalgono il font e l'interlinea del libro. Disattivo: si usa il tuo font e l'interlinea segue la tua impostazione. Le dimensioni fissate dal libro si adattano sempre alla tua dimensione del testo.",
   "settings_reading_reverse_bottom_bar_hint": "Inverti da sinistra a destra l'ordine dei pulsanti della barra inferiore.",
   "settings_reading_section_advanced": "Avanzate",
   "settings_reading_section_display": "Indicatori e schermo",
