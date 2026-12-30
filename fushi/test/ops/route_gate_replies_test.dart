@@ -148,6 +148,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // IPTV 频道列表导入（`VideoIptvOps`）：「视频」模块门 + 存储只读门。取帧封面
   // （`VideoCoverOps`）必带 uid / atMs，本用例不带、三种状态都回同一个 400，没有条目。
   'POST /api/admin/video/iptv-import': _Change.newWriteRoute,
+  // 有声书句子列表（BUG-5123 第三批）：「书架」模块门。同批的导出都要 `out`，本用例不带，
+  // 三种状态都回同一个 400，没有条目。
+  'GET /api/admin/library/items/:key/audiobook/cues': _Change.newRoute,
   // 歌单看曲目 / 删除（BUG-5123 第三批）。新建、改名、加歌、移除、重排的必填参数（`name` /
   // `tracks` / `entries`）本用例不带，三种状态都回同一个 400，没有条目。
   'GET /api/admin/music/playlists/:uid/tracks': _Change.newRoute,

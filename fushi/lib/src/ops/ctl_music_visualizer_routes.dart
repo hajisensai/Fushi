@@ -90,8 +90,8 @@ List<FushiOp> buildMusicVisualizerOpsFor({
         describe: (Map<String, Object?> p) =>
             'visualizer images ${p['style']}/${p['pack']}',
         restore: ConditionalRestore(
-          (Map<String, Object?> payload, Set<String> fields) async =>
-              _restore(await store(), payload, fields),
+          (Map<String, Object?> payload, Set<String> fields) =>
+              _restore(store, payload, fields),
         ),
       ),
     ),
@@ -183,7 +183,7 @@ Future<Map<String, Object?>> _import(
 }
 
 Future<OpUndoOutcome> _restore(
-  LyricVisualizerAssetStore assets,
+  Future<LyricVisualizerAssetStore> Function() store,
   Map<String, Object?> payload,
   Set<String> fields,
 ) async {
@@ -193,7 +193,7 @@ Future<OpUndoOutcome> _restore(
     'newPack': final bool newPack,
     'files': final Map<Object?, Object?> files,
   } when fields.contains('images')) {
-    final ({List<String> removed, List<String> kept}) r = await assets
+    final ({List<String> removed, List<String> kept}) r = await (await store())
         .removeImported(style, pack, <String, String>{
           for (final MapEntry<Object?, Object?> e in files.entries)
             '${e.key}': '${e.value}',

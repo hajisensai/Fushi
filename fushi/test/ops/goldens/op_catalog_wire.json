@@ -170,6 +170,17 @@
     "POST /api/admin/works/:book/combo/split",
     "POST /api/admin/works/:book/combo/restore",
     "POST /api/admin/music/playlists/sort",
+    "GET /api/admin/music/playlists/:uid/tracks",
+    "POST /api/admin/music/playlists",
+    "POST /api/admin/music/playlists/:uid/rename",
+    "DELETE /api/admin/music/playlists/:uid",
+    "POST /api/admin/music/playlists/:uid/tracks",
+    "POST /api/admin/music/playlists/:uid/tracks/remove",
+    "POST /api/admin/music/playlists/:uid/tracks/order",
+    "GET /api/admin/music/tracks/:uid/lyrics/search",
+    "POST /api/admin/music/tracks/:uid/lyrics/apply",
+    "GET /api/admin/music/visualizer/assets",
+    "POST /api/admin/music/visualizer/assets",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -468,6 +479,11 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "POST /api/admin/library/items/:key/audiobook/export-m4b",
+    "POST /api/admin/library/items/:key/audiobook/export-srt",
+    "GET /api/admin/library/items/:key/audiobook/cues",
+    "POST /api/admin/library/items/:key/audiobook/export-clip",
+    "POST /api/admin/tts/manga/:key/export-clip",
     "POST /api/admin/audiobook-packages/export",
     "GET /api/admin/audiobook-packages/plan",
     "POST /api/admin/audiobook-packages/import",
@@ -497,6 +513,8 @@
     "POST /api/admin/disc/session/exit",
     "GET /api/admin/url-import/probe",
     "POST /api/admin/url-import",
+    "POST /api/admin/video/iptv-import",
+    "POST /api/admin/video/cover-frame",
     "POST /api/admin/web/open",
     "GET /api/admin/web/history",
     "POST /api/admin/web/history/clear",
@@ -523,6 +541,8 @@
     "GET /api/admin/debug/remote/host/logs",
     "GET /api/admin/debug/remote/peers",
     "GET /api/admin/debug/remote/peers/:peer/logs",
+    "GET /api/admin/peers/books",
+    "POST /api/admin/peers/books/download",
     "POST /api/admin/ai/agent/ask",
     "GET /api/admin/ai/agent/sessions/:id",
     "POST /api/admin/ai/agent/sessions/:id/answer",
@@ -1016,6 +1036,273 @@
         },
         "required": [
           "path"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.cues": {
+      "describe": {
+        "id": "audiobook.cues",
+        "summary": "List the sentences of an audiobook with their index, audio file and times. The index is what audiobook.export.clip takes.",
+        "method": "GET",
+        "path": "/api/admin/library/items/:key/audiobook/cues",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Only sentences containing this text (case-insensitive)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many matching sentences."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "At most this many sentences (default 100, capped at 1000)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "query": {
+            "type": "string",
+            "description": "Only sentences containing this text (case-insensitive)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many matching sentences."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "At most this many sentences (default 100, capped at 1000)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "audiobook.export.clip": {
+      "describe": {
+        "id": "audiobook.export.clip",
+        "summary": "Export sentences of an audiobook as a video clip: the book text with readings in the reader theme, each sentence highlighted while it is spoken. Writes one MP4; the library is not changed. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/library/items/:key/audiobook/export-clip",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "from",
+            "type": "integer",
+            "description": "Index of the first sentence (see audiobook.cues). Omit it for the sentence being played now."
+          },
+          {
+            "name": "to",
+            "type": "integer",
+            "description": "Index of the last sentence, inclusive (default: same as from). All sentences must be in one audio file, 5 minutes at most."
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist."
+          },
+          "from": {
+            "type": "integer",
+            "description": "Index of the first sentence (see audiobook.cues). Omit it for the sentence being played now."
+          },
+          "to": {
+            "type": "integer",
+            "description": "Index of the last sentence, inclusive (default: same as from). All sentences must be in one audio file, 5 minutes at most."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.export.m4b": {
+      "describe": {
+        "id": "audiobook.export.m4b",
+        "summary": "Export a whole audiobook (generated by TTS or imported) as one M4B: chapters from the book, title, author, cover and subtitles embedded. Writes one file; the library is not changed. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/library/items/:key/audiobook/export-m4b",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the M4B file to write (.m4b is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          {
+            "name": "reencode",
+            "type": "boolean",
+            "description": "Allow re-encoding to AAC (slower, lossy; source files are untouched) when the audio files cannot be joined as they are. Without it such a book fails and the error lists the reasons."
+          },
+          {
+            "name": "aacCompatibility",
+            "type": "boolean",
+            "description": "Re-encode Opus / other M4B-legal codecs to AAC for players that only read AAC (needs reencode)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the M4B file to write (.m4b is appended when missing). The folder must exist."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          "reencode": {
+            "type": "boolean",
+            "description": "Allow re-encoding to AAC (slower, lossy; source files are untouched) when the audio files cannot be joined as they are. Without it such a book fails and the error lists the reasons."
+          },
+          "aacCompatibility": {
+            "type": "boolean",
+            "description": "Re-encode Opus / other M4B-legal codecs to AAC for players that only read AAC (needs reencode)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.export.srt": {
+      "describe": {
+        "id": "audiobook.export.srt",
+        "summary": "Export the subtitles of an audiobook (transcribed on this device, generated or imported) as one SRT on a single timeline across all its audio files. Writes one file; the library is not changed.",
+        "method": "POST",
+        "path": "/api/admin/library/items/:key/audiobook/export-srt",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the SRT file to write (.srt is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Audiobook key book:<bookKey> or srt:<uid> (see library ls); a book needs its key, not the audio file."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the SRT file to write (.srt is appended when missing). The folder must exist."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          }
+        },
+        "required": [
+          "key",
+          "out"
         ]
       },
       "needsConfirmation": true
@@ -11516,6 +11803,67 @@
       },
       "needsConfirmation": true
     },
+    "music.lyrics.apply": {
+      "describe": {
+        "id": "music.lyrics.apply",
+        "summary": "Use one of the music.lyrics.search candidates as the lyrics of a track, replacing the lyrics chosen for it before. Undo restores the previous choice.",
+        "method": "POST",
+        "path": "/api/admin/music/tracks/:uid/lyrics/apply",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid from music.track.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "candidate",
+            "type": "string",
+            "description": "Candidate id from music.lyrics.search. It names the source and the exact lyrics text, so what gets applied is what was listed.",
+            "required": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          {
+            "name": "artist",
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid from music.track.list."
+          },
+          "candidate": {
+            "type": "string",
+            "description": "Candidate id from music.lyrics.search. It names the source and the exact lyrics text, so what gets applied is what was listed."
+          },
+          "title": {
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          "artist": {
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        },
+        "required": [
+          "uid",
+          "candidate"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "music.lyrics.export": {
       "describe": {
         "id": "music.lyrics.export",
@@ -11569,6 +11917,55 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "music.lyrics.search": {
+      "describe": {
+        "id": "music.lyrics.search",
+        "summary": "Search the enabled online lyrics sources (LRCLIB and lyrics plugins) for a library track. Returns candidates with a short preview; nothing is saved.",
+        "method": "GET",
+        "path": "/api/admin/music/tracks/:uid/lyrics/search",
+        "risk": "read",
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid from music.track.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          {
+            "name": "artist",
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid from music.track.list."
+          },
+          "title": {
+            "type": "string",
+            "description": "Song title to search for instead of the track's own title. Give music.lyrics.apply the same value."
+          },
+          "artist": {
+            "type": "string",
+            "description": "Artist to search for instead of the track's own artist; an empty string searches by title only. Give music.lyrics.apply the same value."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
     },
     "music.player.jump": {
       "describe": {
@@ -11726,6 +12123,127 @@
       },
       "needsConfirmation": false
     },
+    "music.playlist.add-tracks": {
+      "describe": {
+        "id": "music.playlist.add-tracks",
+        "summary": "Append library tracks to a local playlist (not a smart one).",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/tracks",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "tracks",
+            "type": "stringList",
+            "description": "Track uids (see music.track.list) to append at the end, in order. A track already in the playlist is added again.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Track uids (see music.track.list) to append at the end, in order. A track already in the playlist is added again.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "tracks"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.create": {
+      "describe": {
+        "id": "music.playlist.create",
+        "summary": "Create a local playlist, optionally with its first tracks.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name.",
+            "required": true
+          },
+          {
+            "name": "tracks",
+            "type": "stringList",
+            "description": "Track uids (see music.track.list) the new playlist starts with, in order. Leave out for an empty playlist."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name."
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Track uids (see music.track.list) the new playlist starts with, in order. Leave out for an empty playlist.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.delete": {
+      "describe": {
+        "id": "music.playlist.delete",
+        "summary": "Delete a local playlist. The tracks stay in the library; undo brings the playlist back with its tracks and their order.",
+        "method": "DELETE",
+        "path": "/api/admin/music/playlists/:uid",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "music.playlist.list": {
       "describe": {
         "id": "music.playlist.list",
@@ -11739,6 +12257,141 @@
         "type": "object",
         "properties": {},
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.order-tracks": {
+      "describe": {
+        "id": "music.playlist.order-tracks",
+        "summary": "Reorder the tracks of a local playlist (not a smart one).",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/tracks/order",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "entries",
+            "type": "stringList",
+            "description": "Entry ids (entryId in music.playlist.tracks) in the wanted order. Entries left out keep their relative order after these.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "entries": {
+            "type": "array",
+            "description": "Entry ids (entryId in music.playlist.tracks) in the wanted order. Entries left out keep their relative order after these.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "entries"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.remove-tracks": {
+      "describe": {
+        "id": "music.playlist.remove-tracks",
+        "summary": "Take entries out of a local playlist (not a smart one). The tracks stay in the library.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/tracks/remove",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "entries",
+            "type": "stringList",
+            "description": "Entry ids (entryId in music.playlist.tracks, not track uids: the same track can be listed twice) to take out of the playlist.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "entries": {
+            "type": "array",
+            "description": "Entry ids (entryId in music.playlist.tracks, not track uids: the same track can be listed twice) to take out of the playlist.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "entries"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.rename": {
+      "describe": {
+        "id": "music.playlist.rename",
+        "summary": "Rename a local playlist.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/:uid/rename",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          },
+          "name": {
+            "type": "string",
+            "description": "Playlist name. Two playlists may share a name."
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ]
       },
       "needsConfirmation": false
     },
@@ -11791,6 +12444,37 @@
           }
         },
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.tracks": {
+      "describe": {
+        "id": "music.playlist.tracks",
+        "summary": "Tracks of one local playlist in playlist order, each with the entryId used to remove or reorder it. Tracks this device cannot resolve are left out.",
+        "method": "GET",
+        "path": "/api/admin/music/playlists/:uid/tracks",
+        "risk": "read",
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Playlist uid from music.playlist.list."
+          }
+        },
+        "required": [
+          "uid"
+        ]
       },
       "needsConfirmation": false
     },
@@ -12249,6 +12933,98 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "music.visualizer.assets": {
+      "describe": {
+        "id": "music.visualizer.assets",
+        "summary": "User image packs of the lyric visualizer styles: each style with its packs and image limit, or the images of one pack.",
+        "method": "GET",
+        "path": "/api/admin/music/visualizer/assets",
+        "risk": "read",
+        "params": [
+          {
+            "name": "style",
+            "type": "string",
+            "description": "Only this style. Leave out for every style that takes images."
+          },
+          {
+            "name": "pack",
+            "type": "string",
+            "description": "List the images of this pack; needs style."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "style": {
+            "type": "string",
+            "description": "Only this style. Leave out for every style that takes images."
+          },
+          "pack": {
+            "type": "string",
+            "description": "List the images of this pack; needs style."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.visualizer.import": {
+      "describe": {
+        "id": "music.visualizer.import",
+        "summary": "Copy local images into a lyric visualizer pack. Existing images are never replaced; all of them are copied or none.",
+        "method": "POST",
+        "path": "/api/admin/music/visualizer/assets",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "style",
+            "type": "string",
+            "description": "Style that takes images, from music.visualizer.assets.",
+            "required": true
+          },
+          {
+            "name": "pack",
+            "type": "string",
+            "description": "Pack name, letters, digits, _ and - only. Created when missing; the pack a style shows is chosen in its settings, \"default\" at first.",
+            "required": true
+          },
+          {
+            "name": "paths",
+            "type": "stringList",
+            "description": "Absolute paths of the images to copy in (png, jpg, jpeg, webp, gif, bmp).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "style": {
+            "type": "string",
+            "description": "Style that takes images, from music.visualizer.assets."
+          },
+          "pack": {
+            "type": "string",
+            "description": "Pack name, letters, digits, _ and - only. Created when missing; the pack a style shows is chosen in its settings, \"default\" at first."
+          },
+          "paths": {
+            "type": "array",
+            "description": "Absolute paths of the images to copy in (png, jpg, jpeg, webp, gif, bmp).",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "style",
+          "pack",
+          "paths"
+        ]
+      },
+      "needsConfirmation": false
     },
     "nav.go": {
       "describe": {
@@ -14130,6 +14906,74 @@
       "modelSchema": {
         "type": "object",
         "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "peer.book.download": {
+      "describe": {
+        "id": "peer.book.download",
+        "summary": "Download one book from the connected Fushi peer or the cloud backup library into the local library, together with its audiobook, tags, title and reading progress when the source has them. Refused when this device already has the book. Undo deletes the book it added, unless the book was read or changed afterwards. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/peers/books/download",
+        "risk": "write",
+        "longRunning": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Book id from peer.book.list.",
+            "required": true
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Book id from peer.book.list."
+          },
+          "source": {
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "peer.book.list": {
+      "describe": {
+        "id": "peer.book.list",
+        "summary": "List the books of the connected Fushi peer and of the cloud backup library, with the id peer.book.download takes, whether each can be downloaded, and the local book key when this device already has it. A source that cannot be reached is reported with its error; the others are still listed.",
+        "method": "GET",
+        "path": "/api/admin/peers/books",
+        "risk": "read",
+        "params": [
+          {
+            "name": "source",
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Source id from peer.book.list (interconnect = the connected Fushi peer, cloud:<backend> = the cloud backup library). Default: every source, the peer first."
+          }
+        },
         "required": []
       },
       "needsConfirmation": false
@@ -19196,6 +20040,76 @@
       },
       "needsConfirmation": true
     },
+    "tts.manga.export.clip": {
+      "describe": {
+        "id": "tts.manga.export.clip",
+        "summary": "Export one voiced manga line as a video clip: the page it is on and its audio. Writes one MP4; the library is not changed. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/tts/manga/:key/export-clip",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Local manga volume key book:<bookKey> (see library ls).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist.",
+            "required": true
+          },
+          {
+            "name": "lineId",
+            "type": "string",
+            "description": "Line id from the performance script (tts page). Omit it for the line the player is on now."
+          },
+          {
+            "name": "overwrite",
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Local manga volume key book:<bookKey> (see library ls)."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the MP4 file to write (.mp4 is appended when missing). The folder must exist."
+          },
+          "lineId": {
+            "type": "string",
+            "description": "Line id from the performance script (tts page). Omit it for the line the player is on now."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace the output file when it already exists (otherwise 409)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
     "tts.manga.import": {
       "describe": {
         "id": "tts.manga.import",
@@ -20288,6 +21202,48 @@
       },
       "needsConfirmation": false
     },
+    "video.cover.frame": {
+      "describe": {
+        "id": "video.cover.frame",
+        "summary": "Use the frame at `atMs` of a local video as its cover (marked as chosen by hand, so automatic scraping leaves it alone). Streams, playlists and Blu-ray titles have no local file to read (`not_local_video`). Undo puts the previous cover back unless it was changed again.",
+        "method": "POST",
+        "path": "/api/admin/video/cover-frame",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Video uid (the part after `video:` in library ls keys).",
+            "required": true
+          },
+          {
+            "name": "atMs",
+            "type": "integer",
+            "description": "Position in the video, in milliseconds.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Video uid (the part after `video:` in library ls keys)."
+          },
+          "atMs": {
+            "type": "integer",
+            "description": "Position in the video, in milliseconds."
+          }
+        },
+        "required": [
+          "uid",
+          "atMs"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "video.discovery.acquire": {
       "describe": {
         "id": "video.discovery.acquire",
@@ -20718,6 +21674,44 @@
         "required": []
       },
       "needsConfirmation": false
+    },
+    "video.iptv.import": {
+      "describe": {
+        "id": "video.iptv.import",
+        "summary": "Import an IPTV / M3U channel list from a local file or an http(s) URL into the video library: one item per channel (streamed on open, nothing is downloaded) and one collection per group-title. Re-importing the same list only adds what is missing; channels no longer listed are kept and counted in `missing`. Channel logos are fetched in the background. A single HLS stream is not a channel list (`hls_stream`): use url.import. Undo removes only the channels and collections this import added and nobody has used since.",
+        "method": "POST",
+        "path": "/api/admin/video/iptv-import",
+        "risk": "write",
+        "confirm": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Absolute path of a local .m3u / .m3u8 channel list. Give exactly one of `path` / `url`."
+          },
+          {
+            "name": "url",
+            "type": "string",
+            "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path of a local .m3u / .m3u8 channel list. Give exactly one of `path` / `url`."
+          },
+          "url": {
+            "type": "string",
+            "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": true
     },
     "video.job.cancel": {
       "describe": {
