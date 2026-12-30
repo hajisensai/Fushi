@@ -145,6 +145,22 @@ abstract class TtsProviderDescriptor {
     TtsVoice? option,
   ) => const <String, String?>{};
 
+  /// [TtsParamKind.choice] 参数 [key] 改成 [value]（空串 = 清空）后的整份预设。一个选项牵动
+  /// 别的参数或凭据时覆盖（自定义 HTTP 的服务模板）；默认只改这一项。设置页与控制通道同一条路。
+  TtsVoicePreset presetForPickedChoice(
+    TtsVoicePreset preset,
+    String key,
+    String value,
+  ) {
+    final Map<String, String> params = Map<String, String>.of(preset.params);
+    if (value.isEmpty) {
+      params.remove(key);
+    } else {
+      params[key] = value;
+    }
+    return preset.copyWith(params: params);
+  }
+
   /// 进缓存键的音色身份：引擎 id + 影响声音的参数 + 预设版本。
   Map<String, Object?> audioIdentity(
     TtsVoicePreset preset,
