@@ -58,3 +58,57 @@ void attachAiUses(
     route.bindAiRouteHost(host);
   }
 }
+
+/// 按真实的操作声明核对 `aiPending` 的写回：操作存在、参数名是它声明的、必填给齐、已填好
+/// 的值合类型。`<...>` 是留给外部 AI 判断的，只核对参数名。
+class AiWriteBackContract {
+  AiWriteBackContract(Iterable<FushiOp> ops)
+    : _ops = <String, FushiOp>{for (final FushiOp op in ops) op.id: op};
+
+  final Map<String, FushiOp> _ops;
+
+  static bool _isPlaceholder(Object? value) => switch (value) {
+    final String text => text.contains('<') && text.contains('>'),
+    final List<Object?> list => list.any(_isPlaceholder),
+    _ => false,
+  };
+
+  List<String> problems(List<Map<String, Object?>> writeBack) {
+    final List<String> out = <String>[];
+    for (final Map<String, Object?> step in writeBack) {
+      final FushiOp? op = _ops[step['op']];
+      if (op == null) {
+        out.add('没有操作 ${step['op']}');
+        continue;
+      }
+      final Map<String, OpParam> params = <String, OpParam>{
+        for (final OpParam param in op.params) param.name: param,
+      };
+      final Map<String, Object?> args =
+          (step['args'] as Map<String, Object?>?) ?? const <String, Object?>{};
+      for (final MapEntry<String, Object?> arg in args.entries) {
+        final OpParam? param = params[arg.key];
+        if (param == null) {
+          out.add('${op.id} 没有参数 ${arg.key}');
+        } else if (arg.value == null) {
+          out.add('${op.id} 的 ${arg.key} 是空的');
+        } else if (!_isPlaceholder(arg.value)) {
+          try {
+            coerceOpParam(param, arg.value!);
+          } on CtlFailure catch (e) {
+            out.add('${op.id} 的 ${arg.key}：${e.message}');
+          }
+        }
+      }
+      for (final OpParam param in op.params) {
+        // 用户同意类的必填由用户当场给，不写进写回。
+        if (param.required &&
+            !param.userGate &&
+            !args.containsKey(param.name)) {
+          out.add('${op.id} 缺必填参数 ${param.name}');
+        }
+      }
+    }
+    return out;
+  }
+}

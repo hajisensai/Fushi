@@ -728,6 +728,11 @@ class AppVideoSubtitleService {
     );
   }
 
+  /// 测试替换进程级实例（null = 下次按库重建）。
+  @visibleForTesting
+  static void debugSetShared(AppVideoSubtitleService? service) =>
+      _shared = service;
+
   final FushiDatabase database;
   final AppVideoSubtitleSettings settings;
   final SubtitleGlossaryStore glossaryStore;

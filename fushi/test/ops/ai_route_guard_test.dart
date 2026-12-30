@@ -23,18 +23,13 @@ void main() {
       if (op.decl.aiUses.isNotEmpty) op,
   ];
 
-  test('外部 AI 路径里的操作都真实存在；待合流的一旦进了目录就要从清单删掉', () {
+  test('外部 AI 路径里的操作都真实存在', () {
     final Set<String> missing = <String>{
       for (final AiFeature feature in AiFeature.values)
         for (final String op in aiFeatureAgentPathOf(feature).ops)
           if (!ids.contains(op)) op,
     };
-    expect(missing, kAiAgentPathPendingMergeOps.difference(ids));
-    expect(
-      kAiAgentPathPendingMergeOps.intersection(ids),
-      isEmpty,
-      reason: '已经合流：从 kAiAgentPathPendingMergeOps 删掉',
-    );
+    expect(missing, isEmpty);
   });
 
   test('用到 AI 的操作逐条登记，功能键真实存在', () {

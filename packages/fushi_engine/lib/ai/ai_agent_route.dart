@@ -125,21 +125,6 @@ class AiFeatureAgentPath {
   bool get isAvailable => unavailableReason == null;
 }
 
-/// [AiFeatureAgentPath.ops] 里还没合流的操作：别的分支同时在做，约定好 id。守卫只放过
-/// 这里列的，且它们一旦进了目录就要从这里删掉；全部合流后清空。
-const Set<String> kAiAgentPathPendingMergeOps = <String>{
-  'tts.manga.annotation.input',
-  'tts.manga.annotation.submit',
-  'library.ocr.blocks.get',
-  'library.ocr.blocks.set',
-  'video.subtitle.transcript.get',
-  'video.subtitle.transcript.set',
-  'srs.model.layout',
-  'srs.model.layout.update',
-  'music.lyrics.theme.get',
-  'music.lyrics.theme.set',
-};
-
 /// 每个功能的外部 AI 路径。**不写默认分支**：新增功能必须在这里选一种。
 AiFeatureAgentPath aiFeatureAgentPathOf(AiFeature feature) => switch (feature) {
   AiFeature.mangaAudio => const AiFeatureAgentPath.ops(<String>[
@@ -149,7 +134,9 @@ AiFeatureAgentPath aiFeatureAgentPathOf(AiFeature feature) => switch (feature) {
   AiFeature.mangaOcr => const AiFeatureAgentPath.ops(<String>[
     'library.ocr.blocks.get',
     'library.ocr.blocks.set',
-  ]),
+    'video.subtitle.transcript.get',
+    'video.subtitle.transcript.set',
+  ], note: '漫画读写文字块；视频的图形字幕读写识别稿（transcriptId 在识别任务的结果里）'),
   AiFeature.subtitleProofread => const AiFeatureAgentPath.ops(<String>[
     'video.subtitle.glossary.get',
     'video.subtitle.glossary.set',
@@ -363,7 +350,8 @@ class AiAskTarget {
   /// 目标的 id 与名字（与写回操作的参数同名）。
   final Map<String, Object?> subject;
 
-  /// `{op, args}`；args 里要判断的写成 `<...>`。
+  /// `{op, args}`；args 里要判断的写成 `<...>`。操作 id 与参数名按真实的操作声明核对
+  /// （`fushi/test/ops/ai_write_back_contract_test.dart`），新的构造点要在那里登记。
   final List<Map<String, Object?>> writeBack;
 
   T run<T>(T Function() body) =>

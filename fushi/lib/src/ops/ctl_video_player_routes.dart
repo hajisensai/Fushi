@@ -115,6 +115,47 @@ List<CtlRoute> buildVideoPlayerCtlRoutes(OpContext context) {
   ];
 }
 
+/// 图形字幕的大模型重读交给外部 AI 时的那一条：等任务出识别稿，逐条读、改、写回，再让正在
+/// 放的视频重新加载这份字幕。
+AiPendingItem graphicSubtitleOcrAiPendingItem({
+  required String jobId,
+  required String source,
+}) => AiPendingItem(
+  feature: AiFeature.mangaOcr.storageKey,
+  question:
+      'Wait for this job to finish, then re-read the recognized subtitle '
+      'lines and fix misread characters.',
+  input: <String, Object?>{
+    'subject': <String, Object?>{'jobId': jobId, 'source': source},
+  },
+  writeBack: <Map<String, Object?>>[
+    <String, Object?>{
+      'op': 'video.job.get',
+      'args': <String, Object?>{'id': jobId, 'wait': true},
+    },
+    <String, Object?>{
+      'op': VideoSubtitleTranscriptOps.read.id,
+      'args': <String, Object?>{
+        VideoSubtitleTranscriptOps.transcriptId.name:
+            '<result.transcriptId of the job>',
+      },
+    },
+    <String, Object?>{
+      'op': VideoSubtitleTranscriptOps.write.id,
+      'args': <String, Object?>{
+        VideoSubtitleTranscriptOps.transcriptId.name:
+            '<result.transcriptId of the job>',
+        VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
+        VideoSubtitleTranscriptOps.lines.name: '<list of {id, text}>',
+      },
+    },
+    <String, Object?>{
+      'op': 'video.player.subtitle.select',
+      'args': <String, Object?>{'source': '<result.subtitle of the job>'},
+    },
+  ],
+);
+
 class _VideoPlayerCtl {
   _VideoPlayerCtl(this.context);
 
@@ -265,22 +306,8 @@ class _VideoPlayerCtl {
       ),
     );
     if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
-      final Map<String, Object?> subject = <String, Object?>{
-        'jobId': job.id.toString(),
-        'source': source,
-      };
       AiCallContext.current!.pending.add(
-        AiPendingItem(
-          feature: AiFeature.mangaOcr.storageKey,
-          question:
-              'Wait for this job to finish, then re-read the recognized '
-              'subtitle lines and fix misread characters.',
-          input: <String, Object?>{'subject': subject},
-          writeBack: const <Map<String, Object?>>[
-            <String, Object?>{'op': 'video.subtitle.transcript.get'},
-            <String, Object?>{'op': 'video.subtitle.transcript.set'},
-          ],
-        ),
+        graphicSubtitleOcrAiPendingItem(jobId: job.id.value, source: source),
       );
     }
     return _jobResponse(call, job);

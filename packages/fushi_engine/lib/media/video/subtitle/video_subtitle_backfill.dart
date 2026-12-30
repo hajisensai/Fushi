@@ -23,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAskTarget;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -762,6 +763,31 @@ String sidecarSubtitleExtension(String fileName) {
 const String kAiSubtitleBackfillReorderLogSource =
     'VideoSubtitleBackfill.aiReorder';
 
+/// 挑字幕交给外部 AI 时：给哪个视频挑、怎么换上它选的那条。
+AiAskTarget subtitleBackfillAskTarget(SubtitleBackfillTarget target) =>
+    AiAskTarget(
+      subject: <String, Object?>{
+        'bookUid': target.bookUid,
+        'note':
+            'The first candidate that passed the checks is installed without '
+            'waiting for you. To use another one, undo that installation '
+            'first: a download never overwrites a subtitle with the same name.',
+      },
+      writeBack: <Map<String, Object?>>[
+        <String, Object?>{
+          'op': 'video.subtitle.search',
+          'args': <String, Object?>{
+            'bookUid': target.bookUid,
+            'language': ?target.explicitLanguage,
+          },
+        },
+        const <String, Object?>{
+          'op': 'video.subtitle.download',
+          'args': <String, Object?>{'id': '<candidate id from the search>'},
+        },
+      ],
+    );
+
 /// 给 [VideoSubtitleBackfillService.aiReorder] 用的重排闭包。
 ///
 /// 提供商在**每次调用时**解析（用户改设置不用重建服务）；未指派或 AI 失败都回退
@@ -783,18 +809,20 @@ SubtitleBackfillReorder aiSubtitleBackfillReorder({
       client.close,
     );
     try {
-      final AiRankResult rank = await requestAiSubtitleRank(
-        client: client,
-        provider: provider,
-        candidates: candidates,
-        context: AiSubtitleRankContext(
-          media: target.media,
-          localFileName: target.videoPath.split(RegExp(r'[/\\]')).last,
-          episode: target.media.episode,
-          preferredLanguages: <String>[
-            if (target.contentLanguage?.trim().isNotEmpty == true)
-              target.contentLanguage!,
-          ],
+      final AiRankResult rank = await subtitleBackfillAskTarget(target).run(
+        () => requestAiSubtitleRank(
+          client: client,
+          provider: provider,
+          candidates: candidates,
+          context: AiSubtitleRankContext(
+            media: target.media,
+            localFileName: target.videoPath.split(RegExp(r'[/\\]')).last,
+            episode: target.media.episode,
+            preferredLanguages: <String>[
+              if (target.contentLanguage?.trim().isNotEmpty == true)
+                target.contentLanguage!,
+            ],
+          ),
         ),
       );
       return rank.reorder(candidates);

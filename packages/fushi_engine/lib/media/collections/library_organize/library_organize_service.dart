@@ -104,14 +104,15 @@ class LibraryOrganizeService {
   );
 
   /// 交给外部 AI 时答案写回哪里。
-  static AiAskTarget _askTarget(CollectionShelfDomain domain) => AiAskTarget(
+  static AiAskTarget askTarget(CollectionShelfDomain domain) => AiAskTarget(
     subject: <String, Object?>{'domain': domain.name},
-    writeBack: const <Map<String, Object?>>[
+    writeBack: <Map<String, Object?>>[
       <String, Object?>{
         'op': 'library.map',
-        'args': <String, Object?>{'domain': '<domain>'},
+        // library.map 每个库页一个视图，名字与库页域相同。
+        'args': <String, Object?>{'view': domain.name},
       },
-      <String, Object?>{
+      const <String, Object?>{
         'op': 'library.changes.apply',
         'args': <String, Object?>{
           'changes': '<list of {op, why, ...} with refs from library.map>',
@@ -219,7 +220,7 @@ class LibraryOrganizeService {
             if (chunk == null) continue;
             final AiLibraryOrganizeResponse response;
             try {
-              response = await _askTarget(domain).run(
+              response = await askTarget(domain).run(
                 () => requestAiLibraryOrganize(
                   client: client,
                   provider: useProvider,

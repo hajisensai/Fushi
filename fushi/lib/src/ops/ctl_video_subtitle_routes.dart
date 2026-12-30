@@ -230,7 +230,14 @@ class CtlVideoSubtitleHandlers {
       };
     }
     if (agentProofreads) {
-      AiCallContext.current!.pending.add(_proofreadPending(call, target));
+      AiCallContext.current!.pending.add(
+        subtitleProofreadAiPendingItem(
+          target: target,
+          jobId: job.mirror.id.value,
+          language: language,
+          collectionId: call.optInt('collectionId'),
+        ),
+      );
     }
     if (call.optBool('wait') == true) {
       await job.done;
@@ -250,37 +257,6 @@ class CtlVideoSubtitleHandlers {
       if (proofread) 'frames': frames,
       if (target.missingScrapedData) 'scrapeHint': true,
     };
-  }
-
-  /// 校对交给外部 AI 时的那一条：等转录稿出来再逐句读、改、写回。
-  AiPendingItem _proofreadPending(CtlCall call, AppVideoSubtitleTarget target) {
-    final Map<String, Object?> subject = <String, Object?>{
-      for (final String key in const <String>[
-        'bookUid',
-        'collectionId',
-        'language',
-      ])
-        key: ?call.body[key],
-    };
-    return AiPendingItem(
-      feature: AiFeature.subtitleProofread.storageKey,
-      question:
-          'Wait for this job to finish, then proofread the transcript line by '
-          'line: fix misheard words and names, keep the timing.',
-      input: <String, Object?>{
-        'subject': <String, Object?>{...subject, 'title': target.title},
-        'episodes': <String>[
-          for (final AppVideoSubtitleEpisode e in target.episodes)
-            if (e.bookUid case final String uid) uid,
-        ],
-      },
-      writeBack: <Map<String, Object?>>[
-        for (final String op in aiFeatureAgentPathOf(
-          AiFeature.subtitleProofread,
-        ).ops)
-          <String, Object?>{'op': op, 'args': subject},
-      ],
-    );
   }
 
   /// `language`（`ja` / `zh`，缺省日语）：生成任务的识别语言，也选专名表——日语与
@@ -426,4 +402,91 @@ class CtlVideoSubtitleHandlers {
       ),
     };
   }
+}
+
+/// 校对交给外部 AI 时的那一条：等转录稿出来，定好专名，再逐集逐句读、改、写回。
+AiPendingItem subtitleProofreadAiPendingItem({
+  required AppVideoSubtitleTarget target,
+  required String jobId,
+  required VideoSubtitleLanguage language,
+  required int? collectionId,
+}) {
+  final List<Map<String, Object?>> episodes = _transcriptEpisodes(target);
+  // 只有一集时直接填好；多集的逐集换着填。
+  final Map<String, Object?>? single = episodes.length == 1
+      ? episodes.single
+      : null;
+  final Map<String, Object?> glossaryTarget = <String, Object?>{
+    if (collectionId != null)
+      'collectionId': collectionId
+    else
+      'bookUid': episodes.firstOrNull?['bookUid'],
+    'language': language.tag,
+  };
+  final Map<String, Object?> transcript = <String, Object?>{
+    VideoSubtitleTranscriptOps.bookUid.name:
+        single?['bookUid'] ?? '<bookUid of one of the episodes>',
+    if (episodes.any((Map<String, Object?> e) => e.containsKey('episode')))
+      VideoSubtitleTranscriptOps.episode.name:
+          '<episode of the same item, when it has one>',
+    VideoSubtitleTranscriptOps.language.name: language.tag,
+  };
+  return AiPendingItem(
+    feature: AiFeature.subtitleProofread.storageKey,
+    question:
+        'Wait for this job to finish, then proofread the transcript line by '
+        'line: fix misheard words and names, keep the timing.',
+    input: <String, Object?>{
+      'subject': <String, Object?>{'jobId': jobId, 'title': target.title},
+      'episodes': episodes,
+    },
+    writeBack: <Map<String, Object?>>[
+      <String, Object?>{
+        'op': 'video.job.get',
+        'args': <String, Object?>{'id': jobId, 'wait': true},
+      },
+      <String, Object?>{
+        'op': 'video.subtitle.glossary.get',
+        'args': glossaryTarget,
+      },
+      <String, Object?>{
+        'op': 'video.subtitle.glossary.set',
+        'args': <String, Object?>{
+          ...glossaryTarget,
+          'glossary': '<{entries: [...]}, the full new table>',
+        },
+      },
+      <String, Object?>{
+        'op': VideoSubtitleTranscriptOps.read.id,
+        'args': transcript,
+      },
+      <String, Object?>{
+        'op': VideoSubtitleTranscriptOps.write.id,
+        'args': <String, Object?>{
+          ...transcript,
+          VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
+          VideoSubtitleTranscriptOps.lines.name: '<list of {id, text}>',
+        },
+      },
+    ],
+  );
+}
+
+/// 每一集怎么在字幕稿操作里点名：条目 id；一个条目有多集时另给第几集（从 1 起）。
+List<Map<String, Object?>> _transcriptEpisodes(AppVideoSubtitleTarget target) {
+  final Map<String, int> totals = <String, int>{};
+  for (final AppVideoSubtitleEpisode e in target.episodes) {
+    if (e.bookUid case final String uid) totals[uid] = (totals[uid] ?? 0) + 1;
+  }
+  final Map<String, int> seen = <String, int>{};
+  return <Map<String, Object?>>[
+    for (final AppVideoSubtitleEpisode e in target.episodes)
+      if (e.bookUid case final String uid)
+        <String, Object?>{
+          'bookUid': uid,
+          if (totals[uid]! > 1)
+            'episode': seen.update(uid, (int n) => n + 1, ifAbsent: () => 1),
+          'title': e.title,
+        },
+  ];
 }

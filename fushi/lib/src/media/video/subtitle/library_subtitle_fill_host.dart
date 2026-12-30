@@ -17,7 +17,10 @@ import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart';
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource, loadCuesForSource;
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart'
@@ -177,21 +180,27 @@ class AppLibrarySubtitleFillHost implements LibrarySubtitleFillHost {
           );
       throwIfSubtitleCancelled(cancel);
       if (texts == null) throw const SubtitlePipelineCancelled();
-      final String srt = buildGraphicSubtitleSrt(texts);
-      if (srt.isEmpty) {
+      final List<SrtBlock> cues = graphicSubtitleSrtBlocks(texts);
+      if (cues.isEmpty) {
         throw const SubtitleFillStepFailure('OCR recognized no text');
       }
       final Directory dir = await AppPaths.videoSubtitlesDirectory();
-      await dir.create(recursive: true);
       final String key = sha256
           .convert(utf8.encode('${item.bookUid}|${item.videoPath}'))
           .toString()
           .substring(0, 12);
-      final File out = File(
-        p.join(dir.path, 'graphic-ocr-$key-s$trackIndex.$language.srt'),
-      );
-      await out.writeAsString(srt, flush: true);
-      return SubtitleFillProduct(path: out.path);
+      final ImageSubtitleTranscript written =
+          await ImageSubtitleTranscript.create(
+            subtitlePath: p.join(
+              dir.path,
+              '$kImageSubtitleFilePrefix$key-s$trackIndex.$language.srt',
+            ),
+            cues: cues,
+            bookUid: item.bookUid,
+            videoPath: item.videoPath,
+            streamIndex: trackIndex,
+          );
+      return SubtitleFillProduct(path: written.subtitlePath);
     } on GraphicSubtitleOcrUnavailable catch (e) {
       throw SubtitleFillStepFailure('OCR unavailable: ${e.reason.name}');
     } finally {

@@ -439,7 +439,7 @@ class AiMediaLinkJudge implements MediaLinkJudge {
   AiMediaLinkJudge({required this.client, required this.provider, this.cache});
 
   /// 这一批各对的端点（提示词里只有序号）与写回操作。
-  static AiAskTarget _askTarget(List<MediaLinkCandidate> batch) {
+  static AiAskTarget askTarget(List<MediaLinkCandidate> batch) {
     String wire(MediaLinkEndpoint e) => '${e.kind.dbValue}:${e.key}';
     return AiAskTarget(
       subject: <String, Object?>{
@@ -516,7 +516,7 @@ class AiMediaLinkJudge implements MediaLinkJudge {
       ];
       final String reply;
       try {
-        reply = await _askTarget(batch).run(
+        reply = await askTarget(batch).run(
           () => client.complete(
             provider: provider,
             messages: <AiChatMessage>[

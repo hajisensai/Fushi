@@ -1016,7 +1016,7 @@ class LibraryCurator {
       final Map<String, Object?> seasons = _map(work['seasons']);
       final List<AiVideoPlacementAnswer> answers;
       try {
-        answers = await _placementAskTarget(workId, byKey).run(
+        answers = await placementAskTarget(workId, byKey).run(
           () => judge(
             AiVideoPlacementQuery(
               workTitle: '${work['title'] ?? ''}',
@@ -1484,7 +1484,7 @@ class LibraryCurator {
 
   // ── 交给外部 AI 时：问的是哪一项、答案写回哪里 ─────────────────────
 
-  static AiAskTarget _placementAskTarget(
+  static AiAskTarget placementAskTarget(
     String workId,
     Map<String, Map<String, Object?>> byKey,
   ) => AiAskTarget(
@@ -1523,7 +1523,7 @@ class LibraryCurator {
     ],
   );
 
-  static AiAskTarget _bookAskTarget(
+  static AiAskTarget bookAskTarget(
     LibraryCurateBookUnit unit,
     List<Map<String, Object?>> candidates,
   ) => AiAskTarget(
@@ -1554,7 +1554,7 @@ class LibraryCurator {
     ],
   );
 
-  static AiAskTarget _gameAskTarget(LibraryCurateGameUnit game) => AiAskTarget(
+  static AiAskTarget gameAskTarget(LibraryCurateGameUnit game) => AiAskTarget(
     subject: <String, Object?>{'id': game.id, 'title': game.title},
     writeBack: <Map<String, Object?>>[
       <String, Object?>{
@@ -1708,7 +1708,7 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await _bookAskTarget(
+          decision = await bookAskTarget(
             unit,
             candidates,
           ).run(() => decide(_bookQuery(unit, candidates)));
@@ -2147,7 +2147,7 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await _gameAskTarget(
+          decision = await gameAskTarget(
             game,
           ).run(() => decide(_gameQuery(game, candidates)));
         } on Object catch (error, stack) {
