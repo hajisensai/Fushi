@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T14:01:52Z",
+ "generatedAt": "2026-12-30T14:07:18Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "afc7e362a89de2eca0a0f9c2e243534771cb7a87",
-  "seq": 40608
+  "sha": "666cdfde455976fdef79f5c9b5221861aa6f3483",
+  "seq": 40611
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "afc7e362a89de2eca0a0f9c2e243534771cb7a87",
-  "headSeq": 40608,
+  "headSha": "666cdfde455976fdef79f5c9b5221861aa6f3483",
+  "headSeq": 40611,
   "prs": [
+   6018,
    6017,
    6016,
    6011,
@@ -242,6 +243,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "666cdfde455976fdef79f5c9b5221861aa6f3483",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 3c182b412 [skip ci]"
+   },
    {
     "sha": "1fae8bda78d1fa10811346bb6fd18b089c21bf36",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 72d38dbc1 [skip ci]"
@@ -446,6 +451,15 @@
    "mergedAt": "2026-12-30T13:58:21Z",
    "additions": 165,
    "deletions": 59,
+   "labels": []
+  },
+  "6018": {
+   "number": 6018,
+   "title": "反馈与拍板台脚本：编号以 -- 开头时不再当成参数",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T14:04:04Z",
+   "additions": 50,
+   "deletions": 29,
    "labels": []
   }
  }
