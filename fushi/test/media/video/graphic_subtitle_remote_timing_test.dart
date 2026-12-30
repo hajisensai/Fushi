@@ -760,6 +760,16 @@ void main() {
       }
     });
 
+    List<FileSystemEntity> sessionChildren() {
+      final String sessionPath = scratchSessionDirectory().path;
+      return scratchRoot
+          .listSync(recursive: true)
+          .where(
+            (FileSystemEntity e) => p.equals(p.dirname(e.path), sessionPath),
+          )
+          .toList();
+    }
+
     test('互联 host：给 host 整轨来源（按 host 流号 + 集下标下载），独占会话目录且放下即整删', () async {
       final _FakeInterconnectClient client = _FakeInterconnectClient();
       final GraphicSubtitleTimingInput? input =
@@ -791,7 +801,7 @@ void main() {
       expect(files.header!.readAsStringSync(), '{"codec":"hdmv_pgs_subtitle"}');
       host.release();
       expect(workDir.existsSync(), isFalse, reason: '最后一个持有者放下时连目录一起删');
-      expect(scratchSessionDirectory().listSync(), isEmpty);
+      expect(sessionChildren(), isEmpty);
     });
 
     test('轨头取不到（PGS 无轨头 / host 404）→ 只交载荷，放下连目录一起删', () async {
@@ -828,7 +838,7 @@ void main() {
               as GraphicSubtitleTimingHostTrack;
       expect(await host.retain(), isNull);
       host.release();
-      expect(scratchSessionDirectory().listSync(), isEmpty);
+      expect(sessionChildren(), isEmpty);
 
       final _FakeInterconnectClient emptyClient = _FakeInterconnectClient()
         ..skipWriteTrack = true;
@@ -843,7 +853,7 @@ void main() {
               as GraphicSubtitleTimingHostTrack;
       expect(await emptyHost.retain(), isNull);
       emptyHost.release();
-      expect(scratchSessionDirectory().listSync(), isEmpty);
+      expect(sessionChildren(), isEmpty);
     });
 
     test('并发两次下载同一条轨：各占独立会话目录、互不截断且各自放下互不影响（BUG-5824）', () async {
@@ -903,7 +913,7 @@ void main() {
       // 第二份再放下：连目录一起清光。
       second.release();
       expect(secondDir.existsSync(), isFalse);
-      expect(scratchSessionDirectory().listSync(), isEmpty);
+      expect(sessionChildren(), isEmpty);
     });
 
     test('媒体服务器 / URL 流（无整轨回传能力）→ null，交播放器按流地址抽取', () {
