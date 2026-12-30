@@ -46,11 +46,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5893 条。点号进各自文件。
+> 共 5895 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6933](bugs/BUG-6933-lyric-visualizer-wall-clock-frames.md) | ✅ | ✅ | 全屏歌词动画按墙钟推进，与出帧时间对不上 |
 | [BUG-6932](bugs/BUG-6932-cloud-batch-outlives-session.md) | ✅ | ✅ | 云机上会话已经断开，批次还照跑 |
+| [BUG-6931](bugs/BUG-6931-popup-settings-chip-touch-width.md) | ✅ | ✅ | 弹窗设置面板里的短名按钮块触屏命中区不足 44 |
 | [BUG-6930](bugs/BUG-6930-develop-batch1-leftover-reds.md) | 🚧 | 🚧 | 2026-12-30 第一批集成合入后 develop 自己还红的几处，所有 PR 的 CI 必红 |
 | [BUG-6929](bugs/BUG-6929-dead-scheduler-trial-holds-node.md) | ✅ | ✅ | 调度器退出后，它派出的「试跑批」还占着云机两小时，健康的机器没人用 |
 | [BUG-6923](bugs/BUG-6923-cloud-push-promisor-lookup.md) | ✅ | ✅ | 推快照给云机前在部分克隆里问「有没有这个提交」，一问一分多钟，被当成推送卡住杀掉 |
