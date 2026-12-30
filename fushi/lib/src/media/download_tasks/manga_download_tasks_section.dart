@@ -21,8 +21,6 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/download_tasks/download_task_detail_view.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 「下载」页任务 tab 的漫画分区：读 `manga_download_jobs`（在线章节 +

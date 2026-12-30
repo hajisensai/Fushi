@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart' show FavoriteSentence;
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show readingRestartsOnOpen, shelfReadFraction;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -41,6 +43,34 @@ class BookDetailSnapshot {
     this.completed = false,
   });
 
+  /// 从书架条目的 [position] / [duration] 取：标过读完（[markedRead]）但保存位置在中间
+  /// 的书正在重读，按在读显示、主按钮接着读。
+  factory BookDetailSnapshot.fromShelf({
+    required String title,
+    required bool markedRead,
+    required int position,
+    required int duration,
+    String? author,
+    ImageProvider? cover,
+  }) {
+    final bool completed = readingRestartsOnOpen(
+      completed: markedRead,
+      position: position,
+      duration: duration,
+    );
+    return BookDetailSnapshot(
+      title: title,
+      author: author,
+      cover: cover,
+      progress: shelfReadFraction(
+        completed: completed,
+        position: position,
+        duration: duration,
+      ),
+      completed: completed,
+    );
+  }
+
   /// 显示名（已应用改名覆盖）。
   final String title;
   final String? author;
@@ -50,6 +80,8 @@ class BookDetailSnapshot {
 
   /// 阅读进度 0..1（与书卡副行同一个口径）。
   final double progress;
+
+  /// 读完了，且没有正在重读（[readingRestartsOnOpen]）：主按钮写「重读」、从头开。
   final bool completed;
 
   /// 打开过（有进度且未读完）：主按钮写「继续阅读」。

@@ -8,6 +8,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/download_tasks/apple/apple_download_task_slice.dart';
 import 'package:fushi/src/media/download_tasks/download_batch.dart';
 import 'package:fushi/src/media/download_tasks/download_batch_failures_dialog.dart';
+import 'package:fushi/src/media/download_tasks/download_page_skin.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/media/download_tasks/download_task_clear_completed_confirm.dart';
 import 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart';
@@ -16,7 +17,7 @@ import 'package:fushi/src/media/download_tasks/download_task_groups.dart';
 import 'package:fushi/src/pages/shared/fushi_header_search_keys.dart'
     show FushiSearchFocusKeys;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/browse_rail.dart';
@@ -35,8 +36,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
     show FushiButtonSize;
-import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
-    show FushiShellTitleScope;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -895,7 +894,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
   Widget _buildGroupHeader(MapEntry<String, List<DownloadTaskEntry>> group) {
     final String key = '${_grouping.name}:${group.key}';
     final bool expanded = _groupExpanded(key);
-    final bool apple = isGlassDesign(context);
+    final DownloadPageSkin skin = DownloadPageSkin.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final (String, VoidCallback)? action = _groupAction(group.value);
     final bool summarized = _grouping != DownloadTaskGrouping.status;
@@ -906,9 +905,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
               null)
             task,
     ];
-    final double inset = apple
-        ? FushiAppleMetrics.of(context).rowHorizontal
-        : kDownloadTaskRowInset;
+    final double inset = skin.rowInset(context);
     final Widget title = Row(
       children: <Widget>[
         Flexible(
@@ -942,7 +939,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
       ],
     );
     return Padding(
-      padding: EdgeInsets.only(top: apple ? 22 : 20, bottom: apple ? 6 : 0),
+      padding: skin.groupHeaderPadding,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           // 窄屏（或字号放大）放不下「标题 + 汇总 + 删除」一行：汇总另起一行。
@@ -1011,12 +1008,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
                     ),
                   ),
                 ),
-              if (!apple)
-                const FushiDividerControl(
-                  height: 1,
-                  indent: kDownloadTaskRowInset,
-                  endIndent: kDownloadTaskRowInset,
-                ),
+              ?skin.groupHeaderRule(),
             ],
           );
         },
@@ -1116,28 +1108,14 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
       child: Builder(builder: task.builder),
     );
     final Widget row = _selectionMode ? _selectableRow(task, card) : card;
-    if (isGlassDesign(context)) {
-      return AppleDownloadTaskSlice(
-        key: ValueKey<String>('download-task-slice-${task.id}'),
-        index: index,
-        count: count,
-        leading: _leadingSwipe(task),
-        trailing: _trailingSwipe(task),
-        separatorIndent: FushiAppleMetrics.of(context).rowHorizontal + 42 + 14,
-        child: row,
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (index > 0)
-          const FushiDividerControl(
-            height: 1,
-            indent: kDownloadTaskRowInset,
-            endIndent: kDownloadTaskRowInset,
-          ),
-        row,
-      ],
+    return DownloadPageSkin.of(context).taskRow(
+      context,
+      key: ValueKey<String>('download-task-slice-${task.id}'),
+      index: index,
+      count: count,
+      leading: _leadingSwipe(task),
+      trailing: _trailingSwipe(task),
+      child: row,
     );
   }
 
@@ -1291,12 +1269,12 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
         final DownloadTaskEntry? panel = _panelFits && !_selectionMode
             ? _entryOf(_openId)
             : null;
+        final List<BrowseRailSection> rail = _railSections(matched);
         return BrowseRailScaffold(
           focusIdPrefix: 'download-task',
-          // 面板开着时左栏收起，地方让给列表与详情；Apple 的分段在列表上方，不挤。
-          sections: panel != null && !isGlassDesign(context)
-              ? const <BrowseRailSection>[]
-              : _railSections(matched),
+          sections: panel == null
+              ? rail
+              : DownloadPageSkin.of(context).railBesidePanel(rail),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -1394,11 +1372,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
           : width < 880 || besidePanel
           ? DownloadTaskColumns.medium
           : DownloadTaskColumns.full;
-      // 平铺行自带内缩（悬停 / 选中底比文字宽出一截）；列表页边相应少给，文字仍与
-      // 搜索框左缘对齐。
-      final double rowPage = isGlassDesign(context)
-          ? page
-          : math.max(0, page - kDownloadTaskRowInset);
+      final double rowPage = DownloadPageSkin.of(context).listMargin(page);
       Widget rowAt(BuildContext context, int index) {
         final (Object row, int position, int count) = rows[index];
         if (row is DownloadTaskEntry) {
@@ -1528,7 +1502,8 @@ class _DownloadTaskDetailPage extends StatefulWidget {
       _DownloadTaskDetailPageState();
 }
 
-class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage> {
+class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage>
+    with StateResourceScope<_DownloadTaskDetailPage> {
   double? _windowWidth;
 
   @override
@@ -1538,9 +1513,7 @@ class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage> {
     final bool changed = _windowWidth != null && _windowWidth != width;
     _windowWidth = width;
     if (!changed) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onWindowWidth(width);
-    });
+    schedulePostFrame((_) => widget.onWindowWidth(width));
   }
 
   @override

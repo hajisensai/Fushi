@@ -275,43 +275,72 @@ Future<Map<String, SubscriptionSeasonFacts>> loadSubscriptionSeasonFacts(
   FushiDatabase database,
   List<VideoDownloadSubscriptionRow> subscriptions,
 ) async {
+  final List<VideoDownloadSubscriptionRow> shows =
+      <VideoDownloadSubscriptionRow>[
+        for (final VideoDownloadSubscriptionRow subscription in subscriptions)
+          if (subscription.mediaKind != 'movie') subscription,
+      ];
+  ({String provider, String externalId})? identityOf(
+    VideoDownloadSubscriptionRow subscription,
+  ) => switch ((subscription.metadataProvider, subscription.externalId)) {
+    (final String provider, final String externalId) => (
+      provider: provider,
+      externalId: externalId,
+    ),
+    _ => null,
+  };
+  final Map<({String provider, String externalId}), VideoMetadataWorkRow>
+  byIdentity = await database.getVideoMetadataWorksByProviderIdentities(
+    <({String provider, String externalId})>[
+      for (final VideoDownloadSubscriptionRow subscription in shows)
+        ?identityOf(subscription),
+    ],
+  );
+  final Map<int, VideoMetadataWorkRow> byCollection =
+      <int, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow work
+            in await database.getVideoMetadataWorksFor(
+              collectionIds: <int>{
+                for (final VideoDownloadSubscriptionRow subscription in shows)
+                  ?subscription.collectionId,
+              },
+              bookUids: const <String>[],
+            ))
+          if (work.collectionId case final int collectionId) collectionId: work,
+      };
+  final Map<String, int> workIds = <String, int>{
+    for (final VideoDownloadSubscriptionRow subscription in shows)
+      if (byIdentity[identityOf(subscription)] ??
+              byCollection[subscription.collectionId]
+          case final VideoMetadataWorkRow work)
+        subscription.subscriptionId: work.id,
+  };
+  final Map<int, List<VideoMetadataSeasonEpisodes>> seasonsByWork =
+      await database.getVideoMetadataSeasonsWithEpisodesOfWorks(
+        workIds.values.toSet(),
+      );
   final Map<String, SubscriptionSeasonFacts> out =
       <String, SubscriptionSeasonFacts>{};
-  for (final VideoDownloadSubscriptionRow subscription in subscriptions) {
-    if (subscription.mediaKind == 'movie') continue;
-    VideoMetadataWorkRow? work;
-    if ((subscription.metadataProvider, subscription.externalId) case (
-      final String provider,
-      final String externalId,
-    )) {
-      work = await database.getVideoMetadataWorkByProviderIdentity(
-        provider: provider,
-        externalId: externalId,
-      );
-    }
-    if (work == null) {
-      if (subscription.collectionId case final int collectionId) {
-        work = await database.getVideoMetadataWorkByCollection(collectionId);
-      }
-    }
-    if (work == null) continue;
+  for (final VideoDownloadSubscriptionRow subscription in shows) {
     final int seasonNumber = subscription.season ?? 1;
-    for (final VideoMetadataSeasonRow season
-        in await database.getVideoMetadataSeasons(work.id)) {
-      if (season.seasonNumber != seasonNumber) continue;
-      out[subscription.subscriptionId] = SubscriptionSeasonFacts(
-        episodeCount: season.episodeCount,
-        episodes: <int, SubscriptionEpisodeFact>{
-          for (final VideoMetadataEpisodeRow episode
-              in await database.getVideoMetadataEpisodes(season.id))
-            episode.episodeNumber: SubscriptionEpisodeFact(
-              airDate: episode.airDate,
-              inLibrary: episode.bookUid != null,
-            ),
-        },
-      );
-      break;
-    }
+    final VideoMetadataSeasonEpisodes? match =
+        seasonsByWork[workIds[subscription.subscriptionId]]
+            ?.where(
+              (VideoMetadataSeasonEpisodes s) =>
+                  s.season.seasonNumber == seasonNumber,
+            )
+            .firstOrNull;
+    if (match == null) continue;
+    out[subscription.subscriptionId] = SubscriptionSeasonFacts(
+      episodeCount: match.season.episodeCount,
+      episodes: <int, SubscriptionEpisodeFact>{
+        for (final VideoMetadataEpisodeRow episode in match.episodes)
+          episode.episodeNumber: SubscriptionEpisodeFact(
+            airDate: episode.airDate,
+            inLibrary: episode.bookUid != null,
+          ),
+      },
+    );
   }
   return out;
 }

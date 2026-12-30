@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -193,6 +194,32 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('条目行：右键走上下文菜单绑定，不抢普通点击', (WidgetTester tester) async {
+    int menus = 0;
+    int taps = 0;
+    await pumpBrowseShell(
+      tester,
+      ListView(
+        children: <Widget>[
+          WorkItemRow(
+            title: 'Chapter title',
+            onTap: () => taps++,
+            onSecondaryTap: () => menus++,
+          ),
+        ],
+      ),
+      size: const Size(900, 600),
+    );
+    await tester.tap(find.text('Chapter title'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(menus, 1);
+    expect(taps, 0);
+    await tester.tap(find.text('Chapter title'));
+    await tester.pumpAndSettle();
+    expect(menus, 1);
+    expect(taps, 1);
+  });
 
   testWidgets('下载范围：数量相同的项只留一个，按钮写明数量并交出选中的那批', (WidgetTester tester) async {
     final List<List<int>> requested = <List<int>>[];

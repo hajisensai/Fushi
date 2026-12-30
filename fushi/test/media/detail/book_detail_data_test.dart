@@ -125,6 +125,76 @@ void main() {
     );
   });
 
+  test('页清单读不出来只缺「读过的页」，其余照常', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.prefsCore.load();
+    final Directory dir = Directory.systemTemp.createTempSync('book_detail_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: 'k',
+        title: '漫画 1',
+        epubPath: 'manga.json',
+        extractDir: rootRegistry.toStored(dir.path),
+        chapterCount: 10,
+        chaptersJson: '[]',
+        importedAt: 1,
+        format: const Value<String>('manga'),
+        uid: const Value<String>('u'),
+      ),
+    );
+    await ReaderProgressStore(db).commit(
+      const LocalProgressWrite(
+        bookUid: 'u',
+        sectionIndex: 3,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(0),
+      ),
+    );
+    Future<BookDetailExtras> load() =>
+        loadBookDetailExtras(db, bookKey: 'k', title: '漫画 1');
+    final BookDetailExtras missing = await load();
+    expect(missing.readPages, isNull);
+    expect(missing.currentPage, 4);
+
+    File(p.join(dir.path, 'manga.json')).writeAsStringSync('{');
+    final BookDetailExtras broken = await load();
+    expect(broken.readPages, isNull);
+    expect(broken.currentPage, 4);
+  });
+
+  test('只剩配对登记行的书也算有有声书', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.prefsCore.load();
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: 'n',
+        title: '小说',
+        epubPath: 'n.epub',
+        extractDir: rootRegistry.toStored('/books/n'),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+        uid: const Value<String>('nu'),
+      ),
+    );
+    Future<BookDetailExtras> load() =>
+        loadBookDetailExtras(db, bookKey: 'n', title: '小说');
+    expect((await load()).hasAudio, isFalse);
+    await SrtBookRepository(db).save(
+      SrtBook()
+        ..uid = 'srtbook_epub_n'
+        ..title = '小说'
+        ..srtPath = '/src/align.srt'
+        ..importedAt = 1
+        ..bookKey = 'n',
+    );
+    expect(await db.getAudiobookByBookKey('n'), isNull);
+    expect((await load()).hasAudio, isTrue);
+  });
+
   test('小说与漫画的动作同序同图标，漫画只多「识别文字」「OCR 设置」', () {
     final BookDetailActionHandler h = BookDetailActionHandler(() {});
     List<MediaDetailMenuItem> table(BookDetailKind kind) {

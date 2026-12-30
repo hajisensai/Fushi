@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/utils/components/browse_rail.dart'
     show BrowseRailScaffold, kBrowseRailBreakpoint;
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
+import 'package:fushi/src/media/download_tasks/download_page_skin.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart'
     show mokuroMoeSourceTally;
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
@@ -89,8 +90,6 @@ import 'package:fushi/src/utils/adaptive/apple_sidebar_library_host.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -922,23 +921,24 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             final bool onDownloads = current == BrowseTab.downloads;
             // 扩展的「扩展仓库」不在顶栏：它和导入 APK 一起排在扩展目录批量安装那一行
             // （2026-10-25 用户拍板，顶栏那颗无字图标与正文按钮重复）。
-            final List<Widget> actions = <Widget>[
-              // Apple 的「添加任务」与设置都在导航栏；其它外观宽屏时它们在列表的搜索行。
-              if (onDownloads && isGlassDesign(context))
-                FushiIconButton(
-                  key: const ValueKey<String>('download-task-add'),
-                  icon: FushiIcons.add,
-                  tooltip: t.download_task_add,
-                  onTap: _openManualTaskDialog,
-                ),
-              if (onDownloads && (narrow || isGlassDesign(context)))
-                FushiIconButton(
-                  key: const ValueKey<String>('browse-download-settings'),
-                  icon: Icons.settings_outlined,
-                  tooltip: t.download_settings,
-                  onTap: _openDownloadSettings,
-                ),
-            ];
+            // 哪些动作在导航栏、哪些在列表的搜索行由 [DownloadPageSkin] 定。
+            final List<Widget> actions = !onDownloads
+                ? const <Widget>[]
+                : DownloadPageSkin.of(context).shellActions(
+                    narrow: narrow,
+                    add: FushiIconButton(
+                      key: const ValueKey<String>('download-task-add'),
+                      icon: FushiIcons.add,
+                      tooltip: t.download_task_add,
+                      onTap: _openManualTaskDialog,
+                    ),
+                    settings: FushiIconButton(
+                      key: const ValueKey<String>('browse-download-settings'),
+                      icon: Icons.settings_outlined,
+                      tooltip: t.download_settings,
+                      onTap: _openDownloadSettings,
+                    ),
+                  );
             if (actions.isEmpty) {
               _actionsSlot.release(this);
             } else {

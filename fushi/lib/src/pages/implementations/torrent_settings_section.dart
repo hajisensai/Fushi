@@ -25,14 +25,13 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, usesAppleContentLayer;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleRow, settingsAppleRowInset;
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -607,7 +606,6 @@ class _TorrentSettingsSectionState
       hintText: hint ?? '0',
       onChanged: onChanged,
     );
-    final bool apple = usesAppleContentLayer(context);
     // 墨水屏的输入框自带边框与软键盘按钮，同宽就只剩半个占位字。
     final double width = isEinkTheme(context)
         ? kTorrentNumberFieldWidth + 48
@@ -615,12 +613,20 @@ class _TorrentSettingsSectionState
     return SettingsSearchTarget(
       key: ValueKey<String>(id),
       id: id,
-      child: AdaptiveSettingsRow(
-        title: label,
-        subtitle: subtitle,
-        controlBelow: apple,
-        trailingWidth: width,
-        trailing: apple ? field : SizedBox(width: width, child: field),
+      child: FushiContentSkinSwitch(
+        apple: (_) => AdaptiveSettingsRow(
+          title: label,
+          subtitle: subtitle,
+          controlBelow: true,
+          trailingWidth: width,
+          trailing: field,
+        ),
+        material: (_) => AdaptiveSettingsRow(
+          title: label,
+          subtitle: subtitle,
+          trailingWidth: width,
+          trailing: SizedBox(width: width, child: field),
+        ),
       ),
     );
   }

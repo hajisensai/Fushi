@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
@@ -238,6 +236,34 @@ void main() {
     await tester.pump();
     expect(sections, <int>[0]);
     expect(opens, 0);
+  });
+
+  testWidgets('标过读完但保存位置在中间：主按钮续读，不从头盖掉', (WidgetTester tester) async {
+    final List<int> sections = <int>[];
+    int opens = 0;
+    await pump(
+      tester,
+      detail: ItemScrapeDetail.empty,
+      snapshot: BookDetailSnapshot.fromShelf(
+        title: '魔女之旅 1',
+        markedRead: true,
+        position: 4600,
+        duration: 10000,
+      ),
+      onOpen: () async => opens++,
+      onOpenSection: (int s) async => sections.add(s),
+    );
+    final Finder open = find.byKey(const ValueKey<String>('book-detail-open'));
+    expect(
+      find.descendant(of: open, matching: find.text(t.book_continue_reading)),
+      findsWidgets,
+    );
+    expect(find.text(t.book_detail_read_again), findsNothing);
+    expect(find.text(t.book_read_progress(percent: 46)), findsOneWidget);
+    await tester.tap(open);
+    await tester.pump();
+    expect(opens, 1);
+    expect(sections, isEmpty);
   });
 
   const BookDetailExtras extras = BookDetailExtras(

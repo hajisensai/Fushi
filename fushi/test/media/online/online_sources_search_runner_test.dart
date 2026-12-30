@@ -29,7 +29,7 @@ void main() {
     final List<OnlineSearchRun<_FakeSession>> runs =
         <OnlineSearchRun<_FakeSession>>[
           _run('Good', <String>['a', 'b']),
-          _run('Bad', const <String>[], error: StateError('down')),
+          _run('Bad', const <String>[], error: const FormatException('down')),
           _run('Nothing', const <String>[]),
         ];
     final List<String> updated = <String>[];
@@ -49,7 +49,7 @@ void main() {
       ],
     );
     expect(runs[0].items, <String>['a', 'b']);
-    expect(runs[1].error, isStateError);
+    expect(runs[1].error, isFormatException);
     expect(updated, unorderedEquals(<String>['Good', 'Bad', 'Nothing']));
   });
 
@@ -156,7 +156,7 @@ void main() {
 OnlineSearchRun<_FakeSession> _run(
   String name,
   List<String> items, {
-  Object? error,
+  Exception? error,
   void Function()? onFetch,
 }) => OnlineSearchRun<_FakeSession>(
   session: _FakeSession(items, error: error, onFetch: onFetch),
@@ -167,7 +167,7 @@ class _FakeSession extends Fake implements OnlineSourceSession<String> {
   _FakeSession(this.items, {this.error, this.onFetch});
 
   final List<String> items;
-  final Object? error;
+  final Exception? error;
   final void Function()? onFetch;
   int fetches = 0;
 
@@ -181,7 +181,7 @@ class _FakeSession extends Fake implements OnlineSourceSession<String> {
   ) async {
     fetches++;
     onFetch?.call();
-    if (error case final Object error) throw error;
+    if (error case final Exception error) throw error;
     return (items: items, hasNextPage: false);
   }
 }

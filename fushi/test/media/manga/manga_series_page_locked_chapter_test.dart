@@ -27,7 +27,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 import '../../helpers/test_platform_services.dart';
-import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/pump_until_state.dart';
 

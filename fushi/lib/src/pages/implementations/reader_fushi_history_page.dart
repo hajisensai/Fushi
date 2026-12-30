@@ -5140,12 +5140,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         final String? bookKey = _parseBookKey(it.mediaIdentifier);
         final bool completed =
             bookKey != null && _completedBookKeys.contains(bookKey);
-        return BookDetailSnapshot(
+        return BookDetailSnapshot.fromShelf(
           title: mediaSource.getDisplayTitleFromMediaItem(it),
           author: it.author,
           cover: _bookDetailCover(it),
-          progress: _itemReadFraction(it, completed: completed),
-          completed: completed,
+          position: it.position,
+          duration: it.duration,
+          markedRead: completed,
         );
       },
       loadDetail: () async {
@@ -5193,12 +5194,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         final MediaItem srtItem = _srtBookMediaItem(b);
         final bool completed =
             b.bookKey.isNotEmpty && _completedBookKeys.contains(b.bookKey);
-        return BookDetailSnapshot(
+        return BookDetailSnapshot.fromShelf(
           title: mediaSource.getDisplayTitleFromMediaItem(srtItem),
           author: srtItem.author,
           cover: _bookDetailCover(srtItem),
-          progress: _itemReadFraction(srtItem, completed: completed),
-          completed: completed,
+          position: srtItem.position,
+          duration: srtItem.duration,
+          markedRead: completed,
         );
       },
       loadDetail: () async {

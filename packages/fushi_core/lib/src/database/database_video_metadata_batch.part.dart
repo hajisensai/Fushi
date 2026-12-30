@@ -163,21 +163,96 @@ mixin _FushiDbVideoMetadataBatch
   /// 作品 [workId] 的各季与每季的分集，季按季号、集按集号。
   Future<List<VideoMetadataSeasonEpisodes>> getVideoMetadataSeasonsWithEpisodes(
     int workId,
-  ) async {
-    final List<VideoMetadataSeasonRow> seasons =
-        (await _seasonsOfWorks(<int>[workId]))[workId] ??
-        const <VideoMetadataSeasonRow>[];
+  ) async =>
+      (await getVideoMetadataSeasonsWithEpisodesOfWorks(<int>[
+        workId,
+      ]))[workId] ??
+      const <VideoMetadataSeasonEpisodes>[];
+
+  /// [getVideoMetadataSeasonsWithEpisodes] 的批量版：语句数与 [workIds] 多少无关，没有季的
+  /// 作品不在表里。
+  Future<Map<int, List<VideoMetadataSeasonEpisodes>>>
+  getVideoMetadataSeasonsWithEpisodesOfWorks(Iterable<int> workIds) async {
+    final Map<int, List<VideoMetadataSeasonRow>> seasons =
+        await _seasonsOfWorks(workIds);
     final Map<int, List<VideoMetadataEpisodeRow>> episodes =
         await _episodesOfSeasons(<int>[
-          for (final VideoMetadataSeasonRow season in seasons) season.id,
+          for (final List<VideoMetadataSeasonRow> ofWork in seasons.values)
+            for (final VideoMetadataSeasonRow season in ofWork) season.id,
         ]);
-    return <VideoMetadataSeasonEpisodes>[
-      for (final VideoMetadataSeasonRow season in seasons)
-        (
-          season: season,
-          episodes: episodes[season.id] ?? const <VideoMetadataEpisodeRow>[],
-        ),
-    ];
+    return <int, List<VideoMetadataSeasonEpisodes>>{
+      for (final MapEntry<int, List<VideoMetadataSeasonRow>> e
+          in seasons.entries)
+        e.key: <VideoMetadataSeasonEpisodes>[
+          for (final VideoMetadataSeasonRow season in e.value)
+            (
+              season: season,
+              episodes:
+                  episodes[season.id] ?? const <VideoMetadataEpisodeRow>[],
+            ),
+        ],
+    };
+  }
+
+  /// [identities] 各自认得出的作品（同 `getVideoMetadataWorkByProviderIdentity`：只看作品级
+  /// 身份，主身份优先），按身份索引；认不出的不在表里。
+  Future<Map<({String provider, String externalId}), VideoMetadataWorkRow>>
+  getVideoMetadataWorksByProviderIdentities(
+    Iterable<({String provider, String externalId})> identities,
+  ) async {
+    final Set<({String provider, String externalId})> wanted = identities
+        .toSet();
+    if (wanted.isEmpty) {
+      return const <
+        ({String provider, String externalId}),
+        VideoMetadataWorkRow
+      >{};
+    }
+    final List<VideoMetadataProviderIdentityRow> rows =
+        await (select(videoMetadataProviderIdentities)
+              ..where(
+                ($VideoMetadataProviderIdentitiesTable t) =>
+                    t.workId.isNotNull() &
+                    t.externalId.isInKeys(<String>{
+                      for (final ({String provider, String externalId}) i
+                          in wanted)
+                        i.externalId,
+                    }),
+              )
+              ..orderBy(
+                <OrderingTerm Function($VideoMetadataProviderIdentitiesTable)>[
+                  ($VideoMetadataProviderIdentitiesTable t) =>
+                      OrderingTerm.desc(t.isPrimary),
+                  ($VideoMetadataProviderIdentitiesTable t) =>
+                      OrderingTerm(expression: t.identityKey),
+                ],
+              ))
+            .get();
+    final Map<({String provider, String externalId}), int> workIds =
+        <({String provider, String externalId}), int>{};
+    for (final VideoMetadataProviderIdentityRow row in rows) {
+      final ({String provider, String externalId}) identity = (
+        provider: row.provider,
+        externalId: row.externalId,
+      );
+      if (wanted.contains(identity)) {
+        workIds.putIfAbsent(identity, () => row.workId!);
+      }
+    }
+    final Map<int, VideoMetadataWorkRow> works = <int, VideoMetadataWorkRow>{
+      if (workIds.isNotEmpty)
+        for (final VideoMetadataWorkRow work
+            in await (select(videoMetadataWorks)..where(
+                  ($VideoMetadataWorksTable t) => t.id.isInKeys(workIds.values),
+                ))
+                .get())
+          work.id: work,
+    };
+    return <({String provider, String externalId}), VideoMetadataWorkRow>{
+      for (final MapEntry<({String provider, String externalId}), int> e
+          in workIds.entries)
+        e.key: ?works[e.value],
+    };
   }
 
   /// [workIds] 各自的 provider 身份，组内主身份在前、其余按 provider

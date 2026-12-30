@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/download_tasks/apple/apple_download_task_slice.dart';
+import 'package:fushi/src/media/download_tasks/download_page_skin.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskCoverThumb;
 import 'package:fushi/src/media/downloads/subscription_episodes.dart';
@@ -24,7 +25,7 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ContextMenuTrigger;
 import 'package:fushi/src/sync/app_download_host.dart' show AppSubscriptionHost;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/browse_rail.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -43,8 +44,6 @@ import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
-    show FushiShellTitleScope;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -733,10 +732,7 @@ class _VideoDownloadSubscriptionsViewState
     final bool anyEnabled = widget.subscriptions.any(
       (VideoDownloadSubscriptionRow row) => row.enabled,
     );
-    // Apple 外壳的导航栏已经有设置，页内不重复。
-    final bool shellTools =
-        isGlassDesign(context) &&
-        FushiShellTitleScope.maybeActionsSlotOf(context) != null;
+    final DownloadPageSkin skin = DownloadPageSkin.of(context);
     final Widget checkIcon = widget.checkingAll
         ? const SizedBox.square(
             dimension: 18,
@@ -771,15 +767,16 @@ class _VideoDownloadSubscriptionsViewState
             icon: checkIcon,
             label: Text(t.download_subscription_check_all, maxLines: 1),
           ),
-          if (widget.onOpenSettings != null && !shellTools) ...<Widget>[
-            const SizedBox(width: 4),
-            FushiIconButton(
-              key: const ValueKey<String>('browse-download-settings'),
-              tooltip: t.download_settings,
-              icon: FushiIcons.settings,
-              onTap: widget.onOpenSettings,
-            ),
-          ],
+          if (widget.onOpenSettings != null)
+            ...skin.pageTools(context, <Widget>[
+              const SizedBox(width: 4),
+              FushiIconButton(
+                key: const ValueKey<String>('browse-download-settings'),
+                tooltip: t.download_settings,
+                icon: FushiIcons.settings,
+                onTap: widget.onOpenSettings,
+              ),
+            ]),
         ] else
           FushiIconButton(
             key: const ValueKey<String>('video-subscription-check-all'),
@@ -834,7 +831,7 @@ class _VideoDownloadSubscriptionsViewState
         if (wide) ...<Widget>[legend, const SizedBox(height: 4)],
         cadence,
         const SizedBox(height: 4),
-        if (!isGlassDesign(context)) const FushiDividerControl(height: 1),
+        ?skin.toolbarRule(),
       ],
     );
   }
@@ -934,39 +931,26 @@ class _VideoDownloadSubscriptionsViewState
         if (!_expanded.remove(id)) _expanded.add(id);
       }),
     );
-    if (isGlassDesign(context)) {
-      final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-      return AppleDownloadTaskSlice(
-        index: index,
-        count: count,
-        separatorIndent: metrics.rowHorizontal,
-        leading: check == null
-            ? null
-            : AppleDownloadSwipeAction(
-                icon: FushiIcons.refresh,
-                label: t.download_subscription_check_now,
-                onTriggered: check,
-              ),
-        trailing: delete == null
-            ? null
-            : AppleDownloadSwipeAction(
-                icon: FushiIcons.delete,
-                label: t.download_subscription_delete,
-                onTriggered: delete,
-                destructive: true,
-              ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: metrics.rowHorizontal),
-          child: row,
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        row,
-        if (index < count - 1) const FushiDividerControl(height: 1),
-      ],
+    return DownloadPageSkin.of(context).subscriptionRow(
+      context,
+      index: index,
+      count: count,
+      leading: check == null
+          ? null
+          : AppleDownloadSwipeAction(
+              icon: FushiIcons.refresh,
+              label: t.download_subscription_check_now,
+              onTriggered: check,
+            ),
+      trailing: delete == null
+          ? null
+          : AppleDownloadSwipeAction(
+              icon: FushiIcons.delete,
+              label: t.download_subscription_delete,
+              onTriggered: delete,
+              destructive: true,
+            ),
+      child: row,
     );
   }
 }
@@ -1011,7 +995,9 @@ class SubscriptionEpisodeMark extends StatelessWidget {
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context);
+    final ({Color fill, Color foreground}) library = DownloadPageSkin.of(
+      context,
+    ).libraryEpisodeColors(context);
     Color fill = Colors.transparent;
     Color foreground = roles.secondaryLabel;
     BorderSide side = BorderSide.none;
@@ -1021,16 +1007,8 @@ class SubscriptionEpisodeMark extends StatelessWidget {
       case SubscriptionEpisodeState.library:
         // 墨水屏只有黑白：入库 = 实心反白，在下 = 粗框 + 下划线，排队 = 粗框，
         // 失败 = 粗框 + 删除线，还没资源 = 细框，还没播 = 淡细框。
-        fill = eink
-            ? cs.onSurface
-            : apple
-            ? roles.accent.withValues(alpha: 0.18)
-            : cs.primaryContainer;
-        foreground = eink
-            ? cs.surface
-            : apple
-            ? roles.label
-            : cs.onPrimaryContainer;
+        fill = eink ? cs.onSurface : library.fill;
+        foreground = eink ? cs.surface : library.foreground;
       case SubscriptionEpisodeState.downloading:
         fill = eink ? Colors.transparent : roles.accent;
         foreground = eink ? cs.onSurface : roles.onAccent;

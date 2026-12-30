@@ -57,16 +57,11 @@ class BrowseUnfinishedTaskCount extends ValueNotifier<int> {
     _markDirty();
   }
 
-  /// 生产接线：各来源自己的变更通知。库还没就绪时恒为 0。
+  /// 生产接线：各来源自己的变更通知。浏览页只在启动完成后出现，库必已就绪。
   factory BrowseUnfinishedTaskCount.ofApp({
     required AppModel appModel,
     required WidgetRef ref,
   }) {
-    if (!appModel.isDatabaseReady) {
-      return BrowseUnfinishedTaskCount(
-        load: () async => const <DownloadTaskEntry>[],
-      );
-    }
     return BrowseUnfinishedTaskCount(
       load: () => loadDownloadTaskSnapshot(appModel: appModel, ref: ref),
       listenables: <Listenable>[

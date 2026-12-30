@@ -12,7 +12,6 @@ import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -93,7 +92,6 @@ import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -1729,13 +1727,27 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     }
   }
 
-  /// [page]：点名的起始页（0 起）；读完的卷点主按钮是「重读」，从第一页开。
+  /// 主按钮该不该是「重读」、从头开：读完了，且保存位置还停在末尾（重读到一半的卷接着
+  /// 读，见 [readingRestartsOnOpen]）。漫画按双页展开的一屏算末尾。
+  bool get _localRestarts {
+    final EpubBookRow? row = _row;
+    if (row == null) return false;
+    final ReaderPosition? position = _localPosition;
+    return readingRestartsOnOpen(
+      completed: row.completedAt != null,
+      position: position == null ? 0 : position.sectionIndex + 1,
+      duration: row.chapterCount,
+      lastScreenUnits: 2,
+    );
+  }
+
+  /// [page]：点名的起始页（0 起）；没点名时「重读」（[_localRestarts]）从第一页开。
   Future<void> _openLocalBook({int? page}) async {
     final String? bookKey = _bookKey;
     if (bookKey == null) return;
     await _openReader(
       bookKey,
-      initialPage: page ?? (_row?.completedAt != null ? 0 : null),
+      initialPage: page ?? (_localRestarts ? 0 : null),
     );
     await _reloadAfterReading();
   }
@@ -2391,7 +2403,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         ? null
         : formatStudyGoalDuration(remaining.inMilliseconds, roundUp: true);
     final DateTime? completedAt = row?.completedAt;
-    if (completedAt != null) {
+    if (completedAt != null && _localRestarts) {
       return BookDetailProgress(
         value: 1,
         label: t.media_detail_status_completed,
@@ -2579,7 +2591,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         if (!mounted) return;
         setState(() => _extras = extras);
       } while (_extrasStale);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.extras', error, stack);
     } finally {
       _extrasLoading = false;
@@ -3030,7 +3042,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     if (_isLocal) {
       return MediaDetailPrimaryButton(
         buttonKey: const ValueKey<String>('manga_series_open_local'),
-        icon: _row?.completedAt != null ? FushiIcons.replay : FushiIcons.play,
+        icon: _localRestarts ? FushiIcons.replay : FushiIcons.play,
         label: _localPrimaryLabel,
         onPressed: _busy ? null : () => unawaited(_openLocalBook()),
       );
@@ -3060,7 +3072,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   );
 
   /// 本地卷主按钮的文案；读到哪一页写在进度条下面，不在按钮里重复。
-  String get _localPrimaryLabel => _row?.completedAt != null
+  String get _localPrimaryLabel => _localRestarts
       ? t.book_detail_read_again
       : MediaDetailResumeFab.labelFor(
           watching: false,

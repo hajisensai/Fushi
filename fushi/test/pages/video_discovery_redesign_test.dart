@@ -64,13 +64,13 @@ AniListAiringEpisode _episode(int id, DateTime day, int hour, String title) =>
 
 class _Calendar {
   final List<AiringCalendarRequest> requests = <AiringCalendarRequest>[];
-  Object? error;
+  Exception? error;
   Completer<void>? gate;
 
   Future<AiringCalendarSnapshot> load(AiringCalendarRequest request) async {
     requests.add(request);
     await gate?.future;
-    if (error case final Object error) throw error;
+    if (error case final Exception error) throw error;
     final DateTime start = request.weekStart;
     return AiringCalendarSnapshot(
       libraryAnilistIds: const <int>{1},
@@ -337,7 +337,7 @@ void main() {
     testWidgets('加载中是骨架，失败如实报错并能强制重试', (WidgetTester tester) async {
       final _Calendar calendar = _Calendar()
         ..gate = Completer<void>()
-        ..error = StateError('anilist down');
+        ..error = const FormatException('anilist down');
       await pumpBrowseShell(
         tester,
         AiringCalendarPage(loader: calendar.load),

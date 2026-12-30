@@ -7,17 +7,22 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show readingRestartsOnOpen;
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart'
+    show mangaHasAudio;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/pages/implementations/media_item_stats_dialog.dart'
     show MediaItemStatsSummary, MediaItemStatsTarget, summarizeMediaItemStats;
 import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/shelf_ordering.dart'
     show deriveSeriesDefaultName;
 
@@ -172,7 +177,8 @@ Future<BookDetailExtras> loadBookDetailExtras(
     },
     title: title,
   );
-  final bool paged = row != null && row.format != 'epub';
+  final bool paged =
+      row != null && BookFormat.parseOrEpub(row.format) != BookFormat.epub;
   final _Pace own = _Pace();
   final _Pace overall = _Pace();
   final List<String> dayKeys = window.lastDayKeys(14);
@@ -208,10 +214,11 @@ Future<BookDetailExtras> loadBookDetailExtras(
         );
   if (row == null) return BookDetailExtras(stats: stats);
 
+  final bool manga = BookFormat.parseOrEpub(row.format) == BookFormat.manga;
   final ReaderPosition? position = row.uid.isEmpty
       ? null
       : await ReaderProgressStore(db).findByBookUid(row.uid);
-  final bool completed = row.completedAt != null;
+  final bool markedRead = row.completedAt != null;
   final List<int> chars = paged
       ? const <int>[]
       : _sectionCharacters(row.chaptersJson);
@@ -228,6 +235,19 @@ Future<BookDetailExtras> loadBookDetailExtras(
       done += chars[section] * position.normCharOffset ~/ 10000;
     }
   }
+  // 重读到一半的书按在读算剩余时长与目录，与主按钮的「继续」同一判据。
+  final bool completed = paged
+      ? readingRestartsOnOpen(
+          completed: markedRead,
+          position: done,
+          duration: row.chapterCount,
+          lastScreenUnits: manga ? 2 : 1,
+        )
+      : readingRestartsOnOpen(
+          completed: markedRead,
+          position: done,
+          duration: total,
+        );
   final double? pace = own.perHour ?? overall.perHour;
   final int left = (paged ? row.chapterCount : total) - done;
   final List<BookTocEntry> toc = paged
@@ -260,10 +280,12 @@ Future<BookDetailExtras> loadBookDetailExtras(
         if (f.bookKey == bookKey && f.text.trim().isNotEmpty) f,
     ],
     series: await _loadSeries(db, row),
-    readPages: row.format == 'manga' && position != null
-        ? await _loadReadPages(row, completed ? row.chapterCount : done)
+    readPages: manga && position != null
+        ? await _loadReadPages(row, markedRead ? row.chapterCount : done)
         : null,
-    hasAudio: await db.getAudiobookByBookKey(bookKey) != null,
+    hasAudio: manga
+        ? await mangaHasAudio(db, bookKey)
+        : await AudiobookRepository(db).registrationForBook(bookKey) != null,
   );
 }
 
@@ -392,7 +414,11 @@ Future<List<BookSeriesVolume>> _loadSeries(
   for (final String uid in uids) {
     final EpubBookMeta? m = metas[uid];
     // 小说与漫画混在一个合集里时只列同一种：「第 N 卷」要能接着读。
-    if (m == null || (m.format == 'manga') != (row.format == 'manga')) continue;
+    if (m == null ||
+        (BookFormat.parseOrEpub(m.format) == BookFormat.manga) !=
+            (BookFormat.parseOrEpub(row.format) == BookFormat.manga)) {
+      continue;
+    }
     final EpubBookShelfRow? shelf = (await db.getEpubBookShelfRows(
       bookKey: m.bookKey,
     )).firstOrNull;
@@ -415,12 +441,20 @@ Future<List<BookSeriesVolume>> _loadSeries(
   return out.length < 2 ? const <BookSeriesVolume>[] : out;
 }
 
+/// 读过的页；页清单读不出来（文件不在了 / 写坏了）时只缺这一块，记诊断。
 Future<BookReadPages?> _loadReadPages(EpubBookRow row, int readCount) async {
   final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
   if (dir.isEmpty || row.epubPath.isEmpty || readCount <= 0) return null;
-  final MokuroPayload payload = await readMangaJsonInBackground(
-    p.join(dir, row.epubPath),
-  );
+  final MokuroPayload payload;
+  try {
+    payload = await readMangaJsonInBackground(p.join(dir, row.epubPath));
+  } on FileSystemException catch (e, st) {
+    ErrorLogService.instance.log('book_detail', 'read pages failed: $e', st);
+    return null;
+  } on FormatException catch (e, st) {
+    ErrorLogService.instance.log('book_detail', 'read pages failed: $e', st);
+    return null;
+  }
   final String root = MangaStorage.imagesDirectory(dir).path;
   final List<File> files = <File>[
     for (final MokuroImage page in payload.images.take(readCount))

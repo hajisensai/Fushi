@@ -403,8 +403,9 @@ class _MihonPreferencesDialogState extends State<MihonPreferencesDialog> {
             enabled: !busy,
             decoration: InputDecoration(hintText: preference.title),
             onFieldSubmitted: (String value) {
-              if (value != current)
+              if (value != current) {
                 unawaited(_persistPreference(preference, value));
+              }
             },
           ),
         ),
