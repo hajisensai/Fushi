@@ -17,7 +17,7 @@ import '../../tool/i18n_source.dart';
 ///
 /// 引导原为「设置 → 查词」里的 AlertDialog，现已迁到桌面专属顶层页
 /// [BrowserExtensionPage]（仅桌面出现），分步 widget 抽成 [BrowserExtensionInstallSteps]
-/// 复用 + 暴露给测试。验证：① 分步教程渲染（编号 1..5 + [BrowserKind.values] 每个浏览器
+/// 复用 + 暴露给测试。验证：① 分步教程渲染（准备文件在最前 + [BrowserKind.values] 每个浏览器
 /// 一条扩展页地址 + 扩展路径步骤）；② 每条扩展页地址与扩展路径都是「可复制
 /// 字段」（点复制按钮写进剪贴板）；③ 自动配置横幅按 server/token 就绪与否切换成功/提醒文案。
 void main() {
@@ -59,11 +59,11 @@ void main() {
       const String path = r'/data/fushi/fushi-browser-extension';
       await pumpSteps(tester, serverEnabled: true, hasToken: true, path: path);
 
-      // 分步编号 1..5 都在（stepper 初始停在第 1 步，后面都还是数字）。
-      for (final String n in <String>['1', '2', '3', '4', '5']) {
+      // 文件已准备好：第 1 步打勾，停在第 2 步，后面都还是数字。
+      for (final String n in <String>['2', '3', '4', '5', '6']) {
         expect(find.text(n), findsOneWidget, reason: 'missing step $n');
       }
-      // 每个受支持浏览器一枚 chip（步骤 1 按枚举遍历渲染，新增 BrowserKind 时这里
+      // 每个受支持浏览器一枚 chip（选浏览器那步按枚举遍历渲染，新增 BrowserKind 时这里
       // 自动跟着要求它出现在引导里，不会漏渲染）；地址只显示选中的那一个。
       expect(BrowserKind.values, hasLength(greaterThanOrEqualTo(2)));
       for (final BrowserKind kind in BrowserKind.values) {
@@ -89,10 +89,10 @@ void main() {
       expect(find.text(browserExtensionsPageUrl(second)), findsOneWidget);
       expect(find.text(browserExtensionsPageUrl(first)), findsNothing);
 
-      // 第 4 步展开后：扩展文件夹路径卡（可选中 / 复制）出现。
+      // 第 5 步展开后：扩展文件夹路径卡（可选中 / 复制）出现。
       expect(find.text(path), findsNothing);
       await tester.tap(
-        find.byKey(const ValueKey<String>('browser-extension-step-3')),
+        find.byKey(const ValueKey<String>('browser-extension-step-4')),
       );
       await tester.pumpAndSettle();
       expect(find.text(path), findsOneWidget);
@@ -101,6 +101,87 @@ void main() {
       expect(find.text(t.browser_extension_crx_desktop_reveal), findsOneWidget);
     },
   );
+
+  testWidgets('文件还没准备：引导从「准备扩展文件」开始，准备好后自动进到下一步', (WidgetTester tester) async {
+    Future<void> pump(String? path, BrowserExtensionInstallFlow flow) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: buildBrowserExtensionInstallStepsForTest(
+                key: ValueKey<BrowserExtensionInstallFlow>(flow),
+                path: path,
+                serverEnabled: true,
+                hasToken: true,
+                flow: flow,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final (BrowserExtensionInstallFlow flow, String next)
+        in <(BrowserExtensionInstallFlow, String)>[
+          (
+            BrowserExtensionInstallFlow.desktop,
+            browserExtensionsPageUrl(BrowserKind.values.first),
+          ),
+          (
+            BrowserExtensionInstallFlow.android,
+            t.browser_extension_android_browser_hint,
+          ),
+        ]) {
+      await pump(null, flow);
+      // 标题与按钮各一处；后面的步骤都还收着。
+      expect(
+        find.text(t.browser_extension_prepare_button),
+        findsNWidgets(2),
+        reason: '$flow',
+      );
+      expect(find.text(t.browser_extension_prepare_hint), findsOneWidget);
+      expect(find.text(next), findsNothing);
+      expect(
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey<String>('browser-extension-step-0')),
+            )
+            .dy,
+        lessThan(
+          tester
+              .getTopLeft(
+                find.byKey(const ValueKey<String>('browser-extension-step-1')),
+              )
+              .dy,
+        ),
+      );
+      await pump('/x', flow);
+      expect(find.text(t.browser_extension_prepare_hint), findsNothing);
+      expect(find.text(next), findsOneWidget, reason: '$flow');
+    }
+  });
+
+  testWidgets('选文件夹：按桌面系统说清路径贴在哪', (WidgetTester tester) async {
+    await pumpSteps(tester, serverEnabled: true, hasToken: true, path: '/x');
+    final Finder step = find.byKey(
+      const ValueKey<String>('browser-extension-step-4'),
+    );
+    await tester.ensureVisible(step);
+    await tester.tap(step);
+    await tester.pumpAndSettle();
+    final Map<TargetPlatform, String> hints = <TargetPlatform, String>{
+      TargetPlatform.windows: t.browser_extension_folder_paste_hint_windows,
+      TargetPlatform.macOS: t.browser_extension_folder_paste_hint_macos,
+      TargetPlatform.linux: t.browser_extension_folder_paste_hint_linux,
+    };
+    for (final MapEntry<TargetPlatform, String> hint in hints.entries) {
+      expect(
+        find.text(hint.value),
+        hint.key == defaultTargetPlatform ? findsOneWidget : findsNothing,
+      );
+    }
+  }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('Android flow: Vivaldi step, no desktop browser chips', (
     WidgetTester tester,
@@ -122,8 +203,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // 5 步都在，前两步换成安卓的。
-    for (final String n in <String>['1', '2', '3', '4', '5']) {
+    // 第 1 步（准备文件）已完成，其余 5 步都在，选浏览器两步换成安卓的。
+    for (final String n in <String>['2', '3', '4', '5', '6']) {
       expect(find.text(n), findsOneWidget, reason: 'missing step $n');
     }
     expect(find.text(t.browser_extension_android_step_browser), findsOneWidget);
@@ -135,24 +216,24 @@ void main() {
     for (final BrowserKind kind in BrowserKind.values) {
       expect(find.text(browserExtensionsPageUrl(kind)), findsNothing);
     }
-    // 第 4 步：路径 + 安卓文件夹选择提示，没有「在文件管理器中打开」。
-    final Finder step4 = find.byKey(
-      const ValueKey<String>('browser-extension-step-3'),
-    );
-    await tester.ensureVisible(step4);
-    await tester.pumpAndSettle();
-    await tester.tap(step4);
-    await tester.pumpAndSettle();
-    expect(find.text(path), findsOneWidget);
-    expect(find.text(t.browser_extension_android_folder_hint), findsOneWidget);
-    expect(find.byTooltip(t.media_file_location_open), findsNothing);
-    // 第 5 步：提醒 Fushi 要留在后台。
+    // 第 5 步：路径 + 安卓文件夹选择提示，没有「在文件管理器中打开」。
     final Finder step5 = find.byKey(
       const ValueKey<String>('browser-extension-step-4'),
     );
     await tester.ensureVisible(step5);
     await tester.pumpAndSettle();
     await tester.tap(step5);
+    await tester.pumpAndSettle();
+    expect(find.text(path), findsOneWidget);
+    expect(find.text(t.browser_extension_android_folder_hint), findsOneWidget);
+    expect(find.byTooltip(t.media_file_location_open), findsNothing);
+    // 第 6 步：提醒 Fushi 要留在后台。
+    final Finder step6 = find.byKey(
+      const ValueKey<String>('browser-extension-step-5'),
+    );
+    await tester.ensureVisible(step6);
+    await tester.pumpAndSettle();
+    await tester.tap(step6);
     await tester.pumpAndSettle();
     expect(find.text(t.browser_extension_android_keep_running), findsOneWidget);
   });
@@ -190,12 +271,12 @@ void main() {
       expect(find.text(text), findsOneWidget, reason: text);
     }
     expect(find.text(t.browser_extension_step_load_unpacked), findsNothing);
-    final Finder step4 = find.byKey(
-      const ValueKey<String>('browser-extension-step-3'),
+    final Finder step5 = find.byKey(
+      const ValueKey<String>('browser-extension-step-4'),
     );
-    await tester.ensureVisible(step4);
+    await tester.ensureVisible(step5);
     await tester.pumpAndSettle();
-    await tester.tap(step4);
+    await tester.tap(step5);
     await tester.pumpAndSettle();
     expect(find.text('$path.crx'), findsOneWidget);
     expect(find.text(t.browser_extension_edge_file_hint), findsOneWidget);
@@ -274,20 +355,20 @@ void main() {
   });
 
   testWidgets(
-    'ready state hides the redundant banner (done text only at step 5)',
+    'ready state hides the redundant banner (done text only at the last step)',
     (WidgetTester tester) async {
       await pumpSteps(tester, serverEnabled: true, hasToken: true);
       // 就绪时不再显示顶部横幅。
       expect(find.text(t.browser_extension_enable_server_first), findsNothing);
       // 「完成」文案只在最后一步（验证连接）展开后出现一次。
       expect(find.text(t.browser_extension_step_done_auto), findsNothing);
-      // #3515 的状态块 + 三格检查让步骤列表变长，第 5 步落到 800×600 视口外。
-      final Finder step5 = find.byKey(
-        const ValueKey<String>('browser-extension-step-4'),
+      // #3515 的状态块 + 三格检查让步骤列表变长，最后一步落到 800×600 视口外。
+      final Finder step6 = find.byKey(
+        const ValueKey<String>('browser-extension-step-5'),
       );
-      await tester.ensureVisible(step5);
+      await tester.ensureVisible(step6);
       await tester.pumpAndSettle();
-      await tester.tap(step5);
+      await tester.tap(step6);
       await tester.pumpAndSettle();
       expect(find.text(t.browser_extension_step_done_auto), findsOneWidget);
     },

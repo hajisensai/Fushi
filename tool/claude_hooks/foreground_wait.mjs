@@ -6,7 +6,8 @@
 // heredoc body, a quoted string or a script being written is not a wait. When the wait cannot be bounded from the
 // text the loop counts as endless; when it is not clear that there is a wait at all, none is reported.
 
-import { commandWords, exeName, segmentSpans, wordSpans } from './shell_segments.mjs';
+import { programWords } from './shell_inner.mjs';
+import { exeName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 /** Waits up to this long pass: a server coming up, a file lock being let go. */
 export const SHORT_WAIT_S = 30;
@@ -61,10 +62,10 @@ function forCount(head) {
 /** `timeout <duration>` standing before the command of [segment], in seconds. */
 function ownTimeout(segment, commandAt) {
   const before = wordSpans(segment).filter((w) => w.start < commandAt).map((w) => w.text);
-  const at = before.indexOf('timeout');
+  const at = before.findIndex((w) => /^g?timeout$/.test(exeName(w)));
   if (at === -1) return Infinity;
   for (let i = at + 1; i < before.length; i++) {
-    if (/^-[ks]$/.test(before[i])) i += 1;
+    if (/^(?:-[ks]|--signal|--kill-after)$/.test(before[i])) i += 1;
     else if (!before[i].startsWith('-')) return seconds(before[i]) ?? Infinity;
   }
   return Infinity;
@@ -108,7 +109,7 @@ function bashWait(command) {
       continue;
     }
     if (background || detached.some(([from, to]) => segment.start >= from && segment.start < to)) continue;
-    const run = commandWords(segment.text);
+    const run = programWords(segment.text);
     if (run.length === 0) continue;
     const inner = innerScript(run);
     if (inner !== null) add(Math.min(bashWait(inner), ownTimeout(segment.text, run[0].start)));

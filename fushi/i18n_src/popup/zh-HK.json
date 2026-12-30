@@ -206,6 +206,7 @@
   "popup_mining_scheme_edit": "編輯製卡按鈕",
   "popup_mining_scheme_field_blank": "這個按鈕讓此欄位留空",
   "popup_mining_scheme_field_blank_hint": "此按鈕留空",
+  "popup_mining_scheme_field_insert": "選擇要插入的值",
   "popup_mining_scheme_fields": "欄位",
   "popup_mining_scheme_fields_changed": "改寫欄位",
   "popup_mining_scheme_fields_hint": "只填這顆按鈕要改的欄位，留空的沿用欄位對應。",

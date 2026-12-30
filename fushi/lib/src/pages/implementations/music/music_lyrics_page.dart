@@ -2331,7 +2331,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     // 与阅读器 / 视频同为沉浸页：桌面自绘顶栏不占一行，悬停才浮出（用户
     // 2026-10-30「视频、小说、漫画、音乐都要占满」）。配色取封面主题的表面色，
     // 只用来托窗口按钮的柔光；macOS 红绿灯收不起，不上报，保持原来的叠放。
-    page = _TitleBarScope(child: page);
+    page = _TitleBarScope(black: _cleanMv, child: page);
     // 全屏歌词动画里按返回 = 退出动画回原布局，不离开歌词页。
     page = PopScope<Object?>(
       canPop: !_visualizerOn && !_cleanMv,
@@ -4317,13 +4317,17 @@ class _LinkTextState extends State<_LinkText> {
 /// 把歌词页登记成桌面自绘顶栏的沉浸页（见 [FushiTitleBarColorScope]）；在封面
 /// 主题之下取色。
 class _TitleBarScope extends StatelessWidget {
-  const _TitleBarScope({required this.child});
+  const _TitleBarScope({required this.black, required this.child});
 
+  /// 纯画面 MV：整页垫黑，不是封面主题的表面色。
+  final bool black;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => FushiTitleBarColorScope(
-    colors: fushiTitleBarColorsOn(Theme.of(context).colorScheme.surface),
+    colors: fushiTitleBarColorsOn(
+      black ? Colors.black : Theme.of(context).colorScheme.surface,
+    ),
     // 顶栏（返回 / 动作组）常驻，版面经 SafeArea 把标题行那一条让给背景：标题行
     // 是隐形拖动条——始终可拖窗口 / 双击最大化，窗口按钮指针进入才淡入
     // （BUG-4115；不表态时只能靠窗口最顶边 8px 停留浮出，那 8px 在 Windows

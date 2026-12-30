@@ -199,14 +199,14 @@ class SessionNotRun implements Exception {
 class SessionAnswer {
   const SessionAnswer({this.events = const <_Json>[], this.end});
   final List<_Json> events;
-  final Object? end;
+  final Exception? end;
 
   String encode() => jsonEncode(<String, Object?>{
     'version': kSessionProtocol,
     'events': events,
     if (end case final SessionNotRun e)
       'end': <String, Object?>{'reason': 'notRun', 'why': e.why}
-    else if (end case final Object e)
+    else if (end case final Exception e)
       'end': schedEndFields(e),
   });
 
@@ -649,7 +649,7 @@ class SessionJob implements SchedJobHandle {
     return switch (answer.end) {
       null => back,
       SessionNotRun(:final String why) => <SchedUnplaceable>[_all(units, why)],
-      final Object end => throw end,
+      final Exception end => throw end,
     };
   }
 
@@ -1269,7 +1269,9 @@ class SessionQueue {
     } on Object catch (e) {
       log('shared scheduler ${taken.prefix}: $e');
       return SessionAnswer(
-        end: taken.submitted ? e : SessionNotRun('not taken: $e'),
+        end: taken.submitted
+            ? (e is Exception ? e : SchedFailed('$e'))
+            : SessionNotRun('not taken: $e'),
       );
     } finally {
       // Also the one that comes when nobody waits for it any more; and the

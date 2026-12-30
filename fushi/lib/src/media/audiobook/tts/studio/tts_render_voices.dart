@@ -56,7 +56,7 @@ class TtsVoiceCheck {
   bool get usable => failureCode == null;
 
   /// 走在线服务（可能按量计费）。
-  bool get online => descriptor?.category == TtsProviderCategory.online;
+  bool get online => descriptor?.isOnline(preset) ?? false;
 }
 
 /// 查一个声音预设（制作侧描述符：注册表里的引擎 + 声音包）。

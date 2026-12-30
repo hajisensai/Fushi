@@ -17,12 +17,13 @@ import 'package:archive/archive_io.dart';
 import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/storage/directory_move.dart'
+    show moveDirectoryMerging;
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_cli/cli_output.dart';
-import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -112,7 +113,7 @@ Future<DictImportOutcome> importDictionaryArchive({
       final Directory target = Directory(p.join(resourceRoot.path, name));
       await resourceRoot.create(recursive: true);
       await deleteDictionaryDirectory(target, reloadEngine: () {});
-      await _moveDirectory(source, target);
+      await moveDirectoryMerging(source, target);
       language = await _writeImportedMetadata(
         db: db,
         rows: rows,
@@ -307,26 +308,6 @@ String sanitizeDictionaryTitle(String raw) {
     );
   }
   return cleaned;
-}
-
-Future<void> _moveDirectory(Directory from, Directory to) async {
-  try {
-    await from.rename(to.path);
-  } on FileSystemException {
-    // 跨文件系统（临时目录在 tmpfs）改名失败：逐文件复制。
-    await for (final FileSystemEntity e in listTree(
-      from.path,
-      followLinks: true,
-    )) {
-      final String rel = p.relative(e.path, from: from.path);
-      if (e is Directory) {
-        await Directory(p.join(to.path, rel)).create(recursive: true);
-      } else if (e is File) {
-        await File(p.join(to.path, rel)).parent.create(recursive: true);
-        await e.copy(p.join(to.path, rel));
-      }
-    }
-  }
 }
 
 /// 一条词典的列表行（`dict ls --json` 的形状）。

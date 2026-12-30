@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_core/fushi_core.dart' show copyFileToDisk;
 import 'package:path/path.dart' as p;
 
 /// 一条旧日志（没有字段名）认领不了同名笔记类型此刻的字段：制卡后笔记类型改过，
@@ -218,7 +219,7 @@ class AnkiSyncJournal {
       final File target = File(p.join(_mediaDir.path, name));
       if (!target.existsSync()) {
         final File tmp = File('${target.path}.tmp');
-        await File(source).copy(tmp.path);
+        await copyFileToDisk(File(source), tmp.path);
         await tmp.rename(target.path);
       }
       media.add((name, target.path));

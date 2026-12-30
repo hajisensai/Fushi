@@ -3712,6 +3712,72 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  /// 批量「加入合集」：把选中的散卡加进一个已有合集或新建的合集（与单卡菜单同一个弹窗）。
+  /// 和「组合」不同，不必先选中目标合集。
+  Future<void> _batchAddToCollection() async {
+    if (!await _pruneStaleSelection() || !mounted) return;
+    final List<ShelfEntryRef> refs = _selectedLooseRefsInOrder();
+    if (refs.isEmpty) return;
+    final ({String name, List<Widget> covers}) draft =
+        _newCollectionDraftForSelection();
+    final bool added = await showAddToCollectionDialog(
+      context: context,
+      database: ref.read(appProvider).database,
+      members: <CollectionMemberAddition>[
+        for (final ShelfEntryRef ref in refs)
+          CollectionMemberAddition.of(ref.mediaType, ref.entryKey),
+      ],
+      defaultNewName: draft.name,
+      previewCovers: draft.covers,
+      isMemberVisible: _videoCollectionMemberVisibility(),
+    );
+    if (!added || !mounted) return;
+    _exitSelectionMode();
+    await _loadLibraryMaps();
+  }
+
+  /// 用选中的散卡新建合集时，命名弹窗的默认名与封面拼图。
+  ({String name, List<Widget> covers}) _newCollectionDraftForSelection() {
+    // TODO-1125 B：预填合集默认名——把选中视频标题经 parseVideoFilename 去集号得系列名，
+    // 再取最长公共前缀；推导为空则兜底 t.series_default_name（「新系列」）。
+    final Set<String> selectedUids = _selectedLocalUids;
+    final List<String> memberSeries = <String>[
+      for (final VideoBookRow book in _visibleVideos)
+        if (selectedUids.contains(book.bookUid))
+          parseVideoFilename(book.title).series,
+    ];
+    final String defaultName = deriveSeriesDefaultName(
+      memberSeries,
+      fallback: t.series_default_name,
+    );
+    // TODO-947：把选中的前 4 个视频封面传进命名弹窗，铺成手机文件夹式网格缩略预览。
+    final List<Widget> previewCovers = <Widget>[
+      for (final VideoBookRow book in _visibleVideos)
+        if (selectedUids.contains(book.bookUid)) _buildCover(book),
+    ].take(4).toList();
+    return (name: defaultName, covers: previewCovers);
+  }
+
+  /// 选中的本地散卡，按标题自然序（「组合」与「加入合集」共用）。
+  List<ShelfEntryRef> _selectedLooseRefsInOrder() {
+    // 成员序按标题自然序落盘，不用 `_selectedUids`（LinkedHashSet）的点选顺序：
+    // 框选一整季建出来的合集此前「选集」列表是乱的（BUG-1436）。三档共用同一份
+    // 已排好的 refs。
+    final Map<String, String> titleByUid = <String, String>{
+      for (final VideoBookRow b in _visibleVideos) b.bookUid: b.title,
+    };
+    return sortNewCollectionMembersNaturally(
+      <ShelfEntryRef>[
+        for (final String uid in _selectedLocalUids)
+          if (shelfSelectionToEntry(uid, ShelfSelectionSurface.video)
+              case final ShelfEntryRef ref)
+            ref,
+      ],
+      titleOf: (ShelfEntryRef r) => titleByUid[r.entryKey] ?? r.entryKey,
+      books: false,
+    );
+  }
+
   /// 块3：批量「组合」按钮三档自适应（[classifyCombine]）。视频选择键是裸 bookUid，
   /// 经 shelfSelectionToEntry 编成 ('video', uid)：
   /// - 仅散卡 → 命名弹窗新建合集（[_combineCreateNew]）；
@@ -3724,22 +3790,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (!await _pruneStaleSelection() || !mounted) return;
     final FushiDatabase db = ref.read(appProvider).database;
     final List<int> collectionIds = _selectedCollectionIds.toList()..sort();
-    // 成员序按标题自然序落盘，不用 `_selectedUids`（LinkedHashSet）的点选顺序：
-    // 框选一整季建出来的合集此前「选集」列表是乱的（BUG-1436）。三档共用同一份
-    // 已排好的 refs。
-    final Map<String, String> titleByUid = <String, String>{
-      for (final VideoBookRow b in _visibleVideos) b.bookUid: b.title,
-    };
-    final List<ShelfEntryRef> looseRefs = sortNewCollectionMembersNaturally(
-      <ShelfEntryRef>[
-        for (final String uid in _selectedLocalUids)
-          if (shelfSelectionToEntry(uid, ShelfSelectionSurface.video)
-              case final ShelfEntryRef ref)
-            ref,
-      ],
-      titleOf: (ShelfEntryRef r) => titleByUid[r.entryKey] ?? r.entryKey,
-      books: false,
-    );
+    final List<ShelfEntryRef> looseRefs = _selectedLooseRefsInOrder();
     final CombineTier tier = classifyCombine(
       collectionCount: collectionIds.length,
       looseCount: looseRefs.length,
@@ -3761,28 +3812,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     FushiDatabase db,
     List<ShelfEntryRef> refs,
   ) async {
-    // TODO-1125 B：预填合集默认名——把选中视频标题经 parseVideoFilename 去集号得系列名，
-    // 再取最长公共前缀；推导为空则兜底 t.series_default_name（「新系列」）。
-    final Set<String> selectedUids = _selectedLocalUids;
-    final List<String> memberSeries = <String>[
-      for (final VideoBookRow book in _visibleVideos)
-        if (selectedUids.contains(book.bookUid))
-          parseVideoFilename(book.title).series,
-    ];
-    final String defaultName = deriveSeriesDefaultName(
-      memberSeries,
-      fallback: t.series_default_name,
-    );
-    // TODO-947：把选中的前 4 个视频封面传进命名弹窗，铺成手机文件夹式网格缩略预览。
-    final List<Widget> previewCovers = <Widget>[
-      for (final VideoBookRow book in _visibleVideos)
-        if (selectedUids.contains(book.bookUid)) _buildCover(book),
-    ].take(4).toList();
+    final ({String name, List<Widget> covers}) draft =
+        _newCollectionDraftForSelection();
     final String? name = await showCollectionNameDialog(
       context: context,
       title: t.create_series,
-      initialName: defaultName,
-      previewCovers: previewCovers,
+      initialName: draft.name,
+      previewCovers: draft.covers,
     );
     if (name == null || !mounted) return;
     final int collectionId = await db.createMediaCollection(name);
@@ -5745,8 +5781,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool added = await showAddToCollectionDialog(
       context: context,
       database: ref.read(appProvider).database,
-      mediaType: MediaKind.video,
-      entryKey: book.bookUid,
+      members: <CollectionMemberAddition>[
+        CollectionMemberAddition.of(MediaKind.video, book.bookUid),
+      ],
       isMemberVisible: _videoCollectionMemberVisibility(),
     );
     if (!added || !mounted) return;
@@ -12883,6 +12920,18 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         // collections_bookmark_outlined 区分开（二者语义无关，避免同图标歧义）。
         icon: Icons.playlist_add,
         label: t.combine_into_series,
+      ),
+      // 加进已有合集或新建：与「组合」并存（反馈 HWqknkaR8P）。选中了合集时含义不清（是它的
+      // 成员还是它自己），交给「组合」。
+      BatchAction(
+        key: 'home_video_batch_add_to_collection',
+        enabled: localUids.isNotEmpty && _selectedCollectionIds.isEmpty,
+        disabledReason: _selectedCollectionIds.isEmpty
+            ? null
+            : t.add_to_collection_not_for_collections,
+        onPressed: () => unawaited(_batchAddToCollection()),
+        icon: FushiIcons.collections,
+        label: t.add_to_collection,
       ),
       // 所选（散卡 + 合集的全部集）加入收听（拍板台 oo_8_5z6Aw）。
       BatchAction(

@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSwitchRow;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
@@ -33,6 +35,7 @@ class _GesturesApp extends AppModel {
 
   SrsReviewGestureMap map = SrsReviewGestureMap.defaults;
   final bool hideHardEasy;
+  bool hideRatingBar = false;
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -54,6 +57,15 @@ class _GesturesAppPrefs extends PreferencesRepository {
 
   @override
   bool get srsReviewHideHardEasy => _app.hideHardEasy;
+
+  @override
+  bool get srsReviewHideRatingBar => _app.hideRatingBar;
+
+  @override
+  Future<void> setSrsReviewHideRatingBar(bool value) async {
+    _app.hideRatingBar = value;
+    _app.fakeChanged();
+  }
 
   @override
   SrsReviewGestureMap get srsReviewGestures => _app.map;
@@ -363,6 +375,56 @@ void main() {
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(find.byType(SrsReviewGesturesPage), findsOneWidget);
+    });
+
+    testWidgets('[$ds] 隐藏评分按钮：两档评分手势都绑好才能打开；清掉之后还能关', (
+      WidgetTester tester,
+    ) async {
+      final _GesturesApp app = _GesturesApp()
+        ..map = SrsReviewGestureMap.defaults.withBinding(
+          SrsReviewSide.back,
+          SrsReviewGesture.swipeRight,
+          SrsReviewGestureAction.none,
+        );
+      await _pump(
+        tester,
+        app,
+        apple: apple,
+        home: const Scaffold(
+          body: SingleChildScrollView(child: SrsReviewLayoutSheet()),
+        ),
+      );
+      final Finder row = find.byKey(
+        const ValueKey<String>('srs-review-layout-hide-rating-bar'),
+      );
+      AdaptiveSettingsSwitchRow widget() =>
+          tester.widget<AdaptiveSettingsSwitchRow>(row);
+      // 只绑了「良好」：打不开，说明指向手势设置。
+      expect(widget().onChanged, isNull);
+      expect(widget().subtitle, contains(t.srs_review_gestures_title));
+
+      app
+        ..map = SrsReviewGestureMap.defaults
+        ..fakeChanged();
+      await tester.pumpAndSettle();
+      expect(widget().subtitle, t.srs_review_hide_rating_bar_hint);
+      widget().onChanged!(true);
+      await tester.pumpAndSettle();
+      expect(app.hideRatingBar, isTrue);
+
+      app
+        ..map = SrsReviewGestureMap.defaults.withBinding(
+          SrsReviewSide.back,
+          SrsReviewGesture.swipeLeft,
+          SrsReviewGestureAction.none,
+        )
+        ..fakeChanged();
+      await tester.pumpAndSettle();
+      expect(app.hideRatingBar, isTrue, reason: '意愿不被回写');
+      widget().onChanged!(false);
+      await tester.pumpAndSettle();
+      expect(app.hideRatingBar, isFalse);
+      expect(widget().onChanged, isNull);
     });
   }
 }

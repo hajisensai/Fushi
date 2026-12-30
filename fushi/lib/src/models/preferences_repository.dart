@@ -5025,6 +5025,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  // 复习页答案面不显示评分按钮（只是用户的意愿；手势不够评分时按钮照样出现，见
+  // srsReviewRatingBarHideableProvider）。默认 false。
+  bool get srsReviewHideRatingBar =>
+      prefOf<bool>('srs_review_hide_rating_bar', false);
+
+  Future<void> setSrsReviewHideRatingBar(bool value) async {
+    await setPref('srs_review_hide_rating_bar', value);
+    notifyListeners();
+  }
+
   // 复习页卡面手势映射（SrsReviewGestureMap.encode() 的 JSON）。默认 '' = 默认映射
   // （点空白切换顶栏，其余不绑）。
   SrsReviewGestureMap get srsReviewGestures =>

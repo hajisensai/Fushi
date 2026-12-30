@@ -69,8 +69,9 @@ void main() {
                 onPressed: () => showAddToCollectionDialog(
                   context: context,
                   database: db,
-                  mediaType: MediaKind.epub,
-                  entryKey: entryKey,
+                  members: <CollectionMemberAddition>[
+                    CollectionMemberAddition.of(MediaKind.epub, entryKey),
+                  ],
                   isMemberVisible: isMemberVisible,
                 ),
                 child: const Text('open'),

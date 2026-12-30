@@ -2154,14 +2154,7 @@ void main() {
 
     test('短码→界面文案的映射不漏项', () {
       for (final String code in <String>[
-        'unauthorized',
-        'rate_limited',
-        'network_error',
-        'bad_response',
-        'empty_response',
-        'output_limit',
-        'provider_not_configured',
-        'reasoning_unsupported',
+        for (final AiFailureCode value in AiFailureCode.values) value.code,
         'http_503',
       ]) {
         final String text = aiFailureText(code);
@@ -2169,6 +2162,11 @@ void main() {
         expect(text, isNot(code), reason: '$code 必须映射到真实文案而不是原样透出');
       }
       expect(aiFailureText('http_503'), contains('503'));
+      expect(
+        aiFailureText(kAiReasoningConflictCode),
+        t.ai_error_reasoning_conflict,
+      );
+      expect(aiFailureText('SomeFutureCode'), 'SomeFutureCode');
     });
   });
 
@@ -2204,23 +2202,6 @@ void main() {
         ).message,
         'http_503',
       );
-    });
-
-    test('每个 relay 短码都有自己的界面文案（不原样把码给用户看）', () {
-      for (final String code in <String>[
-        kAiRelayUnavailable,
-        kAiRelayHostNotPaired,
-        kAiRelayHostUnreachable,
-        kAiRelayCertificateMismatch,
-        kAiRelayAuthRejected,
-        kAiRelayHostUnsupported,
-        kAiRelayDisabled,
-        kAiRelayNoProvider,
-        kAiRelayBadRequest,
-        kAiRelayOperationUnsupported,
-      ]) {
-        expect(aiFailureText(code), isNot(code), reason: code);
-      }
     });
   });
 }

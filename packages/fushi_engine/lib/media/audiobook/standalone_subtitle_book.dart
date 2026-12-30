@@ -21,6 +21,8 @@ import 'package:fushi_engine/foundation/managed_file_keeper.dart'
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
 import 'package:fushi_engine/media/import/generated_book_language.dart';
+import 'package:fushi_engine/media/source_library/book_library_prune.dart'
+    show bookUidForKey;
 import 'package:fushi_engine/models/content_language.dart'
     show resolveContentLanguage;
 // 调用方都要组语言证据，跟着本库一起出去。
@@ -90,6 +92,9 @@ class StandaloneSubtitleBookImport {
 /// [resolveGeneratedBookLanguage] 在它之上再看字幕文件名标记与 cue 文字定，写进正文
 /// EPUB 的 `dc:language`（= 本书的语言列）；判不出就标未知，不默认日语（BUG-6354）。
 ///
+/// [scannedBySource]：由有声书来源扫描导入时是那个来源（认领由扫描自己记）；其余导入留空，
+/// 音频落在来源文件夹里的在这里记下它对应哪一条。
+///
 /// 字幕解析出 0 条 cue 时与对话框历史行为一致：不生成正文，仍落一条只有字幕
 /// 与音频的书（`bookKey` 为空串）。需要「0 条即失败」语义的调用方（转录产物）
 /// 自己在调用前判。
@@ -108,6 +113,7 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
   Future<String?> Function(Directory persistDir)? persistCover,
   List<AudioCue> Function(List<AudioCue> cues)? cueTransform,
   StandaloneSubtitleBookProgress? onProgress,
+  int? scannedBySource,
 }) async {
   void report(double f, StandaloneSubtitleBookStep step, [String? name]) =>
       onProgress?.call(f, step, name);
@@ -259,6 +265,14 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
       cues: cues,
       cuesNotSplitFiles: cuesNotSplit?.unprobedFileNames,
     );
+    if (audioPaths.isNotEmpty) {
+      await db.recordImportedSourceFile(
+        mediaType: SourceLibraryKind.audiobook.dbValue,
+        path: audioPaths.first,
+        uid: await bookUidForKey(db, bookKey) ?? '',
+        importedBy: scannedBySource,
+      );
+    }
     report(1, StandaloneSubtitleBookStep.done);
     return StandaloneSubtitleBookImport(book: book, cuesNotSplit: cuesNotSplit);
   } catch (e, stack) {

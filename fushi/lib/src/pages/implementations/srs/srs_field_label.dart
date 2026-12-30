@@ -9,7 +9,7 @@ library;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/pages/implementations/anki_settings_page.dart'
+import 'package:fushi/src/anki/anki_handlebar_picker.dart'
     show ankiHandlebarLabel;
 import 'package:fushi/src/srs/srs_field_catalog.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';

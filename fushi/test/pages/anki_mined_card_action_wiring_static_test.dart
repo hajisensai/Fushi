@@ -203,7 +203,7 @@ void main() {
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
       expect(src.contains('PopupBridge.minedCardAction => ('), isTrue);
-      expect(src.contains('widget.host.mining!.onMinedCardAction!'), isTrue);
+      expect(src.contains('mine.mining!.onMinedCardAction!'), isTrue);
       // 比对折叠空白后的源码：字段类型与字段名之间的换行/缩进归 dart format 管。
       expect(
         compactCode(src).contains(

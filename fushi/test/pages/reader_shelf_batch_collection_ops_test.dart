@@ -259,6 +259,43 @@ void main() {
     );
   });
 
+  testWidgets('加入合集：只选散卡就能加进已有合集（反馈 HWqknkaR8P）', (WidgetTester tester) async {
+    await seedEpub('memberKey', '成员书');
+    await seedEpub('loose10', '甲本');
+    await seedEpub('loose2', '乙册');
+    final int cid = await db.createMediaCollection('合集乙');
+    final String memberUid = (await db.resolveEpubBookUid('memberKey'))!;
+    await db.addToCollection(cid, MediaKind.epub, memberUid);
+
+    await pumpPage(tester);
+    await enterSelectionMode(tester);
+    await tester.tap(epubCard('loose10'));
+    await tester.pump();
+    await tester.tap(epubCard('loose2'));
+    await tester.pump();
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('reader_shelf_batch_add_to_collection'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey<String>('add_to_collection_$cid')));
+    await tester.pumpAndSettle();
+
+    expect(
+      (await db.getCollectionItems(
+        cid,
+      )).map((MediaCollectionItemRow m) => m.entryKey),
+      <String>[
+        memberUid,
+        (await db.resolveEpubBookUid('loose2'))!,
+        (await db.resolveEpubBookUid('loose10'))!,
+      ],
+      reason: '接在原成员后面，按标题自然序而不是点选顺序',
+    );
+    expect(find.text(t.batch_selected_count(n: 2)), findsNothing);
+  });
+
   testWidgets('档2：1 合集 + 散卡 → 并入该合集（不弹命名，真写穿 DB）', (WidgetTester tester) async {
     // 合集含一个 EPUB 成员（折进合集格子），另有一张散 EPUB 卡待并入。
     await seedEpub('memberKey', '成员书');
@@ -281,6 +318,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(epubCard('looseKey'));
     await tester.pump();
+    expect(
+      find.byTooltip(
+        '${t.add_to_collection}\n${t.add_to_collection_not_for_collections}',
+      ),
+      findsOneWidget,
+      reason: '选中了合集时「加入合集」置灰，并说明原因',
+    );
 
     await tester.tap(
       find.byKey(const ValueKey<String>('reader_shelf_batch_combine')),

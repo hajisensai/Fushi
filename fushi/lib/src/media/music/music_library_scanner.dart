@@ -409,6 +409,7 @@ Future<void> _syncMusicSourceEntries(
           uid: e.value.trackUid,
           sizeBytes: e.value.fileSize,
           mtimeMs: e.value.fileMtimeAt,
+          signature: null,
         ),
     },
     seenRels: seenRels,

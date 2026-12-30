@@ -86,6 +86,18 @@ class DictionaryPopupHistoryPage {
   final double scrollTop;
 }
 
+/// 一次查词的身份：哪一层、那一层的第几次查词。跨 await 认「还是不是那一次」用它——
+/// 热槽复用 / 原地跳转不换 [DictionaryPopupEntry]，只有代次会变。由
+/// [DictionaryPopupController.lookupOf] 取。
+class DictionaryPopupLookup {
+  const DictionaryPopupLookup._(this.entry, this.generation);
+
+  final DictionaryPopupEntry entry;
+
+  /// [DictionaryPopupEntry.lookupGeneration] 在取身份那一刻的值。
+  final int generation;
+}
+
 /// 统一的查词弹窗条目（合并旧 `_PopupStackItem`（base_source_page）与
 /// `NestedPopupEntry`（dictionary_page_mixin）两份近乎重复的类型）。
 class DictionaryPopupEntry {
@@ -383,11 +395,14 @@ class DictionaryPopupController extends ChangeNotifier {
     return r;
   }
 
-  /// [entry] 当前这一页里收下了一张卡（宿主的制卡回调收下后调，见
+  /// [lookup] 那一页里收下了一张卡（宿主的制卡回调收下后调，见
   /// [DictionaryPopupLayer.onLookupMined]）。这一页没在计查词时无效。
-  void noteLookupMined(DictionaryPopupEntry entry, LookupMinedCard card) {
-    if (!_entries.contains(entry)) return;
-    _lookupEvents.noteMined((entry, entry._lookupGeneration), card);
+  ///
+  /// [lookup] 必须是制卡发起时取的（[lookupOf]）：结果回来时同一层可能已经换成别的词，
+  /// 那时才取就会把这张卡记到后来那次查词头上（BUG-6937 同类）。
+  void noteLookupMined(DictionaryPopupLookup lookup, LookupMinedCard card) {
+    if (!_entries.contains(lookup.entry)) return;
+    _lookupEvents.noteMined((lookup.entry, lookup.generation), card);
   }
 
   /// 正在计的查词（测试用）。
@@ -530,14 +545,28 @@ class DictionaryPopupController extends ChangeNotifier {
   bool get hasVisiblePopup =>
       _entries.any((DictionaryPopupEntry e) => e.visible);
 
-  /// BUG-3652 续：[entry] 这一层此刻是否仍在屏上——仍在栈里（没被关 / 清栈）且未
-  /// 停驻（常驻热槽在两次查词之间 `visible=false` 隐身）。读的是模型而不是已建好的
+  /// [entry] 此刻显示的那一次查词的身份。
+  DictionaryPopupLookup lookupOf(DictionaryPopupEntry entry) =>
+      DictionaryPopupLookup._(entry, entry._lookupGeneration);
+
+  /// 那一次查词此刻是否仍在屏上：它那一层仍在栈里（没被关 / 清栈）、未停驻（常驻热槽
+  /// 在两次查词之间 `visible=false` 隐身），并且没有换成别的词。读的是模型而不是已建好的
   /// widget 树：用户刚关掉弹窗、重建帧还没跑时，制卡回包看到的也是「已不在」。
+  ///
+  /// 不能只比 [DictionaryPopupEntry] 是不是同一个：热槽复用与原地跳转都沿用原来那一层，
+  /// 只有代次会变（BUG-6937）。
   ///
   /// 对话框期间宿主把弹窗挪到屏外（`_popupHidingDialogDepth`）**不算**不在：那是同一
   /// 次查词，对话框一关它就回来，失败原因仍该由它就地说。
-  bool isEntryOnScreen(DictionaryPopupEntry entry) =>
-      entry.visible && _entries.contains(entry);
+  bool isLookupOnScreen(DictionaryPopupLookup lookup) =>
+      lookup.entry.visible && isCurrentLookup(lookup.entry, lookup.generation);
+
+  /// 记下 [entry] 此刻的查词身份，返回「那一次查词还在屏上吗」。app 内三个弹窗宿主的
+  /// 制卡收尾（`MineSettlement.captureOrigin`）都接这一个。
+  bool Function() captureLookupOnScreen(DictionaryPopupEntry entry) {
+    final DictionaryPopupLookup lookup = lookupOf(entry);
+    return () => isLookupOnScreen(lookup);
+  }
 
   /// 最顶层**可见**条目的下标，无可见层返回 -1（常驻隐藏热槽不算）。
   int get lastVisibleIndex {

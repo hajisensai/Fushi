@@ -9,6 +9,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/platform/posix_libc.dart';
 
 typedef _CreateHardLinkWNative =
     Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>);
@@ -31,10 +32,7 @@ void _resolve() {
             'CreateHardLinkW',
           );
     } else {
-      final DynamicLibrary libc = Platform.isAndroid
-          ? DynamicLibrary.open('libc.so')
-          : DynamicLibrary.process();
-      _link = libc.lookupFunction<_LinkNative, _LinkDart>('link');
+      _link = posixLibc.lookupFunction<_LinkNative, _LinkDart>('link');
     }
   } on Object {
     // 找不到符号：一律当作不支持，调用方回落复制。

@@ -26,8 +26,10 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 const String kMiningTtsFallbackManageValue = '#manage';
 
 /// 这份预设走在线服务（词条文本会发到对方服务器）。
-bool _isOnline(TtsProviderDescriptor? descriptor) =>
-    descriptor?.category == TtsProviderCategory.online;
+bool _isOnline(
+  TtsVoicePreset preset,
+  TtsProviderDescriptor? Function(String providerId) descriptorOf,
+) => descriptorOf(preset.providerId)?.isOnline(preset) ?? false;
 
 String _offLabel(TtsVoiceUse use) => switch (use) {
   TtsVoiceUse.word => t.models_tts_fallback_off,
@@ -75,7 +77,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
         TtsVoiceSwitchBlock.incomplete =>
           t.audiobook_tts_voice_incomplete_status,
         null =>
-          _isOnline(descriptorOf(e.preset.providerId))
+          _isOnline(e.preset, descriptorOf)
               ? '${ttsProviderLabel(e.preset.providerId)} · '
                     '${_onlineNotice(use)}'
               : ttsProviderLabel(e.preset.providerId),
@@ -114,7 +116,7 @@ String miningTtsFallbackSummary({
       final String head =
           '${ttsVoiceDisplayName(preset)} · '
           '${ttsProviderLabel(preset.providerId)}';
-      return _isOnline(descriptorOf(preset.providerId))
+      return _isOnline(preset, descriptorOf)
           ? '$head\n${_onlineNotice(use)}'
           : head;
   }

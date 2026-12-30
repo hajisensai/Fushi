@@ -42,7 +42,7 @@ enum AfterMiningPopupAction {
 
 /// 一张卡被收下后按 [action] 处理弹窗：要关就先（不续播时）[dropPauseMark] 撤掉「因
 /// 查词暂停」的标记，再 [closeAll] 关栈——续播与否交给关栈汇聚点按标记决定，与手动关
-/// 弹窗同一条路径。宿主自己的弹窗栈（`closePopupAfterAcceptedMine`）与 app 外顶层查词
+/// 弹窗同一条路径。宿主自己的弹窗栈（`DictionaryPopupLayer.mineSettlement`）与 app 外顶层查词
 /// 窗口（网页视频窗口宿主档）都走这一个判据。
 void applyAfterMiningPopupAction(
   AfterMiningPopupAction action, {

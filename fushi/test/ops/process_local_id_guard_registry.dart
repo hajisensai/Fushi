@@ -906,6 +906,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'script tag id chosen by the caller',
   '../packages/flutter_inappwebview_linux/lib/src/in_app_webview/in_app_webview_controller.dart#LinuxInAppWebViewController._javaScriptHandlersMap':
       'JavaScript handler name chosen by the caller',
+  // AI 失败短码的查找表：键是枚举里写死的短码。
+  '../packages/fushi_engine/lib/ai/ai_failure_code.dart#AiFailureCode._byCode':
+      'static failure codes declared by the AiFailureCode enum',
   // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号（按名字
   // 反查枚举成员的表由 `values` 推导一次，K5 字段角色登记）。
   '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':

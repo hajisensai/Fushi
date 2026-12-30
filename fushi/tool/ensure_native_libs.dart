@@ -18,7 +18,7 @@
 // 64 for a usage error; 2 outside a checkout.
 //
 // Callers: fushi/tool/run_windows_itest.ps1, fushi/tool/design_preview/
-// render_previews.{ps1,sh}, the melos `test` / `dev` scripts (pubspec.yaml).
+// render_previews.{ps1,sh}, the melos `dev` script (pubspec.yaml).
 // fushi/test/tools/host_native_libs_entry_guard_test.dart requires every
 // script that starts Flutter to start it through heavy.dart or this form.
 import 'dart:io';

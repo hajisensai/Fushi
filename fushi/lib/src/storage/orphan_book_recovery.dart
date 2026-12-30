@@ -236,6 +236,8 @@ class OrphanBookRecovery {
       if (name.startsWith('.')) continue;
       if (liveKeys.contains(name)) continue;
       if (liveDirs.any((String live) => p.equals(live, dir.path))) continue;
+      // 正在拷贝落位的书（和它让位的旧树）：行马上就插，不是孤儿。
+      if (EpubStorage.isPlacementInProgress(dir.path)) continue;
       if (rootRegistry.toStored(dir.path) case final RootedPath stored
           when reclaiming.contains(ManagedFileKey(stored.root, stored.rel))) {
         continue;

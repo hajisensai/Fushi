@@ -37,6 +37,8 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/media/source_library/source_dismissal_ops.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
     show HostSubscriptionHost;
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
@@ -643,11 +645,13 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 /// `supported: false`，任务列表为空）——必填，漏传编不过，不会静默退成空能力。
 /// [dictionaries]：现取词典宿主，翻阅的两个只读操作（admin_dictionaries.dart 的
 /// [buildServerDictionaryBrowseOps]）一直在目录里；没有词典引擎传 `() => null`（调用回 409）。
+/// [database]：库根里移除过的条目的列出 / 恢复（engine `source_dismissal_ops.dart`）直接读它。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
   required HostDownloadHost? Function() downloads,
   required HostJobManager? Function() jobs,
   required ServerDictionaryHost? Function() dictionaries,
+  required FushiDatabase Function() database,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
 }) {
@@ -655,6 +659,7 @@ OpCatalog buildServerAdminOpCatalog(
     ...buildServerAdminOps(invoke),
     // 词典翻阅：与 admin 端点、app 同一份 engine 实现，进程内直接调。
     ...buildServerDictionaryBrowseOps(dictionaries),
+    ...buildLibraryRemovedOps(LibraryRemovedOpMount.server, database: database),
     // 下载与订阅：与 admin 端点、app、互联同一份 engine 实现，进程内直接调门面，不经
     // admin API 转一道。
     ...buildDownloadOps(

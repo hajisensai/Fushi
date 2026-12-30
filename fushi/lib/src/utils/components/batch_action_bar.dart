@@ -25,6 +25,7 @@ class BatchAction {
     required this.icon,
     required this.onPressed,
     this.enabled = true,
+    this.disabledReason,
     this.destructive = false,
   });
 
@@ -36,6 +37,13 @@ class BatchAction {
 
   /// 当前选中集能不能做这件事；批量菜单只列可用的项。
   final bool enabled;
+
+  /// 不可用而用户看不出为什么时的一句说明：操作栏里跟在悬停 / 长按提示后面，收进「⋯」时是
+  /// 菜单项的第二行。
+  final String? disabledReason;
+
+  /// 不可用时的说明；可用时为 null。
+  String? get unavailableNote => enabled ? null : disabledReason;
 
   /// 删除类：操作栏按钮用错误色，批量菜单排进危险段。
   final bool destructive;
@@ -355,7 +363,10 @@ class _BarLayout extends StatelessWidget {
           _icon(
             key: action.key,
             icon: action.icon,
-            label: action.label,
+            label: switch (action.unavailableNote) {
+              final String note => '${action.label}\n$note',
+              null => action.label,
+            },
             onTap: action.onPressed,
             enabled: action.enabled,
             color: action.destructive ? error : null,
@@ -375,6 +386,7 @@ class _BarLayout extends StatelessWidget {
                   enabled: action.enabled,
                   icon: action.icon,
                   label: action.label,
+                  detail: action.unavailableNote,
                   color: action.destructive ? error : null,
                 ),
             ],

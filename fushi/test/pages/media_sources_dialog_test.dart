@@ -261,7 +261,13 @@ void main() {
     // 行尾「⋯」菜单 -> 移除 -> 确认对话框。
     await tester.tap(find.byKey(ValueKey<String>('media_source_menu_$sid')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ValueKey<String>('media_source_remove_$sid')));
+    // 菜单项多过一屏时在菜单里滚动。
+    final Finder remove = find.byKey(
+      ValueKey<String>('media_source_remove_$sid'),
+    );
+    await tester.ensureVisible(remove);
+    await tester.pumpAndSettle();
+    await tester.tap(remove);
     await tester.pumpAndSettle();
     expect(
       find.text('Removing a source does not delete imported media.'),

@@ -37,7 +37,8 @@ class TtsCapabilities {
 
   final TtsTimingGranularity timing;
 
-  /// 正文会被发到第三方服务器（设置页据此给隐私提示）。自建服务不算。
+  /// 这个引擎一律把正文发到第三方服务器。自建服务不算。判断某份预设在不在线用
+  /// `TtsProviderDescriptor.isOnline`，不直接读它。
   final bool online;
 
   /// 必须填 API key 才能用。

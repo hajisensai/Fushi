@@ -14,6 +14,8 @@ import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart'
+    show recordBookImportSource;
 import 'package:meta/meta.dart';
 
 /// [EpubImporter.rebuildExtractedInPlace] 的结果：换上的新解压树对应的行元数据。
@@ -137,14 +139,18 @@ class EpubImporter {
       _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
-    return _persistParsed(
-      db: db,
-      result: result,
-      fileName: fileName,
-      tempDir: tempDir,
-      policy: policy,
-      sourceId: sourceId,
-      beforeInsert: beforeInsert,
+    return recordBookImportSource(
+      db,
+      path: filePath,
+      bookKey: await _persistParsed(
+        db: db,
+        result: result,
+        fileName: fileName,
+        tempDir: tempDir,
+        policy: policy,
+        sourceId: sourceId,
+        beforeInsert: beforeInsert,
+      ),
     );
   }
 
@@ -198,7 +204,7 @@ class EpubImporter {
           await deleteEpubImageIndexCache(
             rootRegistry.localPathOrEmpty(existing.extractDir),
           );
-          EpubStorage.moveDirIntoPlace(
+          await EpubStorage.moveDirIntoPlace(
             srcDir: Directory(tempDir),
             targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
@@ -579,7 +585,7 @@ class EpubImporter {
       // 覆盖它就是本方法的全部意图（导入路径传 live 列表是为了不撞**别的**书）。
       // 持落位锁：与并发导入的「判归属 → 挪目录」串行。
       await EpubStorage.withBookPlacementLock(() async {
-        EpubStorage.moveDirIntoPlace(
+        await EpubStorage.moveDirIntoPlace(
           srcDir: Directory(tempDir),
           targetDir: extractDir,
           liveExtractDirs: const <String>[],
@@ -650,7 +656,7 @@ class EpubImporter {
   /// 书目录落位。实现已提到 [EpubStorage.moveDirIntoPlace]（漫画导入共用同一个
   /// 落位原语，BUG-4840），语义见那里；这里保留原名给既有调用方与测试。
   @visibleForTesting
-  static String moveExtractedDirIntoPlace({
+  static Future<String> moveExtractedDirIntoPlace({
     required Directory srcDir,
     required String targetDir,
     required Iterable<String> liveExtractDirs,
