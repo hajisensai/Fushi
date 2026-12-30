@@ -92,8 +92,8 @@ class VideoDanmakuBindResult {
 ///
 /// 独立持有原始弹幕全集（[items]）、屏蔽过滤后的可见弹幕（[visibleItems]）、
 /// 当前样式（[style]）、屏蔽规则（[blockRules]）以及全部在途加载代次与网络客户端。
-/// 切换剧集、手动清空、手动绑定与 [dispose] 均递增内部代次并关闭在途客户端，杜绝并发
-/// 竞态覆盖新集或销毁后回调泄漏。
+/// 切换剧集、手动清空与手动绑定只作废旧代次：在途请求跑完后结果被丢弃，不会覆盖新集；
+/// 只有 [dispose] 会真正关闭在途客户端，销毁后不再回调。
 class VideoDanmakuController extends ChangeNotifier {
   VideoDanmakuController({
     required VideoDanmakuSettingsAdapter settings,
