@@ -257,11 +257,102 @@ bool more_direct(std::size_t trace_a, int steps_a, std::size_t trace_b, int step
 std::size_t redirect_chain_length(std::size_t trace_size, int unlabeled_redirect) {
   return trace_size + static_cast<std::size_t>(unlabeled_redirect);
 }
+
+// 按 blob 身份（来源文件 + 偏移）判等，不比指针：32 位窗口映射下同一 blob 可能
+// 落在不同窗口（BUG-4013）；64 位整份映射时两者等价。
+bool same_blob(const GlossaryEntry& x, const GlossaryEntry& y) {
+  return x.compressed_source == y.compressed_source && x.compressed_offset == y.compressed_offset &&
+         x.compressed_size == y.compressed_size && x.dict_name == y.dict_name;
+}
+
+// 多条变形路径合并同一 (expression, reading) 的释义时去重：除了同一 blob 之外，还比对
+// 标签与该行自己的 rules，避免同词典里共享正文 blob 但词性/标签不同的两条记录被误合并，
+// 同时 100% 去掉跨路径重复返回的同一条记录（BUG-6878）。
+bool same_glossary_row(const GlossaryEntry& x, const GlossaryEntry& y) {
+  return same_blob(x, y) && x.definition_tags == y.definition_tags && x.term_tags == y.term_tags &&
+         x.rules == y.rules;
+}
+
+// BUG-6878：同一 (expression, reading) 在同匹配长度下沿多条路径到达时，代表 trace 的择优键。
+// 严格弱序（6 元组字典序），按以下优先级比较：
+//   1. pos_verified：精确命中 / 已落地重定向 / 至少 1 条显式词性 glossary 存活 > 纯通配 "*" 存活；
+//   2. more_direct：变形链长（含 unlabeled_redirect）短者优先，再比预处理步数少者；
+//   3. exact_expression：表记精确等于查询串（term.expression == query_text）优先；
+//   4. best_explicit_rank：显式词性 glossary 中词典注册顺序最靠前者优先；
+//   5. explicit_pos_count：显式词性 glossary 条数多者优先；仍平则保留先到者。
+struct TraceRank {
+  bool pos_verified = false;
+  std::size_t chain_length = 0;
+  int preprocessor_steps = 0;
+  bool exact_expression = false;
+  int best_explicit_rank = INT_MAX;
+  int explicit_pos_count = 0;
+};
+
+bool incoming_trace_wins(const TraceRank& incoming, const TraceRank& held) {
+  if (incoming.pos_verified != held.pos_verified) {
+    return incoming.pos_verified;
+  }
+  if (incoming.chain_length != held.chain_length || incoming.preprocessor_steps != held.preprocessor_steps) {
+    return more_direct(incoming.chain_length, incoming.preprocessor_steps, held.chain_length,
+                       held.preprocessor_steps);
+  }
+  if (incoming.exact_expression != held.exact_expression) {
+    return incoming.exact_expression;
+  }
+  if (incoming.best_explicit_rank != held.best_explicit_rank) {
+    return incoming.best_explicit_rank < held.best_explicit_rank;
+  }
+  return incoming.explicit_pos_count > held.explicit_pos_count;
+}
 }
 
 std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int max_results, size_t scan_length,
                                          const LookupOptions& options) const {
-  std::map<std::pair<std::string, std::string>, LookupResult> result_map;
+  // 词典注册顺序表：merge_terms 同键择优与下方 dictionary_rank 共用（BUG-6878 / BUG-6174）。
+  std::unordered_map<std::string_view, int> dictionary_index;
+  dictionary_index.reserve(query_.term_dicts_.size());
+  for (std::size_t i = 0; i < query_.term_dicts_.size(); ++i) {
+    dictionary_index.try_emplace(query_.term_dicts_[i].name, static_cast<int>(i));
+  }
+  auto dict_rank_of = [&dictionary_index](std::string_view dict_name) {
+    const auto it = dictionary_index.find(dict_name);
+    return it != dictionary_index.end() ? it->second : INT_MAX;
+  };
+  auto compute_trace_rank = [&dict_rank_of](const TermResult& term, std::string_view query_text,
+                                            const std::vector<TransformGroup>& trace, int preprocessor_steps,
+                                            int unlabeled_redirect, bool pos_filtered) -> TraceRank {
+    int explicit_count = 0;
+    int best_rank = INT_MAX;
+    for (const GlossaryEntry& g : term.glossaries) {
+      if (explicit_rules(g.rules).empty()) continue;
+      ++explicit_count;
+      best_rank = std::min(best_rank, dict_rank_of(g.dict_name));
+    }
+    return TraceRank{
+        .pos_verified = !pos_filtered || explicit_count > 0,
+        .chain_length = redirect_chain_length(trace.size(), unlabeled_redirect),
+        .preprocessor_steps = preprocessor_steps,
+        .exact_expression = (term.expression == query_text),
+        .best_explicit_rank = best_rank,
+        .explicit_pos_count = explicit_count,
+    };
+  };
+  auto rebuild_term_rules = [](TermResult& term) {
+    std::string rules;
+    for (const GlossaryEntry& g : term.glossaries) {
+      if (g.rules.empty()) continue;
+      if (!rules.empty()) rules += ' ';
+      rules += g.rules;
+    }
+    term.rules = std::move(rules);
+  };
+
+  struct HeldEntry {
+    LookupResult result;
+    TraceRank rank;
+  };
+  std::map<std::pair<std::string, std::string>, HeldEntry> result_map;
 
   // 本次查词排除的词典（LookupOptions::excluded_dictionaries）：在查库层整本跳过
   //（query_raw / enrich_freq / enrich_pitch），所以它的释义、词性 rules、score、频率、
@@ -420,7 +511,22 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
       // better 本身就是 good 的比较级。哪些行算数已由 filter_by_pos 逐行把过词性关。
       auto merge_terms = [&](std::vector<TermResult>& terms, const std::string& query_text,
                              const std::vector<TransformGroup>& trace, int language, bool follow,
-                             int unlabeled_redirect = 0) {
+                             int unlabeled_redirect = 0, bool pos_filtered = false,
+                             std::string_view redirect_source_rules = {}) {
+        auto make_held = [&](TermResult&& t) {
+          const TraceRank rank =
+              compute_trace_rank(t, query_text, trace, variant.steps, unlabeled_redirect, pos_filtered);
+          return HeldEntry{
+              .result = LookupResult{.matched = search_str,
+                                     .deinflected = query_text,
+                                     .trace = trace,
+                                     .term = std::move(t),
+                                     .preprocessor_steps = variant.steps,
+                                     .unlabeled_redirect = unlabeled_redirect},
+              .rank = rank,
+          };
+        };
+
         for (auto& term : terms) {
           std::vector<std::optional<std::vector<fushi::redirect_glossary::Redirect>>> redirects(
               term.glossaries.size());
@@ -474,7 +580,7 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
           }
           if (term.glossaries.empty()) continue;
 
-          // deduplicate glossaries
+          // deduplicate / merge glossaries for the same (expression, reading)
           auto key = std::make_pair(term.expression, term.reading);
           auto it = result_map.find(key);
           if (it != result_map.end()) {
@@ -482,15 +588,10 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
             // 通常是长候选先进来、短候选后到时替换；反过来（短的已在、长的后到）同一
             // 判据挡住长的。一旦留下短候选，后续更短的候选按下面的常规规则进不来，
             // 选定结果不会被再次覆盖。
-            const LookupResult& held_result = it->second;
+            const LookupResult& held_result = it->second.result;
             if (kansai_short_match_wins(scan_window, search_str.size(), trace, held_result.matched.size(),
                                         held_result.trace)) {
-              it->second = LookupResult{.matched = search_str,
-                                        .deinflected = query_text,
-                                        .trace = trace,
-                                        .term = std::move(term),
-                                        .preprocessor_steps = variant.steps,
-                                        .unlabeled_redirect = unlabeled_redirect};
+              it->second = make_held(std::move(term));
               continue;
             }
             if (kansai_short_match_wins(scan_window, held_result.matched.size(), held_result.trace,
@@ -499,36 +600,66 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
             }
             // we only need the longest matched form
             const size_t incoming = utf8::distance(search_str.begin(), search_str.end());
-            const size_t held = utf8::distance(it->second.matched.begin(), it->second.matched.end());
-            // 同长时按**预处理步数更少**取胜。`process()` 的变体是 std::map，按码点
-            // 字典序迭代，拆字形（首字 ㅂ U+3142）排在原形（부 U+BD80）之前，于是
-            // 一个根本不需要变形的韩语词会先由拆字变体（steps=1）落进 result_map，
-            // 原形变体（steps=0）随后长度相等、进不来——整批韩语结果的
-            // preprocessor_steps 被无谓抬成 1。它是排序键（见下方 partial_sort）并经
-            // FFI 出到 Dart，纯韩语结果集内部只是整体平移，但与其它语言混排时会把
-            // 韩语的精确命中往后压（BUG-2148 审查发现）。
-            //
-            // 两个变体谁留下，与比较器同一口径：先比变形链长、再比预处理步数
-            //（more_direct）。同一变体内（步数相同）仍是先到先得。
-            if (incoming > held ||
-                (incoming == held && variant.steps != it->second.preprocessor_steps &&
-                 more_direct(redirect_chain_length(trace.size(), unlabeled_redirect), variant.steps,
-                             redirect_chain_length(it->second.trace.size(), it->second.unlabeled_redirect),
-                             it->second.preprocessor_steps))) {
-              it->second = LookupResult{.matched = search_str,
-                                        .deinflected = query_text,
-                                        .trace = trace,
-                                        .term = std::move(term),
-                                        .preprocessor_steps = variant.steps,
-                                        .unlabeled_redirect = unlabeled_redirect};
+            const size_t held = utf8::distance(held_result.matched.begin(), held_result.matched.end());
+            if (incoming > held) {
+              it->second = make_held(std::move(term));
+            } else if (incoming == held) {
+              HeldEntry& entry = it->second;
+              // 来自带词性重定向的等长并入：按源重定向行词性筛过再合并与计分，避免把
+              // 前面已由 filter_by_pos 剔除的无关词性行（如 walked → walk 的名词行）经
+              // wty 重定向回灌进来。
+              const std::string source_pos = explicit_rules(redirect_source_rules);
+              if (!source_pos.empty()) {
+                std::erase_if(term.glossaries, [&](const GlossaryEntry& g) {
+                  return !rows_share_pos(deinflector_, source_pos, g.rules);
+                });
+                if (term.glossaries.empty()) continue;
+              }
+
+              const TraceRank incoming_rank =
+                  compute_trace_rank(term, query_text, trace, variant.steps, unlabeled_redirect, pos_filtered);
+
+              // BUG-6878：filter_by_pos 逐行筛词性后，同一词头沿不同变形路径会存活不同词典
+              // 子集（如 乗り越えられます：passive [v5] 只留 "*" / v5 词典，potential or passive
+              // [v1] 才带全部主力 v1 词典；students：3sg 只留 "*"，plural 才带名词词典；books：
+              // 同一词典的 v / n 两行分属两条路径）。等长命中合并所有有效路径的释义并按
+              // (blob, 标签, 词性) 去重，再按 incoming_trace_wins 择优保留代表 trace（去掉旧的
+              // `variant.steps != preprocessor_steps` 门控，使同变体短链也能胜长链，且以
+              // pos_verified 守住 食べれ 等反例不被纯通配短链抢走主 trace）。
+              const std::size_t existing_count = entry.result.term.glossaries.size();
+              bool merged_any = false;
+              for (GlossaryEntry& g : term.glossaries) {
+                bool duplicate = false;
+                for (std::size_t i = 0; i < existing_count; ++i) {
+                  if (same_glossary_row(entry.result.term.glossaries[i], g)) {
+                    duplicate = true;
+                    break;
+                  }
+                }
+                if (!duplicate) {
+                  entry.result.term.glossaries.push_back(std::move(g));
+                  merged_any = true;
+                }
+              }
+              entry.result.term.score = std::max(entry.result.term.score, term.score);
+              if (merged_any) {
+                std::ranges::stable_sort(entry.result.term.glossaries,
+                                         [&dict_rank_of](const GlossaryEntry& a, const GlossaryEntry& b) {
+                                           return dict_rank_of(a.dict_name) < dict_rank_of(b.dict_name);
+                                         });
+                rebuild_term_rules(entry.result.term);
+              }
+
+              if (incoming_trace_wins(incoming_rank, entry.rank)) {
+                entry.result.deinflected = query_text;
+                entry.result.trace = trace;
+                entry.result.preprocessor_steps = variant.steps;
+                entry.result.unlabeled_redirect = unlabeled_redirect;
+                entry.rank = incoming_rank;
+              }
             }
           } else {
-            result_map.emplace(key, LookupResult{.matched = search_str,
-                                                 .deinflected = query_text,
-                                                 .trace = trace,
-                                                 .term = std::move(term),
-                                                 .preprocessor_steps = variant.steps,
-                                                 .unlabeled_redirect = unlabeled_redirect});
+            result_map.emplace(std::move(key), make_held(std::move(term)));
           }
         }
       };
@@ -538,7 +669,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
       auto merge_query = [&](const std::string& query_text, const DeinflectionResult& deinflection) {
         auto terms = query_.query_raw(query_text, scope_for(deinflection.language));
         filter_by_pos(terms, deinflection);
-        merge_terms(terms, query_text, deinflection.trace, deinflection.language, /*follow=*/true);
+        merge_terms(terms, query_text, deinflection.trace, deinflection.language, /*follow=*/true,
+                    /*unlabeled_redirect=*/0, /*pos_filtered=*/deinflection.conditions != 0);
       };
 
       for (auto& deinflection : deinflection_results) {
@@ -580,7 +712,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
             }
             if (terms.empty()) continue;
             filter_by_pos(terms, deinflection);
-            merge_terms(terms, deinflection.text, deinflection.trace, deinflection.language, /*follow=*/true);
+            merge_terms(terms, deinflection.text, deinflection.trace, deinflection.language, /*follow=*/true,
+                        /*unlabeled_redirect=*/0, /*pos_filtered=*/deinflection.conditions != 0);
           }
         }
       }
@@ -612,12 +745,16 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         auto terms = query_.query_raw(target.form_of, scope_for(target.language));
         if (!redirect_lands(terms, target.source_dict, target.source_rules)) continue;
         merge_terms(terms, target.form_of, target.trace, target.language, /*follow=*/false,
-                    target.unlabeled ? 1 : 0);
+                    target.unlabeled ? 1 : 0, /*pos_filtered=*/false, target.source_rules);
       }
     }
   }
 
-  auto results = result_map | std::views::values | std::views::as_rvalue | std::ranges::to<std::vector>();
+  std::vector<LookupResult> results;
+  results.reserve(result_map.size());
+  for (auto& [_, entry] : result_map) {
+    results.push_back(std::move(entry.result));
+  }
 
   // BUG-1665: MDX/StarDict importers resolve redirects (@@@LINK= / .syn) by
   // copying the target's definition under the inflected key, so "belongs"
@@ -635,12 +772,6 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
   // variants (colour → color) have no deinflection rule and are untouched; a
   // dictionary with a genuinely distinct inflected entry keeps it (different
   // blob).
-  auto same_blob = [](const GlossaryEntry& x, const GlossaryEntry& y) {
-    // 按 blob 身份（来源文件 + 偏移）判等，不比指针：32 位窗口映射下同一 blob 可能
-    // 落在不同窗口（BUG-4013）；64 位整份映射时两者等价。
-    return x.compressed_source == y.compressed_source && x.compressed_offset == y.compressed_offset &&
-           x.compressed_size == y.compressed_size && x.dict_name == y.dict_name;
-  };
   for (auto& r : results) {
     // Only an untransformed direct expression hit can be a redirect alias.
     if (!r.trace.empty() || r.term.expression != r.deinflected) {
@@ -717,19 +848,12 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
   }
 
   // 打平时的次级键（BUG-6174）：结果里最靠前的词典在 term 词典注册顺序里的下标。
-  {
-    std::unordered_map<std::string_view, int> dictionary_index;
-    for (std::size_t i = 0; i < query_.term_dicts_.size(); ++i) {
-      dictionary_index.try_emplace(query_.term_dicts_[i].name, static_cast<int>(i));
+  for (auto& r : results) {
+    int rank = INT_MAX;
+    for (const GlossaryEntry& g : r.term.glossaries) {
+      rank = std::min(rank, dict_rank_of(g.dict_name));
     }
-    for (auto& r : results) {
-      int rank = INT_MAX;
-      for (const GlossaryEntry& g : r.term.glossaries) {
-        const auto it = dictionary_index.find(g.dict_name);
-        if (it != dictionary_index.end()) rank = std::min(rank, it->second);
-      }
-      r.dictionary_rank = rank;
-    }
+    r.dictionary_rank = rank;
   }
 
   // 原文振假名一致度每条只算一次（比较器里会被反复比较）。
