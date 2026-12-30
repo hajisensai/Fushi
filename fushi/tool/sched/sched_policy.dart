@@ -1212,9 +1212,14 @@ bool schedFallsShort(
       );
 }
 
-/// A cloud machine earns its start S when the work it can share, even with
-/// it helping, takes longer than 2S. Which machines count is a fact of each
-/// unit, not of a provider or even the whole job (BUG-6880).
+/// A cloud machine earns its start S when the work it takes off the machines
+/// that are there would have kept them longer than S. For machines as fast as
+/// it that is: the work, even with it helping, takes longer than 2S. Its own
+/// time is not the measure: beside a machine that is overloaded, a fast one is
+/// done with the same work in a fraction of what it saves there, and was not
+/// asked for with an hour and a half of work waiting (BUG-6903). Which machines
+/// count is a fact of each unit, not of a provider or even the whole job
+/// (BUG-6880).
 bool _worthOneMore(
   SchedWorld original,
   SchedNode node, {
@@ -1315,7 +1320,8 @@ bool _worthOneMore(
       (SchedJob a, SchedJob b) => weights[b]! > weights[a]! ? b : a,
     );
     final int start = startMs + _arrivalCostMs(largest(jobs), node);
-    final int horizon = 2 * start;
+    final List<(List<_SlotFrom>, List<_CloudLoad>)> there =
+        <(List<_SlotFrom>, List<_CloudLoad>)>[];
     final Map<_CloudLoad, List<_MachineBudget>> choices =
         <_CloudLoad, List<_MachineBudget>>{
           for (final SchedJob j in jobs)
@@ -1351,6 +1357,17 @@ bool _worthOneMore(
         arrivingMs: inMs,
       );
       if (inMs != null) coming += slots.length;
+      there.add((slots, eligible));
+    }
+    // [node] has to take [start] of their time off the others, a weight of
+    // start / relieved, and is done with that at the horizon.
+    final double relieved =
+        _sharedSpeed(<_SlotFrom>[
+          for (final (List<_SlotFrom> slots, _) in there) ...slots,
+        ]) ??
+        node.speed;
+    final int horizon = (start * (1 + node.speed / relieved)).round();
+    for (final (List<_SlotFrom> slots, List<_CloudLoad> eligible) in there) {
       final _MachineBudget budget = _MachineBudget(slots, horizon);
       if (budget.free > 0) {
         for (final _CloudLoad load in eligible) {
@@ -1388,6 +1405,9 @@ bool _worthOneMore(
   return false;
 }
 
+/// A slot of a machine, as [_slotsFrom] has it.
+typedef _SlotFrom = ({double fromMs, double speed});
+
 /// Work in speed-1 milliseconds a machine can do before the wake threshold.
 /// A slot shared by several classes contributes its capacity just once.
 class _MachineBudget {
@@ -1403,7 +1423,18 @@ class _MachineBudget {
   final Map<_CloudLoad, int> used = <_CloudLoad, int>{};
 }
 
-/// Is there a feasible allocation by 2S? A single unrestricted unit must
+/// What a weight takes (SchedNode.speed) when [slots] share it, each as much
+/// as it gets done in the same time; null: there is none.
+double? _sharedSpeed(List<_SlotFrom> slots) {
+  if (slots.isEmpty) return null;
+  double rate = 0;
+  for (final _SlotFrom s in slots) {
+    rate += 1 / s.speed;
+  }
+  return slots.length / rate;
+}
+
+/// Is there a feasible allocation by then? A single unrestricted unit must
 /// not make all other units runnable everywhere. Move earlier allocations
 /// along alternating paths when two kinds of work need the same machine.
 /// Only aggregates of equivalent units enter this calculation, never paths

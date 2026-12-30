@@ -3617,6 +3617,81 @@ void main() {
       });
     });
 
+    group('beside an overloaded machine (BUG-6903):', () {
+      // 2026-12-30, 13:03: four jobs of one worktree, 66 suites, behind a batch
+      // that had run for 497 s, on the one slot of a coding session's machine.
+      int asks({
+        required double local,
+        double cloud = 1,
+        List<int> jobsMs = const <int>[326000, 214000, 270000, 320000],
+      }) {
+        final SchedWorld w = _world(
+          <SchedNode>[
+            _local(slots: 1, memBudgetMb: 12288, speed: local),
+            for (int i = 1; i <= 4; i++)
+              _remote(
+                'cloud-$i',
+                slots: 1,
+                cloud: true,
+                healthy: false,
+                speed: cloud,
+              ),
+          ],
+          <SchedJob>[
+            for (final (int i, int ms) in jobsMs.indexed)
+              _job(
+                'J$i',
+                remoteAllowed: true,
+                cloudOk: true,
+                memMb: 7680,
+                localCopies: '/wt/integ',
+                pending: _units(10, ms ~/ 10),
+              ),
+          ],
+          running: <SchedRunning>[
+            _run(
+              't3',
+              'other',
+              kSchedLocalNode,
+              0,
+              startedUs: _now - 497 * _sec,
+              estMs: 7000,
+              worktreeExclusive: '/wt/integ',
+            ),
+          ],
+        );
+        final Map<String, int> arriving = <String, int>{};
+        for (final SchedNode n in w.nodes) {
+          if (n.cloud &&
+              schedWorthAsking(w, n, arrivingMs: arriving, startMs: 360000)) {
+            arriving[n.name] = 360000;
+          }
+        }
+        return arriving.length;
+      }
+
+      test('one is asked for that is soon done with what would take this '
+          'machine an hour and more', () {
+        // 1130 s of work: over three hours here at 497 s for 45.3 s, 40 min
+        // with one that takes 21 min to be ready.
+        expect(asks(local: 497 / 45.3), 1);
+        expect(asks(local: 4), 1);
+        expect(asks(local: 1), 0, reason: 'done here before it is ready');
+        expect(
+          asks(local: 497 / 45.3, jobsMs: const <int>[60000]),
+          0,
+          reason: 'saves less than its start',
+        );
+      });
+
+      test('one slower than what is there has to save as much', () {
+        // 42 min less the 497 s this is still busy, and 21 min of its own.
+        expect(asks(local: 1, jobsMs: const <int>[3200000]), 0);
+        expect(asks(local: 1, jobsMs: const <int>[3400000]), 1);
+        expect(asks(local: 1, cloud: 3, jobsMs: const <int>[3400000]), 0);
+      });
+    });
+
     test('those there count, slower ones need more, a longer start fewer', () {
       expect(asked(60, there: 4), 0);
       expect(asked(120, there: 4), 6);
@@ -4474,6 +4549,41 @@ void main() {
       expect(sample(null), isNull);
       expect(sample(null, kind: SchedJobKind.analyze), isNull);
       expect(sample(app, kind: SchedJobKind.itest), 30000);
+    });
+
+    test('the most a batch should weigh: a guess counts for more than almost '
+        'any suite takes (BUG-6903)', () {
+      const SchedTestWork app = SchedTestWork(package: 'fushi');
+      SchedUnit unit(int ms, {bool guessed = false}) =>
+          SchedUnit(id: ms, path: 'a', weightMs: ms, guessed: guessed);
+      int? most(SchedWork? work, List<SchedUnit> units) =>
+          schedSpeedMostWeightMs(SchedJobKind.test, work, units);
+
+      // The six of 2026-12-30, which ran for 563 s.
+      expect(
+        most(app, <SchedUnit>[
+          unit(700),
+          unit(400),
+          unit(100),
+          unit(101),
+          unit(1500, guessed: true),
+          unit(4000, guessed: true),
+        ]),
+        1301 + 2 * kSchedGuessMostMs,
+      );
+      expect(
+        most(app, <SchedUnit>[unit(60000), unit(1000, guessed: true)]),
+        61000,
+        reason: 'as it is where it times the node both ways',
+      );
+      expect(most(app, <SchedUnit>[unit(90000, guessed: true)]), 90000);
+      for (final SchedWork? other in <SchedWork?>[
+        null,
+        const SchedTestWork(package: 'packages/x'),
+        const SchedTestWork(package: 'fushi', coverage: true),
+      ]) {
+        expect(most(other, <SchedUnit>[unit(1000, guessed: true)]), isNull);
+      }
     });
 
     test('schedLiveSpeed: a running batch slower than the measured speed '

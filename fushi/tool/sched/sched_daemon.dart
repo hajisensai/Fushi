@@ -3201,16 +3201,17 @@ class SchedDaemon {
   /// [node]'s test speed for placement: the measured average corrected by
   /// its test batches running now (sched_policy.dart schedLiveSpeed), so a
   /// loaded node looks slow while its batch still runs, not only once it
-  /// ends and is recorded. Only of batches that would be: what an
-  /// integration run or a guessed weight takes is on another scale. A short
-  /// one counts as [kSchedSpeedLeastMs]: its runner's start is no load.
+  /// ends and is recorded. Only of the app's tests: what an integration run
+  /// takes is on another scale. Its guesses count as the most they should take
+  /// (sched_work.dart schedSpeedMostWeightMs), a short batch as
+  /// [kSchedSpeedLeastMs]: its runner's start is no load.
   double _liveSpeed(String node, int now) => schedLiveSpeed(
     _factor(node, SchedJobKind.test),
     <({int ranMs, int weightMs})>[
       for (final _Task t in _tasks.values)
         if (t.node == node && t.kind == SchedJobKind.test)
           if (_jobs[t.job] case final _Job j?)
-            if (schedSpeedWeightMs(j.kind, j.work, _unitsOf(j, t.units))
+            if (schedSpeedMostWeightMs(j.kind, j.work, _unitsOf(j, t.units))
                 case final int weightMs?)
               (
                 // Not the time its slot took to get ready.
@@ -5347,8 +5348,10 @@ class SchedDaemon {
   }
 
   /// Times [t]'s node by [t], which ended, if it can (sched_work.dart
-  /// schedSpeedSampleMs). Only a green batch: one whose suites do not load
-  /// is over at once.
+  /// schedSpeedSampleMs), or by the most it should have taken
+  /// (schedSpeedMostWeightMs) if it took longer than the node was known to.
+  /// Only a green batch: one whose suites do not load is over at once, and
+  /// one that hung until its timeout is no slow machine.
   void _noteSpeed(
     _Job j,
     _Task t, {
@@ -5356,12 +5359,17 @@ class SchedDaemon {
     required Duration ran,
   }) {
     if (exitCode != 0) return;
-    final int? weightMs = schedSpeedSampleMs(
-      j.kind,
-      j.work,
-      _unitsOf(j, t.units),
-    );
-    if (weightMs == null) return;
+    final List<SchedUnit> units = _unitsOf(j, t.units);
+    int? weightMs = schedSpeedSampleMs(j.kind, j.work, units);
+    if (weightMs == null) {
+      final int? most = schedSpeedMostWeightMs(j.kind, j.work, units);
+      if (most == null ||
+          most < kSchedSpeedLeastMs ||
+          ran.inMilliseconds <= most * _factor(t.node, j.kind)) {
+        return;
+      }
+      weightMs = most;
+    }
     for (final String as in <String>{t.node, schedMeasuredAs(t.node)}) {
       _speed(
         as,

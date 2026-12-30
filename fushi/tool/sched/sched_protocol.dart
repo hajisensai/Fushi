@@ -647,8 +647,10 @@ const int kSchedProtocol = 1;
 ///
 /// 86: a shim worker whose owner set `OWN_PLATFORM_ONLY=1` (hello
 /// `own_platform_only`) takes only units pinned to its platform
-/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6883). Message fields
-/// unchanged.
+/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6883). A cloud machine is
+/// asked for by the time it saves the machines that are there, not by how long
+/// it works itself, and a batch with new suites shows an overloaded machine too
+/// (BUG-6903). Message fields unchanged.
 const int kSchedGeneration = 86;
 
 /// The first scheduler that knows of local batches in checkouts of their own.

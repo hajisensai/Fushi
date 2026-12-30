@@ -1526,6 +1526,47 @@ void main() {
       expect(speed(), closeTo(1.2, 0.01));
     });
 
+    test('a batch with new suites shows a machine to be slow, never fast '
+        '(BUG-6903)', () async {
+      final SchedDaemon d = await startDaemon();
+      double speed() => d.debugWorld().nodes.first.speed;
+      Future<void> batch(int guessMs, Duration ran, {int exitCode = 0}) async {
+        final SchedClient c = await connect();
+        final SchedJobHandle h = c.submit(
+          jobReq(
+            0,
+            remote: false,
+            work: const SchedTestWork(package: 'fushi'),
+            unitList: <SchedUnit>[
+              SchedUnit(
+                id: 0,
+                path: 'test/a_test.dart',
+                weightMs: guessMs,
+                guessed: true,
+              ),
+            ],
+          ),
+        );
+        final List<SchedJobEvent> ev = collect(h);
+        await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+        h.localDone(
+          ev.whereType<SchedRunLocal>().single.task,
+          exitCode: exitCode,
+          ran: ran,
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+
+      await batch(1500, const Duration(seconds: 20));
+      expect(speed(), 1);
+      await batch(1500, const Duration(seconds: 220), exitCode: 1);
+      expect(speed(), 1, reason: 'may have hung');
+      await batch(1500, const Duration(seconds: 220));
+      expect(speed(), closeTo(10, 0.1));
+      await batch(1500, const Duration(seconds: 20));
+      expect(speed(), closeTo(10, 0.1));
+    });
+
     group('a cloud machine is asked for before the work is placed, so that '
         'long work is left to it and does not start here first:', () {
       // Nothing but the round itself asks.

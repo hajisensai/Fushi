@@ -153,6 +153,7 @@ int? schedSpeedWeightMs(
   SchedWork? work,
   Iterable<SchedUnit> units,
 ) {
+  if (!_timesNodes(kind, work)) return null;
   int all = 0;
   int guessed = 0;
   for (final SchedUnit u in units) {
@@ -160,27 +161,53 @@ int? schedSpeedWeightMs(
     if (u.guessed) guessed += u.weightMs;
   }
   if (all <= 0) return null;
-  switch (kind) {
-    case SchedJobKind.itest:
-      return all;
-    case SchedJobKind.test:
-      if (work is! SchedTestWork ||
-          work.package != kDistAppPackage ||
-          work.coverage ||
-          work.concurrency != null ||
-          _picksTests(work.flutterArgs) ||
-          guessed * 4 > all) {
-        return null;
-      }
-      return all;
-    case SchedJobKind.analyze:
-    case SchedJobKind.build:
-    case SchedJobKind.native:
-    case SchedJobKind.guest:
-    case SchedJobKind.other:
-      return null;
-  }
+  return kind == SchedJobKind.test && guessed * 4 > all ? null : all;
 }
+
+/// More than all but one in a hundred of the app's suites take
+/// (suite_timings.json of 2026-12-30: 6547 of them, 1.4 s on average, 21.9 s
+/// at the 99th percentile).
+const int kSchedGuessMostMs = 22 * 1000;
+
+/// The most a batch of [units] should weigh, each guess of it put at
+/// [kSchedGuessMostMs] or more; [schedSpeedWeightMs] where that is known. A
+/// batch that takes longer than this says that its node is slow; one that
+/// does not says nothing. 2026-12-30: six suites, two of them new, estimated
+/// at 7 s, had run for 8 minutes on an overloaded machine, which went on
+/// counting as speed 1.0, because more than a quarter of the batch was a guess
+/// (BUG-6903). Null as [schedSpeedWeightMs] for all other reasons.
+int? schedSpeedMostWeightMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  List<SchedUnit> units,
+) {
+  if (schedSpeedWeightMs(kind, work, units) case final int ms) return ms;
+  if (!_timesNodes(kind, work) || units.isEmpty) return null;
+  return units.fold<int>(
+    0,
+    (int ms, SchedUnit u) =>
+        ms +
+        (u.guessed && u.weightMs < kSchedGuessMostMs
+            ? kSchedGuessMostMs
+            : u.weightMs),
+  );
+}
+
+/// Whether what a batch of [work] runs is what its weights were taken from.
+bool _timesNodes(SchedJobKind kind, SchedWork? work) => switch (kind) {
+  SchedJobKind.itest => true,
+  SchedJobKind.test =>
+    work is SchedTestWork &&
+        work.package == kDistAppPackage &&
+        !work.coverage &&
+        work.concurrency == null &&
+        !_picksTests(work.flutterArgs),
+  SchedJobKind.analyze ||
+  SchedJobKind.build ||
+  SchedJobKind.native ||
+  SchedJobKind.guest ||
+  SchedJobKind.other => false,
+};
 
 /// Whether [args] leave out tests by more than `--exclude-tags`.
 bool _picksTests(List<String> args) {
