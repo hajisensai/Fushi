@@ -56,7 +56,6 @@ import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_settings_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_navigator.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
-import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';

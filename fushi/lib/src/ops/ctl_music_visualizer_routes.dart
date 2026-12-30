@@ -17,7 +17,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart';
-import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -169,6 +168,18 @@ Future<Map<String, Object?>> _import(
     }
   } on FileSystemException catch (e) {
     throw CtlFailure.rejected('复制图片失败：${e.message}（${e.path ?? ''}）');
+  }
+  if (added.length < paths.length) {
+    // 查过张数之后界面也在往这个包里加（或者哪张图被移走了）：要么全部、要么都不。
+    await assets.removeImported(
+      style,
+      pack,
+      digests.cast<String, String>(),
+      removeEmptyPack: newPack,
+    );
+    throw CtlFailure.conflict(
+      '$pack 在导入期间变了，只放得下 ${added.length} 张，这次一张都没加；看一眼再试',
+    );
   }
   args.undoReceipt?.data.addAll(<String, Object?>{
     'style': style,

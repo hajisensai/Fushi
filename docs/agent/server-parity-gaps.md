@@ -365,6 +365,7 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.voice-pack.delete` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `audiobook.export.m4b` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
 | `audiobook.export.srt` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
+| `audiobook.export.transcript` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
 | `audiobook.cues` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
 | `audiobook.export.clip` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
 | `tts.manga.export.clip` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |

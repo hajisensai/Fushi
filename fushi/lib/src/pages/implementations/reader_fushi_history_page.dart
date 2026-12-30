@@ -49,7 +49,7 @@ import 'package:fushi_engine/media/collections/book_series_key.dart'
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart'
-    show SyncTransferProgress, syncTransferFractionOnly;
+    show syncTransferFractionOnly;
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
@@ -116,9 +116,8 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeOverlay,
         FushiSpringReveal;
 import 'package:fushi_core/fushi_core.dart';
-// 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery, Value;
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart'

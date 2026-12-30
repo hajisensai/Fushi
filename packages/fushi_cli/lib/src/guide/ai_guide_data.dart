@@ -383,8 +383,23 @@ fushi_cli audiobook-package show "D:\export\novel.fushi-audiobook"
 fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 ```
 
-- 导出时，同名文件会被覆盖。
+- 上面的 `audiobook-package export` 遇到同名文件会直接覆盖。
 - 导入前先 `show`，看会对应到哪本书、替换什么。需要替换时，用户同意后加 `--replace`。
+
+只要音频、字幕或一小段视频时：
+
+```bash
+fushi_cli audiobook export-m4b book:KEY --out "D:\export\novel.m4b"
+fushi_cli audiobook export-srt book:KEY --out "D:\export\novel.srt"
+fushi_cli audiobook export-transcript "D:\audio\01.m4a" "D:\audio\02.m4a" --out "D:\export\novel.srt"
+fushi_cli audiobook cues book:KEY --query "雨"
+fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
+```
+
+- `export-m4b` 报「要重新编码」时，把列出的原因告诉用户，同意后加 `--reencode`（更慢、有损，不动原文件）。
+- `export-srt` 导已挂到书上的字幕。只转录过、还没挂到书上的用 `export-transcript`，给原来那几个音频文件（顺序一致），或 `--job` 加转录任务 id。
+- `clip` 的 `--from` / `--to` 是 `cues` 列出的序号，最长 5 分钟；不给 `--from` 就是正在放的那句。
+- 这几条遇到同名文件会报错，用户同意替换后加 `--overwrite`。书库里登记着的文件不能覆盖。
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
@@ -458,6 +473,8 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | `voice-pack ls` / `add` / `edit` / `rm` | `tts.voice-pack.list` / `tts.voice-pack.add` / `tts.voice-pack.update` / `tts.voice-pack.delete` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
+| `audiobook export-m4b` / `export-srt` / `export-transcript` | `audiobook.export.m4b` / `audiobook.export.srt` / `audiobook.export.transcript` |
+| `audiobook cues` / `clip` | `audiobook.cues` / `audiobook.export.clip` |
 | `audiobook-package export` / `show` / `import` | `audiobook.package.export` / `audiobook.package.plan` / `audiobook.package.import` |
 | `models status` / `download` | `settings.model.get` / `settings.model.download` |
 ''',
@@ -1093,6 +1110,14 @@ fushi_cli tts import-package "D:\export\vol1.fushi-manga-audio"
 
 导入前先 `--dry-run` 看计划。会替换已有成品时，用户同意后加 `--yes`。
 
+把一句台词导出成片段视频（那一页的画面加那句的声音），`--line` 是 `tts page` 里的行 id：
+
+```bash
+fushi_cli tts clip book:KEY --line LINE_ID --out "D:\export\line.mp4"
+```
+
+同名文件会报错，用户同意替换后加 `--overwrite`。
+
 ## 没有命令行入口的部分
 
 用广播剧或动画音轨给漫画配音，目前只能在 app 的「有声漫画工作台」里操作，请用户自己来。
@@ -1108,6 +1133,7 @@ fushi_cli tts import-package "D:\export\vol1.fushi-manga-audio"
 | `tts render` / `render-cancel` | `tts.manga.render` / `tts.manga.render-cancel` |
 | `tts regenerate` / `regenerate-character` / `replace` | `tts.manga.line.regenerate` / `tts.manga.character.regenerate` / `tts.manga.lines.replace` |
 | `tts export` / `import-package` | `tts.manga.export` / `tts.manga.import-package` |
+| `tts clip` | `tts.manga.export.clip` |
 ''',
   'subtitles': r'''
 # 给视频配字幕

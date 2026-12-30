@@ -1811,8 +1811,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       _audiobook.endClipExport();
       // 桌面端成品已 copy 到用户选定路径，清掉；移动端系统 Share 异步读取原文件，保留。
       final String? video = videoPath;
-      if (isDesktop && video != null)
+      if (isDesktop && video != null) {
         await deleteAudiobookClipTemp(File(video));
+      }
     }
   }
 

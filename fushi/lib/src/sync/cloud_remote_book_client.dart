@@ -303,7 +303,7 @@ class CloudRemoteBookClient implements RemoteBookClient {
   /// 把 [folderId]（= [RemoteBookInfo.downloadId] = 书文件夹定位符）里的首个 `.epub`
   /// 内容资产下载到 [destination]。
   ///
-  /// **只下载不导入**：导入由`RemoteBookDownloader` 负责，不在此调
+  /// **只下载不导入**：导入由 `RemoteBookDownloader` 负责，不在此调
   /// orchestrator 的合并下载+导入函数（它内含 EPUB 导入器，会双重导入）。
   @override
   Future<void> getRemoteBook(

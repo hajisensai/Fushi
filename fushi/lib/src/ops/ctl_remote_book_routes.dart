@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -245,29 +244,44 @@ class _RemoteBookCtl {
     );
   }
 
-  /// 本机已有的同一本书（内容还在），没有为 null。口径同书架去重：对端键、或书名派生键。
-  Future<EpubBookRow?> _localBook(
-    RemoteBookInfo book,
-    Map<String, String> uidByKey,
+  /// 本机认一本远端书用的键，口径同书架去重：对端键、或书名派生键。
+  static Set<String> _localKeysOf(RemoteBookInfo book) => <String>{
+    book.downloadId,
+    ?book.bookKey,
+    sanitizeTtuFilename(book.title),
+  };
+
+  /// [books] 在本机的对应书行，按 [_localKeysOf] 的键索引；书行一次取回，不逐本查库。
+  Future<Map<String, EpubBookRow>> _localRows(
+    Iterable<RemoteBookInfo> books,
   ) async {
-    for (final String key in <String>{
-      book.downloadId,
-      ?book.bookKey,
-      sanitizeTtuFilename(book.title),
-    }) {
-      final String? uid = uidByKey[key];
-      if (uid == null) continue;
-      final EpubBookRow? row = await deps.database().getEpubBookByUid(uid);
-      if (row != null && localBookHasContent(row)) return row;
-    }
-    return null;
+    final Map<String, String> uidByKey =
+        (await CollectionBookIdentityIndex.load(
+          deps.database(),
+          withGames: false,
+        )).uidByKey;
+    final Map<String, String> wanted = <String, String>{
+      for (final RemoteBookInfo book in books)
+        for (final String key in _localKeysOf(book)) key: ?uidByKey[key],
+    };
+    final Map<String, EpubBookRow> rows = await deps
+        .database()
+        .getEpubBooksByUids(wanted.values.toSet());
+    return <String, EpubBookRow>{
+      for (final MapEntry<String, String> e in wanted.entries)
+        e.key: ?rows[e.value],
+    };
   }
 
-  Future<Map<String, String>> _localUids() async =>
-      (await CollectionBookIdentityIndex.load(
-        deps.database(),
-        withGames: false,
-      )).uidByKey;
+  /// 本机已有的同一本书（内容还在），没有为 null。
+  EpubBookRow? _localBook(
+    RemoteBookInfo book,
+    Map<String, EpubBookRow> localRows,
+  ) => _localKeysOf(book)
+      .map((String key) => localRows[key])
+      .nonNulls
+      .where(localBookHasContent)
+      .firstOrNull;
 
   String _wire(String bookKey) =>
       LibraryCtlKey(LibraryCtlStore.book, bookKey).wire;
@@ -295,39 +309,54 @@ class _RemoteBookCtl {
     final List<_Listing> listings = await Future.wait(<Future<_Listing>>[
       for (final RemoteBookClient c in resolved.sources) _listing(c),
     ]);
-    final Map<String, String> uids = await _localUids();
+    // 上锁的书连数目也不报。
+    final List<({RemoteBookClient client, RemoteBookInfo book})> visible =
+        <({RemoteBookClient client, RemoteBookInfo book})>[
+          for (final _Listing l in listings)
+            for (final RemoteBookInfo book in l.books)
+              if (!visibility.hidesRemoteBook(book))
+                (client: l.client, book: book),
+        ];
+    final Map<String, EpubBookRow> localRows = await _localRows(
+      visible.map(
+        (({RemoteBookClient client, RemoteBookInfo book}) v) => v.book,
+      ),
+    );
     return <String, Object?>{
       'sources': <Object?>[
         for (final _Listing l in listings)
           <String, Object?>{
             'id': l.client.remoteLibrarySourceId,
             'kind': l.client.remoteSourceKind.name,
-            'books': l.books.length,
+            'books': visible
+                .where(
+                  (({RemoteBookClient client, RemoteBookInfo book}) v) =>
+                      identical(v.client, l.client),
+                )
+                .length,
             if (l.error case final Object e) 'error': _errorText(e),
           },
         for (final OwnLibraryRemoteSourceFailure f in resolved.failures)
           <String, Object?>{'error': _errorText(f.error)},
       ],
       'books': <Object?>[
-        for (final _Listing l in listings)
-          for (final RemoteBookInfo book in l.books)
-            if (!visibility.hidesRemoteBook(book))
-              await _bookJson(book, l.client, uids),
+        for (final (:RemoteBookClient client, :RemoteBookInfo book) in visible)
+          _bookJson(book, client, localRows),
       ],
     };
   }
 
-  Future<Map<String, Object?>> _bookJson(
+  Map<String, Object?> _bookJson(
     RemoteBookInfo book,
     RemoteBookClient client,
-    Map<String, String> uids,
-  ) async => <String, Object?>{
+    Map<String, EpubBookRow> localRows,
+  ) => <String, Object?>{
     'id': book.downloadId,
     'source': client.remoteLibrarySourceId,
     'title': book.displayName,
     'format': book.format,
     'hasAudiobook': book.hasAudiobook,
-    if (await _localBook(book, uids) case final EpubBookRow row)
+    if (_localBook(book, localRows) case final EpubBookRow row)
       'localKey': _wire(row.bookKey),
     if (_downloading(book)) 'downloading': true,
     'unavailable': ?_unavailable(book),
@@ -374,7 +403,10 @@ class _RemoteBookCtl {
     if (_unavailable(book) case final String reason) {
       throw CtlFailure(422, 'remote_book_unavailable', reason);
     }
-    final EpubBookRow? local = await _localBook(book, await _localUids());
+    final EpubBookRow? local = _localBook(
+      book,
+      await _localRows(<RemoteBookInfo>[book]),
+    );
     if (local != null) {
       throw CtlFailure(
         409,
@@ -395,9 +427,12 @@ class _RemoteBookCtl {
         .start(
           kind: kRemoteBookDownloadTaskKind,
           run: (SettingsCliTask task) => _run(task, book, client),
-          describe: (Object e) => e is RemoteBookAudiobookException
-              ? '书已入库，有声书没下成：${_errorText(e.cause)}'
-              : _errorText(e),
+          describe: (Object e) => switch (e) {
+            RemoteBookAudiobookException(:final Object cause) =>
+              '书已入库，有声书没下成：${_errorText(cause)}',
+            RemoteBookDownloadBusy() => '「${book.displayName}」已经在别处开始下载',
+            _ => _errorText(e),
+          },
           isCancellation: (Object e) => e is RemoteDownloadCancelled,
         )
         .toJson();

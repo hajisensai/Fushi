@@ -23,6 +23,10 @@ void main() {
   test('命令引用 AudiobookExportOps 的声明', () {
     expect(_spec('audiobook', 'export-m4b').op, AudiobookExportOps.m4b);
     expect(_spec('audiobook', 'export-srt').op, AudiobookExportOps.srt);
+    expect(
+      _spec('audiobook', 'export-transcript').op,
+      AudiobookExportOps.transcript,
+    );
     expect(_spec('audiobook', 'cues').op, AudiobookExportOps.cues);
     expect(_spec('audiobook', 'clip').op, AudiobookExportOps.clip);
     expect(_spec('tts', 'clip').op, AudiobookExportOps.mangaClip);
@@ -72,6 +76,35 @@ void main() {
     ]);
     expect((cues.method, cues.path), ('GET', '$book/cues'));
     expect(cues.query, <String, String>{'query': '雨', 'limit': '5'});
+  });
+
+  test('export-transcript：音频文件与 --job 恰给一样', () {
+    CtlRequestSpec build(List<String> args) => _build(
+      'audiobook',
+      'export-transcript',
+      <String>[...args, '--out', 'a.srt'],
+    );
+    final CtlRequestSpec files = build(<String>[
+      '1.m4a',
+      '2.m4a',
+      '--language',
+      'ja',
+    ]);
+    expect(
+      (files.method, files.path),
+      ('POST', '/api/admin/library/audiobook/transcript/export-srt'),
+    );
+    expect(files.body?['audio'], <String>[
+      p.normalize(p.absolute('1.m4a')),
+      p.normalize(p.absolute('2.m4a')),
+    ]);
+    expect(files.body?['language'], 'ja');
+    expect(files.body?.containsKey('job'), isFalse);
+    final CtlRequestSpec job = build(<String>['--job', 'j1']);
+    expect(job.body?['job'], 'j1');
+    expect(job.body?.containsKey('audio'), isFalse);
+    expect(() => build(<String>[]), _usageError());
+    expect(() => build(<String>['1.m4a', '--job', 'j1']), _usageError());
   });
 
   test('clip：句子范围要成对且不倒', () {

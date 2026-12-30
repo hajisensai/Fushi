@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
     show VideoScrapeMaintenanceActiveError;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoPathFileExists;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/media_cover_service.dart';
@@ -61,7 +63,7 @@ List<FushiOp> buildVideoCoverOpsFor({
           '只有本机视频文件能取画面（流媒体、播放列表、蓝光分集不行）',
         );
       }
-      if (!File(videoPath).existsSync()) {
+      if (!await videoPathFileExists(videoPath)) {
         throw CtlFailure.notFound('视频文件不在：$videoPath');
       }
       final int? durationMs = await probeDurationMs(videoPath);

@@ -1090,6 +1090,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           if (mounted) ref.invalidate(bookLastReadAtProvider);
         },
       );
+    } on RemoteBookDownloadBusy {
+      // 别处（命令行 / AI 助手）刚起了同一本：占位卡显示的就是那条任务。
+      return;
     } on RemoteDownloadCancelled {
       return;
     } on RemoteBookAudiobookException catch (e, stack) {

@@ -16,7 +16,6 @@ import 'package:crypto/crypto.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
-import 'package:fushi_failures/fushi_failures.dart' show parseUntrusted;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/sources/book_media_identifier.dart';

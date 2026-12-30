@@ -103,6 +103,30 @@ void main() {
       expect(manager.taskFor(id)!.status, InterconnectDownloadStatus.completed);
     });
 
+    test('传输不认取消信号、取消后以别的错误冒出来：记成取消而不是失败', () async {
+      final String id = InterconnectDownloadManager.bookTaskId('cloud');
+      final Completer<void> gate = Completer<void>();
+      final Future<void> outcome = expectLater(
+        manager.startBookDownload(
+          downloadId: 'cloud',
+          title: 'cloud',
+          dest: dest('cloud.epub'),
+          discard: () async => true,
+          run: (File _, {void Function(double progress)? onProgress}) async {
+            await gate.future;
+            throw const SocketException('connection closed');
+          },
+        ),
+        throwsA(isA<RemoteDownloadCancelled>()),
+      );
+      await pumpEventQueue();
+      final Future<bool> cancelled = manager.cancel(id);
+      gate.complete();
+      await outcome;
+      expect(await cancelled, isTrue);
+      expect(manager.taskFor(id), isNull);
+    });
+
     test('duplicate start while running is ignored (one task)', () async {
       final Completer<void> gate = Completer<void>();
       var runCalls = 0;

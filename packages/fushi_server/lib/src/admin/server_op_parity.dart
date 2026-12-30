@@ -185,6 +185,7 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(VoicePackOps.delete, _ttsStudioTracking),
   _notYetWired(AudiobookExportOps.m4b, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.srt, _audiobookExportTracking),
+  _notYetWired(AudiobookExportOps.transcript, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.cues, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.clip, _audiobookExportTracking),
   _notYetWired(AudiobookExportOps.mangaClip, _audiobookExportTracking),

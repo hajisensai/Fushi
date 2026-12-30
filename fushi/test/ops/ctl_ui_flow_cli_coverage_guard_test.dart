@@ -138,7 +138,7 @@ const Map<String, String> _notRouted = <String, String>{
   'pickAndApplyVideoFrameCover':
       'covered: fushi_cli video cover-frame（界面版多一步滑动选帧，换封面同一函数）',
   'exportTranscribedSrt':
-      'covered: fushi_cli audiobook export-srt（转录结果挂到书上就是这本书的 cue，导的是同一份字幕）',
+      'covered: fushi_cli audiobook export-transcript（没挂到书上的转录结果，同取 preferredTranscriptExportPath；已挂到书上的用 export-srt）',
   'exportWindowRecording':
       'internal: 制卡管线内部取录制帧拼片段（gal_hook_mining_coordinator），用户入口是 fushi_cli game mine',
   'exportAudiobookM4b':

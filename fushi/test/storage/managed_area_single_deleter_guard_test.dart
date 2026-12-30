@@ -226,8 +226,6 @@ const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
       },
   'fushi/lib/src/media/video/subtitle/remote_video_subtitle_service.dart':
       <String, String>{'out': '远程字幕作业的工作目录（_workRoot 下），不是账本区域'},
-  'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart':
-      <String, String>{'dir': '制卡剪辑的帧临时目录'},
   'fushi/lib/src/settings/storage_owners.dart': <String, String>{
     'Directory(path)':
         '存储页「删除 = 删路径」原语：只给可删性为 confirm / cacheBulk 的条目用；账本区域是 '

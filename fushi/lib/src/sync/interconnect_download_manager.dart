@@ -960,13 +960,7 @@ class InterconnectDownloadManager extends ChangeNotifier
     if (record != null) _queueRecordWrite(record.copyWith(paused: false));
 
     try {
-      await spec.run(
-        spec.dest,
-        onProgress: (double progress) => _updateProgress(id, progress),
-        onBytes: (int received, int? total) =>
-            _updateBytes(id, received, total),
-        cancelSignal: cancel.future,
-      );
+      await _transfer(id, spec, cancel);
       if (spec.onComplete != null) await spec.onComplete!(spec.dest);
       if (record != null) _queueRecordClear(record.destPath);
       _specs.remove(id);
@@ -999,6 +993,28 @@ class InterconnectDownloadManager extends ChangeNotifier
       if (identical(_stopped[id], stopped)) _stopped.remove(id);
       _committing.remove(id);
       stopped.complete();
+    }
+  }
+
+  /// 跑传输。取消信号发出后来源抛什么都算取消：有的来源（云盘）不认 [cancel]，或者被掐断的连接
+  /// 先以网络错误冒出来，那都是取消的结果，不是一次失败。
+  Future<void> _transfer(
+    String id,
+    _DownloadSpec spec,
+    Completer<void> cancel,
+  ) async {
+    try {
+      await spec.run(
+        spec.dest,
+        onProgress: (double progress) => _updateProgress(id, progress),
+        onBytes: (int received, int? total) =>
+            _updateBytes(id, received, total),
+        cancelSignal: cancel.future,
+      );
+    } on Exception catch (e) {
+      if (!cancel.isCompleted || e is RemoteDownloadCancelled) rethrow;
+      debugPrint('[interconnect-download] $id ended by cancel: $e');
+      throw const RemoteDownloadCancelled();
     }
   }
 

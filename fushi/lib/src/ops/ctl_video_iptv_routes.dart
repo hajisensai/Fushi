@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/video/iptv_import_undo.dart';
 import 'package:fushi/src/media/video/iptv_playlist_import.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_data_wire.dart' show redactCtlSecrets;
 import 'package:fushi/src/ops/op_context.dart';
 
 /// IPTV 频道列表导入的操作实现（声明见 [VideoIptvOps]）：读列表与入库都是导入对话框用的
@@ -140,10 +140,14 @@ Future<LoadedIptvPlaylist> _load(OpArgs args, http.Client? client) async {
       '列表超过 ${kIptvPlaylistMaxBytes ~/ (1024 * 1024)} MB 上限',
     );
   } on TimeoutException {
-    throw CtlFailure(422, 'playlist_unavailable', '下载列表超时：$url');
+    throw CtlFailure(
+      422,
+      'playlist_unavailable',
+      redactCtlSecrets('下载列表超时：$url'),
+    );
   } on IOException catch (e) {
-    throw CtlFailure(422, 'playlist_unavailable', '读不到列表：$e');
+    throw CtlFailure(422, 'playlist_unavailable', redactCtlSecrets('读不到列表：$e'));
   } on http.ClientException catch (e) {
-    throw CtlFailure(422, 'playlist_unavailable', '读不到列表：$e');
+    throw CtlFailure(422, 'playlist_unavailable', redactCtlSecrets('读不到列表：$e'));
   }
 }

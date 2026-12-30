@@ -147,6 +147,14 @@ fushi_cli tts import-package "D:\export\vol1.fushi-manga-audio"
 
 导入前先 `--dry-run` 看计划。会替换已有成品时，用户同意后加 `--yes`。
 
+把一句台词导出成片段视频（那一页的画面加那句的声音），`--line` 是 `tts page` 里的行 id：
+
+```bash
+fushi_cli tts clip book:KEY --line LINE_ID --out "D:\export\line.mp4"
+```
+
+同名文件会报错，用户同意替换后加 `--overwrite`。
+
 ## 没有命令行入口的部分
 
 用广播剧或动画音轨给漫画配音，目前只能在 app 的「有声漫画工作台」里操作，请用户自己来。
@@ -162,3 +170,4 @@ fushi_cli tts import-package "D:\export\vol1.fushi-manga-audio"
 | `tts render` / `render-cancel` | `tts.manga.render` / `tts.manga.render-cancel` |
 | `tts regenerate` / `regenerate-character` / `replace` | `tts.manga.line.regenerate` / `tts.manga.character.regenerate` / `tts.manga.lines.replace` |
 | `tts export` / `import-package` | `tts.manga.export` / `tts.manga.import-package` |
+| `tts clip` | `tts.manga.export.clip` |

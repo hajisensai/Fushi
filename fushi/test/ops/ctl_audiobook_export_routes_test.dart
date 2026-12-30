@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
+import 'package:fushi/src/media/audiobook/finished_transcript_lookup.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart'
     show AudiobookTrackInput;
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
@@ -20,9 +21,13 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi_asr_core/asr_core.dart' show AsrLanguage;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
+    show asrAlignedTranscriptPathFor;
+import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:material_ui/material_ui.dart' show Color;
@@ -71,6 +76,12 @@ void main() {
   late List<({int startMs, int endMs, String text})> synthCalls;
   late List<Uint8List?> mangaPages;
 
+  /// 合成期间要发生的事（模拟几分钟里别的程序动了目标）。
+  late void Function() duringSynth;
+  late List<AudiobookTranscribeJob> jobs;
+  late FinishedTranscript? transcript;
+  late List<(List<String>, AsrLanguage?)> transcriptQueries;
+
   String out(String name) => p.join(tmp.path, 'out', name);
 
   setUp(() async {
@@ -86,6 +97,10 @@ void main() {
     synthOk = true;
     synthCalls = <({int startMs, int endMs, String text})>[];
     mangaPages = <Uint8List?>[];
+    duringSynth = () {};
+    jobs = <AudiobookTranscribeJob>[];
+    transcript = null;
+    transcriptQueries = <(List<String>, AsrLanguage?)>[];
     m4b =
         ({
           required FushiDatabase database,
@@ -211,6 +226,11 @@ void main() {
         ),
         playingMangaLine: (String key) => key == 'm1' ? mangaLine : null,
         mangaPadsMs: () => (head: 0, tail: 0),
+        transcribeJobs: () async => jobs,
+        finishedTranscript: (List<String> audio, AsrLanguage? language) async {
+          transcriptQueries.add((audio, language));
+          return transcript;
+        },
         missingRuntime: () async => missing,
         probeDurations: (List<String> files) async => <int>[
           for (final String _ in files) 5000,
@@ -250,6 +270,7 @@ void main() {
                   AudiobookClipPipelineFailure.synth,
                 );
               }
+              duringSynth();
               await File('$basePath.mp4').writeAsString('clip');
               return AudiobookClipPipelineResult.success('$basePath.mp4');
             },
@@ -322,7 +343,7 @@ void main() {
       final String srt = File(out('b1.srt')).readAsStringSync();
       // 第 2 个文件的 200 ms = 第 1 个文件 5000 ms 之后。
       expect(srt, contains('00:00:05,200 --> 00:00:05,800'));
-      expect(File(out('b1.srt.part')).existsSync(), isFalse);
+      expect(Directory(p.join(tmp.path, 'out')).listSync(), hasLength(1));
     });
 
     test('独立字幕书也能导', () async {
@@ -412,6 +433,8 @@ void main() {
       );
       expect((yes['status'], yes['kind']), ('done', 'export_m4b'));
       expect((yes['result']! as Map)['path'], out('b.m4b'));
+      expect(File(out('b.m4b')).readAsStringSync(), 'm4b b1');
+      expect(Directory(p.join(tmp.path, 'out')).listSync(), hasLength(1));
     });
 
     test('取消传到底层；同一本书在导时再起一个 409', () async {
@@ -620,6 +643,224 @@ void main() {
     );
     expect(own.readAsStringSync(), 'a');
     expect(synthCalls, isEmpty);
+  });
+
+  group('落点', () {
+    Future<Map<Object?, Object?>> clip(String path, {bool overwrite = false}) =>
+        call(AudiobookExportOps.clip, 'book:b1', <String, Object?>{
+          'out': path,
+          'from': 0,
+          'wait': true,
+          if (overwrite) 'overwrite': true,
+        });
+
+    test('合成期间冒出同名文件：不覆盖，任务失败，结果留在草稿里', () async {
+      final File target = File(out('c.mp4'));
+      duringSynth = () => target.writeAsStringSync('someone else');
+      final Map<Object?, Object?> r = await clip(target.path);
+      expect(r['status'], 'failed');
+      expect(target.readAsStringSync(), 'someone else');
+      final File kept = Directory(p.dirname(target.path))
+          .listSync()
+          .whereType<File>()
+          .singleWhere((File f) => f.path != target.path);
+      expect(kept.readAsStringSync(), 'clip');
+      expect('${r['error']}', contains(kept.path));
+    });
+
+    test('合成期间取消：不写出，也不留草稿', () async {
+      duringSynth = () => registry.cancel(registry.activeFor('book:b1')!);
+      final Map<Object?, Object?> r = await clip(out('c.mp4'));
+      expect(r['status'], 'cancelled');
+      expect(Directory(p.join(tmp.path, 'out')).listSync(), isEmpty);
+    });
+
+    test('用户自己的 <文件>.part 不受影响', () async {
+      final File part = File(out('c.mp4.part'))..writeAsStringSync('mine');
+      expect((await clip(out('c.mp4')))['status'], 'done');
+      expect(part.readAsStringSync(), 'mine');
+    });
+
+    // 不分大小写的卷上 Own.mp4 与 own.mp4 是同一个文件；这里用目录链接造出同一情形：路径
+    // 字符串不同、磁盘上同一个文件。
+    test('换一种写法指向书自己的文件也拒绝', () async {
+      final Directory real = Directory(p.join(tmp.path, 'real'))..createSync();
+      final File own = File(p.join(real.path, 'own.mp4'))
+        ..writeAsStringSync('a');
+      final Link alias = Link(p.join(tmp.path, 'alias'))..createSync(real.path);
+      await AudiobookRepository(
+        db,
+      ).replaceAudio(bookKey: 'b1', audioPaths: <String>[own.path]);
+      await expectLater(
+        () => clip(p.join(alias.path, 'own.mp4'), overwrite: true),
+        _failure(422),
+      );
+      expect(own.readAsStringSync(), 'a');
+      expect(synthCalls, isEmpty);
+    });
+
+    test('书库里别的书、视频的文件：带 overwrite 也拒绝', () async {
+      final File other = File(p.join(tmp.path, 'other.mp4'))
+        ..writeAsStringSync('o');
+      await AudiobookRepository(
+        db,
+      ).replaceAudio(bookKey: 'plain', audioPaths: <String>[other.path]);
+      final File video = File(p.join(tmp.path, 'video.mp4'))
+        ..writeAsStringSync('v');
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'v1',
+          title: 'v1',
+          videoPath: rootRegistry.toStored(video.path),
+        ),
+      );
+      for (final File f in <File>[other, video]) {
+        await expectLater(
+          () => clip(f.path, overwrite: true),
+          _failure(422),
+          reason: f.path,
+        );
+      }
+      expect((other.readAsStringSync(), video.readAsStringSync()), ('o', 'v'));
+    });
+  });
+
+  group('export-transcript', () {
+    late File loose;
+
+    Future<Map<Object?, Object?>> run(Map<String, Object?> args) => call(
+      AudiobookExportOps.transcript,
+      '',
+      <String, Object?>{'out': out('t.srt'), ...args},
+    );
+
+    setUp(() {
+      loose = File(p.join(tmp.path, 'loose.m4a'))..writeAsStringSync('raw');
+      final File srt = File(p.join(tmp.path, 'job', 'transcript.srt'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('heard');
+      transcript = (srtPath: srt.path, language: AsrLanguage.japanese);
+      jobs = <AudiobookTranscribeJob>[
+        AudiobookTranscribeJob(
+          id: 'j1',
+          title: 'loose',
+          audioPaths: <String>[loose.path],
+          createdAt: 1,
+          updatedAt: 1,
+          status: AudiobookTranscribeJobStatus.failed,
+        ),
+      ];
+    });
+
+    test('按音频文件、按任务都能导；有对齐版就用它', () async {
+      final Map<Object?, Object?> r = await run(<String, Object?>{
+        'audio': <String>[loose.path],
+        'language': 'ja-JP',
+      });
+      expect((r['language'], r['aligned']), ('ja', false));
+      expect(File(out('t.srt')).readAsStringSync(), 'heard');
+      expect(transcriptQueries.single.$1, <String>[loose.path]);
+      expect(transcriptQueries.single.$2, AsrLanguage.japanese);
+
+      File(
+        asrAlignedTranscriptPathFor(transcript!.srtPath),
+      ).writeAsStringSync('aligned');
+      await run(<String, Object?>{'job': 'j1', 'overwrite': true});
+      expect(File(out('t.srt')).readAsStringSync(), 'aligned');
+      expect(transcriptQueries.last, (jobs.single.audioPaths, null));
+    });
+
+    test('参数：恰给一样、绝对路径、认得的语言', () async {
+      for (final Map<String, Object?> bad in <Map<String, Object?>>[
+        <String, Object?>{},
+        <String, Object?>{
+          'job': 'j1',
+          'audio': <String>[loose.path],
+        },
+        <String, Object?>{
+          'audio': <String>['loose.m4a'],
+        },
+        <String, Object?>{'job': 'j1', 'language': 'xx'},
+      ]) {
+        await expectLater(() => run(bad), _failure(400), reason: '$bad');
+      }
+      expect(transcriptQueries, isEmpty);
+    });
+
+    test('没有任务 / 音频不在 / 没转完 404；不许写到音频与听写稿上', () async {
+      await expectLater(
+        () => run(<String, Object?>{'job': 'nope'}),
+        _failure(404),
+      );
+      await expectLater(
+        () => run(<String, Object?>{
+          'audio': <String>[p.join(tmp.path, 'gone.m4a')],
+        }),
+        _failure(404),
+      );
+      await expectLater(
+        () => run(<String, Object?>{
+          'job': 'j1',
+          'out': transcript!.srtPath,
+          'overwrite': true,
+        }),
+        _failure(422),
+      );
+      expect(File(transcript!.srtPath).readAsStringSync(), 'heard');
+      transcript = null;
+      await expectLater(
+        () => run(<String, Object?>{'job': 'j1'}),
+        _failure(404),
+      );
+    });
+
+    test('上锁的书：它的音频、挂到它上面的任务都与「没有」同一句话', () async {
+      addTearDown(MediaLockSession.instance.resetForTest);
+      Future<String?> message(Map<String, Object?> args) async {
+        try {
+          await run(args);
+        } on CtlFailure catch (e) {
+          expect(e.status, 404);
+          return e.message;
+        }
+        fail('$args 应当 404');
+      }
+
+      await db.setMediaLocked(TagHostKind.epub, 'b1', true);
+      final String own = p.join(tmp.path, 'src0.m4a');
+      expect(
+        await message(<String, Object?>{
+          'audio': <String>[own],
+        }),
+        await message(<String, Object?>{
+          'audio': <String>[p.join(tmp.path, 'gone.m4a')],
+        }),
+      );
+      jobs = <AudiobookTranscribeJob>[
+        for (final (String id, String? target, List<String> audio)
+            in <(String, String?, List<String>)>[
+              ('t', 'b1', <String>[loose.path]),
+              ('a', null, <String>[own]),
+            ])
+          AudiobookTranscribeJob(
+            id: id,
+            title: id,
+            audioPaths: audio,
+            targetBookKey: target,
+            createdAt: 1,
+            updatedAt: 1,
+          ),
+      ];
+      for (final AudiobookTranscribeJob job in jobs) {
+        expect(
+          await message(<String, Object?>{'job': job.id}),
+          '没有这个转录任务：${job.id}',
+        );
+      }
+      expect(transcriptQueries, isEmpty);
+      MediaLockSession.instance.unlock();
+      expect((await run(<String, Object?>{'job': 't'}))['bytes'], 5);
+    });
   });
 
   test('书架模块关闭时书的导出不可用', () async {

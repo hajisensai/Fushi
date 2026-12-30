@@ -192,6 +192,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VoicePackOps.delete': VoicePackOps.delete,
   'AudiobookExportOps.m4b': AudiobookExportOps.m4b,
   'AudiobookExportOps.srt': AudiobookExportOps.srt,
+  'AudiobookExportOps.transcript': AudiobookExportOps.transcript,
   'AudiobookExportOps.cues': AudiobookExportOps.cues,
   'AudiobookExportOps.clip': AudiobookExportOps.clip,
   'AudiobookExportOps.mangaClip': AudiobookExportOps.mangaClip,
