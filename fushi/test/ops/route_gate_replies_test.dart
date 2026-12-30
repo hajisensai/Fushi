@@ -145,6 +145,10 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 歌单列表的排序与手动次序（拍板台 E6JyQQf6Qy-playlist，`MusicPlaylistOps`）：「音乐」
   // 模块门 + 存储只读门。
   'POST /api/admin/music/playlists/sort': _Change.newWriteRoute,
+  // 字幕稿 / 转录稿读写（外部 AI 路径，`VideoSubtitleTranscriptOps`）：「视频」/「书架」
+  // 模块门 + 存储只读门。
+  'GET /api/admin/video/subtitle-transcript': _Change.newRoute,
+  'POST /api/admin/video/subtitle-transcript': _Change.newWriteRoute,
   // 复习库安全重建（拍板 pr5320-ask2，`SrsRebuildOps`）：与其余复习路由同一道模块门。follow / revert /
   // clear 必带 `collection`，本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/srs/rebuild': _Change.newRoute,

@@ -48,6 +48,9 @@ const String _urlImportTracking = '服务端没有网址导入（下载只收 ma
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
     '没有操作';
+const String _subtitleTranscriptTracking =
+    '服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），'
+    '没有读写字幕稿的操作';
 const String _webSearchTracking =
     '服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作';
 const String _relocateTracking =
@@ -151,6 +154,9 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(VideoDiscoveryOps.search, _discoveryTracking),
   _notYetWired(VideoDiscoveryOps.resources, _discoveryTracking),
   _notYetWired(VideoDiscoveryOps.acquire, _discoveryTracking),
+  // ── 字幕稿 / 转录稿读写 ──
+  _notYetWired(VideoSubtitleTranscriptOps.read, _subtitleTranscriptTracking),
+  _notYetWired(VideoSubtitleTranscriptOps.write, _subtitleTranscriptTracking),
   // ── 网页检索 ──
   _notYetWired(WebSearchOps.search, _webSearchTracking),
   _notYetWired(WebSearchOps.read, _webSearchTracking),

@@ -276,4 +276,158 @@ void main() {
       );
     });
   });
+
+  group('transcript', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('cli_transcript_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    String file(Object? json) => (File(
+      p.join(tmp.path, 'lines.json'),
+    )..writeAsStringSync(jsonEncode(json))).path;
+
+    test('三种目标恰好给一个', () {
+      expect(() => _build('transcript', <String>[]), _usageError());
+      expect(
+        () => _build('transcript', <String>['b1', '--id', 'x']),
+        _usageError(),
+      );
+      final CtlRequestSpec book = _build('transcript', <String>[
+        'b1',
+        '--episode',
+        '2',
+        '--offset',
+        '120',
+        '--limit',
+        '80',
+      ]);
+      expect(book.method, 'GET');
+      expect(book.path, VideoSubtitleTranscriptOps.root);
+      expect(book.query, <String, String>{
+        'bookUid': 'b1',
+        'episode': '2',
+        'offset': '120',
+        'limit': '80',
+      });
+      expect(
+        _build('transcript', <String>['--audiobook-job', 'j1']).query,
+        <String, String>{'audiobookJobId': 'j1'},
+      );
+      expect(
+        () => _build('transcript', <String>['b1', '--limit', '0']),
+        _usageError(),
+      );
+    });
+
+    test('transcript-set：读取输出改完直接交回，revision 取自文件；经操作目录留撤销记录', () {
+      final CtlRequestSpec r = _build('transcript-set', <String>[
+        'b1',
+        '--file',
+        file(<String, Object?>{
+          'revision': 'r1',
+          'lines': <Object?>[
+            <String, Object?>{'id': 0, 'text': '唯', 'startMs': 1000},
+          ],
+        }),
+      ]);
+      expect(r.body, <String, Object?>{
+        'id': 'video.subtitle.transcript.set',
+        'args': <String, Object?>{
+          'bookUid': 'b1',
+          'revision': 'r1',
+          'lines': <Object?>[
+            <String, Object?>{'id': 0, 'text': '唯'},
+          ],
+        },
+      });
+    });
+
+    test('transcript-set --dry-run：直接打路由，不留记录', () {
+      final CtlRequestSpec r = _build('transcript-set', <String>[
+        '--id',
+        't1',
+        '--revision',
+        'r1',
+        '--dry-run',
+        '--file',
+        file(<Object?>[
+          <String, Object?>{'id': 0, 'text': '唯'},
+        ]),
+      ]);
+      expect(r.path, VideoSubtitleTranscriptOps.root);
+      expect(r.body!['transcriptId'], 't1');
+      expect(r.body!['dryRun'], true);
+    });
+
+    test('transcript-set：缺文件 / 缺 revision / 行不对都是用法错误', () {
+      expect(() => _build('transcript-set', <String>['b1']), _usageError());
+      for (final Object? json in <Object?>[
+        <Object?>[],
+        <Object?>[
+          <String, Object?>{'id': 0, 'text': '唯'},
+        ],
+        <String, Object?>{
+          'revision': 'r1',
+          'lines': <Object?>[
+            <String, Object?>{'id': '0', 'text': '唯'},
+          ],
+        },
+      ]) {
+        expect(
+          () => _build('transcript-set', <String>['b1', '--file', file(json)]),
+          _usageError(),
+        );
+      }
+    });
+
+    test('渲染：参考与疑似写法跟在行后，没采用的行带原因', () {
+      final String page = _spec('transcript').render!(<String, Object?>{
+        'title': 'K-ON 01',
+        'subtitle': 'ep01.ja.srt',
+        'revision': 'r1',
+        'total': 2,
+        'nextOffset': 1,
+        'lines': <Object?>[
+          <String, Object?>{
+            'id': 0,
+            'startMs': 61000,
+            'text': '結衣が来た',
+            'references': <Object?>[
+              <String, Object?>{'language': 'en', 'text': 'Yui is here'},
+            ],
+            'suspects': <String>['結衣→唯?'],
+          },
+        ],
+      });
+      expect(
+        page,
+        allOf(
+          contains('0\t[01:01.00] 結衣が来た'),
+          contains('参考(en): Yui is here'),
+          contains('結衣→唯?'),
+          contains('--offset 1'),
+        ),
+      );
+      final String set = _spec('transcript-set').render!(<String, Object?>{
+        'dryRun': false,
+        'changed': 1,
+        'unchanged': 0,
+        'changes': <Object?>[
+          <String, Object?>{'id': 0, 'before': '結衣', 'after': '唯'},
+        ],
+        'rejected': <Object?>[
+          <String, Object?>{'id': 9, 'reason': 'unknown_id'},
+        ],
+        'written': <String>['ep01.ja.srt'],
+      });
+      expect(
+        set,
+        allOf(
+          contains('0: 結衣 -> 唯'),
+          contains('9: unknown_id'),
+          contains('写入 ep01.ja.srt'),
+        ),
+      );
+    });
+  });
 }
