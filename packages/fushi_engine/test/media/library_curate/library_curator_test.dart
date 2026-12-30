@@ -12,7 +12,13 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_cli/fushi_cli.dart'
-    show AiCallContext, AiPendingLog, AiRoute, CtlCallOrigin, aiPendingAnswered;
+    show
+        AiCallContext,
+        AiPendingLog,
+        AiRoute,
+        AiWriteBack,
+        CtlCallOrigin,
+        aiPendingAnswered;
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
@@ -498,14 +504,32 @@ void main() {
       expect((await store.load()).watermarks[books.wire], isNull);
 
       // 只写回一项：另一项下一趟还问。
-      aiPendingAnswered('library.changes.apply', <String, Object?>{
-        'changes': <Object?>[
-          <String, Object?>{
-            'op': 'move',
-            'items': <String>['book:1'],
+      // 两项都写了，一项被逐条拒绝（用户钉住）：那一项没有答完。
+      await aiPendingAnswered(
+        const AiWriteBack(
+          op: 'library.changes.apply',
+          args: <String, Object?>{
+            'changes': <Object?>[
+              <String, Object?>{
+                'op': 'move',
+                'items': <String>['book:1', 'book:2'],
+              },
+            ],
           },
-        ],
-      });
+          result: <String, Object?>{
+            'applied': <Object?>[
+              <String, Object?>{
+                'op': 'move',
+                'items': <String>['book:1'],
+                'itemsSkipped': <Object?>[
+                  <String, Object?>{'ref': 'book:2', 'reason': 'pinned'},
+                ],
+              },
+            ],
+            'skipped': <Object?>[],
+          },
+        ),
+      );
       final LibraryCurateRun second = await external(c);
       expect(stageOf(second, books).status, LibraryCurateStageStatus.partial);
       expect(asked, <Object?>[
@@ -514,11 +538,16 @@ void main() {
       ]);
 
       // 剩下的保持原样：说一声就算答完，下一趟没有要问的，水位推进。
-      expect(c.aiPendingLogs.last.done(1), <String>{'book:2'});
+      expect(await c.aiPendingLogs.last.done(1), <String>{'book:2'});
       final LibraryCurateRun third = await external(c);
       expect(stageOf(third, books).status, LibraryCurateStageStatus.done);
       expect(asked, hasLength(2));
       expect((await store.load()).watermarks[books.wire], isNotNull);
+      // 水位已经越过去了：这时撤销「判断完了」收不回来，如实说失败。
+      expect(
+        await c.aiPendingLogs.elementAt(1).reopen(1, const <String>['book:2']),
+        isFalse,
+      );
     });
 
     test('关联与音乐：交出去的端点不记进度，水位不动；写回之后推进', () async {
@@ -841,14 +870,49 @@ void main() {
                       ((i['input']! as Map)['subject'] as Map)['files'] != null,
                 );
         expect(
-          log.done(item['n']! as int, keys: <String>['sp', 'hm']),
+          await log.done(item['n']! as int, keys: <String>['sp', 'hm']),
           <String>{'sp', 'hm'},
+        );
+        // 搬动逐条被拒（用户钉住）的不算；本来就在那里的、真搬了的算。
+        await aiPendingAnswered(
+          const AiWriteBack(
+            op: 'video.work.regroup',
+            args: <String, Object?>{
+              'items': <String>['m1', 'e5'],
+            },
+            result: <String, Object?>{
+              'moved': <Object?>[],
+              'skipped': <Object?>[
+                <String, Object?>{'uid': 'm1', 'reason': 'pinned_by_user'},
+                <String, Object?>{'uid': 'e5', 'reason': 'pinned_by_user'},
+              ],
+            },
+          ),
         );
         await external();
         expect(asked.last, <String>{
           'Beta/Season 00/movie.mkv',
           'Beta/Season 00/ep05.mkv',
         });
+        await aiPendingAnswered(
+          const AiWriteBack(
+            op: 'video.work.regroup',
+            args: <String, Object?>{
+              'items': <String>['m1', 'e5'],
+            },
+            result: <String, Object?>{
+              'moved': <Object?>[
+                <String, Object?>{'uid': 'm1', 'to': 'book:m1'},
+              ],
+              'skipped': <Object?>[
+                <String, Object?>{'uid': 'e5', 'reason': 'unchanged'},
+              ],
+            },
+          ),
+        );
+        final int before = asked.length;
+        await external();
+        expect(asked, hasLength(before), reason: '都有结论了');
       });
 
       test('一部作品问一次：电影拆出认领、正片改绑、特别篇不动、没把握的留待确认', () async {
@@ -1543,6 +1607,112 @@ void main() {
       expect(item['feature'], 'videoIdentify');
       expect('${item['input']}', contains('Eta'));
       expect(item['writeBack'], isNotEmpty);
+    });
+
+    group('外部 AI 说「判断完了、不用写」= AI 没认出来', () {
+      Future<LibraryCurateRun> external(LibraryCurator c) => AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{
+          'libraryOrganize': AiRoute.agent,
+          'videoIdentify': AiRoute.agent,
+          'mediaLinks': AiRoute.agent,
+        },
+      ).run(() => c.run(trigger: LibraryCurateTrigger.manual));
+
+      late List<String> paid;
+      setUp(() {
+        paid = <String>[];
+        mediaAnswer = (AiMediaIdentityQuery q) {
+          if (aiRequestHandedToAgent(AiFeature.videoIdentify, <AiChatMessage>[
+            AiChatMessage.user(q.localTitles.single),
+          ])) {
+            throw const AiChatFailure(kAiHandedToAgentCode);
+          }
+          paid.add(q.localTitles.single);
+          return null;
+        };
+      });
+
+      test('书与游戏：留待确认；换成用 API 的自动路径不再问；撤销后又会问', () async {
+        facts
+          ..bookUnits = <LibraryCurateBookUnit>[single(vol('k1', 'Eta'))]
+          ..gameUnits = const <LibraryCurateGameUnit>[
+            LibraryCurateGameUnit(id: 'g1', title: 'Delta'),
+          ];
+        bookFound['Eta'] = <Map<String, Object?>>[
+          book('1', 'Eta (novel)'),
+          book('2', 'Eta (manga)'),
+        ];
+        gameFound['g1'] = <Map<String, Object?>>[
+          game('vndb:v1', 'Delta One'),
+          game('vndb:v2', 'Delta Two'),
+        ];
+        final LibraryCurator c = curator();
+        await external(c);
+        final AiPendingLog log = c.aiPendingLogs.single;
+        expect(log.total, 2);
+        for (final int n in <int>[1, 2]) {
+          expect(await log.done(n), hasLength(1));
+        }
+        expect(
+          <String>[
+            for (final LibraryCuratePendingItem p
+                in (await store.load()).runs.last.pendingItems)
+              '${p.kind}|${p.ref}|${p.reason}',
+          ],
+          unorderedEquals(<String>[
+            'book_scrape_pending|book:k1|ambiguous',
+            'game_scrape_pending|game:g1|ambiguous',
+          ]),
+        );
+        facts.stamp = 's2';
+        await c.run(trigger: LibraryCurateTrigger.auto);
+        expect(paid, isEmpty, reason: '已经有结论，不再付费问一遍');
+
+        expect(await log.reopen(1, const <String>['book:k1']), isTrue);
+        facts.stamp = 's3';
+        await c.run(trigger: LibraryCurateTrigger.auto);
+        expect(paid, <String>['Eta']);
+      });
+
+      test('一套书按卷答：写回一卷不算整套完，剩下的说认不出才留待确认', () async {
+        final List<LibraryCurateBookVolume> volumes = <LibraryCurateBookVolume>[
+          vol('k1', 'Iota 1'),
+          vol('k2', 'Iota 2'),
+        ];
+        facts.bookUnits = <LibraryCurateBookUnit>[
+          LibraryCurateBookUnit(
+            id: 'series:1',
+            title: 'Iota',
+            isSeries: true,
+            volumes: volumes,
+          ),
+        ];
+        bookFound['Iota'] = <Map<String, Object?>>[
+          book('1', 'Iota (novel)'),
+          book('2', 'Iota (manga)'),
+        ];
+        final LibraryCurator c = curator();
+        await external(c);
+        final AiPendingLog log = c.aiPendingLogs.single;
+        Future<void> apply(List<String> applied) => aiPendingAnswered(
+          AiWriteBack(
+            op: LibraryCurateOps.bookScrapeApply,
+            args: const <String, Object?>{'key': 'book:k1'},
+            result: <String, Object?>{'applied': applied},
+          ),
+        );
+        await apply(const <String>[]);
+        expect(log.items.single.openKeys, <String>{'book:k1', 'book:k2'});
+        await apply(const <String>['cover']);
+        expect(log.items.single.openKeys, <String>{'book:k2'});
+        expect((await store.load()).runs.last.pendingItems, isEmpty);
+        expect(await log.done(1), <String>{'book:k2'});
+        expect(
+          (await store.load()).runs.last.pendingItems.single.ref,
+          'series:1',
+        );
+      });
     });
 
     test('多候选：AI 高置信写回，低置信留待确认', () async {

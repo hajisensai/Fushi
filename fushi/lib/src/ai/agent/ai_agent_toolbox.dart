@@ -216,6 +216,31 @@ class AiAgentToolbox
         grantedGates: gates,
         captureUndo: op.undo != null,
       );
+    } on AiRouteUndeclaredFailure catch (failure) {
+      // 处理器可能已经写了：照记一笔，带上撤销，让它（和用户）能收回。
+      if (!failure.mayHaveWritten) {
+        return AgentToolResult.error(
+          failure.code,
+          failure.message,
+          failure.details,
+        );
+      }
+      final int actionId = await _record(
+        invocation,
+        spec,
+        resultCode: failure.code,
+        undo: failure.undo,
+      );
+      final AiRouteUndeclaredFailure told = failure.undo == null
+          ? failure
+          : failure.withUndo(failure.undo, actionId: actionId);
+      return AgentToolResult.error(told.code, told.message, <String, Object?>{
+        ...?told.details,
+        if (spec.sensitiveResult)
+          'result': null
+        else if (told.returned)
+          'result': redactAiAgentResult(told.details?['result']),
+      });
     } on CtlFailure catch (failure) {
       // 还没决定由谁做、或交给了外部 AI：处理器没跑，不算一次试过的写操作。
       if (spec.risk != OpRisk.read &&

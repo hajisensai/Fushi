@@ -117,7 +117,7 @@ const List<CtlCommandGroup> settingsAiCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'pending-done',
         summary: '说一声其中一份判断完了、没有（更多）要写回的',
-        usage: '<id> <n> [--keys k1,k2]',
+        usage: '<id> <n> [--keys <键> ...]',
         configure: configureAiPendingDone,
         op: AiRouteOps.pendingDone,
         call: aiPendingDoneCall,
@@ -309,8 +309,13 @@ void configureAiPending(ArgParser parser) => parser
   ..addOption('after', valueHelp: 'n', help: '从这个编号之后开始')
   ..addOption('limit', valueHelp: '份数', help: '一页几份（默认 50，最多 200）');
 
-void configureAiPendingDone(ArgParser parser) =>
-    parser.addMultiOption('keys', valueHelp: '键', help: '只答了其中这几项；不给 = 整份');
+void configureAiPendingDone(ArgParser parser) => parser.addMultiOption(
+  'keys',
+  valueHelp: '键',
+  help: '只答了其中这几项，每项写一次 --keys；不给 = 整份',
+  // 键里可以有逗号（视频 uid 取自文件名）。
+  splitCommas: false,
+);
 
 CtlOpCall aiPendingCall(CtlCommandContext context) => CtlOpCall(
   args: <String, Object?>{

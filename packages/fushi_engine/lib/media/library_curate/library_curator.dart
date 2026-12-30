@@ -17,7 +17,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart'
-    show AiCallContext, AiPendingItem, AiPendingLog;
+    show
+        AiCallContext,
+        AiPendingLog,
+        AiPendingShelf,
+        AiSettle,
+        AiSettlement,
+        AiWriteBack,
+        withAiSettle;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:drift/drift.dart' show QueryRow, Variable;
@@ -527,61 +534,134 @@ class LibraryCurator {
       a.videoIdentify && !aiFeatureHandedToAgent(AiFeature.videoIdentify) ||
       a.mediaLinks && !aiFeatureHandedToAgent(AiFeature.mediaLinks);
 
-  /// 最近几趟交给外部 AI 判断的项（只在内存里：只有发起那一趟的外部 AI 要用）。
-  final Map<int, AiPendingLog> _aiPending = <int, AiPendingLog>{};
+  /// 最近几趟交给外部 AI 判断的项，旧的在前（状态操作用；只在内存里：只有发起那一趟的外部
+  /// AI 要用）。
+  final AiPendingShelf _aiPending = AiPendingShelf();
+  Iterable<AiPendingLog> get aiPendingLogs => _aiPending.logs;
 
-  /// 最近几趟交给外部 AI 判断的项，旧的在前（状态操作用）。
-  Iterable<AiPendingLog> get aiPendingLogs => _aiPending.values;
-
-  void _keepAiPending(LibraryCurateRun run) {
+  void _keepAiPending() {
     final AiCallContext? context = AiCallContext.current;
-    if (context == null || !context.origin.isExternalAi) return;
-    _aiPending[run.id] = context.pending;
-    while (_aiPending.length > 5) {
-      _aiPending.remove(_aiPending.keys.first);
+    if (context != null && context.origin.isExternalAi) {
+      _aiPending.keep(context.pending);
     }
-    context.pending.listen((
-      AiPendingItem item,
-      Set<String> keys, {
-      required bool open,
-    }) {
-      unawaited(_settleAnswered(item, keys, open: open));
-    });
   }
 
-  /// 外部 AI 答了 [keys]（写回了，或说了保持原样）。「放着不动」也是结论、库里又看不
-  /// 出来的两处记进状态，下一趟不再问：合集归属记进那一阶段的进度（全都答完，下一趟就
-  /// 推进水位），摆放记「看过了，没问题」。其余（作品身份、书、游戏、关联）写回之后就不
-  /// 再是待办，没写回的照旧待办，不用记。
-  Future<void> _settleAnswered(
-    AiPendingItem item,
-    Set<String> keys, {
-    required bool open,
-  }) async {
-    final Object? subject = item.input['subject'];
-    if (subject is! Map) return;
-    final Set<String> Function(LibraryCurateState state) settledIn;
-    final Set<String> marks;
-    if (item.feature == AiFeature.libraryOrganize.storageKey) {
-      final LibraryCurateStage? stage = _organizeDomains.entries
-          .where((e) => e.value.name == subject['domain'])
-          .firstOrNull
-          ?.key;
-      if (stage == null) return;
-      settledIn = (LibraryCurateState state) =>
-          state.progress.putIfAbsent(stage.wire, () => <String>{});
-      marks = keys;
-    } else if (item.feature == AiFeature.videoIdentify.storageKey &&
-        subject['files'] is Map) {
-      settledIn = (LibraryCurateState state) => state.seen;
-      marks = <String>{for (final String uid in keys) 'structure.ok:$uid'};
-    } else {
-      return;
+  // ── 外部 AI 了结了交给它的单元 ─────────────────────────────────────
+  //
+  // 写回了，或说了「判断完了、不用写」（`ai.pending.done`）。后者与自己问 AI 得到「没认出来 /
+  // 保持原样」是同一个结论，落成同一份状态：不然每趟都重问，换成用 API 之后还要再付费。
+
+  /// 刮削阶段的一个单元。[unit] 是进度里的键，[pendingItem] 是没认出来时留给用户的那一条。
+  Future<bool> _settleScrapeUnit(
+    _RunContext ctx,
+    LibraryCurateStage stage,
+    String unit,
+    AiSettlement how,
+    LibraryCuratePendingItem pendingItem,
+  ) => _withState((LibraryCurateState state) {
+    final String key = '${stage.wire}:$unit';
+    // 单条重试不代表这一阶段的进度（同 [_RunContext.progressOf]）。
+    final Set<String>? progress = ctx.target == null
+        ? state.progress.putIfAbsent(stage.wire, () => <String>{})
+        : null;
+    final List<LibraryCuratePendingItem>? items = state.runs
+        .where((LibraryCurateRun r) => r.id == ctx.run.id)
+        .firstOrNull
+        ?.pendingItems;
+    bool same(LibraryCuratePendingItem p) =>
+        p.stage == stage && p.ref == pendingItem.ref;
+    switch (how) {
+      case AiSettlement.written:
+      case AiSettlement.kept:
+        progress?.add(unit);
+        state.deferred.remove(key);
+        state.aiWaiting.remove(key);
+        if (how == AiSettlement.kept) {
+          state.seen.add(key);
+          items
+            ?..removeWhere(same)
+            ..add(pendingItem);
+        }
+      case AiSettlement.reopened:
+        state.seen.remove(key);
+        items?.removeWhere(same);
+        // 阶段已经做完、水位越过了它：记成还欠着的，下一趟照样捞得回来。
+        if (progress != null && !progress.remove(unit)) {
+          state.aiWaiting.add(key);
+        }
     }
-    await _withState((LibraryCurateState state) {
-      final Set<String> settled = settledIn(state);
-      open ? settled.removeAll(marks) : settled.addAll(marks);
-    });
+    return true;
+  });
+
+  /// 合集归属的几个条目（进度键 = 条目引用）：全都了结，下一趟这一阶段就推进水位。水位
+  /// 推进之后进度已经清掉，单个条目收不回来，撤销如实失败。
+  Future<bool> _settleOrganized(
+    LibraryCurateStage stage,
+    Set<String> refs,
+    AiSettlement how,
+  ) => _withState((LibraryCurateState state) {
+    final Set<String> progress = state.progress.putIfAbsent(
+      stage.wire,
+      () => <String>{},
+    );
+    if (how != AiSettlement.reopened) {
+      progress.addAll(refs);
+      return true;
+    }
+    if (!progress.containsAll(refs)) return false;
+    progress.removeAll(refs);
+    return true;
+  });
+
+  /// 摆放的几个文件：写回了、或放得对，都不再问。
+  Future<bool> _settlePlaced(Set<String> uids, AiSettlement how) =>
+      _withState((LibraryCurateState state) {
+        final Set<String> marks = <String>{
+          for (final String uid in uids) 'structure.ok:$uid',
+        };
+        how == AiSettlement.reopened
+            ? state.seen.removeAll(marks)
+            : state.seen.addAll(marks);
+        return true;
+      });
+
+  /// 一套书的几卷。写回的卷记成做完；整套都了结、其中有「认不出」的，这套书留待确认。
+  AiSettle _bookSettler(
+    _RunContext ctx,
+    LibraryCurateBookUnit unit,
+    LibraryCuratePendingItem pendingItem,
+  ) {
+    const LibraryCurateStage stage = LibraryCurateStage.scrapeBooks;
+    final Set<String> open = <String>{
+      for (final LibraryCurateBookVolume v in unit.volumes) v.shelfKey,
+    };
+    final Set<String> kept = <String>{};
+    return (Set<String> keys, AiSettlement how) async {
+      if (how == AiSettlement.reopened) {
+        open.addAll(keys);
+        kept.removeAll(keys);
+        return _settleScrapeUnit(ctx, stage, unit.id, how, pendingItem);
+      }
+      open.removeAll(keys);
+      if (how == AiSettlement.kept) {
+        kept.addAll(keys);
+      } else {
+        await _withState(
+          (LibraryCurateState state) => state.seen.addAll(<String>[
+            for (final LibraryCurateBookVolume v in unit.volumes)
+              if (keys.contains(v.shelfKey)) _bookDoneKey(v),
+          ]),
+        );
+      }
+      if (open.isNotEmpty) return true;
+      return _settleScrapeUnit(
+        ctx,
+        stage,
+        unit.id,
+        kept.isEmpty ? AiSettlement.written : AiSettlement.kept,
+        pendingItem,
+      );
+    };
   }
 
   /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
@@ -640,7 +720,7 @@ class LibraryCurator {
       state.upsertRun(run);
       return (state, run, blocked);
     });
-    _keepAiPending(run);
+    _keepAiPending();
     onStarted?.call(run);
     final _RunContext ctx = _RunContext(
       run: run,
@@ -842,7 +922,7 @@ class LibraryCurator {
       };
 
   /// 这一阶段还要看的条目（成员行键）；null = 全库。上次交给外部 AI、它已经给了结论的
-  /// （[_settleAnswered]）不再看；用户点名全库重跑的照看。
+  /// （[_settleOrganized]）不再看；用户点名全库重跑的照看。
   Future<Set<String>?> _organizeScope(
     LibraryCurateStage stage,
     CollectionShelfDomain domain,
@@ -892,15 +972,18 @@ class LibraryCurator {
       final int estimate = await facts.organizeRequestEstimate(domain, only);
       if (!ctx.spend(estimate)) capped = 'request_cap';
     }
-    final _Write w =
-        await _write(ctx, LibraryCurateOps.organizeRun, <String, Object?>{
-          'domain': domain.name,
-          'trigger': ctx.run.trigger == LibraryCurateTrigger.auto
-              ? 'auto'
-              : 'manual',
-          if (only != null) 'entryKeys': only.toList()..sort(),
-          'rulesOnly': capped != null,
-        });
+    final _Write w = await withAiSettle(
+      (Set<String> refs, AiSettlement how) =>
+          _settleOrganized(stage, refs, how),
+      () => _write(ctx, LibraryCurateOps.organizeRun, <String, Object?>{
+        'domain': domain.name,
+        'trigger': ctx.run.trigger == LibraryCurateTrigger.auto
+            ? 'auto'
+            : 'manual',
+        if (only != null) 'entryKeys': only.toList()..sort(),
+        'rulesOnly': capped != null,
+      }),
+    );
     if (w.unavailable) {
       return LibraryCurateStageResult(
         stage: stage,
@@ -1098,44 +1181,48 @@ class LibraryCurator {
       final Map<String, Object?> seasons = _map(work['seasons']);
       final List<AiVideoPlacementAnswer> answers;
       try {
-        answers = await placementAskTarget(workId, byKey).run(
-          () => judge(
-            AiVideoPlacementQuery(
-              workTitle: '${work['title'] ?? ''}',
-              originalTitle: work['originalTitle'] as String?,
-              year: (work['year'] as num?)?.toInt(),
-              regularEpisodeMinutes: (work['episodeMinutes'] as num?)?.toInt(),
-              regularLocalFiles: _int(work['localRegularFiles']),
-              regularSeasons: <int, int>{
-                for (final MapEntry<String, Object?> e in seasons.entries)
-                  if (int.tryParse(e.key) case final int n) n: _int(e.value),
-              },
-              occupiedEpisodes: <int, List<int>>{
-                for (final MapEntry<String, Object?> e in _map(
-                  work['occupied'],
-                ).entries)
-                  if (int.tryParse(e.key) case final int n)
-                    n: <int>[
-                      for (final Object? v
-                          in e.value is List
-                              ? e.value! as List<Object?>
-                              : const <Object?>[])
-                        if (v is num) v.toInt(),
-                    ],
-              },
-              files: <AiVideoPlacementFile>[
-                for (final MapEntry<String, Map<String, Object?>> e
-                    in byKey.entries)
-                  AiVideoPlacementFile(
-                    key: e.key,
-                    path: '${e.value['path'] ?? e.value['title']}',
-                    minutes: (e.value['minutes'] as num?)?.toInt(),
-                    boundTo: e.value['boundTo'] as String?,
-                    episodeTitle: e.value['episodeTitle'] as String?,
-                    episodeMinutes: (e.value['episodeMinutes'] as num?)
-                        ?.toInt(),
-                  ),
-              ],
+        answers = await withAiSettle(
+          _settlePlaced,
+          () => placementAskTarget(workId, byKey).run(
+            () => judge(
+              AiVideoPlacementQuery(
+                workTitle: '${work['title'] ?? ''}',
+                originalTitle: work['originalTitle'] as String?,
+                year: (work['year'] as num?)?.toInt(),
+                regularEpisodeMinutes: (work['episodeMinutes'] as num?)
+                    ?.toInt(),
+                regularLocalFiles: _int(work['localRegularFiles']),
+                regularSeasons: <int, int>{
+                  for (final MapEntry<String, Object?> e in seasons.entries)
+                    if (int.tryParse(e.key) case final int n) n: _int(e.value),
+                },
+                occupiedEpisodes: <int, List<int>>{
+                  for (final MapEntry<String, Object?> e in _map(
+                    work['occupied'],
+                  ).entries)
+                    if (int.tryParse(e.key) case final int n)
+                      n: <int>[
+                        for (final Object? v
+                            in e.value is List
+                                ? e.value! as List<Object?>
+                                : const <Object?>[])
+                          if (v is num) v.toInt(),
+                      ],
+                },
+                files: <AiVideoPlacementFile>[
+                  for (final MapEntry<String, Map<String, Object?>> e
+                      in byKey.entries)
+                    AiVideoPlacementFile(
+                      key: e.key,
+                      path: '${e.value['path'] ?? e.value['title']}',
+                      minutes: (e.value['minutes'] as num?)?.toInt(),
+                      boundTo: e.value['boundTo'] as String?,
+                      episodeTitle: e.value['episodeTitle'] as String?,
+                      episodeMinutes: (e.value['episodeMinutes'] as num?)
+                          ?.toInt(),
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -1307,15 +1394,18 @@ class LibraryCurator {
       }
       pass.requests++;
       try {
-        final AiVideoIdentityDecision? decision =
-            await aiVideoIdentityAskTarget(workId: bookId, title: title).run(
-              () => pass.decide!(
-                _identityQuery(<String, Object?>{
-                  'title': title,
-                  'members': 1,
-                }, candidates),
-              ),
-            );
+        final AiVideoIdentityDecision? decision = await withAiSettle(
+          (Set<String> _, AiSettlement how) =>
+              _settleMovieClaim(ctx, f, bookId, how),
+          () => aiVideoIdentityAskTarget(workId: bookId, title: title).run(
+            () => pass.decide!(
+              _identityQuery(<String, Object?>{
+                'title': title,
+                'members': 1,
+              }, candidates),
+            ),
+          ),
+        );
         if (decision != null && decision.isAutoAcceptable) {
           for (final Map<String, Object?> c in candidates) {
             if ('${c['identity']}' == decision.key) pick = c;
@@ -1358,6 +1448,37 @@ class LibraryCurator {
       pass.changes++;
     }
   }
+
+  /// 按电影认领的那个文件：不用认 = 留待确认（同 [_StructurePass.park]）。
+  Future<bool> _settleMovieClaim(
+    _RunContext ctx,
+    Map<String, Object?> file,
+    String bookId,
+    AiSettlement how,
+  ) => _withState((LibraryCurateState state) {
+    final String uid = '${file['uid']}';
+    state.deferred.remove('structure.ai:$uid');
+    state.aiWaiting.remove('structure.ai:$uid');
+    final List<LibraryCuratePendingItem>? items = state.runs
+        .where((LibraryCurateRun r) => r.id == ctx.run.id)
+        .firstOrNull
+        ?.pendingItems;
+    bool same(LibraryCuratePendingItem p) =>
+        p.kind == _StructurePass.pendingKind && p.ref == bookId;
+    switch (how) {
+      case AiSettlement.written:
+        break;
+      case AiSettlement.kept:
+        state.seen.add('structure:$uid');
+        items
+          ?..removeWhere(same)
+          ..add(_StructurePass.pendingItem(file, 'ambiguous', bookId));
+      case AiSettlement.reopened:
+        state.seen.remove('structure:$uid');
+        items?.removeWhere(same);
+    }
+    return true;
+  });
 
   // ── ③ 认身份 + 刮削（视频待确认作品） ──────────────────────────────
 
@@ -1474,10 +1595,25 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await aiVideoIdentityAskTarget(
-            workId: id,
-            title: title,
-          ).run(() => decide(_identityQuery(work, candidates)));
+          decision = await withAiSettle(
+            (Set<String> _, AiSettlement how) => _settleScrapeUnit(
+              ctx,
+              stage,
+              id,
+              how,
+              LibraryCuratePendingItem(
+                stage: stage,
+                kind: 'scrape_pending',
+                title: title,
+                ref: id,
+                reason: 'ambiguous',
+              ),
+            ),
+            () => aiVideoIdentityAskTarget(
+              workId: id,
+              title: title,
+            ).run(() => decide(_identityQuery(work, candidates))),
+          );
         } on Object catch (error, stack) {
           if (ctx.handedToAgent(error)) {
             requests--;
@@ -1580,14 +1716,21 @@ class LibraryCurator {
     keys: <String>{
       for (final Map<String, Object?> file in byKey.values) '${file['uid']}',
     },
-    answeredBy: (String op, Map<String, Object?> args) => switch (op) {
-      LibraryCurateOps.videoWorkRegroup when args['items'] is List => <String>[
-        for (final Object? uid in args['items']! as List<Object?>) '$uid',
+    answeredBy: (AiWriteBack write) => switch (write.op) {
+      // 用户钉住、没有搬动的不算；本来就在那里的算。
+      LibraryCurateOps.videoWorkRegroup => <String>[
+        for (final Map<String, Object?> moved in write.rows('moved'))
+          '${moved['uid']}',
+        for (final Map<String, Object?> skipped in write.rows('skipped'))
+          if (skipped['reason'] == 'unchanged') '${skipped['uid']}',
       ],
       LibraryCurateOps.videoWorkIdentify => <String>[
-        '${args['id']}'.replaceFirst('book:', ''),
+        for (final String id in aiVideoIdentityAnswered(write))
+          id.replaceFirst('book:', ''),
       ],
-      LibraryCurateOps.videoEpisodePin => <String>['${args['uid']}'],
+      // 清掉指定（`applied` 为空）不是答案。
+      LibraryCurateOps.videoEpisodePin when write.result['applied'] is Map =>
+        <String>['${write.args['uid']}'],
       _ => const <String>[],
     },
     note:
@@ -1639,14 +1782,14 @@ class LibraryCurator {
           },
       ],
     },
-    keys: <String>{unit.id},
-    // 一卷写回了 = 这一份的身份定了。
-    answeredBy: (String op, Map<String, Object?> args) =>
-        op == LibraryCurateOps.bookScrapeApply &&
-            unit.volumes.any(
-              (LibraryCurateBookVolume v) => v.shelfKey == args['key'],
-            )
-        ? <String>[unit.id]
+    // 一卷一卷地写回：写了第一卷不等于整套都有了。
+    keys: <String>{
+      for (final LibraryCurateBookVolume v in unit.volumes) v.shelfKey,
+    },
+    answeredBy: (AiWriteBack write) =>
+        write.op == LibraryCurateOps.bookScrapeApply &&
+            write.refs(write.result['applied']).isNotEmpty
+        ? <String>['${write.args['key']}']
         : const <String>[],
     writeBack: const <Map<String, Object?>>[
       <String, Object?>{
@@ -1664,9 +1807,10 @@ class LibraryCurator {
   static AiAskTarget gameAskTarget(LibraryCurateGameUnit game) => AiAskTarget(
     subject: <String, Object?>{'id': game.id, 'title': game.title},
     keys: <String>{game.id},
-    answeredBy: (String op, Map<String, Object?> args) =>
-        op == LibraryCurateOps.gameScrapeApply
-        ? <String>['${args['id']}']
+    // 写不成就抛错，成功就是这一款。
+    answeredBy: (AiWriteBack write) =>
+        write.op == LibraryCurateOps.gameScrapeApply
+        ? <String>['${write.args['id']}']
         : const <String>[],
     writeBack: <Map<String, Object?>>[
       <String, Object?>{
@@ -1820,10 +1964,27 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await bookAskTarget(
-            unit,
-            candidates,
-          ).run(() => decide(_bookQuery(unit, candidates)));
+          decision = await withAiSettle(
+            _bookSettler(
+              ctx,
+              unit,
+              LibraryCuratePendingItem(
+                stage: stage,
+                kind: 'book_scrape_pending',
+                title: unit.title,
+                ref: unit.volumes.length == 1
+                    ? unit.volumes.single.shelfKey
+                    : unit.id,
+                reason: 'ambiguous',
+                candidates: candidates.length,
+                ai: PendingIdentityAiOutcome.declined.wire,
+              ),
+            ),
+            () => bookAskTarget(
+              unit,
+              candidates,
+            ).run(() => decide(_bookQuery(unit, candidates))),
+          );
         } on Object catch (error, stack) {
           if (ctx.handedToAgent(error)) {
             requests--;
@@ -2259,9 +2420,26 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await gameAskTarget(
-            game,
-          ).run(() => decide(_gameQuery(game, candidates)));
+          decision = await withAiSettle(
+            (Set<String> _, AiSettlement how) => _settleScrapeUnit(
+              ctx,
+              stage,
+              game.id,
+              how,
+              LibraryCuratePendingItem(
+                stage: stage,
+                kind: 'game_scrape_pending',
+                title: game.title,
+                ref: 'game:${game.id}',
+                reason: 'ambiguous',
+                candidates: candidates.length,
+                ai: PendingIdentityAiOutcome.declined.wire,
+              ),
+            ),
+            () => gameAskTarget(
+              game,
+            ).run(() => decide(_gameQuery(game, candidates))),
+          );
         } on Object catch (error, stack) {
           if (ctx.handedToAgent(error)) {
             requests--;
@@ -3150,15 +3328,23 @@ class _StructurePass {
     pending++;
     ctx.state.seen.add('structure:${finding['uid']}');
     ctx.run.pendingItems.add(
-      LibraryCuratePendingItem(
-        stage: LibraryCurateStage.videoStructure,
-        kind: 'structure_pending',
-        title: '${finding['title'] ?? finding['uid']}',
-        ref: ref ?? '${finding['work']}',
-        reason: reason,
-      ),
+      pendingItem(finding, reason, ref ?? '${finding['work']}'),
     );
   }
+
+  static const String pendingKind = 'structure_pending';
+
+  static LibraryCuratePendingItem pendingItem(
+    Map<String, Object?> finding,
+    String reason,
+    String ref,
+  ) => LibraryCuratePendingItem(
+    stage: LibraryCurateStage.videoStructure,
+    kind: pendingKind,
+    title: '${finding['title'] ?? finding['uid']}',
+    ref: ref,
+    reason: reason,
+  );
 }
 
 class _Write {

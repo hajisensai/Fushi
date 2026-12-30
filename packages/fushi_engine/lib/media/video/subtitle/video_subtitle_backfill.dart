@@ -23,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_cli/fushi_cli.dart' show AiWriteBack;
 import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAskTarget;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
@@ -768,6 +769,11 @@ String sidecarSubtitleExtension(String fileName) {
 // ---------------------------------------------------------------------------
 // 自动补字幕的接线
 // ---------------------------------------------------------------------------
+      answeredBy: (AiWriteBack write) =>
+          write.op == 'video.subtitle.download' &&
+              write.result['outcome'] == SubtitleBackfillOutcome.installed.name
+          ? <String>['${write.result['bookUid']}']
+          : const <String>[],
 
 /// [aiSubtitleBackfillReorder] 失败回退时诊断日志的 source tag。
 const String kAiSubtitleBackfillReorderLogSource =
@@ -782,7 +788,7 @@ AiAskTarget subtitleBackfillAskTarget(SubtitleBackfillTarget target) =>
           'The first candidate that passed the checks is installed without '
           'waiting for you. To use another one, undo that installation '
           'first: a download never overwrites a subtitle with the same name. '
-          'Then, or when the installed one is right, tell ai.pending.done.',
+          'When the installed one is right, tell ai.pending.done.',
       writeBack: <Map<String, Object?>>[
         <String, Object?>{
           'op': 'video.subtitle.search',

@@ -559,11 +559,9 @@ class CtlRoute {
       final OpAvailability? now = _availability?.call();
       if (now != null && !now.isAvailable) throw now.toDirectFailure();
     }
-    Future<Object?> run(AiCallContext context) => context.run(
-      () => aroundHandler == null
-          ? _handle(handler, prepared)
-          : aroundHandler(() => _handle(handler, prepared)),
-    );
+    Future<Object?> body() => aroundHandler == null
+        ? _handle(handler, prepared)
+        : aroundHandler(() => _handle(handler, prepared));
 
     Future<Object?> invokeHandler() {
       final AiCallContext? outer = AiCallContext.current;
@@ -571,7 +569,9 @@ class CtlRoute {
           prepared.origin == CtlCallOrigin.app &&
           (outer?.origin.isExternalAi ?? false);
       final CtlCallOrigin origin = nested ? outer!.origin : prepared.origin;
-      if (!origin.isExternalAi) return run(AiCallContext(origin: origin));
+      if (!origin.isExternalAi) {
+        return AiCallContext(origin: origin).run(body);
+      }
       return () async {
         final OpAiGate? gate = _aiGate;
         final Map<String, AiRoute> inherited = nested
@@ -600,19 +600,26 @@ class CtlRoute {
                 routes: routes,
                 host: _aiHost,
               );
-        final Object? result = await run(context);
-        // 中途被宽泛的 catch 吞掉的漏声明在这里现形，不当成一次成功。
-        if (context.violation case final AiRouteUndeclaredException error) {
-          throw error;
-        }
+        final bool writes = decl?.risk != OpRisk.read;
+        final Object? result = await context.runGuarded(body, writes: writes);
         if (id != null &&
-            decl?.risk != OpRisk.read &&
+            writes &&
             !(result is CtlReply && result.status >= 400)) {
-          aiPendingAnswered(id, <String, Object?>{
-            ...prepared.query,
-            ...prepared.body,
-            ...prepared.params,
-          });
+          final Object? data = result is CtlReply ? result.body : result;
+          await aiPendingAnswered(
+            AiWriteBack(
+              op: id,
+              args: <String, Object?>{
+                ...prepared.query,
+                ...prepared.body,
+                ...prepared.params,
+              },
+              result: data is Map
+                  ? data.cast<String, Object?>()
+                  : const <String, Object?>{},
+            ),
+            onSettleError: _aiHost?.settleFailed,
+          );
         }
         // 组合操作的内层并在最外层的结果里给，一次调用只给一份。
         return nested ? result : withAiPending(result, context.pending);

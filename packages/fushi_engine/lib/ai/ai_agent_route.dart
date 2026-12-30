@@ -13,6 +13,7 @@ import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:meta/meta.dart';
 
 /// 「全部功能」那一项的键（不与任何 [AiFeature.storageKey] 相同）。
 const String _kDefaultKey = '_default';
@@ -285,6 +286,14 @@ class AiAgentRouteHost implements OpAiRouteHost {
   AiRoute? resolve(String feature) => read().resolve(_featureOf(feature));
 
   @override
+  bool decidedFor(String feature) =>
+      read().byFeature.containsKey(_featureOf(feature));
+
+  @override
+  void settleFailed(Object error, StackTrace stack) =>
+      engineLog.log('AiRoute.settle', error, stack);
+
+  @override
   AiFeatureRouteInfo describe(String feature) {
     final AiFeature value = _featureOf(feature);
     final AiFeatureAgentPath path = pathOf(value);
@@ -370,6 +379,12 @@ class AiAskTarget {
       runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: this});
 }
 
+/// `video.work.identify` 真正认定了的那部作品；`wait=false` 只是排进队里，还没生效，不算。
+Iterable<String> aiVideoIdentityAnswered(AiWriteBack write) =>
+    write.op == 'video.work.identify' && write.result['queued'] != true
+    ? <String>['${write.args['id']}']
+    : const <String>[];
+
 /// 视频作品识别的 [AiAskTarget]：[workId] 是 `video.work.*` 认的作品 id。整源刮削与库管家
 /// 共用这一份写法。
 AiAskTarget aiVideoIdentityAskTarget({
@@ -378,10 +393,7 @@ AiAskTarget aiVideoIdentityAskTarget({
 }) => AiAskTarget(
   subject: <String, Object?>{'id': workId, 'title': title},
   keys: <String>{workId},
-  answeredBy: (String op, Map<String, Object?> args) =>
-      op == 'video.work.identify'
-      ? <String>['${args['id']}']
-      : const <String>[],
+  answeredBy: aiVideoIdentityAnswered,
   writeBack: <Map<String, Object?>>[
     <String, Object?>{
       'op': 'video.work.candidates',
@@ -398,12 +410,19 @@ AiAskTarget aiVideoIdentityAskTarget({
   ],
 );
 
+/// 守卫测试用：外部 AI 发起的调用每走到一次「要问 AI」就告诉它，不论结论如何。
+/// `ai_route_end_to_end_test.dart` 据此把操作实际用到的功能与它声明的逐一比对。
+@visibleForTesting
+void Function(AiCallContext context, AiFeature? feature)?
+debugOnExternalAiRequest;
+
 /// 发请求之前的核对。返回 = 可以发；交给外部 AI 的记进待判断清单并返回 true
 /// （调用方据此抛 [kAiHandedToAgentCode]）；没获许可抛 [AiRouteUndeclaredException]，它同时
 /// 记在调用上下文里，由路由入口重新抛出（[AiCallContext.refuseUndeclared]）。
 bool aiRequestHandedToAgent(AiFeature? feature, List<AiChatMessage> messages) {
   final AiCallContext? context = AiCallContext.current;
   if (context == null || !context.origin.isExternalAi) return false;
+  debugOnExternalAiRequest?.call(context, feature);
   if (feature == null) return _refuse(context, null);
   switch (context.permissionOf(feature.storageKey)) {
     case AiPermission.unrestricted:

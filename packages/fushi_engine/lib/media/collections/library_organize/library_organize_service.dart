@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:fushi_cli/fushi_cli.dart' show AiWriteBack;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -11,6 +12,8 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart';
+import 'package:fushi_engine/media/library_agent/library_changeset.dart'
+    show LibraryChangeSkip;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 /// 一次整理的结论。
@@ -138,16 +141,7 @@ class LibraryOrganizeService {
       for (final OrganizeEntry e in chunk.entries)
         organizeEntryRef(e.memberKey),
     },
-    answeredBy: (String op, Map<String, Object?> args) {
-      final Object? changes = args['changes'];
-      return op != 'library.changes.apply' || changes is! List
-          ? const <String>[]
-          : <String>[
-              for (final Object? change in changes)
-                if (change is Map && change['items'] is List)
-                  for (final Object? ref in change['items'] as List) '$ref',
-            ];
-    },
+    answeredBy: _answered,
     writeBack: <Map<String, Object?>>[
       <String, Object?>{
         'op': 'library.map',
@@ -162,6 +156,27 @@ class LibraryOrganizeService {
       },
     ],
   );
+
+  /// 变更集里真正动了的条目，和本来就已经是那样的（`exists`，含整条没有效果的）。被钉住、
+  /// 用户否决过、认不出引用的那些还没有结论。
+  static Iterable<String> _answered(AiWriteBack write) sync* {
+    if (write.op != 'library.changes.apply') return;
+    for (final Map<String, Object?> change in write.rows('applied')) {
+      yield* write.refs(change['items']);
+    }
+    for (final Map<String, Object?> change in <Map<String, Object?>>[
+      ...write.rows('applied'),
+      ...write.rows('skipped'),
+    ]) {
+      final Object? skipped = change['itemsSkipped'];
+      if (skipped is! List) continue;
+      for (final Object? item in skipped) {
+        if (item is Map && item['reason'] == LibraryChangeSkip.exists) {
+          yield '${item['ref']}';
+        }
+      }
+    }
+  }
 
   AiProviderConfig? get provider => resolveLibraryOrganizeAiProvider(settings);
 

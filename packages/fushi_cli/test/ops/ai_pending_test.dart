@@ -20,6 +20,11 @@ class _Host implements OpAiRouteHost {
   AiFeatureRouteInfo describe(String feature) => info;
   @override
   Future<void> remember(AiRouteChoice choice) async {}
+  @override
+  bool decidedFor(String feature) => false;
+  @override
+  void settleFailed(Object error, StackTrace stack) => settleErrors.add(error);
+  final List<Object> settleErrors = <Object>[];
 }
 
 AiCallContext _context({OpAiRouteHost? host}) => AiCallContext(
@@ -44,8 +49,25 @@ AiPendingItem _item(
     },
   ],
   keys: keys ?? <String>{'$i'},
-  answeredBy: (String op, Map<String, Object?> args) =>
-      op == 'x.write' ? <String>['${args['id']}'] : const <String>[],
+  answeredBy: (AiWriteBack write) => switch (write.op) {
+    'x.write' => <String>['${write.args['id']}'],
+    // 批量：逐条跳过时照样成功，看结果里真正生效的。
+    'x.batch' => write.refs(write.result['applied']),
+    _ => const <String>[],
+  },
+);
+
+Future<void> _write(
+  Object? id, {
+  String op = 'x.write',
+  Map<String, Object?> args = const <String, Object?>{},
+  Map<String, Object?> result = const <String, Object?>{},
+}) => aiPendingAnswered(
+  AiWriteBack(
+    op: op,
+    args: <String, Object?>{'id': id, ...args},
+    result: result,
+  ),
 );
 
 Map<String, Object?> _info(Map<String, Object?> page) =>
@@ -54,7 +76,7 @@ List<Map<String, Object?>> _items(Map<String, Object?> page) =>
     page[kAiPendingKey]! as List<Map<String, Object?>>;
 
 void main() {
-  test('一页页续读：总数如实，提示词每页只给一份，边答边翻不漏不重', () {
+  test('一页页续读：总数如实，提示词每页只给一份，边答边翻不漏不重', () async {
     final AiCallContext context = _context();
     for (int i = 1; i <= 7; i++) {
       context.handOver(_item(i));
@@ -71,7 +93,7 @@ void main() {
     while (true) {
       for (final Map<String, Object?> item in _items(page)) {
         seen.add((item['input']! as Map)['i']);
-        aiPendingAnswered('x.write', <String, Object?>{'id': seen.last});
+        await _write(seen.last);
       }
       final Object? next = _info(page)['nextAfter'];
       if (next == null) break;
@@ -107,7 +129,7 @@ void main() {
     ('条数', AiPendingLog(maxItems: 2)),
     ('字节', AiPendingLog(maxBytes: 400)),
   ]) {
-    test('超出$name上限：不留正文，但计进总数、说明有几份、键仍算没答', () {
+    test('超出$name上限：不留正文，但计进总数；写回照样答得掉，份数跟着减', () async {
       final AiCallContext context = AiCallContext(
         origin: CtlCallOrigin.mcp,
         pending: log,
@@ -119,33 +141,134 @@ void main() {
       expect(info['total'], 5);
       expect(info['notKept'], isPositive);
       expect(info['returned'], 5 - (info['notKept']! as int));
-      expect(log.isWaitingFor('f', '5'), isTrue);
-      aiPendingAnswered('x.write', <String, Object?>{'id': '1'});
-      expect(log.isWaitingFor('f', '1'), isFalse);
+      // 同一问又问一遍不重复计；没留下正文的也算问过。
+      final int notKept = info['notKept']! as int;
+      context.handOver(_item(5, padding: 'y' * 80));
+      expect(log.total, 5);
+      expect(log.notKept, notKept);
+      await _write('5');
+      expect(log.total, 4);
+      expect(log.notKept, notKept - 1);
     });
   }
 
-  test('一份问几项：逐项答掉，答完才移除；试跑、别的操作、对不上的参数不算', () {
-    final AiCallContext context = _context()
-      ..handOver(_item(1, keys: <String>{'a', 'b'}));
+  test('一份问几项：逐项答掉，答完才移除；没写成的都不算', () async {
+    final List<String> settled = <String>[];
+    final AiCallContext context = _context();
+    withAiSettle((Set<String> keys, AiSettlement how) {
+      settled.addAll(<String>[for (final String k in keys) '${how.name} $k']);
+      return true;
+    }, () => context.handOver(_item(1, keys: <String>{'a', 'b', 'c'})));
     final AiPendingLog log = context.pending;
-    final List<String> answered = <String>[];
-    log.listen((AiPendingItem _, Set<String> keys, {required bool open}) {
-      answered.addAll(<String>[for (final String k in keys) '$open $k']);
-    });
-    aiPendingAnswered('x.write', <String, Object?>{'id': 'a', 'dryRun': true});
-    aiPendingAnswered('x.other', <String, Object?>{'id': 'a'});
-    aiPendingAnswered('x.write', <String, Object?>{'id': 'z'});
-    expect(answered, isEmpty);
-    aiPendingAnswered('x.write', <String, Object?>{'id': 'a'});
-    expect(_items(log.page()).single['keys'], <String>['b']);
-    // 「判断完了、不用写」，再撤销。
-    expect(log.done(1), <String>{'b'});
+    await _write('a', args: <String, Object?>{'dryRun': true});
+    await _write('a', result: <String, Object?>{'ok': false});
+    await _write('a', op: 'x.other');
+    await _write('z');
+    expect(settled, isEmpty);
+    // 批量写回里被逐条拒绝的不算，真正生效的才算。
+    await _write(
+      null,
+      op: 'x.batch',
+      args: <String, Object?>{
+        'items': <String>['a', 'b'],
+      },
+      result: <String, Object?>{
+        'applied': <String>['a'],
+        'skipped': <String>['b'],
+      },
+    );
+    expect(_items(log.page()).single['keys'], <String>['b', 'c']);
+    // 「判断完了、不用写」，再撤销。点错键报错，不算答掉任何一项。
+    await expectLater(
+      log.done(1, keys: <String>['b', 'nope']),
+      throwsA(
+        isA<AiPendingUnknownKeys>()
+            .having((AiPendingUnknownKeys e) => e.unknown, 'u', <String>[
+              'nope',
+            ])
+            .having((AiPendingUnknownKeys e) => e.known, 'k', <String>[
+              'b',
+              'c',
+            ]),
+      ),
+    );
+    expect(await log.done(1), <String>{'b', 'c'});
     expect(log.isEmpty, isTrue);
-    expect(log.done(1), isNull);
-    expect(log.reopen(1, <String>['b']), isTrue);
-    expect(log.isWaitingFor('f', 'b'), isTrue);
-    expect(answered, <String>['false a', 'false b', 'true b']);
+    expect(await log.done(1), isNull);
+    expect(await log.reopen(1, <String>['b']), isTrue);
+    expect(_items(log.page()).single['keys'], <String>['b']);
+    expect(settled, <String>['written a', 'kept b', 'kept c', 'reopened b']);
+  });
+
+  test('落账失败：判断完了不算答完；写回照样算，错误另记；收不回的撤销如实失败', () async {
+    final AiCallContext context = _context();
+    Object? fails = StateError('disk');
+    bool back = true;
+    withAiSettle(
+      (Set<String> _, AiSettlement how) {
+        if (fails case final Object e) throw e;
+        return how != AiSettlement.reopened || back;
+      },
+      () {
+        context
+          ..handOver(_item(1))
+          ..handOver(_item(2));
+      },
+    );
+    final AiPendingLog log = context.pending;
+    await expectLater(log.done(1), throwsStateError);
+    expect(log.total, 2);
+    final List<Object> errors = <Object>[];
+    await aiPendingAnswered(
+      const AiWriteBack(op: 'x.write', args: <String, Object?>{'id': '2'}),
+      onSettleError: (Object e, StackTrace _) => errors.add(e),
+    );
+    expect(errors, hasLength(1));
+    expect(log.total, 1);
+    fails = null;
+    expect(await log.done(1), <String>{'1'});
+    back = false;
+    expect(await log.reopen(1, <String>['1']), isFalse);
+    expect(log.isEmpty, isTrue);
+  });
+
+  test('判断完了的不再占字节：腾出来的地方放得下新的', () async {
+    final AiPendingLog log = AiPendingLog(maxBytes: 400);
+    final AiCallContext context = AiCallContext(
+      origin: CtlCallOrigin.mcp,
+      pending: log,
+    );
+    for (int i = 1; i <= 6; i++) {
+      context.handOver(_item(i, padding: 'y' * 80));
+      expect(log.notKept, 0, reason: '第 $i 份');
+      await log.done(i);
+    }
+    // 留着给撤销用的也有上限：最早的已经丢了，如实撤销不了；最近的还行。
+    expect(await log.reopen(1, <String>['1']), isFalse);
+    expect(await log.reopen(6, <String>['6']), isTrue);
+  });
+
+  test('有任务拿着的不被后来的挤掉；放下之后照常淘汰', () async {
+    final AiCallContext held = _context()..handOver(_item(1));
+    final String id = '${_info(held.pending.page())['id']}';
+    final AiPendingShelf shelf = AiPendingShelf(capacity: 1)
+      ..keep(held.pending);
+    void flood() {
+      for (int i = 0; i < 40; i++) {
+        _context().handOver(_item(100 + i));
+      }
+    }
+
+    flood();
+    expect(AiPendingLog.byId(id), same(held.pending));
+    await _write('1');
+    expect(held.pending.isEmpty, isTrue);
+
+    final AiCallContext next = _context()..handOver(_item(2));
+    shelf.keep(next.pending);
+    flood();
+    expect(AiPendingLog.byId(id), isNull);
+    expect(shelf.logs, <AiPendingLog>[next.pending]);
   });
 
   group('写回只给这个宿主真有的操作', () {

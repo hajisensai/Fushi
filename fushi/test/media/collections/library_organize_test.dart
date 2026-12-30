@@ -547,11 +547,33 @@ void main() {
         ((item.input['subject']! as Map)['items'] as Map).values.cast<String>(),
       );
       expect(refs, r.handedOver, reason: '问题里的下标能换回库里的引用');
-      aiPendingAnswered('library.changes.apply', <String, Object?>{
-        'changes': <Object?>[
-          <String, Object?>{'op': 'move', 'items': refs.toList()},
-        ],
-      });
+      Future<void> apply({required String reason}) => aiPendingAnswered(
+        AiWriteBack(
+          op: 'library.changes.apply',
+          args: <String, Object?>{
+            'changes': <Object?>[
+              <String, Object?>{'op': 'move', 'items': refs.toList()},
+            ],
+          },
+          result: <String, Object?>{
+            'applied': <Object?>[],
+            'skipped': <Object?>[
+              <String, Object?>{
+                'index': 0,
+                'reason': reason,
+                'itemsSkipped': <Object?>[
+                  for (final String ref in refs)
+                    <String, Object?>{'ref': ref, 'reason': reason},
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      // 全被拒绝照样是一次成功的调用，但什么都没答掉；本来就是那样的算答完。
+      await apply(reason: 'pinned');
+      expect(context.pending.total, 1);
+      await apply(reason: 'exists');
       expect(context.pending.isEmpty, isTrue);
     });
 

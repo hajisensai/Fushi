@@ -397,15 +397,25 @@ void main() {
       expect(asked.pending.items.single.keys, hasLength(2));
 
       // 一对说不相关（直接否决），一对关联上：写回从哪一端说都算。
-      aiPendingAnswered('links.reject', const <String, Object?>{
-        'endpoint': 'video_collection:2',
-        'other': 'video_collection:1',
-      });
+      await aiPendingAnswered(
+        const AiWriteBack(
+          op: 'links.reject',
+          args: <String, Object?>{
+            'endpoint': 'video_collection:2',
+            'other': 'video_collection:1',
+          },
+        ),
+      );
       expect(asked.pending.items.single.openKeys, hasLength(1));
-      aiPendingAnswered('links.add', const <String, Object?>{
-        'endpoint': 'book:b',
-        'other': 'video_collection:1',
-      });
+      await aiPendingAnswered(
+        const AiWriteBack(
+          op: 'links.add',
+          args: <String, Object?>{
+            'endpoint': 'book:b',
+            'other': 'video_collection:1',
+          },
+        ),
+      );
       expect(asked.pending.isEmpty, isTrue);
       expect(
         await db.vetoMediaLinkPair(
@@ -839,6 +849,42 @@ void main() {
         pair('Clannad', videoTitle: 'CLANNAD After Story'),
       ]);
       expect(calls, 5, reason: '过期重问');
+    });
+
+    test('外部 AI 说「不用写」= 不相关：换成用 API、换模型都不再问；撤销后又会问', () async {
+      final FushiDatabase db = memDb();
+      int calls = 0;
+      final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
+        client: MockClient((http.Request request) async {
+          calls++;
+          return chat('{"v":[{"i":0,"r":"none","c":0.9}]}');
+        }),
+      );
+      addTearDown(client.close);
+      Future<MediaLinkInferenceOutcome> infer() => applyMediaLinkCandidates(
+        db: db,
+        candidates: <MediaLinkCandidate>[pair('Clannad')],
+        trigger: MediaLinkInferenceTrigger.manual,
+        judge: AiMediaLinkJudge(
+          client: client,
+          provider: provider(),
+          cache: MediaLinkVerdictCache(db),
+        ),
+      );
+      final AiCallContext context = AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{'mediaLinks': AiRoute.agent},
+      );
+      expect((await context.run(infer)).handedOver, isNotEmpty);
+      final Set<String> keys = (await context.pending.done(1))!;
+      expect(keys, hasLength(1));
+      final MediaLinkInferenceOutcome settled = await infer();
+      expect(settled.discarded, 1);
+      expect(calls, 0);
+      expect(await context.pending.reopen(1, keys), isTrue);
+      await infer();
+      expect(calls, 1);
     });
 
     test('不相关的结论也记：第二轮推断零请求、仍然不写', () async {

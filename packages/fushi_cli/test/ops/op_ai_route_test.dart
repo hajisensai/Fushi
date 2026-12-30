@@ -38,6 +38,13 @@ class _Host implements OpAiRouteHost {
         all = choice.route;
     }
   }
+
+  @override
+  bool decidedFor(String feature) => features.containsKey(feature);
+  @override
+  void settleFailed(Object error, StackTrace stack) => settleErrors.add(error);
+
+  final List<Object> settleErrors = <Object>[];
 }
 
 void main() {
@@ -318,11 +325,22 @@ void main() {
     }
 
     final Matcher undeclared = throwsA(
-      isA<AiRouteUndeclaredException>().having(
-        (AiRouteUndeclaredException e) => e.feature,
-        'feature',
-        'g',
-      ),
+      isA<AiRouteUndeclaredFailure>()
+          .having((AiRouteUndeclaredFailure e) => e.status, 'status', 500)
+          .having(
+            (AiRouteUndeclaredFailure e) => e.code,
+            'code',
+            kAiRouteUndeclaredCode,
+          )
+          .having(
+            (AiRouteUndeclaredFailure e) => e.details,
+            'details',
+            allOf(
+              containsPair('feature', 'g'),
+              containsPair('mayHaveWritten', true),
+              containsPair('retry', false),
+            ),
+          ),
     );
     await expectLater(call(CtlRoute.post('/x', swallowing)), undeclared);
     // 套在组合操作里、外层又吞一次，也一样。
@@ -345,5 +363,146 @@ void main() {
       ),
       1,
     );
+  });
+
+  test('一次漏声明只算在自己和外层头上：后面的兄弟写操作照常成功', () async {
+    final CtlRoute bad = CtlRoute.post('/bad', (CtlCall _) async {
+      try {
+        AiCallContext.current!.refuseUndeclared('g');
+      } on Object catch (_) {}
+      return null;
+    });
+    final CtlRoute good = CtlRoute.post(
+      '/good',
+      (CtlCall _) async => <String, Object?>{'wrote': 1},
+    );
+    final List<Object?> inner = <Object?>[];
+    final CtlRoute outer = CtlRoute.post('/o', (CtlCall _) async {
+      for (final CtlRoute r in <CtlRoute>[bad, good]) {
+        try {
+          inner.add(await call(r, origin: CtlCallOrigin.app));
+        } on CtlFailure catch (e) {
+          inner.add(e.code);
+        }
+      }
+      return <String, Object?>{'wrote': 'rules'};
+    });
+    await expectLater(
+      call(outer),
+      throwsA(
+        isA<AiRouteUndeclaredFailure>().having(
+          (AiRouteUndeclaredFailure e) => e.details!['result'],
+          'result',
+          <String, Object?>{'wrote': 'rules'},
+        ),
+      ),
+    );
+    expect(inner, <Object?>[
+      kAiRouteUndeclaredCode,
+      <String, Object?>{'wrote': 1},
+    ]);
+  });
+
+  test('漏声明的写操作：错误里带撤销记录，经 /ops/call 换成操作记录编号', () async {
+    final FushiOp op =
+        const OpSpec(
+          id: 'x.leak',
+          method: 'POST',
+          pattern: '/leak',
+          summary: 's',
+          risk: OpRisk.write,
+          params: <OpParam>[],
+        ).bind(
+          handler: (OpArgs _) async {
+            try {
+              AiCallContext.current!.refuseUndeclared('g');
+            } on Object catch (_) {}
+            return <String, Object?>{'wrote': 1};
+          },
+          undo: opCustomUndo(
+            payloadOf: (CtlCall _, Map<String, Object?> _, Object? result) =>
+                <String, Object?>{'x': (result! as Map)['wrote']},
+            ownedFields: const <String>{'x'},
+            restore: ConditionalRestore(
+              (Map<String, Object?> _, Set<String> _) async =>
+                  const OpUndoOutcome.done(),
+            ),
+          ),
+        );
+    final OpInvoker invoker = OpInvoker(OpCatalog(<FushiOp>[op]));
+    final List<OpUndoRecord> recorded = <OpUndoRecord>[];
+    final CtlRoute opsCall = buildOpCatalogRoutes(
+      () => invoker,
+      recordUndo: (FushiOp _, Map<String, Object?> _, OpUndoRecord undo) async {
+        recorded.add(undo);
+        return 42;
+      },
+    ).singleWhere((CtlRoute r) => r.pattern == kCtlOpsCallPath);
+    await expectLater(
+      opsCall.invoke(
+        CtlCall(
+          method: 'POST',
+          path: kCtlOpsCallPath,
+          body: const <String, Object?>{'id': 'x.leak'},
+          origin: CtlCallOrigin.cli,
+        ),
+      ),
+      throwsA(
+        isA<AiRouteUndeclaredFailure>().having(
+          (AiRouteUndeclaredFailure e) => e.details,
+          'details',
+          allOf(
+            containsPair('undoActionId', 42),
+            containsPair('result', <String, Object?>{'wrote': 1}),
+          ),
+        ),
+      ),
+    );
+    expect(recorded, hasLength(1));
+  });
+
+  group('功能级优先', () {
+    CtlRoute two({required OpAiRole second}) =>
+        CtlRoute.post('/two', (CtlCall _) async {
+            runs++;
+            seen.add(AiCallContext.current!.routes);
+            return 1;
+          })
+          ..bindAiUses(
+            OpAiGate(
+              op: 'two',
+              uses: <OpAiUse>[
+                const OpAiUse.assist('f'),
+                second == OpAiRole.primary
+                    ? const OpAiUse.primary('g')
+                    : const OpAiUse.assist('g'),
+              ],
+            ),
+          )
+          ..bindAiRouteHost(host);
+
+    test('aiRouteScope=all 不盖过单独定过的', () async {
+      host.features['f'] = AiRoute.api;
+      await call(
+        two(second: OpAiRole.assist),
+        body: const <String, Object?>{
+          'aiRoute': 'agent',
+          'aiRouteScope': 'all',
+        },
+      );
+      expect(seen.single, <String, AiRoute>{
+        'f': AiRoute.api,
+        'g': AiRoute.agent,
+      });
+    });
+
+    test('主要工作已定外部 AI、另一项没定：直接说交给外部 AI，不先问', () async {
+      host.features['g'] = AiRoute.agent;
+      await expectLater(
+        call(two(second: OpAiRole.primary)),
+        fails(kAiRouteAgentCode),
+      );
+      expect(runs, 0);
+    });
   });
 }

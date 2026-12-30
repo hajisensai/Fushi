@@ -141,6 +141,10 @@ const String kAiRouteRequiredCode = 'ai_route_required';
 /// 用户选了外部 AI 自己做，而这个操作的主要工作就是 AI：不执行，指向读写操作。
 const String kAiRouteAgentCode = 'ai_route_agent';
 
+/// 操作漏声明了会用到的 AI 功能，请求已拦下（HTTP 500）。与别的失败不同：处理器已经跑过，
+/// 规则那部分可能已经写下了，重试会再写一遍（[AiRouteUndeclaredFailure]）。
+const String kAiRouteUndeclaredCode = 'ai_route_undeclared';
+
 /// 一项功能交给外部 AI 时走哪些操作，以及问用户时要说清的事。
 class AiFeatureRouteInfo {
   const AiFeatureRouteInfo({
@@ -194,10 +198,16 @@ abstract interface class OpAiRouteHost {
   /// 记住的决定：功能级 > 全部 > 未决定（null）。本次的答案由 [OpAiGate.resolve] 叠上去。
   AiRoute? resolve(String feature);
 
+  /// 用户给 [feature] 单独定过（不是跟着「全部」走的）。
+  bool decidedFor(String feature);
+
   AiFeatureRouteInfo describe(String feature);
 
   /// 这个宿主的操作目录里有没有 [op]：引擎共用的流程按 app 的操作写写回，换个宿主可能没有。
   bool hasOp(String op);
+
+  /// 外部 AI 答完一项之后，提问的流程落账失败（写回本身已经生效）：记日志。
+  void settleFailed(Object error, StackTrace stack);
 
   /// 记下一次选择：每次都进操作记录，[AiRouteScope.feature] / [AiRouteScope.all] 另存决定。
   Future<void> remember(AiRouteChoice choice);
@@ -217,6 +227,57 @@ class AiRouteUndeclaredException extends Error {
   String toString() =>
       'AiRouteUndeclaredException: ${op ?? '(未登记的端点)'} 没有声明会用到 AI 功能 '
       '${feature ?? '(未绑定)'}，已拦下请求';
+}
+
+/// [AiRouteUndeclaredException] 在入口处的样子：说清数据可能已经写了、不要重试，并带上处理器
+/// 的结果与撤销记录。
+class AiRouteUndeclaredFailure extends CtlFailure {
+  AiRouteUndeclaredFailure(
+    this.cause, {
+    required this.mayHaveWritten,
+    this.returned = false,
+    this.result,
+    this.undo,
+    this.undoActionId,
+  }) : super(
+         500,
+         kAiRouteUndeclaredCode,
+         '$cause。${mayHaveWritten ? '不用 AI 的那部分可能已经生效，不要重试；'
+                   '先看 details 里的结果，不想要就撤销' : '没有写入任何东西'}',
+         <String, Object?>{
+           'op': cause.op,
+           'feature': cause.feature,
+           'mayHaveWritten': mayHaveWritten,
+           'retry': false,
+           if (returned)
+             'result': switch (result) {
+               final CtlReply reply => reply.body,
+               _ => result,
+             },
+           'undoActionId': ?undoActionId,
+         },
+       );
+
+  final AiRouteUndeclaredException cause;
+  final bool mayHaveWritten;
+
+  /// 处理器跑完并给了 [result]；false = 它自己也抛了。
+  final bool returned;
+  final Object? result;
+
+  /// 已经生效的那部分怎么撤销；调用器填上，由记操作记录的那一层换成 [undoActionId]。
+  final OpUndoRecord? undo;
+  final int? undoActionId;
+
+  AiRouteUndeclaredFailure withUndo(OpUndoRecord? undo, {int? actionId}) =>
+      AiRouteUndeclaredFailure(
+        cause,
+        mayHaveWritten: mayHaveWritten,
+        returned: returned,
+        result: result,
+        undo: undo,
+        undoActionId: actionId,
+      );
 }
 
 /// 当前上下文对一项 AI 功能的结论。
@@ -282,23 +343,58 @@ final class AiCallContext {
   final OpAiRouteHost? host;
   final AiCallContext? _outer;
 
-  /// 这次调用里走到了没声明的 AI 功能（最先那次）；null = 没有。
-  AiRouteUndeclaredException? get violation =>
-      _outer == null ? _violation : _outer.violation;
+  /// 这次调用、或它里面的组合调用走到了没声明的 AI 功能（最先那次）；null = 没有。同一个
+  /// 外层里别的内层调用出的事不算在这里：它们各自报各自的。
+  AiRouteUndeclaredException? get violation => _violation;
   AiRouteUndeclaredException? _violation;
 
-  /// [feature] 没声明却要发请求：记下并抛出。
+  /// 从最里层到最外层的操作 id。
+  Iterable<String?> get opChain sync* {
+    for (AiCallContext? at = this; at != null; at = at._outer) {
+      yield at.op;
+    }
+  }
+
+  /// [feature] 没声明却要发请求：在这一层和它的每个外层各记一次，抛出。
   Never refuseUndeclared(String? feature) {
     final AiRouteUndeclaredException error = AiRouteUndeclaredException(
       feature,
       op,
     );
-    AiCallContext root = this;
-    while (root._outer != null) {
-      root = root._outer!;
+    for (AiCallContext? at = this; at != null; at = at._outer) {
+      at._violation ??= error;
     }
-    root._violation ??= error;
     throw error;
+  }
+
+  /// 在这个上下文里跑 [body]，跑完核对有没有漏声明：有就抛 [AiRouteUndeclaredFailure]，
+  /// 哪怕 [body] 里某个宽泛的 catch 把它吞掉了。凡是替外部 AI 起一次执行的入口都用它，不用
+  /// 裸的 [run]。[writes]：[body] 会不会写东西。
+  Future<T> runGuarded<T>(
+    FutureOr<T> Function() body, {
+    required bool writes,
+  }) async {
+    final T result;
+    try {
+      result = await run(body);
+    } on Object catch (_, stack) {
+      if (_violation case final AiRouteUndeclaredException cause) {
+        Error.throwWithStackTrace(
+          AiRouteUndeclaredFailure(cause, mayHaveWritten: writes),
+          stack,
+        );
+      }
+      rethrow;
+    }
+    if (_violation case final AiRouteUndeclaredException cause) {
+      throw AiRouteUndeclaredFailure(
+        cause,
+        mayHaveWritten: writes,
+        returned: true,
+        result: result,
+      );
+    }
+    return result;
   }
 
   /// 把一项交给外部 AI 判断——进 [pending] 的唯一入口。
@@ -308,7 +404,8 @@ final class AiCallContext {
   /// 连同做不了的理由。跟着原写回走的说明（[AiPendingItem.note]）这时不再适用。
   void handOver(AiPendingItem item) {
     final OpAiRouteHost? host = this.host;
-    if (host == null) return pending._add(item);
+    final List<AiSettle> settles = _currentSettles();
+    if (host == null) return pending._add(item, settles: settles);
     final List<Map<String, Object?>> real = <Map<String, Object?>>[
       for (final Map<String, Object?> step in item.writeBack)
         if (host.hasOp('${step['op']}')) step,
@@ -318,6 +415,7 @@ final class AiCallContext {
         real.length == item.writeBack.length
             ? item
             : item._withWriteBack(real, note: item.note),
+        settles: settles,
       );
     }
     final AiFeatureRouteInfo info = host.describe(item.feature);
@@ -326,6 +424,7 @@ final class AiCallContext {
         for (final String op in info.agentPath)
           if (host.hasOp(op)) <String, Object?>{'op': op},
       ], note: info.unavailableReason ?? info.agentNote),
+      settles: settles,
     );
   }
 
@@ -335,6 +434,15 @@ final class AiCallContext {
   /// 在 [context] 下执行；null（入队时不在任何调用里）等于 [detached]。
   static T runIn<T>(AiCallContext? context, T Function() body) =>
       context == null ? detached(body) : context.run(body);
+
+  /// [runGuarded]；[context] 为 null 等于 [detached]。
+  static Future<T> runGuardedIn<T>(
+    AiCallContext? context,
+    FutureOr<T> Function() body, {
+    required bool writes,
+  }) => context == null
+      ? detached<Future<T>>(() async => body())
+      : context.runGuarded(body, writes: writes);
 
   /// 以 app 自己的身份执行：不继承正在进行的外部调用。
   static T detached<T>(T Function() body) =>
@@ -402,6 +510,16 @@ final class OpAiGate {
       for (final OpAiUse use in needed)
         if (storedOf(use) == null) use,
     ];
+    // 主要工作已经定了由外部 AI 做：这个操作反正不会执行，别再问其余几项。
+    final List<OpAiUse> settledToAgent = <OpAiUse>[
+      if (once == null)
+        for (final OpAiUse use in needed)
+          if (use.role == OpAiRole.primary && storedOf(use) == AiRoute.agent)
+            use,
+    ];
+    if (settledToAgent.isNotEmpty) {
+      throw await _handedOver(call, settledToAgent, host);
+    }
     if (once == null && undecided.isNotEmpty) {
       throw await _failure(
         kAiRouteRequiredCode,
@@ -413,11 +531,14 @@ final class OpAiGate {
       );
     }
     // 这次的答案管哪几项：还有没决定的就只管那几项（问的就是它们，已经定过的照旧，
-    // 用户也没被问到）；全都决定过，显式给出的才是整次覆盖。
+    // 用户也没被问到）；全都决定过，显式给出的才是整次覆盖。「全部」定的是没单独定过的，
+    // 不盖过单独定过的功能。
     final Set<String> answered = <String>{
       if (once != null)
         for (final OpAiUse use in undecided.isEmpty ? needed : undecided)
-          use.feature,
+          if (scope != AiRouteScope.all ||
+              !(host?.decidedFor(use.feature) ?? false))
+            use.feature,
     };
     final Map<String, AiRoute> routes = <String, AiRoute>{
       ...inherited,
@@ -442,17 +563,23 @@ final class OpAiGate {
           use,
     ];
     if (handedOver.isNotEmpty) {
-      throw await _failure(
-        kAiRouteAgentCode,
-        '用户选了由外部 AI 自己做，没有发出 AI 请求；用 agentPath 里的操作完成',
-        call,
-        handedOver,
-        host,
-        ask: false,
-      );
+      throw await _handedOver(call, handedOver, host);
     }
     return routes;
   }
+
+  Future<CtlFailure> _handedOver(
+    CtlCall call,
+    List<OpAiUse> uses,
+    OpAiRouteHost? host,
+  ) => _failure(
+    kAiRouteAgentCode,
+    '用户选了由外部 AI 自己做，没有发出 AI 请求；用 agentPath 里的操作完成',
+    call,
+    uses,
+    host,
+    ask: false,
+  );
 
   static (AiRoute?, AiRouteScope) _explicit(CtlCall call) {
     Object? read(OpParam param) {

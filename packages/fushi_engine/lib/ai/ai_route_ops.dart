@@ -94,7 +94,14 @@ List<FushiOp> buildAiRouteOpsFor({
       final AiPendingLog log = _pendingLog(args);
       final int n = args.integer(AiRouteOps.pendingNumber)!;
       final List<String> keys = args.strings(AiRouteOps.pendingKeys);
-      final Set<String>? done = log.done(n, keys: keys.isEmpty ? null : keys);
+      final Set<String>? done;
+      try {
+        done = await log.done(n, keys: keys.isEmpty ? null : keys);
+      } on AiPendingUnknownKeys catch (e) {
+        throw CtlFailure.badRequest(
+          '第 $n 份没有这些键：${e.unknown.join('、')}；还没答的是 ${e.known.join('、')}',
+        );
+      }
       if (done == null) throw CtlFailure.notFound('没有还没答的第 $n 份');
       return <String, Object?>{
         'n': n,
@@ -123,13 +130,15 @@ List<FushiOp> buildAiRouteOpsFor({
           return const OpUndoOutcome.failed('撤销载荷不完整');
         }
         final bool ok =
-            AiPendingLog.byId(
+            await AiPendingLog.byId(
               '${payload['id']}',
             )?.reopen(n, done.map((Object? key) => '$key')) ??
             false;
         return ok
             ? const OpUndoOutcome.done()
-            : const OpUndoOutcome.superseded('这份待判断项已经不在了');
+            : const OpUndoOutcome.superseded(
+                '收不回来了：这份待判断项已经不在，或者整理已经按「判断完了」做完了那一步',
+              );
       }),
     ),
   ),

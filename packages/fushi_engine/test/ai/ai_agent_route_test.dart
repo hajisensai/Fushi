@@ -185,7 +185,7 @@ void main() {
     );
     await expectLater(
       call(CtlCallOrigin.cli),
-      throwsA(isA<AiRouteUndeclaredException>()),
+      throwsA(isA<AiRouteUndeclaredFailure>()),
     );
     expect(counter.requests, 0);
     await call(CtlCallOrigin.app);

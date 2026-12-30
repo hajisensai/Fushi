@@ -166,18 +166,25 @@ class OpInvoker {
           : aroundRun(captureAndRun, before);
     }
 
-    final Object? result = await op.runWith(
-      () => call = buildCall(
-        op,
-        args,
-        caller: caller,
-        origin: origin,
-        grantedGates: grantedGates,
-        undoReceipt: undo == null ? null : OpUndoReceipt(),
-      ),
-      ready: _ready(),
-      aroundHandler: undo == null ? null : withUndo,
-    );
+    final Object? result;
+    try {
+      result = await op.runWith(
+        () => call = buildCall(
+          op,
+          args,
+          caller: caller,
+          origin: origin,
+          grantedGates: grantedGates,
+          undoReceipt: undo == null ? null : OpUndoReceipt(),
+        ),
+        ready: _ready(),
+        aroundHandler: undo == null ? null : withUndo,
+      );
+    } on AiRouteUndeclaredFailure catch (failure) {
+      // 处理器跑完了才拦下的：写下的那部分照样能撤销。
+      if (undo == null || !failure.returned) rethrow;
+      throw failure.withUndo(undo.record(call, before, failure.result));
+    }
     return OpInvocation(
       op: op,
       result: result,
