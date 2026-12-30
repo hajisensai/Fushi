@@ -171,6 +171,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persisted TTS voice preset id',
   'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceEditorPageState._controllers':
       'form field names of the voice editor',
+  // 每本小说最近一次说话人标注任务：键是 bookKey（一本同时只有一个）。
+  'lib/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart#TtsCastAnnotateTasks._latest':
+      'bookKey of the book',
   // 每卷最近一次标注任务：键是 bookKey（一卷同时只有一个）。
   'lib/src/media/manga/audio/manga_audio_annotate_tasks.dart#MangaAnnotateTasks._latest':
       'bookKey of the volume',

@@ -12,7 +12,7 @@ import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'tts-studio',
-    summary: '有声书制作台（小说 TTS）：章节 / 声音 / 发起制作 / 取消 / 重试 / 未配音的句子',
+    summary: '有声书制作台（小说 TTS）：章节 / 声音 / 分角色配音 / 发起制作 / 取消 / 重试 / 未配音的句子',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'voices',
@@ -72,6 +72,58 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
         op: TtsStudioOps.retry,
         call: _callKey,
         render: _renderJob,
+      ),
+      CtlCommandSpec(
+        name: 'cast',
+        summary: '角色表：每个角色的台词数与声音、旁白声音、已标注的章、标注任务进度',
+        usage: '<key>',
+        op: TtsStudioOps.cast,
+        call: _callKey,
+        render: _renderCast,
+      ),
+      CtlCommandSpec(
+        name: 'cast-lines',
+        summary: '每句是谁说的（行 id / 说话人 / 要不要复核）',
+        usage: '<key>',
+        configure: _configureCastLines,
+        op: TtsStudioOps.castLines,
+        call: _callCastLines,
+        render: _renderCastLines,
+      ),
+      CtlCommandSpec(
+        name: 'annotate',
+        summary: '后台发起「AI 标注说话人」（正文会发给指派的 AI 提供商，可能计费；需 --consent-upload）',
+        usage: '<key>',
+        configure: _configureAnnotate,
+        op: TtsStudioOps.annotate,
+        call: _callAnnotate,
+        render: _renderAnnotate,
+      ),
+      CtlCommandSpec(
+        name: 'annotate-cancel',
+        summary: '停下正在跑的标注（已标完的章保留）',
+        usage: '<key>',
+        op: TtsStudioOps.annotateCancel,
+        call: _callKey,
+        render: _renderAnnotate,
+      ),
+      CtlCommandSpec(
+        name: 'cast-voice',
+        summary: '给一个角色选声音（角色名用 narrator = 旁白，unknown = 不明说话人）',
+        usage: '<key> <角色名>',
+        configure: _configureCastVoice,
+        op: TtsStudioOps.setVoice,
+        call: _callCastVoice,
+        render: _renderCastVoice,
+      ),
+      CtlCommandSpec(
+        name: 'cast-line',
+        summary: '改一句的说话人（行 id 见 cast-lines；改过的句子重新标注时保留）',
+        usage: '<key> <行 id>',
+        configure: _configureCastLine,
+        op: TtsStudioOps.setLine,
+        call: _callCastLine,
+        render: _renderCastLine,
       ),
     ],
   ),
@@ -142,7 +194,7 @@ void _configureRender(ArgParser parser) => parser
     help: '确认发起（在线声音可能计费；做完换掉所做章的音频，导入的有声书整本替换）',
   );
 
-CtlOpCall _callRender(CtlCommandContext c) {
+List<String> _sections(CtlCommandContext c) {
   final List<String> sections = <String>[
     for (final String part in (c.option('sections') ?? '').split(','))
       if (part.trim().isNotEmpty) part.trim(),
@@ -152,6 +204,107 @@ CtlOpCall _callRender(CtlCommandContext c) {
       throw CtlUsageError('--sections 应为逗号分隔的章编号，收到「$s」');
     }
   }
+  return sections;
+}
+
+void _configureCastLines(ArgParser parser) => parser
+  ..addOption('section', help: '只看这一章（编号见 tts-studio book）')
+  ..addOption('speaker', help: '只看这个角色的句子（narrator = 旁白，unknown = 不明）')
+  ..addFlag('review', negatable: false, help: '只看需要复核的（不明 / 把握低 / 没有提示靠推断）')
+  ..addFlag('all', negatable: false, help: '连普通叙述句也列（默认只列标注过的和带引号的）')
+  ..addOption('offset', help: '跳过前几句（翻页）')
+  ..addOption(
+    'limit',
+    help:
+        '每页几句（默认 ${TtsStudioOps.castLinesDefaultLimit}，'
+        '最多 ${TtsStudioOps.castLinesMaxLimit}）',
+  );
+
+CtlOpCall _callCastLines(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _key(c),
+  args: <String, Object?>{
+    TtsStudioOps.castSection.name: c.intOptionFor(
+      'section',
+      TtsStudioOps.castSection,
+    ),
+    TtsStudioOps.castSpeaker.name: c.option('speaker'),
+    if (c.flag('review')) TtsStudioOps.castReview.name: true,
+    if (c.flag('all')) TtsStudioOps.castAll.name: true,
+    TtsStudioOps.castOffset.name: c.intOptionFor(
+      'offset',
+      TtsStudioOps.castOffset,
+    ),
+    TtsStudioOps.castLimit.name: c.intOptionFor(
+      'limit',
+      TtsStudioOps.castLimit,
+    ),
+  },
+);
+
+void _configureAnnotate(ArgParser parser) => parser
+  ..addOption('sections', help: '只标这些章（tts-studio book 列出的编号，逗号分隔）；不给 = 还没标过的章')
+  ..addFlag('again', negatable: false, help: '已标过的章也重标（手改过的句子保留）')
+  ..addFlag(
+    'consent-upload',
+    negatable: false,
+    help: '同意把这些章的正文发给 AI 提供商（可能计费；每次都要）',
+  );
+
+CtlOpCall _callAnnotate(CtlCommandContext c) {
+  final List<String> sections = _sections(c);
+  return CtlOpCall(
+    pathArgs: _key(c),
+    args: <String, Object?>{
+      if (sections.isNotEmpty) TtsStudioOps.annotateSections.name: sections,
+      if (c.flag('again')) TtsStudioOps.annotateAgain.name: true,
+      if (c.flag('consent-upload')) TtsStudioOps.consentUpload.name: true,
+    },
+  );
+}
+
+void _configureCastVoice(ArgParser parser) => parser
+  ..addOption('voice', help: '声音 id（见 tts-studio voices）')
+  ..addFlag('clear', negatable: false, help: '清掉这一层的声音，回到默认')
+  ..addOption(
+    'scope',
+    allowed: TtsStudioOps.voiceScopes,
+    help: 'series 同系列各卷都用（属于系列时的默认）/ book 只这一本',
+  );
+
+CtlOpCall _callCastVoice(CtlCommandContext c) {
+  final String name = c.positional(1, '角色名').trim();
+  final String? voice = c.option('voice');
+  if ((voice == null) != c.flag('clear')) {
+    throw const CtlUsageError('--voice 与 --clear 要给一个，且只能给一个');
+  }
+  return CtlOpCall(
+    pathArgs: <String, String>{..._key(c), TtsStudioOps.character.name: name},
+    args: <String, Object?>{
+      TtsStudioOps.castVoice.name: voice ?? '',
+      TtsStudioOps.scope.name: c.option('scope'),
+    },
+  );
+}
+
+void _configureCastLine(ArgParser parser) => parser
+  ..addOption('speaker', help: '角色名或别名（narrator = 旁白，unknown = 不明）')
+  ..addFlag('new-character', negatable: false, help: '--speaker 是角色表里还没有的新角色');
+
+CtlOpCall _callCastLine(CtlCommandContext c) {
+  final String line = c.positional(1, '行 id').trim();
+  final String? speaker = c.option('speaker');
+  if (speaker == null) throw const CtlUsageError('要给 --speaker');
+  return CtlOpCall(
+    pathArgs: <String, String>{..._key(c), TtsStudioOps.line.name: line},
+    args: <String, Object?>{
+      TtsStudioOps.speaker.name: speaker,
+      if (c.flag('new-character')) TtsStudioOps.newCharacter.name: true,
+    },
+  );
+}
+
+CtlOpCall _callRender(CtlCommandContext c) {
+  final List<String> sections = _sections(c);
   return CtlOpCall(
     pathArgs: _key(c),
     args: <String, Object?>{
@@ -265,3 +418,103 @@ String _renderUnvoiced(Object? data) {
   return '共 ${data['total']} 句\n$table'
       '${next == null ? '' : '\n下一页：--offset $next'}';
 }
+
+String _annotateTask(Object? task) {
+  if (task is! Map) return '没有跑过';
+  final Object? error = task['error'];
+  final String phase = switch (task['phase']) {
+    'roster' => '（抽角色表）',
+    'lines' => '（逐句归属）',
+    _ => '',
+  };
+  return '${task['status']}$phase ${task['done']}/${task['total']} 章'
+      '${error == null ? '' : '：$error'}'
+      '${task['detail'] == null ? '' : '（${task['detail']}）'}';
+}
+
+String _renderAnnotate(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? sections = data['sections'];
+  return '标注：${_annotateTask(data['annotate'])}'
+      '${sections is List ? '\n要标的章：${sections.join(',')}' : ''}';
+}
+
+String _voice(Object? data) {
+  if (data is! Map || data['voice'] == null) return '默认声音';
+  return '${data['voice']}'
+      '${switch (data['voiceFrom']) {
+        'series' => '（系列）',
+        'member' => '（跟其中一人）',
+        _ => '',
+      }}';
+}
+
+String _renderCast(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? unknown = data['unknown'];
+  final Object? pending = data['pendingSections'];
+  final Object? annotated = data['annotatedSections'];
+  final Object? characters = data['characters'];
+  final StringBuffer out = StringBuffer('${data['title']}（${data['key']}）\n');
+  if (data['series'] != null) out.writeln('系列：${data['series']}');
+  if (data['aiAssigned'] != true) {
+    out.writeln('没有指派「有声书选角」的 AI 提供商，不能标注（设置 › AI）');
+  }
+  out
+    ..writeln(
+      '已标注 ${annotated is List ? annotated.length : 0} 章；'
+      '没标的章：${pending is List && pending.isNotEmpty ? pending.join(',') : '无'}；'
+      '要复核 ${data['review']} 句',
+    )
+    ..writeln('标注：${_annotateTask(data['annotate'])}')
+    ..writeln('旁白：${_voice(data['narrator'])}')
+    ..writeln(
+      '不明说话人：${unknown is Map ? unknown['lines'] : 0} 句，${_voice(unknown)}',
+    )
+    ..write(
+      renderCtlTable(
+        <Object?>[
+          if (characters is List)
+            for (final Object? c in characters)
+              if (c is Map) <Object?, Object?>{...c, 'voice': _voice(c)},
+        ],
+        const <(String, String)>[
+          ('角色', 'name'),
+          ('句', 'lines'),
+          ('声音', 'voice'),
+          ('性别', 'gender'),
+          ('年龄', 'age'),
+          ('说明', 'description'),
+        ],
+        empty: '还没有角色（先标注：tts-studio annotate）',
+      ),
+    );
+  return out.toString();
+}
+
+const List<(String, String)> _castLineColumns = <(String, String)>[
+  ('id', 'lineId'),
+  ('说话人', 'speaker'),
+  ('来源', 'source'),
+  ('复核', 'review'),
+  ('文字', 'text'),
+];
+
+String _renderCastLines(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? next = data['nextOffset'];
+  return '共 ${data['total']} 句\n'
+      '${renderCtlTable(data, _castLineColumns, listKey: 'lines', empty: '没有句子')}'
+      '${next == null ? '' : '\n下一页：--offset $next'}';
+}
+
+String _renderCastVoice(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? character = data['character'];
+  return '${character is Map ? character['name'] : ''}：${_voice(character)}'
+      '（写进${data['scope'] == 'series' ? '系列' : '本书'}）';
+}
+
+String _renderCastLine(Object? data) => data is Map
+    ? renderCtlTable(<Object?>[data['line']], _castLineColumns)
+    : renderCtlJson(data);

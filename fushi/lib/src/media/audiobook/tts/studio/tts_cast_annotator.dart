@@ -28,6 +28,7 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_changes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_prompt.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -64,6 +65,9 @@ AiProviderConfig? resolveTtsCastProvider(AudioProductionHost appModel) =>
 ///
 /// [cancelled] 完成 = 用户取消：在途的那次请求立刻放弃（不等模型把这一块写完——
 /// 本地模型一块要几分钟），抛 `cancelled`；已落盘的章不丢。
+///
+/// [onChanges] = 每次落盘改了选角表的哪些条目（撤销用）。别处要起标注一律经
+/// `TtsCastAnnotateTasks`，不直接调这里。
 Future<TtsCast> annotateTtsCast({
   required AudioProductionHost appModel,
   required String bookKey,
@@ -73,6 +77,7 @@ Future<TtsCast> annotateTtsCast({
   required void Function(int done, int total) onProgress,
   required Future<void> cancelled,
   void Function(String phase, int done, int total)? onPhase,
+  void Function(List<TtsCastChange> changes)? onChanges,
 }) async {
   try {
     return await runTtsCastAiEdit(
@@ -86,10 +91,11 @@ Future<TtsCast> annotateTtsCast({
         onProgress: onProgress,
         cancelled: cancelled,
         onPhase: onPhase,
+        onChanges: onChanges,
       ),
     );
-  } on TtsCastPackageBusy {
-    throw const TtsCastAnnotateFailure('package_busy');
+  } on TtsCastEditBlocked catch (e) {
+    throw TtsCastAnnotateFailure(e.code);
   }
 }
 
@@ -102,6 +108,7 @@ Future<TtsCast> _annotateTtsCast({
   required void Function(int done, int total) onProgress,
   required Future<void> cancelled,
   required void Function(String phase, int done, int total)? onPhase,
+  required void Function(List<TtsCastChange> changes)? onChanges,
 }) async {
   final AiProviderConfig? provider = resolveTtsCastProvider(appModel);
   if (provider == null) throw const TtsCastAnnotateFailure('no_ai_provider');
@@ -164,11 +171,20 @@ Future<TtsCast> _annotateTtsCast({
       substitutions: series?.substitutions ?? const <CastTextSubstitution>[],
       ask: ask,
       commit: (void Function(TtsCast target) apply) async {
-        final TtsCast updated = await store.update(bookKey, (TtsCast fresh) {
+        void edit(TtsCast fresh) {
           seedTtsRosterFromSeries(fresh, series);
           _seedRosterFromLines(fresh);
           apply(fresh);
-        });
+        }
+
+        List<TtsCastChange> changes = const <TtsCastChange>[];
+        final TtsCast updated = await store.update(
+          bookKey,
+          (TtsCast fresh) => onChanges == null
+              ? edit(fresh)
+              : changes = recordTtsCastChanges(fresh, edit),
+        );
+        onChanges?.call(changes);
         updated.series = series?.voices;
         cast = updated;
         return updated;

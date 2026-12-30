@@ -749,7 +749,13 @@ void main() {
     expect((await undo('o1')).status, 'failed');
     await expectLater(
       runTtsCastAiEdit(book, () async {}, packages: tasks),
-      throwsA(isA<TtsCastPackageBusy>()),
+      throwsA(
+        isA<TtsCastEditBlocked>().having(
+          (TtsCastEditBlocked e) => e.code,
+          'code',
+          kTtsCastPackageBusyCode,
+        ),
+      ),
     );
     gate.complete(const <String, Object?>{});
     await other.whenDone;
