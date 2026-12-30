@@ -472,7 +472,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [largest, rest]
+        # 按测试文件数排名：最大（fushi_engine）、第二（fushi_server）各占一台，其余一台。两组时 rest
+        # 17.9 分钟，其中 fushi_server 一个包 8.8 分钟（run 52678571389）。
+        group: [largest, second, rest]
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
@@ -577,7 +579,7 @@ jobs:
         # PR heads may predate this matrix. Keep partitioning here and use
         # only tracked inputs, independent of generated files or pub fallback.
         set -o pipefail
-        largest="$(git ls-tree -rz --name-only HEAD -- packages/ | python3 -c '
+        ranked="$(git ls-tree -rz --name-only HEAD -- packages/ | python3 -c '
         import sys
         from collections import Counter
         skipped = set(sys.argv[1].split())
@@ -590,9 +592,10 @@ jobs:
                 sizes[parts[1]] += 1
         if not sizes:
             raise ValueError("No tracked package tests")
-        print(min(sizes, key=lambda name: (-sizes[name], name)))
+        print(*sorted(sizes, key=lambda name: (-sizes[name], name))[:2])
         ' "$skip")"
-        echo "Package group $PACKAGE_GROUP (largest: $largest)"
+        read -r largest second <<< "$ranked"
+        echo "Package group $PACKAGE_GROUP (largest: $largest, second: $second)"
         available=0
         matched=0
         assigned=0
@@ -614,6 +617,7 @@ jobs:
             matched=$((matched + 1))
             group=rest
             if [[ "$name" == "$largest" ]]; then group=largest; fi
+            if [[ "$name" == "$second" ]]; then group=second; fi
             if [[ "$group" != "$PACKAGE_GROUP" ]]; then continue; fi
             assigned=$((assigned + 1))
             echo "::group::Testing $name"
@@ -624,7 +628,7 @@ jobs:
             echo "::warning title=No package tests::$name has no test/ dir — its code is only covered transitively by the main-app suite"
           fi
         done
-        # A targeted selection may lie entirely in one group. Both runners
+        # A targeted selection may lie entirely in one group. All runners
         # check the global selection; every assigned package must actually run.
         if [ "$matched" -eq 0 ] || [ "$available" -lt 3 ] || [ "$ran" -ne "$assigned" ] ||
            { [ "$selected" = '*' ] && { [ "$matched" -ne "$available" ] || [ "$ran" -eq 0 ]; }; }; then
@@ -693,7 +697,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     permissions:
       contents: read
@@ -882,7 +886,7 @@ jobs:
       run: |
         ulimit -c unlimited
         (while sleep 20; do echo "MEM $(free -m | awk '/^Mem/{print $3,$7} /^Swap/{print "swap",$3}' | tr "\n" " ") load $(cut -d" " -f1 /proc/loadavg)"; done) & 
-        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --lanes=${{ matrix.shard < 5 && 3 || 2 }} --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
+        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=${{ matrix.shard < 6 && 200 || 300 }} --lanes=2 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
     # Flutter GPU 测试（标签 flutter-gpu）要 Impeller + Flutter GPU 开着的 flutter_tester：它在 Linux 上
     # 走 Vulkan，GitHub runner 没有 GPU，用 Mesa 的软件 Vulkan（lavapipe）。上面的分片不带这两个开关
     # （--enable-impeller 会把全部测试换成 Impeller 渲染），这些文件在那里自行跳过、在这里真跑；

@@ -17,9 +17,8 @@ void main() {
 
   setUpAll(() {
     mainWorkflow = File('../.github/workflows/main.yml').readAsStringSync();
-    releaseWorkflow = File(
-      '../.github/workflows/release.yml',
-    ).readAsStringSync();
+    releaseWorkflow = File('../.github/workflows/release.yml')
+        .readAsStringSync();
   });
 
   /// main.yml 的 build job 调复用构建 `_build-android.yml`（mode: pr）：它的步骤按调用处的
@@ -31,18 +30,16 @@ void main() {
   /// 复用构建的原文：R8 门的 `pattern='…'` 在整份文件里只有这一行（下面断言），按原文取
   /// pattern 与按 main.yml 原文取 plan 的 pattern 同一口径。
   String androidBuildText() {
-    final String text = File(
-      '../.github/workflows/_build-android.yml',
-    ).readAsStringSync();
+    final String text = File('../.github/workflows/_build-android.yml')
+        .readAsStringSync();
     expect("pattern='".allMatches(text), hasLength(1));
     return text;
   }
 
   /// R8 门的 pattern 正文（不含引号）；同时确认它就是 r8 步骤里那一行。
   String buildR8Pattern() {
-    final String pattern = RegExp(
-      r"pattern='([^']+)'",
-    ).firstMatch(androidBuildText())![1]!;
+    final String pattern = RegExp(r"pattern='([^']+)'")
+        .firstMatch(androidBuildText())![1]!;
     expect(buildR8(), contains("pattern='$pattern'"));
     return pattern;
   }
@@ -67,9 +64,8 @@ void main() {
   String job(String name) {
     final int start = mainWorkflow.indexOf('\n  $name:\n');
     expect(start, greaterThanOrEqualTo(0), reason: 'main.yml 缺少 job $name');
-    final Match? next = RegExp(
-      r'\n  [a-z][a-z0-9-]*:\n',
-    ).firstMatch(mainWorkflow.substring(start + 1));
+    final Match? next = RegExp(r'\n  [a-z][a-z0-9-]*:\n')
+        .firstMatch(mainWorkflow.substring(start + 1));
     return next == null
         ? mainWorkflow.substring(start)
         : mainWorkflow.substring(start, start + 1 + next.start);
@@ -193,9 +189,8 @@ void main() {
       expect(plan, contains(guard));
     }
     // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
-    final RegExpMatch? fullFn = RegExp(
-      r'full\(\) \{[\s\S]*?exit 0',
-    ).firstMatch(plan);
+    final RegExpMatch? fullFn = RegExp(r'full\(\) \{[\s\S]*?exit 0')
+        .firstMatch(plan);
     expect(fullFn, isNotNull, reason: 'plan 缺 full() 函数');
     expect(fullFn![0], contains('echo "full=true"'));
     expect(fullFn[0], contains('echo "packages=true"'));
@@ -297,9 +292,8 @@ void main() {
     expect(push['paths'], contains(path));
     expect(RegExp(buildR8Pattern()).hasMatch(path), isTrue);
     expect(
-      RegExp(
-        RegExp(r"pattern='([^']+)'").firstMatch(job('plan'))![1]!,
-      ).hasMatch(path),
+      RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job('plan'))![1]!)
+          .hasMatch(path),
       isTrue,
     );
   });
@@ -310,9 +304,9 @@ void main() {
     // 与点名它的守卫覆盖（选得中每一个：fast_gate_selection_premise_guard_test.dart），登记在
     // apk_only，只拆出 Android job、不跑九片。
     final List<String> plan = alternatives(job('plan'));
-    final List<String> apkOnly = RegExp(
-      r"apk_only='\^\((.+)\)'",
-    ).firstMatch(job('plan'))![1]!.split('|');
+    final List<String> apkOnly = RegExp(r"apk_only='\^\((.+)\)'")
+        .firstMatch(job('plan'))![1]!
+        .split('|');
     buildR8Pattern(); // 原文里唯一的 pattern 行就是 r8 步骤那一行
     final List<String> r8 = alternatives(androidBuildText());
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
@@ -434,10 +428,10 @@ void main() {
     );
   });
 
-  test('PR 包测试两组互补，在全局选测后才按同一提交分配', () {
+  test('PR 包测试三组互补，在全局选测后才按同一提交分配', () {
     expect(
       workflowJob('main.yml', 'package-tests')['strategy']['matrix']['group'],
-      <String>['largest', 'rest'],
+      <String>['largest', 'second', 'rest'],
     );
     final String script = job('package-tests');
     expect(script, contains(r'PACKAGE_GROUP: ${{ matrix.group }}'));
@@ -447,7 +441,7 @@ void main() {
       'package-tests',
     ).split("python3 -c '\n").last.split("\n' ").first;
     final List<String> python = resolvePython3();
-    ProcessResult largest(List<String> files) {
+    ProcessResult ranked(List<String> files) {
       final String input = jsonEncode(files.join('\x00'));
       return Process.runSync(python.first, <String>[
         ...python.skip(1),
@@ -465,13 +459,18 @@ void main() {
       'packages/vendor/test/x_test.dart',
       'packages/vendor/test/y_test.dart',
     ];
-    expect(largest(paths).stdout.toString().trim(), 'a');
+    expect(ranked(paths).stdout.toString().trim(), 'a b');
     paths.add('packages/b/test/z_test.dart');
-    expect(largest(paths).stdout.toString().trim(), 'b');
-    expect(largest(<String>[]).exitCode, isNot(0));
+    expect(ranked(paths).stdout.toString().trim(), 'b a');
+    expect(ranked(<String>[]).exitCode, isNot(0));
+    expect(script, contains(r'read -r largest second <<< "$ranked"'));
     expect(
       script,
       contains(r'if [[ "$name" == "$largest" ]]; then group=largest; fi'),
+    );
+    expect(
+      script,
+      contains(r'if [[ "$name" == "$second" ]]; then group=second; fi'),
     );
     final int assigned = script.indexOf(
       r'if [[ "$group" != "$PACKAGE_GROUP" ]]',

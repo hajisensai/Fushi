@@ -47,7 +47,7 @@ class ShardLane {
 String shardLanePath(String checkout, int number) => '$checkout.lane$number';
 
 /// The lanes for [batches] processes: at most [wanted], never more than there
-/// are batches. Copies are made before anything runs, since a running batch
+/// are batches, and one anywhere but on a hosted Linux runner. Copies are made before anything runs, since a running batch
 /// writes the original.
 Future<List<ShardLane>> openShardLanes({
   required int wanted,
@@ -62,10 +62,10 @@ Future<List<ShardLane>> openShardLanes({
   final int count = wanted < batches ? wanted : batches;
   if (count < 2) return lanes;
   if (!Platform.isLinux || Platform.environment['GITHUB_ACTIONS'] != 'true') {
-    throw UnsupportedError(
-      '--lanes copies the checkout beside itself: for a hosted Linux runner '
-      'only (elsewhere the scheduler runs batches in checkouts of its own)',
-    );
+    // A copy is left behind, and the memory for two processes is the runner's
+    // swap. Elsewhere the scheduler runs batches in checkouts of its own.
+    log('--lanes=$wanted: one lane, this is no hosted Linux runner');
+    return lanes;
   }
   if (checkout == null || !here.startsWith('$checkout/')) {
     throw StateError('--lanes: $here is not inside a checkout ($checkout)');
