@@ -57,22 +57,15 @@ import {
   closeDecisionPlan, decisionBlock, decisionFileType, decisionMigrationFields, decisionOriginal, decisionOrder, decisionStage, inDecisionStage,
   insertDecisionArgs, normalizeDecision, parseBlocking, parseChoices, parseDecisionFiles, unblockDecisionPlan,
 } from '../src/decisions.js';
+import { parseArgv } from './cli_args.mjs';
 import { BUCKET, d1, d1Write, inlineSql, r2WhereArgs, wrangler } from './feedback.mjs';
 
 /** argv → { cmd, id, rest, flags }：--stage / --text / --file / --json / --out / --on / --external / --title / --choices 吃下一个参数，其余 flag 是布尔。 */
 export function parseArgs(argv) {
-  const valued = new Set(['--stage', '--text', '--file', '--json', '--out', '--on', '--external', '--title', '--choices']);
-  const flags = {};
-  const pos = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) pos.push(a);
-    else if (valued.has(a)) {
-      if (i + 1 >= argv.length) throw new Error(`${a} 需要一个值`);
-      flags[a.slice(2)] = argv[++i];
-    } else flags[a.slice(2)] = true;
-  }
-  return { cmd: pos[0] ?? 'help', id: pos[1] ?? null, rest: pos.slice(2), flags };
+  return parseArgv(argv, {
+    valued: ['--stage', '--text', '--file', '--json', '--out', '--on', '--external', '--title', '--choices'],
+    booleans: ['--local', '--remote', '--raw', '--wrangler', '--dropped', '--ask'],
+  });
 }
 
 function checkId(id) {
