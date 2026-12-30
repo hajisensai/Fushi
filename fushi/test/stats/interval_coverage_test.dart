@@ -107,6 +107,23 @@ void main() {
       expect(c.ranges, <(int, int)>[(0, 500), (1000, 2000)]);
     });
 
+    test('replacingRange：裁剪来源、保留两侧、合并相邻接缝，不改输入', () {
+      final IntervalCoverage a = IntervalCoverage()..add(0, 100);
+      final IntervalCoverage b = IntervalCoverage()
+        ..add(0, 30)
+        ..add(40, 50)
+        ..add(60, 110);
+      final IntervalCoverage c = a.replacingRange(20, 80, source: b);
+      expect(c.ranges, <(int, int)>[(0, 30), (40, 50), (60, 100)]);
+      expect(c.replacingRange(25, 65).ranges, <(int, int)>[(0, 25), (65, 100)]);
+      expect(c.replacingRange(25, 65, source: a).ranges, <(int, int)>[
+        (0, 100),
+      ]);
+      expect(b.replacingRange(15, 15).ranges, b.ranges);
+      expect(a.ranges, <(int, int)>[(0, 100)]);
+      expect(b.total, 90);
+    });
+
     test('subtract：本并集减去另一并集，返回升序不相交子区间', () {
       final IntervalCoverage a = IntervalCoverage()
         ..add(0, 1000)

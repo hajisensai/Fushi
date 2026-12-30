@@ -43,11 +43,11 @@ void main() {
       contains('_focusOwnership.reclaim(FocusReclaimCause.appResumed)'),
       reason: 'resumed 时必须回收焦点',
     );
-    // 既有 paused/inactive 落库分支不得被破坏。
+    // 落位置由阅读生命周期接管，切回 Flutter 视图仅回收焦点、重同步听书。
     expect(
-      body,
-      contains('_syncAndFlushPosition()'),
-      reason: 'paused/inactive 落库分支必须保留',
+      src,
+      contains('flushPosition: _syncAndFlushPosition,'),
+      reason: '退后台仍须同步并落库当前阅读位置',
     );
   });
 

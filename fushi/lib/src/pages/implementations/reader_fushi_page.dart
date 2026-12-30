@@ -282,6 +282,7 @@ import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/stats/lyrics_read_unit.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
@@ -1986,6 +1987,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （BUG-1107 / BUG-2206）；账本只计翻走的单元，跳过的从未成为当前单元，结构上
   /// 不需要播种。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
+    isRunning: () => _studyClock.ensure().isRunning,
     onCredit: (List<(int, int)> fresh) =>
         _studyClock.ensure().addChars(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>
@@ -2776,6 +2778,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }());
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    onTeardown(
+      watchReadingClockLifecycle(
+        setStopped: _studyClock.setLifecycleStopped,
+        flushPosition: _syncAndFlushPosition,
+      ),
+    );
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
     _sessionRemoteRelease = onTeardown(
@@ -3780,32 +3788,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _audiobook.controller?.setReaderVisible(
       readerVisibleForLifecycleState(state),
     );
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      // HBK-AUDIT-122: sync lyrics cue position before flushing so backgrounding
-      // in lyrics mode persists the current playback position, not a stale scroll.
-      _syncAndFlushPosition();
-      // BUG-892: 进后台/失焦（桌面切窗 = inactive）时停掉阅读时钟——否则后台挂起、
-      // 熄屏、睡眠期间的墙钟时长会在恢复时被一次性计入（34h 的书 / 单小时 >1h / 凌晨
-      // 幻影阅读）。这就是「切屏自动暂停」：stop() 先结算失焦瞬间的部分窗口（受
-      // kMaxReadingGap 守卫）再封段落库，时长与字数在同一段里一起写穿。
-      // BUG-2209：置生命周期旗再经统一判据停表——后台听书跟随经 _studyClock.ensure
-      // 到达时看到旗子，不会把时钟重新起起来。
-      // BUG-2558：判据里「有声书此刻在播」能豁免这枚旗（媒体中心后台播放 = 在听书
-      // 学习，照常计时），所以这里只管置旗，停不停交给统一判据。
-      // 熄屏 / 挂起但**没在播**的情形与从前完全一致：判据照样停表。
-      _studyClock.setLifecycleStopped(true);
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到
       // 页级 [_focusNode]，导致切窗回来后页级 / 全局快捷键全死，且因是焦点状态而非可
       // 重建对象，只有重启 app 才靠 autofocus 抢回。对齐视频页 [_reclaimVideoFocusIfOwned]
       // 的 resumed 回收范式，把焦点收回正文（门控见 helper，绝不抢对话框 / 查词焦点）。
       _focusOwnership.reclaim(FocusReclaimCause.appResumed);
-      // BUG-892 / BUG-1052: 后台那段间隔靠「时钟停着」丢弃，而不是靠回前台重锚一个
-      // 墙钟基准——后者会连同重锚前那段**真实前台阅读时长**一起抹掉。start() 只重锚
-      // tick 起点并开新段；不存在第二个可被重置的时钟。用户手动暂停 / 面板仍开着时
-      // 不自动续表（统一判据 studyClockMayRun）。
-      _studyClock.setLifecycleStopped(false);
       // BUG-2961：后台听书期间视口这份「音频位置的投影」会丢：WebView 不可见被节流，
       // 跟随滚动没落地；帧被冻结，积压的 post-frame（跨章恢复重锚的提交）到回前台第一
       // 帧才执行，把视口拽回进章那一句。之前只能等下一次 cue 变化才纠正。排在第一帧

@@ -176,7 +176,7 @@ test/media/audiobook/lyrics_sliding_window_test.dart	2
 test/media/audiobook/lyrics_sweep_compositor_test.dart	1
 test/media/audiobook/lyrics_user_scroll_js_test.dart	1
 test/media/audiobook/reader_quick_settings_sheet_static_test.dart	3
-test/media/audiobook/study_clock_gap_test.dart	2
+test/media/audiobook/study_clock_gap_test.dart	1
 test/media/audiobook/transcript_book_tap_lookup_only_guard_test.dart	1
 test/media/collection_add_failure_test.dart	1
 test/media/drag_drop/drag_drop_platform_guard_test.dart	1
@@ -639,7 +639,7 @@ test/tools/macos_trafficlight_inset_guard_test.dart	1
 test/tools/onnxruntime_apple_gate_guard_test.dart	1
 test/tools/shallow_fetch_guard_test.dart	1
 test/tools/shelf_import_button_size_guard_test.dart	1
-test/tools/statistics_write_convergence_guard_test.dart	3
+test/tools/statistics_write_convergence_guard_test.dart	2
 test/tools/suite_load_stall_test.dart	2
 test/tools/test_source_path_exists_guard_test.dart	1
 test/tools/url_input_keyboard_guard_test.dart	1

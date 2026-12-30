@@ -89,6 +89,76 @@ class _Harness {
 }
 
 void main() {
+  group('BUG-6880 阅读时长与位置更新频率无关', () {
+    test('千次滚动和一次翻页经过相同时间，实时读数和落库都相同', () async {
+      final _Harness scroll = _Harness();
+      final _Harness page = _Harness();
+      scroll.clock.start();
+      page.clock.start();
+      const Duration step = Duration(microseconds: 50500);
+      for (int i = 0; i < 1000; i++) {
+        scroll.advance(step);
+        if (i == 1) {
+          // 上次结算和当前待结算窗口各有半毫秒。
+          expect(scroll.clock.sessionTotals().durationMs, 101);
+        }
+        scroll.clock.addChars(1);
+      }
+      page.advance(step * 1000);
+      page.clock.addChars(1000);
+      await scroll.clock.stop();
+      await page.clock.stop();
+      expect(scroll.clock.sessionTotals(), page.clock.sessionTotals());
+      expect(scroll.sink.last.durationMs.value, 50500);
+      expect(
+        scroll.sink.last.durationMs.value,
+        page.sink.last.durationMs.value,
+      );
+    });
+
+    test('整点两侧以相同的毫秒边界分段，不在拆分处漏掉一毫秒', () async {
+      final _Harness h = _Harness(
+        start: DateTime(2026, 8, 29, 12, 59, 58, 999, 500),
+      );
+      h.clock.start();
+      h.advance(const Duration(seconds: 3));
+      expect(h.clock.sessionTotals().durationMs, 3000);
+      await h.clock.stop();
+      final List<StudySegmentsCompanion> rows = h.sink.writes;
+      expect(rows.map((StudySegmentsCompanion r) => r.durationMs.value), [
+        1001,
+        1999,
+      ]);
+      expect(rows.first.endAt.value, rows.last.startAt.value);
+      for (final StudySegmentsCompanion row in rows) {
+        expect(row.durationMs.value, row.endAt.value - row.startAt.value);
+      }
+      expect(h.clock.sessionTotals().durationMs, 3000);
+    });
+
+    test('跨午夜仍在同一时区拆分，空闲截止后的时间不进下一段', () async {
+      final _Harness h = _Harness(
+        start: DateTime.utc(2026, 8, 29, 23, 59, 58, 999, 500),
+        idleTimeout: const Duration(seconds: 3),
+      );
+      h.clock.start();
+      h.advance(const Duration(seconds: 9));
+      expect(h.clock.sessionTotals().durationMs, 3000);
+      h.clock.touch();
+      h.advance(const Duration(seconds: 2));
+      await h.clock.stop();
+      expect(h.clock.sessionTotals().durationMs, 5000);
+      expect(
+        h.sink.writes.map((StudySegmentsCompanion r) => r.durationMs.value),
+        [1001, 1999, 2000],
+      );
+      expect(
+        h.sink.writes.first.endAt.value,
+        DateTime.utc(2026, 8, 30).millisecondsSinceEpoch,
+      );
+    });
+  });
+
   group('删会话的段不得被在跑的时钟写回（绝对值 upsert 复活竞态）', () {
     setUp(debugClearRetiredStudySegmentUids);
     tearDown(debugClearRetiredStudySegmentUids);
