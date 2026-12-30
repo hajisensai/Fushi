@@ -93,4 +93,36 @@ void main() {
     expect(entry.coverPath, member);
     expect(entry.remoteMemberKeys, <String>['remote-1']);
   });
+
+  test('专辑封面也画出来（专辑不在 MediaKind 里，不能拿它判断有没有封面）', () async {
+    final String cover = await touch('album.jpg');
+    await db
+        .into(db.musicAlbums)
+        .insert(
+          MusicAlbumsCompanion.insert(
+            albumUid: 'album-1',
+            title: 'Album A',
+            coverPath: Value<StoredPath?>(rootRegistry.toStored(cover)),
+            addedAt: 0,
+            updatedAt: 0,
+          ),
+        );
+
+    final MediaLinkEntry entry = await resolveMediaLinkEntry(db, (
+      kind: MediaLinkKind.musicAlbum,
+      key: 'album-1',
+    ));
+
+    expect(mediaKindOfLinkKind(entry.endpoint.kind), isNull);
+    expect(mediaLinkLocalCoverImage(entry), isNotNull);
+  });
+
+  test('没有封面的条目给 null，由调用方画占位', () {
+    const MediaLinkEntry entry = MediaLinkEntry(
+      endpoint: (kind: MediaLinkKind.musicTrack, key: 't'),
+      title: 't',
+      inLibrary: true,
+    );
+    expect(mediaLinkLocalCoverImage(entry), isNull);
+  });
 }
