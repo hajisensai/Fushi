@@ -1,10 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart';
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme;
+    show isEinkTheme, isGlassDesign, usesAppleControls;
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_counter_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -329,7 +332,9 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
         text: widget.status,
         style: base.copyWith(color: toneColor, fontWeight: FontWeight.w700),
       ),
-      if (progress != null) TextSpan(text: '$dot${(progress * 100).round()}%'),
+      // Fushi 外观的百分比在进度条右边（[_buildProgress]）。
+      if (progress != null && !_showsProgressFigure(context, progress))
+        TextSpan(text: '$dot${(progress * 100).round()}%'),
       for (final DownloadTaskMetric metric in widget.metrics) ...<InlineSpan>[
         const TextSpan(text: dot),
         if (metric.icon != null)
@@ -354,6 +359,47 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
       TextSpan(style: base, children: spans),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  static bool _fushi(BuildContext context) =>
+      usesAppleControls(context) && !isGlassDesign(context);
+
+  static bool _showsProgressFigure(BuildContext context, double progress) =>
+      _fushi(context) && progress < 1;
+
+  /// 进度条；Fushi 外观是 6 高的粗条，右边跟着滚动的百分比，没到头不写 100%。
+  Widget _buildProgress(
+    BuildContext context,
+    DownloadTaskTone tone,
+    double progress,
+  ) {
+    final Color color = downloadTaskToneColor(context, tone);
+    if (!_fushi(context)) {
+      return FushiLinearProgressIndicator(
+        value: progress,
+        color: color,
+        minHeight: 3,
+      );
+    }
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: FushiLinearProgressIndicator(
+            value: progress,
+            color: color,
+            backgroundColor: color.withValues(alpha: 0.3),
+            minHeight: 6,
+          ),
+        ),
+        const SizedBox(width: 12),
+        FushiCounterText(
+          '${math.min(99, (progress * 100).floor())}%',
+          style: context.fushiType.labelMedium.copyWith(
+            color: FushiRoleColors.of(context).secondaryLabel,
+          ),
+        ),
+      ],
     );
   }
 
@@ -510,7 +556,11 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
                 tokens.spacing.rowHorizontal - 8,
                 8,
               ),
-              leading: _buildLeading(context, tone),
+              // Fushi 外观：没有海报就不放状态徽标，状态由那行色调字说。
+              leading:
+                  _fushi(context) && widget.coverUrl?.trim().isNotEmpty != true
+                  ? null
+                  : _buildLeading(context, tone),
               title: _buildTitle(context),
               subtitleMaxLines: 1,
               subtitle: Column(
@@ -521,11 +571,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
                   if (progress != null && progress < 1)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: FushiLinearProgressIndicator(
-                        value: progress,
-                        color: downloadTaskToneColor(context, tone),
-                        minHeight: 3,
-                      ),
+                      child: _buildProgress(context, tone, progress),
                     ),
                 ],
               ),

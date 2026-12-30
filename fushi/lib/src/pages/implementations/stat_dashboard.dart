@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
+import 'package:fushi/src/utils/components/fushi_stat_figure.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -359,29 +360,7 @@ class StatKpiTile extends StatelessWidget {
               ],
             ),
             SizedBox(height: tokens.spacing.gap),
-            AnimatedSwitcher(
-              duration: fushiMotionDuration(context, FushiMotion.medium),
-              switchInCurve: FushiMotion.enter,
-              switchOutCurve: FushiMotion.exit,
-              layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
-                alignment: AlignmentDirectional.centerStart,
-                children: <Widget>[...previous, if (current != null) current],
-              ),
-              child: FittedBox(
-                key: ValueKey<String>(value),
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  softWrap: false,
-                  // M3E Display 大数字：Emphasized 字重 + 等宽数字（换筛选时
-                  // 数值切换宽度不跳）。
-                  style: context.fushiType.headlineMediumEmphasized.tabular
-                      .copyWith(color: scheme.onSurface),
-                ),
-              ),
-            ),
+            FushiStatFigure(value, color: scheme.onSurface),
             if (cap != null) ...<Widget>[
               SizedBox(height: tokens.spacing.gap / 2),
               Text(

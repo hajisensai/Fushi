@@ -25,6 +25,7 @@ import 'package:fushi/src/pages/implementations/collection_management_page.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:transparent_image/transparent_image.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -3950,6 +3951,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<void> _showCollectionContextMenu(MediaCollectionRow collection) async {
     // 右键锚点只在同步派发期间可读：先取下来，下面 await 取封面后仍弹在指针处。
     final Offset? anchor = activeContextMenuAnchor;
+    final RenderRepaintBoundary? source = activeContextMenuSource;
     final ImageProvider? coverImage = await _collectionMenuCoverImage(
       collection,
     );
@@ -3957,6 +3959,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     return showCollectionContextDialog(
       context: context,
       anchor: anchor,
+      source: source,
       db: appModel.database,
       collection: collection,
       coverImage: coverImage,
