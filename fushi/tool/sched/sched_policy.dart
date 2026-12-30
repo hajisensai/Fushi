@@ -1211,7 +1211,8 @@ String? _memoryLimitBar(SchedJob job, SchedNode node) {
   return 'its limit $budget MB < the $need MB this needs';
 }
 
-/// Why [node] lacks what [unit] itself needs (platform, capabilities).
+/// Why [node] lacks what [unit] itself needs (platform, capabilities), or its
+/// owner keeps it for other units ([SchedNode.ownPlatformOnly]).
 String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
   if (node.cloud) {
     final String? unfit = kSchedCloudUnfit[unit.path];
@@ -1220,6 +1221,9 @@ String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
   final Set<DistPlatform>? ps = unit.platforms;
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
+  }
+  if (node.ownPlatformOnly && (ps == null || ps.length > 1)) {
+    return 'its owner keeps it for what only ${node.platform.name} can run';
   }
   final Set<String> lacking = distLacking(
     unit.capabilities,

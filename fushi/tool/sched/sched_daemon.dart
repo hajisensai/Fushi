@@ -747,6 +747,9 @@ class _RemoteNode {
   /// own, held to what its worker could ever admit.
   int? get memTotalMb => _state.memTotalMb;
 
+  /// SchedNode.ownPlatformOnly, by its last probe.
+  bool get ownPlatformOnly => _state.ownPlatformOnly;
+
   /// The prepare keys it failed recently, as of [nowUs].
   Set<String> cannotPrepareAt(int nowUs) => <String>{
     for (final MapEntry<String, int> e in _state.cannotPrepareUntilUs.entries)
@@ -3081,6 +3084,7 @@ class SchedDaemon {
           memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
           standby: n.remote.standby,
+          ownPlatformOnly: n.ownPlatformOnly,
           cloud: n.remote is SchedWakeable,
           coming: switch (n.remote) {
             final SchedWakeable w =>
@@ -5360,6 +5364,8 @@ class SchedDaemon {
           ..unhealthyWhy = probe.unhealthyWhy
           ..flutterVersion = probe.flutterVersion
           ..memTotalMb = probe.memTotalMb;
+        // A node that did not answer said nothing of its owner's setting.
+        if (probe.reachable) s.ownPlatformOnly = probe.ownPlatformOnly;
         if (probe.memIdleMb case final int idle?) {
           s
             ..memIdleMb = idle
@@ -5764,6 +5770,7 @@ class SchedDaemon {
         ', caps ${_capsText(<String>{...n.remote.capabilities, ...n.exes})}'
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${n.lacking.isEmpty ? '' : ' (a batch showed it lacks ${_capsText(n.lacking)})'}'
+        '${n.ownPlatformOnly ? ', only what ${n.remote.platform.name} alone can run (its owner)' : ''}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.restUntilUs.isEmpty ? '' : ', never got ready ${n.restUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'

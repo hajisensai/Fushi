@@ -87,6 +87,7 @@ void main() {
     Map<String, String> extra = const <String, String>{},
     bool overlayHost = false,
     Future<void> Function(String entry)? precache,
+    Future<void> Function(String entry)? compileTool,
   }) => FlutterSdkStoreEnv(
     repoRoot: repo,
     store: store,
@@ -96,6 +97,9 @@ void main() {
     precacheWindows:
         precache ??
         (String e) async => fail('precache must not run: $e has the engine'),
+    compileTool:
+        compileTool ??
+        (String e) async => fail('no patch touches the tool of $e'),
   );
 
   setUp(() {
@@ -284,6 +288,83 @@ void main() {
       git(other, <String>['worktree', 'list']).stdout as String,
       isNot(contains(store)),
     );
+  });
+
+  group('补丁改到 packages/flutter_tools（BUG-6883）', () {
+    const String toolPatch =
+        '--- a/packages/flutter_tools/pubspec.yaml\n'
+        '+++ b/packages/flutter_tools/pubspec.yaml\n'
+        '@@ -1,1 +1,2 @@\n'
+        ' name: flutter_tools\n'
+        '+# patched\n';
+    setUp(
+      () => write(
+        '$repo/ci/patches/flutter-sdk/9.9.9/0003-tool.patch',
+        toolPatch,
+      ),
+    );
+
+    test('快照从打过补丁的源码重编，用 base 解析好的包；base 的快照不动', () async {
+      write(
+        '$base/packages/flutter_tools/.dart_tool/package_config.json',
+        '{"packages": []}\n',
+      );
+      final String entry = await ensure(
+        envFor(
+          compileTool: (String e) async {
+            expect(
+              File('$e/bin/cache/flutter_tools.snapshot').existsSync(),
+              isFalse,
+              reason: 'base 的快照不能留在条目里',
+            );
+            expect(
+              File(
+                '$e/packages/flutter_tools/.dart_tool/package_config.json',
+              ).readAsStringSync(),
+              '{"packages": []}\n',
+            );
+            write(
+              '$e/bin/cache/flutter_tools.snapshot',
+              File('$e/packages/flutter_tools/pubspec.yaml').readAsStringSync(),
+            );
+          },
+        ),
+      );
+      final String cache = '$entry/bin/cache';
+      expect(
+        File('$cache/flutter_tools.snapshot').readAsStringSync(),
+        contains('# patched'),
+      );
+      expect(
+        File('$cache/flutter_tools.stamp').readAsStringSync(),
+        'stamp\n',
+        reason: '同一 revision：启动脚本不该再重编',
+      );
+      expect(
+        File('$base/bin/cache/flutter_tools.snapshot').readAsStringSync(),
+        'snapshot\n',
+      );
+    });
+
+    test('base 没解析过工具的包：不留旧快照，由启动脚本从补丁源码编', () async {
+      final String entry = await ensure();
+      expect(
+        File('$entry/bin/cache/flutter_tools.snapshot').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('编译失败：报错，不留条目', () async {
+      write(
+        '$base/packages/flutter_tools/.dart_tool/package_config.json',
+        '{}\n',
+      );
+      await expectLater(
+        ensure(envFor(compileTool: (String e) async {})),
+        throwsA(isA<FlutterSdkStoreException>()),
+      );
+      expect(readRecord(repo), isNull);
+    });
   });
 
   test('补丁集为空：条目就是 base 的 HEAD', () async {

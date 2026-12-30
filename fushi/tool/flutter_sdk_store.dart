@@ -200,6 +200,7 @@ class FlutterSdkStoreEnv {
     this.log = _stderrLog,
     this.fetchEngine,
     this.precacheWindows,
+    this.compileTool,
   }) : isWindows = isWindows ?? Platform.isWindows,
        overlayHost = overlayHost ?? (isWindows ?? Platform.isWindows);
 
@@ -228,6 +229,10 @@ class FlutterSdkStoreEnv {
   /// Runs `flutter precache --windows` in an entry under construction (tests
   /// replace it).
   final Future<void> Function(String entry)? precacheWindows;
+
+  /// Compiles the flutter tool's snapshot of an entry under construction
+  /// (tests replace it; [_compileTool]).
+  final Future<void> Function(String entry)? compileTool;
 }
 
 void _stderrLog(String line) => stderr.writeln(line);
@@ -757,6 +762,9 @@ Future<String> ensureEntry(
       _carryToolLock(sdk.root, entry);
       seed = await ensureCacheSeed(env, sdk);
       if (seed != null) seedEntryCache(seed, entry);
+      if (patchesTool(inputs.patches)) {
+        await rebuildEntryTool(env, sdk.root, entry);
+      }
       if (inputs.overlay != null) {
         await _installOverlay(env, entry, inputs.overlay!);
       }
@@ -850,6 +858,75 @@ void _carryToolLock(String base, String entry) {
   lock.setLastModifiedSync(
     yaml.lastModifiedSync().add(const Duration(seconds: 2)),
   );
+}
+
+/// The flutter tool's package, relative to the SDK root.
+const String _kToolDir = 'packages/flutter_tools';
+
+/// Whether [patches] change the flutter tool itself.
+bool patchesTool(List<File> patches) => patches.any(
+  (File p) => parseUnifiedDiff(
+    utf8.decode(_lf(p.readAsBytesSync())),
+    _baseName(p.path),
+  ).any((FilePatch f) => f.path.startsWith('$_kToolDir/')),
+);
+
+/// Makes the entry's flutter tool the patched one. The snapshot it took from
+/// the base ([seedEntryCache]) was compiled from the base's sources, and the
+/// launcher rebuilds one only for another SDK revision: a patch to
+/// packages/flutter_tools would change nothing (BUG-6883).
+///
+/// It is compiled here, against the packages the base resolved, not left to
+/// the launcher: that one starts with a `pub upgrade`, over the network and to
+/// whatever versions are newest. The stamp stays: same revision, same
+/// arguments. A base that has not resolved its tool's packages (its flutter
+/// never ran) has no snapshot either, and the launcher builds the entry's
+/// from the patched sources.
+Future<void> rebuildEntryTool(
+  FlutterSdkStoreEnv env,
+  String base,
+  String entry,
+) async {
+  final File snapshot = File('$entry/bin/cache/flutter_tools.snapshot');
+  if (snapshot.existsSync()) snapshot.deleteSync();
+  final File packages = File('$base/$_kToolDir/.dart_tool/package_config.json');
+  if (!packages.existsSync()) return;
+  Directory('$entry/$_kToolDir/.dart_tool').createSync(recursive: true);
+  packages.copySync('$entry/$_kToolDir/.dart_tool/package_config.json');
+  await (env.compileTool ?? (String e) => _compileTool(env, e))(entry);
+  if (!snapshot.existsSync()) {
+    throw FlutterSdkStoreException(
+      'compiling the patched flutter tool left no ${snapshot.path}',
+    );
+  }
+}
+
+/// The launcher's own compile command (`bin/internal/shared.{sh,bat}`).
+/// Process.run: a bounded command, like [_precacheWindows].
+Future<void> _compileTool(FlutterSdkStoreEnv env, String entry) async {
+  env.log('flutter_sdk_store: compiling the patched flutter tool ...');
+  final ProcessResult r = await Process.run(
+    '$entry/bin/cache/dart-sdk/bin/dart${env.isWindows ? '.exe' : ''}',
+    <String>[
+      '--verbosity=error',
+      '--snapshot=$entry/bin/cache/flutter_tools.snapshot',
+      '--snapshot-kind=app-jit',
+      '--packages=$entry/$_kToolDir/.dart_tool/package_config.json',
+      '--no-enable-mirrors',
+      '$entry/$_kToolDir/bin/flutter_tools.dart',
+    ],
+    environment: <String, String>{
+      ...cleanGitEnvironment(env.environment),
+      'FLUTTER_ROOT': entry,
+    },
+    includeParentEnvironment: false,
+  );
+  if (r.exitCode != 0) {
+    throw FlutterSdkStoreException(
+      'compiling the patched flutter tool failed (exit ${r.exitCode}): '
+      '${'${r.stdout}\n${r.stderr}'.trim()}',
+    );
+  }
 }
 
 Future<void> _removeEntry(

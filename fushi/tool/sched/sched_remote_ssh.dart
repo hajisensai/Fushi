@@ -2524,6 +2524,7 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
     reachable: true,
     flutterVersion: flutter.isEmpty ? null : flutter,
     paused: hello['paused'] == 'yes',
+    ownPlatformOnly: hello['own_platform_only'] == 'yes',
     freeDiskGb: int.tryParse(hello['free_disk_gb'] ?? ''),
     minFreeDiskGb:
         int.tryParse(hello['min_free_disk_gb'] ?? '') ??
