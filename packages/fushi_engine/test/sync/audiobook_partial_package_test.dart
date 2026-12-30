@@ -322,7 +322,7 @@ void main() {
   test('坏包：沿用的名字越界、形状不对、包里又带一份同名的，都拒绝且旧文件字节不变', () async {
     await sender.author(<String, String>{'ch1.mp3': 'one'}, subtitle: 'v1');
     await receiver.install(await sender.export('full'));
-    final Object? good = _fileOf('one').toJson();
+    final Object good = _fileOf('one').toJson();
     final Set<AudiobookPackageFile> omit = <AudiobookPackageFile>{
       _fileOf('one'),
     };
@@ -448,7 +448,7 @@ void main() {
   });
 
   test('对端报来的清单：形状不对、过长都拒绝', () {
-    final Object? good = _fileOf('one').toJson();
+    final Object good = _fileOf('one').toJson();
     expect(parseAudiobookPackageFiles(<Object?>[good, good]), hasLength(1));
     for (final Object? bad in <Object?>[
       null,

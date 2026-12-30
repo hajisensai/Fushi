@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
 import 'sync_orchestrator_source_corpus.dart';
 
 /// BUG-406 守卫：互联下载有声书丢音频。
@@ -124,13 +127,8 @@ void main() {
 
   test('整本有声书只有一个下载入口：别处不绕过它直接取整包', () {
     final List<String> direct = <String>[
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            e.readAsStringSync().contains('.getRemoteAudiobook('))
-          e.uri.pathSegments.last,
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (f.masked.contains('.getRemoteAudiobook(')) f.path.split('/').last,
     ];
     expect(direct, <String>['remote_audiobook_fetch.dart']);
   });

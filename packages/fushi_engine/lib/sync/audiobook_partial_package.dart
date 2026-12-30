@@ -17,12 +17,15 @@
 /// `SyncAssetPackageService`。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256FileSync;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/sha256_digest.dart' show isSha256Hex;
+import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
 import 'package:path/path.dart' as p;
 
 /// `liveLibrary` 能力位：host 认得增量包，且有下面三个端点。
@@ -54,21 +57,17 @@ final class AudiobookPackageFile {
   const AudiobookPackageFile({required this.sha256, required this.size});
 
   /// 对端 JSON 里的一项；形状不对抛 [FormatException]。
+  @remoteJsonParser
   factory AudiobookPackageFile.fromJson(Object? json) {
     if (json is Map) {
       final Object? digest = json['sha256'];
       final Object? size = json['size'];
-      if (digest is String &&
-          _sha256Hex.hasMatch(digest) &&
-          size is int &&
-          size >= 0) {
+      if (digest is String && isSha256Hex(digest) && size is int && size >= 0) {
         return AudiobookPackageFile(sha256: digest, size: size);
       }
     }
     throw const FormatException('Invalid audiobook file entry');
   }
-
-  static final RegExp _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 
   /// 小写十六进制。
   final String sha256;
@@ -91,11 +90,14 @@ final class AudiobookPackageFile {
 
 /// 请求 / 应答里的文件清单；不是列表、有坏项或超过 [kAudiobookPartialMaxFiles] 抛
 /// [FormatException]。
+@remoteJsonParser
 Set<AudiobookPackageFile> parseAudiobookPackageFiles(Object? json) {
   if (json is! List || json.length > kAudiobookPartialMaxFiles) {
     throw const FormatException('Invalid audiobook file list');
   }
-  return json.map(AudiobookPackageFile.fromJson).toSet();
+  return <AudiobookPackageFile>{
+    for (final Object? file in json) AudiobookPackageFile.fromJson(file),
+  };
 }
 
 /// [parseAudiobookPackageFiles] 的逆。
@@ -202,16 +204,20 @@ Future<void> _hashing = Future<void>.value();
 /// 文件」，照常传）。整文件读盘与哈希在后台 isolate 做。
 Future<Map<String, AudiobookPackageFile>> digestAudiobookFiles(
   Iterable<String> paths,
-) {
+) async {
   final List<String> wanted = <String>{
     for (final String path in paths)
       if (path.isNotEmpty) path,
   }.toList();
-  final Future<Map<String, AudiobookPackageFile>> result = _hashing.then(
-    (_) => _digest(wanted),
-  );
-  _hashing = result.then<void>((_) {}, onError: (Object _) {});
-  return result;
+  final Future<void> previous = _hashing;
+  final Completer<void> done = Completer<void>();
+  _hashing = done.future;
+  await previous;
+  try {
+    return await _digest(wanted);
+  } finally {
+    done.complete();
+  }
 }
 
 Future<Map<String, AudiobookPackageFile>> _digest(List<String> paths) async {
