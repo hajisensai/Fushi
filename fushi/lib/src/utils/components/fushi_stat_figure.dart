@@ -24,8 +24,10 @@ class FushiStatFigure extends StatelessWidget {
   final Color? color;
   final Color? unitColor;
 
-  /// 数字的字阶；null = 24 号（[large] 为假时 17 号，给挤在一排的小读数）。
+  /// 数字的字阶；null = 24 号。
   final TextStyle? style;
+
+  /// 假 = 17 号，给挤在一排的小读数；放不下时折成两行，不缩小。
   final bool large;
 
   @override
@@ -41,23 +43,30 @@ class FushiStatFigure extends StatelessWidget {
               fontWeight: FontWeight.w600,
               height: 1.2,
             );
-    // 单位小一半；原本就不大的读数里不再小到看不清。
+    // 单位约小一半；原本就不大的读数里不再小到看不清。
     final double size = figure.fontSize ?? 24;
-    final double unit = (size / 2).clamp(12, 40);
-    // 装不下时整体缩小，不折行：读数折成两行就不像一个数了。
+    final FushiTypography type = context.fushiType;
+    final TextStyle unit = size >= 32
+        ? type.titleMedium
+        : size >= 26
+        ? type.labelLarge
+        : type.labelMedium;
+    final Widget counter = FushiCounterText(
+      value,
+      maxLines: large ? 1 : 2,
+      style: figure,
+      unitStyle: unit.copyWith(
+        height: figure.height,
+        fontWeight: FontWeight.w500,
+        color: unitColor ?? cs.onSurfaceVariant,
+      ),
+    );
+    // 大读数装不下时整体缩小；小读数再缩就看不清了，折成两行（窄屏的「速度 · 日期」）。
+    if (!large) return counter;
     return FittedBox(
       fit: BoxFit.scaleDown,
       alignment: AlignmentDirectional.centerStart,
-      child: FushiCounterText(
-        value,
-        style: figure,
-        unitStyle: figure
-            .apply(fontSizeFactor: unit / size)
-            .copyWith(
-              fontWeight: FontWeight.w500,
-              color: unitColor ?? cs.onSurfaceVariant,
-            ),
-      ),
+      child: counter,
     );
   }
 }

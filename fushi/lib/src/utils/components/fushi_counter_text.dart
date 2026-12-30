@@ -13,7 +13,8 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_spring_value.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 单行读数。[text] 里的数字逐位滚动，其余字符（小数点、单位）原样。
+/// 一行读数。[text] 里的数字逐位滚动，其余字符（小数点、单位）原样。[maxLines] 大于 1 时
+/// 放不下可以折行；折了行就直接换字，不滚（滚轮按一行排）。
 ///
 /// 树里始终有一份真正的 [Text]：量尺寸、给基线、给读屏，静止时画的也是它；滚动只是
 /// 换数字那一小段里的画法。墨水屏与「减弱动态效果」下直接换字。
@@ -27,6 +28,7 @@ class FushiCounterText extends StatefulWidget {
     this.unitStyle,
     this.direction,
     this.textKey,
+    this.maxLines = 1,
   });
 
   final String text;
@@ -40,6 +42,8 @@ class FushiCounterText extends StatefulWidget {
 
   /// 挂在里面那份 [Text] 上的 key。
   final Key? textKey;
+
+  final int maxLines;
 
   /// [from] 变到 [to] 该往哪边翻；看不出数值时为 0（各位走近路）。
   static int directionOf(String from, String to) {
@@ -133,8 +137,9 @@ class FushiCounterTextState extends State<FushiCounterText>
               widget.text,
               key: widget.textKey,
               style: style,
-              maxLines: 1,
-              softWrap: false,
+              maxLines: widget.maxLines,
+              softWrap: widget.maxLines > 1,
+              overflow: widget.maxLines > 1 ? TextOverflow.ellipsis : null,
             )
           : Text.rich(
               TextSpan(
@@ -145,8 +150,9 @@ class FushiCounterTextState extends State<FushiCounterText>
               ),
               key: widget.textKey,
               style: style,
-              maxLines: 1,
-              softWrap: false,
+              maxLines: widget.maxLines,
+              softWrap: widget.maxLines > 1,
+              overflow: widget.maxLines > 1 ? TextOverflow.ellipsis : null,
             ),
     );
   }
@@ -424,6 +430,11 @@ class _RenderCounter extends RenderProxyBox {
     super.dispose();
   }
 
+  /// 正文折成了几行：滚轮按一行排，这时照画正文。
+  bool _wrapped = false;
+
+  bool get _rolls => _motion.rolling && !_wrapped;
+
   double get _rollingWidth =>
       _motion.cells.fold(0, (double w, _Cell c) => w + _slotOf(c));
 
@@ -431,14 +442,15 @@ class _RenderCounter extends RenderProxyBox {
   void performLayout() {
     final RenderBox child = this.child!
       ..layout(constraints.loosen(), parentUsesSize: true);
+    _wrapped = _motion.rolling && child.size.height > _glyph('0').height * 1.5;
     size = constraints.constrain(
-      _motion.rolling ? Size(_rollingWidth, child.size.height) : child.size,
+      _rolls ? Size(_rollingWidth, child.size.height) : child.size,
     );
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (!_motion.rolling) {
+    if (!_rolls) {
       super.paint(context, offset);
       return;
     }
