@@ -21,6 +21,7 @@ import 'package:fushi_engine/sync/ai_relay_routes.dart'
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_host_proxy.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/admin/admin_server.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
@@ -36,6 +37,7 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
@@ -571,6 +573,102 @@ void main() {
         body: <String, Object?>{...body, 'aiRoute': 'api'},
       );
       expect((ok.status, asked), (200, 1), reason: '${ok.json}');
+    });
+  });
+
+  group('代调的接口走到没声明的 AI 功能', () {
+    const String sessions = '$kAdminHostProxyRoot/assistant/sessions';
+
+    Future<({int status, Map<String, Object?> json})> through(
+      AdminHostAiGate gate,
+      String method,
+      String path,
+      Map<String, Object?> body,
+      Future<Map<String, Object?>> Function() host,
+    ) async {
+      final shelf.Response response = await gate.handle(
+        shelf.Request(
+          method,
+          Uri.parse('http://127.0.0.1$path'),
+          body: method == 'GET' ? null : jsonEncode(body),
+        ),
+        admin: path,
+        origin: CtlCallOrigin.cli,
+        forward: (shelf.Request _) async =>
+            shelf.Response.ok(jsonEncode(await host())),
+      );
+      return (
+        status: response.statusCode,
+        json: (jsonDecode(await response.readAsString()) as Map)
+            .cast<String, Object?>(),
+      );
+    }
+
+    void leak() {
+      try {
+        AiCallContext.current!.refuseUndeclared('mangaOcr');
+      } on Object catch (_) {
+        // 「AI 没给答案就退回规则」。
+      }
+    }
+
+    test('当场走到的：专用错误码，带接口的结果；后台走到的：查状态时报出来', () async {
+      await boot();
+      final AdminHostAiGate gate = AdminHostAiGate(
+        route: ServerAiRoute(
+          prefs: prefs,
+          db: db,
+          provider: () => AiProviderConfig(
+            id: 'p',
+            presetId: kAiCustomPresetId,
+            name: 'p',
+            baseUrl: Uri.parse('https://example.invalid/v1'),
+            apiKey: 'k',
+            model: 'm',
+          ),
+        ),
+        jobs: () => null,
+      );
+      const Map<String, Object?> open = <String, Object?>{
+        'feature': 'agent',
+        'aiRoute': 'api',
+      };
+      final failed = await through(gate, 'POST', sessions, open, () async {
+        leak();
+        return <String, Object?>{'id': 's1'};
+      });
+      expect(failed.status, 500);
+      expect(failed.json['reason'], kAiRouteUndeclaredCode);
+      expect(
+        failed.json['details'],
+        allOf(
+          containsPair('feature', 'mangaOcr'),
+          containsPair('retry', false),
+          containsPair('result', <String, Object?>{'id': 's1'}),
+        ),
+      );
+
+      final Completer<void> later = Completer<void>();
+      late Future<void> background;
+      final opened = await through(gate, 'POST', sessions, open, () async {
+        background = later.future.then((_) => leak());
+        return <String, Object?>{'id': 's2'};
+      });
+      expect(opened.status, 200, reason: '${opened.json}');
+      Future<Map<String, Object?>> read() async => (await through(
+        gate,
+        'GET',
+        '$sessions/s2',
+        const <String, Object?>{},
+        () async => <String, Object?>{'id': 's2'},
+      )).json;
+      expect(await read(), isNot(contains('aiRouteError')));
+      later.complete();
+      await background;
+      expect(
+        ((await read())['aiRouteError']! as Map)['details'],
+        containsPair('feature', 'mangaOcr'),
+      );
     });
   });
 

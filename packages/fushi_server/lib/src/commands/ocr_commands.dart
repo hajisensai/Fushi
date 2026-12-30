@@ -814,8 +814,9 @@ class OcrCommands extends CliModule {
         };
         final MangaAiOcrRefiner active = refiner;
         final ({MokuroPayload payload, Map<String, Object?> report}) refined =
-            await AiCallContext.runIn(
+            await AiCallContext.runGuardedIn(
               admission.context,
+              writes: false,
               () => _refine(
                 active,
                 aiCache!,

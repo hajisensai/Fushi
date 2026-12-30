@@ -690,15 +690,17 @@ Future<ExitCode> runSubgen(
         continue;
       }
       final Stopwatch watch = Stopwatch()..start();
-      final VideoSubtitlePipelineResult result = await AiCallContext.runIn(
-        admission.context,
-        () => pipeline.run(
-          videoPaths: group.videos,
-          work: work,
-          wholeSeason: group.wholeSeason,
-          onProgress: _progressPrinter(io.err),
-        ),
-      );
+      final VideoSubtitlePipelineResult result =
+          await AiCallContext.runGuardedIn(
+            admission.context,
+            writes: true,
+            () => pipeline.run(
+              videoPaths: group.videos,
+              work: work,
+              wholeSeason: group.wholeSeason,
+              onProgress: _progressPrinter(io.err),
+            ),
+          );
       watch.stop();
       io.err.writeln();
       total.addTally(result.usage);

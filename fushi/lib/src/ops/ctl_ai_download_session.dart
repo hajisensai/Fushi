@@ -13,7 +13,12 @@ library;
 import 'dart:async';
 
 import 'package:fushi_cli/fushi_cli.dart'
-    show AiCallContext, CtlFailure, ProcessLocalId;
+    show
+        AiCallContext,
+        AiRouteUndeclaredException,
+        AiRouteUndeclaredFailure,
+        CtlFailure,
+        ProcessLocalId;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
@@ -445,6 +450,22 @@ class CtlAiDownloadSessionInfo {
   /// 开会话那次调用的上下文：用不用 API 在开会话时问过，之后每一句回答都按它核对。
   /// 与会话登记同生死，没有「会话在、上下文不在」的时候；null = app 自己开的。
   final AiCallContext? aiContext;
+
+  /// 最近一个动作的上下文。动作是异步做完的：它在返回之后才走到没声明的 AI 功能，由读状态时
+  /// 报出来。每个动作各一份，一次漏声明不会让之后的动作都报失败。
+  AiCallContext? lastAction;
+
+  AiCallContext? nextAction() {
+    final AiCallContext? opened = aiContext;
+    return lastAction = opened == null
+        ? null
+        : AiCallContext.nested(
+            opened,
+            op: opened.op,
+            routes: opened.routes,
+            host: opened.host,
+          );
+  }
 }
 
 /// 开一场会话：按种类分派到视频 host 或「AI 下载」会话。
@@ -495,6 +516,12 @@ class CtlAiDownloadSessions {
     return <String, Object?>{
       ...envelope,
       if (info != null) 'domain': info.feature.name,
+      if (info?.lastAction?.violation
+          case final AiRouteUndeclaredException cause)
+        'aiRouteError': AiRouteUndeclaredFailure(
+          cause,
+          mayHaveWritten: true,
+        ).toJson(),
     };
   }
 
@@ -558,12 +585,13 @@ class CtlAiDownloadSessions {
     String id,
     Map<String, Object?> action,
   ) async {
-    final AiCallContext? aiContext = info(id).aiContext;
+    final AiCallContext? aiContext = info(id).nextAction();
     final Map<String, Object?>? envelope;
     try {
-      envelope = await AiCallContext.runIn(
+      envelope = await AiCallContext.runGuardedIn(
         aiContext,
         () => _sessions.act(id, action),
+        writes: true,
       );
     } on ArgumentError catch (error) {
       throw CtlFailure.badRequest('${error.message}');

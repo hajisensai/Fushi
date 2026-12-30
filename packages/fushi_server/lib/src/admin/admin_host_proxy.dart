@@ -32,6 +32,13 @@ class AdminHostAiGate {
   final LinkedHashMap<String, AiCallContext> _chosen =
       LinkedHashMap<String, AiCallContext>();
 
+  /// 最近一次对这个任务 / 会话的动作自己的上下文：它在后台走到没声明的 AI 功能，记在这里。
+  final LinkedHashMap<String, AiCallContext> _latest =
+      LinkedHashMap<String, AiCallContext>();
+
+  /// 任务还查得到状态，它交给外部 AI 的项就还能续读、还能被写回答掉。
+  final AiPendingShelf _pending = AiPendingShelf(capacity: _kRemembered);
+
   /// [admin] 是 `/api/admin/host/...` 的原路径，[forward] 把请求交给互联 host。
   Future<shelf.Response> handle(
     shelf.Request request, {
@@ -97,7 +104,15 @@ class AdminHostAiGate {
       return AiCallContext.detached(() => forward(next));
     }
     final shelf.Request readable = _uncompressed(next);
-    final shelf.Response response = await context.run(() => forward(readable));
+    final shelf.Response response;
+    try {
+      response = await context.runGuarded(
+        () => forward(readable),
+        writes: true,
+      );
+    } on AiRouteUndeclaredFailure catch (failure) {
+      return adminResponse(adminFailureReply(await _readable(failure)));
+    }
     if (response.statusCode >= 300) return response;
     return _rewrite(response, (Map<String, Object?> reply) {
       final String? made = switch (endpoint) {
@@ -118,7 +133,11 @@ class AdminHostAiGate {
           subtitleProofreadPending(<String, Object?>{'jobId': made}),
         );
       }
-      if (context.routes.isNotEmpty) _remember(key, kept);
+      if (_isJob(endpoint) && !kept.pending.isEmpty) {
+        _pending.keep(kept.pending);
+      }
+      if (context.routes.isNotEmpty) _put(_chosen, key, kept);
+      _put(_latest, key, context);
       return _withPending(reply, kept);
     });
   }
@@ -127,6 +146,21 @@ class AdminHostAiGate {
     Map<String, Object?> reply,
     AiCallContext context,
   ) => withAiPending(reply, context.pending)! as Map<String, Object?>;
+
+  /// 接口自己的回包是 HTTP 响应：读成 JSON 再放进错误里。
+  static Future<AiRouteUndeclaredFailure> _readable(
+    AiRouteUndeclaredFailure failure,
+  ) async {
+    final Object? result = failure.result;
+    if (result is! shelf.Response) return failure;
+    final String text = await result.readAsString();
+    return AiRouteUndeclaredFailure(
+      failure.cause,
+      mayHaveWritten: result.statusCode < 300,
+      returned: true,
+      result: decodeHostAiBody(text) ?? text,
+    );
+  }
 
   /// 这个任务的字幕校对交给了外部 AI。
   static bool _proofreadsItself(AiCallContext context) =>
@@ -148,11 +182,15 @@ class AdminHostAiGate {
       ? 'video'
       : 'session';
 
-  void _remember(String key, AiCallContext context) {
+  static void _put(
+    LinkedHashMap<String, AiCallContext> table,
+    String key,
+    AiCallContext context,
+  ) {
     if (key.startsWith('video/')) return;
-    _chosen.remove(key);
-    _chosen[key] = context;
-    if (_chosen.length > _kRemembered) _chosen.remove(_chosen.keys.first);
+    table.remove(key);
+    table[key] = context;
+    if (table.length > _kRemembered) table.remove(table.keys.first);
   }
 
   HostJobRecord? _videoSubtitleJob(String? id) {
@@ -166,27 +204,41 @@ class AdminHostAiGate {
     }
   }
 
-  /// `GET jobs/<id>`：校对交给了外部 AI 的任务，查状态时一样带着待判断项。
+  /// 查任务 / 会话的状态：校对交给了外部 AI 的任务一样带着待判断项；它在后台走到了没声明的
+  /// AI 功能（那时提交的请求早已返回），在这里报出来。
   Future<shelf.Response> _forwardOther(
     shelf.Request request,
     String admin,
     Future<shelf.Response> Function(shelf.Request request) forward,
   ) async {
-    const String root = '$kAdminHostProxyRoot/jobs/';
-    final String id = admin.startsWith(root)
-        ? admin.substring(root.length)
-        : '';
-    final AiCallContext? kept = _chosen['job/$id'];
+    String? key;
+    for (final (String root, String kind) in const <(String, String)>[
+      ('$kAdminHostProxyRoot/jobs/', 'job'),
+      ('$kAdminHostProxyRoot/assistant/sessions/', 'session'),
+    ]) {
+      if (admin.startsWith(root)) {
+        key = '$kind/${admin.substring(root.length)}';
+      }
+    }
+    final AiPendingLog? pending = _chosen[key]?.pending;
+    final AiRouteUndeclaredException? violation = _latest[key]?.violation;
     if (request.method.toUpperCase() != 'GET' ||
-        kept == null ||
-        kept.pending.isEmpty) {
+        ((pending?.isEmpty ?? true) && violation == null)) {
       return forward(request);
     }
     final shelf.Response response = await forward(_uncompressed(request));
     if (response.statusCode != 200) return response;
     return _rewrite(
       response,
-      (Map<String, Object?> reply) => _withPending(reply, kept),
+      (Map<String, Object?> reply) => <String, Object?>{
+        ...reply,
+        if (pending != null && !pending.isEmpty) ...pending.page(),
+        if (violation case final AiRouteUndeclaredException cause)
+          'aiRouteError': AiRouteUndeclaredFailure(
+            cause,
+            mayHaveWritten: true,
+          ).toJson(),
+      },
     );
   }
 
