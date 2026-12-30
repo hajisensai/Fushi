@@ -321,6 +321,8 @@ McpHttpEndpoint buildAiMcpHttpEndpoint({
 const String kAiMcpServerInstructions =
     'Fushi is a media library and language-learning app running on this '
     "computer. Each tool is one operation from Fushi's operation catalog. "
+    'Before a multi-step task (making an audiobook, voiced manga or '
+    'subtitles), read the workflow with the $kMcpGuideTool tool and follow it. '
     'Read-only tools run directly. Changes that can be undone run directly and '
     'return an actionId (undo it with undo_action); the user can also see and '
     'undo them in Fushi › AI action log. Tools that cannot be undone, and '

@@ -15,6 +15,7 @@ import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/ctl_launcher.dart';
 import 'package:fushi_cli/src/ctl_paths.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
+import 'package:fushi_cli/src/guide/ai_guide.dart';
 import 'package:fushi_cli/src/mcp/mcp_stdio_bridge.dart';
 
 const Duration _defaultTimeout = Duration(seconds: 90);
@@ -26,7 +27,8 @@ enum _AppCommand {
   open('打开视频文件 / fushi:// 深链 / 卡片来源 URL', '<路径|URL>'),
   lookup('弹出查词', '<词>'),
   quit('落库后退出 app'),
-  mcp('MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录');
+  mcp('MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录'),
+  guide('给 AI 照着执行的操作流程：有声书 / 有声漫画 / 字幕（不需要 app）', '[<主题>]');
 
   const _AppCommand(this.summary, [this.usage = '']);
   final String summary;
@@ -62,6 +64,8 @@ ArgParser buildCtlCliParser([
           help: '配对令牌（缺省读环境变量 $kMcpTokenEnv；放命令行会出现在进程列表里，优先用环境变量）',
         )
         ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
+    } else if (command == _AppCommand.guide) {
+      appParser.addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
     }
   }
   for (final CtlCommandGroup group in groups) {
@@ -291,6 +295,8 @@ class _Cli {
           return await _quit();
         case _AppCommand.mcp:
           return await _mcp(command);
+        case _AppCommand.guide:
+          return _guide(command);
         case null:
           final CtlCommandGroup? group = findCtlGroup(groups, command.name!);
           if (group != null) return await _runGroup(group, command);
@@ -405,6 +411,27 @@ class _Cli {
   ///
   /// 每条消息现读发现文件；app 没在运行时按全局 `--launch` 拉起（并发的消息共用
   /// 同一次拉起），`--no-launch` 时直接回「Fushi 没有在运行」。
+  /// 读内置的操作流程。文字编在程序里，不连 app。
+  ExitCode _guide(ArgResults command) {
+    final String topics = aiGuideTopics.join(' | ');
+    if (command['help'] as bool) {
+      out
+        ..writeln('fushi_cli guide [<主题>]')
+        ..writeln('  给 AI 照着执行的操作流程；不给主题 = 总入口。')
+        ..writeln('  主题：$topics');
+      return kExitOk;
+    }
+    if (command.rest.length > 1) {
+      throw const _CliFailure(kExitUsage, '一次只读一个主题');
+    }
+    final AiGuidePage? page = aiGuidePage(command.rest.firstOrNull);
+    if (page == null) {
+      throw _CliFailure(kExitUsage, '没有主题「${command.rest.first}」；可选：$topics');
+    }
+    _emit(page.toJson(), page.text);
+    return kExitOk;
+  }
+
   Future<ExitCode> _mcp(ArgResults command) async {
     if (command['help'] as bool) {
       out

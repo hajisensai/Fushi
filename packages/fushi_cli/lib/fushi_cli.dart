@@ -29,6 +29,7 @@ export 'src/ctl_commands.dart';
 export 'src/ctl_server.dart';
 export 'src/ctl_write_outcome.dart' show ctlBatchOutcome, ctlWriteOutcome;
 export 'src/ctl_shelf.dart';
+export 'src/guide/ai_guide.dart';
 export 'src/mcp/mcp_http.dart';
 export 'src/mcp/mcp_server.dart';
 export 'src/mcp/mcp_stdio_bridge.dart';
