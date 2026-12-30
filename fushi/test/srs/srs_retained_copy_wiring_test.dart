@@ -5,6 +5,7 @@
 // - 设置 › 存储「删除旧版本保留副本」行：有副本时出现、副标题报大小与到期，没有时隐藏；点它 = 确认后删、状态重读。
 // 执行端是假的，不碰保留副本的原生命令（由 Rust retained_tests.rs 覆盖）；牌组库是真的临时库。
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -416,34 +417,33 @@ void main() {
     expect(notice, findsOneWidget);
     // 零高度时 sliver 把它算作不可见，查找要带 skipOffstage: false。
     final Finder slot = find.byType(SrsScrubErrorNotice, skipOffstage: false);
-    // 列表里紧跟在提示后面的那一项（列表项都包在 FushiStaggeredEntrance 里，按序号找下一个）的顶边。
+    // 列表里紧跟在提示后面的那一项的顶边：列表项都包在 FushiStaggeredEntrance 里，取提示自己
+    // 那一项以下最靠上的一个（按位置认，不按进场序号：牌组表与分段卡两种版式的序号编法不同）。
     double nextTop() {
-      final FushiStaggeredEntrance own = tester.widget<FushiStaggeredEntrance>(
-        find
-            .ancestor(
-              of: slot,
-              matching: find.byType(
-                FushiStaggeredEntrance,
-                skipOffstage: false,
-              ),
-            )
-            .first,
-      );
-      final Finder next = find
-          .descendant(
-            of: find
-                .ancestor(
-                  of: slot,
-                  matching: find.byType(ListView, skipOffstage: false),
-                )
-                .first,
-            matching: find.byWidgetPredicate(
-              (Widget w) =>
-                  w is FushiStaggeredEntrance && w.index == own.index + 1,
-            ),
+      final Finder own = find
+          .ancestor(
+            of: slot,
+            matching: find.byType(FushiStaggeredEntrance, skipOffstage: false),
           )
           .first;
-      return tester.getTopLeft(next).dy;
+      final double ownTop = tester.getTopLeft(own).dy;
+      final Finder rest = find.descendant(
+        of: find.ancestor(
+          of: slot,
+          matching: find.byWidgetPredicate(
+            (Widget w) => w is ScrollView,
+            skipOffstage: false,
+          ),
+        ),
+        matching: find.byType(FushiStaggeredEntrance),
+      );
+      final List<double> tops = <double>[
+        for (final Element e in rest.evaluate())
+          if (!identical(e, own.evaluate().single))
+            (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+      ]..removeWhere((double top) => top < ownTop);
+      expect(tops, isNotEmpty, reason: '提示后面应当还有牌组');
+      return tops.reduce(math.min);
     }
 
     final double gap =
