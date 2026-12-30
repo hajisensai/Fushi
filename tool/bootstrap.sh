@@ -55,6 +55,12 @@ echo "==> Generating i18n (fushi/tool/gen_i18n.dart)"
 echo "==> git hooks (tool/git_hooks/install.sh)"
 sh tool/git_hooks/install.sh
 
+# Red CI finds its way back to the Claude Code conversation that caused it: a user-level hook, installed only for
+# who may push to the repository and only once per version (docs/agent/rules-detail.md).
+if command -v node >/dev/null 2>&1; then
+  node tool/claude_hooks/ci_red_watch.mjs --install --if-maintainer || echo "WARN could not install tool/claude_hooks/ci_red_watch.mjs" >&2
+fi
+
 # 原生库是 app 与 flutter test 的硬依赖：CMake / Xcode / Gradle 缺库直接构建失败（Debug 也一样），测试成片报库不可用。
 # 备库由 tool/native_libs.sh 做（与 Windows 的 tool/native_libs.ps1 同一套：清单取登记表 native/crates.json，戳记一致跳过 /
 # 兄弟 worktree 拷贝 / 否则用登记表 build.<平台> 的脚本编，编完写戳记；戳记判定只在 tool/native_crates.py 实现一份）。

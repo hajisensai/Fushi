@@ -271,6 +271,14 @@ finally {
 }
 if ($hookExit -ne 0) { throw "tool/git_hooks/install.sh failed (exit $hookExit)." }
 
+# --- CI 红了自动转回 Claude Code 会话 -----------------------------------------------
+# 用户级钩子，只给对仓库有写权限的人装，每个版本只装一次；装不上不影响初始化。
+# 说明见 docs/agent/rules-detail.md「CI 红了自动转交」。
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    & node (Join-Path $here 'tool/claude_hooks/ci_red_watch.mjs') --install --if-maintainer
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'tool/claude_hooks/ci_red_watch.mjs 没装上，CI 红了不会自动转回会话。' }
+}
+
 # --- bootstrap(pub get + 打补丁) ------------------------------------------
 if ($SkipBootstrap) {
     # bootstrap 会在 pub get 之后生成；跳过它时也要生成(依赖已解析过的 worktree 约 1~15 秒、

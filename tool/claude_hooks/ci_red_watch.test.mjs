@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checksOf, IDLE_LIMIT_MS, newOnDevelop, OWNERS, redNow, sweepPlan, targetsOf, withHook } from './ci_red_watch.mjs';
+import { checksOf, IDLE_LIMIT_MS, newOnDevelop, onRed, OWNERS, redNow, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -93,13 +94,64 @@ test('the sweep looks at develop and at the PRs of the two maintainers', async (
 test('the sweep files a red once, after 58 minutes, unless its conversation is at it', () => {
   const now = 10 * IDLE_LIMIT_MS;
   const red = (at) => new Map([['pr:1', { reds: [{ name: '', url: '', jobs: [], at }] }]]);
-  const plan = (entries, state = {}, handled = false) => sweepPlan(entries, { since: 0, open: {}, ...state }, () => handled, now);
+  const plan = (entries, state = {}, said = undefined) => sweepPlan(entries, { since: 0, open: {}, ...state }, () => said, now);
   assert.deepEqual(plan(red(now - IDLE_LIMIT_MS)).file, ['pr:1']);
   assert.deepEqual(plan(red(now - IDLE_LIMIT_MS + 1)).file, []);
-  assert.deepEqual(plan(red(0), {}, true).file, []);
+  assert.deepEqual(plan(red(0), {}, 'handled').file, []);
+  assert.deepEqual(plan(red(now), {}, 'feedback').file, ['pr:1'], 'red again after a fix: at once');
   assert.deepEqual(plan(red(0), { since: 1 }).file, []);
   assert.deepEqual(plan(red(0), { open: { 'pr:1': { id: 'x' } } }), { file: [], close: [] });
   assert.deepEqual(plan(new Map(), { open: { 'pr:1': { id: 'x' } } }).close, ['pr:1']);
+});
+
+test('a red wakes a conversation only between turns, once, and while it is fresh', () => {
+  const at = (more) => onRed({ redAt: 1000, now: 2000, turnEnded: true, ...more });
+  assert.equal(at({}), 'wake');
+  assert.equal(at({ turnEnded: false }), 'wait');
+  assert.equal(at({ told: 1500 }), 'feedback');
+  assert.equal(at({ now: 1000 + IDLE_LIMIT_MS, turnEnded: false }), 'feedback');
+});
+
+test('a turn has ended when the last word is a finished answer', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 't.jsonl');
+  const ended = (...entries) => {
+    writeFileSync(file, `${entries.map((it) => JSON.stringify(it)).join('\n')}\n`);
+    return turnEnded(file);
+  };
+  const said = (stop_reason, more = {}) => ({ type: 'assistant', message: { stop_reason }, ...more });
+  assert.equal(ended(said('end_turn'), { type: 'system' }), true);
+  assert.equal(ended(said('end_turn'), { type: 'user' }), false);
+  assert.equal(ended(said('tool_use')), false);
+  assert.equal(ended(said('tool_use'), said('end_turn', { isSidechain: true })), false);
+  assert.equal(turnEnded(path.join(dir, 'none')), false);
+});
+
+test('setup installs it for who may push, once per version, and respects switching it off', async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
+  const ci = process.env.CI;
+  delete process.env.CI;
+  t.after(() => {
+    rmSync(home, { recursive: true, force: true });
+    if (ci !== undefined) process.env.CI = ci;
+  });
+  const may = (push) => async () => ({ permissions: { push } });
+  assert.equal(await wanted(home, may(true)), false, 'no Claude Code');
+  mkdirSync(path.join(home, '.claude/hooks'), { recursive: true });
+  assert.equal(await wanted(home, may(true)), true);
+  assert.equal(await wanted(home, may(false)), false, 'a contributor');
+  const copy = path.join(home, '.claude/hooks/ci_red_watch.mjs');
+  const settings = path.join(home, '.claude/settings.json');
+  writeFileSync(copy, 'const VERSION = 1;\n');
+  assert.equal(await wanted(home, may(true)), false, 'switched off');
+  writeFileSync(settings, 'node ci_red_watch.mjs');
+  assert.equal(await wanted(home, may(true)), true, 'outdated');
+  writeFileSync(copy, 'const VERSION = 999;\n');
+  assert.equal(await wanted(home, may(true)), false, 'newer than this checkout');
+  process.env.CI = '1';
+  writeFileSync(copy, 'const VERSION = 1;\n');
+  assert.equal(await wanted(home, may(true)), false, 'CI');
 });
 
 test('installing keeps other hooks and is idempotent', () => {

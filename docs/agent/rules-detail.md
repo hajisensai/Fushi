@@ -79,9 +79,9 @@
 ## CI 红了自动转交
 
 - 用户 2026-12-30：「只需要让他们红的时候，自动处理不就好了，如果58分钟内转会原会话（前提不是子代理的话）。超过丢反馈里面」。实现全在 `tool/claude_hooks/ci_red_watch.mjs`，装在用户目录（`~/.claude/hooks/`），不花 token 轮询。
-- **转回原会话**：PostToolUse 钩子（`asyncRewake`）认出主会话的 `git push`、`gh pr create / ready / merge`、`gh api …/pulls/N/merge`，每 150 秒查一次那个提交的 workflow run 和 `local-gate/*`；任一 job 失败（不等整条跑完）就唤醒会话并附失败 job 与链接。合并看的是 `develop` 上的合并提交，上一轮就红着的 job 不算这次的。会话空闲满 58 分钟就不再唤醒（主会话的提示词缓存保 1 小时，过了再唤醒要整段重付）。同一 PR 又推了新提交，旧的监视自动让位。子代理的推送不监视（子代理缓存只保 5 分钟）。
-- **登记反馈**：计划任务 `FushiCiRedWatch` 每 10 分钟跑 `--sweep`，看 `develop` 每条 workflow 最近一次有结论的 push run，和两位管理员所有开着的非草稿 PR；红了满 58 分钟、且没有还在活动的会话在处理，就建一条「[CI 红] …」反馈。一个 PR / 一条 workflow 同时只有一条；红消失（变绿、换提交、PR 关闭）自动结案，已被人改过状态的不动。装上之前就红着的不登记。日志 `~/.claude/state/ci_red_watch/sweep.log`。
-- **安装**：`node tool/claude_hooks/ci_red_watch.mjs --install`（每台开发机各装一次；改了脚本要重装）；巡检全局只要一台机器跑：`--install --sweep-from <主 checkout>`。看现状：`--sweep --checkout <主 checkout> --dry-run`。
+- **转回原会话**：PostToolUse 钩子（`asyncRewake`）认出主会话的 `git push`、`gh pr create / ready / merge`、`gh api …/pulls/N/merge`，每 150 秒查一次那个提交的 workflow run 和 `local-gate/*`；任一 job 失败（不等整条跑完）就带着失败 job 与链接唤醒会话。**唤醒只在便宜又有用时做**（用户 2026-12-30：「如果一直处理的话感觉不如直接丢反馈里面统一处理」）：会话这一轮已经结束（正在干活就等它结束，不打断）、缓存还热、还记得这次改动；同一 PR 只叫一次，修过又红直接登记反馈，PR 变绿后重新计。合并看的是 `develop` 上的合并提交，上一轮就红着的 job 不算这次的。会话空闲满 58 分钟就不再唤醒（主会话的提示词缓存保 1 小时，过了再唤醒要整段重付）。同一 PR 又推了新提交，旧的监视自动让位。子代理的推送不监视（子代理缓存只保 5 分钟）。
+- **登记反馈**：计划任务 `FushiCiRedWatch` 每 10 分钟跑 `--sweep`，看 `develop` 每条 workflow 最近一次有结论的 push run，和两位管理员所有开着的非草稿 PR；红了满 58 分钟、且不是 58 分钟内刚叫醒的会话在处理，或修过一次又红的（立刻），就建一条「[CI 红] …」反馈。一个 PR / 一条 workflow 同时只有一条；红消失（变绿、换提交、PR 关闭）自动结案，已被人改过状态的不动。装上之前就红着的不登记。日志 `~/.claude/state/ci_red_watch/sweep.log`。
+- **安装**：不用手动。`setup_worktree.ps1` / `bootstrap.sh` 每次跑都会给对仓库有写权限的人（目前是两位管理员）装上或升级，按脚本里的 `VERSION` 判断，改脚本要加 1；外部贡献者、CI、没装 Claude Code 的机器不碰，删掉 `settings.json` 里那一条就算关掉、不会再装回来。想马上装：`node tool/claude_hooks/ci_red_watch.mjs --install`。巡检全局只要一台机器跑（它看两个人的 PR，在仓主机器上）：`--install --sweep-from <主 checkout>`。看现状：`--sweep --checkout <主 checkout> --dry-run`。
 
 ## 集成分支不追 develop
 
