@@ -347,8 +347,6 @@ test/pages/header_action_focus_static_test.dart	4
 test/pages/home_dashboard_page_test.dart	1
 test/pages/home_dictionary_source_scan_test.dart	1
 test/pages/home_game_capture_strip_guard_test.dart	2
-test/pages/home_periodic_sync_static_test.dart	1
-test/pages/home_shell_tab_static_test.dart	1
 test/pages/import_network_transports_summary_test.dart	1
 test/pages/import_page_unification_guard_test.dart	1
 test/pages/jimaku_two_pane_layout_test.dart	1
