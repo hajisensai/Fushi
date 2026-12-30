@@ -787,16 +787,33 @@ void main() {
         }
       }
       expect(leaks, isEmpty, reason: leaks.join('\n'));
-      // 语气截在原词之前，不留半个词。
-      expect(
-        (await script()).lines.map((MangaScriptLine l) => '${l.tone}'),
-        everyElement(
-          anyOf(
-            contains(kLeakSecret),
-            predicate((String t) => leakedIn(t).isEmpty),
-          ),
-        ),
-      );
+      // 上面不是空跑：语气真的写进去；超长的截在原词之前，不留半个词。
+      for (final (String tone, String kept) in <(String, String)>[
+        (kLeakTexts[3], kLeakTexts[3].replaceAll(kLeakMarker, kLeakSecret)),
+        (kLeakTexts[4], kLeakTexts[4].replaceAll(kLeakMarker, '')),
+      ]) {
+        await check('tone', <String, Object?>{
+          'page': <String, Object?>{
+            'lines': <Object?>[
+              <String, Object?>{
+                'b': <int>[0],
+                's': 'NARRATOR',
+                'k': 'narration',
+                'tone': tone,
+              },
+              <String, Object?>{
+                'b': <int>[1],
+                's': 'NARRATOR',
+                'k': 'narration',
+              },
+            ],
+          },
+        });
+        expect(
+          (await script()).lines.map((MangaScriptLine l) => l.tone),
+          contains(kept),
+        );
+      }
     });
 
     test('识别文字：读到占位标记、不给页图；写回守恒并落原词，响应不露原词', () async {

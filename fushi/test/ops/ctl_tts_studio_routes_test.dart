@@ -1669,6 +1669,8 @@ void main() {
 
   test('隐私换词：占位标记放进每个可提交字段（含超长、连字），响应与随后读取都不露原词', () async {
     SettingMap.debugOverride = leakSettingMap();
+    // 读磁盘上的选角表：默认夹具给的是内存里那份空的，写进去的读不回来。
+    series = '';
     sentences = <TtsPlanSentence>[
       _s(1, 0, '「$kLeakSecret！」'),
       _s(1, 20, '「はい」'),
@@ -1780,6 +1782,24 @@ void main() {
       }
     }
     expect(leaks, isEmpty, reason: leaks.join('\n'));
+    // 上面不是空跑：语气真的写进去、读得回占位标记；超长的截在原词之前。
+    for (final (String tone, String kept) in <(String, String)>[
+      (kLeakTexts[3], kLeakTexts[3]),
+      (kLeakTexts[4], kLeakTexts[4].replaceAll(kLeakMarker, '')),
+    ]) {
+      await submit('tone', <String, Object?>{
+        'annotation': true,
+        'lines': <Map<String, Object?>>[
+          <String, Object?>{
+            'line': '1:0',
+            'speaker': kLeakMarker,
+            'tone': tone,
+          },
+        ],
+      });
+      expect((await readLines())['1:0'], containsPair('tone', kept));
+      expect((await readLines())['1:0'], containsPair('speaker', kLeakMarker));
+    }
     // 词表字段不还原：原词恰好是合法取值时，也不能借此探出来。
     SettingMap.debugOverride = SettingMap.parse(
       'id\tsource\treplacement\nSECRET\tshout\tx\nG\tfemale\tx\n',
