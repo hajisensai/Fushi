@@ -10,11 +10,21 @@ library;
 import 'dart:convert';
 
 import 'package:collection/collection.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar_package.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 /// 系列档案的声音指派在改动记录里的字段名；其余字段名就是选角表落盘 JSON 的顶层键。
 const String kTtsCastSeriesVoicesField = 'series.voices';
+
+/// 系列档案的头像在改动记录里的字段名（按角色一条，值与选角表的 `avatars` 同样写法）。
+const String kTtsCastSeriesAvatarsField = 'series.avatars';
+
+/// 属于系列档案的字段。
+const Set<String> _seriesFields = <String>{
+  kTtsCastSeriesVoicesField,
+  kTtsCastSeriesAvatarsField,
+};
 
 /// 标注说话人会改到的选角表字段（合并角色时声音 / 主角 / 头像跟着人走）。
 const Set<String> kTtsCastAnnotateFields = <String>{
@@ -101,7 +111,8 @@ TtsCast _castOf(_State state) => TtsCast.fromJson(<String, Object?>{
       },
 });
 
-/// 声音指派按 `<级>/<角色>` 平铺（只含声音，不含重试候选与头像——这里的写入不碰它们）。
+/// 系列档案：声音指派按 `<级>/<角色>` 平铺，头像按角色一条（不含重试候选——这里的写入
+/// 不碰它们）。
 _State _voicesState(CastVoiceAssignment voices) {
   final Map<String, Object?> json =
       jsonDecode(jsonEncode(voices.toJson())) as Map<String, Object?>;
@@ -115,6 +126,7 @@ _State _voicesState(CastVoiceAssignment voices) {
       for (final MapEntry<String, Object?> e in level('charKind').entries)
         'charKind/${e.key}': e.value,
     },
+    kTtsCastSeriesAvatarsField: <String, Object?>{...level('avatars')},
   };
 }
 
@@ -122,7 +134,8 @@ void _assignVoices(CastVoiceAssignment target, _State state) {
   final Map<String, Object?> json = target.toJson()
     ..remove('narration')
     ..remove('char')
-    ..remove('charKind');
+    ..remove('charKind')
+    ..['avatars'] = state[kTtsCastSeriesAvatarsField];
   final Map<String, Object?> char = <String, Object?>{};
   final Map<String, Object?> kinds = <String, Object?>{};
   state[kTtsCastSeriesVoicesField]!.forEach((String key, Object? value) {
@@ -188,7 +201,7 @@ List<TtsCastChange> recordTtsCastChanges(
   return _diff(before, _castState(cast));
 }
 
-/// 在系列的声音指派 [voices] 上做 [edit]，返回它改了哪些条目。
+/// 在系列的声音指派（含头像）[voices] 上做 [edit]，返回它改了哪些条目。
 List<TtsCastChange> recordTtsSeriesVoiceChanges(
   CastVoiceAssignment voices,
   void Function(CastVoiceAssignment voices) edit,
@@ -202,7 +215,7 @@ List<TtsCastChange> recordTtsSeriesVoiceChanges(
 bool revertTtsCastChanges(TtsCast cast, Iterable<TtsCastChange> changes) {
   final List<TtsCastChange> own = <TtsCastChange>[
     for (final TtsCastChange c in changes)
-      if (c.field != kTtsCastSeriesVoicesField) c,
+      if (!_seriesFields.contains(c.field)) c,
   ];
   if (own.isEmpty) return true;
   final _State state = _castState(cast);
@@ -211,20 +224,35 @@ bool revertTtsCastChanges(TtsCast cast, Iterable<TtsCastChange> changes) {
   return true;
 }
 
-/// 退回 [changes] 里属于系列声音指派的那些；有冲突时 [voices] 不变、返回 false。
+/// 退回 [changes] 里属于系列档案的那些；有冲突时 [voices] 不变、返回 false。
 bool revertTtsSeriesVoiceChanges(
   CastVoiceAssignment voices,
   Iterable<TtsCastChange> changes,
 ) {
   final List<TtsCastChange> own = <TtsCastChange>[
     for (final TtsCastChange c in changes)
-      if (c.field == kTtsCastSeriesVoicesField) c,
+      if (_seriesFields.contains(c.field)) c,
   ];
   if (own.isEmpty) return true;
   final _State state = _voicesState(voices);
   if (!_revert(state, own)) return false;
   _assignVoices(voices, state);
   return true;
+}
+
+/// [changes] 换掉的头像图片（改之前用着、改之后不再用）与新用上的，都是文件名。
+({Set<String> dropped, Set<String> added}) ttsCastChangedAvatarFiles(
+  Iterable<TtsCastChange> changes,
+) {
+  Set<String> files(Object? Function(TtsCastChange c) value) =>
+      castAvatarFiles(<CastAvatars>[
+        for (final TtsCastChange c in changes)
+          if (c.field == 'avatars' || c.field == kTtsCastSeriesAvatarsField)
+            castAvatarsFromJson(<String, Object?>{c.key: value(c)}),
+      ]);
+  final Set<String> before = files((TtsCastChange c) => c.before);
+  final Set<String> after = files((TtsCastChange c) => c.after);
+  return (dropped: before.difference(after), added: after.difference(before));
 }
 
 /// 先后两批改动合成一批：同一条的改前取先一批、改后取后一批，改回原样的去掉。

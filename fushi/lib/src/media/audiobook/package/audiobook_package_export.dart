@@ -344,7 +344,7 @@ Future<Map<String, Object?>> runAudiobookPackageExport(
       'title': plan.book.title,
       'generated': manifest.generated,
       'lines': manifest.lines,
-      'avatars': avatars.files.length,
+      'avatars': avatars.count,
     };
   } finally {
     if (await staging.exists()) await staging.delete(recursive: true);

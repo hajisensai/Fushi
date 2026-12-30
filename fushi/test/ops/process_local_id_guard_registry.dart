@@ -58,6 +58,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
       'bookKey of a volume not exported together',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._reactions':
+      'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._sources':
       'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':

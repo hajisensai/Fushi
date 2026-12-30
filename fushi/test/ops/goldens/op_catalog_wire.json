@@ -475,6 +475,11 @@
     "PUT /api/admin/tts/studio/books/:key/cast/voices/:name",
     "PUT /api/admin/tts/studio/books/:key/cast/lines/:line",
     "PUT /api/admin/tts/studio/books/:key/cast/lines",
+    "GET /api/admin/tts/studio/books/:key/cast/illustrations",
+    "POST /api/admin/tts/studio/books/:key/cast/avatars/:name",
+    "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name",
+    "PUT /api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+    "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
     "GET /api/admin/tts/voice-packs",
     "POST /api/admin/tts/voice-packs",
     "PUT /api/admin/tts/voice-packs/:id",
@@ -19927,7 +19932,7 @@
     "tts.studio.cast": {
       "describe": {
         "id": "tts.studio.cast",
-        "summary": "Cast of an EPUB book for multi-voice audiobooks: characters (aliases, gender, age, description, line count, voice and whether it comes from the book or its series), the narrator and unknown-speaker voices, annotated chapters, lines worth reviewing, whether an AI provider is assigned and the latest AI annotation task. voice null = the default voice of the render.",
+        "summary": "Cast of an EPUB book for multi-voice audiobooks: characters (aliases, gender, age, description, line count, voice and whether it comes from the book or its series, portraits with their image file, first volume / chapter and mood images), the narrator and unknown speakers, annotated chapters, lines worth reviewing, whether an AI provider is assigned and the latest AI annotation task. voice null = the default voice of the render.",
         "method": "GET",
         "path": "/api/admin/tts/studio/books/:key/cast",
         "risk": "read",
@@ -20046,6 +20051,404 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "tts.studio.cast.avatar.mood.remove": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.mood.remove",
+        "summary": "Remove the mood image of a portrait; lines with that mood show the portrait again. Undo puts it back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "mood",
+            "type": "string",
+            "description": "Mood of the image.",
+            "required": true,
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ],
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Mood of the image.",
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ]
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "mood"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.mood.set": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.mood.set",
+        "summary": "Add or replace the mood image of a portrait (smile, laugh, sad, angry): shown instead of the portrait on lines with that mood. Has to show the same character.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name/moods/:mood",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "mood",
+            "type": "string",
+            "description": "Mood of the image.",
+            "required": true,
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ],
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          {
+            "name": "illustration",
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          {
+            "name": "crop",
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Mood of the image.",
+            "enum": [
+              "smile",
+              "laugh",
+              "sad",
+              "angry"
+            ]
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          },
+          "image": {
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          "illustration": {
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          "crop": {
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "mood"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.remove": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.remove",
+        "summary": "Remove a portrait of a character together with its mood images. Undo puts them back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "avatar",
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "avatar": {
+            "type": "string",
+            "description": "Which portrait: its avatar id from tts.studio.cast. Can be omitted when the character has only one."
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.avatar.set": {
+      "describe": {
+        "id": "tts.studio.cast.avatar.set",
+        "summary": "Give a character (or the narrator / unknown speakers) a portrait from a local image or an illustration of the book, shown while the audiobook plays. A character can have several, each used from a given volume and chapter on. Mood images belong to one portrait: a new portrait starts without them.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/avatars/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          {
+            "name": "illustration",
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          {
+            "name": "crop",
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          },
+          {
+            "name": "startVolume",
+            "type": "string",
+            "description": "Volume the portrait is used from: item key book:<bookKey> of a book in the series. Default: the volume of the illustration (scope series), else this book."
+          },
+          {
+            "name": "startSection",
+            "type": "integer",
+            "description": "Chapter of that volume the portrait is used from (section number). Default: the chapter of the illustration, else 0. A portrait that already starts at the same place is replaced."
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Where the portrait goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "image": {
+            "type": "string",
+            "description": "Absolute path of a local image file (it is copied, the original is not needed afterwards). Give either image or illustration."
+          },
+          "illustration": {
+            "type": "integer",
+            "description": "Number of an illustration from tts.studio.cast.illustrations (of volume). Give either image or illustration."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          },
+          "crop": {
+            "type": "string",
+            "description": "Square to cut out, in pixels of the source image: \"<x>,<y>,<size>\" (top left corner and side). Default: the largest centred square."
+          },
+          "startVolume": {
+            "type": "string",
+            "description": "Volume the portrait is used from: item key book:<bookKey> of a book in the series. Default: the volume of the illustration (scope series), else this book."
+          },
+          "startSection": {
+            "type": "integer",
+            "description": "Chapter of that volume the portrait is used from (section number). Default: the chapter of the illustration, else 0. A portrait that already starts at the same place is replaced."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where the portrait goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.illustrations": {
+      "describe": {
+        "id": "tts.studio.cast.illustrations",
+        "summary": "Illustrations inside a book that can be used as character portraits: number, image file, chapter and pixel size, plus the volumes of its series. Look at the image files to find a face and its crop square.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/illustrations",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "volume",
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "volume": {
+            "type": "string",
+            "description": "Volume to take illustrations from: item key book:<bookKey> of a book in the same series (default: this book)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
     },
     "tts.studio.cast.line.set": {
       "describe": {

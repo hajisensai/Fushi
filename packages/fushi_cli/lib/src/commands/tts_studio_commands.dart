@@ -137,6 +137,51 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
         call: _callCastLinesSet,
         render: _renderCastLinesSet,
       ),
+      CtlCommandSpec(
+        name: 'cast-images',
+        summary: '书内插画（编号 / 所在章 / 尺寸 / 图片文件），用来给角色框头像',
+        usage: '<key>',
+        configure: _configureCastImages,
+        op: TtsStudioOps.illustrations,
+        call: _callCastImages,
+        render: _renderCastImages,
+      ),
+      CtlCommandSpec(
+        name: 'cast-avatar',
+        summary: '给一个角色设头像：本机图片或书内插画，可以裁剪、指定从哪一卷哪一章起用',
+        usage: '<key> <角色名>',
+        configure: _configureCastAvatar,
+        op: TtsStudioOps.setAvatar,
+        call: _callCastAvatar,
+        render: _renderCastAvatar,
+      ),
+      CtlCommandSpec(
+        name: 'cast-avatar-rm',
+        summary: '移除一张头像（连同它的表情图；可以撤销）',
+        usage: '<key> <角色名>',
+        configure: _configureAvatarOption,
+        op: TtsStudioOps.removeAvatar,
+        call: _callCastAvatarRemove,
+        render: _renderCastAvatar,
+      ),
+      CtlCommandSpec(
+        name: 'cast-mood',
+        summary: '给一张头像设表情图（smile / laugh / sad / angry），台词有这种情绪时换上',
+        usage: '<key> <角色名> <表情>',
+        configure: _configureCastMood,
+        op: TtsStudioOps.setMood,
+        call: _callCastMood,
+        render: _renderCastAvatar,
+      ),
+      CtlCommandSpec(
+        name: 'cast-mood-rm',
+        summary: '移除一张头像的一种表情图（可以撤销）',
+        usage: '<key> <角色名> <表情>',
+        configure: _configureAvatarOption,
+        op: TtsStudioOps.removeMood,
+        call: _callCastMoodRemove,
+        render: _renderCastAvatar,
+      ),
     ],
   ),
 ];
@@ -357,6 +402,107 @@ CtlOpCall _callCastLinesSet(CtlCommandContext c) {
   );
 }
 
+void _configureCastImages(ArgParser parser) =>
+    parser.addOption('volume', help: '看同系列另一卷的插画（book:<bookKey>，不给 = 这本书）');
+
+CtlOpCall _callCastImages(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _key(c),
+  args: <String, Object?>{
+    if (c.option('volume') case final String volume)
+      TtsStudioOps.illustrationVolume.name: volume,
+  },
+);
+
+void _configurePicture(ArgParser parser) => parser
+  ..addOption('image', help: '本机图片文件（会复制一份）')
+  ..addOption('illustration', help: '书内插画的编号（见 cast-images）')
+  ..addOption('volume', help: '插画在同系列的哪一卷（book:<bookKey>，不给 = 这本书）')
+  ..addOption('crop', help: '裁剪框 <x>,<y>,<边长>，按源图像素；不给 = 正中最大的正方形');
+
+void _configureAvatarOption(ArgParser parser) =>
+    parser.addOption('avatar', help: '哪一张头像（cast 列出的 avatar）；只有一张时可以不给');
+
+void _configureCastMood(ArgParser parser) {
+  _configurePicture(parser);
+  _configureAvatarOption(parser);
+}
+
+void _configureCastAvatar(ArgParser parser) {
+  _configurePicture(parser);
+  parser
+    ..addOption(
+      'start-volume',
+      help: '从同系列哪一卷起用（book:<bookKey>；不给 = 插画所在的卷，本机图片则是这本书）',
+    )
+    ..addOption(
+      'start-section',
+      help: '从那一卷的哪一章起用（不给 = 插画所在的章，本机图片则从头）；同一起点原有的头像会被换掉',
+    )
+    ..addOption(
+      'scope',
+      allowed: TtsStudioOps.voiceScopes,
+      help: 'series 同系列各卷都用（属于系列时的默认）/ book 只这一本',
+    );
+}
+
+Map<String, Object?> _picture(CtlCommandContext c) {
+  final String? image = c.option('image');
+  if ((image == null) == (c.option('illustration') == null)) {
+    throw const CtlUsageError('--image 与 --illustration 要给一个，且只能给一个');
+  }
+  return <String, Object?>{
+    if (image != null) TtsStudioOps.avatarImage.name: ctlAbsolutePath(image),
+    TtsStudioOps.illustration.name: c.intOptionFor(
+      'illustration',
+      TtsStudioOps.illustration,
+    ),
+    TtsStudioOps.illustrationVolume.name: c.option('volume'),
+    TtsStudioOps.crop.name: c.option('crop'),
+  };
+}
+
+Map<String, String> _characterPath(CtlCommandContext c) => <String, String>{
+  ..._key(c),
+  TtsStudioOps.character.name: c.positional(1, '角色名').trim(),
+};
+
+Map<String, String> _moodPath(CtlCommandContext c) {
+  final String mood = c.positional(2, '表情').trim();
+  if (!TtsStudioOps.moods.contains(mood)) {
+    throw CtlUsageError('表情只能是 ${TtsStudioOps.moods.join(' / ')}：$mood');
+  }
+  return <String, String>{..._characterPath(c), TtsStudioOps.mood.name: mood};
+}
+
+Map<String, Object?> _avatarOption(CtlCommandContext c) => <String, Object?>{
+  if (c.option('avatar') case final String avatar)
+    TtsStudioOps.avatar.name: avatar,
+};
+
+CtlOpCall _callCastAvatar(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _characterPath(c),
+  args: <String, Object?>{
+    ..._picture(c),
+    TtsStudioOps.startVolume.name: c.option('start-volume'),
+    TtsStudioOps.startSection.name: c.intOptionFor(
+      'start-section',
+      TtsStudioOps.startSection,
+    ),
+    TtsStudioOps.avatarScope.name: c.option('scope'),
+  },
+);
+
+CtlOpCall _callCastAvatarRemove(CtlCommandContext c) =>
+    CtlOpCall(pathArgs: _characterPath(c), args: _avatarOption(c));
+
+CtlOpCall _callCastMood(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _moodPath(c),
+  args: <String, Object?>{..._picture(c), ..._avatarOption(c)},
+);
+
+CtlOpCall _callCastMoodRemove(CtlCommandContext c) =>
+    CtlOpCall(pathArgs: _moodPath(c), args: _avatarOption(c));
+
 CtlOpCall _callRender(CtlCommandContext c) {
   final List<String> sections = _sections(c);
   return CtlOpCall(
@@ -530,12 +676,18 @@ String _renderCast(Object? data) {
         <Object?>[
           if (characters is List)
             for (final Object? c in characters)
-              if (c is Map) <Object?, Object?>{...c, 'voice': _voice(c)},
+              if (c is Map)
+                <Object?, Object?>{
+                  ...c,
+                  'voice': _voice(c),
+                  'avatars': _avatarCount(c['avatars']),
+                },
         ],
         const <(String, String)>[
           ('角色', 'name'),
           ('句', 'lines'),
           ('声音', 'voice'),
+          ('头像', 'avatars'),
           ('性别', 'gender'),
           ('年龄', 'age'),
           ('说明', 'description'),
@@ -544,6 +696,70 @@ String _renderCast(Object? data) {
       ),
     );
   return out.toString();
+}
+
+/// 头像几张、表情图几张；没有为「无」。
+String _avatarCount(Object? avatars) {
+  if (avatars is! List || avatars.isEmpty) return '无';
+  final int moods = avatars.fold(
+    0,
+    (int n, Object? a) =>
+        n +
+        switch (a) {
+          {'moods': final List<Object?> list} => list.length,
+          _ => 0,
+        },
+  );
+  return '${avatars.length} 张${moods == 0 ? '' : '，表情 $moods'}';
+}
+
+String _renderCastImages(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final String images = renderCtlTable(
+    data,
+    const <(String, String)>[
+      ('编号', 'illustration'),
+      ('章', 'section'),
+      ('宽', 'width'),
+      ('高', 'height'),
+      ('文件', 'path'),
+    ],
+    listKey: 'illustrations',
+    empty: '这本书没有能用的插画',
+  );
+  final Object? volumes = data['volumes'];
+  if (volumes is! List || volumes.length < 2) return images;
+  final String others = renderCtlTable(volumes, const <(String, String)>[
+    ('卷', 'volume'),
+    ('书名', 'title'),
+  ]);
+  return '$images\n同系列各卷（--volume）：\n$others';
+}
+
+String _renderCastAvatar(Object? data) {
+  final Object? character = data is Map ? data['character'] : null;
+  if (character is! Map) return renderCtlJson(data);
+  final Object? avatars = character['avatars'];
+  final List<Object?> rows = <Object?>[
+    if (avatars is List)
+      for (final Object? a in avatars)
+        if (a is Map)
+          <Object?, Object?>{
+            ...a,
+            'start':
+                '${a['startVolume'] ?? '未导入：${a['pendingVolume']}'} '
+                '第 ${a['startSection']} 章',
+            'moods': (a['moods'] as List<Object?>).join(' '),
+          },
+  ];
+  final String table = renderCtlTable(rows, const <(String, String)>[
+    ('avatar', 'avatar'),
+    ('起用', 'start'),
+    ('写在', 'from'),
+    ('表情', 'moods'),
+    ('文件', 'path'),
+  ], empty: '没有头像');
+  return '${character['name']} 的头像：\n$table';
 }
 
 const List<(String, String)> _castLineColumns = <(String, String)>[

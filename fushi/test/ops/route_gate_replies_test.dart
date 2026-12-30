@@ -126,6 +126,11 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 小说有声书选角（`TtsStudioOps`）：读只挂书架模块门，写另挂只读门。
   'GET /api/admin/tts/studio/books/:key/cast': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/cast/lines': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/cast/illustrations': _Change.newRoute,
+  'POST /api/admin/tts/studio/books/:key/cast/avatars/:name':
+      _Change.newWriteRoute,
+  'DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name':
+      _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate': _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate/cancel':
       _Change.newWriteRoute,

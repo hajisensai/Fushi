@@ -21,6 +21,9 @@
 /// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` /
 ///   `tts.studio.cast.lines.set`（一次改多句，不经 AI 提供商）：write，条件撤销，只退自己
 ///   改过的那几条。
+/// - `tts.studio.cast.illustrations`：书内插画，只读。
+/// - `tts.studio.cast.avatar.set` / `.remove` / `.mood.set` / `.mood.remove`：角色头像与
+///   表情图，write，条件撤销；换下来的图片留 30 天供撤销放回。
 /// - 互斥：一本书同时只有一处 AI 在改选角表；标注期间不能制作 / 重试 / 改选角，导入导出
 ///   有声书包期间不能改选角，制作在排队时不能标注（判据在 app 的 `ttsCastEditBlocker` /
 ///   `ttsRenderAdmissionCode`，与制作台页面同一份）。
@@ -270,8 +273,9 @@ abstract final class TtsStudioOps {
     summary:
         'Cast of an EPUB book for multi-voice audiobooks: characters '
         '(aliases, gender, age, description, line count, voice and whether '
-        'it comes from the book or its series), the narrator and '
-        'unknown-speaker voices, annotated chapters, lines worth reviewing, '
+        'it comes from the book or its series, portraits with their image '
+        'file, first volume / chapter and mood images), the narrator and '
+        'unknown speakers, annotated chapters, lines worth reviewing, '
         'whether an AI provider is assigned and the latest AI annotation '
         'task. voice null = the default voice of the render.',
     params: <OpParam>[key],
@@ -480,5 +484,156 @@ abstract final class TtsStudioOps {
         'by the next render.',
     risk: OpRisk.write,
     params: <OpParam>[key, assignments, newCharacters],
+  );
+
+  /// 表情图的四种表情（与 app `BookMood` 的 name 一致，app 测试对齐）。
+  static const List<String> moods = <String>['smile', 'laugh', 'sad', 'angry'];
+
+  static const OpParam illustrationVolume = OpParam.entityRef(
+    'volume',
+    description:
+        'Volume to take illustrations from: item key book:<bookKey> of a book '
+        'in the same series (default: this book).',
+  );
+
+  static const OpSpec illustrations = OpSpec(
+    id: 'tts.studio.cast.illustrations',
+    method: 'GET',
+    pattern: '$castRoot/illustrations',
+    summary:
+        'Illustrations inside a book that can be used as character portraits: '
+        'number, image file, chapter and pixel size, plus the volumes of its '
+        'series. Look at the image files to find a face and its crop square.',
+    params: <OpParam>[key, illustrationVolume],
+  );
+
+  static const OpParam avatarImage = OpParam.readPath(
+    'image',
+    description:
+        'Absolute path of a local image file (it is copied, the original is '
+        'not needed afterwards). Give either image or illustration.',
+  );
+
+  static const OpParam illustration = OpParam.integer(
+    'illustration',
+    description:
+        'Number of an illustration from tts.studio.cast.illustrations (of '
+        'volume). Give either image or illustration.',
+    min: 1,
+  );
+
+  static const OpParam crop = OpParam.string(
+    'crop',
+    description:
+        'Square to cut out, in pixels of the source image: "<x>,<y>,<size>" '
+        '(top left corner and side). Default: the largest centred square.',
+  );
+
+  static const OpParam startVolume = OpParam.entityRef(
+    'startVolume',
+    description:
+        'Volume the portrait is used from: item key book:<bookKey> of a book '
+        'in the series. Default: the volume of the illustration (scope '
+        'series), else this book.',
+  );
+
+  static const OpParam startSection = OpParam.integer(
+    'startSection',
+    description:
+        'Chapter of that volume the portrait is used from (section number). '
+        'Default: the chapter of the illustration, else 0. A portrait that '
+        'already starts at the same place is replaced.',
+    min: 0,
+  );
+
+  static const OpParam avatarScope = OpParam.string(
+    'scope',
+    description:
+        'Where the portrait goes: series (default when the book belongs to '
+        'one: every volume uses it) or book (this book only).',
+    enumValues: voiceScopes,
+  );
+
+  static const OpSpec setAvatar = OpSpec(
+    id: 'tts.studio.cast.avatar.set',
+    method: 'POST',
+    pattern: '$castRoot/avatars/:name',
+    summary:
+        'Give a character (or the narrator / unknown speakers) a portrait '
+        'from a local image or an illustration of the book, shown while the '
+        'audiobook plays. A character can have several, each used from a '
+        'given volume and chapter on. Mood images belong to one portrait: a '
+        'new portrait starts without them.',
+    risk: OpRisk.write,
+    params: <OpParam>[
+      key,
+      character,
+      avatarImage,
+      illustration,
+      illustrationVolume,
+      crop,
+      startVolume,
+      startSection,
+      avatarScope,
+    ],
+  );
+
+  static const OpParam avatar = OpParam.entityRef(
+    'avatar',
+    description:
+        'Which portrait: its avatar id from tts.studio.cast. Can be omitted '
+        'when the character has only one.',
+  );
+
+  static const OpSpec removeAvatar = OpSpec(
+    id: 'tts.studio.cast.avatar.remove',
+    method: 'DELETE',
+    pattern: '$castRoot/avatars/:name',
+    summary:
+        'Remove a portrait of a character together with its mood images. '
+        'Undo puts them back.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, character, avatar],
+  );
+
+  static const OpParam mood = OpParam(
+    'mood',
+    OpParamType.string,
+    description: 'Mood of the image.',
+    required: true,
+    inPath: true,
+    enumValues: moods,
+  );
+
+  static const OpSpec setMood = OpSpec(
+    id: 'tts.studio.cast.avatar.mood.set',
+    method: 'PUT',
+    pattern: '$castRoot/avatars/:name/moods/:mood',
+    summary:
+        'Add or replace the mood image of a portrait (smile, laugh, sad, '
+        'angry): shown instead of the portrait on lines with that mood. Has '
+        'to show the same character.',
+    risk: OpRisk.write,
+    params: <OpParam>[
+      key,
+      character,
+      mood,
+      avatar,
+      avatarImage,
+      illustration,
+      illustrationVolume,
+      crop,
+    ],
+  );
+
+  static const OpSpec removeMood = OpSpec(
+    id: 'tts.studio.cast.avatar.mood.remove',
+    method: 'DELETE',
+    pattern: '$castRoot/avatars/:name/moods/:mood',
+    summary:
+        'Remove the mood image of a portrait; lines with that mood show the '
+        'portrait again. Undo puts it back.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, character, mood, avatar],
   );
 }

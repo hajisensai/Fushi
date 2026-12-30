@@ -1,6 +1,10 @@
+import 'dart:io' show Directory, File, FileSystemEntity, FileSystemException;
+import 'dart:typed_data' show Uint8List;
+
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
 import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar_package.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -9,12 +13,16 @@ import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
+import 'package:path/path.dart' as p;
+
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatar_retention.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_changes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
@@ -25,6 +33,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
+    show BookMood;
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_id.dart';
@@ -60,7 +70,9 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - cast.annotate：先确认、每次表态同意发送正文；撤销 = 停下并把这次标注改过的条目退回去
 ///   （改动记录随任务留在进程内，重启后撤销报 superseded）；
 /// - cast.voice.set / cast.line.set / cast.lines.set：条件撤销，凭据只记真正变了的条目
-///   （`tts_cast_changes.dart`），之后又被改过的不覆盖。
+///   （`tts_cast_changes.dart`），之后又被改过的不覆盖；
+/// - cast.avatar.*：同上；换下来的图片移进备份目录、撤销时放回
+///   （`tts_cast_avatar_retention.dart`）。表情图不进选角表，按文件内容判有没有再被改过。
 List<FushiOp> buildTtsStudioOps(OpDescribeKit kit) =>
     buildTtsStudioOpsFor(kit, TtsStudioOpsDeps.of(kit.context));
 
@@ -82,6 +94,9 @@ class TtsStudioOpsDeps {
     required this.seriesStore,
     required this.annotateTasks,
     required this.aiAssigned,
+    required this.avatarDir,
+    required this.volumes,
+    required this.illustrations,
   });
 
   factory TtsStudioOpsDeps.of(OpContext context) {
@@ -108,6 +123,11 @@ class TtsStudioOpsDeps {
       seriesStore: () => seriesCastStoreFor(context.appModel),
       annotateTasks: () => ttsCastAnnotateTasksFor(context.appModel),
       aiAssigned: () => resolveTtsCastProvider(context.appModel) != null,
+      avatarDir: () => ttsCastAvatarDirFor(context.appModel),
+      volumes: (String bookKey, SeriesCastProfile? series) =>
+          loadTtsCastVolumes(context.appModel, bookKey, series),
+      illustrations: (String bookKey) =>
+          loadTtsCastAvatarSources(context.appModel.database, bookKey),
     );
   }
 
@@ -148,6 +168,19 @@ class TtsStudioOpsDeps {
 
   /// 指派了「有声书选角」（[AiFeature.audiobookCast]）的 AI 提供商。
   final bool Function() aiAssigned;
+
+  /// 头像图片目录（[ttsCastAvatarDirFor]）。
+  final Directory Function() avatarDir;
+
+  /// 系列各卷（[loadTtsCastVolumes]，头像的起点按它排先后）。
+  final Future<List<TtsCastVolume>> Function(
+    String bookKey,
+    SeriesCastProfile? series,
+  )
+  volumes;
+
+  /// 一本书里能拿来框头像的插画（[loadTtsCastAvatarSources]）。
+  final Future<List<TtsCastBookImage>> Function(String bookKey) illustrations;
 }
 
 /// 操作本体。参数在进实现之前由 [OpArgs.parse] 按 [TtsStudioOps] 的声明校验完
@@ -263,6 +296,34 @@ List<FushiOp> buildTtsStudioOpsFor(OpDescribeKit kit, TtsStudioOpsDeps deps) {
       availabilityFor: writes,
       handler: ctl.setLines,
       undo: ctl.castEditUndo(const <String>{'lines'}),
+    ),
+    TtsStudioOps.illustrations.bind(
+      availability: books,
+      handler: ctl.illustrations,
+    ),
+    TtsStudioOps.setAvatar.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.setAvatar,
+      undo: ctl.avatarUndo(),
+    ),
+    TtsStudioOps.removeAvatar.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.removeAvatar,
+      undo: ctl.avatarUndo(),
+    ),
+    TtsStudioOps.setMood.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.setMood,
+      undo: ctl.moodUndo(),
+    ),
+    TtsStudioOps.removeMood.bind(
+      availability: books,
+      availabilityFor: writes,
+      handler: ctl.removeMood,
+      undo: ctl.moodUndo(),
     ),
   ];
 }
@@ -756,6 +817,7 @@ class _TtsStudioCtl {
       'description': ?c?.description,
       'lines': lines,
       ..._castVoiceJson(cast, name),
+      'avatars': _avatarsJson(cast, name),
     };
   }
 
@@ -780,10 +842,14 @@ class _TtsStudioCtl {
           if (!cast.annotatedSections.contains(c.section)) c.section,
       ],
       'review': cast.reviewCount,
-      'narrator': _castVoiceJson(cast, kTtsNarrator),
+      'narrator': <String, Object?>{
+        ..._castVoiceJson(cast, kTtsNarrator),
+        'avatars': _avatarsJson(cast, kTtsNarrator),
+      },
       'unknown': <String, Object?>{
         'lines': ttsCastUnknownCount(speakers),
         ..._castVoiceJson(cast, kTtsUnknown),
+        'avatars': _avatarsJson(cast, kTtsUnknown),
       },
       'characters': <Map<String, Object?>>[
         for (final ({String speaker, int count}) s in ttsCastCharacterRows(
@@ -1131,31 +1197,38 @@ class _TtsStudioCtl {
     'changes': <Object?>[for (final TtsCastChange c in changes) c.toJson()],
   };
 
+  /// 参数里的角色 → 选角表里的规范名；没有 404。
+  static String _character(OpArgs args, TtsCastBundle bundle) {
+    final String wanted = args.requiredText(TtsStudioOps.character);
+    return _speaker(bundle, wanted) ??
+        (throw CtlFailure.notFound('选角表里没有「$wanted」（见 tts-studio cast）'));
+  }
+
+  /// 写到哪一层。不给 = 与制作台同一默认：有系列写系列，没有写本书。
+  static TtsVoiceScope _scope(String? name, TtsCastBundle bundle) {
+    if (name == TtsVoiceScope.series.name && bundle.series == null) {
+      throw const CtlFailure.rejected('这本书不属于任何系列，只能 scope=book');
+    }
+    return name != null
+        ? TtsVoiceScope.values.byName(name)
+        : bundle.series == null
+        ? TtsVoiceScope.book
+        : TtsVoiceScope.series;
+  }
+
   Future<Object?> setVoice(OpArgs args) async {
     final String bookKey = await _bookKey(args);
     final TtsCastBundle bundle = await deps.castBundle(bookKey);
-    final String wanted = args.requiredText(TtsStudioOps.character);
-    final String? speaker = _speaker(bundle, wanted);
-    if (speaker == null) {
-      throw CtlFailure.notFound('选角表里没有「$wanted」（见 tts-studio cast）');
-    }
+    final String speaker = _character(args, bundle);
     final String voiceId = args.rawText(TtsStudioOps.castVoice)!.trim();
     if (voiceId.isNotEmpty &&
         !deps.presets().any((TtsVoicePreset p) => p.id == voiceId)) {
       throw CtlFailure.badRequest('没有声音「$voiceId」（见 tts-studio voices）');
     }
-    final String? scopeName = args.text(TtsStudioOps.scope);
-    final String? seriesKey = bundle.series?.seriesKey;
-    if (scopeName == TtsVoiceScope.series.name && seriesKey == null) {
-      throw const CtlFailure.rejected('这本书不属于任何系列，只能 scope=book');
-    }
-    // 不给 = 与制作台同一默认：有系列写系列，没有写本书。
-    final TtsVoiceScope scope = scopeName != null
-        ? TtsVoiceScope.values.byName(scopeName)
-        : seriesKey == null
-        ? TtsVoiceScope.book
-        : TtsVoiceScope.series;
-    final String? target = scope == TtsVoiceScope.series ? seriesKey : null;
+    final TtsVoiceScope scope = _scope(args.text(TtsStudioOps.scope), bundle);
+    final String? target = scope == TtsVoiceScope.series
+        ? bundle.series!.seriesKey
+        : null;
     final List<TtsCastChange> changes = await _editCast(
       bookKey,
       target,
@@ -1296,6 +1369,455 @@ class _TtsStudioCtl {
       changes: changes,
     );
   }
+
+  // ── 角色头像与表情图 ──
+
+  /// 一个角色的全部头像。图片文件不在的标 `missing`（播放时按没设处理）。
+  List<Map<String, Object?>> _avatarsJson(TtsCast cast, String speaker) {
+    final Directory dir = deps.avatarDir();
+    final List<CastAvatar> own = cast.avatars[speaker] ?? const <CastAvatar>[];
+    return <Map<String, Object?>>[
+      for (final CastAvatar a in cast.avatarsOf(speaker))
+        <String, Object?>{
+          'avatar': a.file,
+          if (ttsCastAvatarFile(dir, a.file) case final File file)
+            'path': file.path
+          else
+            'missing': true,
+          'from': own.contains(a) ? 'book' : 'series',
+          if (a.origin case final CastAvatarOrigin origin)
+            // 从还没导入的一卷起用（导入的有声书包带来的）。
+            'pendingVolume': origin.title
+          else
+            'startVolume': _wire(a.book),
+          'startSection': a.section,
+          'moods': <String>[
+            for (final BookMood m in ttsCastReactionFiles(dir, a.file).keys)
+              m.name,
+          ],
+        },
+    ];
+  }
+
+  Map<String, Object?> _avatarResult(
+    String bookKey,
+    TtsCast cast,
+    String speaker,
+  ) => <String, Object?>{
+    'key': _wire(bookKey),
+    'character': <String, Object?>{
+      'name': ttsSpeakerWire(speaker),
+      'avatars': _avatarsJson(cast, speaker),
+    },
+  };
+
+  /// [param] 给的卷 → bookKey；不给为 null，不在这本书的系列里 404。
+  static String? _volume(
+    OpArgs args,
+    OpParam param,
+    List<TtsCastVolume> volumes,
+  ) {
+    final String? wire = args.text(param);
+    if (wire == null) return null;
+    final LibraryCtlKey? key = LibraryCtlKey.tryParse(wire);
+    if (key == null || key.store != LibraryCtlStore.book) {
+      throw CtlFailure.badRequest('${param.name} 应为 book:<bookKey>，收到「$wire」');
+    }
+    if (!volumes.any((TtsCastVolume v) => v.bookKey == key.id)) {
+      throw CtlFailure.notFound('$wire 不是这本书或同系列的卷（见 tts-studio cast-images）');
+    }
+    return key.id;
+  }
+
+  Future<Object?> illustrations(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final List<TtsCastVolume> volumes = await deps.volumes(
+      bookKey,
+      bundle.series,
+    );
+    final String volume =
+        _volume(args, TtsStudioOps.illustrationVolume, volumes) ?? bookKey;
+    return <String, Object?>{
+      'key': _wire(bookKey),
+      'volume': _wire(volume),
+      'volumes': <Map<String, Object?>>[
+        for (final TtsCastVolume v in volumes)
+          <String, Object?>{'volume': _wire(v.bookKey), 'title': v.title},
+      ],
+      'illustrations': <Map<String, Object?>>[
+        for (final (int i, TtsCastBookImage image) in (await deps.illustrations(
+          volume,
+        )).indexed)
+          <String, Object?>{
+            'illustration': i + 1,
+            'path': image.path,
+            'section': image.section,
+            'width': image.width,
+            'height': image.height,
+          },
+      ],
+    };
+  }
+
+  /// 要用的图：本机图片，或某一卷的插画（[book] / [section] 是它所在的卷章）。
+  Future<({File file, String? book, int section})> _picture(
+    OpArgs args,
+    String bookKey,
+    List<TtsCastVolume> volumes,
+  ) async {
+    final String? image = args.text(TtsStudioOps.avatarImage);
+    final int? number = args.integer(TtsStudioOps.illustration);
+    final String? volume = _volume(
+      args,
+      TtsStudioOps.illustrationVolume,
+      volumes,
+    );
+    if ((image == null) == (number == null)) {
+      throw const CtlFailure.badRequest('image 与 illustration 要给一个，且只能给一个');
+    }
+    if (image != null) {
+      if (volume != null) {
+        throw const CtlFailure.badRequest('volume 只配合 illustration 用');
+      }
+      if (args.fromModel) {
+        final CtlFailure? refused = networkShareNotForModel(image);
+        if (refused != null) throw refused;
+      }
+      if (!p.isAbsolute(image)) {
+        throw CtlFailure.badRequest('要给绝对路径：$image');
+      }
+      if (!FileSystemEntity.isFileSync(image)) {
+        throw CtlFailure.notFound('找不到图片：$image');
+      }
+      return (file: File(image), book: null, section: 0);
+    }
+    final String source = volume ?? bookKey;
+    final List<TtsCastBookImage> images = await deps.illustrations(source);
+    if (number! > images.length) {
+      throw CtlFailure.notFound(
+        '没有第 $number 张插画，共 ${images.length} 张（见 tts-studio cast-images）',
+      );
+    }
+    final TtsCastBookImage picked = images[number - 1];
+    return (file: File(picked.path), book: source, section: picked.section);
+  }
+
+  static TtsCastAvatarCrop? _crop(OpArgs args) {
+    final String? raw = args.text(TtsStudioOps.crop);
+    if (raw == null) return null;
+    final List<int?> n = <int?>[
+      for (final String part in raw.split(',')) int.tryParse(part.trim()),
+    ];
+    if (n.length != 3 || n.contains(null)) {
+      throw CtlFailure.badRequest('crop 应为 <x>,<y>,<边长>（整数像素），收到「$raw」');
+    }
+    return (x: n[0]!, y: n[1]!, size: n[2]!);
+  }
+
+  /// 裁图 / 存图时的失败：框越界 400，图片读不出 422。
+  static Future<T> _encoding<T>(File source, Future<T> Function() body) async {
+    try {
+      return await body();
+    } on TtsCastAvatarCropOutOfRange catch (e) {
+      throw CtlFailure.badRequest('crop 超出图片：图是 ${e.width}×${e.height}');
+    } on FileSystemException {
+      rethrow;
+    } on Exception catch (e) {
+      throw CtlFailure.rejected('读不出这张图片：${source.path}（$e）');
+    }
+  }
+
+  Future<Object?> setAvatar(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final String speaker = _character(args, bundle);
+    final TtsVoiceScope scope = _scope(
+      args.text(TtsStudioOps.avatarScope),
+      bundle,
+    );
+    final bool series = scope == TtsVoiceScope.series;
+    final TtsCastAvatarCrop? crop = _crop(args);
+    final List<TtsCastVolume> volumes = await deps.volumes(
+      bookKey,
+      bundle.series,
+    );
+    final String? startVolume = _volume(
+      args,
+      TtsStudioOps.startVolume,
+      volumes,
+    );
+    if (!series && startVolume != null && startVolume != bookKey) {
+      throw const CtlFailure.badRequest('scope=book 的头像只能从这本书起用');
+    }
+    final ({File file, String? book, int section}) picture = await _picture(
+      args,
+      bookKey,
+      volumes,
+    );
+    // 与制作台同一默认：插画从它所在的卷章起用；只用于这本书时，别卷的图从本书开头起用。
+    String book = startVolume ?? bookKey;
+    int section = 0;
+    if (picture.book case final String source
+        when startVolume == null && (series || source == bookKey)) {
+      book = source;
+      section = picture.section;
+    }
+    section = args.integer(TtsStudioOps.startSection) ?? section;
+    final EpubBookRow? row = await deps.bookRow(book);
+    if (row == null) throw CtlFailure.notFound('书架里没有 ${_wire(book)}');
+    if (section > 0 && section >= row.chapterCount) {
+      throw CtlFailure.badRequest(
+        '${_wire(book)} 没有第 $section 章（共 ${row.chapterCount} 章，从 0 编号）',
+      );
+    }
+    _requireCastFree(bookKey);
+    final Directory dir = deps.avatarDir();
+    final String name = await _encoding(
+      picture.file,
+      () => saveTtsCastAvatar(dir, picture.file, crop: crop),
+    );
+    final CastAvatar added = CastAvatar(
+      file: name,
+      book: book,
+      section: section,
+    );
+    final Map<String, Object?> payload;
+    try {
+      payload = await _editAvatars(
+        bookKey,
+        series ? bundle.series!.seriesKey : null,
+        (CastAvatars all) => addCastAvatar(all, speaker, added),
+      );
+    } catch (_) {
+      await deleteTtsCastAvatar(dir, name);
+      rethrow;
+    }
+    final TtsCast after = (await deps.castBundle(bookKey)).cast;
+    return TtsMutationResult(<String, Object?>{
+      ..._avatarResult(bookKey, after, speaker),
+      'scope': scope.name,
+      'avatar': name,
+    }, payload);
+  }
+
+  /// [speaker] 的哪一张头像；不给 `avatar` 时只有一张才认。
+  static CastAvatar _pickAvatar(OpArgs args, TtsCast cast, String speaker) {
+    final List<CastAvatar> all = cast.avatarsOf(speaker);
+    final String? wanted = args.text(TtsStudioOps.avatar);
+    final String who = ttsSpeakerWire(speaker);
+    if (all.isEmpty) throw CtlFailure.notFound('「$who」没有头像');
+    if (wanted == null) {
+      if (all.length == 1) return all.single;
+      throw CtlFailure.badRequest(
+        '「$who」有 ${all.length} 张头像，用 avatar 指明一张：'
+        '${_some(<String>[for (final CastAvatar a in all) a.file])}',
+      );
+    }
+    return all.where((CastAvatar a) => a.file == wanted).firstOrNull ??
+        (throw CtlFailure.notFound('「$who」没有头像 $wanted（见 tts-studio cast）'));
+  }
+
+  Future<Object?> removeAvatar(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final String speaker = _character(args, bundle);
+    final CastAvatar avatar = _pickAvatar(args, bundle.cast, speaker);
+    final bool own = bundle.cast.avatars[speaker]?.contains(avatar) ?? false;
+    final Map<String, Object?> payload = await _editAvatars(
+      bookKey,
+      own ? null : bundle.series!.seriesKey,
+      (CastAvatars all) => removeCastAvatar(all, speaker, avatar),
+    );
+    return TtsMutationResult(
+      _avatarResult(bookKey, (await deps.castBundle(bookKey)).cast, speaker),
+      payload,
+    );
+  }
+
+  /// 改一层头像（[seriesKey] 非空 = 系列档案，否则本书选角表）并存盘；换下来、哪一层都不再用
+  /// 的图片移进备份。返回撤销凭据。
+  Future<Map<String, Object?>> _editAvatars(
+    String bookKey,
+    String? seriesKey,
+    void Function(CastAvatars avatars) edit,
+  ) async {
+    final List<TtsCastChange> changes = await _editCast(
+      bookKey,
+      seriesKey,
+      (TtsCast cast, SeriesCastProfile? series) =>
+          edit(series == null ? cast.avatars : series.voices.avatars),
+    );
+    final TtsCast saved = (await deps.castBundle(bookKey)).cast;
+    final Map<String, String> retired =
+        await TtsCastAvatarRetention(deps.avatarDir()).retire(
+          ttsCastChangedAvatarFiles(changes).dropped.difference(
+            castAvatarFiles(<CastAvatars>[
+              saved.avatars,
+              ?saved.series?.avatars,
+            ]),
+          ),
+        );
+    notifyTtsCastExternalEdit(bookKey);
+    return <String, Object?>{
+      ..._editPayload(bookKey, seriesKey, changes),
+      'retired': retired,
+    };
+  }
+
+  /// 加 / 换 / 移除头像的撤销：换下来的图片先放回，再把记录退回去，最后删掉那次新加的图片。
+  OpUndo avatarUndo() => opCustomUndo(
+    ownedFields: const <String>{'avatars', kTtsCastSeriesAvatarsField},
+    affectedFields: (Map<String, Object?> payload) => <String>{
+      for (final TtsCastChange c in _changesOf(payload)) c.field,
+    },
+    payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+        (result! as TtsMutationResult).undoPayload,
+    describe: (Map<String, Object?> p) =>
+        'portraits of ${_wire('${p['bookKey']}')}',
+    restore: ConditionalRestore(_revertAvatars),
+  );
+
+  Future<OpUndoOutcome> _revertAvatars(
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final Object? bookKey = payload['bookKey'];
+    if (bookKey is! String) {
+      return const OpUndoOutcome.superseded('凭据里没有书');
+    }
+    final Directory dir = deps.avatarDir();
+    final TtsCastAvatarRetention files = TtsCastAvatarRetention(dir);
+    final List<TtsCastChange> changes = _changesOf(payload);
+    final Map<String, String> retired = <String, String>{
+      if (payload['retired'] case final Map<Object?, Object?> map)
+        for (final MapEntry<Object?, Object?> e in map.entries)
+          '${e.key}': '${e.value}',
+    };
+    if (!files.canRestore(retired)) {
+      return const OpUndoOutcome.superseded('换下来的图片已过期清理，放不回去了');
+    }
+    final Set<String> added = ttsCastChangedAvatarFiles(changes).added;
+    // 之后给这张头像加的表情图不能跟着一起没了：先撤销那几次。
+    if (added.any((String a) => ttsCastReactionFiles(dir, a).isNotEmpty)) {
+      return const OpUndoOutcome.superseded('这张头像之后又加了表情图');
+    }
+    final List<String> placed = await files.restore(retired);
+    final OpUndoOutcome outcome;
+    try {
+      outcome = await _revertCast(
+        bookKey,
+        payload['seriesKey'] as String?,
+        changes,
+        fields,
+      );
+    } catch (_) {
+      await files.deleteFiles(placed);
+      rethrow;
+    }
+    if (outcome.status != OpUndoStatus.done) {
+      await files.deleteFiles(placed);
+      return outcome;
+    }
+    for (final String name in added) {
+      await deleteTtsCastAvatar(dir, name);
+    }
+    return outcome;
+  }
+
+  Future<Object?> setMood(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final String speaker = _character(args, bundle);
+    final CastAvatar avatar = _pickAvatar(args, bundle.cast, speaker);
+    final TtsCastAvatarCrop? crop = _crop(args);
+    final ({File file, String? book, int section}) picture = await _picture(
+      args,
+      bookKey,
+      await deps.volumes(bookKey, bundle.series),
+    );
+    final Uint8List png = await _encoding(
+      picture.file,
+      () => encodeTtsCastAvatar(picture.file, crop: crop),
+    );
+    return _changeMood(args, bookKey, bundle.cast, speaker, avatar, png);
+  }
+
+  Future<Object?> removeMood(OpArgs args) async {
+    final String bookKey = await _bookKey(args);
+    final TtsCastBundle bundle = await deps.castBundle(bookKey);
+    final String speaker = _character(args, bundle);
+    return _changeMood(
+      args,
+      bookKey,
+      bundle.cast,
+      speaker,
+      _pickAvatar(args, bundle.cast, speaker),
+      null,
+    );
+  }
+
+  /// 换上 / 移除（[png] 为 null）一张表情图。
+  Future<Object?> _changeMood(
+    OpArgs args,
+    String bookKey,
+    TtsCast cast,
+    String speaker,
+    CastAvatar avatar,
+    Uint8List? png,
+  ) async {
+    final BookMood mood = BookMood.values.byName(
+      args.requiredText(TtsStudioOps.mood),
+    );
+    _requireCastFree(bookKey);
+    final TtsCastReactionChange? change = await TtsCastAvatarRetention(
+      deps.avatarDir(),
+    ).setReaction(avatar.file, mood, png);
+    if (change == null) {
+      throw CtlFailure.notFound(
+        png == null
+            ? '头像 ${avatar.file} 没有 ${mood.name} 表情图'
+            : '头像 ${avatar.file} 的图片不在了，先重新设头像',
+      );
+    }
+    notifyTtsCastExternalEdit(bookKey);
+    return TtsMutationResult(
+      <String, Object?>{
+        ..._avatarResult(bookKey, cast, speaker),
+        'avatar': avatar.file,
+        'mood': mood.name,
+      },
+      <String, Object?>{'bookKey': bookKey, 'change': change.toJson()},
+    );
+  }
+
+  OpUndo moodUndo() => opCustomUndo(
+    ownedFields: const <String>{'mood'},
+    payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+        (result! as TtsMutationResult).undoPayload,
+    describe: (Map<String, Object?> p) =>
+        'mood image of ${_wire('${p['bookKey']}')}',
+    restore: ConditionalRestore((
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final Object? bookKey = payload['bookKey'];
+      final TtsCastReactionChange? change = TtsCastReactionChange.fromJson(
+        payload['change'],
+      );
+      if (bookKey is! String || change == null) {
+        return const OpUndoOutcome.superseded('凭据里没有表情图的改动');
+      }
+      _requireCastFree(bookKey);
+      if (!await TtsCastAvatarRetention(
+        deps.avatarDir(),
+      ).revertReaction(change)) {
+        return const OpUndoOutcome.superseded('表情图或头像之后又被改过，没有覆盖');
+      }
+      notifyTtsCastExternalEdit(bookKey);
+      return const OpUndoOutcome.done();
+    }),
+  );
 
   /// 报错里最多点名几个，其余只报数。
   static String _some(List<String> items) => items.length <= 10
