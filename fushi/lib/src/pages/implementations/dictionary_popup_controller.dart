@@ -399,7 +399,7 @@ class DictionaryPopupController extends ChangeNotifier {
   /// [DictionaryPopupLayer.onLookupMined]）。这一页没在计查词时无效。
   ///
   /// [lookup] 必须是制卡发起时取的（[lookupOf]）：结果回来时同一层可能已经换成别的词，
-  /// 那时才取就会把这张卡记到后来那次查词头上（BUG-6908 同类）。
+  /// 那时才取就会把这张卡记到后来那次查词头上（BUG-6937 同类）。
   void noteLookupMined(DictionaryPopupLookup lookup, LookupMinedCard card) {
     if (!_entries.contains(lookup.entry)) return;
     _lookupEvents.noteMined((lookup.entry, lookup.generation), card);
@@ -554,7 +554,7 @@ class DictionaryPopupController extends ChangeNotifier {
   /// widget 树：用户刚关掉弹窗、重建帧还没跑时，制卡回包看到的也是「已不在」。
   ///
   /// 不能只比 [DictionaryPopupEntry] 是不是同一个：热槽复用与原地跳转都沿用原来那一层，
-  /// 只有代次会变（BUG-6908）。
+  /// 只有代次会变（BUG-6937）。
   ///
   /// 对话框期间宿主把弹窗挪到屏外（`_popupHidingDialogDepth`）**不算**不在：那是同一
   /// 次查词，对话框一关它就回来，失败原因仍该由它就地说。

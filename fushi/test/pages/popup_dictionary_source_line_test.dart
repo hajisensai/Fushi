@@ -368,7 +368,7 @@ void main() {
     expect(await closesWith(AfterMiningPopupAction.close, embedded: true), 0);
   });
 
-  // BUG-6908：常驻引擎的热槽在两次查词之间是同一层，只有查词代次会变。
+  // BUG-6937：常驻引擎的热槽在两次查词之间是同一层，只有查词代次会变。
   testWidgets('a card landing after the next lookup leaves the window open', (
     tester,
   ) async {

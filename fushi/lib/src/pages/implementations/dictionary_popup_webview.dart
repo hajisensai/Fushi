@@ -728,7 +728,7 @@ final class PopupMiningBridge {
   /// 参数是必填的，编译会要求在这里表态。
   ///
   /// 必须在制卡消息一到、首个 await 之前调：覆写要等整张卡落地，这期间用户可能已经关掉
-  /// 弹窗查了下一个词，晚取的身份就是后来那次查词的（BUG-6908）。
+  /// 弹窗查了下一个词，晚取的身份就是后来那次查词的（BUG-6937）。
   ///
   /// 动作必须等结果回来再执行，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子
   /// 上下文要等排到才被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，
@@ -1394,7 +1394,7 @@ class DictionaryPopupWebViewState
   /// 一次制卡 / 覆写请求的起点，桥消息一到就调（先于落盘词典媒体等任何 await）：取本次
   /// 要走的宿主出口，并记下「是哪个弹窗、哪份文档、哪一次查词」。`onScreen` 在回包时问它
   /// 还在不在：State 已卸载（弹窗被关 / 页面被导航销毁）、文档已重载、这一层已离栈 / 停驻
-  /// （热槽在两次查词之间隐身）/ 换了词都算不在（BUG-3652 续、BUG-6908）。
+  /// （热槽在两次查词之间隐身）/ 换了词都算不在（BUG-3652 续、BUG-6937）。
   ({PopupMiningBridge? mining, MineOriginOnScreen onScreen}) _beginMine() {
     final PopupMiningBridge? mining = widget.host.mining?.begin();
     final MineOriginOnScreen? lookupOnScreen = mining?.settlement

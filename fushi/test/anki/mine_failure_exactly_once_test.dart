@@ -482,7 +482,7 @@ void main() {
       );
     });
 
-    // BUG-6908 同一个判据：热槽复用时新旧查词是同一个 entry、同一个 WebView。
+    // BUG-6937 同一个判据：热槽复用时新旧查词是同一个 entry、同一个 WebView。
     testWidgets('回包前热槽已换成下一个词：宿主 toast 一次，不交给新词的弹窗', (
       WidgetTester tester,
     ) async {

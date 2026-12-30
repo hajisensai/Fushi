@@ -1,4 +1,4 @@
-// BUG-6912：新短码 `reasoning_conflict` 抛出去了，却没人决定它停不停批，自动整理对
+// BUG-6941：新短码 `reasoning_conflict` 抛出去了，却没人决定它停不停批，自动整理对
 // 每个条目重发一次注定被拒的请求。短码登记在 [AiFailureCode]：停批是必填参数，
 // 界面文案穷举枚举；这里守住「抛出去的短码都登记过」。
 import 'dart:io';

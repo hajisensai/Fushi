@@ -1,4 +1,4 @@
-## BUG-6908 · 给已有卡的词再制卡后不执行制卡后动作
+## BUG-6937 · 给已有卡的词再制卡后不执行制卡后动作
 - **报告**：2026-12-30（应用内反馈 Pj1CjbIZel：设了「制卡后关闭弹窗并继续播放」，给已有卡的词再制一张时弹窗不关）
 - **真实性**：✅ 真 bug（行号按修复前的 7e7dfdd443b）。「制卡后行为」由宿主逐个出口包 `closePopupAfterAcceptedMine`，只包了新制：`fushi/lib/src/pages/implementations/dictionary_page_mixin.dart:1762` 包了 `onMineEntry`，同一处的 `onUpdateEntry`（:1773）/ `onMinedCardAction`（:1788）/ `onQueueOverwrite`（:1794）没包；`fushi/lib/src/pages/base_source_page.dart:1388` 同样只包新制。同类漏接：应用外查词窗的覆写（`fushi/lib/src/lookup/overlay_bridge_handlers.dart:436`）与重写（:425）；安卓独立查词窗 `fushi/lib/src/pages/implementations/popup_dictionary_page.dart:1344` 声明听「查词」那一行，却一个出口都没接
 - **补全出口后暴露的第二个根因**：收尾动作只交了「做什么」，没交「是哪一次查词发起的」。覆写要等整张卡落地（裁音频、截图、写 Anki），这期间用户关掉弹窗、查了下一个词，落地时就把后来那个弹窗关掉并可能提前续播。只比 `DictionaryPopupEntry` 是不是同一个不够：热槽复用（`DictionaryPopupController.beginTop`）与原地跳转沿用同一层，只有查词代次会变。同类：失败原因交给哪个弹窗说（`isEntryOnScreen`）、收下的卡记到哪次查词头上（`noteLookupMined`）也只认层、不认代次；应用外查词窗只认窗口的 route，点源文本条在同一窗口换词、单独关掉嵌套卡都判不出来

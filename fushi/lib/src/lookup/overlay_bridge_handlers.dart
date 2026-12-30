@@ -175,7 +175,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
 /// [mineSettlement]：制卡 / 覆写 / 重写怎样收尾，派发这条消息时就记下是哪张查词卡发起的
 /// （[MineSettlement.begin]）。回包时那张卡已不在：失败原因改由宿主 toast（BUG-3652 续，
 /// [MineFailureNotice.settle]），卡被收下也不执行「制卡后行为」（屏上的已是后来的查词，
-/// BUG-6908）。null = 视为一直在屏上、收下后不动弹窗。
+/// BUG-6937）。null = 视为一直在屏上、收下后不动弹窗。
 ///
 /// [sentenceAudio]（拍板 design-cross-app-audio-desktop）：应用外查词那一刻钉住的
 /// 「最近一段其他 app 声音」（跨应用语音缓存开着才有）。默认制卡 / 覆写路径（没有

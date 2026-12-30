@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/source_corpus.dart';
 
-/// 状态栏图标的深浅跟页面最顶上一排像素走（BUG-6906，反馈 FNRzkvAuuD）：浅色主题下
+/// 状态栏图标的深浅跟页面最顶上一排像素走（BUG-6935，反馈 FNRzkvAuuD）：浅色主题下
 /// 打开黑底页面（竖屏视频）时，根部按主题下发的深色图标压在黑底上看不清。
 void main() {
   final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();

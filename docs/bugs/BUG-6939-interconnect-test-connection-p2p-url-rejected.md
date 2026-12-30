@@ -1,4 +1,4 @@
-## BUG-6910 · 互联「测试连接」对 P2P 地址恒失败
+## BUG-6939 · 互联「测试连接」对 P2P 地址恒失败
 - **报告**：2026-12-30（应用内反馈 -SJ9Vykxi1：P2P 地址测试连接报「WebDAV URL must use http:// or https://」，跨网络不可用）
 - **真实性**：✅ 真 bug。存着的地址里 `p2p://` 不能直接拨，真实同步经选路（`interconnect_peer_addresses.dart` `_resolveTransport`）换成本地转发口；`testInterconnectClientUrl`（`fushi/lib/src/sync/interconnect_settings_cli.dart`）却把原始地址交给 `testConnection` → `WebDavOps.normalizeUrl`（`fushi/lib/src/sync/webdav_ops.dart:900`），后者只认 http / https。同类「拿持久地址当 WebDAV 地址」的还有两处：
   - `_bindProvisionalSession`（`fushi/lib/src/sync/interconnect_sync_backend.dart`）把 `p2p://` 行当畸形地址跳过：host 只剩 P2P 地址（直连行停用或删掉）时 `restoreAuth` 返回 false，整个互联按「没配置」处理，隧道一次都不试。

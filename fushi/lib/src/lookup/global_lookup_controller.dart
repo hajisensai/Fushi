@@ -1939,7 +1939,7 @@ class GlobalLookupController {
   ///
   /// [card] 是发起它的那张卡（[_lookupEventKeyForMessage]，派发时取）：窗口还在、但那张
   /// 嵌套卡已被单独关掉，或根卡在同一条 route 里换了词，也算不在——与 app 内弹窗栈按
-  /// 「层 + 查词代次」判同一个口径（BUG-6908）。
+  /// 「层 + 查词代次」判同一个口径（BUG-6937）。
   MineOriginOnScreen _mineOriginProbe(
     GlobalLookupRoute origin,
     (int, String)? card,
