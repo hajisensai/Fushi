@@ -375,7 +375,7 @@ fushi_cli library import --kind audiobook "D:\books\novel.epub" "D:\audio\book.s
 
 ## D. 导入和导出成品
 
-`.fushi-audiobook` 一个文件包含书、音频、时间轴和角色配音，换设备能直接听。
+`.fushi-audiobook` 一个文件包含书、音频、时间轴、角色配音、头像和表情图，换设备能直接听。
 
 ```bash
 fushi_cli audiobook-package export book:KEY --out "D:\export\novel.fushi-audiobook"
@@ -388,10 +388,10 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
-用 API 还是你自己做，先按[API 还是你自己做](guide:index)问用户。下面写的是你或子代理自己做的方法。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。**头像、表情、没对齐的句子目前还没有命令行入口**：头像在 app 的「制作有声书」里设；其余你先整理好清单（章、原句、改成什么、理由）交给用户。
+用 API 还是你自己做，先按[API 还是你自己做](guide:index)问用户。下面写的是你或子代理自己做的方法。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。**没对齐的句子目前还没有命令行入口**：你先整理好清单（章、原句、改成什么、理由）交给用户。
 
 - **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。一章派一个子代理时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
-- **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。
+- **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。做法见下面。
 - **表情**：微笑、大笑、难过、生气各一张，必须是同一个角色的图。没有合适的图就不加，会一直显示普通头像。
 - **逐句情绪**：决定播放时用哪张表情。`cast-lines` 里的 `emotion` 就是它；要改就在 `cast-lines-set` 的文件里给那句加上，`speaker` 照写：
 
@@ -404,6 +404,45 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
   - 不写 `emotion` 就不改，写 `none` 清掉。写回的句子都算用户改过，以后自动标注不会再动。表情不会每句都出，两次之间至少隔 10 秒。
 - **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。报幕归旁白；第二类先用 `audiobook rematch` 重新匹配；剩下的按前后文判断说话人。
 
+**补头像和表情图**
+
+1. 看谁还没有头像。`characters` 里每个角色都有 `lines`（台词数）和 `avatars`（已有的头像，空的就是没有）。按台词数从多到少做：
+
+   ```bash
+   fushi_cli tts-studio cast book:KEY --json
+   ```
+
+2. 列出书内插画，逐张打开 `path` 指的图片看是谁。`volumes` 列出同系列各卷，看别的卷加 `--volume book:另一卷`：
+
+   ```bash
+   fushi_cli tts-studio cast-images book:KEY --json
+   ```
+
+   靠图里的文字、前后正文和角色说明（发色、服装、年龄）确认身份。认不准就不设，记下来问用户。
+
+3. 设头像。`--crop` 是正方形裁剪框 `左,上,边长`，按原图像素（`width`、`height` 是原图尺寸），框住整张脸并留一点边；不给就取正中的方块：
+
+   ```bash
+   fushi_cli tts-studio cast-avatar book:KEY "角色名" --illustration 3 --crop 420,180,360
+   fushi_cli tts-studio cast-avatar book:KEY "角色名" --image "D:\cast\alice.png"
+   ```
+
+   - 设完打开返回的 `path` 看一眼裁得对不对，不对就换个框再设一次，会换掉同一起点的那张。
+   - 书属于某个系列时默认全系列都用；只用在这一本加 `--scope book`。
+   - 插画从它所在的卷和章起用，本机图片从本书开头起用。角色后来换了造型，就再设一张，用 `--start-volume`、`--start-section` 指定从哪里起用。只有一张时，前后都用它。
+
+4. 设表情图。表情是 `smile`（微笑）、`laugh`（大笑）、`sad`（难过）、`angry`（生气），播放时自动换上。取图的参数和头像一样；角色有几张头像时，用 `--avatar` 指明是哪一张（`cast` 里的 `avatar`）：
+
+   ```bash
+   fushi_cli tts-studio cast-mood book:KEY "角色名" smile --illustration 5 --crop 300,90,340
+   ```
+
+   表情图属于那一张头像，换头像后要重新设，所以先把头像定下来。
+
+5. 移除用 `cast-avatar-rm`（连同它的表情图）和 `cast-mood-rm`。经 MCP 或 `op call` 做的这些改动都可以撤销，换下来的图片保留 30 天。
+
+做完再看一遍 `cast`：`missing` 是 `true` 的头像图片文件丢了，要重新设。请用户打开书播放一段，确认头像和表情都对。导出的 `.fushi-audiobook` 会带上头像和表情图。
+
 ## MCP 对照
 
 | 命令 | 操作 id |
@@ -412,6 +451,9 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
 | `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
 | `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
+| `tts-studio cast-images` | `tts.studio.cast.illustrations` |
+| `tts-studio cast-avatar` / `cast-avatar-rm` | `tts.studio.cast.avatar.set` / `tts.studio.cast.avatar.remove` |
+| `tts-studio cast-mood` / `cast-mood-rm` | `tts.studio.cast.avatar.mood.set` / `tts.studio.cast.avatar.mood.remove` |
 | `tts-studio render` / `retry` / `cancel` | `tts.studio.render` / `tts.studio.retry` / `tts.studio.cancel` |
 | `voice-pack ls` / `add` / `edit` / `rm` | `tts.voice-pack.list` / `tts.voice-pack.add` / `tts.voice-pack.update` / `tts.voice-pack.delete` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |

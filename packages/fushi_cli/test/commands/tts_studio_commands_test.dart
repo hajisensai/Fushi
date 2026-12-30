@@ -44,6 +44,11 @@ void main() {
         TtsStudioOps.setVoice,
         TtsStudioOps.setLine,
         TtsStudioOps.setLines,
+        TtsStudioOps.illustrations,
+        TtsStudioOps.setAvatar,
+        TtsStudioOps.removeAvatar,
+        TtsStudioOps.setMood,
+        TtsStudioOps.removeMood,
       ],
     );
   });
@@ -68,6 +73,116 @@ void main() {
       () => _build('unvoiced', const <String>[_key, '--limit', '0']),
       _usageError(),
     );
+  });
+
+  test('头像与表情：图片转绝对路径，图片与插画二选一，表情名先验', () {
+    final CtlRequestSpec images = _build('cast-images', const <String>[
+      _key,
+      '--volume',
+      'book:v2',
+    ]);
+    expect(images.path, '$_path/cast/illustrations');
+    expect(images.query, <String, String>{'volume': 'book:v2'});
+
+    final CtlRequestSpec set = _build('cast-avatar', const <String>[
+      _key,
+      'アリス',
+      '--illustration',
+      '3',
+      '--crop',
+      '10,20,300',
+      '--start-section',
+      '4',
+      '--scope',
+      'book',
+    ]);
+    expect(set.method, 'POST');
+    final String avatars = '$_path/cast/avatars/${Uri.encodeComponent('アリス')}';
+    expect(set.path, avatars);
+    expect(set.body, <String, Object?>{
+      'illustration': 3,
+      'crop': '10,20,300',
+      'startSection': 4,
+      'scope': 'book',
+    });
+
+    final CtlRequestSpec mood = _build('cast-mood', const <String>[
+      _key,
+      'アリス',
+      'smile',
+      '--image',
+      'smile.png',
+      '--avatar',
+      '1.png',
+    ]);
+    expect((mood.method, mood.path), ('PUT', '$avatars/moods/smile'));
+    expect(mood.body, <String, Object?>{
+      'image': ctlAbsolutePath('smile.png'),
+      'avatar': '1.png',
+    });
+
+    final CtlRequestSpec remove = _build('cast-avatar-rm', const <String>[
+      _key,
+      'アリス',
+      '--avatar',
+      '1.png',
+    ]);
+    expect((remove.method, remove.path), ('DELETE', avatars));
+    expect(remove.query, <String, String>{'avatar': '1.png'});
+    expect(
+      _build('cast-mood-rm', const <String>[_key, 'アリス', 'sad']).path,
+      '$avatars/moods/sad',
+    );
+
+    for (final List<String> bad in <List<String>>[
+      <String>['cast-avatar', _key, 'A'],
+      <String>['cast-avatar', _key, 'A', '--image', 'a', '--illustration', '1'],
+      <String>['cast-mood', _key, 'A', 'happy', '--image', 'a'],
+    ]) {
+      expect(() => _build(bad.first, bad.sublist(1)), _usageError());
+    }
+  });
+
+  test('头像与插画的文字输出', () {
+    final String avatars = _group().find('cast-avatar')!.render!(
+      <String, Object?>{
+        'character': <String, Object?>{
+          'name': 'アリス',
+          'avatars': <Object?>[
+            <String, Object?>{
+              'avatar': '1.png',
+              'path': '/a/1.png',
+              'from': 'series',
+              'startVolume': 'book:v1',
+              'startSection': 2,
+              'moods': <String>['smile', 'sad'],
+            },
+            <String, Object?>{
+              'avatar': '2.png',
+              'missing': true,
+              'from': 'book',
+              'pendingVolume': '第2巻',
+              'startSection': 0,
+              'moods': <String>[],
+            },
+          ],
+        },
+      },
+    );
+    expect(avatars, contains('book:v1 第 2 章'));
+    expect(avatars, contains('smile sad'));
+    expect(avatars, contains('未导入：第2巻'));
+    final String images = _group().find('cast-images')!.render!(
+      <String, Object?>{
+        'illustrations': <Object?>[],
+        'volumes': <Object?>[
+          <String, Object?>{'volume': 'book:v1', 'title': '一'},
+          <String, Object?>{'volume': 'book:v2', 'title': '二'},
+        ],
+      },
+    );
+    expect(images, contains('没有能用的插画'));
+    expect(images, contains('book:v2'));
   });
 
   test('render：只带给出的选项；--yes 才带表态参数 confirm', () {

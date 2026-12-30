@@ -965,6 +965,30 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "tts.studio.cast.avatar.mood.remove": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.mood.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.remove": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.avatar.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "tts.studio.cast.line.set": {
     "empty": "superseded",
     "snapshot": "superseded",

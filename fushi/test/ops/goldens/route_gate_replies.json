@@ -58,6 +58,11 @@
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
   },
+  "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
   "DELETE /api/admin/tts/voice-packs/:id": {
     "modulesOff": "422 rejected 书架与漫画模块都已在设置里关闭",
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
@@ -360,6 +365,10 @@
     "both": "422 rejected 书架模块已在设置里关闭"
   },
   "GET /api/admin/tts/studio/books/:key/cast": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
+  "GET /api/admin/tts/studio/books/:key/cast/illustrations": {
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "both": "422 rejected 书架模块已在设置里关闭"
   },
@@ -970,6 +979,11 @@
     "both": "422 rejected 书架模块已在设置里关闭"
   },
   "POST /api/admin/tts/studio/books/:key/cast/annotate/cancel": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/studio/books/:key/cast/avatars/:name": {
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 书架模块已在设置里关闭"

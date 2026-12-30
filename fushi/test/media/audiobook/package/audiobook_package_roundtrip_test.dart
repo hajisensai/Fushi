@@ -257,6 +257,8 @@ void main() {
       ..createSync(recursive: true);
     File(p.join(avatars.path, '1.png')).writeAsBytesSync(_png(8));
     File(p.join(avatars.path, '2.png')).writeAsBytesSync(_png(16));
+    File(p.join(avatars.path, '2.png.smile.png')).writeAsBytesSync(_png(12));
+    File(p.join(avatars.path, '2.png.sad.png')).writeAsStringSync('坏图');
     await seriesCastStoreFor(source).update(
       '$kSeriesKeyCollectionPrefix$collection',
       (SeriesCastProfile profile) {
@@ -408,7 +410,14 @@ void main() {
     ).load(seriesKey);
     expect(series.voices.byCharacter['太郎'], 'voice-taro');
     expect(series.voices.avatars['太郎']!.single.origin!.title, '第一卷');
-    expect(avatarFiles(), hasLength(2));
+    // 表情图跟着头像改名；坏图不进包。
+    expect(avatarFiles(), hasLength(3));
+    expect(
+      File(
+        p.join(ttsCastAvatarDirFor(target).path, '${melos.file}.smile.png'),
+      ).readAsBytesSync(),
+      _png(12),
+    );
     expect(
       target.rules
           .load(TtsTextRuleKind.pronunciation)

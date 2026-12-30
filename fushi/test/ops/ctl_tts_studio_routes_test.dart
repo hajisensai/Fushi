@@ -37,6 +37,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/real_until.dart';
+import 'package:image/image.dart' as img;
+import 'package:fushi_engine/tts/cast/cast_avatar.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 
 /// 有声书制作台（小说）的操作：`tts.studio.*`（声明 [TtsStudioOps]，实现
 /// `ctl_tts_studio_routes.dart`，判据与发起入口和制作台页面共用
@@ -257,6 +261,17 @@ void main() {
   /// 非空 = 选角表从磁盘读，书属于这个系列（空串 = 不属于任何系列）。
   late String? series;
 
+  /// 一张 [width]×[height] 的图，返回绝对路径。
+  String picture(String name, int width, int height) {
+    final File file = File(p.join(tmp.path, name));
+    if (!file.existsSync()) {
+      file.writeAsBytesSync(
+        img.encodePng(img.Image(width: width, height: height)),
+      );
+    }
+    return file.path;
+  }
+
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
     tmp = Directory.systemTemp.createTempSync('tts_studio_ops');
@@ -287,7 +302,7 @@ void main() {
       ),
       queue: () => queue,
       bookRow: (String bookKey) async => switch (bookKey) {
-        'b1' || 'gone' => _row(bookKey, 'epub'),
+        'b1' || 'b2' || 'gone' => _row(bookKey, 'epub'),
         'm1' => _row(bookKey, 'manga'),
         _ => null,
       },
@@ -313,6 +328,20 @@ void main() {
       seriesStore: () => seriesStore,
       annotateTasks: () => tasks,
       aiAssigned: () => aiAssigned,
+      avatarDir: () => Directory(p.join(tmp.path, 'avatars')),
+      volumes: (String bookKey, SeriesCastProfile? profile) async =>
+          <TtsCastVolume>[
+            (bookKey: 'b1', title: 'One'),
+            if (profile != null) (bookKey: 'b2', title: 'Two'),
+          ],
+      illustrations: (String bookKey) async => <TtsCastBookImage>[
+        (
+          path: picture('$bookKey.png', 40, 60),
+          section: 2,
+          width: 40,
+          height: 60,
+        ),
+      ],
     );
     ops = buildTtsStudioOpsFor(
       OpDescribeKit(OpContext(ref: _UnusedRef())),
@@ -353,6 +382,9 @@ void main() {
       kTtsRenderOnlineConcurrencyChoices,
     );
     expect(TtsStudioOps.maxSentenceGapMs, kTtsRenderMaxSentenceGapMs);
+    expect(TtsStudioOps.moods, <String>[
+      for (final BookMood m in BookMood.values) m.name,
+    ]);
   });
 
   test('voices：在线 / 可用 / 缺什么', () async {
@@ -1217,6 +1249,317 @@ void main() {
     );
     expect((await undo.revert(clear.receipt)).status, OpUndoStatus.superseded);
     expect(await emotions(), <String, Object?>{'1:0': 'sadness'});
+  });
+
+  group('角色头像', () {
+    Directory avatarDir() => Directory(p.join(tmp.path, 'avatars'));
+    Set<String> files() => avatarDir().existsSync()
+        ? <String>{
+            for (final FileSystemEntity e in avatarDir().listSync())
+              p.basename(e.path),
+          }
+        : <String>{};
+    final String avatars = _path('b1', '/cast/avatars/Alice');
+
+    Future<({Map<Object?, Object?> result, Map<String, Object?> receipt})> set(
+      Map<String, Object?> body,
+    ) => edit(TtsStudioOps.setAvatar, 'POST', avatars, body);
+
+    List<Map<Object?, Object?>> listed(Map<Object?, Object?> result) =>
+        ((result['character']! as Map<Object?, Object?>)['avatars']!
+                as List<Object?>)
+            .cast<Map<Object?, Object?>>();
+
+    // 'tts.studio.cast.illustrations'
+    test('illustrations：编号、尺寸、章，能看同系列别的卷；不在系列里 404', () async {
+      series = 's1';
+      final Map<Object?, Object?> r =
+          await _call(
+                routes,
+                'GET',
+                _path('b1', '/cast/illustrations'),
+                query: const <String, String>{'volume': 'book:b2'},
+              )
+              as Map<Object?, Object?>;
+      expect(r['volume'], 'book:b2');
+      expect(r['volumes'], hasLength(2));
+      expect(r['illustrations'], <Map<String, Object?>>[
+        <String, Object?>{
+          'illustration': 1,
+          'path': p.join(tmp.path, 'b2.png'),
+          'section': 2,
+          'width': 40,
+          'height': 60,
+        },
+      ]);
+      await expectLater(
+        () => _call(
+          routes,
+          'GET',
+          _path('b1', '/cast/illustrations'),
+          query: const <String, String>{'volume': 'book:zz'},
+        ),
+        _failure(404),
+      );
+    });
+
+    // 'tts.studio.cast.avatar.set'
+    test('avatar.set：插画写进系列、从它的卷章起用；cast 列得出；撤销删掉记录与图片', () async {
+      series = 's1';
+      await seedCast();
+      final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+          await set(<String, Object?>{'illustration': 1, 'volume': 'book:b2'});
+      expect(r.result['scope'], 'series');
+      final String name = r.result['avatar']! as String;
+      expect((await seriesStore.load('s1')).voices.avatars, <String, Object?>{
+        'Alice': <CastAvatar>[CastAvatar(file: name, book: 'b2', section: 2)],
+      });
+      final Map<Object?, Object?> cast =
+          await _call(routes, 'GET', _path('b1', '/cast'))
+              as Map<Object?, Object?>;
+      final Map<Object?, Object?> alice =
+          (cast['characters']! as List<Object?>).single!
+              as Map<Object?, Object?>;
+      expect(alice['avatars'], <Map<String, Object?>>[
+        <String, Object?>{
+          'avatar': name,
+          'path': p.join(avatarDir().path, name),
+          'from': 'series',
+          'startVolume': 'book:b2',
+          'startSection': 2,
+          'moods': <String>[],
+        },
+      ]);
+      expect(cast['narrator'], containsPair('avatars', isEmpty));
+
+      final OpUndo undo = opOf(TtsStudioOps.setAvatar).undo!;
+      expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+      expect((await seriesStore.load('s1')).voices.avatars, isEmpty);
+      expect(files(), isEmpty);
+    });
+
+    test('avatar.set：换掉同一起点的，旧图与表情图移进备份，撤销原样放回；之后又改过 → superseded', () async {
+      series = '';
+      await seedCast();
+      final String image = picture('face.png', 30, 30);
+      final Map<Object?, Object?> first = (await set(<String, Object?>{
+        'image': image,
+      })).result;
+      final String a = first['avatar']! as String;
+      expect(first['scope'], 'book');
+      expect(listed(first).single, containsPair('startSection', 0));
+      await edit(
+        TtsStudioOps.setMood,
+        'PUT',
+        '$avatars/moods/smile',
+        <String, Object?>{'image': image},
+      );
+      final Set<String> before = files();
+      expect(before, <String>{a, '$a.smile.png'});
+      final Map<String, Object?> castBefore = (await castStore.load(
+        'b1',
+      )).toJson();
+
+      final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+          await set(<String, Object?>{'image': image, 'crop': '5,5,20'});
+      final String b = r.result['avatar']! as String;
+      expect(files(), <String>{b});
+      expect(
+        img
+            .decodePng(File(p.join(avatarDir().path, b)).readAsBytesSync())!
+            .width,
+        20,
+      );
+      final OpUndo undo = opOf(TtsStudioOps.setAvatar).undo!;
+
+      // 之后给新头像加了表情图：不能把它一起撤掉。
+      final Map<String, Object?> mood = (await edit(
+        TtsStudioOps.setMood,
+        'PUT',
+        '$avatars/moods/sad',
+        <String, Object?>{'image': image},
+      )).receipt;
+      expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
+      expect(
+        (await opOf(TtsStudioOps.setMood).undo!.revert(mood)).status,
+        OpUndoStatus.done,
+      );
+
+      // 记录之后又被改过：不覆盖，也不把旧图留在头像目录里。
+      const CastAvatar other = CastAvatar(
+        file: 'x.png',
+        book: 'b1',
+        section: 1,
+      );
+      await castStore.update(
+        'b1',
+        (TtsCast c) => addCastAvatar(c.avatars, 'Alice', other),
+      );
+      expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
+      expect(files(), <String>{b});
+      await castStore.update(
+        'b1',
+        (TtsCast c) => removeCastAvatar(c.avatars, 'Alice', other),
+      );
+
+      expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+      expect(files(), before);
+      expect((await castStore.load('b1')).toJson(), castBefore);
+    });
+
+    test('avatar.set：参数不对、图片读不出、正在标注 → 拒绝，不留图片', () async {
+      series = '';
+      await seedCast();
+      final String image = picture('face.png', 30, 30);
+      final File text = File(p.join(tmp.path, 'a.txt'))..writeAsStringSync('x');
+      for (final (Map<String, Object?> body, int status)
+          in <(Map<String, Object?>, int)>[
+            (<String, Object?>{}, 400),
+            (<String, Object?>{'image': image, 'illustration': 1}, 400),
+            (<String, Object?>{'image': 'face.png'}, 400),
+            (<String, Object?>{'image': '$image.none'}, 404),
+            (<String, Object?>{'image': text.path}, 422),
+            (<String, Object?>{'image': image, 'crop': '20,20,20'}, 400),
+            (<String, Object?>{'image': image, 'crop': 'left'}, 400),
+            (<String, Object?>{'image': image, 'startSection': 3}, 400),
+            (<String, Object?>{'image': image, 'startVolume': 'book:b2'}, 404),
+            (<String, Object?>{'image': image, 'scope': 'series'}, 422),
+            (<String, Object?>{'illustration': 2}, 404),
+          ]) {
+        await expectLater(
+          () => _call(routes, 'POST', avatars, body: body),
+          _failure(status),
+          reason: '$body',
+        );
+      }
+      await runTtsCastAiEdit('b1', () async {
+        await expectLater(
+          () => _call(
+            routes,
+            'POST',
+            avatars,
+            body: <String, Object?>{'image': image},
+          ),
+          _failure(409, kTtsCastEditingCode),
+        );
+      });
+      series = 's1';
+      await expectLater(
+        () => _call(
+          routes,
+          'POST',
+          avatars,
+          body: <String, Object?>{
+            'image': image,
+            'scope': 'book',
+            'startVolume': 'book:b2',
+          },
+        ),
+        _failure(400),
+      );
+      expect(files(), isEmpty);
+    });
+
+    // 'tts.studio.cast.avatar.remove'
+    test('avatar.remove：多张要指明；撤销连表情图一起放回；备份过期清掉 → superseded', () async {
+      series = 's1';
+      await seedCast();
+      final String image = picture('face.png', 30, 30);
+      final String a =
+          (await set(<String, Object?>{'image': image})).result['avatar']!
+              as String;
+      final String b =
+          (await set(<String, Object?>{
+                'image': image,
+                'scope': 'book',
+                'startSection': 1,
+              })).result['avatar']!
+              as String;
+      await edit(
+        TtsStudioOps.setMood,
+        'PUT',
+        '$avatars/moods/angry',
+        <String, Object?>{'image': image, 'avatar': a},
+      );
+      final Set<String> before = files();
+      await expectLater(() => _call(routes, 'DELETE', avatars), _failure(400));
+      Future<({Map<Object?, Object?> result, Map<String, Object?> receipt})>
+      remove(String avatar) => edit(
+        TtsStudioOps.removeAvatar,
+        'DELETE',
+        avatars,
+        <String, Object?>{'avatar': avatar},
+      );
+      final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+          await remove(a);
+      expect(listed(r.result).single, containsPair('avatar', b));
+      expect(files(), <String>{b});
+      expect((await seriesStore.load('s1')).voices.avatars, isEmpty);
+      final OpUndo undo = opOf(TtsStudioOps.removeAvatar).undo!;
+      expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+      expect(files(), before);
+      expect(
+        (await seriesStore.load('s1')).voices.avatars['Alice']!.single.file,
+        a,
+      );
+
+      final Map<String, Object?> again = (await remove(b)).receipt;
+      Directory(p.join(tmp.path, 'avatar_undo')).deleteSync(recursive: true);
+      expect((await undo.revert(again)).status, OpUndoStatus.superseded);
+      expect((await castStore.load('b1')).avatars, isEmpty);
+      await expectLater(() => remove(b), _failure(404));
+    });
+
+    // 'tts.studio.cast.avatar.mood.set' / 'tts.studio.cast.avatar.mood.remove'
+    test('mood：换 / 移除都能撤销回原来那张；之后又换过 → superseded', () async {
+      series = '';
+      await seedCast();
+      await expectLater(
+        () => _call(routes, 'DELETE', '$avatars/moods/smile'),
+        _failure(404),
+      );
+      final String a =
+          (await set(<String, Object?>{
+                'image': picture('face.png', 30, 30),
+              })).result['avatar']!
+              as String;
+      final File smile = File(p.join(avatarDir().path, '$a.smile.png'));
+      Future<({Map<Object?, Object?> result, Map<String, Object?> receipt})>
+      mood(int size) => edit(
+        TtsStudioOps.setMood,
+        'PUT',
+        '$avatars/moods/smile',
+        <String, Object?>{'image': picture('m$size.png', size, size)},
+      );
+      final Map<String, Object?> first = (await mood(10)).receipt;
+      final List<int> ten = smile.readAsBytesSync();
+      final ({Map<Object?, Object?> result, Map<String, Object?> receipt})
+      second = await mood(20);
+      expect(listed(second.result).single['moods'], <String>['smile']);
+      final OpUndo undo = opOf(TtsStudioOps.setMood).undo!;
+      expect((await undo.revert(first)).status, OpUndoStatus.superseded);
+      expect((await undo.revert(second.receipt)).status, OpUndoStatus.done);
+      expect(smile.readAsBytesSync(), ten);
+
+      final ({Map<Object?, Object?> result, Map<String, Object?> receipt})
+      removed = await edit(
+        TtsStudioOps.removeMood,
+        'DELETE',
+        '$avatars/moods/smile',
+        const <String, Object?>{},
+      );
+      expect(smile.existsSync(), isFalse);
+      expect(listed(removed.result).single['moods'], isEmpty);
+      expect(
+        (await opOf(
+          TtsStudioOps.removeMood,
+        ).undo!.revert(removed.receipt)).status,
+        OpUndoStatus.done,
+      );
+      expect(smile.readAsBytesSync(), ten);
+      expect((await undo.revert(first)).status, OpUndoStatus.done);
+      expect(smile.existsSync(), isFalse);
+    });
   });
 
   test('默认声音：上一次 / 当前选中 → 当前朗读声音 → 第一个', () {
