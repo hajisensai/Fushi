@@ -260,7 +260,10 @@ ThemeData buildFushiThemeData({
     // 不是从触点扩散的墨水圈。一处主题改动把页面里残留的 InkWell（自绘卡片、
     // 行）一起收掉；按下的 highlight 改成极淡的 Apple 中性填充（tertiaryFill
     // 的一半），不再是 MD3 的 12% 前景色叠层。
-    splashFactory: eink || appleDesign ? NoSplash.splashFactory : null,
+    //
+    // Fushi 也不要水波：列表行、菜单项按下整行变亮；按钮的光由 FushiElasticPress
+    // 给（mochi 的口径，见 fushi_press_glow.dart）。
+    splashFactory: NoSplash.splashFactory,
     // E-ink：NoSplash 只去掉扩散水波，InkWell 的 hover（4% alpha）/ 按下
     // highlight（12% alpha）叠层照画——都是墨水屏上的抖动灰，且每次 hover
     // 进出都是一次局部刷新。按下反馈交给各组件自己的反色/描边，这里归零。
@@ -269,8 +272,11 @@ ThemeData buildFushiThemeData({
     highlightColor: eink
         ? Colors.transparent
         : appleColors?.tertiaryFill.withValues(
-            alpha: appleColors.tertiaryFill.a / 2,
-          ),
+                alpha: appleColors.tertiaryFill.a / 2,
+              ) ??
+              cs.onSurface.withValues(
+                alpha: cs.brightness == Brightness.dark ? 0.12 : 0.08,
+              ),
     extensions: <ThemeExtension<dynamic>>[
       FushiEinkTheme(eink),
       FushiGlassTheme(glass, glassDesign: glassDesign && !eink),
@@ -717,13 +723,13 @@ ThemeData buildFushiThemeData({
     chipTheme: ChipThemeData(
       shape: const StadiumBorder(),
       side: eink ? BorderSide(color: cs.outlineVariant) : BorderSide.none,
-      backgroundColor: eink ? null : cs.surfaceContainerHigh,
+      backgroundColor: eink ? null : fushiChipFill(cs),
       // E-ink：同一个塌缩——`secondaryContainer` 等于页面底色，`showCheckmark`
       // 又关掉了 M3 唯一的形状信号，选中与未选中的 chip 逐像素相同（字体库那
       // 排「用途」FilterChip 就栽在这）。反色填充 + 配对 label 色补回信号；
       // labelStyle 必须从 `labelLarge` 派生，直接给裸 TextStyle 会把 chip 的
       // 字号字族一起替换掉。
-      selectedColor: eink ? cs.onSurface : cs.secondaryContainer,
+      selectedColor: eink ? cs.onSurface : cs.primary,
       labelStyle: eink
           ? (tt.labelLarge ?? const TextStyle()).copyWith(
               color: WidgetStateColor.resolveWith(
@@ -733,19 +739,19 @@ ThemeData buildFushiThemeData({
                     : cs.onSurface,
               ),
             )
-          // MD3：14 号 w500，未选中 onSurfaceVariant、选中
-          // onSecondaryContainer（与选中底 secondaryContainer 配对）。
+          // 14 号 w500，未选中 onSurfaceVariant、选中 onPrimary（与选中底 primary
+          // 配对）。
           : (tt.labelLarge ?? const TextStyle()).copyWith(
               fontSize: 14,
               fontWeight: FontWeight.w500,
               color: WidgetStateColor.resolveWith(
                 (Set<WidgetState> states) =>
                     states.contains(WidgetState.selected)
-                    ? cs.onSecondaryContainer
+                    ? cs.onPrimary
                     : cs.onSurfaceVariant,
               ),
             ),
-      checkmarkColor: eink ? null : cs.onSecondaryContainer,
+      checkmarkColor: eink ? null : cs.onPrimary,
       deleteIconColor: eink ? null : cs.onSurfaceVariant,
       // 全局不画对勾：ChoiceChip 是单选、靠填充表达选中；多选的 FilterChip
       // 由 FushiFilterChip 包装显式打开对勾（MD3 filter chip 规范）。
@@ -918,6 +924,14 @@ WidgetStateProperty<Color?> _fushiSoftStateLayer(ColorScheme cs) {
     return opacity == 0 ? null : base.withValues(alpha: opacity);
   });
 }
+
+/// Fushi 标签 chip 未选中的底：页面色上叠一层中性灰（深色 18%，浅色 10%）。
+Color fushiChipFill(ColorScheme cs) => Color.alphaBlend(
+  cs.onSurfaceVariant.withValues(
+    alpha: cs.brightness == Brightness.dark ? 0.18 : 0.10,
+  ),
+  cs.surface,
+);
 
 /// Apple 设计系统兜底的菜单面板（裸 [MenuAnchor] / [DropdownMenu] 等没走
 /// `showFushiMenu` 的残留调用点）：macOS 26 / iOS 26 菜单的小圆角浮层——
