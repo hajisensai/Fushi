@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Тон",
   "manga_audio_line_emotion_synth_hint": "Эмоция применяется при озвучивании реплики: голоса с управлением эмоциями используют её напрямую, остальные меняют скорость, высоту и громкость",
   "manga_audio_line_intensity": "Интенсивность тона",
-  "manga_audio_line_intensity_hint": "0–100; оставьте пустым, чтобы не задавать",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Тип реплики",
   "manga_audio_line_move_down": "Сдвинуть позже",
   "manga_audio_line_move_up": "Сдвинуть раньше",

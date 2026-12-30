@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "น้ำเสียง",
   "manga_audio_line_emotion_synth_hint": "อารมณ์จะถูกใช้เมื่อพากย์บรรทัด: เสียงที่ควบคุมอารมณ์ได้จะใช้โดยตรง เสียงอื่นจะปรับความเร็ว ระดับเสียง และความดัง",
   "manga_audio_line_intensity": "ความเข้มของน้ำเสียง",
-  "manga_audio_line_intensity_hint": "0–100 เว้นว่างไว้หากไม่ระบุ",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "ประเภทบรรทัด",
   "manga_audio_line_move_down": "เลื่อนไปทีหลัง",
   "manga_audio_line_move_up": "เลื่อนมาก่อน",

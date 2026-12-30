@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "トーン",
   "manga_audio_line_emotion_synth_hint": "合成時に感情を反映します：感情を指定できる声はそのまま使い、それ以外の声は話速・音高・音量で表現します",
   "manga_audio_line_intensity": "トーンの強さ",
-  "manga_audio_line_intensity_hint": "0～100。空欄で未指定",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "台詞の種類",
   "manga_audio_line_move_down": "後ろへ移動",
   "manga_audio_line_move_up": "前へ移動",

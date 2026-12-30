@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Tone",
   "manga_audio_line_emotion_synth_hint": "Emotion is used when the line is voiced: voices with an emotion control use it directly, others adjust speed, pitch and volume",
   "manga_audio_line_intensity": "Tone intensity",
-  "manga_audio_line_intensity_hint": "0–100; leave empty for unspecified",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Line type",
   "manga_audio_line_move_down": "Move later",
   "manga_audio_line_move_up": "Move earlier",

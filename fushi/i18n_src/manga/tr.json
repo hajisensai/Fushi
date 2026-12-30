@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Ton",
   "manga_audio_line_emotion_synth_hint": "Duygu, satır seslendirilirken kullanılır: duygu denetimi olan sesler bunu doğrudan kullanır, diğerleri hızı, perdeyi ve ses düzeyini ayarlar",
   "manga_audio_line_intensity": "Ton yoğunluğu",
-  "manga_audio_line_intensity_hint": "0–100; belirtilmemiş için boş bırakın",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Replik türü",
   "manga_audio_line_move_down": "Daha sonraya taşı",
   "manga_audio_line_move_up": "Daha öncesine taşı",
