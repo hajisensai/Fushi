@@ -101,6 +101,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
             'proposals': r.proposals,
             'requests': r.requests,
             if (r.error != null) 'error': r.error,
+            if (r.handedOver.isNotEmpty) 'handedOver': r.handedOver.toList(),
           },
           failed: r.status == LibraryOrganizeStatus.failed && r.changes == 0,
           partial: r.status == LibraryOrganizeStatus.failed,

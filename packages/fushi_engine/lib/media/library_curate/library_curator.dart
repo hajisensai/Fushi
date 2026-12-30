@@ -16,7 +16,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:fushi_cli/fushi_cli.dart' show AiCallContext, AiPendingLog;
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, AiPendingItem, AiPendingLog;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:drift/drift.dart' show QueryRow, Variable;
@@ -43,9 +44,9 @@ import 'package:fushi_engine/media/collections/book_series_key.dart'
         parseBookSeriesKey;
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart'
-    show LibraryOrganizeFacts;
+    show LibraryOrganizeFacts, OrganizeEntry;
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart'
-    show chunkOrganizeEntries;
+    show chunkOrganizeEntries, organizeEntryRef;
 import 'package:fushi_engine/media/library_curate/library_curate_run.dart';
 import 'package:fushi_engine/media/links/work_graph.dart';
 import 'package:fushi_engine/media/links/work_graph_loader.dart';
@@ -138,6 +139,9 @@ abstract interface class LibraryCurateFacts {
     CollectionShelfDomain domain,
     int? sinceMs,
   );
+
+  /// [domain] 里自动整理会看的全部条目（成员行键）。
+  Future<Set<String>> organizeEntries(CollectionShelfDomain domain);
 
   /// 对 [only]（null = 全域）跑 AI 整理大约要几次请求（= 分块数）。
   Future<int> organizeRequestEstimate(
@@ -526,17 +530,58 @@ class LibraryCurator {
   /// 最近几趟交给外部 AI 判断的项（只在内存里：只有发起那一趟的外部 AI 要用）。
   final Map<int, AiPendingLog> _aiPending = <int, AiPendingLog>{};
 
-  /// [runId] 那一趟交给外部 AI 判断的项；没有 = 空。
-  List<Map<String, Object?>> aiPendingOf(int runId) =>
-      _aiPending[runId]?.toJson() ?? const <Map<String, Object?>>[];
+  /// 最近几趟交给外部 AI 判断的项，旧的在前（状态操作用）。
+  Iterable<AiPendingLog> get aiPendingLogs => _aiPending.values;
 
-  void _keepAiPending(int runId) {
+  void _keepAiPending(LibraryCurateRun run) {
     final AiCallContext? context = AiCallContext.current;
     if (context == null || !context.origin.isExternalAi) return;
-    _aiPending[runId] = context.pending;
+    _aiPending[run.id] = context.pending;
     while (_aiPending.length > 5) {
       _aiPending.remove(_aiPending.keys.first);
     }
+    context.pending.listen((
+      AiPendingItem item,
+      Set<String> keys, {
+      required bool open,
+    }) {
+      unawaited(_settleAnswered(item, keys, open: open));
+    });
+  }
+
+  /// 外部 AI 答了 [keys]（写回了，或说了保持原样）。「放着不动」也是结论、库里又看不
+  /// 出来的两处记进状态，下一趟不再问：合集归属记进那一阶段的进度（全都答完，下一趟就
+  /// 推进水位），摆放记「看过了，没问题」。其余（作品身份、书、游戏、关联）写回之后就不
+  /// 再是待办，没写回的照旧待办，不用记。
+  Future<void> _settleAnswered(
+    AiPendingItem item,
+    Set<String> keys, {
+    required bool open,
+  }) async {
+    final Object? subject = item.input['subject'];
+    if (subject is! Map) return;
+    final Set<String> Function(LibraryCurateState state) settledIn;
+    final Set<String> marks;
+    if (item.feature == AiFeature.libraryOrganize.storageKey) {
+      final LibraryCurateStage? stage = _organizeDomains.entries
+          .where((e) => e.value.name == subject['domain'])
+          .firstOrNull
+          ?.key;
+      if (stage == null) return;
+      settledIn = (LibraryCurateState state) =>
+          state.progress.putIfAbsent(stage.wire, () => <String>{});
+      marks = keys;
+    } else if (item.feature == AiFeature.videoIdentify.storageKey &&
+        subject['files'] is Map) {
+      settledIn = (LibraryCurateState state) => state.seen;
+      marks = <String>{for (final String uid in keys) 'structure.ok:$uid'};
+    } else {
+      return;
+    }
+    await _withState((LibraryCurateState state) {
+      final Set<String> settled = settledIn(state);
+      open ? settled.removeAll(marks) : settled.addAll(marks);
+    });
   }
 
   /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
@@ -595,7 +640,7 @@ class LibraryCurator {
       state.upsertRun(run);
       return (state, run, blocked);
     });
-    _keepAiPending(run.id);
+    _keepAiPending(run);
     onStarted?.call(run);
     final _RunContext ctx = _RunContext(
       run: run,
@@ -788,6 +833,35 @@ class LibraryCurator {
 
   // ── ①② 合集归属 ──────────────────────────────────────────────────────
 
+  static const Map<LibraryCurateStage, CollectionShelfDomain> _organizeDomains =
+      <LibraryCurateStage, CollectionShelfDomain>{
+        LibraryCurateStage.organizeBooks: CollectionShelfDomain.books,
+        LibraryCurateStage.organizeManga: CollectionShelfDomain.manga,
+        LibraryCurateStage.organizeVideo: CollectionShelfDomain.video,
+        LibraryCurateStage.organizeGames: CollectionShelfDomain.games,
+      };
+
+  /// 这一阶段还要看的条目（成员行键）；null = 全库。上次交给外部 AI、它已经给了结论的
+  /// （[_settleAnswered]）不再看；用户点名全库重跑的照看。
+  Future<Set<String>?> _organizeScope(
+    LibraryCurateStage stage,
+    CollectionShelfDomain domain,
+    LibraryCurateState state, {
+    required bool full,
+  }) async {
+    if (full) return null;
+    final Set<String>? only = await facts.organizeEntriesSince(
+      domain,
+      state.watermarks[stage.wire],
+    );
+    final Set<String> answered = <String>{...?state.progress[stage.wire]};
+    if (answered.isEmpty) return only;
+    return <String>{
+      for (final String key in only ?? await facts.organizeEntries(domain))
+        if (!answered.contains(organizeEntryRef(key))) key,
+    };
+  }
+
   Future<LibraryCurateStageResult> _organize(
     LibraryCurateStage stage,
     CollectionShelfDomain domain,
@@ -800,9 +874,11 @@ class LibraryCurator {
         error: 'unavailable',
       );
     }
-    final Set<String>? only = await facts.organizeEntriesSince(
+    final Set<String>? only = await _organizeScope(
+      stage,
       domain,
-      _since(stage, ctx),
+      ctx.state,
+      full: ctx.run.full,
     );
     if (only != null && only.isEmpty) {
       return LibraryCurateStageResult(
@@ -874,11 +950,15 @@ class LibraryCurator {
       );
     }
     final String status = '${data['status']}';
+    // 交给外部 AI 的条目还没有结论：不是做完，水位留着。
+    final bool handedOver = _strings(data['handedOver']).isNotEmpty;
     return LibraryCurateStageResult(
       stage: stage,
       status: switch (status) {
         'done' when capped == null => LibraryCurateStageStatus.done,
-        'done' || 'noProvider' => LibraryCurateStageStatus.partial,
+        'done' ||
+        'noProvider' ||
+        'handedOver' => LibraryCurateStageStatus.partial,
         'cancelled' => LibraryCurateStageStatus.cancelled,
         _ => LibraryCurateStageStatus.failed,
       },
@@ -886,7 +966,9 @@ class LibraryCurator {
       pending: proposals,
       requests: requests,
       error: switch (status) {
-        'done' || 'noProvider' => capped,
+        'done' ||
+        'noProvider' ||
+        'handedOver' => handedOver ? kAiHandedToAgentCode : capped,
         _ => data['error'] as String? ?? status,
       },
       note: capped == null ? null : 'rules_only',
@@ -1495,6 +1577,22 @@ class LibraryCurator {
           e.key: e.value['uid'],
       },
     },
+    keys: <String>{
+      for (final Map<String, Object?> file in byKey.values) '${file['uid']}',
+    },
+    answeredBy: (String op, Map<String, Object?> args) => switch (op) {
+      LibraryCurateOps.videoWorkRegroup when args['items'] is List => <String>[
+        for (final Object? uid in args['items']! as List<Object?>) '$uid',
+      ],
+      LibraryCurateOps.videoWorkIdentify => <String>[
+        '${args['id']}'.replaceFirst('book:', ''),
+      ],
+      LibraryCurateOps.videoEpisodePin => <String>['${args['uid']}'],
+      _ => const <String>[],
+    },
+    note:
+        'A file that is a real special belongs where it is: tell '
+        'ai.pending.done.',
     writeBack: const <Map<String, Object?>>[
       <String, Object?>{
         'op': LibraryCurateOps.videoWorkRegroup,
@@ -1541,6 +1639,15 @@ class LibraryCurator {
           },
       ],
     },
+    keys: <String>{unit.id},
+    // 一卷写回了 = 这一份的身份定了。
+    answeredBy: (String op, Map<String, Object?> args) =>
+        op == LibraryCurateOps.bookScrapeApply &&
+            unit.volumes.any(
+              (LibraryCurateBookVolume v) => v.shelfKey == args['key'],
+            )
+        ? <String>[unit.id]
+        : const <String>[],
     writeBack: const <Map<String, Object?>>[
       <String, Object?>{
         'op': LibraryCurateOps.bookScrapeApply,
@@ -1556,6 +1663,11 @@ class LibraryCurator {
 
   static AiAskTarget gameAskTarget(LibraryCurateGameUnit game) => AiAskTarget(
     subject: <String, Object?>{'id': game.id, 'title': game.title},
+    keys: <String>{game.id},
+    answeredBy: (String op, Map<String, Object?> args) =>
+        op == LibraryCurateOps.gameScrapeApply
+        ? <String>['${args['id']}']
+        : const <String>[],
     writeBack: <Map<String, Object?>>[
       <String, Object?>{
         'op': LibraryCurateOps.gameScrapeApply,
@@ -2297,6 +2409,7 @@ class LibraryCurator {
     int pending = 0;
     int requests = 0;
     bool incomplete = false;
+    bool handed = false;
     int processed = 0;
     for (int i = 0; i < endpoints.length; i += limits.linkBatchSize) {
       if (ctx.isCancelled()) {
@@ -2354,8 +2467,13 @@ class LibraryCurator {
           '$f',
       };
       if (failed.isNotEmpty) incomplete = true;
+      // 有候选交给了外部 AI 的端点没有结论：不记进度，写回之后（那一对有了行）下一趟
+      // 再看就没有要问的了。
+      final Set<String> handedOver = _strings(data['handedOver']);
       for (final String e in batch) {
-        if (failed.contains(e)) {
+        if (handedOver.contains(e)) {
+          handed = incomplete = true;
+        } else if (failed.contains(e)) {
           ctx.defer('links:$e');
         } else {
           progress.add(e);
@@ -2374,7 +2492,9 @@ class LibraryCurator {
       changes: changes,
       pending: pending,
       requests: requests,
-      error: _incompleteError(ctx, incomplete),
+      error:
+          _incompleteError(ctx, incomplete) ??
+          (handed ? kAiHandedToAgentCode : null),
     );
   }
 
@@ -2424,15 +2544,20 @@ class LibraryCurator {
     final Map<String, Object?> data = _map(r.data);
     ctx.stopAiOnCode(data['aiError']);
     final bool aiSkipped = ctx.ai.mediaLinks && (!useAi || !ctx.aiOn);
+    final bool handedOver = _strings(data['handedOver']).isNotEmpty;
     return LibraryCurateStageResult(
       stage: stage,
-      status: aiSkipped
+      status: aiSkipped || handedOver
           ? LibraryCurateStageStatus.partial
           : LibraryCurateStageStatus.done,
       changes: _int(data['applied']),
       pending: _int(data['suggested']),
       requests: _int(data['requests']),
-      error: aiSkipped ? (ctx.aiStopped ?? 'request_cap') : null,
+      error: aiSkipped
+          ? (ctx.aiStopped ?? 'request_cap')
+          : handedOver
+          ? kAiHandedToAgentCode
+          : null,
       note: useAi ? null : 'rules_only',
     );
   }
@@ -2487,17 +2612,17 @@ class LibraryCurator {
     int? since(LibraryCurateStage s) => full ? null : state.watermarks[s.wire];
     final Map<LibraryCurateStage, int> requests = <LibraryCurateStage, int>{};
     final Map<LibraryCurateStage, int> items = <LibraryCurateStage, int>{};
-    for (final (LibraryCurateStage stage, CollectionShelfDomain domain)
-        in const <(LibraryCurateStage, CollectionShelfDomain)>[
-          (LibraryCurateStage.organizeBooks, CollectionShelfDomain.books),
-          (LibraryCurateStage.organizeManga, CollectionShelfDomain.manga),
-          (LibraryCurateStage.organizeVideo, CollectionShelfDomain.video),
-          (LibraryCurateStage.organizeGames, CollectionShelfDomain.games),
-        ]) {
+    for (final MapEntry<LibraryCurateStage, CollectionShelfDomain>(
+          key: LibraryCurateStage stage,
+          value: CollectionShelfDomain domain,
+        )
+        in _organizeDomains.entries) {
       if (toolbox.describeTool(LibraryCurateOps.organizeRun) == null) continue;
-      final Set<String>? only = await facts.organizeEntriesSince(
+      final Set<String>? only = await _organizeScope(
+        stage,
         domain,
-        since(stage),
+        state,
+        full: full,
       );
       if (only != null && only.isEmpty) continue;
       final int chunks = await facts.organizeRequestEstimate(domain, only);
@@ -3067,6 +3192,11 @@ List<Map<String, Object?>> _list(Object? data, String key) =>
         if (row is Map) _map(row),
     ];
 
+Set<String> _strings(Object? raw) => <String>{
+  if (raw is List)
+    for (final Object? value in raw) '$value',
+};
+
 int _int(Object? v) => v is num ? v.toInt() : 0;
 
 Object? _decode(String raw) {
@@ -3101,6 +3231,17 @@ class DatabaseLibraryCurateFacts implements LibraryCurateFacts {
     int? sinceMs,
   ) async =>
       sinceMs == null ? null : organizeEntryKeysAddedSince(db, domain, sinceMs);
+
+  @override
+  Future<Set<String>> organizeEntries(CollectionShelfDomain domain) async =>
+      <String>{
+        for (final OrganizeEntry e in (await loadLibraryOrganizeFacts(
+          db,
+          domain,
+          allowedKeys: allowedKeys(),
+        )).entries)
+          e.memberKey,
+      };
 
   @override
   Future<int> organizeRequestEstimate(

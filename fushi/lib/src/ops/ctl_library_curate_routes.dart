@@ -127,10 +127,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       return <String, Object?>{
         'running': c.isRunning,
         if (current != null) 'run': libraryCurateRunJson(current),
-        if (c.aiPendingOf(current?.id ?? runs.firstOrNull?.id ?? 0)
-            case final List<Map<String, Object?>> pending
-            when pending.isNotEmpty)
-          kAiPendingKey: pending,
+        ...aiPendingPageOf(c.aiPendingLogs),
         if (c.currentStage != null) 'stage': c.currentStage!.wire,
         if (runs.isNotEmpty && runs.first.id != current?.id)
           'last': libraryCurateRunJson(runs.first),

@@ -65,10 +65,7 @@ final Expando<int> _lastVerdictPruneAt = Expando<int>(
 /// 解析「作品图谱裁决」当前可用的提供商；null = 未指派 / 已删 / 没配全（跳过 AI，
 /// 只剩确定性推断）。
 AiProviderConfig? resolveMediaLinkAiProvider(AiSettingsSource settings) =>
-    settings.aiFeatureAssignments.resolve(
-      AiFeature.mediaLinks,
-      settings.aiProviders,
-    );
+    settings.resolveAiFeatureProvider(AiFeature.mediaLinks);
 
 const String kAiMediaLinkSystemPrompt = '''
 You judge pairs of items from one person's media library (anime / video
@@ -441,6 +438,8 @@ class AiMediaLinkJudge implements MediaLinkJudge {
   /// 这一批各对的端点（提示词里只有序号）与写回操作。
   static AiAskTarget askTarget(List<MediaLinkCandidate> batch) {
     String wire(MediaLinkEndpoint e) => '${e.kind.dbValue}:${e.key}';
+    // 一对条目不分先后：写回时从哪一端说都算答了这一对。
+    String pair(String a, String b) => (<String>[a, b]..sort()).join(' | ');
     return AiAskTarget(
       subject: <String, Object?>{
         'pairs': <Map<String, Object?>>[
@@ -452,6 +451,17 @@ class AiMediaLinkJudge implements MediaLinkJudge {
             },
         ],
       },
+      note:
+          'Answer every pair: links.add when related, links.reject when not '
+          '(it is remembered and never asked again).',
+      keys: <String>{
+        for (final MediaLinkCandidate c in batch)
+          pair(wire(c.from.endpoint), wire(c.to.endpoint)),
+      },
+      answeredBy: (String op, Map<String, Object?> args) =>
+          op == 'links.add' || op == 'links.reject'
+          ? <String>[pair('${args['endpoint']}', '${args['other']}')]
+          : const <String>[],
       writeBack: const <Map<String, Object?>>[
         <String, Object?>{
           'op': 'links.add',
@@ -461,10 +471,6 @@ class AiMediaLinkJudge implements MediaLinkJudge {
             'relation': '<relation>',
             'selfIs': '<direction>',
           },
-        },
-        <String, Object?>{
-          'op': 'links.accept',
-          'args': <String, Object?>{'endpoint': '<a>', 'other': '<b>'},
         },
         <String, Object?>{
           'op': 'links.reject',

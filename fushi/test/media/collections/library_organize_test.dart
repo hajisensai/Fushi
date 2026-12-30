@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -514,6 +515,44 @@ void main() {
       expect(r.status, LibraryOrganizeStatus.noProvider);
       expect(ai.prompts, isEmpty);
       expect(await db.getAllMediaCollections(), isEmpty);
+    });
+
+    test('交给外部 AI：零请求，结论是还没做完，水位不动，条目与写回对得上', () async {
+      final Set<String> refs = <String>{};
+      for (final String t in haruhi) {
+        await book(t);
+      }
+      final _FakeAi ai = _FakeAi(groupHaruhi);
+      final AiCallContext context = AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{'libraryOrganize': AiRoute.agent},
+      );
+      final LibraryOrganizeResult r = await context.run(
+        () => service(
+          ai,
+        ).run(CollectionShelfDomain.books, trigger: OrganizeTrigger.auto),
+      );
+      expect(ai.prompts, isEmpty);
+      expect(r.status, LibraryOrganizeStatus.handedOver);
+      expect(r.handedOver, hasLength(3));
+      expect(
+        await service(
+          ai,
+        ).lastCompletedAutoRunStartedAt(CollectionShelfDomain.books),
+        isNull,
+      );
+      final AiPendingItem item = context.pending.items.single;
+      expect(item.keys, r.handedOver);
+      refs.addAll(
+        ((item.input['subject']! as Map)['items'] as Map).values.cast<String>(),
+      );
+      expect(refs, r.handedOver, reason: '问题里的下标能换回库里的引用');
+      aiPendingAnswered('library.changes.apply', <String, Object?>{
+        'changes': <Object?>[
+          <String, Object?>{'op': 'move', 'items': refs.toList()},
+        ],
+      });
+      expect(context.pending.isEmpty, isTrue);
     });
 
     test('自动整理没有本地每日次数上限：今天已发过很多次仍照常请求', () async {

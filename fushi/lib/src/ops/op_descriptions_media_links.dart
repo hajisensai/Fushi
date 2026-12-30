@@ -86,12 +86,15 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
       pattern: '$kMediaLinksCtlRoot/:endpoint/reject',
       summary:
           'Mark a suggested link as unrelated (it will not be suggested '
-          'again).',
+          'again). Two items with no link at all can be marked too: they '
+          'are never suggested or sent to an AI again.',
       risk: OpRisk.write,
       params: _pickParams,
       undo: _linkUndo(
         kit,
         (FushiDatabase db, MediaLinkId id) => db.restoreMediaLinkSuggestion(id),
+        inverseCreated: (FushiDatabase db, MediaLinkId id, int writtenAt) =>
+            db.undoMediaLinkVeto(id, writtenAt: writtenAt),
         verb: 'restore',
       ),
     ),
@@ -474,6 +477,8 @@ OpUndo _snapshotUndo(OpDescribeKit kit, {required bool removing}) =>
 OpUndo _linkUndo(
   OpDescribeKit kit,
   Future<bool> Function(FushiDatabase db, MediaLinkId id) inverse, {
+  Future<bool> Function(FushiDatabase db, MediaLinkId id, int writtenAt)?
+  inverseCreated,
   required String verb,
 }) => opCustomUndo(
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) {
@@ -481,6 +486,8 @@ OpUndo _linkUndo(
     return <String, Object?>{
       'id': link is Map ? link['id'] : null,
       'writtenAt': r is Map ? r['writtenAt'] : null,
+      // 那次写入新建了这一行（原来没有任何关联）。
+      if (r is Map && r['created'] == true) 'created': true,
       'other': link is Map && link['other'] is Map
           ? (link['other'] as Map)['title']
           : null,
@@ -505,7 +512,12 @@ OpUndo _linkUndo(
             mediaLinkConfirmerOf(row) != MediaLinkConfirmer.user)) {
       return const OpUndoOutcome.superseded();
     }
-    return await inverse(db, id)
+    final Object? writtenAt = payload['writtenAt'];
+    final bool undone =
+        payload['created'] == true && inverseCreated != null && writtenAt is int
+        ? await inverseCreated(db, id, writtenAt)
+        : await inverse(db, id);
+    return undone
         ? const OpUndoOutcome.done()
         : const OpUndoOutcome.superseded();
   }),

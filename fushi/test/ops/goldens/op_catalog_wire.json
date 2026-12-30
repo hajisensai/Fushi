@@ -166,6 +166,8 @@
     "GET /api/admin/ai/routes",
     "PUT /api/admin/ai/routes",
     "POST /api/admin/ai/routes/clear",
+    "GET /api/admin/ai/pending",
+    "POST /api/admin/ai/pending/done",
     "GET /api/admin/profiles/:id/combo",
     "POST /api/admin/profiles/:id/combo/split",
     "POST /api/admin/profiles/:id/combo/restore",
@@ -547,6 +549,108 @@
     "POST /api/admin/ops/call"
   ],
   "ops": {
+    "ai.pending.done": {
+      "describe": {
+        "id": "ai.pending.done",
+        "summary": "Tell Fushi you decided a question of aiPending and there is nothing (more) to write back, e.g. an item should stay where it is. Without it the library curator asks about these items again.",
+        "method": "POST",
+        "path": "/api/admin/ai/pending/done",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions.",
+            "required": true
+          },
+          {
+            "name": "n",
+            "type": "integer",
+            "description": "The n of the question.",
+            "required": true
+          },
+          {
+            "name": "keys",
+            "type": "stringList",
+            "description": "Only these entries of the question (from `keys`). Omit it when the whole question is settled."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions."
+          },
+          "n": {
+            "type": "integer",
+            "description": "The n of the question."
+          },
+          "keys": {
+            "type": "array",
+            "description": "Only these entries of the question (from `keys`). Omit it when the whole question is settled.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "n"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "ai.pending.list": {
+      "describe": {
+        "id": "ai.pending.list",
+        "summary": "The next page of what an operation left for you to decide (aiPending): total, the prompt of each kind of question once, and the questions still open. Answered ones drop out by themselves when the write-back operation succeeds. Kept in memory only.",
+        "method": "GET",
+        "path": "/api/admin/ai/pending",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions.",
+            "required": true
+          },
+          {
+            "name": "after",
+            "type": "integer",
+            "description": "aiPendingInfo.nextAfter of the previous page."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Questions per page (default 50, at most 200)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "aiPendingInfo.id of the result that listed the questions."
+          },
+          "after": {
+            "type": "integer",
+            "description": "aiPendingInfo.nextAfter of the previous page."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Questions per page (default 50, at most 200)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "anki.deck.list": {
       "describe": {
         "id": "anki.deck.list",
@@ -11319,7 +11423,7 @@
     "links.reject": {
       "describe": {
         "id": "links.reject",
-        "summary": "Mark a suggested link as unrelated (it will not be suggested again).",
+        "summary": "Mark a suggested link as unrelated (it will not be suggested again). Two items with no link at all can be marked too: they are never suggested or sent to an AI again.",
         "method": "POST",
         "path": "/api/admin/links/:endpoint/reject",
         "risk": "write",

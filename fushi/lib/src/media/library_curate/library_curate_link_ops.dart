@@ -161,6 +161,16 @@ class LibraryCurateLinkResult {
   final List<String> failed = <String>[];
   int requests = 0;
 
+  /// 交给外部 AI、还没有结论的端点（`<kind>:<key>`，两端都列）：没写任何东西。
+  final Set<String> handedOver = <String>{};
+
+  void _addHandedOver(List<(MediaLinkEndpoint, MediaLinkEndpoint)> pairs) =>
+      handedOver.addAll(<String>[
+        for (final (MediaLinkEndpoint a, MediaLinkEndpoint b) in pairs)
+          for (final MediaLinkEndpoint e in <MediaLinkEndpoint>[a, b])
+            '${e.kind.dbValue}:${e.key}',
+      ]);
+
   /// AI 裁决失败的短码（`AiChatFailure.message`；操作照常退回只落确定性证据）。
   /// 库管家据此判断要不要停掉后续 AI 请求（额度用尽 / 鉴权被拒）。null = 没失败。
   String? aiError;
@@ -174,6 +184,7 @@ class LibraryCurateLinkResult {
     'suggested': suggested,
     'requests': requests,
     'failed': failed,
+    if (handedOver.isNotEmpty) 'handedOver': handedOver.toList(),
     if (aiError != null) 'aiError': aiError,
     'writes': <Object?>[
       for (final LibraryCurateLinkWrite w in writes)
@@ -246,7 +257,9 @@ Future<LibraryCurateLinkResult> runLibraryCurateLinkInference({
   for (final MediaLinkId id in outcome.suggestedIds) {
     out.writes.add((id: id, applied: false, previous: null));
   }
-  out.requests = judge?.requests ?? 0;
+  out
+    .._addHandedOver(outcome.handedOver)
+    ..requests = judge?.requests ?? 0;
   out.aiError = judge?.failure?.message;
   return out;
 }
@@ -269,6 +282,7 @@ Future<LibraryCurateLinkResult> runLibraryCurateMusicInference({
     batch = await runMusicMediaLinkBatchInference(db: db, trigger: trigger);
   }
   final LibraryCurateLinkResult out = LibraryCurateLinkResult()
+    .._addHandedOver(batch.handedOver)
     ..requests = counting?.requests ?? 0
     ..aiError = counting?.failure?.message;
   for (final MusicLinkBatchWrite w in batch.writes) {

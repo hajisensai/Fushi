@@ -12,6 +12,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
 import 'package:fushi/src/media/links/media_link_inference_host.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
@@ -343,6 +344,87 @@ void main() {
       expect(noVerdict.written, 0);
       expect(noVerdict.discarded, 1);
       expect(await db.allMediaLinks(), isEmpty);
+    });
+
+    test('交给外部 AI：没结论的什么都不写、列进 handedOver；否决或关联之后不再问', () async {
+      final FushiDatabase db = memDb();
+      int requests = 0;
+      Future<(MediaLinkInferenceOutcome, AiCallContext)> infer() async {
+        final AiCallContext context = AiCallContext(
+          origin: CtlCallOrigin.cli,
+          routes: const <String, AiRoute>{'mediaLinks': AiRoute.agent},
+        );
+        final MediaLinkInferenceOutcome out = await context.run(
+          () => applyMediaLinkCandidates(
+            db: db,
+            candidates: <MediaLinkCandidate>[
+              seriesCandidate(),
+              // 跨媒体标题匹配：没有 AI 时会写成建议，交给外部 AI 时同样要等它。
+              MediaLinkCandidate(
+                from: subject(MediaLinkKind.book, 'b', <String>['K-On!']),
+                to: subject(MediaLinkKind.videoCollection, '1', <String>[
+                  'K-On!',
+                ]),
+                relation: MediaLinkRelation.adaptation,
+                source: kMediaLinkTitleMatchSource,
+                confidence: 0.4,
+                reason: 'Titles overlap',
+              ),
+            ],
+            trigger: MediaLinkInferenceTrigger.manual,
+            judge: AiMediaLinkJudge(
+              provider: provider(),
+              client: AiChatClient(
+                feature: AiFeature.mediaLinks,
+                client: MockClient((http.Request _) async {
+                  requests++;
+                  return chat('{}');
+                }),
+              ),
+            ),
+          ),
+        );
+        return (out, context);
+      }
+
+      final (MediaLinkInferenceOutcome first, AiCallContext asked) =
+          await infer();
+      expect(requests, 0);
+      expect(first.written, 0);
+      expect(first.discarded, 0);
+      expect(first.handedOver, hasLength(2));
+      expect(await db.allMediaLinks(), isEmpty);
+      expect(asked.pending.items.single.keys, hasLength(2));
+
+      // 一对说不相关（直接否决），一对关联上：写回从哪一端说都算。
+      aiPendingAnswered('links.reject', const <String, Object?>{
+        'endpoint': 'video_collection:2',
+        'other': 'video_collection:1',
+      });
+      expect(asked.pending.items.single.openKeys, hasLength(1));
+      aiPendingAnswered('links.add', const <String, Object?>{
+        'endpoint': 'book:b',
+        'other': 'video_collection:1',
+      });
+      expect(asked.pending.isEmpty, isTrue);
+      expect(
+        await db.vetoMediaLinkPair(
+          (kind: MediaLinkKind.videoCollection, key: '2'),
+          (kind: MediaLinkKind.videoCollection, key: '1'),
+          source: MediaLinkSource.ai,
+          at: 5,
+        ),
+        isNotNull,
+      );
+      await db.upsertManualMediaLink(
+        relation: MediaLinkRelation.adaptation,
+        from: (kind: MediaLinkKind.book, key: 'b'),
+        to: (kind: MediaLinkKind.videoCollection, key: '1'),
+      );
+      final (MediaLinkInferenceOutcome second, AiCallContext again) =
+          await infer();
+      expect(second.handedOver, isEmpty);
+      expect(again.pending.isEmpty, isTrue);
     });
 
     test('续作方向：AI 给了就用；说不清按年份定并生效', () async {
