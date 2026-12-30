@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +18,11 @@ import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
@@ -52,6 +57,7 @@ void main() {
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     tmp = Directory.systemTemp.createTempSync('ctl_vtranscript_');
+    enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
     glossary = MemoryGlossaryStore();
     readonly = false;
     modulesOff = <ModuleId>{};
@@ -82,7 +88,7 @@ void main() {
         audiobookJobAudio: (String id) async =>
             id == 'job1' ? <String>['/a/1.mp3', '/a/2.mp3'] : null,
         imageSubtitlesDirectory: () async =>
-            Directory(p.join(tmp.path, 'subtitles')),
+            Directory(p.join(tmp.path, 'video_subtitles')),
       ),
       gates: OpGates.fake(
         moduleOn: (ModuleId m) => !modulesOff.contains(m),
@@ -103,6 +109,8 @@ void main() {
     FileSetCommit.debugBeforeReplace = null;
     SettingMap.debugOverride = SettingMap.empty;
     await db.close();
+    PrivateFingerprint.debugForget();
+    enginePaths = const UninstalledEnginePaths();
     tmp.deleteSync(recursive: true);
   });
 
@@ -659,9 +667,12 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     late File subtitle;
 
     setUp(() async {
-      subtitle = File(p.join(tmp.path, 'subtitles', 'graphic-ocr-a-3.srt'));
+      subtitle = File(
+        p.join(tmp.path, 'video_subtitles', 'graphic-ocr-a-3.srt'),
+      );
       await ImageSubtitleTranscript.create(
-        subtitlePath: subtitle.path,
+        subtitlesDirectory: subtitle.parent,
+        id: 'graphic-ocr-a-3',
         cues: const <SrtBlock>[
           (startMs: 1000, endMs: 2000, text: 'こんにらは'),
           (startMs: 3000, endMs: 4000, text: '上の行\n下の行'),
@@ -806,11 +817,11 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       );
       expect(subtitle.readAsStringSync(), '用户的字幕');
       File(
-        p.join(tmp.path, 'subtitles', 'graphic-ocr-b-1.srt'),
+        p.join(tmp.path, 'video_subtitles', 'graphic-ocr-b-1.srt'),
       ).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nx\n');
       for (final String id in <String>[
         'graphic-ocr-b-1',
-        '../subtitles/graphic-ocr-a-3',
+        '../video_subtitles/graphic-ocr-a-3',
       ]) {
         await expectLater(
           read(<String, String>{'transcriptId': id}),
@@ -818,6 +829,179 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
         );
       }
     });
+  });
+
+  group('夹带进来的提交日志：不照它写、不照它删', () {
+    late File victim;
+    late File doomed;
+    late File created;
+
+    setUp(() {
+      victim = File(p.join(tmp.path, 'home', 'config'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('mine');
+      doomed = File(p.join(tmp.path, 'home', 'doomed'))
+        ..writeAsStringSync('keep me');
+      created = File(p.join(tmp.path, 'home', 'startup.bat'));
+    });
+
+    String b64(String text) => base64Encode(utf8.encode(text));
+
+    /// 日志放在 [journal]：换掉、新建、删掉家目录里的文件；[relative] 用 `..` 相对路径写。
+    /// [own] 是这份日志本来可以换的文件，也混进去一条。
+    void plant(String journal, {required File own, bool relative = false}) {
+      String path(File f) =>
+          relative ? p.relative(f.path, from: p.dirname(journal)) : f.path;
+      File(journal)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'version': 1,
+            'files': <Object?>[
+              <String, Object?>{
+                'path': p.basename(own.path),
+                'before': base64Encode(own.readAsBytesSync()),
+                'after': b64('planted'),
+              },
+              <String, Object?>{
+                'path': path(victim),
+                'before': b64('mine'),
+                'after': b64('pwned'),
+              },
+              <String, Object?>{'path': path(created), 'after': b64('pwned')},
+              <String, Object?>{'path': path(doomed), 'before': b64('keep me')},
+            ],
+          }),
+        );
+    }
+
+    void expectUntouched(File own, String before) {
+      expect(victim.readAsStringSync(), 'mine');
+      expect(doomed.readAsStringSync(), 'keep me');
+      expect(created.existsSync(), isFalse);
+      expect(own.readAsStringSync(), before, reason: '整份作废，不挑着做');
+    }
+
+    Future<File> selectUserSubtitle(String name) async {
+      final File subtitle = File(p.join(tmp.path, 'downloads', name))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nやあ\n');
+      await VideoBookRepository(
+        db,
+      ).updateSubtitleSource('a', storedSubtitleSourceOf(subtitle.path));
+      return subtitle;
+    }
+
+    for (final String name in <String>['ep01.srt', 'graphic-ocr-x-1.srt']) {
+      test('选着的字幕 $name 旁边放着日志与识别记录：都不读、不信', () async {
+        final File subtitle = await selectUserSubtitle(name);
+        final String before = subtitle.readAsStringSync();
+        File('${subtitle.path}.ocr.json').writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'sha1': '${sha1.convert(subtitle.readAsBytesSync())}',
+            'cues': <Object?>[
+              <Object?>[1000, 2000, 'やあ'],
+            ],
+          }),
+        );
+        final String journal = '${subtitle.path}.ocr.commit.json';
+        plant(journal, own: subtitle);
+        await expectLater(read(), failure(404));
+        expectUntouched(subtitle, before);
+        expect(File(journal).existsSync(), isTrue, reason: '用户目录里的不归这里管');
+      });
+    }
+
+    for (final bool relative in <bool>[false, true]) {
+      test('转录稿任务目录里的日志指到别处（相对路径 $relative）：整份作废', () async {
+        final Directory job = Directory(p.join(tmp.path, 'asr', 'abc123'))
+          ..createSync(recursive: true);
+        File(p.join(job.path, 'state.json')).writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'audioPaths': <String>['/a/1.mp3'],
+            'finished': true,
+          }),
+        );
+        final File srt = File(p.join(job.path, 'transcript.srt'))
+          ..writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nやあ\n');
+        final String before = srt.readAsStringSync();
+        final File journal = File(p.join(job.path, 'transcript.commit.json'));
+        plant(journal.path, own: srt, relative: relative);
+        await settleAsrTranscript(srt.path);
+        expectUntouched(srt, before);
+        expect(journal.existsSync(), isFalse);
+      });
+
+      test('字幕任务目录里的日志指到别处（相对路径 $relative）：整份作废，稿子照读', () async {
+        await generate();
+        final Map<String, Object?> page = await read();
+        final File state = tmp
+            .listSync(recursive: true)
+            .whereType<File>()
+            .singleWhere((File f) => p.basename(f.path) == 'state.json');
+        final String before = state.readAsStringSync();
+        final File journal = File(p.join(state.parent.path, 'commit.json'));
+        plant(journal.path, own: state, relative: relative);
+        expect(texts(await read()), texts(page));
+        expectUntouched(state, before);
+        expect(journal.existsSync(), isFalse);
+      });
+    }
+
+    test('转录稿的拷贝只认 app 字幕目录里的：用户目录里逐字节相同的不当成拷贝', () async {
+      final Directory job = Directory(p.join(tmp.path, 'asr', 'abc123'))
+        ..createSync(recursive: true);
+      File(p.join(job.path, 'state.json')).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'audioPaths': <String>['/a/1.mp3'],
+          'finished': true,
+        }),
+      );
+      final File subtitle = await selectUserSubtitle('ep01.srt');
+      subtitle.copySync(p.join(job.path, 'transcript.srt'));
+      await expectLater(read(), failure(404));
+    });
+  });
+
+  test('换词表遮住的字：返回里没有能离线核对原文的哈希', () async {
+    await generate();
+    SettingMap.debugOverride = SettingMap.parse(
+      'id\tsource\treplacement\nNAME\t結衣\t唯',
+    );
+    final Map<String, Object?> page = await read();
+    expect(jsonEncode(page), isNot(contains('結衣')));
+    final Map<String, Object?> result = await write(<String, Object?>{
+      'bookUid': 'a',
+      'revision': page['revision'],
+      'lines': edits(page, const <int, String>{1: '結衣が来た'}),
+      'dryRun': true,
+    });
+    // 逐字猜：原句的任何一种无密钥摘要都不该出现在返回里。
+    final String shown = jsonEncode(<Object?>[page, result]);
+    for (final Digest d in <Digest>[
+      sha1.convert(utf8.encode('結衣が来た')),
+      sha256.convert(utf8.encode('結衣が来た')),
+      md5.convert(utf8.encode('結衣が来た')),
+    ]) {
+      expect(shown, isNot(contains('$d'.substring(0, 8))));
+    }
+    // 重启（重新读密钥）之后没变的行还是同一个指纹；密钥只在本机那一个文件里。
+    PrivateFingerprint.debugForget();
+    expect(lines(await read()), lines(page));
+    final File key = File(
+      EngineStorageArea.privateFingerprintKey.pathUnder(tmp.path),
+    );
+    expect(key.lengthSync(), 32);
+    // 换一台机器（另一把密钥）给出的就不同，光有原文算不出来。
+    key.deleteSync();
+    PrivateFingerprint.debugForget();
+    final List<Map<String, Object?>> elsewhere = lines(await read());
+    for (int i = 0; i < elsewhere.length; i++) {
+      final String here = lines(page)[i]['rev']! as String;
+      final String there = elsewhere[i]['rev']! as String;
+      expect(there.substring(0, 8), isNot(here.substring(0, 8)));
+      expect(there.substring(8), here.substring(8));
+    }
   });
 
   group('语音转录稿', () {
@@ -1041,11 +1225,12 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     });
 
     test('视频选着「语音转录」拷过来的字幕：认得出、拷贝一起换；用户改过拷贝就不认', () async {
-      final File copy = File(p.join(tmp.path, 'subs', 'ep01.srt'))
-        ..parent.createSync(recursive: true)
-        ..writeAsBytesSync(
-          File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
-        );
+      final File copy =
+          File(p.join(tmp.path, 'video_subtitles', 'speech-ab-1.srt'))
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(
+              File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
+            );
       await VideoBookRepository(
         db,
       ).updateSubtitleSource('a', storedSubtitleSourceOf(copy.path));
@@ -1089,11 +1274,12 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
 
     for (int step = 0; step < 3; step++) {
       test('写到第 $step 份文件时断电：再读时稿子、逐字时间与拷贝一起做完', () async {
-        final File copy = File(p.join(tmp.path, 'subs', 'ep01.srt'))
-          ..parent.createSync(recursive: true)
-          ..writeAsBytesSync(
-            File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
-          );
+        final File copy =
+            File(p.join(tmp.path, 'video_subtitles', 'speech-ab-1.srt'))
+              ..parent.createSync(recursive: true)
+              ..writeAsBytesSync(
+                File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
+              );
         await VideoBookRepository(
           db,
         ).updateSubtitleSource('a', storedSubtitleSourceOf(copy.path));

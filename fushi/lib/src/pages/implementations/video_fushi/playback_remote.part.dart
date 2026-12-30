@@ -794,7 +794,8 @@ class _VideoPagePlaybackRemote
       // 识别稿的 id：外部 AI 凭它逐条读、改识别出来的文字。
       return <String, Object?>{
         ...outcome,
-        'transcriptId': ?(await ImageSubtitleTranscript.open(
+        'transcriptId': ?(await ImageSubtitleTranscript.openSelected(
+          await AppPaths.videoSubtitlesDirectory(),
           '${outcome['subtitle']}',
         ))?.id,
       };

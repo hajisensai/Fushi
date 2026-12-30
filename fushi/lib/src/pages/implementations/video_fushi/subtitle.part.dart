@@ -3330,18 +3330,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
           )
           .toString()
           .substring(0, 12);
-      final String target = p.join(
-        directory.path,
-        '$kImageSubtitleFilePrefix$videoKey-s$streamIndex-'
-        '${DateTime.now().microsecondsSinceEpoch}.srt',
-      );
-      await ImageSubtitleTranscript.create(
-        subtitlePath: target,
+      final String target = (await ImageSubtitleTranscript.create(
+        subtitlesDirectory: directory,
+        id:
+            '$kImageSubtitleFilePrefix$videoKey-s$streamIndex-'
+            '${DateTime.now().microsecondsSinceEpoch}',
         cues: recognized,
         bookUid: videoPath == null ? null : _activeBookUid,
         videoPath: videoPath,
         streamIndex: streamIndex,
-      );
+      )).subtitlePath;
       if (!isCurrent()) return;
       _graphicSubtitleOcrJob.value = null;
       succeeded = true;
@@ -4271,7 +4269,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
           .substring(0, 12);
       final String target = p.join(
         directory.path,
-        'speech-$videoKey-${DateTime.now().microsecondsSinceEpoch}.srt',
+        '$kSpeechSubtitleFilePrefix$videoKey-'
+        '${DateTime.now().microsecondsSinceEpoch}.srt',
       );
       await directory.create(recursive: true);
       await File(transcriptSrt).copy(target);

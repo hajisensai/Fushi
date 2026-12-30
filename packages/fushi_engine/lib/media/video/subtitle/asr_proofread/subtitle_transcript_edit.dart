@@ -17,6 +17,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_reference_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -75,14 +76,17 @@ class VideoSubtitleTranscript {
   final Map<String, Object?> _json;
 
   /// 打开任务目录 [jobDir] 的字幕稿；没生成过、没导出过字幕（纯歌曲、没有台词）或记录坏了
-  /// 返回 null。
+  /// 返回 null。[outputs] = 这一集的字幕可以写在哪几个路径（`videoSubtitleOutputPaths`）；
+  /// 记录里别的路径一律不认。
   static Future<VideoSubtitleTranscript?> open(
     Directory jobDir,
-    VideoSubtitleLanguage language,
-  ) async {
+    VideoSubtitleLanguage language, {
+    required List<String> outputs,
+  }) async {
     // 先做完上次断在中间的写回，再读任何一份。
     final VideoSubtitleJobState state = await VideoSubtitleJobState.open(
       jobDir,
+      outputs: outputs,
     );
     final File file = File(
       p.join(jobDir.path, VideoSubtitleJobFiles.finalCues),
@@ -123,7 +127,9 @@ class VideoSubtitleTranscript {
 
   List<String> _exported(String extension) => <String>[
     for (final String path in state.exports.keys)
-      if (p.extension(path).toLowerCase() == extension) path,
+      if (p.extension(path).toLowerCase() == extension &&
+          state.outputs.any((String output) => p.equals(output, path)))
+        path,
   ];
 
   List<String> _owned(String extension) => <String>[
@@ -185,20 +191,27 @@ class VideoSubtitleTranscript {
   }
 
   /// 一行的文字是 [text] 时给外部 AI 的指纹（[transcriptLineRev]）。
-  static String lineRev(String text, SettingMap settings) => transcriptLineRev(
+  static String lineRev(
+    String text,
+    SettingMap settings,
+    PrivateFingerprint fingerprint,
+  ) => transcriptLineRev(
     text,
     settings: settings,
+    fingerprint: fingerprint,
     normalize: normalizedTranscriptLine,
   );
 
   /// 判定外部 AI 的提交。
   TranscriptEditPlan plan(
     List<TranscriptLineEdit> edits, {
+    required PrivateFingerprint fingerprint,
     SettingMap settings = SettingMap.empty,
   }) => planTranscriptEdits(
     <String>[for (final SubtitleDraftCue c in cues) c.text],
     edits,
     settings: settings,
+    fingerprint: fingerprint,
     normalize: normalizedTranscriptLine,
     accept: (String masked, String text) =>
         acceptedSubtitleText(masked, text, settings),
@@ -246,7 +259,6 @@ class VideoSubtitleTranscript {
         : renderVideoSubtitleStyledAss(ordered, reference);
     try {
       await state.export(
-        jobDir,
         <String, String>{
           for (final String path in srts) path: srt,
           if (ass != null)

@@ -582,6 +582,8 @@ import 'package:fushi/src/media/manga/manga_ocr_provider.dart'
     show createMangaOcrService, mangaOcrModelDownloadsProvider;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
+import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
+    show kSpeechSubtitleFilePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';

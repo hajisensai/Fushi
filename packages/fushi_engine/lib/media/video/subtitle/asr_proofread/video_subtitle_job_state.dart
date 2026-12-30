@@ -42,21 +42,36 @@ const String kVideoSubtitlePipelineWriter = 'fushi-video-subtitle-pipeline';
 /// `state.json`：视频路径、识别器、时长，以及本管线写过哪些字幕（路径 → 内容 sha1，
 /// 用来认「这个已存在的字幕是不是我写的」）。
 class VideoSubtitleJobState {
-  VideoSubtitleJobState();
+  VideoSubtitleJobState._(this._dir, this.outputs);
 
-  static FileSetCommit _commit(Directory dir) =>
-      FileSetCommit(File(p.join(dir.path, VideoSubtitleJobFiles.commit)));
+  final Directory _dir;
+
+  /// 这个任务可以写的字幕（`videoSubtitleOutputPaths`）；提交与续做只碰它们和任务目录里
+  /// 自己的记录。
+  final List<String> outputs;
+
+  FileSetCommit get _commit => FileSetCommit(
+    File(p.join(_dir.path, VideoSubtitleJobFiles.commit)),
+    files: <String>[
+      p.join(_dir.path, VideoSubtitleJobFiles.finalCues),
+      p.join(_dir.path, VideoSubtitleJobFiles.state),
+      ...outputs,
+    ],
+  );
 
   /// 读 [dir] 的记录。上次写字幕断在中间的先接着做完：字幕换了、记录还没跟上时，自己写的
   /// 字幕会被认成用户改过。
-  static Future<VideoSubtitleJobState> open(Directory dir) async {
-    await _commit(dir).settle();
-    return VideoSubtitleJobState._read(dir);
+  static Future<VideoSubtitleJobState> open(
+    Directory dir, {
+    required List<String> outputs,
+  }) async {
+    await VideoSubtitleJobState._(dir, outputs)._commit.settle();
+    return VideoSubtitleJobState._read(dir, outputs);
   }
 
-  factory VideoSubtitleJobState._read(Directory dir) {
+  factory VideoSubtitleJobState._read(Directory dir, List<String> outputs) {
     final File f = File(p.join(dir.path, VideoSubtitleJobFiles.state));
-    final VideoSubtitleJobState s = VideoSubtitleJobState();
+    final VideoSubtitleJobState s = VideoSubtitleJobState._(dir, outputs);
     if (!f.existsSync()) return s;
     try {
       final Object? decoded = jsonDecode(f.readAsStringSync());
@@ -78,7 +93,7 @@ class VideoSubtitleJobState {
         });
       }
     } on FormatException {
-      return VideoSubtitleJobState();
+      return VideoSubtitleJobState._(dir, outputs);
     }
     return s;
   }
@@ -120,7 +135,6 @@ class VideoSubtitleJobState {
   /// [onlyOwned] = 每份字幕都必须仍是本管线上次写下的样子，否则一份都不写、抛
   /// [FileSetConflict]。
   Future<void> export(
-    Directory dir,
     Map<String, String> subtitles, {
     String? finalCues,
     bool onlyOwned = false,
@@ -130,10 +144,10 @@ class VideoSubtitleJobState {
       exports[path] = sha1.convert(utf8.encode(content)).toString();
     });
     try {
-      await _commit(dir).commit(<FileSetChange>[
+      await _commit.commit(<FileSetChange>[
         if (finalCues != null)
           FileSetChange.text(
-            p.join(dir.path, VideoSubtitleJobFiles.finalCues),
+            p.join(_dir.path, VideoSubtitleJobFiles.finalCues),
             finalCues,
           ),
         for (final MapEntry<String, String> e in subtitles.entries)
@@ -146,7 +160,7 @@ class VideoSubtitleJobState {
                 : null,
           ),
         FileSetChange.text(
-          p.join(dir.path, VideoSubtitleJobFiles.state),
+          p.join(_dir.path, VideoSubtitleJobFiles.state),
           _encoded(),
         ),
       ]);

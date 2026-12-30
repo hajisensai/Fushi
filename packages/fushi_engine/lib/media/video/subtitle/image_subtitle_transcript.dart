@@ -4,7 +4,9 @@
 /// SRT 的内容哈希、改过的行最初的文字。两份一次提交（[FileSetCommit]），断在中间时下次打开
 /// 接着做完。
 ///
-/// **能写哪些文件**：有记录、且 SRT 现在的内容与记录的哈希一致才写。用户自带的字幕没有
+/// **能读写哪些文件**：只认 app 自己的字幕目录里、名字符合 [ImageSubtitleTranscript.isId] 的
+/// 文件。用户媒体目录里就算放着同名的记录与提交日志（下载的包里夹带的）也一律不读、不信。
+/// 目录之内仍要有记录、且 SRT 现在的内容与记录的哈希一致才写。用户自带的字幕没有
 /// 记录，用户改过的对不上哈希，两种都不碰；文件名像不像识别产物不作数。
 library;
 
@@ -15,6 +17,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
@@ -51,8 +54,10 @@ class ImageSubtitleTranscript {
 
   static String _recordPath(String subtitlePath) => '$subtitlePath.ocr.json';
 
-  static FileSetCommit _commit(String subtitlePath) =>
-      FileSetCommit(File('$subtitlePath.ocr.commit.json'));
+  static FileSetCommit _commit(String subtitlePath) => FileSetCommit(
+    File('$subtitlePath.ocr.commit.json'),
+    files: <String>[subtitlePath, _recordPath(subtitlePath)],
+  );
 
   /// 对外的稿 id：字幕文件名去掉扩展名。
   String get id => p.basenameWithoutExtension(subtitlePath);
@@ -62,16 +67,22 @@ class ImageSubtitleTranscript {
     '^$kImageSubtitleFilePrefix[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*\$',
   ).hasMatch(id);
 
-  /// 写下识别结果（SRT 与记录）。[cues] 不能为空，也不能有空文字的条目。
+  static String _pathOf(Directory subtitlesDirectory, String id) =>
+      p.join(subtitlesDirectory.path, '$id.srt');
+
+  /// 在 app 的字幕目录里写下识别结果（`<id>.srt` 与记录）。[cues] 不能为空，也不能有空文字
+  /// 的条目。
   static Future<ImageSubtitleTranscript> create({
-    required String subtitlePath,
+    required Directory subtitlesDirectory,
+    required String id,
     required List<SrtBlock> cues,
     required String? bookUid,
     String? videoPath,
     int? streamIndex,
   }) async {
+    if (!isId(id)) throw ArgumentError.value(id, 'id');
     final ImageSubtitleTranscript transcript = ImageSubtitleTranscript._(
-      subtitlePath: subtitlePath,
+      subtitlePath: _pathOf(subtitlesDirectory, id),
       bookUid: bookUid,
       videoPath: videoPath,
       streamIndex: streamIndex,
@@ -83,8 +94,13 @@ class ImageSubtitleTranscript {
     return transcript;
   }
 
-  /// [subtitlePath] 的识别稿；不是识别产物、字幕不在了或记录坏了返回 null。
-  static Future<ImageSubtitleTranscript?> open(String subtitlePath) async {
+  /// 稿 [id]；不是识别产物的 id、字幕不在了或记录坏了返回 null。
+  static Future<ImageSubtitleTranscript?> openById(
+    Directory subtitlesDirectory,
+    String id,
+  ) async {
+    if (!isId(id)) return null;
+    final String subtitlePath = _pathOf(subtitlesDirectory, id);
     await _commit(subtitlePath).settle();
     final File record = File(_recordPath(subtitlePath));
     if (!await record.exists() || !await File(subtitlePath).exists()) {
@@ -125,10 +141,16 @@ class ImageSubtitleTranscript {
     }
   }
 
-  static Future<ImageSubtitleTranscript?> openById(
+  /// 选着的字幕 [path] 是 [subtitlesDirectory] 里的识别产物时打开它，否则 null。
+  static Future<ImageSubtitleTranscript?> openSelected(
     Directory subtitlesDirectory,
-    String id,
-  ) async => isId(id) ? open(p.join(subtitlesDirectory.path, '$id.srt')) : null;
+    String path,
+  ) async {
+    final String id = p.basenameWithoutExtension(path);
+    return isId(id) && p.equals(path, _pathOf(subtitlesDirectory, id))
+        ? openById(subtitlesDirectory, id)
+        : null;
+  }
 
   String get revision => transcriptTimelineRevision(<(int, int)>[
     for (final SrtBlock c in cues) (c.startMs, c.endMs),
@@ -142,18 +164,28 @@ class ImageSubtitleTranscript {
   }
 
   /// 一行的文字是 [text] 时给外部 AI 的指纹（[transcriptLineRev]）。
-  static String lineRev(String text, SettingMap settings) =>
-      transcriptLineRev(text, settings: settings, normalize: _normalized);
+  static String lineRev(
+    String text,
+    SettingMap settings,
+    PrivateFingerprint fingerprint,
+  ) => transcriptLineRev(
+    text,
+    settings: settings,
+    fingerprint: fingerprint,
+    normalize: _normalized,
+  );
 
   /// 判定外部 AI 的提交。与校对生成的字幕同一套；不同的是保留换行（图形字幕一屏常有两行，
   /// 换行是原样识别出来的），也不改标点。
   TranscriptEditPlan plan(
     List<TranscriptLineEdit> edits, {
+    required PrivateFingerprint fingerprint,
     SettingMap settings = SettingMap.empty,
   }) => planTranscriptEdits(
     <String>[for (final SrtBlock c in cues) c.text],
     edits,
     settings: settings,
+    fingerprint: fingerprint,
     normalize: _normalized,
     accept: (String masked, String text) =>
         settings.keepsMarkers(masked, text) ? text : null,

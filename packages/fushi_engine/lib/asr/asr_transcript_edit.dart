@@ -16,6 +16,7 @@ import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
 import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
 
@@ -90,12 +91,14 @@ Future<AsrTranscriptJob?> asrTranscriptJobForAudio(
       const ListEquality<String>().equals(j.state.audioPaths, audioPaths),
 );
 
-/// 内容与 [copyPath] 逐字节相同的稿（视频「语音转录」把转录稿拷进字幕目录再选中）。
+/// 内容与 [copyPath] 逐字节相同的稿（视频「语音转录」把转录稿拷进字幕目录再选中）。只认那样拷
+/// 出来的（[asrTranscriptCopies]）：别处内容恰好相同的是用户自己的文件，不跟着改。
 /// 用户改过那份拷贝、或它本来就不是转录稿时对不上，返回 null。
 Future<AsrTranscriptJob?> asrTranscriptJobMatchingCopy(
   Directory asrJobsRoot,
   String copyPath,
 ) async {
+  if (await asrTranscriptCopies.resolve(copyPath) == null) return null;
   // 先列稿子：上次写到一半的会在这里接着做完，拷贝也可能跟着换掉。
   final List<AsrTranscriptJob> jobs = await listAsrTranscriptJobs(asrJobsRoot);
   final File copy = File(copyPath);
@@ -118,23 +121,29 @@ String asrTranscriptRevision(List<AsrCue> cues) => transcriptTimelineRevision(
 );
 
 /// 一行的文字是 [text] 时给外部 AI 的指纹（[transcriptLineRev]）。
-String asrTranscriptLineRev(String text, SettingMap settings) =>
-    transcriptLineRev(
-      text,
-      settings: settings,
-      normalize: normalizedTranscriptLine,
-    );
+String asrTranscriptLineRev(
+  String text,
+  SettingMap settings,
+  PrivateFingerprint fingerprint,
+) => transcriptLineRev(
+  text,
+  settings: settings,
+  fingerprint: fingerprint,
+  normalize: normalizedTranscriptLine,
+);
 
 /// 判定外部 AI 对 [cues] 的提交：逐行收，没交的行就是不用改。内置 AI 校对要一批交齐是为了
 /// 认出串行的回复；这里每一行自带读到时的指纹，串了行就对不上。
 TranscriptEditPlan planAsrTranscriptEdits(
   List<AsrCue> cues,
   List<TranscriptLineEdit> edits, {
+  required PrivateFingerprint fingerprint,
   SettingMap settings = SettingMap.empty,
 }) => planTranscriptEdits(
   <String>[for (final AsrCue c in cues) c.text],
   edits,
   settings: settings,
+  fingerprint: fingerprint,
   normalize: normalizedTranscriptLine,
   accept: (String masked, String text) =>
       settings.keepsMarkers(masked, text) ? text : null,

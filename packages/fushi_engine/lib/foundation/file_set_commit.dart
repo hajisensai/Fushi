@@ -8,6 +8,10 @@
 /// 日志只认内容，不认时间：某一份现在既不是旧内容也不是新内容（或已经被删掉），说明断电之后
 /// 用户动过它，那一份跳过、不盖。所在的目录不在（盘没接上）或写不进去的那几份记在日志里欠着，
 /// 下次再补。
+///
+/// **日志说了不算**：能写、能删哪些文件由调用方在构造时定死（[FileSetCommit.files] 与
+/// [FileSetCommit.copies]），日志只能在这份名单里挑。有一条不在名单里、重复、或超过大小与条数
+/// 上限，整份作废：删掉日志，一个文件都不动。
 library;
 
 import 'dart:convert';
@@ -48,15 +52,53 @@ class FileSetConflict implements Exception {
   String toString() => 'FileSetConflict($path)';
 }
 
+/// 名字事先不知道的拷贝：某个目录里直接放着的、名字符合 [name] 的文件。只许就地换内容，不许
+/// 新建或删除。
+class FileSetCopies {
+  const FileSetCopies({required this.directory, required this.name});
+
+  /// 真的要核对时才问；null = 没有这样的目录。
+  final Future<Directory?> Function() directory;
+
+  /// 整个文件名（含扩展名）要匹配的样子。
+  final RegExp name;
+
+  /// [path] 是这样的拷贝时返回它的路径，否则 null。
+  Future<String?> resolve(String path) async {
+    final String file = p.basename(path);
+    if (!name.hasMatch(file)) return null;
+    final Directory? root = await directory();
+    return root != null &&
+            p.dirname(p.canonicalize(path)) == p.canonicalize(root.path)
+        ? p.join(root.path, file)
+        : null;
+  }
+}
+
 /// 一组文件的提交口；同一份 [journal] 的提交与续做在进程内排成一队。
 class FileSetCommit {
-  const FileSetCommit(this.journal);
+  FileSetCommit(this.journal, {required Iterable<String> files, this.copies})
+    : files = <String, String>{
+        for (final String path in files) p.canonicalize(path): path,
+      };
 
   final File journal;
+
+  /// 这一组可以换、可以删的文件（规整后的路径 → 调用方给的路径）。
+  final Map<String, String> files;
+
+  final FileSetCopies? copies;
 
   static final EntityWriteGate<String> _gate = EntityWriteGate<String>();
 
   static const int _version = 1;
+
+  /// 一份日志最多记几份文件（含盘没接上而欠着的）。
+  static const int _maxEntries = 32;
+
+  /// 日志文件的大小上限。最长的转录稿连逐字时间的新旧两份也只有几十 MB。
+  @visibleForTesting
+  static int maxJournalBytes = 256 * 1024 * 1024;
 
   /// 测试模拟断电：每换一份文件之前调用。抛 [Error] 时不回滚，留下的就是断电那一刻的样子。
   @visibleForTesting
@@ -73,6 +115,9 @@ class FileSetCommit {
     final List<_Entry> owed = await _settle();
     final List<_Entry> entries = <_Entry>[];
     for (final FileSetChange change in changes) {
+      if (await _resolve(change.path) == null) {
+        throw ArgumentError.value(change.path, 'path', 'not in this file set');
+      }
       final Uint8List? before = await _read(change.path);
       if (change.expected case final bool Function(Uint8List) expected
           when before == null || !expected(before)) {
@@ -115,9 +160,12 @@ class FileSetCommit {
     if (!journal.existsSync()) return <_Entry>[];
     final List<_Entry> entries;
     try {
-      entries = _decode(await journal.readAsString());
+      if (await journal.length() > maxJournalBytes) {
+        throw const FormatException('file set journal is too large');
+      }
+      entries = await _decode(await journal.readAsString());
     } on FormatException catch (error, stack) {
-      // 日志是原子写下的，读不懂只可能是别的版本写的：照它做不了。
+      // 日志是原子写下的，读不懂只可能是别的版本或别人写的；指到名单外的一定不是这里写的。
       engineLog.log('FileSetCommit.settle', error, stack);
       await journal.delete();
       return <_Entry>[];
@@ -125,6 +173,8 @@ class FileSetCommit {
     final List<_Entry> owed = <_Entry>[];
     for (final _Entry entry in entries) {
       try {
+        // 这里写下的都是普通文件；成了链接就是断电之后别人放的，不顺着它读写。
+        if (await FileSystemEntity.isLink(entry.path)) continue;
         final Uint8List? now = await _read(entry.path);
         if (now == null && !await File(entry.path).parent.exists()) {
           owed.add(entry);
@@ -168,6 +218,14 @@ class FileSetCommit {
       if (await journal.exists()) await journal.delete();
       return;
     }
+    int size = 0;
+    for (final _Entry e in entries) {
+      size +=
+          ((e.before?.length ?? 0) + (e.after?.length ?? 0)) * 4 ~/ 3 + 1024;
+    }
+    if (size > maxJournalBytes || entries.length > _maxEntries) {
+      throw FileSystemException('file set is too large', journal.path);
+    }
     final String root = journal.parent.path;
     await journal.parent.create(recursive: true);
     await writeTextFileAtomically(
@@ -189,24 +247,44 @@ class FileSetCommit {
     );
   }
 
-  List<_Entry> _decode(String text) {
+  /// [path] 在名单里时返回调用方给的那个写法，否则 null。
+  Future<String?> _resolve(String path) async =>
+      files[p.canonicalize(path)] ?? await copies?.resolve(path);
+
+  Future<List<_Entry>> _decode(String text) async {
     final Object? raw = jsonDecode(text);
-    if (raw is! Map || raw['version'] != _version || raw['files'] is! List) {
+    if (raw is! Map || raw['version'] != _version) {
       throw const FormatException('not a file set journal');
     }
-    Uint8List? bytes(Object? value) =>
-        value is String ? base64Decode(value) : null;
-    return <_Entry>[
-      for (final Object? file in raw['files'] as List<Object?>)
-        if (file case {'path': final String path})
-          _Entry(
-            p.isAbsolute(path) ? path : p.join(journal.parent.path, path),
-            bytes(file['before']),
-            bytes(file['after']),
-          )
-        else
-          throw const FormatException('bad file set journal entry'),
-    ];
+    final Object? listed = raw['files'];
+    if (listed is! List || listed.length > _maxEntries) {
+      throw const FormatException('not a file set journal');
+    }
+    Uint8List? bytes(Object? value) => switch (value) {
+      null => null,
+      final String text => base64Decode(text),
+      _ => throw const FormatException('bad file set journal entry'),
+    };
+    final Map<String, _Entry> entries = <String, _Entry>{};
+    for (final Object? file in listed) {
+      if (file is! Map || file['path'] is! String) {
+        throw const FormatException('bad file set journal entry');
+      }
+      final String path = file['path']! as String;
+      final String? target = await _resolve(
+        p.isAbsolute(path) ? path : p.join(journal.parent.path, path),
+      );
+      final Uint8List? before = bytes(file['before']);
+      final Uint8List? after = bytes(file['after']);
+      if (target == null ||
+          entries.containsKey(p.canonicalize(target)) ||
+          (!files.containsKey(p.canonicalize(target)) &&
+              (before == null || after == null))) {
+        throw FormatException('file set journal names a foreign file', path);
+      }
+      entries[p.canonicalize(target)] = _Entry(target, before, after);
+    }
+    return entries.values.toList();
   }
 }
 

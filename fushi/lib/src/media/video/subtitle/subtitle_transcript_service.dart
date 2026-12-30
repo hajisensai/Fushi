@@ -10,6 +10,7 @@ import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
         asrTranscriptHasProofreadBackup;
 import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_reference_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_consistency_pass.dart'
@@ -192,7 +193,10 @@ class SubtitleTranscriptService {
     }
     final ImageSubtitleTranscript? recognized = selected == null
         ? null
-        : await ImageSubtitleTranscript.open(selected);
+        : await ImageSubtitleTranscript.openSelected(
+            await _imageSubtitlesDirectory(),
+            selected,
+          );
     if (recognized != null) return _ImageTranscript(recognized);
     throw SubtitleTranscriptRefused(
       SubtitleTranscriptProblem.notFound,
@@ -235,19 +239,28 @@ class SubtitleTranscriptService {
     required int limit,
   }) async {
     final SettingMap settings = await SettingMap.load();
+    final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     try {
       final _Transcript transcript = await _resolve(selector);
       return switch (transcript) {
         _VideoTranscript() => await _readVideo(
           transcript,
           settings,
+          fingerprint,
           offset,
           limit,
         ),
-        _AsrTranscript() => await _readAsr(transcript, settings, offset, limit),
+        _AsrTranscript() => await _readAsr(
+          transcript,
+          settings,
+          fingerprint,
+          offset,
+          limit,
+        ),
         _ImageTranscript() => await _readImage(
           transcript.transcript,
           settings,
+          fingerprint,
           offset,
           limit,
         ),
@@ -271,6 +284,7 @@ class SubtitleTranscriptService {
   Future<Map<String, Object?>> _readVideo(
     _VideoTranscript t,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     int offset,
     int limit,
   ) async {
@@ -306,7 +320,7 @@ class SubtitleTranscriptService {
         ]),
       'lines': <Object?>[
         for (int i = offset; i < end; i++)
-          _videoLine(file, i, settings, evidence, suspects[i]),
+          _videoLine(file, i, settings, fingerprint, evidence, suspects[i]),
       ],
     };
   }
@@ -315,6 +329,7 @@ class SubtitleTranscriptService {
     VideoSubtitleTranscript file,
     int i,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     SubtitleEvidenceIndex evidence,
     List<String>? suspects,
   ) {
@@ -328,7 +343,7 @@ class SubtitleTranscriptService {
       'startMs': c.startMs,
       'endMs': c.endMs,
       'text': settings.mask(c.text),
-      'rev': VideoSubtitleTranscript.lineRev(c.text, settings),
+      'rev': VideoSubtitleTranscript.lineRev(c.text, settings, fingerprint),
       if (c.speaker != null) 'speaker': c.speaker,
       if (file.originals[i] case final String original)
         'original': settings.mask(original),
@@ -359,6 +374,7 @@ class SubtitleTranscriptService {
   Future<Map<String, Object?>> _readAsr(
     _AsrTranscript t,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     int offset,
     int limit,
   ) async {
@@ -396,7 +412,7 @@ class SubtitleTranscriptService {
             'startMs': cues[i].startMs,
             'endMs': cues[i].endMs,
             'text': settings.mask(cues[i].text),
-            'rev': asrTranscriptLineRev(cues[i].text, settings),
+            'rev': asrTranscriptLineRev(cues[i].text, settings, fingerprint),
             if (raw.length == cues.length && raw[i].text != cues[i].text)
               'original': settings.mask(raw[i].text),
           },
@@ -412,6 +428,7 @@ class SubtitleTranscriptService {
   Future<Map<String, Object?>> _readImage(
     ImageSubtitleTranscript t,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     int offset,
     int limit,
   ) async {
@@ -437,7 +454,11 @@ class SubtitleTranscriptService {
             'startMs': cues[i].startMs,
             'endMs': cues[i].endMs,
             'text': settings.mask(cues[i].text),
-            'rev': ImageSubtitleTranscript.lineRev(cues[i].text, settings),
+            'rev': ImageSubtitleTranscript.lineRev(
+              cues[i].text,
+              settings,
+              fingerprint,
+            ),
             if (t.originals[i] case final String original)
               'original': settings.mask(original),
           },
@@ -457,12 +478,14 @@ class SubtitleTranscriptService {
     bool dryRun = false,
   }) => videos.exclusiveTranscript(() async {
     final SettingMap settings = await SettingMap.load();
+    final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     try {
       final _Transcript transcript = await _resolve(selector);
       return switch (transcript) {
         _VideoTranscript() => await _writeVideo(
           transcript,
           settings,
+          fingerprint,
           revision,
           lines,
           dryRun,
@@ -470,6 +493,7 @@ class SubtitleTranscriptService {
         _AsrTranscript() => await _writeAsr(
           transcript,
           settings,
+          fingerprint,
           revision,
           lines,
           dryRun,
@@ -477,6 +501,7 @@ class SubtitleTranscriptService {
         _ImageTranscript() => await _writeImage(
           transcript.transcript,
           settings,
+          fingerprint,
           revision,
           lines,
           dryRun,
@@ -505,7 +530,7 @@ class SubtitleTranscriptService {
     SettingMap settings, {
     required bool dryRun,
     required String revision,
-    required String Function(String text, SettingMap settings) lineRev,
+    required String Function(String text) lineRev,
   }) => <String, Object?>{
     'dryRun': dryRun,
     'revision': revision,
@@ -518,7 +543,7 @@ class SubtitleTranscriptService {
           'before': settings.mask(c.before),
           'after': settings.mask(c.after),
           // 写下之后这一行的指纹：接着改它不用重读。
-          'rev': lineRev(c.after, settings),
+          'rev': lineRev(c.after),
         },
     ],
     'rejected': <Object?>[
@@ -528,7 +553,7 @@ class SubtitleTranscriptService {
           'reason': r.reason,
           if (r.current case final String current) ...<String, Object?>{
             'text': settings.mask(current),
-            'rev': lineRev(current, settings),
+            'rev': lineRev(current),
           },
         },
     ],
@@ -537,6 +562,7 @@ class SubtitleTranscriptService {
   Future<SubtitleTranscriptWrite> _writeVideo(
     _VideoTranscript t,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     String revision,
     List<TranscriptLineEdit> lines,
     bool dryRun,
@@ -550,7 +576,11 @@ class SubtitleTranscriptService {
         _videoProblemText(problem),
       );
     }
-    final TranscriptEditPlan plan = file.plan(lines, settings: settings);
+    final TranscriptEditPlan plan = file.plan(
+      lines,
+      settings: settings,
+      fingerprint: fingerprint,
+    );
     final Map<String, Object?> json = <String, Object?>{
       'subtitle': file.subtitlePath,
       ..._planJson(
@@ -558,7 +588,8 @@ class SubtitleTranscriptService {
         settings,
         dryRun: dryRun,
         revision: revision,
-        lineRev: VideoSubtitleTranscript.lineRev,
+        lineRev: (String text) =>
+            VideoSubtitleTranscript.lineRev(text, settings, fingerprint),
       ),
     };
     if (dryRun || plan.changes.isEmpty) return (result: json, undo: null);
@@ -597,6 +628,7 @@ class SubtitleTranscriptService {
   Future<SubtitleTranscriptWrite> _writeAsr(
     _AsrTranscript t,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     String revision,
     List<TranscriptLineEdit> lines,
     bool dryRun,
@@ -617,6 +649,7 @@ class SubtitleTranscriptService {
               content.cues,
               lines,
               settings: settings,
+              fingerprint: fingerprint,
             );
           },
         ),
@@ -637,7 +670,8 @@ class SubtitleTranscriptService {
         settings,
         dryRun: dryRun,
         revision: revision,
-        lineRev: asrTranscriptLineRev,
+        lineRev: (String text) =>
+            asrTranscriptLineRev(text, settings, fingerprint),
       ),
     };
     if (edit.undo.isEmpty) return (result: json, undo: null);
@@ -662,6 +696,7 @@ class SubtitleTranscriptService {
   Future<SubtitleTranscriptWrite> _writeImage(
     ImageSubtitleTranscript t,
     SettingMap settings,
+    PrivateFingerprint fingerprint,
     String revision,
     List<TranscriptLineEdit> lines,
     bool dryRun,
@@ -672,7 +707,11 @@ class SubtitleTranscriptService {
       _imageChangedText,
     );
     if (!await t.isOwned()) throw changed;
-    final TranscriptEditPlan plan = t.plan(lines, settings: settings);
+    final TranscriptEditPlan plan = t.plan(
+      lines,
+      settings: settings,
+      fingerprint: fingerprint,
+    );
     final Map<String, Object?> json = <String, Object?>{
       'transcriptId': t.id,
       'subtitle': t.subtitlePath,
@@ -681,7 +720,8 @@ class SubtitleTranscriptService {
         settings,
         dryRun: dryRun,
         revision: revision,
-        lineRev: ImageSubtitleTranscript.lineRev,
+        lineRev: (String text) =>
+            ImageSubtitleTranscript.lineRev(text, settings, fingerprint),
       ),
     };
     if (dryRun || plan.changes.isEmpty) return (result: json, undo: null);

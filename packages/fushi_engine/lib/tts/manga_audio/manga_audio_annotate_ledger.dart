@@ -17,6 +17,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
 
 /// 失败发生在哪一遍。
@@ -377,6 +378,10 @@ FileSetCommit mangaAnnotationCommit(Directory root, String bookKey) =>
           '${sha1.convert(utf8.encode(bookKey))}.manga-annotation.commit',
         ),
       ),
+      files: <String>[
+        MangaAudioScriptStore(root).fileFor(bookKey).path,
+        MangaAnnotationLedgerStore(root).fileFor(bookKey).path,
+      ],
     );
 
 /// 每卷一份账本：`<root>/<sha1(bookKey)>.manga-annotate.json`。

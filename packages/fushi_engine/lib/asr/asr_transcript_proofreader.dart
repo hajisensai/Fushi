@@ -32,6 +32,7 @@ import 'package:fushi_asr_core/asr_core.dart'
         serializeAsrCueTokens,
         serializeAsrCuesToSrt;
 import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -710,8 +711,21 @@ Future<bool> restoreAsrTranscriptOriginal(String srtPath) =>
       return true;
     });
 
+/// 视频「语音转录」拷进 app 字幕目录的转录稿：`speech-<视频>-<时刻>.srt`。
+const String kSpeechSubtitleFilePrefix = 'speech-';
+
+/// 转录稿的拷贝只可能在 app 的字幕目录里、是这样的名字；写回只跟着换这些。
+final FileSetCopies asrTranscriptCopies = FileSetCopies(
+  directory: () async => enginePaths is UninstalledEnginePaths
+      ? null
+      : await enginePaths.videoSubtitlesDirectory(),
+  name: RegExp('^$kSpeechSubtitleFilePrefix[A-Za-z0-9_-]+\\.srt\$'),
+);
+
 FileSetCommit _commit(String srtPath) => FileSetCommit(
   File(p.join(p.dirname(srtPath), kAsrTranscriptCommitFileName)),
+  files: <String>[srtPath, _cueTokensPath(srtPath)],
+  copies: asrTranscriptCopies,
 );
 
 /// 上次写这份稿断在中间的接着做完；读它、比对拷贝之前先调。
