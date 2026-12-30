@@ -14,6 +14,9 @@
 /// 明文导出**（红线与 MediaSources.configJson / FushiPairedPeers.token 同源）。
 library;
 
+export 'package:fushi_engine/media/music/music_library_scanner.dart'
+    show kMusicScanParserRevisionPrefKeyPrefix;
+
 /// 「后台自动更新扩展」开关（bool，默认 false；漫画 / 视频 / 小说扩展共用，
 /// 持久化名冻结）。
 const String kMihonExtensionAutoUpdatePref = 'mihon_extension_auto_update';
@@ -99,13 +102,6 @@ const String kMiningTtsFallbackVoiceProfilePrefKeyPrefix =
 /// 本机最后写下 / 采纳的复习翻日时刻修改记录 ID（String）：后缀 = profile uid。同步拉入后生效记录还是它就不改本机
 /// 统计日界（`AppModel.adoptSyncedDayRollover`）。设备本地，同上。
 const String kSrsDayRolloverSeenPrefKeyPrefix = 'srs_day_rollover_seen::';
-
-/// 音乐来源上次**全量解析**时 Rust 扫描的解析修订号（int，`musicScanParserRevision`）：后缀 = 来源 id。
-/// 与当前修订号不一致时扫描器不传已知文件清单、整源重新解析，让解析改动（如 BUG-4493 合写署名拆分）
-/// 落到已入库的曲目上，扫完才记下新值。是这台设备曲库（`music_tracks` 等设备本地表）的扫描状态：
-/// 设备本地（偏好键登记表的设备本地键族），不进 Profile 快照 / 备份 / 设置同步。
-const String kMusicScanParserRevisionPrefKeyPrefix =
-    'music_scan_parser_revision::';
 
 /// 在线源条目同步的本机账本（JSON：`<种类>:<身份>` → 本机见过的最大 addedAt，拍板台
 /// mY5VWg1nD-，`online_library_items.dart`）：区分「对端新加的」与「本机删掉的」。描述的是
