@@ -5,4 +5,4 @@
 - **[x] ② 已加自动化测试** — `fushi/test/tools/sched_cloud_test.dart` 在虚拟时钟内阻塞信箱读取，推进一分钟仍未返回，放行后只调用一次触发器并完成。两种提供方都覆盖冷却期。
 - **备注**：`fushi/test/tools/` 的调度器代码与 develop 相同，BUG-6402 的改动没碰这段。
 
-- **复核（#5564，`2b7ee37dac36`）** 仍能复现等待不足。用本地替身让 `CloudLink.look()` 等待一个未完成的 Future，`offer()` 立即完成，唤醒回调只递增计数。照 `fushi/test/tools/sched_cloud_test.dart:887–890` 的 `want` 等 5 秒，助手返回时没有日志，计数为 0。放行 `look` 后才收到日志，计数变为 1。应区分预期有回调的调用和因冷却、已有机器等原因提前退出的分支（`sched_remote_cloud.dart:1619–1632`）。
+- **修复前复核（#5564，`2b7ee37dac36`；之后已由 `2e221101bfc` 修复，下面的行号是修复前的）** 能复现等待不足。用本地替身让 `CloudLink.look()` 等待一个未完成的 Future，`offer()` 立即完成，唤醒回调只递增计数。照 `fushi/test/tools/sched_cloud_test.dart:887–890` 的 `want` 等 5 秒，助手返回时没有日志，计数为 0。放行 `look` 后才收到日志，计数变为 1。应区分预期有回调的调用和因冷却、已有机器等原因提前退出的分支（`sched_remote_cloud.dart:1619–1632`）。
