@@ -19,8 +19,8 @@
 ///   前（发出去的正文收不回；系列角色表里学到的人名保留，只增不改）。
 /// - `tts.studio.cast.annotate-cancel`：停下标注，没有可撤销的内容（已标完的章保留）。
 /// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` /
-///   `tts.studio.cast.lines.set`（一次改多句，不经 AI 提供商）：write，条件撤销，只退自己
-///   改过的那几条。
+///   `tts.studio.cast.lines.set`（一次改多句，可顺带写情绪，不经 AI 提供商）：write，条件撤销，
+///   只退自己改过的那几条。
 /// - 互斥：一本书同时只有一处 AI 在改选角表；标注期间不能制作 / 重试 / 改选角，导入导出
 ///   有声书包期间不能改选角，制作在排队时不能标注（判据在 app 的 `ttsCastEditBlocker` /
 ///   `ttsRenderAdmissionCode`，与制作台页面同一份）。
@@ -259,6 +259,20 @@ abstract final class TtsStudioOps {
   /// 角色声音写到哪一层。
   static const List<String> voiceScopes = <String>['book', 'series'];
 
+  /// 逐句情绪的取值（与引擎 `CastEmotion` 的 wire 名一致，app 测试对齐）。
+  static const List<String> emotions = <String>[
+    'neutral',
+    'joy',
+    'sadness',
+    'anger',
+    'surprise',
+    'fear',
+    'disgust',
+    'embarrassment',
+    'tenderness',
+    'tension',
+  ];
+
   /// 逐句说话人一页默认 / 最多几句。
   static const int castLinesDefaultLimit = 100;
   static const int castLinesMaxLimit = 500;
@@ -322,8 +336,9 @@ abstract final class TtsStudioOps {
     pattern: '$castRoot/lines',
     summary:
         'Who speaks each line of a book, in reading order: line id '
-        '(<section>:<offset>), text, speaker, whether the user or the AI set '
-        'it, confidence and whether it is worth reviewing.',
+        '(<section>:<offset>), text, speaker, emotion and acting note (tone) '
+        'when labelled, whether the user or the AI set it, confidence and '
+        'whether it is worth reviewing.',
     params: <OpParam>[
       key,
       castSection,
@@ -456,9 +471,14 @@ abstract final class TtsStudioOps {
   static const OpParam assignments = OpParam.objectList(
     'lines',
     description:
-        'Lines to set: [{"line": "<section>:<offset>", "speaker": "<name>"}]. '
-        'line is a line id from tts.studio.cast.lines; speaker is a character '
-        'name or alias, or narrator / unknown.',
+        'Lines to set: [{"line": "<section>:<offset>", "speaker": "<name>", '
+        '"emotion": "joy"}]. line is a line id from tts.studio.cast.lines; '
+        'speaker is a character name or alias, or narrator / unknown. emotion '
+        'is optional: neutral, joy, sadness, anger, surprise, fear, disgust, '
+        'embarrassment, tenderness or tension; omit it to keep the current '
+        'one, null or an empty string clears it. It picks the character\'s '
+        'expression picture during playback (joy, sadness, anger) and also '
+        'changes how the line is voiced by the next render.',
     required: true,
   );
 
@@ -473,9 +493,11 @@ abstract final class TtsStudioOps {
     method: 'PUT',
     pattern: '$castRoot/lines',
     summary:
-        'Set who speaks many lines at once, after reading the chapter with '
+        'Set who speaks many lines at once, and optionally the emotion of '
+        'each line, after reading the chapter with '
         'tts.studio.cast.lines (all = true). No AI provider is called. All '
-        'or nothing: an unknown line or speaker refuses the whole batch. The '
+        'or nothing: an unknown line, speaker or emotion refuses the whole '
+        'batch. The '
         'lines are marked as user-edited: later annotation keeps them. Used '
         'by the next render.',
     risk: OpRisk.write,

@@ -1,6 +1,7 @@
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
 import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -809,6 +810,8 @@ class _TtsStudioCtl {
         'evidence': ?line.evidence?.name,
         'review': line.needsReview,
         'voice': ?line.voice,
+        'emotion': ?line.emotion?.wire,
+        'tone': ?line.tone,
       },
     };
   }
@@ -1191,6 +1194,7 @@ class _TtsStudioCtl {
       bookKey,
       <String, String>{args.requiredText(TtsStudioOps.line): speaker},
       <String>{if (args.boolean(TtsStudioOps.newCharacter) ?? false) speaker},
+      const <String, CastEmotion?>{},
       newCharacterHint: 'newCharacter=true（CLI 加 --new-character）',
     );
     return TtsMutationResult(<String, Object?>{
@@ -1202,6 +1206,7 @@ class _TtsStudioCtl {
   Future<Object?> setLines(OpArgs args) async {
     final String bookKey = await _bookKey(args);
     final Map<String, String> wanted = <String, String>{};
+    final Map<String, CastEmotion?> emotions = <String, CastEmotion?>{};
     for (final Map<String, Object?> item in args.objects(
       TtsStudioOps.assignments,
     )!) {
@@ -1219,6 +1224,9 @@ class _TtsStudioCtl {
         throw CtlFailure.badRequest('同一句给了两次：${line.trim()}');
       }
       wanted[line.trim()] = speaker.trim();
+      if (item.containsKey('emotion')) {
+        emotions[line.trim()] = _emotion(item['emotion']);
+      }
     }
     if (wanted.isEmpty) throw const CtlFailure.badRequest('lines 是空的');
     final ({
@@ -1230,6 +1238,7 @@ class _TtsStudioCtl {
       bookKey,
       wanted,
       args.strings(TtsStudioOps.newCharacters).toSet(),
+      emotions,
       newCharacterHint: 'newCharacters 里列出（CLI 用 --new-character）',
     );
     return TtsMutationResult(<String, Object?>{
@@ -1240,15 +1249,26 @@ class _TtsStudioCtl {
     }, _editPayload(bookKey, null, r.changes));
   }
 
+  /// 线上的情绪：null / 空串 = 清掉；不在词表里的拒绝。
+  static CastEmotion? _emotion(Object? raw) {
+    final Object? wire = raw is String ? raw.trim() : raw;
+    if (wire == null || wire == '') return null;
+    return CastEmotion.parse(wire) ??
+        (throw CtlFailure.badRequest(
+          '没有情绪「$wire」，可用：${TtsStudioOps.emotions.join(' / ')}（null 或空串清掉）',
+        ));
+  }
+
   /// 把 [wanted]（行 id → 说话人）写进选角表；有一条认不出就整批不写。[added] 是允许新增的
-  /// 角色名。
+  /// 角色名，[emotions] 是连同改情绪的行（null = 清掉），不在里面的行情绪不动。
   Future<
     ({List<TtsPlanSentence> lines, TtsCast cast, List<TtsCastChange> changes})
   >
   _setSpeakers(
     String bookKey,
     Map<String, String> wanted,
-    Set<String> added, {
+    Set<String> added,
+    Map<String, CastEmotion?> emotions, {
     required String newCharacterHint,
   }) async {
     final TtsStudioBook book = await _book(bookKey);
@@ -1287,6 +1307,9 @@ class _TtsStudioCtl {
     ) {
       byId.forEach((String id, TtsPlanSentence s) {
         cast.setUserSpeaker(s.section, s.matchStart, speakers[wanted[id]]!);
+        if (emotions.containsKey(id)) {
+          cast.setUserEmotion(s.section, s.matchStart, emotions[id]);
+        }
       });
     });
     notifyTtsCastExternalEdit(bookKey);
