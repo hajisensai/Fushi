@@ -36,6 +36,11 @@ List<FushiOp> buildLibraryRemovedOps(
     availabilityFor: writeGate,
     undo: OpUndo(
       ownedFields: const <String>{'marks'},
+      // 恢复时本来就没有标记的，这次什么都没改。
+      affectedFields: opUndoFieldsWhen(
+        (Map<String, Object?> p) => (p['marks'] as List?)?.isNotEmpty ?? false,
+        const <String>{'marks'},
+      ),
       capture: (OpArgs args) async {
         final FushiDatabase db = database();
         return <String, Object?>{
