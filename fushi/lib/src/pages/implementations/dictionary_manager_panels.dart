@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyEvent, KeyRepeatEvent, LogicalKeyboardKey;
@@ -1028,7 +1029,7 @@ class _DictionaryPositionDialogState extends State<DictionaryPositionDialog> {
               ],
             ),
             // 越界提示：淡入 + 高度展开（时长取 FushiMotion，减弱动态效果下归零）。
-            AnimatedSize(
+            FushiAnimatedSize(
               duration: fushiMotionDuration(context, FushiMotion.short),
               curve: FushiMotion.standard,
               child: AnimatedOpacity(

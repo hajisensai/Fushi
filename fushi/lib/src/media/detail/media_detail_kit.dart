@@ -25,6 +25,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -1368,7 +1369,7 @@ class _MediaDetailSynopsisState extends State<MediaDetailSynopsis> {
               : CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            AnimatedSize(
+            FushiAnimatedSize(
               duration: motion.spatialDefault.duration,
               curve: motion.spatialDefault.curve,
               alignment: Alignment.topCenter,

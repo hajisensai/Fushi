@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -2039,7 +2040,7 @@ class _MotionSize extends StatelessWidget {
   Widget build(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: duration,
       curve: curve,
       alignment: alignment,

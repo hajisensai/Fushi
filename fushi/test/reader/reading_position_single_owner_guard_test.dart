@@ -162,7 +162,7 @@ void main() {
     );
     for (final String line in <String>[
       'bool get positionHostActive => _page.mounted;',
-      'void onContentReadyChanged() => _page._rebuild(() {});',
+      'void onContentReadyChanged() => _page._onContentReadyChanged();',
       'void onRestoreBegan() => _page._onRestoreBegan();',
       'void onRestoreSucceeded(RestoreSucceeded success) => '
           '_page._onRestoreSucceeded(success);',

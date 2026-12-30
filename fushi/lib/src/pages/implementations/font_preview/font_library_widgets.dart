@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart';
@@ -1141,7 +1142,7 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
           const SizedBox(height: 8),
           // 切换文种时日文样张带振假名、中文 / 西文不带，高度不同：新旧样张叠在
           // 左上角交叉淡化，容器高度用弹簧补间过去，下面的字重列表不会瞬间跳位。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiMotion.standard,
             alignment: AlignmentDirectional.topStart,

@@ -793,7 +793,7 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser>
               ),
           ],
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.short),
           curve: FushiMotion.standard,
           alignment: Alignment.topCenter,

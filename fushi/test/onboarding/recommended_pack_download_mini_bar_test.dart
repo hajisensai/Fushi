@@ -95,6 +95,25 @@ void main() {
     expect(find.byType(FilledButton), findsNothing, reason: '不再有「现在导入」');
   });
 
+  testWidgets('BUG-6406 减弱动态效果下出现与收起都不在布局途中标脏', (WidgetTester tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final RecommendedPackDownloadController controller = newController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(host(controller));
+    controller.stage.value = RecommendedPackDownloadStage.downloaded;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text(t.onboarding_pack_status_ready), findsOneWidget);
+
+    controller.stage.value = RecommendedPackDownloadStage.idle;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text(t.onboarding_pack_status_ready), findsNothing);
+  });
+
   testWidgets('点「删除」只回调宿主（确认框那一层），不直接动磁盘', (WidgetTester tester) async {
     final RecommendedPackDownloadController controller = newController();
     addTearDown(controller.dispose);

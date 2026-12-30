@@ -892,7 +892,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   tokens.spacing.page,
                   tokens.spacing.gap + tokens.spacing.gap / 2,
                 ),
-                child: AnimatedSize(
+                child: FushiAnimatedSize(
                   duration: fushiMotionDuration(context, FushiMotion.medium),
                   curve: FushiMotion.release,
                   alignment: Alignment.topCenter,
@@ -2510,7 +2510,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         if (widget.presentation !=
             ReaderQuickSettingsPresentation.sideSheetNavigation)
           ReaderPanelSectionLabel(t.toc_section(n: toc.length)),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.enter,
           alignment: Alignment.topCenter,
