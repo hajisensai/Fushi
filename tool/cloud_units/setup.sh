@@ -109,6 +109,9 @@ if ! command -v cargo >/dev/null || ! command -v rustc >/dev/null; then
   step "$(cargo --version)"
 fi
 
+# An image with another Rust still lacks the pinned toolchain: rustup fetches it on first use from here.
+step "$(cd "$here/../.." && rustc --version)"
+
 # Fills the pub cache, the patched-package and SDK stores and the vendored
 # binary cache; a later commit only fetches what differs.
 bash "$here/prepare.sh" deps "$base/seed"
