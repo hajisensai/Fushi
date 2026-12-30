@@ -118,8 +118,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 卡片标题是「集号. 集名」。
     Finder cardOf(String title) => find
-        .ancestor(of: find.text(title), matching: find.byType(InkWell))
+        .ancestor(
+          of: find.textContaining(RegExp('\\. $title\$')),
+          matching: find.byType(InkWell),
+        )
         .first;
 
     for (final String key in <String>[

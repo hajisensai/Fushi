@@ -161,9 +161,18 @@ void main() {
   });
 
   group('Fushi bundled fl_view_host smoke', () {
+    // Flutter 测试程序位于 SDK 目录。联测时只给此用例指定已构建的宿主，应用本身仍只找随包程序。
+    const String testHost = String.fromEnvironment('FUSHI_TEST_LAYOUT_HOST');
     test(
       'renders multilingual dictionary HTML end-to-end when host exists',
       () async {
+        if (testHost.isNotEmpty) {
+          expect(File(testHost).isAbsolute, isTrue);
+          FushiLayoutRuntime.setExecutableOverrideForTest(testHost);
+          addTearDown(
+            () => FushiLayoutRuntime.setExecutableOverrideForTest(null),
+          );
+        }
         final String? exe = FushiLayoutRuntime.resolveHostExecutable();
         expect(exe, isNotNull);
         expect(File(exe!).existsSync(), isTrue);
@@ -212,7 +221,7 @@ void main() {
           await session.close();
         }
       },
-      skip: FushiLayoutRuntime.isAvailable
+      skip: testHost.isNotEmpty || FushiLayoutRuntime.isAvailable
           ? false
           : 'Requires the desktop layout host next to the test executable.',
     );

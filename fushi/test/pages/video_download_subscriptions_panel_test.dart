@@ -5,7 +5,12 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_se
     show VideoDownloadSubscriptionConfigIssue;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/downloads/subscription_episodes.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscriptions_panel.dart';
+
+import 'browse/browse_shell_harness.dart';
+
+import '../helpers/shortcut_scope.dart';
 
 VideoDownloadSubscriptionRow _subscription({
   bool enabled = true,
@@ -55,30 +60,46 @@ Future<void> _pump(
   required VideoDownloadSubscriptionAction onCheck,
   required VideoDownloadSubscriptionAction onDelete,
   Size size = const Size(360, 720),
+  Map<String, List<VideoDownloadSubscriptionItemRow>> items =
+      const <String, List<VideoDownloadSubscriptionItemRow>>{},
+  Map<String, VideoDownloadJobRow> jobs = const <String, VideoDownloadJobRow>{},
+  Map<String, SubscriptionSeasonFacts> seasonFacts =
+      const <String, SubscriptionSeasonFacts>{},
+  VideoDownloadSubscriptionAction? onEdit,
+  VideoDownloadSubscriptionEpisodeRetry? onRetryEpisode,
+  VoidCallback? onOpenDiscover,
+  BrowseSkin skin = BrowseSkin.fushi,
 }) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(() {
-    tester.view.resetPhysicalSize();
-    tester.view.resetDevicePixelRatio();
-  });
-  await tester.pumpWidget(
-    TranslationProvider(
-      child: MaterialApp(
-        theme: ThemeData.dark(useMaterial3: true),
-        home: Scaffold(
-          body: VideoDownloadSubscriptionsView(
-            subscriptions: subscriptions,
-            checkingAll: false,
-            onCheckAll: () async {},
-            onToggle: onToggle,
-            onCheck: onCheck,
-            onDelete: onDelete,
-          ),
-        ),
+  await pumpBrowseShell(
+    tester,
+    withShortcutScope(
+      VideoDownloadSubscriptionsView(
+        subscriptions: subscriptions,
+        checkingAll: false,
+        onCheckAll: () async {},
+        onToggle: onToggle,
+        onCheck: onCheck,
+        onDelete: onDelete,
+        onEdit: onEdit,
+        items: items,
+        jobs: jobs,
+        seasonFacts: seasonFacts,
+        onRetryEpisode: onRetryEpisode,
+        onOpenDiscover: onOpenDiscover,
+        now: DateTime(2026, 8, 10),
       ),
     ),
+    skin: skin,
+    size: size,
   );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, String key) async {
+  final Finder target = find.byKey(ValueKey<String>(key));
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
@@ -112,33 +133,26 @@ void main() {
           actions.add('delete:${row.subscriptionId}'),
     );
 
-    expect(find.text('Group'), findsOneWidget);
-    expect(find.text('1080p'), findsOneWidget);
-    expect(find.text(t.anime_download_trusted_only), findsOneWidget);
+    // 规则写成行里的一句话，不再是一排标签。
+    expect(find.textContaining('Group'), findsOneWidget);
+    expect(find.textContaining('1080p'), findsOneWidget);
+    expect(find.textContaining(t.anime_download_trusted_only), findsOneWidget);
     expect(
       find.textContaining('Indexer temporarily unavailable'),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
 
-    await tester.tap(
-      find.byKey(
-        const ValueKey<String>('video-subscription-check-subscription-1'),
-      ),
-    );
-    await tester.pumpAndSettle();
+    // 窄屏的「立即检查 / 删除」在行的展开区里。
+    await _tap(tester, 'video-subscription-expand-subscription-1');
+    await _tap(tester, 'video-subscription-check-subscription-1');
     await tester.tap(
       find.byKey(
         const ValueKey<String>('video-subscription-toggle-subscription-1'),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(
-        const ValueKey<String>('video-subscription-delete-subscription-1'),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await _tap(tester, 'video-subscription-delete-inline-subscription-1');
 
     expect(actions, <String>[
       'check:subscription-1',
@@ -229,41 +243,250 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('wide subscription header and cards fill the page width', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('宽屏：左栏筛选 + 列表铺满右侧，行尾直接给检查与菜单', (WidgetTester tester) async {
+    final List<String> actions = <String>[];
     await _pump(
       tester,
       size: const Size(1400, 800),
       subscriptions: <VideoDownloadSubscriptionRow>[_subscription()],
       onToggle: (_, __) async {},
-      onCheck: (_) async {},
-      onDelete: (_) async {},
+      onCheck: (_) async => actions.add('check'),
+      onDelete: (_) async => actions.add('delete'),
+      onEdit: (_) async => actions.add('edit'),
     );
 
-    expect(
-      tester
-          .getSize(
-            find.byKey(const ValueKey<String>('video-subscriptions-header')),
-          )
-          .width,
-      greaterThan(1300),
-    );
-    // M3E 订阅页（7bbb7cfe060）宽屏改为两列网格：卡片撑满自己那一列——与
-    // 汇总头左对齐，两列宽加列间距正好铺满汇总头的宽度（不是收窄成固定宽）。
-    final Rect header = tester.getRect(
-      find.byKey(const ValueKey<String>('video-subscriptions-header')),
-    );
+    for (final SubscriptionFilter filter in SubscriptionFilter.values) {
+      expect(
+        find.byKey(
+          ValueKey<String>('browse-subscriptions-rail-${filter.name}'),
+        ),
+        findsOneWidget,
+      );
+    }
     final Rect card = tester.getRect(
       find.byKey(
         const ValueKey<String>('video-subscription-card-subscription-1'),
       ),
     );
-    expect(card.left, moreOrLessEquals(header.left));
-    final double gutter = header.width - card.width * 2;
-    expect(gutter, greaterThan(0));
-    expect(gutter, lessThanOrEqualTo(24));
+    expect(card.width, greaterThan(1000), reason: '列表铺满左栏右边的整块');
+    await _tap(tester, 'video-subscription-check-subscription-1');
+    await _tap(tester, 'video-subscription-menu-subscription-1');
+    await _tap(tester, 'video-subscription-edit-subscription-1');
+    await _tap(tester, 'video-subscription-menu-subscription-1');
+    await _tap(tester, 'video-subscription-delete-subscription-1');
+    expect(actions, <String>['check', 'edit', 'delete']);
     expect(tester.takeException(), isNull);
+  });
+
+  group('每集一格', () {
+    VideoDownloadSubscriptionItemRow item(
+      int episode, {
+      String? jobId,
+      String status = VideoDownloadSubscriptionItemStatus.queued,
+      int season = 1,
+    }) => VideoDownloadSubscriptionItemRow(
+      id: season * 100 + episode,
+      subscriptionId: 'subscription-1',
+      logicalItemKey: 'S0${season}E$episode',
+      resourceProvider: 'nyaa:default',
+      selectedResourceId: 'r$episode',
+      torrentHash: null,
+      title: '[Group] Show - $episode',
+      season: season,
+      episode: episode,
+      publishedAt: null,
+      jobId: jobId,
+      status: status,
+      error: null,
+      discoveredAt: 0,
+      updatedAt: 0,
+    );
+    VideoDownloadJobRow job(String id, String lifecycle, {String? stage}) =>
+        VideoDownloadJobRow(
+          jobId: id,
+          resourceProvider: 'nyaa:default',
+          selectedResourceId: 'resource-$id',
+          resourceTitle: 'release $id',
+          mediaKind: 'tv',
+          title: 'Show',
+          backendKind: 'embedded',
+          backendProfileId: 'default',
+          fingerprint: 'embedded-test',
+          category: 'fushi-video',
+          organizationPolicy: 'library',
+          subtitlePolicy: 'bestEffort',
+          lifecycle: lifecycle,
+          stage: stage ?? VideoDownloadJobStage.download,
+          stageProgress: 0.4,
+          priority: 0,
+          attemptCount: 0,
+          maxAttempts: 3,
+          createdAt: 1,
+          updatedAt: 2,
+        );
+
+    const SubscriptionSeasonFacts facts = SubscriptionSeasonFacts(
+      episodeCount: 12,
+      episodes: <int, SubscriptionEpisodeFact>{
+        8: SubscriptionEpisodeFact(airDate: '2026-08-01'),
+        9: SubscriptionEpisodeFact(airDate: '2026-08-01', inLibrary: true),
+        12: SubscriptionEpisodeFact(airDate: '2026-08-20'),
+      },
+    );
+    final List<VideoDownloadSubscriptionItemRow> items =
+        <VideoDownloadSubscriptionItemRow>[
+          item(3, jobId: 'done'),
+          item(4, jobId: 'run'),
+          item(5, jobId: 'bad'),
+          item(6, status: VideoDownloadSubscriptionItemStatus.discovered),
+          item(7),
+        ];
+    final Map<String, VideoDownloadJobRow> jobs = <String, VideoDownloadJobRow>{
+      'done': job('done', VideoDownloadJobLifecycle.completed),
+      'run': job('run', VideoDownloadJobLifecycle.active),
+      'bad': job('bad', VideoDownloadJobLifecycle.failed),
+    };
+
+    List<SubscriptionEpisodeState> states(
+      SubscriptionSeasonFacts? seasonFacts,
+    ) => <SubscriptionEpisodeState>[
+      for (final SubscriptionEpisodeCell cell in subscriptionEpisodeCells(
+        subscription: _subscription(),
+        items: items,
+        jobs: jobs,
+        facts: seasonFacts,
+        now: DateTime(2026, 8, 10),
+      ))
+        cell.state,
+    ];
+
+    test('每种状态都来自记录：任务、跟踪项、刮削、订阅范围', () {
+      expect(states(facts), const <SubscriptionEpisodeState>[
+        SubscriptionEpisodeState.outOfRange,
+        SubscriptionEpisodeState.outOfRange,
+        SubscriptionEpisodeState.library,
+        SubscriptionEpisodeState.downloading,
+        SubscriptionEpisodeState.failed,
+        SubscriptionEpisodeState.queued,
+        SubscriptionEpisodeState.taskRemoved,
+        SubscriptionEpisodeState.notFound,
+        SubscriptionEpisodeState.library,
+        SubscriptionEpisodeState.notFound,
+        SubscriptionEpisodeState.notFound,
+        SubscriptionEpisodeState.notAired,
+      ]);
+    });
+
+    test('不知道总集数时只画到见过的最大集号', () {
+      expect(states(null), hasLength(7));
+      expect(states(null), isNot(contains(SubscriptionEpisodeState.notAired)));
+    });
+
+    test('筛选：有失败的集算有问题；范围内全部入库才算已完结', () {
+      final VideoDownloadSubscriptionRow sub = _subscription(lastError: null);
+      List<SubscriptionEpisodeCell> cells(SubscriptionSeasonFacts? f) =>
+          subscriptionEpisodeCells(
+            subscription: sub,
+            items: items,
+            jobs: jobs,
+            facts: f,
+            now: DateTime(2026, 8, 10),
+          );
+      expect(subscriptionHasProblem(sub, cells(facts)), isTrue);
+      expect(subscriptionFinished(sub, cells(facts), facts), isFalse);
+      const SubscriptionSeasonFacts all = SubscriptionSeasonFacts(
+        episodeCount: 7,
+        episodes: <int, SubscriptionEpisodeFact>{
+          3: SubscriptionEpisodeFact(inLibrary: true),
+          4: SubscriptionEpisodeFact(inLibrary: true),
+          5: SubscriptionEpisodeFact(inLibrary: true),
+          6: SubscriptionEpisodeFact(inLibrary: true),
+          7: SubscriptionEpisodeFact(inLibrary: true),
+        },
+      );
+      expect(subscriptionFinished(sub, cells(all), all), isTrue);
+      expect(
+        subscriptionFinished(sub, cells(all), null),
+        isFalse,
+        reason: '不知道总集数就不下「已完结」的结论',
+      );
+    });
+
+    for (final (String name, Size size, BrowseSkin skin)
+        in <(String, Size, BrowseSkin)>[
+          for (final BrowseSkin skin
+              in BrowseSkin.values) ...<(String, Size, BrowseSkin)>[
+            ('${skin.name} 宽屏', const Size(1400, 900), skin),
+            ('${skin.name} 窄屏', const Size(390, 844), skin),
+          ],
+        ]) {
+      testWidgets('$name：格子按状态画，失败的那集就地重试，左栏能筛出它', (WidgetTester tester) async {
+        final List<int> retried = <int>[];
+        await _pump(
+          tester,
+          size: size,
+          skin: skin,
+          subscriptions: <VideoDownloadSubscriptionRow>[
+            _subscription(lastError: null),
+          ],
+          items: <String, List<VideoDownloadSubscriptionItemRow>>{
+            'subscription-1': items,
+          },
+          jobs: jobs,
+          seasonFacts: const <String, SubscriptionSeasonFacts>{
+            'subscription-1': facts,
+          },
+          onToggle: (_, __) async {},
+          onCheck: (_) async {},
+          onDelete: (_) async {},
+          onRetryEpisode: (_, SubscriptionEpisodeCell cell) async =>
+              retried.add(cell.episode),
+        );
+        expect(find.byType(SubscriptionEpisodeMark), findsAtLeast(12));
+        expect(
+          find.byKey(
+            const ValueKey<String>(
+              'video-subscription-cell-subscription-1-5-failed',
+            ),
+          ),
+          findsOneWidget,
+        );
+        await _tap(tester, 'video-subscription-retry-subscription-1');
+        expect(retried, <int>[5]);
+
+        // Apple 的左栏是分段，段上没有逐项 key（分段本身由 browse_rail_test 覆盖）。
+        if (skin == BrowseSkin.apple) return;
+        await _tap(tester, 'browse-subscriptions-rail-finished');
+        expect(
+          find.byKey(
+            const ValueKey<String>('video-subscription-card-subscription-1'),
+          ),
+          findsNothing,
+        );
+        await _tap(tester, 'browse-subscriptions-rail-problem');
+        expect(
+          find.byKey(
+            const ValueKey<String>('video-subscription-card-subscription-1'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('没有订阅时给一条去发现的路', (WidgetTester tester) async {
+      int opened = 0;
+      await _pump(
+        tester,
+        subscriptions: const <VideoDownloadSubscriptionRow>[],
+        onToggle: (_, __) async {},
+        onCheck: (_) async {},
+        onDelete: (_) async {},
+        onOpenDiscover: () => opened++,
+      );
+      await _tap(tester, 'video-subscription-empty-discover');
+      expect(opened, 1);
+    });
   });
 
   // B3 订阅管理重做（2026-08-21）：搜索/排序、编辑入口、逐集视图、legacy 显式。
@@ -416,7 +639,7 @@ void main() {
           updatedAt: 0,
         );
 
-    tester.view.physicalSize = const Size(700, 900);
+    tester.view.physicalSize = const Size(390, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
       tester.view.resetPhysicalSize();
@@ -424,24 +647,25 @@ void main() {
     });
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData.dark(useMaterial3: true),
-          home: Scaffold(
-            body: VideoDownloadSubscriptionsView(
-              subscriptions: <VideoDownloadSubscriptionRow>[normal, legacy],
-              checkingAll: false,
-              onCheckAll: () async {},
-              onToggle: (_, __) async {},
-              onCheck: (_) async {},
-              onDelete: (_) async {},
-              onEdit: (VideoDownloadSubscriptionRow row) async =>
-                  actions.add('edit:${row.subscriptionId}'),
-              itemsWatcher: (String id) =>
-                  Stream<List<VideoDownloadSubscriptionItemRow>>.value(
-                    id == normal.subscriptionId
-                        ? <VideoDownloadSubscriptionItemRow>[item]
-                        : const <VideoDownloadSubscriptionItemRow>[],
-                  ),
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: Scaffold(
+              body: VideoDownloadSubscriptionsView(
+                subscriptions: <VideoDownloadSubscriptionRow>[normal, legacy],
+                checkingAll: false,
+                onCheckAll: () async {},
+                onToggle: (_, __) async {},
+                onCheck: (_) async {},
+                onDelete: (_) async {},
+                onEdit: (VideoDownloadSubscriptionRow row) async =>
+                    actions.add('edit:${row.subscriptionId}'),
+                items: <String, List<VideoDownloadSubscriptionItemRow>>{
+                  normal.subscriptionId: <VideoDownloadSubscriptionItemRow>[
+                    item,
+                  ],
+                },
+              ),
             ),
           ),
         ),
@@ -457,27 +681,10 @@ void main() {
       findsNothing,
     );
 
-    // 编辑回调。
-    await tester.tap(
-      find.byKey(
-        const ValueKey<String>('video-subscription-edit-subscription-1'),
-      ),
-    );
-    await tester.pumpAndSettle();
+    // 逐集视图展开；窄屏的编辑也在展开区。
+    await _tap(tester, 'video-subscription-expand-subscription-1');
+    await _tap(tester, 'video-subscription-edit-inline-subscription-1');
     expect(actions, <String>['edit:subscription-1']);
-
-    // 逐集视图展开。
-    await tester.ensureVisible(
-      find.byKey(
-        const ValueKey<String>('video-subscription-expand-subscription-1'),
-      ),
-    );
-    await tester.tap(
-      find.byKey(
-        const ValueKey<String>('video-subscription-expand-subscription-1'),
-      ),
-    );
-    await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('video-subscription-item-1')),
       findsOneWidget,

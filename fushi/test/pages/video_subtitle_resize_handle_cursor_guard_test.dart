@@ -1,10 +1,18 @@
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        BlockFunctionBody,
+        Expression,
+        FunctionExpression,
+        IfStatement,
+        MethodInvocation;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-930：视频字幕列表左边缘的宽度拖拽把手（[_subtitleListResizeHandle]，BUG-877）在桌面
 /// hover 时不显 `resizeLeftRight`（左右箭头）光标——用户看不到「可调宽」的提示。
@@ -24,69 +32,57 @@ import 'video_fushi_page_source_corpus.dart';
 /// 结构前提；下方行为测试只在同构布局里证「框架层把手 MouseRegion 能解析出 resizeLeftRight」。
 void main() {
   group('源码守卫：字幕列表宽度把手光标不被原生唤回盖掉（BUG-930）', () {
-    late String src;
-    setUpAll(() {
-      src = readVideoFushiSource();
-    });
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
+    const String flag = '_pointerOverSubtitleResizeHandle';
 
-    test('主壳声明 _pointerOverSubtitleResizeHandle 标志', () {
+    test('主壳声明把手悬停标志并初始化为 false', () {
       expect(
-        src.contains('bool _pointerOverSubtitleResizeHandle = false;'),
+        sameCode(
+          page.declarationCode(flag, owner: '_VideoFushiPageState'),
+          'bool $flag = false;',
+        ),
         isTrue,
-        reason: '需有「指针是否在把手上」的标志，供 _forceRevealOsCursorForPanel 让位',
-      );
-    });
-
-    test('_forceRevealOsCursorForPanel 悬在把手上时提前返回（不原生强设 basic）', () {
-      final int start = src.indexOf(
-        'void _forceRevealOsCursorForPanel(int device) {',
-      );
-      expect(start, greaterThanOrEqualTo(0), reason: '应有直发 OS 光标通道的 helper');
-      final int end = src.indexOf('\n  }', start) + 4;
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
-
-      final int guardIdx = body.indexOf(
-        'if (_pointerOverSubtitleResizeHandle) return;',
-      );
-      expect(
-        guardIdx,
-        greaterThanOrEqualTo(0),
-        reason: '把手上必须让位：提前 return，不再原生强设 basic',
-      );
-      final int invokeIdx = body.indexOf(
-        'SystemChannels.mouseCursor.invokeMethod',
-      );
-      expect(
-        invokeIdx,
-        greaterThan(guardIdx),
-        reason: '让位门控必须在原生 activateSystemCursor 之前（否则仍会先盖掉 resize 光标）',
       );
     });
 
-    test('_subtitleListResizeHandle 保留 resize 光标且 enter/exit 翻标志', () {
-      final int start = src.indexOf('Widget _subtitleListResizeHandle({');
-      expect(start, greaterThanOrEqualTo(0), reason: '应有字幕列表宽度拖拽把手');
-      final int end = src.indexOf('\n  Widget ', start + 1);
-      final String body = src.substring(start, end > start ? end : src.length);
+    test('把手上的早返回先于原生光标调用', () {
+      final BlockFunctionBody body =
+          page.body('_forceRevealOsCursorForPanel') as BlockFunctionBody;
+      final IfStatement gate = body.block.statements
+          .whereType<IfStatement>()
+          .singleWhere(
+            (IfStatement node) =>
+                sameCode(node.toSource(), 'if ($flag) return;'),
+          );
+      final MethodInvocation invoke = nodesOf<MethodInvocation>(body)
+          .singleWhere(
+            (MethodInvocation call) =>
+                receiverOf(call)?.toSource() == 'SystemChannels.mouseCursor' &&
+                call.methodName.name == 'invokeMethod',
+          );
+      expect(gate.end, lessThan(invoke.offset), reason: '让位门控必须在原生强设光标之前');
+    });
 
-      expect(
-        body.contains('cursor: SystemMouseCursors.resizeLeftRight'),
-        isTrue,
-        reason: '把手 MouseRegion 必须声明 resizeLeftRight（左右箭头）光标',
+    test('左右拖动光标所在的把手进入时置位、离开时复位', () {
+      final Map<String, Expression> args = page.namedArgumentsOfCallWith(
+        page.body('_subtitleListResizeHandle'),
+        'cursor',
+        'SystemMouseCursors.resizeLeftRight',
       );
-      expect(
-        body.contains('_pointerOverSubtitleResizeHandle = true'),
-        isTrue,
-        reason: 'onEnter 必须置标志真，让 _forceRevealOsCursorForPanel 让位',
-      );
-      expect(
-        body.contains('_pointerOverSubtitleResizeHandle = false'),
-        isTrue,
-        reason: 'onExit 必须复位标志，面板其余区域仍走 basic 唤回缓解',
-      );
-      expect(body.contains('onEnter:'), isTrue, reason: '需接线 onEnter 置标志');
-      expect(body.contains('onExit:'), isTrue, reason: '需接线 onExit 复位标志');
+      for (final String event in <String>['onEnter', 'onExit']) {
+        final FunctionExpression callback = args[event]! as FunctionExpression;
+        expect(
+          hasAssignment(
+            callback.body,
+            flag,
+            event == 'onEnter' ? 'true' : 'false',
+          ),
+          isTrue,
+          reason: '$event 必须正确更新 $flag',
+        );
+      }
     });
   });
 

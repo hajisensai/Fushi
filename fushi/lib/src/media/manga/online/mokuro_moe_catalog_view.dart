@@ -13,6 +13,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/download/manga_download_progress_label.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
+import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart'
+    show isMokuroMoeSourceEnabled;
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -186,9 +188,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
         widget.enabledOverride ??
         (widget.clientOverride != null && widget.downloadsOverride != null
             ? true
-            : ref
-                  .read(preferencesRepositoryProvider)
-                  .mangaOnlineCatalogEnabled);
+            : isMokuroMoeSourceEnabled(ref.read(appProvider)));
     _client =
         widget.clientOverride ??
         MokuroMoeClient(

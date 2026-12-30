@@ -84,8 +84,8 @@ class _NebbiaVisualizerState extends State<NebbiaVisualizer>
             devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
             // 主题字体 / 字重（AI 主题）套到书写的字形上。
             font: TextStyle(
-              fontFamily: c.theme?.fontFamily ?? font.fontFamily,
-              fontFamilyFallback: font.fontFamilyFallback,
+              fontFamily: c.font.family ?? font.fontFamily,
+              fontFamilyFallback: c.font.fallback ?? font.fontFamilyFallback,
               fontWeight: c.theme?.fontWeight ?? FontWeight.w500,
               locale: font.locale,
             ),

@@ -26,6 +26,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
@@ -113,6 +114,24 @@ const Set<String> kDictionaryExtensions = <String>{
 const Set<String> kSubtitleExtensions = <String>{'srt', 'vtt', 'ass', 'ssa'};
 
 void main() {
+  testWidgets('iOS 第三方导入接受 Hoshi 书库的两种后缀和 zip', (WidgetTester tester) async {
+    for (final String extension in <String>['hoshi_b', 'hoshi', 'zip']) {
+      final String file = '/tmp/Books_2026-12-26.$extension';
+      final _RecordingFilePicker fake = _RecordingFilePicker(<String>[file]);
+      FilePicker.platform = fake;
+      final String? path = await _onPlatform(
+        tester,
+        TargetPlatform.iOS,
+        (BuildContext context) => pickSystemFilePath(
+          context: context,
+          allowedExtensions: kExternalReaderBackupExtensions,
+        ),
+      );
+      expect(fake.lastType, FileType.any);
+      expect(path, file);
+    }
+  });
+
   testWidgets('安卓：mdx 不再交给平台过滤，选中即被接受（BUG-2099 原始症状）', (
     WidgetTester tester,
   ) async {

@@ -155,10 +155,20 @@ double _appleToggleSize(BuildContext context, double scale) =>
     (_appleDesktopMetrics(context) ? 16 * fushiAppleMacScale(context) : 22) *
     scale;
 
+/// 复选框的边长：Apple 同 [_appleToggleSize]；Fushi 的圆形勾选触屏 24，桌面行矮，
+/// 用 20。
+double _checkboxSize(BuildContext context, double scale) =>
+    isGlassDesign(context)
+    ? _appleToggleSize(context, scale)
+    : (_appleDesktopMetrics(context) ? 20 : 24) * scale;
+
 /// cupertino_ui 的 [CupertinoCheckbox]，按平台档缩放（库固定画 14 的方框）：
 /// 触屏是 iOS 圆形勾选（[CircleBorder]，未选中只有一圈 tertiaryLabel 细边），
 /// 桌面是库默认的 macOS 圆角方框。选中底是强调色（[isError] 时 destructive），
 /// 勾是它的 onAccent；禁用态配色走库默认。
+///
+/// Fushi 设计：同一个 [CupertinoCheckbox] 只负责点按、焦点与读屏，画面换成
+/// [FushiSolidCheckMark]。
 Widget _appleCheckbox(
   BuildContext context, {
   required bool? value,
@@ -177,12 +187,13 @@ Widget _appleCheckbox(
   final FushiAppleColors apple = appleColorsOf(context);
   final bool desktop = _appleDesktopMetrics(context);
   final bool enabled = onChanged != null;
-  final double size = _appleToggleSize(context, scale);
+  final bool solid = !isGlassDesign(context);
+  final double size = _checkboxSize(context, scale);
   final double factor = size / CupertinoCheckbox.width;
   final Color tint = isError
       ? apple.destructive
       : (fillColor?.resolve(_kSelectedStates) ?? activeColor ?? apple.accent);
-  return SizedBox.square(
+  final Widget control = SizedBox.square(
     dimension: size,
     child: FittedBox(
       child: CupertinoCheckbox(
@@ -218,6 +229,99 @@ Widget _appleCheckbox(
       ),
     ),
   );
+  if (!solid) return control;
+  return Opacity(
+    opacity: enabled ? 1 : 0.38,
+    child: _SolidCheckboxFace(
+      focusColor: apple.accent.withValues(alpha: 0.6),
+      mark: FushiSolidCheckMark(
+        value: value,
+        size: size,
+        fill: tint,
+        check: checkColor ?? appleOnAccent(tint),
+        ring: isError
+            ? apple.destructive
+            : Theme.of(
+                context,
+              ).colorScheme.onSurfaceVariant.withValues(alpha: 0.45),
+      ),
+      control: control,
+    ),
+  );
+}
+
+/// Fushi 复选框的画面：[control] 全透明、只负责交互，看得见的是 [mark]。
+/// [control] 自带的焦点环跟着透明了，键盘 / 手柄焦点由这里另画一圈。
+class _SolidCheckboxFace extends StatefulWidget {
+  const _SolidCheckboxFace({
+    required this.focusColor,
+    required this.mark,
+    required this.control,
+  });
+
+  final Color focusColor;
+  final Widget mark;
+  final Widget control;
+
+  @override
+  State<_SolidCheckboxFace> createState() => _SolidCheckboxFaceState();
+}
+
+class _SolidCheckboxFaceState extends State<_SolidCheckboxFace>
+    with StateResourceScope<_SolidCheckboxFace> {
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final FocusManager focus = FocusManager.instance;
+    focus.addHighlightModeListener(_onHighlightMode);
+    onTeardown(() => focus.removeHighlightModeListener(_onHighlightMode));
+  }
+
+  void _onHighlightMode(FocusHighlightMode _) {
+    if (mounted && _focused) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool ring =
+        _focused &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Stack(
+      alignment: Alignment.center,
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        widget.mark,
+        if (ring)
+          Positioned(
+            left: -3,
+            top: -3,
+            right: -3,
+            bottom: -3,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: widget.focusColor, width: 2),
+                ),
+              ),
+            ),
+          ),
+        Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          includeSemantics: false,
+          onFocusChange: (bool value) => setState(() => _focused = value),
+          child: Opacity(
+            opacity: 0,
+            alwaysIncludeSemantics: true,
+            child: widget.control,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// [CupertinoRadio] 圆钮的固有边长（外径 14 + 焦点环余量），见 cupertino_ui
@@ -721,6 +825,7 @@ class FushiSlider extends StatelessWidget {
       focusNode: focusNode,
       autofocus: autofocus,
       ticks: ticks,
+      fitCrossExtent: axis == Axis.vertical,
     );
     if (padding != null) slider = Padding(padding: padding!, child: slider);
     return slider;
@@ -744,6 +849,23 @@ _AppleSliderMetrics _appleSliderMetrics(BuildContext context) {
   }
   return (thumbRadius: 15, track: 6, height: 44);
 }
+
+/// 圆钮按住时最高 = thumbRadius × 1.6 × 1.3（见 [FushiSolidSlider]）。
+const double _kAppleSliderHeldThumbHeight = 1.6 * 1.3;
+
+/// 把圆钮缩到按住放大后也不超出 [crossExtent]（只缩不放）：并排的竖推子列宽常比
+/// 标准圆钮还窄，照原尺寸画会一个叠一个。
+_AppleSliderMetrics _fitAppleSliderMetrics(
+  _AppleSliderMetrics m,
+  double crossExtent,
+) => (
+  thumbRadius: math.min(
+    m.thumbRadius,
+    crossExtent / _kAppleSliderHeldThumbHeight,
+  ),
+  track: m.track,
+  height: m.height,
+);
 
 /// [FushiAppleSlider] 轨道两端各让出的宽（一个圆钮半径）：叠在滑块上的标记按它
 /// 内缩，才与滑块落在同一段轨道上。
@@ -894,7 +1016,11 @@ class FushiAppleSlider extends StatefulWidget {
     this.autofocus = false,
     this.ticks = const <double>[],
     this.showDivisions = true,
+    this.fitCrossExtent = false,
   });
+
+  /// 圆钮随横向可用空间缩小（竖推子并排时用，见 [_fitAppleSliderMetrics]）。
+  final bool fitCrossExtent;
 
   /// 轨道上的竖线刻度（量程内分数 0~1，见 [FushiSlider.ticks]）。
   final List<double> ticks;
@@ -931,6 +1057,9 @@ class FushiAppleSlider extends StatefulWidget {
 class _FushiAppleSliderState extends State<FushiAppleSlider> {
   late double _latest = _clamped(widget.value);
 
+  /// 这一帧实际画的几何：指针换算成值时要与它同一份。
+  late _AppleSliderMetrics _metrics;
+
   /// 按在滑块上的指针（全局坐标）；null = 没有指针，回调来自键盘 / 读屏。
   Offset? _pointer;
 
@@ -959,7 +1088,7 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
 
   double _valueAt(Offset global) {
     final RenderBox box = context.findRenderObject()! as RenderBox;
-    final double inset = _appleSliderMetrics(context).thumbRadius;
+    final double inset = _metrics.thumbRadius;
     final double usable = box.size.width - inset * 2;
     if (usable <= 0) return _latest;
     double t = ((box.globalToLocal(global).dx - inset) / usable).clamp(
@@ -990,8 +1119,25 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
     final _AppleSliderMetrics m = _appleSliderMetrics(context);
+    // 里面有 LayoutBuilder：固有尺寸由这里回答（对话框会问，BUG-6355）。
+    return FushiIntrinsicSize(
+      width: _kAppleSliderUnboundedWidth,
+      minWidth: m.thumbRadius * 2,
+      height: m.height,
+      fillsBoundedWidth: true,
+      child: widget.fitCrossExtent
+          ? LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints c) =>
+                  _buildSlider(context, _fitAppleSliderMetrics(m, c.maxHeight)),
+            )
+          : _buildSlider(context, m),
+    );
+  }
+
+  Widget _buildSlider(BuildContext context, _AppleSliderMetrics m) {
+    _metrics = m;
+    final FushiAppleColors apple = appleColorsOf(context);
     final bool enabled = widget.onChanged != null;
     // 空量程（min == max）：库会拿 0 做除数，给它一段假量程并挡掉操作。
     final bool degenerate = _range <= 0;
@@ -1089,44 +1235,35 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
       );
     }
 
-    // 里面有 LayoutBuilder：固有尺寸由这里回答（对话框会问，BUG-6355）。
-    return FushiIntrinsicSize(
-      width: _kAppleSliderUnboundedWidth,
-      minWidth: m.thumbRadius * 2,
-      height: m.height,
-      fillsBoundedWidth: true,
-      child: LimitedBox(
-        maxWidth: _kAppleSliderUnboundedWidth,
-        child: SizedBox(
-          height: m.height,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: <Widget>[
-              Positioned.fill(
-                child: hasMarks
-                    ? CustomPaint(
-                        painter: _AppleSliderMarksPainter(
-                          inset: m.thumbRadius,
-                          trackHeight: m.track,
-                          rail: band == null ? null : inactive,
-                          band: band,
-                          bandColor:
-                              widget.secondaryActiveColor ??
-                              apple.tertiaryLabel,
-                          divisions: widget.showDivisions ? divisions : null,
-                          dotColor: apple.label.withValues(alpha: 0.16),
-                          marks: <double>[
-                            for (final double f in widget.ticks)
-                              _rtl ? 1 - f : f,
-                          ],
-                          markColor: apple.secondaryLabel,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              Positioned.fill(child: slider),
-            ],
-          ),
+    return LimitedBox(
+      maxWidth: _kAppleSliderUnboundedWidth,
+      child: SizedBox(
+        height: m.height,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            Positioned.fill(
+              child: hasMarks
+                  ? CustomPaint(
+                      painter: _AppleSliderMarksPainter(
+                        inset: m.thumbRadius,
+                        trackHeight: m.track,
+                        rail: band == null ? null : inactive,
+                        band: band,
+                        bandColor:
+                            widget.secondaryActiveColor ?? apple.tertiaryLabel,
+                        divisions: widget.showDivisions ? divisions : null,
+                        dotColor: apple.label.withValues(alpha: 0.16),
+                        marks: <double>[
+                          for (final double f in widget.ticks) _rtl ? 1 - f : f,
+                        ],
+                        markColor: apple.secondaryLabel,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            Positioned.fill(child: slider),
+          ],
         ),
       ),
     );
@@ -1485,7 +1622,7 @@ class FushiCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (usesAppleControls(context)) {
-      final double size = _appleToggleSize(context, 1);
+      final double size = _checkboxSize(context, 1);
       return _AppleTapTarget(
         dimension: _appleToggleTapTarget(
           desktop: _appleDesktopMetrics(context),
@@ -2770,9 +2907,9 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
         .copyWith(fontSize: compact ? 13 * macScale : 15, letterSpacing: -0.1);
     // iOS 27 `UISegmentedControl`：选中段 semibold、未选段 regular，都是 label
     // 色（不着强调色）。
-    // Fushi 设计的滑块是主题色（prism_ui 的分段），上面的字反白。
+    // Fushi 设计同样不着强调色（滑块见 [fushiSolidSegmentThumbColor]）。
     final TextStyle selectedStyle = base.copyWith(
-      color: isGlassDesign(context) ? apple.label : theme.colorScheme.onPrimary,
+      color: isGlassDesign(context) ? apple.label : theme.colorScheme.onSurface,
       fontWeight: FontWeight.w600,
     );
     final TextStyle unselectedStyle = base.copyWith(

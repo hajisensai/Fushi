@@ -34,7 +34,7 @@ import 'package:fushi/src/media/video/online/anime_sources_sliver.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
-/// 装 Mihon / Aniyomi 扩展宿主与 mokuro.moe 目录站（[mihonFeature]、[mihonPagesFeature]）。
+/// 装 Mihon / Aniyomi 扩展宿主与 Mokuro 目录站（[mihonFeature]、[mihonPagesFeature]）。
 void installMihonFeature() {
   mihonFeature.install(const _MihonFeature());
   mihonPagesFeature.install(const _MihonPagesFeature());
@@ -82,9 +82,6 @@ class _MihonFeature implements MihonFeature {
     unawaited(manager.initialise());
     return manager;
   }
-
-  @override
-  String get defaultMangaCatalogBaseUrl => kMokuroMoeDefaultBaseUrl;
 
   @override
   MokuroVolumeDownloader createMokuroVolumeDownloader({

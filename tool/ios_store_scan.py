@@ -69,8 +69,7 @@ class PathRule:
 
 # Not rules, because the string is legitimate on iOS:
 #   "qbittorrent", "torrent"  download tasks of a paired computer are shown on iOS;
-#   bare "mokuro.moe"         engine signature stored in existing libraries;
-#   "Hitomi", other sites     names of saved entries (web_comic_site_names.dart);
+#   "MangaDex", other sites   names of saved entries (web_comic_site_names.dart);
 #   "aacs_*" status labels    error table shared by the whole compute library;
 #   "libaacs"                 libbluray / mpv messages, they contain no decryption.
 TEXT_RULES: tuple[TextRule, ...] = (
@@ -79,7 +78,7 @@ TEXT_RULES: tuple[TextRule, ...] = (
     TextRule("api.knaben.org", "built-in torrent index"),
     TextRule("cf.trackerslist.com", "public BitTorrent tracker list"),
     TextRule("nyaa.tracker.wf", "public BitTorrent tracker"),
-    TextRule("https://mokuro.moe", "built-in online manga catalogue endpoint"),
+    TextRule("mokuro.moe", "built-in online manga catalogue endpoint"),
     TextRule("LNReader/lnreader-plugins", "default LNReader plugin repository"),
     TextRule("ht_session_create", "Dart binding or symbol of the torrent engine"),
     TextRule("dvdcss", "CSS decryption: the library, or a reference that loads it"),

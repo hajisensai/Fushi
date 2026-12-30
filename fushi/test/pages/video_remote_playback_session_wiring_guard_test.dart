@@ -5,65 +5,71 @@
 /// 钉页面的调用形态。
 library;
 
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
-
-String _flat(String v) =>
-    v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  final File page = File('lib/src/pages/implementations/video_fushi_page.dart');
-  late String src;
-
-  setUpAll(() {
-    expect(page.existsSync(), isTrue);
-    src = page.readAsStringSync();
-  });
-
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, isNonNegative, reason: 'missing region start: $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, isNonNegative, reason: 'missing region end: $endSig');
-    return src.substring(start, end);
-  }
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+  FunctionBody body(String name) =>
+      page.body(name, owner: '_VideoFushiPageState');
+  final FunctionBody load = body('_loadRemoteStream');
+  final FunctionBody persist = body('_recordAndReportRemoteProgress');
 
   test('播放页不自建位置同步实例 / 上报器，只经远端播放会话', () {
-    expect(src.contains('InterconnectPlaybackPositionSync('), isFalse);
-    expect(src.contains('LivePositionReporter('), isFalse);
-    expect(src.contains('InterconnectRemotePlaybackSession('), isTrue);
+    for (final CompilationUnit unit in page.units) {
+      expect(callsNamed(unit, 'InterconnectPlaybackPositionSync'), isEmpty);
+      expect(callsNamed(unit, 'LivePositionReporter'), isEmpty);
+    }
+    expect(
+      callsNamed(
+        body('_remoteSessionFor'),
+        'InterconnectRemotePlaybackSession',
+      ),
+      hasLength(1),
+    );
   });
 
-  test('每一集载入（_loadRemoteStream）的开播位置经 startPositionFor 三方判定', () {
-    final String load = _flat(
-      region('Future<void> _loadRemoteStream(', '\n  }\n'),
-    );
-    // 互联 host 只经 interconnectHostOf 认（sync_remote_channel_guard_test 钉住全仓
-    // 只此一处类型判定）。显式起点（换画质 / 换线路回到当前位置、卡片回看）不经三方
-    // 判定：判据只在纯函数 remoteEpisodeStartUsesThreeWay 一处，行为由
-    // test/sync/interconnect_remote_playback_session_test.dart 钉住（评审 tests-2）。
+  test('每一集载入经 startPositionFor 三方判定，显式起点由统一判据处理', () {
+    final Expression host = variableInitializerIn(load, 'startHost');
     expect(
-      load,
-      contains(
-        'InterconnectSyncBackend?startHost=remoteEpisodeStartUsesThreeWay('
-        'episodeIndex:startKey.episodeIndex,intent:startIntent,'
-        'sourceReviewActive:_sourceReviewActive)?interconnectHostOf(client):null;',
-      ),
+      (host.parent!.parent! as VariableDeclarationList).type?.toSource(),
+      'InterconnectSyncBackend?',
     );
     expect(
-      load,
-      contains(
-        'startHost!=null?await_remoteSessionFor(startHost).startPositionFor(',
+      sameCode(
+        host.toSource(),
+        'remoteEpisodeStartUsesThreeWay(episodeIndex:startKey.episodeIndex,intent:startIntent,sourceReviewActive:_sourceReviewActive)?interconnectHostOf(client):null',
       ),
+      isTrue,
     );
+    final ConditionalExpression choice = nodesOf<ConditionalExpression>(
+      load,
+    ).singleWhere((node) => node.condition.toSource() == 'startHost != null');
+    final AwaitExpression start = choice.thenExpression as AwaitExpression;
+    final MethodInvocation call = start.expression as MethodInvocation;
+    expect(call.methodName.name, 'startPositionFor');
+    expect(receiverOf(call)?.toSource(), '_remoteSessionFor(startHost)');
   });
 
   test('互联分支的实时上报经同一个远端播放会话', () {
-    final String persist = _flat(
-      region('Future<void> _recordAndReportRemoteProgress(', '\n  }\n'),
+    final Expression host = variableInitializerIn(persist, 'reportHost');
+    expect(
+      sameCode(
+        host.toSource(),
+        '!hostEpisode.isPlaylistEpisode ? interconnectHostOf(client) : null',
+      ),
+      isTrue,
     );
-    expect(persist, contains('?interconnectHostOf(client):null;'));
-    expect(persist, contains('_remoteSessionFor(reportHost).report('));
+    final IfStatement branch = nodesOf<IfStatement>(
+      persist,
+    ).singleWhere((node) => node.expression.toSource() == 'reportHost != null');
+    final MethodInvocation report =
+        callsNamed(branch.thenStatement, 'report').single as MethodInvocation;
+    expect(receiverOf(report)?.toSource(), '_remoteSessionFor(reportHost)');
   });
 }

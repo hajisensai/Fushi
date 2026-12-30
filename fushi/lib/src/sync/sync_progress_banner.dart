@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/srs/srs_sync_progress.dart';
 import 'package:fushi/src/srs/srs_sync_progress_ui.dart';
@@ -54,7 +55,7 @@ class SyncProgressBanner extends StatelessWidget {
         // 常规同步与复习同步各一行（两者可能同时在跑：复习同步是常规同步的通道后置步骤，
         // 也会被「立即同步」/ 进复习 tab 单独触发）。各自的文字配各自的进度条，并存时
         // 两行都读得懂，不互相覆盖。
-        return AnimatedSize(
+        return FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,

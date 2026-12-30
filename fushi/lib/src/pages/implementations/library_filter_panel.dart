@@ -192,7 +192,6 @@ Future<void> showLibraryFilterPanel({
 }
 
 /// 下拉面板与锚点 / 窗口边缘的间距。
-const double _kPopoverGap = 8;
 const double _kPopoverMargin = 16;
 
 /// 下拉面板宽：一行放得下四五枚 chip，又不像居中面板那样铺满半个窗口。
@@ -201,9 +200,6 @@ const double _kPopoverWidth = 420;
 /// Apple macOS 档 popover 的宽（乘 [fushiAppleMacScale]）：分组表单一行放得下
 /// 「标题 + 四段分段控件」，不像居中 sheet 那样铺开。
 const double _kApplePopoverWidth = 380;
-
-/// 下拉面板至少给到的高度（锚点贴近窗口底时也不压成一条缝）。
-const double _kPopoverMinHeight = 240;
 
 /// 宽窗下拉面板：锚在 [origin]（筛选按钮或「⋯」）正下方、右缘对齐锚点右缘。
 Future<void> _showLibraryFilterPopover({
@@ -503,10 +499,6 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
   @override
   Widget build(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
-    final double maxHeight = math.max(
-      _kPopoverMinHeight,
-      media.size.height - media.padding.vertical - _kPopoverMargin * 2,
-    );
     return FushiAnchoredPopover(
       anchor: widget.anchor,
       width: math.min(
@@ -516,57 +508,21 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
       contentBuilder: (BuildContext context) => Semantics(
         role: SemanticsRole.dialog,
         label: widget.title,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: _AfterMount(
-            onMounted: _focusFirst,
-            child: _FilterPopoverSkin.of(context).panel(context, this),
-          ),
+        child: _AfterMount(
+          onMounted: _focusFirst,
+          child: _FilterPopoverSkin.of(context).panel(context, this),
         ),
       ),
       flatBuilder: _buildStaticPopover,
     );
   }
 
-  /// 墨水屏：不形变，直接摆在按钮下方。
-  Widget _buildStaticPopover(BuildContext context) {
-    final MediaQueryData media = MediaQuery.of(context);
-    final Size screen = media.size;
-    final _FilterPopoverSkin skin = _FilterPopoverSkin.of(context);
-
-    final double width = math.min(
-      skin.preferredWidth(context),
-      screen.width - _kPopoverMargin * 2,
-    );
-    // 锚点在右半边（页头动作）时右缘对齐锚点右缘，在左半边（chip 行里的生效
-    // 条件）时左缘对齐锚点左缘；贴不下时夹回窗口内。
-    final bool alignRight = widget.anchor.center.dx >= screen.width / 2;
-    final double left =
-        (alignRight ? widget.anchor.right - width : widget.anchor.left).clamp(
-          _kPopoverMargin,
-          math.max(_kPopoverMargin, screen.width - _kPopoverMargin - width),
-        );
-    final double top = widget.anchor.bottom + _kPopoverGap;
-    final double maxHeight = math.max(
-      _kPopoverMinHeight,
-      screen.height - top - _kPopoverMargin - media.padding.bottom,
-    );
-    final Widget panel = skin.panel(context, this);
-
-    final Widget body = Semantics(
-      role: SemanticsRole.dialog,
-      label: widget.title,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: panel,
-      ),
-    );
-    return Stack(
-      children: <Widget>[
-        Positioned(left: left, top: top, width: width, child: body),
-      ],
-    );
-  }
+  /// 墨水屏：不形变，直接出现在按钮旁边。
+  Widget _buildStaticPopover(BuildContext context) => Semantics(
+    role: SemanticsRole.dialog,
+    label: widget.title,
+    child: _FilterPopoverSkin.of(context).panel(context, this),
+  );
 }
 
 /// Apple iOS 档的筛选 sheet：iOS 27 sheet 导航栏（左「清除」、中标题、右

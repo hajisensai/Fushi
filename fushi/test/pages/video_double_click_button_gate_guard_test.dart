@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +7,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
 import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
+import 'video_picture_listener.dart';
 
 /// BUG-2403：视频页「双击画面」判定（桌面 → 切全屏 / 双击左右区 seek，移动 → 暂停）
 /// 必须**只认左键与触摸**。
@@ -50,48 +49,10 @@ void main() {
   });
 
   group('源码守卫：双击判定的按钮门', () {
-    late String layoutSrc;
-
-    setUpAll(() {
-      layoutSrc = File(
-        '$kVideoFushiPartDir/layout.part.dart',
-      ).readAsStringSync();
-    });
-
-    test('记账与双击判定挂在同一个 Listener 上', () {
-      final int downAt = layoutSrc.indexOf(
-        'onPointerDown: _recordVideoPointerButton',
-      );
-      final int upAt = layoutSrc.indexOf('onPointerUp: _handleVideoPointerUp');
-      expect(
-        downAt,
-        greaterThanOrEqualTo(0),
-        reason: '按下侧记账没挂上：抬起侧的按钮门永远拿不到账，右键双击会重新切全屏',
-      );
-      expect(
-        upAt,
-        greaterThan(downAt),
-        reason: '记账应排在同一个 Listener 的 onPointerUp 之前',
-      );
-      // 两者之间不允许另起一层 Listener / 进入 child 子树——换挂载点两者的命中集合
-      // 就不再一致（记了账收不到抬起，或收到抬起却没有账），门会时灵时不灵。
-      final String between = layoutSrc.substring(downAt, upAt);
-      expect(
-        between.contains('Listener('),
-        isFalse,
-        reason: '记账与判定之间不能夹另一个 Listener',
-      );
-      expect(
-        between.contains('child:'),
-        isFalse,
-        reason: '记账与判定必须是同一个 Listener 的参数，不能跨 child 子树',
-      );
-      // 指针被取消时销账，否则该 pointer 的记录永远留在集合里（抬起不会再来）。
-      expect(
-        layoutSrc.contains('onPointerCancel: _forgetVideoPointerButton'),
-        isTrue,
-        reason: '缺 onPointerCancel 销账 → 非主键记录泄漏',
-      );
+    test('按下记账、取消销账与抬起判定挂在同一个 Listener 上', () {
+      final Map<String, Expression> args = videoPictureListener();
+      expect(args['onPointerDown']?.toSource(), '_recordVideoPointerButton');
+      expect(args['onPointerCancel']?.toSource(), '_forgetVideoPointerButton');
     });
 
     /// 返回「按钮账被用作早返回条件」那条语句在方法体里的结束位置。

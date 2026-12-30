@@ -124,6 +124,7 @@ import 'package:fushi/src/utils/misc/jump_history.dart'
     show migrateLegacyJumpPillAutoHide;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/lookup/popup_ui_scale.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart'
     show MineToastStatus, mineToastShown;
@@ -910,8 +911,8 @@ class PreferencesRepository extends ChangeNotifier
 
   bool get autoSearchEnabled => prefOf<bool>('auto_search', true);
 
-  void toggleAutoSearchEnabled() async {
-    await setPref('auto_search', !autoSearchEnabled);
+  Future<void> setAutoSearchEnabled(bool value) async {
+    await setPref('auto_search', value);
     notifyListeners();
   }
 
@@ -2205,11 +2206,59 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 查词弹窗 / 查词页底部的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  /// 查词弹窗 / 查词页右侧的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
   bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
 
-  Future<void> setPopupNavButtons(bool value) async {
-    await setPref('popup_nav_buttons', value);
+  /// 跳转按钮怎么出现。「不要」就是旧开关 `popup_nav_buttons` 关着，「收起 / 一直展开」由
+  /// `popup_nav_always_open` 分——旧用户关过的仍是不要，开着的仍是收起。
+  PopupNavDisplay get popupNavDisplay => !popupNavButtons
+      ? PopupNavDisplay.off
+      : get(kPopupNavAlwaysOpenPref)
+      ? PopupNavDisplay.open
+      : PopupNavDisplay.folded;
+
+  Future<void> setPopupNavDisplay(PopupNavDisplay value) async {
+    // 「不要」只关总开关，不动「一直展开」：下次再打开还是原来那种。
+    if (value == PopupNavDisplay.off) {
+      await setPref('popup_nav_buttons', false);
+    } else {
+      await setPrefs(<String, dynamic>{
+        'popup_nav_buttons': true,
+        kPopupNavAlwaysOpenPref.name: value == PopupNavDisplay.open,
+      });
+    }
+    notifyListeners();
+  }
+
+  /// 跳转按钮放左边（默认右边）。
+  bool get popupNavLeft => get(kPopupNavLeftPref);
+
+  Future<void> setPopupNavLeft(bool value) async {
+    await set(kPopupNavLeftPref, value);
+    notifyListeners();
+  }
+
+  /// 跳转按钮的上下位置：0（最上）～ 100（最下）的相对比例，弹窗高矮变了位置跟着走。
+  int get popupNavPosition => get(kPopupNavPositionPref).clamp(0, 100);
+
+  Future<void> setPopupNavPosition(int percent) async {
+    await set(kPopupNavPositionPref, percent.clamp(0, 100));
+    notifyListeners();
+  }
+
+  /// 跳转按钮的某一组要不要。
+  bool popupNavGroupEnabled(PopupNavGroup group) => get(group.pref);
+
+  Future<void> setPopupNavGroupEnabled(PopupNavGroup group, bool value) async {
+    await set(group.pref, value);
+    notifyListeners();
+  }
+
+  /// 词头行放不下的常驻按钮换到第二排，而不是进「更多」菜单。
+  bool get popupHeaderOverflowWrap => get(kPopupHeaderOverflowWrapPref);
+
+  Future<void> setPopupHeaderOverflowWrap(bool value) async {
+    await set(kPopupHeaderOverflowWrapPref, value);
     notifyListeners();
   }
 
@@ -5996,29 +6045,29 @@ class PreferencesRepository extends ChangeNotifier
   bool get deduplicatePitchAccents =>
       prefOf<bool>('deduplicate_pitch_accents', true);
 
-  void toggleDeduplicatePitchAccents() async {
-    await setPref('deduplicate_pitch_accents', !deduplicatePitchAccents);
+  Future<void> setDeduplicatePitchAccents(bool value) async {
+    await setPref('deduplicate_pitch_accents', value);
     notifyListeners();
   }
 
   bool get harmonicFrequency => prefOf<bool>('harmonic_frequency', true);
 
-  void toggleHarmonicFrequency() async {
-    await setPref('harmonic_frequency', !harmonicFrequency);
+  Future<void> setHarmonicFrequency(bool value) async {
+    await setPref('harmonic_frequency', value);
     notifyListeners();
   }
 
   bool get showExpressionTags => prefOf<bool>('show_expression_tags', false);
 
-  void toggleShowExpressionTags() async {
-    await setPref('show_expression_tags', !showExpressionTags);
+  Future<void> setShowExpressionTags(bool value) async {
+    await setPref('show_expression_tags', value);
     notifyListeners();
   }
 
   bool get collapseDictionaries => prefOf<bool>('collapse_dictionaries', true);
 
-  void toggleCollapseDictionaries() async {
-    await setPref('collapse_dictionaries', !collapseDictionaries);
+  Future<void> setCollapseDictionaries(bool value) async {
+    await setPref('collapse_dictionaries', value);
     notifyListeners();
   }
 
@@ -6052,8 +6101,8 @@ class PreferencesRepository extends ChangeNotifier
   // 保持现状（Android 那边默认 true，但改默认会让所有存量用户的弹窗观感突变）。
   bool get compactGlossaries => prefOf<bool>('popup_compact_glossaries', false);
 
-  void toggleCompactGlossaries() async {
-    await setPref('popup_compact_glossaries', !compactGlossaries);
+  Future<void> setCompactGlossaries(bool value) async {
+    await setPref('popup_compact_glossaries', value);
     notifyListeners();
   }
 
@@ -6064,8 +6113,8 @@ class PreferencesRepository extends ChangeNotifier
   bool get dictionaryUnifiedStyle =>
       prefOf<bool>('popup_dictionary_unified_style', false);
 
-  void toggleDictionaryUnifiedStyle() async {
-    await setPref('popup_dictionary_unified_style', !dictionaryUnifiedStyle);
+  Future<void> setDictionaryUnifiedStyle(bool value) async {
+    await setPref('popup_dictionary_unified_style', value);
     notifyListeners();
   }
 
@@ -8755,8 +8804,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 默认站点，由 client 侧
-  /// `normalizeMokuroMoeBaseUrl` 归一；默认地址不写在公共代码里（iOS 不带目录源）。
+  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 没配，漫画来源里不
+  /// 出现这一行；安装包不带默认站点。
   String get mangaOnlineCatalogBaseUrl =>
       prefOf<String>('manga_online_catalog_base_url', '');
 
@@ -8765,7 +8814,7 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Whether the mokuro.moe internet catalog participates in manga browsing.
+  /// Whether the user-configured Mokuro catalog participates in manga browsing.
   /// Defaults to true to preserve the pre-source-toggle behaviour.
   bool get mangaOnlineCatalogEnabled =>
       prefOf<bool>('manga_online_catalog_enabled', true);
@@ -8980,16 +9029,6 @@ class PreferencesRepository extends ChangeNotifier
   /// TODO-1961：内置下载引擎的下载根（新任务落点）。空串 = 未设置 → 用默认根
   /// `<documents>/anime_downloads/content`（与本 key 出现之前逐字节一致）。
   /// 设备本地路径，不进 Profile 快照（见 偏好键登记表 `kFushiPrefRegistry`）。
-  /// 发现页「全部源」聚合排除的**内置**源 id（逗号分隔，默认空）。用户 BT 站
-  /// 展开的发现源各自带 `enabled`，不进这里（旧版默认排除的内置成人站已不存在）。
-  String get discoveryDisabledSources =>
-      prefOf<String>('discovery_disabled_sources', '');
-
-  Future<void> setDiscoveryDisabledSources(String value) async {
-    await setPref('discovery_disabled_sources', value);
-    notifyListeners();
-  }
-
   /// 发现页隐藏 0 做种的种子条目。**默认开**（用户 2026-09-08 拍板；调研里
   /// 交互式 UI 的通行做法是只沉底不隐藏，记录为反对意见）。
   bool get discoveryHideZeroSeeders =>

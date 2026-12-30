@@ -31,7 +31,7 @@ void main() {
   test('_navigateToChapterAndWait 收 progress + preciseLocateJs 并全部转发', () {
     final String body = slice(
       'Future<bool> _navigateToChapterAndWait(',
-      'return success && _currentChapter == resolvedChapter;',
+      'return await settled && _currentChapter == resolvedChapter;',
     );
     expect(
       body,

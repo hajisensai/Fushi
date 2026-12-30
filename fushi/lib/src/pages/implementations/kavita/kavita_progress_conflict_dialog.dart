@@ -4,7 +4,7 @@
 /// 返回 [KavitaSyncAction.adoptServer] / [KavitaSyncAction.pushLocal]。点空白关不掉：读到
 /// 一半弹出来时，用户正要翻页的那一下就会落在遮罩上。用返回键关掉没选的按
 /// [KavitaSyncAction.none] 处理：两边进度都原样保留，这次打开期间不再推，下次打开再问；之后
-/// 翻页不算选择，本机进度照常保存。
+/// 翻页不算选择，本机进度照常保存。不再推的这件事由 [showKavitaSyncPausedToast] 告诉用户。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -13,7 +13,14 @@ import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+
+/// 冲突没选（或选了 Kavita 却没跳成）：这次打开期间不再上传进度，说明一句。
+void showKavitaSyncPausedToast() => FushiToast.show(
+  msg: t.kavita_progress_conflict_paused,
+  severity: ToastSeverity.warning,
+);
 
 Future<KavitaSyncAction> showKavitaProgressConflictDialog(
   BuildContext context, {

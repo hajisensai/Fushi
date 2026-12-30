@@ -21,7 +21,7 @@
 #     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/native_crate_registry_guard_test.dart），
 #     这里不重复；不碰发布路径（全程只读，不上传产物）；不跑 tools/oracle。
 #   * 权重不入库：fetch_model.sh 按钉死 URL 下载大模型权重（~11 MB）与小模型 sm113 / sm130io（Instant-Only）的文件
-#     （int8 / f32 权重、architecture.json、黄金向量）并校验 SHA-256，actions/cache 的 key 带它们的哈希。
+#     （int8 / f32 权重、architecture.json、黄金向量）并校验 SHA-256；缓存只读，见 .github/actions/rwkv-weights-cache。
 #     缺失时测试直接失败（不会静默跳过）。
 #
 # ── 退出码纪律 ────────────────────────────────────────────────────────────────────
@@ -35,6 +35,7 @@ on:
     paths:
       - 'rust-toolchain.toml'
       - '.github/actions/setup-fushi-rust/**'
+      - '.github/actions/rwkv-weights-cache/**'
       - 'native/fushi_rwkv/**'
       # Cargo path 依赖（native_crates.py paths fushi_rwkv）。
       - 'native/fushi_ffi_core/**'
@@ -53,16 +54,6 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  # 与 fetch_model.sh 钉的 SHA-256 一致：大模型权重、Small 小模型 sm113 的 int8 权重与黄金向量
-  # （f32 权重与 architecture.json 同一上游提交，随 int8 一起变）。任一变化都换缓存。
-  RWKV_MODEL_SHA256: 749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec
-  RWKV_SMALL_INT8_SHA256: 87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54
-  RWKV_SMALL_VECTORS_SHA256: d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e
-  # 六层 Tiny 小模型 sm130io（默认档位）：int8 权重与黄金向量，测试两套都对拍。
-  RWKV_TINY_INT8_SHA256: 24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771
-  RWKV_TINY_VECTORS_SHA256: 19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
 
 jobs:
   rust-tests:
@@ -90,12 +81,9 @@ jobs:
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-tests-${{ matrix.name }}
-      - name: Cache RWKV weights
+      - name: Restore RWKV weights cache
         if: ${{ success() }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: native/fushi_rwkv/model
-          key: fushi-rwkv-model-${{ env.RWKV_MODEL_SHA256 }}-${{ env.RWKV_SMALL_INT8_SHA256 }}-${{ env.RWKV_SMALL_VECTORS_SHA256 }}-${{ env.RWKV_TINY_INT8_SHA256 }}-${{ env.RWKV_TINY_VECTORS_SHA256 }}
+        uses: ./.github/actions/rwkv-weights-cache
       - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
         if: ${{ success() }}
         shell: bash

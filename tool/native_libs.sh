@@ -243,6 +243,12 @@ done
 . "$SCRIPT_DIR/heavy_enter.sh"
 heavy_enter "$SCRIPT_DIR/native_libs.sh"
 
+# rustup installs a missing pinned toolchain on first use, and several builds doing that at once corrupt it
+# ("detected conflict: 'bin/cargo'"). Resolve each crate's pin once, one after another, before they start.
+if command -v rustc > /dev/null 2>&1; then
+  for crate in "${todo[@]}"; do (cd "native/$crate" && rustc --version > /dev/null); done
+fi
+
 # Independent of each other, a target directory each: at the same time. One process per source key on this machine
 # compiles; another worktree that wants the same key waits for it and copies (`lock`).
 logs="$(mktemp -d)"

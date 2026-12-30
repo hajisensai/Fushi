@@ -6,3 +6,4 @@
 - **[ ] ① 未修复** — 先查当前 Dart 版本在 macOS 上怎么处理 `setTrustedCertificatesBytes`，再决定在哪一层补。
 - **[ ] ② 未加自动化测试** — 上面三条就是复现；目前在 macOS 上带本 BUG 号跳过，修好后去掉 `skip`。
 - **备注**：Linux / Windows 上这三条照常跑。
+- **复核**（2026-12-27，`3a5b24fa2cc`）：`packages/fushi_net_trust/lib/src/app_tls_trust.dart:59` 仍用 `setTrustedCertificatesBytes` 追加根证书。`app_tls_trust_test.dart:12–13,88,95` 与 `fushi/test/sync/tls/fushi_tls_identity_test.dart:205` 的三项 macOS 跳过条件仍在。本轮仅核对代码，未在 macOS 重测，保留原平台失败记录。

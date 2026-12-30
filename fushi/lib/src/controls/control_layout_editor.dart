@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show PathMetric;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1015,7 +1016,7 @@ class _ControlLayoutEditorState<
               style: style,
               radius: BorderRadius.all(Radius.circular(r)),
               alwaysDashed: entries.isEmpty,
-              child: AnimatedSize(
+              child: FushiAnimatedSize(
                 duration: fushiMotionDuration(context, Durations.short4),
                 curve: FushiSpringCurve.spatial,
                 alignment: switch (alignment) {

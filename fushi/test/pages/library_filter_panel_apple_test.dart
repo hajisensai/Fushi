@@ -278,7 +278,7 @@ void main() {
       find.byKey(const ValueKey<String>('panel_clear')),
     );
     final Rect title = tester.getRect(find.text('Sort and filter').last);
-    // 库的 GlassPopover 从按钮原位长出并盖住它，整块留在窗口内。
+    // 库的 GlassPopover 在按钮旁边长出、不挡住它，整块留在窗口内。
     expect(find.byType(GlassPopover), findsOneWidget);
     final Rect panel = tester.getRect(
       find
@@ -291,7 +291,7 @@ void main() {
           )
           .last,
     );
-    expect(panel.overlaps(anchor), isTrue, reason: '面板从按钮长出');
+    expect(panel.overlaps(anchor), isFalse, reason: '面板不挡按钮');
     expect(
       (Offset.zero & const Size(1400, 900)).intersect(panel),
       panel,

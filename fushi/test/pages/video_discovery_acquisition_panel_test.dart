@@ -178,12 +178,12 @@ void main() {
     expect(_key('video-acquisition-mediaServer-empty'), findsOneWidget);
     expect(find.text(t.video_acquisition_results_empty), findsOneWidget);
 
-    // hero 的「搜索资源」接了面板后改为跳到面板，不再直进 BT 搜索。
+    // 「找资源」接了面板后改为跳到面板，不再直进 BT 搜索。
     final Finder resource = _key('video-discovery-search-resource');
     expect(
       find.descendant(
         of: resource,
-        matching: find.text(t.video_acquisition_section_title),
+        matching: find.text(t.video_discovery_find_resource),
       ),
       findsOneWidget,
     );
@@ -221,7 +221,7 @@ void main() {
       ),
     );
     await _settle(tester);
-    expect(find.text(t.video_acquisition_torrent_found(count: 12)), findsOne);
+    expect(find.text(t.video_acquisition_torrent_all(count: 12)), findsOne);
     expect(_key('video-acquisition-torrent-hit-r1'), findsOneWidget);
     await tester.ensureVisible(_key('video-acquisition-torrent-entry'));
     await tester.tap(_key('video-acquisition-torrent-entry'));

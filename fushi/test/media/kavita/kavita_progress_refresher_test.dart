@@ -12,6 +12,8 @@ import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/kavita_progress_dto.dart';
+
 const int _min = 60 * 1000;
 final int _base = DateTime.utc(2026, 10, 26, 8).millisecondsSinceEpoch;
 
@@ -70,15 +72,19 @@ class _Server {
       if (r.url.path == '/api/Reader/get-progress') {
         await onPull?.call();
         return http.Response(
-          jsonEncode(<String, Object?>{
-            'chapterId': 43011,
-            'pageNum': pageNum,
-            if (modifiedAt != null)
-              'lastModifiedUtc': DateTime.fromMillisecondsSinceEpoch(
-                modifiedAt!,
-                isUtc: true,
-              ).toIso8601String(),
-          }),
+          jsonEncode(
+            kavitaProgressDto(
+              chapterId: 43011,
+              pageNum: pageNum,
+              modifiedAt: switch (modifiedAt) {
+                final int at => DateTime.fromMillisecondsSinceEpoch(
+                  at,
+                  isUtc: true,
+                ),
+                null => null,
+              },
+            ),
+          ),
           200,
         );
       }

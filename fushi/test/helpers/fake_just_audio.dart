@@ -58,9 +58,22 @@ Future<AudiobookPlayerController> loadFakeAudiobookController({
   return c;
 }
 
-/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端不会随时间前进，由测试推。
+/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端自己不发事件，由测试推。
+/// 但在播时 just_audio 的 `position` 会从这里按真实时钟接着往前走，要用足够长的句子隔开。
 void playFakeAudioTo(int ms) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(ms);
+
+/// 播放器从最后报的位置（载入 / 最近一次 seek / 上次推到的地方）再往前播 [ms]。
+void playFakeAudioBy(int ms) {
+  final _FakeAudioPlayer player =
+      (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!;
+  player._emit(player._lastMs + ms);
+}
+
+/// 之后的平台播放请求都以 [error] 失败；传 null 恢复正常。播放器载入后才能调。
+void failFakeAudioPlay(Object? error) =>
+    (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._playError =
+        error;
 
 class _FakeJustAudioPlatform extends JustAudioPlatform {
   _FakeJustAudioPlatform(this.duration);
@@ -99,7 +112,11 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
   final StreamController<PlaybackEventMessage> _events =
       StreamController<PlaybackEventMessage>.broadcast();
 
+  int _lastMs = 0;
+  Object? _playError;
+
   void _emit(int ms) {
+    _lastMs = ms;
     _events.add(
       PlaybackEventMessage(
         processingState: ProcessingStateMessage.ready,
@@ -127,7 +144,11 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
   Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
 
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<PlayResponse> play(PlayRequest request) async {
+    final Object? error = _playError;
+    if (error != null) throw error;
+    return PlayResponse();
+  }
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {

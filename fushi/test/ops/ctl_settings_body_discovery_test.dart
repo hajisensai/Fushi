@@ -30,7 +30,6 @@ void main() {
   late Directory tempDir;
 
   final List<SettingsItem> items = <SettingsItem>[
-    ...discoverySourcesFlowOps(),
     ...opdsServerFlowOps(),
     ...alistSiteFlowOps(),
     ...audiobookshelfServerFlowOps(),
@@ -95,48 +94,6 @@ void main() {
     expect(secrets, isNotEmpty);
     expect(secrets.every((SettingsCliParam p) => p.secret), isTrue);
     expect(actionOf(kCtlAbsSignOutId).confirm, isTrue);
-  });
-
-  testWidgets('builtin discovery sources: list + toggle write through', (
-    WidgetTester tester,
-  ) async {
-    await pumpContext(tester);
-    final SettingsCliList cli = listOf(kCtlDiscoverySourcesListId);
-    final List<Map<String, Object?>> rows = await cli.list(sc);
-    // 内置 BT 站发现源已移除（用户自己添加 BT 站）：这里只剩非 BT 的内置源。
-    expect(
-      rows.map((Map<String, Object?> r) => r['id']),
-      isNot(contains('nyaa')),
-    );
-    expect(
-      rows.map((Map<String, Object?> r) => r['id']),
-      contains('alist-erogame'),
-    );
-    await cli.update!(sc, 'alist-erogame', <String, String>{
-      'enabled': 'false',
-    });
-    expect(
-      appModel.discoveryHost.discoveryDisabledSourceIds,
-      contains('alist-erogame'),
-    );
-    final Map<String, Object?> back =
-        await cli.update!(sc, 'alist-erogame', <String, String>{
-              'enabled': 'true',
-            })
-            as Map<String, Object?>;
-    expect(back['enabled'], isTrue);
-    expect(
-      appModel.discoveryHost.discoveryDisabledSourceIds,
-      isNot(contains('alist-erogame')),
-    );
-    await expectLater(
-      cli.update!(sc, 'nope', <String, String>{'enabled': 'true'}),
-      throwsArgumentError,
-    );
-    await expectLater(
-      cli.update!(sc, 'alist-erogame', <String, String>{'enabled': 'maybe'}),
-      throwsArgumentError,
-    );
   });
 
   testWidgets('opds: add/set/rm write through, password never listed', (

@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAlertDialog;
@@ -645,13 +646,25 @@ class _MusicServerBrowsePageState
             ? _albumsErrorView(context)
             : NotificationListener<ScrollNotification>(
                 onNotification: (ScrollNotification n) {
-                  if (n.metrics.extentAfter < 600) unawaited(_loadMore());
+                  if (_error == null && n.metrics.extentAfter < 600) {
+                    unawaited(_loadMore());
+                  }
                   return false;
                 },
                 child: _AlbumGrid(
                   browser: widget.browser,
                   albums: _albums,
                   loading: _loading,
+                  footer: _next == null && !_loading
+                      ? null
+                      : FushiLoadMoreFooter(
+                          status: FushiLoadMoreStatus.of(
+                            hasMore: _next != null,
+                            loading: _loading,
+                            failed: _error != null,
+                          ),
+                          onLoadMore: () => unawaited(_loadMore()),
+                        ),
                   style: _sectionStyle(context, _BrowseSection.albums),
                 ),
               ),
@@ -964,10 +977,14 @@ class _AlbumGrid extends StatelessWidget {
     required this.style,
     this.loading = false,
     this.header,
+    this.footer,
   });
 
   final MusicServerBrowser browser;
   final List<MusicServerAlbum> albums;
+
+  /// 分页续载的页尾。
+  final Widget? footer;
 
   /// 网格上方的一行（艺人页的入库 / 下载按钮）。
   final Widget? header;
@@ -995,6 +1012,7 @@ class _AlbumGrid extends StatelessWidget {
       apple: (BuildContext context) => AppleMusicCollectionView(
         itemCount: albums.length,
         header: header,
+        footer: footer,
         tileBuilder: (BuildContext context, int i) => MusicServerAlbumCard(
           key: keyOf(i),
           browser: browser,
@@ -1021,6 +1039,7 @@ class _AlbumGrid extends StatelessWidget {
             ),
           ),
           header: header,
+          footer: footer,
           headerGap: header == null ? 0 : tokens.spacing.gap,
           gridMaterial: ShelfCoverMaterial.glossyAlbum,
           gridDelegate: musicAlbumGridDelegate,
@@ -2641,12 +2660,24 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
       block: block,
       row: row,
     );
+    final Widget? footer = _next == null && !_loading
+        ? null
+        : FushiLoadMoreFooter(
+            status: FushiLoadMoreStatus.of(
+              hasMore: _next != null,
+              loading: _loading,
+              failed: _error != null,
+            ),
+            onLoadMore: () => unawaited(_loadMore()),
+          );
     final Widget? header = create == null
         ? null
         : Align(alignment: AlignmentDirectional.centerStart, child: create);
     return NotificationListener<ScrollNotification>(
       onNotification: (ScrollNotification n) {
-        if (n.metrics.extentAfter < 600) unawaited(_loadMore());
+        if (_error == null && n.metrics.extentAfter < 600) {
+          unawaited(_loadMore());
+        }
         return false;
       },
       child: FushiSkinSwitch(
@@ -2654,6 +2685,7 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
         apple: (BuildContext context) => AppleMusicCollectionView(
           itemCount: _items.length,
           header: header,
+          footer: footer,
           tileBuilder: (BuildContext context, int i) => card(i),
           rowBuilder: (BuildContext context, int i) => card(i, row: true),
         ),
@@ -2662,6 +2694,7 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
           itemCount: _items.length,
           padding: musicBrowsePagePadding(context),
           header: header,
+          footer: footer,
           headerGap: tokens.spacing.gap,
           gridMaterial: ShelfCoverMaterial.glossyAlbum,
           gridDelegate: musicAlbumGridDelegate,

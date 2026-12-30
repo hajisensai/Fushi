@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart' show JimakuClient;
 import 'package:fushi_engine/media/video/jimaku_subtitle_provider.dart'
     show JimakuVideoSubtitleProvider;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
@@ -185,6 +186,7 @@ void main() {
   }
 
   VideoScrapedWorkNotice noticeFor(VideoBookRow book) => VideoScrapedWorkNotice(
+    directorySeasons: AssignedDirectorySeasons.none,
     work: VideoSourceScrapeWork(
       source: null,
       title: 'Show',

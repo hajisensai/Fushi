@@ -27,7 +27,61 @@ const Set<String> _kStrippedSubtitleExtensions = <String>{
 
 /// 字幕文件名（含整季包名）里写明的季号：`Show S02E01.ja.srt` → 2；没写为 null。
 /// 先剥扩展名与语言后缀，免得 `.ja` 之类干扰解析。纯函数。
+///
+/// 作品名末尾的裸数字不算写明（`Babylon 5 - 01`），见 [subtitleFileNameSeasonClue]。
 int? subtitleFileNameSeason(String fileName) {
+  final int? season = _subtitleNameInfo(fileName)?.season;
+  return season != null && season > 0 ? season : null;
+}
+
+/// 字幕文件名里作品名末尾的裸数字（`Show 2 - 01.srt` → 2）：可能是季号，也可能是作品名的一
+/// 部分，只在没有更确定的说法时采纳。纯函数。
+int? subtitleFileNameSeasonClue(String fileName) =>
+    _subtitleNameInfo(fileName)?.trailingSeason;
+
+/// 这些视频的文件名末尾那个裸数字里，已知是作品名一部分的：文件名写着 `Babylon 5 - 01`，而
+/// 视频已确定不在第 5 季。同名的字幕文件名里也就不是季号。纯函数。
+Set<int> subtitleNameNumbers(
+  Iterable<(String videoPath, int? season)> videos,
+) => <int>{
+  for (final (String videoPath, int? season) in videos)
+    if (season != null)
+      if (parseVideoFilename(p.basename(videoPath)).trailingSeason
+          case final int number when number != season)
+        number,
+};
+
+/// 在线搜字幕预填的作品名与季号。
+typedef VideoSubtitleTerms = ({String series, int? season});
+
+/// 本地视频 [videoPath] 搜字幕用的作品名与季号。[bound] 是刮削绑到的 (季, 集)，没绑过为 null。
+/// [directorySeason] 是用户给所在目录指定的季号（`assignedDirectorySeasonsOf`），压过其余；没有
+/// 为 null。纯函数。
+///
+/// 作品名末尾的裸数字是不是季号看绑定：绑在那一季的就是；绑在别的季的同一集，说明数字是作品
+/// 名（`Babylon 5 - 01` 在第 1 季），名字要带着它搜。没绑过、或集号对不上（资料另有一套编号）
+/// 时季号留空，名字照样带着数字，免得搜到去掉数字的另一部。
+VideoSubtitleTerms videoSubtitleTerms(
+  String videoPath, {
+  required int? directorySeason,
+  (int, int)? bound,
+}) {
+  final VideoNameInfo info = parseVideoFilename(p.basename(videoPath));
+  final int? number = info.trailingSeason;
+  if (number == null) {
+    return (series: info.series, season: directorySeason ?? info.season);
+  }
+  final int? season =
+      directorySeason ??
+      localEpisodeOfPath(videoPath, directorySeason: null)?.statedSeason ??
+      (bound != null && bound.$2 == info.episode ? bound.$1 : null);
+  return (
+    series: season == number ? info.series : info.numberedSeries,
+    season: season,
+  );
+}
+
+VideoNameInfo? _subtitleNameInfo(String fileName) {
   String stem = p.basename(fileName.trim());
   if (stem.isEmpty) return null;
   final int dot = stem.lastIndexOf('.');
@@ -44,8 +98,7 @@ int? subtitleFileNameSeason(String fileName) {
       stem = stem.substring(0, dot2);
     }
   }
-  final int? season = parseVideoFilename(stem).season;
-  return season != null && season > 0 ? season : null;
+  return parseVideoFilename(stem);
 }
 
 /// 来源条目（Jimaku / AJATT 一个条目 = 一部作品的一季）层面的季号事实。纯函数。
@@ -72,8 +125,11 @@ int? subtitleSourceEntrySeason({
 }
 
 /// 单个字幕文件的季号事实：文件名写明的季号优先（比条目更具体），否则用条目层面的
-/// 季号（[subtitleSourceEntrySeason]）。纯函数。
+/// 季号（[subtitleSourceEntrySeason]），再没有才采纳文件名末尾的裸数字。纯函数。
 int? subtitleSourceFileSeason({
   required String fileName,
   required int? entrySeason,
-}) => subtitleFileNameSeason(fileName) ?? entrySeason;
+}) =>
+    subtitleFileNameSeason(fileName) ??
+    entrySeason ??
+    subtitleFileNameSeasonClue(fileName);

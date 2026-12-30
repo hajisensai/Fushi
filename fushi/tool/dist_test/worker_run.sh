@@ -122,9 +122,9 @@ pid=
 # TMPDIR.
 #
 # It sits in the node's scratch directory, never in the checkout:
-# flutter_tools writes each test file's whole-program kernel there twice
-# (output.dill, then its copy listener.dart.dill, ~420 MB each), so a batch
-# of 200 files streams some 170 GB of throwaway data through it, and the
+# flutter_tools writes each test file's whole-program kernel there (~420 MB;
+# twice before BUG-6915: output.dill, then its copy listener.dart.dill), so a
+# batch of 200 files streams some 85 GB of throwaway data through it, and the
 # suites' own SQLite files and fsyncs live there too. On self-linux, whose
 # checkout disk is a virtual disk mounted with online discard, that stream
 # held the disk at ~400 MB/s with ~150 ms per write, and fsync-heavy suites

@@ -19,6 +19,20 @@ void main() {
     final ImageProvider still = FileImage(File('still.jpg'));
     final ImageProvider series = FileImage(File('series.jpg'));
 
+    test('BUG-6913 入库集的服务器图片在本地剧照之后，保留手动封面优先级', () {
+      final ImageProvider remote = FileImage(File('server.jpg'));
+      List<ImageProvider> candidates(bool manual) =>
+          videoPanelEpisodeThumbCandidates(
+            cover: cover,
+            coverIsUserChosen: manual,
+            still: still,
+            remoteStill: remote,
+            seriesFallback: series,
+          );
+      expect(candidates(true), <ImageProvider>[cover, still, remote, series]);
+      expect(candidates(false), <ImageProvider>[still, remote, cover, series]);
+    });
+
     test('手动封面：封面 > 剧照 > 合集段', () {
       expect(
         videoPanelEpisodeThumbCandidates(

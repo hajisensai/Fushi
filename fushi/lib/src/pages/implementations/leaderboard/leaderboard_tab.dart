@@ -11,6 +11,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -41,7 +42,6 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 榜单每页行数。
 const int kLeaderboardRankPageSize = 50;
@@ -238,6 +238,9 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
   bool _loadingMore = false;
   Object? _error;
 
+  /// 下一页没拿到的原因；已有的行保留，页尾给「重试」。
+  Object? _loadMoreError;
+
   /// 后台同步的错误：同步卡在账户页，这里只留一个入口提示。
   Object? _syncError;
   Object? _selfError;
@@ -326,6 +329,9 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
     setState(() {
       _loading = true;
       _error = null;
+      // 在途的下一页属于旧筛选，回来会被 [_generation] 丢弃，占位也不能留着。
+      _loadingMore = false;
+      _loadMoreError = null;
     });
     try {
       if (_view == _BoardView.users) {
@@ -374,7 +380,10 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
         .client;
     if (client == null || _loadingMore) return;
     final int gen = _generation;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreError = null;
+    });
     try {
       final RankPage page = await client.rank(
         metric: _metric,
@@ -387,9 +396,9 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
       setState(() => _rankRows = <RankRow>[..._rankRows, ...page.rows]);
     } catch (e, st) {
       ErrorLogService.instance.log('Leaderboard.loadMoreRank', e, st);
-      if (mounted) FushiToast.show(msg: leaderboardErrorText(e));
+      if (mounted && gen == _generation) setState(() => _loadMoreError = e);
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && gen == _generation) setState(() => _loadingMore = false);
     }
   }
 
@@ -403,7 +412,10 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
         .client;
     if (client == null || _loadingMore) return;
     final int gen = _generation;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreError = null;
+    });
     try {
       final PopularPage page = await client.popular(
         window: _window,
@@ -417,9 +429,9 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
       );
     } catch (e, st) {
       ErrorLogService.instance.log('Leaderboard.loadMorePopular', e, st);
-      if (mounted) FushiToast.show(msg: leaderboardErrorText(e));
+      if (mounted && gen == _generation) setState(() => _loadMoreError = e);
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && gen == _generation) setState(() => _loadingMore = false);
     }
   }
 
@@ -795,9 +807,15 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
             onTap: () => _openUser(row.account.id),
           ),
         ),
-      LeaderboardLoadMore(
-        hasMore: _rankHasMore,
-        loading: _loadingMore,
+      FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: _rankHasMore,
+          loading: _loadingMore,
+          failed: _loadMoreError != null,
+        ),
+        failedText: _loadMoreError == null
+            ? null
+            : leaderboardErrorText(_loadMoreError!),
         onLoadMore: () => unawaited(_loadMoreRank()),
       ),
     ];
@@ -848,9 +866,15 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
           ),
           onTap: () => _openWork(row.work.id),
         ),
-      LeaderboardLoadMore(
-        hasMore: _popularHasMore,
-        loading: _loadingMore,
+      FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: _popularHasMore,
+          loading: _loadingMore,
+          failed: _loadMoreError != null,
+        ),
+        failedText: _loadMoreError == null
+            ? null
+            : leaderboardErrorText(_loadMoreError!),
         onLoadMore: () => unawaited(_loadMorePopular()),
       ),
     ];

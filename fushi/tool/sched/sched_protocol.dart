@@ -644,7 +644,27 @@ const int kSchedProtocol = 1;
 /// 85: a suite that only Windows skips goes to a Linux machine as well as to
 /// a Mac (BUG-6901). Message fields unchanged: a unit always named a set of
 /// platforms.
-const int kSchedGeneration = 85;
+///
+/// 86: a shim worker whose owner set `OWN_PLATFORM_ONLY=1` (hello
+/// `own_platform_only`) takes only units pinned to its platform
+/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6915). Message fields
+/// unchanged.
+///
+/// 87: a cloud machine is asked for by the time it saves the machines that are
+/// there, not by how long it works itself, and a batch with new suites shows an
+/// overloaded machine too; how long a job waits and what is asked for go by one
+/// prediction, with the machines on their way in it, and jobs that give up when
+/// they wait too long are counted for as many machines as can be asked for, not
+/// for the next one alone; compiling is no part of a machine's speed, and
+/// `localDone` of a test batch says in `ranMs` what its tests took alone
+/// (BUG-6921). Message fields unchanged.
+/// 88: a trial batch is let go once the scheduler that sent it is gone
+/// (BUG-6929); what a snapshot for a cloud machine needs is asked of the
+/// mailbox repository, each step with its own time (BUG-6923).
+///
+/// 89: jobs of coding sessions, taken from their mailbox
+/// (sched_session_queue.dart).
+const int kSchedGeneration = 89;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

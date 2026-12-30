@@ -2,8 +2,6 @@
 // blurCover（书 / 视频 / 游戏都传了）。修法按类：速览各模块统一经
 // [NavPeekNsfwJudge] 判，带封面的 [AdaptiveNavPeekEntry] 默认构造强制 blurCover，
 // 漏判编不过；音乐判定与系统媒体卡共用 [MediaNsfwSnapshot.isMusicItemNsfw]。
-import 'dart:io';
-
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,18 +17,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 
-String _code(String path) => File(path).readAsStringSync();
-
-/// [source] 里从 [start] 起、到下一个顶层声明前的那一段。
-String _section(String source, String start) {
-  final int from = source.indexOf(start);
-  expect(from, isNonNegative, reason: start);
-  final int next = source.indexOf(
-    RegExp(r'\n(Future<|AdaptiveNavPeek|class |typedef )'),
-    from + start.length,
-  );
-  return source.substring(from, next < 0 ? source.length : next);
-}
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   late FushiDatabase db;
@@ -162,23 +149,25 @@ void main() {
 
   group('守卫：漏判写不出来', () {
     test('带封面的速览条目必须当场给 blurCover（没有默认值）', () {
-      final String part = _code(
+      final DartSource part = DartSource.file(
         'lib/src/utils/adaptive/nav_rail/nav_rail_peek.part.dart',
       );
-      final String ctor = _section(part, 'const AdaptiveNavPeekEntry({');
+      final String ctor = part.declarationCode(
+        'AdaptiveNavPeekEntry',
+        kind: DeclKind.constructor,
+      );
+      expect(ctor, contains('const AdaptiveNavPeekEntry('));
       expect(ctor, contains('required this.cover,'));
       expect(ctor, contains('required this.blurCover,'));
-      expect(part, isNot(contains('this.blurCover = false')));
+      expect(part.unit.toSource(), isNot(contains('this.blurCover = false')));
     });
 
     test('音乐速览的两类条目都按 NavPeekNsfwJudge 判', () {
-      final String peek = _code(
+      final DartSource source = DartSource.file(
         'lib/src/pages/implementations/home_nav_peek.dart',
       );
-      final String music = _section(
-        peek,
-        'Future<AdaptiveNavPeekData> _loadMusic({',
-      );
+      final String peek = source.unit.toSource();
+      final String music = source.body('_loadMusic').toSource();
       expect(music, contains('NavPeekNsfwJudge.load(appModel)'));
       expect(music, contains('blurCover: cover.blur'));
       expect(music, contains('blurCover: blurCover'));

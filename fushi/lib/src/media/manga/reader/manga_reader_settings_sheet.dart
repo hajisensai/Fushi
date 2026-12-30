@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show LengthLimitingTextInputFormatter, TextInputFormatter;
@@ -1760,6 +1761,6 @@ class _MotionSize extends StatelessWidget {
   Widget build(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
-    return AnimatedSize(duration: duration, curve: curve, child: child);
+    return FushiAnimatedSize(duration: duration, curve: curve, child: child);
   }
 }

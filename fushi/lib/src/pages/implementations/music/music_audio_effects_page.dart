@@ -38,6 +38,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
+    show FushiSlider;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -717,8 +719,8 @@ class _Note extends StatelessWidget {
   }
 }
 
-/// 竖推子：上读数、下标签，中间是转 90° 的设计系统滑块（MD3 / Apple 各自外观与键盘、
-/// 语义增减）。
+/// 竖推子：上读数、下标签，中间是竖直的设计系统滑块（MD3 / Apple 各自外观与键盘、
+/// 语义增减），圆钮随列宽缩小、不与邻列重叠。
 class _VerticalFader extends StatelessWidget {
   const _VerticalFader({
     required this.top,
@@ -729,8 +731,12 @@ class _VerticalFader extends StatelessWidget {
     required this.semanticLabel,
     required this.onChanged,
     required this.onChangeEnd,
+    this.laneWidth,
     super.key,
   });
+
+  /// 滑块可用的列宽（圆钮按它缩放）；null = 整列宽。
+  final double? laneWidth;
 
   final String top;
   final String bottom;
@@ -745,36 +751,42 @@ class _VerticalFader extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final TextStyle style = context.fushiType.labelSmall;
+    // 列很窄时「+10.5」这类读数缩小放进一行；行高固定，各列的轨道才对得齐。
+    final double lineHeight =
+        MediaQuery.textScalerOf(context).scale(style.fontSize ?? 11) *
+        (style.height ?? 1.45);
+    Widget line(String text, Color color) => SizedBox(
+      height: lineHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 1.5),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(text, maxLines: 1, style: style.copyWith(color: color)),
+        ),
+      ),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Text(top, style: style.copyWith(color: cs.primary)),
+        line(top, cs.primary),
         SizedBox(
+          width: laneWidth,
           height: height,
           child: Semantics(
             label: semanticLabel,
-            child: RotatedBox(
-              quarterTurns: 3,
-              child: adaptiveSlider(
-                context: context,
-                value: value.clamp(-limit, limit),
-                min: -limit,
-                max: limit,
-                divisions: (limit * 4).round(),
-                label: musicDbLabel(value),
-                onChanged: onChanged,
-                onChangeEnd: onChangeEnd,
-              ),
+            child: FushiSlider(
+              axis: Axis.vertical,
+              value: value.clamp(-limit, limit),
+              min: -limit,
+              max: limit,
+              divisions: (limit * 4).round(),
+              label: musicDbLabel(value),
+              onChanged: onChanged,
+              onChangeEnd: onChangeEnd,
             ),
           ),
         ),
-        Text(
-          bottom,
-          style: style.copyWith(color: cs.onSurfaceVariant),
-          maxLines: 1,
-          overflow: TextOverflow.fade,
-          softWrap: false,
-        ),
+        line(bottom, cs.onSurfaceVariant),
       ],
     );
   }
@@ -1150,6 +1162,8 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
       color: cs.onSurfaceVariant,
     );
     const double height = 160;
+    const double preampWidth = 56;
+    const double dividerGap = 8;
     final String max = '+${kMusicEqualizerMaxGainDb.round()}';
     final String min = '−${kMusicEqualizerMaxGainDb.round()}';
     return _card(
@@ -1173,44 +1187,66 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
               ),
             ),
           ),
-          for (int i = 0; i < kMusicEqualizerBandsHz.length; i++)
-            Expanded(
-              child: _VerticalFader(
-                key: ValueKey<String>(
-                  'music-eq-band-${kMusicEqualizerBandsHz[i]}',
-                ),
-                top: musicDbLabel(fx.gainsDb[i], unit: false),
-                bottom: musicEqBandShortLabel(kMusicEqualizerBandsHz[i]),
-                height: height,
-                value: fx.gainsDb[i],
-                limit: kMusicEqualizerMaxGainDb,
-                semanticLabel: musicHzLabel(kMusicEqualizerBandsHz[i]),
-                onChanged: (double v) => _setBand(i, v),
-                onChangeEnd: (_) => _flush(),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: SizedBox(
-              height: height + 36,
-              child: const FushiVerticalDivider(width: 1),
-            ),
-          ),
-          SizedBox(
-            width: 56,
-            child: _VerticalFader(
-              key: const ValueKey<String>('music-eq-preamp'),
-              top: musicDbLabel(fx.preampDb, unit: false),
-              bottom: t.music_eq_preamp_title,
-              height: height,
-              value: fx.preampDb,
-              limit: kMusicEffectsMaxPreampDb,
-              semanticLabel: t.music_eq_preamp_title,
-              onChanged: (double v) => _edit(
-                fx.copyWith(preampDb: (v * 2).roundToDouble() / 2),
-                immediate: false,
-              ),
-              onChangeEnd: (_) => _flush(),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints c) {
+                // 前级与各频段用同一列宽，圆钮才一样大。
+                final double lane =
+                    (c.maxWidth - preampWidth - dividerGap * 2 - 1) /
+                    kMusicEqualizerBandsHz.length;
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    for (int i = 0; i < kMusicEqualizerBandsHz.length; i++)
+                      Expanded(
+                        child: _VerticalFader(
+                          key: ValueKey<String>(
+                            'music-eq-band-${kMusicEqualizerBandsHz[i]}',
+                          ),
+                          top: musicDbLabel(fx.gainsDb[i], unit: false),
+                          bottom: musicEqBandShortLabel(
+                            kMusicEqualizerBandsHz[i],
+                          ),
+                          height: height,
+                          value: fx.gainsDb[i],
+                          limit: kMusicEqualizerMaxGainDb,
+                          semanticLabel: musicHzLabel(
+                            kMusicEqualizerBandsHz[i],
+                          ),
+                          onChanged: (double v) => _setBand(i, v),
+                          onChangeEnd: (_) => _flush(),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: dividerGap,
+                      ),
+                      child: SizedBox(
+                        height: height + 36,
+                        child: const FushiVerticalDivider(width: 1),
+                      ),
+                    ),
+                    SizedBox(
+                      width: preampWidth,
+                      child: _VerticalFader(
+                        key: const ValueKey<String>('music-eq-preamp'),
+                        laneWidth: math.min(lane, preampWidth),
+                        top: musicDbLabel(fx.preampDb, unit: false),
+                        bottom: t.music_eq_preamp_title,
+                        height: height,
+                        value: fx.preampDb,
+                        limit: kMusicEffectsMaxPreampDb,
+                        semanticLabel: t.music_eq_preamp_title,
+                        onChanged: (double v) => _edit(
+                          fx.copyWith(preampDb: (v * 2).roundToDouble() / 2),
+                          immediate: false,
+                        ),
+                        onChangeEnd: (_) => _flush(),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -1408,49 +1444,54 @@ class _SliderTile extends StatelessWidget {
       children: <Widget>[
         Row(
           children: <Widget>[
-            Flexible(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.fushiType.labelLarge,
-              ),
-            ),
-            if (f != null) ...<Widget>[
-              const SizedBox(width: 6),
-              FushiTooltip(
-                message: freqTooltip ?? '',
-                child: FushiSkinSwitch(
-                  material: (BuildContext context) => FushiPressScale(
-                    child: Material(
-                      color: cs.secondaryContainer,
-                      shape: const StadiumBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: onFreqTap,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          child: Text(
-                            f,
-                            style: context.fushiType.labelSmall.copyWith(
-                              color: cs.onSecondaryContainer,
+            Expanded(
+              child: Row(
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.fushiType.labelLarge,
+                    ),
+                  ),
+                  if (f != null) ...<Widget>[
+                    const SizedBox(width: 6),
+                    FushiTooltip(
+                      message: freqTooltip ?? '',
+                      child: FushiSkinSwitch(
+                        material: (BuildContext context) => FushiPressScale(
+                          child: Material(
+                            color: cs.secondaryContainer,
+                            shape: const StadiumBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: onFreqTap,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  f,
+                                  style: context.fushiType.labelSmall.copyWith(
+                                    color: cs.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
+                        apple: (BuildContext context) => FushiActionChipControl(
+                          onPressed: onFreqTap,
+                          label: Text(f),
+                        ),
                       ),
                     ),
-                  ),
-                  apple: (BuildContext context) => FushiActionChipControl(
-                    onPressed: onFreqTap,
-                    label: Text(f),
-                  ),
-                ),
+                  ],
+                ],
               ),
-            ],
-            const Spacer(),
+            ),
             Text(
               readout,
               style: context.fushiType.labelMedium.copyWith(

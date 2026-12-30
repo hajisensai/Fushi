@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_tail_check.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
-import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
+import 'package:fushi_asr_core/asr_core.dart'
+    show AsrCueTokenTiming, AsrPcmChunk;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 
@@ -35,6 +39,67 @@ AsrCueTokenTiming _timing(List<String> tokens, List<int> offsetsMs) =>
     AsrCueTokenTiming(tokens: tokens, offsetsMs: offsetsMs);
 
 void main() {
+  test('跨块异常尾声在识别文字完全一致时也保留，正常高音不标记', () async {
+    const TtsVerifySentence sentence = TtsVerifySentence(
+      planIndex: 7,
+      text: 'hello',
+      spokenText: 'hello',
+      startMs: 0,
+      endMs: 2000,
+    );
+    final Float32List x = Float32List(32000);
+    for (int i = 0; i < 16000; i++) {
+      x[i] = .1 * math.sin(i * 2 * math.pi * 210 / 16000);
+    }
+    for (int i = 18400; i < 21600; i++) {
+      x[i] = .13 * math.sin(i * 2 * math.pi * 460 / 16000);
+    }
+    Future<Set<int>> scan() => ttsVocalizationFlags(
+      Stream<AsrPcmChunk>.fromIterable(<AsrPcmChunk>[
+        AsrPcmChunk(startSample: 0, samples: x.sublist(0, 20000)),
+        AsrPcmChunk(startSample: 20000, samples: x.sublist(20000)),
+      ]),
+      const <TtsVerifySentence>[sentence],
+      checkCancelled: () {},
+    );
+    expect(await scan(), isEmpty);
+    final math.Random random = math.Random(4);
+    for (int i = 21600; i < 25600; i++) {
+      x[i] = .2 * (random.nextDouble() - .5);
+    }
+    expect(
+      await ttsVocalizationFlags(
+        Stream<AsrPcmChunk>.value(
+          AsrPcmChunk(startSample: 0, samples: x.sublist(0, 31990)),
+        ),
+        const <TtsVerifySentence>[sentence],
+        checkCancelled: () {},
+      ),
+      <int>{7},
+    );
+    final Set<int> hits = await scan();
+    expect(hits, <int>{7});
+    final TtsRenderFlag flag = flagTtsChapterSentences(
+      sentences: const <TtsVerifySentence>[sentence],
+      heard: const <TtsHeardToken>[TtsHeardToken(atMs: 500, text: 'hello')],
+      vocalizations: hits,
+    ).single;
+    expect(flag.similarity, 1);
+    expect(TtsRenderFlag.fromJson(flag.toJson())!.tailVocalization, isTrue);
+    expect(
+      TtsRenderFlag.fromJson(flag.toJson()..remove('tail'))!.tailVocalization,
+      isFalse,
+    );
+    expect(
+      flagTtsChapterSentences(
+        sentences: const <TtsVerifySentence>[sentence],
+        heard: const <TtsHeardToken>[],
+        vocalizations: hits,
+      ).single.tailVocalization,
+      isTrue,
+    );
+  });
+
   group('groupTtsRenderChapters', () {
     final List<TtsPlanSentence> plan = <TtsPlanSentence>[
       _s(1, 'あ', 0),

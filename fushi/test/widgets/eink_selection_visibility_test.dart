@@ -17,6 +17,8 @@ import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart'
+    show fushiChipFill;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -141,18 +143,15 @@ void main() {
       expect(label?.fontFamily, 'Sentinel');
     });
 
-    test('非 eink：MD3 胶囊 chip（secondaryContainer 选中 + 配对 label 色）', () async {
+    test('非 eink：胶囊 chip（primary 选中 + 配对 label 色）', () async {
       final ThemeData theme = notifier.theme;
       final ColorScheme cs = theme.colorScheme;
-      expect(theme.chipTheme.selectedColor, cs.secondaryContainer);
-      expect(theme.chipTheme.backgroundColor, cs.surfaceContainerHigh);
+      expect(theme.chipTheme.selectedColor, cs.primary);
+      expect(theme.chipTheme.backgroundColor, fushiChipFill(cs));
       expect(theme.chipTheme.side, BorderSide.none);
       final WidgetStateColor label =
           theme.chipTheme.labelStyle!.color! as WidgetStateColor;
-      expect(
-        label.resolve(<WidgetState>{WidgetState.selected}),
-        cs.onSecondaryContainer,
-      );
+      expect(label.resolve(<WidgetState>{WidgetState.selected}), cs.onPrimary);
       expect(label.resolve(<WidgetState>{}), cs.onSurfaceVariant);
     });
   });
@@ -213,7 +212,7 @@ void main() {
       expect(find.byIcon(Icons.star), findsNothing);
     });
 
-    testWidgets('非 eink：secondaryContainer 填充、无描边（MD3 胶囊 chip）', (
+    testWidgets('非 eink：primary 填充、无描边（MD3 胶囊 chip）', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(app(eink: false, selected: true));
@@ -222,7 +221,7 @@ void main() {
         glassUnwrap<ChoiceChip>(find.byType(ChoiceChip)),
       );
       final ColorScheme cs = Theme.of(context).colorScheme;
-      expect(chip.selectedColor, cs.secondaryContainer);
+      expect(chip.selectedColor, cs.primary);
       expect(chip.side, BorderSide.none);
     });
   });

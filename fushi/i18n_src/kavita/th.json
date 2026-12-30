@@ -41,6 +41,7 @@
   "kavita_name_hint": "ไม่บังคับ ค่าเริ่มต้นคือชื่อโฮสต์",
   "kavita_name_label": "ชื่อ",
   "kavita_progress_conflict_body": "อุปกรณ์นี้อยู่ที่ส่วน ${local} ส่วนเซิร์ฟเวอร์ Kavita อยู่ที่ส่วน ${server} ต้องการเก็บอันไหน?",
+  "kavita_progress_conflict_paused": "ครั้งนี้จะไม่ซิงค์ความคืบหน้าไปยัง Kavita ระบบจะถามอีกครั้งเมื่อคุณเปิดครั้งถัดไป",
   "kavita_progress_conflict_title": "ความคืบหน้าการอ่านไม่ตรงกัน",
   "kavita_progress_conflict_use_local": "ใช้ของอุปกรณ์นี้",
   "kavita_progress_conflict_use_server": "ใช้ของ Kavita",

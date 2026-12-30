@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -681,7 +682,7 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      AnimatedSize(
+                      FushiAnimatedSize(
                         duration: spring.duration,
                         curve: spring.curve,
                         alignment: Alignment.topCenter,

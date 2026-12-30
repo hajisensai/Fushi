@@ -1548,8 +1548,6 @@ class _OnlineCtl {
     final String? domain = call.optString('domain');
     final MediaDiscoveryService service =
         appModel.discoveryHost.mediaDiscoveryService;
-    final Set<String> disabled =
-        appModel.discoveryHost.discoveryDisabledSourceIds;
     final List<MediaDiscoverySource> sources = domain == null
         ? service.sources
         : service.sourcesFor(_discoveryKind(domain));
@@ -1564,7 +1562,8 @@ class _OnlineCtl {
                 k.name,
             ],
             'search': source.capabilities.supportsSearch,
-            'enabled': !disabled.contains(source.id),
+            // 停用的来源不进注册表。
+            'enabled': true,
           },
       ],
     };
@@ -1579,11 +1578,10 @@ class _OnlineCtl {
     if (sourceId != null && service.sourceById(sourceId) == null) {
       throw CtlFailure.notFound('没有这个发现源：$sourceId');
     }
-    // 与发现页 / 「AI 下载」同一调用与同一份「停用来源」偏好。
+    // 与发现页 / 「AI 下载」同一调用。
     final DiscoveryAggregateResult result = await service.load(
       DiscoveryRequest(kind: kind, query: query),
       sourceId: sourceId,
-      disabledSourceIds: appModel.discoveryHost.discoveryDisabledSourceIds,
     );
     final List<Map<String, Object?>> items = <Map<String, Object?>>[];
     for (final DiscoverySourceSlice slice in result.slices) {

@@ -140,7 +140,7 @@ void main() {
 
     // BUG-1710：原「浏览」tab 已并进「发现」，这些能力现在落在发现页 +
     // 「浏览来源」节两个文件里。断言跟着搬家，一条都没放宽。
-    test('「发现」页恒有 mokuro.moe，Mihon 在线源与它并列', () {
+    test('「发现」页有 Mokuro 目录（填了地址时），Mihon 在线源与它并列', () {
       final String discovery = _read(<String>[
         'discovery',
         'manga_discovery_page.dart',
@@ -157,7 +157,7 @@ void main() {
       expect(
         section,
         contains('t.mihon_source_browse_mokuro'),
-        reason: 'mokuro.moe 是内置来源，任何平台都必须在「浏览来源」节里',
+        reason: 'Mokuro 目录不依赖扩展宿主，任何平台都要能出现在「浏览来源」节里',
       );
       expect(
         discovery,
@@ -171,10 +171,10 @@ void main() {
         contains('isMokuroMoeSourceEnabled('),
         reason: '「发现」必须尊重「来源」里的 mokuro.moe 开关，否则同一节两种开关语义',
       );
-      // 合并后新增的能力：来源筛选下拉 + 搜索框（与书/galgame 发现页同形）。
+      // 合并后新增的能力：来源左栏 + 搜索框（与书/galgame 发现页同形）。
       expect(
         discovery,
-        contains('DiscoveryHeaderControls('),
+        allOf(contains('FushiSearchBar('), contains('BrowseRailScaffold(')),
         reason: '用户口径：发现页必须有来源筛选和搜索栏',
       );
       expect(
@@ -184,8 +184,8 @@ void main() {
       );
       expect(
         discovery,
-        contains('MangaSourceCatalogSection('),
-        reason: '原「浏览」tab 的来源清单必须真的出现在发现页正文里',
+        contains('mangaDiscoveryRailSections('),
+        reason: '原「浏览」tab 的来源清单必须真的出现在发现页的左栏里',
       );
     });
   });

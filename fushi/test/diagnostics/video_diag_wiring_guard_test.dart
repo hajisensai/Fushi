@@ -375,7 +375,7 @@ void main() {
       expect(src, contains("'push',"));
       expect(src, contains("LookupPerfTrace.current?.mark('rendered')"));
       // 注入量是冷建 vs 热槽的直接证据（冷建时静态段恒重发）。
-      expect(src, contains(r"'static=${staticSettingsJs.length}B"));
+      expect(src, contains(r"'static=${settings.staticBytes}B"));
     });
   });
 

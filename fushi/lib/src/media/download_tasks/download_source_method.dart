@@ -58,8 +58,7 @@ DownloadTransferMethod discoveryTransferMethodOf(DiscoveryPayloadKind kind) =>
       DiscoveryPayloadKind.httpFile => DownloadTransferMethod.direct,
     };
 
-/// 发现源条目是不是外部来源：内置发现源（真红小站 / Nyaa / 内置 AList …）是
-/// 第三方站点；用户自配的 OPDS / Audiobookshelf 是用户自己指定的服务器，不标。
+/// 发现源条目是不是外部来源：用户自配的来源是用户自己指定的，不标。
 /// 源已不在注册表时按外部处理。
 bool isExternalDiscoverySource(
   MediaDiscoveryService service,
@@ -74,6 +73,7 @@ class DownloadSourceTags extends StatelessWidget {
   const DownloadSourceTags({
     required this.method,
     this.external = true,
+    this.explains = true,
     super.key,
   });
 
@@ -81,6 +81,9 @@ class DownloadSourceTags extends StatelessWidget {
 
   /// 内容来自第三方站点（不是用户自己的设备 / 媒体服务器）。
   final bool external;
+
+  /// 点标签弹出说明。整行可点的地方传 false：点标签也是点那一行，说明在详情里看。
+  final bool explains;
 
   @override
   Widget build(BuildContext context) {
@@ -91,13 +94,13 @@ class DownloadSourceTags extends StatelessWidget {
         FushiTag(
           key: ValueKey<String>('download-method-${method.name}'),
           text: method.label,
-          message: method.hint,
+          message: explains ? method.hint : null,
           icon: method.icon,
           iconSize: 14,
           tone: FushiTagTone.accent,
           dense: true,
         ),
-        if (external) const DownloadExternalSourceTag(),
+        if (external) DownloadExternalSourceTag(explains: explains),
       ],
     );
   }
@@ -105,13 +108,16 @@ class DownloadSourceTags extends StatelessWidget {
 
 /// 单独一枚「外部来源」标签（点按弹说明）。
 class DownloadExternalSourceTag extends StatelessWidget {
-  const DownloadExternalSourceTag({super.key});
+  const DownloadExternalSourceTag({this.explains = true, super.key});
+
+  /// 见 [DownloadSourceTags.explains]。
+  final bool explains;
 
   @override
   Widget build(BuildContext context) => FushiTag(
     key: const ValueKey<String>('download-source-external'),
     text: t.download_source_external,
-    message: t.download_source_external_hint,
+    message: explains ? t.download_source_external_hint : null,
     icon: kExternalSourceIcon,
     iconSize: 14,
     tone: FushiTagTone.warning,

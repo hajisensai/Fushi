@@ -278,6 +278,9 @@ extension _VideoControlsPopover on _VideoFushiPageState {
     VideoControlItem? sourceItem,
   }) {
     if (!mounted) return;
+    // 选集面板开着时播放条仍可用：鼠标划过音量 / 倍速不该把面板弄没，也不在面板
+    // 底下弹出一半；点按钮（pinned）才换成轻浮层并收起面板。
+    if (_episodeListVisible.value && !pinned) return;
     _controlPopoverHoverDismiss.opened(
       kindChanged: _videoControlPopover.value != kind,
       pinned: pinned,
@@ -298,8 +301,6 @@ extension _VideoControlsPopover on _VideoFushiPageState {
     // 需互斥关字幕列表的是**点击**触发的 overlay 面板 [_showVideoSidePanel] / 编辑态
     // [_showVideoControlEditOverlay]，那两处保留关闭。
     // TODO-638：开任何浮层都关掉 push-aside 剧集列表（与字幕列表同处右栏，互斥）。
-    // 注：剧集列表是控制条门控（开列表时控制条被隐藏、无法 hover 到音量/倍速），故此处
-    // 实际不会被本 hover 路径触发；保留为防御性关闭。
     if (_episodeListVisible.value) {
       _episodeListVisible.value = false;
     }

@@ -1246,6 +1246,19 @@ List<Widget> _appleControlButtons(
           tooltip: t.media_jump_history_title,
           onPressed: callbacks.onOpenJumpHistory,
         );
+      case LyricsControlItem.volume:
+        final ValueChanged<LyricsMenuAnchor>? onVolume =
+            callbacks.onVolumePanel;
+        if (onVolume == null) return null;
+        return _LyricsIconButton(
+          key: const ValueKey<String>('lyrics_volume_button'),
+          icon: CupertinoIcons.speaker_2_fill,
+          diameter: diameter,
+          iconSize: iconSize,
+          secondary: header,
+          tooltip: t.audio_volume,
+          onPressedWithRect: onVolume,
+        );
       case LyricsControlItem.avSync:
         final ValueChanged<LyricsMenuAnchor>? onAvSync =
             callbacks.onAvSyncPanel;

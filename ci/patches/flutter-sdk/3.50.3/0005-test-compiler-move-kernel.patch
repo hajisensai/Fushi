@@ -1,0 +1,30 @@
+--- a/packages/flutter_tools/lib/src/test/test_compiler.dart
++++ b/packages/flutter_tools/lib/src/test/test_compiler.dart
+@@ -307,18 +307,24 @@
+         if (shouldCopyDillFile) {
+           final String path = request.mainUri.toFilePath(windows: platform.isWindows);
+           final File outputFile = fs.file(outputPath);
+-          final File kernelReadyToRun = await outputFile.copy('$path.dill');
++          // Fushi SDK patch (ci/patches/flutter-sdk, BUG-6915): moved, not
++          // copied. Every test file's whole-program kernel (~420 MB for the
++          // app) was written twice, first here and then as its copy, and
++          // nothing reads the first again: each request compiles all of it
++          // anew (reset() below) into a new file. Both are in the system temp
++          // directory, so this is a rename within one volume.
++          final File kernelReadyToRun = await outputFile.rename('$path.dill');
+           final File testCache = fs.file(testFilePath);
+           if (firstCompile ||
+               !testCache.existsSync() ||
+-              (testCache.lengthSync() < outputFile.lengthSync())) {
++              (testCache.lengthSync() < kernelReadyToRun.lengthSync())) {
+             // The idea is to keep the cache file up-to-date and include as
+             // much as possible in an effort to re-use as many packages as
+             // possible.
+             if (!testCache.parent.existsSync()) {
+               testCache.parent.createSync(recursive: true);
+             }
+-            await outputFile.copy(testFilePath);
++            await kernelReadyToRun.copy(testFilePath);
+           }
+           request._result.complete(
+             TestCompilerComplete(outputPath: kernelReadyToRun.path, mainUri: request.mainUri),

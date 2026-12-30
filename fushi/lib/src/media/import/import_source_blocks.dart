@@ -18,7 +18,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/import/import_glyph.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_source_glyph.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -471,59 +471,63 @@ class ImportSourceBlock extends StatelessWidget {
                 onTap: action.onTap,
               ),
             ],
-            const Spacer(),
-            if (data.isPrivate)
-              Flexible(
-                child: FushiTooltip(
-                  key: ValueKey<String>(
-                    'media_source_private_badge_${data.id}',
-                  ),
-                  message: t.media_source_privacy_badge,
-                  child: Semantics(
-                    label: t.media_source_privacy_badge,
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        shape: StadiumBorder(
-                          side: BorderSide(
-                            color: colors.onContainer,
-                            width: 1.5,
-                          ),
+            Expanded(
+              child: data.isPrivate
+                  ? Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      heightFactor: 1,
+                      child: FushiTooltip(
+                        key: ValueKey<String>(
+                          'media_source_private_badge_${data.id}',
                         ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            FushiIcon(
-                              FushiIcons.lock,
-                              size: 13,
-                              color: colors.onContainer,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: ExcludeSemantics(
-                                child: Text(
-                                  t.media_source_privacy_badge,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.fade,
-                                  softWrap: false,
-                                  style: small.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                        message: t.media_source_privacy_badge,
+                        child: Semantics(
+                          label: t.media_source_privacy_badge,
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(
+                              shape: StadiumBorder(
+                                side: BorderSide(
+                                  color: colors.onContainer,
+                                  width: 1.5,
                                 ),
                               ),
                             ),
-                          ],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  FushiIcon(
+                                    FushiIcons.lock,
+                                    size: 13,
+                                    color: colors.onContainer,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: ExcludeSemantics(
+                                      child: Text(
+                                        t.media_source_privacy_badge,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.fade,
+                                        softWrap: false,
+                                        style: small.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
             ImportSourceMenuButton(
               key: ValueKey<String>('media_source_menu_${data.id}'),
               actions: data.menu,

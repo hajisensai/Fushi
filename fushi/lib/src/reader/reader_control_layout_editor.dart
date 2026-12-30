@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/controls/control_layout.dart';
@@ -489,7 +490,7 @@ class _ReaderToolbarPreview extends StatelessWidget {
     final double design = compact ? 420 : 760;
     return IgnorePointer(
       child: ExcludeFocus(
-        child: AnimatedSize(
+        child: FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.standard,
           alignment: Alignment.topCenter,

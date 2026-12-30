@@ -1,6 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-3298 守卫：本地换集不得重入。
 ///
@@ -10,52 +11,60 @@ import 'package:test/test.dart';
 /// 本页同一时刻只允许一次本地换集在飞：标志必须在第一个 await 之前置位、在 finally
 /// 里复位；远端换集不受此限（靠 `_episodeSlot` 让后一程取代前一程）。
 void main() {
-  late String body;
-
-  setUpAll(() {
-    final String src = File(
-      'lib/src/pages/implementations/video_fushi/episode.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int start = src.indexOf('Future<void> _switchEpisode(');
-    expect(start, isNonNegative);
-    final int end = src.indexOf('\n  /// ', start);
-    body = src.substring(start, end);
-  });
-
+  final FunctionBody body = DartSource.file(
+    'lib/src/pages/implementations/video_fushi/episode.part.dart',
+  ).body('_switchEpisode');
+  const String acquire = '_localEpisodeSwitchInFlight = true;';
   test('guard flag is declared on the page state', () {
-    final String shell = File(
+    final DartSource shell = DartSource.file(
       'lib/src/pages/implementations/video_fushi_page.dart',
-    ).readAsStringSync();
-    expect(shell, contains('bool _localEpisodeSwitchInFlight = false;'));
-  });
-
-  test('local branch checks and sets the flag before its first await', () {
-    final int remoteReturn = body.indexOf(
-      '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
     );
-    final int check = body.indexOf('_localEpisodeSwitchInFlight) return;');
-    final int set = body.indexOf('_localEpisodeSwitchInFlight = true;');
-    final int pause = body.lastIndexOf('await _controller?.pause();');
-    expect(check, greaterThan(remoteReturn), reason: '远端换集不受重入门限制');
-    expect(set, greaterThan(check));
-    expect(set, lessThan(pause), reason: '标志必须在本地分支第一个 await 之前置位');
+    final VariableDeclaration flag =
+        shell.declaration(
+              '_localEpisodeSwitchInFlight',
+              owner: '_VideoFushiPageState',
+            )
+            as VariableDeclaration;
+    expect((flag.parent as VariableDeclarationList).type?.toSource(), 'bool');
+    expect(flag.initializer?.toSource(), 'false');
   });
-
+  test('local branch checks and sets the flag before its first await', () {
+    final Statement early = singleStatement(
+      body,
+      'if (await _driver.switchEpisodeInPage(index, intent: intent)) return;',
+    );
+    final Statement check = singleStatement(
+      body,
+      'if (!mounted || _localEpisodeSwitchInFlight) return;',
+    );
+    final Statement set = singleStatement(body, acquire);
+    expect(check.parent, same(early.parent));
+    expect(set.parent, same(check.parent));
+    expect(check.offset, greaterThan(early.end));
+    expect(set.offset, greaterThan(check.end));
+    final AwaitExpression firstLocal = nodesOf<AwaitExpression>(
+      body,
+    ).firstWhere((AwaitExpression e) => e.offset > early.end);
+    expect(set.end, lessThan(firstLocal.offset));
+    expect(
+      set.end,
+      lessThan(singleStatement(body, 'await _controller?.pause();').offset),
+    );
+  });
   test(
     'flag is released in finally and the navigation stays inside the try',
     () {
-      final int tryAt = body.indexOf('_localEpisodeSwitchInFlight = true;');
-      final int removeAt = body.indexOf('navigator.removeRoute<Object?>');
-      final int finallyAt = body.indexOf(
+      final TryStatement guarded =
+          statementsAfter(singleStatement(body, acquire)).first as TryStatement;
+      singleStatement(
+        guarded.body,
+        'navigator.removeRoute<Object?>(currentRoute!);',
+      );
+      final Statement reset = singleStatement(
+        body,
         '_localEpisodeSwitchInFlight = false;',
       );
-      expect(finallyAt, greaterThan(removeAt));
-      expect(
-        body.substring(finallyAt - 20, finallyAt),
-        contains('finally'),
-        reason: '复位必须在 finally 里，早退 / 异常不能把换集永久锁死',
-      );
-      expect(removeAt, greaterThan(tryAt));
+      expect(reset.parent, same(guarded.finallyBlock));
     },
   );
 }

@@ -351,16 +351,24 @@ class TtsCast {
     retryVoices: retryVoices,
   );
 
-  /// 某个角色用的声音：本书 → 系列；null = 任务默认声音。
+  /// 某个角色用的声音：本书 → 系列；合声没单独配的用里面第一个配了声音的人；null = 任务默认声音。
   String? voiceOf(String speaker) => ownAssignment.resolveOver(
     speaker,
     speaker == kTtsNarrator ? CastLineKind.narration : CastLineKind.spoken,
     series,
+    members: castJointMembers(speaker, roster),
   );
 
   /// 声音是不是从系列继承来的（本书没设）。
   bool voiceInherited(String speaker) =>
-      !voices.containsKey(speaker) && voiceOf(speaker) != null;
+      !voices.containsKey(speaker) &&
+      series?.resolve(
+            speaker,
+            speaker == kTtsNarrator
+                ? CastLineKind.narration
+                : CastLineKind.spoken,
+          ) !=
+          null;
 
   /// 某个角色的全部头像：系列的在前、只用于本书的在后。
   List<CastAvatar> avatarsOf(String speaker) => <CastAvatar>[
@@ -525,11 +533,19 @@ class TtsCast {
   /// 清掉 [section] 的叙述者（这一章要重新跑第一遍时）。
   void clearNarrators(int section) => pov.remove(section);
 
-  /// [section] 这一章的主角：用户指定的 → 本章开过口的第一人称叙述者 → 本章台词最多的
+  /// [speaker] 是合声时里面的每个人（[castJointMembers]），否则就是他自己。
+  List<String> membersOf(String speaker) {
+    final List<String> members = castJointMembers(speaker, roster);
+    return members.isEmpty ? <String>[speaker] : members;
+  }
+
+  /// [section] 这一章的主角（合声算到里面每个人头上）：用户指定的 → 本章开过口的第一人称叙述者 → 本章台词最多的
   /// 角色（同数按名字）。一个有名字的角色都没有时为空。
   List<String> leadsOf(int section) {
     final List<String>? picked = leads[section];
-    if (picked != null) return picked;
+    if (picked != null) {
+      return <String>{for (final String p in picked) ...membersOf(p)}.toList();
+    }
     final Map<String, int> counts = <String, int>{};
     lines.forEach((String key, TtsCastLine line) {
       if (!key.startsWith('$section:') ||
@@ -537,7 +553,9 @@ class TtsCast {
           line.speaker == kTtsUnknown) {
         return;
       }
-      counts[line.speaker] = (counts[line.speaker] ?? 0) + 1;
+      for (final String who in membersOf(line.speaker)) {
+        counts[who] = (counts[who] ?? 0) + 1;
+      }
     });
     final List<String> narrators = <String>[
       for (final TtsCastPov p in narratorsOf(section))

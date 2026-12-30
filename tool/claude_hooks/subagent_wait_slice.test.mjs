@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { FULL_HOLD_FLAG, HOLD_MS, STALL_ENV } from './subagent_hold_stop.mjs';
 import {
   INSTALLED_FILES,
   SUBAGENT_FOREGROUND_TIMEOUT_MS,
@@ -196,7 +197,9 @@ test('--install copies the hook, registers it once and keeps the old settings', 
     assert.equal(entry.hooks[0].command, `node "${target.replace(/\\/g, '/')}"`);
 
     const stop = settings.hooks.SubagentStop[0].hooks[0];
-    assert.ok(stop.command.includes('/hooks/subagent_hold_stop.mjs"') && stop.timeout > 270);
+    assert.ok(stop.command.endsWith(`/hooks/subagent_hold_stop.mjs" ${FULL_HOLD_FLAG}`));
+    // The wait ends before the hook's own timeout, and that before the agent counts as stalled.
+    assert.ok(HOLD_MS < stop.timeout * 1000 && stop.timeout * 1000 < Number(settings.env[STALL_ENV]));
     for (const name of INSTALLED_FILES) assert.ok(existsSync(path.join(claudeDir, 'hooks', name)), name);
 
     // The installed copy answers like the original, and a second run adds nothing.
@@ -207,6 +210,17 @@ test('--install copies the hook, registers it once and keeps the old settings', 
     assert.equal(JSON.parse(out.stdout).hookSpecificOutput.updatedInput.timeout, SUBAGENT_FOREGROUND_TIMEOUT_MS);
     assert.ok(install(home).includes('already registered in settings.json'));
     assert.equal(JSON.parse(readFileSync(settingsPath, 'utf8')).hooks.PreToolUse.length, 2);
+
+    // An older registration is brought up to date in place; a larger limit of the user's stays.
+    const older = structuredClone(settings);
+    older.hooks.SubagentStop[0].hooks[0] = { type: 'command', command: 'node C:/x/subagent_hold_stop.mjs', timeout: 330, statusMessage: 's' };
+    delete older.env[STALL_ENV];
+    older.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP = '5000';
+    writeFileSync(settingsPath, JSON.stringify(older));
+    install(home);
+    const updated = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    assert.deepEqual(updated.hooks.SubagentStop, [{ hooks: [{ ...stop, statusMessage: 's' }] }]);
+    assert.deepEqual(updated.env, { ...settings.env, CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: '5000' });
 
     // No settings file yet: one is created.
     const fresh = mkdtempSync(path.join(os.tmpdir(), 'wait-slice-'));

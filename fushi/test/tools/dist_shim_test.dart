@@ -465,6 +465,15 @@ void main() {
     }
   });
 
+  test('hello says whether the owner keeps the machine for its own platform '
+      '(BUG-6915)', () {
+    expect('${shim('hello').stdout}', contains('own_platform_only=no\n'));
+    File(
+      '${home.path}/limits',
+    ).writeAsStringSync('MIN_FREE_DISK_GB=0\nOWN_PLATFORM_ONLY=1\n');
+    expect('${shim('hello').stdout}', contains('own_platform_only=yes\n'));
+  });
+
   test('build: off by the owner, busy when paused or short of memory', () {
     expect(shim('lock 1 $_runA').exitCode, 0);
     File(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
@@ -1645,7 +1646,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ),
           ),
           // 结构恒定：AnimatedSize 一直在，只换里面是「取消」还是零尺寸。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
             alignment: AlignmentDirectional.centerStart,
@@ -1871,7 +1872,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             : const <String>[];
         // 结构恒定：AnimatedSize 一直在，展开 / 收起只换里面的内容。每次展开
         // 新挂一个进场窗口，建议逐项错峰进场。
-        return AnimatedSize(
+        return FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.enter,
           alignment: Alignment.topCenter,
@@ -2767,7 +2768,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                                   ),
                             layout: PopupLayoutBridge(
                               onTapOutside: null,
-                              onScrolledUnderChanged: null,
                               onContentMetrics: null,
                               onRenderError: null,
                               onScrolledToBottom: _allLoaded ? null : _loadMore,
@@ -3690,7 +3690,6 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
           layout: PopupLayoutBridge(
             onTapOutside: null,
             onScrolledToBottom: null,
-            onScrolledUnderChanged: null,
             forwardScrollToHost: false,
             onTopPullReleased: null,
             onRendered: onRendered,

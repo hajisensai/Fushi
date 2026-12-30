@@ -254,15 +254,15 @@ void main() {
       );
     });
 
-    test('BUG-1946：sukebei / 镜像站 <site>/xmlns/nyaa 命名空间被接受，路径不同才拒', () {
+    test('BUG-1946：镜像站 <site>/xmlns/nyaa 命名空间被接受，路径不同才拒', () {
       String feed(String ns) =>
           '''
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:nyaa="$ns">
   <channel><item>
     <title>[260825][破顔研] イモータルリコール 外伝 [RJ01660478]</title>
-    <link>https://sukebei.nyaa.si/download/4697097.torrent</link>
-    <guid isPermaLink="true">https://sukebei.nyaa.si/view/4697097</guid>
+    <link>https://mirror.example/download/4697097.torrent</link>
+    <guid isPermaLink="true">https://mirror.example/view/4697097</guid>
     <nyaa:seeders>29</nyaa:seeders>
     <nyaa:infoHash>14d40b587d2a237150b6b019e6236e93e16a1f73</nyaa:infoHash>
     <nyaa:categoryId>1_3</nyaa:categoryId>
@@ -272,7 +272,7 @@ void main() {
 </rss>''';
 
       for (final String ns in <String>[
-        'https://sukebei.nyaa.si/xmlns/nyaa',
+        'https://mirror.example/xmlns/nyaa',
         'https://nyaa.si/xmlns/nyaa',
         'https://nyaa.land/xmlns/nyaa',
         'http://127.0.0.1:8080/xmlns/nyaa',
@@ -299,7 +299,7 @@ void main() {
       expect(isNyaaNamespace(null), isFalse);
       expect(isNyaaNamespace(''), isFalse);
       expect(isNyaaNamespace('/xmlns/nyaa'), isFalse, reason: '无 host 不算');
-      expect(isNyaaNamespace('https://sukebei.nyaa.si/xmlns/nyaa'), isTrue);
+      expect(isNyaaNamespace('https://mirror.example/xmlns/nyaa'), isTrue);
     });
   });
 

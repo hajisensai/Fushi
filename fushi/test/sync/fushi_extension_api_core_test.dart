@@ -224,14 +224,14 @@ void main() {
     },
   );
 
-  test('未知路径 → 404 Unknown endpoint；paths 含全部 12 条', () async {
+  test('未知路径 → 404 Unknown endpoint；paths 含全部 13 条', () async {
     final FushiExtensionApiResponse res = await FushiExtensionApiCore().handle(
       '/api/nope',
       <String, dynamic>{},
     );
     expect(res.status, 404);
     expect(res.text, 'Unknown endpoint');
-    expect(FushiExtensionApiCore.paths, hasLength(12));
+    expect(FushiExtensionApiCore.paths, hasLength(13));
     expect(
       FushiExtensionApiCore.paths,
       containsAll(<String>[
@@ -239,6 +239,7 @@ void main() {
         '/api/subtitle/jimaku/fetch',
         '/api/subtitle/align',
         '/api/ocr/image',
+        '/api/extension/popup-settings',
       ]),
     );
   });

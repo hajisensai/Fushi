@@ -254,7 +254,7 @@ void main() {
       ..writeAsBytesSync(<int>[0xff, 0xfe, 0, 1]);
     final _HeldBox own = _HeldBox(
       repo: '${tmp.path}/held.git',
-      remote: mailbox.box,
+      remote: mailbox,
       scratch: tmp,
     );
     final List<String> said = <String>[];

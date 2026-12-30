@@ -2138,9 +2138,10 @@ ButtonStyle _tonalToggleFillStyle(ColorScheme cs) {
     overlayColor: WidgetStateProperty.resolveWith<Color?>((
       Set<WidgetState> states,
     ) {
+      // 按下交回主题：Fushi 的按下反馈是 [FushiElasticPress] 的光。
+      if (states.contains(WidgetState.pressed)) return null;
       final Color fg = foreground(states);
-      if (states.contains(WidgetState.pressed) ||
-          states.contains(WidgetState.focused)) {
+      if (states.contains(WidgetState.focused)) {
         return fg.withValues(alpha: 0.1);
       }
       if (states.contains(WidgetState.hovered)) {

@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/media/video/video_episode_panel.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
@@ -121,7 +121,7 @@ void main() {
       expect(
         find.descendant(
           of: card(3),
-          matching: find.byIcon(FushiIcons.filled(FushiIcons.play)),
+          matching: find.textContaining(t.reader_audiobook_now_playing),
         ),
         findsOneWidget,
       );
@@ -172,12 +172,12 @@ void main() {
       await tester.tap(card(4));
       expect(tapped, <int>[4]);
 
-      // 切到 PV·特典：顺位号从 01 数起（轨道内位置），而非全局下标 03。
+      // 切到 PV·特典：顺位号从 1 数起（轨道内位置），而非全局下标 3。
       await tester.tap(chip(kCollectionExtrasGroupKey));
       await tester.pumpAndSettle();
       expect(card(2), findsOneWidget);
       expect(
-        find.descendant(of: card(2), matching: find.text('01')),
+        find.descendant(of: card(2), matching: find.text('1. PV')),
         findsOneWidget,
       );
 
@@ -192,7 +192,7 @@ void main() {
       expect(
         find.descendant(
           of: card(1),
-          matching: find.byIcon(FushiIcons.filled(FushiIcons.play)),
+          matching: find.textContaining(t.reader_audiobook_now_playing),
         ),
         findsOneWidget,
       );

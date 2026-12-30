@@ -141,6 +141,14 @@ describe('反馈巡检', () => {
 });
 
 describe('scripts/feedback.mjs', () => {
+  it('以 -- 开头的编号当编号，不认识的参数报错', () => {
+    expect(parseArgs(['fixed', '--6blR8Obq', '--sha', 'a'.repeat(40), '--no-app'])).toEqual({
+      cmd: 'fixed', id: '--6blR8Obq', rest: [], flags: { sha: 'a'.repeat(40), 'no-app': true },
+    });
+    expect(parseArgs(['list', '--need-summary'])).toMatchObject({ id: null, flags: { 'need-summary': true } });
+    expect(() => parseArgs(['show', 'abcdefgh12', '--atachments', 'x'])).toThrow('不认识的参数');
+  });
+
   it('summarize 的 SQL 在真库上原样写回任意文本（引号 / 注入载荷 / 换行），剥伪装字符，不动 updated_at', async () => {
     const env = makeEnv();
     const id = await seed(env);

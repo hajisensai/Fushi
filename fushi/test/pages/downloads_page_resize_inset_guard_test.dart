@@ -49,32 +49,30 @@ void main() {
     },
   );
 
-  test(
-    'downloads task, subscription, and settings surfaces are full width',
-    () {
-      final String downloads = File(
-        'lib/src/pages/implementations/browse_page.dart',
-      ).readAsStringSync();
-      final String jobs = File(
-        'lib/src/pages/implementations/video_download_jobs_panel.dart',
-      ).readAsStringSync();
-      final String subscriptions = File(
-        'lib/src/pages/implementations/video_download_subscriptions_panel.dart',
-      ).readAsStringSync();
+  test('downloads task, subscription, and settings surfaces are full width', () {
+    final String settingsPage = File(
+      'lib/src/pages/implementations/browse/browse_download_settings_page.dart',
+    ).readAsStringSync();
+    final String jobs = File(
+      'lib/src/pages/implementations/video_download_jobs_panel.dart',
+    ).readAsStringSync();
+    final String subscriptions = File(
+      'lib/src/pages/implementations/video_download_subscriptions_panel.dart',
+    ).readAsStringSync();
 
-      // BUG-1858：`constrainWidth` 参数已删——全宽不再是调用点的一个选项，而是
-      // 组件唯一的形态。锚点随之从「调用点传了 false」搬到「组件里没有限宽」。
-      expect(downloads, contains('TorrentSettingsSection()'));
-      final String torrentSettings = File(
-        'lib/src/pages/implementations/torrent_settings_section.dart',
-      ).readAsStringSync();
-      expect(
-        torrentSettings,
-        isNot(contains('BoxConstraints(maxWidth:')),
-        reason: 'BUG-1858: 下载设置表单与输入框都不再自设右边界',
-      );
-      expect(jobs, isNot(contains('BoxConstraints(maxWidth: 840)')));
-      expect(subscriptions, isNot(contains('BoxConstraints(maxWidth: 840)')));
-    },
-  );
+    // BUG-1858：`constrainWidth` 参数已删——全宽不再是调用点的一个选项，而是
+    // 组件唯一的形态。锚点随之从「调用点传了 false」搬到「组件里没有限宽」。
+    // 下载设置页按分类放同一个组件的各段。
+    expect(settingsPage, contains('TorrentSettingsSection('));
+    final String torrentSettings = File(
+      'lib/src/pages/implementations/torrent_settings_section.dart',
+    ).readAsStringSync();
+    expect(
+      torrentSettings,
+      isNot(contains('BoxConstraints(maxWidth:')),
+      reason: 'BUG-1858: 下载设置表单与输入框都不再自设右边界',
+    );
+    expect(jobs, isNot(contains('BoxConstraints(maxWidth: 840)')));
+    expect(subscriptions, isNot(contains('BoxConstraints(maxWidth: 840)')));
+  });
 }

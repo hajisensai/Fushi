@@ -594,11 +594,11 @@ void main() {
         for (final SrsDeckSummary d in decks.where(
           (SrsDeckSummary d) => d.depth == 0,
         )) {
-          // Apple 牌组行是 SF Rounded 三色计数（方案 A），M3E 是计数胶囊。
+          // Apple 牌组行是 SF Rounded 三色计数（方案 A），M3E 是牌组表的计数列。
           final Finder counts = find.descendant(
             of: find.byKey(ValueKey<String>('srs-deck-${d.deck.id}')),
             matching: find.byType(
-              apple ? SrsAppleCountTriple : SrsDeckCountChips,
+              apple ? SrsAppleCountTriple : SrsDeckCountCells,
             ),
           );
           if (apple) {
@@ -609,12 +609,12 @@ void main() {
             sumLearn += row.learnCount;
             sumReview += row.reviewCount;
           } else {
-            final SrsDeckCountChips row = tester.widget<SrsDeckCountChips>(
+            final SrsDeckCountCells row = tester.widget<SrsDeckCountCells>(
               counts,
             );
             sumNew += row.newCount;
             sumLearn += row.learnCount;
-            sumReview += row.reviewCount;
+            sumReview += row.review.due;
           }
         }
         expect(sumNew, 3, reason: '三张新卡（其中一张在子牌组）');

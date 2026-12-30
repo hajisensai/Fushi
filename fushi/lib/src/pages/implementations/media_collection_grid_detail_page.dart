@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:flutter/rendering.dart' show FlexParentData, RenderFlex;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -2115,7 +2116,7 @@ class _MediaCollectionGridDetailPageState
               ],
             ),
           );
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiMotion.enter,
       alignment: Alignment.topCenter,

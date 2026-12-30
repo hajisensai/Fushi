@@ -1,0 +1,45 @@
+name: RWKV weights cache
+description: >-
+  Restores native/fushi_rwkv/model (the pinned RWKV weights and test vectors) from the Actions
+  cache. The caller runs native/fushi_rwkv/fetch_model.sh next: it checks every SHA-256 and
+  downloads whatever is missing.
+
+# The only place in CI that names this cache. The key is the hash of fetch_model.sh, which holds
+# every URL and SHA-256: any pinned file that changes changes the key.
+#
+# Everyone restores; only actions-cache-warm.yml passes `seed`, so the entry lives in the develop
+# scope, the only one every pull request can read. A PR-scoped copy would be invisible to other PRs.
+#
+# The weights may stay in the Actions cache (repository-internal) but must never be uploaded as an
+# artifact, a release asset or a tracked file: native/fushi_rwkv/UPSTREAM.md.
+# Guard: fushi/test/build/workflow_cache_develop_writer_guard_test.dart.
+inputs:
+  seed:
+    description: Save the cache when it is missing (develop runs only).
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Decide whether this run may write the cache
+      id: plan
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        SEED: ${{ inputs.seed == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' }}
+      run: echo "seed=$SEED" >> "$GITHUB_OUTPUT"
+    - name: Restore the weights
+      if: ${{ success() && steps.plan.outputs.seed != 'true' }}
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        path: native/fushi_rwkv/model
+        key: fushi-rwkv-model-${{ hashFiles('native/fushi_rwkv/fetch_model.sh') }}
+    - name: Restore the weights, save them when the job succeeds
+      if: ${{ success() && steps.plan.outputs.seed == 'true' }}
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        path: native/fushi_rwkv/model
+        key: fushi-rwkv-model-${{ hashFiles('native/fushi_rwkv/fetch_model.sh') }}

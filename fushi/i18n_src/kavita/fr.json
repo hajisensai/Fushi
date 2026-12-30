@@ -41,6 +41,7 @@
   "kavita_name_hint": "Facultatif, nom d'hôte par défaut",
   "kavita_name_label": "Nom",
   "kavita_progress_conflict_body": "Cet appareil est à la section ${local}, le serveur Kavita à la section ${server}. Laquelle voulez-vous conserver ?",
+  "kavita_progress_conflict_paused": "La progression ne sera pas synchronisée avec Kavita cette fois-ci. La question vous sera reposée à la prochaine ouverture",
   "kavita_progress_conflict_title": "La progression de lecture diffère",
   "kavita_progress_conflict_use_local": "Garder cet appareil",
   "kavita_progress_conflict_use_server": "Utiliser Kavita",

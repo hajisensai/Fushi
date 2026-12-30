@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_shell.dart';
@@ -529,26 +530,15 @@ void main() {
       );
       expect(find.text('Continue E4 on top'), findsOneWidget);
       expect(find.text('Drama'), findsOneWidget);
-      final Text description = tester.widget<Text>(
-        find.byKey(const ValueKey<String>('companion-library-description')),
-      );
-      expect(description.maxLines, 2);
+      final Finder description = find.byType(FushiExpandableText);
+      final double folded = tester.getSize(description).height;
       await tester.tap(
         find.byKey(
           const ValueKey<String>('companion-library-description-more'),
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<Text>(
-              find.byKey(
-                const ValueKey<String>('companion-library-description'),
-              ),
-            )
-            .maxLines,
-        isNull,
-      );
+      expect(tester.getSize(description).height, greaterThan(folded));
 
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('companion-library-entry-e4')),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveModalSheet;
@@ -262,9 +263,13 @@ class _VideoRemoteLibrarySheetState extends State<VideoRemoteLibrarySheet> {
         itemCount: _items.length + (more ? 1 : 0),
         itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
           if (i >= _items.length) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: FushiCircularProgressIndicator()),
+            return FushiLoadMoreFooter(
+              status: FushiLoadMoreStatus.of(
+                hasMore: more,
+                loading: _loading,
+                failed: _failed,
+              ),
+              onLoadMore: () => unawaited(_fetch()),
             );
           }
           return _tile(context, _items[i]);
