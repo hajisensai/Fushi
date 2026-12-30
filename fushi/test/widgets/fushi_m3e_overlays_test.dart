@@ -379,7 +379,7 @@ void main() {
     });
   }
 
-  // BUG-6874：整页头图借用了对话框图标，对话框改用 Cupertino 外壳后，Fushi 外观的
+  // BUG-6908：整页头图借用了对话框图标，对话框改用 Cupertino 外壳后，Fushi 外观的
   // 引导页头图只剩一枚 28px 小图标，旁边的点缀孤零零飘着。
   for (final (String name, bool glass, bool eink, bool plated)
       in <(String, bool, bool, bool)>[
@@ -422,7 +422,7 @@ void main() {
     });
   }
 
-  // 借来的 Cupertino 对话框外壳由库按明暗取字色：要跟应用主题，不跟系统（BUG-6876）。
+  // 借来的 Cupertino 对话框外壳由库按明暗取字色：要跟应用主题，不跟系统（BUG-6910）。
   for (final bool glass in <bool>[false, true]) {
     for (final Brightness app in Brightness.values) {
       testWidgets('确认框正文跟应用明暗、不跟系统：${glass ? 'Apple' : 'Fushi'} $app', (

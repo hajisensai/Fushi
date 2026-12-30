@@ -69,7 +69,7 @@ void main() {
     expect(taps, 1);
   });
 
-  // BUG-6885：不透明的高亮渐变到「透明的黑」，半路会比高亮本身更暗。
+  // BUG-6917：不透明的高亮渐变到「透明的黑」，半路会比高亮本身更暗。
   testWidgets('松手淡出途中不比按下时更暗', (WidgetTester tester) async {
     await _pump(
       tester,

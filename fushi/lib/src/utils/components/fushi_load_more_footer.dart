@@ -28,7 +28,7 @@ enum FushiLoadMoreStatus {
   end;
 
   /// 页面各自存的几个 bool 换成一个状态。[failed] 压过 [loading]：重试时调用方会先
-  /// 清掉失败标记。三个都必填：漏传 [failed] 的页面失败后没有任何提示（BUG-6886）。
+  /// 清掉失败标记。三个都必填：漏传 [failed] 的页面失败后没有任何提示（BUG-6918）。
   static FushiLoadMoreStatus of({
     required bool hasMore,
     required bool loading,

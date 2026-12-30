@@ -1,0 +1,12 @@
+## BUG-6918 · 分页列表下一页失败时没有提示也没有重试
+- **报告**：2026-12-30（组件重设计把页尾收成公共组件时盘点发现）
+- **真实性**：✅ 真 bug，同一类六处。各分页列表自己拼页尾，漏写失败分支不会有任何提示：
+  - `fushi/lib/src/pages/implementations/kavita/kavita_browse_page.dart`、`kavita_books_view.dart`：`_error` 只在列表为空时显示，且失败后每次滚动都重发请求
+  - `fushi/lib/src/pages/implementations/media_server/media_server_detail_view.dart`：失败直接 `_hasMore = false`，剩下的集当成不存在
+  - `fushi/lib/src/pages/implementations/video_remote/video_remote_library_sheet.dart`：失败后页尾永远转圈
+  - `fushi/lib/src/pages/implementations/music/music_server_pages.dart`（专辑、歌单）、`music_apple_music_pages.dart`（歌曲）：不显示，滚动时反复重发
+  - `fushi/lib/src/pages/implementations/music/music_plugin_pages.dart`（插件搜索）：进度条一直走，看不出失败
+- **[x] ① 已修复** — 页尾收成 `FushiLoadMoreFooter`，状态是必填的枚举（含失败），以上六处全部接上；失败后停止自动翻页，等用户点「重试」。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/kavita_series_grid_paging_test.dart`、`fushi/test/pages/media_server/media_server_detail_view_test.dart`「更多集加载失败」、`fushi/test/widgets/fushi_load_more_footer_test.dart`。
+- **备注**：
+- **补记（2026-12-30 集成时）**：同类另有四处也漏传失败：排行榜的用户页、作品页、榜单页（用户榜与作品人气榜），以及视频发现页（下一页所有来源都失败）。已一并接上；`FushiLoadMoreStatus.of` 的 `failed` 改成必填，漏传编译不过。测试在 `leaderboard_ui_test.dart`、`video_discovery_page_test.dart`。

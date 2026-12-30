@@ -261,7 +261,7 @@ namespace fushi
         pos = AppendTextW(line, pos, cap, L"<not written>");
       }
       // 出事的是哪份程序：开发构建与安装版共用这个文件，下次启动的那份只认领自己的行
-      // （BUG-6502）。路径含用户名，Dart 侧只拿它比对、不写进报告。必须是最后一个字段
+      // （BUG-6905）。路径含用户名，Dart 侧只拿它比对、不写进报告。必须是最后一个字段
       // （路径可以带空格）。
       pos = AppendTextW(line, pos, cap, L" pid=");
       wchar_t pid[16];

@@ -12,7 +12,7 @@ import '../helpers/source_corpus.dart';
 import '../helpers/source_corpus_ast.dart';
 
 /// 隐式动画（`AnimatedOpacity` / `TweenAnimationBuilder` …）时长为 0 时，`onEnd` 在
-/// 构建途中同步触发，那时对上层 `setState` 会断言（墨水屏 / 减弱动态效果，BUG-6884）。
+/// 构建途中同步触发，那时对上层 `setState` 会断言（墨水屏 / 减弱动态效果，BUG-6916）。
 /// 所以每个 `onEnd` 都要说明零时长时由谁收尾；新增的先处理零时长再登记到这里。
 const Map<String, String> _handled = <String, String>{
   'lib/src/pages/implementations/reader_fushi_page.dart|AnimatedOpacity|2':

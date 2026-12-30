@@ -110,7 +110,7 @@ void main() {
     );
   });
 
-  test('BUG-6884 没有淡出时长时，就绪那次重建里就收掉遮罩', () {
+  test('BUG-6916 没有淡出时长时，就绪那次重建里就收掉遮罩', () {
     final String ready = methodBody(source, 'void _onContentReadyChanged()');
     expect(
       containsCodeLine(

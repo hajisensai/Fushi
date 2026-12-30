@@ -529,4 +529,72 @@ void main() {
     expect(await db.getMediaCollectionsByIds(const <int>[]), isEmpty);
     expect(counter.selects, isEmpty);
   });
+
+  test('多部作品的季与分集、按资料源身份找作品：语句数与作品数无关', () async {
+    final List<int> works = <int>[
+      for (int i = 0; i < 5; i++) await work('w$i'),
+    ];
+    for (final int id in works) {
+      await identity('anilist', 'a$id', workId: id);
+      for (final int number in <int>[2, 1]) {
+        final int s = await season(id, number);
+        await episode(s, 2);
+        await episode(s, 1);
+      }
+    }
+    // 两部作品都认同一个身份：主身份优先，与单条读口一致。
+    await identity('tmdb', 'shared', workId: works[0]);
+    await identity('tmdb', 'shared', workId: works[1], primary: true);
+
+    counter.reset();
+    final Map<int, List<VideoMetadataSeasonEpisodes>> seasons = await db
+        .getVideoMetadataSeasonsWithEpisodesOfWorks(works);
+    final Map<({String provider, String externalId}), VideoMetadataWorkRow>
+    found = await db.getVideoMetadataWorksByProviderIdentities(
+      <({String provider, String externalId})>[
+        for (final int id in works) (provider: 'anilist', externalId: 'a$id'),
+        (provider: 'tmdb', externalId: 'shared'),
+        // 同一个外部 id、别的资料源：不认。
+        (provider: 'mal', externalId: 'shared'),
+      ],
+    );
+    expect(counter.selects, hasLength(4));
+
+    expect(seasons.keys, unorderedEquals(works));
+    expect(
+      seasons[works[3]]!.map(
+        (VideoMetadataSeasonEpisodes s) => (
+          s.season.seasonNumber,
+          s.episodes
+              .map((VideoMetadataEpisodeRow e) => e.episodeNumber)
+              .join(','),
+        ),
+      ),
+      <(int, String)>[(1, '1,2'), (2, '1,2')],
+    );
+    expect(found, hasLength(6));
+    for (final int id in works) {
+      expect(found[(provider: 'anilist', externalId: 'a$id')]!.id, id);
+    }
+    expect(
+      found[(provider: 'tmdb', externalId: 'shared')]!.id,
+      (await db.getVideoMetadataWorkByProviderIdentity(
+        provider: 'tmdb',
+        externalId: 'shared',
+      ))!.id,
+    );
+
+    counter.reset();
+    expect(
+      await db.getVideoMetadataSeasonsWithEpisodesOfWorks(const <int>[]),
+      isEmpty,
+    );
+    expect(
+      await db.getVideoMetadataWorksByProviderIdentities(
+        const <({String provider, String externalId})>[],
+      ),
+      isEmpty,
+    );
+    expect(counter.selects, isEmpty);
+  });
 }

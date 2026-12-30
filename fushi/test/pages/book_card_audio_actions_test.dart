@@ -12,7 +12,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 拍板 Ew0AxAgycu 方案 a（设计稿 a-import-first）：书卡菜单的有声入口「导入在上、
-/// 制作紧随」，同为工作台级、都不进「更多」；漫画卡同理（「导入漫画有声」直达入口
+/// 制作紧随」，同为工作台级、都不进「更多」；漫画卡同理（「导入有声漫画」直达入口
 /// 在上，「有声漫画工作台」紧随）。合集详情页成员卡复用同一份书卡菜单（BUG-2969，
 /// 见 collection_member_menu_parity_test.dart），这里钉住菜单构建本身。
 void main() {
@@ -61,7 +61,7 @@ void main() {
       expect(emphasis(actions), <bool>[true]);
     });
 
-    test('漫画：导入漫画有声在上（主色），有声漫画工作台紧随（同级，带进度副行）', () async {
+    test('漫画：导入有声漫画在上（主色），有声漫画工作台紧随（同级，带进度副行）', () async {
       final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
         importMangaAudio: () => fired.add('import'),
         openMangaWorkbench: () => fired.add('workbench'),
@@ -255,7 +255,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('漫画卡：导入漫画有声在有声漫画工作台之上，同在第一层', (WidgetTester tester) async {
+    testWidgets('漫画卡：导入有声漫画在有声漫画工作台之上，同在第一层', (WidgetTester tester) async {
       await openMenu(
         tester,
         bookCardAudioWorkbenchActions(

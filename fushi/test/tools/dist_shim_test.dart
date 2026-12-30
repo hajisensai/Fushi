@@ -466,7 +466,7 @@ void main() {
   });
 
   test('hello says whether the owner keeps the machine for its own platform '
-      '(BUG-6883)', () {
+      '(BUG-6915)', () {
     expect('${shim('hello').stdout}', contains('own_platform_only=no\n'));
     File(
       '${home.path}/limits',

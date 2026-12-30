@@ -1,4 +1,4 @@
-/// 同一个 Mihon 扩展按语言拆出的同名来源，在发现页下拉与热门行标题里必须带
+/// 同一个 Mihon 扩展按语言拆出的同名来源，在发现页左栏与热门行标题里必须带
 /// 语言码——否则 keiyoushi 一个 MyReadingManga 装出十几条一模一样的
 /// 「MyReadingManga」，用户根本分不清选的是哪一条。
 library;
@@ -9,7 +9,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/discovery/manga_discovery_source_feeds.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_display_name.dart';
-import 'package:fushi/src/pages/implementations/discovery_header.dart';
 
 MangaOnlineSourceRow _row(String sourceId, String language) =>
     MangaOnlineSourceRow(
@@ -38,7 +37,7 @@ void main() {
     expect(mangaSourceDisplayName(name: 'Comix', language: '  '), 'Comix');
   });
 
-  test('sourceOptions：同名多语言 Mihon 源的下拉标签互不相同', () {
+  test('左栏条目：同名多语言 Mihon 源靠副行的语言标签两两可分', () {
     final MangaSourceCatalog catalog = MangaSourceCatalog(
       mihonSources: <MangaOnlineSourceRow>[
         _row('1', 'en'),
@@ -46,18 +45,13 @@ void main() {
         _row('3', 'zh'),
       ],
     );
-    final List<String> labels = catalog.sourceOptions
-        .map((DiscoverySourceOption o) => o.label)
+    final List<String> labels = catalog.entries
+        .map((MangaCatalogSourceEntry e) => '${e.name} ${e.typeLabel}')
         .toList(growable: false);
-    expect(labels, <String>[
-      'MyReadingManga (EN)',
-      'MyReadingManga (JA)',
-      'MyReadingManga (ZH)',
-    ]);
     expect(labels.toSet().length, labels.length, reason: '标签必须两两可区分');
   });
 
-  test('MangaDiscoverySourceFeed.displayName 与下拉标签同一口径', () {
+  test('MangaDiscoverySourceFeed.displayName 带语言码', () {
     final MangaDiscoverySourceFeed feed = MangaDiscoverySourceFeed(
       id: 'mihon:pkg:1',
       name: 'MyReadingManga',
