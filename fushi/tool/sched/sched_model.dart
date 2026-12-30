@@ -436,7 +436,7 @@ class SchedNode {
   /// A machine that is not there yet, was asked for and should be in so long.
   /// The one word on it for everything that looks ahead: how long a job waits
   /// (sched_policy.dart schedEta) and whether one more is asked for
-  /// (schedWorthAsking) must not differ on it (BUG-6903).
+  /// (schedWorthAsking) must not differ on it (BUG-6921).
   final int? arrivingMs;
 
   /// Not seen yet but taken to have arrived ([arrived]), by a look ahead.

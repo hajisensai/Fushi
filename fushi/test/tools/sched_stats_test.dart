@@ -43,7 +43,7 @@ SchedTaskRecord _rec(Map<String, Object?> j) => SchedTaskRecord.fromJson(j)!;
 
 void main() {
   test('what a batch was at before its first test is none of what its tests '
-      'took (BUG-6903)', () {
+      'took (BUG-6921)', () {
     String start(int id, String name, int ms) => jsonEncode(<String, Object?>{
       'test': <String, Object?>{'id': id, 'name': name, 'suiteID': id},
       'type': 'testStart',

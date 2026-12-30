@@ -175,7 +175,7 @@ const int kSchedGuessMostMs = 22 * 1000;
 /// does not says nothing. 2026-12-30: six suites, two of them new, estimated
 /// at 3 s, had run for 8 minutes on an overloaded machine, which went on
 /// counting as speed 1.0, because more than a quarter of the batch was a guess
-/// (BUG-6903). Null as [schedSpeedWeightMs] for all other reasons.
+/// (BUG-6921). Null as [schedSpeedWeightMs] for all other reasons.
 int? schedSpeedMostWeightMs(
   SchedJobKind kind,
   SchedWork? work,

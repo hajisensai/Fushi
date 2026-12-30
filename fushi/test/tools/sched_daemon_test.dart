@@ -1529,7 +1529,7 @@ void main() {
     });
 
     test('a batch with new suites shows a machine to be slow, never fast '
-        '(BUG-6903)', () async {
+        '(BUG-6921)', () async {
       final SchedDaemon d = await startDaemon();
       double speed() => d.debugWorld().nodes.first.speed;
       Future<void> batch(int guessMs, Duration ran, {int exitCode = 0}) async {
@@ -1570,7 +1570,7 @@ void main() {
     });
 
     test('compiling is no load, and what this machine was measured at under '
-        'load counts no more once it has rested (BUG-6903)', () async {
+        'load counts no more once it has rested (BUG-6921)', () async {
       Duration later = Duration.zero;
       final _FakeCloud cloud = _FakeCloud('cloud-1')
         ..away = true
@@ -1643,7 +1643,7 @@ void main() {
     });
 
     group('jobs that wait 10 min at most, behind a batch that shows this '
-        'machine to be overloaded (BUG-6903):', () {
+        'machine to be overloaded (BUG-6921):', () {
       int ended(List<List<SchedJobEvent>> jobs) => jobs
           .where(
             (List<SchedJobEvent> ev) =>

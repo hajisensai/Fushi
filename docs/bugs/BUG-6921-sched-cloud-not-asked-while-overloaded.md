@@ -1,4 +1,4 @@
-## BUG-6903 · 本机过载、排着一个多小时的测试，云端机器一台也没叫
+## BUG-6921 · 本机过载、排着一个多小时的测试，云端机器一台也没叫
 - **报告**：2026-12-30（用户：这台机器 cpu 满了咋办。4 核云端会话，load 约 20，本机 1 个测试槽，4 个作业共 66 个套件在排队，`--status` 里云端机器 0 台在、日志里没有一次叫机）
 - **真实性**：✅ 真 bug，两处叠加，各自单独就足以一台也不叫。用当天的命令行、`suite_timings.json` 和 `daemon.log` 的时刻复算（第 86 代、默认的到场 6 分钟加准备 15 分钟，S = 21 分钟）：
   - **过载没有量出来**。`fushi/tool/sched/sched_work.dart` `schedSpeedWeightMs`：一批里估出来的权重超过四分之一就整批不算数，记完成的批次和看在跑的批次（`sched_daemon.dart` `_liveSpeed`）都用它。当天的批次都带新加的测试文件：6 个套件估计 3 秒，跑了 563 秒，本机一直算 1.0（`--status` 显示的就是这个值）。排着的 1144 秒权重于是只算 19 分钟。
@@ -18,7 +18,7 @@
   - 限等作业按一组机器估（`_worthLasting`）：对 k = 1 到还能叫的台数，用同一份 `schedGivingUp` 算 k 台在路上时谁留得下。第 k 台对留下来的活就值得，或者它对全部等着的活值得、多留住了人、而且留下来的活至少值得叫一台，这组就叫；守护进程逐台叫，已在路上的算在组里，所以停在最大的 k。一次叫机里同一组机器的预测只算一遍，`_Round.best` 先看有没有空槽再挑套件（20 个限等作业、8 台：28 秒降到 1 至 3 秒）。
   - 本机对限等作业的例外收窄（`_hurried`）：只有没有云端机器能马上接、且还没派出第一批时；叫机估算也只把第一批算给本机。
   - 第 86 代已随 BUG-6915 发布，这里是第 87 代，行为哈希已重算。
-- **[x] ② 已加自动化测试** — `fushi/test/tools/sched_policy_test.dart`「beside an overloaded machine (BUG-6903)」「what waits and what is asked for go by one prediction (BUG-6903)」「the most a batch should weigh」；`sched_daemon_test.dart`「jobs that wait 10 min at most, behind a batch that shows this machine to be overloaded」「several that were to wait less, none worth a machine by itself: as many are asked for as keep them」「compiling is no load, and what this machine was measured at under load counts no more once it has rested」「a batch with new suites shows a machine to be slow, never fast」；`sched_stats_test.dart`「what a batch was at before its first test」。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/sched_policy_test.dart`「beside an overloaded machine (BUG-6921)」「what waits and what is asked for go by one prediction (BUG-6921)」「the most a batch should weigh」；`sched_daemon_test.dart`「jobs that wait 10 min at most, behind a batch that shows this machine to be overloaded」「several that were to wait less, none worth a machine by itself: as many are asked for as keep them」「compiling is no load, and what this machine was measured at under load counts no more once it has rested」「a batch with new suites shows a machine to be slow, never fast」；`sched_stats_test.dart`「what a batch was at before its first test」。
 - **备注**：
   - 没有真的叫云端机器。
   - **叫几台取决于 S，S 随实测到场和准备时间变**。同一堆活（13:03，4 个作业 1130 秒权重，本机按 2.96 倍、每批编译 123 秒）：没有实测记录时 S = 21 分钟，叫 1 台；按实测到场 3.5 分钟、准备 4.5 分钟（S 约 8.5 分钟），叫 3 至 4 台（看批次怎么切）。所以不能拿「只叫 1 台」推断云端上限够不够。

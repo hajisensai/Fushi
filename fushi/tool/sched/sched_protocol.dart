@@ -657,7 +657,7 @@ const int kSchedProtocol = 1;
 /// they wait too long are counted for as many machines as can be asked for, not
 /// for the next one alone; compiling is no part of a machine's speed, and
 /// `localDone` of a test batch says in `ranMs` what its tests took alone
-/// (BUG-6903). Message fields unchanged.
+/// (BUG-6921). Message fields unchanged.
 const int kSchedGeneration = 87;
 
 /// The first scheduler that knows of local batches in checkouts of their own.

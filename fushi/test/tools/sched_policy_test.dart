@@ -3601,7 +3601,7 @@ void main() {
       });
     });
 
-    group('beside an overloaded machine (BUG-6903):', () {
+    group('beside an overloaded machine (BUG-6921):', () {
       // 2026-12-30, 13:03: four jobs of one worktree, 66 suites, behind a batch
       // that had run for 497 s, on the one slot of a coding session's machine.
       int asks({
@@ -3685,7 +3685,7 @@ void main() {
       });
     });
 
-    group('what waits and what is asked for go by one prediction (BUG-6903):', () {
+    group('what waits and what is asked for go by one prediction (BUG-6921):', () {
       // S: until one asked for now is of use. Nobody was measured yet: 6 min
       // on its way and 15 to get ready; as measured in 2026-12: 3.5 and 4.5.
       const List<({int s, int startMs, int? freshMs, int? overheadMs})> tiers =
@@ -4963,7 +4963,7 @@ void main() {
     });
 
     test('the most a batch should weigh: a guess counts for more than almost '
-        'any suite takes (BUG-6903)', () {
+        'any suite takes (BUG-6921)', () {
       const SchedTestWork app = SchedTestWork(package: 'fushi');
       SchedUnit unit(int ms, {bool guessed = false}) =>
           SchedUnit(id: ms, path: 'a', weightMs: ms, guessed: guessed);

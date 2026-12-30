@@ -503,7 +503,7 @@ Duration? schedEta(
 /// each without those before it that give up: their turn is the next one's.
 ///
 /// The one judgment of it. The daemon ends these jobs, and asks for a machine
-/// only for the others ([schedWorthAsking]). BUG-6903: it asked for one for the
+/// only for the others ([schedWorthAsking]). BUG-6921: it asked for one for the
 /// work of two jobs and ended both in the same round, having predicted their
 /// wait without the machine.
 Map<String, Duration?> schedGivingUp(
@@ -1306,7 +1306,7 @@ bool schedWorthAsking(
 /// Each machine keeps a job or two from giving up ([schedGivingUp]), so what
 /// stays is known only for a number of them. By what the next one alone would
 /// keep, it was never worth its start, and none was asked for with hours of such
-/// jobs waiting: the more of them, the surer (BUG-6903). k machines are worth it
+/// jobs waiting: the more of them, the surer (BUG-6921). k machines are worth it
 ///
 ///  - when the last of them earns its start by what stays with k on their way;
 ///  - or when it does by all that waits, more of that stays with it than
@@ -1425,7 +1425,7 @@ bool schedFallsShort(
 /// than S. Beside machines as fast as it both say the same: the work, even
 /// with it helping, takes longer than 2S. Beside one that is overloaded, it is
 /// done in a fraction of what it saves there; by its own time alone, none was
-/// asked for with over an hour of work waiting (BUG-6903). All of them, [node]
+/// asked for with over an hour of work waiting (BUG-6921). All of them, [node]
 /// too, compile what they run ([_paceOf]): that alone makes none of them slow.
 /// Which machines count is a fact of each unit, not of a provider or even the whole job
 /// (BUG-6880).
@@ -2011,7 +2011,7 @@ String? _unitBar(
 ///    for a machine that is coming ([SchedNode.coming]). Not the first batch
 ///    of one that gives up when it waits too long, while no cloud machine would
 ///    start it now ([hurried], [_hurried]): it would give up beside a free
-///    slot, and more of them the more machines are asked for (BUG-6903).
+///    slot, and more of them the more machines are asked for (BUG-6921).
 ///  - So does an analyze of directories of the app ([SchedJob.analyzesTrees]);
 ///    any other analyze goes by price.
 ///

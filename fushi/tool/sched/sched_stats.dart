@@ -286,7 +286,7 @@ int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
 /// All that comes before the first of them is starting and compiling, which no
 /// weight says anything of. 2026-12-30: eight batches of one to four suites on a
 /// busy machine took 40 to 162 s besides their tests, and those as little as 5 s
-/// (BUG-6903).
+/// (BUG-6921).
 int? schedFirstTestMs(String line) {
   if (!line.startsWith('{') || !line.contains('"testStart"')) return null;
   try {

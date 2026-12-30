@@ -3388,7 +3388,7 @@ class SchedDaemon {
   /// was measured at before then (its speed, what compiling takes) says nothing
   /// any more. Unlike the others it is somebody's to work on, and what made it
   /// slow is most likely over: with speed 10 still on record, an idle machine had
-  /// a cloud machine asked for two minutes of work (BUG-6903). If it is not over,
+  /// a cloud machine asked for two minutes of work (BUG-6921). If it is not over,
   /// the next batch shows it while it runs.
   bool _restedHere(int now) =>
       now - _localEndedUs >= kSchedRested.inMicroseconds &&
