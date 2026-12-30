@@ -529,6 +529,11 @@ class VideoHdrOutputCoordinator {
   /// 只有仍是 owner 才关引擎 HDR，否则会关掉新主人的输出。
   static VideoHdrOutputCoordinator? _compositorOwner;
 
+  /// 最近一次请求引擎开 HDR 的控制器。成功后才有 [_compositorOwner]；从发出请求到纹理
+  /// 切好这段时间里，引擎开关已经归请求者——旧控制器在途时被销毁，回滚要先看这里，
+  /// 否则会关掉新控制器刚打开、还没登记所有权的 HDR，而新控制器不会再重开。
+  static VideoHdrOutputCoordinator? _compositorRequester;
+
   /// 引擎是否带合成器内 HDR（runner 解析补丁导出符号的结果，进程内不变，缓存）。
   static bool? _compositorHdrSupported;
 
@@ -572,6 +577,7 @@ class VideoHdrOutputCoordinator {
   @visibleForTesting
   static void debugResetProcessStateForTesting() {
     _compositorOwner = null;
+    _compositorRequester = null;
     _compositorHdrSupported = null;
   }
 
@@ -807,19 +813,13 @@ class VideoHdrOutputCoordinator {
   ) async {
     final CompositorHdrTarget target = compositorHdrTarget(display);
     if (compositorActive.value && target == _compositorTarget) return;
+    _compositorRequester = this;
     final bool engineOn = await _hdrChannel.setCompositorHdrOutput(
       enabled: true,
       sdrWhiteNits: target.engineSdrWhiteNits,
     );
     if (_disposed || !identical(_player, player)) {
-      if (engineOn && _compositorOwner == null) {
-        unawaited(
-          _hdrChannel.setCompositorHdrOutput(
-            enabled: false,
-            sdrWhiteNits: kScRgbWhiteNits,
-          ),
-        );
-      }
+      if (engineOn) _rollbackAbandonedEngineHdr();
       return;
     }
     final PlatformVideoController? platform =
@@ -835,14 +835,7 @@ class VideoHdrOutputCoordinator {
           targetPeakNits: target.targetPeakNits,
         );
     if (_disposed || !identical(_player, player)) {
-      if (engineOn && _compositorOwner == null) {
-        unawaited(
-          _hdrChannel.setCompositorHdrOutput(
-            enabled: false,
-            sdrWhiteNits: kScRgbWhiteNits,
-          ),
-        );
-      }
+      if (engineOn) _rollbackAbandonedEngineHdr();
       return;
     }
     final CompositorHdrFallback? fallback = compositorHdrFallback(
@@ -897,6 +890,19 @@ class VideoHdrOutputCoordinator {
     compositorActive.value = true;
     _onCompositorActiveChanged?.call();
     debugPrint('[hdr-compositor] enter $target');
+  }
+
+  /// 引擎已经打开，但本控制器在途中被销毁 / 换片：没有别的控制器接手时关回 8-bit。
+  void _rollbackAbandonedEngineHdr() {
+    if (_compositorOwner != null || !identical(_compositorRequester, this)) {
+      return;
+    }
+    unawaited(
+      _hdrChannel.setCompositorHdrOutput(
+        enabled: false,
+        sdrWhiteNits: kScRgbWhiteNits,
+      ),
+    );
   }
 
   /// 合成器 HDR 需要视频纹理（[PlatformVideoController]）在手；它还没建好时等它一次，

@@ -1091,6 +1091,81 @@ void main() {
       expect(fakePlatform.hasVideoParamsListener, isFalse);
     });
 
+    for (final String waitingOn in <String>['引擎', '纹理']) {
+      test('两个控制器同时在途：等$waitingOn时被销毁的旧控制器不关掉新控制器的引擎 HDR', () async {
+        final List<(bool, double)> engine = <(bool, double)>[];
+        ({
+          VideoHdrOutputCoordinator coordinator,
+          _FakeHdrPlatformPlayer platform,
+          Completer<bool> engineReply,
+          Completer<bool> textureReply,
+          Player player,
+        })
+        open() {
+          final _FakeHdrPlatformPlayer platform = _FakeHdrPlatformPlayer();
+          final Player player = Player(platformPlayer: platform);
+          final Completer<bool> engineReply = Completer<bool>();
+          final Completer<bool> textureReply = Completer<bool>();
+          final _FakePlatformVideoController texture =
+              _FakePlatformVideoController(player, pendingHdr: textureReply);
+          final ValueNotifier<PlatformVideoController?> notifier =
+              ValueNotifier<PlatformVideoController?>(texture);
+          addTearDown(() {
+            notifier.dispose();
+            texture.dispose();
+          });
+          return (
+            coordinator: VideoHdrOutputCoordinator(
+              textureListenableProvider: () => notifier,
+              hasUserTargetPeakOverride: () => false,
+              applyMpvProperties: (_) async {},
+              channel: _FakeHdrOutputChannel(
+                display: hdrDisplay,
+                pendingSetCompositorHdr: engineReply,
+                sharedSetCalls: engine,
+              ),
+              isWindows: true,
+              isApplePlatform: false,
+              isAndroid: false,
+            ),
+            platform: platform,
+            engineReply: engineReply,
+            textureReply: textureReply,
+            player: player,
+          );
+        }
+
+        final a = open();
+        a.coordinator.attachPlayer(a.player);
+        a.platform.emitVideoParams(hdrParams);
+        await pumpEventQueue();
+        if (waitingOn == '纹理') {
+          a.engineReply.complete(true);
+          await pumpEventQueue();
+        }
+
+        final b = open();
+        b.coordinator.attachPlayer(b.player);
+        b.platform.emitVideoParams(hdrParams);
+        await pumpEventQueue();
+        b.engineReply.complete(true);
+        await pumpEventQueue();
+
+        a.coordinator.dispose();
+        if (waitingOn == '引擎') a.engineReply.complete(true);
+        a.textureReply.complete(true);
+        await pumpEventQueue();
+        b.textureReply.complete(true);
+        await pumpEventQueue();
+        await b.coordinator.debugEvalIdle;
+
+        expect(b.coordinator.compositorActive.value, isTrue);
+        expect(engine.map(((bool, double) c) => c.$1), everyElement(isTrue));
+        b.coordinator.dispose();
+        expect(engine.last.$1, isFalse);
+      });
+    }
+
     test('always 模式在 attachPlayer 前配置：SDR 片源也激活并在显示器变化时重下发亮度', () async {
       final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
       final Player player = Player(platformPlayer: fakePlatform);
@@ -1253,10 +1328,14 @@ class _FakeHdrPlatformPlayer extends PlatformPlayer {
 }
 
 class _FakePlatformVideoController extends PlatformVideoController {
-  _FakePlatformVideoController(Player player, {this.acceptHdr = true})
-    : super(player, const VideoControllerConfiguration());
+  _FakePlatformVideoController(
+    Player player, {
+    this.acceptHdr = true,
+    this.pendingHdr,
+  }) : super(player, const VideoControllerConfiguration());
 
   final bool acceptHdr;
+  final Completer<bool>? pendingHdr;
   final List<(bool, double, double)> hdrCalls = <(bool, double, double)>[];
 
   @override
@@ -1269,6 +1348,7 @@ class _FakePlatformVideoController extends PlatformVideoController {
     required double targetPeakNits,
   }) async {
     hdrCalls.add((enabled, referenceWhiteNits, targetPeakNits));
+    if (enabled && pendingHdr != null) return pendingHdr!.future;
     return enabled && acceptHdr;
   }
 }
@@ -1286,7 +1366,9 @@ class _FakeHdrOutputChannel extends HdrOutputChannel {
     this.engineAcceptsHdr = true,
     this.pendingDisplayInfo,
     this.pendingSetCompositorHdr,
-  }) : super(isWindows: false);
+    List<(bool, double)>? sharedSetCalls,
+  }) : setCalls = sharedSetCalls ?? <(bool, double)>[],
+       super(isWindows: false);
 
   HdrDisplayInfo display;
   final bool supported;
@@ -1296,7 +1378,7 @@ class _FakeHdrOutputChannel extends HdrOutputChannel {
 
   int displayInfoCalls = 0;
   int supportedCalls = 0;
-  final List<(bool, double)> setCalls = <(bool, double)>[];
+  final List<(bool, double)> setCalls;
 
   void triggerDisplayChanged() {
     onDisplayChanged?.call();
