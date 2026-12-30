@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
+import 'package:fushi_engine/platform/windows_directory_boundary.dart';
 import 'package:path/path.dart' as p;
 
 /// MoviePilot 式单资产写入策略。
@@ -144,6 +145,31 @@ class VideoSidecarWriter {
   final SidecarArtifactHashStore artifactStore;
   final String generatorVersion;
 
+  /// 下载图片前只检查目录（扩展名还未知）。返回 null 表示可继续规划，
+  /// 不授予写权限；[write] 会重新解析目录并检查实际目标文件。
+  Future<SidecarWriteResult?> preflightDirectory(String directoryPath) async {
+    final String directory = p.normalize(p.absolute(directoryPath));
+    try {
+      await _validateDirectory(directory);
+      return null;
+    } on Object catch (error) {
+      return _validationFailure(directory, error);
+    }
+  }
+
+  static SidecarWriteResult _validationFailure(String path, Object error) {
+    return SidecarWriteResult(
+      targetPath: path,
+      status: error is _SidecarValidationException
+          ? error.status
+          : SidecarWriteStatus.failed,
+      message: error is _SidecarValidationException
+          ? error.message
+          : '校验 sidecar 目标失败',
+      error: error,
+    );
+  }
+
   /// 逐项隔离失败；一个图片/NFO 失败不会阻断同批其它资产。
   Future<SidecarWriteSummary> writeAll(
     Iterable<SidecarWriteRequest> requests,
@@ -167,20 +193,8 @@ class VideoSidecarWriter {
     final _ValidatedTarget validation;
     try {
       validation = await _validateTarget(target);
-    } on _SidecarValidationException catch (error) {
-      return SidecarWriteResult(
-        targetPath: target,
-        status: error.status,
-        message: error.message,
-        error: error,
-      );
     } on Object catch (error) {
-      return SidecarWriteResult(
-        targetPath: target,
-        status: SidecarWriteStatus.failed,
-        message: '校验 sidecar 目标失败',
-        error: error,
-      );
+      return _validationFailure(target, error);
     }
 
     final File targetFile = File(validation.path);
@@ -281,8 +295,8 @@ class VideoSidecarWriter {
     );
   }
 
-  Future<_ValidatedTarget> _validateTarget(String target) async {
-    if (!_isWithinOrEqual(sourceRoot, target)) {
+  Future<void> _validateDirectory(String directory) async {
+    if (!_isWithinOrEqual(sourceRoot, directory)) {
       throw const _SidecarValidationException(
         SidecarWriteStatus.rejectedOutsideRoot,
         '目标路径越过来源根目录',
@@ -295,24 +309,41 @@ class VideoSidecarWriter {
         '来源根目录不存在',
       );
     }
-    final String realRoot = p.normalize(
-      await rootDirectory.resolveSymbolicLinks(),
-    );
-    final Directory parent = Directory(p.dirname(target));
-    if (!await parent.exists()) {
+    final Directory parent = Directory(directory);
+    if (directory != sourceRoot && !await parent.exists()) {
       throw const _SidecarValidationException(
         SidecarWriteStatus.rejectedInvalidTarget,
         'sidecar 父目录不存在',
       );
     }
-    final String realParent = p.normalize(await parent.resolveSymbolicLinks());
-    if (!_isWithinOrEqual(realRoot, realParent)) {
+    if (!await _isRealDirectoryWithinRoot(rootDirectory, parent)) {
       throw const _SidecarValidationException(
         SidecarWriteStatus.rejectedSymbolicLink,
         'sidecar 父目录经符号链接后越过来源根目录',
       );
     }
+  }
 
+  static Future<bool> _isRealDirectoryWithinRoot(
+    Directory root,
+    Directory parent,
+  ) async {
+    try {
+      final String realRoot = await root.resolveSymbolicLinks();
+      final String realParent = parent.path == root.path
+          ? realRoot
+          : await parent.resolveSymbolicLinks();
+      return _isWithinOrEqual(realRoot, realParent);
+    } on FileSystemException catch (error) {
+      // BUG-6876：部分 WinFsp 卷没有 Dart 要求的 DOS 卷名。任一端遇到
+      // ERROR_UNRECOGNIZED_VOLUME 时，两端都改用含设备名的最终路径。
+      if (!Platform.isWindows || error.osError?.errorCode != 1005) rethrow;
+      return windowsDirectoryWithinRoot(root.path, parent.path);
+    }
+  }
+
+  Future<_ValidatedTarget> _validateTarget(String target) async {
+    await _validateDirectory(p.dirname(target));
     final FileSystemEntityType type = await FileSystemEntity.type(
       target,
       followLinks: false,
