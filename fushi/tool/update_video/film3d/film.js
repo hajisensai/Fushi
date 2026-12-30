@@ -224,14 +224,14 @@ function setScreens(t){const z=ST,NP=cfg.pages.length,NF=cfg.features.length;for
   for(let i=0;i<NF;i++){const q=out(seg(a,.1+Math.min(i,2)*.12,1.1+Math.min(i,2)*.12));if(a<=0||e>=1)break;const u=i-s;if(Math.abs(u)>2.2)continue;
    sc['f'+i].put(u*8.7+(1-q)*15,.12+e*6,z-Math.abs(u)*3.6-e*26,0,-u*.62,e*(i-(NF-1)/2)*.6,q*(1-e*.75))}}}
 function setShapes(t){for(const o of shapes){const a=back(seg(t,B(14.3)+o.i*.09,B(16.6)+o.i*.09)),e=io(seg(t,BO(39.4),BO(41))),b=t>BO(45)?back(seg(t,BO(45)+o.i*.07,BO(46.6)+o.i*.07)):0;let s=o.s*Math.max(0,a*(1-e)),k=1;if(b>0){s=o.s*.72*b;k=1.24}
-  if(o.h[0]>0&&o.h[0]<12&&b===0)s*=1-io(seg(t,BL(24.6),BL(25.8)))*(1-io(seg(t,BL(31.2),BL(32.4))));o.m.visible=s>.01;o.m.scale.setScalar(Math.max(s,.001)*(1+.05*Math.exp(-((t-.116)%.48)*9)));o.m.position.set(b>0&&o.i===6?4.6:o.h[0]*k,Math.max(o.h[1]*(b>0?.8:1)+(b>0?.3:0)+Math.sin(t*.8+o.i*1.7)*.22,FLOOR+s*1.25),o.h[2]);o.m.rotation.set(Math.sin(t*.6+o.i)*.45,Math.sin(t*.45+o.i*2)*.6,t*.3*(o.i%2?1:-1))}}
+  if(o.h[0]>0&&o.h[0]<12&&b===0)s*=1-io(seg(t,BL(24.6),BL(25.8)))*(1-io(seg(t,BL(31.2),BL(32.4))));o.m.visible=s>.01;o.m.scale.setScalar(Math.max(s,.001)*(1+.05*Math.exp(-((t-cfg.bgm.first)%cfg.bgm.beat)*9)));o.m.position.set(b>0&&o.i===6?4.6:o.h[0]*k,Math.max(o.h[1]*(b>0?.8:1)+(b>0?.3:0)+Math.sin(t*.8+o.i*1.7)*.22,FLOOR+s*1.25),o.h[2]);o.m.rotation.set(Math.sin(t*.6+o.i)*.45,Math.sin(t*.45+o.i*2)*.6,t*.3*(o.i%2?1:-1))}}
 let lens={ap:0,fd:10};const A=new V(),D0=new V(),T0=new V(),ctr=new V();
 function aim(l,dir,dist,half,ju,jv){l.target.position.copy(ctr);T0.set(0,1,0).cross(dir).normalize();l.target.position.addScaledVector(T0,ju*half/1024);l.position.copy(l.target.position).addScaledVector(dir,dist);l.position.y+=jv*half/1024;const q=l.shadow.camera;if(q.right!==half){q.left=q.bottom=-half;q.right=q.top=half;q.updateProjectionMatrix()}}
 function update(t,i=0){lens=setCam(t);CF.subVectors(look,cam.position).normalize();setCards(t);setScreens(t);setWords(t);setShapes(t);setPts(t);setRip(t);setDust(t);
  const n=seg(t,B(8),B(10.8)),st=io(seg(t,B(13.9),B(15.4))),flash=t>=B(14)?Math.exp(-(t-B(14))*4):0;
  {const h=1-seg(t,B(7),B(9.6));halo.visible=h>0;halo.position.copy(cam.position).addScaledVector(CF,48);halo.quaternion.copy(cam.quaternion);halo.scale.setScalar(30);halo.material.opacity=.9*h}
  sky.position.copy(cam.position);sky.material.uniforms.k.value=2.2*flash;sky.material.uniforms.s.value=n;scene.fog.near=lerp(15,30,n);scene.fog.far=lerp(62,100,n);scene.fog.color.setRGB(lerp(.165,.0040,n),lerp(.085,.0024,n),lerp(.45,.0144,n));
- beams.forEach((m,i)=>{m.visible=st>0;m.position.set((i-1.5)*9.5,15,ST-17-i);m.scale.set(13,27,1);m.rotation.z=Math.sin(t*.5+i*1.9)*.24+(1.5-i)*.05;m.material.uniforms.o.value=st*(.09+.06*Math.exp(-((t-.116+i*.24)%.96)*4)+flash*.5)});
+ beams.forEach((m,i)=>{m.visible=st>0;m.position.set((i-1.5)*9.5,15,ST-17-i);m.scale.set(13,27,1);m.rotation.z=Math.sin(t*.5+i*1.9)*.24+(1.5-i)*.05;m.material.uniforms.o.value=st*(.09+.06*Math.exp(-((t-cfg.bgm.first+i*cfg.bgm.beat/2)%(cfg.bgm.beat*2))*4)+flash*.5)});
  floor.visible=st>0;floor.material.uniforms.o.value=st;
  // 灯光：采样序号决定这一次打在哪个角度
  ctr.set(0,st>0?0:cam.position.y,Math.max(cam.position.z-17,ST-1));const half=lerp(20,15,st),u=hal(i+1,2),v=hal(i+1,3),ph=u*Math.PI*2,rd=Math.sqrt(v);
