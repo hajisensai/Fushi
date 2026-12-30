@@ -2748,6 +2748,7 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
       'fushi/test/tools/git_transfer_test.dart': <String, RegExp>{
         'filter.f.smudge': RegExp(r'^sh \$\{smudge\.path\}$'),
         'filter.f.clean': RegExp(r'^cat$'),
+        'filter.f.required': RegExp(r'^true$'),
       },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
