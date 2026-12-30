@@ -9,8 +9,8 @@
 //     whole context again (the prompt cache of a main conversation lives one hour, a subagent's 5 minutes, so
 //     subagents are never watched). Everything else goes to 2.
 //  2. `--sweep`, run every 10 minutes by a scheduled task on one machine: whatever is still red 58 minutes later
-//     (nobody watched, the conversation was busy, idle, closed or did not fix it), or red again after a fix, becomes one feedback item, which the
-//     feedback processing picks up. The item is closed again when the red is gone.
+//     (nobody watched, the conversation was busy, idle, closed or did not fix it), or red again after a fix, becomes
+//     one feedback item, which the feedback processing picks up. The item is closed again when the red is gone.
 //
 //   node tool/claude_hooks/ci_red_watch.mjs --install                     the hook, for this user
 //   node tool/claude_hooks/ci_red_watch.mjs --install --if-maintainer     what tool/setup_worktree.ps1 and
@@ -486,6 +486,9 @@ export function withHook(settings, script) {
   };
 }
 
+/** @param {string} claudeDir */
+const installedIn = (claudeDir) => path.join(claudeDir, 'hooks', HOOK_FILE);
+
 /** The version an installed copy carries, 0 without one. */
 export function versionOf(file) {
   return existsSync(file) ? Number(/^const VERSION = (\d+);$/m.exec(readFileSync(file, 'utf8'))?.[1] ?? 0) : 0;
@@ -501,7 +504,7 @@ export async function wanted(home, api) {
   if (process.env.CI || !existsSync(claudeDir)) return false;
   const settings = path.join(claudeDir, 'settings.json');
   const registered = existsSync(settings) && readFileSync(settings, 'utf8').includes(HOOK_FILE);
-  const version = versionOf(path.join(claudeDir, 'hooks', HOOK_FILE));
+  const version = versionOf(installedIn(claudeDir));
   // A copy without its registration was switched off by its user.
   if (version > 0 && !registered) return false;
   if (version >= VERSION) return false;
@@ -511,7 +514,7 @@ export async function wanted(home, api) {
 function install(home) {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const claudeDir = path.join(home, '.claude');
-  const target = path.join(claudeDir, 'hooks', HOOK_FILE);
+  const target = installedIn(claudeDir);
   const installed = path.dirname(target);
   mkdirSync(installed, { recursive: true });
   if (here !== installed) {
