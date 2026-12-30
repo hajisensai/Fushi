@@ -491,6 +491,12 @@ class MediaServerItem {
     );
   }
 
+  /// 详情页、入库剧照与播放选集使用同一张集图。电影仍用主图。
+  MediaServerImageKind get playbackImageKind =>
+      type == MediaServerItemType.episode && hasThumb
+      ? MediaServerImageKind.thumb
+      : MediaServerImageKind.primary;
+
   bool get isPlayable =>
       type == MediaServerItemType.movie || type == MediaServerItemType.episode;
 

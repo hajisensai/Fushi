@@ -29,6 +29,8 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
@@ -184,6 +186,7 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
     List<RemoteVideoInfo>? members,
     Map<String, RemoteVideoClient>? memberClients,
     this.launchStartIndex,
+    this.localMembers = const <String, VideoBookRow>{},
   }) : _launchInfo = launchInfo,
        launchClient = client,
        members = members ?? const <RemoteVideoInfo>[],
@@ -213,6 +216,9 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
   final bool handedOver;
   final List<RemoteVideoInfo> members;
   final int? launchStartIndex;
+
+  /// 从库内重开的远端成员对应的本机行。不能凭远端 id 猜测本机书身份。
+  final Map<String, VideoBookRow> localMembers;
 
   /// 合集连播模式下的当前成员；非合集或还没起播时为 null（回落到 [_launchInfo]）。
   RemoteVideoInfo? _activeMember;

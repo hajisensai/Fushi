@@ -1169,9 +1169,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
     final ImageProvider? thumb = mediaServerCoverImage(
       _browser,
       episode,
-      kind: episode.hasThumb
-          ? MediaServerImageKind.thumb
-          : MediaServerImageKind.primary,
+      kind: episode.playbackImageKind,
     );
     final List<String> meta = <String>[
       if (duration.isNotEmpty) duration,

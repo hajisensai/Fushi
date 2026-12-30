@@ -1065,6 +1065,7 @@ class _PlaylistEpisodeRef {
     this.coverPath,
     this.coverUrl,
     this.coverCacheKey,
+    this.localCoverUid,
     this.completed = false,
     this.started = false,
     this.progress,
@@ -1111,6 +1112,10 @@ class _PlaylistEpisodeRef {
 
   /// 远端封面的稳定磁盘缓存键（用 `RemoteVideoInfo.id`）。
   final String? coverCacheKey;
+
+  /// 远端连播的本地取图身份，不参与换集或进度键计算。
+  final String? localCoverUid;
+  String? get coverUid => localCoverUid ?? bookUid;
 
   /// 看完 / 在看（本地集：`completedAt` / `lastPositionMs`；远端集无口径恒
   /// false）。剧集面板右上角标（Jellyfin played 勾）的数据源——轨道组件本就
@@ -5480,13 +5485,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         final SyncRepository syncRepo = SyncRepository(appModel.database);
         final RemoteVideoPlaybackBackend remote;
         try {
-          final ({
-            RemoteVideoClient client,
-            RemoteVideoInfo info,
-            List<RemoteVideoInfo> members,
-            int startIndex,
-          })
-          launch = await buildMediaServerLaunch(
+          final launch = await buildMediaServerLaunch(
             row: row,
             database: appModel.database,
             repository: widget.repo,
@@ -5504,6 +5503,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             ownsClient: true,
             handedOver: false,
             members: launch.members,
+            localMembers: launch.localMembers,
             launchStartIndex: launch.startIndex,
           );
           _installDriver(_RemoteStreamPlayerDriver(this, remote));
@@ -5845,6 +5845,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // 此前这里只取 title，剧集列表因此对远端也恒无图。
           _PlaylistEpisodeRef(
             title: m.title,
+            localCoverUid: remote.localMembers[m.id]?.bookUid,
+            coverPath: rootRegistry.tryResolveNullable(
+              remote.localMembers[m.id]?.coverPath,
+            ),
+            positionMs:
+                remote.localMembers[m.id]?.lastPositionMs ?? m.positionMs,
             coverUrl: m.coverUrl,
             coverCacheKey: m.id,
             // 剧集面板看完/在看角标（互联完整支持批次）：host 下发 completedAt +
@@ -5858,6 +5864,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             sectionKey: m.collectionGroupKey,
           ),
       ];
+      if (remote.localMembers.isNotEmpty) {
+        unawaited(_loadPlaylistEpisodeThumbSources(_episodes));
+      }
       remote.activateMember(startIndex);
       _delayMs = await _resolveRemoteInitialDelayMs(
         members[startIndex],
