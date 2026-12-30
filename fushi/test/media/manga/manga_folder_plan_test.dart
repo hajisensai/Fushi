@@ -37,10 +37,11 @@ void main() {
       );
     });
 
-    test('包旁 sidecar 归 ZIP 容器卷；7-Zip 卷旁的 .mokuro 仍独立成卷', () {
+    test('包旁 sidecar 归所有压缩包卷（含 RAR/CBR/CB7）；PDF 旁与不同名的 .mokuro 仍独立成卷', () {
       final String root = p.join('library', 'series');
       final MangaFolderPlan plan = planMangaFolders(
         rootPath: root,
+        carrierExtensions: <String>{...kMangaArchiveFileExtensions, '.pdf'},
         filePaths: <String>[
           p.join(root, 'a.cbz'),
           p.join(root, 'a.mokuro'),
@@ -48,6 +49,13 @@ void main() {
           p.join(root, 'b.zip.mokuro'),
           p.join(root, 'c.rar'),
           p.join(root, 'c.mokuro'),
+          p.join(root, 'e.cbr'),
+          p.join(root, 'e.cbr.mokuro'),
+          p.join(root, 'f.cb7'),
+          p.join(root, 'f.mokuro'),
+          // PDF 栅格化路径不读 sidecar，旁挂 .mokuro 保持独立。
+          p.join(root, 'g.pdf'),
+          p.join(root, 'g.mokuro'),
           // 不同名的 manifest 不被认领，避免第 1 卷绑到第 2 卷的 OCR。
           p.join(root, 'd.cbz'),
           p.join(root, 'd2.mokuro'),
@@ -57,10 +65,13 @@ void main() {
       expect(plan.mokuroSidecars, <String, String>{
         p.join(root, 'a.cbz'): p.join(root, 'a.mokuro'),
         p.join(root, 'b.zip'): p.join(root, 'b.zip.mokuro'),
+        p.join(root, 'c.rar'): p.join(root, 'c.mokuro'),
+        p.join(root, 'e.cbr'): p.join(root, 'e.cbr.mokuro'),
+        p.join(root, 'f.cb7'): p.join(root, 'f.mokuro'),
       });
       expect(plan.mokuroPaths, <String>[
-        p.join(root, 'c.mokuro'),
         p.join(root, 'd2.mokuro'),
+        p.join(root, 'g.mokuro'),
       ]);
     });
 
