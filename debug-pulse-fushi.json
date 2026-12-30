@@ -1,12 +1,83 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T11:21:48Z",
+ "generatedAt": "2026-12-30T12:26:00Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "72d38dbc1c107b49dd6f97d875867f580f0beb85",
-  "seq": 40433
+  "sha": "cbe0af581f2da9573fc1bd5e785d18e46b9722a3",
+  "seq": 40442
  },
  "builds": [
+  {
+   "seq": 40431,
+   "version": "3.4.2",
+   "sha": "edac6cb0cf717bdedeabdfcf8094b600e9560fa7",
+   "unknown": false,
+   "publishedAt": "2026-12-30T12:25:33Z",
+   "testflight": true,
+   "baseSeq": 40390,
+   "prs": [
+    5998,
+    5875
+   ],
+   "direct": [
+    {
+     "sha": "e1e12c5a1b20f8de930b9cfb66383df8180c8907",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "99928bec1c920cadb6581489ecc08a1d34faf8ef",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "8cb267190a384c129241712f51a5fbacb807b150",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "ec936268cfb7447c967d391e6cd537b45826cb7f",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "2b7ee37dac36d53ecbaf97947ea125b600d456b5",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "e09bf5f9dd7ecd69ff80727f3d40c0cc8b3fae77",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "3a5b24fa2cc02ae124e0a8217206f70b7f04aa64",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "d18399aa7f7cfea2e76ce3085549cc4bfc34ab2a",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "6da2a1be1340d141e953ed8331c2cfeb57afe83b",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "a00914b3218412dd6fb86b93e0213e25f74e952d",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/52737316571"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 40390,
    "version": "3.4.2",
@@ -93,36 +164,9 @@
    "unknown": false,
    "publishedAt": "2026-12-25T10:58:14Z",
    "testflight": false,
-   "baseSeq": 40338,
-   "prs": [
-    5854
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "none"
-    },
-    "macos": {
-     "state": "none"
-    },
-    "ios": {
-     "state": "none"
-    }
-   }
-  },
-  {
-   "seq": 40338,
-   "version": "3.4.2",
-   "sha": "f11094183e2239a91e615276b6eb53006ebef0f4",
-   "unknown": false,
-   "publishedAt": "2026-12-25T11:04:44Z",
-   "testflight": true,
    "baseSeq": 40247,
    "prs": [
+    5854,
     5853,
     5836,
     5847,
@@ -143,17 +187,16 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "superseded",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958207"
+     "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "none"
     },
     "macos": {
-     "state": "ok"
+     "state": "none"
     },
     "ios": {
-     "state": "ok"
+     "state": "none"
     }
    }
   },
@@ -226,72 +269,35 @@
   }
  ],
  "pending": {
-  "headSha": "72d38dbc1c107b49dd6f97d875867f580f0beb85",
-  "headSeq": 40433,
+  "headSha": "cbe0af581f2da9573fc1bd5e785d18e46b9722a3",
+  "headSeq": 40442,
   "prs": [
-   6006,
-   5998,
-   5875
+   6010,
+   6006
   ],
   "direct": [
    {
-    "sha": "e1e12c5a1b20f8de930b9cfb66383df8180c8907",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "99928bec1c920cadb6581489ecc08a1d34faf8ef",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "8cb267190a384c129241712f51a5fbacb807b150",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "ec936268cfb7447c967d391e6cd537b45826cb7f",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "2b7ee37dac36d53ecbaf97947ea125b600d456b5",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "e09bf5f9dd7ecd69ff80727f3d40c0cc8b3fae77",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "3a5b24fa2cc02ae124e0a8217206f70b7f04aa64",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "d18399aa7f7cfea2e76ce3085549cc4bfc34ab2a",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "6da2a1be1340d141e953ed8331c2cfeb57afe83b",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "a00914b3218412dd6fb86b93e0213e25f74e952d",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    "sha": "1fae8bda78d1fa10811346bb6fd18b089c21bf36",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 72d38dbc1 [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738006687"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746197860"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738007036"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746198247"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738007036"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746198247"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738007036"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52746198247"
    }
   }
  },
@@ -447,6 +453,15 @@
    "mergedAt": "2026-12-30T11:12:31Z",
    "additions": 310,
    "deletions": 19,
+   "labels": []
+  },
+  "6010": {
+   "number": 6010,
+   "title": "合并默认不等 gate；发包前强制过门；CI 红了自动转回会话或登记反馈",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T12:04:41Z",
+   "additions": 1540,
+   "deletions": 167,
    "labels": []
   }
  }
