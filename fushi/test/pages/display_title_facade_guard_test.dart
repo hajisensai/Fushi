@@ -207,12 +207,12 @@ void main() {
     });
 
     test('批量组合默认名与单卡加入合集默认名经门面', () {
-      // 批量档1（EPUB + SRT 成员标题）。
+      // 批量「组合」与「加入合集」新建时共用（EPUB + SRT 成员标题）。
       final String combine = slice(
         booksPart,
+        '_newCollectionDraftForSelection() {',
         'Future<void> _combineCreateNew(',
-        'Future<void> _combineAddToExisting(',
-        where: '_combineCreateNew',
+        where: '_newCollectionDraftForSelection',
       );
       expect(combine, contains('displayTitleForBook(item: item'));
       expect(combine, contains('_srtDisplayTitle(book)'));

@@ -33,7 +33,7 @@ const Set<String> kImageExtensionsBase = <String>{
 /// 原生解码 ImageProvider，所以漫画能收；视频海报、游戏封面等还直接交给 Flutter
 /// codec 的消费方不能收。
 ///
-/// 另含 [kMangaImportTranscodedPageExtensions]（TIFF）：导入时一律转成 PNG 落盘，
+/// 另含 [kMangaImportTranscodedPageExtensions]（TIFF、JPEG XL）：导入时一律转成 PNG 落盘，
 /// 书目录里不会出现，阅读器与封面不用认它；整卷 OCR 扫用户目录时走原生解码。
 const Set<String> kMangaPageImageExtensions = <String>{
   ...kImageExtensionsBase,
@@ -45,10 +45,14 @@ const Set<String> kMangaPageImageExtensions = <String>{
 ///
 /// TIFF 是 archive.org 老扫描的主流格式（反馈 Wn0wo9OTVe），但五端 WebView（阅读器
 /// 正文）与 Flutter codec（封面 / 缩略图）都不认它；导入阶段转一次，阅读器、封面、
-/// 互联供图、导出全都只见 PNG，不用各自加 TIFF 分支。多页 TIFF 只取首页。
+/// 互联供图、导出全都只见 PNG，不用各自加分支。多页 TIFF 只取首页。
+///
+/// JPEG XL（反馈 KeGIyJaGBm）同理：显示它的只有较新的 Apple 系统 WebView，其余端与 Flutter
+/// codec 都不认；动画只取首帧。
 const Set<String> kMangaImportTranscodedPageExtensions = <String>{
   '.tif',
   '.tiff',
+  '.jxl',
 };
 
 /// 页图扩展名 [extension]（小写、含点）入库后落盘用的扩展名：

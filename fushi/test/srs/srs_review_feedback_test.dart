@@ -129,6 +129,8 @@ Future<void> _pumpReview(
   required SrsDbStore store,
   AppModel? app,
   Size size = const Size(1200, 900),
+  bool apple = false,
+  bool eink = false,
   List<Override> overrides = const <Override>[],
 }) async {
   tester.view.physicalSize = size;
@@ -160,7 +162,8 @@ Future<void> _pumpReview(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
             glass: FushiGlassMaterial.off,
-            glassDesign: false,
+            glassDesign: apple,
+            eink: eink,
           ),
           builder: (BuildContext context, Widget? child) =>
               FushiGlassScope(child: child!),
@@ -393,61 +396,108 @@ void main() {
   });
 
   group('#17 底栏重播键单独一行、在评分按钮上方', () {
-    // 截图反馈 2026-11-29「不要挡住」：原生卡面原先在整条底栏上沿裁掉，重播键那一行
-    // （只有一颗小键、其余空白）也把释义挡成一大条空白。裁切线只到按钮块上沿，重播行的
-    // 空白处透出卡面；末尾内容仍按整条底栏高度让位。
-    testWidgets('原生卡面裁切线不算重播行：落在重播键下方、按钮上方', (WidgetTester tester) async {
+    // 反馈 i9wAZdYMUT：重播键曾像浮动按钮一样压在卡面上，滚动途中挡住释义。它现在是
+    // 底栏的固定行：卡面到整条底栏上沿为止，任何滚动位置都不会有正文在重播键底下。
+    for (final ({String name, bool apple, bool eink}) look
+        in <({String name, bool apple, bool eink})>[
+          (name: 'Fushi', apple: false, eink: false),
+          (name: 'Apple', apple: true, eink: false),
+          (name: '墨水屏', apple: false, eink: true),
+        ]) {
+      testWidgets('${look.name}：长释义滚到哪里都不在重播键底下，滚到底全部露出', (
+        WidgetTester tester,
+      ) async {
+        final SrsDbStore store = await _openStore(tester);
+        await _addFushiCard(tester, store, <String, String>{
+          'Term': '唱える',
+          'MainDefinition': List<String>.generate(
+            60,
+            (int i) => '<div>釈義 $i</div>',
+          ).join(),
+          'TermAudio': '[sound:w.mp3]',
+        });
+        await _pumpReview(
+          tester,
+          store: store,
+          app: _ReplayApp(),
+          apple: look.apple,
+          eink: look.eink,
+          size: const Size(412, 915),
+          overrides: <Override>[
+            srsCardAudioOutputProvider.overrideWithValue(_RecordingAudio()),
+          ],
+        );
+        await tester.tap(find.byKey(const ValueKey<String>('srs-show-answer')));
+        await _settle(tester);
+        final Finder clipFinder = find.byKey(
+          const ValueKey<String>('srs-card-under-bar-clip'),
+        );
+        final RenderClipRect clip = tester.renderObject<RenderClipRect>(
+          clipFinder,
+        );
+        expect(clip.clipBehavior, isNot(Clip.none));
+        final double cutLine =
+            tester.getTopLeft(clipFinder).dy +
+            clip.clipper!.getClip(clip.size).bottom;
+        final Rect bar = tester.getRect(
+          find.byKey(const ValueKey<String>('srs-review-bottom-bar')),
+        );
+        final Rect replay = tester.getRect(
+          find.byKey(const ValueKey<String>('srs-bottom-replay-0')),
+        );
+        expect(cutLine, moreOrLessEquals(bar.top, epsilon: 0.5));
+        expect(replay.top, greaterThan(cutLine));
+        // 卡面有内外两层滚动（卡面自己的与释义的）：滚到底 = 两层都到底。
+        final List<ScrollableState> scrolls = tester
+            .stateList<ScrollableState>(
+              find.ancestor(
+                of: find.textContaining('釈義 59', findRichText: true).last,
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .toList();
+        expect(
+          scrolls.map((ScrollableState s) => s.position.maxScrollExtent),
+          contains(greaterThan(bar.height)),
+        );
+        for (final ScrollableState s in scrolls) {
+          s.position.jumpTo(s.position.maxScrollExtent);
+        }
+        await tester.pump();
+        expect(
+          tester
+              .getRect(find.textContaining('釈義 59', findRichText: true).last)
+              .bottom,
+          lessThanOrEqualTo(cutLine),
+        );
+        await _unmount(tester);
+      });
+    }
+
+    testWidgets('没有发音的卡不留重播行：底栏只剩按钮那一块', (WidgetTester tester) async {
       final SrsDbStore store = await _openStore(tester);
       await _addFushiCard(tester, store, <String, String>{
         'Term': '唱える',
         'MainDefinition': 'x',
-        'TermAudio': '[sound:w.mp3]',
       });
       await _pumpReview(
         tester,
         store: store,
         app: _ReplayApp(),
         size: const Size(412, 915),
-        overrides: <Override>[
-          srsCardAudioOutputProvider.overrideWithValue(_RecordingAudio()),
-        ],
       );
-      final Finder bar = find.byKey(
-        const ValueKey<String>('srs-review-bottom-bar'),
-      );
-      final Finder clipFinder = find.byKey(
-        const ValueKey<String>('srs-card-under-bar-clip'),
-      );
-      final Rect replay = tester.getRect(
+      expect(
         find.byKey(const ValueKey<String>('srs-bottom-replay-0')),
+        findsNothing,
+      );
+      final Rect bar = tester.getRect(
+        find.byKey(const ValueKey<String>('srs-review-bottom-bar')),
       );
       final Rect show = tester.getRect(
         find.byKey(const ValueKey<String>('srs-show-answer')),
       );
-      final RenderClipRect clip = tester.renderObject<RenderClipRect>(
-        clipFinder,
-      );
-      expect(clip.clipBehavior, isNot(Clip.none));
-      final double cutLine =
-          tester.getTopLeft(clipFinder).dy +
-          clip.clipper!.getClip(clip.size).bottom;
-      final Rect barRect = tester.getRect(bar);
-      // 裁切线在重播键那行里（不再是整条底栏上沿）、按钮上方，与按钮之间留的空隙
-      // 与底栏顶端内边距相同（和没有重播行时同一口径）；重播键自己是实心键，压在上面。
-      expect(cutLine, greaterThan(replay.center.dy));
-      expect(cutLine, lessThan(show.top));
-      expect(
-        show.top - cutLine,
-        moreOrLessEquals(replay.top - barRect.top, epsilon: 0.5),
-      );
-      // 末尾内容仍按整条底栏（含重播行）让位，能滚到重播键以上。
-      expect(
-        tester
-            .widget<SrsFushiCardView>(find.byType(SrsFushiCardView))
-            .bottomInset
-            ?.value,
-        tester.getSize(bar).height,
-      );
+      expect(show.top - bar.top, lessThan(24));
+      await _unmount(tester);
     });
 
     testWidgets('靠左一行，翻面前后都在底栏按钮上方；评分按钮四颗等宽铺满', (WidgetTester tester) async {

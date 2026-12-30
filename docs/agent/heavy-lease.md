@@ -10,7 +10,7 @@
 
 在准备好依赖、会长期保留的 Fushi 检出根目录运行 `node tool/claude_hooks/install_heavy_hooks.mjs --install`，再用 `--check` 读回。它只维护两端用户配置中本调度器的 `PreToolUse` 条目，保留其他钩子、权限和信任状态。迁移检出时，在移除旧目录之前用新路径再安装。重开会话，在 Codex 的 `/hooks` 查看并信任新增的钩子。安装器不会替你授信。[Codex 钩子说明](https://developers.openai.com/codex/hooks/)
 
-两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理另带 `--wait-max-min=10`。CI、显式 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度。没有配置好 SDK 的检出会提示并直接执行。
+两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理另带 `--wait-max-min=10`。CI、会话环境里的 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度；在命令里手敲这些变量会被拒（见「不许手敲绕过」）。没有配置好 SDK 的检出会提示并直接执行。
 
 - **Codex** 只对确认是单条、字面量形式的重活返回带 `updatedInput` 的改写。管道、重定向、变量展开、串联等复杂命令由钩子拒绝，代理按提示在原目录、原权限下重新提交完整命令。钩子不处理 `PermissionRequest`。
 - **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。如果用户级路径改写或子代理超时钩子也要改写同一条命令，返回完整命令给代理重新提交。
@@ -72,8 +72,36 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 ### Fushi 仓库内
 
 - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
-- **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+- **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑当前包依赖到的 build hooks（`fushi/`、`fushi_engine`、`fushi_server` 有 pdfium 与 sqlite3，要去 GitHub 下，见「`dart test` 卡在 build hooks」）。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
 - **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
+
+#### Dart 测试的各种写法（2026-12-30）
+
+- **登记源**：`flutter test` / `dart test` 在 `heavy_commands.dart`，其余写法（`dart run test:test`、`dart test/a_test.dart`、`flutter pub run test`……）、它们能站在后面的程序（`timeout`、`env`、`nohup`、`xargs`……，连同各自带值的选项）和收文本的 shell 都在 `fushi/tool/test_flow/heavy_dart_test.dart`，生成进 `heavy_commands.json` 与下表。不是数据、写在解析器（`tool/claude_hooks/shell_segments.mjs`、`shell_inner.mjs`）里的只有 shell 自己的语法：关键字、赋值、重定向（含紧贴与在前）、续行、`case`、函数、heredoc、`<<<`、管道。单独一个文件是因为调度器守护进程从 `heavy_commands.dart` 编出来、改它就动行为哈希，而写法只到 `heavy.dart` 为止，守护进程看不到。
+- **什么算测试文件**：文件名以 `_test.dart` 结尾、且不是 `kHeavyDartClients` 里的工具（`dist_test.dart`）。仓库里别处再出现这样命名的可执行工具，守卫会红。
+- **与 `dart test` 同义的**，`heavy.dart` 一开头就换成同参数的 `dart test`，之后记账、能否外包、结果缓存、挑 runner、判绿（实际执行数）都只看这一种写法。所以在 `fushi/` 这类 Flutter 包里敲 `dart run test:test`，会和直接敲 `dart test` 一样退 64，提示改用 `flutter test`。带了会改变运行的选项（`--define` 等）时不换，按测试记账、原样跑。
+- **直接执行测试文件的**（`dart [run] x_test.dart`）按测试记账、排队，但**原样执行**：参数、退出码、没有 runner（没有并发、超时、`dart_test.yaml`、`@TestOn`）都保留，不偷偷换成 `dart test`。代价是退出码 0 不说明跑了几条，所以不外包、不进绿结果缓存，开跑时打一行说明；要判绿请用 `dart test <文件>`。
+- **变量、`xargs`、`for` 循环里的**，hook 看不到展开后的样子，就把 `heavy_exec.mjs` 放在原位，运行时按真实参数再判，不是重活就原样执行。只有 `dart` 的文件名本身含变量才算看不到：`$W/tool/heavy.dart`、`$S/probe.dart` 按文件名直接判，`dart $P tool/x.dart` 里的 `$P` 当作选项。
+- **代理自己写的脚本**（不在仓库脚本登记表里、不属于别的仓库）里直接起测试 / 分析 / 构建的，hook 拒绝并指出第几行，同一条命令里先 `cat > x.sh <<EOF` / `tee x.sh <<EOF` 再跑的也算；脚本里写 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。脚本里提到了 `heavy_exec.mjs` / `heavy.dart` 就当它自己会进调度器、不再逐条查裸跑，但里面关调度器的照样拒绝。
+- **认不出的**（都会直接跑，不排队；要用就自己在前面写 `dart tool/heavy.dart --`）：
+  - 文本不在命令行上：整条命令在一个变量里（`$CMD`、`eval "$CMD"`）、`bash < x.sh`、`cat x.sh | bash`、经 `sed` 等加工后再管给 shell、`bash < <(…)`、`bash /dev/stdin <<EOF`、`echo … | tee x | bash`、`(cat <<EOF …) | bash`、`pwsh -EncodedCommand`、`$(…)` 拼出来的命令、双引号文本里再转义的替换（`bash -c "echo \$(dart test)"`）、`d"ar"t` 这类拆开写的程序名。
+  - 没登记的包装：`parallel`、`systemd-run`、`prlimit`、`chrt`、`doas`、`su -c`、`script -c`、`tmux` / `screen`、`busybox`、`setarch`、`cgexec`、`firejail`、`entr`、`watchexec`、`git bisect run`、`git rebase --exec`、`trap`、`wsl`、`fvm exec` / `fvm spawn`、`puro`、`mise`。要认就在 `kHeavyWrappers` / `kHeavyShells` 加一项，并在样例表加一行。
+  - 没登记的写法：`flutter packages pub run test`、`dart pub global run test`、`pub run test`、`dartvm`、`dart run <包>:<名字>`、名字不以 `_test.dart` 结尾的测试入口（`dart test/run_all.dart`）、`flutter run -t <测试>`、`patrol`、`very_good`、不带 `--` 的 `melos exec`。
+  - 别的程序自己起的子进程（Python / Node / `make`）、PowerShell 的 `Start-Process` / `Invoke-Expression`、先 `dart compile` 再跑产物。
+  - 关调度器的 `Set-Item env:FUSHI_HEAVY off`、`FUSHI_HEAVY=$X`、`set -a; FUSHI_HEAVY=off; …`，以及跑的东西本身在变量里的 `FUSHI_HEAVY=off node "$HEAVY" …`，不会被拒。
+  - 别的机器上的不归这里管：`ssh host …`、`docker run …`。
+- **为什么不在 dart 入口再设一道**：代理 PATH 上的 `dart` 是装好的 SDK，不是本仓的 SDK 条目，而条目明确不写装好的 SDK；CI 反而把条目放在 PATH 最前，`bin/cache/dart-sdk/bin/dart` 与 IDE 又绕过入口脚本——该拦的拦不到，拦到的是不该拦的。各包 `dart_test.yaml` 不能执行代码，直接执行测试文件时也不读它。改 `test_core` 能看见每个测试进程，但要给它维护一份补丁，五端与 CI、worker、IDE 的每次测试都经过它，而此时 VM 与编译的内存已经花掉，只能中止、不能排队。
+- **守卫**：`tool/claude_hooks/heavy_spellings.json` 是登记过的写法与应有结论（不是全部可能的写法，见上一条「认不出的」），hook（`require_heavy_lease.test.mjs`）和 `heavy.dart`（`heavy_commands_test.dart`）各自对它断言；从登记源删掉任何一种写法、包装、shell，或它们的任何一个选项，hook 那份都会红，一次列全没有样例的项。同一个 Dart 守卫还扫仓库脚本、melos 脚本、文档与 `.claude/agents` 里教人直接跑的写法。
+
+#### `dart test` 卡在 build hooks（BUG-6921）
+
+`dart test` / `flutter test` / `dart run` 开跑前先跑当前包依赖到的 build hooks。pdfium_dart 与 sqlite3 的 hook 各从 GitHub 下一个库，**下载没有时限**，hooks_runner 的 5 分钟只管它自己的锁；连接停住时屏幕上只有「Running build hooks」。只看当前包的依赖：`fushi_cli`、`fushi_layout` 等没有这两个库，`fushi_engine`、`fushi_server` 两个都有，`fushi_core`、`fushi_dictionary` 等只有 sqlite3。
+
+`heavy.dart` 在排队之前先备好它们（`worktree_seed.dart hooks --fetch`）：机器缓存 → 兄弟 worktree → 自己下，30 秒没有数据就停，校验 sha256 后存进机器缓存，之后每个 worktree 都是拷贝。下不来就不在本机跑：能外包且另有机器跑得了的，整份交给别的机器（本机一批都不接，否则会卡住）；没有别的机器、或只能在本机跑的，不开跑（没能开始的退出码 127，不算测试红）。两种都打出地址、原因和可以手工放文件的位置。CI、worker 与 off 模式不走这一步，仍由 hook 自己下。
+
+#### 不许手敲绕过
+
+`FUSHI_HEAVY=off`（以及手工设 `FUSHI_HEAVY_LEASE`、`DIST_CHECKOUT`，或对本仓工具设 `CI=true`）写在命令里——前缀、`env`、`export`、`$env:`，以及交给 shell 的文本里（`bash -c`、heredoc、`<<<`、`echo … | bash`、代理自己写的脚本，或写在启动那份脚本的命令上）——而那条命令是重活、是 `heavy.dart` 等客户端或带命令的 `heavy_exec.mjs`（`node` 带不带自己的选项、或直接执行）时，hook 直接拒绝并给出替代。变量随解析逐层传给里面的命令（`shell_inner.mjs` `commandsIn` 的 `assigned`），同名的以最里层为准。会话本身的环境（CI、worker、用户自己设的）不受影响。合法用途只剩三处：CI 与 worker 脚本自己设、父进程给子进程的租约、调度器测试在测试内部给被测代码传环境（`heavy_entry_fixture.dart`、`SchedClient.connect(environment: …)`）。替代办法：重跑绿的用 `--no-cache`；不想久等用 `--wait-max-min=N`；卡住或连不上调度器就把 `--status` 写进回报。
 
 <!-- heavy-commands:begin（由 fushi/tool/gen_heavy_commands.dart 生成，勿手改） -->
 
@@ -89,6 +117,18 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 | `cargo build / b / test / t / bench / nextest / ndk` | native | 改写进调度器；build / b 不带 -r / --release / --profile=release、test / t / nextest 带名字过滤且不带 -r的不动 |
 | `cmake --build` | native | 改写进调度器 |
 | `ctest` | native | 改写进调度器；带 -R 等定向参数的不动 |
+| `dart run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `flutter pub run test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `flutter pub run test:test` | test | 改写进调度器；换成同参数的 `dart test` 再跑（Flutter 包里会提示改用 `flutter test`） |
+| `dart run coverage:test_with_coverage` | test | 改写进调度器 |
+| `dart pub global run coverage:test_with_coverage` | test | 改写进调度器 |
+| `flutter drive` | build | 改写进调度器 |
+| `dart [run] <文件>_test.dart`（`dist_test.dart` 是工具，不算） | test | 改写进调度器；原样执行、不记绿 |
+
+上表的命令站在这些后面也认：包装 `timeout`、`gtimeout`、`env`、`time`、`nohup`、`exec`、`command`、`eval`、`xargs`、`find`、`nice`、`ionice`、`stdbuf`、`setsid`、`winpty`、`unbuffer`、`caffeinate`、`sudo`、`watch`、`taskset`、`flock`、`strace`、`melos`、`ensure_native_libs.dart`；交给 shell 的文本 `bash -c`、`sh -c`、`zsh -c`、`dash -c`、`powershell -command`、`pwsh -command`、`cmd /c` / `cmd //c` / `cmd /k` / `cmd //k`、`env -S` / `env --split-string`（`bash`、`sh`、`zsh`、`dash` 还认合写的选项 `-xec`、heredoc、`<<<` 和 `echo … |`）；以及 `fvm`、命令替换 `$(…)` 与反引号、PowerShell 的 `(…)` 与 `{…}`。`dart` 或测试文件的文件名写在变量里的，运行时展开后再判。
 
 | 脚本 | 怎么进调度器 | 说明 |
 |---|---|---|
@@ -192,7 +232,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
   - `dart tool/heavy.dart --stats[=天数]`（默认 7）：按类型 × 地点的排队 / 运行 p50 / p90（`history.jsonl`），加每个节点的批次数（按结局分：ok / red / infra / cancelled / speculative-lost）、运行合计、占用率与批次排队 p50 / p90（`sched/tasks.jsonl`，`fushi/tool/sched/sched_stats.dart`）。结局只在 `SchedTaskOutcome` 定义一次：守护进程写进 `tasks.jsonl` 的 `outcome`，统计照它数；旧行没有 `outcome` 时按同一规则从 `infra` / `killed` / `exit` 推（`busy: …` 归 busy）。**busy（远端槽被别人的运行占着，从没开跑）单列**，不算批次、不进占用率与排队。**占用率** = 该节点批次在窗口内的运行时长 ÷（窗口 × 该节点常规槽数，取自日志的 `nodeSlots`）；**窗口** = `--stats=N` 的 N 天里实际有记录的那段（全部任务最早开跑 → 最晚结束，各节点同一个窗口），1.0 = 所有槽整窗忙；本机轻量槽的任务也计入运行时长，所以本机可略超 1.0。**排队** = 批次的单元最近一次进入待放队列（作业提交、`more` 追加、在别处失败 / 槽忙后退回）→ 开跑；投机副本不计。
   - `dart tool/heavy.dart --replay[=天数]`：把 history 里在本机跑过的运行按当时的提交时刻与时长，用调度器自己的 `schedPlace` 重排一遍，按固定记账与实测记账各出一份排队统计；只用来比较两种设置（槽数、预算、记账、策略），不是预测（不知道并发变慢、被外包的运行不在内）。`FUSHI_HEAVY_SLOTS` / `FUSHI_HEAVY_BUDGET_MB` 照常生效。
   - `dart tool/sched.dart stop`：让调度器退休（不再接新活、跑完在途的再退）；`dart tool/sched.dart ensure`：确保有一个在跑并打印 pid。
-- **关掉调度器**：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
+- **关掉调度器**（不能在命令里手敲，见「不许手敲绕过」）：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
 
 - **云端写代码会话**默认经转交信箱把作业交给开发机的共用调度器，开发机不在时在会话机器跑；设 `FUSHI_SESSION_SCHEDULER=standalone` 才自己用任一家或两家云池（代数 80）。只在有 Claude 会话信箱时提供 `fushi-handoff` 转交。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
 

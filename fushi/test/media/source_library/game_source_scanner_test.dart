@@ -2,7 +2,7 @@
 //
 // 钉住：游戏目录识别（第一层直接含 exe 的目录一条、不往游戏子树里找、根自己含 exe
 // 时整根一条、「含子文件夹」关闭只看两层）、主 exe 选择、增量（重扫不重复添加、
-// 不改回用户改过的 exe、认领手动添加过的游戏、被删的游戏重扫再登记）、来源计数、
+// 不改回用户改过的 exe、认领手动添加过的游戏、不是用户移除的游戏（撤销导入等）重扫再登记，用户移除的见 source_dismissals_test）、来源计数、
 // SourceLibraryScanner 的 game 分派与装配钩子、网络来源拒收、移除来源保留游戏只清索引。
 import 'dart:async';
 import 'dart:io';
@@ -280,7 +280,7 @@ void main() {
       );
     });
 
-    test('用户从库里删掉的游戏：认领作废，重扫再登记（与书来源同语义）', () async {
+    test('行没了又不是用户移除的游戏（撤销导入等）：认领作废，重扫再登记', () async {
       touch('ATRI/atri.exe');
       final int sourceId = await insertGameSource();
       await scanGameSource(db: db, sourceId: sourceId, rootPath: tmp.path);

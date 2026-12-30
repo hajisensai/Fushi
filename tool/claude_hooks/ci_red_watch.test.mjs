@@ -131,11 +131,15 @@ test('a turn has ended when the last word is a finished answer', (t) => {
 
 test('setup installs it for who may push, once per version, and respects switching it off', async (t) => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
-  const ci = process.env.CI;
-  delete process.env.CI;
+  // Where this test runs is neither CI nor a cloud session to it, whichever it is.
+  const was = ['CI', 'CLAUDE_CODE_REMOTE'].map((name) => [name, process.env[name]]);
+  for (const [name] of was) delete process.env[name];
   t.after(() => {
     rmSync(home, { recursive: true, force: true });
-    if (ci !== undefined) process.env.CI = ci;
+    for (const [name, value] of was) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
   const may = (push) => async () => ({ permissions: { push } });
   assert.equal(await wanted(home, may(true)), false, 'no Claude Code');

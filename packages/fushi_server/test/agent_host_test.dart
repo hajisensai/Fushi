@@ -270,6 +270,7 @@ void main() {
       downloads: () => downloads,
       jobs: () => null,
       dictionaries: () => null,
+      database: () => throw StateError('no database in this test'),
     );
 
     test('longRunning 只给回任务 id、读得出任务状态的操作（构造期规则，与 app 目录同一条）', () {
@@ -338,6 +339,7 @@ void main() {
           downloads: () => null,
           jobs: () => null,
           dictionaries: () => null,
+          database: () => throw StateError('no database in this test'),
         ),
       );
       final FushiOp op = invoker.catalog['server.task.get']!;
@@ -541,6 +543,7 @@ void main() {
         downloads: () => downloads,
         jobs: () => null,
         dictionaries: () => null,
+        database: () => throw StateError('no database in this test'),
       );
       final OpInvoker invoker = OpInvoker(catalog);
       const String withTracker =
@@ -611,6 +614,7 @@ void main() {
           downloads: () => downloads,
           jobs: () => null,
           dictionaries: () => null,
+          database: () => throw StateError('no database in this test'),
         ),
       );
       const String withTracker =
@@ -653,6 +657,7 @@ void main() {
             downloads: () => downloads,
             jobs: () => null,
             dictionaries: () => null,
+            database: () => db,
             subscriptions: () => subscriptions,
           ),
         ),
@@ -989,6 +994,7 @@ void main() {
           downloads: () => downloads,
           jobs: () => null,
           dictionaries: () => null,
+          database: () => db,
         ).ops.length,
       );
     });

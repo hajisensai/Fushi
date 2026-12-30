@@ -21,6 +21,8 @@ import 'dart:io';
 import 'package:fushi_compute/fushi_compute.dart' show ffcArchiveEntryNamesSync;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/media_extensions.dart'
+    show kMangaPageImageExtensions;
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -49,16 +51,10 @@ const Set<String> kBookArchiveContainerExtensions = <String>{
 const Set<String> kBookArchiveNameProbeExtensions = <String>{'.zip', '.rar'};
 
 /// 解包时随书一起解出、用来认「这是一卷漫画」的页图扩展名（带点、小写）。
-const Set<String> kBookArchivePageImageExtensions = <String>{
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.gif',
-  '.bmp',
-  '.avif',
-  '.jxl',
-};
+///
+/// 就是漫画导入收的那张表：以前在这里另抄一份，抄进了当时导不进的 `.jxl`、漏了导得进的
+/// `.tif`，包被认成漫画之后才在导入时失败，或反过来认不出。
+const Set<String> kBookArchivePageImageExtensions = kMangaPageImageExtensions;
 
 String _ext(String path) => p.extension(path).toLowerCase();
 

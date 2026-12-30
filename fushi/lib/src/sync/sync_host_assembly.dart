@@ -962,6 +962,8 @@ class SyncHostAssembly extends ChangeNotifier
                   c.itemKey,
                   scope: DeleteScope.keepLocalOnly,
                   compactDatabase: false,
+                  // 用户在别的设备上删了、在这里又确认过：本机来源扫描不再加回来。
+                  dismissFromSources: true,
                 );
             deletedVideoBook = deletedVideoBook || deleted;
           case SyncTombstoneKind.audiobook:

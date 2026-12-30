@@ -57,7 +57,7 @@ void main() {
       'anki handlebar picker dialog uses shared MD3 dialog chrome and tokens',
       () {
         final String code = _readCode(
-          'lib/src/pages/implementations/anki_settings_page.dart',
+          'lib/src/anki/anki_handlebar_picker.dart',
         );
         // 壳与 insetPadding 都在 State 类的 build 里；StatefulWidget 外壳类本身
         // 不含任何 chrome，锚到它会扫到空窗口。

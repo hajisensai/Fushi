@@ -282,7 +282,7 @@ run_target() {
   # suspenders against a 0-test run that exits 0 with no clear verdict).
   # BUG-2500: Flutter drive's default completion cleanup stops AND uninstalls
   # the app. Keep it installed/running so each target preserves app data.
-  if "$FLUTTER" drive \
+  if heavy_run "$FLUTTER" drive \
         --keep-app-running \
         --driver=test_driver/integration_test.dart \
         --target="$file" -d "$DEVICE" >"$log" 2>&1 \

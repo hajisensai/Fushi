@@ -106,4 +106,52 @@ void main() {
       moreOrLessEquals(640, epsilon: 1),
     );
   });
+
+  testWidgets('不可用的动作说得出原因：操作栏里进提示，「⋯」里是第二行', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> pumpAt(double width) async {
+      tester.view.physicalSize = Size(width, 700);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            key: UniqueKey(),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: BatchActionBar(
+                  selectedCount: 2,
+                  onSelectAll: () {},
+                  onInvertSelection: () {},
+                  actions: <BatchAction>[
+                    for (int i = 0; i < 6; i++)
+                      BatchAction(
+                        key: 'a$i',
+                        label: '动作 $i',
+                        icon: Icons.star,
+                        enabled: i != 5,
+                        disabledReason: i >= 4 ? '原因 $i' : null,
+                        onPressed: () {},
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpAt(1280);
+    expect(find.byTooltip('动作 5\n原因 5'), findsOneWidget);
+    expect(find.byTooltip('动作 4'), findsOneWidget, reason: '可用时不带原因');
+
+    await pumpAt(390);
+    await tester.tap(k('batch_more'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原因 5'), findsOneWidget);
+    expect(find.textContaining('原因 4'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

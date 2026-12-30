@@ -293,7 +293,10 @@ void main() {
     expect(i18n, contains('heavyCommandNeedsI18n('));
     // The tree a local run builds on: patched packages linked first, then
     // strings.g.dart; a failed step is "could not start", never a red verdict.
-    final String ready = body(heavy, 'Future<int> _localTreeReady() async {');
+    final String ready = body(
+      heavy,
+      'Future<int> _localTreeReady({bool hookDownloads = true}) async {',
+    );
     final int link = ready.indexOf('await _linkPatchedPub(');
     expect(link, greaterThan(0));
     expect(ready.indexOf('_i18nIfNeeded(root)'), greaterThan(link));
@@ -304,10 +307,18 @@ void main() {
       'Future<int> _offloadTest(SchedEntry entry, HeavyOffloadTest t) async {',
     );
     expect(
-      test.indexOf('await _localTreeReady()'),
+      test.indexOf('await _localTreeReady(hookDownloads: false)'),
       allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
     );
     expect(test, contains('if (gen != 0) return gen;'));
+    // What the build hooks here cannot download: the job runs elsewhere, with
+    // no batch of it here, or not at all.
+    final int hooks = test.indexOf('await _hookDownloads(_repoRoot)');
+    expect(
+      hooks,
+      allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
+    );
+    expect(test, contains('noLocal: hooks != 0,'));
     final String single = body(
       heavy,
       'Future<int> _single(SchedEntry entry, HeavyOffload o) async {',

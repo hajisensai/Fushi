@@ -296,11 +296,18 @@ void main() {
   ) async {
     await pumpRows(tester);
     await press(tester, 'study-goal-row-zh-total');
-    await press(tester, 'study-goal-delete');
+    await tester.ensureVisible(byKey('study-goal-delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('study-goal-delete'));
+    // 不能 pumpAndSettle：撤销条的倒计时一直在动，会一路走完、把它收起。
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(ids(), isNot(contains('zh-total')));
     expect(byKey('study-goal-row-zh-total'), findsNothing);
     expect(find.text('2 goals'), findsOneWidget);
-    await press(tester, 'study-goal-undo-delete');
+    await tester.tap(byKey('study-goal-undo-delete'));
+    await tester.pumpAndSettle();
     expect(ids(), <String>[
       'zh-reading',
       'ja-reading',

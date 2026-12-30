@@ -206,6 +206,7 @@
   "popup_mining_scheme_edit": "カード作成ボタンを編集",
   "popup_mining_scheme_field_blank": "このフィールドを空欄にする",
   "popup_mining_scheme_field_blank_hint": "このボタンでは空欄",
+  "popup_mining_scheme_field_insert": "挿入する値を選択",
   "popup_mining_scheme_fields": "フィールド",
   "popup_mining_scheme_fields_changed": "変更するフィールド",
   "popup_mining_scheme_fields_hint": "このボタンで変えるフィールドだけ入力します。空欄はフィールド割り当てのままです。",

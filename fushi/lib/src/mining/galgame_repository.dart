@@ -297,7 +297,7 @@ class GalgameRepository extends ChangeNotifier {
       for (final GalgameEntry game in next) game.id,
     };
     final List<String> removed = <String>[];
-    await _db.transaction(() async {
+    Future<void> write() => _db.transaction(() async {
       final Map<String, GalgameRow> current = <String, GalgameRow>{};
       for (final GalgameRow row in await _db.getAllGalgames()) {
         current[row.id] = row;
@@ -305,6 +305,7 @@ class GalgameRepository extends ChangeNotifier {
           await _db.deleteGalgame(
             row.id,
             sessionTitle: byId(row.id)?.displayName,
+            dismissFromSources: true,
           );
           removed.add(row.id);
         }
@@ -314,6 +315,14 @@ class GalgameRepository extends ChangeNotifier {
           galgamesCompanionFromEntry(game, current: current[game.id]),
       ]);
     });
+    await _db.withSourceDismissalFingerprints(
+      mediaTypes: <String>{SourceLibraryKind.game.dbValue},
+      uids: <String>[
+        for (final GalgameRow row in await _db.getAllGalgames())
+          if (!keep.contains(row.id)) row.id,
+      ],
+      action: write,
+    );
     // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后一次清理
     // （#346 删除传播）。在主事务外做：清理自身已是事务，且本体
     // 删除成功后引用清理失败可由读取期过滤兜底，不应回滚本体。
@@ -349,7 +358,8 @@ class GalgameRepository extends ChangeNotifier {
     await load();
   }
 
-  /// 删除一条。除本体行（源快照经 FK cascade 连带）外，还主动清其全部
+  /// 用户从游戏库移除一条；游戏来源扫描随之跳过它的目录，来源页可恢复（反馈 XuYRmdvJOi）。
+  /// 除本体行（源快照经 FK cascade 连带）外，还主动清其全部
   /// 合集引用（`media_collection_items.entryKey` 是逻辑外键无 DB cascade，
   /// 对齐 #346 删除传播惯例）；被清空的合集随之自删，不留孤儿成员。
   ///
@@ -358,7 +368,11 @@ class GalgameRepository extends ChangeNotifier {
   /// 改名 / 刮削名）交给 [FushiDatabase.deleteGalgame] 快照进会话行，统计页照常
   /// 显示名字。
   Future<void> remove(String id) async {
-    await _db.deleteGalgame(id, sessionTitle: byId(id)?.displayName);
+    await _db.deleteGalgame(
+      id,
+      sessionTitle: byId(id)?.displayName,
+      dismissFromSources: true,
+    );
     await _db.removeEntryFromAllCollections(MediaKind.game, id);
     await load();
   }

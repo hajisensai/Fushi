@@ -14,10 +14,8 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show sourceContentFingerprint;
 import 'package:path/path.dart' as p;
-
-import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show sourceContentFingerprint;
 
 /// 来源文件系统列目录返回的单个条目（文件或子目录）。
 ///
