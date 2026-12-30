@@ -181,10 +181,7 @@ void main() {
     );
     await _untilTerminal(queue, job.id);
     blocked = true;
-    await expectLater(
-      queue.retry(job.id),
-      throwsA(isA<TtsRenderRejected>()),
-    );
+    await expectLater(queue.retry(job.id), throwsA(isA<TtsRenderRejected>()));
     expect(queue.jobs.single.status, TtsRenderJobStatus.failed);
     await queue.close();
   });

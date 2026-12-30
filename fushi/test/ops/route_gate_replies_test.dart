@@ -127,7 +127,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'GET /api/admin/tts/studio/books/:key/cast': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/cast/lines': _Change.newRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate': _Change.newWriteRoute,
-  'POST /api/admin/tts/studio/books/:key/cast/annotate/cancel': _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/cast/annotate/cancel':
+      _Change.newWriteRoute,
   // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
   // 与同表其余任务操作同一道「浏览」模块门。
   'POST /api/admin/downloads/:id/relocate': _Change.newRoute,

@@ -866,19 +866,18 @@ void main() {
 
   test('annotate 撤销：标过的句子之后被手改 / 任务被取代 → superseded，不覆盖', () async {
     series = '';
-    annotator = (TtsCastAnnotateTask task) => castStore.update('b1', (
-      TtsCast c,
-    ) {
-      task.reportChanges(
-        recordTtsCastChanges(
-          c,
-          (TtsCast c) => c.lines[ttsLineKey(1, 0)] = const TtsCastLine(
-            speaker: 'Bob',
-            source: TtsCastSource.llm,
-          ),
-        ),
-      );
-    });
+    annotator = (TtsCastAnnotateTask task) =>
+        castStore.update('b1', (TtsCast c) {
+          task.reportChanges(
+            recordTtsCastChanges(
+              c,
+              (TtsCast c) => c.lines[ttsLineKey(1, 0)] = const TtsCastLine(
+                speaker: 'Bob',
+                source: TtsCastSource.llm,
+              ),
+            ),
+          );
+        });
     final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
         await edit(
           TtsStudioOps.annotate,
@@ -887,7 +886,10 @@ void main() {
           <String, Object?>{'confirm': true, 'consentUpload': true},
         );
     await tasks.taskFor('b1')!.finished;
-    await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(1, 0, 'Carol'));
+    await castStore.update(
+      'b1',
+      (TtsCast c) => c.setUserSpeaker(1, 0, 'Carol'),
+    );
     final OpUndo undo = opOf(TtsStudioOps.annotate).undo!;
     expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
     expect((await castStore.load('b1')).lines['1:0']!.speaker, 'Carol');
@@ -975,7 +977,8 @@ void main() {
       _failure(404),
     );
     await expectLater(
-      () => set('Alice', <String, Object?>{'voice': 'cloud', 'scope': 'series'}),
+      () =>
+          set('Alice', <String, Object?>{'voice': 'cloud', 'scope': 'series'}),
       _failure(422),
     );
     await runTtsCastAiEdit('b1', () async {
@@ -991,7 +994,10 @@ void main() {
   test('line.set：已有角色直接改；新角色要 newCharacter；撤销只退这一句', () async {
     series = '';
     await seedCast();
-    final String path = _path('b1', '/cast/lines/${Uri.encodeComponent('1:10')}');
+    final String path = _path(
+      'b1',
+      '/cast/lines/${Uri.encodeComponent('1:10')}',
+    );
     await expectLater(
       () => _call(
         routes,
@@ -1011,12 +1017,9 @@ void main() {
       _failure(404),
     );
     final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
-        await edit(
-          TtsStudioOps.setLine,
-          'PUT',
-          path,
-          <String, Object?>{'speaker': 'アリス'},
-        );
+        await edit(TtsStudioOps.setLine, 'PUT', path, <String, Object?>{
+          'speaker': 'アリス',
+        });
     expect(r.result['line'], containsPair('speaker', 'Alice'));
     expect(r.result['line'], containsPair('source', 'user'));
     await castStore.update('b1', (TtsCast c) => c.setUserSpeaker(1, 0, 'Bob'));
