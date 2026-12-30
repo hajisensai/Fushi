@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T18:59:36Z",
+ "generatedAt": "2026-12-30T20:13:17Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b4de834a21c5847d3caaf84e35d665cbb2bdc551",
-  "seq": 40784
+  "sha": "0c49b270094e0bcddaa8d7c3b25daa9e2db5451a",
+  "seq": 40792
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "b4de834a21c5847d3caaf84e35d665cbb2bdc551",
-  "headSeq": 40784,
+  "headSha": "0c49b270094e0bcddaa8d7c3b25daa9e2db5451a",
+  "headSeq": 40792,
   "prs": [
+   6040,
    6038,
    6037,
    6036,
@@ -283,19 +284,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867070"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315382"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867161"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315382"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867161"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52817315382"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867161"
    }
   }
  },
@@ -559,6 +561,15 @@
    "mergedAt": "2026-12-30T18:52:00Z",
    "additions": 448,
    "deletions": 91,
+   "labels": []
+  },
+  "6040": {
+   "number": 6040,
+   "title": "第一波应用内反馈 bug：制卡后动作、面板拖动、AI 误报、P2P 测试连接、屏幕常亮等 13 条",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T20:11:26Z",
+   "additions": 13534,
+   "deletions": 1287,
    "labels": []
   }
  }
