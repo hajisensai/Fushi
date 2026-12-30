@@ -267,6 +267,27 @@ add_custom_target(fushi_windows_dart_aot_image_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_dart_aot_image_gate)
 
+# Writing a hang dump used to suspend every other thread of the live process and
+# then wait for the heap lock one of them held, freezing the app for good. Dumps
+# are taken from a process snapshot now; keep "dump while other threads hammer
+# the heap" executable on every Windows runner build.
+add_executable(fushi_windows_crash_dump_live_threads_test
+  "crash_dump.cpp"
+  "dart_aot_image.cpp"
+  "tests/crash_dump_live_threads_test.cpp"
+)
+apply_standard_settings(fushi_windows_crash_dump_live_threads_test)
+target_compile_definitions(fushi_windows_crash_dump_live_threads_test PRIVATE
+  "NOMINMAX")
+target_link_libraries(fushi_windows_crash_dump_live_threads_test PRIVATE
+  dbghelp ole32 shell32)
+add_custom_target(fushi_windows_crash_dump_live_threads_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_crash_dump_live_threads_test>"
+  DEPENDS fushi_windows_crash_dump_live_threads_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_crash_dump_live_threads_gate)
+
 # BUG-3768: the FUSHI_TEST_HIDDEN window must stay where the runner parked it;
 # Dart startup placement (setBounds / maximize) otherwise pulls it onto the
 # user's desktop. Keep the pin policy executable on every Windows runner build.
