@@ -105,6 +105,7 @@
   "ai_error_output_limit": "Mô hình đã dùng hết hạn mức đầu ra trước khi viết câu trả lời. Với mô hình suy luận, hãy giảm mức suy luận",
   "ai_error_quota_exhausted": "Hết số dư hoặc hạn mức",
   "ai_error_rate_limited": "Bị giới hạn tần suất, hãy thử lại sau",
+  "ai_error_reasoning_conflict": "Dịch vụ AI đã từ chối yêu cầu này vì tính năng suy luận tích hợp của mô hình. Fushi không gửi thiết lập suy luận nào, nên đổi về mặc định cũng không giúp được. Có thể mô hình này không dùng được cùng công cụ qua API này. Hãy thử mô hình khác.",
   "ai_error_reasoning_unsupported": "Mô hình này không chấp nhận cài đặt suy luận. Hãy đặt Suy luận thành Mặc định cho nhà cung cấp này trong cài đặt AI.",
   "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "Máy chủ không hiểu yêu cầu. Hãy cập nhật cả hai thiết bị lên cùng phiên bản",

@@ -103,6 +103,7 @@ void main() {
     AiChatFailure classify(int status, String body) => classifyAiHttpFailure(
       statusCode: status,
       bodyBytes: utf8.encode(body),
+      sentFields: const <String>{},
       retryAfterHeader: null,
       now: DateTime(2026, 11, 1),
     );

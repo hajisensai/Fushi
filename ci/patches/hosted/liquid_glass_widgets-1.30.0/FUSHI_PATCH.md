@@ -200,3 +200,24 @@ frost 会把 `frostWeight` 写进 alpha，真背景的 alpha 落在 `[min(w, 1/w
 回归测试：`fushi/test/widgets/glass/fushi_menu_clear_of_trigger_test.dart`。
 
 **删除条件**：上游支持菜单 / 弹层停在触发器之外（含形变起点）后，升级并删除这处与本节。
+
+# Fushi：底部弹层认得倒序列表
+
+弹层按「内容还能不能往上翻」决定手势归谁：能翻就滚内容，不能翻才下拉收起。上游只看像素轴
+（`pixels > minScrollExtent`），默认列表是正序的。倒序列表（对话停在最新一条，像素 0 在底部）全反了：
+停在最新一条往下拖着看前文，被判成已到顶，弹层把手势抢走收起；半屏档更是不看内容、下拉一律归弹层。
+
+改法（`lib/widgets/overlays/shared/` 下三个文件）：
+- `glass_modal_sheet_internal.dart`：`_hasContentAbove` / `_isReversed` 按滚动方向判「视觉上的顶」，两套滚动
+  物理（先展开后滚动、顶端不回弹）与 `glass_modal_sheet_state.dart` 的到顶、越界判断都用它；
+- `glass_modal_sheet_mechanics.dart`：没到最高档时，下拉也先问内容上面还有没有东西，有就归内容；这一次
+  手势归了内容之后上下都能滚（`contentOwnsDrag`），中途改向不会卡死；
+- `glass_modal_sheet_state.dart`：内容滚到顶、把手势交还弹层时从当前手指位置起算，弹层不会一下跳过内容
+  已经滚掉的那段。
+
+影响范围：两套设计系统窄屏的全部库弹层。正序列表停在顶端时与上游一致；正序列表在半屏档仍停在中间时，
+下拉先滚回顶端再收起（上游注释写的就是这个意图）。无原生改动。
+
+回归测试：`fushi/test/widgets/adaptive_modal_sheet_reversed_list_test.dart`。
+
+**删除条件**：上游按 `axisDirection` 判断内容顶端、并在半屏档先让内容滚完后，升级并删除这三个文件与本节。

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -187,6 +188,98 @@ void main() {
       });
     }
   }
+
+  // 反馈 YMXmO5xBn4：管理页本身停得住了，点进任何一种服务器却当帧弹回——子页借用
+  // 「在线服务」的 id，按 id 归属的模块又判了一次门。行从 schema 里枚举，新加的服务器
+  // 种类自动纳入。
+  for (final bool apple in <bool>[false, true]) {
+    testWidgets('${apple ? 'Apple' : 'MD3'}：在线服务模块关：管理页里每种服务器的行点进去都停得住', (
+      WidgetTester tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 2400);
+      addTearDown(tester.view.reset);
+      final AppModel app = await env(tester, services: false);
+      await tester.pumpWidget(host(app, apple: apple, home: list(empty: true)));
+      await settle(tester);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('media-server-list-go-settings')),
+      );
+      await settle(tester);
+      expectMediaServersPageShown(tester);
+
+      final List<SettingsItem> rows = buildMediaServersSection().items;
+      expect(rows, isNotEmpty);
+      for (final SettingsItem row in rows) {
+        final String title = row.subPage!().title;
+        await tester.tap(find.text(title).first);
+        await settle(tester);
+        final SettingsDetailPage top = tester.widget<SettingsDetailPage>(
+          find.byType(SettingsDetailPage),
+        );
+        expect(
+          top.subPageBuilder!().title,
+          title,
+          reason: '${row.id}：点进去的子页被弹回了媒体服务器管理页',
+        );
+        Navigator.of(tester.element(find.byType(SettingsDetailPage))).pop();
+        await settle(tester);
+        expectMediaServersPageShown(tester);
+      }
+      await teardown(tester);
+    });
+  }
+
+  testWidgets('子页开着时模块被关：撤的是底下那张分类页，不是压在上面的子页', (WidgetTester tester) async {
+    useWideView(tester);
+    final AppModel app = await env(tester, services: true);
+    late BuildContext root;
+    await tester.pumpWidget(
+      host(
+        app,
+        apple: false,
+        home: Builder(
+          builder: (BuildContext context) {
+            root = context;
+            return const Text('settings-home');
+          },
+        ),
+      ),
+    );
+    final NavigatorState navigator = Navigator.of(root);
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              SettingsDetailPage(destination: buildServicesDestination()),
+        ),
+      ),
+    );
+    await settle(tester);
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              const SettingsDetailPage.subPage(buildPlexSettingsDestination),
+        ),
+      ),
+    );
+    await settle(tester);
+
+    await tester.runAsync(() => app.setModuleEnabled(ModuleId.services, false));
+    await settle(tester);
+    expect(
+      tester
+          .widget<SettingsDetailPage>(find.byType(SettingsDetailPage))
+          .subPageBuilder,
+      equals(buildPlexSettingsDestination),
+    );
+    navigator.pop();
+    await settle(tester);
+    expect(find.byType(SettingsDetailPage), findsNothing);
+    expect(find.text('settings-home'), findsOneWidget);
+    await teardown(tester);
+  });
 
   test('媒体服务器独立页只有「媒体服务器」一节、不挂模块门；在线服务分类仍嵌同一节', () {
     final List<String?> standalone = buildMediaServersDestination().sections

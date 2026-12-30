@@ -15779,6 +15779,7 @@ window.__fushiDecorateBrowseBridges = function () {
     if (!container) return 0;
     if (!bridge) {
         container.querySelectorAll('.fushi-browse-open, .fushi-browse-more').forEach((n) => n.remove());
+        container.querySelectorAll('.fushi-browse-header').forEach((n) => n.classList.remove('fushi-browse-header'));
         return 0;
     }
     const dicts = new Set(bridge.dicts.map((d) => `${d}`));
@@ -15822,6 +15823,7 @@ window.__fushiDecorateBrowseBridges = function () {
                 button.addEventListener('mousedown', (e) => e.preventDefault());
                 button.addEventListener('click', (e) => __fushiBrowseOpen(e, dict, expression));
                 summary.appendChild(button);
+                summary.classList.add('fushi-browse-header');
                 decorated++;
             }
             const info = candidates[__fushiBrowseCandidateKey(expression, dict)];
@@ -15871,19 +15873,37 @@ function __fushiEnsureBrowseBridgeStyle() {
     if (document.getElementById('fushi-browse-bridge-style')) return;
     const style = document.createElement('style');
     style.id = 'fushi-browse-bridge-style';
+    // 标题行的宽度由词典名优先使用（反馈 talmDnUqLO）：多列时卡片只有视口的几分之一宽，
+    // 按钮带着完整词典名又不收缩，词典名会被挤成一字一行。所以长短文案按标题行自己的宽度选
+    // （容器是 summary），长文案放不下先省略按钮、不挤词典名；窄到连短文案都要抢词典名的
+    // 宽度时只留 ↗（title / aria-label 仍是完整说明）。@media 那条只给不认容器查询的旧内核。
     style.textContent = `
+summary.dict-label.fushi-browse-header { container-type: inline-size; }
 summary.dict-label .fushi-browse-open {
     margin-inline-start: 8px; display: inline-flex; align-items: center; gap: 4px;
+    box-sizing: border-box; flex: 0 1000 auto; min-width: 7em; max-width: calc(100% - 8px); overflow: hidden;
     height: 28px; padding: 0 12px; border: 0; border-radius: 14px; cursor: pointer;
     font-family: inherit; font-size: 12px; line-height: 1; white-space: nowrap;
     background: var(--md-sys-color-secondary-container, rgba(127,127,127,.18));
     color: var(--md-sys-color-on-secondary-container, inherit);
 }
 html.fushi-m3e summary.dict-label .fushi-browse-open { margin-inline-start: auto; }
+summary.dict-label .fushi-browse-open-long { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
 summary.dict-label .fushi-browse-open-short { display: none; }
+summary.dict-label .fushi-browse-arrow { flex: none; }
 @media (max-width: 480px) {
+    summary.dict-label .fushi-browse-open { flex-shrink: 0; min-width: 0; }
     summary.dict-label .fushi-browse-open-long { display: none; }
     summary.dict-label .fushi-browse-open-short { display: inline; }
+}
+@container (max-width: 480px) {
+    summary.dict-label .fushi-browse-open { flex-shrink: 0; min-width: 0; }
+    summary.dict-label .fushi-browse-open-long { display: none; }
+    summary.dict-label .fushi-browse-open-short { display: inline; }
+}
+@container (max-width: 240px) {
+    summary.dict-label .fushi-browse-open { padding: 0 8px; }
+    summary.dict-label .fushi-browse-open-short { display: none; }
 }
 .fushi-browse-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
 .fushi-browse-more-label { opacity: .7; font-size: .85em; }

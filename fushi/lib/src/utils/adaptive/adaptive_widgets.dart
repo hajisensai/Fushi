@@ -33,6 +33,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
         GlassContainer,
         GlassModalSheet,
         GlassModalSheetController,
+        GlassModalSheetStateProvider,
         GlassSheetDetent,
         GlassSheetState,
         LiquidRoundedSuperellipse;
@@ -532,11 +533,9 @@ class _AppleSheetContentState extends State<_AppleSheetContent>
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        top: widget.dragHandle ? _dragHandleExtent : 0,
-        bottom: MediaQuery.viewInsetsOf(context).bottom,
-      ),
+    return _AppleSheetInsets(
+      top: widget.dragHandle ? _dragHandleExtent : 0,
+      bottom: MediaQuery.viewInsetsOf(context).bottom,
       child: MediaQuery.removeViewInsets(
         context: context,
         removeBottom: true,
@@ -548,6 +547,33 @@ class _AppleSheetContentState extends State<_AppleSheetContent>
           child: Material(type: MaterialType.transparency, child: widget.child),
         ),
       ),
+    );
+  }
+}
+
+/// [_AppleSheetContent] 的上下留白。全高档的弹层下沿按设计沉到屏幕外（藏住下圆角：
+/// 底部安全区 + 圆角半径，库经 `submergedBottom` 给出），内容要从屏幕底边（或软键盘
+/// 上沿）算起，得把沉下去的那段也让出来，否则贴底的输入栏 / 按钮行被屏幕底边切掉。
+///
+/// 单独一层：展开进度逐帧变，只重算这里的留白，不重建内容。
+class _AppleSheetInsets extends StatelessWidget {
+  const _AppleSheetInsets({
+    required this.top,
+    required this.bottom,
+    required this.child,
+  });
+
+  final double top;
+  final double bottom;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final double submerged =
+        GlassModalSheetStateProvider.of(context)?.submergedBottom ?? 0;
+    return Padding(
+      padding: EdgeInsets.only(top: top, bottom: bottom + submerged),
+      child: child,
     );
   }
 }

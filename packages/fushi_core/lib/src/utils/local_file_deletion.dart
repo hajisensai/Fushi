@@ -103,24 +103,25 @@ Future<LocalFileDeleteReport> deleteLocalFiles(
 
 /// 去掉只读属性再删；没删成的把属性放回去，不留下「没删掉、属性却变了」的文件。
 Future<void> _deleteClearingReadOnly(File file) async {
-  final int? attributes = Platform.isWindows
-      ? _windowsAttributes(file.path)
-      : null;
-  final bool readOnly =
-      attributes != null && (attributes & _kFileAttributeReadOnly) != 0;
-  if (readOnly) {
-    final int cleared = attributes & ~_kFileAttributeReadOnly;
-    _setWindowsAttributes(
-      file.path,
-      cleared == 0 ? _kFileAttributeNormal : cleared,
-    );
-  }
+  final void Function()? restore = clearWindowsReadOnly(file.path);
   try {
     await file.delete();
   } on FileSystemException {
-    if (readOnly) _setWindowsAttributes(file.path, attributes);
+    restore?.call();
     rethrow;
   }
+}
+
+/// 去掉 [path] 的 Windows 只读属性，返回「放回去」；不是 Windows、不是只读或取不到属性时
+/// 什么也不动、返回 null。
+void Function()? clearWindowsReadOnly(String path) {
+  final int? attributes = Platform.isWindows ? _windowsAttributes(path) : null;
+  if (attributes == null || (attributes & _kFileAttributeReadOnly) == 0) {
+    return null;
+  }
+  final int cleared = attributes & ~_kFileAttributeReadOnly;
+  _setWindowsAttributes(path, cleared == 0 ? _kFileAttributeNormal : cleared);
+  return () => _setWindowsAttributes(path, attributes);
 }
 
 const int _kFileAttributeReadOnly = 0x1;

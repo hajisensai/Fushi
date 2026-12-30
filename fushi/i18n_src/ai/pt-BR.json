@@ -105,6 +105,7 @@
   "ai_error_output_limit": "O modelo esgotou todo o limite de saída antes de escrever uma resposta. Para um modelo de raciocínio, reduza a configuração de raciocínio",
   "ai_error_quota_exhausted": "Sem créditos ou cota",
   "ai_error_rate_limited": "Limite de requisições atingido, tente novamente mais tarde",
+  "ai_error_reasoning_conflict": "O serviço de IA recusou esta solicitação por causa do raciocínio integrado deste modelo. O Fushi não enviou nenhuma configuração de raciocínio, então mudar para o padrão não vai ajudar. Este modelo provavelmente não pode ser combinado com ferramentas nesta API. Tente outro modelo.",
   "ai_error_reasoning_unsupported": "Este modelo não aceita a configuração de raciocínio. Defina Raciocínio como Padrão para este provedor nas configurações de IA.",
   "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "O host não entendeu a solicitação. Atualize os dois dispositivos para a mesma versão",

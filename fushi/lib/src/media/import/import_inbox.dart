@@ -56,7 +56,11 @@ import 'package:fushi_engine/media/import/import_carrier.dart'
     show kMangaCarrierFileExtensions;
 import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show SourceContentMode, SourceLibraryKind, kInboxBatchImportedMarker;
+    show
+        SourceContentMode,
+        SourceLibraryKind,
+        copyFileToDisk,
+        kInboxBatchImportedMarker;
 import 'package:fushi/src/storage/directory_move.dart'
     show moveDirectoryMerging;
 
@@ -539,7 +543,7 @@ class ImportInbox {
     try {
       await source.rename(destination);
     } on FileSystemException {
-      await source.copy(destination);
+      await copyFileToDisk(source, destination);
       await source.delete();
     }
   }

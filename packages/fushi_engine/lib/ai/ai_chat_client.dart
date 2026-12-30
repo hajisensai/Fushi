@@ -994,6 +994,7 @@ class AiChatClient {
             ? aiChatSilentThinkingAllowance(maxTokens)
             : kAiChatStartAllowance,
         sentStreamUsage: streamUsage,
+        sentFields: request.payload.keys.toSet(),
         source: '$endpoint ${provider.model}',
       );
     } on _StreamUsageRejected {
@@ -1055,6 +1056,7 @@ class AiChatClient {
     required AiWireStreamAccumulator accumulator,
     required Duration untilOutput,
     required bool sentStreamUsage,
+    required Set<String> sentFields,
     required String source,
   }) async {
     if (_closed) throw const AiChatFailure(kAiCancelledCode);
@@ -1065,6 +1067,7 @@ class AiChatClient {
           accumulator: accumulator,
           untilOutput: untilOutput,
           sentStreamUsage: sentStreamUsage,
+          sentFields: sentFields,
           source: source,
           aborted: aborted,
         ),
@@ -1079,6 +1082,7 @@ class AiChatClient {
       throw classifyAiHttpFailure(
         statusCode: error.statusCode,
         bodyBytes: utf8.encode(jsonEncode(error.body)),
+        sentFields: sentFields,
         retryAfterHeader: null,
         now: _clock(),
       );
@@ -1110,6 +1114,7 @@ class AiChatClient {
     required AiWireStreamAccumulator accumulator,
     required Duration untilOutput,
     required bool sentStreamUsage,
+    required Set<String> sentFields,
     required String source,
     required Future<void> aborted,
   }) {
@@ -1193,6 +1198,7 @@ class AiChatClient {
               throw classifyAiHttpFailure(
                 statusCode: status,
                 bodyBytes: bytes,
+                sentFields: sentFields,
                 retryAfterHeader: response.headers['retry-after'],
                 now: _clock(),
               );
@@ -1376,6 +1382,8 @@ class AiChatClient {
       throw classifyAiHttpFailure(
         statusCode: response.statusCode,
         bodyBytes: response.bodyBytes,
+        // 走这里的是拉模型列表与音频转录：都没有推理字段。
+        sentFields: const <String>{},
         retryAfterHeader: response.headers['retry-after'],
         now: _clock(),
       );
@@ -1492,10 +1500,15 @@ const List<String> _kContextOverflowMarkers = <String>[
 /// 只报一个看不懂的 `http_400`。不是临时性失败：原样重发还是被拒。
 const String kAiReasoningUnsupportedCode = 'reasoning_unsupported';
 
-/// 推理档位被拒的特征词（小写比较）：OpenAI 回 `param: "reasoning_effort"`，
+/// 服务端拿推理字段说事、但这次请求**没带**那个字段的失败短码（反馈 znCfif_38K）：
+/// 拒的是模型自带的推理与请求里别的东西（多半是工具）在这个接口上的组合。用户把
+/// 「推理」改成默认也没用——本来就是默认，所以不能归成 [kAiReasoningUnsupportedCode]。
+const String kAiReasoningConflictCode = 'reasoning_conflict';
+
+/// 推理字段被点名的特征词，同时就是请求体里的顶层字段名（小写比较）：OpenAI 回 `param: "reasoning_effort"`，
 /// 兼容层多半回「Unrecognized request argument supplied: reasoning_effort」——
-/// 都带字段名本身。只在 400 / 422 上认：请求体只有这一个字段叫这个名字。
-const List<String> _kReasoningUnsupportedMarkers = <String>[
+/// 都带字段名本身。只在 400 / 422 上认；点名的字段这次发没发过决定归哪一类。
+const List<String> _kReasoningFields = <String>[
   'reasoning_effort',
   // Anthropic 协议的推理档位字段（`output_config.effort`）。
   'output_config',
@@ -1516,15 +1529,20 @@ const List<String> _kInvalidKeyMarkers = <String>[
 /// - 402，或 400/403/429 且体里有余额特征词 → `quota_exhausted`（换 key 重试）；
 /// - 401 / 403，或 400 且体里有坏 key 特征词 → `unauthorized`（换 key 重试）；
 /// - 400/413/422/500 且体里有上下文超长特征词 → [kAiContextOverflowCode]（不重试）；
-/// - 400/422 且体里提到 `reasoning_effort` / `output_config` → [kAiReasoningUnsupportedCode]（不重试）；
+/// - 400/422 且体里提到 `reasoning_effort` / `output_config`：这次请求带了那个字段
+///   → [kAiReasoningUnsupportedCode]，没带 → [kAiReasoningConflictCode]（都不重试）；
 /// - 429 → `rate_limited`，带上 `Retry-After`（换 key 重试，这把按它冷却）；
 /// - 其余 → `http_<状态码>`（与 key 无关，不换 key）。
+///
+/// [sentFields]：这次请求体里实际有哪些顶层字段。服务端点名一个字段不等于我们发了
+/// 它，「改掉这项设置」的归类必须以真发过为准。
 ///
 /// 余额判据排在限流之前：OpenAI 额度用尽回的是 429 `insufficient_quota`，按限流
 /// 处理会把它当成「过一会儿就好」。
 AiChatFailure classifyAiHttpFailure({
   required int statusCode,
   required List<int> bodyBytes,
+  required Set<String> sentFields,
   required String? retryAfterHeader,
   required DateTime now,
 }) {
@@ -1554,9 +1572,13 @@ AiChatFailure classifyAiHttpFailure({
       has(_kContextOverflowMarkers)) {
     return const AiChatFailure(kAiContextOverflowCode);
   }
-  if ((statusCode == 400 || statusCode == 422) &&
-      has(_kReasoningUnsupportedMarkers)) {
-    return const AiChatFailure(kAiReasoningUnsupportedCode);
+  if ((statusCode == 400 || statusCode == 422) && has(_kReasoningFields)) {
+    final bool sentIt = _kReasoningFields.any(
+      (String field) => sentFields.contains(field) && body.contains(field),
+    );
+    return AiChatFailure(
+      sentIt ? kAiReasoningUnsupportedCode : kAiReasoningConflictCode,
+    );
   }
   if (statusCode == 429) {
     return AiChatFailure(

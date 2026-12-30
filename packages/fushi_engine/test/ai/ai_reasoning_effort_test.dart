@@ -34,9 +34,14 @@ bool _accepts(String model, {Uri? baseUrl}) => aiModelAcceptsReasoningEffort(
   model: model,
 );
 
-AiChatFailure _classify(int status, String body) => classifyAiHttpFailure(
+AiChatFailure _classify(
+  int status,
+  String body, {
+  Set<String> sentFields = const <String>{'model', 'reasoning_effort'},
+}) => classifyAiHttpFailure(
   statusCode: status,
   bodyBytes: utf8.encode(body),
+  sentFields: sentFields,
   retryAfterHeader: null,
   now: DateTime(2026, 11, 23),
 );
@@ -429,5 +434,97 @@ void main() {
       kAiReasoningUnsupportedCode,
     );
     expect(_classify(400, '{"error":{"message":"bad"}}').message, 'http_400');
+  });
+
+  // 反馈 znCfif_38K：推理是「默认」、请求体里没有推理字段，服务端仍点名它（模型自带
+  // 的推理与工具在这个接口上不能同用）。报「把推理改为默认」用户照做也没用。
+  group('没发推理字段却被点名 → reasoning_conflict', () {
+    const String toolsRefused =
+        "Function tools with reasoning_effort are not supported for some-model "
+        "in /v1/chat/completions.";
+
+    test('归类只看真发过的字段', () {
+      final String body = jsonEncode(<String, Object?>{
+        'error': <String, Object?>{'message': toolsRefused},
+      });
+      expect(
+        _classify(400, body, sentFields: <String>{'model', 'tools'}).message,
+        kAiReasoningConflictCode,
+      );
+      expect(_classify(400, body).message, kAiReasoningUnsupportedCode);
+      // 发的是另一家协议的推理字段，点名的不是它。
+      expect(
+        _classify(400, body, sentFields: <String>{'output_config'}).message,
+        kAiReasoningConflictCode,
+      );
+    });
+
+    for (final (String how, int status, String contentType, String body)
+        in <(String, int, String, String)>[
+          (
+            'HTTP 400',
+            400,
+            'application/json',
+            '{"error":{"message":"$toolsRefused","code":400}}',
+          ),
+          (
+            '流内错误',
+            200,
+            'text/event-stream',
+            'data: {"error":{"message":"$toolsRefused","code":400}}\n\n',
+          ),
+        ]) {
+      for (final (AiReasoningEffort effort, String code)
+          in <(AiReasoningEffort, String)>[
+            (AiReasoningEffort.none, kAiReasoningConflictCode),
+            (AiReasoningEffort.low, kAiReasoningUnsupportedCode),
+          ]) {
+        test('$how，推理 ${effort.name} → $code，只发一次', () async {
+          final List<Map<String, Object?>> requests = <Map<String, Object?>>[];
+          final AiChatClient client = AiChatClient(
+            rateLimiter: AiRateLimiter(),
+            client: MockClient((http.Request request) async {
+              requests.add(
+                (jsonDecode(request.body) as Map).cast<String, Object?>(),
+              );
+              return http.Response(
+                body,
+                status,
+                headers: <String, String>{'content-type': contentType},
+              );
+            }),
+          );
+          addTearDown(client.close);
+          await expectLater(
+            client.chat(
+              provider: _provider(
+                model: 'some-model',
+                baseUrl: 'https://relay.example.com/v1',
+                effort: effort,
+              ),
+              messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+              tools: const <AiChatToolSpec>[
+                AiChatToolSpec(
+                  name: 'library_search',
+                  description: 'Search the library.',
+                  parameters: <String, Object?>{'type': 'object'},
+                ),
+              ],
+            ),
+            throwsA(
+              isA<AiChatFailure>()
+                  .having((AiChatFailure f) => f.message, 'message', code)
+                  .having((AiChatFailure f) => f.rotatesKey, 'rotates', false)
+                  .having((AiChatFailure f) => f.isTransient, 'retry', false),
+            ),
+          );
+          expect(requests, hasLength(1));
+          expect(
+            requests.single.containsKey('reasoning_effort'),
+            effort.isLevel,
+          );
+        });
+      }
+    }
   });
 }

@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
+import 'package:fushi_core/fushi_core.dart'
+    show flushFileToDiskSync, fushiTestRootPath;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/process/system_command.dart';
 import 'package:path/path.dart' as p;
@@ -264,6 +265,8 @@ void _copyTreeSync(Directory from, Directory to) {
     } else if (entity is File) {
       Directory(p.dirname(dest)).createSync(recursive: true);
       entity.copySync(dest);
+      // 改名就位之后新根就是权威数据：残缺的内容不能带进去。
+      flushFileToDiskSync(dest);
     }
   }
 }

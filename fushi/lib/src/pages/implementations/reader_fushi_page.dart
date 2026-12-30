@@ -314,7 +314,6 @@ import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/volume_key_channel.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -3236,10 +3235,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
     _openTrace.mark('position');
 
-    if (_settings!.keepScreenAwake) {
-      unawaited(setScreenWakelock(enable: true, source: 'reader open'));
-    }
-
     final ReaderFushiSource src = ReaderFushiSource.instance;
     if (src.volumePageTurningEnabled) {
       _setupVolumeKeyHandlers();
@@ -3655,7 +3650,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _focusNode.dispose();
     _chromeFocusScope.dispose();
     _popupHeaderScope.dispose();
-    unawaited(setScreenWakelock(enable: false, source: 'reader dispose'));
     super.dispose();
   }
 

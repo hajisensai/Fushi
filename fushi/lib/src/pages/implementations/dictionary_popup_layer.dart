@@ -1553,6 +1553,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     required this.onLinkClick,
     this.onMineEntry,
     this.onLookupMined,
+    this.onMineAccepted,
     this.onDuplicateCheck,
     this.onOverwriteTargetNoteId,
     this.onMinedCardAction,
@@ -1678,6 +1679,13 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// `lookup_event_recorder_guard_test.dart` 钉住。
   final void Function(Map<String, String> fields, MinePopupResult result)?
   onLookupMined;
+
+  /// 「制卡后行为」（拍板台 8ldy3d8XFA）：这一层任何一个制卡出口（新制 / 给已有卡的词
+  /// 再制一张 / 覆写 / 排队覆写）的卡被收下之后调一次，宿主在这里按设置关弹窗、续播
+  /// （[applyAfterMiningPopupAction]）。层统一经 [PopupMiningBridge.notifyingAccepted]
+  /// 包住全部出口，宿主不逐个出口接。常驻面板 / 停驻层这类关不掉的表面不传，构造点守卫
+  /// 见 `close_popup_after_mining_test.dart`。
+  final VoidCallback? onMineAccepted;
 
   /// TODO-270 D：覆盖「最新制的那张卡」（笔记句柄 + 新字段）。null 时弹窗不进
   /// 「最新可改」第三态，点 ✓ 仍走旧的查重/再制流程（向后兼容）。
@@ -2544,6 +2552,19 @@ class DictionaryPopupLayer extends StatelessWidget {
         isSearching: isSearching,
         result: result,
       );
+      final PopupMiningBridge? mining = onMineEntry == null
+          ? null
+          : PopupMiningBridge(
+              onMineEntry: _mineEntryReportingLookup(),
+              onUpdateEntry: onUpdateEntry,
+              isSessionOnScreen: isSessionOnScreen,
+              onDuplicateCheck: onDuplicateCheck,
+              onOverwriteTargetNoteId: onOverwriteTargetNoteId,
+              onMinedCardAction: onMinedCardAction,
+              onQueueOverwrite: onQueueOverwrite,
+              onOpenInAnki: onOpenInAnki,
+              onOpenAdvancedMining: onOpenAdvancedMining,
+            ).notifyingAccepted(onMineAccepted);
       final Widget webViewWidget = popupWebViewOverflow(
         overflowHeight: webViewOverflowHeight,
         builder: (double? visibleHeight) => DictionaryPopupWebView(
@@ -2564,19 +2585,7 @@ class DictionaryPopupLayer extends StatelessWidget {
               onTextSelected: onTextSelected,
               onLinkClick: onLinkClick,
             ),
-            mining: onMineEntry == null
-                ? null
-                : PopupMiningBridge(
-                    onMineEntry: _mineEntryReportingLookup(),
-                    onUpdateEntry: onUpdateEntry,
-                    isSessionOnScreen: isSessionOnScreen,
-                    onDuplicateCheck: onDuplicateCheck,
-                    onOverwriteTargetNoteId: onOverwriteTargetNoteId,
-                    onMinedCardAction: onMinedCardAction,
-                    onQueueOverwrite: onQueueOverwrite,
-                    onOpenInAnki: onOpenInAnki,
-                    onOpenAdvancedMining: onOpenAdvancedMining,
-                  ),
+            mining: mining,
             favorites: onFavoriteEntry == null && onFavoriteCheck == null
                 ? null
                 : PopupFavoriteBridge(
@@ -2632,7 +2641,7 @@ class DictionaryPopupLayer extends StatelessWidget {
               resourceSource: resourceSource,
               onTextSelected: onTextSelected,
               onLinkClick: onLinkClick,
-              onMineEntry: _mineEntryReportingLookup(),
+              onMineEntry: mining?.onMineEntry,
               onRendered: onRendered,
               onContentMetrics: onContentMetrics,
               onRenderError: onRenderError,

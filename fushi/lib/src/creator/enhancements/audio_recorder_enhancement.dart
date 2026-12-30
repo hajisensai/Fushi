@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:fushi_core/fushi_core.dart' show flushFileToDiskSync;
 import 'package:fushi/src/creator/audio_enhancement.dart';
 import 'package:fushi/src/creator/audio_export_field.dart';
 import 'package:fushi/src/creator/enhancement.dart';
@@ -87,6 +88,8 @@ class AudioRecorderEnhancement extends AudioEnhancement {
 
             finalTimestampDirectory.createSync(recursive: true);
             tempFile.copySync(finalFilePath);
+            // 临时目录里那份是唯一的录音原件，副本落盘后才删。
+            flushFileToDiskSync(finalFilePath);
 
             tempAudioDirectory.deleteSync(recursive: true);
 

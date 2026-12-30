@@ -47,7 +47,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
-import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart'
@@ -373,32 +372,6 @@ class MinePopupResult {
   }
 }
 
-/// 「制卡后行为」（拍板台 8ldy3d8XFA，按模块存，见 [AfterMiningPopupAction]）。
-///
-/// 包住宿主的制卡回调：制卡**落地之后**（[MinePopupResult.accepted]）按 [action] 经
-/// [applyAfterMiningPopupAction] 处理——要关弹窗就（不续播时先 [dropPauseMark] 撤掉
-/// 「因查词暂停」的标记）调 [closeAll] 关栈，续不续播由关栈汇聚点按标记决定。必须等
-/// 结果回来再关，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子上下文要等排到才
-/// 被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，首个 await 之前
-/// 会同步跑完 [mine] 的同步前缀，BUG-2634 依赖的「宿主在首个 await 前读完 payload」
-/// 时序不变。[action] 每次现读，设置改了立即生效。
-Future<MinePopupResult> Function(Map<String, String> fields)
-closePopupAfterAcceptedMine(
-  Future<MinePopupResult> Function(Map<String, String> fields) mine, {
-  required AfterMiningPopupAction Function() action,
-  required VoidCallback dropPauseMark,
-  required VoidCallback closeAll,
-}) => (Map<String, String> fields) async {
-  final MinePopupResult result = await mine(fields);
-  if (!result.accepted) return result;
-  applyAfterMiningPopupAction(
-    action(),
-    dropPauseMark: dropPauseMark,
-    closeAll: closeAll,
-  );
-  return result;
-};
-
 /// TODO-896 症状②：Windows 桌面右键 Flutter 上下文菜单的动作枚举（替代被禁用的
 /// WebView2 原生菜单）。两项：查词（平移自原 WebView2 自定义项）+ 复制（自补，BUG-402）。
 enum _PopupContextMenuAction { search, copy }
@@ -719,6 +692,64 @@ final class PopupMiningBridge {
   /// 非空才在 popup 渲染这颗按钮（经 `window.advancedMiningEnabled`）；宿主只在制卡
   /// 模块开着时接线。参数语义见 [OpenAdvancedMiningCallback]。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
+
+  /// 每个会让卡落地的出口都包一层：结果被收下（[MinePopupResult.accepted] /
+  /// [QueuedOverwriteReply.accepted]）后调 [onAccepted]；取消、失败、重复与「只看不改」
+  /// 都不调。「制卡后行为」只从这里触发，出口之间不会各接各的——此前只有 [onMineEntry]
+  /// 接了，给已有卡的词再制一张走 [onMinedCardAction]，弹窗就不关（反馈 Pj1CjbIZel）。
+  /// 新增出口字段时构造参数是必填的，编译会要求在这里表态。
+  ///
+  /// 必须等结果回来再调，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子上下文要等
+  /// 排到才被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，首个
+  /// await 之前同步跑完宿主回调的同步前缀，BUG-2634 依赖的时序不变。
+  PopupMiningBridge notifyingAccepted(VoidCallback? onAccepted) {
+    if (onAccepted == null) return this;
+    Future<MinePopupResult> settle(Future<MinePopupResult> pending) async {
+      final MinePopupResult result = await pending;
+      if (result.accepted) onAccepted();
+      return result;
+    }
+
+    final Future<MinePopupResult> Function(Map<String, String> fields)? mine =
+        onMineEntry;
+    final Future<MinePopupResult> Function(
+      AnkiNoteHandle note,
+      Map<String, String> fields,
+    )?
+    update = onUpdateEntry;
+    final Future<MinePopupResult> Function(
+      Map<String, String> fields, {
+      bool openChooser,
+    })?
+    cardAction = onMinedCardAction;
+    final Future<QueuedOverwriteReply> Function(Map<String, String> fields)?
+    queueOverwrite = onQueueOverwrite;
+    return PopupMiningBridge(
+      onMineEntry: mine == null
+          ? null
+          : (Map<String, String> fields) => settle(mine(fields)),
+      onUpdateEntry: update == null
+          ? null
+          : (AnkiNoteHandle note, Map<String, String> fields) =>
+                settle(update(note, fields)),
+      onMinedCardAction: cardAction == null
+          ? null
+          : (Map<String, String> fields, {bool openChooser = false}) =>
+                settle(cardAction(fields, openChooser: openChooser)),
+      onQueueOverwrite: queueOverwrite == null
+          ? null
+          : (Map<String, String> fields) async {
+              final QueuedOverwriteReply reply = await queueOverwrite(fields);
+              if (reply.accepted) onAccepted();
+              return reply;
+            },
+      isSessionOnScreen: isSessionOnScreen,
+      onDuplicateCheck: onDuplicateCheck,
+      onOverwriteTargetNoteId: onOverwriteTargetNoteId,
+      onOpenInAnki: onOpenInAnki,
+      onOpenAdvancedMining: onOpenAdvancedMining,
+    );
+  }
 }
 
 /// 收藏与初始状态查询。

@@ -110,22 +110,19 @@ Future<Map<String, Object?>> runExternalReaderImportFromCli(
         ..detail['file'] = path
         ..detail['preview'] = previewJson
         ..report(phase: 'importing', progress: 0);
-      await setScreenWakelock(enable: true, source: 'external reader import');
       final ExternalReaderImportReport report;
       try {
-        report = await service.run(
-          backup,
-          onProgress: (int done, int total, String title) {
-            task.report(progress: total == 0 ? null : done / total);
-            if (title.isNotEmpty) task.detail['current'] = title;
-          },
-          isCancelled: () => cancelRequested,
+        report = await keepScreenAwakeWhile(
+          () => service.run(
+            backup,
+            onProgress: (int done, int total, String title) {
+              task.report(progress: total == 0 ? null : done / total);
+              if (title.isNotEmpty) task.detail['current'] = title;
+            },
+            isCancelled: () => cancelRequested,
+          ),
         );
       } finally {
-        await setScreenWakelock(
-          enable: false,
-          source: 'external reader import',
-        );
         invalidateLibraryAfterExternalReaderImport(ref);
       }
       final Map<String, Object?> result = <String, Object?>{
@@ -279,24 +276,25 @@ class _ExternalReaderImportPageState
       _progressValue = 0;
       _progressLabel = null;
     });
-    await setScreenWakelock(enable: true, source: 'external reader import');
     try {
-      final ExternalReaderImportReport report = await _service.run(
-        backup,
-        onProgress: (int done, int total, String title) {
-          if (!mounted) return;
-          setState(() {
-            _progressValue = total == 0 ? null : done / total;
-            _progressLabel = title.isEmpty
-                ? null
-                : t.external_import_book_running(
-                    current: done + 1,
-                    total: total,
-                    title: title,
-                  );
-          });
-        },
-        isCancelled: () => _cancelRequested,
+      final ExternalReaderImportReport report = await keepScreenAwakeWhile(
+        () => _service.run(
+          backup,
+          onProgress: (int done, int total, String title) {
+            if (!mounted) return;
+            setState(() {
+              _progressValue = total == 0 ? null : done / total;
+              _progressLabel = title.isEmpty
+                  ? null
+                  : t.external_import_book_running(
+                      current: done + 1,
+                      total: total,
+                      title: title,
+                    );
+            });
+          },
+          isCancelled: () => _cancelRequested,
+        ),
       );
       if (!mounted) return;
       setState(() {
@@ -309,7 +307,6 @@ class _ExternalReaderImportPageState
       if (!mounted) return;
       setState(() => _error = '$e');
     } finally {
-      await setScreenWakelock(enable: false, source: 'external reader import');
       // 移动端系统选择器把整份备份拷进了缓存：用完即清，免得几个 GB 常驻。
       if (Platform.isAndroid || Platform.isIOS) {
         await FilePicker.platform.clearTemporaryFiles();

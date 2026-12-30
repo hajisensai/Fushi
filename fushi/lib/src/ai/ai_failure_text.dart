@@ -33,6 +33,8 @@ String aiFailureText(String code) {
     'context_overflow' => t.ai_error_context_overflow,
     // `kAiReasoningUnsupportedCode`：端点 / 模型不收推理档位（BUG-5468）。
     'reasoning_unsupported' => t.ai_error_reasoning_unsupported,
+    // `kAiReasoningConflictCode`：没发推理字段，服务端却因模型自带的推理拒绝。
+    'reasoning_conflict' => t.ai_error_reasoning_conflict,
     // `kAiTranscriptionUnsupportedProtocol`：云端转录只认 OpenAI 兼容协议。
     'unsupported_protocol' => t.ai_error_unsupported_protocol,
     // 「互联主机」提供商（`ai_relay.dart` 的 `kAiRelay*`）。

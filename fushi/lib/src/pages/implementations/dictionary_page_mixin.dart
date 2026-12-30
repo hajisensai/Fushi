@@ -45,8 +45,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         DictionaryPopupWebViewState,
         OpenAdvancedMiningCallback,
         PopupSentenceBridge,
-        QueuedOverwriteReply,
-        closePopupAfterAcceptedMine;
+        QueuedOverwriteReply;
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
@@ -1759,17 +1758,16 @@ mixin DictionaryPageMixin {
           refineSource: entry.refineSource,
           // 制卡四个出口都先过 [miningFieldsForLayer]：宿主按层补上它知道的上下文
           // （主窗查词宿主补出自那一行原文的例句，反馈 1Mwaro8UTC）。
-          onMineEntry: closePopupAfterAcceptedMine(
-            (Map<String, String> fields) =>
-                onMineEntry(miningFieldsForLayer(index, controller, fields)),
-            action: () => afterMiningPopupAction,
-            dropPauseMark: () {
-              if (mounted) dropLookupPauseMark();
-            },
-            closeAll: () {
-              if (mounted) onPop(0);
-            },
-          ),
+          onMineEntry: (Map<String, String> fields) =>
+              onMineEntry(miningFieldsForLayer(index, controller, fields)),
+          onMineAccepted: () {
+            if (!mounted) return;
+            applyAfterMiningPopupAction(
+              afterMiningPopupAction,
+              dropPauseMark: dropLookupPauseMark,
+              closeAll: () => onPop(0),
+            );
+          },
           onUpdateEntry: (AnkiNoteHandle note, Map<String, String> fields) =>
               onUpdateEntry(
                 note,

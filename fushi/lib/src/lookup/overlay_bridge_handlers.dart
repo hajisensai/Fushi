@@ -430,6 +430,7 @@ bool maybeHandleOverlayDeferredBridge({
           resolveBridge(retryBridgeId, <String, Object?>{'accepted': accepted}),
         );
       }
+      if (accepted) _notifyMineAccepted(onMineAccepted);
       return true;
     case PopupBridge.updateEntry:
       unawaited(
@@ -442,6 +443,7 @@ bool maybeHandleOverlayDeferredBridge({
           isOriginOnScreen,
           sentenceAudio,
           preMineSentenceEditor,
+          onMineAccepted,
         ),
       );
       return true;
@@ -829,8 +831,7 @@ Future<void> _handleMineBridge(
         ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
       }
     }
-    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
-    // 之后——按钮先翻成已制，再关窗。
+    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。
     if (reply['ankiConnect'] == true || reply['queued'] == true) {
       final Map<String, String>? accepted = minedFields;
       if (accepted != null) {
@@ -844,16 +845,18 @@ Future<void> _handleMineBridge(
             : const MinePopupResult.queued();
         onLookupMined?.call(result.lookupMinedCard(accepted)!);
       }
-      try {
-        onMineAccepted?.call();
-      } catch (error, stack) {
-        ErrorLogService.instance.log(
-          'overlay.mine.afterAccepted',
-          error,
-          stack,
-        );
-      }
+      _notifyMineAccepted(onMineAccepted);
     }
+  }
+}
+
+/// 卡被收下后交宿主按「制卡后行为」处理弹窗。应用外的每个制卡出口（新制 / 覆写 / 后台
+/// 写卡失败后重写）都经这里，回包之后调——按钮先翻成已制，再关窗。
+void _notifyMineAccepted(VoidCallback? onMineAccepted) {
+  try {
+    onMineAccepted?.call();
+  } catch (error, stack) {
+    ErrorLogService.instance.log('overlay.mine.afterAccepted', error, stack);
   }
 }
 
@@ -1448,6 +1451,7 @@ Future<void> _handleUpdateBridge(
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  VoidCallback? onMineAccepted,
 ) async {
   final int? id = _bridgeIdOf(message);
   Map<String, Object?> reply = const <String, Object?>{
@@ -1515,6 +1519,9 @@ Future<void> _handleUpdateBridge(
   if (id != null) {
     glog('update: updateEntry -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
+  }
+  if (reply['ankiConnect'] == true || reply['queued'] == true) {
+    _notifyMineAccepted(onMineAccepted);
   }
 }
 

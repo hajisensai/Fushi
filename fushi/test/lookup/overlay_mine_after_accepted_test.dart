@@ -22,16 +22,26 @@ class _UntouchedModel implements AppModel {
       throw StateError('AppModel.${invocation.memberName} touched');
 }
 
-Future<int> _mine(Map<String, Object?> handled) async {
+Future<int> _mine(
+  Map<String, Object?> handled, {
+  bool overwrite = false,
+}) async {
   int accepted = 0;
+  const Map<String, String> fields = <String, String>{
+    'expression': '猫',
+    'sentence': 's',
+  };
   final Completer<Object?> replied = Completer<Object?>();
   maybeHandleOverlayDeferredBridge(
     model: _UntouchedModel(),
-    handler: PopupBridge.mineEntry,
+    handler: overwrite ? PopupBridge.updateEntry : PopupBridge.mineEntry,
     message: <String, Object?>{
       '__bridgeId': 1,
       'args': <Object?>[
-        <String, String>{'expression': '猫', 'sentence': 's'},
+        if (overwrite)
+          <String, Object?>{'noteId': 7, 'fields': fields}
+        else
+          fields,
       ],
     },
     resolveBridge: (int id, Object? value) async => replied.complete(value),
@@ -137,6 +147,38 @@ void main() {
         );
       }
     });
+  });
+
+  // 反馈 Pj1CjbIZel：给已有卡的词覆写也是把卡收下，和新制同一个制卡后行为。
+  test('覆写已有卡收下 -> 触发；失败 / 取消 -> 不触发', () async {
+    expect(
+      await _mine(<String, Object?>{
+        'ankiConnect': true,
+        'noteId': 7,
+      }, overwrite: true),
+      1,
+    );
+    expect(
+      await _mine(<String, Object?>{
+        'ankiConnect': false,
+        'queued': true,
+      }, overwrite: true),
+      1,
+    );
+    expect(
+      await _mine(<String, Object?>{
+        'ankiConnect': false,
+        'noteId': null,
+      }, overwrite: true),
+      0,
+    );
+    expect(
+      await _mine(<String, Object?>{
+        'ankiConnect': false,
+        'cancelled': true,
+      }, overwrite: true),
+      0,
+    );
   });
 
   test('失败 -> 不触发', () async {

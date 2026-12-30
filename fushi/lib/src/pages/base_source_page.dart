@@ -1385,17 +1385,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 说明为什么没反应——[DictionaryPopupLayer.onMineEntry] 是必填参数，
         // popup.js 也无条件渲染这颗 + 按钮，所以此处只能落到「可点 + 反馈」这一档。
         onMineEntry: cardCreationEnabled
-            ? closePopupAfterAcceptedMine(
-                onMineFromPopup,
-                action: () => afterMiningPopupAction,
-                dropPauseMark: () {
-                  if (mounted) dropLookupPauseMark();
-                },
-                closeAll: () {
-                  if (mounted) clearDictionaryResult();
-                },
-              )
+            ? onMineFromPopup
             : _mineBlockedByModuleGate,
+        onMineAccepted: () {
+          if (!mounted) return;
+          applyAfterMiningPopupAction(
+            afterMiningPopupAction,
+            dropPauseMark: dropLookupPauseMark,
+            closeAll: clearDictionaryResult,
+          );
+        },
         onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
         // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
         isSessionOnScreen: () => _popup.isEntryOnScreen(item),

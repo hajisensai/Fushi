@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -1356,6 +1357,18 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                   withFallbackMiningSentence(fields, entry.contextSentence),
                   (Map<String, String> edited) => onUpdateEntry(note, edited),
                 ),
+      // 「制卡后行为」听查词那一行（[lookupHostModule]）。伴屏里嵌着的是常驻面板，没有
+      // 弹窗可关，不接。
+      onMineAccepted: widget.embedded
+          ? null
+          : () {
+              if (!mounted || !_popup.isEntryOnScreen(entry)) return;
+              applyAfterMiningPopupAction(
+                afterMiningPopupAction,
+                dropPauseMark: dropLookupPauseMark,
+                closeAll: () => unawaited(_close()),
+              );
+            },
       // 反馈 uEnwXmBIR0：应用外查词窗给「编辑例句后制卡」（编辑框就在本窗口弹）。
       preMineSentenceEdit: true,
       // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。

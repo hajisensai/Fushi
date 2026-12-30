@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show copyFileToDisk;
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -302,7 +303,7 @@ class FeedbackPendingStore {
     try {
       await source.rename(f.path);
     } on FileSystemException {
-      await source.copy(f.path);
+      await copyFileToDisk(source, f.path);
       try {
         await source.delete();
       } on FileSystemException {

@@ -16,6 +16,7 @@ import 'package:flutter/widgets.dart' show BuildContext, View, WidgetsBinding;
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show WebVideoPlaybackState;
 import 'package:fushi/src/media/video/web_video_hosting.dart';
+import 'package:fushi/src/utils/misc/view_display.dart';
 
 /// 用户手动选过的播放方式，按站点（JSON 对象 `{站点键: WebVideoHosting.name}`）。
 const String kWebVideoHostingManualBySitePrefKey =
@@ -162,12 +163,7 @@ double webVideoDisplayHeightPx(BuildContext context) {
   final FlutterView? view =
       View.maybeOf(context) ??
       WidgetsBinding.instance.platformDispatcher.implicitView;
-  if (view == null) return 0;
-  try {
-    return view.display.size.height;
-  } on Object {
-    return 0;
-  }
+  return view == null ? 0 : displaySizeOfView(view).height;
 }
 
 /// 把探针的结论写回按站点的实测偏好（不需要写时什么都不做）。

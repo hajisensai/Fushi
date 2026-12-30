@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
+        copyFileToDisk,
         legacyHibikiDatabaseFileName,
         scratchRootDirectory,
         scratchSessionDirectory,
@@ -1748,7 +1749,7 @@ class AppPaths {
           await legacy.rename(target.path);
         } on FileSystemException {
           // 跨卷（自定义 Documents 重定向到别的盘）rename 不成：复制后删源。
-          await legacy.copy(target.path);
+          await copyFileToDisk(legacy, target.path);
           await legacy.delete();
         }
       } catch (e) {

@@ -503,7 +503,7 @@ class MangaImporter {
       await src.rename(dest.path);
     } on FileSystemException catch (e) {
       if (!_isCrossDevice(e)) rethrow;
-      await src.copy(dest.path);
+      await copyFileToDisk(src, dest.path);
       await src.delete();
     }
   }
