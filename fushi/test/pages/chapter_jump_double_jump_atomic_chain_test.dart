@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 
-import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-615 / TODO-1309 ② 源码守卫：跨章「精确跳转」双跳（首跳只到章节）。
 ///
@@ -14,25 +14,16 @@ import 'reader_fushi_page_source_corpus.dart';
 ///
 /// 谁把跨章跳转退回两段式（滞后抢发 / `!ok` 早退 / 不烘 progress / 不在 settle 后应用），红。
 void main() {
-  late String source;
+  late DartSource reader;
 
   setUpAll(() {
-    source = readReaderPageSource();
+    reader = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    );
   });
 
-  String slice(String from, String to) {
-    final int a = source.indexOf(from);
-    expect(a, isNonNegative, reason: '找不到锚点：$from');
-    final int b = source.indexOf(to, a + from.length);
-    expect(b, greaterThan(a), reason: '找不到结束锚点：$to（起点 $from）');
-    return source.substring(a, b);
-  }
-
   test('_navigateToChapterAndWait 收 progress + preciseLocateJs 并全部转发', () {
-    final String body = slice(
-      'Future<bool> _navigateToChapterAndWait(',
-      'return success && _currentChapter == resolvedChapter;',
-    );
+    final String body = reader.declarationCode('_navigateToChapterAndWait');
     expect(
       body,
       contains('double progress = 0.0,'),
@@ -72,7 +63,7 @@ void main() {
   });
 
   test('_beginNavigation 在 loadUrl 前清旧 pending 并绑定本次代际', () {
-    final String body = slice('void _beginNavigation({', '_rebuild(() {});');
+    final String body = reader.declarationCode('_beginNavigation');
     expect(
       body,
       contains('_preciseLocateQueue.clear();'),
@@ -99,10 +90,7 @@ void main() {
       reason: '绑定的必须是位置机递增之后的代际',
     );
 
-    final String navigate = slice(
-      'Future<bool> _navigateToChapter(',
-      'Future<bool> _navigateToChapterAndWait(',
-    );
+    final String navigate = reader.bodyCode('_navigateToChapter');
     final int beginIdx = navigate.indexOf('_beginNavigation(');
     final int loadIdx = navigate.indexOf('await _loadChapterDirectly(index);');
     expect(beginIdx, isNonNegative);
@@ -119,10 +107,7 @@ void main() {
   });
 
   test('_applyPendingPreciseLocate 有代际守卫且消费一次', () {
-    final String body = slice(
-      'Future<void> _applyPendingPreciseLocate() async {',
-      'debugPrint(\'[ReaderFushi] _applyPendingPreciseLocate failed',
-    );
+    final String body = reader.bodyCode('_applyPendingPreciseLocate');
     expect(
       body,
       contains('_preciseLocateQueue.consume('),
@@ -141,7 +126,10 @@ void main() {
   });
 
   test('dispose 立即中止导航等待并清除 pending', () {
-    final String body = slice('void dispose() {', 'super.dispose();');
+    final String body = reader.bodyCode(
+      'dispose',
+      owner: '_ReaderFushiPageState',
+    );
     expect(
       body,
       contains('_abandonNavigation(RestoreAbandonCause.disposed);'),
@@ -149,7 +137,7 @@ void main() {
     );
     // 销毁也是位置机的一个失败结局：RestoreFailed → _onRestoreFailed →
     // _unwindNavigation（放行等待方 + 清 pending）。
-    final String unwind = slice('void _unwindNavigation() {', '\n  }\n');
+    final String unwind = reader.bodyCode('_unwindNavigation');
     expect(unwind, contains('_preciseLocateQueue.clear();'));
     expect(unwind, contains('completer.complete(false);'));
   });
@@ -158,10 +146,7 @@ void main() {
     '_onRestoreComplete 在 settle 之后应用 pending（分派互斥：非连续直接 / 连续走 reanchor）',
     () {
       // 非连续（分页/VN）：章节 restore 完成即已分页 snap，直接应用。
-      final String restore = slice(
-        'void _onRestoreComplete({required bool revealed}) {',
-        '_startProgressPoll();',
-      );
+      final String restore = reader.bodyCode('_onRestoreComplete');
       final int reanchorIdx = restore.indexOf(
         '_reanchorContinuousAfterRestore();',
       );
@@ -182,9 +167,11 @@ void main() {
       );
 
       // 连续：reanchor commit 清旗 + 打 B-3 settle 窗之后才应用（onAfterCommit），先应用再补刷。
-      final String onAfter = slice(
-        'onAfterCommit: () async {',
-        'await _refreshProgress();',
+      final String onAfter = reader.code(
+        namedArgumentIn(
+          reader.body('_reanchorContinuousAfterRestore'),
+          'onAfterCommit',
+        ),
       );
       expect(
         onAfter,
@@ -196,10 +183,7 @@ void main() {
 
   test('onSearchJump 按 logical chapter + DOM ready 分流，跨章排队且同章在飞最后写胜出', () {
     // BUG-2596 起搜索跳转从内联闭包抽成 _jumpToSearchResult（歌词模式不接线）。
-    final String body = slice(
-      'Future<void> _jumpToSearchResult(',
-      'Future<void> _jumpToFavoriteSentence(',
-    );
+    final String body = reader.bodyCode('_jumpToSearchResult');
     // 跨章必须把定位排进导航链（preciseLocateJs），而不是导航后抢发。
     expect(body, contains('preciseLocateJs:'), reason: '跨章搜索定位必须排进导航的原子恢复链');
     expect(
@@ -246,10 +230,7 @@ void main() {
     // 结束锚点原来是 _ReaderGalleryPage，BUG-2166 批把它抽去了
     // lib/src/reader/reader_gallery_page.dart（不在本语料里），锚点永久失效。
     // 换成语料内紧随其后的下一个方法，切片反而更紧、负向断言只会更严。
-    final String fav = slice(
-      'Future<void> _jumpToFavoriteSentence(FavoriteSentence fav) async {',
-      'String? _favoritePositionLabel(FavoriteSentence fav) {',
-    );
+    final String fav = reader.bodyCode('_jumpToFavoriteSentence');
     expect(
       fav,
       contains('_navigateToChapterAndWait('),
@@ -278,10 +259,7 @@ void main() {
       reason: '收藏同章分支保留一条 restoreToCharOffset 直接锚',
     );
 
-    final String charJump = slice(
-      'Future<void> _jumpToGlobalCharOffset(',
-      'final class _ReaderPositionHost',
-    );
+    final String charJump = reader.bodyCode('_jumpToGlobalCharOffset');
     expect(
       charJump,
       contains('_navigateToChapterAndWait('),

@@ -1,18 +1,8 @@
 # 按文本锚切片（substring 的右边界来自 indexOf / lastIndexOf 文本查找）的存量，只减不增。
 # 守卫：test/build/literal_slice_ratchet_guard_test.dart（BUG-5876）。格式：<相对 fushi/ 的路径>\t<处数>
-test/build/ios_store_compliance_guard_test.dart	4
-test/build/multiplatform_pr_gating_guard_test.dart	1
-test/build/popup_m3e_tokens_parity_guard_test.dart	1
-test/build/windows_installer_launch_gate_guard_test.dart	1
-test/helpers/reader_engine_sources.dart	2
-test/helpers/reader_js_event_source.dart	1
-test/helpers/scratch_root_reach.dart	1
-test/helpers/source_guard.dart	2
-test/helpers/storage_derivation_scan.dart	1
-test/helpers/web_ctl_fakes.dart	1
+test/helpers/source_guard.dart	1
 test/media/manga/online/mokuro_moe_catalog_page_header_guard_test.dart	1
 test/media/novel/web/web_novel_library_isolate_guard_test.dart	1
-test/media/video/audio_energy_probe_file_channel_test.dart	1
 test/media/video/video_chapter_markers_test.dart	1
 test/media/video/video_chapter_test.dart	1
 test/media/video/video_hdr_output_test.dart	1
@@ -22,18 +12,13 @@ test/mining/remote_mine_fields_media_ready_test.dart	1
 test/mining/remote_mining_bilibili_branch_guard_test.dart	1
 test/mining/remote_mining_image_mode_test.dart	1
 test/mining/video_mine_delegate_guard_test.dart	3
-test/model_assets/model_asset_provisioning_guard_test.dart	2
 test/pages/anki_deck_refresh_label_todo400_test.dart	1
 test/pages/anki_overwrite_scope_wiring_static_test.dart	1
-test/pages/chapter_jump_double_jump_atomic_chain_test.dart	1
-test/pages/context_menu_ui_scale_guard_test.dart	1
 test/pages/home_continue_compose_test.dart	2
-test/pages/home_dashboard_page_test.dart	1
 test/pages/home_nav_peek_mirrors_page_test.dart	1
 test/pages/home_nav_peek_music_nsfw_test.dart	1
 test/pages/home_periodic_sync_static_test.dart	1
 test/pages/home_shell_tab_static_test.dart	1
-test/pages/manga_fushi_page_online_chapter_test.dart	1
 test/pages/popup_topbar_no_overlap_guard_test.dart	3
 test/pages/popup_topbar_uniform_size_test.dart	1
 test/pages/reader_popup_focus_static_test.dart	1
@@ -67,8 +52,5 @@ test/pages/video_subtitle_loading_overlay_guard_test.dart	2
 test/pages/video_subtitle_pick_origin_guard_test.dart	1
 test/pages/video_subtitle_resize_handle_cursor_guard_test.dart	2
 test/pages/video_wheel_volume_guard_test.dart	1
-test/reader/reader_selection_favorite_menu_guard_test.dart	1
-test/reader/reader_selection_overlay_lifecycle_guard_test.dart	5
-test/reader/sentence_audio_cue_mapping_drift_test.dart	1
 test/utils/background_keyed_derivation_test.dart	1
 test/utils/collection_exporter_platform_guard_test.dart	1

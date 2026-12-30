@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-4028 回归守卫：安装器替换安装目录期间，新启动的 fushi.exe 必须立即退出。
 ///
 /// 现场（反馈 umcyzpaebn）：旧实例为更新退出后，安装器的清场（`InitializeSetup` 关实例、
@@ -25,13 +27,14 @@ void main() {
     runner = runnerFile.readAsStringSync();
   });
 
-  /// [source] 里从 [start] 起到 [end]（不含）的切片；锚不到就 fail。
-  String slice(String source, String start, String end) {
-    final int from = source.indexOf(start);
-    expect(from, greaterThanOrEqualTo(0), reason: '锚不到 `$start`');
-    final int to = source.indexOf(end, from + start.length);
-    expect(to, greaterThan(from), reason: '锚不到终点 `$end`');
-    return source.substring(from, to);
+  /// Inno Pascal 过程/函数体（从签名行到缩进为 0 的 `end;`）。
+  String pascalRoutine(String source, String signature) {
+    final List<String> lines = source.replaceAll('\r\n', '\n').split('\n');
+    final int start = lines.indexWhere((String l) => l.startsWith(signature));
+    expect(start, greaterThanOrEqualTo(0), reason: '锚不到 `$signature`');
+    final int end = lines.indexWhere((String l) => l == 'end;', start + 1);
+    expect(end, greaterThan(start), reason: '锚不到 `$signature` 对应的 `end;`');
+    return lines.sublist(start, end + 1).join('\n');
   }
 
   test('安装器与 runner 用同一个门名', () {
@@ -47,10 +50,9 @@ void main() {
   });
 
   test('PrepareToInstall 先建门、再清场', () {
-    final String body = slice(
+    final String body = pascalRoutine(
       iss,
       'function PrepareToInstall(var NeedsRestart: Boolean): String;',
-      '\nend;',
     );
     final int gate = body.indexOf('OpenFushiInstallGate();');
     final int sweep = body.indexOf('KillProcessesUnderDir(');
@@ -58,16 +60,15 @@ void main() {
     expect(sweep, greaterThan(0));
     expect(gate, lessThan(sweep), reason: '门晚于清场建 = 清场与建门之间启动的实例两头都漏');
     expect(
-      slice(iss, 'procedure OpenFushiInstallGate();', '\nend;'),
+      pascalRoutine(iss, 'procedure OpenFushiInstallGate();'),
       contains('CreateMutexW(0, False, FushiInstallGateMutexName)'),
     );
   });
 
   test('全部文件落地（ssPostInstall）后放门，[Run] 拉起的新版不被挡', () {
-    final String body = slice(
+    final String body = pascalRoutine(
       iss,
       'procedure CurStepChanged(CurStep: TSetupStep);',
-      '\nend;',
     );
     final int postInstall = body.indexOf('if CurStep <> ssPostInstall then');
     final int close = body.indexOf('CloseFushiInstallGate();');
@@ -81,11 +82,11 @@ void main() {
   });
 
   test('runner 启动第一步与等完旧实例后各看一次门，门在就立即退出', () {
-    final String main = slice(
-      runner,
-      'int APIENTRY wWinMain(',
+    final String main = methodBody(runner, 'int APIENTRY wWinMain(');
+    final int webviewSetup = main.indexOf(
       'EnsureWritableWebView2UserDataFolder();',
     );
+    expect(webviewSetup, greaterThan(0));
     final int firstCheck = main.indexOf(
       'if (!test_runner && InstallInProgress()) {',
     );
@@ -99,6 +100,11 @@ void main() {
     expect(firstCheck, greaterThan(0), reason: '启动第一步必须看门');
     expect(firstCheck, lessThan(mutex), reason: '门要在抢单实例互斥量之前判');
     expect(secondCheck, greaterThan(handoff), reason: '等完退出中的旧实例后、建引擎前必须再看一次门');
+    expect(
+      secondCheck,
+      lessThan(webviewSetup),
+      reason: '第二次看门必须在建 WebView2 / 引擎之前',
+    );
     for (final int at in <int>[firstCheck, secondCheck]) {
       final String branch = main.substring(at, at + 200);
       expect(branch, contains('return EXIT_SUCCESS;'), reason: '门在就立即退出');
@@ -111,7 +117,7 @@ void main() {
   });
 
   test('提权安装建的门对普通权限进程是「拒绝访问」，同样算门在', () {
-    final String probe = slice(runner, 'bool InstallInProgress() {', '\n}\n');
+    final String probe = methodBody(runner, 'bool InstallInProgress() {');
     expect(
       probe,
       contains('OpenMutexW(SYNCHRONIZE, FALSE, kInstallInProgressMutex)'),

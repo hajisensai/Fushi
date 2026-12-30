@@ -86,8 +86,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/helpers/fake_video_subtitle.dart': 1,
   'test/helpers/motion_gate_scan.dart': 1,
-  'test/helpers/reader_js_event_source.dart': 2,
-  'test/helpers/scratch_root_reach.dart': 1,
   'test/helpers/storage_derivation_scan.dart': 17,
   'test/i18n/ja_appearance_nav_peek_localization_guard_test.dart': 1,
   'test/i18n/onboarding_localization_guard_test.dart': 2,
@@ -138,7 +136,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
   'test/media/video/youtube_range_relay_test.dart': 1,
   'test/mining/offline_installer_guard.dart': 1,
-  'test/model_assets/model_asset_provisioning_guard_test.dart': 5,
   'test/models/ai_module_gate_guard_test.dart': 2,
   'test/models/download_start_generation_guard_test.dart': 2,
   'test/native/macos_global_lookup_overlay_guard_static_test.dart': 1,

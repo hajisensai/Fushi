@@ -1,6 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-854：阅读器选区菜单补「收藏」守卫。
 ///
@@ -16,29 +17,30 @@ import 'package:test/test.dart';
 ///
 /// 真机触屏 WebView 才能跑真手势 + 菜单，故用 Dart 源码扫描钉死契约（与既有
 /// reader_mobile_selection_export_menu_guard 同法）。
-String _between(String src, String startMarker, String endMarker) {
-  final int start = src.indexOf(startMarker);
-  final int end = src.indexOf(endMarker, start + startMarker.length);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-  expect(end, greaterThan(start), reason: '找不到 $endMarker（在 $startMarker 之后）');
-  return src.substring(start, end);
+String _favoriteCaseBody(DartSource src, FunctionBody method) {
+  final SwitchMember branch = nodesOf<SwitchMember>(method).singleWhere((
+    SwitchMember m,
+  ) {
+    final String head = src.code(m).trimLeft();
+    return head.startsWith("case 'favorite':");
+  });
+  return src.code(branch);
 }
 
 void main() {
-  final String chrome = File(
+  final DartSource chrome = DartSource.file(
     'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
-  ).readAsStringSync();
+  );
 
-  String selectionMenuBody() => _between(
-    chrome,
-    'Future<void> _handleSelectionMenu(',
-    'Future<void> _clearReaderAppSelection(',
-  );
-  String desktopMenuBody() => _between(
-    chrome,
-    'Future<void> _showReaderTextContextMenu(',
-    'Future<void> _handleSelectionMenu(',
-  );
+  String selectionMenuBody() {
+    final String handle = chrome.bodyCode('_handleSelectionMenu');
+    expect(handle, contains('builder: _buildSelectionActionBar'));
+    final String bar = chrome.bodyCode('_buildSelectionActionBar');
+    expect(bar, contains('_runSelectionAction'));
+    return '$handle\n$bar\n${chrome.bodyCode('_runSelectionAction')}';
+  }
+
+  String desktopMenuBody() => chrome.bodyCode('_showReaderTextContextMenu');
 
   group('① 手机拖选菜单补「收藏」（自绘选区，无原生选区）', () {
     test('菜单项含 favorite + 复用 action_favorite i18n key', () {
@@ -56,10 +58,9 @@ void main() {
 
     test('switch favorite 分支直接消费自绘选区 payload', () {
       // 折叠空白，容忍 dart format 把长调用换行折行（断言不依赖具体换行）。
-      final String body = _between(
-        selectionMenuBody(),
-        "case 'favorite':",
-        "case 'export':",
+      final String body = _favoriteCaseBody(
+        chrome,
+        chrome.body('_runSelectionAction'),
       ).replaceAll(RegExp(r'\s+'), ' ');
       expect(body, contains("case 'favorite':"));
       expect(
@@ -102,10 +103,9 @@ void main() {
         lessThan(body.indexOf('await showFushiContextMenu<String>(')),
         reason: '菜单抢焦点前必须快照原生拖选范围',
       );
-      final String favorite = _between(
-        body,
-        "case 'favorite':",
-        "case 'export':",
+      final String favorite = _favoriteCaseBody(
+        chrome,
+        chrome.body('_showReaderTextContextMenu'),
       );
       expect(favorite, contains('selection: favoriteSelection'));
       expect(

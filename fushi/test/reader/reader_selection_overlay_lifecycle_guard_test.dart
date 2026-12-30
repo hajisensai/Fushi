@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/reader_js_event_source.dart';
+import '../helpers/source_guard.dart';
 
 // BUG-3049: route/bridge wiring guard. Actual DOM geometry and Android platform
 // composition still require the device matrix; a source guard is not a UI test.
@@ -19,44 +21,47 @@ void main() {
     engine: const <String>['install', 'wheel_paged'],
   );
 
+  final DartSource chromeSrc = DartSource(chrome);
   for (final (String, String) route in <(String, String)>[
-    ('Future<void> _presentSideSheet(', 'showReaderSettingsSideDialog'),
-    ('Future<void> _presentSideSheet(', 'showReaderSideSheet'),
-    ('Future<void> _openGallery(', 'Navigator.push'),
-    ('Future<void> _openImageViewer(', 'Navigator.push'),
-    ('Future<void> _openStatisticsCenter(', 'Navigator.of'),
+    ('_presentSideSheet', 'showReaderSettingsSideDialog'),
+    ('_presentSideSheet', 'showReaderSideSheet'),
+    ('_openGallery', 'Navigator.push'),
+    ('_openImageViewer', 'Navigator.push'),
+    ('_openStatisticsCenter', 'Navigator.of'),
   ]) {
     test('${route.$1} clears selection before ${route.$2}', () {
-      final String body = maskComments(methodBody(chrome, route.$1));
+      final String body = chromeSrc.bodyCode(route.$1);
       final int clear = body.indexOf('await _clearReaderAppSelection();');
       final int present = body.indexOf(route.$2);
+      final int mountedGuard = body.indexOf('if (!mounted) return;', clear);
       expect(clear, greaterThanOrEqualTo(0));
       expect(present, greaterThan(clear));
-      expect(body.substring(clear, present), contains('if (!mounted) return;'));
+      expect(
+        mountedGuard,
+        inInclusiveRange(clear, present),
+        reason: '清选区 await 后、弹出 ${route.$2} 前必须检查 if (!mounted) return;',
+      );
     });
   }
 
   test('late selection menu is rejected while a covering route owns input', () {
-    final String body = maskComments(
-      methodBody(chrome, 'Future<void> _handleSelectionMenu('),
-    );
+    final FunctionBody fn = chromeSrc.body('_handleSelectionMenu');
+    final String body = chromeSrc.code(fn);
     expect(body, contains('ModalRoute.of(context)'));
     // 四个拒绝条件是同一个 if 的析取（格式化可能把它折成多行，钉去空白后的整条件）。
-    expect(
-      compactCode(body),
-      contains(
-        'if(_panel.sideSheetOpen||_panel.sessionOpen||_studyClock.modalHeld||'
-        '(owner!=null&&!owner.isCurrent)){',
-      ),
+    final IfStatement guardIf = nodesOf<IfStatement>(fn).singleWhere(
+      (IfStatement stmt) =>
+          compactCode(chromeSrc.code(stmt.expression)) ==
+          '_panel.sideSheetOpen||_panel.sessionOpen||_studyClock.modalHeld||'
+              '(owner!=null&&!owner.isCurrent)',
     );
-    final int guard = body.indexOf('!owner.isCurrent');
-    final int insert = body.indexOf('_selection.showActionBar(');
-    expect(guard, lessThan(insert));
+    final String guardThen = chromeSrc.code(guardIf.thenStatement);
+    expect(guardThen, contains('await _clearReaderAppSelection();'));
+    expect(nodesOf<ReturnStatement>(guardIf.thenStatement), isNotEmpty);
     expect(
-      body.substring(guard, insert),
-      contains('await _clearReaderAppSelection();'),
+      guardIf.end,
+      lessThan(callsNamed(fn, 'showActionBar').single.offset),
     );
-    expect(body.substring(guard, insert), contains('return;'));
   });
 
   test(
@@ -112,12 +117,17 @@ void main() {
     final int lock = boundary.indexOf('_modalDepth++');
     final int clear = boundary.indexOf('await _beforeCover();');
     final int show = boundary.indexOf('return await body();');
+    final int mountedGuard = boundary.indexOf(
+      'if (!_isMounted()) return null;',
+      clear,
+    );
     expect(lock, greaterThanOrEqualTo(0));
     expect(clear, greaterThan(lock));
     expect(show, greaterThan(clear));
     expect(
-      boundary.substring(clear, show),
-      contains('if (!_isMounted()) return null;'),
+      mountedGuard,
+      inInclusiveRange(clear, show),
+      reason: 'await _beforeCover() 后、body() 前必须检查 mounted',
     );
     expect(boundary, contains('finally'));
     expect(boundary, contains('_modalDepth--;'));
@@ -229,9 +239,10 @@ void main() {
       greaterThan(send),
       reason: 'handlesBoxes 必须紧跟同一段 payload 装配，不散落他处',
     );
-    final String boxes = scripts.substring(
-      scripts.indexOf('selectionHandlesBoxes: function('),
-      scripts.indexOf('showSelectionHandles: function('),
+    final String boxes = methodBody(
+      scripts,
+      'selectionHandlesBoxes: function(',
+      lexicon: SourceLexicon.js,
     );
     expect(boxes, contains('getBoundingClientRect()'));
     expect(boxes, contains('boxes.push('));
