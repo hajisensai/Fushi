@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checksOf, describe, IDLE_LIMIT_MS, isTrusted, newOnDevelop, onRed, OWNERS, redNow, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, newOnDevelop, onRed, OWNERS, redNow, resolveTarget, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
 
 test('recognizes what a command sent to GitHub', () => {
   const one = (command, output = '') => targetsOf(command, output, CWD);
-  assert.deepEqual(one('git push -u origin HEAD'), [{ kind: 'push', dir: CWD }]);
-  assert.deepEqual(one('git push origin HEAD:refs/heads/fix/a'), [{ kind: 'push', dir: CWD, branch: 'fix/a' }]);
+  assert.deepEqual(one('git push -u origin HEAD 2>&1'), [{ kind: 'push', dir: CWD, remote: 'origin' }]);
+  assert.deepEqual(one('git push origin HEAD:refs/heads/fix/a'), [{ kind: 'push', dir: CWD, remote: 'origin', branch: 'fix/a' }]);
   assert.deepEqual(one('git -C sub -c a=b push origin fix/b 2>&1 | tail -3')[0].branch, 'fix/b');
   assert.equal(one('git -C "sub" push')[0].dir, path.join(CWD, 'sub'));
   assert.equal(one('cd sub && git push')[0].dir, path.join(CWD, 'sub'));
@@ -157,12 +158,36 @@ test('setup installs it for who may push, once per version, and respects switchi
 test('only names from our own branches reach a conversation, as one plain line', () => {
   const pull = (login, full_name) => ({ user: { login }, head: { repo: full_name && { full_name } } });
   assert.equal(isTrusted(pull('W1ght', 'hajisensai/fushi')), true);
-  assert.equal(isTrusted(pull('W1ght', 'W1ght/fushi')), false);
+  assert.equal(isTrusted(pull('W1ght', 'W1ght/hibiki')), true, 'their own fork');
+  assert.equal(isTrusted(pull('W1ght', 'stranger/fushi')), false);
+  assert.equal(isTrusted(pull('stranger', 'stranger/fushi')), false);
   assert.equal(isTrusted(pull('stranger', 'hajisensai/fushi')), false);
   assert.equal(isTrusted(pull('W1ght', null)), false);
   const text = describe([{ name: 'a\n\nb\u001b', url: 'u', jobs: ['x\r\ny'.padEnd(500, 'z')], at: 0 }]);
   assert.equal(text.split('\n').length, 2);
   assert.ok(text.startsWith('- a b：x y') && text.length < 200);
+});
+
+test('a PR from a maintainer\'s fork is found by where the branch was pushed', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', '-b', 'fix/a', dir]);
+  assert.equal(isOurs(dir), false);
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://github.com/hajisensai/hibiki.git']);
+  assert.equal(isOurs(dir), true, 'the old name of the repository');
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'fork', 'git@github.com:W1ght/hibiki.git']);
+  const pull = { number: 7, state: 'open', user: { login: 'W1ght' }, head: { sha: 'F', repo: { full_name: 'W1ght/hibiki' } } };
+  const api = async (route) => {
+    if (route === 'pulls/7') return pull;
+    return route.includes('head=W1ght:fix%2Fa&') ? [pull] : [];
+  };
+  const found = { key: 'pr-7', pr: 7, sha: 'F', develop: false };
+  const pushed = (command) => resolveTarget(targetsOf(command, '', dir)[0], api);
+  assert.deepEqual(await pushed('git push -u fork HEAD'), found);
+  assert.deepEqual(await pushed('git push https://github.com/W1ght/hibiki.git HEAD:fix/a'), found);
+  assert.equal(await pushed('git push origin HEAD'), null, 'the main repository has no such PR');
+  execFileSync('git', ['-C', dir, 'remote', 'set-url', '--push', 'origin', 'https://github.com/W1ght/hibiki']);
+  assert.deepEqual(await pushed('git push'), found, 'fetches from the main repository, pushes to the fork');
 });
 
 test('installing keeps other hooks and is idempotent', () => {

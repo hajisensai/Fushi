@@ -31,7 +31,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 3;
+const VERSION = 4;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -91,12 +91,29 @@ function branchOf(dir) {
   }
 }
 
-/** Whether [dir] is a checkout of this repository. */
-function isOurs(dir) {
+/** Whether [dir] is a checkout of this repository: one of its remotes is, also under the repository's old name. */
+export function isOurs(dir) {
   try {
-    return /[/:]hajisensai\/fushi(\.git)?$/i.test(execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], QUIET).trim());
+    return /[/:]hajisensai\/(fushi|hibiki)(\.git)?\s/i.test(execFileSync('git', ['-C', dir, 'remote', '-v'], QUIET));
   } catch {
     return false;
+  }
+}
+
+/**
+ * Whose repository a push of [branch] goes to: the main one or a fork.
+ * @param {string} dir @param {string} branch
+ * @param {string} [remote] The remote or address the push named; else the one git would pick.
+ */
+export function pushOwner(dir, branch, remote) {
+  const ownerIn = (address) => /[/:]([^/:\s]+)\/[^/:\s]+$/.exec(address.trim())?.[1];
+  const main = REPO.split('/')[0];
+  if (remote && /[/:]/.test(remote)) return ownerIn(remote) ?? main;
+  try {
+    const name = remote || execFileSync('git', ['-C', dir, 'for-each-ref', '--format=%(push:remotename)', `refs/heads/${branch}`], QUIET).trim() || 'origin';
+    return ownerIn(execFileSync('git', ['-C', dir, 'remote', 'get-url', '--push', name], QUIET)) ?? main;
+  } catch {
+    return main;
   }
 }
 
@@ -107,7 +124,7 @@ const unquote = (word) => word.replace(/^(['"])(.*)\1$/s, '$2');
  * @param {string} command
  * @param {string} output The tool's result, as text.
  * @param {string} cwd
- * @returns {{ kind: 'push' | 'pr' | 'merge', dir: string, pr?: number, branch?: string }[]}
+ * @returns {{ kind: 'push' | 'pr' | 'merge', dir: string, pr?: number, branch?: string, remote?: string }[]}
  */
 export function targetsOf(command, output, cwd) {
   const found = [];
@@ -127,9 +144,9 @@ export function targetsOf(command, output, cwd) {
       const rest = words.slice(i + 1);
       if (rest.some((w) => ['--dry-run', '-n', '--delete', '-d', '--tags'].includes(w))) continue;
       // `push [options] [remote [refspec]]`: the remote side of the refspec names the branch.
-      const refspec = rest.filter((w) => !w.startsWith('-'))[1];
+      const [remote, refspec] = rest.filter((w) => !w.startsWith('-') && !/^\d*[<>]/.test(w));
       const branch = refspec?.replace(/^\+/, '').split(':').at(-1).replace(/^refs\/heads\//, '');
-      found.push({ kind: 'push', dir: at, ...(branch && branch !== 'HEAD' ? { branch } : {}) });
+      found.push({ kind: 'push', dir: at, ...(remote ? { remote } : {}), ...(branch && branch !== 'HEAD' ? { branch } : {}) });
     }
     if (name !== 'gh') continue;
     const line = words.slice(1).join(' ');
@@ -137,7 +154,7 @@ export function targetsOf(command, output, cwd) {
     if (words[1] === 'api' && api) found.push({ kind: 'merge', dir, pr: Number(api[1]) });
     if (words[1] !== 'pr' || !['create', 'ready', 'merge'].includes(words[2])) continue;
     const named = words[2] === 'create'
-      ? /github\.com\/hajisensai\/fushi\/pull\/(\d+)/i.exec(output)?.[1]
+      ? /github\.com\/hajisensai\/(?:fushi|hibiki)\/pull\/(\d+)/i.exec(output)?.[1]
       : words.slice(3).map((w) => /^(?:https:.*\/pull\/)?#?(\d+)$/.exec(w)?.[1]).find(Boolean);
     found.push({ kind: words[2] === 'merge' ? 'merge' : 'pr', dir, ...(named ? { pr: Number(named) } : {}) });
   }
@@ -283,25 +300,32 @@ export function onRed({ told, redAt, now, turnEnded: ended }) {
 }
 
 /**
- * Whether what a PR's checks say may be shown to a conversation: a fork writes its own workflow and job names.
+ * Whether what a PR's checks say may be shown to a conversation: whoever writes the branch writes its workflow and
+ * job names. So a maintainer's PR, from the main repository (only maintainers push there) or their own fork.
  * @param {{ user: { login: string }, head: { repo: { full_name: string } | null } }} pull
  */
 export function isTrusted(pull) {
-  return OWNERS.includes(pull.user.login.toLowerCase()) && pull.head.repo?.full_name.toLowerCase() === REPO.toLowerCase();
+  const author = pull.user.login.toLowerCase();
+  const from = pull.head.repo?.full_name.toLowerCase();
+  return OWNERS.includes(author) && from !== undefined && (from === REPO.toLowerCase() || from.split('/')[0] === author);
 }
 
-/** The PR and commit to watch, or null when nothing of it runs CI. */
-async function resolveTarget(target) {
+/**
+ * The PR and commit to watch, or null when nothing of it runs CI.
+ * @param {ReturnType<typeof targetsOf>[number]} target @param {Api} api
+ */
+export async function resolveTarget(target, api) {
   let number = target.pr;
   if (number === undefined) {
     const branch = target.branch ?? branchOf(target.dir);
     if (!branch || branch === 'develop' || branch === 'main') return null;
     const state = target.kind === 'merge' ? 'all' : 'open';
-    const pulls = await gh(`pulls?state=${state}&head=hajisensai:${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=1`);
+    const owner = pushOwner(target.dir, branch, target.remote);
+    const pulls = await api(`pulls?state=${state}&head=${owner}:${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=1`);
     if (pulls.length === 0) return null;
     number = pulls[0].number;
   }
-  const pull = await gh(`pulls/${number}`);
+  const pull = await api(`pulls/${number}`);
   if (target.kind !== 'merge') return pull.state === 'open' && isTrusted(pull) ? { key: `pr-${number}`, pr: number, sha: pull.head.sha, develop: false } : null;
   if (!pull.merged || pull.base.ref !== 'develop') return null;
   return { key: `develop-${pull.merge_commit_sha}`, pr: number, sha: pull.merge_commit_sha, develop: true };
@@ -310,7 +334,7 @@ async function resolveTarget(target) {
 /** @returns {Promise<string | null>} What to tell the conversation, or null. */
 async function watch(target, transcript) {
   await sleep(20_000); // GitHub needs a moment before the PR shows the new head.
-  const it = await resolveTarget(target);
+  const it = await resolveTarget(target, gh);
   if (it === null) return null;
   const file = path.join(STATE_DIR, `${it.key}.json`);
   const token = randomUUID();
