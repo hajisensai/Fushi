@@ -172,6 +172,58 @@ void main() {
       expect(result.items, hasLength(4));
     });
 
+    test('检索词只与第一季同名、要的是第三季 → 按 AniList id 找到「第3期」那部', () async {
+      const String site = 'https://subtitles.ajatt.top/';
+      String row(String page, String name, String japanese) =>
+          '<tr data-timestamp="1" data-entry-type="anime_tv">'
+          '<td class="entry_name"><a href="anime_tv/$page">$name</a></td>'
+          '<td class="english_name"></td>'
+          '<td class="japanese_name">$japanese</td></tr>';
+      final MockClient client = MockClient((http.Request request) async {
+        final String url = Uri.decodeFull(request.url.toString());
+        if (url == '${site}index.html') {
+          return _utf8(
+            row('k1.html', 'Kusuriya', '薬屋のひとりごと') +
+                row('k2.html', 'Kusuriya 2nd Season', '薬屋のひとりごと 第2期') +
+                row('k3.html', 'Kusuriya 3rd Season', '薬屋のひとりごと 第3期'),
+            200,
+          );
+        }
+        if (url == '${site}drama.html') return _utf8('', 200);
+        if (url.endsWith('.kitsuinfo.json')) {
+          final int id = url.contains('3rd')
+              ? 195516
+              : url.contains('2nd')
+              ? 176301
+              : 161645;
+          return _utf8(jsonEncode(<String, Object?>{'anilist_id': id}), 200);
+        }
+        if (url == '${site}anime_tv/k3.html') {
+          return _utf8(
+            '<tr data-timestamp="1" data-file-size="9"><td '
+            'data-download-url="https://raw.githubusercontent.com/x/50.srt" '
+            'data-filename="薬屋のひとりごと.S03E50.ja[cc].srt"></td></tr>',
+            200,
+          );
+        }
+        return http.Response('unexpected $url', 500);
+      });
+      final ProviderBatchResult<VideoSubtitleCandidate> result =
+          await _provider(client).search(
+            VideoSubtitleSearchRequest(
+              query: '薬屋のひとりごと',
+              media: _media(anilistId: 195516, title: '薬屋のひとりごと'),
+              episode: 50,
+            ),
+          );
+      expect(result.hasFailures, isFalse, reason: '${result.failures}');
+      expect(
+        result.items.map((VideoSubtitleCandidate c) => c.fileName),
+        <String>['薬屋のひとりごと.S03E50.ja[cc].srt'],
+      );
+      expect(result.items.single.collectionId, 'anime_tv/k3.html');
+    });
+
     test('指定集号：只留该集 + 认不出集号的文件', () async {
       final AjattVideoSubtitleProvider provider = _provider(
         _server(requests: <String>[]),
