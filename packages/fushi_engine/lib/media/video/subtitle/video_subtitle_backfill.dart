@@ -202,6 +202,16 @@ class VideoSubtitleBackfillService {
   /// 真下载前的可选重排（AI）。null = 按语言偏好排完就取前 [maxCandidates] 条。
   final SubtitleBackfillReorder? aiReorder;
 
+  /// 同一套来源与判据，只是不问 AI：给承诺「不发 AI 请求」的流程用。
+  VideoSubtitleBackfillService withoutAiReorder() =>
+      VideoSubtitleBackfillService(
+        registry: registry,
+        preferredLanguages: preferredLanguages,
+        defaultContentLanguage: defaultContentLanguage,
+        maxCandidates: maxCandidates,
+        subtitleAligner: subtitleAligner,
+      );
+
   Future<SubtitleBackfillResult> backfill(SubtitleBackfillTarget target) async {
     if (target.hasExistingSubtitle) {
       return const SubtitleBackfillResult(
@@ -766,13 +776,13 @@ const String kAiSubtitleBackfillReorderLogSource =
 /// 挑字幕交给外部 AI 时：给哪个视频挑、怎么换上它选的那条。
 AiAskTarget subtitleBackfillAskTarget(SubtitleBackfillTarget target) =>
     AiAskTarget(
-      subject: <String, Object?>{
-        'bookUid': target.bookUid,
-        'note':
-            'The first candidate that passed the checks is installed without '
-            'waiting for you. To use another one, undo that installation '
-            'first: a download never overwrites a subtitle with the same name.',
-      },
+      subject: <String, Object?>{'bookUid': target.bookUid},
+      keys: <String>{target.bookUid},
+      note:
+          'The first candidate that passed the checks is installed without '
+          'waiting for you. To use another one, undo that installation '
+          'first: a download never overwrites a subtitle with the same name. '
+          'Then, or when the installed one is right, tell ai.pending.done.',
       writeBack: <Map<String, Object?>>[
         <String, Object?>{
           'op': 'video.subtitle.search',

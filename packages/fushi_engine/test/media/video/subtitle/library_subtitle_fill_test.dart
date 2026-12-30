@@ -231,6 +231,27 @@ void main() {
           facts[p.basename(path)] ?? VideoProbeFacts.empty,
     );
 
+    test('整库补字幕不问 AI：共用的下载服务带着 AI 重排也不用', () {
+      final VideoSubtitleBackfillService shared = VideoSubtitleBackfillService(
+        registry: VideoSubtitleRegistry(const <VideoSubtitleProvider>[]),
+        preferredLanguages: const <String>['ja'],
+        maxCandidates: 2,
+        aiReorder:
+            (
+              List<VideoSubtitleCandidate> candidates,
+              SubtitleBackfillTarget target,
+            ) async => throw StateError('不该问 AI'),
+      );
+      final VideoSubtitleBackfillService used = fill(
+        _FakeHost(root),
+        backfill: shared,
+      ).backfill!;
+      expect(used.aiReorder, isNull);
+      expect(used.registry, same(shared.registry));
+      expect(used.preferredLanguages, shared.preferredLanguages);
+      expect(used.maxCandidates, 2);
+    });
+
     test('内封日语文本轨：登记 embedded:<n>，不下载不生成', () async {
       final SubtitleFillItem item = await fileItem('a');
       final _FakeHost host = _FakeHost(root);

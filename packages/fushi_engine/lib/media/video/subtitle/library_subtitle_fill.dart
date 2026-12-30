@@ -496,15 +496,18 @@ class LibrarySubtitleFill {
   LibrarySubtitleFill({
     required this.database,
     required this.host,
-    required this.backfill,
+    required VideoSubtitleBackfillService? backfill,
     this.seriesLanguage,
     Future<VideoProbeFacts> Function(String path)? probe,
-  }) : _probe = probe ?? probeSubtitleFillMediaFacts;
+  }) : backfill = backfill?.withoutAiReorder(),
+       _probe = probe ?? probeSubtitleFillMediaFacts;
 
   final FushiDatabase database;
   final LibrarySubtitleFillHost host;
 
-  /// 在线下载；null = 没有任何字幕来源（只做内封 / OCR / 生成）。
+  /// 在线下载；null = 没有任何字幕来源（只做内封 / OCR / 生成）。整库补字幕不发 AI 请求
+  /// （`docs/specs/2026-11-26-library-subtitle-fill.md`，操作 `video.subtitle.fill` 也这样声明），
+  /// 共用的下载服务在这里去掉 AI 重排。
   final VideoSubtitleBackfillService? backfill;
 
   final String? Function(String seriesKey)? seriesLanguage;
