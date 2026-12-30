@@ -247,6 +247,7 @@ class FushiMastheadGeometry {
     required this.actions,
     required this.primary,
     required this.secondary,
+    this.secondaryInline = false,
     this.apple = false,
   });
 
@@ -294,7 +295,12 @@ class FushiMastheadGeometry {
   /// 二级页签（含上下各 [_kSegmentHitBand] 的透明命中带）。
   final Size secondary;
 
-  bool get hasSecondary => secondary.height > 0;
+  /// 二级页签与一级切换同一行（[FushiFloatingChromeBar.secondaryInline] 且这一行放得下），
+  /// 不再占第二行的高。
+  final bool secondaryInline;
+
+  /// 二级页签单独占第二行。
+  bool get hasSecondary => secondary.height > 0 && !secondaryInline;
 
   double titleScaleAt(double p) {
     if (apple) {
@@ -361,7 +367,10 @@ class FushiMastheadGeometry {
       math.max(
         math.max(
           math.max(leading.height, actions.height),
-          primary.height * primaryScaleAt(p),
+          math.max(
+            primary.height * primaryScaleAt(p),
+            secondaryInline ? secondary.height : 0,
+          ),
         ),
         compact
             ? math.max(
@@ -536,6 +545,7 @@ class FushiMastheadGeometry {
       other.actions == actions &&
       other.primary == primary &&
       other.secondary == secondary &&
+      other.secondaryInline == secondaryInline &&
       other.apple == apple;
 
   @override
@@ -554,6 +564,7 @@ class FushiMastheadGeometry {
     actions,
     primary,
     secondary,
+    secondaryInline,
     apple,
   );
 }
