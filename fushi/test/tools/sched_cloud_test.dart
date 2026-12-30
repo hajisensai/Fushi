@@ -2238,7 +2238,7 @@ class _RevokeAtCommit extends CloudBox {
     String? index,
     String? at,
     Duration? within,
-    bool offline = false,
+    String? objects,
     Future<void>? stop,
     void Function()? heard,
   }) async {
@@ -2248,7 +2248,7 @@ class _RevokeAtCommit extends CloudBox {
       index: index,
       at: at,
       within: within,
-      offline: offline,
+      objects: objects,
       stop: stop,
       heard: heard,
     );

@@ -366,6 +366,22 @@ class SchedRemoteNodeState {
     return true;
   }
 
+  /// Lets a trial go whose scheduler is gone ([alive] of the name
+  /// [schedTrialClaim] put in [trialBy]; asked only while the trial is
+  /// out): nobody is left to report how it went, and the node would stay
+  /// off for [kSchedQuarantineTrialFor] (BUG-6929). True when it did.
+  bool dropDeadTrial(bool Function(String issuer) alive, {required int nowUs}) {
+    final String? issuer = schedTrialIssuer(trialBy);
+    if (issuer == null ||
+        quarantineAt(nowUs)?.state != SchedQuarantineState.trialOut ||
+        alive(issuer)) {
+      return false;
+    }
+    trialBy = null;
+    trialUntilUs = 0;
+    return true;
+  }
+
   /// The trial batch [by] took ended with no word on the node (cancelled,
   /// busy, refused for memory): the next one may go.
   void releaseTrial(String by) {
@@ -374,6 +390,19 @@ class SchedRemoteNodeState {
     trialUntilUs = 0;
   }
 }
+
+/// What [SchedRemoteNodeState.trialBy] says of a trial of [by]: with
+/// [issuer], the file its scheduler holds locked for as long as it runs
+/// (`grant-<tag>.alive`). In the claim itself, not a key of its own: an
+/// older scheduler rewrites the claim but would keep a key it does not
+/// know, and leave the name of someone else beside its own claim.
+String schedTrialClaim(String by, {required String issuer}) => '$by [$issuer]';
+
+/// The file name [schedTrialClaim] put in [trialBy]; null for a claim
+/// without one (an older scheduler's: it stands until its time is up).
+String? schedTrialIssuer(String? trialBy) => trialBy == null
+    ? null
+    : RegExp(r' \[(grant-[^\]/\\]+\.alive)\]$').firstMatch(trialBy)?.group(1);
 
 /// How many infra failures in a row (from at least two jobs) quarantine a
 /// node ([SchedRemoteNodeState.noteInfra]). Replayed over the 7-day journals
@@ -402,7 +431,8 @@ const Duration kSchedQuarantineFor = Duration(minutes: 10);
 const Duration kSchedQuarantineMax = Duration(hours: 6);
 
 /// How long a claimed trial batch keeps others from sending another when
-/// its scheduler never reports back (gone with it): longer than any
+/// its scheduler never reports back and does not show it is gone
+/// ([SchedRemoteNodeState.dropDeadTrial]): longer than any
 /// prepare (worker_prepare.sh: native libraries up to 90 minutes).
 const Duration kSchedQuarantineTrialFor = Duration(hours: 2);
 

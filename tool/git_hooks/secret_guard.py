@@ -60,6 +60,9 @@ import subprocess
 import sys
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from git_objects import missing_objects  # noqa: E402
+
 TEMPLATE_SUFFIX = '_secret.example.dart'
 TARGET_SUFFIX = '_secret.dart'
 IGNORE_LINE = '/fushi/lib/**/*_secret.dart'
@@ -201,14 +204,10 @@ class Blobs:
             if len(candidates) != 1:
                 return
             remote = candidates[0]
-        check = subprocess.run(
-            ['git', 'cat-file', '--batch-check'],
-            input=('\n'.join(want) + '\n').encode('ascii'),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=dict(os.environ, GIT_NO_LAZY_FETCH='1'),
-        ).stdout.decode('utf-8', 'replace')
-        missing = [l.split()[0] for l in check.splitlines()
-                   if l.endswith(' missing')]
+        try:
+            missing = sorted(missing_objects('.', want))
+        except subprocess.CalledProcessError:
+            return
         if not missing:
             return
         subprocess.run(

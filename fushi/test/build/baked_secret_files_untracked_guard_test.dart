@@ -50,6 +50,7 @@ Directory _scratchRepo() {
   for (final String name in <String>[
     'secret_guard.sh',
     'secret_guard.py',
+    'git_objects.py',
     'install.sh',
   ]) {
     File(
