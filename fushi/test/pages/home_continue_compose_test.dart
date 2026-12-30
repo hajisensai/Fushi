@@ -2,8 +2,7 @@
 // [composeHomeContinue]（来源 / 门控 / 去重 / 折叠 / 排序）。此前速览只混本地书 /
 // 漫画 / 视频 / 游戏，缺互联 host 远端书、自配服务器条目，游戏不按合集折叠，远端
 // 视频合集也不与本地同名合集去重。
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -20,6 +19,8 @@ import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate, ServerContinueSource;
 import 'package:fushi_core/fushi_core.dart'
     show MediaKind, VideoBookRow, rootRegistry;
+
+import '../helpers/dart_decl_ast.dart';
 
 MediaItem _book(String key, String title, {required int position}) => MediaItem(
   mediaIdentifier: ReaderFushiSource.mediaIdentifierFor(key),
@@ -303,32 +304,26 @@ void main() {
   });
 
   test('dashboard 与首页速览都经 composeHomeContinue 编排，不各写一套', () {
-    String body(String path, String signature) {
-      final String source = File(path).readAsStringSync();
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '$path 缺 $signature');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end < 0 ? source.length : end);
-    }
-
+    final DartSource dashboard = DartSource.file(
+      'lib/src/pages/implementations/home_dashboard_page.dart',
+    );
     expect(
-      body(
-        'lib/src/pages/implementations/home_dashboard_page.dart',
-        'List<_ContinueEntry> _computeContinueEntries(',
+      callsNamed(
+        dashboard.body(
+          '_computeContinueEntries',
+          owner: '_HomeDashboardPageState',
+        ),
+        'composeHomeContinue',
       ),
-      contains('composeHomeContinue('),
+      isNotEmpty,
     );
-    final String peek = File(
+    final DartSource peek = DartSource.file(
       'lib/src/pages/implementations/home_nav_peek.dart',
-    ).readAsStringSync();
-    final int loadHome = peek.indexOf('Future<AdaptiveNavPeekData> _loadHome(');
-    expect(loadHome, isNonNegative);
-    final String loadHomeBody = peek.substring(
-      loadHome,
-      peek.indexOf('\n}\n', loadHome),
     );
-    expect(loadHomeBody, contains('composeHomeContinue('));
-    expect(loadHomeBody, contains('planHomeNavPeek('));
+    final FunctionBody home = peek.body('_loadHome');
+    expect(callsNamed(home, 'composeHomeContinue'), isNotEmpty);
+    expect(callsNamed(home, 'planHomeNavPeek'), isNotEmpty);
+    final String loadHomeBody = home.toSource();
     // 远端 / 服务器两路只读首页取好的进程级结果，悬停不发网络请求。
     expect(loadHomeBody, contains('RemoteContinueFeed.of('));
     expect(loadHomeBody, contains('ServerContinueFeed.of(db).current'));
