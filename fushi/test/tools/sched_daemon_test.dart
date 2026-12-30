@@ -4455,29 +4455,41 @@ void main() {
         contains('quarantined after 3 infra failure(s)'),
       );
 
-      // Rest over, but a scheduler that was killed left its trial out: let
-      // go, and ours is the trial (BUG-6929). Two hours off otherwise.
+      // Rest over, but another scheduler's trial is out: it stands while that
+      // one runs and is let go once it does not, its file left behind or not
+      // (BUG-6929). Two hours off otherwise.
       final SchedRemoteNodeStore shared = SchedRemoteNodeStore(
         Directory('${tmp.path}/remote-nodes'),
         node: 'r1',
         address: 'fake:r1',
       );
-      final String dead = schedTrialClaim(
-        'gone:s1/j1 on r1#1',
-        issuer: 'grant-1xdead.alive',
-      );
+      const String issuer = 'grant-1xother.alive';
+      final String theirs = schedTrialClaim('s1/j1 on r1#1', issuer: issuer);
+      final File alive = File('${tmp.path}/$issuer');
+      final RandomAccessFile running = schedTryLock(alive)!;
+      // Locks do not conflict within one process: this names another owner.
+      schedProcessLocks[schedLockKey(alive)] = running;
+      addTearDown(() => schedProcessLocks.remove(schedLockKey(alive)));
       shared.update((SchedRemoteNodeState s) {
         s.quarantineUntilUs = 0;
         expect(
-          s.claimTrial(dead, nowUs: DateTime.now().microsecondsSinceEpoch),
+          s.claimTrial(theirs, nowUs: DateTime.now().microsecondsSinceEpoch),
           isTrue,
         );
       });
+      broken = false;
+      await _until(
+        () => (r1Node().unhealthyWhy ?? '').contains('trial batch is out'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(shared.read().state.trialBy, theirs, reason: 'its owner runs');
+      expect(r1.running, isEmpty);
+      schedProcessLocks.remove(schedLockKey(alive));
+      running.closeSync();
 
       // And the node works again: one trial batch of one unit.
-      broken = false;
       await _until(() => r1.running.isNotEmpty);
-      expect(shared.read().state.trialBy, isNot(dead));
+      expect(shared.read().state.trialBy, isNot(theirs));
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(r1.batchSizes, <int>[1], reason: 'the trial is one unit');
       expect(r1.running, hasLength(1), reason: 'and the only batch out');

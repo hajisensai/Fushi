@@ -16,17 +16,10 @@
 // downloaded in the clone itself.
 import 'dart:io';
 
-/// Asks a checkout for its object directory; [gitObjectsDirOf] reads the
-/// answer. Git's own word for it: a linked worktree's is the main checkout's.
-/// Its `info/alternates` come with it.
-const List<String> kGitObjectsDirArgs = <String>[
-  'rev-parse',
-  '--path-format=absolute',
-  '--git-path',
-  'objects',
-];
-
-/// The path as git said it; it may itself begin or end with a space.
+/// The object directory of a checkout, from what `git rev-parse
+/// --path-format=absolute --git-path objects` said there: git's own word for
+/// it (a linked worktree's is the main checkout's; its `info/alternates`
+/// come with it). It may itself begin or end with a space.
 String gitObjectsDirOf(String stdout) =>
     stdout.replaceFirst(RegExp(r'\r?\n$'), '');
 
@@ -40,22 +33,26 @@ Map<String, String> gitObjectsEnvironment(String objects) => <String, String>{
 
 /// Which of [ids] (commit ids; a tag's counts as its commit) the clone at
 /// [root] has. Throws a [ProcessException] when git cannot tell.
-Set<String> gitCommitsHere(String root, Iterable<String> ids) {
+Set<String> commitsHere(String root, Iterable<String> ids) {
   final List<String> asked = <String>{...ids}.toList();
   if (asked.isEmpty) return <String>{};
   ProcessResult checked(ProcessResult r, String what) {
     if (r.exitCode == 0) return r;
     throw ProcessException(
       'git',
-      <String>[what],
-      '${r.stderr}'.trim(),
+      const <String>[],
+      '$what: ${'${r.stderr}'.trim()}',
       r.exitCode,
     );
   }
 
-  final String objects = gitObjectsDirOf(
-    '${checked(Process.runSync('git', kGitObjectsDirArgs, workingDirectory: root), 'rev-parse').stdout}',
-  );
+  final ProcessResult dir = Process.runSync('git', <String>[
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-path',
+    'objects',
+  ], workingDirectory: root);
+  final String objects = gitObjectsDirOf('${checked(dir, 'rev-parse').stdout}');
   // The least git takes for a repository, without any configuration.
   final Directory bare = Directory.systemTemp.createTempSync('git_objects_');
   try {

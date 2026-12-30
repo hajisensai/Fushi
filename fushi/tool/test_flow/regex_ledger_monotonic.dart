@@ -48,7 +48,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
-import 'git_objects.dart' show gitCommitsHere;
+import 'git_objects.dart' show commitsHere;
 
 /// 账本所在文件（仓库相对路径）。
 const String ledgerFile =
@@ -963,7 +963,7 @@ Future<void> main(List<String> args) async {
   ], Directory.current.path);
   if (top.exitCode != 0) _fail('不在 git 仓库里：${top.stderr}');
   final String root = '${top.stdout}'.trim();
-  // 不加 ^{commit}：完整 SHA 原样返回、不查对象，「在不在」留给 gitCommitsHere。
+  // 不加 ^{commit}：完整 SHA 原样返回、不查对象，「在不在」留给 commitsHere。
   final ProcessResult named = _git(<String>[
     'rev-parse',
     '--verify',
@@ -971,7 +971,7 @@ Future<void> main(List<String> args) async {
   ], root);
   final bool known =
       named.exitCode == 0 &&
-      gitCommitsHere(root, <String>['${named.stdout}'.trim()]).isNotEmpty;
+      commitsHere(root, <String>['${named.stdout}'.trim()]).isNotEmpty;
   final ProcessResult? mb = known
       ? _git(<String>['merge-base', requested, head], root)
       : null;

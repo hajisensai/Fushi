@@ -60,7 +60,7 @@ import subprocess
 import sys
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from git_objects import missing_objects  # noqa: E402
 
 TEMPLATE_SUFFIX = '_secret.example.dart'

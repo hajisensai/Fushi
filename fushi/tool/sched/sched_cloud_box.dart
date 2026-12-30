@@ -42,7 +42,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/git_objects.dart'
-    show gitObjectsDirOf, gitObjectsEnvironment, kGitObjectsDirArgs;
+    show gitObjectsDirOf, gitObjectsEnvironment;
 import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 import '../test_flow/step_processes.dart' show StepProcesses;
 import 'sched_proc.dart' show collectDistProcess;
@@ -558,7 +558,12 @@ class CloudBox {
     Duration? within,
     Future<void>? stop,
   }) async => gitObjectsDirOf(
-    await git(kGitObjectsDirArgs, at: at, within: within, stop: stop),
+    await git(
+      <String>['rev-parse', '--path-format=absolute', '--git-path', 'objects'],
+      at: at,
+      within: within,
+      stop: stop,
+    ),
   );
 
   /// Every mailbox branch and its tip.
@@ -941,12 +946,12 @@ class CloudBox {
     required Duration Function() left,
     Future<void>? stop,
   }) async {
-    Future<String> ask(List<String> args, {String? input}) =>
+    Future<String> gitThere(List<String> args, {String? input}) =>
         git(args, input: input, objects: objects, within: left(), stop: stop);
     final Set<String> files = <String>{};
     if (base == null) {
       // <mode> <type> <id>\t<path>
-      for (final String e in (await ask(<String>[
+      for (final String e in (await gitThere(<String>[
         'ls-tree',
         '-r',
         '-z',
@@ -958,7 +963,7 @@ class CloudBox {
       }
     } else {
       // :<mode> <mode> <id> <id> <status>, then the path.
-      final List<String> out = (await ask(<String>[
+      final List<String> out = (await gitThere(<String>[
         'diff-tree',
         '-r',
         '-z',
@@ -974,7 +979,7 @@ class CloudBox {
       }
     }
     if (files.isEmpty) return const <String>[];
-    final String answer = await ask(<String>[
+    final String answer = await gitThere(<String>[
       'cat-file',
       '--batch-check=%(objectname)',
       '--buffer',

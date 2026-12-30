@@ -183,7 +183,7 @@ import 'test_flow/hosted_queue.dart';
 import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
-import 'test_flow/git_objects.dart' show gitCommitsHere;
+import 'test_flow/git_objects.dart' show commitsHere;
 import 'test_flow/local_gate_baseline.dart';
 import 'test_flow/local_gate_lock.dart';
 import 'test_flow/local_gate_reads.dart';
@@ -1891,11 +1891,14 @@ bool _existsAt(String root, String rev, String path) =>
     ], workingDirectory: root).exitCode ==
     0;
 
+final RegExp _fullSha = RegExp(r'^[0-9a-f]{40}$');
+
 /// A recorded run whose suites the head may re-use, and what changed since.
 typedef GatePrior = ({GateRecord record, List<String> changed});
 
 /// Of [records], the one closest to [sha] (fewest changed files) among those
 /// with a tests / packages result and only documentation changed since.
+/// A record without a whole commit id (cut short on disk) is no prior.
 GatePrior? _priorFor(String root, String sha, List<GateRecord> records) {
   GatePrior? best;
   final List<GateRecord> able = <GateRecord>[
@@ -1903,8 +1906,9 @@ GatePrior? _priorFor(String root, String sha, List<GateRecord> records) {
       if (r.items.containsKey('tests') || r.items.containsKey('packages')) r,
   ];
   // The head of a PR pushed over since may be gone here.
-  final Set<String> here = gitCommitsHere(root, <String>[
-    for (final GateRecord r in able) r.sha,
+  final Set<String> here = commitsHere(root, <String>[
+    for (final GateRecord r in able)
+      if (_fullSha.hasMatch(r.sha)) r.sha,
   ]);
   for (final GateRecord r in able) {
     if (!here.contains(r.sha)) continue;

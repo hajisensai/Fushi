@@ -84,19 +84,18 @@ void main() {
     });
     final String second = commit(src, <String, String>{'d/a.txt': '二'});
     final String path = '${tmp.path}/partial clone';
+    final File log = File('${tmp.path}/asked');
+    // clone 把它记成 remote.origin.uploadpack：以后每次向源要东西都留一行。
     gitAt(tmp.path, <String>[
       'clone',
       '--quiet',
       '--filter=blob:none',
+      "--upload-pack=echo asked >> '${log.path.replaceAll(r'\', '/')}'; "
+          'git-upload-pack',
       Uri.directory(src).toString(),
       path,
     ]);
-    final File log = File('${tmp.path}/asked')..createSync();
-    gitAt(path, <String>[
-      'config',
-      'remote.origin.uploadpack',
-      "echo asked >> '${log.path.replaceAll(r'\', '/')}'; git-upload-pack",
-    ]);
+    log.writeAsStringSync('');
     expect(
       gitAt(path, <String>[
         'rev-list',
@@ -129,18 +128,18 @@ void main() {
     expect(clone.asked(), isNotEmpty);
   });
 
-  test('gitCommitsHere：缺的提交直接说没有，不问 promisor；worktree、alternates 都算', () {
+  test('commitsHere：缺的提交直接说没有，不问 promisor；worktree、alternates 都算', () {
     final clone = partial();
-    expect(gitCommitsHere(clone.path, <String>[]), isEmpty);
+    expect(commitsHere(clone.path, <String>[]), isEmpty);
     expect(
-      gitCommitsHere(clone.path, <String>[clone.first, _nowhere, clone.second]),
+      commitsHere(clone.path, <String>[clone.first, _nowhere, clone.second]),
       <String>{clone.first, clone.second},
     );
-    expect(gitCommitsHere(clone.path, <String>[_nowhere]), isEmpty);
+    expect(commitsHere(clone.path, <String>[_nowhere]), isEmpty);
 
     final String wt = '${tmp.path}/linked';
     gitAt(clone.path, <String>['worktree', 'add', '--quiet', '--detach', wt]);
-    expect(gitCommitsHere('$wt/d', <String>[clone.second, _nowhere]), <String>{
+    expect(commitsHere('$wt/d', <String>[clone.second, _nowhere]), <String>{
       clone.second,
     });
 
@@ -153,12 +152,10 @@ void main() {
       '${tmp.path}/src',
       shared,
     ]);
-    expect(gitCommitsHere(shared, <String>[clone.first]), <String>{
-      clone.first,
-    });
+    expect(commitsHere(shared, <String>[clone.first]), <String>{clone.first});
     expect(clone.asked(), isEmpty);
     expect(
-      () => gitCommitsHere(tmp.path, <String>[clone.first]),
+      () => commitsHere(tmp.path, <String>[clone.first]),
       throwsA(isA<ProcessException>()),
       reason: '问不成不能当成「没有」',
     );
@@ -184,7 +181,7 @@ void main() {
             'sys.path.insert(0, sys.argv[1])\n'
             'from git_objects import missing_objects\n'
             'print(" ".join(sorted(missing_objects(sys.argv[2], sys.argv[3:]))))',
-        Directory('../tool').absolute.path,
+        Directory('../tool/git_hooks').absolute.path,
         clone.path,
         clone.first,
         blob,
@@ -224,7 +221,11 @@ void main() {
         }
       }
     }
-    expect(bad, isEmpty, reason: '改用 git_objects.dart / tool/git_objects.py');
+    expect(
+      bad,
+      isEmpty,
+      reason: '改用 git_objects.dart / tool/git_hooks/git_objects.py',
+    );
   });
 
   group('推快照', () {

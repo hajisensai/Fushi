@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'git_hooks'))
 from git_objects import missing_objects  # noqa: E402
 
 CODE_EXT: tuple[str, ...] = ('.dart', '.rs')
@@ -61,7 +61,7 @@ def git_paths(repo: Path, *args: str) -> list[str] | None:
 def changed_files(repo: Path, base: str) -> set[str] | None:
     """当前 worktree（含未提交、未跟踪、删除）相对 base 改过的文件；base 不可用或 git 失败时返回 None（整体降级）。"""
     try:
-        # 索引建于的提交可能已被清掉：在部分克隆里直接问 git 要一分钟（tool/git_objects.py）。
+        # 索引建于的提交可能已被清掉：在部分克隆里直接问 git 要一分钟（tool/git_hooks/git_objects.py）。
         if missing_objects(str(repo), [base]):
             return None
     except subprocess.CalledProcessError:

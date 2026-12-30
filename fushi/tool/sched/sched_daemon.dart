@@ -4420,7 +4420,7 @@ class SchedDaemon {
         continue;
       }
       final File f = File(e.path);
-      if (_heldByAnother(f)) {
+      if (_heldByAnother(f, unknown: true)) {
         aliveIssuers.add(
           '${name.substring(0, name.length - kSchedGrantAliveSuffix.length)}-',
         );
@@ -4494,8 +4494,11 @@ class SchedDaemon {
     return <_Foreign>[...bySlot.values, ...unslotted];
   }
 
-  /// Whether someone other than this daemon holds lock file [f] now.
-  bool _heldByAnother(File f) {
+  /// Whether someone other than this daemon holds lock file [f] now;
+  /// [unknown] when it cannot be opened to tell. A daemon's `.alive` file
+  /// that cannot be asked counts as held: taken for dead, a running
+  /// scheduler would lose its grants' record and its trial (BUG-6929).
+  bool _heldByAnother(File f, {bool unknown = false}) {
     final Object? owner = schedProcessLocks[schedLockKey(f)];
     if (identical(owner, this)) return false;
     if (owner != null) return true;
@@ -4504,7 +4507,7 @@ class SchedDaemon {
       probe = schedTryLock(f);
     } on FileSystemException catch (err) {
       _log('probe ${f.path}: $err');
-      return false;
+      return unknown;
     }
     if (probe == null) return true;
     probe.closeSync();
@@ -5365,7 +5368,7 @@ class SchedDaemon {
   bool _issuerAlive(String name) {
     if (name == _aliveName) return true;
     final File f = File('${heavyDir.path}/$name');
-    return f.existsSync() && _heldByAnother(f);
+    return f.existsSync() && _heldByAnother(f, unknown: true);
   }
 
   /// A trial batch a scheduler that is gone left out on [n] is let go, so
@@ -5383,8 +5386,9 @@ class SchedDaemon {
       _log('${n.name}: letting the trial of $by go failed: $e\n$st');
       return false;
     }
-    if (dropped)
+    if (dropped) {
       _log('${n.name}: its trial is over, its scheduler is gone: $by');
+    }
     return dropped;
   }
 
