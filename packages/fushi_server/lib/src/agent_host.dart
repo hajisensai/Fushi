@@ -347,6 +347,7 @@ AgentAssistantHost createServerAgentAssistantHost({
         downloads: downloads,
         jobs: jobs,
         dictionaries: dictionaries,
+        database: () => db,
         srs: srs,
         subscriptions: subscriptions,
       ),

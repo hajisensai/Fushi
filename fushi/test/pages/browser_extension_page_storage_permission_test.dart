@@ -125,13 +125,11 @@ void main() {
     );
     await _settle(tester);
 
-    // 安卓流程第 4 步（index 3）是「选文件夹」，里面有「准备扩展文件」。
-    await tester.tap(
-      find.byKey(const ValueKey<String>('browser-extension-step-3')),
+    // 引导一打开就停在第 1 步「准备扩展文件」。
+    final Finder prepare = find.descendant(
+      of: find.byType(FushiFilledButton),
+      matching: find.text(t.browser_extension_prepare_button),
     );
-    await _settle(tester);
-
-    final Finder prepare = find.text(t.browser_extension_prepare_button);
     expect(prepare, findsOneWidget);
     await tester.ensureVisible(prepare);
     await _settle(tester);

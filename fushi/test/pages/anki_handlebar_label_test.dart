@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
+import 'package:fushi/src/anki/anki_handlebar_picker.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+
+import '../../tool/i18n_source.dart';
 
 /// TODO-843：占位符友好标签映射守卫。
 ///
@@ -90,5 +92,40 @@ void main() {
 
   test('{single-glossary-<dict>} falls back to the dictionary name', () {
     expect(ankiHandlebarLabel('{single-glossary-広辞苑}'), '広辞苑');
+  });
+
+  // 反馈 LEPeka3Y1s：主释义按「长按选中 → 划选所在 → 第一本」取，说明里漏了划选。
+  test('主释义类占位符的说明写明划选文字也算选中词典，且全部语言都有译文', () {
+    final Map<String, String> en = appI18nTable('en');
+    for (final String key in <String>[
+      'handlebar_glossary_first',
+      'handlebar_glossary_first_n',
+      'handlebar_selected_glossary',
+      'handlebar_glossary_first_hint',
+      'handlebar_popup_selection_hint',
+    ]) {
+      for (final String locale in appI18nLocales()) {
+        final String value = appI18nTable(locale)[key]!;
+        if (locale != 'en') {
+          expect(value, isNot(en[key]), reason: '$locale $key 没翻译');
+        }
+        if (key == 'handlebar_glossary_first_hint') {
+          expect(value, contains('{single-glossary-'), reason: locale);
+        }
+      }
+    }
+    final Map<String, String> zh = appI18nTable('zh-CN');
+    expect(zh['handlebar_glossary_first'], contains('划选'));
+    expect(zh['handlebar_glossary_first_n'], contains('划选'));
+    expect(zh['handlebar_selected_glossary'], contains('划选'));
+    expect(
+      ankiHandlebarNote('{glossary-first}'),
+      t.handlebar_glossary_first_hint,
+    );
+    expect(
+      ankiHandlebarNote('{popup-selection-html}'),
+      t.handlebar_popup_selection_hint,
+    );
+    expect(ankiHandlebarNote('{expression}'), isNull);
   });
 }

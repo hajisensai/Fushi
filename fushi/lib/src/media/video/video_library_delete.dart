@@ -78,6 +78,7 @@ typedef VideoLibraryDeleteProgress = ({
 /// 删掉 [bookUids] 对应的视频行 + app 副本；[decision].deleteLocalFiles 为真时再删
 /// 原始视频文件（含跟着它走的 sidecar 字幕）并联动下载任务；
 /// [onProgress] 按阶段报进度（批量删除的进度对话框用）；
+/// 只删条目、留着文件时，来源扫描记住这次移除、不再加回来；
 /// [decision].deleteStatistics 为真时先把这些视频攒下的统计一并删掉。
 ///
 /// [removeFromCollections] 见 [VideoBookRepository.deleteVideoBooks]：只有「删掉从
@@ -141,6 +142,9 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
       scope: decision.scope,
       compactDatabase: compactDatabase,
       deleteLocalFiles: decision.deleteLocalFiles,
+      // 文件留在来源文件夹的，扫描不再把它加回来（反馈 XuYRmdvJOi）。连文件一起删的不记：
+      // 同一位置以后再出现的文件是用户重新放进来 / 重新下载的，该照常入库。
+      dismissFromSources: !decision.deleteLocalFiles,
       removeFromCollections: removeFromCollections,
       localFileHooks: decision.deleteLocalFiles
           ? _localFileDeleteHooks(

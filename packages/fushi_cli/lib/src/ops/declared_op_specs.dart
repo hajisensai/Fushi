@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
 import 'package:fushi_cli/src/ops/specs/host_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
+import 'package:fushi_cli/src/ops/specs/library_removed_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
@@ -84,6 +85,10 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'LeaderboardOps.recoveryImport': LeaderboardOps.recoveryImport,
   'LibraryArchiveOps.archive': LibraryArchiveOps.archive,
   'LibraryArchiveOps.unarchive': LibraryArchiveOps.unarchive,
+  'LibraryRemovedOps.list': LibraryRemovedOps.list,
+  'LibraryRemovedOps.restore': LibraryRemovedOps.restore,
+  'ServerLibraryRemovedOps.list': ServerLibraryRemovedOps.list,
+  'ServerLibraryRemovedOps.restore': ServerLibraryRemovedOps.restore,
   'MusicPlaylistOps.setOrder': MusicPlaylistOps.setOrder,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,

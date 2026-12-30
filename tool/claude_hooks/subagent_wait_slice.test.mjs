@@ -118,6 +118,15 @@ test('withHeavyWaitLimit leaves set limits, reports and other commands alone', (
   );
 });
 
+test('withHeavyWaitLimit reaches a run behind a wrapper, in the text of another shell and on a joined line', () => {
+  const run = 'dart tool/heavy.dart -- flutter test';
+  const limited = 'dart tool/heavy.dart --wait-max-min=10 -- flutter test';
+  for (const around of ['timeout --signal KILL 60 @', '/usr/bin/env A=1 @', 'nice -n 5 @ | tail', "bash -c 'cd x && @'", 'bash <<EOF\n@\nEOF', 'out=$(@ 2>&1)', 'case x in a) @;; esac']) {
+    assert.equal(withHeavyWaitLimit(around.replace('@', run)), around.replace('@', limited));
+  }
+  assert.equal(withHeavyWaitLimit('dart \\\n  tool/heavy.dart -- a'), 'dart \\\n  tool/heavy.dart --wait-max-min=10 -- a');
+});
+
 test('withHeavyWaitLimit judges each heavy.dart run of a chain by its own flags', () => {
   // HBK-AUDIT-234: a limit on the first run used to exempt the whole chain.
   assert.equal(

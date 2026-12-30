@@ -3611,6 +3611,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                             BuildContext context,
                             EditableTextState state,
                           ) => FushiTextContextMenu(
+                            fieldContext: state.context,
                             anchors: state.contextMenuAnchors,
                             buttonItems: <ContextMenuButtonItem>[
                               for (final ContextMenuButtonItem item

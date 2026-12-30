@@ -143,6 +143,7 @@ class DiscLibraryImporter {
     List<String> discRoots, {
     required int? sourceId,
     required bool restoreDissolvedGroups,
+    Set<String> dismissedPaths = const <String>{},
     DiscCollectionReadyHook? onCollectionReady,
   }) async {
     if (discRoots.isEmpty) {
@@ -175,6 +176,13 @@ class DiscLibraryImporter {
             archived.add(structure);
           }
         }
+      } else if (disc.titles.isNotEmpty &&
+          disc.titles.every(
+            (BlurayTitle t) =>
+                dismissedPaths.contains(normalizeVideoPath(t.playlistPath)),
+          )) {
+        // 正片标题用户全移除了：盘上还在库里的特典行留着，不借它们把盘合集建回来。
+        continue;
       } else if (restoreDissolvedGroups ||
           !await _legacyDiscCollectionDeleted(disc)) {
         read.add(disc);
@@ -260,7 +268,10 @@ class DiscLibraryImporter {
             for (final BlurayDisc disc in set.discs)
               disc: <PlaylistEntry>[
                 for (final BlurayTitle title in disc.titles)
-                  PlaylistEntry(title: title.name, path: title.playlistPath),
+                  if (!dismissedPaths.contains(
+                    normalizeVideoPath(title.playlistPath),
+                  ))
+                    PlaylistEntry(title: title.name, path: title.playlistPath),
               ],
           };
       final _DiscCollection? collection = set.episodic
@@ -347,7 +358,10 @@ class DiscLibraryImporter {
             ...disc.extras,
             if (parents.containsKey(disc.rootPath)) ...disc.titles,
           ])
-            if (!isBlurayExtraDeleted(deleted, extra.playlistPath))
+            if (!isBlurayExtraDeleted(deleted, extra.playlistPath) &&
+                !dismissedPaths.contains(
+                  normalizeVideoPath(extra.playlistPath),
+                ))
               extra.playlistPath,
         ];
         if (extras.isNotEmpty) {
@@ -1642,6 +1656,7 @@ class DiscLibraryImporter {
     List<String> discRoots, {
     required int? sourceId,
     required bool restoreDissolvedGroups,
+    Set<String> dismissedPaths = const <String>{},
     DiscCollectionReadyHook? onCollectionReady,
   }) async {
     if (discRoots.isEmpty) {
@@ -1674,8 +1689,11 @@ class DiscLibraryImporter {
     for (final DvdDisc disc in discs) {
       final List<PlaylistEntry> entries = <PlaylistEntry>[
         for (final DvdTitle title in disc.titles)
-          PlaylistEntry(title: title.name, path: title.titlePath),
+          if (!dismissedPaths.contains(normalizeVideoPath(title.titlePath)))
+            PlaylistEntry(title: title.name, path: title.titlePath),
       ];
+      // 正片标题用户全移除了（同蓝光盘）。
+      if (entries.isEmpty && disc.titles.isNotEmpty) continue;
       final List<_PendingRemoval> removals = <_PendingRemoval>[];
       final _DiscCollection? collection = await _importDiscCollection(
         discName: disc.name,
@@ -1698,7 +1716,9 @@ class DiscLibraryImporter {
           deletedExtras[collection.name] ?? const <String>{};
       final List<String> extras = <String>[
         for (final DvdTitle extra in disc.extras)
-          if (!isBlurayExtraDeleted(deleted, extra.titlePath)) extra.titlePath,
+          if (!isBlurayExtraDeleted(deleted, extra.titlePath) &&
+              !dismissedPaths.contains(normalizeVideoPath(extra.titlePath)))
+            extra.titlePath,
       ];
       if (extras.isNotEmpty) {
         await ensureDvdDiscExtrasInLibrary(

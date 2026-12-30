@@ -91,7 +91,7 @@ const double _kHueTry = 196.2;
 /// 态，检测没连上是琥珀，连过又断了才是红，已连接是绿并把「打开试用网页」提成主动作；
 /// 色块下沿是前置条件清单（查词服务 / 默认浏览器 / 扩展连接，各自 ✓ / ✗ 与就地修复）。
 /// 安装引导是分步卡（当前展开步骤是高亮大卡、已完成步打勾收成一行、未来步骤淡化，
-/// 顶部五段进度条），第 1 步浏览器用设计系统分段组件，地址 / 路径是可复制的代码块。
+/// 顶部分段进度条），选浏览器用设计系统分段组件，地址 / 路径是可复制的代码块。
 /// 右栏「试一试」色块（未连接时）与「内置 vs 已加载」版本对比卡（不一致时转琥珀）。
 /// 宽屏两栏、窄屏单栏，错峰进场。
 class BrowserExtensionPage extends ConsumerStatefulWidget {
@@ -101,7 +101,7 @@ class BrowserExtensionPage extends ConsumerStatefulWidget {
     this.hostedByHub = false,
   });
 
-  /// 默认浏览器探测（预选第 1 步的浏览器分段 + 状态清单里的「默认浏览器」）。
+  /// 默认浏览器探测（预选引导里的浏览器分段 + 状态清单里的「默认浏览器」）。
   final BrowserKindDetector detectBrowser;
 
   /// 作「浏览器」模块的子页时（[WebHubPage]）为 true：「标题胶囊 + 子页页签」
@@ -1405,7 +1405,13 @@ String _stripTrailingColon(String text) =>
 // 安装引导
 // -----------------------------------------------------------------------------
 
-/// 半自动安装引导：分步卡（5 步）。顶部五段进度条；展开的步骤是高亮大卡（tonal 底 +
+/// 引导里的一步：标题 + 展开后的正文（[index] 是它在本流程里的序号）。
+typedef _InstallStep = ({
+  String title,
+  Widget Function(BuildContext context, int index) body,
+});
+
+/// 半自动安装引导：分步卡，第一步先准备扩展文件（反馈 _g_RfOVSbV）。顶部分段进度条；展开的步骤是高亮大卡（tonal 底 +
 /// 放大的编号）、已完成步骤打勾收成一行、未到的步骤淡化；点步骤标题展开收起，
 /// 「下一步」推进。原为 `settings_schema_lookup.dart` 的私有 AlertDialog 内容，
 /// 抽出复用于 [BrowserExtensionPage] 并暴露给 widget 测试。
@@ -1442,14 +1448,14 @@ class BrowserExtensionInstallSteps extends StatefulWidget {
   final int serverPort;
   final bool portConflict;
 
-  /// 探测到的默认浏览器：第 1 步预选它的分段并标星。
+  /// 探测到的默认浏览器：选浏览器那一步预选它的分段并标星。
   final BrowserKind? detectedBrowser;
 
-  /// 第 4 步「准备 / 重新准备扩展文件」。
+  /// 第 1 步「准备 / 重新准备扩展文件」。
   final bool preparing;
   final VoidCallback? onPrepare;
 
-  /// 第 5 步「检测连接」。
+  /// 最后一步「检测连接」。
   final bool verifying;
   final VoidCallback? onVerify;
 
@@ -1463,23 +1469,21 @@ class BrowserExtensionInstallSteps extends StatefulWidget {
 
 class _BrowserExtensionInstallStepsState
     extends State<BrowserExtensionInstallSteps> {
-  static const int _stepCount = 5;
-
   late BrowserKind _browser =
       widget.detectedBrowser ?? BrowserKind.values.first;
 
-  /// 安卓流程选的浏览器（决定第 1～4 步的做法）。
+  /// 安卓流程选的浏览器（决定中间几步的做法）。
   AndroidExtensionBrowser _androidBrowser =
       AndroidExtensionBrowser.values.first;
 
   /// 用户是否手动选过浏览器（选过之后不再被迟到的探测结果覆盖）。
   bool _browserPicked = false;
 
-  /// 当前步（0 起）；小于它的都算已完成。
-  int _current = 0;
+  /// 当前步（0 起）；小于它的都算已完成。文件已经准备好时第 1 步算做完。
+  late int _current = widget.path == null ? 0 : 1;
 
   /// 展开的步骤；null = 全部收起。
-  int? _open = 0;
+  late int? _open = _current;
 
   @override
   void didUpdateWidget(covariant BrowserExtensionInstallSteps oldWidget) {
@@ -1490,12 +1494,17 @@ class _BrowserExtensionInstallStepsState
         detected != oldWidget.detectedBrowser) {
       _browser = detected;
     }
+    // 文件准备好了：第 1 步完成，停在它上面的就往下走。
+    if (oldWidget.path == null && widget.path != null) {
+      _current = math.max(_current, 1);
+      if (_open == 0) _open = 1;
+    }
   }
 
   void _advance(int index) {
     setState(() {
       _current = math.max(_current, index + 1);
-      _open = index + 1 < _stepCount ? index + 1 : null;
+      _open = index + 1 < _steps.length ? index + 1 : null;
     });
   }
 
@@ -1528,58 +1537,56 @@ class _BrowserExtensionInstallStepsState
     if (!revealed) _snack(t.media_file_location_failed);
   }
 
+  /// 这套流程的全部步骤，编号与总数都由它的顺序派生。准备扩展文件恒在最前：后面
+  /// 「选文件夹」要用它给出的路径。桌面接着是「选浏览器、开扩展管理页」与「开发者
+  /// 模式」；安卓按所选浏览器：Vivaldi 是「扩展按钮 › 管理扩展 › 开发者模式」后选
+  /// 文件夹，Edge Canary 是「打开开发者选项」后选 .crx。
+  List<_InstallStep> get _steps => <_InstallStep>[
+    (title: t.browser_extension_prepare_button, body: _prepareStep),
+    ...switch (_flow) {
+      BrowserExtensionInstallFlow.desktop => <_InstallStep>[
+        (
+          title: _stripTrailingColon(t.browser_extension_step_open_page),
+          body: _browserStep,
+        ),
+        (title: t.browser_extension_step_dev_mode, body: _nextOnly),
+      ],
+      BrowserExtensionInstallFlow.android => <_InstallStep>[
+        (
+          title: _installsCrx
+              ? t.browser_extension_edge_step_browser
+              : t.browser_extension_android_step_browser,
+          body: _androidBrowserStep,
+        ),
+        (
+          title: _installsCrx
+              ? t.browser_extension_edge_step_developer
+              : t.browser_extension_android_step_manager,
+          body: _nextOnly,
+        ),
+      ],
+    },
+    (
+      title: _installsCrx
+          ? t.browser_extension_edge_step_install
+          : t.browser_extension_step_load_unpacked,
+      body: _nextOnly,
+    ),
+    (
+      title: _installsCrx
+          ? t.browser_extension_edge_step_pick_file
+          : t.browser_extension_step_pick_folder,
+      body: _folderStep,
+    ),
+    (title: t.browser_extension_step_verify, body: _verifyStep),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final bool autoReady = widget.serverEnabled && widget.hasToken;
-    // 两套步骤数相同（[_stepCount]），只换前两步：桌面是「选浏览器、开扩展管理页」
-    // 与「开发者模式」；安卓按所选浏览器：Vivaldi 是「扩展按钮 › 管理扩展 › 开发者模式」
-    // 后选文件夹，Edge Canary 是「打开开发者选项」后选 .crx。
-    final List<(String, Widget Function(BuildContext))> steps =
-        <(String, Widget Function(BuildContext))>[
-          ...switch (_flow) {
-            BrowserExtensionInstallFlow.desktop =>
-              <(String, Widget Function(BuildContext))>[
-                (
-                  _stripTrailingColon(t.browser_extension_step_open_page),
-                  _browserStep,
-                ),
-                (
-                  t.browser_extension_step_dev_mode,
-                  (BuildContext _) => _nextOnly(1),
-                ),
-              ],
-            BrowserExtensionInstallFlow.android =>
-              <(String, Widget Function(BuildContext))>[
-                (
-                  _installsCrx
-                      ? t.browser_extension_edge_step_browser
-                      : t.browser_extension_android_step_browser,
-                  _androidBrowserStep,
-                ),
-                (
-                  _installsCrx
-                      ? t.browser_extension_edge_step_developer
-                      : t.browser_extension_android_step_manager,
-                  (BuildContext _) => _nextOnly(1),
-                ),
-              ],
-          },
-          (
-            _installsCrx
-                ? t.browser_extension_edge_step_install
-                : t.browser_extension_step_load_unpacked,
-            (BuildContext _) => _nextOnly(2),
-          ),
-          (
-            _installsCrx
-                ? t.browser_extension_edge_step_pick_file
-                : t.browser_extension_step_pick_folder,
-            _folderStep,
-          ),
-          (t.browser_extension_step_verify, _verifyStep),
-        ];
+    final List<_InstallStep> steps = _steps;
 
     return FushiCard(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
@@ -1605,8 +1612,8 @@ class _BrowserExtensionInstallStepsState
                       const SizedBox(height: 2),
                       Text(
                         t.browser_extension_guide_progress(
-                          current: math.min(_current + 1, _stepCount),
-                          total: _stepCount,
+                          current: math.min(_current + 1, steps.length),
+                          total: steps.length,
                         ),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
@@ -1627,7 +1634,7 @@ class _BrowserExtensionInstallStepsState
           const SizedBox(height: 14),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: _SegmentedProgress(count: _stepCount, done: _current),
+            child: _SegmentedProgress(count: steps.length, done: _current),
           ),
           const SizedBox(height: 12),
           // 自动配置状态横幅：只在准备过、且未就绪时提醒（端口冲突 / 先开 server）。
@@ -1645,7 +1652,7 @@ class _BrowserExtensionInstallStepsState
             const SizedBox(height: 8),
           ],
           for (int i = 0; i < steps.length; i++)
-            _stepTile(context, i, title: steps[i].$1, body: steps[i].$2),
+            _stepTile(context, i, title: steps[i].title, body: steps[i].body),
         ],
       ),
     );
@@ -1657,7 +1664,7 @@ class _BrowserExtensionInstallStepsState
     BuildContext context,
     int index, {
     required String title,
-    required Widget Function(BuildContext) body,
+    required Widget Function(BuildContext context, int index) body,
   }) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
@@ -1763,7 +1770,7 @@ class _BrowserExtensionInstallStepsState
                         16,
                         18,
                       ),
-                      child: body(context),
+                      child: body(context, index),
                     )
                   : const SizedBox(width: double.infinity),
             ),
@@ -1787,8 +1794,8 @@ class _BrowserExtensionInstallStepsState
       _flow == BrowserExtensionInstallFlow.android &&
       _androidBrowser == AndroidExtensionBrowser.edgeCanary;
 
-  /// 安卓第 1 步：选浏览器、它的装法，以及去应用商店装它。
-  Widget _androidBrowserStep(BuildContext context) {
+  /// 安卓：选浏览器、它的装法，以及去应用商店装它。
+  Widget _androidBrowserStep(BuildContext context, int index) {
     final ThemeData theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1834,7 +1841,7 @@ class _BrowserExtensionInstallStepsState
           spacing: 8,
           runSpacing: 8,
           children: <Widget>[
-            _nextButton(0),
+            _nextButton(index),
             FushiFilledButton.tonalIcon(
               onPressed: _openAndroidBrowserListing,
               icon: const FushiIcon(FushiIcons.openInNew, size: 18),
@@ -1864,15 +1871,15 @@ class _BrowserExtensionInstallStepsState
     _snack(t.browser_extension_open_page_failed);
   }
 
-  Widget _nextOnly(int index) {
+  Widget _nextOnly(BuildContext context, int index) {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: _nextButton(index),
     );
   }
 
-  /// 第 1 步：浏览器分段（默认浏览器带星预选），只显示选中那个的扩展页地址。
-  Widget _browserStep(BuildContext context) {
+  /// 桌面：浏览器分段（默认浏览器带星预选），只显示选中那个的扩展页地址。
+  Widget _browserStep(BuildContext context, int index) {
     final BrowserKind? detected = widget.detectedBrowser;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1912,7 +1919,7 @@ class _BrowserExtensionInstallStepsState
         const SizedBox(height: 14),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: _nextButton(0),
+          child: _nextButton(index),
         ),
       ],
     );
@@ -1952,17 +1959,65 @@ class _BrowserExtensionInstallStepsState
     );
   }
 
-  /// 第 4 步：路径代码块（等宽、复制、在文件管理器中打开）+ 「重新准备 / 刷新文件」
-  /// tonal 按钮；还没准备时给「准备扩展文件」主按钮。
-  Widget _folderStep(BuildContext context) {
+  /// 「准备扩展文件」主按钮（第 1 步；没准备就跳到选文件夹时那里也给）。
+  Widget _prepareButton() => FushiFilledButton.icon(
+    onPressed: widget.onPrepare,
+    icon: widget.preparing
+        ? _busyIcon()
+        : const FushiIcon(FushiIcons.browserExtension, size: 18),
+    label: Text(t.browser_extension_prepare_button),
+  );
+
+  /// 第 1 步：开查词服务 + 解压扩展；准备过就给「下一步」与「重新准备 / 刷新文件」。
+  Widget _prepareStep(BuildContext context, int index) {
+    final ThemeData theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          t.browser_extension_prepare_hint,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (widget.path == null)
+          _prepareButton()
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              _nextButton(index),
+              FushiFilledButton.tonalIcon(
+                onPressed: widget.onPrepare,
+                icon: widget.preparing
+                    ? _busyIcon()
+                    : const FushiIcon(FushiIcons.refresh, size: 18),
+                label: Text(t.browser_extension_reinstall_button),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  /// 浏览器弹出的选文件夹窗口里，路径该贴在哪：各桌面系统的窗口不一样，Windows
+  /// 上贴进右上角的搜索框会报「不能打开此位置」（反馈 _g_RfOVSbV）。
+  static String _pasteFolderPathHint() => switch (defaultTargetPlatform) {
+    TargetPlatform.macOS => t.browser_extension_folder_paste_hint_macos,
+    TargetPlatform.linux => t.browser_extension_folder_paste_hint_linux,
+    _ => t.browser_extension_folder_paste_hint_windows,
+  };
+
+  /// 选文件夹 / 选 .crx：路径代码块（等宽、复制、在文件管理器中打开）+ 本系统怎么把
+  /// 路径贴进选择窗口；还没准备时给「准备扩展文件」主按钮。
+  Widget _folderStep(BuildContext context, int index) {
     final ThemeData theme = Theme.of(context);
     final String? directory = widget.path;
     final String? path = directory == null || !_installsCrx
         ? directory
         : browserExtensionCrxPath(directory);
-    final Widget prepareIcon = widget.preparing
-        ? _busyIcon()
-        : const FushiIcon(FushiIcons.browserExtension, size: 18);
     if (path == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1974,18 +2029,7 @@ class _BrowserExtensionInstallStepsState
             ),
           ),
           const SizedBox(height: 12),
-          FushiFilledButton.icon(
-            onPressed: widget.onPrepare,
-            icon: prepareIcon,
-            label: Text(t.browser_extension_prepare_button),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            t.browser_extension_prepare_hint,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+          _prepareButton(),
         ],
       );
     }
@@ -2022,6 +2066,15 @@ class _BrowserExtensionInstallStepsState
             ),
           ),
         ],
+        if (_flow == BrowserExtensionInstallFlow.desktop) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            _pasteFolderPathHint(),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
         // 桌面也能把 .crx 拷给手机上的 Edge Canary：那时要连的是这台电脑，不是手机自己。
         if (_flow == BrowserExtensionInstallFlow.desktop) ...<Widget>[
           const SizedBox(height: 12),
@@ -2041,26 +2094,16 @@ class _BrowserExtensionInstallStepsState
           ),
         ],
         const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: <Widget>[
-            _nextButton(3),
-            FushiFilledButton.tonalIcon(
-              onPressed: widget.onPrepare,
-              icon: widget.preparing
-                  ? prepareIcon
-                  : const FushiIcon(FushiIcons.refresh, size: 18),
-              label: Text(t.browser_extension_reinstall_button),
-            ),
-          ],
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: _nextButton(index),
         ),
       ],
     );
   }
 
-  /// 第 5 步：自动配置完成说明 + 「检测连接」（结果显示在顶部状态块）。
-  Widget _verifyStep(BuildContext context) {
+  /// 最后一步：自动配置完成说明 + 「检测连接」（结果显示在顶部状态块）。
+  Widget _verifyStep(BuildContext context, int index) {
     final ThemeData theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2085,7 +2128,7 @@ class _BrowserExtensionInstallStepsState
           onPressed: widget.onVerify == null
               ? null
               : () {
-                  _advance(_stepCount - 1);
+                  _advance(index);
                   widget.onVerify!();
                 },
           icon: widget.verifying
@@ -2270,7 +2313,8 @@ class _StepIndicator extends StatelessWidget {
 /// 不改变生产调用路径（生产由 [BrowserExtensionPage] 使用）。
 @visibleForTesting
 Widget buildBrowserExtensionInstallStepsForTest({
-  required String path,
+  Key? key,
+  required String? path,
   required bool serverEnabled,
   required bool hasToken,
   int serverPort = kFushiApiDefaultPort,
@@ -2279,6 +2323,7 @@ Widget buildBrowserExtensionInstallStepsForTest({
   BrowserExtensionInstallFlow? flow,
 }) {
   return BrowserExtensionInstallSteps(
+    key: key,
     flow: flow,
     path: path,
     serverEnabled: serverEnabled,

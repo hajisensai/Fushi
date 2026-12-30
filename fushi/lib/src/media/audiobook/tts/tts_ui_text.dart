@@ -148,6 +148,7 @@ String ttsParamLabel(String key) => switch (key) {
   VoicepeakTtsDescriptor.executableKey => t.audiobook_tts_param_executable,
   VoicepeakTtsDescriptor.narratorKey => t.audiobook_tts_param_narrator,
   VoicepeakTtsDescriptor.emotionKey => t.audiobook_tts_param_emotion,
+  CustomHttpTtsDescriptor.templateKey => t.audiobook_tts_param_template,
   CustomHttpTtsDescriptor.methodKey => t.audiobook_tts_param_method,
   CustomHttpTtsDescriptor.queryKey => t.audiobook_tts_param_query_template,
   CustomHttpTtsDescriptor.bodyKey => t.audiobook_tts_param_body_template,
@@ -172,6 +173,10 @@ String ttsChoiceLabel(String providerId, String key, String value) => switch ((
       CustomHttpTtsResponse.jsonBase64 => t.audiobook_tts_response_json_base64,
       CustomHttpTtsResponse.jsonUrl => t.audiobook_tts_response_json_url,
     },
+  (CustomHttpTtsDescriptor.providerId, CustomHttpTtsDescriptor.templateKey) =>
+    value.isEmpty
+        ? t.audiobook_tts_template_none
+        : customHttpTtsTemplateOf(value)?.name ?? value,
   (CustomHttpTtsDescriptor.providerId, _) => value,
   (
     OpenAiCompatibleTtsDescriptor.providerId,
@@ -359,6 +364,7 @@ String? _elevenLabsParamHint(String key) => switch (key) {
 /// 自定义 HTTP 各参数的说明（占位符 `{text}` 等是字面文字：本仓 slang 的插值语法是
 /// `${x}`，花括号不会被当成参数）。
 String? _customHttpParamHint(String key) => switch (key) {
+  CustomHttpTtsDescriptor.templateKey => t.audiobook_tts_param_template_hint,
   CustomHttpTtsDescriptor.queryKey => t.audiobook_tts_param_query_template_hint,
   CustomHttpTtsDescriptor.bodyKey => t.audiobook_tts_param_body_template_hint,
   CustomHttpTtsDescriptor.headersKey => t.audiobook_tts_param_headers_hint,
@@ -388,7 +394,11 @@ String ttsFailureText(
         TtsFailureCode.timeout => t.audiobook_tts_failure_timeout,
         TtsFailureCode.unauthorized
             when descriptor != null &&
-                !descriptor.capabilities.needsCredential =>
+                !descriptor.capabilities.needsCredential &&
+                // 密钥可填可不填的服务（自定义 HTTP、带密钥的本机服务）照样提示查密钥。
+                !descriptor.params.any(
+                  (TtsParamSpec s) => s.kind == TtsParamKind.secret,
+                ) =>
           t.audiobook_tts_failure_server,
         TtsFailureCode.unauthorized => t.audiobook_tts_failure_unauthorized,
         TtsFailureCode.rateLimited => t.audiobook_tts_failure_rate_limited,

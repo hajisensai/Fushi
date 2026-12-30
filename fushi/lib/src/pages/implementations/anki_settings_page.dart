@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -35,6 +36,7 @@ import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickFilesByExtensions;
 import 'package:file_picker/file_picker.dart' show FilePickerResult;
+import 'package:fushi/src/anki/anki_handlebar_picker.dart';
 import 'package:fushi/src/anki/anki_media_dedup_dialogs.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
 import 'package:fushi/src/anki/lapis_backup_retention.dart';
@@ -45,6 +47,8 @@ import 'package:fushi/src/anki/anki_video_template_entry.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_client_section.dart';
+import 'package:fushi/src/models/dictionary_repository.dart'
+    show DictionaryRepository;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -2011,25 +2015,18 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
   /// 只负责「让用户选一个占位符」，不落盘。设置页选完立即写回；可视化编辑器
   /// 里的选择要跟样式一起走保存/取消，所以落盘时机必须由调用方决定。
   Future<String?> _pickHandlebar(String field, String currentValue) async {
-    final dictionaryNames = appModel.dictRepo.termDictionaries
-        .map((d) => d.name)
-        .toList();
-    // 隐藏没被用到的旧别名；当前字段正用着的旧别名仍会出现（并标「已弃用」）。
-    final options = AnkiHandlebarOptions.optionsForField(
-      dictionaryNames: dictionaryNames,
-      frequencyDictionaryNames: appModel.dictRepo.freqDictionaries
-          .map((d) => d.name)
-          .toList(),
-      currentValue: currentValue,
-    );
-
-    return showAppDialog<String>(
+    final DictionaryRepository dictionaries = appModel.dictRepo;
+    return pickAnkiHandlebar(
       context: context,
-      builder: (ctx) => AnkiHandlebarPickerDialog(
-        title: t.anki_select_handlebar(field: field),
-        initialValue: currentValue,
-        options: options,
-        labelFor: ankiHandlebarLabel,
+      field: field,
+      currentValue: currentValue,
+      source: AnkiHandlebarSource(
+        dictionaryNames: <String>[
+          for (final Dictionary d in dictionaries.termDictionaries) d.name,
+        ],
+        frequencyDictionaryNames: <String>[
+          for (final Dictionary d in dictionaries.freqDictionaries) d.name,
+        ],
       ),
     );
   }
@@ -2182,218 +2179,6 @@ class _AnkiConnectionFieldState extends State<_AnkiConnectionField> {
         obscureText: widget.obscureText,
         hintText: widget.hint,
         onChanged: widget.onChanged,
-      ),
-    );
-  }
-}
-
-/// 把 Anki 占位符字面量（如 `{book-cover}`）映射成本地化友好标签（如「Book Cover」）。
-///
-/// **纯展示**：只用于 picker 列表显示，绝不改变写进 `fieldMappings` 的字面量真值
-/// （渲染器认的是字面量）。未识别 / 动态占位符回退原字面量，绝不返回空白：
-/// - `{single-glossary-<dict>}` → 直接显示词典名 `<dict>`（零新 i18n key）。
-/// - 其它未知占位符 → 原样返回 `option`（向后兼容）。
-/// - [AnkiHandlebarOptions.deprecatedAliases] 里的旧别名额外套一层「已弃用」标注，
-///   提示改用等价新键；标注只是展示，渲染器照旧认这些别名，行为完全不变。
-String ankiHandlebarLabel(String option) {
-  const String singleGlossaryPrefix = '{single-glossary-';
-  if (option.startsWith(singleGlossaryPrefix) && option.endsWith('}')) {
-    return option.substring(singleGlossaryPrefix.length, option.length - 1);
-  }
-  final String base = _ankiHandlebarBaseLabel(option);
-  return AnkiHandlebarOptions.deprecatedAliases.contains(option)
-      ? t.handlebar_deprecated_label(label: base)
-      : base;
-}
-
-/// [ankiHandlebarLabel] 的裸标签部分（不含「已弃用」标注）。
-///
-/// 按登记表 [AnkiHandlebar] 穷举分派：新加一个占位符没配标签会在编译期报错，选择器里
-/// 不会出现裸字面量。登记表外（带参数的模式等）原样返回。
-String _ankiHandlebarBaseLabel(String option) {
-  final AnkiHandlebar? handlebar = AnkiHandlebar.fromWire(option);
-  if (handlebar == null) return option;
-  return switch (handlebar) {
-    AnkiHandlebar.cardVideo => t.anki_video_template_title,
-    AnkiHandlebar.expression => t.handlebar_expression,
-    AnkiHandlebar.reading => t.handlebar_reading,
-    AnkiHandlebar.furiganaPlain => t.handlebar_furigana_plain,
-    AnkiHandlebar.audio => t.handlebar_audio,
-    AnkiHandlebar.glossary => t.handlebar_glossary,
-    AnkiHandlebar.glossaryFirst => t.handlebar_glossary_first,
-    AnkiHandlebar.glossaryFirst2 => t.handlebar_glossary_first_n(count: 2),
-    AnkiHandlebar.glossaryFirst3 => t.handlebar_glossary_first_n(count: 3),
-    AnkiHandlebar.selectedGlossary => t.handlebar_selected_glossary,
-    AnkiHandlebar.popupSelectionText => t.handlebar_popup_selection_text,
-    AnkiHandlebar.popupSelectionHtml => t.handlebar_popup_selection_html,
-    AnkiHandlebar.sentence => t.handlebar_sentence,
-    AnkiHandlebar.sentenceFurigana => t.handlebar_sentence_furigana,
-    AnkiHandlebar.sentenceReading => t.handlebar_sentence_reading,
-    AnkiHandlebar.cueSentence => t.handlebar_cue_sentence,
-    AnkiHandlebar.primarySubtitle => t.handlebar_primary_subtitle,
-    AnkiHandlebar.secondarySubtitle => t.handlebar_secondary_subtitle,
-    AnkiHandlebar.frequencies => t.handlebar_frequencies,
-    AnkiHandlebar.frequencyHarmonicRank => t.handlebar_frequency_harmonic_rank,
-    AnkiHandlebar.pitchAccentPositions => t.handlebar_pitch_accent_positions,
-    AnkiHandlebar.pitchAccentPositionsInline =>
-      t.handlebar_pitch_accent_positions_inline,
-    AnkiHandlebar.pitchAccentCategories => t.handlebar_pitch_accent_categories,
-    AnkiHandlebar.phoneticTranscriptions => t.handlebar_phonetic_transcriptions,
-    AnkiHandlebar.documentTitle => t.handlebar_document_title,
-    AnkiHandlebar.clipTimestamp => t.handlebar_clip_timestamp,
-    AnkiHandlebar.subtitleTimings => t.handlebar_subtitle_timings,
-    AnkiHandlebar.sourceLink => t.handlebar_source_link,
-    AnkiHandlebar.cardImage => t.handlebar_card_image,
-    AnkiHandlebar.bookCover => t.handlebar_book_cover,
-    AnkiHandlebar.videoClip => t.handlebar_video_clip,
-    AnkiHandlebar.sentenceAudio => t.handlebar_sentence_audio,
-  };
-}
-
-/// 默认标签回调：恒等返回原字面量（const 构造器默认值需顶层函数）。
-String _identityLabel(String option) => option;
-
-@visibleForTesting
-class AnkiHandlebarPickerDialog extends StatefulWidget {
-  const AnkiHandlebarPickerDialog({
-    required this.title,
-    required this.initialValue,
-    required this.options,
-    this.labelFor = _identityLabel,
-    super.key,
-  });
-
-  final String title;
-  final String initialValue;
-  final List<String> options;
-
-  /// 占位符字面量 → 显示标签的纯展示映射（默认恒等：显示原字面量，向后兼容）。
-  /// 选中 / 比较 / 写入仍全程用字面量，只有列表显示走此回调。
-  final String Function(String option) labelFor;
-
-  @override
-  State<AnkiHandlebarPickerDialog> createState() =>
-      _AnkiHandlebarPickerDialogState();
-}
-
-class _AnkiHandlebarPickerDialogState extends State<AnkiHandlebarPickerDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialValue);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-
-    // 弹窗整体高度只由外层 [FushiDialogFrame.maxHeightFactor]（0.96）封顶：
-    // sheet 不再叠加更紧的内层上限，由 [FushiModalSheetFrame] 的 [Flexible] body
-    // 在 DialogFrame 给的空间里自然填满并滚动（header / 搜索框 / footer 固定，选项
-    // ListView 吃掉剩余高度）。早先这里用 `(height * 0.24).clamp(56, 320)` 的内层
-    // ConstrainedBox 把整个 body（搜索框 + 十几~三十个选项的 ListView）死压在屏高
-    // 24% / 封顶 320px——与外层 0.96 彻底矛盾，结果无论屏多大选项区永远只有一点点高
-    // （800 高的设备上仅 ~192px），用户嫌「小得可怜」。现在去掉那个封顶后，选项区在
-    // 高窗口能占大半屏；小窗口（如 320×240）下 body 是 Flexible 会收缩，header+搜索框
-    // +footer 在 DialogFrame 的 0.96×height 上限内，不溢出。
-    //
-    // 注意：不要在 sheet 上设比 0.96 更小的 maxHeightFactor——那会在小窗口把 sheet
-    // 夹得连 header+footer 都装不下而溢出（实测 240 高 + 0.82 factor → 196.8px 不够，
-    // RenderFlex overflowed 20px）。
-    return FushiDialogFrame(
-      maxWidth: 560,
-      maxHeightFactor: 0.96,
-      insetPadding: EdgeInsets.symmetric(
-        horizontal: tokens.spacing.card,
-        vertical: tokens.spacing.gap,
-      ),
-      scrollable: false,
-      child: FushiModalSheetFrame(
-        title: widget.title,
-        bodyPadding: EdgeInsets.fromLTRB(
-          tokens.spacing.card,
-          0,
-          tokens.spacing.card,
-          0,
-        ),
-        footerPadding: EdgeInsets.fromLTRB(
-          tokens.spacing.card,
-          0,
-          tokens.spacing.card,
-          tokens.spacing.gap,
-        ),
-        body: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AdaptiveSettingsTextField(
-              controller: _controller,
-              hintText: t.anki_field_not_mapped,
-            ),
-            SizedBox(height: tokens.spacing.gap),
-            Flexible(
-              // 选中勾对照**当前输入框值**而非打开时的旧快照（initialValue）：
-              // 用户在输入框里改过映射后，勾要实时跟着走，不再指向已过时的旧值。
-              // ValueListenableBuilder 只重建选项列表，键入不重建整个弹窗。
-              child: ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _controller,
-                builder: (BuildContext context, TextEditingValue value, _) {
-                  return ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: widget.options.length,
-                    itemBuilder: (_, i) {
-                      final opt = widget.options[i];
-                      if (opt == '-') {
-                        return const FushiDividerControl(height: 1);
-                      }
-                      final bool isSelected = value.text == opt;
-                      // 当前映射行：M3E secondaryContainer 选中底 + 实心勾。
-                      return FushiListItem(
-                        title: Text(widget.labelFor(opt)),
-                        selected: isSelected,
-                        selectedShape: FushiListItemSelectedShape.pill,
-                        trailing: isSelected
-                            ? FushiIcon(FushiIcons.filled(FushiIcons.success))
-                            : null,
-                        onTap: () => Navigator.pop(context, opt),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        footer: Wrap(
-          alignment: WrapAlignment.end,
-          spacing: tokens.spacing.gap,
-          runSpacing: tokens.spacing.gap,
-          children: [
-            // 统一走 slang t.*（MaterialLocalizations 跟系统 locale，与应用内
-            // 语言切换脱节）。首按钮语义是「清空该字段映射」而非删除实体，
-            // 用 dialog_clear。
-            FushiDialogAction(
-              onPressed: () => Navigator.pop(context, ''),
-              label: t.dialog_clear,
-            ),
-            FushiDialogAction(
-              onPressed: () => Navigator.pop(context),
-              label: t.dialog_cancel,
-            ),
-            FushiDialogAction(
-              kind: FushiDialogActionKind.primary,
-              onPressed: () => Navigator.pop(context, _controller.text),
-              label: t.dialog_ok,
-            ),
-          ],
-        ),
       ),
     );
   }

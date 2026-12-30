@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { installedEntry, sourceKey } from './heavy_kernel.mjs';
+import { installedEntry, prepareEntries, sourceKey } from './heavy_kernel.mjs';
 import { dartOf, installation, projectCommand, reviewProjects } from './heavy_projects.mjs';
 import { answer, rerouted } from './require_heavy_lease.mjs';
 
@@ -93,14 +93,19 @@ test('a project question pins only the right step, without changing host permiss
 test('real PreToolUse and project CLI share choices across agents with no uploads', {
   skip: dartOf(installation) === null ? 'requires the bootstrapped scheduler SDK' : false,
 }, async (t) => {
+  // As installed. From its sources the client compiles on every call, for seconds, and a busy machine then takes longer
+  // than the hook waits for an answer: it asked nothing, at another step each time.
+  prepareEntries(dartOf(installation));
   const temp = mkdtempSync(path.join(os.tmpdir(), 'heavy-agent-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const cwd = path.join(temp, 'sample project');
   const state = path.join(temp, 'state');
   const workers = path.join(temp, 'workers.local.json');
   const cloud = path.join(temp, 'codex.local.json');
+  // Only what finds and starts the programs. A build tool's own variables keep its run here without a question
+  // (HeavyProjectProfile.hereEnv), and a session may have any: a cloud one's proxy sets JAVA_TOOL_OPTIONS.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
-    !/^(?:CI$|FUSHI_|DIST_CHECKOUT$|NODE_|NPM_|GIT_)/i.test(k)));
+    /^(?:PATH|PATHEXT|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|LANG|LC_ALL)$/i.test(k)));
   env.FUSHI_DIST_CONFIG = workers;
   env.FUSHI_HEAVY_DIR = state;
   const box = (name) => writeFileSync(cloud, JSON.stringify({

@@ -20,6 +20,8 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart'
+    show recordBookImportSource;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
@@ -591,23 +593,27 @@ abstract final class MangaArchiveImporter {
           // 清单在 [_findMokuroCandidate] 里已经解析过一次，直接把解析结果交下去
           // （manga-29b）：此前要先写回 staging、再由 importFromMokuroPath 读盘重新
           // parseMokuro + jsonDecode 顶层，一份清单解析三遍。
-          return await MangaImporter.importMokuroDocument(
-            db: db,
-            document: (payload: mokuro.payload, root: mokuro.root),
-            // 只用来定位页图根（卷名）与回退标题，文件本身不必存在。
-            mokuroPath: p.join(
-              staging.path,
-              '${p.basenameWithoutExtension(archivePath)}.mokuro',
+          return recordBookImportSource(
+            db,
+            path: archivePath,
+            bookKey: await MangaImporter.importMokuroDocument(
+              db: db,
+              document: (payload: mokuro.payload, root: mokuro.root),
+              // 只用来定位页图根（卷名）与回退标题，文件本身不必存在。
+              mokuroPath: p.join(
+                staging.path,
+                '${p.basenameWithoutExtension(archivePath)}.mokuro',
+              ),
+              title: volumeTitle.isNotEmpty
+                  ? volumeTitle
+                  : p.basenameWithoutExtension(archivePath),
+              policy: policy,
+              onProgress: progress.ingest,
+              sourceId: sourceId,
+              // staging 是本函数自己建、finally 里整个删掉的目录。
+              pageSource: MangaPageSource.disposable,
+              rebuildInto: rebuildInto,
             ),
-            title: volumeTitle.isNotEmpty
-                ? volumeTitle
-                : p.basenameWithoutExtension(archivePath),
-            policy: policy,
-            onProgress: progress.ingest,
-            sourceId: sourceId,
-            // staging 是本函数自己建、finally 里整个删掉的目录。
-            pageSource: MangaPageSource.disposable,
-            rebuildInto: rebuildInto,
           );
         }
 
@@ -646,18 +652,22 @@ abstract final class MangaArchiveImporter {
         }
       }
 
-      return await MangaImporter.importFromImageFolder(
-        db: db,
-        imageDirPath: staging.path,
-        title: volumeTitle.isNotEmpty
-            ? volumeTitle
-            : p.basenameWithoutExtension(archivePath),
-        policy: policy,
-        onProgress: progress.ingest,
-        sourceId: sourceId,
-        sourceMetadata: epubSeriesMetadata,
-        pageSource: MangaPageSource.disposable,
-        rebuildInto: rebuildInto,
+      return recordBookImportSource(
+        db,
+        path: archivePath,
+        bookKey: await MangaImporter.importFromImageFolder(
+          db: db,
+          imageDirPath: staging.path,
+          title: volumeTitle.isNotEmpty
+              ? volumeTitle
+              : p.basenameWithoutExtension(archivePath),
+          policy: policy,
+          onProgress: progress.ingest,
+          sourceId: sourceId,
+          sourceMetadata: epubSeriesMetadata,
+          pageSource: MangaPageSource.disposable,
+          rebuildInto: rebuildInto,
+        ),
       );
     } finally {
       // 先关源包句柄（中途抛出时正在写的页文件句柄已在

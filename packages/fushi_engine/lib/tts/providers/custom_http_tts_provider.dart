@@ -1,7 +1,8 @@
 /// 自定义 HTTP TTS：用户自己描述一个合成接口（地址、方法、请求模板、请求头、返回格式），
-/// 接没有专门适配的自建服务（GPT-SoVITS 各下游分支、各类 WebUI 的 API）。
+/// 接没有专门适配的自建服务（GPT-SoVITS 各下游分支、各类 WebUI 的 API）。也可以选一份内置的
+/// 服务模板（`custom_http_tts_templates.dart`），那时只要填 API key。
 ///
-/// - 模板里的占位符：`{text}`（这一句）、`{lang}`、`{speed}`、`{api_key}`（凭据），
+/// - 模板里的占位符：`{text}`（这一句）、`{lang}`、`{speed}`、`{voice}`、`{api_key}`（凭据），
 ///   以及逐句语气（[CustomHttpTtsConfig.valuesFor]）：`{emotion}`、`{intensity}`、
 ///   `{tone}`、`{instruction}`、`{rate}`、`{pitch}`、`{volume}`（`docs/tts-custom-http.md`）。
 ///   query 模板按 URL 编码代入；JSON 模板先按 JSON 解析，再只在**字符串值**里代入，
@@ -27,6 +28,8 @@ import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
+
+part 'custom_http_tts_templates.dart';
 
 /// 返回格式。
 enum CustomHttpTtsResponse {
@@ -56,6 +59,11 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
 
   static const String providerId = 'custom_http';
 
+  /// 选中的内置服务模板 id；空 = 自己填写。
+  static const String templateKey = 'template';
+
+  /// 代入 `{voice}` 的声音 id。
+  static const String voiceKey = 'voice';
   static const String endpointKey = 'endpoint';
   static const String methodKey = 'method';
   static const String queryKey = 'query_template';
@@ -84,7 +92,17 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
 
   @override
   List<TtsParamSpec> get params => <TtsParamSpec>[
-    // 不预置任何第三方服务地址：用户必须自己填。
+    // 内置服务模板：选了就只剩 API key 与声音要填，其余字段取自模板表。
+    TtsParamSpec(
+      key: templateKey,
+      kind: TtsParamKind.choice,
+      choices: <String>[
+        '',
+        for (final CustomHttpTtsTemplate t in kCustomHttpTtsTemplates) t.id,
+      ],
+      affectsAudio: false,
+    ),
+    // 不预置默认地址：没选模板时用户必须自己填。
     const TtsParamSpec(
       key: endpointKey,
       kind: TtsParamKind.url,
@@ -111,6 +129,11 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
       kind: TtsParamKind.secret,
       affectsAudio: false,
     ),
+    const TtsParamSpec(
+      key: voiceKey,
+      kind: TtsParamKind.voice,
+      allowsCustomValue: true,
+    ),
     const TtsParamSpec(key: langKey, kind: TtsParamKind.text),
     const TtsParamSpec(key: speedKey, kind: TtsParamKind.text),
     TtsParamSpec(
@@ -131,13 +154,51 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
     ),
   ];
 
+  /// 内置模板都是第三方在线服务；自己填写的地址按自建服务算。
   @override
-  List<String> validate(TtsVoicePreset preset) {
+  bool isOnline(TtsVoicePreset preset) =>
+      customHttpTtsTemplateOf(preset.param(templateKey).trim()) != null;
+
+  /// 选了模板：只露出 API key 与声音。自己填写：声音那一项只在模板真用到 `{voice}`、或已经
+  /// 填过时才有用。
+  @override
+  bool paramApplies(TtsVoicePreset preset, String key) {
+    if (key == templateKey) return true;
+    if (preset.param(templateKey).trim().isNotEmpty) {
+      return key == apiKeyKey || key == voiceKey;
+    }
+    return key != voiceKey ||
+        preset.param(voiceKey).trim().isNotEmpty ||
+        customHttpTtsPlaceholdersOf(
+          CustomHttpTtsConfig.fromPreset(preset),
+        ).contains('voice');
+  }
+
+  @override
+  TtsVoicePreset presetForPickedChoice(
+    TtsVoicePreset preset,
+    String key,
+    String value,
+  ) => key == templateKey
+      ? customHttpTtsPickTemplate(preset, value)
+      : super.presetForPickedChoice(preset, key, value);
+
+  @override
+  List<String> validate(TtsVoicePreset raw) {
+    final String templateId = raw.param(templateKey).trim();
+    // 更新的版本加的模板，这一版不认识：不能当成「自己填写」去用别的字段。
+    if (templateId.isNotEmpty && customHttpTtsTemplateOf(templateId) == null) {
+      return <String>[templateKey];
+    }
+    final TtsVoicePreset preset = customHttpTtsResolvePreset(raw);
     final List<String> problems = super.validate(preset);
     void add(String key) {
       if (!problems.contains(key)) problems.add(key);
     }
 
+    if (templateId.isNotEmpty && preset.param(apiKeyKey).trim().isEmpty) {
+      add(apiKeyKey);
+    }
     final CustomHttpTtsConfig config = CustomHttpTtsConfig.fromPreset(preset);
     if (!methods.contains(config.method)) add(methodKey);
     if (customHttpTtsParseQuery(config.queryTemplate) == null) add(queryKey);
@@ -177,12 +238,16 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
 
   /// 声音由对面服务的模型 / 说话人决定：地址（主机 + 端口 + 路径 + 固定 query）进身份，
   /// 换一台服务、或地址里写死的 `?speaker=` / `?model=` 变了，都不复用旧缓存；
-  /// 方法与返回格式不改变声音，不进身份。
+  /// 方法与返回格式不改变声音，不进身份。选了模板按模板展开后的内容算：模板改了请求体就重新
+  /// 合成，从模板切到自己填写而内容没变则继续用旧缓存。没填声音时不带这一项，加这个参数之前
+  /// 的缓存照常有效。
   @override
-  Map<String, Object?> audioIdentity(TtsVoicePreset preset) {
+  Map<String, Object?> audioIdentity(TtsVoicePreset raw) {
+    final TtsVoicePreset preset = customHttpTtsResolvePreset(raw);
     final Uri? uri = Uri.tryParse(preset.param(endpointKey).trim());
     return <String, Object?>{
-      ...super.audioIdentity(preset),
+      ...super.audioIdentity(preset)
+        ..removeWhere((String k, Object? v) => k == voiceKey && v == ''),
       'host': uri?.host ?? '',
       'port': uri?.port ?? 0,
       'path': uri?.path ?? '',
@@ -195,6 +260,9 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
       CustomHttpTtsProvider(
         config: CustomHttpTtsConfig.fromPreset(preset),
         host: host,
+        voices:
+            customHttpTtsTemplateOf(preset.param(templateKey).trim())?.voices ??
+            const <String>[],
       );
 }
 
@@ -209,11 +277,14 @@ class CustomHttpTtsConfig {
     this.apiKey = '',
     this.lang = '',
     this.speed = '',
+    this.voice = '',
     this.response = CustomHttpTtsResponse.audio,
     this.responsePath = '',
   });
 
-  factory CustomHttpTtsConfig.fromPreset(TtsVoicePreset preset) {
+  /// 选了内置模板的预设按模板展开（[customHttpTtsResolvePreset]）。
+  factory CustomHttpTtsConfig.fromPreset(TtsVoicePreset raw) {
+    final TtsVoicePreset preset = customHttpTtsResolvePreset(raw);
     String p(String key) => preset.param(key);
     return CustomHttpTtsConfig(
       endpoint: p(CustomHttpTtsDescriptor.endpointKey).trim(),
@@ -227,6 +298,7 @@ class CustomHttpTtsConfig {
       apiKey: p(CustomHttpTtsDescriptor.apiKeyKey).trim(),
       lang: p(CustomHttpTtsDescriptor.langKey).trim(),
       speed: p(CustomHttpTtsDescriptor.speedKey).trim(),
+      voice: p(CustomHttpTtsDescriptor.voiceKey).trim(),
       response: CustomHttpTtsResponse.parse(
         p(CustomHttpTtsDescriptor.responseKey),
       ),
@@ -242,10 +314,11 @@ class CustomHttpTtsConfig {
   final String apiKey;
   final String lang;
   final String speed;
+  final String voice;
   final CustomHttpTtsResponse response;
   final String responsePath;
 
-  /// 占位符 → 值。[direction] 已按 [customHttpTtsDirectionSupport] 过滤：
+  /// 占位符 → 值。`{voice}` 没填时不给值：模板里的字面 `{voice}` 原样保留。[direction] 已按 [customHttpTtsDirectionSupport] 过滤：
   /// - `{speed}`：预设语速；有语速偏移且预设语速是数字（或没填，按 1.0）时乘上
   ///   `1 + rateOffset`；
   /// - `{rate}`：这一句的语速倍率 `1 + rateOffset`（没有为 `1`）；
@@ -269,6 +342,7 @@ class CustomHttpTtsConfig {
       'speed': rate == null || presetSpeedValue == null
           ? presetSpeed
           : customHttpTtsNumber(presetSpeedValue * factor),
+      if (voice.isNotEmpty) 'voice': voice,
       'api_key': apiKey,
       'emotion': (emotion ?? CastEmotion.neutral).wire,
       'intensity': emotion == null ? '0' : '${direction.effectiveIntensity}',
@@ -336,7 +410,7 @@ class CustomHttpTtsRequest {
 }
 
 final RegExp _kPlaceholder = RegExp(
-  r'\{(text|lang|speed|api_key|emotion|intensity|tone|instruction|rate|pitch|volume)\}',
+  r'\{(text|lang|speed|voice|api_key|emotion|intensity|tone|instruction|rate|pitch|volume)\}',
 );
 
 /// 整个 JSON 字符串值恰好是这些占位符之一时代入数字（服务端多半要 number）。
@@ -563,10 +637,16 @@ bool _sameOrigin(Uri a, Uri b) =>
 
 class CustomHttpTtsProvider extends TtsProvider
     implements TtsDirectedSynthesis {
-  CustomHttpTtsProvider({required this.config, required TtsHost host})
-    : _client = host.httpClientFactory();
+  CustomHttpTtsProvider({
+    required this.config,
+    required TtsHost host,
+    this.voices = const <String>[],
+  }) : _client = host.httpClientFactory();
 
   final CustomHttpTtsConfig config;
+
+  /// 内置模板列出的声音；自己填写时没有列表。
+  final List<String> voices;
   final HttpClient _client;
 
   @override
@@ -576,6 +656,13 @@ class CustomHttpTtsProvider extends TtsProvider
   @override
   TtsDirectionSupport get directionSupport =>
       customHttpTtsDirectionSupport(config);
+
+  @override
+  Future<List<TtsVoice>> listVoices({TtsCancelToken? cancel}) async =>
+      <TtsVoice>[
+        for (final String id in voices)
+          TtsVoice(id: id, displayName: id, locale: ''),
+      ];
 
   @override
   Future<TtsResult> synthesize(

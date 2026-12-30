@@ -48,6 +48,9 @@ enum SrsReviewGesture {
 
   bool get isTap => this == tapLeft || this == tapCenter || this == tapRight;
 
+  /// 鼠标也能做（滑动、长按只认触屏 / 触控笔：鼠标拖动是拖选）。
+  bool get worksWithMouse => isTap || this == doubleTap;
+
   bool get isSwipe =>
       this == swipeLeft ||
       this == swipeRight ||
@@ -283,6 +286,19 @@ class SrsReviewGestureMap {
       swipeVertical:
           bound(SrsReviewGesture.swipeUp) || bound(SrsReviewGesture.swipeDown),
     );
+  }
+
+  /// 答案面上不靠评分按钮、只用手势能不能把卡评完：「重来」和「良好」都至少有一个生效的
+  /// 手势（「困难 / 简单」可以没有，和「只留重来 / 良好」同一口径）。[mouseOnly]：只算鼠标
+  /// 做得出来的手势——滑动与长按只认触屏 / 触控笔。
+  bool canRateByGesture({required bool hideHardEasy, bool mouseOnly = false}) {
+    final Set<SrsReviewGestureAction> reachable = <SrsReviewGestureAction>{
+      for (final SrsReviewGesture g in SrsReviewGesture.values)
+        if (!mouseOnly || g.worksWithMouse)
+          resolve(SrsReviewSide.back, g, hideHardEasy: hideHardEasy),
+    };
+    return reachable.contains(SrsReviewGestureAction.rateAgain) &&
+        reachable.contains(SrsReviewGestureAction.rateGood);
   }
 
   /// 改一条绑定。这一面不许绑的动作抛 [ArgumentError]（设置页只给可选项）。

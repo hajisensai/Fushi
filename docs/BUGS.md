@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5906 条。点号进各自文件。
+> 共 5908 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6945](bugs/BUG-6945-dart-test-spellings-bypass-scheduler.md) | ✅ | ✅ | Dart 测试换个写法就不进调度器 |
 | [BUG-6944](bugs/BUG-6944-linux-screen-stays-awake-after-reading.md) | ✅ | ✅ | Linux 打开过书之后系统不再自动锁屏，直到退出 Fushi |
 | [BUG-6943](bugs/BUG-6943-lens-japanese-strips-latin-word-spaces.md) | ✅ | ✅ | Google Lens 识别语言为日语时，英文单词之间的空格被删掉 |
 | [BUG-6942](bugs/BUG-6942-sheet-full-detent-bottom-content-cut.md) | ✅ | ✅ | 底部面板展开到全高后，贴底的输入栏被屏幕底边切掉 |
@@ -66,6 +67,7 @@
 | [BUG-6931](bugs/BUG-6931-popup-settings-chip-touch-width.md) | ✅ | ✅ | 弹窗设置面板里的短名按钮块触屏命中区不足 44 |
 | [BUG-6930](bugs/BUG-6930-develop-batch1-leftover-reds.md) | 🚧 | 🚧 | 2026-12-30 第一批集成合入后 develop 自己还红的几处，所有 PR 的 CI 必红 |
 | [BUG-6929](bugs/BUG-6929-dead-scheduler-trial-holds-node.md) | ✅ | ✅ | 调度器退出后，它派出的「试跑批」还占着云机两小时，健康的机器没人用 |
+| [BUG-6928](bugs/BUG-6928-text-menu-covers-edited-text-ui-scale.md) | ✅ | ✅ | 界面缩放不是 100% 时，文字菜单错位、盖住正在编辑的字 |
 | [BUG-6923](bugs/BUG-6923-cloud-push-promisor-lookup.md) | ✅ | ✅ | 推快照给云机前在部分克隆里问「有没有这个提交」，一问一分多钟，被当成推送卡住杀掉 |
 | [BUG-6921](bugs/BUG-6921-sched-cloud-not-asked-while-overloaded.md) | ✅ | ✅ | 本机过载、排着一个多小时的测试，云端机器一台也没叫 |
 | [BUG-6920](bugs/BUG-6920-emby-uhd-stream-disconnect-seamless-resume.md) | ✅ | ✅ | emby-uhd-stream-disconnect-seamless-resume |

@@ -23,7 +23,8 @@ import 'package:fushi/src/media/types/reader_media_type.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/media_item_edit_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isEinkTheme;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -581,23 +582,16 @@ Future<T?> showMediaItemActions<T>({
         ),
       );
   final RenderRepaintBoundary? card = source ?? activeContextMenuSource;
-  if (card != null &&
-      card.attached &&
-      usesAppleControls(context) &&
-      !isGlassDesign(context)) {
-    final NavigatorState navigator = Navigator.of(context, rootNavigator: true);
-    return navigator.push<T>(
-      _LiftedItemMenuRoute<T>(
-        source: card,
-        pixelRatio: MediaQuery.devicePixelRatioOf(context),
-        themes: InheritedTheme.capture(from: context, to: navigator.context),
-        barrierLabel: MaterialLocalizations.of(
+  final PopupRoute<T>? overCard = card == null || !card.attached
+      ? null
+      : _ItemMenuStyle.of(context).routeOverCard<T>(
           context,
-        ).modalBarrierDismissLabel,
-        builder: (BuildContext menuContext) =>
-            host(MediaItemActionsLayout.contextMenu, builder(menuContext)),
-      ),
-    );
+          card,
+          (BuildContext menuContext) =>
+              host(MediaItemActionsLayout.contextMenu, builder(menuContext)),
+        );
+  if (overCard != null) {
+    return Navigator.of(context, rootNavigator: true).push<T>(overCard);
   }
   if (globalAnchor != null) {
     final NavigatorState navigator = Navigator.of(context, rootNavigator: true);
@@ -1727,6 +1721,49 @@ class _MediaItemContextMenuRoute<T> extends FushiAnchoredMenuRoute<T> {
       ),
     );
   }
+}
+
+/// 手上有卡片画面时，它的菜单怎么出。Apple 与墨水屏没有单独的出法（返回 null，照常用
+/// 指针处的菜单或面板），Fushi 外观把卡片抬起来（[_LiftedItemMenuStyle]）。
+class _ItemMenuStyle implements FushiSkinStyle {
+  const _ItemMenuStyle();
+
+  static _ItemMenuStyle of(BuildContext context) =>
+      fushiStyleByContentSkin<_ItemMenuStyle>(
+        context,
+        material: () => const _ItemMenuStyle(),
+        apple: () => fushiStyleBySkin<_ItemMenuStyle>(
+          context,
+          material: () => const _LiftedItemMenuStyle(),
+          apple: () => const _ItemMenuStyle(),
+        ),
+      );
+
+  PopupRoute<T>? routeOverCard<T>(
+    BuildContext context,
+    RenderRepaintBoundary card,
+    WidgetBuilder builder,
+  ) => null;
+}
+
+class _LiftedItemMenuStyle extends _ItemMenuStyle {
+  const _LiftedItemMenuStyle();
+
+  @override
+  PopupRoute<T> routeOverCard<T>(
+    BuildContext context,
+    RenderRepaintBoundary card,
+    WidgetBuilder builder,
+  ) => _LiftedItemMenuRoute<T>(
+    source: card,
+    pixelRatio: MediaQuery.devicePixelRatioOf(context),
+    themes: InheritedTheme.capture(
+      from: context,
+      to: Navigator.of(context, rootNavigator: true).context,
+    ),
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    builder: builder,
+  );
 }
 
 /// 长按 / 右键一张卡片（Fushi 外观；mochi 的 MochiContextMenu，Apache-2.0）：卡片的画面抬到

@@ -84,6 +84,7 @@ void main() {
         downloads: () => null,
         jobs: () => null,
         dictionaries: () => null,
+        database: () => throw StateError('unused'),
       ),
     );
     for (final Map<String, Object?> args in <Map<String, Object?>>[
