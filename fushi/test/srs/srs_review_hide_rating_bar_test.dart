@@ -173,7 +173,8 @@ void main() {
     );
   });
 
-  testWidgets('桌面：只有滑动时靠快捷键；快捷键清掉就不许藏', (WidgetTester tester) async {
+  // 只有 provider、没有界面：不走 testWidgets，重算排的零时长定时器由真实事件循环收走。
+  test('桌面：只有滑动时靠快捷键；快捷键清掉就不许藏', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       final AppModel app = AppModel(testPlatformServices())
