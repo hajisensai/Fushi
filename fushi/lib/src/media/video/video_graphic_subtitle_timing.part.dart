@@ -72,10 +72,15 @@ final class GraphicSubtitleTimingHostTrack extends GraphicSubtitleTimingInput {
     required this.download,
     required super.streamIndex,
     required super.codec,
+    this.ownsDirectory = false,
   });
 
   /// 原始下载。使用方一律走 [retain] / [release]，不直调（直调绕过共用与清理）。
   final GraphicSubtitleHostTrackDownload download;
+
+  /// 下载件落在本次下载独占的临时目录里（`createScratchTemp`）：最后一个持有者
+  /// 放下时连目录一起删，不留空目录。
+  final bool ownsDirectory;
 
   /// 当前这一次下载（持有者共用）；下载失败 / 全部放下后清空，下一位持有者重新下。
   Future<GraphicSubtitleHostTrackFiles?>? _files;
@@ -110,7 +115,7 @@ final class GraphicSubtitleTimingHostTrack extends GraphicSubtitleTimingInput {
           _resolved = files;
         } else {
           // 下载途中所有持有者都已放下：没人要了，下完即删。
-          _deleteHostTrackFiles(files);
+          _deleteHostTrackFiles(files, deleteDirectory: ownsDirectory);
         }
         return files;
       },
@@ -130,12 +135,27 @@ final class GraphicSubtitleTimingHostTrack extends GraphicSubtitleTimingInput {
     final GraphicSubtitleHostTrackFiles? resolved = _resolved;
     _files = null;
     _resolved = null;
-    if (resolved != null) _deleteHostTrackFiles(resolved);
+    if (resolved != null) {
+      _deleteHostTrackFiles(resolved, deleteDirectory: ownsDirectory);
+    }
   }
 }
 
 /// 删 host 整轨下载件：载荷、下载的轨头、以及解码时放到约定位置的轨头副本。
-void _deleteHostTrackFiles(GraphicSubtitleHostTrackFiles files) {
+/// [deleteDirectory] 为 true 时整删载荷所在的独占临时目录（含里面的载荷与轨头）。
+void _deleteHostTrackFiles(
+  GraphicSubtitleHostTrackFiles files, {
+  bool deleteDirectory = false,
+}) {
+  if (deleteDirectory) {
+    try {
+      final Directory dir = files.payload.parent;
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+      if (files.header == null || !files.header!.existsSync()) return;
+    } on FileSystemException {
+      // 目录删不掉时退回逐个删文件；仍删不掉留给会话回收。
+    }
+  }
   final String payloadPath = files.payload.path;
   for (final String path in <String>{
     payloadPath,
