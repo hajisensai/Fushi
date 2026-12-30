@@ -30,6 +30,7 @@ import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
 import 'sched_model.dart' show schedPurpose;
+import 'sched_session_queue.dart' show endSessionJobs;
 import 'sched_remote.dart' show schedNoStepsLine;
 
 /// The scheduler could not be reached, or went away twice for one request.
@@ -225,7 +226,11 @@ class SchedEntry {
     }
   }
 
-  Future<void> close() => _client.close();
+  Future<void> close() async {
+    // A job given up early may still be in the mailbox.
+    await endSessionJobs();
+    await _client.close();
+  }
 }
 
 /// `heavy.dart --status` / `dist_test.dart --status`: the scheduler's live
