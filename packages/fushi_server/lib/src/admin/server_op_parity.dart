@@ -38,6 +38,9 @@ const String _remoteDebugClientReason = '这是 app 作为客户端读所连 hos
 const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
 const String _musicPlaylistTracking =
     '服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列';
+const String _musicPlaylistEditTracking =
+    '服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单'
+    '（`EngineMusicLibraryHost`）';
 const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
@@ -87,6 +90,13 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(LibraryArchiveOps.unarchive, _archiveTracking),
   // ── 音乐库 ──
   _notYetWired(MusicPlaylistOps.setOrder, _musicPlaylistTracking),
+  _notYetWired(MusicPlaylistOps.listTracks, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.create, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.rename, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.delete, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.addTracks, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.removeTracks, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.orderTracks, _musicPlaylistEditTracking),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),

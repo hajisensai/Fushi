@@ -14,6 +14,13 @@ CtlRequestSpec _build(String command, List<String> args) {
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 
+CtlOpCall _call(String command, List<String> args) {
+  final CtlCommandSpec spec = _spec(command);
+  final ArgParser parser = ArgParser();
+  spec.configure?.call(parser);
+  return spec.call!(CtlCommandContext(parser.parse(args)));
+}
+
 Matcher _usageError() => throwsA(isA<CtlUsageError>());
 
 void main() {
@@ -371,5 +378,114 @@ void main() {
       },
     );
     expect(() => call(const <String>[]), _usageError());
+  });
+
+  group('歌单增删改与曲目（BUG-5123 第三批）', () {
+    void expectCall(
+      String command,
+      List<String> args,
+      OpSpec op, {
+      Map<String, String> pathArgs = const <String, String>{},
+      Map<String, Object?> body = const <String, Object?>{},
+      bool undo = true,
+    }) {
+      expect(_spec(command).op, op, reason: command);
+      final CtlOpCall call = _call(command, args);
+      expect(call.pathArgs, pathArgs, reason: command);
+      expect(call.args, body, reason: command);
+      expect(call.recordUndo, undo, reason: command);
+    }
+
+    const Map<String, String> pl = <String, String>{'uid': 'p-1'};
+
+    test('命令解析成对应的操作与参数', () {
+      expectCall(
+        'playlist-tracks',
+        <String>['p-1'],
+        MusicPlaylistOps.listTracks,
+        pathArgs: pl,
+        undo: false,
+      );
+      expectCall(
+        'playlist-create',
+        <String>['Night Drive', 't-1', 't-2'],
+        MusicPlaylistOps.create,
+        body: <String, Object?>{
+          'name': 'Night Drive',
+          'tracks': <String>['t-1', 't-2'],
+        },
+      );
+      expectCall(
+        'playlist-create',
+        <String>['空'],
+        MusicPlaylistOps.create,
+        body: <String, Object?>{'name': '空'},
+      );
+      expectCall(
+        'playlist-rename',
+        <String>['p-1', 'Night', 'Drive'],
+        MusicPlaylistOps.rename,
+        pathArgs: pl,
+        body: <String, Object?>{'name': 'Night Drive'},
+      );
+      expectCall(
+        'playlist-rm',
+        <String>['p-1'],
+        MusicPlaylistOps.delete,
+        pathArgs: pl,
+      );
+      expectCall(
+        'playlist-track-add',
+        <String>['p-1', 't-1', 't-1'],
+        MusicPlaylistOps.addTracks,
+        pathArgs: pl,
+        body: <String, Object?>{
+          'tracks': <String>['t-1', 't-1'],
+        },
+      );
+      expectCall(
+        'playlist-track-rm',
+        <String>['p-1', '4', '7'],
+        MusicPlaylistOps.removeTracks,
+        pathArgs: pl,
+        body: <String, Object?>{
+          'entries': <String>['4', '7'],
+        },
+      );
+      expectCall(
+        'playlist-track-order',
+        <String>['p-1', '7', '4'],
+        MusicPlaylistOps.orderTracks,
+        pathArgs: pl,
+        body: <String, Object?>{
+          'entries': <String>['7', '4'],
+        },
+      );
+    });
+
+    test('删除可撤销，不要求 --yes；经操作目录留撤销记录', () {
+      final CtlRequestSpec r = _build('playlist-rm', <String>['p-1']);
+      expect(r.path, '/api/admin/ops/call');
+      expect(r.body, <String, Object?>{
+        'id': 'music.playlist.delete',
+        'args': <String, Object?>{'uid': 'p-1'},
+      });
+    });
+
+    test('缺参数 / 把曲目 uid 当条目 id 是用法错误', () {
+      for (final (String command, List<String> args)
+          in <(String, List<String>)>[
+            ('playlist-tracks', <String>[]),
+            ('playlist-create', <String>[]),
+            ('playlist-rename', <String>['p-1']),
+            ('playlist-rm', <String>[]),
+            ('playlist-track-add', <String>['p-1']),
+            ('playlist-track-rm', <String>['p-1']),
+            ('playlist-track-rm', <String>['p-1', 't-1']),
+            ('playlist-track-order', <String>['p-1', 't-1']),
+          ]) {
+        expect(() => _call(command, args), _usageError(), reason: command);
+      }
+    });
   });
 }
