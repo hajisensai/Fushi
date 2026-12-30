@@ -467,7 +467,6 @@ test/pages/video_metadata_edit_dialog_test.dart	1
 test/pages/video_mining_context_guard_test.dart	1
 test/pages/video_mobile_controls_guard_test.dart	3
 test/pages/video_osd_card_created_alignment_guard_test.dart	1
-test/pages/video_overlay_teardown_guard_static_test.dart	1
 test/pages/video_play_center_seek_labels_guard_test.dart	4
 test/pages/video_play_pause_tap_arena_guard_test.dart	4
 test/pages/video_player_remote_uri_test.dart	3
