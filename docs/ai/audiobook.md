@@ -16,7 +16,7 @@
 
 ## A. 用语音合成制作
 
-只支持 EPUB，PDF 不行。
+只支持 EPUB，PDF 不行。整个过程是：准备声音 → 标说话人 → 给角色配声音 → 试做一章 → 做全书 → 验收。
 
 **1. 找到书，看它的情况**
 
@@ -53,7 +53,17 @@ fushi_cli models status irodori --json
 fushi_cli models start irodori
 ```
 
-声音包只能由用户在 app 里用「添加声音包」加入，加好后会出现在 `tts-studio voices` 里。
+想要某个角色的声音，可以用现成的录音做一个声音包（只在桌面版，合成要先下载本机的 Irodori v4 Large 模型：`fushi_cli models download irodori --model large`）：
+
+```bash
+fushi_cli voice-pack add "角色名" --group "平常=D:/voice/1.wav" --group "平常=D:/voice/2.wav" --json
+fushi_cli voice-pack ls --json
+```
+
+- 参考音频用几段干净的短句，合计约 30 秒。不同语气可以分成几组，每组是一个可选的声音。录音来源由用户决定，不要自己去网上找真人或角色的声音。
+- 有训练好的 LoRA 时加 `--adapter <目录>`，目录里要有 `adapter_model.safetensors`。先听只用参考音频的效果，不像时再考虑训练：需要显卡和干净台词（7 分钟以上且 75 条以上才适合正常训练，1050 步约 45 分钟），步骤见 [LoRA 训练流程](../agent/voice-lora-training.md)。
+- Fushi 只记路径、不复制文件，添加后不要移动或改名。`missingFiles` 不是空的就是文件找不到了。
+- 返回的 `voices` 就是声音 id，也会出现在 `tts-studio voices` 里。改用 `voice-pack edit`，移除用 `voice-pack rm`（只移出清单，不删音频）。经 MCP 或 `op call` 做的这些改动可以撤销。
 
 **3. 要不要分角色配音**
 
@@ -226,6 +236,15 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 - 导出时，同名文件会被覆盖。
 - 导入前先 `show`，看会对应到哪本书、替换什么。需要替换时，用户同意后加 `--replace`。
 
+## E. 精修：说话人、头像、表情、未对齐的句子
+
+用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。下面写的是你或子代理自己做的方法。**目前写回 Fushi 还没有命令行入口**，只能在 app 的「制作有声书」里改；你先整理好清单（章、原句、改成什么、理由）交给用户。
+
+- **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。一章派一个子代理时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
+- **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。
+- **表情**：微笑、大笑、难过、生气各一张，必须是同一个角色的图。没有合适的图就不加，会一直显示普通头像。
+- **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。报幕归旁白；第二类先用 `audiobook rematch` 重新匹配；剩下的按前后文判断说话人。
+
 ## MCP 对照
 
 | 命令 | 操作 id |
@@ -235,6 +254,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
 | `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
 | `tts-studio render` / `retry` / `cancel` | `tts.studio.render` / `tts.studio.retry` / `tts.studio.cancel` |
+| `voice-pack ls` / `add` / `edit` / `rm` | `tts.voice-pack.list` / `tts.voice-pack.add` / `tts.voice-pack.update` / `tts.voice-pack.delete` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
 | `audiobook-package export` / `show` / `import` | `audiobook.package.export` / `audiobook.package.plan` / `audiobook.package.import` |

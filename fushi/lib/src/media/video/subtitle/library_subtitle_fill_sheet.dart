@@ -292,16 +292,16 @@ class _LibrarySubtitleFillSheetState extends State<LibrarySubtitleFillSheet>
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
       _toggleRow(
-        'subtitle-fill-ocr',
-        t.video_subtitle_fill_method_ocr,
-        _ocr,
-        (bool v) => setState(() => _ocr = v),
-      ),
-      _toggleRow(
         'subtitle-fill-download',
         t.video_subtitle_fill_method_download,
         _download,
         (bool v) => setState(() => _download = v),
+      ),
+      _toggleRow(
+        'subtitle-fill-ocr',
+        t.video_subtitle_fill_method_ocr,
+        _ocr,
+        (bool v) => setState(() => _ocr = v),
       ),
       _toggleRow(
         'subtitle-fill-generate',

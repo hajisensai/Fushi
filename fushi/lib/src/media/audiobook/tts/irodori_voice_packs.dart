@@ -24,13 +24,16 @@ IrodoriVoicePackStore irodoriVoicePackStoreFor(AudioProductionHost appModel) =>
       ),
     );
 
+/// 本机能用声音包（桌面端）。
+bool get irodoriVoicePacksSupported => IrodoriLocalEngine.platformSupported;
+
 /// 制作侧可选的全部声音：声音预设在前，声音包（桌面端才有）在后。
 List<TtsVoicePreset> ttsProductionPresets(
   TtsServices tts,
   AudioProductionHost appModel,
 ) => ttsProductionPresetsFrom(
   presets: tts.store.loadPresets(),
-  packs: IrodoriLocalEngine.platformSupported
+  packs: irodoriVoicePacksSupported
       ? irodoriVoicePackStoreFor(appModel).load()
       : const <IrodoriVoicePack>[],
 );

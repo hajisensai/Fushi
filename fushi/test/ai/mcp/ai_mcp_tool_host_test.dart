@@ -347,15 +347,30 @@ void main() {
       await db.close();
     });
 
-    test('清单 = 目录工具 + undo_action', () {
+    test('清单 = 目录工具 + guide + undo_action', () {
       expect(host.listTools().map((McpTool t) => t.name).toList(), <String>[
         'files__delete',
         'online__extension__install',
         'settings__get',
         'settings__set',
         'video__file__rename',
+        kMcpGuideTool,
         kAiMcpUndoTool,
       ]);
+    });
+
+    test('guide：读得到内置流程，不弹确认、不记账', () async {
+      final McpToolResult result = await host.callTool(
+        kMcpGuideTool,
+        const <String, Object?>{'topic': 'audiobook'},
+        _ctx,
+      );
+      expect(result.isError, isFalse);
+      expect(
+        (result.data! as Map<String, Object?>)['text'],
+        contains('tts.studio.render'),
+      );
+      expect(kAiMcpServerInstructions, contains(kMcpGuideTool));
     });
 
     test('不可用的操作：清单里没有，按名字硬调也被拒，不执行、不记账', () async {

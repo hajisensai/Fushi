@@ -291,7 +291,7 @@ void main() {
           ], const LibrarySubtitleFillOptions(language: 'ja'));
       expect(second.single.action, SubtitleFillAction.generated);
       expect(broken.calls, <String>['ocr:b:0', 'generate:b']);
-      expect(second.single.notes.first, startsWith('ocr:'));
+      expect(second.single.notes.last, startsWith('ocr:'));
     });
 
     test('已有日语 sidecar：不动；只有中文的：补', () async {
@@ -584,6 +584,51 @@ void main() {
           ], const LibrarySubtitleFillOptions(language: 'ja'));
       expect(out.single.action, SubtitleFillAction.generated);
       expect(out.single.notes.last, contains('12%'));
+    });
+
+    test('有目标语言图形轨：先下载，下到合用的就不 OCR；版本不对才 OCR', () async {
+      const VideoProbeFacts pgs = VideoProbeFacts(
+        durationMs: 24 * 60 * 1000,
+        subtitleTracks: <SubtitleTrackFacts>[
+          SubtitleTrackFacts(
+            index: 2,
+            codec: 'hdmv_pgs_subtitle',
+            language: 'jpn',
+          ),
+        ],
+      );
+      final SubtitleFillItem item = await scrapedDisc();
+      Future<SubtitleFillOutcome> run(_FakeHost host) async =>
+          (await LibrarySubtitleFill(
+                database: db,
+                host: host,
+                backfill: VideoSubtitleBackfillService(
+                  registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
+                    _RecordingProvider(),
+                  ]),
+                ),
+                probe: (String _) async => pgs,
+              ).run(<SubtitleFillItem>[
+                item,
+              ], const LibrarySubtitleFillOptions(language: 'ja')))
+              .single;
+
+      final _FakeHost good = _FakeHost(root, retimeMatch: 85);
+      final SubtitleFillOutcome first = await run(good);
+      expect(first.action, SubtitleFillAction.downloadedRetimed);
+      expect(good.calls, <String>['generate:ep2', 'retime:ep2']);
+      await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[first]);
+
+      final _FakeHost wrong = _FakeHost(root, retimeMatch: 12);
+      final SubtitleFillOutcome second = await run(wrong);
+      expect(second.action, SubtitleFillAction.ocr);
+      expect(wrong.calls, <String>['generate:ep2', 'retime:ep2', 'ocr:ep2:0']);
+      expect(second.notes.last, contains('12%'));
+      expect(second.extraFiles, hasLength(1));
+
+      await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[second]);
+      final _FakeHost broken = _FakeHost(root, retimeMatch: 12, ocrFails: true);
+      expect((await run(broken)).action, SubtitleFillAction.generated);
     });
 
     test('撤销重定时版：ASR 参照稿一起删、选择还原', () async {

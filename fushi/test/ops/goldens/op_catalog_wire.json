@@ -468,6 +468,10 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "GET /api/admin/tts/voice-packs",
+    "POST /api/admin/tts/voice-packs",
+    "PUT /api/admin/tts/voice-packs/:id",
+    "DELETE /api/admin/tts/voice-packs/:id",
     "POST /api/admin/audiobook-packages/export",
     "GET /api/admin/audiobook-packages/plan",
     "POST /api/admin/audiobook-packages/import",
@@ -20174,6 +20178,245 @@
       },
       "needsConfirmation": false
     },
+    "tts.voice-pack.add": {
+      "describe": {
+        "id": "tts.voice-pack.add",
+        "summary": "Add a voice pack from local reference audio (optionally with a LoRA adapter). Each group becomes a voice for audiobook and manga renders. Files are referenced in place, not copied: they must stay where they are. Undo removes the pack.",
+        "method": "POST",
+        "path": "/api/admin/tts/voice-packs",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "character",
+            "type": "string",
+            "description": "Character name shown in voice lists.",
+            "required": true
+          },
+          {
+            "name": "groups",
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default.",
+            "required": true
+          },
+          {
+            "name": "adapter",
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          {
+            "name": "steps",
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          {
+            "name": "cfgText",
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          {
+            "name": "cfgSpeaker",
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          {
+            "name": "seed",
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "character": {
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          "groups": {
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default."
+          },
+          "adapter": {
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          "cfgText": {
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          "cfgSpeaker": {
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        },
+        "required": [
+          "character",
+          "groups"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.delete": {
+      "describe": {
+        "id": "tts.voice-pack.delete",
+        "summary": "Remove a voice pack from the list. Its audio and adapter files are not deleted. Undo puts it back.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/voice-packs/:id",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.list": {
+      "describe": {
+        "id": "tts.voice-pack.list",
+        "summary": "List voice packs: character, reference audio groups, LoRA adapter, sampling, the voice ids they add to the audiobook / manga voice lists and any missing files.",
+        "method": "GET",
+        "path": "/api/admin/tts/voice-packs",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "tts.voice-pack.update": {
+      "describe": {
+        "id": "tts.voice-pack.update",
+        "summary": "Change a voice pack; only the given fields change. Undo restores the previous version.",
+        "method": "PUT",
+        "path": "/api/admin/tts/voice-packs/:id",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "character",
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          {
+            "name": "groups",
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default. Replaces all existing groups."
+          },
+          {
+            "name": "adapter",
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          {
+            "name": "clearAdapter",
+            "type": "boolean",
+            "description": "Stop using a LoRA adapter."
+          },
+          {
+            "name": "steps",
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          {
+            "name": "cfgText",
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          {
+            "name": "cfgSpeaker",
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          {
+            "name": "seed",
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Voice pack id from tts.voice-pack.list."
+          },
+          "character": {
+            "type": "string",
+            "description": "Character name shown in voice lists."
+          },
+          "groups": {
+            "type": "object",
+            "description": "Reference audio: object of group name -> list of absolute audio file paths in the order given to the model (several short clean clips, about 30 seconds in total). The first group is the default. Replaces all existing groups."
+          },
+          "adapter": {
+            "type": "string",
+            "description": "Absolute path of an Irodori v4-Large LoRA adapter folder (contains adapter_model.safetensors). Omit to use the base model with the reference audio only."
+          },
+          "clearAdapter": {
+            "type": "boolean",
+            "description": "Stop using a LoRA adapter."
+          },
+          "steps": {
+            "type": "integer",
+            "description": "Sampling steps (default 40)."
+          },
+          "cfgText": {
+            "type": "number",
+            "description": "Text guidance (default 3.0)."
+          },
+          "cfgSpeaker": {
+            "type": "number",
+            "description": "Speaker guidance (default 5.0)."
+          },
+          "seed": {
+            "type": "integer",
+            "description": "Default random seed (default 0)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "tts.voices": {
       "describe": {
         "id": "tts.voices",
@@ -21949,7 +22192,7 @@
     "video.subtitle.fill": {
       "describe": {
         "id": "video.subtitle.fill",
-        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, OCR a matching embedded graphic (PGS) track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, falling back to the ASR transcript when the download is another version), or generate one with on-device ASR. Never calls an AI provider. Returns a job id (video.job.get); undo deletes the written files and restores the previous subtitle selections.",
+        "summary": "Fill missing subtitles in one language across the whole video library (or one collection / listed videos). Per episode: skip if a subtitle in that language already exists or subtitles are switched off; else select a matching embedded text track, download one online (Blu-ray discs: retimed line by line against an on-device ASR pass, rejected when the download is another version), OCR a matching embedded graphic (PGS) track, or generate one with on-device ASR. Never calls an AI provider. Returns a job id (video.job.get); undo deletes the written files and restores the previous subtitle selections.",
         "method": "POST",
         "path": "/api/admin/video/subtitle-fill",
         "risk": "write",
