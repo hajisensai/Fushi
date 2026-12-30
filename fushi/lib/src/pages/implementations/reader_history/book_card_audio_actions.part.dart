@@ -22,8 +22,8 @@ part of '../reader_fushi_history_page.dart';
 /// * [removeAudiobook]：有声书卡「移除有声书」（只删有声书、保留书，拍板 pr4880b），
 ///   排在「重新导入」之后，同为工作台级、中性色；
 /// * [makeAudiobook]：小说「制作有声书」（TTS 有声书工作室）；
-/// * [importMangaAudio]：漫画「导入漫画有声」（选成品清单登记，与工作台里
-///   「导入漫画有声」步骤同一个函数）；
+/// * [importMangaAudio]：漫画「导入有声漫画」（选成品清单登记，与工作台里
+///   「导入有声漫画」步骤同一个函数）；
 /// * [openMangaWorkbench]：有声漫画工作台，[mangaWorkbenchStatus] 是它的进度副行。
 List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   VoidCallback? importAudiobook,
@@ -64,7 +64,7 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
     add(t.audiobook_card_remove, FushiIcons.delete, removeAudiobook);
   }
   if (importMangaAudio != null) {
-    add(t.manga_audio_import, FushiIcons.importFile, importMangaAudio);
+    add(t.manga_audio_import, FushiIcons.audiobook, importMangaAudio);
   }
   // 制作紧随（同级）。
   if (makeAudiobook != null) {
@@ -73,7 +73,7 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   if (openMangaWorkbench != null) {
     add(
       t.manga_audio_workbench_title,
-      FushiIcons.audiobook,
+      FushiIcons.voice,
       openMangaWorkbench,
       subtitle: t.manga_audio_workbench_not_started,
       loadStatus: mangaWorkbenchStatus,

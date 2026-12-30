@@ -84,18 +84,12 @@ void main() {
 
   late final double peak = maxProgress();
 
-  // (静息规则, 按压规则, 盒子最小边长)：头部按钮 clamp(32px, …, 40px) 取 32；
-  // 句子上下文步进按钮 16px 正方形。
-  final List<(String, String, double)> cases = <(String, String, double)>[
+  // (静息规则, 按压规则, 盒子最小边长)：最小的是「⋯」菜单里 26px 的加减步进按钮。
+  const List<(String, String, double)> cases = <(String, String, double)>[
     (
-      'html.fushi-m3e .header-buttons > .inline-action-button',
-      'html.fushi-m3e .header-buttons > .inline-action-button:where(:not(:disabled)):active',
-      32,
-    ),
-    (
-      'html.fushi-m3e .inline-action-button',
-      'html.fushi-m3e .inline-action-button:where(:not(:disabled)):where(:not(.header-buttons > *)):active',
-      16,
+      '.inline-action-button',
+      'html.fushi-m3e .inline-action-button:where(:not(:disabled)):active',
+      26,
     ),
   ];
 
@@ -119,15 +113,4 @@ void main() {
       expect(radiusAt('999px', pressed, peak, size), lessThanOrEqualTo(0));
     });
   }
-
-  test('步进按钮静息半径同样不用 999px 哨兵值', () {
-    expect(
-      radiusOf(
-        ruleBody(
-          'html.fushi-m3e .sentence-context-picker .context-stepper-btn',
-        ),
-      ),
-      '50%',
-    );
-  });
 }

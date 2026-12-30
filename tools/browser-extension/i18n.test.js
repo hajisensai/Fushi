@@ -275,7 +275,8 @@ test('popup 目录文案：扩展 POPUP_TOC_KEYS 与 app popupTocI18nJs() 名字
 
 test('popup 目录文案：扩展各语言字典的值与 fushi/i18n_src/popup 一致（由同步脚本派生）', () => {
   const en = loadEn();
-  const keys = Object.values(loadI18n().i18n.POPUP_TOC_KEYS);
+  const { i18n } = loadI18n();
+  const keys = [...Object.values(i18n.POPUP_TOC_KEYS), ...Object.values(i18n.POPUP_HEAD_KEYS)];
   const tags = ['en'].concat(fs.readdirSync(LOCALES).filter((f) => f.endsWith('.json'))
     .map((f) => f.replace(/\.json$/, '')));
   const drift = [];
@@ -304,5 +305,21 @@ test('popup 目录文案：window.i18nToc* 跟当前扩展语言，占位符原�
   for (const name of Object.keys(h.i18n.POPUP_TOC_KEYS)) {
     const v = h.sandbox['i18nToc' + name];
     assert.ok(typeof v === 'string' && v && !v.startsWith('popup_'), name + ' 没解析成文案: ' + v);
+  }
+});
+
+// 词条头按钮文案（window.__fushiHeaderLabels）：app 侧 popupHeadLabels() 的键是 PopupHeaderButton 的
+// wire 名；扩展只收它画得出来的那些，键必须相同。
+test('词条头按钮文案：与 app popupHeadLabels() 用同一批键，跟当前扩展语言', async () => {
+  const src = fs.readFileSync(POPUP_INJECTION_DART, 'utf8');
+  const start = src.indexOf('Map<String, String> popupHeadLabels(');
+  const appKeys = new Set([...src.slice(start, src.indexOf('\n}\n', start)).matchAll(/t\.(\w+)/g)].map((m) => m[1]));
+  const h = loadI18n({ stored: { appLocale: 'ja' } });
+  await flush();
+  const entries = Object.entries(h.i18n.POPUP_HEAD_KEYS);
+  assert.ok(entries.length >= 10);
+  for (const [name, key] of entries) {
+    assert.ok(appKeys.has(key), `${key} 不在 popupHeadLabels() 里`);
+    assert.strictEqual(h.sandbox.__fushiHeaderLabels[name], loadDict('ja')[key]);
   }
 });

@@ -36,28 +36,14 @@ class LnReaderCloudflareAction extends StatelessWidget {
   final Widget Function(LnReaderCloudflareChallenge challenge)? pageBuilder;
 
   Future<void> _verify(BuildContext context) async {
-    final LnReaderCloudflare? state = cloudflare;
-    final LnReaderCloudflareChallenge? challenge = state?.challengeFor(
-      pluginId,
-    );
-    if (state == null || challenge == null) return;
-    final bool? solved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        // 路由层中和界面整体缩放，WebView 才按真实视口栅格化（BUG-2522）。
-        builder: (BuildContext context) => FushiAppUiScaleNeutralizer(
-          child:
-              pageBuilder?.call(challenge) ??
-              CloudflareChallengePage(
-                challengeUrl: challenge.url,
-                jar: state.jar,
-              ),
-        ),
-        fullscreenDialog: true,
-      ),
-    );
-    if (solved != true) return;
-    state.resolved(pluginId);
-    onVerified();
+    if (await solveLnReaderCloudflare(
+      context,
+      cloudflare: cloudflare,
+      pluginId: pluginId,
+      pageBuilder: pageBuilder,
+    )) {
+      onVerified();
+    }
   }
 
   /// 该插件有没有待解挑战（= 这个按钮显不显示）。与别的按钮并排进 `Wrap` 时
@@ -75,4 +61,34 @@ class LnReaderCloudflareAction extends StatelessWidget {
       label: Text(t.manga_source_cloudflare_verify_title),
     );
   }
+}
+
+/// 打开 [pluginId] 待解挑战的解题页；验证通过返回 true。没有待解的挑战返回 false。
+Future<bool> solveLnReaderCloudflare(
+  BuildContext context, {
+  required LnReaderCloudflare? cloudflare,
+  required String pluginId,
+  Widget Function(LnReaderCloudflareChallenge challenge)? pageBuilder,
+}) async {
+  final LnReaderCloudflareChallenge? challenge = cloudflare?.challengeFor(
+    pluginId,
+  );
+  if (cloudflare == null || challenge == null) return false;
+  final bool? solved = await Navigator.of(context).push<bool>(
+    MaterialPageRoute<bool>(
+      // 路由层中和界面整体缩放，WebView 才按真实视口栅格化（BUG-2522）。
+      builder: (BuildContext context) => FushiAppUiScaleNeutralizer(
+        child:
+            pageBuilder?.call(challenge) ??
+            CloudflareChallengePage(
+              challengeUrl: challenge.url,
+              jar: cloudflare.jar,
+            ),
+      ),
+      fullscreenDialog: true,
+    ),
+  );
+  if (solved != true) return false;
+  cloudflare.resolved(pluginId);
+  return true;
 }

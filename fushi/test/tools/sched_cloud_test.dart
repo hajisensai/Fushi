@@ -1160,7 +1160,6 @@ void main() {
           schedWorthAsking(
             world,
             codexNode,
-            arrivingMs: const <String, int>{},
             startMs: kSchedCloudStart.inMilliseconds,
           ),
           schedPlace(

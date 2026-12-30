@@ -9,6 +9,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/lookup_popup_size_preview.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -99,6 +100,16 @@ Finder _switchRow(String title) => find.byWidgetPredicate(
   (Widget w) => w is AdaptiveSettingsSwitchRow && w.title == title,
 );
 
+const LookupPopupPreviewLook _look = LookupPopupPreviewLook(
+  columns: 3,
+  nav: PopupNavDisplay.folded,
+  navLeft: false,
+  navPosition: 0.5,
+  navGroups: 3,
+  pinned: 3,
+  wrap: false,
+);
+
 void main() {
   group('reader quick settings › lookup projection', () {
     testWidgets('size / preview / docking / font size lead the lookup group', (
@@ -120,15 +131,18 @@ void main() {
           .map((SettingsItem i) => i.id)
           .toList(growable: false);
       expect(ids.take(5).toList(), <String>[
+        'lookup.popup_size_preview',
         'lookup.popup_max_width',
         'lookup.popup_max_height',
-        'lookup.popup_size_preview',
         'lookup.popup_bottom_docked.books',
-        'lookup.dictionary_font_size',
+        'lookup.popup_dictionary_columns',
       ]);
       // BUG-4713：「仅在小说中底部停靠」特例开关已删，书内只投影小说自己那条。
       expect(ids, isNot(contains('lookup.popup_bottom_docked_books_only')));
       for (final String id in <String>[
+        'lookup.dictionary_font_size',
+        'lookup.popup_nav_buttons',
+        'lookup.popup_nav_left',
         'lookup.scan_non_japanese',
         'lookup.collapse_dictionaries',
         'lookup.popup_auto_expand_dictionaries',
@@ -444,6 +458,7 @@ void main() {
                 maxHeight: 1600,
                 bottomDocked: false,
                 verticalWriting: vertical,
+                look: _look,
                 screenOverride: const Size(390, 844),
               ),
             ),
@@ -458,5 +473,82 @@ void main() {
       expect(frame.width, lessThanOrEqualTo(300));
       expect(frame.height, lessThanOrEqualTo(200.5));
     }
+  });
+
+  testWidgets('拖右下角的圆点改最大宽高：在可滚动的面板里也跟手，松手存一次', (WidgetTester tester) async {
+    final List<(double?, double?)> saved = <(double?, double?)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: LookupPopupSizePreview(
+              maxWidth: 600,
+              maxHeight: 400,
+              uiScale: 1.25,
+              bottomDocked: false,
+              verticalWriting: false,
+              look: _look,
+              onResized: ({double? width, double? height}) =>
+                  saved.add((width, height)),
+              screenOverride: const Size(1280, 800),
+            ),
+          ),
+        ),
+      ),
+    );
+    final Finder popup = find.byKey(
+      const ValueKey<String>('lookup_popup_size_preview_popup'),
+    );
+    final Rect before = tester.getRect(popup);
+    // 1280 宽缩到 320：预览里 1 px = 屏幕 4 px。
+    final TestGesture drag = await tester.startGesture(
+      before.bottomRight - const Offset(2, 2),
+    );
+    await drag.moveBy(const Offset(0, -20));
+    await drag.moveBy(const Offset(-25, 0));
+    await tester.pump();
+    expect(saved, isEmpty);
+    expect(tester.getSize(popup).width, closeTo(before.width - 25, 0.5));
+    expect(tester.getSize(popup).height, closeTo(before.height - 20, 0.5));
+    await drag.up();
+    expect(saved, <(double?, double?)>[
+      ((600 - 100) / 1.25, (400 - 80) / 1.25),
+    ]);
+  });
+
+  testWidgets('只上下拖时不写宽度：上限比屏幕还大也原样留着', (WidgetTester tester) async {
+    final List<(double?, double?)> saved = <(double?, double?)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LookupPopupSizePreview(
+            maxWidth: 2000,
+            maxHeight: 300,
+            bottomDocked: false,
+            verticalWriting: false,
+            look: _look,
+            onResized: ({double? width, double? height}) =>
+                saved.add((width, height)),
+            screenOverride: const Size(1280, 800),
+          ),
+        ),
+      ),
+    );
+    final Rect popup = tester.getRect(
+      find.byKey(const ValueKey<String>('lookup_popup_size_preview_popup')),
+    );
+    final Offset grip = popup.bottomRight - const Offset(8, 2);
+    final TestGesture drag = await tester.startGesture(grip);
+    await drag.moveBy(const Offset(1, -20));
+    await drag.moveBy(const Offset(1, -5));
+    await drag.up();
+    expect(saved, hasLength(1));
+    expect(saved.single.$1, isNull);
+    expect(saved.single.$2, closeTo(300 - 100, 1));
+
+    // 只点一下没拖：什么都不写。
+    final TestGesture tap = await tester.startGesture(grip);
+    await tap.up();
+    expect(saved, hasLength(1));
   });
 }

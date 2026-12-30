@@ -69,6 +69,30 @@ void main() {
       );
     });
 
+    test('番名与季号按刮削绑定核对（BUG-6822）', () {
+      expect(
+        methodBody(code, 'Future<VideoSubtitleTerms> _librarySubtitleTerms('),
+        contains('libraryVideoEpisodeBinding('),
+        reason: '`Babylon 5 - 01` 的 5 是不是季号，文件名说明不了，要看它绑在第几季。',
+      );
+      final String workbench = methodBody(
+        code,
+        'Future<void> _openSubtitleWorkbench(',
+      );
+      expect(workbench, contains('_driver.subtitleRoute.searchTerms()'));
+      expect(workbench, contains('season: terms?.season'));
+      final String remote = methodBody(
+        maskComments(
+          File(
+            'lib/src/pages/implementations/video_fushi/remote_control.part.dart',
+          ).readAsStringSync(),
+        ),
+        'Future<VideoRemoteOnlineSubtitleSearch> _searchRemoteOnlineSubtitles(',
+      );
+      expect(remote, contains('_driver.subtitleRoute.searchTerms()'));
+      expect(remote, contains('season: terms?.season'));
+    });
+
     test('集号不许拿播放序兜底', () {
       expect(
         methodBody(code, 'int? _jimakuEpisodeNumber()'),

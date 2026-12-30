@@ -649,7 +649,16 @@ const int kSchedProtocol = 1;
 /// `own_platform_only`) takes only units pinned to its platform
 /// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6915). Message fields
 /// unchanged.
-const int kSchedGeneration = 86;
+///
+/// 87: a cloud machine is asked for by the time it saves the machines that are
+/// there, not by how long it works itself, and a batch with new suites shows an
+/// overloaded machine too; how long a job waits and what is asked for go by one
+/// prediction, with the machines on their way in it, and jobs that give up when
+/// they wait too long are counted for as many machines as can be asked for, not
+/// for the next one alone; compiling is no part of a machine's speed, and
+/// `localDone` of a test batch says in `ranMs` what its tests took alone
+/// (BUG-6921). Message fields unchanged.
+const int kSchedGeneration = 87;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

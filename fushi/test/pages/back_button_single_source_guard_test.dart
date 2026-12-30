@@ -60,7 +60,8 @@ void main() {
       offenders(
         RegExp(r'Icons\.arrow_back\b'),
         allowed: const <String>{
-          'pages/implementations/dictionary_popup_layer.dart',
+          // 查词弹窗兜底条的历史后退（与前进成对），不是页面返回键。
+          'pages/implementations/dictionary_popup_chrome.dart',
           'media/manga/reader/page/manga_reader_chrome_layer.dart',
         },
       ),

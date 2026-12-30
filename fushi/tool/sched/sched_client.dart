@@ -376,7 +376,9 @@ abstract class SchedJobHandle {
   String get id;
   Stream<SchedJobEvent> get events;
 
-  /// A local task ended (or was cancelled: [exitCode] null). [infra]
+  /// A local task ended (or was cancelled: [exitCode] null). [ran]: of a test
+  /// batch its tests alone, from the first of them on (sched_stats.dart
+  /// schedBatchTested); the daemon takes the rest for compiling. [infra]
   /// non-null: it came to no verdict (it could not run here); the daemon
   /// then lets a copy of it, or the original it copies, go on instead of
   /// stopping that one as beaten.

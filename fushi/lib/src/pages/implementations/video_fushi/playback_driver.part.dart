@@ -127,10 +127,12 @@ abstract class _VideoPlaybackDriver {
   /// 测试钩子：本页原地开第 [index] 集（只有远端流能这样开）。
   Future<void> debugOpenEpisode(int index);
 
-  /// 同一集按 [positionMs] 重新取流（换线路 / 换档）；没有可重取的流回 false。
+  /// 同一集按 [positionMs] 重新取流（换线路 / 换档 / 断流恢复）；没有可重取的流回 false。
+  /// [silentRecovery] 为 true 时走无感热恢复：不弹居中切换遮罩，尽量复用当前字幕与页面状态。
   Future<bool> reloadStream(
     VideoEpisodeSession session, {
     required int positionMs,
+    bool silentRecovery = false,
   });
 
   // ── 起播 ──
@@ -408,6 +410,7 @@ mixin _NoRemoteItemDriver on _VideoPlaybackDriver {
   Future<bool> reloadStream(
     VideoEpisodeSession session, {
     required int positionMs,
+    bool silentRecovery = false,
   }) async => false;
 
   @override
@@ -846,6 +849,7 @@ final class _RemoteStreamPlayerDriver extends _PlayerVideoPlaybackDriver {
   Future<bool> reloadStream(
     VideoEpisodeSession session, {
     required int positionMs,
+    bool silentRecovery = false,
   }) async {
     await _state._loadRemoteStream(
       backend,
@@ -854,6 +858,7 @@ final class _RemoteStreamPlayerDriver extends _PlayerVideoPlaybackDriver {
       // 归零回片头。
       startIntent: EpisodeStartIntent.explicitCue,
       initialPositionMsOverride: positionMs,
+      silentRecovery: silentRecovery,
     );
     return true;
   }

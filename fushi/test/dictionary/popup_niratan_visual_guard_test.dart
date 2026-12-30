@@ -1,5 +1,5 @@
 // TODO-1325 phase1 静态守卫：借鉴同源 Niratan 的三项视觉升级中的弹窗侧两项——
-//   #1 音高来源彩色药丸（popup.css）
+//   #1 音高来源可见（popup.css；第二行是纯文字，来源名是淡色小字）
 //   #4 顶部动作按钮改内联 Material Symbols SVG 图标（popup.js + popup.css + popup.html）
 // 弹窗跑在 WebView 里没有 headless 渲染，故用源码文本扫描锁住这些约束，防回退。
 import 'dart:io';
@@ -26,8 +26,8 @@ void main() {
     js = File('assets/popup/popup.js').readAsStringSync();
   });
 
-  group('#1 音高来源彩色药丸', () {
-    test('.pitch-dict-label 不再 display:none，而是可见的填充药丸', () {
+  group('#1 音高来源可见', () {
+    test('.pitch-dict-label 可见，是没有底色边框的淡色文字', () {
       final String body = _ruleBody(css, '.pitch-dict-label');
       // 关键：出处必须可见（回归就是有人把它改回 display:none）。
       expect(
@@ -35,36 +35,12 @@ void main() {
         isFalse,
         reason: '.pitch-dict-label 必须可见，让用户看到音高出处词典名',
       );
-      expect(
-        body,
-        contains('display: inline-block'),
-        reason: '药丸走 inline-block 行内展示',
-      );
-      // 填充 + 圆角 = 药丸观感。
-      expect(body, contains('background-color'), reason: '药丸要有填充背景色');
-      expect(
-        RegExp(r'border-radius:\s*999px').hasMatch(body),
-        isTrue,
-        reason: '满圆 pill 圆角',
-      );
+      expect(body, contains('color: var(--fushi-faint)'));
+      expect(body, isNot(contains('background')));
+      expect(body, isNot(contains('border')));
     });
 
-    test('药丸配色接 MD3 --md-* 变量（不写死 Niratan 的 #94a6eb）', () {
-      final String body = _ruleBody(css, '.pitch-dict-label');
-      expect(
-        body,
-        contains('var(--md-primary'),
-        reason: '填充色接注入的 --md-primary 动态取色',
-      );
-      expect(
-        body,
-        contains('var(--md-on-primary'),
-        reason: '文字色接配对的 --md-on-primary，浅色白字 / 深色深字，两主题对比达标',
-      );
-      expect(body.contains('#94a6eb'), isFalse, reason: '禁止照抄 Niratan 的硬编码颜色');
-    });
-
-    test('Dart 侧唯一注入点注入了 --md-on-primary（药丸文字色的真值来源）', () {
+    test('Dart 侧唯一注入点注入了 --md-on-primary（实心制卡按钮图标色的真值来源）', () {
       // BUG-2039 ③：主题变量段只剩 popup_settings_injection 一处；in-app 弹窗
       // WebView 的主题热切换重注同一段产物（themeVarsJs），不再自拼第二份。
       final String injection = File(
@@ -152,8 +128,16 @@ void main() {
 
     test('.inline-action-button 有 hover / active / disabled 三态与 SVG 尺寸规则', () {
       expect(css, contains('.inline-action-button {'), reason: '共享基类规则');
-      expect(css, contains('.inline-action-button:hover'), reason: 'hover 态');
-      expect(css, contains('.inline-action-button:active'), reason: 'active 态');
+      expect(
+        css,
+        contains('.inline-action-button:where(:not(:disabled)):hover'),
+        reason: 'hover 态',
+      );
+      expect(
+        css,
+        contains('.inline-action-button:where(:not(:disabled)):active'),
+        reason: 'active 态',
+      );
       expect(
         css,
         contains('.inline-action-button:disabled'),
@@ -252,15 +236,6 @@ void main() {
   });
 
   group('未破坏 Fushi 既有弹窗资产（回归护栏）', () {
-    test('header-buttons 仍是单一来源的响应式 clamp gap（TODO-846 不回退）', () {
-      final String body = _ruleBody(css, '.header-buttons');
-      expect(
-        RegExp(r'gap\s*:\s*clamp\(').hasMatch(body),
-        isTrue,
-        reason: '顶部按钮间距仍走 .header-buttons 的 clamp gap',
-      );
-    });
-
     test('.mine-button / .sentence-context-picker 仍不自带 margin-left', () {
       expect(
         RegExp(r'\.mine-button\s*\{[^}]*margin-left').hasMatch(css),
@@ -275,7 +250,8 @@ void main() {
     });
 
     test('音高发音区仍 user-select:none（TODO-1305 不回退）', () {
-      final String body = _ruleBody(css, '.pitch-group');
+      // 整个第二行一起声明，音高组在里面。
+      final String body = _ruleBody(css, '.entry-header-meta');
       expect(body, contains('user-select: none;'));
       expect(body, contains('-webkit-user-select: none;'));
     });

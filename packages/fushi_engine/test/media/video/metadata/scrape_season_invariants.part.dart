@@ -1249,7 +1249,7 @@ void _directLandingInvariants(_Harness Function() harness) {
       );
       // book-1 还没绑上：它只是暂按文件名放，排在别的文件后面。
       await h.db.customStatement(
-        "UPDATE video_metadata_episodes SET book_uid = NULL "
+        'UPDATE video_metadata_episodes SET book_uid = NULL '
         "WHERE book_uid = 'book-1'",
       );
       await VideoMetadataDatabaseStore(h.db).apply(

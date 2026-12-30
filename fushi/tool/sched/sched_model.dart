@@ -122,8 +122,11 @@ enum SchedCloudProvider {
   };
   static final RegExp _node = RegExp(r'^(.+)-[1-9]\d*$');
 
+  static final Map<String, SchedCloudProvider?> _byNode =
+      <String, SchedCloudProvider?>{};
+
   static SchedCloudProvider? ofNode(String name) =>
-      _byPrefix[_node.firstMatch(name)?[1]];
+      _byNode.putIfAbsent(name, () => _byPrefix[_node.firstMatch(name)?[1]]);
 }
 
 /// Same-generation assisted test clients identify themselves at hello.
@@ -349,7 +352,63 @@ class SchedNode {
     this.guestMost,
     this.guestProbePending = false,
     this.guestWarm = const <String>{},
+    this.arrivingMs,
+    this.foreseen = false,
+    this.loadMs,
   });
+
+  /// This machine as it will be: asked for, and there in [ms].
+  SchedNode expectedIn(int ms) => _as(arrivingMs: ms, coming: true);
+
+  /// This machine once it is there ([arrivingMs]). What it can do is not known
+  /// before it says so: [foreseen].
+  SchedNode get arrived => _as(healthy: true, coming: false, foreseen: true);
+
+  /// This machine as it was before anybody asked for it.
+  SchedNode get unasked => _as(coming: false);
+
+  SchedNode _as({
+    int? arrivingMs,
+    bool? healthy,
+    bool? coming,
+    bool foreseen = false,
+  }) => SchedNode(
+    name: name,
+    platform: platform,
+    capabilities: capabilities,
+    slots: slots,
+    lightSlots: lightSlots,
+    memBudgetMb: memBudgetMb,
+    memRoomMb: memRoomMb,
+    speed: speed,
+    overheadMs: overheadMs,
+    prepareMs: prepareMs,
+    freshPrepareMs: freshPrepareMs,
+    healthy: healthy ?? this.healthy,
+    unhealthyWhy: unhealthyWhy,
+    flutterVersion: flutterVersion,
+    cannotPrepare: cannotPrepare,
+    warm: warm,
+    foreignBookedMb: foreignBookedMb,
+    foreignSlots: foreignSlots,
+    foreignLanes: foreignLanes,
+    busySlots: busySlots,
+    measuredMb: measuredMb,
+    trialOnly: trialOnly,
+    standby: standby,
+    ownPlatformOnly: ownPlatformOnly,
+    cloud: cloud,
+    coming: coming ?? this.coming,
+    sparing: sparing,
+    askable: askable,
+    reserveWhy: reserveWhy,
+    guestMost: guestMost,
+    guestProbePending: guestProbePending,
+    guestWarm: guestWarm,
+    arrivingMs: arrivingMs,
+    foreseen: foreseen,
+    loadMs: loadMs,
+  );
 
   final String name;
 
@@ -373,6 +432,15 @@ class SchedNode {
   /// a few minutes (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
   /// instead of starting here (sched_policy.dart _sparedBar).
   final bool coming;
+
+  /// A machine that is not there yet, was asked for and should be in so long.
+  /// The one word on it for everything that looks ahead: how long a job waits
+  /// (sched_policy.dart schedEta) and whether one more is asked for
+  /// (schedWorthAsking) must not differ on it (BUG-6921).
+  final int? arrivingMs;
+
+  /// Not seen yet but taken to have arrived ([arrived]), by a look ahead.
+  final bool foreseen;
 
   /// A [cloud] machine that is asked for only when the work is worth it, even
   /// the first (sched_remote_cloud.dart SchedWakeable.sparing).
@@ -464,6 +532,12 @@ class SchedNode {
   /// (sched_stats.dart schedOverheadMs): the way there and back, starting and
   /// ending the process. Null: not measured yet.
   final int? overheadMs;
+
+  /// How long a test batch here is at it before its first test, measured
+  /// (sched_stats.dart schedFirstTestMs), without [overheadMs]: compiling and
+  /// loading. No part of [speed]: a new machine has to do it just the same.
+  /// Null: not measured yet.
+  final int? loadMs;
 
   /// What getting a slot here ready for a job took, measured (sched_stats.dart
   /// schedOverheadMs over the journal's `prepareMs`): from another commit, and
@@ -923,6 +997,7 @@ class SchedJob {
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
     this.quick = false,
+    this.waitLeft,
     bool cloudOk = false,
     Set<SchedCloudProvider>? cloudProviders,
   }) : cloudProviders =
@@ -1099,6 +1174,10 @@ class SchedJob {
 
   /// A small job of somebody writing code (sched_quick.dart).
   final bool quick;
+
+  /// How much longer it waits for its first batch to be given a slot before it
+  /// gives up (`--wait-max-min`); null: as long as it takes, or it has begun.
+  final Duration? waitLeft;
   int get serviceRank => schedServiceRank(priority, assistHosted, quick: quick);
 
   int get pendingMs =>

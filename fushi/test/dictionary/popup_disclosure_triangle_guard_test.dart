@@ -6,7 +6,7 @@ import '../helpers/source_guard.dart';
 
 /// 查词弹窗「词典分组展开/收起三角」的两条几何不变式守卫。
 ///
-/// TODO-1337（原始不变式）：三角必须是**纯 CSS 边框几何**，禁止回退到字体字形
+/// TODO-1337（原始不变式）：折叠箭头必须是**纯 CSS 边框几何**（现为两条描边拼的 chevron），禁止回退到字体字形
 /// （旧: `content: '▶'` / `content: '▼'`）。字体字形三角会继承弹窗当前字体——包括用户
 /// 注入的自定义词典字体 (`html,body{font-family:<custom>,...}`)。若该字体缺 U+25B6/
 /// U+25BC 或按 emoji 呈现，某些平台/WebView（Android WebView、自定义词典字体、emoji
@@ -81,23 +81,16 @@ void main() {
         expect(css.contains("content: '▼"), isFalse, reason: '禁止用 ▼ 字体字形');
       });
 
-      test('TODO-1337 收起态 = 右向边框三角（border-left currentColor）', () {
+      test('TODO-1337 收起态 = 两条描边拼的 chevron，指右', () {
         final String body = ruleBody(css, '.glossary-group > summary::before');
         expect(
           body,
           contains("content: ''"),
-          reason: '::before 需空 content 生成盒子承载边框三角',
+          reason: '::before 需空 content 生成盒子承载描边',
         );
-        expect(
-          body,
-          contains('border-left: 5px solid currentColor'),
-          reason: '收起态右向三角：左边框实心 currentColor（顶点朝右）',
-        );
-        expect(
-          body,
-          contains('border-top: 4px solid transparent'),
-          reason: '上/下边框透明夹出三角高度',
-        );
+        expect(body, contains('border: solid var(--fushi-faint)'));
+        expect(body, contains('border-width: 0 1.5px 1.5px 0'));
+        expect(body, contains('rotate(-45deg)'));
       });
 
       test('BUG-2049 展开态只旋转，不声明任何影响布局盒的属性', () {
@@ -112,9 +105,9 @@ void main() {
         );
         expect(
           ruleBody(css, '.glossary-group[open] > summary::before'),
-          contains('transform: rotate(90deg)'),
+          contains('rotate(45deg)'),
           reason:
-              '展开态必须是绕盒心旋转 90° 的下向三角；'
+              '展开态必须转成指下的 chevron；'
               '只声明 transform 属性名不够——transform: none / rotate(0deg) 会让两态图标同形',
         );
         // 白名单而非黑名单：任何新属性都得先想清楚它会不会改盒子。border-* 会（边框
