@@ -42,7 +42,6 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
@@ -51,8 +50,9 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiAppBar;
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show HorizontalDragScrollable;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
@@ -413,20 +413,22 @@ class MusicMoreAlbumsSection extends StatelessWidget {
         trailingKey: const ValueKey<String>('music-more-albums-all'),
         onTrailing: more.artistInLibrary ? onOpenArtist : null,
       ),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            for (final (int i, MusicAlbumRow a) in more.albums.indexed)
-              Padding(
-                padding: EdgeInsetsDirectional.only(start: i == 0 ? 0 : 16),
-                child: FushiStaggeredEntrance(
-                  index: i,
-                  child: _card(context, a),
+      HorizontalDragScrollable(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (final (int i, MusicAlbumRow a) in more.albums.indexed)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(start: i == 0 ? 0 : 16),
+                  child: FushiStaggeredEntrance(
+                    index: i,
+                    child: _card(context, a),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     ],

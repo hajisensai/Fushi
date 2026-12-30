@@ -132,11 +132,15 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   @override
   void onMediaVisibilityChanged() => unawaited(_loadExtras());
 
+  /// 关库途中是 null：还挂着的页面不去取已关的连接。
+  FushiDatabase? get _openDatabase =>
+      _app.isDatabaseReady ? _app.database : null;
+
   /// 同艺人的其他专辑 + 哪几首有歌词。
   Future<void> _loadExtras() async {
     _extrasRequested = true;
-    if (!_app.isDatabaseReady) return;
-    final FushiDatabase db = _app.database;
+    final FushiDatabase? db = _openDatabase;
+    if (db == null) return;
     final MusicMoreAlbums? more = await loadMusicMoreAlbums(
       db,
       album,
@@ -342,18 +346,16 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   void initState() {
     super.initState();
     _syncSelectionOrder();
-    if (_app.isDatabaseReady) {
+    if (_openDatabase case final FushiDatabase db) {
       final MusicListeningStatsWatch listening = _listening =
-          MusicListeningStatsWatch(_app.database);
+          MusicListeningStatsWatch(db);
       onTeardown(listening.dispose);
       listenTo(listening.hasStats, () {
         if (mounted) setState(() {});
       });
       _watchListening();
       // 章节导入 / MusicBrainz 对号 / 重扫都在别处落库，这里跟着共用的行读缓存走。
-      final MusicLibraryProjection library = MusicLibraryProjection.of(
-        _app.database,
-      );
+      final MusicLibraryProjection library = MusicLibraryProjection.of(db);
       _libraryRevision = library.latest?.libraryRevision;
       ownSubscription(
         library.watch().listen(
