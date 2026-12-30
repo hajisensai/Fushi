@@ -77,11 +77,24 @@ async function each(items, work) {
   return out;
 }
 
-function git(dir, ...args) {
+/** @type {import('node:child_process').ExecFileSyncOptionsWithStringEncoding} */
+const QUIET = { windowsHide: true, timeout: 20_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+
+/** The branch checked out in [dir], or '' (detached, no repository). */
+function branchOf(dir) {
   try {
-    return execFileSync('git', ['-C', dir, ...args], { windowsHide: true, timeout: 20_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], QUIET).trim();
   } catch {
     return '';
+  }
+}
+
+/** Whether [dir] is a checkout of this repository. */
+function isOurs(dir) {
+  try {
+    return /[/:]hajisensai\/fushi(\.git)?$/i.test(execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], QUIET).trim());
+  } catch {
+    return false;
   }
 }
 
@@ -232,7 +245,7 @@ function idleMs(transcript) {
 async function resolveTarget(target) {
   let number = target.pr;
   if (number === undefined) {
-    const branch = target.branch ?? git(target.dir, 'symbolic-ref', '--short', '-q', 'HEAD');
+    const branch = target.branch ?? branchOf(target.dir);
     if (!branch || branch === 'develop' || branch === 'main') return null;
     const state = target.kind === 'merge' ? 'all' : 'open';
     const pulls = await gh(`pulls?state=${state}&head=hajisensai:${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=1`);
@@ -284,7 +297,7 @@ async function hook() {
   if (input.agent_id || typeof command !== 'string' || !/\b(push|pr|pulls)\b/.test(command)) return 0;
   const cwd = input.cwd ?? process.cwd();
   const targets = targetsOf(command, JSON.stringify(input.tool_response ?? ''), cwd)
-    .filter((target) => /[/:]hajisensai\/fushi(\.git)?$/i.test(git(target.dir, 'remote', 'get-url', 'origin')));
+    .filter((target) => isOurs(target.dir));
   if (targets.length === 0) return 0;
   const seen = await Promise.all(targets.slice(-3).map((target) => watch(target, input.transcript_path).catch(() => null)));
   const reports = seen.filter((report) => report !== null);
@@ -417,14 +430,15 @@ export function withHook(settings, script) {
 
 function install(home, sweepFrom) {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const hooks = path.join(home, '.claude', 'hooks');
-  const target = path.join(hooks, HOOK_FILE);
-  mkdirSync(hooks, { recursive: true });
-  if (path.resolve(here) !== path.resolve(hooks)) {
-    for (const name of [HOOK_FILE, 'shell_segments.mjs']) copyFileSync(path.join(here, name), path.join(hooks, name));
-    console.log(`copied to ${hooks}`);
+  const claudeDir = path.join(home, '.claude');
+  const target = path.join(claudeDir, 'hooks', HOOK_FILE);
+  const installed = path.dirname(target);
+  mkdirSync(installed, { recursive: true });
+  if (here !== installed) {
+    for (const name of [HOOK_FILE, 'shell_segments.mjs']) copyFileSync(path.join(here, name), path.join(installed, name));
+    console.log(`copied to ${installed}`);
   }
-  const file = path.join(home, '.claude', 'settings.json');
+  const file = path.join(claudeDir, 'settings.json');
   const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{}';
   const settings = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const next = withHook(settings, target);

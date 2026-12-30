@@ -162,15 +162,6 @@
       "fushi_torrent",
       "fushidicts"
     ],
-    ".github/workflows/release.yml": [
-      "fushi_compute",
-      "fushi_fsrs",
-      "fushi_p2p",
-      "fushi_rwkv",
-      "fushi_torrent",
-      "fushi_web_core",
-      "fushidicts"
-    ],
     ".github/workflows/server-gate.yml": [
       "fushi_compute",
       "fushi_fsrs",
