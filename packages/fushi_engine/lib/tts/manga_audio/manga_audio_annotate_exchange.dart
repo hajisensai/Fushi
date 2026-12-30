@@ -14,6 +14,8 @@ import 'dart:convert';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_line_direction.dart'
+    show kCastReplyMaxChars;
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
@@ -225,7 +227,12 @@ class MangaAnnotateExchange {
       }
     }
     return jsonEncode(
-      settings.restoreJson(json, maskedSource: prompt.user, original: true),
+      settings.restoreJson(
+        json,
+        maskedSource: prompt.user,
+        original: true,
+        maxChars: kCastReplyMaxChars,
+      ),
     );
   }
 
@@ -315,6 +322,16 @@ class MangaAnnotateExchange {
     return applyMangaSceneReview(script, scene, edits);
   }
 
+  /// 占位符还原后会和旁边的字连成别的受保护的词：外部看到的就不再是它交来的占位符。
+  bool _garbles(String reply) {
+    if (settings.isEmpty) return false;
+    try {
+      return !settings.restoresCleanly(decodeAiJsonObject(reply));
+    } on FormatException {
+      return false; // 占位符本身写坏的由还原那一步拒绝。
+    }
+  }
+
   /// 外部交回来的一批：先角色表，再按页号逐页落地（后面的页认得前面声明的新角色）。
   /// 各项互不牵连：一页不合格只有这一页不落地。没字的页不用谁来答，顺手按无台词页记下
   /// （与自己请求服务商时一样），整卷才数得到「标完了」。OCR 签名记进演出稿。只改内存里的演出稿
@@ -326,6 +343,8 @@ class MangaAnnotateExchange {
     script.engineSignature = mangaPayloadOcrSignature(payload);
     final MangaRosterLanding? rosterLanding = roster == null
         ? null
+        : _garbles(roster)
+        ? const MangaRosterLanding.failed(MangaAnnotateFailureCode.badOutput)
         : landRoster(
             rosterPrompt(
               pages: mangaRosterImagePages(payload.images),
@@ -335,7 +354,9 @@ class MangaAnnotateExchange {
           );
     final Map<int, MangaPageLanding> landed = <int, MangaPageLanding>{
       for (final int page in pages.keys.toList()..sort())
-        page: landPage(pagePrompt(page), page, pages[page]!),
+        page: _garbles(pages[page]!)
+            ? const MangaPageLanding(code: MangaAnnotateFailureCode.badOutput)
+            : landPage(pagePrompt(page), page, pages[page]!),
     };
     syncRoster();
     for (int page = 0; page < pageCount; page++) {

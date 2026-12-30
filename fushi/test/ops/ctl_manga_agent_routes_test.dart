@@ -48,6 +48,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../helpers/memory_prefs.dart';
+import '../helpers/setting_map_leak.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 漫画里交给外部 AI 做的两组操作：取材 / 提交标注（`tts.manga.annotation.*`）与逐块读写
@@ -674,6 +675,188 @@ void main() {
       );
       model.disabled.add(ModuleId.manga);
       await expectLater(read(input), failure(422));
+    });
+  });
+
+  group('换词表遮住的词', () {
+    /// 第 1 页第一块写着原词。
+    void writeSecret(List<String> lines) {
+      final Map<String, Object?> doc =
+          jsonDecode(json.readAsStringSync()) as Map<String, Object?>;
+      final Map<String, Object?> page =
+          (doc['pages']! as List<Object?>).first! as Map<String, Object?>;
+      ((page['blocks']! as List<Object?>).first!
+              as Map<String, Object?>)['lines'] =
+          lines;
+      json.writeAsStringSync(jsonEncode(doc));
+    }
+
+    test('提交标注：占位标记放进每个字段（含超长、连字），响应与随后读取都不露原词', () async {
+      SettingMap.debugOverride = leakSettingMap();
+      writeSecret(<String>[kLeakSecret]);
+      final List<String> leaks = <String>[];
+      Future<void> check(String where, _Json args) async {
+        for (final bool dryRun in <bool>[true, false]) {
+          final String shown = await visibleOf(() async {
+            final Object? revision = pagesOf(
+              await read(input, <String, Object?>{'pages': '1'}),
+            ).single['revision'];
+            return (await write(
+              submit,
+              <String, Object?>{
+                ...args,
+                if (args['page'] case final _Json page)
+                  'pages': <Object?>[
+                    <String, Object?>{'page': 1, 'revision': revision, ...page},
+                  ],
+                'dryRun': dryRun,
+              }..remove('page'),
+            )).$1;
+          }, jsonEncode);
+          final String after = jsonEncode(
+            await read(input, <String, Object?>{
+              'pages': '1,3',
+              'roster': 'true',
+            }),
+          );
+          for (final (String side, String text) in <(String, String)>[
+            ('响应', shown),
+            ('读取', after),
+          ]) {
+            if (leakedIn(text).isNotEmpty) {
+              leaks.add('$where dryRun=$dryRun $side：${leakedIn(text)}');
+            }
+          }
+        }
+      }
+
+      for (final (int i, String text) in kLeakTexts.indexed) {
+        for (final String field in <String>[
+          'b',
+          's',
+          'k',
+          'p',
+          'beat',
+          'e',
+          'ei',
+          'tone',
+          'say',
+          'fix',
+          'c',
+          text,
+        ]) {
+          await check('lines.$field#$i', <String, Object?>{
+            'page': <String, Object?>{
+              'lines': <Object?>[
+                <String, Object?>{
+                  'b': <int>[0],
+                  's': 'NARRATOR',
+                  'k': 'narration',
+                  field: switch (field) {
+                    'b' => <Object?>[text],
+                    'fix' => <String, Object?>{'0': text},
+                    _ => text,
+                  },
+                },
+              ],
+            },
+          });
+        }
+        for (final String field in <String>[
+          'name',
+          'aliases',
+          'gender',
+          'age',
+          'desc',
+        ]) {
+          final Map<String, Object?> character = <String, Object?>{
+            'name': '太郎',
+            field: field == 'aliases' ? <String>[text] : text,
+          };
+          await check('roster.$field#$i', <String, Object?>{
+            'roster': <String, Object?>{
+              'characters': <Object?>[character],
+            },
+          });
+          await check('new.$field#$i', <String, Object?>{
+            'page': <String, Object?>{
+              'lines': <Object?>[],
+              'new': <Object?>[character],
+            },
+          });
+        }
+      }
+      expect(leaks, isEmpty, reason: leaks.join('\n'));
+      // 语气截在原词之前，不留半个词。
+      expect(
+        (await script()).lines.map((MangaScriptLine l) => '${l.tone}'),
+        everyElement(
+          anyOf(
+            contains(kLeakSecret),
+            predicate((String t) => leakedIn(t).isEmpty),
+          ),
+        ),
+      );
+    });
+
+    test('识别文字：读到占位标记、不给页图；写回守恒并落原词，响应不露原词', () async {
+      SettingMap.debugOverride = leakSettingMap();
+      // 词跨行印着也要认得出。
+      writeSecret(<String>[
+        'あ${kLeakSecret.substring(0, 2)}',
+        '${kLeakSecret.substring(2)}ラ',
+      ]);
+      final _Json first = pagesOf(
+        await read(get, <String, Object?>{'key': wire}),
+      ).first;
+      expect(leakedIn(jsonEncode(first)), isEmpty);
+      expect(first['textOnly'], isTrue);
+      expect(first.containsKey('image'), isFalse);
+      expect(
+        ((first['blocks']! as List<Object?>).first! as _Json)['text'],
+        'あ$kLeakMarkerラ',
+      );
+      Future<_Json> set0(String text, {bool dryRun = false}) async {
+        final (_Json r, _) = await write(set, <String, Object?>{
+          'key': wire,
+          'dryRun': dryRun,
+          'pages': <Object?>[
+            <String, Object?>{
+              'page': 1,
+              'revision': (await revisions())[1],
+              'blocks': <Object?>[
+                <String, Object?>{'index': 0, 'text': text},
+              ],
+            },
+          ],
+        });
+        return r;
+      }
+
+      String? reason(_Json r) =>
+          ((pagesOf(r).single['rejected']! as List<Object?>).firstOrNull
+                  as _Json?)?['reason']
+              as String?;
+      for (final String text in <String>[
+        'あ',
+        '$kLeakMarker$kLeakMarker',
+        'ん$kLeakMarker',
+        '[[SETTING_NOPE]]',
+        ...kLeakTexts,
+      ]) {
+        final _Json r = await set0(text, dryRun: true);
+        expect(leakedIn(jsonEncode(r)), isEmpty, reason: text);
+      }
+      expect(reason(await set0('あ', dryRun: true)), 'markerMismatch');
+      expect(reason(await set0('ん$kLeakMarker')), 'markerMismatch');
+      final _Json r = await set0('あ$kLeakMarkerう');
+      expect(r['changed'], 1);
+      expect(leakedIn(jsonEncode(r)), isEmpty);
+      expect(textAt(0, 0), 'あ$kLeakSecretう');
+      expect(
+        leakedIn(jsonEncode(await read(get, <String, Object?>{'key': wire}))),
+        isEmpty,
+      );
     });
   });
 

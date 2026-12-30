@@ -56,7 +56,9 @@ abstract final class MangaOcrTextOps {
         'page: local image file, page size and text blocks (0-based index, '
         'box in page pixels, vertical, text with \\n between lines, '
         'recognizer confidence, whether AI already reread it). `revision` '
-        'identifies the page content for library.ocr.blocks.set.',
+        'identifies the page content for library.ocr.blocks.set. Protected '
+        'words appear as placeholders; keep them unchanged. Such pages come '
+        'without the image (textOnly).',
     params: <OpParam>[key, chapter, pages, limit],
   );
 

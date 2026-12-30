@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 
 /// 交来的一条：第几块（0 起，`blocks` 数组的下标）、新文字（多行用 `\n`）。
 typedef MangaBlockTextInput = ({Object? index, Object? text});
@@ -18,6 +19,9 @@ enum MangaBlockTextRejection {
 
   /// 同一块交了不止一次：只认第一条。
   duplicate,
+
+  /// 占位标记少了、多了、写坏了，或与旁边的字连成了别的词。
+  markerMismatch,
   empty,
   tooLong,
   otherBlock;
@@ -57,15 +61,36 @@ class MangaPageTextEdit {
 /// 一块的文字（各行用 `\n` 分开）。
 String mangaBlockText(MokuroBlock block) => block.lines.join('\n');
 
-/// 把 [entries] 落进 [page]。任何块都能改（含 PDF 文字层的块与大模型读过的块）；没过校验
+/// 给外部看的一块文字：受保护的词换成占位标记。词可能跨行印，所以有命中的块按整块认、
+/// 不再给分行（与大模型重读的纯文字请求相同）；没有命中的照常分行。
+String maskedMangaBlockText(MokuroBlock block, SettingMap settings) {
+  for (final String joint in const <String>['', ' ']) {
+    final String whole = block.lines.join(joint);
+    final String masked = settings.mask(whole);
+    if (masked != whole) return masked;
+  }
+  return mangaBlockText(block);
+}
+
+/// 这一页有没有受保护的词。有就不能把页图给出去：图上印着原词。
+bool mangaPageHasMaskedText(MokuroImage page, SettingMap settings) =>
+    !settings.isEmpty &&
+    page.blocks.any(
+      (MokuroBlock b) => maskedMangaBlockText(b, settings) != mangaBlockText(b),
+    );
+
+/// 把 [entries] 落进 [page]。交来的文字里的占位标记（[maskedMangaBlockText] 给出去的）逐块
+/// 守恒，落盘还原成原词；结果里的文字仍是遮住的样子，退回的条目照交来的原样回。任何块都能改（含 PDF 文字层的块与大模型读过的块）；没过校验
 /// 的条目原样留着旧文字、列进 [MangaPageTextEdit.rejected]。
 MangaPageTextEdit editMangaPageTexts(
   MokuroImage page,
-  List<MangaBlockTextInput> entries,
-) {
+  List<MangaBlockTextInput> entries, {
+  SettingMap settings = SettingMap.empty,
+}) {
   final int count = page.blocks.length;
   final List<MangaBlockTextReject> rejected = <MangaBlockTextReject>[];
   final Set<int> seen = <int>{};
+  final Map<int, String> submitted = <int, String>{};
   final List<Map<String, Object?>> wire = <Map<String, Object?>>[];
   for (final MangaBlockTextInput e in entries) {
     final Object? raw = e.index;
@@ -86,8 +111,19 @@ MangaPageTextEdit editMangaPageTexts(
       ));
       continue;
     }
+    final String text = e.text! as String;
+    final String? restored = _restored(page.blocks[index], text, settings);
+    if (restored == null) {
+      rejected.add((
+        index: index,
+        text: text,
+        reason: MangaBlockTextRejection.markerMismatch,
+      ));
+      continue;
+    }
+    submitted[index] = text;
     // 大模型回复的编号从 1 起。
-    wire.add(<String, Object?>{'id': index + 1, 'text': e.text});
+    wire.add(<String, Object?>{'id': index + 1, 'text': restored});
   }
   final Map<int, String> texts = <int, String>{
     for (final MapEntry<int, String> e in parseMangaAiOcrReply(
@@ -111,6 +147,15 @@ MangaPageTextEdit editMangaPageTexts(
       unchanged.add(index);
       continue;
     }
+    // 规整空白会不会把还原出来的词改得认不出来（词里本来有空格的）。
+    if (!_keepsMasked(submitted[index]!, next, settings)) {
+      rejected.add((
+        index: index,
+        text: submitted[index],
+        reason: MangaBlockTextRejection.markerMismatch,
+      ));
+      continue;
+    }
     final MangaAiOcrRejection? reason = checkMangaAiOcrText(
       text,
       block: block,
@@ -123,7 +168,7 @@ MangaPageTextEdit editMangaPageTexts(
     if (reason != null) {
       rejected.add((
         index: index,
-        text: text,
+        text: submitted[index],
         reason: MangaBlockTextRejection.of(reason),
       ));
       continue;
@@ -131,8 +176,8 @@ MangaPageTextEdit editMangaPageTexts(
     blocks[index] = next;
     changed.add((
       index: index,
-      before: mangaBlockText(block),
-      after: mangaBlockText(next),
+      before: maskedMangaBlockText(block, settings),
+      after: maskedMangaBlockText(next, settings),
     ));
   }
   return MangaPageTextEdit(
@@ -144,6 +189,25 @@ MangaPageTextEdit editMangaPageTexts(
     rejected: rejected,
   );
 }
+
+/// 交来的 [text] 还原成原词；占位标记与给出去的对不上时为 null。
+String? _restored(MokuroBlock block, String text, SettingMap settings) {
+  if (settings.isEmpty) return text;
+  final String given = maskedMangaBlockText(block, settings);
+  if (!settings.keepsMarkers(settings.mask(given), text) ||
+      !settings.restoresCleanly(text)) {
+    return null;
+  }
+  return settings.restore(text, original: true);
+}
+
+bool _keepsMasked(String submitted, MokuroBlock next, SettingMap settings) =>
+    settings.isEmpty ||
+    settings.counts(submitted).isEmpty ||
+    settings.keepsMarkers(
+      settings.mask(submitted),
+      maskedMangaBlockText(next, settings),
+    );
 
 /// 落一块。比大模型重读多管两件事：PDF 文字层的块改完仍是文字层的块（不带这个记号，写回
 /// 时盘上旧的文字层会把它盖回去）；没有行框的块（mokuro 导入）照交来的分行存。
