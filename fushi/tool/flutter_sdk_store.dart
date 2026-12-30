@@ -763,7 +763,7 @@ Future<String> ensureEntry(
       seed = await ensureCacheSeed(env, sdk);
       if (seed != null) seedEntryCache(seed, entry);
       if (patchesTool(inputs.patches)) {
-        await rebuildEntryTool(env, sdk.root, entry);
+        await rebuildEntryTool(env, entry);
       }
       if (inputs.overlay != null) {
         await _installOverlay(env, entry, inputs.overlay!);
@@ -876,23 +876,18 @@ bool patchesTool(List<File> patches) => patches.any(
 /// launcher rebuilds one only for another SDK revision: a patch to
 /// packages/flutter_tools would change nothing (BUG-6883).
 ///
-/// It is compiled here, against the packages the base resolved, not left to
-/// the launcher: that one starts with a `pub upgrade`, over the network and to
-/// whatever versions are newest. The stamp stays: same revision, same
-/// arguments. A base that has not resolved its tool's packages (its flutter
-/// never ran) has no snapshot either, and the launcher builds the entry's
-/// from the patched sources.
-Future<void> rebuildEntryTool(
-  FlutterSdkStoreEnv env,
-  String base,
-  String entry,
-) async {
+/// It is compiled here, with exactly the versions of the base's pubspec.lock
+/// ([_carryToolLock]), not left to the launcher: that one starts with a
+/// `pub upgrade` to whatever is newest. The base's package_config.json is no
+/// source for them: the official archive ships the one of the machine that
+/// built it, with that machine's pub cache paths. The stamp stays: same
+/// revision, same arguments. A base without the lock never ran its flutter
+/// and has no snapshot either: the launcher builds the entry's from the
+/// patched sources.
+Future<void> rebuildEntryTool(FlutterSdkStoreEnv env, String entry) async {
   final File snapshot = File('$entry/bin/cache/flutter_tools.snapshot');
   if (snapshot.existsSync()) snapshot.deleteSync();
-  final File packages = File('$base/$_kToolDir/.dart_tool/package_config.json');
-  if (!packages.existsSync()) return;
-  Directory('$entry/$_kToolDir/.dart_tool').createSync(recursive: true);
-  packages.copySync('$entry/$_kToolDir/.dart_tool/package_config.json');
+  if (!File('$entry/$_kToolDir/pubspec.lock').existsSync()) return;
   await (env.compileTool ?? (String e) => _compileTool(env, e))(entry);
   if (!snapshot.existsSync()) {
     throw FlutterSdkStoreException(
@@ -901,32 +896,47 @@ Future<void> rebuildEntryTool(
   }
 }
 
-/// The launcher's own compile command (`bin/internal/shared.{sh,bat}`).
-/// Process.run: a bounded command, like [_precacheWindows].
+/// Resolves the tool's packages and compiles it with the launcher's own
+/// command (`bin/internal/shared.{sh,bat}`). Process.run: bounded commands,
+/// like [_precacheWindows].
 Future<void> _compileTool(FlutterSdkStoreEnv env, String entry) async {
-  env.log('flutter_sdk_store: compiling the patched flutter tool ...');
-  final ProcessResult r = await Process.run(
-    '$entry/bin/cache/dart-sdk/bin/dart${env.isWindows ? '.exe' : ''}',
-    <String>[
-      '--verbosity=error',
-      '--snapshot=$entry/bin/cache/flutter_tools.snapshot',
-      '--snapshot-kind=app-jit',
-      '--packages=$entry/$_kToolDir/.dart_tool/package_config.json',
-      '--no-enable-mirrors',
-      '$entry/$_kToolDir/bin/flutter_tools.dart',
-    ],
-    environment: <String, String>{
-      ...cleanGitEnvironment(env.environment),
-      'FLUTTER_ROOT': entry,
-    },
-    includeParentEnvironment: false,
-  );
-  if (r.exitCode != 0) {
-    throw FlutterSdkStoreException(
-      'compiling the patched flutter tool failed (exit ${r.exitCode}): '
-      '${'${r.stdout}\n${r.stderr}'.trim()}',
+  final String dart =
+      '$entry/bin/cache/dart-sdk/bin/dart${env.isWindows ? '.exe' : ''}';
+  final Map<String, String> environment = <String, String>{
+    ...cleanGitEnvironment(env.environment),
+    'FLUTTER_ROOT': entry,
+  };
+  Future<void> run(String what, List<String> args) async {
+    env.log('flutter_sdk_store: $what ...');
+    final ProcessResult r = await Process.run(
+      dart,
+      args,
+      workingDirectory: '$entry/$_kToolDir',
+      environment: environment,
+      includeParentEnvironment: false,
     );
+    if (r.exitCode != 0) {
+      throw FlutterSdkStoreException(
+        '$what failed (exit ${r.exitCode}): '
+        '${'${r.stdout}\n${r.stderr}'.trim()}',
+      );
+    }
   }
+
+  await run('resolving the flutter tool\'s locked packages', <String>[
+    'pub',
+    '--suppress-analytics',
+    'get',
+    '--enforce-lockfile',
+  ]);
+  await run('compiling the patched flutter tool', <String>[
+    '--verbosity=error',
+    '--snapshot=$entry/bin/cache/flutter_tools.snapshot',
+    '--snapshot-kind=app-jit',
+    '--packages=$entry/$_kToolDir/.dart_tool/package_config.json',
+    '--no-enable-mirrors',
+    '$entry/$_kToolDir/bin/flutter_tools.dart',
+  ]);
 }
 
 Future<void> _removeEntry(

@@ -304,11 +304,7 @@ void main() {
       ),
     );
 
-    test('快照从打过补丁的源码重编，用 base 解析好的包；base 的快照不动', () async {
-      write(
-        '$base/packages/flutter_tools/.dart_tool/package_config.json',
-        '{"packages": []}\n',
-      );
+    test('快照从打过补丁的源码重编，依赖版本取 base 的锁文件；base 的快照不动', () async {
       final String entry = await ensure(
         envFor(
           compileTool: (String e) async {
@@ -318,10 +314,8 @@ void main() {
               reason: 'base 的快照不能留在条目里',
             );
             expect(
-              File(
-                '$e/packages/flutter_tools/.dart_tool/package_config.json',
-              ).readAsStringSync(),
-              '{"packages": []}\n',
+              File('$e/packages/flutter_tools/pubspec.lock').readAsStringSync(),
+              'lock\n',
             );
             write(
               '$e/bin/cache/flutter_tools.snapshot',
@@ -346,7 +340,8 @@ void main() {
       );
     });
 
-    test('base 没解析过工具的包：不留旧快照，由启动脚本从补丁源码编', () async {
+    test('base 没有工具的锁文件：不留旧快照，由启动脚本从补丁源码编', () async {
+      File('$base/packages/flutter_tools/pubspec.lock').deleteSync();
       final String entry = await ensure();
       expect(
         File('$entry/bin/cache/flutter_tools.snapshot').existsSync(),
@@ -355,10 +350,6 @@ void main() {
     });
 
     test('编译失败：报错，不留条目', () async {
-      write(
-        '$base/packages/flutter_tools/.dart_tool/package_config.json',
-        '{}\n',
-      );
       await expectLater(
         ensure(envFor(compileTool: (String e) async {})),
         throwsA(isA<FlutterSdkStoreException>()),
