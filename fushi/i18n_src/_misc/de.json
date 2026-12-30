@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "Bd. ${number}",
   "adaptation_progress_unit_volume_label": "Band",
   "add_to_collection": "Zur Sammlung hinzufügen",
+  "add_to_collection_mixed_libraries": "Die ausgewählten Einträge stammen aus verschiedenen Bibliotheken. Eine Sammlung enthält nur Einträge einer Bibliothek. Wähle nur Einträge derselben Art.",
+  "add_to_collection_partly_in": "$n von $total ausgewählten bereits enthalten",
   "app_icon_label": "App-Symbol",
   "app_icon_presets": "Vorlagen",
   "app_ui_scale": "UI-Größe",

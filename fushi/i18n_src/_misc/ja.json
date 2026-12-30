@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "第 ${number} 巻",
   "adaptation_progress_unit_volume_label": "巻",
   "add_to_collection": "コレクションに追加",
+  "add_to_collection_mixed_libraries": "選択した項目は別々のライブラリのものです。コレクションには同じライブラリの項目だけを入れられます。同じ種類だけを選んでください。",
+  "add_to_collection_partly_in": "選択した $total 件のうち $n 件は追加済み",
   "app_icon_label": "アプリアイコン",
   "app_icon_presets": "プリセット",
   "app_ui_scale": "UIサイズ",

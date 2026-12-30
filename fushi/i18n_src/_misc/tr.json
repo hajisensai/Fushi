@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "cilt ${number}",
   "adaptation_progress_unit_volume_label": "Cilt",
   "add_to_collection": "Koleksiyona ekle",
+  "add_to_collection_mixed_libraries": "Seçilen öğeler farklı kitaplıklardan. Bir koleksiyon yalnızca tek bir kitaplığın öğelerini içerir; aynı türden öğeler seçin.",
+  "add_to_collection_partly_in": "Seçilen $total öğeden $n tanesi zaten içinde",
   "app_icon_label": "Uygulama Simgesi",
   "app_icon_presets": "Hazır ayarlar",
   "app_ui_scale": "Arayüz boyutu",

@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "deel ${number}",
   "adaptation_progress_unit_volume_label": "Deel",
   "add_to_collection": "Aan collectie toevoegen",
+  "add_to_collection_mixed_libraries": "De geselecteerde items komen uit verschillende bibliotheken. Een verzameling bevat alleen items uit één bibliotheek. Selecteer items van dezelfde soort.",
+  "add_to_collection_partly_in": "$n van $total geselecteerde al aanwezig",
   "app_icon_label": "App-icoon",
   "app_icon_presets": "Voorinstellingen",
   "app_ui_scale": "UI-grootte",

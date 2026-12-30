@@ -302,8 +302,9 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     await showAddToCollectionDialog(
       context: context,
       database: _appModel.database,
-      mediaType: MediaKind.game,
-      entryKey: game.id,
+      members: <CollectionMemberAddition>[
+        CollectionMemberAddition.of(MediaKind.game, game.id),
+      ],
       defaultNewName: game.displayName,
       isMemberVisible: (String mediaType, String entryKey) =>
           isGameCollectionMemberVisible(

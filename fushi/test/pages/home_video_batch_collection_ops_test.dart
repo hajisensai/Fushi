@@ -289,6 +289,35 @@ void main() {
     );
   });
 
+  testWidgets('加入合集：只选散卡就能加进已有合集（反馈 HWqknkaR8P）', (WidgetTester tester) async {
+    await seedVideo('video/ep1', '第1集');
+    await seedVideo('video/ep2', '第2集');
+    await seedVideo('video/looseL', '散卡L');
+    final int cid = await createSeriesCollection(db, '合集乙');
+    await db.addToCollection(cid, MediaKind.video, 'video/ep1');
+    await db.addToCollection(cid, MediaKind.video, 'video/ep2');
+
+    await pumpPage(tester);
+    await enterSelectionMode(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('home_video_video/looseL')),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('home_video_batch_add_to_collection')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey<String>('add_to_collection_$cid')));
+    await tester.pumpAndSettle();
+
+    expect(
+      (await db.getCollectionItems(
+        cid,
+      )).map((MediaCollectionItemRow m) => m.entryKey),
+      <String>['video/ep1', 'video/ep2', 'video/looseL'],
+    );
+  });
+
   testWidgets('块3 档2：1 合集 + 散卡 → 并入该合集（不弹命名）', (WidgetTester tester) async {
     await seedVideo('video/ep1', '第1集');
     await seedVideo('video/ep2', '第2集');

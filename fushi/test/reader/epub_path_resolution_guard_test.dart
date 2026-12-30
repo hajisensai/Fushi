@@ -886,7 +886,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       },
   'lib/src/pages/implementations/reader_history/books.part.dart':
       <String, _Use>{
-        '_ReaderHistoryBooks._combineCreateNew': _Use(<String>[
+        '_ReaderHistoryBooks._newCollectionDraftForSelection': _Use(<String>[
           r"contains('srt_${book.uid}')",
           r"contains('srt_${book.uid}')",
         ], _setMember),

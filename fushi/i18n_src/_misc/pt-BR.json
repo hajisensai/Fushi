@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "vol. ${number}",
   "adaptation_progress_unit_volume_label": "Volume",
   "add_to_collection": "Adicionar à coleção",
+  "add_to_collection_mixed_libraries": "Os itens selecionados são de bibliotecas diferentes. Uma coleção só aceita itens de uma biblioteca: selecione itens do mesmo tipo.",
+  "add_to_collection_partly_in": "$n de $total selecionados já estão nela",
   "app_icon_label": "Ícone do App",
   "app_icon_presets": "Predefinições",
   "app_ui_scale": "Tamanho da interface",

@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "tập ${number}",
   "adaptation_progress_unit_volume_label": "Tập",
   "add_to_collection": "Thêm vào bộ sưu tập",
+  "add_to_collection_mixed_libraries": "Các mục đã chọn thuộc nhiều thư viện khác nhau. Một bộ sưu tập chỉ chứa mục của một thư viện, hãy chọn các mục cùng loại.",
+  "add_to_collection_partly_in": "$n/$total mục đã chọn đã có sẵn",
   "app_icon_label": "Biểu tượng ứng dụng",
   "app_icon_presets": "Mẫu có sẵn",
   "app_ui_scale": "Cỡ giao diện",

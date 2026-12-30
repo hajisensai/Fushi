@@ -25,6 +25,8 @@
   "adaptation_progress_unit_volume": "vol. ${number}",
   "adaptation_progress_unit_volume_label": "Volume",
   "add_to_collection": "Tambah ke koleksi",
+  "add_to_collection_mixed_libraries": "Item yang dipilih berasal dari pustaka berbeda. Satu koleksi hanya memuat item dari satu pustaka, jadi pilih item sejenis.",
+  "add_to_collection_partly_in": "$n dari $total yang dipilih sudah ada",
   "app_icon_label": "Ikon Aplikasi",
   "app_icon_presets": "Preset",
   "app_ui_scale": "Ukuran UI",

@@ -5449,8 +5449,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final bool added = await showAddToCollectionDialog(
       context: context,
       database: appModel.database,
-      mediaType: MediaKind.epub,
-      entryKey: entryKey,
+      members: <CollectionMemberAddition>[
+        CollectionMemberAddition.of(MediaKind.epub, entryKey),
+      ],
       isMemberVisible: _isCollectionMemberVisible,
       // P4：用户看到的默认合集名应是改名后的显示名（身份 entryKey 仍是 raw
       // 键，不受影响）。
