@@ -7,9 +7,11 @@
 // 测试全绿，流式书的制卡却静默失败（ffmpeg 报输入不存在，用户只看到「没有句子音频」）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 void main() {
@@ -72,14 +74,14 @@ void main() {
   });
 
   test('片段合成收到的音频来自 trackInputFor', () {
-    final Iterable<RegExpMatch> calls = <File>[...readerParts()].expand(
-      (File f) => RegExp(
-        r'synthAudiobookClip\(([\s\S]*?)basePath:',
-      ).allMatches(maskComments(f.readAsStringSync())),
-    );
+    final List<Expression> calls = <Expression>[
+      for (final File file in readerParts())
+        for (final CompilationUnit unit in DartSource.file(file.path).units)
+          ...callsNamed(unit, 'synthAudiobookClip'),
+    ];
     expect(calls, isNotEmpty, reason: '阅读器导出片段走 synthAudiobookClip');
-    for (final RegExpMatch call in calls) {
-      expect(call.group(1), contains('input: audioInput,'));
+    for (final Expression call in calls) {
+      expect(namedArgumentOf(call, 'input')?.toSource(), 'audioInput');
     }
   });
 }

@@ -7,7 +7,12 @@ import 'package:fushi_asr_core/asr_core.dart'
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show EpubBookRow, FushiDatabase, createScratchTemp, rootRegistry;
+    show
+        EpubBookRow,
+        FushiDatabase,
+        copyFileToDisk,
+        createScratchTemp,
+        rootRegistry;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
@@ -786,7 +791,8 @@ class _AudiobookExportCtl {
         );
       }
       final int bytes = await out.publish(
-        (File draft) => File(path).copy(draft.path),
+        // 合成用的临时目录随后整个删掉，副本先落盘。
+        (File draft) => copyFileToDisk(File(path), draft.path),
         beforeCommit: () => _commit(task),
       );
       return <String, Object?>{...result, 'path': out.path, 'bytes': bytes};

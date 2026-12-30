@@ -6,6 +6,7 @@ import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/system_junk_entries.dart'
     show outputDraftFileName;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show replaceFileAtomically;
 import 'package:path/path.dart' as p;
@@ -161,6 +162,6 @@ Future<List<String>> ctlRegisteredLibraryFiles(
     ...?s.audioPaths,
     s.srtPath,
   ],
-  for (final VideoBookRow v in await db.allVideoBooks())
+  for (final VideoBookRow v in await VideoLibraryProjection.of(db).rows())
     rootRegistry.localPathOrEmpty(v.videoPath),
 ];

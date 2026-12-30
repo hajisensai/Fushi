@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// Containers the clip / mining / audiobook pipelines emit must be muxable by
 /// the unified FFmpeg on every platform (BUG-460, BUG-917, TODO-1217).
@@ -84,9 +87,16 @@ void main() {
     );
     // `$basePath.mp4` in this file is the finished video; the audio segment is the one thing
     // handed to extractAudioSegmentViaFfmpeg, and it must be the .aac above.
-    final List<String?> audioOutputs = RegExp(
-      r'extractAudioSegmentViaFfmpeg\([^;]*?outputPath:\s*([^,]+),',
-    ).allMatches(pipeline).map((RegExpMatch m) => m.group(1)).toList();
+    final CompilationUnit unit = DartSource.file(
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
+    ).units.single;
+    final List<String?> audioOutputs = <String?>[
+      for (final Expression call in callsNamed(
+        unit,
+        'extractAudioSegmentViaFfmpeg',
+      ))
+        namedArgumentOf(call, 'outputPath')?.toSource(),
+    ];
     expect(
       audioOutputs,
       <String>['audioClip.path'],
