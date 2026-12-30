@@ -73,7 +73,7 @@ fushi_cli voice-pack ls --json
 fushi_cli tts-studio cast book:KEY --json
 ```
 
-标说话人有两种做法。**优先自己读、自己标**，不用 AI 提供商，也不花钱：
+标说话人有两种做法，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。**你自己做**时：
 
 1. 逐章导出全部句子，按原文顺序排列。看返回的 `nextOffset`，不是空的就加 `--offset` 接着取：
 
@@ -91,12 +91,12 @@ fushi_cli tts-studio cast book:KEY --json
    有一句认不出就整批不写。可以撤销。
 4. 整卷做完后，再查一遍同一个人有没有写成两个名字，以及 `cast` 里的 `review` 还剩多少。
 
-书很长、用户愿意用 AI 提供商时，才用自动标注。`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
+**走 API** 时用自动标注。`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
 
-标注会把这些章的正文发给 AI 提供商，可能计费。**先问用户**，同意后才加 `--consent-upload` 和 `--yes`；建议先标要试做的那一章：
+标注会把这些章的正文发给 AI 提供商，可能计费。**先问用户**，同意后才加 `--consent-upload`；建议先标要试做的那一章：
 
 ```bash
-fushi_cli tts-studio annotate book:KEY --sections 3 --consent-upload --yes
+fushi_cli tts-studio annotate book:KEY --sections 3 --consent-upload
 fushi_cli tts-studio cast book:KEY --json
 ```
 
@@ -238,7 +238,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
-用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。下面写的是你或子代理自己做的方法。**目前写回 Fushi 还没有命令行入口**，只能在 app 的「制作有声书」里改；你先整理好清单（章、原句、改成什么、理由）交给用户。
+用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。下面写的是你或子代理自己做的方法。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。**头像、表情、没对齐的句子目前还没有命令行入口**：头像在 app 的「制作有声书」里设；其余你先整理好清单（章、原句、改成什么、理由）交给用户。
 
 - **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。一章派一个子代理时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
 - **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。
