@@ -17,7 +17,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart'
     show librarySubtitleFillController;
 import 'package:fushi/src/ops/ctl_video_support.dart'
-    show CtlVideoWorkId, ctlVideoConfirmationId;
+    show CtlVideoWorkId, ctlVideoConfirmationId, ctlVideoScrapeIdentifies;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
     show appVideoSubtitleService;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
@@ -185,6 +185,12 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
         '(work id); overwrites scraped metadata. Progress via video.scrape.status.',
     risk: OpRisk.irreversible,
     aiUses: const <OpAiUse>[OpAiUse.assist('videoIdentify')],
+    ai: OpAiRuntime(
+      needed: (CtlCall call, String feature) => ctlVideoScrapeIdentifies(
+        kit.context.appModel.database,
+        call.optString('target'),
+      ),
+    ),
     params: const <OpParam>[
       OpParam.string(
         'target',
