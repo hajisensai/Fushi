@@ -316,11 +316,11 @@ String videoSubtitleJobId(String videoPath) {
 /// 给 [mediaPath] 写的字幕：与管线自己的「是不是我的产物」同一判据——任务目录
 /// `state.json` 记的内容哈希对得上，或是只有本管线会写的 `.ja.asr.srt` / `.ja.asr.ass`
 /// 退路名。给存量迁移按路径认产物用（纯音频旧视频行搬去音乐库时，带走生成过的字幕）。
-bool isDefaultVideoSubtitlePipelineOutput({
+Future<bool> isDefaultVideoSubtitlePipelineOutput({
   required Directory jobsRoot,
   required String mediaPath,
   required String path,
-}) {
+}) async {
   final String asrSrt = p.join(
     p.dirname(mediaPath),
     '${p.basenameWithoutExtension(mediaPath)}.ja.asr.srt',
@@ -329,9 +329,9 @@ bool isDefaultVideoSubtitlePipelineOutput({
       p.equals(path, p.setExtension(asrSrt, '.ass'))) {
     return true;
   }
-  return VideoSubtitleJobState.load(
+  return (await VideoSubtitleJobState.open(
     Directory(p.join(jobsRoot.path, videoSubtitleJobId(mediaPath))),
-  ).wrote(path);
+  )).wrote(path);
 }
 
 /// [language] 的任务目录名：日语就是 [videoSubtitleJobId]（已有缓存照用），其它语言
@@ -619,7 +619,7 @@ class VideoSubtitlePipeline {
       }
       final Directory dir = jobDirFor(video);
       await dir.create(recursive: true);
-      final VideoSubtitleJobState state = VideoSubtitleJobState.load(dir);
+      final VideoSubtitleJobState state = await VideoSubtitleJobState.open(dir);
       // 校对 / 写法统一 / final 都是从某个识别器的稿派生的，缓存文件名里却没有识别
       // 器：换了识别器（滑窗 → MOSS）而不作废它们，批缓存会按批起点把旧稿的修正
       // 套到新稿的同号行上。识别稿本身按识别器分文件，留着。
@@ -1140,7 +1140,7 @@ class VideoSubtitlePipeline {
     }
     // SRT 的归属记录先落盘：后面的 ASS 是可选阶段，它出任何问题都不能让
     // 「这份 SRT 是本管线写的」这条记录丢掉（丢了下次会把它当成别人的文件）。
-    await e.state.export(e.dir, path, srt);
+    await e.state.export(e.dir, <String, String>{path: srt});
 
     ({String path, String label})? styled;
     String? styledError;
@@ -1341,11 +1341,9 @@ class VideoSubtitlePipeline {
         ? fallback
         : null;
     if (path == null) return null;
-    await e.state.export(
-      e.dir,
-      path,
-      renderVideoSubtitleStyledAss(cues, reference),
-    );
+    await e.state.export(e.dir, <String, String>{
+      path: renderVideoSubtitleStyledAss(cues, reference),
+    });
     return (path: path, label: reference.label);
   }
 

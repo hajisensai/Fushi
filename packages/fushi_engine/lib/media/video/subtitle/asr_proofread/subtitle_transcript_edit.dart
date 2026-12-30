@@ -1,9 +1,11 @@
 /// 视频字幕稿（管线的 `final.json` 与它导出的字幕文件）的外部 AI 读写。
 ///
-/// 外部 AI 走的是内置 AI 校对（S3 / S4）的同一套约束：行协议解析
-/// （[parseAiLineReply]）、同一行先到的算数、没写的行就是不用改（[collectAiLineRecords]）、
-/// 占位标记写坏就弃用、标点统一成全角（[acceptedSubtitleText]）。唯一的不同是**不许把一行
-/// 清空**：S3 用空文字表示删行，而写回承诺行数与时间轴不变，空行报 `empty_text`。
+/// 判定走三种稿共用的 [planTranscriptEdits]（逐行核对读取之后变没变），改写的收取与内置 AI
+/// 校对（S3 / S4）同一套：占位标记写坏就弃用、标点统一成全角（[acceptedSubtitleText]）。与 S3
+/// 不同的是**不许把一行清空**：S3 用空文字表示删行，而写回承诺行数与时间轴不变。
+///
+/// `final.json`、导出的字幕与归属记录 `state.json` 一次提交（[FileSetCommit]），断在中间时
+/// 下次打开接着做完。
 ///
 /// **能写哪些文件**：任务目录 `state.json` 记着本管线写过的每个字幕及其内容哈希，文件现在
 /// 的内容与记录一致（[VideoSubtitleJobState.wrote]）才写。用户自带的字幕没有记录，用户改过
@@ -13,9 +15,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatCompletion;
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
-import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
+import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_reference_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -79,6 +80,10 @@ class VideoSubtitleTranscript {
     Directory jobDir,
     VideoSubtitleLanguage language,
   ) async {
+    // 先做完上次断在中间的写回，再读任何一份。
+    final VideoSubtitleJobState state = await VideoSubtitleJobState.open(
+      jobDir,
+    );
     final File file = File(
       p.join(jobDir.path, VideoSubtitleJobFiles.finalCues),
     );
@@ -90,7 +95,7 @@ class VideoSubtitleTranscript {
       final VideoSubtitleTranscript transcript = VideoSubtitleTranscript._(
         jobDir: jobDir,
         language: language,
-        state: VideoSubtitleJobState.load(jobDir),
+        state: state,
         cues: <SubtitleDraftCue>[
           for (final Object? c in json['cues']! as List<Object?>)
             if (c is Map) SubtitleDraftCue.fromJson(c.cast<String, Object?>()),
@@ -179,73 +184,25 @@ class VideoSubtitleTranscript {
     );
   }
 
-  /// 判定外部 AI 的提交：拼成行协议走与 AI 回复相同的解析与收取。
+  /// 一行的文字是 [text] 时给外部 AI 的指纹（[transcriptLineRev]）。
+  static String lineRev(String text, SettingMap settings) => transcriptLineRev(
+    text,
+    settings: settings,
+    normalize: normalizedTranscriptLine,
+  );
+
+  /// 判定外部 AI 的提交。
   TranscriptEditPlan plan(
     List<TranscriptLineEdit> edits, {
     SettingMap settings = SettingMap.empty,
-  }) {
-    final List<TranscriptLineRejection> rejected = <TranscriptLineRejection>[];
-    final Map<String, Object?> records = <String, Object?>{};
-    final AiLineReply reply = parseAiLineReply(
-      AiChatCompletion(
-        text: <String>[
-          for (final TranscriptLineEdit e in edits)
-            '${e.id}\t${normalizedTranscriptLine(e.text)}',
-          kAiLineReplyEnd,
-        ].join('\n'),
-      ),
-    );
-    collectAiLineRecords(
-      reply.lines,
-      into: records,
-      accepts: (int id) => id >= 0 && id < cues.length,
-      onRejected: (String key, AiLineRecordProblem problem) => rejected.add(
-        TranscriptLineRejection(int.tryParse(key) ?? -1, switch (problem) {
-          AiLineRecordProblem.unknownId => 'unknown_id',
-          AiLineRecordProblem.duplicateId => 'duplicate_id',
-        }),
-      ),
-    );
-    final List<TranscriptLineChange> changes = <TranscriptLineChange>[];
-    int unchanged = 0;
-    for (final MapEntry<String, Object?> e in records.entries) {
-      final int id = int.parse(e.key);
-      final String text = e.value! as String;
-      final String current = cues[id].text;
-      if (text.trim().isEmpty) {
-        rejected.add(TranscriptLineRejection(id, 'empty_text'));
-        continue;
-      }
-      if (text == normalizedTranscriptLine(current)) {
-        unchanged++;
-        continue;
-      }
-      final String? accepted = acceptedSubtitleText(
-        settings.mask(current),
-        text,
-        settings,
-      );
-      if (accepted == null) {
-        rejected.add(TranscriptLineRejection(id, 'setting_marker_mismatch'));
-        continue;
-      }
-      final String after = settings.isEmpty
-          ? accepted
-          : settings.restore(accepted);
-      if (after == current) {
-        unchanged++;
-      } else {
-        changes.add(
-          TranscriptLineChange(id: id, before: current, after: after),
-        );
-      }
-    }
-    return TranscriptEditPlan(
-      changes: changes,
-      rejected: rejected,
-      unchanged: unchanged,
-    );
-  }
+  }) => planTranscriptEdits(
+    <String>[for (final SubtitleDraftCue c in cues) c.text],
+    edits,
+    settings: settings,
+    normalize: normalizedTranscriptLine,
+    accept: (String masked, String text) =>
+        acceptedSubtitleText(masked, text, settings),
+  );
 
   /// 把 [texts]（行号 → 文字）写进 `final.json` 与导出的字幕（SRT，以及本管线写的带样式
   /// ASS），返回写了的字幕路径。归属对不上 / 样式参考取不到时抛
@@ -282,20 +239,27 @@ class VideoSubtitleTranscript {
           '${e.key}': e.value,
       };
     }
-    await writeSubtitleJobFileAtomic(
-      File(p.join(jobDir.path, VideoSubtitleJobFiles.finalCues)),
-      const JsonEncoder.withIndent(' ').convert(_json),
-    );
     final List<SubtitleDraftCue> ordered = videoSubtitleExportOrder(cues);
     final String srt = renderVideoSubtitleSrt(ordered);
-    for (final String path in srts) {
-      await state.export(jobDir, path, srt);
-    }
-    if (reference != null) {
-      final String ass = renderVideoSubtitleStyledAss(ordered, reference);
-      for (final String path in styled) {
-        await state.export(jobDir, path, ass);
-      }
+    final String? ass = reference == null
+        ? null
+        : renderVideoSubtitleStyledAss(ordered, reference);
+    try {
+      await state.export(
+        jobDir,
+        <String, String>{
+          for (final String path in srts) path: srt,
+          if (ass != null)
+            for (final String path in styled) path: ass,
+        },
+        finalCues: const JsonEncoder.withIndent(' ').convert(_json),
+        onlyOwned: true,
+      );
+    } on FileSetConflict {
+      // 核对归属之后、换文件之前被别的程序改掉：一份都没写。
+      throw const VideoSubtitleTranscriptRefused(
+        VideoSubtitleTranscriptProblem.changedOutside,
+      );
     }
     return <String>[...srts, ...styled];
   }

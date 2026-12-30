@@ -21,6 +21,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_asr_core/asr_core.dart'
     show
@@ -31,11 +32,14 @@ import 'package:fushi_asr_core/asr_core.dart'
         serializeAsrCueTokens,
         serializeAsrCuesToSrt;
 import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
+import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show writeBytesAtomically;
 import 'package:path/path.dart' as p;
 
 /// 原稿 SRT 备份（与 `transcript.srt` 同目录）。只在不存在时写，保住最初的原稿。
@@ -49,8 +53,11 @@ const String kAsrRawCueTokensFileName = 'transcript.tokens.raw.jsonl';
 const String kAsrProofreadPartialFileName =
     'transcript.proofread.partial.jsonl';
 
-/// 一批校对的行数。回复按批判定、整批采用或整批放弃，外部 AI 的写回按同样的批界
-/// （行号 0–39、40–79……）收。
+/// 转录稿、逐 token sidecar 与视频选着的拷贝一次提交的日志（与 `transcript.srt` 同目录，
+/// [FileSetCommit]），平时不存在。
+const String kAsrTranscriptCommitFileName = 'transcript.commit.json';
+
+/// 一批校对的行数。回复按批判定、整批采用或整批放弃。
 const int kAsrProofreadBatchSize = 40;
 
 /// [asrCueWithProofreadText] 做字符级 LCS 的单边长度上限；超过直接线性分配。
@@ -476,7 +483,7 @@ List<int> asrProofreadTargets(List<AsrCue> cues, int lo, int hi) => <int>[
     if (cues[i].text.trim().isNotEmpty) i,
 ];
 
-/// 一批回复的判定与换词回填。刚收到的、上次留下的、外部 AI 提交的都走这一条：
+/// 一批回复的判定与换词回填。刚收到的、上次留下的都走这一条：
 /// [targets] 是这一批要答的行号，少一行、多一行都整批放弃。
 AsrProofreadBatchVerdict judgeAsrProofreadReply(
   String reply,
@@ -691,18 +698,24 @@ bool asrTranscriptHasProofreadBackup(String srtPath) =>
 /// 还原后保留备份文件。与其它写方互斥（[AsrTranscriptWriteLock]）。
 Future<bool> restoreAsrTranscriptOriginal(String srtPath) =>
     AsrTranscriptWriteLock.run(srtPath, () async {
+      await settleAsrTranscript(srtPath);
       final File rawSrt = File(_rawSrtPath(srtPath));
       if (!rawSrt.existsSync()) return false;
-      await _writeAtomic(srtPath, await rawSrt.readAsBytes());
       final File rawTokens = File(_rawCueTokensPath(srtPath));
-      if (rawTokens.existsSync()) {
-        await _writeAtomic(
-          _cueTokensPath(srtPath),
-          await rawTokens.readAsBytes(),
-        );
-      }
+      await _commit(srtPath).commit(<FileSetChange>[
+        FileSetChange(srtPath, await rawSrt.readAsBytes()),
+        if (rawTokens.existsSync())
+          FileSetChange(_cueTokensPath(srtPath), await rawTokens.readAsBytes()),
+      ]);
       return true;
     });
+
+FileSetCommit _commit(String srtPath) => FileSetCommit(
+  File(p.join(p.dirname(srtPath), kAsrTranscriptCommitFileName)),
+);
+
+/// 上次写这份稿断在中间的接着做完；读它、比对拷贝之前先调。
+Future<void> settleAsrTranscript(String srtPath) => _commit(srtPath).settle();
 
 /// 一份转录稿：cue 与它带不带逐 token 时间。
 class AsrTranscriptContent {
@@ -742,12 +755,12 @@ class AsrTranscriptContent {
 Future<void> backUpAsrTranscriptOriginal(String srtPath) async {
   final File rawSrt = File(_rawSrtPath(srtPath));
   if (!rawSrt.existsSync()) {
-    await _writeAtomic(rawSrt.path, await File(srtPath).readAsBytes());
+    await writeBytesAtomically(rawSrt, await File(srtPath).readAsBytes());
   }
   final File tokens = File(_cueTokensPath(srtPath));
   final File rawTokens = File(_rawCueTokensPath(srtPath));
   if (!rawTokens.existsSync() && tokens.existsSync()) {
-    await _writeAtomic(rawTokens.path, await tokens.readAsBytes());
+    await writeBytesAtomically(rawTokens, await tokens.readAsBytes());
   }
 }
 
@@ -757,6 +770,7 @@ Future<AsrTranscriptContent> readAsrTranscript(
   String srtPath, {
   bool original = false,
 }) async {
+  await settleAsrTranscript(srtPath);
   File pick(String current, String raw) =>
       original && File(raw).existsSync() ? File(raw) : File(current);
   final List<AsrCue> parsed = parseAsrTranscriptSrt(
@@ -794,18 +808,33 @@ Future<AsrTranscriptContent> readAsrTranscript(
   );
 }
 
-/// 把 [content] 原子写回 [srtPath]；带 token 时间时连同 sidecar 一起（没有的不写、
-/// 也不删已有的）。
+/// 把 [content] 写回 [srtPath]；带 token 时间时连同 sidecar 一起（没有的不写、也不删
+/// 已有的）。[copyPath] 是与它逐字节相同的拷贝，一起换。几份一次提交，断在中间时下次打开
+/// 接着做完；拷贝已经不是现在这份稿的样子时什么都不写、抛 [FileSetConflict]。
 Future<void> writeAsrTranscript(
   String srtPath,
-  AsrTranscriptContent content,
-) async {
-  await _writeAtomic(srtPath, utf8.encode(serializeAsrCuesToSrt(content.cues)));
-  if (!content.hasTokenTiming) return;
-  await _writeAtomic(
-    _cueTokensPath(srtPath),
-    utf8.encode(serializeAsrCueTokens(content.cues)),
-  );
+  AsrTranscriptContent content, {
+  String? copyPath,
+}) async {
+  final List<int> srt = utf8.encode(serializeAsrCuesToSrt(content.cues));
+  final List<int>? current = copyPath == null
+      ? null
+      : await File(srtPath).readAsBytes();
+  await _commit(srtPath).commit(<FileSetChange>[
+    FileSetChange(srtPath, srt),
+    if (content.hasTokenTiming)
+      FileSetChange.text(
+        _cueTokensPath(srtPath),
+        serializeAsrCueTokens(content.cues),
+      ),
+    if (copyPath != null)
+      FileSetChange(
+        copyPath,
+        srt,
+        expected: (Uint8List copy) =>
+            const ListEquality<int>().equals(copy, current),
+      ),
+  ]);
 }
 
 /// 校对 [srtPath]（转录产物）并原子写回；同目录 sidecar 合法时一并重写。
@@ -835,6 +864,7 @@ Future<AsrTranscriptProofreadFileOutcome> _proofreadFile(
   void Function(int doneBatches, int totalBatches)? onProgress,
 ) async {
   throwIfSubtitleCancelled(cancel);
+  await settleAsrTranscript(srtPath);
   await backUpAsrTranscriptOriginal(srtPath);
   final AsrTranscriptContent original = await readAsrTranscript(
     srtPath,
@@ -915,11 +945,4 @@ List<AsrCue> parseAsrTranscriptSrt(String source) {
     );
   }
   return out;
-}
-
-/// 先写 `<path>.tmp` 再 rename 覆盖。
-Future<void> _writeAtomic(String path, List<int> bytes) async {
-  final File tmp = File('$path.tmp');
-  await tmp.writeAsBytes(bytes, flush: true);
-  await tmp.rename(path);
 }

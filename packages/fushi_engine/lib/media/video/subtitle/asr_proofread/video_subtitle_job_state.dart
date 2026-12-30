@@ -4,8 +4,10 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
 import 'package:path/path.dart' as p;
 
@@ -16,6 +18,9 @@ abstract final class VideoSubtitleJobFiles {
   static const String consistency = 'consistency.json';
   static const String finalCues = 'final.json';
   static const String state = 'state.json';
+
+  /// 字幕稿、导出的字幕与 [state] 一次提交的日志（[FileSetCommit]），平时不存在。
+  static const String commit = 'commit.json';
 
   /// 证据轨缓存（按来源身份 + 识别器作废）。
   static const String evidence = 'evidence.json';
@@ -39,7 +44,17 @@ const String kVideoSubtitlePipelineWriter = 'fushi-video-subtitle-pipeline';
 class VideoSubtitleJobState {
   VideoSubtitleJobState();
 
-  factory VideoSubtitleJobState.load(Directory dir) {
+  static FileSetCommit _commit(Directory dir) =>
+      FileSetCommit(File(p.join(dir.path, VideoSubtitleJobFiles.commit)));
+
+  /// 读 [dir] 的记录。上次写字幕断在中间的先接着做完：字幕换了、记录还没跟上时，自己写的
+  /// 字幕会被认成用户改过。
+  static Future<VideoSubtitleJobState> open(Directory dir) async {
+    await _commit(dir).settle();
+    return VideoSubtitleJobState._read(dir);
+  }
+
+  factory VideoSubtitleJobState._read(Directory dir) {
     final File f = File(p.join(dir.path, VideoSubtitleJobFiles.state));
     final VideoSubtitleJobState s = VideoSubtitleJobState();
     if (!f.existsSync()) return s;
@@ -99,27 +114,67 @@ class VideoSubtitleJobState {
     return sha1.convert(f.readAsBytesSync()).toString() == recorded;
   }
 
-  /// 写一份字幕并记下它的归属（内容哈希），随后立刻落盘记录。
-  Future<void> export(Directory dir, String path, String content) async {
-    await writeSubtitleJobFileAtomic(File(path), content);
-    exports[path] = sha1.convert(utf8.encode(content)).toString();
-    await save(dir);
+  /// 写 [subtitles]（路径 → 内容）并记下它们的归属（内容哈希）；给了 [finalCues] 时
+  /// `final.json` 一起换。几份文件一次提交，断在中间时下次 [open] 接着做完。
+  ///
+  /// [onlyOwned] = 每份字幕都必须仍是本管线上次写下的样子，否则一份都不写、抛
+  /// [FileSetConflict]。
+  Future<void> export(
+    Directory dir,
+    Map<String, String> subtitles, {
+    String? finalCues,
+    bool onlyOwned = false,
+  }) async {
+    final Map<String, String> before = Map<String, String>.of(exports);
+    subtitles.forEach((String path, String content) {
+      exports[path] = sha1.convert(utf8.encode(content)).toString();
+    });
+    try {
+      await _commit(dir).commit(<FileSetChange>[
+        if (finalCues != null)
+          FileSetChange.text(
+            p.join(dir.path, VideoSubtitleJobFiles.finalCues),
+            finalCues,
+          ),
+        for (final MapEntry<String, String> e in subtitles.entries)
+          FileSetChange.text(
+            e.key,
+            e.value,
+            expected: onlyOwned
+                ? (Uint8List current) =>
+                      sha1.convert(current).toString() == before[e.key]
+                : null,
+          ),
+        FileSetChange.text(
+          p.join(dir.path, VideoSubtitleJobFiles.state),
+          _encoded(),
+        ),
+      ]);
+    } on Object {
+      exports
+        ..clear()
+        ..addAll(before);
+      rethrow;
+    }
   }
 
   Future<void> save(Directory dir) => writeSubtitleJobFileAtomic(
     File(p.join(dir.path, VideoSubtitleJobFiles.state)),
-    const JsonEncoder.withIndent(' ').convert(<String, Object?>{
-      'writer': kVideoSubtitlePipelineWriter,
-      'videoPath': videoPath,
-      'recognizer': recognizerId,
-      'durationMs': durationMs,
-      if (audioStream != null) 'audioStream': audioStream,
-      if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
-      if (frames != null) 'frames': frames,
-      if (settingKey.isNotEmpty) 'settingKey': settingKey,
-      if (otherSubtitles != null) 'otherSubtitles': otherSubtitles,
-      if (useGlossary != null) 'glossary': useGlossary,
-      'exports': exports,
-    }),
+    _encoded(),
   );
+
+  String _encoded() =>
+      const JsonEncoder.withIndent(' ').convert(<String, Object?>{
+        'writer': kVideoSubtitlePipelineWriter,
+        'videoPath': videoPath,
+        'recognizer': recognizerId,
+        'durationMs': durationMs,
+        if (audioStream != null) 'audioStream': audioStream,
+        if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
+        if (frames != null) 'frames': frames,
+        if (settingKey.isNotEmpty) 'settingKey': settingKey,
+        if (otherSubtitles != null) 'otherSubtitles': otherSubtitles,
+        if (useGlossary != null) 'glossary': useGlossary,
+        'exports': exports,
+      });
 }

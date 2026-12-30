@@ -1,7 +1,8 @@
 /// 图形字幕（PGS / VobSub / DVB）整轨识别出来的文字稿：外部 AI 校对识别结果时读写的那一份。
 ///
 /// 识别产物是字幕目录里的一个 SRT，旁边放一份记录（`<字幕>.ocr.json`）：逐条文字与时间、
-/// SRT 的内容哈希、改过的行最初的文字。
+/// SRT 的内容哈希、改过的行最初的文字。两份一次提交（[FileSetCommit]），断在中间时下次打开
+/// 接着做完。
 ///
 /// **能写哪些文件**：有记录、且 SRT 现在的内容与记录的哈希一致才写。用户自带的字幕没有
 /// 记录，用户改过的对不上哈希，两种都不碰；文件名像不像识别产物不作数。
@@ -9,11 +10,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
-import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart'
-    show writeSubtitleJobFileAtomic;
+import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
@@ -50,6 +51,9 @@ class ImageSubtitleTranscript {
 
   static String _recordPath(String subtitlePath) => '$subtitlePath.ocr.json';
 
+  static FileSetCommit _commit(String subtitlePath) =>
+      FileSetCommit(File('$subtitlePath.ocr.commit.json'));
+
   /// 对外的稿 id：字幕文件名去掉扩展名。
   String get id => p.basenameWithoutExtension(subtitlePath);
 
@@ -75,13 +79,13 @@ class ImageSubtitleTranscript {
       originals: <int, String>{},
       sha1: '',
     );
-    await Directory(p.dirname(subtitlePath)).create(recursive: true);
     await transcript._save();
     return transcript;
   }
 
   /// [subtitlePath] 的识别稿；不是识别产物、字幕不在了或记录坏了返回 null。
   static Future<ImageSubtitleTranscript?> open(String subtitlePath) async {
+    await _commit(subtitlePath).settle();
     final File record = File(_recordPath(subtitlePath));
     if (!await record.exists() || !await File(subtitlePath).exists()) {
       return null;
@@ -137,50 +141,23 @@ class ImageSubtitleTranscript {
         sha1.convert(await file.readAsBytes()).toString() == _sha1;
   }
 
-  /// 判定外部 AI 的提交。与校对生成的字幕同一套短码；不同的是保留换行（图形字幕一屏常有
-  /// 两行，换行是原样识别出来的），也不改标点。
+  /// 一行的文字是 [text] 时给外部 AI 的指纹（[transcriptLineRev]）。
+  static String lineRev(String text, SettingMap settings) =>
+      transcriptLineRev(text, settings: settings, normalize: _normalized);
+
+  /// 判定外部 AI 的提交。与校对生成的字幕同一套；不同的是保留换行（图形字幕一屏常有两行，
+  /// 换行是原样识别出来的），也不改标点。
   TranscriptEditPlan plan(
     List<TranscriptLineEdit> edits, {
     SettingMap settings = SettingMap.empty,
-  }) {
-    final List<TranscriptLineChange> changes = <TranscriptLineChange>[];
-    final List<TranscriptLineRejection> rejected = <TranscriptLineRejection>[];
-    final Set<int> seen = <int>{};
-    int unchanged = 0;
-    for (final TranscriptLineEdit e in edits) {
-      if (e.id < 0 || e.id >= cues.length) {
-        rejected.add(TranscriptLineRejection(e.id, 'unknown_id'));
-        continue;
-      }
-      if (!seen.add(e.id)) {
-        rejected.add(TranscriptLineRejection(e.id, 'duplicate_id'));
-        continue;
-      }
-      final String text = _normalized(e.text);
-      if (text.isEmpty) {
-        rejected.add(TranscriptLineRejection(e.id, 'empty_text'));
-        continue;
-      }
-      final String current = cues[e.id].text;
-      if (!settings.keepsMarkers(settings.mask(current), text)) {
-        rejected.add(TranscriptLineRejection(e.id, 'setting_marker_mismatch'));
-        continue;
-      }
-      final String after = settings.isEmpty ? text : settings.restore(text);
-      if (after == current) {
-        unchanged++;
-      } else {
-        changes.add(
-          TranscriptLineChange(id: e.id, before: current, after: after),
-        );
-      }
-    }
-    return TranscriptEditPlan(
-      changes: changes,
-      rejected: rejected,
-      unchanged: unchanged,
-    );
-  }
+  }) => planTranscriptEdits(
+    <String>[for (final SrtBlock c in cues) c.text],
+    edits,
+    settings: settings,
+    normalize: _normalized,
+    accept: (String masked, String text) =>
+        settings.keepsMarkers(masked, text) ? text : null,
+  );
 
   /// SRT 用空行分隔条目，文字里不能有空行。
   static String _normalized(String text) => LineSplitter.split(text)
@@ -190,14 +167,17 @@ class ImageSubtitleTranscript {
 
   /// 换掉这些行（行号 → 文字）。字幕被改过时什么都不写、返回 false。
   Future<bool> write(Map<int, String> texts) async {
-    if (!await isOwned()) return false;
     texts.forEach((int id, String text) {
       final String original = originals.putIfAbsent(id, () => cues[id].text);
       if (original == text) originals.remove(id);
       cues[id] = (startMs: cues[id].startMs, endMs: cues[id].endMs, text: text);
     });
-    await _save();
-    return true;
+    try {
+      await _save(owned: _sha1);
+      return true;
+    } on FileSetConflict {
+      return false;
+    }
   }
 
   /// 撤销一次写回：每一行现在仍是那次写下的字才放回，否则返回 false、什么都不写。
@@ -217,26 +197,37 @@ class ImageSubtitleTranscript {
     });
   }
 
-  Future<void> _save() async {
+  /// [owned] = 字幕现在必须仍是这个哈希，否则什么都不写、抛 [FileSetConflict]。
+  Future<void> _save({String? owned}) async {
     final String srt = writeSrtBlocks(cues);
-    _sha1 = sha1.convert(utf8.encode(srt)).toString();
-    await writeSubtitleJobFileAtomic(File(subtitlePath), srt);
-    await writeSubtitleJobFileAtomic(
-      File(_recordPath(subtitlePath)),
-      jsonEncode(<String, Object?>{
-        'sha1': _sha1,
-        if (bookUid != null) 'bookUid': bookUid,
-        if (videoPath != null) 'videoPath': videoPath,
-        if (streamIndex != null) 'streamIndex': streamIndex,
-        if (originals.isNotEmpty)
-          'originals': <String, String>{
-            for (final MapEntry<int, String> e in originals.entries)
-              '${e.key}': e.value,
-          },
-        'cues': <Object?>[
-          for (final SrtBlock c in cues) <Object?>[c.startMs, c.endMs, c.text],
-        ],
-      }),
-    );
+    final String hash = sha1.convert(utf8.encode(srt)).toString();
+    await _commit(subtitlePath).commit(<FileSetChange>[
+      FileSetChange.text(
+        subtitlePath,
+        srt,
+        expected: owned == null
+            ? null
+            : (Uint8List current) => sha1.convert(current).toString() == owned,
+      ),
+      FileSetChange.text(
+        _recordPath(subtitlePath),
+        jsonEncode(<String, Object?>{
+          'sha1': hash,
+          if (bookUid != null) 'bookUid': bookUid,
+          if (videoPath != null) 'videoPath': videoPath,
+          if (streamIndex != null) 'streamIndex': streamIndex,
+          if (originals.isNotEmpty)
+            'originals': <String, String>{
+              for (final MapEntry<int, String> e in originals.entries)
+                '${e.key}': e.value,
+            },
+          'cues': <Object?>[
+            for (final SrtBlock c in cues)
+              <Object?>[c.startMs, c.endMs, c.text],
+          ],
+        }),
+      ),
+    ]);
+    _sha1 = hash;
   }
 }

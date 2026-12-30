@@ -465,7 +465,7 @@ AiPendingItem subtitleProofreadAiPendingItem({
         'args': <String, Object?>{
           ...transcript,
           VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
-          VideoSubtitleTranscriptOps.lines.name: '<list of {id, text}>',
+          VideoSubtitleTranscriptOps.lines.name: '<list of {id, text, rev}>',
         },
       },
     ],

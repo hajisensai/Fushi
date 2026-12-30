@@ -326,7 +326,12 @@ void main() {
         file(<String, Object?>{
           'revision': 'r1',
           'lines': <Object?>[
-            <String, Object?>{'id': 0, 'text': '唯', 'startMs': 1000},
+            <String, Object?>{
+              'id': 0,
+              'text': '唯',
+              'rev': 'x',
+              'startMs': 1000,
+            },
           ],
         }),
       ]);
@@ -336,7 +341,7 @@ void main() {
           'bookUid': 'b1',
           'revision': 'r1',
           'lines': <Object?>[
-            <String, Object?>{'id': 0, 'text': '唯'},
+            <String, Object?>{'id': 0, 'text': '唯', 'rev': 'x'},
           ],
         },
       });
@@ -351,7 +356,7 @@ void main() {
         '--dry-run',
         '--file',
         file(<Object?>[
-          <String, Object?>{'id': 0, 'text': '唯'},
+          <String, Object?>{'id': 0, 'text': '唯', 'rev': 'x'},
         ]),
       ]);
       expect(r.path, VideoSubtitleTranscriptOps.root);
@@ -359,17 +364,23 @@ void main() {
       expect(r.body!['dryRun'], true);
     });
 
-    test('transcript-set：缺文件 / 缺 revision / 行不对都是用法错误', () {
+    test('transcript-set：缺文件 / 缺 revision / 缺 rev / 行不对都是用法错误', () {
       expect(() => _build('transcript-set', <String>['b1']), _usageError());
       for (final Object? json in <Object?>[
         <Object?>[],
         <Object?>[
-          <String, Object?>{'id': 0, 'text': '唯'},
+          <String, Object?>{'id': 0, 'text': '唯', 'rev': 'x'},
         ],
         <String, Object?>{
           'revision': 'r1',
           'lines': <Object?>[
-            <String, Object?>{'id': '0', 'text': '唯'},
+            <String, Object?>{'id': 0, 'text': '唯'},
+          ],
+        },
+        <String, Object?>{
+          'revision': 'r1',
+          'lines': <Object?>[
+            <String, Object?>{'id': '0', 'text': '唯', 'rev': 'x'},
           ],
         },
       ]) {
@@ -392,6 +403,7 @@ void main() {
             'id': 0,
             'startMs': 61000,
             'text': '結衣が来た',
+            'rev': 'x1',
             'references': <Object?>[
               <String, Object?>{'language': 'en', 'text': 'Yui is here'},
             ],
@@ -402,7 +414,7 @@ void main() {
       expect(
         page,
         allOf(
-          contains('0\t[01:01.00] 結衣が来た'),
+          contains('0\tx1\t[01:01.00] 結衣が来た'),
           contains('参考(en): Yui is here'),
           contains('結衣→唯?'),
           contains('--offset 1'),
@@ -417,6 +429,12 @@ void main() {
         ],
         'rejected': <Object?>[
           <String, Object?>{'id': 9, 'reason': 'unknown_id'},
+          <String, Object?>{
+            'id': 3,
+            'reason': 'changed_since_read',
+            'text': '今の字',
+            'rev': 'x3',
+          },
         ],
         'written': <String>['ep01.ja.srt'],
       });
@@ -425,6 +443,7 @@ void main() {
         allOf(
           contains('0: 結衣 -> 唯'),
           contains('9: unknown_id'),
+          contains('3: changed_since_read（现在是「今の字」，rev x3）'),
           contains('写入 ep01.ja.srt'),
         ),
       );

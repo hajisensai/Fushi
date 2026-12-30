@@ -13,7 +13,7 @@ import 'package:fushi_cli/src/ops/op_spec.dart';
 abstract final class VideoSubtitleTranscriptOps {
   static const String root = '/api/admin/video/subtitle-transcript';
 
-  /// 一页默认 / 最多几行。默认是转录稿批大小（40）的整数倍，读一页就能整批交回。
+  /// 一页默认 / 最多几行。
   static const int defaultLimit = 120;
   static const int maxLimit = 400;
 
@@ -71,17 +71,17 @@ abstract final class VideoSubtitleTranscriptOps {
     'revision',
     description:
         'The `revision` returned when the lines were read. It changes only '
-        'when the transcript is regenerated, not when text is edited.',
+        'when the transcript is regenerated, not when text is edited: each '
+        "line's own `rev` covers its text.",
     required: true,
   );
 
   static const OpParam lines = OpParam.objectList(
     'lines',
     description:
-        'Edited lines [{"id": 12, "text": "..."}]; other keys are ignored. '
-        'Lines left out stay as they are, except in a speech transcript, '
-        'where every batch of 40 (ids 0-39, 40-79, ...) that is touched must '
-        'be complete.',
+        'Edited lines [{"id": 12, "text": "...", "rev": "..."}], `rev` as '
+        'read; other keys are ignored. Lines left out, or sent back with the '
+        'text that was read, stay as they are.',
     required: true,
   );
 
@@ -98,7 +98,8 @@ abstract final class VideoSubtitleTranscriptOps {
         'Read a subtitle that Fushi generated (video.subtitle.generate with '
         'proofread=false), a speech transcript or the text recognized from an '
         'image subtitle track (video.player.subtitle.ocr), page by page, to '
-        'proofread it yourself. Lines carry id, times, text, other recognition '
+        'proofread it yourself. Lines carry id, times, text, `rev` (send it '
+        'back with the edited text), other recognition '
         'candidates, `references` (lines of subtitles that came with the '
         'video) and `suspects` (spellings that may disagree with the '
         'glossary); the first page also has the glossary. For an image '
@@ -120,9 +121,12 @@ abstract final class VideoSubtitleTranscriptOps {
     pattern: root,
     summary:
         'Write proofread text back by line id. Only the text changes; the '
-        'number of lines and their times stay. Checked by the same rules as '
-        'built-in AI proofreading: `rejected` lists lines that were not used '
-        'and why. Only files Fushi generated and nobody edited since are '
+        'number of lines and their times stay. `rejected` lists lines that '
+        'were not used and why: `changed_since_read` means someone edited that '
+        'line after you read it, and gives its current `text` and `rev` to '
+        'redo it from; the other lines are still written. `changes` gives each '
+        'written line its new `rev`. Only files Fushi generated and nobody '
+        'edited outside Fushi since are '
         'written. For an audiobook, attach the returned transcript again '
         '(library.audiobook.attach) to use the new text; for a video that is '
         'playing, select the subtitle again (video.player.subtitle.select).',
