@@ -708,7 +708,7 @@ void main() {
             '$root/.codex-test/heavy/worktree.lock',
           ).createSync(recursive: true);
         }
-        final String p = product('$root/native/a/target', bytes: 5 * _mib);
+        final String p = product('$root/native/a/target', bytes: 12 * _mib);
         if (!named) {
           // The block of its directory: 4096, less 12 and 12 for `.` and `..`,
           // 12 for its checksum and 16 for `target`; 240 for each of these.
@@ -736,7 +736,7 @@ void main() {
           isNull,
         );
         expect(there(p), isFalse);
-        expect(volumeAt(root)!.free, greaterThan(4 * _mib));
+        expect(volumeAt(root)!.free, greaterThan(10 * _mib));
         expect(git(root, <String>['fsck']), isEmpty);
       }, skip: Platform.isLinux ? ext4DiskSkip : 'mounts: Linux only');
     }
@@ -745,7 +745,7 @@ void main() {
     // room is lost, not the cleanup, nor what it says after.
     test('ext4 with not a block left, and its own log on it', () async {
       onDisk(ext4);
-      final String p = product('$root/native/a/target', bytes: 5 * _mib);
+      final String p = product('$root/native/a/target', bytes: 12 * _mib);
       final File log = File('${disk.path}/x.log')..createSync();
       disk.fill();
       final int code = await runInto(log.path, <String>[
@@ -762,7 +762,7 @@ void main() {
       expect(said, isNot(contains('before')));
       expect(said, contains('cargo-target'));
       expect(said, contains('starts, out\nstarts, err\n'));
-      expect(volumeAt(root)!.free, greaterThan(4 * _mib));
+      expect(volumeAt(root)!.free, greaterThan(10 * _mib));
     }, skip: Platform.isLinux ? ext4DiskSkip : 'mounts: Linux only');
 
     test('a worktree on a read-only one stops no other', () async {

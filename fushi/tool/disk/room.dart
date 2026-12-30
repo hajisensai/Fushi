@@ -656,19 +656,10 @@ class DiskRoom {
       final String had = exclude.existsSync() ? exclude.readAsStringSync() : '';
       if (!const LineSplitter().convert(had).contains(kAsidePattern)) {
         exclude.parent.createSync(recursive: true);
-        final RandomAccessFile f = exclude.openSync(mode: FileMode.append);
-        final int end = f.lengthSync();
-        try {
-          f.writeStringSync(
-            '${had.isEmpty || had.endsWith('\n') ? '' : '\n'}$kAsidePattern\n',
-          );
-        } on FileSystemException {
-          // Not half a line.
-          f.truncateSync(end);
-          rethrow;
-        } finally {
-          f.closeSync();
-        }
+        replaceFileWhole(
+          exclude,
+          '$had${had.isEmpty || had.endsWith('\n') ? '' : '\n'}$kAsidePattern\n',
+        );
       }
       _ignoring.add(objects);
     } on FileSystemException {

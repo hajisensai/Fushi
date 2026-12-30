@@ -279,6 +279,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/tools/disk_room_test.dart': (
+    sites: 1,
+    reason: '假目录 _FullDirectory 原样转交 listSync，列的是测试自己建的临时仓库，不是仓库树',
+  ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),

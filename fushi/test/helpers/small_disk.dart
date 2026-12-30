@@ -6,6 +6,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../tool/disk/free_space.dart' show volumeAt;
+
 /// Why there can be no [SmallDisk.memory] here, or false: for the `skip` of a
 /// test on Linux.
 final Object smallDiskSkip = _skip(
@@ -74,13 +76,17 @@ class SmallDisk {
 
   /// Writes until not one more block goes on it.
   void fill() {
-    final File filler = File('$path/filler')..createSync();
-    int had = -1;
+    final Directory filler = Directory('$path/filler')..createSync();
     // What a file system had set aside for itself it gives back once all is
-    // written: until nothing more comes of it.
-    while (had != filler.lengthSync()) {
-      had = filler.lengthSync();
-      final RandomAccessFile f = filler.openSync(mode: FileMode.append);
+    // written, a block at a time: until it says that there is none. In a new
+    // file each time: the last block may be one that a long one cannot have.
+    for (int i = 0; i < 64; i++) {
+      final RandomAccessFile f;
+      try {
+        f = File('${filler.path}/$i').openSync(mode: FileMode.write);
+      } on FileSystemException {
+        break;
+      }
       for (final int size in <int>[1 << 16, 1 << 12]) {
         final Uint8List some = Uint8List(size)..fillRange(0, size, 7);
         try {
@@ -98,10 +104,11 @@ class SmallDisk {
       }
       f.closeSync();
       _run('sync -f "\$1"', const <String>[]);
+      if (volumeAt(path)?.free == 0) return;
     }
   }
 
-  void empty() => File('$path/filler').deleteSync();
+  void empty() => Directory('$path/filler').deleteSync(recursive: true);
 
   void readOnly() => _run(r'mount -o remount,ro "$1"', const <String>[]);
 

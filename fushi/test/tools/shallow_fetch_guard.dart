@@ -411,6 +411,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     '在临时仓库里摆一个被杀的 git 留下的锁文件，不碰浅边界本身',
     <String, int>{
       r"File('$seed/.git/shal¦low.lock').writeAsStringSync('');": 1,
+      r"final File lock = File('$seed/.git/shal¦low.lock')..createSync();": 1,
     },
   ),
   ...reviewedIn(
@@ -732,7 +733,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 65;
+const int reviewedTotal = 66;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =
