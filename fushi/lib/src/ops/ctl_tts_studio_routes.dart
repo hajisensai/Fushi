@@ -375,6 +375,7 @@ CtlFailure _castBusyFailure(String code) =>
       kTtsCastPackageBusyCode => '这本书正在导入 / 导出有声书包，等它结束',
       kTtsCastRenderQueuedCode =>
         '这本书的制作任务在排队，开始时会读到标了一半的选角表：先取消它（tts-studio cancel）或等它开始',
+      kTtsCastBackfillingCode => '制作台正在补回这本书没配上音的句子，等它结束',
       _ => 'AI 正在标注这本书，等它结束或先取消（tts-studio annotate-cancel）',
     });
 
@@ -716,9 +717,10 @@ class _TtsStudioCtl {
         'voice_incomplete',
         '声音配置不完整，缺$detail（在朗读设置里补全）',
       ),
-      'rejected' when e.detail == kTtsCastEditingCode => _castBusyFailure(
-        kTtsCastEditingCode,
-      ),
+      'rejected'
+          when e.detail == kTtsCastEditingCode ||
+              e.detail == kTtsCastBackfillingCode =>
+        _castBusyFailure(e.detail!),
       _ => CtlFailure(422, e.code, '制作被拒$detail'),
     };
   }
