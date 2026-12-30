@@ -50,6 +50,8 @@ import 'package:fushi/src/media/banner/book_banner_sources.dart'
     show loadBookBannerPickerTarget;
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show readingRestartsOnOpen;
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show kavitaPageIndex;
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';

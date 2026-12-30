@@ -6,6 +6,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/work_detail_sections.dart';
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 
 import '../../pages/browse/browse_shell_harness.dart';
@@ -209,6 +210,7 @@ void main() {
           ),
         ],
       ),
+      skin: BrowseSkin.fushi,
       size: const Size(900, 600),
     );
     await tester.tap(find.text('Chapter title'), buttons: kSecondaryButton);
@@ -293,9 +295,8 @@ void main() {
     final Finder toggle = find.byKey(
       const ValueKey<String>('media-detail-synopsis-toggle'),
     );
-    final Finder text = find.byKey(
-      const ValueKey<String>('media-detail-synopsis-text'),
-    );
+    // 正文始终按全长排好，展开露出多少看组件自己的高度。
+    final Finder text = find.byType(FushiExpandableText);
     final double collapsed = tester.getSize(text).height;
     await tester.tap(toggle);
     await tester.pumpAndSettle();

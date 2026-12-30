@@ -233,13 +233,23 @@ void main() {
       ),
     );
     await tester.pump(const Duration(seconds: 1));
+    // 边转边读的入口在行尾，点开后详情里也有一颗。
+    expect(
+      find.byKey(
+        ValueKey<String>('audiobook-transcribe:${queue.jobs.first.id}-read'),
+      ),
+      findsOneWidget,
+    );
     // 阶段轨在详情里：点开那一行就看得到。
     await tester.tap(find.text('Running'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(
       find.byKey(
-        ValueKey<String>('audiobook-transcribe:${queue.jobs.first.id}-read'),
+        ValueKey<String>(
+          'download-task-detail-quick-audiobook-transcribe:'
+          '${queue.jobs.first.id}',
+        ),
       ),
       findsOneWidget,
     );

@@ -5,6 +5,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 
+import '../../helpers/shortcut_scope.dart';
+
 /// 三种外观。
 enum BrowseSkin { fushi, eink, apple }
 
@@ -39,6 +41,8 @@ Future<void> pumpBrowseShell(
                       ? TargetPlatform.windows
                       : TargetPlatform.android),
             ),
+        // app 根部恒挂快捷键作用域，右键菜单从它取绑定。
+        builder: (_, Widget? child) => withShortcutScope(child!),
         home: FushiGlassScope(
           child: Scaffold(body: SafeArea(bottom: false, child: child)),
         ),

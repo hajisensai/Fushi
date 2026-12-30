@@ -94,7 +94,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/online/host/online_sources_section.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 

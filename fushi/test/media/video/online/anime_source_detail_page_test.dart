@@ -34,6 +34,7 @@ import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
 import '../../../helpers/test_platform_services.dart';
 import '../../../helpers/pump_real_until.dart';
+import '../../../helpers/shortcut_scope.dart';
 
 import '../../../helpers/video_progress_seed.dart';
 
@@ -128,6 +129,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          builder: (_, Widget? child) => withShortcutScope(child!),
           home: MihonSourceBrowsePage(
             manager: manager,
             target: MihonInstalledTarget(manager.sources.single),
@@ -157,6 +159,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -225,6 +228,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -312,6 +316,7 @@ void main() {
             appProvider.overrideWith((Ref ref) => appModel),
           ],
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -413,6 +418,7 @@ void main() {
             appProvider.overrideWith((Ref ref) => appModel),
           ],
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             navigatorKey: navigatorKey,
             home: AnimeSourceDetailPage(
               manager: manager,
@@ -624,6 +630,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -738,6 +745,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          builder: (_, Widget? child) => withShortcutScope(child!),
           home: AnimeSourceDetailPage(
             manager: manager,
             sourceContext: await context(),
@@ -787,6 +795,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -861,6 +870,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: loginManager,
               sourceContext: loginContext,

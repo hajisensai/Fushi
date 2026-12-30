@@ -6,8 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/download_tasks/apple/apple_download_task_slice.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskTone, kDownloadTaskRowInset;
-import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiDividerControl;
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart'
     show FushiStatusTone, fushiStatusColor;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -15,7 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiAppleMetrics;
+    show FushiAppleMetrics, FushiDividerControl;
 
 /// 下载中心按设计系统分的页面契约（O2：页面不读皮肤，两套实现经
 /// [fushiStyleBySkin] 选一套）：状态色取自不同色板；M3E（含墨水屏）是平铺行加分隔线，
