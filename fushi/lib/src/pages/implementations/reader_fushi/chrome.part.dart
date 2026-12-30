@@ -1906,14 +1906,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ),
       ];
 
-  FushiToolbarItem _toolbarItem(ReaderHeaderAction a) => FushiToolbarItem(
-    icon: a.icon,
-    label: a.label,
-    tooltip: a.tooltipText,
-    onPressed: a.onPressed,
-    key: a.key,
-    semanticsId: a.semanticsId,
-  );
+  FushiToolbarItem _toolbarItem(ReaderHeaderAction a) => a.toToolbarItem();
 
   /// 把一串按钮按 [_readerControlGroup] 切成相邻同组的若干组。
   List<List<FushiToolbarItem>> _groupedToolbarItems(
@@ -2259,14 +2252,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 底栏槽位里的一颗按钮（与顶栏同款图标按钮）。
   Widget _readerControlButton(ReaderHeaderAction a) =>
-      ReaderDesktopHeaderButton(
-        key: a.key,
-        icon: a.icon,
-        tooltip: a.tooltipText,
-        color: _themeTextColor(),
-        semanticsId: a.semanticsId,
-        onPressed: a.onPressed,
-      );
+      a.toButton(color: _themeTextColor());
 
   /// 底栏三槽（左 / 中 / 右）排成一行：`[左…] Spacer [中…] Spacer [右…]`；
   /// 中槽为空时只剩左右两端。
@@ -2392,6 +2378,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     icon: ctrl.volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
     label: t.audio_volume,
     tooltip: '${t.audio_volume} ${AudiobookVolumeSlider.format(ctrl.volume)}',
+    opensMenu: true,
     onPressed: () => unawaited(_showAudiobookVolume(ctrl, anchor)),
   );
 

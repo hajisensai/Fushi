@@ -9,3 +9,4 @@
 - **[x] ① 已修复** — 页尾收成 `FushiLoadMoreFooter`，状态是必填的枚举（含失败），以上六处全部接上；失败后停止自动翻页，等用户点「重试」。
 - **[x] ② 已加自动化测试** — `fushi/test/pages/kavita_series_grid_paging_test.dart`、`fushi/test/pages/media_server/media_server_detail_view_test.dart`「更多集加载失败」、`fushi/test/widgets/fushi_load_more_footer_test.dart`。
 - **备注**：
+- **补记（2026-12-30 集成时）**：同类另有四处也漏传失败：排行榜的用户页、作品页、榜单页（用户榜与作品人气榜），以及视频发现页（下一页所有来源都失败）。已一并接上；`FushiLoadMoreStatus.of` 的 `failed` 改成必填，漏传编译不过。测试在 `leaderboard_ui_test.dart`、`video_discovery_page_test.dart`。

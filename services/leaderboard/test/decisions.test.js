@@ -103,6 +103,7 @@ describe('normalizeDecision / CLI SQL', () => {
 
   it('参数解析：--json 是路径、--raw 是布尔', () => {
     expect(parseArgs(['add', '--json', 'a.json']).flags.json).toBe('a.json');
+    expect(parseArgs(['close', '--6blR8Obq', '--text', 't'])).toMatchObject({ id: '--6blR8Obq', flags: { text: 't' } });
     expect(parseArgs(['list', '--stage', 'exec', '--raw']).flags).toEqual({ stage: 'exec', raw: true });
     expect(() => verdictSql('x', 'maybe', NOW)).toThrow();
     expect(() => closeSql('x', 'done', '  ', NOW)).toThrow(/处理结果/);

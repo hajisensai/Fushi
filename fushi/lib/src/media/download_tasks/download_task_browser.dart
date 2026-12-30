@@ -749,7 +749,17 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text('${counts[filter] ?? 0}', style: countStyle),
+                  // 选中底是实心强调色：跟标签文字的配对色走，不能写死次要文字色。
+                  Builder(
+                    builder: (BuildContext context) => Text(
+                      '${counts[filter] ?? 0}',
+                      style: _statusFilter == filter
+                          ? countStyle.copyWith(
+                              color: DefaultTextStyle.of(context).style.color,
+                            )
+                          : countStyle,
+                    ),
+                  ),
                 ],
               ),
             ),

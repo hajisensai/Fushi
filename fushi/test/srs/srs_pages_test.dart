@@ -5,11 +5,12 @@
 // 数据库读写一律放 tester.runAsync（fake zone 里 await 真异步会挂死）。
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart' show NativeDatabase;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderParagraph, RenderSliver;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -429,6 +430,15 @@ Future<void> _pumpPage(
     ),
   );
   await _settle(tester);
+}
+
+/// 牌组表（M3E 首页）整张卡的矩形：它是一个 sliver，没有盒子尺寸，高度取整段滚动长度。
+Rect _deckTableRect(WidgetTester tester) {
+  final RenderSliver table = tester.renderObject<RenderSliver>(
+    find.byKey(const ValueKey<String>('srs-home-decks')),
+  );
+  return MatrixUtils.transformPoint(table.getTransformTo(null), Offset.zero) &
+      Size(table.constraints.crossAxisExtent, table.geometry!.scrollExtent);
 }
 
 Future<void> _unmount(WidgetTester tester) async {
@@ -1481,7 +1491,7 @@ void main() {
           Rect rectOf(String key) =>
               tester.getRect(find.byKey(ValueKey<String>(key)));
           final Rect today = rectOf('srs-home-today');
-          final Rect decks = rectOf('srs-home-decks');
+          final Rect decks = _deckTableRect(tester);
           final Rect deckCard = tester.getRect(detail(def));
           final Rect week = rectOf('srs-home-week');
           final Rect record = rectOf('srs-home-heatmap');
@@ -2484,7 +2494,7 @@ void main() {
         );
 
         // 键盘：焦点落在父牌组行内，← 收起。子行收成 0 高，表变矮。
-        final double expandedTable = tester.getSize(table).height;
+        final double expandedTable = _deckTableRect(tester).height;
         expect(tester.getSize(row(child)).height, greaterThan(0));
         final Element toggleElement = tester.element(
           find.byKey(ValueKey<String>('srs-deck-toggle-$parent')),
@@ -2511,7 +2521,7 @@ void main() {
         );
         expect(tester.getSize(row(child)).height, 0, reason: '收起后子行消失');
         expect(
-          tester.getSize(table).height,
+          _deckTableRect(tester).height,
           lessThan(expandedTable),
           reason: '卡底在 reveal 外面，随子行一起收矮',
         );
@@ -2522,10 +2532,104 @@ void main() {
           settleRounds: _kTreeSettleRounds,
         );
         expect(tester.getSize(row(child)).height, greaterThan(0));
-        expect(tester.getSize(table).height, closeTo(expandedTable, 0.5));
+        expect(_deckTableRect(tester).height, closeTo(expandedTable, 0.5));
         expect(tester.takeException(), isNull);
         await _unmount(tester);
       });
+
+      for (final (String layout, Size size, TextDirection direction)
+          in <(String, Size, TextDirection)>[
+            ('两栏', const Size(1600, 900), TextDirection.ltr),
+            ('两栏 RTL', const Size(1600, 900), TextDirection.rtl),
+            ('一栏', const Size(1000, 900), TextDirection.ltr),
+            ('手机', const Size(412, 900), TextDirection.ltr),
+          ]) {
+        testWidgets('[$ds] 牌组表（$layout）：很多牌组时只建视口附近的行，能滚到底再滚回来', (
+          WidgetTester tester,
+        ) async {
+          final SrsDbStore store = await _openStore(tester);
+          const int count = 120;
+          final List<String> ids = (await tester.runAsync(() async {
+            final List<String> made = <String>[];
+            for (int i = 0; i < count; i++) {
+              made.add(
+                await store.createDeck('Deck ${i.toString().padLeft(3, '0')}'),
+              );
+            }
+            return made;
+          }))!;
+          await _addLapis(tester, store, '食べる');
+          await _pumpPage(
+            tester,
+            store: store,
+            apple: apple,
+            page: Directionality(
+              textDirection: direction,
+              child: const SrsDeckListPage(),
+            ),
+            size: size,
+          );
+          // 两栏的右栏等首页统计读完才有。
+          await _settle(tester, rounds: 40);
+          Finder row(String id) =>
+              find.byKey(ValueKey<String>('srs-deck-$id'), skipOffstage: false);
+          int built() => find
+              .byType(SrsDeckCountCells, skipOffstage: false)
+              .evaluate()
+              .length;
+
+          expect(row(ids.first), findsOneWidget);
+          expect(row(ids.last), findsNothing);
+          expect(built(), inInclusiveRange(1, count ~/ 2));
+          if (size.width >= 1600) {
+            final double today = tester
+                .getCenter(find.byKey(const ValueKey<String>('srs-home-today')))
+                .dx;
+            final double week = tester
+                .getCenter(find.byKey(const ValueKey<String>('srs-home-week')))
+                .dx;
+            expect(
+              week,
+              direction == TextDirection.ltr
+                  ? greaterThan(today)
+                  : lessThan(today),
+              reason: '学习记录一栏在行尾那侧',
+            );
+          }
+
+          final ScrollPosition position = Scrollable.of(
+            tester.element(row(ids.first)),
+          ).position;
+          await tester.scrollUntilVisible(
+            find.byKey(ValueKey<String>('srs-deck-${ids.last}')),
+            400,
+            scrollable: find.byElementPredicate(
+              (Element e) => identical(e, position.context.storageContext),
+            ),
+            maxScrolls: 100,
+          );
+          expect(row(ids.first), findsNothing);
+          expect(built(), inInclusiveRange(1, count ~/ 2));
+
+          // 滚到底之后换宽度：屏幕外各行的位置全变了，滚回去靠列表报的滚动修正对齐，途中牌组表不许空掉。
+          tester.view.physicalSize = Size(size.width - 60, size.height);
+          await _settle(tester);
+          while (position.pixels > 0) {
+            position.jumpTo(math.max(0, position.pixels - 300));
+            await tester.pump();
+            expect(built(), inInclusiveRange(1, count ~/ 2));
+          }
+          await _settle(tester);
+          expect(row(ids.first), findsOneWidget);
+          expect(
+            _deckTableRect(tester).top,
+            lessThan(tester.getRect(row(ids.first)).top),
+            reason: '标题在第一行上面',
+          );
+          expect(tester.takeException(), isNull);
+          await _unmount(tester);
+        });
+      }
     }
   }
 

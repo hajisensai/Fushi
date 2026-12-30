@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/components/fushi_list_tile.dart';
 import 'package:fushi/src/utils/components/fushi_marquee.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -71,6 +72,10 @@ final List<_Control> _controls = <_Control>[
       generateLabel: (String v) => v,
       onChanged: _noop,
     ),
+  ),
+  _Control(
+    'FushiExpandableText',
+    (_) => FushiExpandableText(List<String>.filled(80, 'synopsis').join(' ')),
   ),
   _Control('FushiSwitch', (_) => FushiSwitch(value: true, onChanged: _noop)),
   _Control(
@@ -519,6 +524,8 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_bars.dart': 6,
   // 表单行里的数值字段（FushiIntrinsicSize）。
   'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
+  // 可展开的长文（_ExpandableIntrinsics，高度随宽度变）。
+  'lib/src/utils/components/fushi_expandable_text.dart': 1,
   // 跑马灯（_MarqueeIntrinsics，带基线）。
   'lib/src/utils/components/fushi_marquee.dart': 1,
   // Apple 滑条（竖直时按列宽缩圆钮）/ 区间滑条、Apple 分段
