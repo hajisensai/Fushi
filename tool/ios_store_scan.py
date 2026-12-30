@@ -70,7 +70,7 @@ class PathRule:
 # Not rules, because the string is legitimate on iOS:
 #   "qbittorrent", "torrent"  download tasks of a paired computer are shown on iOS;
 #   bare "mokuro.moe"         engine signature stored in existing libraries;
-#   "Hitomi", other sites     names of saved entries (web_comic_site_names.dart);
+#   "MangaDex", other sites   names of saved entries (web_comic_site_names.dart);
 #   "aacs_*" status labels    error table shared by the whole compute library;
 #   "libaacs"                 libbluray / mpv messages, they contain no decryption.
 TEXT_RULES: tuple[TextRule, ...] = (

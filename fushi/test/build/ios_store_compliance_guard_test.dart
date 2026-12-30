@@ -454,12 +454,10 @@ void main() {
 
       final String builtIn = body(install, 'builtInSources');
       final String userServers = body(appModel, '_userServerDiscoverySources');
-      // 内置 / 预置源（含唯一的预置地址 erogame.space）与 BT 站只在内置那半边。
+      // 内置 / 预置源与 BT 站只在内置那半边。
       for (final String needle in <String>[
         'CoreAudioDiscoverySource(',
         'nyaaDiscoverySourcesForBtSites(',
-        "baseUrl:'https://alist.erogame.space'",
-        'ShinnkuDiscoverySource(',
       ]) {
         expect(builtIn, contains(needle));
         expect(

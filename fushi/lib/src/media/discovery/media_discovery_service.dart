@@ -6,7 +6,7 @@
 /// UI 想平铺就用 [DiscoveryAggregateResult.entries]，想分组就用 slices。
 ///
 /// 搜索请求的每个分片在这里统一按相关度重排（`discovery_search_relevance.dart`，
-/// 反馈 80S7Esbdec）：源后端的匹配口径不可控（shinnku 是字符级模糊匹配），
+/// 反馈 80S7Esbdec）：源后端的匹配口径不可控（有的站是字符级模糊匹配），
 /// 聚合层是所有消费方（发现页 / AI 下载 / ctl）共同的唯一出口。
 library;
 

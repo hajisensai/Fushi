@@ -75,7 +75,7 @@ void main() {
   });
 
   test('discovery excludes nothing by default (no built-in adult source)', () {
-    // 内置 nyaa / sukebei 发现源已不存在；用户站点各自带 enabled。
+    // 内置 BT 发现源已不存在；用户站点各自带 enabled。
     expect(prefs.discoveryDisabledSources, '');
   });
 

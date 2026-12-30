@@ -14,7 +14,7 @@ library;
 enum DiscoveryMediaKind { novel, audiobook, game, manga }
 
 /// 条目将来会产出的 payload 形态。源在**列表阶段**就已知自己产什么
-/// （nyaa 恒 torrent、AList/shinnku 恒 http），UI 拿到条目即可分流下载动作：
+/// （nyaa 恒 torrent、AList 恒 http），UI 拿到条目即可分流下载动作：
 /// torrent 走既有 torrent 后端（`pushGenericMagnet` 链路），http 走
 /// `DiscoveryDownloadQueue`——不需要先 resolve 再分流。
 enum DiscoveryPayloadKind { torrent, httpFile }
@@ -125,7 +125,6 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
     this.coverHeaders,
     this.detailUrl,
     this.note,
-    this.gameLocalization,
     this.isDownloadable = true,
     this.category,
     this.trusted = false,
@@ -162,25 +161,12 @@ final class DiscoveryResourceItem extends DiscoveryEntry {
   /// 列表条目上：图片磁盘缓存只按 URL 记键，不落请求头。
   final Map<String, String>? coverHeaders;
 
-  /// 外部详情页（nyaa view 页、shinnku 条目页）；「在浏览器打开」动作用。
+  /// 外部详情页（nyaa view 页等）；「在浏览器打开」动作用。
   final String? detailUrl;
 
-  /// 源特定的一句话标注（sukebei 的 `trusted`、平台标签等），原样展示，
+  /// 源特定的一句话标注（nyaa 的 `trusted`、平台标签等），原样展示，
   /// 不参与任何逻辑。
-  ///
-  /// BUG-1910：游戏的「生肉/熟肉/手机」**不再**走这里 —— 见 [gameLocalization]。
   final String? note;
-
-  /// BUG-1910：游戏资源的**汉化状态**，带类型。
-  ///
-  /// 用户要「筛选生肉熟肉等标签」。此前这个信息只以 `note` 里一句硬编码中文存在
-  /// （「原样展示，不参与任何逻辑」——注释自陈），既没法筛，对非中文用户还是一串
-  /// 看不懂的字。按显示名筛选是本仓刚刚修过的反模式（BUG-1906 的导出范围）。
-  ///
-  /// null = **该源没有给出这个信息**（sukebei / AList 的条目就是 null），
-  /// 不是「未汉化」。UI 必须为它保留一个可见的「未标注」档，否则用户在聚合搜索里
-  /// 一按筛选就把这两个源整个滤没了。
-  final DiscoveryGameLocalization? gameLocalization;
 
   /// false 表示该来源只支持展示/辨认，当前下载模块没有可执行 payload。
   final bool isDownloadable;
@@ -222,18 +208,6 @@ enum DiscoveryContentHint {
 
   /// 该条目没有跑分类器。
   none,
-}
-
-/// BUG-1910：游戏资源的汉化状态。值域来自 shinnku 上游 `get_game_type` 的三分类。
-enum DiscoveryGameLocalization {
-  /// 生肉：原版未汉化。
-  raw,
-
-  /// 熟肉：已汉化 / 已翻译。
-  translated,
-
-  /// 手机版。
-  mobile,
 }
 
 /// 一次发现请求。[query] 非空白即搜索，否则是目录浏览（[path] null = 源根）。

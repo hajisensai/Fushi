@@ -1,4 +1,4 @@
-/// 发现源契约：一个源 = 一个本类实现（nyaa / AList 站 / shinnku / Mihon 适配…）。
+/// 发现源契约：一个源 = 一个本类实现（nyaa / AList 站 / Mihon 适配…）。
 ///
 /// 加源零框架改动：实现本类 + 在组装点注册进 `MediaDiscoveryService` 即可。
 /// 失败语义沿用全仓统一的 `ProviderBatchResult` / `ExternalProviderFailure`

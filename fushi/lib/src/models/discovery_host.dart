@@ -159,8 +159,7 @@ class DiscoveryHost extends ChangeNotifier {
   }
 
   /// 发现页源注册表（懒建，app 生命周期常驻）。内置源在此登记；加源 = 加一个
-  /// adapter 实例。Sukebei（18+）默认不进「全部源」聚合，见
-  /// [discoveryDisabledSourceIds]。
+  /// adapter 实例。停用清单见 [discoveryDisabledSourceIds]。
   ///
   /// 用户自配源来自偏好：发现页与「发现来源」设置区只在初始化完成后的界面里构建，偏好
   /// 此时已装载；没装载就建 = 读偏好直接抛（不再先建一份缺用户源的注册表、装载后再换）。

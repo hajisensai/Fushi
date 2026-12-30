@@ -54,16 +54,11 @@ Future<VideoResourceRegistry> _registryFor(PrefStore prefs) async =>
 
 void main() {
   group('runLegacyBuiltinBtSitesMigration', () {
-    test('老用户没动过开关：五个旧内置站全部迁出，启停沿用旧默认（Sukebei 默认停用）', () async {
+    test('老用户没动过开关：旧内置站（成人站除外）全部迁出且启用', () async {
       final _MapPrefs prefs = _MapPrefs();
       expect(await _migrate(prefs), BtSitesLegacyMigrationOutcome.migrated);
       final Map<String, BtSiteConfig> sites = _byId(prefs);
-      expect(sites.keys, <String>[
-        'nyaa.si',
-        'sukebei.nyaa.si',
-        'apibay.org',
-        'knaben.org',
-      ]);
+      expect(sites.keys, <String>['nyaa.si', 'apibay.org', 'knaben.org']);
 
       final BtSiteConfig nyaa = sites['nyaa.si']!;
       expect(nyaa.enabled, isTrue);
@@ -78,14 +73,6 @@ void main() {
       expect(nyaa.nyaaCategories[BtSiteDomain.anime], '1_0');
       expect(nyaa.nyaaCategories[BtSiteDomain.novel], '3_0');
       expect(nyaa.nyaaCategories[BtSiteDomain.audiobook], '2_0');
-
-      final BtSiteConfig sukebei = sites['sukebei.nyaa.si']!;
-      expect(sukebei.enabled, isFalse);
-      expect(sukebei.baseUrl.toString(), 'https://sukebei.nyaa.si');
-      expect(sukebei.effectiveDiscoveryKinds, <DiscoveryMediaKind>{
-        DiscoveryMediaKind.game,
-      });
-      expect(sukebei.nyaaCategories[BtSiteDomain.game], '1_3');
 
       final BtSiteConfig apibay = sites['apibay.org']!;
       expect(apibay.enabled, isTrue);
@@ -109,7 +96,7 @@ void main() {
     test('用户在旧版关掉的源迁过来保持停用；打开的保持启用', () async {
       final _MapPrefs prefs = _MapPrefs()
         ..values[kLegacyVideoResourceDisabledSourcesPref] = 'apibay,nyaa'
-        // 用户把成人站打开、把 nyaa 发现源关掉。
+        // 用户把 nyaa 发现源关掉。
         ..values[kLegacyDiscoveryDisabledSourcesPref] = 'nyaa';
       await _migrate(prefs, existingInstall: false);
       final Map<String, BtSiteConfig> sites = _byId(prefs);
@@ -121,7 +108,6 @@ void main() {
         BtSiteDomain.novel,
         BtSiteDomain.audiobook,
       });
-      expect(sites['sukebei.nyaa.si']!.enabled, isTrue);
       expect(sites['apibay.org']!.enabled, isFalse);
       expect(sites['knaben.org']!.enabled, isTrue);
     });
@@ -173,7 +159,7 @@ void main() {
       await _migrate(prefs);
       prefs.values.remove(kBtSitesLegacyMigrationPref);
       await _migrate(prefs);
-      expect(readBtSiteConfigs(prefs), hasLength(4));
+      expect(readBtSiteConfigs(prefs), hasLength(3));
     });
 
     test('用户删掉迁出的站点后不会被加回来', () async {
@@ -205,12 +191,7 @@ void main() {
       final List<String> ids = <String>[
         for (final BtSiteConfig site in readBtSiteConfigs(prefs)) site.id,
       ];
-      expect(ids, <String>[
-        'btmine',
-        'sukebei.nyaa.si',
-        'apibay.org',
-        'knaben.org',
-      ]);
+      expect(ids, <String>['btmine', 'apibay.org', 'knaben.org']);
     });
 
     test('新装用户（没有任何旧版痕迹）不迁，只写标记', () async {
@@ -228,7 +209,7 @@ void main() {
 
     test('安装信号缺失但有旧版痕迹（旧启停键 / 引用旧 provider id 的数据）也算老用户', () async {
       final _MapPrefs byPref = _MapPrefs()
-        ..values[kLegacyDiscoveryDisabledSourcesPref] = 'sukebei';
+        ..values[kLegacyDiscoveryDisabledSourcesPref] = 'nyaa';
       expect(
         await _migrate(byPref, existingInstall: false),
         BtSitesLegacyMigrationOutcome.migrated,

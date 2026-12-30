@@ -110,31 +110,27 @@ void main() {
     );
     expect(
       rows.map((Map<String, Object?> r) => r['id']),
-      contains('alist-erogame'),
+      contains('coreaudio'),
     );
-    await cli.update!(sc, 'alist-erogame', <String, String>{
-      'enabled': 'false',
-    });
+    await cli.update!(sc, 'coreaudio', <String, String>{'enabled': 'false'});
     expect(
       appModel.discoveryHost.discoveryDisabledSourceIds,
-      contains('alist-erogame'),
+      contains('coreaudio'),
     );
     final Map<String, Object?> back =
-        await cli.update!(sc, 'alist-erogame', <String, String>{
-              'enabled': 'true',
-            })
+        await cli.update!(sc, 'coreaudio', <String, String>{'enabled': 'true'})
             as Map<String, Object?>;
     expect(back['enabled'], isTrue);
     expect(
       appModel.discoveryHost.discoveryDisabledSourceIds,
-      isNot(contains('alist-erogame')),
+      isNot(contains('coreaudio')),
     );
     await expectLater(
       cli.update!(sc, 'nope', <String, String>{'enabled': 'true'}),
       throwsArgumentError,
     );
     await expectLater(
-      cli.update!(sc, 'alist-erogame', <String, String>{'enabled': 'maybe'}),
+      cli.update!(sc, 'coreaudio', <String, String>{'enabled': 'maybe'}),
       throwsArgumentError,
     );
   });

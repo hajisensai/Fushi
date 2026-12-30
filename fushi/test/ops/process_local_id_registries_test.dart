@@ -82,7 +82,7 @@ void main() {
     DiscoveryDownloadTask task(String title) =>
         DiscoveryDownloadTask.forTesting(
           item: DiscoveryResourceItem(
-            sourceId: 'shinnku',
+            sourceId: 'alist-demo',
             title: title,
             id: title,
             kind: DiscoveryMediaKind.game,

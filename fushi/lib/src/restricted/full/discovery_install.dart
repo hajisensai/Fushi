@@ -2,8 +2,6 @@ import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/models/bt_site_preferences.dart';
 import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/shinnku_discovery_source.dart';
-import 'package:fushi/src/media/discovery/user_servers/alist_discovery_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_settings_body_bt_sites.dart';
@@ -17,7 +15,6 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
@@ -48,14 +45,6 @@ final class _DiscoveryFeature implements DiscoveryFeature {
       qualityFilter: () =>
           NyaaQualityFilter.fromIndex(prefs.discoveryNyaaQualityFilter),
     ),
-    AListDiscoverySource(
-      id: 'alist-erogame',
-      displayName: 'erogame.space',
-      priority: 20,
-      baseUrl: 'https://alist.erogame.space',
-      kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
-    ),
-    ShinnkuDiscoverySource(),
   ];
 
   /// 旧内置 BT 站的一次性升级迁移（判据与规则见引擎 `bt_site_legacy_migration.dart`）。

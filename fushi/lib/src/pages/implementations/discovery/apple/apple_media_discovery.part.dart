@@ -10,7 +10,7 @@ part of '../../media_discovery_page.dart';
 ///   降为副行）+ 组末「添加来源…」+ 组下说明文字（原提示条，去掉「浏览〈首个
 ///   源〉」快捷钮，拍板点 7）；macOS 档是方案 B 的「来源」lockup 横滑货架（货架头 +
 ///   「查看全部」展开成网格）；
-/// - 文件夹行行首、可信 / 转载徽标、汉化 / 疑似漫画标签：中性 glyph 与彩色文字。
+/// - 文件夹行行首、可信 / 转载徽标、疑似漫画标签：中性 glyph 与彩色文字。
 extension _AppleMediaDiscovery on _MediaDiscoveryPageState {
   /// 搜索框右边的 pull-down（第三层筛选）。
   List<Widget> _appleFilters() => <Widget>[
@@ -22,18 +22,6 @@ extension _AppleMediaDiscovery on _MediaDiscoveryPageState {
         selected: _kind,
         labelOf: _kindLabel,
         onSelected: _selectKind,
-      ),
-    if (_gameTypeFilterVisible)
-      AppleDiscoveryPullDown<_GameTypeFilter>(
-        key: const ValueKey<String>('discovery_game_type_pull_down'),
-        keyPrefix: 'discovery_game_type',
-        values: _GameTypeFilter.values,
-        selected: _gameTypeFilter,
-        active: _gameTypeFilter != _GameTypeFilter.all,
-        labelOf: (_GameTypeFilter f) => f.label,
-        // 纯客户端过滤：不重新请求，只换渲染集合。
-        onSelected: (_GameTypeFilter f) =>
-            _updateState(() => _gameTypeFilter = f),
       ),
   ];
 
@@ -241,26 +229,16 @@ extension _AppleMediaDiscovery on _MediaDiscoveryPageState {
     );
   }
 
-  /// 结果副行（Apple）：汉化 / 疑似漫画标签降为副行前的彩色文字。
+  /// 结果副行（Apple）：疑似漫画标签降为副行前的彩色文字。
   Widget _buildAppleResourceMeta(
     DiscoveryResourceItem item,
     MediaDiscoveryService service,
   ) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final DiscoveryGameLocalization? localization = item.gameLocalization;
     final TextStyle base = DefaultTextStyle.of(context).style;
     return Text.rich(
       TextSpan(
         children: <InlineSpan>[
-          if (localization != null)
-            TextSpan(
-              text:
-                  '${_MediaDiscoveryPageState._localizationLabel(localization)} · ',
-              style: base.copyWith(
-                fontWeight: FontWeight.w600,
-                color: apple.label,
-              ),
-            ),
           if (item.contentHint == DiscoveryContentHint.manga)
             TextSpan(
               text: '${t.discovery_content_hint_manga} · ',
@@ -272,9 +250,6 @@ extension _AppleMediaDiscovery on _MediaDiscoveryPageState {
           TextSpan(text: _subtitleFor(item, service)),
         ],
       ),
-      key: localization == null
-          ? null
-          : ValueKey<String>('discovery_item_localization_${item.id}'),
     );
   }
 }

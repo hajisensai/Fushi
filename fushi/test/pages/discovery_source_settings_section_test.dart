@@ -95,10 +95,10 @@ void main() {
       final List<MediaDiscoverySource> sources =
           appModel.discoveryHost.mediaDiscoveryService.sources;
       expect(sources, isNotEmpty);
-      // Fushi 不内置任何 BT 站：注册表里不该再有旧的 nyaa / sukebei 内置源。
+      // Fushi 不内置任何 BT 站：注册表里不该再有旧的内置 BT 源。
       expect(
         sources.map((MediaDiscoverySource s) => s.id),
-        isNot(anyOf(contains('nyaa'), contains('sukebei'))),
+        isNot(contains(contains('nyaa'))),
       );
       for (final MediaDiscoverySource source in sources) {
         final Finder row = find.byKey(

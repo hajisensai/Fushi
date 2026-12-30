@@ -10,12 +10,12 @@
 /// |---|---|---|---|---|
 /// | 资源索引器 Nyaa | `https://nyaa.si` | nyaa | `nyaa` / `nyaa:nyaa.si` | 动画 `1_0` |
 /// | 发现源 Nyaa | `https://nyaa.si` | nyaa | 发现源 `nyaa` | 小说 `3_0`、有声书 `2_0` |
-/// | 发现源 Sukebei | `https://sukebei.nyaa.si` | nyaa | 发现源 `sukebei` | 游戏 `1_3` |
 /// | 资源索引器 apibay | `https://apibay.org` | apibay | `apibay` / `apibay:apibay.org` | 电影、剧集 |
 /// | 资源索引器 Knaben | `https://api.knaben.org/v1` | knaben | `knaben` / `knaben:knaben.org` | 电影、剧集 |
 ///
 /// 旧启停偏好：资源索引器 `video_resource_disabled_sources`（逗号分隔停用 id，缺省空 =
-/// 全部启用）；发现源 `discovery_disabled_sources`（缺省 `sukebei` = 成人站默认不进聚合）。
+/// 全部启用）；发现源 `discovery_disabled_sources`（缺省空）。旧版还内置过一个成人站发现源，
+/// 不迁：随包代码不带任何成人站地址（`bundled_adult_site_guard_test.dart`）。
 ///
 /// 迁出的站点 id 就是旧持久化 provider id 的实例部分（`nyaa.si` / `apibay.org` /
 /// `knaben.org`），于是旧订阅 / 任务 / 订阅条目上存的 `nyaa:nyaa.si` 经
@@ -33,11 +33,8 @@ import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 const String kLegacyVideoResourceDisabledSourcesPref =
     'video_resource_disabled_sources';
 
-/// 发现源「全部源」聚合停用清单（仍在用；这里只读旧内置源的两个 id）。
+/// 发现源「全部源」聚合停用清单（仍在用；这里只读旧内置源 `nyaa`）。
 const String kLegacyDiscoveryDisabledSourcesPref = 'discovery_disabled_sources';
-
-/// 旧版 [kLegacyDiscoveryDisabledSourcesPref] 键缺省时的值（#2563 前的默认）。
-const String kLegacyDiscoveryDisabledSourcesDefault = 'sukebei';
 
 const String _markerMigrated = 'migrated';
 const String _markerFresh = 'fresh';
@@ -131,8 +128,8 @@ Set<String> _idSet(Object? raw) => <String>{
 ///   [formatsUsedByEnabledSubscriptions] 里的格式一律启用（理由见
 ///   [LegacyBtSourceUsage.formatsUsedByEnabledSubscriptions]）。
 /// - [disabledDiscoverySourceIds] 为 null = 这台主机上从来没有发现源（无头服务端 /
-///   iOS），只迁资源索引器那几个域；否则 nyaa.si 的小说 / 有声书域与 Sukebei 按
-///   发现源的启停迁。
+///   iOS），只迁资源索引器那几个域；否则 nyaa.si 的小说 / 有声书域按发现源的
+///   启停迁。
 /// - nyaa.si 在旧版是资源索引器 + 发现源两个入口，新模型一个站点只有一个开关：
 ///   哪个入口启用就勾哪几个域；两个都停用 → 站点停用但勾回全部域（用户重新启用就
 ///   全部回来）。
@@ -182,21 +179,6 @@ List<BtSiteConfig> legacyBuiltinBtSites({
           BtSiteDomain.novel: '3_0',
         },
         enabled: nyaaOn.isNotEmpty,
-      ),
-    );
-  }
-
-  // sukebei.nyaa.si：只有发现页的游戏域（成人站，旧版默认不进聚合）。
-  if (discoveryDisabled != null) {
-    sites.add(
-      BtSiteConfig(
-        id: 'sukebei.nyaa.si',
-        name: 'Sukebei',
-        baseUrl: Uri.parse('https://sukebei.nyaa.si'),
-        format: BtSiteFormat.nyaa,
-        domains: const <BtSiteDomain>{BtSiteDomain.game},
-        nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.game: '1_3'},
-        enabled: !discoveryDisabled.contains('sukebei'),
       ),
     );
   }
@@ -332,7 +314,7 @@ Future<BtSitesLegacyMigrationOutcome> runLegacyBuiltinBtSitesMigration(
         ? _idSet(
             prefs.getPref(
               kLegacyDiscoveryDisabledSourcesPref,
-              defaultValue: kLegacyDiscoveryDisabledSourcesDefault,
+              defaultValue: '',
             ),
           )
         : null,

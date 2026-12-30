@@ -39,7 +39,7 @@ import '../helpers/memory_prefs.dart';
 ///
 /// 用户在游戏发现页选「全部来源」时，页面曾把空搜索框当成目录浏览，扇出请求
 /// 又被服务层按 `supportsBrowse` 筛成唯一一个目录型源，于是「全部来源」列出的
-/// 其实是 alist.erogame.space 的根目录（两个文件夹）。修复后空查询在聚合模式下
+/// 其实是 某 AList 站 的根目录（两个文件夹）。修复后空查询在聚合模式下
 /// 一个请求都不发，改成让用户先选来源；只支持搜索的单源同理（发出去只会换回
 /// 一块 unsupported 牌坊）。
 ///
@@ -667,7 +667,7 @@ void main() {
 
   // BUG-1770：整源失败不得显示成「无结果」。失败徽标原先只挂在非空列表分支上，
   // 空列表直接返回 discovery_empty，于是「请求全挂了」和「真的没东西」在界面上
-  // 长得一模一样——实例是 erogame.space 的 fs/list 对匿名访问恒返回
+  // 长得一模一样——实例是 某 AList 站 的 fs/list 对匿名访问恒返回
   // object not found，点进任何目录都只看到「无结果」。
   testWidgets('唯一来源整个失败：显示不可用而不是「无结果」', (WidgetTester tester) async {
     final _FailingSource dead = _FailingSource();

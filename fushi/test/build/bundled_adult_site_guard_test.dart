@@ -1,0 +1,59 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+/// 随包代码与资源里不许出现成人站的地址 / 站名（2026-12-30，腾讯天御以「色情内容」拒掉
+/// v3.4.2 的申诉）：用户要用哪个站由用户自己添加，安装包里不带预置源、站点规则或迁移地址。
+///
+/// 扫源码而不是成品包：资源是明文原样进包，Dart 字符串常量原样进 `libapp.so`。
+const List<String> _kAdultSites = <String>[
+  'erogame.space',
+  'shinnku',
+  'sukebei',
+  'hitomi',
+  'e-hentai',
+  'exhentai',
+  'nhentai',
+  'hanime',
+];
+
+/// 注释不进包，且要能解释来由，所以整行注释不算。
+bool _isComment(String path, String line) =>
+    path.endsWith('.dart') && line.trimLeft().startsWith('//');
+
+void main() {
+  test('随包代码与资源不带成人站地址', () {
+    final List<Directory> roots = <Directory>[
+      Directory('lib'),
+      Directory('assets'),
+      Directory('i18n_src'),
+      for (final FileSystemEntity package in Directory(
+        '../packages',
+      ).listSync())
+        if (package is Directory &&
+            Directory('${package.path}/lib').existsSync())
+          Directory('${package.path}/lib'),
+    ];
+    final List<String> hits = <String>[];
+    int scanned = 0;
+    for (final Directory root in roots) {
+      for (final FileSystemEntity file in root.listSync(recursive: true)) {
+        if (file is! File ||
+            !RegExp(r'\.(dart|json|js|html|css|txt)$').hasMatch(file.path)) {
+          continue;
+        }
+        scanned++;
+        final List<String> lines = file.readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          if (_isComment(file.path, lines[i])) continue;
+          final String lower = lines[i].toLowerCase();
+          for (final String site in _kAdultSites) {
+            if (lower.contains(site)) hits.add('${file.path}:${i + 1} $site');
+          }
+        }
+      }
+    }
+    expect(scanned, greaterThan(1000), reason: '没扫到源码，空集假绿');
+    expect(hits, isEmpty, reason: '成人站只能由用户自己添加，不随包：\n${hits.join('\n')}');
+  });
+}

@@ -3,7 +3,7 @@
 /// （`source_file_system.dart`）共用，两边的信封校验、游客/账号 token、401 重登
 /// 只写一份。
 ///
-/// 协议事实（本仓实探 od.catimage.work / alist.erogame.space）：
+/// 协议事实（本仓实探 od.catimage.work）：
 /// - 三个端点都是 `POST` JSON：`/api/fs/list`（目录）、`/api/fs/search`、
 ///   `/api/fs/get`（取带临期签名的 `raw_url`）；
 /// - 不带 `Authorization` 即以站点 guest 身份访问，guest 关掉时信封 `code` 401；

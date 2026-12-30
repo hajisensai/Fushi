@@ -239,8 +239,8 @@ if (JSON.stringify(out) !== want) {
       });
     });
 
-    test('站点规则认作漫画页时优先于通用读数（拍板台 PWWovB_nw2：hitomi 画廊页只有缩略图）', () {
-      // hitomi 画廊页的通用读数：长滚动、只有小缩略图、几乎没有正文 → 通用启发式认不出。
+    test('站点规则认作漫画页时优先于通用读数（拍板台 PWWovB_nw2：画廊页只有缩略图）', () {
+      // 画廊页的通用读数：长滚动、只有小缩略图、几乎没有正文 → 通用启发式认不出。
       final WebPageContentProbe gallery = WebPageContentProbe.tryParse(
         '{"v":0,"i":0,"t":120,"p":[],"w":1280,"h":800,"s":1}',
       )!;
@@ -294,7 +294,7 @@ if (JSON.stringify(out) !== want) {
   });
 
   group('站点判定接线（WebPageContentFeature.probe）', () {
-    // hitomi 画廊页读数：只有小缩略图、几乎没有正文 → 通用启发式认不出。
+    // 画廊页读数：只有小缩略图、几乎没有正文 → 通用启发式认不出。
     const String galleryReading =
         '{"v":0,"i":0,"t":120,"p":[],"w":1280,"h":800,"s":1}';
     const String novelReading =
@@ -309,7 +309,7 @@ if (JSON.stringify(out) !== want) {
       );
       final WebBrowserTab tab = WebBrowserTab(
         id: 't',
-        url: Uri.parse('https://hitomi.la/reader/42.html'),
+        url: Uri.parse('https://gallery.test/reader/42.html'),
       );
       final Future<void> done = feature.probe(
         tab,
@@ -317,7 +317,9 @@ if (JSON.stringify(out) !== want) {
       );
       await pumpEventQueue();
       expect(feature.kindOf(tab), WebPageContentKind.novel);
-      expect(site.urls, <Uri>[Uri.parse('https://hitomi.la/reader/42.html')]);
+      expect(site.urls, <Uri>[
+        Uri.parse('https://gallery.test/reader/42.html'),
+      ]);
       site.pending.single.complete(true);
       await done;
       expect(feature.kindOf(tab), WebPageContentKind.comic);
@@ -357,7 +359,7 @@ if (JSON.stringify(out) !== want) {
       );
       final WebBrowserTab tab = WebBrowserTab(
         id: 't',
-        url: Uri.parse('https://hitomi.la/reader/42.html'),
+        url: Uri.parse('https://gallery.test/reader/42.html'),
       );
       await feature.probe(tab, _FakeProbeController(comicReading));
       expect(feature.kindOf(tab), WebPageContentKind.comic);
@@ -372,7 +374,7 @@ if (JSON.stringify(out) !== want) {
       );
       final WebBrowserTab tab = WebBrowserTab(
         id: 't',
-        url: Uri.parse('https://hitomi.la/reader/42.html'),
+        url: Uri.parse('https://gallery.test/reader/42.html'),
       );
       final _FakeProbeController controller = _FakeProbeController(
         galleryReading,
@@ -401,7 +403,7 @@ if (JSON.stringify(out) !== want) {
       );
       final WebBrowserTab tab = WebBrowserTab(
         id: 't',
-        url: Uri.parse('https://hitomi.la/reader/42.html#1'),
+        url: Uri.parse('https://gallery.test/reader/42.html#1'),
       );
       final _FakeProbeController controller = _FakeProbeController(
         galleryReading,
@@ -414,14 +416,14 @@ if (JSON.stringify(out) !== want) {
 
       final List<WebPageContentKind?> seen = <WebPageContentKind?>[];
       feature.actionsChanged.addListener(() => seen.add(feature.kindOf(tab)));
-      tab.update(url: Uri.parse('https://hitomi.la/reader/42.html#2'));
+      tab.update(url: Uri.parse('https://gallery.test/reader/42.html#2'));
       await feature.probe(tab, controller);
       expect(feature.kindOf(tab), WebPageContentKind.comic);
       expect(seen, isEmpty, reason: '不该闪回通用结果');
       expect(site.urls, hasLength(1));
 
       // 换成别的画廊：重新判定。
-      tab.update(url: Uri.parse('https://hitomi.la/reader/43.html'));
+      tab.update(url: Uri.parse('https://gallery.test/reader/43.html'));
       final Future<void> other = feature.probe(tab, controller);
       await pumpEventQueue();
       expect(feature.kindOf(tab), isNull);

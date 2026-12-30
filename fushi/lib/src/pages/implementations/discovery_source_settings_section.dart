@@ -19,7 +19,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 ///
 /// BT 站不在这一区：Fushi 不内置任何 BT 站，用户添加的 BT 站在发现页展开成
 /// `isUserConfigured` 源（启停在「BT 站」设置区那条记录上），按下面的过滤自然
-/// 不进这里。旧版本停用清单里残留的 `nyaa` / `sukebei` id 不再对应任何源，无害。
+/// 不进这里。旧版本停用清单里残留的旧内置源 id 不再对应任何源，无害。
 ///
 /// 源列表直接遍历运行期注册表 [MediaDiscoveryService.sources]，而不是在设置层
 /// 抄一份 id 清单：抄一份就要靠守卫测试盯着两边别漂，而遍历真身根本不会漂。
