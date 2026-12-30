@@ -106,8 +106,13 @@ class MediaLinksSection extends StatefulWidget {
     this.onInfer,
     this.searchActionFor,
     this.remoteVideoSources,
+    this.embedded = false,
     super.key,
   });
+
+  /// 摆在已经留好页边距的窄栏里（书 / 漫画详情页右栏）：自己不再留页边距，按钮排到
+  /// 标题下面，没有关联时写一句说明。
+  final bool embedded;
 
   final FushiDatabase database;
 
@@ -734,6 +739,9 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
     );
   }
 
+  double _sidePadding(FushiDesignTokens tokens) =>
+      widget.embedded ? 0 : tokens.spacing.page;
+
   /// 横滚行：鼠标拖动横滚；裸滚轮刻意不横滚（嵌在详情页纵向滚动里，BUG-1536）。
   Widget _row<T>({
     required double height,
@@ -751,7 +759,7 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: desktopAwareScrollPhysics(),
-            padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
+            padding: EdgeInsets.symmetric(horizontal: _sidePadding(tokens)),
             itemCount: items.length,
             separatorBuilder: (_, int index) =>
                 SizedBox(width: gapBefore(index + 1)),
@@ -834,9 +842,24 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
         final List<_RowItem> items = plan == null
             ? const <_RowItem>[]
             : _rowItems(plan);
+        final List<Widget> actions = <Widget>[
+          if (widget.onInfer != null)
+            FushiTextButton(
+              key: const ValueKey<String>('media-link-infer'),
+              onPressed: _inferring ? null : _infer,
+              child: Text(t.media_link_infer_action),
+            ),
+          FushiTextButton(
+            key: const ValueKey<String>('media-link-add'),
+            onPressed: _openEditor,
+            child: Text(t.media_link_add),
+          ),
+        ];
         return Padding(
           key: const ValueKey<String>('media-links-section'),
-          padding: EdgeInsets.only(top: tokens.spacing.section),
+          padding: EdgeInsets.only(
+            top: widget.embedded ? 0 : tokens.spacing.section,
+          ),
           child: FushiAnimatedSize(
             duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiMotion.standard,
@@ -846,7 +869,7 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
               children: <Widget>[
                 Padding(
                   padding: EdgeInsets.symmetric(
-                    horizontal: tokens.spacing.page,
+                    horizontal: _sidePadding(tokens),
                   ),
                   child: Row(
                     children: <Widget>[
@@ -865,20 +888,25 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
                           icon: const FushiIcon(FushiIcons.hub),
                           onPressed: () => _openNetwork(plan.networkEndpoint),
                         ),
-                      if (widget.onInfer != null)
-                        FushiTextButton(
-                          key: const ValueKey<String>('media-link-infer'),
-                          onPressed: _inferring ? null : _infer,
-                          child: Text(t.media_link_infer_action),
-                        ),
-                      FushiTextButton(
-                        key: const ValueKey<String>('media-link-add'),
-                        onPressed: _openEditor,
-                        child: Text(t.media_link_add),
-                      ),
+                      if (!widget.embedded) ...actions,
                     ],
                   ),
                 ),
+                if (widget.embedded && items.isEmpty && suggested.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      t.media_link_section_empty,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                if (widget.embedded)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Wrap(spacing: 4, children: actions),
+                  ),
                 if (items.isNotEmpty) ...<Widget>[
                   SizedBox(height: tokens.spacing.rowVertical),
                   _row<_RowItem>(
@@ -899,9 +927,9 @@ class _MediaLinksSectionState extends State<MediaLinksSection>
                 if (suggested.isNotEmpty) ...<Widget>[
                   Padding(
                     padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
+                      _sidePadding(tokens),
                       tokens.spacing.rowVertical,
-                      tokens.spacing.page,
+                      _sidePadding(tokens),
                       tokens.spacing.rowVertical,
                     ),
                     child: Text(

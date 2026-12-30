@@ -8,12 +8,12 @@ import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/manga_global_search_runner.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
+import 'package:fushi/src/media/online/online_sources_search_runner.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
@@ -24,7 +24,7 @@ class _MihonHit {
   final MihonManga manga;
 }
 
-/// 已启用的 Mihon 漫画源（与漫画全源搜索同一个 [MangaGlobalSearchRunner]）。
+/// 已启用的 Mihon 漫画源（与搜全部来源同一个 [searchOnlineSources]）。
 class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
   MihonMangaAcquisitionBackend({required this.appModel});
 
@@ -34,37 +34,42 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
 
   @override
   Future<List<MediaAcquisitionCandidate>> search(String query) async {
-    final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
-      for (final MangaOnlineSourceRow row in enabledMangaOnlineSources(
-        _manager,
-      ))
-        MangaSourceSearchRun(MihonGlobalSource(row)),
-    ];
-    if (runs.isEmpty) return const <MediaAcquisitionCandidate>[];
-    await MangaGlobalSearchRunner(mihonManager: _manager).search(
+    final MihonManager manager = _manager;
+    final List<MangaOnlineSourceRow> rows = enabledMangaOnlineSources(manager);
+    if (rows.isEmpty) return const <MediaAcquisitionCandidate>[];
+    final List<OnlineSearchRun<MihonSourceSession>> runs =
+        <OnlineSearchRun<MihonSourceSession>>[
+          for (final MangaOnlineSourceRow row in rows)
+            OnlineSearchRun<MihonSourceSession>(
+              session: MihonSourceSession.forRow(manager, row),
+              name: row.name,
+            ),
+        ];
+    await searchOnlineSources<MihonSourceSession>(
       runs: runs,
       query: query,
       isCancelled: () => false,
-      onRunUpdated: () {},
+      onRunUpdated: (_) {},
     );
     return <MediaAcquisitionCandidate>[
-      for (final MangaSourceSearchRun run in runs)
-        if (run.mihonContext != null)
-          for (final MihonManga manga in run.mihonItems.take(
-            kMediaAcquisitionPerSourceLimit,
-          ))
-            MediaAcquisitionCandidate(
-              id: 'm:${run.source.id}:${manga.url}',
-              title: manga.title,
-              sourceLabel: run.source.name,
-              backend: this,
-              payload: _MihonHit(run.mihonContext!, manga),
-              details: <String>[
-                if (run.source.language.isNotEmpty) run.source.language,
-                if ((manga.author ?? '').trim().isNotEmpty)
-                  manga.author!.trim(),
-              ],
-            ),
+      for (final (int index, MangaOnlineSourceRow row) in rows.indexed)
+        for (final MihonManga manga
+            in runs[index].items.whereType<MihonManga>().take(
+              kMediaAcquisitionPerSourceLimit,
+            ))
+          MediaAcquisitionCandidate(
+            id:
+                'm:mihon:${row.extensionPackage}:${row.sourceId}:'
+                '${manga.url}',
+            title: manga.title,
+            sourceLabel: row.name,
+            backend: this,
+            payload: _MihonHit(runs[index].session.context, manga),
+            details: <String>[
+              if (row.language.isNotEmpty) row.language,
+              if ((manga.author ?? '').trim().isNotEmpty) manga.author!.trim(),
+            ],
+          ),
     ];
   }
 

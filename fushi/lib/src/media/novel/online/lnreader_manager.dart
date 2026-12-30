@@ -16,6 +16,7 @@ import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
+import 'package:fushi/src/media/online/host/online_source_attention.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/online/host/online_store_refresh_coordinator.dart';
@@ -440,11 +441,17 @@ class LnReaderManager extends ChangeNotifier
   /// 同一个 future 里再跑一轮：等待者（如 [addStore] 末尾的 `await refreshStores()`）
   /// 拿到的一定是改动之后的目录，而不是开始那一刻的旧仓库表的结果。
   @override
-  Future<void> refreshStores() {
+  Future<void> refreshStores() => _refresh(null);
+
+  @override
+  Future<void> refreshStore(String indexUrl) => _refresh(<String>{indexUrl});
+
+  Future<void> _refresh(Set<String>? only) {
     if (!_ready) return Future<void>.value();
     return _refreshCoordinator.refreshUntilStable(
       _refreshStores,
       isDisposed: () => _disposed,
+      only: only,
       onSettled: () {
         // 下载量在目录出来之后后台补：统计接口在部分网络下要等到超时，不能让它
         // 拖住加载条。
@@ -456,7 +463,24 @@ class LnReaderManager extends ChangeNotifier
   final OnlineStoreRefreshCoordinator _refreshCoordinator =
       OnlineStoreRefreshCoordinator();
 
-  Future<void> _refreshStores() async {
+  @override
+  final OnlineSourceAttentionBoard attention = OnlineSourceAttentionBoard();
+
+  @override
+  OnlineSourceTally get sourceTally {
+    final List<LnReaderInstalledPlugin> plugins = _ready
+        ? _installed
+        : const <LnReaderInstalledPlugin>[];
+    return (
+      total: plugins.length,
+      enabled: plugins
+          .where((LnReaderInstalledPlugin plugin) => plugin.enabled)
+          .length,
+    );
+  }
+
+  /// [only] 非 null 时只拉这几个仓库，其余沿用现有目录。
+  Future<void> _refreshStores(Set<String>? only) async {
     _loading = true;
     _notify();
     try {
@@ -466,6 +490,7 @@ class LnReaderManager extends ChangeNotifier
       final Map<String, List<LnReaderRepoPlugin>> fetched =
           <String, List<LnReaderRepoPlugin>>{};
       for (final LnReaderStore repo in List<LnReaderStore>.of(_storeRows)) {
+        if (only != null && !only.contains(repo.indexUrl)) continue;
         try {
           // 解析在候选循环里跑：镜像回一页 HTML 当场判死、换下一个。
           fetched[repo.indexUrl] = await _fetch(
@@ -826,6 +851,7 @@ class LnReaderManager extends ChangeNotifier
   void dispose() {
     _disposed = true;
     unawaited(_runtime.dispose());
+    attention.dispose();
     super.dispose();
   }
 }

@@ -12,7 +12,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/extension_catalog_controls.dart';
 import 'package:fushi/src/media/manga/extension_management_tile.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_install_dialog.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
@@ -23,22 +23,22 @@ import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/online/host/online_extensions_section.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart'
+    show onlineSourceLanguageLabel;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// [MihonExtensionsPage] 内嵌时可单独渲染的两节。
 enum MihonExtensionsSection {
@@ -151,7 +151,15 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
   /// （[ExtensionBusyException]）静默忽略：第一下的流程还在走。
   Future<void> _install(MihonAvailableExtension extension) async {
     try {
-      await _manager!.withStoreInstallProposal(extension, _confirmAndInstall);
+      await _manager!.withStoreInstallProposal(
+        extension,
+        (MihonInstallProposal proposal) => _confirmAndInstall(
+          proposal,
+          // 只对未安装的开放：Android 的 native install 会覆盖 exts/ 里同包名的文件，
+          // 对已装扩展预览等于拿未确认的版本顶掉用户正在用的那份。
+          canPreview: proposal.current == null,
+        ),
+      );
     } on ExtensionBusyException {
       return;
     } catch (error) {
@@ -176,19 +184,10 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
   /// 或安装（走与直接安装完全相同的签名确认框）。
   Future<void> _preview(MihonAvailableExtension extension) async {
     try {
-      await _manager!.withStoreInstallProposal(extension, (
-        MihonInstallProposal proposal,
-      ) async {
-        // 预览的开与收尾都在 [MihonManager.previewInstallProposal] 里：决定装时
-        // 暂存包留给 commit，放弃 / 出错时删干净。
-        final bool install = await _manager!.previewInstallProposal(proposal, (
-          MihonPreviewSession session,
-        ) async {
-          final MihonSource? source = await _pickPreviewSource(session);
-          return source != null && await _openPreviewBrowse(session, source);
-        });
-        if (install) await _confirmAndInstall(proposal);
-      });
+      await _manager!.withStoreInstallProposal(
+        extension,
+        (MihonInstallProposal proposal) => _previewThenInstall(proposal),
+      );
     } on ExtensionBusyException {
       // 同 [_install]：连点撞上占用，第一下的流程还在走。
       return;
@@ -203,6 +202,19 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
         );
       }
     }
+  }
+
+  /// 试用 → 决定装就再过一次确认框。预览的开与收尾都在
+  /// [MihonManager.previewInstallProposal] 里：决定装时暂存包留给 commit，放弃 / 出错时
+  /// 删干净。
+  Future<bool> _previewThenInstall(MihonInstallProposal proposal) async {
+    final bool install = await _manager!.previewInstallProposal(proposal, (
+      MihonPreviewSession session,
+    ) async {
+      final MihonSource? source = await _pickPreviewSource(session);
+      return source != null && await _openPreviewBrowse(session, source);
+    });
+    return install && await _confirmAndInstall(proposal);
   }
 
   /// 一个扩展可能提供多个源（不同站点 / 不同语言），得先问预览哪一个。
@@ -271,39 +283,21 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
   ///
   /// 只在提案作用域里调：用户点取消 / 页面已卸载时直接返回，作用域结束时把已经
   /// 躺在 `tmp/` 里的 APK 一并丢掉、放掉占用。
-  Future<bool> _confirmAndInstall(MihonInstallProposal proposal) async {
+  Future<bool> _confirmAndInstall(
+    MihonInstallProposal proposal, {
+    bool canPreview = false,
+  }) async {
     if (!mounted) return false;
-    final bool? confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        title: Text(t.mihon_signer_trust_title),
-        content: FushiSelectableText(
-          '${t.mihon_extension_warning}\n\n'
-          '${proposal.inspection.name} '
-          '${proposal.inspection.versionName}\n'
-          '${t.mihon_signer_fingerprint}:\n'
-          '${proposal.inspection.signerSha256}',
-        ),
-        actions: <Widget>[
-          adaptiveDialogAction(
-            context: dialogContext,
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(t.dialog_cancel),
-          ),
-          adaptiveDialogAction(
-            context: dialogContext,
-            isDefaultAction: true,
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              proposal.current == null
-                  ? t.mihon_extension_install
-                  : t.mihon_extension_update,
-            ),
-          ),
-        ],
-      ),
+    final MihonInstallDecision? decision = await showMihonInstallDialog(
+      context,
+      proposal: proposal,
+      canPreview: canPreview,
+      storeName: _storeNameOf(proposal.expected),
     );
-    if (confirmed != true) return false;
+    if (decision == MihonInstallDecision.preview) {
+      return _previewThenInstall(proposal);
+    }
+    if (decision != MihonInstallDecision.install) return false;
     try {
       await _manager!.commitInstall(proposal, trustSigner: true);
       return true;
@@ -320,6 +314,23 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
       }
       return false;
     }
+  }
+
+  /// [extension] 来自哪个仓库（名字，没有名字用地址的 host）；本地文件为 null。
+  String? _storeNameOf(MihonAvailableExtension? extension) {
+    if (extension == null) return null;
+    final MihonManager manager = _manager!;
+    for (final ExtensionCatalogEntry<MihonAvailableExtension> entry
+        in manager.extensionCatalog) {
+      if (entry.id != extension.packageName) continue;
+      for (final ExtensionStoreEntry store in manager.extensionStores) {
+        if (store.indexUrl == entry.storeUrl && store.name.isNotEmpty) {
+          return store.name;
+        }
+      }
+      return mangaSourceHostLabel(entry.storeUrl);
+    }
+    return null;
   }
 
   /// 与来源页「卸载扩展」同一处确认 + 执行（确认框列出会一起移除的源）。
@@ -383,30 +394,80 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
     MihonManager manager,
     ExtensionCatalogEntry<MihonAvailableExtension> entry,
     InstalledExtensionEntry<MangaExtensionRow>? installedEntry,
+    ({int index, int count}) place,
   ) {
     final MihonAvailableExtension extension = entry.raw;
     final MangaExtensionRow? row = installedEntry?.raw;
     final bool busy = manager.isExtensionBusy(extension.packageName);
-    return _AvailableExtensionTile(
-      // 身份键，**必需**：这个 tile 是 StatefulWidget，自己持有
-      // `_showAllSources`。SliverChildBuilderDelegate 按位置槽复用 Element，
-      // 都是 null key 的话，折叠 / 筛选让行表一位移，另一个扩展会显示成「已展开
-      // 全部源」。身份就是 packageName。
-      key: ValueKey<String>(extension.packageName),
-      extension: extension,
+    // 判据本体收口在 mihon_extension_updates.dart：更新提醒（v101）与这里必须是同一个
+    // 答案。`>` 不能改成 `!=`：已装版本比仓库新时（本地侧载 / 同包多仓库）会误报
+    // 「有更新」，点下去必得 DOWNGRADE_REJECTED（BUG-1996）。
+    final bool update = hasMihonExtensionUpdate(
+      available: extension,
       installed: row,
+    );
+    final String language = onlineSourceLanguageLabel(extension.language);
+    void setEnabled(bool value) =>
+        unawaited(manager.setExtensionEnabled(row!, value));
+    return MangaExtensionManagementTile(
+      // 身份键，**必需**：这个 tile 自己持有展开态，SliverChildBuilderDelegate 按位置槽
+      // 复用 Element，折叠 / 筛选让行表一位移，另一个扩展就会显示成「已展开」。
+      key: ValueKey<String>(extension.packageName),
+      toggleKey: ValueKey<String>(
+        'mihon-sources-toggle-${extension.packageName}',
+      ),
+      index: place.index,
+      count: place.count,
+      title: extension.name,
+      iconUrl: extension.iconUrl,
+      contentWarning: extension.contentWarning >= 3,
       busy: busy,
-      showPreview: row == null,
-      onInstall: busy ? null : () => unawaited(_install(extension)),
-      // 只对未安装的开放：Android 的 native install 会覆盖 exts/ 里同包名的
-      // 文件，对已装扩展预览等于拿未确认的版本顶掉用户正在用的那份。
-      onPreview: row == null && !busy
+      subtitle: update && row != null
+          ? '${row.versionName} → ${extension.versionName}'
+          : mangaSourceMetaLine(<String?>[
+              language,
+              extensionDownloadCountLabel(extension.downloadCount),
+            ]),
+      // 仓库 index 里本来就带着这个扩展装完会给你哪几个站：安装前能看清装的是什么，
+      // 不需要跑任何代码，也没有任何网络请求。
+      details: <String>[
+        mangaSourceMetaLine(<String?>[
+          language,
+          extension.versionName,
+          'lib ${extension.libVersion}',
+          // 可更新的行把副标题让给版本跳变，下载量在这里看。
+          if (update) extensionDownloadCountLabel(extension.downloadCount),
+        ]),
+        if (extension.sources.isNotEmpty) t.mihon_extension_sources_included,
+        for (final MihonAvailableSource source in extension.sources)
+          mangaSourceMetaLine(<String?>[
+            source.name,
+            onlineSourceLanguageLabel(source.language),
+            mangaSourceHostLabel(source.baseUrl),
+          ]),
+      ],
+      enabled: update ? null : row?.enabled,
+      onEnabledChanged: row == null ? null : setEnabled,
+      secondaryLabel: row == null ? t.mihon_extension_preview : null,
+      onSecondary: row == null && !busy
           ? () => unawaited(_preview(extension))
           : null,
-      onUninstall: row == null ? null : () => unawaited(_uninstall(row)),
-      onEnabledChanged: row == null
-          ? null
-          : (bool value) => unawaited(manager.setExtensionEnabled(row, value)),
+      primaryLabel: row == null
+          ? t.mihon_extension_install
+          : update
+          ? t.mihon_extension_update
+          : null,
+      onPrimary: busy ? null : () => unawaited(_install(extension)),
+      menuKey: ValueKey<String>(
+        'mihon_extension_menu_${extension.packageName}',
+      ),
+      menuActions: <FushiFlatMenuAction>[
+        if (row != null) ...<FushiFlatMenuAction>[
+          if (update)
+            extensionToggleAction(enabled: row.enabled, onChanged: setEnabled),
+          extensionUninstallAction(() => unawaited(_uninstall(row))),
+        ],
+      ],
     );
   }
 
@@ -429,7 +490,6 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
       showStores: stores,
       showCatalog: catalog,
       trustWarning: t.mihon_extension_warning,
-      searchHint: t.search,
       storesEmptyIcon: FushiIcons.browserExtension,
       storesEmptyMessage: t.mihon_store_empty,
       storesEmptyActions: <Widget>[
@@ -451,17 +511,31 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
             BuildContext context,
             ExtensionCatalogEntry<MihonAvailableExtension> entry,
             InstalledExtensionEntry<MangaExtensionRow>? installed,
-          ) => _catalogTile(manager, entry, installed),
+            ({int index, int count}) place,
+          ) => _catalogTile(manager, entry, installed, place),
       localOnlyTile:
           (
             BuildContext context,
             InstalledExtensionEntry<MangaExtensionRow> installed,
-          ) => _InstalledExtensionTile(
+            ({int index, int count}) place,
+          ) => MangaExtensionManagementTile(
             key: ValueKey<String>('mihon_local_${installed.id}'),
-            extension: installed.raw,
-            onUninstall: () => unawaited(_uninstall(installed.raw)),
+            index: place.index,
+            count: place.count,
+            title: installed.name,
+            subtitle: mangaSourceMetaLine(<String?>[
+              onlineSourceLanguageLabel(installed.language),
+              installed.version,
+              'lib ${installed.raw.libVersion}',
+            ]),
+            enabled: installed.enabled,
             onEnabledChanged: (bool value) =>
                 unawaited(manager.setExtensionEnabled(installed.raw, value)),
+            menuActions: <FushiFlatMenuAction>[
+              extensionUninstallAction(
+                () => unawaited(_uninstall(installed.raw)),
+              ),
+            ],
           ),
     );
   }
@@ -531,205 +605,6 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
   }
 }
 
-/// 仓库里一条可用扩展。
-///
-/// 副标题不止版本号：仓库 index 里本来就带着**这个扩展装完会给你哪几个站**
-/// （[MihonAvailableExtension.sources] 的名字 + 域名）和 NSFW 标记，以前这些数据
-/// 只喂给搜索匹配，一个字都没显示，用户只能靠扩展名猜。安装前能看清装的是什么，
-/// 是「预览」的第一层——不需要跑任何代码，也没有任何网络请求。
-class _AvailableExtensionTile extends StatefulWidget {
-  const _AvailableExtensionTile({
-    super.key,
-    required this.extension,
-    required this.installed,
-    required this.busy,
-    required this.showPreview,
-    required this.onInstall,
-    required this.onPreview,
-    required this.onUninstall,
-    required this.onEnabledChanged,
-  });
-
-  final MihonAvailableExtension extension;
-  final MangaExtensionRow? installed;
-  final bool busy;
-  final bool showPreview;
-  final VoidCallback? onInstall;
-
-  /// 未安装时才有：跑一次 staged 试用，看真实内容。
-  final VoidCallback? onPreview;
-  final VoidCallback? onUninstall;
-  final ValueChanged<bool>? onEnabledChanged;
-
-  @override
-  State<_AvailableExtensionTile> createState() =>
-      _AvailableExtensionTileState();
-}
-
-class _AvailableExtensionTileState extends State<_AvailableExtensionTile> {
-  /// 「包含的源」收起时露出名字的前 [_sourcePreviewCount] 个。
-  ///
-  /// 截图里那一屏的主因就是这里：Akuma 一个扩展铺了 30 行
-  /// `Akuma (xx) — https://akuma.moe`，把整页撑成一条看不到头的列表。拼贴改版
-  /// （2026-11-16）起收起态只是一行「源名 · 源名 · 源名」（不带 URL），展开才逐行
-  /// 列出「名称 (语言) — 地址」。
-  static const int _sourcePreviewCount = 3;
-
-  bool _showAllSources = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final MihonAvailableExtension extension = widget.extension;
-    final MangaExtensionRow? installed = widget.installed;
-    // 两侧同量（DB 列存的就是 APK 的 android:versionCode，索引给的是同一个数），
-    // 比大小自洽。BUG-1996 一度改成 `versionName !=`，理由是「跨尺度比大小、角标
-    // 永不亮」——前提已被实测证伪（见 [MihonExtensionInspection.apkVersionCode]），
-    // 且 `!=` 会在**已装版本比仓库新**时（本地侧载 / 同包多仓库）误报「有更新」并
-    // 顶掉下面的「卸载」按钮，点下去必得 DOWNGRADE_REJECTED。`>` 结构上不可能有
-    // 这个假阳性，保留。
-    // 判据本体收口在 mihon_extension_updates.dart：更新提醒（v101）与这里的角标
-    // 必须是同一个答案，否则会出现「角标亮了但没提醒」这类不一致。
-    final bool update = hasMihonExtensionUpdate(
-      available: extension,
-      installed: installed,
-    );
-    return MangaExtensionManagementTile(
-      title: extension.name,
-      iconUrl: extension.iconUrl,
-      contentWarning: extension.contentWarning >= 3,
-      updateAvailable: update,
-      busy: widget.busy,
-      enabled: installed?.enabled,
-      onEnabledChanged: widget.onEnabledChanged,
-      // 次要动作：未安装 = 预览；已安装且有更新 = 卸载——主按钮此时是「更新」，
-      // 不另给卸载入口的话，不想更新的用户就卸不掉（应用内反馈）。
-      secondaryLabel: widget.showPreview
-          ? t.mihon_extension_preview
-          : update && installed != null
-          ? t.mihon_extension_uninstall
-          : null,
-      onSecondary: widget.showPreview
-          ? widget.onPreview
-          : update && installed != null
-          ? widget.onUninstall
-          : null,
-      secondaryStyle: ExtensionTileActionStyle.text,
-      // 一张卡至多一颗实心按钮：安装 / 更新 = filled（要做的事），卸载与预览
-      // 一律文字按钮（不再 outlined / tonal 混搭）。
-      primaryLabel: installed == null
-          ? t.mihon_extension_install
-          : update
-          ? t.mihon_extension_update
-          : t.mihon_extension_uninstall,
-      primaryStyle: installed == null || update
-          ? ExtensionTileActionStyle.filled
-          : ExtensionTileActionStyle.text,
-      onPrimary: installed == null || update
-          ? widget.onInstall
-          : widget.onUninstall,
-      metaChips: <String>[
-        extension.language.toUpperCase(),
-        update && installed != null
-            ? '${installed.versionName} → ${extension.versionName}'
-            : extension.versionName,
-        'lib ${extension.libVersion}',
-      ],
-      downloadsLabel: extensionDownloadCountLabel(extension.downloadCount),
-      // 这一行的详情是可展开的「包含的源」。
-      subtitleMaxLines: 2,
-      details: extension.sources.isEmpty ? null : _sourcesDetails(context),
-    );
-  }
-
-  Widget _sourcesDetails(BuildContext context) {
-    final MihonAvailableExtension extension = widget.extension;
-    final ThemeData theme = Theme.of(context);
-    final FushiMotionScheme motion = context.fushiMotion;
-    final Color muted = theme.colorScheme.onSurfaceVariant;
-    final bool canToggle =
-        extension.sources.length > _sourcePreviewCount || _showAllSources;
-    final Widget body = _showAllSources
-        ? Column(
-            key: const ValueKey<String>('expanded'),
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (final MihonAvailableSource source in extension.sources)
-                Text(
-                  source.baseUrl.isEmpty
-                      ? '· ${source.name} (${source.language})'
-                      : '· ${source.name} (${source.language}) — '
-                            '${source.baseUrl}',
-                  style: theme.textTheme.bodySmall,
-                ),
-            ],
-          )
-        : Text(
-            key: const ValueKey<String>('collapsed'),
-            extension.sources
-                .take(_sourcePreviewCount)
-                .map((MihonAvailableSource source) => source.name)
-                .join(' · '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(color: muted),
-          );
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              FushiIcon(FushiIcons.hub, size: 14, color: muted),
-              const SizedBox(width: 4),
-              Text(
-                t.mihon_extension_sources_included,
-                style: theme.textTheme.labelSmall?.copyWith(color: muted),
-              ),
-              const SizedBox(width: 6),
-              // 收起态只露名字；展开 / 收起走弹簧尺寸动画，不一帧跳变把下面的
-              // 卡片顶走。
-              Expanded(child: _showAllSources ? const SizedBox.shrink() : body),
-            ],
-          ),
-          FushiAnimatedSize(
-            duration: motion.spatialDefault.duration,
-            curve: motion.spatialDefault.curve,
-            alignment: AlignmentDirectional.topStart,
-            child: _showAllSources
-                ? Padding(padding: const EdgeInsets.only(top: 4), child: body)
-                : const SizedBox(width: double.infinity),
-          ),
-          if (canToggle)
-            FushiTextButton.icon(
-              key: ValueKey<String>(
-                'mihon-sources-toggle-${extension.packageName}',
-              ),
-              size: FushiButtonSize.xs,
-              onPressed: () =>
-                  setState(() => _showAllSources = !_showAllSources),
-              icon: AnimatedRotation(
-                turns: _showAllSources ? 0.5 : 0,
-                duration: motion.spatialFast.duration,
-                curve: motion.spatialFast.curve,
-                child: const FushiIcon(FushiIcons.expandMore, size: 18),
-              ),
-              label: Text(
-                _showAllSources
-                    ? t.mihon_extension_sources_less
-                    : t.mihon_extension_sources_more(
-                        count: extension.sources.length,
-                      ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 预览页底部的操作条。
 ///
 /// 两句说明不是装饰，是这个功能唯一诚实的地方：**预览已经在跑这个扩展的代码了**
@@ -766,32 +641,4 @@ class _PreviewFooter extends StatelessWidget {
       ],
     );
   }
-}
-
-class _InstalledExtensionTile extends StatelessWidget {
-  const _InstalledExtensionTile({
-    required this.extension,
-    required this.onUninstall,
-    required this.onEnabledChanged,
-    super.key,
-  });
-
-  final MangaExtensionRow extension;
-  final VoidCallback onUninstall;
-  final ValueChanged<bool> onEnabledChanged;
-
-  @override
-  Widget build(BuildContext context) => MangaExtensionManagementTile(
-    title: extension.name,
-    metaChips: <String>[
-      extension.language.toUpperCase(),
-      extension.versionName,
-      'lib ${extension.libVersion}',
-    ],
-    enabled: extension.enabled,
-    onEnabledChanged: onEnabledChanged,
-    primaryLabel: t.mihon_extension_uninstall,
-    primaryStyle: ExtensionTileActionStyle.text,
-    onPrimary: onUninstall,
-  );
 }

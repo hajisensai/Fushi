@@ -2486,6 +2486,24 @@ class VideoEpisodeBindingOverrides extends Table {
   Set<Column> get primaryKey => <Column>{bookUid};
 }
 
+// ── video_directory_seasons ─────────────────────────────────────────
+/// v193：用户给**目录**指定的季号：目录里现有的和以后新增的文件都算这一季（0 = 特别篇）。
+/// 只定季号，集号照旧看文件名。逐文件的 [VideoEpisodeBindingOverrides] 压过它，它压过文件名、
+/// 目录名、资料源推断出的一切季号；目录嵌套时最近的一层说了算（引擎 `AssignedDirectorySeasons`）。
+///
+/// 身份是目录的逻辑路径，不带来源 id：来源删掉重加、换根都由路径列清单
+/// （`kStoredPathColumns`）统一改写，指定跟着目录走。目录删掉时行留着——同一个目录再出现，
+/// 用户当初的选择仍然成立；取消指定即删行。
+@DataClassName('VideoDirectorySeasonRow')
+class VideoDirectorySeasons extends Table {
+  TextColumn get directoryPath => text().map(const StoredPathConverter())();
+  IntColumn get seasonNumber => integer()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{directoryPath};
+}
+
 // ── video_collection_section_overrides ──────────────────────────────
 /// v167：用户指定的「文件 → 合集分栏」（拍板台 iR6ccUys9H）。合集详情页 / 播放器
 /// 剧集面板 / 「为合集获取字幕」的季分栏默认按文件名现场派生（见引擎

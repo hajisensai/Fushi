@@ -137,6 +137,7 @@ class SubtitleCollectionSpec {
   const SubtitleCollectionSpec({
     required this.collection,
     required this.members,
+    required this.directorySeasons,
     this.initialSeason,
     this.sectionKeys = const <String, String>{},
   });
@@ -153,6 +154,9 @@ class SubtitleCollectionSpec {
   /// 成员的生效分栏（`book_uid → 键`，入口经 `loadCollectionSections` 解析：手动
   /// 分栏 / 手动季集指定优先，拍板台 iR6ccUys9H）；缺的成员按文件名派生。
   final Map<String, String> sectionKeys;
+
+  /// 所在目录被用户指定过季号的成员（`book_uid → 季号`，`assignedDirectorySeasonsOf`）。
+  final Map<String, int> directorySeasons;
 
   /// 语言记忆键（合集名小写 trim，与批量对话框约定一致）。
   String get seriesKey => collection.name.trim().toLowerCase();
@@ -404,6 +408,7 @@ class _SubtitleWorkbenchPageState extends State<SubtitleWorkbenchPage> {
       subtitleAligner: host.subtitleAligner,
       initialSeason: spec.initialSeason,
       sectionKeys: spec.sectionKeys,
+      directorySeasons: spec.directorySeasons,
     );
   }
 

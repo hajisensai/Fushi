@@ -6,7 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
@@ -28,7 +28,7 @@ import '../../helpers/real_until.dart';
 
 /// BUG-5043（应用内反馈 vJJGPZtC3p）：书架里刮削过封面的漫画，书架卡显示刮削出的
 /// 卷封面，点进作品页却还是源原来的封面——作品页只读 `row.coverPath`，不查刮削层
-/// （[BookArtStore]）。作品页的封面 / hero 背景必须与书架卡同一优先级：
+/// （[BookArtStore]）。作品页的封面必须与书架卡同一优先级：
 /// 用户 override > 刮削卷封面 > 书自带封面。
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, Directory root) : super(testPlatformServices()) {
@@ -161,10 +161,10 @@ Widget _harness(_Fixture f) {
   );
 }
 
-MediaPosterDetailHero? _heroOrNull(WidgetTester tester) {
-  final Finder hero = find.byType(MediaPosterDetailHero);
+BookDetailLayout? _heroOrNull(WidgetTester tester) {
+  final Finder hero = find.byType(BookDetailLayout);
   if (hero.evaluate().isEmpty) return null;
-  return tester.widget<MediaPosterDetailHero>(hero);
+  return tester.widget<BookDetailLayout>(hero);
 }
 
 /// 等作品页读到书行（hero 拿到封面）。
@@ -173,9 +173,9 @@ Future<void> _settle(WidgetTester tester) async {
     await untilRealAsync(
       () async {
         await tester.pump();
-        return !(_heroOrNull(tester)?.posterImage == null);
+        return !(_heroOrNull(tester)?.coverImage == null);
       },
-      what: '!(_heroOrNull(tester)?.posterImage == null)',
+      what: '!(_heroOrNull(tester)?.coverImage == null)',
       interval: const Duration(milliseconds: 50),
     );
   });
@@ -192,7 +192,7 @@ String? _filePathOf(ImageProvider? provider) {
 /// 海报位实际画的那张图。
 String? _posterFilePath(WidgetTester tester) {
   final Finder image = find.descendant(
-    of: find.byType(MediaPosterDetailHero),
+    of: find.byType(BookDetailLayout),
     matching: find.byType(Image),
   );
   for (final Element e in image.evaluate()) {
@@ -207,18 +207,18 @@ void main() {
   declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
 
-  testWidgets('没刮削：作品页封面 / hero 背景是书自带封面', (WidgetTester tester) async {
+  testWidgets('没刮削：作品页封面是书自带封面', (WidgetTester tester) async {
     final _Fixture f = await _setUp(tester);
     await tester.pumpWidget(_harness(f));
     await _settle(tester);
 
-    final MediaPosterDetailHero hero = _heroOrNull(tester)!;
-    expect(_filePathOf(hero.posterImage), f.ownCoverPath);
-    expect(_filePathOf(hero.backdropFallback), f.ownCoverPath);
+    final BookDetailLayout hero = _heroOrNull(tester)!;
+    expect(_filePathOf(hero.coverImage), f.ownCoverPath);
+    expect(hero.backdrop, isNull, reason: '没有横版图不拿封面垫底');
     expect(_posterFilePath(tester), f.ownCoverPath);
   });
 
-  testWidgets('刮削过卷封面：作品页封面 / hero 背景与书架卡一致用刮削封面', (WidgetTester tester) async {
+  testWidgets('刮削过卷封面：作品页封面与书架卡一致用刮削封面', (WidgetTester tester) async {
     final _Fixture f = await _setUp(tester);
     final BookArtStore store = BookArtStore.of(
       f.appModel.thumbnailsDirectory,
@@ -253,9 +253,9 @@ void main() {
     await tester.pumpWidget(_harness(f));
     await _settle(tester);
 
-    final MediaPosterDetailHero hero = _heroOrNull(tester)!;
-    expect(_filePathOf(hero.posterImage), scrapedPath);
-    expect(_filePathOf(hero.backdropFallback), scrapedPath);
+    final BookDetailLayout hero = _heroOrNull(tester)!;
+    expect(_filePathOf(hero.coverImage), scrapedPath);
+    expect(hero.backdrop, isNull, reason: '没有横版图不拿封面垫底');
     expect(_posterFilePath(tester), scrapedPath);
   });
 
@@ -289,8 +289,8 @@ void main() {
     await tester.pumpWidget(_harness(f));
     await _settle(tester);
 
-    final MediaPosterDetailHero hero = _heroOrNull(tester)!;
-    expect(_filePathOf(hero.posterImage), overridePath);
+    final BookDetailLayout hero = _heroOrNull(tester)!;
+    expect(_filePathOf(hero.coverImage), overridePath);
     expect(_posterFilePath(tester), overridePath);
   });
 }

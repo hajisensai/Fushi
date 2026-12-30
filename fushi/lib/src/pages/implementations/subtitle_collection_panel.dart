@@ -18,6 +18,8 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
+import 'package:fushi_engine/media/collections/collection_section_loader.dart'
+    show seasonFollowsScrape;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/external_provider.dart';
@@ -40,6 +42,8 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart
 import 'package:fushi/src/media/video/subtitle/subtitle_version_groups.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_version_language_probe.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
+    show subtitleNameNumbers;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -398,6 +402,7 @@ class SubtitleCollectionPanel extends StatefulWidget {
     this.subtitleAligner,
     this.initialSeason,
     this.sectionKeys = const <String, String>{},
+    this.directorySeasons = const <String, int>{},
     super.key,
   });
 
@@ -408,6 +413,9 @@ class SubtitleCollectionPanel extends StatefulWidget {
   /// 成员的生效分栏（`book_uid → 键`，手动分栏 / 手动季集指定优先）；缺的成员按
   /// 文件名派生。见 [subtitleCollectionSeasonKeyOf]。
   final Map<String, String> sectionKeys;
+
+  /// 所在目录被用户指定过季号的成员（`book_uid → 季号`，`assignedDirectorySeasonsOf`）。
+  final Map<String, int> directorySeasons;
 
   /// 每集落盘前按该集视频的内嵌字幕轨对时间轴；null = 不对齐。
   final AutomaticSubtitleAligner? subtitleAligner;
@@ -1053,9 +1061,27 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
     );
   }
 
+  /// 用户给所在目录指定过季号的就是那一季。季号在成员路径上只是线索（`Babylon 5 - 01`）时，按分栏的结论（刮过的跟刮削结果）；
+  /// 路径明写着的、或根本没写的为 null。
+  int? _resolvedClueSeason(VideoBookRow member) {
+    if (widget.directorySeasons[member.bookUid] case final int assigned) {
+      return assigned;
+    }
+    final String? key = widget.sectionKeys[member.bookUid];
+    return key != null &&
+            seasonFollowsScrape(
+              rootRegistry.localPathOrEmpty(member.videoPath),
+              directorySeason: null,
+            )
+        ? seasonNumberOfGroupKey(key)
+        : null;
+  }
+
   int? _seasonOfMemberPathOrTitle(VideoBookRow member) {
+    if (_resolvedClueSeason(member) case final int season) return season;
     final int? fromPath = parseVideoPath(
       rootRegistry.localPathOrEmpty(member.videoPath),
+      directorySeason: null,
     ).season;
     if (fromPath != null && fromPath > 0) return fromPath;
     return subtitleSeasonFromName(member.title);
@@ -1234,6 +1260,10 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
           filterSubtitleCandidatesForSeason(
             result.items,
             season: season,
+            nameNumbers: subtitleNameNumbers(<(String, int?)>[
+              for (final SubtitleBatchTarget target in _targets())
+                (target.videoPath, season),
+            ]),
             // 合集跨季时只配一季也不收季号未知的字幕，与批量同一判据
             // （[runSubtitleBatch] 的 collectionSpansSeasons，HBK-AUDIT-049）。
             allowUnseasoned: subtitleSeasonAllowsUnseasoned(
@@ -1359,7 +1389,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
       videoPath: rootRegistry.localPathOrEmpty(member.videoPath),
       sortIndex: index,
       isStream: isStreamVideoBook(member),
-      season: _sectionSeasonOverride,
+      season: _sectionSeasonOverride ?? _resolvedClueSeason(member),
     );
   }
 

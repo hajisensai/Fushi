@@ -28,33 +28,19 @@ import 'package:fushi_engine/media/video/download/video_download_subtitle_langua
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 
-/// 「这部作品在不在库」：按 provider:mediaId 与全部跨源 id 逐对查
-/// [resolveVideoLibraryPresence]（单身份语义），首个命中即返回；都不命中回第一次
-/// 的空答案（非 null，让对话层知道「查过了、没有」）。
+/// 「这部作品在不在库」：发现条目的全部跨源身份当同一部作品，一次查齐
+/// （[resolveVideoLibraryPresence]）。都不命中也回空答案而不是 null，让对话层知道「查过了、没有」。
 Future<VideoLibraryPresence?> resolveAiAcquisitionPresence(
   FushiDatabase database,
   VideoMediaReference reference,
-) async {
-  final List<(String, String)> identities = <(String, String)>[
-    (reference.providerId, reference.mediaId),
-    for (final MapEntry<String, String> entry in reference.externalIds.entries)
-      (entry.key, entry.value),
-  ];
-  VideoLibraryPresence? first;
-  for (final (String provider, String externalId) in identities) {
-    final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
-      database,
-      metadataProvider: provider,
-      externalId: externalId,
-      mediaKind: reference.mediaKind,
-    );
-    if (presence.inLibrary || presence.managedEpisodeKeys.isNotEmpty) {
-      return presence;
-    }
-    first ??= presence;
-  }
-  return first;
-}
+) => resolveVideoLibraryPresence(
+  database,
+  metadataProvider: reference.providerId,
+  externalId: reference.mediaId,
+  sameWorkIdentities: videoDiscoveryIdentityKeys(reference),
+  mediaKind: reference.mediaKind,
+  mainTitles: reference.mainTitles,
+);
 
 /// AI 下视频一次「下载」提交的批量入队：串行、首条真正失败直接抛（后端 / 落地
 /// 问题对整批成立）、后续失败只记数并落诊断日志。同一颗种子已有任务管着时管线给

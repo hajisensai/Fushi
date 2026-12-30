@@ -1145,8 +1145,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// （BUG-3683），本进程（Android `:popup` / 悬浮词典引擎）与主 app 读写同一行。本窗口的
   /// 结果恒来自本机（没有 resourceSource），不需要 in-app 那条「远端结果不显示」的排除。
   ///
-  /// 放在搜索条 / 关闭行上（在横滑区之外，点它不会连带滑动判定），而不是层顶栏：基础层
-  /// 的层顶栏整条不画（BUG-3731）。制卡模块关着时返回 null。
+  /// 放在搜索条 / 关闭行上（在横滑区之外，点它不会连带滑动判定），而不是词头行：基础层
+  /// 不给弹窗宿主控件（BUG-3731），关闭与切换都在这一行。制卡模块关着时返回 null。
   Widget? _buildMiningTargetButton() {
     if (!appModel.moduleVisibility.isEnabled(ModuleId.cardCreation)) {
       return null;
@@ -1281,7 +1281,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       onDismiss: isBase ? _close : () => _popAt(index),
       onClose: isBase ? null : () => _popAt(index),
       onBack: null,
-      // 弹窗内原地跳转历史（词头 / 链接 / 汉字点击）：跳过才画 ← →。
+      // 弹窗内原地跳转历史（词头 / 链接 / 汉字点击）：跳过才给返回 / 前进。
       historyNav: entry.hasNavigationHistory
           ? DictionaryPopupHistoryNav(
               canGoBack: entry.canGoBack,
@@ -1296,7 +1296,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 外壳按内容收缩只收裁剪框：WebView 仍按上界高度布局（见 [_buildPositionedCard]）。
       webViewOverflowHeight: webViewOverflowHeight,
       // 按内容测得外壳高度：JS 上报的视口对应的外壳是上界高度 [fullCardHeight]（WebView
-      // 按它布局），差值增减即「顶栏 + 源文本条 + 内容」的总高，不必在 Dart 猜顶栏高度。
+      // 按它布局），差值增减即「源文本条 + 内容」的总高，不必在 Dart 猜各条的高度。
       // 上限 = 上界（设置值并以可用空间封顶）。与 app 内弹窗同一 [resolveAutoFitPopupHeight]。
       onContentMetrics: (double contentHeight, double viewportHeight) {
         if (!mounted || !_popup.entries.contains(entry)) return;

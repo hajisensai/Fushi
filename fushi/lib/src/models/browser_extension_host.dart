@@ -24,6 +24,7 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
@@ -41,7 +42,7 @@ import 'package:fushi_engine/sync/extension_popup_appearance.dart'
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
-    show RemotePopupDictionaryCss;
+    show RemotePopupDictionaryCss, remoteLookupColorSchemeOf;
 import 'package:fushi/src/onboarding/onboarding_sample_text.dart';
 import 'package:fushi/src/sync/browser_extension_test_page.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
@@ -236,11 +237,17 @@ class BrowserExtensionHost {
   /// [colorScheme] 是扩展「主题：跟随 / 浅色 / 深色」设置随查词请求体带来的显式明暗
   /// （`'dark'` / `'light'`，已由 `remoteLookupColorSchemeOf` 校验）；null = 跟随 app
   /// 当前明暗。用户覆盖色（[PopupAppearanceInputs.overrideDictionaryColor]）不随它变，与 in-app 弹窗同律。
+  ///
+  /// `--fushi-popup-settings` = 弹窗里能不能打开「弹窗设置」面板。只在这份（当前生效的配置）里给：
+  /// 扩展选了别的配置时，面板改的不是它正在用的那一份。
   Map<String, String> browserExtensionThemeColors(String? colorScheme) =>
-      _themeColorsFrom(
-        colorScheme,
-        _context.popupDictionary.activePopupAppearance(),
-      );
+      <String, String>{
+        ..._themeColorsFrom(
+          colorScheme,
+          _context.popupDictionary.activePopupAppearance(),
+        ),
+        if (lookupPopupSettingsHandler != null) '--fushi-popup-settings': '1',
+      };
 
   /// 反馈 biLEesNqWb：[browserExtensionThemeColors] 按浏览器扩展所选的**非激活**配置算
   /// ——主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 音调去重都取 [view]；墨水屏是设备
@@ -405,6 +412,23 @@ class BrowserExtensionHost {
     _prefs.setExtensionPopupMaxHeight(size.height);
   }
 
+  /// 扩展弹窗里的「弹窗设置」面板：读写走设置页同一份（`lookup_popup_settings_port.dart`），回包带上
+  /// 写入之后的主题变量。面板在主窗口就绪前读写不了（设置行要界面上下文），回 null。
+  Future<Map<String, Object?>?> _extensionPopupSettings(
+    Map<String, Object?> request,
+  ) async {
+    final Map<String, Object?>? reply = await lookupPopupSettingsHandler?.call(
+      request,
+      LookupPopupSettingsSurface.extension,
+    );
+    if (reply == null) return null;
+    return <String, Object?>{
+      ...reply,
+      'headerButtons': _prefs.popupHeaderButtons.toExtensionJson(),
+      'theme': browserExtensionThemeColors(remoteLookupColorSchemeOf(request)),
+    };
+  }
+
   /// 端口 / 密钥 / 访问范围变更后的统一收尾：服务开着就按新配置重启，并把新的
   /// host/port/token 写进本机已解压的浏览器扩展副本（扩展靠它自动配置；此前只在
   /// 扩展内容指纹变化时才重写，改密钥后扩展永远拿着旧 token → 「API 密钥不匹配」）。
@@ -565,6 +589,7 @@ class BrowserExtensionHost {
         // 字体真源是 app 字体目录（与「自定义字体」页同一份）。
         fontApi: _context.browserExtensionFontApi,
         onExtensionPopupSize: _applyExtensionPopupSize,
+        onExtensionPopupSettings: _extensionPopupSettings,
         onExtensionStudy: _ensureBrowserVideoStudyBridge().onSample,
         // 反馈 KGC1ifR1a3：扩展 / app 内浏览器看网页视频时收藏当前句 / 视频本身，写 App
         // 收藏夹同一份收藏句（FavoriteSentenceRepository，来源 web）。
@@ -637,6 +662,7 @@ class BrowserExtensionHost {
       // 解锁 + 只写扩展键（下次查词 browserExtensionThemeColors 读新 extensionPopupEffectiveSize
       // 即以新尺寸下发，闭环）。
       onExtensionPopupSize: _applyExtensionPopupSize,
+      onExtensionPopupSettings: _extensionPopupSettings,
       // 扩展网页视频沉浸时间：每条播放样本喂给桥 → 每个 mediaKey 一个
       // VideoWatchTracker + StudyClock（只计首次覆盖，与视频页同口径）。
       onExtensionStudy: _ensureBrowserVideoStudyBridge().onSample,

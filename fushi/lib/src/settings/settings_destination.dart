@@ -973,6 +973,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     this.storedChoice,
     this.enabled,
     this.optionsBuilder,
+    this.fromSwitch,
   }) : assert(
          defaultValueBuilder == null || storedChoice != null,
          '出厂默认随别的设置变的行必须声明 storedChoice：恢复默认要删掉自己的'
@@ -1016,6 +1017,11 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
 
   final SettingsValueGetter<T> selected;
   final SettingsValueChanged<T> onChanged;
+
+  /// 从开关改成多选一的行声明它：旧的 true / false 写入（`config set`、控制接口）对应哪一项。
+  /// 声明了它的行，选项 token 不能与布尔写法（on / off……）撞成别的意思。
+  final T Function(bool value)? fromSwitch;
+
   final bool controlBelow;
 
   /// true = 渲染成下拉单选（AdaptiveSettingsPickerRow）而非分段条。用于标签长 /

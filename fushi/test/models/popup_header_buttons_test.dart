@@ -5,13 +5,16 @@ import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show CardType, MiningRequestOverrides;
 
-/// 拍板台 b1JDe8McbS：查词弹窗词条头按钮排布（顺序 / 隐藏 / 额外制卡按钮）的存储模型。
+/// 拍板台 b1JDe8McbS：查词弹窗词条头按钮排布（顺序 / 三档 / 额外制卡按钮）的存储模型。
 void main() {
   List<String> wires(List<PopupHeaderButton> b) => <String>[
     for (final PopupHeaderButton x in b) x.wire,
   ];
 
-  test('出厂排布 = 改动前 popup.js 的固定顺序，且是 isDefault', () {
+  PopupHeaderButtonTier tier(PopupHeaderButtonsConfig c, String slot) =>
+      c.tierOf(slot);
+
+  test('出厂排布：wire 名与顺序，常驻只有收藏，其余进「更多」', () {
     final PopupHeaderButtonsConfig d = PopupHeaderButtonsConfig.defaults;
     expect(d.order, <String>[
       'audio',
@@ -24,9 +27,25 @@ void main() {
       'crossAppAudio',
       'advanced',
       'toc',
+      'favoriteSentence',
+      'replay',
+      'playPause',
+      'playFrom',
+      'sentenceEdit',
+      'find',
+      'miningTarget',
     ]);
     expect(d.isDefault, isTrue);
-    expect(d.hidden, <String>{'copySentence'}, reason: '复制当前句出厂不显示');
+    expect(d.hidden, isEmpty);
+    for (final PopupHeaderButton b in PopupHeaderButton.values) {
+      expect(
+        tier(d, b.wire),
+        b.fixed || b == PopupHeaderButton.favorite
+            ? PopupHeaderButtonTier.pinned
+            : PopupHeaderButtonTier.more,
+        reason: b.wire,
+      );
+    }
     expect(PopupHeaderButtonsConfig.parse(null), d);
     expect(PopupHeaderButtonsConfig.parse(''), d);
     expect(PopupHeaderButtonsConfig.parse('{not json'), d);
@@ -42,6 +61,13 @@ void main() {
     expect(c.order, <String>[
       'advanced',
       'toc',
+      'favoriteSentence',
+      'replay',
+      'playPause',
+      'playFrom',
+      'sentenceEdit',
+      'find',
+      'miningTarget',
       'mine',
       'openAnki',
       'context',
@@ -51,7 +77,7 @@ void main() {
       'favorite',
       'srs',
     ]);
-    expect(c.hidden, <String>{'favorite', 'copySentence'});
+    expect(c.hidden, <String>{'favorite'});
     expect(c.order.toSet(), wires(PopupHeaderButton.values).toSet());
   });
 
@@ -78,45 +104,117 @@ void main() {
     ]);
     expect(c.isDefault, isFalse);
 
-    c = c.withHidden('scheme:kana', true).withoutScheme('kana');
-    expect(c.order.contains('scheme:kana'), isFalse);
-    expect(c.hidden, <String>{'copySentence'});
+    expect(
+      tier(c, 'scheme:kana'),
+      PopupHeaderButtonTier.more,
+      reason: '自建制卡按钮默认进「更多」',
+    );
+
+    c = c
+        .withTier('scheme:kana', PopupHeaderButtonTier.hidden)
+        .withTier('scheme:sent', PopupHeaderButtonTier.pinned);
+    expect(c.hidden, <String>{'scheme:kana'});
+    c = c.withoutScheme('kana').withoutScheme('sent');
+    expect(c.order.any((String s) => s.startsWith('scheme:')), isFalse);
+    expect(c.hidden, isEmpty);
+    expect(c.pinned, <String>{'favorite'});
+    c = c.withScheme(sentence);
     expect(c.schemes.single.id, 'sent');
   });
 
-  test('出厂隐藏的按钮：老用户存下的排布补回它时也隐藏，用户打开后不再被藏回去', () {
-    // 老版本存的排布（没有 copySentence）：补回的按钮不能凭空冒出来。
-    final PopupHeaderButtonsConfig upgraded = PopupHeaderButtonsConfig.parse(
+  test('三档之前的存储：顺序、已隐藏的、自建方案原样保留，常驻按出厂，新增的进「更多」', () {
+    final PopupHeaderButtonsConfig old = PopupHeaderButtonsConfig.parse(
       jsonEncode(<String, Object?>{
         'order': <String>[
-          'audio',
-          'favorite',
-          'srs',
           'mine',
+          'scheme:kana',
+          'favorite',
+          'audio',
+          'srs',
           'openAnki',
           'context',
+          'copySentence',
           'crossAppAudio',
           'advanced',
+          'toc',
+        ],
+        'hidden': <String>['srs', 'audio', 'copySentence'],
+        'schemes': <Object?>[
+          <String, Object?>{'id': 'kana', 'label': '假名'},
         ],
       }),
     );
-    expect(upgraded.order, contains('copySentence'));
-    expect(upgraded.isHidden('copySentence'), isTrue);
-
-    final PopupHeaderButtonsConfig shown = upgraded.withHidden(
+    expect(old.order.sublist(0, 11), <String>[
+      'mine',
+      'scheme:kana',
+      'favorite',
+      'audio',
+      'srs',
+      'openAnki',
+      'context',
       'copySentence',
-      false,
+      'crossAppAudio',
+      'advanced',
+      'toc',
+    ]);
+    expect(old.schemes.single.label, '假名');
+    expect(old.hidden, <String>{'srs', 'audio', 'copySentence'});
+    expect(tier(old, 'audio'), PopupHeaderButtonTier.hidden);
+    expect(tier(old, 'favorite'), PopupHeaderButtonTier.pinned);
+    expect(tier(old, 'advanced'), PopupHeaderButtonTier.more);
+    expect(tier(old, 'replay'), PopupHeaderButtonTier.more);
+    // 落库一次就带上 pinned，再读回不变。
+    expect(PopupHeaderButtonsConfig.parse(old.encode()), old);
+  });
+
+  test('用户把出厂常驻的收藏收进「更多」后，读回仍在「更多」', () {
+    final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
+        .withTier('favorite', PopupHeaderButtonTier.more);
+    expect(c.isDefault, isFalse);
+    expect(
+      tier(PopupHeaderButtonsConfig.parse(c.encode()), 'favorite'),
+      PopupHeaderButtonTier.more,
     );
-    expect(shown.isHidden('copySentence'), isFalse);
-    final PopupHeaderButtonsConfig reloaded = PopupHeaderButtonsConfig.parse(
-      shown.encode(),
+  });
+
+  test('固定的与原句加减不能放进它们没有的档', () {
+    expect(PopupHeaderButtonsConfig.tiersFor('mine'), <PopupHeaderButtonTier>[
+      PopupHeaderButtonTier.pinned,
+    ]);
+    expect(
+      PopupHeaderButtonsConfig.tiersFor('context'),
+      <PopupHeaderButtonTier>[
+        PopupHeaderButtonTier.more,
+        PopupHeaderButtonTier.hidden,
+      ],
     );
     expect(
-      reloaded.isHidden('copySentence'),
-      isFalse,
-      reason: '排布里已有这颗按钮 = 用户见过，打开后落库再读回仍是打开',
+      PopupHeaderButtonsConfig.tiersFor('replay'),
+      PopupHeaderButtonTier.values,
     );
-    expect(reloaded.isDefault, isFalse);
+    final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
+        .withTier('context', PopupHeaderButtonTier.pinned);
+    expect(tier(c, 'context'), PopupHeaderButtonTier.more);
+    // 早先隐藏了制卡的用户能放回来。
+    expect(
+      tier(
+        const PopupHeaderButtonsConfig(
+          order: <String>[],
+          hidden: <String>{'mine'},
+        ).normalized().withTier('mine', PopupHeaderButtonTier.pinned),
+        'mine',
+      ),
+      PopupHeaderButtonTier.pinned,
+    );
+  });
+
+  test('toPopupJson 带上隐藏与常驻两个集合', () {
+    final Map<String, Object?> js = PopupHeaderButtonsConfig.defaults
+        .withTier('replay', PopupHeaderButtonTier.pinned)
+        .withTier('toc', PopupHeaderButtonTier.hidden)
+        .toPopupJson();
+    expect(js['hidden'], <String>['toc']);
+    expect(js['pinned'], <String>['favorite', 'replay']);
   });
 
   test('withScheme 按 id 替换而不是追加', () {
@@ -156,7 +254,8 @@ void main() {
             omitAudio: true,
           ),
         )
-        .withHidden('favorite', true)
+        .withTier('favorite', PopupHeaderButtonTier.hidden)
+        .withTier('advanced', PopupHeaderButtonTier.pinned)
         .moved(0, 2);
     expect(PopupHeaderButtonsConfig.parse(c.encode()), c);
     expect(

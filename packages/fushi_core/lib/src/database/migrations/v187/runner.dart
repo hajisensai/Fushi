@@ -160,7 +160,9 @@ Future<void> runV187Upgrade({
   await db.customStatement('DROP VIEW IF EXISTS video_book_entries');
   await migrator.createView(db.videoBookEntries);
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
-  await db.transaction(() => canonicalizeExternalStoredPaths(db));
+  await db.transaction(
+    () => canonicalizeExternalStoredPaths(db, schemaVersion: 187),
+  );
   // 段 4：书读完标记的 LWW 戳列 + 存量回填。
   if (!await columnExists('epub_books', 'completed_stamp_at')) {
     await migrator.addColumn(db.epubBooks, db.epubBooks.completedStampAt);
