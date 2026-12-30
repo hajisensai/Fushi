@@ -2205,7 +2205,7 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 查词弹窗 / 查词页底部的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  /// 查词弹窗 / 查词页右侧的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
   bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
 
   Future<void> setPopupNavButtons(bool value) async {

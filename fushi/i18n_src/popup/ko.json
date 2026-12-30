@@ -207,7 +207,7 @@
   "popup_mining_target_switch_failed": "마이닝 대상을 전환할 수 없습니다: $error",
   "popup_nav_bottom": "맨 아래로",
   "popup_nav_buttons": "이동 버튼 표시",
-  "popup_nav_buttons_hint": "결과 아래의 버튼 줄: 이전 / 다음 사전, 이전 / 다음 표제어, 맨 위 / 맨 아래",
+  "popup_nav_buttons_hint": "결과 오른쪽 가장자리의 작은 손잡이. 누르면 열림: 이전 / 다음 사전, 이전 / 다음 표제어, 맨 위 / 맨 아래",
   "popup_nav_more": "이동 버튼 더 보기",
   "popup_nav_next_dictionary": "다음 사전",
   "popup_nav_next_entry": "다음 표제어",
