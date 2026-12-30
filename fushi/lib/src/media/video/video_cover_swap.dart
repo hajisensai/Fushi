@@ -57,7 +57,9 @@ Future<Map<String, Object?>> swapVideoCover({
       cutoff: now.subtract(kVideoCoverBackupRetention),
       logTag: 'video.coverBackup',
     );
-    final File copy = await File(oldPath).copy(
+    // 换封面会覆盖原件：备份先落盘，断电也留得住一份。
+    final File copy = await copyFileToDisk(
+      File(oldPath),
       p.join(
         backupDirectory.path,
         '${now.microsecondsSinceEpoch}_${p.basename(oldPath)}',
