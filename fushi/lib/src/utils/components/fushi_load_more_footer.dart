@@ -91,9 +91,8 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter>
     with StateResourceScope<FushiLoadMoreFooter> {
   late FushiLoadMoreStatus _shown = widget.status;
 
-  /// 转圈还要停留多久。进入列表时就在加载的不用停。
-  Timer? _wait;
-  static const Object _waitSlot = 'wait';
+  /// 等着转圈 / 转圈还要停留多久，同一时刻只有一个。进入列表时就在加载的不用停。
+  static const Object _wait = 'load-more-wait';
   bool _holding = false;
 
   @override
@@ -106,34 +105,32 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter>
       if (widget.showButton || _shown == FushiLoadMoreStatus.failed) {
         _showLoading();
       } else {
-        _wait?.cancel();
-        _wait = ownTimer(
+        ownTimer(
           Timer(FushiLoadMoreFooter.loadingDelay, () {
             if (mounted) setState(_showLoading);
           }),
-          slot: _waitSlot,
+          slot: _wait,
         );
       }
       return;
     }
     // 停留期内等到点再换，换成那时的状态。
     if (_holding) return;
-    _wait?.cancel();
+    releaseSlot(_wait);
     _shown = widget.status;
   }
 
   void _showLoading() {
-    _wait?.cancel();
     _shown = FushiLoadMoreStatus.loading;
     _holding = true;
-    _wait = ownTimer(
+    ownTimer(
       Timer(FushiLoadMoreFooter.loadingHold, () {
         _holding = false;
         if (mounted && _shown != widget.status) {
           setState(() => _shown = widget.status);
         }
       }),
-      slot: _waitSlot,
+      slot: _wait,
     );
   }
 
