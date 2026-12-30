@@ -60,7 +60,7 @@ extension type const SchedWorktree._(String key) {
 /// What a job is. [test] and [itest] split into units that run in batches on
 /// any eligible node; the others are a single unit.
 ///
-/// [guest]: cargo in another repository (heavy_commands.dart kHeavyGuestRepos).
+/// [guest]: a registered operation in another repository (heavy_commands.dart).
 enum SchedJobKind { test, itest, analyze, build, native, guest, other }
 
 /// A job's priority class. Placement orders jobs by class first (higher
@@ -343,8 +343,10 @@ class SchedNode {
     this.cloud = false,
     this.coming = false,
     this.sparing = false,
+    this.askable,
     this.reserveWhy,
     this.guestMost,
+    this.guestProbePending = false,
     this.guestWarm = const <String>{},
   });
 
@@ -353,6 +355,10 @@ class SchedNode {
   /// How many [SchedJobKind.guest] runs may have a regular slot here at once
   /// (heavy_budget.dart heavyGuestMost); null: as many as there are slots.
   final int? guestMost;
+
+  /// No worker has arrived yet. It can be asked to probe its tools, but no
+  /// source may be sent until this very machine reports them.
+  final bool guestProbePending;
 
   /// The prepare keys of the guest jobs that ran here to an end: the machine
   /// has their dependencies compiled.
@@ -371,9 +377,15 @@ class SchedNode {
   /// the first (sched_remote_cloud.dart SchedWakeable.sparing).
   final bool sparing;
 
+  /// Whether an absent [cloud] machine can still be asked for in this
+  /// round. A machine resting after a failed ask is no alternative to a
+  /// reserve for a unit that only these two could run. Null in a snapshot
+  /// without live wake information: follow [reserveWhy].
+  final bool? askable;
+
   /// A [cloud] machine that is a reserve not needed now
   /// ([SchedCloudProvider.standsInFor]), and why: it takes only jobs that may
-  /// not go to the machines it is the reserve of.
+  /// not go to the machines it is the reserve of, unit by unit.
   final String? reserveWhy;
   bool get local => name == kSchedLocalNode;
 
@@ -880,6 +892,7 @@ class SchedJob {
     this.runningSpeculative = 0,
     this.localAllowed = true,
     this.remoteAllowed = false,
+    this.guestTools = const <String>{},
     this.remoteWhy,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
@@ -932,6 +945,10 @@ class SchedJob {
 
   final bool localAllowed;
   final bool remoteAllowed;
+
+  /// The tools the daemon requires for the cloud reproduction of a guest
+  /// command. Local execution uses the caller's original command and PATH.
+  final Set<String> guestTools;
 
   /// With ![remoteAllowed]: why, when it is something other than the job's
   /// own (no snapshot): a private daemon's (sched_daemon.dart

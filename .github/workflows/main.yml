@@ -41,7 +41,7 @@ jobs:
   #   * build：analyze + JS 测试；package-tests 独立并行（快门仅 packages/ 有改动）；
   #   * affected-tests：目录枚举守卫整批 + 按路径字面量点名的守卫 + 直接 import 改动库的
   #     测试 + 改动的测试文件（tool/pre_push_check.dart 的选测，本地预检同一套）。
-  # **全量**（unit-tests 9 片 + 包测试 + R8 / JVM）只在下列情况跑：
+  # **全量**（unit-tests 16 片 + 包测试 + R8 / JVM）只在下列情况跑：
   #   * 不是 pull_request 事件：`gh workflow run main.yml --ref <分支>` 就是「在这条分支上
   #     跑全量」，结果挂在同一个 head commit 上，PR 页看得到；
   #   * 目标分支不是 develop（进 main 的 PR）；fork PR 不再一律全量（2026-12-24：一位外来作者
@@ -340,8 +340,8 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
-    # Every relevant test mode fans out across multiple jobs (9 unit-tests shards or
-    # 4 affected-tests shards, plus package-tests when packages/ changed). Reuse the
+    # Every relevant test mode fans out across multiple jobs (16 unit-tests shards or
+    # 6 affected-tests shards, plus package-tests when packages/ changed). Reuse the
     # plan runner on a cache hit (never compiles here) and stage the verified files
     # once as a workflow artifact so a cache miss or eviction cannot fan out parallel
     # native builds across shards.
@@ -472,7 +472,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [largest, rest]
+        # 按测试文件数排名：最大（fushi_engine）、第二（fushi_server）各占一台，其余一台。两组时 rest
+        # 17.9 分钟，其中 fushi_server 一个包 8.8 分钟（run 52678571389）。
+        group: [largest, second, rest]
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
@@ -577,7 +579,7 @@ jobs:
         # PR heads may predate this matrix. Keep partitioning here and use
         # only tracked inputs, independent of generated files or pub fallback.
         set -o pipefail
-        largest="$(git ls-tree -rz --name-only HEAD -- packages/ | python3 -c '
+        ranked="$(git ls-tree -rz --name-only HEAD -- packages/ | python3 -c '
         import sys
         from collections import Counter
         skipped = set(sys.argv[1].split())
@@ -590,9 +592,10 @@ jobs:
                 sizes[parts[1]] += 1
         if not sizes:
             raise ValueError("No tracked package tests")
-        print(min(sizes, key=lambda name: (-sizes[name], name)))
+        print(*sorted(sizes, key=lambda name: (-sizes[name], name))[:2])
         ' "$skip")"
-        echo "Package group $PACKAGE_GROUP (largest: $largest)"
+        read -r largest second <<< "$ranked"
+        echo "Package group $PACKAGE_GROUP (largest: $largest, second: $second)"
         available=0
         matched=0
         assigned=0
@@ -614,6 +617,7 @@ jobs:
             matched=$((matched + 1))
             group=rest
             if [[ "$name" == "$largest" ]]; then group=largest; fi
+            if [[ "$name" == "$second" ]]; then group=second; fi
             if [[ "$group" != "$PACKAGE_GROUP" ]]; then continue; fi
             assigned=$((assigned + 1))
             echo "::group::Testing $name"
@@ -624,7 +628,7 @@ jobs:
             echo "::warning title=No package tests::$name has no test/ dir — its code is only covered transitively by the main-app suite"
           fi
         done
-        # A targeted selection may lie entirely in one group. Both runners
+        # A targeted selection may lie entirely in one group. All runners
         # check the global selection; every assigned package must actually run.
         if [ "$matched" -eq 0 ] || [ "$available" -lt 3 ] || [ "$ran" -ne "$assigned" ] ||
            { [ "$selected" = '*' ] && { [ "$matched" -ne "$available" ] || [ "$ran" -eq 0 ]; }; }; then
@@ -672,7 +676,9 @@ jobs:
   # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门从这个
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
-  # 约 6900 个文件分九片，每片通常只需两批（每批最多 400），避免六片时的第三轮冷启动。
+  # 2026-12-30 由 9 片改 16 片：瓶颈是测试步骤，9 片时每片 20～27 分钟，准备只占约 2.5 分钟。
+  # 不在一片里同时跑两批：两个测试进程加编译器用到 20～25 GB（16 GB 内存 + 11 GB 交换），
+  # 有的 runner 直接失去响应（run 52708318074、52714429655），日志也留不下来。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   # 每片是一个工作单元：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
   # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
@@ -693,7 +699,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     permissions:
       contents: read
@@ -1022,11 +1028,11 @@ jobs:
            (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
     runs-on: ubuntu-latest
     # 高引用核心文件改动时受影响测试可达 600+ 文件，单机跑 35~45 分钟且易触发托管 runner 回收/OOM；
-    # 按 suite_timings.json 均衡并行。约 780 个文件分四片，每片通常只需两批（每批最多 120）。
+    # 按 suite_timings.json 均衡并行。780 个文件分四片时每片 25～29 分钟（run 52688359771），所以分六片。
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     name: affected-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     timeout-minutes: 60
     permissions:
