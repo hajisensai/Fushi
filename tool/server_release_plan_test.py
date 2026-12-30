@@ -22,6 +22,7 @@ from server_release_plan import (  # noqa: E402
     debug_change_is_relevant,
     debug_paused,
     plan_auto,
+    release_gate,
     target_key,
     workflow_file_of,
 )
@@ -32,6 +33,19 @@ HEAD = "a" * 40
 OLD = "b" * 40
 FORMAL_SHA = "c" * 40
 BETA_SHA = "d" * 40
+GREEN = {"statuses": [{"context": "release-gate", "state": "success"}]}
+
+
+def _runs(workflow: str, sha: str) -> str:
+    return f"repos/{SRC}/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100"
+
+
+def _status(sha: str) -> str:
+    return f"repos/{SRC}/commits/{sha}/status?per_page=100"
+
+
+def _pushes(workflow: str) -> str:
+    return f"repos/{SRC}/actions/workflows/{workflow}/runs?branch=develop&event=push&per_page=20"
 
 
 class FakeApi:
@@ -60,7 +74,14 @@ def _routes(**overrides: object) -> Dict[str, object]:
         ],
         f"repos/{SRV}/releases/tags/v3.3.0": {"id": 1},
         f"repos/{SRV}/releases/tags/v2.7.0-beta.14929": {"id": 2},
-        f"repos/{SRC}/commits/develop": {"sha": HEAD},
+        _pushes("release.yml"): {"workflow_runs": [
+            {"head_sha": HEAD, "created_at": "2026-12-30T02:00:00Z"},
+            {"head_sha": OLD, "created_at": "2026-12-30T01:00:00Z"},
+        ]},
+        _status(HEAD): GREEN,
+        _status(OLD): GREEN,
+        _status(FORMAL_SHA): GREEN,
+        _status(BETA_SHA): GREEN,
         f"repos/{SRV}/releases/tags/{DEBUG_TAG}": {"body": f"x\n\nsource-sha: {OLD}"},
         f"repos/{SRC}/compare/{OLD}...{HEAD}": {
             "status": "ahead",
@@ -115,7 +136,7 @@ class PlanAutoTest(unittest.TestCase):
         p = plan_auto(api, {}, SRC, SRV, [].append, pause_debug=True)
         self.assertEqual(p.channel, "")
         self.assertIn("paused", p.reason)
-        self.assertNotIn(f"repos/{SRC}/commits/develop", api.calls)
+        self.assertNotIn(_pushes("release.yml"), api.calls)
 
     def test_pause_does_not_hold_back_formal_or_beta(self) -> None:
         routes = _routes()
@@ -182,6 +203,60 @@ class PlanAutoTest(unittest.TestCase):
         del routes[f"repos/{SRV}/releases/tags/v3.3.0"]
         del routes[f"repos/{SRC}/compare/{SERVER_BUILD_FLOOR}...{FORMAL_SHA}"]
         self.assertEqual(_plan(routes).channel, "debug")
+
+
+class ReleaseGateTest(unittest.TestCase):
+    """Nothing is published from a commit whose tests are not green."""
+
+    def test_debug_falls_back_to_the_newest_green_commit(self) -> None:
+        mid = "e" * 40
+        routes = _routes()
+        routes[_pushes("release.yml")]["workflow_runs"].insert(
+            1, {"head_sha": mid, "created_at": "2026-12-30T01:30:00Z"})
+        routes[_status(HEAD)] = {"statuses": []}
+        routes[_runs("release.yml", HEAD)] = {"workflow_runs": [
+            {"event": "push", "conclusion": "failure"}]}
+        routes[_status(mid)] = GREEN
+        self.assertEqual(_plan(routes).source_ref, mid)
+
+    def test_red_develop_publishes_nothing(self) -> None:
+        routes = _routes()
+        routes[_status(HEAD)] = routes[_status(OLD)] = {"statuses": []}
+        p = _plan(routes)
+        self.assertEqual(p.channel, "")
+        self.assertIn("release gate", p.reason)
+
+    def test_debug_never_goes_back(self) -> None:
+        routes = _routes()
+        routes[f"repos/{SRC}/compare/{OLD}...{HEAD}"] = {"status": "behind", "files": []}
+        self.assertEqual(_plan(routes).channel, "")
+
+    def test_held_back_app_release_lets_the_next_channel_run(self) -> None:
+        routes = _routes()
+        del routes[f"repos/{SRV}/releases/tags/v3.3.0"]
+        del routes[_status(FORMAL_SHA)]
+        self.assertEqual(_plan(routes).channel, "debug")
+
+    def test_every_gate_that_ran_must_be_green(self) -> None:
+        def ask(status: object, release: List[dict], server: List[dict]) -> str:
+            return release_gate(FakeApi({
+                _status(HEAD): status,
+                _runs("release.yml", HEAD): {"workflow_runs": release},
+                _runs("server-gate.yml", HEAD): {"workflow_runs": server},
+            }), SRC, HEAD)
+
+        ok = {"event": "push", "conclusion": "success"}
+        red = {"event": "push", "conclusion": "failure"}
+        running = {"event": "push", "status": "in_progress", "conclusion": None}
+        none: Dict[str, object] = {"statuses": []}
+        self.assertEqual(ask(GREEN, [ok], []), "")
+        self.assertEqual(ask(GREEN, [ok], [ok]), "")
+        self.assertEqual(ask(none, [], [ok]), "")  # server-only push
+        self.assertTrue(ask(none, [], []))
+        self.assertTrue(ask(none, [red], [ok]))
+        self.assertTrue(ask(GREEN, [ok], [red]))
+        self.assertTrue(ask(GREEN, [ok], [running]))
+        self.assertTrue(ask(none, [], [{**ok, "event": "pull_request"}]))
 
 
 class HelpersTest(unittest.TestCase):

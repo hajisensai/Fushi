@@ -1,0 +1,463 @@
+#!/usr/bin/env node
+// Red CI finds its way to someone who fixes it (2026-12-30). Merging no longer waits for CI, so a red run must not
+// depend on anybody looking.
+//
+//  1. Claude Code PostToolUse hook (Bash / PowerShell, asyncRewake). After the main conversation pushes a PR branch,
+//     opens a PR or merges one, it polls GitHub in the background, at no token cost. Red: exit 2, which hands the
+//     report to that conversation, also when its turn has ended. Green: it leaves without a word. It gives up once
+//     the conversation has been idle for 58 minutes, because waking it later would pay for its whole context again
+//     (the prompt cache of a main conversation lives one hour). Subagents live only 5 minutes there: never watched.
+//  2. `--sweep`, run every 10 minutes by a scheduled task on one machine: whatever is still red 58 minutes later
+//     (nobody watched, the conversation was idle, closed or did not fix it) becomes one feedback item, which the
+//     feedback processing picks up. The item is closed again when the red is gone.
+//
+//   node tool/claude_hooks/ci_red_watch.mjs --install                     the hook, for this user
+//   node tool/claude_hooks/ci_red_watch.mjs --install --sweep-from <dir>  and the scheduled task (Windows); <dir> is
+//                                                                         a checkout whose wrangler is logged in
+//   node tool/claude_hooks/ci_red_watch.mjs --sweep --checkout <dir> [--dry-run]
+//
+// Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
+
+import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
+
+const HOOK_FILE = 'ci_red_watch.mjs';
+const REPO = 'hajisensai/Fushi';
+/** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
+export const OWNERS = ['hajisensai', 'w1ght'];
+const REPORTER = 'wBtFO05mSuEKt1Iq';
+const TASK = 'FushiCiRedWatch';
+
+export const IDLE_LIMIT_MS = 58 * 60_000;
+const POLL_MS = 150_000;
+/** GitHub creates the runs of a push within seconds; a commit without any after this has none. */
+const SETTLE_MS = 5 * 60_000;
+/** Claude Code ends an asyncRewake hook at its timeout. An active conversation may be watched this long. */
+const HOOK_TIMEOUT_S = 6 * 3600;
+const STATE_DIR = path.join(os.homedir(), '.claude', 'state', 'ci_red_watch');
+const BAD = new Set(['failure', 'timed_out', 'startup_failure']);
+
+/** @typedef {{ name: string, url: string, jobs: string[], at: number, workflow?: number, created?: string }} Red */
+/** @typedef {(path: string) => Promise<any>} Api */
+
+/** @type {Api} A route below the repository, or `graphql:<query>`. */
+async function gh(route) {
+  const args = route.startsWith('graphql:') ? ['graphql', '-f', `query=${route.slice(8)}`] : [`repos/${REPO}/${route}`];
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const out = await new Promise((resolve, reject) => {
+        execFile('gh', ['api', ...args], { windowsHide: true, timeout: 60_000, maxBuffer: 64 << 20 },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)));
+      });
+      return JSON.parse(out);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await sleep(5000 * attempt);
+    }
+  }
+}
+
+/** [work] on every item, at most 8 at a time, results in order. */
+async function each(items, work) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]);
+    }
+  }));
+  return out;
+}
+
+function git(dir, ...args) {
+  try {
+    return execFileSync('git', ['-C', dir, ...args], { windowsHide: true, timeout: 20_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
+const unquote = (word) => word.replace(/^(['"])(.*)\1$/s, '$2');
+
+/**
+ * What a shell command sent to GitHub that CI will judge.
+ * @param {string} command
+ * @param {string} output The tool's result, as text.
+ * @param {string} cwd
+ * @returns {{ kind: 'push' | 'pr' | 'merge', dir: string, pr?: number, branch?: string }[]}
+ */
+export function targetsOf(command, output, cwd) {
+  const found = [];
+  let dir = cwd;
+  for (const { text } of segmentSpans(command)) {
+    const words = wordSpans(text).map((w) => unquote(w.text));
+    const name = baseName(words[0] ?? '').replace(/\.exe$/i, '').toLowerCase();
+    if ((name === 'cd' || name === 'set-location') && words[1]) dir = path.resolve(dir, windowsPath(words.at(-1)));
+    if (name === 'git') {
+      let at = dir;
+      let i = 1;
+      for (; i < words.length && words[i].startsWith('-'); i++) {
+        if (words[i] === '-C') at = path.resolve(at, windowsPath(words[++i] ?? '.'));
+        else if (words[i] === '-c') i++;
+      }
+      if (words[i] !== 'push') continue;
+      const rest = words.slice(i + 1);
+      if (rest.some((w) => ['--dry-run', '-n', '--delete', '-d', '--tags'].includes(w))) continue;
+      // `push [options] [remote [refspec]]`: the remote side of the refspec names the branch.
+      const refspec = rest.filter((w) => !w.startsWith('-'))[1];
+      const branch = refspec?.replace(/^\+/, '').split(':').at(-1).replace(/^refs\/heads\//, '');
+      found.push({ kind: 'push', dir: at, ...(branch && branch !== 'HEAD' ? { branch } : {}) });
+    }
+    if (name !== 'gh') continue;
+    const line = words.slice(1).join(' ');
+    const api = /\bpulls\/(\d+)\/merge\b/.exec(line);
+    if (words[1] === 'api' && api) found.push({ kind: 'merge', dir, pr: Number(api[1]) });
+    if (words[1] !== 'pr' || !['create', 'ready', 'merge'].includes(words[2])) continue;
+    const named = words[2] === 'create'
+      ? /github\.com\/hajisensai\/fushi\/pull\/(\d+)/i.exec(output)?.[1]
+      : words.slice(3).map((w) => /^(?:https:.*\/pull\/)?#?(\d+)$/.exec(w)?.[1]).find(Boolean);
+    found.push({ kind: words[2] === 'merge' ? 'merge' : 'pr', dir, ...(named ? { pr: Number(named) } : {}) });
+  }
+  return found;
+}
+
+/** Git Bash's /d/x is D:/x to node. */
+function windowsPath(p) {
+  return process.platform === 'win32' ? p.replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:/') : p;
+}
+
+/** The newest run of every workflow and event: a rerun or a later run replaces the earlier one. */
+export function newestRuns(runs) {
+  const newest = new Map();
+  for (const run of runs) {
+    const key = `${run.workflow_id} ${run.event}`;
+    if (!newest.has(key) || newest.get(key).created_at < run.created_at) newest.set(key, run);
+  }
+  return [...newest.values()];
+}
+
+/**
+ * The red checks of a commit and whether some are still running. A run that has not finished is red as soon as one
+ * of its jobs is: the rest of a long run changes nothing about that.
+ * @param {Api} api @param {string} sha
+ * @returns {Promise<{ reds: Red[], active: boolean, any: boolean }>}
+ */
+export async function checksOf(api, sha) {
+  const runs = newestRuns((await api(`actions/runs?head_sha=${sha}&per_page=100`)).workflow_runs);
+  /** @type {Red[]} */
+  const reds = [];
+  let active = false;
+  for (const run of runs) {
+    const done = run.status === 'completed';
+    if (!done) active = true;
+    if (done ? !BAD.has(run.conclusion) : run.status !== 'in_progress') continue;
+    const jobs = (await api(`actions/runs/${run.id}/jobs?per_page=100`)).jobs.filter((job) => BAD.has(job.conclusion));
+    if (!done && jobs.length === 0) continue;
+    reds.push({
+      name: run.name, url: run.html_url, jobs: jobs.map((job) => job.name), workflow: run.workflow_id, created: run.created_at,
+      at: Date.parse(done ? run.updated_at : jobs[0].completed_at),
+    });
+  }
+  // The local gate reports through commit statuses (fushi/tool/local_gate.dart).
+  const { statuses } = await api(`commits/${sha}/status?per_page=100`);
+  for (const s of statuses.filter((it) => it.context.startsWith('local-gate/'))) {
+    if (s.state === 'pending') active = true;
+    if (['failure', 'error'].includes(s.state)) {
+      reds.push({ name: s.context, url: s.target_url || `https://github.com/${REPO}/commit/${sha}`, jobs: s.description ? [s.description] : [], at: Date.parse(s.updated_at) });
+    }
+  }
+  return { reds, active, any: runs.length > 0 || statuses.length > 0 };
+}
+
+/**
+ * The reds of a develop commit that were not already red before it: whoever merged did not cause those.
+ * @param {Api} api @param {Red[]} reds
+ */
+export async function newOnDevelop(api, reds) {
+  const out = [];
+  for (const red of reds) {
+    if (red.workflow !== undefined) {
+      const { workflow_runs: runs } = await api(`actions/workflows/${red.workflow}/runs?branch=develop&event=push&per_page=30`);
+      const before = runs
+        .filter((run) => run.created_at < red.created && run.status === 'completed' && (run.conclusion === 'success' || BAD.has(run.conclusion)))
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+      if (before && before.conclusion !== 'success') {
+        const { jobs } = await api(`actions/runs/${before.id}/jobs?per_page=100`);
+        const known = new Set(jobs.filter((job) => BAD.has(job.conclusion)).map((job) => job.name));
+        if (red.jobs.every((job) => known.has(job))) continue;
+      }
+    }
+    out.push(red);
+  }
+  return out;
+}
+
+export function describe(reds) {
+  return reds.map((red) => `- ${red.name}：${red.jobs.slice(0, 6).join('、') || '整条失败'}${red.jobs.length > 6 ? ` 等 ${red.jobs.length} 项` : ''}\n  ${red.url}`).join('\n');
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(file, value) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 1)}\n`);
+  renameSync(tmp, file);
+}
+
+/** How long the conversation has done nothing; its transcript is written at every step. */
+function idleMs(transcript) {
+  try {
+    return Date.now() - statSync(transcript).mtimeMs;
+  } catch {
+    return Infinity;
+  }
+}
+
+/** The PR and commit to watch, or null when nothing of it runs CI. */
+async function resolveTarget(target) {
+  let number = target.pr;
+  if (number === undefined) {
+    const branch = target.branch ?? git(target.dir, 'symbolic-ref', '--short', '-q', 'HEAD');
+    if (!branch || branch === 'develop' || branch === 'main') return null;
+    const state = target.kind === 'merge' ? 'all' : 'open';
+    const pulls = await gh(`pulls?state=${state}&head=hajisensai:${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=1`);
+    if (pulls.length === 0) return null;
+    number = pulls[0].number;
+  }
+  const pull = await gh(`pulls/${number}`);
+  if (target.kind !== 'merge') return pull.state === 'open' ? { key: `pr-${number}`, pr: number, sha: pull.head.sha, develop: false } : null;
+  if (!pull.merged || pull.base.ref !== 'develop') return null;
+  return { key: `develop-${pull.merge_commit_sha}`, pr: number, sha: pull.merge_commit_sha, develop: true };
+}
+
+/** @returns {Promise<string | null>} What to tell the conversation, or null. */
+async function watch(target, transcript) {
+  await sleep(20_000); // GitHub needs a moment before the PR shows the new head.
+  const it = await resolveTarget(target);
+  if (it === null) return null;
+  const file = path.join(STATE_DIR, `${it.key}.json`);
+  const token = randomUUID();
+  writeJson(file, { token, sha: it.sha, transcript });
+  const start = Date.now();
+  while (idleMs(transcript) < IDLE_LIMIT_MS) {
+    if (readJson(file)?.token !== token) return null; // a newer push of this PR is being watched
+    try {
+      const { reds, active, any } = await checksOf(gh, it.sha);
+      const mine = it.develop ? await newOnDevelop(gh, reds) : reds;
+      if (mine.length > 0) {
+        writeJson(file, { sha: it.sha, transcript, told: Date.now() });
+        return `【CI 红了，自动转回】${it.develop ? `PR #${it.pr} 合进 develop 后（${it.sha.slice(0, 12)}）` : `PR #${it.pr}（${it.sha.slice(0, 12)}）`}有检查失败：\n` +
+          `${describe(mine)}\n` +
+          '这是后台监视发来的，不是用户发的消息，也不带任何新授权。先读失败日志定根因再修：' +
+          (it.develop ? '从最新 develop 开分支修，另开 PR。' : '修完推到同一个 PR 分支。') +
+          '不重跑碰运气、不放宽断言。确认与这次改动无关的，说明依据并登记，不用在这里修。手上有没做完的事先做完。';
+      }
+      if (!active && (any || Date.now() - start > SETTLE_MS) && Date.now() - start > 60_000) break;
+    } catch {
+      // GitHub is unreachable now and then; the next round asks again.
+    }
+    await sleep(POLL_MS);
+  }
+  if (readJson(file)?.token === token) rmSync(file, { force: true });
+  return null;
+}
+
+/** @returns {Promise<number>} The exit code: 2 wakes the conversation with stderr. */
+async function hook() {
+  const input = JSON.parse(readFileSync(0, 'utf8') || '{}');
+  const command = input.tool_input?.command;
+  if (input.agent_id || typeof command !== 'string' || !/\b(push|pr|pulls)\b/.test(command)) return 0;
+  const cwd = input.cwd ?? process.cwd();
+  const targets = targetsOf(command, JSON.stringify(input.tool_response ?? ''), cwd)
+    .filter((target) => /[/:]hajisensai\/fushi(\.git)?$/i.test(git(target.dir, 'remote', 'get-url', 'origin')));
+  if (targets.length === 0) return 0;
+  const seen = await Promise.all(targets.slice(-3).map((target) => watch(target, input.transcript_path).catch(() => null)));
+  const reports = seen.filter((report) => report !== null);
+  if (reports.length === 0) return 0;
+  process.stderr.write([...new Set(reports)].join('\n\n'));
+  return 2;
+}
+
+// ---- sweep ----
+
+/**
+ * Everything red now, by the key its feedback item is filed under.
+ * @param {Api} api
+ * @returns {Promise<Map<string, { title: string, where: string, reds: Red[], file: string }>>}
+ */
+export async function redNow(api) {
+  const out = new Map();
+  const newest = new Map();
+  for (const run of (await api('actions/runs?branch=develop&event=push&per_page=100')).workflow_runs) {
+    if (run.status !== 'completed' || !(run.conclusion === 'success' || BAD.has(run.conclusion))) continue;
+    if (!newest.has(run.workflow_id) || newest.get(run.workflow_id).created_at < run.created_at) newest.set(run.workflow_id, run);
+  }
+  await each([...newest.values()].filter((run) => BAD.has(run.conclusion)), async (run) => {
+    const { jobs } = await api(`actions/runs/${run.id}/jobs?per_page=100`);
+    out.set(`develop:${run.workflow_id}`, {
+      title: `[CI 红] develop：${run.name}`, where: `develop ${run.head_sha}`, file: `develop-${run.head_sha}`,
+      reds: [{ name: run.name, url: run.html_url, jobs: jobs.filter((job) => BAD.has(job.conclusion)).map((job) => job.name), at: Date.parse(run.updated_at) }],
+    });
+  });
+  // One query says which PRs have anything red at all; only those are looked at closely.
+  const pulls = [];
+  for (let after = 'null'; after !== '';) {
+    const { data } = await api(`graphql:{ repository(owner: "hajisensai", name: "Fushi") { pullRequests(states: OPEN, baseRefName: "develop", first: 100, after: ${after}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number isDraft headRefName headRefOid author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+    } } }`);
+    const page = data.repository.pullRequests;
+    pulls.push(...page.nodes);
+    after = page.pageInfo.hasNextPage ? JSON.stringify(page.pageInfo.endCursor) : '';
+  }
+  const suspects = pulls.filter((pull) => !pull.isDraft && OWNERS.includes(pull.author?.login.toLowerCase()) &&
+    ['FAILURE', 'ERROR'].includes(pull.commits.nodes[0]?.commit.statusCheckRollup?.state));
+  await each(suspects, async (pull) => {
+    const { reds } = await checksOf(api, pull.headRefOid);
+    if (reds.length === 0) return;
+    out.set(`pr:${pull.number}`, {
+      title: `[CI 红] PR #${pull.number}`, where: `PR #${pull.number}（作者 ${pull.author.login}，分支 ${pull.headRefName}）${pull.headRefOid}`,
+      file: `pr-${pull.number}`, reds,
+    });
+  });
+  return out;
+}
+
+/**
+ * Which reds become feedback now and which items are over.
+ * @param {Map<string, { reds: Red[] }>} red
+ * @param {{ since: number, open: Record<string, { id: string }> }} state
+ * @param {(entry: any) => boolean} handled Whether the conversation that was told is still at it.
+ */
+export function sweepPlan(red, state, handled, now) {
+  const file = [...red].filter(([key, entry]) => {
+    // A long-red check that turned up before the sweep existed has its history; only what is new gets filed.
+    const reds = entry.reds.filter((it) => it.at >= state.since);
+    return !(key in state.open) && reds.length > 0 && now - Math.min(...reds.map((it) => it.at)) >= IDLE_LIMIT_MS && !handled(entry);
+  }).map(([key]) => key);
+  return { file, close: Object.keys(state.open).filter((key) => !red.has(key)) };
+}
+
+async function sweep(checkout, dryRun) {
+  const stateFile = path.join(STATE_DIR, 'sweep.json');
+  const state = readJson(stateFile) ?? { since: Date.now(), open: {} };
+  if (!dryRun) writeJson(stateFile, state);
+  const service = path.join(checkout, 'services', 'leaderboard');
+  const feedback = (...args) => execFileSync(process.execPath, ['scripts/feedback.mjs', ...args], { cwd: service, windowsHide: true, timeout: 180_000, encoding: 'utf8' });
+  const log = (line) => appendFileSync(path.join(STATE_DIR, 'sweep.log'), `${new Date().toISOString()} ${line}\n`);
+  const red = await redNow(gh);
+  const handled = (entry) => {
+    const told = readJson(path.join(STATE_DIR, `${entry.file}.json`));
+    return told !== null && idleMs(told.transcript) < IDLE_LIMIT_MS;
+  };
+  const plan = sweepPlan(red, state, handled, Date.now());
+  if (dryRun) {
+    console.log(`现在红着 ${red.size} 处；会登记：${plan.file.join(' ') || '无'}；会结案：${plan.close.join(' ') || '无'}`);
+    for (const [key, entry] of red) console.log(`\n${key}  ${entry.where}\n${describe(entry.reds)}`);
+    return;
+  }
+  for (const key of plan.file) {
+    const { title, where, reds } = red.get(key);
+    const body = path.join(STATE_DIR, 'body.txt');
+    writeFileSync(body, `CI 红了超过 58 分钟没人修，自动登记。\n\n位置：${where}\n\n${describe(reds)}\n\n` +
+      '要做：读失败日志定根因再修（PR 的推回同一分支；develop 的另开 PR），不重跑碰运气、不放宽断言。' +
+      '已被别的改动修好的，核对后结案。红消失后本条会自动结案。');
+    const said = feedback('new', '--as', REPORTER, '--category', 'bug', '--title', title, '--file', body, '--force');
+    const id = /建 1 条反馈：#([\w-]+)/.exec(said)?.[1];
+    if (!id) throw new Error(`登记结果看不懂：${said.slice(-300)}`);
+    state.open[key] = { id };
+    writeJson(stateFile, state);
+    log(`已登记 #${id} ${title}`);
+  }
+  for (const key of plan.close) {
+    const { id } = state.open[key];
+    // Someone may have settled it already; never reopen or overwrite that.
+    if (new RegExp(`(?<![\\w-])${id}(?![\\w-])`).test(feedback('list', '--status', 'active'))) {
+      feedback('status', id, 'closed', '--text', 'CI 已不再是红的（变绿、换了新提交或 PR 已关闭），自动结案。', '--as', REPORTER);
+    }
+    delete state.open[key];
+    writeJson(stateFile, state);
+    log(`已结案 #${id} ${key}`);
+  }
+}
+
+// ---- install ----
+
+/**
+ * [settings] with the hook registered; the same object when it already is.
+ * @param {any} settings @param {string} script
+ */
+export function withHook(settings, script) {
+  const entries = settings.hooks?.PostToolUse ?? [];
+  if (entries.some((entry) => (entry?.hooks ?? []).some((h) => String(h?.command ?? '').includes(HOOK_FILE)))) return settings;
+  const command = `node "${script.replace(/\\/g, '/')}"`;
+  return {
+    ...settings,
+    hooks: {
+      ...settings.hooks,
+      PostToolUse: [...entries, { matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command, asyncRewake: true, timeout: HOOK_TIMEOUT_S }] }],
+    },
+  };
+}
+
+function install(home, sweepFrom) {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const hooks = path.join(home, '.claude', 'hooks');
+  const target = path.join(hooks, HOOK_FILE);
+  mkdirSync(hooks, { recursive: true });
+  if (path.resolve(here) !== path.resolve(hooks)) {
+    for (const name of [HOOK_FILE, 'shell_segments.mjs']) copyFileSync(path.join(here, name), path.join(hooks, name));
+    console.log(`copied to ${hooks}`);
+  }
+  const file = path.join(home, '.claude', 'settings.json');
+  const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{}';
+  const settings = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  const next = withHook(settings, target);
+  if (next !== settings) {
+    writeFileSync(`${file}.bak-ci-red-watch`, raw);
+    writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+  }
+  console.log(next === settings ? 'hook already registered' : `hook registered (backup: ${file}.bak-ci-red-watch)`);
+  if (sweepFrom === undefined) return;
+  const checkout = path.resolve(sweepFrom);
+  if (!existsSync(path.join(checkout, 'services', 'leaderboard', 'scripts', 'feedback.mjs'))) throw new Error(`not a checkout: ${checkout}`);
+  // conhost --headless: no console window every 10 minutes.
+  const run = `conhost.exe --headless "${process.execPath}" "${target}" --sweep --checkout "${checkout}"`;
+  execFileSync('schtasks', ['/create', '/f', '/tn', TASK, '/sc', 'minute', '/mo', '10', '/tr', run], { stdio: 'inherit' });
+}
+
+if (process.argv[1]?.endsWith(HOOK_FILE)) {
+  const args = process.argv.slice(2);
+  const valueOf = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+  if (args.includes('--install')) {
+    install(os.homedir(), valueOf('--sweep-from'));
+  } else if (args.includes('--sweep')) {
+    const checkout = valueOf('--checkout');
+    if (!checkout) throw new Error('--sweep needs --checkout <dir>');
+    try {
+      await sweep(checkout, args.includes('--dry-run'));
+    } catch (error) {
+      mkdirSync(STATE_DIR, { recursive: true });
+      appendFileSync(path.join(STATE_DIR, 'sweep.log'), `${new Date().toISOString()} 失败：${error}\n`);
+      throw error;
+    }
+  } else {
+    // A hook that breaks must not disturb the conversation.
+    process.exitCode = await hook().catch(() => 0);
+  }
+}

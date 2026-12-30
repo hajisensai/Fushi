@@ -54,8 +54,14 @@ void main() {
           'publish-android': <String>['build', 'tests'],
         },
         'release-desktop.yml': <String, Object>{
-          'publish': <String>['windows', 'macos', 'ios', 'linux'],
-          'testflight': 'ios',
+          'publish': <String>[
+            'windows',
+            'macos',
+            'ios',
+            'linux',
+            'release-gate',
+          ],
+          'testflight': <String>['ios', 'release-gate'],
         },
       };
   const Map<String, List<String>> buildJobs = <String, List<String>>{

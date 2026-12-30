@@ -1149,7 +1149,7 @@ jobs:
   # 合并许可（拍板 infra-pr-merge-gate-prt-policy，与本机门 local_gate.dart 同一规则）：PR 作者在合并
   # 白名单里（pr-merge-gate.yml 的 ALLOWED_AUTHORS，从 PR 的 base 分支读，不读 PR 自己的版本），或 PR
   # 现在带 merge-approved 标签，才绿；否则红 -> ci-required 红 -> gate-status 不写 gate，ruleset 拦住
-  # 合并。白名单因此是合并前必然被检查的东西，不必另设必过项。单独成 job、只读 token：判定步骤
+  # 合并（管理员 --admin 除外，2026-12-30）。白名单因此是合并前必然被检查的东西，不必另设必过项。单独成 job、只读 token：判定步骤
   # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
   # push 之后才打的，重跑本 run 或跑本机门即可。
   merge-permission:
