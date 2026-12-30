@@ -17,6 +17,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 把「写目录季号」停在半路，好在写库期间关掉页面。
 class _DirectorySeasonGate extends QueryInterceptor {
@@ -157,10 +158,19 @@ void main() {
         await tester.pumpWidget(memoryHostScope(host, const SizedBox()));
         expect(find.byType(MediaCollectionDetailPage), findsNothing);
       }
+      // 写库的续体在假时钟里、库的回包在真实事件循环里：两边轮流推进。
       gate.release.complete();
+      await pumpRealUntil(
+        tester,
+        () => runtime.rescraped.isNotEmpty,
+        what: '改季号后重新刮削',
+      );
+      final List<VideoDirectorySeasonRow> saved = (await tester.runAsync(
+        db.getVideoDirectorySeasons,
+      ))!;
       await tester.pumpAndSettle();
 
-      expect((await db.getVideoDirectorySeasons()).single.seasonNumber, 2);
+      expect(saved.single.seasonNumber, 2);
       expect(runtime.rescraped, <Set<String>>[
         <String>{'video/e1'},
       ]);

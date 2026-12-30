@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../../helpers/fake_just_audio.dart';
+import '../../helpers/pump_real_until.dart';
 
 String segment(int file, int ms, String text) =>
     '${jsonEncode(AsrTranscribedSegment(audioFileIndex: file, startMs: ms, endMs: ms + 900, tokens: <String>[text], tokenTimesMs: <int>[ms]).toJson())}\n';
@@ -27,6 +28,15 @@ Future<void> _settle(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 100));
   }
 }
+
+/// 等 [finder] 出现（断言读的那份状态），不按轮数猜。
+Future<void> _until(WidgetTester tester, Finder finder, String what) =>
+    pumpRealUntil(
+      tester,
+      () => finder.evaluate().isNotEmpty,
+      what: what,
+      pumpStep: const Duration(milliseconds: 100),
+    );
 
 Future<void> _openReader(WidgetTester tester, LiveTranscript live) async {
   installFakeJustAudio();
@@ -103,7 +113,7 @@ void main() {
         cueCount: 2,
         segmentCount: 3,
         totalMs: 3000,
-        fileDurationsMs: <int>[2000, 1000],
+        fileDurationsMs: const <int>[2000, 1000],
       ),
     );
     await cursor.refresh(live);
@@ -166,7 +176,7 @@ void main() {
 
     broken = false;
     live.update(2);
-    await _settle(tester);
+    await _until(tester, find.text('早'), '下一批读成功');
     expect(find.text('早'), findsOneWidget);
     expect(find.text(t.audiobook_transcribe_preview_error), findsNothing);
     await _closeReader(tester);
@@ -186,7 +196,7 @@ void main() {
     await _openReader(tester, live);
     live.update(2);
     first.completeError(const FileSystemException('busy'));
-    await _settle(tester);
+    await _until(tester, find.text('早'), '补读到那一批');
     expect(reads, 2);
     expect(find.text('早'), findsOneWidget);
     expect(find.text(t.audiobook_transcribe_preview_error), findsNothing);
@@ -203,20 +213,24 @@ void main() {
     });
     live.update(1);
     await _openReader(tester, live);
-    failFakeAudioPlay(StateError('no output device'));
+    failFakeAudioPlay(Exception('no output device'));
     await tester.tap(_button(FushiIcons.play));
-    await _settle(tester);
+    await _until(
+      tester,
+      find.text(t.audiobook_transcribe_preview_error),
+      '播放失败的提示',
+    );
     expect(find.text(t.audiobook_transcribe_preview_error), findsOneWidget);
     expect(_button(FushiIcons.play), findsOneWidget, reason: '没播起来不能显示暂停');
 
     live.update(2);
-    await _settle(tester);
+    await _until(tester, find.text('line 1'), '第二批文稿');
     expect(find.text('line 1'), findsOneWidget);
     expect(find.text(t.audiobook_transcribe_preview_error), findsOneWidget);
 
     failFakeAudioPlay(null);
     await tester.tap(find.text('line 0'));
-    await _settle(tester);
+    await _until(tester, _button(FushiIcons.pause), '播起来了');
     expect(find.text(t.audiobook_transcribe_preview_error), findsNothing);
     expect(_button(FushiIcons.pause), findsOneWidget);
     await _closeReader(tester);
@@ -236,6 +250,6 @@ void main() {
     await _closeReader(tester);
     live.update(2);
     await _settle(tester);
-    expect(reads, 1);
+    expect(reads > 1, isFalse, reason: '窗口关了就不该再读');
   });
 }

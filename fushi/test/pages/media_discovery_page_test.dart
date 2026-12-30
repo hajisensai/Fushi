@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull;
@@ -1022,6 +1023,120 @@ void main() {
     );
   });
 
+  // 翻页失败后的重试：只补没拿到的那一页，已列出的不丢。
+  group('翻页失败', () {
+    // 来源 id 带上搜索词：条目标题由它拼成，不含搜索词的会被当成不相关收起。
+    const String scrollKey = 'discovery-results-scroll';
+
+    Future<void> search(WidgetTester tester, List<_PagedSource> sources) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      service = MediaDiscoveryService(sources: sources);
+      appModel = _FakeAppModel(service);
+      await pumpPage(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('discovery_search_field')),
+        'hit',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> toEnd(WidgetTester tester) async {
+      await tester.drag(
+        find.byKey(const ValueKey<String>(scrollKey)),
+        const Offset(0, -20000),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> see(WidgetTester tester, String title) async {
+      final Finder scrollable = find.descendant(
+        of: find.byKey(const ValueKey<String>(scrollKey)),
+        matching: find.byType(Scrollable),
+      );
+      tester.state<ScrollableState>(scrollable.first).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(title),
+        400,
+        scrollable: scrollable.first,
+        maxScrolls: 100,
+      );
+      expect(find.text(title), findsOneWidget);
+    }
+
+    Finder retryOf(String id) =>
+        find.byKey(ValueKey<String>('discovery-source-game-$id-action'));
+
+    testWidgets('一个来源第 2 页失败：重试补上第 2 页，第 1 页仍在', (WidgetTester tester) async {
+      final _PagedSource good = _PagedSource(id: 'hit-good');
+      final _PagedSource bad = _PagedSource(id: 'hit-bad')..failing.add(2);
+      await search(tester, <_PagedSource>[good, bad]);
+      await toEnd(tester);
+      expect(bad.requestedPages, <int>[1, 2]);
+
+      bad.failing.clear();
+      await tester.tap(retryOf('hit-bad'));
+      await tester.pumpAndSettle();
+      expect(bad.requestedPages, <int>[1, 2, 2]);
+      expect(good.requestedPages, <int>[1, 2], reason: '别的来源不重拉');
+      expect(retryOf('hit-bad'), findsNothing);
+      await see(tester, 'hit-bad-1-0');
+      await see(tester, 'hit-bad-2-0');
+      await see(tester, 'hit-good-2-0');
+    });
+
+    testWidgets('第 2 页所有来源都失败：页尾给重试，不当成到底，重试续上第 2 页', (
+      WidgetTester tester,
+    ) async {
+      final _PagedSource only = _PagedSource(id: 'hit-only')..failing.add(2);
+      await search(tester, <_PagedSource>[only]);
+      await toEnd(tester);
+      expect(only.requestedPages, <int>[1, 2]);
+      await toEnd(tester);
+      expect(only.requestedPages, <int>[1, 2], reason: '失败后不随滚动反复重发');
+
+      only.failing.clear();
+      await tester.tap(find.text(t.retry).last);
+      await tester.pumpAndSettle();
+      expect(only.requestedPages, <int>[1, 2, 2], reason: '页码没有跳过第 2 页');
+      await see(tester, 'hit-only-1-0');
+      await see(tester, 'hit-only-2-0');
+      expect(
+        find.byKey(const ValueKey<String>('discovery_provider_warning')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('重试途中翻页：重试的结果不丢，也不卡在重试中', (WidgetTester tester) async {
+      final _PagedSource good = _PagedSource(id: 'hit-good');
+      final _PagedSource bad = _PagedSource(id: 'hit-bad')..failing.add(1);
+      await search(tester, <_PagedSource>[good, bad]);
+      expect(retryOf('hit-bad'), findsOneWidget);
+
+      bad.failing.clear();
+      final Completer<void> gate = Completer<void>();
+      bad.gate = gate.future;
+      await tester.tap(retryOf('hit-bad'));
+      await tester.pump();
+      bad.gate = null;
+      await toEnd(tester);
+      expect(good.requestedPages, <int>[1, 2]);
+      gate.complete();
+      await tester.pumpAndSettle();
+      await see(tester, 'hit-bad-1-0');
+      await see(tester, 'hit-bad-2-0');
+      await see(tester, 'hit-good-2-0');
+      expect(retryOf('hit-bad'), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('discovery_provider_warning')),
+        findsNothing,
+      );
+    });
+  });
+
   testWidgets('一个来源都没有：整页说怎么添加，不画左栏与搜索框', (WidgetTester tester) async {
     int manage = 0;
     service = MediaDiscoveryService(sources: const <MediaDiscoverySource>[]);
@@ -1558,10 +1673,18 @@ class _RecursiveSearchSource extends MediaDiscoverySource {
 
 /// 可翻页的目录型源：每页 30 条，只有第 1 页 hasMore。
 class _PagedSource extends MediaDiscoverySource {
+  _PagedSource({this.id = 'paged'});
+
   final List<int> requestedPages = <int>[];
 
+  /// 这几页请求时整个来源失败。
+  final Set<int> failing = <int>{};
+
+  /// 非 null：请求发出后等它完成才回。
+  Future<void>? gate;
+
   @override
-  String get id => 'paged';
+  final String id;
 
   @override
   String get displayName => 'Paged';
@@ -1573,6 +1696,7 @@ class _PagedSource extends MediaDiscoverySource {
   DiscoveryCapabilities get capabilities => DiscoveryCapabilities(
     kinds: <DiscoveryMediaKind>{DiscoveryMediaKind.game},
     supportsBrowse: true,
+    supportsSearch: true,
   );
 
   @override
@@ -1585,6 +1709,19 @@ class _PagedSource extends MediaDiscoverySource {
     DiscoveryRequest request,
   ) async {
     requestedPages.add(request.page);
+    final bool fails = failing.contains(request.page);
+    await gate;
+    if (fails) {
+      return ProviderBatchResult<DiscoveryResultPage>.failure(
+        ExternalProviderFailure(
+          providerId: id,
+          operation: 'search',
+          kind: ExternalProviderFailureKind.timeout,
+          message: 'timed out',
+          retryable: true,
+        ),
+      );
+    }
     return ProviderBatchResult<DiscoveryResultPage>.success(
       <DiscoveryResultPage>[
         DiscoveryResultPage(
@@ -1592,8 +1729,8 @@ class _PagedSource extends MediaDiscoverySource {
             for (int i = 0; i < 30; i++)
               DiscoveryResourceItem(
                 sourceId: id,
-                title: 'paged-${request.page}-$i',
-                id: 'paged-${request.page}-$i',
+                title: '$id-${request.page}-$i',
+                id: '$id-${request.page}-$i',
                 kind: request.kind,
                 payloadKind: DiscoveryPayloadKind.httpFile,
               ),

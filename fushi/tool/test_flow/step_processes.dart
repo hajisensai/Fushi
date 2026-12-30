@@ -165,11 +165,51 @@ void endEveryStepProcessNow() {
   }
 }
 
+/// What this process has running where its end alone stops nothing (a job in
+/// a mailbox, sched_session_queue.dart): called before it goes, by
+/// [endToolNow].
+final Set<Future<void> Function()> _elsewhere = <Future<void> Function()>{};
+
+/// The longest a tool that was told to go stays for [_elsewhere].
+const Duration kCallOffWithin = Duration(seconds: 15);
+
+/// [callOff] runs before this tool goes, on a signal too (POSIX), until
+/// [doneElsewhere].
+void runsElsewhere(Future<void> Function() callOff) {
+  _elsewhere.add(callOff);
+  _watchSignals();
+}
+
+void doneElsewhere(Future<void> Function() callOff) {
+  _elsewhere.remove(callOff);
+  _unwatchSignals();
+}
+
+Future<Never>? _going;
+
+/// Ends this tool with [code], all its step processes with it, once what it
+/// has elsewhere is called off or [kCallOffWithin] is over.
+Future<Never> endToolNow(int code) => _going ??= () async {
+  try {
+    await Future.wait(<Future<void>>[
+      for (final Future<void> Function() f in _elsewhere.toList()) f(),
+    ]).timeout(kCallOffWithin);
+  } on Object {
+    // Whoever it was left with ends it by itself in time.
+  }
+  endEveryStepProcessNow();
+  exit(code);
+}();
+
 final Set<_Unit> _live = <_Unit>{};
 List<StreamSubscription<ProcessSignal>>? _signalWatch;
 
 void _track(_Unit u) {
   _live.add(u);
+  _watchSignals();
+}
+
+void _watchSignals() {
   if (Platform.isWindows || _signalWatch != null) return;
   _signalWatch = <StreamSubscription<ProcessSignal>>[
     for (final ProcessSignal s in <ProcessSignal>[
@@ -178,15 +218,24 @@ void _track(_Unit u) {
       ProcessSignal.sighup,
     ])
       s.watch().listen((ProcessSignal got) {
+        final int code = 128 + got.signalNumber;
+        if (_elsewhere.isNotEmpty) {
+          unawaited(endToolNow(code));
+          return;
+        }
         endEveryStepProcessNow();
-        exit(128 + got.signalNumber);
+        exit(code);
       }),
   ];
 }
 
 void _untrack(_Unit u) {
   _live.remove(u);
-  if (_live.isNotEmpty) return;
+  _unwatchSignals();
+}
+
+void _unwatchSignals() {
+  if (_live.isNotEmpty || _elsewhere.isNotEmpty) return;
   final List<StreamSubscription<ProcessSignal>>? w = _signalWatch;
   _signalWatch = null;
   if (w != null) {

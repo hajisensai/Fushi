@@ -186,6 +186,7 @@ class _FeedsState extends State<WebBrowserFeedsPage> {
           title: t.web_browser_feeds_remove,
           message: url.toString(),
           destructive: true,
+          nearTrigger: true,
           confirmLabel: t.options_delete,
         ) &&
         mounted) {

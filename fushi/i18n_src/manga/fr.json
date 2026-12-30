@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Ton",
   "manga_audio_line_emotion_synth_hint": "L'émotion est utilisée lors du doublage de la réplique : les voix dotées d'un contrôle d'émotion l'utilisent directement, les autres ajustent la vitesse, la hauteur et le volume",
   "manga_audio_line_intensity": "Intensité du ton",
-  "manga_audio_line_intensity_hint": "0–100 ; laisser vide pour non précisé",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Type de réplique",
   "manga_audio_line_move_down": "Déplacer plus tard",
   "manga_audio_line_move_up": "Déplacer plus tôt",

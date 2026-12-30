@@ -46,6 +46,10 @@ String ttsBackfillResultText(TtsBackfillResult r) => <String>[
   if (r.exhausted > 0) t.audiobook_studio_unvoiced_exhausted(n: r.exhausted),
   if (r.renderQueued) t.audiobook_studio_unvoiced_rerender,
   if (r.renderBusy) t.audiobook_studio_unvoiced_render_busy,
+  if (r.renderRejected case final String code)
+    t.audiobook_studio_unvoiced_render_rejected(
+      reason: ttsRenderFailureText(code),
+    ),
 ].join('\n');
 
 class TtsUnvoicedPage extends StatefulWidget {

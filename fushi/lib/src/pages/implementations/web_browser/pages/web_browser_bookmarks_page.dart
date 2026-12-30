@@ -210,6 +210,7 @@ class _WebBrowserBookmarksPageState extends State<WebBrowserBookmarksPage>
         icon: FushiIcons.delete,
         confirmLabel: t.options_delete,
         destructive: true,
+        nearTrigger: true,
       );
       if (!ok) return;
     }

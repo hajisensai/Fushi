@@ -161,6 +161,27 @@ class TtsCastLine {
     nameRefs: nameRefs ?? this.nameRefs,
   );
 
+  /// 换上 [emotion]（null = 不标情绪），其余照旧。强度说的是原来那个情绪，换了情绪就不留。
+  TtsCastLine withEmotion(CastEmotion? emotion) => emotion == this.emotion
+      ? this
+      : TtsCastLine(
+          speaker: speaker,
+          source: source,
+          kind: kind,
+          beatMs: beatMs,
+          emotion: emotion,
+          rateOffset: rateOffset,
+          pitchOffset: pitchOffset,
+          volumeOffset: volumeOffset,
+          seed: seed,
+          tone: tone,
+          confidence: confidence,
+          evidence: evidence,
+          voice: voice,
+          say: say,
+          nameRefs: nameRefs,
+        );
+
   /// 换上 [voice] / [say]（null 清掉），其余照旧。
   TtsCastLine withOverrides({String? voice, String? say}) => copyWith(
     voice: voice,
@@ -651,6 +672,13 @@ class TtsCast {
     );
   }
 
+  /// 用户给一句标注情绪（null = 不标）；这句必须已经有行（先 [setUserSpeaker]）。
+  void setUserEmotion(int section, int matchStart, CastEmotion? emotion) =>
+      lines.update(
+        ttsLineKey(section, matchStart),
+        (TtsCastLine line) => line.withEmotion(emotion),
+      );
+
   /// 把一个角色改名 / 合并进另一个角色（LLM 常把同一人标成两个名字）。
   void renameSpeaker(String from, String to) {
     if (from == to) return;
@@ -678,6 +706,33 @@ class TtsCast {
         ),
       ]);
     }
+  }
+
+  /// 除挂上的系列声音（[series]）外整份换成 [source] 的内容（撤销时放回原样）。
+  void assignFrom(TtsCast source) {
+    lines
+      ..clear()
+      ..addAll(source.lines);
+    voices
+      ..clear()
+      ..addAll(source.voices);
+    roster
+      ..clear()
+      ..addAll(source.roster);
+    pov
+      ..clear()
+      ..addAll(source.pov);
+    leads
+      ..clear()
+      ..addAll(source.leads);
+    avatars
+      ..clear()
+      ..addAll(source.avatars);
+    retryVoices
+      ..clear()
+      ..addAll(source.retryVoices);
+    annotatedSections = source.annotatedSections;
+    defaultSeed = source.defaultSeed;
   }
 
   Map<String, Object?> toJson() => <String, Object?>{

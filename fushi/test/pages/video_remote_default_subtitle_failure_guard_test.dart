@@ -75,7 +75,7 @@ void main() {
   });
 
   test('分支之后仍走换集守卫 → _applyLoad 起播（字幕失败视频照放）', () {
-    // 找到整个 if / else if 链之后的同级语句，注释和排版不影响判定。
+    // 走到整个 if / else if 链的头，注释和排版不影响判定。
     IfStatement chain = branch;
     while (chain.parent is IfStatement) {
       chain = chain.parent! as IfStatement;

@@ -50,11 +50,6 @@ import '../test_flow/dist_plan.dart'
     show
         DistPlatform,
         isDistItestPath,
-        isDistPackageDir,
-        isSafeDistAnalyzeRepoPath,
-        isSafeDistTestPath,
-        kDistAnalyzeOptions,
-        kDistAnalyzeTools,
         kDistAppPackage,
         kDistItestCapability,
         kDistPackageOption,
@@ -2134,19 +2129,13 @@ class SshSchedRemote implements SchedRemote {
     final String cap =
         '$mem${scratch == null ? '' : 'DIST_SCRATCH_DIR=${shellQuote(scratch)} '}'
         '${exitLine == null ? '' : '${exitLine.env} '}';
+    final String? refused = schedWorkRefusal(work, units);
+    if (refused != null) throw DistWorkerError(refused);
     switch (work) {
       case SchedTestWork():
-        for (final String f in units) {
-          if (!isSafeDistTestPath(f)) {
-            throw DistWorkerError('refusing to send unsafe test path "$f"');
-          }
-        }
-        if (!isDistPackageDir(work.package)) {
-          throw DistWorkerError('refusing to send package "${work.package}"');
-        }
         final bool itest = work.itest || units.any(isDistItestPath);
         if (itest) {
-          if (_shim || !units.every(isDistItestPath)) {
+          if (_shim) {
             throw DistWorkerError(
               'integration tests run alone and never through the shim',
             );
@@ -2246,24 +2235,9 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// What worker_analyze.sh reads on stdin for [work]: the line
-  /// `<tool> <dir>`, then one checkout-relative path per line. Throws
-  /// [DistWorkerError] for anything the script would refuse.
+  /// `<tool> <dir>`, then one checkout-relative path per line
+  /// (sched_work.dart schedWorkRefusal has passed them).
   static String _analyzeInput(SchedAnalyzeWork work) {
-    for (final String o in work.options) {
-      if (!kDistAnalyzeOptions.contains(o)) {
-        throw DistWorkerError('refusing to send analyze option "$o"');
-      }
-    }
-    if (!kDistAnalyzeTools.contains(work.tool) || !isDistPackageDir(work.dir)) {
-      throw DistWorkerError(
-        'refusing to send analyze "${work.tool}" in "${work.dir}"',
-      );
-    }
-    for (final String p in work.paths) {
-      if (!isSafeDistAnalyzeRepoPath(p)) {
-        throw DistWorkerError('refusing to send unsafe analyze path "$p"');
-      }
-    }
     return '${work.tool} ${work.dir}\n'
         '${work.paths.map((String p) => '$p\n').join()}';
   }

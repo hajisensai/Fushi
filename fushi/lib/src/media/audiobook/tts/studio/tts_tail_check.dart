@@ -105,8 +105,9 @@ bool _suspect(Float32List x) {
             .getRange(prior, start)
             .where((double v) => v < math.max(.0014, peak * .009))
             .length <
-        5)
+        5) {
       continue;
+    }
     final double before = rms.take(prior).reduce(math.max);
     final double after = rms.getRange(start, end).reduce(math.max);
     if (before < .015 || after < math.max(.032, before * .57)) continue;
@@ -153,10 +154,12 @@ bool _burst(Float32List x, int start, int end, double peak, bool sharp) {
         frame >= end - 36 &&
         best < .49 * power &&
         diff > .18 * power &&
-        diff < 2.8 * power)
+        diff < 2.8 * power) {
       breath++;
-    if ((sharp && high >= 4 && breath >= 8) || (high >= 7 && breath >= 12))
+    }
+    if ((sharp && high >= 4 && breath >= 8) || (high >= 7 && breath >= 12)) {
       return true;
+    }
   }
   return false;
 }

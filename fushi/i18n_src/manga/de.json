@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Tonfall",
   "manga_audio_line_emotion_synth_hint": "Die Emotion wird beim Vertonen der Zeile genutzt: Stimmen mit Emotionssteuerung verwenden sie direkt, andere passen Tempo, Tonhöhe und Lautstärke an",
   "manga_audio_line_intensity": "Intensität des Tonfalls",
-  "manga_audio_line_intensity_hint": "0–100; leer lassen für nicht angegeben",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Zeilentyp",
   "manga_audio_line_move_down": "Nach hinten",
   "manga_audio_line_move_up": "Nach vorne",

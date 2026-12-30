@@ -156,13 +156,8 @@ class _InterconnectPortConflictBanner extends StatelessWidget {
             alignment: AlignmentDirectional.centerEnd,
             child: FushiFilledButton.tonal(
               onPressed: busy ? null : onPickFreePort,
-              child: busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(t.sync_server_port_pick_free_action),
+              busy: busy,
+              child: Text(t.sync_server_port_pick_free_action),
             ),
           ),
         ],
@@ -922,6 +917,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
         cancelLabel: t.cancel,
         icon: FushiIcons.delete,
         destructive: true,
+        nearTrigger: true,
       );
       if (!confirmed) return;
     }

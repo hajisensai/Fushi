@@ -18,7 +18,13 @@ const String kLocalGateDefaultRepo = 'hajisensai/Fushi';
 /// returns (a status description with `…` broke `jsonDecode` and the gate
 /// crashed before writing `gate`). Every gh call under fushi/tool goes
 /// through this or [runGhSync]; local_gate_status_test keeps it that way.
-Future<ProcessResult> runGh(List<String> args) =>
+/// [by] runs it instead of [Process.run] (with a time limit); it decodes the
+/// same.
+Future<ProcessResult> runGh(
+  List<String> args, {
+  Future<ProcessResult> Function(String executable, List<String> args)? by,
+}) =>
+    by?.call('gh', args) ??
     Process.run('gh', args, stdoutEncoding: utf8, stderrEncoding: utf8);
 
 /// [runGh], synchronously.

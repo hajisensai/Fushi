@@ -13,7 +13,8 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_spring_value.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 单行读数。[text] 里的数字逐位滚动，其余字符（小数点、单位）原样。
+/// 一行读数。[text] 里的数字逐位滚动，其余字符（小数点、单位）原样。[maxLines] 大于 1 时
+/// 放不下可以折行；折了行就直接换字，不滚（滚轮按一行排）。
 ///
 /// 树里始终有一份真正的 [Text]：量尺寸、给基线、给读屏，静止时画的也是它；滚动只是
 /// 换数字那一小段里的画法。墨水屏与「减弱动态效果」下直接换字。
@@ -24,18 +25,25 @@ class FushiCounterText extends StatefulWidget {
     this.text, {
     super.key,
     this.style,
+    this.unitStyle,
     this.direction,
     this.textKey,
+    this.maxLines = 1,
   });
 
   final String text;
   final TextStyle? style;
+
+  /// 数字以外的字（单位）另用的样式，叠在 [style] 上；与数字共一条基线。
+  final TextStyle? unitStyle;
 
   /// 1 = 往上翻，-1 = 往下翻；null = 按新旧数值的大小自己判断。
   final int? direction;
 
   /// 挂在里面那份 [Text] 上的 key。
   final Key? textKey;
+
+  final int maxLines;
 
   /// [from] 变到 [to] 该往哪边翻；看不出数值时为 0（各位走近路）。
   static int directionOf(String from, String to) {
@@ -115,21 +123,46 @@ class FushiCounterTextState extends State<FushiCounterText>
             const FontFeature.tabularFigures(),
           ],
         );
+    final TextStyle? unit = widget.unitStyle == null
+        ? null
+        : style.merge(widget.unitStyle);
     return _CounterPaint(
       motion: _motion,
       style: style,
+      unitStyle: unit,
       scaler: MediaQuery.textScalerOf(context),
       direction: Directionality.of(context),
-      child: Text(
-        widget.text,
-        key: widget.textKey,
-        style: style,
-        maxLines: 1,
-        softWrap: false,
-      ),
+      child: unit == null
+          ? Text(
+              widget.text,
+              key: widget.textKey,
+              style: style,
+              maxLines: widget.maxLines,
+              softWrap: widget.maxLines > 1,
+              overflow: widget.maxLines > 1 ? TextOverflow.ellipsis : null,
+            )
+          : Text.rich(
+              TextSpan(
+                children: <InlineSpan>[
+                  for (final RegExpMatch m in _runs.allMatches(widget.text))
+                    TextSpan(text: m[0], style: _isFigure(m[0]!) ? null : unit),
+                ],
+              ),
+              key: widget.textKey,
+              style: style,
+              maxLines: widget.maxLines,
+              softWrap: widget.maxLines > 1,
+              overflow: widget.maxLines > 1 ? TextOverflow.ellipsis : null,
+            ),
     );
   }
 }
+
+final RegExp _runs = RegExp(r'[0-9.,:%+\-−–—/]+|[^0-9.,:%+\-−–—/]+');
+
+/// 与数字同号的字符（数字、小数点、冒号、百分号……）；其余算单位。
+bool _isFigure(String c) =>
+    _runs.matchAsPrefix(c)![0]!.startsWith(RegExp(r'[0-9.,:%+\-−–—/]'));
 
 double _smoothstep(double a, double b, double x) {
   final double t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -293,6 +326,7 @@ class _CounterPaint extends SingleChildRenderObjectWidget {
   const _CounterPaint({
     required this.motion,
     required this.style,
+    required this.unitStyle,
     required this.scaler,
     required this.direction,
     required super.child,
@@ -300,23 +334,31 @@ class _CounterPaint extends SingleChildRenderObjectWidget {
 
   final _CounterMotion motion;
   final TextStyle style;
+  final TextStyle? unitStyle;
   final TextScaler scaler;
   final TextDirection direction;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderCounter(motion, style, scaler, direction);
+      _RenderCounter(motion, style, unitStyle, scaler, direction);
 
   @override
   void updateRenderObject(BuildContext context, _RenderCounter renderObject) =>
-      renderObject.update(style, scaler, direction);
+      renderObject.update(style, unitStyle, scaler, direction);
 }
 
 class _RenderCounter extends RenderProxyBox {
-  _RenderCounter(this._motion, this._style, this._scaler, this._direction);
+  _RenderCounter(
+    this._motion,
+    this._style,
+    this._unitStyle,
+    this._scaler,
+    this._direction,
+  );
 
   final _CounterMotion _motion;
   TextStyle _style;
+  TextStyle? _unitStyle;
   TextScaler _scaler;
   TextDirection _direction;
 
@@ -324,9 +366,20 @@ class _RenderCounter extends RenderProxyBox {
   final Map<String, TextPainter> _glyphs = <String, TextPainter>{};
   double? _digitWidth;
 
-  void update(TextStyle style, TextScaler scaler, TextDirection direction) {
-    if (style == _style && scaler == _scaler && direction == _direction) return;
+  void update(
+    TextStyle style,
+    TextStyle? unitStyle,
+    TextScaler scaler,
+    TextDirection direction,
+  ) {
+    if (style == _style &&
+        unitStyle == _unitStyle &&
+        scaler == _scaler &&
+        direction == _direction) {
+      return;
+    }
     _style = style;
+    _unitStyle = unitStyle;
     _scaler = scaler;
     _direction = direction;
     _dropGlyphs();
@@ -342,7 +395,10 @@ class _RenderCounter extends RenderProxyBox {
   }
 
   TextPainter _glyph(String c) => _glyphs[c] ??= TextPainter(
-    text: TextSpan(text: c, style: _style),
+    text: TextSpan(
+      text: c,
+      style: _unitStyle == null || _isFigure(c) ? _style : _unitStyle,
+    ),
     textDirection: TextDirection.ltr,
     textScaler: _scaler,
     maxLines: 1,
@@ -374,6 +430,11 @@ class _RenderCounter extends RenderProxyBox {
     super.dispose();
   }
 
+  /// 正文折成了几行：滚轮按一行排，这时照画正文。
+  bool _wrapped = false;
+
+  bool get _rolls => _motion.rolling && !_wrapped;
+
   double get _rollingWidth =>
       _motion.cells.fold(0, (double w, _Cell c) => w + _slotOf(c));
 
@@ -381,14 +442,15 @@ class _RenderCounter extends RenderProxyBox {
   void performLayout() {
     final RenderBox child = this.child!
       ..layout(constraints.loosen(), parentUsesSize: true);
+    _wrapped = _motion.rolling && child.size.height > _glyph('0').height * 1.5;
     size = constraints.constrain(
-      _motion.rolling ? Size(_rollingWidth, child.size.height) : child.size,
+      _rolls ? Size(_rollingWidth, child.size.height) : child.size,
     );
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (!_motion.rolling) {
+    if (!_rolls) {
       super.paint(context, offset);
       return;
     }
@@ -409,11 +471,12 @@ class _RenderCounter extends RenderProxyBox {
     final double shiftFade = 1 - _smoothstep(0.5, 0.85, shift.abs());
     if (shiftFade <= 0.01) return;
     final TextPainter ref = _glyph(cell.digit ? '0' : cell.char);
+    final TextPainter line = _unitStyle == null ? ref : _glyph('0');
     final double em = _scaler.scale(_style.fontSize ?? 14);
     // 数字高约 0.73em；轮盘相邻两格隔字高的 0.8。
     final double pitch = em * 0.73 * 0.8;
     final double ink =
-        ref.computeDistanceToActualBaseline(TextBaseline.alphabetic) -
+        line.computeDistanceToActualBaseline(TextBaseline.alphabetic) -
         em * 0.365;
     final double blur =
         math.min(_smoothstep(0, 12, speed), _smoothstep(0, 12, 7)) *
@@ -442,7 +505,14 @@ class _RenderCounter extends RenderProxyBox {
         ..save()
         ..translate(topCenter.dx, topCenter.dy + ink + cells * pitch)
         ..scale(sx, sy);
-      final Offset at = Offset(-p.width / 2, -ink);
+      // 单位字号小：按基线对齐到数字那一行，不按行盒顶。
+      final double drop = _unitStyle == null
+          ? 0
+          : _glyph(
+                  '0',
+                ).computeDistanceToActualBaseline(TextBaseline.alphabetic) -
+                p.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+      final Offset at = Offset(-p.width / 2, drop - ink);
       if (alpha < 0.995) {
         canvas.saveLayer(
           at & p.size,

@@ -7,9 +7,9 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/links/work_plans.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,16 +33,13 @@ Future<void> removeMediaLinksWithUndo(
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      FushiSnackBar(
+      FushiUndoSnackBar(
         key: const ValueKey<String>('media-link-removed-snack'),
-        content: Text(t.media_link_removed),
-        duration: kMediaLinkRemovalUndoVisible,
-        persist: false,
-        action: SnackBarAction(
-          key: const ValueKey<String>('media-link-removed-undo'),
-          label: t.undo,
-          onPressed: () => unawaited(_revert(db, undo)),
-        ),
+        message: t.media_link_removed,
+        visible: kMediaLinkRemovalUndoVisible,
+        undoLabel: t.undo,
+        undoKey: const ValueKey<String>('media-link-removed-undo'),
+        onUndo: () => unawaited(_revert(db, undo)),
       ),
     );
 }

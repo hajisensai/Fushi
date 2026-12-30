@@ -267,6 +267,7 @@ class _VideoDownloadSubscriptionsPanelState
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await _guard(() => _host.delete(subscription.subscriptionId));
@@ -733,12 +734,6 @@ class _VideoDownloadSubscriptionsViewState
       (VideoDownloadSubscriptionRow row) => row.enabled,
     );
     final DownloadPageSkin skin = DownloadPageSkin.of(context);
-    final Widget checkIcon = widget.checkingAll
-        ? const SizedBox.square(
-            dimension: 18,
-            child: FushiCircularProgressIndicator.adaptive(strokeWidth: 2),
-          )
-        : const FushiIcon(FushiIcons.refresh, size: 18);
     final VoidCallback? checkAll = anyEnabled && !widget.checkingAll
         ? () => unawaited(widget.onCheckAll())
         : null;
@@ -764,7 +759,8 @@ class _VideoDownloadSubscriptionsViewState
           FushiFilledButton.tonalIcon(
             key: const ValueKey<String>('video-subscription-check-all'),
             onPressed: checkAll,
-            icon: checkIcon,
+            busy: widget.checkingAll,
+            icon: const FushiIcon(FushiIcons.refresh, size: 18),
             label: Text(t.download_subscription_check_all, maxLines: 1),
           ),
           if (widget.onOpenSettings != null)

@@ -144,7 +144,7 @@ void main() {
     timeout: const Timeout(Duration(seconds: 40)),
   );
 
-  // BUG-6881：Emby / UHD 302 签名直链播放途中被 CDN 切断且签名过期（403）——
+  // BUG-6920：Emby / UHD 302 签名直链播放途中被 CDN 切断且签名过期（403）——
   // 中继在播放途中的同一条 HTTP 响应里回源重取新 302 并续齐字节，随包 libmpv 全程
   // 无感播到自然片尾，不触发提前 EOF。
   test(

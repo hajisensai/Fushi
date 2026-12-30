@@ -287,6 +287,7 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (confirmed) await store.discard(row);
   }

@@ -214,7 +214,7 @@ class DownloadTaskDetailView extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.end,
           children: <Widget>[
             Text(
-              showPercent ? '${(progress * 100).round()}%' : card.status,
+              showPercent ? downloadTaskPercentLabel(progress) : card.status,
               key: ValueKey<String>(
                 'download-task-detail-progress-${card.taskId}',
               ),
