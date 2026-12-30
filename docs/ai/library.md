@@ -1,6 +1,6 @@
 # 整理媒体库
 
-导入文件、认准作品、补封面和资料、归合集。**判断由你自己做**：先读整库地图，再一次提交改动，不需要调 API。
+导入文件、认准作品、补封面和资料、归合集。归类用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。
 
 ## 1. 导入
 
@@ -14,6 +14,8 @@ fushi_cli library scan
 长期存放视频或书的文件夹用 `source-add`，以后新文件能扫描进来。同名条目默认跳过，要留副本才加 `--duplicate suffix`。
 
 ## 2. 归合集
+
+用户选 API 时，运行 `library organize` 或 `library curate`，再看结果。下面是你自己做的方法。
 
 **先看整库**，再按类看细节。结果分页，用返回的 `nextOffset` 继续：
 
@@ -48,9 +50,8 @@ fushi_cli library organize-history --json
 - 把预演结果给用户看，同意后再提交。被拒的改动在 `skipped` 里，写着原因。
 - 用户钉住的成员不会被移走，不要想办法绕过。
 - 整份可以一次撤销：`library organize-undo RECORD_ID`。
-- `library organize`、`library curate` 做同样的事，但会调用设置里的 AI 提供商并计费。用户明确要用时才用。
 
-**合集内排序**：`--by ai` 会调用 AI 提供商，规则排不对时由你自己定顺序：
+**合集内排序**：`--by ai` 会调用 AI 提供商，你自己做时，规则排不对就手动定顺序：
 
 ```bash
 fushi_cli collection sort 12 --by title --dry-run

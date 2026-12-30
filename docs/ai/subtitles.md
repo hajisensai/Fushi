@@ -97,7 +97,7 @@ fushi_cli video job JOB_ID --wait
 fushi_cli video subtitle-gen --collection 12 --language ja --no-ai --json
 ```
 
-- 用 `--no-ai`：校对由你自己做（见 [E. 校对](#e-校对)），不需要 API，也不另外计费。
+- 校对用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。这里是你自己做的写法，之后接 [E. 校对](#e-校对)；用户选 API 时，按 E 末尾的命令生成。
 - 提示已有任务在跑时，等那个任务结束，不要取消用户的任务。
 
 **3. 验收**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
@@ -124,7 +124,7 @@ fushi_cli video subs --json
 
 ## E. 校对
 
-识别出来的字幕（`subtitle-gen`、图形字幕识别）要校对。**由你自己或你派的子代理读写字幕文件**，不要去调 API。
+识别出来的字幕（`subtitle-gen`、图形字幕识别）要校对。下面是由你或子代理直接读写字幕文件的方法：
 
 1. **备份**：把 `.srt` 复制一份到视频目录之外再改。
 2. **准备专名表**：导出作品的专名表；没有就从作品资料、已有的其他语言字幕里列出人名、地名和术语。
@@ -145,7 +145,7 @@ fushi_cli video subs --json
 fushi_cli video subtitle-glossary UID --set "D:\work\glossary.json"
 ```
 
-用户明确要用设置里的 AI 提供商时，才去掉 `--no-ai`。它会把识别文本、已有字幕、专名表，可能还有视频画面发给提供商，并按提供商计费；先征得同意再加 `--consent-ai`：
+用户选 API 时，去掉 `--no-ai`。它会把识别文本、已有字幕、专名表，可能还有视频画面发给提供商，并按提供商计费；先征得同意再加 `--consent-ai`：
 
 ```bash
 fushi_cli ai assign subtitleProofread PROVIDER_ID

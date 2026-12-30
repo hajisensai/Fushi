@@ -48,7 +48,7 @@ fushi_cli source dl SOURCE_ID URL --kind manga --chapters 1-10
 - 一个源都没有时，要先装扩展。扩展会执行第三方代码，仓库地址由用户给，安装前说清名字和来源并等用户同意：
 
   ```bash
-  fushi_cli ext ls --available --json
+  fushi_cli ext ls --kind manga --available --json
   fushi_cli ext install EXTENSION_ID --kind manga
   ```
 
