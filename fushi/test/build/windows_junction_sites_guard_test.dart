@@ -48,6 +48,9 @@ const Map<String, String> _windows = <String, String>{
   'packages/fushi_server/lib/src/backup/server_backup.dart':
       '还原整机备份时，备份没跟进去的链接照原样带进新数据（不重建就是还原后少内容）。'
       '`Link.create` 建的是符号链接、不是 junction；建不了就抛错，整次还原撤回',
+  'packages/fushi_core/lib/storage/directory_move.dart':
+      '跨盘搬目录时，调用方要求保留链接（`TreeLinks.copy`，只有服务端还原搬移旧数据用）才照原样'
+      '重建用户自己放在里面的链接。同上：符号链接，建不了就整次搬移抛错、源目录不动',
   'packages/fushi_server/lib/src/backup/server_restore_swap.dart':
       '还原时跨盘搬移旧数据，照原样重建用户自己放在里面的链接。同上：符号链接，建不了就'
       '整次还原撤回',
