@@ -1,4 +1,10 @@
 {
+  "ai.pending.done": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "audiobook.package.import": {
     "empty": "failed",
     "snapshot": "failed",

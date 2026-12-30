@@ -132,6 +132,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name':
       _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate': _Change.newWriteRoute,
+  // 外部 AI 写回标注：`lines` 不再必填（可以只给角色或只收尾），缺参数的 400 不再挡在门前。
+  'PUT /api/admin/tts/studio/books/:key/cast/lines': _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/cast/annotate/cancel':
       _Change.newWriteRoute,
   // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
