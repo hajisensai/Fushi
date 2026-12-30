@@ -7,6 +7,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -27,6 +28,33 @@ class WebDavSyncBackend extends SyncBackend
 
   WebDavOps? _ops;
   String? _username;
+
+  /// 测试注入：替换出站瞬时重试的等待、时钟与重试次数，测试零真实等待（BUG-2169）。
+  @visibleForTesting
+  static SyncRetrySleep? debugRetrySleep;
+
+  @visibleForTesting
+  static DateTime Function()? debugClock;
+
+  @visibleForTesting
+  static int? debugMaxRetryAttempts;
+
+  /// 测试注入：直接装上自定义 [WebDavOps]（传 null 清除）。
+  @visibleForTesting
+  void debugSetOps(WebDavOps? ops) => _ops = ops;
+
+  WebDavOps _createOps({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) => WebDavOps(
+    baseUrl: baseUrl,
+    username: username,
+    password: password,
+    transientRetryMaxAttempts: debugMaxRetryAttempts,
+    retrySleep: debugRetrySleep,
+    clock: debugClock,
+  );
 
   // 路径式后端：folderId 是裸路径前缀，必须以 `/` 结尾（BUG-845）。
   @override
@@ -51,7 +79,7 @@ class WebDavSyncBackend extends SyncBackend
     }
 
     final normalized = WebDavOps.normalizeUrl(url);
-    _ops = WebDavOps(baseUrl: normalized, username: user, password: pass);
+    _ops = _createOps(baseUrl: normalized, username: user, password: pass);
     _username = user;
     // The URL may have changed; drop folder ids cached against the old base
     // URL so we never target the previous server (HBK-AUDIT-158).
@@ -79,7 +107,7 @@ class WebDavSyncBackend extends SyncBackend
     if (url == null || user == null || pass == null) return false;
 
     final normalized = WebDavOps.normalizeUrl(url);
-    _ops = WebDavOps(baseUrl: normalized, username: user, password: pass);
+    _ops = _createOps(baseUrl: normalized, username: user, password: pass);
     _username = user;
     return true;
   }
@@ -195,23 +223,27 @@ class WebDavSyncBackend extends SyncBackend
   }) async {
     final path = '$folderId${Uri.encodeComponent(fileName)}';
     final length = await file.length();
-    final request = await _ops!.buildRequest('PUT', path);
-    request.headers.set('Content-Type', WebDavOps.guessContentType(fileName));
-    request.headers.set('Content-Length', '$length');
-    int bytesUploaded = 0;
-    await request.addStream(
-      file.openRead().map((chunk) {
-        bytesUploaded += chunk.length;
-        onProgress?.call(
-          length > 0 ? bytesUploaded / length : 0,
-          bytesUploaded,
-        );
-        return chunk;
-      }),
-    );
-    final response = await request.close();
-    await response.drain<void>();
-    _ops!.checkStatus(response.statusCode, 'PUT $path');
+    final WebDavOps ops = _ops!;
+    await ops.runWithTransientRetry('PUT $path', () async {
+      final request = await ops.buildRequest('PUT', path);
+      request.headers.set('Content-Type', WebDavOps.guessContentType(fileName));
+      request.headers.set('Content-Length', '$length');
+      int bytesUploaded = 0;
+      await request.addStream(
+        file.openRead().map((chunk) {
+          bytesUploaded += chunk.length;
+          onProgress?.call(
+            length > 0 ? bytesUploaded / length : 0,
+            bytesUploaded,
+          );
+          return chunk;
+        }),
+      );
+      final response = await ops.closeRequest(request);
+      await response.drain<void>();
+      ops.throwIfTransientStatus(response, 'PUT $path');
+      ops.checkStatus(response.statusCode, 'PUT $path');
+    });
   }
 
   @override
@@ -220,16 +252,23 @@ class WebDavSyncBackend extends SyncBackend
     required File destination,
     SyncTransferProgress? onProgress,
   }) async {
-    final request = await _ops!.buildRequest('GET', fileId);
-    final response = await request.close();
-    _ops!.checkStatus(response.statusCode, 'GET $fileId');
+    final WebDavOps ops = _ops!;
+    await ops.runWithTransientRetry('GET $fileId', () async {
+      final request = await ops.buildRequest('GET', fileId);
+      final response = await ops.closeRequest(request);
+      if (response.statusCode >= 400) {
+        await response.drain<void>();
+        ops.throwIfTransientStatus(response, 'GET $fileId');
+        ops.checkStatus(response.statusCode, 'GET $fileId');
+      }
 
-    await writeSyncStreamToFile(
-      source: response,
-      destination: destination,
-      totalBytes: response.contentLength,
-      onProgress: onProgress,
-    );
+      await writeSyncStreamToFile(
+        source: response,
+        destination: destination,
+        totalBytes: response.contentLength,
+        onProgress: onProgress,
+      );
+    });
   }
 
   @override
