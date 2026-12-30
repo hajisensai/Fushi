@@ -521,10 +521,21 @@ class MediaItemActionsHost extends InheritedWidget {
   const MediaItemActionsHost({
     required this.layout,
     required super.child,
+    this.pointer = true,
     super.key,
   });
 
   final MediaItemActionsLayout layout;
+
+  /// [MediaItemActionsLayout.contextMenu] 是鼠标在指针处点开的；false = 长按卡片（触屏、
+  /// 键盘、手柄）：行高按手指来，二级菜单在面板内下钻。
+  final bool pointer;
+
+  static bool pointerOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<MediaItemActionsHost>()
+          ?.pointer ??
+      true;
 
   static MediaItemActionsLayout layoutOf(BuildContext context) =>
       context
@@ -534,7 +545,7 @@ class MediaItemActionsHost extends InheritedWidget {
 
   @override
   bool updateShouldNotify(MediaItemActionsHost oldWidget) =>
-      oldWidget.layout != layout;
+      oldWidget.layout != layout || oldWidget.pointer != pointer;
 }
 
 /// 全应用唯一的条目菜单入口：书 / 漫画 / 有声书 / 视频 / 游戏 / 合集卡的长按、
@@ -563,7 +574,11 @@ Future<T?> showMediaItemActions<T>({
   Widget host(MediaItemActionsLayout layout, Widget child) =>
       LibraryReorderScope(
         onStartReorder: onStartReorder,
-        child: MediaItemActionsHost(layout: layout, child: child),
+        child: MediaItemActionsHost(
+          layout: layout,
+          pointer: globalAnchor != null,
+          child: child,
+        ),
       );
   final RenderRepaintBoundary? card = source ?? activeContextMenuSource;
   if (card != null &&
@@ -881,8 +896,16 @@ class MediaItemDialogFrame extends StatelessWidget {
         return resolve(
           (double? aspect) => FushiSkinSwitch(
             apple: (_) => _AppleItemMenu(frame: this, aspect: aspect),
-            material: (_) =>
-                _ItemMenuPanel(frame: this, aspect: aspect, flyout: true),
+            material: (_) => _ItemMenuPanel(
+              frame: this,
+              aspect: aspect,
+              // 旁边放不下二级菜单（手机、窄窗口）时同样在面板内下钻，不压住主菜单。
+              flyout:
+                  MediaItemActionsHost.pointerOf(context) &&
+                  MediaQuery.sizeOf(context).width >=
+                      _ItemMenuPanel.flyoutMinWidth,
+              floating: true,
+            ),
           ),
         );
       case MediaItemActionsLayout.sheet:
@@ -891,7 +914,12 @@ class MediaItemDialogFrame extends StatelessWidget {
           (double? aspect) => SafeArea(
             top: false,
             child: SingleChildScrollView(
-              child: _ItemMenuPanel(frame: this, aspect: aspect, flyout: false),
+              child: _ItemMenuPanel(
+                frame: this,
+                aspect: aspect,
+                flyout: false,
+                floating: false,
+              ),
             ),
           ),
         );
@@ -1891,7 +1919,7 @@ class _MenuDivider extends StatelessWidget {
   }
 }
 
-/// 右键菜单的一行：MD3 行高 40、圆角 12、悬停 / 聚焦铺 secondaryContainer；
+/// 右键菜单的一行：MD3 行高 40（手指点的 48，[_ItemMenuDensity]）、圆角 12、悬停 / 聚焦铺 secondaryContainer；
 /// Apple 走库的菜单行（[fushiGlassMenuRow]）。
 /// 右键菜单里此刻不可用的删除类动作：灰掉、不可点、不进焦点链，第二行写明原因
 /// （[DialogDangerAction.disabledReason]）。两套设计系统共用——灰色语义一致。
@@ -1911,7 +1939,7 @@ class _ContextMenuDisabledRow extends StatelessWidget {
       hint: action.disabledReason,
       excludeSemantics: true,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 40),
+        constraints: BoxConstraints(minHeight: _ItemMenuDensity.rowOf(context)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
@@ -2016,7 +2044,9 @@ class _ContextMenuRow extends StatelessWidget {
         hoverColor: scheme.secondaryContainer,
         focusColor: scheme.secondaryContainer,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
+          constraints: BoxConstraints(
+            minHeight: _ItemMenuDensity.rowOf(context),
+          ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(

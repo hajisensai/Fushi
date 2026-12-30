@@ -15,9 +15,14 @@ import '../helpers/shortcut_scope.dart';
 void main() {
   const Key card = ValueKey<String>('card');
 
-  Future<void> pump(WidgetTester tester, Alignment at) async {
+  Future<void> pump(
+    WidgetTester tester,
+    Alignment at, {
+    Size screen = const Size(1000, 800),
+    List<DialogListAction> more = const <DialogListAction>[],
+  }) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1000, 800);
+    tester.view.physicalSize = screen;
     addTearDown(tester.view.reset);
     void open(BuildContext context) => showMediaItemActions<void>(
       context: context,
@@ -31,6 +36,7 @@ void main() {
             slot: ItemMenuSlot.organize,
             onPressed: () {},
           ),
+          ...more,
         ],
       ),
     );
@@ -97,6 +103,60 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(MediaItemDialogFrame), findsNothing);
       }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final bool secondary in <bool>[false, true]) {
+    testWidgets('手机宽度：${secondary ? '右键' : '长按'}后「更多」在面板内下钻，不压住主菜单与卡片', (
+      WidgetTester tester,
+    ) async {
+      const Size screen = Size(390, 844);
+      await pump(
+        tester,
+        Alignment.topCenter,
+        screen: screen,
+        more: <DialogListAction>[
+          for (final String label in <String>['Export', 'Reset'])
+            DialogListAction(
+              label: label,
+              icon: FushiIcons.edit,
+              slot: ItemMenuSlot.more,
+              onPressed: () {},
+            ),
+        ],
+      );
+      final Rect cardRect = tester.getRect(find.byKey(card));
+      if (secondary) {
+        await tester.tap(find.byKey(card), buttons: kSecondaryMouseButton);
+      } else {
+        await tester.longPress(find.byKey(card));
+      }
+      await tester.pumpAndSettle();
+      Rect rowOf(String label) => tester.getRect(
+        find
+            .ancestor(of: find.text(label), matching: find.byType(InkWell))
+            .first,
+      );
+      expect(rowOf('Rename').height, greaterThanOrEqualTo(48));
+      await tester.tap(find.byKey(const ValueKey<String>('item_menu_more')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(ValueKey<String>('item_menu_submenu_${t.item_menu_more}')),
+        findsNothing,
+      );
+      // 主菜单让位给这一页，不是叠在它上面。
+      expect(find.text('Rename'), findsNothing);
+      expect(rowOf('Export').height, greaterThanOrEqualTo(48));
+      final Rect menu = tester.getRect(find.byType(MediaItemDialogFrame));
+      expect(
+        (Offset.zero & screen).expandToInclude(menu),
+        Offset.zero & screen,
+      );
+      expect(menu.overlaps(cardRect), isFalse);
+      await tester.tap(find.byKey(const ValueKey<String>('item_menu_back')));
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
