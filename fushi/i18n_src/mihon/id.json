@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "Ekstensi Mihon tidak tersedia di platform ini.",
   "mihon_signer_fingerprint": "SHA-256 penanda tangan",
   "mihon_signer_trust_title": "Percayai penanda tangan ekstensi?",
-  "mihon_source_browse_mokuro": "Katalog Mokuro bawaan",
+  "mihon_source_browse_mokuro": "Katalog Mokuro",
   "mihon_source_clear_data": "Hapus data sumber",
   "mihon_source_clear_data_hint": "Menghapus preferensi dan cookie sumber ini. Ekstensi yang terinstal dipertahankan.",
   "mihon_source_empty": "Tidak ada sumber manga yang aktif. Instal dan aktifkan ekstensi terlebih dahulu.",

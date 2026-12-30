@@ -39,7 +39,7 @@ DiscoveryResourceItem _item({
   DiscoveryMediaKind kind = DiscoveryMediaKind.game,
   String? coverUrl,
 }) => DiscoveryResourceItem(
-  sourceId: 'shinnku',
+  sourceId: 'alist-demo',
   title: title,
   id: title,
   kind: kind,

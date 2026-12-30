@@ -63,7 +63,7 @@ part 'apple/apple_manga_discovery.part.dart';
 /// 页头下面一行是与书 / galgame 发现页同形的 [DiscoveryHeaderControls]（来源筛选
 /// 下拉 + 搜索框），正文**只由用户自己启用的来源**构成：
 ///
-/// 1. 「浏览来源」快捷条（[MangaSourceCatalogSection]）：内置 mokuro.moe 目录 +
+/// 1. 「浏览来源」快捷条（[MangaSourceCatalogSection]）：用户填了地址的 Mokuro 目录 +
 ///    已启用 Mihon 在线源 + OPDS 服务器，一源一枚磁贴，点进
 ///    各自的目录页；
 /// 2. 每个已启用在线源的「热门」横滑行（[MangaDiscoverySourceRow]），行头带

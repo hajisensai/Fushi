@@ -4,8 +4,7 @@ import 'package:fushi/src/media/manga/web/web_comic_scanner.dart';
 import 'package:fushi/src/media/manga/web/web_comic_site_rule.dart';
 import 'package:fushi/src/web_browser/features/open_in_fushi/web_page_content.dart';
 
-/// 页面侧判据最多等多久（站点数据常是页面加载完后才异步到，如 hitomi 阅读页的
-/// `galleryinfo`）。与 ComicRead 站点适配 `isMangaPage` 的等待上限同量级。
+/// 页面侧判据最多等多久（站点数据常是页面加载完后才异步到）。与 ComicRead 站点适配 `isMangaPage` 的等待上限同量级。
 const Duration kWebComicDetectBudget = Duration(seconds: 5);
 
 /// 两次检查之间的间隔。

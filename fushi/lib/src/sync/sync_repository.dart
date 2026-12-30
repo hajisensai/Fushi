@@ -2962,8 +2962,7 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.localCredential,
       kind: PrefKind.setting,
     ),
-    // 旧内置 BT 站迁移的已跑标记：描述本安装的一次性判定，随备份漂到新装设备会让
-    // 新设备跳过判定、漂回老设备会让它重跑，都不对。
+    // 旧内置 BT 站迁移的已跑标记（冻结，迁移已删）：只描述旧安装，不带到别的设备。
     PrefKey.untyped(
       kBtSitesLegacyMigrationPref,
       policy: PrefPolicy.local,

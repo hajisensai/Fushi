@@ -31,23 +31,44 @@ class _FakeDetectController implements InAppWebViewController {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-WebComicScanResult _hitomiScan(String url) => WebComicScanResult(
+/// 一条用全 `detect` / `chapterKeyPattern` / `script` 取图的示例规则：随包规则表目前没有
+/// 站点用到这三样，机制靠它测。
+const String _kGalleryRules = r'''
+{"rules": [
+    {
+      "id": "gallery",
+      "name": "Gallery",
+      "hosts": [
+        "gallery.test"
+      ],
+      "chapterUrlPattern": "^/(?:reader|doujinshi|manga|artistcg|gamecg|imageset)/(?:[^/?#]*-)?(?<id>\\d+)\\.html$",
+      "seriesKeyPattern": "(\\d+)\\.html(?:[?#]|$)",
+      "chapterKeyPattern": "(\\d+)\\.html(?:[?#]|$)",
+      "detect": "var g = window.galleryinfo;\nreturn !!(g && Array.isArray(g.files) && g.files.length > 0 && g.type !== 'anime');",
+      "images": {
+        "mode": "script",
+        "code": "for (var i = 0; i < 30 && !(window.galleryinfo && Array.isArray(window.galleryinfo.files)); i++) {\n  await new Promise(function (r) { setTimeout(r, 200); });\n}\nvar g = window.galleryinfo;\nif (!g || !Array.isArray(g.files) || g.type === 'anime' || typeof window.url_from_url_from_hash !== 'function') return [];\nreturn g.files.map(function (f) { return window.url_from_url_from_hash(g.id, f, 'webp'); });"
+      },
+      "referer": "origin",
+      "verified": false
+    }
+]}''';
+
+WebComicScanResult _galleryScan(String url) => WebComicScanResult(
   pageUrl: Uri.parse(url).removeFragment(),
   title: 'Gallery 42',
   images: const <WebComicScannedImage>[
     WebComicScannedImage(url: 'https://w1.example/42/aa.webp'),
   ],
-  ruleId: 'hitomi',
+  ruleId: 'gallery',
 );
 
-/// 拍板台 PWWovB_nw2：内置浏览器打开 hitomi 的画廊页 / 阅读页认不出漫画。照 ComicRead 的
-/// hitomi 站点适配：页面数据 `galleryinfo.files`（非 anime）判定漫画页，页图用站点自己的
+/// 拍板台 PWWovB_nw2：内置浏览器打开画廊站的画廊页 / 阅读页认不出漫画。照 ComicRead 的
+/// 站点适配：页面数据 `galleryinfo.files`（非 anime）判定漫画页，页图用站点自己的
 /// `url_from_url_from_hash(id, file, 'webp')` 拼。
 void main() {
-  final WebComicRuleSet rules = WebComicRuleSet.parse(
-    File('assets/web_comic/site_rules.json').readAsStringSync(),
-  );
-  final WebComicSiteRule hitomi = rules.byId('hitomi')!;
+  final WebComicRuleSet rules = WebComicRuleSet.parse(_kGalleryRules);
+  final WebComicSiteRule gallery = rules.byId('gallery')!;
 
   /// 在 node 里跑一段 JS（[prelude] 布置假页面），脚本最后打印的 JSON 为结果。
   Future<Object?> runNode(String source) async {
@@ -64,30 +85,30 @@ void main() {
     }
   }
 
-  /// 跑 hitomi 规则的 detect（经真实的限时轮询包装）。
+  /// 跑 示例规则的 detect（经真实的限时轮询包装）。
   Future<Object?> detect(String prelude) => runNode('''
 global.window = global;
 $prelude
 (async function () {
-${webComicDetectFunctionBody(hitomi.detect!, budget: const Duration(milliseconds: 800), interval: const Duration(milliseconds: 50))}
+${webComicDetectFunctionBody(gallery.detect!, budget: const Duration(milliseconds: 800), interval: const Duration(milliseconds: 50))}
 })().then(function (v) { console.log(JSON.stringify(v)); });
 ''');
 
-  group('hitomi 站点规则', () {
+  group('画廊站点规则', () {
     test('画廊页（含 imageset）与阅读页都命中，动画页 / 列表页 / 首页不命中', () {
       for (final String url in <String>[
-        'https://hitomi.la/imageset/%E9%80%9A%E5%85%B3-%E4%B8%AD%E6%96%87-4333260.html#1',
-        'https://hitomi.la/doujinshi/some-title-japanese-4333260.html',
-        'https://hitomi.la/manga/x-123.html',
-        'https://hitomi.la/reader/4333260.html#3',
+        'https://gallery.test/imageset/%E9%80%9A%E5%85%B3-%E4%B8%AD%E6%96%87-4333260.html#1',
+        'https://gallery.test/doujinshi/some-title-japanese-4333260.html',
+        'https://gallery.test/manga/x-123.html',
+        'https://gallery.test/reader/4333260.html#3',
       ]) {
-        expect(rules.matchChapter(Uri.parse(url))?.id, 'hitomi', reason: url);
+        expect(rules.matchChapter(Uri.parse(url))?.id, 'gallery', reason: url);
       }
       for (final String url in <String>[
-        'https://hitomi.la/anime/x-4333260.html',
-        'https://hitomi.la/type/imageset-all.html',
-        'https://hitomi.la/tag/female%3Aponytail-all.html',
-        'https://hitomi.la/',
+        'https://gallery.test/anime/x-4333260.html',
+        'https://gallery.test/type/imageset-all.html',
+        'https://gallery.test/tag/female%3Aponytail-all.html',
+        'https://gallery.test/',
       ]) {
         expect(rules.matchChapter(Uri.parse(url)), isNull, reason: url);
       }
@@ -95,53 +116,53 @@ ${webComicDetectFunctionBody(hitomi.detect!, budget: const Duration(milliseconds
 
     test('画廊页与阅读页是同一本（作品身份只认画廊 id）', () {
       expect(
-        hitomi.seriesKeyOf(
+        gallery.seriesKeyOf(
           Uri.parse(
-            'https://hitomi.la/imageset/t-%E4%B8%AD%E6%96%87-42.html#1',
+            'https://gallery.test/imageset/t-%E4%B8%AD%E6%96%87-42.html#1',
           ),
         ),
-        'hitomi.la/42',
+        'gallery.test/42',
       );
       expect(
-        hitomi.seriesKeyOf(Uri.parse('https://hitomi.la/reader/42.html#7')),
-        'hitomi.la/42',
+        gallery.seriesKeyOf(Uri.parse('https://gallery.test/reader/42.html#7')),
+        'gallery.test/42',
       );
     });
 
     test('画廊页与阅读页是同一章：先后从两个入口入库只留一个章节', () {
-      const String gallery =
-          'https://hitomi.la/doujinshi/some-title-japanese-42.html';
-      const String reader = 'https://hitomi.la/reader/42.html#3';
-      expect(hitomi.chapterKeyOf(Uri.parse(gallery)), 'hitomi.la/42');
-      expect(hitomi.chapterKeyOf(Uri.parse(reader)), 'hitomi.la/42');
+      const String galleryPage =
+          'https://gallery.test/doujinshi/some-title-japanese-42.html';
+      const String reader = 'https://gallery.test/reader/42.html#3';
+      expect(gallery.chapterKeyOf(Uri.parse(galleryPage)), 'gallery.test/42');
+      expect(gallery.chapterKeyOf(Uri.parse(reader)), 'gallery.test/42');
       expect(
-        webComicChapterKey(Uri.parse(reader), rule: hitomi),
-        webComicChapterKey(Uri.parse(gallery), rule: hitomi),
+        webComicChapterKey(Uri.parse(reader), rule: gallery),
+        webComicChapterKey(Uri.parse(galleryPage), rule: gallery),
       );
 
       OnlineMangaLibraryEntry entryOf(String url) => webComicEntryFromScan(
-        _hitomiScan(url),
-        rule: hitomi,
+        _galleryScan(url),
+        rule: gallery,
         nowMs: 1000,
         nextLabel: 'next',
         prevLabel: 'prev',
       );
-      final OnlineMangaLibraryEntry first = entryOf(gallery);
+      final OnlineMangaLibraryEntry first = entryOf(galleryPage);
       final OnlineMangaLibraryEntry second = entryOf(reader);
       expect(second.series.key, first.series.key);
       final List<OnlineMangaChapter> merged = mergeWebComicChapters(
         first.chapters,
         second.chapters,
         currentKey: webComicChapterKey(
-          _hitomiScan(reader).pageUrl,
-          rule: hitomi,
+          _galleryScan(reader).pageUrl,
+          rule: gallery,
         ),
       );
       expect(merged, hasLength(1));
       // 就地换成最近一次扫到的（地址跟着最近的入口走，扫图仍可用）。
       expect(
         WebComicChapterData.fromRaw(merged.single.raw)!.url.toString(),
-        'https://hitomi.la/reader/42.html',
+        'https://gallery.test/reader/42.html',
       );
     });
 
@@ -168,9 +189,9 @@ ${webComicDetectFunctionBody(hitomi.detect!, budget: const Duration(milliseconds
     });
 
     test('页图取自站点自己的 URL 构造（ComicRead 同款），带站点 Referer', () async {
-      expect(hitomi.referer, WebComicRefererMode.origin);
-      expect(hitomi.images, isA<WebComicScriptImageSource>());
-      final String code = (hitomi.images as WebComicScriptImageSource).code;
+      expect(gallery.referer, WebComicRefererMode.origin);
+      expect(gallery.images, isA<WebComicScriptImageSource>());
+      final String code = (gallery.images as WebComicScriptImageSource).code;
       final Object? urls = await runNode('''
 global.window = global;
 var galleryinfo = {id: 42, type: 'imageset', files: [{hash: 'aa'}, {hash: 'bb'}]};

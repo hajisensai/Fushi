@@ -2,8 +2,7 @@
 /// `/api/fs/search`（关键词搜索，站点开了索引才可用）、`/api/fs/get`
 /// （下载时延迟取 `raw_url` 直链——签名临期，列表阶段取了也会过期）。
 ///
-/// 一个实例 = 一个 AList 站；内置 alist.erogame.space，用户加任意站 = 再
-/// 注册一个实例。匿名访问；站点要求登录时可给 [username]/[password]，
+/// 一个实例 = 一个 AList 站，全部由用户自己添加（不内置任何站）。匿名访问；站点要求登录时可给 [username]/[password]，
 /// 首次请求前换 token（`/api/auth/login`），token 失效重登一次。
 library;
 
@@ -17,8 +16,7 @@ import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
-/// 用户自配站点的源 id 前缀（内置站是 `alist-erogame`，同前缀不同 id 空间：
-/// 自配 id 由 UI 生成为 `site-<微秒>`，不会与内置站撞名）。
+/// 用户自配站点的源 id 前缀（自配 id 由 UI 生成为 `site-<微秒>`）。
 const String kAListSourceIdPrefix = 'alist-';
 
 String alistSourceIdFor(String configId) => '$kAListSourceIdPrefix$configId';
@@ -81,7 +79,7 @@ class AListDiscoverySource extends MediaDiscoverySource {
   /// search 结果路径相对 `fs/list` 命名空间多出来的前缀，已归一：无前缀时为空串。
   ///
   /// BUG-1771：AList 的 `/api/fs/search` 返回的 `parent` 在**用户根命名空间**里
-  /// （erogame.space 的 guest 是 `/guest`），而 `/api/fs/list` 与 `/api/fs/get`
+  /// （有的站 guest 是 `/guest`），而 `/api/fs/list` 与 `/api/fs/get`
   /// 收的是**相对该根**的路径。原样把 search 的 `parent` 当路径用，站点对每一条
   /// 都回 `object not found` —— 搜索结果里的目录一个都打不开、文件一个都下不了。
   /// 实测：`/guest/其他/…/Leaf/WHITE ALBUM2` → 500 object not found；
@@ -200,7 +198,7 @@ class AListDiscoverySource extends MediaDiscoverySource {
   /// search 的 `parent` 里，它**之前**的那一段就是前缀。例如根是 `[其他, 年份合集]`、
   /// parent 是 `/guest/其他/…`，`其他` 落在第 2 段，于是前缀 = `/guest`。
   ///
-  /// 为什么不问 `/api/me`（它直接给 `base_path`）：本机实测 alist.erogame.space 的
+  /// 为什么不问 `/api/me`（它直接给 `base_path`）：本机实测某站的
   /// `/api/me` **直连 3/3 连接超时**，而同一时刻 `fs/list` / `fs/search` /
   /// `/api/public/settings` / 首页都正常。拿一个可能连不上的端点当前置依赖，
   /// 结果是每次首搜先白等一个连接超时，然后照样拿不到前缀——比不做还差。

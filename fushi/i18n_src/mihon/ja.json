@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "このプラットフォームではMihon拡張機能は利用できません。",
   "mihon_signer_fingerprint": "署名者 SHA-256",
   "mihon_signer_trust_title": "拡張機能の署名者を信頼しますか？",
-  "mihon_source_browse_mokuro": "内蔵Mokuroカタログ",
+  "mihon_source_browse_mokuro": "Mokuroカタログ",
   "mihon_source_clear_data": "ソースデータをクリア",
   "mihon_source_clear_data_hint": "このソースの設定とCookieをクリアします。インストール済みの拡張機能は保持されます。",
   "mihon_source_empty": "有効なマンガソースがありません。先に拡張機能をインストールして有効にしてください。",

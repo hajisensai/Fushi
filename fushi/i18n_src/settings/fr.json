@@ -162,7 +162,7 @@
   "settings_lookup_summary": "Dictionnaires, méthodes de recherche, affichage des entrées et fenêtre contextuelle",
   "settings_lookup_swipe_to_close_hint": "Balayer horizontalement la fenêtre contextuelle pour la fermer",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "Adresse d'index du dépôt d'extensions de manga",
+  "settings_manga_online_base_url_subtitle": "Adresse du site de catalogue Mokuro que vous utilisez. Laissez vide pour masquer le catalogue.",
   "settings_manga_panel_model_title": "Modèle de cases",
   "settings_media_lock_passcode": "Code de déverrouillage",
   "settings_media_lock_passcode_hint": "Définir ou modifier le code pour afficher les titres verrouillés. Le modifier demande d'abord une vérification.",

@@ -1,7 +1,7 @@
 /// 漫画发现页的「可浏览来源」一节 + 它的数据快照。
 ///
 /// 这一节是此前独立存在的「浏览」视图（`manga_browse_page.dart`）的全部内容：
-/// 内置 mokuro.moe 目录 + 已启用 Mihon 在线源 + OPDS 服务器，各自一张卡片、
+/// Mokuro 目录 + 已启用 Mihon 在线源 + OPDS 服务器，各自一张卡片、
 /// 点进各自的浏览页。两个 tab 的文案被改成同一个「发现」之后
 /// （`library_view_discover` 与 `library_view_browse` 在漫画库同时挂着），用户点
 /// 哪个都分不清；能力合进发现页，冗余 tab 删掉（BUG-1710）。
@@ -39,14 +39,14 @@ class MangaSourceCatalog {
     this.opdsServers = const <OpdsServerConfig>[],
   });
 
-  /// 内置 mokuro.moe 目录的来源 id。
+  /// Mokuro 目录的来源 id。
   static const String mokuroSourceId = 'mokuro';
 
   /// Mihon 在线源的来源 id（与 `mihonDiscoverySourceFeeds` 生成的 feed id 同式）。
   static String mihonSourceId(MangaOnlineSourceRow source) =>
       'mihon:${source.extensionPackage}:${source.sourceId}';
 
-  /// 内置 mokuro.moe 目录是否参与浏览（「来源」视图里的开关）。
+  /// Mokuro 目录是否参与浏览（「来源」视图里的开关）。
   final bool mokuroEnabled;
 
   /// 已启用、且提供它的扩展也启用的 Mihon 在线源。
@@ -89,7 +89,7 @@ class MangaSourceCatalog {
         MangaCatalogSourceEntry(
           id: mokuroSourceId,
           name: t.mihon_source_browse_mokuro,
-          chips: <String>['mokuro.moe', t.discovery_source_chip_preset],
+          chips: <String>[t.discovery_source_chip_user_added],
           pinned: false,
           kind: MangaCatalogSourceKind.mokuro,
         ),

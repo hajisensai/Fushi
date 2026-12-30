@@ -46,7 +46,7 @@ class WebComicSiteRule {
   final String? seriesKeyPattern;
 
   /// 从**完整 URL** 推出章节身份的正则（第一个捕获组）；null / 不命中 = 以去掉
-  /// fragment 的章节 URL 当章节身份。同一章有多种入口地址的站要写（如 hitomi 的画廊页
+  /// fragment 的章节 URL 当章节身份。同一章有多种入口地址的站要写（如某站的画廊页
   /// `/doujinshi/<title>-<id>.html` 与阅读页 `/reader/<id>.html` 是同一本），否则从
   /// 两个入口各入库一次会在同一作品下变成两个同图的章节。
   final String? chapterKeyPattern;

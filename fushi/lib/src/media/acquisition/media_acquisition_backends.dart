@@ -95,10 +95,7 @@ class DiscoveryAcquisitionBackend implements MediaAcquisitionBackend {
     for (final DiscoveryMediaKind kind in kinds) {
       final DiscoveryAggregateResult result;
       try {
-        result = await service.load(
-          DiscoveryRequest(kind: kind, query: query),
-          disabledSourceIds: appModel.discoveryHost.discoveryDisabledSourceIds,
-        );
+        result = await service.load(DiscoveryRequest(kind: kind, query: query));
       } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
           'MediaAcquisition.discovery',

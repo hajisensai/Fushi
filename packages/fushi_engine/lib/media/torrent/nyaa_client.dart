@@ -17,8 +17,8 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// nyaa 扩展字段命名空间的固定路径。上游 nyaa 软件把命名空间拼成
 /// `<站点 origin>/xmlns/nyaa`（`url_for('main.home', _external=True)`），
-/// 所以 nyaa.si / sukebei.nyaa.si / 各镜像的 host 各不相同，只有路径恒定；
-/// 硬编码 `https://nyaa.si/xmlns/nyaa` 会把 sukebei 每条 item 判成
+/// 所以 nyaa.si / 其子站 / 各镜像的 host 各不相同，只有路径恒定；
+/// 硬编码 `https://nyaa.si/xmlns/nyaa` 会把其它站的每条 item 判成
 /// invalidNamespace（BUG-1946）。
 const String _nyaaNamespacePath = '/xmlns/nyaa';
 

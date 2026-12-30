@@ -4,7 +4,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/manga_online_defaults.dart';
-import 'package:fushi/src/restricted/mihon_feature.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -61,9 +60,6 @@ SettingsDestination buildOcrSettingsPage(SettingsDestinationId owner) {
   );
 }
 
-String get _defaultCatalogBaseUrl =>
-    mihonFeature.orNull?.defaultMangaCatalogBaseUrl ?? '';
-
 /// Online catalog connectivity is separate from local OCR configuration.
 SettingsSection buildMangaCatalogSection() {
   return SettingsSection(
@@ -74,8 +70,8 @@ SettingsSection buildMangaCatalogSection() {
     summaryBuilder: (SettingsContext c) =>
         settingsSectionModifiedSummary(buildMangaCatalogSection(), c),
     items: <SettingsItem>[
-      // 漫画「在线目录」站点根 URL（O1 mokuro.moe 目录源）。空串/尾斜杠由
-      // MokuroMoeClient 的 normalizeMokuroMoeBaseUrl 归一回默认站点，故这里
+      // 漫画「在线目录」站点根 URL（Mokuro Bunko 站）。不带默认地址：空 = 没配，
+      // 漫画来源里不出现这一行。尾斜杠由 normalizeMokuroMoeBaseUrl 归一，这里
       // 只 trim 存原值、不做格式校验。
       SettingsTextItem(
         id: 'manga.online_catalog_base_url',
@@ -83,14 +79,8 @@ SettingsSection buildMangaCatalogSection() {
         subtitle: t.settings_manga_online_base_url_subtitle,
         icon: FushiIcons.cloud,
         keyboardType: TextInputType.url,
-        placeholder: _defaultCatalogBaseUrl,
-        value: (SettingsContext settingsContext) => switch (settingsContext
-            .appModel
-            .prefsRepo
-            .mangaOnlineCatalogBaseUrl) {
-          '' => _defaultCatalogBaseUrl,
-          final String url => url,
-        },
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.mangaOnlineCatalogBaseUrl,
         onChanged: (SettingsContext settingsContext, String value) =>
             settingsContext.appModel.prefsRepo.setMangaOnlineCatalogBaseUrl(
               value.trim(),

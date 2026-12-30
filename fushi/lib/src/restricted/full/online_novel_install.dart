@@ -42,9 +42,6 @@ class _LnReaderFeature implements OnlineNovelFeature {
   const _LnReaderFeature();
 
   @override
-  String get legacyBuiltinStoreUrl => kLnReaderLegacyOfficialStoreUrl;
-
-  @override
   OnlineNovelHost createHost({
     required FushiDatabase database,
     required Directory rootDirectory,

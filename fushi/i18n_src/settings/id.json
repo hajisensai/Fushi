@@ -162,7 +162,7 @@
   "settings_lookup_summary": "Kamus, metode pencarian, tampilan entri, dan popup",
   "settings_lookup_swipe_to_close_hint": "Geser horizontal pada popup untuk menutupnya",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "Alamat indeks repositori ekstensi manga",
+  "settings_manga_online_base_url_subtitle": "Alamat situs katalog Mokuro yang Anda gunakan. Kosongkan untuk menyembunyikan katalog.",
   "settings_manga_panel_model_title": "Model panel",
   "settings_media_lock_passcode": "Kode sandi buka kunci",
   "settings_media_lock_passcode_hint": "Atur atau ubah kode sandi untuk menampilkan judul yang dikunci. Mengubahnya akan meminta verifikasi terlebih dahulu.",

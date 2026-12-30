@@ -270,16 +270,16 @@ void main() {
           Column(
             children: <Widget>[
               DiscoverySourceColorsBuilder(
-                sourceId: 'erogame',
-                name: 'erogame.space',
+                sourceId: 'games',
+                name: 'games.example',
                 builder: (BuildContext context, FushiCoverBlockColors colors) {
                   blockGlyph = colors.onContainer;
                   return const SizedBox.shrink();
                 },
               ),
               DiscoverySourceColorsBuilder(
-                sourceId: 'erogame',
-                name: 'erogame.space',
+                sourceId: 'games',
+                name: 'games.example',
                 builder: (BuildContext context, FushiCoverBlockColors colors) {
                   rowGlyph = colors.onContainer;
                   return const SizedBox.shrink();
@@ -301,8 +301,8 @@ void main() {
           width: 300,
           child: DiscoverySourceBlock(
             key: const ValueKey<String>('block'),
-            sourceId: 'shinnku',
-            name: 'Shinnku',
+            sourceId: 'fuzzy',
+            name: 'Fuzzy',
             chips: const <String>['Search only'],
             onTap: () => opened++,
           ),

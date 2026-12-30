@@ -22,9 +22,6 @@ final RestrictedSlot<OnlineNovelFeature> onlineNovelFeature =
 /// 要读 AppModel 的两处另立槽（`online_novel_acquisition_feature.dart`、
 /// `online_novel_ops_feature.dart`）：本文件被 AppModel 直接依赖，不能反向 import 它。
 abstract interface class OnlineNovelFeature {
-  /// 旧版（v182 以前）内置过的插件仓库地址，只给旧状态导入用。
-  String get legacyBuiltinStoreUrl;
-
   /// 建宿主并在后台开始初始化。[ensureImported] 跑旧状态导入（失败抛）。
   OnlineNovelHost createHost({
     required FushiDatabase database,

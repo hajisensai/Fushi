@@ -73,7 +73,7 @@ void main() {
   });
 
   // BUG-1771：AList 的 `fs/search` 在**用户根命名空间**里返回 `parent`
-  // （erogame.space 的 guest 是 `/guest`），而 `fs/list` / `fs/get` 收的是**相对
+  // （有的站 的 guest 是 `/guest`），而 `fs/list` / `fs/get` 收的是**相对
   // 该根**的路径。原样拿来用，站点对搜索结果里的每个目录和每个文件都回
   // `object not found`：目录一个都打不开、文件一个都下不了。
   //

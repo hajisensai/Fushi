@@ -140,13 +140,12 @@ void main() {
     );
   });
 
-  test('base URL 归一：尾斜杠去除、空串回退默认站点', () {
+  test('base URL 归一：尾斜杠去除、空串仍是空（不带默认站点）', () {
     expect(
       MokuroMoeClient(baseUrl: 'https://example.com///').baseUrl,
       'https://example.com',
     );
-    expect(MokuroMoeClient(baseUrl: '   ').baseUrl, kMokuroMoeDefaultBaseUrl);
-    expect(MokuroMoeClient().baseUrl, kMokuroMoeDefaultBaseUrl);
-    expect(normalizeMokuroMoeBaseUrl(''), kMokuroMoeDefaultBaseUrl);
+    expect(MokuroMoeClient(baseUrl: '   ').baseUrl, isEmpty);
+    expect(normalizeMokuroMoeBaseUrl(''), isEmpty);
   });
 }

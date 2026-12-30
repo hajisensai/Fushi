@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "Tiện ích Mihon không khả dụng trên nền tảng này.",
   "mihon_signer_fingerprint": "SHA-256 nhà phát hành",
   "mihon_signer_trust_title": "Tin tưởng nhà phát hành tiện ích?",
-  "mihon_source_browse_mokuro": "Danh mục Mokuro tích hợp",
+  "mihon_source_browse_mokuro": "Danh mục Mokuro",
   "mihon_source_clear_data": "Xóa dữ liệu nguồn",
   "mihon_source_clear_data_hint": "Xóa cài đặt và cookie của nguồn này. Tiện ích đã cài đặt vẫn được giữ lại.",
   "mihon_source_empty": "Không có nguồn truyện tranh nào. Hãy cài đặt và bật tiện ích trước.",

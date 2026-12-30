@@ -1546,13 +1546,13 @@ class MangaDownloadService {
     final MokuroVolumeDownloaderFactory? factory = _mokuroDownloader;
     if (factory == null) {
       throw const MangaDownloadPreconditionFailed(
-        'No mokuro.moe downloader is wired into this service',
+        'No Mokuro downloader is wired into this service',
       );
     }
     final String? seriesName = mokuroMoeSeriesNameOf(job.bookKey);
     if (seriesName == null) {
       throw MangaDownloadPreconditionFailed(
-        'Not a mokuro.moe task: ${job.bookKey}',
+        'Not a Mokuro volume task: ${job.bookKey}',
       );
     }
     final _CancelToken token = active.token;

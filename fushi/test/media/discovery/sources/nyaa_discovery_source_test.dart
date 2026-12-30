@@ -153,15 +153,15 @@ void main() {
     expect(item.category, '3_1', reason: '分类 id 照样透传');
   });
 
-  test('BUG-1946：Sukebei 源按站点 baseUrl 解析详情页链接', () async {
+  test('BUG-1946：镜像站源按站点 baseUrl 解析详情页链接', () async {
     Uri? captured;
     final NyaaDiscoverySource source = NyaaDiscoverySource(
-      id: 'sukebei',
-      displayName: 'Sukebei',
+      id: 'mirror',
+      displayName: 'Mirror',
       categoryByKind: const <DiscoveryMediaKind, String>{
         DiscoveryMediaKind.game: '1_3',
       },
-      client: _client(baseUrl: 'https://sukebei.nyaa.si', (
+      client: _client(baseUrl: 'https://mirror.example', (
         http.Request request,
       ) async {
         captured = request.url;
@@ -190,15 +190,15 @@ void main() {
       const DiscoveryRequest(kind: DiscoveryMediaKind.game, query: '魔族'),
     );
 
-    expect(captured!.host, 'sukebei.nyaa.si');
+    expect(captured!.host, 'mirror.example');
     expect(captured!.queryParameters['c'], '1_3');
     expect(result.failures, isEmpty);
     final DiscoveryResultPage page = result.items.single;
     final DiscoveryResourceItem item =
         page.entries.single as DiscoveryResourceItem;
-    expect(item.sourceId, 'sukebei');
+    expect(item.sourceId, 'mirror');
     expect(item.title, '[260826][天粋球児] 魔族ギルド 魔王の采配SLG [RJ01704616]');
-    expect(item.detailUrl, 'https://sukebei.nyaa.si/view/4697046');
+    expect(item.detailUrl, 'https://mirror.example/view/4697046');
     expect(
       (item.payload! as DiscoveryTorrentPayload).magnetUri,
       contains('xt=urn:btih:b5e79758ededc8b0084b5dff18c87bcf49397384'),

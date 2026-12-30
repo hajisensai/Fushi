@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "ส่วนขยาย Mihon ไม่พร้อมใช้งานบนแพลตฟอร์มนี้",
   "mihon_signer_fingerprint": "ลายนิ้วมือ SHA-256 ของผู้ลงนาม",
   "mihon_signer_trust_title": "เชื่อถือผู้ลงนามส่วนขยาย?",
-  "mihon_source_browse_mokuro": "แค็ตตาล็อก Mokuro ในตัว",
+  "mihon_source_browse_mokuro": "แค็ตตาล็อก Mokuro",
   "mihon_source_clear_data": "ล้างข้อมูลแหล่ง",
   "mihon_source_clear_data_hint": "ล้างการตั้งค่าและคุกกี้ของแหล่งนี้ ส่วนขยายที่ติดตั้งจะยังคงอยู่",
   "mihon_source_empty": "ไม่มีแหล่งมังงะที่เปิดใช้งาน ติดตั้งและเปิดใช้งานส่วนขยายก่อน",

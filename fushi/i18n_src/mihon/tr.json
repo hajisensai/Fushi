@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "Mihon eklentileri bu platformda kullanılamaz.",
   "mihon_signer_fingerprint": "İmzalayıcı SHA-256",
   "mihon_signer_trust_title": "Eklenti imzalayıcısına güvenilsin mi?",
-  "mihon_source_browse_mokuro": "Yerleşik Mokuro kataloğu",
+  "mihon_source_browse_mokuro": "Mokuro kataloğu",
   "mihon_source_clear_data": "Kaynak verilerini temizle",
   "mihon_source_clear_data_hint": "Bu kaynağın tercihlerini ve çerezlerini temizler. Yüklü eklentiler korunur.",
   "mihon_source_empty": "Etkin manga kaynağı yok. Önce bir eklenti yükleyin ve etkinleştirin.",

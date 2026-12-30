@@ -1,4 +1,4 @@
-/// mokuro.moe 在线目录（Mokuro Bunko）REST client：纯数据模型 + 无状态请求封装。
+/// Mokuro Bunko 在线目录 REST client（站点由用户自己填，安装包不带地址）：纯数据模型 + 无状态请求封装。
 ///
 /// 合同（2026-07-25 实测）：
 /// - `GET /catalog/api/library` 无鉴权 → `{"series":[{name,path,cover,volumes:[...]}]}`；
@@ -31,7 +31,7 @@ class MokuroMoeHttpException implements HttpException {
   final Uri? uri;
 
   @override
-  String get message => 'mokuro.moe request failed: HTTP $statusCode';
+  String get message => 'Mokuro catalog request failed: HTTP $statusCode';
 
   /// 服务端侧瞬时故障：5xx 网关/过载、408 请求超时、429 限流。
   /// 4xx 其余（404 缺卷、403 防盗链）是稳定结论，重试没有意义。
@@ -42,16 +42,13 @@ class MokuroMoeHttpException implements HttpException {
   String toString() => 'HttpException: $message, uri = $uri';
 }
 
-/// 默认目录站点（偏好 `manga_online_catalog_base_url` 空值时的回退）。
-const String kMokuroMoeDefaultBaseUrl = 'https://mokuro.moe';
-
-/// 归一 base URL：trim + 去尾斜杠；空串回退默认站点。
+/// 归一 base URL：trim + 去尾斜杠；空串（没配）仍是空串。
 String normalizeMokuroMoeBaseUrl(String raw) {
   String s = raw.trim();
   while (s.endsWith('/')) {
     s = s.substring(0, s.length - 1);
   }
-  return s.isEmpty ? kMokuroMoeDefaultBaseUrl : s;
+  return s;
 }
 
 /// 目录里的一卷（`volumes[]` 条目）。字段缺失/类型不符时全部容错取默认值。
@@ -118,15 +115,15 @@ class MokuroMoeSeries {
   final List<MokuroMoeVolume> volumes;
 }
 
-/// mokuro.moe REST client。方法可被测试子类 override（fake client 注入对话框）。
+/// 目录 REST client。方法可被测试子类 override（fake client 注入对话框）。
 class MokuroMoeClient {
   MokuroMoeClient({
-    String baseUrl = kMokuroMoeDefaultBaseUrl,
+    required String baseUrl,
     HttpClient Function()? createClient,
   }) : baseUrl = normalizeMokuroMoeBaseUrl(baseUrl),
        _createClient = createClient ?? _defaultClient;
 
-  /// 已归一（无尾斜杠、非空）的站点根。
+  /// 已归一（无尾斜杠）的站点根；空 = 用户没配。
   final String baseUrl;
 
   final HttpClient Function() _createClient;
@@ -138,7 +135,7 @@ class MokuroMoeClient {
   Future<List<MokuroMoeSeries>> fetchLibrary() async {
     final Object? root = await _getJson('$baseUrl/catalog/api/library');
     if (root is! Map) {
-      throw const FormatException('mokuro.moe library: not a JSON object');
+      throw const FormatException('Mokuro library: not a JSON object');
     }
     final Object? rawSeries = root.cast<String, Object?>()['series'];
     if (rawSeries is! List) return const <MokuroMoeSeries>[];
@@ -157,7 +154,7 @@ class MokuroMoeClient {
       '$baseUrl/catalog/api/series?name=${Uri.encodeComponent(name)}',
     );
     if (root is! Map) {
-      throw const FormatException('mokuro.moe series: not a JSON object');
+      throw const FormatException('Mokuro series: not a JSON object');
     }
     return MokuroMoeSeries.fromJson(root.cast<String, Object?>());
   }

@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "Extensões Mihon não estão disponíveis nesta plataforma.",
   "mihon_signer_fingerprint": "SHA-256 do signatário",
   "mihon_signer_trust_title": "Confiar no signatário da extensão?",
-  "mihon_source_browse_mokuro": "Catálogo Mokuro integrado",
+  "mihon_source_browse_mokuro": "Catálogo Mokuro",
   "mihon_source_clear_data": "Limpar dados da fonte",
   "mihon_source_clear_data_hint": "Limpa as preferências e cookies desta fonte. Extensões instaladas são mantidas.",
   "mihon_source_empty": "Nenhuma fonte de mangá ativada. Instale e ative uma extensão primeiro.",

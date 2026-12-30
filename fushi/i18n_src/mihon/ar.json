@@ -44,7 +44,7 @@
   "mihon_runtime_unavailable": "إضافات Mihon غير متوفرة على هذه المنصة.",
   "mihon_signer_fingerprint": "بصمة SHA-256 للموقّع",
   "mihon_signer_trust_title": "الوثوق بموقّع الإضافة؟",
-  "mihon_source_browse_mokuro": "كتالوج Mokuro المدمج",
+  "mihon_source_browse_mokuro": "كتالوج Mokuro",
   "mihon_source_clear_data": "مسح بيانات المصدر",
   "mihon_source_clear_data_hint": "يمسح تفضيلات وملفات تعريف الارتباط لهذا المصدر. الإضافات المثبتة تبقى.",
   "mihon_source_empty": "لا توجد مصادر مانغا مفعّلة. قم بتثبيت وتفعيل إضافة أولًا.",

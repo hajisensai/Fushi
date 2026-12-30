@@ -139,12 +139,12 @@ void main() {
     expect(added.single.id, alistSourceIdFor(saved.single.id));
     expect(added.single.displayName, 'Cat OD');
     expect(added.single.capabilities.kinds, kDefaultAListSiteKinds);
-    // 内置 erogame 站仍在、且不被当成自配。
+    // 不内置任何 AList 站：注册表里的都是用户自配的。
     expect(
       appModel.discoveryHost.mediaDiscoveryService.sources
           .whereType<AListDiscoverySource>()
           .where((AListDiscoverySource s) => !s.isUserConfigured),
-      hasLength(1),
+      isEmpty,
     );
   });
 
