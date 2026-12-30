@@ -499,18 +499,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'format 只能是 ${kMusicLyricsExportFormats.join(' / ')}：$format',
         );
       }
-      final MusicAlbumRow? album = track.albumUid == null
-          ? null
-          : await db.getMusicAlbum(track.albumUid!);
-      final MusicLyricsTrackRef ref = MusicLyricsTrackRef(
-        trackUid: track.trackUid,
-        path: rootRegistry.localPathOrEmpty(track.path),
-        title: track.title,
-        artist: track.artistCredit ?? album?.albumArtistCredit,
-        album: album?.title,
-        durationMs: track.durationMs,
-        cueStartMs: track.cueStartMs,
-      );
+      final MusicLyricsTrackRef ref = await ctlMusicLyricsRef(db, track);
       if (!ref.isLocalFile) {
         throw const CtlFailure.rejected('这首不是本机文件（网络 / 插件 / 光盘曲目），没有「文件旁边」');
       }

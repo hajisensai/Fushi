@@ -38,6 +38,10 @@ const String _remoteDebugClientReason = '这是 app 作为客户端读所连 hos
 const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
 const String _musicPlaylistTracking =
     '服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列';
+const String _musicLyricsThemeReason = '全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面';
+const String _srsLayoutTracking =
+    '可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；'
+    '服务端可用 `server.srs.model.templates.*` 读写 HTML 模板';
 const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
@@ -86,6 +90,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(LibraryArchiveOps.archive, _archiveTracking),
   _notYetWired(LibraryArchiveOps.unarchive, _archiveTracking),
   // ── 音乐库 ──
+  _notApplicable(MusicLyricsThemeOps.read, _musicLyricsThemeReason),
+  _notApplicable(MusicLyricsThemeOps.write, _musicLyricsThemeReason),
   _notYetWired(MusicPlaylistOps.setOrder, _musicPlaylistTracking),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
@@ -113,6 +119,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
     'server.${SrsModelOps.updateTemplates.id}',
   ),
   _bound(SrsModelOps.updateStyling, 'server.${SrsModelOps.updateStyling.id}'),
+  _notYetWired(SrsModelOps.layout, _srsLayoutTracking),
+  _notYetWired(SrsModelOps.updateLayout, _srsLayoutTracking),
   // ── 远程调试 ──
   _notApplicable(AppRemoteDebugOps.status, _remoteDebugReason),
   _notApplicable(AppRemoteDebugOps.open, _remoteDebugReason),

@@ -46,6 +46,43 @@ void main() {
     );
   });
 
+  test('lyrics-theme / lyrics-theme-set：主题与 --clear 二选一，写走可撤销入口', () {
+    expect(
+      _build('lyrics-theme', <String>['t1']).path,
+      '/api/admin/music/tracks/t1/lyrics/theme',
+    );
+    final CtlRequestSpec write = _build('lyrics-theme-set', <String>[
+      't1',
+      '--set-json',
+      '{"fontStyle":"serif"}',
+    ]);
+    expect(write.path, kCtlOpsCallPath);
+    expect(write.body, <String, Object?>{
+      'id': MusicLyricsThemeOps.write.id,
+      'args': <String, Object?>{
+        'uid': 't1',
+        'theme': <String, Object?>{'fontStyle': 'serif'},
+      },
+    });
+    final CtlRequestSpec dry = _build('lyrics-theme-set', <String>[
+      't1',
+      '--clear',
+      '--dry-run',
+    ]);
+    expect(dry.path, '/api/admin/music/tracks/t1/lyrics/theme');
+    expect(dry.body, <String, Object?>{'clear': true, 'dryRun': true});
+    expect(() => _build('lyrics-theme-set', <String>['t1']), _usageError());
+    expect(
+      () => _build('lyrics-theme-set', <String>[
+        't1',
+        '--set-json',
+        '{}',
+        '--clear',
+      ]),
+      _usageError(),
+    );
+  });
+
   test('列表：关键词拼成 search，--limit 必须是正整数', () {
     final CtlRequestSpec albums = _build('albums', <String>[
       'the',

@@ -18,6 +18,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/ai/ai_rejected_value.dart';
 import 'package:fushi/src/srs/srs_field_catalog.dart';
 import 'package:fushi/src/srs/srs_visual_template.dart';
 
@@ -32,6 +33,7 @@ class AiSrsTemplateSuggestion {
     this.back,
     this.fieldDescriptions = const <String, String>{},
     this.explanation = '',
+    this.rejected = const <AiRejectedValue>[],
   });
 
   /// 正面的新块；null = 正面不改。
@@ -45,6 +47,9 @@ class AiSrsTemplateSuggestion {
 
   /// AI 的一句话说明，直接显示给用户。
   final String explanation;
+
+  /// 没被采用的值与原因。
+  final List<AiRejectedValue> rejected;
 
   bool get isEmpty =>
       front == null && back == null && fieldDescriptions.isEmpty;
@@ -124,6 +129,8 @@ Block object keys:
 - "label": optional small caption above a field block (max $kAiSrsLabelMax chars)
 - "boxed": true/false, puts the block on a subtle tinted box
 - "hideWhenEmpty": true/false (default true)
+- "spacing": ${_enumList(SrsVisualSpacing.values)} (space above and below)
+- "imageSize" (field blocks): ${_enumList(SrsVisualImageSize.values)} (width of images in the field)
 - "masked" (field blocks, FRONT SIDE ONLY): true blanks out the bold words of
   the field (the mined target word, marked with <b>) as ［…］, e.g. a sentence
   field for a fill-in-the-blank card. The front then only makes a card when
@@ -160,35 +167,39 @@ String buildAiSrsTemplateUserPrompt({
       'Fields: ${jsonEncode(<Map<String, Object?>>[for (final AiSrsFieldBrief f in fields) f.toJson()])}',
     );
   if (currentFront != null) {
-    b.writeln('Current front: ${jsonEncode(_blocksForAi(currentFront))}');
+    b.writeln('Current front: ${jsonEncode(aiSrsBlocksJson(currentFront))}');
   }
   if (currentBack != null) {
-    b.writeln('Current back: ${jsonEncode(_blocksForAi(currentBack))}');
+    b.writeln('Current back: ${jsonEncode(aiSrsBlocksJson(currentBack))}');
   }
   return b.toString();
 }
 
-/// 当前布局喂给模型时用与回复相同的可读键名（不是持久化的短键）。
-List<Map<String, Object?>> _blocksForAi(List<SrsVisualBlock> blocks) =>
-    <Map<String, Object?>>[
-      for (final SrsVisualBlock x in blocks)
-        <String, Object?>{
-          'kind': x.kind.name,
-          if (x.fieldId != null) 'field': x.fieldId,
-          if (x.text.isNotEmpty) 'text': x.text,
-          if (x.label.isNotEmpty) 'label': x.label,
-          'size': x.size.name,
-          'align': x.align.name,
-          if (x.bold) 'bold': true,
-          if (x.italic) 'italic': true,
-          if (x.color != null) 'color': x.color,
-          if (x.tone != SrsVisualTone.normal) 'tone': x.tone.name,
-          if (x.filter != SrsVisualFilter.plain) 'filter': x.filter.name,
-          if (x.boxed) 'boxed': true,
-          if (!x.hideWhenEmpty) 'hideWhenEmpty': false,
-          if (x.masked) 'masked': true,
-        },
-    ];
+/// 一面的块写成与回复相同的可读键名（不是持久化的短键）：喂给模型、外部 AI 读布局都用它，
+/// 原样写回得到同样的块。
+List<Map<String, Object?>> aiSrsBlocksJson(
+  List<SrsVisualBlock> blocks,
+) => <Map<String, Object?>>[
+  for (final SrsVisualBlock x in blocks)
+    <String, Object?>{
+      'kind': x.kind.name,
+      if (x.fieldId != null) 'field': x.fieldId,
+      if (x.text.isNotEmpty) 'text': x.text,
+      if (x.label.isNotEmpty) 'label': x.label,
+      'size': x.size.name,
+      'align': x.align.name,
+      if (x.bold) 'bold': true,
+      if (x.italic) 'italic': true,
+      if (x.color != null) 'color': x.color,
+      if (x.tone != SrsVisualTone.normal) 'tone': x.tone.name,
+      if (x.filter != SrsVisualFilter.plain) 'filter': x.filter.name,
+      if (x.boxed) 'boxed': true,
+      if (!x.hideWhenEmpty) 'hideWhenEmpty': false,
+      if (x.spacing != SrsVisualSpacing.normal) 'spacing': x.spacing.name,
+      if (x.imageSize != SrsVisualImageSize.auto) 'imageSize': x.imageSize.name,
+      if (x.masked) 'masked': true,
+    },
+];
 
 T? _enumFrom<T extends Enum>(List<T> values, Object? raw) {
   if (raw is! String) return null;
@@ -208,43 +219,108 @@ bool? _bool(Object? raw) => raw is bool
     ? raw.trim().toLowerCase() == 'true'
     : null;
 
-/// 校验一面。[back] 决定「正面内容」块是否合法；全部丢光返回 null。
+/// 校验一面。[back] 决定「正面内容」块是否合法；全部丢光返回 null。没采用的值记进 [rejected]。
+/// [keptTexts]：现有布局里的文字与小标题，原样送回来的不再清理（用户自己写的换行、花括号、
+/// 超长文字不因 AI 改了别的块而变样）。
 List<SrsVisualBlock>? _parseSide(
   Object? raw, {
   required bool back,
   required bool isCloze,
   required List<SrsFieldDef> fields,
+  required Set<String> keptTexts,
+  required List<AiRejectedValue> rejected,
 }) {
-  if (raw is! List) return null;
+  final String side = back ? 'back' : 'front';
+  if (raw is! List) {
+    if (raw != null) {
+      rejected.add(AiRejectedValue(side, AiRejectReason.wrongType, raw));
+    }
+    return null;
+  }
+  String plain(String s, int max) =>
+      keptTexts.contains(s) ? s : aiSrsPlainText(s, max);
   final Map<String, String> idByLowerName = <String, String>{
     for (final SrsFieldDef f in fields) f.name.toLowerCase(): f.id,
   };
   final Set<String> ids = <String>{for (final SrsFieldDef f in fields) f.id};
   final List<SrsVisualBlock> out = <SrsVisualBlock>[];
-  for (final Object? item in raw) {
-    if (item is! Map) continue;
+  for (final (int i, Object? item) in raw.indexed) {
+    void reject(AiRejectReason reason, {String? key, Object? value}) =>
+        rejected.add(
+          AiRejectedValue(
+            '$side[$i]${key == null ? '' : '.$key'}',
+            reason,
+            value,
+          ),
+        );
+    if (item is! Map) {
+      reject(AiRejectReason.wrongType, value: item);
+      continue;
+    }
+    T pick<T extends Enum>(String key, List<T> values, T fallback) {
+      final Object? given = item[key];
+      final T? value = _enumFrom(values, given);
+      if (value == null && given != null) {
+        reject(AiRejectReason.unknownValue, key: key, value: given);
+      }
+      return value ?? fallback;
+    }
+
     final SrsVisualBlockKind? kind = _enumFrom(
       SrsVisualBlockKind.values,
       item['kind'],
     );
-    if (kind == null) continue;
-    if (kind == SrsVisualBlockKind.frontSide && !back) continue;
+    if (kind == null) {
+      reject(AiRejectReason.unknownValue, key: 'kind', value: item['kind']);
+      continue;
+    }
+    if (kind == SrsVisualBlockKind.frontSide && !back) {
+      reject(AiRejectReason.notAllowedHere, key: 'kind', value: item['kind']);
+      continue;
+    }
     String? fieldId;
     if (kind == SrsVisualBlockKind.field) {
       final Object? f = item['field'];
-      if (f is! String) continue;
-      fieldId = ids.contains(f) ? f : idByLowerName[f.trim().toLowerCase()];
-      if (fieldId == null) continue;
+      fieldId = f is! String
+          ? null
+          : ids.contains(f)
+          ? f
+          : idByLowerName[f.trim().toLowerCase()];
+      if (fieldId == null) {
+        reject(AiRejectReason.unknownField, key: 'field', value: f);
+        continue;
+      }
     }
     final String text = item['text'] is String
-        ? aiSrsPlainText(item['text'] as String, kAiSrsTextMax)
+        ? plain(item['text'] as String, kAiSrsTextMax)
         : '';
-    if (kind == SrsVisualBlockKind.text && text.isEmpty) continue;
-    SrsVisualFilter filter =
-        _enumFrom(SrsVisualFilter.values, item['filter']) ??
-        SrsVisualFilter.plain;
+    if (kind == SrsVisualBlockKind.text && text.isEmpty) {
+      reject(AiRejectReason.empty, key: 'text', value: item['text']);
+      continue;
+    }
+    SrsVisualFilter filter = pick(
+      'filter',
+      SrsVisualFilter.values,
+      SrsVisualFilter.plain,
+    );
     if (filter == SrsVisualFilter.cloze && !isCloze) {
+      reject(
+        AiRejectReason.notAllowedHere,
+        key: 'filter',
+        value: item['filter'],
+      );
       filter = SrsVisualFilter.plain;
+    }
+    // 只认 #rgb / #rrggbb，其余（含可能逃出 CSS 声明的字符）丢弃。
+    final String? color = srsVisualColorOrNull(item['color']);
+    if (color == null && item['color'] != null) {
+      reject(AiRejectReason.unknownValue, key: 'color', value: item['color']);
+    }
+    // 挖空只在正面的字段块上有意义（背面挖空 = 答案永远看不到）。
+    final bool maskable = !back && kind == SrsVisualBlockKind.field;
+    final bool masked = _bool(item['masked']) ?? false;
+    if (masked && !maskable) {
+      reject(AiRejectReason.notAllowedHere, key: 'masked', value: true);
     }
     out.add(
       SrsVisualBlock(
@@ -253,28 +329,28 @@ List<SrsVisualBlock>? _parseSide(
         fieldId: fieldId,
         text: text,
         label: item['label'] is String
-            ? aiSrsPlainText(item['label'] as String, kAiSrsLabelMax)
+            ? plain(item['label'] as String, kAiSrsLabelMax)
             : '',
-        size:
-            _enumFrom(SrsVisualSize.values, item['size']) ?? SrsVisualSize.body,
-        align:
-            _enumFrom(SrsVisualAlign.values, item['align']) ??
-            SrsVisualAlign.center,
+        size: pick('size', SrsVisualSize.values, SrsVisualSize.body),
+        align: pick('align', SrsVisualAlign.values, SrsVisualAlign.center),
         bold: _bool(item['bold']) ?? false,
         italic: _bool(item['italic']) ?? false,
-        // 只认 #rgb / #rrggbb，其余（含可能逃出 CSS 声明的字符）丢弃。
-        color: srsVisualColorOrNull(item['color']),
-        tone:
-            _enumFrom(SrsVisualTone.values, item['tone']) ??
-            SrsVisualTone.normal,
+        color: color,
+        tone: pick('tone', SrsVisualTone.values, SrsVisualTone.normal),
         filter: filter,
         boxed: _bool(item['boxed']) ?? false,
         hideWhenEmpty: _bool(item['hideWhenEmpty']) ?? true,
-        // 挖空只在正面的字段块上有意义（背面挖空 = 答案永远看不到）。
-        masked:
-            !back &&
-            kind == SrsVisualBlockKind.field &&
-            (_bool(item['masked']) ?? false),
+        spacing: pick(
+          'spacing',
+          SrsVisualSpacing.values,
+          SrsVisualSpacing.normal,
+        ),
+        imageSize: pick(
+          'imageSize',
+          SrsVisualImageSize.values,
+          SrsVisualImageSize.auto,
+        ),
+        masked: maskable && masked,
       ),
     );
   }
@@ -299,22 +375,54 @@ List<SrsVisualBlock>? _parseSide(
   // 正面至少要有一个字段块：只剩文字 / 分隔线的正面每张卡都一样，等于没法复习。
   if (!back &&
       !out.any((SrsVisualBlock x) => x.kind == SrsVisualBlockKind.field)) {
+    rejected.add(AiRejectedValue(side, AiRejectReason.noFieldBlock));
     return null;
   }
-  return out.isEmpty ? null : srsRenumberVisualBlocks(out);
+  if (out.isEmpty) {
+    rejected.add(AiRejectedValue(side, AiRejectReason.empty));
+    return null;
+  }
+  return srsRenumberVisualBlocks(out);
 }
 
-/// 解析模型回复。解析不出结构返回空建议。
+/// 解析模型回复。解析不出结构返回空建议。[current]：现有两面的块（见 [_parseSide] 的
+/// `keptTexts`）。
 AiSrsTemplateSuggestion parseAiSrsTemplateSuggestion(
   String reply, {
   required List<SrsFieldDef> fields,
   required bool isCloze,
+  Iterable<SrsVisualBlock> current = const <SrsVisualBlock>[],
 }) {
   final Map<String, Object?>? decoded = decodeAiJsonObject(reply);
-  if (decoded == null) return const AiSrsTemplateSuggestion();
+  return decoded == null
+      ? const AiSrsTemplateSuggestion()
+      : aiSrsTemplateSuggestionFromJson(
+          decoded,
+          fields: fields,
+          isCloze: isCloze,
+          current: current,
+        );
+}
+
+/// 校验一份布局（模型回复解出来的 JSON，或外部 AI 经操作提交的同一结构）。
+AiSrsTemplateSuggestion aiSrsTemplateSuggestionFromJson(
+  Map<String, Object?> decoded, {
+  required List<SrsFieldDef> fields,
+  required bool isCloze,
+  Iterable<SrsVisualBlock> current = const <SrsVisualBlock>[],
+}) {
+  final List<AiRejectedValue> rejected = <AiRejectedValue>[];
+  final Set<String> keptTexts = <String>{
+    for (final SrsVisualBlock b in current) ...<String>[b.text, b.label],
+  };
   final Set<String> ids = <String>{for (final SrsFieldDef f in fields) f.id};
   final Map<String, String> descriptions = <String, String>{};
   final Object? rawDesc = decoded['fieldDescriptions'];
+  if (rawDesc != null && rawDesc is! Map) {
+    rejected.add(
+      AiRejectedValue('fieldDescriptions', AiRejectReason.wrongType, rawDesc),
+    );
+  }
   if (rawDesc is Map) {
     for (final MapEntry<Object?, Object?> e in rawDesc.entries) {
       String? id = e.key is String ? e.key as String : null;
@@ -325,9 +433,18 @@ AiSrsTemplateSuggestion parseAiSrsTemplateSuggestion(
             ?.id;
       }
       final Object? v = e.value;
-      if (id == null || v is! String) continue;
-      final String text = aiSrsPlainText(v, kAiSrsTextMax);
-      if (text.isNotEmpty) descriptions[id] = text;
+      final String text = v is String ? aiSrsPlainText(v, kAiSrsTextMax) : '';
+      if (id == null || text.isEmpty) {
+        rejected.add(
+          AiRejectedValue(
+            'fieldDescriptions.${e.key}',
+            id == null ? AiRejectReason.unknownField : AiRejectReason.empty,
+            v,
+          ),
+        );
+        continue;
+      }
+      descriptions[id] = text;
     }
   }
   final Object? explanation = decoded['explanation'];
@@ -337,15 +454,20 @@ AiSrsTemplateSuggestion parseAiSrsTemplateSuggestion(
       back: false,
       isCloze: isCloze,
       fields: fields,
+      keptTexts: keptTexts,
+      rejected: rejected,
     ),
     back: _parseSide(
       decoded['back'],
       back: true,
       isCloze: isCloze,
       fields: fields,
+      keptTexts: keptTexts,
+      rejected: rejected,
     ),
     fieldDescriptions: Map<String, String>.unmodifiable(descriptions),
     explanation: explanation is String ? aiSrsPlainText(explanation, 400) : '',
+    rejected: rejected,
   );
 }
 
@@ -386,5 +508,6 @@ Future<AiSrsTemplateSuggestion> requestAiSrsTemplate({
     reply,
     fields: noteType.fields,
     isCloze: noteType.isCloze,
+    current: <SrsVisualBlock>[...?currentFront, ...?currentBack],
   );
 }

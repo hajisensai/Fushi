@@ -19,6 +19,8 @@ import 'package:fushi/src/ops/ctl_disc_routes.dart';
 import 'package:fushi/src/ops/ctl_media_links_routes.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
+import 'package:fushi_engine/srs/srs_ctl_routes.dart' show srsCtlMapClosedStore;
+import 'package:fushi/src/ops/ctl_srs_layout_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_mined_import_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
@@ -35,6 +37,7 @@ import 'package:fushi/src/ops/ctl_library_archive_routes.dart';
 import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
+import 'package:fushi/src/ops/ctl_music_lyrics_theme_routes.dart';
 import 'package:fushi/src/ops/ctl_music_playlist_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
@@ -122,6 +125,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSettingsCtlRoutes(context),
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
+    ..._routesOf(buildMusicLyricsThemeOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
     ..._routesOf(downloadsOpsFeature.orNull?.ops(context) ?? const <FushiOp>[]),
@@ -139,6 +143,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     // 本机插件管理：实现不在包里的构建（iOS）就没有这几条路由。
     ...?musicPluginOpsFeature.orNull?.routes(context),
     ...buildSrsCtlRoutes(context),
+    ...srsCtlMapClosedStore(_routesOf(buildSrsLayoutOps(context))),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
     ..._routesOf(buildTtsStudioOps(kit)),

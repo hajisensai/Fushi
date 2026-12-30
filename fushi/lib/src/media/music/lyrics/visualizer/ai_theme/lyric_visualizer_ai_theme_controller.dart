@@ -101,9 +101,11 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
        _autoGenerate = autoGenerate,
        _aiEnabled = aiEnabled,
        _privacyOf = privacyOf,
-       _store = store ?? LyricVisualizerAiThemeStore(),
+       _store = store ?? LyricVisualizerAiThemeStore.instance,
        _generator = generator ?? _defaultGenerator,
-       _nowMs = nowMs ?? _wallClockMs;
+       _nowMs = nowMs ?? _wallClockMs {
+    _storeChanges = _store.changes.listen(_onStoreChange);
+  }
 
   /// app 里的标准装配：提供商与模块门都走 [PreferencesRepository]。
   factory LyricVisualizerAiThemeController.forPrefs(
@@ -134,6 +136,10 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   final Future<MusicTrackPrivacy> Function(LyricVisualizerAiThemeTrack track)
   _privacyOf;
   final LyricVisualizerAiThemeStore _store;
+  late final StreamSubscription<
+    ({String trackUid, LyricVisualizerAiThemeRecord now})
+  >
+  _storeChanges;
   final LyricVisualizerAiThemeGenerator _generator;
   final int Function() _nowMs;
 
@@ -207,15 +213,39 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
 
   Future<LyricVisualizerAiThemeRecord> _load(String uid) async =>
       await _mayLeaveTrace(uid)
-      ? _store.load(uid)
+      // 与写入排同一条队：排在前面的写入读得到，后面的会另发通知。
+      ? (await _store.change(
+          uid,
+          (LyricVisualizerAiThemeRecord current) => current,
+        )).after
       : _untraced[uid] ?? LyricVisualizerAiThemeRecord.empty;
 
-  Future<void> _save(String uid, LyricVisualizerAiThemeRecord record) async {
-    if (await _mayLeaveTrace(uid)) {
-      await _store.save(uid, record);
-    } else {
-      _untraced[uid] = record;
+  Future<LyricVisualizerAiThemeRecord> _change(
+    String uid,
+    LyricVisualizerAiThemeRecord Function(LyricVisualizerAiThemeRecord current)
+    next,
+  ) async => await _mayLeaveTrace(uid)
+      ? (await _store.change(uid, next)).after
+      : _untraced[uid] = next(
+          _untraced[uid] ?? LyricVisualizerAiThemeRecord.empty,
+        );
+
+  /// 别处（外部 AI 写回、它的撤销）改了正在显示的这首：立即换上。自己改的那次记录已经一样，不重复
+  /// 通知；还在读缓存的由 [attach] 读到新的。
+  void _onStoreChange(
+    ({String trackUid, LyricVisualizerAiThemeRecord now}) change,
+  ) {
+    if (_track?.uid != change.trackUid ||
+        _status == LyricVisualizerAiThemeStatus.loading ||
+        change.now.sameThemes(_record)) {
+      return;
     }
+    _set(() {
+      _record = change.now;
+      if (_status != LyricVisualizerAiThemeStatus.generating) {
+        _status = LyricVisualizerAiThemeStatus.idle;
+      }
+    });
   }
 
   /// 入口是否显示（AI 模块开着）。没指派提供商时入口仍显示，点了引导去设置。
@@ -371,15 +401,12 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
 
   /// 把 [theme] 存成 [uid] 那首的当前主题（旧的进上一版），那首还在播就换上。
   Future<void> _keep(String uid, AiMusicVisualizerTheme theme) async {
-    // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
-    final LyricVisualizerAiThemeRecord base = _track?.uid == uid
-        ? _record
-        : await _load(uid);
-    final LyricVisualizerAiThemeRecord next = base.replacedWith(
-      theme,
-      nowMs: _nowMs(),
+    // 以存着的为底：换歌期间界面上的 _record 可能已经是别的歌。
+    final LyricVisualizerAiThemeRecord next = await _change(
+      uid,
+      (LyricVisualizerAiThemeRecord current) =>
+          current.replacedWith(theme, nowMs: _nowMs()),
     );
-    await _save(uid, next);
     if (_track?.uid != uid) return;
     _set(() {
       _record = next;
@@ -391,8 +418,11 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   Future<void> revert() async {
     final LyricVisualizerAiThemeTrack? track = _track;
     if (track == null || !_record.hasPrevious) return;
-    final LyricVisualizerAiThemeRecord next = _record.reverted(nowMs: _nowMs());
-    await _save(track.uid, next);
+    final LyricVisualizerAiThemeRecord next = await _change(
+      track.uid,
+      (LyricVisualizerAiThemeRecord current) =>
+          current.reverted(nowMs: _nowMs()),
+    );
     if (_track?.uid != track.uid) return;
     _set(() {
       _record = next;
@@ -404,11 +434,11 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   Future<void> clear() async {
     final LyricVisualizerAiThemeTrack? track = _track;
     if (track == null || _record.current == null) return;
-    final LyricVisualizerAiThemeRecord next = _record.replacedWith(
-      null,
-      nowMs: _nowMs(),
+    final LyricVisualizerAiThemeRecord next = await _change(
+      track.uid,
+      (LyricVisualizerAiThemeRecord current) =>
+          current.replacedWith(null, nowMs: _nowMs()),
     );
-    await _save(track.uid, next);
     if (_track?.uid != track.uid) return;
     _set(() {
       _record = next;
@@ -419,6 +449,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_storeChanges.cancel());
     super.dispose();
   }
 }

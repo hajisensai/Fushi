@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
 import 'package:fushi_cli/src/ops/specs/host_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_theme_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
@@ -83,6 +84,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'LeaderboardOps.recoveryImport': LeaderboardOps.recoveryImport,
   'LibraryArchiveOps.archive': LibraryArchiveOps.archive,
   'LibraryArchiveOps.unarchive': LibraryArchiveOps.unarchive,
+  'MusicLyricsThemeOps.read': MusicLyricsThemeOps.read,
+  'MusicLyricsThemeOps.write': MusicLyricsThemeOps.write,
   'MusicPlaylistOps.setOrder': MusicPlaylistOps.setOrder,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,
@@ -105,6 +108,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'SrsModelOps.styling': SrsModelOps.styling,
   'SrsModelOps.updateTemplates': SrsModelOps.updateTemplates,
   'SrsModelOps.updateStyling': SrsModelOps.updateStyling,
+  'SrsModelOps.layout': SrsModelOps.layout,
+  'SrsModelOps.updateLayout': SrsModelOps.updateLayout,
   'InterconnectRemoteDebugOps.status': InterconnectRemoteDebugOps.status,
   'InterconnectRemoteDebugOps.logs': InterconnectRemoteDebugOps.logs,
   'InterconnectRemoteDebugOps.inbox': InterconnectRemoteDebugOps.inbox,
