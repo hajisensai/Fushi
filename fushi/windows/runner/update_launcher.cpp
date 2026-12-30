@@ -19,6 +19,18 @@ constexpr DWORD kParentExitTimeoutMs = 120000;
 // the "only waited on the parent PID" blind spot. The .iss [Code]
 // InitializeSetup layer is the primary guard; this is belt-and-suspenders.
 constexpr wchar_t kFushiSingleInstanceMutex[] = L"FushiSingleInstanceMutex";
+// BUG-6881：整条更新交接链的单实例互斥量。同一时刻只允许一个 launcher 活着，
+// 防止旧链尚在运行（如杀软扫描 300MB setup.exe 或等待旧进程退出）时又拉起第二份
+// launcher + 第二份安装器并发写 {app}（反馈 T-2jEdoSC8）。
+// 名字与 windows_updater.dart 的 kWindowsUpdateLauncherMutex 逐字一致。
+constexpr wchar_t kUpdateLauncherMutex[] = L"FushiUpdateLauncherMutex";
+// 与 fushi.iss [Setup] SetupMutex 及 windows_updater.dart 的
+// kWindowsSetupInProgressMutex 逐字一致：任一 Inno 安装器存活期间持续持有。
+constexpr wchar_t kSetupInProgressMutex[] = L"FushiSetupInProgressMutex";
+// BUG-4028 / BUG-6881：与 fushi.iss FushiInstallGateMutexName、main.cpp
+// kInstallInProgressMutex、windows_updater.dart kWindowsInstallInProgressMutex
+// 逐字一致：安装器替换目录期间持有。
+constexpr wchar_t kInstallInProgressMutex[] = L"FushiInstallInProgressMutex";
 constexpr DWORD kMutexReleaseTimeoutMs = 10000;
 // 安装器退出后，等 app 自己回来的观察窗口。安装成功时 .iss 的 [Run] 会拉起 fushi.exe，
 // Flutter 冷启到建互斥体通常 1~3s；给足余量再判定「没人回来」。
@@ -712,6 +724,68 @@ bool SingleInstanceMutexHeld() {
   return true;
 }
 
+// 命名互斥体是否存在（不创建，不延活）。提权进程建的互斥体对普通权限 OpenMutexW
+// 会返回 ERROR_ACCESS_DENIED，同样视为存在（与 main.cpp InstallInProgress 同口径）。
+bool NamedMutexExists(const wchar_t* name) {
+  HANDLE mutex = ::OpenMutexW(SYNCHRONIZE, FALSE, name);
+  if (mutex != nullptr) {
+    ::CloseHandle(mutex);
+    return true;
+  }
+  return ::GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+// 是否有另一份 Inno 安装器正在运行或替换目录（BUG-6881）。
+bool InstallOrSetupInProgress() {
+  return NamedMutexExists(kInstallInProgressMutex) ||
+         NamedMutexExists(kSetupInProgressMutex);
+}
+
+// BUG-6881：launcher 自身单实例守卫。持有期间阻止第二份 fushi_update_launcher
+// 并发覆写 update-handoff.json 或拉起第二份 Inno Setup；若前任已异常退出遗留
+// WAIT_ABANDONED 互斥体，允许本实例接管。
+class LauncherSingleInstanceGuard {
+ public:
+  LauncherSingleInstanceGuard() {
+    ::SetLastError(ERROR_SUCCESS);
+    handle_ = ::CreateMutexW(nullptr, TRUE, kUpdateLauncherMutex);
+    if (handle_ == nullptr) {
+      // ERROR_ACCESS_DENIED = 另一份（更高权限）launcher 已在运行。
+      owns_ = false;
+      return;
+    }
+    if (::GetLastError() != ERROR_ALREADY_EXISTS) {
+      owns_ = true;
+      return;
+    }
+    const DWORD wait = ::WaitForSingleObject(handle_, 0);
+    owns_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+    if (!owns_) {
+      ::CloseHandle(handle_);
+      handle_ = nullptr;
+    }
+  }
+
+  ~LauncherSingleInstanceGuard() {
+    if (owns_ && handle_ != nullptr) {
+      ::ReleaseMutex(handle_);
+    }
+    if (handle_ != nullptr) {
+      ::CloseHandle(handle_);
+    }
+  }
+
+  LauncherSingleInstanceGuard(const LauncherSingleInstanceGuard&) = delete;
+  LauncherSingleInstanceGuard& operator=(const LauncherSingleInstanceGuard&) =
+      delete;
+
+  bool owns() const { return owns_; }
+
+ private:
+  HANDLE handle_ = nullptr;
+  bool owns_ = false;
+};
+
 // 等 app 自己回来（安装成功时由 .iss 的 [Run] 条目拉起，实测 /VERYSILENT 下照常执行）。
 // Flutter 冷启到创建互斥体要一两秒，所以给一个有界的观察窗口而不是一次性判断。
 bool WaitForAppAlive(DWORD timeout_ms) {
@@ -764,6 +838,17 @@ bool StartApp(const std::wstring& executable) {
 // 安装成功时 [Run] 已经把新版拉起来，互斥体被持有，这里自然什么都不做，不会有双实例。
 void EnsureAppBack(const ParsedArgs& args, DWORD installer_exit_code,
                    bool installer_exit_observed) {
+  // BUG-6881：若此刻仍有另一份安装器（SetupMutex / 安装门）正在替换目录，绝不拉起
+  // fushi.exe——fushi.exe 静态导入 libmpv-2.dll 与 120+ 个 fbd*.dll，在进 wWinMain
+  // 检查 InstallInProgress 之前就会被 OS Loader 弹 STATUS_DLL_NOT_FOUND 系统错误。
+  // 交由那份仍在进行的安装器收尾拉起新版。
+  if (InstallOrSetupInProgress()) {
+    AppendMarkerFields(
+        args.marker_path,
+        {{"appRelaunchDeferredToActiveInstall", "true"},
+         {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
+    return;
+  }
   // 提权安装时 .iss 带 /FUSHINORELAUNCH 跳过 [Run]，没有人会自己回来：只看一眼就拉起，
   // 不白等观察窗口。
   if (args.elevate_installer ? SingleInstanceMutexHeld()
@@ -771,6 +856,14 @@ void EnsureAppBack(const ParsedArgs& args, DWORD installer_exit_code,
     AppendMarkerFields(args.marker_path,
                        {{"appAliveAfterInstaller", "true"},
                         {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
+    return;
+  }
+  // 观察窗口（20s）期间若有另一份安装器启动，同样绝不拉起 fushi.exe。
+  if (InstallOrSetupInProgress()) {
+    AppendMarkerFields(
+        args.marker_path,
+        {{"appRelaunchDeferredToActiveInstall", "true"},
+         {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
     return;
   }
   const std::wstring app = AppExecutablePath(args.app_exe_path);
@@ -801,6 +894,14 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
     return 2;
   }
 
+  // BUG-6881：另一份 launcher 仍在运行，或另一份安装器已在替换目录 → 立即退出，
+  // 不写 marker（避免污染在途交接记录）、不拉第二份安装器、也不触发 EnsureAppBack。
+  // 退出码用 6（与 TODO-600 退役的旧退出码 3 区分）。
+  LauncherSingleInstanceGuard launcher_guard;
+  if (!launcher_guard.owns() || InstallOrSetupInProgress()) {
+    return 6;
+  }
+
   AppendMarkerFields(args.marker_path,
                      {{"launcherStartedAt", JsonString(NowIsoUtc())},
                       {"launcherPid",
@@ -820,6 +921,16 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
       args.marker_path,
       {{"launcherMutexReleased", mutex_released ? "true" : "false"},
        {"launcherMutexCheckedAt", JsonString(NowIsoUtc())}});
+
+  // BUG-6881：等旧进程与互斥量释放期间（最长 130s）若有另一份安装器（如手动安装包）
+  // 已经启动，绝不再拉起第二份安装器，也不触发 EnsureAppBack（由那份安装器收尾）。
+  if (InstallOrSetupInProgress()) {
+    AppendMarkerFields(
+        args.marker_path,
+        {{"installerLaunchDeferredToActiveInstall", "true"},
+         {"installerLaunchDeferredAt", JsonString(NowIsoUtc())}});
+    return 6;
+  }
 
   InstallerRun run;
   // 提权路径下锁住安装包直到本进程退出（析构放开），见 LockAndVerifyInstaller。

@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
-import 'package:fushi/src/utils/misc/held_marker_file.dart';
+import 'package:fushi_engine/platform/desktop/windows_process_query.dart'
+    show WindowsProcessEntry;
 
 import '../../helpers/source_guard.dart' show compactCode;
 
@@ -1637,5 +1639,216 @@ void main() {
             '${reread.extraFields.keys.join(", ")}',
       );
     });
+  });
+
+  group('BUG-6881：Windows 更新并发互斥与在途对账保护', () {
+    test('上一轮交接仍在运行（isUpdateInProgress=true）且尚未升级时，reconcile 静默返回 '
+        'null、不报 missing_log 也不改写 marker；结束后再对账正常报出', () async {
+      final File marker = await _markerFile();
+      await WindowsUpdateHandoff.writePending(
+        markerFile: marker,
+        targetVersion: '3.4.2-debug.40390',
+        installerPath: r'C:\tmp\fushi-3.4.2-debug.40390-windows-setup.exe',
+        innoLogPath:
+            r'C:\tmp\fushi-3.4.2-debug.40390-windows-setup.install.log',
+        startedAt: DateTime.utc(2026, 12, 26, 13, 48, 50),
+      );
+      await WindowsUpdateHandoff.markLauncherStarted(
+        markerFile: marker,
+        startedAt: DateTime.utc(2026, 12, 26, 13, 48, 51),
+        parentProcessId: 1234,
+        launcherPid: 28532,
+      );
+      final String beforeJson = await marker.readAsString();
+
+      final List<int?> seenLauncherPids = <int?>[];
+      final WindowsUpdateHandoffResult? during =
+          await WindowsUpdateHandoff.reconcile(
+            markerFile: marker,
+            currentVersion: '3.4.2-debug.38535',
+            runningCodeVersionDefine: '3.4.2-debug.38535',
+            now: DateTime.utc(2026, 12, 26, 13, 48, 57),
+            isUpdateInProgress: (WindowsUpdateHandoffRecord r) {
+              seenLauncherPids.add(r.launcherPid);
+              return true;
+            },
+          );
+
+      expect(during, isNull, reason: '更新仍在进行时不该弹 missing_log 诱导用户重试');
+      expect(seenLauncherPids, <int?>[28532]);
+      expect(
+        await marker.readAsString(),
+        beforeJson,
+        reason: '在途交接的 marker 必须原封不动',
+      );
+
+      // 交接真正结束（例如意外失败退出）后，下一次对账仍能如实报 incomplete。
+      final WindowsUpdateHandoffResult? after =
+          await WindowsUpdateHandoff.reconcile(
+            markerFile: marker,
+            currentVersion: '3.4.2-debug.38535',
+            runningCodeVersionDefine: '3.4.2-debug.38535',
+            now: DateTime.utc(2026, 12, 26, 13, 49, 30),
+            isUpdateInProgress: (_) => false,
+          );
+      expect(after?.status, WindowsUpdateHandoffStatus.incomplete);
+      expect(after?.record.installerFailureType, 'missing_log');
+    });
+
+    test('已成功启动到目标版本时，即便旧 launcher 尚在收尾（isUpdateInProgress=true），'
+        'reconcile 仍立即报告 installed 并清理 marker', () async {
+      final File marker = await _markerFile();
+      await WindowsUpdateHandoff.writePending(
+        markerFile: marker,
+        targetVersion: '3.4.2-debug.40390',
+        installerPath: r'C:\tmp\fushi-3.4.2-debug.40390-windows-setup.exe',
+        innoLogPath: await _succeededInnoLog(marker),
+        startedAt: DateTime.utc(2026, 12, 26, 13, 49, 4),
+      );
+
+      bool probeCalled = false;
+      final WindowsUpdateHandoffResult? result =
+          await WindowsUpdateHandoff.reconcile(
+            markerFile: marker,
+            currentVersion: '3.4.2-debug.40390',
+            runningCodeVersionDefine: '3.4.2-debug.40390',
+            now: DateTime.utc(2026, 12, 26, 13, 50, 29),
+            isUpdateInProgress: (_) {
+              probeCalled = true;
+              return true;
+            },
+          );
+
+      expect(result?.status, WindowsUpdateHandoffStatus.installed);
+      expect(probeCalled, isFalse, reason: '已到目标版本走成功分支，不受收尾中的 launcher 影响');
+      expect(await marker.exists(), isFalse);
+    });
+
+    test(
+      'isWindowsUpdateInProgress 识别三把互斥量及旧版 launcher PID 回退，忽略无关 PID 复用',
+      () {
+        for (final String held in <String>[
+          kWindowsUpdateLauncherMutex,
+          kWindowsSetupInProgressMutex,
+          kWindowsInstallInProgressMutex,
+        ]) {
+          expect(
+            isWindowsUpdateInProgress(
+              mutexExists: (String name) => name == held,
+              lookupProcessById: (_) => null,
+            ),
+            isTrue,
+            reason: '持有 $held 时必须判定为更新进行中',
+          );
+        }
+
+        // 存量旧版 launcher（无新互斥量）：按 pendingLauncherPid + image 名前缀识别。
+        expect(
+          isWindowsUpdateInProgress(
+            pendingLauncherPid: 28532,
+            mutexExists: (_) => false,
+            lookupProcessById: (int pid) => pid == 28532
+                ? const WindowsProcessEntry(
+                    pid: 28532,
+                    name: 'fushi_update_launcher.exe',
+                  )
+                : null,
+          ),
+          isTrue,
+        );
+        expect(
+          isWindowsUpdateInProgress(
+            pendingLauncherPid: 23724,
+            mutexExists: (_) => false,
+            lookupProcessById: (int pid) => pid == 23724
+                ? const WindowsProcessEntry(
+                    pid: 23724,
+                    name: 'fushi_update_launcher-1.exe',
+                  )
+                : null,
+          ),
+          isTrue,
+        );
+
+        // PID 被其它进程复用或已退出：不误判。
+        expect(
+          isWindowsUpdateInProgress(
+            pendingLauncherPid: 28532,
+            mutexExists: (_) => false,
+            lookupProcessById: (int pid) =>
+                const WindowsProcessEntry(pid: 28532, name: 'notepad.exe'),
+          ),
+          isFalse,
+        );
+        expect(
+          isWindowsUpdateInProgress(
+            pendingLauncherPid: 28532,
+            mutexExists: (_) => false,
+            lookupProcessById: (_) => null,
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'WindowsInstaller.runAndExit 检测到更新在途时直接拒绝，不动 marker、不删安装包、不起进程不退出',
+      () async {
+        final File marker = await _markerFile();
+        final Directory updatesDir = marker.parent;
+        final File installer = File(
+          '${updatesDir.path}${Platform.pathSeparator}setup.exe',
+        );
+        await installer.writeAsBytes(<int>[0x4D, 0x5A, 0x90, 0x00]);
+        await WindowsUpdateHandoff.writePending(
+          markerFile: marker,
+          targetVersion: '3.4.2-debug.40390',
+          installerPath: installer.path,
+          innoLogPath: r'C:\tmp\in-flight.install.log',
+          startedAt: DateTime.utc(2026, 12, 26, 13, 48, 50),
+        );
+        await WindowsUpdateHandoff.markLauncherStarted(
+          markerFile: marker,
+          startedAt: DateTime.utc(2026, 12, 26, 13, 48, 51),
+          parentProcessId: 1234,
+          launcherPid: 28532,
+        );
+        final String beforeMarker = await marker.readAsString();
+
+        int startCalls = 0;
+        int exitCalls = 0;
+        await expectLater(
+          WindowsInstaller.runAndExit(
+            installer.path,
+            targetVersion: '3.4.2-debug.40390',
+            handoffMarkerFile: marker,
+            currentExecutablePath: r'C:\Fushi\fushi.exe',
+            collectDiagnostics: () async => const WindowsInstallerDiagnostics(),
+            isUpdateInProgress: () => true,
+            startProcess: (_, _) async {
+              startCalls++;
+              return const WindowsInstallerStartedProcess(pid: 9999);
+            },
+            exitProcess: (_) => exitCalls++,
+          ),
+          throwsA(
+            isA<UpdateInstallerException>().having(
+              (UpdateInstallerException e) => e.toString(),
+              'message',
+              contains('already in progress'),
+            ),
+          ),
+        );
+
+        expect(startCalls, 0);
+        expect(exitCalls, 0);
+        expect(await installer.exists(), isTrue, reason: '不得删掉在途更新的安装包');
+        expect(
+          await marker.readAsString(),
+          beforeMarker,
+          reason: '不得覆写或给在途 marker 记上 launchFailed',
+        );
+      },
+    );
   });
 }
