@@ -13,11 +13,16 @@
     "uv-manga": {"record": true, "library": false},
     "uv-voiced": {"record": true, "library": false},
     "uv-paste": {"record": true, "library": false},
+    "uv-audiobook": {"record": true, "library": false},
     "uv-lyrics": {"record": true, "library": false},
     "uv-video": {"record": true, "library": false},
     "uv-video2": {"record": true, "library": false},
     "uv-yt": {"record": true, "library": false},
     "uv-subtitle": {"record": true, "library": false},
+    "uv-subsearch": {"record": true, "library": false},
+    "uv-srs-home": {"record": true, "library": false},
+    "uv-network": {"record": true, "library": true},
+    "uv-network2": {"record": true, "library": true},
     "uv-srs": {"record": true, "library": false},
     "uv-srs-card": {"record": true, "library": false}
   }

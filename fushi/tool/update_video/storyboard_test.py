@@ -36,16 +36,19 @@ class Film3d(unittest.TestCase):
         spec["features"][0]["skipOn"] = ["xiaohongshu"]
         spec["features"][1]["vertical"] = {"x": 0.2, "w": 0.5}
         kit = from_film3d(spec)
-        total = len(spec["pages"]) + 1 + len(spec["features"])
+        total = len(spec["pages"]) + len(spec["features"])
         self.assertEqual(len(used_segments(kit, "bilibili")), total)
         used = used_segments(kit, "xiaohongshu")
         self.assertEqual(len(used), total - 2)
-        self.assertNotIn(spec["features"][0]["caption"], [s["caption"] for s in used])
+        self.assertEqual(spec["features"][0]["caption"][0]["text"], kit["segments"][len(spec["pages"])]["caption"])
+        self.assertTrue(all(isinstance(s["caption"], str) for s in used))
+        self.assertNotIn(spec["features"][0]["caption"][0]["text"], [s["caption"] for s in used])
         self.assertEqual(used[0]["caption"], "短")
         self.assertEqual([s["vertical"] for s in used if "vertical" in s], [{"x": 0.2, "w": 0.5}])
         first = kit["segments"][0]
         self.assertEqual((first["type"], first["file"]), ("clip", spec["pages"][0]["src"]))
-        self.assertAlmostEqual(first["to"], spec["pages"][0]["from"] + spec["pages"][0]["beats"] * spec["bgm"]["beat"])
+        page = spec["pages"][0]
+        self.assertAlmostEqual(first["to"], min(page["from"] + page["beats"] * spec["bgm"]["beat"], page["to"]))
 
     def test_atlas_key_follows_images(self):
         """同名换图、换图标都要重做封面图集；没变就沿用。"""

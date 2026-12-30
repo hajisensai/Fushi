@@ -1,6 +1,8 @@
-"""音效：全部由 numpy 合成（没有外部素材，不涉及授权），按分镜里的落点混进配乐。
+"""音效：气流、重击这类由 numpy 合成；翻书、点击、卡扣这类用项目目录里的实录素材（只用 CC0 的）。按分镜里的落点混进配乐。
 
 分镜的 sfx 是一组 {"at": 落点, "sound": 名字, "gain": 相对落点处配乐的分贝, 可选 "len" / "pan" / "duck" / "pitch"（半音）}。
+实录素材写 "sound": "file:相对项目目录的路径"，另可选 "to"（声像走到哪）、"wet"（混响，0 贴耳、.5 远处）。
+混完会按手机外放（350 Hz 以下放不出来）再量一遍，哪一声听不见就报出来。
 功能段写 "audio": {"gain", "duck"} 就把录像原声放出来，并让配乐让开 duck 分贝：歌词段放正在唱的那首，朗读段放朗读。
 落点写「段名[.序号][±拍]」：titles.0、wall、drop、pages.1、lookup+3、features.2-0.5、outro+4.7。
 """
@@ -70,10 +72,19 @@ def pop(sec=.3, pan=0., pitch=0.):
     return panned(room(x, .35, .14, 3500), pan), .006
 
 
+def popper(sec=1.5, pan=0.):
+    """拉炮：一声短促的爆响，后面跟着纸片散开的沙沙声。"""
+    t = T(sec); n = rng.standard_normal(len(t)); f = rng.standard_normal(len(t))
+    x = np.sin(2 * np.pi * np.cumsum(120 + 260 * np.exp(-t * 60)) / SR) * np.exp(-t * 26) + 1.1 * band(n, 500, 5200) * np.exp(-t * 55)
+    grit = np.interp(t, np.arange(0, sec + .02, .011), rng.random(int((sec + .02) / .011) + 2)[:len(np.arange(0, sec + .02, .011))] ** 5)   # 一片一片的，不是一整片嘶声
+    x += .55 * band(f, 2600, 9000) * grit * np.minimum(1, t / .09) * np.exp(-np.maximum(0, t - .1) * 3.1)
+    return room(x, .7, .2, 7000), .004
+
+
 def impact(sec=1.6, pan=0.):
     """起势 / 落定：低频下坠 + 一层碎掉的空气。"""
     t = T(sec); ph = 2 * np.pi * np.cumsum(44 + 70 * np.exp(-t * 16)) / SR
-    x = np.sin(ph) * np.exp(-t * 4.2) + .5 * np.sin(2 * ph) * np.exp(-t * 11) + .5 * band(rng.standard_normal(len(t)), 120, 2600) * np.exp(-t * 20)
+    x = np.sin(ph) * np.exp(-t * 4.2) + .5 * np.sin(2 * ph) * np.exp(-t * 11) + .5 * np.sin(4 * ph) * np.exp(-t * 9) + .9 * band(rng.standard_normal(len(t)), 160, 700) * np.exp(-t * 12) + .5 * band(rng.standard_normal(len(t)), 120, 2600) * np.exp(-t * 20)
     return room(band(x, 48, 6000), 1.4, .3, 4500), .006      # 切掉超低频，不压配乐的底鼓
 
 
@@ -135,7 +146,21 @@ def settle(sec=.5, pan=0.):
     return panned(room(x, .5, .16), pan), .003
 
 
-SOUNDS = {f.__name__: f for f in (whoosh, slide, pop, impact, reveal, riser, flutter, click, sparkle, chime, settle)}
+SOUNDS = {f.__name__: f for f in (whoosh, slide, pop, popper, impact, reveal, riser, flutter, click, sparkle, chime, settle)}
+
+
+def sample(path, pan=0., to=None, pitch=0., wet=.12, sec=None):
+    """实录素材：去掉前面的空白，按半音变速，落点是它真正响起来的那一刻。"""
+    x = read(path, sec or 4).mean(0); e = np.abs(x); e /= e.max() + 1e-9; on = int(np.argmax(e > .1)); z = len(x) - int(np.argmax(e[::-1] > .004)); x = x[max(0, on - 240):z]; hit = min(on, 240) / SR
+    if pitch: k = 2 ** (pitch / 12); x = np.interp(np.arange(0, len(x) - 1, k), np.arange(len(x)), x); hit /= k
+    return panned(room(x, .5, wet), pan, to), hit
+
+
+def heard(fx, music, at, hi=0):
+    """这一声比同一刻的配乐高多少分贝；hi 以下按手机喇叭衰减。"""
+    a, b = max(0, int((at - .04) * SR)), int((at + .3) * SR); f = np.fft.rfftfreq(b - a, 1 / SR); g = np.minimum(1, (np.maximum(f, 1) / hi) ** 3) if hi else 1
+    p = lambda x: (np.abs(np.fft.rfft(x[:, a:b].mean(0), b - a) * g) ** 2).sum() + 1e-12
+    return float(10 * np.log10(p(fx) / p(music)))
 
 
 def when(at, tl, bgm):
@@ -143,6 +168,15 @@ def when(at, tl, bgm):
     if not m or m[1] not in tl: raise SystemExit(f'音效落点写错了：{at}')
     v = tl[m[1]]; v = v[int(m[2] or 0)] if isinstance(v, list) else v
     return bgm['first'] + bgm['beat'] * (v + float(m[3] or 0))
+
+
+def offset(clip, at, song, start, sec=4., reach=1.5):
+    """录像里放的就是配乐时，录像 at 秒处的声音该对配乐 start 秒。返回（录像起点要往后挪多少秒，相似度）。"""
+    a = read(clip, at + sec + 2 * reach + 1).mean(0)[::6]; b = read(song, start + sec + reach + 1).mean(0)[::6]; r = SR / 6
+    lead = max(0., at - reach); near = a[int(lead * r):int((at + sec + reach) * r)]; k = int((start + .6) * r); want = b[k:k + int((sec - .6) * r)]      # 头 0.6 秒常是刚起播，不算
+    n = 1 << (len(near) + len(want)).bit_length(); c = np.fft.irfft(np.fft.rfft(near, n) * np.conj(np.fft.rfft(want, n)), n)[:len(near) - len(want)]
+    e = np.cumsum(np.r_[0., near.astype(np.float64) ** 2]); c = c / (np.sqrt((e[len(want):] - e[:-len(want)])[:len(c)] * (want ** 2).sum()) + 1e-9); i = int(np.argmax(c))
+    return lead + i / r - at - .6, float(c[i])
 
 
 def key_root(x):
@@ -167,27 +201,63 @@ def ramp(t, start, sec):
     k = np.clip((t - start) / sec, 0, 1); return k * k * (3 - 2 * k)
 
 
+def from_device(music, spans, tl, bgm):
+    """这几段配乐听起来像从那台设备里放出来的（窄、薄、居中），到点一下子铺满全场。"""
+    t = np.arange(music.shape[1]) / SR; out = music.copy()
+    for a, z in spans:
+        a, z = when(a, tl, bgm), when(z, tl, bgm); i, j = max(0, int((a - .5) * SR)), int((z + .1) * SR); x = music[:, i:j]; y = band(x.mean(0), 380, 4200)
+        y *= np.sqrt((x ** 2).mean()) / (np.sqrt((y ** 2).mean()) + 1e-9) * db(-5); w = ramp(t[i:j], a, .3) * ramp(-t[i:j], -z, .02); out[:, i:j] = x * (1 - w) + y * w
+    return out
+
+
+def no_vocal(music, spans, tl, bgm):
+    """这几段要听录像里的人说话：去掉配乐居中的人声频段，只留低频、高频和两侧的伴奏。"""
+    t = np.arange(music.shape[1]) / SR; out = music.copy()
+    for a, z in spans:
+        a, z = when(a, tl, bgm), when(z, tl, bgm); i, j = max(0, int((a - .5) * SR)), int((z + .5) * SR); x = music[:, i:j]
+        w = ramp(t[i:j], a - .2, .4) * ramp(-t[i:j], -z - .2, .4); out[:, i:j] = x - w * band(x.mean(0), 220, 7500)
+    return out
+
+
+def even(x, win=.35, most=7.):
+    """把说话的几句拉到差不多响：轻的那句提一点、喊的那句压一点，最多动 most 分贝；停顿处不提底噪。"""
+    B = SR // 100; n = x.shape[1] // B; w = np.hanning(int(win * 100)); w /= w.sum()      # 按 10 毫秒一格算，整片也只有一万格
+    if n <= len(w): return x
+    e = np.sqrt(np.convolve((x[:, :n * B] ** 2).mean(0).reshape(n, B).mean(1), w, 'same') + 1e-12); ok = e > e.max() * .06
+    g = np.where(ok, np.clip(.7 * 20 * np.log10(np.median(e[ok]) / e), -most, most), 0)
+    return x * db(np.interp(np.arange(x.shape[1]), (np.arange(n) + .5) * B, np.convolve(g, w, 'same')))
+
+
 def mix(spec, film, assets, work, video, out):
     end = film['end']; music = read(assets / spec['bgm']['file'], end); n = music.shape[1]; root, name = key_root(music)
+    music = from_device(music, spec['bgm'].get('device', []), film['timeline'], spec['bgm'])
+    music = no_vocal(music, spec['bgm'].get('novocal', []), film['timeline'], spec['bgm'])
     fx = np.zeros_like(music); duck = np.zeros(n); keep = np.ones(n); log = []; t = np.arange(n) / SR
     for c in spec.get('sfx', []):
         at = when(c['at'], film['timeline'], spec['bgm']); kw = {k: c[k] for k in ('pan', 'pitch') if k in c}
         if 'len' in c: kw['sec'] = c['len']
         if c['sound'] in ('sparkle', 'chime'): kw['root'] = root * (2 if c['sound'] == 'sparkle' else 1)
-        x, hit = SOUNDS[c['sound']](**kw); i = int((at - hit) * SR); a, b = max(0, i), min(n, i + x.shape[1])
+        if c['sound'].startswith('file:'): x, hit = sample(assets / c['sound'][5:], **kw, **{k: c[k] for k in ('to', 'wet') if k in c})
+        else: x, hit = SOUNDS[c['sound']](**kw)
+        i = int((at - hit) * SR); a, b = max(0, i), min(n, i + x.shape[1])
         near = music[:, max(0, int((at - .5) * SR)):int((at + .5) * SR)]; ref = max(np.sqrt((near ** 2).mean()), .02)
         x = x / peak_rms(x) * ref * db(c['gain']); fx[:, a:b] += x[:, a - i:b - i]
         if c.get('duck'): duck = np.maximum(duck, c['duck'] * np.where(t < at, np.exp(-((at - t) / .05) ** 2), np.exp(-(t - at) / .28)))
         log.append({'time': round(at, 3), **c})
-    beat = lambda k: spec['bgm']['first'] + spec['bgm']['beat'] * k; tl = film['timeline']; ends = tl['features'][1:] + [tl['outro']]
-    for i, p in enumerate(spec['features']):
-        if 'audio' not in p: continue
-        a, z = beat(tl['features'][i] + .4), beat(ends[i]) + .02  # 等这块屏停稳再出声，太早会声音先到画面后到
-        src = read(assets / p['src'], p['from'] + z - beat(tl['features'][i] - 1.6) + 1)
-        off = p['from'] - beat(tl['features'][i] - 1.6); g = ramp(t, a - .08, .22) * ramp(-t, -z - .3, .3); d = ramp(t, a - .22, .34) * ramp(-t, -z - .28, .36); j = np.clip(((t + off) * SR).astype(int), 0, src.shape[1] - 1)
-        x = src[:, j] * g; near = music[:, int(a * SR):int(z * SR)]; ref = np.sqrt((near ** 2).mean()); loud = np.sqrt((x ** 2).mean(0)); loud = np.sqrt((loud[loud > loud.max() * .1] ** 2).mean())
+    beat = lambda k: spec['bgm']['first'] + spec['bgm']['beat'] * k; tl = film['timeline']; ends = tl['features'][1:] + [tl.get('recap', tl['outro'])]; li = film.get('lookup', {}).get('index', tl['features'].index(tl['lookup']))
+    talk = [(p, beat(tl['features'][i] + p['audio'].get('in', .4)), beat(min(ends[i], tl['features'][i] + p['audio'].get('out', 1e9))) + .02, beat(tl['features'][i] - (0 if i == li else 1.6))) for i, p in enumerate(spec['features']) if 'audio' in p]   # 默认等这块屏停稳再出声
+    for p, a, z, zero in talk:
+        src = read(assets / p['src'], p['from'] + z - zero + 1)
+        off = p['from'] - zero; tail = p['audio'].get('fade', 0); g = ramp(t, a - .08, .22) * (ramp(-t, -z - .02, tail) if tail else ramp(-t, -z - .3, .3)); rel = p['audio'].get('release', .36); d = ramp(t, a - .5, .5) * (ramp(-t, -z - .04, .16) if tail else ramp(-t, -z - rel * .5, rel)); j = np.clip(((t + off) * SR).astype(int), 0, src.shape[1] - 1)
+        x = even(src[:, j] * g); near = music[:, int(a * SR):int(z * SR)]; ref = np.sqrt((near ** 2).mean()); loud = np.sqrt((x ** 2).mean(0)); loud = np.sqrt((loud[loud > loud.max() * .1] ** 2).mean())
         fx += x / loud * ref * db(p['audio']['gain']); keep = np.minimum(keep, 1 - d * (1 - db(-p['audio']['duck']))); log.append({'time': round(a, 3), 'sound': f"录像原声：{p['tag']}（到 {z:.1f}s）", 'gain': p['audio']['gain']})
-    log.sort(key=lambda c: c['time']); m = music * db(-duck) * keep + fx; fade = np.clip((end - t) / 1.2, 0, 1); m *= fade
+    bed = music * db(-duck) * keep; quiet = []
+    for c in log:
+        if 'at' not in c or c['sound'] == 'riser': continue
+        c['headphone'], c['phone'] = round(heard(fx, bed, c['time']), 1), round(heard(fx, bed, c['time'], 350), 1)
+        if c['phone'] < -10: quiet.append(f"{c['time']:.1f}s {c['sound'].split('/')[-1]}（{c['phone']:.0f} dB）")
+    if quiet: print('手机外放听不清的音效：' + '、'.join(quiet))
+    log.sort(key=lambda c: c['time']); m = bed + fx; fade = np.clip((end - t) / 1.2, 0, 1); m *= fade
     (work / 'sfx.json').write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding='utf-8')
     raw = m.T.astype(np.float32).tobytes(); (fx.T * fade[:, None]).astype(np.float32).tofile(work / 'fx.f32')
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', '-i', str(video), '-map', '1:v', '-map', '0:a', '-c:v', 'copy', '-af', 'loudnorm=I=-14.5:TP=-1.5:LRA=11', '-ar', str(SR), '-c:a', 'aac', '-b:a', '256k', '-t', str(end), '-movflags', '+faststart', str(out)], input=raw, check=True)
