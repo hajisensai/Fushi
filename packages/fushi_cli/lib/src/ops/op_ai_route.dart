@@ -237,6 +237,7 @@ class AiRouteUndeclaredFailure extends CtlFailure {
     required this.mayHaveWritten,
     this.returned = false,
     this.result,
+    this.sensitiveResult = false,
     this.undo,
     this.undoActionId,
   }) : super(
@@ -249,7 +250,9 @@ class AiRouteUndeclaredFailure extends CtlFailure {
            'feature': cause.feature,
            'mayHaveWritten': mayHaveWritten,
            'retry': false,
-           if (returned)
+           if (returned && sensitiveResult)
+             'resultWithheld': true
+           else if (returned)
              'result': switch (result) {
                final CtlReply reply => reply.body,
                _ => result,
@@ -265,6 +268,10 @@ class AiRouteUndeclaredFailure extends CtlFailure {
   final bool returned;
   final Object? result;
 
+  /// [result] 里有一次性凭据（[OpSpec.sensitiveResult]）：只在进程内留着（撤销记录要用），
+  /// 不进 [details]，哪个调用面都带不出去。
+  final bool sensitiveResult;
+
   /// 已经生效的那部分怎么撤销；调用器填上，由记操作记录的那一层换成 [undoActionId]。
   final OpUndoRecord? undo;
   final int? undoActionId;
@@ -275,6 +282,7 @@ class AiRouteUndeclaredFailure extends CtlFailure {
         mayHaveWritten: mayHaveWritten,
         returned: returned,
         result: result,
+        sensitiveResult: sensitiveResult,
         undo: undo,
         undoActionId: actionId,
       );
@@ -369,10 +377,11 @@ final class AiCallContext {
 
   /// 在这个上下文里跑 [body]，跑完核对有没有漏声明：有就抛 [AiRouteUndeclaredFailure]，
   /// 哪怕 [body] 里某个宽泛的 catch 把它吞掉了。凡是替外部 AI 起一次执行的入口都用它，不用
-  /// 裸的 [run]。[writes]：[body] 会不会写东西。
+  /// 裸的 [run]。[writes]：[body] 会不会写东西；[sensitiveResult]：结果里有没有一次性凭据。
   Future<T> runGuarded<T>(
     FutureOr<T> Function() body, {
     required bool writes,
+    bool sensitiveResult = false,
   }) async {
     final T result;
     try {
@@ -392,6 +401,7 @@ final class AiCallContext {
         mayHaveWritten: writes,
         returned: true,
         result: result,
+        sensitiveResult: sensitiveResult,
       );
     }
     return result;

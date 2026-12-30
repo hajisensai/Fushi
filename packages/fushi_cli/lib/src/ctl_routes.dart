@@ -601,7 +601,11 @@ class CtlRoute {
                 host: _aiHost,
               );
         final bool writes = decl?.risk != OpRisk.read;
-        final Object? result = await context.runGuarded(body, writes: writes);
+        final Object? result = await context.runGuarded(
+          body,
+          writes: writes,
+          sensitiveResult: decl?.sensitiveResult ?? false,
+        );
         if (id != null &&
             writes &&
             !(result is CtlReply && result.status >= 400)) {

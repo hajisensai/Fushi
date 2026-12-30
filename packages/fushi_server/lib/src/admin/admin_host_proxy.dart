@@ -159,6 +159,7 @@ class AdminHostAiGate {
       mayHaveWritten: result.statusCode < 300,
       returned: true,
       result: decodeHostAiBody(text) ?? text,
+      sensitiveResult: failure.sensitiveResult,
     );
   }
 

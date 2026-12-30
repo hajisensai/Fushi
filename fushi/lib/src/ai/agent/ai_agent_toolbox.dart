@@ -218,29 +218,18 @@ class AiAgentToolbox
       );
     } on AiRouteUndeclaredFailure catch (failure) {
       // 处理器可能已经写了：照记一笔，带上撤销，让它（和用户）能收回。
-      if (!failure.mayHaveWritten) {
-        return AgentToolResult.error(
-          failure.code,
-          failure.message,
-          failure.details,
-        );
-      }
+      if (!failure.mayHaveWritten) return _failed(failure);
       final int actionId = await _record(
         invocation,
         spec,
         resultCode: failure.code,
         undo: failure.undo,
       );
-      final AiRouteUndeclaredFailure told = failure.undo == null
-          ? failure
-          : failure.withUndo(failure.undo, actionId: actionId);
-      return AgentToolResult.error(told.code, told.message, <String, Object?>{
-        ...?told.details,
-        if (spec.sensitiveResult)
-          'result': null
-        else if (told.returned)
-          'result': redactAiAgentResult(told.details?['result']),
-      });
+      return _failed(
+        failure.undo == null
+            ? failure
+            : failure.withUndo(failure.undo, actionId: actionId),
+      );
     } on CtlFailure catch (failure) {
       // 还没决定由谁做、或交给了外部 AI：处理器没跑，不算一次试过的写操作。
       if (spec.risk != OpRisk.read &&
@@ -248,11 +237,7 @@ class AiAgentToolbox
           failure.code != kAiRouteAgentCode) {
         await _record(invocation, spec, resultCode: failure.code);
       }
-      return AgentToolResult.error(
-        failure.code,
-        failure.message,
-        failure.details,
-      );
+      return _failed(failure);
     } on Object catch (error) {
       if (spec.risk != OpRisk.read) {
         await _record(invocation, spec, resultCode: 'internal');
@@ -294,6 +279,15 @@ class AiAgentToolbox
       userPreview: userPreview,
     );
   }
+
+  /// 操作失败交给模型的唯一出口：`details` 与成功结果一样先抹掉凭据。
+  static AgentToolResult _failed(CtlFailure failure) => AgentToolResult.error(
+    failure.code,
+    failure.message,
+    failure.details == null
+        ? null
+        : redactAiAgentResult(failure.details)! as Map<String, Object?>,
+  );
 
   static String _preview(Object? data) {
     try {

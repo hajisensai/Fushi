@@ -461,6 +461,39 @@ void main() {
     expect(recorded, hasLength(1));
   });
 
+  test('结果里有一次性凭据的操作：漏声明的错误哪一面都不带结果', () async {
+    final CtlRoute route =
+        const OpSpec(
+              id: 'x.pair',
+              method: 'POST',
+              pattern: '/pair',
+              summary: 's',
+              risk: OpRisk.read,
+              params: <OpParam>[],
+              sensitiveResult: true,
+            )
+            .bind(
+              handler: (OpArgs _) async {
+                try {
+                  AiCallContext.current!.refuseUndeclared('g');
+                } on Object catch (_) {}
+                return <String, Object?>{'code': 'S3CRET'};
+              },
+            )
+            .route;
+    try {
+      await call(route);
+      fail('应当报漏声明');
+    } on AiRouteUndeclaredFailure catch (e) {
+      expect('${e.toJson()}', isNot(contains('S3CRET')));
+      expect(e.details, containsPair('resultWithheld', true));
+      expect(
+        '${e.withUndo(null, actionId: 1).toJson()}',
+        isNot(contains('S3CRET')),
+      );
+    }
+  });
+
   group('功能级优先', () {
     CtlRoute two({required OpAiRole second}) =>
         CtlRoute.post('/two', (CtlCall _) async {
