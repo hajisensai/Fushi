@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
@@ -76,6 +77,10 @@ class HostJobManager {
   final Map<String, HostJobCancelToken> _cancels =
       <String, HostJobCancelToken>{};
   final List<String> _queue = <String>[];
+
+  /// 各任务是谁在什么 AI 选择下启动的。队列在第一个启动者的 zone 里一路跑下去，不按任务
+  /// 切回来，后面排着的别人的任务就会算到他头上。
+  final Map<String, AiCallContext?> _callers = <String, AiCallContext?>{};
   bool _draining = false;
   final Map<String, int> _uploads = <String, int>{};
 
@@ -298,6 +303,7 @@ class HostJobManager {
       ..updatedAt = _now();
     await _persist(rec);
     _cancels[id] = HostJobCancelToken();
+    _callers[id] = AiCallContext.current;
     _queue.add(id);
     unawaited(_drain());
   }
@@ -306,6 +312,7 @@ class HostJobManager {
     final HostJobRecord rec = get(id);
     _cancels[id]?.cancel();
     _queue.remove(id);
+    _callers.remove(id);
     if (!rec.isTerminal) {
       rec
         ..state = HostJobState.cancelled
@@ -387,6 +394,7 @@ class HostJobManager {
       t.cancel();
     }
     _queue.clear();
+    _callers.clear();
   }
 
   // ── 内部 ─────────────────────────────────────────────────────────────
@@ -399,7 +407,7 @@ class HostJobManager {
         final String id = _queue.removeAt(0);
         final HostJobRecord? rec = _jobs[id];
         if (rec == null || rec.state != HostJobState.running) continue;
-        await _runOne(rec);
+        await AiCallContext.runIn(_callers.remove(id), () => _runOne(rec));
       }
     } finally {
       _draining = false;

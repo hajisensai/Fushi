@@ -69,6 +69,8 @@ abstract final class CliOutcome {
       reason = detail == null || detail.isEmpty || detail == hint
           ? hint
           : '$hint\n$detail';
+    } else if (describeAiRouteRefusal(error) case final String refusal) {
+      reason = refusal;
     } else if (server) {
       reason = request == null
           ? '$error'
@@ -118,14 +120,7 @@ abstract final class CliOutcome {
     'bad_request' ||
     'conflict' ||
     'unsupported' => error.message ?? error.code,
-    kAiRouteRequiredCode || kAiRouteAgentCode => <String>[
-      error.message ?? error.code,
-      for (final Map<String, Object?> feature in aiRouteFeaturesOf(error))
-        '  ${describeAiRouteFeature(feature)}',
-      if (error.code == kAiRouteRequiredCode)
-        '用户选好后带上重发：--$kAiRouteOption api|agent '
-            '--$kAiRouteScopeOption once|feature|all',
-    ].join('\n'),
+    kAiRouteRequiredCode || kAiRouteAgentCode => describeAiRouteRefusal(error)!,
     kCtlErrorRejected => 'Fushi 拒绝：${error.message ?? '不支持的目标'}',
     kCtlErrorUnauthorized => '控制通道鉴权失败（token 不匹配）',
     kCtlErrorUnreachable => 'Fushi 已断开连接',

@@ -270,6 +270,7 @@ final class AiCallContext {
     this.op,
     Map<String, AiRoute> routes = const <String, AiRoute>{},
     AiPendingLog? pending,
+    this.host,
   }) : routes = Map<String, AiRoute>.unmodifiable(routes),
        pending = pending ?? AiPendingLog();
 
@@ -285,6 +286,9 @@ final class AiCallContext {
   /// 这次调用里各功能的选择。
   final Map<String, AiRoute> routes;
   final AiPendingLog pending;
+
+  /// 解析这次选择的宿主：交给外部 AI 的那一问据此给出这个宿主真有的写回操作。
+  final OpAiRouteHost? host;
 
   T run<T>(T Function() body) =>
       runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: this});

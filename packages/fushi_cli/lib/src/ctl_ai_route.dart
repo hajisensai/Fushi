@@ -39,7 +39,28 @@ void addAiRouteOptions(ArgParser parser) => parser
     ),
   );
 
-typedef _Choice = ({AiRoute route, AiRouteScope? scope});
+/// 用户的一次选择；[scope] 为 null = 没给（按只管这一次）。
+typedef AiRouteAnswer = ({AiRoute route, AiRouteScope? scope});
+
+/// 读 `--ai-route` / `--ai-route-scope`；都没给是 null，只给范围是用法错误。
+AiRouteAnswer? parseAiRouteOptions(ArgResults args) {
+  // [ArgResults.options] 只列给过值的：两个都没给，或命令没挂这两个选项。
+  if (!args.options.contains(kAiRouteOption) &&
+      !args.options.contains(kAiRouteScopeOption)) {
+    return null;
+  }
+  final AiRoute? route = AiRoute.fromWire(args[kAiRouteOption]);
+  final AiRouteScope? scope = AiRouteScope.fromWire(args[kAiRouteScopeOption]);
+  if (route == null) {
+    if (scope != null) {
+      throw const CtlUsageError(
+        '--$kAiRouteScopeOption 要和 --$kAiRouteOption 一起给',
+      );
+    }
+    return null;
+  }
+  return (route: route, scope: scope);
+}
 
 /// 给会用到 AI 的请求带上选择；app 说还没决定时，在交互式终端里问用户再重发。
 class AiRouteTransport implements CtlTransport {
@@ -51,8 +72,10 @@ class AiRouteTransport implements CtlTransport {
     required this.interactive,
     required this.readLine,
   }) : _spec = spec,
-       _given = _parse(context.args);
+       _given = parseAiRouteOptions(context.args);
 
+  /// 宿主自己的连接：多请求命令里不涉及 AI 的专有请求（上传）直接用它。
+  CtlTransport get inner => _inner;
   final CtlTransport _inner;
   final CtlCommandSpec _spec;
   final CtlCommandContext context;
@@ -61,28 +84,7 @@ class AiRouteTransport implements CtlTransport {
   /// 标准输入输出都接着终端，且没要 `--json`：可以当场问。
   final bool interactive;
   final Future<String?> Function() readLine;
-  final _Choice? _given;
-
-  static _Choice? _parse(ArgResults args) {
-    // [ArgResults.options] 只列给过值的：两个都没给，或命令没挂这两个选项。
-    if (!args.options.contains(kAiRouteOption) &&
-        !args.options.contains(kAiRouteScopeOption)) {
-      return null;
-    }
-    final AiRoute? route = AiRoute.fromWire(args[kAiRouteOption]);
-    final AiRouteScope? scope = AiRouteScope.fromWire(
-      args[kAiRouteScopeOption],
-    );
-    if (route == null) {
-      if (scope != null) {
-        throw const CtlUsageError(
-          '--$kAiRouteScopeOption 要和 --$kAiRouteOption 一起给',
-        );
-      }
-      return null;
-    }
-    return (route: route, scope: scope);
-  }
+  final AiRouteAnswer? _given;
 
   @override
   Future<Object?> call(
@@ -91,7 +93,7 @@ class AiRouteTransport implements CtlTransport {
     Map<String, String>? query,
     Map<String, Object?>? body,
   }) async {
-    final _Choice? given = _given;
+    final AiRouteAnswer? given = _given;
     final CtlRequestSpec original = CtlRequestSpec(
       method,
       path,
@@ -106,7 +108,11 @@ class AiRouteTransport implements CtlTransport {
     } on CtlException catch (error) {
       // 拒绝发生在处理器之前，什么都没做过：问完带上选择重发同一条是安全的。
       if (error.code != kAiRouteRequiredCode || !interactive) rethrow;
-      final _Choice? asked = await _ask(error);
+      final AiRouteAnswer? asked = await askAiRoute(
+        error,
+        err: io.err,
+        readLine: readLine,
+      );
       if (asked == null) rethrow;
       return _send(_with(original, asked));
     }
@@ -119,7 +125,7 @@ class AiRouteTransport implements CtlTransport {
     body: request.body,
   );
 
-  static CtlRequestSpec _with(CtlRequestSpec request, _Choice choice) {
+  static CtlRequestSpec _with(CtlRequestSpec request, AiRouteAnswer choice) {
     final Map<String, String> values = <String, String>{
       kAiRouteParam.name: choice.route.name,
       if (choice.scope != null) kAiRouteScopeParam.name: choice.scope!.name,
@@ -144,46 +150,6 @@ class AiRouteTransport implements CtlTransport {
       body.addAll(values);
     }
     return CtlRequestSpec(request.method, request.path, body: body);
-  }
-
-  Future<_Choice?> _ask(CtlException error) async {
-    final StringSink err = io.err;
-    err.writeln(tr('这个操作会用到 AI：', 'This operation uses AI:'));
-    for (final Map<String, Object?> feature in aiRouteFeaturesOf(error)) {
-      err.writeln('  ${describeAiRouteFeature(feature)}');
-    }
-    err
-      ..writeln(tr('由谁来做？', 'Who does it?'))
-      ..writeln(tr('  1  用 API', '  1  Use the API'))
-      ..writeln(tr('  2  外部 AI 自己做', '  2  The external AI does it'));
-    final int? route = await _number(AiRoute.values.length);
-    if (route == null) return null;
-    err
-      ..writeln(tr('管多大范围？', 'How far does this go?'))
-      ..writeln(tr('  1  全部功能都这样', '  1  Every feature'))
-      ..writeln(tr('  2  只这个功能这样', '  2  Only this feature'))
-      ..writeln(tr('  3  只这一次', '  3  Only this time'));
-    final int? scope = await _number(AiRouteScope.values.length);
-    if (scope == null) return null;
-    return (
-      route: const <AiRoute>[AiRoute.api, AiRoute.agent][route - 1],
-      scope: const <AiRouteScope>[
-        AiRouteScope.all,
-        AiRouteScope.feature,
-        AiRouteScope.once,
-      ][scope - 1],
-    );
-  }
-
-  /// 读 1..[max]；答得不对就再问，输入关了返回 null（按没决定处理）。
-  Future<int?> _number(int max) async {
-    while (true) {
-      io.err.write('[1-$max] ');
-      final String? line = await readLine();
-      if (line == null) return null;
-      final int? value = int.tryParse(line.trim());
-      if (value != null && value >= 1 && value <= max) return value;
-    }
   }
 
   @override
@@ -251,3 +217,64 @@ bool ctlRequestHitsEndpoint(CtlRequestSpec request, String endpoint) {
 }
 
 Future<Object?> _unused(CtlCall call) async => null;
+
+/// 在终端里问用户：谁来做、管多大范围。输入关了返回 null（按没决定处理）。
+Future<AiRouteAnswer?> askAiRoute(
+  CtlException error, {
+  required StringSink err,
+  required Future<String?> Function() readLine,
+}) async {
+  Future<int?> number(int max) async {
+    while (true) {
+      err.write('[1-$max] ');
+      final String? line = await readLine();
+      if (line == null) return null;
+      final int? value = int.tryParse(line.trim());
+      if (value != null && value >= 1 && value <= max) return value;
+    }
+  }
+
+  err.writeln(tr('这个操作会用到 AI：', 'This operation uses AI:'));
+  for (final Map<String, Object?> feature in aiRouteFeaturesOf(error)) {
+    err.writeln('  ${describeAiRouteFeature(feature)}');
+  }
+  err
+    ..writeln(tr('由谁来做？', 'Who does it?'))
+    ..writeln(tr('  1  用 API', '  1  Use the API'))
+    ..writeln(tr('  2  外部 AI 自己做', '  2  The external AI does it'));
+  final int? route = await number(AiRoute.values.length);
+  if (route == null) return null;
+  err
+    ..writeln(tr('管多大范围？', 'How far does this go?'))
+    ..writeln(tr('  1  全部功能都这样', '  1  Every feature'))
+    ..writeln(tr('  2  只这个功能这样', '  2  Only this feature'))
+    ..writeln(tr('  3  只这一次', '  3  Only this time'));
+  final int? scope = await number(AiRouteScope.values.length);
+  if (scope == null) return null;
+  return (
+    route: const <AiRoute>[AiRoute.api, AiRoute.agent][route - 1],
+    scope: const <AiRouteScope>[
+      AiRouteScope.all,
+      AiRouteScope.feature,
+      AiRouteScope.once,
+    ][scope - 1],
+  );
+}
+
+/// 选择没通过时给人看的说明：各功能发什么、外部 AI 用什么，以及怎样带上选择重发。不是
+/// 这类失败返回 null。
+String? describeAiRouteRefusal(CtlException error) =>
+    error.code != kAiRouteRequiredCode && error.code != kAiRouteAgentCode
+    ? null
+    : <String>[
+        error.message ?? error.code,
+        for (final Map<String, Object?> feature in aiRouteFeaturesOf(error))
+          '  ${describeAiRouteFeature(feature)}',
+        if (error.code == kAiRouteRequiredCode)
+          tr(
+            '用户选好后带上重发：--$kAiRouteOption api|agent '
+                '--$kAiRouteScopeOption once|feature|all',
+            'After the user chooses, run it again with --$kAiRouteOption '
+                'api|agent --$kAiRouteScopeOption once|feature|all',
+          ),
+      ].join('\n');

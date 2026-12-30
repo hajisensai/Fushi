@@ -251,13 +251,14 @@ String aiFeatureSends(AiFeature feature) => switch (feature) {
   AiFeature.agent => '你说的话和操作结果',
 };
 
-/// [OpAiRouteHost] 的唯一实现：宿主（app 偏好 / 以后的服务端配置）只给读写口。
+/// [OpAiRouteHost] 的唯一实现：宿主（app 偏好 / 服务端的库）只给读写口。
 class AiAgentRouteHost implements OpAiRouteHost {
   const AiAgentRouteHost({
     required this.read,
     required this.write,
     required this.providerOf,
     required this.isAiEnabled,
+    this.pathOf = aiFeatureAgentPathOf,
     this.onChoice,
   });
 
@@ -267,6 +268,9 @@ class AiAgentRouteHost implements OpAiRouteHost {
   /// 当前指派给 [AiFeature] 的提供商。
   final AiProviderConfig? Function(AiFeature feature) providerOf;
   final bool Function() isAiEnabled;
+
+  /// 这个宿主上每个功能交给外部 AI 时走哪些操作：服务端没有 app 的那些操作，给自己的一张。
+  final AiFeatureAgentPath Function(AiFeature feature) pathOf;
 
   /// 每次选择记进操作记录：[before] / [after] 是存下的决定（只管这一次时相同）。
   final Future<void> Function(
@@ -290,7 +294,7 @@ class AiAgentRouteHost implements OpAiRouteHost {
   @override
   AiFeatureRouteInfo describe(String feature) {
     final AiFeature value = _featureOf(feature);
-    final AiFeatureAgentPath path = aiFeatureAgentPathOf(value);
+    final AiFeatureAgentPath path = pathOf(value);
     return AiFeatureRouteInfo(
       sends: aiFeatureSends(value),
       provider: providerOf(value)?.name,
@@ -406,12 +410,16 @@ bool aiRequestHandedToAgent(AiFeature? feature, List<AiChatMessage> messages) {
     case AiPermission.undecided:
       throw AiRouteUndeclaredException(feature.storageKey, context.op);
     case AiPermission.agent:
-      context.pending.add(_pendingOf(feature, messages));
+      context.pending.add(_pendingOf(context, feature, messages));
       return true;
   }
 }
 
-AiPendingItem _pendingOf(AiFeature feature, List<AiChatMessage> messages) {
+AiPendingItem _pendingOf(
+  AiCallContext context,
+  AiFeature feature,
+  List<AiChatMessage> messages,
+) {
   final AiAskTarget? target = AiAskTarget.current;
   return AiPendingItem(
     feature: feature.storageKey,
@@ -434,7 +442,9 @@ AiPendingItem _pendingOf(AiFeature feature, List<AiChatMessage> messages) {
     writeBack:
         target?.writeBack ??
         <Map<String, Object?>>[
-          for (final String op in aiFeatureAgentPathOf(feature).ops)
+          for (final String op
+              in context.host?.describe(feature.storageKey).agentPath ??
+                  aiFeatureAgentPathOf(feature).ops)
             <String, Object?>{'op': op},
         ],
   );
