@@ -1001,6 +1001,8 @@ void main() {
       await lockOnOldStream(tester, hooks, 'hls:1');
 
       Future<void> failThenRetry(int loads) async {
+        // 屏障：交给播放器之后同一串微任务里就挂上「没打开」看护，driveUntil 末尾那一帧
+        // 已把它冲刷完；随后把假时钟推过宽限，失败原因同步落定。
         await driveUntil(tester, () => controller.loaded.length == loads - 1);
         await tester.pump(const Duration(minutes: 2)); // 网络宽限用尽。
         expect(hooks.debugLoadFailureReason, t.video_load_failed_not_opened);
@@ -1036,6 +1038,7 @@ void main() {
       await lockOnOldStream(tester, hooks, 'hls:1');
 
       origin.masters.remove('old'); // 503。
+      // 屏障：锁着档时先探测再打开，打开了就说明这次探测已发出并收尾。
       await interrupt(tester, hooks, client, loads: 3);
       expect(origin.requests, <String>['old']);
       expect(
@@ -1180,7 +1183,10 @@ void main() {
           controller.onPositionWrite!;
 
       await selectQuality(tester, hooks, 'stream:1', loads: 3);
-      await driveUntil(tester, () => controller.loaded.length == 3);
+      await driveUntil(
+        tester,
+        () => controller.loaded.length == 3 && episode.loadedQuality == null,
+      );
       expect(episode.loadedQuality, isNull);
       // 新线路上同一档打不开；旧线路那一拍不能替它洗掉。
       episode.qualityHealth.load(rung).noteNeverOpened();
@@ -1218,8 +1224,10 @@ void main() {
         streamBound = !hooks.debugEpisodeState.awaitingStream;
         unawaited(hooks.debugQuickSettingsHost().onSelectQuality!('hls:2'));
       };
+      // 屏障：第 4 次打开就是 onPreparing 里那次切档发起的，标记在它之前写好。
       await interrupt(tester, hooks, client, loads: 4);
       expect(streamBound, isTrue);
+      // 屏障：换档提示在载入返回之后才弹，交出去的地址与选中的档那时都已落定。
       await driveUntil(
         tester,
         () => hooks.debugOsdMessages.contains(
@@ -1380,7 +1388,9 @@ void main() {
       unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(3));
       await driveUntil(
         tester,
-        () => hooks.debugCurrentSubtitleSource == 'embedded:3',
+        () =>
+            hooks.debugCurrentSubtitleSource == 'embedded:3' &&
+            controller.graphicSelections.length == 1,
       );
       expect(controller.graphicSelections, <int>[0]);
 
