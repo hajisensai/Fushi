@@ -44,35 +44,6 @@ String bookSourceRelPath(String rootPath, String entryPath) => p
 String bookSourceAbsPath(String rootPath, String rel) =>
     p.normalize(p.join(rootPath, rel));
 
-/// 一个源文件的内容指纹：ETag 优先，否则「字节数 + 修改时刻」能拿到几样拼几样；
-/// 一样都没有返回 null（调用方因此不缓存负向结果）。
-///
-/// 只拿传输**列目录时顺带给出**的元数据，不为算指纹多发请求 / 多读内容。
-String? sourceContentFingerprint({
-  int? sizeBytes,
-  int? modifiedAt,
-  String? etag,
-}) {
-  final String? tag = etag?.trim();
-  if (tag != null && tag.isNotEmpty) return 'e:$tag';
-  if (sizeBytes == null && modifiedAt == null) return null;
-  return 's:${sizeBytes ?? '-'}|m:${modifiedAt ?? '-'}';
-}
-
-/// 本地文件 [path] 的内容指纹（字节数 + 修改时刻微秒）；stat 失败返回 null。
-String? localSourceContentFingerprint(String path) {
-  try {
-    final FileStat stat = FileStat.statSync(path);
-    if (stat.type == FileSystemEntityType.notFound) return null;
-    return sourceContentFingerprint(
-      sizeBytes: stat.size,
-      modifiedAt: stat.modified.microsecondsSinceEpoch,
-    );
-  } catch (_) {
-    return null;
-  }
-}
-
 /// 来源扫描撞上同名书时，这个源与那本书的关系（[isDuplicateSourceBook] 的结论）。
 enum SourceDuplicateKind {
   /// 标题没被占：不是重复，照常导入。

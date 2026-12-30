@@ -104,6 +104,7 @@ export 'src/database/restore_points.dart';
 export 'src/database/profile_media_kind.dart';
 export 'src/database/source_library_kind.dart';
 export 'src/database/music_source_member.dart';
+export 'src/database/source_content_fingerprint.dart';
 export 'src/database/source_entry_rel.dart';
 export 'src/database/stat_source_kind.dart';
 export 'src/database/sync_tombstone_kind.dart';

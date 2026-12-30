@@ -5280,7 +5280,8 @@ class SourceEntryRow extends DataClass implements Insertable<SourceEntryRow> {
   /// 相对来源根，`/` 分隔；整根是一卷时为 `.`。
   final String relPath;
 
-  /// `primary` / `sidecar` / `rejected`。
+  /// `primary` / `sidecar` / `rejected` / `dismissed`（用户从库里移除了，扫描跳过；各列在
+  /// 这种行上的用法见 `database_source_dismissals.part.dart`）。
   final String entryRole;
 
   /// `book` / `manga` / `audiobook` / `video` / `music` / `game`。
@@ -5298,13 +5299,13 @@ class SourceEntryRow extends DataClass implements Insertable<SourceEntryRow> {
   /// 文件修改时刻（毫秒）。
   final int? mtimeMs;
 
-  /// `rejected` 的判定指纹；传输声明 mtime 不可靠时 `primary` 也写。
+  /// `rejected` 的判定指纹；`dismissed` 移除当时的内容指纹；传输声明 mtime 不可靠时 `primary` 也写。
   final String? contentFp;
 
   /// `present` / `missing`。
   final String state;
 
-  /// 首次发现缺失的时刻（毫秒）。
+  /// 首次发现缺失的时刻（毫秒）；`dismissed` 行上是用户移除它的时刻。
   final int? firstMissingAt;
 
   /// 最后一次见到它的扫描轮次（对应 `media_sources.last_scan_id`）。

@@ -3,6 +3,8 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/book_format_rebuild.dart';
 import 'package:fushi_engine/media/manga/manga_import_events.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart'
+    show recordBookImportSource;
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -58,7 +60,8 @@ Future<String> importMangaFromPdf({
 
   // 这条路不经 MangaImporter 的拷图插行（PDF 行就地翻成漫画），自己发入库事件。
   MangaImportEvents.notifyImported(MangaImportedEvent(bookKey: bookKey));
-  return bookKey;
+  // PDF 那一步记的是「书籍来源里的这个文件」；转成漫画后再记一次漫画来源里的。
+  return recordBookImportSource(db, path: pdfPath, bookKey: bookKey);
 }
 
 /// 删掉本次操作刚建出来的书。只删行：书目录是这一行的受管文件，删行后账本把它交给回收器

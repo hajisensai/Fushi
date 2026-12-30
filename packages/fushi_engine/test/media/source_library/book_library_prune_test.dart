@@ -424,6 +424,42 @@ void main() {
       expect(rows['dict.zip']!.contentFp, 's:1|m:2');
     });
 
+    test('link：只记「就是那一条」，不算认领；条目不在库了随之作废', () async {
+      final SourceEntryIndex index =
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.book)
+            ..put('a.epub', 'uid-a')
+            ..link('a.epub', 'uid-other')
+            ..link('copy.epub', 'uid-a')
+            ..link('manual.epub', 'uid-manual', signature: 'sig');
+      await index.save(db, seen: <String>{'a.epub'});
+
+      Future<Map<String, String>> roles() async => <String, String>{
+        for (final SourceEntryRow r in await SourceEntryStore(
+          db,
+        ).entriesOf(sourceId))
+          r.relPath: '${r.entryRole}:${r.mediaUid}',
+      };
+      expect(await roles(), <String, String>{
+        'a.epub': 'primary:uid-a',
+        'copy.epub': 'duplicate:uid-a',
+        'manual.epub': 'duplicate:uid-manual',
+      });
+
+      final SourceEntryIndex loaded = await loadIndex();
+      expect(loaded.entries, <String, String>{'a.epub': 'uid-a'});
+      expect(loaded.relsOf('uid-a'), <String>['a.epub']);
+      expect(loaded.uidOf('manual.epub'), isNull);
+      expect(loaded.signatureOf('manual.epub'), isNull);
+
+      loaded.retainUids(<String>{'uid-a'});
+      loaded.put('copy.epub', 'uid-copy');
+      await loaded.save(db);
+      expect(await roles(), <String, String>{
+        'a.epub': 'primary:uid-a',
+        'copy.epub': 'primary:uid-copy',
+      });
+    });
+
     test('撤掉认领 / 负向结论的行从表里删掉；来源之间互不串', () async {
       final int other = await db.insertMediaSource(
         MediaSourcesCompanion(

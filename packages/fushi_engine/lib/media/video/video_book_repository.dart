@@ -1036,16 +1036,21 @@ class VideoBookRepository {
   /// [removeFromCollections] = false 只给「删掉从配对设备下载来的本机副本」用：
   /// 那一集仍在对端、合集成员行的 entryKey 就是对端 id，成员行留着，合集详情页
   /// 下次解析时它退回成远端集（可再流播 / 再下载），合集也不会因此被清空自删。
+  ///
+  /// [dismissFromSources]：用户从库里移除、文件留在原处时为真，来源扫描不再把它们加回来
+  /// （反馈 XuYRmdvJOi）。对账回收、换版替换、并重复行、连原件一起删时不传。
   Future<List<VideoBookRow>> deleteVideoBooks(
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool removeFromCollections = true,
+    bool dismissFromSources = false,
   }) async {
     final List<String> uids = bookUids.toSet().toList(growable: false);
     if (uids.isEmpty) return const <VideoBookRow>[];
     final List<VideoBookRow> deleted = await _db.deleteVideoBooks(
       uids,
       removeFromCollections: removeFromCollections,
+      dismissFromSources: dismissFromSources,
     );
     // keepLocalOnly 不记墓碑，避免删本地→回写墓碑循环。
     if (scope == DeleteScope.syncEverywhere) {
@@ -1084,6 +1089,7 @@ class VideoBookRepository {
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool compactDatabase = true,
     bool deleteLocalFiles = false,
+    bool dismissFromSources = false,
     LocalVideoFileDeleteHooks? localFileHooks,
     Future<void> Function()? afterDeleteBeforeReclaim,
     void Function(Future<void> Function() reclaim)? deferReclaim,
@@ -1093,6 +1099,7 @@ class VideoBookRepository {
       scope: scope,
       compactDatabase: compactDatabase,
       deleteLocalFiles: deleteLocalFiles,
+      dismissFromSources: dismissFromSources,
       localFileHooks: localFileHooks,
       afterDeleteBeforeReclaim: afterDeleteBeforeReclaim,
       deferReclaim: deferReclaim,
@@ -1133,6 +1140,7 @@ class VideoBookRepository {
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool compactDatabase = true,
     bool deleteLocalFiles = false,
+    bool dismissFromSources = false,
     bool removeFromCollections = true,
     LocalVideoFileDeleteHooks? localFileHooks,
     Future<void> Function()? afterDeleteBeforeReclaim,
@@ -1154,6 +1162,7 @@ class VideoBookRepository {
         scope: scope,
         compactDatabase: compactDatabase,
         deleteLocalFiles: deleteLocalFiles,
+        dismissFromSources: dismissFromSources,
         removeFromCollections: removeFromCollections,
         localFileHooks: localFileHooks,
         afterDeleteBeforeReclaim: afterDeleteBeforeReclaim,
@@ -1168,6 +1177,7 @@ class VideoBookRepository {
     required DeleteScope scope,
     required bool compactDatabase,
     required bool deleteLocalFiles,
+    required bool dismissFromSources,
     required bool removeFromCollections,
     required LocalVideoFileDeleteHooks? localFileHooks,
     required Future<void> Function()? afterDeleteBeforeReclaim,
@@ -1182,6 +1192,7 @@ class VideoBookRepository {
       deletedRows = await deleteVideoBooks(
         uids,
         removeFromCollections: removeFromCollections,
+        dismissFromSources: dismissFromSources,
       );
     } catch (batchError, batchStack) {
       // 一个事务全有或全无：任一条违反约束整批回滚。退回逐条删，让坏的那条只
@@ -1195,9 +1206,11 @@ class VideoBookRepository {
       for (final String bookUid in uids) {
         try {
           deletedRows.addAll(
-            await deleteVideoBooks(<String>[
-              bookUid,
-            ], removeFromCollections: removeFromCollections),
+            await deleteVideoBooks(
+              <String>[bookUid],
+              removeFromCollections: removeFromCollections,
+              dismissFromSources: dismissFromSources,
+            ),
           );
         } catch (e, stack) {
           engineLog.log('VideoBookRepository.deleteVideoBooks.row', e, stack);
