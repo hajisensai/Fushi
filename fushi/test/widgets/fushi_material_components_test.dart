@@ -40,7 +40,7 @@ void main() {
     expect(editorPanel, isNot(contains('fontSize: 12')));
   });
 
-  testWidgets('FushiSelectableChip uses MD3 pill, tonal fill and checkmark', (
+  testWidgets('FushiSelectableChip uses MD3 pill, primary fill and checkmark', (
     WidgetTester tester,
   ) async {
     bool selected = true;
@@ -66,7 +66,7 @@ void main() {
     expect(chip.shape, isA<StadiumBorder>());
     expect(chip.side, BorderSide.none);
     expect(chip.backgroundColor, scheme.surfaceContainerHigh);
-    expect(chip.selectedColor, scheme.secondaryContainer);
+    expect(chip.selectedColor, scheme.primary);
 
     await tester.tap(find.byType(ChoiceChip));
     expect(selected, isFalse);
