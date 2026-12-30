@@ -1158,6 +1158,8 @@ fushi_cli video sub-fill --lang ja --collection 12 --json
 fushi_cli video sub-fill --status --json
 ```
 
+原盘（BD）下载到的字幕要先跟一遍本机语音识别核对是不是这个版本，比较慢；核对不了时改用盘里的图形字幕。用户想直接用图形字幕就加 `--no-download`。
+
 不想本机语音识别就加 `--no-generate`，不想识别图形字幕就加 `--no-ocr`，不想联网下载就加 `--no-download`。
 
 **3. 验收**：读 `--status` 的逐集报告，告诉用户每集用了哪种来源、哪几集没补上以及原因。来源是 `ocr` 或 `generated` 的集容易有错字，接着做 [E. 校对](#e-校对)。不满意可以整次撤销，会删掉这次写的字幕：

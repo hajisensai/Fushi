@@ -10,7 +10,8 @@
 ///    **版本适配**：本地 ASR 转录一遍当参照，把 TV 版字幕逐句重定时到 BD 的时间轴
 ///    （BD 与 TV 版台词大体相同，差在剪辑），命中率不够就判「不是这个版本」改用
 ///    下一档；
-/// 4. 下不到或不是这个版本，内封图形轨（PGS / VobSub）是目标语言 → 离线 OCR 成 SRT
+/// 4. 下不到、不是这个版本，或原盘成员没法核对版本（关了生成 / 重定时、识别失败），
+///    内封图形轨（PGS / VobSub）是目标语言 → 离线 OCR 成 SRT
 ///    （OCR 会认错字，排在人工做的字幕后面，2026-12-30 用户拍板）；
 /// 5. 都没有 → 本地 ASR 生成（不校对、不发 AI 请求）。
 ///
@@ -713,18 +714,39 @@ class LibrarySubtitleFill {
         facts.durationMs == null ||
         facts.durationMs! >= options.minGenerateDurationMs;
     if (downloaded != null) {
-      if (cancel.isCancelled ||
-          !(item.isDisc &&
-              options.retimeDiscDownloads &&
-              options.allowGenerate)) {
+      final String installed = downloaded;
+      // 下载件没经过版本核对就收尾。原盘成员只有重定时命中率达标才算核对过：盘里有目标
+      // 语言图形轨时先 OCR（时间轴出自这张盘），做不成才退回这份下载件。取消时直接按
+      // 「下载」收尾——它已经在盘上，不进报告就撤销不掉。
+      Future<SubtitleFillOutcome> finishUnverified() async {
+        if (item.isDisc && !cancel.isCancelled) {
+          try {
+            final SubtitleFillOutcome? recognized = await tryOcr(
+              mayTake: mayTake,
+            );
+            if (recognized != null) {
+              await _deleteQuietly(installed);
+              return recognized;
+            }
+          } on SubtitlePipelineCancelled {
+            notes.add('ocr: cancelled');
+          }
+        }
         return _finish(
           item,
           book,
           SubtitleFillAction.downloaded,
-          downloaded,
+          installed,
           mayTake: mayTake,
           notes: notes,
         );
+      }
+
+      if (cancel.isCancelled ||
+          !(item.isDisc &&
+              options.retimeDiscDownloads &&
+              options.allowGenerate)) {
+        return finishUnverified();
       }
       // 原盘版本适配：ASR 稿既是参照，也是命中率不够时的退路——只识别一遍。
       final SubtitleFillProduct reference;
@@ -737,14 +759,7 @@ class LibrarySubtitleFill {
               ? 'retime: cancelled'
               : 'retime: asr failed: $error',
         );
-        return _finish(
-          item,
-          book,
-          SubtitleFillAction.downloaded,
-          downloaded,
-          mayTake: mayTake,
-          notes: notes,
-        );
+        return finishUnverified();
       }
       try {
         final SubtitleFillRetimed retimed = await host.retime(

@@ -598,20 +598,21 @@ void main() {
         ],
       );
       final SubtitleFillItem item = await scrapedDisc();
-      Future<SubtitleFillOutcome> run(_FakeHost host) async =>
-          (await LibrarySubtitleFill(
-                database: db,
-                host: host,
-                backfill: VideoSubtitleBackfillService(
-                  registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
-                    _RecordingProvider(),
-                  ]),
-                ),
-                probe: (String _) async => pgs,
-              ).run(<SubtitleFillItem>[
-                item,
-              ], const LibrarySubtitleFillOptions(language: 'ja')))
-              .single;
+      Future<SubtitleFillOutcome> run(
+        _FakeHost host, [
+        LibrarySubtitleFillOptions options = const LibrarySubtitleFillOptions(
+          language: 'ja',
+        ),
+      ]) async => (await LibrarySubtitleFill(
+        database: db,
+        host: host,
+        backfill: VideoSubtitleBackfillService(
+          registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
+            _RecordingProvider(),
+          ]),
+        ),
+        probe: (String _) async => pgs,
+      ).run(<SubtitleFillItem>[item], options)).single;
 
       final _FakeHost good = _FakeHost(root, retimeMatch: 85);
       final SubtitleFillOutcome first = await run(good);
@@ -628,7 +629,64 @@ void main() {
 
       await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[second]);
       final _FakeHost broken = _FakeHost(root, retimeMatch: 12, ocrFails: true);
-      expect((await run(broken)).action, SubtitleFillAction.generated);
+      final SubtitleFillOutcome third = await run(broken);
+      expect(third.action, SubtitleFillAction.generated);
+      await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[third]);
+
+      // 核对不了版本（识别失败 / 不许生成 / 关了重定时）：图形轨先上，下载件删掉。
+      final String downloaded = p.join(
+        root.path,
+        'video_subtitles',
+        '${managedDiscSubtitleStem('ep2')}.ja.srt',
+      );
+      const LibrarySubtitleFillOptions noGenerate = LibrarySubtitleFillOptions(
+        language: 'ja',
+        allowGenerate: false,
+      );
+      for (final (LibrarySubtitleFillOptions options, List<String> calls)
+          in <(LibrarySubtitleFillOptions, List<String>)>[
+            (
+              const LibrarySubtitleFillOptions(language: 'ja'),
+              <String>['generate:ep2', 'ocr:ep2:0'],
+            ),
+            (noGenerate, <String>['ocr:ep2:0']),
+            (
+              const LibrarySubtitleFillOptions(
+                language: 'ja',
+                retimeDiscDownloads: false,
+              ),
+              <String>['ocr:ep2:0'],
+            ),
+          ]) {
+        final _FakeHost host = _FakeHost(root, generateFails: true);
+        final SubtitleFillOutcome o = await run(host, options);
+        expect(o.action, SubtitleFillAction.ocr);
+        expect(host.calls, calls);
+        expect(File(downloaded).existsSync(), isFalse);
+        expect(
+          localSubtitleSourceText(
+            (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+          ),
+          o.path,
+        );
+        await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[o]);
+      }
+
+      // 图形轨也识别不了：退回没核对过的下载件。
+      for (final LibrarySubtitleFillOptions options
+          in <LibrarySubtitleFillOptions>[
+            const LibrarySubtitleFillOptions(language: 'ja'),
+            noGenerate,
+          ]) {
+        final SubtitleFillOutcome o = await run(
+          _FakeHost(root, generateFails: true, ocrFails: true),
+          options,
+        );
+        expect(o.action, SubtitleFillAction.downloaded);
+        expect(o.path, downloaded);
+        expect(o.notes.last, startsWith('ocr: '));
+        await undoLibrarySubtitleFill(db, <SubtitleFillOutcome>[o]);
+      }
     });
 
     test('撤销重定时版：ASR 参照稿一起删、选择还原', () async {
@@ -782,6 +840,7 @@ class _FakeHost implements LibrarySubtitleFillHost {
     this.retimeMatch = 90,
     this.onGenerate,
     this.generateCancelled = false,
+    this.generateFails = false,
   });
 
   final Directory root;
@@ -791,6 +850,9 @@ class _FakeHost implements LibrarySubtitleFillHost {
 
   /// generate 像真实管线被取消那样抛 [SubtitlePipelineCancelled]。
   final bool generateCancelled;
+
+  /// generate 做不成（模型没下、目标语言识别不了）。
+  final bool generateFails;
   final List<String> calls = <String>[];
 
   Future<String> _write(String name) async {
@@ -823,6 +885,7 @@ class _FakeHost implements LibrarySubtitleFillHost {
     calls.add('generate:${item.bookUid}');
     onGenerate?.call();
     if (generateCancelled) throw const SubtitlePipelineCancelled();
+    if (generateFails) throw const SubtitleFillStepFailure('asr model missing');
     return SubtitleFillProduct(path: await _write('${item.bookUid}.ja.srt'));
   }
 
