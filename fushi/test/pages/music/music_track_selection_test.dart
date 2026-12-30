@@ -33,6 +33,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../helpers/test_music_host.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/pump_undo_notice.dart';
 
 /// 曲目列表多选（拍板台 IDeN5PYaI7，反馈 IDeN5PYaI7）：菜单「多选」进入、点行勾选、底部
 /// 动作条的批量动作真落库；本地曲目「从音乐库移除」写墓碑并可撤销。
@@ -250,7 +251,7 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('music-selection-remove-from-library')),
     );
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(liveUids(await db.listMusicTracks()), <String>{'b'});
     expect((await db.getMusicTrack('a'))!.hiddenAt, isNotNull);
     expect((await db.getMusicTrack('c'))!.hiddenAt, isNotNull);
@@ -388,7 +389,7 @@ void main() {
         const ValueKey<String>('music-selection-remove-from-playlist'),
       ),
     );
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(
       (await db.listMusicPlaylistEntries(
         p.playlistUid,
@@ -526,7 +527,7 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('music-selection-remove-from-library')),
     );
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(liveUids(await db.listMusicTracks(albumUid: 'al')), <String>{'d2'});
     expect((await db.getMusicTrack('d1'))!.hiddenAt, isNotNull);
     expect((await db.getMusicTrack('e1'))!.hiddenAt, isNotNull);
@@ -627,7 +628,7 @@ void main() {
     await tester.ensureVisible(remove);
     await tester.pumpAndSettle();
     await tester.tap(remove);
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(await db.listMusicTracks(albumUid: 'al'), isEmpty);
     for (final String uid in <String>['d1', 'd2', 'e1']) {
       expect((await db.getMusicTrack(uid))!.hiddenAt, isNotNull, reason: uid);

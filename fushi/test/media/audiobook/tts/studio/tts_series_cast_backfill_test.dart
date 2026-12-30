@@ -404,6 +404,7 @@ void main() {
       admission: (String _) => admission,
     );
     addTearDown(() async {
+      await queue.close();
       queue.dispose();
       if (await tmp.exists()) await tmp.delete(recursive: true);
     });

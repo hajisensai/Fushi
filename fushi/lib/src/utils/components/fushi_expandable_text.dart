@@ -104,7 +104,7 @@ class FushiExpandableTextState extends State<FushiExpandableText>
       // 从长文末尾收起时开头可能在屏幕外，把留下的几行带回来。
       FushiFocusScroll.ensureVisible(
         context,
-        duration: FushiMotion.medium,
+        duration: time,
         curve: FushiMotion.standard,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
       );

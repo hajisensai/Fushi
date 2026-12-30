@@ -882,6 +882,7 @@ void main() {
     expect(r.result['sections'], <int>[2]);
     final String id = r.result['taskId']! as String;
     await expectLater(annotate, _failure(409, kTtsCastEditingCode));
+    // 屏障：标注器先存盘再报改动，报出来时选角表已经落库。
     await _until(() => tasks.taskFor('b1')!.changes.isNotEmpty);
     expect(
       (await opOf(TtsStudioOps.annotate).taskStatus!(id)).terminal,

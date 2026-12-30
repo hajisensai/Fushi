@@ -41,6 +41,7 @@ import '../helpers/cover_block_title_finder.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_undo_notice.dart';
 
 MusicTracksCompanion _track(
   String uid,
@@ -406,7 +407,7 @@ void main() {
     expect(find.text(t.music_shuffle_play), findsOneWidget);
     expect(find.text(t.music_action_add_to_playlist), findsOneWidget);
     await tester.tap(remove);
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(await db.listMusicTracks(albumUid: 'al'), isEmpty);
     expect((await db.getMusicTrack('t1'))!.hiddenAt, isNotNull);
     expect((await db.getMusicTrack('t2'))!.hiddenAt, isNotNull);
