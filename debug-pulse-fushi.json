@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T18:38:19Z",
+ "generatedAt": "2026-12-30T18:46:48Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "356818dcb985c412995ada669c54dc7171eb8415",
-  "seq": 40766
+  "sha": "5291199caf9d433baa09bb13c96affabbcf4941f",
+  "seq": 40776
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "356818dcb985c412995ada669c54dc7171eb8415",
-  "headSeq": 40766,
+  "headSha": "5291199caf9d433baa09bb13c96affabbcf4941f",
+  "headSeq": 40776,
   "prs": [
+   6037,
    6036,
    6033,
    6032,
@@ -249,6 +250,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "5291199caf9d433baa09bb13c96affabbcf4941f",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 17aaf7364 [skip ci]"
+   },
    {
     "sha": "356818dcb985c412995ada669c54dc7171eb8415",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on daa741b4f [skip ci]"
@@ -273,20 +278,19 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765100"
+    "state": "none"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765121"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52815308587"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765121"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52815308587"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765121"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52815308587"
    }
   }
  },
@@ -532,6 +536,15 @@
    "mergedAt": "2026-12-30T18:20:16Z",
    "additions": 17609,
    "deletions": 2293,
+   "labels": []
+  },
+  "6037": {
+   "number": 6037,
+   "title": "编程会话接入共用调度器（含 #6015），云机上会话断开后任务会停",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T18:40:26Z",
+   "additions": 3525,
+   "deletions": 243,
    "labels": []
   }
  }
