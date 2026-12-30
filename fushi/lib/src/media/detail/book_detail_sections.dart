@@ -174,16 +174,6 @@ class BookDetailReadingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final FushiTypography type = context.fushiType;
-    final MaterialLocalizations dates = MaterialLocalizations.of(context);
-    final TextStyle quiet = type.bodySmall.copyWith(color: cs.onSurfaceVariant);
-    String day(String key) {
-      final DateTime? d = DateTime.tryParse(key);
-      return d == null ? key : dates.formatShortMonthDay(d);
-    }
-
-    final int peak = stats.dayMs.fold(0, math.max);
     final double? perHour = stats.perHour;
     final List<(String, String)> figures = <(String, String)>[
       if (perHour != null)
@@ -196,8 +186,51 @@ class BookDetailReadingCard extends StatelessWidget {
       (formatStatCharsAxis(stats.lookups), t.stat_lookup),
       (formatStatCharsAxis(stats.cards), t.stat_mined),
     ];
-    return Container(
+    return DetailActivityCard(
       key: const ValueKey<String>('book-detail-reading-card'),
+      heading: t.book_detail_stats_heading,
+      totalMs: stats.totalMs,
+      dayKeys: stats.dayKeys,
+      dayMs: stats.dayMs,
+      figures: figures,
+    );
+  }
+}
+
+/// 「阅读记录」「收听记录」卡的画法：总时长大字、最近 14 天柱图、三个数。
+class DetailActivityCard extends StatelessWidget {
+  const DetailActivityCard({
+    required this.heading,
+    required this.totalMs,
+    required this.dayKeys,
+    required this.dayMs,
+    required this.figures,
+    super.key,
+  });
+
+  final String heading;
+  final int totalMs;
+
+  /// 最近 14 个统计日，升序；[dayMs] 与它等长。
+  final List<String> dayKeys;
+  final List<int> dayMs;
+
+  /// 底下一排（数值，名字）。
+  final List<(String, String)> figures;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final FushiTypography type = context.fushiType;
+    final MaterialLocalizations dates = MaterialLocalizations.of(context);
+    final TextStyle quiet = type.bodySmall.copyWith(color: cs.onSurfaceVariant);
+    String day(String key) {
+      final DateTime? d = DateTime.tryParse(key);
+      return d == null ? key : dates.formatShortMonthDay(d);
+    }
+
+    final int peak = dayMs.fold(0, math.max);
+    return Container(
       padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 24),
       decoration: BoxDecoration(
         color: cs.surfaceContainer,
@@ -210,7 +243,7 @@ class BookDetailReadingCard extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  t.book_detail_stats_heading,
+                  heading,
                   style: type.titleMedium.copyWith(
                     fontWeight: FontWeight.w700,
                     color: cs.onSurface,
@@ -224,7 +257,7 @@ class BookDetailReadingCard extends StatelessWidget {
           Text.rich(
             TextSpan(
               children: _bigFigures(
-                formatStudyGoalDuration(stats.totalMs),
+                formatStudyGoalDuration(totalMs),
                 unit: type.titleMediumEmphasized.copyWith(color: cs.onSurface),
               ),
             ),
@@ -240,11 +273,11 @@ class BookDetailReadingCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
-                for (final (int i, int ms) in stats.dayMs.indexed)
+                for (final (int i, int ms) in dayMs.indexed)
                   Expanded(
                     child: FushiTooltip(
                       message:
-                          '${day(stats.dayKeys[i])} · '
+                          '${day(dayKeys[i])} · '
                           '${formatStudyGoalDuration(ms)}',
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 2.5),
@@ -280,7 +313,7 @@ class BookDetailReadingCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              Text(day(stats.dayKeys.first), style: quiet),
+              Text(day(dayKeys.first), style: quiet),
               Text(t.stat_today, style: quiet),
             ],
           ),

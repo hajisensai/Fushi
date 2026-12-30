@@ -154,10 +154,21 @@ class MusicTrackPanelScope extends InheritedWidget {
   const MusicTrackPanelScope({
     required this.colors,
     required super.child,
+    this.plain = false,
     super.key,
   });
 
   final FushiCoverBlockColors colors;
+
+  /// 详情页的素行：正在播放只铺一层底、序号换成播放图标，不压曲名水印大字；序号用
+  /// 副字色。
+  final bool plain;
+
+  static bool plainOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<MusicTrackPanelScope>()
+          ?.plain ??
+      false;
 
   static FushiCoverBlockColors? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<MusicTrackPanelScope>()
@@ -167,7 +178,8 @@ class MusicTrackPanelScope extends InheritedWidget {
   bool updateShouldNotify(MusicTrackPanelScope oldWidget) =>
       oldWidget.colors.container != colors.container ||
       oldWidget.colors.onContainer != colors.onContainer ||
-      oldWidget.colors.accent != colors.accent;
+      oldWidget.colors.accent != colors.accent ||
+      oldWidget.plain != plain;
 }
 
 /// 推荐 / 主页里「一段歌曲」的色块面板（2026-11-13 用户：「新歌速递和最近播放
@@ -473,6 +485,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
     bool panel = false,
   }) {
     final bool tinted = _tinted;
+    final bool plain = MusicTrackPanelScope.plainOf(context);
     const BorderRadius radius = BorderRadius.all(
       Radius.circular(kMusicTrackRowRadius),
     );
@@ -495,7 +508,13 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
       data: IconThemeData(color: foreground),
       child: DefaultTextStyle.merge(
         style: TextStyle(color: foreground),
-        child: _buildContent(context, secondary, accent, duration),
+        child: _buildContent(
+          context,
+          secondary,
+          accent,
+          duration,
+          plain: plain,
+        ),
       ),
     );
 
@@ -529,7 +548,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
                 radius: radius,
                 child: Stack(
                   children: <Widget>[
-                    if (widget.playing)
+                    if (widget.playing && !plain)
                       Positioned.fill(
                         child: _RowWatermark(
                           title: widget.title,
@@ -562,8 +581,9 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
     BuildContext context,
     Color secondary,
     Color accent,
-    Duration duration,
-  ) {
+    Duration duration, {
+    required bool plain,
+  }) {
     final FushiTypography type = context.fushiType;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String? subtitle = widget.subtitle;
@@ -575,16 +595,27 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
         if (ordinal != null)
           SizedBox(
             width: 32,
-            child: Text(
-              ordinal,
-              textAlign: TextAlign.end,
-              maxLines: 1,
-              style: type.titleMedium.copyWith(
-                color: accent,
-                fontWeight: FontWeight.w900,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-              ),
-            ),
+            child: plain && widget.playing
+                ? Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: FushiIcon(
+                      FushiIcons.filled(FushiIcons.volumeUp),
+                      size: 20,
+                      color: accent,
+                    ),
+                  )
+                : Text(
+                    ordinal,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    style: type.titleMedium.copyWith(
+                      color: plain ? secondary : accent,
+                      fontWeight: plain ? FontWeight.w500 : FontWeight.w900,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
           ),
         if (ordinal != null && leading != null)
           SizedBox(width: tokens.spacing.gap),
@@ -613,7 +644,8 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: type.bodyLarge.copyWith(
-                        fontWeight: FontWeight.w800,
+                        color: plain && widget.playing ? accent : null,
+                        fontWeight: plain ? FontWeight.w600 : FontWeight.w800,
                       ),
                     ),
                   ),

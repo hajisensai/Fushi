@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/detail/book_detail_layout.dart'
+    show BookDetailTap;
 import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -18,7 +20,6 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
     show musicSubtitleAsrSupported;
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
     show MusicPlaylistDragHandle;
 import 'package:fushi_core/fushi_core.dart';
@@ -216,36 +217,30 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('手机宽度：只平铺播放 / 随机，其余收进「⋯」且都点得到', (WidgetTester tester) async {
+  // 版式 2026-12-30：动作是封面下的一格格小按钮，手机上也全部平铺，不再收进「⋯」。
+  testWidgets('手机宽度：动作全部平铺、不溢出，且点得到', (WidgetTester tester) async {
     musicSubtitleAsrSupported = () => true;
     addTearDown(() => musicSubtitleAsrSupported = () => isAsrSupported);
     await pumpPage(tester, width: 390);
     Finder flat(String id) =>
         find.byKey(ValueKey<String>('music_local_playlist_$id'));
-    const List<String> collapsed = <String>[
+    for (final String id in <String>[
+      'play',
+      'shuffle',
       'subtitles',
       'importFolder',
       'rename',
       'export',
       'delete',
-    ];
-    expect(flat('play'), findsOneWidget);
-    expect(flat('shuffle'), findsOneWidget);
-    for (final String id in collapsed) {
-      expect(flat(id), findsNothing, reason: id);
+    ]) {
+      expect(flat(id), findsOneWidget, reason: id);
+      final Rect rect = tester.getRect(flat(id));
+      expect(rect.left, greaterThanOrEqualTo(0), reason: id);
+      expect(rect.right, lessThanOrEqualTo(390), reason: id);
     }
-    await tester.tap(flat('more'));
-    await tester.pumpAndSettle();
-    for (final String id in collapsed) {
-      expect(
-        find.byKey(ValueKey<String>('music-menu-action-$id')),
-        findsOneWidget,
-        reason: id,
-      );
-    }
-    await tester.tap(
-      find.byKey(const ValueKey<String>('music-menu-action-rename')),
-    );
+    expect(flat('more'), findsNothing);
+    await tester.ensureVisible(flat('rename'));
+    await tester.tap(flat('rename'));
     await tester.pumpAndSettle();
     expect(find.text(t.music_action_playlist_name), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -271,7 +266,7 @@ void main() {
       );
     }
     expect(export, findsOneWidget);
-    expect(tester.widget<FushiFilledButton>(export).onPressed, isNotNull);
+    expect(tester.widget<BookDetailTap>(export).onTap, isNotNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
