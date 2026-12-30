@@ -15,7 +15,7 @@ import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
-    show reclaimDismissedBookSource;
+    show recordBookImportSource;
 import 'package:meta/meta.dart';
 
 /// [EpubImporter.rebuildExtractedInPlace] 的结果：换上的新解压树对应的行元数据。
@@ -139,7 +139,7 @@ class EpubImporter {
       _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
-    return reclaimDismissedBookSource(
+    return recordBookImportSource(
       db,
       path: filePath,
       bookKey: await _persistParsed(

@@ -27,7 +27,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
-    show reclaimDismissedBookSource;
+    show recordBookImportSource;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 页图来源目录归谁——决定页图是**拷**进书目录还是**移**进去。
@@ -198,7 +198,7 @@ class MangaImporter {
       );
     }
     final MokuroPayload payload = await payloadFromImageFolder(root);
-    return reclaimDismissedBookSource(
+    return recordBookImportSource(
       db,
       path: imageDirPath,
       bookKey: await _copyAndInsert(
@@ -546,7 +546,7 @@ class MangaImporter {
     final String jsonStr = isMokuroLegacyHtmlPath(mokuroPath)
         ? await legacyMokuroJson(mokuroPath)
         : await mokuroFile.readAsString();
-    return reclaimDismissedBookSource(
+    return recordBookImportSource(
       db,
       path: mokuroPath,
       bookKey: await importMokuroDocument(

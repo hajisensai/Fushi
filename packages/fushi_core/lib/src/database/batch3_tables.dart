@@ -165,14 +165,15 @@ class SourceEntries extends Table {
   /// 相对来源根，`/` 分隔；整根是一卷时为 `.`。
   TextColumn get relPath => text()();
 
-  /// `primary` / `sidecar` / `rejected` / `dismissed`（用户从库里移除了，扫描跳过；各列在
-  /// 这种行上的用法见 `database_source_dismissals.part.dart`）。
+  /// `primary` / `sidecar` / `rejected` / `duplicate`（就是库里的某一条、但本来源没有认领权）/
+  /// `dismissed`（用户从库里移除了，扫描跳过；各列在这种行上的用法见
+  /// `database_source_dismissals.part.dart`）。
   TextColumn get entryRole => text()();
 
   /// `book` / `manga` / `audiobook` / `video` / `music` / `game`。
   TextColumn get mediaType => text()();
 
-  /// `primary` / `sidecar` 必填：条目的库身份（文本形态）。
+  /// `primary` / `sidecar` / `duplicate` 必填：条目的库身份（文本形态）。
   TextColumn get mediaUid => text().nullable()();
 
   /// 只在 `primary` 上：归组单元全部成员 `(rel, size, mtime)` 的签名。

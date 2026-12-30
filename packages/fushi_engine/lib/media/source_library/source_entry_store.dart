@@ -3,8 +3,8 @@
 ///
 /// 一行 = 来源根下一个文件 / 归组单元的成员事实：`primary`（认领了一个库条目，
 /// `media_uid` 是它的库身份）/ `sidecar`（归组单元的附属）/ `rejected`（开包判定不是本类
-/// 媒体，`content_fp` 是当时的内容指纹，指纹没变就不再重判）/ `dismissed`（用户从库里移除了，
-/// 扫描跳过；写入与恢复在 core `database_source_dismissals.part.dart`，扫描侧的唯一入口是
+/// 媒体，`content_fp` 是当时的内容指纹，指纹没变就不再重判）/ `duplicate`（这个文件就是库里的
+/// 某一条，但本来源没有认领权，只记事实）/ `dismissed`（用户从库里移除了，扫描跳过；写入与恢复在 core `database_source_dismissals.part.dart`，扫描侧的唯一入口是
 /// `source_dismissals.dart`）。工作集不装 `dismissed` 行，写回时也不覆盖它们。来源删除时外键级联清掉。
 /// 设备本地：不进 Profile、同步、备份。
 ///
@@ -36,6 +36,10 @@ enum SourceEntryRole {
 
   /// 开包判定不是本类媒体。
   rejected('rejected'),
+
+  /// 就是库里的某一条，但本来源没有认领权（手动导入的、同来源的另一份、别的来源的那本）：
+  /// 不参与对账、重建、计数，只供删除时认出这个文件也算被移除。
+  duplicate(kSourceEntryDuplicateRole),
 
   /// 用户从库里移除了它的条目：扫描不再自动加回来。
   dismissed(kSourceEntryDismissedRole);
@@ -286,7 +290,8 @@ final class SourceEntryStore {
 }
 
 /// 一个来源的成员工作集（书 / 漫画 / 有声书 / 游戏扫描用）：源相对路径 → 认领的库身份
-/// （`primary`）/ 「不是本类媒体」时的内容指纹（`rejected`），外加认领行上的单元签名与
+/// （`primary`）/ 没有认领权的同一条（`duplicate`，[link]）/ 「不是本类媒体」时的内容指纹
+/// （`rejected`），外加认领行上的单元签名与
 /// 最近一轮的在场状态。从 [SourceEntryStore] 读出，扫描中在内存里改；改过的 rel 记为脏，
 /// [persist] 逐条写回（扫描途中丢不起的改动：新导入的卷、负向结论），[save] 收尾时写回
 /// 全部脏行，给了本轮见到的源（`seen`）就同时收尾一轮扫描（[SourceEntryStore.completeRound]）。
@@ -368,7 +373,10 @@ final class SourceEntryIndex {
 
   void _dropIfEmpty(String rel) {
     final _Entry? e = _entries[rel];
-    if (e != null && e.uid == null && e.rejectedFp == null) {
+    if (e != null &&
+        e.uid == null &&
+        e.linkedUid == null &&
+        e.rejectedFp == null) {
       _entries.remove(rel);
     }
   }
@@ -401,7 +409,25 @@ final class SourceEntryIndex {
         ..changed = false;
     }
     _claim(rel, e, uid);
-    e.rejectedFp = null;
+    e
+      ..linkedUid = null
+      ..rejectedFp = null;
+  }
+
+  /// 记下 [rel] 就是库里的 [uid]，但本来源没有认领权（扫描按重名跳过它时）。不算认领：
+  /// [uidOf] / [uids] / [relsOf] 都看不到它。已经认领着别的条目的 rel 不改。[signature] 是
+  /// 远端来源列目录顺带的内容指纹。
+  void link(String rel, String uid, {String? signature}) {
+    final _Entry? old = _entries[rel];
+    if (uid.isEmpty ||
+        old?.uid != null ||
+        (old != null && old.linkedUid == uid && old.signature == signature)) {
+      return;
+    }
+    _touch(rel)
+      ..linkedUid = uid
+      ..signature = signature
+      ..rejectedFp = null;
   }
 
   /// 撤掉 [rel] 的认领（连同签名）。
@@ -410,13 +436,17 @@ final class SourceEntryIndex {
     final _Entry e = _touch(rel);
     _claim(rel, e, null);
     e
+      ..linkedUid = null
       ..signature = null
       ..changed = false;
     _dropIfEmpty(rel);
   }
 
   /// [rel] 上次记下的单元签名；没记过为 null。
-  String? signatureOf(String rel) => _entries[rel]?.signature;
+  String? signatureOf(String rel) {
+    final _Entry? e = _entries[rel];
+    return e?.uid == null ? null : e!.signature;
+  }
 
   /// 记下已认领的 [rel] 当前的单元签名（没认领的 rel 不记：签名只在 `primary` 上）。
   void putSignature(String rel, String signature) {
@@ -428,11 +458,12 @@ final class SourceEntryIndex {
   List<String> relsOf(String uid) =>
       _relsByUid[uid]?.toList(growable: false) ?? const <String>[];
 
-  /// 丢掉指向已不在库的条目的认领（用户删了书 / 游戏等），返回丢掉的条数。
+  /// 丢掉指向已不在库的条目的认领与 [link]（对账回收、导入回滚等），返回丢掉的条数。
   int retainUids(Set<String> liveUids) {
     final List<String> dead = <String>[
       for (final MapEntry<String, _Entry> e in _entries.entries)
-        if (e.value.uid case final String uid when !liveUids.contains(uid))
+        if (e.value.uid ?? e.value.linkedUid case final String uid
+            when !liveUids.contains(uid))
           e.key,
     ];
     dead.forEach(remove);
@@ -450,6 +481,7 @@ final class SourceEntryIndex {
     final _Entry e = _touch(rel);
     _claim(rel, e, null);
     e
+      ..linkedUid = null
       ..signature = null
       ..changed = false
       ..rejectedFp = fingerprint;
@@ -580,6 +612,9 @@ final class _Entry {
     : uid = row.entryRole == SourceEntryRole.primary.dbValue
           ? row.mediaUid
           : null,
+      linkedUid = row.entryRole == SourceEntryRole.duplicate.dbValue
+          ? row.mediaUid
+          : null,
       rejectedFp = row.entryRole == SourceEntryRole.rejected.dbValue
           ? row.contentFp
           : null,
@@ -592,6 +627,9 @@ final class _Entry {
       lastSeenScanId = row.lastSeenScanId;
 
   String? uid;
+
+  /// 没有认领权的同一条（[SourceEntryIndex.link]）；[uid] 有值时为 null。
+  String? linkedUid;
   String? rejectedFp;
   String? signature;
   int? sizeBytes;
@@ -607,20 +645,24 @@ final class _Entry {
 
   SourceEntriesCompanion toCompanion(int sourceId, String rel, String type) {
     final bool claimed = uid != null;
+    final String? entry = uid ?? linkedUid;
     return SourceEntriesCompanion(
       sourceId: Value<int>(sourceId),
       relPath: Value<String>(rel),
       entryRole: Value<String>(
-        claimed
-            ? SourceEntryRole.primary.dbValue
-            : SourceEntryRole.rejected.dbValue,
+        (claimed
+                ? SourceEntryRole.primary
+                : entry != null
+                ? SourceEntryRole.duplicate
+                : SourceEntryRole.rejected)
+            .dbValue,
       ),
       mediaType: Value<String>(type),
-      mediaUid: Value<String?>(uid),
-      unitSignature: Value<String?>(claimed ? signature : null),
+      mediaUid: Value<String?>(entry),
+      unitSignature: Value<String?>(entry == null ? null : signature),
       sizeBytes: Value<int?>(sizeBytes),
       mtimeMs: Value<int?>(mtimeMs),
-      contentFp: Value<String?>(claimed ? null : rejectedFp),
+      contentFp: Value<String?>(entry == null ? rejectedFp : null),
       state: Value<String>(
         (missing
                 ? SourceEntryState.missing

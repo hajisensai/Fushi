@@ -318,6 +318,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(epubCard('looseKey'));
     await tester.pump();
+    expect(
+      find.byTooltip(
+        '${t.add_to_collection}\n${t.add_to_collection_not_for_collections}',
+      ),
+      findsOneWidget,
+      reason: '选中了合集时「加入合集」置灰，并说明原因',
+    );
 
     await tester.tap(
       find.byKey(const ValueKey<String>('reader_shelf_batch_combine')),

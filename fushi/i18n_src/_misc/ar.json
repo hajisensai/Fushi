@@ -26,6 +26,7 @@
   "adaptation_progress_unit_volume_label": "المجلد",
   "add_to_collection": "إضافة إلى مجموعة",
   "add_to_collection_mixed_libraries": "العناصر المحددة من مكتبات مختلفة. تضم المجموعة عناصر من مكتبة واحدة فقط، لذا حدّد عناصر من نوع واحد.",
+  "add_to_collection_not_for_collections": "لا يمكن وضع مجموعة داخل مجموعة. لدمجها استخدم «دمج في سلسلة».",
   "add_to_collection_partly_in": "$n من $total محددة موجودة فيها بالفعل",
   "app_icon_label": "أيقونة التطبيق",
   "app_icon_presets": "قوالب مسبقة",

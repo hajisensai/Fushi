@@ -26,6 +26,7 @@
   "adaptation_progress_unit_volume_label": "Volume",
   "add_to_collection": "Ajouter à la collection",
   "add_to_collection_mixed_libraries": "Les éléments sélectionnés viennent de bibliothèques différentes. Une collection ne contient que des éléments d’une seule bibliothèque : sélectionnez des éléments du même type.",
+  "add_to_collection_not_for_collections": "Une collection ne peut pas être placée dans une autre. Pour les fusionner, utilisez « Combiner en série ».",
   "add_to_collection_partly_in": "$n sur $total déjà dedans",
   "app_icon_label": "Icône de l'application",
   "app_icon_presets": "Préréglages",

@@ -164,6 +164,15 @@ Future<GameSourceScanResult> scanGameSource({
         bookSourceRelPath(rootPath, dir.directoryPath): dir.directoryPath,
     },
     isLocal: true,
+    // 手动添加、从没被认领过的游戏只留下 exe 的位置：归到它所在的游戏目录。
+    unitOfMember: (String rel) {
+      if (!isGameExePath(rel)) return null;
+      for (final GameDirectoryCandidate dir in found) {
+        final String unit = bookSourceRelPath(rootPath, dir.directoryPath);
+        if (sourceUnitContains(unit, rel)) return unit;
+      }
+      return null;
+    },
   );
   final List<GameDirectoryCandidate> dirs = <GameDirectoryCandidate>[
     for (final GameDirectoryCandidate dir in found)

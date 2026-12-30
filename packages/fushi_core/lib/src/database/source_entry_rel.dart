@@ -15,6 +15,12 @@ const String kSourceEntryRootRel = '.';
 /// （反馈 XuYRmdvJOi，见 `database_source_dismissals.part.dart`）。落库串冻结。
 const String kSourceEntryDismissedRole = 'dismissed';
 
+/// `source_entries.entry_role`：这个文件就是库里的某个条目（`media_uid`），但来源对那一条没有
+/// 认领权——扫描按重名跳过它（手动导入的、同来源的另一份、别的来源的那本），或用户从来源
+/// 文件夹里手动导入了它。只是一条事实：不参与对账、重建、计数，用户删掉那一条时据此知道
+/// 这个文件也算被移除（`database_source_dismissals.part.dart`）。落库串冻结。
+const String kSourceEntryDuplicateRole = 'duplicate';
+
 /// 条目落在 `epub_books` 的来源种类（书、漫画、有声书）的 `media_type`。
 final Set<String> kBookRowSourceMediaTypes = Set<String>.unmodifiable(<String>{
   SourceLibraryKind.book.dbValue,

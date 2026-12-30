@@ -1395,6 +1395,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       BatchAction(
         key: 'reader_shelf_batch_add_to_collection',
         enabled: localKeys.isNotEmpty && _selectedCollectionIds.isEmpty,
+        disabledReason: _selectedCollectionIds.isEmpty
+            ? null
+            : t.add_to_collection_not_for_collections,
         onPressed: () => unawaited(_batchAddToCollection()),
         icon: FushiIcons.collections,
         label: t.add_to_collection,

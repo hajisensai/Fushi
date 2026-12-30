@@ -1037,7 +1037,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     try {
       VideoBookRow? removed;
       Future<void> Function()? reclaim;
-      await _runDeletion(
+      Future<void> remove() => _runDeletion(
         (PeerDeleteOperation? operation) async {
           final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
           if (row == null) return;
@@ -1065,6 +1065,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
             await _deleteUploadedVideoCopy(row);
           }
         },
+      );
+      // 删行与回执同一个事务：来源里原件的指纹要在开事务之前取好。
+      await _db.withSourceDismissalFingerprints(
+        mediaTypes: <String>{SourceLibraryKind.video.dbValue},
+        uids: <String>[id],
+        action: remove,
       );
     } finally {
       lease.release();

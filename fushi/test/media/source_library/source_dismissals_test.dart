@@ -3,7 +3,8 @@
 //
 // 每个种类：扫进来 → 用户删 → 重扫不回来 → 恢复 → 重扫回来。另外钉住：不是用户删的
 // （对账回收、内部删行）绝不记；文件挪位置 / 改名认得出；同一位置后来换成别的文件照常导入；
-// 自己重新导入清掉标记；重叠来源一起记；连文件一起删不记。
+// 自己重新导入清掉标记；重叠来源一起记；连文件一起删不记。来源没有认领权的（手动导入的、
+// 同来源的另一份、别的来源的那本）删了同样不回来。
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -13,12 +14,15 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart';
+import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -428,5 +432,304 @@ void main() {
     index.put('a.epub', 'gone');
     await index.save(db, seen: <String>{'a.epub'});
     expect(await db.dismissedSourceEntries(source), hasLength(1));
+  });
+
+  group('来源没有认领权的同一条', () {
+    Future<List<String>> titles() async => <String>[
+      for (final EpubBookRow r in await db.getAllEpubBooks()) r.title,
+    ];
+
+    Future<List<String>> rolesOf(int sourceId) async => <String>[
+      for (final SourceEntryRow r in await SourceEntryStore(
+        db,
+      ).entriesOf(sourceId))
+        '${r.relPath}:${r.entryRole}',
+    ]..sort();
+
+    test('书：先手动导入、扫描判重跳过，再删', () async {
+      _writeEpub(at('a.epub'), 'Alpha');
+      await EpubImporter.importFromFile(db: db, filePath: at('a.epub'));
+      final int source = await addSource(SourceLibraryKind.book);
+      expect(await scan(source), 0);
+      expect(await rolesOf(source), <String>['a.epub:duplicate']);
+      expect(
+        await db.countMediaBySourceId(source, SourceLibraryKind.book),
+        0,
+        reason: '只是事实，不算本来源的书',
+      );
+      await userDeletesBook();
+      expect(await scan(source), 0);
+      expect(await scan(source), 0);
+      expect(await titles(), isEmpty);
+      expect(await removed(source), <String>['a']);
+      await restoreAll(source);
+      expect(await scan(source), 1);
+      expect(await titles(), <String>['Alpha']);
+    });
+
+    test('书：手动导入后没扫描就删', () async {
+      _writeEpub(at('a.epub'), 'Alpha');
+      final int source = await addSource(SourceLibraryKind.book);
+      await EpubImporter.importFromFile(db: db, filePath: at('a.epub'));
+      await userDeletesBook();
+      expect(await scan(source), 0);
+      expect(await removed(source), <String>['a']);
+      await restoreAll(source);
+      expect(await scan(source), 1);
+    });
+
+    test('书：同一来源里两份副本', () async {
+      _writeEpub(at('books/a.epub'), 'Alpha');
+      _writeEpub(at('books/copy.epub'), 'Alpha', body: 'Second copy.');
+      final int source = await addSource(SourceLibraryKind.book);
+      expect(await scan(source), 1);
+      await userDeletesBook();
+      expect(await scan(source), 0);
+      final RemovedSourceItem item = (await removedSourceItems(
+        db,
+        source,
+      )).single;
+      expect(item.relPaths, <String>['books/a.epub', 'books/copy.epub']);
+      expect(item.title, 'a', reason: '书按文件名显示，不拿所在目录当书名');
+      await restoreAll(source);
+      expect(await scan(source), 1);
+      expect(await titles(), <String>['Alpha']);
+    });
+
+    test('书：两个来源各一份；在一处恢复，另一处的标记一起撤', () async {
+      _writeEpub(at('x/a.epub'), 'Alpha');
+      _writeEpub(at('y/b.epub'), 'Alpha', body: 'Second copy.');
+      final int s1 = await addSource(SourceLibraryKind.book, root: at('x'));
+      final int s2 = await addSource(SourceLibraryKind.book, root: at('y'));
+      expect(await scan(s1), 1);
+      expect(await scan(s2), 0);
+      await userDeletesBook();
+      expect(await scan(s1), 0);
+      expect(await scan(s2), 0);
+      expect(await removed(s1), <String>['a']);
+      expect(await removed(s2), <String>['b']);
+      await restoreAll(s1);
+      expect(await removed(s2), isEmpty);
+      expect(await scan(s1), 1);
+      expect(await scan(s2), 0);
+      expect(await titles(), <String>['Alpha']);
+      // 再删一次照样两处都记得住。
+      await userDeletesBook();
+      expect(await scan(s2), 0);
+      expect(await scan(s1), 0);
+    });
+
+    test('自己重新导入其中一份：另一份的标记也不再算移除，再删仍都记得住', () async {
+      _writeEpub(at('a.epub'), 'Alpha');
+      _writeEpub(at('copy.epub'), 'Alpha', body: 'Second copy.');
+      final int source = await addSource(SourceLibraryKind.book);
+      await scan(source);
+      await userDeletesBook();
+      await EpubImporter.importFromFile(db: db, filePath: at('a.epub'));
+      expect(await db.dismissedSourceEntries(source), isEmpty);
+      await userDeletesBook();
+      expect(await scan(source), 0);
+      expect(await titles(), isEmpty);
+    });
+
+    test('漫画：手动导入（扫没扫过都一样）、两个来源各一卷', () async {
+      for (final bool scanned in <bool>[true, false]) {
+        final String root = at('manual$scanned');
+        _writePage(p.join(root, 'Vol.1', '001.png'));
+        final int source = await addSource(SourceLibraryKind.manga, root: root);
+        await MangaImporter.importFromImageFolder(
+          db: db,
+          imageDirPath: p.join(root, 'Vol.1'),
+        );
+        if (scanned) expect(await scan(source), 0);
+        await userDeletesBook();
+        expect(await scan(source), 0, reason: 'scanned=$scanned');
+        expect(await removed(source), <String>['Vol.1']);
+        await restoreAll(source);
+        expect(await scan(source), 1);
+        await db.deleteEpubBook((await db.getAllEpubBooks()).single.bookKey);
+      }
+
+      _writePage(at('m1/Same/001.png'));
+      _writePage(at('m2/Same/001.png'));
+      final int s1 = await addSource(SourceLibraryKind.manga, root: at('m1'));
+      final int s2 = await addSource(SourceLibraryKind.manga, root: at('m2'));
+      expect(await scan(s1), 1);
+      expect(await scan(s2), 0);
+      await userDeletesBook();
+      expect(await scan(s1), 0);
+      expect(await scan(s2), 0);
+      await restoreAll(s2);
+      expect(await scan(s2), 1);
+    });
+
+    test('有声书来源里的书：手动导入正文后删，整个书目录不再回来', () async {
+      for (final bool scanned in <bool>[true, false]) {
+        final String root = at('ab$scanned');
+        final String epub = p.join(root, 'Book', 'book.epub');
+        _writeEpub(epub, 'Listen');
+        File(
+          p.join(root, 'Book', '01.mp3'),
+        ).writeAsBytesSync(List<int>.filled(16, 0));
+        File(p.join(root, 'Book', 'book.srt')).writeAsStringSync(
+          '1\n00:00:00,000 --> 00:00:02,000\nHello world.\n\n',
+        );
+        final int source = await addSource(
+          SourceLibraryKind.audiobook,
+          root: root,
+        );
+        await EpubImporter.importFromFile(db: db, filePath: epub);
+        if (scanned) await scan(source);
+        await userDeletesBook();
+        await scan(source);
+        expect(await titles(), isEmpty, reason: 'scanned=$scanned');
+        final RemovedSourceItem item = (await removedSourceItems(
+          db,
+          source,
+        )).single;
+        expect(item.relPaths, <String>['Book']);
+        await restoreAll(source);
+        await scan(source);
+        expect(await titles(), <String>['Listen']);
+        await userDeletesBook();
+      }
+    });
+
+    test('游戏：手动添加、来源没扫过就移除；同目录另一个游戏不受影响', () async {
+      for (final String exe in <String>[
+        'ATRI/atri.exe',
+        'Two/one.exe',
+        'Two/two.exe',
+      ]) {
+        File(at(exe))
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(<int>[0]);
+      }
+      final int source = await addSource(SourceLibraryKind.game);
+      final GalgameRepository repo = GalgameRepository(db);
+      final GalgameEntry atri = newGalgameEntryFromExe(
+        at('ATRI/atri.exe'),
+        now: DateTime(2026),
+      );
+      await repo.addAll(<GalgameEntry>[atri]);
+      await repo.remove(atri.id);
+      await scan(source);
+      expect(await removed(source), <String>['ATRI']);
+      final GalgameRow two = (await db.getAllGalgames()).single;
+      expect(two.name, 'Two');
+
+      final GalgameEntry second = newGalgameEntryFromExe(
+        at(
+          rootRegistry.localPathOrEmpty(two.exePath).endsWith('one.exe')
+              ? 'Two/two.exe'
+              : 'Two/one.exe',
+        ),
+        now: DateTime(2027),
+      );
+      await repo.addAll(<GalgameEntry>[second]);
+      await repo.remove(second.id);
+      await scan(source);
+      expect((await db.getAllGalgames()).single.id, two.id);
+      expect(await removed(source), <String>['ATRI']);
+
+      await restoreAll(source);
+      await scan(source);
+      expect(await db.getAllGalgames(), hasLength(2));
+    });
+
+    test('视频：建来源之前就手动加进库的', () async {
+      File(at('a.mp4')).writeAsBytesSync(<int>[1]);
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/manual'),
+          title: const Value<String>('a'),
+          videoPath: Value<StoredPath>(rootRegistry.toStored(at('a.mp4'))),
+        ),
+      );
+      final int source = await addSource(SourceLibraryKind.video);
+      await userDeletesVideos(<String>['video/manual']);
+      expect(await scan(source), 0);
+      expect(await removed(source), <String>['a']);
+      await restoreAll(source);
+      expect(await scan(source), 1);
+    });
+
+    test('不是用户删的不记：关联随条目作废，重扫照常导入', () async {
+      _writeEpub(at('a.epub'), 'Alpha');
+      await EpubImporter.importFromFile(db: db, filePath: at('a.epub'));
+      final int source = await addSource(SourceLibraryKind.book);
+      await scan(source);
+      await db.deleteEpubBook('Alpha');
+      expect(await removed(source), isEmpty);
+      expect(await scan(source), 1);
+      expect(await rolesOf(source), <String>['a.epub:primary']);
+    });
+  });
+
+  test('两次扫描之间同一位置直接换成另一个文件：照常导入', () async {
+    _writeEpub(at('a.epub'), 'Alpha');
+    final int source = await addSource(SourceLibraryKind.book);
+    await scan(source);
+    await userDeletesBook();
+    _writeEpub(at('a.epub'), 'Beta', body: 'Another, longer book entirely.');
+    expect(await scan(source), 1);
+    expect((await db.getAllEpubBooks()).single.title, 'Beta');
+  });
+
+  test('目录里多出文件还是同一个目录：散图卷加一页不会因此回来', () async {
+    _writePage(at('Vol.1/001.png'));
+    final int source = await addSource(SourceLibraryKind.manga);
+    await scan(source);
+    await userDeletesBook();
+    _writePage(at('Vol.1/002.png'));
+    expect(await scan(source), 0);
+  });
+
+  test('删除包在更大的事务里：指纹在开事务之前取好', () async {
+    _writeEpub(at('a.epub'), 'Alpha');
+    final int source = await addSource(SourceLibraryKind.book);
+    await scan(source);
+    final EpubBookRow book = (await db.getAllEpubBooks()).single;
+    await db.withSourceDismissalFingerprints(
+      mediaTypes: kBookRowSourceMediaTypes,
+      uids: <String>[book.uid],
+      action: () => db.transaction(() async {
+        // 事务里再碰磁盘就会读到这份改过的内容。
+        File(at('a.epub')).writeAsBytesSync(<int>[1, 2, 3]);
+        await db.deleteEpubBook(book.bookKey, tombstone: true);
+      }),
+    );
+    final String? fingerprint = (await db.dismissedSourceEntries(
+      source,
+    )).single.contentFp;
+    expect(fingerprint, isNotNull);
+    expect(fingerprint, isNot(localSourceContentFingerprint(at('a.epub'))));
+  });
+
+  test('有声书连原始音频一起删：有声书来源不留标记，书籍来源里的正文照记', () async {
+    _writeEpub(at('Book/book.epub'), 'Listen');
+    File(at('Book/01.mp3')).writeAsBytesSync(List<int>.filled(16, 0));
+    File(
+      at('Book/book.srt'),
+    ).writeAsStringSync('1\n00:00:00,000 --> 00:00:02,000\nHello world.\n\n');
+    final int audiobooks = await addSource(SourceLibraryKind.audiobook);
+    final int books = await addSource(SourceLibraryKind.book);
+    await scan(audiobooks);
+    await scan(books);
+    final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
+      db: db,
+      bookKey: (await db.getAllEpubBooks()).single.bookKey,
+      thumbnailsDirectory: tmp,
+      deleteLocalFiles: true,
+      compactDatabase: false,
+    );
+    expect(result.deleted, isTrue);
+    expect(File(at('Book/01.mp3')).existsSync(), isFalse);
+    expect(await db.dismissedSourceEntries(audiobooks), isEmpty);
+    expect(await removed(books), <String>['book']);
+    // 之后往同一目录放回新的一套：有声书来源照常导入。
+    File(at('Book/01.mp3')).writeAsBytesSync(List<int>.filled(32, 0));
+    await scan(audiobooks);
+    expect(await db.getAllEpubBooks(), hasLength(1));
   });
 }

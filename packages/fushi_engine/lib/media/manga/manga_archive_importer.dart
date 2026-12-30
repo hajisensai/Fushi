@@ -21,7 +21,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
-    show reclaimDismissedBookSource;
+    show recordBookImportSource;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
@@ -593,7 +593,7 @@ abstract final class MangaArchiveImporter {
           // 清单在 [_findMokuroCandidate] 里已经解析过一次，直接把解析结果交下去
           // （manga-29b）：此前要先写回 staging、再由 importFromMokuroPath 读盘重新
           // parseMokuro + jsonDecode 顶层，一份清单解析三遍。
-          return reclaimDismissedBookSource(
+          return recordBookImportSource(
             db,
             path: archivePath,
             bookKey: await MangaImporter.importMokuroDocument(
@@ -652,7 +652,7 @@ abstract final class MangaArchiveImporter {
         }
       }
 
-      return reclaimDismissedBookSource(
+      return recordBookImportSource(
         db,
         path: archivePath,
         bookKey: await MangaImporter.importFromImageFolder(

@@ -26,6 +26,7 @@
   "adaptation_progress_unit_volume_label": "Volume",
   "add_to_collection": "Add to collection",
   "add_to_collection_mixed_libraries": "The selected items are from different libraries. A collection holds items from one library only, so select items of one kind.",
+  "add_to_collection_not_for_collections": "Collections can't go inside a collection. To merge them, use Combine into series.",
   "add_to_collection_partly_in": "$n of $total selected already in it",
   "app_icon_label": "App icon",
   "app_icon_presets": "Presets",

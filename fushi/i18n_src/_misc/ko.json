@@ -26,6 +26,7 @@
   "adaptation_progress_unit_volume_label": "권",
   "add_to_collection": "컬렉션에 추가",
   "add_to_collection_mixed_libraries": "선택한 항목이 서로 다른 라이브러리에 속해 있습니다. 컬렉션에는 한 라이브러리의 항목만 담을 수 있으니 같은 종류만 선택하세요.",
+  "add_to_collection_not_for_collections": "컬렉션은 다른 컬렉션에 넣을 수 없습니다. 합치려면 ‘시리즈로 합치기’를 사용하세요.",
   "add_to_collection_partly_in": "선택한 $total개 중 $n개가 이미 있음",
   "app_icon_label": "앱 아이콘",
   "app_icon_presets": "프리셋",

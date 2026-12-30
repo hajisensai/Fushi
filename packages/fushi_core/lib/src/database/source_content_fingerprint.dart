@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
+import '../storage/root_registry.dart' show computeWithRoots;
+
 /// 一个源文件的内容指纹：ETag 优先，否则「字节数 + 修改时刻」能拿到几样拼几样；
 /// 一样都没有返回 null（调用方因此不缓存负向结果）。
 ///
@@ -62,3 +64,26 @@ String? localSourceUnitFingerprint(String path) {
     return null;
   }
 }
+
+/// [fingerprint] 是目录单元的（[localSourceUnitFingerprint]），不是单个文件的。
+bool isDirectoryUnitFingerprint(String fingerprint) =>
+    fingerprint.startsWith('d:');
+
+/// [paths] 各自的 [localSourceUnitFingerprint]（路径 → 指纹），在后台 isolate 里取：一批散图卷
+/// 要列目录并逐个 stat，网络盘断开时一次 stat 就能等上几十秒，不能占着界面或写事务。
+Future<Map<String, String?>> localSourceUnitFingerprints(
+  Iterable<String> paths,
+) async {
+  final List<String> wanted = paths.toSet().toList(growable: false);
+  if (wanted.isEmpty) return const <String, String?>{};
+  return computeWithRoots(
+    _unitFingerprintsOf,
+    wanted,
+    debugName: 'source-unit-fingerprints',
+  );
+}
+
+Map<String, String?> _unitFingerprintsOf(List<String> paths) =>
+    <String, String?>{
+      for (final String path in paths) path: localSourceUnitFingerprint(path),
+    };

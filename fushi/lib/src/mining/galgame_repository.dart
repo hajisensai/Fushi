@@ -297,7 +297,7 @@ class GalgameRepository extends ChangeNotifier {
       for (final GalgameEntry game in next) game.id,
     };
     final List<String> removed = <String>[];
-    await _db.transaction(() async {
+    Future<void> write() => _db.transaction(() async {
       final Map<String, GalgameRow> current = <String, GalgameRow>{};
       for (final GalgameRow row in await _db.getAllGalgames()) {
         current[row.id] = row;
@@ -315,6 +315,14 @@ class GalgameRepository extends ChangeNotifier {
           galgamesCompanionFromEntry(game, current: current[game.id]),
       ]);
     });
+    await _db.withSourceDismissalFingerprints(
+      mediaTypes: <String>{SourceLibraryKind.game.dbValue},
+      uids: <String>[
+        for (final GalgameRow row in await _db.getAllGalgames())
+          if (!keep.contains(row.id)) row.id,
+      ],
+      action: write,
+    );
     // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后一次清理
     // （#346 删除传播）。在主事务外做：清理自身已是事务，且本体
     // 删除成功后引用清理失败可由读取期过滤兜底，不应回滚本体。

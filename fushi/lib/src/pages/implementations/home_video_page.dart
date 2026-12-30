@@ -12926,6 +12926,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       BatchAction(
         key: 'home_video_batch_add_to_collection',
         enabled: localUids.isNotEmpty && _selectedCollectionIds.isEmpty,
+        disabledReason: _selectedCollectionIds.isEmpty
+            ? null
+            : t.add_to_collection_not_for_collections,
         onPressed: () => unawaited(_batchAddToCollection()),
         icon: FushiIcons.collections,
         label: t.add_to_collection,

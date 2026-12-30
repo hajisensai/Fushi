@@ -26,6 +26,7 @@
   "adaptation_progress_unit_volume_label": "Volume",
   "add_to_collection": "Aggiungi alla raccolta",
   "add_to_collection_mixed_libraries": "Gli elementi selezionati provengono da librerie diverse. Una raccolta contiene elementi di una sola libreria: seleziona elementi dello stesso tipo.",
+  "add_to_collection_not_for_collections": "Una raccolta non può stare dentro un'altra. Per unirle usa «Combina in serie».",
   "add_to_collection_partly_in": "$n di $total selezionati già presenti",
   "app_icon_label": "Icona dell'app",
   "app_icon_presets": "Predefiniti",

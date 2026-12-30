@@ -5339,7 +5339,8 @@ mixin _FushiDbVideoDomain
   }) {
     final List<String> uids = bookUids.toSet().toList(growable: false);
     if (uids.isEmpty) return Future<List<VideoBookRow>>.value(<VideoBookRow>[]);
-    return transaction(() async {
+    final Set<String> videos = <String>{SourceLibraryKind.video.dbValue};
+    Future<List<VideoBookRow>> remove() => transaction(() async {
       final List<List<String>> uidChunks = _chunkForSqlVariables<String>(
         uids,
         _kVideoDeleteChunkSize,
@@ -5356,21 +5357,7 @@ mixin _FushiDbVideoDomain
         );
       }
       if (dismissFromSources) {
-        await dismissSourceEntriesOf(
-          mediaTypes: <String>{SourceLibraryKind.video.dbValue},
-          uids: uids,
-          extraPaths: <String, Set<(int, String)>>{
-            for (final VideoBookRow row in rows)
-              row.bookUid: <(int, String)>{
-                for (final StoredPath path in videoBookFilePaths(row))
-                  if (path is SourcePath)
-                    (
-                      path.sourceId,
-                      path.rel.isEmpty ? kSourceEntryRootRel : path.rel,
-                    ),
-              },
-          },
-        );
+        await dismissSourceEntriesOf(mediaTypes: videos, uids: uids);
       }
       for (final List<String> chunk in uidChunks) {
         // cue 的 owner key 对有声书/SRT/视频共用，无法挂 FK（BUG-276）。
@@ -5426,6 +5413,13 @@ mixin _FushiDbVideoDomain
       }
       return rows;
     });
+    return dismissFromSources
+        ? withSourceDismissalFingerprints(
+            mediaTypes: videos,
+            uids: uids,
+            action: remove,
+          )
+        : remove();
   }
 
   /// 把同一集视频换身份（如媒体服务器重建索引导致条目 id 变更）前的用户状态迁到新行

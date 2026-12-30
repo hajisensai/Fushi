@@ -436,7 +436,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   Future<void> deleteBook(String title) async {
     _assertSafeName(title);
     EpubBookRow? removed;
-    await _runDeletion(
+    Future<void> remove() => _runDeletion(
       (PeerDeleteOperation? operation) async {
         final List<EpubBookRow> rows = await _db.getAllEpubBooks();
         final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
@@ -476,6 +476,16 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           await _cleanupBookOnDisk?.call(row);
         }
       },
+    );
+    // 删行与回执同一个事务：来源里原件的指纹要在开事务之前取好。
+    final EpubBookRow? target = _findBookByTitleOrKey(
+      await _db.getAllEpubBooks(),
+      title,
+    );
+    await _db.withSourceDismissalFingerprints(
+      mediaTypes: kBookRowSourceMediaTypes,
+      uids: <String>[?target?.uid],
+      action: remove,
     );
   }
 

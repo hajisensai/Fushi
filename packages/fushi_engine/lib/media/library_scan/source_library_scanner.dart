@@ -924,6 +924,7 @@ class _MangaSourceIdentity {
               verdict.kind == SourceDuplicateKind.sameSource ||
               // 走到这里仍可恢复的只有索引轮（见 [indexOnly]）。
               (restorable != null && restorable.sourceId == null),
+          uid: verdict.uid!,
           path: path,
           rel: rel,
           title: title,
@@ -932,26 +933,36 @@ class _MangaSourceIdentity {
   }
 
   /// [policyFor] 里撞上本来源旧行 / 别处的书、且不可恢复时：本来源旧行认领回索引，
-  /// 别处的书跳过。两种都不导入（返回 null）。
+  /// 别处的书（[uid]）跳过，只记下这个文件就是那一本（[SourceEntryIndex.link]）。两种都不导入
+  /// （返回 null）。
   Future<DuplicatePolicy?> _adoptOrSkip({
     required bool sameSource,
+    required String uid,
     required String path,
     required String rel,
     required String title,
   }) async {
     if (!sameSource) {
+      _link(rel, uid);
       _log('SourceLibraryScanner skip duplicate manga $title ($path)');
       return null;
     }
-    final String? uid = await adoptExistingBookForSource(
+    final String? adopted = await adoptExistingBookForSource(
       db: db,
       sourceId: sourceId,
       proposedTitle: title,
       format: BookFormat.manga,
     );
-    if (uid != null) index.put(rel, uid);
+    if (adopted != null) index.put(rel, adopted);
     _log('SourceLibraryScanner manga already imported: $title ($path)');
     return null;
+  }
+
+  /// 卷 [rel] 就是库里的 [uid]、但本来源没有认领权：记下来并随逐卷落盘写回（用户在扫描途中
+  /// 删掉那一本时也认得出）。每轮重扫都会走到这里，没变就不写。
+  void _link(String rel, String uid) {
+    index.link(rel, uid);
+    _unsavedRels.add(rel);
   }
 
   /// BUG-5569：卷 [path] 已在索引里（本来源早先导进来的那一行），但它的书目录丢了：
@@ -994,6 +1005,7 @@ class _MangaSourceIdentity {
       final String? restoredUid = _restoringUids.remove(path);
       if (restoredUid != null &&
           (await db.getEpubBook(bookKey))?.uid == restoredUid) {
+        _link(relOf(path), restoredUid);
         _log(
           'SourceLibraryScanner restored missing manga content of $bookKey '
           'from $path',
@@ -2286,7 +2298,7 @@ class _BookSourceIdentity {
   /// 本来源这个文件导进来的（`sourceId` 是本来源、PDF / EPUB 格式一致；EPUB 还要源
   /// 文件名一致——PDF 行的 `epubPath` 恒为书目录里的 `document.pdf`，书名就是文件名，
   /// 书名对上即文件名对上）才记进索引并记下内容指纹；别的来源 / 手动导入的同名书不
-  /// 认领——它不进索引，下一轮仍按标题预判跳过。
+  /// 认领，只记下这个文件就是那一本（[SourceEntryIndex.link]），下一轮仍按标题预判跳过。
   ///
   /// [contentCurrent]：库里这本书的内容就是由 [path] **现在这份**原件产出的（刚导入、
   /// 或本轮拿它重建过）。为 false 且 [path] 早已认领这一行、指纹又与入库时记下的确实
@@ -2301,8 +2313,11 @@ class _BookSourceIdentity {
   }) {
     _rowByTitleKey[sanitizeTtuFilename(row.title)] = row;
     if (row.uid.isNotEmpty) _rowByUid[row.uid] = row;
-    if (!owns(path, item, row)) return false;
     final String rel = relOf(path);
+    if (!owns(path, item, row)) {
+      index.link(rel, row.uid, signature: isLocal ? null : fingerprintOf(path));
+      return false;
+    }
     if (!contentCurrent &&
         index.uidOf(rel) == row.uid &&
         fingerprintChanged(path)) {
@@ -2315,6 +2330,11 @@ class _BookSourceIdentity {
     index.setChanged(rel, changed: false);
     return false;
   }
+
+  /// 把 [record] 刚给 [path] 记下的认领 / 关联当场落库（没改动时不写）：扫描还没跑完用户就把
+  /// 那本书删了时，删除事务靠它认出是哪个文件。
+  Future<void> persistRecorded(String path) =>
+      index.persist(db, <String>[relOf(path)]);
 
   /// 撞上的同名行 [row] 没有来源、且宿主认这类行是早年扫描进来的旧行
   /// （[claimUnsourcedRows]）：按引擎 [adoptExistingBookForSource] 的保守判据（格式一致、
@@ -3962,6 +3982,7 @@ class SourceLibraryScanner {
             )) {
               tally.changedPaths.add(item.bookPath);
             }
+            await identity.persistRecorded(item.bookPath);
             bookKey = taken.bookKey;
             _log(
               'SourceLibraryScanner skip duplicate book '
@@ -4089,10 +4110,7 @@ class SourceLibraryScanner {
       final BookSourceRow? row = await identity.rowOf(bookKey);
       if (row != null) {
         identity.record(item.bookPath, item, row, contentCurrent: true);
-        // 新书的认领当场落库：扫描还没跑完用户就把它删了时，删除事务靠它认出是哪个文件。
-        await identity.index.persist(_db, <String>[
-          identity.relOf(item.bookPath),
-        ]);
+        await identity.persistRecorded(item.bookPath);
       }
     } on DuplicateImportCancelledException catch (e) {
       // TODO-1284：书已导入过。纯重扫时静默跳过是对的（对齐 _importVideos），但若
@@ -4124,6 +4142,7 @@ class SourceLibraryScanner {
         )) {
           tally.changedPaths.add(item.bookPath);
         }
+        await identity.persistRecorded(item.bookPath);
       }
       _log(
         'SourceLibraryScanner skip duplicate book '

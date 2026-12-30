@@ -15,7 +15,7 @@ import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
 import 'package:fushi_engine/media/source_library/source_dismissals.dart'
-    show reclaimDismissedBookSource;
+    show recordBookImportSource;
 import 'package:fushi_engine/pdf/pdf_raster.dart';
 import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:meta/meta.dart';
@@ -100,7 +100,7 @@ class PdfImporter {
       await document.dispose();
     }
 
-    return reclaimDismissedBookSource(
+    return recordBookImportSource(
       db,
       path: filePath,
       bookKey: await persistRendered(
