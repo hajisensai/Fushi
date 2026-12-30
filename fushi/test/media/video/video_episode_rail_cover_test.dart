@@ -46,7 +46,7 @@ void main() {
     expect(find.byIcon(FushiIcons.video), findsOneWidget);
   });
 
-  testWidgets('打不开的频道：画断链角标、进语义标签，照样能点', (WidgetTester tester) async {
+  testWidgets('打不开的频道：信息行写明、进语义标签，照样能点', (WidgetTester tester) async {
     final List<int> tapped = <int>[];
     await tester.pumpWidget(
       MaterialApp(
@@ -63,15 +63,16 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
-    expect(find.byIcon(FushiIcons.linkOff), findsOneWidget);
+    // 等错峰进场走完：透明度还是 0 的那一帧里卡片不进语义树。
+    await tester.pumpAndSettle();
+    expect(find.text(t.video_iptv_channel_unavailable), findsOneWidget);
     expect(
       find.bySemanticsLabel(
         RegExp('Ch B.*${RegExp.escape(t.video_iptv_channel_unavailable)}'),
       ),
       findsOneWidget,
     );
-    await tester.tap(find.text('Ch B'));
+    await tester.tap(find.text('2. Ch B'));
     await tester.pumpAndSettle();
     expect(tapped, <int>[1]);
   });

@@ -329,6 +329,7 @@ _FileEpisodes _buildFileEpisodes(
         seasonNumber: seasonNumberById[episode.seasonId],
         episodeNumber: episode.episodeNumber,
         runtimeMinutes: episode.runtimeMinutes,
+        title: episode.title,
         stills: imagesByEpisode[episode.id] ?? const <VideoMetadataImageRow>[],
       ),
     );

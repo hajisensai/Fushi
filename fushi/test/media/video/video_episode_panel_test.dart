@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:transparent_image/transparent_image.dart';
 
 import 'package:fushi/src/media/video/video_episode_panel.dart';
+import 'package:fushi/src/media/video/video_side_panel.dart';
 
 void main() {
   Widget wrap(Widget child) => MaterialApp(home: Scaffold(body: child));
@@ -32,10 +34,11 @@ void main() {
       ),
     );
 
-    expect(find.text('Episode 1'), findsOneWidget);
-    // 当前集同时出现在面板摘要与自己的卡片中。
-    expect(find.text('Episode 2'), findsNWidgets(2));
-    expect(find.text('Episode 3'), findsOneWidget);
+    // 每集只写一次：头部不再重复当前集名。
+    expect(find.text('1. Episode 1'), findsOneWidget);
+    expect(find.text('2. Episode 2'), findsOneWidget);
+    expect(find.text('Episode 2'), findsNothing);
+    expect(find.text('3. Episode 3'), findsOneWidget);
 
     await tester.tap(
       find.byKey(const ValueKey<String>('video-episode-card-2')),
@@ -43,12 +46,16 @@ void main() {
     expect(tapped, <int>[2]);
   });
 
-  testWidgets('highlights the current episode card with a play icon and keeps '
-      'number labels on other cards', (WidgetTester tester) async {
+  testWidgets('current card is ringed and says now playing; info line carries '
+      'watched state and runtime', (WidgetTester tester) async {
     await tester.pumpWidget(
       wrap(
         VideoEpisodePanel(
-          episodes: episodes(3),
+          episodes: const <VideoEpisodeEntry>[
+            VideoEpisodeEntry(title: 'A', completed: true, runtimeMinutes: 47),
+            VideoEpisodeEntry(title: 'B', runtimeMinutes: 50),
+            VideoEpisodeEntry(title: 'C'),
+          ],
           currentIndex: 1,
           onTapEpisode: (_) {},
           onClose: () {},
@@ -58,29 +65,126 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
 
-    final Finder currentCard = find.byKey(
-      const ValueKey<String>('video-episode-card-1'),
-    );
+    double ringOf(int index) => tester
+        .widget<AnimatedOpacity>(
+          find.descendant(
+            of: find.byKey(ValueKey<String>('video-episode-card-$index')),
+            matching: find.byKey(
+              const ValueKey<String>('video-episode-rail-ring'),
+            ),
+          ),
+        )
+        .opacity;
+    expect(<double>[ringOf(0), ringOf(1), ringOf(2)], <double>[0, 1, 0]);
     expect(
-      find.descendant(
-        of: currentCard,
-        matching: find.byIcon(FushiIcons.filled(FushiIcons.play)),
+      find.text(
+        '${t.reader_audiobook_now_playing} · ${t.video_runtime_minutes(n: 50)}',
       ),
       findsOneWidget,
     );
-    final Finder otherCard = find.byKey(
-      const ValueKey<String>('video-episode-card-0'),
+    expect(
+      find.text(
+        '✓ ${t.video_filter_watch_status_completed} · '
+        '${t.video_runtime_minutes(n: 47)}',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('number grid replaces the rail at the same height and reports '
+      'the episode index', (WidgetTester tester) async {
+    final List<int> tapped = <int>[];
+    await tester.pumpWidget(
+      wrap(
+        VideoEpisodePanel(
+          episodes: episodes(60),
+          currentIndex: 45,
+          onTapEpisode: tapped.add,
+          onClose: () {},
+          colorScheme: const ColorScheme.light(),
+          title: 'Episodes',
+          emptyHint: 'No episodes',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final double railHeight = tester
+        .getSize(find.byType(VideoFloatingPanelSurface))
+        .height;
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('video-episode-view-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoEpisodeRail), findsNothing);
+    expect(
+      tester.getSize(find.byType(VideoFloatingPanelSurface)).height,
+      railHeight,
+      reason: '切换视图面板不跳动',
+    );
+    // 当前集那一行已滚进视口，直接可点。
+    final Finder current = find.byKey(
+      const ValueKey<String>('video-episode-number-45'),
+    );
+    expect(current.hitTestable(), findsOneWidget);
+    await tester.tap(current);
+    expect(tapped, <int>[45]);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('video-episode-view-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoEpisodeRail), findsOneWidget);
+  });
+
+  testWidgets('allowNumberGrid false hides the toggle (live channels)', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        VideoEpisodePanel(
+          episodes: episodes(3),
+          currentIndex: 0,
+          onTapEpisode: (_) {},
+          onClose: () {},
+          colorScheme: const ColorScheme.light(),
+          title: 'Channels',
+          emptyHint: 'No channels',
+          allowNumberGrid: false,
+        ),
+      ),
     );
     expect(
-      find.descendant(
-        of: otherCard,
-        matching: find.byIcon(FushiIcons.filled(FushiIcons.play)),
-      ),
+      find.byKey(const ValueKey<String>('video-episode-view-toggle')),
       findsNothing,
     );
-    expect(find.text('01'), findsOneWidget);
-    expect(find.text('03'), findsOneWidget);
+  });
+
+  testWidgets('maxHeight shrinks the stills so a short window still fits', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        VideoEpisodePanel(
+          episodes: episodes(3),
+          currentIndex: 0,
+          onTapEpisode: (_) {},
+          onClose: () {},
+          colorScheme: const ColorScheme.light(),
+          title: 'Episodes',
+          emptyHint: 'No episodes',
+          maxHeight: 210,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(VideoFloatingPanelSurface)).height,
+      lessThanOrEqualTo(210),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('header × button reports onClose (TODO-638)', (
@@ -126,50 +230,33 @@ void main() {
     expect(find.text('No episodes here'), findsOneWidget);
   });
 
-  testWidgets(
-    'two-digit episode numbers stay single-line in the horizontal rail at '
-    'large font',
-    (WidgetTester tester) async {
-      const double largeFontSize = 42; // 14 * appUiScale(3.0)
-      await tester.pumpWidget(
-        wrap(
-          VideoEpisodePanel(
-            episodes: episodes(12),
-            currentIndex: 0, // 当前集 0 用 play_arrow；序号从「2」起全是显式 Text。
-            onTapEpisode: (_) {},
-            onClose: () {},
-            colorScheme: const ColorScheme.light(),
-            title: 'Episodes',
-            emptyHint: 'No episodes',
-            fontSize: largeFontSize,
-          ),
+  testWidgets('captions stay single-line at large font', (
+    WidgetTester tester,
+  ) async {
+    const double largeFontSize = 42; // 14 * appUiScale(3.0)
+    await tester.pumpWidget(
+      wrap(
+        VideoEpisodePanel(
+          episodes: episodes(12),
+          currentIndex: 9,
+          onTapEpisode: (_) {},
+          onClose: () {},
+          colorScheme: const ColorScheme.light(),
+          title: 'Episodes',
+          emptyHint: 'No episodes',
+          fontSize: largeFontSize,
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      final Finder tenText = find.text('10');
-      await tester.scrollUntilVisible(
-        tenText,
-        200,
-        scrollable: find.byType(Scrollable),
-      );
-      await tester.pumpAndSettle();
+    final Finder title = find.text('10. Episode 10');
+    expect(title, findsOneWidget, reason: '打开时已滚到当前集');
+    expect(tester.getSize(title).height, lessThan(largeFontSize * 1.6));
+    expect(tester.takeException(), isNull);
+  });
 
-      expect(tenText, findsOneWidget);
-      final Text tenWidget = tester.widget<Text>(tenText);
-      expect(tenWidget.maxLines, 1);
-      expect(tenWidget.softWrap, false);
-
-      final Size tenSize = tester.getSize(tenText);
-      expect(
-        tenSize.height,
-        lessThan(largeFontSize * 1.6),
-        reason: 'episode number must render on a single line, not wrap',
-      );
-    },
-  );
-
-  testWidgets('renders a cover as the full 16:9 episode card background', (
+  testWidgets('renders the cover as a 16:9 still above the caption', (
     WidgetTester tester,
   ) async {
     final MemoryImage cover = MemoryImage(kTransparentImage);
@@ -196,7 +283,13 @@ void main() {
     );
     expect(image, findsOneWidget);
     expect(tester.widget<Image>(image).image, same(cover));
-    expect(tester.getSize(firstCard).aspectRatio, closeTo(16 / 9, 0.01));
+    final Rect still = tester.getRect(image);
+    expect(still.size.aspectRatio, closeTo(16 / 9, 0.01));
+    expect(
+      tester.getRect(find.text('1. Episode 1')).top,
+      greaterThanOrEqualTo(still.bottom),
+      reason: '文字在图下面，不压在图上',
+    );
   });
 
   testWidgets('episode rail scrolls horizontally', (WidgetTester tester) async {

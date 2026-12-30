@@ -36,7 +36,6 @@ void main() {
   const Map<String, String> gates = <String, String>{
     '_immersiveLocked': '_immersiveLocked.value',
     '_videoSidePanel': '_videoSidePanel.value != null',
-    '_episodeListVisible': '_episodeListVisible.value',
     '_videoControlEditMode': '_videoControlEditMode.value',
   };
 

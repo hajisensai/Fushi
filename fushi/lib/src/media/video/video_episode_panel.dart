@@ -1,9 +1,14 @@
+import 'dart:math' as math;
+
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/video/video_episode_number_grid.dart';
 import 'package:fushi/src/media/video/video_episode_rail.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
 import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -14,15 +19,12 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 export 'package:fushi/src/media/video/video_episode_rail.dart'
     show VideoEpisodeEntry, VideoEpisodeRail;
 
-/// 视频播放列表的底部选集面板。
+/// 视频播放列表的底部选集面板（用户 2026-12-30 选定的 B 稿）。
 ///
-/// 不使用 modal sheet，也不再把画面挤成窄栏；面板浮在视频底部，与播放器其它
-/// 浮层同一套表面（[VideoFloatingPanelSurface]：M3E 中性深色、圆角 28；Apple
-/// 液态玻璃；墨水屏实色描边）。字幕跳转列表仍保持 push-aside，二者由页面层互斥。
-///
-/// 卡片尺寸按面板宽度自适应（窄屏 / 竖屏约 1.6 张、宽屏 4~5 张一屏），桌面在
-/// 标题行给左右翻页按钮。横向卡片的封面、缺图、选中态由共享 [VideoEpisodeRail]
-/// 渲染。
+/// 浮在播放条**上方**（位置由页面层给），播放条照常可见可点。头部只有一行：标题、
+/// 季 chip、「剧照 / 集号」切换与关闭；下面是一条 [VideoEpisodeRail]，或按集号排的
+/// 按钮网格（集数多时直接跳）。表面与播放器其它浮层同一套
+/// （[VideoFloatingPanelSurface]，实底：下面的字幕不透上来）。
 class VideoEpisodePanel extends StatefulWidget {
   const VideoEpisodePanel({
     super.key,
@@ -37,6 +39,8 @@ class VideoEpisodePanel extends StatefulWidget {
     this.fontSize = 14,
     this.width = double.infinity,
     this.visible = true,
+    this.allowNumberGrid = true,
+    this.maxHeight = double.infinity,
   });
 
   /// 播放列表各集（有序，标题 + 可选封面）。空列表（单视频）时显示 [emptyHint]
@@ -70,6 +74,12 @@ class VideoEpisodePanel extends StatefulWidget {
   /// 当前集滚到正中并让当前集卡领焦点。
   final bool visible;
 
+  /// 给不给「集号」网格切换。直播频道没有集号，不给。
+  final bool allowNumberGrid;
+
+  /// 面板最多能占的高度（播放条以上的画面高）；矮窗口 / 横屏手机据此缩小剧照。
+  final double maxHeight;
+
   @override
   State<VideoEpisodePanel> createState() => _VideoEpisodePanelState();
 }
@@ -82,11 +92,8 @@ class _VideoEpisodePanelState extends State<VideoEpisodePanel>
       const <CollectionSeasonSection<int>>[];
   int _selectedSection = 0;
 
-  /// 每节一条轨道（换季 = 换一条新轨道，滚动位置互不串）；翻页按钮经它调轨道。
-  final Map<int, GlobalKey<VideoEpisodeRailState>> _railKeys =
-      <int, GlobalKey<VideoEpisodeRailState>>{};
-  bool _canPageBack = false;
-  bool _canPageForward = false;
+  /// true = 集号网格，false = 剧照横排。只在本次播放内记住。
+  bool _numberGrid = false;
 
   /// 重新打开后本帧新建的轨道要自己认领当前集焦点（HBK-AUDIT-025）：重开会把
   /// 季切回当前集所在季，那条轨道是新挂载的，接不到 active 的显隐边沿。帧末清掉，
@@ -156,55 +163,36 @@ class _VideoEpisodePanelState extends State<VideoEpisodePanel>
   String _labelOf(String groupKey) =>
       widget.seasonLabelOf?.call(groupKey) ?? groupKey;
 
-  GlobalKey<VideoEpisodeRailState> get _railKey => _railKeys.putIfAbsent(
-    _selectedSection,
-    () => GlobalKey<VideoEpisodeRailState>(
-      debugLabel: 'video-episode-rail-$_selectedSection',
-    ),
-  );
+  /// 头部以外的固定占用：头部上下留白 + 内容下方留白。
+  static const double _headerPadding = 18;
+  static const double _bottomPadding = 8;
 
-  /// 轨道滚动 / 尺寸变化 → 刷新翻页按钮可用态（通知可能在布局阶段发出，帧末再改）。
-  bool _onRailMetrics(ScrollMetrics metrics, int depth) {
-    if (depth != 0 || metrics.axis != Axis.horizontal) return false;
-    final bool back = metrics.extentBefore > 0.5;
-    final bool forward = metrics.extentAfter > 0.5;
-    if (back != _canPageBack || forward != _canPageForward) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (back == _canPageBack && forward == _canPageForward) return;
-        setState(() {
-          _canPageBack = back;
-          _canPageForward = forward;
-        });
-      });
-    }
-    return false;
-  }
+  double _headerHeightFor(TextScaler scaler) =>
+      math.max(40, scaler.scale(widget.fontSize) * 1.4 + 16);
 
-  /// 卡片宽：按面板内宽决定一屏几张（窄屏 / 竖屏约 1.6 张，平板 2.6，桌面
-  /// 3.6~4.6），再按字号定下限（大字号下集号 + 两行标题要放得下）。
-  ///
-  /// 系统文字缩放（[textScale]，如 200%）同样计入下限：卡面是 16:9，字变大而卡
-  /// 不变高时「正在播放」胶囊与两行标题挤不下（HBK-AUDIT-024）。下限封顶在一屏
-  /// 内宽的 92%，再宽就只剩一张卡。
-  double _cardWidthFor(double innerWidth, double textScale) {
-    final double perView = innerWidth < 480
-        ? 1.6
+  /// 剧照宽：一档基准（窄屏 156 / 中等 176 / 宽屏 204）随字号与系统文字缩放放大，
+  /// 再受两条上限约束——不超过一屏内宽的 80%，整块面板不超过 [maxHeight]。
+  double _cardWidthFor(double innerWidth, TextScaler scaler) {
+    final double base = innerWidth < 480
+        ? 156
         : innerWidth < 760
-        ? 2.6
-        : innerWidth < 1100
-        ? 3.6
-        : 4.6;
-    final double fontScale = (widget.fontSize / 14).clamp(0.9, 1.6);
-    final double typeScale = fontScale * textScale.clamp(1.0, 3.0);
-    final double screenCap = innerWidth * 0.92;
-    final double minWidth = (150 * typeScale).clamp(
-      140.0,
-      screenCap < 140 ? 140.0 : screenCap,
-    );
-    final double fitted = innerWidth / perView - 12;
-    final double maxWidth = minWidth > 300 ? minWidth : 300.0;
-    return fitted.clamp(minWidth, maxWidth);
+        ? 176
+        : 204;
+    final double scale = (scaler.scale(widget.fontSize) / 14).clamp(0.9, 1.8);
+    double width = math.min(base * scale, innerWidth * 0.8);
+    if (widget.maxHeight.isFinite) {
+      final double fixed =
+          _headerHeightFor(scaler) +
+          _headerPadding +
+          _bottomPadding +
+          VideoEpisodeRail.heightFor(
+            0,
+            fontSize: widget.fontSize,
+            textScaler: scaler,
+          );
+      width = math.min(width, (widget.maxHeight - fixed) * 16 / 9);
+    }
+    return math.max(width, 96);
   }
 
   @override
@@ -214,36 +202,35 @@ class _VideoEpisodePanelState extends State<VideoEpisodePanel>
         final double available = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final bool compact = available < 600;
-        final double margin = compact ? 8 : 16;
-        final double surfaceWidth = (available - margin * 2).clamp(0.0, 1440.0);
+        final double margin = available < 600 ? 8 : 24;
+        final TextScaler scaler = MediaQuery.textScalerOf(context);
         final double cardWidth = _cardWidthFor(
-          surfaceWidth - 40,
-          MediaQuery.textScalerOf(context).scale(widget.fontSize) /
-              widget.fontSize,
+          (available - margin * 2 - 40).clamp(0.0, 1440.0),
+          scaler,
         );
         return Material(
           type: MaterialType.transparency,
           child: SizedBox(
             width: widget.width,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(margin, 0, margin, margin),
+              padding: EdgeInsets.symmetric(horizontal: margin),
               child: Align(
                 alignment: Alignment.bottomCenter,
+                heightFactor: 1,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1440),
                   child: VideoFloatingPanelSurface(
+                    opaque: true,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        _buildHeader(context, compact),
-                        if (_hasSeasonChips) _buildSeasonChips(),
+                        _buildHeader(context, scaler),
                         if (widget.episodes.isEmpty)
                           _buildEmpty()
                         else
-                          _buildRail(cardWidth),
-                        const SizedBox(height: 10),
+                          _buildContent(context, cardWidth, scaler),
+                        const SizedBox(height: _bottomPadding),
                       ],
                     ),
                   ),
@@ -256,177 +243,95 @@ class _VideoEpisodePanelState extends State<VideoEpisodePanel>
     );
   }
 
-  Widget _buildHeader(BuildContext context, bool compact) {
+  Widget _buildHeader(BuildContext context, TextScaler scaler) {
     final ColorScheme cs = widget.colorScheme;
-    final FushiTypography type = context.fushiType;
     final double fs = widget.fontSize;
-    final bool hasCurrent =
-        widget.currentIndex >= 0 &&
-        widget.currentIndex < widget.episodes.length;
-    final bool showPager =
-        isDesktopPlatform && !compact && widget.episodes.isNotEmpty;
-    final Widget titleRow = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Flexible(
-          child: Text(
-            widget.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.titleMediumEmphasized.copyWith(
-              color: cs.onSurface,
-              fontSize: fs + 3,
-            ),
-          ),
-        ),
-        if (widget.episodes.isNotEmpty) ...<Widget>[
-          SizedBox(width: fs * 0.6),
-          Container(
-            key: const ValueKey<String>('video-episode-count-badge'),
-            padding: EdgeInsets.symmetric(
-              horizontal: fs * 0.55,
-              vertical: fs * 0.12,
-            ),
-            decoration: ShapeDecoration(
-              color: cs.secondaryContainer,
-              shape: const StadiumBorder(),
-            ),
-            child: Text(
-              '${widget.episodes.length}',
-              maxLines: 1,
-              softWrap: false,
-              style: type.labelLargeEmphasized.tabular.copyWith(
-                color: cs.onSecondaryContainer,
-                fontSize: fs - 1,
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-    final Widget? currentName = hasCurrent
-        ? Text(
-            widget.episodes[widget.currentIndex].title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.bodyMedium.copyWith(
-              color: cs.onSurfaceVariant,
-              fontSize: fs - 1,
-            ),
-          )
-        : null;
     return Padding(
       padding: const EdgeInsetsDirectional.only(
         start: 20,
-        end: 10,
+        end: 12,
         top: 12,
-        bottom: 4,
+        bottom: _headerPadding - 12,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Expanded(
-            // 窄屏：标题 + 徽标一行、当前集名换到下一行；宽屏三者同一行。
-            child: compact
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      titleRow,
-                      if (currentName != null) currentName,
-                    ],
-                  )
-                : LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints box) {
-                      // 标题行按自然宽度排、当前集名吃剩余；但标题行必须拿到
-                      // 有界宽度，否则它内部的 Flexible 标题永远不省略，大字号下
-                      // 直接撑破这一行（官方 M3E 图标按钮按真实图标尺寸占位后，
-                      // 留给标题的宽度变窄即溢出）。上限扣掉与当前集名的间距。
-                      final double titleMax = currentName == null
-                          ? box.maxWidth
-                          : (box.maxWidth - fs).clamp(0.0, box.maxWidth);
-                      return Row(
-                        children: <Widget>[
-                          ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: titleMax),
-                            child: titleRow,
-                          ),
-                          if (currentName != null) ...<Widget>[
-                            SizedBox(width: fs),
-                            Expanded(child: currentName),
-                          ],
-                        ],
-                      );
-                    },
+      child: SizedBox(
+        height: _headerHeightFor(scaler),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints row) => Row(
+            children: <Widget>[
+              // 有季 chip 时标题按自然宽排，最多占三成（窄屏 + 大字号也给 chip 和
+              // 两枚按钮留位），余下全给 chip。
+              if (_hasSeasonChips) ...<Widget>[
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: row.maxWidth * 0.3),
+                  child: _buildTitle(context),
+                ),
+                const SizedBox(width: 14),
+                Expanded(child: _buildSeasonChips()),
+                const SizedBox(width: 8),
+              ] else
+                Expanded(child: _buildTitle(context)),
+              if (widget.allowNumberGrid && widget.episodes.length > 1)
+                FushiIconButtonControl(
+                  key: const ValueKey<String>('video-episode-view-toggle'),
+                  tooltip: _numberGrid
+                      ? t.collection_detail_view_list
+                      : t.collection_detail_view_grid,
+                  icon: FushiIcon(
+                    _numberGrid ? FushiIcons.viewAgenda : FushiIcons.gridView,
+                    size: fs + 6,
                   ),
+                  color: cs.onSurface,
+                  onPressed: () => setState(() => _numberGrid = !_numberGrid),
+                ),
+              FushiIconButtonControl(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                icon: FushiIcon(FushiIcons.close, size: fs + 6),
+                color: cs.onSurface,
+                onPressed: widget.onClose,
+              ),
+            ],
           ),
-          if (showPager) ...<Widget>[
-            FushiIconButtonControl(
-              key: const ValueKey<String>('video-episode-page-back'),
-              tooltip: MaterialLocalizations.of(context).previousPageTooltip,
-              icon: FushiIcon(FushiIcons.chevronLeft, size: fs + 6),
-              color: cs.onSurface,
-              onPressed: _canPageBack
-                  ? () => _railKey.currentState?.pageBy(-1)
-                  : null,
-            ),
-            FushiIconButtonControl(
-              key: const ValueKey<String>('video-episode-page-forward'),
-              tooltip: MaterialLocalizations.of(context).nextPageTooltip,
-              icon: FushiIcon(FushiIcons.chevronRight, size: fs + 6),
-              color: cs.onSurface,
-              onPressed: _canPageForward
-                  ? () => _railKey.currentState?.pageBy(1)
-                  : null,
-            ),
-            const SizedBox(width: 4),
-          ],
-          FushiIconButtonControl.filledTonal(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: FushiIcon(FushiIcons.close, size: fs + 4),
-            onPressed: widget.onClose,
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  /// 季 chip 行（多季合集才渲染）：横向可滚，键盘/手柄经 Tab 落到 chip 上按
-  /// Enter 切季。切季只换轨道内容，不换当前集、不触发播放。
+  Widget _buildTitle(BuildContext context) => Text(
+    widget.title,
+    maxLines: 1,
+    softWrap: false,
+    overflow: TextOverflow.ellipsis,
+    style: context.fushiType.titleMediumEmphasized.copyWith(
+      color: widget.colorScheme.onSurface,
+      fontSize: widget.fontSize + 3,
+    ),
+  );
+
+  /// 季 chip（多季合集才渲染）：横向可滚，键盘 / 手柄经 Tab 落到 chip 上按 Enter
+  /// 切季。切季只换下面的内容，不换当前集、不触发播放。
   Widget _buildSeasonChips() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: SizedBox(
-        // 跟系统文字缩放走：200% 字号下 chip 不被固定高度压扁。
-        height:
-            MediaQuery.textScalerOf(context).scale(widget.fontSize) * 2 + 20,
-        child: FushiHorizontalEdgeFade(
-          child: HorizontalDragScrollable(
-            child: ListView.separated(
-              key: const ValueKey<String>('video-episode-season-chips'),
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsetsDirectional.only(
-                start: 20,
-                end: 20,
-                bottom: 8,
+    return FushiHorizontalEdgeFade(
+      child: HorizontalDragScrollable(
+        child: ListView.separated(
+          key: const ValueKey<String>('video-episode-season-chips'),
+          scrollDirection: Axis.horizontal,
+          itemCount: _sections.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (BuildContext context, int i) {
+            final String key = _sections[i].groupKey;
+            return Center(
+              child: FushiChoiceChip(
+                key: ValueKey<String>('video-episode-season-chip-$key'),
+                label: Text(_labelOf(key)),
+                labelStyle: TextStyle(fontSize: widget.fontSize - 1),
+                selected: i == _selectedSection,
+                onSelected: (bool _) {
+                  if (i == _selectedSection) return;
+                  setState(() => _selectedSection = i);
+                },
               ),
-              itemCount: _sections.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (BuildContext context, int i) {
-                final String key = _sections[i].groupKey;
-                return FushiChoiceChip(
-                  key: ValueKey<String>('video-episode-season-chip-$key'),
-                  label: Text(_labelOf(key)),
-                  labelStyle: TextStyle(fontSize: widget.fontSize - 1),
-                  selected: i == _selectedSection,
-                  onSelected: (bool _) {
-                    if (i == _selectedSection) return;
-                    setState(() => _selectedSection = i);
-                  },
-                );
-              },
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
@@ -442,32 +347,53 @@ class _VideoEpisodePanelState extends State<VideoEpisodePanel>
     );
   }
 
-  Widget _buildRail(double cardWidth) {
+  /// 剧照横排或集号网格。两者同高：切换时面板不跳动，字幕也不跟着上下移。
+  Widget _buildContent(
+    BuildContext context,
+    double cardWidth,
+    TextScaler scaler,
+  ) {
     final List<int>? visible = _visibleIndices;
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: (ScrollMetricsNotification n) =>
-          _onRailMetrics(n.metrics, n.depth),
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (ScrollNotification n) =>
-            _onRailMetrics(n.metrics, n.depth),
-        child: VideoEpisodeRail(
-          key: _railKey,
-          episodes: visible == null
-              ? widget.episodes
-              : <VideoEpisodeEntry>[
-                  for (final int i in visible) widget.episodes[i],
-                ],
-          indices: visible,
-          currentIndex: widget.currentIndex,
-          onTapEpisode: widget.onTapEpisode,
-          colorScheme: widget.colorScheme,
-          fontSize: widget.fontSize,
-          cardWidth: cardWidth,
-          active: widget.visible,
-          claimFocusOnMount: _claimFocusOnMount,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-        ),
-      ),
+    final List<VideoEpisodeEntry> episodes = visible == null
+        ? widget.episodes
+        : <VideoEpisodeEntry>[for (final int i in visible) widget.episodes[i]];
+    // 每季一份（换季 = 新的一条，滚动位置互不串）；重新打开时重放错峰进场。
+    final ValueKey<String> contentKey = ValueKey<String>(
+      '${_numberGrid ? 'numbers' : 'rail'}-$_selectedSection',
+    );
+    return FushiEntranceScope(
+      replayKey: (contentKey.value, widget.visible),
+      child: _numberGrid
+          ? SizedBox(
+              height: VideoEpisodeRail.heightFor(
+                cardWidth,
+                fontSize: widget.fontSize,
+                textScaler: scaler,
+              ),
+              child: VideoEpisodeNumberGrid(
+                key: contentKey,
+                episodes: episodes,
+                indices: visible,
+                currentIndex: widget.currentIndex,
+                onTapEpisode: widget.onTapEpisode,
+                colorScheme: widget.colorScheme,
+                fontSize: widget.fontSize,
+                active: widget.visible,
+                claimFocusOnMount: _claimFocusOnMount,
+              ),
+            )
+          : VideoEpisodeRail(
+              key: contentKey,
+              episodes: episodes,
+              indices: visible,
+              currentIndex: widget.currentIndex,
+              onTapEpisode: widget.onTapEpisode,
+              colorScheme: widget.colorScheme,
+              fontSize: widget.fontSize,
+              cardWidth: cardWidth,
+              active: widget.visible,
+              claimFocusOnMount: _claimFocusOnMount,
+            ),
     );
   }
 }

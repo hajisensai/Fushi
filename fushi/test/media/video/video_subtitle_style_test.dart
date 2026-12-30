@@ -817,4 +817,25 @@ void main() {
       );
     });
   });
+
+  group('videoSubtitleEpisodePanelReserve', () {
+    double reserve({
+      required double viewportHeight,
+      required double panelTop,
+    }) => videoSubtitleEpisodePanelReserve(
+      barReserve: 103,
+      panelTop: panelTop,
+      topReserve: 89,
+      viewportHeight: viewportHeight,
+      fontSize: 48,
+    );
+
+    test('上方有地方：停在面板上缘之上', () {
+      expect(reserve(viewportHeight: 883, panelTop: 354), 366);
+    });
+
+    test('横屏手机放不下一行：不抬，免得挤进顶栏', () {
+      expect(reserve(viewportHeight: 390, panelTop: 300), 103);
+    });
+  });
 }
