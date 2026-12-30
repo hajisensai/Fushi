@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart'
@@ -85,8 +87,11 @@ class _VideoEpisodeNumberGridState extends State<VideoEpisodeNumberGrid>
           widget.indices?.indexOf(widget.currentIndex) ?? widget.currentIndex;
       if (position < 0 || position >= widget.episodes.length) return;
       final ScrollPosition scroll = _controller.position;
+      // 行距含行间空隙，格子中心要扣掉它再取半。
       final double rowCenter =
-          _padding.top + (position ~/ _columns + 0.5) * _rowExtent;
+          _padding.top +
+          position ~/ _columns * _rowExtent +
+          (_rowExtent - _gap) / 2;
       _controller.jumpTo(
         (rowCenter - scroll.viewportDimension / 2).clamp(
           0.0,
@@ -112,17 +117,18 @@ class _VideoEpisodeNumberGridState extends State<VideoEpisodeNumberGrid>
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double inner = constraints.maxWidth - _padding.horizontal;
-        _columns = ((inner + _gap) / (minCellWidth + _gap)).floor().clamp(
+        // 排版与 [_reveal] 定位共用这一个列数；不按集数封顶，否则集数不满一行时格子被拉宽。
+        _columns = math.max(
           1,
-          widget.episodes.length,
+          ((inner + _gap) / (minCellWidth + _gap)).floor(),
         );
         _rowExtent = cellHeight + _gap;
         return GridView.builder(
           key: const ValueKey<String>('video-episode-number-grid'),
           controller: _controller,
           padding: _padding,
-          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: minCellWidth + _gap,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: _columns,
             mainAxisExtent: cellHeight,
             mainAxisSpacing: _gap,
             crossAxisSpacing: _gap,

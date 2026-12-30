@@ -244,7 +244,7 @@ void main() {
     await _settle(tester);
   });
 
-  // BUG-6875：最后一步已经没有东西可跳过，返回却还问「确定跳过新手引导？」。
+  // BUG-6909：最后一步已经没有东西可跳过，返回却还问「确定跳过新手引导？」。
   testWidgets('最后一步系统返回：等同「开始使用」，不弹跳过确认', (WidgetTester tester) async {
     final _HostAppModel app = await _pumpWizard(tester);
     await tester.tap(find.text(t.onboarding_purpose_media_title));

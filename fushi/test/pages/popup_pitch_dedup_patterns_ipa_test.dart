@@ -159,7 +159,9 @@ void main() {
         expect(file.existsSync(), isTrue, reason: '$relPath must exist');
         expect(
           file.readAsStringSync(),
-          contains('["deduplicatePitchAccents","--fushi-dedup-pitch","bool"]'),
+          contains(
+            '["deduplicatePitchAccents","--fushi-dedup-pitch","bool",false]',
+          ),
           reason:
               '[$name] the extension decoder must publish the preference on the shared '
               'window that popup.js reads',

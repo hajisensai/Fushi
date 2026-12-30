@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/m3u8_playlist.dart' show HlsVariant;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
@@ -58,6 +60,10 @@ class _FailoverRemoteClient
         RemoteVideoPlaybackStop {
   final List<String> events = <String>[];
   final List<Object> failoverErrors = <Object>[];
+
+  /// 非空时第 n 次取流（从 0 起）立即给出 `streams[n]`，不再挂起。
+  List<RemoteVideoStreamUrls>? streams;
+  int _streamCalls = 0;
   Completer<bool>? _failover;
 
   int streamRequests(String id) =>
@@ -81,6 +87,10 @@ class _FailoverRemoteClient
     HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) {
     events.add('stream:$id');
+    final List<RemoteVideoStreamUrls>? ready = streams;
+    if (ready != null) {
+      return Future<RemoteVideoStreamUrls>.value(ready[_streamCalls++]);
+    }
     return Completer<RemoteVideoStreamUrls>().future;
   }
 
@@ -181,9 +191,11 @@ void main() {
 
   /// 打开 [first]（与 [second] 组成合集），等它发出第一次取流。
   Future<(VideoFushiTestHooks, _FailoverRemoteClient)> openRemote(
-    WidgetTester tester,
-  ) async {
-    final _FailoverRemoteClient client = _FailoverRemoteClient();
+    WidgetTester tester, {
+    List<RemoteVideoStreamUrls>? streams,
+  }) async {
+    final _FailoverRemoteClient client = _FailoverRemoteClient()
+      ..streams = streams;
     await tester.pumpWidget(
       wrap(
         VideoFushiPage.remote(
@@ -253,6 +265,62 @@ void main() {
       find.byKey(const ValueKey<String>('video-remote-switch-overlay')),
       findsNothing,
     );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('静默恢复换了一条流：画质档与外挂音轨改绑新流，不再指向断掉的旧流', (WidgetTester tester) async {
+    RemoteVideoStreamUrls urls(String line) => RemoteVideoStreamUrls(
+      streamUrl: 'http://127.0.0.1:9/$line/master.m3u8',
+      externalAudioTracks: <RemoteVideoExternalAudioTrack>[
+        RemoteVideoExternalAudioTrack(url: 'http://127.0.0.1:9/$line/ja.m4a'),
+      ],
+    );
+    final (
+      VideoFushiTestHooks hooks,
+      _FailoverRemoteClient client,
+    ) = await openRemote(
+      tester,
+      streams: <RemoteVideoStreamUrls>[urls('old'), urls('new')],
+    );
+    // 载入链还没走到绑定时是空串。
+    String boundAudio() => hooks.debugEpisodeState.streamExternalAudioTracks
+        .map((RemoteVideoExternalAudioTrack track) => track.url)
+        .join();
+    await driveUntil(
+      tester,
+      () => boundAudio() == 'http://127.0.0.1:9/old/ja.m4a',
+    );
+
+    // 旧流已探到画质档、用户锁了其中一档（测试环境没有播放器，直接摆出这个状态）。
+    hooks.debugEpisodeState
+      ..hlsMasterUri = 'http://127.0.0.1:9/old/master.m3u8'
+      ..hlsVariants = const <HlsVariant>[
+        HlsVariant(
+          url: 'http://127.0.0.1:9/old/720.m3u8',
+          resolution: '1280x720',
+        ),
+      ]
+      ..selectedHlsVariantIndex = 0
+      ..selectedYoutubeVariantIndex = 1;
+
+    hooks.debugHandlePlaybackEnded(
+      positionMs: interruptedAtMs,
+      durationMs: durationMs,
+    );
+    await driveUntil(tester, () => client.failoverPending);
+    client.completeFailover(true);
+    await driveUntil(tester, () => client.streamRequests('ep-a') == 2);
+    await driveUntil(
+      tester,
+      () => boundAudio() == 'http://127.0.0.1:9/new/ja.m4a',
+    );
+
+    final VideoEpisodeState state = hooks.debugEpisodeState;
+    expect(state.hlsMasterUri, isNull);
+    expect(state.hlsVariants, isEmpty);
+    expect(state.selectedHlsVariantIndex, -1);
+    expect(state.selectedYoutubeVariantIndex, -1);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

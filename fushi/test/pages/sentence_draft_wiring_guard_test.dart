@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
+    show kSentenceContextPickerEnabled;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
@@ -33,14 +35,15 @@ void main() {
     expect(src, contains('PopupBridge.setSentenceContext => ('));
     expect(src, contains('onSetSentenceContext'));
     // TODO-895：sentenceDraftEnabled 的 window.* 注入搬进单一真相源
-    // popup_settings_injection.dart；webview 只按「宿主接没接回调」把它喂进去。前后文加减句
-    // 画在「⋯」菜单里原句的下面，显隐归用户的按钮排布（槽位 context）。
+    // popup_settings_injection.dart；webview 按「TODO-426 总开关 && 宿主接了回调」把它喂进去。
+    // 前后文加减句画在「⋯」菜单里原句的下面，总开关打开后显隐归用户的按钮排布（槽位 context）。
     expect(
       compactCode(src),
       contains(
-        'sentenceDraftEnabled:widget.host.sentences?.onSetSentenceContext!=null',
+        'sentenceDraftEnabled:kSentenceContextPickerEnabled&&'
+        'widget.host.sentences?.onSetSentenceContext!=null',
       ),
-      reason: '接得出上下文的宿主才给加减句',
+      reason: '总开关打开且接得出上下文的宿主才给加减句',
     );
     final String injection = readSource(
       'lib/src/pages/implementations/popup_settings_injection.dart',
@@ -57,6 +60,11 @@ void main() {
     // 上下文方向标签从宿主 i18n 注入（恢复用，保留）。
     expect(src, contains('window.i18nContextPrevLabel ='));
     expect(src, contains('window.i18nContextNextLabel ='));
+  });
+
+  test('sentence-context picker is temporarily disabled (TODO-426)', () {
+    // 用户要求暂时移除加减句 UI；重新打开要用户拍板，不随重构顺手改回来。
+    expect(kSentenceContextPickerEnabled, isFalse);
   });
 
   test('popup layer forwards onSetSentenceContext to the webview', () {

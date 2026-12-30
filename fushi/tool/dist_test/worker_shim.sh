@@ -73,7 +73,7 @@
 #                      0). For a machine its owner uses: each test file of a
 #                      `flutter test` streams its whole-program kernel
 #                      (~420 MB) to the disk, which held one at ~400 MB/s
-#                      (BUG-6883). The scheduler reads it from hello
+#                      (BUG-6915). The scheduler reads it from hello
 #   AUTO_UPDATE        1 lets the requester ask for `update` (default 0:
 #                      the installed scripts change only when the owner
 #                      reruns worker_setup or runs `shim update` by hand)

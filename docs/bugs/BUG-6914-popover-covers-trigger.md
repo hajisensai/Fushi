@@ -1,4 +1,4 @@
-## BUG-6882 · 菜单、音量条等弹层盖住触发它的按钮
+## BUG-6914 · 菜单、音量条等弹层盖住触发它的按钮
 - **报告**：2026-12-29（用户：「弹窗盖住原按钮了」「全局都不应该挡住的」，附播放条音量条盖住播放键、「⋯」菜单盖住按钮的截图）
 - **真实性**：✅ 真 bug（12-22 定的「按钮原位变成菜单」本身就会盖住按钮，用户改了口径）。库的 `GlassMenu` / `GlassPopover` 把终点和形变起点都建在触发器矩形上（`ci/patches/hosted/liquid_glass_widgets-1.30.0/lib/widgets/overlays/shared/glass_menu_internal.dart` 的 `_openMenu`），app 侧没有任何「让开按钮」的约束。墨水屏的菜单布局两侧放不下时也会平移压住按钮，倍速面板和筛选面板又各写了一套定位。
 - **[x] ① 已修复** — 位置只由 `fushi/lib/src/utils/components/glass/fushi_menu_placement.dart` 的 `fushiMenuPlacement` 决定：隔 8，先下后上再左右，仍放不下就限高滚动。打开时把库的触发器换成按钮外侧的一条边，整段动画、终点和子菜单都落在按钮外；弹簧过冲由 `keepClear` 收回。播放条、悬浮胶囊用 `FushiMenuClearance` 整条让开。墨水屏的菜单、倍速面板、筛选面板改用同一条规则。

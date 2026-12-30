@@ -359,7 +359,7 @@ r.changes = changes; r.again = size(); mo.disconnect(); sc.scrollLeft = 9999; aw
 r.errors = w.__errors; return r;`, (r) => {
     eq([r.again, r.changes, r.errors], [r.size, 0, []], '重排之后字号不来回跳');
     if (name === 'short') eq([r.size, r.over, r.clipped], [26, 0, false], '放得下就是原字号');
-    if (name === 'shrinks') { ok(r.size < 26 && r.size >= 18, `缩了字号 ${r.size}`); eq([r.over, r.clipped], [0, false], '缩完整个露出'); }
+    if (name === 'shrinks') { ok(r.size < 26 && r.size >= 18, `缩了字号 ${r.size}`); ok(r.over <= 1, `缩完整个露出 ${r.over}`); eq(r.clipped, false, '缩完不淡出'); /* 整数 scrollWidth 会多进 1px，产品判据同样容忍 <=1 */ }
     if (name === 'scrolls') { eq([r.size, r.clipped, r.end], [18, true, false], '到下限后淡出，滚到头不淡'); ok(r.over > 0, '还能横滚'); }
   });
 }

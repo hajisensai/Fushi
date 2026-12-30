@@ -50,7 +50,7 @@ develop 那条被驱逐，下一个 PR run 就 miss 并在自己的 PR 桶里存
   现下 90～119 s，没命中还要再花 28～62 s 回存。Linux 那条（1.6 GB）几十个 job 共用、命中约 25 s，留着；Windows 本来就不缓存。
 - **develop 会存的，PR 一律只读**：`native-fsrs-gate` 的 rust-cache 带 `save-if`。
   新加缓存先看有没有 develop 生产方，有就照这样写。
-- **每个只读缓存都要有 develop 上的写入者**（BUG-6499）：PR 只读得到自己的桶和 develop 的桶，写入者若只在
+- **每个只读缓存都要有 develop 上的写入者**（BUG-6904）：PR 只读得到自己的桶和 develop 的桶，写入者若只在
   pull_request 上跑，别的 PR 永远 miss，而步骤照样是绿的。守卫 `fushi/test/build/workflow_cache_develop_writer_guard_test.dart`
   把每个 `actions/cache/restore` 与带 `save-if` 的 rust-cache 展开成「平台 + path + key」，要求某个 develop push / schedule 会跑的
   workflow 写同一条。小件的写入者放 `actions-cache-warm.yml`：每次 develop push 加每小时一次，命中只是一次还原，被驱逐了就补回。

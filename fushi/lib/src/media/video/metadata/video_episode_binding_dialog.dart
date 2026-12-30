@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:path/path.dart' as p;
 
@@ -169,7 +170,7 @@ Future<_DirectoryChoices?> _directoryChoicesOf(
     target: target,
     videos: AssignedDirectorySeasons.videosUnder(
       target,
-      await database.allVideoBooks(),
+      await VideoLibraryProjection.of(database).rows(),
     ),
     current: (await AssignedDirectorySeasons.load(
       database,
@@ -377,23 +378,18 @@ class _VideoEpisodeBindingDialogState
   List<Widget> _directorySection(_DirectoryChoices directory, ColorScheme cs) =>
       <Widget>[
         const SizedBox(height: 16),
-        AdaptiveSettingsSection(
-          bottomSpacing: 0,
-          children: <Widget>[
-            AdaptiveSettingsSwitchRow(
-              key: const ValueKey<String>('video-episode-link-directory'),
-              title: t.collection_episode_link_directory_apply,
-              subtitle: t.collection_episode_link_directory_hint(
-                name: _directoryName(directory.target),
-                count: directory.videos,
-              ),
-              value: _wholeDirectory,
-              // 卡片还没有季集，逐集指定无从选起。
-              onChanged: _seasons.isEmpty
-                  ? null
-                  : (bool value) => setState(() => _wholeDirectory = value),
-            ),
-          ],
+        AdaptiveSettingsSwitchRow(
+          key: const ValueKey<String>('video-episode-link-directory'),
+          title: t.collection_episode_link_directory_apply,
+          subtitle: t.collection_episode_link_directory_hint(
+            name: _directoryName(directory.target),
+            count: directory.videos,
+          ),
+          value: _wholeDirectory,
+          // 卡片还没有季集，逐集指定无从选起。
+          onChanged: _seasons.isEmpty
+              ? null
+              : (bool value) => setState(() => _wholeDirectory = value),
         ),
         if (directory.current case final DirectorySeasonAssignment current) ...[
           const SizedBox(height: 8),

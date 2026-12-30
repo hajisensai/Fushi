@@ -1,3 +1,5 @@
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/media/video/season_marker_parser.dart';
 
@@ -75,9 +77,8 @@ typedef _Layer = ({Set<String> titles, Set<int> numbers, Set<int> marks});
 /// 不算；小数、分数的一截（`2.5次元` / `らんま1/2`）、粘着字母的（`3D彼女`）、第几代的（`キン肉マンII世`）、词里的
 /// 汉字（`三体`）不是独立的数，也不算。
 Set<int> _numbersIn(String title) {
-  String text = title.replaceAllMapped(
-    RegExp('[\uff01-\uff5e]'),
-    (Match m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0xfee0),
+  String text = String.fromCharCodes(
+    title.codeUnits.map(fullwidthAsciiToHalfwidth),
   );
   for (final RegExp marker in <RegExp>[...videoSeasonMarkers, _seasonMark]) {
     text = text.replaceAll(marker, ' ');

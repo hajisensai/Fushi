@@ -576,7 +576,7 @@ void main() {
     ]);
     expect(launch.startIndex, 1);
     expect(launch.info.id, 'e2');
-    // BUG-6880：兄弟集不持久化令牌，仍带回合集查剧照用的本地行。
+    // BUG-6913：兄弟集不持久化令牌，仍带回合集查剧照用的本地行。
     expect(launch.members.first.coverUrl, isNull);
     expect(launch.localMembers.keys, orderedEquals(<String>['e1', 'e2', 'e3']));
     expect(launch.localMembers['e1'], await repository.getByBookUid('e1'));

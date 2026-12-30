@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 
 import '../helpers/download_task_browser_actions.dart';
 import '../helpers/glass_unwrap.dart';
@@ -56,12 +57,15 @@ Widget _host(
   List<DownloadTaskEntry> tasks, {
   double scale = 1,
   String? fontFamily,
+  ThemeData? theme,
 }) => TranslationProvider(
   child: withShortcutScope(
     MaterialApp(
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        textTheme: ThemeData.dark().textTheme.apply(fontFamily: fontFamily),
-      ),
+      theme:
+          theme ??
+          ThemeData.dark(useMaterial3: true).copyWith(
+            textTheme: ThemeData.dark().textTheme.apply(fontFamily: fontFamily),
+          ),
       home: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(scale)),
         child: Scaffold(
@@ -275,6 +279,56 @@ void main() {
       'clannad',
     ]);
   });
+
+  for (final bool eink in <bool>[false, true]) {
+    testWidgets('选中的状态标签里，条数与标签文字同色（墨水屏 $eink）', (WidgetTester tester) async {
+      _viewport(tester, const Size(480, 900));
+      final ThemeData theme = buildFushiThemeData(
+        scheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+        textTheme: const TextTheme(),
+        eink: eink,
+      );
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[_task('a')], theme: theme),
+      );
+      await _pumpPastTransitions(tester);
+
+      Finder chip(DownloadTaskStatusFilter filter) =>
+          find.byKey(ValueKey<String>('download-task-status-${filter.name}'));
+      // 标签里依次是文字、条数。
+      List<Color?> colors(DownloadTaskStatusFilter filter) => tester
+          .renderObjectList<RenderParagraph>(
+            find.descendant(of: chip(filter), matching: find.byType(RichText)),
+          )
+          .map((RenderParagraph p) => p.text.style?.color)
+          .toList();
+      final Color onSelected = eink
+          ? theme.colorScheme.surface
+          : theme.colorScheme.onPrimary;
+
+      void expectSelected(
+        DownloadTaskStatusFilter selected,
+        DownloadTaskStatusFilter other,
+      ) {
+        expect(colors(selected), hasLength(2));
+        for (final Color? color in colors(selected)) {
+          expect(color, isSameColorAs(onSelected));
+        }
+        expect(colors(other).last, isNot(isSameColorAs(onSelected)));
+      }
+
+      expectSelected(
+        DownloadTaskStatusFilter.values[0],
+        DownloadTaskStatusFilter.values[1],
+      );
+      await tester.tap(chip(DownloadTaskStatusFilter.values[1]));
+      await _pumpPastTransitions(tester);
+      expectSelected(
+        DownloadTaskStatusFilter.values[1],
+        DownloadTaskStatusFilter.values[0],
+      );
+    });
+  }
 
   testWidgets('collection collapse and search survive queue refresh', (
     WidgetTester tester,

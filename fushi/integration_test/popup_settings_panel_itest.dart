@@ -94,7 +94,7 @@ void main() {
       await _evalInt(
         page,
         "(function(){var row=document.querySelector('.fushi-more-menu .fushi-more-settings');"
-        " row.click(); return 1;})()",
+        ' row.click(); return 1;})()',
       ),
       1,
     );

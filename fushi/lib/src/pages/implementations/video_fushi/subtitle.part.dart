@@ -1619,22 +1619,26 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 18`）的照用，番名末尾的裸数字按刮削绑定核对。季号解析不出为 null——面板会再从番名/合集
   /// 名里的季度记号推断，这里不猜。
   Future<VideoSubtitleTerms> _librarySubtitleTerms(String videoPath) async {
+    (int, int)? bound;
+    int? directorySeason;
+    // 只罩读库：解析文件名要加载原生库，那个失败不能当成「没有绑定」。
     try {
-      final ({int season, int episode, int? runtimeMinutes})? bound =
+      final ({int season, int episode, int? runtimeMinutes})? binding =
           await libraryVideoEpisodeBinding(appModel.database, _activeBookUid);
-      return videoSubtitleTerms(
-        videoPath,
-        directorySeason: await _librarySubtitleDirectorySeason(),
-        bound: bound == null ? null : (bound.season, bound.episode),
-      );
+      directorySeason = await _librarySubtitleDirectorySeason();
+      bound = binding == null ? null : (binding.season, binding.episode);
     } on Object catch (error) {
-      // 绑定读不到只是少了核对，照旧按文件名搜（不挡住搜索）。
+      // 指定与绑定读不到只是少了核对，照旧按文件名搜（不挡住搜索）。
       ErrorLogService.instance.logDiagnostic(
         'VideoFushiPage._librarySubtitleTerms',
         error,
       );
-      return videoSubtitleTerms(videoPath, directorySeason: null);
     }
+    return videoSubtitleTerms(
+      videoPath,
+      directorySeason: directorySeason,
+      bound: bound,
+    );
   }
 
   /// 用户给本机视频所在目录指定的季号；没有、或逐文件指定过季集为 null。
@@ -2496,6 +2500,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final String? url = track.url;
       if (url == null || url.isEmpty) return false;
       shown = await controller.selectExternalTextSubtitleViaPlayer(url);
+      // 记下实际读成的地址：断流热恢复要重绑这条轨时照用。
+      if (shown) seq.state.notePlayerBoundSubtitle(track);
     } else {
       if (!seq.state.remoteStreamIsOriginalContainer) return false;
       shown = await controller.selectEmbeddedTextTrackViaPlayer(

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { ending, FULL_HOLD_FLAG, hold, HOLD_MS, holdLimit, launched, STALL_ENV, taskOutput } from './subagent_hold_stop.mjs';
+import { ending, FULL_HOLD_FLAG, hold, HOLD_MS, holdLimit, launched, messageWatch, STALL_ENV, taskOutput } from './subagent_hold_stop.mjs';
 
 const SESSION = '00000000-0000-4000-8000-000000000000';
 const root = mkdtempSync(path.join(os.tmpdir(), 'hold-'));
@@ -130,6 +130,48 @@ test('a message from the main conversation ends the wait, once', async (t) => {
   assert.match(await ask(), /新消息/); // sent before this wait began, still unheard
   told(40);
   assert.match(await ask(), /仍在运行，会继续/);
+});
+
+test('a message sent to the name of the agent ends the wait at once', async (t) => {
+  const { dir, payload, transcript } = scene(t, ['b1']);
+  const main = path.join(dir, 'main.jsonl');
+  const at = (/** @type {number} */ s) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+  const call = (/** @type {string} */ name, /** @type {object} */ input, /** @type {number} */ s, id = `t${s}`) =>
+    `${JSON.stringify({ type: 'assistant', timestamp: at(s), message: { content: [{ type: 'tool_use', id, name, input }] } })}\n`;
+  const send = (/** @type {string} */ to, /** @type {number} */ s) => call('SendMessage', { to, message: 'x' }, s);
+  const result = (/** @type {number} */ s, /** @type {string} */ text, extra = {}) => `${JSON.stringify({ type: 'user', timestamp: at(s),
+    ...extra, message: { content: [{ type: 'tool_result', tool_use_id: `t${s}`, content: [{ type: 'text', text }] }] } })}\n`;
+  const launch = (/** @type {string} */ name, /** @type {string} */ agent, /** @type {number} */ s) => call('Agent', { name, prompt: 'x' }, s) +
+    result(s, `Async agent launched successfully. (internal)\nagentId: ${agent} (internal ID)\noutput_file: x`);
+  const seen = (/** @type {string} */ text) => {
+    const file = path.join(dir, 'seen.jsonl');
+    writeFileSync(file, text);
+    return messageWatch(file, 'a1', Date.parse(at(10)))();
+  };
+
+  // The launch lies far back in a long session.
+  const filler = `${JSON.stringify({ type: 'system', text: 'x'.repeat(5 * 1024 * 1024) })}\n`;
+  writeFileSync(main, launch('fixer', 'a1', 1) + launch('other', 'a2', 2) + filler + send('fixer', 5) + send('other', 20));
+  appendFileSync(transcript, `\n${JSON.stringify({ type: 'user', timestamp: at(10), message: { content: 'x' } })}\n`);
+  const began = Date.now();
+  let answered = false;
+  const waiting = hold({ ...payload(['b1']), transcript_path: main }, { holdMs: 60000, pollMs: 10 })
+    .then((r) => { answered = true; return r; });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(answered, false); // heard already; for another agent
+  appendFileSync(main, send('fixer', 30));
+  assert.match(await waiting, /新消息/);
+  assert.ok(Date.now() - began < 30000);
+
+  assert.equal(seen(launch('fixer', 'a1', 1) + send('fixer [3fa9c1]', 20)), true);
+  assert.equal(seen(call('Agent', { name: 'fixer' }, 1) + result(1, 'x', { toolUseResult: { agentId: 'a1' } }) + send('fixer', 20)), true);
+  // The name went to a newer agent: only the id still means this one. And the other way round.
+  assert.equal(seen(launch('fixer', 'a1', 1) + launch('fixer', 'a2', 2) + send('fixer', 20)), false);
+  assert.equal(seen(launch('fixer', 'a1', 1) + launch('fixer', 'a2', 2) + send('a1', 20)), true);
+  assert.equal(seen(launch('fixer', 'a2', 1) + launch('fixer', 'a1', 2) + send('fixer', 20)), true);
+  // A name taken over only after the message was sent.
+  assert.equal(seen(launch('fixer', 'a1', 1) + send('fixer', 20) + launch('fixer', 'a2', 25)), true);
+  assert.equal(seen(send('fixer', 20)), false);
 });
 
 test('an ending only at the very end; an id only from a launch', (t) => {

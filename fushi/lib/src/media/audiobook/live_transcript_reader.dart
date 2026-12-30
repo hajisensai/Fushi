@@ -8,7 +8,9 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/live_transcript.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -16,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 Future<void> showLiveTranscript(
   BuildContext context,
@@ -41,14 +44,15 @@ class _Reader extends StatefulWidget {
   State<_Reader> createState() => _ReaderState();
 }
 
-class _ReaderState extends State<_Reader> {
+class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   final AudioPlayer _player = AudioPlayer();
   final TranscriptCursor _cursor = TranscriptCursor();
-  final List<StreamSubscription<dynamic>> _subs =
-      <StreamSubscription<dynamic>>[];
   bool _loading = false;
   bool _pending = false;
-  bool _failed = false;
+
+  /// 文稿与音频各自失败、各自恢复：一边成功不能抹掉另一边仍在的错误。
+  bool _transcriptFailed = false;
+  bool _audioFailed = false;
   bool _ready = false;
   bool _follow = true;
   int _recenter = 0;
@@ -59,16 +63,18 @@ class _ReaderState extends State<_Reader> {
   @override
   void initState() {
     super.initState();
-    widget.source.addListener(_refresh);
-    _refresh();
-    _subs.add(_player.positionStream.listen((Duration _) => _locate()));
-    _subs.add(_player.currentIndexStream.listen((int? _) => _locate()));
-    _subs.add(
+    // 逆序撤销：先撤下面挂在播放器上的订阅，最后才释放播放器。
+    onTeardown(() => unawaited(_player.dispose()));
+    listenTo(widget.source, _refresh);
+    ownSubscription(_player.positionStream.listen((Duration _) => _locate()));
+    ownSubscription(_player.currentIndexStream.listen((int? _) => _locate()));
+    ownSubscription(
       _player.playerStateStream.listen((PlayerState _) {
         if (mounted) setState(() {});
       }),
     );
-    unawaited(_guard(_open));
+    _refresh();
+    unawaited(_runAudio(_open));
   }
 
   Future<void> _open() async {
@@ -83,32 +89,39 @@ class _ReaderState extends State<_Reader> {
     if (mounted) setState(() => _ready = true);
   }
 
-  Future<void> _guard(Future<void> Function() action) async {
+  /// 音频错误属于最近一次操作：每次操作开始时清掉，失败再置上。不能等操作成功才清，
+  /// `play()` 在部分平台要到暂停或播完才返回，那样整段播放期间都会挂着旧错误。
+  Future<void> _runAudio(Future<void> Function() action) async {
+    if (_audioFailed) setState(() => _audioFailed = false);
     try {
       await action();
     } catch (error, stack) {
-      debugPrint('Live audiobook: $error\n$stack');
-      if (mounted) setState(() => _failed = true);
+      debugPrint('Live audiobook audio: $error\n$stack');
+      if (mounted) setState(() => _audioFailed = true);
     }
   }
 
   void _refresh() {
     _pending = true;
-    if (_loading) return;
+    if (!_loading) unawaited(_drainRefreshes());
+  }
+
+  /// 逐轮处理失败：某一轮读取出错时，读取期间到达的通知（可能就是最后一次的完成通知）
+  /// 仍要接着消费，否则完整稿永远换不上。
+  Future<void> _drainRefreshes() async {
     _loading = true;
-    unawaited(
-      _guard(() async {
-        try {
-          while (mounted && _pending) {
-            _pending = false;
-            await _cursor.refresh(widget.source);
-            if (mounted) _locate(force: true);
-          }
-        } finally {
-          _loading = false;
-        }
-      }),
-    );
+    while (mounted && _pending) {
+      _pending = false;
+      try {
+        await _cursor.refresh(widget.source);
+        _transcriptFailed = false;
+      } catch (error, stack) {
+        debugPrint('Live audiobook transcript: $error\n$stack');
+        _transcriptFailed = true;
+      }
+      _locate(force: true);
+    }
+    _loading = false;
   }
 
   void _locate({bool force = false}) {
@@ -136,7 +149,18 @@ class _ReaderState extends State<_Reader> {
   Future<void> _toggle() async {
     if (_playing) return _player.pause();
     if (_ended) await _player.seek(Duration.zero, index: 0);
-    if (mounted) await _player.play();
+    if (mounted) await _play();
+  }
+
+  /// just_audio 的平台播放请求失败后 `playing` 仍停在 true，不退回来的话按钮一直显示
+  /// 「暂停」，点句跳播也会以为正在播而不再请求播放。
+  Future<void> _play() async {
+    try {
+      await _player.play();
+    } catch (_) {
+      await _player.pause();
+      rethrow;
+    }
   }
 
   Future<void> _seek(AsrCue cue) async {
@@ -148,21 +172,13 @@ class _ReaderState extends State<_Reader> {
     );
     if (!mounted) return;
     _locate(force: true);
-    if (!_playing) await _player.play();
-  }
-
-  @override
-  void dispose() {
-    widget.source.removeListener(_refresh);
-    for (final StreamSubscription<dynamic> sub in _subs) {
-      unawaited(sub.cancel());
-    }
-    unawaited(_player.dispose());
-    super.dispose();
+    if (!_playing) await _play();
   }
 
   String get _status {
-    if (_failed) return t.audiobook_transcribe_preview_error;
+    if (_transcriptFailed || _audioFailed) {
+      return t.audiobook_transcribe_preview_error;
+    }
     if (_cursor.complete) return t.audiobook_transcribe_final;
     if (widget.source.stopped) return t.audiobook_transcribe_stopped;
     if (_waiting) return t.audiobook_transcribe_waiting;
@@ -198,7 +214,7 @@ class _ReaderState extends State<_Reader> {
               if (_follow) setState(() => _follow = false);
             },
             onSeek: _ready
-                ? (AsrCue cue) => unawaited(_guard(() => _seek(cue)))
+                ? (AsrCue cue) => unawaited(_runAudio(() => _seek(cue)))
                 : null,
           ),
         ),
@@ -209,7 +225,7 @@ class _ReaderState extends State<_Reader> {
             icon: _playing ? FushiIcons.pause : FushiIcons.play,
             tooltip: _playing ? t.pause : t.play,
             enabled: _ready,
-            onTap: () => unawaited(_guard(_toggle)),
+            onTap: () => unawaited(_runAudio(_toggle)),
           ),
           Expanded(child: Text(_status, style: context.fushiType.bodySmall)),
           FushiIconButton(
@@ -289,11 +305,11 @@ class TranscriptLines extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 48),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: FushiM3eShape.smallRadius,
                 color: index == active
                     ? colors.primaryContainer
                     : hovering
-                    ? colors.surfaceContainerHigh
+                    ? FushiDesignTokens.of(context).surfaces.search
                     : null,
               ),
               child: Text(

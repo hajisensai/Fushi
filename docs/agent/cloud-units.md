@@ -58,6 +58,10 @@ FUSHI_CLOUD_TOKEN_2=<第二个账号的专用令牌>
 
 配置放在 `~/.config/fushi-cloud/`，两个池共用 `workers.local.json`，各自写 `cloud.local.json` 和 `codex.local.json`。预装的 `seed/tool/claude_hooks/heavy_exec.mjs` 会为新 shell 恢复工具链路径、调度配置和预算。Claude 还会写入 `CLAUDE_ENV_FILE`。Codex 的普通 shell 无需读取 Claude 配置。
 
+### CI 红了怎么叫醒云端会话
+
+开 PR 后由会话给它开启 Auto-fix，本机那套红灯钩子在云端不装。前提是仓库装了 Claude GitHub App。原因与分工见[细则](rules-detail.md#ci-红了自动转交)。
+
 ### 权限与干不了的事
 
 Claude 宿主沿用原有一次性环境策略，在用户级 `~/.claude/settings.json` 登记 hook，放行 Bash、改文件和联网工具。这项设置不应用到 Codex。

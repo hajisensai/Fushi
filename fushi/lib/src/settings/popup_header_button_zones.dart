@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
@@ -105,10 +106,10 @@ class _PopupHeaderButtonZonesState extends State<PopupHeaderButtonZones> {
     await WidgetsBinding.instance.endOfFrame;
     final BuildContext? chip = _chipKey(slot).currentContext;
     if (chip == null || !chip.mounted) return;
-    await Scrollable.ensureVisible(
+    await FushiFocusScroll.ensureVisible(
       chip,
       alignment: 0.4,
-      duration: fushiMotionDuration(chip, FushiMotion.short),
+      duration: FushiMotion.short,
       curve: FushiMotion.standard,
     );
   }

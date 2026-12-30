@@ -240,10 +240,13 @@ void main() {
 
     ({int start, int end}) parseReqRange(String? range, int total) {
       if (range == null) return (start: 0, end: total - 1);
-      final RegExpMatch m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
-      final int start = int.parse(m.group(1)!);
-      final int end = m.group(2)!.isEmpty ? total - 1 : int.parse(m.group(2)!);
-      return (start: start, end: end);
+      expect(range, startsWith('bytes='));
+      final List<String> bounds = range.substring('bytes='.length).split('-');
+      expect(bounds, hasLength(2), reason: range);
+      return (
+        start: int.parse(bounds.first),
+        end: bounds.last.isEmpty ? total - 1 : int.parse(bounds.last),
+      );
     }
 
     test('上游多次中途强断连接：中继内无缝 Range 续传，客户端单次响应收齐完整字节', () async {
@@ -504,6 +507,98 @@ void main() {
         expect(cdnPaths.last, '/vod/movie.mkv?sign=tok2');
       },
     );
+
+    test('续传请求连得上却一直不回响应头：限时作废并断开那条连接，再试一次续上', () async {
+      final Uint8List payload = Uint8List.fromList(
+        List<int>.generate(128 * 1024, (int i) => (i * 17 + 5) & 0xFF),
+      );
+      final ServerSocket origin = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final List<Socket> sockets = <Socket>[];
+      addTearDown(() async {
+        for (final Socket s in sockets) {
+          s.destroy();
+        }
+        await origin.close();
+      });
+      // 沉默的那条连接是否被中继主动断开（不释放就会一直挂到上游自己关）。
+      final Completer<void> silentClosed = Completer<void>();
+      final List<String> ranges = <String>[];
+      origin.listen((Socket socket) {
+        sockets.add(socket);
+        final int conn = sockets.length;
+        final List<int> buf = <int>[];
+        void onGone() {
+          if (conn == 2 && !silentClosed.isCompleted) silentClosed.complete();
+        }
+
+        unawaited(socket.done.then<void>((_) {}, onError: (Object _) {}));
+        socket.listen(
+          (List<int> data) {
+            buf.addAll(data);
+            final String text = latin1.decode(buf);
+            if (!text.contains('\r\n\r\n')) return;
+            buf.clear();
+            final String range = text
+                .split('\r\n')
+                .singleWhere((String l) => l.toLowerCase().startsWith('range:'))
+                .substring('range:'.length)
+                .trim();
+            ranges.add(range);
+            // 第 2 条连接（第一次续传）：收下请求，一个字节也不回。
+            if (conn == 2) return;
+            final ({int start, int end}) r = parseReqRange(
+              range,
+              payload.length,
+            );
+            socket.write(
+              'HTTP/1.1 206 Partial Content\r\n'
+              'Content-Range: bytes ${r.start}-${r.end}/${payload.length}\r\n'
+              'Content-Length: ${r.end - r.start + 1}\r\n\r\n',
+            );
+            if (conn == 1) {
+              // 发一段就断：触发续传。
+              socket.add(Uint8List.sublistView(payload, 0, 80 * 1024));
+              unawaited(
+                socket.flush().then<void>(
+                  (_) => socket.close(),
+                  onError: (Object _) {},
+                ),
+              );
+              return;
+            }
+            socket.add(Uint8List.sublistView(payload, r.start, r.end + 1));
+          },
+          onDone: onGone,
+          onError: (Object _) => onGone(),
+        );
+      });
+
+      final AppNativeProxy relay = await AppNativeProxy.start(
+        resumableReadTimeout: const Duration(milliseconds: 300),
+        resumeBackoffs: const <Duration>[
+          Duration.zero,
+          Duration(milliseconds: 10),
+        ],
+      );
+      addTearDown(relay.close);
+
+      final ({int status, Uint8List body}) result = await relayGet(
+        relay,
+        Uri.parse('http://127.0.0.1:${origin.port}/silent.mkv'),
+        range: 'bytes=0-',
+      ).timeout(const Duration(seconds: 10));
+      expect(result.status, HttpStatus.partialContent);
+      expect(result.body, payload);
+      expect(ranges, <String>[
+        'bytes=0-',
+        'bytes=${80 * 1024}-',
+        'bytes=${80 * 1024}-',
+      ]);
+      await silentClosed.future.timeout(const Duration(seconds: 5));
+    });
 
     test('不可续传或服务端不兼容 Range 时：头后异常立即强断下游 socket，绝不挂死到超时', () async {
       // 模拟不可续传（定长 Accept-Ranges: none 与 chunked 实时流）中途断连：

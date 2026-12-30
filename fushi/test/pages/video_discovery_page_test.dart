@@ -1268,6 +1268,76 @@ void main() {
     expect(controller.requests.length, greaterThan(before));
   });
 
+  testWidgets('下一页所有来源都失败：不当成到底，不随滚动重发，重试续上同一页', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const ExternalProviderFailure failure = ExternalProviderFailure(
+      providerId: 'bangumi',
+      operation: 'discover',
+      kind: ExternalProviderFailureKind.timeout,
+      message: 'provider request timed out',
+      retryable: true,
+    );
+    bool offline = true;
+    final _FakeDiscoveryController controller = _FakeDiscoveryController((
+      discovery.VideoDiscoveryRequest request,
+    ) async {
+      if (request.feed != discovery.VideoDiscoveryFeed.popular) {
+        return _result(<discovery.VideoDiscoveryItem>[]);
+      }
+      if (request.page == 1) {
+        return _result(<discovery.VideoDiscoveryItem>[
+          for (int i = 0; i < 40; i++) _item('p1-$i', '第一页$i'),
+        ], hasMore: true);
+      }
+      return offline
+          ? ProviderBatchResult<discovery.VideoDiscoveryPage>.failure(failure)
+          : _result(<discovery.VideoDiscoveryItem>[_item('p2', '第二页')]);
+    });
+    List<int> morePages() => controller.requests
+        .map((discovery.VideoDiscoveryRequest r) => r.page)
+        .where((int page) => page > 1)
+        .toList();
+
+    await tester.pumpWidget(_harness(controller));
+    await tester.pumpAndSettle();
+    final ScrollController scroll = tester
+        .widget<CustomScrollView>(
+          find.byKey(const PageStorageKey<String>('video-discovery-scroll')),
+        )
+        .controller!;
+    Future<void> toEnd() async {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+
+    await toEnd();
+    expect(find.text(t.retry), findsOneWidget);
+    scroll.jumpTo(scroll.position.maxScrollExtent - 100);
+    await tester.pumpAndSettle();
+    await toEnd();
+    expect(morePages(), <int>[2], reason: '失败后等用户点，不随滚动反复重发');
+
+    offline = false;
+    await tester.tap(find.text(t.retry));
+    await tester.pumpAndSettle();
+    await toEnd();
+    expect(morePages(), <int>[2, 2], reason: '页码没有因失败而跳过第 2 页');
+    expect(find.text('第二页'), findsOneWidget);
+    expect(find.text(t.retry), findsNothing);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('video-discovery-provider-warning')),
+      findsNothing,
+      reason: '重试成功后不留着旧的失败横幅',
+    );
+  });
+
   testWidgets('限流失败说的是稍后再试，不是来源不可用', (WidgetTester tester) async {
     const ExternalProviderFailure failure = ExternalProviderFailure(
       providerId: 'mal',

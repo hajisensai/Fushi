@@ -216,10 +216,9 @@ void main() {
     tester.renderObject(find.byKey(_screen)).visitChildren(_repaint);
     await tester.pump();
     await tester.runAsync(() async {
-      final RenderObject? boundary = tester.renderObject(find.byKey(_screen));
-      final ui.Image image = await (boundary! as RenderRepaintBoundary).toImage(
-        pixelRatio: 2,
-      );
+      final RenderRepaintBoundary boundary = tester
+          .renderObject<RenderRepaintBoundary>(find.byKey(_screen));
+      final ui.Image image = await boundary.toImage(pixelRatio: 2);
       final ByteData? png = await image.toByteData(
         format: ui.ImageByteFormat.png,
       );

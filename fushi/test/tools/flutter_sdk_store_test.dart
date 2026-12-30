@@ -290,7 +290,7 @@ void main() {
     );
   });
 
-  group('补丁改到 packages/flutter_tools（BUG-6883）', () {
+  group('补丁改到 packages/flutter_tools（BUG-6915）', () {
     const String toolPatch =
         '--- a/packages/flutter_tools/pubspec.yaml\n'
         '+++ b/packages/flutter_tools/pubspec.yaml\n'

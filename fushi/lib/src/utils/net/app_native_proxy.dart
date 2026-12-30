@@ -739,7 +739,9 @@ class AppNativeProxy implements LoopbackRelay {
     throw const HttpException('Upstream request failed');
   }
 
-  /// 续传或回源单跳请求（幂等 GET / HEAD）。
+  /// 续传或回源单跳请求（幂等 GET / HEAD）。建连到响应头整段受 [_resumableReadTimeout]
+  /// 约束：上游接了连接却一直不回头时按一次失败抛出（调用方退避重试 / 回源），并 abort
+  /// 这次请求释放 socket，不留着等上游自己关。
   Future<HttpClientResponse> _openReplayableRequest({
     required String method,
     required Uri targetUri,
@@ -753,20 +755,25 @@ class AppNativeProxy implements LoopbackRelay {
     for (int attempt = 0; attempt < 2; attempt++) {
       final HttpClient client = _clientForUpstream(targetUri);
       try {
-        final HttpClientRequest outbound = await client.openUrl(
-          method,
-          targetUri,
-        );
-        outbound.followRedirects = false;
-        if (attempt > 0) outbound.persistentConnection = false;
-        applyReplayHeaders(
-          baseHeaders,
-          outbound.headers,
-          fromOrigin: headersOrigin,
-          toTarget: targetUri,
-          rangeHeader: rangeHeader,
-        );
-        return await outbound.close();
+        return await _withReplayHeadTimeout((
+          void Function(HttpClientRequest) onOpened,
+        ) async {
+          final HttpClientRequest outbound = await client.openUrl(
+            method,
+            targetUri,
+          );
+          onOpened(outbound);
+          outbound.followRedirects = false;
+          if (attempt > 0) outbound.persistentConnection = false;
+          applyReplayHeaders(
+            baseHeaders,
+            outbound.headers,
+            fromOrigin: headersOrigin,
+            toTarget: targetUri,
+            rangeHeader: rangeHeader,
+          );
+          return outbound.close();
+        });
       } on Object catch (error) {
         if (attempt == 0 && isStalePooledConnectionError(error)) {
           continue;
@@ -775,6 +782,40 @@ class AppNativeProxy implements LoopbackRelay {
       }
     }
     throw const HttpException('Upstream replay request failed');
+  }
+
+  /// 在 [_resumableReadTimeout] 内跑完一次「建连 → 发请求 → 等响应头」，超时抛
+  /// [TimeoutException] 并 abort 请求。[send] 建好连接就把请求交给 `onOpened`；超时那刻
+  /// 连接还没建好的，建好后立即 abort，不会漏一条没人管的 socket。
+  Future<HttpClientResponse> _withReplayHeadTimeout(
+    Future<HttpClientResponse> Function(
+      void Function(HttpClientRequest) onOpened,
+    )
+    send,
+  ) {
+    HttpClientRequest? opened;
+    bool expired = false;
+    final Future<HttpClientResponse> response = send((HttpClientRequest req) {
+      opened = req;
+      if (expired) {
+        // 这条请求不会再 close()，abort 的错误没人接：先挂空监听。
+        req.done.ignore();
+        req.abort();
+        throw TimeoutException('Upstream replay request expired');
+      }
+    });
+    if (_resumableReadTimeout <= Duration.zero) return response;
+    return response.timeout(
+      _resumableReadTimeout,
+      onTimeout: () {
+        expired = true;
+        opened?.abort();
+        throw TimeoutException(
+          'Upstream sent no response header',
+          _resumableReadTimeout,
+        );
+      },
+    );
   }
 
   /// 从 302 重定向源地址（如 Emby `/Videos/{id}/stream`）重新解析最新直链，内部最多跟

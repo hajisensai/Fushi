@@ -8,7 +8,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 随包代码与资源里不许出现内容站的地址（2026-12-30，腾讯天御以「色情内容」拒掉
 /// v3.4.2 的申诉）：用户要用哪个站由用户自己添加，安装包里不带预置源、站点规则，也不为
@@ -40,40 +40,43 @@ const List<String> _kContentSites = <String>[
 
 void main() {
   test('随包代码与资源不带内容站地址', () {
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
-      Directory('assets'),
-      Directory('i18n_src'),
+    final List<String> hits = <String>[];
+    int scanned = 0;
+    void scan(String path, String text) {
+      scanned++;
+      final List<String> lines = text.split('\n');
+      for (int i = 0; i < lines.length; i++) {
+        final String lower = lines[i].toLowerCase();
+        for (final String site in <String>[
+          ..._kAdultSites,
+          ..._kContentSites,
+        ]) {
+          if (lower.contains(site)) hits.add('$path:${i + 1} $site');
+        }
+      }
+    }
+
+    // 注释不进包，且要能解释来由，所以 Dart 注释不算。生成文件不用扫：文案的源头
+    // i18n_src 在下面扫，数据库生成代码只来自手写的表定义。
+    for (final SourceFile file in <SourceFile>[
+      ...dartSourcesUnder('lib'),
       for (final FileSystemEntity package in Directory(
         '../packages',
       ).listSync())
         if (package is Directory &&
             Directory('${package.path}/lib').existsSync())
-          Directory('${package.path}/lib'),
-    ];
-    final List<String> hits = <String>[];
-    int scanned = 0;
-    for (final Directory root in roots) {
+          ...dartSourcesUnder('${package.path}/lib'),
+    ]) {
+      scan(file.path, file.masked);
+    }
+    for (final Directory root in <Directory>[
+      Directory('assets'),
+      Directory('i18n_src'),
+    ]) {
       for (final FileSystemEntity file in root.listSync(recursive: true)) {
-        if (file is! File ||
-            !RegExp(r'\.(dart|json|js|html|css|txt)$').hasMatch(file.path)) {
-          continue;
-        }
-        scanned++;
-        // 注释不进包，且要能解释来由，所以 Dart 注释不算。
-        final String source = file.readAsStringSync();
-        final List<String> lines =
-            (file.path.endsWith('.dart') ? maskComments(source) : source).split(
-              '\n',
-            );
-        for (int i = 0; i < lines.length; i++) {
-          final String lower = lines[i].toLowerCase();
-          for (final String site in <String>[
-            ..._kAdultSites,
-            ..._kContentSites,
-          ]) {
-            if (lower.contains(site)) hits.add('${file.path}:${i + 1} $site');
-          }
+        if (file is File &&
+            RegExp(r'\.(json|js|html|css|txt)$').hasMatch(file.path)) {
+          scan(file.path, file.readAsStringSync());
         }
       }
     }

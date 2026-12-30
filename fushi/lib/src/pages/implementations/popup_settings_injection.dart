@@ -80,8 +80,9 @@ class PopupSettingsOptions {
   final bool mobileExternal;
 
   /// Whether popup.js should offer the sentence-context stepper (under the
-  /// sentence in the More menu). The in-app path derives it from its host
-  /// callbacks; the desktop bare-WebView2 path passes false.
+  /// sentence in the More menu). Currently off everywhere
+  /// (`kSentenceContextPickerEnabled`); the in-app path also requires its host
+  /// callbacks, the desktop bare-WebView2 path passes false.
   final bool sentenceDraftEnabled;
 
   /// 本表面上「点＋制卡」真正响应的键盘动作，只用来给「＋」按钮写快捷键提示

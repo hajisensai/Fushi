@@ -17,6 +17,9 @@
 //                                                                         tool/bootstrap.sh run on every machine
 //   node tool/claude_hooks/ci_red_watch.mjs --sweep --checkout <dir> [--dry-run]    (task: install_ci_red_sweep.ps1)
 //
+// Not in a cloud session (claude.ai/code): its machine pauses a few minutes after the turn, and this poll with it.
+// There the session turns on Auto-fix, which GitHub's events drive (CLAUDE.md); 2. covers those PRs like any other.
+//
 // Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
 
 import { execFile, execFileSync } from 'node:child_process';
@@ -31,7 +34,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 4;
+const VERSION = 5;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -531,12 +534,12 @@ export function versionOf(file) {
 
 /**
  * Whether the setup of a checkout should install the hook here: a machine with Claude Code whose GitHub login may
- * push to the repository, that does not have this version yet. Contributors and CI are left alone.
+ * push to the repository, that does not have this version yet. Contributors, CI and cloud sessions are left alone.
  * @param {string} home @param {Api} api
  */
 export async function wanted(home, api) {
   const claudeDir = path.join(home, '.claude');
-  if (process.env.CI || !existsSync(claudeDir)) return false;
+  if (process.env.CI || process.env.CLAUDE_CODE_REMOTE === 'true' || !existsSync(claudeDir)) return false;
   const settings = path.join(claudeDir, 'settings.json');
   const registered = existsSync(settings) && readFileSync(settings, 'utf8').includes(HOOK_FILE);
   const version = versionOf(installedIn(claudeDir));

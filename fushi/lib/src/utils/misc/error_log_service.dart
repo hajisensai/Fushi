@@ -193,7 +193,7 @@ class ErrorLogService extends ChangeNotifier
   /// `PreviousExitLog` 按上次会话的判定折进错误日志，记下当时第几层。残留本身不等于
   /// 崩溃：弹窗开着时正常退出也会留下（BUG-6395）。与导入面包屑分文件，互不覆盖。
   ///
-  /// 查词每次进出都写，所以走常驻句柄（[HeldMarkerFile]，BUG-6879）；清除 = 抹成空白。
+  /// 查词每次进出都写，所以走常驻句柄（[HeldMarkerFile]，BUG-6912）；清除 = 抹成空白。
   HeldMarkerFile? _lookupBreadcrumb;
 
   /// TODO-1260：**启动步进面包屑**文件（`init_step_breadcrumb.txt`，独立于导入 /
