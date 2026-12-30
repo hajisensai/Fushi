@@ -37,6 +37,8 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/media/video/subtitle_track_pick.dart'
+    show SubtitlePickTicket;
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
@@ -240,12 +242,24 @@ class VideoEpisodeState {
   /// 重新交给 libmpv。null = 主字幕是本端 cue 或关闭。
   String? playerBoundPrimarySource;
 
-  /// 这一集正在保留字幕地换流（断流恢复 / 切档），新流打开后会按**那一刻**选着的字幕把
-  /// libmpv 轨接回去。期间用户选的 libmpv 轨在旧流上没选成也不算失败，记下选择即可。
+  /// 同一集正在换一条流（断流恢复 / 切档 / 换线路）：从决定重载到播放器打开新流为止。
+  Completer<bool>? _streamSwap;
+  bool get streamSwapping => _streamSwap != null;
+
+  /// 正在换流时：新流打开了 = true，没打开 = false。没在换流为 null。
   ///
-  /// 归最近一次载入所有：每次载入开工时按它保不保留字幕**写定**（不是只在保留时置真），
-  /// 接回去、或取流 / 载入失败时归 false。漏清一次，之后真失败的选轨会被当成选上了。
-  bool subtitleRebindPending = false;
+  /// 期间在旧流上（或新流还没打开时）没选成的 libmpv 轨不算失败，等它有了结果再在新流上
+  /// 选一次；选没选上以那次为准，不提前记成选上了。
+  Future<bool>? get streamSwapped => _streamSwap?.future;
+
+  /// 开始换流。取流、载入两步各调一次，已在换流中就接着同一次。
+  void beginStreamSwap() => _streamSwap ??= Completer<bool>();
+
+  /// 换流有了结果。取流 / 载入失败也要调，否则等它的选轨一直等下去。
+  void endStreamSwap({required bool opened}) {
+    _streamSwap?.complete(opened);
+    _streamSwap = null;
+  }
 
   /// 交给 libmpv 按原格式读的外挂字幕轨（流号 → 本机档）。
   final Map<int, String> _playerBoundSubtitleFiles = <int, String>{};
@@ -517,7 +531,7 @@ enum VideoEpisodeTaskKind {
 
 /// 某一类任务的一次开工。由 [VideoEpisodeSlot.beginTask] / [VideoEpisodeSlot.currentTask]
 /// 发，不能自己构造；没有可以拿去和别的计数器比较的整数。属于开工时的那一程。
-final class VideoEpisodeTask {
+final class VideoEpisodeTask implements SubtitlePickTicket {
   VideoEpisodeTask._(this._session, this.kind);
 
   final VideoEpisodeSession _session;
@@ -531,6 +545,7 @@ final class VideoEpisodeTask {
   /// 这一次仍是该类任务的最后一次开工：所在那一程（[VideoEpisodeTaskKind.survivesReload]
   /// 的是那一集）仍是当前（没换集 / 重新起播，页面也没销毁），且没被同类的下一次开工 /
   /// [VideoEpisodeSlot.cancelTask] 取代。
+  @override
   bool get isCurrent =>
       (kind.survivesReload ? _session.isEpisodeCurrent : _session.isCurrent) &&
       identical(_session._tasksOf(kind)[kind], this);

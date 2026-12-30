@@ -1035,9 +1035,15 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       return;
     }
     if (picked < 0) {
+      _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
       await controller.selectSubtitleTrack(SubtitleTrack.no());
     } else {
-      await controller.selectEmbeddedGraphicTrack(picked);
+      await controller.selectEmbeddedGraphicTrack(
+        picked,
+        pick: SubtitleTrackPick.chosen(
+          _episodeSlot.beginTask(VideoEpisodeTaskKind.primarySubtitleSelect),
+        ),
+      );
     }
   }
 

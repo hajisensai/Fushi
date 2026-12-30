@@ -10,10 +10,13 @@ import 'dart:async';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/subtitle_track_pick.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:media_kit/media_kit.dart';
+
+import '../../helpers/subtitle_track_picks.dart';
 
 /// 只用 [PlatformPlayer] 自带的 state / 流；libmpv 补丁方法（`setProperty` /
 /// `getPropertyAsync`）控制器经 `player.platform` 动态分派，这里按名字提供。
@@ -176,12 +179,12 @@ void main() {
     });
 
     test('抽取在途时再选同一条：不撤销、不重抽，结果照常落地', () async {
-      expect(await c.selectEmbeddedGraphicTrack(0), isTrue);
+      expect(await c.selectEmbeddedGraphicTrack(0, pick: userPick()), isTrue);
       expect(loader.cancels, hasLength(1));
       bool cancelled = false;
       unawaited(loader.cancels.single!.then((_) => cancelled = true));
 
-      expect(await c.selectEmbeddedGraphicTrack(0), isTrue);
+      expect(await c.selectEmbeddedGraphicTrack(0, pick: userPick()), isTrue);
       await pumpEventQueue();
       expect(cancelled, isFalse, reason: '同一条轨的在途抽取不能被杀掉重来');
       expect(loader.cancels, hasLength(1), reason: '不再发第二次抽取');
@@ -199,18 +202,18 @@ void main() {
     });
 
     test('换成另一条图形轨：旧抽取撤销并按新轨重抽', () async {
-      expect(await c.selectEmbeddedGraphicTrack(0), isTrue);
+      expect(await c.selectEmbeddedGraphicTrack(0, pick: userPick()), isTrue);
       bool cancelled = false;
       unawaited(loader.cancels.single!.then((_) => cancelled = true));
 
-      expect(await c.selectEmbeddedGraphicTrack(1), isTrue);
+      expect(await c.selectEmbeddedGraphicTrack(1, pick: userPick()), isTrue);
       await pumpEventQueue();
       expect(cancelled, isTrue);
       expect(loader.cancels, hasLength(2));
     });
 
     test('已抽到时间表后再选同一条：表保留，不重抽', () async {
-      expect(await c.selectEmbeddedGraphicTrack(0), isTrue);
+      expect(await c.selectEmbeddedGraphicTrack(0, pick: userPick()), isTrue);
       loader.complete(<GraphicSubtitleRegion>[
         const GraphicSubtitleRegion(
           startMs: 3000,
@@ -221,22 +224,24 @@ void main() {
       await pumpEventQueue();
       expect(c.graphicSubtitleTimingCues.single.startMs, 3000);
 
-      expect(await c.selectEmbeddedGraphicTrack(0), isTrue);
+      expect(await c.selectEmbeddedGraphicTrack(0, pick: userPick()), isTrue);
       await pumpEventQueue();
       expect(loader.cancels, hasLength(1));
       expect(c.graphicSubtitleTimingCues.single.startMs, 3000);
     });
   });
 
-  // 选轨要等轨表：新流刚打开时轨表是空的，这段时间里用户另选 / 关字幕以后一次为准。
-  group('选主字幕轨途中被取代就让位（BUG-6920）', () {
+  // 选轨要等轨表：新流刚打开时轨表是空的，这段时间里常有两次选轨同时在等。
+  group('选字幕轨途中的让位（BUG-6920）', () {
     late _FakeMpv mpv;
     late VideoPlayerController c;
-    late bool wanted;
+    late FakePickTicket ticket;
+    late bool selected;
 
     setUp(() {
       mpv = _FakeMpv();
-      wanted = true;
+      ticket = FakePickTicket();
+      selected = true;
       c = VideoPlayerController()
         ..graphicSubtitleRegionLoader = _FakeRegionLoader()
         ..debugAttachPlayerForTesting(Player(platformPlayer: mpv))
@@ -244,23 +249,10 @@ void main() {
       addTearDown(c.dispose);
     });
 
-    final Map<
-      String,
-      Future<bool> Function(VideoPlayerController c, SubtitleStillWanted? still)
-    >
-    picks =
-        <
-          String,
-          Future<bool> Function(
-            VideoPlayerController c,
-            SubtitleStillWanted? still,
-          )
-        >{
-          '图形轨': (VideoPlayerController c, SubtitleStillWanted? still) =>
-              c.selectEmbeddedGraphicTrack(0, stillWanted: still),
-          '文本轨': (VideoPlayerController c, SubtitleStillWanted? still) =>
-              c.selectEmbeddedTextTrackViaPlayer(0, stillWanted: still),
-        };
+    SubtitleTrackPick user() => SubtitleTrackPick.chosen(ticket);
+    SubtitleTrackPick rebind() =>
+        SubtitleTrackPick.background(stillSelected: () => selected);
+
     AudioCue cue(String text) => AudioCue()
       ..bookKey = ''
       ..chapterHref = ''
@@ -271,63 +263,125 @@ void main() {
       ..endMs = 2000
       ..audioFileIndex = 0;
 
-    for (final MapEntry<
-          String,
-          Future<bool> Function(
-            VideoPlayerController c,
-            SubtitleStillWanted? still,
-          )
-        >
-        pick
-        in picks.entries) {
-      test('${pick.key}：等轨表时选择变了，不下发、不清字幕', () async {
-        c.setCues(<AudioCue>[cue('保留')]);
-        final Future<bool> selecting = pick.value(c, () => wanted);
-        await pumpEventQueue();
-        wanted = false;
+    Future<bool> graphic(int index, SubtitleTrackPick pick) =>
+        c.selectEmbeddedGraphicTrack(index, pick: pick);
+    Future<bool> text(int index, SubtitleTrackPick pick) =>
+        c.selectEmbeddedTextTrackViaPlayer(index, pick: pick);
+
+    for (final (
+          String name,
+          Future<bool> Function(int index, SubtitleTrackPick pick) select,
+          bool isGraphic,
+        )
+        in <(String, Future<bool> Function(int, SubtitleTrackPick), bool)>[
+          ('图形轨', graphic, true),
+          ('文本轨', text, false),
+        ]) {
+      void expectShowing(String trackId) {
+        expect(mpv.selectedSubtitleIds.last, trackId);
+        expect(mpv.props['sub-visibility'], isGraphic ? 'yes' : 'no');
+        expect(c.debugGraphicSubtitleActive, isGraphic);
+        expect(c.isPlayerDecodedTextSubtitleActive, !isGraphic);
+      }
+
+      for (final bool rebindFirst in <bool>[true, false]) {
+        test('$name：重绑与用户改选同时等轨表（${rebindFirst ? '重绑' : '用户'}先等），'
+            '以用户选的为准', () async {
+          late final Future<bool> rebinding;
+          if (rebindFirst) rebinding = select(0, rebind());
+          final Future<bool> choosing = select(1, user());
+          if (!rebindFirst) rebinding = select(0, rebind());
+          await pumpEventQueue();
+          // 页面的选择态要等用户那次返回才更新：这时重绑看到的还是旧选择。
+          mpv.setTracks(_pgsTracks);
+          expect(await choosing, isTrue);
+          expect(await rebinding, isFalse);
+          await pumpEventQueue();
+          expectShowing('2');
+        });
+      }
+
+      test('$name：用户已选进这条流、还没返回，才开始的重绑让位', () async {
         mpv.setTracks(_pgsTracks);
-        expect(await selecting, isFalse);
-        expect(mpv.selectedSubtitleIds, isEmpty);
-        expect(c.cues.single.text, '保留');
+        final Future<bool> choosing = select(1, user());
+        while (mpv.selectedSubtitleIds.isEmpty) {
+          await Future<void>.value();
+        }
+        expect(await select(0, rebind()), isFalse);
+        expect(await choosing, isTrue);
+        expect(mpv.selectedSubtitleIds, <String>['2']);
+        expectShowing('2');
       });
 
-      test('${pick.key}：等轨表时换上了别的字幕，不下发、不盖掉它', () async {
-        final Future<bool> selecting = pick.value(c, () => wanted);
+      test('$name：用户的选择还没占这个槽（还在下载），重绑照接旧轨', () async {
+        // 票有效、但没来选轨：不因为有在途选择就放弃，那次下载可能失败。
+        expect(ticket.isCurrent, isTrue);
+        final Future<bool> rebinding = select(0, rebind());
+        await pumpEventQueue();
+        mpv.setTracks(_pgsTracks);
+        expect(await rebinding, isTrue);
+        expectShowing('1');
+      });
+
+      test('$name：换了一次载入，上一条流上的用户选择不挡重绑', () async {
+        mpv.setTracks(_pgsTracks);
+        expect(await select(0, user()), isTrue);
+        final _FakeMpv next = _FakeMpv()..setTracks(_pgsTracks);
+        c.debugAttachPlayerForTesting(Player(platformPlayer: next));
+        expect(await select(0, rebind()), isTrue);
+        expect(next.selectedSubtitleIds, <String>['1']);
+      });
+
+      test('$name：重绑等轨表时换上了别的字幕，不下发、不盖掉它', () async {
+        final Future<bool> rebinding = select(0, rebind());
         await pumpEventQueue();
         c.setCues(<AudioCue>[cue('新选的')]);
         mpv.setTracks(_pgsTracks);
-        expect(await selecting, isFalse);
+        expect(await rebinding, isFalse);
         expect(mpv.selectedSubtitleIds, isEmpty);
         expect(c.cues.single.text, '新选的');
       });
 
-      test('${pick.key}：没有别人改选，自己清掉旧字幕不算被取代', () async {
-        c.setCues(<AudioCue>[cue('旧的')]);
-        final Future<bool> selecting = pick.value(c, () => wanted);
+      test('$name：重绑等轨表时选择变了，不下发、不清字幕', () async {
+        c.setCues(<AudioCue>[cue('保留')]);
+        final Future<bool> rebinding = select(0, rebind());
         await pumpEventQueue();
+        selected = false;
         mpv.setTracks(_pgsTracks);
-        expect(await selecting, isTrue);
-        expect(mpv.selectedSubtitleIds, <String>['1']);
-        expect(c.cues, isEmpty);
+        expect(await rebinding, isFalse);
+        expect(mpv.selectedSubtitleIds, isEmpty);
+        expect(c.cues.single.text, '保留');
       });
 
-      test('${pick.key}：没给 stillWanted 时恒不让位', () async {
-        final Future<bool> selecting = pick.value(c, null);
+      test('$name：用户选的只看票——票作废就让位，不清字幕', () async {
+        c.setCues(<AudioCue>[cue('保留')]);
+        final Future<bool> choosing = select(0, user());
         await pumpEventQueue();
-        c.setCues(<AudioCue>[cue('别处装的')]);
+        ticket.isCurrent = false;
         mpv.setTracks(_pgsTracks);
-        expect(await selecting, isTrue);
+        expect(await choosing, isFalse);
+        expect(mpv.selectedSubtitleIds, isEmpty);
+        expect(c.cues.single.text, '保留');
+      });
+
+      test('$name：重绑自己清掉旧字幕不算被取代', () async {
+        c.setCues(<AudioCue>[cue('旧的')]);
+        final Future<bool> rebinding = select(0, rebind());
+        await pumpEventQueue();
+        mpv.setTracks(_pgsTracks);
+        expect(await rebinding, isTrue);
         expect(mpv.selectedSubtitleIds, <String>['1']);
+        expect(c.cues, isEmpty);
       });
     }
 
     test('外挂轨：选择已变就不加载', () async {
-      wanted = false;
+      ticket.isCurrent = false;
       c.setCues(<AudioCue>[cue('保留')]);
       expect(
         await c.selectExternalTextSubtitleViaPlayer(
           'http://127.0.0.1:9/a.ass',
-          stillWanted: () => wanted,
+          pick: user(),
         ),
         isFalse,
       );
@@ -337,18 +391,36 @@ void main() {
 
     test('副字幕轨：等轨表时选择变了，不下发、不清副字幕', () async {
       c.setSecondaryCues(<AudioCue>[cue('副')]);
-      final Future<bool> selecting = c
-          .selectEmbeddedSecondaryTextTrackViaPlayer(
-            0,
-            stillWanted: () => wanted,
-          );
+      final Future<bool> choosing = c.selectEmbeddedSecondaryTextTrackViaPlayer(
+        0,
+        pick: user(),
+      );
       await pumpEventQueue();
-      wanted = false;
+      ticket.isCurrent = false;
       mpv.setTracks(_pgsTracks);
-      expect(await selecting, isFalse);
+      expect(await choosing, isFalse);
       expect(mpv.props, isNot(contains('secondary-sid')));
       expect(c.secondaryCues.single.text, '副');
     });
+
+    for (final bool restoreFirst in <bool>[true, false]) {
+      test('副字幕轨：恢复与用户改选同时等轨表（${restoreFirst ? '恢复' : '用户'}先等），'
+          '以用户选的为准', () async {
+        Future<bool> select(int index, SubtitleTrackPick pick) =>
+            c.selectEmbeddedSecondaryTextTrackViaPlayer(index, pick: pick);
+        late final Future<bool> restoring;
+        if (restoreFirst) restoring = select(0, rebind());
+        final Future<bool> choosing = select(1, user());
+        if (!restoreFirst) restoring = select(0, rebind());
+        await pumpEventQueue();
+        mpv.setTracks(_pgsTracks);
+        expect(await choosing, isTrue);
+        expect(await restoring, isFalse);
+        await pumpEventQueue();
+        expect(mpv.props['secondary-sid'], '2');
+        expect(c.isSecondaryPlayerDecodedTextSubtitleActive, isTrue);
+      });
+    }
   });
 
   group('续播恢复音轨的等待（video-12）', () {

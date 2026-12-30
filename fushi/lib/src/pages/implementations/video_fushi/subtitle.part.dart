@@ -2523,41 +2523,31 @@ extension _VideoSubtitle on _VideoFushiPageState {
     bool remember = true,
     bool rebind = false,
   }) async {
+    // 外挂文件轨（BUG-3191，Emby 的外挂 ASS 等）不在流里，但它有自己的取流地址：本端下载 /
+    // 解析不出时把原格式交给 libmpv 读（libass 认的写法比本仓解析器宽得多），文本照样回流成
+    // 可点 cue。
+    final String url = track.url ?? '';
+    if (track.isExternalFile && url.isEmpty) return false;
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final _PlayerSubtitlePick pick = _PlayerSubtitlePick(
-      seq,
-      _episodeSlot.currentTask(VideoEpisodeTaskKind.primarySubtitleSelect),
-    );
-    // 重绑看选择还是不是它；用户 / 起播选的看期间有没有另选（含关字幕）。
-    final SubtitleStillWanted stillWanted = rebind
-        ? () => _currentSubtitleSource == source
-        : () => pick.choice.isCurrent;
-    final bool shown;
-    if (track.isExternalFile) {
-      // BUG-3191：外挂文件轨（Emby 的外挂 ASS 等）不在流里，但它有自己的取流地址：
-      // 本端下载 / 解析不出时把原格式交给 libmpv 读（libass 认的写法比本仓解析器
-      // 宽得多），文本照样回流成可点 cue。
-      final String? url = track.url;
-      if (url == null || url.isEmpty) return false;
-      shown = await controller.selectExternalTextSubtitleViaPlayer(
-        url,
-        stillWanted: stillWanted,
-      );
-      // 记下实际读成的地址：断流热恢复要重绑这条轨时照用。
-      if (shown || pick.outlivedStream) {
-        seq.state.notePlayerBoundSubtitle(track);
+    Future<bool> select(SubtitleTrackPick pick) async {
+      if (track.isExternalFile) {
+        return controller.selectExternalTextSubtitleViaPlayer(url, pick: pick);
       }
-    } else {
       if (!seq.state.remoteStreamIsOriginalContainer) return false;
-      shown = await controller.selectEmbeddedTextTrackViaPlayer(
+      return controller.selectEmbeddedTextTrackViaPlayer(
         track.containerTrackOrdinal ?? track.streamIndex,
-        stillWanted: stillWanted,
+        pick: pick,
       );
     }
-    if (rebind) return shown;
-    if (!_takePlayerSubtitleChoice(controller, pick, source, shown: shown)) {
-      return shown;
-    }
+
+    if (rebind) return select(_rebindPick(source));
+    final VideoEpisodeTask choice = _episodeSlot.currentTask(
+      VideoEpisodeTaskKind.primarySubtitleSelect,
+    );
+    if (!await _selectOnLiveStream(controller, choice, select)) return false;
+    if (!_settlePlayerSubtitle(choice, source)) return true;
+    // 记下实际读成的地址：断流热恢复要重绑这条轨时照用。
+    if (track.isExternalFile) seq.state.notePlayerBoundSubtitle(track);
     if (remember) {
       _rememberPrimarySubtitle(
         _progressKeyOf(seq),
@@ -2588,27 +2578,25 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }) async {
     if (!_remoteGraphicTrackSelectable(track)) return false;
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final _PlayerSubtitlePick pick = _PlayerSubtitlePick(
-      seq,
-      _episodeSlot.currentTask(VideoEpisodeTaskKind.primarySubtitleSelect),
-    );
     final int ordinal = track.containerTrackOrdinal ?? track.streamIndex;
     final EpisodeProgressKey subKey = _currentProgressKey;
-    final bool shown = await controller.selectEmbeddedGraphicTrack(
-      ordinal,
-      timingInput: sources.graphicTrackTiming(
-        seq.identity,
-        track,
-        containerOrdinal: ordinal,
-      ),
-      stillWanted: rebind
-          ? () => _currentSubtitleSource == source
-          : () => pick.choice.isCurrent,
+    Future<bool> select(SubtitleTrackPick pick) async =>
+        seq.state.remoteStreamIsOriginalContainer &&
+        await controller.selectEmbeddedGraphicTrack(
+          ordinal,
+          pick: pick,
+          timingInput: sources.graphicTrackTiming(
+            seq.identity,
+            track,
+            containerOrdinal: ordinal,
+          ),
+        );
+    if (rebind) return select(_rebindPick(source));
+    final VideoEpisodeTask choice = _episodeSlot.currentTask(
+      VideoEpisodeTaskKind.primarySubtitleSelect,
     );
-    if (rebind) return shown;
-    if (!_takePlayerSubtitleChoice(controller, pick, source, shown: shown)) {
-      return shown;
-    }
+    if (!await _selectOnLiveStream(controller, choice, select)) return false;
+    if (!_settlePlayerSubtitle(choice, source)) return true;
     if (remember) {
       _rememberPrimarySubtitle(subKey, SubtitleTrackRef.parse(source));
     }
@@ -2620,26 +2608,40 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return true;
   }
 
-  /// 用户（或起播恢复）把主字幕交给了 libmpv 的轨 [source]：落定选择态，返回调用方是否
-  /// 接着记忆 / 提示。[shown] = 播放器此刻选上了。
+  /// 换流后把原来的主字幕 [source] 接回去的让位判据：此刻选着的还是它才接。
+  SubtitleTrackPick _rebindPick(String source) => SubtitleTrackPick.background(
+    stillSelected: () => _currentSubtitleSource == source,
+  );
+
+  /// 按用户（或起播恢复）的选择 [choice] 把一条轨交给播放器，返回真选上了没有。
   ///
-  /// 没选上但那条流已被同一集的换流顶掉时（[_PlayerSubtitlePick.outlivedStream]）照样落定：
-  /// 新流打开后 [_rebindPlayerPrimarySubtitle] 会按这个选择去选；它已经跑过（等轨表的时间比
-  /// 载入还长）就在这里补一次。期间另选 / 关了字幕则以后一次为准。
-  bool _takePlayerSubtitleChoice(
+  /// [select] 说「没选上」时，那条流可能只是在等轨表的途中被同一集的换流（断流恢复 / 切档）
+  /// 顶掉了、或新流还没打开：在新流上再选一次，以那次的结果为准。期间另选 / 关了字幕、换了
+  /// 集就不再选。
+  Future<bool> _selectOnLiveStream(
     VideoPlayerController controller,
-    _PlayerSubtitlePick pick,
-    String source, {
-    required bool shown,
-  }) {
-    final VideoEpisodeState episode = pick.session.state;
-    if (!mounted || !pick.session.isEpisodeCurrent) return false;
-    if (!shown && !pick.outlivedStream) return false;
-    episode.playerBoundPrimarySource = source;
-    _rebuild(() => _currentSubtitleSource = source);
-    if (!shown && !episode.subtitleRebindPending) {
-      unawaited(_rebindPlayerPrimarySubtitle(controller, pick.session));
+    VideoEpisodeTask choice,
+    Future<bool> Function(SubtitleTrackPick pick) select,
+  ) async {
+    while (true) {
+      final int load = controller.loadGeneration;
+      if (await select(SubtitleTrackPick.chosen(choice))) return true;
+      if (!mounted || !choice.isCurrent) return false;
+      final Future<bool>? swapped = choice.session.state.streamSwapped;
+      if (swapped != null) {
+        if (!await swapped || !mounted || !choice.isCurrent) return false;
+      } else if (controller.loadGeneration == load) {
+        return false;
+      }
     }
+  }
+
+  /// 主字幕已由 libmpv 的轨 [source] 承担：落定选择态，返回调用方是否接着记忆 / 提示。
+  /// 选上之后又另选 / 关了字幕、换了集则以后一次为准。
+  bool _settlePlayerSubtitle(VideoEpisodeTask choice, String source) {
+    if (!mounted || !choice.isCurrent) return false;
+    choice.session.state.playerBoundPrimarySource = source;
+    _rebuild(() => _currentSubtitleSource = source);
     return true;
   }
 
@@ -2654,8 +2656,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     VideoEpisodeSession session,
   ) async {
-    final VideoEpisodeState episode = session.state
-      ..subtitleRebindPending = false;
+    final VideoEpisodeState episode = session.state;
     final String? source = _currentSubtitleSource;
     final SubtitleTrackRef? ref = SubtitleTrackRef.parse(source);
     final VideoPlaybackBackend backend = _backend;
@@ -2835,25 +2836,23 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return false;
     }
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final _PlayerSubtitlePick pick = _PlayerSubtitlePick(
-      seq,
-      _episodeSlot.currentTask(VideoEpisodeTaskKind.secondarySubtitleSelect),
+    final VideoEpisodeTask choice = _episodeSlot.currentTask(
+      VideoEpisodeTaskKind.secondarySubtitleSelect,
     );
-    final bool shown = await controller
-        .selectEmbeddedSecondaryTextTrackViaPlayer(
-          track.containerTrackOrdinal ?? track.streamIndex,
-          stillWanted: () => pick.choice.isCurrent,
-        );
-    // 旧流被换流顶掉才没选上：选择照样落定，新流打开后由 [_restoreSecondarySubtitle] 接回
-    // （已经接过就在这里补一次）。
-    if (!mounted || !seq.isEpisodeCurrent || (!shown && !pick.outlivedStream)) {
-      return shown;
-    }
+    final bool shown = await _selectOnLiveStream(
+      controller,
+      choice,
+      (SubtitleTrackPick pick) async =>
+          seq.state.remoteStreamIsOriginalContainer &&
+          await controller.selectEmbeddedSecondaryTextTrackViaPlayer(
+            track.containerTrackOrdinal ?? track.streamIndex,
+            pick: pick,
+          ),
+    );
+    if (!shown) return false;
+    if (!mounted || !choice.isCurrent) return true;
     final String source = _remoteEmbeddedSubtitleSource(track);
     _rebuild(() => _currentSecondarySubtitleSource = source);
-    if (!shown && !seq.state.subtitleRebindPending) {
-      unawaited(_restoreSecondarySubtitle(controller, seq));
-    }
     _rememberSecondarySubtitle(
       _progressKeyOf(seq),
       SubtitleTrackRef.parse(source),
@@ -3007,7 +3006,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         }
         await controller.selectEmbeddedSecondaryTextTrackViaPlayer(
           track.containerTrackOrdinal ?? track.streamIndex,
-          stillWanted: stillWanted,
+          pick: SubtitleTrackPick.background(stillSelected: stillWanted),
         );
         return;
       }
@@ -5779,8 +5778,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (source.isGraphicEmbedded) {
       final bool shown = await controller.selectEmbeddedGraphicTrack(
         source.streamIndex!,
+        pick: SubtitleTrackPick.chosen(selectSeq),
       );
-      if (!isCurrent()) return false;
+      if (!stillChosen()) return false;
       if (!shown) {
         _showOsd(
           t.video_subtitle_load_failed(label: source.label),
@@ -5838,15 +5838,20 @@ extension _VideoSubtitle on _VideoFushiPageState {
             );
             final int? streamIndex = source.streamIndex;
             if (streamIndex == null) return;
-            bridge = controller.beginEmbeddedTextBridge(streamIndex).then((
-              Object? token,
-            ) {
-              if (token != null && stillChosen()) {
-                _rebuild(() => _currentSubtitleSource = persisted);
-                _showOsd(t.video_subtitle_full_load_live(label: source.label));
-              }
-              return token;
-            });
+            bridge = controller
+                .beginEmbeddedTextBridge(
+                  streamIndex,
+                  pick: SubtitleTrackPick.chosen(selectSeq),
+                )
+                .then((Object? token) {
+                  if (token != null && stillChosen()) {
+                    _rebuild(() => _currentSubtitleSource = persisted);
+                    _showOsd(
+                      t.video_subtitle_full_load_live(label: source.label),
+                    );
+                  }
+                  return token;
+                });
           },
         );
       } finally {
@@ -6878,22 +6883,4 @@ class _EmbeddedTextFullLoad {
 
   /// 发起它的那次用户选择的开工；null = 播放器起播后的自动加载。
   final VideoEpisodeTask? selectSeq;
-}
-
-/// 一次「把字幕轨交给 libmpv」的归属：开始那一刻的一程 [session]，和这次选择的票 [choice]。
-final class _PlayerSubtitlePick {
-  _PlayerSubtitlePick(this.session, this.choice)
-    : _swappingAtStart = session.state.subtitleRebindPending;
-
-  final VideoEpisodeSession session;
-  final VideoEpisodeTask choice;
-  final bool _swappingAtStart;
-
-  /// 它选的那条流已被同一集的换流（断流恢复 / 切档）顶掉、而它仍是用户最后一次选择：
-  /// 这时没选上不是轨有问题。
-  bool get outlivedStream =>
-      choice.isCurrent &&
-      (_swappingAtStart ||
-          session.state.subtitleRebindPending ||
-          !session.isCurrent);
 }

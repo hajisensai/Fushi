@@ -17,6 +17,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/session/video_quality_lock.dart';
+import 'package:fushi/src/media/video/subtitle_track_pick.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
 import 'package:fushi/src/media/video/video_episode_start_policy.dart';
@@ -40,10 +41,19 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeVariantSet, YoutubeVideoVariant;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:media_kit/media_kit.dart'
+    show
+        AudioTrack,
+        PlatformPlayer,
+        Player,
+        PlayerConfiguration,
+        SubtitleTrack,
+        Tracks;
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
@@ -178,6 +188,34 @@ class _SidecarClient extends _FailoverRemoteClient
 
 String _srt(String text) => '1\n00:00:01,000 --> 00:00:02,000\n$text\n';
 
+/// 真 [Player] 底下的假 libmpv：轨表由用例放出，记下选过的字幕轨。
+class _FakeMpv extends PlatformPlayer {
+  _FakeMpv() : super(configuration: const PlayerConfiguration());
+
+  final List<String> selectedSubtitleIds = <String>[];
+
+  Future<void> setProperty(String property, String value) async {}
+
+  Future<int> setPropertyWithResult(String property, String value) async => 0;
+
+  Future<String> getPropertyAsync(
+    String property, {
+    bool waitForInitialization = true,
+  }) async => '';
+
+  @override
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    selectedSubtitleIds.add(track.id);
+    state = state.copyWith(track: state.track.copyWith(subtitle: track));
+  }
+
+  void setTracks(Tracks tracks) {
+    state = state.copyWith(tracks: tracks);
+    // ignore: invalid_use_of_protected_member
+    tracksController.add(tracks);
+  }
+}
+
 /// 不碰原生播放器的控制器：记下真正交给它的地址与字幕选轨。默认地址都能打开，
 /// [dead] 里的打不开。
 class _FakeController extends VideoPlayerController {
@@ -195,6 +233,37 @@ class _FakeController extends VideoPlayerController {
 
   /// 非空时下一次选图形轨停在它上面、以它的结果返回（true 以外不算选上），用一次就摘掉。
   Completer<bool>? nextGraphicGate;
+
+  /// 非空时下一次 [load] 打开的是它：之后的选轨走真控制器的那套等待与让位。
+  _FakeMpv? nextMpv;
+  bool _real = false;
+
+  /// 每次 [selectAudioTrack] 的轨 id 和那时打开的是第几条流，按发生顺序。
+  final List<(String, int)> audioSelections = <(String, int)>[];
+
+  /// 非空时下一次 [selectAudioTrack] 的原生下发停在它上面，用一次就摘掉。
+  Completer<void>? nextAudioGate;
+
+  @override
+  int get loadGeneration => loaded.length + super.loadGeneration;
+
+  @override
+  List<AudioTrack> get audioTracks => const <AudioTrack>[
+    AudioTrack('1', null, 'jpn'),
+    AudioTrack('2', null, 'eng'),
+  ];
+
+  @override
+  Future<AudioTrack?> waitForAudioTrack(String trackId) async =>
+      audioTracks.firstWhere((AudioTrack track) => track.id == trackId);
+
+  @override
+  Future<void> selectAudioTrack(AudioTrack track) async {
+    audioSelections.add((track.id, loaded.length));
+    final Completer<void>? gate = nextAudioGate;
+    nextAudioGate = null;
+    await gate?.future;
+  }
 
   @override
   bool get mediaOpened => loaded.isNotEmpty && !dead.contains(loaded.last);
@@ -244,15 +313,27 @@ class _FakeController extends VideoPlayerController {
     final Completer<void>? gate = nextLoadGate;
     nextLoadGate = null;
     await gate?.future;
+    final _FakeMpv? mpv = nextMpv;
+    if (mpv == null) return;
+    nextMpv = null;
+    _real = true;
+    debugAttachPlayerForTesting(Player(platformPlayer: mpv));
   }
 
   @override
   Future<bool> selectEmbeddedGraphicTrack(
     int streamIndex, {
+    required SubtitleTrackPick pick,
     GraphicSubtitleTimingInput? timingInput,
-    SubtitleStillWanted? stillWanted,
   }) async {
     graphicSelections.add(streamIndex);
+    if (_real) {
+      return super.selectEmbeddedGraphicTrack(
+        streamIndex,
+        pick: pick,
+        timingInput: timingInput,
+      );
+    }
     final Completer<bool>? gate = nextGraphicGate;
     nextGraphicGate = null;
     return gate == null || await gate.future;
@@ -1366,16 +1447,21 @@ void main() {
       ],
     );
 
-    /// 选着 3 号图形轨播，随后断流；[during] 在新流已取到、播放器还在打开它时跑，跑完
-    /// 才放行。
+    /// 选着 3 号图形轨播，跑完 [before] 后断流；[during] 在新流已取到、播放器还在打开它时
+    /// 跑，跑完才放行。
     Future<(VideoFushiTestHooks, _FakeController)> recoverWhile(
       WidgetTester tester,
       Future<void> Function(
         VideoFushiTestHooks hooks,
         _FakeController controller,
       )
-      during,
-    ) async {
+      during, {
+      Future<void> Function(
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      )?
+      before,
+    }) async {
       final _FakeController controller = useFakeController();
       final (
         VideoFushiTestHooks hooks,
@@ -1393,6 +1479,7 @@ void main() {
             controller.graphicSelections.length == 1,
       );
       expect(controller.graphicSelections, <int>[0]);
+      await before?.call(hooks, controller);
 
       final Completer<void> gate = controller.nextLoadGate = Completer<void>();
       hooks.debugHandlePlaybackEnded(
@@ -1404,10 +1491,7 @@ void main() {
       await driveUntil(tester, () => controller.loaded.length == 2);
       await during(hooks, controller);
       gate.complete();
-      await driveUntil(
-        tester,
-        () => !hooks.debugEpisodeState.subtitleRebindPending,
-      );
+      await driveUntil(tester, () => !hooks.debugEpisodeState.streamSwapping);
       return (hooks, controller);
     }
 
@@ -1464,22 +1548,23 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('途中选的轨等旧流轨表等过了整个恢复：仍算数，补接到新流', (WidgetTester tester) async {
+    testWidgets('断流前选的轨等旧流轨表等过了整个恢复：仍算数，补接到新流', (WidgetTester tester) async {
       final Completer<bool> stale = Completer<bool>();
       final (
         VideoFushiTestHooks hooks,
         _FakeController controller,
-      ) = await recoverWhile(tester, (
-        VideoFushiTestHooks hooks,
-        _FakeController controller,
-      ) async {
-        controller.nextGraphicGate = stale;
-        unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));
-        await driveUntil(
-          tester,
-          () => controller.graphicSelections.length == 2,
-        );
-      });
+      ) = await recoverWhile(
+        tester,
+        (_, _) async {},
+        before: (VideoFushiTestHooks hooks, _FakeController controller) async {
+          controller.nextGraphicGate = stale;
+          unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));
+          await driveUntil(
+            tester,
+            () => controller.graphicSelections.length == 2,
+          );
+        },
+      );
       // 新流已经打开，3 号轨接回过了；这时旧流那次选轨才返回「没选上」。
       await driveUntil(tester, () => controller.graphicSelections.length == 3);
       stale.complete(false);
@@ -1493,6 +1578,162 @@ void main() {
         hooks.debugOsdMessages,
         isNot(contains(t.video_subtitle_import_unsupported)),
       );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('途中选的轨在换流有结果之前没选成：先不落定，新流打开后再选一次', (WidgetTester tester) async {
+      final (
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      ) = await recoverWhile(tester, (
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      ) async {
+        controller.nextGraphicGate = Completer<bool>()..complete(false);
+        unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));
+        await driveUntil(
+          tester,
+          () => controller.graphicSelections.length == 2,
+        );
+        expect(hooks.debugCurrentSubtitleSource, 'embedded:3');
+        expect(
+          prefs.remoteSubtitleSource('ep-a', episodeIndex: 0),
+          'embedded:3',
+        );
+      });
+      await driveUntil(
+        tester,
+        () => hooks.debugCurrentSubtitleSource == 'embedded:4',
+      );
+      expect(controller.graphicSelections, unorderedEquals(<int>[0, 1, 0, 1]));
+      expect(prefs.remoteSubtitleSource('ep-a', episodeIndex: 0), 'embedded:4');
+      expect(
+        hooks.debugOsdMessages,
+        isNot(contains(t.video_subtitle_import_unsupported)),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('途中选的轨在新流上真的没选上：报失败，不记成选上了', (WidgetTester tester) async {
+      final Completer<bool> refused = Completer<bool>();
+      final (
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      ) = await recoverWhile(tester, (
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      ) async {
+        // 载入已经开始：这次选轨等的就是新流的轨表。
+        controller.nextGraphicGate = refused;
+        unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));
+        await driveUntil(
+          tester,
+          () => controller.graphicSelections.length == 2,
+        );
+      });
+      await driveUntil(tester, () => controller.graphicSelections.length == 3);
+      refused.complete(false);
+      await driveUntil(
+        tester,
+        () => hooks.debugOsdMessages.contains(
+          t.video_subtitle_import_unsupported,
+        ),
+      );
+      expect(hooks.debugCurrentSubtitleSource, 'embedded:3');
+      expect(prefs.remoteSubtitleSource('ep-a', episodeIndex: 0), 'embedded:3');
+      expect(controller.graphicSelections, <int>[0, 1, 0]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('新流轨表还没到、重绑在等时改选另一条：后选为准，不弹失败', (WidgetTester tester) async {
+      final _FakeMpv mpv = _FakeMpv();
+      final (
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      ) = await recoverWhile(tester, (_, _FakeController controller) async {
+        controller.nextMpv = mpv;
+      });
+      await driveUntil(tester, () => controller.graphicSelections.length == 2);
+      unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));
+      await driveUntil(tester, () => controller.graphicSelections.length == 3);
+      expect(controller.graphicSelections, <int>[0, 0, 1]);
+      expect(mpv.selectedSubtitleIds, isEmpty);
+
+      mpv.setTracks(
+        const Tracks(
+          subtitle: <SubtitleTrack>[
+            SubtitleTrack('auto', null, null),
+            SubtitleTrack('no', null, null),
+            SubtitleTrack('1', 'a', 'jpn', codec: 'hdmv_pgs_subtitle'),
+            SubtitleTrack('2', 'b', 'eng', codec: 'hdmv_pgs_subtitle'),
+          ],
+        ),
+      );
+      await driveUntil(
+        tester,
+        () => hooks.debugOsdMessages.any(
+          (String message) =>
+              message == t.video_subtitle_import_unsupported ||
+              message ==
+                  t.video_subtitle_graphic_shown(
+                    label: 'Embedded 4: hdmv_pgs_subtitle',
+                  ),
+        ),
+      );
+      expect(hooks.debugCurrentSubtitleSource, 'embedded:4');
+      expect(mpv.selectedSubtitleIds.last, '2');
+      expect(prefs.remoteSubtitleSource('ep-a', episodeIndex: 0), 'embedded:4');
+      expect(
+        hooks.debugOsdMessages,
+        isNot(contains(t.video_subtitle_import_unsupported)),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('断流前改选的音轨、旧流那次下发还没返回：新流放的是它', (WidgetTester tester) async {
+      final Completer<void> stale = Completer<void>();
+      final (
+        VideoFushiTestHooks hooks,
+        _FakeController controller,
+      ) = await recoverWhile(
+        tester,
+        (_, _) async {},
+        before: (VideoFushiTestHooks hooks, _FakeController controller) async {
+          final VideoPlayerRemoteControl remote =
+              videoPlaybackRemotes.current.value! as VideoPlayerRemoteControl;
+          await remote.selectAudioTrack('1');
+          controller.nextAudioGate = stale;
+          unawaited(remote.selectAudioTrack('2'));
+          await driveUntil(
+            tester,
+            () => controller.audioSelections.length == 2,
+          );
+        },
+      );
+      await driveUntil(tester, () => controller.audioSelections.length == 3);
+      expect(controller.audioSelections, <(String, int)>[
+        ('1', 1),
+        ('2', 1),
+        ('2', 2),
+      ]);
+
+      // 旧流那次这才返回：照样记住并提示。
+      stale.complete();
+      await driveUntil(
+        tester,
+        () => hooks.debugOsdMessages.contains(
+          t.video_audio_track_switched(label: 'eng'),
+        ),
+      );
+      final VideoPlaybackSettingsRow? saved = await tester
+          .runAsync<VideoPlaybackSettingsRow?>(
+            () => VideoPlaybackSettingsStore(db).row('ep-a'),
+          );
+      expect(saved?.audioTrackId, '2');
 
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -1583,7 +1824,7 @@ void main() {
           tester,
           () =>
               controller.loaded.length == 2 &&
-              !hooks.debugEpisodeState.subtitleRebindPending,
+              !hooks.debugEpisodeState.streamSwapping,
         );
         expect(sourceOf(hooks, secondary: secondary), 'hostsidecar:ja.srt');
         expect(textsOf(controller, secondary: secondary), <String>['ja.srt']);
@@ -1638,7 +1879,7 @@ void main() {
           tester,
           () =>
               controller.loaded.length == 2 &&
-              !hooks.debugEpisodeState.subtitleRebindPending,
+              !hooks.debugEpisodeState.streamSwapping,
         );
         expect(sourceOf(hooks, secondary: secondary), endsWith('mine.srt'));
         expect(textsOf(controller, secondary: secondary), <String>['导入的']);
@@ -1699,7 +1940,7 @@ void main() {
         tester,
         () =>
             controller.loaded.length == 2 &&
-            !hooks.debugEpisodeState.subtitleRebindPending &&
+            !hooks.debugEpisodeState.streamSwapping &&
             hooks.debugEpisodeState.remoteSidecarSubtitlePaths.length == 2,
       );
       expect(hooks.debugCurrentSubtitleSource, 'hostsidecar:en.srt');
@@ -1721,10 +1962,10 @@ void main() {
         client,
         (_) async {},
       );
-      expect(hooks.debugEpisodeState.subtitleRebindPending, isTrue);
+      expect(hooks.debugEpisodeState.streamSwapping, isTrue);
       pending.completeError(const SocketException('offline'));
       await driveUntil(tester, () => hooks.debugLoadFailed);
-      expect(hooks.debugEpisodeState.subtitleRebindPending, isFalse);
+      expect(hooks.debugEpisodeState.streamSwapping, isFalse);
 
       controller.nextGraphicGate = Completer<bool>()..complete(false);
       unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));

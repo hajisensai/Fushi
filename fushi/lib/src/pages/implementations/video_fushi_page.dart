@@ -572,6 +572,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi/src/media/video/subtitle_text_override.dart';
 import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
+import 'package:fushi/src/media/video/subtitle_track_pick.dart';
 import 'package:fushi/src/media/video/video_jump_history.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
@@ -6574,7 +6575,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 已作废的一程（用户在它取流 / 载入途中又换了集）失败与页面无关：新的一程正在载入
       // 或已经在播，把页面置成失败态会盖住它（BUG-4997）。
       if (mounted && seq.isCurrent) {
-        seq.state.subtitleRebindPending = false; // 没有新流可接回去。
+        seq.state.endStreamSwap(opened: false);
         _markLiveChannelUnavailable();
         setState(() {
           _failed = true;
@@ -7256,10 +7257,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required int positionMs,
     bool silentRecovery = false,
   }) async {
-    if (from.isCurrent) {
-      // 载入开工时再写定一次（[_applyLoad]）；问停止、取流那几秒也算在换流途中。
-      from.state.subtitleRebindPending = silentRecovery && _controller != null;
-    }
+    // 问停止、取流那几秒也算在换流途中；载入接着同一次（[_applyLoad]）。
+    if (from.isCurrent && _controller != null) from.state.beginStreamSwap();
     final VideoEpisodeSession? session = await _episodeSlot.reload(
       from,
       positionMs: positionMs,
@@ -7889,7 +7888,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       !preserveSubtitles || (externalSubtitlePath == null && cues.isEmpty),
       'preserveSubtitles keeps the loaded subtitle; there is none to apply',
     );
-    session.state.subtitleRebindPending = preserveSubtitles;
+    if (_controller != null) session.state.beginStreamSwap();
     // 流式原盘会话的盘源（见 [VideoPlayerController.load] 的同名参数）：流式原盘才有。
     final RemoteDiscMenuSource? remoteDisc = _driver.discSource;
     _debugLastLoadSubtitle = (
@@ -7949,6 +7948,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       if (!mounted) return;
       if (!matches) {
+        session.state.endStreamSwap(opened: false);
         setState(() {
           _failed = true;
           _failReason = t.card_source_review_fingerprint_mismatch;
@@ -7964,6 +7964,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (await isLocalVideoResourceMissing(videoPath)) {
       debugPrint('[VideoFushiPage] local video resource missing: $videoPath');
       if (!mounted) return;
+      session.state.endStreamSwap(opened: false);
       setState(() {
         _failed = false;
         _failureHealsOnOpen = false;
@@ -8101,7 +8102,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ErrorLogService.instance.log('VideoFushi.load', e, stack);
       releaseOwnInitialController(); // BUG-772：在途结束（失败），清标记
       if (mounted && loadSeq.isCurrent) {
-        session.state.subtitleRebindPending = false; // 没有新流可接回去。
+        session.state.endStreamSwap(opened: false);
         setState(() {
           _failed = true;
           _failureHealsOnOpen = false;
@@ -8216,6 +8217,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _videoReadyToShow = controller.isReadyForFirstPaint;
       }
     });
+    session.state.endStreamSwap(opened: true);
     if (preserveSubtitles) {
       unawaited(_rebindPlayerPrimarySubtitle(controller, session));
     }
