@@ -3,12 +3,12 @@
 
 A merge commit whose tree equals the PR head's tree is the content the PR's
 hosted main.yml run already tested. release.yml used to run the whole suite on
-it again (9 unit shards, the package tests and the analysis: about 3.5 runner
+it again (the unit shards, the package tests and the analysis: about 3.5 runner
 hours per merge). This script decides, before the test matrix is built, what
 that run has proven.
 
 Outputs (to $GITHUB_OUTPUT, or stdout):
-  full=true      every unit shard and both package groups ran green there, and
+  full=true      every unit shard and every package group ran green there, and
                  so did the analysis
   analysis=true  the analysis ran green there (fast-gate PRs prove only this;
                  their full suite still runs on develop)
@@ -39,7 +39,9 @@ ANALYSIS_STEPS = (
     "fushi_lints gate (plugin-loaded sentinel + allowance ratchet)",
     "Analyze the standalone packages (not workspace members)",
 )
-PACKAGE_JOBS = ("package-tests (largest)", "package-tests (rest)")
+PACKAGE_JOBS = tuple(
+    f"package-tests ({group})" for group in ("largest", "second", "rest")
+)
 PACKAGE_STEP = "Run package tests"
 UNIT_JOB = re.compile(r"unit-tests \((\d+)/(\d+)\)\Z")
 UNIT_STEP = "Run unit tests (main app, file shard {}/{})"

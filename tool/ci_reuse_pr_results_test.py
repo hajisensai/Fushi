@@ -90,7 +90,8 @@ class ReuseTest(unittest.TestCase):
         for step in r.ANALYSIS_STEPS:
             self.assertIn(f"- name: {step}\n", android)
         self.assertIn(f"- name: {r.PACKAGE_STEP}\n", main)
-        self.assertIn("group: [largest, rest]\n", main)
+        groups = ", ".join(p.split("(")[1].rstrip(")") for p in r.PACKAGE_JOBS)
+        self.assertIn(f"group: [{groups}]\n", main)
         self.assertIn("""'["analysis","android"]' || '["combined"]'""", main)
         shard = "${{ matrix.shard }}", "${{ strategy.job-total }}"
         self.assertIn("name: unit-tests ({}/{})\n".format(*shard), main)
