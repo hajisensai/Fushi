@@ -19,6 +19,7 @@ import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_remote_cloud.dart' show CloudLink;
 import '../../tool/sched/sched_worker_config.dart' show kDistPushStall;
 import '../../tool/test_flow/git_objects.dart';
+import '../helpers/source_mask.dart';
 
 const String _nowhere = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
 
@@ -50,13 +51,18 @@ void main() {
     return '${r.stdout}'.trim();
   }
 
+  /// 在 [at] 里能提交：CI 的机器没有全局身份，克隆出来的也不带源的。
+  void identify(String at) {
+    gitAt(at, <String>['config', 'user.name', 't']);
+    gitAt(at, <String>['config', 'user.email', 't@localhost']);
+    gitAt(at, <String>['config', 'commit.gpgsign', 'false']);
+  }
+
   String repo(String name, {bool bare = false}) {
     final String path = '${tmp.path}/$name';
     gitAt(tmp.path, <String>['init', '--quiet', if (bare) '--bare', path]);
     if (!bare) {
-      gitAt(path, <String>['config', 'user.name', 't']);
-      gitAt(path, <String>['config', 'user.email', 't@localhost']);
-      gitAt(path, <String>['config', 'commit.gpgsign', 'false']);
+      identify(path);
     }
     return path;
   }
@@ -96,6 +102,7 @@ void main() {
       Uri.directory(src).toString(),
       path,
     ]);
+    identify(path);
     log.writeAsStringSync('');
     expect(
       gitAt(path, <String>[
@@ -207,17 +214,20 @@ void main() {
         if (!RegExp(r'\.(dart|py|mjs|cjs|js|sh|ps1)$').hasMatch(f.path)) {
           continue;
         }
-        final List<String> lines = const LineSplitter().convert(
-          utf8.decode(f.readAsBytesSync(), allowMalformed: true),
+        final String text = utf8.decode(
+          f.readAsBytesSync(),
+          allowMalformed: true,
         );
-        for (final String line in lines) {
-          final String code = line.trimLeft();
+        final String code = f.path.endsWith('.dart')
+            ? maskComments(text)
+            : f.path.endsWith('js')
+            ? maskJsComments(text)
+            : maskHashComments(text);
+        for (final String line in const LineSplitter().convert(code)) {
           if (RegExp(
-                r'''['"]?GIT_NO_LAZY_FETCH['"]?\s*[:=]''',
-              ).hasMatch(code) &&
-              !code.startsWith('//') &&
-              !code.startsWith('#')) {
-            bad.add('${f.path}: $code');
+            r'''['"]?GIT_NO_LAZY_FETCH['"]?\s*[:=]''',
+          ).hasMatch(line)) {
+            bad.add('${f.path}: ${line.trim()}');
           }
         }
       }

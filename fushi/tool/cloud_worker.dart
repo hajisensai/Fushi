@@ -73,6 +73,7 @@ class CloudWorker {
     this.beat = kCloudBeat,
     this.idleTick = kCloudIdleTick,
     this.idleBeat = kCloudIdleBeat,
+    this.retryAfter = const Duration(seconds: 5),
     this.environment = const <String, String>{},
     StepProcesses? steps,
   }) : _steps = steps ?? StepProcesses();
@@ -91,6 +92,9 @@ class CloudWorker {
   /// [tick] and [beat] while nothing runs here.
   final Duration idleTick;
   final Duration idleBeat;
+
+  /// How long to wait after a round in which the mailbox failed.
+  final Duration retryAfter;
 
   /// Added to the environment of every call.
   final Map<String, String> environment;
@@ -217,7 +221,7 @@ class CloudWorker {
         failures++;
         // The scheduler took this machine for gone long ago.
         if (failures > 60) break;
-        await Future<void>.delayed(const Duration(seconds: 5));
+        await Future<void>.delayed(retryAfter);
       } else {
         failures = 0;
       }
