@@ -135,8 +135,10 @@ const Map<String, String> _notRouted = <String, String>{
   'importMusicFolder':
       'covered: 音乐页「添加文件夹」，与 music.source.add 同走 addLocalFolderAsSource（登记即扫描）；已登记的目录对应 music.scan',
   'importFiles': 'pending cli-ui-only-ops-gaps: 歌词可视化素材包导入图片',
-  'importIptvChannels': 'pending cli-ui-only-ops-gaps: IPTV 播放列表导入频道',
-  'pickAndApplyVideoFrameCover': 'pending cli-ui-only-ops-gaps: 视频取帧当封面',
+  'importIptvChannels':
+      'covered: fushi_cli video iptv-import（经 importLoadedIptvPlaylist 落库，界面与路由共用）',
+  'pickAndApplyVideoFrameCover':
+      'covered: fushi_cli video cover-frame（界面版多一步滑动选帧，换封面同一函数）',
   'exportTranscribedSrt':
       'covered: fushi_cli audiobook export-srt（转录结果挂到书上就是这本书的 cue，导的是同一份字幕）',
   'exportWindowRecording':

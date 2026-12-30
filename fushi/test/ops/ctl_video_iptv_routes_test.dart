@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
@@ -210,7 +211,7 @@ void main() {
     expect((await db.allVideoBooks()).length, 1);
   });
 
-  test('打过标签 / 放进别的合集的频道撤销时留下：partial；全被用过报 superseded', () async {
+  test('改过名 / 放进别的合集的频道撤销时留下：partial；全被用过报 superseded', () async {
     final OpInvocation done = await import(
       _list(const <String, String>{
         'A': 'http://t/a',
@@ -233,6 +234,21 @@ void main() {
 
     expect((await undo(done)).status, OpUndoStatus.superseded);
     expect((await db.allVideoBooks()).length, 2);
+  });
+
+  test('打过标签 / 看过的频道撤销时留下', () async {
+    final OpInvocation done = await import(
+      _list(const <String, String>{
+        'A': 'http://t/a',
+        'B': 'http://t/b',
+        'C': 'http://t/c',
+      }),
+    );
+    final Map<String, String> uids = await uidByTitle();
+    await db.addTagToVideoBook(uids['A']!, await db.createTag('fav', 1));
+    await VideoProgressStore.of(db).markCompleted(uids['B']!);
+    expect((await undo(done)).status, OpUndoStatus.partial);
+    expect((await uidByTitle()).keys.toSet(), <String>{'A', 'B'});
   });
 
   test('新合集改过名：连同里面的频道一起留下', () async {
