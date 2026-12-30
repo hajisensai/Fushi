@@ -958,6 +958,8 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'sync_content_enabled',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'sync_dictionary_enabled',
+  // bool（缺行时继承 sync_stats_enabled，BUG-2421）：云备份通道「同步收藏夹」（收藏词 + 收藏句）。
+  'sync_favorites_enabled',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'sync_interconnect_backend_migrated',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。

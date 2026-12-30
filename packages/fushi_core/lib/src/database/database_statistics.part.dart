@@ -1735,11 +1735,12 @@ mixin _FushiDbStatistics
     int? normCharLength,
     String? primarySubtitle,
     String? secondarySubtitle,
+    int? createdAt,
   }) async {
     // TODO-1252：[bookKey] / [title] 记「首次收藏归属书」——收藏时若在阅读器 / 视频
     // 页有书上下文则传入，供 per-book/video tile 聚合；无书来源保持 null / ''（只进
     // 汇总）。uniqueKey 仍 {expression, reading, sourceType} 全局去重，归属标签是新增
-    // 旁路信息，不改去重 / 汇总 / 同步语义。
+    // 旁路信息，不改去重 / 汇总语义（BUG-2421 起随同步 wire 跨端保留）。
     final int added = await addFavoriteWords(<FavoriteWordsCompanion>[
       FavoriteWordsCompanion.insert(
         expression: expression,
@@ -1765,7 +1766,7 @@ mixin _FushiDbStatistics
               : secondarySubtitle,
         ),
         dateKey: dateKey,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: createdAt ?? DateTime.now().millisecondsSinceEpoch,
       ),
     ]);
     return added > 0;

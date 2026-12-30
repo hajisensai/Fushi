@@ -644,6 +644,8 @@ class FavoriteWordRecord {
     required this.sourceType,
     required this.dateKey,
     required this.createdAt,
+    this.bookKey,
+    this.title = '',
     this.sentence = '',
   });
 
@@ -654,9 +656,14 @@ class FavoriteWordRecord {
   final String dateKey;
   final int createdAt;
 
+  /// 收藏归属的书 / 视频身份与标题（BUG-2421）。wire 上可选（null / 空串不发）：
+  /// 老对端不认这两个键照常解析，老对端发来的记录缺键回落 null / ''。
+  /// 不进 [uniqueKey]（仍与 `favorite_words` 唯一键 `{expression, reading, sourceType}` 对齐）。
+  final String? bookKey;
+  final String title;
+
   /// v114 收藏上下文里的原句。wire 上可选（空串不发）：旧对端不认该键照常解析，
-  /// 旧对端发来的记录缺键回落 ''。定位锚点（章节 / cue）不上行——书 / 视频身份
-  /// 本就不随收藏词同步，单独的锚点在对端没有意义。
+  /// 旧对端发来的记录缺键回落 ''。本机定位锚点（章节 / 字符偏移）仍不上行。
   final String sentence;
 
   /// Dedupe identity: {expression, reading, sourceType}, exactly the table's
@@ -672,6 +679,8 @@ class FavoriteWordRecord {
     'sourceType': sourceType,
     'dateKey': dateKey,
     'createdAt': createdAt,
+    if (bookKey != null && bookKey!.isNotEmpty) 'bookKey': bookKey,
+    if (title.isNotEmpty) 'title': title,
     if (sentence.isNotEmpty) 'sentence': sentence,
   };
 
@@ -679,6 +688,7 @@ class FavoriteWordRecord {
     final Object? expression = json['expression'];
     final Object? sourceType = json['sourceType'];
     if (expression is! String || sourceType is! String) return null;
+    final Object? rawBookKey = json['bookKey'];
     return FavoriteWordRecord(
       expression: expression,
       reading: (json['reading'] as String?) ?? '',
@@ -686,6 +696,10 @@ class FavoriteWordRecord {
       sourceType: sourceType,
       dateKey: (json['dateKey'] as String?) ?? '',
       createdAt: _asInt(json['createdAt']),
+      bookKey: rawBookKey is String && rawBookKey.isNotEmpty
+          ? rawBookKey
+          : null,
+      title: (json['title'] as String?) ?? '',
       sentence: (json['sentence'] as String?) ?? '',
     );
   }

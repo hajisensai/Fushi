@@ -495,12 +495,6 @@ abstract final class StatFactReads {
       _backupService,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'favorite_sentences',
-      3,
-      _backupRestore,
-    ),
-    Allowance(
       'fushi/lib/src/sync/backup_service/table_rules.part.dart',
       'activity_events',
       1,
