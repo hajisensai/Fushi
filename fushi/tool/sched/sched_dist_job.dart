@@ -52,6 +52,7 @@ import '../test_flow/hosted_queue.dart'
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
+import 'sched_session_queue.dart';
 import 'sched_local_checkouts.dart';
 import 'sched_local_runner.dart';
 import 'sched_policy.dart' show kSchedColdPrepareMs;
@@ -1201,7 +1202,8 @@ class _TestJob {
       for (final DistUnit u in plan.units) _add(u, _Purpose.first).sched,
     ];
     _wall.start();
-    _handle = client.submit(
+    _handle = submitSessionJob(
+      client,
       SchedJobRequest(
         kind: _kind,
         label: spec.label,
@@ -2655,7 +2657,8 @@ Future<_SingleOutcome> _singleRound(
   final SchedWork work =
       spec.work ??
       const SchedAnalyzeWork(options: <String>[], paths: <String>[]);
-  final SchedJobHandle handle = client.submit(
+  final SchedJobHandle handle = submitSessionJob(
+    client,
     SchedJobRequest(
       kind: spec.kind,
       label: spec.label,

@@ -241,6 +241,7 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection>
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     await _run(() async {

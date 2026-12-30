@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +34,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
+
+/// 进度百分比；没做完就不写 100%。
+String downloadTaskPercentLabel(double progress) =>
+    progress >= 1 ? '100%' : '${math.min(99, (progress * 100).round())}%';
 
 /// 任务的状态色调（M3E：下载中 primary、暂停中性、完成 tertiary、出错 error；
 /// Apple 落到强调色 / 系统绿 / 系统红 / 次级灰）。
@@ -293,7 +298,7 @@ class DownloadTaskCard extends StatefulWidget {
     if (statusCarriesProgress || value == null || value <= 0 || value >= 1) {
       return status;
     }
-    return '$status ${(value * 100).round()}%';
+    return '$status ${downloadTaskPercentLabel(value)}';
   }
 
   /// 此刻的速度（「8.4 MB/s」，做种写「↑ 1.8 MB/s」）；没在传输时为 null。
@@ -815,7 +820,9 @@ class DownloadTaskGlyph extends StatelessWidget {
       height: width * 10 / 7,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isEinkTheme(context) ? cs.surface : cs.surfaceContainerHighest,
+        color: isEinkTheme(context)
+            ? cs.surface
+            : FushiDesignTokens.of(context).surfaces.overlay,
         border: isEinkTheme(context) ? Border.all(color: cs.outline) : null,
         borderRadius: const BorderRadius.all(Radius.circular(6)),
       ),

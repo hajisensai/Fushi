@@ -45,7 +45,6 @@ import 'package:fushi/src/pages/implementations/jimaku_api_key_field.dart';
 import 'package:fushi/src/pages/implementations/subtitle_file_name_text.dart';
 import 'package:fushi/src/pages/implementations/subtitle_version_group_list.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
@@ -1978,13 +1977,14 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
             selectedCount: _selectedCandidates.length,
             onSelectAll: _selectAllVisible,
             onInvertSelection: _invertVisibleSelection,
-            actions: <Widget>[
-              FushiIconButton(
-                key: const ValueKey<String>('subtitle-batch-download'),
+            onExit: () => setState(_selectedCandidates.clear),
+            actions: <BatchAction>[
+              BatchAction(
+                key: 'subtitle-batch-download',
                 enabled: _busyName == null,
-                tooltip: t.video_jimaku_batch_download,
+                label: t.video_jimaku_batch_download,
                 icon: FushiIcons.download,
-                onTap: () => unawaited(_downloadSelected()),
+                onPressed: () => unawaited(_downloadSelected()),
               ),
             ],
           ),

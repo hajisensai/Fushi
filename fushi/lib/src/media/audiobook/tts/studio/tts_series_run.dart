@@ -1,10 +1,11 @@
 /// 「按系列跑」：按系列顺序给每本书 / 每卷漫画标注（逐本串行）和 / 或排制作任务
 /// （进现有的 [TtsRenderQueue]，由队列自己一本本做）。小说与漫画共用这一个运行：
-/// [TtsSeriesRun.kind] 决定每本怎么标注（小说 = 逐章标说话人 [annotateTtsCast]；漫画 =
+/// [TtsSeriesRun.kind] 决定每本怎么标注（小说 = 逐章标说话人 [TtsCastAnnotateTasks]；漫画 =
 /// 三遍看图标注 [MangaAudioAnnotateSession]）、排哪种任务（[TtsRenderJobKind]）。
 ///
 /// 一次只跑一个（[activeTtsSeriesRun]），离开制作台不中断；制作台订阅它显示进度。
-/// 漫画每卷的标注经进程级任务表 [MangaAnnotateTasks] 跑（与复核页的单卷标注同一张表）：
+/// 每本的标注经进程级任务表跑（小说 [TtsCastAnnotateTasks]，与制作台 / 命令行同一张；漫画
+/// [MangaAnnotateTasks]，与复核页的单卷标注同一张）：
 /// 同卷已有单卷标注在跑就等它跑完再标剩下的页，不并行标同一卷；复核页打开着也能看到
 /// 这一卷的进度。
 /// 标注时每本书的角色表学回系列（经 `SeriesCastStore.update` 串行写入），后面的书接着
@@ -33,7 +34,8 @@ import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
         kMangaPackageExportingCode,
         kMangaPackageImportingCode;
 
-import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -127,8 +129,6 @@ class TtsSeriesRun extends ChangeNotifier {
   Future<void>? _future;
   bool _cancelled = false;
 
-  /// [cancel] 时完成：正在标注的那本靠它立刻放弃在途的 AI 请求。
-  final Completer<void> _cancelSignal = Completer<void>();
   bool running = true;
 
   /// 正在处理第几本（0 起）。
@@ -158,11 +158,17 @@ class TtsSeriesRun extends ChangeNotifier {
   /// 漫画：正在标的那一卷（在 [MangaAnnotateTasks] 里）。
   MangaAnnotateTask? _mangaTask;
 
+  /// 小说：正在标的那一本（在 [TtsCastAnnotateTasks] 里）。
+  TtsCastAnnotateTask? _castTask;
+
   void cancel() {
     _cancelled = true;
-    if (!_cancelSignal.isCompleted) _cancelSignal.complete();
     final MangaAnnotateTask? task = _mangaTask;
     if (task != null) mangaAnnotateTasksFor(appModel).cancel(task.bookKey);
+    final TtsCastAnnotateTask? castTask = _castTask;
+    if (castTask != null) {
+      ttsCastAnnotateTasksFor(appModel).cancel(castTask.bookKey);
+    }
     notifyListeners();
   }
 
@@ -330,15 +336,22 @@ class TtsSeriesRun extends ChangeNotifier {
           annotated.add(bookKey);
         }
         if (mode.renders && !_cancelled) {
-          await queue.enqueue(
-            bookKey: bookKey,
-            title: title,
-            presetId: render.presetId,
-            verify: render.verify,
-            pausePreset: render.pausePreset,
-            opus: opus,
-            normalizeLoudness: render.normalizeLoudness,
-          );
+          try {
+            await queue.enqueue(
+              bookKey: bookKey,
+              title: title,
+              presetId: render.presetId,
+              verify: render.verify,
+              pausePreset: render.pausePreset,
+              opus: opus,
+              normalizeLoudness: render.normalizeLoudness,
+            );
+          } on TtsRenderRejected catch (e) {
+            // 这一本正在导入 / 导出或被 AI 标注：跳过它，接着排下一本。
+            failures.add((bookKey: bookKey, code: e.reason));
+            notifyListeners();
+            continue;
+          }
           queued.add(bookKey);
           notifyListeners();
         }
@@ -355,25 +368,45 @@ class TtsSeriesRun extends ChangeNotifier {
     EpubBook book,
     TtsServices tts,
   ) async {
+    final TtsCastAnnotateTasks tasks = ttsCastAnnotateTasksFor(appModel);
+    final TtsCastAnnotateTask task;
     try {
       final TtsBookPlan plan = await buildStudioPlan(book, tts);
-      await annotateTtsCast(
-        appModel: appModel,
-        bookKey: bookKey,
-        plan: plan,
-        onProgress: (int done, int total) {
-          annotateDone = done;
-          annotateTotal = total;
-          notifyListeners();
-        },
-        cancelled: _cancelSignal.future,
-      );
-      return null;
-    } on TtsCastAnnotateFailure catch (e) {
+      // 这一本别处（制作台 / 命令行）正在标：等它跑完再标剩下的章，不并行标同一本。
+      for (
+        TtsCastAnnotateTask? busy = tasks.runningFor(bookKey);
+        busy != null;
+        busy = tasks.runningFor(bookKey)
+      ) {
+        await busy.finished;
+      }
+      if (_cancelled) return 'cancelled';
+      task = tasks.start(TtsCastAnnotateRequest(bookKey: bookKey, plan: plan));
+    } on TtsCastEditBlocked catch (e) {
       return e.code;
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsSeriesRun.annotate($bookKey)', e, stack);
       return 'internal';
     }
+    _castTask = task;
+    void onTask() {
+      annotateDone = task.done;
+      annotateTotal = task.total;
+      notifyListeners();
+    }
+
+    task.addListener(onTask);
+    try {
+      await task.finished;
+    } finally {
+      task.removeListener(onTask);
+      _castTask = null;
+    }
+    return switch (task.status) {
+      TtsCastAnnotateStatus.completed => null,
+      TtsCastAnnotateStatus.cancelled => 'cancelled',
+      TtsCastAnnotateStatus.failed ||
+      TtsCastAnnotateStatus.running => task.failure?.code ?? 'internal',
+    };
   }
 }

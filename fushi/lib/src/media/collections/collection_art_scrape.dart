@@ -118,6 +118,7 @@ class CollectionArtScrape {
       title: t.collection_art_scrape_clear,
       message: t.collection_art_scrape_clear_confirm,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     final List<String> keys = await collectionMemberBookKeys(

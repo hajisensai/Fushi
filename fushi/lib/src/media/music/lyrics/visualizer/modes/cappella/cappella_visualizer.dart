@@ -414,6 +414,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       pool,
       _portraits,
       c.leadAgents,
+      c.lineMoods,
       c.illustrations,
     );
     if (key != _messagesKey) {
@@ -427,6 +428,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
         bookStickers: <BookReaction, int>{
           for (int i = 0; i < ready.length; i++) ready[i]: i,
         },
+        lineMoods: c.lineMoods,
         leadAgents: c.leadAgents,
         speakerNames: c.leadAgents == null
             ? const <String>[]

@@ -4,7 +4,7 @@ library;
 
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data' show ByteData;
+import 'dart:typed_data' show ByteData, Uint8List;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart' show ImageProvider;
@@ -43,33 +43,103 @@ Directory ttsCastAvatarDirFor(AudioProductionHost host) => Directory(
   ),
 );
 
-/// 把裁好的 [source] 缩到 [kTtsCastAvatarMaxPixels] 以内存进 [dir]，
-/// 返回记进选角表的文件名（每次一个新名字，图片缓存不会串）。
-Future<String> saveTtsCastAvatar(Directory dir, File source) async {
-  await dir.create(recursive: true);
-  final String name = '${DateTime.now().microsecondsSinceEpoch}.png';
-  final String path = p.join(dir.path, name);
+/// 源图里的一个正方形：左上角与边长，按源图像素。
+typedef TtsCastAvatarCrop = ({int x, int y, int size});
+
+/// 裁剪框越出源图。
+class TtsCastAvatarCropOutOfRange implements Exception {
+  const TtsCastAvatarCropOutOfRange(this.width, this.height);
+
+  /// 源图的像素尺寸。
+  final int width;
+  final int height;
+
+  @override
+  String toString() => 'TtsCastAvatarCropOutOfRange(${width}x$height)';
+}
+
+/// 从 [source] 裁出 [crop]（不给 = 正中最大的正方形），缩到 [kTtsCastAvatarMaxPixels] 以内
+/// 编成 PNG。源图按裁剪框要用的比例解码，不整张解原尺寸。读不出图片时抛。
+Future<Uint8List> encodeTtsCastAvatar(
+  File source, {
+  TtsCastAvatarCrop? crop,
+}) async {
+  TtsCastAvatarCrop? area;
+  TtsCastAvatarCropOutOfRange? outside;
   final ui.Codec codec = await ui.instantiateImageCodecWithSize(
     await ui.ImmutableBuffer.fromUint8List(await source.readAsBytes()),
     getTargetSize: (int width, int height) {
-      final int side = math.min(
-        math.max(width, height),
-        kTtsCastAvatarMaxPixels,
+      final int side = math.min(width, height);
+      final TtsCastAvatarCrop a =
+          crop ?? (x: (width - side) ~/ 2, y: (height - side) ~/ 2, size: side);
+      if (a.x < 0 ||
+          a.y < 0 ||
+          a.size < 1 ||
+          a.x + a.size > width ||
+          a.y + a.size > height) {
+        outside = TtsCastAvatarCropOutOfRange(width, height);
+        return const ui.TargetImageSize(width: 1, height: 1);
+      }
+      area = a;
+      final double scale = math.min(1, kTtsCastAvatarMaxPixels / a.size);
+      return ui.TargetImageSize(
+        width: math.max(1, (width * scale).round()),
+        height: math.max(1, (height * scale).round()),
       );
-      return width >= height
-          ? ui.TargetImageSize(width: side)
-          : ui.TargetImageSize(height: side);
     },
   );
+  if (outside case final TtsCastAvatarCropOutOfRange e) {
+    codec.dispose();
+    throw e;
+  }
+  final TtsCastAvatarCrop a = area!;
   final ui.Image image = (await codec.getNextFrame()).image;
   codec.dispose();
-  final ByteData? png = await image.toByteData(format: ui.ImageByteFormat.png);
+  final int side = math.min(a.size, kTtsCastAvatarMaxPixels);
+  final double scale = side / a.size;
+  final ui.PictureRecorder recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawImageRect(
+    image,
+    ui.Rect.fromLTWH(a.x * scale, a.y * scale, a.size * scale, a.size * scale),
+    ui.Rect.fromLTWH(0, 0, side.toDouble(), side.toDouble()),
+    ui.Paint()..filterQuality = ui.FilterQuality.medium,
+  );
+  final ui.Picture picture = recorder.endRecording();
+  final ui.Image square = await picture.toImage(side, side);
+  picture.dispose();
   image.dispose();
+  final ByteData? png = await square.toByteData(format: ui.ImageByteFormat.png);
+  square.dispose();
+  return png!.buffer.asUint8List();
+}
+
+/// 把 [source]（按 [crop] 裁，见 [encodeTtsCastAvatar]）存进 [dir]，返回记进选角表的
+/// 文件名（每次一个新名字，图片缓存不会串）。
+Future<String> saveTtsCastAvatar(
+  Directory dir,
+  File source, {
+  TtsCastAvatarCrop? crop,
+}) async {
+  final Uint8List png = await encodeTtsCastAvatar(source, crop: crop);
+  await dir.create(recursive: true);
+  final String name = '${DateTime.now().microsecondsSinceEpoch}.png';
+  final String path = p.join(dir.path, name);
   final File tmp = File('$path.tmp');
-  await tmp.writeAsBytes(png!.buffer.asUint8List(), flush: true);
+  await tmp.writeAsBytes(png, flush: true);
   await tmp.rename(path);
   return name;
 }
+
+/// 头像 [avatar] 的一张表情图的文件名，例如 `123.png.smile.png`。
+String ttsCastReactionName(String avatar, BookMood mood) =>
+    '$avatar.${mood.name}.png';
+
+/// 头像 [avatar] 已有的表情图。
+Map<BookMood, File> ttsCastReactionFiles(Directory dir, String avatar) =>
+    <BookMood, File>{
+      for (final BookMood mood in BookMood.values)
+        mood: ?ttsCastAvatarFile(dir, ttsCastReactionName(avatar, mood)),
+    };
 
 /// [name] 对应的图片；名字越出 [dir] 或文件不在时为 null（按没设头像处理）。
 File? ttsCastAvatarFile(Directory dir, String? name) {
@@ -80,12 +150,17 @@ File? ttsCastAvatarFile(Directory dir, String? name) {
   return file.existsSync() ? file : null;
 }
 
-/// 删掉不再用的头像图片；删不掉的留着，不影响使用。
+/// 删掉不再用的头像图片和它的表情图；删不掉的留着，不影响使用。
 Future<void> deleteTtsCastAvatar(Directory dir, String name) async {
-  try {
-    await ttsCastAvatarFile(dir, name)?.delete();
-  } on FileSystemException {
-    // 正被占用：留下一张小图。
+  for (final File file in <File>[
+    ...ttsCastReactionFiles(dir, name).values,
+    ?ttsCastAvatarFile(dir, name),
+  ]) {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // 正被占用：留下一张小图。
+    }
   }
 }
 
@@ -110,10 +185,9 @@ Map<int, ImageProvider> ttsCastAvatarImages(
     if (file == null) continue;
     portraits[e.value] = resizedFileImage(file);
     // 同目录可选原作截图，例如 123.png.smile.png。不借用其他角色的图。
-    for (final BookMood mood in BookMood.values) {
-      final File? shot = ttsCastAvatarFile(dir, '$name.${mood.name}.png');
-      if (shot != null) reactions[(e.value, mood)] = resizedFileImage(shot);
-    }
+    ttsCastReactionFiles(dir, name!).forEach((BookMood mood, File shot) {
+      reactions[(e.value, mood)] = resizedFileImage(shot);
+    });
   }
   return BookPortraits(portraits, reactions);
 }
@@ -152,8 +226,8 @@ Future<List<TtsCastVolume>> loadTtsCastVolumes(
   ];
 }
 
-/// 书里的一张图和它所在的章（封面算第 0 章）。
-typedef TtsCastBookImage = ({String path, int section});
+/// 书里的一张图、它所在的章（封面算第 0 章）和像素尺寸。
+typedef TtsCastBookImage = ({String path, int section, int width, int height});
 
 /// 这本书里能拿来框头像的图（含封面）。
 Future<List<TtsCastBookImage>> loadTtsCastAvatarSources(
@@ -185,7 +259,8 @@ List<TtsCastBookImage> scanTtsCastAvatarSources(
   ({String extractDir, List<({String src, int section})> images}) args,
 ) {
   final PathContainment root = PathContainment.local(args.extractDir);
-  final Map<String, TtsCastBookImage> found = <String, TtsCastBookImage>{};
+  final Map<String, ({String path, int section})> found =
+      <String, ({String path, int section})>{};
   for (final ({String src, int section}) image in args.images) {
     final String? path = root.untrustedTarget(image.src);
     if (path == null) continue;
@@ -195,12 +270,17 @@ List<TtsCastBookImage> scanTtsCastAvatarSources(
     );
   }
   final Map<String, ImagePixelSize> sizes = probeIllustrationSizes(<String>[
-    for (final TtsCastBookImage image in found.values) image.path,
+    for (final ({String path, int section}) image in found.values) image.path,
   ]);
   return <TtsCastBookImage>[
-    for (final TtsCastBookImage image in found.values)
+    for (final ({String path, int section}) image in found.values)
       if (sizes[image.path] case final ImagePixelSize size
           when !isInlineSizedImage(size))
-        image,
+        (
+          path: image.path,
+          section: image.section,
+          width: size.width,
+          height: size.height,
+        ),
   ].take(kTtsCastAvatarBookImageLimit).toList();
 }

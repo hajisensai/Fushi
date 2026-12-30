@@ -160,6 +160,7 @@ Future<bool> musicDeletePlaylist(
     message: t.music_action_delete_playlist_confirm(name: name),
     icon: FushiIcons.delete,
     destructive: true,
+    nearTrigger: true,
   );
   if (!ok) return false;
   try {

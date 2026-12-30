@@ -33,7 +33,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -505,19 +504,14 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
           ..clear()
           ..addAll(next);
       }),
-      actions: <Widget>[
-        FushiIconButton(
-          key: const ValueKey<String>('anime_source_download_selected'),
-          tooltip: t.manga_online_download_selected,
+      onExit: _exitSelection,
+      actions: <BatchAction>[
+        BatchAction(
+          key: 'anime_source_download_selected',
+          label: t.manga_online_download_selected,
           icon: FushiIcons.download,
           enabled: selection.any((String id) => !_downloadedIds.contains(id)),
-          onTap: () => unawaited(_downloadSelected()),
-        ),
-        FushiIconButton(
-          key: const ValueKey<String>('anime_source_selection_close'),
-          tooltip: t.dialog_cancel,
-          icon: FushiIcons.close,
-          onTap: _exitSelection,
+          onPressed: () => unawaited(_downloadSelected()),
         ),
       ],
     );

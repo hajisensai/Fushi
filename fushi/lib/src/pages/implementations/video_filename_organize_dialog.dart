@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -83,16 +84,12 @@ Future<void> runVideoFilenameOrganize(
   final VideoFilenameOrganizePlan? undo = result.undoPlan;
   if (undo == null) return;
   messenger?.showSnackBar(
-    FushiSnackBar(
-      content: Text(
-        t.video_filename_organize_done(count: '${result.renamedCount}'),
-      ),
-      duration: const Duration(seconds: 10),
-      action: SnackBarAction(
-        label: t.video_filename_organize_undo,
-        onPressed: () =>
-            unawaited(_undo(service, undo, onLibraryChanged: onLibraryChanged)),
-      ),
+    FushiUndoSnackBar(
+      message: t.video_filename_organize_done(count: '${result.renamedCount}'),
+      visible: const Duration(seconds: 10),
+      undoLabel: t.video_filename_organize_undo,
+      onUndo: () =>
+          unawaited(_undo(service, undo, onLibraryChanged: onLibraryChanged)),
     ),
   );
 }

@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "النبرة",
   "manga_audio_line_emotion_synth_hint": "تُستخدم المشاعر عند تصويت السطر: الأصوات التي تدعم التحكم بالمشاعر تستخدمها مباشرة، والأخرى تضبط السرعة وطبقة الصوت والارتفاع",
   "manga_audio_line_intensity": "شدة النبرة",
-  "manga_audio_line_intensity_hint": "0–100؛ اتركه فارغًا لعدم التحديد",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "نوع السطر",
   "manga_audio_line_move_down": "نقل لاحقًا",
   "manga_audio_line_move_up": "نقل أبكر",

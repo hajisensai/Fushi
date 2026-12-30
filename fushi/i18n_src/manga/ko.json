@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "어조",
   "manga_audio_line_emotion_synth_hint": "감정은 줄을 음성으로 만들 때 사용됩니다: 감정 조절을 지원하는 음성은 그대로 사용하고, 나머지는 속도, 음높이, 음량을 조정합니다",
   "manga_audio_line_intensity": "어조 강도",
-  "manga_audio_line_intensity_hint": "0–100, 지정하지 않으려면 비워 두세요",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "대사 유형",
   "manga_audio_line_move_down": "뒤로 이동",
   "manga_audio_line_move_up": "앞으로 이동",
