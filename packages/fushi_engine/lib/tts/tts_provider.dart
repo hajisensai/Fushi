@@ -99,6 +99,15 @@ abstract class TtsProviderDescriptor {
       ? TtsProviderCategory.online
       : TtsProviderCategory.external;
 
+  /// 用 [preset] 合成时，正文会不会发给第三方在线服务。隐私提示、计费提示、限流参数、
+  /// 「改用本机声音」都只看它，不直接看 [capabilities]：同一个引擎可以因预设而异
+  /// （自定义 HTTP 选了内置的在线服务模板）。
+  bool isOnline(TtsVoicePreset preset) => capabilities.online;
+
+  /// [preset] 归哪一类：在线与否按 [isOnline]，其余同引擎的 [category]。
+  TtsProviderCategory categoryOf(TtsVoicePreset preset) =>
+      isOnline(preset) ? TtsProviderCategory.online : category;
+
   List<TtsParamSpec> get params;
 
   /// 本平台能不能用（系统 TTS 之类受平台限制）。

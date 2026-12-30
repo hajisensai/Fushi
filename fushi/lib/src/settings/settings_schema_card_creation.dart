@@ -970,8 +970,9 @@ Future<PopupMiningSchemeTarget?> _loadPopupMiningSchemeTarget(
     final SrsMiningChoices? choices = await ref.read(
       srsMiningChoicesProvider.future,
     );
-    if (choices != null)
+    if (choices != null) {
       return PopupMiningSchemeTarget.fromSrs(choices, handlebars: handlebars);
+    }
   }
   return PopupMiningSchemeTarget.fromAnki(
     ref.read(ankiViewModelProvider).settings,

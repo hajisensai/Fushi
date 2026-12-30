@@ -27,6 +27,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -111,9 +112,27 @@ const TtsVoicePreset _broken = TtsVoicePreset(
   name: 'Broken',
 );
 
+/// 自定义 HTTP 选了内置的在线服务模板 / 自己填地址（自建）。
+const TtsVoicePreset _template = TtsVoicePreset(
+  id: 'template',
+  providerId: CustomHttpTtsDescriptor.providerId,
+  name: 'Template',
+  params: <String, String>{CustomHttpTtsDescriptor.templateKey: 'xiaomi_mimo'},
+);
+const TtsVoicePreset _selfHosted = TtsVoicePreset(
+  id: 'self',
+  providerId: CustomHttpTtsDescriptor.providerId,
+  name: 'Self-hosted',
+  params: <String, String>{
+    CustomHttpTtsDescriptor.endpointKey: 'http://192.168.1.2:9880/tts',
+  },
+);
+
 TtsVoiceCheck _check(TtsVoicePreset preset) => TtsVoiceCheck(
   preset: preset,
-  descriptor: _Descriptor(online: preset.providerId == 'cloud'),
+  descriptor: preset.providerId == CustomHttpTtsDescriptor.providerId
+      ? const CustomHttpTtsDescriptor()
+      : _Descriptor(online: preset.providerId == 'cloud'),
   problems: preset.id == 'broken' ? const <String>['apiKey'] : const <String>[],
 );
 
@@ -256,6 +275,7 @@ void main() {
   late TtsCastAnnotateTasks tasks;
   late Future<void> Function(TtsCastAnnotateTask task) annotator;
   late String? annotateBlocker;
+  late List<TtsVoicePreset> presets;
   late bool aiAssigned;
 
   /// 非空 = 选角表从磁盘读，书属于这个系列（空串 = 不属于任何系列）。
@@ -282,6 +302,7 @@ void main() {
       runner: runner,
     );
     booksOn = true;
+    presets = const <TtsVoicePreset>[_local, _cloud, _broken];
     existing = const TtsExistingAudiobook.none();
     active = 'local';
     cast = TtsCast();
@@ -309,7 +330,7 @@ void main() {
       loadBook: (String bookKey) async =>
           bookKey == 'gone' ? null : _book(bookKey),
       existingAudiobook: (String _) async => existing,
-      presets: () => const <TtsVoicePreset>[_local, _cloud, _broken],
+      presets: () => presets,
       voiceCheck: _check,
       activePresetId: () => active,
       castBundle: (String bookKey) async {
@@ -385,6 +406,26 @@ void main() {
     expect(TtsStudioOps.moods, <String>[
       for (final BookMood m in BookMood.values) m.name,
     ]);
+  });
+
+  test('自定义 HTTP 选了在线服务模板：voices 报在线、进 onlineVoices；自己填地址的不算', () async {
+    presets = const <TtsVoicePreset>[_template, _selfHosted];
+    final Map<Object?, Object?> r =
+        await _call(routes, 'GET', '${TtsStudioOps.root}/voices')
+            as Map<Object?, Object?>;
+    final List<Object?> voices = r['voices']! as List<Object?>;
+    expect(voices[0], containsPair('online', true));
+    expect(voices[1], containsPair('online', false));
+
+    Future<Object?> onlineVoices(String voice) async {
+      active = voice;
+      final Map<Object?, Object?> overview =
+          await _call(routes, 'GET', _path('b1')) as Map<Object?, Object?>;
+      return overview['onlineVoices'];
+    }
+
+    expect(await onlineVoices('template'), <String>['template']);
+    expect(await onlineVoices('self'), isEmpty);
   });
 
   test('voices：在线 / 可用 / 缺什么', () async {

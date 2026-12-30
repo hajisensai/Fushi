@@ -240,6 +240,18 @@ void main() {
     });
   });
 
+  test('选了模板 = 在线声音；自己填写 = 自建；引擎本身的分类不变', () {
+    for (final CustomHttpTtsTemplate t in kCustomHttpTtsTemplates) {
+      final TtsVoicePreset picked = _pick(_preset(), t.id);
+      expect(_descriptor.isOnline(picked), isTrue, reason: t.id);
+      expect(_descriptor.categoryOf(picked), TtsProviderCategory.online);
+      final TtsVoicePreset manual = _pick(picked, '');
+      expect(_descriptor.isOnline(manual), isFalse, reason: t.id);
+      expect(_descriptor.categoryOf(manual), TtsProviderCategory.external);
+    }
+    expect(_descriptor.category, TtsProviderCategory.external);
+  });
+
   test('声音列表来自模板；自己填写时没有列表', () async {
     Future<List<String>> voices(TtsVoicePreset preset) async {
       final TtsProvider provider = _descriptor.create(preset, const TtsHost());

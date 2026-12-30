@@ -253,6 +253,15 @@ List<TtsVoicePreset> ttsStudioOnlineVoices({
     if (ids.contains(p.id) && check(p).online) p,
 ];
 
+/// 本机 / 自建声音：不走在线服务的预设（「改用本机声音」的候选）。
+List<TtsVoicePreset> ttsStudioLocalVoices({
+  required List<TtsVoicePreset> presets,
+  required TtsVoiceCheck Function(TtsVoicePreset preset) check,
+}) => <TtsVoicePreset>[
+  for (final TtsVoicePreset p in presets)
+    if (!check(p).online) p,
+];
+
 /// 成品选项与在线限流参数。新开制作台沿用这本书上一次任务的选择（[fromLastJob]）。
 class TtsStudioRenderOptions {
   const TtsStudioRenderOptions({

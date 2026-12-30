@@ -2,16 +2,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
+import 'package:fushi_engine/tts/providers/edge_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/openai_compatible_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
@@ -43,6 +47,58 @@ TtsRenderJob _job({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+
+  test('在线声音与「改用本机声音」的候选互补；选了在线模板的自定义 HTTP 算在线', () {
+    const TtsVoicePreset manual = TtsVoicePreset(
+      id: 'manual',
+      providerId: CustomHttpTtsDescriptor.providerId,
+      name: 'manual',
+    );
+    final List<TtsVoicePreset> presets = <TtsVoicePreset>[
+      const TtsVoicePreset(
+        id: 'edge',
+        providerId: EdgeTtsDescriptor.providerId,
+        name: 'edge',
+      ),
+      const TtsVoicePreset(
+        id: 'template',
+        providerId: CustomHttpTtsDescriptor.providerId,
+        name: 'template',
+        params: <String, String>{
+          CustomHttpTtsDescriptor.templateKey: 'xiaomi_mimo',
+        },
+      ),
+      manual,
+    ];
+    TtsVoiceCheck check(TtsVoicePreset p) {
+      final TtsProviderDescriptor descriptor =
+          p.providerId == EdgeTtsDescriptor.providerId
+          ? const EdgeTtsDescriptor()
+          : const CustomHttpTtsDescriptor();
+      return TtsVoiceCheck(
+        preset: p,
+        descriptor: descriptor,
+        problems: descriptor.validate(p),
+      );
+    }
+
+    List<String> ids(List<TtsVoicePreset> voices) => <String>[
+      for (final TtsVoicePreset p in voices) p.id,
+    ];
+    expect(
+      ids(
+        ttsStudioOnlineVoices(
+          ids: const <String>{'edge', 'template', 'manual'},
+          presets: presets,
+          check: check,
+        ),
+      ),
+      <String>['edge', 'template'],
+    );
+    expect(ids(ttsStudioLocalVoices(presets: presets, check: check)), <String>[
+      'manual',
+    ]);
+  });
 
   group('TtsStudioVoiceSelection', () {
     TtsVoicePreset voice(String id) =>

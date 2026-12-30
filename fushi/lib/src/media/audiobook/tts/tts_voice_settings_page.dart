@@ -486,10 +486,10 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
       title: ttsVoiceDisplayName(preset),
       subtitle: descriptor == null
           ? ttsProviderLabel(preset.providerId)
-          : '${ttsCategoryLabel(descriptor.category)} · '
+          : '${ttsCategoryLabel(descriptor.categoryOf(preset))} · '
                 '${ttsProviderLabel(preset.providerId)}',
       icon: ttsCategoryIcon(
-        descriptor?.category ?? TtsProviderCategory.external,
+        descriptor?.categoryOf(preset) ?? TtsProviderCategory.external,
       ),
       incomplete: !usable,
       searchTerms: ttsVoiceSearchTerms(preset),
@@ -1167,8 +1167,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     );
 
     List<Widget> children(BuildContext context) => <Widget>[
-      if (descriptor != null &&
-          (descriptor.capabilities.online || ttsUsesOnlineTemplate(_preset)))
+      if (descriptor != null && descriptor.isOnline(_preset))
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: FushiInlineNotice(
@@ -1196,7 +1195,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
       AdaptiveSettingsSection(
         title: descriptor == null
             ? ttsProviderLabel(_preset.providerId)
-            : ttsCategoryLabel(descriptor.category),
+            : ttsCategoryLabel(descriptor.categoryOf(_preset)),
         children: <Widget>[
           if (_siblings.length > 1)
             KeyedSubtree(

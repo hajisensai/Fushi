@@ -88,7 +88,9 @@ void main() {
     }
     expect(_param(CustomHttpTtsDescriptor.apiKeyKey), findsOneWidget);
     expect(_param(CustomHttpTtsDescriptor.voiceKey), findsOneWidget);
-    // 文字会发给在线服务：和在线引擎一样提示。
+    // 文字会发给在线服务：和在线引擎一样提示、一样归类。
+    expect(find.text(t.audiobook_tts_category_online), findsWidgets);
+    expect(find.text(t.audiobook_tts_category_external), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('tts-voice-online-notice')),
       findsOneWidget,

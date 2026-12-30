@@ -154,6 +154,11 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
     ),
   ];
 
+  /// 内置模板都是第三方在线服务；自己填写的地址按自建服务算。
+  @override
+  bool isOnline(TtsVoicePreset preset) =>
+      customHttpTtsTemplateOf(preset.param(templateKey).trim()) != null;
+
   /// 选了模板：只露出 API key 与声音。自己填写：声音那一项只在模板真用到 `{voice}`、或已经
   /// 填过时才有用。
   @override

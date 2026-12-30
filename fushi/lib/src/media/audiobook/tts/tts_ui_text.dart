@@ -101,14 +101,6 @@ String? ttsProviderHint(String providerId) => switch (providerId) {
   _ => null,
 };
 
-/// 自定义 HTTP 选了内置服务模板：文字会发给那家在线服务，编辑页照在线引擎一样提示。
-bool ttsUsesOnlineTemplate(TtsVoicePreset preset) =>
-    preset.providerId == CustomHttpTtsDescriptor.providerId &&
-    customHttpTtsTemplateOf(
-          preset.param(CustomHttpTtsDescriptor.templateKey),
-        ) !=
-        null;
-
 String ttsCategoryLabel(TtsProviderCategory category) => switch (category) {
   TtsProviderCategory.external => t.audiobook_tts_category_external,
   TtsProviderCategory.online => t.audiobook_tts_category_online,
