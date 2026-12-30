@@ -35,6 +35,8 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 默认关，需在 app 设置里打开并生成配对令牌（环境变量 `FUSHI_MCP_TOKEN`）；消息转给控制
 通道的 `/mcp`，那里只认配对令牌、不认控制通道 token。
 
+AI 代理做有声书、有声漫画、字幕这类多步任务，照 [`docs/ai/`](../../docs/ai/README.md) 的流程走。
+
 按域的命令（`fushi_cli <域> --help` 看子命令，`fushi_cli <域> <命令> --help` 看选项）：
 
 | 域 | 覆盖 |
