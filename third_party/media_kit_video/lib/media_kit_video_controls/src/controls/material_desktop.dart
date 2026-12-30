@@ -631,9 +631,12 @@ class _MaterialDesktopVideoControls extends StatefulWidget {
 
 /// {@macro material_desktop_video_controls}
 class _MaterialDesktopVideoControlsState
-    extends State<_MaterialDesktopVideoControls> {
-  late bool mount;
-  late bool visible;
+    extends State<_MaterialDesktopVideoControls>
+    with VideoControlsMountState<_MaterialDesktopVideoControls> {
+  // Fushi patch (zero-duration fade): `mount` / `visible` live in the mixin.
+  @override
+  Duration get controlsFadeDuration =>
+      _theme(context).controlsTransitionDuration;
 
   Timer? _timer;
 
@@ -1114,13 +1117,7 @@ class _MaterialDesktopVideoControlsState
                           curve: Curves.easeInOut,
                           tween: Tween<double>(end: visible ? 1.0 : 0.0),
                           duration: _theme(context).controlsTransitionDuration,
-                          onEnd: () {
-                            if (!visible) {
-                              setState(() {
-                                mount = false;
-                              });
-                            }
-                          },
+                          onEnd: onControlsFadeEnd,
                           builder: (context, opacity, child) =>
                               VideoControlsFade(
                             opacity: opacity,

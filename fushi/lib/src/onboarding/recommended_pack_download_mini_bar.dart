@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -75,7 +76,7 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
         // 读到的就是「已收起」），只剩空位弹簧收拢。墨水屏 / 减弱动态效果下时长
         // 归零，瞬间到位。
         final FushiSpringSpec spring = context.fushiMotion.spatialDefault;
-        return AnimatedSize(
+        return FushiAnimatedSize(
           duration: spring.duration,
           curve: spring.curve,
           alignment: Alignment.bottomCenter,

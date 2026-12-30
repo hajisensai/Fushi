@@ -10,6 +10,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -88,7 +89,7 @@ class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner>
     // 出现 / 关闭都走尺寸 + 淡入淡出过渡（减弱动态效果 / 墨水屏下零时长）。
     // 下间距挂在**有内容的那一支**上，不在调用方：调用方在构建时还不知道计数
     // （异步），在外面写死一个 SizedBox 会让没有更新时首页顶部空出一条。
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: fushiMotionDuration(context, Durations.short4),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,

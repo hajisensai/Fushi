@@ -1,3 +1,4 @@
+import 'package:transparent_image/transparent_image.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -191,6 +192,20 @@ void main() {
     turn.endSnapshotCapture();
     expect(turn.beginSnapshotCapture(), isTrue);
     turn.discardTransitionSnapshot();
+    expect(turn.transitionSnapshot, isNull);
+  });
+
+  test('没有淡出时长：就绪即收尾，淡入旗与旧视口一起清掉', () {
+    final ReaderPageTurnController turn = controller();
+    turn.markPageTurnNavigation();
+    turn.beginNavigation(
+      fromChapter: 0,
+      toChapter: 1,
+      chapterFadeInEnabled: () => true,
+    );
+    turn.adoptTransitionSnapshot(MemoryImage(kTransparentImage));
+    turn.finishChapterTransitionWithoutFade();
+    expect(turn.chapterFadeInPending, isFalse);
     expect(turn.transitionSnapshot, isNull);
   });
 

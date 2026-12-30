@@ -1081,7 +1081,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
             ],
           ),
           // 扫描 / 刮削 / 导出进行中：行底波浪进度（spring 展开收起）。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: motion.spatialDefault.duration,
             curve: motion.spatialDefault.curve,
             alignment: Alignment.topCenter,

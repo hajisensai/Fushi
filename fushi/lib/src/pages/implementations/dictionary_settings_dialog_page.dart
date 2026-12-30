@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -1052,7 +1053,7 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog>
         ),
         // 结果状态进 M3E tonal 色块（已填入 = tertiaryContainer、没配提供商 /
         // 失败 = errorContainer），出现 / 消失走弹簧尺寸过渡，不再是一行灰字。
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: context.fushiMotion.spatialDefault.duration,
           curve: context.fushiMotion.spatialDefault.curve,
           alignment: AlignmentDirectional.topStart,

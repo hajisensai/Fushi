@@ -12,6 +12,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         SwitchPatternCase;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
@@ -193,7 +194,7 @@ void main() {
         );
         expect(magnet, findsOneWidget);
         expect(
-          find.ancestor(of: magnet, matching: find.byType(AnimatedSize)),
+          find.ancestor(of: magnet, matching: find.byType(FushiAnimatedSize)),
           reduceMotion ? findsNothing : findsOneWidget,
         );
         await tester.tap(

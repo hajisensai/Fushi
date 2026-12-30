@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
@@ -1150,7 +1151,7 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
           if (!motion.enabled)
             sourceInput
           else
-            AnimatedSize(
+            FushiAnimatedSize(
               duration: motion.spatialDefault.duration,
               curve: motion.spatialDefault.curve,
               alignment: Alignment.topCenter,

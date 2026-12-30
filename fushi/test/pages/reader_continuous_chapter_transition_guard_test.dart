@@ -109,4 +109,22 @@ void main() {
       isTrue,
     );
   });
+
+  test('BUG-6884 没有淡出时长时，就绪那次重建里就收掉遮罩', () {
+    final String ready = methodBody(source, 'void _onContentReadyChanged()');
+    expect(
+      containsCodeLine(
+        ready,
+        'if (_readerContentReady && !fushiMotionEnabled(context)) {',
+      ),
+      isTrue,
+    );
+    expect(
+      containsCodeLine(
+        ready,
+        '_pageTurn.finishChapterTransitionWithoutFade();',
+      ),
+      isTrue,
+    );
+  });
 }

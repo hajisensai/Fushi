@@ -5,6 +5,35 @@
 // ignore_for_file: public_member_api_docs
 import 'package:flutter/widgets.dart';
 
+/// Show / hide state shared by the desktop and mobile controls.
+///
+/// [mount] keeps the controls in the tree while they fade out. An animation with
+/// a zero duration (e-ink, reduced motion) reports its end synchronously, while
+/// the frame is still building, where `setState` on these controls is illegal.
+/// With nothing to wait for, hiding therefore drops [mount] together with
+/// [visible], and [onControlsFadeEnd] has nothing left to do.
+mixin VideoControlsMountState<T extends StatefulWidget> on State<T> {
+  late bool mount;
+  late bool _visible;
+
+  /// The theme's current show / hide fade duration.
+  Duration get controlsFadeDuration;
+
+  bool get visible => _visible;
+
+  /// Call inside `setState`, like the plain field it replaces.
+  set visible(bool value) {
+    _visible = value;
+    if (!value && controlsFadeDuration == Duration.zero) mount = false;
+  }
+
+  /// `onEnd` of the show / hide fade.
+  void onControlsFadeEnd() {
+    if (visible || !mount) return;
+    setState(() => mount = false);
+  }
+}
+
 /// Fades the whole controls layer at [opacity] (0 = hidden, 1 = shown).
 ///
 /// The upstream fade is one `AnimatedOpacity` over every control. A host whose

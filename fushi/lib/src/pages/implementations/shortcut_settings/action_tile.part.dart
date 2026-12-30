@@ -241,7 +241,7 @@ class _ActionTileState extends State<_ActionTile> {
             ],
           ],
         ),
-        subtitle: AnimatedSize(
+        subtitle: FushiAnimatedSize(
           duration: motion,
           curve: FushiMotion.standard,
           alignment: Alignment.topLeft,

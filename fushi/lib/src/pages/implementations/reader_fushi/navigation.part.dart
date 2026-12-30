@@ -107,6 +107,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     );
   }
 
+  /// 内容就绪状态翻转：重建页面。换章遮罩没有淡出时长（墨水屏 / 减弱动态效果）时在
+  /// 同一次重建里收掉，不等零时长的 `onEnd`（它在构建途中同步触发）。
+  void _onContentReadyChanged() => _rebuild(() {
+    if (_readerContentReady && !fushiMotionEnabled(context)) {
+      _pageTurn.finishChapterTransitionWithoutFade();
+    }
+  });
+
   /// 新一代恢复开始（[RestoreBegan]）：上一代的等待方立即放行（false），换新的等待句柄。
   void _onRestoreBegan() {
     final Completer<bool>? previous = _restoreCompleter;
@@ -1915,7 +1923,7 @@ final class _ReaderPositionHost implements ReadingPositionHost {
   bool get positionHostActive => _page.mounted;
 
   @override
-  void onContentReadyChanged() => _page._rebuild(() {});
+  void onContentReadyChanged() => _page._onContentReadyChanged();
 
   @override
   void onRestoreBegan() => _page._onRestoreBegan();

@@ -2101,7 +2101,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
                 )
               : const SizedBox(width: double.infinity),
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,

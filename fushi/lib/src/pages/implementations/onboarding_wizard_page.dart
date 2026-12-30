@@ -2988,7 +2988,7 @@ class _OnboardingActionListState extends State<OnboardingActionList> {
           onToggle: () => setState(() => _moreExpanded = !_moreExpanded),
         ),
         ClipRect(
-          child: AnimatedSize(
+          child: FushiAnimatedSize(
             duration: spring.duration,
             curve: spring.curve,
             alignment: AlignmentDirectional.topStart,
