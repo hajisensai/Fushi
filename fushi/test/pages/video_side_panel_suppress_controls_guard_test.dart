@@ -153,7 +153,6 @@ void main() {
     for (final String token in <String>[
       '_immersiveLocked',
       '_videoSidePanel',
-      '_episodeListVisible',
       '_videoControlEditMode',
     ]) {
       expect(
@@ -162,6 +161,11 @@ void main() {
         reason: 'media_kit controls 的 IgnorePointer 必须监听 / 拦截 $token',
       );
     }
+    expect(
+      block.contains('_episodeListVisible'),
+      isFalse,
+      reason: '选集面板浮在播放条上方，开着时播放条照常可点',
+    );
     expect(
       block.contains('_subtitleListVisible'),
       isFalse,

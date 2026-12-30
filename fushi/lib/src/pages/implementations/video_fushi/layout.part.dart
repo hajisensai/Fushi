@@ -597,13 +597,12 @@ extension _VideoLayout on _VideoFushiPageState {
                               // BUG-371：[_subtitleListVisible] 不再 gate media_kit
                               // controls 指针——字幕跳转列表是 push-aside 侧栏（画面挤窄、
                               // 不遮控制条），开列表时 media_kit 顶 / 底栏按钮应继续可点
-                              // （左侧按钮可用）；仅沉浸锁 / 真 overlay 面板 / 剧集列表 /
-                              // 编辑态拦截指针。
+                              // （左侧按钮可用）；仅沉浸锁 / 真 overlay 面板 / 编辑态拦截
+                              // 指针；选集面板浮在播放条上方，也不拦。
                               return ListenableBuilder(
                                 listenable: Listenable.merge(<Listenable>[
                                   _immersiveLocked,
                                   _videoSidePanel,
-                                  _episodeListVisible,
                                   _videoControlEditMode,
                                 ]),
                                 builder: (BuildContext _, __) => IgnorePointer(
@@ -1075,7 +1074,8 @@ extension _VideoLayout on _VideoFushiPageState {
         builder: (BuildContext context, __) {
           final bool controlsVisible = _videoControlsVisible.value;
           final bool railHovered = _railHovered.value;
-          if (_videoSidePanel.value != null) {
+          // 选集面板铺满播放条以上的宽度，侧边按钮在它与点外关闭层底下，收起。
+          if (_videoSidePanel.value != null || _episodeListVisible.value) {
             return const SizedBox.shrink();
           }
           if (_immersiveLocked.value) {
@@ -1355,6 +1355,9 @@ extension _VideoLayout on _VideoFushiPageState {
             // 横轨卡片 / X 位于其后绘制，仍优先命中自身。隐藏态完全不挂，零拦截。
             if (episodeVisible)
               Positioned.fill(
+                // 顶栏与播放条留给它们自己：面板开着时按钮与进度条照常可点。
+                top: _subtitleControlsTopReserve(),
+                bottom: _videoBarBottomReserve(),
                 child: GestureDetector(
                   key: const ValueKey<String>('video-episode-dismiss-barrier'),
                   behavior: HitTestBehavior.opaque,

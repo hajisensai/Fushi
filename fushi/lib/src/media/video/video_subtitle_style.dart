@@ -113,6 +113,22 @@ double videoSubtitleControlsReserve({
   return hotzoneBottom + seekBarContainerHeight + subtitleBreathingGap;
 }
 
+/// 选集面板开着时底部字幕要让出的离底高度：停在面板上缘（[panelTop]，离画面底边）
+/// 上方一点。面板与顶栏（[topReserve]）之间连一行字都放不下时（横屏手机）不抬，仍按
+/// 播放条避让（[barReserve]）、由面板盖住——硬抬会把字幕挤进顶栏。
+double videoSubtitleEpisodePanelReserve({
+  required double barReserve,
+  required double panelTop,
+  required double topReserve,
+  required double viewportHeight,
+  required double fontSize,
+}) {
+  const double gap = 12;
+  final double lifted = panelTop + gap;
+  final double room = viewportHeight - topReserve - lifted;
+  return room >= fontSize * 1.5 ? lifted : barReserve;
+}
+
 /// 控制条可见时**顶部锚字幕**要让出的「顶栏下缘距视频顶边的高度」（逻辑像素），与
 /// [videoSubtitleControlsReserve]（底部）对称。顶部内嵌 chrome（标题栏 + 右上角菜单）位于
 /// 视频顶部：桌面贴 y=0、无系统 inset；移动端顶栏抬离状态栏/刘海（`_videoTopBarMargin`）。
