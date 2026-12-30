@@ -9871,7 +9871,7 @@
     "library.ocr.blocks.get": {
       "describe": {
         "id": "library.ocr.blocks.get",
-        "summary": "Recognized text of a manga volume or downloaded chapter, page by page: local image file, page size and text blocks (0-based index, box in page pixels, vertical, text with \\n between lines, recognizer confidence, whether AI already reread it). `revision` identifies the page content for library.ocr.blocks.set.",
+        "summary": "Recognized text of a manga volume or downloaded chapter, page by page: local image file, page size and text blocks (0-based index, box in page pixels, vertical, text with \\n between lines, recognizer confidence, whether AI already reread it). `revision` identifies the page content for library.ocr.blocks.set. Protected words appear as placeholders; keep them unchanged. Such pages come without the image (textOnly).",
         "method": "GET",
         "path": "/api/admin/library/ocr/blocks",
         "risk": "read",
