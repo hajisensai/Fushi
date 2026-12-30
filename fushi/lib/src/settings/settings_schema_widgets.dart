@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -399,6 +400,33 @@ class SettingsSchemaItem extends StatefulWidget
         onChanged: (T value) async {
           if (!enabled) return;
           await segmented.dispatchChange(settingsContext, value);
+          settingsContext.refresh();
+        },
+      );
+    }
+    if (segmented.intensity) {
+      final int last = options.length - 1;
+      final int at = math.max(
+        0,
+        options.indexWhere(
+          (SettingsSegmentOption<T> option) =>
+              option.value == segmented.selected(settingsContext),
+        ),
+      );
+      return AdaptiveSettingsSliderRow(
+        title: segmented.title,
+        subtitle: subtitle,
+        icon: segmented.icon,
+        showIcon: showIcons,
+        intensity: true,
+        value: at.toDouble(),
+        max: last.toDouble(),
+        divisions: last,
+        readout: options[at].label,
+        onChanged: (double value) async {
+          final int next = value.round();
+          if (!enabled || next == at) return;
+          await segmented.dispatchChange(settingsContext, options[next].value);
           settingsContext.refresh();
         },
       );

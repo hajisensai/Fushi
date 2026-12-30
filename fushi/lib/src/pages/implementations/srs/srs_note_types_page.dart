@@ -295,6 +295,7 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok) return;
     await store.deleteNoteType(type.id);

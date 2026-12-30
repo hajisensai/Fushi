@@ -66,6 +66,73 @@ void main() {
     });
   });
 
+  testWidgets('裁剪：按源图像素取方块并缩到上限；不给取正中；越界抛；删头像连表情图一起删', (
+    WidgetTester tester,
+  ) async {
+    await tester.runAsync(() async {
+      // 左半红右半蓝，2000×1000。
+      final img.Image two = img.Image(width: 2000, height: 1000);
+      img.fillRect(
+        two,
+        x1: 0,
+        y1: 0,
+        x2: 999,
+        y2: 999,
+        color: img.ColorRgb8(255, 0, 0),
+      );
+      img.fillRect(
+        two,
+        x1: 1000,
+        y1: 0,
+        x2: 1999,
+        y2: 999,
+        color: img.ColorRgb8(0, 0, 255),
+      );
+      final File source = File(p.join(tmp.path, 'two.png'))
+        ..writeAsBytesSync(img.encodePng(two));
+      Future<img.Image> cut(TtsCastAvatarCrop? crop) async =>
+          img.decodePng(await encodeTtsCastAvatar(source, crop: crop))!;
+      (num, num) redBlue(img.Image i, int x, int y) =>
+          (i.getPixel(x, y).r, i.getPixel(x, y).b);
+
+      final img.Image right = await cut((x: 1100, y: 100, size: 800));
+      expect((right.width, right.height), (512, 512));
+      expect(redBlue(right, 5, 256), (0, 255));
+      expect(redBlue(right, 506, 256), (0, 255));
+      // 框比上限小：不放大。
+      final img.Image small = await cut((x: 10, y: 10, size: 100));
+      expect((small.width, small.height), (100, 100));
+      expect(redBlue(small, 50, 50), (255, 0));
+      final img.Image centre = await cut(null);
+      expect((centre.width, centre.height), (512, 512));
+      expect(redBlue(centre, 5, 256), (255, 0));
+      expect(redBlue(centre, 506, 256), (0, 255));
+      for (final TtsCastAvatarCrop bad in <TtsCastAvatarCrop>[
+        (x: 1500, y: 0, size: 600),
+        (x: -1, y: 0, size: 10),
+        (x: 0, y: 0, size: 0),
+      ]) {
+        await expectLater(
+          cut(bad),
+          throwsA(
+            isA<TtsCastAvatarCropOutOfRange>().having(
+              (TtsCastAvatarCropOutOfRange e) => (e.width, e.height),
+              'size',
+              (2000, 1000),
+            ),
+          ),
+        );
+      }
+
+      final Directory dir = Directory(p.join(tmp.path, 'avatars'));
+      final String name = await saveTtsCastAvatar(dir, source);
+      png('avatars/${ttsCastReactionName(name, BookMood.sad)}', 8, 8);
+      expect(ttsCastReactionFiles(dir, name).keys, <BookMood>[BookMood.sad]);
+      await deleteTtsCastAvatar(dir, name);
+      expect(dir.listSync(), isEmpty);
+    });
+  });
+
   test('书中插画：书序去重，跳过行内小图、越界路径和不存在的文件', () {
     png('book/a.png', 600, 800);
     png('book/gaiji.png', 16, 16);
@@ -82,8 +149,11 @@ void main() {
           (src: 'b.png', section: 4),
           (src: 'a.png', section: 5),
         ],
-      )).map((TtsCastBookImage i) => (p.basename(i.path), i.section)),
-      <(String, int)>[('a.png', 0), ('b.png', 4)],
+      )).map(
+        (TtsCastBookImage i) =>
+            (p.basename(i.path), i.section, i.width, i.height),
+      ),
+      <(String, int, int, int)>[('a.png', 0, 600, 800), ('b.png', 4, 800, 600)],
     );
   });
 
@@ -130,7 +200,8 @@ void main() {
             ],
             initial: 'v1',
             load: (String book) async => <TtsCastBookImage>[
-              if (book == 'v2') (path: b.path, section: 3),
+              if (book == 'v2')
+                (path: b.path, section: 3, width: 60, height: 80),
             ],
           ),
         );
@@ -145,7 +216,10 @@ void main() {
     expect(image, findsOneWidget);
     await tester.tap(image);
     await settle(tester);
-    expect(result(), (bookKey: 'v2', image: (path: b.path, section: 3)));
+    expect(result(), (
+      bookKey: 'v2',
+      image: (path: b.path, section: 3, width: 60, height: 80),
+    ));
   });
 
   testWidgets('插画读不出来显示加载出错，不当成没有插画', (WidgetTester tester) async {

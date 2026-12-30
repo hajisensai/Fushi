@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Nada",
   "manga_audio_line_emotion_synth_hint": "Emosi digunakan saat baris disuarakan: suara dengan kontrol emosi menggunakannya langsung, yang lain menyesuaikan kecepatan, nada, dan volume",
   "manga_audio_line_intensity": "Intensitas nada",
-  "manga_audio_line_intensity_hint": "0–100; kosongkan jika tidak ditentukan",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Jenis baris",
   "manga_audio_line_move_down": "Pindah lebih belakang",
   "manga_audio_line_move_up": "Pindah lebih awal",

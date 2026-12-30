@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
@@ -126,14 +128,40 @@ void main() {
         '${mangaEmotionLabel(CastEmotion.sadness)} 60',
       );
     });
+  });
 
-    test('强度输入：空 / 非整数为 null，越界夹到范围', () {
-      expect(mangaToneIntensityFrom(''), isNull);
-      expect(mangaToneIntensityFrom('abc'), isNull);
-      expect(mangaToneIntensityFrom(' 70 '), 70);
-      expect(mangaToneIntensityFrom('250'), 100);
-      expect(mangaToneIntensityFrom('-5'), 0);
-    });
+  testWidgets('语气强度：确定给出数值，「不标强度」与取消分得开', (WidgetTester tester) async {
+    late BuildContext page;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) {
+              page = context;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    Future<({int? intensity})?> pick(String button) async {
+      final Future<({int? intensity})?> result = showMangaToneIntensityDialog(
+        page,
+        initial: 40,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+      return result;
+    }
+
+    expect((await pick(t.dialog_ok))?.intensity, 40);
+    final ({int? intensity})? none = await pick(
+      t.manga_audio_line_intensity_none,
+    );
+    expect(none, isNotNull);
+    expect(none!.intensity, isNull);
+    expect(await pick(t.dialog_cancel), isNull);
   });
 
   group('mangaAudioHasLineAt（右键菜单列不列「编辑这句配音」）', () {

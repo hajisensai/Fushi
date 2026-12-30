@@ -296,7 +296,11 @@ Future<OpUndoOutcome> restoreCancelledTtsJob(
   if (job.status != TtsRenderJobStatus.cancelled) {
     return const OpUndoOutcome.superseded('制作任务已不再是取消状态');
   }
-  await queue.retry(job.id);
+  try {
+    await queue.retry(job.id);
+  } on TtsRenderRejected catch (e) {
+    return OpUndoOutcome.failed('这本书现在不能重新排制作（${e.reason}），稍后再撤销');
+  }
   return const OpUndoOutcome.done();
 }
 

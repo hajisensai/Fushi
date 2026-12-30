@@ -48,6 +48,8 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'git_objects.dart' show commitsHere;
+
 /// 账本所在文件（仓库相对路径）。
 const String ledgerFile =
     'fushi/test/build/regex_dart_source_capture_ledger.dart';
@@ -961,17 +963,26 @@ Future<void> main(List<String> args) async {
   ], Directory.current.path);
   if (top.exitCode != 0) _fail('不在 git 仓库里：${top.stderr}');
   final String root = '${top.stdout}'.trim();
-  final ProcessResult known = _git(<String>[
-    'cat-file',
-    '-e',
-    '$requested^{commit}',
+  // 不加 ^{commit}：完整 SHA 原样返回、不查对象，「在不在」留给 commitsHere。
+  final ProcessResult named = _git(<String>[
+    'rev-parse',
+    '--verify',
+    requested,
   ], root);
-  final ProcessResult mb = known.exitCode == 0
+  final bool known =
+      named.exitCode == 0 &&
+      commitsHere(root, <String>['${named.stdout}'.trim()]).isNotEmpty;
+  final ProcessResult? mb = known
       ? _git(<String>['merge-base', requested, head], root)
-      : known;
-  if (mb.exitCode != 0) {
+      : null;
+  if (mb == null || mb.exitCode != 0) {
+    final String why = mb != null
+        ? '${mb.stderr}'.trim()
+        : named.exitCode != 0
+        ? '${named.stderr}'.trim()
+        : '本地没有这个提交';
     _fail(
-      '拿不到基线 $requested 与 HEAD 的共同祖先（${'${mb.stderr}'.trim()}）。'
+      '拿不到基线 $requested 与 HEAD 的共同祖先（$why）。'
       '这道检查要全历史：先 `git fetch origin develop`；浅克隆先补全历史'
       '（CI 的 checkout 要 fetch-depth: 0）。',
     );

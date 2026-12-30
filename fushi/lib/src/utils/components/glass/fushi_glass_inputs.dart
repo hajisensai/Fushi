@@ -10,7 +10,9 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_counter_text.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
@@ -87,6 +89,9 @@ InputDecoration? _fushiFieldEvenHint(InputDecoration? decoration) {
   if (decoration == null || hint == null) return decoration;
   return decoration.copyWith(hintStyle: fushiFieldTextStyle(hint));
 }
+
+/// Fushi 设计的单行输入框高（mochi `MochiTextFieldDefaults.Height`）。
+const double _kFushiFieldHeight = 48;
 
 /// iOS 档页面顶部独立搜索栏（[FushiAppleLargeSearchScope]）的度量。参照 iOS 26
 /// 真机大标题页（3x 截图按逻辑宽 393pt 换算）：胶囊高 ≈ 43.7 → 44、放大镜字形
@@ -1560,7 +1565,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     final int? maxLength = _c.maxLength;
     if (maxLength == null || maxLength == 0) return null;
     final String text = maxLength > 0 ? '$length/$maxLength' : '$length';
-    return Text(text, style: style.merge(decoration?.counterStyle));
+    final TextStyle counterStyle = style.merge(decoration?.counterStyle);
+    return isGlassDesign(context)
+        ? Text(text, style: counterStyle)
+        : FushiCounterText(text, style: counterStyle.tabular);
   }
 
   @override
@@ -1734,7 +1742,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                 width: largeSearch
                     ? kFushiAppleSearchBarIconGap
                     : (search ? 6 : (dense ? 8 : 10)) *
-                          (desktop ? macScale : 1),
+                          (desktop && isGlassDesign(context) ? macScale : 1),
               ),
               if (prefix != null) prefix,
             ],
@@ -1772,6 +1780,13 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                           ? kFushiAppleSearchBarHorizontalPadding
                           : 10),
               )
+            : !isGlassDesign(context)
+            ? EdgeInsetsDirectional.only(
+                start: prefixIcon == null ? 16 : 14,
+                end: suffixIcon == null ? 16 : 6,
+                top: dense ? 7 : (multiline ? 14 : 8),
+                bottom: dense ? 7 : (multiline ? 14 : 8),
+              )
             : (desktop
                   ? EdgeInsets.symmetric(
                       horizontal: 8 * macScale,
@@ -1786,8 +1801,9 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         : null;
     final bool capsule = search && !multiline;
     final bool dark = theme.colorScheme.brightness == Brightness.dark;
-    // Fushi 设计：iOS 圆角矩形文本框的样子——半透明填充底（压在页面、卡片、对话框
-    // 上都浮得出来）、圆角 10、无描边；彩色色块里的字段随块取色。
+    // Fushi 设计（组件重设计 2026-12-30，尺寸取自 mochi 的 MochiTextField，Apache-2.0）：
+    // 单行 48 高胶囊、多行圆角 24；半透明填充底（压在页面、卡片、对话框上都浮得出来）、
+    // 没有描边，错误态换成淡红底，聚焦只亮光标；彩色色块里的字段随块取色。
     final bool fushi = !isGlassDesign(context);
     final bool macField = desktop && !search && !fushi;
     // 调用方自己有容器、明说不要底也不要边（`filled: false` + InputBorder.none）。
@@ -1800,18 +1816,18 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         ? customFill
         : bare
         ? Colors.transparent
+        : fushi && enabled && hasError
+        ? theme.colorScheme.error.withValues(alpha: 0.12)
         : fushi
         ? (FushiFieldFillScope.maybeOf(context) ??
-              theme.colorScheme.onSurfaceVariant.withValues(
-                alpha: dark ? 0.18 : 0.1,
-              ))
+              theme.colorScheme.onSurface.withValues(alpha: dark ? 0.2 : 0.08))
         : (macField
               ? (dark ? apple.tertiaryFill : Colors.white)
               : apple.tertiaryFill);
     final BorderRadius shellRadius = capsule
         ? BorderRadius.circular(searchHeight / 2)
         : fushi
-        ? const BorderRadius.all(Radius.circular(10))
+        ? const BorderRadius.all(Radius.circular(_kFushiFieldHeight / 2))
         : FushiAppleRadii.of(context).fieldRadius;
     // 聚焦本身在 iOS 上没有描边（UISearchTextField / UITextField 触屏聚焦只亮光标）：
     // iOS 档只在键盘 / 手柄导航（traditional 高亮模式）落到输入框时给一圈细的强调色
@@ -1820,13 +1836,14 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     // 错误态 1px destructive；macOS 输入框静止态 0.5px 分隔线描边。
     final bool focusRing =
         enabled &&
+        !fushi &&
         !bare &&
         focused &&
         !hasError &&
         (desktop ||
             FocusManager.instance.highlightMode ==
                 FocusHighlightMode.traditional);
-    final Border? restingBorder = enabled && hasError && !embedded
+    final Border? restingBorder = enabled && hasError && !embedded && !fushi
         ? Border.all(color: apple.destructive)
         : (macField && !bare
               ? Border.all(color: apple.separator, width: 0.5)
@@ -1840,6 +1857,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         // 搜索胶囊定高（文字更高时随文字长高），内容竖直居中。
         constraints: capsule
             ? BoxConstraints(minHeight: searchHeight)
+            : fushi && !bare && !multiline && !dense
+            ? const BoxConstraints(minHeight: _kFushiFieldHeight)
             : const BoxConstraints(),
         foregroundDecoration: BoxDecoration(
           borderRadius: shellRadius,
@@ -1964,7 +1983,9 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         if (_c.expands) Expanded(child: shell) else shell,
         if (helperOrError != null || counter != null)
           Padding(
-            padding: const EdgeInsetsDirectional.only(start: 4, end: 4, top: 4),
+            padding: fushi
+                ? const EdgeInsetsDirectional.only(start: 16, end: 16, top: 6)
+                : const EdgeInsetsDirectional.only(start: 4, end: 4, top: 4),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[

@@ -9,6 +9,8 @@
 ///   的）就按它给每个字定时间；没有、或对不上原文的句子整句一段，由样式按字数估。
 /// - **说话人**：只用现成的选角表（多角色配音时标好的 [TtsCast]），按正文区间认；没有选角的
 ///   句子只按引号分「台词 / 旁白」两类，不猜是谁说的。
+/// - **表情**：选角表里那句标注的情绪对应到角色的表情图（[BookMood.ofEmotion]），与说话人取自
+///   同一行。
 /// - **插画**：书中插画在播放走到它的位置时出现，与歌词页的插图卡同一把尺（[LyricsBookPosition]）。
 library;
 
@@ -16,10 +18,13 @@ import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart' show castJointMembers;
+import 'package:fushi_engine/tts/cast/cast_line_kind.dart' show CastEmotion;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
+    show BookMood;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
     show LyricVisualizerIllustration;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart'
@@ -112,7 +117,10 @@ List<bool> audiobookDialogueFlags(List<String> texts) {
   return out;
 }
 
-/// 选角表按章排好序的索引：由一句 cue 的正文区间反查是谁说的。
+/// 选角表里的一行：从正文哪里开始、谁说的、标注的情绪（没标注为 null）。
+typedef _SpeakerRow = ({int start, String speaker, CastEmotion? emotion});
+
+/// 选角表按章排好序的索引：由一句 cue 的正文区间反查是谁说的、什么情绪。
 class AudiobookSpeakerIndex {
   AudiobookSpeakerIndex._(
     this._sections,
@@ -123,8 +131,7 @@ class AudiobookSpeakerIndex {
   );
 
   factory AudiobookSpeakerIndex.of(TtsCast cast) {
-    final Map<int, List<({int start, String speaker})>> sections =
-        <int, List<({int start, String speaker})>>{};
+    final Map<int, List<_SpeakerRow>> sections = <int, List<_SpeakerRow>>{};
     final Map<String, int> counts = <String, int>{};
     cast.lines.forEach((String key, TtsCastLine line) {
       final int colon = key.indexOf(':');
@@ -133,15 +140,16 @@ class AudiobookSpeakerIndex {
           : int.tryParse(key.substring(0, colon));
       final int? start = int.tryParse(key.substring(colon + 1));
       if (section == null || start == null) return;
-      (sections[section] ??= <({int start, String speaker})>[]).add((
+      (sections[section] ??= <_SpeakerRow>[]).add((
         start: start,
         speaker: line.speaker,
+        emotion: line.emotion,
       ));
       if (line.speaker != kTtsNarrator && line.speaker != kTtsUnknown) {
         counts[line.speaker] = (counts[line.speaker] ?? 0) + 1;
       }
     });
-    for (final List<({int start, String speaker})> rows in sections.values) {
+    for (final List<_SpeakerRow> rows in sections.values) {
       rows.sort((a, b) => a.start.compareTo(b.start));
     }
     final List<String> ranked = counts.keys.toList()
@@ -176,7 +184,7 @@ class AudiobookSpeakerIndex {
     );
   }
 
-  final Map<int, List<({int start, String speaker})>> _sections;
+  final Map<int, List<_SpeakerRow>> _sections;
   final Set<int> _annotated;
   final Map<int, List<String>> _leads;
 
@@ -194,8 +202,16 @@ class AudiobookSpeakerIndex {
   /// 标注过的章每句都有行，一行管到下一行开头：取重叠最多的那行（有声书按音频切的句子
   /// 和选角按标点切的句子对不齐）。没标注过的章只有用户零星手改的行，行尾在哪不知道，只认
   /// 起点正好相同的。
-  String? speakerFor(int section, int start, int end) {
-    final List<({int start, String speaker})>? rows = _sections[section];
+  String? speakerFor(int section, int start, int end) =>
+      lineFor(section, start, end)?.speaker;
+
+  /// 同 [speakerFor]，连同情绪：那位说话人在这个区间里重叠最多的那一行标注的。
+  ({String speaker, CastEmotion? emotion})? lineFor(
+    int section,
+    int start,
+    int end,
+  ) {
+    final List<_SpeakerRow>? rows = _sections[section];
     if (rows == null || rows.isEmpty) return null;
     int lo = 0;
     int hi = rows.length;
@@ -210,10 +226,12 @@ class AudiobookSpeakerIndex {
     final int first = lo - 1;
     if (!_annotated.contains(section)) {
       return first >= 0 && rows[first].start == start
-          ? rows[first].speaker
+          ? (speaker: rows[first].speaker, emotion: rows[first].emotion)
           : null;
     }
     final Map<String, int> overlap = <String, int>{};
+    final Map<String, ({int length, CastEmotion? emotion})> longest =
+        <String, ({int length, CastEmotion? emotion})>{};
     String? best;
     for (int i = first < 0 ? 0 : first; i < rows.length; i++) {
       if (rows[i].start >= end) break;
@@ -224,8 +242,13 @@ class AudiobookSpeakerIndex {
       final String who = rows[i].speaker;
       final int sum = overlap[who] = (overlap[who] ?? 0) + to - from;
       if (best == null || sum > overlap[best]!) best = who;
+      if (to - from > (longest[who]?.length ?? 0)) {
+        longest[who] = (length: to - from, emotion: rows[i].emotion);
+      }
     }
-    return best;
+    return best == null
+        ? null
+        : (speaker: best, emotion: longest[best]!.emotion);
   }
 }
 
@@ -240,6 +263,7 @@ class AudiobookLyricTimeline {
     required this.leadAgents,
     required this.cueIndices,
     this.agentMembers = const <int, List<int>>{},
+    this.lineMoods = const <int, BookMood?>{},
     this.illustrations = const <LyricVisualizerIllustration>[],
   });
 
@@ -257,6 +281,9 @@ class AudiobookLyricTimeline {
 
   /// 合声的说话人 → 里面的每个人（都是 [LyricTimeline.agents] 下标）。
   final Map<int, List<int>> agentMembers;
+
+  /// 选角表标注过情绪的行（[timeline] 行下标）→ 表情；值为 null = 标注的情绪没有对应的表情。
+  final Map<int, BookMood?> lineMoods;
 
   /// [timeline] 第 i 行对应的整书 cue 下标（空句不成行，所以不是连续的）。
   final List<int> cueIndices;
@@ -324,6 +351,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   final Set<int> chapterLeads = <int>{};
   final List<LyricLine> lines = <LyricLine>[];
   final List<int> cueIndices = <int>[];
+  final Map<int, BookMood?> lineMoods = <int, BookMood?>{};
   for (int i = start; i < end; i++) {
     final String text = texts[i - start];
     if (text.isEmpty) continue;
@@ -336,15 +364,14 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
         if (agentOf[name] case final int agent) chapterLeads.add(agent);
       }
     }
+    final ({String speaker, CastEmotion? emotion})? cast = at == null
+        ? null
+        : speakers!.lineFor(at.sectionIndex, at.normCharStart, at.normCharEnd);
+    if (cast?.emotion case final CastEmotion emotion) {
+      lineMoods[lines.length] = BookMood.ofEmotion(emotion, text);
+    }
     final String who =
-        (at == null
-            ? null
-            : speakers!.speakerFor(
-                at.sectionIndex,
-                at.normCharStart,
-                at.normCharEnd,
-              )) ??
-        (dialogue[i - start] ? kTtsUnknown : kTtsNarrator);
+        cast?.speaker ?? (dialogue[i - start] ? kTtsUnknown : kTtsNarrator);
     final int agent = agentOf[who]!;
     for (final int who in agentMembers[agent] ?? <int>[agent]) {
       counts[who] = (counts[who] ?? 0) + 1;
@@ -383,6 +410,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
     leadAgents: leadAgents,
     cueIndices: cueIndices,
     agentMembers: agentMembers,
+    lineMoods: lineMoods,
     illustrations: positionOf == null || illustrations.isEmpty
         ? const <LyricVisualizerIllustration>[]
         : <LyricVisualizerIllustration>[
