@@ -133,6 +133,12 @@ void main() {
     expect(grabbedAt, isEmpty);
   });
 
+  test('上锁的视频当作没有，不去截画面', () async {
+    await db.setMediaLocked(TagHostKind.video, uid, true);
+    await expectLater(run(uid, 1), _fails(404));
+    expect(grabbedAt, isEmpty);
+  });
+
   test('失败码：流媒体、文件不在、读不出时长、截不出画面、资料清理中', () async {
     await db.upsertVideoBook(
       VideoBooksCompanion.insert(

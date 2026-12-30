@@ -15,6 +15,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_clip_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
@@ -556,6 +557,48 @@ void main() {
       );
       await expectLater(() => clip('book:b1'), _failure(422));
     });
+  });
+
+  test('上锁的书与漫画当作没有；正文书上锁后换键也绕不过；解锁后照常', () async {
+    addTearDown(MediaLockSession.instance.resetForTest);
+    await db.setMediaLocked(TagHostKind.epub, 'b1', true);
+    await db.setMediaLocked(TagHostKind.srt, 's1', true);
+    await db.setMediaLocked(TagHostKind.epub, 'm1', true);
+    await expectLater(
+      () => call(AudiobookExportOps.cues, 'book:b1'),
+      _failure(404),
+    );
+    for (final (OpSpec spec, String key) in <(OpSpec, String)>[
+      (AudiobookExportOps.m4b, 'book:b1'),
+      (AudiobookExportOps.srt, 'srt:s1'),
+      (AudiobookExportOps.clip, 'book:b1'),
+      (AudiobookExportOps.mangaClip, 'book:m1'),
+    ]) {
+      await expectLater(
+        () => call(spec, key, <String, Object?>{'out': out('locked')}),
+        _failure(404),
+        reason: spec.id,
+      );
+    }
+    MediaLockSession.instance.unlock();
+    expect((await call(AudiobookExportOps.cues, 'book:b1'))['total'], 4);
+  });
+
+  test('片段视频不许写到书自己的音频上，带 overwrite 也不行', () async {
+    final File own = File(p.join(tmp.path, 'own.mp4'))..writeAsStringSync('a');
+    await AudiobookRepository(
+      db,
+    ).replaceAudio(bookKey: 'b1', audioPaths: <String>[own.path]);
+    await expectLater(
+      () => call(AudiobookExportOps.clip, 'book:b1', <String, Object?>{
+        'out': own.path,
+        'from': 0,
+        'overwrite': true,
+      }),
+      _failure(422),
+    );
+    expect(own.readAsStringSync(), 'a');
+    expect(synthCalls, isEmpty);
   });
 
   test('书架模块关闭时书的导出不可用', () async {

@@ -72,6 +72,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
@@ -304,7 +305,8 @@ Future<OpUndoOutcome> restoreCancelledTtsJob(
 OpGate ttsMangaGate(TtsCtlDeps deps) =>
     deps.gates.module(ModuleId.manga, '漫画模块已在设置里关闭');
 
-/// 路径里的条目键 → 本地漫画卷的 bookKey。格式不对 400、没有 404、不是本地漫画卷 422。
+/// 路径里的条目键 → 本地漫画卷的 bookKey。格式不对 400、没有 / 上锁（未解锁）404、不是本地
+/// 漫画卷 422。
 Future<String> ttsMangaBookKey(TtsCtlDeps deps, String raw) async =>
     (await ttsMangaBookRow(deps.appModel.database, raw)).bookKey;
 
@@ -315,7 +317,9 @@ Future<EpubBookRow> ttsMangaBookRow(FushiDatabase db, String raw) async {
     throw CtlFailure.badRequest('漫画条目键应为 book:<bookKey>，收到「$raw」');
   }
   final EpubBookRow? row = await db.getEpubBook(key.id);
-  if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+  if (row == null || (await MediaVisibility.load(db)).hidesBook(key.id)) {
+    throw CtlFailure.notFound('书架里没有 ${key.wire}');
+  }
   if (BookFormat.parseOrEpub(row.format) != BookFormat.manga) {
     throw CtlFailure.rejected('${key.wire} 不是漫画');
   }

@@ -42,6 +42,7 @@ import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'
     show mangaImageRelativePath;
 import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -263,8 +264,26 @@ class _AudiobookExportCtl {
     if (record?.playbackAudiobook == null) {
       throw CtlFailure.notFound('${key.wire} 没有有声书');
     }
-    return record!;
+    // 上锁（未解锁）的作品与「没有」同样回答（[MediaVisibility]，与列库同一个口径）。正文书与
+    // 它配对的字幕书任一上锁都算，换一种键的写法绕不过去。
+    final MediaVisibility visibility = await MediaVisibility.load(_db);
+    final String? bookKey = record!.identity.bookKey;
+    final String? srtUid = record.srtBook?.uid;
+    if ((key.store == LibraryCtlStore.book && visibility.hidesBook(key.id)) ||
+        (key.store == LibraryCtlStore.srt && visibility.hidesSrtBook(key.id)) ||
+        (bookKey != null && visibility.hidesBook(bookKey)) ||
+        (srtUid != null && visibility.hidesSrtBook(srtUid))) {
+      throw CtlFailure.notFound('书架里没有 ${key.wire}');
+    }
+    return record;
   }
+
+  /// 这本有声书自己的文件：导出一律不许写到它们上面。
+  List<String> _ownFiles(AudiobookSessionRecord record) => <String>[
+    ...?record.playbackAudiobook?.audioPaths,
+    ?record.playbackAudiobook?.alignmentPath,
+    ?record.srtBook?.srtPath,
+  ];
 
   /// 这本有声书在任务表里的键：同一本书的两种写法得到同一个键，导出与挂载 / 重新匹配
   /// 不会同时跑。
@@ -286,7 +305,7 @@ class _AudiobookExportCtl {
     OpArgs args,
     OpParam param,
     String extension, {
-    Iterable<String> sources = const <String>[],
+    required Iterable<String> sources,
   }) async {
     final String raw = args.requiredText(param);
     if (!p.isAbsolute(raw)) {
@@ -365,7 +384,7 @@ class _AudiobookExportCtl {
       args,
       AudiobookExportOps.m4bOut,
       '.m4b',
-      sources: record.playbackAudiobook?.audioPaths ?? const <String>[],
+      sources: _ownFiles(record),
     );
     final bool reencode = args.boolean(AudiobookExportOps.reencode) ?? false;
     final bool aac = args.boolean(AudiobookExportOps.aacCompatibility) ?? false;
@@ -443,11 +462,7 @@ class _AudiobookExportCtl {
       args,
       AudiobookExportOps.srtOut,
       '.srt',
-      sources: <String>[
-        ...audio,
-        ?record.playbackAudiobook?.alignmentPath,
-        ?record.srtBook?.srtPath,
-      ],
+      sources: _ownFiles(record),
     );
     final List<AudioCue> timeline;
     try {
@@ -593,7 +608,12 @@ class _AudiobookExportCtl {
     if (audio == null) {
       throw const CtlFailure.rejected('这几句的音频文件不在本机');
     }
-    final String out = await _out(args, AudiobookExportOps.clipOut, '.mp4');
+    final String out = await _out(
+      args,
+      AudiobookExportOps.clipOut,
+      '.mp4',
+      sources: _ownFiles(record),
+    );
     await _requireRuntime();
     final AudiobookClipStyle style = deps.style(loaded?.row.language);
     return _start(
@@ -698,7 +718,15 @@ class _AudiobookExportCtl {
     if (mangaManifestVolumeMismatch(registration.manifest, payload) != null) {
       throw CtlFailure.rejected('$key 的有声成品与现在的页对不上（重新识别过文字），先重新生成');
     }
-    final String out = await _out(args, AudiobookExportOps.clipOut, '.mp4');
+    final String out = await _out(
+      args,
+      AudiobookExportOps.clipOut,
+      '.mp4',
+      sources: <String>[
+        json.path,
+        ...?(await _repo.registrationForBook(row.bookKey))?.audioPaths,
+      ],
+    );
     final ({int head, int tail}) pads = deps.mangaPadsMs();
     return _start(
       args,
