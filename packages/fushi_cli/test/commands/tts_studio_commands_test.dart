@@ -263,6 +263,20 @@ void main() {
       }).body,
       plain.body,
     );
+    // emotion 给了才带（null = 清掉），没给就不带（不改）。
+    expect(
+      build(<Object?>[
+        <String, Object?>{'line': '3:0', 'speaker': 'Dave', 'emotion': 'joy'},
+        <String, Object?>{'line': '3:9', 'speaker': 'Dave', 'emotion': null},
+      ]).body,
+      <String, Object?>{
+        'lines': <Object?>[
+          <String, Object?>{'line': '3:0', 'speaker': 'Dave', 'emotion': 'joy'},
+          <String, Object?>{'line': '3:9', 'speaker': 'Dave', 'emotion': null},
+        ],
+        'newCharacters': <String>['Dave'],
+      },
+    );
     expect(() => build('{'), _usageError());
     expect(() => build(<Object?>['x']), _usageError());
     expect(() => build(<String, Object?>{'a': 1}), _usageError());

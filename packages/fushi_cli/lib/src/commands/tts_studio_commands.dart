@@ -86,7 +86,7 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'cast-lines',
-        summary: '每句是谁说的（行 id / 说话人 / 要不要复核）',
+        summary: '每句是谁说的（行 id / 说话人 / 情绪 / 要不要复核）',
         usage: '<key>',
         configure: _configureCastLines,
         op: TtsStudioOps.castLines,
@@ -130,7 +130,9 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'cast-lines-set',
-        summary: '按文件一次改多句的说话人（不经 AI 提供商；有一条认不出就整批不改）',
+        summary:
+            '按文件一次改多句的说话人，可带 emotion（表情图与下次合成的语气都跟着它）；'
+            '不经 AI 提供商，有一条认不出就整批不改',
         usage: '<key> <json 文件>',
         configure: _configureCastLinesSet,
         op: TtsStudioOps.setLines,
@@ -321,7 +323,8 @@ void _configureCastLinesSet(ArgParser parser) => parser.addMultiOption(
   help: '文件里角色表还没有的新角色（可重复）',
 );
 
-/// 文件：`[{"line": 行 id, "speaker": 角色名}]`，或带 `lines` 的对象。`cast-lines --json`
+/// 文件：`[{"line": 行 id, "speaker": 角色名, "emotion": 情绪}]`（`emotion` 可省，省了不改，
+/// none / null 清掉），或带 `lines` 的对象。`cast-lines --json`
 /// 的输出改完 `speaker` 可以直接用（它的行 id 字段叫 `lineId`）。
 CtlOpCall _callCastLinesSet(CtlCommandContext c) {
   final String path = c.positional(1, 'json 文件');
@@ -346,6 +349,7 @@ CtlOpCall _callCastLinesSet(CtlCommandContext c) {
             <String, Object?>{
               'line': item['line'] ?? item['lineId'],
               'speaker': item['speaker'],
+              if (item.containsKey('emotion')) 'emotion': item['emotion'],
             }
           else
             throw CtlUsageError('每一项都要是 {"line", "speaker"} 对象：$path'),
@@ -549,6 +553,7 @@ String _renderCast(Object? data) {
 const List<(String, String)> _castLineColumns = <(String, String)>[
   ('id', 'lineId'),
   ('说话人', 'speaker'),
+  ('情绪', 'emotion'),
   ('来源', 'source'),
   ('复核', 'review'),
   ('文字', 'text'),

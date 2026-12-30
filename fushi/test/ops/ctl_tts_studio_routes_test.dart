@@ -24,6 +24,7 @@ import 'package:fushi_audio/fushi_audio.dart' show Audiobook;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show EpubBookRow, StoredPath;
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -1104,6 +1105,118 @@ void main() {
     expect((await undo.revert(r.receipt)).status, OpUndoStatus.superseded);
     stored = await castStore.load('b1');
     expect(stored.lines['1:10']!.speaker, 'Alice');
+  });
+
+  test('lines.set 带 emotion：读得到、只改给了的句子、none / null 清掉、认不出整批不写、可撤销', () async {
+    series = '';
+    await seedCast();
+    await castStore.update(
+      'b1',
+      (TtsCast c) => c.lines['1:0'] = const TtsCastLine(
+        speaker: 'Alice',
+        source: TtsCastSource.llm,
+        emotion: CastEmotion.anger,
+        intensity: 80,
+        tone: 'low',
+      ),
+    );
+    for (final CastEmotion e in CastEmotion.values) {
+      expect(TtsStudioOps.assignments.description, contains(e.wire));
+    }
+    final String path = _path('b1', '/cast/lines');
+    Map<String, Object?> body(List<Map<String, Object?>> lines) =>
+        <String, Object?>{'lines': lines};
+    Future<Map<String, Object?>> emotions() async {
+      final Map<Object?, Object?> page =
+          (await _call(
+                routes,
+                'GET',
+                path,
+                query: const <String, String>{'all': 'true'},
+              ))!
+              as Map<Object?, Object?>;
+      return <String, Object?>{
+        for (final Object? l in page['lines']! as List<Object?>)
+          if ((l! as Map<Object?, Object?>)['emotion'] case final Object e)
+            '${(l as Map<Object?, Object?>)['lineId']}': e,
+      };
+    }
+
+    expect(await emotions(), <String, Object?>{'1:0': 'anger'});
+    final Map<String, Object?> before = (await castStore.load('b1')).toJson();
+    for (final Object bad in <Object>['happy', '', 3]) {
+      await expectLater(
+        () => _call(
+          routes,
+          'PUT',
+          path,
+          body: body(<Map<String, Object?>>[
+            <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
+            <String, Object?>{
+              'line': '1:10',
+              'speaker': 'Alice',
+              'emotion': bad,
+            },
+          ]),
+        ),
+        _failure(400),
+      );
+    }
+    expect((await castStore.load('b1')).toJson(), before);
+
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt})
+    r = await edit(
+      TtsStudioOps.setLines,
+      'PUT',
+      path,
+      body(<Map<String, Object?>>[
+        // 没给 emotion：情绪与强度都不动。
+        <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
+        <String, Object?>{'line': '1:10', 'speaker': 'Alice', 'emotion': 'joy'},
+      ]),
+    );
+    expect(await emotions(), <String, Object?>{'1:0': 'anger', '1:10': 'joy'});
+    expect((await castStore.load('b1')).lines['1:0']!.intensity, 80);
+    final OpUndo undo = opOf(TtsStudioOps.setLines).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    expect((await castStore.load('b1')).toJson(), before);
+
+    await edit(
+      TtsStudioOps.setLines,
+      'PUT',
+      path,
+      body(<Map<String, Object?>>[
+        <String, Object?>{
+          'line': '1:10',
+          'speaker': 'Alice',
+          'emotion': 'none',
+        },
+      ]),
+    );
+    expect(await emotions(), <String, Object?>{'1:0': 'anger'});
+    final ({Map<Object?, Object?> result, Map<String, Object?> receipt}) clear =
+        await edit(
+          TtsStudioOps.setLines,
+          'PUT',
+          path,
+          body(<Map<String, Object?>>[
+            <String, Object?>{
+              'line': '1:0',
+              'speaker': 'Alice',
+              'emotion': null,
+            },
+          ]),
+        );
+    expect(await emotions(), isEmpty);
+    final TtsCastLine cleared = (await castStore.load('b1')).lines['1:0']!;
+    expect(cleared.intensity, isNull);
+    expect(cleared.tone, 'low');
+    await castStore.update(
+      'b1',
+      (TtsCast c) => c.setUserEmotion(1, 0, CastEmotion.sadness),
+    );
+    expect((await undo.revert(clear.receipt)).status, OpUndoStatus.superseded);
+    expect(await emotions(), <String, Object?>{'1:0': 'sadness'});
   });
 
   test('默认声音：上一次 / 当前选中 → 当前朗读声音 → 第一个', () {
