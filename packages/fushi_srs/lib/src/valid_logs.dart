@@ -113,13 +113,15 @@ class SrsCardHistory {
     'eq': equivalentImports.toList(),
   };
 
-  /// 一批历史，与输入同序；整批一次 FFI 调用。[orderIdOf] 见 [srsSelectHistories]。
+  /// 一批历史，与输入同序；整批一次 FFI 调用。[orderIdOf] 与 [library] 见 [srsSelectHistories]。
   static List<SrsCardHistory> many(
     List<SrsHistoryInput> inputs, {
     String? Function(String eventId)? orderIdOf,
+    FushiFsrs? library,
   }) {
     final List<SrsHistorySelection> sel = srsSelectHistories(
       inputs,
+      library: library,
       orderIdOf: orderIdOf,
     );
     return <SrsCardHistory>[

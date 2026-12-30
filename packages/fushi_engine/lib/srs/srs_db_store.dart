@@ -4271,53 +4271,17 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 一组卡各自的复习历史（同 [history]；按输入顺序去重）。由内核 `read card_histories` 在一次读快照内
-  /// 算出整批血统并一次性取回全部去重后的重放日志，再整批一次经卡片历史内核选取（#5571）。
+  /// 算出整批血统并一次性取回全部去重后的重放日志，解码与选取也在内核 worker 里做（[srsReadCardHistories]，#5571）。
   Future<Map<String, SrsCardHistory>> histories(
     Iterable<String> cardIds,
   ) async {
     final List<String> ids = cardIds.toSet().toList();
     if (ids.isEmpty) return <String, SrsCardHistory>{};
-    final SrsReadResult res = await _read('card_histories', <String, Object?>{
-      'cards': ids,
-    });
-    final List<Object?> rawLineages = res.json['lineages']! as List<Object?>;
-    final SrsColumns c = res.table;
-    final SrsStringColumn idCol = c.strings('id');
-    final SrsStringColumn cardCol = c.strings('card_id');
-    final SrsStringColumn jsonCol = c.strings('json');
-    final SrsIntColumn stCol = c.ints('st');
-    // 别名归一前的原值日志 ID（native/fushi_fsrs/src/store/gen4/cmd/reads.rs `logs`，BUG-5476）。
-    final SrsStringColumn? oidCol = c.has('oid') ? c.strings('oid') : null;
-    final Map<String, List<SrsReviewLog>> logsByCard =
-        <String, List<SrsReviewLog>>{};
-    final Map<String, int> serverTimes = <String, int>{};
-    final Map<String, String> orderIds = <String, String>{};
-    for (int i = 0; i < c.rows; i++) {
-      final String logId = idCol[i];
-      (logsByCard[cardCol[i]] ??= <SrsReviewLog>[]).add(
-        SrsReviewLog.fromJson(
-          (jsonDecode(jsonCol[i]) as Map).cast<String, Object?>(),
-        ),
-      );
-      final int? st = stCol.at(i);
-      if (st != null) serverTimes[logId] = st;
-      final String? oid = oidCol?.at(i);
-      if (oid != null) orderIds[logId] = oid;
-    }
-    int? serverTimeOf(String logId) => serverTimes[logId];
-    final List<SrsHistoryInput> inputs = <SrsHistoryInput>[
-      for (final Object? raw in rawLineages)
-        (
-          <SrsReviewLog>[
-            for (final Object? cid in raw! as List<Object?>)
-              ...?logsByCard[cid! as String],
-          ],
-          serverTimeOf,
-        ),
-    ];
-    final List<SrsCardHistory> hs = SrsCardHistory.many(
-      inputs,
-      orderIdOf: (String logId) => orderIds[logId],
+    await _freshBinding(SrsKernelOp.read);
+    final List<SrsCardHistory> hs = await srsReadCardHistories(
+      core,
+      profileUid,
+      ids,
     );
     return <String, SrsCardHistory>{
       for (int k = 0; k < ids.length; k++) ids[k]: hs[k],

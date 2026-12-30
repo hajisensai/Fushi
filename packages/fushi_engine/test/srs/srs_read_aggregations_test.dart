@@ -1,6 +1,7 @@
 // #5571 Batch 1：高频只读聚合查询（`card_histories`、`history_owners`、`deck_new_cards`）的
 // 新旧等价校验、单跳往返次数守卫与大牌组耗时对比。
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -347,6 +348,64 @@ void main() {
     },
   );
 
+  test('大批卡的 histories：日志解码与选取不占住调用方 isolate', () async {
+    const int kCards = 200;
+    const int kReviews = 30;
+    final SrsDbStore s = await open();
+    final String exprField = srsLapisFieldId(_kProfile, 'Expression');
+    final List<String> cardIds = <String>[];
+    for (int i = 0; i < kCards; i++) {
+      nowMs += 100;
+      final String nid = await s.createNote(
+        noteTypeId: s.lapisNoteTypeId,
+        fieldsById: <String, String>{exprField: 'w$i'},
+      );
+      cardIds.add((await s.cardsOfNote(nid)).single.id);
+    }
+    for (int r = 0; r < kReviews; r++) {
+      nowMs += 86400000 * 40;
+      for (final String cid in cardIds) {
+        await s.answer(cid, 3);
+      }
+    }
+
+    // 期间调用方 isolate 两次拿到事件循环之间的最长间隔。
+    Future<(Map<String, SrsCardHistory>, int us)> timed(
+      Future<Map<String, SrsCardHistory>> Function() body,
+    ) async {
+      int longest = 0;
+      final Stopwatch gap = Stopwatch()..start();
+      final Timer ticks = Timer.periodic(const Duration(milliseconds: 1), (_) {
+        longest = max(longest, gap.elapsedMicroseconds);
+        gap.reset();
+      });
+      final Map<String, SrsCardHistory> out = await body();
+      longest = max(longest, gap.elapsedMicroseconds);
+      ticks.cancel();
+      return (out, longest);
+    }
+
+    await s.histories(cardIds.take(1)); // 起 worker。
+    final (Map<String, SrsCardHistory> got, int busy) = await timed(
+      () => s.histories(cardIds),
+    );
+    final (Map<String, SrsCardHistory> want, int legacyBusy) = await timed(
+      () => legacyHistories(s, cardIds),
+    );
+    expect(got.keys, cardIds);
+    expect(got.values.first.effective, hasLength(kReviews));
+    for (final String cid in cardIds) {
+      expect(got[cid]!.toWire(), want[cid]!.toWire());
+    }
+    // ignore: avoid_print
+    print(
+      'BENCH($kCards cards × $kReviews logs): histories 占住调用方最长 '
+      'new=${busy}µs old=${legacyBusy}µs',
+    );
+    // 旧路径在同一台机器、同一批数据上就地解码，是它的参照，不写死毫秒数。
+    expect(busy, lessThan(legacyBusy ~/ 2));
+  });
+
   test('大牌组（1000 卡）耗时对比：新聚合命令显著减少往返与耗时', () async {
     const int kCards = 1000;
     final SrsDbStore s = await open();
@@ -384,7 +443,7 @@ void main() {
       oldOut.map((SrsNewCardEntry e) => e.card.id).toList(),
     );
 
-    // histories 同样跑一次大批量对比（全部 1000 卡）。
+    // histories 同样跑一次大批量对比（全部 1000 卡，都没有日志：只量往返；带日志的见上一条）。
     await s.histories(cardIds);
     await legacyHistories(s, cardIds);
 
