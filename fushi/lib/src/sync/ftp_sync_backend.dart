@@ -900,8 +900,9 @@ class FtpSyncBackend extends SyncBackend
   Future<void> _changeDirectory(String path) async {
     final reply = await _client!.sendCustomCommand('CWD $path');
     if (reply.isSuccessCode()) return;
-    if (reply.code == 550)
+    if (reply.code == 550) {
       throw SyncNotFoundError('FTP folder not found: $path');
+    }
     throw FTPConnectException('FTP CWD failed (${reply.code}): $path');
   }
 
