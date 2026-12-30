@@ -96,11 +96,11 @@ Future<TestGesture> _drag(
     );
     await tester.pump(const Duration(milliseconds: 16));
   }
-  await finger.moveBy(
-    Offset.zero,
-    timeStamp: Duration(milliseconds: 16 * steps + 400),
-  );
   if (release) {
+    await finger.moveBy(
+      Offset.zero,
+      timeStamp: Duration(milliseconds: 16 * steps + 400),
+    );
     await finger.up(timeStamp: Duration(milliseconds: 16 * steps + 420));
     await tester.pumpAndSettle();
   }
@@ -152,12 +152,16 @@ void main() {
         );
         final double back = chat.position.pixels;
         for (int i = 0; i < 10; i++) {
-          await finger.moveBy(const Offset(0, -10));
+          // 时间戳接着 [_drag] 的 30 步往后走：中途不停，不触发 iOS 滚动的起步死区。
+          await finger.moveBy(
+            const Offset(0, -10),
+            timeStamp: Duration(milliseconds: 480 + 16 * (i + 1)),
+          );
           await tester.pump(const Duration(milliseconds: 16));
         }
         expect(chat.position.pixels, closeTo(back - 100, 2));
         expect(_sheetTop(tester), closeTo(_halfTop, 12));
-        await finger.up();
+        await finger.up(timeStamp: const Duration(milliseconds: 1060));
         await tester.pumpAndSettle();
         expect(find.byKey(_bodyKey), findsOneWidget);
       });
@@ -199,7 +203,7 @@ void main() {
           closeTo(chat.position.maxScrollExtent, 0.5),
         );
         expect(_sheetTop(tester) - before, inInclusiveRange(90, 145));
-        await finger.up();
+        await finger.up(timeStamp: const Duration(milliseconds: 900));
         await tester.pumpAndSettle();
 
         // 半屏档、已在最早一条：再下拉就关闭。
@@ -248,6 +252,8 @@ void main() {
           expect(_sheetTop(tester), closeTo(_fullTop, 12));
           await _drag(tester, grab(), 260);
           expect(_sheetTop(tester), closeTo(_halfTop, 12));
+          // 拖的是弹层，不是输入框：不许顺手弹出键盘。
+          expect(tester.testTextInput.isVisible, isFalse);
           expect(chat.position.pixels, 0);
           await _drag(tester, grab(), 330);
           expect(find.byKey(_bodyKey), findsNothing);
@@ -320,6 +326,24 @@ void main() {
         expect(_sheetTop(tester), closeTo(_halfTop, 12));
         await _drag(tester, const Offset(200, 440), 330);
         expect(find.byKey(_bodyKey), findsNothing);
+      });
+
+      testWidgets('下拉收起途中：内容随面板整块平移，不被压扁', (WidgetTester tester) async {
+        await _open(tester, glassDesign: glassDesign, list: chatList());
+        final double height = tester.getSize(find.byKey(_bodyKey)).height;
+        final TestGesture finger = await _drag(
+          tester,
+          Offset(200, _sheetTop(tester) + 20),
+          200,
+          release: false,
+        );
+        expect(_sheetTop(tester), greaterThan(_halfTop + 150));
+        expect(
+          tester.getSize(find.byKey(_bodyKey)).height,
+          closeTo(height, 0.5),
+        );
+        await finger.up(timeStamp: const Duration(milliseconds: 820));
+        await tester.pumpAndSettle();
       });
 
       testWidgets('键盘弹出再收起：贴底的输入栏始终整条可见', (WidgetTester tester) async {

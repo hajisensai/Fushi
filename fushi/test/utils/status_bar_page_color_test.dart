@@ -1,10 +1,12 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/utils/misc/system_overlay_style.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 状态栏图标的深浅跟页面最顶上一排像素走（BUG-6906，反馈 FNRzkvAuuD）：浅色主题下
 /// 打开黑底页面（竖屏视频）时，根部按主题下发的深色图标压在黑底上看不清。
@@ -88,15 +90,11 @@ void main() {
 
   test('页面不自己一次性设状态栏样式（会被根部逐帧盖掉）', () {
     final List<String> hits = <String>[
-      for (final File f
-          in Directory('lib')
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart')))
-        if (f.readAsStringSync().contains(
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (f.text.contains(
           RegExp(r'SystemChrome\s*\.setSystemUIOverlayStyle\('),
         ))
-          f.path.replaceAll(r'\', '/'),
+          f.path,
     ];
     // 启动时根部还没建起来，只有那一次允许直接设。
     expect(hits, <String>['lib/app_main.dart']);

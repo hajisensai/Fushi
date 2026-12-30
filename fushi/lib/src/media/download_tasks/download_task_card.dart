@@ -31,6 +31,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 
@@ -815,7 +816,9 @@ class DownloadTaskGlyph extends StatelessWidget {
       height: width * 10 / 7,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isEinkTheme(context) ? cs.surface : cs.surfaceContainerHighest,
+        color: isEinkTheme(context)
+            ? cs.surface
+            : cs.containerOf(FushiTone.neutral),
         border: isEinkTheme(context) ? Border.all(color: cs.outline) : null,
         borderRadius: const BorderRadius.all(Radius.circular(6)),
       ),

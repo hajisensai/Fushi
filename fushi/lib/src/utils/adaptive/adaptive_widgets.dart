@@ -36,7 +36,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
         GlassModalSheetStateProvider,
         GlassSheetDetent,
         GlassSheetState,
-        LiquidRoundedSuperellipse;
+        LiquidRoundedSuperellipse,
+        SheetStateInfo;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 
@@ -544,7 +545,18 @@ class _AppleSheetContentState extends State<_AppleSheetContent>
           bottom: false,
           left: widget.safeArea,
           right: widget.safeArea,
-          child: Material(type: MaterialType.transparency, child: widget.child),
+          // 库用裸 Listener 拖弹层，不进手势竞技场：从输入框起手的竖拖会同时被输入框当成
+          // 拖选，抬手时弹出键盘、把刚收下去的弹层顶回全高。内容在这里替弹层参赛竖拖，
+          // 与外面套着一个列表时同样的归属；里层的列表更靠内，照旧先拿到。
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            supportedDevices: ScrollConfiguration.of(context).dragDevices,
+            onVerticalDragStart: (_) {},
+            child: Material(
+              type: MaterialType.transparency,
+              child: widget.child,
+            ),
+          ),
         ),
       ),
     );
@@ -569,8 +581,12 @@ class _AppleSheetInsets extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double submerged =
-        GlassModalSheetStateProvider.of(context)?.submergedBottom ?? 0;
+    // 半屏档以下 `submergedBottom` 是收起滑出屏幕的行程（展开进度停在 0），不是沉底量：
+    // 那时整块面板带着内容平移，让出来就会把内容一路压扁到 0。
+    final SheetStateInfo? sheet = GlassModalSheetStateProvider.of(context);
+    final double submerged = sheet == null || sheet.progress <= 0
+        ? 0
+        : sheet.submergedBottom;
     return Padding(
       padding: EdgeInsets.only(top: top, bottom: bottom + submerged),
       child: child,

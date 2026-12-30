@@ -5,7 +5,7 @@
 // tests-for-changes: ci/patches/hosted/liquid_glass_widgets-1.30.0/**
 
 import 'dart:io';
-import 'dart:ui' show Display, FlutterView, PlatformDispatcher;
+import 'dart:ui' show Display, FlutterView, FragmentProgram, PlatformDispatcher;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +22,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 // ignore: implementation_imports
 import 'package:liquid_glass_widgets/src/engine/liquid_glass_layer.dart'
     show RenderLiquidGlassLayer;
+// ignore: implementation_imports
+import 'package:liquid_glass_widgets/src/engine/multi_shader_builder.dart'
+    show MultiShaderBuilder;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/product_source_roots.dart';
@@ -158,6 +161,10 @@ void main() {
         // 测试引擎不是 Impeller，不打开这个开关就建不到真机走的那棵树。
         LiquidGlassLayer.debugShaderFilterSupported = true;
         addTearDown(() => LiquidGlassLayer.debugShaderFilterSupported = null);
+        // 库在 FLUTTER_TEST 下按「测的是库自己」取不带包前缀的着色器名，应用里要补上。
+        MultiShaderBuilder.debugAssetLoaderForTesting = (String key) =>
+            FragmentProgram.fromAsset('packages/liquid_glass_widgets/$key');
+        addTearDown(MultiShaderBuilder.resetForTesting);
         final TestDisplay known = tester.platformDispatcher.displays.single
           ..refreshRate = 144;
         addTearDown(known.resetRefreshRate);
