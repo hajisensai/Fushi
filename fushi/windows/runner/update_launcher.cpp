@@ -741,6 +741,33 @@ bool InstallOrSetupInProgress() {
          NamedMutexExists(kSetupInProgressMutex);
 }
 
+// 有界等待别的安装器（手动打开的安装包）整个退出。返回 true = 现在没有安装在进行；
+// [deferred] 记下是否真的等过。停在向导页也算在途，所以上限与等自己拉起的安装器相同。
+bool WaitForActiveInstallToFinish(const std::wstring& marker_path,
+                                  DWORD timeout_ms, bool* deferred) {
+  if (!InstallOrSetupInProgress()) return true;
+  *deferred = true;
+  AppendMarkerFields(marker_path,
+                     {{"appRelaunchDeferredToActiveInstall", "true"},
+                      {"appRelaunchDeferredAt", JsonString(NowIsoUtc())}});
+  const DWORD deadline = ::GetTickCount() + timeout_ms;
+  while (InstallOrSetupInProgress()) {
+    if (static_cast<LONG>(deadline - ::GetTickCount()) <= 0) {
+      AppendMarkerFields(marker_path,
+                         {{"activeInstallWaitTimedOut", "true"},
+                          {"activeInstallWaitFinishedAt",
+                           JsonString(NowIsoUtc())}});
+      return false;
+    }
+    ::Sleep(kMutexPollIntervalMs);
+  }
+  AppendMarkerFields(
+      marker_path,
+      {{"activeInstallWaitTimedOut", "false"},
+       {"activeInstallWaitFinishedAt", JsonString(NowIsoUtc())}});
+  return true;
+}
+
 // BUG-6881：launcher 自身单实例守卫。持有期间阻止第二份 fushi_update_launcher
 // 并发覆写 update-handoff.json 或拉起第二份 Inno Setup；若前任已异常退出遗留
 // WAIT_ABANDONED 互斥体，允许本实例接管。
@@ -838,33 +865,28 @@ bool StartApp(const std::wstring& executable) {
 // 安装成功时 [Run] 已经把新版拉起来，互斥体被持有，这里自然什么都不做，不会有双实例。
 void EnsureAppBack(const ParsedArgs& args, DWORD installer_exit_code,
                    bool installer_exit_observed) {
-  // BUG-6881：若此刻仍有另一份安装器（SetupMutex / 安装门）正在替换目录，绝不拉起
-  // fushi.exe——fushi.exe 静态导入 libmpv-2.dll 与 120+ 个 fbd*.dll，在进 wWinMain
-  // 检查 InstallInProgress 之前就会被 OS Loader 弹 STATUS_DLL_NOT_FOUND 系统错误。
-  // 交由那份仍在进行的安装器收尾拉起新版。
-  if (InstallOrSetupInProgress()) {
-    AppendMarkerFields(
-        args.marker_path,
-        {{"appRelaunchDeferredToActiveInstall", "true"},
-         {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
-    return;
-  }
-  // 提权安装时 .iss 带 /FUSHINORELAUNCH 跳过 [Run]，没有人会自己回来：只看一眼就拉起，
-  // 不白等观察窗口。
-  if (args.elevate_installer ? SingleInstanceMutexHeld()
-                             : WaitForAppAlive(kAppRelaunchWaitMs)) {
-    AppendMarkerFields(args.marker_path,
-                       {{"appAliveAfterInstaller", "true"},
-                        {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
-    return;
-  }
-  // 观察窗口（20s）期间若有另一份安装器启动，同样绝不拉起 fushi.exe。
-  if (InstallOrSetupInProgress()) {
-    AppendMarkerFields(
-        args.marker_path,
-        {{"appRelaunchDeferredToActiveInstall", "true"},
-         {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
-    return;
+  // BUG-6881：另一份安装器（SetupMutex / 安装门）还在时绝不拉起 fushi.exe——它静态导入
+  // libmpv-2.dll 与 120+ 个 fbd*.dll，在进 wWinMain 检查 InstallInProgress 之前就会被
+  // OS Loader 弹 STATUS_DLL_NOT_FOUND。但也不能就此撒手：那份安装器可能被用户取消，
+  // 它的 [Run] 就不会执行，而 app 已经为这次更新退出了。所以等它结束，再照同一个判据
+  // 看 app 回来没有；观察窗口里又冒出新的安装器就再等一轮。
+  bool deferred = false;
+  for (;;) {
+    if (!WaitForActiveInstallToFinish(args.marker_path, kInstallerExitTimeoutMs,
+                                      &deferred)) {
+      return;
+    }
+    // 自己提权拉起的安装器带 /FUSHINORELAUNCH 跳过 [Run]，没有人会自己回来：只看一眼
+    // 就拉起，不白等观察窗口。等过别人的安装器则不同，它的 [Run] 可能正在拉起新版。
+    if (args.elevate_installer && !deferred
+            ? SingleInstanceMutexHeld()
+            : WaitForAppAlive(kAppRelaunchWaitMs)) {
+      AppendMarkerFields(args.marker_path,
+                         {{"appAliveAfterInstaller", "true"},
+                          {"appAliveCheckedAt", JsonString(NowIsoUtc())}});
+      return;
+    }
+    if (!InstallOrSetupInProgress()) break;
   }
   const std::wstring app = AppExecutablePath(args.app_exe_path);
   const bool started = !app.empty() && StartApp(app);
@@ -894,11 +916,13 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
     return 2;
   }
 
-  // BUG-6881：另一份 launcher 仍在运行，或另一份安装器已在替换目录 → 立即退出，
-  // 不写 marker（避免污染在途交接记录）、不拉第二份安装器、也不触发 EnsureAppBack。
+  // BUG-6881：另一份 launcher 仍在运行 → 立即退出，不写 marker（避免污染在途交接记录）、
+  // 不拉第二份安装器；把 app 拉回来由在途的那份 launcher 负责。
   // 退出码用 6（与 TODO-600 退役的旧退出码 3 区分）。
+  // 只有安装器在途、没有 launcher 在途时不在这里退出：本进程是唯一对「app 回来」负责的
+  // 一环，走到下面拉安装器之前的那处检查，等那份安装器结束再收尾。
   LauncherSingleInstanceGuard launcher_guard;
-  if (!launcher_guard.owns() || InstallOrSetupInProgress()) {
+  if (!launcher_guard.owns()) {
     return 6;
   }
 
@@ -922,13 +946,16 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t*, int) {
       {{"launcherMutexReleased", mutex_released ? "true" : "false"},
        {"launcherMutexCheckedAt", JsonString(NowIsoUtc())}});
 
-  // BUG-6881：等旧进程与互斥量释放期间（最长 130s）若有另一份安装器（如手动安装包）
-  // 已经启动，绝不再拉起第二份安装器，也不触发 EnsureAppBack（由那份安装器收尾）。
+  // BUG-6881：已有另一份安装器（如手动打开的安装包）在途，或等旧进程退出期间（最长 130s）
+  // 启动了一份，绝不再拉起第二份安装器。app 已经退出，由 EnsureAppBack 等那份安装器结束
+  // 后确认 app 回来（用户取消它时没有别人会拉）。
   if (InstallOrSetupInProgress()) {
     AppendMarkerFields(
         args.marker_path,
         {{"installerLaunchDeferredToActiveInstall", "true"},
          {"installerLaunchDeferredAt", JsonString(NowIsoUtc())}});
+    EnsureAppBack(args, /*installer_exit_code=*/0,
+                  /*installer_exit_observed=*/false);
     return 6;
   }
 
