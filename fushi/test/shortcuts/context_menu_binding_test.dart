@@ -525,7 +525,7 @@ void main() {
       // 自持 ContextMenuTrigger 的壳。galgame 海报卡改由 shelfCoverCard → FushiCard
       // 落地（FushiCard 两条设计路径都经 ContextMenuTrigger），下方单独守委托链。
       const List<String> shells = <String>[
-        'lib/src/utils/components/fushi_material_components.dart',
+        'lib/src/utils/components/fushi_card.dart',
         'lib/src/pages/implementations/series_shelf_card.dart',
       ];
       const List<({String path, String delegate})> delegators =
