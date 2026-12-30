@@ -154,6 +154,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 模块门 + 存储只读门。
   'GET /api/admin/video/subtitle-transcript': _Change.newRoute,
   'POST /api/admin/video/subtitle-transcript': _Change.newWriteRoute,
+  // 外部 AI 写歌词动画主题（`MusicLyricsThemeOps`）：读只看「音乐」模块；写另看 AI 模块与只读。
+  'GET /api/admin/music/tracks/:uid/lyrics/theme': _Change.newRoute,
+  'POST /api/admin/music/tracks/:uid/lyrics/theme': _Change.newWriteRoute,
   // 复习库安全重建（拍板 pr5320-ask2，`SrsRebuildOps`）：与其余复习路由同一道模块门。follow / revert /
   // clear 必带 `collection`，本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/srs/rebuild': _Change.newRoute,

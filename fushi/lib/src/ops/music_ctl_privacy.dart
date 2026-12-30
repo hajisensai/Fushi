@@ -2,6 +2,13 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart'
+    show musicLyricsTrackRefOf;
+import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart'
+    show MusicLyricsTrackRef;
+import 'package:fushi/src/media/music/music_library_data.dart'
+    show musicPlayItemOf;
+
 /// 控制通道与 AI 不继承前台的解锁会话。
 Future<MusicTrackRow> requireCtlMusicTrack(
   FushiDatabase db,
@@ -18,6 +25,20 @@ Future<MusicTrackRow> requireCtlMusicTrack(
     throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）');
   }
   return track;
+}
+
+/// 曲目行 → 歌词解析所需的信息，与播放这首时用的同一份。
+Future<MusicLyricsTrackRef> ctlMusicLyricsRef(
+  FushiDatabase db,
+  MusicTrackRow track,
+) async {
+  final String? albumUid = track.albumUid;
+  return musicLyricsTrackRefOf(
+    musicPlayItemOf(
+      track,
+      album: albumUid == null ? null : await db.getMusicAlbum(albumUid),
+    ),
+  );
 }
 
 Future<int> ctlMusicTrackCount(FushiDatabase db) async {

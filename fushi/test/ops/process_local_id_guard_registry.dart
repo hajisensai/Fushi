@@ -49,6 +49,8 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  'lib/src/ops/ctl_srs_layout_routes.dart#_LayoutPlan.fieldDescriptions':
+      'persistent note type field id',
   // 跳动数字：一个渲染对象里每个显示字符排好的字形，键就是那个字符。
   'lib/src/utils/components/fushi_counter_text.dart#_RenderCounter._glyphs':
       'single displayed character (glyph painter cache of one render object)',

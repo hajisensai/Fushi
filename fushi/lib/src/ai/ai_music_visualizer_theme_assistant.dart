@@ -25,6 +25,7 @@ import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_music/fushi_music.dart' show LyricLine, LyricTimeline;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/ai/ai_rejected_value.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
 
 /// 交给模型的歌词最多这么多字符（folia `lyricsText.slice(0, 2000)`）。
@@ -297,27 +298,48 @@ String? normalizeAiVisualizerWord(
 Color _opaque(Color c) => c.withValues(alpha: 1);
 
 /// 一种模式的配色校验（folia `sanitizeTheme`，加上真量的亮度 / 对比度约束）。
-/// [source] 为 null = 不查关键词出处（读缓存）。
+/// [source] 为 null = 不查关键词出处（读缓存）。没采用的值按 [path]（`light` / `dark` / 空）记进
+/// [rejected]。
 AiVisualizerThemeVariant _sanitizeVariant(
   Object? raw,
   AiVisualizerThemeVariant fallback, {
   required bool dark,
   required String? source,
   required Set<String> sourceWords,
+  required String path,
+  required List<AiRejectedValue>? rejected,
 }) {
   final Map<Object?, Object?> m = raw is Map
       ? raw.cast<Object?, Object?>()
       : const <Object?, Object?>{};
-  Color background =
-      parseAiVisualizerColor(m['backgroundColor']) ?? fallback.background;
+  void reject(String key, AiRejectReason reason, Object? value) => rejected
+      ?.add(AiRejectedValue(path.isEmpty ? key : '$path.$key', reason, value));
+  Color color(String key, Color fallback) {
+    final Color? parsed = parseAiVisualizerColor(m[key]);
+    if (parsed == null && m[key] != null) {
+      reject(key, AiRejectReason.unknownValue, m[key]);
+    }
+    return parsed ?? fallback;
+  }
+
+  // 只报调用方真给了、又认得出的颜色：没给的本来就是兜底色。
+  void lowContrast(String key) {
+    if (parseAiVisualizerColor(m[key]) != null) {
+      reject(key, AiRejectReason.lowContrast, m[key]);
+    }
+  }
+
+  Color background = color('backgroundColor', fallback.background);
   final double bgLum = background.computeLuminance();
   if (dark
       ? bgLum > kAiVisualizerDarkMaxBackgroundLuminance
       : bgLum < kAiVisualizerLightMinBackgroundLuminance) {
+    lowContrast('backgroundColor');
     background = fallback.background;
   }
-  Color text = parseAiVisualizerColor(m['primaryColor']) ?? fallback.text;
+  Color text = color('primaryColor', fallback.text);
   if (aiVisualizerContrast(text, background) < kAiVisualizerMinTextContrast) {
+    lowContrast('primaryColor');
     text =
         aiVisualizerContrast(fallback.text, background) >=
             kAiVisualizerMinTextContrast
@@ -326,15 +348,16 @@ AiVisualizerThemeVariant _sanitizeVariant(
               ? const Color(0xFF000000)
               : const Color(0xFFFFFFFF));
   }
-  Color secondary =
-      parseAiVisualizerColor(m['secondaryColor']) ?? fallback.secondary;
+  Color secondary = color('secondaryColor', fallback.secondary);
   if (aiVisualizerContrast(secondary, background) <
       kAiVisualizerMinSecondaryContrast) {
+    lowContrast('secondaryColor');
     secondary = _opaque(Color.lerp(background, text, 0.75)!);
   }
-  Color accent = parseAiVisualizerColor(m['accentColor']) ?? fallback.accent;
+  Color accent = color('accentColor', fallback.accent);
   if (aiVisualizerContrast(accent, background) <
       kAiVisualizerMinAccentContrast) {
+    lowContrast('accentColor');
     accent =
         aiVisualizerContrast(fallback.accent, background) >=
             kAiVisualizerMinAccentContrast
@@ -344,10 +367,20 @@ AiVisualizerThemeVariant _sanitizeVariant(
   final LinkedHashMap<String, Color> words = LinkedHashMap<String, Color>();
   final Set<String> seen = <String>{};
   final Object? rawWords = m['wordColors'];
+  if (rawWords != null && rawWords is! List) {
+    reject('wordColors', AiRejectReason.wrongType, rawWords);
+  }
   if (rawWords is List) {
-    for (final Object? entry in rawWords) {
-      if (words.length >= kAiVisualizerMaxWordColors) break;
-      if (entry is! Map) continue;
+    for (final (int i, Object? entry) in rawWords.indexed) {
+      final String key = 'wordColors[$i]';
+      if (words.length >= kAiVisualizerMaxWordColors) {
+        reject(key, AiRejectReason.tooMany, entry);
+        break;
+      }
+      if (entry is! Map) {
+        reject(key, AiRejectReason.wrongType, entry);
+        continue;
+      }
       final Object? rawWord = entry['word'];
       final String? word = source == null
           ? (rawWord is String && rawWord.trim().isNotEmpty
@@ -358,9 +391,20 @@ AiVisualizerThemeVariant _sanitizeVariant(
               source: source,
               sourceWords: sourceWords,
             );
-      if (word == null || !seen.add(word.toLowerCase())) continue;
+      if (word == null) {
+        reject('$key.word', AiRejectReason.notInSource, rawWord);
+        continue;
+      }
+      if (!seen.add(word.toLowerCase())) {
+        reject('$key.word', AiRejectReason.duplicate, rawWord);
+        continue;
+      }
+      final Color? wordColor = parseAiVisualizerColor(entry['color']);
+      if (wordColor == null) {
+        reject('$key.color', AiRejectReason.unknownValue, entry['color']);
+      }
       // folia：词色认不出时用本套的强调色。
-      words[word] = parseAiVisualizerColor(entry['color']) ?? accent;
+      words[word] = wordColor ?? accent;
     }
   }
   return AiVisualizerThemeVariant(
@@ -394,10 +438,13 @@ bool _hasAnyColor(Object? raw) =>
 /// 纯音乐时是歌名）；给了就要求每个关键词都在里面出现。一个能用的颜色都没有（模型答非所问）
 /// 返回 null——那不是「生成了一份兜底主题」，是失败。
 ///
+/// 没采用的值与原因记进 [rejected]（给了才记）。
+///
 /// 也接受没分明暗的单套回复（老格式 / 小模型偷懒）：两种模式共用它，再各自按亮度约束修正。
 AiMusicVisualizerTheme? sanitizeAiMusicVisualizerTheme(
   Map<Object?, Object?> decoded, {
   String? source,
+  List<AiRejectedValue>? rejected,
 }) {
   final bool dual = decoded['light'] is Map || decoded['dark'] is Map;
   final Object? rawLight = dual ? decoded['light'] : decoded;
@@ -414,6 +461,41 @@ AiMusicVisualizerTheme? sanitizeAiMusicVisualizerTheme(
       decoded[key] ??
       (rawDark is Map ? rawDark[key] : null) ??
       (rawLight is Map ? rawLight[key] : null);
+  if (rejected != null) {
+    void known(String key, Iterable<String> values) {
+      final Object? given = pick(key);
+      if (given != null && !values.contains(given)) {
+        rejected.add(AiRejectedValue(key, AiRejectReason.unknownValue, given));
+      }
+    }
+
+    known('animationIntensity', <String>[
+      for (final LyricVisualizerIntensity v in LyricVisualizerIntensity.values)
+        v.prefValue,
+    ]);
+    known('fontStyle', <String>[
+      for (final AiVisualizerFontStyle v in AiVisualizerFontStyle.values)
+        v.wire,
+    ]);
+    final Object? icons = pick('lyricsIcons');
+    if (icons is List) {
+      for (final (int i, Object? icon) in icons.indexed) {
+        if (LyricVisualizerThemeIcon.fromName(icon) == null) {
+          rejected.add(
+            AiRejectedValue(
+              'lyricsIcons[$i]',
+              AiRejectReason.unknownValue,
+              icon,
+            ),
+          );
+        }
+      }
+    } else if (icons != null) {
+      rejected.add(
+        AiRejectedValue('lyricsIcons', AiRejectReason.wrongType, icons),
+      );
+    }
+  }
   return AiMusicVisualizerTheme(
     light: _sanitizeVariant(
       rawLight,
@@ -421,6 +503,8 @@ AiMusicVisualizerTheme? sanitizeAiMusicVisualizerTheme(
       dark: false,
       source: source,
       sourceWords: sourceWords,
+      path: dual ? 'light' : '',
+      rejected: rejected,
     ),
     dark: _sanitizeVariant(
       rawDark,
@@ -428,6 +512,8 @@ AiMusicVisualizerTheme? sanitizeAiMusicVisualizerTheme(
       dark: true,
       source: source,
       sourceWords: sourceWords,
+      path: dual ? 'dark' : '',
+      rejected: rejected,
     ),
     intensity: LyricVisualizerIntensity.fromWire(pick('animationIntensity')),
     fontStyle: AiVisualizerFontStyle.fromWire(pick('fontStyle')),

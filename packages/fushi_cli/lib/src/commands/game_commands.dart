@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:args/args.dart';
 
+import 'package:fushi_cli/src/commands/ctl_json_input.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/game_hook_code_commands.dart';
 import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
@@ -1108,37 +1108,17 @@ String _renderFavorite(Object? data) => data is Map
 
 // textproc
 
-void _configureTextProc(ArgParser parser) {
-  parser
-    ..addOption('set-file', help: '从 JSON 文件读入步骤数组并保存')
-    ..addOption('set-json', help: '直接给 JSON 步骤数组并保存（[] = 清空）');
-}
+void _configureTextProc(ArgParser parser) => addJsonInputOptions(
+  parser,
+  fileHelp: '从 JSON 文件读入步骤数组并保存',
+  jsonHelp: '直接给 JSON 步骤数组并保存（[] = 清空）',
+);
 
 CtlRequestSpec _buildTextProc(CtlCommandContext context) {
-  final String? file = context.option('set-file');
-  final String? json = context.option('set-json');
-  if (file != null && json != null) {
-    throw const CtlUsageError('--set-file 与 --set-json 二选一');
-  }
-  if (file == null && json == null) {
+  final ({Object? value})? input = readJsonInput(context);
+  if (input == null)
     return const CtlRequestSpec.get('/api/admin/game/textproc');
-  }
-  final String text;
-  if (file != null) {
-    try {
-      text = File(ctlAbsolutePath(file)).readAsStringSync();
-    } on FileSystemException catch (e) {
-      throw CtlUsageError('读不了 $file：${e.message}');
-    }
-  } else {
-    text = json!;
-  }
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(text);
-  } on FormatException catch (e) {
-    throw CtlUsageError('文本处理管线不是合法 JSON：${e.message}');
-  }
+  final Object? decoded = input.value;
   if (decoded is! List) throw const CtlUsageError('文本处理管线必须是 JSON 数组');
   return CtlRequestSpec.put(
     '/api/admin/game/textproc',
