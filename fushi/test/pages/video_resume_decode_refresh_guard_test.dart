@@ -1,10 +1,9 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 
-import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
+import 'video_lifecycle_source.dart';
 
 /// 解码链刷新原语所在文件（不在视频页 part 语料里，守卫单独读它）。
 const String kVideoPlayerControllerPath =
@@ -94,121 +93,106 @@ void main() {
   });
 
   group('BUG-1863 调用点契约', () {
-    final String src = readVideoFushiSource();
-    final String code = maskCommentsAndScriptLines(src);
-
-    String region(String startSig, String endSig) {
-      final int start = src.indexOf(startSig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-      final int end = src.indexOf(endSig, start + startSig.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: 'missing $endSig after $startSig',
-      );
-      return code.substring(start, end);
-    }
+    final VideoLifecycleSource page = VideoLifecycleSource();
 
     test('只有 paused / hidden 置「真进过后台」标记，inactive 不置', () {
-      final String body = region(
-        'void didChangeAppLifecycleState(AppLifecycleState state) {',
-        'Future<void> _flushAllForProcessExit() async {',
-      );
-      final int inactive = body.indexOf('case AppLifecycleState.inactive:');
-      final int paused = body.indexOf('case AppLifecycleState.paused:');
-      final int resumed = body.indexOf('case AppLifecycleState.resumed:');
-      expect(inactive, greaterThanOrEqualTo(0));
-      expect(paused, greaterThan(inactive));
-      expect(resumed, greaterThan(paused));
-      // 标记只能出现在 paused/hidden 这一段里：落进 inactive 段就等于「通知栏下拉一下
-      // 也要 seek」，落在 resumed 段之后就永远不会被置真。
-      expect(
-        body.substring(inactive, paused).contains('_enteredRealBackground'),
-        isFalse,
-        reason: 'inactive 期间 app 仍持有解码器，不该记「进过后台」（BUG-1863）',
-      );
-      expect(
-        body
-            .substring(paused, resumed)
-            .contains('_enteredRealBackground = true'),
-        isTrue,
-        reason: '真后台（paused / hidden）必须记下标记，否则回前台无从判断（BUG-1863）',
-      );
+      for (final String state in <String>['paused', 'hidden']) {
+        expect(
+          page
+              .branch(state)
+              .any(
+                (Statement s) =>
+                    sameCode(s.toSource(), '_enteredRealBackground = true;'),
+              ),
+          isTrue,
+          reason: state,
+        );
+      }
+      for (final String state in <String>['inactive', 'resumed', 'detached']) {
+        for (final Statement s in page.branch(state)) {
+          expect(
+            identifiersIn(s),
+            isNot(contains('_enteredRealBackground')),
+            reason: state,
+          );
+        }
+      }
     });
 
     test('resumed 分支调用解码链刷新', () {
-      final String body = region(
-        'case AppLifecycleState.resumed:',
-        'case AppLifecycleState.detached:',
-      );
       expect(
-        body.contains('_refreshDecodeAfterResumeIfNeeded()'),
+        page
+            .branch('resumed')
+            .any(
+              (Statement s) => sameCode(
+                s.toSource(),
+                '_refreshDecodeAfterResumeIfNeeded();',
+              ),
+            ),
         isTrue,
-        reason: '回前台必须走一次刷新判断（BUG-1863）',
       );
     });
 
     test('标记无条件清除，不会攒到下一次 resume', () {
-      final String body = region(
-        'void _refreshDecodeAfterResumeIfNeeded() {',
-        'Future<void> _flushAllForProcessExit() async {',
+      final BlockFunctionBody refresh =
+          page.body('_refreshDecodeAfterResumeIfNeeded') as BlockFunctionBody;
+      final List<Statement> steps = refresh.block.statements;
+      final int read = steps.indexWhere(
+        (Statement s) => sameCode(
+          s.toSource(),
+          'final bool wasBackgrounded = _enteredRealBackground;',
+        ),
       );
-      final int read = body.indexOf('final bool wasBackgrounded =');
-      final int clear = body.indexOf('_enteredRealBackground = false');
-      expect(read, greaterThanOrEqualTo(0), reason: '必须先取快照再清');
+      final int clear = steps.indexWhere(
+        (Statement s) =>
+            sameCode(s.toSource(), '_enteredRealBackground = false;'),
+      );
+      expect(read, isNonNegative);
       expect(clear, greaterThan(read));
-      // 清除必须在任何 return 之前：若被塞进「判据成立」分支里，某次不满足条件的 resume
-      // 会把标记留到下一次 resume，变成「某次切窗后莫名 seek 一下」。
-      final int firstReturn = body.indexOf('return');
       expect(
-        firstReturn,
-        greaterThan(clear),
-        reason: '标记要在第一个 return 之前就清掉（BUG-1863）',
+        steps[clear].end,
+        lessThan(nodesOf<ReturnStatement>(refresh).first.offset),
+        reason: '标记必须在任何提前返回之前清除（BUG-1863）',
       );
       expect(
-        body.contains('controller.refreshDecodeAfterResume()'),
-        isTrue,
-        reason: '判据成立时必须真调刷新',
-      );
-    });
-
-    test('刷新不走用户 seek 链路', () {
-      // seekMs 是「用户改变了播放位置」：会清主动跳转快照、作废「只播这一句就停」、
-      // 触发字幕权威重算。解码链刷新的播放位置根本没变，套那套副作用是错的。
-      // 断言落在 controller 文件（不在视频页语料里），同样先掩注释再切。
-      final String controllerSrc = File(
-        kVideoPlayerControllerPath,
-      ).readAsStringSync();
-      final String controllerCode = maskCommentsAndScriptLines(
-        controllerSrc.replaceAll('\r\n', '\n'),
-      );
-      const String sig = 'Future<void> refreshDecodeAfterResume() async {';
-      final int start = controllerCode.indexOf(sig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $sig');
-      final int end = controllerCode.indexOf('bool get isBuffering', start);
-      expect(end, greaterThan(start), reason: 'missing isBuffering after $sig');
-      final String body = controllerCode.substring(start, end);
-      expect(
-        body.contains('seekMs('),
-        isFalse,
-        reason: '刷新只是把播放头 seek 回原地，不该带用户 seek 的副作用（BUG-1863）',
-      );
-      // 「当前位置」现读 libmpv `time-pos`，不用可能陈旧的事件缓存（c32 video-36d；
-      // 行为测试在 test/media/video/video_player_controller_handles_test.dart）。
-      expect(
-        body.contains('await player.seek(target)') &&
-            body.contains('_livePlaybackPosition(player)') &&
-            body.contains("_getMpvProperty('time-pos')"),
-        isTrue,
-        reason: '刷新必须 seek 到当前位置本身（BUG-1863），且位置现读 time-pos',
+        countExpressions(refresh, 'controller.refreshDecodeAfterResume()'),
+        greaterThan(0),
       );
     });
 
     test('刷新判据不在页面里被重新实现一遍', () {
       expect(
-        code.contains('VideoPlayerController.shouldRefreshDecodeOnResume('),
-        isTrue,
-        reason: '判据是 controller 上的纯函数（可单测），页面不得另写一份（BUG-1863）',
+        page.body('_refreshDecodeAfterResumeIfNeeded').toSource(),
+        contains('VideoPlayerController.shouldRefreshDecodeOnResume('),
+      );
+    });
+
+    test('刷新不走用户 seek 链路', () {
+      final DartSource controller = DartSource.file(kVideoPlayerControllerPath);
+      FunctionBody body(String name) =>
+          controller.body(name, owner: 'VideoPlayerController');
+      final FunctionBody refresh = body('refreshDecodeAfterResume');
+      final FunctionBody position = body('_livePlaybackPosition');
+      for (final FunctionBody step in <FunctionBody>[
+        refresh,
+        position,
+        body('suspendVideoForBackground'),
+        body('resumeVideoAfterBackground'),
+      ]) {
+        expect(
+          callsNamed(step, 'seekMs'),
+          isEmpty,
+          reason: '解码刷新不得触发用户 seek 的副作用（BUG-1863）',
+        );
+      }
+      expect(
+        variableInitializerIn(refresh, 'target').toSource(),
+        'await _livePlaybackPosition(player)',
+      );
+      expect(hasStatement(refresh, 'await player.seek(target);'), isTrue);
+      expect(
+        countExpressions(position, "_getMpvProperty('time-pos')"),
+        greaterThan(0),
       );
     });
   });
