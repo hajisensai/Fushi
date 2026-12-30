@@ -107,6 +107,33 @@ void main() {
     expect(s.claimTrial('next', nowUs: later), isTrue);
   });
 
+  test('a trial whose scheduler is gone is let go at once; one whose '
+      'scheduler runs, or that names none, stands (BUG-6929)', () {
+    final SchedRemoteNodeState s = SchedRemoteNodeState();
+    s.noteInfra('machine', job: 'a', nowUs: 0, startedUs: 0, machine: true);
+    final int end = s.quarantineUntilUs;
+    const String issuer = 'grant-18940xab12.alive';
+    final String by = schedTrialClaim('/h/sched:s1/j1 on r1#1', issuer: issuer);
+    expect(schedTrialIssuer(by), issuer);
+    expect(s.claimTrial(by, nowUs: end), isTrue);
+    expect(s.dropDeadTrial((_) => true, nowUs: end), isFalse);
+    expect(s.quarantineAt(end)?.state, SchedQuarantineState.trialOut);
+    final List<String> asked = <String>[];
+    bool gone(String name) {
+      asked.add(name);
+      return false;
+    }
+
+    expect(s.dropDeadTrial(gone, nowUs: end), isTrue);
+    expect(asked, <String>[issuer]);
+    expect(s.quarantineAt(end)?.state, SchedQuarantineState.trialOpen);
+    expect(s.quarantineLevel, 1, reason: 'still on trial, not cleared');
+    // An older scheduler's claim names no file: only its time ends it.
+    expect(s.claimTrial('/h/sched:s2/j1 on r1#1', nowUs: end), isTrue);
+    expect(s.dropDeadTrial(gone, nowUs: end), isFalse);
+    expect(s.quarantineAt(end)?.state, SchedQuarantineState.trialOut);
+  });
+
   // BUG-6497: what a batch showed the node to lack stands a day, in the
   // health record older schedulers never rewrite.
   test('a lack a batch showed is kept with the node\'s health for a day', () {
