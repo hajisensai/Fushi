@@ -1023,6 +1023,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onToggleStatsTimer: _studyClock.toggleManualPause,
       onSpeedPanel: (LyricsMenuAnchor anchor) =>
           unawaited(_showLyricsSpeedPanel(ctrl, anchor)),
+      onVolumePanel: (LyricsMenuAnchor anchor) =>
+          unawaited(_showAudiobookVolume(ctrl, anchor.context)),
       // 音画同步面板：整本偏移，与设置 › 有声书「音画同步」同一个偏好（反馈
       // G5xYgLcp4p：不必离开歌词模式去设置调）。
       onAvSyncPanel: (LyricsMenuAnchor anchor) =>
@@ -1228,6 +1230,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           onPressed: _jumpHistory.isEmpty
               ? null
               : () => unawaited(_openJumpHistoryPanel()),
+        );
+      case LyricsControlItem.volume:
+        return ReaderHeaderAction(
+          icon: icon,
+          label: label,
+          onPressed: () =>
+              unawaited(_showAudiobookVolume(ctrl, anchor.context)),
         );
       case LyricsControlItem.avSync:
         return ReaderHeaderAction(

@@ -2320,7 +2320,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             // 底栏槽位里的按钮并进播放条右端（播放条在场时底栏只有这一条），
             // 状态读数仍在最右——它单独走 trailingStatus，拿到条尾真实剩余宽度
             // 按实测宽度降级 / 缩放，不进按钮那段横向滚动容器（那里宽度无界）。
-            trailing: _buildAudiobookBarTrailing(),
+            trailing: _buildAudiobookBarTrailing(ctrl),
             trailingStatus: _playbackStatusInline
                 ? _buildBarStatusText()
                 : null,
@@ -2353,7 +2353,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 播放条右端：右槽的全部按钮，以及左 / 中槽里除传输键之外的（传输键在条上有自己的
   /// 位置，见 [AudiobookPlayBar.leading]；其余的放不下时在这里横滚）。
-  Widget? _buildAudiobookBarTrailing() {
+  Widget _buildAudiobookBarTrailing(AudiobookPlayerController ctrl) {
     final List<Widget> buttons = <Widget>[
       for (final ReaderControlSlot slot in ReaderControlSlot.values)
         if (slot.isBottom)
@@ -2376,9 +2376,43 @@ extension _ReaderChrome on _ReaderFushiPageState {
             onPressed: () => unawaited(_openTtsVoiceQuickSwitch()),
           ),
         ),
+      Builder(
+        builder: (BuildContext anchor) =>
+            _readerControlButton(_volumeAction(ctrl, anchor)),
+      ),
     ];
-    if (buttons.isEmpty) return null;
     return Row(mainAxisSize: MainAxisSize.min, children: buttons);
+  }
+
+  ReaderHeaderAction _volumeAction(
+    AudiobookPlayerController ctrl,
+    BuildContext anchor,
+  ) => ReaderHeaderAction(
+    key: const ValueKey<String>('fushi_play_bar_volume'),
+    icon: ctrl.volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
+    label: t.audio_volume,
+    tooltip: '${t.audio_volume} ${AudiobookVolumeSlider.format(ctrl.volume)}',
+    onPressed: () => unawaited(_showAudiobookVolume(ctrl, anchor)),
+  );
+
+  Future<void> _showAudiobookVolume(
+    AudiobookPlayerController ctrl,
+    BuildContext anchor,
+  ) async {
+    if (!mounted || !anchor.mounted) return;
+    await _studyClock.whilePaused(
+      () => showLyricsAnchoredPanel(
+        anchorContext: anchor,
+        builder: (BuildContext context) => ListenableBuilder(
+          listenable: ctrl,
+          builder: (BuildContext context, Widget? child) =>
+              AudiobookVolumePanel(
+                volume: ctrl.volume,
+                onChanged: (double value) => unawaited(ctrl.setVolume(value)),
+              ),
+        ),
+      ),
+    );
   }
 
   /// 悬浮球的阅读器场景按钮（docs/specs/2026-09-28-floating-ball.md）：按钮布局
@@ -3636,19 +3670,26 @@ extension _ReaderChrome on _ReaderFushiPageState {
             onOpenPanel: () =>
                 unawaited(_showAppearanceSheet(initialSubPage: 'audiobook')),
           );
-    final Widget? toolbar = hasDock
-        ? FushiFloatingToolbar(
-            key: const ValueKey<String>('fushi_reader_floating_dock'),
-            // 纯图标的 M3E 悬浮工具栏：按钮等距排开，不画组间竖分隔线（几颗
-            // 各自成组的单按钮之间插分隔只会把一条短胶囊切碎）。
-            groups: <List<FushiToolbarItem>>[
-              <FushiToolbarItem>[
-                for (final List<FushiToolbarItem> g in dock) ...g,
-              ],
-            ],
-            colors: colors,
-          )
-        : null;
+    Widget buildDock(BuildContext anchor) => FushiFloatingToolbar(
+      key: const ValueKey<String>('fushi_reader_floating_dock'),
+      // 纯图标的 M3E 悬浮工具栏：按钮等距排开，不画组间竖分隔线（几颗
+      // 各自成组的单按钮之间插分隔只会把一条短胶囊切碎）。
+      groups: <List<FushiToolbarItem>>[
+        <FushiToolbarItem>[
+          for (final List<FushiToolbarItem> g in dock) ...g,
+          if (ctrl != null) _toolbarItem(_volumeAction(ctrl, anchor)),
+        ],
+      ],
+      colors: colors,
+    );
+    final Widget? toolbar = !hasDock
+        ? null
+        : ctrl == null
+        ? buildDock(context)
+        : ListenableBuilder(
+            listenable: ctrl,
+            builder: (BuildContext anchor, Widget? child) => buildDock(anchor),
+          );
     final Widget body;
     if (mini != null && toolbar != null) {
       body = Column(
