@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
+import 'package:fushi/src/sync/sync_transient_error.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:xml/xml.dart';
@@ -214,6 +215,10 @@ class WebDavOps implements DavPathOps {
     void Function()? onConnectivityError,
     SyncAuthFailureKind unauthorizedKind = SyncAuthFailureKind.credentials,
     Duration? requestTimeout,
+    int? transientRetryMaxAttempts,
+    Duration transientRetryBackoff = kSyncTransientRetryBackoff,
+    SyncRetrySleep? retrySleep,
+    DateTime Function()? clock,
   }) : _baseUrl = baseUrl,
        _requestTimeout = requestTimeout,
        _connectionTimeout =
@@ -223,6 +228,14 @@ class WebDavOps implements DavPathOps {
        _pinnedFingerprint = pinnedFingerprint,
        _onConnectivityError = onConnectivityError,
        _unauthorizedKind = unauthorizedKind,
+       // 互联故障切换模式（带 onConnectivityError）走候选地址轮询，不在死地址上
+       // 原地重试；普通云 WebDAV 默认启用有界瞬时重试（BUG-2169）。
+       _transientRetryMaxAttempts =
+           transientRetryMaxAttempts ??
+           (onConnectivityError != null ? 1 : kSyncTransientMaxAttempts),
+       _transientRetryBackoff = transientRetryBackoff,
+       _retrySleep = retrySleep,
+       _clock = clock,
        // 用户名和密码都空 = 匿名 / 无鉴权 WebDAV：根本不带 Authorization 头，
        // 而不是发 `Basic base64(':')`（很多匿名服务器仍会因此回 401）。任一凭据
        // 非空时行为完全不变（BUG-1016）。
@@ -233,6 +246,10 @@ class WebDavOps implements DavPathOps {
   final String _baseUrl;
   final String? _authHeader;
   final Duration _connectionTimeout;
+  final int _transientRetryMaxAttempts;
+  final Duration _transientRetryBackoff;
+  final SyncRetrySleep? _retrySleep;
+  final DateTime Function()? _clock;
 
   /// XVEF3huDTF：本类自有的小请求（PROPFIND / MKCOL / MOVE / JSON GET / PUT 字节 /
   /// HEAD / DELETE，请求体都在内存里、响应体 ≤ [maxJsonDownloadSize]）的单阶段封顶：
@@ -360,6 +377,31 @@ class WebDavOps implements DavPathOps {
   Future<void> _drain(HttpClientResponse response) =>
       _bounded(response.drain<void>());
 
+  /// 按本实例的瞬时重试配置执行一次幂等出站操作（BUG-2169）。
+  Future<T> runWithTransientRetry<T>(String context, Future<T> Function() op) =>
+      runSyncOutboundWithRetry<T>(
+        context,
+        op,
+        maxAttempts: _transientRetryMaxAttempts,
+        backoff: _transientRetryBackoff,
+        sleep: _retrySleep,
+      );
+
+  /// 响应状态码属于瞬时 HTTP 故障（408/429/500/502/503/504）时抛携带
+  /// `Retry-After` 的 [SyncTransientHttpError]，供 [runWithTransientRetry] 重试。
+  void throwIfTransientStatus(HttpClientResponse response, String context) {
+    if (isTransientSyncHttpStatus(response.statusCode)) {
+      throw SyncTransientHttpError(
+        '$context failed: HTTP ${response.statusCode}',
+        statusCode: response.statusCode,
+        retryAfter: parseSyncRetryAfter(
+          response.headers.value(HttpHeaders.retryAfterHeader),
+          clock: _clock,
+        ),
+      );
+    }
+  }
+
   Future<void> testConnection() async {
     try {
       final request = await buildRequest('PROPFIND', _baseUrl);
@@ -398,50 +440,64 @@ class WebDavOps implements DavPathOps {
 
   @override
   Future<void> ensureCollection(String path) async {
-    final checkReq = await buildRequest('PROPFIND', path);
-    checkReq.headers.set('Depth', '0');
-    checkReq.headers.set('Content-Type', 'application/xml; charset=utf-8');
-    checkReq.add(utf8.encode(propfindBody));
-    final checkResp = await closeRequest(checkReq);
-    await _drain(checkResp);
-    if (checkResp.statusCode == 207) return;
+    final bool exists = await runWithTransientRetry('PROPFIND $path', () async {
+      final checkReq = await buildRequest('PROPFIND', path);
+      checkReq.headers.set('Depth', '0');
+      checkReq.headers.set('Content-Type', 'application/xml; charset=utf-8');
+      checkReq.add(utf8.encode(propfindBody));
+      final checkResp = await closeRequest(checkReq);
+      await _drain(checkResp);
+      if (checkResp.statusCode == 207) return true;
+      throwIfTransientStatus(checkResp, 'PROPFIND $path');
+      return false;
+    });
+    if (exists) return;
 
-    final mkcolReq = await buildRequest('MKCOL', path);
-    final mkcolResp = await closeRequest(mkcolReq);
-    await _drain(mkcolResp);
-    if (mkcolResp.statusCode >= 400 && mkcolResp.statusCode != 405) {
-      throw SyncBackendError(
-        'Failed to create folder: ${mkcolResp.statusCode}',
-      );
-    }
+    await runWithTransientRetry('MKCOL $path', () async {
+      final mkcolReq = await buildRequest('MKCOL', path);
+      final mkcolResp = await closeRequest(mkcolReq);
+      await _drain(mkcolResp);
+      if (mkcolResp.statusCode == 405) return;
+      throwIfTransientStatus(mkcolResp, 'MKCOL $path');
+      if (mkcolResp.statusCode >= 400) {
+        throw SyncBackendError(
+          'Failed to create folder: ${mkcolResp.statusCode}',
+        );
+      }
+    });
   }
 
   /// PROPFIND depth-0 探测 collection 是否存在（207 = 在）。与 [ensureCollection]
-  /// 的探测同一形状：401/403 等非 207 状态一律按「不存在」处理，让调用方走
-  /// 创建/迁移路径时再由写操作抛出真实错误。
-  Future<bool> collectionExists(String path) async {
-    final request = await buildRequest('PROPFIND', path);
-    request.headers.set('Depth', '0');
-    request.headers.set('Content-Type', 'application/xml; charset=utf-8');
-    request.add(utf8.encode(propfindBody));
-    final response = await closeRequest(request);
-    await _drain(response);
-    return response.statusCode == 207;
-  }
+  /// 的探测同一形状：401/403/404 等非 207 永久状态一律按「不存在」处理，让调用方走
+  /// 创建/迁移路径时再由写操作抛出真实错误；瞬时网络/429/5xx 故障走有界重试。
+  Future<bool> collectionExists(String path) =>
+      runWithTransientRetry('PROPFIND $path', () async {
+        final request = await buildRequest('PROPFIND', path);
+        request.headers.set('Depth', '0');
+        request.headers.set('Content-Type', 'application/xml; charset=utf-8');
+        request.add(utf8.encode(propfindBody));
+        final response = await closeRequest(request);
+        await _drain(response);
+        if (response.statusCode == 207) return true;
+        throwIfTransientStatus(response, 'PROPFIND $path');
+        return false;
+      });
 
   /// WebDAV MOVE（RFC 4918）：把 [fromPath] 整树改名/移动到 [toPath]。
   /// `Overwrite: F`——目标已存在时服务端答 412，绝不覆盖既有数据。
   /// 成功为 201（Created）/ 204（No Content）；其余状态抛 [SyncBackendError]。
-  Future<void> movePath(String fromPath, String toPath) async {
-    final request = await buildRequest('MOVE', fromPath);
-    // 头里只能放 ASCII：按 URI 编码（请求行由 buildRequest 的 Uri.parse 编码），
-    // 地址含中日文目录时原样写入会被 dart:io 拒绝。
-    request.headers.set('Destination', Uri.parse(toPath).toString());
-    request.headers.set('Overwrite', 'F');
-    final response = await closeRequest(request);
-    await _drain(response);
-    checkStatus(response.statusCode, 'MOVE $fromPath -> $toPath');
-  }
+  Future<void> movePath(String fromPath, String toPath) =>
+      runWithTransientRetry('MOVE $fromPath -> $toPath', () async {
+        final request = await buildRequest('MOVE', fromPath);
+        // 头里只能放 ASCII：按 URI 编码（请求行由 buildRequest 的 Uri.parse 编码），
+        // 地址含中日文目录时原样写入会被 dart:io 拒绝。
+        request.headers.set('Destination', Uri.parse(toPath).toString());
+        request.headers.set('Overwrite', 'F');
+        final response = await closeRequest(request);
+        await _drain(response);
+        throwIfTransientStatus(response, 'MOVE $fromPath -> $toPath');
+        checkStatus(response.statusCode, 'MOVE $fromPath -> $toPath');
+      });
 
   @override
   Future<List<DavEntry>> propfindChildren(String path) =>
@@ -452,36 +508,50 @@ class WebDavOps implements DavPathOps {
   /// 回包里有哪些层级完全取决于服务器：很多 WebDAV 服务器拒绝或降级 `infinity`
   /// （RFC 4918 §9.1 允许 403 `propfind-finite-depth`），老版互联 host 更是把它当
   /// Depth 0。调用方必须先经能力协商确认服务器会完整回答，不能凭回包形状猜。
-  Future<List<DavEntry>> propfindDepth(String path, String depth) async {
-    final request = await buildRequest('PROPFIND', path);
-    request.headers.set('Depth', depth);
-    request.headers.set('Content-Type', 'application/xml; charset=utf-8');
-    request.add(utf8.encode(propfindBody));
-    final response = await closeRequest(request);
+  Future<List<DavEntry>> propfindDepth(String path, String depth) =>
+      runWithTransientRetry('PROPFIND $path', () async {
+        final request = await buildRequest('PROPFIND', path);
+        request.headers.set('Depth', depth);
+        request.headers.set('Content-Type', 'application/xml; charset=utf-8');
+        request.add(utf8.encode(propfindBody));
+        final response = await closeRequest(request);
 
-    if (response.statusCode == 401) {
-      throw SyncAuthError('Authentication failed', kind: _unauthorizedKind);
-    }
-    // BUG-1323：403 带上服务端原文。读响应体放在这条分支里而不是提前统一读——
-    // 401 的判定必须先于任何可能抛异常的流读取，否则一个畸形错误体就能把鉴权
-    // 失败盖成 FormatException。
-    if (response.statusCode == 403) {
-      checkStatus(
-        403,
-        'PROPFIND $path',
-        serverReason: await readSyncErrorBody(response),
-      );
-    }
+        if (response.statusCode == 401) {
+          await _drain(response);
+          throw SyncAuthError('Authentication failed', kind: _unauthorizedKind);
+        }
+        // BUG-1323：403 带上服务端原文。读响应体放在这条分支里而不是提前统一读——
+        // 401 的判定必须先于任何可能抛异常的流读取，否则一个畸形错误体就能把鉴权
+        // 失败盖成 FormatException。
+        if (response.statusCode == 403) {
+          checkStatus(
+            403,
+            'PROPFIND $path',
+            serverReason: await readSyncErrorBody(response),
+          );
+        }
+        if (response.statusCode == 404) {
+          await _drain(response);
+          throw SyncNotFoundError('PROPFIND failed: 404');
+        }
+        if (isTransientSyncHttpStatus(response.statusCode)) {
+          await _drain(response);
+          throw SyncTransientHttpError(
+            'PROPFIND failed: ${response.statusCode}',
+            statusCode: response.statusCode,
+            retryAfter: parseSyncRetryAfter(
+              response.headers.value(HttpHeaders.retryAfterHeader),
+              clock: _clock,
+            ),
+          );
+        }
 
-    final body = await _bounded(response.transform(utf8.decoder).join());
-    if (response.statusCode != 207) {
-      throw SyncBackendError(
-        'PROPFIND failed: ${response.statusCode}',
-        isRetryable: response.statusCode == 404,
-      );
-    }
-    return parsePropfindResponse(body, path);
-  }
+        final body = await _bounded(response.transform(utf8.decoder).join());
+        if (response.statusCode != 207) {
+          throw SyncBackendError('PROPFIND failed: ${response.statusCode}');
+        }
+        return parsePropfindResponse(body, path);
+      });
 
   /// 解析 PROPFIND 的 207 multistatus。
   ///
@@ -674,24 +744,26 @@ class WebDavOps implements DavPathOps {
   );
 
   /// GET [fileId] 的整份响应体（原样字节），超过 [maxBytes] 即中止并抛错。
-  Future<Uint8List> downloadBytes(
-    String fileId, {
-    required int maxBytes,
-  }) async {
-    final request = await buildRequest('GET', fileId);
-    final response = await closeRequest(request);
-    checkStatus(response.statusCode, 'GET $fileId');
-    final BytesBuilder builder = BytesBuilder(copy: false);
-    await _bounded(() async {
-      await for (final List<int> chunk in response) {
-        builder.add(chunk);
-        if (builder.length > maxBytes) {
-          throw SyncBackendError('GET $fileId failed: response too large');
+  Future<Uint8List> downloadBytes(String fileId, {required int maxBytes}) =>
+      runWithTransientRetry('GET $fileId', () async {
+        final request = await buildRequest('GET', fileId);
+        final response = await closeRequest(request);
+        if (response.statusCode >= 400) {
+          await _drain(response);
+          throwIfTransientStatus(response, 'GET $fileId');
+          checkStatus(response.statusCode, 'GET $fileId');
         }
-      }
-    }());
-    return builder.takeBytes();
-  }
+        final BytesBuilder builder = BytesBuilder(copy: false);
+        await _bounded(() async {
+          await for (final List<int> chunk in response) {
+            builder.add(chunk);
+            if (builder.length > maxBytes) {
+              throw SyncBackendError('GET $fileId failed: response too large');
+            }
+          }
+        }());
+        return builder.takeBytes();
+      });
 
   /// 按 `Range` 读 [url] 的 `[start, end]` 闭区间（[end] 为 null = 到文件尾）。
   ///
@@ -713,62 +785,67 @@ class WebDavOps implements DavPathOps {
     if (start < 0 || (end != null && end < start)) {
       throw ArgumentError('invalid range [$start, $end]');
     }
-    final HttpClientRequest request = await buildRequest('GET', url);
-    request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-${end ?? ''}');
-    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    final HttpClientResponse response = await closeRequest(request);
-    final int status = response.statusCode;
-    final String? type = response.headers.value(HttpHeaders.contentTypeHeader);
-    if (status == HttpStatus.partialContent) {
-      final ({int start, int end, int? total})? range = parseContentRange(
-        response.headers.value(HttpHeaders.contentRangeHeader),
+    return runWithTransientRetry('GET $url', () async {
+      final HttpClientRequest request = await buildRequest('GET', url);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-${end ?? ''}');
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      final HttpClientResponse response = await closeRequest(request);
+      final int status = response.statusCode;
+      final String? type = response.headers.value(
+        HttpHeaders.contentTypeHeader,
       );
-      if (range == null) {
-        await _cancelBody(response);
-        throw SyncBackendError(
-          'GET $url failed: HTTP 206 without a parsable Content-Range',
+      if (status == HttpStatus.partialContent) {
+        final ({int start, int end, int? total})? range = parseContentRange(
+          response.headers.value(HttpHeaders.contentRangeHeader),
         );
-      }
-      return SyncAssetRange(
-        start: range.start,
-        end: range.end,
-        totalBytes: range.total ?? range.end + 1,
-        contentType: type,
-        bytes: response,
-      );
-    }
-    if (status == HttpStatus.ok) {
-      final int total = response.contentLength;
-      if (start == 0 && end == null && total > 0) {
+        if (range == null) {
+          await _cancelBody(response);
+          throw SyncBackendError(
+            'GET $url failed: HTTP 206 without a parsable Content-Range',
+          );
+        }
         return SyncAssetRange(
-          start: 0,
-          end: total - 1,
-          totalBytes: total,
+          start: range.start,
+          end: range.end,
+          totalBytes: range.total ?? range.end + 1,
           contentType: type,
           bytes: response,
         );
       }
-      await _cancelBody(response);
-      if (total == 0) throw const SyncAssetRangeNotSatisfiable(0);
-      if (start == 0 && end == null) {
-        // 整文件请求、但没报长度（chunked）：交不出总长。
-        throw SyncBackendError('GET $url failed: unknown length');
+      if (status == HttpStatus.ok) {
+        final int total = response.contentLength;
+        if (start == 0 && end == null && total > 0) {
+          return SyncAssetRange(
+            start: 0,
+            end: total - 1,
+            totalBytes: total,
+            contentType: type,
+            bytes: response,
+          );
+        }
+        await _cancelBody(response);
+        if (total == 0) throw const SyncAssetRangeNotSatisfiable(0);
+        if (start == 0 && end == null) {
+          // 整文件请求、但没报长度（chunked）：交不出总长。
+          throw SyncBackendError('GET $url failed: unknown length');
+        }
+        throw SyncAssetRangeUnsupported(
+          'GET $url: server ignored Range (HTTP 200)',
+        );
       }
-      throw SyncAssetRangeUnsupported(
-        'GET $url: server ignored Range (HTTP 200)',
-      );
-    }
-    if (status == HttpStatus.requestedRangeNotSatisfiable) {
+      if (status == HttpStatus.requestedRangeNotSatisfiable) {
+        await _drain(response);
+        throw SyncAssetRangeNotSatisfiable(
+          unsatisfiedRangeTotal(
+            response.headers.value(HttpHeaders.contentRangeHeader),
+          ),
+        );
+      }
       await _drain(response);
-      throw SyncAssetRangeNotSatisfiable(
-        unsatisfiedRangeTotal(
-          response.headers.value(HttpHeaders.contentRangeHeader),
-        ),
-      );
-    }
-    await _drain(response);
-    checkStatus(status, 'GET $url');
-    throw SyncBackendError('GET $url failed: unexpected HTTP $status');
+      throwIfTransientStatus(response, 'GET $url');
+      checkStatus(status, 'GET $url');
+      throw SyncBackendError('GET $url failed: unexpected HTTP $status');
+    });
   }
 
   /// 不读完就丢掉响应体：取消订阅让 [HttpClient] 断开这条连接，不把剩下的字节下完。
@@ -798,36 +875,42 @@ class WebDavOps implements DavPathOps {
       putBytes('$folderId${Uri.encodeComponent(fileName)}', bytes, contentType);
 
   @override
-  Future<void> putBytes(
-    String path,
-    List<int> bytes,
-    String contentType,
-  ) async {
-    final request = await buildRequest('PUT', path);
-    request.headers.set('Content-Type', contentType);
-    request.headers.set('Content-Length', '${bytes.length}');
-    request.add(bytes);
-    final response = await closeRequest(request);
-    await _drain(response);
-    checkStatus(response.statusCode, 'PUT $path');
-  }
+  Future<void> putBytes(String path, List<int> bytes, String contentType) =>
+      runWithTransientRetry('PUT $path', () async {
+        final request = await buildRequest('PUT', path);
+        request.headers.set('Content-Type', contentType);
+        request.headers.set('Content-Length', '${bytes.length}');
+        request.add(bytes);
+        final response = await closeRequest(request);
+        await _drain(response);
+        throwIfTransientStatus(response, 'PUT $path');
+        checkStatus(response.statusCode, 'PUT $path');
+      });
 
   @override
-  Future<bool> headFile(String path) async {
-    final request = await buildRequest('HEAD', path);
-    final response = await closeRequest(request);
-    await _drain(response);
-    return response.statusCode >= 200 && response.statusCode < 300;
-  }
+  Future<bool> headFile(String path) => runWithTransientRetry(
+    'HEAD $path',
+    () async {
+      final request = await buildRequest('HEAD', path);
+      final response = await closeRequest(request);
+      await _drain(response);
+      if (response.statusCode >= 200 && response.statusCode < 300) return true;
+      throwIfTransientStatus(response, 'HEAD $path');
+      return false;
+    },
+  );
 
-  Future<void> deleteFile(String path) async {
-    final request = await buildRequest('DELETE', path);
-    final response = await closeRequest(request);
-    await _drain(response);
-    if (response.statusCode >= 400 && response.statusCode != 404) {
-      throw SyncBackendError('DELETE failed: ${response.statusCode}');
-    }
-  }
+  Future<void> deleteFile(String path) =>
+      runWithTransientRetry('DELETE $path', () async {
+        final request = await buildRequest('DELETE', path);
+        final response = await closeRequest(request);
+        await _drain(response);
+        if (response.statusCode == 404) return;
+        throwIfTransientStatus(response, 'DELETE $path');
+        if (response.statusCode >= 400) {
+          throw SyncBackendError('DELETE failed: ${response.statusCode}');
+        }
+      });
 
   /// HTTP 状态码 → 同步层异常契约。webdav / interconnect / source_library 共用。
   ///
@@ -869,7 +952,7 @@ class WebDavOps implements DavPathOps {
       );
     }
     if (statusCode == 404) {
-      throw SyncNotFoundError('Not found: $context', isRetryable: true);
+      throw SyncNotFoundError('Not found: $context');
     }
     if (statusCode >= 400) {
       final String? detail = serverReason?.displayReason;
@@ -877,6 +960,7 @@ class WebDavOps implements DavPathOps {
         detail != null && detail.isNotEmpty
             ? '$context failed: HTTP $statusCode: $detail'
             : '$context failed: HTTP $statusCode',
+        isRetryable: isTransientSyncHttpStatus(statusCode),
       );
     }
   }

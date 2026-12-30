@@ -51,11 +51,18 @@ final class AudiobookPushDeferred extends AudiobookPushResult {
   final String reason;
 }
 
-/// 对端明确回了 HTTP 404（资源不存在）。是 [SyncBackendError] 的子类，既有按
-/// 基类捕获 / 重试的调用方行为不变；需要区分「不存在」的调用方按类型判断，
-/// 不要匹配 message 文本。
+/// 对端明确回了资源不存在（HTTP 404 或 Dropbox 409 `not_found`）。
+///
+/// 是 [SyncBackendError] 的子类，默认 `isRetryable: false`（BUG-2169：把「不存在」
+/// 与「瞬时网络/限流故障」拆成两个信号，避免不存在的路径在 `SyncManager` 里触发
+/// 无意义的清缓存重试）。需要区分「不存在」的调用方按类型判断，不要匹配 message
+/// 文本，也不要复用 `isRetryable`。
 class SyncNotFoundError extends SyncBackendError {
-  SyncNotFoundError(super.message, {super.isRetryable, this.statusCode = 404});
+  SyncNotFoundError(
+    super.message, {
+    super.isRetryable = false,
+    this.statusCode = 404,
+  });
   final int statusCode;
 }
 
