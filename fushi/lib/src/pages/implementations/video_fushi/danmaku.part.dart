@@ -185,25 +185,14 @@ extension _VideoDanmaku on _VideoFushiPageState {
     _rebuild(() => _applyDanmakuItems(const <VideoDanmakuItem>[]));
   }
 
-  Future<void> _setVideoDanmakuEnabled(bool value) async {
-    await appModel.prefsRepo.setVideoDanmakuEnabled(value);
-    if (!mounted) return;
-    if (value) {
-      unawaited(_loadDanmakuForVideo(_currentVideoPath));
-    } else {
-      _clearDanmakuForCurrentVideo();
-    }
-  }
+  /// 只写偏好：加载 / 清空由 [_syncDanmakuPrefs] 响应生效键统一做，手动开关与切配置
+  /// 走同一条路，不会各加载一遍。
+  Future<void> _setVideoDanmakuEnabled(bool value) =>
+      _prefs.setVideoDanmakuEnabled(value);
 
-  Future<void> _setVideoDanmakuOnlineEnabled(bool value) async {
-    await appModel.prefsRepo.setVideoDanmakuOnlineEnabled(value);
-    if (!mounted) return;
-    if (appModel.prefsRepo.videoDanmakuEnabled) {
-      unawaited(_loadDanmakuForVideo(_currentVideoPath));
-    } else {
-      _rebuild(() {});
-    }
-  }
+  /// 同 [_setVideoDanmakuEnabled]，只写偏好。
+  Future<void> _setVideoDanmakuOnlineEnabled(bool value) =>
+      _prefs.setVideoDanmakuOnlineEnabled(value);
 
   Future<void> _setVideoDanmakuMaxActive(int value) async {
     await appModel.prefsRepo.setVideoDanmakuMaxActive(value);
@@ -240,6 +229,15 @@ extension _VideoDanmaku on _VideoFushiPageState {
         _prefs.videoDanmakuBlockRulesText,
       );
       _applyDanmakuItems(_danmakuItems);
+    }
+    // 规则先更新，重新加载的弹幕才按新规则过滤。
+    if (keys.contains('video_danmaku_enabled') ||
+        keys.contains('video_danmaku_online_enabled')) {
+      if (_prefs.videoDanmakuEnabled) {
+        unawaited(_loadDanmakuForVideo(_currentVideoPath));
+      } else {
+        _clearDanmakuForCurrentVideo();
+      }
     }
   }
 

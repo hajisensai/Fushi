@@ -269,7 +269,7 @@ lib/src/pages/implementations/video_external_provider_settings_section.dart	9
 lib/src/pages/implementations/video_fushi/advanced_mining.part.dart	3
 lib/src/pages/implementations/video_fushi/clip_export.part.dart	4
 lib/src/pages/implementations/video_fushi/controller_lookup.part.dart	1
-lib/src/pages/implementations/video_fushi/danmaku.part.dart	9
+lib/src/pages/implementations/video_fushi/danmaku.part.dart	6
 lib/src/pages/implementations/video_fushi/disc_menu.part.dart	2
 lib/src/pages/implementations/video_fushi/episode.part.dart	2
 lib/src/pages/implementations/video_fushi/flicker_notice.part.dart	2

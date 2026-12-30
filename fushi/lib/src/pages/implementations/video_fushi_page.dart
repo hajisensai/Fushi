@@ -1677,6 +1677,9 @@ abstract class VideoFushiTestHooks {
 
   /// 走弹幕加载完成时的同一入口，供切配置测试检查原始数据是否按新规则重筛。
   void debugSetDanmakuItems(List<VideoDanmakuItem> items);
+
+  /// 不打开原生媒体，只把 [path] 记成当前视频（弹幕按它找同目录 sidecar）。
+  void debugSetCurrentVideoPath(String path);
   List<VideoDanmakuItem> get debugVisibleDanmakuItems;
   VideoFitMode get debugVideoFitMode;
 
@@ -2399,6 +2402,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   void debugSetDanmakuItems(List<VideoDanmakuItem> items) =>
       _applyDanmakuItems(items);
+
+  @override
+  void debugSetCurrentVideoPath(String path) => _currentVideoPath = path;
 
   @override
   List<VideoDanmakuItem> get debugVisibleDanmakuItems => _danmakuVisibleItems;

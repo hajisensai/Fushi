@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -166,6 +168,46 @@ void main() {
     expect(host.subtitleStyle().fontSize, 40);
     await host.onDanmakuStyleCommit!(const VideoDanmakuStyle(fontScale: 0.8));
     expect(host.danmakuStyle().fontScale, 0.8);
+
+    // 弹幕开关也跟配置走：从「关」切到「开」要把当前视频的弹幕真正加载出来，切回去清空；
+    // 面板上手动开关走同一条响应。
+    final Directory media = Directory.systemTemp.createTempSync(
+      'fushi_danmaku_switch_',
+    );
+    addTearDown(() => media.deleteSync(recursive: true));
+    File(
+      '${media.path}/movie.xml',
+    ).writeAsStringSync('<i><d p="0.2,1,25,16777215,0,0,0,0">sidecar</d></i>');
+    page.debugSetCurrentVideoPath('${media.path}/movie.mkv');
+    await prefs.setVideoDanmakuOnlineEnabled(false);
+    await repo.combos.writeSettings(other, <SettingKey, String?>{
+      for (final MapEntry<String, Object> e in <String, Object>{
+        'video_danmaku_enabled': true,
+        'video_danmaku_online_enabled': false,
+      }.entries)
+        SettingKey(ProfileKeys.categoryPref, e.key): PrefCodec.encode(e.value),
+    }, scope: ComboScope.mediaType);
+    Future<void> waitForSidecar() async {
+      for (int i = 0; i < 200 && page.debugVisibleDanmakuItems.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(page.debugVisibleDanmakuItems.single.text, 'sidecar');
+    }
+
+    expect(prefs.videoDanmakuEnabled, isFalse);
+    await select(other);
+    expect(prefs.videoDanmakuEnabled, isTrue);
+    await waitForSidecar();
+    await select(original);
+    expect(prefs.videoDanmakuEnabled, isFalse);
+    expect(page.debugVisibleDanmakuItems, isEmpty);
+    await host.onDanmakuEnabledChanged!(true);
+    await waitForSidecar();
+    await host.onDanmakuEnabledChanged!(false);
+    expect(page.debugVisibleDanmakuItems, isEmpty);
 
     // 只关闭视频页，保留宿主及其偏好仓库，再发一次偏好变化。
     open.value = false;
