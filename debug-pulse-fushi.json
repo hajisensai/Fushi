@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T21:02:22Z",
+ "generatedAt": "2026-12-30T22:02:19Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2c9b94216109bee8a0d47c6aa69becf793a83725",
-  "seq": 40833
+  "sha": "7b70b93928aee1904235430caaabe5ccc22691fd",
+  "seq": 40854
  },
  "builds": [
   {
@@ -232,9 +232,12 @@
   }
  ],
  "pending": {
-  "headSha": "2c9b94216109bee8a0d47c6aa69becf793a83725",
-  "headSeq": 40833,
+  "headSha": "7b70b93928aee1904235430caaabe5ccc22691fd",
+  "headSeq": 40854,
   "prs": [
+   6029,
+   6043,
+   6042,
    6041,
    6040,
    6038,
@@ -253,6 +256,14 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "7b70b93928aee1904235430caaabe5ccc22691fd",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 1a7efc1b3 [skip ci]"
+   },
+   {
+    "sha": "7cbe393f722749d23751d5d4db6e186df85b8d7e",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 1377b61d3 [skip ci]"
+   },
    {
     "sha": "2c9b94216109bee8a0d47c6aa69becf793a83725",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 535898cbd [skip ci]"
@@ -296,16 +307,16 @@
     "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012324"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740112"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012324"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740112"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012324"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52846740112"
    }
   }
  },
@@ -517,6 +528,15 @@
    "deletions": 59503,
    "labels": []
   },
+  "6029": {
+   "number": 6029,
+   "title": "fix(links): 关系网与「同一作品」显示歌曲、专辑封面（BUG-6921）",
+   "author": "W1ght",
+   "mergedAt": "2026-12-30T21:47:52Z",
+   "additions": 63,
+   "deletions": 8,
+   "labels": []
+  },
   "6030": {
    "number": 6030,
    "title": "调度器：本机过载、限等测试排队时也叫得来云机（BUG-6903，第 87 代）",
@@ -587,6 +607,24 @@
    "mergedAt": "2026-12-30T20:54:17Z",
    "additions": 12764,
    "deletions": 1977,
+   "labels": []
+  },
+  "6042": {
+   "number": 6042,
+   "title": "建链接登记：补上搬目录时保留用户链接的那一处",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T21:13:48Z",
+   "additions": 3,
+   "deletions": 0,
+   "labels": []
+  },
+  "6043": {
+   "number": 6043,
+   "title": "阅读器：贴边栏留位置、深色下的黑字看得见、书籍样式可盖过、目录滚动条",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T21:30:35Z",
+   "additions": 2241,
+   "deletions": 72,
    "labels": []
   }
  }
