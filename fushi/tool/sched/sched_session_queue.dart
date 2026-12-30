@@ -496,10 +496,11 @@ class SessionJob implements SchedJobHandle {
       bool pushed = true;
       String? trouble;
       try {
-        await box.publishTree(
+        await box.publishSnapshot(
           branch,
           tree,
           at: source.repoRoot,
+          whole: true,
           expect: '',
           within: timing.admit,
           stop: _stop.future,

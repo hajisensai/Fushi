@@ -815,11 +815,16 @@ class CloudBox {
   /// the push needs is seen to before it. A file only the base has may be
   /// missing: git would like it to pack against and does without, where in
   /// the clone it would download it first.
+  ///
+  /// [whole]: on top of nothing, for a branch that carries one snapshot and
+  /// goes away. [expect] as in [publishTree].
   Future<void> publishSnapshot(
     String branch,
     String tree, {
     required String at,
     required Duration within,
+    bool whole = false,
+    String? expect,
     Future<void>? stop,
     void Function(String step)? step,
     void Function()? heard,
@@ -850,11 +855,13 @@ class CloudBox {
       }
     }
 
-    final Map<String, String> all = await during(
-      'asking the mailbox which snapshots it has',
-      kCloudAskLimit,
-      (left) => _tips(within: left(), stop: stop),
-    );
+    final Map<String, String> all = whole
+        ? const <String, String>{}
+        : await during(
+            'asking the mailbox which snapshots it has',
+            kCloudAskLimit,
+            (left) => _tips(within: left(), stop: stop),
+          );
     final ({String objects, String? base}) from = await during(
       'looking for one of them here',
       kCloudBaseLimit,
@@ -903,6 +910,7 @@ class CloudBox {
       branch,
       tree,
       parent: from.base,
+      expect: expect,
       mayUploadGuest: mayUploadGuest,
       objects: from.objects,
       within: within,
