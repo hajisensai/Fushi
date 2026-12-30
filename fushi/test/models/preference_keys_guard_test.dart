@@ -292,6 +292,32 @@ class Repo {
     );
   });
 
+  test('扫描器自检：类型化键常量的 `.name` 解析成它的键名并查登记，变量的 `.name` 仍算不透明', () {
+    const String sample = r'''
+const PrefKey<bool> kW1qnTypedPref = PrefKey<bool>('w1qn_typed_unreg', defaultValue: false);
+class Keys {
+  static const PrefKey<int> member = const PrefKey<int>('w1qn_member_unreg', defaultValue: 0);
+}
+class Repo {
+  void a(Prefs p) => p.setPrefs(<String, Object>{
+    kW1qnTypedPref.name: true,
+    Keys.member.name: 1,
+  });
+  void b(Prefs p, PrefKey<bool> key) => p.setPref(key.name, true);
+}
+''';
+    final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
+      'lib/src/zz_probe.dart': maskComments(sample),
+    });
+    expect(scan.violations.keys.toSet(), <String>{
+      'w1qn_typed_unreg',
+      'w1qn_member_unreg',
+    });
+    expect(_ratchetDiff(scan.unresolved, const <String, int>{}).added, <String>[
+      "'lib/src/zz_probe.dart|Repo.b|key.name': 1, // 名单 0",
+    ]);
+  });
+
   test('扫描器自检：拆不出写死前后缀的动态键不放过（static final、裸实例字段、无字面量的键构造函数、字段作键的读）', () {
     const String sample = r'''
 class Repo {

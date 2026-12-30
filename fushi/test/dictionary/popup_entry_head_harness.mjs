@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { HARNESS_FONT_READY, HARNESS_FONT_STYLE } from './popup_harness_font.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -40,7 +41,7 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
   }));
   const dir = host === 'doc' ? popupDir : extDir;
   const css = read(path.join(dir, host === 'doc' ? 'popup.css' : 'content.css'));
-  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="light"><head><meta charset="utf-8">
+  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="light"><head><meta charset="utf-8">${HARNESS_FONT_STYLE}
 ${host === 'doc' ? `<style>:root{--background-color:#fff;--text-color:#222}${css}</style>` : ''}</head><body>
 ${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}
 <script>
@@ -73,7 +74,7 @@ ${setup}
 <script>
 window.lookupEntries = ${esc(JSON.stringify(data))};
 ${kanji ? "window.kanjiResults = [{ character: '暗', dictName: 'KANJIDIC2', onyomi: ['アン'], kunyomi: ['くら.い'], meanings: ['darkness'], stats: {}, tags: [] }];" : ''}
-window.renderPopup();
+${HARNESS_FONT_READY}.then(() => window.renderPopup());
 </script></body></html>`;
 }
 

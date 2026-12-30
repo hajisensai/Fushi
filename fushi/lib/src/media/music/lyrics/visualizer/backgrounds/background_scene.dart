@@ -36,7 +36,7 @@ abstract class LyricVisualizerBackgroundScene extends ChangeNotifier {
     double devicePixelRatio,
   );
 
-  /// 推进一帧（[tick.dt] 是墙钟步长，减弱动态效果时为 0）。
+  /// 推进一帧（[tick.dt] 是帧时间步长，减弱动态效果时为 0）。
   void advance(LyricVisualizerTick tick);
 
   void paint(Canvas canvas, Size size);
