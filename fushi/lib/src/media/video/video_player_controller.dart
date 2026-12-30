@@ -3931,6 +3931,9 @@ class VideoPlayerController extends ChangeNotifier
     // 偏好都没命中时按它挑最匹配的文本轨（中文先挑繁 / 简对上的）；空串 = 语言未知，
     // 退用音轨语言，再不行才取第一条文本轨（旧行为）。
     String subtitleLanguageTag = '',
+    // 同一集无感热恢复（如远端流中断后静默重载）：保留当前已加载的主/副字幕 cue、
+    // 双语拆分、手改覆盖、图形字幕时间表、章节与 A-B 循环，不重复清空/闪烁。
+    bool preserveSubtitlesForSameMedia = false,
   }) async {
     assert(
       (videoFile == null) != (mediaUri == null),
@@ -3946,8 +3949,11 @@ class VideoPlayerController extends ChangeNotifier
     _audioOutputRecovery.reset();
     // 换片：A-B 端点是旧片的时间轴，作废；有限次数循环数的是旧片那一句，连模式一起关
     // （只清次数会把「循环 N 次」变成无限循环）。无限循环模式与自动暂停是会话级开关，保留。
-    _resetAbLoop();
-    if (_loopRepeatsRemaining != null) setLoopCurrentCue(false);
+    // 同一集无感热恢复保持时间轴不变，保留 A-B 循环。
+    if (!preserveSubtitlesForSameMedia) {
+      _resetAbLoop();
+      if (_loopRepeatsRemaining != null) setLoopCurrentCue(false);
+    }
     // 上一片的外挂音轨判定作废（见 [externalAudioTrackFailed]）。
     _externalAudioNativeUri = null;
     _externalAudioTrackFailed = false;
@@ -4101,17 +4107,26 @@ class VideoPlayerController extends ChangeNotifier
     // TODO-1312：换片复位副字幕 cue 流（旧下标对新片失效；新集副字幕由页面
     // _restoreSecondarySubtitle 重挂）。在 setCues 之前复位，让 setCues 的单次
     // notify 已反映清空后的副字幕状态。
+    // 同一集无感热恢复（preserveSubtitlesForSameMedia）：只停旧容器的 libmpv 回流
+    // 订阅（新 open 会重建容器轨表，调用方随后重绑），保留已在内存中的主/副字幕 cue、
+    // 双语拆分、手改覆盖、图形字幕时间表与章节，避免闪烁与重复下载。
     _stopSecondaryPlayerDecodedText();
-    _resetSecondaryForNewLoad();
-    setCues(openBlurayMenu ? const <AudioCue>[] : cues);
-    _clearChaptersForNewLoad();
+    if (!preserveSubtitlesForSameMedia) {
+      _resetSecondaryForNewLoad();
+      setCues(openBlurayMenu ? const <AudioCue>[] : cues);
+      _clearChaptersForNewLoad();
+    } else {
+      _stopPlayerDecodedText();
+    }
     // 换片（复用 player）复位图形字幕标志：新片默认非图形轨，仅当下面
     // [renderGraphicStreamIndex] 触发的 [selectEmbeddedGraphicTrack] 成功才重新置 true。
     // 这样复用 player 时上一段视频的图形轨 `sub-delay` 不会残留到新片（BUG-301）。
     // 不依赖 setCues(空) 复位——空 cue 也可能是图形轨场景。
     _graphicSubtitleActive = false;
-    _resetGraphicTimingTables();
-    _graphicAnchorCue = null;
+    if (!preserveSubtitlesForSameMedia) {
+      _resetGraphicTimingTables();
+      _graphicAnchorCue = null;
+    }
     // 网络流图形字幕整轨抽取的输入（交给 native 之前的原始地址 + 同一份请求头）。
     _mediaUri = openBlurayMenu ? null : mediaUri;
     _mediaHttpHeaders = Map<String, String>.unmodifiable(httpHeaderFields);

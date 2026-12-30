@@ -446,6 +446,28 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
           },
           defaultValue: true,
         ),
+        // 常驻按钮多到词头行放不下时的去处。
+        SettingsSegmentedItem<bool>(
+          id: 'card_creation.popup_buttons.overflow',
+          title: t.popup_header_overflow,
+          icon: FushiIcons.ankiCard,
+          options: <SettingsSegmentOption<bool>>[
+            SettingsSegmentOption<bool>(
+              value: false,
+              label: t.popup_header_overflow_more,
+            ),
+            SettingsSegmentOption<bool>(
+              value: true,
+              label: t.popup_header_overflow_wrap,
+            ),
+          ],
+          selected: (SettingsContext c) => c.prefs.popupHeaderOverflowWrap,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.prefs.setPopupHeaderOverflowWrap(value);
+            c.refresh();
+          },
+          defaultValue: false,
+        ),
         SettingsCustomItem(
           id: 'card_creation.popup_buttons.list',
           searchTitle: t.popup_header_buttons_title,
@@ -1586,7 +1608,16 @@ final SettingsCliList popupHeaderButtonsCliList = SettingsCliList(
       help: 'true = 点按先打开高级制卡，确认后才制卡',
       required: false,
     ),
-    SettingsCliParam('hidden', help: 'true = 在词条头上隐藏', required: false),
+    SettingsCliParam(
+      'tier',
+      help: 'pinned = 常驻词头行 / more = 收进「⋯」/ hidden = 隐藏',
+      required: false,
+    ),
+    SettingsCliParam(
+      'hidden',
+      help: 'true = 隐藏（等于 tier=hidden），false = 放回「⋯」',
+      required: false,
+    ),
     SettingsCliParam(
       'position',
       help: '移到第几位（0 = 最前，只用于 set）',

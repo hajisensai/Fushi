@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadRole,
         FushiMastheadSegmentedTabs,
         FushiMastheadSwitch,
+        FushiMastheadSwitchHeadline,
         fushiMastheadCompact,
         fushiMastheadRoleOf;
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -295,7 +296,17 @@ class LibrarySectionTabs<T extends Object> extends StatelessWidget {
     ValueChanged<T> onSelect,
   ) {
     final FushiMastheadRole? role = fushiMastheadRoleOf(context);
-    if (role == null) return null;
+    if (role == null) {
+      // 墨水屏没有页头大字，并列标题（「浏览」的内容域）照样写成标题。
+      return FushiMastheadSwitchHeadline.peersOf(context)
+          ? FushiMastheadSwitch<T>(
+              tabs: shownTabs,
+              selected: selectedValue,
+              onChanged: onSelect,
+              selectedIsCurrent: selectedIsCurrent,
+            )
+          : null;
+    }
     return FushiSkinSwitch(
       // Apple（Cupertino）导航栏：一级「媒体库 | 在线」与二级视图都是分段控件
       // （设计稿 video_topbar_cupertino_design/v5.html）；窄窗二级铺满整行。

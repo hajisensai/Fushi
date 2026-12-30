@@ -26,6 +26,7 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+import 'package:fushi/src/media/online/host/online_source_attention.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 
 /// 一个扩展仓库（宿主无关的只读视图）。
@@ -185,6 +186,9 @@ class ExtensionBulkReport {
   int get attempted => installed.length + skipped.length + failed.length;
 }
 
+/// [OnlineSourceHost.sourceTally]。
+typedef OnlineSourceTally = ({int total, int enabled});
+
 /// 扩展正被另一条安装 / 卸载流程占着（[OnlineSourceHost.uninstallExtension]、
 /// [DirectInstallSourceHost.install]、[VerifiedInstallSourceHost.prepareStoreInstall]
 /// 在入口原子地占用，被占时抛它）。ops 映射成 409，批量安装记进
@@ -273,6 +277,17 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
   Future<void> removeStore(String indexUrl);
 
   Future<void> refreshStores();
+
+  /// 只重新拉 [indexUrl] 这一个仓库；其它仓库的目录原样留着。与 [refreshStores] 共用
+  /// 同一条在途刷新，不会并行写。
+  Future<void> refreshStore(String indexUrl);
+
+  /// 已装来源的行数与其中开着的（与已装来源列表同一口径：Mihon 把同扩展同名的多个
+  /// 语言版本算一个）。没就绪时是 0，先看 [isLocalReady]。
+  OnlineSourceTally get sourceTally;
+
+  /// 哪些来源此刻要用户登录 / 过验证，见 [OnlineSourceAttentionBoard]。
+  OnlineSourceAttentionBoard get attention;
 
   Future<void> setExtensionEnabled(I extension, bool enabled);
 

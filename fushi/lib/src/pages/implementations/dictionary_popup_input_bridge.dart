@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import 'package:fushi/src/focus/webview_key_bridge.dart';
+import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
@@ -213,6 +214,9 @@ SurfaceShortcutHit? resolveDictionaryPopupInputToken({
 /// 声明界面的宿主（首页各 tab、texthooker……）只问弹窗覆盖层（BUG-5968），键盘与鼠标
 /// token 一样。
 ///
+/// 「弹窗设置」面板开着时，焦点常还在弹窗里：弹窗自己的动作照常，其余（关弹窗、翻页、返回）一律
+/// 先关面板，不碰弹窗与页面。
+///
 /// 弹窗可见时鼠标按下的两个落点都经这里：弹窗表面回传的 token，与 barrier 上的非主键
 /// （宿主 `onDismissBarrierNonPrimaryButton`）。后者此前直接调 [onHostToken]，没声明
 /// 界面的宿主那里恒 false——弹窗动作的鼠标键在弹窗上按得动、移开一点就失效。
@@ -222,8 +226,12 @@ bool routeDictionaryPopupInputToken({
   required ShortcutSurface? hostSurface,
   required bool Function(String token) onHostToken,
 }) {
-  if (hostSurface != null) return onHostToken(token);
   final ShortcutInput? input = dictionaryPopupTokenInput(token);
+  if (LookupOverlayNavigator.hasActivePanel) {
+    return (input != null && tryDictionaryPopupShortcut(registry, input)) ||
+        LookupOverlayNavigator.popActivePanel();
+  }
+  if (hostSurface != null) return onHostToken(token);
   return input != null && tryDictionaryPopupShortcut(registry, input);
 }
 

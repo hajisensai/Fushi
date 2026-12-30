@@ -51929,7 +51929,8 @@ class VideoMetadataEpisodeRow extends DataClass
 
   /// v109：绑到这一集的文件的 AniDB 集身份（Shoko `CrossRef_AniDB_TMDB_Episode`
   /// 在本仓的落点）：AniDB eid、原生集号（`04` / `S1`）、与 TMDB 集对上的评级
-  /// （`dateAndTitle` … `dateKinda`；null = 没经 TMDB 链接、按文件名落的）。
+  /// （`dateAndTitle` … `dateKinda`；null = 没经 TMDB 链接、按文件名落的；`userVerified` =
+  /// 按用户指定绑的，那条指定撤掉之后是 `none`）。
   /// AniDB 原生编号与 TMDB (季, 集) 两套并存，UI 可同时呈现。
   final int? anidbEpisodeId;
   final String? anidbEpisodeNumber;
@@ -74964,6 +74965,302 @@ class VideoEpisodeBindingOverridesCompanion
           ..write('bookUid: $bookUid, ')
           ..write('seasonNumber: $seasonNumber, ')
           ..write('episodeNumber: $episodeNumber, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VideoDirectorySeasonsTable extends VideoDirectorySeasons
+    with TableInfo<$VideoDirectorySeasonsTable, VideoDirectorySeasonRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VideoDirectorySeasonsTable(this.attachedDatabase, [this._alias]);
+  @override
+  late final GeneratedColumnWithTypeConverter<StoredPath, String>
+  directoryPath =
+      GeneratedColumn<String>(
+        'directory_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>(
+        $VideoDirectorySeasonsTable.$converterdirectoryPath,
+      );
+  static const VerificationMeta _seasonNumberMeta = const VerificationMeta(
+    'seasonNumber',
+  );
+  @override
+  late final GeneratedColumn<int> seasonNumber = GeneratedColumn<int>(
+    'season_number',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    directoryPath,
+    seasonNumber,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'video_directory_seasons';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VideoDirectorySeasonRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('season_number')) {
+      context.handle(
+        _seasonNumberMeta,
+        seasonNumber.isAcceptableOrUnknown(
+          data['season_number']!,
+          _seasonNumberMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_seasonNumberMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {directoryPath};
+  @override
+  VideoDirectorySeasonRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VideoDirectorySeasonRow(
+      directoryPath: $VideoDirectorySeasonsTable.$converterdirectoryPath
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}directory_path'],
+            )!,
+          ),
+      seasonNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}season_number'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $VideoDirectorySeasonsTable createAlias(String alias) {
+    return $VideoDirectorySeasonsTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<StoredPath, String> $converterdirectoryPath =
+      const StoredPathConverter();
+}
+
+class VideoDirectorySeasonRow extends DataClass
+    implements Insertable<VideoDirectorySeasonRow> {
+  final StoredPath directoryPath;
+  final int seasonNumber;
+  final int updatedAt;
+  const VideoDirectorySeasonRow({
+    required this.directoryPath,
+    required this.seasonNumber,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    {
+      map['directory_path'] = Variable<String>(
+        $VideoDirectorySeasonsTable.$converterdirectoryPath.toSql(
+          directoryPath,
+        ),
+      );
+    }
+    map['season_number'] = Variable<int>(seasonNumber);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  VideoDirectorySeasonsCompanion toCompanion(bool nullToAbsent) {
+    return VideoDirectorySeasonsCompanion(
+      directoryPath: Value(directoryPath),
+      seasonNumber: Value(seasonNumber),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory VideoDirectorySeasonRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VideoDirectorySeasonRow(
+      directoryPath: serializer.fromJson<StoredPath>(json['directoryPath']),
+      seasonNumber: serializer.fromJson<int>(json['seasonNumber']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'directoryPath': serializer.toJson<StoredPath>(directoryPath),
+      'seasonNumber': serializer.toJson<int>(seasonNumber),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  VideoDirectorySeasonRow copyWith({
+    StoredPath? directoryPath,
+    int? seasonNumber,
+    int? updatedAt,
+  }) => VideoDirectorySeasonRow(
+    directoryPath: directoryPath ?? this.directoryPath,
+    seasonNumber: seasonNumber ?? this.seasonNumber,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  VideoDirectorySeasonRow copyWithCompanion(
+    VideoDirectorySeasonsCompanion data,
+  ) {
+    return VideoDirectorySeasonRow(
+      directoryPath: data.directoryPath.present
+          ? data.directoryPath.value
+          : this.directoryPath,
+      seasonNumber: data.seasonNumber.present
+          ? data.seasonNumber.value
+          : this.seasonNumber,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoDirectorySeasonRow(')
+          ..write('directoryPath: $directoryPath, ')
+          ..write('seasonNumber: $seasonNumber, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(directoryPath, seasonNumber, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VideoDirectorySeasonRow &&
+          other.directoryPath == this.directoryPath &&
+          other.seasonNumber == this.seasonNumber &&
+          other.updatedAt == this.updatedAt);
+}
+
+class VideoDirectorySeasonsCompanion
+    extends UpdateCompanion<VideoDirectorySeasonRow> {
+  final Value<StoredPath> directoryPath;
+  final Value<int> seasonNumber;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const VideoDirectorySeasonsCompanion({
+    this.directoryPath = const Value.absent(),
+    this.seasonNumber = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VideoDirectorySeasonsCompanion.insert({
+    required StoredPath directoryPath,
+    required int seasonNumber,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : directoryPath = Value(directoryPath),
+       seasonNumber = Value(seasonNumber),
+       updatedAt = Value(updatedAt);
+  static Insertable<VideoDirectorySeasonRow> custom({
+    Expression<String>? directoryPath,
+    Expression<int>? seasonNumber,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (directoryPath != null) 'directory_path': directoryPath,
+      if (seasonNumber != null) 'season_number': seasonNumber,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VideoDirectorySeasonsCompanion copyWith({
+    Value<StoredPath>? directoryPath,
+    Value<int>? seasonNumber,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return VideoDirectorySeasonsCompanion(
+      directoryPath: directoryPath ?? this.directoryPath,
+      seasonNumber: seasonNumber ?? this.seasonNumber,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (directoryPath.present) {
+      map['directory_path'] = Variable<String>(
+        $VideoDirectorySeasonsTable.$converterdirectoryPath.toSql(
+          directoryPath.value,
+        ),
+      );
+    }
+    if (seasonNumber.present) {
+      map['season_number'] = Variable<int>(seasonNumber.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoDirectorySeasonsCompanion(')
+          ..write('directoryPath: $directoryPath, ')
+          ..write('seasonNumber: $seasonNumber, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -104865,6 +105162,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
       $AnidbFileIdentitiesTable(this);
   late final $VideoEpisodeBindingOverridesTable videoEpisodeBindingOverrides =
       $VideoEpisodeBindingOverridesTable(this);
+  late final $VideoDirectorySeasonsTable videoDirectorySeasons =
+      $VideoDirectorySeasonsTable(this);
   late final $VideoCollectionSectionOverridesTable
   videoCollectionSectionOverrides = $VideoCollectionSectionOverridesTable(this);
   late final $PendingMineQueueTable pendingMineQueue = $PendingMineQueueTable(
@@ -105348,6 +105647,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     mangaDownloadJobs,
     anidbFileIdentities,
     videoEpisodeBindingOverrides,
+    videoDirectorySeasons,
     videoCollectionSectionOverrides,
     pendingMineQueue,
     videoSubtitleGlossaries,
@@ -156359,6 +156659,193 @@ typedef $$VideoEpisodeBindingOverridesTableProcessedTableManager =
       VideoEpisodeBindingOverrideRow,
       PrefetchHooks Function({bool bookUid})
     >;
+typedef $$VideoDirectorySeasonsTableCreateCompanionBuilder =
+    VideoDirectorySeasonsCompanion Function({
+      required StoredPath directoryPath,
+      required int seasonNumber,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$VideoDirectorySeasonsTableUpdateCompanionBuilder =
+    VideoDirectorySeasonsCompanion Function({
+      Value<StoredPath> directoryPath,
+      Value<int> seasonNumber,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$VideoDirectorySeasonsTableFilterComposer
+    extends Composer<_$FushiDatabase, $VideoDirectorySeasonsTable> {
+  $$VideoDirectorySeasonsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String>
+  get directoryPath => $composableBuilder(
+    column: $table.directoryPath,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get seasonNumber => $composableBuilder(
+    column: $table.seasonNumber,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VideoDirectorySeasonsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $VideoDirectorySeasonsTable> {
+  $$VideoDirectorySeasonsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get directoryPath => $composableBuilder(
+    column: $table.directoryPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get seasonNumber => $composableBuilder(
+    column: $table.seasonNumber,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VideoDirectorySeasonsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $VideoDirectorySeasonsTable> {
+  $$VideoDirectorySeasonsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumnWithTypeConverter<StoredPath, String> get directoryPath =>
+      $composableBuilder(
+        column: $table.directoryPath,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get seasonNumber => $composableBuilder(
+    column: $table.seasonNumber,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$VideoDirectorySeasonsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $VideoDirectorySeasonsTable,
+          VideoDirectorySeasonRow,
+          $$VideoDirectorySeasonsTableFilterComposer,
+          $$VideoDirectorySeasonsTableOrderingComposer,
+          $$VideoDirectorySeasonsTableAnnotationComposer,
+          $$VideoDirectorySeasonsTableCreateCompanionBuilder,
+          $$VideoDirectorySeasonsTableUpdateCompanionBuilder,
+          (
+            VideoDirectorySeasonRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $VideoDirectorySeasonsTable,
+              VideoDirectorySeasonRow
+            >,
+          ),
+          VideoDirectorySeasonRow,
+          PrefetchHooks Function()
+        > {
+  $$VideoDirectorySeasonsTableTableManager(
+    _$FushiDatabase db,
+    $VideoDirectorySeasonsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VideoDirectorySeasonsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$VideoDirectorySeasonsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$VideoDirectorySeasonsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<StoredPath> directoryPath = const Value.absent(),
+                Value<int> seasonNumber = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VideoDirectorySeasonsCompanion(
+                directoryPath: directoryPath,
+                seasonNumber: seasonNumber,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required StoredPath directoryPath,
+                required int seasonNumber,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => VideoDirectorySeasonsCompanion.insert(
+                directoryPath: directoryPath,
+                seasonNumber: seasonNumber,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VideoDirectorySeasonsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $VideoDirectorySeasonsTable,
+      VideoDirectorySeasonRow,
+      $$VideoDirectorySeasonsTableFilterComposer,
+      $$VideoDirectorySeasonsTableOrderingComposer,
+      $$VideoDirectorySeasonsTableAnnotationComposer,
+      $$VideoDirectorySeasonsTableCreateCompanionBuilder,
+      $$VideoDirectorySeasonsTableUpdateCompanionBuilder,
+      (
+        VideoDirectorySeasonRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $VideoDirectorySeasonsTable,
+          VideoDirectorySeasonRow
+        >,
+      ),
+      VideoDirectorySeasonRow,
+      PrefetchHooks Function()
+    >;
 typedef $$VideoCollectionSectionOverridesTableCreateCompanionBuilder =
     VideoCollectionSectionOverridesCompanion Function({
       required String bookUid,
@@ -173030,6 +173517,8 @@ class $FushiDatabaseManager {
         _db,
         _db.videoEpisodeBindingOverrides,
       );
+  $$VideoDirectorySeasonsTableTableManager get videoDirectorySeasons =>
+      $$VideoDirectorySeasonsTableTableManager(_db, _db.videoDirectorySeasons);
   $$VideoCollectionSectionOverridesTableTableManager
   get videoCollectionSectionOverrides =>
       $$VideoCollectionSectionOverridesTableTableManager(

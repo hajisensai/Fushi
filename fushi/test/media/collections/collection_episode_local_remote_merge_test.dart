@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
@@ -48,6 +49,32 @@ void main() {
   });
 
   tearDown(() => db.close());
+
+  test('远端配对先看单文件指定的季集，再看目录季号', () async {
+    await db.setVideoDirectorySeason(
+      rootRegistry.toStored('/anime/Frieren'),
+      seasonNumber: 2,
+    );
+    final VideoEpisodeAssignments assignments = VideoEpisodeAssignments(
+      await AssignedDirectorySeasons.load(db),
+      const <String, (int, int)>{'pinned': (1, 5)},
+    );
+    expect(
+      pairRemoteEpisodesWithLocal(
+        local: <VideoBookRow>[
+          localRow('pinned', '/anime/Frieren/Frieren S01E01.mkv'),
+          localRow('other', '/anime/Frieren/Frieren S01E02.mkv'),
+        ],
+        remote: <RemoteVideoInfo>[
+          jellyfinEpisode('remote5', 5),
+          RemoteVideoInfo(id: 'remote2', title: 'Frieren S02E02'),
+        ],
+        scrapedSeasons: const <String, int>{'other': 1},
+        directorySeasons: assignments,
+      ),
+      <String, String>{'remote5': 'pinned', 'remote2': 'other'},
+    );
+  });
 
   test('本地 1-2 集 + 媒体服务器 1-3 集 → 三槽，1/2 集本地优先且保留远端副本', () async {
     for (final int ep in <int>[1, 2]) {
@@ -156,6 +183,7 @@ void main() {
         const RemoteVideoInfo(id: 'r5', title: 'Show S01E05 Name'),
       ],
       scrapedSeasons: const <String, int>{},
+      directorySeasons: VideoEpisodeAssignments.none,
     );
     expect(pairs, isEmpty);
   });
@@ -173,6 +201,7 @@ void main() {
             ),
           ],
           scrapedSeasons: <String, int>{'a': ?scraped},
+          directorySeasons: VideoEpisodeAssignments.none,
         );
     const String season2 = '/anime/Show Season 2/[Sub] Show - 01.mkv';
     expect(pair(season2, sectionKey: 's2'), <String, String>{'r': 'a'});
@@ -277,6 +306,7 @@ void main() {
         const RemoteVideoInfo(id: 'loose', title: 'Show S01E01 A'),
       ],
       scrapedSeasons: const <String, int>{},
+      directorySeasons: VideoEpisodeAssignments.none,
       collectionOfEntry: (String key) => collectionOf[key],
     );
     expect(mirrored, <String>{'r1'});

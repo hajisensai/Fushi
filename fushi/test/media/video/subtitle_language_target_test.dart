@@ -561,6 +561,7 @@ void main() {
     test('字幕文件夹：繁体内容不认简体标记', () {
       final SubtitleDirectoryMatch match = matchEpisodeSubtitleInDirectory(
         videoPath: '/v/Show - 01.mkv',
+        directorySeason: null,
         fileNames: const <String>[
           'Show - 01.chs.ass',
           'Show - 01.cht.ass',

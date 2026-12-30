@@ -149,15 +149,23 @@ TorrentSettingsSection()
       isFalse,
       reason: '下载设置不再占顶部页签（页签用 BrowseTab 枚举）',
     );
-    expect(_hasFullWidthTorrentSettings(downloads), isTrue);
+    // 设置页是左侧分类、右侧内容，每一类各放 TorrentSettingsSection 的一段。
+    final String settingsPage = source(
+      'lib/src/pages/implementations/browse/browse_download_settings_page.dart',
+    );
+    expect(
+      RegExp(
+        r'\bTorrentSettingsSection\s*\(',
+      ).allMatches(_code(settingsPage)).length,
+      greaterThanOrEqualTo(5),
+    );
     expect(containsIdentifier(downloads, '_showSettings'), isFalse);
 
     final String downloadsCode = _code(downloads);
     expect(
-      containsCodeLine(
-        downloadsCode,
-        'class BrowseDownloadSettingsPage extends ConsumerWidget {',
-      ),
+      RegExp(
+        r'class BrowseDownloadSettingsPage extends Consumer\w*Widget \{',
+      ).hasMatch(_code(settingsPage)),
       isTrue,
     );
     expect(

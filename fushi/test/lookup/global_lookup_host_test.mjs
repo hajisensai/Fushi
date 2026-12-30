@@ -99,6 +99,9 @@ function makeElement(tag) {
     hasAttribute(name) {
       return Object.prototype.hasOwnProperty.call(el.attributes, name);
     },
+    removeAttribute(name) {
+      delete el.attributes[name];
+    },
     addEventListener(type, fn) {
       (el._listeners[type] = el._listeners[type] || []).push(fn);
       // host.js attaches the iframe `load` handler right after appending the
@@ -3004,6 +3007,43 @@ function flushTimers() {
   assert.strictEqual(miss, false, 'BUG-1166: 卡片外不派发');
   assert.strictEqual(iframeOf(0).contentDocument._dispatched.length, 1,
     'BUG-1166: 缝隙滚轮不该误投给任何一帧');
+}
+
+// 面板里改了设置（静态段换了 revision，词条与渲染段没变）：开着的卡就地套用，不重跑渲染段——那里面
+// 会清掉已选词典、加减句与滚动位置。
+{
+  const { host, document } = freshHost();
+  const at = (revision, contentRevision, entries, render) => Object.assign(
+    revisionDescriptor('frame-0', -1, revision, entries || '/* ENTRIES-1 */', render || '/* RENDER-1 */',
+      `/* HEAD-${revision} */`, `/* TAIL-${revision} */`), { contentRevision });
+  host.renderStack({ popups: [at(21, 1)] });
+  const iframe = shellsOf(document)[0].children.find((c) => c.tagName === 'IFRAME');
+  iframe._renderContent(120);
+  iframe.contentWindow.fushiSettingsChanged = function () {};
+  iframe.contentWindow.chrome.webview.postMessage({ handler: 'popupRendered', args: [120] });
+  const code = () => evalLog.filter((e) => e.frameId === 'frame-0').map((e) => e.code).join('\n');
+
+  evalLog = [];
+  host.renderStack({ popups: [at(22, 1)] });
+  assert.match(code(), /HEAD-22[\s\S]*TAIL-22[\s\S]*fushiSettingsChanged\(false\)/, '布局项：只重排');
+  assert.ok(!/RENDER-1|ENTRIES-1/.test(code()), '渲染段没有重跑');
+
+  evalLog = [];
+  host.renderStack({ popups: [at(23, 2)] });
+  assert.match(code(), /HEAD-23[\s\S]*fushiSettingsChanged\(true\)/, '词条要变样：原样重画');
+  assert.ok(!/RENDER-1|ENTRIES-1/.test(code()), '重画走 popup.js 自己那条，不走渲染段');
+
+  // 同一份设置再来一次：什么都不做。
+  evalLog = [];
+  host.renderStack({ popups: [at(23, 2)] });
+  assert.ok(!/fushiSettingsChanged|RENDER-1/.test(code()));
+
+  // 新的一次查词仍然整卡重来。
+  evalLog = [];
+  host.beginLookup();
+  host.renderStack({ popups: [at(24, 3, '/* ENTRIES-2 */', '/* RENDER-2 */')] });
+  assert.match(code(), /ENTRIES-2[\s\S]*RENDER-2/);
+  assert.ok(!/fushiSettingsChanged/.test(code()));
 }
 
 // P1 (BUG-1833) — a stable host revision carries the multi-megabyte custom-font

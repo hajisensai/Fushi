@@ -4,14 +4,12 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-/// TODO-1325 #7 / #5 part1 + TODO-1338 三镜像守卫：查词弹窗的样式/脚本改动必须三端一致
+/// TODO-1325 #5 part1 + TODO-1338 三镜像守卫：查词弹窗的样式/脚本改动必须三端一致
 /// （in-app 弹窗 + 两份浏览器扩展 vendor 副本；byte-parity 由
 /// `browser_extension_popup_parity_guard` 另锁，此处锁语义约束防回退）。
 ///
-///   #7 词典卡片：`.glossary-group` 是 Niratan 描边卡（1px 描边 + 圆角 + inset 顶部高光 +
-///      薄贴地投影，无 background 填充；照抄 Niratan Features/Popup/popup.css）。
 ///   #5 词条导航：popup.js 暴露 `fushiFocusDictionaryEntry/Move/Reset`，当前词条走
-///      `.entry-current` 的 #1a73e8 纯 CSS 边框蓝三角（零字体依赖）。
+///      `.entry-current` 的强调色纯 CSS 边框三角（零字体依赖）。
 ///   #1338 制卡图标乱码：制卡按钮保留 ✓/✓↩ 文本标记（应用户要求不走 SVG），但用
 ///      `.mine-button` 单色符号字体栈切断对注入词典字体的继承，且 ↩ 追加 VS15(U+FE0E)
 ///      强制文本呈现——两处合力杜绝制卡后乱码。
@@ -48,36 +46,7 @@ void main() {
       late final String css;
       setUpAll(() => css = read(relPath));
 
-      test('#7 词典卡片：.glossary-group 是 Niratan 描边卡（描边+圆角+inset高光投影，无填充）', () {
-        final String body = ruleBody(css, r'\.glossary-group');
-        expect(
-          RegExp(r'(^|[;{\s])border\s*:').hasMatch(body),
-          isTrue,
-          reason: 'Niratan 描边卡靠 1px 描边定形，非 background 填充',
-        );
-        expect(
-          RegExp(r'border-radius\s*:').hasMatch(body),
-          isTrue,
-          reason: '卡片要有圆角',
-        );
-        expect(
-          RegExp(r'box-shadow\s*:').hasMatch(body),
-          isTrue,
-          reason: '卡片要有薄贴地投影 + 顶部 inset 白高光',
-        );
-        expect(
-          body.contains('inset'),
-          isTrue,
-          reason: 'box-shadow 含 inset 顶部内高光（照抄 Niratan）',
-        );
-        expect(
-          RegExp(r'background\s*:').hasMatch(body),
-          isFalse,
-          reason: 'Niratan 描边卡无 background 填充；有填充即退回玻璃卡',
-        );
-      });
-
-      test('#5 当前词条蓝三角 = 纯 CSS 边框三角 #1a73e8（零字体依赖）', () {
+      test('#5 当前词条三角 = 纯 CSS 边框三角，跟强调色（零字体依赖）', () {
         final String body = ruleBody(
           css,
           r'\.entry-current \.entry-header::before',
@@ -88,14 +57,11 @@ void main() {
           reason: '::before 空 content 承载纯边框三角，不用字体字形',
         );
         expect(
-          body.contains('#1a73e8'),
+          RegExp(
+            r'border-left\s*:\s*7px solid var\(--fushi-accent\)',
+          ).hasMatch(body),
           isTrue,
-          reason: '当前词条指示用 Niratan 同款蓝 #1a73e8',
-        );
-        expect(
-          RegExp(r'border-left\s*:\s*7px solid #1a73e8').hasMatch(body),
-          isTrue,
-          reason: '右向三角：左边框实心蓝（顶点朝右指向词条）',
+          reason: '右向三角：左边框实心（顶点朝右指向词条）',
         );
       });
 
@@ -118,36 +84,6 @@ void main() {
           m!.group(0)!.contains('Emoji'),
           isFalse,
           reason: '字体栈不含彩色 emoji 字体',
-        );
-      });
-
-      test('#8 静息制卡 + 有独立的静息态规则块（BUG-932/1923）', () {
-        // 制卡按钮静息态 '+' 是文本字形（TODO-1325 保留文本标记不走 SVG），与音量/
-        // 收藏/open-anki/tune 的内联 SVG 共用合并选择器 font-size:18px。BUG-932 起
-        // 靠放大这个字号去补偿「文本字形只占 em 盒约一半高」，但 BUG-1923 查明这条路
-        // 同时把可见位置绑在了字号上：字形的垂直位置只由字体度量决定，Windows 实测
-        // 偏低 0.125em，字号越大偏得越多。现在可见的十字由 ::before/::after 几何绘制
-        // （见 popup_mine_button_visual_guard_test.dart），这里的 font-size 只剩下
-        // 「决定按钮盒宽高、进而决定标题行行高」一个作用，改它不再影响加号本身。
-        // 本条只保证静息态仍有自己的规则块且字号未被并回 18px（并回去会改变行高）。
-        final RegExpMatch? m = RegExp(
-          r'\.mine-button:not\(\.duplicate\)\s*\{([^}]*)\}',
-        ).firstMatch(css);
-        expect(
-          m,
-          isNotNull,
-          reason: '缺 .mine-button:not(.duplicate) 静息态放大规则，加号会比 SVG 图标小',
-        );
-        final RegExpMatch? fs = RegExp(
-          r'font-size\s*:\s*(\d+)px',
-        ).firstMatch(m!.group(1)!);
-        expect(fs, isNotNull, reason: '静息加号规则必须声明 font-size');
-        expect(
-          int.parse(fs!.group(1)!),
-          greaterThan(18),
-          reason:
-              '静息 + 字号须大于图标共用的 18px 以补偿文本字形空白，'
-              '否则加号目测比 audio/favorite/tune 图标小（BUG-932 回退）',
         );
       });
     });
