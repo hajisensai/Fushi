@@ -364,6 +364,10 @@ CtlCall _callFor(CtlRoute route, String? kind) {
         'kind': null,
         'paths': <String>[p.join(p.rootPrefix(p.current), 'gate', '1.epub')],
       },
+      // 写歌词主题必带读到的 `revision`；给一个，看得到后面的门。
+      if (route.method == MusicLyricsThemeOps.write.method &&
+          route.pattern == MusicLyricsThemeOps.write.pattern)
+        MusicLyricsThemeOps.revision.name: '1',
     },
   );
 }

@@ -59,18 +59,22 @@ void main() {
             'template': tpl.name,
           })).result!
           as Map<String, Object?>;
-  Future<Map<String, Object?>> side(String which) async =>
-      (((await read())['templates']! as List<Object?>).single!
-              as Map<String, Object?>)[which]!
+  Future<Map<String, Object?>> readTemplate() async =>
+      ((await read())['templates']! as List<Object?>).single!
           as Map<String, Object?>;
+  Future<Map<String, Object?>> side(String which) async =>
+      (await readTemplate())[which]! as Map<String, Object?>;
   Future<OpInvocation> write(
     Map<String, Object?> layout, {
     bool replaceCode = false,
     bool dryRun = false,
     String? template,
     String? modelName,
-  }) => run('srs.model.layout.update', <String, Object?>{
+    Object? revision,
+  }) async => run('srs.model.layout.update', <String, Object?>{
     'template': template ?? tpl.name,
+    // 不另给就是「刚读完就写」。
+    'revision': revision ?? (await readTemplate())['revision'],
     'modelName': ?modelName,
     'layout': layout,
     if (replaceCode) 'replaceCode': true,
@@ -142,6 +146,55 @@ void main() {
       failure(409),
     );
     expect((await current()).front, mine);
+  });
+
+  test('读完之后用户改过模板或字段说明 → 409、不动用户的；没带 revision 400', () async {
+    final String field = before.fields.first.id;
+    final Object? read = (await readTemplate())['revision'];
+    final String mine = '${tpl.front}<hr>';
+    await store.saveTemplateEdits(before.id, tpl.id, front: mine);
+    // 用户同意过换掉的是读到的那份手写代码，不是后来的。
+    for (final bool dryRun in <bool>[true, false]) {
+      await expectLater(
+        write(
+          <String, Object?>{'front': front(field)},
+          revision: read,
+          replaceCode: true,
+          dryRun: dryRun,
+        ),
+        failure(409),
+      );
+    }
+    expect((await current()).front, mine);
+
+    final Object? again = (await readTemplate())['revision'];
+    expect(again, isNot(read));
+    await store.saveTemplateEdits(
+      before.id,
+      tpl.id,
+      fieldDescriptions: <String, String>{field: '我写的说明'},
+    );
+    await expectLater(
+      write(<String, Object?>{
+        'fieldDescriptions': <String, Object?>{field: 'AI 写的'},
+      }, revision: again),
+      failure(409),
+    );
+    expect((await type()).fieldById(field)!.description, '我写的说明');
+
+    await expectLater(
+      run('srs.model.layout.update', <String, Object?>{
+        'template': tpl.name,
+        'layout': <String, Object?>{'front': front(field)},
+      }),
+      failure(400),
+    );
+    // 写完给出新的 revision，接着写不用重读。
+    final OpInvocation done = await write(<String, Object?>{
+      'front': front(field),
+    }, replaceCode: true);
+    final Object? next = (done.result! as Map<String, Object?>)['revision'];
+    expect(next, (await readTemplate())['revision']);
   });
 
   test('可视化的一面不用同意就能换；同样的内容再写不产生改动', () async {

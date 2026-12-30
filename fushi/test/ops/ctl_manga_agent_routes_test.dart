@@ -26,11 +26,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
@@ -267,6 +271,7 @@ void main() {
     MangaAudioPageUpdates.debugForgetPending();
     await db.close();
     SettingMap.debugOverride = null;
+    PrivateFingerprint.debugForget();
     enginePaths = const UninstalledEnginePaths();
     try {
       tmp.deleteSync(recursive: true);
@@ -393,6 +398,16 @@ void main() {
       if (image != null) {
         expect(p.isWithin(p.join(tmp.path, 'page_cache'), image), isTrue);
       }
+      // 指纹认的是原文，光有原文算不出来：重启后不变，换了本机密钥就变。
+      Future<Object?> revision() async =>
+          pagesOf(await read(input)).last['revision'];
+      PrivateFingerprint.debugForget();
+      expect(await revision(), page['revision']);
+      File(
+        EngineStorageArea.privateFingerprintKey.pathUnder(tmp.path),
+      ).deleteSync();
+      PrivateFingerprint.debugForget();
+      expect(await revision(), isNot(page['revision']));
     });
 
     test('提交：同一套校验，丢弃的行带原因；撤销整份还原', () async {
@@ -495,6 +510,148 @@ void main() {
       expect((await undo()).status, OpUndoStatus.superseded);
     });
 
+    _Json narration(Object? revision, {int page = 1, int block = 0}) =>
+        <String, Object?>{
+          'page': page,
+          'revision': revision,
+          'lines': <Object?>[
+            <String, Object?>{
+              'b': <int>[block],
+              's': 'NARRATOR',
+              'k': 'narration',
+            },
+          ],
+        };
+    Future<Object?> revisionOf(int page) async => pagesOf(
+      await read(input, <String, Object?>{'pages': '$page'}),
+    ).single['revision'];
+
+    test('取材之后用户删掉 / 改过那一页的标注：旧提交 409，删掉的行不会回来；别的页照收', () async {
+      await write(submit, <String, Object?>{
+        'pages': <Object?>[narration(await revisionOf(1))],
+      });
+      final Object? first = await revisionOf(1);
+      final Object? third = await revisionOf(3);
+      final MangaAudioScript edited = await script();
+      edited.lines.clear();
+      await mangaAudioScriptStoreFor(model).save(bookKey, edited);
+      for (final bool dryRun in <bool>[true, false]) {
+        await expectLater(
+          write(submit, <String, Object?>{
+            'pages': <Object?>[narration(third, page: 3), narration(first)],
+            'dryRun': dryRun,
+          }),
+          failure(409),
+        );
+      }
+      expect((await script()).lines, isEmpty, reason: '同批的别页也没写');
+      await write(submit, <String, Object?>{
+        'pages': <Object?>[narration(third, page: 3)],
+      });
+      expect((await script()).lines.single.page, 2);
+    });
+
+    test('OCR 变过、旧标注已过期：照取材时给的修订号能交，不因清掉旧标注而对不上', () async {
+      await write(submit, <String, Object?>{
+        'pages': <Object?>[narration(await revisionOf(1))],
+      });
+      writeVolume(engine: 'sig-2');
+      final (_Json r, _) = await write(submit, <String, Object?>{
+        'pages': <Object?>[narration(await revisionOf(1), block: 1)],
+      });
+      expect(r['reset'], isTrue);
+      expect((await script()).lines.single.blocks, <int>[1]);
+    });
+
+    /// 第 1 页记过一次标注失败，再由外部 AI 标好：撤销要同时放回演出稿与账本。
+    Future<Future<OpUndoOutcome> Function()> annotatedAfterFailure() async {
+      final MangaAnnotationLedger ledger = MangaAnnotationLedger()
+        ..recordFailure(
+          stage: MangaAnnotateStage.page,
+          page: 0,
+          providerId: 'p',
+          model: 'm',
+          code: 'network',
+        );
+      await mangaAnnotationLedgerStoreFor(model).save(bookKey, ledger);
+      final (_, Future<OpUndoOutcome> Function() undo) = await write(
+        submit,
+        <String, Object?>{
+          'pages': <Object?>[narration(await revisionOf(1))],
+        },
+      );
+      expect(
+        (await mangaAnnotationLedgerStoreFor(model).load(bookKey)).isEmpty,
+        isTrue,
+      );
+      return undo;
+    }
+
+    Future<void> expectRestored() async {
+      expect((await script()).lines, isEmpty);
+      expect(
+        (await mangaAnnotationLedgerStoreFor(model).load(bookKey)).isEmpty,
+        isFalse,
+      );
+    }
+
+    test('撤销写到一半失败：再撤一次仍能全部放回', () async {
+      final Future<OpUndoOutcome> Function() undo =
+          await annotatedAfterFailure();
+      // 账本的临时文件名被一个目录占着：演出稿写完之后才失败。
+      final Directory blocked = Directory(
+        '${mangaAnnotationLedgerStoreFor(model).fileFor(bookKey).path}.tmp',
+      )..createSync();
+      final OpUndoOutcome first = await undo();
+      blocked.deleteSync();
+      if (first.status != OpUndoStatus.done) {
+        expect((await undo()).status, OpUndoStatus.done);
+      }
+      await expectRestored();
+    });
+
+    /// [run] 换到第 [step] 份文件之前断电。
+    Future<void> cutPower(int step, Future<Object?> Function() run) async {
+      int seen = 0;
+      FileSetCommit.debugBeforeReplace = (String _) {
+        if (seen++ == step) throw StateError('power cut');
+      };
+      addTearDown(() => FileSetCommit.debugBeforeReplace = null);
+      await expectLater(run(), throwsStateError);
+      expect(seen, step + 1);
+      FileSetCommit.debugBeforeReplace = null;
+    }
+
+    for (int step = 0; step < 2; step++) {
+      test('撤销写到第 $step 份文件时断电：再读时两份都放回了，再撤一次报已完成', () async {
+        final Future<OpUndoOutcome> Function() undo =
+            await annotatedAfterFailure();
+        await cutPower(step, undo);
+        await expectRestored();
+        expect((await undo()).status, OpUndoStatus.done);
+        await expectRestored();
+      });
+
+      test('标注落地写到第 $step 份文件时断电：再读时演出稿与账本一起落地', () async {
+        final Future<OpUndoOutcome> Function() undo =
+            await annotatedAfterFailure();
+        expect((await undo()).status, OpUndoStatus.done);
+        await expectRestored();
+        final Object? revision = await revisionOf(1);
+        await cutPower(
+          step,
+          () => write(submit, <String, Object?>{
+            'pages': <Object?>[narration(revision)],
+          }),
+        );
+        expect((await script()).annotatedPages, <int>{0, 1});
+        expect(
+          (await mangaAnnotationLedgerStoreFor(model).load(bookKey)).isEmpty,
+          isTrue,
+        );
+      });
+    }
+
     test('缺 revision 400、对不上 409、什么都没交 400、正在标注 409', () async {
       _Json pages(Object? revision) => <String, Object?>{
         'pages': <Object?>[
@@ -512,7 +669,7 @@ void main() {
         MangaAnnotateRequest.annotate(bookKey: bookKey, provider: _provider),
       );
       await expectLater(
-        write(submit, pages((await revisions())[1])),
+        write(submit, pages(pagesOf(await read(input)).first['revision'])),
         failure(409),
       );
       model.disabled.add(ModuleId.manga);

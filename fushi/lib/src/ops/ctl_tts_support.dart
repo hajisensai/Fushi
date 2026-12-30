@@ -1385,13 +1385,10 @@ String ttsAnnotateRunId(MangaAnnotateTask task) =>
 
 /// 演出稿与账本此刻的指纹：撤销标注前据此判断「之后又被改过没有」。
 Future<String> mangaAnnotationRevision(TtsCtlDeps deps, String key) async =>
-    sha1
-        .convert(
-          utf8.encode(
-            jsonEncode(await captureMangaAnnotateSnapshot(deps, key)),
-          ),
-        )
-        .toString();
+    _annotationRevision(await captureMangaAnnotateSnapshot(deps, key));
+
+String _annotationRevision(Map<String, Object?> snapshot) =>
+    sha1.convert(utf8.encode(jsonEncode(snapshot))).toString();
 
 /// 撤销「发起标注」：还在跑就先取消并等它停下；然后（标完之后没被改过时）把演出稿与
 /// 失败账本放回标注前的样子。系列档案里学到的角色不撤（只增不改，下一卷照样有用）。
@@ -1433,7 +1430,7 @@ const Set<String> mangaAnnotationFields = <String>{
   'annotationLedger',
 };
 
-/// 把演出稿与账本放回 [before]（[captureMangaAnnotateSnapshot] 抓的，另带标完那一刻的
+/// 把演出稿与账本一次放回 [before]（[captureMangaAnnotateSnapshot] 抓的，另带标完那一刻的
 /// `revision`）；标完之后又被改过就不覆盖。app 标的与外部 AI 提交的共用。在 [runMangaUndo]
 /// 里调。
 Future<OpUndoOutcome> restoreMangaAnnotation(
@@ -1442,19 +1439,35 @@ Future<OpUndoOutcome> restoreMangaAnnotation(
   Map<Object?, Object?>? before,
   Set<String> fields,
 ) async {
-  if (before == null ||
-      before['revision'] != await mangaAnnotationRevision(deps, bookKey)) {
+  if (before == null) {
     return const OpUndoOutcome.superseded('标注之后演出稿或账本又被改过，没有覆盖');
   }
+  final MangaAudioScript script = MangaAudioScript.fromJson(before['script']);
+  final MangaAnnotationLedger ledger = MangaAnnotationLedger.fromJson(
+    before['ledger'],
+  );
+  final Map<String, Object?> now = await captureMangaAnnotateSnapshot(
+    deps,
+    bookKey,
+  );
+  // 上次撤到一半断电、重启后接着做完了：已经是标注前的样子。
+  if (jsonEncode(now) ==
+      jsonEncode(<String, Object?>{
+        'script': script.toJson(),
+        'ledger': ledger.toJson(),
+      })) {
+    return const OpUndoOutcome.done();
+  }
+  if (before['revision'] != _annotationRevision(now)) {
+    return const OpUndoOutcome.superseded('标注之后演出稿或账本又被改过，没有覆盖');
+  }
+  final bool withLedger = fields.contains('annotationLedger');
   if (fields.contains('script')) {
     await mangaAudioScriptStoreFor(
       deps.appModel,
-    ).save(bookKey, MangaAudioScript.fromJson(before['script']));
-  }
-  if (fields.contains('annotationLedger')) {
-    await mangaAnnotationLedgerStoreFor(
-      deps.appModel,
-    ).save(bookKey, MangaAnnotationLedger.fromJson(before['ledger']));
+    ).save(bookKey, script, ledger: withLedger ? ledger : null);
+  } else if (withLedger) {
+    await mangaAnnotationLedgerStoreFor(deps.appModel).save(bookKey, ledger);
   }
   return const OpUndoOutcome.done();
 }

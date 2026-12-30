@@ -339,6 +339,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'private-fingerprint.key': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'tts_render_jobs.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,

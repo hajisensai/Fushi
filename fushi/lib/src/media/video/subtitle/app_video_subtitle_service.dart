@@ -1530,15 +1530,20 @@ class AppVideoSubtitleService {
   Future<VideoSubtitleTranscript?> openTranscript(
     String videoPath,
     VideoSubtitleLanguage language,
-  ) async => VideoSubtitleTranscript.open(
-    Directory(
-      p.join(
-        (await _jobsRoot()).path,
-        videoSubtitleJobIdFor(videoPath, language),
+  ) async {
+    final Directory jobsRoot = await _jobsRoot();
+    return VideoSubtitleTranscript.open(
+      Directory(
+        p.join(jobsRoot.path, videoSubtitleJobIdFor(videoPath, language)),
       ),
-    ),
-    language,
-  );
+      language,
+      outputs: videoSubtitleDefaultOutputPaths(
+        jobsRoot,
+        videoPath,
+        language.tag,
+      ),
+    );
+  }
 
   /// 库里这一条选着 [paths] 之一时清掉它缓存的 cue：文件换了字，重进播放页要重新解析。
   Future<void> forgetCachedSubtitleCues(

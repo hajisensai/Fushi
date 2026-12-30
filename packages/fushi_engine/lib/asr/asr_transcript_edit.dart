@@ -1,5 +1,6 @@
-/// 语音转录稿（`<数据根>/asr_jobs/<任务>/transcript.srt`）的外部 AI 读写：找稿、按批判定、
-/// 写回、撤销。判定与写文件都用 `asr_transcript_proofreader.dart` 里 AI 校对的同一份实现。
+/// 语音转录稿（`<数据根>/asr_jobs/<任务>/transcript.srt`）的外部 AI 读写：找稿、逐行判定、
+/// 写回、撤销。判定用三种稿共用的 [planTranscriptEdits]，写文件用
+/// `asr_transcript_proofreader.dart` 里 AI 校对的同一份实现。
 ///
 /// **能写哪些文件**：只认 `asr_jobs` 下带着「已完成」`state.json` 的 `transcript.srt`——
 /// 那是 Fushi 自己写的任务产物。用户自带的字幕没有这份任务记录，永远定位不到。
@@ -14,6 +15,8 @@ import 'package:fushi_asr_core/asr_core.dart'
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
 import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
+import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
 
@@ -32,6 +35,7 @@ class AsrTranscriptJob {
 
 /// [directory] 里的已完成转录稿；没有、没完成、任务记录坏了都是 null。
 Future<AsrTranscriptJob?> openAsrTranscriptJob(Directory directory) async {
+  await settleAsrTranscript(p.join(directory.path, AsrJobFiles.srt));
   final File state = File(p.join(directory.path, AsrJobFiles.state));
   if (!await state.exists() ||
       !await File(p.join(directory.path, AsrJobFiles.srt)).exists()) {
@@ -87,17 +91,21 @@ Future<AsrTranscriptJob?> asrTranscriptJobForAudio(
       const ListEquality<String>().equals(j.state.audioPaths, audioPaths),
 );
 
-/// 内容与 [copyPath] 逐字节相同的稿（视频「语音转录」把转录稿拷进字幕目录再选中）。
+/// 内容与 [copyPath] 逐字节相同的稿（视频「语音转录」把转录稿拷进字幕目录再选中）。只认那样拷
+/// 出来的（[asrTranscriptCopies]）：别处内容恰好相同的是用户自己的文件，不跟着改。
 /// 用户改过那份拷贝、或它本来就不是转录稿时对不上，返回 null。
 Future<AsrTranscriptJob?> asrTranscriptJobMatchingCopy(
   Directory asrJobsRoot,
   String copyPath,
 ) async {
+  if (await asrTranscriptCopies.resolve(copyPath) == null) return null;
+  // 先列稿子：上次写到一半的会在这里接着做完，拷贝也可能跟着换掉。
+  final List<AsrTranscriptJob> jobs = await listAsrTranscriptJobs(asrJobsRoot);
   final File copy = File(copyPath);
   if (!await copy.exists()) return null;
   final int length = await copy.length();
   List<int>? bytes;
-  for (final AsrTranscriptJob job in await listAsrTranscriptJobs(asrJobsRoot)) {
+  for (final AsrTranscriptJob job in jobs) {
     final File srt = File(job.srtPath);
     if (await srt.length() != length) continue;
     bytes ??= await copy.readAsBytes();
@@ -112,77 +120,34 @@ String asrTranscriptRevision(List<AsrCue> cues) => transcriptTimelineRevision(
   <(int, int)>[for (final AsrCue c in cues) (c.startMs, c.endMs)],
 );
 
-/// 判定外部 AI 对 [cues] 的提交。批界与内置 AI 校对相同
-/// （[kAsrProofreadBatchSize]）：碰到的每一批都要把该批全部行交齐，少一行、多一行、有
-/// 空行都整批保持原文（[judgeAsrProofreadReply]）。没碰到的批不动。
+/// 一行的文字是 [text] 时给外部 AI 的指纹（[transcriptLineRev]）。
+String asrTranscriptLineRev(
+  String text,
+  SettingMap settings,
+  PrivateFingerprint fingerprint,
+) => transcriptLineRev(
+  text,
+  settings: settings,
+  fingerprint: fingerprint,
+  normalize: normalizedTranscriptLine,
+);
+
+/// 判定外部 AI 对 [cues] 的提交：逐行收，没交的行就是不用改。内置 AI 校对要一批交齐是为了
+/// 认出串行的回复；这里每一行自带读到时的指纹，串了行就对不上。
 TranscriptEditPlan planAsrTranscriptEdits(
   List<AsrCue> cues,
   List<TranscriptLineEdit> edits, {
+  required PrivateFingerprint fingerprint,
   SettingMap settings = SettingMap.empty,
-}) {
-  final List<TranscriptLineRejection> rejected = <TranscriptLineRejection>[];
-  final Map<int, List<TranscriptLineEdit>> batches =
-      <int, List<TranscriptLineEdit>>{};
-  for (final TranscriptLineEdit e in edits) {
-    if (e.id < 0 || e.id >= cues.length) {
-      rejected.add(TranscriptLineRejection(e.id, 'unknown_id'));
-    } else {
-      (batches[e.id ~/ kAsrProofreadBatchSize] ??= <TranscriptLineEdit>[]).add(
-        e,
-      );
-    }
-  }
-  final List<TranscriptLineChange> changes = <TranscriptLineChange>[];
-  int unchanged = 0;
-  for (final int batch in batches.keys.toList()..sort()) {
-    final List<TranscriptLineEdit> lines = batches[batch]!;
-    final int lo = batch * kAsrProofreadBatchSize;
-    final int hi = lo + kAsrProofreadBatchSize;
-    final Map<String, String> reply = <String, String>{
-      for (final TranscriptLineEdit e in lines) '${e.id}': e.text,
-    };
-    final AsrProofreadBatchVerdict verdict = reply.length != lines.length
-        ? const AsrProofreadBatchSkipped('duplicate_id')
-        : judgeAsrProofreadReply(
-            jsonEncode(reply),
-            cues,
-            asrProofreadTargets(cues, lo, hi < cues.length ? hi : cues.length),
-            settings,
-          );
-    switch (verdict) {
-      case AsrProofreadBatchSkipped(:final String reason):
-        rejected.addAll(<TranscriptLineRejection>[
-          for (final TranscriptLineEdit e in lines)
-            TranscriptLineRejection(
-              e.id,
-              reason.split(':').first,
-              detail:
-                  'lines $lo-${(hi < cues.length ? hi : cues.length) - 1} '
-                  'kept: $reason',
-            ),
-        ]);
-      case AsrProofreadBatchApplied(:final Map<int, String> fix):
-        for (final int id in fix.keys.toList()..sort()) {
-          if (fix[id] == cues[id].text) {
-            unchanged++;
-          } else {
-            changes.add(
-              TranscriptLineChange(
-                id: id,
-                before: cues[id].text,
-                after: fix[id]!,
-              ),
-            );
-          }
-        }
-    }
-  }
-  return TranscriptEditPlan(
-    changes: changes,
-    rejected: rejected,
-    unchanged: unchanged,
-  );
-}
+}) => planTranscriptEdits(
+  <String>[for (final AsrCue c in cues) c.text],
+  edits,
+  settings: settings,
+  fingerprint: fingerprint,
+  normalize: normalizedTranscriptLine,
+  accept: (String masked, String text) =>
+      settings.keepsMarkers(masked, text) ? text : null,
+);
 
 /// 改字后撤销要放回的一行：原文与它的逐 token 时间（改字时按新字重建过，原样留着才能
 /// 逐字放回）。
@@ -255,13 +220,14 @@ editAsrTranscript(
   if (dryRun || judged.changes.isEmpty) {
     return (plan: judged, undo: const <AsrTranscriptUndoLine>[]);
   }
-  if (copyPath != null && !await _sameBytes(srtPath, copyPath)) {
+  try {
+    return (
+      plan: judged,
+      undo: await _apply(srtPath, content, judged.changes, copyPath: copyPath),
+    );
+  } on FileSetConflict {
     throw const AsrTranscriptCopyChanged();
   }
-  return (
-    plan: judged,
-    undo: await _apply(srtPath, content, judged.changes, copyPath: copyPath),
-  );
 });
 
 Future<T> _exclusive<T>(String srtPath, Future<T> Function() body) async {
@@ -291,7 +257,7 @@ Future<List<AsrTranscriptUndoLine>> _apply(
   for (final TranscriptLineChange c in changes) {
     next[c.id] = asrCueWithProofreadText(content.cues[c.id], c.after);
   }
-  await _write(srtPath, content.withCues(next), copyPath);
+  await writeAsrTranscript(srtPath, content.withCues(next), copyPath: copyPath);
   return undo;
 }
 
@@ -307,7 +273,6 @@ Future<bool> restoreAsrTranscriptChanges(
   if (!await File(srtPath).exists()) return false;
   final AsrTranscriptContent content = await readAsrTranscript(srtPath);
   if (asrTranscriptRevision(content.cues) != revision) return false;
-  if (copyPath != null && !await _sameBytes(srtPath, copyPath)) return false;
   final List<AsrCue> next = List<AsrCue>.of(content.cues);
   for (final AsrTranscriptUndoLine line in lines) {
     if (line.id < 0 ||
@@ -317,25 +282,14 @@ Future<bool> restoreAsrTranscriptChanges(
     }
     next[line.id] = line.before;
   }
-  await _write(srtPath, content.withCues(next), copyPath);
-  return true;
-});
-
-Future<void> _write(
-  String srtPath,
-  AsrTranscriptContent content,
-  String? copyPath,
-) async {
-  await writeAsrTranscript(srtPath, content);
-  if (copyPath != null) {
-    final File tmp = await File(srtPath).copy('$copyPath.tmp');
-    await tmp.rename(copyPath);
-  }
-}
-
-Future<bool> _sameBytes(String a, String b) async =>
-    await File(b).exists() &&
-    const ListEquality<int>().equals(
-      await File(a).readAsBytes(),
-      await File(b).readAsBytes(),
+  try {
+    await writeAsrTranscript(
+      srtPath,
+      content.withCues(next),
+      copyPath: copyPath,
     );
+    return true;
+  } on FileSetConflict {
+    return false;
+  }
+});

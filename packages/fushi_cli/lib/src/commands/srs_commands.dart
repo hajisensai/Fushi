@@ -42,9 +42,9 @@ const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
         summaryEn:
             'Write the visual layout / field descriptions of a card template (undoable)',
         usage:
-            '<笔记类型名> [--template <模板名>] (--set-file <json> | --set-json <json>)',
+            '<笔记类型名> [--template <模板名>] --revision <r> (--set-file <json> | --set-json <json>)',
         usageEn:
-            '<note type name> [--template <name>] (--set-file <json> | --set-json <json>)',
+            '<note type name> [--template <name>] --revision <r> (--set-file <json> | --set-json <json>)',
         configure: _configureUpdateModelLayout,
         op: SrsModelOps.updateLayout,
         call: _callUpdateModelLayout,
@@ -1409,6 +1409,10 @@ void _configureUpdateModelLayout(ArgParser parser) {
   _configureModelLayout(parser);
   addJsonInputOptions(parser, fileHelp: '从 JSON 文件读布局', jsonHelp: '直接给布局 JSON');
   parser
+    ..addOption(
+      'revision',
+      help: 'model-layout 里这个模板的 revision（必填）；之后模板又改过就不写，重新读取再改',
+    )
     ..addFlag(
       'replace-code',
       negatable: false,
@@ -1423,11 +1427,16 @@ CtlOpCall _callUpdateModelLayout(CtlCommandContext c) {
     throw const CtlUsageError('用 --set-file 或 --set-json 给布局');
   }
   if (input.value is! Map) throw const CtlUsageError('布局必须是 JSON 对象');
+  final String? revision = c.option('revision');
+  if (revision == null || revision.isEmpty) {
+    throw const CtlUsageError('缺少 --revision（model-layout 输出里这个模板的 revision）');
+  }
   final bool dryRun = c.flag('dry-run');
   return CtlOpCall(
     recordUndo: !dryRun,
     args: <String, Object?>{
       ..._callModelLayout(c).args,
+      SrsModelOps.revision.name: revision,
       SrsModelOps.layoutValue.name: input.value,
       if (c.flag('replace-code')) SrsModelOps.replaceCode.name: true,
       if (dryRun) SrsModelOps.dryRun.name: true,

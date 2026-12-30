@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show writeTextFileAtomically;
 
 /// 一条字幕稿。
 class SubtitleDraftCue {
@@ -134,11 +136,7 @@ List<SubtitleDraftCue> decodeSubtitleDraftCues(String text) {
 String fullWidthSubtitlePunctuation(String text) =>
     text.replaceAll('!', '！').replaceAll('?', '？');
 
-/// 先写 `.tmp` 再改名：进程中途被杀不会留下半截的「已完成」产物。
-Future<void> writeSubtitleJobFileAtomic(File file, String content) async {
-  await file.parent.create(recursive: true);
-  final File tmp = File('${file.path}.tmp');
-  await tmp.writeAsString(content, flush: true);
-  if (file.existsSync()) await file.delete();
-  await tmp.rename(file.path);
-}
+/// 任务目录里一份产物的原子写：进程中途被杀不会留下半截的「已完成」产物，也不会有旧文件
+/// 已经删掉、新文件还没换上的空档。
+Future<void> writeSubtitleJobFileAtomic(File file, String content) =>
+    writeTextFileAtomically(file, content);

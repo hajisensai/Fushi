@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,11 @@ import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/file_set_commit.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
@@ -51,6 +57,7 @@ void main() {
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     tmp = Directory.systemTemp.createTempSync('ctl_vtranscript_');
+    enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
     glossary = MemoryGlossaryStore();
     readonly = false;
     modulesOff = <ModuleId>{};
@@ -81,7 +88,7 @@ void main() {
         audiobookJobAudio: (String id) async =>
             id == 'job1' ? <String>['/a/1.mp3', '/a/2.mp3'] : null,
         imageSubtitlesDirectory: () async =>
-            Directory(p.join(tmp.path, 'subtitles')),
+            Directory(p.join(tmp.path, 'video_subtitles')),
       ),
       gates: OpGates.fake(
         moduleOn: (ModuleId m) => !modulesOff.contains(m),
@@ -99,8 +106,11 @@ void main() {
     );
   });
   tearDown(() async {
+    FileSetCommit.debugBeforeReplace = null;
     SettingMap.debugOverride = SettingMap.empty;
     await db.close();
+    PrivateFingerprint.debugForget();
+    enginePaths = const UninstalledEnginePaths();
     tmp.deleteSync(recursive: true);
   });
 
@@ -147,6 +157,19 @@ void main() {
   List<String> texts(Map<String, Object?> data) => <String>[
     for (final Map<String, Object?> l in lines(data)) l['text']! as String,
   ];
+
+  /// 读到的那几行改成 [texts]（行号 → 新文字）交回去，指纹照读到的带上。
+  List<Object?> edits(Map<String, Object?> page, Map<int, String> texts) =>
+      <Object?>[
+        for (final MapEntry<int, String> e in texts.entries)
+          <String, Object?>{
+            'id': e.key,
+            'text': e.value,
+            'rev': lines(
+              page,
+            ).firstWhere((Map<String, Object?> l) => l['id'] == e.key)['rev'],
+          },
+      ];
   List<Object?> rejectedReasons(Map<String, Object?> data) => <Object?>[
     for (final Object? r in data['rejected']! as List<Object?>)
       <Object?>[(r! as Map)['id'], (r as Map)['reason']],
@@ -160,6 +183,17 @@ void main() {
     await job.done;
     expect(job.status, AppVideoSubtitleJobStatus.succeeded);
     expect(srt().existsSync(), isTrue);
+  }
+
+  /// [run] 换到第 [step] 份文件之前断电。
+  Future<void> cutPower(int step, Future<Object?> Function() run) async {
+    int seen = 0;
+    FileSetCommit.debugBeforeReplace = (String _) {
+      if (seen++ == step) throw StateError('power cut');
+    };
+    await expectLater(run(), throwsA(anything));
+    expect(seen, step + 1, reason: '真的断在这一步');
+    FileSetCommit.debugBeforeReplace = null;
   }
 
   void writeReferenceAss() =>
@@ -278,10 +312,7 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     final Map<String, Object?> result = await write(<String, Object?>{
       'bookUid': 'a',
       'revision': page['revision'],
-      'lines': <Object?>[
-        <String, Object?>{'id': 0, 'text': '唯が来た!'},
-        <String, Object?>{'id': 2, 'text': 'ありがとう'},
-      ],
+      'lines': edits(page, const <int, String>{0: '唯が来た!', 2: 'ありがとう'}),
     });
     expect(result['changed'], 1);
     expect(result['unchanged'], 1);
@@ -314,16 +345,15 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
 
   test('没采用的行逐条给原因，其余照写；dryRun 只判定', () async {
     await generate();
-    final Object? revision = (await read())['revision'];
+    final Map<String, Object?> page = await read();
     final String before = srt().readAsStringSync();
     final Map<String, Object?> body = <String, Object?>{
       'bookUid': 'a',
-      'revision': revision,
+      'revision': page['revision'],
       'lines': <Object?>[
-        <String, Object?>{'id': 1, 'text': 'こんばんは'},
-        <String, Object?>{'id': 1, 'text': 'おはよう'},
-        <String, Object?>{'id': 2, 'text': '  '},
-        <String, Object?>{'id': 9, 'text': 'x'},
+        ...edits(page, const <int, String>{1: 'こんばんは', 2: '  '}),
+        ...edits(page, const <int, String>{1: 'おはよう'}),
+        <String, Object?>{'id': 9, 'text': 'x', 'rev': 'x'},
       ],
     };
     readonly = true;
@@ -351,12 +381,11 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
 
   test('参数不对 400；行号过期 409；用户改过的字幕 409、一个字节不动', () async {
     await generate();
-    final Object? revision = (await read())['revision'];
+    final Map<String, Object?> before = await read();
+    final Object? revision = before['revision'];
     Map<String, Object?> body(Object? revision, Object? lines) =>
         <String, Object?>{'bookUid': 'a', 'revision': revision, 'lines': lines};
-    final List<Object?> edit = <Object?>[
-      <String, Object?>{'id': 0, 'text': '唯が来た'},
-    ];
+    final List<Object?> edit = edits(before, const <int, String>{0: '唯が来た'});
     await expectLater(write(body(revision, <Object?>[])), failure(400));
     await expectLater(
       write(
@@ -365,6 +394,14 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
         ]),
       ),
       failure(400),
+    );
+    await expectLater(
+      write(
+        body(revision, <Object?>[
+          <String, Object?>{'id': 0, 'text': '唯が来た'},
+        ]),
+      ),
+      failure(400, contains('rev')),
     );
     await expectLater(write(body(null, edit)), failure(400));
     await expectLater(write(body('0000', edit)), failure(409));
@@ -392,48 +429,139 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
   test('撤销：放回原文；之后又改过这些行、或文件被换掉就算「之后又改过」', () async {
     await generate();
     final String original = srt().readAsStringSync();
-    final Object? revision = (await read())['revision'];
-    Map<String, Object?> args(int id, String text) => <String, Object?>{
-      'bookUid': 'a',
-      'revision': revision,
-      'lines': <Object?>[
-        <String, Object?>{'id': id, 'text': text},
-      ],
-    };
-    final OpUndoRecord first = await writeForUndo(args(0, '唯が来た'));
-    final OpUndoRecord other = await writeForUndo(args(3, 'じゃあね'));
+    Future<Map<String, Object?>> args(int id, String text) async {
+      final Map<String, Object?> page = await read();
+      return <String, Object?>{
+        'bookUid': 'a',
+        'revision': page['revision'],
+        'lines': edits(page, <int, String>{id: text}),
+      };
+    }
+
+    final OpUndoRecord first = await writeForUndo(await args(0, '唯が来た'));
+    final OpUndoRecord other = await writeForUndo(await args(3, 'じゃあね'));
     expect(await undo(first), OpUndoStatus.done);
     expect(texts(await read()), <String>['結衣が来た', 'こんにちは', 'ありがとう', 'じゃあね']);
     expect(await undo(other), OpUndoStatus.done);
     expect(srt().readAsStringSync(), original);
     expect(lines(await read()).first.containsKey('original'), isFalse);
 
-    final OpUndoRecord second = await writeForUndo(args(0, '唯が来た'));
-    await write(args(0, '唯ちゃんが来た'));
+    final OpUndoRecord second = await writeForUndo(await args(0, '唯が来た'));
+    await write(await args(0, '唯ちゃんが来た'));
     expect(await undo(second), OpUndoStatus.superseded);
     expect(texts(await read()).first, '唯ちゃんが来た');
 
-    final OpUndoRecord third = await writeForUndo(args(1, 'やあ'));
+    final OpUndoRecord third = await writeForUndo(await args(1, 'やあ'));
     srt().writeAsStringSync('用户的字幕');
     expect(await undo(third), OpUndoStatus.superseded);
     expect(srt().readAsStringSync(), '用户的字幕');
   });
 
-  test('没有真的写（全部没变）时撤销无事可做，也不算失败', () async {
+  test('读完之后别处改过的行退回现在的字，其余照写；没打算改的行不写回旧字', () async {
     await generate();
+    final Map<String, Object?> page = await read();
+    Map<String, Object?> args(Map<int, String> texts) => <String, Object?>{
+      'bookUid': 'a',
+      'revision': page['revision'],
+      'lines': edits(page, texts),
+    };
+    await write(args(const <int, String>{0: '憂が来た', 1: 'やあ'}));
+    final Map<String, Object?> stale = args(const <int, String>{
+      0: '唯が来た',
+      1: 'こんにちは',
+      2: 'どうも',
+    });
+    for (final bool dryRun in <bool>[true, false]) {
+      final Map<String, Object?> result = await write(<String, Object?>{
+        ...stale,
+        'dryRun': dryRun,
+      });
+      expect(result['changed'], 1);
+      expect(result['unchanged'], 1);
+      final Map<Object?, Object?> rejected =
+          (result['rejected']! as List<Object?>).single! as Map;
+      expect(rejected['id'], 0);
+      expect(rejected['reason'], 'changed_since_read');
+      expect(rejected['text'], '憂が来た');
+      expect(
+        rejected['rev'],
+        lines(await read()).first['rev'],
+        reason: '退回来的指纹就是现稿的，改完直接能交',
+      );
+    }
+    expect(texts(await read()), <String>['憂が来た', 'やあ', 'どうも', 'またね']);
+  });
+
+  for (int step = 0; step < 4; step++) {
+    test('写到第 $step 份文件时断电：再读时字幕稿、SRT、ASS 与归属一起做完', () async {
+      writeReferenceAss();
+      await generate();
+      final Map<String, Object?> page = await read();
+      await cutPower(
+        step,
+        () => write(<String, Object?>{
+          'bookUid': 'a',
+          'revision': page['revision'],
+          'lines': edits(page, const <int, String>{0: '唯が来た'}),
+        }),
+      );
+      final Map<String, Object?> after = await read();
+      expect(after['writable'], isTrue, reason: '不当成用户改过');
+      expect(texts(after).first, '唯が来た');
+      expect(srt().readAsStringSync(), contains('唯が来た'));
+      expect(ass().readAsStringSync(), contains('唯が来た'));
+      // 重新导出仍认得自己的字幕（不会退到 .asr.srt）。
+      await generate();
+      expect(File(p.join(tmp.path, 'ep01.ja.asr.srt')).existsSync(), isFalse);
+    });
+  }
+
+  test('撤销写到一半断电：再读时字幕稿与字幕都放回原文', () async {
+    await generate();
+    final String original = srt().readAsStringSync();
+    final Map<String, Object?> page = await read();
     final OpUndoRecord record = await writeForUndo(<String, Object?>{
       'bookUid': 'a',
-      'revision': (await read())['revision'],
-      'lines': <Object?>[
-        <String, Object?>{'id': 0, 'text': '結衣が来た'},
-      ],
+      'revision': page['revision'],
+      'lines': edits(page, const <int, String>{0: '唯が来た'}),
+    });
+    await cutPower(1, () => undo(record));
+    final Map<String, Object?> after = await read();
+    expect(after['writable'], isTrue);
+    expect(texts(after).first, '結衣が来た');
+    expect(srt().readAsStringSync(), original);
+  });
+
+  test('写到一半断电之后用户换掉了字幕：不盖用户的', () async {
+    await generate();
+    final Map<String, Object?> page = await read();
+    await cutPower(
+      1,
+      () => write(<String, Object?>{
+        'bookUid': 'a',
+        'revision': page['revision'],
+        'lines': edits(page, const <int, String>{0: '唯が来た'}),
+      }),
+    );
+    srt().writeAsStringSync('用户的字幕');
+    expect((await read())['writable'], isFalse);
+    expect(srt().readAsStringSync(), '用户的字幕');
+  });
+
+  test('没有真的写（全部没变）时撤销无事可做，也不算失败', () async {
+    await generate();
+    final Map<String, Object?> page = await read();
+    final OpUndoRecord record = await writeForUndo(<String, Object?>{
+      'bookUid': 'a',
+      'revision': page['revision'],
+      'lines': edits(page, const <int, String>{0: '結衣が来た'}),
     });
     expect(await undo(record), OpUndoStatus.done);
   });
 
   test('生成任务在跑时不写', () async {
     await generate();
-    final Object? revision = (await read())['revision'];
+    final Map<String, Object?> page = await read();
     final AppVideoSubtitleJob job = videos.start(
       await videos.resolveBook('a'),
       const AppVideoSubtitleOptions(proofread: false),
@@ -441,10 +569,8 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     await expectLater(
       write(<String, Object?>{
         'bookUid': 'a',
-        'revision': revision,
-        'lines': <Object?>[
-          <String, Object?>{'id': 0, 'text': '唯が来た'},
-        ],
+        'revision': page['revision'],
+        'lines': edits(page, const <int, String>{0: '唯が来た'}),
       }),
       failure(409, contains('正在生成')),
     );
@@ -463,9 +589,7 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     final Map<String, Object?> bad = await write(<String, Object?>{
       'bookUid': 'a',
       'revision': page['revision'],
-      'lines': <Object?>[
-        <String, Object?>{'id': 0, 'text': '彼女が来た'},
-      ],
+      'lines': edits(page, const <int, String>{0: '彼女が来た'}),
     });
     expect(rejectedReasons(bad), <Object?>[
       <Object?>[0, 'setting_marker_mismatch'],
@@ -473,9 +597,7 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     final Map<String, Object?> good = await write(<String, Object?>{
       'bookUid': 'a',
       'revision': page['revision'],
-      'lines': <Object?>[
-        <String, Object?>{'id': 0, 'text': '[[SETTING_YUI]]が来た。'},
-      ],
+      'lines': edits(page, const <int, String>{0: '[[SETTING_YUI]]が来た。'}),
     });
     expect(jsonEncode(good), isNot(contains('結衣')), reason: '原词不进回包');
     expect(texts(await read()).first, '唯が来た。');
@@ -545,9 +667,12 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     late File subtitle;
 
     setUp(() async {
-      subtitle = File(p.join(tmp.path, 'subtitles', 'graphic-ocr-a-3.srt'));
+      subtitle = File(
+        p.join(tmp.path, 'video_subtitles', 'graphic-ocr-a-3.srt'),
+      );
       await ImageSubtitleTranscript.create(
-        subtitlePath: subtitle.path,
+        subtitlesDirectory: subtitle.parent,
+        id: 'graphic-ocr-a-3',
         cues: const <SrtBlock>[
           (startMs: 1000, endMs: 2000, text: 'こんにらは'),
           (startMs: 3000, endMs: 4000, text: '上の行\n下の行'),
@@ -578,9 +703,8 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
         ...byId,
         'revision': page['revision'],
         'lines': <Object?>[
-          <String, Object?>{'id': 0, 'text': 'こんにちは'},
-          <String, Object?>{'id': 1, 'text': '上の行\n下の行'},
-          <String, Object?>{'id': 9, 'text': 'x'},
+          ...edits(page, const <int, String>{0: 'こんにちは', 1: '上の行\n下の行'}),
+          <String, Object?>{'id': 9, 'text': 'x', 'rev': 'x'},
         ],
       };
       final Map<String, Object?> judged = await write(<String, Object?>{
@@ -603,27 +727,101 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       expect(subtitle.readAsStringSync(), before);
     });
 
+    test('读完之后别处改过的行退回现在的字，其余照写', () async {
+      final Map<String, Object?> page = await read(byId);
+      Map<String, Object?> args(Map<int, String> texts) => <String, Object?>{
+        ...byId,
+        'revision': page['revision'],
+        'lines': edits(page, texts),
+      };
+      await write(args(const <int, String>{1: '上の行'}));
+      final Map<String, Object?> result = await write(
+        args(const <int, String>{0: 'こんにちは', 1: '下の行'}),
+      );
+      expect(result['changed'], 1);
+      final Map<Object?, Object?> rejected =
+          (result['rejected']! as List<Object?>).single! as Map;
+      expect(rejected['reason'], 'changed_since_read');
+      expect(rejected['text'], '上の行');
+      expect(texts(await read(byId)), <String>['こんにちは', '上の行']);
+      // 原样交回读到的字：不是要改，不盖后来的改动。
+      final Map<String, Object?> same = await write(
+        args(const <int, String>{0: 'こんにらは', 1: '上の行\n下の行'}),
+      );
+      expect(same['unchanged'], 2);
+      expect(texts(await read(byId)), <String>['こんにちは', '上の行']);
+    });
+
+    for (int step = 0; step < 2; step++) {
+      test('写到第 $step 份文件时断电：再读时字幕与记录一起做完，不当成用户改过', () async {
+        final Map<String, Object?> page = await read(byId);
+        await cutPower(
+          step,
+          () => write(<String, Object?>{
+            ...byId,
+            'revision': page['revision'],
+            'lines': edits(page, const <int, String>{0: 'こんにちは'}),
+          }),
+        );
+        final Map<String, Object?> after = await read(byId);
+        expect(after['writable'], isTrue);
+        expect(texts(after).first, 'こんにちは');
+        expect(lines(after).first['original'], 'こんにらは');
+        expect(subtitle.readAsStringSync(), contains('こんにちは'));
+      });
+    }
+
+    test('撤销写到一半断电：再读时原文放回完整', () async {
+      final String before = subtitle.readAsStringSync();
+      final Map<String, Object?> page = await read(byId);
+      final OpUndoRecord record = await writeForUndo(<String, Object?>{
+        ...byId,
+        'revision': page['revision'],
+        'lines': edits(page, const <int, String>{0: 'こんにちは'}),
+      });
+      await cutPower(1, () => undo(record));
+      expect((await read(byId))['writable'], isTrue);
+      expect(subtitle.readAsStringSync(), before);
+    });
+
+    test('撤销：之后又改过这一行、或字幕被用户换掉就不覆盖', () async {
+      Future<OpUndoRecord> change(String text) async {
+        final Map<String, Object?> page = await read(byId);
+        return writeForUndo(<String, Object?>{
+          ...byId,
+          'revision': page['revision'],
+          'lines': edits(page, <int, String>{0: text}),
+        });
+      }
+
+      final OpUndoRecord first = await change('こんにちは');
+      final OpUndoRecord second = await change('こんばんは');
+      expect(await undo(first), OpUndoStatus.superseded);
+      expect(texts(await read(byId)).first, 'こんばんは');
+      subtitle.writeAsStringSync('用户的字幕');
+      expect(await undo(second), OpUndoStatus.superseded);
+      expect(subtitle.readAsStringSync(), '用户的字幕');
+    });
+
     test('用户改过的不覆盖；没有识别记录的字幕不认；id 不能带路径', () async {
-      final Object? revision = (await read(byId))['revision'];
+      final Map<String, Object?> page = await read(byId);
       subtitle.writeAsStringSync('用户的字幕');
       expect((await read(byId))['writable'], isFalse);
       await expectLater(
         write(<String, Object?>{
           ...byId,
-          'revision': revision,
-          'lines': <Object?>[
-            <String, Object?>{'id': 0, 'text': 'こんにちは'},
-          ],
+          'revision': page['revision'],
+          'lines': edits(page, const <int, String>{0: 'こんにちは'}),
         }),
         failure(409),
       );
       expect(subtitle.readAsStringSync(), '用户的字幕');
       File(
-        p.join(tmp.path, 'subtitles', 'graphic-ocr-b-1.srt'),
+        p.join(tmp.path, 'video_subtitles', 'graphic-ocr-b-1.srt'),
       ).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nx\n');
       for (final String id in <String>[
         'graphic-ocr-b-1',
-        '../subtitles/graphic-ocr-a-3',
+        '../video_subtitles/graphic-ocr-a-3',
       ]) {
         await expectLater(
           read(<String, String>{'transcriptId': id}),
@@ -631,6 +829,179 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
         );
       }
     });
+  });
+
+  group('夹带进来的提交日志：不照它写、不照它删', () {
+    late File victim;
+    late File doomed;
+    late File created;
+
+    setUp(() {
+      victim = File(p.join(tmp.path, 'home', 'config'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('mine');
+      doomed = File(p.join(tmp.path, 'home', 'doomed'))
+        ..writeAsStringSync('keep me');
+      created = File(p.join(tmp.path, 'home', 'startup.bat'));
+    });
+
+    String b64(String text) => base64Encode(utf8.encode(text));
+
+    /// 日志放在 [journal]：换掉、新建、删掉家目录里的文件；[relative] 用 `..` 相对路径写。
+    /// [own] 是这份日志本来可以换的文件，也混进去一条。
+    void plant(String journal, {required File own, bool relative = false}) {
+      String path(File f) =>
+          relative ? p.relative(f.path, from: p.dirname(journal)) : f.path;
+      File(journal)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'version': 1,
+            'files': <Object?>[
+              <String, Object?>{
+                'path': p.basename(own.path),
+                'before': base64Encode(own.readAsBytesSync()),
+                'after': b64('planted'),
+              },
+              <String, Object?>{
+                'path': path(victim),
+                'before': b64('mine'),
+                'after': b64('pwned'),
+              },
+              <String, Object?>{'path': path(created), 'after': b64('pwned')},
+              <String, Object?>{'path': path(doomed), 'before': b64('keep me')},
+            ],
+          }),
+        );
+    }
+
+    void expectUntouched(File own, String before) {
+      expect(victim.readAsStringSync(), 'mine');
+      expect(doomed.readAsStringSync(), 'keep me');
+      expect(created.existsSync(), isFalse);
+      expect(own.readAsStringSync(), before, reason: '整份作废，不挑着做');
+    }
+
+    Future<File> selectUserSubtitle(String name) async {
+      final File subtitle = File(p.join(tmp.path, 'downloads', name))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nやあ\n');
+      await VideoBookRepository(
+        db,
+      ).updateSubtitleSource('a', storedSubtitleSourceOf(subtitle.path));
+      return subtitle;
+    }
+
+    for (final String name in <String>['ep01.srt', 'graphic-ocr-x-1.srt']) {
+      test('选着的字幕 $name 旁边放着日志与识别记录：都不读、不信', () async {
+        final File subtitle = await selectUserSubtitle(name);
+        final String before = subtitle.readAsStringSync();
+        File('${subtitle.path}.ocr.json').writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'sha1': '${sha1.convert(subtitle.readAsBytesSync())}',
+            'cues': <Object?>[
+              <Object?>[1000, 2000, 'やあ'],
+            ],
+          }),
+        );
+        final String journal = '${subtitle.path}.ocr.commit.json';
+        plant(journal, own: subtitle);
+        await expectLater(read(), failure(404));
+        expectUntouched(subtitle, before);
+        expect(File(journal).existsSync(), isTrue, reason: '用户目录里的不归这里管');
+      });
+    }
+
+    for (final bool relative in <bool>[false, true]) {
+      test('转录稿任务目录里的日志指到别处（相对路径 $relative）：整份作废', () async {
+        final Directory job = Directory(p.join(tmp.path, 'asr', 'abc123'))
+          ..createSync(recursive: true);
+        File(p.join(job.path, 'state.json')).writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'audioPaths': <String>['/a/1.mp3'],
+            'finished': true,
+          }),
+        );
+        final File srt = File(p.join(job.path, 'transcript.srt'))
+          ..writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nやあ\n');
+        final String before = srt.readAsStringSync();
+        final File journal = File(p.join(job.path, 'transcript.commit.json'));
+        plant(journal.path, own: srt, relative: relative);
+        await settleAsrTranscript(srt.path);
+        expectUntouched(srt, before);
+        expect(journal.existsSync(), isFalse);
+      });
+
+      test('字幕任务目录里的日志指到别处（相对路径 $relative）：整份作废，稿子照读', () async {
+        await generate();
+        final Map<String, Object?> page = await read();
+        final File state = tmp
+            .listSync(recursive: true)
+            .whereType<File>()
+            .singleWhere((File f) => p.basename(f.path) == 'state.json');
+        final String before = state.readAsStringSync();
+        final File journal = File(p.join(state.parent.path, 'commit.json'));
+        plant(journal.path, own: state, relative: relative);
+        expect(texts(await read()), texts(page));
+        expectUntouched(state, before);
+        expect(journal.existsSync(), isFalse);
+      });
+    }
+
+    test('转录稿的拷贝只认 app 字幕目录里的：用户目录里逐字节相同的不当成拷贝', () async {
+      final Directory job = Directory(p.join(tmp.path, 'asr', 'abc123'))
+        ..createSync(recursive: true);
+      File(p.join(job.path, 'state.json')).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'audioPaths': <String>['/a/1.mp3'],
+          'finished': true,
+        }),
+      );
+      final File subtitle = await selectUserSubtitle('ep01.srt');
+      subtitle.copySync(p.join(job.path, 'transcript.srt'));
+      await expectLater(read(), failure(404));
+    });
+  });
+
+  test('换词表遮住的字：返回里没有能离线核对原文的哈希', () async {
+    await generate();
+    SettingMap.debugOverride = SettingMap.parse(
+      'id\tsource\treplacement\nNAME\t結衣\t唯',
+    );
+    final Map<String, Object?> page = await read();
+    expect(jsonEncode(page), isNot(contains('結衣')));
+    final Map<String, Object?> result = await write(<String, Object?>{
+      'bookUid': 'a',
+      'revision': page['revision'],
+      'lines': edits(page, const <int, String>{1: '結衣が来た'}),
+      'dryRun': true,
+    });
+    // 逐字猜：原句的任何一种无密钥摘要都不该出现在返回里。
+    final String shown = jsonEncode(<Object?>[page, result]);
+    for (final Digest d in <Digest>[
+      sha1.convert(utf8.encode('結衣が来た')),
+      sha256.convert(utf8.encode('結衣が来た')),
+      md5.convert(utf8.encode('結衣が来た')),
+    ]) {
+      expect(shown, isNot(contains('$d'.substring(0, 8))));
+    }
+    // 重启（重新读密钥）之后没变的行还是同一个指纹；密钥只在本机那一个文件里。
+    PrivateFingerprint.debugForget();
+    expect(lines(await read()), lines(page));
+    final File key = File(
+      EngineStorageArea.privateFingerprintKey.pathUnder(tmp.path),
+    );
+    expect(key.lengthSync(), 32);
+    // 换一台机器（另一把密钥）给出的就不同，光有原文算不出来。
+    key.deleteSync();
+    PrivateFingerprint.debugForget();
+    final List<Map<String, Object?>> elsewhere = lines(await read());
+    for (int i = 0; i < elsewhere.length; i++) {
+      final String here = lines(page)[i]['rev']! as String;
+      final String there = elsewhere[i]['rev']! as String;
+      expect(there.substring(0, 8), isNot(here.substring(0, 8)));
+      expect(there.substring(8), here.substring(8));
+    }
   });
 
   group('语音转录稿', () {
@@ -669,12 +1040,7 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       ).writeAsStringSync(serializeAsrCueTokens(cues()));
     });
 
-    List<Object?> batch(int lo, int hi, Map<int, String> edits) => <Object?>[
-      for (int i = lo; i < hi; i++)
-        <String, Object?>{'id': i, 'text': edits[i] ?? '第$i行'},
-    ];
-
-    test('按有声书任务读写：碰到的批要交齐，缺行整批保持原文；留原稿备份，可撤销', () async {
+    test('按有声书任务读写：只交改了的行；留原稿备份，可撤销', () async {
       final String srtPath = p.join(job.path, 'transcript.srt');
       final File tokens = File(p.join(job.path, 'transcript.tokens.jsonl'));
       final String before = File(srtPath).readAsStringSync();
@@ -685,28 +1051,25 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       });
       expect(page['kind'], 'speechTranscript');
       expect(page['transcriptId'], 'abc123');
-      expect(page['batchSize'], 40);
       expect(page['total'], total);
       expect(lines(page), hasLength(40));
+      final Map<String, Object?> rest = await read(const <String, String>{
+        'audiobookJobId': 'job1',
+        'offset': '40',
+      });
 
       final Map<String, Object?> args = <String, Object?>{
         'audiobookJobId': 'job1',
         'revision': page['revision'],
-        'lines': <Object?>[
-          // 第一批只交一行：整批不采用。
-          <String, Object?>{'id': 3, 'text': '第三行'},
-          ...batch(40, total, <int, String>{41: '第四十一行。'}),
-        ],
+        'lines': edits(rest, const <int, String>{41: '第四十一行。', 43: '第43行'}),
       };
       final Map<String, Object?> result = await write(<String, Object?>{
         ...args,
         'dryRun': true,
       });
       expect(result['changed'], 1);
-      expect(result['unchanged'], 4);
-      expect(rejectedReasons(result), <Object?>[
-        <Object?>[3, 'reply_id_mismatch'],
-      ]);
+      expect(result['unchanged'], 1);
+      expect(rejectedReasons(result), isEmpty);
       expect(File(srtPath).readAsStringSync(), before);
       expect(asrTranscriptHasProofreadBackup(srtPath), isFalse);
 
@@ -739,35 +1102,83 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       expect(await undo(again), OpUndoStatus.superseded);
     });
 
-    test('重复行号与空行：整批不采用', () async {
-      final Object? revision = (await read(const <String, String>{
+    test('重复行号与空行：只退回那几行', () async {
+      final Map<String, Object?> page = await read(const <String, String>{
         'transcriptId': 'abc123',
-      }))['revision'];
+      });
       final Map<String, Object?> result = await write(<String, Object?>{
         'transcriptId': 'abc123',
-        'revision': revision,
+        'revision': page['revision'],
         'lines': <Object?>[
-          ...batch(0, 40, const <int, String>{}),
-          <String, Object?>{'id': 0, 'text': '又一次'},
-          ...batch(40, total, const <int, String>{44: ''}),
+          ...edits(page, const <int, String>{0: '一次', 1: '好', 44: ''}),
+          ...edits(page, const <int, String>{0: '又一次'}),
         ],
       });
-      expect(result['changed'], 0);
-      final Set<Object?> reasons = <Object?>{
-        for (final Object? r in rejectedReasons(result)) (r! as List)[1],
+      expect(result['changed'], 2);
+      expect(
+        rejectedReasons(result),
+        unorderedEquals(<Object?>[
+          <Object?>[0, 'duplicate_id'],
+          <Object?>[44, 'empty_text'],
+        ]),
+      );
+    });
+
+    test('读完之后用户还原了原稿、又有人改过：没打算改的行不写回旧字，变过的行退回现在的字', () async {
+      final String srtPath = p.join(job.path, 'transcript.srt');
+      const Map<String, String> byId = <String, String>{
+        'transcriptId': 'abc123',
       };
-      expect(reasons, <String>{'duplicate_id', 'reply_value_empty'});
+      final Map<String, Object?> first = await read(byId);
+      await write(<String, Object?>{
+        ...byId,
+        'revision': first['revision'],
+        'lines': edits(first, const <int, String>{1: '一', 2: '二', 3: '三'}),
+      });
+      final Map<String, Object?> page = await read(byId);
+      await restoreAsrTranscriptOriginal(srtPath);
+
+      // 整页交回来，只改了第 3、4 行。
+      final Map<String, Object?> result = await write(<String, Object?>{
+        ...byId,
+        'revision': page['revision'],
+        'lines': edits(page, <int, String>{
+          for (final Map<String, Object?> l in lines(page))
+            l['id']! as int: l['text']! as String,
+          3: '三。',
+          4: '四。',
+        }),
+      });
+      expect(result['changed'], 1);
+      expect(rejectedReasons(result), <Object?>[
+        <Object?>[3, 'changed_since_read'],
+      ]);
+      final Map<Object?, Object?> rejected =
+          (result['rejected']! as List<Object?>).single! as Map;
+      expect(rejected['text'], '第3行');
+      final List<String> now = texts(await read(byId));
+      expect(now.sublist(0, 5), <String>['第0行', '第1行', '第2行', '第3行', '四。']);
+
+      // 照退回来的字与指纹再交，不用重读。
+      final Map<String, Object?> again = await write(<String, Object?>{
+        ...byId,
+        'revision': page['revision'],
+        'lines': <Object?>[
+          <String, Object?>{'id': 3, 'text': '三。', 'rev': rejected['rev']},
+        ],
+      });
+      expect(again['changed'], 1);
     });
 
     test('弹层的 AI 校对在跑：外部 AI 读写都 409、撤销不动手，校对写下的不会被盖掉', () async {
       final String srtPath = p.join(job.path, 'transcript.srt');
-      final Object? revision = (await read(const <String, String>{
+      final Map<String, Object?> page = await read(const <String, String>{
         'transcriptId': 'abc123',
-      }))['revision'];
+      });
       final Map<String, Object?> args = <String, Object?>{
         'transcriptId': 'abc123',
-        'revision': revision,
-        'lines': batch(40, total, <int, String>{41: '第四十一行。'}),
+        'revision': page['revision'],
+        'lines': edits(page, const <int, String>{41: '第四十一行。'}),
       };
       final OpUndoRecord record = await writeForUndo(args);
       final GatedAiCompleter ai = GatedAiCompleter((String prompt, int _) {
@@ -814,11 +1225,12 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     });
 
     test('视频选着「语音转录」拷过来的字幕：认得出、拷贝一起换；用户改过拷贝就不认', () async {
-      final File copy = File(p.join(tmp.path, 'subs', 'ep01.srt'))
-        ..parent.createSync(recursive: true)
-        ..writeAsBytesSync(
-          File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
-        );
+      final File copy =
+          File(p.join(tmp.path, 'video_subtitles', 'speech-ab-1.srt'))
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(
+              File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
+            );
       await VideoBookRepository(
         db,
       ).updateSubtitleSource('a', storedSubtitleSourceOf(copy.path));
@@ -828,7 +1240,7 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       final OpUndoRecord record = await writeForUndo(<String, Object?>{
         'bookUid': 'a',
         'revision': page['revision'],
-        'lines': batch(40, total, <int, String>{41: '第四十一行。'}),
+        'lines': edits(page, const <int, String>{41: '第四十一行。'}),
       });
       expect(copy.readAsStringSync(), contains('第四十一行。'));
       expect(
@@ -840,6 +1252,56 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
       expect(copy.readAsStringSync(), '用户的字幕');
       await expectLater(read(), failure(404));
     });
+
+    test('撤销写到一半断电：再读时稿子与逐字时间都放回原文', () async {
+      final File srt = File(p.join(job.path, 'transcript.srt'));
+      final File tokens = File(p.join(job.path, 'transcript.tokens.jsonl'));
+      final String before = srt.readAsStringSync();
+      final String tokensBefore = tokens.readAsStringSync();
+      final Map<String, Object?> page = await read(const <String, String>{
+        'transcriptId': 'abc123',
+      });
+      final OpUndoRecord record = await writeForUndo(<String, Object?>{
+        'transcriptId': 'abc123',
+        'revision': page['revision'],
+        'lines': edits(page, const <int, String>{1: '第一行。'}),
+      });
+      await cutPower(1, () => undo(record));
+      await read(const <String, String>{'transcriptId': 'abc123'});
+      expect(srt.readAsStringSync(), before);
+      expect(tokens.readAsStringSync(), tokensBefore);
+    });
+
+    for (int step = 0; step < 3; step++) {
+      test('写到第 $step 份文件时断电：再读时稿子、逐字时间与拷贝一起做完', () async {
+        final File copy =
+            File(p.join(tmp.path, 'video_subtitles', 'speech-ab-1.srt'))
+              ..parent.createSync(recursive: true)
+              ..writeAsBytesSync(
+                File(p.join(job.path, 'transcript.srt')).readAsBytesSync(),
+              );
+        await VideoBookRepository(
+          db,
+        ).updateSubtitleSource('a', storedSubtitleSourceOf(copy.path));
+        final Map<String, Object?> page = await read();
+        await cutPower(
+          step,
+          () => write(<String, Object?>{
+            'bookUid': 'a',
+            'revision': page['revision'],
+            'lines': edits(page, const <int, String>{41: '第四十一行。'}),
+          }),
+        );
+        final Map<String, Object?> after = await read();
+        expect(after['kind'], 'speechTranscript', reason: '拷贝仍认得出');
+        expect(texts(after)[41], '第四十一行。');
+        final AsrTranscriptContent content = await readAsrTranscript(
+          p.join(job.path, 'transcript.srt'),
+        );
+        expect(content.cues[41].tokens.join(), '第四十一行。');
+        expect(copy.readAsStringSync(), contains('第四十一行。'));
+      });
+    }
   });
 }
 

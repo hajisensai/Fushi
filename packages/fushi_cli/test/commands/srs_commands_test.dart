@@ -103,6 +103,8 @@ void main() {
       'Lapis',
       '--set-json',
       layout,
+      '--revision',
+      'r1',
       '--replace-code',
     ]);
     expect(write.path, kCtlOpsCallPath);
@@ -110,6 +112,7 @@ void main() {
       'id': SrsModelOps.updateLayout.id,
       'args': <String, Object?>{
         'modelName': 'Lapis',
+        'revision': 'r1',
         'layout': <String, Object?>{
           'front': <Object?>[
             <String, Object?>{'kind': 'field', 'field': 'f'},
@@ -122,6 +125,8 @@ void main() {
       'Lapis',
       '--set-json',
       layout,
+      '--revision',
+      'r1',
       '--dry-run',
     ]);
     expect(dry.path, SrsModelOps.updateLayout.pattern);
@@ -129,6 +134,15 @@ void main() {
     expect(
       () => _build('update-model-layout', <String>['Lapis']),
       _usageError(),
+    );
+    expect(
+      () => _build('update-model-layout', <String>[
+        'Lapis',
+        '--set-json',
+        layout,
+      ]),
+      _usageError(),
+      reason: '没带 --revision',
     );
     expect(
       () =>

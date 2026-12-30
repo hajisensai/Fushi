@@ -108,7 +108,8 @@ class _Files {
   static _Files fromJson(Object? raw) {
     List<MangaAudioFileMove> moves(Object? list) => <MangaAudioFileMove>[
       for (final Object? m in list! as List<Object?>)
-        if (m case [final String from, final String to]) (from: from, to: to),
+        if (m case [final String from, final String to])
+          (from: checkedMangaAudioFile(from), to: checkedMangaAudioFile(to)),
     ];
     if (raw case {
       'rename': final Object rename,
@@ -361,7 +362,14 @@ class _ExternalDebt {
             'position': final int? position,
             'created': final List<Object?> created,
           } =>
-            (id: id, positionMs: position, created: created.cast<String>()),
+            (
+              id: id,
+              positionMs: position,
+              created: <String>[
+                for (final Object? name in created)
+                  checkedMangaAudioFile(name! as String),
+              ],
+            ),
           _ => null,
         },
         owed: <_OwedChange>[
@@ -705,6 +713,8 @@ abstract final class MangaAudioPageUpdates {
     final MangaRetiredStore retiredStore = await _retiredStore();
     final MangaRetiredContent before = await retiredStore.load(bookKey);
     final MangaAudioScriptStore scripts = MangaAudioScriptStore(cast);
+    // 演出稿与账本上次一起写断在中间的先做完，再看它们在不在。
+    await scripts.settle(bookKey);
     final bool hasScript = await scripts.fileFor(bookKey).exists();
     final MangaAudioScript script = hasScript
         ? await scripts.load(bookKey)
@@ -1342,13 +1352,30 @@ abstract final class MangaAudioPageUpdates {
   // ── 日志目录 ──
 
   static Future<void> _adoptFrom(Directory work) async {
-    if (await _readJson(work, _journalName) case final Object raw) {
-      final _Journal journal = _Journal.fromJson(raw);
+    if (await _adopt(work, _journalName, _Journal.fromJson)
+        case final _Journal journal) {
       _pending[journal.bookKey] = journal;
     }
-    if (await _readJson(work, _debtName) case final Object raw) {
-      final _ExternalDebt debt = _ExternalDebt.fromJson(raw);
+    if (await _adopt(work, _debtName, _ExternalDebt.fromJson)
+        case final _ExternalDebt debt) {
       _debts[debt.bookKey] = debt;
+    }
+  }
+
+  /// 读一份日志；指到别的目录的不是这里写的：整份作废，删掉它，一个文件都不动。
+  static Future<T?> _adopt<T>(
+    Directory work,
+    String name,
+    T Function(Object? raw) parse,
+  ) async {
+    final Object? raw = await _readJson(work, name);
+    if (raw == null) return null;
+    try {
+      return parse(raw);
+    } on MangaAudioForeignPathException catch (error, stack) {
+      engineLog.log('MangaAudioPageUpdates.adopt', error, stack);
+      await File(p.join(work.path, name)).delete();
+      return null;
     }
   }
 

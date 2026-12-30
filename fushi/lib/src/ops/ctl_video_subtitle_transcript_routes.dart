@@ -165,9 +165,13 @@ List<TranscriptLineEdit> _lines(OpArgs args) {
   if (raw.isEmpty) throw const CtlFailure.badRequest('lines 是空的');
   return <TranscriptLineEdit>[
     for (final Map<String, Object?> line in raw)
-      switch ((line['id'], line['text'])) {
-        (final int id, final String text) => (id: id, text: text),
-        _ => throw const CtlFailure.badRequest('lines 的每一项要有整数 id 和字符串 text'),
+      switch ((line['id'], line['text'], line['rev'])) {
+        (final int id, final String text, final String rev)
+            when rev.isNotEmpty =>
+          (id: id, text: text, rev: rev),
+        _ => throw const CtlFailure.badRequest(
+          'lines 的每一项要有整数 id、字符串 text 和读取时给的 rev',
+        ),
       },
   ];
 }

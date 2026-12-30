@@ -6,6 +6,9 @@
 /// `saveTemplateEdits`）。手写或手改过的一面不会被静默换掉：没有明确同意就 409。
 library;
 
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_anki/fushi_anki_core.dart'
     show templateIdsToNames, templateNamesToIds;
 import 'package:fushi_cli/fushi_cli.dart';
@@ -52,29 +55,37 @@ List<FushiOp> buildSrsLayoutOpsFor(SrsCtlDeps deps) {
           };
         }
         // 读现状、校验与写入在同一把写锁里。
-        final (_LayoutPlan plan, SrsEditUndo undo) = await store.undoable(
-          () async {
-            final _LayoutPlan plan = await _plan(store, args);
-            if (plan.replacesCode.isNotEmpty &&
-                !(args.boolean(SrsModelOps.replaceCode) ?? false)) {
-              throw CtlFailure.conflict(
-                '${plan.replacesCode.join(' / ')} 是手写或手改过的 HTML，换成可视化布局会丢掉它；'
-                '先问用户，同意后带 ${SrsModelOps.replaceCode.name}=true '
-                '（现有内容见 ${SrsModelOps.templates.id}）',
+        final (Map<String, Object?> written, SrsEditUndo undo) = await store
+            .undoable(() async {
+              final _LayoutPlan plan = await _plan(store, args);
+              if (plan.replacesCode.isNotEmpty &&
+                  !(args.boolean(SrsModelOps.replaceCode) ?? false)) {
+                throw CtlFailure.conflict(
+                  '${plan.replacesCode.join(' / ')} 是手写或手改过的 HTML，换成可视化布局会丢掉它；'
+                  '先问用户，同意后带 ${SrsModelOps.replaceCode.name}=true '
+                  '（现有内容见 ${SrsModelOps.templates.id}）',
+                );
+              }
+              await store.saveTemplateEdits(
+                plan.type.id,
+                plan.template.id,
+                front: plan.front,
+                back: plan.back,
+                fieldDescriptions: plan.fieldDescriptions,
               );
-            }
-            await store.saveTemplateEdits(
-              plan.type.id,
-              plan.template.id,
-              front: plan.front,
-              back: plan.back,
-              fieldDescriptions: plan.fieldDescriptions,
-            );
-            return plan;
-          },
-        );
+              final SrsNoteTypeView now = (await store.noteType(plan.type.id))!;
+              return <String, Object?>{
+                ...plan.json,
+                'revision': _revision(
+                  now,
+                  now.templates.singleWhere(
+                    (SrsTemplateDef t) => t.id == plan.template.id,
+                  ),
+                ),
+              };
+            });
         srsCtlUndo[args] = undo;
-        return plan.json;
+        return written;
       },
       undo: srsCtlEditUndo(
         host,
@@ -168,6 +179,7 @@ Map<String, Object?> _layoutJson(
       for (final SrsTemplateDef t in templates)
         <String, Object?>{
           'name': t.name,
+          'revision': _revision(type, t),
           'front': _sideJson(
             templateIdsToNames(t.front, ctx.fieldNameById),
             ctx,
@@ -200,6 +212,24 @@ Map<String, Object?> _layoutJson(
   };
 }
 
+/// 一个模板现在的指纹：写布局会动到的一切（两面的正文、各字段的说明），加上布局引用的字段
+/// 与笔记类型是不是填空。
+String _revision(SrsNoteTypeView type, SrsTemplateDef template) => sha1
+    .convert(
+      utf8.encode(
+        jsonEncode(<Object?>[
+          type.isCloze,
+          template.id,
+          template.front,
+          template.back,
+          for (final SrsFieldDef f in type.fields)
+            <String>[f.id, f.name, f.description],
+        ]),
+      ),
+    )
+    .toString()
+    .substring(0, 16);
+
 /// 一次写入要做的事：校验过的布局，编译成存储形态；没变的项为 null / 空。
 class _LayoutPlan {
   const _LayoutPlan({
@@ -229,6 +259,13 @@ Future<_LayoutPlan> _plan(SrsDbStore store, OpArgs args) async {
     type,
     args.text(SrsModelOps.template),
   );
+  // 真写入时这里在写锁里：对的是要被换掉的那一份。
+  if (args.requiredText(SrsModelOps.revision) != _revision(type, template)) {
+    throw CtlFailure.conflict(
+      '模板「${template.name}」或字段说明在读取之后改过，没有写；'
+      '重新读取（${SrsModelOps.layout.id}）再改',
+    );
+  }
   final SrsVisualCompileContext ctx = SrsVisualCompileContext.of(type);
   final String front = templateIdsToNames(template.front, ctx.fieldNameById);
   final String back = templateIdsToNames(template.back, ctx.fieldNameById);

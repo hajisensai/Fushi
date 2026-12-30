@@ -291,6 +291,44 @@ String videoSubtitleDefaultExportDir(Directory jobsRoot, String mediaPath) =>
     videoSubtitleDiscExportDir(jobsRoot, mediaPath)?.path ??
     p.dirname(mediaPath);
 
+/// [mediaPath] 的字幕导出到 [exportDir] 时会用的四个路径：`<视频名>.<后缀>.srt`、同名 ASS，
+/// 以及正名被别人占着时的退路 `.asr.srt` / `.asr.ass`。管线只写这几个，任务目录里的记录与
+/// 提交日志指到别处一律不认。
+({String srt, String ass, String asrSrt, String asrAss}) _outputNames(
+  String exportDir,
+  String mediaPath,
+  String suffix,
+) {
+  final String base = p.join(
+    exportDir,
+    '${p.basenameWithoutExtension(mediaPath)}.$suffix',
+  );
+  return (
+    srt: '$base.srt',
+    ass: '$base.ass',
+    asrSrt: '$base.asr.srt',
+    asrAss: '$base.asr.ass',
+  );
+}
+
+/// 按默认布局（见 [videoSubtitleDefaultExportDir]）给 [mediaPath] 写的 [suffix] 字幕可以落在
+/// 哪几个路径。
+List<String> videoSubtitleDefaultOutputPaths(
+  Directory jobsRoot,
+  String mediaPath,
+  String suffix,
+) => _outputPaths(
+  videoSubtitleDefaultExportDir(jobsRoot, mediaPath),
+  mediaPath,
+  suffix,
+);
+
+List<String> _outputPaths(String exportDir, String mediaPath, String suffix) {
+  final ({String srt, String ass, String asrSrt, String asrAss}) names =
+      _outputNames(exportDir, mediaPath, suffix);
+  return <String>[names.srt, names.ass, names.asrSrt, names.asrAss];
+}
+
 /// 日语任务目录名：`sha1(视频文件名 + '|' + 身份)`。其它语言用
 /// [videoSubtitleJobIdFor]。
 ///
@@ -316,11 +354,11 @@ String videoSubtitleJobId(String videoPath) {
 /// 给 [mediaPath] 写的字幕：与管线自己的「是不是我的产物」同一判据——任务目录
 /// `state.json` 记的内容哈希对得上，或是只有本管线会写的 `.ja.asr.srt` / `.ja.asr.ass`
 /// 退路名。给存量迁移按路径认产物用（纯音频旧视频行搬去音乐库时，带走生成过的字幕）。
-bool isDefaultVideoSubtitlePipelineOutput({
+Future<bool> isDefaultVideoSubtitlePipelineOutput({
   required Directory jobsRoot,
   required String mediaPath,
   required String path,
-}) {
+}) async {
   final String asrSrt = p.join(
     p.dirname(mediaPath),
     '${p.basenameWithoutExtension(mediaPath)}.ja.asr.srt',
@@ -329,9 +367,14 @@ bool isDefaultVideoSubtitlePipelineOutput({
       p.equals(path, p.setExtension(asrSrt, '.ass'))) {
     return true;
   }
-  return VideoSubtitleJobState.load(
+  return (await VideoSubtitleJobState.open(
     Directory(p.join(jobsRoot.path, videoSubtitleJobId(mediaPath))),
-  ).wrote(path);
+    outputs: videoSubtitleDefaultOutputPaths(
+      jobsRoot,
+      mediaPath,
+      VideoSubtitleLanguage.japanese.tag,
+    ),
+  )).wrote(path);
 }
 
 /// [language] 的任务目录名：日语就是 [videoSubtitleJobId]（已有缓存照用），其它语言
@@ -474,25 +517,21 @@ class VideoSubtitlePipeline {
   final VideoSubtitleAudioStreamResolver _resolveAudioStream;
   final DateTime Function() _clock;
 
+  ({String srt, String ass, String asrSrt, String asrAss}) _names(
+    String videoPath,
+  ) => _outputNames(_exportDirOf(videoPath), videoPath, subtitleSuffix);
+
   /// 目标字幕路径 `<目录>/<视频名>.<后缀>.srt`（目录见 [exportDirFor] / [exportDir]）。
-  String subtitlePathFor(String videoPath) => p.join(
-    _exportDirOf(videoPath),
-    '${p.basenameWithoutExtension(videoPath)}.$subtitleSuffix.srt',
-  );
+  String subtitlePathFor(String videoPath) => _names(videoPath).srt;
 
   /// 同名字幕已存在时的退路 `<视频名>.<后缀>.asr.srt`。
-  String asrSubtitlePathFor(String videoPath) => p.join(
-    _exportDirOf(videoPath),
-    '${p.basenameWithoutExtension(videoPath)}.$subtitleSuffix.asr.srt',
-  );
+  String asrSubtitlePathFor(String videoPath) => _names(videoPath).asrSrt;
 
   /// 套了参考样式的 ASS：`<视频名>.<后缀>.ass`。
-  String styledSubtitlePathFor(String videoPath) =>
-      p.setExtension(subtitlePathFor(videoPath), '.ass');
+  String styledSubtitlePathFor(String videoPath) => _names(videoPath).ass;
 
   /// 同名 ASS 已被别人的文件占着时的退路 `<视频名>.<后缀>.asr.ass`。
-  String asrStyledSubtitlePathFor(String videoPath) =>
-      p.setExtension(asrSubtitlePathFor(videoPath), '.ass');
+  String asrStyledSubtitlePathFor(String videoPath) => _names(videoPath).asrAss;
 
   Directory jobDirFor(String videoPath) => Directory(
     p.join(jobsRoot.path, videoSubtitleJobIdFor(videoPath, language)),
@@ -619,7 +658,10 @@ class VideoSubtitlePipeline {
       }
       final Directory dir = jobDirFor(video);
       await dir.create(recursive: true);
-      final VideoSubtitleJobState state = VideoSubtitleJobState.load(dir);
+      final VideoSubtitleJobState state = await VideoSubtitleJobState.open(
+        dir,
+        outputs: _outputPaths(_exportDirOf(video), video, subtitleSuffix),
+      );
       // 校对 / 写法统一 / final 都是从某个识别器的稿派生的，缓存文件名里却没有识别
       // 器：换了识别器（滑窗 → MOSS）而不作废它们，批缓存会按批起点把旧稿的修正
       // 套到新稿的同号行上。识别稿本身按识别器分文件，留着。
@@ -1140,7 +1182,7 @@ class VideoSubtitlePipeline {
     }
     // SRT 的归属记录先落盘：后面的 ASS 是可选阶段，它出任何问题都不能让
     // 「这份 SRT 是本管线写的」这条记录丢掉（丢了下次会把它当成别人的文件）。
-    await e.state.export(e.dir, path, srt);
+    await e.state.export(<String, String>{path: srt});
 
     ({String path, String label})? styled;
     String? styledError;
@@ -1341,11 +1383,9 @@ class VideoSubtitlePipeline {
         ? fallback
         : null;
     if (path == null) return null;
-    await e.state.export(
-      e.dir,
-      path,
-      renderVideoSubtitleStyledAss(cues, reference),
-    );
+    await e.state.export(<String, String>{
+      path: renderVideoSubtitleStyledAss(cues, reference),
+    });
     return (path: path, label: reference.label);
   }
 

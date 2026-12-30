@@ -14,6 +14,7 @@
 /// OCR，没有「一卷」的页序，本期不做（[MangaAudioAnnotateError] `online_unsupported`）。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -22,8 +23,11 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/media/image_kernels.dart'
     show FittedJpeg, fitImageLongEdgeAsJpeg;
+import 'package:fushi_engine/media/manga/manga_json_document.dart'
+    show mangaPageRevision;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -365,10 +369,9 @@ class MangaAudioAnnotateSession {
       ? resolveMangaLineText(line, volume.payload.images[line.page].blocks)
       : '';
 
-  Future<void> save() async {
-    await mangaAudioScriptStoreFor(appModel).save(bookKey, script);
-    await mangaAnnotationLedgerStoreFor(appModel).save(bookKey, ledger);
-  }
+  /// 演出稿与失败账本一次提交。
+  Future<void> save() =>
+      mangaAudioScriptStoreFor(appModel).save(bookKey, script, ledger: ledger);
 
   Future<void> _saveSeries() async {
     final SeriesCastProfile? s = series;
@@ -528,6 +531,23 @@ class MangaAudioAnnotateSession {
         annotated;
   }
 
+  /// [page]（0 起）交给外部 AI 时的指纹：识别内容，加上它看到的那一页标注（台词、停留、标没
+  /// 标过）。提交会整页换掉 AI 标的行，读取之后被删掉、改过的都要认得出来。OCR 变过的旧标注
+  /// 已不算数（[resetStale]），清没清过算出来都一样。
+  /// 给出去的文字过了换词表，指纹认的却是原文，所以用本机密钥算。
+  String pageRevision(int page, PrivateFingerprint fingerprint) {
+    final MangaAudioScript seen = isStale ? MangaAudioScript() : script;
+    return fingerprint.of(
+      jsonEncode(<Object?>[
+        mangaPageRevision(volume.payload.images[page]),
+        for (final MangaScriptLine line in seen.linesOnPage(page))
+          line.toJson(),
+        seen.pages[page]?.toJson(),
+        seen.annotatedPages.contains(page),
+      ]),
+    );
+  }
+
   /// 外部 AI 交回来的一批标注：与 [annotate] 同一套落地（OCR 变过先整卷清掉旧锚点、校验、
   /// 账本、把认出的人学回系列），只是回复不由 app 去请求。[pages] 是页（0 起）→ 那一页的
   /// 回复。[dryRun] 走完同一条路但不存盘；一项都没落地时也不存盘。用完这份会话作废。
@@ -639,9 +659,8 @@ class MangaAudioAnnotateSession {
   Future<bool> saveEdits() => mangaAudioWriteGate.run(bookKey, () async {
     final bool written = await mangaAudioScriptStoreFor(
       appModel,
-    ).saveIfCurrent(bookKey, script);
+    ).saveIfCurrent(bookKey, script, ledger: ledger);
     if (!written) return false;
-    await mangaAnnotationLedgerStoreFor(appModel).save(bookKey, ledger);
     await _saveSeries();
     return true;
   });

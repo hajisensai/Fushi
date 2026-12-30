@@ -380,7 +380,7 @@ String _renderTranscript(Object? data) {
     if (lines is List)
       for (final Object? l in lines)
         if (l is Map) ...<String>[
-          '${l['id']}\t[${_transcriptTime(l['startMs'])}] ${l['text']}',
+          '${l['id']}\t${l['rev']}\t[${_transcriptTime(l['startMs'])}] ${l['text']}',
           if (l['alternatives'] case final List<Object?> alternatives)
             for (final Object? a in alternatives) '\t  候选: $a',
           if (l['references'] case final List<Object?> references)
@@ -403,8 +403,9 @@ void _configureTranscriptSet(ArgParser parser) {
       'file',
       valueHelp: 'json 文件',
       help:
-          '改后的行：[{id, text}] 数组，或带 lines 的对象（改过 text 的 transcript --json '
-          '输出可直接用，revision 也从里面取）',
+          '改后的行：[{id, text, rev}] 数组，或带 lines 的对象（改过 text 的 transcript '
+          '--json 输出可直接用，revision 也从里面取）。rev 用读到的那个；读取之后被人改过的行'
+          '不会被盖掉，单独退回来',
     )
     ..addOption('revision', help: '读取时给的 revision（文件里已有就不用给）')
     ..addFlag('dry-run', negatable: false, help: '只检查哪些行会被采用，不写');
@@ -439,9 +440,13 @@ CtlOpCall _callTranscriptSet(CtlCommandContext c) {
       VideoSubtitleTranscriptOps.lines.name: <Object?>[
         for (final Object? line in lines)
           switch (line) {
-            {'id': final int id, 'text': final String text} =>
-              <String, Object?>{'id': id, 'text': text},
-            _ => throw CtlUsageError('每一行都要有整数 id 和字符串 text：$path'),
+            {
+              'id': final int id,
+              'text': final String text,
+              'rev': final String rev,
+            } =>
+              <String, Object?>{'id': id, 'text': text, 'rev': rev},
+            _ => throw CtlUsageError('每一行都要有整数 id、字符串 text 和读取时给的 rev：$path'),
           },
       ],
       if (c.flag('dry-run')) VideoSubtitleTranscriptOps.dryRun.name: true,
@@ -464,7 +469,7 @@ String _renderTranscriptSet(Object? data) {
       for (final Object? r in rejected)
         if (r is Map)
           '  没采用 ${r['id']}: ${r['reason']}'
-              '${r['detail'] == null ? '' : '（${r['detail']}）'}',
+              '${r['text'] == null ? '' : '（现在是「${r['text']}」，rev ${r['rev']}）'}',
     if (data['written'] case final List<Object?> written)
       for (final Object? path in written) '写入 $path',
   ].join('\n');

@@ -55,23 +55,37 @@ void main() {
       't1',
       '--set-json',
       '{"fontStyle":"serif"}',
+      '--revision',
+      'r1',
     ]);
     expect(write.path, kCtlOpsCallPath);
     expect(write.body, <String, Object?>{
       'id': MusicLyricsThemeOps.write.id,
       'args': <String, Object?>{
         'uid': 't1',
+        'revision': 'r1',
         'theme': <String, Object?>{'fontStyle': 'serif'},
       },
     });
     final CtlRequestSpec dry = _build('lyrics-theme-set', <String>[
       't1',
       '--clear',
+      '--revision',
+      'r1',
       '--dry-run',
     ]);
     expect(dry.path, '/api/admin/music/tracks/t1/lyrics/theme');
-    expect(dry.body, <String, Object?>{'clear': true, 'dryRun': true});
+    expect(dry.body, <String, Object?>{
+      'revision': 'r1',
+      'clear': true,
+      'dryRun': true,
+    });
     expect(() => _build('lyrics-theme-set', <String>['t1']), _usageError());
+    expect(
+      () => _build('lyrics-theme-set', <String>['t1', '--clear']),
+      _usageError(),
+      reason: '没带 --revision',
+    );
     expect(
       () => _build('lyrics-theme-set', <String>[
         't1',

@@ -63,6 +63,19 @@ class LyricVisualizerAiThemeRecord {
       sameCurrent(other) &&
       _encoded(previous) == _encoded(other.previous);
 
+  /// 内容指纹（不看写入时刻）：外部 AI 读取时拿到，写回时在 [LyricVisualizerAiThemeStore.change]
+  /// 里核对。连上一版一起算：换过又换回来，能撤销到的那份已经不同了。
+  String get revision => sha1
+      .convert(
+        utf8.encode(
+          isEmpty
+              ? ''
+              : '$hasPrevious ${_encoded(current)} ${_encoded(previous)}',
+        ),
+      )
+      .toString()
+      .substring(0, 16);
+
   /// 正在用的主题与 [other] 的一样。
   bool sameCurrent(LyricVisualizerAiThemeRecord other) =>
       _encoded(current) == _encoded(other.current);

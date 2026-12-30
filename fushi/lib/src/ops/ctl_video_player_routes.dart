@@ -146,7 +146,7 @@ AiPendingItem graphicSubtitleOcrAiPendingItem({
         VideoSubtitleTranscriptOps.transcriptId.name:
             '<result.transcriptId of the job>',
         VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
-        VideoSubtitleTranscriptOps.lines.name: '<list of {id, text}>',
+        VideoSubtitleTranscriptOps.lines.name: '<list of {id, text, rev}>',
       },
     },
     <String, Object?>{

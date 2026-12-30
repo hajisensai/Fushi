@@ -80,6 +80,7 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
           'instrumental': track.lyrics.isEmpty,
           'lyrics': track.lyrics,
           'theme': record.current?.toJson(),
+          'revision': record.revision,
           'options': <String, Object?>{
             'animationIntensity': <String>[
               for (final LyricVisualizerIntensity v
@@ -149,7 +150,15 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
             '主题里没有一个能用的颜色：light / dark 的颜色要写成 #rrggbb',
           );
         }
+        final String revision = args.requiredText(MusicLyricsThemeOps.revision);
+        // 真写入时在存储的读改写队列里跑：对的是要被换掉的那一份。
         LyricVisualizerAiThemeRecord next(LyricVisualizerAiThemeRecord now) {
+          if (now.revision != revision) {
+            throw CtlFailure.conflict(
+              '这首的主题在读取之后又生成 / 改回过，没有写；'
+              '重新读取（${MusicLyricsThemeOps.read.id}）再改',
+            );
+          }
           final LyricVisualizerAiThemeRecord changed = now.replacedWith(
             theme,
             nowMs: DateTime.now().millisecondsSinceEpoch,
@@ -160,6 +169,7 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
 
         final bool dryRun = args.boolean(MusicLyricsThemeOps.dryRun) ?? false;
         final bool changed;
+        String? written;
         if (dryRun) {
           final LyricVisualizerAiThemeRecord now = await store.load(uid);
           changed = !identical(next(now), now);
@@ -173,6 +183,7 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
           })
           done = await store.change(uid, next);
           changed = !identical(done.before, done.after);
+          written = done.after.revision;
           if (changed) {
             args.undoReceipt?.data.addAll(<String, Object?>{
               'before': done.before.toJson(),
@@ -185,6 +196,7 @@ List<FushiOp> buildMusicLyricsThemeOpsFor({
           'theme': theme?.toJson(),
           'changed': changed,
           'rejected': rejectedJson,
+          'revision': ?written,
           if (dryRun) 'dryRun': true,
         };
       },

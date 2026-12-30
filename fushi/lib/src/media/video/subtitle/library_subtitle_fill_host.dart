@@ -191,10 +191,8 @@ class AppLibrarySubtitleFillHost implements LibrarySubtitleFillHost {
           .substring(0, 12);
       final ImageSubtitleTranscript written =
           await ImageSubtitleTranscript.create(
-            subtitlePath: p.join(
-              dir.path,
-              '$kImageSubtitleFilePrefix$key-s$trackIndex.$language.srt',
-            ),
+            subtitlesDirectory: dir,
+            id: '$kImageSubtitleFilePrefix$key-s$trackIndex.$language',
             cues: cues,
             bookUid: item.bookUid,
             videoPath: item.videoPath,

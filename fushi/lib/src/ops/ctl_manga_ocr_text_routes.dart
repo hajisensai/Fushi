@@ -258,7 +258,12 @@ class _MangaOcrTextHandlers {
       if (edits.containsKey(page)) {
         throw CtlFailure.badRequest('第 ${page + 1} 页交了不止一次');
       }
-      requireMangaPageRevision(payload, page, entry['revision']);
+      requireMangaPageRevision(
+        page,
+        entry['revision'],
+        now: mangaPageRevision(payload.images[page]),
+        what: '识别内容',
+      );
       final Object? blocks = entry['blocks'];
       if (blocks is! List || blocks.any((Object? b) => b is! Map)) {
         throw CtlFailure.badRequest(
