@@ -17,8 +17,9 @@ void main() {
 
   setUpAll(() {
     mainWorkflow = File('../.github/workflows/main.yml').readAsStringSync();
-    releaseWorkflow = File('../.github/workflows/release.yml')
-        .readAsStringSync();
+    releaseWorkflow = File(
+      '../.github/workflows/release.yml',
+    ).readAsStringSync();
   });
 
   /// main.yml 的 build job 调复用构建 `_build-android.yml`（mode: pr）：它的步骤按调用处的
@@ -30,16 +31,18 @@ void main() {
   /// 复用构建的原文：R8 门的 `pattern='…'` 在整份文件里只有这一行（下面断言），按原文取
   /// pattern 与按 main.yml 原文取 plan 的 pattern 同一口径。
   String androidBuildText() {
-    final String text = File('../.github/workflows/_build-android.yml')
-        .readAsStringSync();
+    final String text = File(
+      '../.github/workflows/_build-android.yml',
+    ).readAsStringSync();
     expect("pattern='".allMatches(text), hasLength(1));
     return text;
   }
 
   /// R8 门的 pattern 正文（不含引号）；同时确认它就是 r8 步骤里那一行。
   String buildR8Pattern() {
-    final String pattern = RegExp(r"pattern='([^']+)'")
-        .firstMatch(androidBuildText())![1]!;
+    final String pattern = RegExp(
+      r"pattern='([^']+)'",
+    ).firstMatch(androidBuildText())![1]!;
     expect(buildR8(), contains("pattern='$pattern'"));
     return pattern;
   }
@@ -64,8 +67,9 @@ void main() {
   String job(String name) {
     final int start = mainWorkflow.indexOf('\n  $name:\n');
     expect(start, greaterThanOrEqualTo(0), reason: 'main.yml 缺少 job $name');
-    final Match? next = RegExp(r'\n  [a-z][a-z0-9-]*:\n')
-        .firstMatch(mainWorkflow.substring(start + 1));
+    final Match? next = RegExp(
+      r'\n  [a-z][a-z0-9-]*:\n',
+    ).firstMatch(mainWorkflow.substring(start + 1));
     return next == null
         ? mainWorkflow.substring(start)
         : mainWorkflow.substring(start, start + 1 + next.start);
@@ -189,8 +193,9 @@ void main() {
       expect(plan, contains(guard));
     }
     // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
-    final RegExpMatch? fullFn = RegExp(r'full\(\) \{[\s\S]*?exit 0')
-        .firstMatch(plan);
+    final RegExpMatch? fullFn = RegExp(
+      r'full\(\) \{[\s\S]*?exit 0',
+    ).firstMatch(plan);
     expect(fullFn, isNotNull, reason: 'plan 缺 full() 函数');
     expect(fullFn![0], contains('echo "full=true"'));
     expect(fullFn[0], contains('echo "packages=true"'));
@@ -292,8 +297,9 @@ void main() {
     expect(push['paths'], contains(path));
     expect(RegExp(buildR8Pattern()).hasMatch(path), isTrue);
     expect(
-      RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job('plan'))![1]!)
-          .hasMatch(path),
+      RegExp(
+        RegExp(r"pattern='([^']+)'").firstMatch(job('plan'))![1]!,
+      ).hasMatch(path),
       isTrue,
     );
   });
@@ -304,9 +310,9 @@ void main() {
     // 与点名它的守卫覆盖（选得中每一个：fast_gate_selection_premise_guard_test.dart），登记在
     // apk_only，只拆出 Android job、不跑九片。
     final List<String> plan = alternatives(job('plan'));
-    final List<String> apkOnly = RegExp(r"apk_only='\^\((.+)\)'")
-        .firstMatch(job('plan'))![1]!
-        .split('|');
+    final List<String> apkOnly = RegExp(
+      r"apk_only='\^\((.+)\)'",
+    ).firstMatch(job('plan'))![1]!.split('|');
     buildR8Pattern(); // 原文里唯一的 pattern 行就是 r8 步骤那一行
     final List<String> r8 = alternatives(androidBuildText());
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
@@ -1052,7 +1058,10 @@ void main() {
         job('unit-tests'),
         contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]'));
+      expect(
+        mainWorkflow,
+        contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]'),
+      );
     });
 
     test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {
