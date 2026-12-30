@@ -432,8 +432,15 @@ final class LocalBookLibraryHost extends _LibraryHostModule
 
   /// 从 host 书库删除书名为 [title] 的书（DB 行 + 磁盘目录）。
   /// [title] 含路径穿越字符时抛 [ArgumentError]。
+  ///
+  /// [dismissFromSources]：配对设备上的用户删的，与 host 自己删同一件事，host 的库根下次扫描不再
+  /// 加回来（默认）。服务端管理端清理不属于任何现有库根的条目时为假：同一本书还在现有库根里的，
+  /// 以库根为准、下次扫描照常入库。
   @override
-  Future<void> deleteBook(String title) async {
+  Future<void> deleteBook(
+    String title, {
+    bool dismissFromSources = true,
+  }) async {
     _assertSafeName(title);
     EpubBookRow? removed;
     Future<void> remove() => _runDeletion(
@@ -455,6 +462,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         final int deleted = await _db.deleteEpubBook(
           row.bookKey,
           tombstone: true,
+          dismissSourceKinds: dismissFromSources ? null : const <String>{},
         );
         if (deleted > 0) removed = row;
         // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
@@ -477,6 +485,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         }
       },
     );
+    if (!dismissFromSources) return remove();
     // 删行与回执同一个事务：来源里原件的指纹要在开事务之前取好。
     final EpubBookRow? target = _findBookByTitleOrKey(
       await _db.getAllEpubBooks(),

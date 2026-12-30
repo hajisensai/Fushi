@@ -57,7 +57,7 @@ void main() {
         operation: 'deleteVideoBookAndReclaimAssets',
       ),
       'host remote delete': (
-        body: methodBody(host, 'Future<void> deleteVideo(String id) async'),
+        body: methodBody(host, 'Future<void> deleteVideo(String id, '),
         operation: 'deleteVideoBookAndReclaimAssets',
       ),
       'confirmed sync deletion': (

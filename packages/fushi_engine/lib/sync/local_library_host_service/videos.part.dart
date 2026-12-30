@@ -1028,8 +1028,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 与 host 用户在自己视频库长按删除同语义：repository 的完整删除 operation 负责
   /// DB 行 + 字幕 cue + 合集引用 + 删除墓碑及 app-owned 配图/字幕回收；host 再回收
   /// 自己接收上传时创建的视频副本。用户自己导入的原始视频文件绝不删除。
+  ///
+  /// [dismissFromSources] 与 [LocalBookLibraryHost.deleteBook] 同口径。
   @override
-  Future<void> deleteVideo(String id) async {
+  Future<void> deleteVideo(String id, {bool dismissFromSources = true}) async {
     _assertSafeVideoId(id);
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
@@ -1051,8 +1053,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
                 id,
                 scope: DeleteScope.syncEverywhere,
                 compactDatabase: false,
-                // 配对设备上的用户删的，与 host 自己删同一件事：host 的库根下次扫描不再加回来。
-                dismissFromSources: true,
+                dismissFromSources: dismissFromSources,
                 deferReclaim: (Future<void> Function() run) => reclaim = run,
               );
           if (deleted) removed = row;
@@ -1066,6 +1067,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           }
         },
       );
+      if (!dismissFromSources) {
+        await remove();
+        return;
+      }
       // 删行与回执同一个事务：来源里原件的指纹要在开事务之前取好。
       await _db.withSourceDismissalFingerprints(
         mediaTypes: <String>{SourceLibraryKind.video.dbValue},
