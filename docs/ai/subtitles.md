@@ -31,7 +31,9 @@ fushi_cli library import "D:\video\Anime" --kind video --json
 
 ## A. 自动补齐
 
-每一集依次尝试：视频自带的文字字幕 → 在线下载 → 识别自带的图形字幕 → 本机语音识别。已有目标语言字幕的集会跳过。**不会调用 AI 提供商**，可以撤销。
+每一集依次尝试：视频自带的文字字幕 → 在线下载 → 识别自带的图形字幕 → 本机语音识别。已有目标语言字幕的集会跳过。可以撤销。
+
+在线下载有几条候选、规则分不出来时，会顺带用 AI 挑（`videoSearch`）。提示要选择时，按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户。用户选外部 AI 自己做时，挑不出来的集放在 `aiPending` 里：看候选的名字、来源和集数，用 [B](#b-搜索和下载) 的 `sub-search`、`sub-get` 选一条。
 
 **1. 先看计划**，什么都不会改：
 
@@ -60,7 +62,7 @@ fushi_cli video sub-fill-undo FILL_JOB_ID
 
 视频要先识别出是哪部作品，否则搜不准。
 
-自动挑一条可靠的并下载：
+自动挑一条可靠的并下载。它同样会顺带用 AI，第一次会退出码 12，照上面的办法问用户：
 
 ```bash
 fushi_cli video sub-fetch UID --lang ja --json
@@ -99,7 +101,7 @@ fushi_cli video job JOB_ID --wait
 fushi_cli video subtitle-gen --collection 12 --language ja --no-ai --json
 ```
 
-- 校对用 API 还是你自己做，先按[API 还是你自己做](README.md#api-还是你自己做)问用户。这里是你自己做的写法，之后接 [E. 校对](#e-校对)；用户选 API 时，按 E 末尾的命令生成。
+- `--no-ai` 只识别，不校对，所以不会问怎么用 AI。要 Fushi 顺带校对就去掉它，见 [E. 校对](#e-校对)。
 - 提示已有任务在跑时，等那个任务结束，不要取消用户的任务。
 
 **3. 验收**：任务是 `succeeded`，视频旁边有新的 `.srt`。抽看开头、中间、结尾，检查有没有大段空白、重复句，时间是否对得上，再把文件位置告诉用户。
@@ -126,20 +128,36 @@ fushi_cli video subs --json
 
 ## E. 校对
 
-识别出来的字幕（`subtitle-gen`、图形字幕识别）要校对。下面是由你或子代理直接读写字幕文件的方法：
+识别出来的字幕（`subtitle-gen`、图形字幕识别）要校对。用 API 还是外部 AI 自己做由用户选：生成时不加 `--no-ai`，第一次会退出码 12，按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户。
 
-1. **备份**：把 `.srt` 复制一份到视频目录之外再改。
-2. **准备专名表**：导出作品的专名表；没有就从作品资料、已有的其他语言字幕里列出人名、地名和术语。
+图形字幕识别在用户开了「大模型重读」时也会这样问。
+
+**外部 AI 自己做**：生成时用 `--ai-route agent`，或直接用 `--no-ai` 出稿，等任务结束再改。都用命令读写，不要直接改字幕文件：
+
+1. **准备专名表**：导出作品的专名表；没有就从作品资料、已有的其他语言字幕里列出人名、地名和术语。
 
    ```bash
    fushi_cli video subtitle-glossary UID --json
    ```
 
-3. **找参照**：同一集有其他语言字幕时一起读，用来判断同音字和漏句。
-4. **分段校对**：先通读全集了解剧情，再按每段 100～200 句改，段与段重叠 10 句左右。多集可以每集派一个子代理，专名表给同一份。
-5. **只改认错的字**：人名、同音字、断句、标点和明显的重复句。序号、时间轴和句子顺序不动；不润色、不补没听到的台词；拿不准的保留原文并记下来。
-6. **检查**：和备份比较，句数与时间轴应该完全一致（有意删掉的重复句除外），文件是 UTF-8。把改动列表和拿不准的句子告诉用户。
-7. **核对显示**：重新打开视频，确认显示的是改过的内容。
+2. **读稿**：每行有 `id`、`rev`、时间、文字，还有识别时的其他候选、已有字幕的参考行。`nextOffset` 不是空的就加 `--offset` 接着取：
+
+   ```bash
+   fushi_cli video transcript UID --json
+   ```
+
+   有声书的转录稿用 `--audiobook-job JOB_ID`。图形字幕的识别稿用 `--id`，编号是识别任务结果里的 `transcriptId`。
+3. **分段校对**：先通读全集了解剧情，再按每段 100～200 句改，段与段重叠 10 句左右。多集可以分给几个 AI 同时做，专名表给同一份。
+4. **只改认错的字**：人名、同音字、标点。行数和时间改不了；不润色、不补没听到的台词；拿不准的保留原文并记下来。
+5. **写回**：把读到的 JSON 存成文件，只改 `text`，其余照留；没改的行可以删掉。先检查再写：
+
+   ```bash
+   fushi_cli video transcript-set UID --file "D:\work\ep01.json" --dry-run --json
+   fushi_cli video transcript-set UID --file "D:\work\ep01.json" --json
+   ```
+
+   只能写 Fushi 生成、没被别的程序改过的字幕，原稿会留备份，可以撤销。`rejected` 里是退回的行；整批被拒（409）时重新读稿再改。
+6. **核对显示**：重新打开视频，确认显示的是改过的内容。把改动列表和拿不准的句子告诉用户。
 
 专名表有改进时可以写回，供以后使用。写回的是**整张表**，没写进文件的条目会消失，所以要在导出的内容上改：
 
@@ -147,11 +165,11 @@ fushi_cli video subs --json
 fushi_cli video subtitle-glossary UID --set "D:\work\glossary.json"
 ```
 
-用户选 API 时，去掉 `--no-ai`。它会把识别文本、已有字幕、专名表，可能还有视频画面发给提供商，并按提供商计费；先征得同意再加 `--consent-ai`：
+**用户选了 API**：它会把识别文本、已有字幕、专名表，可能还有视频画面发给提供商，并按提供商计费。选了 API 也要另外征得同意，再加 `--consent-ai`：
 
 ```bash
 fushi_cli ai assign subtitleProofread PROVIDER_ID
-fushi_cli video subtitle-gen UID --language ja --consent-ai --json
+fushi_cli video subtitle-gen UID --language ja --ai-route api --consent-ai --json
 ```
 
 ## F. 其他语言
@@ -182,6 +200,7 @@ fushi_cli video subtitle-gen UID --language ja --consent-ai --json
 | `video subs` / `sub` / `sub2` | `video.player.subtitle.list` / `video.player.subtitle.select`（副字幕也是它，看参数） |
 | `video subtitle-gen` | `video.subtitle.generate` |
 | `video subtitle-glossary` | `video.subtitle.glossary.get` / `video.subtitle.glossary.set` |
+| `video transcript` / `transcript-set` | `video.subtitle.transcript.get` / `video.subtitle.transcript.set` |
 | `video job` | `video.job.get` |
 | `video sub-ocr` / `sub-align` / `sub-asr` | `video.player.subtitle.ocr` / `video.player.subtitle.align` / `video.player.subtitle.transcribe` |
 | `models status` / `download` | `settings.model.get` / `settings.model.download` |

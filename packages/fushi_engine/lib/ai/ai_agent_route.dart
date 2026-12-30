@@ -144,8 +144,15 @@ AiFeatureAgentPath aiFeatureAgentPathOf(AiFeature feature) => switch (feature) {
     'video.subtitle.transcript.get',
     'video.subtitle.transcript.set',
   ], note: '先出不带校对的转录稿，再逐句改'),
-  AiFeature.audiobookCast => const AiFeatureAgentPath.unavailable(
-    '有声书角色标注的读写操作还没接上',
+  AiFeature.audiobookCast => const AiFeatureAgentPath.ops(
+    <String>[
+      'tts.studio.cast',
+      'tts.studio.cast.lines',
+      'tts.studio.cast.lines.set',
+    ],
+    note:
+        '先看角色表，再逐章读句子（all=true）；写回时带 annotation=true 和每句的 rev，角色写进 '
+        'characters，读完的章写进 finishedSections',
   ),
   AiFeature.libraryOrganize => const AiFeatureAgentPath.ops(<String>[
     'library.map',

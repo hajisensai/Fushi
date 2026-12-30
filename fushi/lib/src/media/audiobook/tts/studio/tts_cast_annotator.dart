@@ -118,7 +118,7 @@ Future<TtsCast> _annotateTtsCast({
   );
   cast.series = series?.voices;
   seedTtsRosterFromSeries(cast, series);
-  _seedRosterFromLines(cast);
+  seedTtsRosterFromLines(cast);
 
   final Map<int, List<TtsPlanSentence>> bySection =
       <int, List<TtsPlanSentence>>{};
@@ -173,7 +173,7 @@ Future<TtsCast> _annotateTtsCast({
       commit: (void Function(TtsCast target) apply) async {
         void edit(TtsCast fresh) {
           seedTtsRosterFromSeries(fresh, series);
-          _seedRosterFromLines(fresh);
+          seedTtsRosterFromLines(fresh);
           apply(fresh);
         }
 
@@ -216,7 +216,7 @@ Future<TtsCast> _annotateTtsCast({
 
 /// 旧版选角表（只有逐句标注、没有角色表）或用户手填的新名字：先补进角色表，
 /// 否则第二遍只能从角色表里选人，这些名字会被打成「不明」。
-void _seedRosterFromLines(TtsCast cast) {
+void seedTtsRosterFromLines(TtsCast cast) {
   final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(cast.roster.values);
   cast.mergeRoster(<TtsCastCharacter>[
     for (final ({String speaker, int count}) s in cast.speakers())

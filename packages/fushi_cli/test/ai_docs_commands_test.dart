@@ -78,7 +78,7 @@ String? _problemOf(String command) {
   final CtlCommandSpec? spec = words.length < 2 ? null : group.find(words[1]);
   if (spec == null) return '${group.name} 没有子命令 ${words.skip(1).join(' ')}';
   final ArgParser parser = ArgParser()..addFlag('json', negatable: false);
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   try {
     final ArgResults args = parser.parse(words.skip(2));
     // `run` 命令自己分几次发请求，没有单条请求可拼：只验选项。
@@ -113,6 +113,12 @@ void main() {
     expect(_problemOf('fushi_cli tts render book:KEY --nope'), isNotNull);
     expect(_problemOf('fushi_cli tts render'), isNotNull);
     expect(_problemOf('fushi_cli tts render book:KEY extra'), isNotNull);
+    // 会用到 AI 的命令才有选择谁来做的选项。
+    expect(
+      _problemOf('fushi_cli library organize --domain video --ai-route agent'),
+      isNull,
+    );
+    expect(_problemOf('fushi_cli library ls --ai-route agent'), isNotNull);
   });
 
   test('docs/ai 里的命令都能被真实命令表解析', () {

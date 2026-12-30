@@ -2,7 +2,7 @@
 
 先读[总入口](README.md)的规则。命令里的 `book:KEY` 换成这一卷的键。
 
-流程是：识别文字 → AI 看图标出谁在说什么（演出稿）→ 给角色配声音 → 逐句合成 → 检查。只支持**本地漫画卷**，在线阅读的作品不行。一次做一卷。
+流程是：识别文字 → 看图标出谁在说什么（演出稿）→ 给角色配声音 → 逐句合成 → 检查。只支持**本地漫画卷**，在线阅读的作品不行。一次做一卷。
 
 如果用户拿到的是别人做好的 `.fushi-manga-audio`，直接看[导入和导出成品](#导入和导出成品)。
 
@@ -30,24 +30,58 @@ fushi_cli ocr status book:KEY --json
 
 - 提示没有模型时，用 `fushi_cli models ls` 查看，问过用户再下载。
 - 提示要上传同意，说明当前引擎是 Google Lens，会把页图传给 Google。用户同意才加 `--consent-upload`，或用 `--engine local_onnx` 在本机识别。
-- 不要随手加 `--force`：重新识别后，演出稿要重新标注。
+- 不要随手加 `--force`：重新识别后，演出稿要重新标注，改正过的文字也会被盖掉。
+- 用户开了「大模型重读」时，识别会顺带用 AI，第一次会退出码 12：按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户，带上回答再执行。
 
-## 3. AI 标注演出稿
+识别错的字可以改，看 `ocr blocks` 给出的页图和文字，只写要改的块。用户选了外部 AI 自己做时，重读也是这样做：
 
-AI 看页图，标出角色表、每句的说话人、类型和阅读顺序。**页图会发给 AI 提供商，至少每页一次请求，按提供商计费。**
+```bash
+fushi_cli ocr blocks book:KEY --pages 1-20 --json
+fushi_cli ocr set-blocks book:KEY --file "D:\work\blocks.json" --dry-run --json
+fushi_cli ocr set-blocks book:KEY --file "D:\work\blocks.json" --json
+```
 
-先看「漫画角色与台词标注」（`mangaAudio`）用的是哪家，没有就让用户在设置里添加一家能看图的：
+文件写成 `{"pages": [{"page": 3, "revision": "读到的 revision", "blocks": [{"index": 0, "text": "改正后的文字"}]}]}`。`index` 从 0 数起。已经做好音频、文字对不上的句子列在 `outdatedAudio` 里。
+
+## 3. 标注演出稿
+
+看页图，标出角色表、每句的说话人、类型和阅读顺序。这一步主要靠 AI，第一次会退出码 12：按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户。用 API 至少每页一次请求，**页图会发给提供商**。
+
+```bash
+fushi_cli tts annotate book:KEY --json
+```
+
+**用户选了外部 AI 自己做**（`--ai-route agent`）时，你要能看图。看不了图就告诉用户，请用户重新选。
+
+1. 取材料。第一次会连角色表那一步的材料一起给；一次最多 50 页，`remaining` 是还没给的页：
+
+   ```bash
+   fushi_cli tts annotation-input book:KEY --limit 10 --json
+   ```
+
+2. 按返回的 `instructions` 做。它写明了规则和输出格式，和发给提供商的要求相同。逐页打开图片文件，对照文字块判断。占位标记照抄，不要改。
+3. 先做角色表，再做各页。写成 `{"roster": {...}, "pages": [{"page": 1, "revision": "读到的 revision", "lines": [...]}]}`，先检查再提交：
+
+   ```bash
+   fushi_cli tts annotation-submit book:KEY --file "D:\work\pages.json" --dry-run --json
+   fushi_cli tts annotation-submit book:KEY --file "D:\work\pages.json" --json
+   ```
+
+   每页的 `landed` 说明有没有写进去，`dropped` 列出丢弃的行和原因。改对后只重交那几页。`revision` 对不上会整批拒绝（409），重新取材料再标。
+4. 再取一次材料，直到没有剩下的页。
+
+**用户选了 API** 时，先看「漫画角色与台词标注」（`mangaAudio`）用的是哪家，没有就让用户在设置里添加一家能看图的：
 
 ```bash
 fushi_cli ai features
 fushi_cli ai assign mangaAudio PROVIDER_ID
 ```
 
-把页数和提供商告诉用户，同意后开始。`--consent-upload` 每台设备只需一次；可以先标几页试效果：
+上传页图还要单独同意，`--consent-upload` 每台设备只需一次。可以先标几页试效果：
 
 ```bash
-fushi_cli tts annotate book:KEY --pages 1,2,3 --consent-upload
-fushi_cli tts annotate book:KEY
+fushi_cli tts annotate book:KEY --pages 1,2,3 --ai-route api --consent-upload
+fushi_cli tts annotate book:KEY --ai-route api
 fushi_cli tts status book:KEY --json
 ```
 
@@ -55,7 +89,7 @@ fushi_cli tts status book:KEY --json
 
 ## 4. 检查演出稿
 
-第一版演出稿目前只能由第 3 步的 AI 提供商生成，还没有让你直接提交整份稿子的命令。用户不想用 API 时，如实说明这一步还绕不开。复核用哪种做法，先按[API 还是你自己做](README.md#api-还是你自己做)问用户；你自己做时：整卷通读，对照前后页判断是谁在说话，改错用下面的 `tts line` 和 `tts character`，不要重新请求提供商。
+不管谁标的都要复核：整卷通读，对照前后页判断是谁在说话。改错用下面的 `tts line` 和 `tts character`，不经 AI 提供商。
 
 ```bash
 fushi_cli tts script book:KEY --json
@@ -65,7 +99,7 @@ fushi_cli tts page book:KEY 12 --json
 | 字段 | 含义 | 怎么处理 |
 |---|---|---|
 | `needsReannotation` | 文字重新识别过，演出稿过期 | 回第 3 步重新标注 |
-| `unscriptedPages` | 有字但没标注的页，会静音 | 用 `tts annotate --pages` 补标 |
+| `unscriptedPages` | 有字但没标注的页，会静音 | 按第 3 步补标这几页 |
 | `unknownSpeakerLines` | 不知道谁说的句数 | 看那一页，改说话人 |
 | `uncovered.speechPages` | 有像台词的文字没被读到的页 | 用 `tts page` 看 `uncovered`，再决定要不要补标 |
 | `needsReviewLines` | 建议复核的句数 | 抽查 |
@@ -157,7 +191,9 @@ fushi_cli tts import-package "D:\export\vol1.fushi-manga-audio"
 |---|---|
 | `ocr status` / `start` | `library.ocr.status` / `library.ocr.start` |
 | `tts script` / `page` / `status` / `voices` | `tts.manga.script` / `tts.manga.page` / `tts.manga.status` / `tts.voices` |
+| `ocr blocks` / `set-blocks` | `library.ocr.blocks.get` / `library.ocr.blocks.set` |
 | `tts annotate` | `tts.manga.annotate` |
+| `tts annotation-input` / `annotation-submit` | `tts.manga.annotation.input` / `tts.manga.annotation.submit` |
 | `tts line` / `character` | `tts.manga.line.edit` / `tts.manga.character.edit` |
 | `tts render` / `render-cancel` | `tts.manga.render` / `tts.manga.render-cancel` |
 | `tts regenerate` / `regenerate-character` / `replace` | `tts.manga.line.regenerate` / `tts.manga.character.regenerate` / `tts.manga.lines.replace` |

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
@@ -369,6 +370,16 @@ final Map<String, _Case> _cases = <String, _Case>{
         }
       });
       return _manga(env, recognized: true);
+    },
+    consent: const <String, Object?>{'consentUpload': true},
+  ),
+  'tts.studio.cast.annotate': _Case(
+    setUp: (AiRouteE2eEnv env) async {
+      env.onDispose(
+        () async =>
+            ttsCastAnnotateTasksFor(env.model).runningFor(_novelKey)?.finished,
+      );
+      return _novel(env);
     },
     consent: const <String, Object?>{'consentUpload': true},
   ),
@@ -736,6 +747,82 @@ void main() {
     );
   });
 
+  group('tts.studio.cast.annotate', () {
+    run('问的时候给出预计请求数与外部 AI 要用的操作', (AiRouteE2eEnv env) async {
+      await expectLater(
+        env.call('tts.studio.cast.annotate', await _novel(env)),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => jsonEncode(f.details),
+            'details',
+            allOf(
+              // 一章、两遍各一块。
+              contains('"estimatedRequests":2'),
+              contains('tts.studio.cast.lines.set'),
+              isNot(contains('agentUnavailable')),
+            ),
+          ),
+        ),
+      );
+    });
+
+    run('选了 API 还要单独同意发送正文（consentUpload）', (AiRouteE2eEnv env) async {
+      await expectLater(
+        env.call('tts.studio.cast.annotate', <String, Object?>{
+          ...await _novel(env),
+          'aiRoute': 'api',
+          'aiRouteScope': 'all',
+        }),
+        fails('consent_required'),
+      );
+      expect(env.net.aiRequests, 0);
+      expect(env.prefs.aiAgentRoutes.fallback, AiRoute.api);
+    });
+
+    run('选外部 AI：读句子、自己标、写回，全程零请求', (AiRouteE2eEnv env) async {
+      final Map<String, Object?> args = await _novel(env);
+      await expectLater(
+        env.call('tts.studio.cast.annotate', <String, Object?>{
+          ...args,
+          'aiRoute': 'agent',
+        }),
+        fails(kAiRouteAgentCode),
+      );
+      final Map<String, Object?> page = await env.call(
+        'tts.studio.cast.lines',
+        <String, Object?>{...args, 'section': 0, 'all': true},
+      );
+      final Map<String, Object?> done = await env.call(
+        'tts.studio.cast.lines.set',
+        <String, Object?>{
+          ...args,
+          'annotation': true,
+          'characters': <Object?>[
+            <String, Object?>{'op': 'add', 'name': 'スバル'},
+          ],
+          'lines': <Object?>[
+            for (final Object? raw in page['lines']! as List<Object?>)
+              if (raw! as Map<Object?, Object?>
+                  case final Map<Object?, Object?> line
+                  when line['dialogue'] == true)
+                <String, Object?>{
+                  'line': line['lineId'],
+                  'rev': line['rev'],
+                  'speaker': 'スバル',
+                  'confidence': 0.9,
+                },
+          ],
+          'finishedSections': <String>['0'],
+        },
+      );
+      expect(done['set'], 1);
+      expect(done['finishedSections'], <int>[0]);
+      final Map<String, Object?> cast = await env.call('tts.studio.cast', args);
+      expect(cast['pendingSections'], isEmpty);
+      expect(env.net.aiRequests, 0);
+    });
+  });
+
   group('video.scrape.start：用不到 AI 就不问', () {
     run('作品已有身份：直接刮，不问', (AiRouteE2eEnv env) async {
       await _scrapeSource(env, identified: true);
@@ -772,6 +859,50 @@ void main() {
       );
     });
   });
+}
+
+const String _novelKey = 'novel';
+
+/// 一本解包好的 EPUB：一章，一句叙述、一句台词。
+Future<Map<String, Object?>> _novel(AiRouteE2eEnv env) async {
+  final Directory root = Directory(p.join(env.dir.path, _novelKey));
+  for (final MapEntry<String, String> file in const <String, String>{
+    'META-INF/container.xml':
+        '<?xml version="1.0"?>'
+        '<container version="1.0" '
+        'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+        '<rootfile full-path="content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</rootfiles></container>',
+    'content.opf':
+        '<?xml version="1.0"?>'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:title>Novel</dc:title></metadata><manifest>'
+        '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
+        '</manifest><spine><itemref idref="c1"/></spine></package>',
+    'c1.xhtml':
+        '<?xml version="1.0"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title>'
+        '</head><body><p>スバルは振り向いた。</p><p>「誰だ？」</p></body></html>',
+  }.entries) {
+    final File f = File(p.join(root.path, file.key));
+    await f.create(recursive: true);
+    await f.writeAsString(file.value);
+  }
+  await env.db.insertEpubBook(
+    EpubBooksCompanion.insert(
+      bookKey: _novelKey,
+      title: 'Novel',
+      epubPath: root.path,
+      extractDir: rootRegistry.toStored(root.path),
+      chapterCount: 1,
+      chaptersJson: '[]',
+      importedAt: 1,
+      format: const Value<String>('epub'),
+    ),
+  );
+  return <String, Object?>{'key': 'book:$_novelKey'};
 }
 
 /// 每页回一块文字的本机识别服务；逐页缓存与整卷产物走真的 [MangaOcrVolume]。
