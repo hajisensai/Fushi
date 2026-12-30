@@ -172,11 +172,8 @@ import 'package:fushi/src/mining/mining_playback_volume_gain.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
-import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
