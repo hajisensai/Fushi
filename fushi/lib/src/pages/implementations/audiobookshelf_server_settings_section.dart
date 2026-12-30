@@ -220,17 +220,10 @@ class _AudiobookshelfServerSettingsSectionState
               onPressed: !draft.canConnect || probe?.running == true
                   ? null
                   : () => unawaited(_connect(draft.id)),
-              icon: probe?.running == true
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      signedIn
-                          ? Icons.network_check_outlined
-                          : Icons.login_outlined,
-                    ),
+              busy: probe?.running == true,
+              icon: Icon(
+                signedIn ? Icons.network_check_outlined : Icons.login_outlined,
+              ),
               label: Text(
                 signedIn
                     ? t.discovery_audiobookshelf_session_test

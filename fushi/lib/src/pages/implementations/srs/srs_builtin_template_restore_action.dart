@@ -2,6 +2,7 @@
 // 带「撤销」的提示条。存储层命令见 fushi_engine 的 srs_builtin_template_restore.dart。
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi_engine/srs/srs_builtin_template_restore.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,23 +41,21 @@ Future<bool> confirmAndRestoreBuiltinTemplates(
   }
   onChanged();
   messenger?.showSnackBar(
-    FushiSnackBar(
-      content: Text(t.srs_note_types_builtin_restore_done),
-      action: SnackBarAction(
-        label: t.undo,
-        onPressed: () =>
-            srsRunLogged('SrsBuiltinTemplateRestore.undo', () async {
-              final SrsEditUndoResult r = await store
-                  .undoBuiltinTemplateRestore(restore);
-              if (!r.complete) {
-                FushiToast.show(
-                  msg: t.srs_undo_kept_changed(n: r.kept.length),
-                  severity: ToastSeverity.warning,
-                );
-              }
-              onChanged();
-            }),
-      ),
+    FushiUndoSnackBar(
+      message: t.srs_note_types_builtin_restore_done,
+      undoLabel: t.undo,
+      onUndo: () => srsRunLogged('SrsBuiltinTemplateRestore.undo', () async {
+        final SrsEditUndoResult r = await store.undoBuiltinTemplateRestore(
+          restore,
+        );
+        if (!r.complete) {
+          FushiToast.show(
+            msg: t.srs_undo_kept_changed(n: r.kept.length),
+            severity: ToastSeverity.warning,
+          );
+        }
+        onChanged();
+      }),
     ),
   );
   return true;

@@ -505,19 +505,14 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
           ..clear()
           ..addAll(next);
       }),
-      actions: <Widget>[
-        FushiIconButton(
-          key: const ValueKey<String>('anime_source_download_selected'),
-          tooltip: t.manga_online_download_selected,
+      onExit: _exitSelection,
+      actions: <BatchAction>[
+        BatchAction(
+          key: 'anime_source_download_selected',
+          label: t.manga_online_download_selected,
           icon: FushiIcons.download,
           enabled: selection.any((String id) => !_downloadedIds.contains(id)),
-          onTap: () => unawaited(_downloadSelected()),
-        ),
-        FushiIconButton(
-          key: const ValueKey<String>('anime_source_selection_close'),
-          tooltip: t.dialog_cancel,
-          icon: FushiIcons.close,
-          onTap: _exitSelection,
+          onPressed: () => unawaited(_downloadSelected()),
         ),
       ],
     );

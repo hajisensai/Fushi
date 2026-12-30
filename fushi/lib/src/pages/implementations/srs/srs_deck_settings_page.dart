@@ -839,12 +839,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
             onPressed: canOptimize
                 ? () => srsRunLogged('SrsDeckSettings.optimize', _optimizeNow)
                 : null,
-            icon: _optimizing
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const FushiIcon(FushiIcons.modelTraining),
+            busy: _optimizing,
+            icon: const FushiIcon(FushiIcons.modelTraining),
             label: Text(
               _optimizing
                   ? t.srs_settings_optimize_running

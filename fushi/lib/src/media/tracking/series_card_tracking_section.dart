@@ -145,6 +145,7 @@ class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection>
       cancelLabel: t.cancel,
       icon: FushiIcons.linkOff,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await _run(link.provider, () => _service.removeLink(link));

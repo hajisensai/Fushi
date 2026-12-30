@@ -500,6 +500,7 @@ Future<void> _delete(
     message: t.music_action_delete_playlist_confirm(name: p.name),
     icon: FushiIcons.delete,
     destructive: true,
+    nearTrigger: true,
   );
   if (!ok || !context.mounted) return;
   await app.database.deleteMusicPlaylist(

@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/asr_models_settings_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
 import '../../helpers/pump_real_until.dart';
@@ -328,7 +329,10 @@ void main() {
       tester,
       () =>
           !jaDir.existsSync() &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty &&
+          !tester
+              .widgetList<FushiOutlinedButton>(find.byType(FushiOutlinedButton))
+              .any((FushiOutlinedButton b) => b.busy ?? false),
       what: 'delete flow settled (dir gone, no delete / refresh spinner)',
     );
     await tester.pumpAndSettle();

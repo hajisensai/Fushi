@@ -122,12 +122,8 @@ class _LeaderboardSyncPanelState extends ConsumerState<LeaderboardSyncPanel> {
                         account?.uploadEnabled != true
                     ? null
                     : () => unawaited(_syncNow()),
-                child: _syncing
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(t.leaderboard_sync_now),
+                busy: _syncing,
+                child: Text(t.leaderboard_sync_now),
               ),
             ],
           ),

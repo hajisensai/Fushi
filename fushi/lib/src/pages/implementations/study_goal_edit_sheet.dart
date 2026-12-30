@@ -11,6 +11,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:flutter/services.dart'
     show FilteringTextInputFormatter, TextInputFormatter;
 import 'package:intl/date_symbol_data_local.dart' show dateTimeSymbolMap;
@@ -42,8 +43,6 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiSnackBar;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -176,23 +175,19 @@ Future<StudyGoalSheetResult?> showStudyGoalEditSheet(
     messenger
       ?..hideCurrentSnackBar()
       ..showSnackBar(
-        FushiSnackBar(
+        FushiUndoSnackBar(
           key: const ValueKey<String>('study-goal-deleted-snackbar'),
-          content: Text(t.study_goal_deleted),
-          // 带动作的提示条默认常驻：撤销窗口过了就自己收起，不钉在之后的页面底部。
-          persist: false,
-          duration: const Duration(seconds: 6),
-          action: SnackBarAction(
-            key: const ValueKey<String>('study-goal-undo-delete'),
-            label: t.undo,
-            onPressed: () => unawaited(() async {
-              await appModel.prefsRepo.insertStudyGoal(
-                goal,
-                index < 0 ? 0 : index,
-              );
-              onRestored?.call();
-            }()),
-          ),
+          message: t.study_goal_deleted,
+          visible: const Duration(seconds: 6),
+          undoLabel: t.undo,
+          undoKey: const ValueKey<String>('study-goal-undo-delete'),
+          onUndo: () => unawaited(() async {
+            await appModel.prefsRepo.insertStudyGoal(
+              goal,
+              index < 0 ? 0 : index,
+            );
+            onRestored?.call();
+          }()),
         ),
       );
     return StudyGoalSheetResult.deleted;

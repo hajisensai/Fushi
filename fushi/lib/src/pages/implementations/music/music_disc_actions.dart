@@ -347,6 +347,7 @@ Future<bool> removeMusicDiscFromLibrary({
     title: t.music_disc_remove,
     message: t.music_disc_remove_confirm,
     destructive: true,
+    nearTrigger: true,
   );
   if (!ok) return false;
   await app.database.removeMusicDisc(

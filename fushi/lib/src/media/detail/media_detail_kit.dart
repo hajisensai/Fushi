@@ -1032,12 +1032,8 @@ class MediaDetailPrimaryButton extends StatelessWidget {
         key: buttonKey,
         onPressed: busy ? null : onPressed,
         size: FushiButtonSize.m,
-        icon: busy
-            ? const SizedBox.square(
-                dimension: 20,
-                child: FushiCircularProgressIndicator(strokeWidth: 2.5),
-              )
-            : FushiIcon(icon),
+        busy: busy,
+        icon: FushiIcon(icon),
         label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );

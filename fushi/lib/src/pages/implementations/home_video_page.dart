@@ -12948,7 +12948,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       selectedCount: _selectedUids.length + _selectedCollectionIds.length,
       onSelectAll: _selectAllVisible,
       onInvertSelection: _invertSelection,
-      actions: batchActionButtons(context, _batchActions()),
+      actions: _batchActions(),
+      onExit: _exitSelectionMode,
     );
   }
 

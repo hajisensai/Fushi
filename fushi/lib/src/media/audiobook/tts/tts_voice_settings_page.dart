@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
@@ -356,18 +357,15 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        FushiSnackBar(
+        FushiUndoSnackBar(
           key: const ValueKey<String>('tts-voice-deleted-snack'),
-          content: Text(
-            t.audiobook_tts_voice_deleted_count(n: removal.removed.length),
+          message: t.audiobook_tts_voice_deleted_count(
+            n: removal.removed.length,
           ),
-          duration: kTtsVoiceDeleteUndoVisible,
-          persist: false,
-          action: SnackBarAction(
-            key: const ValueKey<String>('tts-voice-deleted-undo'),
-            label: t.undo,
-            onPressed: () => unawaited(removal.restore(services.store)),
-          ),
+          visible: kTtsVoiceDeleteUndoVisible,
+          undoLabel: t.undo,
+          undoKey: const ValueKey<String>('tts-voice-deleted-undo'),
+          onUndo: () => unawaited(removal.restore(services.store)),
         ),
       );
   }

@@ -881,13 +881,8 @@ class _BookCoverScrapeDialogState extends State<BookCoverScrapeDialog>
             onPressed: _applyingCandidate != null
                 ? null
                 : () => _use(candidate),
-            child: identical(_applyingCandidate, candidate)
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(t.book_scrape_use),
+            busy: identical(_applyingCandidate, candidate),
+            child: Text(t.book_scrape_use),
           ),
         ],
       ),

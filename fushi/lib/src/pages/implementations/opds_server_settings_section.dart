@@ -233,13 +233,8 @@ class _OpdsServerSettingsSectionState
                 onPressed: draft.toConfig() == null || probe?.running == true
                     ? null
                     : () => unawaited(_probe(draft)),
-                icon: probe?.running == true
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(FushiIcons.wifi),
+                busy: probe?.running == true,
+                icon: const FushiIcon(FushiIcons.wifi),
                 label: Text(t.discovery_opds_test),
               ),
               if (probe != null && !probe.running) ...<Widget>[

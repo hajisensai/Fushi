@@ -264,6 +264,7 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
       title: t.audiobook_tts_irodori_local_delete,
       message: t.audiobook_tts_irodori_local_delete_confirm(path: path),
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {

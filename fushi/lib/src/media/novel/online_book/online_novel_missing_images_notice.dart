@@ -104,14 +104,8 @@ class _NoticePill extends StatelessWidget {
                 child: FushiTextButton(
                   key: const ValueKey<String>('missing_images_retry'),
                   onPressed: notice.retrying ? null : onRetry,
-                  child: notice.retrying
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: FushiCircularProgressIndicator.adaptive(
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : Text(t.novel_online_images_retry),
+                  busy: notice.retrying,
+                  child: Text(t.novel_online_images_retry),
                 ),
               ),
               FushiIconButtonControl(

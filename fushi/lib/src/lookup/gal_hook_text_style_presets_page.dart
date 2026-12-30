@@ -96,6 +96,7 @@ class _GalHookTextStylePresetsPageState
       confirmLabel: t.dialog_delete,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await _controller.deleteStylePreset(preset.id);

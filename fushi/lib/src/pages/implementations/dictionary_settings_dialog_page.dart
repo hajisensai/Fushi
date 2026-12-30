@@ -197,15 +197,8 @@ class _AudioSourcesDialogState extends State<AudioSourcesDialog> {
                     // M3E：「添加本地库」是本弹窗的主要新增动作，用 tonal 按钮
                     // 而不是扁平文字链接，与上方列表拉开层级。
                     child: FushiFilledButton.tonalIcon(
-                      icon: _importing
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: FushiCircularProgressIndicator(
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const FushiIcon(FushiIcons.libraryAdd, size: 18),
+                      busy: _importing,
+                      icon: const FushiIcon(FushiIcons.libraryAdd, size: 18),
                       label: Text(t.local_audio_add_db),
                       onPressed: _importing ? null : _addLocalDb,
                     ),
@@ -1040,13 +1033,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog>
               onPressed: _aiBusy || _isSaving
                   ? null
                   : () => unawaited(_runAi()),
-              icon: _aiBusy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const FushiIcon(FushiIcons.ai),
+              busy: _aiBusy,
+              icon: const FushiIcon(FushiIcons.ai),
               label: Text(_aiBusy ? t.ai_assist_working : t.ai_assist_generate),
             ),
           ],

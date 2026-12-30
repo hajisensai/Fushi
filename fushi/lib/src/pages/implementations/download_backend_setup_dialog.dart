@@ -357,13 +357,8 @@ class _DownloadBackendSetupDialogState
                   onPressed: _probing || _urlCtrl.text.trim().isEmpty
                       ? null
                       : _probeConnection,
-                  icon: _probing
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const FushiIcon(Icons.network_check, size: 18),
+                  busy: _probing,
+                  icon: const FushiIcon(Icons.network_check, size: 18),
                   label: Text(t.download_test_connection),
                 ),
               ),
