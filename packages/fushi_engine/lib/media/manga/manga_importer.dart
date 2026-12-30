@@ -503,7 +503,7 @@ class MangaImporter {
       await src.rename(dest.path);
     } on FileSystemException catch (e) {
       if (!_isCrossDevice(e)) rethrow;
-      await src.copy(dest.path);
+      await copyFileToDisk(src, dest.path);
       await src.delete();
     }
   }
@@ -749,7 +749,7 @@ class MangaImporter {
         // 同名漫画受管内容已丢（UXtYShn4Yj）：备好的页图 + manga.json 原子换进它的
         // 书目录，回写页数（封面按 [writeRestoredBookMetadata] 的同一规则）。
         restore: (EpubBookRow existing) async {
-          EpubStorage.moveDirIntoPlace(
+          await EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
             targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
@@ -905,7 +905,7 @@ class MangaImporter {
             pageSource: pageSource,
           );
       Future<void> place() => EpubStorage.withBookPlacementLock(() async {
-        EpubStorage.moveDirIntoPlace(
+        await EpubStorage.moveDirIntoPlace(
           srcDir: Directory(staged),
           targetDir: target.extractDir,
           liveExtractDirs: const <String>[],

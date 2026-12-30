@@ -70,15 +70,24 @@ class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
   ///
   /// 详情页是 push 上来的独立路由，[_freshDestination] 只按 id 找回最新声明、不判
   /// 可见性，于是关掉模块后这一页仍会整页渲染——「看不见也到不了」在这条路径上漏了。
-  /// pop 而不是渲染空态：上一层（设置主页 / 引它进来的正文页）的列表本身已按
+  /// 退回而不是渲染空态：上一层（设置主页 / 引它进来的正文页）的列表本身已按
   /// `isVisible` 过滤，退回去就是干净状态，也不用新增一句空态文案。
+  ///
+  /// 撤的是**本页自己的路由**，不是栈顶那条：本页上面可能压着一张仍然有效的子页
+  /// （子页不随借来的分类 id 门控）或对话框，按栈顶弹会弹掉它、把本页的空白留在屏幕上。
   void _popInvisibleDestination() {
     if (_popScheduled) return;
     _popScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((Duration _) {
       if (!mounted) return;
+      final ModalRoute<Object?>? route = ModalRoute.of(context);
+      if (route == null || route.isFirst) return;
       final NavigatorState navigator = Navigator.of(context);
-      if (navigator.canPop()) navigator.pop();
+      if (route.isCurrent) {
+        navigator.pop();
+      } else if (route.isActive) {
+        navigator.removeRoute(route);
+      }
     });
   }
 
@@ -87,7 +96,10 @@ class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
     watchAppModelScope();
     final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final SettingsDestination destination = _freshDestination(settingsContext);
-    if (!destination.isVisible(settingsContext)) {
+    final bool visible = widget.subPageBuilder == null
+        ? destination.isVisible(settingsContext)
+        : destination.isSubPageVisible(settingsContext);
+    if (!visible) {
       _popInvisibleDestination();
       // 本帧还得返回点什么；pop 在帧末执行，用户看不到这一帧的空白。
       return const SizedBox.shrink();

@@ -105,6 +105,7 @@
   "ai_error_output_limit": "模型還沒寫出回覆就用完了全部輸出額度。如果是思考型模型，請調低它的推理強度",
   "ai_error_quota_exhausted": "餘額或額度不足",
   "ai_error_rate_limited": "被限流，請稍後重試",
+  "ai_error_reasoning_conflict": "AI 服務因為這個模型自帶的推理拒絕了請求。Fushi 沒有傳送推理設定，改成「預設」也沒有用。這個模型在目前介面上可能不能和工具一起使用，請換一個模型試試。",
   "ai_error_reasoning_unsupported": "這個模型不支援推理檔位。請在 AI 設定裡把這家提供商的「推理」改為「預設」。",
   "ai_error_refused": "模型拒絕回答這次請求（安全機制中止了回覆）。請換個說法，或換一個模型",
   "ai_error_relay_bad_request": "主機看不懂這次請求，請把兩部裝置更新到同一版本",

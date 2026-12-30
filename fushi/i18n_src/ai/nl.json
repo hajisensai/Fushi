@@ -105,6 +105,7 @@
   "ai_error_output_limit": "Het model heeft zijn volledige uitvoerruimte opgebruikt voordat het een antwoord schreef. Verlaag bij een denkmodel de redeneerinstelling",
   "ai_error_quota_exhausted": "Tegoed of quotum op",
   "ai_error_rate_limited": "Verzoeken beperkt, probeer het later opnieuw",
+  "ai_error_reasoning_conflict": "De AI-dienst heeft dit verzoek geweigerd vanwege de ingebouwde redenering van dit model. Fushi heeft geen redeneerinstelling verstuurd, dus terugzetten naar de standaardwaarde helpt niet. Dit model werkt via deze API waarschijnlijk niet samen met tools. Probeer een ander model.",
   "ai_error_reasoning_unsupported": "Dit model accepteert de redeneerinstelling niet. Zet Redeneren op Standaard voor deze provider in de AI-instellingen.",
   "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "De host begreep het verzoek niet. Werk beide apparaten bij naar dezelfde versie",

@@ -436,7 +436,12 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
     required int depth,
   }) {
     final bool pageVisible =
-        parentVisible && safeVisible(() => page.isVisible(context));
+        parentVisible &&
+        safeVisible(
+          () => depth == 0
+              ? page.isVisible(context)
+              : page.isSubPageVisible(context),
+        );
     // 正文是数据视图的顶层分类：它的流程入口挂在分类之下（子页共用父分类 id，
     // 只认顶层）。
     for (final SettingsItem op

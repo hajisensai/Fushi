@@ -12,16 +12,20 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/srs/srs_remote_store_client.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
+import 'package:fushi/src/sync/interconnect_settings_cli.dart';
+import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
@@ -218,6 +222,66 @@ void main() {
       reason: '失效的直连不再在 TTL 内排组首',
     );
     expect(Uri.parse(next.first.url).port, tunnelPort);
+  });
+
+  // 反馈 -SJ9Vykxi1：「测试连接」把存着的 `p2p://` 原样当 WebDAV 地址测，恒报
+  // 「WebDAV URL must use http:// or https://」。
+  test('「测试连接」测 p2p:// 行：经同一条隧道到达 host；凭据不对报配对失效', () async {
+    final FushiClientUrl row = FushiClientUrl(
+      url: _p2pUrl,
+      token: _token,
+      hostId: _hostId,
+      learned: true,
+    );
+    final InterconnectUrlTestResult ok = await testInterconnectClientUrl(row);
+    expect(ok.reason, isNull);
+    expect(ok.ok, isTrue);
+
+    final InterconnectUrlTestResult rejected = await testInterconnectClientUrl(
+      row.copyWith(token: 'not-the-pairing-token'),
+    );
+    expect(rejected.ok, isFalse);
+    expect(rejected.reason, t.sync_err_pairing_rejected);
+  });
+
+  test('「测试连接」等得起隧道首包：打洞超过直连的 2 秒期限仍算通', () async {
+    final HttpServer slow = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => slow.close(force: true));
+    slow.listen((HttpRequest request) async {
+      await Future<void>.delayed(
+        InterconnectSyncBackend.probeTimeout +
+            const Duration(milliseconds: 500),
+      );
+      request.response.statusCode = 207;
+      await request.response.close();
+    });
+    tunnelPort = slow.port;
+    final InterconnectUrlTestResult result = await testInterconnectClientUrl(
+      FushiClientUrl(url: _p2pUrl, token: _token, hostId: _hostId),
+    );
+    expect(result.reason, isNull);
+    expect(result.ok, isTrue);
+  });
+
+  test('只配了 p2p:// 地址的 host：互联会话算已配置，选路落在隧道上', () async {
+    await repo.setFushiClientUrls(<FushiClientUrl>[
+      FushiClientUrl(
+        url: _p2pUrl,
+        token: _token,
+        hostId: _hostId,
+        learned: true,
+      ),
+    ]);
+    final InterconnectSyncBackend backend =
+        InterconnectSyncBackend.scopedToHost(const HostIdIdentity(_hostId).key);
+    addTearDown(backend.closeScopedSession);
+    expect(await backend.restoreAuth(repo), isTrue);
+    expect(await backend.isAuthenticated, isTrue);
+    await backend.ensureResolved();
+    expect(backend.activeBaseUrl, 'http://127.0.0.1:$tunnelPort');
   });
 
   test('经 P2P 隧道的请求不带有效配对凭据 → 401，host 不执行', () async {

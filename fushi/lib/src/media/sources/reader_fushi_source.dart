@@ -1935,7 +1935,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   }
 
   /// [module] 里制卡被收下后查词弹窗怎么处理（拍板台 8ldy3d8XFA，取代用户建议
-  /// q16Apecgbg 的全局开关）。接线在 `closePopupAfterAcceptedMine`，两条弹窗车道
+  /// q16Apecgbg 的全局开关）。接线在 `DictionaryPopupLayer.mineSettlement`（全部制卡出口），两条弹窗车道
   /// （阅读器 base_source_page / DictionaryPageMixin）都按宿主的 `lookupHostModule` 取。
   ///
   /// 旧开关 `close_popup_after_mining`（键冻结）只读不写：没选过的模块从它推默认，

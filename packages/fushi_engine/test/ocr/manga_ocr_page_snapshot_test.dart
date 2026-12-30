@@ -68,8 +68,8 @@ void main() {
     );
   }
 
-  void replaceInPlace() {
-    carryMangaVolumeState(oldDir: book, stagedDir: staged);
+  Future<void> replaceInPlace() async {
+    await carryMangaVolumeState(oldDir: book, stagedDir: staged);
     Directory(book).deleteSync(recursive: true);
     Directory(staged).renameSync(book);
   }
@@ -116,7 +116,7 @@ void main() {
       '3.jpg': 'BBB',
     });
     final MangaPageSnapshot sources = await MangaPageSnapshot.take(book);
-    replaceInPlace();
+    await replaceInPlace();
 
     final MangaOcrVolumeMerge merge = await mergeMangaOcrResult(
       volume: volume(),
@@ -157,7 +157,7 @@ void main() {
       '2.jpg': 'NEW',
       '3.jpg': 'BBB',
     });
-    replaceInPlace();
+    await replaceInPlace();
 
     final MangaOcrFilePageCache after = cacheOf(book);
     expect((await after.read(0))?.blocks.single.text, '字A');

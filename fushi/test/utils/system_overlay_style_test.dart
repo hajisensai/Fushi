@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/main.dart';
+import 'package:fushi/src/utils/misc/system_overlay_style.dart';
 
 void main() {
   group('fushiSystemOverlayStyle', () {
