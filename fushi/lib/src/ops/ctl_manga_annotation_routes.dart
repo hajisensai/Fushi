@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
@@ -85,6 +86,7 @@ class _MangaAnnotationHandlers {
       );
     }
     final MangaAudioAnnotateSession session = await _open(bookKey);
+    final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     // 只在内存里清：给出的「已有标注」就是提交时会接着用的那一份。
     final bool stale = session.resetStale();
     final MangaAnnotateExchange exchange = session.exchange(
@@ -135,7 +137,7 @@ class _MangaAnnotationHandlers {
         for (final int page in wanted.take(limit))
           <String, Object?>{
             'page': page + 1,
-            'revision': session.pageRevision(page),
+            'revision': session.pageRevision(page, fingerprint),
             'annotated': session.script.annotatedPages.contains(page),
             'image': await image(page),
             'blocks': _blocksJson(exchange, page),
@@ -208,7 +210,7 @@ class _MangaAnnotationHandlers {
       final ({MangaAnnotateSubmission result, bool reset, bool saved}) done =
           await session.submit(
             roster: roster == null ? null : jsonEncode(roster),
-            pages: _replies(session, pages),
+            pages: _replies(session, pages, await PrivateFingerprint.load()),
             settings: await SettingMap.load(),
             dryRun: dryRun,
           );
@@ -248,6 +250,7 @@ class _MangaAnnotationHandlers {
   Map<int, String> _replies(
     MangaAudioAnnotateSession session,
     List<Map<String, Object?>> pages,
+    PrivateFingerprint fingerprint,
   ) {
     final Map<int, String> replies = <int, String>{};
     for (final Map<String, Object?> entry in pages) {
@@ -258,7 +261,7 @@ class _MangaAnnotationHandlers {
       requireMangaPageRevision(
         page,
         entry['revision'],
-        now: session.pageRevision(page),
+        now: session.pageRevision(page, fingerprint),
         what: '识别内容或标注',
       );
       replies[page] = jsonEncode(

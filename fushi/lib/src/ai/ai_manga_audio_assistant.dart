@@ -23,6 +23,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/media/image_kernels.dart'
     show FittedJpeg, fitImageLongEdgeAsJpeg;
 import 'package:fushi_engine/media/manga/manga_json_document.dart'
@@ -536,22 +537,18 @@ class MangaAudioAnnotateSession {
   /// [page]（0 起）交给外部 AI 时的指纹：识别内容，加上它看到的那一页标注（台词、停留、标没
   /// 标过）。提交会整页换掉 AI 标的行，读取之后被删掉、改过的都要认得出来。OCR 变过的旧标注
   /// 已不算数（[resetStale]），清没清过算出来都一样。
-  String pageRevision(int page) {
+  /// 给出去的文字过了换词表，指纹认的却是原文，所以用本机密钥算。
+  String pageRevision(int page, PrivateFingerprint fingerprint) {
     final MangaAudioScript seen = isStale ? MangaAudioScript() : script;
-    return sha1
-        .convert(
-          utf8.encode(
-            jsonEncode(<Object?>[
-              mangaPageRevision(volume.payload.images[page]),
-              for (final MangaScriptLine line in seen.linesOnPage(page))
-                line.toJson(),
-              seen.pages[page]?.toJson(),
-              seen.annotatedPages.contains(page),
-            ]),
-          ),
-        )
-        .toString()
-        .substring(0, 16);
+    return fingerprint.of(
+      jsonEncode(<Object?>[
+        mangaPageRevision(volume.payload.images[page]),
+        for (final MangaScriptLine line in seen.linesOnPage(page))
+          line.toJson(),
+        seen.pages[page]?.toJson(),
+        seen.annotatedPages.contains(page),
+      ]),
+    );
   }
 
   /// 外部 AI 交回来的一批标注：与 [annotate] 同一套落地（OCR 变过先整卷清掉旧锚点、校验、

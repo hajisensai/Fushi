@@ -26,6 +26,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -269,6 +271,7 @@ void main() {
     MangaAudioPageUpdates.debugForgetPending();
     await db.close();
     SettingMap.debugOverride = null;
+    PrivateFingerprint.debugForget();
     enginePaths = const UninstalledEnginePaths();
     try {
       tmp.deleteSync(recursive: true);
@@ -395,6 +398,16 @@ void main() {
       if (image != null) {
         expect(p.isWithin(p.join(tmp.path, 'page_cache'), image), isTrue);
       }
+      // 指纹认的是原文，光有原文算不出来：重启后不变，换了本机密钥就变。
+      Future<Object?> revision() async =>
+          pagesOf(await read(input)).last['revision'];
+      PrivateFingerprint.debugForget();
+      expect(await revision(), page['revision']);
+      File(
+        EngineStorageArea.privateFingerprintKey.pathUnder(tmp.path),
+      ).deleteSync();
+      PrivateFingerprint.debugForget();
+      expect(await revision(), isNot(page['revision']));
     });
 
     test('提交：同一套校验，丢弃的行带原因；撤销整份还原', () async {

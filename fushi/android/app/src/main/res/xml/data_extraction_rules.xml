@@ -18,12 +18,15 @@
   domain="root" 下的 app_flutter/）不进云备份：Android 云备份每个 app 上限 25MB，超了整次放弃，
   有声书 / 下载一进来连数据库都备份不上。云备份只留数据库与偏好；书库换机靠设备迁移
   （device-transfer 不设配额，照旧带上）或 Fushi 自己的备份 / 同步。见 AppPaths.androidDocumentsLocationPrefKey。
+  内容指纹的本机密钥 <support>/private-fingerprint.key：泄露了就能离线核对被换词表遮住的原文，
+  丢了只需对方重读一次，不备份也不迁移。见 packages/fushi_engine/lib/foundation/private_fingerprint.dart。
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="leaderboard/" />
         <exclude domain="file" path="music_plugins/.credentials/" />
         <exclude domain="file" path="tracking_plugins/.credentials/" />
+        <exclude domain="file" path="private-fingerprint.key" />
         <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
         <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
         <exclude domain="external" path="." />
@@ -33,6 +36,7 @@
         <exclude domain="file" path="leaderboard/" />
         <exclude domain="file" path="music_plugins/.credentials/" />
         <exclude domain="file" path="tracking_plugins/.credentials/" />
+        <exclude domain="file" path="private-fingerprint.key" />
         <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
         <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
     </device-transfer>
