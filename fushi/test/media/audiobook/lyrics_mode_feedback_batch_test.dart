@@ -14,8 +14,9 @@ import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
-import '../../helpers/memory_prefs.dart';
 import 'package:html/parser.dart' as html_parser;
+
+import '../../helpers/memory_prefs.dart';
 import '../../helpers/source_guard.dart';
 
 /// 歌词模式反馈批次：BUG-3279（竖排查词弹窗）/ BUG-3280（WebKit 竖排长句扫过

@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../../tool/i18n_source.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-1320：超时长上限此前被并进 unsupportedRange，同章长选区被误报

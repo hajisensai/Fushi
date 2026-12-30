@@ -1,8 +1,9 @@
 import 'dart:io';
-import '../helpers/source_guard.dart';
 
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/source_guard.dart';
 
 // TODO-915: the MDX parser copies key/record blocks straight from the source
 // buffer when a block is stored uncompressed (compressed_size ==

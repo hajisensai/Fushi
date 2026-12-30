@@ -9,14 +9,16 @@
 // 这里钉三层：判据纯函数、BuildContext 版在「材质档 off 的 Apple 主题」下仍为
 // true，以及 main.dart 真的接的是这条判据而不是组件材质档。
 import 'dart:io';
-import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
-import '../helpers/dart_decl_ast.dart';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 final ColorScheme _scheme = ColorScheme.fromSeed(seedColor: Colors.teal);
 
@@ -129,7 +131,7 @@ void main() {
           platform.body('syncWindowSystemBackdrop'),
         ).singleWhere(
           (MethodInvocation call) =>
-              call.target?.toSource() == 'WindowCaptionChannel' &&
+              receiverOf(call)?.toSource() == 'WindowCaptionChannel' &&
               call.methodName.name == 'setSystemBackdrop',
         );
     final String args = platform.code(call.argumentList);

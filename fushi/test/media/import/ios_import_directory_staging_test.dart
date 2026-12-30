@@ -8,7 +8,6 @@
 /// 完全不碰这条 channel。Swift 半边本机编不了，只能用源码守卫钉住接线。
 library;
 
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -21,6 +20,7 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../helpers/test_platform_services.dart';
 

@@ -6,14 +6,15 @@
 // Flutter Scrollable 的形状派发通知。这里用真实的外壳状态机验证行为，再钉住
 // 首页查词结果卡确实打开了转发。
 import 'dart:io';
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
-import '../helpers/dart_decl_ast.dart';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('WebViewScrollNotificationBridge drives the shell bottom bar', () {

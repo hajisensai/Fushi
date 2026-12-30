@@ -1,5 +1,4 @@
 import 'dart:io';
-import '../helpers/dart_decl_ast.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 
 void main() {

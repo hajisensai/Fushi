@@ -1,6 +1,6 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// TODO-066 源码守卫：阅读器字符光标在按住方向键时随 OS 自动重复

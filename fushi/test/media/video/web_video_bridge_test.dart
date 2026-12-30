@@ -1,4 +1,3 @@
-import '../../helpers/source_guard.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../../helpers/source_guard.dart';
 
 void main() {
   group('shouldOpenInWebVideoPlayer', () {

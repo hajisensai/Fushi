@@ -1,6 +1,7 @@
 // tests-for-changes: fushi/lib/**
 
-import '../../../helpers/dart_decl_ast.dart';
+import 'dart:io';
+
 import 'package:analyzer/dart/ast/ast.dart'
     show
         EnumDeclaration,
@@ -13,10 +14,9 @@ import 'package:analyzer/dart/ast/ast.dart'
         PrefixExpression,
         PostfixExpression,
         SimpleIdentifier;
-import 'dart:io';
-
 import 'package:test/test.dart';
 
+import '../../../helpers/dart_decl_ast.dart';
 import '../../../helpers/source_corpus.dart';
 
 /// 架构重构 H2 的守卫：「现在是哪一程起播」是 [VideoEpisodeSession] 对象，本集状态挂在
@@ -193,8 +193,9 @@ void main() {
           PostfixExpression e when e.operator.lexeme == '++' => e.operand,
           final Expression? other => other,
         };
-        if (value is SimpleIdentifier && counter.hasMatch(value.name))
+        if (value is SimpleIdentifier && counter.hasMatch(value.name)) {
           captured.add(value.name);
+        }
       }
     }
     expect(captured.difference(allowed.keys.toSet()), isEmpty);

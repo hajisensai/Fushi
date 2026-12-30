@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-916 源码守卫（vendored media_kit 补丁，移动版 material.dart）：
 /// 「显示控制条」必须走 `GestureDetector.onTap`（手势竞技场裁决后才触发），

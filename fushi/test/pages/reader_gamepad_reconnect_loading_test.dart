@@ -1,8 +1,9 @@
-import '../helpers/source_guard.dart';
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-438 / TODO-889：手柄重连后阅读器无限 loading。
 ///

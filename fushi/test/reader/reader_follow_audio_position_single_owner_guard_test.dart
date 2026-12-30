@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-3431：有声书播放跟读期间，阅读位置只能有一个所有者——当前句
 /// （`_syncPositionFromCurrentCue`）。

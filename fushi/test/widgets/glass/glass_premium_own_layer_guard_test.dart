@@ -81,7 +81,7 @@ void main() {
           final int line = _units[source]!.lineInfo
               .getLocation(call.offset)
               .lineNumber;
-          offenders.add('${entity.path}:${line}');
+          offenders.add('${entity.path}:$line');
         }
       }
     }

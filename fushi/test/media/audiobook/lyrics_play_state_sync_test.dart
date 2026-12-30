@@ -4,9 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
+import 'package:html/parser.dart' as html;
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
-import 'package:html/parser.dart' as html;
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 

@@ -1,9 +1,10 @@
 // tests-for-changes: fushi/lib/**
 
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/scan_scale.dart';
 import '../../helpers/source_corpus.dart';

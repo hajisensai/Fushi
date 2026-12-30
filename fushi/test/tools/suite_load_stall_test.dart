@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
@@ -472,7 +473,9 @@ void main() {
       'tool/test_flow/suite_load_stall.dart',
     ).body('pump', owner: 'JsonReportTail');
     final List<MethodInvocation> accesses = nodesOf<MethodInvocation>(pump)
-        .where((MethodInvocation call) => call.target?.toSource() == 'file')
+        .where(
+          (MethodInvocation call) => receiverOf(call)?.toSource() == 'file',
+        )
         .toList();
     expect(accesses, isNotEmpty);
     for (final MethodInvocation call in accesses) {

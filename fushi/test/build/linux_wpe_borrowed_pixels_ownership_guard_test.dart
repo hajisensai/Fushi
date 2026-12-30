@@ -1,7 +1,8 @@
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 void main() {
   final File sourceFile = File(

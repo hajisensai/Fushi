@@ -6,13 +6,14 @@
 // overlay_window_channel.dart, the JS entry points the host expects, the bridge
 // lock, the never-focus window and the build wiring stay in place.
 import 'dart:io';
-import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation, Expression;
-import '../helpers/dart_decl_ast.dart';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation, Expression;
 import 'package:flutter_test/flutter_test.dart';
-import '../helpers/source_guard.dart';
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   String read(String relativeToFushi) {

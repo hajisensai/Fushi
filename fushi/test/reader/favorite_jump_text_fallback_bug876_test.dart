@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-876：书内「点收藏有时跳不过去」。根因：收藏的 `normCharOffset` 可能缺失（写入端
 /// `sentenceRange?.offset` 依赖 JS getNormalizedOffset，跨 ruby / 复杂节点选区可能返 null →

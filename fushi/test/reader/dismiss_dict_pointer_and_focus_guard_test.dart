@@ -1,8 +1,9 @@
-import 'package:analyzer/dart/ast/ast.dart' show IfStatement, SwitchMember;
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, SwitchMember;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
 

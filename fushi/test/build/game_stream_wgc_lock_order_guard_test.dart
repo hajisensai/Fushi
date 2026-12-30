@@ -10,10 +10,11 @@
 //   ② 每个「拿 frame_mutex_ 后会碰 D3D」的入口，都先进设备锁再拿 frame_mutex_；
 //   ③ StartCapture 不得在持 frame_mutex_ 的建会话段里调用（会话一开，回调就会
 //      带着设备锁来拿 frame_mutex_）。
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 void main() {
   final String capture = File(

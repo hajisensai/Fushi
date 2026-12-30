@@ -1,4 +1,3 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -10,6 +9,7 @@ import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 墨水屏模式（eink_mode）守卫：

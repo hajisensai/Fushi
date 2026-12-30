@@ -1,4 +1,3 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -7,6 +6,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/reader_history_source_corpus.dart';
 
 /// 反馈 Q0kWQNkF2f / Ulw9gIyZGk：下载 + 自动转录生成的字幕书之后没有任何入口能配上

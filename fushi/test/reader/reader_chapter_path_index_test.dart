@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 路线图 m1 / novel-17e：拦截器的「路径 → 章号」反查走按书建一次的表，结果与旧的
 /// 「从第 0 章起逐章算路径、命中即返回」逐个一致；章节表换了（网文追加章节）或解包目录

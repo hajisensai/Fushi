@@ -1,6 +1,6 @@
-import 'package:xml/xml.dart';
 import 'dart:io';
 
+import 'package:xml/xml.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 加载路径性能守卫（性能三轮优化第三轮）。这些都活在私有方法 / 启动序列上，
@@ -22,7 +23,7 @@ void main() {
       (MethodInvocation call) =>
           call.parent is AwaitExpression &&
           call.methodName.name == 'wait' &&
-          call.target?.toSource() == 'Future' &&
+          receiverOf(call)?.toSource() == 'Future' &&
           call.typeArguments?.toSource() == '<Object?>',
     );
     return (wait.argumentList.arguments.single as ListLiteral).toSource();

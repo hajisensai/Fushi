@@ -1,7 +1,8 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   test('视频 legacy 在线入口已下线，canonical 全部刮削留在视频来源页；书 / 漫画不再批量刮削', () {

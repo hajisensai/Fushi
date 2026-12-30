@@ -2,6 +2,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1861：「获取的字幕能被应用上，但不会出现在列表里」。
@@ -376,7 +377,7 @@ void main() {
       final MethodInvocation bind =
           callsNamed(remoteDisc.thenStatement, 'bindRemoteDiscTitle').single
               as MethodInvocation;
-      expect(bind.target?.toSource(), 'controller');
+      expect(receiverOf(bind)?.toSource(), 'controller');
       expect(reset.end, lessThan(bind.offset), reason: '远端原盘换标题也要在绑定前清空导入档');
     });
   });

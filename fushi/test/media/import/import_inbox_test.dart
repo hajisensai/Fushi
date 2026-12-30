@@ -1,13 +1,13 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// 拍板台 nLXhu0d7gV：iOS「文件」App 收件箱——收走本域认的文件 / 目录，留下不认的。
 void main() {

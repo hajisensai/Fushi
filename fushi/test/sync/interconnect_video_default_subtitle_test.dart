@@ -1097,8 +1097,9 @@ void main() {
       for (final MethodInvocation call in nodesOf<MethodInvocation>(
         subtitles.body('_uploadRemoteSubtitleToHost'),
       )) {
-        if (call.methodName.name == '_showOsd')
+        if (call.methodName.name == '_showOsd') {
           expect(call.offset, greaterThan(gateOffset));
+        }
       }
       // 页面里只有这一处调上传入口，导入与重定时两条路径都经过同一道门。
       final String pageSources = Directory('lib/src/pages/implementations')

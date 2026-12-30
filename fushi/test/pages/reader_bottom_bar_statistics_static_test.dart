@@ -1,7 +1,7 @@
-import '../helpers/dart_decl_ast.dart';
-import '../helpers/source_guard.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// 守卫：阅读器「阅读统计」按钮必须是布局模型里的一颗真按钮（任何槽位都能放），

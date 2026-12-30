@@ -1,4 +1,3 @@
-import '../../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +6,8 @@ import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/media/video/web_video_shaders.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/source_guard.dart';
 
 void main() {
   test('偏好解析：档位名 → 枚举；缺省 / 未知 → off', () {

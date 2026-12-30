@@ -1,4 +1,3 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +5,8 @@ import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-2648：兼容层 Emby 抽不出的内嵌文本轨，此前交给 libmpv 自绘——字画进画面、
 /// 不可点击查词、字幕列表为空。现在 libmpv 只解码，`sub-text` + `sub-start` /

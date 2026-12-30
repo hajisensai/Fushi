@@ -1,9 +1,9 @@
-import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-728 source-scan focus guards (TODO-700 invariant must not regress):

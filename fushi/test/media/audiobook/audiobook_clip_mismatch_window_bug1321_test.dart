@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-1321：字幕对齐文本与 EPUB 真实选区不一致（ruby/措辞/空白差异，长选区几乎必现）

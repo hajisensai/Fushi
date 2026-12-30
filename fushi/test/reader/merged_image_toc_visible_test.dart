@@ -1,4 +1,3 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +5,8 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/epub/epub_spread_map.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-1333 回归：图片合并了以后章节列表没了。
 ///

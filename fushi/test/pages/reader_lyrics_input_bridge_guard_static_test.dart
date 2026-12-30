@@ -1,9 +1,9 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
 import '../helpers/source_guard.dart';

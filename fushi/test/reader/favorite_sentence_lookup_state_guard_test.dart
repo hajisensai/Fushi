@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
-import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-455 守卫：阅读器查词弹窗顶栏「收藏句子」读 `currentMediaSource.currentSentence`，
 /// 为空就误报「未选择句子」(no_sentence_selected)。tap 查词走 `_handleTextSelected` 已

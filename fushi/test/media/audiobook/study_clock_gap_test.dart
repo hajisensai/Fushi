@@ -3,9 +3,9 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 const StatCalendar _kCal = StatCalendar(

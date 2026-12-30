@@ -1,7 +1,8 @@
 import 'dart:io';
-import '../helpers/source_guard.dart';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-209 / TODO-398 source guard: Windows WGC structured native logging +
 /// minidump install contract. Host cannot run WGC (Windows-only API), so we use

@@ -1,10 +1,11 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test('audio resolves the second repeated sentence after a Latin prefix', () {

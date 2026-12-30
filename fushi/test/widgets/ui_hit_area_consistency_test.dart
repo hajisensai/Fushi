@@ -1,5 +1,4 @@
 import 'dart:io';
-import '../helpers/dart_decl_ast.dart';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +27,8 @@ import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassScrollEdgeEffect, GlassScrollEdgeStyle;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 2026-10-09 用户「按钮的悬停 / 按下反馈与可点范围要和可见形状完全一致，全 app
 /// 统一，可以选满」：反馈页刷新键、词典管理返回键悬停只亮中间一枚更小的圆 /

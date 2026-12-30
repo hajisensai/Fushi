@@ -1,7 +1,8 @@
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// Source guard for BUG-4180 (feedback 5Sj-bzv_rm): the vendored
 /// `flutter_inappwebview_android` draws its own floating context menu (the

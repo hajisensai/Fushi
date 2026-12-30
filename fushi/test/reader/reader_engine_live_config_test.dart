@@ -1,5 +1,3 @@
-import '../helpers/source_guard.dart';
-import '../helpers/dart_decl_ast.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2471：阅读器设置改完不实时生效——边距 / 滑动灵敏度 / 滚轮静默窗 / 扫描非日文
 /// 只在引擎 install 时从 `C` 读一次。修复后 `_applyStylesLive` 先经

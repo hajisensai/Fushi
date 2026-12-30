@@ -6,15 +6,14 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/media/video/web_video_mode_chip.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 
 import '../../helpers/source_corpus.dart';
 import '../../helpers/dart_decl_ast.dart';
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import '../../helpers/source_guard.dart';
 import '../../helpers/web_video_controller_source.dart';
 
@@ -212,8 +211,9 @@ void main() {
           file.units.single,
           'neutralized',
         )) {
-          if (!call.toSource().startsWith('WebVideoFushiPage.neutralized('))
+          if (!call.toSource().startsWith('WebVideoFushiPage.neutralized(')) {
             continue;
+          }
           sites++;
           expect(
             namedArgumentOf(call, 'autoRunMineQueue')?.toSource(),

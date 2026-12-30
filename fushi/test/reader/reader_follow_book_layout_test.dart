@@ -6,7 +6,6 @@
 //   * 多个阅读器叠放时按登记顺序取最上层，关一本只撤自己的；
 //   * 设置页的「来自本书」判定（置灰排版方向 / 页序）与生效值同源；
 //   * 阅读器页在解析完书后登记、dispose 时撤销（源码守卫）。
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -17,6 +16,8 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_original_layout.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 const BookOriginalLayout _verticalRtl = BookOriginalLayout(
   writingMode: 'vertical-rl',

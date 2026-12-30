@@ -1,8 +1,9 @@
-import '../helpers/source_guard.dart';
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// Source-scan guard for BUG-871: Windows touchscreen finger-drag must scroll the
 /// dictionary popup (and every other InAppWebView) WebView.

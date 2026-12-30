@@ -3,10 +3,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/source_guard.dart';
 import 'package:analyzer/dart/ast/ast.dart'
     show Expression, SimpleStringLiteral, MapLiteralEntry, SetOrMapLiteral;
 
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 防回归守卫：默认图标=文字、Windows 运行时切换通道存在、设置页跨平台。

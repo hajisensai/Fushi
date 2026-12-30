@@ -32,9 +32,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import '../helpers/dart_decl_ast.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';

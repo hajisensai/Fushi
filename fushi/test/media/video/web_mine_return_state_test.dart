@@ -1,10 +1,11 @@
-import '../../helpers/source_guard.dart' show methodBody, SourceLexicon;
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
+
+import '../../helpers/source_guard.dart' show methodBody, SourceLexicon;
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/web_video_controller_source.dart';
 
 /// 制卡队列重放前后的播放状态（集 / 站点字幕轨 / 音轨 / 位置）必须原样还给用户：

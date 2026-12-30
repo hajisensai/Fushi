@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 测试里**按磁盘路径读源码**的那批守卫，路径必须指得到真实文件。
@@ -34,7 +35,7 @@ void main() {
   bool intentionallyAbsent(Expression file) {
     final AstNode? check = file.parent;
     if (check is! MethodInvocation ||
-        check.target != file ||
+        receiverOf(check) != file ||
         check.methodName.name != 'existsSync') {
       return false;
     }

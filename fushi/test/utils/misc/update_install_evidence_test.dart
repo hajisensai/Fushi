@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
@@ -338,7 +339,7 @@ void main() {
             nodesOf<MethodInvocation>(DartSource(code).unit)
                 .where(
                   (MethodInvocation call) =>
-                      call.target?.toSource() == 'UpdateChecker' &&
+                      receiverOf(call)?.toSource() == 'UpdateChecker' &&
                       call.methodName.name == 'scheduleCheck',
                 )
                 .toList();

@@ -1,4 +1,3 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'
@@ -13,6 +12,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/control_dependence_scan.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 import '../../helpers/source_guard.dart' show compactCode;

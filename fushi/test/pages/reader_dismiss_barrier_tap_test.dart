@@ -1,7 +1,6 @@
-import '../helpers/dart_decl_ast.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +14,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';

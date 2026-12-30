@@ -1,7 +1,6 @@
-import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +11,7 @@ import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../helpers/glass_unwrap.dart';
 

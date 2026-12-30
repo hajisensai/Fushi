@@ -1,7 +1,8 @@
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 

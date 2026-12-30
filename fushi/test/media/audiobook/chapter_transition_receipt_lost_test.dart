@@ -3,10 +3,10 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show buildSpreadPageHtml;
 import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-3798：有声书跨章守卫 `_chapterTransition` 只能由「这次导航的结局」释放——

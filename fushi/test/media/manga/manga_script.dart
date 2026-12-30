@@ -41,8 +41,9 @@ class MangaScript {
       }
       if (closing.isNotEmpty) continue;
       if (c != ';' &&
-          (c != '}' || !block.hasMatch(_masked.substring(start, token.end))))
+          (c != '}' || !block.hasMatch(_masked.substring(start, token.end)))) {
         continue;
+      }
       yield maskJsComments(script.substring(start, token.end)).trim();
       start = token.end;
     }

@@ -1,8 +1,8 @@
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../helpers/reader_engine_sources.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// 反馈 C9wcnKaPq_：纯转录（合成）有声书里点一下句子既弹词典又跳到这句播放。

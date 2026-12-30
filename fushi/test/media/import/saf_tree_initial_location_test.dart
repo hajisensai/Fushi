@@ -1,5 +1,3 @@
-import '../../helpers/source_guard.dart' show methodBody;
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 
+import '../../helpers/source_guard.dart' show methodBody;
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// BUG-2646：安卓的目录选择器（`ACTION_OPEN_DOCUMENT_TREE`）必须带起点。

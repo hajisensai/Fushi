@@ -1,7 +1,8 @@
 import 'dart:io';
-import '../helpers/source_guard.dart';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 void main() {
   late String js;

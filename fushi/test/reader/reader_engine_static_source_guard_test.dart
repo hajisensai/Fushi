@@ -1,14 +1,14 @@
-import 'package:analyzer/dart/ast/ast.dart' show Block, IfStatement;
-import '../helpers/dart_decl_ast.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Block, IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_mask.dart' show compactCode;
 

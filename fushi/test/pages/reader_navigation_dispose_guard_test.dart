@@ -1,7 +1,7 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   final DartSource readerPage = DartSource.file(

@@ -3,12 +3,12 @@
 // tests-for-changes: fushi/lib/src/pages/implementations/kavita/**
 // tests-for-changes: packages/fushi_engine/lib/media/kavita/**
 
-import 'package:analyzer/dart/ast/ast.dart' show FunctionDeclaration;
-import '../helpers/dart_decl_ast.dart' show DartSource;
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show FunctionDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// Kavita 集成的结构性护栏（源码扫描）。

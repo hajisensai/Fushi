@@ -1,4 +1,3 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -24,6 +23,7 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/test_sfnt.dart';
 import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/test_platform_services.dart';

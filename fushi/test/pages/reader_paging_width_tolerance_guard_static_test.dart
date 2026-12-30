@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-210 / TODO-146 守卫（源码扫描，沿用 reader_init_page_width_guard_static_test.dart
 /// 范式）。

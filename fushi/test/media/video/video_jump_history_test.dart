@@ -1,11 +1,11 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/media/video/video_jump_history.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('isVideoPositionJump', () {

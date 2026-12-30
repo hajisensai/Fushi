@@ -1,8 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-782 守卫：阅读器快捷设置面板「退出」按钮直接 `Navigator.pop()` 绕过

@@ -1,8 +1,8 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// 按顺序在「掩注释 + 折叠空白」后的语料上找各步：`dart format` tall style

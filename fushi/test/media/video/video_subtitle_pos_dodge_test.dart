@@ -1,4 +1,12 @@
+import 'dart:io';
+
 import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+
 // BUG-2537：`\pos` / `\move` 定位字幕**不随控制条显隐移动**。
 //
 // 历史（BUG-1332）让 `\pos` 盒与锚点分支共用「盒底探进控制条带就上抬」的避让契约，
@@ -7,13 +15,6 @@ import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 // mpv/libass 也从不因 OSC 显隐挪动它们；避让只留给锚点对白（[_paddingFor]）。
 // 本组测试钉死：绝对定位盒逐像素等于作者位，控制条可见与否一律不参与。
 import '../../helpers/dart_decl_ast.dart';
-import 'dart:io';
-
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/video_player_controller.dart';
-import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
-import 'package:fushi_audio/fushi_audio.dart';
 
 void main() {
   // 片源真值：\pos(461,672) 在 1280x720 画布（672/720 = 93.3%，正是进度条那一条）。

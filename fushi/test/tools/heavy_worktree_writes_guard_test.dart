@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// Every Dart source under tool/, path (with `/`) -> text.
@@ -165,7 +166,7 @@ void main() {
         ))
           if (call.methodName.name == 'start' &&
               call.argumentList.toSource() == '(r)')
-            call.target?.toSource(),
+            receiverOf(call)?.toSource(),
       },
       <String>{'local', 'at.executor'},
     );

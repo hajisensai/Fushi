@@ -1,8 +1,7 @@
-import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
-import '../helpers/dart_decl_ast.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +21,7 @@ import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';

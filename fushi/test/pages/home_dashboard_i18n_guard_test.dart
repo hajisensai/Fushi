@@ -2,6 +2,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/i18n_source.dart';
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2966 守卫：首页（dashboard + 展示件 + 更新横幅）用到的每个 i18n key，
@@ -61,9 +62,9 @@ void main() {
           PrefixedIdentifier() =>
             parent.prefix.name == 't' && parent.identifier == id,
           MethodInvocation() =>
-            parent.target?.toSource() == 't' && parent.methodName == id,
+            receiverOf(parent)?.toSource() == 't' && parent.methodName == id,
           PropertyAccess() =>
-            parent.target?.toSource() == 't' && parent.propertyName == id,
+            receiverOf(parent)?.toSource() == 't' && parent.propertyName == id,
           _ => false,
         };
         if (translation) keys.add(id.name);

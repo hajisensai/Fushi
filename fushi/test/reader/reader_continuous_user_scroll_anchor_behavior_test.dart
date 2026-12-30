@@ -1,9 +1,9 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
 

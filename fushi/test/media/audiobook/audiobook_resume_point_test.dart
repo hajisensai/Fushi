@@ -5,12 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
 import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 import '../../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读

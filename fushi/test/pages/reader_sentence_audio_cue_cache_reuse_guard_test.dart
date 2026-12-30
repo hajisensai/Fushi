@@ -1,6 +1,6 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// 开书/跨章性能守卫（阅读器渐进重建 phase1）：`_prepareSentenceAudioCuesJson` 不得

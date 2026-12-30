@@ -1,10 +1,11 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart'
     show BookVolumeOrder;
 import 'package:fushi_engine/media/collections/shelf_sort.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 排序交互重设计层次 A：排序模式纯函数（naturalCompare + compareShelfSortKeys）。
 ShelfSortKey _key({

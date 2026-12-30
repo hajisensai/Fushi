@@ -1,7 +1,8 @@
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// TODO-1215 guard: dictionary media (gaiji / pitch-accent SVG) rewrite for the
 /// browser extension. A real browser has no image:// scheme handler, so the

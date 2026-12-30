@@ -130,8 +130,9 @@ void _guardHighlightCallSites(String path, {required int expectedCallSites}) {
     bool handled(Expression value, {bool allowChain = false}) {
       final AstNode? parent = value.parent;
       if (parent is AwaitExpression) return true;
-      if (parent is! MethodInvocation || chainReceiverOf(parent) != value)
+      if (parent is! MethodInvocation || chainReceiverOf(parent) != value) {
         return false;
+      }
       if (parent.methodName.name == 'catchError') {
         return sameCode(
           parent.argumentList.toSource(),
@@ -145,13 +146,15 @@ void _guardHighlightCallSites(String path, {required int expectedCallSites}) {
 
     bool storedAndHandled(MethodInvocation call) {
       final AstNode? variable = call.parent;
-      if (variable is! VariableDeclaration || variable.initializer != call)
+      if (variable is! VariableDeclaration || variable.initializer != call) {
         return false;
+      }
       final AstNode? declaration = variable.parent;
       if (declaration is! VariableDeclarationList ||
           !declaration.isFinal ||
-          declaration.type?.toSource() != 'Future<void>')
+          declaration.type?.toSource() != 'Future<void>') {
         return false;
+      }
       final FunctionBody scope = call.thisOrAncestorOfType<FunctionBody>()!;
       final Iterable<SimpleIdentifier> uses = nodesOf<SimpleIdentifier>(scope)
           .where(

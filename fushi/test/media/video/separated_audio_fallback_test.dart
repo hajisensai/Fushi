@@ -1,9 +1,9 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// 反馈 s3sOy3sD1J：YouTube 分离流的 audio-only 外挂音轨被 googlevideo 403（YouTube

@@ -1,10 +1,10 @@
 // tests-for-changes: packages/flutter_inappwebview_linux/linux/plugin_scripts_js/**
 
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/pubspec_lock.dart';
 
 /// Source guard for the Linux / iOS / macOS bridge lock (BUG-3762, contract in

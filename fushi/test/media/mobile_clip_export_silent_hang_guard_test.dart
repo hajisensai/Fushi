@@ -1,8 +1,9 @@
-import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Block;
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Block;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2542 守卫：手机端片段导出「点了没反应，连失败提示都没有」。
 ///

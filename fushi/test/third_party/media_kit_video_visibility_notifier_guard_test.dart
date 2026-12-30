@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// TODO-364 source-scan guard: the vendored `media_kit_video` controls must keep

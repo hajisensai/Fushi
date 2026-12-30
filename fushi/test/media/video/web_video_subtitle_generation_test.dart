@@ -1,7 +1,6 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show TargetPlatform;
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio.dart'
     show videoStreamSubtitleAudioKey;
@@ -11,6 +10,8 @@ import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/media/video/web_video_hosting_default.dart';
 import 'package:fushi/src/media/video/web_video_subtitle_generation.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/web_video_controller_source.dart';
 
 void main() {

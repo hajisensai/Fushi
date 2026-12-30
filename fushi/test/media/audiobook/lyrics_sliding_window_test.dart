@@ -2,10 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-
-import '../../pages/reader_fushi_page_source_corpus.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:html/parser.dart' as html;
+
+import '../../pages/reader_fushi_page_source_corpus.dart';
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
@@ -47,7 +47,7 @@ void main() {
   String eventBranch(String event) => reader.code(
     nodesOf<SwitchMember>(reader.body('_onLyricsJsEvent')).singleWhere(
       (SwitchMember m) =>
-          normalizeCode(reader.code(m)).startsWith('case${event}():'),
+          normalizeCode(reader.code(m)).startsWith('case$event():'),
     ),
   );
   test('incremental rows carry no current / near classes', () {

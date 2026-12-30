@@ -10,12 +10,11 @@
 //   ② 源码级——「偏好 → 注入 / theme 下发 → 三份 popup.js 读取」每一环的接线，以及设置
 //      项的 ReaderPlacement / visible 门（单测层没有真 WebView，接线只能钉存在性）。
 import 'dart:io';
+
 import 'package:analyzer/dart/ast/ast.dart' show Expression;
-
-import '../helpers/source_guard.dart';
-
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 
 void main() {

@@ -8,12 +8,14 @@
 //
 // 下面两条守卫分别钉住这两半不变式。
 
-import '../../helpers/dart_decl_ast.dart';
-import '../../helpers/source_guard.dart' show methodBody;
-import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
 import 'package:test/test.dart';
+
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart' show methodBody;
 
 /// 取出 `name(...)` 每次出现时括号里的实参文本（含定义处的形参列表）。
 /// 只匹配带括号的出现，注释里裸提函数名不会污染结果。
@@ -92,7 +94,7 @@ void main() {
     final decoders = nodesOf<MethodInvocation>(DartSource(source).units.single)
         .where(
           (call) =>
-              call.target?.toSource() == 'utf8' &&
+              receiverOf(call)?.toSource() == 'utf8' &&
               call.methodName.name == 'decode',
         );
     expect(

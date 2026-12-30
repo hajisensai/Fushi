@@ -1,7 +1,8 @@
-import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// Source guard for the Windows bridge lock (BUG-3762, contract in
 /// `docs/specs/2026-10-23-dictionary-script-sandbox.md`).

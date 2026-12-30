@@ -1,11 +1,12 @@
 import 'dart:io';
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
-import '../helpers/dart_decl_ast.dart';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 Widget _host(Widget child, {bool reduceMotion = false}) => MaterialApp(
   home: MediaQuery(

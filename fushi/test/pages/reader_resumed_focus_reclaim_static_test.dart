@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-900 源码守卫：app 回前台（[AppLifecycleState.resumed]）时阅读器必须把
 /// Flutter 焦点收回正文 _focusNode，修复「Alt+Tab 切窗回来后页级 / 全局快捷键整体

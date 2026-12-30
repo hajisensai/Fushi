@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Block;
-import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// PR#914 阻塞③：冷启动恢复重定向到「宿主正文章」时，必须把恢复目标（progress /
 /// charOffset / charOffsetEnd）一起归零。

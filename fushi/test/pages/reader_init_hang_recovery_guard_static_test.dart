@@ -1,8 +1,9 @@
-import 'package:analyzer/dart/ast/ast.dart' show CatchClause;
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show CatchClause;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-437 源码守卫：打开书籍偶发永久卡加载、不恢复（双实例更易触发）。
 ///

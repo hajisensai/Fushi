@@ -6,6 +6,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 void main() {
@@ -22,7 +23,7 @@ void main() {
       );
       final MethodInvocation seek =
           callsNamed(body, 'seek').single as MethodInvocation;
-      expect(seek.target?.toSource(), '_player');
+      expect(receiverOf(seek)?.toSource(), '_player');
       expect(seek.operator?.lexeme, '?.');
       expect(apply.end, lessThan(seek.offset));
     });

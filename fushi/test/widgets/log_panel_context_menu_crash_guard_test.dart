@@ -1,5 +1,4 @@
 import 'dart:io';
-import '../helpers/dart_decl_ast.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 // TODO-1380 / BUG-694：日志面板选中文本弹出右键菜单后崩溃
 // `Null check operator used on a null value`（用户日志 2026-07-10 01:21，两条同栈

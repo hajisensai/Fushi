@@ -1,6 +1,6 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {

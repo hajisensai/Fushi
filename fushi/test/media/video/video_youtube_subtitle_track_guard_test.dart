@@ -1,10 +1,11 @@
-import 'package:analyzer/dart/ast/ast.dart' show ForStatement;
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show ForStatement;
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-1302 / BUG-602 + 回归 TODO-1302（「YouTube 字幕直接没了」）源码守卫 + 逻辑单测。
 ///

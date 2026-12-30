@@ -1,7 +1,8 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// 架构重构 H4 的守卫：「seek 落地了没有」只有 [SeekTracker] 一处记账，落地与否只听
 /// 播放后端的事件，事件按请求身份对账。

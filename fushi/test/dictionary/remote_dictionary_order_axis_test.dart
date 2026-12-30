@@ -4,7 +4,6 @@
 // C 之前跑到 D 之后。另含 App 当 host 时纯汉字词典的排除集（BUG-3573）。
 
 import 'dart:io';
-import '../helpers/dart_decl_ast.dart';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -15,6 +14,8 @@ import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 Dictionary _local(
   String name,

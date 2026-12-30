@@ -66,15 +66,17 @@ void main() {
     final List<String> offenders = <String>[];
     for (final SourceFile e in dartSourcesUnder('lib')) {
       if (!e.text.contains('AndroidInitializationSettings') &&
-          !e.text.contains('androidNotificationIcon'))
+          !e.text.contains('androidNotificationIcon')) {
         continue;
+      }
       final CompilationUnit unit = DartSource(e.text).unit;
       for (final Expression icon in <Expression>[
         ...callsNamed(unit, 'AndroidInitializationSettings'),
         ...namedArgumentNodes(unit, 'androidNotificationIcon'),
       ]) {
-        if (icon.toSource().contains('mipmap'))
+        if (icon.toSource().contains('mipmap')) {
           offenders.add('${e.path}: ${icon.toSource()}');
+        }
       }
     }
     expect(offenders, isEmpty);

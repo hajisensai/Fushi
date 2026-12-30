@@ -1,4 +1,3 @@
-import '../../helpers/dart_decl_ast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// videoEnterCaret：视频页键盘字级选词查词（也是手柄查词模式驱动的可见光标；手柄

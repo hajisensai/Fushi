@@ -1,8 +1,9 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/source_guard.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/source_guard.dart';
 
 /// Hook 台词浮窗工具栏的绘制与命中必须来自同一个槽数：Render() 画 N 个按钮，
 /// ControlActionAt() 就得给出 N 个 action，否则点击会落到看不见的按钮上，或者

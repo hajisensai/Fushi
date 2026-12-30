@@ -35,9 +35,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import '../helpers/dart_decl_ast.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';

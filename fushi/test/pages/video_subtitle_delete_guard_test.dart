@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 视频「字幕」分类里外挂字幕行的长按 / 右键「删除字幕文件」入口的源码守卫。
@@ -109,7 +110,7 @@ void main() {
   MethodInvocation guardedDialog(FunctionBody body, String name, String type) {
     final MethodInvocation guard =
         callsNamed(body, 'guardOverlay').single as MethodInvocation;
-    expect(guard.target?.toSource(), '_focusOwnership');
+    expect(receiverOf(guard)?.toSource(), '_focusOwnership');
     expect(guard.parent, isA<AwaitExpression>());
     final FunctionExpression callback =
         guard.argumentList.arguments.single.argumentExpression

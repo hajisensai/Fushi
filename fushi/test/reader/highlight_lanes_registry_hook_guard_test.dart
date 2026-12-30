@@ -1,6 +1,7 @@
-import '../helpers/source_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-3506：窄条层靠给 `CSS.highlights` 打的钩子得知查词 / 搜索 / 收藏写进了注册表。WebKit 的
 /// 注册表包装对象没人引用时会被回收、下次读到新对象，挂在旧对象上的钩子跟着消失——iOS 上查词

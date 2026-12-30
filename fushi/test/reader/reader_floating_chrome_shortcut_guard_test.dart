@@ -1,7 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart' show SwitchMember;
-import '../helpers/dart_decl_ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// BUG-1423：阅读器 `readerToggleChrome` 快捷键（键盘 / 手柄）在悬浮底栏下必须进

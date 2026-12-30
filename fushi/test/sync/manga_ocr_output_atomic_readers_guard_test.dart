@@ -37,15 +37,17 @@ List<String> outsideLockProbesBeforeAtomicReads(String source) {
     if (!const <String>{
       'readAtomicallyWrittenTextFile',
       'readAtomicallyWrittenTextFileIfExists',
-    }.contains(read.methodName.name))
+    }.contains(read.methodName.name)) {
       continue;
+    }
     final FunctionBody? body = read.thisOrAncestorOfType<FunctionBody>();
     for (final MethodInvocation probe in nodesOf<MethodInvocation>(
       body ?? unit,
     )) {
       if (probe.methodName.offset >= read.methodName.offset ||
-          !_probes.contains(probe.methodName.name))
+          !_probes.contains(probe.methodName.name)) {
         continue;
+      }
       if (probe.thisOrAncestorOfType<FunctionBody>() != body) continue;
       final int line = unit.lineInfo
           .getLocation(probe.methodName.offset)

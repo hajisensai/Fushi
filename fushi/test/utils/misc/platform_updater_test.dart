@@ -860,15 +860,14 @@ String _processTreeBody(String source) {
   final RegExp tokens = RegExp(
     r"'(?:''|[^'])*'|//[^\r\n]*|\{[^}]*\}|\(\*[\s\S]*?\*\)|\w+|\s+|.",
   );
+  final RegExp comment = RegExp(r'^(?://|\{|\(\*)');
   final StringBuffer body = StringBuffer();
   String previous = '';
   bool selected = false;
   int depth = 0;
   for (final RegExpMatch match in tokens.allMatches(source)) {
     final String token = match[0]!;
-    if (token.startsWith('//') ||
-        token.startsWith('{') ||
-        token.startsWith('(*')) {
+    if (comment.hasMatch(token)) {
       if (depth > 0) body.write(' ');
       continue;
     }

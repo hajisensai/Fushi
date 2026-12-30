@@ -1,11 +1,12 @@
 import 'dart:io';
-import '../helpers/dart_decl_ast.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 // BUG-119 守卫（TODO-762 起从 TextField 迁到 ListView.builder 后更新）：
 // 日志页（错误日志 / 调试日志）按住鼠标拖拽选区想往上滑复制时，视口曾被「拽回」。

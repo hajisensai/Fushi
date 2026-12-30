@@ -1,7 +1,8 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-4945：阅读器侧板（导航 / 设置 / 有声书 / 统计）的构建路径不得依赖正文
 /// WebView 的 `_controller`。

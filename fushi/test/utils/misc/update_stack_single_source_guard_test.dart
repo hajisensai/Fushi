@@ -620,8 +620,9 @@ class _Scan {
           .firstOrNull;
       if (child == null) return name;
       node = child;
-      if (node is FunctionDeclaration && node.parent is! CompilationUnit)
+      if (node is FunctionDeclaration && node.parent is! CompilationUnit) {
         return name;
+      }
       if (declarationKind(node) != null) {
         final String symbol = declarationName(node)!;
         if (node is ConstructorDeclaration) return symbol;

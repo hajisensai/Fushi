@@ -5,12 +5,12 @@
 // icon taps stay scoped to the icon) plus a source-scan guard that the import
 // dialog rows actually pass onTap so they can't silently regress to icon-only.
 import 'package:analyzer/dart/ast/ast.dart' show Expression;
-import '../helpers/dart_decl_ast.dart';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   Widget buildSubject(Widget child) {

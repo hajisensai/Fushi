@@ -1,7 +1,8 @@
 import 'dart:io';
-import '../helpers/source_guard.dart';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 void main() {
   String read(String relativeToFushi) {
@@ -132,8 +133,9 @@ void main() {
       final String block = maskComments(
         balancedBlockFrom(project, settings.start),
       );
-      if (block.contains('FUSHIDICTS_MERGED_ARCHIVE'))
+      if (block.contains('FUSHIDICTS_MERGED_ARCHIVE')) {
         runnerSettingsBlocks.add(block);
+      }
     }
     expect(runnerSettingsBlocks, hasLength(3));
     for (final String block in runnerSettingsBlocks) {

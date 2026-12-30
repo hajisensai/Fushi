@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-2455 源码守卫：native 播放器拿到的每一个 URL 都必须过 `nativePlaybackUri`。
@@ -56,7 +57,7 @@ void main() {
     final List<MethodInvocation> all = <MethodInvocation>[
       for (final CompilationUnit unit in controller.units)
         for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
-          if (call.target?.toSource() == 'AudioTrack' &&
+          if (receiverOf(call)?.toSource() == 'AudioTrack' &&
               call.methodName.name == 'uri')
             call,
     ];

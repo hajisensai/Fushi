@@ -1,6 +1,6 @@
-import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 
 /// BUG-439 source guard: the shelf batch-delete must count only books whose

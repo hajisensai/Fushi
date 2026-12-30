@@ -15,10 +15,11 @@
 // 纯文本扫描：不需要 DLL、不需要 native 工具链，因此能跟着主 app 测试套件在任何
 // 平台的 CI 上跑 —— `packages/fushi_torrent` 自己的测试在无 DLL 的平台整组 skip。
 
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   // 测试的工作目录是 `fushi/`，packages 在它的上一级。

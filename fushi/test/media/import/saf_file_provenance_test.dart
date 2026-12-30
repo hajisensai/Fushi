@@ -1,4 +1,3 @@
-import '../../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 
+import '../../helpers/source_guard.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// Exercise the public picker through the real codec/channel boundary, including

@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 「按内嵌字幕轨对齐」与调轴的契约（#1714 接替 PR，所有者 2026-09-28 拍板：对齐后
@@ -89,7 +90,7 @@ void main() {
     final MethodInvocation open = callsNamed(load, 'load')
         .whereType<MethodInvocation>()
         .singleWhere(
-          (MethodInvocation m) => m.target?.toSource() == 'controller',
+          (MethodInvocation m) => receiverOf(m)?.toSource() == 'controller',
         );
     expect(open.parent, isA<AwaitExpression>());
     final Statement refresh = singleStatement(
@@ -178,7 +179,7 @@ void main() {
     final FunctionBody body = page.body('_confirmReferenceSync');
     final MethodInvocation guard =
         callsNamed(body, 'guardOverlay').single as MethodInvocation;
-    expect(guard.target?.toSource(), '_focusOwnership');
+    expect(receiverOf(guard)?.toSource(), '_focusOwnership');
     final MethodInvocation dialog =
         callsNamed(guard, 'showAppDialog').single as MethodInvocation;
     expect(dialog.typeArguments?.toSource(), '<bool>');

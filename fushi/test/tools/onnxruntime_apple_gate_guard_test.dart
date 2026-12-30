@@ -27,9 +27,9 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/source_guard.dart';
 import 'package:yaml/yaml.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// 从当前 cwd 向上找含 `third_party/flutter_onnxruntime` 的仓库根。

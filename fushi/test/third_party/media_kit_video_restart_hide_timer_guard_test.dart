@@ -1,10 +1,11 @@
-import '../helpers/dart_decl_ast.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-1059 zi wenti 2: kan shipin dianchu caidan, chixu dian dibu anniu
 /// (kuaijin/tui/bofang) reng zai controlsHoverDuration (2s) hou zidong yincang,

@@ -4,7 +4,6 @@
 // 1. 解析器与视频库折叠映射同口径（真 drift 内存库）；
 // 2. 共享入口在调用方没给合集 id 时必经解析器、侧边栏入口仍走共享入口（源码守卫——
 //    播放页依赖 media_kit，宿主测试无法实例化路由）。
-import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -15,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 FushiDatabase _memoryDb() {
@@ -187,7 +187,7 @@ void main() {
       expect(
         body,
         contains(
-          'if(!context.mounted)return;await' + compactCode(src.code(push)),
+          'if(!context.mounted)return;await${compactCode(src.code(push))}',
         ),
       );
     });

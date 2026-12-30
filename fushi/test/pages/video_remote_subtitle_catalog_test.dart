@@ -12,6 +12,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 SubtitleSource _local(String path) =>
@@ -271,7 +272,7 @@ void main() {
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
       expect(
-        (run as ast.MethodInvocation).target?.toSource(),
+        receiverOf(run as ast.MethodInvocation)?.toSource(),
         '_separatedAudio',
       );
       final ast.FunctionBody open = page.body('_openRemoteEpisode');
@@ -322,7 +323,7 @@ void main() {
       final ast.MethodInvocation warning =
           callsNamed(load, 'video_subtitle_restore_failed').single
               as ast.MethodInvocation;
-      expect(warning.target?.toSource(), 't');
+      expect(receiverOf(warning)?.toSource(), 't');
       expect(warning.offset, lessThan(run.offset));
     });
 

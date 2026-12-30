@@ -1,14 +1,14 @@
 // tests-for-changes: fushi/assets/licenses/**
 
-import '../helpers/dart_decl_ast.dart';
-import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../../tool/native_licenses.dart';
 
 /// 原生依赖许可汇编（`assets/licenses/native/`）与开源许可页注册的守卫。
