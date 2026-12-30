@@ -1,6 +1,6 @@
 // Contract for fushi/tool/worktree_seed/hook_needs.dart and hook_fetch.dart:
 // what the build hooks would download is found from the resolved packages, and
-// downloading it ends with the file or a reason, never with a wait (BUG-6921).
+// downloading it ends with the file or a reason, never with a wait (BUG-6945).
 
 import 'dart:convert';
 import 'dart:ffi' show Abi;

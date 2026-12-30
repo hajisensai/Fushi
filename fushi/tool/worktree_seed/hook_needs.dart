@@ -6,7 +6,7 @@
 // directory depends on. pdfium_dart's and sqlite3's fetch a library from
 // GitHub with no time limit (`http.Client().get`, `HttpClient().getUrl`), and
 // hooks_runner's limit covers only its lock, so a stalled connection is a
-// `dart test` that says "Running build hooks" and nothing more. BUG-6921.
+// `dart test` that says "Running build hooks" and nothing more. BUG-6945.
 //
 // Tests: test/tools/worktree_seed_hook_fetch_test.dart.
 

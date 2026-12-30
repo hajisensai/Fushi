@@ -1,4 +1,4 @@
-## BUG-6921 · Dart 测试换个写法就不进调度器
+## BUG-6945 · Dart 测试换个写法就不进调度器
 - **报告**：2026-12-30（用户：`packages/` 下的测试直接用 dart 跑，没进调度器；`dart test` 卡住后又直接执行测试文件，内存紧时有一次崩了）
 - **真实性**：✅ 真 bug，三处根因：
   1. 登记源 `fushi/tool/test_flow/heavy_commands.dart` 只有 `flutter test` / `dart test` 两种写法，hook（`tool/claude_hooks/require_heavy_lease.mjs` `heavyEntry`）和 `heavy.dart` 的分类都由它派生，所以 `dart run test:test`、`dart x_test.dart`、`xargs` / `bash -c` 里的测试两边都认不出；手敲 `FUSHI_HEAVY=off` 则整条放行。

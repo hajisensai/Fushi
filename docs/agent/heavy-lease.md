@@ -93,7 +93,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 - **为什么不在 dart 入口再设一道**：代理 PATH 上的 `dart` 是装好的 SDK，不是本仓的 SDK 条目，而条目明确不写装好的 SDK；CI 反而把条目放在 PATH 最前，`bin/cache/dart-sdk/bin/dart` 与 IDE 又绕过入口脚本——该拦的拦不到，拦到的是不该拦的。各包 `dart_test.yaml` 不能执行代码，直接执行测试文件时也不读它。改 `test_core` 能看见每个测试进程，但要给它维护一份补丁，五端与 CI、worker、IDE 的每次测试都经过它，而此时 VM 与编译的内存已经花掉，只能中止、不能排队。
 - **守卫**：`tool/claude_hooks/heavy_spellings.json` 是登记过的写法与应有结论（不是全部可能的写法，见上一条「认不出的」），hook（`require_heavy_lease.test.mjs`）和 `heavy.dart`（`heavy_commands_test.dart`）各自对它断言；从登记源删掉任何一种写法、包装、shell，或它们的任何一个选项，hook 那份都会红，一次列全没有样例的项。同一个 Dart 守卫还扫仓库脚本、melos 脚本、文档与 `.claude/agents` 里教人直接跑的写法。
 
-#### `dart test` 卡在 build hooks（BUG-6921）
+#### `dart test` 卡在 build hooks（BUG-6945）
 
 `dart test` / `flutter test` / `dart run` 开跑前先跑当前包依赖到的 build hooks。pdfium_dart 与 sqlite3 的 hook 各从 GitHub 下一个库，**下载没有时限**，hooks_runner 的 5 分钟只管它自己的锁；连接停住时屏幕上只有「Running build hooks」。只看当前包的依赖：`fushi_cli`、`fushi_layout` 等没有这两个库，`fushi_engine`、`fushi_server` 两个都有，`fushi_core`、`fushi_dictionary` 等只有 sqlite3。
 

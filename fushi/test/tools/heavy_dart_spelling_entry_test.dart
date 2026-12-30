@@ -1,4 +1,4 @@
-// tool/heavy.dart given Dart tests another way than `dart test` (BUG-6921),
+// tool/heavy.dart given Dart tests another way than `dart test` (BUG-6945),
 // end to end: the real heavy.dart against a real scheduler of this test's own
 // (helpers/heavy_entry_fixture.dart). Not in heavy_entry_test.dart, which has
 // a Windows-only case and so runs on Windows alone.
