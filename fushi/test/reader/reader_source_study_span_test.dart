@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_source_locator.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart' as guard;
 
 /// BUG-5049：小说卡片「来源」回看时高亮整体往后偏（制卡词「真っ当な」，高亮落在
@@ -81,13 +82,10 @@ void main() {
       final String selection = File(
         'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int at = selection.indexOf(
-        '({int offset, int length})? get studySpan => readerSourceStudySpan(',
-      );
-      expect(at, isNonNegative, reason: 'missing production getter studySpan');
       final String b = guard.compactCode(
-        selection.substring(at, selection.indexOf(');', at)),
+        DartSource(selection).bodyCode('studySpan'),
       );
+      expect(b, contains('readerSourceStudySpan('));
       expect(b, contains('sentence:_sentenceRange'));
       expect(b, contains('selection:_selectionRange'));
       expect(b, isNot(contains('atchable')));

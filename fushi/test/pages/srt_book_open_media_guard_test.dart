@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 
 /// BUG-456 source guard: SRT/audiobook shelf entries must enter the reader via
@@ -8,13 +9,9 @@ import 'reader_history_source_corpus.dart';
 /// null, so lookup sentence writes and favorite/mining sentence reads become
 /// silent no-ops.
 void main() {
+  final DartSource history = DartSource.files(readerHistoryFiles());
   test('SRT book opens through AppModel.openMedia, not direct reader push', () {
-    final String source = readReaderHistorySource();
-    final String openSrtBook = _sectionSource(
-      source,
-      'Future<void> _openSrtBook(SrtBook book) async {',
-      '  List<DialogAction> _srtExtraActions(',
-    );
+    final String openSrtBook = history.bodyCode('_openSrtBook');
 
     expect(openSrtBook, contains('await appModel.openMedia('));
     expect(openSrtBook, contains('ref: ref'));
@@ -46,34 +43,12 @@ void main() {
   });
 
   test('SRT shelf tap still delegates to the SRT open method', () {
-    final String source = readReaderHistorySource();
-    final String srtCard = _sectionSource(
-      source,
-      // 块2 起签名带 selectable（多选态成员卡不单独勾选），锚点跟随。
-      'Widget _buildSrtCard(',
-      '  Widget _buildSrtCover(',
-    );
+    final String srtCard = history.bodyCode('_buildSrtCard');
 
     // #3515 起点卡先经 _activateSrtCard：刮削过的进元数据详情页，没刮削的仍
     // 直接落到 _openSrtBook（走 AppModel.openMedia）。
     expect(srtCard, contains('onTap: () => _activateSrtCard(book)'));
-    final String activate = _sectionSource(
-      source,
-      'Future<void> _activateSrtCard(SrtBook book) async {',
-      'Future<void> _openSrtBook(SrtBook book) async {',
-    );
+    final String activate = history.bodyCode('_activateSrtCard');
     expect(activate, contains('await _openSrtBook(book);'));
   });
-}
-
-String _sectionSource(String source, String startToken, String endToken) {
-  final int start = source.indexOf(startToken);
-  expect(start, isNonNegative, reason: 'Missing source marker: $startToken');
-  final int end = source.indexOf(endToken, start + startToken.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'Missing end marker after $startToken: $endToken',
-  );
-  return source.substring(start, end);
 }

@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show ModifierKey;
 import 'package:fushi/src/shortcuts/reader_space_override.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
@@ -38,17 +39,16 @@ void main() {
     test('showMenu 之前就发起 _selectedTextAcrossFrames', () {
       // 菜单走统一右键菜单 showFushiContextMenu，不变式不变：
       // 选区快照必须在 await 菜单之前发起。
-      final int menuIdx = code.indexOf(
+      final String contextMenu = DartSource(
+        code,
+      ).bodyCode('_showWindowsContextMenu');
+      final int menuIdx = contextMenu.indexOf(
         'showFushiContextMenu<_PopupContextMenuAction>',
       );
-      expect(menuIdx, greaterThan(0), reason: 'Windows 右键菜单入口必须还在');
-
-      final int ctxIdx = code.indexOf('Future<void> _showWindowsContextMenu');
-      expect(ctxIdx, greaterThan(0));
-
-      final String beforeMenu = code.substring(ctxIdx, menuIdx);
+      expect(menuIdx, greaterThan(0));
       expect(
-        beforeMenu.contains('_selectedTextAcrossFrames()'),
+        contextMenu.indexOf('_selectedTextAcrossFrames()') >= 0 &&
+            contextMenu.indexOf('_selectedTextAcrossFrames()') < menuIdx,
         isTrue,
         reason:
             '选区是易失状态：必须在 await showMenu **之前**取快照。'
@@ -110,15 +110,8 @@ void main() {
       // 只守结构：平台事实只在 desktopShouldHandleCopyGesture 里判一次。它**不**证明
       // macOS 上这层收得到 ⌘C——AppKitView 的 FocusNode 不进焦点链（BUG-3131），
       // macOS 能复制靠宿主分派（下一组「宿主复制入口」+ 阅读器守卫）。
-      final int guardedIdx = code.indexOf('final Widget guardedWebView = ');
-      expect(
-        guardedIdx,
-        greaterThan(0),
-        reason: 'guardedWebView 必须是单一赋值（不再按平台分支各写一份）',
-      );
-      final int end = code.indexOf('return LayoutBuilder(', guardedIdx);
-      expect(end, greaterThan(guardedIdx));
-      final String guarded = code.substring(guardedIdx, end);
+      final DartSource page = DartSource(code);
+      final String guarded = page.code(page.initializer('guardedWebView'));
       expect(guarded.contains('onKeyEvent: _handleDesktopCopyKey'), isTrue);
       expect(
         guarded.contains('isWindowsPlatform'),
@@ -152,9 +145,7 @@ void main() {
     });
 
     test('未命中的按键必须交回冒泡（不吞制卡 Ctrl+Enter 等）', () {
-      final int start = code.indexOf('KeyEventResult _handleDesktopCopyKey');
-      expect(start, greaterThan(0));
-      final String body = code.substring(start, start + 700);
+      final String body = DartSource(code).bodyCode('_handleDesktopCopyKey');
       expect(
         body.contains('KeyEventResult.ignored'),
         isTrue,

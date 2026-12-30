@@ -126,10 +126,14 @@ void main() {
     );
     expect(init, greaterThan(0));
     expect(prepare, greaterThan(0));
-    final String initBody = iss.substring(init, iss.indexOf('\nend;', init));
-    final String prepareBody = iss.substring(
-      prepare,
-      iss.indexOf('\nend;', prepare),
+    String routine(String signature) => RegExp(
+      '^' + RegExp.escape(signature) + r'.*?^end;',
+      multiLine: true,
+      dotAll: true,
+    ).allMatches(iss).single.group(0)!;
+    final String initBody = routine('function InitializeSetup(): Boolean;');
+    final String prepareBody = routine(
+      'function PrepareToInstall(var NeedsRestart: Boolean): String;',
     );
     expect(initBody, contains('FushiCloseAppWindows();'));
     expect(initBody, contains('FushiTerminateAppProcessTree();'));

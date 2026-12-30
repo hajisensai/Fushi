@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../../tool/i18n_source.dart';
 
@@ -20,14 +21,6 @@ import '../../tool/i18n_source.dart';
 /// 入口位置本身。读源码并**掩掉注释**（共享 [maskComments]，等长掩码不打乱
 /// 下标），防止「实现删光、注释里留字面量」的假绿。
 String _read(String path) => maskComments(File(path).readAsStringSync());
-
-/// 从 [signature] 起，到下一个同缩进 `Widget ` 成员声明为止的方法切片。
-String _methodSlice(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, isNonNegative, reason: '找不到 $signature');
-  final int end = source.indexOf('\n  Widget ', start + signature.length);
-  return end < 0 ? source.substring(start) : source.substring(start, end);
-}
 
 void main() {
   final String video = _read(
@@ -50,7 +43,7 @@ void main() {
   group('页头不再有「添加来源」，入口在常驻来源区头', () {
     test('视频导入页', () {
       expect(
-        _methodSlice(video, 'Widget _buildHeader(bool busy)'),
+        DartSource(video).bodyCode('_buildHeader'),
         isNot(contains('t.media_source_add')),
         reason: '页头只留视频的刮削、清理记录与后台任务',
       );
@@ -60,7 +53,7 @@ void main() {
     test('书 / 漫画导入页（导入稿 v2 页面骨架）', () {
       for (final String source in <String>[book, manga]) {
         expect(
-          _methodSlice(source, 'Widget _buildHeader()'),
+          DartSource(source).bodyCode('_buildHeader'),
           isNot(contains('t.media_source_add')),
         );
         expect(source, contains('onAddSource:'));

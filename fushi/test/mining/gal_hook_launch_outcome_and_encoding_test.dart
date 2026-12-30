@@ -6,6 +6,8 @@ import 'package:fushi/src/mining/gal_hook_failure_text.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// injector 的 `CMakeLists.txt` 无条件加了 MSVC `/utf-8`（同时设 execution-charset），
 /// 所以它 stderr 里的中文诊断在二进制里就是 UTF-8 字节。这里从**字节**造输入，而不是
 /// 直接写 Dart 字符串字面量——后者已经是「解码正确」的结果，测不出解码环节的错。
@@ -262,17 +264,21 @@ void main() {
       );
       expect(source.existsSync(), isTrue, reason: '测试须在 fushi/ 下运行才能读到源码');
       final String code = source.readAsStringSync();
-      final int start = code.indexOf('const GalHookLaunchResult.failed(');
-      expect(start, greaterThan(-1), reason: '失败构造器没了，本守卫失去锚点');
-      final int end = code.indexOf('bool get launched', start);
-      expect(end, greaterThan(start));
-      expect(
-        code.substring(start, end).contains('assert('),
-        isFalse,
-        reason:
-            'assert 在 release 被剥离，非法状态必须由类型系统挡掉而不是运行期断言'
-            '（BUG-1169）',
-      );
+      final DartSource launch = DartSource(code);
+      for (final name in [
+        'GalHookLaunchResult.failed',
+        'GalHookLaunchResult._',
+      ]) {
+        final ctor = launch.declarationCode(name);
+        expect(ctor, startsWith('const '));
+        expect(
+          RegExp(r'\bassert\s*\(').hasMatch(ctor),
+          isFalse,
+          reason:
+              'assert 在 release 被剥离，非法状态必须由类型系统挡掉而不是运行期断言'
+              '（BUG-1169）',
+        );
+      }
       expect(
         RegExp(r'bool get launched => reason == null;').hasMatch(code),
         isTrue,

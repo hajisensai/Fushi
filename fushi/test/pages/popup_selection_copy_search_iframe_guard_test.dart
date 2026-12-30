@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-802 守卫：查词弹窗里选中词典正文后，右键「复制/搜索」曾完全无效。两层根因：
@@ -59,14 +60,10 @@ void main() {
 
     // JS 必须真正递归遍历子 frame（读 contentWindow / 查 iframe），否则只读顶层文档
     // 仍取不到词条卡 iframe 内的选区。
-    final int jsStart = source.indexOf('_selectedTextAcrossFramesJs');
-    expect(jsStart, isNonNegative);
-    final int jsEnd = source.indexOf(
-      "'''",
-      source.indexOf("r'''", jsStart) + 4,
+    final DartSource page = DartSource(source);
+    final String js = page.code(
+      page.initializer('_selectedTextAcrossFramesJs'),
     );
-    expect(jsEnd, isNonNegative, reason: 'selection JS 常量未正常闭合');
-    final String js = source.substring(jsStart, jsEnd);
     expect(js.contains('iframe'), isTrue, reason: '选区 JS 必须查询 iframe 子 frame');
     expect(
       js.contains('contentWindow'),

@@ -24,6 +24,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 // 用户 2026-11-24：Cupertino 下歌词 / 正在播放页照 macOS Apple Music 全屏歌词排版
 // （左列：封面 → 标题 + ☆⋯ → 进度 + 时间 → 五键传输；右列 Apple 式歌词）。
 
@@ -60,14 +62,6 @@ String _part() => File(
 String _page() => File(
   'lib/src/pages/implementations/music/music_lyrics_page.dart',
 ).readAsStringSync();
-
-/// [src] 里从 [start] 起、到下一个同级方法（两空格缩进的 `Widget _`）为止的片段。
-String _method(String src, String start) {
-  final int from = src.indexOf(start);
-  expect(from, isNonNegative, reason: start);
-  final int to = src.indexOf('\n  Widget _', from + start.length);
-  return src.substring(from, to < 0 ? src.length : to);
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -216,7 +210,7 @@ void main() {
   test(
     'lyrics ⋯ menu uses check rows + trailing values; volume track is label',
     () {
-      final String more = _method(_part(), 'Widget _buildAppleMoreMenu(');
+      final String more = DartSource(_part()).bodyCode('_buildAppleMoreMenu');
       expect(more, contains('CheckboxMenuButton('));
       expect(more, contains('reservedPadding:'));
       expect(more, contains('t.music_quality_title'));
@@ -322,7 +316,7 @@ void main() {
   test(
     'Apple wide left column order: cover → title + ☆⋯ → seek → transport',
     () {
-      final String wide = _method(_part(), 'Widget _buildAppleWide(');
+      final String wide = DartSource(_part()).bodyCode('_buildAppleWide');
       final List<String> order = <String>[
         '_AppleLyricsCover(',
         '_buildAppleTitleRow(',
@@ -335,13 +329,15 @@ void main() {
         if (i > 0) expect(at[i], greaterThan(at[i - 1]), reason: order[i]);
       }
       // 标题行：标题列在左，☆ 与 ⋯ 在最右。
-      final String title = _method(_part(), 'Widget _buildAppleTitleRow(');
+      final String title = DartSource(_part()).bodyCode('_buildAppleTitleRow');
       expect(
         title.indexOf('_buildAppleStarButton()'),
         lessThan(title.indexOf('_buildAppleMoreMenu(')),
       );
       // 五键：随机 · 上一首 · 播放 · 下一首 · 循环。
-      final String transport = _method(_part(), 'Widget _buildAppleTransport(');
+      final String transport = DartSource(
+        _part(),
+      ).bodyCode('_buildAppleTransport');
       final List<String> keys = <String>[
         "'music_lyrics_shuffle'",
         "'music_lyrics_previous'",
@@ -360,7 +356,7 @@ void main() {
   );
 
   test('every secondary action is reachable from ⋯', () {
-    final String more = _method(_part(), 'Widget _buildAppleMoreMenu(');
+    final String more = DartSource(_part()).bodyCode('_buildAppleMoreMenu');
     for (final String key in <String>[
       'music_lyrics_offset_earlier',
       'music_lyrics_offset_later',

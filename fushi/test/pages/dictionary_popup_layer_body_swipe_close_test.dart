@@ -9,6 +9,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/memory_prefs.dart';
 
 /// TODO-880: restore "horizontal swipe-to-close on the popup BODY".
@@ -430,14 +432,9 @@ void main() {
   });
 
   test('BUG-1242 detector uses raw Listener, not a gesture-arena drag', () {
-    final String layerSource = File(
+    final String body = DartSource.file(
       'lib/src/pages/implementations/dictionary_popup_layer.dart',
-    ).readAsStringSync();
-    final int start = layerSource.indexOf(
-      'class _BodySwipeDismissDetectorState',
-    );
-    final int end = layerSource.indexOf('class _PopupResizeGrip', start);
-    final String body = layerSource.substring(start, end);
+    ).typeCode('_BodySwipeDismissDetectorState');
     expect(body, contains('return Listener('));
     expect(body, isNot(contains('onHorizontalDragStart:')));
     expect(body, isNot(contains('onHorizontalDragUpdate:')));

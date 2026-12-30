@@ -17,6 +17,16 @@ void main() {
     return file.readAsStringSync();
   }
 
+  String routine(String source, String signature) {
+    final RegExpMatch? match = RegExp(
+      '^' + RegExp.escape(signature) + r'.*?^end;',
+      multiLine: true,
+      dotAll: true,
+    ).firstMatch(source);
+    expect(match, isNotNull, reason: signature);
+    return match!.group(0)!;
+  }
+
   test('运行中的 update launcher 由改名让路，而不是被杀掉', () {
     final String iss = readInstallerScript();
 
@@ -32,7 +42,7 @@ void main() {
     final int prepareAt = iss.indexOf('function PrepareToInstall(');
     expect(prepareAt, greaterThan(0));
     expect(
-      iss.substring(prepareAt),
+      routine(iss, 'function PrepareToInstall('),
       contains('MakeWayForRunningLauncher(ExpandConstant('),
       reason: '必须在复制任何文件之前（PrepareToInstall）让路',
     );
@@ -44,7 +54,7 @@ void main() {
     final int makeWayAt = iss.indexOf('procedure MakeWayForRunningLauncher(');
     final int makeWayEnd = iss.indexOf('function PrepareToInstall(', makeWayAt);
     expect(makeWayEnd, greaterThan(makeWayAt));
-    final String body = iss.substring(makeWayAt, makeWayEnd);
+    final String body = routine(iss, 'procedure MakeWayForRunningLauncher(');
     // 断言字面量（勿改）: 'RenameFile(Launcher, Stale)'
     // 方向要钉死：Launcher → Stale 才是让路，反过来是 BUG-1831 的恢复分支，
     // 两者都必须在，任一缺失都是一条独立的复发路径。
@@ -66,7 +76,7 @@ void main() {
     expect(makeWayAt, greaterThan(0));
     final int endAt = iss.indexOf('function PrepareToInstall(', makeWayAt);
     expect(endAt, greaterThan(makeWayAt));
-    final String body = iss.substring(makeWayAt, endAt);
+    final String body = routine(iss, 'procedure MakeWayForRunningLauncher(');
 
     // 断言字面量（勿改）: 'RenameFile(Stale, Launcher)'
     //

@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-568 / TODO-1229 案A 源码守卫：章界连续输入穿透。
@@ -18,29 +19,17 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 会因 evaluateJavascript 返 null 被 _didScroll 误读成页边界而跳两章），变的只是
 /// 被拦下之后的去向，以及它与节流戳的先后顺序（见下面那条）。
 void main() {
-  late String source;
-
-  setUpAll(() {
-    source = readReaderPageSource();
-  });
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
 
   test('_paginationInFlight 由三态瞬态窗口构成', () {
-    final String getter = _slice(
-      source,
-      'bool get _paginationInFlight =>',
-      ';',
-    );
+    final String getter = reader.declarationCode('_paginationInFlight');
     expect(getter, contains('_restoreInFlight'));
     expect(getter, contains('!_readerContentReady'));
     expect(getter, contains('_position.state.awaitingDocument'));
   });
 
   test('_paginate 在调用 paginator 之前用 _paginationInFlight 丢弃在飞输入', () {
-    final String paginate = _slice(
-      source,
-      '  Future<void> _paginate(',
-      '  // ── Image Viewer',
-    );
+    final String paginate = reader.declarationCode('_paginate');
     final int guardIndex = paginate.indexOf('if (_paginationInFlight)');
     final int paginateCallIndex = paginate.indexOf('paginateInvocation');
     expect(
@@ -69,11 +58,7 @@ void main() {
     //
     // 同源守卫（两处入口的完整三段顺序）在
     // `chapter_turn_queue_test.dart` 的「两处闸门顺序一致」。
-    final String paginate = _slice(
-      source,
-      '  Future<void> _paginate(',
-      '  // ── Image Viewer',
-    );
+    final String paginate = reader.declarationCode('_paginate');
     final int guardIndex = paginate.indexOf('if (_paginationInFlight)');
     // 判节流与 stamp 在 ReaderPageTurnController.acceptPageTurnInput 里一步完成。
     final int throttleStampIndex = paginate.indexOf(
@@ -90,11 +75,7 @@ void main() {
   });
 
   test('onBoundarySwipe（跨章手势绕行路径）在调 _handlePageTurnLimit 之前也守卫', () {
-    final String handler = _slice(
-      source,
-      'Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event)',
-      '\n  }\n',
-    );
+    final String handler = reader.declarationCode('_onBodyBoundarySwipe');
     final int guardIndex = handler.indexOf('if (_paginationInFlight)');
     // 匹配真实调用 _handlePageTurnLimit('forward') 而非注释里的字样提及。
     final int limitCallIndex = handler.indexOf("_handlePageTurnLimit('");
@@ -110,12 +91,4 @@ void main() {
       reason: '守卫必须先于 _handlePageTurnLimit 跨章调用',
     );
   });
-}
-
-String _slice(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

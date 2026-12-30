@@ -12,6 +12,8 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_model
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subtitle_match.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 AudiobookshelfItem _item({String? author, double? seconds}) =>
     AudiobookshelfItem(
       id: 'i',
@@ -206,12 +208,15 @@ void main() {
         source,
         contains('UserMediaServersView(domain:UserMediaServersDomain.book)'),
       );
-      final int entry = source.indexOf(
-        'kind:MediaLibraryViewKind.mediaServers',
+      final DartSource page = DartSource.file(
+        'lib/src/pages/implementations/home_reader_page.dart',
       );
-      final String entrySpec = source.substring(
-        entry,
-        source.indexOf('if(online)', entry),
+      final String entrySpec = page.code(
+        callsNamed(page.unit, 'MediaLibraryViewSpec').singleWhere(
+          (call) =>
+              namedArgumentOf(call, 'kind')?.toSource() ==
+              'MediaLibraryViewKind.mediaServers',
+        ),
       );
       expect(entrySpec, isNot(contains('externalDiscovery')));
     });

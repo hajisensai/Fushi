@@ -117,14 +117,12 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: 'installer script must contain a [Code] section',
       );
-      final String afterHeader = iss.substring(codeStart + '[Code]'.length);
-      final RegExpMatch? nextSection = RegExp(
-        r'^\[[A-Za-z]',
-        multiLine: true,
-      ).firstMatch(afterHeader);
-      final String code = nextSection == null
-          ? afterHeader
-          : afterHeader.substring(0, nextSection.start);
+      final String code = iss
+          .split('\n')
+          .skipWhile((String line) => !line.startsWith('[Code]'))
+          .skip(1)
+          .takeWhile((String line) => !RegExp(r'^\[[A-Za-z]').hasMatch(line))
+          .join('\n');
 
       // 逐字符状态机：跳过单引号字符串与 // 行注释，只对裸 { } 块注释取「{ 到第一个 }」
       // 的注释体，若注释体内还含 `{` 说明有 Inno 常量的 `}` 被当成了注释终止符。
@@ -149,10 +147,9 @@ void main() {
         if (c == '{') {
           final int close = code.indexOf('}', i + 1);
           final int end = close < 0 ? n : close;
-          final String body = code.substring(i + 1, end);
-          if (body.contains('{')) {
-            hazards.add(code.substring(i, (end + 1) > n ? n : end + 1));
-          }
+          final int nested = code.indexOf('{', i + 1);
+          if (nested >= 0 && nested < end)
+            hazards.add('nested brace at $nested in comment starting at $i');
           i = end + 1;
           continue;
         }
