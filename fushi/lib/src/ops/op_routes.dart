@@ -27,6 +27,7 @@ import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
+import 'package:fushi/src/ops/ctl_remote_book_routes.dart';
 import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
@@ -152,6 +153,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),
     ..._routesOf(buildRemoteDebugOps(kit)),
+    ..._routesOf(buildRemoteBookOps(context)),
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);

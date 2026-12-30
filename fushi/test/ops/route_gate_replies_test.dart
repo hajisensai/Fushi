@@ -153,6 +153,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/srs/rebuild/discard': _Change.newRoute,
   // 看到没查的词（`SrsLookupOps`）：同一道复习模块门。
   'GET /api/admin/srs/lookup/exposures': _Change.newRoute,
+  // 远端书库列书（`RemoteBookOps`）：「书架」「同步与互联」两道模块门。download 必带 `id`，
+  // 本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/peers/books': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。

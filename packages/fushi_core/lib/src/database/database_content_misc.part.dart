@@ -2674,4 +2674,104 @@ extension BookInsertUndoChecks on FushiDatabase {
             null &&
         (await getTagsForBook(bookKey)).isEmpty;
   }
+
+  /// 书 [bookKey] 此刻与「用户用过 / 改过没有」有关的全部行，逐表编码成可比较的文本；
+  /// 书不在返回 null。
+  ///
+  /// 给「入库时就带着进度、标签、有声书一起落地」的导入（从对端下载）做撤销判据：那些表
+  /// 本来就不空，[canUndoBookInsert] 的「都是空的」用不上，改为导入收尾时取一次、撤销时
+  /// 再取一次，两次相同才算没动过。[mediaIds] = 这本书在打开记录里的身份。
+  ///
+  /// 不含合集内排序、书架排序与对端键别名：后台同步会自己改它们，与用户无关。
+  Future<List<String>?> bookStateRows(
+    String bookKey, {
+    required List<String> mediaIds,
+  }) async {
+    final EpubBookRow? book = await getEpubBook(bookKey);
+    if (book == null) return null;
+    final List<String> srtUids =
+        await (selectOnly(srtBooks)
+              ..addColumns(<Expression<Object>>[srtBooks.uid])
+              ..where(srtBooks.bookKey.equals(bookKey)))
+            .map((TypedResult r) => r.read(srtBooks.uid)!)
+            .get();
+    // 各表的宿主键口径不一（bookKey / uid / 配套字幕书 uid），全给上：多认只会更保守。
+    final List<String> keys = <String>[bookKey, book.uid, ...srtUids];
+    final List<String> state = <String>[];
+    Future<void> add(
+      TableInfo<Table, Object?> table,
+      Expression<String> key,
+      List<String> values, {
+      List<Expression<Object>>? columns,
+    }) async {
+      final List<TypedResult> rows =
+          await (selectOnly(table)
+                ..addColumns(columns ?? table.$columns)
+                ..where(key.isInKeys(values)))
+              .get();
+      // 行的先后不算状态。
+      final List<String> encoded = <String>[
+        for (final TypedResult row in rows)
+          jsonEncode(
+            row.rawData.data,
+            toEncodable: (Object? v) => v is List<int> ? base64Encode(v) : '$v',
+          ),
+      ]..sort();
+      state.add('${table.actualTableName}:${encoded.join('\n')}');
+    }
+
+    await add(epubBooks, epubBooks.bookKey, <String>[bookKey]);
+    await add(readerPositions, readerPositions.bookUid, keys);
+    await add(bookmarks, bookmarks.bookUid, keys);
+    await add(bookCustomCss, bookCustomCss.bookUid, keys);
+    await add(revealedImages, revealedImages.bookUid, keys);
+    await add(mangaReaderOverrides, mangaReaderOverrides.bookUid, keys);
+    await add(mangaChapterStates, mangaChapterStates.bookUid, keys);
+    await add(mangaDownloadJobs, mangaDownloadJobs.bookKey, keys);
+    await add(readingStatistics, readingStatistics.title, <String>[book.title]);
+    await add(studySegments, studySegments.mediaKey, keys);
+    await add(tagAssignments, tagAssignments.entryKey, keys);
+    await add(
+      mediaCollectionItems,
+      mediaCollectionItems.entryKey,
+      keys,
+      columns: <Expression<Object>>[mediaCollectionItems.collectionId],
+    );
+    await add(itemScrapeMeta, itemScrapeMeta.entryKey, keys);
+    await add(itemImages, itemImages.entryKey, keys);
+    await add(mediaLinks, mediaLinks.fromKey, keys);
+    await add(mediaLinks, mediaLinks.toKey, keys);
+    await add(bookProfiles, bookProfiles.bookKey, keys);
+    await add(mediaPrivacyFlags, mediaPrivacyFlags.entryKey, keys);
+    await add(mediaNsfwFlags, mediaNsfwFlags.entryKey, keys);
+    await add(mediaLockedFlags, mediaLockedFlags.entryKey, keys);
+    await add(favoriteSentences, favoriteSentences.bookKey, keys);
+    await add(minedSentences, minedSentences.bookKey, keys);
+    await add(mediaOpenHistory, mediaOpenHistory.mediaId, mediaIds);
+    await add(audiobooks, audiobooks.bookKey, keys);
+    await add(srtBooks, srtBooks.bookKey, keys);
+    await add(
+      audiobookProgressRecords,
+      audiobookProgressRecords.progressKey,
+      keys,
+    );
+    await add(
+      audiobookPlaybackSettings,
+      audiobookPlaybackSettings.progressKey,
+      keys,
+    );
+    // 逐句字幕可以有几万行，只取会随改动变的汇总。
+    await add(
+      audioCues,
+      audioCues.bookKey,
+      keys,
+      columns: <Expression<Object>>[
+        countAll(),
+        audioCues.startMs.sum(),
+        audioCues.endMs.sum(),
+        audioCues.cueText.length.sum(),
+      ],
+    );
+    return state;
+  }
 }

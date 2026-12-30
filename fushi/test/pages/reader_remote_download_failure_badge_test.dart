@@ -245,6 +245,7 @@ class _GatedFailingRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     onProgress?.call(0.2);
     await gate.future;
@@ -283,6 +284,7 @@ class _FakeInterconnectRemoteClient extends InterconnectSyncBackend {
     File dest, {
     void Function(double progress)? onProgress,
     bool fresh = false,
+    Future<void>? cancelSignal,
   }) async {
     throw const SocketException('connection reset by peer');
   }

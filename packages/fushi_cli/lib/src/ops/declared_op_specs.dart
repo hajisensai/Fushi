@@ -9,6 +9,7 @@ import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
+import 'package:fushi_cli/src/ops/specs/remote_book_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
@@ -115,6 +116,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'AppRemoteDebugOps.hostLogs': AppRemoteDebugOps.hostLogs,
   'AppRemoteDebugOps.peers': AppRemoteDebugOps.peers,
   'AppRemoteDebugOps.peerLogs': AppRemoteDebugOps.peerLogs,
+  'RemoteBookOps.list': RemoteBookOps.list,
+  'RemoteBookOps.download': RemoteBookOps.download,
   'ServerStorageOps.usage': ServerStorageOps.usage,
   'ServerTaskOps.get': ServerTaskOps.get,
   'AppSubscriptionOps.list': AppSubscriptionOps.list,

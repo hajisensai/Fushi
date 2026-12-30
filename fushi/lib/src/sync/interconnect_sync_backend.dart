@@ -1463,10 +1463,13 @@ abstract class _InterconnectSession extends SyncRemote
 
   /// 把 host 上 [fileId]（绝对 URL：资产、书 / 词典 / 有声书包、视频片段）落到
   /// [destination]，带断点续传与整体校验。各域端点与 [getAsset] 共用这一条下载路径。
+  ///
+  /// [cancelSignal] 完成 = 中止传输并抛 [RemoteDownloadCancelled]（`.part` 留着）。
   Future<void> downloadContentFile({
     required String fileId,
     required File destination,
     SyncTransferProgress? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     // Range 续传（视频 TODO-819 同款范式推广到库包下载：epub/词典/有声书/本地
     // 音频）。host 包端点带 ETag + If-Range（导出缓存保证字节稳定，滑动 TTL）；
@@ -1488,6 +1491,10 @@ abstract class _InterconnectSession extends SyncRemote
     final String? fp = _activeFingerprint;
     final String? token = _activeToken;
     final bool pinned = fp != null && fp.isNotEmpty;
+    bool cancelled = false;
+    if (cancelSignal != null) {
+      unawaited(cancelSignal.then((_) => cancelled = true));
+    }
     try {
       if (base != null &&
           token != null &&
@@ -1506,6 +1513,7 @@ abstract class _InterconnectSession extends SyncRemote
             stallTimeout: InterconnectSyncBackend.downloadStallTimeout,
           ),
           onProgress: progress,
+          cancelSignal: cancelSignal,
         );
         return;
       }
@@ -1515,11 +1523,17 @@ abstract class _InterconnectSession extends SyncRemote
         firstByteTimeout: InterconnectSyncBackend.packageFirstByteTimeout,
         stallTimeout: InterconnectSyncBackend.downloadStallTimeout,
         verifyResponseIntegrity: true,
-        open: (Uri uri, Map<String, String> headers) =>
-            _openPackageGet(uri, headers, context: fileId),
+        open: (Uri uri, Map<String, String> headers) => _openPackageGet(
+          uri,
+          headers,
+          context: fileId,
+          cancelSignal: cancelSignal,
+        ),
         onProgress: progress,
       );
     } catch (e) {
+      // 取消打断的是连接，不是连不上：不报会话失效。
+      if (cancelled) throw const RemoteDownloadCancelled();
       // 后台 isolate 的直连与响应体读取阶段的断流都不经 [_throwChannelFailure]：
       // 连接类失败在这里补报，让会话置脏换路（BUG-1693）。
       if (e is SocketException ||
@@ -1540,13 +1554,23 @@ abstract class _InterconnectSession extends SyncRemote
     Uri uri,
     Map<String, String> headers, {
     required String context,
+    Future<void>? cancelSignal,
   }) async {
-    final ResumableDownloadResponse res = await _openStreamGet(uri, headers);
+    final ResumableDownloadResponse res = await _openStreamGet(
+      uri,
+      headers,
+      abort: cancelSignal,
+    );
     if (res.statusCode >= 400 && res.statusCode != 416) {
       res.stream.listen(null).cancel().ignore();
       _checkStatus(res.statusCode, 'GET $context');
     }
-    return res;
+    if (cancelSignal == null) return res;
+    return ResumableDownloadResponse(
+      statusCode: res.statusCode,
+      headers: res.headers,
+      stream: _VideoEndpoints._cancellableBody(res.stream, cancelSignal),
+    );
   }
 
   /// 丢掉已解析的会话：下一次操作重新选址。调用方在可重试的失败后调它，已选地址刚掉线

@@ -327,6 +327,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `debug.remote.host-logs` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
 | `debug.remote.peers` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.peer-logs` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `peer.book.list` | 不适用 | 服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源 |
+| `peer.book.download` | 不适用 | 服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源 |
 | `tts.studio.voices` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.book` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.status` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |

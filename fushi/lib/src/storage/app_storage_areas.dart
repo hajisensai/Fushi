@@ -386,6 +386,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 单本远端书下载的撤销凭据 `<support>/remote_book_undo/<任务>.json`（只留最近几十
+  /// 份小 JSON，`RemoteBookDownloadReceipts`）。
+  remoteBookUndo(
+    id: 'remote_book_undo',
+    root: StorageRootId.support,
+    relativePath: 'remote_book_undo',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
   /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
   /// `localStorage` 才留得住；丢了只是换个端口。

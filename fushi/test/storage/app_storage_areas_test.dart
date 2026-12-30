@@ -356,6 +356,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'remote_book_undo': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'manga_drama': (StorageCategoryId.database, StorageEntryDeletability.no),
       'audiobook_transcribe_jobs.json': (
         StorageCategoryId.database,

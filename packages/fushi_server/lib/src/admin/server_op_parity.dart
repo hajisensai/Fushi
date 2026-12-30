@@ -35,6 +35,7 @@ const String _remoteDebugReason =
     '服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 '
     '`server.admin.logs`）';
 const String _remoteDebugClientReason = '这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端';
+const String _remoteBookReason = '服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源';
 const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
 const String _musicPlaylistTracking =
     '服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列';
@@ -121,6 +122,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notApplicable(AppRemoteDebugOps.hostLogs, _remoteDebugClientReason),
   _notApplicable(AppRemoteDebugOps.peers, _remoteDebugReason),
   _notApplicable(AppRemoteDebugOps.peerLogs, _remoteDebugReason),
+  _notApplicable(RemoteBookOps.list, _remoteBookReason),
+  _notApplicable(RemoteBookOps.download, _remoteBookReason),
   // ── 订阅（SubscriptionOpMount.server）──
   _bound(AppSubscriptionOps.list, ServerSubscriptionOps.list.id),
   _bound(AppSubscriptionOps.getOne, ServerSubscriptionOps.getOne.id),
