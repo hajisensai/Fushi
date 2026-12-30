@@ -32,26 +32,15 @@ void main() {
     );
     expect(src, contains('PopupBridge.setSentenceContext => ('));
     expect(src, contains('onSetSentenceContext'));
-    // TODO-426：选择器 UI 暂时砍掉——sentenceDraftEnabled 由 kSentenceContextPickerEnabled
-    // （恒 false）与宿主回调一起门控；常量为 false 时弹窗不渲染选择器。回调链 / handler /
-    // i18n 注入全保留，将来把常量改回 true 即恢复。
     // TODO-895：sentenceDraftEnabled 的 window.* 注入搬进单一真相源
-    // popup_settings_injection.dart；webview 仍按同一谓词把它喂给共享 builder 的
-    // PopupSettingsOptions，injection 体据该 option 注入标量。两段一起钉死等价接线。
+    // popup_settings_injection.dart；webview 只按「宿主接没接回调」把它喂进去。前后文加减句
+    // 画在「⋯」菜单里原句的下面，显隐归用户的按钮排布（槽位 context）。
     expect(
       compactCode(src),
       contains(
-        'sentenceDraftEnabled:kSentenceContextPickerEnabled&&'
-        'widget.host.sentences?.onSetSentenceContext!=null',
+        'sentenceDraftEnabled:widget.host.sentences?.onSetSentenceContext!=null',
       ),
-      reason:
-          'webview must still gate the flag on the SAME predicate '
-          '(kSentenceContextPickerEnabled && host callback present) and pass '
-          'it into the shared popup-settings builder.',
-    );
-    expect(
-      src,
-      contains('widget.host.sentences?.onSetSentenceContext != null'),
+      reason: '接得出上下文的宿主才给加减句',
     );
     final String injection = readSource(
       'lib/src/pages/implementations/popup_settings_injection.dart',
@@ -68,14 +57,6 @@ void main() {
     // 上下文方向标签从宿主 i18n 注入（恢复用，保留）。
     expect(src, contains('window.i18nContextPrevLabel ='));
     expect(src, contains('window.i18nContextNextLabel ='));
-  });
-
-  test('sentence-context picker is temporarily disabled (TODO-426)', () {
-    final String src = readSource(
-      'lib/src/pages/implementations/dictionary_popup_webview.dart',
-    );
-    // 用户要求暂时砍掉上下文选择器 UI；总开关常量恒 false，弹窗不渲染选择器。
-    expect(src, contains('const bool kSentenceContextPickerEnabled = false;'));
   });
 
   test('popup layer forwards onSetSentenceContext to the webview', () {

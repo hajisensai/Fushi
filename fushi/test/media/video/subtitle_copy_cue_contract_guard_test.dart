@@ -78,18 +78,13 @@ void main() {
         reason: '面板重算判据 = 判据第二份，迟早与实现方漂开',
       );
       expect(
-        containsIdentifierCall(actions, 'CopyFeedback'),
-        isFalse,
-        reason: 'BUG-2093：行内 State 会被列表的 key 翻转清零，状态必须归面板',
-      );
-      expect(
         containsCodeLine(
               methodBody(panelSrc, '_RowLook _rowLook('),
               'copied: rawIndex == _copiedRawIndex,',
             ) &&
             containsCodeLine(actions, 'final bool copied = look.copied;'),
         isTrue,
-        reason: '✓ 按面板持有的 rawIndex 渲染',
+        reason: 'BUG-2093：行内 State 会被列表的 key 翻转清零，✓ 按面板持有的 rawIndex 渲染',
       );
     });
 

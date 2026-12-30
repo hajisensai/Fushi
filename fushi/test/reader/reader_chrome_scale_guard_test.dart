@@ -73,21 +73,6 @@ void main() {
         ),
       ),
     );
-    final String src = reader.readAsStringSync();
-    final String toolbar = _functionSource(
-      src,
-      '  Widget? buildPopupAudioControls()',
-    );
-    expect(
-      toolbar,
-      contains('dictionaryPopupTopActionConstraints()'),
-      reason: 'header buttons share the top-bar hit box',
-    );
-    expect(
-      toolbar,
-      isNot(contains('ReaderChromeScaler(')),
-      reason: 'scaling the header alone makes it differ from the clusters',
-    );
   });
 }
 

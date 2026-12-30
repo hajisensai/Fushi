@@ -545,7 +545,10 @@ void main() {
       mining.plainFields = null;
       mining.duplicateOverrides = null;
       for (final PopupHeaderButtonsConfig config in <PopupHeaderButtonsConfig>[
-        mining.headerButtons.withHidden(scheme.slot, true),
+        mining.headerButtons.withTier(
+          scheme.slot,
+          PopupHeaderButtonTier.hidden,
+        ),
         PopupHeaderButtonsConfig.defaults,
       ]) {
         mining.headerButtons = config;

@@ -16,6 +16,8 @@ import '../helpers/source_corpus.dart';
 ///
 /// 点按打开菜单、但不该按住即开的 `路径 → 打开菜单的函数` → 理由。
 const Map<String, String> _exempt = <String, String>{
+  'lib/src/pages/implementations/dictionary_popup_webview.dart → showDictionaryPopupMiningTargetMenu':
+      '按钮画在弹窗网页里（词头行 / 「⋯」），这里只是网页点按回传，没有可接手势的 Flutter 控件',
   'lib/src/controls/control_layout_zone_editor_kit.dart → onChipActivate':
       '布局编辑器的按钮块触摸长按是拖动换位，菜单只由点按打开',
   'lib/src/media/download_tasks/apple/apple_download_task_browser.dart → _appleOnMenu':

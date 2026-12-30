@@ -49,7 +49,6 @@ AppPopupBridgeHost testPopupHost({
           onRenderError: null,
           onTapOutside: null,
           onScrolledToBottom: onScrolledToBottom,
-          onScrolledUnderChanged: null,
           forwardScrollToHost: false,
           onTopPullReleased: null,
           onContentMetrics: null,

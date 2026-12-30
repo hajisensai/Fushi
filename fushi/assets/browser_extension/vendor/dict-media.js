@@ -511,19 +511,24 @@ function applyFushiPopupCss(data) {
 }
 
 // BUG-4935：页面弹窗 / 侧边栏 / 嵌套层共用。下表由 scripts/sync-mirrors.mjs
-// 从 popup_display_settings.dart 生成（全局名、冻结的 theme 键、类型），勿手改。
+// 从 popup_display_settings.dart 生成（全局名、冻结的 theme 键、类型、是否改了只需重排），勿手改。
 const fushiPopupDisplaySettings = [
-    ["deduplicatePitchAccents","--fushi-dedup-pitch","bool"],
-    ["harmonicFrequency","--fushi-harmonic-frequency","bool"],
-    ["showExpressionTags","--fushi-expression-tags","bool"],
-    ["popupNavButtons","--fushi-popup-nav","bool"],
-    ["collapseDictionaries","--fushi-collapse-dicts","bool"],
-    ["compactGlossaries","--fushi-compact-glossaries","bool"],
-    ["autoExpandRows","--fushi-auto-expand-rows","int"],
-    ["collapsedDictionaryNames","--fushi-collapsed-dicts","List<String>"],
-    ["expandedDictionaryNames","--fushi-expanded-dicts","List<String>"],
-    ["kanjiCollapsedDictionaryNames","--fushi-kanji-collapsed-dicts","List<String>"],
-    ["kanjiExpandedDictionaryNames","--fushi-kanji-expanded-dicts","List<String>"]
+    ["deduplicatePitchAccents","--fushi-dedup-pitch","bool",false],
+    ["harmonicFrequency","--fushi-harmonic-frequency","bool",false],
+    ["showExpressionTags","--fushi-expression-tags","bool",false],
+    ["popupNavButtons","--fushi-popup-nav","bool",true],
+    ["popupNavAlwaysOpen","--fushi-popup-nav-open","bool",true],
+    ["popupNavLeft","--fushi-popup-nav-left","bool",true],
+    ["popupNavPosition","--fushi-popup-nav-position","int",true],
+    ["popupNavHiddenGroups","--fushi-popup-nav-hidden","List<String>",true],
+    ["popupHeaderOverflowWrap","--fushi-popup-head-wrap","bool",false],
+    ["collapseDictionaries","--fushi-collapse-dicts","bool",false],
+    ["compactGlossaries","--fushi-compact-glossaries","bool",false],
+    ["autoExpandRows","--fushi-auto-expand-rows","int",false],
+    ["collapsedDictionaryNames","--fushi-collapsed-dicts","List<String>",false],
+    ["expandedDictionaryNames","--fushi-expanded-dicts","List<String>",false],
+    ["kanjiCollapsedDictionaryNames","--fushi-kanji-collapsed-dicts","List<String>",false],
+    ["kanjiExpandedDictionaryNames","--fushi-kanji-expanded-dicts","List<String>",false]
 ];
 
 function fushiParsePopupNameList(raw) {
@@ -554,6 +559,16 @@ function applyFushiPopupDisplayPrefs(theme) {
     for (const [jsGlobal, themeKey, type] of fushiPopupDisplaySettings) {
         window[jsGlobal] = fushiDecodePopupSetting(type, theme[themeKey]);
     }
+}
+
+// 弹窗开着时改了设置：词条本身要不要重画。头部按钮或决定词条样子的那几项变了才要；颜色、尺寸、
+// 列数、跳转按钮只重排（与 app 内 popup_settings_injection.dart 的 contentRevision 同一判据）。
+function fushiPopupContentChanged(before, after) {
+    if (!before || !after) return true;
+    if (JSON.stringify(before.headerButtons || null) !== JSON.stringify(after.headerButtons || null)) return true;
+    const from = before.theme || {};
+    const to = after.theme || {};
+    return fushiPopupDisplaySettings.some(([, themeKey, , layoutOnly]) => !layoutOnly && from[themeKey] !== to[themeKey]);
 }
 
 // 用户在 app 里设的「词典字体」（设置 · 字体 · 词典），与 app 内弹窗同一份设置：

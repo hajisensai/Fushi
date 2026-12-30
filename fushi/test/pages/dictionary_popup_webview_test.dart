@@ -326,9 +326,15 @@ void main() {
       //   (b) 注入顺序 static → in-app extras → entries → beforeRender(+renderPopup)，
       //       空结果 / kanji-only 负载才能到达 renderPopup。
 
+      // 门控收在 _takeSettingsJs：查词推送与「设置变了当场下发」两条路共用它。
+      final int takeStart = source.indexOf('_takeSettingsJs(\n');
+      expect(takeStart, inInclusiveRange(0, pushStart));
+      final String takeBody = source.substring(takeStart, pushStart);
+      expect(pushBody, contains('_takeSettingsJs(_buildStaticSettings())'));
+
       // (a) 条件语义：判据是 revision 比较，不是别的东西。
       expect(
-        pushBody,
+        takeBody,
         matches(
           RegExp(
             r'final\s+bool\s+staticChanged\s*=\s*'
@@ -341,7 +347,7 @@ void main() {
       );
       // 门控命中后必须推进已发 revision，否则每次推送都重发 = 去重失效。
       expect(
-        pushBody,
+        takeBody,
         matches(
           RegExp(
             r'if\s*\(\s*staticChanged\s*\)\s*\{\s*'
@@ -354,7 +360,7 @@ void main() {
       );
       // 未变时负载必须是空串（两种等价写法都放行）。
       expect(
-        pushBody,
+        takeBody,
         matches(
           RegExp(
             r'final\s+String\s+staticSettingsJs\s*=\s*(?:'
@@ -377,8 +383,9 @@ void main() {
           -1;
       expect(evalAt, greaterThanOrEqualTo(0));
       final String evalTemplate = pushBody.substring(evalAt);
-      final int staticAt = evalTemplate.indexOf(r'$staticSettingsJs');
-      final int extrasAt = evalTemplate.indexOf(r'$inAppExtrasJs');
+      final int settingsAt = evalTemplate.indexOf(r'${settings.js}');
+      final int staticAt = takeBody.indexOf(r'$staticSettingsJs');
+      final int extrasAt = takeBody.indexOf(r'$inAppExtrasJs');
       final int entriesJsAt = evalTemplate.indexOf(r'$entriesJs');
       // P1-B：渲染收尾（含 $beforeRenderJs）收进 afterEntriesJs——字面量投递时紧跟
       // 词条段同步执行，拦截取回时由取回回调执行。顺序语义不变：收尾在词条之后。
@@ -406,9 +413,10 @@ void main() {
             'BUG-717 ③ 的 in-app 固定块（重置钩子 / 句子上下文 i18n）跟在静态'
             '段之后，同属「变了才发」的一半',
       );
+      expect(settingsAt, greaterThanOrEqualTo(0));
       expect(
         entriesJsAt,
-        greaterThan(extrasAt),
+        greaterThan(settingsAt),
         reason:
             'the entries/kanji/no-results payload must be emitted into '
             'EVERY WebView push, after the (conditional) static payloads',

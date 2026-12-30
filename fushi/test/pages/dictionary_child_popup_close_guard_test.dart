@@ -11,21 +11,14 @@ import '../helpers/dart_decl_ast.dart' show DartSource, hasStatement;
 void main() {
   String read(String path) => File(path).readAsStringSync();
 
-  test('shared popup layer sizes action affordances consistently', () {
+  // 按钮尺寸、点关闭 / 返回真的落到回调：test/pages/dictionary_popup_chrome_test.dart。
+  test('layer hands onClose / onBack to the one chrome declaration', () {
     final String layer = read(
       'lib/src/pages/implementations/dictionary_popup_layer.dart',
     );
-
-    expect(layer, contains('final VoidCallback? onBack;'));
-    expect(layer, contains('Icons.close'));
-    // BUG-3412：边长按平台取值（桌面 36、移动端 44 触控下限），仍由唯一的
-    // dictionaryPopupTopActionExtent 统一给所有顶栏按钮；图标尺寸同样只有
-    // kDictionaryPopupTopActionIconSize 一个来源。
-    expect(layer, contains('mobile ? 44 : 36'));
-    expect(layer, contains('BoxConstraints.tightFor('));
-    expect(layer, contains('size: kDictionaryPopupTopActionIconSize'));
-    expect(layer, contains('onTap: onBack'));
-    expect(layer, contains('onTap: onClose'));
+    expect(layer, contains('onClose: onClose,'));
+    expect(layer, contains('onBack: onBack,'));
+    expect(layer, contains('chrome: _chrome,'));
   });
 
   test('reader host routes nested layers through right-side close', () {

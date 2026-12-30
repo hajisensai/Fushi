@@ -57,3 +57,4 @@
   - WebKit（iOS/macOS WKWebView）未在本机实测；原生 `<ruby>` 正是 hoshi 在 iOS 上的
     渲染路径（用户截图即 iPhone），而 BUG-1487 记录的 WebKit 坑（把 `<rt>` 的
     `position` 强制重置为 `static`）恰恰只影响**绝对定位**方案，原生 ruby 不碰它。
+- **后续（2026-12-25，查词弹窗一行词头）**：词头不再带 `<ruby>`，读音是第二行（吸顶后跟在词头后面）的纯文字，注音被裁 / 贴边在词头上结构性不会再发生；上面两个词头守卫随之删除，由 `fushi/test/dictionary/popup_entry_head_harness.mjs` 的 `rest-*` 断言词头里没有 ruby。释义体的紧凑注音不变。
