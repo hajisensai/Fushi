@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
@@ -161,7 +162,7 @@ final DictionarySearchResult _hit = DictionarySearchResult(
 
 /// 与三个生产宿主（base_source_page / dictionary_page_mixin / popup_dictionary_page）
 /// 同形：弹窗栈来自 [DictionaryPopupController]，每层经 [parkedPopupLayer] 停驻 /
-/// 显示，`isSessionOnScreen` 绑到 `controller.isEntryOnScreen(entry)`。
+/// 显示，`mineSettlement` 的身份取自 `controller.captureLookupOnScreen(entry)`。
 Widget _host(DictionaryPopupController controller) {
   const Size screen = Size(800, 600);
   return ProviderScope(
@@ -195,8 +196,11 @@ Widget _host(DictionaryPopupController controller) {
                       onLinkClick: (String _, Rect __) {},
                       onMineEntry: (Map<String, String> _) async =>
                           const MinePopupResult(),
-                      isSessionOnScreen: () =>
-                          controller.isEntryOnScreen(entry),
+                      mineSettlement: MineSettlement(
+                        captureOrigin: () =>
+                            controller.captureLookupOnScreen(entry),
+                        onAccepted: null,
+                      ),
                     ),
                   ),
               ],
@@ -283,7 +287,10 @@ Future<Map<String, Object?>> _overlayRoundTrip(
       'args': <Object?>[args],
     },
     resolveBridge: (int id, Object? value) async => replied.complete(value),
-    isOriginOnScreen: originOnScreen,
+    mineSettlement: MineSettlement(
+      captureOrigin: () => originOnScreen,
+      onAccepted: null,
+    ),
   );
   expect(handled, isTrue);
   final Object? value = await replied.future.timeout(
@@ -474,6 +481,39 @@ void main() {
         reason: '那份文档还活着：必须让 popup.js 闭嘴，否则下次翻出时重复',
       );
     });
+
+    // BUG-6908 同一个判据：热槽复用时新旧查词是同一个 entry、同一个 WebView。
+    testWidgets('回包前热槽已换成下一个词：宿主 toast 一次，不交给新词的弹窗', (
+      WidgetTester tester,
+    ) async {
+      final DictionaryPopupController controller = DictionaryPopupController(
+        lowMemory: false,
+      );
+      addTearDown(controller.dispose);
+      controller.seedWarmSlot();
+      DictionaryPopupEntry lookup(String term) => controller.beginTop(
+        term: term,
+        rect: const Rect.fromLTWH(0, 0, 10, 10),
+        reuseWarmSlot: true,
+        replaceStack: false,
+        visible: true,
+        initialResult: _hit,
+      );
+      final DictionaryPopupEntry first = lookup('刀');
+      await tester.pumpWidget(_host(controller));
+      final mine = _startMine(first.webViewKey.webViewState!);
+
+      controller.pruneToWarmSlot();
+      final DictionaryPopupEntry second = lookup('剣');
+      await tester.pump();
+      expect(identical(first, second), isTrue, reason: '前提：热槽被复用');
+
+      mine.complete(_failure());
+      await tester.pump();
+
+      expect(_toasts, hasLength(1));
+      expect(mine.reply()![MineFailureNotice.hostReportedKey], isTrue);
+    });
   });
 
   group('app 外覆盖窗（桌面查词 / gal 卡片 / 网页视频全局查词）', () {
@@ -530,21 +570,21 @@ void main() {
   });
 
   group('接线（行为层够不到的那一行）', () {
-    test('三个 app 内宿主都把 isSessionOnScreen 绑到弹窗栈模型', () {
+    test('三个 app 内宿主都从弹窗栈模型取制卡身份', () {
       const Map<String, String> hosts = <String, String>{
         'lib/src/pages/base_source_page.dart':
-            'isSessionOnScreen: () => _popup.isEntryOnScreen(item)',
+            'captureOrigin: () => _popup.captureLookupOnScreen(item)',
         'lib/src/pages/implementations/dictionary_page_mixin.dart':
-            'isSessionOnScreen: () => controller.isEntryOnScreen(entry)',
+            'captureOrigin: () => controller.captureLookupOnScreen(entry)',
         'lib/src/pages/implementations/popup_dictionary_page.dart':
-            'isSessionOnScreen: () => _popup.isEntryOnScreen(entry)',
+            'captureOrigin: () => _popup.captureLookupOnScreen(entry)',
       };
       for (final MapEntry<String, String> host in hosts.entries) {
         expect(
           File(host.key).readAsStringSync().contains(host.value),
           isTrue,
           reason:
-              '${host.key} 没接 isSessionOnScreen：弹窗关了 / 停驻后失败原因会交给'
+              '${host.key} 没接制卡身份：弹窗关了 / 停驻后失败原因会交给'
               '一个没人看的弹窗（BUG-3652 续）',
         );
       }
@@ -552,7 +592,8 @@ void main() {
 
     test('覆盖窗控制器按发起时的查词 route 判卡还在不在', () {
       // 判据只有一处：[GlobalLookupController.mineOriginOnScreen]（gal 台词浮窗的后台
-      // 写卡也读它）。桥的 isOriginOnScreen 经 _mineOriginProbe 委托给它，不另抄一份。
+      // 写卡也读它）。桥的 mineSettlement 经 _mineSettlementFor → _mineOriginProbe 委托给它，
+      // 不另抄一份，只再核对发起的那张卡（嵌套卡被单独关掉 / 点源文本条在同一窗口换了词）。
       const String owner = 'GlobalLookupController';
       final DartSource src = DartSource.library(
         'lib/src/lookup/global_lookup_controller.dart',
@@ -567,23 +608,28 @@ void main() {
       expect(bridges, hasLength(1), reason: '覆盖窗控制器应恰有一处转交共享桥');
       final Expression? probe = namedArgumentsOf(
         bridges.single,
-      )['isOriginOnScreen'];
-      expect(probe, isNotNull, reason: '覆盖窗转交共享桥时没接 isOriginOnScreen');
+      )['mineSettlement'];
+      expect(probe, isNotNull, reason: '覆盖窗转交共享桥时没接 mineSettlement');
       expect(
         sameCode(
           probe!.toSource(),
-          '_mineOriginProbe(GlobalLookupChannel.currentRoute)',
+          '_mineSettlementFor(GlobalLookupChannel.currentRoute, '
+          '_lookupEventKeyForMessage(message), _currentHostModule,)',
         ),
         isTrue,
-        reason: 'isOriginOnScreen 应按派发时的查词 route 取探针，实际：$probe',
+        reason: '制卡身份应在派发时按查词 route 与发起的卡取，实际：$probe',
       );
       expect(
         sameCode(
           src.arrowExpression('_mineOriginProbe', owner: owner).toSource(),
-          '() => mineOriginOnScreen(origin)',
+          '() => mineOriginOnScreen(origin) && _isLookupCardLive(card)',
         ),
         isTrue,
-        reason: '_mineOriginProbe 应只委托 mineOriginOnScreen，不另写判据',
+        reason: '_mineOriginProbe 应委托 mineOriginOnScreen，再核对发起的那张卡',
+      );
+      expect(
+        src.arrowExpression('_mineSettlementFor', owner: owner).toSource(),
+        contains('captureOrigin: () => _mineOriginProbe(origin, card)'),
       );
       expect(
         sameCode(

@@ -377,6 +377,7 @@ void main() {
       for (final DataRootMigrationStep step in <DataRootMigrationStep>[
         if (mode != _Mode.copy) DataRootMigrationStep.moveRename,
         if (mode != _Mode.rename) DataRootMigrationStep.moveCopy,
+        if (mode != _Mode.rename) DataRootMigrationStep.moveFlush,
       ]) {
         test('$name：第 k 次 ${step.name} 失败不丢数据', () async {
           final _Sweep sweep = _Sweep(shape, mode);
@@ -417,6 +418,10 @@ void main() {
                     DataRootMigrationStep.restoreCopy,
                     <_Fault>[_allRenamesBack],
                   ),
+                  (
+                    DataRootMigrationStep.restoreFlush,
+                    <_Fault>[_allRenamesBack],
+                  ),
                   (DataRootMigrationStep.discardCopy, <_Fault>[]),
                 ]) {
               int k = 1;
@@ -433,6 +438,43 @@ void main() {
         }
       }
     }
+  }
+
+  // BUG-6404：提交之后就会删源，断电时系统缓存里没写下去的内容就没了。
+  for (final _Shape shape in _Shape.values) {
+    test('${shape.name}：提交之前每个复制出的文件都已落盘', () async {
+      final _World world = _World(shape);
+      addTearDown(world.dispose);
+      final Set<String> copied = <String>{};
+      final Set<String> flushed = <String>{};
+      Set<String>? flushedAtCommit;
+      await DataRootMigrator(
+        testHooks: DataRootMigratorTestHooks(
+          forceCopyFallback: true,
+          onStep: (DataRootMigrationStep step, String path) {
+            if (step == DataRootMigrationStep.moveCopy) copied.add(path);
+            if (step == DataRootMigrationStep.moveFlush) {
+              expect(File(path).existsSync(), isTrue);
+              flushed.add(path);
+            }
+          },
+        ),
+      ).migrate(
+        world.request(
+          commit: () async {
+            flushedAtCommit = <String>{...flushed};
+            for (final String source in copied) {
+              expect(File(source).existsSync(), isTrue, reason: '提交前不删源');
+            }
+          },
+        ),
+      );
+      expect(copied, isNotEmpty);
+      expect(
+        flushedAtCommit!.map(p.basename).toList()..sort(),
+        copied.map(p.basename).toList()..sort(),
+      );
+    });
   }
 
   // 校验通过之后、搬移之前，目标位置冒出同名内容（别的进程写的）。

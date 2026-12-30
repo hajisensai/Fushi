@@ -151,7 +151,7 @@ class PdfImporter {
         // 同名 PDF 书受管内容已丢（UXtYShn4Yj）：备好的 document.pdf + 封面原子换进
         // 它的书目录，回写页数，不插行。
         restore: (EpubBookRow existing) async {
-          EpubStorage.moveDirIntoPlace(
+          await EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
             targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
@@ -325,7 +325,7 @@ class PdfImporter {
         }
       }
       await EpubStorage.withBookPlacementLock(() async {
-        EpubStorage.moveDirIntoPlace(
+        await EpubStorage.moveDirIntoPlace(
           srcDir: Directory(staging),
           targetDir: extractDir,
           liveExtractDirs: const <String>[],

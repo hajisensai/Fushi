@@ -134,7 +134,9 @@ export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/language_tag.dart';
 export 'src/utils/latin1_mojibake.dart';
-export 'src/utils/local_file_deletion.dart' hide windowsLiteralPath;
+export 'src/utils/flush_file.dart';
+export 'src/utils/local_file_deletion.dart'
+    hide clearWindowsReadOnly, windowsLiteralPath;
 export 'src/utils/media_title_clean.dart';
 export 'src/utils/media_title_fold.dart';
 export 'src/utils/mime_types.dart';

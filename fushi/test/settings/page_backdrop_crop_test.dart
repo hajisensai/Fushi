@@ -5,6 +5,7 @@ import 'package:fushi/src/settings/settings_schema_page_backdrop.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/unlisted_display_view.dart';
 
 /// 反馈 nYjjaLYlfn：自定义背景选完图后先裁剪再设为背景。
 void main() {
@@ -114,6 +115,28 @@ void main() {
     );
     expect(size.isEmpty, isFalse);
   });
+
+  for (final UnlistedDisplayMode mode in UnlistedDisplayMode.values) {
+    testWidgets(
+      'pageBackdropDisplaySize：窗口所在显示器不在引擎显示器表里时取已知显示器（BUG-6232，${mode.name}）',
+      (WidgetTester tester) async {
+        late Size size;
+        await tester.pumpWidget(
+          View(
+            view: UnlistedDisplayView(tester.view, mode: mode),
+            child: Builder(
+              builder: (BuildContext context) {
+                size = pageBackdropDisplaySize(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+          wrapWithView: false,
+        );
+        expect(size, tester.view.platformDispatcher.displays.single.size);
+      },
+    );
+  }
 
   test('选图链路：选完先走裁剪框，导入的是裁剪结果，取消裁剪不导入', () {
     final String body = DartSource.library(

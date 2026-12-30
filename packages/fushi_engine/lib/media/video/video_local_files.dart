@@ -19,6 +19,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
     show
+        copyFileToDisk,
         LocalFileDeleteReport,
         RootedPath,
         StorageRootId,
@@ -498,7 +499,7 @@ Future<String> adoptPickedVideoCopy({
     // rename 跨文件系统 / 跨卷会失败（EXDEV）：走 copy + 删源。源文件本身不在
     // 时 copy 照样抛，真实失败不会被这里吞掉。
   }
-  await source.copy(target);
+  await copyFileToDisk(source, target);
   try {
     await source.delete();
   } on FileSystemException {

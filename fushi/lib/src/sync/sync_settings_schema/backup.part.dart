@@ -851,7 +851,7 @@ Future<void> runBackupExportFlow({
         if (savePath == null) {
           cancelled = true;
         } else {
-          await tmpFile.copy(savePath);
+          await copyFileToDisk(tmpFile, savePath);
         }
       } finally {
         if (await tmpFile.exists()) {

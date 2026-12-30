@@ -6305,9 +6305,6 @@ class AppModel
     _overrideDictionaryColor = null;
     _overrideDictionaryTheme = null;
 
-    if (ReaderFushiSource.instance.keepScreenAwake) {
-      await setScreenWakelock(enable: true, source: 'openMedia');
-    }
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
     if (recordHistory && item != null && mediaSource.implementsHistory) {
@@ -6328,6 +6325,10 @@ class AppModel
     final Future<dynamic> routeDone = pushReplacement
         ? Navigator.pushReplacement(ctx, route)
         : Navigator.push(ctx, route);
+    MediaSessionWakelock.holdUntilClosed(
+      routeDone,
+      enable: ReaderFushiSource.instance.keepScreenAwake,
+    );
     if (waitUntilClosed) {
       await routeDone;
     } else {
@@ -6354,7 +6355,6 @@ class AppModel
     mediaOpenNotifier.value = false;
     _overrideDictionaryColor = null;
     _overrideDictionaryTheme = null;
-    await setScreenWakelock(enable: false, source: 'closeMedia');
     // Returning to the home/menu shell: restore both system bars.
     await setHomeShellSystemUiMode();
     // TODO-1275 / BUG-361 / BUOxDR9WIJ: returning to the home shell — verify

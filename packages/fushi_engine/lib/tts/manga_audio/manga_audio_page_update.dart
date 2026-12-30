@@ -860,7 +860,8 @@ abstract final class MangaAudioPageUpdates {
     }
   }
 
-  /// 拷一份（先拷到旁边再改名，断在半路不留半个文件）。源没了、或目标已经在了就不动。
+  /// 拷一份（先拷到旁边、落盘再改名，断在半路不留半个文件；拷完之后源会随旧产物一起
+  /// 删掉）。源没了、或目标已经在了就不动。
   static Future<void> _copy(
     File from,
     File to, {
@@ -869,7 +870,7 @@ abstract final class MangaAudioPageUpdates {
     if (!await from.exists() || (!overwrite && await to.exists())) return;
     await to.parent.create(recursive: true);
     final File tmp = File('${to.path}.tmp');
-    await from.copy(tmp.path);
+    await copyFileToDisk(from, tmp.path);
     await tmp.rename(to.path);
   }
 

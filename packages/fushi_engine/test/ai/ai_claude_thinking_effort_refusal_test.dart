@@ -327,6 +327,7 @@ void main() {
           bodyBytes: utf8.encode(
             '{"type":"error","error":{"message":"output_config: Extra inputs are not permitted"}}',
           ),
+          sentReasoning: true,
           retryAfterHeader: null,
           now: DateTime(2026),
         ).message,

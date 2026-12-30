@@ -472,11 +472,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       // 没有本书覆盖时不碰 wakelock：openMedia 已按全局「保持屏幕常亮」设好，漫画
       // 默认值（true）不能把用户全局关掉的常亮再打开。
       if (hasKeepScreenOnOverride) {
-        // 永不抛错：wakelock 失败（Linux 无 ScreenSaver D-Bus 服务）不能连带跳过下面的全屏恢复。
-        await setScreenWakelock(
-          enable: readerPreferences.keepScreenOn,
-          source: 'manga restore',
-        );
+        MediaSessionWakelock.setCurrent(enable: readerPreferences.keepScreenOn);
       }
       if (hasFullscreenOverride && desktopWindowFullscreenSupported) {
         await _host.loaderHostSetFullscreen(readerPreferences.fullscreen);

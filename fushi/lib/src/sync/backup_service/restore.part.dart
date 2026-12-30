@@ -1363,7 +1363,7 @@ class BackupRestoreService {
           // preferences to preserve, so every destructive overwrite needs both
           // artifacts. Copy the database first: a sidecar must never advertise a
           // recoverable restore before its corresponding snapshot exists.
-          await currentDb.copy(bakPath);
+          await copyFileToDisk(currentDb, bakPath);
           await sidecar.writeAsString(jsonEncode(sidecarPayload), flush: true);
         } else if (srsPlan != null) {
           // 全新安装也需要跨库提交；没有本机层可回灌，只有复习计划。
@@ -2116,7 +2116,7 @@ class BackupRestoreService {
     // 迁好的备份库连接一直开到合并结束，包成只读视图交给引擎（[BackupMergeSource]）。
     try {
       final File currentDb = File(dbPath);
-      if (currentDb.existsSync()) await currentDb.copy(bakPath);
+      if (currentDb.existsSync()) await copyFileToDisk(currentDb, bakPath);
       await sidecar.writeAsString(
         jsonEncode(<String, dynamic>{
           'mode': 'merge',
@@ -2408,7 +2408,7 @@ class BackupRestoreService {
           //    sidecar BEFORE mutating the live DB.
           final File currentDb = File(dbPath);
           if (currentDb.existsSync()) {
-            await currentDb.copy(bakPath);
+            await copyFileToDisk(currentDb, bakPath);
           }
           await sidecar.writeAsString(
             jsonEncode(<String, dynamic>{
