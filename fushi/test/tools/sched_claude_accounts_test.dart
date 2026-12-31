@@ -476,6 +476,18 @@ void main() {
     ]) {
       expect(schedClaudeSession(other), isNull, reason: '$other');
     }
+    // However the link is written, and by its id alone.
+    for (final Map<String, Object?> other in <Map<String, Object?>>[
+      <String, Object?>{'claude_code_session_url': '$session?m=0'},
+      <String, Object?>{'claude_code_session_id': session.split('/').last},
+    ]) {
+      expect(schedClaudeSession(jsonEncode(other)), session);
+    }
+    // What it was like is said, not what it said.
+    expect(
+      schedClaudeShape('{"type":"routine_fire","session":{"id":"secret"}}'),
+      allOf(startsWith('{type: String, session: '), isNot(contains('secret'))),
+    );
     reply = 'no json';
     log.clear();
     final String silent = await ask(2);

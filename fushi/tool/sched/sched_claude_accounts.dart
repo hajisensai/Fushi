@@ -101,6 +101,23 @@ class SchedClaudeAccount {
 typedef SchedClaudePost =
     Future<({int? code, String? body})> Function(Uri url, String token);
 
+/// What an answer that names no session looks like, without a word of what it
+/// says: the kinds of its fields.
+String schedClaudeShape(String? body) {
+  if (body == null) return 'no body';
+  try {
+    final Object? m = jsonDecode(body);
+    if (m is! Map) return 'JSON, no object';
+    final String fields = <String>[
+      for (final MapEntry<Object?, Object?> e in m.entries.take(12))
+        '${e.key}: ${e.value.runtimeType}',
+    ].join(', ').replaceAll(RegExp(r'[^ -~]'), '?');
+    return '{${fields.length > 200 ? fields.substring(0, 200) : fields}}';
+  } on FormatException {
+    return '${body.length} characters, not JSON';
+  }
+}
+
 /// The session that an accepted trigger says it began, as a link the owner can
 /// open; null: [body] names none. "Accepted" is not "running": at the account's
 /// limit of tasks at the same time the session never starts, which only its
@@ -108,13 +125,20 @@ typedef SchedClaudePost =
 String? schedClaudeSession(String? body) {
   try {
     final Object? m = jsonDecode(body ?? '');
-    final Object? url = m is Map ? m['claude_code_session_url'] : null;
-    return url is String &&
-            RegExp(
-              r'^https://claude\.ai/code/session_[0-9A-Za-z]{1,64}$',
-            ).hasMatch(url)
-        ? url
-        : null;
+    if (m is! Map) return null;
+    // By its id, wherever it stands: how the link around it is written is the
+    // service's own affair (2026-12-31 one was accepted, and none was known).
+    for (final Object? said in <Object?>[
+      m['claude_code_session_id'],
+      m['claude_code_session_url'],
+    ]) {
+      final RegExpMatch? link = RegExp(
+        r'^(?:https://claude\.ai/code/)?(session_[0-9A-Za-z]{1,64})'
+        r'(?:[/?#][!-~]*)?$',
+      ).firstMatch(said is String ? said : '');
+      if (link != null) return 'https://claude.ai/code/${link[1]}';
+    }
+    return null;
   } on FormatException {
     return null;
   }
@@ -311,6 +335,7 @@ class SchedClaudeAccounts {
         }
         int? code;
         String? session;
+        String? body;
         if (token.isEmpty ||
             token.contains(RegExp(r'[\x00-\x20\x7f-\uffff]'))) {
           code = 0;
@@ -321,7 +346,8 @@ class SchedClaudeAccounts {
               token,
             );
             code = reply.code;
-            session = schedClaudeSession(reply.body);
+            body = reply.body;
+            session = schedClaudeSession(body);
           } on Exception {
             code = null;
           }
@@ -352,7 +378,10 @@ class SchedClaudeAccounts {
           return true;
         }
         if (accepted) {
-          log('$name: trigger accepted${session == null ? '' : ' ($session)'}');
+          log(
+            '$name: trigger accepted '
+            '(${session ?? 'names no session: ${schedClaudeShape(body)}'})',
+          );
           if (session != null) began?.call(session);
           return true;
         }
