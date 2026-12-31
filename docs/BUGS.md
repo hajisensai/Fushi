@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5995 条。点号进各自文件。
+> 共 5997 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7029](bugs/BUG-7029-advanced-mining-manual-dismiss.md) | ✅ | ✅ | 高级制卡提交后无法手动关闭 |
 | [BUG-7028](bugs/BUG-7028-ext-youtube-mine-bot-check.md) | ✅ | ✅ | 浏览器扩展 YouTube 制卡：YouTube 判 bot 时整张卡失败 |
 | [BUG-7027](bugs/BUG-7027-flutter-test-kernel-per-file.md) | ✅ | ✅ | flutter-test-kernel-per-file |
 | [BUG-7026](bugs/BUG-7026-sgre-repacked-voice-archive.md) | ✅ | ✅ | 命运石之门（SGRE）装第三方配音补丁后，游戏有声但取不到语音 |
@@ -71,6 +72,7 @@
 | [BUG-7010](bugs/BUG-7010-sched-generation-record-left-behind.md) | ✅ | ✅ | 改了调度代码却没更新登记的代数，新检出全落进私有调度器 |
 | [BUG-7009](bugs/BUG-7009-ftp-reply-polling-300ms.md) | ✅ | ✅ | FTP 同步每条命令至少空等 0.3 秒，应答分包时还会卡满超时 |
 | [BUG-7008](bugs/BUG-7008-sched-queue-never-shorter-asks-no-machine.md) | ✅ | ✅ | 排队一直不见短，却不再多叫云机 |
+| [BUG-7007](bugs/BUG-7007-modal-sheet-dead-tab-stop.md) | ✅ | ✅ | 窄屏底部弹层里 Tab 会停在一个看不见的空站上，按确认键没反应 |
 | [BUG-7006](bugs/BUG-7006-sched-waiters-crowd-out-compiler.md) | ✅ | ✅ | 排队的客户端占满内存，内核杀掉编译进程，测试起步就不动 |
 | [BUG-7005](bugs/BUG-7005-music-lookup-swipe-close-keeps-paused.md) | ✅ | ✅ | 音乐歌词页查词弹窗逐层关或滑动关掉后不续播 |
 | [BUG-7004](bugs/BUG-7004-gal-overlay-click-shield-lookup-disabled.md) | ✅ | ✅ | 关闭游戏内查词时点击查词卡内部会穿透推进 galgame 文本 |
