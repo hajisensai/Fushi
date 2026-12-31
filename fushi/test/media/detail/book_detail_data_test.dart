@@ -213,6 +213,8 @@ void main() {
     );
     expect(await db.getAudiobookByBookKey('n'), isNull);
     expect((await load()).hasAudio, isTrue);
+  });
+
   group('库里的书', () {
     late FushiDatabase db;
     setUp(() async {

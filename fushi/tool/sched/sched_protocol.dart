@@ -683,7 +683,11 @@ const int kSchedProtocol = 1;
 /// suites looked at (BUG-6950, test_flow/suite_reads.dart). It is a line like
 /// any other to the daemon. The probes `cc` and `nm`. Message fields
 /// unchanged.
-const int kSchedGeneration = 94;
+///
+/// 95: a node that takes only this checkout's own work is no guest's, a guest
+/// snapshot never carries credential files, and a Claude account's copy is
+/// taken back only when nobody wrote it since. Message fields unchanged.
+const int kSchedGeneration = 95;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

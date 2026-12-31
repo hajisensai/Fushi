@@ -121,10 +121,8 @@ Future<int> syncScrapedCollectionRelations(
   final Set<String> seen = <String>{};
   for (final VideoRelatedWork r in related) {
     if (r.provider != source || !seen.add(r.externalId)) continue;
-    VideoMetadataWorkRow? target = works[(
-      provider: source,
-      externalId: r.externalId,
-    )];
+    VideoMetadataWorkRow? target =
+        works[(provider: source, externalId: r.externalId)];
     if (source == 'tmdb' && target != null && target.mediaType != 'movie') {
       target = null;
     }

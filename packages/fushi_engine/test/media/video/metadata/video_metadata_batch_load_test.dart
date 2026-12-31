@@ -469,9 +469,7 @@ void main() {
 
     counter.reset();
     expect(
-      await db.getVideoMetadataWorksByProviderIdentities(
-        const <_Identity>[],
-      ),
+      await db.getVideoMetadataWorksByProviderIdentities(const <_Identity>[]),
       isEmpty,
     );
     expect(

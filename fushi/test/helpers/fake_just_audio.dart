@@ -74,6 +74,7 @@ void playFakeAudioBy(int ms) {
 void failFakeAudioPlay(Exception? error) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._playError =
         error;
+
 /// 播放器自己播到第 [index] 个音频文件的 [ms]（朗读会话每句一个文件）。
 void playFakeAudioToFile(int index, {int ms = 0}) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(
