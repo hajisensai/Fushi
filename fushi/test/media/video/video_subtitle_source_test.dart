@@ -1409,6 +1409,40 @@ At least one output file must be specified
       );
     });
 
+    test('BUG-6949：蓝光分集照常枚举，不同盘的同名分集不共用抽取缓存', () async {
+      final List<String> episodes = <String>[];
+      for (final (String disc, int size) in <(String, int)>[
+        ('Vol.1', 300),
+        ('Vol.2', 400),
+      ]) {
+        final Directory playlist = Directory(
+          p.join(tempDir.path, disc, 'BDMV', 'PLAYLIST'),
+        )..createSync(recursive: true);
+        File(
+          p.join(playlist.path, '00001.mpls'),
+        ).writeAsBytesSync(List<int>.filled(size, 0));
+        episodes.add(p.join(playlist.path, '00001.p01.mpls'));
+      }
+      setFfmpegBackendForTesting(
+        const _ProbeResultBackend(
+          FfmpegRunResult(
+            returnCode: 1,
+            output:
+                '  Stream #0:0: Video: h264\n'
+                'At least one output file must be specified',
+          ),
+        ),
+      );
+      expect(
+        (await probeEmbeddedSubtitleTracks(episodes.first)).status,
+        EmbeddedSubtitleTrackProbeStatus.success,
+      );
+      expect(
+        (await embeddedSubtitleCacheDir(episodes[0])).path,
+        isNot((await embeddedSubtitleCacheDir(episodes[1])).path),
+      );
+    });
+
     test('诊断 API 区分枚举 timeout 与真无字幕', () async {
       final File video = File(p.join(tempDir.path, 'timeout.mkv'))
         ..writeAsBytesSync(<int>[0, 1, 2]);

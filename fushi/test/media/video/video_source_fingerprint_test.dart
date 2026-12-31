@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
 
@@ -390,4 +391,66 @@ void main() {
       );
     },
   );
+
+  group('BUG-6949：原盘的虚拟成员路径按背后真实文件算身份', () {
+    test('蓝光分集 / 角度成员与它切自的 .mpls 同一身份，缓存也共用', () async {
+      final Directory playlist = await Directory(
+        p.join(directory.path, 'Disc', 'BDMV', 'PLAYLIST'),
+      ).create(recursive: true);
+      final File mpls = await File(
+        p.join(playlist.path, '00002.mpls'),
+      ).writeAsBytes(List<int>.generate(700, (int i) => i % 251));
+      final String expected = sha256
+          .convert(await mpls.readAsBytes())
+          .toString();
+      int computed = 0;
+      final VideoSourceFingerprint hashes = VideoSourceFingerprint(
+        compute: (String path, FileStat stat, VideoFingerprintCancellation c) {
+          computed++;
+          return VideoSourceFingerprint.hashInIsolate(path, stat, c);
+        },
+      );
+      for (final String name in <String>[
+        '00002.p06.mpls',
+        '00002.p06.a2.mpls',
+        '00002.mpls',
+      ]) {
+        final String member = p.join(playlist.path, name);
+        expect(await hashes.fingerprint(member), expected, reason: name);
+        expect(await hashes.known(member), expected, reason: name);
+        expect(await hashes.matches(member, expected), isTrue, reason: name);
+      }
+      expect(computed, 1);
+    });
+
+    test('DVD title 取 VIDEO_TS.IFO；镜像形态取 .iso', () async {
+      final Directory videoTs = await Directory(
+        p.join(directory.path, 'Dvd', 'VIDEO_TS'),
+      ).create(recursive: true);
+      await File(p.join(videoTs.path, 'VIDEO_TS.IFO')).writeAsBytes(<int>[1]);
+      final File iso = await File(
+        p.join(directory.path, 'Show.iso'),
+      ).writeAsBytes(<int>[2]);
+      final VideoSourceFingerprint hashes = VideoSourceFingerprint();
+      expect(
+        await hashes.fingerprint(p.join(videoTs.path, 'TITLE_02.dvdtitle')),
+        sha256.convert(<int>[1]).toString(),
+      );
+      expect(
+        await hashes.fingerprint(
+          p.join(iso.path, 'VIDEO_TS', 'TITLE_02.dvdtitle'),
+        ),
+        sha256.convert(<int>[2]).toString(),
+      );
+    });
+
+    test('盘不在了照旧报缺失', () async {
+      await expectLater(
+        VideoSourceFingerprint().fingerprint(
+          p.join(directory.path, 'Gone', 'BDMV', 'PLAYLIST', '00002.p06.mpls'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+  });
 }
