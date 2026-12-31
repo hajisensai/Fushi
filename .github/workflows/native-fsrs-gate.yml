@@ -24,6 +24,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'rust-toolchain.toml'
       - '.github/actions/setup-fushi-rust/**'
@@ -68,11 +69,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   android:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -146,6 +148,7 @@ jobs:
   # 跑一遍——任一平台哈希不一致即红。FSRS 只用纯 Rust 的 libm（不走平台 libm），Android / iOS 与这里的
   # linux-aarch64 / macos-arm64 同一套 aarch64 浮点路径，所以这四格覆盖五个出包平台的算术。
   rust-tests:
+    if: ${{ github.event.action != 'closed' }}
     name: cargo test (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -184,6 +187,7 @@ jobs:
   # 固定向量哈希），默认构建由上面三格覆盖，所以这个平台不再编、跑两遍。单独成 job 而不是在矩阵里
   # 挂条件：本机门照抄步骤命令，不能依赖只有 CI 才求值的 if（pre_push_ci_gate_parity_guard_test）。
   rust-tests-id-audit:
+    if: ${{ github.event.action != 'closed' }}
     name: cargo test (linux-x86_64, id_audit)
     runs-on: ubuntu-latest
     timeout-minutes: 30

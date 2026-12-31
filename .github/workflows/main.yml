@@ -12,7 +12,7 @@ on:
     branches: ['main', 'develop']
     # BUG-6000：叠层 PR 只把最上层改投 develop，按整个差异跑一次。改 base 不必有新提交，
     # 因此在默认三种事件外监听 edited。纯改标题 / 正文时所有入口和汇总都跳过，不写 gate。
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, closed]
     # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
     # ci-required 汇总要每个 PR 都上报（gate status 由它绿后
     # 的 gate-status 写，本机门也能写；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
@@ -28,8 +28,10 @@ permissions:
 # runs on pull_request / workflow_dispatch now -- see the TODO-1208 note above --
 # so there is no push-to-main/develop run to protect from cancellation.)
 concurrency:
+  # PR 用编号分组，不用 github.ref：PR 合并后 closed 事件的 github.ref 是目标分支（develop），
+  # 用 ref 就撤不到自己的 run、反而会撞上 develop 的组（docs/agent/ci.md「过期 run」）。
   # 纯编辑也会先进入 workflow 级并发队列。用独立组，不能取消或替换正在等槽的真正检查。
-  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -48,15 +50,15 @@ jobs:
   #     22 个 PR 同时在排，占住了大半个队列）。它的 run 写不了 gate，绿不绿都不放行：能放行它的
   #     只有本机门，那边对 fork 照旧跑全量（local_gate.dart hostedFullReason）；
   #   * PR 带 `full-ci` 标签（push 时读标签；先打标签再推，或打完后手动 dispatch）；
-  #   * 改了选测看不见影响面的东西：原生 / 插件集合 / pubspec / 测试基础设施 /
-  #     workflow 自身（下面的 pattern；它加上只编 APK 的 apk_only 必须盖住 R8 门 pattern，
-  #     守卫 fushi/test/build/pr_tiered_gate_guard_test.dart）；
   #   * 改动清单取不到或被截断（fail safe）。
+  # 改了选测看不见影响面的东西（原生 / 插件集合 / pubspec / 测试基础设施 / workflow 自身：下面的
+  # pattern）2026-12-31 起不再自动跑全量：合并不等 CI，16 片在 PR 上只会挤占 develop 全量的机器。
+  # 这类 PR 仍跑快门、全部包测试和 R8，日志里写明「快门看不全」；要提前看全量就打标签。
   # 快门不是完备的：只经传递依赖受影响的测试它选不到（回放最近 80 个已合并 PR，按传递
   # import 闭包选会选中 1400～3000 个测试文件，等于全量，所以不做）。这类回归由合并后
   # develop 上的 release.yml 全量兜住，红了按根因修。
   plan:
-    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
+    if: ${{ github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -244,10 +246,15 @@ jobs:
           # Scheduling hint only, like the one below.
           echo "split_android=true" >> "$GITHUB_OUTPUT"
         fi
+        every_package=false
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
           # Scheduling hint only. The Android job still decides from git diff.
           echo "split_android=true" >> "$GITHUB_OUTPUT"
-          full "changed $hit (native / plugin set / test infrastructure)"
+          # The selection cannot see what this change affects. A merge does not
+          # wait for the answer (2026-12-31), so the PR still gets the fast gate,
+          # here with every package; release.yml runs the whole suite on develop.
+          every_package=true
+          echo "::notice title=Beyond the fast gate::changed $hit (native / plugin set / test infrastructure): the full suite runs on develop after the merge, or here with the full-ci label"
         elif [ "$?" -ne 1 ]; then
           full "could not match full-suite inputs"
         fi
@@ -258,7 +265,7 @@ jobs:
         # scripts): every package is tested, so no changed_packages. local_gate.dart
         # reads this line too (parseAllPackagesPattern).
         all_packages='^(fushi/android/|tool/|ci/)'
-        if grep -qE "$all_packages" <<< "$changed"; then
+        if [ "$every_package" = true ] || grep -qE "$all_packages" <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
         elif grep -qE '^packages/' <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
@@ -394,7 +401,7 @@ jobs:
   # 漂移随批量合并进了 develop，到合并后的全量才由 Dart 字节守卫报红。毫秒级、零依赖的
   # 检查不许排在几十分钟、会被别的失败跳过的 job 后面：单独成 job，每个 PR 都当场出结论。
   browser-extension:
-    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
+    if: ${{ github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 也运行 test/js，覆盖只改 JS 测试、无需应用构建的 PR。
     timeout-minutes: 10
@@ -1151,7 +1158,7 @@ jobs:
   # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
   # push 之后才打的，重跑本 run 或跑本机门即可。
   merge-permission:
-    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 两次 API 调用；上限只兜卡死。
     timeout-minutes: 5

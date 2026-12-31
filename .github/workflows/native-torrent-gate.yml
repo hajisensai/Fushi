@@ -44,6 +44,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'native/fushi_torrent/**'
       - 'packages/fushi_torrent/**'
@@ -56,7 +57,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -65,6 +66,7 @@ jobs:
   # clang/libc++），bridge 源码里的语法/API/链接错误在这里几分钟内就红，不用等
   # 那边几十分钟的 vcpkg 冷编。CMakeLists 的非 Windows 分支也只有这里走得到。
   bridge-linux:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -112,6 +114,7 @@ jobs:
   # 脚本，参数也一样。故意不把脚本内容复制到这里 —— 门要守的是那条真实构建路径，
   # 复制一份就等于守了个替身。
   android-arm64:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
