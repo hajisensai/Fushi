@@ -852,8 +852,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段先按 1× 播，听回跳走
-  /// 之前的位置后恢复倍速。默认开。
+  /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段，跳到的那一句按
+  /// 1× 播，念完恢复倍速。默认关（[kAudiobookRelistenNormalSpeedPref]）。
   bool get audiobookRelistenNormalSpeed =>
       get(kAudiobookRelistenNormalSpeedPref);
 

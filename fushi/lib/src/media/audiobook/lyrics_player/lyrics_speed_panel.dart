@@ -43,8 +43,12 @@ const ValueKey<String> kLyricsSpeedPanelResetKey = ValueKey<String>(
   'lyrics_speed_panel_reset',
 );
 
-/// 倍速读数：`1.0×` / `1.25×` / `0.75×`（至少一位小数，最多两位）。
-String formatLyricsSpeed(double speed) {
+/// 倍速读数：`1.0×` / `1.25×` / `0.75×`（至少一位小数，最多两位）。[relisten] 是重听
+/// 期间的临时速度，非空时写成 `1.0× → 1.25×`（同 [AudiobookSpeedSlider.format]）。
+String formatLyricsSpeed(double speed, {double? relisten}) {
+  if (relisten != null) {
+    return '${formatLyricsSpeed(relisten)} → ${formatLyricsSpeed(speed)}';
+  }
   String s = speed.toStringAsFixed(2);
   while (s.endsWith('0') && !s.endsWith('.0')) {
     s = s.substring(0, s.length - 1);

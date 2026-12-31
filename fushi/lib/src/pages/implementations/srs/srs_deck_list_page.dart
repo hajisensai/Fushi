@@ -72,6 +72,7 @@ import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart'
     show SrsDonationPromptKind;
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_deleted_notes_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/pages/implementations/srs_stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
@@ -377,6 +378,8 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       ),
     );
   }
+
+  Future<void> _openTrash() => _push<void>((_) => const SrsDeletedNotesPage());
 
   Future<void> _openNoteTypes() => _push<void>((_) => const SrsNoteTypesPage());
 
@@ -753,6 +756,12 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       icon: FushiIcons.ankiCard,
       label: t.srs_note_types_title,
       onPressed: () => srsRunLogged('SrsDeckList.noteTypes', _openNoteTypes),
+    ),
+    FushiToolbarItem(
+      key: const ValueKey<String>('srs_trash'),
+      icon: FushiIcons.delete,
+      label: t.srs_trash_title,
+      onPressed: () => srsRunLogged('SrsDeckList.trash', _openTrash),
     ),
     // 媒体的只读盘点（未引用 / 缺失 / 占用空间）。
     FushiToolbarItem(

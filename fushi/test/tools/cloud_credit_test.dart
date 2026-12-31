@@ -361,6 +361,67 @@ void main() {
     });
   });
 
+  group('发包分片：谁跑的都要看原始日志，有一处不对就不算', () {
+    ({Set<String> passed, int ran, List<String> why}) proof([
+      Map<String, Set<String>>? hosted,
+    ]) => provenGreen(
+      dir,
+      nodes: const <String>{'cloud-1', 'self-linux'},
+      skippedByHosted: hosted,
+    );
+    void refused(String why) {
+      expect(proof().why.join(), contains(why));
+      expect(proof().passed, isEmpty);
+    }
+
+    test('绿的算，自己的 Linux 机器也一样要有日志', () {
+      for (final String node in <String>['cloud-1', 'self-linux']) {
+        batch(<Map<String, Object?>>[testDone(), runDone], node: node);
+        expect(proof().why, isEmpty);
+        expect(proof().passed, <String>{suite});
+        expect(proof().ran, 1);
+        batch(<Map<String, Object?>>[testDone()], node: node);
+        refused('cut off');
+        File('${dir.path}/batch-1.$node.jsonl').deleteSync();
+        refused('no event log');
+      }
+    });
+
+    test('别的机器、红过一次、重跑才绿、什么都没跑、记录读不了：不算', () {
+      batch(<Map<String, Object?>>[testDone(), runDone], node: 'local');
+      refused('local');
+      batch(<Map<String, Object?>>[testDone(), runDone], outcome: 'failed');
+      refused('red on');
+      final File journal = File('${dir.path}/batches.jsonl');
+      batch(<Map<String, Object?>>[testDone(), runDone]);
+      final String green = journal.readAsStringSync();
+      for (final String more in <String>[
+        green.replaceFirst('"ok"', '"failed"'),
+        green.replaceFirst('"first"', '"rerun"'),
+        '{"batch": 2, "nod',
+      ]) {
+        journal.writeAsStringSync('$green$more');
+        expect(proof().why, isNotEmpty, reason: more);
+      }
+      journal.writeAsStringSync(green.replaceFirst('"ok"', '"infra"'));
+      refused('nothing ran');
+      journal.deleteSync();
+      refused('nothing ran');
+    });
+
+    test('跳过的只认 GitHub 自己也跳过的那几条，跳过的不计进执行数', () {
+      batch(<Map<String, Object?>>[testDone(skipped: true), runDone]);
+      refused('was skipped');
+      final ({Set<String> passed, int ran, List<String> why}) known = proof(
+        const <String, Set<String>>{
+          suite: <String>{'needs X'},
+        },
+      );
+      expect(known.passed, <String>{suite});
+      expect(known.ran, 0);
+    });
+  });
+
   test('other machines are not judged here, nor a batch that ran again', () {
     batch(<Map<String, Object?>>[testDone(skipped: true)], node: 'local');
     expect(credit().ran, isFalse);

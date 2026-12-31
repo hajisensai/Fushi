@@ -7,6 +7,8 @@
 //
 //   cd fushi
 //   dart tool/local_gate.dart --pr=5002 --assist-hosted  # queued units only
+//   dart tool/local_gate.dart --assist-release  # shards of the full run a
+//                          # develop commit waits with (release_assist.dart)
 //   dart tool/local_gate.dart --pr=5002          # a pull request's head commit
 //   dart tool/local_gate.dart --ref=integ/1207   # a branch / commit (base:
 //                                                # origin/develop, --base=)
@@ -169,7 +171,8 @@ import 'sched/sched_remote_cloud.dart'
         schedAssistUnits,
         schedCloudAssistNodeNames,
         schedCloudCounts,
-        schedCloudReadyNodeNames;
+        schedCloudReadyNodeNames,
+        schedCloudSigned;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
@@ -192,6 +195,7 @@ import 'test_flow/local_gate_reuse.dart';
 import 'test_flow/local_gate_status.dart';
 import 'test_flow/merge_permission.dart';
 import 'test_flow/pre_push_selection.dart' show kCiSkippedPackages;
+import 'test_flow/release_assist.dart';
 import 'test_flow/shared_jobs.dart';
 import 'tests_for_changes.dart'
     show
@@ -217,7 +221,8 @@ const int kStatusDescriptionMax = 140;
 const String _usage =
     'usage: dart tool/local_gate.dart (--pr=<N> | --ref=<ref>) [--base=<ref>] '
     '[--repo=owner/name] [--only=format,browser-extension,analyze,tests,packages] '
-    '[--workdir=DIR] [--keep] [--dry-run] [--no-status] [--keep-hosted] [--assist-hosted]';
+    '[--workdir=DIR] [--keep] [--dry-run] [--no-status] [--keep-hosted] [--assist-hosted]\n'
+    '       dart tool/local_gate.dart --assist-release [--repo=owner/name] [--dry-run]';
 
 /// The command line.
 class LocalGateOptions {
@@ -234,6 +239,7 @@ class LocalGateOptions {
     this.cancelHosted = true,
     this.assistHosted = false,
     this.assistCloud = true,
+    this.assistRelease = false,
   });
 
   /// Throws [FormatException] for anything it does not take.
@@ -249,6 +255,7 @@ class LocalGateOptions {
     bool postStatus = true;
     bool cancelHosted = true;
     bool assistHosted = false;
+    bool assistRelease = false;
     bool explicitItems = false;
     for (int i = 0; i < args.length; i++) {
       final String a = args[i];
@@ -304,11 +311,36 @@ class LocalGateOptions {
         postStatus = false;
       } else if (a == '--assist-hosted') {
         assistHosted = true;
+      } else if (a == '--assist-release') {
+        assistRelease = true;
       } else if (a == '--keep-hosted') {
         cancelHosted = false;
       } else {
         throw FormatException('unknown argument "$a"');
       }
+    }
+    if (assistRelease) {
+      if (pr != null ||
+          ref != null ||
+          base != null ||
+          workdir != null ||
+          assistHosted ||
+          explicitItems ||
+          !postStatus ||
+          keep) {
+        throw const FormatException(
+          '--assist-release takes the commit release.yml waits with; only '
+          '--repo and --dry-run go with it',
+        );
+      }
+      return LocalGateOptions(
+        repo: repo,
+        items: const <String>['tests'],
+        dryRun: dryRun,
+        cancelHosted: false,
+        assistHosted: true,
+        assistRelease: true,
+      );
     }
     if ((pr == null) == (ref == null)) {
       throw const FormatException('give exactly one of --pr=<N> / --ref=<ref>');
@@ -357,6 +389,10 @@ class LocalGateOptions {
   /// Whether assistance may use cloud machines. False when none can take this
   /// head ([assistReachesCloud]): the owner's own machines run its units.
   final bool assistCloud;
+
+  /// Assistance for the full run of a develop commit in release.yml
+  /// (test_flow/release_assist.dart) instead of a pull request's.
+  final bool assistRelease;
 
   /// This run on the owner's own machines only.
   LocalGateOptions withoutCloud() => LocalGateOptions(
@@ -1962,7 +1998,7 @@ Future<void> main(List<String> args) async {
     exitCode = 64;
     return;
   }
-  exitCode = await _gate(o);
+  exitCode = o.assistRelease ? await _assistRelease(o) : await _gate(o);
 }
 
 /// Whether the files [changed] (repository-relative) can affect a test of the
@@ -3481,6 +3517,266 @@ Future<int> _gate(LocalGateOptions o) async {
   }
 }
 
+/// `--assist-release` (test_flow/release_assist.dart). 0: nothing to do, or
+/// everything it ran is signed; 1: some shard is not; 70: no setup; 75: another
+/// run of the commit is going.
+Future<int> _assistRelease(LocalGateOptions o) async {
+  // Before anything is asked or set up: with no such machine there is nothing
+  // to come of it.
+  final String? config = heavyOffloadConfig(Platform.environment, _toolApp);
+  final String? refused = schedCloudSigned(config).refused;
+  if (refused != null) stdout.writeln('RELEASE ASSIST: $refused');
+  final Set<String> trusted = releaseNodes(config);
+  if (trusted.isEmpty) {
+    stdout.writeln(
+      'RELEASE ASSIST: no machine whose logs a release may rest on '
+      '(docs/agent/ci.md)',
+    );
+    return 0;
+  }
+  final String root = _git(Directory.current.path, <String>[
+    'rev-parse',
+    '--show-toplevel',
+  ]);
+  _git(root, <String>[
+    'fetch',
+    '--quiet',
+    'origin',
+    '+refs/heads/develop:refs/remotes/origin/develop',
+  ]);
+  const String develop = 'refs/remotes/origin/develop';
+  final String signer = '${Directory(_toolApp).parent.path}/$kReleaseSigner';
+  if (!await releaseSigningOn(root, develop, signer: signer)) {
+    stdout.writeln('RELEASE ASSIST: signing is not turned on here');
+    return 0;
+  }
+  final ReleaseRun? run = await waitingReleaseRun(o.repo, 'develop');
+  if (run == null) {
+    stdout.writeln('RELEASE ASSIST: no full run waits');
+    return 0;
+  }
+  final String sha = run.sha;
+  if (Process.runSync('git', <String>[
+        'merge-base',
+        '--is-ancestor',
+        sha,
+        develop,
+      ], workingDirectory: root).exitCode !=
+      0) {
+    stderr.writeln('RELEASE ASSIST: $sha is not on develop');
+    return kLocalGateNotPermitted;
+  }
+  final int? total = releaseShardCount(
+    _git(root, <String>['show', '$sha:.github/workflows/release.yml']),
+  );
+  if (total == null) return 0;
+  stdout.writeln('RELEASE ASSIST: run ${run.id} of $sha waits');
+  if (o.dryRun) return 0;
+
+  final String commonDir = _git(root, <String>[
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  ]);
+  final GateLockAttempt attempt = acquireGateRunLock(
+    dir: gateLocksDir(commonDir),
+    sha: sha,
+  );
+  if (attempt is! GateLockAcquired) return kLocalGateAlreadyRunning;
+  final GateRunLock lock = attempt.lock;
+  try {
+    lock.reapDied(root);
+    final String workdir =
+        '${Directory(commonDir).parent.parent.path}/fushi-wt/'
+        'local-gate-${sha.substring(0, 12)}-${lock.runId}';
+    final Directory logs = Directory(
+      '${Directory.systemTemp.path}/fushi-local-gate/'
+      'release-${sha.substring(0, 12)}',
+    );
+    _fresh(logs.path);
+    logs.createSync(recursive: true);
+    final File log = File('${logs.path}/release.log');
+    final _Ran setup = await _setUpWorktree(
+      root: root,
+      workdir: workdir,
+      commit: sha,
+      log: log,
+      lock: lock,
+      assistOnly: true,
+    );
+    if (setup.exitCode != 0) {
+      stderr.writeln('RELEASE ASSIST: setup failed, ${log.path}');
+      return 70;
+    }
+    final String app = '$workdir/fushi';
+    final String dart = Platform.resolvedExecutable;
+    Future<String?> gh(List<String> args) async {
+      final ProcessResult r = await runGh(args);
+      return r.exitCode == 0 ? '${r.stdout}' : null;
+    }
+
+    // The checked-in table is not one release.yml takes a signature for.
+    final (String? table, _) = await _pickTable(o, app, logs, log);
+    final String? timings = table == null || table.isEmpty
+        ? null
+        : await _downloadTable(o, table, logs, gh);
+    final List<CommitStatus>? statuses = _readStatuses(o.repo, sha);
+    if (timings == null || statuses == null) {
+      stderr.writeln('RELEASE ASSIST: no timing table or no statuses');
+      return 70;
+    }
+    final _Ran cut = await _run(
+      dart,
+      <String>[
+        'tool/unit_status_ci.dart',
+        'partition',
+        '--total=$total',
+        '--suite-timings=$timings',
+      ],
+      cwd: app,
+      log: File('${logs.path}/partition.log'),
+    );
+    final String json = const LineSplitter()
+        .convert(cut.output)
+        .lastWhere((String l) => l.startsWith('{'), orElse: () => '');
+    if (cut.exitCode != 0 || json.isEmpty) return 70;
+    final File partition = File('${logs.path}/partition.json')
+      ..writeAsStringSync(json);
+    final List<List<String>> shards = <List<String>>[
+      for (final Object? s
+          in (jsonDecode(json) as Map<String, dynamic>)['shards'] as List)
+        (s as List<dynamic>).cast<String>(),
+    ];
+    final File key = File('${logs.path}/release_shard_key.pub')
+      ..writeAsStringSync(
+        _git(root, <String>['show', '$develop:$kReleaseKeyPath']),
+      );
+    final Set<String> nodes = gateNodesKnownTo(
+      _gateGeneration(app),
+      trusted,
+    ).toSet();
+    final bool cloud = nodes.any(
+      (String n) => SchedCloudProvider.ofNode(n) != null,
+    );
+    if (shards.length != total || nodes.isEmpty) {
+      stderr.writeln('RELEASE ASSIST: ${shards.length} shards, nodes $nodes');
+      return 70;
+    }
+    final ({List<int> signed, Map<int, String> not}) result =
+        await signReleaseShards(
+          left: <int>{
+            for (int i = 0; i < total; i++) i,
+          }.difference(signedShards(statuses, total, table!)),
+          width: cloud
+              ? gateAssistWidth(
+                  app,
+                  config: heavyOffloadConfig(Platform.environment, _toolApp),
+                  heavyDir: heavyStateDir(),
+                )
+              : kLocalGateUnitConcurrency,
+          waits: () => releaseRunWaits(o.repo, run),
+          run: (int i) async {
+            final String tag = 'release-$i-of-$total';
+            final Directory out = Directory('${logs.path}/dist-$tag');
+            final File files = File('${logs.path}/$tag.txt')
+              ..writeAsStringSync('${shards[i].join('\n')}\n');
+            stdout.writeln('  [release] $tag: ${shards[i].length} suites');
+            final _Ran r = await whileAssisting(
+              signal: File('${out.path}/$kHostedStartedFile'),
+              started: () async => await releaseRunWaits(o.repo, run) == false,
+              run: () => _runDistTest(
+                cloud ? o : o.withoutCloud(),
+                dart,
+                <String>[
+                  '--as-hosted',
+                  '--files-from=${files.path}',
+                  '--workers=${nodes.join(',')}',
+                  '--output-dir=${out.path}',
+                  '--exclude-tags',
+                  'golden',
+                ],
+                cwd: app,
+                log: File('${logs.path}/$tag.log'),
+              ),
+            );
+            final GateVerdict v = judgeDistTest(r.exitCode, r.output);
+            stdout.writeln('  [release] $tag: $v');
+            if (!v.ok) return (null, v.summary);
+            final ({Set<String> passed, int ran, List<String> why}) proof =
+                provenGreen(
+                  out,
+                  nodes: nodes,
+                  skippedByHosted: readHostedSkips(File(timings)),
+                );
+            if (proof.why.isNotEmpty) {
+              return (null, proof.why.take(5).join('; '));
+            }
+            return (
+              <String, Object?>{
+                'commit': ranCommit(out, sha) ? sha : 'another tree',
+                'exitCode': r.exitCode,
+                'ran': proof.ran,
+                'passed': proof.passed.toList()..sort(),
+              },
+              '',
+            );
+          },
+          sign: (int i, Map<String, Object?> evidence) async {
+            final File proof = File('${logs.path}/evidence-$i.json')
+              ..writeAsStringSync(jsonEncode(evidence));
+            final _Ran s = await _run(
+              'node',
+              <String>[
+                signer,
+                'sign',
+                '--repo=${o.repo}',
+                '--commit=$sha',
+                '--shard=$i/$total',
+                '--table=$table',
+                '--partition=${partition.path}',
+                '--timings=$timings',
+                '--evidence=${proof.path}',
+                '--public-key=${key.path}',
+              ],
+              cwd: root,
+              log: log,
+            );
+            final String line = const LineSplitter()
+                .convert(s.output)
+                .firstWhere((String l) => l.startsWith('{'), orElse: () => '');
+            if (s.exitCode != 0 || line.isEmpty) return s.output.trim();
+            final Map<String, dynamic> status =
+                jsonDecode(line) as Map<String, dynamic>;
+            return await gh(<String>[
+                      'api',
+                      '-X',
+                      'POST',
+                      'repos/${o.repo}/statuses/$sha',
+                      '-f',
+                      'state=success',
+                      '-f',
+                      'context=${status['context']}',
+                      '-f',
+                      'description=${status['description']}',
+                    ]) ==
+                    null
+                ? 'could not write its status'
+                : null;
+          },
+        );
+    stdout.writeln(
+      'RELEASE ASSIST: signed ${result.signed}'
+      '${result.not.isEmpty ? '' : '; left to GitHub: ${result.not}'}',
+    );
+    return result.not.isEmpty ? 0 : 1;
+  } finally {
+    for (final String w in lock.owned) {
+      if (removeOwnedWorktree(root, w)) lock.disown(w);
+    }
+    lock.release();
+  }
+}
+
 /// Every status of [sha], or null when gh cannot list them (the caller must
 /// then treat no unit as green and pin nothing).
 List<CommitStatus>? _readStatuses(String repo, String sha) {
@@ -3733,6 +4029,70 @@ Future<GateVerdict> _runShared({
   return not.isEmpty ? GateVerdict.pass(said) : GateVerdict.fail(said);
 }
 
+/// The artifact of the newest timing table, as a hosted run picks it (empty:
+/// the checked-in one); null with the exit code when it could not be told.
+Future<(String?, int)> _pickTable(
+  LocalGateOptions o,
+  String app,
+  Directory logs,
+  File log,
+) async {
+  final File out = File('${logs.path}/pick.out');
+  if (out.existsSync()) out.deleteSync();
+  final _Ran pick = await _run(
+    resolveBash(),
+    <String>['tool/test_flow/suite_timings_ci.sh', 'pick'],
+    cwd: app,
+    log: log,
+    environment: <String, String>{
+      'GITHUB_OUTPUT': out.path.replaceAll(r'\', '/'),
+      'GITHUB_REPOSITORY': o.repo,
+    },
+  );
+  final RegExpMatch? picked = out.existsSync()
+      ? RegExp(
+          r'^artifact=(\d*)\s*$',
+          multiLine: true,
+        ).firstMatch(out.readAsStringSync())
+      : null;
+  return (pick.exitCode == 0 ? picked?.group(1) : null, pick.exitCode);
+}
+
+/// The timing table [artifact] as a file under [logs]; null: not to be had.
+Future<String?> _downloadTable(
+  LocalGateOptions o,
+  String artifact,
+  Directory logs,
+  Future<String?> Function(List<String> args) gh,
+) async {
+  final String? runId = (await gh(<String>[
+    'api',
+    'repos/${o.repo}/actions/artifacts/$artifact',
+    '--jq',
+    '.workflow_run.id',
+  ]))?.trim();
+  final Directory dir = Directory('${logs.path}/suite-timings');
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+  if (runId == null ||
+      runId.isEmpty ||
+      await gh(<String>[
+            'run',
+            'download',
+            runId,
+            '--repo',
+            o.repo,
+            '--name',
+            'suite-timings',
+            '--dir',
+            dir.path,
+          ]) ==
+          null) {
+    return null;
+  }
+  final String file = '${dir.path}/suite_timings.json';
+  return File(file).existsSync() ? file : null;
+}
+
 /// The suites of one shard of affected-tests: main.yml's own command, listing.
 Future<({List<(String?, List<String>)> runs, String? wrong})> _affectedRuns(
   SharedJob job,
@@ -3915,28 +4275,11 @@ Future<GateVerdict> _runUnits({
   } else if (pinned != null) {
     table = pinned;
   } else {
-    final File out = File('${logs.path}/pick.out');
-    if (out.existsSync()) out.deleteSync();
-    final _Ran pick = await _run(
-      resolveBash(),
-      <String>['tool/test_flow/suite_timings_ci.sh', 'pick'],
-      cwd: app,
-      log: log,
-      environment: <String, String>{
-        'GITHUB_OUTPUT': out.path.replaceAll(r'\', '/'),
-        'GITHUB_REPOSITORY': o.repo,
-      },
-    );
-    final RegExpMatch? picked = out.existsSync()
-        ? RegExp(
-            r'^artifact=(\d*)\s*$',
-            multiLine: true,
-          ).firstMatch(out.readAsStringSync())
-        : null;
-    if (pick.exitCode != 0 || picked == null) {
-      return GateVerdict.fail('suite_timings_ci.sh pick exit ${pick.exitCode}');
+    final (String? picked, int exit) = await _pickTable(o, app, logs, log);
+    if (picked == null) {
+      return GateVerdict.fail('suite_timings_ci.sh pick exit $exit');
     }
-    final String pickedLabel = tableLabel(picked.group(1));
+    final String pickedLabel = tableLabel(picked);
     List<CommitStatus> after = first;
     if (o.postStatus) {
       await gh(
@@ -3955,32 +4298,10 @@ Future<GateVerdict> _runUnits({
   String? tablePath;
   final String artifact = tableArtifactId(table)!;
   if (artifact.isNotEmpty) {
-    final String? runId = (await gh(<String>[
-      'api',
-      'repos/${o.repo}/actions/artifacts/$artifact',
-      '--jq',
-      '.workflow_run.id',
-    ]))?.trim();
-    final Directory dir = Directory('${logs.path}/suite-timings');
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
-    if (runId == null ||
-        runId.isEmpty ||
-        await gh(<String>[
-              'run',
-              'download',
-              runId,
-              '--repo',
-              o.repo,
-              '--name',
-              'suite-timings',
-              '--dir',
-              dir.path,
-            ]) ==
-            null ||
-        !File('${dir.path}/suite_timings.json').existsSync()) {
+    tablePath = await _downloadTable(o, artifact, logs, gh);
+    if (tablePath == null) {
       return GateVerdict.fail('could not download the pinned table $table');
     }
-    tablePath = '${dir.path}/suite_timings.json';
   }
 
   // ---- the partition, by the commit's own code (as its hosted shards) ----

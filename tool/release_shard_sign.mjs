@@ -14,6 +14,9 @@
 //       the key, keeps it there (readable by that user only), prints the
 //       public line. Nothing else ever makes, prints or copies a key.
 //   ... public        the public line of the key that is there
+//   ... ready --public-line=LINE
+//       "ready" when LINE, the public key in develop, is that of this machine's
+//       key: only then is any shard run for a signature.
 //   ... sign --repo=O/N --commit=SHA --shard=I/N --table=ARTIFACT
 //            --partition=JSON --timings=FILE --evidence=JSON --public-key=FILE
 //       Prints {"context", "description"} of the status to write, or nothing
@@ -317,6 +320,13 @@ function main([command, ...rest]) {
     case 'public':
       console.log(publicLine(readPrivateKey(keyFile())));
       break;
+    case 'ready': {
+      const file = keyFile();
+      const on = existsSync(file)
+        && publicLine(readPrivateKey(file)) === publicLine(parsePublicKey(String(o['public-line'])));
+      console.log(on ? 'ready' : 'not ready: this machine has no key of that public line');
+      break;
+    }
     case 'sign': {
       const file = keyFile();
       const wanted = existsSync(o['public-key']) ? parsePublicKey(readFileSync(o['public-key'], 'utf8')) : null;
@@ -359,7 +369,7 @@ function main([command, ...rest]) {
       });
       break;
     default:
-      throw new Error('usage: node tool/release_shard_sign.mjs keygen [--replace] | public | sign … | claims | verify …');
+      throw new Error('usage: node tool/release_shard_sign.mjs keygen [--replace] | public | ready … | sign … | claims | verify …');
   }
 }
 

@@ -751,9 +751,18 @@ const int kSchedProtocol = 1;
 /// machine another one works on is placed around, one that another asked for is
 /// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
 ///
-/// 108: a Linux machine may take app tests (`itest`), each start of the app with
+/// 108: which of the schedulers of a pool starts a machine is settled by a
+/// push onto one branch of the mailbox, a machine is another's while it has the
+/// lock there, and a snapshot is sent ahead only to a machine held here
+/// (BUG-7024). Message fields unchanged.
+///
+/// 109: assistance also runs shards of the full run a develop commit waits
+/// with in release.yml, where this machine may sign them; dist_test
+/// --as-hosted. Message fields unchanged.
+///
+/// 110: a Linux machine may take app tests (`itest`), each start of the app with
 /// a display and a session bus of its own. Message fields unchanged.
-const int kSchedGeneration = 108;
+const int kSchedGeneration = 110;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

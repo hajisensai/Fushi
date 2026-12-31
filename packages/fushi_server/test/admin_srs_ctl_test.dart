@@ -52,6 +52,9 @@ const List<(String, String)> kDataRoutes = <(String, String)>[
   ('GET', 'srs/stats'),
   ('GET', 'srs/conflicts'),
   ('POST', 'srs/conflicts/pending/resolve'),
+  ('GET', 'srs/trash'),
+  ('POST', 'srs/trash/restore'),
+  ('POST', 'srs/trash/purge'),
   ('POST', 'srs/conflicts/held/c1/delete'),
   ('POST', 'srs/conflicts/held/c1/keep'),
   ('POST', 'srs/conflicts/fields/resolve'),
@@ -90,6 +93,8 @@ Map<String, Object?> _wellFormedBody(String path) => switch (path) {
   'srs/duplicates/dismiss' => <String, Object?>{
     'notes': <String>['x', 'y'],
   },
+  'srs/trash/restore' => <String, Object?>{'all': true},
+  'srs/trash/purge' => <String, Object?>{'all': true, 'confirm': true},
   'srs/rebuild/clear' => <String, Object?>{
     'collection': 'x',
     'review': 'x',
@@ -609,6 +614,16 @@ void main() {
         0,
       );
       expect((await store(kJa).note(fish))!.deletedAt, isNull);
+      expect(await ctl(<String>['srs', 'trash']), 0);
+      expect('$out', contains(other), reason: '合并删掉的那条在清单里');
+      expect(await ctl(<String>['srs', 'trash-restore']), 64);
+      expect(await ctl(<String>['srs', 'trash-restore', '--note', other]), 0);
+      expect((await store(kJa).note(other))!.deletedAt, isNull);
+      await store(kJa).deleteNote(other);
+      expect(await ctl(<String>['srs', 'trash-purge', '--all']), 64);
+      expect((await store(kJa).trash()).total, 1);
+      expect(await ctl(<String>['srs', 'trash-purge', '--all', '--yes']), 0);
+      expect((await store(kJa).trash()).total, 0);
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1']), 64);
       expect('$err', contains('--yes'));
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1', '--yes']), 1);
@@ -638,6 +653,9 @@ void main() {
   group('AI 操作目录', () {
     const List<String> kDataOps = <String>[
       'server.srs.conflict.pending.resolve',
+      'server.srs.trash.list',
+      'server.srs.trash.restore',
+      'server.srs.trash.purge',
       'server.srs.deck.order',
       'server.srs.deck.order.update',
       'server.srs.lookup.exposures',
@@ -712,6 +730,7 @@ void main() {
           case OpRisk.irreversible:
             expect(<String>{
               'server.srs.conflict.held.keep',
+              'server.srs.trash.purge',
               'server.srs.retained.delete',
               'server.srs.rebuild.start',
               'server.srs.rebuild.follow',

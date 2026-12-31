@@ -1,9 +1,8 @@
-import 'dart:io';
-
+// tests-for-changes: fushi/lib/src/ops/** fushi/lib/src/sync/** fushi/lib/src/settings/** fushi/lib/src/pages/** packages/fushi_cli/lib/** packages/fushi_server/lib/** packages/fushi_engine/lib/sync/downloads/** fushi/i18n_src/**
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../../tool/i18n_source.dart';
+import '../helpers/source_corpus.dart';
 
 /// 中文文案里互联的另一头只有一个叫法：「主机」（docs/agent/naming.md「互联对端的中文文案」）。
 ///
@@ -53,17 +52,11 @@ void main() {
     final List<String> bad = <String>[];
     int scanned = 0;
     for (final String root in _sourceRoots) {
-      for (final File file in Directory(
-        root,
-      ).listSync(recursive: true).whereType<File>()) {
-        final String path = p.posix.joinAll(p.split(file.path));
-        if (!path.endsWith('.dart') ||
-            path.endsWith('.g.dart') ||
-            _notUserText.contains(path)) {
-          continue;
-        }
+      for (final SourceFile file in dartSourcesUnder(root)) {
+        final String path = file.path;
+        if (_notUserText.contains(path)) continue;
         scanned++;
-        final List<String> lines = file.readAsLinesSync();
+        final List<String> lines = file.text.split('\n');
         for (int i = 0; i < lines.length; i++) {
           final String line = lines[i];
           if (line.trimLeft().startsWith('//') || !_cjk.hasMatch(line)) {

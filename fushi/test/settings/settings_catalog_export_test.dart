@@ -18,6 +18,9 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_kit.dart'
+    show SettingsResetSpec, settingsResetSpecFor;
 import 'package:fushi/src/settings/settings_schema.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -596,5 +599,47 @@ void main() {
         await File('${dir.path}/settings-catalog.md').writeAsString(markdown);
       });
     }
+  });
+
+  // 设置行自己声明的出厂默认（`defaultValue`，「恢复本页默认」写回的就是它）必须等于
+  // 读取端的默认：两处不一致时，全新安装的那一行就显示「已改过」，点一次恢复默认反而
+  // 把它改成别的值并从此当成用户手动设过（BUG-6791 改了偏好默认、漏了设置行）。
+  testWidgets('全新安装：没有一行设置显示「已改过」', (WidgetTester tester) async {
+    final List<String> drifted = <String>[];
+    int withDefault = 0;
+    try {
+      for (final HostPlatform platform in HostPlatform.shipping) {
+        final SettingsContext settings = await _freshInstallSettings(
+          tester,
+          platform,
+        );
+        LocaleSettings.setLocale(AppLocale.en);
+        resetSettingsSchemaCache();
+        for (final SettingsIndexEntry entry in buildSettingsIndex(
+          settings,
+        ).values) {
+          final SettingsItem? item = entry.item;
+          if (item == null) continue;
+          final SettingsResetSpec? spec;
+          try {
+            spec = settingsResetSpecFor(item, settings);
+          } catch (_) {
+            continue; // 读不出值的行由上面那条的失败上限管。
+          }
+          if (spec == null) continue;
+          withDefault++;
+          if (!spec.modified) continue;
+          drifted.add(
+            '${platform.wireName} ${entry.key}: '
+            '读到 ${spec.currentLabel}，设置行声明的默认是 ${spec.defaultLabel}',
+          );
+        }
+      }
+      await _unmountTree(tester);
+    } finally {
+      _resetPlatformOverrides();
+    }
+    expect(withDefault, greaterThan(400), reason: '没走到声明了默认值的设置行');
+    expect(drifted, isEmpty, reason: drifted.join('\n'));
   });
 }

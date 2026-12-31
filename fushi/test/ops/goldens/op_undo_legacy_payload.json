@@ -5,6 +5,18 @@
     "scoped": "failed",
     "byId": "failed"
   },
+  "anki.mine": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "anki.note.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "audiobook.package.import": {
     "empty": "failed",
     "snapshot": "failed",
@@ -990,6 +1002,12 @@
     "byId": "superseded"
   },
   "srs.notes.set-field": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.trash.restore": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",

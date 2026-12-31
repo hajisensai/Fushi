@@ -28,13 +28,13 @@ const int kXlsxMaxSheetName = 31;
 
 /// 用法：[create] → 每张表 [beginSheet] 后逐行 [addRow] → [close]（或 [abort]）。
 class SrsXlsxWriter {
-  SrsXlsxWriter._(this._tmp, {this.maxRows = kXlsxMaxRows});
+  SrsXlsxWriter._(this._scratch, {this.maxRows = kXlsxMaxRows});
 
   /// [maxRows] 只给测试缩小上限用。
   static Future<SrsXlsxWriter> create({int maxRows = kXlsxMaxRows}) async =>
       SrsXlsxWriter._(await createScratchTemp('fushi_xlsx_'), maxRows: maxRows);
 
-  final Directory _tmp;
+  final Directory _scratch;
   final int maxRows;
 
   final List<String> _names = <String>[];
@@ -50,7 +50,7 @@ class SrsXlsxWriter {
   static const int _flushChars = 1 << 20;
 
   File _sheetFile(int number) =>
-      File('${_tmp.path}${Platform.pathSeparator}sheet$number.xml');
+      File('${_scratch.path}${Platform.pathSeparator}sheet$number.xml');
 
   /// 开一张表。[title] 清理成合法且不重复的表名；行数超过上限时自动续到下一张同名带序号的表。
   void beginSheet(String title, List<String> header) {
@@ -193,7 +193,7 @@ class SrsXlsxWriter {
 
   Future<void> _deleteTmp() async {
     try {
-      await _tmp.delete(recursive: true);
+      await _scratch.delete(recursive: true);
     } on FileSystemException {
       // 句柄晚释放：留给系统清理临时目录。
     }
