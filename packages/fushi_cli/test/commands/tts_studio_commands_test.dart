@@ -44,6 +44,8 @@ void main() {
         TtsStudioOps.setVoice,
         TtsStudioOps.setLine,
         TtsStudioOps.setLines,
+        TtsStudioOps.cueLines,
+        TtsStudioOps.setCueLines,
         TtsStudioOps.illustrations,
         TtsStudioOps.setAvatar,
         TtsStudioOps.removeAvatar,
@@ -444,6 +446,70 @@ void main() {
     expect(() => build(<String, Object?>{'a': 1}), _usageError());
     expect(
       () => _build('cast-lines-set', <String>[_key, '${dir.path}/none.json']),
+      _usageError(),
+    );
+  });
+
+  test('cue-lines / cue-lines-set：--all 的输出改完能直接用，对上正文的与没写说话人的跳过', () {
+    final CtlRequestSpec read = _build('cue-lines', const <String>[
+      _key,
+      '--section',
+      '3',
+      '--all',
+      '--limit',
+      '500',
+    ]);
+    expect(read.path, '$_path/cast/cues');
+    expect(read.query, <String, String>{
+      'section': '3',
+      'all': 'true',
+      'limit': '500',
+    });
+
+    final Directory dir = Directory.systemTemp.createTempSync('cue_lines');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File file = File('${dir.path}/cues.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'cues': <Object?>[
+            <String, Object?>{
+              'cue': '0:1:0',
+              'rev': 'r1',
+              'text': 't',
+              'aligned': false,
+              'speaker': 'Dave',
+            },
+            <String, Object?>{
+              'cue': '0:2:1',
+              'rev': 'r2',
+              'aligned': true,
+              'speaker': 'Alice',
+            },
+            <String, Object?>{'cue': '0:3:2', 'rev': 'r3'},
+            <String, Object?>{'cue': '0:4:3', 'rev': 'r4', 'speaker': null},
+          ],
+        }),
+      );
+    final CtlRequestSpec write = _build('cue-lines-set', <String>[
+      _key,
+      file.path,
+      '--new-character',
+      'Dave',
+    ]);
+    expect(write.body, <String, Object?>{
+      'id': 'tts.studio.cast.cues.set',
+      'args': <String, Object?>{
+        'key': _key,
+        'cues': <Object?>[
+          <String, Object?>{'cue': '0:1:0', 'rev': 'r1', 'speaker': 'Dave'},
+          <String, Object?>{'cue': '0:4:3', 'rev': 'r4', 'speaker': null},
+        ],
+        'newCharacters': <String>['Dave'],
+      },
+    });
+    file.writeAsStringSync('{}');
+    expect(
+      () => _build('cue-lines-set', <String>[_key, file.path]),
       _usageError(),
     );
   });

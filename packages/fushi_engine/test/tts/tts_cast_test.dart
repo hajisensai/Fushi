@@ -476,4 +476,30 @@ void main() {
       expect(loaded.entries['1:5']!.lastAttempt!.code, 'rejected');
     });
   });
+
+  test('没对上正文的字幕：往返、旧表照读、重新标注不动、改名跟着改、整份放回', () {
+    final TtsCast cast = TtsCast()
+      ..setCueSpeaker(ttsCueKey(0, 1000, ' 第一章\n'), kTtsNarrator)
+      ..setCueSpeaker(ttsCueKey(1, 5, 'x'), 'A', emotion: CastEmotion.joy);
+    expect(cast.isEmpty, isFalse);
+    expect(cast.speakers(), isEmpty, reason: '台词数只数正文');
+    final TtsCast back = TtsCast.fromJson(
+      jsonDecode(jsonEncode(cast.toJson())),
+    );
+    expect(back.toJson(), cast.toJson());
+    expect(back.cueLines['0:1000:第一章']!.speaker, kTtsNarrator);
+    expect(back.cueLines['1:5:x']!.emotion, CastEmotion.joy);
+
+    back.mergeLlm(0, const <String, TtsCastLine>{});
+    back.renameSpeaker('A', 'B');
+    expect(back.cueLines['1:5:x']!.speaker, 'B');
+    expect(back.cueLines, hasLength(2));
+    back.assignFrom(cast);
+    expect(back.cueLines['1:5:x']!.speaker, 'A');
+    back.setCueSpeaker('1:5:x', null);
+    expect(back.cueLines.keys, <String>['0:1000:第一章']);
+
+    expect(TtsCast.fromJson(<String, Object?>{'v': 1}).cueLines, isEmpty);
+    expect(TtsCast().toJson(), isNot(contains('cues')));
+  });
 }
