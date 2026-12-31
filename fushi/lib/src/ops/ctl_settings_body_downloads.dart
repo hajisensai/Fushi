@@ -74,7 +74,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
             : _app(c).prefsRepo.downloadExecutionHostUrl,
         write: _writeExecutionHost,
         help:
-            'local = 本机；或已配对 host 的地址（候选见 `config run downloads.cli.execution_host_candidates`）',
+            'local = 本机；或已配对主机的地址（候选见 `config run downloads.cli.execution_host_candidates`）',
       ),
     ),
     _action(
@@ -106,7 +106,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
         read: (SettingsContext c) => _cfg(c).remoteHostUrl,
         write: _writeEngineHost,
         help:
-            '借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对 host 的地址，'
+            '借哪台已配对设备的 BT 引擎（下载后端 = fushi_host 时生效）；填已配对主机的地址，'
             '候选见 `config run downloads.cli.execution_host_candidates`',
       ),
     ),
@@ -507,7 +507,7 @@ Future<void> _writeExecutionHost(SettingsContext c, String raw) async {
       for (final FushiClientUrl h in downloadExecutionHostChoices(hosts)) h.url,
     ];
     throw ArgumentError(
-      '「$value」不是已配对且启用的 host；可选：local'
+      '「$value」不是已配对且启用的主机；可选：local'
       '${known.isEmpty ? '' : '、${known.join('、')}'}',
     );
   }
@@ -545,7 +545,7 @@ Future<void> _writeEngineHost(SettingsContext c, String raw) async {
       for (final FushiClientUrl h in downloadExecutionHostChoices(hosts)) h.url,
     ];
     throw ArgumentError(
-      '「$value」不是已配对且启用的 host'
+      '「$value」不是已配对且启用的主机'
       '${known.isEmpty ? '（还没有配对任何 host）' : '；可选：${known.join('、')}'}',
     );
   }

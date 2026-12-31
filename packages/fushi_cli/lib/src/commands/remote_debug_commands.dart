@@ -99,7 +99,7 @@ CtlOpCall _callOpen(CtlCommandContext c) {
 void _configurePage(ArgParser parser) {
   parser
     ..addOption('after', valueHelp: 'SEQ', help: '从这个游标之后读（上一页的 next）')
-    ..addOption('epoch', help: '上一页的 epoch（对端重启过就从头读）')
+    ..addOption('epoch', help: '上一页的 epoch（主机重启过就从头读）')
     ..addOption('limit', valueHelp: 'N', help: '一页最多几条（默认 200，最多 500）')
     ..addFlag(
       'follow',
