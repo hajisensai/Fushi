@@ -97,7 +97,7 @@ void main() {
     final Expression apply = callsNamed(load, '_applyLoad').single;
     expect(apply.offset, greaterThan(after.first.end));
     // 守卫和起播之间只应按锁定的画质档选地址（BUG-6920，要等探测，之后重过一遍守卫）、
-    // 更新集号和分离音轨的回退地址。
+    // 更新集号和分离音轨的回退地址、清掉上一集的字幕选择态。
     expect(
       sameCode(
         after[1].toSource(),
@@ -123,7 +123,17 @@ void main() {
       ),
       isTrue,
     );
-    expect(callsNamed(after[5], '_applyLoad').single, same(apply));
+    // 这次载入要恢复字幕、用户又没抢先占槽：选择态从恢复的结果写起。
+    expect(
+      sameCode(
+        after[5].toSource(),
+        'if (restoring != null && !restoring.primary.yieldsToUser) {'
+        ' seq.state.playerBoundPrimarySource = null;'
+        ' _currentSubtitleSource = null; }',
+      ),
+      isTrue,
+    );
+    expect(callsNamed(after[6], '_applyLoad').single, same(apply));
     final TryStatement outer = branch.thisOrAncestorOfType<TryStatement>()!;
     final Block handler = outer.catchClauses.single.body;
     expect(handler.offset, greaterThan(apply.end));

@@ -2044,7 +2044,10 @@ void main() {
       mpv.setTracks(graphicTracks);
       await driveUntil(
         tester,
-        () => hooks.debugCurrentSubtitleSource == 'embedded:3',
+        () =>
+            hooks.debugCurrentSubtitleSource == 'embedded:3' &&
+            mpv.selectedSubtitleIds.isNotEmpty &&
+            controller.graphicSelections.isNotEmpty,
       );
       expect(controller.graphicSelections, <int>[0]);
       expect(mpv.selectedSubtitleIds.last, '1');
@@ -2375,6 +2378,7 @@ void main() {
       unawaited(hooks.debugSelectSubtitleOff().then((_) => off = true));
       await driveUntil(tester, () => off);
       copyGate.complete();
+      // 屏障：导入整段跑完（顶掉「关」的话早已顶掉）。
       await driveUntil(tester, () => imported);
       expect(
         hooks.debugCurrentSubtitleSource,
