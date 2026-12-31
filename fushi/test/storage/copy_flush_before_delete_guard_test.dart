@@ -118,7 +118,8 @@ _rawCopies = <(String, Map<String, int>)>[
       'lib/src/lookup/browser_extension_copy.dart': 1,
       'lib/src/media/manga/mihon/mihon_manager.dart': 1,
       'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': 1,
-      'lib/src/media/music/metadata/music_dlsite_scraper.dart': 1,
+      '../packages/fushi_engine/lib/media/music/metadata/music_dlsite_scraper.dart':
+          1,
       'lib/src/media/video/video_graphic_subtitle_timing.part.dart': 3,
       'lib/src/mining/galgame_helper_installer.dart': 1,
       'lib/src/mining/galgame_hook_runtime_stage.dart': 1,
@@ -164,7 +165,8 @@ void main() {
   // 断电后的结果更好。新增条目要写清为什么。
   const Map<String, String> exempt = <String, String>{
     'lib/src/media/manga/mihon/mihon_manager.dart': '刚下载的扩展 APK，可重装',
-    'lib/src/media/music/metadata/music_dlsite_scraper.dart': '刚下载的封面',
+    '../packages/fushi_engine/lib/media/music/metadata/music_dlsite_scraper.dart':
+        '刚下载的封面',
     'lib/src/media/video/video_subtitle_attach.dart': '复制的是回退备份，之后删的是装失败的新文件',
     'lib/src/mining/galgame_helper_installer.dart': '刚解压的组件，可重装',
     'lib/src/sync/font_sync.dart': '刚下载的字体，落盘后还核哈希',

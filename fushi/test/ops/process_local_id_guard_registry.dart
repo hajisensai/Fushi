@@ -224,7 +224,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'spine section number of the book, from the persisted cast line keys',
   'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart#LyricVisualizerAiThemeController._untraced':
       'persistent track uid (database)',
-  'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
+  '../packages/fushi_engine/lib/media/music/metadata/music_video_auto_match.dart#EngineMusicVideoAutoMatcher._finished':
       'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
       'artist uid derived from the artist name (same on every device)',
@@ -364,9 +364,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'Kavita chapter key (remote)',
   'lib/src/media/kavita/kavita_open_books.dart#KavitaOpenBooks._books':
       'persistent book key',
-  'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._mvPrints':
+  '../packages/fushi_engine/lib/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._mvPrints':
       'media file path',
-  'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._songPrints':
+  '../packages/fushi_engine/lib/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._songPrints':
       'media file path',
   'lib/src/media/links/work_graph_store.dart#WorkGraphSnapshot._seriesById':
       'series primary key (database)',

@@ -1861,7 +1861,7 @@ class AppPaths {
 
   /// 音乐刮削封面目录 `<documents>/music_covers`（文件名 = 发行 MBID）。
   static Future<Directory> musicCoversDirectory() =>
-      areaDirectory(AppStorageArea.musicCovers);
+      areaDirectory(EngineStorageArea.musicCovers);
 
   /// 视频外挂字幕副本目录 `<documents>/video_subtitles`。
   static Future<Directory> videoSubtitlesDirectory() =>
