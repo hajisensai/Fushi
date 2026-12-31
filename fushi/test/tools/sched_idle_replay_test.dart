@@ -7,6 +7,17 @@
 // machines, 22 s there and back, 11 s to the first test, and for each suite
 // 1.25 s besides a third of its CI time. What the policy knows of it is what
 // the daemon would.
+//
+// What it says and what not (BUG-6969): the times compare the two policies on
+// one and the same course of events, and are no forecast. Both sides are faster
+// than the real rounds were, because no other job has the machines here, no
+// batch is much slower than the average one, and machines come and get ready as
+// they did that day whatever the policy asked for. "Before" is the policy of
+// generation 90 alone. In the real rounds this machine did take one file at the
+// start (ext7: 128 s of it, df7: 86 s): their jobs had a limit to how long they
+// wait, which the ones here have not, so it stays idle all through. Of ext7, the
+// biggest round, about 9% is what the policy is worth, not the difference to
+// the real 1102 s.
 import 'dart:math' as math;
 
 import 'package:test/test.dart';
@@ -14,7 +25,8 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/test_flow/dist_plan.dart'
-    show DistPlatform, DistSpeed, kDistSuiteOverheadMs;
+    show DistPlatform, DistSpeed, kDistMaxBatchWall, kDistSuiteOverheadMs;
+import '../../tool/test_flow/heavy_budget.dart' show kLightSlotBase;
 
 const String _flutter = '3.50.3';
 
@@ -145,8 +157,48 @@ void main() {
     says('ext7', was, is_);
     expect(was.wallS['J'], inInclusiveRange(700, 1102));
     expect(is_.wallS['J'], lessThan(was.wallS['J']! * 0.93));
+    // Not what happened: see the top of this file.
     expect(was.localS, 0);
     expect(is_.localS, greaterThan(is_.wallS['J']! * 0.8));
+  });
+
+  test('with the memory a session\'s machine has, it does its share, and what '
+      'only it can run waits for one batch at most (BUG-6969)', () {
+    // 12 GB for everything here, 10 of them booked for a batch (measured:
+    // sched_daemon.dart _localNode): beside one there is room for a small
+    // analyze and for nothing else.
+    const Map<String, _Cloud> clouds = <String, _Cloud>{
+      'cloud-2': (freeS: 0, fresh: false, prepareS: 29),
+      'cloud-3': (freeS: 338, fresh: true, prepareS: 241),
+    };
+    const _Submitted job = (id: 'J', commit: 'c', atS: 0, files: _quality);
+    const List<_Here> here = <_Here>[
+      (id: 'small', atS: 100, memMb: 2000, light: true, runS: 20),
+      (id: 'big', atS: 200, memMb: 6000, light: true, runS: 60),
+      (id: 'whole', atS: 600, memMb: 6000, light: false, runS: 60),
+    ];
+    _Result run(_How how) => _run(
+      how,
+      <_Submitted>[job],
+      clouds,
+      memory: (budgetMb: 12288, testMb: 10000),
+      here: here,
+    );
+    final _Result was = run(_before);
+    final _Result is_ = run(_now);
+    says('memory', was, is_);
+    printOnFailure('waits: before ${was.waitS}, now ${is_.waitS}');
+    expect(is_.wallS['J'], lessThan(was.wallS['J']! * 0.85));
+    expect(is_.localS, greaterThan(is_.wallS['J']! * 0.6));
+    expect(is_.mostMb, lessThanOrEqualTo(12288));
+    expect(is_.waitS['small'], 0, reason: 'there is room beside a batch');
+    for (final String id in <String>['big', 'whole']) {
+      expect(
+        is_.waitS[id],
+        inInclusiveRange(1, kDistMaxBatchWall.inSeconds + 60),
+        reason: id,
+      );
+    }
   });
 
   test('quality, 499 files on 4 machines busy at first (really 961 s)', () {
@@ -229,14 +281,29 @@ void main() {
   });
 }
 
-typedef _Result = ({Map<String, int> wallS, int localS, int prepares});
+/// [waitS]: how long each [_Here] waited; [mostMb]: the most that was booked
+/// here at once.
+typedef _Result = ({
+  Map<String, int> wallS,
+  int localS,
+  int prepares,
+  Map<String, int> waitS,
+  int mostMb,
+});
+
+/// Work of somebody else that only this machine can run.
+typedef _Here = ({String id, int atS, int memMb, bool light, int runS});
 
 _Result _run(
   _How how,
   List<_Submitted> jobs,
   Map<String, _Cloud> clouds, {
   int localS = 0,
+  ({int budgetMb, int testMb})? memory,
+  List<_Here> here = const <_Here>[],
 }) {
+  final Map<String, int> waitS = <String, int>{};
+  int mostMb = 0;
   final Map<String, List<SchedUnit>> pending = <String, List<SchedUnit>>{};
   final Map<String, Map<int, SchedUnit>> all = <String, Map<int, SchedUnit>>{};
   final Map<String, int> doneS = <String, int>{};
@@ -308,6 +375,11 @@ _Result _run(
           speed: speeds[kSchedLocalNode]!.factor,
           loadMs: 20000,
           foreignSlots: s < localS ? 1 : 0,
+          lightSlots: here.isEmpty ? 0 : 1,
+          memBudgetMb: memory?.budgetMb,
+          measuredMb: <String, int>{
+            if (memory != null) SchedJobKind.test.name: memory.testMb,
+          },
         ),
         for (final MapEntry<String, _Cloud> c in clouds.entries)
           SchedNode(
@@ -340,6 +412,21 @@ _Result _run(
                   .where((_Batch b) => b.job == j.key)
                   .length,
             ),
+        for (final _Here h in here)
+          if (h.atS <= s && !waitS.containsKey(h.id))
+            SchedJob(
+              id: h.id,
+              session: h.id,
+              kind: h.light ? SchedJobKind.analyze : SchedJobKind.other,
+              submittedUs: h.atS * 1000000,
+              pending: <SchedUnit>[
+                SchedUnit(id: 0, path: h.id, weightMs: h.runS * 1000),
+              ],
+              memMb: h.memMb,
+              memMeasured: true,
+              capMb: 12288,
+              light: h.light,
+            ),
       ],
       running: <SchedRunning>[
         for (final _Batch b in running.values)
@@ -347,9 +434,10 @@ _Result _run(
             task: b.id,
             job: b.units.isEmpty ? '' : b.job,
             node: b.node,
-            slot: 0,
+            slot: b.slot,
+            light: b.slot >= kLightSlotBase,
             units: b.units,
-            memMb: 2000,
+            memMb: b.memMb,
             startedUs: b.fromS * 1000000,
             estMs: b.units.isEmpty ? b.prepareEstMs : b.estMs,
             preparing: b.readyS == null
@@ -364,6 +452,10 @@ _Result _run(
       ],
     );
     for (final _Batch b in running.values.toList()) {
+      if (waitS.containsKey(b.job)) {
+        if (b.endS <= s) running.remove(b.id);
+        continue;
+      }
       if (b.readyS case final int at when at <= s) {
         warm[b.node] = extras.jobCommit[b.job]!;
         used.add(b.node);
@@ -416,8 +508,23 @@ _Result _run(
         }
       }
     }
-    if (toCome.isEmpty && doneS.length == jobs.length) break;
+    if (toCome.isEmpty &&
+        doneS.length == jobs.length &&
+        waitS.length == here.length) {
+      break;
+    }
     for (final SchedPlacement p in schedPlace(world(), extras: extras)) {
+      final _Here? only = here.where((_Here h) => h.id == p.job).firstOrNull;
+      if (only != null) {
+        waitS[only.id] = s - only.atS;
+        running['t$seq'] = _Batch('t$seq', p.job, p.node, p.units, s)
+          ..slot = p.slot
+          ..memMb = p.memMb
+          ..estMs = p.estMs
+          ..endS = s + only.runS;
+        seq++;
+        continue;
+      }
       pending[p.job]!.removeWhere((SchedUnit u) => p.units.contains(u.id));
       for (final String from in p.takenFrom) {
         final _Batch b = running[from]!;
@@ -431,6 +538,8 @@ _Result _run(
       }
       final _Cloud? cloud = clouds[p.node];
       final _Batch b = _Batch('t${seq++}', p.job, p.node, p.units, s)
+        ..slot = p.slot
+        ..memMb = p.memMb
         ..estMs = p.estMs
         ..prepareEstMs = p.prepareMs;
       if (p.prepareMs > 0) {
@@ -445,6 +554,12 @@ _Result _run(
       }
       running[b.id] = b;
     }
+    mostMb = math.max(
+      mostMb,
+      running.values
+          .where((_Batch b) => b.node == kSchedLocalNode)
+          .fold<int>(0, (int mb, _Batch b) => mb + b.memMb),
+    );
   }
   return (
     wallS: <String, int>{
@@ -452,6 +567,8 @@ _Result _run(
     },
     localS: localMs ~/ 1000,
     prepares: prepares,
+    waitS: waitS,
+    mostMb: mostMb,
   );
 }
 
@@ -485,6 +602,8 @@ class _Batch {
   final String node;
   List<int> units;
   final int fromS;
+  int slot = 0;
+  int memMb = 0;
   int estMs = 0;
   int prepareEstMs = 0;
   int? readyS;

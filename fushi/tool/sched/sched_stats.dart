@@ -38,6 +38,7 @@ import '../test_flow/heavy_history.dart'
         heavyPercentile,
         kHeavyMeasuredMaxSamples,
         kHeavyMeasuredMinSamples;
+import 'sched_quick.dart' show SchedPace, SchedPaces;
 
 /// What became of one task (one batch / lease on one node slot).
 enum SchedTaskOutcome {
@@ -117,6 +118,7 @@ class SchedTaskRecord {
     this.prepareMs,
     this.fresh = false,
     this.spawnUnits,
+    this.pace,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -140,6 +142,10 @@ class SchedTaskRecord {
   /// How many of them start processes (SchedUnit.spawns; journal
   /// `spawnUnits`): a test batch that came to a verdict, else null.
   final int? spawnUnits;
+
+  /// What the batch's tests took alone and weighed, where that times its node
+  /// (sched_quick.dart SchedPaces; journal `testedMs`, `weightMs`).
+  final SchedPace? pace;
 
   /// A remote test batch: how much of its run was not its tests (journal
   /// `overheadMs`); null when its runner did not say how long those took.
@@ -229,6 +235,12 @@ class SchedTaskRecord {
           : null,
       fresh: j['fresh'] == true,
       spawnUnits: j['spawnUnits'] is int ? j['spawnUnits']! as int : null,
+      pace: switch (j) {
+        {'testedMs': final int ms, 'weightMs': final int weight}
+            when ms > 0 && weight > 0 =>
+          (tookMs: ms, weightMs: weight),
+        _ => null,
+      },
     );
   }
 
@@ -369,6 +381,36 @@ List<SchedTaskRecord> readSchedTasks(File journal, {required DateTime since}) {
       r = null;
     }
     if (r != null && r.endedUs >= from) out.add(r);
+  }
+  return out;
+}
+
+/// The journals of all daemons of a machine: the shared one's and every
+/// private one's under its [heavyDir].
+List<File> schedJournals(Directory heavyDir) {
+  final List<File> out = <File>[File('${heavyDir.path}/sched/tasks.jsonl')];
+  try {
+    for (final Directory d in Directory(
+      '${heavyDir.path}/sched-dev',
+    ).listSync(followLinks: false).whereType<Directory>()) {
+      out.add(File('${d.path}/tasks.jsonl'));
+    }
+  } on FileSystemException {
+    // No private daemon ever ran here.
+  }
+  return out;
+}
+
+/// How long tests take on the machines [journals] tell of ([SchedPaces]).
+SchedPaces schedReadPaces(Iterable<File> journals, {required DateTime since}) {
+  final List<SchedTaskRecord> timed = <SchedTaskRecord>[
+    for (final File f in journals)
+      for (final SchedTaskRecord r in readSchedTasks(f, since: since))
+        if (r.pace != null) r,
+  ]..sort((SchedTaskRecord a, SchedTaskRecord b) => a.endedUs - b.endedUs);
+  final SchedPaces out = SchedPaces();
+  for (final SchedTaskRecord r in timed) {
+    out.add(r.node, r.kind, r.pace!);
   }
   return out;
 }

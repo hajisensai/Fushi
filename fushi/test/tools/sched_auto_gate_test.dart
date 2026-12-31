@@ -20,7 +20,12 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart'
-    show SchedScope, kSchedScopeEnv, schedDartExecutable, schedScope;
+    show
+        SchedReleasedSource,
+        SchedScope,
+        kSchedScopeEnv,
+        schedDartExecutable,
+        schedScope;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
 import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
@@ -1474,8 +1479,12 @@ void main() {
       SchedScope scopeOf(Map<String, String> env) => schedScope(
         environment: env,
         toolDir: '${tmp.path}/pr/fushi/tool',
-        released: (String _) =>
-            (generation: kSchedGeneration, behaviourHash: 'released'),
+        released: (String _) => <SchedReleasedSource>[
+          (
+            record: (generation: kSchedGeneration, behaviourHash: 'released'),
+            toolDir: '',
+          ),
+        ],
         behaviourHash: (String _) => 'the-pr-s-own',
       );
       expect(scopeOf(run).shared, isFalse, reason: scopeOf(run).why);
