@@ -41,6 +41,7 @@ export const SETTLED_MS = DAY;
 export const RULES = {
   'push-stuck': ['往机器推代码快照反复卡死', '看 git push 到该节点为什么没有进展：代理、信箱中转、快照大小、对端磁盘。'],
   'cloud-out': ['有活在等，云机一直没到位', '看叫机器失败的原因：触发令牌、额度、CLI 是否应答、信箱是否可达。'],
+  'cloud-no-show': ['叫了好几台云机都没来', '在 claude.ai/code/ 后面接上会话号打开看，或看该任务的历史记录：是不是到了账号同时运行的上限。'],
   'queue-stuck': ['作业排队迟迟没有动静', '用 heavy.dart --status 看它在等什么：槽、内存、节点条件，还是放置规则。'],
   'queue-long': ['排队预计时间长时间过长', '看积压来自哪类作业、哪些节点没在干活，决定加机器还是减活。'],
   'task-slow': ['作业用时远超预计', '看是准备、编译还是测试本身慢，以及该节点的估时是否过期。'],
@@ -52,8 +53,9 @@ export const RULES = {
   'daemon-hung': ['调度器进程还在，但没有心跳', '看 daemon.log 停在哪一步；确认卡死后再重启。'],
 };
 const TARGET = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
-const NUMBERS = { minutes: '分钟', predicted: '预计分钟', machines: '配置机器数', through: '同期成功次数', of: '最近作业数' };
+const NUMBERS = { minutes: '分钟', predicted: '预计分钟', machines: '配置机器数', through: '同期成功次数', up: '当时在的台数', of: '最近作业数' };
 const WORDS = { kind: '作业类型', others: '还在的云机' };
+const SESSIONS = '没来的会话';
 
 /** 自由文本只留说明：去掉网址、路径、邮箱和像密钥的长串（与 schedHealthPlain 同一口径，这边不信对方洗过）。 */
 export function plain(text) {
@@ -86,6 +88,9 @@ export function checkReport(raw, { session = false, now = Date.now() } = {}) {
     for (const key of Object.keys(WORDS)) {
       if (typeof e.facts?.[key] === 'string' && /^[a-z0-9 -]{1,60}$/i.test(e.facts[key])) facts[key] = e.facts[key];
     }
+    if (typeof e.facts?.sessions === 'string' && /^session_[0-9A-Za-z]{1,64}( session_[0-9A-Za-z]{1,64}){0,2}$/.test(e.facts.sessions)) {
+      facts.sessions = e.facts.sessions;
+    }
     if (typeof e.facts?.why === 'string' && e.facts.why) facts.why = plain(e.facts.why);
     return [{ rule: e.rule, target: e.target, since, last, ended: time(e.endedMs),
       count: Number.isSafeInteger(e.count) && e.count > 0 ? Math.min(e.count, 1e6) : 1, facts }];
@@ -107,7 +112,7 @@ export function bodyOf(state) {
   const [scope, rule, target] = state.key.split(':');
   const live = Object.values(state.sources);
   const lines = live.sort((a, b) => a.since - b.since).slice(0, 20).map((s) => {
-    const facts = Object.entries(s.facts).map(([k, v]) => `${NUMBERS[k] ?? WORDS[k] ?? '原因'} ${v}`);
+    const facts = Object.entries(s.facts).map(([k, v]) => `${NUMBERS[k] ?? WORDS[k] ?? (k === 'sessions' ? SESSIONS : '原因')} ${v}`);
     return `- ${when(s.since)} 起，最近一次 ${when(s.last)}，最多同时 ${s.count} 次${facts.length ? `；${facts.join('，')}` : ''}`;
   });
   return [

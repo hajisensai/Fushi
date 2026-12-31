@@ -627,12 +627,18 @@ class SchedCloudArrivals {
         : Duration(milliseconds: all[all.length ~/ 2]);
   }
 
-  /// Half as long again as the slowest; never past when it may be asked for
-  /// again.
+  /// Half as long again as the slowest, and no more than twice the usual: one
+  /// that once took long is no reason to take those that never come for being
+  /// on their way. Never past when it may be asked for again.
   Duration get late {
     final List<int> all = _read();
     if (all.isEmpty) return kSchedCloudArrival;
-    final Duration d = Duration(milliseconds: all.reduce(math.max) * 3 ~/ 2);
+    final Duration d = Duration(
+      milliseconds: math.min(
+        all.reduce(math.max) * 3 ~/ 2,
+        usual.inMilliseconds * 2,
+      ),
+    );
     if (d < _patience) return _patience;
     return d > kSchedCloudWakePatience ? kSchedCloudWakePatience : d;
   }
@@ -1722,6 +1728,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
       last.tries > 0 &&
       _clock().millisecondsSinceEpoch - last.askedMs <
           kSchedCloudWakePatience.inMilliseconds;
+
+  /// The session that the one asked for last was to be, when it is known.
+  String? get session => _read().session;
 
   @override
   SchedCloudMissed? get missed {

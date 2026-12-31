@@ -2848,6 +2848,7 @@ class SchedDaemon {
   /// failed in it holds none back ([_missed]).
   void _wantNodes() {
     _lookAtClouds(refreshOutages: true);
+    _sayLate();
     if (!drivesRemotes ||
         !_remotes.values.any((_RemoteNode n) => n.remote is SchedWakeable)) {
       return;
@@ -2903,6 +2904,13 @@ class SchedDaemon {
         if (!_stopped) _lookAtClouds(refreshOutages: true);
       },
     );
+    // How many more of each may be asked for at once, where some did not come
+    // or are over the usual time. The rest are tried one by one, like those
+    // that did not.
+    final Map<SchedCloudProvider, int> room = <SchedCloudProvider, int>{
+      for (final SchedCloudProvider p in SchedCloudProvider.values)
+        p: ?_roomOf(p),
+    };
     for (final SchedNode node in world.nodes) {
       final _RemoteNode? n = _remotes[node.name];
       if (n == null || n.leaving != null || node.healthy) continue;
@@ -2911,10 +2919,12 @@ class SchedDaemon {
         final bool isOut = out.contains(p);
         if (w.arriving != null || !w.askable) {
           continue;
-        } else if (p != null && (isOut || _missed(p, w) != null)) {
+        } else if (p != null &&
+            (isOut || _missed(p, w) != null || (room[p] ?? 1) <= 0)) {
           (again[p] ??= <(SchedNode, SchedWakeable)>[]).add((node, w));
         } else {
           (away[p] ??= <(SchedNode, SchedWakeable)>[]).add((node, w));
+          if (p != null && room.containsKey(p)) room[p] = room[p]! - 1;
         }
       }
     }
@@ -2994,7 +3004,9 @@ class SchedDaemon {
         )) {
           continue;
         }
-        if (p != null && _missed(p, w) != null) _trying[p] = node.name;
+        if (p != null && (again[p]?.contains((node, w)) ?? false)) {
+          _trying[p] = node.name;
+        }
         want(node, w);
         // Null: it has not come when asked before, and is left alone for now.
         // Else the others count on it, and this machine may leave work to it.
@@ -3007,6 +3019,58 @@ class SchedDaemon {
   /// come: until that is settled, no other is.
   final Map<SchedCloudProvider, String> _trying =
       <SchedCloudProvider, String>{};
+
+  /// How many more of [p]'s machines may be asked for at once; null: as many as
+  /// the work is worth.
+  int? _roomOf(SchedCloudProvider p) {
+    final List<SchedWakeable> all = <SchedWakeable>[
+      for (final (_, SchedWakeable w) in _cloudNodes(p)) w,
+    ];
+    final int there = all.where((SchedWakeable w) => w.there).length;
+    final List<Duration> coming = <Duration>[
+      for (final SchedWakeable w in all)
+        if (!w.there) ?w.arriving,
+    ];
+    final SchedCloudCeiling? top = _clouds.letIn(
+      p,
+      there: there,
+      missed: <SchedCloudMissed>[
+        for (final SchedWakeable w in all) ?_missed(p, w),
+      ],
+    );
+    // Some are over the usual time: not late yet, but no reason to ask for
+    // more of them all at once.
+    if (coming.where((Duration d) => d == Duration.zero).length >=
+        kSchedCloudNoShows) {
+      return 0;
+    }
+    return top == null ? null : top.most - there - coming.length;
+  }
+
+  /// Those said to be late: the node, and when it was asked for.
+  final Map<String, int> _saidLate = <String, int>{};
+
+  /// Says once of each that did not come which session was to be it: why it did
+  /// not start, only that session's page tells.
+  void _sayLate() {
+    for (final _RemoteNode n in _remotes.values) {
+      if (n.remote case final CloudSchedRemote c) {
+        final SchedCloudMissed? m = c.missed;
+        if (m == null ||
+            m.kind != SchedCloudMiss.passes ||
+            _saidLate[n.name] == m.atMs) {
+          continue;
+        }
+        _saidLate[n.name] = m.atMs;
+        if (_nowMs - m.atMs > kSchedCloudNoShowKept.inMilliseconds) continue;
+        _log(
+          '${n.name}: ${m.why} within '
+          '${Duration(milliseconds: _nowMs - m.atMs).inMinutes} min; '
+          'its session: ${c.session ?? 'not known'}',
+        );
+      }
+    }
+  }
 
   /// What of [w]'s, a machine of [p], still counts against asking for it.
   SchedCloudMissed? _missed(SchedCloudProvider p, SchedWakeable w) =>
@@ -6862,6 +6926,17 @@ class SchedDaemon {
                             )),
                   ),
               why: _clouds.of(p).outage?.why,
+              noShows: <String?>[
+                for (final (_RemoteNode n, SchedWakeable w) in all)
+                  if (_missed(p, w) case final SchedCloudMissed m
+                      when m.kind == SchedCloudMiss.passes &&
+                          _nowMs - m.atMs <
+                              kSchedCloudNoShowKept.inMilliseconds)
+                    switch (n.remote) {
+                      final CloudSchedRemote c => c.session,
+                      _ => null,
+                    },
+              ],
             ),
       ],
       waiting: <SchedHealthJob>[

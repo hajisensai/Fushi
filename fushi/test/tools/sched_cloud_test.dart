@@ -1217,6 +1217,16 @@ void main() {
       await comes(codex(5), 5, const Duration(minutes: 13));
       expect(of.late, kSchedCloudWakePatience);
 
+      // One that once took long does not hold up what is late by a machine that
+      // never comes: twice the usual is enough (2026-12-31).
+      final SchedCloudArrivals others = SchedCloudArrivals(
+        File('${tmp.path}/outlier.json'),
+      );
+      for (final int s in <int>[274, 242, 542, 238, 277, 240]) {
+        others.came(Duration(seconds: s));
+      }
+      expect(others.late, const Duration(seconds: 548));
+
       // Asked for twice, refused, or the other provider's: nothing learned.
       final List<int> before = <int>[of.usual.inSeconds, of.late.inSeconds];
       final CloudSchedRemote twice = codex(6);

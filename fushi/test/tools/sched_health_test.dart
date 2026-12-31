@@ -64,6 +64,37 @@ void main() {
       expect(s.open, isEmpty);
     });
 
+    test('叫了好几台都没来：别的还在也报，带着会话号', () {
+      s.clouds = <SchedHealthCloud>[
+        _cloud(
+          up: 4,
+          noShows: <String?>['https://claude.ai/code/session_1a', null],
+        ),
+      ];
+      s.run(minutes: 5);
+      expect(s.open, isEmpty);
+      s.clouds = <SchedHealthCloud>[
+        _cloud(
+          up: 4,
+          noShows: <String?>[
+            'https://claude.ai/code/session_1a',
+            null,
+            for (int i = 0; i < 9; i++) 'https://claude.ai/code/session_2$i',
+          ],
+        ),
+      ];
+      s.run(minutes: 5);
+      expect(s.open, <String>['cloud-no-show cloud']);
+      expect(s.health.episodes.single.count, 11);
+      expect(s.health.episodes.single.facts, <String, Object?>{
+        'up': 4,
+        'sessions': 'session_1a session_20 session_21',
+      });
+      s.clouds = <SchedHealthCloud>[_cloud(up: 4)];
+      s.run(minutes: 61);
+      expect(s.open, isEmpty);
+    });
+
     test('排队过久：远超预计，或两小时没有动静', () {
       s.waiting = <SchedHealthJob>[_job(etaMinutes: 5)];
       s.run(minutes: 34);
@@ -356,7 +387,15 @@ SchedHealthCloud _cloud({
   int up = 0,
   bool wanted = true,
   String? why,
-}) => (name: name, up: up, machines: 16, wanted: wanted, why: why);
+  List<String?> noShows = const <String?>[],
+}) => (
+  name: name,
+  up: up,
+  machines: 16,
+  wanted: wanted,
+  why: why,
+  noShows: noShows,
+);
 
 SchedHealthJob _job({
   String id = 'a',

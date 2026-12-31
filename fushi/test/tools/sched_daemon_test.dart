@@ -2612,6 +2612,74 @@ void main() {
         await _until(() => reserve.asked == 1);
       });
 
+      test('machines that do not come: the others are not all asked for as '
+          'well, but as many as were let in, and past that one at a '
+          'time', () async {
+        DateTime now = DateTime.now();
+        DateTime clock() => now;
+        final List<_FakeCloud> all = <_FakeCloud>[
+          for (int i = 1; i <= 10; i++)
+            _FakeCloud('cloud-$i')
+              ..clock = clock
+              ..away = i > 2,
+        ];
+        List<String> asked() => <String>[
+          for (final _FakeCloud c in all)
+            if (c.asked > 0) c.name,
+        ];
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: all,
+          clock: clock,
+          stalledFor: const Duration(hours: 9),
+        );
+        final SchedClient c = await client();
+        // Work for the four that a job names, and later for all of them.
+        collect(
+          c.submit(
+            jobReq(
+              40,
+              weightMs: 300000,
+              localAllowed: false,
+              nodes: <String>{'cloud-3', 'cloud-4', 'cloud-5', 'cloud-6'},
+            ),
+          ),
+        );
+        await _until(() => asked().length == 4);
+        // Over the usual time, not late yet: 2026-12-31 the other eight were
+        // asked for here, and none of the twelve came.
+        now = now.add(kSchedCloudStart + const Duration(minutes: 1));
+        collect(c.submit(jobReq(200, weightMs: 300000, localAllowed: false)));
+        await _until(() => asked().length > 4);
+        await settle();
+        expect(asked(), hasLength(5), reason: '${asked()}');
+        // They did not come, nor did the fifth: none for a while.
+        now = now.add(kSchedCloudArrival);
+        d.debugProbeAll();
+        await settle();
+        expect(asked(), hasLength(5));
+        now = now.add(SchedCloudMiss.passes.rest);
+        d.debugProbeAll();
+        await _until(() => asked().length == 6);
+        await settle();
+        expect(asked(), hasLength(6));
+        // On record: the next scheduler does not begin anew.
+        expect(
+          SchedCloudStandings(tmp).of(SchedCloudProvider.claude).ceiling?.most,
+          2,
+        );
+        // It came: there is room for one more than thought.
+        all.firstWhere((_FakeCloud c) => c.asks.lastOrNull == now).away = false;
+        d.debugProbeAll();
+        await _until(
+          () =>
+              SchedCloudStandings(
+                tmp,
+              ).of(SchedCloudProvider.claude).ceiling?.most ==
+              3,
+        );
+      });
+
       test('a retry refusal updates an ongoing outage in status and on disk '
           'without resetting its start (BUG-6884)', () async {
         DateTime now = DateTime.now();
@@ -8418,9 +8486,9 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   Duration? get arriving {
     arrivingReads++;
     if (!away) return _within(_seen, kSchedCloudArrival) ? Duration.zero : null;
-    return _missed == null && _within(_lastAsk, kSchedCloudArrival)
-        ? start
-        : null;
+    if (_missed != null || !_within(_lastAsk, kSchedCloudArrival)) return null;
+    // Over the usual time and not late yet: any moment now.
+    return _within(_lastAsk, start) ? start : Duration.zero;
   }
 
   @override
