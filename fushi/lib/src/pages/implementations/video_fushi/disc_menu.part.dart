@@ -372,7 +372,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       if (_subtitleListVisible.value) _closeSubtitleJumpList();
       if (_episodeListVisible.value) _closeEpisodeList();
       _hideVideoControlEditOverlay(revealControls: false);
-      _watchTracker?.dispose();
+      _watchTracker?.detach();
       _watchTracker = null;
       _watchTrackerCoverageKey = null;
       _presenceUid = null;

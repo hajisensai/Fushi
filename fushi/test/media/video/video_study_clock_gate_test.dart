@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/video_study_clock_cover.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
@@ -36,6 +38,7 @@ const String _videoParts = 'lib/src/pages/implementations/video_fushi';
 const String _webPage =
     'lib/src/pages/implementations/web_video_fushi_page.dart';
 const String _bridge = 'lib/src/media/video/browser_video_study_bridge.dart';
+const String _tracker = 'lib/src/media/video/video_watch_tracker.dart';
 
 void main() {
   group('videoStudyClockLocallyCovered（页内遮挡判据）', () {
@@ -216,5 +219,123 @@ void main() {
         contains('_studyClockGate.setLifecycleStopped(false);'),
       );
     });
+  });
+
+  group('BUG-2251：视频页与桥 dispose 零 IO、延迟写统一经 ExitFlushRegistry（源码守卫）', () {
+    test(
+      'VideoWatchTracker.dispose 委托零 IO detach()，不得发起无人 await 的 stop/close',
+      () {
+        final DartSource src = DartSource.file(_tracker);
+        final String disposeBody = src.bodyCode(
+          'dispose',
+          owner: 'VideoWatchTracker',
+        );
+        expect(disposeBody, contains('detach()'));
+        expect(disposeBody, isNot(contains('unawaited(')));
+        expect(disposeBody, isNot(contains('stop(')));
+        expect(disposeBody, isNot(contains('close(')));
+      },
+    );
+
+    test(
+      '本地视频页 dispose / 换集 / 原盘菜单走 detach()，不在 dispose 发起 watchTracker.close',
+      () {
+        final DartSource lib = DartSource.library(_videoPage);
+        final String disposeBody = lib.bodyCode(
+          'dispose',
+          owner: '_VideoFushiPageState',
+        );
+        expect(disposeBody, contains('_watchTracker?.detach();'));
+        expect(disposeBody, isNot(contains('watchTracker.close')));
+        expect(disposeBody, isNot(contains('_watchTracker?.dispose()')));
+        expect(disposeBody, isNot(contains('_watchTracker?.stop()')));
+
+        final String ensureBody = lib.bodyCode(
+          '_ensureWatchTracker',
+          owner: '_VideoFushiPageState',
+        );
+        expect(ensureBody, contains('current.detach();'));
+        expect(ensureBody, isNot(contains('current.dispose()')));
+        expect(
+          'deferWrite: ExitFlushRegistry.instance.defer,'
+              .allMatches(ensureBody)
+              .length,
+          greaterThanOrEqualTo(2),
+          reason:
+              'StudyClock 与 VideoWatchTracker 都必须接 ExitFlushRegistry.instance.defer',
+        );
+
+        final String exitBody = lib.bodyCode(
+          '_exitVideoPage',
+          owner: '_VideoFushiPageState',
+        );
+        expect(exitBody, contains('watchTracker?.close()'));
+        expect(exitBody, contains('_remoteTeardown.track('));
+        expect(exitBody, contains('ExitFlushRegistry.instance.defer('));
+
+        final String discMenu = _read('$_videoParts/disc_menu.part.dart');
+        expect(discMenu, contains('_watchTracker?.detach();'));
+        expect(discMenu, isNot(contains('_watchTracker?.dispose()')));
+      },
+    );
+
+    test('网页档视频页登记退出 flush，dispose 走 detach() 与 ExitFlushRegistry.defer', () {
+      final DartSource src = DartSource.file(_webPage);
+      final String initBody = src.bodyCode(
+        'initState',
+        owner: '_WebVideoFushiPageState',
+      );
+      expect(initBody, contains('ExitFlushRegistry.instance.register('));
+      expect(initBody, contains('_flushForExit'));
+      expect(initBody, contains('ExitFlushRegistry.instance.unregister('));
+
+      final String syncBody = src.bodyCode(
+        '_syncWatchTracker',
+        owner: '_WebVideoFushiPageState',
+      );
+      expect(
+        'deferWrite: ExitFlushRegistry.instance.defer,'
+            .allMatches(syncBody)
+            .length,
+        greaterThanOrEqualTo(2),
+        reason:
+            'StudyClock 与 VideoWatchTracker 都必须接 ExitFlushRegistry.instance.defer',
+      );
+
+      final String disposeBody = src.bodyCode(
+        'dispose',
+        owner: '_WebVideoFushiPageState',
+      );
+      expect(disposeBody, contains('_watchTracker?.detach();'));
+      expect(
+        disposeBody,
+        contains('ExitFlushRegistry.instance.defer(_flushPosition);'),
+      );
+      expect(disposeBody, isNot(contains('unawaited(_watchTracker?.stop())')));
+      expect(disposeBody, isNot(contains('unawaited(_flushPosition())')));
+    });
+
+    test(
+      '浏览器扩展桥：StudyClock 与 VideoWatchTracker 均接 deferWrite，收尾用 detach()',
+      () {
+        final DartSource src = DartSource.file(_bridge);
+        final String createBody = src.bodyCode(
+          '_startSession',
+          owner: 'BrowserVideoStudyBridge',
+        );
+        expect(
+          'deferWrite: ExitFlushRegistry.instance.defer,'
+              .allMatches(createBody)
+              .length,
+          greaterThanOrEqualTo(2),
+        );
+        final String stopBody = src.bodyCode(
+          '_stopSession',
+          owner: 'BrowserVideoStudyBridge',
+        );
+        expect(stopBody, contains('session.tracker.detach();'));
+        expect(stopBody, isNot(contains('session.tracker.dispose()')));
+      },
+    );
   });
 }
