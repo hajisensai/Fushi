@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/video_chrome_colors.dart';
 import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -168,6 +170,140 @@ void main() {
       await tester.pumpAndSettle();
       expect(presses, 1);
     });
+
+    for (final Brightness brightness in Brightness.values) {
+      testWidgets('side rail icon button uses 46% neutral dark circle in '
+          '${brightness.name} mode', (WidgetTester tester) async {
+        int presses = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF5A8C6B),
+                brightness: brightness,
+              ),
+            ),
+            home: Scaffold(
+              body: Center(
+                child: Builder(
+                  builder: (BuildContext _) => VideoM3eSideRailButton(
+                    icon: Icons.subtitles,
+                    tooltip: 'subtitles',
+                    onPressed: () => presses++,
+                    iconSize: 32,
+                    uiScale: 1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final IconButton btn = tester.widget<IconButton>(
+          find.byType(IconButton),
+        );
+        expect(
+          btn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          Colors.black.withValues(alpha: kVideoM3eSideRailBackdropAlpha),
+        );
+        expect(
+          btn.style?.foregroundColor?.resolve(<WidgetState>{}),
+          videoChromeNeutralForeground,
+        );
+        expect(btn.style?.side?.resolve(<WidgetState>{}), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(presses, 1);
+      });
+    }
+
+    // 拍板卡 pr6060 选 a：加圆底但按钮不缩小；上锁后同一列（解锁钮 + 旁边的按钮）等大。
+    for (final double uiScale in <double>[0.75, 1, 1.5]) {
+      testWidgets('side rail buttons keep the icon size, stay >=48 and match '
+          'the unlock button at scale $uiScale', (WidgetTester tester) async {
+        final double iconSize = 32 * uiScale;
+        await tester.pumpWidget(
+          _host(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                VideoM3eSideRailButton(
+                  icon: Icons.subtitles,
+                  tooltip: 'subtitles',
+                  onPressed: () {},
+                  iconSize: iconSize,
+                  uiScale: uiScale,
+                ),
+                VideoM3eSideRailButton(
+                  icon: Icons.lock_outline,
+                  tooltip: 'unlock',
+                  onPressed: () {},
+                  iconSize: iconSize,
+                  uiScale: uiScale,
+                  colors: (fill: Colors.white, glyph: Colors.green),
+                ),
+              ],
+            ),
+          ),
+        );
+        final Finder buttons = find.byType(VideoM3eSideRailButton);
+        final Size plain = tester.getSize(buttons.at(0));
+        expect(plain, tester.getSize(buttons.at(1)));
+        expect(plain.width, greaterThanOrEqualTo(48));
+        expect(plain.height, plain.width);
+        for (final IconButton button in tester.widgetList<IconButton>(
+          find.byType(IconButton),
+        )) {
+          expect(button.iconSize, iconSize);
+        }
+      });
+    }
+
+    testWidgets(
+      'side rail icon button uses solid black with white border on eink',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF5A8C6B),
+                brightness: Brightness.light,
+              ),
+              extensions: const <ThemeExtension<dynamic>>[FushiEinkTheme(true)],
+            ),
+            home: Scaffold(
+              body: Center(
+                child: Builder(
+                  builder: (BuildContext _) => VideoM3eSideRailButton(
+                    icon: Icons.subtitles,
+                    tooltip: 'subtitles',
+                    onPressed: () {},
+                    iconSize: 32,
+                    uiScale: 1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final IconButton einkBtn = tester.widget<IconButton>(
+          find.byType(IconButton),
+        );
+        expect(
+          einkBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          Colors.black,
+        );
+        expect(
+          einkBtn.style?.foregroundColor?.resolve(<WidgetState>{}),
+          videoChromeNeutralForeground,
+        );
+        expect(
+          einkBtn.style?.side?.resolve(<WidgetState>{}),
+          const BorderSide(color: Colors.white, width: 1.5),
+        );
+      },
+    );
 
     // 胶囊与胶囊里的按钮跟随 app 的日间 / 深色模式：日间浅底深字、深色深底白字
     // （2026-10-14 用户：播放器不吃日间 / 深色模式）。

@@ -133,9 +133,6 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
   /// 顶栏标题样式（网页档广告遮罩的提示字也用它）。
   TextStyle titleStyle(_VideoFushiPageState s);
 
-  /// 锁定按钮的圆底与字形色。
-  ({Color fill, Color glyph}) lockButtonColors(ColorScheme cs);
-
   // ── 控件 ─────────────────────────────────────────────────────────────
 
   /// 控制条上的一枚图标钮（顶栏 / 底栏 / 侧栏共用的唯一出口）。
@@ -198,6 +195,22 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
     _VideoFushiPageState s,
     VideoControlSlot slot,
   );
+
+  /// 屏幕左 / 右浮动侧栏里的一枚图标钮。
+  ///
+  /// - M3E：[VideoM3eSideRailButton]，46% 中性半透明暗圆底 + 固定纯白字形（无投影、
+  ///   无彩色选中块、保留 M3E 按压动效；墨水屏纯黑 + 白描边）；
+  /// - Apple（Cupertino）：透明液态玻璃圆钮（[VideoGlassSurface]）+ 白字形。
+  ///
+  /// [prominent]：沉浸锁定态的解锁钮（唯一常驻可点的退出口），只换配色、不换尺寸，
+  /// 同一列按钮恒等大。
+  Widget sideRailButton(
+    _VideoFushiPageState s, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    bool prominent = false,
+  });
 
   /// 控制条背后的顶 / 底暗化层。
   Widget chromeBackdrop(_VideoFushiPageState s);
@@ -440,14 +453,6 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
     fontSize: s._videoControlTitleFontSize,
   );
 
-  /// 锁按钮带自有 surface 圆底（非裸压 scrim），底色 / 图标按主题自配对；alpha
-  /// 收敛进两档制的半透明档（UI 巡检 PR-4）。
-  @override
-  ({Color fill, Color glyph}) lockButtonColors(ColorScheme cs) => (
-    fill: cs.surface.withValues(alpha: kVideoOverlayTranslucentAlpha),
-    glyph: cs.primary,
-  );
-
   /// [VideoM3eIconButton]——24dp 级字形、圆形命中区、按下弹簧形变，[tonal] 时常驻
   /// tonal 圆底（顶栏按钮组）。
   @override
@@ -551,6 +556,33 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
     _VideoFushiPageState s,
     VideoControlSlot slot,
   ) => s._slotChipItems(slot);
+
+  /// M3E 侧栏单钮：46% 半透明暗圆底 + 纯白字形，深色画面几乎隐身、白色画面可辨，
+  /// 保持低调不切彩色选中态。字形与顶 / 底栏同一个来源，圆与可点范围不小于 48。
+  /// 解锁钮用主题 surface 圆底 + 主色字形，比别的更醒目（TODO-126）。
+  @override
+  Widget sideRailButton(
+    _VideoFushiPageState s, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    bool prominent = false,
+  }) {
+    final ColorScheme cs = s._videoChromeColorScheme(s.context);
+    return VideoM3eSideRailButton(
+      icon: icon,
+      tooltip: tooltip,
+      onPressed: onPressed,
+      iconSize: s._videoControlIconSize,
+      uiScale: s._videoUiScale,
+      colors: prominent
+          ? (
+              fill: cs.surface.withValues(alpha: kVideoOverlayTranslucentAlpha),
+              glyph: cs.primary,
+            )
+          : null,
+    );
+  }
 
   /// 零尺寸盒（M3E 的暗角是 [VideoM3eBottomScrim] 那一层）。
   @override
@@ -881,11 +913,6 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     ],
   );
 
-  /// 透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，圆底换成透明只留裁切）。
-  @override
-  ({Color fill, Color glyph}) lockButtonColors(ColorScheme cs) =>
-      (fill: Colors.transparent, glyph: videoChromeNeutralForeground);
-
   /// [CupertinoButton] + SF 字形。
   @override
   Widget iconButton(
@@ -1001,6 +1028,26 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
         if (!moved.contains(item)) item,
     ];
   }
+
+  /// Cupertino 侧栏单钮：透明液态玻璃圆钮 + 固定白字形，解锁钮同一个样子
+  /// （玻璃圆底本身就够醒目，不另配色）。
+  @override
+  Widget sideRailButton(
+    _VideoFushiPageState s, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    bool prominent = false,
+  }) => VideoGlassSurface(
+    enabled: true,
+    child: FushiIconButtonControl(
+      tooltip: tooltip,
+      iconSize: s._videoControlIconSize,
+      icon: FushiIcon(icon),
+      color: videoChromeNeutralForeground,
+      onPressed: onPressed,
+    ),
+  );
 
   /// 很淡的顶 / 底暗化（底部玻璃挂在控制条子树里）。
   @override
