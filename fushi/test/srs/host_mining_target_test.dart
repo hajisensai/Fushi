@@ -274,6 +274,11 @@ void main() {
         reading: 'ゆき',
       )).single.ref.note;
       expect(cards.canUndoOverwrite(note), isFalse);
+      Map<String, String> filled(Map<String, String> fields) =>
+          <String, String>{
+            for (final MapEntry<String, String> e in fields.entries)
+              if (e.value.isNotEmpty) e.key: e.value,
+          };
 
       final RemoteMineResult out = await cards.overwriteExistingCard(
         note,
@@ -300,7 +305,8 @@ void main() {
       final RemoteOverwriteUndo undone = await cards.undoOverwrite(note);
       expect(undone.ok, isTrue, reason: undone.message);
       expect(undone.canUndo, isFalse);
-      expect((await store.note(first.noteId))!.fields, before);
+      // 覆写把没映射到的字段写成空串；字段缺省与空串是同一个值（SrsNoteView.field）。
+      expect(filled((await store.note(first.noteId))!.fields), filled(before));
       expect((await cards.undoOverwrite(note)).ok, isFalse, reason: '只撤一次');
       expect(anki.minedPayloads, isEmpty);
     });

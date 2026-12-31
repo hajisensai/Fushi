@@ -129,17 +129,43 @@ void main() {
         // 5. 视频剪辑队列 + no-cue「没找到当前字幕」提示只保留给必须回放的站点——
         //    都落在「非队列即时出卡并 return」之后（非队列分支够不到它们）。
         final int gate = mineEntry.indexOf('if (!req.queue) {');
-        final int enqueue = mineEntry.indexOf(
-          'window.fushiEnqueue(args[0], sentence)',
+        //    入队与它的提示只有一处实现（fushiQueueMineRequest），新制与覆写都经它。
+        const String queueCall =
+            'fushiQueueMineRequest(args[0], sentence, null)';
+        final int enqueue = mineEntry.indexOf(queueCall);
+        final String queueBody = methodBody(
+          src,
+          'async function fushiQueueMineRequest(',
+          lexicon: SourceLexicon.js,
         );
-        final int noCueToast = mineEntry.indexOf("res.reason === 'no-cue'");
+        final String updateEntry = switchCaseBody(
+          maskJsComments(src),
+          "case 'updateEntry':",
+          nextLabels: <String>["case 'duplicateCheck':"],
+        );
         expect(
           gate >= 0 && enqueue > gate,
           isTrue,
           reason: '$root bridge-shim.js 视频剪辑入队必须在门控之后',
         );
         expect(
-          noCueToast > gate,
+          updateEntry.contains(
+            'if (req.queue) return fushiQueueMineRequest(fields, req.sentence, note);',
+          ),
+          isTrue,
+          reason: '$root bridge-shim.js 覆写入队必须在同一门控之后',
+        );
+        expect(
+          queueBody.contains(
+            'window.fushiEnqueue(fields, sentence, overwriteNote)',
+          ),
+          isTrue,
+          reason: '$root bridge-shim.js 入队实现未调用剪辑队列',
+        );
+        expect(
+          queueBody.contains("res.reason === 'no-cue'") &&
+              !mineEntry.contains("'no-cue'") &&
+              !mineEntry.contains('window.fushiEnqueue('),
           isTrue,
           reason: '$root bridge-shim.js「没找到当前字幕」提示必须只在队列分支可达',
         );
