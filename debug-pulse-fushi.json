@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T06:21:05Z",
+ "generatedAt": "2026-12-31T07:32:49Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "3b99fb5558b401a38dcd83fe1f72f31b2d13ad2a",
-  "seq": 41170
+  "sha": "19bea2a3d37fba66e3219e432e4da363c009d021",
+  "seq": 41189
  },
  "builds": [
   {
@@ -232,9 +232,12 @@
   }
  ],
  "pending": {
-  "headSha": "3b99fb5558b401a38dcd83fe1f72f31b2d13ad2a",
-  "headSeq": 41170,
+  "headSha": "19bea2a3d37fba66e3219e432e4da363c009d021",
+  "headSeq": 41189,
   "prs": [
+   6046,
+   6049,
+   6065,
    6063,
    6062,
    6059,
@@ -269,6 +272,14 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "19bea2a3d37fba66e3219e432e4da363c009d021",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 264a2e44b [skip ci]"
+   },
+   {
+    "sha": "7c11c4215c53c5d17d63d58952f3c21e40dcec86",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 334f79714 [skip ci]"
+   },
    {
     "sha": "3b99fb5558b401a38dcd83fe1f72f31b2d13ad2a",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on d445ea647 [skip ci]"
@@ -353,20 +364,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892885"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825454"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892869"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825359"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892869"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825359"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892869"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52918825359"
    }
   }
  },
@@ -697,6 +708,15 @@
    "deletions": 305,
    "labels": []
   },
+  "6046": {
+   "number": 6046,
+   "title": "fix(cli): 启动器的默认安装位置可注入，测试不再读真实 /Applications",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T06:50:48Z",
+   "additions": 181,
+   "deletions": 24,
+   "labels": []
+  },
   "6047": {
    "number": 6047,
    "title": "规则：一项改动一条分支，云端会话多开分支不用请示",
@@ -713,6 +733,15 @@
    "mergedAt": "2026-12-31T01:34:41Z",
    "additions": 15,
    "deletions": 24,
+   "labels": []
+  },
+  "6049": {
+   "number": 6049,
+   "title": "fix(video): 蓝光分集 / DVD title 制卡不再误报来源缺失 (BUG-6949)",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T06:50:45Z",
+   "additions": 192,
+   "deletions": 14,
    "labels": []
   },
   "6051": {
@@ -793,6 +822,15 @@
    "author": "hajisensai",
    "mergedAt": "2026-12-31T05:37:56Z",
    "additions": 768,
+   "deletions": 103,
+   "labels": []
+  },
+  "6065": {
+   "number": 6065,
+   "title": "测试绿结果逐份缓存：没受影响的测试不再重跑（BUG-6950）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T06:36:24Z",
+   "additions": 8378,
    "deletions": 103,
    "labels": []
   }
