@@ -45,9 +45,14 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
 
   /// 进入字幕选词光标：暂停（若在播）并开会话 → 等字幕层按「用户在看」显形、重建
   /// 登记表 → 锚定到主字幕层首个可见字符、画光标环。返回是否进入成功；没有可选字符
-  /// 时收掉会话（放手暂停）并提示。正在进入时再调返回同一次的结果。
-  Future<bool> _enterSubtitleCaret(VideoPlayerController controller) {
+  /// 时收掉会话（放手暂停）并提示。正在进入时再调返回同一次的结果。[landing] 见
+  /// [_runVideoCaretAction]。
+  Future<bool> _enterSubtitleCaret(
+    VideoPlayerController controller, {
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) {
     if (!_immersiveAllowsLookup) return Future<bool>.value(false);
+    _videoCaret.landing = landing;
     final Future<bool>? entering = _subtitleCaretEntering;
     if (entering != null) return entering;
     final Future<bool> started = _openSubtitleCaretSession(controller);
@@ -268,7 +273,15 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
   /// 对当前表面执行一次光标动作。弹窗面的 JS 往返用 [DictionaryCaretController.busy]
   /// 串行化（D-pad 自动重复 ~9×/s，重叠调用会让光标乱跳——阅读器同款防抖）；主面
   /// 操作是同步几何运算，不占 busy。
-  Future<void> _runVideoCaretAction(CaretAction action) async {
+  ///
+  /// [landing]：这一步弹出查词卡时光标先停在卡里哪儿，由驱动光标的一方定——键盘 /
+  /// 手柄停在正文首字（默认），手机触控板停在制卡按钮。每一步都记下，换了输入设备
+  /// 就跟着换；嵌套查词与卡内原地跳转同样按它落点。
+  Future<void> _runVideoCaretAction(
+    CaretAction action, {
+    PopupCaretLanding landing = PopupCaretLanding.text,
+  }) async {
+    _videoCaret.landing = landing;
     switch (_videoCaret.surface) {
       case CaretSurface.none:
       case CaretSurface.reader:
