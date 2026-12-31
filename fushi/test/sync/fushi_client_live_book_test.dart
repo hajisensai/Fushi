@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
@@ -381,6 +382,128 @@ void main() {
     await backend.putRemoteBook('新書', src);
 
     expect(lib.imported, contains('EPUB:新書'));
+  });
+
+  // ── 名字不能当路径段的书（反馈 39Tv_85pG7）──────────────────────────────────
+
+  test('书名含斜杠 / 反斜杠 / 连点 / 端点后缀：上传、下载、封面、进度、删除都到得了原名', () async {
+    final InterconnectSyncBackend backend = await _buildBackend(
+      base: base,
+      token: token,
+    );
+    final Directory tmp = Directory.systemTemp.createTempSync('hbk_slash');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    for (final String title in <String>[
+      '【12/12 第一卷发售！】雪と桜',
+      r'back\slash',
+      'Wait... What',
+      'x/cover',
+      'x/progress',
+      '~id1.abc',
+    ]) {
+      final File src = File('${tmp.path}/up.epub')..writeAsStringSync(title);
+      await backend.putRemoteBook(title, src);
+      expect(lib.importedTitles.last, title);
+
+      final File cover = File('${tmp.path}/cover.jpg')
+        ..writeAsStringSync('COVER');
+      lib.books
+        ..clear()
+        ..add(
+          RemoteBookInfo(title: title, hasContent: true, coverPath: cover.path),
+        );
+      final File dest = File('${tmp.path}/down.epub');
+      await backend.getRemoteBook(title, dest);
+      expect(dest.readAsStringSync(), 'EPUB:$title');
+
+      // 封面地址由 host 给出，client 原样取。
+      final String coverUrl =
+          (await backend.listRemoteBooks()).single.coverUrl!;
+      final HttpClient http = HttpClient();
+      final HttpClientRequest req = await http.getUrl(Uri.parse(coverUrl));
+      req.headers.set(
+        'authorization',
+        'Basic ${base64Encode(utf8.encode('u:$token'))}',
+      );
+      final HttpClientResponse res = await req.close();
+      expect(res.statusCode, 200, reason: coverUrl);
+      expect(await res.transform(utf8.decoder).join(), 'COVER');
+      http.close();
+
+      await backend.deleteRemoteBook(title);
+      expect(lib.deleted.last, title);
+    }
+  });
+
+  test('老 client 直接发 %2F：升级 host 就能收下，进度也认同一个名字', () async {
+    const String title = '【12/12 第一卷发售！】雪と桜';
+    final String encoded = Uri.encodeComponent(title);
+    final HttpClient http = HttpClient();
+    addTearDown(http.close);
+    Future<int> put(String path, String body) async {
+      final HttpClientRequest req = await http.putUrl(Uri.parse('$base$path'));
+      req.headers.set(
+        'authorization',
+        'Basic ${base64Encode(utf8.encode('u:$token'))}',
+      );
+      req.write(body);
+      final HttpClientResponse res = await req.close();
+      await res.drain<void>();
+      return res.statusCode;
+    }
+
+    expect(await put('/api/library/books/$encoded', 'EPUB'), 200);
+    expect(lib.importedTitles.last, title);
+    expect(
+      await put(
+        '/api/library/books/$encoded/progress',
+        jsonEncode(
+          const RemoteBookProgress(
+            sectionIndex: 2,
+            normCharOffset: 5,
+            charOffset: 5,
+            updatedAtMs: 1000,
+          ).toJson(),
+        ),
+      ),
+      200,
+    );
+    expect(lib.bookProgress[title]?.sectionIndex, 2);
+  });
+
+  test('老 host 不认识标识：照旧发 %2F 由它拒收，不会多出一本乱码书', () async {
+    final List<String> paths = <String>[];
+    final HttpServer old = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => old.close(force: true));
+    old.listen((HttpRequest req) async {
+      paths.add('${req.method} ${req.uri.path}');
+      await req.drain<void>();
+      final bool caps = req.uri.path == '/api/capabilities';
+      req.response
+        ..statusCode = caps ? 200 : 403
+        ..headers.contentType = ContentType.json
+        ..write('{"liveLibrary":{"books":true}}');
+      await req.response.close();
+    });
+    final InterconnectSyncBackend backend = await _buildBackend(
+      base: 'http://127.0.0.1:${old.port}',
+      token: token,
+    );
+    final Directory tmp = Directory.systemTemp.createTempSync('hbk_old_host');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final File src = File('${tmp.path}/up.epub')..writeAsStringSync('EPUB');
+
+    await expectLater(
+      backend.putRemoteBook('12/12 新刊', src),
+      throwsA(isA<SyncAuthError>()),
+    );
+    expect(
+      paths,
+      contains('PUT /api/library/books/12%2F12%20%E6%96%B0%E5%88%8A'),
+    );
   });
 
   // ── deleteRemoteBook ──────────────────────────────────────────────────────

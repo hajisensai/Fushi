@@ -29,6 +29,7 @@ import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/sync/peer_book_tombstone_alias.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_library_health.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
@@ -55,6 +56,7 @@ import 'package:fushi_engine/sync/deletion_tombstone_bundle.dart';
 import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/book_content_recovery.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/cloud_dictionaries.dart';
 import 'package:fushi/src/sync/deletion_push_ledger.dart';
 import 'package:fushi/src/sync/font_sync.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
@@ -176,32 +178,8 @@ const String kSyncDictionaryNamespace = '__dictionaries__';
 const String kSyncAudiobookAssetName = 'audiobook.fushiaudio';
 
 /// Hibiki 时代写下的同一资产名（W9-4 改名前）。**只读不写**——见
-/// [_legacyDictionaryAssetSuffix] 的完整理由。
+/// [kLegacyCloudDictionarySuffix] 的完整理由。
 const String kLegacySyncAudiobookAssetName = 'audiobook.hibikiaudio';
-
-const String _dictionaryAssetSuffix = '.fushidict';
-
-/// Hibiki 时代写下的同一后缀（W9-4 改名前）。**只读不写**：云根迁移只把根文件夹
-/// 改名、内容原样保留，用户云上仍有大量旧后缀资产；listing 只认新后缀会把它们
-/// 当陌生文件跳过 = 用户的远端词典/有声书凭空消失。写侧一律新后缀，旧资产读得到、
-/// 不再被写入，随用户下一次推送自然退场。
-const String _legacyDictionaryAssetSuffix = '.hibikidict';
-
-/// 该资产名是否是（新或旧）词典包。
-bool _isDictionaryAsset(String name) =>
-    name.endsWith(_dictionaryAssetSuffix) ||
-    name.endsWith(_legacyDictionaryAssetSuffix);
-
-/// 剥掉（新或旧）词典包后缀，得到词典显示名；两种后缀都不匹配时原样返回。
-String _stripDictionaryAssetSuffix(String name) {
-  if (name.endsWith(_dictionaryAssetSuffix)) {
-    return name.substring(0, name.length - _dictionaryAssetSuffix.length);
-  }
-  if (name.endsWith(_legacyDictionaryAssetSuffix)) {
-    return name.substring(0, name.length - _legacyDictionaryAssetSuffix.length);
-  }
-  return name;
-}
 
 /// Reserved top-level folder holding local-audio source packages (pronunciation
 /// DB + config manifest), alongside the dictionary namespace and per-book
@@ -212,13 +190,21 @@ const String kSyncLocalAudioNamespace = '__local_audio__';
 const String _localAudioAssetSuffix = '.fushiaudiolib';
 
 /// Hibiki 时代写下的同一后缀（W9-4 改名前）。**只读不写**——理由同
-/// [_legacyDictionaryAssetSuffix]。
+/// [kLegacyCloudDictionarySuffix]。
 const String _legacyLocalAudioAssetSuffix = '.hibikiaudiolib';
 
 /// 该资产名是否是（新或旧）本地音源包。
 bool _isLocalAudioAsset(String name) =>
     name.endsWith(_localAudioAssetSuffix) ||
     name.endsWith(_legacyLocalAudioAssetSuffix);
+
+/// 音频库显示名在云端的资产基名。显示名里的分隔符转义成字面文本（与书的云端文件夹名同一套
+/// [sanitizeTtuFilename]）：它在网盘 / FTP 上会被当成子目录。不含分隔符的名字原样，与旧版本
+/// 传的资产名一致；真名随包内清单走，不从资产名还原。
+String _localAudioAssetBase(String displayName) =>
+    displayName.contains('/') || displayName.contains(r'\')
+    ? sanitizeTtuFilename(displayName)
+    : displayName;
 
 /// 剥掉（新或旧）本地音源包后缀；两种后缀都不匹配时原样返回。
 String _stripLocalAudioAssetSuffix(String name) {
@@ -382,6 +368,10 @@ class SyncRunReport {
   int booksRecovered = 0;
   int dictionariesImported = 0;
   int dictionariesExported = 0;
+
+  /// 两边都有、内容不同、又分不出哪边新的词典名（[DictionaryEditionOrder.undecided]）：
+  /// 两边都没动。
+  final List<String> dictionariesUndecided = <String>[];
   int audiobooksImported = 0;
   int audiobooksExported = 0;
   int localAudioImported = 0;
@@ -697,6 +687,10 @@ class SyncRunReport {
     booksRecovered += other.booksRecovered;
     dictionariesImported += other.dictionariesImported;
     dictionariesExported += other.dictionariesExported;
+    for (final String name in other.dictionariesUndecided) {
+      if (!dictionariesUndecided.contains(name))
+        dictionariesUndecided.add(name);
+    }
     audiobooksImported += other.audiobooksImported;
     audiobooksExported += other.audiobooksExported;
     localAudioImported += other.localAudioImported;
@@ -979,6 +973,7 @@ class SyncOrchestrator {
     required Set<SyncToggle> enabled,
     this.localAudioEntries = const <LocalAudioDbEntry>[],
     this.onLocalAudioImported,
+    this.onDictionaryReplaced,
     this.fontSync,
     this.statsSyncMode = StatisticsSyncMode.merge,
     this.onProgress,
@@ -1014,6 +1009,10 @@ class SyncOrchestrator {
   /// 本轮放行的同步项（用户开关）。全量 sweep 的计划按它筛种类（[SyncPlan.sweep]）；
   /// 阶段内部再按具体开关裁剪。显式动作（[runKinds]）不看它。
   final Set<SyncToggle> enabled;
+
+  /// 同步拉取换掉了本机一本旧词典之后立刻调用：换的时候引擎放开了全部映射，这里从库重载
+  /// 词典并装回引擎，不等整轮跑完。没换成（回滚）也调。
+  final Future<void> Function()? onDictionaryReplaced;
 
   // 三个本机目录只有用到它们的阶段才需要（词典 / 本地音频 / 大文件的临时落点）。轻量
   // 路径（只同步合集）不传；没传而某个阶段要用，是调用方装配错了，直接报出来。
@@ -2151,8 +2150,8 @@ class SyncOrchestrator {
   /// 哪台 host 由后端的候选筛选决定，这里不再选路。[direction] 只能是
   /// [SyncAssetDirection.upload] 或 [SyncAssetDirection.download]。
   ///
-  /// 先读两边清单：同名已在目标一侧 → [SingleDictionaryTransferOutcome.alreadyPresent]
-  /// （下载时本机同名且文件齐全 = 已装，不覆盖），来源一侧没有 →
+  /// 先读两边清单：同名且不比来源旧的已在目标一侧 →
+  /// [SingleDictionaryTransferOutcome.alreadyPresent]（来源是新版时换掉旧版），来源一侧没有 →
   /// [SingleDictionaryTransferOutcome.notFound]。「本机有」按 [localDictionaryFileStates]
   /// 判：文件丢了、只剩元数据的那本下载时照拉（恢复，保住本机的顺序 / 开关 / 改名），推送时
   /// 当本机没有（反馈 ujt4V8GdT8）。传完后把这台 host 的清单对账进
@@ -2178,30 +2177,38 @@ class SyncOrchestrator {
     final _LocalDictionaries local = await _localDictionaries();
     List<RemoteDictionaryInfo> remote = await b.listRemoteDictionaries();
     final bool onHost = remote.any((RemoteDictionaryInfo d) => d.name == name);
+    final DictionaryEditionOrder? hostOrder = _hostEditionOrder(
+      name,
+      local,
+      remote,
+    );
     final SingleDictionaryTransferOutcome outcome;
     if (direction == SyncAssetDirection.download) {
-      if (local.has(name)) {
+      if (!onHost) {
+        outcome = local.has(name)
+            ? SingleDictionaryTransferOutcome.alreadyPresent
+            : SingleDictionaryTransferOutcome.notFound;
+      } else if (local.has(name) && hostOrder != DictionaryEditionOrder.newer) {
         outcome = SingleDictionaryTransferOutcome.alreadyPresent;
-      } else if (!onHost) {
-        outcome = SingleDictionaryTransferOutcome.notFound;
       } else {
+        // 本机这份接替管理页上那条服务器行的位置与开关：在 [_pullLiveDictionary] 里
+        // 做（整轮同步的拉取同一条路径）。
         await _pullLiveDictionary(
           b,
           name,
           itemIndex: 0,
           itemTotal: 1,
           onImporting: onImporting,
-          restoring: local.restoringRow(name),
         );
-        // 本机这份接替管理页上那条服务器行的位置与开关：在 [_pullLiveDictionary] 里
-        // 做（整轮同步的拉取同一条路径）。
         report.dictionariesImported++;
         outcome = SingleDictionaryTransferOutcome.transferred;
       }
     } else {
       if (!local.canPush(name)) {
         outcome = SingleDictionaryTransferOutcome.notFound;
-      } else if (onHost) {
+      } else if (onHost &&
+          (hostOrder != DictionaryEditionOrder.older ||
+              !await _hostTakesDictionaryUpdates(report, b))) {
         outcome = SingleDictionaryTransferOutcome.alreadyPresent;
       } else {
         await _pushLiveDictionary(b, name, itemIndex: 0, itemTotal: 1);
@@ -2297,9 +2304,9 @@ class SyncOrchestrator {
       ({LocalAudioDbEntry entry, String? contentId}) l,
       _CloudLocalAudio r,
     ) => isSameLocalAudioLibrary(
-      nameA: l.entry.displayName,
+      nameA: _localAudioAssetBase(l.entry.displayName),
       contentIdA: l.contentId,
-      nameB: r.base,
+      nameB: _localAudioAssetBase(r.base),
       contentIdB: r.contentId,
     );
 
@@ -2375,7 +2382,10 @@ class SyncOrchestrator {
         final _CloudLocalAudio? broken = toRepair[d];
         final String base =
             broken?.base ??
-            uniqueLocalAudioDisplayName(d.displayName, takenBases);
+            uniqueLocalAudioDisplayName(
+              _localAudioAssetBase(d.displayName),
+              takenBases,
+            );
         takenBases.add(base);
         tmp = _tmpFile(_localAudioAssetSuffix);
         await _packages.exportLocalAudioPackage(

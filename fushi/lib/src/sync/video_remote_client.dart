@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
+import 'package:fushi_engine/sync/library_item_address.dart';
 import 'package:http/http.dart' as http;
 
 export 'package:fushi/src/sync/interconnect_host_client.dart'
@@ -140,7 +141,7 @@ class VideoRemoteClient extends InterconnectHostClient
 /// Host-relative path of a library video's cover (the interconnect library's
 /// `GET /api/library/videos/<bookUid>/cover`).
 String videoRemoteCoverPath(String bookUid) =>
-    '/api/library/videos/${Uri.encodeFull(bookUid)}/cover';
+    '/api/library/videos/${LibraryItemAddress.videoPath(bookUid)}/cover';
 
 class _SubtitleChunks {
   _SubtitleChunks(this.total);

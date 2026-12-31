@@ -767,6 +767,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'libraryDictionaries',
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['dictionaries'], f.library),
+          _liveFeature(const <String>['dictionaryEditions'], f.library),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(
@@ -781,6 +782,10 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'libraryBooks',
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['books'], f.library),
+          // 单项端点认不透明标识（[LibraryItemAddress]）。老 host 无此字段 → client 不发。
+          _liveFeature(<String>[
+            HostCapability.opaqueItemAddress.wireKey,
+          ], f.library),
           // 能否收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。老 host 无此字段 → client 不推 PDF。
           _live(
             kLiveLibraryPdfBooksCapability,
