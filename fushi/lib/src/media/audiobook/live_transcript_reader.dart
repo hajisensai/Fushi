@@ -370,7 +370,7 @@ class _TranscriptLinesState extends State<TranscriptLines> {
         for (
           RenderBox? row = sliver?.firstChild;
           row != null;
-          row = sliver!.childAfter(row)
+          row = sliver.childAfter(row)
         )
           (
             index(sliver!.indexOf(row)),
