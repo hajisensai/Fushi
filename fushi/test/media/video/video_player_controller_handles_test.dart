@@ -10,10 +10,12 @@ import 'dart:async';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/subtitle_track_pick.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../helpers/subtitle_track_picks.dart';
@@ -83,6 +85,12 @@ class _FakeMpv extends PlatformPlayer {
     // ignore: invalid_use_of_protected_member
     videoParamsController.add(params);
   }
+}
+
+/// 没有远端流要收尾的一程。
+class _NoTeardown implements RemotePlaybackTeardown {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// 时间表来源替身：每次 load 排队，[complete] 按先后交结果。
@@ -249,7 +257,7 @@ void main() {
       addTearDown(c.dispose);
     });
 
-    SubtitleTrackPick user() => SubtitleTrackPick.chosen(ticket);
+    SubtitleTrackPick user() => SubtitleTrackPick.ticketed(ticket);
     SubtitleTrackPick rebind() =>
         SubtitleTrackPick.background(stillSelected: () => selected);
 
@@ -374,6 +382,183 @@ void main() {
         expect(c.cues, isEmpty);
       });
     }
+
+    group('起播恢复等轨表时用户改选 / 关掉', () {
+      late VideoEpisodeSlot slot;
+      late VideoTrackRestore restore;
+
+      setUp(() {
+        slot = VideoEpisodeSlot(teardown: _NoTeardown(), onClosing: (_) {});
+        restore = slot.current.restoreTracks().primary;
+      });
+
+      /// 与页面「关字幕」同一套动作。
+      Future<void> turnOff() async {
+        final VideoTrackChoice off = slot.chooseTrack(
+          VideoTrackLine.primarySubtitle,
+        );
+        c.setCues(const <AudioCue>[]);
+        off.land();
+        await c.selectSubtitleTrack(SubtitleTrack.no());
+      }
+
+      for (final bool off in <bool>[false, true]) {
+        final String act = off ? '关掉' : '改选';
+
+        /// 用户动作，返回它最后该停在哪条轨上。
+        Future<String> userActs() async {
+          if (off) {
+            await turnOff();
+            mpv.setTracks(_pgsTracks);
+            return 'no';
+          }
+          final Future<bool> choosing = graphic(
+            1,
+            SubtitleTrackPick.ticketed(
+              slot.chooseTrack(VideoTrackLine.primarySubtitle),
+            ),
+          );
+          await pumpEventQueue();
+          mpv.setTracks(_pgsTracks);
+          expect(await choosing, isTrue);
+          return '2';
+        }
+
+        test('本机记住的图形轨：$act，以用户为准', () async {
+          await c.debugRestoreSubtitleAfterLoadForTesting(
+            restore: restore,
+            renderGraphicStreamIndex: 0,
+          );
+          await pumpEventQueue();
+          final String expected = await userActs();
+          await pumpEventQueue();
+          expect(mpv.selectedSubtitleIds, <String>[expected]);
+          expect(c.debugGraphicSubtitleActive, !off);
+          expect(restore.holds, isFalse);
+        });
+
+        for (final bool bridging in <bool>[true, false]) {
+          test('控制器自动挑的内封文本轨（${bridging ? '桥在等轨表' : '还在抽取'}）：'
+              '$act，以用户为准', () async {
+            final Completer<DefaultEmbeddedSubtitleLoadResult> extracted =
+                Completer<DefaultEmbeddedSubtitleLoadResult>();
+            c.embeddedSubtitleAutoLoader =
+                ({
+                  required String videoPath,
+                  required String bookUid,
+                  required Future<void> Function() waitForReady,
+                  required bool Function() isStillCurrent,
+                  String langCode = '',
+                  List<String> preferredLanguages = const <String>[],
+                  Future<void>? cancel,
+                  void Function(SubtitleSource chosen)? onExtractionStarted,
+                }) {
+                  if (bridging) {
+                    onExtractionStarted!(
+                      const SubtitleSource.embedded(
+                        streamIndex: 0,
+                        codec: 'subrip',
+                        label: '自动挑的',
+                      ),
+                    );
+                  }
+                  return extracted.future;
+                };
+            final List<SubtitleSource> live = <SubtitleSource>[];
+            c.onEmbeddedSubtitleAutoLoadLive = live.add;
+            final List<DefaultEmbeddedSubtitleLoadResult> landed =
+                <DefaultEmbeddedSubtitleLoadResult>[];
+            await c.debugRestoreSubtitleAfterLoadForTesting(
+              restore: restore,
+              onAutoLoad: landed.add,
+            );
+            await pumpEventQueue();
+            final String expected = await userActs();
+            extracted.complete(
+              DefaultEmbeddedSubtitleLoadResult(
+                status: DefaultEmbeddedSubtitleLoadStatus.loaded,
+                cues: <AudioCue>[cue('自动挑的')],
+                embeddedProbe: const EmbeddedSubtitleTrackProbeResult(
+                  tracks: <EmbeddedSubtitleTrack>[],
+                  status: EmbeddedSubtitleTrackProbeStatus.success,
+                  timeout: Duration.zero,
+                  sizeBytes: 0,
+                ),
+              ),
+            );
+            await pumpEventQueue();
+            expect(mpv.selectedSubtitleIds, <String>[expected]);
+            expect(c.cues, isEmpty);
+            expect(landed, isEmpty, reason: '页面不得把选择态改成自动挑的');
+            expect(live, isEmpty, reason: '没显示过的轨不得标成当前字幕源');
+            expect(restore.holds, isFalse);
+          });
+        }
+
+        test('原盘：先选的一条还在等轨表时$act，以后一次为准', () async {
+          final VideoTrackChoice first = slot.chooseTrack(
+            VideoTrackLine.primarySubtitle,
+          );
+          final Future<bool> earlier = graphic(
+            0,
+            SubtitleTrackPick.ticketed(first),
+          );
+          await pumpEventQueue();
+          final String expected = await userActs();
+          expect(await earlier, isFalse);
+          expect(mpv.selectedSubtitleIds, <String>[expected]);
+          expect(first.holds, isFalse);
+        });
+      }
+
+      test('自动挑的内封文本轨：轨表到了、桥装上才算在显示', () async {
+        final Completer<DefaultEmbeddedSubtitleLoadResult> extracted =
+            Completer<DefaultEmbeddedSubtitleLoadResult>();
+        c.embeddedSubtitleAutoLoader =
+            ({
+              required String videoPath,
+              required String bookUid,
+              required Future<void> Function() waitForReady,
+              required bool Function() isStillCurrent,
+              String langCode = '',
+              List<String> preferredLanguages = const <String>[],
+              Future<void>? cancel,
+              void Function(SubtitleSource chosen)? onExtractionStarted,
+            }) {
+              onExtractionStarted!(
+                const SubtitleSource.embedded(
+                  streamIndex: 0,
+                  codec: 'subrip',
+                  label: '自动挑的',
+                ),
+              );
+              return extracted.future;
+            };
+        final List<String> events = <String>[];
+        c.onEmbeddedSubtitleAutoLoadPending = (SubtitleSource s) =>
+            events.add('pending:${s.streamIndex}');
+        c.onEmbeddedSubtitleAutoLoadLive = (SubtitleSource s) =>
+            events.add('live:${s.streamIndex}');
+        await c.debugRestoreSubtitleAfterLoadForTesting(restore: restore);
+        await pumpEventQueue();
+        expect(events, <String>['pending:0']);
+        mpv.setTracks(_pgsTracks);
+        await pumpEventQueue();
+        expect(events, <String>['pending:0', 'live:0']);
+        expect(restore.holds, isTrue);
+      });
+
+      test('没人插手：恢复照常选上并占槽', () async {
+        await c.debugRestoreSubtitleAfterLoadForTesting(
+          restore: restore,
+          renderGraphicStreamIndex: 0,
+        );
+        mpv.setTracks(_pgsTracks);
+        await pumpEventQueue();
+        expect(mpv.selectedSubtitleIds, <String>['1']);
+        expect(restore.holds, isTrue);
+      });
+    });
 
     test('外挂轨：选择已变就不加载', () async {
       ticket.isCurrent = false;

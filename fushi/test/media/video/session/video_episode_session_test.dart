@@ -152,29 +152,13 @@ void main() {
     expect(other.isCurrent, isTrue);
   });
 
-  test('任务票：currentTask 跟着已开工的那一次；cancelTask 作废它且不开新的', () {
+  test('任务票：cancelTask 作废在途的那一次且不开新的', () {
     final VideoEpisodeSlot slot = _slot();
-    // 还没开过工：发一张，之后的 cancel / begin 同样能作废它。
-    final VideoEpisodeTask idle = slot.currentTask(
-      VideoEpisodeTaskKind.clipExport,
-    );
-    expect(idle.isCurrent, isTrue);
-    expect(
-      identical(slot.currentTask(VideoEpisodeTaskKind.clipExport), idle),
-      isTrue,
-    );
-    slot.cancelTask(VideoEpisodeTaskKind.clipExport);
-    expect(idle.isCurrent, isFalse);
-
     final VideoEpisodeTask begun = slot.beginTask(
       VideoEpisodeTaskKind.clipExport,
     );
-    final VideoEpisodeTask follower = slot.currentTask(
-      VideoEpisodeTaskKind.clipExport,
-    );
-    expect(identical(begun, follower), isTrue);
     slot.cancelTask(VideoEpisodeTaskKind.clipExport);
-    expect(follower.isCurrent, isFalse);
+    expect(begun.isCurrent, isFalse);
   });
 
   test('任务票属于开工时的那一程：换集 / 同集换内容即全部作废（复审 H2）', () {
@@ -182,17 +166,12 @@ void main() {
     final VideoEpisodeTask danmaku = slot.beginTask(
       VideoEpisodeTaskKind.danmakuLoad,
     );
-    final VideoEpisodeTask export = slot.currentTask(
+    final VideoEpisodeTask export = slot.beginTask(
       VideoEpisodeTaskKind.clipExport,
     );
     slot.open(_ep(1), exit: _discard);
     expect(danmaku.isCurrent, isFalse, reason: '上一集晚到的弹幕不落到新一集上');
     expect(export.isCurrent, isFalse);
-    expect(
-      identical(slot.currentTask(VideoEpisodeTaskKind.clipExport), export),
-      isFalse,
-      reason: '新一程里 currentTask 不会跟着上一程的票',
-    );
     final VideoEpisodeTask disc = slot.beginTask(
       VideoEpisodeTaskKind.discBinding,
     );
@@ -432,7 +411,7 @@ void main() {
     expect(a.isEpisodeCurrent, isFalse);
   });
 
-  test('跨重载的任务（用户选的字幕、弹幕……）重载后仍算数，流的任务随旧流作废（BUG-6920）', () async {
+  test('跨重载的任务（弹幕……）重载后仍算数，流的任务随旧流作废（BUG-6920）', () async {
     final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
     final Map<VideoEpisodeTaskKind, VideoEpisodeTask> tasks =
@@ -451,31 +430,19 @@ void main() {
       VideoEpisodeTaskKind.liveChatProbe,
       VideoEpisodeTaskKind.themeSongLoad,
       VideoEpisodeTaskKind.subtitleTextOverride,
-      VideoEpisodeTaskKind.primarySubtitleSelect,
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
     });
 
-    // 重载之后另选 / 取消，作废的是重载前那一次。
-    final VideoEpisodeTask repick = b.beginTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
+    // 重载之后另开 / 取消，作废的是重载前那一次。
+    final VideoEpisodeTask reload = b.beginTask(
+      VideoEpisodeTaskKind.danmakuLoad,
     );
-    expect(
-      tasks[VideoEpisodeTaskKind.primarySubtitleSelect]!.isCurrent,
-      isFalse,
-    );
-    expect(
-      slot.currentTask(VideoEpisodeTaskKind.primarySubtitleSelect),
-      same(repick),
-    );
-    slot.cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect);
-    expect(
-      tasks[VideoEpisodeTaskKind.secondarySubtitleSelect]!.isCurrent,
-      isFalse,
-    );
+    expect(tasks[VideoEpisodeTaskKind.danmakuLoad]!.isCurrent, isFalse);
+    slot.cancelTask(VideoEpisodeTaskKind.themeSongLoad);
+    expect(tasks[VideoEpisodeTaskKind.themeSongLoad]!.isCurrent, isFalse);
 
     // 换了内容（光盘换标题 / 换集 / 重试 / 页面销毁）全部作废。
     final VideoEpisodeSession renewed = slot.renew();
-    expect(repick.isCurrent, isFalse);
+    expect(reload.isCurrent, isFalse);
     expect(b.isEpisodeCurrent, isFalse);
     expect(alive(), isEmpty);
     final VideoEpisodeTask last = renewed.beginTask(
@@ -571,9 +538,97 @@ void main() {
       slot.beginTask(VideoEpisodeTaskKind.themeSongLoad).isCurrent,
       isFalse,
     );
-    expect(
-      slot.currentTask(VideoEpisodeTaskKind.themeSongLoad).isCurrent,
-      isFalse,
-    );
+  });
+
+  group('选轨票（BUG-6920）', () {
+    const VideoTrackLine line = VideoTrackLine.primarySubtitle;
+
+    test('用户开工即作废先前的选择与起播恢复；三条线互不相干', () {
+      final VideoEpisodeSession s = _slot().open(_ep(1), exit: _discard);
+      final VideoTrackRestores restores = s.restoreTracks();
+      final VideoTrackChoice first = s.chooseTrack(line);
+      expect(restores.primary.isCurrent, isFalse);
+      expect(restores.secondary.isCurrent, isTrue);
+      expect(restores.audio.isCurrent, isTrue);
+      final VideoTrackChoice second = s.chooseTrack(line);
+      expect(first.isCurrent, isFalse);
+      expect(second.isCurrent, isTrue);
+    });
+
+    test('恢复不作废用户在途的选择；那次落定才作废恢复', () {
+      final VideoEpisodeSession s = _slot().open(_ep(1), exit: _discard);
+      final VideoTrackChoice pending = s.chooseTrack(line);
+      final VideoTrackRestore restore = s.restoreTracks().primary;
+      expect(pending.isCurrent, isTrue);
+      expect(restore.isCurrent, isTrue);
+      restore.land();
+      expect(restore.yieldsToUser, isFalse);
+      pending.land();
+      expect(restore.isCurrent, isFalse);
+      expect(restore.holds, isFalse);
+      expect(restore.yieldsToUser, isTrue);
+    });
+
+    test('占槽之后，后来者只是开了工还不让，它占了槽才让', () {
+      final VideoEpisodeSession s = _slot().open(_ep(1), exit: _discard);
+      final VideoTrackChoice first = s.chooseTrack(line)..land();
+      final VideoTrackChoice second = s.chooseTrack(line);
+      expect(first.holds, isTrue);
+      second.land();
+      expect(first.holds, isFalse);
+      expect(second.holds, isTrue);
+      second.abandon();
+      expect(second.holds, isFalse);
+    });
+
+    test('用户已作废恢复但没占槽：恢复不生效，也不当成用户占着', () {
+      final VideoEpisodeSession s = _slot().open(_ep(1), exit: _discard);
+      final VideoTrackRestore restore = s.restoreTracks().primary;
+      s.chooseTrack(line);
+      expect(restore.isCurrent, isFalse);
+      expect(restore.yieldsToUser, isFalse);
+      expect(s.trackHeldByUser(line), isFalse);
+    });
+
+    test('同一集重载后仍算数；换集 / 换内容 / 销毁全部作废', () async {
+      final VideoEpisodeSlot slot = _slot();
+      final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+      final VideoTrackChoice choice = a.chooseTrack(line)..land();
+      final VideoEpisodeSession b = (await slot.reload(a, positionMs: 0))!;
+      expect(choice.isCurrent, isTrue);
+      expect(choice.holds, isTrue);
+      expect(b.trackHeldByUser(line), isTrue);
+      final VideoTrackRestore restore = b.restoreTracks().secondary;
+      slot.renew();
+      expect(choice.isCurrent, isFalse);
+      expect(choice.holds, isFalse);
+      expect(restore.isCurrent, isFalse);
+      final VideoTrackChoice last = slot.chooseTrack(line)..land();
+      slot.close();
+      expect(last.isCurrent, isFalse);
+      expect(last.holds, isFalse);
+    });
+
+    for (final (String name, void Function(VideoEpisodeSlot slot) leave)
+        in <(String, void Function(VideoEpisodeSlot))>[
+          ('换集', (VideoEpisodeSlot s) => s.open(_ep(2), exit: _discard)),
+          (
+            '重试',
+            (VideoEpisodeSlot s) =>
+                s.open(_ep(1), exit: _discard, sameEpisode: true),
+          ),
+          ('光盘换标题', (VideoEpisodeSlot s) => s.renew()),
+          ('页面销毁', (VideoEpisodeSlot s) => s.close()),
+        ]) {
+      test('$name：没结果的换流以「没打开」收尾，等它的人不会一直等', () async {
+        final VideoEpisodeSlot slot = _slot();
+        final VideoEpisodeState state = slot.open(_ep(1), exit: _discard).state
+          ..beginStreamSwap();
+        final Future<bool> swapped = state.streamSwapped!;
+        leave(slot);
+        expect(state.streamSwapping, isFalse);
+        expect(await swapped.timeout(const Duration(seconds: 1)), isFalse);
+      });
+    }
   });
 }

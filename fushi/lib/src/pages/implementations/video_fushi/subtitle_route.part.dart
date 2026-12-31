@@ -60,6 +60,7 @@ sealed class _VideoSubtitleRoute {
     VideoEpisodeSession generation, {
     required String persisted,
     required SubtitleTrackRef ref,
+    required VideoTrackRestore? restore,
   });
 
   /// 在线下载的字幕档 [path] 应用成主字幕（已登记进字幕轨列表的其余几条之外）。
@@ -207,11 +208,13 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
     VideoEpisodeSession generation, {
     required String persisted,
     required SubtitleTrackRef ref,
+    required VideoTrackRestore? restore,
   }) => _state._restoreLibrarySecondarySubtitle(
     controller,
     generation,
     persisted: persisted,
     ref: ref,
+    restore: restore,
   );
 
   @override
@@ -386,12 +389,14 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
     VideoEpisodeSession generation, {
     required String persisted,
     required SubtitleTrackRef ref,
+    required VideoTrackRestore? restore,
   }) => _state._restoreRemoteSecondarySubtitle(
     sources,
     controller,
     persisted,
     generation,
     ref,
+    restore: restore,
   );
 
   @override

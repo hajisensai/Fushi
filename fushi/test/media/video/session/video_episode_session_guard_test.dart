@@ -186,10 +186,27 @@ void main() {
     for (final String kind in kinds) {
       expect(
         RegExp(
-          '(?:_episodeSlot|session)\\.(?:beginTask|currentTask)\\(\\s*VideoEpisodeTaskKind\\.$kind\\b',
+          '(?:_episodeSlot|session)\\.beginTask\\(\\s*VideoEpisodeTaskKind\\.$kind\\b',
         ).hasMatch(all),
         isTrue,
         reason: '$kind 没有开工点：删掉这个枚举项',
+      );
+    }
+    // 票只能沿参数传：没有「此刻有效的那一张」的入口，借到的会是别人刚开的（BUG-6920）。
+    for (final String type in <String>[
+      'VideoEpisodeTask',
+      'VideoTrackTicket',
+      'VideoTrackChoice',
+      'VideoTrackRestore',
+      'VideoTrackRestores',
+    ]) {
+      expect(
+        RegExp(
+          '^  $type\\??(?: get)? (?!beginTask\\b|chooseTrack\\b|restoreTracks\\b)[a-z]\\w*(?:\\(| =>)',
+          multiLine: true,
+        ).allMatches(session).map((RegExpMatch m) => m[0]),
+        isEmpty,
+        reason: '会话库里不得有别的成员交出一张 $type',
       );
     }
     // 任务票只能由槽位 / 一程自己发：没有公开构造函数。

@@ -512,6 +512,7 @@ extension _VideoQuality on _VideoFushiPageState {
         title: _title ?? '',
         initialPositionMs: posMs,
         startIntent: EpisodeStartIntent.explicitCue,
+        restores: null,
         preserveSubtitles: true,
         externalAudioTrackUrl: relayed.audio,
         detectHls: false,
@@ -606,6 +607,7 @@ extension _VideoQuality on _VideoFushiPageState {
           title: _title ?? '',
           initialPositionMs: posMs,
           startIntent: EpisodeStartIntent.explicitCue,
+          restores: null,
           preserveSubtitles: true,
           detectHls: false,
         );
@@ -920,6 +922,7 @@ extension _VideoQuality on _VideoFushiPageState {
         title: _title ?? '',
         initialPositionMs: posMs,
         startIntent: EpisodeStartIntent.explicitCue,
+        restores: null,
         preserveSubtitles: true,
         externalAudioTracks: seq.state.streamExternalAudioTracks,
         detectHls: false,

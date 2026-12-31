@@ -23,6 +23,14 @@ class VideoEpisodeTask {
   final VideoEpisodeSession _session;
   VideoEpisodeSession get session => _session;
 }
+sealed class VideoTrackTicket {
+  VideoTrackTicket._(this._session);
+  final VideoEpisodeSession _session;
+  VideoEpisodeSession get session => _session;
+}
+final class VideoTrackChoice extends VideoTrackTicket {
+  VideoTrackChoice._(super._session) : super._();
+}
 class VideoEpisodeSlot {
   VideoEpisodeSession? _current;
   @currentSessionDerived
@@ -34,7 +42,7 @@ class VideoEpisodeSlot {
     return task;
   }
   @currentSessionDerived
-  VideoEpisodeTask currentTask(int kind) => beginTask(kind);
+  VideoTrackChoice chooseTrack(int line) => VideoTrackChoice._(current);
   VideoEpisodeSession open() => _current = VideoEpisodeSession();
   bool get opened => _current != null;
 }
@@ -363,7 +371,7 @@ class Page {
 ''');
           await t.assertNoDiagnosticsInFile(path);
         },
-    // 复审变异 E1：任务票绑在当前一程上，await 之后经 beginTask / currentTask 现开
+    // 复审变异 E1：任务票绑在当前一程上，await 之后经 beginTask / chooseTrack 现开
     // 的票（及其 `.session`）读写，与读 current 同样会写到新一集上。入口处开好的票
     // 留在局部变量里，await 之后经它读写是对的。
     'reviewMutation_taskTicketAfterAwait_reported': (_SessionTest t) async {
@@ -377,14 +385,14 @@ class Page {
     await f;
     seq.session.state.path = 'ok';
     slot.beginTask(1).session.state.path = 'late';
-    slot.currentTask(2).session.state.path = 'late2';
+    slot.chooseTrack(2).session.state.path = 'late2';
   }
 }
 ''';
       final String path = t.writePackageFile(_page, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
         t.lintAt(src, 'slot.beginTask(1)', occurrence: 1),
-        t.lintAt(src, 'slot.currentTask(2)'),
+        t.lintAt(src, 'slot.chooseTrack(2)'),
       ]);
     },
     // 自拟变体：形参里已有一程还现开任务票；经同步 helper 返回的票在 await 之后读
@@ -396,7 +404,7 @@ import '../../media/video/session/video_episode_session.dart';
 
 class Page {
   final VideoEpisodeSlot slot = VideoEpisodeSlot();
-  VideoEpisodeTask _ticket() => slot.currentTask(3);
+  VideoTrackChoice _ticket() => slot.chooseTrack(3);
   void apply(VideoEpisodeSession session) {
     slot.beginTask(4);
   }
@@ -512,20 +520,20 @@ class Page {
       marking = true;
       return;
     }
-    slot.currentTask(1).session.state.path = 'ok';
+    slot.chooseTrack(1).session.state.path = 'ok';
   }
   Future<void> half(Future<bool> probe) async {
     if (!marking) {
       if (await probe) return;
       marking = true;
     }
-    slot.currentTask(2).session.state.path = 'late';
+    slot.chooseTrack(2).session.state.path = 'late';
   }
 }
 ''';
           final String path = t.writePackageFile(_page, src);
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lintAt(src, 'slot.currentTask(2)'),
+            t.lintAt(src, 'slot.chooseTrack(2)'),
           ]);
         },
     'otherCurrentGetter_clean': (_SessionTest t) async {

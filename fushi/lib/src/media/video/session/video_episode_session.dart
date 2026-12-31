@@ -23,13 +23,15 @@
 ///   重载（换档 / 换线路 / 换版本）是 [VideoEpisodeSlot.reload]——释放、上报停止之后，
 ///   在同一份本集状态上续一程。
 /// - 页面只持有一个 [VideoEpisodeSlot]。
-/// - 一集之内「只认最后一次」的异步任务（载弹幕、探测 HLS 档、选字幕……）同样不各配
+/// - 一集之内「只认最后一次」的异步任务（载弹幕、探测 HLS 档……）同样不各配
 ///   一个整数计数器：每类任务在 [VideoEpisodeTaskKind] 里登记一项，开工拿一张
 ///   [VideoEpisodeTask]（[VideoEpisodeSlot.beginTask]），await 之后问它自己还是不是
 ///   最后一次（[VideoEpisodeTask.isCurrent]）。任务票属于开工时的那一程：换集 / 重新
 ///   起播（[VideoEpisodeSlot.open] / [VideoEpisodeSlot.renew] / [VideoEpisodeSlot.reload]）
 ///   即全部作废，上一集晚到的任务不会落到新一集上。新增一类这样的任务：加一个枚举项，
 ///   不要在页面 State 上再立 `int _xxxSeq`。
+/// - 选字幕 / 音轨同时有好几个参与者（用户、起播恢复、后台重绑），「只认最后一次」不够用：
+///   用 [VideoTrackTicket]，规则与参与者表见 `subtitle_track_pick.dart`。
 ///
 /// 守卫：`test/media/video/session/video_episode_session_guard_test.dart` 与 lint
 /// `fushi_episode_session_threading`。
@@ -38,7 +40,7 @@ library;
 import 'dart:async';
 
 import 'package:fushi/src/media/video/subtitle_track_pick.dart'
-    show SubtitlePickTicket;
+    show SubtitlePickTicket, SubtitleRestoreTicket;
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
@@ -252,11 +254,17 @@ class VideoEpisodeState {
   /// 选一次；选没选上以那次为准，不提前记成选上了。
   Future<bool>? get streamSwapped => _streamSwap?.future;
 
+  /// 这一集有没有哪条流在播放器里打开过：没有时播放器里还是上一集的流，对着它选轨没有意义。
+  bool get streamOpened => _streamOpened;
+  bool _streamOpened = false;
+
   /// 开始换流。取流、载入两步各调一次，已在换流中就接着同一次。
   void beginStreamSwap() => _streamSwap ??= Completer<bool>();
 
-  /// 换流有了结果。取流 / 载入失败也要调，否则等它的选轨一直等下去。
+  /// 换流有了结果。取流 / 载入失败也要调，否则等它的选轨一直等下去；换集 / 重试 / 光盘
+  /// 换标题 / 页面销毁时由 [VideoEpisodeSlot] 收尾。
   void endStreamSwap({required bool opened}) {
+    if (opened) _streamOpened = true;
     _streamSwap?.complete(opened);
     _streamSwap = null;
   }
@@ -389,6 +397,35 @@ final class VideoEpisodeSession {
   VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) =>
       _tasksOf(kind)[kind] = VideoEpisodeTask._(this, kind);
 
+  /// 用户在这一集的 [line] 上开工一次选择：先前没落定的选择与起播恢复就此作废。
+  VideoTrackChoice chooseTrack(VideoTrackLine line) {
+    final _TrackLineState state = _content.line(line);
+    state.restore = null;
+    return state.choice = VideoTrackChoice._(this, state);
+  }
+
+  /// 一次带起播恢复的载入开工：三条线各领一张恢复票，上一次载入没做完的恢复作废，用户在途
+  /// 的选择不受影响。
+  VideoTrackRestores restoreTracks() {
+    VideoTrackRestore begin(VideoTrackLine line) {
+      final _TrackLineState state = _content.line(line);
+      return state.restore = VideoTrackRestore._(this, state);
+    }
+
+    return VideoTrackRestores._(
+      primary: begin(VideoTrackLine.primarySubtitle),
+      secondary: begin(VideoTrackLine.secondarySubtitle),
+      audio: begin(VideoTrackLine.audio),
+    );
+  }
+
+  /// 用户在 [line] 上最后一次开工的记号，只能拿来比「之后有没有再开工」，不是票。
+  Object? choiceMark(VideoTrackLine line) => _content.line(line).choice;
+
+  /// 用户选的 / 关的占着 [line] 的槽。
+  bool trackHeldByUser(VideoTrackLine line) =>
+      _content.line(line).holder is VideoTrackChoice;
+
   RemotePlaybackInstance? _remote;
 
   /// 这一程开出的远端流；不是远端 / 还没开流时为 null。
@@ -485,6 +522,87 @@ final class _EpisodeContent {
   /// [VideoEpisodeTaskKind.survivesReload] 的各类任务最后一次开工的那张票。
   final Map<VideoEpisodeTaskKind, VideoEpisodeTask> tasks =
       <VideoEpisodeTaskKind, VideoEpisodeTask>{};
+
+  final Map<VideoTrackLine, _TrackLineState> _lines =
+      <VideoTrackLine, _TrackLineState>{};
+
+  _TrackLineState line(VideoTrackLine line) =>
+      _lines.putIfAbsent(line, _TrackLineState.new);
+}
+
+/// 一条选轨线：线与线互不相干。
+enum VideoTrackLine { primarySubtitle, secondarySubtitle, audio }
+
+/// 一条线上此刻的三张票。
+final class _TrackLineState {
+  VideoTrackChoice? choice;
+  VideoTrackRestore? restore;
+  VideoTrackTicket? holder;
+}
+
+/// 一集里一条线上的一次有身份的选轨。规则与参与者见 `subtitle_track_pick.dart` 库注释。
+/// 属于开工时的那一集：同一集换流不作废。
+sealed class VideoTrackTicket implements SubtitlePickTicket {
+  VideoTrackTicket._(this._session, this._line);
+
+  final VideoEpisodeSession _session;
+  final _TrackLineState _line;
+
+  /// 开工时的那一程：await 之后读写本集状态 / 身份经它，不经页面的「当前一程」。
+  VideoEpisodeSession get session => _session;
+
+  @override
+  bool get holds => _session.isEpisodeCurrent && identical(_line.holder, this);
+
+  @override
+  void land() => _line.holder = this;
+
+  @override
+  void abandon() {
+    if (identical(_line.holder, this)) _line.holder = null;
+  }
+}
+
+/// 用户的一次选择（含关掉）。由 [VideoEpisodeSession.chooseTrack] 发。
+final class VideoTrackChoice extends VideoTrackTicket {
+  VideoTrackChoice._(super._session, super._line) : super._();
+
+  @override
+  bool get isCurrent =>
+      _session.isEpisodeCurrent && identical(_line.choice, this);
+
+  /// 占槽时一并作废起播恢复：在它之前就开工、恢复途中才下完的选择同样是用户的意思。
+  @override
+  void land() {
+    super.land();
+    _line.restore = null;
+  }
+}
+
+/// 一次载入的起播恢复。由 [VideoEpisodeSession.restoreTracks] 发。
+final class VideoTrackRestore extends VideoTrackTicket
+    implements SubtitleRestoreTicket {
+  VideoTrackRestore._(super._session, super._line) : super._();
+
+  @override
+  bool get isCurrent =>
+      _session.isEpisodeCurrent && identical(_line.restore, this);
+
+  @override
+  bool get yieldsToUser => !isCurrent && _line.holder is VideoTrackChoice;
+}
+
+/// 一次载入开工时领的起播恢复票，每条线一张，沿参数传到选轨与落定。
+final class VideoTrackRestores {
+  const VideoTrackRestores._({
+    required this.primary,
+    required this.secondary,
+    required this.audio,
+  });
+
+  final VideoTrackRestore primary;
+  final VideoTrackRestore secondary;
+  final VideoTrackRestore audio;
 }
 
 /// 一集之内「只认最后一次」的异步任务种类。同一种类后开工的一次作废先前的。
@@ -514,24 +632,19 @@ enum VideoEpisodeTaskKind {
   clipExport,
 
   /// 检查主字幕是不是对齐产物。
-  subtitleAlignmentCheck,
-
-  /// 选主字幕轨。
-  primarySubtitleSelect(survivesReload: true),
-
-  /// 选副字幕轨。
-  secondarySubtitleSelect(survivesReload: true);
+  subtitleAlignmentCheck;
 
   const VideoEpisodeTaskKind({this.survivesReload = false});
 
   /// 结果属于这一集而不是某一条流：同一集重载（断流恢复 / 换线路）不作废它。断流恢复
-  /// 不会重做这些任务，跟着旧那一程作废就再没有人补——用户选的字幕、在途的弹幕就此丢掉。
+  /// 不会重做这些任务，跟着旧那一程作废就再没有人补——在途的弹幕就此丢掉。
   final bool survivesReload;
 }
 
-/// 某一类任务的一次开工。由 [VideoEpisodeSlot.beginTask] / [VideoEpisodeSlot.currentTask]
-/// 发，不能自己构造；没有可以拿去和别的计数器比较的整数。属于开工时的那一程。
-final class VideoEpisodeTask implements SubtitlePickTicket {
+/// 某一类任务的一次开工。由 [VideoEpisodeSlot.beginTask] 发，不能自己构造；没有可以拿去和
+/// 别的计数器比较的整数。属于开工时的那一程。票只从开工那一处沿参数传下去，没有「取此刻
+/// 有效的那一张」的入口：借到的可能是别人刚开的（BUG-6920）。
+final class VideoEpisodeTask {
   VideoEpisodeTask._(this._session, this.kind);
 
   final VideoEpisodeSession _session;
@@ -545,7 +658,6 @@ final class VideoEpisodeTask implements SubtitlePickTicket {
   /// 这一次仍是该类任务的最后一次开工：所在那一程（[VideoEpisodeTaskKind.survivesReload]
   /// 的是那一集）仍是当前（没换集 / 重新起播，页面也没销毁），且没被同类的下一次开工 /
   /// [VideoEpisodeSlot.cancelTask] 取代。
-  @override
   bool get isCurrent =>
       (kind.survivesReload ? _session.isEpisodeCurrent : _session.isCurrent) &&
       identical(_session._tasksOf(kind)[kind], this);
@@ -591,11 +703,10 @@ class VideoEpisodeSlot {
   VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) =>
       current.beginTask(kind);
 
-  /// [kind] 这类任务在当前一程里有效的那一次（跟着已经开工的那一次往下做，不另开一次）；
-  /// 还没开过工就发一张，之后的 [beginTask] / [cancelTask] / 换集同样能作废它。
+  /// 用户在当前这一集的 [line] 上开工一次选择，见 [VideoTrackChoice]。
   @currentSessionDerived
-  VideoEpisodeTask currentTask(VideoEpisodeTaskKind kind) =>
-      _current?._tasksOf(kind)[kind] ?? beginTask(kind);
+  VideoTrackChoice chooseTrack(VideoTrackLine line) =>
+      current.chooseTrack(line);
 
   /// 作废 [kind] 这类任务在途的那一次，不开新的。
   void cancelTask(VideoEpisodeTaskKind kind) =>
@@ -629,6 +740,7 @@ class VideoEpisodeSlot {
         previous.close(positionMs: exit.positionMs, flush: exit.flush),
       );
     }
+    previous?.state.endStreamSwap(opened: false);
     return _current = VideoEpisodeSession._(
       this,
       identity,
@@ -639,11 +751,13 @@ class VideoEpisodeSlot {
     );
   }
 
-  /// 同一集内换了内容（光盘换标题）：旧一程的在途任务（含各类任务票）作废，身份与
-  /// 本集状态留着。
+  /// 同一集内换了内容（光盘换标题）：旧一程的在途任务（含各类任务票、选轨票）作废，身份与
+  /// 本集状态留着。在途的换流属于旧内容，与 [open] / [close] 一样以「没打开」收尾：发起它的
+  /// 那次载入已不是当前，不会再有人收。
   @currentSessionDerived
   VideoEpisodeSession renew() {
     final VideoEpisodeSession previous = current;
+    previous.state.endStreamSwap(opened: false);
     return _current = VideoEpisodeSession._(
       this,
       previous.identity,
@@ -676,6 +790,7 @@ class VideoEpisodeSlot {
 
   /// 页面销毁：没有哪一程还是当前的，各类在途任务也全部作废。
   void close() {
+    _current?.state.endStreamSwap(opened: false);
     _current = null;
   }
 }

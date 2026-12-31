@@ -5800,6 +5800,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _secondaryDelayMs = null;
       await _applyLoad(
         session: session,
+        restores: session.restoreTracks(),
         videoPath: rootRegistry.tryResolveNullable(row.videoPath),
         cues: const <AudioCue>[],
         title: row.title,
@@ -5856,6 +5857,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!mounted || !session.isCurrent) return;
     await _applyLoad(
       session: session,
+      restores: session.restoreTracks(),
       videoPath: null,
       mediaUri: source.nativeDevice,
       cues: const <AudioCue>[],
@@ -6020,6 +6022,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       exit: exit,
       sameEpisode: sameEpisode,
     );
+    // 起播恢复的身份与这一集同一刻定下：下面每个 await 期间用户都可能已改选 / 关掉。
+    final VideoTrackRestores restores = session.restoreTracks();
+    if (_controller != null) session.state.beginStreamSwap();
     // 逐条播放设置在表里（`video_playback_settings`，读是异步的）：先开这一程再读，读回
     // 来时这一程已被更晚的换集取代就整份丢弃——快速连切时较早那集的设置晚回来，不会盖到
     // 当前集上。
@@ -6047,13 +6052,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!mounted || !session.isCurrent) return;
     if (remote.isCollection) {
       _delayMs = delayMs!;
-      _currentAudioTrackId = audioTrackId;
+      if (restores.audio.isCurrent) _currentAudioTrackId = audioTrackId;
     }
-    _currentSecondarySubtitleSource = secondarySource;
+    if (!restores.secondary.yieldsToUser) {
+      // 用户已开工还没占槽：上一集的选择也不再算数。
+      _currentSecondarySubtitleSource = restores.secondary.isCurrent
+          ? secondarySource
+          : null;
+    }
     _secondaryDelayMs = secondaryDelayMs;
     await _loadRemoteStream(
       remote,
       session,
+      restores: restores,
       startIntent: startIntent,
       initialPositionMsOverride: initialPositionMsOverride,
     );
@@ -6065,9 +6076,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// [silentRecovery] 为 true 时用于同一集断流兜底热恢复：不亮居中换集遮罩、复用
   /// 当前已加载的字幕（免重复下载/解析）、保留页面焦点与弹幕等状态，尽量无感续播。
+  ///
+  /// [restores] 是这次载入的起播恢复票（换集时与这一集同一刻领）；同一集带遮罩的重载不给，
+  /// 在这里领；无感热恢复不恢复字幕，用不到。
   Future<void> _loadRemoteStream(
     RemoteVideoPlaybackBackend remote,
     VideoEpisodeSession seq, {
+    VideoTrackRestores? restores,
     required EpisodeStartIntent startIntent,
     int? initialPositionMsOverride,
     bool silentRecovery = false,
@@ -6093,6 +6108,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoPlayerController? existingController = _controller;
     final bool reuseCurrentSubtitles =
         silentRecovery && existingController != null;
+    final VideoTrackRestores? restoring = reuseCurrentSubtitles
+        ? null
+        : restores ?? seq.restoreTracks();
     // BUG-3490：卡片片段回看直接串流，不再要求先下载。协商流地址本身（互联
     // `/streamurl`、Jellyfin / Emby `PlaybackInfo`、Plex part URL）不改服务器进度；
     // 会改进度的起播 / 心跳 / 暂停 / 停止上报全部经 [_remoteReportGate]，回看中一律
@@ -6191,9 +6209,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           urls.sourceRequiresDolbyVisionReshape;
       String? externalSub;
       List<AudioCue> cues = const <AudioCue>[];
-      // 内嵌轨重放成功时的持久化编码（`embedded:<n>`）——_applyLoad 会把
-      // _currentSubtitleSource 设成外挂文件路径（下载的临时抽取产物），须在其后
-      // 改回本编码，否则字幕菜单的内嵌轨行高亮不上、再选一次还会重复下载。
+      // 内嵌轨 / host 外挂重放成功时的持久化编码（`embedded:<n>` 等）：选择态写它而不是
+      // 外挂文件路径（下载的临时抽取产物），否则字幕菜单的那一行高亮不上、再选一次还会
+      // 重复下载。
       String? restoredPrimarySource;
       // BUG-2590：上次是服务器抽不出、走了 libmpv 回落的内嵌轨——起播后仍按同一
       // 序号交给 libmpv（mpv 轨表要等 load 后才有，故记下来在 _applyLoad 之后做）。
@@ -6212,14 +6230,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // / 抽取，也不在这里拍快照——恢复要好几秒，期间用户换 / 关字幕以他的为准。libmpv
         // 解码 / 绘制的轨在新流打开后按那一刻的选择重绑（[_rebindPlayerPrimarySubtitle]）。
       } else {
-        seq.state.playerBoundPrimarySource = null;
         // 优先恢复用户上次为该远端集手选的字幕：远端视频无本地 DB 行，字幕只进内存、退出即丢
         // （用户报「下载字幕没持久化退出影片就没了」的根因）。选择按 <bookUid>#ep 记忆在 prefs
         // （上面的 [persistedSub]），这里在落回 host 默认字幕之前重放。
         // BUG-5464：远端合集里这一成员自己没选过字幕时，按描述沿用兄弟成员最近一次的选择
         // （[_inheritedRemoteSubtitleSource]）——优先级：本成员自己的选择 > 沿用 > 下面的
         // 语言偏好 / 服务器默认。沿用来的编码与重放走同一条路径，但和起播默认挑选一样
-        // **不持久化**（persistedSub 仍为 null，libmpv 回落 / 图形轨都按它判不记）。
+        // **不持久化**（起播恢复一律不写记忆）。
         final String? inheritedSub = persistedSub == null && remote.isCollection
             ? await _inheritedRemoteSubtitleSource(
                 info,
@@ -6256,7 +6273,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         if (startupSub != null) {
           if (startupRef is SubtitleTrackOff) {
             // 上次显式关闭 → 保持关闭，不加载 host 默认字幕（尊重用户选择）。
-            _currentSubtitleSource = null;
             subtitleResolved = true;
           } else if (startupRef is SubtitleTrackHostSidecar) {
             // 上次选的是互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名
@@ -6413,10 +6429,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // 外挂字幕（不写 _episode.remoteSubtitlePath）也不是内嵌轨枚举（_episode.remoteEmbeddedSubtitleTracks
           // 空），故远端字幕菜单原来渲染不出它、_currentSubtitleSource 留 null 让「关闭」被
           // 误显选中、用户选不回来。用非空合成源哨兵 [_kYoutubeCaptionsSource] 标识它，让菜单
-          // 渲染并高亮「YouTube 字幕」行、「关闭」不再被误选。_applyLoad 内 externalSubtitlePath
-          // ==null 时保留 _currentSubtitleSource（见其 setState），故此处赋值在 load 后仍生效；
+          // 渲染并高亮「YouTube 字幕」行、「关闭」不再被误选。选择态由 _applyLoad 随恢复一起写；
           // 关闭走既有 _clearRemoteSubtitle（置 null）。
-          _currentSubtitleSource = _kYoutubeCaptionsSource;
+          restoredPrimarySource = _kYoutubeCaptionsSource;
         } else if (backendDefaultPlan ==
             RemoteBackendDefaultSubtitlePlan.apply) {
           // TODO-1213：进入「正在下载字幕…」阶段（host 若回调 onProgress 则显确定性进度）。
@@ -6465,9 +6480,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       seq.state.separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(
         urls,
       );
+      if (restoring != null && !restoring.primary.yieldsToUser) {
+        // 槽里不是用户这一集里选的：选择态从这次恢复的结果写起，不留上一集 / 上一版本的。
+        seq.state.playerBoundPrimarySource = null;
+        _currentSubtitleSource = null;
+      }
       await _separatedAudio.runLoad<void>(
         () => _applyLoad(
           session: seq,
+          restores: restoring,
+          restoredSubtitleSource: restoredPrimarySource,
           videoPath: null,
           mediaUri: quality.mediaUri ?? urls.streamUrl,
           quality: quality,
@@ -6506,12 +6528,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 以下都是「本程这一集」的收尾写入：载入途中用户又换了集（seq 前进），新的一程
       // 已接管字幕选择态与制卡源，作废的这一程不得再写（BUG-4997）。
       if (!seq.isCurrent || !mounted) return;
-      if (restoredPrimarySource != null) {
-        // 内嵌轨重放：把选择态改回 `embedded:<n>` 编码（见 restoredPrimarySource doc）。
-        setState(() => _currentSubtitleSource = restoredPrimarySource);
-      }
       final VideoPlayerController? loadedController = _controller;
       if (playerRenderedTrack != null &&
+          restoring != null &&
+          restoring.primary.isCurrent &&
           loadedController != null &&
           seq.isCurrent &&
           mounted &&
@@ -6524,19 +6544,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               ? _showRemoteEmbeddedTrackViaPlayer(
                   loadedController,
                   playerRenderedTrack,
+                  ticket: restoring.primary,
                   source: _remoteEmbeddedSubtitleSource(playerRenderedTrack),
                   label: _remoteEmbeddedSubtitleLabel(playerRenderedTrack),
-                  // 起播自动挑中的轨（wCQIR4Pvz9）走 libmpv 回落时同样不持久化。
-                  remember: persistedSub != null,
                 )
               : _showRemoteGraphicTrackViaPlayer(
                   remote.subtitleSources,
                   loadedController,
                   playerRenderedTrack,
+                  ticket: restoring.primary,
                   source: _remoteEmbeddedSubtitleSource(playerRenderedTrack),
                   label: _remoteEmbeddedSubtitleLabel(playerRenderedTrack),
-                  // 沿用兄弟成员来的图形轨（BUG-5464）不写回本成员。
-                  remember: persistedSub != null,
                 ),
         );
       }
@@ -6628,10 +6646,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     setState(() {});
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;
-    final bool userChoseSubtitle =
-        _currentSubtitleSource != null || seq.state.remoteSubtitleUserDismissed;
+    bool stillUnset() =>
+        seq.isCurrent &&
+        _currentSubtitleSource == null &&
+        !seq.trackHeldByUser(VideoTrackLine.primarySubtitle) &&
+        !seq.state.remoteSubtitleUserDismissed;
     // 用户已选别的字幕 / 关字幕：只填列表（可再选），不覆盖选择。
-    if (userChoseSubtitle) return;
+    if (!stillUnset()) return;
     // 默认自动应用最佳轨（等价「字幕默认可见」）：懒下载其 cue → overlay。
     final YoutubeCaptionTrack? best = pickBestYoutubeCaptionTrack(
       tracks,
@@ -6642,10 +6663,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       controller,
       best,
       // 正文下载期间用户自己选了字幕 / 关了字幕，或换了流：不再自动应用。
-      autoStillWanted: () =>
-          seq.isCurrent &&
-          _currentSubtitleSource == null &&
-          !seq.state.remoteSubtitleUserDismissed,
+      autoStillWanted: stillUnset,
     );
   }
 
@@ -7502,6 +7520,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!session.isCurrent) return;
     await _applyLoad(
       session: session,
+      restores: session.restoreTracks(),
       videoPath: paths.videoPath,
       cues: cues,
       title: row.title,
@@ -7856,6 +7875,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 这次载入属于哪一程起播：起播入口传自己开的那一程（[VideoEpisodeSlot.open]），
     // 同一集内的重载（切画质档 / 回退线路）传当前一程。
     required VideoEpisodeSession session,
+    // 这次载入的起播恢复票：[cues] / [externalSubtitlePath] / [renderGraphicStreamIndex]、
+    // 控制器自动挑的轨、副字幕恢复都凭它。[preserveSubtitles] 时不恢复，为 null。
+    required VideoTrackRestores? restores,
     required String? videoPath,
     String? mediaUri,
     required List<AudioCue> cues,
@@ -7863,6 +7885,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required int initialPositionMs,
     required EpisodeStartIntent startIntent,
     String? externalSubtitlePath,
+    // 恢复的主字幕的选择态编码；null = 就是 [externalSubtitlePath]。
+    String? restoredSubtitleSource,
     int? renderGraphicStreamIndex,
     // TODO-1280：YouTube 分离流的 audio-only 流 URL，透传给 controller.load 在 seek/play 之前
     // 外挂（null=无分离音轨）。
@@ -7887,6 +7911,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     assert(
       !preserveSubtitles || (externalSubtitlePath == null && cues.isEmpty),
       'preserveSubtitles keeps the loaded subtitle; there is none to apply',
+    );
+    assert(
+      preserveSubtitles == (restores == null),
+      'a load either restores subtitles under its tickets or keeps the loaded',
     );
     if (_controller != null) session.state.beginStreamSwap();
     // 流式原盘会话的盘源（见 [VideoPlayerController.load] 的同名参数）：流式原盘才有。
@@ -8005,7 +8033,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // controller.load 并行，load 之后再按结果调轴（video-20：原先在 load 之后串行读）。
     final _SubtitleAlignmentCheck alignmentCheck =
         _startPrimarySubtitleAlignmentCheck(
-          externalSubtitlePath ?? _currentSubtitleSource,
+          (restores?.primary.yieldsToUser ?? false
+                  ? null
+                  : externalSubtitlePath) ??
+              _currentSubtitleSource,
         );
     final VideoMpvConfig mpvConfig = VideoMpvConfig.decode(
       appModel.prefsRepo.videoMpvConfig,
@@ -8049,6 +8080,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     };
     controller.onEmbeddedSubtitleAutoLoadPending =
         _handleEmbeddedSubtitleAutoLoadPending;
+    controller.onEmbeddedSubtitleAutoLoadLive =
+        _handleEmbeddedSubtitleAutoLoadLive;
     // TODO-1213：进入「正在缓冲…」阶段——网络流 controller.load 内部连接 + 缓冲最久，
     // 页级 spinner 期间显阶段文案而非裸转圈。纯 UI 状态，不改 load 时序。
     _setLoadingPhase(_VideoLoadPhase.buffering);
@@ -8059,7 +8092,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final LoadedVideoQuality? loadedQuality = session.state.markQualityLoaded();
     controller.onPositionWrite = _positionWriterFor(session, loadedQuality);
     final bool wasSecondaryPlayerDecoded =
-        preserveSubtitles &&
         controller.isSecondaryPlayerDecodedTextSubtitleActive;
     final String? secondarySourceAtLoad = _currentSecondarySubtitleSource;
     try {
@@ -8090,12 +8122,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         remoteDiscTitle: remoteDiscTitle,
         remoteDisc: remoteDisc,
         verifiedBlurayJavaHome: verifiedBlurayJavaHome,
-        onEmbeddedSubtitleAutoLoad: _handleEmbeddedSubtitleAutoLoad,
+        onEmbeddedSubtitleAutoLoad:
+            (DefaultEmbeddedSubtitleLoadResult result) =>
+                _handleEmbeddedSubtitleAutoLoad(result, restores: restores),
         preferredSubtitleLanguages: parseSubtitleLanguagePreferences(
           appModel.prefsRepo.videoSubtitlePreferredLanguages,
         ),
         subtitleLanguageTag: _subtitleLanguageTag,
         preserveSubtitlesForSameMedia: preserveSubtitles,
+        subtitleRestore: restores == null
+            ? null
+            : (primary: restores.primary, secondary: restores.secondary),
       );
     } on Exception catch (e, stack) {
       debugPrint('[VideoFushiPage] video load failed: $e\n$stack');
@@ -8203,7 +8240,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 哨兵，TODO-818）都按原样写进 _currentSubtitleSource 供菜单高亮。内嵌自动加载
       // （externalSubtitlePath==null）时当前选中由 _currentSubtitleSource 保留（菜单
       // 切换时再写）。
-      _currentSubtitleSource = externalSubtitlePath ?? _currentSubtitleSource;
+      // 只在槽里仍是这次恢复的字幕时写：载入途中用户的选择占了槽，选择态已是他的。
+      if (restores?.primary.holds ?? false) {
+        _currentSubtitleSource =
+            restoredSubtitleSource ??
+            externalSubtitlePath ??
+            _currentSubtitleSource;
+      }
       // 载入链上的对齐检查都已起跑：交还给读盘口径，之后的检查（对齐写盘、换源）
       // 不再沿用本次载入读到的字节。
       _loadAlignmentHint = null;
@@ -8218,7 +8261,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
     });
     session.state.endStreamSwap(opened: true);
-    if (preserveSubtitles) {
+    if (restores?.primary.yieldsToUser ?? true) {
+      // 槽里的字幕（保留下来的，或用户在载入途中选的）跨过了这次换流：libmpv 的轨要接回。
       unawaited(_rebindPlayerPrimarySubtitle(controller, session));
     }
     _registerVideoRemote(controller);
@@ -8299,10 +8343,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _ensureWatchTracker(controller, title);
     _playAfterSourceReviewIfReady();
     unawaited(_restoreAudioTrack(controller));
+    final VideoTrackRestore? secondaryRestore = restores?.secondary;
+    if (secondaryRestore != null &&
+        !secondaryRestore.isCurrent &&
+        !secondaryRestore.yieldsToUser) {
+      // 用户已在副字幕上开工、还没占槽：记住的那条不再恢复，不能还标着它。
+      _rebuild(() => _currentSecondarySubtitleSource = null);
+    }
     if (widget.initialRemoteFavorite != null &&
         !_initialRemoteFavoriteApplied) {
       _initialRemoteFavoriteApplied = true;
-      await _restoreSecondarySubtitle(controller, session);
+      await _restoreSecondarySubtitle(
+        controller,
+        session,
+        restore: secondaryRestore,
+      );
       if (mounted) {
         try {
           await _openRemoteVideoFavorite(widget.initialRemoteFavorite!);
@@ -8325,12 +8380,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           );
         }
       }
-    } else if (!preserveSubtitles) {
-      unawaited(_restoreOrDefaultSecondarySubtitle(controller, session));
+    } else if (secondaryRestore != null && !secondaryRestore.yieldsToUser) {
+      unawaited(
+        _restoreOrDefaultSecondarySubtitle(
+          controller,
+          session,
+          restore: secondaryRestore,
+        ),
+      );
     } else if (wasSecondaryPlayerDecoded ||
         _currentSecondarySubtitleSource != secondarySourceAtLoad) {
       // 副字幕留在控制器里；libmpv 解码的那条、以及载入途中用户改选的，按此刻的选择接回。
-      unawaited(_restoreSecondarySubtitle(controller, session));
+      unawaited(_restoreSecondarySubtitle(controller, session, restore: null));
     }
   }
 
@@ -8339,9 +8400,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （反馈 Fz9HXThdSW）。
   Future<void> _restoreOrDefaultSecondarySubtitle(
     VideoPlayerController controller,
-    VideoEpisodeSession session,
-  ) async {
-    await _restoreSecondarySubtitle(controller, session);
+    VideoEpisodeSession session, {
+    required VideoTrackRestore restore,
+  }) async {
+    await _restoreSecondarySubtitle(controller, session, restore: restore);
     if (!session.isCurrent) return;
     final String? primary = _currentSubtitleSource;
     final SubtitleTrackRef? primaryRef = SubtitleTrackRef.parse(primary);
@@ -8353,6 +8415,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     await _applyDefaultSecondarySubtitle(
       controller,
       session: session,
+      restore: restore,
       primarySource: primary,
     );
   }
@@ -8368,6 +8431,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _applyDefaultSecondarySubtitle(
     VideoPlayerController controller, {
     required VideoEpisodeSession session,
+    required VideoTrackRestore restore,
     required String primarySource,
     List<SubtitleSource>? sources,
   }) async {
@@ -8386,6 +8450,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bool current() =>
         mounted &&
         session.isCurrent &&
+        restore.isCurrent &&
         bookUid == _activeBookUid &&
         identical(_controller, controller) &&
         _currentSecondarySubtitleSource == null &&
@@ -8411,6 +8476,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
     if (!current() || result.isFailure || result.cues.isEmpty) return;
     controller.setSecondaryCues(result.cues);
+    restore.land();
     _rebuild(() => _currentSecondarySubtitleSource = pick.toPersistedValue());
   }
 
@@ -8910,9 +8976,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (mounted) nav.pop();
   }
 
-  /// 自动加载挑中的内封文本轨要整轨抽取：显示「正在读取完整字幕」+ 取消入口，并把它
-  /// 标成当前字幕源（播放器此刻已解码这条轨顶着显示，见
-  /// [VideoPlayerController.beginEmbeddedTextBridge]）。
+  /// 自动加载挑中的内封文本轨要整轨抽取：显示「正在读取完整字幕」+ 取消入口。
   void _handleEmbeddedSubtitleAutoLoadPending(SubtitleSource source) {
     final String? videoPath = _currentVideoPath;
     if (!mounted || videoPath == null) return;
@@ -8922,13 +8986,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         videoPath: videoPath,
         selectSeq: null,
       );
-      _currentSubtitleSource = source.toPersistedValue();
     });
   }
 
+  /// 自动挑的那条轨已由播放器解码顶着显示
+  /// （[VideoPlayerController.beginEmbeddedTextBridge]）：这才标成当前字幕源。提前标的话，
+  /// 用户在等轨表时改选、那次又失败，菜单会高亮一条从没显示过的字幕。
+  void _handleEmbeddedSubtitleAutoLoadLive(SubtitleSource source) {
+    if (!mounted) return;
+    _rebuild(() => _currentSubtitleSource = source.toPersistedValue());
+  }
+
   void _handleEmbeddedSubtitleAutoLoad(
-    DefaultEmbeddedSubtitleLoadResult result,
-  ) {
+    DefaultEmbeddedSubtitleLoadResult result, {
+    required VideoTrackRestores? restores,
+  }) {
     if (!mounted) return;
     // 自动加载的读取状态到此结束（用户手选的那份 selectSeq 非 null，不归这里清）。
     if (_primaryEmbeddedFullLoad?.selectSeq == null &&
@@ -8940,13 +9012,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (source != null) {
         setState(() => _currentSubtitleSource = source.toPersistedValue());
         final VideoPlayerController? controller = _controller;
-        if (controller != null) {
-          // 控制器自动挑轨的回调（同步）：默认副字幕属于此刻这一程。
-          final VideoEpisodeSession session = _episodeSlot.current;
+        if (controller != null && restores != null) {
+          // 默认副字幕与这次自动挑轨同属一次载入，凭同一次的恢复票。
           unawaited(
             _applyDefaultSecondarySubtitle(
               controller,
-              session: session,
+              session: restores.secondary.session,
+              restore: restores.secondary,
               primarySource: source.toPersistedValue(),
             ),
           );
@@ -8970,7 +9042,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     final String? pending = result.source?.toPersistedValue();
     if (pending != null && _currentSubtitleSource == pending) {
-      // 读取期间标成了当前源、但播放器也没能解码它：撤回标记，菜单不谎报。
+      // 起播前按记住的选择标着它，但播放器也没能解码它：撤回标记，菜单不谎报。
       _rebuild(() => _currentSubtitleSource = null);
     }
     _showOsd(

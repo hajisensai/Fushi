@@ -977,6 +977,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   Future<void> _pickDiscAudioTrack(VideoPlayerController controller) async {
     final List<AudioTrack> tracks = _discAudioTracks(controller);
     if (tracks.isEmpty) return;
+    // 列出来的是这个标题的轨：弹窗期间换了标题，选中的就不再对得上。
+    final VideoEpisodeSession session = _episodeSlot.current;
     final String? current = controller.activeAudioTrackId;
     final AudioTrack? picked = await _focusOwnership.guardOverlay(
       () => showFushiChoiceDialog<AudioTrack>(
@@ -995,11 +997,16 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         ],
       ),
     );
-    if (picked == null || !mounted || !identical(_controller, controller)) {
+    if (picked == null ||
+        !mounted ||
+        !session.isEpisodeCurrent ||
+        !identical(_controller, controller)) {
       return;
     }
+    final VideoTrackChoice choice = session.chooseTrack(VideoTrackLine.audio)
+      ..land();
     await controller.selectAudioTrack(picked);
-    if (!mounted) return;
+    if (!mounted || !choice.holds) return;
     _showOsd(
       t.video_audio_track_switched(
         label: _trackLabel(picked.title, picked.language, picked.id),
@@ -1010,6 +1017,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   /// 栏内选字幕：原盘字幕轨或关闭。规则同 [_pickDiscAudioTrack]。
   Future<void> _pickDiscSubtitleTrack(VideoPlayerController controller) async {
     final List<SubtitleTrack> tracks = _discSubtitleTracks(controller);
+    final VideoEpisodeSession session = _episodeSlot.current;
     final int? current = controller.activeSubtitleStreamIndex;
     // -1 = 关闭字幕；其余为 streamIndex。
     final int? picked = await _focusOwnership.guardOverlay(
@@ -1031,18 +1039,22 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         ],
       ),
     );
-    if (picked == null || !mounted || !identical(_controller, controller)) {
+    if (picked == null ||
+        !mounted ||
+        !session.isEpisodeCurrent ||
+        !identical(_controller, controller)) {
       return;
     }
+    final VideoTrackChoice choice = session.chooseTrack(
+      VideoTrackLine.primarySubtitle,
+    );
     if (picked < 0) {
-      _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
+      choice.land();
       await controller.selectSubtitleTrack(SubtitleTrack.no());
     } else {
       await controller.selectEmbeddedGraphicTrack(
         picked,
-        pick: SubtitleTrackPick.chosen(
-          _episodeSlot.beginTask(VideoEpisodeTaskKind.primarySubtitleSelect),
-        ),
+        pick: SubtitleTrackPick.ticketed(choice),
       );
     }
   }

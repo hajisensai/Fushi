@@ -880,20 +880,26 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _forgetDeletedSubtitleSelection(
     VideoPlayerController controller,
   ) async {
-    final VideoEpisodeSession session = _episodeSlot.current;
-    _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
-    if (_primaryEmbeddedFullLoad != null) {
-      _rebuild(() => _primaryEmbeddedFullLoad = null);
-    }
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
+    );
     controller.claimDiscTrackOwnership();
     controller.setCues(const <AudioCue>[]);
-    await controller.selectSubtitleTrack(SubtitleTrack.no());
+    choice.land();
+    _rebuild(() {
+      _primaryEmbeddedFullLoad = null;
+      _currentSubtitleSource = null;
+    });
     // BUG-3490：这是清理不是偏好——卡片片段回看中照样立即执行；回看中暂存的主字幕
     // 选择正指向这份已删文件，一并作废，继续观看时不能再把它补存回去。
+    // 落库在等原生之前就开始：等的时候退页也要清掉，另选了一条则由它随后写的为准。
     _reviewDeferredChoiceWrites.discard(_ReviewChoiceKind.primarySubtitle);
-    await _subtitleStore.savePrimary(_progressKeyOf(session), null);
-    if (!mounted) return;
-    _rebuild(() => _currentSubtitleSource = null);
+    final Future<void> saved = _subtitleStore.savePrimary(
+      _progressKeyOf(choice.session),
+      null,
+    );
+    await controller.selectSubtitleTrack(SubtitleTrack.no());
+    await saved;
   }
 
   /// 弹「字幕源」菜单：枚举当前视频的全部字幕源（内嵌轨 + 同目录外挂文件）+
@@ -1198,8 +1204,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     RemoteVideoSidecarSubtitle sidecar, {
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
     );
     final File? subtitle = await _fetchRemoteHostSidecarSubtitle(
       sources,
@@ -1222,8 +1228,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     RemoteVideoSidecarSubtitle sidecar,
   ) async {
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
     );
     final File? subtitle = await _fetchRemoteHostSidecarSubtitle(
       sources,
@@ -1339,8 +1345,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? videoPath = _currentVideoPath;
     if (videoPath == null) return false;
     // 本次选择的世代：内封整轨抽取很慢、期间菜单不锁，结束时用户已另选就作废。
-    final VideoEpisodeTask selectSeq = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    final VideoTrackChoice selectSeq = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
     );
     bool stillChosen() => current() && selectSeq.isCurrent;
     if (_secondaryEmbeddedFullLoad != null) {
@@ -1397,12 +1403,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final List<AudioCue> cues = result.cues;
     controller.claimDiscTrackOwnership();
     controller.setSecondaryCues(cues);
+    selectSeq.land();
     final String persisted = source.toPersistedValue();
+    _rebuild(() => _currentSecondarySubtitleSource = persisted);
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。值与戳同行写进逐条播放设置：
     // 本机播放与互联 LWW 读的是同一份，对端能跟随本机选择。
     await _saveSecondarySubtitle(key, SubtitleTrackRef.parse(persisted));
-    if (!current()) return false;
-    _rebuild(() => _currentSecondarySubtitleSource = persisted);
+    if (!current() || !selectSeq.holds) return false;
     _showOsd(t.video_subtitle_switched(label: source.label));
     return true;
   }
@@ -1413,29 +1420,22 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
   ) async {
     if (_discLearningBlocked) return;
-    // 在途的内封副字幕读取作废（结束时不再挂上来）。
-    _episodeSlot.cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect);
-    if (_secondaryEmbeddedFullLoad != null) {
-      _rebuild(() => _secondaryEmbeddedFullLoad = null);
-    }
-    final String bookUid = _activeBookUid;
-    final VideoEpisodeSession generation = _episodeSlot.current;
-    final EpisodeProgressKey key = _progressKeyOf(generation);
-    bool current() =>
-        mounted &&
-        generation.isEpisodeCurrent &&
-        bookUid == _activeBookUid &&
-        identical(_controller, controller);
-
+    // 在途的内封副字幕读取随开工作废（结束时不再挂上来）。
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
+    );
     controller.claimDiscTrackOwnership();
     controller.clearSecondaryCues();
+    choice.land();
+    _rebuild(() {
+      _secondaryEmbeddedFullLoad = null;
+      _currentSecondarySubtitleSource = const SubtitleTrackOff().persisted;
+    });
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。显式关闭同样带戳写，跨设备传播
     // （off 哨兵原样入通道）。
-    await _saveSecondarySubtitle(key, const SubtitleTrackOff());
-    if (!current()) return;
-    _rebuild(
-      () =>
-          _currentSecondarySubtitleSource = const SubtitleTrackOff().persisted,
+    await _saveSecondarySubtitle(
+      _progressKeyOf(choice.session),
+      const SubtitleTrackOff(),
     );
   }
 
@@ -1448,11 +1448,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 再 [loadCuesForSource] 抽 cue → [VideoPlayerController.setSecondaryCues]。
   /// null=无偏好 / `off:`=显式关闭 都不加载，保持无副字幕。空 cue（图形轨 / 抽取失败 /
   /// 坏文件）静默跳过（不弹失败——恢复是后台行为，不打扰用户）。
+  ///
+  /// [restore] 是这次载入的恢复票；换流后把此刻选着的那条接回去时没有票，给 null。
   Future<void> _restoreSecondarySubtitle(
     VideoPlayerController controller,
-    VideoEpisodeSession generation,
-  ) async {
+    VideoEpisodeSession generation, {
+    required VideoTrackRestore? restore,
+  }) async {
     if (controller.isBlurayNavigationSession) return;
+    if (restore != null && !restore.isCurrent) return;
     final String? persisted = _currentSecondarySubtitleSource;
     final SubtitleTrackRef? ref = SubtitleTrackRef.parse(persisted);
     if (ref is SubtitleTrackOff) {
@@ -1468,8 +1472,31 @@ extension _VideoSubtitle on _VideoFushiPageState {
       generation,
       persisted: persisted,
       ref: ref,
+      restore: restore,
     );
   }
+
+  /// 副字幕恢复 / 接回的让位：[restore] 见 [_restoreSecondarySubtitle]。
+  SubtitleTrackPick _secondaryRestorePick(
+    String persisted,
+    VideoTrackRestore? restore,
+  ) => restore != null
+      ? SubtitleTrackPick.ticketed(restore)
+      : SubtitleTrackPick.background(
+          stillSelected: () => _currentSecondarySubtitleSource == persisted,
+        );
+
+  bool _secondaryRestoreWanted(
+    VideoPlayerController controller,
+    VideoEpisodeSession generation,
+    String persisted,
+    VideoTrackRestore? restore,
+  ) =>
+      mounted &&
+      identical(_controller, controller) &&
+      generation.isEpisodeCurrent &&
+      (restore?.isCurrent ?? true) &&
+      _currentSecondarySubtitleSource == persisted;
 
   /// 本机库书 / 原盘会话 / 网页档的副字幕恢复（[_LibrarySubtitleRoute.restoreSecondary]）。
   Future<void> _restoreLibrarySecondarySubtitle(
@@ -1477,6 +1504,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoEpisodeSession generation, {
     required String persisted,
     required SubtitleTrackRef ref,
+    required VideoTrackRestore? restore,
   }) async {
     final String bookUid = _activeBookUid;
     final String? videoPath = _currentVideoPath;
@@ -1519,12 +1547,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       bookUid,
       cancel: _embeddedSubtitleExtractCancelFor(videoPath),
     );
-    if (!mounted || _controller != controller || !generation.isEpisodeCurrent) {
+    if (cues.isEmpty ||
+        !_secondaryRestoreWanted(controller, generation, persisted, restore)) {
       return;
     }
-    if (_currentSecondarySubtitleSource != persisted) return; // 期间用户改选了。
-    if (cues.isEmpty) return;
     controller.setSecondaryCues(cues);
+    restore?.land();
   }
 
   /// 视频内嵌字体加载（对齐 mpv/libass 的 attachment 字体）：本地视频 + 开「尊重 .ass
@@ -2067,6 +2095,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoSubtitleFolder folder,
     String videoPath,
   ) async {
+    // 先领票再扫目录：途中用户改选 / 关字幕，以他后来的为准。
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
+    );
     final SubtitleDirectoryMatch? match = await _matchSubtitleFolder(
       folder,
       videoPath,
@@ -2091,7 +2123,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       externalPath: path,
       label: name,
     );
-    await _selectSubtitleSource(controller, source);
+    await _selectSubtitleSource(controller, source, choice: choice);
     if (!mounted) return;
     _registerImportedSubtitleSource(path);
   }
@@ -2175,8 +2207,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return false;
     }
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
     );
     // 复制到 video_subtitles/ 持久目录再应用：远端选择按文件路径持久化（见
     // _applyRemoteSubtitle），见 [_copyImportedSubtitleIntoLibrary]。
@@ -2306,16 +2338,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<bool> _applyRemoteSubtitle(
     VideoPlayerController controller,
     String path, {
-    VideoEpisodeTask? choice,
+    VideoTrackChoice? choice,
     List<AudioCue>? importedCues,
     String? selectedSource,
     String? label,
     Future<bool> Function()? onEmptyCues,
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
-    final VideoEpisodeTask selection =
-        choice ??
-        _episodeSlot.beginTask(VideoEpisodeTaskKind.primarySubtitleSelect);
+    final VideoTrackChoice selection =
+        choice ?? _episodeSlot.chooseTrack(VideoTrackLine.primarySubtitle);
     final VideoEpisodeSession loadSeq = selection.session;
     final String displayLabel = label ?? p.basename(path);
     _showSubtitleLoadingOverlay(origin: origin);
@@ -2345,17 +2376,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.claimDiscTrackOwnership();
     controller.setCues(cues);
     final String source = selectedSource ?? path;
-    // 选择先落定再等原生：正在进行的换流重绑据它让位（[_rebindPlayerPrimarySubtitle]）。
+    // 占槽、选择态、记忆同一刻落定，再等原生：正在进行的换流重绑据它让位
+    // （[_rebindPlayerPrimarySubtitle]），原生往返途中另选 / 换集也不会漏记或记错。
+    selection.land();
     loadSeq.state.playerBoundPrimarySource = null;
     _rebuild(() => _currentSubtitleSource = source);
-    await controller.selectSubtitleTrack(SubtitleTrack.no());
-    // 已经换上了：只有别的选择**落定**了才让位（还在下载的那次可能失败，不能因此漏记）。
-    if (!mounted ||
-        !identical(_controller, controller) ||
-        !loadSeq.isEpisodeCurrent ||
-        _currentSubtitleSource != source) {
-      return false;
-    }
     // 持久化用户为该集的字幕选择（根因修复：远端字幕原本只进内存、退出即丢；远端原盘
     // 会话的 title 没有可记忆的集身份，它的存取策略只在内存）。本地已下载/导入的字幕文件
     // 路径（Jimaku 落 video_subtitles/、导入亦复制到该目录）可在重进时按路径重放；
@@ -2366,6 +2391,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       _progressKeyOf(loadSeq),
       SubtitleTrackRef.parse(source),
     );
+    await controller.selectSubtitleTrack(SubtitleTrack.no());
+    if (!mounted || !identical(_controller, controller) || !selection.holds) {
+      return false;
+    }
     _showOsd(t.video_subtitle_switched(label: displayLabel));
     return true;
   }
@@ -2404,8 +2433,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     RemoteVideoEmbeddedSubtitleTrack track, {
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
     );
     final VideoEpisodeSession session = choice.session;
     if (!track.isText) {
@@ -2414,6 +2443,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         sources,
         controller,
         track,
+        ticket: choice,
         source: _remoteEmbeddedSubtitleSource(track),
         label: _remoteEmbeddedSubtitleLabel(track),
       );
@@ -2449,6 +2479,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final bool shown = await _showRemoteEmbeddedTrackViaPlayer(
         controller,
         track,
+        ticket: choice,
         source: source,
         label: label,
       );
@@ -2474,6 +2505,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           ? () => _showRemoteEmbeddedTrackViaPlayer(
               controller,
               track.copyWith(url: subtitle.path),
+              ticket: choice,
               source: source,
               label: label,
             )
@@ -2512,23 +2544,23 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// （[RemoteVideoEmbeddedSubtitleTrack.isExternalFile]）/ 轨未就绪 / 序号越界，调用方
   /// 按下载失败提示。
   ///
-  /// [remember] = false：起播按「app 偏好 > 服务器默认标记」自动挑中的轨（反馈
-  /// wCQIR4Pvz9）只是本次默认、不写持久化选择——否则服务器抽不出、走 libmpv 回落
-  /// 的那一次会把自动挑选固化成「用户选择」，之后改偏好也不再生效。
+  /// [ticket] 是谁在选：用户那次选择的票，或这次载入的恢复票；null = 换流后把原来的接
+  /// 回去。只有用户的选择才写记忆——起播按「app 偏好 > 服务器默认标记」自动挑中的轨（反馈
+  /// wCQIR4Pvz9）写了就固化成「用户选择」，之后改偏好也不再生效；恢复记住的选择则本来就
+  /// 在记忆里。
   Future<bool> _showRemoteEmbeddedTrackViaPlayer(
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
+    required VideoTrackTicket? ticket,
     required String source,
     required String label,
-    bool remember = true,
-    bool rebind = false,
   }) async {
     // 外挂文件轨（BUG-3191，Emby 的外挂 ASS 等）不在流里，但它有自己的取流地址：本端下载 /
     // 解析不出时把原格式交给 libmpv 读（libass 认的写法比本仓解析器宽得多），文本照样回流成
     // 可点 cue。
     final String url = track.url ?? '';
     if (track.isExternalFile && url.isEmpty) return false;
-    final VideoEpisodeSession seq = _episodeSlot.current;
+    final VideoEpisodeSession seq = ticket?.session ?? _episodeSlot.current;
     Future<bool> select(SubtitleTrackPick pick) async {
       if (track.isExternalFile) {
         return controller.selectExternalTextSubtitleViaPlayer(url, pick: pick);
@@ -2540,15 +2572,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
     }
 
-    if (rebind) return select(_rebindPick(source));
-    final VideoEpisodeTask choice = _episodeSlot.currentTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
-    );
-    if (!await _selectOnLiveStream(controller, choice, select)) return false;
-    if (!_settlePlayerSubtitle(choice, source)) return true;
+    if (ticket == null) return select(_rebindPick(source));
+    if (!await _selectOnLiveStream(controller, ticket, select)) return false;
+    if (!_settlePlayerSubtitle(ticket, source)) return true;
     // 记下实际读成的地址：断流热恢复要重绑这条轨时照用。
     if (track.isExternalFile) seq.state.notePlayerBoundSubtitle(track);
-    if (remember) {
+    if (ticket is VideoTrackChoice) {
       _rememberPrimarySubtitle(
         _progressKeyOf(seq),
         SubtitleTrackRef.parse(source),
@@ -2559,8 +2588,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }
 
   /// 远端直出容器里的**图形**轨（PGS / VobSub / DVB）交给 libmpv 自绘
-  /// （[VideoPlayerController.selectEmbeddedGraphicTrack]），选中即持久化选择
-  /// （[remember] 为 false 时不记：起播沿用兄弟成员来的轨，BUG-5464）。
+  /// （[VideoPlayerController.selectEmbeddedGraphicTrack]），用户选中即持久化选择
+  /// （[ticket] 见 [_showRemoteEmbeddedTrackViaPlayer]；起播沿用兄弟成员来的轨不记，
+  /// BUG-5464）。
   ///
   /// 逐句时间表照样有：边播边记恒开；整轨来源——互联 host 回传它抽好的整轨（client
   /// 不读整片，[buildRemoteGraphicSubtitleTimingInput]），其它来源（媒体服务器 / URL
@@ -2571,15 +2601,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
+    required VideoTrackTicket? ticket,
     required String source,
     required String label,
-    bool remember = true,
-    bool rebind = false,
   }) async {
     if (!_remoteGraphicTrackSelectable(track)) return false;
-    final VideoEpisodeSession seq = _episodeSlot.current;
+    final VideoEpisodeSession seq = ticket?.session ?? _episodeSlot.current;
     final int ordinal = track.containerTrackOrdinal ?? track.streamIndex;
-    final EpisodeProgressKey subKey = _currentProgressKey;
     Future<bool> select(SubtitleTrackPick pick) async =>
         seq.state.remoteStreamIsOriginalContainer &&
         await controller.selectEmbeddedGraphicTrack(
@@ -2591,14 +2619,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
             containerOrdinal: ordinal,
           ),
         );
-    if (rebind) return select(_rebindPick(source));
-    final VideoEpisodeTask choice = _episodeSlot.currentTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
-    );
-    if (!await _selectOnLiveStream(controller, choice, select)) return false;
-    if (!_settlePlayerSubtitle(choice, source)) return true;
-    if (remember) {
-      _rememberPrimarySubtitle(subKey, SubtitleTrackRef.parse(source));
+    if (ticket == null) return select(_rebindPick(source));
+    if (!await _selectOnLiveStream(controller, ticket, select)) return false;
+    if (!_settlePlayerSubtitle(ticket, source)) return true;
+    if (ticket is VideoTrackChoice) {
+      _rememberPrimarySubtitle(
+        _progressKeyOf(seq),
+        SubtitleTrackRef.parse(source),
+      );
     }
     // 图形轨只能当画面渲染、逐字查词要暂停 OCR——是降级而非成功，配色与本地一致。
     _showOsd(
@@ -2613,23 +2641,32 @@ extension _VideoSubtitle on _VideoFushiPageState {
     stillSelected: () => _currentSubtitleSource == source,
   );
 
-  /// 按用户（或起播恢复）的选择 [choice] 把一条轨交给播放器，返回真选上了没有。
+  /// 按有票的选择 [ticket]（用户的，或起播恢复）把一条轨交给播放器，返回真选上了没有。
+  ///
+  /// 这一集还没有哪条流打开过（换集的载入途中）时先等它打开：播放器里还是上一集的流。
   ///
   /// [select] 说「没选上」时，那条流可能只是在等轨表的途中被同一集的换流（断流恢复 / 切档）
   /// 顶掉了、或新流还没打开：在新流上再选一次，以那次的结果为准。期间另选 / 关了字幕、换了
   /// 集就不再选。
   Future<bool> _selectOnLiveStream(
     VideoPlayerController controller,
-    VideoEpisodeTask choice,
+    VideoTrackTicket ticket,
     Future<bool> Function(SubtitleTrackPick pick) select,
   ) async {
+    final VideoEpisodeState episode = ticket.session.state;
+    final Future<bool>? opening = episode.streamOpened
+        ? null
+        : episode.streamSwapped;
+    if (opening != null && (!await opening || !mounted || !ticket.isCurrent)) {
+      return false;
+    }
     while (true) {
       final int load = controller.loadGeneration;
-      if (await select(SubtitleTrackPick.chosen(choice))) return true;
-      if (!mounted || !choice.isCurrent) return false;
-      final Future<bool>? swapped = choice.session.state.streamSwapped;
+      if (await select(SubtitleTrackPick.ticketed(ticket))) return true;
+      if (!mounted || !ticket.isCurrent) return false;
+      final Future<bool>? swapped = episode.streamSwapped;
       if (swapped != null) {
-        if (!await swapped || !mounted || !choice.isCurrent) return false;
+        if (!await swapped || !mounted || !ticket.isCurrent) return false;
       } else if (controller.loadGeneration == load) {
         return false;
       }
@@ -2637,10 +2674,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }
 
   /// 主字幕已由 libmpv 的轨 [source] 承担：落定选择态，返回调用方是否接着记忆 / 提示。
-  /// 选上之后又另选 / 关了字幕、换了集则以后一次为准。
-  bool _settlePlayerSubtitle(VideoEpisodeTask choice, String source) {
-    if (!mounted || !choice.isCurrent) return false;
-    choice.session.state.playerBoundPrimarySource = source;
+  /// 选上之后别的选择又占了槽、换了集则以后一次为准。
+  bool _settlePlayerSubtitle(VideoTrackTicket ticket, String source) {
+    if (!mounted || !ticket.holds) return false;
+    ticket.session.state.playerBoundPrimarySource = source;
     _rebuild(() => _currentSubtitleSource = source);
     return true;
   }
@@ -2678,39 +2715,41 @@ extension _VideoSubtitle on _VideoFushiPageState {
       await _showRemoteEmbeddedTrackViaPlayer(
         controller,
         track,
+        ticket: null,
         source: source,
         label: label,
-        rebind: true,
       );
     } else {
       await _showRemoteGraphicTrackViaPlayer(
         backend.subtitleSources,
         controller,
         track,
+        ticket: null,
         source: source,
         label: label,
-        rebind: true,
       );
     }
   }
 
   /// 远端模式：关闭字幕（清空 cue overlay + 关 libmpv 字幕轨；仅内存，不写本地 DB）。
   Future<void> _clearRemoteSubtitle(VideoPlayerController controller) async {
-    final VideoEpisodeSession session = _episodeSlot.current;
-    // 还在下载 / 复制的那次选择作废（完成时不再把字幕挂回来）。
-    _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
+    // 还在下载 / 复制的那次选择随开工作废（完成时不再把字幕挂回来）。
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
+    );
+    final VideoEpisodeSession session = choice.session;
     controller.setCues(const <AudioCue>[]);
+    choice.land();
     // TODO-1307：用户显式关字幕后，字幕后置解析完成也不再自动抢占应用（尊重用户选择，
     // 见 [_resolveDeferredYoutubeCaptions]）；仍回填 cue 使「YouTube 字幕」行可再手选。
     session.state.remoteSubtitleUserDismissed = true;
     session.state.playerBoundPrimarySource = null;
     // 选择先落定再等原生：正在进行的换流重绑据它让位（[_rebindPlayerPrimarySubtitle]）。
     _rebuild(() => _currentSubtitleSource = null);
-    await controller.selectSubtitleTrack(SubtitleTrack.no());
-    if (!mounted) return;
     // 持久化「显式关闭」（off: 哨兵）：重进 _loadRemoteEpisode 时保持关闭，不再自动加载
     // host 默认字幕（否则用户每次进影片都要重新关一遍）。
     _rememberPrimarySubtitle(_progressKeyOf(session), const SubtitleTrackOff());
+    await controller.selectSubtitleTrack(SubtitleTrack.no());
   }
 
   // ── TODO-2837 远端副字幕（互联完整支持批次）────────────────────────────────
@@ -2724,14 +2763,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _applyRemoteSecondarySubtitle(
     VideoPlayerController controller,
     String path, {
-    VideoEpisodeTask? choice,
+    VideoTrackChoice? choice,
     List<AudioCue>? importedCues,
     String? selectedSource,
     String? label,
   }) async {
-    final VideoEpisodeTask selection =
-        choice ??
-        _episodeSlot.beginTask(VideoEpisodeTaskKind.secondarySubtitleSelect);
+    final VideoTrackChoice selection =
+        choice ?? _episodeSlot.chooseTrack(VideoTrackLine.secondarySubtitle);
     final String displayLabel = label ?? p.basename(path);
     // 副字幕只在播放器侧选（见 [_selectSecondarySubtitleSource]）。
     _showSubtitleLoadingOverlay(origin: VideoSubtitlePickOrigin.player);
@@ -2755,6 +2793,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     controller.setSecondaryCues(cues);
+    selection.land();
     final String source = selectedSource ?? path;
     _rebuild(() => _currentSecondarySubtitleSource = source);
     // 带戳值 + 上报 host（播放偏好同步泛化批，落点见后端的字幕存取策略）：
@@ -2780,8 +2819,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
     );
     final VideoEpisodeSession session = choice.session;
     final String label = _remoteEmbeddedSubtitleLabel(track);
@@ -2802,6 +2841,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final bool shown = await _showRemoteEmbeddedSecondaryTrackViaPlayer(
         controller,
         track,
+        choice: choice,
         label: label,
       );
       if (shown || !mounted || !choice.isCurrent) return;
@@ -2830,15 +2870,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<bool> _showRemoteEmbeddedSecondaryTrackViaPlayer(
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
+    required VideoTrackChoice choice,
     required String label,
   }) async {
-    if (!_episode.remoteStreamIsOriginalContainer || track.isExternalFile) {
+    final VideoEpisodeSession seq = choice.session;
+    if (!seq.state.remoteStreamIsOriginalContainer || track.isExternalFile) {
       return false;
     }
-    final VideoEpisodeSession seq = _episodeSlot.current;
-    final VideoEpisodeTask choice = _episodeSlot.currentTask(
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
-    );
     final bool shown = await _selectOnLiveStream(
       controller,
       choice,
@@ -2850,7 +2888,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           ),
     );
     if (!shown) return false;
-    if (!mounted || !choice.isCurrent) return true;
+    if (!mounted || !choice.holds) return true;
     final String source = _remoteEmbeddedSubtitleSource(track);
     _rebuild(() => _currentSecondarySubtitleSource = source);
     _rememberSecondarySubtitle(
@@ -2888,8 +2926,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
     );
     final ImportedVideoSubtitle? imported =
         await _copyImportedSubtitleIntoLibrary(
@@ -2959,12 +2997,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _clearRemoteSecondarySubtitle(
     VideoPlayerController controller,
   ) async {
-    // 还在下载 / 复制的那次选择作废（完成时不再把字幕挂回来）。
-    _episodeSlot.cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect);
+    // 还在下载 / 复制的那次选择随开工作废（完成时不再把字幕挂回来）。
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
+    );
     controller.clearSecondaryCues();
+    choice.land();
     if (!mounted) return;
     _rebuild(() => _currentSecondarySubtitleSource = null);
-    _rememberSecondarySubtitle(_currentProgressKey, null);
+    _rememberSecondarySubtitle(_progressKeyOf(choice.session), null);
   }
 
   /// 远端模式：恢复远端副字幕来源（[_restoreSecondarySubtitle] 远端分支）。
@@ -2974,14 +3015,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     String persisted,
     VideoEpisodeSession session,
-    SubtitleTrackRef ref,
-  ) async {
+    SubtitleTrackRef ref, {
+    required VideoTrackRestore? restore,
+  }) async {
     // 恢复要下载 / 抽取，期间用户改选 / 关掉副字幕、换了集都以新的为准。
     bool stillWanted() =>
-        mounted &&
-        identical(_controller, controller) &&
-        session.isEpisodeCurrent &&
-        _currentSecondarySubtitleSource == persisted;
+        _secondaryRestoreWanted(controller, session, persisted, restore);
     List<AudioCue> cues = const <AudioCue>[];
     if (ref is SubtitleTrackEmbedded) {
       final int streamIndex = ref.streamIndex;
@@ -3006,7 +3045,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         }
         await controller.selectEmbeddedSecondaryTextTrackViaPlayer(
           track.containerTrackOrdinal ?? track.streamIndex,
-          pick: SubtitleTrackPick.background(stillSelected: stillWanted),
+          pick: _secondaryRestorePick(persisted, restore),
         );
         return;
       }
@@ -3035,6 +3074,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     if (!stillWanted() || cues.isEmpty) return;
     controller.setSecondaryCues(cues);
+    restore?.land();
   }
 
   /// TODO-1302 track-list-first：当前有效远端客户端已解析好的 YouTube 字幕轨列表
@@ -3079,12 +3119,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
     bool Function()? autoStillWanted,
   }) async {
     final bool Function() stillWanted;
+    final VideoTrackChoice? ticket;
     if (autoStillWanted != null) {
+      ticket = null;
       stillWanted = autoStillWanted;
     } else {
-      final VideoEpisodeTask choice = _episodeSlot.beginTask(
-        VideoEpisodeTaskKind.primarySubtitleSelect,
+      final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+        VideoTrackLine.primarySubtitle,
       );
+      ticket = choice;
       stillWanted = () => choice.isCurrent;
     }
     final List<AudioCue>? cues = await _resolveYoutubeTrackCues(
@@ -3100,11 +3143,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     controller.setCues(cues);
+    ticket?.land();
     // 选择与 cue 同一刻落定，再等原生。
     _rebuild(() => _currentSubtitleSource = track.trackKey);
     await controller.selectSubtitleTrack(SubtitleTrack.no());
-    if (!mounted || _currentSubtitleSource != track.trackKey) return;
-    if (autoStillWanted == null) {
+    if (mounted && (ticket?.holds ?? false)) {
       _showOsd(
         t.video_subtitle_switched(label: _youtubeCaptionTrackLabel(track)),
       );
@@ -3152,8 +3195,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     YoutubeCaptionTrack track,
   ) async {
-    final VideoEpisodeTask choice = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.secondarySubtitle,
     );
     final List<AudioCue>? cues = await _resolveYoutubeTrackCues(
       track,
@@ -3165,6 +3208,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     controller.setSecondaryCues(cues);
+    choice.land();
     _rebuild(() => _currentSecondarySubtitleSource = track.trackKey);
     _showOsd(
       t.video_subtitle_switched(label: _youtubeCaptionTrackLabel(track)),
@@ -3239,7 +3283,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
       language: source.language,
       applyResult: (String target) =>
           _importExternalSubtitle(controller, target),
-      restoreGraphic: () => _selectSubtitleSource(controller, source),
+      // 后台接回，不算用户又选了一次：不作废他在途的选择，也不重写记忆。
+      restoreGraphic: () => controller.selectEmbeddedGraphicTrack(
+        streamIndex,
+        pick: _rebindPick(source.toPersistedValue()),
+      ),
       startConfirmed: startConfirmed,
       consent: consent,
     );
@@ -3273,6 +3321,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         sources,
         controller,
         track,
+        ticket: null,
         source: _remoteEmbeddedSubtitleSource(track),
         label: _remoteEmbeddedSubtitleLabel(track),
       ),
@@ -3332,8 +3381,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
     bool livePublished = false;
     bool succeeded = false;
     final String? startSource = _currentSubtitleSource;
-    // 用户中途自己换了字幕轨就不再往播放器里塞 OCR 结果。
-    bool userKeepsSource() => _currentSubtitleSource == startSource;
+    final Object? startChoice = loadSeq.choiceMark(
+      VideoTrackLine.primarySubtitle,
+    );
+    // 用户中途自己换了字幕轨（含还在下载的）就不再往播放器里塞 OCR 结果。
+    bool userKeepsSource() =>
+        _currentSubtitleSource == startSource &&
+        identical(
+          loadSeq.choiceMark(VideoTrackLine.primarySubtitle),
+          startChoice,
+        );
     // 偏好在下面的 catch-all 之外读：进度卡的引擎标签在同步回调里用它，不让「没装载」被当成 OCR 失败吞掉。
     final String localModelKey = appModel.prefsRepo.mangaOcrLocalModel;
     try {
@@ -3418,10 +3475,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
         if (!livePublished) {
           livePublished = true;
           // 先离开图形渲染再喂文本 cue（顺序反了控制器会漏掉图形轨的 seek 预读还原）。
+          // 每次等完都再问一次：用户恰好在这中间占了槽，不能拿半截识别结果盖掉。
           await controller.selectSubtitleTrack(SubtitleTrack.no());
-          if (!isCurrent()) return;
+          if (!isCurrent() || !userKeepsSource()) return;
           await _setDelayMs(0);
-          if (!isCurrent()) return;
+          if (!isCurrent() || !userKeepsSource()) return;
           // 首次发布：图形轨 → OCR 文本，算换源。
           controller.setCues(live);
           return;
@@ -3525,11 +3583,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       await File(target).writeAsString(srt, flush: true);
       if (!isCurrent()) return;
       _graphicSubtitleOcrJob.value = null;
-      succeeded = true;
       if (!userKeepsSource()) {
-        // 用户中途换了别的字幕：产物只进轨道列表，不抢当前选择。
+        // 用户中途换了别的字幕：产物只进轨道列表，不抢当前选择。他那次还没占槽（可能失败）
+        // 时，槽里是半截识别结果，由下面的 finally 接回图形字幕。
         _registerImportedSubtitleSource(target);
       } else {
+        succeeded = true;
         await applyResult(target);
         if (!isCurrent()) return;
         if (controller.cues.isNotEmpty && _currentSubtitleSource == target) {
@@ -3563,11 +3622,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       }
       if (mounted) _graphicSubtitleOcrJob.value = null;
       await session.close();
-      // 实时补进的半截文字字幕没有落成产物（取消 / 失败）：还原成原来的图形字幕。
+      // 实时补进的半截文字字幕没有换成产物（取消 / 失败 / 让给了用户）：还原成原来的图形字幕。
       if (livePublished &&
           !succeeded &&
           isCurrent() &&
           _currentSubtitleSource == startSource) {
+        // 用户在途的那次选择可能失败，图形字幕照样接回去；它占槽时自会顶掉。
         await restoreGraphic();
       }
       try {
@@ -5677,6 +5737,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
+    // 先领票再复制、解析：途中用户改选 / 关字幕，以他后来的为准（与远端导入同一个次序）。
+    final VideoTrackChoice choice = loadSeq.chooseTrack(
+      VideoTrackLine.primarySubtitle,
+    );
     final ImportedVideoSubtitle? imported =
         await _copyImportedSubtitleIntoLibrary(
           srcPath,
@@ -5688,7 +5752,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       externalPath: dest,
       label: p.basename(dest),
     );
-    await _selectSubtitleSource(controller, source, imported: imported.result);
+    await _selectSubtitleSource(
+      controller,
+      source,
+      choice: choice,
+      imported: imported.result,
+    );
     if (!isCurrent()) return;
     // BUG-1329：导入的新外挂字幕档当场并入字幕轨列表（不再等「下次进入字幕分类」重枚举）。
     _registerImportedSubtitleSource(dest);
@@ -5726,9 +5795,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 选中某字幕源：加载 cue → 切 overlay → 持久化 → SnackBar。
   /// 返回 true 表示字幕真被应用（解析出 cue 并切换/持久化）；false 表示空 cue
   /// 失败（已弹失败提示、未切换、未持久化、未覆盖当前可用字幕）。
+  ///
+  /// [choice]：在这之前还要先等别的（复制文件、扫目录）的入口，开工时领好的票；不给就在
+  /// 这里领。
   Future<bool> _selectSubtitleSource(
     VideoPlayerController controller,
     SubtitleSource source, {
+    VideoTrackChoice? choice,
     SubtitleCueLoadResult? imported,
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
@@ -5747,6 +5820,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return _applyRemoteSubtitle(
         controller,
         remoteDiscExternal,
+        choice: choice,
         label: source.label,
         importedCues: imported?.cues,
         origin: origin,
@@ -5764,10 +5838,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 本次选择的世代：内封整轨抽取很慢、期间菜单不锁，结束时用户已另选（含关字幕）就作废，
     // 不把新选择盖掉。上一次选择的「正在读取」行随之撤下（它的抽取若与本次共用同一个
     // 视频，照样在跑、本次直接接着等，不重读）。
-    final VideoEpisodeTask selectSeq = _episodeSlot.beginTask(
-      VideoEpisodeTaskKind.primarySubtitleSelect,
-    );
+    final VideoTrackChoice selectSeq =
+        choice ?? loadSeq.chooseTrack(VideoTrackLine.primarySubtitle);
     bool stillChosen() => isCurrent() && selectSeq.isCurrent;
+    if (!stillChosen()) return false;
     if (_primaryEmbeddedFullLoad != null) {
       _rebuild(() => _primaryEmbeddedFullLoad = null);
     }
@@ -5776,19 +5850,25 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // bitmap→bitmap 拒绝），交给 libmpv 当画面字幕渲染：看得到、不可逐字查词。瞬时
     // 切轨、无需抽取，故不走加载遮罩 / loadCuesForSource。
     if (source.isGraphicEmbedded) {
-      final bool shown = await controller.selectEmbeddedGraphicTrack(
-        source.streamIndex!,
-        pick: SubtitleTrackPick.chosen(selectSeq),
+      final bool shown = await _selectOnLiveStream(
+        controller,
+        selectSeq,
+        (SubtitleTrackPick pick) => controller.selectEmbeddedGraphicTrack(
+          source.streamIndex!,
+          pick: pick,
+        ),
       );
-      if (!stillChosen()) return false;
       if (!shown) {
+        if (!stillChosen()) return false;
         _showOsd(
           t.video_subtitle_load_failed(label: source.label),
           severity: ToastSeverity.error,
         );
         return false;
       }
+      if (!isCurrent() || !selectSeq.holds) return false;
       final String persisted = source.toPersistedValue();
+      _rebuild(() => _currentSubtitleSource = persisted);
       // 图形轨没有 cue：源指针与「清空库里的 cue」原子写入。播放列表里的一集也要清——
       // 那份 cue 是之前选过的文本字幕 / OCR 转出的字幕留下的，留着它重开时会盖掉图形
       // 字幕、看起来像「图形字幕被自动取消选中」（BUG-3103）。
@@ -5798,8 +5878,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         SubtitleTrackRef.parse(persisted),
         replaceStoredCues: true,
       );
-      if (!isCurrent()) return false;
-      _rebuild(() => _currentSubtitleSource = persisted);
+      if (!isCurrent() || !selectSeq.holds) return false;
       // 图形轨只能当画面渲染、逐字查词失效——是降级而非成功，配色要说清。
       _showOsd(
         t.video_subtitle_graphic_shown(label: source.label),
@@ -5841,10 +5920,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
             bridge = controller
                 .beginEmbeddedTextBridge(
                   streamIndex,
-                  pick: SubtitleTrackPick.chosen(selectSeq),
+                  pick: SubtitleTrackPick.ticketed(selectSeq),
                 )
                 .then((Object? token) {
-                  if (token != null && stillChosen()) {
+                  if (token != null && isCurrent() && selectSeq.holds) {
                     _rebuild(() => _currentSubtitleSource = persisted);
                     _showOsd(
                       t.video_subtitle_full_load_live(label: source.label),
@@ -5872,10 +5951,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       }
     }
     final Object? bridgeToken = await bridge;
-    if (!stillChosen()) return false;
-    // 桥装上过、但已被别的路径换掉了字幕（不经本页选择世代的换源）：同样作废。
-    if (bridgeToken != null &&
-        !controller.isEmbeddedTextBridgeLive(bridgeToken)) {
+    // 桥装上过就已经占了槽：只在它被换掉时作废，后来那次还没占槽不算。
+    if (bridgeToken == null
+        ? !stillChosen()
+        : !isCurrent() || !controller.isEmbeddedTextBridgeLive(bridgeToken)) {
       return false;
     }
     if (result.isFailure) {
@@ -5905,18 +5984,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return false;
     }
     final List<AudioCue> cues = result.cues;
+    _rebuild(() => _currentSubtitleSource = persisted);
     if (bridgeToken != null) {
       // 边播边累积的 cue 换成完整列表：同一帧内换装并按位置找回当前句，不闪、不重复。
       controller.completeEmbeddedTextBridge(bridgeToken, cues);
     } else {
       controller.claimDiscTrackOwnership();
       controller.setCues(cues);
-      // 选了文本字幕源就关掉 libmpv 画面字幕，避免与可点 overlay 双重渲染。
-      await controller.selectSubtitleTrack(SubtitleTrack.no());
-    }
-
-    if (!isCurrent()) {
-      return false;
+      selectSeq.land();
     }
     // BUG-081: 单视频把解析出的 cue 落库，重进时 `_loadSingle` 的 `loadCues`
     // 直接命中，无需用户再手动加载。cue 与字幕源指针**原子**写入（事务），避免
@@ -5924,13 +5999,18 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 源指针并清旧 cue：重进时 `_loadSingle` 兜底链 ① 的 `_restorePersistedSubtitle`
     // 按源指针从磁盘重新解析；同合集里还没选过字幕的集按这次选择沿用（BUG-5464）。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-    await _savePrimarySubtitle(
+    // 落库在等原生之前就开始：等的时候退页也要记住，另选了一条则由它随后写的为准。
+    final Future<void> saved = _savePrimarySubtitle(
       _progressKeyOf(loadSeq),
       SubtitleTrackRef.parse(persisted),
       cues: cues,
     );
-    if (!isCurrent()) return false;
-    _rebuild(() => _currentSubtitleSource = persisted);
+    if (bridgeToken == null) {
+      // 选了文本字幕源就关掉 libmpv 画面字幕，避免与可点 overlay 双重渲染。
+      await controller.selectSubtitleTrack(SubtitleTrack.no());
+    }
+    await saved;
+    if (!isCurrent() || !selectSeq.holds) return false;
     _showOsd(t.video_subtitle_switched(label: source.label));
     return true;
   }
@@ -5944,32 +6024,27 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 选过字幕的集沿用这次关闭（BUG-5464）。
   Future<void> _selectSubtitleOff(VideoPlayerController controller) async {
     if (_discLearningBlocked) return;
-    // 在途的内封读取作废（结束时不再把字幕挂回来）。
-    _episodeSlot.cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect);
-    if (_primaryEmbeddedFullLoad != null) {
-      _rebuild(() => _primaryEmbeddedFullLoad = null);
-    }
-    final String bookUid = _activeBookUid;
-    final VideoEpisodeSession generation = _episodeSlot.current;
-    bool current() =>
-        mounted &&
-        generation.isEpisodeCurrent &&
-        bookUid == _activeBookUid &&
-        identical(_controller, controller);
-
+    // 在途的内封读取随开工作废（结束时不再把字幕挂回来）。
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.primarySubtitle,
+    );
     controller.claimDiscTrackOwnership();
     controller.setCues(const <AudioCue>[]);
-    await controller.selectSubtitleTrack(SubtitleTrack.no());
-    if (!current()) return;
+    choice.land();
+    _rebuild(() {
+      _primaryEmbeddedFullLoad = null;
+      _currentSubtitleSource = const SubtitleTrackOff().persisted;
+    });
     // BUG-081: 关字幕也要清掉单视频已落库的 cue，否则重进时 `loadCues` 命中旧
     // cue 又把字幕显示回来。cue 与源指针原子写入（事务）。播放列表也随指针清旧 cue。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-    await _savePrimarySubtitle(
-      _progressKeyOf(generation),
+    // 落库在等原生之前就开始：关掉后立刻退页也要记住，另选了一条则由它随后写的为准。
+    final Future<void> saved = _savePrimarySubtitle(
+      _progressKeyOf(choice.session),
       const SubtitleTrackOff(),
     );
-    if (!current()) return;
-    _rebuild(() => _currentSubtitleSource = const SubtitleTrackOff().persisted);
+    await controller.selectSubtitleTrack(SubtitleTrack.no());
+    await saved;
   }
 
   /// [_videoWithSubtitlePanel] 的「画面格 + 右侧字幕列表列」。列宽在 0 ↔ panelWidth
@@ -6882,5 +6957,5 @@ class _EmbeddedTextFullLoad {
   final String videoPath;
 
   /// 发起它的那次用户选择的开工；null = 播放器起播后的自动加载。
-  final VideoEpisodeTask? selectSeq;
+  final VideoTrackChoice? selectSeq;
 }

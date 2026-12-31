@@ -222,6 +222,37 @@ void main() {
     );
   });
 
+  test('边识别边补：首次发布的每次等待之后都再问一次用户有没有改选', () {
+    final String src = readVideoFushiSource();
+    final int start = src.indexOf('Future<void> publishLive() async {');
+    expect(start, greaterThan(-1));
+    final String first = src.substring(
+      start,
+      src.indexOf('controller.setCues(live);', start),
+    );
+    expect(
+      RegExp(
+        r'await [^;]+;\s*if \(!isCurrent\(\) \|\| !userKeepsSource\(\)\) return;',
+      ).allMatches(first).length,
+      'await '.allMatches(first).length,
+      reason: '占槽之前最后一问必须在最后一次等待之后',
+    );
+    expect('await '.allMatches(first).length, 2);
+  });
+
+  test('识别完让给了用户：不算落成产物，半截文字由收尾接回图形字幕', () {
+    final String src = readVideoFushiSource();
+    final int yielded = src.indexOf('if (!userKeepsSource()) {');
+    expect(yielded, greaterThan(-1));
+    final int applied = src.indexOf('succeeded = true;', yielded);
+    expect(
+      applied,
+      greaterThan(src.indexOf('} else {', yielded)),
+      reason: '只有真的换上产物才算成功',
+    );
+    expect('succeeded = true;'.allMatches(src).length, 1);
+  });
+
   test('图形分支在加载遮罩之前 return，不弹遮罩（瞬时切轨）', () {
     final String src = readVideoFushiSource();
     final int start = src.indexOf('Future<bool> _selectSubtitleSource(');
