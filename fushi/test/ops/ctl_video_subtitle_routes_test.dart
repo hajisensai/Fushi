@@ -5,6 +5,7 @@ import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
@@ -125,6 +126,37 @@ void main() {
         post(<String, Object?>{'bookUid': 'zzz', 'proofread': false}),
       ),
       failure(404),
+    );
+  });
+
+  test('合集里上锁的成员不处理：只剩它时当作没有可处理的视频', () async {
+    addTearDown(MediaLockSession.instance.resetForTest);
+    final int id = await db.createMediaCollection('c');
+    await db.addToCollection(id, MediaKind.video, 'a');
+    final List<String> seen = <String>[];
+    Future<void> resolve() async {
+      seen
+        ..clear()
+        ..addAll(<String>[
+          for (final AppVideoSubtitleEpisode e
+              in (await service.resolveCollection(
+                id,
+                hides: (await MediaVisibility.load(db)).hidesVideo,
+              )).episodes)
+            ?e.bookUid,
+        ]);
+    }
+
+    await resolve();
+    expect(seen, <String>['a']);
+    await db.setMediaLocked(TagHostKind.video, 'a', true);
+    await resolve();
+    expect(seen, isEmpty);
+    await expectLater(
+      handlers.generate(
+        post(<String, Object?>{'collectionId': id, 'proofread': false}),
+      ),
+      failure(422),
     );
   });
 

@@ -181,7 +181,7 @@ void main() {
       ),
       hasLength(1),
     );
-    // stat 也是判存在（BUG-6949）。
+    // stat 也是判存在（BUG-6973）。
     expect(
       findBareVideoPathExistsChecks('await File(videoPath).stat();'),
       hasLength(1),

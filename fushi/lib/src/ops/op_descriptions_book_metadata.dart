@@ -6,6 +6,7 @@ import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scrape_facade.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
@@ -363,6 +364,7 @@ OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
     final MediaItem item = await resolveBookMetadataItem(
       kit.context.appModel,
       '${payload['key']}',
+      lookup: CtlLibraryLookup.ignoringLock(kit.context.appModel.database),
     );
     final BookMetadataScrapeFacade facade = createBookMetadataScrapeFacade();
     try {
