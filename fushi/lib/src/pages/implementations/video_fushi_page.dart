@@ -6529,7 +6529,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
       }
       if (!seq.isCurrent || !mounted) return;
-      // 用户锁了画质档：打开之前就换成新流里的那一档（BUG-6920）。它与下面的
+      // 用户锁了画质档：打开之前就换成新流里的那一档（BUG-6968）。它与下面的
       // [_applyLoad] 之间不能再有 await——期间用户改档就对不上了。
       final StreamQualityBinding quality = await _bindLockedQuality(
         seq,
@@ -7299,7 +7299,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// [session] 这条流的位置写到哪（TODO-559：远端无 DB 行，按稳定键落 prefs 并上报）；
-  /// null = 不写。[quality] 是这条流放的那一档，在播就顺带给它记一笔（BUG-6920）。
+  /// null = 不写。[quality] 是这条流放的那一档，在播就顺带给它记一笔（BUG-6968）。
   ///
   /// 流式原盘会话的标题在 host 的库里，本机没有行可写。远端断点会经客户端上报：登记进
   /// [_remoteTeardown]，dispose 里 controller 的最后一次写入还在途时，本页自建的客户端
@@ -8006,7 +8006,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 载入途中用户换了集 / 重新起播，或在同一集里又发起了一次载入（断流恢复途中切档），
     // 这一程就作废：失败不置页面失败态、成功也不写页面状态，新的一程接管（BUG-4997）。
     // 只问「还是不是这一集」不够：恢复那次晚一步交给播放器，就会盖掉用户刚选的档
-    // （BUG-6920）。
+    // （BUG-6968）。
     final VideoEpisodeTask loadSeq = session.beginTask(
       VideoEpisodeTaskKind.streamLoad,
     );

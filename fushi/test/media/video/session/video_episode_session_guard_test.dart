@@ -192,7 +192,7 @@ void main() {
         reason: '$kind 没有开工点：删掉这个枚举项',
       );
     }
-    // 票只能沿参数传：没有「此刻有效的那一张」的入口，借到的会是别人刚开的（BUG-6920）。
+    // 票只能沿参数传：没有「此刻有效的那一张」的入口，借到的会是别人刚开的（BUG-6968）。
     for (final String type in <String>[
       'VideoEpisodeTask',
       'VideoTrackTicket',

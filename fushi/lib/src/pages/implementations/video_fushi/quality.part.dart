@@ -24,7 +24,7 @@ const Duration _kLockedQualityLookupTimeout = Duration(seconds: 3);
 /// （[VideoEpisodeState.qualityHealth]）/ 探不到档位表时才不同。
 extension _VideoQuality on _VideoFushiPageState {
   /// 新流**打开之前**按本集锁定的画质档（[VideoEpisodeState.qualityLock]）选好地址
-  /// （BUG-6920）。断流恢复 / 换版本 / 重试都经 [_loadRemoteStream] 走到这里，
+  /// （BUG-6968）。断流恢复 / 换版本 / 重试都经 [_loadRemoteStream] 走到这里，
   /// 直接打开锁定的那一档，不先放自动再切一次（那要重载两回、卡两回）。
   ///
   /// 没有锁定就不多花一次往返。取档位表有 [_kLockedQualityLookupTimeout] 上限：超时 / 失败

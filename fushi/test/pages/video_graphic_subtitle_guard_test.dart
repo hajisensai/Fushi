@@ -54,7 +54,7 @@ void main() {
     final String src = read('lib/src/media/video/video_player_controller.dart');
     // 首个位置参数仍是轨序号；可选的 `timingInput` 指定逐句时间表的整轨来源（互联
     // host 回传的整轨等，缺省按播放源推导），不许变成必填、也不许丢掉轨序号。`pick`（谁在
-    // 选、何时让位）必填：漏给就会盖掉用户的选择（BUG-6920）。
+    // 选、何时让位）必填：漏给就会盖掉用户的选择（BUG-6968）。
     expect(
       RegExp(
         r'Future<bool> selectEmbeddedGraphicTrack\(\s*int streamIndex,\s*\{\s*'

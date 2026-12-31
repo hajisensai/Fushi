@@ -184,7 +184,7 @@ void main() {
         '_positionWriterFor(session, loadedQuality)',
       );
       // 与「播放器换成这一档」同一刻换：控制器在 load 返回之前就起了位置节拍，等收尾再换，
-      // 新流的头几拍会走上一条流的闭包（BUG-6920）。
+      // 新流的头几拍会走上一条流的闭包（BUG-6968）。
       final Expression load = callsNamed(body('_applyLoad'), 'load')
           .singleWhere(
             (Expression call) => call.toSource().startsWith('controller.load('),
@@ -193,7 +193,7 @@ void main() {
       final FunctionBody writer = body('_positionWriterFor');
       final SwitchExpression routes =
           variableInitializerIn(writer, 'recordPosition') as SwitchExpression;
-      // 外面只多一层画质档记账（BUG-6920），写入本身原样转给按来源分流的那一支。
+      // 外面只多一层画质档记账（BUG-6968），写入本身原样转给按来源分流的那一支。
       final String writerCode = normalizeCode(writer.toSource());
       expect(
         writerCode,

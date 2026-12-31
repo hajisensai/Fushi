@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5933 条。点号进各自文件。
+> 共 5934 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6968](bugs/BUG-6968-video-quality-lock-lost-on-reconnect.md) | ✅ | ✅ | video-quality-lock-lost-on-reconnect |
 | [BUG-6967](bugs/BUG-6967-settings-masthead-scroll-progress.md) | ✅ | ✅ | 设置页页头完全收起后仍随滚轮补间重复重建 |
 | [BUG-6966](bugs/BUG-6966-android-popup-see-through-hcpp.md) | ✅ | ✅ | Android 自编包的查词弹窗没有底，词条直接叠在书页上 |
 | [BUG-6965](bugs/BUG-6965-windows-update-concurrent-launcher-installer-race.md) | ✅ | ✅ | Windows 应用内更新缺少单实例互斥：双更新链并发写目录并撞进 DLL 替换空窗（找不到 fbdcdio_paranoia-2.dll） |

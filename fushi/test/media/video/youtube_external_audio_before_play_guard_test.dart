@@ -141,7 +141,7 @@ void main() {
 
     test('远端 YouTube load 把 audioStreamUrl 透传给 externalAudioTrackUrl', () {
       expect(
-        // 锁了画质档时用那一档配的音轨（BUG-6920），否则就是来源给的那条。
+        // 锁了画质档时用那一档配的音轨（BUG-6968），否则就是来源给的那条。
         page.contains(
           'externalAudioTrackUrl: quality.audioTrackUrl ?? urls.audioStreamUrl',
         ),

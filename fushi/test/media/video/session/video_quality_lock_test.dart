@@ -1,4 +1,4 @@
-// BUG-6920：锁定的画质档在一条新流的档位表里对应哪一档。
+// BUG-6968：锁定的画质档在一条新流的档位表里对应哪一档。
 import 'package:fushi/src/media/video/session/video_quality_lock.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show HlsVariant;
 import 'package:test/test.dart';

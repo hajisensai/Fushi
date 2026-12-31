@@ -161,7 +161,7 @@ class VideoEpisodeState {
   /// 服务器元数据说这一集的流是 DV P5 类（BUG-2691），开片时交给控制器。
   bool remoteSourceRequiresDolbyVisionReshape = false;
 
-  /// 用户为这一集锁定的画质档；null = 自动（BUG-6920）。
+  /// 用户为这一集锁定的画质档；null = 自动（BUG-6968）。
   ///
   /// 这是**意图**，跟着这一集走：断流恢复 / 换线路 / 重试换了流也留着，新流据它重新选档；
   /// 新流里没有这一档、或探不到档位表而退到自动时也不清，下次重新取流仍按它选。只有用户
@@ -643,7 +643,7 @@ enum VideoEpisodeTaskKind {
 
 /// 某一类任务的一次开工。由 [VideoEpisodeSlot.beginTask] 发，不能自己构造；没有可以拿去和
 /// 别的计数器比较的整数。属于开工时的那一程。票只从开工那一处沿参数传下去，没有「取此刻
-/// 有效的那一张」的入口：借到的可能是别人刚开的（BUG-6920）。
+/// 有效的那一张」的入口：借到的可能是别人刚开的（BUG-6968）。
 final class VideoEpisodeTask {
   VideoEpisodeTask._(this._session, this.kind);
 

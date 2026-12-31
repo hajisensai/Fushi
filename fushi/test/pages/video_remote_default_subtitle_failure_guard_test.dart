@@ -96,7 +96,7 @@ void main() {
     );
     final Expression apply = callsNamed(load, '_applyLoad').single;
     expect(apply.offset, greaterThan(after.first.end));
-    // 守卫和起播之间只应按锁定的画质档选地址（BUG-6920，要等探测，之后重过一遍守卫）、
+    // 守卫和起播之间只应按锁定的画质档选地址（BUG-6968，要等探测，之后重过一遍守卫）、
     // 更新集号和分离音轨的回退地址、清掉上一集的字幕选择态。
     expect(
       sameCode(

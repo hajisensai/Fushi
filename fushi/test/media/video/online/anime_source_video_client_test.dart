@@ -286,7 +286,7 @@ void main() {
     },
   );
 
-  test('钉住的线路没了：退到不高于它的最近一档，它回来了仍认它（BUG-6920）', () async {
+  test('钉住的线路没了：退到不高于它的最近一档，它回来了仍认它（BUG-6968）', () async {
     Map<Object?, Object?> line(String quality) => <Object?, Object?>{
       'url': 'https://cdn.example/${Uri.encodeComponent(quality)}.mp4',
       'quality': quality,

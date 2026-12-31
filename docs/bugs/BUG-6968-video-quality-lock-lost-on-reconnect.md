@@ -1,4 +1,4 @@
-## BUG-6920 · video-quality-lock-lost-on-reconnect
+## BUG-6968 · video-quality-lock-lost-on-reconnect
 - **报告**：2026-12-30（用户：看视频时锁定了某一档画质，断流重连后会回到「自动」）
 - **真实性**：✅ 真 bug。锁定只以「当前流档位表的下标」存在（`fushi/lib/src/media/video/session/video_episode_session.dart` 的 `selectedHlsVariantIndex` / `selectedYoutubeVariantIndex`），断流恢复经 `_reloadRemoteEpisode` → `_loadRemoteStream` 打开的恒是来源给的默认地址（`video_fushi_page.dart` 的 `mediaUri: urls.streamUrl`），`bindStream()` 随新流把下标清成 -1，用户的选择没有别处可恢复。换线路 / 换版本 / 失败页重试走同一条取流路径，同样丢；在线源线路钉住的那条没了时直接跳回默认线路，是同类缺口
 - **[x] ① 已修复** — 锁定改存为本集的意图 `VideoEpisodeState.qualityLock`（`video_quality_lock.dart`：高度 / 码率 / 编码 / 帧率，不存下标和地址），与「此刻在放哪档」分开；同一集重新取流时 `_bindLockedQuality`（`quality.part.dart`）在打开之前按新流档位表选好地址，`bindStream` 一次写进菜单状态。缺档取不高于它的最近一档，取不到档位表（上限 3 秒）按自动放，意图都保留；只有用户选「自动」才清。恢复途中改档只记意图、由恢复那一程打开；同一集并发的两次载入由 `VideoEpisodeTaskKind.streamLoad` 只认最后一次。`AnimeSourceVideoClient._matchPinned` 补上按高度回落。

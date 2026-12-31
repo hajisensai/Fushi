@@ -364,7 +364,7 @@ void main() {
     expect(b.state.selectedHlsVariantIndex, 0);
   });
 
-  test('锁定的画质档：同一集重试带过去，换集不带（BUG-6920）', () {
+  test('锁定的画质档：同一集重试带过去，换集不带（BUG-6968）', () {
     final VideoEpisodeSlot slot = _slot();
     slot.open(_ep(1), exit: _discard).state.qualityLock =
         const VideoQualityLock(height: 720);
@@ -411,7 +411,7 @@ void main() {
     expect(a.isEpisodeCurrent, isFalse);
   });
 
-  test('跨重载的任务（弹幕……）重载后仍算数，流的任务随旧流作废（BUG-6920）', () async {
+  test('跨重载的任务（弹幕……）重载后仍算数，流的任务随旧流作废（BUG-6968）', () async {
     final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
     final Map<VideoEpisodeTaskKind, VideoEpisodeTask> tasks =
@@ -453,7 +453,7 @@ void main() {
     expect(renewed.isEpisodeCurrent, isFalse);
   });
 
-  test('换线路放下锁定之后，旧流迟到的记录写不进新账本（BUG-6920）', () {
+  test('换线路放下锁定之后，旧流迟到的记录写不进新账本（BUG-6968）', () {
     const List<VideoQualityLock> table = <VideoQualityLock>[
       VideoQualityLock(height: 720),
       VideoQualityLock(height: 480),
@@ -540,7 +540,7 @@ void main() {
     );
   });
 
-  group('选轨票（BUG-6920）', () {
+  group('选轨票（BUG-6968）', () {
     const VideoTrackLine line = VideoTrackLine.primarySubtitle;
 
     test('用户开工即作废先前的选择与起播恢复；三条线互不相干', () {

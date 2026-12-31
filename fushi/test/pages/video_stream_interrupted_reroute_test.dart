@@ -598,7 +598,7 @@ void main() {
       () => boundAudio() == 'http://127.0.0.1:9/old/ja.m4a',
     );
 
-    // 旧流已探到画质档、正放着其中一档，但用户没有锁定（锁定的恢复见下面 BUG-6920 组）。
+    // 旧流已探到画质档、正放着其中一档，但用户没有锁定（锁定的恢复见下面 BUG-6968 组）。
     hooks.debugEpisodeState
       ..hlsMasterUri = 'http://127.0.0.1:9/old/master.m3u8'
       ..hlsVariants = const <HlsVariant>[
@@ -631,7 +631,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  group('锁定的画质档跨断流恢复（BUG-6920）', () {
+  group('锁定的画质档跨断流恢复（BUG-6968）', () {
     const List<(int, int)> fullLadder = <(int, int)>[
       (1080, 5000000),
       (720, 2800000),

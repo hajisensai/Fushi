@@ -240,7 +240,7 @@ void main() {
   });
 
   // 选轨要等轨表：新流刚打开时轨表是空的，这段时间里常有两次选轨同时在等。
-  group('选字幕轨途中的让位（BUG-6920）', () {
+  group('选字幕轨途中的让位（BUG-6968）', () {
     late _FakeMpv mpv;
     late VideoPlayerController c;
     late FakePickTicket ticket;
