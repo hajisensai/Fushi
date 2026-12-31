@@ -226,7 +226,8 @@ InterconnectRoute<Object?> _ok(
 );
 
 /// 判门单测用的假 host：Authorization 头原样就是口令，`shared` / `legacy` / `peer` / `owner` 四种有效
-/// （`legacy` = `legacy-` 行 token：是一台认得出的设备，但不到已配对设备信任级）。
+/// （`legacy` = `legacy-` 行 token：是一台认得出的设备，但不到已配对设备信任级），外加 `extension` =
+/// 签给浏览器扩展的凭据（只到扩展自己的端点）。
 class _FakeAuthority implements InterconnectGateAuthority {
   _FakeAuthority({required this.tlsEnabled});
 
@@ -246,6 +247,7 @@ class _FakeAuthority implements InterconnectGateAuthority {
       'legacy',
       'peer',
       'owner',
+      'extension',
     }.contains(password)) {
       return null;
     }
@@ -253,6 +255,9 @@ class _FakeAuthority implements InterconnectGateAuthority {
       credentialFingerprint: 'fp-$password',
       password: password!,
       sharedCredential: password == 'shared',
+      scope: password == 'extension'
+          ? InterconnectCredentialScope.browserExtension
+          : InterconnectCredentialScope.full,
       // 已配对设备的稳定身份是配对记录的 peerId，与口令（及其指纹）无关。
       pairedPeerIdentity: () async =>
           password == 'peer' || password == 'owner' ? 'id-$password' : null,
@@ -1017,6 +1022,77 @@ void main() {
       );
     });
 
+    test('浏览器扩展凭据：表默认拒绝，只到扩展自己的端点；不看功能在不在、方法对不对', () async {
+      InterconnectRoute<Object?> route(
+        InterconnectPath path, {
+        Set<String>? methods,
+        InterconnectGate<Object?>? gate,
+        Object? feature = 'on',
+      }) => InterconnectRoute.on<Object?, Object>(
+        path,
+        methods: methods,
+        feature: InterconnectFeature<Object>('f', () => feature),
+        gate: gate ?? InterconnectGate.credential(),
+        handler: (InterconnectRequest _, Object? _, Object _) async =>
+            shelf.Response.ok('in'),
+      );
+      final InterconnectModuleTable table = InterconnectModuleTable(
+        <InterconnectHostModule>[
+          _DeclaredModule(
+            'scope',
+            routes: <InterconnectRoute<Object?>>[
+              route(const InterconnectPath.exact('/api/mine')),
+              route(
+                const InterconnectPath.exact('/api/duplicate'),
+                feature: null,
+              ),
+              route(
+                const InterconnectPath.exact('/api/extension/status'),
+                methods: const <String>{'POST'},
+              ),
+              // 扩展端点的邻居与一条谁都能进的新路由：没写进允许清单就进不去。
+              route(const InterconnectPath.exact('/api/mine/forward')),
+              route(const InterconnectPath.exact('/api/brand-new')),
+              route(const InterconnectPath.exact('/api/off'), feature: null),
+              route(
+                const InterconnectPath.exact('/api/open'),
+                gate: InterconnectGate.reachabilityProbe,
+              ),
+            ],
+          ),
+        ],
+      );
+      Future<String> ask(String method, String path) =>
+          serve(table, method, path, credential: 'extension');
+      expect(await ask('GET', '/api/mine'), '200 in');
+      expect(await ask('POST', '/api/extension/status'), '200 in');
+      expect(
+        await ask('GET', '/api/duplicate'),
+        denied(InterconnectDenial.notAvailable),
+      );
+      expect(
+        await ask('GET', '/api/extension/status'),
+        denied(InterconnectDenial.methodNotAllowed),
+      );
+      expect(await ask('GET', '/api/open'), '200 in', reason: '公开路由不看凭据');
+      for (final String path in <String>[
+        '/api/mine/forward',
+        '/api/brand-new',
+        '/api/off',
+      ]) {
+        expect(
+          await ask('GET', path),
+          denied(InterconnectDenial.credentialScope),
+          reason: path,
+        );
+        expect(
+          await serve(table, 'GET', path, credential: 'legacy'),
+          isNot(denied(InterconnectDenial.credentialScope)),
+          reason: '别的凭据不受作用域限制：$path',
+        );
+      }
+    });
+
     test('票据门：校验器由表执行，handler 只收到票上的授权内容；带 Basic 也替不了票', () async {
       bool available = true;
       final InterconnectModuleTable table = InterconnectModuleTable(
@@ -1144,9 +1220,15 @@ void main() {
           Uri.parse('http://host/some/file'),
           headers: <String, String>{'authorization': ?credential},
         ),
+        '/some/file',
         _FakeAuthority(tlsEnabled: false),
       );
-      for (final String? bad in <String?>[null, 'nope']) {
+      for (final (String? bad, InterconnectDenial denial)
+          in <(String?, InterconnectDenial)>[
+            (null, InterconnectDenial.unauthorized),
+            ('nope', InterconnectDenial.unauthorized),
+            ('extension', InterconnectDenial.credentialScope),
+          ]) {
         final InterconnectAdmission<InterconnectCaller> refused = await admit(
           bad,
         );
@@ -1155,7 +1237,8 @@ void main() {
             (refused as InterconnectRefused<InterconnectCaller>).response;
         expect(
           '${res.statusCode} ${await res.readAsString()}',
-          denied(InterconnectDenial.unauthorized),
+          denied(denial),
+          reason: '$bad',
         );
       }
       final InterconnectAdmission<InterconnectCaller> ok = await admit('peer');
@@ -1249,6 +1332,11 @@ void main() {
               'GET',
               '/api/o',
               credential: 'peer',
+            ),
+            InterconnectDenial.credentialScope: await raw(
+              'GET',
+              '/api/o',
+              credential: 'extension',
             ),
           };
       installed = false;

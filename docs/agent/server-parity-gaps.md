@@ -415,7 +415,30 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   different from the app: the theme is always the app's out-of-box one (the server has no theme
   setting), and the popup display prefs (`--fushi-dedup-pitch`, auto-expand rows, per-dictionary
   collapse, swipe-to-close, wheel speed, instant scroll) are not sent, so the extension uses its
-  own defaults for them.
+  own defaults for them. The same slot also carries `hostKind: "server"` in
+  `/api/extension/status` (the app omits it); the extension picks its connection help and error
+  texts by it.
+
+- **Browser extension connected straight to the server**: the WebUI (Pairing → Connect browser
+  extension) and `fushi_server ctl pairing extensions` issue a named, revocable token per browser.
+  - Rows and token derivation: `packages/fushi_engine/lib/sync/interconnect_extension_tokens.dart`
+    (the paired-peer row holds a row secret, not the token). Row kinds:
+    `interconnect_peer_kind.dart`. Admin endpoints:
+    `packages/fushi_server/lib/src/admin/admin_extension_tokens.dart`.
+  - Scope: `kBrowserExtensionEndpoints` in
+    `packages/fushi_engine/lib/sync/interconnect_credential_scope.dart`, kept equal to the paths in
+    the extension source by `browser_extension_endpoints_guard_test.dart`. Everything else answers
+    403 `credential_scope`.
+  - Endpoints in that set the server does not implement (404 `not_available` with an extension
+    token): `/api/anki/open` and `/api/srs/open` (nothing to open on a headless host),
+    `/api/extension/favorite`, `/api/extension/video-favorite`, `/api/extension/fonts` (with
+    `/dictionary`, `/download`, `/file`), `/api/extension/popup-settings` (the app's own popup
+    settings; the panel only opens when the app says so), `/api/extension/profiles`, `/api/extension/site-cookies`,
+    `/api/extension/study`, `/api/ocr/image`, `/api/srs/term-status`,
+    `/api/srs/term-status-batch`, `/api/subtitle/align|fetch|parse|search`,
+    `/api/youtube/captions`.
+  - Cards with a screenshot, animation or sentence audio are refused with `errorCode:
+    immersion_unsupported` (the media pipeline is app-only).
 
 - **Storage usage**: the server answers `GET /api/admin/storage/usage` (op
   `server.storage.usage`) with the same scanner, usage snapshot service and wire shape as the

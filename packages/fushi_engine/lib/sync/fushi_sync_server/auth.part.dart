@@ -6,7 +6,7 @@ part of '../fushi_sync_server.dart';
 /// 公开入口（start / stop / invalidatePeerTokenCache）留在 [FushiSyncServer] 本体。
 extension _FushiSyncServerAuth on FushiSyncServer {
   /// [password] 是哪一种有效凭据；无效回 null。共享 [_token] 多台设备共用；其余每一枚（per-peer token、
-  /// `legacy-` 行 token）都只属于一台设备。
+  /// `legacy-` 行 token、签给浏览器扩展的 token）都只属于一个持有者。
   Future<_CredentialOwner?> _identifyCredential(String password) async {
     try {
       // 兼容路径：共享 [_token] 仍受理（未重新配对的老设备继续可用，Never break
@@ -31,6 +31,14 @@ extension _FushiSyncServerAuth on FushiSyncServer {
           Uint8List.fromList(utf8.encode(peerToken)),
         )) {
           return _CredentialOwner.device;
+        }
+      }
+      for (final String extensionToken in credentials.extensionTokens) {
+        if (_constantTimeEquals(
+          pw,
+          Uint8List.fromList(utf8.encode(extensionToken)),
+        )) {
+          return _CredentialOwner.browserExtension;
         }
       }
       return null;
@@ -100,22 +108,25 @@ extension _FushiSyncServerAuth on FushiSyncServer {
     }
   }
 
-  /// 优先 [FushiSyncServer.pairedPeerCredentialsProvider]（按 peerId 前缀把 legacy-
-  /// 行分出去）；没接它时退回 [FushiSyncServer.pairedPeerTokensProvider]，全部当
+  /// 优先 [FushiSyncServer.pairedPeerCredentialsProvider]（按 [interconnectPeerKindOf] 归类）；没接它时退回 [FushiSyncServer.pairedPeerTokensProvider]，全部当
   /// 已配对设备 token。
   Future<_CredentialSnapshot> _loadCredentials() async {
     final Future<Map<String, String>> Function()? credentials =
         pairedPeerCredentialsProvider;
     final Set<String> peerTokens = <String>{};
     final Set<String> legacyPeerTokens = <String>{};
+    final Set<String> extensionTokens = <String>{};
     final Map<String, String> peerIdByToken = <String, String>{};
     if (credentials != null) {
       for (final MapEntry<String, String> e in (await credentials()).entries) {
-        if (e.key.startsWith(kFushiLegacyPeerIdPrefix)) {
-          legacyPeerTokens.add(e.value);
-        } else {
-          peerTokens.add(e.value);
-          peerIdByToken[e.value] = e.key;
+        switch (interconnectPeerKindOf(e.key)) {
+          case InterconnectPeerKind.device:
+            peerTokens.add(e.value);
+            peerIdByToken[e.value] = e.key;
+          case InterconnectPeerKind.legacyDevice:
+            legacyPeerTokens.add(e.value);
+          case InterconnectPeerKind.browserExtension:
+            extensionTokens.add(e.value);
         }
       }
     } else {
@@ -126,12 +137,13 @@ extension _FushiSyncServerAuth on FushiSyncServer {
       sharedToken: _token,
       peerTokens: peerTokens,
       legacyPeerTokens: legacyPeerTokens,
+      extensionTokens: extensionTokens,
       peerIdByToken: peerIdByToken,
     );
   }
 
   /// [caller] 在设备备份命名空间里能写的设备目录名（[backupDeviceKey] of 它的 peerId）；认不出是哪台设备
-  /// （没凭据、共享口令、`legacy-` 行、没接带 peerId 的凭据供给）回 null。逐个常量时间比对，同
+  /// （没凭据、共享口令、`legacy-` 行、浏览器扩展、没接带 peerId 的凭据供给）回 null。逐个常量时间比对，同
   /// [_identifyCredential]。
   Future<String?> _callerBackupDeviceKey(InterconnectCaller? caller) async {
     final String? token = caller?.deviceToken;
@@ -157,8 +169,9 @@ extension _FushiSyncServerAuth on FushiSyncServer {
       (await _credentialSnapshot()).fingerprints.contains(issuer);
 }
 
-/// 一枚有效凭据归谁：host 的共享口令（多台设备共用，分不出是谁），还是某一台设备自己的 token。
-enum _CredentialOwner { shared, device }
+/// 一枚有效凭据归谁：host 的共享口令（多台设备共用，分不出是谁）、某一台设备自己的 token，还是签给浏览器
+/// 扩展的 token（作用域只到扩展的端点）。
+enum _CredentialOwner { shared, device, browserExtension }
 
 /// 端点表判门时问 host 的三件事：是不是 HTTPS、这条请求的 Basic 凭据是谁、请求怎么包。
 ///
@@ -184,6 +197,9 @@ final class _HostGateAuthority implements InterconnectGateAuthority {
       credentialFingerprint: _credentialFingerprint(password),
       password: password,
       sharedCredential: owner == _CredentialOwner.shared,
+      scope: owner == _CredentialOwner.browserExtension
+          ? InterconnectCredentialScope.browserExtension
+          : InterconnectCredentialScope.full,
       pairedPeerIdentity: () => _server._pairedPeerIdentity(password),
     );
   }

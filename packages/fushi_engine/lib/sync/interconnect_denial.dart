@@ -10,7 +10,7 @@ library;
 import 'dart:convert';
 
 /// 路由表在进 handler 之前给出的拒绝。**枚举顺序不是判门顺序**：判门顺序只在
-/// `interconnect_module.dart` 的 `_admitInOrder` 写一次（认人 / 验票 → 功能在不在 → HTTPS → 已配对 →
+/// `interconnect_module.dart` 的 `_admitInOrder` 写一次（认人 / 验票 → 凭据作用域 → 功能在不在 → HTTPS → 已配对 →
 /// 我的设备）；`methodNotAllowed` 是「路径归某个功能、没有路由受理这个方法」，在认人之后给出。
 enum InterconnectDenial {
   /// 请求路径解不出来（非法 UTF-8 转义等），无从路由。
@@ -18,6 +18,13 @@ enum InterconnectDenial {
 
   /// 没带 / 带了无效的 Basic 凭据。
   unauthorized(401, 'unauthorized', 'Valid credentials required'),
+
+  /// 凭据有效，但它的作用域不含这条路径（签给浏览器扩展的凭据用在了扩展以外的端点上）。
+  credentialScope(
+    403,
+    'credential_scope',
+    'This credential is not allowed on this endpoint',
+  ),
 
   /// 免 Basic 的面：URL 里的短时票据缺失、无效、过期，或签发它的凭据已被吊销。
   invalidTicket(403, 'invalid_ticket', 'Missing, expired or revoked ticket'),

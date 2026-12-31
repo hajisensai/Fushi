@@ -262,7 +262,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
       return;
     }
     const c = connection;
-    const copy = self.FUSHI_CONNECTION.copy(c.state, c.port, c.manual, c.reason);
+    const copy = self.FUSHI_CONNECTION.copy(c);
     if (connEl) connEl.dataset.tone = copy.tone;
     if (connTitleEl) connTitleEl.textContent = copy.title;
     if (connDetailEl) connDetailEl.textContent = copy.detail;
@@ -342,10 +342,13 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
     if (profileNoticeTextEl) profileNoticeTextEl.textContent = text;
   }
   let profilesLoaded = false;
+  // 连上了，但这个 Fushi 没有配置列表端点（fushi_server、旧 app）：不能说成「未连接」。
+  let profilesUnsupported = false;
   function renderProfileStatus() {
     if (!profileStatusEl || !profilesLoaded) return;
     profileStatusEl.hidden = !!profileList;
-    profileStatusEl.textContent = profileList ? '' : fushiApT('ap_profile_unavailable');
+    profileStatusEl.textContent = profileList ? ''
+      : fushiApT(profilesUnsupported ? 'ap_profile_unsupported' : 'ap_profile_unavailable');
   }
   function loadProfiles() {
     if (!profileApi || !profileSelectEl) return;
@@ -356,6 +359,10 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
         profileList = resp && resp.ok
           ? { profiles: resp.profiles || [], activeProfileId: resp.activeProfileId }
           : null;
+        const states = self.FUSHI_CONNECTION.states;
+        const state = resp && resp.connection && resp.connection.state;
+        profilesUnsupported = (state === states.connected || state === states.legacy) &&
+          self.FUSHI_CONNECTION.endpointMissing(resp);
         profilesLoaded = true;
         renderProfileStatus();
         renderProfileSelect();

@@ -1697,6 +1697,8 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       'dictionaryMediaKey': kDictionaryMediaKeyScheme,
       // 扩展界面语言跟随 host（与 app FushiApiServer 的 `locale` 同一字段）。
       if (appearance != null) 'locale': appearance.appLocale,
+      // 这台 host 是什么（无头服务端回 `server`；app 当 host 时没接这个槽位，缺键）。
+      'hostKind': ?appearance?.hostKind,
     });
   }
 

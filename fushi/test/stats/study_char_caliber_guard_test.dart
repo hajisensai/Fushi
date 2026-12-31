@@ -257,6 +257,8 @@ void main() {
         // 捐赠内容文件的 `chars` 特征（srsDonationCharCount）：词头码点数，是与训练端
         // tool/rwkv_train content.py（Python len = 码点数）的线上契约，不是学习计数。
         'packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart': 1,
+        // 签给浏览器扩展的凭据名：长度上限校验（最多 64 个码点），不是学习计数。
+        'packages/fushi_engine/lib/sync/interconnect_extension_tokens.dart': 1,
       };
 
       final RegExp naked = RegExp(r'\.(runes|characters)\.length\b');

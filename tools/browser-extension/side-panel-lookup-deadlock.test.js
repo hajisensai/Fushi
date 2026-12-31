@@ -121,6 +121,7 @@ function loadSidePanel() {
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
+  sandbox.window.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(SIDE_PANEL, sandbox, { filename: 'side-panel.js' });
   const container = created.find((el) => el.id === 'entries-container');
   assert.ok(container, 'side-panel.js 必须建出 #entries-container 查词容器');

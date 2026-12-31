@@ -112,6 +112,7 @@
       return;
     }
     if (!Array.isArray(entries)) return;
+    ensureDictMedia(); // 加载时没问到（Fushi 没开）就再问
     window.__fushiHeaderButtons = data.headerButtons || null;
     window.lookupEntries = entries;
     queuedExpressions = new Set(Array.isArray(data.queuedExpressions)
@@ -230,14 +231,19 @@
 
   // Retrieve secrets directly in the extension realm, never across the page's
   // postMessage channel where the website can observe them.
-  try {
-    chrome.runtime.sendMessage({ type: 'dictMediaConfig' }, function (response) {
-      if (response && response.ok && response.base && response.token) {
-        window.__fushiDictMedia = { base: response.base, token: response.token };
-        if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
-      }
-    });
-  } catch (_) { /* The normal shared media fallback handles unavailable config. */ }
+  function ensureDictMedia() {
+    if (window.__fushiDictMedia) return;
+    try {
+      chrome.runtime.sendMessage({ type: 'dictMediaConfig' }, function (response) {
+        try { void chrome.runtime.lastError; } catch (_) { /* 上下文失效 */ }
+        if (response && response.ok && response.base && response.token) {
+          window.__fushiDictMedia = { base: response.base, token: response.token };
+          if (typeof fushiRetryDictionaryFont === 'function') fushiRetryDictionaryFont();
+        }
+      });
+    } catch (_) { /* The normal shared media fallback handles unavailable config. */ }
+  }
+  ensureDictMedia();
   document.addEventListener('DOMContentLoaded', function () {
     // Only this data-free handshake is visible to the embedding page. The
     // transferred channel is fixed once; later window messages cannot trigger
