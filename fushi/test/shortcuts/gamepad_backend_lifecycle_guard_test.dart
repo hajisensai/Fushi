@@ -193,6 +193,16 @@ void main() {
       expect(gamepad.substring(loopEnd), contains('event_consumer(release)'));
     });
 
+    test('打开前先认设备：绝对坐标指针（虚拟机数位板）不当手柄（BUG-7016）', () {
+      final String open = methodBody(
+        gamepad,
+        'std::shared_ptr<GamepadInfo> open_gamepad(',
+      );
+      expect(open, contains('if (is_pointer(file_descriptor))'));
+      expect(open, contains('close(file_descriptor);'));
+      expect(gamepad, contains('!gamepad::is_controller(buttons, count)'));
+    });
+
     test('条目共享所有权 + 原子 alive；channel 调用转回 GLib 主循环', () {
       expect(gamepadH, contains('std::atomic<bool> alive'));
       expect(gamepadH, contains('std::shared_ptr<GamepadInfo>'));

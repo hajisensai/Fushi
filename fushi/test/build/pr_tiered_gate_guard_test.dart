@@ -452,8 +452,15 @@ void main() {
   });
 
   test('PR 包测试三组互补，在全局选测后才按同一提交分配', () {
+    // plan 给的是还要跑的组；「一组都不漏」在 shared_jobs_test.dart 里实跑那一步。
     expect(
       workflowJob('main.yml', 'package-tests')['strategy']['matrix']['group'],
+      r'${{ fromJSON(needs.plan.outputs.package_groups) }}',
+    );
+    expect(
+      jsonDecode(
+        '${(workflowYaml('main.yml')['env'] as YamlMap)['PACKAGE_GROUPS']}',
+      ),
       <String>['largest', 'second', 'rest'],
     );
     final String script = job('package-tests');

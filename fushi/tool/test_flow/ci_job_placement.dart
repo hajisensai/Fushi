@@ -12,7 +12,7 @@
 /// check away.
 library;
 
-import 'affected_status.dart' show kAffectedContextPrefix;
+import 'shared_jobs.dart' show kAffectedJob, kExtensionJob, kPackageJob;
 
 /// A kind of machine the scheduler has. A cloud machine is a [linux] one; the
 /// other two are the maintainer's.
@@ -65,7 +65,7 @@ const Set<CiMachine> _windows = <CiMachine>{CiMachine.windows};
 const Set<CiMachine> _macos = <CiMachine>{CiMachine.macos};
 
 /// The stages of docs/agent/ci.md.
-const String _full = '二期：develop 全量';
+const String _full = '二期：develop 全量。GitHub 侧已会验签，主人电脑领活、签名还没接';
 const String _checks = '三期：独立检查';
 const String _desktop = '四期：主人的 Windows / Mac';
 
@@ -77,8 +77,14 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
   // ---- a pull request's checks
   'main.yml/plan': CiPlacement.hosted(CiHosted.run, '定本次跑哪些 job'),
   'main.yml/host-test-libs': CiPlacement.hosted(CiHosted.run, '编给后面分片用'),
-  'main.yml/browser-extension': CiPlacement.ours(_linux, note: _checks),
-  'main.yml/package-tests': CiPlacement.ours(_linux, note: _checks),
+  'main.yml/browser-extension': CiPlacement.ours(
+    _linux,
+    status: '$kExtensionJob/<i>-of-<n>',
+  ),
+  'main.yml/package-tests': CiPlacement.ours(
+    _linux,
+    status: '$kPackageJob/<i>-of-<n>',
+  ),
   'main.yml/build': CiPlacement.ours(_linux, note: _checks),
   'main.yml/unit-tests': CiPlacement.ours(
     _linux,
@@ -86,7 +92,7 @@ const Map<String, CiPlacement> kCiJobPlacement = <String, CiPlacement>{
   ),
   'main.yml/affected-tests': CiPlacement.ours(
     _linux,
-    status: '${kAffectedContextPrefix}<i>-of-<n>',
+    status: '$kAffectedJob/<i>-of-<n>',
   ),
   'main.yml/merge-permission': CiPlacement.hosted(
     CiHosted.permission,

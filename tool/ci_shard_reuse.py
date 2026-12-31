@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Which shards of the PR fast gate has one of our own machines run green?
+"""Which parts of the PR fast gate has one of our own machines done green?
 
-The affected tests of a pull request (main.yml's affected-tests) are cut into
-shards. The scheduler on the maintainer's machine may have a cloud machine run
-one that is still queued here; it reads the logs itself and then writes the
-commit status `affected-tests/<i>-of-<n>`, success only
-(fushi/tool/local_gate.dart --assist-hosted). A shard that has one is not run
-again. Anything unclear, any error included, means "run it here".
+Some jobs of main.yml (fushi/tool/test_flow/shared_jobs.dart) are cut into
+parts, a matrix or just the one job. The scheduler on the maintainer's machine
+may do a part that is still queued here; it reads the logs itself and then
+writes the commit status `<job>/<i>-of-<n>`, success only
+(fushi/tool/local_gate.dart --assist-hosted). A part that has one is not run
+again. Anything unclear, any error included, means "run it here": the workflow
+falls back to that when this script fails or is another version.
 
-    ci_shard_reuse.py plan  --total=N --files=LIST    before the matrix is made
-    ci_shard_reuse.py shard --shard=I/N --inputs=D    when a shard gets a machine
+    ci_shard_reuse.py plan  --job=J --parts=JSON --prefix=P --files=LIST
+        before the matrix is made
+    ci_shard_reuse.py shard --job=J --parts=JSON --part=X (--inputs=D | --files=LIST)
+        when a part gets a machine
 
 Outputs (to $GITHUB_OUTPUT, or stdout):
-  plan:   shards=[0, 2, ...]   the ones to run
-          inputs=<digest>      of what the tests are chosen by, see inputs_digest
+  plan:   P_left=[0, 2, ...]   the parts to run
+          P_inputs=<digest>    see inputs_digest
   shard:  run=true|false
 
 A status counts only when its description names the same digest, and when it is
@@ -21,8 +24,8 @@ not written by a workflow (github-actions[bot]): any pull request can make one
 do that. A fast gate is information for the author, a release never asks it
 (docs/agent/ci.md "哪些 job 由自己的机器代跑").
 
-Environment: GITHUB_REPOSITORY, HEAD_SHA, FLAGS (the flags the tests are chosen
-with), GH_TOKEN (gh).
+Environment: GITHUB_REPOSITORY, HEAD_SHA, FLAGS (how the tests are chosen, may be
+empty), GH_TOKEN (gh).
 Tests: tool/ci_shard_reuse_test.py (ci-config-gate.yml).
 """
 import argparse
@@ -34,35 +37,36 @@ import subprocess
 import sys
 from typing import Any, Iterable, List, Set
 
-CONTEXT = re.compile(r"affected-tests/(\d+)-of-(\d+)\Z")
 INPUTS = re.compile(r"(?:^|\s)inputs=([0-9a-f]{16})(?=\s|$)")
-SCHEME = "fushi-affected-v1"
+SCHEME = "fushi-shared-v2"
 
 
-def inputs_digest(flags: str, changed: Iterable[str]) -> str:
-    """The commit fixes the tree; what else chooses the tests is the list of
-    changed files and the flags. affected_status.dart computes the same."""
-    paths = sorted({p.strip().encode() for p in changed} - {b""})
-    text = b"\n".join([SCHEME.encode(), " ".join(flags.split()).encode(), *paths])
+def inputs_digest(parts: List[Any], flags: str, files: Iterable[str]) -> str:
+    """What the result depends on that the commit does not fix, and how the
+    job is cut (a pull request runs the workflow of its merge, not of its head).
+    Of tests chosen by what changed: the changed files and the flags. Of a job
+    that checks out the merge and not the head: the files it checks out, with
+    their contents (git ls-files -s). shared_jobs.dart computes the same."""
+    paths = sorted({p.strip().encode() for p in files} - {b""})
+    how = [SCHEME, ",".join(map(str, parts)), " ".join(flags.split())]
+    text = b"\n".join([*(h.encode() for h in how), *paths])
     return hashlib.sha256(text + b"\n").hexdigest()[:16]
 
 
-def done(statuses: Iterable[Any], total: int, inputs: str) -> Set[int]:
+def done(statuses: Iterable[Any], job: str, total: int, inputs: str) -> Set[int]:
+    contexts = {f"{job}/{i}-of-{total}": i for i in range(total)}
     out = set()
     for s in statuses:
-        context = CONTEXT.match(s["context"])
         names = INPUTS.search(s.get("description") or "")
         login = (s.get("creator") or {}).get("login") or "github-actions[bot]"
         if (
-            context
-            and int(context[2]) == total
-            and int(context[1]) < total
+            s["context"] in contexts
             and s["state"] == "success"
             and names
             and names[1] == inputs
             and login != "github-actions[bot]"
         ):
-            out.add(int(context[1]))
+            out.add(contexts[s["context"]])
     return out
 
 
@@ -85,9 +89,9 @@ def emit(**values: str) -> None:
     sys.stdout.write(text)
 
 
-def green(total: int, inputs: str) -> Set[int]:
+def green(job: str, total: int, inputs: str) -> Set[int]:
     try:
-        return done(read_statuses(), total, inputs)
+        return done(read_statuses(), job, total, inputs)
     except Exception as e:  # pylint: disable=broad-except
         print(f"cannot tell what is green already, so it runs here: {e}", file=sys.stderr)
         return set()
@@ -95,24 +99,25 @@ def green(total: int, inputs: str) -> Set[int]:
 
 def main(argv: List[str]) -> None:
     parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="mode", required=True)
-    plan = sub.add_parser("plan")
-    plan.add_argument("--total", type=int, required=True)
-    plan.add_argument("--files", required=True)
-    shard = sub.add_parser("shard")
-    shard.add_argument("--shard", required=True)
-    shard.add_argument("--inputs", required=True)
+    parser.add_argument("mode", choices=("plan", "shard"))
+    parser.add_argument("--job", required=True)
+    parser.add_argument("--parts", type=json.loads, required=True)
+    parser.add_argument("--prefix")
+    parser.add_argument("--part")
+    parser.add_argument("--inputs")
+    parser.add_argument("--files")
     args = parser.parse_args(argv)
-    if args.mode == "plan":
+    inputs = args.inputs
+    if args.files:
         with open(args.files, encoding="utf-8") as f:
-            inputs = inputs_digest(os.environ["FLAGS"], f.read().split("\n"))
-        have = green(args.total, inputs)
-        emit(shards=json.dumps([i for i in range(args.total) if i not in have]),
-             inputs=inputs)
+            inputs = inputs_digest(args.parts, os.environ["FLAGS"], f.read().split("\n"))
+    have = green(args.job, len(args.parts), inputs) if inputs else set()
+    if args.mode == "plan":
+        left = [p for i, p in enumerate(args.parts) if i not in have]
+        emit(**{f"{args.prefix}_left": json.dumps(left), f"{args.prefix}_inputs": inputs})
     else:
-        index, total = map(int, args.shard.split("/"))
-        run = not args.inputs or index not in green(total, args.inputs)
-        emit(run=str(run).lower())
+        index = [str(p) for p in args.parts].index(args.part)
+        emit(run=str(index not in have).lower())
 
 
 if __name__ == "__main__":

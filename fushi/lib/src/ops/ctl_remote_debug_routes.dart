@@ -7,6 +7,8 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show RemoteDebugUnavailable;
 import 'package:fushi/src/sync/remote_debug_host_reader.dart';
 import 'package:fushi/src/sync/remote_debug_service.dart';
+import 'package:fushi/src/sync/sync_backend.dart'
+    show SyncAuthError, SyncAuthFailureKind;
 import 'package:fushi/src/sync/sync_repository.dart';
 
 /// 限时远程调试的控制通道操作（拍板台 Q-VhIhw-1v；声明见
@@ -90,10 +92,17 @@ void _rejectModel(OpArgs args) {
   }
 }
 
-/// 所连 host 没开调试窗口 / 不认识这些端点 → 409 `host_debug_unavailable`（CLI 给提示）。
+/// 没连过主机（没配对）→ 409 `host_not_paired`；所连 host 没开调试窗口 / 不认识这些端点 → 409 `host_debug_unavailable`（CLI 给提示）。
 Future<Object?> _fromHost(Future<Object?> Function() body) async {
   try {
     return await body();
+  } on SyncAuthError catch (e) {
+    if (e.kind != SyncAuthFailureKind.pairingNotConfigured) rethrow;
+    throw const CtlFailure(
+      409,
+      'host_not_paired',
+      '还没有连接任何主机（先在设置 › Fushi 互联里配对，或 fushi_cli peer pair）',
+    );
   } on RemoteDebugUnavailable {
     throw const CtlFailure(
       409,

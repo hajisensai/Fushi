@@ -25,6 +25,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/library_curate/library_curate_run.dart';
+import 'package:fushi_engine/media/people/vndb_voice_cast.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -39,12 +40,16 @@ import 'package:fushi/src/ops/ctl_remote_book_routes.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -635,7 +640,11 @@ Map<String, _Case> _cases(Directory temp) {
 
 /// 主界面与刮削运行时都「就绪」的 app：这两道前置门先于取作品回答，不放行就测不到锁。
 class _Model extends BookMetaTestModel {
-  _Model(super.db, super.prefs, super.thumbs);
+  _Model(super.db, super.prefs, super.thumbs, {required this.srsStorage});
+
+  /// 真 app 开主库时一起建；这里照样给一份真的（库目录 = 本用例的临时目录）。
+  @override
+  final SrsStorageHost srsStorage;
 
   @override
   final GlobalKey<NavigatorState> navigatorKey = const _NavigatorKey();
@@ -664,6 +673,9 @@ class _NavigatorKey extends GlobalKey<NavigatorState> {
 }
 
 class _Navigator extends Fake implements NavigatorState {
+  @override
+  bool canPop() => false;
+
   @override
   String toString({DiagnosticLevel minLevel = DiagnosticLevel.info}) =>
       '_Navigator';
@@ -745,7 +757,7 @@ void main() {
     );
     for (final (int id, String name) in <(int, String)>[
       (7000, 'open'),
-      (_lockedCollection, 'secret'),
+      (_lockedCollection, 'locked-shelf'),
     ]) {
       await db
           .into(db.mediaCollections)
@@ -780,6 +792,9 @@ void main() {
     final bool Function() platform = gameOpsPlatformSupported;
     gameOpsPlatformSupported = () => true;
     addTearDown(() => gameOpsPlatformSupported = platform);
+    final bool Function() asr = audiobookCtlAsrSupported;
+    audiobookCtlAsrSupported = () => true;
+    addTearDown(() => audiobookCtlAsrSupported = asr);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
@@ -793,7 +808,13 @@ void main() {
           const MethodChannel('plugins.flutter.io/path_provider'),
           (MethodCall _) async => temp.path,
         );
-    final _Model model = _Model(db, prefs, temp)
+    final SrsStorageHost srs = SrsStorageHost(
+      dbDirectory: temp.path,
+      isMainProcess: true,
+      legacyDatabase: () => db,
+    );
+    addTearDown(srs.close);
+    final _Model model = _Model(db, prefs, temp, srsStorage: srs)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: temp);
     container = ProviderContainer(
       overrides: <Override>[
@@ -803,6 +824,11 @@ void main() {
     );
     addTearDown(container.dispose);
     final OpContext context = OpContext(ref: _ContainerRef(container));
+    // 库管家经这个登记口拿进程内调用器（生产在 app 根组件登记）。
+    registerAppOpContext(
+      context,
+      buildInProcessInvoker: buildInProcessOpInvoker,
+    );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
   });
 
@@ -1102,11 +1128,11 @@ void main() {
     );
     for (final String said in <String>[
       await answer('library.collection.create', <String, Object?>{
-        'name': 'secret',
+        'name': 'locked-shelf',
       }),
       await answer('library.collection.rename', <String, Object?>{
         'id': '7000',
-        'name': 'secret',
+        'name': 'locked-shelf',
       }),
     ]) {
       expect(said, startsWith('409'));
@@ -1153,7 +1179,9 @@ void main() {
   // ── 不点名作品的清单与任务 ─────────────────────────────────────────────
 
   /// 上锁那几部在回答里会露出的样子（键、标题、文件名、合集名、正文）。
-  final RegExp leak = RegExp('locked-(?:book|manga|srt|video|game)|secret|秘密');
+  final RegExp leak = RegExp(
+    'locked-(?:book|manga|srt|video|game|shelf|volume)|秘密',
+  );
 
   Future<void> lockAll() async {
     for (final (TagHostKind kind, String key) in <(TagHostKind, String)>[
@@ -1238,7 +1266,7 @@ void main() {
         .start(
           job: MangaOcrBackgroundJob(
             bookKey: 'locked-manga',
-            managedDirectory: p.join(temp.path, 'secret-volume'),
+            managedDirectory: p.join(temp.path, 'locked-volume'),
             engine: MangaOcrEngineId.localOnnx,
             events: events.stream,
             title: 'locked-manga',
@@ -1262,6 +1290,68 @@ void main() {
             updatedAt: 1,
           ),
         );
+
+    // 下载中心：归进上锁合集的一条任务与一条订阅（标题说不出、合集说得出）。
+    await db
+        .into(db.videoDownloadJobs)
+        .insert(
+          VideoDownloadJobsCompanion.insert(
+            jobId: 'vd-1',
+            resourceProvider: 'nyaa',
+            selectedResourceId: 'r1',
+            mediaKind: 'video',
+            title: '秘密の一話',
+            backendKind: 'qbittorrent',
+            fingerprint: 'f1',
+            collectionId: const Value<int?>(_lockedCollection),
+            createdAt: 1,
+            updatedAt: 1,
+          ),
+        );
+    await db
+        .into(db.videoDownloadSubscriptions)
+        .insert(
+          VideoDownloadSubscriptionsCompanion.insert(
+            subscriptionId: 'sub-1',
+            resourceProvider: 'nyaa',
+            mediaKind: 'video',
+            title: '秘密の番組',
+            searchQuery: '秘密の番組 1080p',
+            backendKind: 'qbittorrent',
+            fingerprint: 'f2',
+            collectionId: const Value<int?>(_lockedCollection),
+            createdAt: 1,
+            updatedAt: 1,
+          ),
+        );
+
+    // 打开过、收藏过一句；给上锁的游戏存过 Hook 码（标签缺省是 exe 文件名）。
+    await db.upsertMediaOpenHistory(
+      MediaOpenHistoryCompanion.insert(
+        mediaType: 'reader',
+        mediaSource: 'reader',
+        mediaId: ReaderFushiSource.mediaIdentifierFor('locked-book'),
+        openedAt: const Value<int>(1),
+      ),
+    );
+    await FavoriteSentenceRepository(db).add(
+      FavoriteSentence(
+        text: '秘密の一文',
+        bookTitle: 'locked-book',
+        bookKey: 'locked-book',
+        createdAt: DateTime(2026),
+      ),
+    );
+    await (await LunaHookCodeProfileStore.openDefault()).upsert(
+      LunaHookCodeProfile(
+        executableSha256: 'a' * 64,
+        moduleName: '',
+        moduleSha256: '',
+        codepage: 932,
+        hookCode: 'HS932@1234',
+        label: 'locked-game',
+      ),
+    );
 
     final int runId = await db
         .into(db.libraryOrganizeRuns)
@@ -1287,7 +1377,7 @@ void main() {
               ],
             },
           ),
-          ('create', 'secret', const <String, Object?>{}),
+          ('create', 'locked-shelf', const <String, Object?>{}),
           (
             'proposal',
             'open',
@@ -1340,9 +1430,6 @@ void main() {
         ],
       ).encode(),
     );
-    final bool Function() asr = audiobookCtlAsrSupported;
-    audiobookCtlAsrSupported = () => true;
-    addTearDown(() => audiobookCtlAsrSupported = asr);
     File(AppStorageArea.audiobookTranscribeJobs.pathUnder(temp.path))
       ..parent.createSync(recursive: true)
       ..writeAsStringSync(
@@ -1387,20 +1474,34 @@ void main() {
         for (final String id in open.keys)
           if (!showing.contains(id) &&
               !_noWorks.containsKey(id) &&
-              !_noWorksPrefixes.keys.any(id.startsWith))
+              !_checkedIn.containsKey(id))
             '$id  ${open[id]!.substring(0, open[id]!.length.clamp(0, 160))}',
-      ],
+      ].join('\n'),
       isEmpty,
       reason:
           '新的清单 / 状态类操作：回答里会带作品的，用 CtlLockedWorks.row 遮上锁的，并在 '
-          'seedActivity 里播一条属于上锁作品的；不带作品的在 _noWorks 里写明理由',
+          'seedActivity 里播一条属于上锁作品的；不带作品的在 _noWorks 里写明理由，'
+          '这里播不出、由别处钉住的在 _checkedIn 里写明在哪',
     );
     expect(
-      _noWorks.keys.where(
-        (String id) => !open.containsKey(id) || showing.contains(id),
-      ),
+      <String>[
+        ..._noWorks.keys,
+        ..._checkedIn.keys,
+      ].where((String id) => !open.containsKey(id) || showing.contains(id)),
       isEmpty,
       reason: '登记过期：操作没了，或它其实带作品',
+    );
+    final RegExp lock = RegExp(
+      'CtlLockedWorks|MediaVisibility|MediaLockSession|setMediaLocked|lockedGameExes|VisibleStatFacts',
+    );
+    expect(
+      _checkedIn.entries.where(
+        (MapEntry<String, String> e) =>
+            !File(e.value).existsSync() ||
+            !lock.hasMatch(File(e.value).readAsStringSync()),
+      ),
+      isEmpty,
+      reason: '写的那处已经不查上锁了',
     );
 
     await lockAll();
@@ -1423,8 +1524,6 @@ void main() {
   });
 
   test('上锁作品的后台任务照列、只剩状态，拿清单给的句柄照样取消得了', () async {
-    await seedActivity();
-    await lockAll();
     const Map<String, String> lists = <String, String>{
       'library.audiobook.tasks': 'tasks',
       'library.audiobook.jobs': 'jobs',
@@ -1434,15 +1533,35 @@ void main() {
       'video.job.list': 'jobs',
       'task.list': 'tasks',
     };
+    Future<List<Map<String, Object?>>> listed(String op) async =>
+        <Map<String, Object?>>[
+          for (final Object? r
+              in asMap(await run(op, const <String, Object?>{}))[lists[op]]!
+                  as List<Object?>)
+            asMap(r),
+        ];
+    // 任务表是进程级的，留着前面用例已经结束的任务，各表新旧次序也不同：只认这次播的。
+    // 只问进程级的那几张：转录队列、漫画下载存在盘上 / 库里，每个用例都是新的，先读反而会把
+    // 空的那份读进内存。
+    final Set<Object?> earlier = <Object?>{
+      for (final String op in const <String>[
+        'library.audiobook.tasks',
+        'online.task.list',
+        'video.job.list',
+        'task.list',
+      ])
+        for (final Map<String, Object?> r in await listed(op)) ?r['id'],
+    };
+    await seedActivity();
+    await lockAll();
     final Map<String, Map<String, Object?>> rows =
         <String, Map<String, Object?>>{};
     for (final MapEntry<String, String> e in lists.entries) {
-      final List<Object?> all =
-          asMap(await run(e.key, const <String, Object?>{}))[e.value]!
-              as List<Object?>;
-      final Map<String, Object?> row = rows[e.key] = asMap(
-        all.lastWhere((Object? r) => asMap(r)['locked'] == true),
-      );
+      final Map<String, Object?> row = rows[e.key] = (await listed(e.key))
+          .singleWhere(
+            (Map<String, Object?> r) =>
+                r['locked'] == true && !earlier.contains(r['id']),
+          );
       expect(row['title'], kCtlLockedWorkTitle, reason: e.key);
       expect(row['status'] ?? row['state'], isNotNull, reason: e.key);
     }
@@ -1494,6 +1613,241 @@ void main() {
             .length;
     expect(await downloads('locked-manga'), 0);
     expect(await downloads(rows['online.manga-download.list']!['bookKey']), 1);
+  });
+
+  test('上锁作品的订阅：照列、照样能停用，规则要解锁才能改', () async {
+    await seedActivity();
+    const Map<String, Object?> one = <String, Object?>{'id': 'sub-1'};
+    expect(await answer('downloads.subscription.get', one), matches(leak));
+    await lockAll();
+    for (final String op in <String>[
+      'downloads.subscription.get',
+      'downloads.subscription.items',
+    ]) {
+      expect(await answer(op, one), isNot(matches(leak)), reason: op);
+    }
+    final Map<String, Object?> off = asMap(
+      await run('downloads.subscription.set-enabled', <String, Object?>{
+        ...one,
+        'enabled': false,
+      }),
+    );
+    expect(off['enabled'], isFalse);
+    expect(jsonEncode(off), isNot(matches(leak)));
+    expect(
+      await answer('downloads.subscription.edit', <String, Object?>{
+        ...one,
+        'searchQuery': 'x',
+      }),
+      startsWith('409 '),
+    );
+  });
+
+  test('下载任务与订阅按它们落到的作品判上锁，行上没写合集、标题也对不上的一样遮', () async {
+    Future<void> job(
+      String id,
+      String title, {
+      int? collection,
+      String? externalId,
+      String? file,
+    }) async {
+      await db
+          .into(db.videoDownloadJobs)
+          .insert(
+            VideoDownloadJobsCompanion.insert(
+              jobId: id,
+              resourceProvider: 'nyaa',
+              selectedResourceId: id,
+              mediaKind: 'video',
+              title: title,
+              backendKind: 'qbittorrent',
+              fingerprint: id,
+              metadataProvider: Value<String?>(
+                externalId == null ? null : 'anidb',
+              ),
+              externalId: Value<String?>(externalId),
+              collectionId: Value<int?>(collection),
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          );
+      if (file == null) return;
+      await db
+          .into(db.videoDownloadJobFiles)
+          .insert(
+            VideoDownloadJobFilesCompanion.insert(
+              jobId: id,
+              originalRelativePath: file,
+              currentRelativePath: file,
+              finalAbsolutePath: Value<StoredPath?>(
+                rootRegistry.toStored(p.join(temp.path, file)),
+              ),
+              kind: const Value<String>('video'),
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          );
+    }
+
+    Future<void> subscription(
+      String id, {
+      String? externalId,
+      List<String> jobs = const <String>[],
+    }) async {
+      await db
+          .into(db.videoDownloadSubscriptions)
+          .insert(
+            VideoDownloadSubscriptionsCompanion.insert(
+              subscriptionId: id,
+              resourceProvider: 'nyaa',
+              mediaKind: 'video',
+              title: 'title of $id',
+              searchQuery: 'query of $id',
+              backendKind: 'qbittorrent',
+              fingerprint: id,
+              metadataProvider: Value<String?>(
+                externalId == null ? null : 'anidb',
+              ),
+              externalId: Value<String?>(externalId),
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          );
+      for (final String jobId in jobs) {
+        await db
+            .into(db.videoDownloadSubscriptionItems)
+            .insert(
+              VideoDownloadSubscriptionItemsCompanion.insert(
+                subscriptionId: id,
+                logicalItemKey: jobId,
+                resourceProvider: 'nyaa',
+                selectedResourceId: jobId,
+                title: 'item $jobId',
+                jobId: Value<String?>(jobId),
+                discoveredAt: 1,
+                updatedAt: 1,
+              ),
+            );
+      }
+    }
+
+    await job('j-done', 'title of j-done', collection: _lockedCollection);
+    await job('j-next', 'title of j-next');
+    await job(
+      'j-id',
+      'title of j-id',
+      collection: _lockedCollection,
+      externalId: '42',
+    );
+    await job('j-id-next', 'title of j-id-next', externalId: '42');
+    await job('j-movie', 'title of j-movie', file: 'locked-video.mkv');
+    await job('j-free', 'title of j-free', externalId: '7', file: 'free.mkv');
+    // 产出过上锁合集的任务；下一集还没入库、没有合集。
+    await subscription('s-item', jobs: <String>['j-done', 'j-next']);
+    // 条目与任务的关联没了，只剩元数据身份。
+    await subscription('s-id', externalId: '42');
+    // 产出的是一部单独上锁的电影，从来没有合集。
+    await subscription('s-movie', jobs: <String>['j-movie']);
+    await subscription('s-free', externalId: '7', jobs: <String>['j-free']);
+
+    Future<Map<String, bool>> shown(String op, String list, String id) async =>
+        <String, bool>{
+          for (final Object? row
+              in asMap(await run(op, const <String, Object?>{}))[list]!
+                  as List<Object?>)
+            '${asMap(row)[id]}': jsonEncode(row).contains('title of'),
+        };
+    Future<Map<String, bool>> jobs() =>
+        shown('downloads.job.list', 'jobs', 'jobId');
+    Future<Map<String, bool>> subscriptions() =>
+        shown('downloads.subscription.list', 'subscriptions', 'subscriptionId');
+    expect((await jobs()).values, everyElement(isTrue));
+    expect((await subscriptions()).values, everyElement(isTrue));
+
+    await lockAll();
+    expect(await jobs(), <String, bool>{
+      'j-done': false,
+      'j-next': false,
+      'j-id': false,
+      'j-id-next': false,
+      'j-movie': false,
+      'j-free': true,
+    });
+    expect(await subscriptions(), <String, bool>{
+      's-item': false,
+      's-id': false,
+      's-movie': false,
+      's-free': true,
+    });
+    expect(
+      await answer('downloads.subscription.items', <String, Object?>{
+        'id': 's-item',
+      }),
+      isNot(contains('item j-')),
+    );
+
+    MediaLockSession.instance.unlock();
+    expect((await jobs()).values, everyElement(isTrue));
+    expect((await subscriptions()).values, everyElement(isTrue));
+  });
+
+  test('视频长任务：整部作品的有一集上锁就遮，跨作品的批量只略去说到上锁那部的进度', () async {
+    final VideoRemoteJob season = videoRemoteJobs.start(
+      kind: VideoRemoteJobKind.subtitleGenerate,
+      bookUid: 'collection:7000',
+    )..works = <String>{'plain-video', 'locked-video'};
+    season.succeed(<String, Object?>{
+      'episodes': <Object?>[
+        <String, Object?>{'videoPath': '/v/locked-video.mkv'},
+      ],
+    });
+    final VideoRemoteJob batch = videoRemoteJobs.start(
+      kind: VideoRemoteJobKind.subtitleFill,
+      bookUid: 'fill-1',
+    )..update(detail: '1/2 秘密の題', detailWork: 'locked-video');
+    addTearDown(() => batch.fail('failed', 'x'));
+    Future<Map<String, Object?>> job(VideoRemoteJob j) async =>
+        asMap(await run('video.job.get', <String, Object?>{'id': j.id.value}));
+    expect((await job(season))['result'], isNotNull);
+    expect((await job(batch))['detail'], isNotNull);
+    await db.setMediaLocked(TagHostKind.video, 'locked-video', true);
+    expect((await job(season))['locked'], isTrue);
+    expect(jsonEncode(await job(season)), isNot(matches(leak)));
+    expect((await job(batch))['kind'], 'subtitleFill');
+    expect((await job(batch)).containsKey('detail'), isFalse);
+    batch.update(detail: '2/2 plain-video', detailWork: 'plain-video');
+    expect((await job(batch))['detail'], '2/2 plain-video');
+  });
+
+  test('人物页的出场作品：上锁的不列', () async {
+    await db.upsertGameVoiceCast(
+      GameVoiceCastsCompanion.insert(
+        gameId: 'locked-game',
+        vndbId: 'v17',
+        castJson: encodeGameVoiceCast(<GameVoiceCredit>[
+          GameVoiceCredit(
+            characterId: 'c28',
+            characterName: 'Yubi',
+            staffId: 's71',
+            staffName: 'Noriko',
+            staffIdNodes: const <String>['id:vndb:s71'],
+          ),
+        ]),
+        fetchedAt: 1,
+      ),
+    );
+    final Object? people = asMap(
+      await run('people.list', const <String, Object?>{}),
+    )['people'];
+    final Map<String, Object?> node = <String, Object?>{
+      'node': asMap((people! as List<Object?>).single)['node'],
+    };
+    expect(await answer('people.get', node), contains('locked-game'));
+    await lockAll();
+    final String locked = await answer('people.get', node);
+    expect(locked, contains('Noriko'));
+    expect(locked, isNot(contains('locked-game')));
+    expect(locked, isNot(contains('Yubi')));
   });
 
   test('长任务读数的一句话说明也不带出上锁作品（报错里有书名和路径）', () async {
@@ -1561,8 +1915,117 @@ void main() {
 }
 
 /// 不点名就能读、回答里不会有作品的操作。
-const Map<String, String> _noWorks = <String, String>{};
-const Map<String, String> _noWorksPrefixes = <String, String>{};
+const Map<String, String> _noWorks = <String, String>{
+  'library.removed.list': '作品已不在库里，上锁标记随库行一起没了',
+  'settings.ai.route.list': '设置：哪个功能走哪个模型',
+  'settings.search': '设置项',
+  'modules.list': '功能模块开关',
+  'music.visualizer.assets': '内置可视化资源',
+  'video.subtitle.transcript.get': '要给 bookUid 等其一才答，按键取的归上面按键那组用例',
+  'downloads.job.targets': '下载可落到哪些来源，不是哪些作品',
+  'backup.restore-point.list': '备份文件的时间与大小',
+  'backup.received.list': '收到的备份文件的时间与大小',
+  'backup.auto.status': '自动备份开关与上次时间',
+  'srs.lookup.exposures': '单词查过几次的计数，不带句子与出处',
+  'srs.rebuild.status': '重建进度：复习库 id 与计数',
+  'tts.studio.voices': '声音列表',
+  'tts.voice-pack.list': '声音包',
+  'leaderboard.status': '排行榜开关与账号状态',
+  'debug.remote.status': '远程调试开关',
+  'debug.remote.host-status': '另一台机器的状态，本机的锁管不到',
+  'debug.remote.host-logs': '另一台机器的日志，本机的锁管不到；对方开着调试窗口才读得到',
+  'debug.remote.peers': '互联设备',
+  'peer.book.list': '对端书库；对端标了上锁的整本不列，由 ctl_remote_book_routes_test.dart 钉住',
+  // 设置与 app 自身
+  'settings.profile.list': '配置档',
+  'settings.profile.binding.list': '媒体种类 / 语言绑定哪个配置档',
+  'settings.shortcut.list': '快捷键',
+  'settings.ai.preset.list': '模型服务预设',
+  'settings.ai.provider.list': '模型服务',
+  'settings.ai.feature.list': '哪些功能用哪个模型服务',
+  'settings.model.list': '本地模型包',
+  'settings.voice.list': '朗读声音',
+  'settings.voice.engine.list': '朗读引擎与它们的参数',
+  'tts.voices': '朗读声音',
+  'nav.list': '顶层页面',
+  'online.discovery.sources': '发现源',
+  'downloads.ai-session.list': '只给会话号、领域与阶段，不给对话内容',
+  // 参数全可选、但至少要点一部：按键取的归上面按键那组用例
+  'video.files.organize.plan': '要给 items 或 work',
+  'video.subtitle.glossary.get': '要给 bookUid 或 collectionId',
+  // 正在播上锁作品时 409，由下面「正在播放 / 阅读」那条用例钉住；这里的假播放器不放轨道
+  'video.player.audio.list': '见上',
+  'video.player.subtitle.list': '见上',
+  // 来源与标签：文件夹 / 标签名，是用户自己起的分类，不是作品
+  'library.source.list': '扫描的文件夹与条数',
+  'library.tag.list': '标签名与条数',
+  // 词典、制卡、复习
+  'dict.list': '词典',
+  'dict.recommended.list': '推荐词典',
+  'dict.job.status': '词典导入进度',
+  'anki.status': 'Anki 后端与牌组设置',
+  'anki.deck.list': '牌组',
+  'anki.model.list': '笔记类型',
+  'anki.pending.list': '待发卡的单词与读音，不给句子与出处',
+  'srs.retained.status': '计数',
+  'srs.decks.list': '牌组与计数',
+  'srs.notes.search': '用户自己的卡片；app 的复习与卡片浏览同样照列，锁不管卡片',
+  'srs.stats': '复习计数',
+  'srs.conflicts.list': '同步冲突的卡片，同上',
+  // 数据与互联
+  'backup.status': '备份进度',
+  'sync.status': '同步开关与通道',
+  'mediaserver.list': '媒体服务器',
+  'peer.list': '互联设备',
+  'peer.host.status': '互联服务开关',
+  'storage.migrate-status': '搬家进度',
+  'storage.root': '数据目录',
+  'storage.usage': '各类数据的总大小',
+  // 音乐
+  'music.scrape.status': '批量刮削的进度计数',
+  'music.audio-cd.status': '抓轨进度计数',
+  'music.plugin.list': '音乐插件',
+  // 其它
+  'people.list': '人名与外部 id；各人的出场作品按上锁滤掉，下面有用例',
+  'web.history.list': '网页',
+  'web.bookmark.list': '网页',
+  'web.adblock.status': '过滤规则',
+  'web.adblock.update': '更新过滤规则',
+  'game.audio.stop': '停止试听，只回 ok',
+  'disc.session.exit': '退出光盘菜单，只回 ok',
+};
+
+/// 会带作品、但这里播不出（要真的引擎会话、光盘、音乐库、统计事实）的：遮盖在哪个文件里
+/// 或由哪个测试钉住（相对 `fushi/`）。
+const Map<String, String> _checkedIn = <String, String>{
+  'stats.summary': 'test/media/privacy/visible_stat_facts_guard_test.dart',
+  'stats.sessions': 'test/media/privacy/visible_stat_facts_guard_test.dart',
+  'online.episode-download.list': 'lib/src/ops/ctl_online_routes.dart',
+  'video.scrape.status': 'lib/src/ops/ctl_video_routes.dart',
+  'video.scrape.confirmation': 'lib/src/ops/ctl_video_routes.dart',
+  'video.library.audit': 'lib/src/ops/ctl_video_organize_routes.dart',
+  'video.subtitle.fill.status':
+      'lib/src/ops/ctl_video_subtitle_fill_routes.dart',
+  'library.curate.estimate': 'lib/src/ops/ctl_library_curate_routes.dart',
+  'library.map': 'lib/src/ops/ctl_library_agent_routes.dart',
+  'disc.list': 'lib/src/ops/ctl_disc_routes.dart',
+  'game.window.list': 'test/ops/ctl_game_routes_test.dart',
+  'game.status': 'test/ops/ctl_game_routes_test.dart',
+  'game.thread.list': 'test/ops/ctl_game_routes_test.dart',
+  'game.text': 'test/ops/ctl_game_routes_test.dart',
+  'game.track.list': 'test/ops/ctl_game_routes_test.dart',
+  'game.textproc.get': 'test/ops/ctl_game_routes_test.dart',
+  'game.lookup-mode.get': 'test/ops/ctl_game_routes_test.dart',
+  'game.lookup-profile.get': 'test/ops/ctl_game_routes_test.dart',
+  'game.screenshot': 'test/ops/ctl_game_routes_test.dart',
+  'music.album.list': 'test/ops/ctl_music_routes_test.dart',
+  'music.artist.list': 'test/ops/ctl_music_routes_test.dart',
+  'music.track.list': 'test/ops/ctl_music_routes_test.dart',
+  'music.source.list': 'test/ops/ctl_music_routes_test.dart',
+  'music.player.status': 'test/ops/ctl_music_routes_test.dart',
+  'music.playlist.list': 'test/ops/ctl_music_playlist_routes_test.dart',
+  'music.disc.list': 'lib/src/ops/ctl_music_import_routes.dart',
+};
 
 /// 正在放上锁视频的播放页。
 class _LockedPlayer

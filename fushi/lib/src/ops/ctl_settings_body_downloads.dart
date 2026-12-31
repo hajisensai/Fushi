@@ -439,6 +439,28 @@ CtlBodyPage _advancedPage() => CtlBodyPage(
       read: (QbConnectionConfig q) => q.banTimeMinutes,
       write: (QbConnectionConfig q, int v) => q.copyWith(banTimeMinutes: v),
     ),
+    _switch(
+      id: 'ip_blocklist',
+      title: t.video_setting_torrent_ip_blocklist,
+      subtitle: t.video_setting_torrent_ip_blocklist_hint,
+      visible: (SettingsContext c) => _antiLeechVisible(c) && _uploadVisible(c),
+      read: (QbConnectionConfig q) => q.uploadBlocklistEnabled,
+      write: (QbConnectionConfig q, bool v) =>
+          q.copyWith(uploadBlocklistEnabled: v),
+    ),
+    SettingsTextItem(
+      id: _id('ip_blocklist_url'),
+      title: t.video_setting_torrent_ip_blocklist_url,
+      visible: (SettingsContext c) =>
+          _antiLeechVisible(c) &&
+          _uploadVisible(c) &&
+          _cfg(c).uploadBlocklistEnabled,
+      value: (SettingsContext c) => _cfg(c).uploadBlocklistUrl,
+      onChanged: (SettingsContext c, String v) => _commit(
+        c,
+        (QbConnectionConfig q) => q.copyWith(uploadBlocklistUrl: v.trim()),
+      ),
+    ),
   ],
 );
 

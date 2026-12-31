@@ -2,9 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// Galgame Hook Code 配置（`luna_hook_profiles.tsv`）的控制通道路由：文本 Hook 页「导入 /
@@ -24,6 +27,7 @@ GameHookCodeCtlDeps gameHookCodeCtlDeps(OpContext context) =>
     _depsByContext[context] ??= GameHookCodeCtlDeps(
       store: LunaHookCodeProfileStore.openDefault,
       gates: context.gates,
+      namesLockedGame: () => _lockedGameNames(context.appModel.database),
     );
 
 /// 测试：给 [context] 换上假依赖（临时目录下的 store、平台判据）。
@@ -42,10 +46,35 @@ const String kGameHookCodeCtlRoot = '/api/admin/game/hook-codes';
 
 /// 路由依赖（测试注入临时目录下的 store）。
 class GameHookCodeCtlDeps {
-  const GameHookCodeCtlDeps({required this.store, required this.gates});
+  const GameHookCodeCtlDeps({
+    required this.store,
+    required this.gates,
+    this.namesLockedGame,
+  });
 
   final Future<LunaHookCodeProfileStore> Function() store;
   final OpGates gates;
+
+  /// 一行的标签说的是不是上锁（未解锁）游戏；null = 没有媒体锁。
+  final Future<bool Function(String label)> Function()? namesLockedGame;
+}
+
+/// 标签缺省是游戏 exe 的文件名，也可以是用户写的名字：带着上锁游戏的 exe 名或名字就算。
+Future<bool Function(String label)> _lockedGameNames(FushiDatabase db) async {
+  final MediaVisibility visibility = await MediaVisibility.load(db);
+  if (!visibility.hidesAnything) return (_) => false;
+  final Set<String> names = <String>{
+    for (final GalgameRow game in await db.getAllGalgames())
+      if (visibility.hidesGame(game.id)) ...<String>[
+        game.name.toLowerCase(),
+        rootRegistry
+            .localPathOrEmpty(game.exePath)
+            .split(RegExp(r'[/\\]'))
+            .last
+            .toLowerCase(),
+      ],
+  }..remove('');
+  return (String label) => names.any(label.toLowerCase().contains);
 }
 
 /// 路由表本体。
@@ -64,16 +93,23 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
     CtlRoute.get(kGameHookCodeCtlRoot, (CtlCall call) async {
       final LunaHookCodeProfileStore store = await deps.store();
       final List<LunaHookCodeProfile> profiles = await store.load();
+      final bool Function(String label) locked =
+          await deps.namesLockedGame?.call() ?? (_) => false;
       return <String, Object?>{
         'path': store.file.path,
         'profiles': <Object?>[
           for (final LunaHookCodeProfile profile in profiles)
             <String, Object?>{
               'executableSha256': profile.executableSha256,
-              'module': profile.moduleName,
+              'module': locked(profile.moduleName)
+                  ? kCtlLockedWorkTitle
+                  : profile.moduleName,
               'codepage': profile.codepage,
               'hookCode': profile.hookCode,
-              if (profile.label.isNotEmpty) 'label': profile.label,
+              if (profile.label.isNotEmpty)
+                'label': locked(profile.label)
+                    ? kCtlLockedWorkTitle
+                    : profile.label,
             },
         ],
       };

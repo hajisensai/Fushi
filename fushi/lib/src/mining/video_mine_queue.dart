@@ -58,6 +58,7 @@ class VideoMineQueue {
       cueSentence: context.cueSentence,
       // 主 / 副字幕原文进队列行的 v187 列（与网页档入队同一处落点），不再放 meta.json。
       subtitleTracks: context.subtitleTracks,
+      speechSubtitle: context.speechSubtitle,
       fields: fields,
     );
     try {
@@ -242,6 +243,7 @@ class VideoMineQueue {
       sentence: row.sentence,
       cueSentence: row.cueSentence,
       subtitleTracks: row.subtitleTracks,
+      speechSubtitle: row.speechSubtitle,
       documentTitle: meta.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: audioPath,

@@ -276,6 +276,9 @@ enum AnkiRepositionSource {
       );
 }
 
+/// 识别字幕标签（[AnkiSettings.speechSubtitleTag]）的默认名字。
+const String kDefaultSpeechSubtitleTag = 'AI_Subtitles';
+
 class AnkiSettings {
   const AnkiSettings({
     this.selectedDeckId,
@@ -290,6 +293,8 @@ class AnkiSettings {
     this.tagIncludeHibiki = true,
     this.tagIncludeCategory = true,
     this.tagNestTitleUnderCategory = false,
+    this.tagSpeechSubtitle = false,
+    this.speechSubtitleTag = kDefaultSpeechSubtitleTag,
     this.includeWorkTags = false,
     this.allowDupes = false,
     this.compactGlossaries = false,
@@ -364,6 +369,9 @@ class AnkiSettings {
       tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
       tagNestTitleUnderCategory:
           json['tagNestTitleUnderCategory'] as bool? ?? false,
+      tagSpeechSubtitle: json['tagSpeechSubtitle'] as bool? ?? false,
+      speechSubtitleTag:
+          json['speechSubtitleTag'] as String? ?? kDefaultSpeechSubtitleTag,
       includeWorkTags: json['includeWorkTags'] as bool? ?? false,
       allowDupes: json['allowDupes'] as bool? ?? false,
       compactGlossaries: json['compactGlossaries'] as bool? ?? false,
@@ -456,6 +464,13 @@ class AnkiSettings {
   /// 作品名（书名 / 番名 / 游戏名）与合集名标签是否挂在分类标签下，输出 Anki 层级标签
   /// `<分类>::<作品名>`（如 `video::<番名>`）。默认 `false`（保持平级标签现状）。
   final bool tagNestTitleUnderCategory;
+
+  /// 用 Fushi 语音识别出来的字幕 / 歌词制的卡（[AnkiMiningContext.speechSubtitle]）加
+  /// [speechSubtitleTag] 标签，方便以后把可能听错的句子筛出来。默认关。
+  final bool tagSpeechSubtitle;
+
+  /// [tagSpeechSubtitle] 打的标签名；空白时用 [kDefaultSpeechSubtitleTag]。
+  final String speechSubtitleTag;
   final bool includeWorkTags;
   final bool allowDupes;
   final bool compactGlossaries;
@@ -823,6 +838,8 @@ class AnkiSettings {
     bool? tagIncludeHibiki,
     bool? tagIncludeCategory,
     bool? tagNestTitleUnderCategory,
+    bool? tagSpeechSubtitle,
+    String? speechSubtitleTag,
     bool? includeWorkTags,
     bool? allowDupes,
     bool? compactGlossaries,
@@ -882,6 +899,8 @@ class AnkiSettings {
     tagIncludeCategory: tagIncludeCategory ?? this.tagIncludeCategory,
     tagNestTitleUnderCategory:
         tagNestTitleUnderCategory ?? this.tagNestTitleUnderCategory,
+    tagSpeechSubtitle: tagSpeechSubtitle ?? this.tagSpeechSubtitle,
+    speechSubtitleTag: speechSubtitleTag ?? this.speechSubtitleTag,
     includeWorkTags: includeWorkTags ?? this.includeWorkTags,
     allowDupes: allowDupes ?? this.allowDupes,
     compactGlossaries: compactGlossaries ?? this.compactGlossaries,
@@ -944,6 +963,8 @@ class AnkiSettings {
     'tagIncludeHibiki': tagIncludeHibiki,
     'tagIncludeCategory': tagIncludeCategory,
     'tagNestTitleUnderCategory': tagNestTitleUnderCategory,
+    'tagSpeechSubtitle': tagSpeechSubtitle,
+    'speechSubtitleTag': speechSubtitleTag,
     'includeWorkTags': includeWorkTags,
     'allowDupes': allowDupes,
     'compactGlossaries': compactGlossaries,
@@ -1411,6 +1432,7 @@ class AnkiMiningContext {
     this.documentTitle,
     this.coverPath,
     this.nsfwCover = false,
+    this.speechSubtitle = false,
     this.sentenceAudioPath,
     this.originalSentenceAudioMissed = false,
     this.synchronizedVideo = false,
@@ -1442,6 +1464,10 @@ class AnkiMiningContext {
   /// 卡图来自 NSFW 作品、卡面上要默认遮住：落卡时追加 [kAnkiNsfwTag] 标签，卡片模板按它
   /// 打模糊、点按看原图。卡里存的始终是原图。
   final bool nsfwCover;
+
+  /// 制卡句来自 Fushi 语音识别生成的字幕 / 歌词。开了
+  /// [AnkiSettings.tagSpeechSubtitle] 时落卡追加 [AnkiSettings.speechSubtitleTag]。
+  final bool speechSubtitle;
   final String? sentenceAudioPath;
 
   /// 来源本来有这句的原声（挂了有声书、漫画有声成品、正在捕获的应用声音），但这次没取到。
@@ -1535,6 +1561,7 @@ class AnkiMiningContext {
     documentTitle: documentTitle,
     coverPath: coverPath,
     nsfwCover: nsfwCover,
+    speechSubtitle: speechSubtitle,
     sentenceAudioPath: sentenceAudioPath,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
@@ -1573,6 +1600,7 @@ class AnkiMiningContext {
     documentTitle: documentTitle,
     coverPath: coverRef,
     nsfwCover: nsfwCover,
+    speechSubtitle: speechSubtitle,
     sentenceAudioPath: sentenceAudioRef,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,

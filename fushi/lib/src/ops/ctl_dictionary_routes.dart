@@ -18,7 +18,6 @@ import 'package:fushi/src/dictionary/dictionary_file_health.dart'
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/sync/remote_mine_result.dart';
 import 'package:fushi_engine/mining/mining_destination.dart'
     show PairedHostDestination;
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -401,60 +400,6 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       return <String, Object?>{
         'deck': settings.selectedDeckName,
         'model': settings.selectedNoteTypeName,
-      };
-    }),
-    CtlRoute.post('/api/admin/anki/mine', (CtlCall call) async {
-      final String word = call.requireString('word');
-      final String? reading = call.optString('reading');
-      final String? glossary = call.optString('glossary');
-      final bool lookup = call.optBool('lookup') ?? true;
-      DictionarySearchResult? found;
-      if (lookup && (reading == null || glossary == null)) {
-        // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-        found = await app().dictionaryLookup.lookup(
-          LookupQuery(
-            rawTerm: word,
-            maxTerms: 10,
-            language: _ctlLookupLanguage(call),
-          ),
-        );
-      }
-      final Map<String, String> fields = buildCtlMineFields(
-        word: word,
-        reading: reading,
-        sentence: call.optString('sentence'),
-        glossary: glossary,
-        extra: _stringMap(call.body['fields']),
-        lookup: found,
-        allowDuplicate: call.optBool('allowDuplicate') ?? false,
-      );
-      final String? source = call.optString('source');
-      // 与查词页「+」（dictionary_page_mixin.onMineEntry）同一 repo.mineEntry；
-      // 结果分类与浏览器扩展 /api/mine 同一个 remoteMineResultFromOutcome。
-      final MineOutcome outcome = await anki().mineEntry(
-        rawPayloadJson: jsonEncode(fields),
-        context: AnkiMiningContext(
-          sentence: fields['sentence'] ?? '',
-          documentTitle: source,
-          source: AnkiMiningSource.book,
-        ),
-      );
-      final RemoteMineResult view = remoteMineResultFromOutcome(outcome);
-      return <String, Object?>{
-        'ok':
-            outcome.result == MineResult.success ||
-            outcome.result == MineResult.queued,
-        'result': outcome.result.name,
-        ...?outcome.note?.toJson(),
-        if (outcome.deckName != null) 'deckName': outcome.deckName,
-        if (view.message != null) 'message': view.message,
-        if (view.detail != null) 'detail': view.detail,
-        // 随结果带回的提示（如「保存到」被主机退回默认 BUG-4287、按钮点名的笔记类型这里没有）。
-        'notice': ?mineOutcomeNoticeText(outcome),
-        'noteTypeFallback': ?outcome.noteTypeFallback,
-        'expression': fields['expression'],
-        'reading': fields['reading'],
-        'glossaryFilled': (fields['glossary'] ?? '').isNotEmpty,
       };
     }),
     CtlRoute.get('/api/admin/anki/duplicate', (CtlCall call) async {
@@ -1121,15 +1066,6 @@ T? _byName<T>(List<T> items, String name, String Function(T) nameOf) {
     if (nameOf(item).toLowerCase() == lower) return item;
   }
   return null;
-}
-
-Map<String, String> _stringMap(Object? raw) {
-  if (raw == null) return const <String, String>{};
-  if (raw is! Map) throw const CtlFailure.badRequest('fields 必须是对象');
-  return <String, String>{
-    for (final MapEntry<Object?, Object?> e in raw.entries)
-      if (e.key != null && e.value != null) '${e.key}': '${e.value}',
-  };
 }
 
 /// 控制通道查词请求里调用方声明的查词语言（[kRemoteLookupLanguageField]，查询参数或

@@ -10,6 +10,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_anki_card_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -150,9 +151,14 @@ void main() {
         ankiRepositoryProvider.overrideWith((Ref ref) => anki),
       ],
     );
-    routes = buildDictionaryCtlRoutes(
-      OpContext(ref: _ContainerRef(container), focusMainWindow: () async {}),
+    final OpContext context = OpContext(
+      ref: _ContainerRef(container),
+      focusMainWindow: () async {},
     );
+    routes = <CtlRoute>[
+      ...buildDictionaryCtlRoutes(context),
+      for (final FushiOp op in buildAnkiCardOps(context)) op.route,
+    ];
   });
 
   tearDown(() async {

@@ -1,5 +1,6 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
 import 'package:fushi_cli/src/ops/specs/ai_route_ops.dart';
+import 'package:fushi_cli/src/ops/specs/anki_card_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
@@ -56,6 +57,10 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ServerAiRouteOps.clear': ServerAiRouteOps.clear,
   'ServerAiRouteOps.pending': ServerAiRouteOps.pending,
   'ServerAiRouteOps.pendingDone': ServerAiRouteOps.pendingDone,
+  'AnkiCardOps.find': AnkiCardOps.find,
+  'AnkiCardOps.update': AnkiCardOps.update,
+  'AnkiCardOps.delete': AnkiCardOps.delete,
+  'AnkiCardOps.mine': AnkiCardOps.mine,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,

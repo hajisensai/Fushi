@@ -63,6 +63,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_h
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show VideoSubtitleStage;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart'
+    show recordSpeechSubtitleFile;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show AudioTrackFacts;
 import 'package:path/path.dart' as p;
@@ -842,6 +844,7 @@ class RemoteVideoSubtitleService {
       p.join(dir.path, 'host-$key-${p.basename(srt.path)}'),
     );
     await srt.copy(dest.path);
+    await recordSpeechSubtitleFile(dest.path);
     e
       ..subtitle = dest
       ..status ??= 'exported';
