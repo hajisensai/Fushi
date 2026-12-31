@@ -359,10 +359,9 @@ final class ManagedFileKeeper {
   /// 看一次（改名的墓碑换了键，可能在游标后面再出现，用 `seen` 挡掉）。本会话删失败过的键先跳过；这一轮有新的回收工作时再连同它们一起重试一次（只剩它们时不重试：那是
   /// 自己记失败的写唤醒的，原地重试就成了忙等）。
   ///
-  /// 目录先于文件：删掉目录里的一个文件会刷新目录的修改时刻，之后再轮到这个目录就会被当成
-  /// 「释放后又被写过」作废，里面没登记的文件从此没人删。先后不能靠释放时刻排：目录由
-  /// [ManagedFileLedger.discard] 按 Dart 的钟记，目录里的文件由库触发器按 SQLite 的钟记，
-  /// 同一个事务里两只钟能差出先后。
+  /// 落在另一个待删目录里面的条目不单独动（[ManagedFileLedger.insidePendingDir]），也不算新
+  /// 工作（目录失败着、里面有待删时，算进去会被自己记失败的写反复唤醒）。目录先于文件只是
+  /// 让里面的文件在目录有结果之后同一轮就能处理，正确性不靠这个先后。
   Future<ManagedReclaimReport> _reclaimUnlocked() async {
     final ManagedReclaimReport report = ManagedReclaimReport();
     final int horizon = _now();
@@ -380,10 +379,13 @@ final class ManagedFileKeeper {
         );
         if (rows.isEmpty) break;
         cursor = rows.last;
+        final Set<ManagedFileKey> inside = await _ledger.insidePendingDir(
+          rows.map(_keyOf).nonNulls,
+        );
         final List<ManagedFileRow> fresh = <ManagedFileRow>[];
         for (final ManagedFileRow row in rows) {
           final ManagedFileKey? key = _keyOf(row);
-          if (key == null || !seen.add(key)) continue;
+          if (key == null || inside.contains(key) || !seen.add(key)) continue;
           (_failedThisSession.contains(key) ? retry : fresh).add(row);
         }
         if (fresh.isEmpty) continue;
@@ -405,8 +407,12 @@ final class ManagedFileKeeper {
     return report;
   }
 
-  /// 一页待删：一个先拿写锁的事务里做权威核对、删文件 / 改名墓碑、删账本行；墓碑在事务外
-  /// 递归删。新墓碑的键记进 [seen]（本轮不再看它）。
+  /// 一页待删：一个先拿写锁的事务里做权威核对、删文件 / 改名墓碑、删账本行；墓碑里的内容在
+  /// 事务外递归删。新墓碑的键记进 [seen]（本轮不再看它）。
+  ///
+  /// 会刷新别的受管目录修改时刻的动作（删文件、改名、删掉墓碑本身）全在写锁里、核对过没有
+  /// 待删目录罩着之后才做：释放时刻也在写锁里取，所以回收器自己的动作一定早于罩着它的目录
+  /// 的释放，「修改时刻晚于释放时刻」只可能是别人写的。
   Future<void> _reclaimPage(
     List<ManagedFileRow> rows,
     ManagedReclaimReport report,
@@ -439,9 +445,15 @@ final class ManagedFileKeeper {
             for (final ManagedFileRow row in rows)
               if (_keyOf(row) case final ManagedFileKey key) (key, row.isDir),
           ]);
+      // 选出这一页之后、拿到写锁之前，罩着它的目录可能刚被释放。
+      final Set<ManagedFileKey> inside = await _ledger.insidePendingDir(
+        rows.map(_keyOf).nonNulls,
+      );
       for (final ManagedFileRow row in rows) {
         final ManagedFileKey? key = _keyOf(row);
-        if (key == null || referenced.contains(key)) continue;
+        if (key == null || referenced.contains(key) || inside.contains(key)) {
+          continue;
+        }
         if (!ours.contains(key)) {
           await _ledger.abandonSuperseded(key);
           report.disowned++;
@@ -456,14 +468,27 @@ final class ManagedFileKeeper {
         in tombstones) {
       seen.add(t.tomb);
       try {
-        await Directory(t.path).delete(recursive: true);
+        for (final FileSystemEntity e in await Directory(
+          t.path,
+        ).list(followLinks: false).toList()) {
+          await e.delete(recursive: true);
+        }
+        await _db.transaction(() async {
+          await _ledger.lockForReclaim();
+          // 罩着它的目录在改名之后被释放：墓碑留在原处，跟着目录走。
+          if ((await _ledger.insidePendingDir(<ManagedFileKey>[
+            t.tomb,
+          ])).isNotEmpty) {
+            return;
+          }
+          await Directory(t.path).delete(recursive: true);
+          await _ledger.forgetReclaimed(t.tomb);
+          await _removeEmptiedBookDir(t.tomb, t.path);
+          done.add(t.key);
+        });
       } on FileSystemException catch (e) {
         await _fail(t.tomb, e.toString(), report);
-        continue;
       }
-      await _ledger.forgetReclaimed(t.tomb);
-      done.add(t.key);
-      await _removeEmptiedBookDir(t.tomb, t.path);
     }
     for (final ManagedFileKey key in done) {
       _failedThisSession.remove(key);

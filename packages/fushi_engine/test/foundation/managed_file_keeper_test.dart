@@ -46,6 +46,21 @@ final class _FlushRecordingDatabase extends FushiDatabase {
   }
 }
 
+/// 在下一次「拿写锁」的那一刻（锁还没拿到）插进一件事：确定地排出「别的写入刚好赶在
+/// 这把锁之前提交」的先后，不靠睡眠。
+final class _LockHookDatabase extends FushiDatabase {
+  _LockHookDatabase() : super.forTesting(NativeDatabase.memory());
+
+  final List<Future<void> Function()?> beforeLocks =
+      <Future<void> Function()?>[];
+
+  @override
+  Future<void> acquireWriteLock() async {
+    if (beforeLocks.isNotEmpty) await beforeLocks.removeAt(0)?.call();
+    await super.acquireWriteLock();
+  }
+}
+
 void main() {
   late Directory tmp;
   late String support;
@@ -522,6 +537,149 @@ void main() {
     expect(await rows(), everyElement(isNot(contains(rel))));
   });
 
+  group('回收器自己动目录里的东西不让待删的目录失效（BUG-6971）', () {
+    const String dirRel = 'audiobooks/0a1b2c3d';
+    const String fileRel = '$dirRel/a.mp3';
+    late Directory dir;
+    late File sidecar;
+
+    /// 等文件系统的钟走过 [ms]（它的粒度比墙钟粗）：之后落盘的修改时刻一定晚于它。
+    void passMs(int ms) {
+      final File probe = File(p.join(tmp.path, 'probe'));
+      do {
+        probe.writeAsStringSync('x');
+      } while (probe.lastModifiedSync().millisecondsSinceEpoch <= ms);
+    }
+
+    Future<void> pending(String rel, int since, {bool isDir = false}) =>
+        db.customStatement(
+          'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, '
+          "state, state_since, created_at) VALUES ('documents', ?, "
+          "'audiobooks', ?, 'pending_delete', ?, 1)",
+          <Object>[rel, if (isDir) 1 else 0, since],
+        );
+
+    void expectAllGone() {
+      expect(sidecar.existsSync(), isFalse);
+      expect(dir.existsSync(), isFalse);
+      expect(Directory(p.join(documents, 'audiobooks')).listSync(), isEmpty);
+    }
+
+    setUp(() async {
+      await write(documents, fileRel);
+      sidecar = await write(documents, '$dirRel/a.tokens.jsonl');
+      dir = Directory(p.join(documents, dirRel));
+    });
+
+    test('目录在这一轮开始之后才释放：里面先释放的文件留给目录，下一轮整个收走', () async {
+      final int start = await databaseNow();
+      await pending(fileRel, start);
+      await pending(dirRel, start + 1, isDir: true);
+      passMs(start + 1);
+      clock = start; // 这一轮只看到文件。
+      await keeper.runPass();
+      clock = DateTime.now().millisecondsSinceEpoch + 60000;
+      await keeper.runPass();
+      expectAllGone();
+      await keeper.runPass();
+      expect(await rows(), isEmpty);
+    });
+
+    for (final (String name, bool nested) in const <(String, bool)>[
+      ('目录在选出文件之后、拿到写锁之前交回', false),
+      ('目录在里面的子目录改名成墓碑之后、删掉之前交回', true),
+    ]) {
+      test('$name：照样整个收走', () async {
+        final _LockHookDatabase hooked = _LockHookDatabase();
+        addTearDown(hooked.close);
+        await db.close();
+        db = hooked;
+        keeper = ManagedFileKeeper(db, now: () => clock);
+        await keeper.runPass(); // 存量核对用掉它自己的那次锁。
+        if (nested) await write(documents, '$dirRel/old/b.mp3');
+        await pending(nested ? '$dirRel/old' : fileRel, clock, isDir: nested);
+        Future<void> discardDir() async {
+          final int released = DateTime.now().millisecondsSinceEpoch;
+          expect(
+            await discardIntoManagedReclaim(db, dir.path, isDir: true),
+            isTrue,
+          );
+          passMs(released + 1);
+        }
+
+        hooked.beforeLocks.addAll(<Future<void> Function()?>[
+          if (nested) null,
+          discardDir,
+        ]);
+        await keeper.runPass();
+        expect(hooked.beforeLocks, isEmpty, reason: '前提：交回真的插在这一步');
+        await keeper.runPass();
+        expectAllGone();
+        await keeper.runPass();
+        expect(await rows(), isEmpty);
+      });
+    }
+
+    test('目录上一轮改名失败、里面又有文件释放：先收目录，不先删文件', () async {
+      await pending(dirRel, clock, isDir: true);
+      // 墓碑名已被一个不空的目录占着：改名失败，目录留在待删。
+      final File blocker = await write(
+        documents,
+        '$dirRel$kManagedReclaimTombstoneMarker$clock/x',
+      );
+      await keeper.runPass();
+      expect(dir.existsSync(), isTrue, reason: '前提：这一轮没收成');
+      expect(await state(dirRel), 'pending_delete');
+      await blocker.parent.delete(recursive: true);
+
+      final int since = await databaseNow();
+      await db.customStatement(
+        'UPDATE managed_files SET state_since = ?',
+        <Object>[since],
+      );
+      passMs(since);
+      await pending(fileRel, since);
+      await pending('audiobooks/1a1b2c3d', since, isDir: true); // 新的回收工作。
+      clock += 1000;
+      await keeper.runPass();
+      expectAllGone();
+    });
+
+    test('释放之后真有新内容写进目录：照旧作废，不删', () async {
+      final int since = await databaseNow();
+      await pending(dirRel, since, isDir: true);
+      await pending(fileRel, since);
+      passMs(since);
+      final File fresh = await write(documents, '$dirRel/new.mp3');
+      await keeper.runPass();
+      await keeper.runPass();
+      expect(fresh.existsSync(), isTrue);
+      expect(sidecar.existsSync(), isTrue);
+      expect(await rows(), isEmpty);
+    });
+
+    test('交回的释放时刻在拿到写锁之后取：等锁期间回收器删子项不算「释放后写过」', () async {
+      final _LockHookDatabase hooked = _LockHookDatabase();
+      addTearDown(hooked.close);
+      int now = 1000;
+      final ManagedFileLedger ledger = ManagedFileLedger(
+        hooked,
+        _areas,
+        now: () => now,
+      );
+      await ledger.drainIntake();
+      hooked.beforeLocks.add(() async => now = 2000);
+      await ledger.discard(rootRegistry.toStored(dir.path), isDir: true);
+      expect(
+        (await hooked
+                .customSelect('SELECT state_since AS s FROM managed_files')
+                .getSingle())
+            .read<int>('s'),
+        2000,
+      );
+    });
+  });
+
   test('墓碑删到一半失败后 mtime 被刷新：下一轮照样接着删，不当同名覆盖作废', () async {
     // 上一轮改名成墓碑后递归删到一半失败（目录里有文件被占用）或中途崩溃：账本记着墓碑、
     // 释放时刻沿用改名前的，删掉的子项把墓碑目录的 mtime 刷成了删的那一刻。
@@ -770,6 +928,62 @@ void main() {
       expect(manifest.existsSync(), isFalse, reason: '没登记的副产物随目录一起删');
       expect(Directory(p.join(documents, home('u1'))).existsSync(), isFalse);
       expect(await rows(), isEmpty);
+    });
+
+    group('派生出来恰好是纯数字名的持久目录（BUG-6970）', () {
+      // 约 2.3% 的书键派生成 8 位纯数字，与用户按日期命名的目录长得一样。
+      final String key = Iterable<int>.generate(100000)
+          .map((int i) => 'srtbook_$i')
+          .firstWhere(
+            (String k) =>
+                RegExp(r'^[0-9]{8}$').hasMatch(audiobookPersistDirName(k)),
+          );
+
+      test('导入失败交回、回收器还没跑过第一轮：照样删掉', () async {
+        final File left = await write(documents, '${home(key)}/a.srt');
+        expect(
+          await discardIntoManagedReclaim(db, left.parent.path, isDir: true),
+          isTrue,
+        );
+        await keeper.runPass();
+        expect(left.parent.existsSync(), isFalse);
+        expect(await rows(), isEmpty);
+      });
+
+      test('删书之后进程就退出：下次启动的第一轮照样收', () async {
+        final File audio = await write(documents, '${home(key)}/01.mp3');
+        await srt(key);
+        await keeper.runPass();
+        expect(await state(home(key)), 'live');
+        await db.customStatement('DELETE FROM srt_books');
+        final ManagedFileKeeper restarted = ManagedFileKeeper(
+          db,
+          now: () => clock,
+        );
+        addTearDown(restarted.stop);
+        await restarted.runPass();
+        expect(audio.parent.existsSync(), isFalse);
+        expect(await rows(), isEmpty);
+      });
+
+      test('旧版登记的用户同形目录已经待删：交回别的目录先触发核对，也只清账本行', () async {
+        final File original = await write(
+          documents,
+          'audiobooks/20240315/01.mp3',
+        );
+        await db.customStatement(
+          'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, '
+          "state, state_since, created_at) VALUES ('documents', "
+          "'audiobooks/20240315', 'audiobooks', 1, 'pending_delete', ?, 1)",
+          <Object>[clock],
+        );
+        final File left = await write(documents, '${home(key)}/a.srt');
+        await discardIntoManagedReclaim(db, left.parent.path, isDir: true);
+        await keeper.runPass();
+        expect(original.existsSync(), isTrue);
+        expect(left.parent.existsSync(), isFalse);
+        expect(await rows(), isEmpty);
+      });
     });
 
     test('对账：没登记的持久目录与同步版本目录交给回收器；在册的、证明不了归属的、暂存的、刚写的留着', () async {

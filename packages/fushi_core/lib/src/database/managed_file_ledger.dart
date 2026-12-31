@@ -52,6 +52,7 @@ import '../storage/stored_path_mapper.dart' show foreignPathContext;
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
 import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
+import 'migrations/v183/ledger.dart';
 import 'migrations/v183/managed_file_triggers.dart';
 import 'stored_path_inventory.dart';
 import 'stored_path_roots.dart';
@@ -387,6 +388,10 @@ bool isAudiobookRevisionDir(ManagedArea area, ManagedFileKey key) =>
     key.rel.substring(area.relativePath.length + 1).contains('/') &&
     provenAudiobookUnit(area, key) == key &&
     _kAudiobookRevisionDir.hasMatch(key.rel.split('/').last);
+
+/// 「存量账本的有声书归属已核对过」在段完成账本里的步骤 id（见
+/// [ManagedFileLedger._dropUnprovenAudiobooks]）。
+const String kManagedAudiobookOwnershipStepId = 'd3/audiobook_ownership';
 
 /// 视频收件箱扫描成功才有这个标记。没有标记的批次仍要续导，不能回收。
 const String kInboxBatchImportedMarker = '.fushi_inbox_imported';
@@ -791,9 +796,20 @@ final class ManagedFileLedger {
   /// BUG-6440：旧版把落在有声书区域里的路径一律登记成受管文件，用户按引用导入的原件也在内。
   /// 第一次回收前把证明不了归属的条目从账本里删掉（引用随外键级联），不碰磁盘；同步安装的
   /// 版本目录里逐个登记的文件换成目录键，待删状态不变。再按当前属主行重建引用。
+  ///
+  /// 纯数字名的派生持久目录释放之后（引用已删）与旧版登记的用户同形目录（`20240315`）在
+  /// 账本里分不开。分得开的是时间：这个库第一次核对之前就在账本里的才可能是旧版登记的，
+  /// 之后进账本的只有按属主键派生的与 [discard] 交来的。所以「核对过一次」记在库里
+  /// （[kManagedAudiobookOwnershipStepId]，不是每个进程各算一次），[discard] 也先核对再入账；
+  /// 核对过的库里，待删的派生形状目录就是 Fushi 的，留给回收器（BUG-6970）。
   Future<void> _dropUnprovenAudiobooks() async {
     final ManagedArea? area = areas.byId[kAudiobookPersistArea];
     if (area == null) return;
+    final bool firstEver = await MigrationSegmentLedger.claim(
+      _db,
+      kManagedAudiobookOwnershipStepId,
+      MigrationSegmentKind.host,
+    );
     final bool Function(ManagedFileKey) plain = await _plainAudiobookPolicy();
     final String derivedKinds = <String>[
       for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
@@ -801,7 +817,7 @@ final class ManagedFileLedger {
     ].join(', ');
     final List<QueryRow> rows = await _db
         .customSelect(
-          'SELECT root_id, rel_path, is_dir, EXISTS (SELECT 1 FROM '
+          'SELECT root_id, rel_path, is_dir, state, EXISTS (SELECT 1 FROM '
           'managed_file_refs r WHERE r.root_id = f.root_id AND r.rel_path = '
           'f.rel_path AND r.owner_kind IN ($derivedKinds)) AS derived '
           'FROM managed_files f WHERE area_id = ?',
@@ -823,7 +839,12 @@ final class ManagedFileLedger {
       final bool isDir = row.read<int>('is_dir') != 0;
       if (unit == null &&
           isDir &&
-          (row.read<int>('derived') != 0 || plain(key))) {
+          (row.read<int>('derived') != 0 ||
+              plain(key) ||
+              (!firstEver &&
+                  row.read<String>('state') ==
+                      ManagedFileState.pendingDelete.sqlValue &&
+                  _isPersistDirShape(area, key)))) {
         continue;
       }
       drop.add(key);
@@ -901,8 +922,9 @@ final class ManagedFileLedger {
   Future<int> drainIntake({int batch = 500}) async {
     if (!_normalizedStock) {
       await _db.transaction(() async {
-        await _promoteInboxMembers();
+        // 先核对有声书：认领完成账本必须是事务的第一条语句。
         await _dropUnprovenAudiobooks();
+        await _promoteInboxMembers();
       });
       _normalizedStock = true;
     }
@@ -954,7 +976,7 @@ final class ManagedFileLedger {
       }
     }
     if (named.isNotEmpty) {
-      final int now = _now();
+      final int now = await _releaseTime();
       await _db.batch((Batch b) {
         for (final _Wanted w in named.values) {
           b.customStatement(
@@ -1039,6 +1061,56 @@ final class ManagedFileLedger {
   /// 核对 → 删账本行 / 改名墓碑」放在这把锁之后，核对与删除之间别的连接 / 进程写不进
   /// 新的引用。
   Future<void> lockForReclaim() => _db.acquireWriteLock();
+
+  /// 在调用方的事务里给「现在置待删」取释放时刻：先拿写锁、再读钟。
+  ///
+  /// 回收器动磁盘都在写锁里。先读钟再等锁，等的这段时间里它删掉目录里的东西，目录的修改
+  /// 时刻就晚于释放时刻，会被当成「释放后又被写过」。释放以提交为准，与库触发器（拿到写锁
+  /// 之后才执行）同一口径。
+  Future<int> _releaseTime() async {
+    await _db.acquireWriteLock();
+    return _now();
+  }
+
+  /// [keys] 里落在某个待删目录里面的（不含目录自己）。
+  ///
+  /// 它们不单独回收：删掉目录里的一项会刷新目录的修改时刻，之后轮到这个目录时，与「释放后
+  /// 有新内容写进来」就分不开了，目录作废、里面没登记的东西再没人删（BUG-6971）。等目录有了
+  /// 结果再处理：整个收走时它们跟着走，目录作废 / 复活后它们照常单独回收。
+  Future<Set<ManagedFileKey>> insidePendingDir(
+    Iterable<ManagedFileKey> keys,
+  ) async {
+    final Map<StorageRootId, Map<String, List<ManagedFileKey>>> byAncestor =
+        <StorageRootId, Map<String, List<ManagedFileKey>>>{};
+    for (final ManagedFileKey key in keys) {
+      final String rel = key.rel;
+      for (int i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1)) {
+        ((byAncestor[key.root] ??= <String, List<ManagedFileKey>>{})[rel
+                    .substring(0, i)] ??=
+                <ManagedFileKey>[])
+            .add(key);
+      }
+    }
+    final Set<ManagedFileKey> out = <ManagedFileKey>{};
+    for (final MapEntry<StorageRootId, Map<String, List<ManagedFileKey>>> e
+        in byAncestor.entries) {
+      final List<QueryRow> dirs = await _db
+          .customSelect(
+            'SELECT rel_path FROM managed_files WHERE root_id = ? AND '
+            "is_dir = 1 AND state = 'pending_delete' AND "
+            'rel_path IN ($sqlKeyRows)',
+            variables: <Variable<Object>>[
+              Variable<String>(e.key.name),
+              sqlKeyParameter(e.value.keys.toList(growable: false)),
+            ],
+          )
+          .get();
+      for (final QueryRow dir in dirs) {
+        out.addAll(e.value[dir.read<String>('rel_path')]!);
+      }
+    }
+    return out;
+  }
 
   /// [keys] 里仍被库里**任何**路径列（不只账本列：最近打开的快照、音乐播放记录……都算）
   /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」；派生目录
@@ -1466,18 +1538,18 @@ final class ManagedFileLedger {
 
   /// 没有引用却还是 `live` / `missing` 的行置待删（复活后再没人登记引用的、恢复备份后
   /// 引用整表重建剩下的）。返回改了几行。
-  Future<int> releaseUnreferenced() async {
-    final int changed = await _db.customUpdate(
+  Future<int> releaseUnreferenced() => _db.transaction(() async {
+    final int now = await _releaseTime();
+    return _db.customUpdate(
       "UPDATE managed_files SET state = 'pending_delete', state_since = ? "
       "WHERE state != 'pending_delete' AND NOT EXISTS (SELECT 1 FROM "
       'managed_file_refs r WHERE r.root_id = managed_files.root_id AND '
       'r.rel_path = managed_files.rel_path)',
-      variables: <Variable<Object>>[Variable<int>(_now())],
+      variables: <Variable<Object>>[Variable<int>(now)],
       updates: <TableInfo<Table, Object?>>{_db.managedFiles},
       updateKind: UpdateKind.update,
     );
-    return changed;
-  }
+  });
 
   /// 取一批要核对 / 测量的在册条目（`live` / `missing`），带测量令牌（[ManagedMeasureTicket]）。
   ///
@@ -1563,8 +1635,8 @@ final class ManagedFileLedger {
   Future<void> adoptOrphans(
     Iterable<(ManagedFileKey, String)> orphans, {
     bool isDir = false,
-  }) async {
-    final int now = _now();
+  }) => _db.transaction(() async {
+    final int now = await _releaseTime();
     await _db.batch((Batch b) {
       for (final (ManagedFileKey key, String areaId) in orphans) {
         b.customStatement(
@@ -1583,7 +1655,7 @@ final class ManagedFileLedger {
       }
     });
     _notifyLedgerChanged();
-  }
+  });
 
   /// 把账本会登记的区域里一个**没登记**的路径交给回收器删（导入失败留下的持久目录、用户
   /// 丢弃的孤儿书目录）：以待删入账，回收器删之前照样做 [referencedAnywhere] 核对。受管
@@ -1601,9 +1673,20 @@ final class ManagedFileLedger {
     if ((await mayReclaim(<(ManagedFileKey, bool)>[(key, isDir)])).isEmpty) {
       return true;
     }
-    await adoptOrphans(<(ManagedFileKey, String)>[
-      (key, area.id),
-    ], isDir: isDir);
+    // 存量还没核对过就先核对：入账之后它与旧版登记的同形目录就分不开了（见
+    // [_dropUnprovenAudiobooks]）。
+    await _db.transaction(() async {
+      if (area.id == kAudiobookPersistArea &&
+          !await MigrationSegmentLedger.isRecorded(
+            _db,
+            kManagedAudiobookOwnershipStepId,
+          )) {
+        await _dropUnprovenAudiobooks();
+      }
+      await adoptOrphans(<(ManagedFileKey, String)>[
+        (key, area.id),
+      ], isDir: isDir);
+    });
     return true;
   }
 
