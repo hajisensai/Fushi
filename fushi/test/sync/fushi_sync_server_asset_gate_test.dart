@@ -83,9 +83,15 @@ void main() {
   });
 
   test('骨架保住三条易抄漏的约束：导出缓存 ETag、临时目录必清、IOSink 双重关闭', () {
-    final String body = DartSource.files(
-      fushiSyncServerFiles(),
-    ).bodyCode('_serveAssetPackage');
+    final DartSource server = DartSource.files(fushiSyncServerFiles());
+    // 发包那一半（GET）与有声书增量包共用，单独成函数；骨架必须经它发。
+    expect(
+      server.bodyCode('_serveAssetPackage'),
+      contains('return _serveExportedPackage('),
+    );
+    final String body =
+        server.bodyCode('_serveAssetPackage') +
+        server.bodyCode('_serveExportedPackage');
 
     expect(
       body.contains('ExportPackageCache.etagFor(file)'),

@@ -1619,11 +1619,14 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             throw HostDictionaryTransferNotPaired(hostId);
           }
           final SyncRunReport report = SyncRunReport(onError: task.fail);
+          // 换旧本时引擎放开了映射。只传一本，成功时后置钩子紧接着就重载，不在中途多载一次；
+          // 失败时没有那一次，在 finally 里补。
+          bool engineReleased = false;
           final SyncOrchestrator orchestrator = SyncOrchestrator(
             db: db,
             backend: backend,
             dictionaryResourceRoot: dictionaryResourceRoot,
-            onDictionaryReplaced: _dictionaryReplacedHook(onPostRun),
+            onDictionaryReplaced: () async => engineReleased = true,
             tempDir: tempDir,
             deviceId: await repo.getOrCreateDeviceId(),
             // 只传这一本词典，其余维度一个都不跑（与资产传输同纪律）。
@@ -1634,17 +1637,24 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             },
             onError: task.fail,
           );
-          final SingleDictionaryTransferOutcome outcome = await orchestrator
-              .runSingleDictionaryTransfer(
-                name: dictionaryName,
-                direction: direction,
-                report: report,
-                onImporting: onImporting,
-              );
-          channelsRun = 1;
-          logSyncReportErrors(report);
-          await onPostRun?.call(report);
-          return (outcome: outcome, report: report);
+          try {
+            final SingleDictionaryTransferOutcome outcome = await orchestrator
+                .runSingleDictionaryTransfer(
+                  name: dictionaryName,
+                  direction: direction,
+                  report: report,
+                  onImporting: onImporting,
+                );
+            channelsRun = 1;
+            logSyncReportErrors(report);
+            await onPostRun?.call(report);
+            if (report.dictionariesImported > 0) engineReleased = false;
+            return (outcome: outcome, report: report);
+          } finally {
+            if (engineReleased) {
+              await _dictionaryReplacedHook(onPostRun)?.call();
+            }
+          }
         },
       );
       reason = SyncOutcomeReason.completed;
