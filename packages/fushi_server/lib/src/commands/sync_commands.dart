@@ -407,7 +407,7 @@ Future<Map<String, Object?>> runAggregatePull(
 SyncRemoteException _aggregateEndpointMissing() => SyncRemoteException(
   kExitUnavailable,
   tr(
-    'host 没有 $_aggregatePath 端点（版本过旧），无法同步',
+    '主机没有 $_aggregatePath 端点（版本过旧），无法同步',
     'The host has no $_aggregatePath endpoint (version too old), cannot sync',
   ),
 );
@@ -429,7 +429,7 @@ Future<(SyncTarget?, ExitCode, String)> resolveSyncTarget({
       null,
       kExitUsage,
       tr(
-        '不是合法的 host 根地址: $rawUrl（形如 https://192.168.1.5:38765）',
+        '不是合法的主机根地址: $rawUrl（形如 https://192.168.1.5:38765）',
         'Not a valid host root URL: $rawUrl (expected something like https://192.168.1.5:38765)',
       ),
     );
@@ -445,7 +445,7 @@ Future<(SyncTarget?, ExitCode, String)> resolveSyncTarget({
         null,
         kExitUsage,
         tr(
-          'https 互联端点是自签证书，必须用 --fingerprint <sha256> 钉扎（host 的配对页 / status 里有）',
+          'https 互联端点是自签证书，必须用 --fingerprint <sha256> 钉扎（主机的配对页 / status 里有）',
           'The https interconnect endpoint uses a self-signed certificate, so it must be pinned with --fingerprint <sha256> (shown on the host pairing page / in status)',
         ),
       );
@@ -456,7 +456,7 @@ Future<(SyncTarget?, ExitCode, String)> resolveSyncTarget({
         null,
         kExitFailure,
         tr(
-          '--fingerprint 与已配对记录的指纹不符；确认 host 换过证书后先 sync forget 再重新配对',
+          '--fingerprint 与已配对记录的指纹不符；确认主机换过证书后先 sync forget 再重新配对',
           '--fingerprint does not match the paired record; if the host changed its certificate, run sync forget first and pair again',
         ),
       );
@@ -510,22 +510,19 @@ Future<(SyncTarget?, ExitCode, String)> resolveSyncTarget({
 /// 配对失败原因 → (退出码, 说明)。
 (ExitCode, String) describePairFailure(String reason) => switch (reason) {
   'pin' => (kExitFailure, tr('PIN 不对', 'Wrong PIN')),
-  'declined' => (
-    kExitFailure,
-    tr('host 上拒绝了配对', 'The host declined the pairing'),
-  ),
+  'declined' => (kExitFailure, tr('主机上拒绝了配对', 'The host declined the pairing')),
   'cancelled' => (kExitFailure, tr('已取消', 'Cancelled')),
   'unavailable' => (
     kExitUnavailable,
     tr(
-      'host 没有配对审批界面（无头 host / 旧版本），无法配对',
+      '主机没有配对审批界面（无头主机 / 旧版本），无法配对',
       'The host has no pairing approval UI (headless host / old version), cannot pair',
     ),
   ),
   'rate_limited' => (
     kExitUnavailable,
     tr(
-      'PIN 连错太多次，host 暂时锁定了这个来源，稍后再试',
+      'PIN 连错太多次，主机暂时锁定了这个来源，稍后再试',
       'Too many wrong PINs; the host has temporarily locked this source, try again later',
     ),
   ),
@@ -539,7 +536,7 @@ Future<(SyncTarget?, ExitCode, String)> resolveSyncTarget({
   'timeout' => (
     kExitUnavailable,
     tr(
-      '等待 host 应答超时（host 上的人没点同意？）',
+      '等待主机应答超时（主机上的人没点同意？）',
       'Timed out waiting for the host to answer (did nobody approve on the host?)',
     ),
   ),
@@ -564,7 +561,7 @@ class SyncModule extends CliModule {
       ..addOption(
         'fingerprint',
         help: tr(
-          'host 证书 SHA-256 指纹（https 必填，已配对时可省）',
+          '主机证书 SHA-256 指纹（https 必填，已配对时可省）',
           'Host certificate SHA-256 fingerprint (required for https, optional once paired)',
         ),
       )
@@ -577,7 +574,7 @@ class SyncModule extends CliModule {
         'push',
         negatable: false,
         help: tr(
-          '双向：合并结果再推回 host（缺省只拉）',
+          '双向：合并结果再推回主机（缺省只拉）',
           'Two-way: push the merged result back to the host (default is pull only)',
         ),
       )
@@ -605,7 +602,7 @@ class SyncModule extends CliModule {
     addJsonFlag(sync.addCommand('pair')).addOption(
       'fingerprint',
       help: tr(
-        'host 证书 SHA-256 指纹（必填，从 host 的配对页抄）',
+        '主机证书 SHA-256 指纹（必填，从主机的配对页抄）',
         'Host certificate SHA-256 fingerprint (required, copy it from the host pairing page)',
       ),
     );
@@ -624,11 +621,11 @@ class SyncModule extends CliModule {
   String get usage => tr(
     '''
 sync pair <https://host:port> --fingerprint <sha256>
-    以本服务端身份向另一台 host 配对（host 上需点同意；要 PIN 时从 stdin 读）
+    以本服务端身份向另一台主机配对（主机上需点同意；要 PIN 时从 stdin 读）
 sync pull <url> [--fingerprint <sha256>] [--allow-http] [--push] [--no-stats] [--no-favorites] [--web-history] [--json]
-    拉取 host 的学习统计 + 收藏并折进本机（只增不减）；--push 时把合并结果推回 host。
+    拉取主机的学习统计 + 收藏并折进本机（只增不减）；--push 时把合并结果推回主机。
     凭据取已配对记录，或环境变量 $kSyncTokenEnv。只覆盖聚合维度（书 / 视频 / 合集
-    的互联同步编排在 app 侧，服务端没有）。serve 也在跑且本机同时是该 host 的对端时，
+    的互联同步编排在 app 侧，服务端没有）。serve 也在跑且本机同时连着该主机时，
     两个进程会并发写统计表，建议先停 serve 或改在 app 侧发起。
 sync peers [--json] | sync forget <url> --yes''',
     '''
@@ -667,7 +664,7 @@ sync peers [--json] | sync forget <url> --yes''',
           } else if (peers.isEmpty) {
             io.out.writeln(
               tr(
-                '（尚未以 client 身份配对任何 host）',
+                '（尚未以客户端身份配对任何主机）',
                 '(Not paired with any host as a client yet)',
               ),
             );
@@ -693,7 +690,7 @@ sync peers [--json] | sync forget <url> --yes''',
           return io.fail(
             kExitUsage,
             tr(
-              '不是合法的 host 根地址: ${sub.rest.single}',
+              '不是合法的主机根地址: ${sub.rest.single}',
               'Not a valid host root URL: ${sub.rest.single}',
             ),
           );
@@ -791,7 +788,7 @@ sync peers [--json] | sync forget <url> --yes''',
           io.out.writeln(
             pulled == null
                 ? tr(
-                    'host 无聚合端点，只推了本机快照',
+                    '主机无聚合端点，只推了本机快照',
                     'The host has no aggregate endpoint; only the local snapshot was pushed',
                   )
                 : tr(
@@ -801,7 +798,7 @@ sync peers [--json] | sync forget <url> --yes''',
           );
           if (result['pushed'] == true) {
             io.out.writeln(
-              tr('合并结果已推回 host', 'Merged result pushed back to the host'),
+              tr('合并结果已推回主机', 'Merged result pushed back to the host'),
             );
           }
         }
@@ -813,7 +810,7 @@ sync peers [--json] | sync forget <url> --yes''',
         return io.fail(
           kExitProtocol,
           tr(
-            'host 回的内容不完整或不是合法 JSON: ${x.message}',
+            '主机回的内容不完整或不是合法 JSON: ${x.message}',
             'The host replied with incomplete or invalid JSON: ${x.message}',
           ),
         );
@@ -848,7 +845,7 @@ sync peers [--json] | sync forget <url> --yes''',
       return io.fail(
         kExitUsage,
         tr(
-          '必须给 --fingerprint（从 host 的配对页抄写证书指纹；不做盲 TOFU）',
+          '必须给 --fingerprint（从主机的配对页抄写证书指纹；不做盲 TOFU）',
           '--fingerprint is required (copy the certificate fingerprint from the host pairing page; blind TOFU is not done)',
         ),
       );
@@ -856,7 +853,7 @@ sync peers [--json] | sync forget <url> --yes''',
     return ctx.withRuntime((ServerRuntime rt) async {
       io.err.writeln(
         tr(
-          '向 $url 发起配对，请在 host 上点同意 …',
+          '向 $url 发起配对，请在主机上点同意 …',
           'Pairing with $url, please approve on the host …',
         ),
       );
@@ -884,7 +881,7 @@ sync peers [--json] | sync forget <url> --yes''',
                 () async {
                   io.err.write(
                     tr(
-                      'host 要求 PIN，输入 host 上显示的 6 位 PIN: ',
+                      '主机要求 PIN，输入主机上显示的 6 位 PIN: ',
                       'The host requires a PIN, enter the 6-digit PIN shown on the host: ',
                     ),
                   );
@@ -904,7 +901,7 @@ sync peers [--json] | sync forget <url> --yes''',
             return io.fail(
               kExitFailure,
               tr(
-                'host 回执的证书指纹与钉扎值不符，拒绝保存凭据',
+                '主机回执的证书指纹与钉扎值不符，拒绝保存凭据',
                 'The certificate fingerprint reported by the host does not match the pinned value; refusing to save credentials',
               ),
             );

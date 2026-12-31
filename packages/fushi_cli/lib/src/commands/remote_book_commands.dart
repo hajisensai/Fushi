@@ -8,7 +8,7 @@ import 'package:fushi_cli/src/ops/specs/remote_book_ops.dart';
 const List<CtlCommandSpec> remoteBookCommands = <CtlCommandSpec>[
   CtlCommandSpec(
     name: 'book-ls',
-    summary: '列出互联对端与云盘书库里的书（id 给 peer book-download 用）',
+    summary: '列出互联主机与云盘书库里的书（id 给 peer book-download 用）',
     configure: _configureSource,
     op: RemoteBookOps.list,
     call: _callList,
@@ -16,7 +16,7 @@ const List<CtlCommandSpec> remoteBookCommands = <CtlCommandSpec>[
   ),
   CtlCommandSpec(
     name: 'book-download',
-    summary: '从互联对端 / 云盘书库下载一本书入库（可撤销；task get --wait 等结果，task cancel 取消）',
+    summary: '从互联主机 / 云盘书库下载一本书入库（可撤销；task get --wait 等结果，task cancel 取消）',
     usage: '<书 id>',
     configure: _configureSource,
     op: RemoteBookOps.download,
@@ -27,7 +27,7 @@ const List<CtlCommandSpec> remoteBookCommands = <CtlCommandSpec>[
 
 void _configureSource(ArgParser parser) => parser.addOption(
   'source',
-  help: '只看这个来源（interconnect = 互联对端，cloud:<后端> = 云盘书库）；缺省全部，对端优先',
+  help: '只看这个来源（interconnect = 互联主机，cloud:<后端> = 云盘书库）；缺省全部，主机优先',
 );
 
 Map<String, Object?> _source(CtlCommandContext c) => <String, Object?>{

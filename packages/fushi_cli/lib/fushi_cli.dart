@@ -78,6 +78,7 @@ export 'src/ops/specs/server_task_ops.dart';
 export 'src/ops/specs/srs_deck_ops.dart';
 export 'src/ops/specs/srs_lookup_ops.dart';
 export 'src/ops/specs/srs_model_ops.dart';
+export 'src/ops/specs/srs_conflict_ops.dart';
 export 'src/ops/specs/srs_pending_ops.dart';
 export 'src/ops/specs/srs_rebuild_ops.dart';
 export 'src/ops/specs/subscription_ops.dart';

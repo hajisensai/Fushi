@@ -66,7 +66,7 @@ String serverBackupTargetKey(String? hostIdentity) {
 }
 
 /// 服务器副本的保留（D13）：服务器是用户自己的机器，本机写的副本按本机 / 用户文件夹同一套规则修剪（48 小时
-/// 全留、7 日 4 周 3 月、5 GB）；别的设备写的、取回的从不自动删，服务器自己也从不自动删。
+/// 全留、7 日 4 周 3 月、1 GiB）；别的设备写的、取回的从不自动删，服务器自己也从不自动删。
 const BackupRetentionPolicy kServerBackupRetention =
     kRestorePointScheduledRetention;
 
