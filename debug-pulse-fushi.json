@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T02:53:57Z",
+ "generatedAt": "2026-12-31T03:00:32Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2ad054ad459d74c00120535b1e61431f05f3bb04",
-  "seq": 41133
+  "sha": "ef5be07d5a944a474f11ffedaba562a25bdeeee7",
+  "seq": 41150
  },
  "builds": [
   {
@@ -102,7 +102,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "none"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526649"
     },
     "windows": {
      "state": "ok"
@@ -141,7 +142,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "none"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51776182072"
     },
     "windows": {
      "state": "ok"
@@ -230,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "2ad054ad459d74c00120535b1e61431f05f3bb04",
-  "headSeq": 41133,
+  "headSha": "ef5be07d5a944a474f11ffedaba562a25bdeeee7",
+  "headSeq": 41150,
   "prs": [
+   6054,
    6053,
    6052,
    6051,
@@ -261,6 +264,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "491f4b4fb20eecbf706b20864e979678f6681411",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 2ad054ad4 [skip ci]"
+   },
    {
     "sha": "77c0bddc0bcc6d2f399ed8e0f60decbe0e1c8732",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 2d49e725c [skip ci]"
@@ -321,19 +328,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994580"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889251882"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889251882"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889251882"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
    }
   }
  },
@@ -707,6 +715,15 @@
    "mergedAt": "2026-12-31T02:50:04Z",
    "additions": 1097,
    "deletions": 51,
+   "labels": []
+  },
+  "6054": {
+   "number": 6054,
+   "title": "断流重连保留锁定的画质，恢复途中改字幕以用户为准（BUG-6920）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T02:56:05Z",
+   "additions": 5439,
+   "deletions": 617,
    "labels": []
   }
  }
