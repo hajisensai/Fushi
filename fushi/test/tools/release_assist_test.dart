@@ -13,7 +13,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_remote_cloud.dart'
-    show schedCloudAssistNodeNames;
+    show schedCloudAssistNodeNames, schedCloudSigned;
 import '../../tool/test_flow/cloud_credit.dart';
 import '../../tool/test_flow/release_assist.dart';
 import '../../tool/test_flow/unit_status.dart';
