@@ -145,17 +145,13 @@ void main() {
       );
     });
 
-    test('a Linux worker parses, but never takes itest', () {
+    test('a Linux worker parses, itest and all', () {
       final DistWorkerConfig linux = readDistWorkers(
         '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
-        '"os": "linux", "host": "u@h", "capabilities": ["realdata"]}]}',
+        '"os": "linux", "host": "u@h", "capabilities": ["realdata", "itest"]}]}',
       ).single;
       expect(linux.platform, DistPlatform.linux);
-      expect(linux.capabilities, <String>{'realdata'});
-      rejects(
-        '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
-        '"os": "linux", "host": "u@h", "capabilities": ["itest"]}]}',
-      );
+      expect(linux.capabilities, <String>{'realdata', 'itest'});
     });
   });
 

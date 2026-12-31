@@ -1534,9 +1534,15 @@ void main() {
         '{"itests": {"integration_test/a_test.dart": {"platforms": []}}}',
       );
       rejects(
-        '{"itests": {"integration_test/a_test.dart": {"platforms": ["linux"]}}}',
+        '{"itests": {"integration_test/a_test.dart": {"platforms": ["android"]}}}',
       );
       rejects('{"itests": {"integration_test/a_test.dart": {}}}');
+      expect(
+        readDistItests(
+          '{"itests": {"integration_test/a_test.dart": {"platforms": ["linux"]}}}',
+        ).values.single,
+        <DistPlatform>{DistPlatform.linux},
+      );
     });
 
     test('one unit per platform, all needing the itest capability', () {

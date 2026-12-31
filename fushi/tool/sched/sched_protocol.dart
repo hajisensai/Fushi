@@ -759,7 +759,10 @@ const int kSchedProtocol = 1;
 /// 109: assistance also runs shards of the full run a develop commit waits
 /// with in release.yml, where this machine may sign them; dist_test
 /// --as-hosted. Message fields unchanged.
-const int kSchedGeneration = 109;
+///
+/// 110: a Linux machine may take app tests (`itest`), each start of the app with
+/// a display and a session bus of its own. Message fields unchanged.
+const int kSchedGeneration = 110;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
