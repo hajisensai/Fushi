@@ -301,6 +301,8 @@ void main() {
             ImmersionMiningRequest(
               source: AnkiMiningSource.video,
               fields: const {'expression': '走る'},
+              clipStartMs: -1,
+              clipEndMs: -1,
               providedCoverBytes: Uint8List.fromList(<int>[1, 2, 3]),
               sentence: '走る',
               requireAudio: false,
@@ -315,6 +317,11 @@ void main() {
 
     test('映射读不到 → 照抽', () async {
       final result = await mine(null);
+      expect(result.extracted, unorderedEquals(<String>['gif', 'audio']));
+    });
+
+    test('一个字段都没配 → 照抽（还没配置，不是不要）', () async {
+      final result = await mine(const <String, String>{});
       expect(result.extracted, unorderedEquals(<String>['gif', 'audio']));
     });
   });

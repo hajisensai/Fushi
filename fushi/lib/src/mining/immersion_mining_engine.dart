@@ -1238,6 +1238,19 @@ class ImmersionMiningEngine {
       );
     }
 
+    // 媒体与来源都失败时先报来源：视频文件不在了，两样会一起坏。
+    final AsyncError? linkFailure = await sourceLinkFailure;
+    if (linkFailure != null) {
+      return _PreparedCard.aborted(
+        ImmersionMiningResult(
+          aborted: true,
+          abortReason:
+              'Video source identity could not be verified: '
+              '${linkFailure.error}',
+        ),
+      );
+    }
+
     // TODO-1303：无音频中止——需要音频却最终没有音轨（不建无音频卡）。音频来自两条路：
     //   ① 区间抽取路径（[hasRange]，YouTube/本地视频）——抽取失败 → audioPath==null。
     //   ② provided 字节路径（Netflix 录制片段/后台软解，无 range 但有 providedCoverBytes）
@@ -1284,18 +1297,6 @@ class ImmersionMiningEngine {
             'no cover and no audio produced',
             firstCoverFailure ?? firstAudioFailure,
           ),
-        ),
-      );
-    }
-
-    final AsyncError? linkFailure = await sourceLinkFailure;
-    if (linkFailure != null) {
-      return _PreparedCard.aborted(
-        ImmersionMiningResult(
-          aborted: true,
-          abortReason:
-              'Video source identity could not be verified: '
-              '${linkFailure.error}',
         ),
       );
     }

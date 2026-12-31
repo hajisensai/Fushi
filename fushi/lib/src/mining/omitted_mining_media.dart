@@ -29,7 +29,8 @@ class OmittedMiningMedia {
 /// 判定 [OmittedMiningMedia]。[omitCover] / [omitAudio] 是用户的明确选择；[fields] 是制卡
 /// 字段（带本次覆盖项）；[updateNote] 是被覆写的笔记，null = 新建。
 ///
-/// 映射读不到（卡在别的设备上建、设置读取失败）时当作要。
+/// 映射读不到（卡在别的设备上建、设置读取失败）或一项都没配时当作要：空映射是「还没
+/// 配置」，不是「两样都不要」。
 Future<OmittedMiningMedia> resolveOmittedMiningMedia({
   required BaseAnkiRepository repo,
   required Map<String, String> fields,
@@ -44,6 +45,7 @@ Future<OmittedMiningMedia> resolveOmittedMiningMedia({
         overrides: MiningRequestOverrides.readFrom(fields),
         into: updateNote == null ? null : ExistingNoteTarget.note(updateNote),
       );
+      if (mappings != null && mappings.byField.isEmpty) mappings = null;
     } on Exception catch (error) {
       // 落卡会撞上同一个错误并报给用户；这里只是取媒体前的预判。
       engineLog.logDiagnostic('Anki.immersion.fieldMappings', error);
