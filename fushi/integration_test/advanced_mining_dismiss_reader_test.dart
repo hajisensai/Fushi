@@ -13,7 +13,7 @@
 // 安卓模拟器 / CI 见 docs/agent/integration-testing.md「在 GitHub 上跑指定的集成测试」。
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
