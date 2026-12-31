@@ -531,6 +531,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'lyric line index of the open track',
   'lib/src/media/music/mpv_music_output_backend.dart#MpvMusicOutputBackend._serverLoudness':
       'persistent track uid (music server)',
+  'lib/src/media/music/music_adopt_offers.dart#MusicAdoptOffers._pending':
+      'video source id + music folder path',
   'lib/src/media/music/music_disc_art.dart#MusicDiscArtIndex._byRoot':
       'album folder path',
   'lib/src/media/music/music_disc_art.dart#MusicDiscFaceGeometryCache._done':
@@ -1102,6 +1104,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'case-folded path inside the archive',
   '../packages/fushi_engine/lib/media/manga/panel_detection.dart#PanelDetectionCache._entries':
       'page image cache key (path + size)',
+  '../packages/fushi_engine/lib/media/music/music_disc_art_scan.dart#MemoryMusicDiscFaceVerdicts._faces':
+      'image file path of a classification cache',
   '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#_EmbeddedTorrentWorkerState._views':
       'view id paired with the owning isolate, in process',
   '../packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart#RoutedTorrentBackend._owners':
@@ -1254,6 +1258,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'manga json file path',
   '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#_sourcePagesCache':
       'manga source file path',
+  '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._holds':
+      'paired peer identity (one playback hold per device)',
   '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._sessions':
       'secure-random music read ticket',
   '../packages/fushi_engine/lib/sync/remote_lookup_routes.dart#RemoteAudioTokenStore._tokens':

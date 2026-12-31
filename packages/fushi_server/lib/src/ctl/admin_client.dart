@@ -121,7 +121,7 @@ sealed class AdminClient extends CtlHttpTransport {
       throw AdminApiException(
         0,
         tr(
-          '缺 host 密码：用 --password 或环境变量 FUSHI_HOST_PASSWORD',
+          '缺主机密码：用 --password 或环境变量 FUSHI_HOST_PASSWORD',
           'Missing host password: use --password or the FUSHI_HOST_PASSWORD environment variable',
         ),
       );

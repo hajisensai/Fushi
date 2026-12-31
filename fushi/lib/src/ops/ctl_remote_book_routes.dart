@@ -182,7 +182,7 @@ String _errorText(Object error) =>
 
 /// 下不了的原因；null = 能下。
 String? _unavailable(RemoteBookInfo book) {
-  if (book.hasMangaChapters) return '对端的在线漫画没有整卷包，请在书架里加入后逐章下载';
+  if (book.hasMangaChapters) return '主机的在线漫画没有整卷包，请在书架里加入后逐章下载';
   if (book.isSubtitleBookBody) return '这是有声书自带的字幕正文，要下的是那本有声书';
   if (!book.hasBookShelfContent && !book.hasMangaContent) return '来源没有这本书的内容文件';
   return null;
@@ -224,7 +224,7 @@ class _RemoteBookCtl {
       throw const CtlFailure(
         409,
         'remote_book_no_source',
-        '没有可用的远端书库：先连上一台互联对端（fushi_cli peer pair），或在设置里开启云备份并登录',
+        '没有可用的远端书库：先连上一台互联主机（fushi_cli peer pair），或在设置里开启云备份并登录',
       );
     }
     if (wanted == null) return all;

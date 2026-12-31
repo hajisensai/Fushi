@@ -479,6 +479,59 @@ void main() {
       );
     });
 
+    test('已有的卡：查找 / 修改 / 删除 / 已有就更新', () {
+      final CtlRequestSpec find = _build('anki', 'find', <String>[
+        '猫',
+        '--reading',
+        'ねこ',
+        '--full',
+      ]);
+      expect((find.method, find.path), ('GET', '/api/admin/anki/notes'));
+      expect(find.query, <String, String>{
+        'expression': '猫',
+        'reading': 'ねこ',
+        'maxFieldChars': '0',
+      });
+
+      final CtlRequestSpec edit = _build('anki', 'edit', <String>[
+        '42',
+        '--collection',
+        'com.ichi2.anki',
+        '--field',
+        'Meaning=<b>cat</b>',
+      ]);
+      expect((edit.method, edit.path), ('PUT', '/api/admin/anki/notes/42'));
+      expect(edit.body, <String, Object?>{
+        'noteCollection': 'com.ichi2.anki',
+        'fields': <String, String>{'Meaning': '<b>cat</b>'},
+      });
+      expect(
+        () => _build('anki', 'edit', <String>['42', '--collection', 'c']),
+        throwsA(isA<CtlUsageError>()),
+      );
+
+      expect(
+        () => _build('anki', 'delete', <String>['42', '--collection', 'c']),
+        throwsA(isA<CtlUsageError>()),
+        reason: '删卡撤不回来，必须 --yes',
+      );
+      final CtlRequestSpec delete = _build('anki', 'delete', <String>[
+        '42',
+        '--collection',
+        'c',
+        '--yes',
+      ]);
+      expect(
+        (delete.method, delete.path),
+        ('DELETE', '/api/admin/anki/notes/42'),
+      );
+
+      expect(
+        _build('anki', 'mine', <String>['-w', '猫', '--update-existing']).body,
+        <String, Object?>{'word': '猫', 'updateExisting': true},
+      );
+    });
+
     test('duplicate', () {
       final CtlRequestSpec dup = _build('anki', 'duplicate', <String>[
         '猫',

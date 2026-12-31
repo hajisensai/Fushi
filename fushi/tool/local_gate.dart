@@ -172,7 +172,6 @@ import 'sched/sched_remote_cloud.dart'
         schedCloudReadyNodeNames;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
-import 'test_flow/affected_status.dart';
 import 'test_flow/cloud_credit.dart';
 import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
@@ -193,6 +192,7 @@ import 'test_flow/local_gate_reuse.dart';
 import 'test_flow/local_gate_status.dart';
 import 'test_flow/merge_permission.dart';
 import 'test_flow/pre_push_selection.dart' show kCiSkippedPackages;
+import 'test_flow/shared_jobs.dart';
 import 'tests_for_changes.dart'
     show
         RepoFs,
@@ -1324,16 +1324,6 @@ Set<int> queuedHostedUnits(
 // that dependency queues, offer only the last shard to the idle worker.
 // The caller must verify the owning plan and its full-suite timing log.
 // Any matrix evidence (even from a different partition) ends speculation.
-Set<String> queuedLibraryJobs(List<Map<String, dynamic>> checks, String sha) {
-  final queue = LibraryQueue();
-  for (final row in checks) {
-    if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
-    final name = row['name'];
-    if (name is String) queue.add(name, row['status'], row['conclusion']);
-  }
-  return queue.jobs;
-}
-
 Set<int> assistCandidates(
   List<Map<String, dynamic>> checks,
   String sha,
@@ -1347,17 +1337,6 @@ Set<int> assistCandidates(
   }
   return {total - 1};
 }
-
-/// The shards of the fast gate worth running here: those that wait for a hosted
-/// machine, or all while the libraries they need still do (GitHub makes the
-/// shards only after that).
-Set<int> affectedCandidates(
-  AffectedPlan plan,
-  List<Map<String, dynamic>> checks,
-  String sha,
-) => queuedLibraryJobs(checks, sha).isEmpty
-    ? plan.queued(checks, sha)
-    : <int>{for (int i = 0; i < plan.total; i++) i};
 
 /// A failed request, including malformed or incomplete pagination, is
 /// different from a successful request that found no waiting work.
@@ -2356,17 +2335,21 @@ Future<int> _gate(LocalGateOptions o) async {
   }
   // Assistance does what the hosted run does, and that one is the fast gate
   // also for changes this gate runs everything for ([hostedFullReason]).
-  final AffectedPlan? affected =
-      o.assistHosted &&
-          hostedUnitsReason(
-                baseRef: prBase,
-                labels: labels,
-                changed: changed,
-              ) ==
-              null
-      ? AffectedPlan.parse(mainWorkflow)
-      : null;
-  final int? units = affected == null && fullReason != null && unitsSupported
+  List<SharedJob> shared = <SharedJob>[];
+  if (o.assistHosted &&
+      hostedUnitsReason(baseRef: prBase, labels: labels, changed: changed) ==
+          null) {
+    final String? packages = hostedChangedPackages(changed, <RegExp?>[
+      parseFullSuitePattern(mainWorkflow),
+      parseAllPackagesPattern(mainWorkflow),
+    ]);
+    shared = <SharedJob?>[
+      SharedJob.extension(mainWorkflow),
+      SharedJob.affected(mainWorkflow),
+      if (packages != null) SharedJob.packages(mainWorkflow, packages),
+    ].nonNulls.toList();
+  }
+  final int? units = shared.isEmpty && fullReason != null && unitsSupported
       ? unitTotal
       : null;
 
@@ -2386,7 +2369,7 @@ Future<int> _gate(LocalGateOptions o) async {
   HostedUnitPlan? assistPlan;
   String? assistTable;
   if (o.assistHosted) {
-    if (units == null && affected == null) {
+    if (units == null && shared.isEmpty) {
       stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
       return 1;
     }
@@ -2414,16 +2397,22 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     if (checks == null) return 70;
-    final Set<int> queued = affected != null
-        ? affectedCandidates(affected, checks, sha)
-        : assistCandidates(checks, sha, units!);
+    final int queued = units == null
+        ? shared.fold(
+            0,
+            (int n, SharedJob j) => n + j.candidates(checks, sha).length,
+          )
+        : assistCandidates(checks, sha, units).length;
     stdout.writeln(
-      'LOCAL ASSIST: ${queued.length} eligible '
-      '${affected != null ? 'shard(s) of the fast gate' : 'unit(s)'} on $sha',
+      'LOCAL ASSIST: $queued eligible '
+      '${units == null ? 'part(s) of the fast gate' : 'unit(s)'} on $sha',
     );
-    if (queued.isEmpty) return 0;
-    if (affected == null) {
-      final plan = queuedUnitPlan(checks, o.repo, sha, units!);
+    if (queued == 0) return 0;
+    // What does not wait now is not come back to: the checkout is only set up
+    // for what is left.
+    shared.removeWhere((SharedJob j) => j.candidates(checks, sha).isEmpty);
+    if (units != null) {
+      final plan = queuedUnitPlan(checks, o.repo, sha, units);
       if (plan == null) {
         stderr.writeln(
           'LOCAL ASSIST: cannot identify one successful hosted plan',
@@ -2682,7 +2671,9 @@ Future<int> _gate(LocalGateOptions o) async {
           workdir: workdir,
           commit: sha,
           assistOnly: o.assistHosted,
-          bootstrap: gateNeedsBootstrap(toRun),
+          bootstrap: shared.isEmpty
+              ? gateNeedsBootstrap(toRun)
+              : gateNeedsBootstrap(shared.map((SharedJob j) => j.name)),
           log: setupLog,
           lock: lock,
         );
@@ -3117,24 +3108,38 @@ Future<int> _gate(LocalGateOptions o) async {
             );
           }),
           item('tests', (File log) async {
-            if (affected != null) {
-              return _runAffected(
+            if (shared.isNotEmpty) {
+              return _runShared(
                 o: o,
-                plan: affected,
+                jobs: shared,
+                mainWorkflow: mainWorkflow,
                 sha: sha,
                 app: app,
                 dart: dart,
                 logs: logs,
                 log: log,
-                runShard: (String tag, List<String> files, File shardLog) =>
-                    runSuites(
+                runExtension: (File partLog) => runBrowserExtensionGate(
+                  workdir: workdir,
+                  log: partLog,
+                  tree: tree,
+                  nodeToolchain: nodeToolchain,
+                  records: records,
+                  mergeBase: mergeBase,
+                ),
+                runTests:
+                    (
+                      String tag,
+                      String? package,
+                      List<String> files,
+                      File partLog,
+                    ) => runSuites(
                       item: 'tests',
-                      package: null,
+                      package: package,
                       files: files,
                       reused: const <String, String>{},
                       reusedReds: const <GateRed>[],
                       reusedNote: '',
-                      log: shardLog,
+                      log: partLog,
                       tag: tag,
                     ),
               );
@@ -3493,11 +3498,12 @@ List<CommitStatus>? _readStatuses(String repo, String sha) {
 }
 
 /// Whether what cloud machines ran of [tag] may stand for the hosted shard's
-/// result; says why not.
-CloudCredit _assistCredit(String tag, Directory logs, File timings) {
+/// result; says why not. [timings] null: what the hosted one skips is not
+/// known, so nothing may have been skipped.
+CloudCredit _assistCredit(String tag, Directory logs, File? timings) {
   final CloudCredit cloud = cloudCredit(
     Directory('${logs.path}/dist-$tag'),
-    skippedByHosted: readHostedSkips(timings),
+    skippedByHosted: timings == null ? null : readHostedSkips(timings),
   );
   if (cloud.why.isNotEmpty) {
     stdout.writeln(
@@ -3511,25 +3517,29 @@ CloudCredit _assistCredit(String tag, Directory logs, File timings) {
   return cloud;
 }
 
-/// The tests item of assistance on a fast run: the shards of affected-tests
-/// that still wait for a hosted machine, each as the hosted one would run it
-/// (its flags and its partition, [plan]), and a commit status for each that is
-/// wholly green. A red one says nothing: the hosted shard runs it.
-Future<GateVerdict> _runAffected({
+/// The tests item of assistance on a fast run: the parts of [jobs]
+/// (test_flow/shared_jobs.dart) that still wait for a hosted machine, each
+/// chosen the way the hosted one chooses, and a commit status for each that is
+/// wholly green. A red one says nothing: the hosted job runs it.
+Future<GateVerdict> _runShared({
   required LocalGateOptions o,
-  required AffectedPlan plan,
+  required List<SharedJob> jobs,
+  required String mainWorkflow,
   required String sha,
   required String app,
   required String dart,
   required Directory logs,
   required File log,
+  required Future<GateVerdict> Function(File log) runExtension,
   required Future<GateVerdict> Function(
     String tag,
+    String? package,
     List<String> files,
     File log,
   )
-  runShard,
+  runTests,
 }) async {
+  final String workdir = Directory(app).parent.path;
   Future<String?> gh(List<String> args) async {
     final ProcessResult r = await runGh(args);
     log.writeAsStringSync(
@@ -3550,9 +3560,18 @@ Future<GateVerdict> _runAffected({
   if (listed == null || listed.trim().isEmpty) {
     return const GateVerdict.fail('could not list the changed files');
   }
-  final File changed = File('${logs.path}/affected-changed.txt')
+  final File changed = File('${logs.path}/shared-changed.txt')
     ..writeAsStringSync(listed);
-  final String inputs = plan.inputs(const LineSplitter().convert(listed));
+  final Map<SharedJob, String> inputs = <SharedJob, String>{
+    for (final SharedJob j in jobs)
+      j: j.inputs(
+        const LineSplitter().convert(
+          j.name == kExtensionJob
+              ? extensionFiles(workdir, mainWorkflow, logs)
+              : listed,
+        ),
+      ),
+  };
   final UnitHeadCheck head = UnitHeadCheck(
     sha,
     () async => (await gh(<String>[
@@ -3563,58 +3582,76 @@ Future<GateVerdict> _runAffected({
     ]))?.trim(),
   );
 
-  final Set<int> taken = <int>{};
-  Future<int?> choose() async {
+  final Set<String> taken = <String>{};
+  Future<(SharedJob, int)?> choose() async {
     if (await head.moved()) return null;
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     final List<CommitStatus>? statuses = _readStatuses(o.repo, sha);
     // Not known: nothing new is begun.
     if (checks == null || statuses == null) return null;
-    final Set<int> waiting = affectedCandidates(plan, checks, sha);
-    // From the other end than the hosted matrix ([unitClaimOrder]).
-    for (int i = plan.total - 1; i >= 0; i--) {
-      if (waiting.contains(i) &&
-          !plan.green(statuses, i, inputs) &&
-          taken.add(i)) {
-        return i;
+    for (final SharedJob j in jobs) {
+      final Set<int> waiting = j.candidates(checks, sha);
+      // From the other end than the hosted matrix ([unitClaimOrder]).
+      for (int i = j.total - 1; i >= 0; i--) {
+        if (waiting.contains(i) &&
+            !j.green(statuses, i, inputs[j]!) &&
+            taken.add(j.context(i))) {
+          return (j, i);
+        }
       }
     }
     return null;
   }
 
   // One at a time, so that two workers do not take the same one.
-  Future<int?> turn = Future<int?>.value();
-  Future<int?> next() => turn = turn.then((_) => choose());
+  Future<(SharedJob, int)?> turn = Future<(SharedJob, int)?>.value();
+  Future<(SharedJob, int)?> next() => turn = turn.then((_) => choose());
 
-  final List<int> green = <int>[];
-  final Map<int, String> not = <int, String>{};
-  Future<void> worker() async {
-    for (int? i = await next(); i != null; i = await next()) {
-      final int index = i;
-      final String tag = 'affected-$index-of-${plan.total}';
-      final _Ran selected = await _run(
-        dart,
-        <String>[
-          'tool/pre_push_check.dart',
-          ...plan.flags,
-          '--list',
-          '--file-shard=$index/${plan.total}',
-          '--files-from=${changed.path}',
-        ],
-        cwd: app,
-        log: log,
-      );
-      final String? wrong = selected.exitCode != 0
-          ? 'pre_push_check --list exit ${selected.exitCode}'
-          : prePushListMismatch(selected.output);
-      final List<String> files = gateRunnableSuites(
-        app,
-        parsePrePushList(selected.output),
-      );
-      if (wrong != null || files.isEmpty) {
-        not[index] = wrong ?? 'no test selected';
-        continue;
-      }
+  final List<String> green = <String>[];
+  final Map<String, String> not = <String, String>{};
+
+  /// What a green status of the part says; null: not green ([not] says why),
+  /// or GitHub has it now.
+  Future<String?> done(SharedJob job, int index) async {
+    final String context = job.context(index);
+    final String name = context.replaceAll('/', '-');
+    final File partLog = File('${logs.path}/$name.log');
+    if (job.name == kExtensionJob) {
+      stdout.writeln('  [tests] $context: running');
+      final GateVerdict v = await runExtension(partLog);
+      stdout.writeln('  [tests] $context: $v');
+      if (v.ok) return 'local ${v.summary}';
+      not[context] = v.summary;
+      return null;
+    }
+    final ({List<(String?, List<String>)> runs, String? wrong}) what =
+        job.name == kPackageJob
+        ? await _packageRuns(
+            job,
+            index,
+            mainWorkflow: mainWorkflow,
+            workdir: workdir,
+            list: File('${logs.path}/$name.txt'),
+            log: partLog,
+          )
+        : await _affectedRuns(
+            job,
+            index,
+            dart: dart,
+            app: app,
+            changed: changed,
+            log: partLog,
+          );
+    if (what.wrong != null) {
+      not[context] = what.wrong!;
+      return null;
+    }
+    bool cloud = false;
+    final List<String> said = <String>[];
+    for (final (String? package, List<String> files) in what.runs) {
+      final String tag = package == null
+          ? name
+          : '$name-${package.split('/').last}';
       stdout.writeln('  [tests] $tag: running ${files.length} suites');
       final File signal = File('${logs.path}/dist-$tag/$kHostedStartedFile');
       final GateVerdict v = await whileAssisting(
@@ -3625,39 +3662,54 @@ Future<GateVerdict> _runAffected({
             o.repo,
             sha,
           );
-          return checks != null && plan.begun(checks, sha).contains(index);
+          return checks != null && job.begun(checks, sha).contains(index);
         },
-        run: () => runShard(tag, files, File('${logs.path}/$tag.log')),
+        run: () => runTests(tag, package, files, partLog),
       );
       stdout.writeln('  [tests] $tag: $v');
-      if (signal.existsSync()) continue; // GitHub has it now.
+      if (signal.existsSync()) return null; // GitHub has it now.
       if (!unitWhollyGreen(v, files)) {
-        not[index] = v.summary;
-        continue;
+        not[context] = v.summary;
+        return null;
       }
-      final CloudCredit cloud = _assistCredit(
+      final CloudCredit credit = _assistCredit(
         tag,
         logs,
-        File('$app/$kSuiteTimingsPath'),
+        package == null ? File('$app/$kSuiteTimingsPath') : null,
       );
-      if (cloud.why.isNotEmpty) {
-        not[index] = 'not proven';
-        continue;
+      if (credit.why.isNotEmpty) {
+        not[context] = 'not proven';
+        return null;
       }
+      cloud |= credit.ran;
+      said.add(v.summary);
+    }
+    return '${cloud ? 'cloud' : 'local'} ${said.join('; ')}';
+  }
+
+  Future<void> worker() async {
+    for (
+      (SharedJob, int)? part = await next();
+      part != null;
+      part = await next()
+    ) {
+      final (SharedJob job, int index) = part;
+      final String? detail = await done(job, index);
+      if (detail == null) continue;
       if (await gh(
-            plan.statusCommand(
+            job.statusCommand(
               repo: o.repo,
               sha: sha,
               index: index,
-              inputs: inputs,
-              detail: '${cloud.ran ? 'cloud' : 'local'} ${v.summary}',
+              inputs: inputs[job]!,
+              detail: detail,
             ),
           ) ==
           null) {
-        not[index] = 'could not write its status';
+        not[job.context(index)] = 'could not write its status';
         continue;
       }
-      green.add(index);
+      green.add(job.context(index));
     }
   }
 
@@ -3668,16 +3720,106 @@ Future<GateVerdict> _runAffected({
           heavyDir: heavyStateDir(),
         )
       : kLocalGateUnitConcurrency;
+  final int parts = jobs.fold(0, (int n, SharedJob j) => n + j.total);
   await Future.wait(<Future<void>>[
-    for (int i = 0; i < width && i < plan.total; i++) worker(),
+    for (int i = 0; i < width && i < parts; i++) worker(),
   ]);
   if (head.superseded) {
     return GateVerdict.fail('PR #${o.pr} moved off $sha');
   }
   final String said =
-      'wrote ${green.length} shard(s) of the fast gate green'
+      'wrote ${green.length} part(s) of the fast gate green'
       '${not.isEmpty ? '' : '; left to GitHub: $not'}';
   return not.isEmpty ? GateVerdict.pass(said) : GateVerdict.fail(said);
+}
+
+/// The suites of one shard of affected-tests: main.yml's own command, listing.
+Future<({List<(String?, List<String>)> runs, String? wrong})> _affectedRuns(
+  SharedJob job,
+  int index, {
+  required String dart,
+  required String app,
+  required File changed,
+  required File log,
+}) async {
+  final _Ran selected = await _run(
+    dart,
+    <String>[
+      'tool/pre_push_check.dart',
+      ...job.flags.trim().split(RegExp(r'\s+')),
+      '--list',
+      '--file-shard=$index/${job.total}',
+      '--files-from=${changed.path}',
+    ],
+    cwd: app,
+    log: log,
+  );
+  final List<String> files = gateRunnableSuites(
+    app,
+    parsePrePushList(selected.output),
+  );
+  return (
+    runs: <(String?, List<String>)>[(null, files)],
+    wrong: selected.exitCode != 0
+        ? 'pre_push_check --list exit ${selected.exitCode}'
+        : prePushListMismatch(selected.output) ??
+              (files.isEmpty ? 'no test selected' : null),
+  );
+}
+
+/// The packages and suites of one group of package-tests: main.yml's own step,
+/// which lists them instead of running them ([kPackageListEnv]).
+Future<({List<(String?, List<String>)> runs, String? wrong})> _packageRuns(
+  SharedJob job,
+  int index, {
+  required String mainWorkflow,
+  required String workdir,
+  required File list,
+  required File log,
+}) async {
+  final String? script = packageListScript(mainWorkflow);
+  if (script == null) {
+    return (
+      runs: const <(String?, List<String>)>[],
+      wrong: 'its step cannot list',
+    );
+  }
+  list.writeAsStringSync('');
+  final _Ran listed = await _run(
+    resolveBash(),
+    <String>['-c', script],
+    cwd: workdir,
+    log: log,
+    environment: <String, String>{
+      'PACKAGE_GROUP': job.parts[index],
+      'CHANGED_PACKAGES': job.flags,
+      kPackageListEnv: list.path.replaceAll(r'\', '/'),
+    },
+  );
+  final List<(String?, List<String>)> runs = <(String?, List<String>)>[
+    for (final List<String> words in list.readAsLinesSync().map(
+      (String l) => l.trim().split(' '),
+    ))
+      (
+        'packages/${words.first}',
+        words.length > 1
+            ? words.sublist(1)
+            : (schedDiscoverSuites(
+                '$workdir/packages/${words.first}',
+                const <String>['test'],
+              ).keys.toList()..sort()),
+      ),
+  ];
+  // A group with nothing of what is selected (a few packages changed) is green
+  // on GitHub; from here that looks like a list gone wrong, so GitHub says it.
+  return (
+    runs: runs,
+    wrong: listed.exitCode != 0
+        ? 'listing its packages: exit ${listed.exitCode}'
+        : runs.isEmpty || runs.any(((String?, List<String>) r) => r.$2.isEmpty)
+        ? 'no test selected'
+        : null,
+  );
 }
 
 /// The tests item on a full run: the units of the full suite, shared with the

@@ -4,10 +4,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_relay_client.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_music/fushi_music.dart';
@@ -52,6 +56,9 @@ class _FakeHost implements InterconnectPluginRelayHost {
   Set<String> owners = <String>{_peer};
   final List<String> invoked = <String>[];
   final AppMusicPluginRelayHost forwarder = _forwarder();
+
+  @override
+  InterconnectPluginRelayHost get guestView => _GuestHost(this);
 
   @override
   Future<bool> isPluginRelayEnabled() async => enabled;
@@ -127,6 +134,37 @@ class _FakeHost implements InterconnectPluginRelayHost {
     String? range,
     required bool head,
   }) => forwarder.pluginRelayOpenMedia(target, range: range, head: head);
+}
+
+/// 借用面：只有一个上锁的插件。
+class _GuestHost extends _FakeHost {
+  _GuestHost(this.base) : super(base.upstreamPort);
+
+  final _FakeHost base;
+
+  @override
+  Future<List<Map<String, Object?>>> pluginRelayCatalog() async =>
+      <Map<String, Object?>>[_catalogEntry('secret')];
+
+  @override
+  Future<Object?> pluginRelayInvoke(
+    String pluginId,
+    String method,
+    Map<String, Object?> args,
+  ) {
+    base.invoked.add('guest:$pluginId.$method');
+    return super.pluginRelayInvoke(pluginId, method, args);
+  }
+}
+
+class _Share extends Fake implements InterconnectSourceShareHost {
+  _Share(this.relay);
+
+  final _FakeHost relay;
+
+  @override
+  Future<bool> isOwnerDevicePeer(String peerToken) =>
+      relay.isOwnerDevicePeer(peerToken);
 }
 
 /// 测试传输：直连真 server（自签证书放行），带 per-peer token。
@@ -259,7 +297,10 @@ void main() {
   late LocalMusicPluginManager manager;
 
   // 插件中继在装配时定死：「未装配」= 另一份装配的 host。
-  Future<void> startServer({bool withRelay = true}) async {
+  Future<void> startServer({
+    bool withRelay = true,
+    EngineMusicLibraryHost? music,
+  }) async {
     final ({String certificatePem, String privateKeyPem}) id =
         FushiSelfSignedCertGenerator.generate(
           commonName: 'fushi-test',
@@ -275,6 +316,11 @@ void main() {
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem)),
 
       pairedPeerTokensProvider: (() async => <String>{_peer, 'other'}),
+      pairedPeerCredentialsProvider: music == null
+          ? null
+          : () async => <String, String>{'phone': _peer},
+      musicLibrary: music,
+      sourceShareHost: music == null ? null : _Share(host),
       pluginRelayHost: withRelay ? host : null,
     );
     await server.start();
@@ -484,5 +530,113 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('上锁的插件：凭音乐库读票借用；收回读票后目录、调用、流票一起失效', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.setMediaLockCredential('test-v1', at: 1);
+    await server.stop();
+    await startServer(
+      music: EngineMusicLibraryHost(
+        database: () => db,
+        verifyPasscode: (String code) async => code == 'test-only',
+      ),
+    );
+    final HttpClient c = HttpClient()
+      ..badCertificateCallback = (X509Certificate _, String _, int _) => true;
+    addTearDown(() => c.close(force: true));
+    Future<({int status, Map<String, Object?> json})> call(
+      String method,
+      String path, {
+      String? ticket,
+      Object? body,
+    }) async {
+      final HttpClientRequest req = await c.openUrl(
+        method,
+        Uri.parse('https://127.0.0.1:${server.port}$path'),
+      );
+      req.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Basic ${base64Encode(utf8.encode('hibiki:$_peer'))}',
+      );
+      if (ticket != null) req.headers.set('x-fushi-music-ticket', ticket);
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      final HttpClientResponse res = await req.close();
+      final String text = await utf8.decodeStream(res);
+      return (
+        status: res.statusCode,
+        json: text.startsWith('{')
+            ? (jsonDecode(text) as Map<dynamic, dynamic>)
+                  .cast<String, Object?>()
+            : const <String, Object?>{},
+      );
+    }
+
+    // 不带票：看不到上锁的，也没说有。
+    final ({int status, Map<String, Object?> json}) plain = await call(
+      'GET',
+      kInterconnectPluginRelayPath,
+    );
+    expect(jsonEncode(plain.json), isNot(contains('secret')));
+    expect(plain.json.containsKey('guestPlugins'), isFalse);
+
+    final String ticket =
+        (await call(
+              'POST',
+              '/api/library/music/unlock',
+              body: const <String, String>{'passcode': 'test-only'},
+            )).json['ticket']!
+            as String;
+    final ({int status, Map<String, Object?> json}) guest = await call(
+      'GET',
+      kInterconnectPluginRelayPath,
+      ticket: ticket,
+    );
+    expect((guest.json['guestPlugins']! as List<Object?>), hasLength(1));
+    expect(guest.json.containsKey('plugins'), isFalse);
+    expect(
+      (await call(
+        'POST',
+        kInterconnectPluginRelayInvokePath,
+        ticket: ticket,
+        body: const <String, Object?>{
+          'plugin': 'secret',
+          'method': 'search',
+          'args': <String, Object?>{'query': 'x'},
+        },
+      )).status,
+      200,
+    );
+    expect(host.invoked, <String>['guest:secret.search']);
+    final String stream =
+        (await call(
+              'POST',
+              kInterconnectPluginRelayMediaPath,
+              ticket: ticket,
+              body: const <String, Object?>{
+                'plugin': 'secret',
+                'url': 'https://cdn.example.com/x.flac',
+              },
+            )).json['path']!
+            as String;
+    final String url = 'https://127.0.0.1:${server.port}$stream';
+    expect((await _rawGet(url)).status, 200);
+
+    expect(
+      (await call('POST', '/api/library/music/relock', ticket: ticket)).status,
+      204,
+    );
+    expect((await _rawGet(url)).status, 403);
+    final ({int status, Map<String, Object?> json}) gone = await call(
+      'GET',
+      kInterconnectPluginRelayPath,
+      ticket: ticket,
+    );
+    expect(gone.status, 403);
+    expect(gone.json['error'], kPluginRelaySessionExpired);
   });
 }

@@ -188,7 +188,7 @@ class FushiSyncServerController extends ChangeNotifier {
         'PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽）',
       );
   static const HostSlot<HostTrustedProxies> _kTrustedProxiesSlot =
-      HostNotApplicable<HostTrustedProxies>('app 当 host 没有「可信反代」配置项');
+      HostNotApplicable<HostTrustedProxies>('app 当主机没有「可信反代」配置项');
   static const HostSlot<HostPairedPeerTokens> _kPairedPeerTokensSlot =
       HostNotApplicable<HostPairedPeerTokens>(
         '走带 peerId 的 pairedPeerCredentialsProvider',

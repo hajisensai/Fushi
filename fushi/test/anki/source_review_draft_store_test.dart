@@ -59,6 +59,7 @@ void main() {
         subtitleTimings: '[{"text":"x","start":0.0,"end":1.0}]',
         coverPath: cover.path,
         nsfwCover: true,
+        speechSubtitle: true,
         sentenceAudioPath: sentence.path,
         sentenceOffset: 8,
         source: AnkiMiningSource.book,
@@ -106,6 +107,7 @@ void main() {
       expect(restored.collectionTag, context.collectionTag);
       expect(restored.charPositionText, context.charPositionText);
       expect(restored.nsfwCover, isTrue);
+      expect(restored.speechSubtitle, isTrue);
       expect(restored.originalSentenceAudioMissed, isTrue);
       expect(restored.clipStartMs, context.clipStartMs);
       expect(restored.clipEndMs, context.clipEndMs);

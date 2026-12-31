@@ -29,7 +29,10 @@ import 'package:fushi/src/media/import/import_dialog_frame.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/import/import_flow_mixin.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi_engine/media/audiobook/srt_book_append.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
+import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
+import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -48,18 +51,31 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 导入之后全仓没有任何入口能换，而 EPUB 有声书那边（[AudiobookImportDialog]）一直
 /// 有「选择新字幕」——两侧不对称。
 ///
-/// 写入一律交给 [reimportSrtBook]（唯一写入路径），本类只负责选文件与进度展示。
+/// 字幕除了选文件 / 从服务器取，还能在本机转录生成（拍板台 hbULXanwYA）；音频除了整组换，还能
+/// 在后面追加一段（[appendToSrtBook]，只要新增那段的字幕，本机转录也只听新增的文件）。
+///
+/// 写入一律交给 [reimportSrtBook]（唯一写入路径，追加也落到它），本类只负责选文件与进度展示。
 class SrtBookReimportDialog extends StatefulWidget {
   const SrtBookReimportDialog({
     required this.book,
     required this.db,
     required this.repo,
+    required this.stopPlayback,
+    this.initialTranscriptPath,
     super.key,
   });
 
   final SrtBook book;
   final FushiDatabase db;
   final SrtBookRepository repo;
+
+  /// 写入之前停掉这本书的播放会话（`AudiobookSession.stopIfPlayingAny`）。不停的话，后台那个
+  /// 会话还拿着旧字幕与旧音频，重新打开书会原样接回去——句子与声音整本对不上；Windows 上旧音频
+  /// 的句柄也没放开，换不掉。
+  final Future<void> Function() stopPlayback;
+
+  /// 阅读器面板先转录好的字幕（对现有音频）。
+  final String? initialTranscriptPath;
 
   @override
   State<SrtBookReimportDialog> createState() => SrtBookReimportDialogState();
@@ -70,7 +86,13 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
   static const Set<String> _subtitleExtensions = kAudiobookSubtitleExtensions;
 
   List<String>? _audioPaths;
+
+  /// [_audioPaths] 是接在现有音频后面的，不是整组替换。
+  bool _appending = false;
   String? _subtitlePath;
+
+  /// [_subtitlePath] 是本机转录出来的：它只对转录时那组音频有效，换了音频就作废。
+  bool _transcribed = false;
   String? _subtitleName;
 
   /// 正在选文件 / 从服务器取字幕（界面状态）：期间禁用导入、取消与各选择入口。
@@ -102,6 +124,8 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
   @override
   void initState() {
     super.initState();
+    final String? transcript = widget.initialTranscriptPath;
+    if (transcript != null) _useTranscript(transcript);
     _serverBindingLoaded = _loadServerBinding();
     unawaited(_serverBindingLoaded);
   }
@@ -141,17 +165,30 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
     bookKey: widget.book.bookKey,
   );
 
-  /// 导入会用的音频顺序：新选了就是新选的，否则是这本书已存的列表。
+  List<String> get _existingAudio => widget.book.audioPaths ?? const <String>[];
+
+  /// 能追加：现有音频按文件登记在本机（没有音频的书直接选音频；流式播放的书时间轴由服务器定）。
+  bool get _canAppend => _existingAudio.isNotEmpty && _serverBinding == null;
+
+  /// 导入会用的音频顺序：追加的接在现有的后面；新选了就是新选的；否则是这本书已存的列表。
   List<String> get _orderPreviewPaths {
     final List<String>? picked = _audioPaths;
-    if (picked != null && picked.isNotEmpty) return picked;
-    return widget.book.audioPaths ?? const <String>[];
+    if (picked == null || picked.isEmpty) return _existingAudio;
+    return _appending ? <String>[..._existingAudio, ...picked] : picked;
   }
+
+  /// 本机转录听的那几个文件：追加时只听新增的。
+  List<String> get _transcribeAudio => _audioPaths ?? _existingAudio;
 
   String get _currentAudioLabel {
     final List<String>? picked = _audioPaths;
     if (picked != null && picked.isNotEmpty) {
-      return t.srt_import_files_selected(n: picked.length);
+      return _appending
+          ? t.srt_book_append_selected(
+              existing: _existingAudio.length,
+              added: picked.length,
+            )
+          : t.srt_import_files_selected(n: picked.length);
     }
     final List<String>? existing = widget.book.audioPaths;
     if (existing != null && existing.isNotEmpty) {
@@ -194,6 +231,23 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
                       icon: FushiIcons.audio,
                       enabled: _idle,
                       onTap: _pickAudioFiles,
+                      below: _canAppend
+                          ? ImportTileActions(
+                              colors: ImportPickTile.colorsOf(
+                                context,
+                                ImportTone.coral,
+                              ),
+                              actions: <ImportTileAction>[
+                                ImportTileAction(
+                                  icon: FushiIcons.add,
+                                  label: t.srt_book_append_audio,
+                                  selected: _appending,
+                                  enabled: _idle,
+                                  onTap: _pickAppendedAudio,
+                                ),
+                              ],
+                            )
+                          : null,
                     ),
                     ImportPickTile(
                       tone: ImportTone.coral,
@@ -202,23 +256,36 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
                       icon: FushiIcons.subtitles,
                       enabled: _idle,
                       onTap: _pickSubtitle,
-                      // 绑了服务器时有两种来源：带字动作常显（原先只有一枚
+                      // 除了选文件还有别的来源：带字动作常显（原先只有一枚
                       // tooltip 图标，触屏上看不出能从服务器取）。
-                      below: _serverBinding == null
+                      below: _serverBinding == null && !isAsrSupported
                           ? null
                           : ImportTileActions(
+                              note: isAsrSupported && _transcribeAudio.isEmpty
+                                  ? t.audiobook_transcribe_needs_audio
+                                  : null,
                               colors: ImportPickTile.colorsOf(
                                 context,
                                 ImportTone.coral,
                               ),
                               actions: <ImportTileAction>[
-                                ImportTileAction(
-                                  icon: FushiIcons.cloudDownload,
-                                  label:
-                                      t.srt_book_reimport_subtitle_from_server,
-                                  enabled: _idle,
-                                  onTap: _pickServerSubtitle,
-                                ),
+                                if (isAsrSupported)
+                                  ImportTileAction(
+                                    icon: FushiIcons.voice,
+                                    label: t.import_subtitle_source_transcribe,
+                                    selected: _transcribed,
+                                    enabled:
+                                        _idle && _transcribeAudio.isNotEmpty,
+                                    onTap: _transcribeSubtitle,
+                                  ),
+                                if (_serverBinding != null)
+                                  ImportTileAction(
+                                    icon: FushiIcons.cloudDownload,
+                                    label: t
+                                        .srt_book_reimport_subtitle_from_server,
+                                    enabled: _idle,
+                                    onTap: _pickServerSubtitle,
+                                  ),
                               ],
                             ),
                     ),
@@ -234,7 +301,17 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
                   child: AudiobookFileOrderSection(paths: _orderPreviewPaths),
                 ),
               ],
-              if (_subtitlePath != null && _bodyIsGenerated) ...<Widget>[
+              if (_appending) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap),
+                FushiStaggeredEntrance(
+                  index: 2,
+                  child: FushiInlineNotice(
+                    message: t.srt_book_append_hint,
+                    icon: FushiIcons.info,
+                    severity: FushiNoticeSeverity.info,
+                  ),
+                ),
+              ] else if (_subtitlePath != null && _bodyIsGenerated) ...<Widget>[
                 SizedBox(height: tokens.spacing.gap),
                 // 换字幕会连带重建正文：与其它导入对话框同一种提示条。
                 FushiStaggeredEntrance(
@@ -283,7 +360,11 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
     }
   }
 
-  Future<void> _pickAudioFiles() => _runPicker(() async {
+  Future<void> _pickAudioFiles() => _pickAudio(append: false);
+
+  Future<void> _pickAppendedAudio() => _pickAudio(append: true);
+
+  Future<void> _pickAudio({required bool append}) => _runPicker(() async {
     final AppModel appModel = ProviderScope.containerOf(
       context,
       listen: false,
@@ -294,7 +375,59 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
       allowedExtensions: AudiobookStorage.audioExtensionsNoDot,
     );
     if (!mounted || paths.isEmpty) return;
-    setState(() => _audioPaths = orderAudiobookFiles(paths));
+    _useAudio(paths, append: append);
+  });
+
+  void _useAudio(List<String> paths, {required bool append}) {
+    setState(() {
+      // 字幕只说了「追加的那段」或「转录过的那组音频」，换成别的音频就不是它的字幕了。
+      if (append || _appending || _transcribed) _clearSubtitle();
+      _audioPaths = orderAudiobookFiles(paths);
+      _appending = append;
+    });
+  }
+
+  /// 测试不开系统文件选择器：直接当作选好了。
+  @visibleForTesting
+  void debugUseAudio(List<String> paths, {required bool append}) =>
+      _useAudio(paths, append: append);
+
+  @visibleForTesting
+  void debugUseSubtitle(String path) => setState(() {
+    _clearSubtitle();
+    _subtitlePath = path;
+    _subtitleName = p.basename(path);
+  });
+
+  @visibleForTesting
+  Future<void> debugImport() => _doImport();
+
+  void _clearSubtitle() {
+    _discardServerDownload();
+    _subtitlePath = null;
+    _subtitleName = null;
+    _subtitleOrigin = null;
+    _transcribed = false;
+  }
+
+  void _useTranscript(String path) {
+    _clearSubtitle();
+    _subtitlePath = path;
+    _subtitleName = t.audiobook_transcribe_result_name;
+    _transcribed = true;
+  }
+
+  /// 在本机从音频生成字幕：追加时只听新增的文件，否则是新选的 / 现有的整组。
+  Future<void> _transcribeSubtitle() => _runPicker(() async {
+    final List<String> audio = _transcribeAudio;
+    final String? srtPath = await showAsrTranscribeSheet(
+      tone: ImportTone.coral,
+      context: context,
+      audioPaths: List<String>.of(audio),
+      languageHint: asrLanguageHintFromBookLanguage(widget.book.language),
+    );
+    if (srtPath == null || !mounted) return;
+    setState(() => _useTranscript(srtPath));
   });
 
   Future<void> _pickSubtitle() => _runPicker(() async {
@@ -314,10 +447,9 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
       return;
     }
     setState(() {
-      _discardServerDownload();
+      _clearSubtitle();
       _subtitlePath = path;
       _subtitleName = p.basename(path);
-      _subtitleOrigin = null;
     });
   });
 
@@ -377,7 +509,7 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
         return;
       }
       setState(() {
-        _discardServerDownload();
+        _clearSubtitle();
         _serverDownload = downloaded;
         _subtitlePath = downloaded.path;
         _subtitleName = picked.filename;
@@ -404,39 +536,65 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
       );
       return;
     }
+    final String? subtitlePath = _subtitlePath;
+    if (_appending && subtitlePath == null) {
+      FushiToast.show(
+        msg: t.srt_book_append_needs_subtitle,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    String? refusal;
     await runImport(
       logTag: 'SrtBookReimportDialog.import',
       debugMessage: (Object e) => 'SrtBookReimportDialog error: $e',
-      isCancelled: (Object e) => e is SrtBookReimportEmptyCuesException,
+      isCancelled: (Object e) {
+        // 不是崩溃而是「这份字幕 / 这组音频没法用」：给具体原因、留在原地让用户换。
+        refusal = switch (e) {
+          SrtBookReimportEmptyCuesException() => t.srt_book_reimport_no_cues,
+          SrtBookAppendException() => _describeAppendRefusal(e),
+          _ => null,
+        };
+        return refusal != null;
+      },
       onCancelled: () {
-        // 空 cue 不是崩溃而是「这份字幕没法用」，给具体原因、留在原地让用户换一份。
-        if (mounted) {
-          FushiToast.show(
-            msg: t.srt_book_reimport_no_cues,
-            severity: ToastSeverity.error,
-          );
+        final String? message = refusal;
+        if (mounted && message != null) {
+          FushiToast.show(msg: message, severity: ToastSeverity.error);
         }
       },
       action: () async {
         reportProgress(0, '');
-        final SrtBookReimportOutcome outcome = await reimportSrtBook(
-          db: widget.db,
-          repo: widget.repo,
-          uid: widget.book.uid,
-          audioPaths: _audioPaths,
-          subtitlePath: _subtitlePath,
-          subtitleOrigin: _subtitleOrigin,
-          onProgress: reportProgress,
-          messages: SrtBookReimportMessages(
-            parsing: t.import_step_parsing,
-            buildingEpub: t.import_step_building_epub,
-            persisting: t.import_step_persisting,
-            saving: t.import_step_saving,
-            done: t.import_step_done,
-            copyingFile: (String name) =>
-                t.import_step_copying_file(name: name),
-          ),
+        await widget.stopPlayback();
+        final SrtBookReimportMessages messages = SrtBookReimportMessages(
+          parsing: t.import_step_parsing,
+          buildingEpub: t.import_step_building_epub,
+          persisting: t.import_step_persisting,
+          saving: t.import_step_saving,
+          done: t.import_step_done,
+          copyingFile: (String name) => t.import_step_copying_file(name: name),
         );
+        final SrtBookReimportOutcome outcome =
+            _appending && subtitlePath != null
+            ? await appendToSrtBook(
+                db: widget.db,
+                repo: widget.repo,
+                uid: widget.book.uid,
+                audioPaths: _audioPaths!,
+                subtitlePath: subtitlePath,
+                onProgress: reportProgress,
+                messages: messages,
+              )
+            : await reimportSrtBook(
+                db: widget.db,
+                repo: widget.repo,
+                uid: widget.book.uid,
+                audioPaths: _audioPaths,
+                subtitlePath: subtitlePath,
+                subtitleOrigin: _subtitleOrigin,
+                onProgress: reportProgress,
+                messages: messages,
+              );
         if (mounted) {
           // BUG-5957：cue 没能分到各音频文件时书照常更新，但提示不能只说成功。
           final CueFileSplitFailed? cuesNotSplit = outcome.cuesNotSplit;
@@ -459,6 +617,19 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
       },
     );
   }
+}
+
+String _describeAppendRefusal(SrtBookAppendException e) {
+  final String names = e.fileNames.join(', ');
+  return switch (e.reason) {
+    SrtBookAppendRefusal.noLocalAudio => t.srt_book_append_no_audio,
+    SrtBookAppendRefusal.audioMissing => t.srt_book_append_audio_missing(
+      names: names,
+    ),
+    SrtBookAppendRefusal.durationUnknown => t.srt_book_append_duration_unknown(
+      names: names,
+    ),
+  };
 }
 
 /// 删临时目录里的一份文件。临时目录本身就会被系统清理，删不掉（被占用 / 已不在）

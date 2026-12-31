@@ -1,5 +1,6 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
 import 'package:fushi_cli/src/ops/specs/ai_route_ops.dart';
+import 'package:fushi_cli/src/ops/specs/anki_card_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
@@ -22,6 +23,7 @@ import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_conflict_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
@@ -57,6 +59,10 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ServerAiRouteOps.clear': ServerAiRouteOps.clear,
   'ServerAiRouteOps.pending': ServerAiRouteOps.pending,
   'ServerAiRouteOps.pendingDone': ServerAiRouteOps.pendingDone,
+  'AnkiCardOps.find': AnkiCardOps.find,
+  'AnkiCardOps.update': AnkiCardOps.update,
+  'AnkiCardOps.delete': AnkiCardOps.delete,
+  'AnkiCardOps.mine': AnkiCardOps.mine,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,
@@ -136,6 +142,11 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ProfileComboOps.workShow': ProfileComboOps.workShow,
   'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
   'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
+  'SrsConflictOps.heldDelete': SrsConflictOps.heldDelete,
+  'SrsConflictOps.heldKeep': SrsConflictOps.heldKeep,
+  'SrsConflictOps.fieldResolve': SrsConflictOps.fieldResolve,
+  'SrsDuplicateOps.merge': SrsDuplicateOps.merge,
+  'SrsDuplicateOps.dismiss': SrsDuplicateOps.dismiss,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
   'SrsTrashOps.list': SrsTrashOps.list,
   'SrsTrashOps.restore': SrsTrashOps.restore,
@@ -209,6 +220,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.setVoice': TtsStudioOps.setVoice,
   'TtsStudioOps.setLine': TtsStudioOps.setLine,
   'TtsStudioOps.setLines': TtsStudioOps.setLines,
+  'TtsStudioOps.cueLines': TtsStudioOps.cueLines,
+  'TtsStudioOps.setCueLines': TtsStudioOps.setCueLines,
   'TtsStudioOps.illustrations': TtsStudioOps.illustrations,
   'TtsStudioOps.setAvatar': TtsStudioOps.setAvatar,
   'TtsStudioOps.removeAvatar': TtsStudioOps.removeAvatar,

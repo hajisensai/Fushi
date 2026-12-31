@@ -9,6 +9,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_disc_art.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/music_device_library.dart';
@@ -26,6 +27,9 @@ class _Host {
   bool online = true;
   bool music = true;
   bool legacy = false;
+
+  /// `discs` 的回包；null = 旧版本设备没有这个接口。
+  Map<String, Object?>? discs;
 
   /// 非空时探测停在这里等它完成。
   Future<void>? hold;
@@ -51,6 +55,12 @@ class _Host {
     calls.add(path);
     Map<String, Object?> page(List<Map<String, Object?>> items) =>
         <String, Object?>{'items': items};
+    if (path == '$_prefix/discs' && discs != null) {
+      return (status: 200, body: discs);
+    }
+    if (path == '$_prefix/discs/al1/art' && discs != null) {
+      return (status: 200, body: const <String, Object?>{'image': 1});
+    }
     if (path == '$_prefix/albums') return (status: 200, body: page(albums));
     if (path == '$_prefix/artists') {
       return (
@@ -294,6 +304,90 @@ void main() {
     await catalog.refresh();
     expect(host.calls, contains('$_prefix/albums'));
     expect(host.calls, isNot(contains('$_prefix/albums/al1/tracks')));
+  });
+
+  group('光盘与盘面图（拍板台 gY3P4b3h5q）', () {
+    final MusicDiscArtIndex index = MusicDiscArtIndex.instance;
+    setUp(() => index.publish(const <String, String>{}));
+    tearDown(() => index.publishRemote(const <String, MusicRemoteDiscArt>{}));
+
+    test('随目录列出，图要画时才下；离线只画下过的；取消配对连图一起删', () async {
+      host.discs = <String, Object?>{
+        'items': <Object?>[
+          <String, Object?>{'albumId': 'al1', 'art': '1-1'},
+          <String, Object?>{'albumId': 'al2'},
+        ],
+      };
+      final InterconnectMusicCatalog catalog = build().catalog;
+      await catalog.refresh();
+      expect(catalog.devices.single.discAlbumIds, <String>{'al1', 'al2'});
+      final String path = index.albums.value['al1']!;
+      expect(index.albums.value.keys, <String>['al1']);
+      expect(index.awaitsFile(path), isTrue);
+      expect(host.calls, isNot(contains('$_prefix/discs/al1/art')));
+
+      // 还没下过就断了：这张不画；重新连上又有。
+      host.online = false;
+      expect(await index.ensureFile(path), isFalse);
+      expect(index.albums.value, isEmpty);
+      await catalog.refresh(force: true);
+      expect(index.albums.value, isEmpty);
+      host.online = true;
+      await catalog.refresh(force: true);
+      expect(await index.ensureFile(index.albums.value['al1']!), isTrue);
+      expect(File(path).existsSync(), isTrue);
+      expect(index.awaitsFile(path), isFalse);
+
+      host.online = false;
+      await catalog.refresh(force: true);
+      expect(index.albums.value, <String, String>{'al1': path});
+
+      // 本机有自己的盘面图就用本机的。
+      index.publish(const <String, String>{'al1': '/m/disc.png'});
+      expect(index.albums.value['al1'], '/m/disc.png');
+
+      await repo.setFushiClientUrls(const <FushiClientUrl>[]);
+      await catalog.refresh(force: true);
+      expect(File(path).existsSync(), isFalse);
+      expect(index.albums.value, <String, String>{'al1': '/m/disc.png'});
+    });
+
+    test('对方还在认盘面图：目录没过期也再问一次光盘；换了图删掉旧的', () async {
+      host.discs = <String, Object?>{'items': <Object?>[], 'pending': true};
+      final InterconnectMusicCatalog catalog = build().catalog;
+      await catalog.refresh();
+      expect(catalog.devices.single.discAlbumIds, isEmpty);
+      host
+        ..calls.clear()
+        ..discs = <String, Object?>{
+          'items': <Object?>[
+            <String, Object?>{'albumId': 'al1', 'art': '1-1'},
+          ],
+        };
+      await catalog.refresh(force: true);
+      expect(host.calls, contains('$_prefix/discs'));
+      expect(host.calls, isNot(contains('$_prefix/albums')));
+      final String old = index.albums.value['al1']!;
+      expect(await index.ensureFile(old), isTrue);
+
+      host.discs = <String, Object?>{
+        'items': <Object?>[
+          <String, Object?>{'albumId': 'al1', 'art': '2-2'},
+        ],
+      };
+      now = now.add(const Duration(minutes: 11));
+      await catalog.refresh();
+      expect(index.albums.value['al1'], isNot(old));
+      expect(File(old).existsSync(), isFalse);
+    });
+
+    test('旧版本设备没有这个接口：目录照常，没有光盘，不报错', () async {
+      final InterconnectMusicCatalog catalog = build().catalog;
+      await catalog.refresh();
+      expect(catalog.devices.single.tracks, hasLength(2));
+      expect(catalog.devices.single.discAlbumIds, isEmpty);
+      expect(index.albums.value, isEmpty);
+    });
   });
 
   test('取消配对 / 设置里关掉 / 不再提供音乐库 / 互联关着：撤下，前三种连缓存一起删', () async {

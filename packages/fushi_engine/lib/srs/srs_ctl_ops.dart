@@ -169,137 +169,6 @@ List<OpDescription> srsCtlOpDescriptions(
       params: scopeParams,
     ),
     OpDescription(
-      id: op('srs.conflict.held.delete'),
-      method: 'POST',
-      pattern: '$kSrsCtlRoot/conflicts/held/:id/delete',
-      summary:
-          'Resolve a held deletion in favour of deleting (the item becomes a '
-          'tombstone, its content and review history stay in the log). Undo '
-          'revives it.',
-      availability: availability,
-      risk: OpRisk.write,
-      params: <OpParam>[
-        OpParam.string(
-          'id',
-          description:
-              'Held conflict id (from ${op('srs.conflicts.list')} held[].id).',
-          required: true,
-          inPath: true,
-        ),
-        ...scopeParams,
-      ],
-      undo: _heldDeleteUndo(host),
-    ),
-    OpDescription(
-      id: op('srs.conflict.held.keep'),
-      method: 'POST',
-      pattern: '$kSrsCtlRoot/conflicts/held/:id/keep',
-      summary:
-          'Resolve a held deletion by keeping the item: the other device\'s '
-          'deletion is discarded on all devices and the conflict cannot be '
-          'reopened.',
-      availability: availability,
-      risk: OpRisk.irreversible,
-      params: <OpParam>[
-        OpParam.string(
-          'id',
-          description:
-              'Held conflict id (from ${op('srs.conflicts.list')} held[].id).',
-          required: true,
-          inPath: true,
-        ),
-        OpParam.userGate(
-          'confirm',
-          description:
-              'User confirmed discarding the other device\'s deletion.',
-        ),
-        ...scopeParams,
-      ],
-    ),
-    OpDescription(
-      id: op('srs.conflict.field.resolve'),
-      method: 'POST',
-      pattern: '$kSrsCtlRoot/conflicts/fields/resolve',
-      summary:
-          'Resolve an overwritten flag / setting value from '
-          '${op('srs.conflicts.list')} '
-          'fields[]: keep=current confirms the value in effect, keep=replaced '
-          'restores the overwritten one. Undo writes the previous value back.',
-      availability: availability,
-      risk: OpRisk.write,
-      params: <OpParam>[
-        OpParam.string(
-          'kind',
-          description: 'Entity kind (fields[].kind).',
-          required: true,
-          enumValues: <String>['profile', 'deck', 'notetype', 'note', 'card'],
-        ),
-        OpParam.string(
-          'entity',
-          description: 'Entity id (fields[].entity).',
-          required: true,
-        ),
-        OpParam.string(
-          'key',
-          description: 'Field key (fields[].key).',
-          required: true,
-        ),
-        OpParam.string(
-          'keep',
-          description: 'current or replaced.',
-          required: true,
-          enumValues: <String>['current', 'replaced'],
-        ),
-        ...scopeParams,
-      ],
-      undo: _fieldResolveUndo(host),
-    ),
-    OpDescription(
-      id: op('srs.duplicates.merge'),
-      method: 'POST',
-      pattern: '$kSrsCtlRoot/duplicates/merge',
-      summary:
-          'Merge duplicate notes (same note type): absorbed notes\' review '
-          'history joins the kept note\'s matching cards, empty fields are '
-          'filled, tags are united, absorbed notes are deleted. Undo splits '
-          'them again.',
-      availability: availability,
-      risk: OpRisk.write,
-      params: <OpParam>[
-        OpParam.string(
-          'keep',
-          description: 'Note id to keep (duplicates[].notes[0] is suggested).',
-          required: true,
-        ),
-        OpParam.stringList(
-          'absorb',
-          description: 'Note ids merged into keep.',
-          required: true,
-        ),
-        ...scopeParams,
-      ],
-      undo: _mergeUndo(host),
-    ),
-    OpDescription(
-      id: op('srs.duplicates.dismiss'),
-      method: 'POST',
-      pattern: '$kSrsCtlRoot/duplicates/dismiss',
-      summary:
-          'Mark notes as "not duplicates" so the merge suggestion stops '
-          'appearing (syncs to all devices). Undo brings the suggestion back.',
-      availability: availability,
-      risk: OpRisk.write,
-      params: <OpParam>[
-        OpParam.stringList(
-          'notes',
-          description: 'Two or more note ids from one duplicates[] group.',
-          required: true,
-        ),
-        ...scopeParams,
-      ],
-      undo: _dismissUndo(host),
-    ),
-    OpDescription(
       id: op('srs.notes.card-type'),
       method: 'POST',
       pattern: '$kSrsCtlRoot/notes/batch/card-type',
@@ -655,6 +524,187 @@ OpSpec srsScopedSpec(OpSpec spec, String prefix, List<OpParam> scope) {
     paths: spec.paths,
   );
 }
+
+/// 冲突中心的裁决与重复笔记的处理（被扣住的删除、被覆盖的设置 / 标志、合并、标记不是重复），与页面按钮同一组
+/// store 方法。写操作都记撤销凭据；「保留」回不到待定状态，不可撤销，要用户表态。
+Iterable<FushiOp> srsConflictOps(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+}) sync* {
+  OpSpec scoped(OpSpec spec) => srsScopedSpec(spec, idPrefix, scopeParams);
+
+  // 以删除为准：墓碑，内容仍在日志里；撤销 = 追加一条 deleted = null 的恢复。
+  yield scoped(SrsConflictOps.heldDelete).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final String id = _heldId(args);
+      final (Map<String, Object?>? held, SrsEditUndo undo) = await store
+          .undoable(() => store.resolveHeldIfPresent(id, delete: true));
+      srsCtlUndo[args] = undo;
+      if (held == null) return _alreadyResolved(id);
+      final SrsEntityKind kind =
+          SrsEntityKind.tryParse(held['entityKind'] as String?) ??
+          (throw CtlFailure.conflict('冲突项的实体类型不认识：${held['entityKind']}'));
+      final String entity = held['entity'] as String? ?? '';
+      return <String, Object?>{
+        'conflict': held['id'],
+        'entityKind': kind.wire,
+        'entity': entity,
+        'deleted': true,
+        'deletedAt': (await store.entityEdits(
+          kind,
+          entity,
+        )).value(SrsFieldKeys.deleted),
+      };
+    },
+    undo: _heldDeleteUndo(host),
+  );
+  yield scoped(SrsConflictOps.heldKeep).bind(
+    availability: availability,
+    gates: <OpParam, OpGateRule>{
+      SrsConflictOps.confirm: OpGateRule(
+        refusal: () => const CtlFailure.badRequest(
+          '「保留」会让另一台设备的删除作废、冲突项不再出现，需要确认（confirm: true / --yes）',
+        ),
+      ),
+    },
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final String id = _heldId(args);
+      final Map<String, Object?>? held = await store.resolveHeldIfPresent(
+        id,
+        delete: false,
+      );
+      if (held == null) return _alreadyResolved(id);
+      return <String, Object?>{
+        'conflict': held['id'],
+        'entityKind': held['entityKind'],
+        'entity': held['entity'],
+        'deleted': false,
+      };
+    },
+  );
+  // 「确认」= 写当前值，「改回」= 写被覆盖的值（页面的两个按钮）。
+  yield scoped(SrsConflictOps.fieldResolve).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final SrsEntityKind kind = srsCtlEntityKind(
+        args.requiredText(SrsConflictOps.kind),
+      );
+      final String entity = args.requiredText(SrsConflictOps.entity);
+      final String key = args.requiredText(SrsConflictOps.key);
+      final String keep = args.requiredText(SrsConflictOps.keep);
+      SrsRegister? reg;
+      for (final (SrsEntityKind k, String id, SrsRegister r)
+          in await store.syncConflicts(entity: (kind: kind, id: entity))) {
+        if (k == kind && id == entity && r.key == key) reg = r;
+      }
+      if (reg == null) {
+        throw CtlFailure.notFound(
+          '没有这项冲突：${kind.wire}/$entity/$key（srs conflicts 查看）',
+        );
+      }
+      final Object? previous = reg.winner!.value;
+      final Object? value = keep == 'current'
+          ? previous
+          : reg.visibleLosers.first.value;
+      srsCtlUndo[args] = (await store.undoable(
+        () => store.resolveConflict(kind, entity, key, value),
+      )).$2;
+      return <String, Object?>{
+        'kind': kind.wire,
+        'entity': entity,
+        'key': key,
+        'keep': keep,
+        'value': value,
+        'previous': previous,
+      };
+    },
+    undo: _fieldResolveUndo(host),
+  );
+  // 把 absorb 并进 keep：复习历史并入保留卡、空字段补齐、标签取并集、被吸收者墓碑化。
+  yield scoped(SrsDuplicateOps.merge).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final String keep = args.requiredText(SrsDuplicateOps.keep);
+      final List<String> absorb = <String>[
+        for (final String id in args.strings(SrsDuplicateOps.absorb))
+          if (id != keep) id,
+      ];
+      if (absorb.isEmpty) {
+        throw const CtlFailure.badRequest('absorb 至少给一条与 keep 不同的笔记');
+      }
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final SrsMergeReport report;
+      try {
+        final (SrsMergeReport r, SrsEditUndo undo) = await store.undoable(
+          () => store.mergeNotes(keepId: keep, absorbIds: absorb),
+        );
+        report = r;
+        srsCtlUndo[args] = undo;
+      } on SrsMergeRejected catch (e) {
+        throw switch (e.reason) {
+          SrsMergeRejectReason.noteMissing => CtlFailure.notFound(e.message),
+          SrsMergeRejectReason.differentNoteTypes => CtlFailure.badRequest(
+            e.message,
+          ),
+        };
+      }
+      final SrsNoteView? kept = await store.note(keep);
+      return <String, Object?>{
+        'keep': keep,
+        'absorbed': absorb,
+        'linkedCards': report.linkedCards,
+        'unmatchedCards': report.unmatchedCards,
+        if (kept != null) 'fields': kept.fields,
+        if (kept != null) 'tags': kept.tags,
+      };
+    },
+    undo: _mergeUndo(host),
+  );
+  // 两两写 notDup 记录，之后不再建议这组。
+  yield scoped(SrsDuplicateOps.dismiss).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final List<String> notes = args
+          .strings(SrsDuplicateOps.notes)
+          .toSet()
+          .toList();
+      if (notes.length < 2) {
+        throw const CtlFailure.badRequest('notes 至少给两条笔记');
+      }
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      // 只问存不存在：读笔记缓存行，不物化（BUG-6013）。
+      final Map<String, SrsNoteState> states = await store.noteStates(notes);
+      for (final String id in notes) {
+        if (states[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');
+      }
+      srsCtlUndo[args] = (await store.undoable(
+        () => store.dismissDuplicates(notes),
+      )).$2;
+      return <String, Object?>{'dismissed': notes};
+    },
+    undo: _dismissUndo(host),
+  );
+}
+
+String _heldId(OpArgs args) {
+  final String id = args.requiredText(SrsConflictOps.id);
+  // 内核 conflict_id 是 32 个小写十六进制字符。拼错格式的路径仍报 404。
+  if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
+    throw CtlFailure.notFound('没有这项被扣住的删除：$id（srs conflicts 查看）');
+  }
+  return id;
+}
+
+Map<String, Object?> _alreadyResolved(String id) => <String, Object?>{
+  'conflict': id,
+  'alreadyResolved': true,
+};
 
 /// 与冲突中心使用相同的待决索引、写锁与撤销凭据。只有显式 all 才扩大至全部删除冲突。
 FushiOp srsPendingResolveOp(

@@ -13,12 +13,46 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
       ? null
       : _pluginRelayError(403, 'disabled');
 
+  /// 这次请求带没带音乐库的读票：带了就是借用上锁的插件，票失效回 `session_expired`。
+  Future<
+    ({
+      InterconnectPluginRelayHost host,
+      PluginRelaySessionCheck? session,
+      bool expired,
+    })
+  >
+  _pluginRelayScope(
+    shelf.Request request,
+    InterconnectCaller caller,
+    InterconnectPluginRelayHost host,
+  ) async {
+    final String? ticket = request.headers[MusicLibraryHostModule.ticketHeader];
+    if (ticket == null) return (host: host, session: null, expired: false);
+    Future<bool Function()?> check() =>
+        _musicModule.openSession(ticket, caller);
+    return (
+      host: host.guestView,
+      session: check,
+      expired: await check() == null,
+    );
+  }
+
   /// `GET /api/interconnect/plugin-relay`：可代跑的插件目录。
   Future<shelf.Response> _handlePluginRelayCatalog(
+    shelf.Request request,
+    InterconnectOwnerCaller caller,
     InterconnectPluginRelayHost host,
   ) async {
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
+    final scope = await _pluginRelayScope(request, caller, host);
+    if (scope.expired)
+      return _pluginRelayError(403, kPluginRelaySessionExpired);
+    if (scope.session != null) {
+      return _pluginRelayJson(<String, Object?>{
+        'guestPlugins': await scope.host.pluginRelayCatalog(),
+      });
+    }
     return _pluginRelayJson(<String, Object?>{
       'plugins': await host.pluginRelayCatalog(),
     });
@@ -28,16 +62,21 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
   /// 插件侧错误翻成 `{error, message}`。[run] 是各端点自己的那一段。
   Future<shelf.Response> _pluginRelayCall(
     shelf.Request request,
+    InterconnectOwnerCaller caller,
     InterconnectPluginRelayHost host,
     Future<shelf.Response> Function(
       InterconnectPluginRelayHost host,
       String plugin,
       Map<String, Object?> body,
+      PluginRelaySessionCheck? session,
     )
     run,
   ) async {
     final shelf.Response? refused = await _pluginRelayDisabled(host);
     if (refused != null) return refused;
+    final scope = await _pluginRelayScope(request, caller, host);
+    if (scope.expired)
+      return _pluginRelayError(403, kPluginRelaySessionExpired);
     final Map<String, Object?> body;
     try {
       final Object? decoded = jsonDecode(await readBoundedBodyString(request));
@@ -51,7 +90,17 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
       return _pluginRelayError(400, kPluginRelayBadRequest);
     }
     try {
-      return await run(host, plugin, body);
+      final shelf.Response response = await run(
+        scope.host,
+        plugin,
+        body,
+        scope.session,
+      );
+      // 插件跑到一半读票到期 / 被收回：结果不给。
+      if (scope.session != null && await scope.session!() == null) {
+        return _pluginRelayError(403, kPluginRelaySessionExpired);
+      }
+      return response;
     } on InterconnectPluginRelayError catch (e) {
       return _pluginRelayError(
         e.code == kPluginRelayNotAvailable ? 404 : 422,
@@ -64,11 +113,13 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
   /// `POST …/invoke {plugin, method, args}`。
   Future<shelf.Response> _handlePluginRelayInvoke(
     shelf.Request request,
+    InterconnectOwnerCaller caller,
     InterconnectPluginRelayHost relay,
-  ) => _pluginRelayCall(request, relay, (
+  ) => _pluginRelayCall(request, caller, relay, (
     InterconnectPluginRelayHost host,
     String plugin,
     Map<String, Object?> body,
+    PluginRelaySessionCheck? _,
   ) async {
     final Object? m = body['method'];
     final Object args = body['args'] ?? const <String, Object?>{};
@@ -86,11 +137,13 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
   /// `POST …/covers {plugin, urls}`。
   Future<shelf.Response> _handlePluginRelayCovers(
     shelf.Request request,
+    InterconnectOwnerCaller caller,
     InterconnectPluginRelayHost relay,
-  ) => _pluginRelayCall(request, relay, (
+  ) => _pluginRelayCall(request, caller, relay, (
     InterconnectPluginRelayHost host,
     String plugin,
     Map<String, Object?> body,
+    PluginRelaySessionCheck? _,
   ) async {
     final Object? urls = body['urls'];
     if (urls is! List || urls.length > 500) {
@@ -112,10 +165,11 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     shelf.Request request,
     InterconnectOwnerCaller caller,
     InterconnectPluginRelayHost relay,
-  ) => _pluginRelayCall(request, relay, (
+  ) => _pluginRelayCall(request, caller, relay, (
     InterconnectPluginRelayHost host,
     String plugin,
     Map<String, Object?> body,
+    PluginRelaySessionCheck? session,
   ) async {
     final Object? url = body['url'];
     final Object headers = body['headers'] ?? const <String, Object?>{};
@@ -128,7 +182,11 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
             if (e.key is String && e.value is String)
               e.key! as String: e.value! as String,
         });
-    final String ticket = _pluginRelayTickets.issue(target, caller.peerToken);
+    final String ticket = _pluginRelayTickets.issue(
+      target,
+      caller.peerToken,
+      session: session,
+    );
     return _pluginRelayJson(<String, Object?>{
       'path': '$kInterconnectPluginRelayStreamPrefix$ticket',
     });
@@ -136,14 +194,13 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
 
   /// 流票的门（端点表的票据校验器）：票在、且签发它的凭据此刻仍是已配对的「我的设备」才放行——签发
   /// 之后凭据被吊销或不再是「我的设备」，票一并失效。
-  Future<InterconnectPluginRelayMediaTarget?> _admitPluginRelayStream(
+  Future<_PluginRelayStream?> _admitPluginRelayStream(
     InterconnectRequest r,
   ) async {
     final String ticket = r.path.substring(
       kInterconnectPluginRelayStreamPrefix.length,
     );
-    final ({InterconnectPluginRelayMediaTarget target, String peerToken})?
-    entry = ticket.isEmpty || ticket.contains('/')
+    final entry = ticket.isEmpty || ticket.contains('/')
         ? null
         : _pluginRelayTickets.lookup(ticket);
     if (entry == null) return null;
@@ -151,13 +208,18 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
         !await _isPluginRelayOwner(entry.peerToken)) {
       return null;
     }
-    return entry.target;
+    bool Function()? live;
+    if (entry.session case final PluginRelaySessionCheck session) {
+      live = await session();
+      if (live == null) return null;
+    }
+    return (target: entry.target, live: live);
   }
 
   /// GET / HEAD 流票：免 Basic（播放器带不了 Authorization），门是流票（[_admitPluginRelayStream]）。
   Future<shelf.Response> _servePluginRelayStream(
     shelf.Request request,
-    InterconnectPluginRelayMediaTarget target,
+    _PluginRelayStream stream,
     InterconnectPluginRelayHost host,
   ) async {
     final shelf.Response? refused = await _pluginRelayDisabled(host);
@@ -166,7 +228,7 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     final InterconnectPluginRelayUpstream upstream;
     try {
       upstream = await host.pluginRelayOpenMedia(
-        target,
+        stream.target,
         range: request.headers['range'],
         head: method == 'HEAD',
       );
@@ -175,7 +237,15 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     }
     return shelf.Response(
       upstream.statusCode,
-      body: method == 'HEAD' ? null : upstream.body,
+      body: method == 'HEAD'
+          ? null
+          : switch (stream.live) {
+              // 借用到期：正在传的也停。
+              final bool Function() live => upstream.body.takeWhile(
+                (List<int> _) => live(),
+              ),
+              null => upstream.body,
+            },
       headers: <String, String>{
         ...upstream.headers,
         'Cache-Control': 'no-store',
@@ -185,6 +255,12 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
     );
   }
 }
+
+/// 流票放行后的目标；[live] 非空 = 借用上锁插件的流，传输途中也要看它。
+typedef _PluginRelayStream = ({
+  InterconnectPluginRelayMediaTarget target,
+  bool Function()? live,
+});
 
 /// 是否为插件中继的流票路径（端点表用它登记免 Basic 的取流路由，流票由那条路由的门校验）。
 bool _isPluginRelayStreamPath(String path) =>

@@ -25,7 +25,9 @@ void main() {
   group(
     'source guards: read-only query path + runIsolateWithRoots offload',
     () {
-      final String dbSrc = _read('lib/src/utils/misc/local_audio_db.dart');
+      final String dbSrc = _read(
+        '../packages/fushi_engine/lib/dictionary/local_audio_db.dart',
+      );
       final String ttsSrc = _read('lib/src/utils/misc/tts_channel.dart');
 
       final DartSource db = DartSource(dbSrc);
@@ -85,10 +87,18 @@ void main() {
       });
 
       test('extractBlob opens readOnly and has no DDL / no readWrite', () {
-        final String body = db.declarationCode('extractBlob');
-        expect(body, contains('OpenMode.readOnly'));
-        expect(body.contains('OpenMode.readWrite'), isFalse);
-        expect(body.contains('CREATE INDEX'), isFalse);
+        // 开库读字节在 readBlob（落文件的 extractBlob 与直接回字节的服务端共用）。
+        expect(callsNamed(db.body('extractBlob'), 'readBlob'), hasLength(1));
+        expect(
+          db.declarationCode('extractBlob'),
+          isNot(contains('sqlite3.open')),
+        );
+        expect(db.declarationCode('readBlob'), contains('OpenMode.readOnly'));
+        for (final String name in <String>['extractBlob', 'readBlob']) {
+          final String body = db.declarationCode(name);
+          expect(body.contains('OpenMode.readWrite'), isFalse);
+          expect(body.contains('CREATE INDEX'), isFalse);
+        }
       });
 
       test('readWrite is used exactly once, inside ensureIndexes', () {

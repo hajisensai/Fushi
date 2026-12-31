@@ -113,7 +113,13 @@ class _Env {
     },
   );
 
-  late final List<CtlRoute> routes = srsCtlRoutes(host);
+  /// 多 profile 宿主都声明 `profile`（与 admin_srs_ctl.dart 同形）。
+  late final List<CtlRoute> routes = srsCtlRoutes(
+    host,
+    scopeParams: const <OpParam>[
+      OpParam.string(kSrsCtlProfileParam, description: 'profile'),
+    ],
+  );
 
   static Future<_Env> open() async {
     final SrsStorage st = await openTestSrsStorage();
@@ -518,6 +524,16 @@ void main() {
       );
       await expectLater(
         _call(env.routes, 'POST', '$kSrsCtlRoot/conflicts/held/nope/keep', ja),
+        _failure(400),
+        reason: '没确认：先要表态，不去找那条冲突',
+      );
+      await expectLater(
+        _call(
+          env.routes,
+          'POST',
+          '$kSrsCtlRoot/conflicts/held/nope/keep',
+          <String, Object?>{...ja, 'confirm': true},
+        ),
         _failure(404),
       );
       await expectLater(
@@ -781,6 +797,11 @@ void main() {
       expect(
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
+          'server.srs.conflict.held.delete',
+          'server.srs.conflict.held.keep',
+          'server.srs.conflict.field.resolve',
+          'server.srs.duplicates.merge',
+          'server.srs.duplicates.dismiss',
           'server.srs.conflict.pending.resolve',
           'server.srs.trash.list',
           'server.srs.trash.restore',
@@ -806,11 +827,6 @@ void main() {
           'server.srs.note.get',
           'server.srs.stats',
           'server.srs.conflicts.list',
-          'server.srs.conflict.held.delete',
-          'server.srs.conflict.held.keep',
-          'server.srs.conflict.field.resolve',
-          'server.srs.duplicates.merge',
-          'server.srs.duplicates.dismiss',
           'server.srs.notes.card-type',
           'server.srs.notes.set-field',
           'server.srs.notes.find-replace',
@@ -918,6 +934,18 @@ void main() {
       )['server.srs.trash.restore']!.undo!.revert(roundTrip(restored.undo!));
       expect(undone.status, OpUndoStatus.done);
       expect(await listed(), <String>[gone]);
+
+      // 恢复之后又被删掉：撤销那次恢复不动后来的删除。
+      final OpInvocation again = await run('restore', <String, Object?>{
+        'notes': <String>[gone],
+      });
+      await env.ja.deleteNote(gone);
+      final int? deletedAt = (await env.ja.note(gone))!.deletedAt;
+      final OpUndoOutcome late = await catalogOf(
+        env.host,
+      )['server.srs.trash.restore']!.undo!.revert(roundTrip(again.undo!));
+      expect(late.status, OpUndoStatus.superseded);
+      expect((await env.ja.note(gone))!.deletedAt, deletedAt);
 
       await expectLater(
         run('restore', const <String, Object?>{}),

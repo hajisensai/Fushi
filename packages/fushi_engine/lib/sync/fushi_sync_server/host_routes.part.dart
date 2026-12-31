@@ -1428,9 +1428,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             pluginRelayOwner,
             (
               InterconnectRequest r,
-              InterconnectOwnerCaller _,
+              InterconnectOwnerCaller caller,
               InterconnectPluginRelayHost host,
-            ) => _handlePluginRelayCatalog(host),
+            ) => _handlePluginRelayCatalog(r.raw, caller, host),
             methods: _kGet,
           ),
           _on(
@@ -1439,9 +1439,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             pluginRelayOwner,
             (
               InterconnectRequest r,
-              InterconnectOwnerCaller _,
+              InterconnectOwnerCaller caller,
               InterconnectPluginRelayHost host,
-            ) => _handlePluginRelayInvoke(r.raw, host),
+            ) => _handlePluginRelayInvoke(r.raw, caller, host),
             methods: _kPost,
           ),
           _on(
@@ -1450,9 +1450,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             pluginRelayOwner,
             (
               InterconnectRequest r,
-              InterconnectOwnerCaller _,
+              InterconnectOwnerCaller caller,
               InterconnectPluginRelayHost host,
-            ) => _handlePluginRelayCovers(r.raw, host),
+            ) => _handlePluginRelayCovers(r.raw, caller, host),
             methods: _kPost,
           ),
           _on(
@@ -1474,13 +1474,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
               _isPluginRelayStreamPath,
             ),
             f.pluginRelay,
-            InterconnectGate.ticket<InterconnectPluginRelayMediaTarget>(
+            InterconnectGate.ticket<_PluginRelayStream>(
               '插件中继流票',
               _admitPluginRelayStream,
             ),
             (
               InterconnectRequest r,
-              InterconnectTicket<InterconnectPluginRelayMediaTarget> t,
+              InterconnectTicket<_PluginRelayStream> t,
               InterconnectPluginRelayHost host,
             ) => _servePluginRelayStream(r.raw, t.grant, host),
             methods: _kGetHead,

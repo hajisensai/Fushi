@@ -50,7 +50,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'link',
-        summary: '生成一次性链接（对端运行 fushi_cli peer pair <链接> --yes）',
+        summary: '生成一次性链接（另一台设备运行 fushi_cli peer pair <链接> --yes）',
         summaryEn:
             'Issue a one-time link (peer runs fushi_cli peer pair <link> --yes)',
         op: AdminEndpoints.pairingLink,
@@ -464,6 +464,29 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
     ],
   ),
   const CtlCommandGroup(
+    name: 'word-audio',
+    summary: '单词发音来源',
+    summaryEn: 'Word pronunciation sources',
+    defaultCommand: 'get',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'get',
+        summary: '查看发音来源（顺序即优先级）',
+        summaryEn: 'Show the sources, in priority order',
+        op: AdminEndpoints.wordAudio,
+        call: _noArgs,
+      ),
+      CtlCommandSpec(
+        name: 'set',
+        summary: '整表替换发音来源',
+        summaryEn: 'Replace the sources',
+        usage: "'<json>'",
+        op: AdminEndpoints.wordAudioPut,
+        call: _wordAudioSet,
+      ),
+    ],
+  ),
+  const CtlCommandGroup(
     name: 'resource-indexers',
     summary: '资源索引器',
     summaryEn: 'Resource indexers',
@@ -543,6 +566,16 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         usage: "'<json>'",
         op: AdminEndpoints.ankiSettingsPut,
         call: _ankiConfig,
+      ),
+      CtlCommandSpec(
+        name: 'external',
+        summary:
+            '把卡发到你电脑上的 Anki（AnkiConnect）；--with-key 从 stdin 或 FUSHI_ANKI_CONNECT_KEY 读密钥',
+        summaryEn:
+            'Send cards to Anki on your computer (AnkiConnect); --with-key reads the key from stdin or FUSHI_ANKI_CONNECT_KEY',
+        usage: 'on|off [--address http://192.168.1.5:8765] [--with-key]',
+        op: AdminEndpoints.ankiExternalPut,
+        call: _ankiExternal,
       ),
       CtlCommandSpec(
         name: 'login',
@@ -1011,6 +1044,8 @@ CtlOpCall _modelPull(CtlCommandContext ctx) =>
 CtlOpCall _settingsSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 CtlOpCall _indexersSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 
+CtlOpCall _wordAudioSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
+
 String _subtitleProvider(CtlCommandContext ctx) {
   final String provider = ctx.positional(0, 'provider');
   if (!_kCtlSubtitleKeyEnv.containsKey(provider)) {
@@ -1057,6 +1092,28 @@ CtlOpCall _subtitleChange(String id, Map<String, Object?> change) => CtlOpCall(
 
 CtlOpCall _ankiLanding(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'enabled': _onOff(ctx)});
+CtlOpCall _ankiExternal(CtlCommandContext ctx) {
+  final String? address = ctx.option('address');
+  final String? key = ctx.flag('with-key')
+      ? ctx.readSecret!('FUSHI_ANKI_CONNECT_KEY')
+      : null;
+  if (ctx.flag('with-key') && key == null) {
+    throw CtlUsageError(
+      tr(
+        '没有读到密钥：经 stdin 传入，或设置 FUSHI_ANKI_CONNECT_KEY',
+        'Could not read the key: pass it via stdin, or set FUSHI_ANKI_CONNECT_KEY',
+      ),
+    );
+  }
+  return CtlOpCall(
+    args: <String, Object?>{
+      'enabled': _onOff(ctx),
+      'url': ?address,
+      'apiKey': ?key,
+    },
+  );
+}
+
 CtlOpCall _ankiConfig(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 CtlOpCall _ankiLogout(CtlCommandContext ctx) {
   final bool discard = ctx.flag('discard-unsynced');
