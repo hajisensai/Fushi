@@ -378,6 +378,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.studio.cast.voice.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.line.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.lines.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.cues` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cast.cues.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.illustrations` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.avatar.set` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cast.avatar.remove` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
@@ -407,6 +409,12 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `video.cover.frame` | 未接 | 取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现 |
 | `video.subtitle.transcript.get` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
 | `video.subtitle.transcript.set` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
+| `web.feeds.status` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |
+| `web.feeds.sync` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |
+| `web.feeds.articles` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |
+| `web.feeds.mark` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |
+| `web.feeds.sign-in` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |
+| `web.feeds.sign-out` | 不适用 | 服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机 |
 | `web.search` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `web.read` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `backup.restore-point.list` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |

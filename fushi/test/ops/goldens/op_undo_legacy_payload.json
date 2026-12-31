@@ -1324,5 +1324,11 @@
     "snapshot": "failed",
     "scoped": "failed",
     "byId": "failed"
+  },
+  "web.feeds.mark": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
   }
 }

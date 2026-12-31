@@ -1,5 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_cli/lib/**
+
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
@@ -13,6 +17,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../helpers/source_corpus.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// host 配对审批的「允许 · 这是我的设备」/「仅互联」：选择只写进**本会话**的
@@ -44,16 +49,12 @@ void main() {
         '../packages/fushi_server/lib',
         '../packages/fushi_cli/lib',
       ])
-        for (final FileSystemEntity f in Directory(
-          root,
-        ).listSync(recursive: true))
-          if (f is File &&
-              f.path.endsWith('.dart') &&
-              RegExp(
-                r'setSrsPurgePeer\(|kInterconnectSrsPurgePeersPref'
-                r'|interconnect_srs_purge_peers',
-              ).hasMatch(f.readAsStringSync()))
-            f.uri.pathSegments.last,
+        for (final SourceFile f in dartSourcesUnder(root))
+          if (RegExp(
+            r'setSrsPurgePeer\(|kInterconnectSrsPurgePeersPref'
+            r'|interconnect_srs_purge_peers',
+          ).hasMatch(f.text))
+            f.path.split('/').last,
     };
     expect(callers, <String>{
       'interconnect_owner_devices.dart',

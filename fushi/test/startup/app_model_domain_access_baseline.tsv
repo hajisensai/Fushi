@@ -113,7 +113,7 @@ lib/src/ops/ctl_ai_download_routes.dart	2
 lib/src/ops/ctl_audiobook_routes.dart	1
 lib/src/ops/ctl_collection_routes.dart	1
 lib/src/ops/ctl_data_routes.dart	7
-lib/src/ops/ctl_dictionary_routes.dart	25
+lib/src/ops/ctl_dictionary_routes.dart	24
 lib/src/ops/ctl_download_job_routes.dart	6
 lib/src/ops/ctl_download_subscription_routes.dart	2
 lib/src/ops/ctl_download_support.dart	4
