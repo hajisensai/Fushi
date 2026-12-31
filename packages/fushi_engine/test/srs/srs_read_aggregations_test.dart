@@ -362,12 +362,32 @@ void main() {
       );
       cardIds.add((await s.cardsOfNote(nid)).single.id);
     }
-    for (int r = 0; r < kReviews; r++) {
-      nowMs += 86400000 * 40;
-      for (final String cid in cardIds) {
-        await s.answer(cid, 3);
-      }
-    }
+    // 历史一批落库（同导入）：逐张作答 / 改到期要 6000 次排程，光铺数据就要几十秒。
+    final int start = nowMs - 86400000 * 2 * (kReviews + 1);
+    int seq = 0;
+    await s.importEvents(<SrsEvent>[
+      for (int r = 0; r < kReviews; r++)
+        for (final String cid in cardIds)
+          SrsLogEvent(
+            SrsReviewLog(
+              id: uuidV7(),
+              profileUid: _kProfile,
+              cardId: cid,
+              kind: SrsLogKind.review,
+              rating: 3,
+              hlc: Hlc(start + 86400000 * 2 * r, seq++, 'w'),
+              occurredAt: start + 86400000 * 2 * r + seq,
+              timeSource: SrsTimeSource.wall,
+              origin: SrsLogOrigin.anki,
+              reviewType: SrsReviewType.review,
+              result: SrsScheduleResult(
+                queue: SrsQueue.review,
+                scheduledDays: r + 1,
+                dueDay: 0,
+              ),
+            ),
+          ),
+    ]);
 
     // 期间调用方 isolate 两次拿到事件循环之间的最长间隔。
     Future<(Map<String, SrsCardHistory>, int us)> timed(
@@ -400,7 +420,7 @@ void main() {
     // ignore: avoid_print
     print(
       'BENCH($kCards cards × $kReviews logs): histories 占住调用方最长 '
-      'new=${busy}µs old=${legacyBusy}µs',
+      'new=$busyµs old=$legacyBusyµs',
     );
     // 旧路径在同一台机器、同一批数据上就地解码，是它的参照，不写死毫秒数。
     expect(busy, lessThan(legacyBusy ~/ 2));

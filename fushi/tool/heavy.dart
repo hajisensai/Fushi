@@ -46,6 +46,10 @@
 //     --concurrency gets a default of 4; a worktree-exclusive run (a test, a
 //     build) also holds this checkout's worktree lock while it runs.
 //
+// --urgent="<reason>" (or FUSHI_SCHED_URGENT): a repair or a speed-up others
+// wait for goes before every other job, within a share of the machine's time
+// (test_flow/heavy_urgent.dart; a change to these tools says so by itself).
+//
 // `dart run test:test ...`, `dart pub run test ...` and the like become the
 // `dart test ...` they are; a test file run by dart itself (`dart
 // test/a_test.dart`) is booked as a test and run as typed
@@ -106,6 +110,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'disk/lasting_output.dart' show withLastingOutput;
+import 'disk_room.dart' show HeavyRoom;
 import 'flutter_sdk_store.dart'
     show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
@@ -142,13 +148,18 @@ import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
 import 'worktree_seed/hook_needs.dart';
 
-Future<void> main(List<String> args) async {
+/// Its output may go to a file on a disk that is full, of all runs the one that
+/// makes room there.
+Future<void> main(List<String> args) => withLastingOutput(() => _main(args));
+
+Future<void> _main(List<String> args) async {
   // Only arguments before the first separator belong to this client.
   final int sep = args.indexOf('--');
   final List<String> own = sep == -1 ? args : args.sublist(0, sep);
@@ -225,6 +236,13 @@ Future<void> main(List<String> args) async {
   final String? checkout = around != null && heavyIsOwnCheckout(around)
       ? around
       : null;
+  // Before anything is written: on a disk with nothing left the next step fails
+  // (disk_room.dart).
+  final HeavyRoom? room = HeavyRoom.forRun(
+    checkout: checkout,
+    log: stderr.writeln,
+  );
+  await room?.clear();
   // This checkout's Flutter SDK entry first (flutter_sdk_store.dart: the
   // installed SDK + this checkout's patch set, content-addressed; a no-op
   // when the recorded one is current): a bare flutter / dart below resolves
@@ -236,6 +254,15 @@ Future<void> main(List<String> args) async {
     } on FlutterSdkStoreException catch (e) {
       stderr.writeln('heavy: Flutter SDK entry: ${e.message}');
       exit(kHeavyCannotStartExit);
+    } on FileSystemException {
+      // Of a full disk, say that.
+      final String? full = await room?.refusal(
+        what: heavyRunLabel(original),
+        build: false,
+      );
+      if (full == null) rethrow;
+      stderr.writeln(full);
+      exit(kHeavyHopelessExit);
     }
   }
   final HeavySdkCheck sdk = checkHeavyCommandSdk(
@@ -294,6 +321,22 @@ Future<void> main(List<String> args) async {
   if (own.any((String arg) => arg.startsWith('--cap-mb=')) &&
       (capOverride == null || capOverride <= 0)) {
     stderr.writeln('heavy: --cap-mb must be a positive integer');
+    exit(kHeavyUsageExit);
+  }
+  // Why it goes before all others, if it does (test_flow/heavy_urgent.dart).
+  // The checkout is asked last, once it is known that something will queue.
+  final String? Function({required bool automatic}) urgentWhy;
+  try {
+    final String? option = heavyUrgentOption(own);
+    urgentWhy = ({required bool automatic}) => heavyUrgentWhy(
+      option: option,
+      environment: Platform.environment,
+      checkout: checkout,
+      automatic: automatic,
+    );
+    urgentWhy(automatic: false);
+  } on FormatException catch (e) {
+    stderr.writeln('heavy: ${e.message}');
     exit(kHeavyUsageExit);
   }
   // What the kind (a test: what it compiles, heavy_budget.dart testBookMb)
@@ -400,7 +443,30 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  // A run that would fill the disk fails halfway, and every other one with it:
+  // do not start without room.
+  final String? full = await room?.refusal(
+    what: label,
+    build: const <HeavyKind>{
+      HeavyKind.build,
+      HeavyKind.native,
+    }.contains(classified.kind),
+  );
+  if (full != null) {
+    stderr.writeln(full);
+    exit(kHeavyHopelessExit);
+  }
+
+  final String? urgent = heavyLeaseSkipReason(Platform.environment) != null
+      ? null
+      : urgentWhy(
+          automatic:
+              classified.kind != HeavyKind.test ||
+              testTargetsOf(asTyped) != null,
+        );
+  if (urgent != null) stderr.writeln('heavy: urgent: $urgent');
   final _Heavy run = _Heavy(
+    urgent: urgent,
     total: total,
     caller: caller,
     own: own,
@@ -453,6 +519,7 @@ Future<void> main(List<String> args) async {
 /// One heavy.dart run.
 class _Heavy {
   _Heavy({
+    required this.urgent,
     required this.total,
     required this.caller,
     required this.own,
@@ -481,6 +548,8 @@ class _Heavy {
          argv: sdkCommand,
        );
 
+  /// Why it goes before all others (heavyUrgentWhy); null: it does not.
+  final String? urgent;
   final Stopwatch total;
   final HeavyCallerWatch caller;
   final List<String> own;
@@ -973,6 +1042,7 @@ class _Heavy {
           maxRun: _maxRun,
           outputDir: out.path,
           memScope: remoteTestMemScope,
+          urgent: urgent,
         ),
         platforms: distWorkerPlatforms(
           heavyOffloadConfig(Platform.environment, '$_repoRoot/fushi'),
@@ -1085,6 +1155,7 @@ class _Heavy {
               (typical[classified.kind.name] ?? const Duration(minutes: 1))
                   .inMilliseconds,
           outputDir: out.path,
+          urgent: urgent,
         ),
         runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           // Its own watch: the command is killed here, the history written
@@ -1209,6 +1280,7 @@ class _Heavy {
           maxRun: _maxRun,
           weightMs: est.ms,
           outputDir: out.path,
+          urgent: urgent,
         ),
         source: (String root, void Function(String line) log) =>
             heavyGuestSource(root, t.repo, state, log, workersConfig: config),
@@ -1272,6 +1344,7 @@ class _Heavy {
           worktreeExclusive: need.worktreeExclusive,
           runKey: runKey,
           waitMax: heavyRemainingWait(waitMax, _nativeLockWaited),
+          urgent: urgent,
         ),
         onQueue: (SchedQueued q) {
           final String line =

@@ -141,6 +141,7 @@ void main() {
     int weightMs = _long,
     Duration? waitMax,
     String? runKey,
+    String? urgent,
   }) => SchedJobRequest(
     kind: SchedJobKind.test,
     label: 'test',
@@ -156,6 +157,7 @@ void main() {
     worktreeExclusive: false,
     waitMax: waitMax,
     runKey: runKey,
+    urgent: urgent,
     snapshot: SchedSnapshot(
       repoRoot: box.repo,
       commit: 'unused',
@@ -311,6 +313,7 @@ void main() {
       'waitMaxMs': 600000,
       'maxRunMs': 700000,
       'priority': 'gate',
+      'urgent': 'every run hangs',
     };
 
     test('每个 submit 字段都有样本，经请求来回一趟不丢', () {
@@ -345,6 +348,7 @@ void main() {
       expect(r.cwd, source.repoRoot);
       expect(r.priority, SchedPriority.normal);
       expect(r.localAllowed, isFalse);
+      expect(r.urgent, 'every run hangs');
       void refused(Map<String, Object?> change) => expect(
         () => sessionRequest(
           <String, Object?>{...mine, ...change},
@@ -357,6 +361,35 @@ void main() {
       for (final String field in <String>[...kSessionOwnerFields, 'newer']) {
         refused(<String, Object?>{field: every[field] ?? 'x'});
       }
+      // A reason others read in --status and the log.
+      for (final Object? urgent in <Object?>[
+        true,
+        1,
+        <String>['x'],
+        '',
+        'yes',
+        'x' * 1001,
+      ]) {
+        refused(<String, Object?>{'urgent': urgent});
+      }
+      String? reason(String urgent) => sessionRequest(
+        <String, Object?>{...mine, 'urgent': urgent},
+        source,
+        desk: _desk,
+      ).urgent;
+      expect(
+        reason('hangs\u001b[2J\nqueued #1\u202e\u0000 all'),
+        'hangs [2J queued #1 all',
+      );
+      expect(reason('x' * 1000)!.length, lessThan(200));
+      expect(
+        sessionRequest(
+          <String, Object?>{...mine}..remove('urgent'),
+          source,
+          desk: _desk,
+        ).urgent,
+        isNull,
+      );
       for (final String n in <String>[
         'local',
         'self-linux',
@@ -491,6 +524,27 @@ void main() {
           (await box.tips()).keys.where((String b) => b.contains('-job-')),
           isEmpty,
         );
+      }
+    });
+
+    test('加急的理由带过去；不认识它的旧开发机照常受理，按普通级', () async {
+      for (final bool knows in <bool>[true, false]) {
+        shared.jobs.clear();
+        // Its queue does not say it again while it does so itself.
+        knows
+            ? await queue.beat()
+            : await beatOf(kSessionProtocol, Duration.zero);
+        final SessionJob a = start(request(urgent: 'every run hangs'));
+        await until(() => shared.jobs.isNotEmpty);
+        final SchedJobRequest got = shared.jobs.single.request;
+        expect(got.urgent, knows ? 'every run hangs' : null);
+        expect(got.priority, SchedPriority.normal);
+        shared.jobs.single
+          ..ran(<int>[1])
+          ..stream.add(const SchedJobDone());
+        await until(() => over(a));
+        expect(endOf(a), isNull);
+        expect(local.jobs, isEmpty);
       }
     });
 

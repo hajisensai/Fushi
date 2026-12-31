@@ -12,6 +12,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
@@ -85,6 +86,18 @@ Future<void> main(List<String> args) async {
     }
     if (native.prepared) stderr.writeln(native.message);
   }
+  // Said only (test_flow/heavy_urgent.dart): this is a suite or a shard of it.
+  final String? urgent;
+  try {
+    urgent = heavyUrgentWhy(
+      environment: Platform.environment,
+      checkout: checkout,
+      automatic: false,
+    );
+  } on FormatException catch (e) {
+    stderr.writeln(e.message);
+    exit(kHeavyUsageExit);
+  }
   final SchedEntry entry;
   final SchedHeld lease;
   try {
@@ -103,6 +116,7 @@ Future<void> main(List<String> args) async {
             ? Duration(minutes: options.waitMaxMinutes)
             : null,
         via: kHeavyViaFlutterTestFailures,
+        urgent: urgent,
       ),
       log: stderr.writeln,
     );

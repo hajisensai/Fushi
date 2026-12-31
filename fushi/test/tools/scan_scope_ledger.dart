@@ -279,6 +279,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/tools/disk_room_test.dart': (
+    sites: 1,
+    reason: '假目录 _FullDirectory 原样转交 listSync，列的是测试自己建的临时仓库，不是仓库树',
+  ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
@@ -363,6 +367,10 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/cloud_handoff.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
+  'fushi/tool/disk/git_leftovers.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/disk/open_paths.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/disk/room.dart': (sites: 5, reason: _toolRuntime),
+  'fushi/tool/git_transfer.dart': (sites: 2, reason: _toolRuntime),
   // 会话转交队列自己的作业目录（调度器状态目录下，运行时给）。
   'fushi/tool/sched/sched_session_queue.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
@@ -391,6 +399,12 @@ kUnscopedListings = <String, UnscopedListing>{
         '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/test_flow/git_changed_paths.dart': (
+    sites: 1,
+    reason:
+        'gitUntrackedPaths 列调用方检出里未跟踪的文件（运行时给的检出根，判断那份检出的改动以什么为主），'
+        '不是读仓库树的内容',
+  ),
   'fushi/tool/test_flow/heavy_project_consent.dart': (
     sites: 1,
     reason: _toolRuntime,
@@ -560,6 +574,18 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     reason:
         '登记面扫全仓库被跟踪的脚本 / 构建配置 / 代码文件（git ls-files 不带 pathspec）：'
         '哪里新增起 git、写 git 配置的写法都要查；tool/git_hooks/ 是其中的入口目录',
+  ),
+  'fushi/test/tools/git_transfer_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '全仓库被跟踪的脚本 / 构建配置 / 工具代码（git ls-files 不带 pathspec）：哪里新增一处给 '
+        'git 传输套超时都要查',
+  ),
+  'fushi/test/build/vendored_archive_writers_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '全仓库被跟踪的脚本与构建配置（git ls-files 不带 pathspec）：哪里新增一处提到共用数据的 '
+        'vendored 归档都要登记是读还是换',
   ),
   'fushi/test/tools/heavy_commands_test.dart': (
     globs: <String>{

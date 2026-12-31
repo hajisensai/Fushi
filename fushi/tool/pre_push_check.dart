@@ -105,9 +105,11 @@ import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
+import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_sdk_check.dart' show readPinnedFlutterVersion;
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
@@ -141,10 +143,18 @@ class _Step {
 /// is not run "anyway": that is what took the machine down); --gate=0 and
 /// --no-lease turn the lease off.
 class _Leases {
-  _Leases({required this.enabled, required this.waitMax, required this.root});
+  _Leases({
+    required this.enabled,
+    required this.waitMax,
+    required this.root,
+    required this.urgent,
+  });
 
   final bool enabled;
   final Duration? waitMax;
+
+  /// Why its steps go before all others (test_flow/heavy_urgent.dart).
+  final String? urgent;
   final String root;
   final List<String> notes = <String>[];
 
@@ -208,6 +218,7 @@ class _Leases {
           worktreeExclusive: need.worktreeExclusive,
           waitMax: limit,
           via: kHeavyViaPrePush,
+          urgent: urgent,
         ),
         log: (String l) => stdout.writeln('   $l'),
       );
@@ -363,8 +374,20 @@ Future<void> main(List<String> args) async {
   final int concurrency = _intArg(args, '--concurrency=', 4);
   final int batchSize = _intArg(args, '--batch-size=', 20);
   final bool noLease = args.contains('--no-lease');
+  final bool leases = !noLease && _intArg(args, '--gate=', 1) > 0;
+  final String? urgent;
+  try {
+    urgent = !leases || listOnly
+        ? null
+        : heavyUrgentWhy(environment: Platform.environment, checkout: root);
+  } on FormatException catch (e) {
+    stderr.writeln(e.message);
+    exitCode = kHeavyUsageExit;
+    return;
+  }
   final _Leases gate = _Leases(
-    enabled: !noLease && _intArg(args, '--gate=', 1) > 0,
+    enabled: leases,
+    urgent: urgent,
     waitMax: _intArg(args, '--gate-timeout-min=', 0) > 0
         ? Duration(minutes: _intArg(args, '--gate-timeout-min=', 0))
         : null,

@@ -439,8 +439,8 @@ void main() {
   // 的推理与工具在这个接口上不能同用）。报「把推理改为默认」用户照做也没用。
   group('没发推理字段却被点名 → reasoning_conflict', () {
     const String toolsRefused =
-        "Function tools with reasoning_effort are not supported for some-model "
-        "in /v1/chat/completions.";
+        'Function tools with reasoning_effort are not supported for some-model '
+        'in /v1/chat/completions.';
 
     test('归类只看这次发没发推理设置', () {
       final String body = jsonEncode(<String, Object?>{

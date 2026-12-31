@@ -87,7 +87,7 @@ tools: Read, Grep, Glob, Bash, PowerShell
 ## 验证
 
 - 文档改动：`git diff --cached --check` 即可。
-- 本机重活自动进调度器：原命令照常敲（`flutter test` / `analyze` / `build` / `gradlew` / `cargo` / `ctest` 等），hook 改写成经 heavy.dart 跑，仓库脚本自己进；hook 不在的地方手写 `dart tool/heavy.dart -- <原命令>`。Dart 测试写成 `dart test <文件>` / `flutter test <文件>`，不用 `dart x_test.dart` 直接执行；命令里手敲 `FUSHI_HEAVY=off` 会被拒。由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
+- 本机重活自动进调度器：原命令照常敲（`flutter test` / `analyze` / `build` / `gradlew` / `cargo` / `ctest` 等），hook 改写成经 heavy.dart 跑，仓库脚本自己进；hook 不在的地方手写 `dart tool/heavy.dart -- <原命令>`。Dart 测试写成 `dart test <文件>` / `flutter test <文件>`，不用 `dart x_test.dart` 直接执行；命令里手敲 `FUSHI_HEAVY=off` 会被拒。由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。能让大家变快或解除阻塞的修复 / 性能优化可加急：`heavy.dart` / `dist_test.dart` 加 `--urgent="<一句理由>"`，或给原命令设环境变量 `FUSHI_SCHED_URGENT="<一句理由>"`；改动以调度 / 测试分发工具为主的检出自动加急，普通任务不许用。（[heavy-lease.md](docs/agent/heavy-lease.md)）
 - 开 PR 和合并都不在本机跑全量：开发分支 push / 开 PR 前本机不跑全量 `flutter analyze`，`dart format` + 定向测试做完就推，定向 `dart analyze <改动文件>` 也不跑（单个 app 文件就要约 10 GB 内存），PR 上的 analyze 由 CI 快门跑。合并时本机也不再跑全量（2026-12-30）；全量由合并后 `develop` 上的 `release.yml` 跑，它不绿就不发包。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
 - 等待不烧缓存（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视（云端会话相反，要开 Auto-fix）；红了由钩子自动转回本会话或登记反馈（见「提交与发布」）。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：长命令 `run_in_background` 起一次就直接结束本轮，停轮钩子 `subagent_hold_stop.mjs` 等它跑完再交还结果；前台轮询 / 长睡由 `tool/claude_hooks/subagent_wait_slice.mjs` 直接拒绝；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑。
 - PR CI 默认只跑快门（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。不为全量空等：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[ci.md](docs/agent/ci.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
@@ -104,6 +104,7 @@ tools: Read, Grep, Glob, Bash, PowerShell
 - 报 `unrelated histories` 是 2026-11-01 filter-repo 重写前的旧分支：禁止 `--allow-unrelated-histories`，用 `git rebase --onto origin/develop <旧分叉点> <分支>` 只搬自己的提交（`history-guard.yml` 会判红旧历史）。
 - 提交前 `git status --short`，只 stage 本轮相关文件（禁止 `git add -A`），再 `git diff --cached --check`；提交信息简洁写真实改动；提交后回复里给出哈希和仍存在的无关未提交改动。
 - 改完（`dart format` + 定向测试）就直接 push + 开 PR，不问；只有方案取舍、范围扩大、风险判断才问。
+- 一项改动一条分支、一个 PR：互不相关的改动各自从最新 `origin/develop` 另开 `claude/<主题>` 分支（云端会话被指定了一条分支也一样，这一条就是用户对多开分支的长期许可，不用再问），修好一项合一项，不攒成一串、不让做完的等没做完的。谁的 PR 能直接合仍按下面「看作者」，不直推 `develop`、不推别人的分支。（[细则](docs/agent/rules-detail.md#一项改动一条分支)）
 - 合并 PR 看作者：只有 `hajisensai` 与 `W1ght` 的 PR 可审查后直接合，其他人一律先问用户（许可形态是 `merge-approved` 标签）。两人的 PR 合并不要求 CI 绿（2026-12-30）：合并前读一次现成结论（`gh pr checks <N>`，不 `--watch`），已经红的按根因修好再合，还没跑完的不等、直接合；合完红了自动转回来修，不回滚、不跳过。（[细则](docs/agent/rules-detail.md#合并-pr-看作者)）
 - 合并任务先把 PR 合进去，不顺手修流程：合并 / 集成任务的第一目标是把手上的 PR 合进 `develop`。途中发现的门、调度器、节点、守卫写法、CI 基础设施等流程 / 工具问题，只有直接挡住手上 PR 合并的才当场修；不挡的只登记（BUG 文件或拍板台）并在汇报里列出，等手上的 PR 合完再开单，不另起新的修复单、不让 PR 排在流程改进后面等。
 - 本机门 `local_gate` 不再是合并前的必经步骤（2026-12-30）：两人的 PR 不为合并起它；只有外部 PR 拿到许可后要合（对它的头提交跑一次），或大改动想提前看有没有新红时才手动跑。同一时刻本机最多一两轮，起之前先 `dart tool/heavy.dart --status` 看队列。
