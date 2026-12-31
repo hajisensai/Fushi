@@ -184,22 +184,22 @@ class CustomHttpTtsDescriptor extends TtsProviderDescriptor {
       : super.presetForPickedChoice(preset, key, value);
 
   @override
-  List<String> validate(TtsVoicePreset raw) {
-    final String templateId = raw.param(templateKey).trim();
+  List<String> validate(TtsVoicePreset preset) {
+    final String templateId = preset.param(templateKey).trim();
     // 更新的版本加的模板，这一版不认识：不能当成「自己填写」去用别的字段。
     if (templateId.isNotEmpty && customHttpTtsTemplateOf(templateId) == null) {
       return <String>[templateKey];
     }
-    final TtsVoicePreset preset = customHttpTtsResolvePreset(raw);
-    final List<String> problems = super.validate(preset);
+    final TtsVoicePreset resolved = customHttpTtsResolvePreset(preset);
+    final List<String> problems = super.validate(resolved);
     void add(String key) {
       if (!problems.contains(key)) problems.add(key);
     }
 
-    if (templateId.isNotEmpty && preset.param(apiKeyKey).trim().isEmpty) {
+    if (templateId.isNotEmpty && resolved.param(apiKeyKey).trim().isEmpty) {
       add(apiKeyKey);
     }
-    final CustomHttpTtsConfig config = CustomHttpTtsConfig.fromPreset(preset);
+    final CustomHttpTtsConfig config = CustomHttpTtsConfig.fromPreset(resolved);
     if (!methods.contains(config.method)) add(methodKey);
     if (customHttpTtsParseQuery(config.queryTemplate) == null) add(queryKey);
     if (config.bodyTemplate.trim().isNotEmpty) {

@@ -6,11 +6,11 @@ library;
 
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
 import '../../platform/posix_libc.dart';
+import '../storage/root_registry.dart' show runIsolateWithRoots;
 import 'local_file_deletion.dart';
 
 /// 把 [path] 已写进系统缓存的内容刷到盘上（`fsync` / `FlushFileBuffers`）。
@@ -135,7 +135,7 @@ Future<void> syncDirectoriesToDisk(Iterable<String> directories) async {
   if (Platform.isWindows || paths.isEmpty) return;
   try {
     // fsync 是会等盘的同步调用，不能占调用方 isolate。
-    await Isolate.run(() => _syncDirectories(paths));
+    await runIsolateWithRoots(() => _syncDirectories(paths));
   } on Object {
     // 起不了 isolate / 查不到 libc 符号：见上，这一步做不成不算失败。
   }
