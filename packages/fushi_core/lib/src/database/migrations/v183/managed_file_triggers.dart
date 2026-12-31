@@ -86,7 +86,7 @@ final class ManagedDerivedDir {
 }
 
 /// 受管文件的属主种类（封闭集合；`sqlValue` 是 `managed_file_refs.owner_kind` 的落库值，
-/// 冻结）。每一种恰有一种登记来源：账本列（[ledgerColumns]，路径清单上的声明）或派生目录
+/// 冻结）。每一种恰有一种登记来源：账本列（[ledgerColumnsAt]，路径清单上的声明）或派生目录
 /// （[derivedDir]），二者有且只有一个（守卫 `test/migration_v183/d3_managed_files_test.dart`）；
 /// 它们所在的表就是 [ownerTable]。
 enum ManagedFileOwnerKind {
@@ -207,9 +207,11 @@ enum ManagedFileOwnerKind {
         : 'json_array(${columns.join(', ')})';
   }
 
-  /// 本属主的账本列（路径清单里 `ledger.owner` 是本种类的列）。
-  List<StoredPathColumn> ledgerColumns() => <StoredPathColumn>[
-    for (final StoredPathColumn column in kStoredPathColumns)
+  /// 本属主在 [schemaVersion] 的库里的账本列（路径清单里 `ledger.owner` 是本种类的列）。
+  List<StoredPathColumn> ledgerColumnsAt(
+    int schemaVersion,
+  ) => <StoredPathColumn>[
+    for (final StoredPathColumn column in storedPathColumnsAt(schemaVersion))
       if (column.ledger?.owner == this) column,
   ];
 
@@ -251,16 +253,20 @@ String _stillNamedSql(StoredPathColumn column, FushiDatabase db) {
 ///
 /// 派生目录种类（[ManagedFileOwnerKind.derivedDir]）的引用只有那一个目录：键列没变就还归
 /// 它，键列或主键变了就释放（新键的目录由入队值登记）。
-Trigger _updateTrigger(ManagedFileOwnerKind kind, FushiDatabase db) {
+Trigger _updateTrigger(
+  ManagedFileOwnerKind kind,
+  FushiDatabase db, {
+  required int schemaVersion,
+}) {
   final TableInfo<Table, Object?> table = kind.ownerTable(db);
   final ManagedDerivedDir? derived = kind.derivedDir;
   // 粘性列（`releaseOnChange: false`）改值不释放：不看它们，它们区域里的引用也不删。
   final List<StoredPathColumn> columns = <StoredPathColumn>[
-    for (final StoredPathColumn column in kind.ledgerColumns())
+    for (final StoredPathColumn column in kind.ledgerColumnsAt(schemaVersion))
       if (column.ledger!.releaseOnChange) column,
   ];
   final List<String> stickyAreas = <String>[
-    for (final StoredPathColumn column in kind.ledgerColumns())
+    for (final StoredPathColumn column in kind.ledgerColumnsAt(schemaVersion))
       if (!column.ledger!.releaseOnChange) ...column.ledger!.areas,
   ]..sort();
   final List<String> named = <String>[
@@ -321,6 +327,7 @@ Trigger _intakeTrigger(
   ManagedFileOwnerKind kind,
   FushiDatabase db, {
   required bool update,
+  required int schemaVersion,
 }) {
   final TableInfo<Table, Object?> table = kind.ownerTable(db);
   final ManagedDerivedDir? derived = kind.derivedDir;
@@ -328,7 +335,7 @@ Trigger _intakeTrigger(
   final String oldId = kind.ownerIdSql(db);
   // （列名, 入队条件）：路径列按受管根前缀粗筛，派生目录的键列只要非空。
   final List<(String, String)> sources = <(String, String)>[
-    for (final StoredPathColumn column in kind.ledgerColumns())
+    for (final StoredPathColumn column in kind.ledgerColumnsAt(schemaVersion))
       (
         column.of(db).name,
         _mayNameManagedRootSql('NEW."${column.of(db).name}"'),
@@ -434,8 +441,11 @@ Trigger _bytesTrigger(
 }
 
 /// 全部受管文件触发器（每张属主表一个删除、一个改值释放、两个入队；每张属主表两个字节
-/// 失效；一个释放触发器）。
-List<Trigger> managedFileTriggers(FushiDatabase db) => <Trigger>[
+/// 失效；一个释放触发器）。[schemaVersion] 是库此刻的结构版本，见 [storedPathColumnsAt]。
+List<Trigger> managedFileTriggers(
+  FushiDatabase db, {
+  required int schemaVersion,
+}) => <Trigger>[
   for (final MapEntry<TableInfo<Table, Object?>, List<ManagedFileOwnerKind>> e
       in _kindsByOwnerTable(db).entries)
     for (final bool insert in const <bool>[true, false])
@@ -448,9 +458,9 @@ List<Trigger> managedFileTriggers(FushiDatabase db) => <Trigger>[
       "'${kind.sqlValue}' AND owner_id = ${kind.ownerIdSql(db)}; END",
       kind.triggerName,
     ),
-    _updateTrigger(kind, db),
-    _intakeTrigger(kind, db, update: false),
-    _intakeTrigger(kind, db, update: true),
+    _updateTrigger(kind, db, schemaVersion: schemaVersion),
+    _intakeTrigger(kind, db, update: false, schemaVersion: schemaVersion),
+    _intakeTrigger(kind, db, update: true, schemaVersion: schemaVersion),
   ],
   Trigger(
     'CREATE TRIGGER $kManagedFileReleaseTriggerName AFTER DELETE ON '
@@ -466,8 +476,15 @@ List<Trigger> managedFileTriggers(FushiDatabase db) => <Trigger>[
 ];
 
 /// 建全部受管文件触发器（`onCreate` 与 `s01/ddl` 共用）。
-Future<void> createManagedFileTriggers(FushiDatabase db, Migrator m) async {
-  for (final Trigger trigger in managedFileTriggers(db)) {
+Future<void> createManagedFileTriggers(
+  FushiDatabase db,
+  Migrator m, {
+  required int schemaVersion,
+}) async {
+  for (final Trigger trigger in managedFileTriggers(
+    db,
+    schemaVersion: schemaVersion,
+  )) {
     await m.createTrigger(trigger);
   }
 }
@@ -475,8 +492,15 @@ Future<void> createManagedFileTriggers(FushiDatabase db, Migrator m) async {
 /// 按当前账本声明重建全部受管文件触发器（同名先删再建）。账本声明变了的台阶调它
 /// （v185：`video_books.video_path` / `playlist_json` 加了账本声明），升级库与新装库因此
 /// 是同一组触发器。幂等。
-Future<void> recreateManagedFileTriggers(FushiDatabase db, Migrator m) async {
-  for (final Trigger trigger in managedFileTriggers(db)) {
+Future<void> recreateManagedFileTriggers(
+  FushiDatabase db,
+  Migrator m, {
+  required int schemaVersion,
+}) async {
+  for (final Trigger trigger in managedFileTriggers(
+    db,
+    schemaVersion: schemaVersion,
+  )) {
     await db.customStatement('DROP TRIGGER IF EXISTS "${trigger.entityName}"');
     await m.createTrigger(trigger);
   }

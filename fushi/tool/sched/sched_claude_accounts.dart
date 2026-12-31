@@ -207,6 +207,10 @@ class SchedClaudeAccounts {
   }
 
   int get _now => _clock().millisecondsSinceEpoch;
+
+  /// Since when no account may be asked, and why. The reason is part of what
+  /// tells one outage from the next (SchedCloudStandings.see), so it is the
+  /// refusals alone; how long they last yet is in [summary].
   ({int atMs, String why})? get blocked {
     final int now = _now;
     int latest = 0;
@@ -214,9 +218,13 @@ class SchedClaudeAccounts {
       if (a.until <= now) return null;
       if (a.failure!.at > latest) latest = a.failure!.at;
     }
-    return (atMs: latest, why: 'no Claude account ready ($summary)');
+    final String refusals = <String>[
+      for (final (int i, _AccountState a) in _all.indexed) '#${i + 1} ${a.why}',
+    ].join(', ');
+    return (atMs: latest, why: 'no Claude account ready ($refusals)');
   }
 
+  /// How each account stands now, for the status and the log.
   String get summary {
     final int now = _now;
     final List<String> lines = <String>[];

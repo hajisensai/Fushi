@@ -159,6 +159,22 @@ void main() {
       expect(index.containsTitle('無職転生 ～異世界行ったら本気だす～ 25.epub'), isTrue);
       expect(index.containsTitle('人間失格.epub'), isTrue);
     });
+    test('「Vol.10」的 .10 是卷号不是扩展名；只剥已知的文件扩展名', () {
+      final DiscoveryShelfIndex shelf = DiscoveryShelfIndex(<String>[
+        'X Vol.10',
+        'Dr.STONE',
+      ]);
+      expect(shelf.containsTitle('X Vol.10'), isTrue);
+      expect(shelf.containsTitle('X Vol.10.epub'), isTrue);
+      expect(shelf.containsTitle('X Vol. 10'), isTrue);
+      expect(shelf.containsTitle('X Vol.11'), isFalse);
+      expect(shelf.containsTitle('X Vol.11.cbz'), isFalse);
+      expect(shelf.containsTitle('Dr.STONE.azw3'), isTrue);
+      expect(shelf.containsTitle('Dr.Slump'), isFalse);
+    });
+    test('书架名导入时清掉的 CRC 标签，发现结果带着也认得', () {
+      expect(index.containsTitle('人間失格 [3574f94a].epub'), isTrue);
+    });
     test('别的卷、合集包、空书架不命中', () {
       expect(index.containsTitle('無職転生 ～異世界行ったら本気だす～ 26.epub'), isFalse);
       expect(index.containsTitle('無職転生 ～異世界行ったら本気だす～ 01-25'), isFalse);

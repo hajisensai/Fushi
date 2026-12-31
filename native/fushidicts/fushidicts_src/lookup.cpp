@@ -643,9 +643,14 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
               }
               entry.result.term.score = std::max(entry.result.term.score, term.score);
               if (merged_any) {
+                // 路径到达的先后取决于变形表的遍历序，不能带进释义顺序：词典间按注册序，
+                // 词典内按记录偏移（词典原始行序），与原形精确查词的顺序一致。
                 std::ranges::stable_sort(entry.result.term.glossaries,
                                          [&dict_rank_of](const GlossaryEntry& a, const GlossaryEntry& b) {
-                                           return dict_rank_of(a.dict_name) < dict_rank_of(b.dict_name);
+                                           const int rank_a = dict_rank_of(a.dict_name);
+                                           const int rank_b = dict_rank_of(b.dict_name);
+                                           if (rank_a != rank_b) return rank_a < rank_b;
+                                           return a.record_offset < b.record_offset;
                                          });
                 rebuild_term_rules(entry.result.term);
               }

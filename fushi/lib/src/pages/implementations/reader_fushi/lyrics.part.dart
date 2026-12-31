@@ -854,6 +854,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
     }
+    // 读选角表时可能已经退出页面：不再去加载字体。
+    if (!mounted || !_lyrics.mode) return;
     final LyricVisualizerFont? font = await _lyricsVisualizerFont();
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
@@ -873,12 +875,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                   const <Map<String, dynamic>>[])
             if (scope.admitsEntry(font)) font,
         ]);
-    return LyricVisualizerFont.ofChain(
-      contentFontFamilies(
-        languageTag: language,
-        platform: defaultTargetPlatform,
-        customFamilies: families,
-      ),
+    return LyricVisualizerFont.ofContent(
+      languageTag: language,
+      platform: defaultTargetPlatform,
+      coverage: await SystemFontCatalog.ensureCoverage(),
+      customFamilies: families,
     );
   }
 

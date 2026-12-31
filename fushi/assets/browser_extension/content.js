@@ -3729,7 +3729,9 @@ function fushiRenderEntries(popupJson) {
   // 多句合一制卡：换词即新草稿（宿主计数 + popup.js 镜像同时归零，与 app 内换词注入同步）；
   // 「调整上下文」按钮只在整轨能定位当前句时渲染（DOM 采样伪轨没有上一句/下一句）。
   fushiSentenceCtx = { prev: 0, next: 0 };
-  if (typeof window.resetSentenceContextMirror === 'function') window.resetSentenceContextMirror();
+  if (typeof window.setSentenceContextMirror === 'function') {
+    window.setSentenceContextMirror(fushiSentenceCtx.prev, fushiSentenceCtx.next);
+  }
   window.sentenceContextPreviewEnabled = fushiLookupIsPageOrigin() || !!fushiCurrentCueLocation();
   window.i18nCtx = fushiCtxI18n();
   fushiBindPopupPerfContext(fushiLookupPerfContext);

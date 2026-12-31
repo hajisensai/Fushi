@@ -1756,7 +1756,7 @@ void main() {
       server.net = _Net.offline;
       await play();
       server.net = _Net.online;
-      device.session!.onUserJumped(5, withAudio: true);
+      device.session!.onUserJumped(5, recordingSettled: true);
       device.audioAt = 5;
       await play();
       expect((asks, server.raw), (0, 5));
@@ -1766,7 +1766,7 @@ void main() {
       server.net = _Net.online;
       await open();
       await device.followAudio();
-      device.session!.onUserJumped(5, withAudio: true);
+      device.session!.onUserJumped(5, recordingSettled: true);
       await pumpEventQueue();
       expect((asks, server.raw), (0, 9));
       device.audioAt = 5;

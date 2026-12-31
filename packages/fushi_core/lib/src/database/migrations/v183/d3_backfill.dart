@@ -37,6 +37,7 @@ Future<void> _backfillOwner(
   final ManagedLedgerSyncReport report = await ManagedFileLedger(
     ctx.db,
     areas,
+    schemaVersion: 183,
   ).syncOwners(kind);
   ctx.detail.addAll(report.toDetail());
 }

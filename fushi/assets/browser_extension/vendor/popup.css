@@ -3932,9 +3932,10 @@ hr {
     border-bottom-color: var(--fushi-hair);
 }
 
-/* 应用外查词窗自带关闭按钮（global_lookup_host.js），给它让出右上角。 */
+/* 应用外查词窗自带关闭按钮，给它让出右上角：让多少由画按钮的一方按卡片缩放算出
+   （global_lookup_host.js syncCloseButtonScale）。 */
 html.global-lookup .entry-header {
-    padding-right: 44px;
+    padding-right: var(--fushi-host-close-extent, 44px);
 }
 
 .entry-header.is-bare.is-empty {
@@ -5202,6 +5203,7 @@ html.fushi-solid-backdrop .fushi-nav.is-apple .fushi-nav-pill::before {
 .fushi-settings-opt {
     flex: 1 1 auto;
     box-sizing: border-box;
+    min-width: var(--fushi-set-control);
     min-height: var(--fushi-set-control);
     padding: 4px 12px;
     border: 0;

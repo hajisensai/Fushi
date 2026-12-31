@@ -63,10 +63,10 @@ import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/media/novel/web/web_novel_library.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
@@ -2182,6 +2182,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 本书登记了本机音频、但缺文件，所以没起有声书会话（[_resolveAudioSlot] 写）。
   /// 听书按钮 / B 键据此先告诉用户缺的是哪个文件，再给朗读 / 导入入口。
   AudiobookLaunchAudioIncomplete? _audiobookLaunchRefusal;
+
+  /// 本书的录音有声书这次怎么样了（[_resolveAudioSlot] 写，朗读不改它）。控制器为空说明
+  /// 不了「没有有声书」：也可能是缺文件、起动失败、「听书」关着。
+  _RecordingSlot _recordingSlot = _RecordingSlot.unresolved;
+
+  /// 与正文同在一处的那次朗读：从正文这里起的、已定到采用来的那一章，或用户自己挪过去的。它
+  /// 往下念就是用户在往下读，不算「有声书把正文带走」。
+  TtsReadAlong? _narrationWithText;
 
   /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、
   /// 文档代次、cue 窗口、歌词阅读位置、插图与「弹出停留」、歌词主题都归它；编排在
@@ -4694,9 +4702,10 @@ $liveConfigJs
 
   Future<void> _applyChapterHighlights() async {
     if (_controller == null) return;
+    final int section = _currentChapter;
     final List<FavoriteSentence> chapterFavs = await _mining
-        .favoritesForSection(_currentChapter);
-    if (!mounted || _controller == null) return;
+        .favoritesForSection(section);
+    if (!mounted || _controller == null || section != _currentChapter) return;
     if (chapterFavs.isEmpty) return;
     await _controller!.evaluateJavascript(
       source: _chapterHighlightsScript(chapterFavs),
@@ -4896,6 +4905,10 @@ $liveConfigJs
     _mining.draft.clear();
     return _mining.draft.length;
   }
+
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _mining.draft.contextCounts;
 
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见

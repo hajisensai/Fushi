@@ -35,21 +35,96 @@ function runsVerb(entry, verb) {
   return entry.verbs.some((v) => v.includes('/') && path.endsWith(`/${v}`));
 }
 
+/** The arguments before the shell's redirections. */
+function beforeRedirect(args) {
+  const at = args.findIndex((a) => /^\d*[<>]/.test(a) || a.startsWith('&>'));
+  return at < 0 ? args : args.slice(0, at);
+}
+
+const listed = (map, key) => (Object.hasOwn(map, key) ? map[key] : []);
+
+/** Whether [args] have an option by which [tool] does not end by itself. */
+function endlessOption(tool, args) {
+  const options = listed(LIST.endless.options, tool);
+  return args.some((a, i) => {
+    const at = a.indexOf('=');
+    if (!options.includes(at < 0 ? a : a.slice(0, at))) return false;
+    return !/^(?:false|\d+)$/.test(at < 0 ? args[i + 1] ?? '' : a.slice(at + 1));
+  });
+}
+
+/** Whether a task's name says that it does not end by itself. */
+function endlessTask(name) {
+  const [first, ...rest] = name.split(/[:-]/);
+  return [first, ...rest].some((w) => listed(LIST.endless.tasks, '*').includes(w)) ||
+    rest.some((w) => listed(LIST.endless.tasks, first).includes(w));
+}
+
+/** The goals [args] name for a tool of LIST.goals, or null: an option says that none is built. */
+function goalsIn(args, tool) {
+  const goals = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (!a.startsWith('-')) {
+      // `CC=gcc` is a variable, a number the value of an option such as `-j 4`.
+      if (!a.includes('=') && !/^\d+$/.test(a)) goals.push(a);
+    } else if (tool.valueOptions.includes(a)) {
+      i += 1;
+    } else if (a.startsWith('--')) {
+      if (tool.idleOptions.includes(a)) return null;
+    } else {
+      for (let k = 1; k < a.length; k += 1) {
+        const flag = `-${a[k]}`;
+        if (tool.idleOptions.includes(flag)) return null;
+        if (tool.valueOptions.includes(flag)) {
+          if (k === a.length - 1) i += 1;
+          break;
+        }
+        if (tool.attachedOptions.includes(flag)) break;
+      }
+    }
+  }
+  return goals;
+}
+
+/** Whether [exe] with [args] comes to an end by itself, and builds or tests something on the way. */
+function finiteWork(exe, args) {
+  const name = exe.replace(/^(gradle|mvn)w$/, '$1');
+  if (endlessOption('*', args) || endlessOption(name, args) ||
+      listed(LIST.endless.tasks, name).includes(args[0])) return false;
+  if (!Object.hasOwn(LIST.goals, name)) return true;
+  const tool = LIST.goals[name];
+  const goals = goalsIn(args, tool);
+  if (goals === null) return false;
+  // `:app:run`, `spring-boot:run`: the last part is the goal.
+  const last = goals.map((g) => g.split(':').at(-1));
+  if (last.some((g) => tool.endless.includes(g) || endlessTask(g))) return false;
+  return goals.length === 0 || !goals.every((g) => tool.idle.includes(g));
+}
+
 /** Cross-project admission. This list permits local scheduling only.
  * Inspect leading task words, never match "test" in arbitrary arguments. */
 export function workspaceRun(words) {
   const exe = exeName(words[0]);
   const patterns = Object.hasOwn(LIST.workspace, exe) ? LIST.workspace[exe] : undefined;
   if (patterns === undefined) return false;
-  const args = words.slice(1);
-  if (args.some((a) => /^(?:--(?:help|version|watch(?:All)?|listTests|collect-only)|-[hV])(?:=|$)/.test(a))) return false;
-  if (exe === 'tsc' && args.includes('-w')) return false;
+  const args = beforeRedirect(words.slice(1));
+  if (args.some((a) => /^(?:--(?:help|version|listTests|collect-only)|-[hV])(?:=|$)/.test(a))) return false;
+  if (!finiteWork(exe, args)) return false;
   if (['npm', 'pnpm', 'yarn', 'bun', 'npx'].includes(exe)) {
     while (args[0]?.startsWith('-')) {
       const opt = args.shift();
       if (/^(?:--prefix|--workspace|-w|--filter|-F|-C|--dir|--cwd)$/.test(opt)) args.shift();
     }
     if (args[0] === 'run' || args[0] === 'run-script') args.shift();
+    if (args.length === 0) return false;
+    if (exe === 'npx') {
+      if (!finiteWork(args[0], args.slice(1))) return false;
+    } else {
+      // What npm hands on stands after `--`; before it, `-w` names a workspace.
+      const given = exe === 'npm' ? args.slice(args.indexOf('--') + 1 || args.length) : args.slice(1);
+      if (endlessTask(args[0]) || endlessOption('script', given)) return false;
+    }
   } else if (exe === 'mvn' || exe === 'mvnw') {
     return args.some((a) => patterns.includes(a));
   } else if (['python', 'python3', 'py'].includes(exe)) {
@@ -84,8 +159,7 @@ export function externalCTest(words, dir) {
 export function heavyEntry(words) {
   const exe = exeName(words[0]);
   const args = words.slice(1);
-  const redirect = args.findIndex((a) => /^\d*[<>]/.test(a) || a === '&>');
-  const own = redirect < 0 ? args : args.slice(0, redirect);
+  const own = beforeRedirect(args);
   if (own.some((a) => a === '--help' || a === '-h' || a === '--version')) return null;
   if (['gradle','gradlew'].includes(exe) && own.some((a) => ['--status','--stop','-v'].includes(a))) return null;
   // `flutter -d linux test`: the option's value is no verb.
@@ -95,6 +169,7 @@ export function heavyEntry(words) {
     if (!entry.exe.includes(exe)) continue;
     if (entry.firstArg !== null && own[0] !== entry.firstArg) continue;
     if (!runsVerb(entry, verb)) continue;
+    if (!finiteWork(exe, own)) return null;
     return isTargeted(entry, own) ? null : entry;
   }
   return dartTest(words) ?? scriptEntry(words[0], own, LIST.scripts);
@@ -167,7 +242,7 @@ const escapeRegExp = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
  * shell scripts may already acquire a lease for just part of the script. */
 export function workspaceScript(words, dir) {
   const exe = exeName(words[0]);
-  if (words.some((w) => ['--version', '--help', '-h'].includes(w))) return false;
+  if (words.some((w) => ['--version', '--help', '-h'].includes(w)) || endlessOption('*', words)) return false;
   let operand = words[0];
   if (['bash','sh','powershell','pwsh','python','python3','py','cmd'].includes(exe)) {
     let i = 1;

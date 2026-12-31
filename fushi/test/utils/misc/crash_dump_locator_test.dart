@@ -12,6 +12,7 @@ void main() {
         CrashDumpLocator.resolveDumpDirectory(
           isWindows: false,
           localAppData: r'C:\Users\x\AppData\Local',
+          testRoot: null,
         ),
         isNull,
       );
@@ -22,6 +23,7 @@ void main() {
         CrashDumpLocator.resolveDumpDirectory(
           isWindows: true,
           localAppData: null,
+          testRoot: null,
         ),
         isNull,
       );
@@ -29,6 +31,7 @@ void main() {
         CrashDumpLocator.resolveDumpDirectory(
           isWindows: true,
           localAppData: '',
+          testRoot: null,
         ),
         isNull,
       );
@@ -38,9 +41,21 @@ void main() {
       final Directory? dir = CrashDumpLocator.resolveDumpDirectory(
         isWindows: true,
         localAppData: r'C:\Users\x\AppData\Local',
+        testRoot: null,
       );
       expect(dir, isNotNull);
       expect(dir!.path, r'C:\Users\x\AppData\Local\Fushi\crashdumps');
+    });
+
+    test('设了测试根时跟着 native 去测试根下找', () {
+      expect(
+        CrashDumpLocator.resolveDumpDirectory(
+          isWindows: true,
+          localAppData: r'C:\Users\x\AppData\Local',
+          testRoot: r'D:\it',
+        )?.path,
+        r'D:\it\logs\native\crashdumps',
+      );
     });
   });
 

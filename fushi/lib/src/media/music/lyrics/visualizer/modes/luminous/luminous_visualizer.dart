@@ -173,7 +173,7 @@ class _LuminousPainter extends CustomPainter {
         activeColor: c.palette.accent,
         fontFamily: c.font.family ?? fontFamily,
         fontFamilyFallback: c.font.fallback ?? fontFamilyFallback,
-        fontWeight: c.theme?.fontWeight ?? FontWeight.w700,
+        fontWeight: c.fontWeightOr(FontWeight.w700),
         theme: c.theme,
       ),
       c.runtime,

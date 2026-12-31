@@ -9,6 +9,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
@@ -146,11 +147,12 @@ class _LayerAppModelDict extends Fake implements DictionaryRepository {
   List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
-Widget _host(Widget layer) {
+Widget _host(Widget layer, {ThemeData? theme}) {
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => _LayerAppModel())],
     child: TranslationProvider(
       child: MaterialApp(
+        theme: theme,
         home: Scaffold(
           body: Center(child: SizedBox(width: 360, height: 360, child: layer)),
         ),
@@ -165,11 +167,12 @@ DictionaryPopupLayer _layer({
   String refineSource = '',
   LookupRefineTokenizer? tokenizer,
   bool keepWebViewWarm = false,
+  GlobalKey<DictionaryPopupWebViewState>? webViewKey,
 }) {
   return DictionaryPopupLayer(
     result: result,
     keepWebViewWarm: keepWebViewWarm,
-    webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
+    webViewKey: webViewKey ?? GlobalKey<DictionaryPopupWebViewState>(),
     onDismiss: () {},
     onTextSelected: (String _, Rect __, List<Object?> ___, String ____) {},
     onLinkClick: (String _, Rect __) {},
@@ -179,6 +182,29 @@ DictionaryPopupLayer _layer({
     refineSource: refineSource,
     refineTokenizer: tokenizer ?? _FakeTokenizer(const {}).call,
   );
+}
+
+/// 从 [before] 起逐帧泵 400ms（覆盖 `FushiMotion.short` 的尺寸动画窗口），返回
+/// 释义 WebView 高度每一次变化后的取值。Android `:popup` 的平台视图每换一次约束就
+/// 重建一次表面（BUG-6974），所以一次交互只允许一次高度变化。
+Future<List<double>> _webViewHeightChanges(
+  WidgetTester tester,
+  GlobalKey<DictionaryPopupWebViewState> webViewKey, {
+  required double before,
+}) async {
+  final Finder webView = find.byKey(webViewKey, skipOffstage: false);
+  final List<double> changes = <double>[];
+  double last = before;
+  for (int i = 0; i <= 25; i++) {
+    await tester.pump(
+      i == 0 ? Duration.zero : const Duration(milliseconds: 16),
+    );
+    final double height = tester.getSize(webView).height;
+    if ((height - last).abs() < 0.05) continue;
+    changes.add(height);
+    last = height;
+  }
+  return changes;
 }
 
 Finder _chip(String text) =>
@@ -414,7 +440,7 @@ void main() {
           ),
         ),
       );
-      // 词块异步切完 → AnimatedSize 长开 → 错峰进场：逐帧推到动画落定（WebView
+      // 词块异步切完 → 错峰进场（只动透明度 / 位移）：逐帧推到动画落定（WebView
       // 层有常驻动画，不能 pumpAndSettle）。
       for (int i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -462,6 +488,112 @@ void main() {
         isTrue,
         reason: '词块行出现 / 消失不得让 WebView 搬家重建',
       );
+    });
+
+    testWidgets('BUG-6974：空态换词到有结果、再换回空态，词块行一次切到终态高度，WebView 不逐帧改高', (
+      WidgetTester tester,
+    ) async {
+      final GlobalKey<DictionaryPopupWebViewState> key =
+          GlobalKey<DictionaryPopupWebViewState>();
+      final Finder webView = find.byKey(key, skipOffstage: false);
+      DictionaryPopupLayer layer(DictionarySearchResult result) => _layer(
+        result: result,
+        refineSource: 'an vnusual case',
+        keepWebViewWarm: true,
+        webViewKey: key,
+        onRefineQuery: (String _, String __) {},
+      );
+      await tester.pumpWidget(
+        _host(layer(DictionarySearchResult(searchTerm: 'vnusual'))),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.byKey(const ValueKey<String>('lookup-refine-bar')),
+        findsNothing,
+      );
+      final State<DictionaryPopupWebView>? state = key.currentState;
+      expect(state, isNotNull, reason: '热槽空态下 WebView 仍在树上');
+      final double emptyHeight = tester.getSize(webView).height;
+
+      await tester.pumpWidget(_host(layer(_found('case'))));
+      final List<double> shown = await _webViewHeightChanges(
+        tester,
+        key,
+        before: emptyHeight,
+      );
+      expect(find.byKey(const ValueKey<String>('lookup-refine-bar')), findsOne);
+      expect(shown, hasLength(1), reason: '词块行出现时 WebView 高度只许变一次: $shown');
+      expect(shown.single, lessThan(emptyHeight));
+      expect(key.currentState, same(state));
+
+      await tester.pumpWidget(
+        _host(layer(DictionarySearchResult(searchTerm: 'vnusual'))),
+      );
+      final List<double> hidden = await _webViewHeightChanges(
+        tester,
+        key,
+        before: shown.single,
+      );
+      expect(hidden, <double>[emptyHeight], reason: '词块行消失时同样一次切回');
+      expect(key.currentState, same(state));
+    });
+
+    testWidgets('BUG-6974：结果页点「修改」展开 / 提交收起输入框，WebView 不逐帧改高', (
+      WidgetTester tester,
+    ) async {
+      final GlobalKey<DictionaryPopupWebViewState> key =
+          GlobalKey<DictionaryPopupWebViewState>();
+      final Finder webView = find.byKey(key, skipOffstage: false);
+      await tester.pumpWidget(
+        _host(
+          _layer(
+            result: _found('case'),
+            refineSource: 'an vnusual case',
+            keepWebViewWarm: true,
+            webViewKey: key,
+            onRefineQuery: (String _, String __) {},
+          ),
+          // Apple 设计的词块胶囊比输入框矮，两态切换一定要改这一行的高度
+          // （默认主题下两者恰好等高，测不出逐帧变化）。
+          theme: ThemeData(
+            extensions: const <ThemeExtension<dynamic>>[
+              FushiGlassTheme(FushiGlassMaterial.off, glassDesign: true),
+            ],
+          ),
+        ),
+      );
+      for (int i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final State<DictionaryPopupWebView>? state = key.currentState;
+      final double chipsHeight = tester.getSize(webView).height;
+
+      // 「修改」排在词块之后，窄层里要先把这一行横向滚过去才点得到。
+      final Finder edit = find.byKey(
+        const ValueKey<String>('lookup-refine-edit'),
+      );
+      await tester.ensureVisible(edit);
+      await tester.pump();
+      await tester.tap(edit);
+      final List<double> opened = await _webViewHeightChanges(
+        tester,
+        key,
+        before: chipsHeight,
+      );
+      expect(find.byType(EditableText), findsOneWidget);
+      expect(opened, hasLength(1), reason: '展开输入框时 WebView 高度只许变一次: $opened');
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('lookup-refine-submit')),
+      );
+      final List<double> closed = await _webViewHeightChanges(
+        tester,
+        key,
+        before: opened.single,
+      );
+      expect(find.byType(EditableText), findsNothing);
+      expect(closed, <double>[chipsHeight], reason: '收回词块时同样一次切回');
+      expect(key.currentState, same(state));
     });
   });
 

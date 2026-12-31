@@ -245,18 +245,22 @@ class _LookupRefinePanelState extends State<LookupRefinePanel> {
   @override
   Widget build(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
+    final Widget content = AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: FushiMotion.enter,
+      switchOutCurve: FushiMotion.exit,
+      child: _editing ? _buildField(context) : _buildChips(context),
+    );
+    // 结果页上方那一行与释义 WebView 同列：词块 ⇄ 输入框只交叉淡化，行高一次切到
+    // 终态，不套尺寸动画逐帧挤压平台视图（BUG-6974）。
+    if (widget.compact) return content;
     // 关动效（减少动态 / 墨水屏 / 测试）时 duration 归零：SDK AnimatedSize 零时长
     // 会在自己的 performLayout 里同步 markNeedsLayout 触发断言，统一走 FushiAnimatedSize。
     return FushiAnimatedSize(
       duration: duration,
       curve: FushiMotion.standard,
       alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: duration,
-        switchInCurve: FushiMotion.enter,
-        switchOutCurve: FushiMotion.exit,
-        child: _editing ? _buildField(context) : _buildChips(context),
-      ),
+      child: content,
     );
   }
 
