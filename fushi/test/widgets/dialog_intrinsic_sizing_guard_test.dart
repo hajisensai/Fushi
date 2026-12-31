@@ -518,7 +518,9 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_mine_notice_card.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar_apple.part.dart': 1,
-  'lib/src/utils/components/fushi_page_masthead.dart': 3,
+  // 其中一处是「浏览」的并列标题按可用宽缩字号 / 折行，只由页头
+  // （FushiFloatingChromeBar）画。
+  'lib/src/utils/components/fushi_page_masthead.dart': 4,
   'lib/src/utils/components/fushi_poster_block.dart': 1,
   'lib/src/utils/components/fushi_reorderable_grid.dart': 1,
   'lib/src/utils/components/fushi_search.dart': 1,
