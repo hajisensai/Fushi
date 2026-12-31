@@ -1293,7 +1293,7 @@ class FushiSyncServerController extends ChangeNotifier {
 
   /// 全部已配对设备（供「移除已配对设备」UI 列表）。按配对先后升序。
   Future<List<FushiPairedPeerRow>> pairedPeers() =>
-      _database().getPairedPeers();
+      pairedInterconnectDevices(_database());
 
   /// TODO-961 M1b: 吊销一台已配对设备（删其 per-peer token 行，连同「我的设备」标记与设备钥匙
   /// 指纹），返回是否真的删了。删后该设备下一次请求即被 401（吊销即时生效）；配对表的**任何**

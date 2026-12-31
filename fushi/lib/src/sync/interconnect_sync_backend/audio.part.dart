@@ -97,6 +97,83 @@ mixin _AudioEndpoints on _InterconnectSession {
     );
   }
 
+  /// 问 host：[files] 里它那本有声书 [identity] 已有哪些（推增量包之前）。host 没有这本 →
+  /// 空集。只对声明了 [HostCapability.audiobookPartialPackage] 的 host 用。
+  Future<Set<AudiobookPackageFile>> checkRemoteAudiobookFiles(
+    String identity,
+    Iterable<AudiobookPackageFile> files,
+  ) async {
+    final _HostReply? res = await _postAudiobookFiles(
+      identity,
+      kAudiobookResourceCheckSegment,
+      files,
+    );
+    if (res == null) return const <AudiobookPackageFile>{};
+    return res.decodeObject(
+      (Map<String, dynamic> json) => parseAudiobookPackageFiles(json['have']),
+    );
+  }
+
+  /// 下载有声书 [identity] 的增量包到 [dest]：本机已有的 [have] 不必再传。返回 false = host
+  /// 一个都用不上（或没有这本），什么也没下，调用方下整包。前提同
+  /// [checkRemoteAudiobookFiles]。[cancelSignal] 同 [getRemoteAudiobook]，等 host 算哈希
+  /// 的那几分钟也认。
+  Future<bool> getRemoteAudiobookPartial(
+    String identity,
+    File dest, {
+    required Iterable<AudiobookPackageFile> have,
+    SyncTransferProgress? onProgress,
+    Future<void>? cancelSignal,
+  }) async {
+    final _HostReply? res = await orRemoteDownloadCancelled(
+      _postAudiobookFiles(identity, kAudiobookPartialPackageSegment, have),
+      cancelSignal,
+    );
+    final String? id = res?.decodeObject(
+      (Map<String, dynamic> json) => json['id'] as String?,
+    );
+    if (id == null) return false;
+    await downloadContentFile(
+      fileId:
+          '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}'
+          '/$kAudiobookPartialPackageSegment/${Uri.encodeComponent(id)}',
+      destination: dest,
+      onProgress: onProgress,
+      cancelSignal: cancelSignal,
+    );
+    return true;
+  }
+
+  /// 把一份文件清单发给有声书 [identity] 的 [segment] 端点；404 → null。host 可能要先把
+  /// 整本书读一遍算哈希，等的时间与打包一样放宽。
+  Future<_HostReply?> _postAudiobookFiles(
+    String identity,
+    String segment,
+    Iterable<AudiobookPackageFile> files,
+  ) async {
+    await _ensureResolved();
+    final _HostRequest req = _request(
+      'POST',
+      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}'
+          '/$segment',
+    );
+    req.setHeader('Content-Type', 'application/json; charset=utf-8');
+    req.add(
+      utf8.encode(
+        jsonEncode(<String, Object?>{
+          'files': encodeAudiobookPackageFiles(files),
+        }),
+      ),
+    );
+    final _HostReply res = await _send(
+      req,
+      timeout: InterconnectSyncBackend.packageFirstByteTimeout,
+    );
+    if (res.statusCode == 404) return null;
+    _checkReply(res, 'POST /api/library/audiobooks/$identity/$segment');
+    return res;
+  }
+
   /// 只下载有声书 [identity] 的**字幕侧**包（对齐文件 + 字幕 + cue，不含音频）到
   /// [dest]，供「只更新字幕」。旧 host 没有这条端点 → 404 抛 [SyncBackendError]，
   /// 调用方提示用户改走整本重下。
@@ -120,7 +197,8 @@ mixin _AudioEndpoints on _InterconnectSession {
   ///
   /// [expected] 非 null 时作为前提发给 host（[kExpectedContentRevisionHeader]）。host 那本
   /// 正在播（423）、或已不是那一版（412）时返回 [AudiobookPushDeferred]：host 那份没动，
-  /// 不是失败；其余非成功应答照旧抛。
+  /// 不是失败；[file] 是增量包而 host 缺了它指明的文件（424）时返回
+  /// [AudiobookPushReuseMissing]；其余非成功应答照旧抛。
   Future<AudiobookPushResult> putRemoteAudiobook(
     String bookKey,
     File file, {
@@ -158,6 +236,9 @@ mixin _AudioEndpoints on _InterconnectSession {
         'PUT /api/library/audiobooks/$bookKey deferred: '
         'HTTP ${res.statusCode}',
       );
+    }
+    if (res.statusCode == kAudiobookReuseMissingStatus) {
+      return const AudiobookPushReuseMissing();
     }
     _checkReply(res, 'PUT /api/library/audiobooks/$bookKey');
     final String? revision = res.header(kAssetContentRevisionHeader)?.trim();

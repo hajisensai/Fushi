@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisionin
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart'
     show revokeInterconnectPairedPeer;
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
@@ -717,7 +718,7 @@ ExitCode scanExitCode(ScanSummary summary, VideoScrapeSweepRound? scraped) =>
     );
 
 Future<ExitCode> _status(ServerRuntime rt, CommandIo io) async {
-  final List<FushiPairedPeerRow> peers = await rt.db.getPairedPeers();
+  final List<FushiPairedPeerRow> peers = await pairedInterconnectDevices(rt.db);
   final int videos = (await rt.db.allVideoBooks()).length;
   io.out.writeln('config:      ${rt.configFile.path}');
   io.out.writeln('data_dir:    ${rt.config.dataDir}');
@@ -760,7 +761,9 @@ Future<ExitCode> _pair(
         io.out.writeln(
           '${terminalCell(peer.peerId)}  ${terminalCell(peer.deviceName ?? '-')}  '
           '${peer.lastSeenIp ?? '-'}  paired $at'
-          '${owner ? tr('  [我的设备]', '  [my device]') : ''}',
+          '${owner ? tr('  [我的设备]', '  [my device]') : ''}'
+          // 签给浏览器扩展的凭据不是设备，但在这里也列出来：离线时要吊销它得先看得到 id。
+          '${isBrowserExtensionPeerId(peer.peerId) ? tr('  [浏览器扩展]', '  [browser extension]') : ''}',
         );
       }
       return kExitOk;
@@ -775,7 +778,9 @@ Future<ExitCode> _pair(
         );
       }
       // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
-      final bool revoked = await revokeInterconnectPairedPeer(rt.db, rest[1]);
+      final bool revoked = isBrowserExtensionPeerId(rest[1])
+          ? await revokeBrowserExtensionToken(rt.db, rest[1])
+          : await revokeInterconnectPairedPeer(rt.db, rest[1]);
       if (!revoked) {
         return io.fail(kExitFailure, tr('没有这个对端', 'No such peer'));
       }

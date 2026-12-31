@@ -7,6 +7,8 @@
 // 走真实路径：内存库 + SrsReviewPage（压在一条根路由之上），弹窗经卡面的 SrsCardLookupScope 打开；
 // 键盘用 sendKeyEvent，卡面键盘桥用 SrsCardFace.onBridgeKey，系统返回用 handlePopRoute。
 
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerDownEvent, kBackMouseButton;
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,12 +17,18 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
+import 'package:fushi/src/shortcuts/global_navigation.dart'
+    show wrapWithGlobalNavigation;
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
+    show MouseBindingDispatch;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -151,17 +159,21 @@ Future<_Review> _pumpReview(WidgetTester tester) async {
         }),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
+        child: wrapWithGlobalNavigation(
           navigatorKey: nav,
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: false,
+          registry: app.shortcutRegistry,
+          child: MaterialApp(
+            navigatorKey: nav,
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: false,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: const Scaffold(body: SizedBox.expand()),
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: const Scaffold(body: SizedBox.expand()),
         ),
       ),
     ),
@@ -295,6 +307,78 @@ void main() {
     await _settleClose(tester);
     expect(r.lookup().isOpen, isFalse, reason: '「关闭词典」键应关一层');
     expect(_reviewPage, findsOneWidget);
+  });
+
+  testWidgets('查词弹窗自身接通宿主输入桥：弹窗持焦按 Esc / 自绑关词典键 / 侧键均逐层关闭且不退页', (
+    WidgetTester tester,
+  ) async {
+    MouseBindingDispatch.resetForTest();
+    addTearDown(MouseBindingDispatch.resetForTest);
+
+    final _Review r = await _pumpReview(tester);
+    r.app.shortcutRegistry.updateBinding(
+      ShortcutAction.srsReviewDismissDict,
+      const ShortcutBindingSet(
+        keyboardBindings: <InputBinding>[
+          InputBinding(key: LogicalKeyboardKey.keyQ),
+        ],
+        mouseBindings: <MouseBinding>[MouseBinding(3)],
+      ),
+    );
+    // 同时把 Mouse3 绑到 globalBack，验证弹窗层与 barrier 都会认领侧键、不让外层退页。
+    final ShortcutBindingSet back = r.app.shortcutRegistry.bindingsFor(
+      ShortcutAction.globalBack,
+    );
+    r.app.shortcutRegistry.updateBinding(
+      ShortcutAction.globalBack,
+      back.copyWith(mouseBindings: const <MouseBinding>[MouseBinding(3)]),
+    );
+
+    await _openPopup(tester, r.lookup());
+    final DictionaryPopupLayer layer = tester.widget<DictionaryPopupLayer>(
+      find.byType(DictionaryPopupLayer).first,
+    );
+    expect(layer.inputSpec.keyTokens, contains('Escape'));
+    expect(layer.inputSpec.keyTokens, contains('KeyQ'));
+    expect(layer.inputSpec.mouseButtons, contains(3));
+    expect(layer.onHostInputToken, isNotNull);
+
+    // 1) 弹窗 WebView 持焦回传 Esc token → 关闭弹窗、留在复习页。
+    layer.onHostInputToken!('Escape');
+    await _settleClose(tester);
+    expect(r.lookup().isOpen, isFalse);
+    expect(_reviewPage, findsOneWidget);
+
+    // 2) 弹窗 WebView 持焦回传自绑关词典键 Q → 关闭弹窗、留在复习页。
+    await _openPopup(tester, r.lookup());
+    final DictionaryPopupLayer layer2 = tester.widget<DictionaryPopupLayer>(
+      find.byType(DictionaryPopupLayer).first,
+    );
+    layer2.onHostInputToken!('KeyQ');
+    await _settleClose(tester);
+    expect(r.lookup().isOpen, isFalse);
+    expect(_reviewPage, findsOneWidget);
+
+    // 3) 鼠标侧键按在 barrier 空白区 → 关闭弹窗并认领指针，不触发外层 globalBack 退页。
+    await _openPopup(tester, r.lookup());
+    final Finder barrier = find.byType(LookupDismissBarrier);
+    expect(barrier, findsOneWidget);
+    final TestGesture gesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kBackMouseButton,
+    );
+    await gesture.downWithCustomEvent(
+      const Offset(20, 20),
+      const PointerDownEvent(
+        position: Offset(20, 20),
+        kind: PointerDeviceKind.mouse,
+        buttons: kBackMouseButton,
+      ),
+    );
+    await gesture.up();
+    await _settleClose(tester);
+    expect(r.lookup().isOpen, isFalse);
+    expect(_reviewPage, findsOneWidget, reason: 'barrier 认领侧键后不得退出复习页');
   });
 }
 

@@ -139,6 +139,10 @@ void main() {
         // AI 整理库：新合集名的长度上限（80 个码点），是校验判据不是学习计数。
         'packages/fushi_engine/lib/media/collections/library_organize/library_organize_plan.dart':
             1,
+        // TXT 分章：自动识别的标题长度上限、用户正则认的标题长度上限（按码点，两处），
+        // 是「这行像不像标题」的判据不是学习计数。
+        'packages/fushi_engine/lib/media/audiobook/text_chapter_detector.dart':
+            2,
         // PDF 文字层：一页文字层字素数是否达到「整页正文就是文字层」门槛
         // （kPdfTextLayerCompletePageMinChars），是覆盖判据不是学习计数。
         'packages/fushi_engine/lib/media/manga/manga_pdf_text_layer.dart': 1,
@@ -253,6 +257,8 @@ void main() {
         // 捐赠内容文件的 `chars` 特征（srsDonationCharCount）：词头码点数，是与训练端
         // tool/rwkv_train content.py（Python len = 码点数）的线上契约，不是学习计数。
         'packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart': 1,
+        // 签给浏览器扩展的凭据名：长度上限校验（最多 64 个码点），不是学习计数。
+        'packages/fushi_engine/lib/sync/interconnect_extension_tokens.dart': 1,
       };
 
       final RegExp naked = RegExp(r'\.(runes|characters)\.length\b');

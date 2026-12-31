@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5954 条。点号进各自文件。
+> 共 5955 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6993](bugs/BUG-6993-native-builds-had-no-machine-wide-limit.md) | ✅ | ✅ | 几个工作区同时备原生库时整机没有并发与内存上限 |
 | [BUG-6987](bugs/BUG-6987-android-check-download-cut-rebuilt-elsewhere.md) | ✅ | ✅ | 安卓编译检查因下载依赖断网失败，整个在另一台机器从头再编 |
 | [BUG-6986](bugs/BUG-6986-inprocess-json-cli-hijacks-test-stdout.md) | ✅ | ✅ | fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑 |
 | [BUG-6985](bugs/BUG-6985-ctl-favorite-clear-deletes-locked.md) | ✅ | ✅ | AI / 命令行清空收藏句会连上锁作品的一起删掉 |

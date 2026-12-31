@@ -9197,9 +9197,9 @@ function wrapExpressionInlineKanji(container) {
         let offset = 0;
         for (const node of textNodes) {
             const frag = document.createDocumentFragment();
-            for (const ch of node.textContent) {
+            for (const ch of segmentExpressionText(node.textContent)) {
                 const span = document.createElement('span');
-                span.className = KANJI_PATTERN.test(ch)
+                span.className = isSingleInlineKanji(ch)
                     ? 'expr-char kanji-inline'
                     : 'expr-char';
                 span.setAttribute('data-char-index', String(offset));
@@ -9210,6 +9210,48 @@ function wrapExpressionInlineKanji(container) {
             node.replaceWith(frag);
         }
     });
+}
+
+// Contiguous complex-shaping runs (Arabic excluding punctuation U+060C/061B/061F,
+// Devanagari excluding danda U+0964/0965, other Brahmic/Indic, Tibetan, Thai,
+// Myanmar, Khmer U+1780..17FF excluding punctuation U+17D4..17DA, Vedic &
+// Devanagari Extended) stay inside a single `.expr-char` span so CoreText /
+// HarfBuzz / DirectWrite shape conjuncts and matras natively and keep the
+// shirorekha bar unbroken; splitting code points into separate spans turns
+// matras/halants into dotted circles (◌). Other scripts keep combining marks
+// and backward-attaching ZWNJ (U+200C) or ZWJ-joined sequences intact while
+// preserving per-character CJK cells. Kept below `wrapExpressionInlineKanji` so
+// test slices anchored at `function wrapExpressionInlineKanji(container) {`
+// include these helpers.
+const EXPRESSION_SHAPING_TOKEN_RE =
+    /[\u0600-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0963\u0966-\u109F\u1780-\u17D3\u17DB-\u17FF\u1CD0-\u1CFF\uA8E0-\uA8FF][\u0600-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0963\u0966-\u109F\u1780-\u17D3\u17DB-\u17FF\u1CD0-\u1CFF\uA8E0-\uA8FF\u200C\u200D\p{M}]*|[\s\S](?:\p{M}|\u200C|\u200D[\s\S])+/gu;
+const INLINE_KANJI_VS_RE = /^(?:[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}])+$/u;
+
+function isSingleInlineKanji(token) {
+    if (!token) return false;
+    const first = token.codePointAt(0);
+    const firstLen = first > 0xFFFF ? 2 : 1;
+    if (!KANJI_PATTERN.test(token.slice(0, firstLen))) return false;
+    return token.length === firstLen || INLINE_KANJI_VS_RE.test(token.slice(firstLen));
+}
+
+function segmentExpressionText(text) {
+    const out = [];
+    if (!text) return out;
+    EXPRESSION_SHAPING_TOKEN_RE.lastIndex = 0;
+    let last = 0;
+    let match;
+    while ((match = EXPRESSION_SHAPING_TOKEN_RE.exec(text)) !== null) {
+        if (match.index > last) {
+            for (const ch of text.slice(last, match.index)) out.push(ch);
+        }
+        out.push(match[0]);
+        last = match.index + match[0].length;
+    }
+    if (last < text.length) {
+        for (const ch of text.slice(last)) out.push(ch);
+    }
+    return out;
 }
 
 // 词头上的一次点击落在哪个字格上、该查什么。

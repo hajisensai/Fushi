@@ -126,7 +126,8 @@ abstract interface class CloudPool {
 
 /// Owner pools and coding sessions use the same placement policy. A desk
 /// always belongs to a coding session, never to an owner publishing CI
-/// status, even if a hand-written file omits its restrictions.
+/// status, even if a hand-written file says so. Whether it spares machines is
+/// for its config to say: a session has little else to run on (BUG-6992).
 typedef _CloudMode = ({String? desk, bool sparing, bool countForCi});
 
 _CloudMode _cloudMode(Map<Object?, Object?> json) {
@@ -143,7 +144,7 @@ _CloudMode _cloudMode(Map<Object?, Object?> json) {
   if (desk is! String || !kCloudDesk.hasMatch(desk)) {
     throw DistConfigError('"desk" is not one of tool/cloud_session\'s');
   }
-  return (desk: desk, sparing: true, countForCi: false);
+  return (desk: desk, sparing: sparing, countForCi: false);
 }
 
 class SchedCloudConfig implements CloudPool {

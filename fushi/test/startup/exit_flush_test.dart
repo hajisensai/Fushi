@@ -57,6 +57,45 @@ void main() {
       expect(deferred, 1, reason: '一次性写只跑一次');
     });
 
+    test('track：写在登记前已经发起，flushAll 等它结束，结束即摘掉', () async {
+      int started = 0;
+      bool done = false;
+      Future<int> write() async {
+        started++;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        done = true;
+        return 7;
+      }
+
+      final Future<int> result = ExitFlushRegistry.instance.track(write());
+      expect(started, 1, reason: '当场写，不推迟到退出');
+      await ExitFlushRegistry.instance.flushAll();
+      expect(done, isTrue, reason: '退出路径必须等在途写');
+      expect(await result, 7);
+      expect(ExitFlushRegistry.instance.inFlightCount, 0);
+      await ExitFlushRegistry.instance.flushAll();
+      expect(started, 1, reason: '退出不重放');
+    });
+
+    test('track：写失败归发起方，退出照常；卡死的写有时限', () async {
+      final Future<void> failing = ExitFlushRegistry.instance.track<void>(
+        Future<void>.error(StateError('boom')),
+      );
+      final Future<void> check = expectLater(failing, throwsStateError);
+      await ExitFlushRegistry.instance.flushAll();
+      await check;
+
+      ExitFlushRegistry.instance.track(Completer<void>().future);
+      final Stopwatch sw = Stopwatch()..start();
+      await ExitFlushRegistry.instance.flushAll();
+      expect(
+        sw.elapsed,
+        lessThan(
+          ExitFlushRegistry.perCallbackTimeout + const Duration(seconds: 1),
+        ),
+      );
+    });
+
     test('flushAll awaits every registered callback', () async {
       bool a = false;
       bool b = false;

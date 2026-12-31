@@ -289,6 +289,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       contentLanguage: _session.contentLanguage,
       verticalTextOrientation:
           ReaderFushiSource.readerSettings?.verticalTextOrientation ?? 'mixed',
+      verticalCornerQuotes:
+          ReaderFushiSource.instance.readerVerticalCornerQuotes,
       keyBridgeScript: webViewKeyBridgeScript(
         handlerName: 'onLyricsKey',
         keys: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
@@ -908,10 +910,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     );
   }
 
-  /// 动画里按 Esc：查词弹窗先关，再退出动画（与 [resolveReaderBackStep] 同序）。
+  /// 动画里按 Esc：查词弹窗先逐层关，再退出动画（与 [resolveReaderBackStep] 同序）。
   void _backOutOfLyricsVisualizer() {
     if (isDictionaryShown) {
-      clearDictionaryResult();
+      _caretDismissTopPopup();
     } else {
       _closeLyricsVisualizer();
     }

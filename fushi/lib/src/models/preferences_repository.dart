@@ -7542,11 +7542,23 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Google Lens 整卷 OCR 的识别语言（本地书/无源语言时的兜底）。在线阅读的
-  /// Lens OCR 优先用源自身声明的语言，本偏好只在源语言未知时回退。存主子标签
-  /// （`ja`/`en`/`zh`…），进请求前统一过 normalizeLensLanguage。
+  /// 用户在「漫画 OCR 语言」偏好里显式写下的值；未显式设置时为空串。
+  String get explicitMangaOcrLensLanguage =>
+      prefOf<String>('manga_ocr_lens_language', '').trim();
+
+  /// 不针对具体一本书时的漫画 OCR 语言（系统 OCR / Google Lens）：显式设置的
+  /// `manga_ocr_lens_language` → `'ja'`。
   String get mangaOcrLensLanguage =>
-      prefOf<String>('manga_ocr_lens_language', 'ja');
+      mangaOcrRecognitionLanguage(mangaOcrLanguageFor());
+
+  /// 针对具体一本书 / 源的漫画 OCR 语言，只回有依据的（[evidencedMangaOcrLanguage]）：
+  /// 显式设置的 `manga_ocr_lens_language` → [bookLanguage] → null。识别器要的具体语言
+  /// 由使用处经 [mangaOcrRecognitionLanguage] 回落。
+  String? mangaOcrLanguageFor({String? bookLanguage}) =>
+      evidencedMangaOcrLanguage(
+        explicitOcrLanguage: explicitMangaOcrLensLanguage,
+        bookLanguage: bookLanguage,
+      );
 
   Future<void> setMangaOcrLensLanguage(String value) async {
     await setPref('manga_ocr_lens_language', value);

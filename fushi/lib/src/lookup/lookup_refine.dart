@@ -29,11 +29,11 @@ typedef LookupRefineTokenizer =
 /// 单个查询词最多拆出的词块数：漫画 / PDF OCR 偶尔框进整行，块太多就成了一堵墙。
 const int kLookupRefineMaxChips = 24;
 
-/// 「一个词」的字符：字母（含 CJK、长音符、々）、数字、组合附加符；英文里夹在两个
-/// 字母之间的撇号 / 连字符（`don't`、`well-known`）算词内。其余（空白、标点、符号）
-/// 都是分隔。
+/// 「一个词」的字符：字母（含 CJK、长音符、々）、数字、组合附加符；词内撇号 / 连字符
+/// （`don't`、`well-known`）与天城文词内零宽连接/非连接符（`U+200C` / `U+200D`，如
+/// `कम्‍पनी`）只在两侧都是词字符时算词内。其余（空白、标点、符号）都是分隔。
 final RegExp _refineRunRegExp = RegExp(
-  r"[\p{L}\p{N}\p{M}]+(?:['’\-][\p{L}\p{N}\p{M}]+)*",
+  r"[\p{L}\p{N}\p{M}]+(?:['’\-\u200C\u200D][\p{L}\p{N}\p{M}]+)*",
   unicode: true,
 );
 

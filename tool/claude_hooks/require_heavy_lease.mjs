@@ -14,7 +14,7 @@ import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from '
 import { projectCommand, reviewProjects, withProjectNotices } from './heavy_projects.mjs';
 import { commandsIn, programWords } from './shell_inner.mjs';
 import { baseName, commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
-import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
+import { SUBAGENT_FOREGROUND_TIMEOUT_MS, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
 
@@ -420,20 +420,19 @@ export function findBareHeavyCommand(command, cwd) {
 }
 
 /** [command] with its bare heavy runs going through the scheduler, or null when it has none. */
-export function rerouted(command, { waitMaxMin, runner = RUNNER, cwd, session = false, powershell = false } = {}) {
-  return wrapRuns(command, bareHeavyRuns(command, cwd, session, powershell), runner, waitMaxMin);
+export function rerouted(command, { runner = RUNNER, cwd, session = false, powershell = false } = {}) {
+  return wrapRuns(command, bareHeavyRuns(command, cwd, session, powershell), runner);
 }
 
-function wrapRuns(command, runs, runner, waitMaxMin, local) {
+function wrapRuns(command, runs, runner, local) {
   if (runs.length === 0) return null;
-  const wait = waitMaxMin === undefined ? '' : ` --wait-max-min=${waitMaxMin}`;
   let out = command;
   for (let i = runs.length - 1; i >= 0; i--) {
     const { at, envOnly, quote } = runs[i];
     const pin = local?.has(i) ? ' --project-local' : '';
     // Inside the text of an inner shell: no quotes (cmd.exe knows but one kind), unless the runner's path needs some.
     const q = quote === '' ? '"' : /^[\w./:@+-]+$/.test(runner) ? '' : quote === '"' ? "'" : '"';
-    out = `${out.slice(0, at)}node ${q}${runner}${q}${envOnly ? ' --session-env' : wait + pin} ${out.slice(at)}`;
+    out = `${out.slice(0, at)}node ${q}${runner}${q}${envOnly ? ' --session-env' : pin} ${out.slice(at)}`;
   }
   return out;
 }
@@ -489,8 +488,7 @@ export function answer(payload, { codex = false, env = {}, inspect } = {}) {
   if (bareScript !== null) return refuse(bareScript);
   if (!runs.length) return null;
   const review = inspect?.(runs, effective);
-  const command = wrapRuns(input.command, runs, RUNNER,
-    subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined, review?.local);
+  const command = wrapRuns(input.command, runs, RUNNER, review?.local);
   return withProjectNotices(rewrite(payload, codex, subagent, command), review?.notices, RUNNER, subagent);
 }
 

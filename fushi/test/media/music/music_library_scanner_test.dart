@@ -15,7 +15,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_format_badge.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_library_scanner.dart';
-import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';

@@ -38,6 +38,74 @@ int main() {
     assert(JoinOcrWords({L"\U00020BB7", L"野家"}) == L"\U00020BB7野家");
     // 全角标点也是非 ASCII：「。」与下一句直接相连。
     assert(JoinOcrWords({L"です。", L"次"}) == L"です。次");
+    // 中日文共用标点（… ‥ — ― ※ “” ‘’）：与 CJK 无缝相连。
+    assert(JoinOcrWords({L"あの…", L"実は"}) == L"あの…実は");
+    assert(JoinOcrWords({L"あの", L"…", L"実は"}) == L"あの…実は");
+    assert(JoinOcrWords({L"だって", L"―", L"―"}) == L"だって――");
+    assert(JoinOcrWords({L"それ", L"—", L"これ"}) == L"それ—これ");
+    assert(JoinOcrWords({L"だって", L"‥", L"ね"}) == L"だって‥ね");
+    assert(JoinOcrWords({L"※", L"注意"}) == L"※注意");
+    assert(JoinOcrWords({L"“", L"你好", L"”"}) == L"“你好”");
+    assert(JoinOcrWords({L"‘", L"中文", L"’"}) == L"‘中文’");
+    assert(JoinOcrWords({L"￥", L"千"}) == L"￥千");
+    // 中日文行里的其他符号同样直连：判据是「有没有用空格分词的文字」，不是符号白名单。
+    assert(JoinOcrWords({L"哈利", L"·"}) == L"哈利·");
+    assert(JoinOcrWords({L"·", L"波特"}) == L"·波特");
+    assert(JoinOcrWords({L"哈利", L"·", L"波特"}) == L"哈利·波特");
+    assert(JoinOcrWords({L"よ", L"♪"}) == L"よ♪");
+    assert(JoinOcrWords({L"★", L"新"}) == L"★新");
+    assert(JoinOcrWords({L"①", L"次"}) == L"①次");
+    assert(JoinOcrWords({L"→", L"右"}) == L"→右");
+    assert(JoinOcrWords({L"×", L"印"}) == L"×印");
+    assert(JoinOcrWords({L"第", L"Ⅱ"}) == L"第Ⅱ");
+    assert(JoinOcrWords({L"○", L"学"}) == L"○学");
+    assert(JoinOcrWords({L"♥", L"好"}) == L"♥好");
+    // 两个符号相接：没有贴着用空格分词的文字就直连。
+    assert(JoinOcrWords({L"よ", L"♪", L"♪"}) == L"よ♪♪");
+    assert(JoinOcrWords({L"★", L"★"}) == L"★★");
+    assert(JoinOcrWords({L"“你好”", L"“世界”"}) == L"“你好”“世界”");
+    // 同样的符号挨着用空格分词的文字（含非 ASCII）时留空格，与挨着 ASCII 时一致。
+    assert(JoinOcrWords({L"★", L"new"}) == L"★ new");
+    assert(JoinOcrWords({L"café", L"★"}) == L"café ★");
+    assert(JoinOcrWords({L"→", L"दुनिया"}) == L"→ दुनिया");
+    assert(JoinOcrWords({L"Привет", L"—", L"мир"}) == L"Привет — мир");
+    // NFD 重音以组合附加符结尾，仍是拉丁词。
+    assert(JoinOcrWords({L"cafe\u0301", L"★"}) == L"cafe\u0301 ★");
+    // 引号里是英文、后面接中日文：符号紧邻中日文，直连（与旧规则一致）。
+    assert(JoinOcrWords({L"“Hello”", L"です"}) == L"“Hello”です");
+    // 谚文 / 阿拉伯 / 希伯来 / 希腊与中日文交界留空格。
+    assert(JoinOcrWords({L"한국어", L"の", L"勉強"}) == L"한국어 の勉強");
+    assert(JoinOcrWords({L"سلام", L"世界"}) == L"سلام 世界");
+    assert(JoinOcrWords({L"שלום", L"עולם"}) == L"שלום עולם");
+    assert(JoinOcrWords({L"γειά", L"σου"}) == L"γειά σου");
+    // 泰文不用空格分词，逐词拆开的行拼回去不插空格。
+    assert(JoinOcrWords({L"สวัสดี", L"ครับ"}) == L"สวัสดีครับ");
+    // 同批标点在拉丁 / 天城文词界仍保留空格，不粘词。
+    assert(JoinOcrWords({L"Wait…", L"what"}) == L"Wait… what");
+    assert(JoinOcrWords({L"“Hello”", L"world"}) == L"“Hello” world");
+    assert(JoinOcrWords({L"“Hello”", L"“world”"}) == L"“Hello” “world”");
+    assert(JoinOcrWords({L"है…", L"तुम"}) == L"है… तुम");
+    // 半角谚文（U+FFA0..U+FFDC）不是无空格分词脚本，词间保留空格。
+    assert(JoinOcrWords({L"\uFFA1", L"\uFFA2"}) == L"\uFFA1 \uFFA2");
+    // 非 ASCII 的空格分词脚本（天城文 / 谚文 / 西里尔 / 带重音拉丁）词间必须留空格，
+    // 不能把「>= 0x80」一律当成中日文粘在一起。
+    assert(JoinOcrWords({L"नमस्ते", L"दुनिया"}) == L"नमस्ते दुनिया");
+    assert(JoinOcrWords({L"भारत", L"महान", L"है।"}) == L"भारत महान है।");
+    assert(JoinOcrWords({L"한국어", L"공부"}) == L"한국어 공부");
+    assert(JoinOcrWords({L"Привет", L"мир"}) == L"Привет мир");
+    assert(JoinOcrWords({L"café", L"au", L"lait"}) == L"café au lait");
+    // 天城文词起点（UTF-16 码元 / wchar_t 下标）：插进去的空格计入下一词起点。
+    {
+      std::vector<int> offsets;
+      const std::wstring joined =
+          JoinOcrWordsWithOffsets({L"नमस्ते", L"दुनिया"}, &offsets);
+      assert(joined == L"नमस्ते दुनिया");
+      assert(offsets.size() == 2);
+      assert(offsets[0] == 0);
+      assert(offsets[1] == static_cast<int>(std::wstring(L"नमस्ते").size()) + 1);
+      assert(joined.compare(offsets[1], std::wstring(L"दुनिया").size(),
+                            L"दुनिया") == 0);
+    }
     // 词起点（BUG-4367）：插进去的空格不算进下一个词；空词记 -1。
     {
       std::vector<int> offsets;
@@ -74,15 +142,26 @@ int main() {
                                             L"ja"};
     assert(PrimarySubtag(L"zh-Hans-CN") == L"zh");
     assert(PrimarySubtag(L"JA_jp") == L"ja");
+    assert(PrimarySubtag(L"  hi-IN \t") == L"hi");
+    assert(PrimarySubtag(L"   ") == L"");
+    assert(PrimarySubtag(L"-hi") == L"");
     assert(PickRecognizerLanguage(tags, L"ja") == 3);   // 完全匹配优先
     assert(PickRecognizerLanguage(tags, L"JA-jp") == 2);
     assert(PickRecognizerLanguage(tags, L"zh") == 1);
     assert(PickRecognizerLanguage(tags, L"en") == 0);
     assert(PickRecognizerLanguage(tags, L"ko") == -1);  // LANGUAGE_UNAVAILABLE
     assert(PickRecognizerLanguage(tags, L"") == -1);
+    assert(PickRecognizerLanguage(tags, L"   ") == -1);
+    assert(PickRecognizerLanguage(tags, L"-hi") == -1);
     assert(PickRecognizerLanguage({}, L"ja") == -1);
     // 只有 ja-JP 也能认 `ja`。
     assert(PickRecognizerLanguage({L"en-US", L"ja-JP"}, L"ja") == 1);
+    // 印地语：装了 hi-IN 时 hi / hi-IN / hi_IN / 带空白都能命中；没装时回 -1（LANGUAGE_UNAVAILABLE）。
+    assert(PickRecognizerLanguage({L"en-US", L"hi-IN"}, L"hi") == 1);
+    assert(PickRecognizerLanguage({L"en-US", L"hi-IN"}, L"HI-in") == 1);
+    assert(PickRecognizerLanguage({L"en-US", L"hi-IN"}, L"hi_IN") == 1);
+    assert(PickRecognizerLanguage({L"en-US", L"hi-IN"}, L"  hi-IN  ") == 1);
+    assert(PickRecognizerLanguage({L"en-US", L"ja-JP"}, L"hi") == -1);
   }
 
   // ── OCR 最大边长 ─────────────────────────────────────────────────────

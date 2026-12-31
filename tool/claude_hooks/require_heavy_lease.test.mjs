@@ -127,7 +127,6 @@ test('a bare run is rerouted in place; the rest of the line stays as typed', () 
     assert.equal(rerouted(from, { runner }), to);
     assert.equal(rerouted(to, { runner }), null, `twice: ${to}`);
   }
-  assert.equal(rerouted('cargo test', { runner, waitMaxMin: 10 }), `${n} --wait-max-min=10 cargo test`);
 });
 
 test('the answer replaces only the command; a clash with another rewriting hook is refused with the command', () => {
@@ -138,7 +137,7 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   assert.equal(main.updatedInput.description, 'd');
   assert.match(main.updatedInput.command, /^node ".*\/heavy_exec\.mjs" flutter test a_test\.dart$/);
   const agent = { tool_name: 'Bash', cwd: 'D:/x', agent_id: 'a1', tool_input: input };
-  assert.match(answer(agent).hookSpecificOutput.updatedInput.command, /heavy_exec\.mjs" --wait-max-min=10 flutter/);
+  assert.match(answer(agent).hookSpecificOutput.updatedInput.command, /heavy_exec\.mjs" flutter/, 'a subagent queues like anyone else (BUG-6994)');
   for (const clash of [
     { ...agent, tool_input: { ...input, timeout: 600000 } },
     { ...agent, tool_input: { command: 'dart tool/heavy.dart -- true; flutter test a_test.dart' } },
@@ -154,13 +153,13 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   assert.equal(answer({ tool_name: 'Read', tool_input: { command: 'flutter test' } }), null);
 });
 
-test("a subagent's heavy.dart by a path in a variable keeps its wait limit, which the other hook gives", () => {
+test("a subagent's heavy.dart run is left as it is: no wait limit (BUG-6994)", () => {
   for (const command of [
-    'dart "$W/tool/heavy.dart" -- dart test', 'dart $W/fushi/tool/heavy.dart -- flutter test', 'cd "$W" && dart ${R}/heavy.dart -- dart test',
+    'dart "$W/tool/heavy.dart" -- dart test', 'cd fushi && dart tool/heavy.dart -- flutter test',
   ]) {
     const payload = { tool_name: 'Bash', cwd: '/x', agent_id: 'a1', tool_input: { command } };
     assert.equal(answer(payload), null, command);
-    assert.equal(slicedToolInput(payload).command, command.replace(/(heavy\.dart"?)/, '$1 --wait-max-min=10'));
+    assert.equal(slicedToolInput(payload), null, command);
   }
 });
 

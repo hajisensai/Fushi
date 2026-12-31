@@ -81,6 +81,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 词典翻阅的分类条：代码里写死的几类专门辞书（漢和 / 古語 / 発音 / 文法 …）的书名判据。
   'lib/src/pages/implementations/dict_browse/dict_browse_group.dart#DictBrowseGroups._kinds':
       'static dictionary category id',
+  // 有声书增量包：键是「书 + 收端已有哪些文件」的 SHA-256，同样的请求永远同一个值，重启后
+  // 也不会指到别的包上。
+  '../packages/fushi_engine/lib/sync/audiobook_partial_package.dart#AudiobookPartialPlans._plans':
+      'SHA-256 of the book identity and the requested file list',
+  '../packages/fushi_engine/lib/sync/audiobook_partial_package.dart#_known':
+      'absolute file path',
   // 归档前批量解析真实路径的结果：键是调用方给的磁盘路径归一后的文本（platformPathKey）。
   '../packages/fushi_engine/lib/storage/real_path_resolver.dart#RealPathResolver._identities':
       'normalized absolute file path (platformPathKey)',
@@ -218,7 +224,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'spine section number of the book, from the persisted cast line keys',
   'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart#LyricVisualizerAiThemeController._untraced':
       'persistent track uid (database)',
-  'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
+  '../packages/fushi_engine/lib/media/music/metadata/music_video_auto_match.dart#EngineMusicVideoAutoMatcher._finished':
       'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
       'artist uid derived from the artist name (same on every device)',
@@ -358,9 +364,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'Kavita chapter key (remote)',
   'lib/src/media/kavita/kavita_open_books.dart#KavitaOpenBooks._books':
       'persistent book key',
-  'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._mvPrints':
+  '../packages/fushi_engine/lib/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._mvPrints':
       'media file path',
-  'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._songPrints':
+  '../packages/fushi_engine/lib/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._songPrints':
       'media file path',
   'lib/src/media/links/work_graph_store.dart#WorkGraphSnapshot._seriesById':
       'series primary key (database)',

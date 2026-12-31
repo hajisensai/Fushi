@@ -21,11 +21,11 @@ window.fushiSelection = {
     formImposterSource: null,
     formImposterSig: '',
     formImposterUnlisten: null,
-    scanDelimiters: '。、！？…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›',
+    scanDelimiters: '。、！？…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›।॥',
     // BUG-2196：换行不是句子边界（HTML 里它只是空白）。与
     // reader_selection_scripts.dart 的同名表保持一致。
-    sentenceDelimiters: '。！？.!?',
-    trailingSentenceChars: '。、！？…‥」』）)】〉》〕｝}］]',
+    sentenceDelimiters: '。！？.!?।॥',
+    trailingSentenceChars: '。、！？…‥」』）)】〉》〕｝}］]।॥',
     brackets: {'「':'」', '『': '』', '（':'）', '(':')', '【':'】', '〈':'〉', '《':'》', '〔':'〕', '｛':'｝', '{':'}', '［':'］', '[':']'},
 
     isCodePointJapanese(codePoint) {
@@ -125,7 +125,7 @@ window.fushiSelection = {
     // ASCII 还原规则与 ASCII 条目键——U+2019 没有 NFKC 兼容分解，折不掉。
     //     闭环 e2e：native/fushidicts/tests/en_apostrophe_lookup_test.cpp
     intraWordApostrophePattern: /['‘’ʼ]/,
-    spaceDelimitedLetterPattern: /[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0370-\u03FF\u0400-\u052F\u0531-\u0556\u0561-\u0587\u05D0-\u05EA\u05EF-\u05F2\u0620-\u063F\u0641-\u064A\u066E\u066F\u0671-\u06D3\u06D5\u06EE\u06EF\u06FA-\u06FC\u06FF\u0750-\u077F\u08A0-\u08BD\u10A0-\u10C5\u10D0-\u10FA\u1E00-\u1EFF\u1F00-\u1FFF]/,
+    spaceDelimitedLetterPattern: /[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0370-\u03FF\u0400-\u052F\u0531-\u0556\u0561-\u0587\u05D0-\u05EA\u05EF-\u05F2\u0620-\u063F\u0641-\u064A\u066E\u066F\u0671-\u06D3\u06D5\u06EE\u06EF\u06FA-\u06FC\u06FF\u0750-\u077F\u08A0-\u08BD\u0900-\u0963\u0971-\u097F\u10A0-\u10C5\u10D0-\u10FA\u1CD0-\u1CD2\u1CD4-\u1CFA\u1E00-\u1EFF\u1F00-\u1FFF\uA8E0-\uA8F7\uA8FD-\uA8FF]/,
     isSpaceDelimitedLetter(char) {
         return char !== undefined && this.spaceDelimitedLetterPattern.test(char);
     },

@@ -365,6 +365,7 @@ class _Importer {
           file: File(path),
           title: effectiveTitle,
           language: BookLanguageEvidence.none,
+          split: await textBookSplitFor(db, effectiveTitle),
           author: author,
         );
         return _one(
