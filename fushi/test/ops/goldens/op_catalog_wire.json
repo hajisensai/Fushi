@@ -454,6 +454,9 @@
     "POST /api/admin/srs/duplicates/merge",
     "POST /api/admin/srs/duplicates/dismiss",
     "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/trash",
+    "POST /api/admin/srs/trash/restore",
+    "POST /api/admin/srs/trash/purge",
     "GET /api/admin/srs/lookup/exposures",
     "GET /api/admin/srs/deck-order",
     "POST /api/admin/srs/deck-order",
@@ -20573,6 +20576,136 @@
           "deck": {
             "type": "string",
             "description": "Only this deck subtree (deck id or full name)."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "srs.trash.list": {
+      "describe": {
+        "id": "srs.trash.list",
+        "summary": "List deleted notes that can still be restored: id, label, deck, deletion time, and until when the pictures and audio only they use are kept. The text itself does not expire.",
+        "method": "GET",
+        "path": "/api/admin/srs/trash",
+        "risk": "read",
+        "params": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "How many to return, most recently deleted first. Default 50, at most 500."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "How many to skip. Default 0."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "How many to return, most recently deleted first. Default 50, at most 500."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "How many to skip. Default 0."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "srs.trash.purge": {
+      "describe": {
+        "id": "srs.trash.purge",
+        "summary": "Erase deleted notes for good on every synced device. Supply all=true or notes. Only notes in the list are erased; delete a note first. Past reviews stay in the statistics. Cannot be undone.",
+        "method": "POST",
+        "path": "/api/admin/srs/trash/purge",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          {
+            "name": "notes",
+            "type": "stringList",
+            "description": "Ids of deleted notes, from the list. Omit all."
+          },
+          {
+            "name": "keptLibraries",
+            "type": "boolean",
+            "description": "Also erase them from the old libraries kept by a safe rebuild. Otherwise the result says how many of those still hold the text."
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed erasing these notes for good.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          "notes": {
+            "type": "array",
+            "description": "Ids of deleted notes, from the list. Omit all.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keptLibraries": {
+            "type": "boolean",
+            "description": "Also erase them from the old libraries kept by a safe rebuild. Otherwise the result says how many of those still hold the text."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "srs.trash.restore": {
+      "describe": {
+        "id": "srs.trash.restore",
+        "summary": "Restore deleted notes with their cards and review history. Supply all=true or notes. Notes that are not in the list are skipped. Undo deletes them again.",
+        "method": "POST",
+        "path": "/api/admin/srs/trash/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          {
+            "name": "notes",
+            "type": "stringList",
+            "description": "Ids of deleted notes, from the list. Omit all."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          "notes": {
+            "type": "array",
+            "description": "Ids of deleted notes, from the list. Omit all.",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": []
