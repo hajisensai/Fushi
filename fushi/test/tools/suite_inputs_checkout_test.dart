@@ -2,13 +2,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show CollectionElement, Expression, ListLiteral;
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_result_cache.dart' show heavyWorkingTree;
 import '../../tool/test_flow/suite_assets.dart';
 import '../../tool/test_flow/suite_inputs.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource, variableInitializerIn;
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/flutter_bundle_producer.dart';
 
 /// The rules of suite_inputs.dart that say again what somebody else decides
@@ -160,10 +161,9 @@ void main() {
   });
 
   test('strings.g.dart: what gen_i18n.dart hashes', () {
-    final Expression files = variableInitializerIn(
-      DartSource.library('tool/gen_i18n.dart').body('inputsHash'),
-      'files',
-    );
+    final Expression files = DartSource.file(
+      'tool/gen_i18n.dart',
+    ).initializer('files');
     // Only the shared list, the source tree, and the graph of --entry, which
     // no test runs with.
     expect(
