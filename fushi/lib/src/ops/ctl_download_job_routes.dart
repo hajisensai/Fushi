@@ -39,6 +39,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/discovery/direct_link_download.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_downloads.dart';
 import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/ctl_download_support.dart';
@@ -130,23 +131,15 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   @override
   Future<Map<String, Object?>> capability() => _pipeline.capability();
 
-  /// 上锁（未解锁）作品的下载照列、照样能管，只遮掉是哪部：任务归进了上锁的合集，或标题就是
-  /// 上锁作品的。
+  /// 上锁（未解锁）作品的下载照列、照样能管，只遮掉是哪部（[CtlLockedDownloads]）。
   Future<Map<String, Object?> Function(Map<String, Object?> wire)>
   _mask() async {
-    final CtlLockedWorks locked = await CtlLockedWorks.load(_appModel.database);
-    if (!locked.visibility.hidesAnything) {
-      return (Map<String, Object?> wire) => wire;
-    }
-    final Set<String> hidden = <String>{
-      for (final VideoDownloadJobRow row in await _pipeline.host.listJobs())
-        if (row.collectionId case final int id
-            when locked.visibility.hidesCollection(id))
-          row.jobId,
-    };
-    return (Map<String, Object?> wire) => locked.row(
+    final CtlLockedDownloads locked = await CtlLockedDownloads.load(
+      _appModel.database,
+    );
+    return (Map<String, Object?> wire) => locked.works.row(
       wire,
-      hidden: hidden.contains(wire['jobId']),
+      hidden: locked.hidesJob('${wire['jobId']}'),
       keep: const <String>{'mediaKind'},
     );
   }
