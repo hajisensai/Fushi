@@ -651,6 +651,9 @@ SchedRunning _projectedRun(
   estMs: p.estMs,
   light: p.light,
   guest: job.kind == SchedJobKind.guest,
+  threads: p.node == kSchedLocalNode && (job.compile?.waits ?? false)
+      ? job.threads
+      : 0,
   worktreeExclusive: p.node == kSchedLocalNode
       ? schedWorktreeHeld(
           job.worktreeExclusive,
@@ -719,8 +722,8 @@ class _CloudLoad {
   int count = 0;
 }
 
-/// Native and guest jobs take any available place immediately, never waiting
-/// for a machine to arrive. Only what will still queue after this round can
+/// Native and guest jobs take any available place, never waiting for a machine
+/// to arrive. Only what will still queue after this round can
 /// use a new machine (BUG-6881). Use placement itself for the order, memory,
 /// worktree and guest limit; count the places taken against the remaining work.
 SchedCloudDemand schedCloudDemand(
@@ -1856,6 +1859,7 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
   readyUs: schedExpectedReadyUs(r, nowUs),
   worktreeExclusive: r.worktreeExclusive,
   guest: r.guest,
+  threads: r.threads,
 );
 
 /// From when on each slot of [node] that [jobs]' work can really have works on
@@ -2014,7 +2018,7 @@ String? _scopeBar(SchedJob job, SchedNode node) {
 /// (SchedJob.memShortWhy) only makes the node unavailable to that job for
 /// a while.
 String? _memoryLimitBar(SchedJob job, SchedNode node) {
-  if (_startsAtOnce(job, node)) return null;
+  if (_takesNoPlace(job, node)) return null;
   final int? budget = node.memBudgetMb;
   if (budget == null) return null;
   final int need = job.memMbOn(node);
@@ -2210,6 +2214,7 @@ class _Run {
     required this.worktreeExclusive,
     this.readyUs,
     this.guest = false,
+    this.threads = 0,
   });
 
   /// Of a guest job ([SchedNode.guestMost]).
@@ -2224,8 +2229,11 @@ class _Run {
   final int endUs;
   final SchedWorktree? worktreeExclusive;
 
+  /// Its own compiler threads ([SchedRunning.threads]).
+  final int threads;
+
   /// Native work here, in no slot or lane of the scheduler's
-  /// ([_startsAtOnce]).
+  /// ([_takesNoPlace]).
   bool get atOnce => light && slot >= kNativeSlotBase;
 
   /// When its slot is ready, while it is getting there: its units are still
@@ -2233,12 +2241,94 @@ class _Run {
   final int? readyUs;
 }
 
-/// Native work on this machine never waits: compiles were always free to run
-/// side by side and stay so. The scheduler knows of them -- what they book
-/// counts against what queues ([_slotBar]), they are in --status, and they
-/// end with their caller -- but it is no gate for them.
-bool _startsAtOnce(SchedJob job, SchedNode node) =>
+/// Native work on this machine takes no slot and no lane: its caller may hold
+/// one, or its checkout's worktree lock, and wait for it. What it books counts
+/// against what queues ([_slotBar]); it itself waits for a compiler thread
+/// ([_compileBar]).
+bool _takesNoPlace(SchedJob job, SchedNode node) =>
     node.local && job.kind == SchedJobKind.native;
+
+/// Why [job] may not begin to compile on [node] yet, next to [runs]; null: it
+/// may. This is the whole of what a compile waits for, and all of it is other
+/// compiles: with none running it starts, whatever its memory and whoever has
+/// the threads. They wait for nothing in turn (HeavyCompile.waits), so each
+/// of them ends, and whoever waits here goes on -- also one whose caller holds
+/// a slot, the memory, a library's key or a worktree that others wait for.
+({SchedWaitKind kind, String why})? _compileBar(
+  SchedJob job,
+  SchedNode node,
+  List<_Run> runs,
+  int reservedMb,
+) {
+  final int? threads = node.compileThreads;
+  if (threads == null || !(job.compile?.waits ?? false)) return null;
+  int booked = 0;
+  int own = 0;
+  for (final _Run r in runs) {
+    if (r.node != node.name) continue;
+    booked += r.memMb;
+    own += r.threads;
+  }
+  if (own == 0) return null;
+  final int free = threads - own - node.compileOthers;
+  if (free < math.min(job.threads, threads)) {
+    return (
+      kind: SchedWaitKind.slots,
+      why: free <= 0
+          ? 'all $threads compiler threads of this machine busy'
+          : '$free of $threads compiler threads of this machine free, it '
+                'needs ${job.threads}',
+    );
+  }
+  final int need = job.bookMbOn(node);
+  if (need > 0 &&
+      !schedBudgetFits(
+        node,
+        bookedMb: booked,
+        needMb: need,
+        reservedMb: reservedMb,
+      )) {
+    return (
+      kind: SchedWaitKind.memory,
+      why:
+          '${booked + node.foreignBookedMb}/${node.memRoomOrBudgetMb} MB '
+          'booked, one more compile needs $need MB',
+    );
+  }
+  return null;
+}
+
+/// The fewest compiler threads that, once free on this machine, let a waiting
+/// compile of [world] begin; 0: none waits for threads alone. One that also
+/// lacks its memory is left out: taking threads from what runs would not
+/// start it ([_compileBar]).
+int schedCompileNeed(SchedWorld world) {
+  final SchedNode? node = world.nodes
+      .where((SchedNode n) => n.local)
+      .firstOrNull;
+  if (node == null) return 0;
+  int booked = 0;
+  bool compiles = false;
+  for (final SchedRunning r in world.running) {
+    if (r.node != node.name) continue;
+    booked += r.memMb;
+    compiles = compiles || r.threads > 0;
+  }
+  int least = 0;
+  for (final SchedJob j in world.jobs) {
+    if (!j.localAllowed || j.pending.isEmpty || !(j.compile?.waits ?? false)) {
+      continue;
+    }
+    final int mb = j.bookMbOn(node);
+    if (compiles &&
+        mb > 0 &&
+        !schedBudgetFits(node, bookedMb: booked, needMb: mb)) {
+      continue;
+    }
+    if (least == 0 || j.threads < least) least = j.threads;
+  }
+  return least;
+}
 
 /// A free slot a job may take.
 typedef _Slot = ({int slot, bool light});
@@ -2263,7 +2353,9 @@ typedef _Starts = ({_JobState job, bool light});
   List<_Run> runs,
   int reservedMb,
 ) {
-  if (_startsAtOnce(job, node)) return null;
+  if (_takesNoPlace(job, node)) {
+    return _compileBar(job, node, runs, reservedMb);
+  }
   final Set<int> regular = <int>{};
   final Set<int> lanes = <int>{};
   int booked = 0;
@@ -2370,7 +2462,7 @@ _Slot? _slotFor(
   for (final _Run r in runs) {
     if (r.node == node.name) (r.light ? lanes : regular).add(r.slot);
   }
-  if (_startsAtOnce(job, node)) {
+  if (_takesNoPlace(job, node)) {
     int i = kNativeSlotBase;
     while (lanes.contains(i) || node.foreignLanes.contains(i)) {
       i++;
@@ -2922,8 +3014,8 @@ class _Round {
   static List<bool> _lanesOf(SchedNode n) => <bool>[false, if (n.local) true];
 
   /// What runs on [node], of urgent work and of the others; not native work
-  /// here, which waits for nothing and which nothing holds back
-  /// ([_startsAtOnce]).
+  /// here, which has no place that others wait for
+  /// ([_takesNoPlace]).
   List<_Run> _urgentOn(SchedNode node) => <_Run>[
     for (final _Run r in runs)
       if (r.node == node.name && !r.atOnce && _urgentJobs.contains(r.job)) r,
@@ -3125,7 +3217,7 @@ class _Round {
     required bool light,
     required int estMs,
   }) {
-    if (s.job.quick || leads(s, node) || _startsAtOnce(s.job, node)) {
+    if (s.job.quick || leads(s, node) || _takesNoPlace(s.job, node)) {
       return true;
     }
     final Set<_JobState> waiting = <_JobState>{
@@ -3240,8 +3332,8 @@ class _Round {
     );
     final int sMb = s.job.bookMbOn(node);
     final bool sLight = s.job.light && _lanesFree(node, runs) > 0;
-    // What each part of what runs takes. Native work, which nothing waits for,
-    // may be there as long as any.
+    // What each part of what runs takes. Native work, in nobody's place, may be
+    // there as long as any.
     Set<_Taken> parts = <_Taken>{(mb: _nativeMbOn(node), slots: 0, lanes: 0)};
     for (final _Run o in runs) {
       if (o.node != node.name || o.atOnce) continue;
@@ -3459,7 +3551,7 @@ class _Round {
     _Choice? top;
     // A whole native suite goes to a cloud machine that would start it now,
     // whatever the price: compiling is what wears this machine down. None is
-    // waited for -- with none free it starts here at once ([_startsAtOnce]).
+    // waited for -- with none free it compiles here ([_compileBar]).
     // So does a guest repository's; that one may have to queue here, and goes
     // to the first cloud machine that is free meanwhile.
     final bool cloudNow =
@@ -3683,7 +3775,7 @@ class _Round {
       <(String, bool), ({List<_JobState> now, bool later})>{};
 
   /// Not assistance, which has what nobody else wants, nor native work here,
-  /// which waits for nothing. A light lane is an analyze's only, and one waits
+  /// which waits for no place. A light lane is an analyze's only, and one waits
   /// for a slot only while there is no lane for it: every one is taken, or will
   /// be by those of theirs that go before it. Two that waited when the one lane
   /// and the slots came free together were both taken for content with it, and
@@ -3691,7 +3783,7 @@ class _Round {
   bool _wants(_JobState o, SchedNode node, {required bool light}) {
     if (o.urgent ||
         o.job.assistHosted ||
-        _startsAtOnce(o.job, node) ||
+        _takesNoPlace(o.job, node) ||
         o.pending.isEmpty) {
       return false;
     }
@@ -3769,6 +3861,9 @@ class _Round {
               )
             : null,
         guest: s.job.kind == SchedJobKind.guest,
+        threads: c.node.local && (s.job.compile?.waits ?? false)
+            ? s.job.threads
+            : 0,
       ),
     );
     return SchedPlacement(

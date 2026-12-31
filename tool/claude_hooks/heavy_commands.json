@@ -10,10 +10,6 @@
         "test"
       ],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -25,10 +21,6 @@
         "test"
       ],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -41,10 +33,6 @@
         "analyze"
       ],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -56,10 +44,6 @@
         "tool/analyze.dart"
       ],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -72,10 +56,6 @@
         "build"
       ],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -87,10 +67,6 @@
       "kind": "build",
       "verbs": [],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -102,51 +78,20 @@
         "b",
         "bench",
         "build",
+        "c",
+        "check",
+        "clippy",
+        "doc",
+        "install",
         "ndk",
         "nextest",
+        "r",
+        "run",
+        "rustc",
         "t",
         "test"
       ],
       "firstArg": null,
-      "targetedVerbs": [
-        "nextest",
-        "t",
-        "test"
-      ],
-      "devVerbs": [
-        "b",
-        "build"
-      ],
-      "valueOptions": [
-        "--bench",
-        "--bin",
-        "--cargo-profile",
-        "--color",
-        "--config",
-        "--example",
-        "--exclude",
-        "--features",
-        "--format",
-        "--jobs",
-        "--manifest-path",
-        "--message-format",
-        "--package",
-        "--profile",
-        "--skip",
-        "--target",
-        "--target-dir",
-        "--test",
-        "--test-threads",
-        "-F",
-        "-Z",
-        "-j",
-        "-p"
-      ],
-      "releaseOptions": [
-        "--profile=release",
-        "--release",
-        "-r"
-      ],
       "targetedOptions": []
     },
     {
@@ -156,10 +101,6 @@
       "kind": "native",
       "verbs": [],
       "firstArg": "--build",
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": []
     },
     {
@@ -169,10 +110,6 @@
       "kind": "native",
       "verbs": [],
       "firstArg": null,
-      "targetedVerbs": [],
-      "devVerbs": [],
-      "valueOptions": [],
-      "releaseOptions": [],
       "targetedOptions": [
         "--help",
         "--show-only",

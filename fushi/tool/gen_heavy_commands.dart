@@ -58,10 +58,6 @@ String heavyCommandsTable() {
         ? (c.firstArg ?? '')
         : c.verbs.join(' / ');
     final List<String> alone = <String>[
-      if (c.devVerbs.isNotEmpty)
-        '${c.devVerbs.join(' / ')} 不带 ${c.releaseOptions.join(' / ')}',
-      if (c.targetedVerbs.isNotEmpty)
-        '${c.targetedVerbs.join(' / ')} 带名字过滤且不带 ${c.releaseOptions.first}',
       if (c.targetedOptions.isNotEmpty) '带 ${c.targetedOptions.first} 等定向参数',
     ];
     out.writeln(

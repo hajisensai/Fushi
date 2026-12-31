@@ -69,6 +69,11 @@ test('安装：hook 与放行各登记一次，原有设置不动', () => {
   assert.equal(once.hooks.PreToolUse.length, 1);
   const file = /node "(.*)"/.exec(once.hooks.PreToolUse[0].hooks[0].command)[1];
   assert.ok(existsSync(file), file);
+  // The red CI hook, from the seed; Codex has no such thing.
+  assert.equal(once.hooks.PostToolUse.length, 1);
+  const red = /node "(.*)"/.exec(once.hooks.PostToolUse[0].hooks[0].command)[1];
+  assert.ok(existsSync(red), red);
+  assert.equal(withSession({}, undefined, 'codex').hooks.PostToolUse, undefined);
 });
 
 test('配置：缺一项就说缺什么；分片不归它跑，活值得才叫机器', () => {
@@ -339,9 +344,18 @@ test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同�
     /must be shared or standalone/);
   assert.equal(run({ FUSHI_CLOUD_BOX: ENV.FUSHI_CLOUD_BOX }).FUSHI_SESSION_NOTE, undefined);
   assert.equal(read(descriptor).desk, desk);
+  // With nothing said, a session that can launch machines schedules them itself.
+  // Without the credentials it hands its jobs to the owner's scheduler.
+  const unset = run({ ...ENV, FUSHI_SESSION_SCHEDULER: '' });
+  assert.equal(unset.FUSHI_SESSION_PROVIDERS, 'claude');
+  assert.equal(unset.FUSHI_SESSION_NOTE, undefined);
+  assert.ok(existsSync(a) && !existsSync(descriptor));
+  const noToken = run({ ...ENV, FUSHI_SESSION_SCHEDULER: '', FUSHI_CLOUD_TOKEN: '' });
+  assert.equal(noToken.FUSHI_SESSION_PROVIDERS, 'shared');
+  assert.ok(!existsSync(a) && existsSync(descriptor));
   // The Fushi checkout's own scheduler runs its commands: one from before the
   // shared mode would find no machine at all.
-  const old = run({ ...ENV, FUSHI_SESSION_SCHEDULER: '' }, fushi, 'claude');
+  const old = run({ ...ENV, FUSHI_SESSION_SCHEDULER: 'shared' }, fushi, 'claude');
   assert.equal(old.FUSHI_SESSION_PROVIDERS, 'claude');
   assert.match(old.FUSHI_SESSION_NOTE, /too old/);
   assert.ok(existsSync(a) && !existsSync(descriptor));
@@ -553,18 +567,21 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   }).trim(), '0');
   mkdirSync(path.join(seed, 'fushi', 'tool', 'sched'), { recursive: true });
   writeFileSync(path.join(seed, 'fushi', 'tool', 'sched', 'sched_session_queue.dart'), '');
-  const relayed = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true' });
+  const alone = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true' });
+  assert.match(alone, /Cloud pools: claude\./, diagnostic());
+  assert.doesNotMatch(alone, /shared mode/);
+  const relayed = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: 'shared', CLAUDE_CODE_REMOTE: 'true' });
   assert.match(relayed, /Cloud pools: shared\./, diagnostic());
   assert.match(relayed, /Ignored in shared mode.*FUSHI_CLOUD_FIRE_URL/);
   assert.doesNotMatch(relayed, /secret-token|private-trigger/);
   // A mailbox that is not attached to the session is said in the session, with
   // what to do about it, and the same script picks it up once it is attached.
-  const unattached = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true',
+  const unattached = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: 'shared', CLAUDE_CODE_REMOTE: 'true',
     FUSHI_CLOUD_BOX: 'https://github.com/me/absent.git' });
   assert.match(unattached, /Cloud pools: none \(local only\)\./, diagnostic());
   assert.match(unattached, /shared mailbox me\/absent cannot be read/);
   assert.doesNotMatch(unattached, /secret-token|private-trigger/);
-  const again = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: '', CLAUDE_CODE_REMOTE: 'true' }, '');
+  const again = run('start.sh', 'claude', { ...ENV, FUSHI_SESSION_SCHEDULER: 'shared', CLAUDE_CODE_REMOTE: 'true' }, '');
   assert.match(again, /Cloud pools: shared\./, diagnostic());
   assert.doesNotMatch(again, /cannot be read/);
   rmSync(dart);
