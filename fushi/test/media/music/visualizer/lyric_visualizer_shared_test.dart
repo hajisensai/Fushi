@@ -1,5 +1,4 @@
-// tests-for-changes: fushi/lib/src/media/music/lyrics/visualizer/modes/*/*
-// tests-for-changes: fushi/lib/src/media/music/lyrics/visualizer/modes/*/**
+// tests-for-changes: fushi/lib/src/media/music/lyrics/visualizer/modes/**
 /// 框架共享能力：歌曲结构、渲染提示、词级分组、主题（按词着色 / 配色覆盖）、音频契约与回落。
 library;
 
