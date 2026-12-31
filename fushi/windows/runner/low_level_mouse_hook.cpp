@@ -26,7 +26,7 @@ constexpr UINT kThreadArm = WM_APP + 0x60;
 constexpr UINT kThreadDisarm = WM_APP + 0x61;
 constexpr UINT kThreadBarrier = WM_APP + 0x62;
 constexpr UINT kThreadReconcileAttached = WM_APP + 0x63;
-// BUG-6972 — 覆盖窗口左键 up 的延迟 release：WH_MOUSE_LL 回调在系统更新物理键态
+// BUG-7004 — 覆盖窗口左键 up 的延迟 release：WH_MOUSE_LL 回调在系统更新物理键态
 // 之前执行，若在回调内直接清 active_buttons，会在 CallNextHookEx 返回 win32k 之前
 // 制造「active=0 但物理左键仍按着」的窗口。投到钩子线程消息队列尾部，等回调返回
 // 系统更新完键态后再发布 release。
@@ -350,7 +350,7 @@ std::atomic<HWND (*)()> g_overlay_shield_game_resolver{nullptr};
 // 锁；两个字段之间没有原子性要求——id 是真值，game 只是它的附属。
 std::atomic<HWND> g_overlay_transaction_game{nullptr};
 std::atomic<uint64_t> g_overlay_transaction_id{0};
-// BUG-6972 — 最近一笔已发布 release（active_buttons=0）的覆盖窗口 Popup 事务。
+// BUG-7004 — 最近一笔已发布 release（active_buttons=0）的覆盖窗口 Popup 事务。
 // 注入侧会借该 transaction_id 吸收快击余波（down→up 落在两次采样之间）；当用户
 // 随后在**非覆盖窗口**（游戏本身）按下新的左键时，宿主在 CallNextHookEx 之前先清
 // 掉这个 id，保证新的游戏点击绝不会被误当成上一次查词卡点击的余波。
@@ -1701,7 +1701,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wparam, LPARAM lparam) {
     }
     if (wparam == WM_LBUTTONUP) {
       EndAttachedGlyphTransaction(info->pt);
-      // BUG-2613 / BUG-6972 — 覆盖窗口事务的配对 up：在 g_target 闸门之前处理，
+      // BUG-2613 / BUG-7004 — 覆盖窗口事务的配对 up：在 g_target 闸门之前处理，
       // 但延迟到本回调返回 win32k 更新物理键态之后再发 release（见
       // kThreadEndOverlayShield）。
       DeferEndOverlayClickShieldTransaction();
@@ -2084,7 +2084,7 @@ void HookThreadMain() {
   HHOOK keyboard_hook = nullptr;
   // 宽限期卸载定时器（线程定时器，WM_TIMER 走本线程消息队列）。0 = 未挂起。
   UINT_PTR disarm_timer = 0;
-  // BUG-6972 — 覆盖窗口 release 在等物理左键松开时的短定时器与它等的那一笔。
+  // BUG-7004 — 覆盖窗口 release 在等物理左键松开时的短定时器与它等的那一笔。
   UINT_PTR overlay_release_timer = 0;
   uint64_t overlay_release_id = 0;
   // BUG-1286 — 存活性核对定时器：常驻，不随 Arm/Disarm 起停。armed 状态的真值是
@@ -2194,7 +2194,7 @@ void HookThreadMain() {
         disarm_timer = SetTimer(nullptr, 0, kDisarmGraceMs, nullptr);
       }
     } else if (msg.message == kThreadEndOverlayShield) {
-      // BUG-6972 — 回调已经返回，但系统是否已更新物理左键状态要当场核实：松开了
+      // BUG-7004 — 回调已经返回，但系统是否已更新物理左键状态要当场核实：松开了
       // 才把覆盖窗口护盾从 down 切到 release，没松就挂短定时器等下一拍。核对
       // expected_id 避免陈旧消息误关新一笔按下。
       const uint64_t expected_id = static_cast<uint64_t>(msg.wParam);
@@ -2261,7 +2261,7 @@ void HookThreadMain() {
       // 再核一次 g_target 防御 Arm 消息尚在队列里的窗口期。
       // BUG-2613 — 登记着覆盖窗口时同样不卸：它们的护盾请求只能在回调里发。
       if (hook != nullptr && !HookWanted()) {
-        // BUG-6972 — 卸钩之后再没有人能在「下一次真正点游戏」之前退役已结束的
+        // BUG-7004 — 卸钩之后再没有人能在「下一次真正点游戏」之前退役已结束的
         // Popup 事务，留在共享内存里它就会把那一下吞掉。所以先清、清掉了才卸；
         // 写者忙就留着钩子，下一拍再来。
         if (!ClearCompletedOverlayClickShieldTransaction()) {

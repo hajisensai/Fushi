@@ -1,4 +1,4 @@
-## BUG-6877 · 应用外查词展开 / 收起句子时逐帧改 WebView 高度，快捷跳转按钮条停顿与分步跳变
+## BUG-6997 · 应用外查词展开 / 收起句子时逐帧改 WebView 高度，快捷跳转按钮条停顿与分步跳变
 - **报告**：2026-12-26（反馈 `fypA6aWBRE`：Android 15 `SM-C5560` 应用外查词展开句子后快捷条被裁出视野约 2.5s 才跳出折叠钮 `↕`；收起句子后纹理卡在旧高度 400–500ms、随后分两步跳到底边）
 - **真实性**：✅ 真 bug。根因（基准 `origin/develop @ 82114bb99b`）：
   1. `fushi/lib/src/pages/implementations/popup_dictionary_page.dart:1003-1021, 1100-1112`：`_buildSourceRegion` 包了 `FushiAnimatedSize(duration: FushiMotion.short, ...)`，与下方 `Expanded(child: _buildStack(...))` 同在 `Column` 中；
