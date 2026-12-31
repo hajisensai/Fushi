@@ -177,6 +177,7 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
     }
     // 只交来这几个旧行，不是视频根下的全貌：不对账（reconcile 默认 false）。
     final MusicAudioIntakeResult r = await hand.adoptVideoSourceAudio(
+      consent: MusicAdoptConsent.given,
       owner: source,
       audioPaths: <String>[
         for (final VideoBookRow row in e.value)
@@ -224,6 +225,7 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       continue;
     }
     final MusicAudioIntakeResult r = await hand.adoptRemoteVideoSourceAudio(
+      consent: MusicAdoptConsent.given,
       videoSource: source,
       scanRoot: remoteSourceNamespacedRoot(source),
       audioPaths: <String>[

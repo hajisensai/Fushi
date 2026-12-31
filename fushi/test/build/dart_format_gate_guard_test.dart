@@ -1,3 +1,4 @@
+// tests-for-changes: tool/git_hooks/*
 // The whole repo is dart-formatted and a CI gate keeps it so (2026-11-01).
 // This pins the wiring: history-guard.yml runs tool/dart_format.sh check after
 // pub get on every push, and the script keeps its documented

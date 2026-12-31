@@ -160,6 +160,9 @@ dart run ffigen --config ffigen.yaml
   第一次真要用后端时 `AppModel._ensureEmbeddedTorrentHost` 懒建，DLL 缺失回退 qb；
   维护节拍（做种策略 / 反吸血 / resume 落盘）是 `EmbeddedTorrentMaintenanceTicker`，
   app 与无头服务端共用。
+- **共享 IP 名单**：`ht_set_upload_blocklist` 整份替换「不给上传」名单，与
+  `ht_set_torrent_upload_blocked` 共用上传闸：命中的 peer 保持 choke、请求被拒绝，
+  不断开，仍可从它下载。名单由 `UploadBlocklistFeed` 订阅下发，不落盘在 native 侧。
 - **反吸血（阶段3）**：`ht_torrent_peers` 导出 peer_info、`ht_apply_ip_filter`
   执行封禁；`EmbeddedTorrentHost.sweepAntiLeech` 每 tick 把所有种子 peer 喂
   `AntiLeechEngine`，新增封段全量重建 libtorrent ip_filter。服务 tick 加

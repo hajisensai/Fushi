@@ -442,14 +442,14 @@
     "GET /api/admin/srs/notes/:id",
     "GET /api/admin/srs/stats",
     "GET /api/admin/srs/conflicts",
+    "POST /api/admin/srs/notes/batch/card-type",
+    "POST /api/admin/srs/notes/batch/set-field",
+    "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/held/:id/delete",
     "POST /api/admin/srs/conflicts/held/:id/keep",
     "POST /api/admin/srs/conflicts/fields/resolve",
     "POST /api/admin/srs/duplicates/merge",
     "POST /api/admin/srs/duplicates/dismiss",
-    "POST /api/admin/srs/notes/batch/card-type",
-    "POST /api/admin/srs/notes/batch/set-field",
-    "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/pending/resolve",
     "GET /api/admin/srs/lookup/exposures",
     "GET /api/admin/srs/deck-order",
@@ -504,6 +504,8 @@
     "PUT /api/admin/tts/studio/books/:key/cast/voices/:name",
     "PUT /api/admin/tts/studio/books/:key/cast/lines/:line",
     "PUT /api/admin/tts/studio/books/:key/cast/lines",
+    "GET /api/admin/tts/studio/books/:key/cast/cues",
+    "PUT /api/admin/tts/studio/books/:key/cast/cues",
     "GET /api/admin/tts/studio/books/:key/cast/illustrations",
     "POST /api/admin/tts/studio/books/:key/cast/avatars/:name",
     "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name",
@@ -7432,7 +7434,7 @@
     "library.audiobook.attach": {
       "describe": {
         "id": "library.audiobook.attach",
-        "summary": "Attach or replace audiobook audio and / or subtitle on an EPUB / PDF book or subtitle book (replaces the stored audio / cues). Returns a task id.",
+        "summary": "Attach or replace audiobook audio and / or subtitle on an EPUB / PDF book or subtitle book (replaces the stored audio / cues). For a subtitle book, append=true adds the audio after the current audio instead. Returns a task id.",
         "method": "POST",
         "path": "/api/admin/library/items/:key/audiobook",
         "risk": "irreversible",
@@ -7454,6 +7456,11 @@
             "name": "subtitle",
             "type": "stringList",
             "description": "One absolute subtitle file path (srt / vtt / ass / lrc…)."
+          },
+          {
+            "name": "append",
+            "type": "boolean",
+            "description": "Subtitle books only: put audio after the current audio and keep everything already there. subtitle is required and covers only the added audio (times start at 0)."
           },
           {
             "name": "wait",
@@ -7482,6 +7489,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "append": {
+            "type": "boolean",
+            "description": "Subtitle books only: put audio after the current audio and keep everything already there. subtitle is required and covers only the added audio (times start at 0)."
           },
           "wait": {
             "type": "boolean",
@@ -18949,7 +18960,7 @@
     "srs.conflict.field.resolve": {
       "describe": {
         "id": "srs.conflict.field.resolve",
-        "summary": "Resolve an overwritten flag / setting value from srs.conflicts.list fields[]: keep=current confirms the value in effect, keep=replaced restores the overwritten one. Undo writes the previous value back.",
+        "summary": "Resolve an overwritten flag / setting value (fields[] of the conflict center): keep=current confirms the value in effect, keep=replaced restores the overwritten one. Undo writes the previous value back.",
         "method": "POST",
         "path": "/api/admin/srs/conflicts/fields/resolve",
         "risk": "write",
@@ -19044,7 +19055,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id).",
+            "description": "Held conflict id (held[].id of the conflict center).",
             "required": true,
             "inPath": true
           }
@@ -19055,7 +19066,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id)."
+            "description": "Held conflict id (held[].id of the conflict center)."
           }
         },
         "required": [
@@ -19075,7 +19086,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id).",
+            "description": "Held conflict id (held[].id of the conflict center).",
             "required": true,
             "inPath": true
           },
@@ -19092,7 +19103,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Held conflict id (from srs.conflicts.list held[].id)."
+            "description": "Held conflict id (held[].id of the conflict center)."
           }
         },
         "required": [
@@ -22635,6 +22646,140 @@
         "required": [
           "key",
           "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.cues": {
+      "describe": {
+        "id": "tts.studio.cast.cues",
+        "summary": "Subtitle lines of the audiobook that match no text of the book (announcements, added words, dialogue the matching missed), in playing order: cue id, rev (needed by tts.studio.cast.cues.set), time in the audio file, chapter, text, aligned, speaker (null = not set: playback guesses narration or dialogue from quotation marks) and emotion. Words the user masked appear as [[SETTING_...]] markers: keep them as they are.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/cues",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "section",
+            "type": "integer",
+            "description": "Only lines played in this chapter (section number from tts.studio.book)."
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Also list the subtitle lines that match the book text, for context (their speaker comes from tts.studio.cast.lines)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "section": {
+            "type": "integer",
+            "description": "Only lines played in this chapter (section number from tts.studio.book)."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Also list the subtitle lines that match the book text, for context (their speaker comes from tts.studio.cast.lines)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.cues.set": {
+      "describe": {
+        "id": "tts.studio.cast.cues.set",
+        "summary": "Set who speaks subtitle lines that match no text of the book, after reading them with tts.studio.cast.cues. Only changes who is shown while the audiobook plays (name, bubble, portrait); renders do not use it. An unknown cue or speaker refuses the whole batch; lines changed since they were read, and lines that match the book by now (aligned: use tts.studio.cast.lines.set), are returned in rejected and the rest is written.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/cues",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "cues",
+            "type": "objectList",
+            "description": "Subtitle lines to set: [{\"cue\": \"<id>\", \"rev\": \"<rev>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. cue and rev come from tts.studio.cast.cues. speaker is a character name or alias, narrator (announcements) or unknown; null clears it. emotion is optional: omit it to keep the current one, none (or null) clears it; it picks the expression picture during playback.",
+            "required": true
+          },
+          {
+            "name": "newCharacters",
+            "type": "stringList",
+            "description": "Speakers in cues that are new characters, not in the cast yet."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "cues": {
+            "type": "array",
+            "description": "Subtitle lines to set: [{\"cue\": \"<id>\", \"rev\": \"<rev>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. cue and rev come from tts.studio.cast.cues. speaker is a character name or alias, narrator (announcements) or unknown; null clears it. emotion is optional: omit it to keep the current one, none (or null) clears it; it picks the expression picture during playback.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "newCharacters": {
+            "type": "array",
+            "description": "Speakers in cues that are new characters, not in the cast yet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key",
+          "cues"
         ]
       },
       "needsConfirmation": false

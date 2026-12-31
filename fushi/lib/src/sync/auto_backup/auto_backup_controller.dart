@@ -250,9 +250,18 @@ String autoBackupMirrorErrorCode(Object error) => switch (error) {
   BackupFolderUnavailableException() => kAutoBackupErrorFolderUnavailable,
   NotEnoughSpaceException() => kNotEnoughSpaceError,
   BackupMirrorException(:final String code) => code,
+  FileSystemException() when isOutOfSpaceError(error) => kNotEnoughSpaceError,
   // 本机 / iOS 文件夹路径上的读写失败：原文带路径，不上界面。
   FileSystemException() => kBackupMirrorErrorFailed,
   _ => kBackupMirrorErrorFailed,
+};
+
+/// 副本没传上去是不是因为目标放不下（云端 / 服务器满了，或文件夹所在的卷写满了）。
+bool isBackupMirrorOutOfSpace(Object error) => switch (error) {
+  BackupMirrorException(:final String code) =>
+    code == kBackupMirrorErrorCloudQuota || code == kNotEnoughSpaceError,
+  NotEnoughSpaceException() => true,
+  _ => isOutOfSpaceError(error),
 };
 
 /// 自动备份控制器：AppModel 持有一个，设置页 / 还原点页 / 控制通道都经它。
@@ -834,7 +843,8 @@ class AutoBackupController {
     }
   }
 
-  /// 修剪 [target] 里本机写的旧副本（按「加上 [point] 之后」的保留规则），再把 [point] 复制进去。失败只记进这个目标的状态（[notify] 时提示一次），
+  /// 把 [point] 复制进 [target]，再修剪那里本机写的旧副本（按「加上 [point] 之后」的保留规则；目标放不下时先腾
+  /// 地方再传，见 [splitDoomedCopies]）。失败只记进这个目标的状态（[notify] 时提示一次），
   /// 从不抛出：本机那份已经写好了。调用方已经占住了这个目标（[_mirroring]）。
   ///
   /// - 先清这个目标里本机留下的半截副本（被打断的 [AutoBackupMirrorStatus.pendingId]、上次失败后删不掉的
@@ -915,23 +925,48 @@ class AutoBackupController {
         protectId: point.id,
         policy: target.policy,
       );
-      // 先修剪、再上传：服务器按设备限额收（满了回 507），先传后删会在本机自己的保留上限附近被拒；
-      // 被修剪的都是这份传上去之后本来就要删的（上传失败时它们已经删了，本机那份还在，下一轮再传）。
+      final BackupFolderMirror destination = mirror;
       final List<String> pruneFailures = <String>[];
-      for (final MirroredRestorePoint copy in doomed) {
-        try {
-          // 按列出来的那一份删：保留规则只挑本机写的（元数据里的设备 id），删的就是那一份。
-          await mirror.deleteCopy(copy);
-        } on Object catch (e) {
-          debugPrint('AutoBackup: pruning the copy ${copy.id} failed: $e');
-          pruneFailures.add(copy.id);
+      Future<void> prune(Iterable<MirroredRestorePoint> copies) async {
+        for (final MirroredRestorePoint copy in copies) {
+          try {
+            // 按列出来的那一份删：保留规则只挑本机写的（元数据里的设备 id），删的就是那一份。
+            await destination.deleteCopy(copy);
+          } on Object catch (e) {
+            debugPrint('AutoBackup: pruning the copy ${copy.id} failed: $e');
+            pruneFailures.add(copy.id);
+          }
         }
       }
+
+      // 先上传、再修剪：上传失败时旧副本一份不少。
+      List<MirroredRestorePoint> toPrune = doomed;
       if (needsUpload) {
         uploading = true;
-        await mirror.upload(point, metaText: meta);
+        try {
+          await mirror.upload(point, metaText: meta);
+        } on Object catch (e) {
+          // 目标放不下（服务器按设备限额收，满了回 507；SD 卡写满）：先删这份传上去之后本来就要删的，
+          // 再传一次。那里本机写的副本只剩这些时留下最新的一份，等新的传完才删。
+          final ({
+            List<MirroredRestorePoint> now,
+            List<MirroredRestorePoint> later,
+          })
+          split = splitDoomedCopies(
+            doomed,
+            existing: listing.points,
+            deviceId: device.id,
+          );
+          if (!isBackupMirrorOutOfSpace(e) || split.now.isEmpty) rethrow;
+          // 半截的那份占着地方，也先删掉。
+          await mirror.delete(point.id);
+          await prune(split.now);
+          toPrune = split.later;
+          await mirror.upload(point, metaText: meta);
+        }
         uploading = false;
       }
+      await prune(toPrune);
       _writeMirrorStatus(
         kind,
         mirrorStatusOf(kind).succeeded(

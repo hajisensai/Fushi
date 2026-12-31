@@ -30,7 +30,7 @@ import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
 import 'sched_model.dart' show schedPurpose;
-import 'sched_session_queue.dart' show endSessionJobs;
+import 'sched_session_queue.dart' show endSessionJobs, sessionJobLines;
 import 'sched_remote.dart' show schedNoStepsLine;
 
 /// The scheduler could not be reached, or went away twice for one request.
@@ -264,6 +264,9 @@ Future<int> schedPrintStatus({
     toolDir: schedToolDir(),
   );
   if (!scope.shared) out('heavy: ${scope.why}');
+  for (final String line in sessionJobLines()) {
+    out('heavy: $line');
+  }
   final SchedClient? c;
   try {
     c = await schedConnectExisting(purpose: 'status', environment: env);

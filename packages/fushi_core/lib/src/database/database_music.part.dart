@@ -1393,13 +1393,15 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
   Future<Set<String>> musicTracksWithLyrics(
     Iterable<String> trackUids, {
     required String noneFormat,
+    required String previousSource,
   }) async => <String>{
     for (final TypedResult r
         in await (selectOnly(musicLyrics, distinct: true)
               ..addColumns(<Expression<Object>>[musicLyrics.trackUid])
               ..where(
                 musicLyrics.trackUid.isInKeys(trackUids) &
-                    musicLyrics.format.equals(noneFormat).not(),
+                    musicLyrics.format.equals(noneFormat).not() &
+                    musicLyrics.source.equals(previousSource).not(),
               ))
             .get())
       r.read(musicLyrics.trackUid)!,

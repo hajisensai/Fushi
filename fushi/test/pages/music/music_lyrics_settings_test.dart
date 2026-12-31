@@ -618,6 +618,7 @@ void main() {
             ),
           );
       addTearDown(extras.dispose);
+      int autoSyncs = 0;
       final ValueNotifier<int> offset = ValueNotifier<int>(0);
       addTearDown(offset.dispose);
       await tester.pumpWidget(
@@ -642,6 +643,7 @@ void main() {
                           offset: MusicLyricsOffsetControl(
                             offsetMs: offset,
                             nudge: (int d) => offset.value += d,
+                            autoSync: () => autoSyncs++,
                           ),
                         ),
                       ),
@@ -692,6 +694,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(offset.value, 100);
       expect(find.text('100 ms'), findsOneWidget);
+
+      // 偏移旁边就是「按音频自动对时」：收起面板再跑。
+      final Finder sync = find.byKey(
+        const ValueKey<String>('music.lyrics_auto_sync'),
+      );
+      await tester.ensureVisible(sync);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text(t.music_lyrics_auto_sync_action));
+      // 第一帧只是让收起动画起步，下一帧才走完。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(autoSyncs, 1);
+      expect(
+        find.byKey(const ValueKey<String>('music_player_settings_panel')),
+        findsNothing,
+      );
     });
   });
 

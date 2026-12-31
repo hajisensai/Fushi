@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show min;
+import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:meta/meta.dart';
 
 import '../anki_media_dedup.dart';
 import '../anki_media_naming.dart';
@@ -20,6 +22,7 @@ import '../main_definition_swap.dart';
 import '../mining_request_overrides.dart';
 import '../card_source_link.dart' show AnkiSourceNote;
 import '../lapis_note_type.dart';
+import '../mined_note_meta.dart';
 import '../lapis_styling.dart';
 import 'anki_desktop_foreground.dart';
 import 'ankiconnect_service.dart';
@@ -136,7 +139,7 @@ class _MediaUploadCoordinator {
           if (results[i].isError) filenames[i]: results[i].error!,
       };
     } catch (error, stack) {
-      debugPrint('AnkiConnect media rollback failed: $error\n$stack');
+      fushiDebugPrint('AnkiConnect media rollback failed: $error\n$stack');
       errors = <String, String>{
         for (final String filename in filenames) filename: '$error',
       };
@@ -149,7 +152,9 @@ class _MediaUploadCoordinator {
         // Keep the uncommitted state in the coordinator. The owning transaction
         // retains the filename and retries after every parallel media route has
         // settled instead of losing the candidate to a non-fatal audio warning.
-        debugPrint('AnkiConnect media rollback failed for $filename: $error');
+        fushiDebugPrint(
+          'AnkiConnect media rollback failed for $filename: $error',
+        );
         _states[filename]?.cleanupAttempt = null;
       }
       cleanup.complete(error == null);
@@ -504,7 +509,7 @@ class _DuplicateProbeQueue {
         AnkiConnectRepository._duplicateCheckUnreachableUntil = DateTime.now()
             .add(AnkiConnectRepository.kDuplicateCheckUnreachableCooldown);
       }
-      debugPrint('AnkiConnectRepository.probeDuplicate: $e\n$stack');
+      fushiDebugPrint('AnkiConnectRepository.probeDuplicate: $e\n$stack');
       return unanswered;
     }
   }
@@ -1021,6 +1026,13 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   }
 
   @override
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) async {
+    final AnkiConnectService service = await _getService();
+    await _requireCollection(service, note);
+    return service.noteMeta(note.noteId);
+  }
+
+  @override
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
     Map<String, String> fields, {
@@ -1462,7 +1474,9 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         noteId: matches.reduce((a, b) => a > b ? a : b),
       );
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.findOverwriteTargetNote: $e\n$stack');
+      fushiDebugPrint(
+        'AnkiConnectRepository.findOverwriteTargetNote: $e\n$stack',
+      );
       return null;
     }
   }
@@ -1523,8 +1537,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         );
       }).toList();
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.findMatchingNotes: $e');
-      debugPrint('$stack');
+      fushiDebugPrint('AnkiConnectRepository.findMatchingNotes: $e');
+      fushiDebugPrint('$stack');
       return const <MinedNoteRef>[];
     }
   }
@@ -1537,8 +1551,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       await _requireCollection(service, note);
       return await service.notesInfo(note.noteId);
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.noteFields: $e');
-      debugPrint('$stack');
+      fushiDebugPrint('AnkiConnectRepository.noteFields: $e');
+      fushiDebugPrint('$stack');
       return null;
     }
   }
@@ -1556,8 +1570,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       final String? modelName = info?.modelName;
       if (modelName != null && modelName.isNotEmpty) return modelName;
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.overwriteNoteTypeName: $e');
-      debugPrint('$stack');
+      fushiDebugPrint('AnkiConnectRepository.overwriteNoteTypeName: $e');
+      fushiDebugPrint('$stack');
     }
     return super.overwriteNoteTypeName(note);
   }
@@ -1594,8 +1608,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           .where((AnkiNoteHandle n) => !infos.containsKey(n.noteId))
           .toSet();
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.findDeletedNotes: $e');
-      debugPrint('$stack');
+      fushiDebugPrint('AnkiConnectRepository.findDeletedNotes: $e');
+      fushiDebugPrint('$stack');
       return const <AnkiNoteHandle>{};
     }
   }
@@ -1644,8 +1658,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       await AnkiDesktopForeground.raiseAnkiWindow(ankiPid);
       return true;
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.openNoteInAnki: $e');
-      debugPrint('$stack');
+      fushiDebugPrint('AnkiConnectRepository.openNoteInAnki: $e');
+      fushiDebugPrint('$stack');
       return false;
     }
   }
@@ -1714,8 +1728,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       await AnkiDesktopForeground.raiseAnkiWindow(ankiPid);
       return AnkiOpenWordOutcome.opened;
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.openWordInAnki: $e');
-      debugPrint('$stack');
+      fushiDebugPrint('AnkiConnectRepository.openWordInAnki: $e');
+      fushiDebugPrint('$stack');
       return AnkiOpenWordOutcome.failed;
     }
   }
@@ -2782,7 +2796,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     String url,
   ) {
     final reason = audioFetchErrorReason(error, url);
-    debugPrint('AnkiConnectRepository: word audio: $reason\n$stack');
+    fushiDebugPrint('AnkiConnectRepository: word audio: $reason\n$stack');
     return AudioFetchOutcome.failed(reason);
   }
 
@@ -2835,7 +2849,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
             httpFailureReason: audioFetchHttpFailureReason,
           );
           if (remote.httpFailureReason != null) {
-            debugPrint(
+            fushiDebugPrint(
               'AnkiConnectRepository._prepareWordAudio: '
               '${remote.httpFailureReason}',
             );
@@ -2896,7 +2910,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     );
     final file = File('${ankiDictionaryMediaCacheDirPath()}/$filename');
     if (!file.existsSync()) {
-      debugPrint(
+      fushiDebugPrint(
         'AnkiConnectRepository._collectDictionaryMedia: cache miss for '
         '${media.dictionary}/${media.path} (${file.path}); '
         'embedding skipped, card still created',

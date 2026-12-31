@@ -30,6 +30,7 @@ struct GamepadInfo {
 // Opens [device] (e.g. /dev/input/js0). nullptr when it cannot be opened yet
 // (udev may still be fixing the node's permissions; the IN_ATTRIB that follows
 // retries).
+// Also nullptr for a node that is not a controller (gamepad_filter.h).
 std::shared_ptr<GamepadInfo> open_gamepad(const std::string& device);
 
 // Reads [gamepad] until it disappears (read() fails: ENODEV once the device is

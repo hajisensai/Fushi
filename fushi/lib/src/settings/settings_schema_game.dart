@@ -442,10 +442,10 @@ SettingsSection _gameOverlayInteractionSection() => SettingsSection(
         ),
       ],
       selected: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.galHookTextIdleMode,
+          settingsContext.prefs.galHookTextIdleMode,
       onChanged: (SettingsContext settingsContext, int value) async {
         final bool motion = fushiMotionEnabled(settingsContext.context);
-        await settingsContext.appModel.prefsRepo.setGalHookTextIdleMode(value);
+        await settingsContext.prefs.setGalHookTextIdleMode(value);
         await GalHookTextOverlayChannel.setCaptionIdle(value, motion: motion);
         settingsContext.refresh();
       },

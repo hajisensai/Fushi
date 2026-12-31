@@ -1555,12 +1555,12 @@ SettingsDestination _buildInterconnectHostPage() {
                 ),
                 SettingsCliParam(
                   'port',
-                  help: 'op=set：端口 1–65535（下次启动 host 时生效）',
+                  help: 'op=set：端口 1–65535（下次启动主机时生效）',
                   required: false,
                 ),
                 SettingsCliParam(
                   'tls',
-                  help: 'op=set：true / false（host 在跑时立即重启）',
+                  help: 'op=set：true / false（主机在跑时立即重启）',
                   required: false,
                 ),
                 SettingsCliParam(

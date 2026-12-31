@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
+import 'package:fushi_engine/media/torrent/upload_blocklist.dart';
 
 /// qBittorrent WebUI 连接配置（偏好里存 JSON 字符串，codec 见
 /// [decodeQbConnectionConfig] / [encodeQbConnectionConfig]）。
@@ -40,6 +41,8 @@ class QbConnectionConfig {
     this.banRelativeProgressCheat = false,
     this.maxIpPortCount = 0,
     this.banTimeMinutes = 0,
+    this.uploadBlocklistEnabled = true,
+    this.uploadBlocklistUrl = kDefaultUploadBlocklistUrl,
     this.autoAddTrackerSubscription = true,
     this.trackerSubscriptionUrl = kDefaultTrackerSubscriptionUrl,
   });
@@ -210,6 +213,13 @@ class QbConnectionConfig {
   /// 反吸血：封禁时长（分钟，0 = 永久）。
   final int banTimeMinutes;
 
+  /// 反吸血：不给共享 IP 名单里的地址上传（仍可从它们下载）。只在开着上传时
+  /// 联网拉名单，见 `uploadBlocklistSource`。
+  final bool uploadBlocklistEnabled;
+
+  /// 共享 IP 名单的 HTTP(S) 地址（每行一个 IP / CIDR）。
+  final String uploadBlocklistUrl;
+
   /// 自动把 [trackerSubscriptionUrl] 的 Tracker 加到新下载。订阅失败不会
   /// 阻止种子任务创建。
   final bool autoAddTrackerSubscription;
@@ -256,6 +266,8 @@ class QbConnectionConfig {
     bool? banRelativeProgressCheat,
     int? maxIpPortCount,
     int? banTimeMinutes,
+    bool? uploadBlocklistEnabled,
+    String? uploadBlocklistUrl,
     bool? autoAddTrackerSubscription,
     String? trackerSubscriptionUrl,
   }) {
@@ -291,6 +303,9 @@ class QbConnectionConfig {
           banRelativeProgressCheat ?? this.banRelativeProgressCheat,
       maxIpPortCount: maxIpPortCount ?? this.maxIpPortCount,
       banTimeMinutes: banTimeMinutes ?? this.banTimeMinutes,
+      uploadBlocklistEnabled:
+          uploadBlocklistEnabled ?? this.uploadBlocklistEnabled,
+      uploadBlocklistUrl: uploadBlocklistUrl ?? this.uploadBlocklistUrl,
       autoAddTrackerSubscription:
           autoAddTrackerSubscription ?? this.autoAddTrackerSubscription,
       trackerSubscriptionUrl:
@@ -394,6 +409,12 @@ QbConnectionConfig? decodeQbConnectionConfig(String raw) {
       banRelativeProgressCheat: json['banRelativeProgressCheat'] == true,
       maxIpPortCount: _nonNegInt(json['maxIpPortCount']),
       banTimeMinutes: _nonNegInt(json['banTimeMinutes']),
+      uploadBlocklistEnabled: _boolOr(json['uploadBlocklistEnabled'], true),
+      uploadBlocklistUrl:
+          json['uploadBlocklistUrl'] is String &&
+              (json['uploadBlocklistUrl'] as String).trim().isNotEmpty
+          ? (json['uploadBlocklistUrl'] as String).trim()
+          : kDefaultUploadBlocklistUrl,
       autoAddTrackerSubscription: _boolOr(
         json['autoAddTrackerSubscription'],
         true,
@@ -455,6 +476,8 @@ String encodeQbConnectionConfig(QbConnectionConfig config) {
     'banRelativeProgressCheat': config.banRelativeProgressCheat,
     'maxIpPortCount': config.maxIpPortCount,
     'banTimeMinutes': config.banTimeMinutes,
+    'uploadBlocklistEnabled': config.uploadBlocklistEnabled,
+    'uploadBlocklistUrl': config.uploadBlocklistUrl,
     'autoAddTrackerSubscription': config.autoAddTrackerSubscription,
     'trackerSubscriptionUrl': config.trackerSubscriptionUrl,
   });

@@ -5,21 +5,10 @@
 /// 两边对同一份列表做的是同一种改动；落盘都走 `AppModel.setAudioSourceConfigs`。
 library;
 
-import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
-
 import 'package:fushi/src/models/audio_source_config.dart';
 
-/// 自定义远端音频 URL 合法性：必须是 http(s) 链接，且至少含一个
-/// `{term}` / `{reading}` 占位符（否则播放时无法代入查词参数）。
-bool isValidRemoteAudioUrl(String text) {
-  // 折全角后再判：否则合法模板会被拒，而错误提示只说「地址无效」，
-  // 用户完全看不出问题出在标点上（BUG-1807）。
-  final String value = normalizeUrlInput(text);
-  final Uri? uri = Uri.tryParse(value);
-  if (uri == null || !uri.hasAuthority) return false;
-  if (uri.scheme != 'http' && uri.scheme != 'https') return false;
-  return value.contains('{term}') || value.contains('{reading}');
-}
+export 'package:fushi_engine/models/audio_source_config.dart'
+    show isValidRemoteAudioUrl;
 
 /// 列表里是否已有 Fushi 互联源（它只能有一条）。
 bool hasFushiRemoteAudioSource(List<AudioSourceConfig> sources) =>

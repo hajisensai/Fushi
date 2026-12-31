@@ -30,7 +30,7 @@
   "ai_agent_no_provider": "AI 助手還沒指派提供商，請到「設定 › AI」指派",
   "ai_agent_open_settings": "前往設定",
   "ai_agent_peer_access": "Let paired devices use the AI assistant",
-  "ai_agent_peer_access_hint": "When this device is the interconnect host, paired devices can run AI assistant sessions here: they use this device's AI provider and can change this device's library and settings (every change can be undone in AI operation history). Off by default.",
+  "ai_agent_peer_access_hint": "能改本機的庫和設定，每項改動都能在「AI 操作記錄」裡撤銷。預設關閉。",
   "ai_agent_remote_disabled": "$device 上已關閉 AI 功能。",
   "ai_agent_remote_lost": "與執行這段對話的裝置斷開了連線。",
   "ai_agent_remote_no_provider": "$device 還沒有為「AI 助手」指派 AI 提供商，請在那部裝置的「設定 › AI」裡指派。",

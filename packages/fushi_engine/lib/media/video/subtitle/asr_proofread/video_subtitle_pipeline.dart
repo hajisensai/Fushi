@@ -377,6 +377,31 @@ Future<bool> isDefaultVideoSubtitlePipelineOutput({
   )).wrote(path);
 }
 
+/// [path] 是不是本管线按默认布局（见 [videoSubtitleDefaultExportDir]）给 [mediaPath] 写的
+/// 字幕，识别语言不限：某个语言的任务目录 `state.json` 记的内容哈希对得上。
+Future<bool> isVideoSubtitlePipelineOutput({
+  required Directory jobsRoot,
+  required String mediaPath,
+  required String path,
+}) async {
+  for (final VideoSubtitleLanguage language in VideoSubtitleLanguage.values) {
+    final Directory dir = Directory(
+      p.join(jobsRoot.path, videoSubtitleJobIdFor(mediaPath, language)),
+    );
+    if (!dir.existsSync()) continue;
+    final VideoSubtitleJobState state = await VideoSubtitleJobState.open(
+      dir,
+      outputs: videoSubtitleDefaultOutputPaths(
+        jobsRoot,
+        mediaPath,
+        language.tag,
+      ),
+    );
+    if (state.wrote(path)) return true;
+  }
+  return false;
+}
+
 /// [language] 的任务目录名：日语就是 [videoSubtitleJobId]（已有缓存照用），其它语言
 /// 加 `.<语言>`（[VideoSubtitleLanguage.jobId]）。
 String videoSubtitleJobIdFor(

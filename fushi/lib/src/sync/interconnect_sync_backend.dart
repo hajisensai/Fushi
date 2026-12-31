@@ -14,6 +14,8 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart'
+    show isSpeechSubtitleFile;
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/library_item_address.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';

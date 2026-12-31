@@ -18,6 +18,16 @@ String _render(String command, Object? data) => _spec(command).render!(data);
 
 Matcher _usageError() => throwsA(isA<CtlUsageError>());
 
+/// 命令经操作目录入口执行 [op]，会留撤销记录。
+void _expectUndoableCall(
+  CtlRequestSpec request,
+  OpSpec op,
+  Map<String, Object?> args,
+) {
+  expect((request.method, request.path), ('POST', kCtlOpsCallPath));
+  expect(request.body, <String, Object?>{'id': op.id, 'args': args});
+}
+
 void main() {
   test('两端共用同一条 SRS 命令声明，服务端帮助覆盖双语且不引入桌面专属写入', () {
     final CtlCommandGroup app = srsCommandGroups.single;
@@ -324,10 +334,11 @@ void main() {
   });
 
   test('conflict-delete / conflict-keep：keep 必须 --yes，带 confirm', () {
-    final CtlRequestSpec del = _build('conflict-delete', <String>['c1']);
-    expect(
-      (del.method, del.path),
-      ('POST', '/api/admin/srs/conflicts/held/c1/delete'),
+    expect(_spec('conflict-delete').op, same(SrsConflictOps.heldDelete));
+    _expectUndoableCall(
+      _build('conflict-delete', <String>['c1']),
+      SrsConflictOps.heldDelete,
+      <String, Object?>{'id': 'c1'},
     );
     expect(() => _build('conflict-keep', <String>['c1']), _usageError());
     final CtlRequestSpec keep = _build('conflict-keep', <String>[
@@ -346,11 +357,7 @@ void main() {
       '--keep',
       'replaced',
     ]);
-    expect(
-      (r.method, r.path),
-      ('POST', '/api/admin/srs/conflicts/fields/resolve'),
-    );
-    expect(r.body, <String, Object?>{
+    _expectUndoableCall(r, SrsConflictOps.fieldResolve, <String, Object?>{
       'kind': 'card',
       'entity': 'c9',
       'key': 'flag',
@@ -384,11 +391,7 @@ void main() {
 
   test('merge / not-duplicate：参数个数校验', () {
     final CtlRequestSpec merge = _build('merge', <String>['k', 'a', 'b', 'k']);
-    expect(
-      (merge.method, merge.path),
-      ('POST', '/api/admin/srs/duplicates/merge'),
-    );
-    expect(merge.body, <String, Object?>{
+    _expectUndoableCall(merge, SrsDuplicateOps.merge, <String, Object?>{
       'keep': 'k',
       'absorb': <String>['a', 'b'],
     });
@@ -399,8 +402,7 @@ void main() {
       'b',
       'a',
     ]);
-    expect(dismiss.path, '/api/admin/srs/duplicates/dismiss');
-    expect(dismiss.body, <String, Object?>{
+    _expectUndoableCall(dismiss, SrsDuplicateOps.dismiss, <String, Object?>{
       'notes': <String>['a', 'b'],
     });
     expect(() => _build('not-duplicate', <String>['a']), _usageError());
@@ -497,8 +499,9 @@ void main() {
         'absorbed': <String>['n2'],
         'linkedCards': 1,
         'unmatchedCards': 0,
+        'undoActionId': 7,
       }),
-      contains('n2 并进 n1'),
+      allOf(contains('n2 并进 n1'), contains('ai undo 7')),
     );
     expect(
       _render('notes', <String, Object?>{

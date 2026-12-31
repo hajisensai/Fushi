@@ -187,6 +187,19 @@ final class MediaVisibility {
   bool hidesMusicPlugin(String id) =>
       _pending || (_snapshot?.isMusicPluginLocked(id) ?? false);
 
+  /// 作品图谱的一端（人物页的出场作品、关联作品）。
+  bool hidesEndpoint(MediaLinkKind kind, String key) => switch (kind) {
+    MediaLinkKind.book || MediaLinkKind.audiobook => hidesReading(bookKey: key),
+    MediaLinkKind.videoEpisode => hidesVideo(key),
+    MediaLinkKind.videoCollection => switch (collectionIdOfTagEntryKey(key)) {
+      final int id => hidesCollection(id),
+      null => _pending,
+    },
+    MediaLinkKind.game => hidesGame(key),
+    MediaLinkKind.musicTrack => hidesMusicTrack(key),
+    MediaLinkKind.musicAlbum => hidesMusicAlbum(key),
+  };
+
   /// 曲目（`music_tracks.track_uid`）：所在专辑上锁就藏。歌单 / 最近播放 / 队列
   /// 这些只拿着 trackUid 的地方用它。
   bool hidesMusicTrack(String trackUid) =>

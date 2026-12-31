@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../helpers/engine_storage_sandbox.dart';
 import '../../../../helpers/fake_ai_text_completer.dart';
 
 /// 识别器替身：按文件名给稿，记调用次数。
@@ -145,6 +146,7 @@ String _answer(String prompt, int call) {
 }
 
 void main() {
+  useEngineStorageSandbox();
   late Directory tmp;
   late Directory videos;
   late Directory jobs;

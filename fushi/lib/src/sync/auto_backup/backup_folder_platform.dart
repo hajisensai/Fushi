@@ -209,6 +209,7 @@ Future<Object?> _invokeSaf(
         kBackupMirrorErrorUnsupported,
       ),
       'RENAMED' => const BackupMirrorException(kBackupMirrorErrorRenamed),
+      'NO_SPACE' => const BackupMirrorException(kNotEnoughSpaceError),
       'LOADING' => const BackupMirrorException(kBackupMirrorErrorLoading),
       _ => const BackupMirrorException(kBackupMirrorErrorFailed),
     };

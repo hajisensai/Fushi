@@ -545,6 +545,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "music.playlist.import": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "music.playlist.order-tracks": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -1086,6 +1092,12 @@
     "byId": "superseded"
   },
   "tts.studio.cast.avatar.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.cues.set": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",

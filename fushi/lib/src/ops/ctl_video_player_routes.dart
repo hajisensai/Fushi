@@ -221,7 +221,17 @@ class _VideoPlayerCtl {
   }
 
   Future<Map<String, Object?>> _jobJson(VideoRemoteJob job) async =>
-      (await _locked).row(ctlVideoJobJson(job));
+      _maskedJob(job, await _locked);
+
+  /// 上锁（未解锁）作品的任务只剩状态；跑好几部的批量任务照给，进度说明说到上锁的那部时略去。
+  static Map<String, Object?> _maskedJob(
+    VideoRemoteJob job,
+    CtlLockedWorks locked,
+  ) {
+    final Map<String, Object?> json = ctlVideoJobJson(job);
+    if (locked.names(job.detailWork)) json.remove('detail');
+    return locked.row(json, hidden: locked.names(job.works));
+  }
 
   Future<Object?> _finishedJob(VideoRemoteJob job) async {
     final Map<String, Object?> json = await _jobJson(job);
@@ -432,7 +442,7 @@ class _VideoPlayerCtl {
     return <String, Object?>{
       'jobs': <Map<String, Object?>>[
         for (final VideoRemoteJob job in videoRemoteJobs.recent)
-          locked.row(ctlVideoJobJson(job)),
+          _maskedJob(job, locked),
       ],
     };
   }

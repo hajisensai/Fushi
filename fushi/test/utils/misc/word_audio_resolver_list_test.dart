@@ -9,8 +9,8 @@ import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 /// （单击 ♪ 播的默认源）一致。
 void main() {
   tearDown(() {
-    WordAudioResolver.debugResetRemoteFailureCooldown();
-    WordAudioResolver.debugSetNowProvider(null);
+    WordAudioSourceResolver.debugResetRemoteFailureCooldown();
+    WordAudioSourceResolver.debugSetNowProvider(null);
   });
 
   test(

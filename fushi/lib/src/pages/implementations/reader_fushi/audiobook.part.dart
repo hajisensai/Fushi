@@ -1881,7 +1881,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   ///
   /// 旧实现只能换音频（`ReaderSrtAudioPickerDialog`），字幕书的字幕在首次导入后
   /// 无处可换——用户报的「有声书没办法重新导入 / 导不了字幕文件」即此。
-  Future<void> _openSrtBookReimport() async {
+  Future<void> _openSrtBookReimport({String? initialTranscriptPath}) async {
     final SrtBookRepository repo = SrtBookRepository(appModel.database);
     final SrtBook? book = await repo.findByUid(_audioCues.srtBookUid!);
     if (book == null || !mounted) return;
@@ -1893,11 +1893,21 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           book: book,
           db: appModel.database,
           repo: repo,
+          initialTranscriptPath: initialTranscriptPath,
+          stopPlayback: () => _stopForSrtBookReimport(book.uid),
         ),
       ),
     );
 
-    if (outcome == null || !mounted) return;
+    if (!mounted) return;
+    if (outcome == null) {
+      // 导入到一半没成（字幕读不出句子等）又关掉：播放已经为导入停了，接回来。
+      if (_audiobook.controller == null) {
+        await _resolveAudioSlot();
+        if (mounted) _rebuild(() {});
+      }
+      return;
+    }
 
     // 正文被重建 = 本页持有的解析树（_session.book / 章节 / WebView 里那份 HTML）整体作废。
     // 就地热换正文要重跑开书全流程（解析 -> 分页 -> 恢复位置），而恢复锚点本身也
@@ -1932,6 +1942,16 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         );
       }
     }
+  }
+
+  /// 字幕书写入之前：本页先与会话解绑，再真停掉会话。退书时本页会把控制器的位置写回库
+  /// （[_syncAndFlushPosition]），留着旧控制器就是拿旧字幕编码的毫秒数盖掉刚换算好的进度。
+  Future<void> _stopForSrtBookReimport(String uid) async {
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
+    await _audiobook.controller?.flushPosition();
+    _detachAudioSlotFromReader(session);
+    if (mounted) _rebuild(() {});
+    await session.stopIfPlayingAny(<String>[uid, widget.bookKey]);
   }
 
   // ── 文字领读（media/audiobook/text_leads_page_stop.dart）────────────────────

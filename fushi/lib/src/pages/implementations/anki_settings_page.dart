@@ -107,6 +107,8 @@ enum AnkiSectionRow {
   tagIncludeCategory,
   tagBookName,
   tagNestTitleUnderCategory,
+  tagSpeechSubtitle,
+  speechSubtitleTag,
   tagCharPosition,
 }
 
@@ -623,6 +625,31 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
           subtitle: t.anki_tag_nest_title_under_category_hint,
           value: settings.tagNestTitleUnderCategory,
           onChanged: vm.updateTagNestTitleUnderCategory,
+        ),
+      ),
+      AnkiSectionRow.tagSpeechSubtitle => SettingsSearchTarget(
+        id: 'card_creation.anki.tag_speech_subtitle',
+        child: AdaptiveSettingsSwitchRow(
+          title: t.anki_tag_speech_subtitle,
+          subtitle: t.anki_tag_speech_subtitle_hint,
+          value: settings.tagSpeechSubtitle,
+          onChanged: vm.updateTagSpeechSubtitle,
+        ),
+      ),
+      AnkiSectionRow.speechSubtitleTag => SettingsSearchTarget(
+        id: 'card_creation.anki.speech_subtitle_tag',
+        child: AdaptiveSettingsRow(
+          title: t.anki_speech_subtitle_tag_name,
+          subtitle: t.anki_speech_subtitle_tag_name_hint(
+            name: kDefaultSpeechSubtitleTag,
+          ),
+          controlBelow: true,
+          trailing: AdaptiveSettingsTextField(
+            initialValue: settings.speechSubtitleTag,
+            labelText: t.anki_speech_subtitle_tag_name,
+            hintText: kDefaultSpeechSubtitleTag,
+            onChanged: (String v) => vm.updateSpeechSubtitleTag(v),
+          ),
         ),
       ),
       AnkiSectionRow.tagBookName => SettingsSearchTarget(
