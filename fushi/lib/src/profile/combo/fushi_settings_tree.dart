@@ -165,6 +165,8 @@ SettingsTree _buildFushiSettingsTree() {
                   'tagIncludeHibiki',
                   'tagIncludeCategory',
                   'tagNestTitleUnderCategory',
+                  'tagSpeechSubtitle',
+                  'speechSubtitleTag',
                   'includeWorkTags',
                   'allowDupes',
                   'overwriteScope',

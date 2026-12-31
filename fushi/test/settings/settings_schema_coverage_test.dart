@@ -1345,6 +1345,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/mining/mining_animated_play_once_test.dart',
   'cardCreation/Add "fushi" tag':
       'packages/fushi_anki/test/mining_tag_and_parallel_test.dart',
+  // 效果在出卡处：来源是识别字幕时标签进 note 的 tags。
+  'cardCreation/Tag cards from speech-recognized subtitles':
+      'packages/fushi_anki/test/speech_subtitle_tag_test.dart + '
+      'test/srs/srs_mining_settings_visibility_test.dart',
   'cardCreation/Add source category tag':
       'packages/fushi_anki/test/mining_tag_and_parallel_test.dart',
   // 媒体去重的两个自动开关。与上面两个标签开关同因：写的是 AnkiSettings

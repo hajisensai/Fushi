@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../helpers/engine_storage_sandbox.dart';
 import '../../../../helpers/fake_ai_text_completer.dart';
 
 /// 「交给 AI 的参考」（spec `2026-11-11-video-subtitle-ai-reference`）：
@@ -91,6 +92,7 @@ SubtitleDraftCue _cue(int startMs, int endMs, [String text = 'line']) =>
 Uint8List _jpeg(int marker) => Uint8List.fromList(<int>[0xFF, 0xD8, marker]);
 
 void main() {
+  useEngineStorageSandbox();
   late Directory tmp;
 
   setUp(() => tmp = Directory.systemTemp.createTempSync('sub_frames_'));

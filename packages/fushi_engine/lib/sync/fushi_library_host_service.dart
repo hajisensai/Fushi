@@ -104,6 +104,11 @@ const String kSubtitleSuffixHeader = 'X-Fushi-Subtitle-Suffix';
 /// `PUT /api/library/videos/<id>/subtitle` 带 `1` = 设为这一集的默认字幕（BUG-2728）。
 const String kSubtitleDefaultHeader = 'X-Fushi-Subtitle-Default';
 
+/// client 上传的这份字幕是语音识别生成的（`1`）：主机按内容登记，之后谁从主机取它制卡都
+/// 认得。老主机不认这个头，只是少一条登记。
+const String kSubtitleSpeechRecognizedHeader =
+    'X-Fushi-Subtitle-Speech-Recognized';
+
 /// `GET /api/library/videos/<id>/subtitle?sidecar=<文件名>`：按文件名下载这一集的
 /// 某一条外挂字幕（[RemoteVideoSidecarSubtitle.fileName]，反馈 -CaVsioFhG）。host 只
 /// 在它自己枚举出的 sidecar 里按 basename **精确**匹配，绝不把参数拼成路径。老 host
@@ -2814,6 +2819,7 @@ class RemoteVideoSidecarSubtitle {
     this.sizeBytes,
     this.isDefault = false,
     this.url,
+    this.speechRecognized = false,
   });
 
   final String fileName;
@@ -2823,6 +2829,9 @@ class RemoteVideoSidecarSubtitle {
   final bool isDefault;
   final String? url;
 
+  /// 这份字幕是主机用语音识别生成的（制卡时可以自动打标签）。老主机不发 = false。
+  final bool speechRecognized;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'fileName': fileName,
     'format': format,
@@ -2830,6 +2839,7 @@ class RemoteVideoSidecarSubtitle {
     if (sizeBytes != null) 'sizeBytes': sizeBytes,
     if (isDefault) 'isDefault': true,
     if (_isNonEmpty(url)) 'url': url,
+    if (speechRecognized) 'speechRecognized': true,
   };
 
   /// 坏条目（没有文件名 / 文件名带路径分隔符 / 格式缺失）返回 null，调用方丢弃。
@@ -2850,6 +2860,7 @@ class RemoteVideoSidecarSubtitle {
       sizeBytes: _jsonInt(value['sizeBytes']),
       isDefault: value['isDefault'] == true,
       url: _jsonString(value['url']),
+      speechRecognized: value['speechRecognized'] == true,
     );
   }
 }
