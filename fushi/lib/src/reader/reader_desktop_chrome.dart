@@ -823,6 +823,9 @@ Curve readerPanelEnterCurve(
 /// [switcherKeyPrefix] 开头。[bottomSheetStartsHalf]：底部 sheet 打开时先停在半屏档
 /// （背后的画面要看得见），仍可拖满。
 ///
+/// [dismissOnTapOutside]：点面板外关掉。面板里有没提交的编辑、而旁边的画面又看得见时传
+/// false（视频的「高级制卡」）——点一下画面不该把编辑丢了，关闭只走面板自己的按钮与返回。
+///
 /// 动效：进场 [FushiMotion.long] + [readerPanelEnterCurve] 滑入并淡入，
 /// 退场 emphasized accelerate；墨水屏 / 系统「减弱动态效果」下瞬时开合。
 Future<T?> showReaderSideSheet<T>({
@@ -835,6 +838,7 @@ Future<T?> showReaderSideSheet<T>({
   ReaderPanelSwitcher? switcher,
   String switcherKeyPrefix = kReaderPanelSwitcherKeyPrefix,
   ValueListenable<bool>? studyClockTransparentWhen,
+  bool dismissOnTapOutside = true,
 }) {
   // showGeneralDialog 不像 showDialog 那样捕获主题：抽屉只会拿到 Navigator 层
   // 的根主题。歌词模式把整页换成封面取色主题（LyricsThemeHost），从页面 context
@@ -860,7 +864,7 @@ Future<T?> showReaderSideSheet<T>({
       );
   return showGeneralDialog<T>(
     context: context,
-    barrierDismissible: true,
+    barrierDismissible: dismissOnTapOutside,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: scrim == 0
         ? Colors.transparent

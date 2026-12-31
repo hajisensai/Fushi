@@ -140,7 +140,9 @@ void main() {
       RegExp(
         r'_subtitleJumpSidePanel\(\s*controller,\s*visible,\s*'
         r'(?://.*\s*)*'
-        r'_liveChatSidePanel\(\s*controller,\s*_liveChatVisible\.value,\s*'
+        r'_liveChatSidePanel\(\s*controller,\s*'
+        // 高级制卡的贴右面板占着右边时两列都让位（拍板台 1svmxWOCYT-preview）。
+        r'_liveChatVisible\.value && !docked,\s*'
         r'(?://.*\s*)*'
         r'(?:_driver\.wrapVideoSurface\(video\)|video),?\s*\)'
         r',?\s*\)',

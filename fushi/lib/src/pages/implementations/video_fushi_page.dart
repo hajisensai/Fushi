@@ -2920,6 +2920,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 选集轨道 / 浮层面板互斥，用 [ValueNotifier] 的理由同 [_subtitleListVisible]。
   final ValueNotifier<bool> _liveChatVisible = ValueNotifier<bool>(false);
 
+  /// 「高级制卡」贴右面板开着（拍板台 1svmxWOCYT-preview）：画面让到左边，见
+  /// [_withAdvancedMiningDock]。[ValueNotifier] 的理由同 [_subtitleListVisible]（全屏路由也响应）。
+  final ValueNotifier<bool> _advancedMiningPanelOpen = ValueNotifier<bool>(
+    false,
+  );
+
   /// 当前 YouTube 视频的聊天回放；没有聊天回放 / 不是 YouTube 流时为 null
   /// （见 live_chat.part.dart）。
   VideoLiveChatReplay? _liveChat;
@@ -9538,6 +9544,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _subtitleBrowserMine.dispose();
     _episodeListVisible.dispose();
     _liveChatVisible.dispose();
+    _advancedMiningPanelOpen.dispose();
     _episodeSlot.cancelTask(VideoEpisodeTaskKind.liveChatProbe);
     _liveChat?.dispose();
     _liveChat = null;

@@ -1325,9 +1325,13 @@ extension _VideoLayout on _VideoFushiPageState {
         // 时聊天栏上的被查词高亮跟着亮灭。
         _liveChatVisible,
         _lookupOverlayActive,
+        _advancedMiningPanelOpen,
       ]),
       builder: (BuildContext _, __) {
-        final bool visible = _subtitleListVisible.value;
+        // 高级制卡的贴右面板占着右边：字幕列表 / 聊天栏先让位（收起列，不动开关状态），关掉
+        // 面板就回来，否则画面被两列夹成一条。
+        final bool docked = _advancedMiningPanelOpen.value;
+        final bool visible = _subtitleListVisible.value && !docked;
         final bool episodeVisible = _episodeListVisible.value;
         return Stack(
           fit: StackFit.expand,
@@ -1338,7 +1342,7 @@ extension _VideoLayout on _VideoFushiPageState {
               // 聊天回放栏是画面格里再挤出的一列：两列互斥，同一时刻至多一列展开。
               _liveChatSidePanel(
                 controller,
-                _liveChatVisible.value,
+                _liveChatVisible.value && !docked,
                 // 网页档：站点 WebView 垫在画面槽最底层（随字幕列表挤窄），
                 // 见 web_source.part.dart。
                 _driver.wrapVideoSurface(video),
@@ -1387,12 +1391,28 @@ extension _VideoLayout on _VideoFushiPageState {
         );
       },
     );
-    return _withSubtitleBrowser(
-      controller,
-      page,
-      windowHost: surfaceKey != null,
+    return _withAdvancedMiningDock(
+      _withSubtitleBrowser(controller, page, windowHost: surfaceKey != null),
     );
   }
+
+  /// 「高级制卡」贴右面板打开时把整块播放区让到左边（拍板台 1svmxWOCYT-preview 方案 A）。面板
+  /// 本身是盖在上面的路由，这里只腾出同样宽的一列；几何与动画规则同字幕列表
+  /// （[VideoPushAsideRow]：动画期间画面宽度冻结）。底色取黑，与画面留边一致。
+  Widget _withAdvancedMiningDock(Widget child) => ValueListenableBuilder<bool>(
+    valueListenable: _advancedMiningPanelOpen,
+    child: child,
+    builder: (BuildContext context, bool open, Widget? child) =>
+        VideoPushAsideRow(
+          open: open,
+          width: readerSideSheetWidth(MediaQuery.sizeOf(context).width),
+          content: child!,
+          gapColor: Colors.black,
+          duration: fushiMotionDuration(context, FushiMotion.short),
+          curve: FushiMotion.standard,
+          builder: (BuildContext _) => const ColoredBox(color: Colors.black),
+        ),
+  );
 
   /// 控制条背后的顶 / 底暗化层（[_VideoChromeSkin.chromeBackdrop]）：[dimmed] =
   /// 很淡的顶 / 底暗化（Apple）；否则是零尺寸盒（MD3 / 墨水屏）。显隐跟控制条同一个
