@@ -32,6 +32,13 @@ import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 
+const FushiClientUrl _peer = FushiClientUrl(
+  url: 'http://host:8765',
+  token: 'tok',
+  hostId: 'host-1',
+  deviceName: 'Host',
+);
+
 Finder _key(String id) => find.byKey(ValueKey<String>('srs-trash-$id'));
 
 void main() {
@@ -85,15 +92,16 @@ void main() {
       readMedia: (String _) async => null as Uint8List?,
       mayPurge: (String token) async => allowed && token == 'tok',
     );
-    // 在真实时钟里建（runAsync）：假时钟里建的客户端等不到应答。
+    // 通道按库里的配对行找主机：先登记配对。
+    final SyncRepository repository = SyncRepository(db);
+    await io(() async {
+      await repository.setFushiClientUrls(const <FushiClientUrl>[_peer]);
+      await repository.setInterconnectEnabled(true);
+      return true;
+    });
     SrsRemoteHostClient connect() => SrsRemoteHostClient(
-      repository: SyncRepository(db),
-      peer: const FushiClientUrl(
-        url: 'http://host:8765',
-        token: 'tok',
-        hostId: 'host-1',
-        deviceName: 'Host',
-      ),
+      repository: repository,
+      peer: _peer,
       httpClient: MockClient((http.Request r) async {
         final shelf.Request request = shelf.Request(
           r.method,
@@ -185,6 +193,6 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 5));
-    await io(db.close);
+    await tester.runAsync(db.close);
   });
 }
