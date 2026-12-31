@@ -1270,11 +1270,22 @@ class EmbeddedTorrentSession {
 
   /// 用 CIDR 列表整体重建 session 的 ip_filter（空列表 = 清空）。已连接的
   /// 命中 peer 会被断开，新连接直接拒绝。
-  bool applyIpFilter(Iterable<String> cidrs) {
+  bool applyIpFilter(Iterable<String> cidrs) =>
+      _sendCidrs(cidrs, _b.ht_apply_ip_filter);
+
+  /// 用 CIDR 列表整体替换「不给上传」名单（空列表 = 清空）。命中的 peer 拿不到
+  /// 我们的数据，但连接保留，仍可从它那里下载。
+  bool setUploadBlocklist(Iterable<String> cidrs) =>
+      _sendCidrs(cidrs, _b.ht_set_upload_blocklist);
+
+  bool _sendCidrs(
+    Iterable<String> cidrs,
+    int Function(Pointer<Void>, Pointer<Char>) send,
+  ) {
     if (isClosed) return false;
     final Pointer<Char> joined = cidrs.join('\n').toNativeUtf8().cast<Char>();
     try {
-      return _b.ht_apply_ip_filter(_session, joined) == 1;
+      return send(_session, joined) == 1;
     } finally {
       malloc.free(joined);
     }

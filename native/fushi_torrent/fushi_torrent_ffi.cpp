@@ -52,6 +52,7 @@
 #include <memory>
 #include <set>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -322,12 +323,45 @@ struct UploadGate {
   std::atomic<bool> blocked{false};
 };
 
+// 会话级「不给上传」名单（共享 IP 名单订阅）：命中的对端按「单种子停上传」同一套
+// 协议动作处理（保持 choke、拒绝请求），连接不断开，仍可从它那里下载。与
+// ip_filter 分开：那是行为判定的封禁，断开连接、双向都停。
+//
+// FFI 线程整份替换，网络线程按代数发现变化后重查自己那一个地址。
+class UploadBlocklist {
+ public:
+  void replace(lt::ip_filter filter) {
+    auto next = std::make_shared<const lt::ip_filter>(std::move(filter));
+    std::lock_guard<std::mutex> lock(mu_);
+    filter_ = std::move(next);
+    generation_.fetch_add(1);
+  }
+
+  std::uint32_t generation() const { return generation_.load(); }
+
+  bool contains(const lt::address& addr) {
+    std::shared_ptr<const lt::ip_filter> filter;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      filter = filter_;
+    }
+    return filter && (filter->access(addr) & lt::ip_filter::blocked) != 0;
+  }
+
+ private:
+  std::mutex mu_;
+  std::shared_ptr<const lt::ip_filter> filter_;
+  std::atomic<std::uint32_t> generation_{0};
+};
+
 class UploadGatePeerPlugin final : public lt::peer_plugin {
  public:
   UploadGatePeerPlugin(lt::peer_connection_handle pc,
-                       std::shared_ptr<UploadGate> gate)
+                       std::shared_ptr<UploadGate> gate,
+                       std::shared_ptr<UploadBlocklist> blocklist)
       : pc_(std::move(pc)),
         gate_(std::move(gate)),
+        blocklist_(std::move(blocklist)),
         applied_(gate_->blocked.load()) {}
 
   lt::string_view type() const override { return "fushi_upload_gate"; }
@@ -340,7 +374,7 @@ class UploadGatePeerPlugin final : public lt::peer_plugin {
   }
 
   bool on_request(const lt::peer_request& r) override {
-    if (!gate_->blocked.load()) return false;
+    if (!upload_stopped()) return false;
     // 截停中：先把连接落到 choke（已 choke 时是 no-op），再明确拒绝这一条。
     // true = 已处理，libtorrent 不再排这个请求 → 不发 piece。
     keep_choked();
@@ -353,7 +387,7 @@ class UploadGatePeerPlugin final : public lt::peer_plugin {
   // 一个）。截停期间被 choker / 本地对端规则 unchoke 的连接，由 on_request
   // 在它第一次要块时落回 choke。
   void tick() override {
-    const bool blocked = gate_->blocked.load();
+    const bool blocked = upload_stopped();
     if (blocked == applied_) return;
     applied_ = blocked;
     if (pc_.is_disconnecting() || pc_.is_connecting()) return;
@@ -365,6 +399,16 @@ class UploadGatePeerPlugin final : public lt::peer_plugin {
   }
 
  private:
+  // 本连接此刻是否不给上传：整个种子截停，或对端在名单里。
+  bool upload_stopped() {
+    const std::uint32_t generation = blocklist_->generation();
+    if (generation != listed_generation_) {
+      listed_generation_ = generation;
+      listed_ = blocklist_->contains(pc_.remote().address());
+    }
+    return listed_ || gate_->blocked.load();
+  }
+
   void keep_choked() {
     if (pc_.is_disconnecting() || pc_.is_connecting() || pc_.in_handshake()) {
       return;
@@ -391,6 +435,9 @@ class UploadGatePeerPlugin final : public lt::peer_plugin {
 
   lt::peer_connection_handle pc_;
   std::shared_ptr<UploadGate> gate_;
+  std::shared_ptr<UploadBlocklist> blocklist_;
+  std::uint32_t listed_generation_ = 0;  // 0 = 还没下发过名单
+  bool listed_ = false;
   bool applied_;  // 本连接已落实的截停状态（边沿触发，免得与 choker 拉锯）
   bool supports_fast_ = false;
 };
@@ -435,9 +482,11 @@ class UploadGateRegistry {
 class UploadGateTorrentPlugin final : public lt::torrent_plugin {
  public:
   UploadGateTorrentPlugin(std::shared_ptr<UploadGate> gate,
+                          std::shared_ptr<UploadBlocklist> blocklist,
                           std::weak_ptr<UploadGateRegistry> registry,
                           lt::torrent_handle handle)
       : gate_(std::move(gate)),
+        blocklist_(std::move(blocklist)),
         registry_(std::move(registry)),
         handle_(std::move(handle)) {}
 
@@ -451,11 +500,12 @@ class UploadGateTorrentPlugin final : public lt::torrent_plugin {
 
   std::shared_ptr<lt::peer_plugin> new_connection(
       const lt::peer_connection_handle& pc) override {
-    return std::make_shared<UploadGatePeerPlugin>(pc, gate_);
+    return std::make_shared<UploadGatePeerPlugin>(pc, gate_, blocklist_);
   }
 
  private:
   std::shared_ptr<UploadGate> gate_;
+  std::shared_ptr<UploadBlocklist> blocklist_;
   std::weak_ptr<UploadGateRegistry> registry_;
   lt::torrent_handle handle_;
 };
@@ -468,12 +518,16 @@ class UploadGatePlugin final : public lt::plugin {
       const lt::torrent_handle& h, lt::client_data_t) override {
     auto gate = std::make_shared<UploadGate>();
     registry_->add(h, gate);
-    return std::make_shared<UploadGateTorrentPlugin>(std::move(gate),
-                                                     registry_, h);
+    return std::make_shared<UploadGateTorrentPlugin>(
+        std::move(gate), blocklist_, registry_, h);
   }
 
   std::shared_ptr<UploadGate> find(const lt::torrent_handle& h) {
     return registry_->find(h);
+  }
+
+  void replace_blocklist(lt::ip_filter filter) {
+    blocklist_->replace(std::move(filter));
   }
 
   // 登记表现有项数（诊断 / 测试：应恒等于 session 里的种子数）。
@@ -482,6 +536,8 @@ class UploadGatePlugin final : public lt::plugin {
  private:
   std::shared_ptr<UploadGateRegistry> registry_ =
       std::make_shared<UploadGateRegistry>();
+  std::shared_ptr<UploadBlocklist> blocklist_ =
+      std::make_shared<UploadBlocklist>();
 };
 
 // session 句柄的真身：拥有 lt::session + 已收割待取的 alert 队列。
@@ -1765,38 +1821,44 @@ bool cidr_range(const std::string& cidr, lt::address& first,
   return true;
 }
 
+// 换行分隔的 CIDR 列表 → 加进过滤表（命中 = blocked）。空行与解析不了的行跳过。
+void add_blocked_cidrs(const char* cidrs, lt::ip_filter& filter) {
+  if (cidrs == nullptr) return;
+  std::istringstream lines{std::string(cidrs)};
+  std::string line;
+  while (std::getline(lines, line)) {
+    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    line.erase(line.begin(),
+               std::find_if_not(line.begin(), line.end(), is_space));
+    line.erase(std::find_if_not(line.rbegin(), line.rend(), is_space).base(),
+               line.end());
+    lt::address first, last;
+    if (!line.empty() && cidr_range(line, first, last)) {
+      filter.add_rule(first, last, lt::ip_filter::blocked);
+    }
+  }
+}
+
 }  // namespace
 
 HT_EXPORT int ht_apply_ip_filter(void* session, const char* cidrs) {
   if (session == nullptr) return 0;
   try {
     lt::ip_filter filter;
-    if (cidrs != nullptr) {
-      const std::string all(cidrs);
-      std::size_t pos = 0;
-      while (pos <= all.size()) {
-        std::size_t end = all.find('\n', pos);
-        if (end == std::string::npos) end = all.size();
-        std::string line = all.substr(pos, end - pos);
-        // 去首尾空白（含 \r）。
-        while (!line.empty() && std::isspace(
-                                    static_cast<unsigned char>(line.back()))) {
-          line.pop_back();
-        }
-        while (!line.empty() && std::isspace(static_cast<unsigned char>(
-                                    line.front()))) {
-          line.erase(line.begin());
-        }
-        if (!line.empty()) {
-          lt::address first, last;
-          if (cidr_range(line, first, last)) {
-            filter.add_rule(first, last, lt::ip_filter::blocked);
-          }
-        }
-        pos = end + 1;
-      }
-    }
+    add_blocked_cidrs(cidrs, filter);
     as_session(session)->set_ip_filter(filter);
+    return 1;
+  } catch (...) {
+    return 0;
+  }
+}
+
+HT_EXPORT int ht_set_upload_blocklist(void* session, const char* cidrs) {
+  if (session == nullptr) return 0;
+  try {
+    lt::ip_filter filter;
+    add_blocked_cidrs(cidrs, filter);
+    as_ctx(session)->upload_gate->replace_blocklist(std::move(filter));
     return 1;
   } catch (...) {
     return 0;

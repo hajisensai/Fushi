@@ -837,6 +837,12 @@ class EmbeddedTorrentHost {
     );
   }
 
+  /// 整份替换「不给上传」名单（空 = 清空）。名单来自订阅
+  /// （`UploadBlocklistFeed`），与 [AntiLeechEngine] 的封禁分开：它不断开连接，
+  /// 仍可从名单里的 peer 下载；地址从名单里消失就自动恢复。
+  bool setUploadBlocklist(List<String> cidrs) =>
+      _session.setUploadBlocklist(cidrs);
+
   /// 派发一个短命后端适配器（共享常驻 session；其 close 不销毁会话）。
   /// 供下载管线 / 改名移动等调用方按需取用。
   ///

@@ -84,7 +84,8 @@ out. Both hosts build the download pipeline and subscriptions only through `Down
 unavailable, only `auto` falls back to qBittorrent) and construction come from
 `torrent_backend_selection.dart` on both sides. Tracker subscription (auto-add trackers from a
 public list) is on by default on both sides; the server switch is `torrent.tracker_subscription`
-/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). Preference switches the runtime reads
+/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). The shared IP blocklist (listed peers
+get no upload) works the same way: `torrent.upload_blocklist` / `torrent.upload_blocklist_url`. Preference switches the runtime reads
 itself from the shared `preferences` table (skip extras, subscription auto-disable) are not
 slots: they work the same on the server.
 
