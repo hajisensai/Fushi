@@ -7,6 +7,7 @@ import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_engine/utils/archive/zip_central_directory.dart';
 import 'package:fushi_engine/utils/archive/zip_range_archive.dart';
 import 'package:meta/meta.dart';
 
@@ -187,6 +188,9 @@ class CloudDictionaries {
         cloud.unread.remove(c.name);
         final int? bytes = c.asset.sizeBytes;
         if (bytes != null) await cloud._writeMarker(edition, bytes);
+      } on ZipCentralDirectoryException {
+        // 传到一半断线留下的半个包（BUG-6811）：读不出版次，由编排的残包检查按原名重传；
+        // 不归这里报错。
       } catch (e) {
         onError('read dictionary package "${c.asset.name}"', e);
       }

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -121,7 +122,11 @@ void main() {
       expect(imported.formatKey, 'yomichan');
       expect(imported.order, 7);
       expect(imported.type, 'term');
-      expect(imported.metadataJson, '{"version":"2026"}');
+      // 包里的元数据原样进库，另加本机这次安装的标记。
+      expect(jsonDecode(imported.metadataJson), <String, Object?>{
+        'version': '2026',
+        DictionaryInstall.stampKey: isNotEmpty,
+      });
       expect(imported.hiddenLanguagesJson, '["en"]');
       expect(imported.collapsedLanguagesJson, '["ja"]');
       expect(
