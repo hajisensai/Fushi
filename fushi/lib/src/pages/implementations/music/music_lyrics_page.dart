@@ -22,6 +22,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:flutter/services.dart' show LogicalKeyboardKey, KeyDownEvent;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -38,6 +39,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show FushiRubySpan, TokenizationService;
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue, AudioPlaybackRange;
@@ -1544,18 +1546,45 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             ),
           );
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
-    // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
-    final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
-      overrides: overrides,
-      into: overwriteNote == null
-          ? null
-          : ExistingNoteTarget.note(overwriteNote),
+    final FushiDatabase db = appModel.database;
+    final bool Function() sameDraft = _miningDraft.captureRevision();
+    final bool Function() sameLookup = PopupMineTask.captureOrigin();
+    final int positionMs = _engine.position.inMilliseconds;
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    final bool maskCardImages = prefs.blurNsfwCardImages;
+    final bool tagTitle = prefs.autoAddBookNameToTags;
+    final MiningMediaCompression compression = MiningMediaCompression.resolve(
+      imageTier: prefs.miningImageQuality,
+      audioTier: prefs.miningAudioQuality,
+      audioFormat: prefs.miningAudioFormat,
+      format: prefs.videoMiningAnimatedFormat,
     );
+    // 句子音频跟随播放音量（d7mXlstcv9）：与播放同一份 ReplayGain + 当前音量滑块；
+    // 开关关 → null，参数与原始电平裁剪逐字节相同。
+    final double? gainDb = item == null
+        ? null
+        : musicMiningClipGainDb(
+            followPlayback: prefs.miningAudioFollowPlaybackVolume,
+            item: item,
+            settings: _engine.currentSettings,
+          );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
     try {
+      PopupMineTask.accept();
+      // 试听也持有暂停标记。底层查词已关闭时当场归还播放头，不改变对话框的关闭时机。
+      if (!sameLookup() && _advancedMiningSession?.previewed == true) {
+        await _closeAdvancedMiningSession();
+      }
+      // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
+      // 覆写按被覆写那条笔记自己的类型判。按已冻结的设置判定。
+      final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
+        overrides: overrides,
+        into: overwriteNote == null
+            ? null
+            : ExistingNoteTarget.note(overwriteNote),
+      );
       String? audioPath;
       // Apple Music 整曲受 DRM 保护（resolver 统一判定）：不是失败，降级成纯文本 + 封面卡，
       // 成功提示里说明原因。
@@ -1588,14 +1617,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           startMs: trackClip.startMs + source.fileOffsetMs,
           endMs: trackClip.endMs + source.fileOffsetMs,
         );
-        final PreferencesRepository prefs = appModel.prefsRepo;
-        final MiningMediaCompression compression =
-            MiningMediaCompression.resolve(
-              imageTier: prefs.miningImageQuality,
-              audioTier: prefs.miningAudioQuality,
-              audioFormat: prefs.miningAudioFormat,
-              format: prefs.videoMiningAnimatedFormat,
-            );
         tempDir = await createScratchTemp('fushi_music_mine_audio_');
         // googlevideo 流先整段物化到本地再裁（远端 -ss 会被限速卡到超时）；下载失败带原因报失败。
         final MusicClipSource cutSource;
@@ -1613,13 +1634,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             message: reason,
           );
         }
-        // 句子音频跟随播放音量（d7mXlstcv9）：与播放同一份 ReplayGain + 当前音量滑块；
-        // 开关关 → null，参数与原始电平裁剪逐字节相同。
-        final double? gainDb = musicMiningClipGainDb(
-          followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
-          item: item,
-          settings: _engine.currentSettings,
-        );
         String? failure;
         audioPath = await musicLyricsClipExtractor(
           inputPath: cutSource.inputPath,
@@ -1662,9 +1676,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           : await musicCoverLocalFile(cardCover, workDir: tempDir?.path);
       // NSFW 专辑 + 「制卡图片也模糊」：存原图、打 NSFW 标签让卡面遮住。
       final bool nsfwCover = await shouldMaskNsfwCardImage(
-        db: appModel.database,
+        db: db,
         path: cover,
-        maskCardImages: appModel.prefsRepo.blurNsfwCardImages,
+        maskCardImages: maskCardImages,
         kind: TagHostKind.musicAlbum,
         entryKey: item?.albumUid,
       );
@@ -1680,7 +1694,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         // 音乐卡单独打 `music` 分类标签（所有者 2026-10-24），与收藏夹批量制卡
         // 的 ankiMiningSourceOf 同口径。
         source: AnkiMiningSource.music,
-        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
+        bookTitleTag: tagTitle
             ? BaseAnkiRepository.sanitizeTitleTag(item?.title)
             : null,
         clipStartMs: window?.startMs,
@@ -1700,6 +1714,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         term: fields['expression'],
         reading: fields['reading'],
       );
+      await PopupMineTask.mediaReady();
       final MineOutcome outcome = overwriteNote != null
           ? await repo.updateMinedNote(
               note: overwriteNote,
@@ -1715,20 +1730,23 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         overwrite: overwriteNote != null,
       );
       if (described.record && item != null) {
-        unawaited(
-          _recordMined(
-            item: item,
-            window: window,
-            fields: fields,
-            sentence: sentence,
-            note: outcome.note,
-          ),
+        await _recordMined(
+          db: db,
+          positionMs: positionMs,
+          item: item,
+          window: window,
+          fields: fields,
+          sentence: sentence,
+          note: outcome.note,
         );
       }
       if (described.success) {
         // 选的前后文已经进卡：清掉，下一次「+」回到单行。期间换过词（代次变了）就不碰
         // ——那份草稿属于新的查词。
-        if (mounted && lookupGeneration == activeLookupGeneration) {
+        if (mounted &&
+            lookupGeneration == activeLookupGeneration &&
+            sameDraft() &&
+            sameLookup()) {
           _miningDraft.clear();
         }
         FushiToast.showMine(
@@ -1749,29 +1767,33 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       return MinePopupResult.failed(outcome, message: described.message);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MusicLyricsPage.onMineFromPopup', e, stack);
-      return const MinePopupResult();
+      return MinePopupResult.failed(
+        MineOutcome.failure(t.card_export_failed),
+        message: t.card_export_failed,
+      );
     } finally {
       final Directory? dir = tempDir;
       if (dir != null) {
         // 后端在 mineEntry 时已把音频读走；临时片段到这里就没人要了。
-        unawaited(
-          dir
-              .delete(recursive: true)
-              .then<void>((_) {}, onError: (Object _) {}),
-        );
+        try {
+          await dir.delete(recursive: true);
+        } on FileSystemException catch (error, stack) {
+          ErrorLogService.instance.log('MusicLyricsPage.cleanup', error, stack);
+        }
       }
     }
   }
 
   /// 制卡统计（按曲目）+ 制卡历史（`mined_sentences`，source = music，可回到出处）。
   Future<void> _recordMined({
+    required FushiDatabase db,
+    required int positionMs,
     required MusicPlayItem item,
     required MusicLyricLineWindow? window,
     required Map<String, String> fields,
     required String sentence,
     required AnkiNoteHandle? note,
   }) async {
-    final FushiDatabase db = appModel.database;
     try {
       await db.recordMiningEvent(
         bookKey: item.trackUid,
@@ -1787,7 +1809,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         db: db,
         trackUid: item.trackUid,
         dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
-        lineStartMs: window?.startMs ?? _engine.position.inMilliseconds,
+        lineStartMs: window?.startMs ?? positionMs,
         lineEndMs: window?.endMs,
         trackTitle: item.title,
         artist: item.artist,

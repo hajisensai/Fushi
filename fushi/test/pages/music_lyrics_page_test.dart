@@ -28,6 +28,7 @@ import 'package:fushi/src/media/music/music_study_tracker.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
@@ -1301,6 +1302,11 @@ void main() {
     final AnkiMiningContext ctx = anki.mined.single;
     expect(ctx.sentence, '沈むように');
     expect(ctx.sentenceAudioPath, isNotNull);
+    expect(
+      File(ctx.sentenceAudioPath!).parent.existsSync(),
+      isFalse,
+      reason: '写卡后释放句音临时目录',
+    );
     expect(ctx.clipStartMs, 4000);
     expect(ctx.clipEndMs, 8000);
     // {subtitle-timings}：相对片段 [3.5 s, 8.5 s) 开头的秒数，留白里带到的邻句也在。
@@ -1311,9 +1317,6 @@ void main() {
     ]);
     expect(ctx.sourceLink?.toUri().toString(), contains('kind=music'));
 
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
     final List<MinedSentenceRow> mined =
         await tester.runAsync(() => db.select(db.minedSentences).get())
             as List<MinedSentenceRow>;
@@ -1332,19 +1335,59 @@ void main() {
 
     // BUG-4933：点 ✓ 选「覆盖这张」真的按 id 覆写那张卡（此前落到基类空实现，静默
     // 不写），上下文与新制同一口径（句子 / 句子音频 / 出处）；覆写不新建卡、不进制卡历史。
-    final Object? overwrite = await tester.runAsync<Object?>(
-      () =>
-          (state as dynamic).onUpdateFromPopup(
-                const AnkiNoteHandle(collection: 'test', noteId: 41),
-                <String, String>{
-                  'expression': '沈む',
-                  'reading': 'しずむ',
-                  'glossary': 'sink',
-                },
-              )
-              as Future<Object?>,
+    backend.log.clear();
+    final MinePopupResult? overwrite = await tester.runAsync<MinePopupResult>(
+      () async {
+        // 用未完成的词典媒体写入阻塞覆写。接收时宿主已冻结音频设置和时间窗。
+        final Completer<void> media = Completer<void>();
+        final Completer<void> reachedMedia = Completer<void>();
+        bool closed = false;
+        final PopupMineTask task = PopupMineTask(
+          isCurrent: () => !closed,
+          onAccepted: () {
+            closed = true;
+            (state as dynamic).clearDictionaryResult();
+          },
+        );
+        final Future<MinePopupResult> result = PopupMineTask.withBridge(
+          write: () {
+            reachedMedia.complete();
+            return media.future;
+          },
+          onOwned: () {},
+          dispatch: () => task.run(
+            () =>
+                (state as dynamic).onUpdateFromPopup(
+                      const AnkiNoteHandle(collection: 'test', noteId: 41),
+                      <String, String>{
+                        'expression': '沈む',
+                        'reading': 'しずむ',
+                        'glossary': 'sink',
+                      },
+                    )
+                    as Future<MinePopupResult>,
+          ),
+        );
+        try {
+          expect(closed, isTrue, reason: '不等音频抽取和写卡');
+          expect(anki.updated, isEmpty);
+          expect(clips, hasLength(1));
+          app.prefsRepo.toggleMiningAudioFollowPlaybackVolume();
+          await Future.any<void>([
+            reachedMedia.future,
+            result.then<void>((_) {}),
+          ]);
+          expect(reachedMedia.isCompleted, isTrue);
+          expect(anki.updated, isEmpty);
+        } finally {
+          media.complete();
+        }
+        return result;
+      },
     );
-    final MinePopupResult overwriteResult = overwrite! as MinePopupResult;
+    await tester.pump();
+    expect(backend.log.where((String e) => e == 'play'), hasLength(1));
+    final MinePopupResult overwriteResult = overwrite!;
     expect(overwriteResult.ankiConnect, isTrue);
     expect(overwriteResult.note?.noteId, 41);
     expect(clips, hasLength(2), reason: '覆写同样重截句子音频');
@@ -1356,11 +1399,12 @@ void main() {
     expect(update.context.sentence, '沈むように');
     expect(update.context.sentenceAudioPath, isNotNull);
     expect(
+      File(update.context.sentenceAudioPath!).parent.existsSync(),
+      isFalse,
+    );
+    expect(
       update.context.sourceLink?.toUri().toString(),
       contains('kind=music'),
-    );
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     final List<MinedSentenceRow> afterOverwrite =
         await tester.runAsync(() => db.select(db.minedSentences).get())

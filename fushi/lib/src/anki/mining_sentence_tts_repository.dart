@@ -13,6 +13,8 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart'
     show WordAudioUnavailable;
 
+typedef _SentenceVoice = Future<File?> Function(String text);
+
 /// [MiningSentenceTtsRepository] 的依赖。
 final class MiningSentenceTtsDeps {
   const MiningSentenceTtsDeps({
@@ -58,6 +60,13 @@ class MiningSentenceTtsRepository extends DelegatingAnkiRepository {
 
   final MiningSentenceTtsDeps deps;
 
+  // 「未选择」也要固定，不能在落卡时改用后来选的声音。
+  _SentenceVoice? get _selectedVoice {
+    final frozen =
+        AnkiMiningSettings.forLayer(this) as ({_SentenceVoice? voice})?;
+    return frozen == null ? deps.synthesizer() : frozen.voice;
+  }
+
   @override
   Future<MineOutcome> mineEntry({
     required String rawPayloadJson,
@@ -91,8 +100,9 @@ class MiningSentenceTtsRepository extends DelegatingAnkiRepository {
     required Future<MineOutcome> Function(AnkiMiningContext prepared) write,
     ExistingNoteTarget? into,
   }) async {
-    final Future<File?> Function(String text)? synthesize =
-        sentenceTtsAppliesTo(context) ? deps.synthesizer() : null;
+    final _SentenceVoice? synthesize = sentenceTtsAppliesTo(context)
+        ? _selectedVoice
+        : null;
     if (synthesize == null ||
         !await inner.wantsSentenceAudio(
           overrides: _overridesOf(rawPayloadJson),

@@ -478,6 +478,7 @@ class GalHookMiningCoordinator {
     }
     final GalHookSessionState state = _stateLoader();
     final ExternalWindowInfo? window = state.boundWindow;
+    final String? gameId = _session.activityGameKey;
     bool occurrenceIsCurrent() {
       if (occurrence == null) return true;
       final GalHookSessionState current = _stateLoader();
@@ -714,6 +715,9 @@ class GalHookMiningCoordinator {
         effectiveFields: effectiveFields,
         window: window,
         state: state,
+        sourceLink: updateNote == null && gameId != null
+            ? CardSourceLink.tryGame(gameId: gameId)
+            : null,
         occurrenceIsCurrent: occurrenceIsCurrent,
         staleScene: staleScene,
         audio: audio,
@@ -863,10 +867,7 @@ class GalHookMiningCoordinator {
             stillFormat: job.stillFormat,
             synchronizedClip: cover.synchronizedClip,
             // 覆写既有卡（updateNote）时不新给出处：旧卡没有链接就保持没有。
-            sourceLink:
-                job.updateNote != null || _session.activityGameKey == null
-                ? null
-                : CardSourceLink.tryGame(gameId: _session.activityGameKey!),
+            sourceLink: job.sourceLink,
           ),
           compression: job.compression,
           tempDir: jobDirectory.path,
@@ -1112,6 +1113,7 @@ class _SceneJob {
     required this.window,
     required this.state,
     required this.occurrenceIsCurrent,
+    required this.sourceLink,
     required this.staleScene,
     required this.audio,
     required this.audioExtension,
@@ -1130,6 +1132,7 @@ class _SceneJob {
   final ExternalWindowInfo window;
   final GalHookSessionState state;
   final bool Function() occurrenceIsCurrent;
+  final CardSourceLink? sourceLink;
   final bool staleScene;
   final _SceneAudio audio;
   final String audioExtension;

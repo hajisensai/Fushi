@@ -106,6 +106,31 @@ void main() {
                 ),
         );
 
+    test('落卡回调只拥有提交时的草稿，不能清后来编辑的同一条句子', () {
+      final MiningSentenceDraft draft = MiningSentenceDraft();
+      final bool Function() first = draft.captureRevision();
+      draft.setContext(prev: <MiningDraftSentence>[s('前')]);
+      expect(first(), isFalse);
+      final bool Function() second = draft.captureRevision();
+      draft.editSentence(
+        slot: SentenceContextSlot.current,
+        index: 0,
+        text: '编辑',
+      );
+      expect(second(), isFalse);
+      final bool Function() third = draft.captureRevision();
+      draft.setSentenceRemoved(
+        slot: SentenceContextSlot.prev,
+        index: 0,
+        removed: true,
+      );
+      expect(third(), isFalse);
+      final bool Function() last = draft.captureRevision();
+      expect(last(), isTrue);
+      draft.clear();
+      expect(last(), isFalse);
+    });
+
     test('starts empty', () {
       final MiningSentenceDraft draft = MiningSentenceDraft();
       expect(draft.isEmpty, isTrue);

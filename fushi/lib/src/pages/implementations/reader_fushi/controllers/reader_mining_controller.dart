@@ -37,8 +37,16 @@ class ReaderMiningController {
   final SerialTaskQueue _miningQueue = SerialTaskQueue();
 
   /// 把一张卡的制卡 / 覆盖序列挂到串行队列尾；第二张排队等第一张完成（不丢弃请求）。
-  Future<T> enqueueMining<T>(Future<T> Function() task) =>
-      _miningQueue.enqueue(task);
+  /// [onAccepted] 只给已经冻结全部输入、不再需要用户选择的任务。入队即通知，
+  /// [task] 仍要等上一张结束；返回值只报告真正的落地结果。
+  Future<T> enqueueMining<T>(
+    Future<T> Function() task, {
+    void Function()? onAccepted,
+  }) {
+    final Future<T> pending = _miningQueue.enqueue(task);
+    onAccepted?.call();
+    return pending;
+  }
 
   // ── 收藏句 ─────────────────────────────────────────────────────────
 

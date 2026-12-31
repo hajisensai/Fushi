@@ -36,6 +36,19 @@ GlobalKey<NavigatorState>? _toastNavigatorKey;
 /// [_FushiToastView]；没装 [navigatorKey] 的入口降级为原生 Fluttertoast——Android 12+
 /// 的系统文字 toast 最多两行，长句会被截断（BUG-4287），所以有界面的入口都该装 key。
 abstract final class FushiToast {
+  // Android 查词 Activity 收起后仍保留热引擎。此时 overlay 不可见，
+  // 后台落地通知沿用无 overlay 时的原生 toast。
+  static OverlayState? get _visibleOverlay {
+    final overlay = _toastNavigatorKey?.currentState?.overlay;
+    if (overlay != null && Platform.isAndroid) {
+      final state = SchedulerBinding.instance.lifecycleState;
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden)
+        return null;
+    }
+    return overlay;
+  }
+
   /// Assign the app's navigator key so toasts can find the overlay.
   static set navigatorKey(GlobalKey<NavigatorState> key) =>
       _toastNavigatorKey = key;
@@ -87,7 +100,7 @@ abstract final class FushiToast {
                 ? FushiNoticeDwell.long
                 : FushiNoticeDwell.short)
             .inMilliseconds;
-    final OverlayState? overlay = _toastNavigatorKey?.currentState?.overlay;
+    final OverlayState? overlay = _visibleOverlay;
     if (overlay == null) {
       // 原生 toast 只做无 overlay 时的兜底：它不跟主题、画不了图标，只能用固定
       // 语义色板整块着色（此时颜色是唯一的语义通道）。
@@ -156,7 +169,7 @@ abstract final class FushiToast {
       host.showMine(notice);
       return;
     }
-    final overlay = _toastNavigatorKey?.currentState?.overlay;
+    final overlay = _visibleOverlay;
     if (overlay != null) {
       _showMineOverlay(overlay: overlay, notice: notice);
       return;

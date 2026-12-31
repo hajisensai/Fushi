@@ -215,6 +215,21 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
        _payloadBuilder = payloadBuilder ?? ForwardedMinePayloadBuilder();
 
   final SrsMinerResolver _miner;
+  final Object _backgroundKey = Object();
+
+  /// 作品会话与复习落点会在取媒体期间变化，须在交接时固定制卡器。
+  /// 同时保留解析失败的分类，沿原写入路径报告，不重复探测或改投其它库。
+  Future<bool> captureMiningTarget(Map<Object, Object> options) async {
+    options[_backgroundKey] = _backgroundMining?.call() ?? false;
+    final target = await _minerForWrite();
+    options[this] = target;
+    return target.miner != null;
+  }
+
+  ({SrsMiner? miner, MineOutcome? failure})? get _frozenTarget =>
+      AnkiMiningSettings.forLayer(this)
+          as ({SrsMiner? miner, MineOutcome? failure})?;
+
   final SrsNoteOpener? _openNote;
 
   /// 写入的执行方（见 [SrsNoteWriter]）：主进程本地写，只读的辅助进程转交主进程。
@@ -265,6 +280,8 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   /// 答案（null → 不重复 / 没有 / 打不开），与之前的契约一致——这些是每次查词都跑的探测，不是用户要的那次写入；
   /// 原因由真正的制卡（[mineEntry] / [updateMinedNote]）报给用户。
   Future<SrsMiner?> _probeMiner() async {
+    final frozen = _frozenTarget;
+    if (frozen != null) return frozen.miner;
     try {
       return await _miner();
     } on Object catch (e) {
@@ -276,6 +293,8 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   /// 制卡 / 覆写用：复习不可用回 [_unavailable]；库在换代途中回带分类码的失败
   /// （[srsGenerationMineFailure]，提示据码说「去复习页完成升级」等）。
   Future<({SrsMiner? miner, MineOutcome? failure})> _minerForWrite() async {
+    final frozen = _frozenTarget;
+    if (frozen != null) return frozen;
     try {
       final SrsMiner? miner = await _miner();
       return miner == null
@@ -380,7 +399,9 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   }) async {
     final (:SrsMiner? miner, :MineOutcome? failure) = await _minerForWrite();
     if (miner == null) return failure!;
-    if (_backgroundMining?.call() ?? false) {
+    final bool? background =
+        AnkiMiningSettings.forLayer(_backgroundKey) as bool?;
+    if (background ?? _backgroundMining?.call() ?? false) {
       return _enqueueBackground(miner, rawPayloadJson, context);
     }
     return _mineNow(miner, rawPayloadJson, context);

@@ -93,7 +93,7 @@ void main() {
     // 页面层的落地判据是「记账 helper 体内调 recordMiningEvent」。
     expect(
       containsIdentifierCall(
-        methodBody(src, 'Future<void> recordMined() async {'),
+        methodBody(src, 'Future<void> _recordMineCount('),
         'recordMiningEvent',
       ),
       isTrue,

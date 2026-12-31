@@ -109,8 +109,12 @@ void main() {
 
     test('mined-sentence history and char position share the same span', () {
       expect(
+        body('_prepareMiningContext'),
+        contains('sentenceRange:sourceRange,'),
+      );
+      expect(
         body('_recordMinedSentence'),
-        contains('sentenceRange=_selection.studySpan;'),
+        contains('sentenceRange=origin.sentenceRange;'),
       );
       expect(
         body('_miningCharPosition'),

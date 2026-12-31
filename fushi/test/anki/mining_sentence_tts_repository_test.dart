@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
+import 'package:fushi/src/anki/popup_mining_settings.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart'
     show WordAudioUnavailable;
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 
 const AnkiNoteHandle _note = AnkiNoteHandle(collection: 'c', noteId: 7);
 
@@ -56,6 +59,43 @@ void main() {
     rawPayloadJson: _payload(overrides: overrides),
     context: context,
   );
+
+  test('弹窗交接后换声音或切换配置不改变本次设置', () async {
+    int reads = 0;
+    final MiningLoudnessRepository chain = MiningLoudnessRepository(
+      inner: repo(),
+      policy: () {
+        reads++;
+        return const MiningAudioPolicy(
+          target: 0,
+          format: SentenceAudioFormat.aac,
+          tier: 0,
+        );
+      },
+    );
+    for (final bool enabled in <bool>[true, false]) {
+      selected = enabled;
+      await withPopupMiningSettings(
+        chain,
+        () {
+          expect(reads, 1);
+          selected = !enabled;
+          return chain.mineEntry(
+            rawPayloadJson: _payload(),
+            context: const AnkiMiningContext(sentence: '会った。'),
+          );
+        },
+        overwrite: false,
+        suppressAcceptance: () => fail('unexpected rejection'),
+      );
+      expect(reads, 1);
+      expect(
+        backend.last!.sentenceAudioPath,
+        enabled ? '/tts/sentence.mp3' : null,
+      );
+      reads = 0;
+    }
+  });
 
   test('小说 / 漫画 / 无来源：没有原声就用所选语音生成，封面照带', () async {
     for (final AnkiMiningSource? source in <AnkiMiningSource?>[

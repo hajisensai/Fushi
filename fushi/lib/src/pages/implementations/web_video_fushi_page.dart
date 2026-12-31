@@ -61,6 +61,7 @@ import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
@@ -1267,6 +1268,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   // ── 自动制卡队列（计划 P3）────────────────────────────────────────────────
 
+  @override
+  bool get popupMineDefersWrite =>
+      (_lastLookupCue ?? _controller.currentCue) != null && _row != null;
+
   /// 观看时点「制卡」**只入队**：观看档可能是硬件 DRM 的 4K 窗口宿主（画面不可捕获、无本地
   /// 媒体源），录不了句子音频/截不了帧。之后在本页（可捕获的 1080p 内置档）按队列逐句重放
   /// 录音 + 截帧再落卡。行里冻结点击那一刻的 Anki 字段（词典释义等）与 cue 时间窗。
@@ -1284,13 +1289,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         withVideoMiningSentence(fields, _lastLookupSentence.trim()),
       );
     }
-    if (await _mineLocalCue(fields, cue, row)) {
-      FushiToast.show(msg: t.web_video_mine_background);
-      return const MinePopupResult.queued();
-    }
-    FushiToast.show(msg: t.web_video_mine_queued(count: _minePending));
-    // 卡还没真落地：不把弹窗按钮画成 ✓（弹窗侧「未知结局不重画」契约，TODO-448）。
-    return const MinePopupResult();
+    return await _mineLocalCue(fields, cue, row);
   }
 
   /// 覆盖最新那张卡：没有可裁的媒体，只覆盖字段，句子补上被查的那句。
@@ -1303,9 +1302,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     withVideoMiningSentence(fields, _lastLookupSentence.trim()),
   );
 
-  /// 本页一句制卡（弹窗 / 顶层查词窗口）的分流：YouTube 在后台直裁（返回 true，结局由 toast
-  /// 报），其它站点入队（返回 false 时已入队）。
-  Future<bool> _mineLocalCue(
+  /// YouTube 直裁返回后台任务，其他站点在快照入队后才确认。
+  Future<MinePopupResult> _mineLocalCue(
     Map<String, String> fields,
     AudioCue cue,
     VideoBookRow row,
@@ -1313,16 +1311,18 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final WebVideoMineSnapshot snapshot = _localMineSnapshot(fields, cue, row);
     final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId == null) {
+      await PopupMineTask.mediaReady();
       await _enqueueMine(snapshot);
-      return false;
+      FushiToast.show(msg: t.web_video_mine_queued(count: _minePending));
+      return const MinePopupResult.queued();
     }
-    unawaited(
+    FushiToast.show(msg: t.web_video_mine_background);
+    return MinePopupResult.queuedLanding(
       _mineYoutubeCueInBackground(
         snapshot.directPayload(youtubeId),
         () => _enqueueMine(snapshot),
       ),
     );
-    return true;
   }
 
   /// 本页弹窗制一句卡的快照：句子是查词那一刻被点的那句（[resolveVideoMiningText]），时间窗
@@ -1401,12 +1401,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// YouTube 后台直裁的结局只剩 toast 能告诉用户（弹窗早已收下）；拿不到媒体退回队列，与取
   /// 媒体无关的失败（Anki 未配置 / 落卡失败等）当场报失败。
-  Future<void> _mineYoutubeCueInBackground(
+  Future<MinePopupResult> _mineYoutubeCueInBackground(
     ImmersionMinePayload payload,
     Future<void> Function() enqueue,
   ) async {
     final RemoteMineResult? res;
     try {
+      await PopupMineTask.mediaReady();
       res = await mineWebVideoCueDirectOrQueue(
         mineDirect: () => _appModel.syncHost
             .createRemoteMiningService()
@@ -1428,11 +1429,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           reading: payload.fields['reading'],
         );
       }
-      return;
+      return const MinePopupResult();
     }
-    if (!mounted) return;
+    if (!mounted) return const MinePopupResult();
     if (res == null) {
       FushiToast.show(msg: t.web_video_mine_queued(count: _minePending));
+      return const MinePopupResult.queued();
     } else if (res.result == 'duplicate') {
       FushiToast.showMine(
         msg: t.card_duplicate,
@@ -1440,6 +1442,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         term: payload.fields['expression'],
         reading: payload.fields['reading'],
       );
+      return const MinePopupResult(duplicate: true);
     } else if (res.result == 'success') {
       FushiToast.showMine(
         msg: t.card_exported(deck: res.deckName ?? ''),
@@ -1448,7 +1451,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         reading: payload.fields['reading'],
       );
       // 与队列落卡同一笔统计（[_mineQueuedRow]）：改走直裁不该让 YouTube 的卡不再计数。
-      unawaited(recordMined());
+      await recordMined();
+      return const MinePopupResult(ankiConnect: true);
     } else {
       FushiToast.showMine(
         msg: t.card_export_failed_detail(
@@ -1458,6 +1462,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         term: payload.fields['expression'],
         reading: payload.fields['reading'],
       );
+      return const MinePopupResult();
     }
   }
 

@@ -206,6 +206,9 @@ abstract class _VideoPlaybackDriver {
 
   // ── 制卡 ──
 
+  /// 本次新建只暂存，跳过写卡前的本机权限和去向选择。
+  bool get popupMineDefersWrite;
+
   /// 查词弹窗 / 遥控「制卡」。
   Future<MinePopupResult> mineEntry(
     Map<String, String> fields, {
@@ -574,6 +577,17 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
     bookUid: bookUid,
     generation: generation,
   );
+
+  @override
+  bool get popupMineDefersWrite =>
+      resolveVideoMineDispatch(
+        preferred: _state._prefs.videoOnlineMiningMode,
+        mediaSource: _state._controller?.miningSource,
+        overwrite: false,
+        sourceReview: _state._sourceReviewSession != null,
+        awaitLocalLanding: false,
+      ) ==
+      VideoMineDispatch.deferred;
 
   @override
   Future<MinePopupResult> mineEntry(

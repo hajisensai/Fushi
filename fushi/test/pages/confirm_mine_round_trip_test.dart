@@ -38,6 +38,27 @@ void main() {
     return (future: future, peek: () => seen);
   }
 
+  test('阅读器接收后查词桥断开，原高级制卡对话框仍等宿主完成', () async {
+    final trip = newTrip();
+    final js = Completer<bool>();
+    final watch = start(trip, js.future);
+    trip.markOwned();
+    js.complete(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(watch.peek(), isNull);
+    trip.finishOwned();
+    expect(await watch.future, ConfirmMineOutcome.clicked);
+  });
+
+  test('视频允许消费后释放，即使 JS 不再回包', () async {
+    final trip = newTrip();
+    final watch = start(trip, Completer<bool>().future);
+    trip.markOwned();
+    trip.markPayloadConsumed();
+    expect(await watch.future, ConfirmMineOutcome.releasedEarly);
+    trip.finishOwned();
+  });
+
   test('桥半死不回：宿主一直没接手 → bridgeTimedOut，且与「没点到」分得开', () async {
     final ConfirmMineOutcome outcome = await newTrip().run(
       Completer<bool>().future,

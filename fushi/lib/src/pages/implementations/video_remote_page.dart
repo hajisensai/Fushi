@@ -4,12 +4,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
@@ -1543,6 +1545,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     onClosed: onStopSentenceAudioPreviewToDraft,
   );
 
+  @override
+  bool get popupMineDefersWrite => true;
+
   /// 制卡交给电脑：用电脑本地的 Anki 配置，素材从电脑正在播的视频按本次查词绑定的
   /// 字幕句抽取。网络失败（没拿到任何响应）时才按 requestId 回查任务——电脑明确
   /// 拒绝（lookup_expired / mining_busy …）就是结局，不能被 task_missing 盖掉。
@@ -1597,6 +1602,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         'requestId': requestId,
       });
     }
+    // 电脑已持有快照及任务编号。关闭查词会话不影响继续查询真实落地结果。
+    if (task['status'] == 'queued' || task['status'] == 'running') {
+      PopupMineTask.accept();
+    }
     while (task['status'] == 'queued' || task['status'] == 'running') {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       if (!mounted || !_foreground || generation != _generation) {
@@ -1611,6 +1620,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   MinePopupResult _mineResult(Map<String, dynamic> task) {
     if (task['status'] == 'succeeded') {
+      final Object? saved = task['result'];
+      if (saved is Map && saved['queued'] == true) {
+        return const MinePopupResult.queued();
+      }
       FushiToast.showMine(
         msg: t.video_remote_mined,
         status: MineToastStatus.added,

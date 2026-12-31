@@ -13,7 +13,7 @@ import 'package:fushi/src/anki/mined_card_undo.dart' show mineResultToastAction;
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show loadMangaAudio;
+    show MangaAudioRegistration, loadMangaAudio;
 import 'package:fushi/src/media/manga/audio/manga_audio_mining.dart';
 import 'package:fushi/src/media/manga/manga_mining_crop.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart'
@@ -33,6 +33,7 @@ import 'package:fushi/src/media/manga/reader/page/manga_panel_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show audiobookMiningClipGainDb, audiobookPlaybackVolumeCurve;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -191,8 +192,7 @@ final class MangaLookupMiningController {
   /// （[resolveMangaMiningAudioClip]）；页码与 [_miningPageIndex] 对不上时视为没有。
   ({int pageIndex, List<int> blocks})? _miningSentenceBlocks;
   String? _miningChapterId;
-  String? _miningPageImagePath;
-  int _miningPageGeneration = 0;
+  Future<String?>? _miningPageImagePath;
 
   /// 最近一次查词的句子与词在句中偏移，喂制卡（[AnkiMiningContext]）。
   String _lastSentence = '';
@@ -207,48 +207,43 @@ final class MangaLookupMiningController {
 
   // ── 查词 ──────────────────────────────────────────────────────────────
 
-  /// Capture the exact OCR page for subsequent mining. Local imports resolve
-  /// synchronously; online chapters materialise that one page through the
-  /// session cache. A generation guard prevents a slow old selection from
-  /// overwriting a newer click.
+  /// 查词与在线页物化并发（BUG-2555）。每次选区持有自己的 Future，慢的旧页落地
+  /// 不写共享字段，也不会让下一次查词把正在等待中的制卡请求换成新页。
   Future<void> _selectPageForMining(int? pageIndex) async {
-    final int generation = ++_miningPageGeneration;
     _miningPageIndex = pageIndex;
     _miningChapterId = _host.lookupHostChapterKey;
-    _miningPageImagePath = null;
-    if (pageIndex == null) return;
+    _miningPageImagePath = pageIndex == null
+        ? null
+        : _resolveMiningPage(pageIndex);
+    await _miningPageImagePath;
+  }
 
+  Future<String?> _resolveMiningPage(int pageIndex) async {
     final MokuroPayload? payload = _host.lookupHostPayload;
     final String? imagesDir = _host.lookupHostImagesDir;
-    if (payload == null ||
-        imagesDir == null ||
-        pageIndex < 0 ||
-        pageIndex >= payload.images.length) {
-      return;
+    if (pageIndex < 0) return null;
+    if (payload != null &&
+        imagesDir != null &&
+        pageIndex < payload.images.length) {
+      final String? local = resolveMangaPageImage(
+        payload,
+        imagesDir,
+        pageIndex,
+      );
+      if (local != null) return local;
     }
-
-    final String? local = resolveMangaPageImage(payload, imagesDir, pageIndex);
-    if (local != null) {
-      _miningPageImagePath = local;
-      return;
-    }
-
     final MangaReaderSession? session = _host.lookupHostPageSession;
-    if (session == null || pageIndex >= session.pageCount) return;
+    if (session == null || pageIndex >= session.pageCount) return null;
     try {
       final File? file = await session.localFile(pageIndex);
-      if (!_host.lookupHostAlive || generation != _miningPageGeneration) {
-        return;
-      }
-      _miningPageImagePath = file != null && await file.exists()
-          ? file.path
-          : null;
+      return file != null && await file.exists() ? file.path : null;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.selectedCardImage',
         error,
         stack,
       );
+      return null;
     }
   }
 
@@ -417,32 +412,31 @@ final class MangaLookupMiningController {
   /// 句子音频跟随播放音量（d7mXlstcv9，与有声书卡同一开关同一套换算）：[liveVolume]
   /// 是本卷正在朗读时播放器的音量；没在朗读时取本卷记住的有声音量（下次起播就是它，
   /// 所听即所得）。开关关 → 原始电平。
-  Future<({String path, Directory dir})?> _mangaSentenceAudio({
+  Future<String?> _mangaSentenceAudio({
+    required MangaMiningFiles files,
+    required MiningMediaCompression compression,
+    required MangaAudioRegistration? registration,
+    required String bookKey,
+    required bool followVolume,
+    required int headPadMs,
+    required int tailPadMs,
     required MokuroPayload? payload,
     required int pageIndex,
     required List<int> blocks,
     required double? liveVolume,
   }) async {
     if (payload == null) return null;
-    Directory? dir;
     try {
-      final String bookKey = _host.lookupHostBookKey;
       final MangaMiningAudioClip? clip = resolveMangaMiningAudioClip(
-        registration: await loadMangaAudio(_database, bookKey),
+        registration: registration,
         payload: payload,
         pageIndex: pageIndex,
         blocks: blocks,
-        headPadMs: _prefs.miningAudioHeadPadMs,
-        tailPadMs: _prefs.miningAudioTailPadMs,
+        headPadMs: headPadMs,
+        tailPadMs: tailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) return null;
-      dir = await createScratchTemp('fushi_manga_sentence_audio_');
-      final MiningMediaCompression compression = MiningMediaCompression.resolve(
-        imageTier: _prefs.miningImageQuality,
-        audioTier: _prefs.miningAudioQuality,
-        audioFormat: _prefs.miningAudioFormat,
-      );
-      final bool followVolume = _prefs.miningAudioFollowPlaybackVolume;
+      final Directory dir = await files.directory();
       final double? gainDb = audiobookMiningClipGainDb(
         followPlayback: followVolume,
         volume: followVolume
@@ -470,17 +464,15 @@ final class MangaLookupMiningController {
           'MangaFushiPage.miningSentenceAudio',
           'sentence audio export failed: ${failure ?? 'unknown'}',
         );
-        unawaited(deleteMangaScratchDir(dir));
         return null;
       }
-      return (path: path, dir: dir);
+      return path;
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.miningSentenceAudio',
         error,
         stack,
       );
-      if (dir != null) unawaited(deleteMangaScratchDir(dir));
       return null;
     }
   }
@@ -562,27 +554,46 @@ final class MangaLookupMiningController {
 
   /// 一键制卡「默认裁到所在分镜」：这句话所在分镜；没有文本位置 / 模型不可用 /
   /// 检测无命中一律 null（整页）。不按文本外扩去裁——自动裁错比不裁更糟。
-  Future<Rect?> _autoPanelCropRect(int pageIndex, Rect? textRect) async {
+  Future<Rect?> _autoPanelCropRect(
+    String pageImage,
+    Rect? textRect,
+    PanelReadingDirection direction,
+  ) async {
     if (textRect == null) return null;
-    final List<Rect> panels = await _miningPanels(pageIndex);
-    return mangaContainingPanel(panels, textRect);
+    // 排队期间可以换章。分镜只用本次页文件，不能按页号再去当前章查图或缓存。
+    final PanelDetector? detector = await _panels.ensureDetector();
+    if (detector == null) return null;
+    try {
+      final PanelDetectionResult result = await detector.detectPrepared(
+        pageKey: pageImage,
+        direction: direction,
+        prepare: () async {
+          final Uint8List bytes = await File(pageImage).readAsBytes();
+          return runIsolateWithRoots(() => preprocessPanelPageBytes(bytes));
+        },
+      );
+      if (!result.usable) return null;
+      return mangaContainingPanel(
+        result.panels.map(mangaPanelToRect).toList(growable: false),
+        textRect,
+      );
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log('MangaFushiPage.miningPanels', error, stack);
+      return null;
+    }
   }
 
   /// 从原页图（[pageImage] 文件，不是屏幕渲染）裁出 [crop]，按制卡图片质量档缩放编码，
   /// 写进一个新临时目录。解码失败（如 AVIF）/ 读写失败返回 null，调用方用整页原图。
-  Future<({String path, Directory dir})?> _writeCroppedCover(
+  Future<String?> _writeCroppedCover(
     String pageImage,
     Rect crop, {
+    required MangaMiningFiles files,
+    required MiningMediaCompression compression,
     List<MiningMosaicRegion> mosaic = const <MiningMosaicRegion>[],
   }) async {
-    Directory? dir;
     try {
       final Uint8List bytes = await File(pageImage).readAsBytes();
-      final MiningMediaCompression compression = MiningMediaCompression.resolve(
-        imageTier: _prefs.miningImageQuality,
-        audioTier: _prefs.miningAudioQuality,
-        audioFormat: _prefs.miningAudioFormat,
-      );
       final MangaPageCropResult? cropped = await cropMangaPageAsync(
         bytes,
         left: crop.left,
@@ -601,14 +612,13 @@ final class MangaLookupMiningController {
         );
         return null;
       }
-      dir = await createScratchTemp('fushi_manga_crop_');
+      final Directory dir = await files.directory();
       // 扩展名跟着真实编码走：两个 Anki 后端都按扩展名推导媒体类型。
       final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
       await out.writeAsBytes(cropped.bytes, flush: true);
-      return (path: out.path, dir: dir);
+      return out.path;
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.cropCover', error, stack);
-      if (dir != null) unawaited(deleteMangaScratchDir(dir));
       return null;
     }
   }
@@ -627,6 +637,7 @@ final class MangaLookupMiningController {
     Map<String, String> fields, {
     AnkiNoteHandle? overwriteNote,
   }) async {
+    fields = Map<String, String>.unmodifiable(fields);
     // 本次请求的「高级制卡」覆盖项、制卡页与句子矩形都在第一个 await 之前同步读齐：
     // 制卡排队期间用户可能已经点了别的字，页面状态会被新选区改写。
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
@@ -642,7 +653,7 @@ final class MangaLookupMiningController {
         _miningSentenceBlocks;
     final List<int>? miningSentenceBlocks =
         miningBlocks != null && miningBlocks.pageIndex == miningPageIndex
-        ? miningBlocks.blocks
+        ? List<int>.unmodifiable(miningBlocks.blocks)
         : null;
     // 句子音频跟随播放音量：本卷正在朗读时的播放器音量，同样在第一个 await 前定格。
     final double? miningAudioVolume = _host.lookupHostReadAloudVolume;
@@ -663,20 +674,24 @@ final class MangaLookupMiningController {
         planDiagnostic,
       );
     }
-    Directory? cropTempDir;
-    Directory? sentenceAudioTempDir;
+    final MangaMiningFiles files = MangaMiningFiles();
+    final bool transient = _host.lookupHostStreamingChapter;
+    final bool maskImages = _prefs.blurNsfwCardImages;
+    final bool titleTag = _prefs.autoAddBookNameToTags;
+    final bool followVolume = _prefs.miningAudioFollowPlaybackVolume;
+    final int headPadMs = _prefs.miningAudioHeadPadMs;
+    final int tailPadMs = _prefs.miningAudioTailPadMs;
+    final MiningMediaCompression compression = MiningMediaCompression.resolve(
+      imageTier: _prefs.miningImageQuality,
+      audioTier: _prefs.miningAudioQuality,
+      audioFormat: _prefs.miningAudioFormat,
+    );
+    final PanelReadingDirection direction = _panels.readingDirection;
+    final ({String? bookKey, String? title})? identity =
+        _host.lookupBookIdentity;
+    final bool Function() isOrigin = PopupMineTask.captureOrigin();
     final BaseAnkiRepository repo = _host.lookupHostAnkiRepository;
     final SourceReviewSession? reviewSession = _host.lookupHostReviewSession;
-    // 落点没有字段要句子音频就不取（含「不要音频」）；回到出处改卡 / 覆写按被写的那条
-    // 笔记自己的类型判。同步启动、取音频处才 await。
-    final Future<bool> wantsSentenceAudioFuture = reviewSession != null
-        ? reviewSession.wantsSentenceAudio(overrides: overrides)
-        : repo.wantsSentenceAudio(
-            overrides: overrides,
-            into: overwriteNote == null
-                ? null
-                : ExistingNoteTarget.note(overwriteNote),
-          );
     final String bookKey = _host.lookupHostBookKey;
     final String? bookUid = _host.lookupHostBookUid;
     final String? title = _host.lookupHostBookTitle;
@@ -701,40 +716,47 @@ final class MangaLookupMiningController {
           : (fields['sentence'] ?? '');
 
       String? coverPath;
-      String? pageImage = _miningPageIndex == null
-          ? _host.lookupHostCurrentPageImagePath
-          : _miningPageImagePath;
-      // 在线直读：翻页那一刻当前页可能还没落进会话缓存，制卡时现取一次。
-      if (pageImage == null &&
-          _miningPageIndex == null &&
-          _host.lookupHostStreamingChapter) {
-        pageImage = (await _host.lookupHostCurrentPageFile())?.path;
+      String? pageImage;
+      if (imagePlan.kind != MangaCardImageKind.omit) {
+        if (miningPageIndex != null) {
+          pageImage = await _miningPageImagePath;
+        } else {
+          pageImage = _host.lookupHostCurrentPageImagePath;
+          if (pageImage == null && transient) {
+            pageImage = (await _host.lookupHostCurrentPageFile())?.path;
+          }
+        }
+        if (pageImage != null) {
+          pageImage = await files.retainPage(pageImage, transient: transient);
+        }
       }
-      if (imagePlan.kind != MangaCardImageKind.omit &&
-          pageImage != null &&
-          File(pageImage).existsSync()) {
+      if (!isOrigin()) return const MinePopupResult.cancelled();
+      if (reviewSession == null) PopupMineTask.accept();
+
+      if (pageImage != null && File(pageImage).existsSync()) {
         // mokuro 页图自带合法图片扩展名；仅无扩展名的裁剪输出需要补 .png（M2）。
         coverPath = await ensureMangaCoverPng(pageImage);
         final Rect? cropRect = switch (imagePlan.kind) {
           MangaCardImageKind.crop => imagePlan.crop,
           MangaCardImageKind.autoPanel => await _autoPanelCropRect(
-            miningPageIndex!,
+            pageImage,
             miningTextRect,
+            direction,
           ),
           MangaCardImageKind.wholePage || MangaCardImageKind.omit => null,
         };
         if (cropRect != null) {
           // 从原图裁；任何一步失败都保留上面的整页原图，不让裁切弄丢卡图。
           // 例外：用户打了码——失败就不要卡图，绝不把没打码的整页送进卡片。
-          final ({String path, Directory dir})? cropped =
-              await _writeCroppedCover(
-                pageImage,
-                cropRect,
-                mosaic: imagePlan.mosaic,
-              );
+          final String? cropped = await _writeCroppedCover(
+            pageImage,
+            cropRect,
+            files: files,
+            compression: compression,
+            mosaic: imagePlan.mosaic,
+          );
           if (cropped != null) {
-            coverPath = cropped.path;
-            cropTempDir = cropped.dir;
+            coverPath = cropped;
           } else if (imagePlan.mosaic.isNotEmpty) {
             coverPath = null;
             ErrorLogService.instance.logDiagnostic(
@@ -749,24 +771,41 @@ final class MangaLookupMiningController {
       final bool nsfwCover = await shouldMaskNsfwCardImage(
         db: _database,
         path: coverPath,
-        maskCardImages: _prefs.blurNsfwCardImages,
+        maskCardImages: maskImages,
         kind: TagHostKind.epub,
         entryKey: bookKey,
       );
       // 句子音频：漫画有声成品里命中这句的那一句（设计 §3）；「高级制卡」选了不要音频
       // 就不取。
+      final MangaAudioRegistration? registration = await loadMangaAudio(
+        _database,
+        bookKey,
+      );
+      final bool wantsSentenceAudio = reviewSession != null
+          ? await reviewSession.wantsSentenceAudio(overrides: overrides)
+          : await repo.wantsSentenceAudio(
+              overrides: overrides,
+              into: overwriteNote == null
+                  ? null
+                  : ExistingNoteTarget.note(overwriteNote),
+            );
       String? sentenceAudioPath;
       if (miningPageIndex != null &&
           miningSentenceBlocks != null &&
-          await wantsSentenceAudioFuture) {
-        final ({String path, Directory dir})? audio = await _mangaSentenceAudio(
+          wantsSentenceAudio) {
+        sentenceAudioPath = await _mangaSentenceAudio(
+          files: files,
+          compression: compression,
+          registration: registration,
+          bookKey: bookKey,
+          headPadMs: headPadMs,
+          tailPadMs: tailPadMs,
+          followVolume: followVolume,
           payload: miningPayload,
           pageIndex: miningPageIndex,
           blocks: miningSentenceBlocks,
           liveVolume: miningAudioVolume,
         );
-        sentenceAudioPath = audio?.path;
-        sentenceAudioTempDir = audio?.dir;
       }
       final AnkiMiningContext miningContext = AnkiMiningContext(
         sentence: sentence,
@@ -775,12 +814,11 @@ final class MangaLookupMiningController {
         nsfwCover: nsfwCover,
         sentenceAudioPath: sentenceAudioPath,
         originalSentenceAudioMissed:
-            sentenceAudioPath == null &&
-            await loadMangaAudio(_database, bookKey) != null,
+            sentenceAudioPath == null && registration != null,
         sentenceOffset: sentenceOffset,
         sourceLink: sourceLink,
         source: AnkiMiningSource.manga,
-        bookTitleTag: _prefs.autoAddBookNameToTags
+        bookTitleTag: titleTag
             ? BaseAnkiRepository.sanitizeTitleTag(title)
             : null,
       );
@@ -791,6 +829,10 @@ final class MangaLookupMiningController {
         term: fields['expression'],
         reading: fields['reading'],
       );
+      await PopupMineTask.mediaReady();
+      if (reviewSession != null && !isOrigin()) {
+        return const MinePopupResult.cancelled();
+      }
       final MineOutcome outcome = reviewSession != null
           ? await _host.runWithLookupPopupHidden(
               () => reviewSession.mine(
@@ -813,18 +855,17 @@ final class MangaLookupMiningController {
         overwrite: reviewSession != null || overwriteNote != null,
       );
       if (described.record && reviewSession == null) {
-        unawaited(_recordMinedCount());
-        unawaited(
-          _recordMinedSentence(
-            fields: fields,
-            sentence: sentence,
-            title: title,
-            // 在线章的页码离开章身份没有意义（制卡历史没有章 key 列），只给本地卷记页。
-            pageIndex: sourceLink?.chapterId == null
-                ? sourceLink?.pageIndex
-                : null,
-            note: outcome.note,
-          ),
+        await _recordMinedCount(identity);
+        await _recordMinedSentence(
+          bookKey: bookKey,
+          fields: fields,
+          sentence: sentence,
+          title: title,
+          // 在线章的页码离开章身份没有意义（制卡历史没有章 key 列），只给本地卷记页。
+          pageIndex: sourceLink?.chapterId == null
+              ? sourceLink?.pageIndex
+              : null,
+          note: outcome.note,
         );
       }
       if (described.success) {
@@ -851,15 +892,13 @@ final class MangaLookupMiningController {
     } finally {
       // 后端在 mineEntry / 审阅草稿落地时已把卡图读走（草稿库自己拷一份），临时裁图
       // 到这里就没人要了；与阅读器句子音频临时目录同一处理。
-      final Directory? dir = cropTempDir;
-      if (dir != null) unawaited(deleteMangaScratchDir(dir));
-      final Directory? audioDir = sentenceAudioTempDir;
-      if (audioDir != null) unawaited(deleteMangaScratchDir(audioDir));
+      await files.dispose();
     }
   }
 
   /// 制卡历史（收藏夹「制卡」行，可跳回原页）。来源 `manga`，出处 = bookKey + 页码。
   Future<void> _recordMinedSentence({
+    required String bookKey,
     required Map<String, String> fields,
     required String sentence,
     required String? title,
@@ -878,7 +917,7 @@ final class MangaLookupMiningController {
         sentence: sentence,
         // 落库快照取 raw 标题（与阅读器同一身份红线），展示端按 bookKey 过门面。
         documentTitle: title,
-        bookKey: _host.lookupHostBookKey,
+        bookKey: bookKey,
         pageIndex: pageIndex,
         note: note?.stored,
       );
@@ -891,11 +930,11 @@ final class MangaLookupMiningController {
     }
   }
 
-  Future<void> _recordMinedCount() async {
+  Future<void> _recordMinedCount(
+    ({String? bookKey, String? title})? identity,
+  ) async {
     // P4 写侧收敛：走 DB 复合入口（同事务全局汇总 + per-book 计数），并补上此前
     // 漏写的书身份（旧代码只写全局 addMiningCount，per-book 恒漏 → 恒等式单边偏差）。
-    final ({String? bookKey, String? title})? identity =
-        _host.lookupBookIdentity;
     try {
       await _database.recordMiningEvent(
         bookKey: identity?.bookKey,

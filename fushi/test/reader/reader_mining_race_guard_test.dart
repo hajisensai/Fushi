@@ -36,10 +36,7 @@ void main() {
     );
 
     // _prepareMiningContext 之后第一个出现的方法签名作为函数体的结束边界。
-    prepareEnd = source.indexOf(
-      'Future<MinePopupResult> _onMineFromPopupInner',
-      prepareStart,
-    );
+    prepareEnd = source.indexOf('int? _miningCharPosition()', prepareStart);
     expect(
       prepareEnd,
       greaterThan(prepareStart),
@@ -137,18 +134,59 @@ void main() {
             page.declaration(entry) as MethodDeclaration;
         final List<FormalParameter> parameters = method.parameters!.parameters;
         expect(parameters, hasLength(operation == 'Mine' ? 1 : 2));
-        final String arguments = parameters
-            .map((FormalParameter p) => p.name!.lexeme)
-            .join(', ');
+        final String fields = parameters.last.name!.lexeme;
+        final String target = operation == 'Mine'
+            ? ''
+            : ',overwriteNote:${parameters.first.name!.lexeme}';
         expect(
-          hasStatement(
-            method.body,
-            'return _mining.enqueueMining(() => _${entry}Inner($arguments));',
-          ),
-          isTrue,
-          reason: '$entry 必须经串行队列 enqueue 并原样传参。',
+          compactCode(method.body.toSource()),
+          contains('_enqueuePopupMine($fields$target)'),
         );
       }
+      final String enqueue = compactCode(
+        page.bodyCode('_enqueuePopupMine', owner: '_ReaderMining'),
+      );
+      expect(enqueue, isNot(contains('await')));
+      expect(
+        enqueue,
+        contains('fields:Map<String,String>.unmodifiable(fields)'),
+      );
+      final int capture = enqueue.indexOf('_prepareMiningContext(');
+      final int queue = enqueue.indexOf('_mining.enqueueMining(task,');
+      final int accepted = enqueue.indexOf(
+        'onAccepted:review==null?PopupMineTask.accept:null',
+      );
+      expect(capture, isNonNegative);
+      expect(queue, greaterThan(capture));
+      expect(accepted, greaterThan(queue));
+    });
+
+    test('排队后只读冻结的输入，旧任务不清新查词或同一弹窗的新草稿', () {
+      final String prepare = compactCode(
+        _stripLineComments(source.substring(prepareStart, prepareEnd)),
+      );
+      final int run = prepare.indexOf(
+        'Future<AnkiMiningContext?>prepare()async',
+      );
+      expect(run, isNonNegative);
+      final String task = prepare.substring(run);
+      for (final String live in <String>[
+        '_selection.',
+        '_session.',
+        '_mining.',
+        '_audiobook.',
+        'widget.',
+        'appModel.',
+      ]) {
+        expect(task, isNot(contains(live)));
+      }
+      expect(task, contains('isOrigin()&&sameDraft()'));
+      expect(task.indexOf('awaitPopupMineTask.mediaReady()'), isNonNegative);
+      expect(
+        task.indexOf('await_writePopupMine('),
+        greaterThan(task.indexOf('awaitPopupMineTask.mediaReady()')),
+      );
+      expect(task, contains('awaitdir.delete(recursive:true)'));
     });
   });
 }

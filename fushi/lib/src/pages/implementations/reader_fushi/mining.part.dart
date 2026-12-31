@@ -25,6 +25,11 @@ extension _ReaderMining on _ReaderFushiPageState {
       autoAddBookNameToTags: settings.autoAddBookNameToTags,
       autoAddCharPositionToTags: settings.autoAddCharPositionToTags,
       blurNsfwCardImages: settings.blurNsfwCardImages,
+      miningImageQuality: settings.miningImageQuality,
+      miningAudioQuality: settings.miningAudioQuality,
+      miningAudioFormat: settings.miningAudioFormat,
+      miningAudioFollowPlaybackSpeed: settings.miningAudioFollowPlaybackSpeed,
+      miningAudioFollowPlaybackVolume: settings.miningAudioFollowPlaybackVolume,
     );
     final String currentSentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
@@ -48,7 +53,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // BUG-5045：封面与书架字幕书 / 有声书卡同源（[_session.coverFilePath]）——字幕 + 音频
     // 导入的乐曲正文 EPUB 没有 cover-image，封面只在配对 srt_books.cover_path，
     // 以前只看 EPUB，Lapis 的 Picture 一律空。
-    String? coverPath = (overrides?.omitImage ?? false)
+    final String? coverPath = (overrides?.omitImage ?? false)
         ? null
         : _session.coverFilePath;
 
@@ -85,8 +90,7 @@ extension _ReaderMining on _ReaderFushiPageState {
             kind: CardSourceKind.book,
             uid: sourceUid,
             bookKey: widget.bookKey,
-            sourceId:
-                review?.link.sourceId ?? CardSourceLink.newSourceId(),
+            sourceId: review?.link.sourceId ?? CardSourceLink.newSourceId(),
             chapterIndex: _favoriteSectionIndex,
             charOffset: sourceOffset,
             charLength: sourceRange?.length,
@@ -115,191 +119,213 @@ extension _ReaderMining on _ReaderFushiPageState {
           );
     final AudioCue? cue = _audiobook.lookupCue;
     final AudiobookPlayerController? player = _audiobook.controller;
-    final List<File>? audioFiles = player == null ? null : List<File>.unmodifiable(player.audioFiles);
+    final List<File>? audioFiles = player == null
+        ? null
+        : List<File>.unmodifiable(player.audioFiles);
     final AudiobookRemotePlayback? remote = player?.remotePlayback;
     // 本地轨道在此刻取路径。远端保留本次书的输入源，在队列实际裁剪时再取新鉴权头。
     final int index = sourceAudioRange?.audioFileIndex ?? -1;
     final Future<AudiobookTrackInput>? localInput =
-        player != null && remote == null && index >= 0 && index < player.audioFiles.length
+        player != null &&
+            remote == null &&
+            index >= 0 &&
+            index < player.audioFiles.length
         ? player.trackInputFor(index)
         : null;
-    final MiningMediaCompression mediaCompression = MiningMediaCompression.resolve(
-      imageTier: settings.miningImageQuality,
-      audioTier: settings.miningAudioQuality,
-      audioFormat: settings.miningAudioFormat,
-    );
-    final double? sentenceAudioTempo = settings.miningAudioFollowPlaybackSpeed
-        ? player?.actualSpeed : null;
+    final MiningMediaCompression mediaCompression =
+        MiningMediaCompression.resolve(
+          imageTier: prefs.miningImageQuality,
+          audioTier: prefs.miningAudioQuality,
+          audioFormat: prefs.miningAudioFormat,
+        );
+    final double? sentenceAudioTempo = prefs.miningAudioFollowPlaybackSpeed
+        ? _audiobook.controller?.actualSpeed
+        : null;
     final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
-      followPlayback: settings.miningAudioFollowPlaybackVolume,
-      volume: player?.volume,
+      followPlayback: prefs.miningAudioFollowPlaybackVolume,
+      volume: _audiobook.controller?.volume,
       curve: audiobookPlaybackVolumeCurve,
     );
     final bool Function() isOrigin = PopupMineTask.captureOrigin();
-    final void Function() clearDraft = _mining.captureDraftClear();
+    final MiningSentenceDraft draft = _mining.draft;
+    final bool Function() sameDraft = draft.captureRevision();
     Directory? sentenceAudioTempDir;
+    String? exportFailure;
     Future<AnkiMiningContext?> prepare() async {
       String? sentenceAudioPath;
       bool requestedSentenceAudioClip = false;
       String? sentenceAudioFailure;
-      final ExistingNoteTarget? into = overwriteNote == null ? null : ExistingNoteTarget.note(overwriteNote);
+      final ExistingNoteTarget? into = overwriteNote == null
+          ? null
+          : ExistingNoteTarget.note(overwriteNote);
       final Future<bool> wantsSentenceAudioFuture = review != null
           ? review.wantsSentenceAudio(overrides: overrides)
           : repo.wantsSentenceAudio(overrides: overrides, into: into);
-    // BUG-172 / TODO-104a: do not gate on `cue != null`. Audiobook cue alignment
-    // leaves gaps (titles, captions, alignment misses, chapter edges); a word can
-    // land in covered-but-uncued text so `_audiobook.lookupCue` is null, yet the sentence
-    // is still spanned by surrounding cues. As long as audio files exist, resolve
-    // the range by the sentence span (cue-by-range) instead of silently dropping
-    // sentence audio. `miningSentenceAudioRange` returns null when nothing can be
-    // derived (no cue and no usable sentence span), so the gate stays honest.
-    //
-    // TODO-270 F/G：把当前句区间与草稿累积的句子区间合并成「首句起→末句止」。
-    // 跨章/跨音频文件时 MiningSentenceDraft.composeAudioRange 返回 null →退化为只
-    // 合文本（不静默拼坏音频），并诚实记日志。
-    //
-    // 「高级制卡」选了不要音频：整块跳过（连「没有句子音频」的提示也不弹——是用户
-    // 自己不要的）。
-    // 落点没有字段引用 {sentence-audio}（用户没映射、或挖到复习而复习笔记类型不要）：
-    // 不抽——抽取要重编码，抽出来也无处可放（反馈 fvCxyVxE9l）。
-    final bool wantsSentenceAudio = await wantsSentenceAudioFuture;
-    if (audioFiles != null && wantsSentenceAudio) {
-      final AudioPlaybackRange? clip = sourceAudioRange;
-      if (clip != null &&
-          clip.audioFileIndex >= 0 &&
-          clip.audioFileIndex < audioFiles.length) {
-        requestedSentenceAudioClip = true;
-        AudiobookTrackInput? audioInput;
-        try {
-          audioInput = remote == null
-              ? await localInput!
-              : await remote.trackInput(clip.audioFileIndex);
-        } catch (e, stack) {
-          ErrorLogService.instance.log(
-            'ReaderFushi.mineEntry.trackInput',
-            e,
-            stack,
+      // BUG-172 / TODO-104a: do not gate on `cue != null`. Audiobook cue alignment
+      // leaves gaps (titles, captions, alignment misses, chapter edges); a word can
+      // land in covered-but-uncued text so `_audiobook.lookupCue` is null, yet the sentence
+      // is still spanned by surrounding cues. As long as audio files exist, resolve
+      // the range by the sentence span (cue-by-range) instead of silently dropping
+      // sentence audio. `miningSentenceAudioRange` returns null when nothing can be
+      // derived (no cue and no usable sentence span), so the gate stays honest.
+      //
+      // TODO-270 F/G：把当前句区间与草稿累积的句子区间合并成「首句起→末句止」。
+      // 跨章/跨音频文件时 MiningSentenceDraft.composeAudioRange 返回 null →退化为只
+      // 合文本（不静默拼坏音频），并诚实记日志。
+      //
+      // 「高级制卡」选了不要音频：整块跳过（连「没有句子音频」的提示也不弹——是用户
+      // 自己不要的）。
+      // 落点没有字段引用 {sentence-audio}（用户没映射、或挖到复习而复习笔记类型不要）：
+      // 不抽——抽取要重编码，抽出来也无处可放（反馈 fvCxyVxE9l）。
+      final bool wantsSentenceAudio = await wantsSentenceAudioFuture;
+      if (audioFiles != null && wantsSentenceAudio) {
+        final AudioPlaybackRange? clip = sourceAudioRange;
+        if (clip != null &&
+            clip.audioFileIndex >= 0 &&
+            clip.audioFileIndex < audioFiles.length) {
+          requestedSentenceAudioClip = true;
+          AudiobookTrackInput? audioInput;
+          try {
+            audioInput = remote == null
+                ? await localInput!
+                : await remote.trackInput(clip.audioFileIndex);
+          } catch (e, stack) {
+            ErrorLogService.instance.log(
+              'ReaderFushi.mineEntry.trackInput',
+              e,
+              stack,
+            );
+            sentenceAudioFailure = e.runtimeType.toString();
+          }
+          if (audioInput != null) {
+            final Directory dir = createScratchTempSync(
+              'fushi_mine_sentence_audio_',
+            );
+            sentenceAudioTempDir = dir;
+            // 句子音频容器与其他制卡链同一规则（[SentenceAudioFormat]）：默认 AAC——iOS 用
+            // `.m4a`（AnkiMobile 只自动下载认得的媒体 URL，BUG-644），桌面/Android 用 `.aac`
+            // （adts，BUG-460）；用户选了 MP3 且本机 ffmpeg 有 LAME 时 `.mp3`（KVaud-OVEf）。
+            final String outputPath = p.join(
+              dir.path,
+              'sentence.${mediaCompression.audioFormat.extension}',
+            );
+            sentenceAudioPath = await TtsChannel.instance.extractAudioSegment(
+              inputPath: audioInput.input,
+              httpHeaders: audioInput.headers,
+              startMs: clip.startMs,
+              endMs: clip.endMs,
+              outputPath: outputPath,
+              audioChannels: mediaCompression.audioChannels,
+              audioBitrate: mediaCompression.audioBitrate,
+              tempo: sentenceAudioTempo,
+              gainDb: sentenceAudioGainDb,
+              onFailure: (String summary) {
+                sentenceAudioFailure = summary;
+              },
+            );
+          }
+        } else if (cue == null) {
+          // TODO-811 visibility: audio files exist but neither a lookup cue /
+          // sentence span nor a mergeable draft range resolved to a cue range (or
+          // the draft spans multiple audio files → text-only). The card is still
+          // created (sentence audio is optional), but the user must SEE that no
+          // sentence audio was attached instead of silently getting an audio-less
+          // card. Previously this was a debugPrint-only silent drop — the exact
+          // symptom users reported for local audiobooks ("card has no sentence
+          // audio"). Surface a toast like the export-failure path, then continue.
+          FushiToast.showMine(
+            msg: t.card_mined_without_sentence_audio,
+            status: MineToastStatus.addedWithWarning,
           );
-          sentenceAudioFailure = e.runtimeType.toString();
         }
-        if (audioInput != null) {
-          sentenceAudioTempDir = createScratchTempSync(
-            'fushi_mine_sentence_audio_',
-          );
-          // 句子音频容器与其他制卡链同一规则（[SentenceAudioFormat]）：默认 AAC——iOS 用
-          // `.m4a`（AnkiMobile 只自动下载认得的媒体 URL，BUG-644），桌面/Android 用 `.aac`
-          // （adts，BUG-460）；用户选了 MP3 且本机 ffmpeg 有 LAME 时 `.mp3`（KVaud-OVEf）。
-          final String outputPath = p.join(
-            sentenceAudioTempDir!.path,
-            'sentence.${mediaCompression.audioFormat.extension}',
-          );
-          sentenceAudioPath = await TtsChannel.instance.extractAudioSegment(
-            inputPath: audioInput.input,
-            httpHeaders: audioInput.headers,
-            startMs: clip.startMs,
-            endMs: clip.endMs,
-            outputPath: outputPath,
-            audioChannels: mediaCompression.audioChannels,
-            audioBitrate: mediaCompression.audioBitrate,
-            tempo: sentenceAudioTempo,
-            gainDb: sentenceAudioGainDb,
-            onFailure: (String summary) {
-              sentenceAudioFailure = summary;
-            },
-          );
-        }
-      } else if (cue == null) {
-        // TODO-811 visibility: audio files exist but neither a lookup cue /
-        // sentence span nor a mergeable draft range resolved to a cue range (or
-        // the draft spans multiple audio files → text-only). The card is still
-        // created (sentence audio is optional), but the user must SEE that no
-        // sentence audio was attached instead of silently getting an audio-less
-        // card. Previously this was a debugPrint-only silent drop — the exact
-        // symptom users reported for local audiobooks ("card has no sentence
-        // audio"). Surface a toast like the export-failure path, then continue.
-        FushiToast.showMine(
-          msg: t.card_mined_without_sentence_audio,
-          status: MineToastStatus.addedWithWarning,
-        );
       }
-    }
 
-    if (requestedSentenceAudioClip && sentenceAudioPath == null) {
-      ErrorLogService.instance.log(
-        'ReaderFushi.mineEntry.sentenceAudio',
-        sentenceAudioFailure == null
-            ? 'sentence audio export failed'
-            : 'sentence audio export failed: $sentenceAudioFailure',
-        StackTrace.current,
-      );
-      FushiToast.showMine(
-        msg: t.card_export_failed_detail(
+      if (requestedSentenceAudioClip && sentenceAudioPath == null) {
+        ErrorLogService.instance.log(
+          'ReaderFushi.mineEntry.sentenceAudio',
+          sentenceAudioFailure == null
+              ? 'sentence audio export failed'
+              : 'sentence audio export failed: $sentenceAudioFailure',
+          StackTrace.current,
+        );
+        exportFailure = t.card_export_failed_detail(
           reason: sentenceAudioFailure == null
               ? 'sentence audio export failed'
               : 'sentence audio export failed: $sentenceAudioFailure',
-        ),
-        status: MineToastStatus.failed,
+        );
+        return null;
+      }
+
+      // 合集名标签（同「自动添加书名到标签」开关）：反查当前书/有声书所属合集名，作独立 tag。
+      // 开关关闭或不属任何合集时 null 不追加。按入队时的书身份反查。
+      final String? collectionTag = prefs.autoAddBookNameToTags
+          ? BaseAnkiRepository.sanitizeTitleTag(
+              await _resolveCollectionName(origin.db, origin.bookKey, srtUid),
+            )
+          : null;
+
+      // NSFW 书 +「制卡图片也模糊」：书封照存原图，打 NSFW 标签让卡面遮住。
+      final bool nsfwCover = await shouldMaskNsfwCardImage(
+        db: origin.db,
+        path: coverPath,
+        maskCardImages: prefs.blurNsfwCardImages,
+        kind: TagHostKind.epub,
+        entryKey: origin.bookKey,
       );
-      return null;
-    }
+      final AnkiMiningContext miningContext = AnkiMiningContext(
+        sourceLink: sourceLink,
+        sentence: sentence,
+        cueSentence: snapshotCueSentence.isNotEmpty
+            ? snapshotCueSentence
+            : null,
+        documentTitle: displayDocumentTitle,
+        coverPath: coverPath,
+        nsfwCover: nsfwCover,
+        sentenceAudioPath: sentenceAudioPath,
+        originalSentenceAudioMissed:
+            sentenceAudioPath == null && (audioFiles?.isNotEmpty ?? false),
+        sentenceOffset: snapshotSentenceOffset,
+        sentenceFurigana: ruby.furigana,
+        sentenceReading: ruby.reading,
+        // TODO-115: 书籍来源 → 卡片追加 `book` 分类标签（reader 不走 DictionaryPageMixin）。
+        source: AnkiMiningSource.book,
+        // TODO-681 / BUG-393：「自动添加书名到标签」开启时追加书名标签。reader 弹窗制卡
+        // 此前不走卡片创建器 TagsField，故标题没被加进 tag；与视频同走共享 buildNoteTags
+        // 注入（经创建器再走 fields 已带同一标签时由 buildNoteTags 去重，不重复）。
+        // P4 判断：Anki 标签是卡片上的组织性显示标注（与 {document-title} 同为
+        // 给人看），与 documentTitle 同源过门面——两者不同名会破坏 buildNoteTags
+        // 与创建器 TagsField 的去重口径。
+        bookTitleTag: prefs.autoAddBookNameToTags
+            ? BaseAnkiRepository.sanitizeTitleTag(displayDocumentTitle)
+            : null,
+        collectionTag: collectionTag,
+        // 制卡位置（反馈 MhQHXQI-sB：写进 MiscInfo，不再打 `chars_12345` 标签）：这张卡
+        // 是在全书第几个学习字处制的。真值源（章内锚 + 每章累计前缀）在本页 state 里、
+        // 文案要跟界面语言，fushi_anki 都拿不到，故在这里格式化好注入；落哪个字段由
+        // AnkiNoteComposer.charPositionTargetField 判。开关关闭或锚点取不到时为 null。
+        charPositionText:
+            prefs.autoAddCharPositionToTags && snapshotCharPosition != null
+            ? t.anki_char_position_misc_info_value(
+                position: snapshotCharPosition,
+              )
+            : null,
+      );
 
-    // 合集名标签（同「自动添加书名到标签」开关）：反查当前书/有声书所属合集名，作独立 tag。
-    // 开关关闭或不属任何合集时 null 不追加。DB 反查放此处（_prepareMiningContext 本就 async）。
-    final String? collectionTag = prefs.autoAddBookNameToTags
-        ? BaseAnkiRepository.sanitizeTitleTag(await _resolveCollectionName(origin.db, origin.bookKey, srtUid))
-        : null;
-
-    // NSFW 书 +「制卡图片也模糊」：书封照存原图，打 NSFW 标签让卡面遮住。
-    final bool nsfwCover = await shouldMaskNsfwCardImage(
-      db: origin.db,
-      path: coverPath,
-      maskCardImages: prefs.blurNsfwCardImages,
-      kind: TagHostKind.epub,
-      entryKey: origin.bookKey,
-    );
-    final AnkiMiningContext miningContext = AnkiMiningContext(
-      sourceLink: sourceLink,
-      sentence: sentence,
-      cueSentence: snapshotCueSentence.isNotEmpty ? snapshotCueSentence : null,
-      documentTitle: displayDocumentTitle,
-      coverPath: coverPath,
-      nsfwCover: nsfwCover,
-      sentenceAudioPath: sentenceAudioPath,
-      originalSentenceAudioMissed:
-          sentenceAudioPath == null && (audioFiles?.isNotEmpty ?? false),
-      sentenceOffset: snapshotSentenceOffset,
-      sentenceFurigana: ruby.furigana,
-      sentenceReading: ruby.reading,
-      // TODO-115: 书籍来源 → 卡片追加 `book` 分类标签（reader 不走 DictionaryPageMixin）。
-      source: AnkiMiningSource.book,
-      // TODO-681 / BUG-393：「自动添加书名到标签」开启时追加书名标签。reader 弹窗制卡
-      // 此前不走卡片创建器 TagsField，故标题没被加进 tag；与视频同走共享 buildNoteTags
-      // 注入（经创建器再走 fields 已带同一标签时由 buildNoteTags 去重，不重复）。
-      // P4 判断：Anki 标签是卡片上的组织性显示标注（与 {document-title} 同为
-      // 给人看），与 documentTitle 同源过门面——两者不同名会破坏 buildNoteTags
-      // 与创建器 TagsField 的去重口径。
-      bookTitleTag: prefs.autoAddBookNameToTags
-          ? BaseAnkiRepository.sanitizeTitleTag(displayDocumentTitle)
-          : null,
-      collectionTag: collectionTag,
-      // 制卡位置（反馈 MhQHXQI-sB：写进 MiscInfo，不再打 `chars_12345` 标签）：这张卡
-      // 是在全书第几个学习字处制的。真值源（章内锚 + 每章累计前缀）在本页 state 里、
-      // 文案要跟界面语言，fushi_anki 都拿不到，故在这里格式化好注入；落哪个字段由
-      // AnkiNoteComposer.charPositionTargetField 判。开关关闭或锚点取不到时为 null。
-      charPositionText:
-          prefs.autoAddCharPositionToTags && snapshotCharPosition != null
-          ? t.anki_char_position_misc_info_value(position: snapshotCharPosition)
-          : null,
-    );
-
-    return miningContext;
+      return miningContext;
     }
 
     return () async {
       try {
         final AnkiMiningContext? context = await prepare();
-        if (context == null) return const MinePopupResult();
+        if (context == null) {
+          return MinePopupResult.failed(
+            const MineOutcome(MineResult.error),
+            message: exportFailure,
+          );
+        }
+        await PopupMineTask.mediaReady();
         final MinePopupResult result = await _writePopupMine(
+          isOrigin: isOrigin,
           repo: repo,
           fields: fields,
           overrides: overrides,
@@ -308,7 +334,12 @@ extension _ReaderMining on _ReaderFushiPageState {
           review: review,
           overwriteNote: overwriteNote,
         );
-        if (result.accepted && overwriteNote == null && isOrigin()) clearDraft();
+        if (result.accepted &&
+            overwriteNote == null &&
+            isOrigin() &&
+            sameDraft()) {
+          draft.clear();
+        }
         return result;
       } finally {
         // 导出、字段诊断或写入抛错也要收掉这一次的目录。
@@ -317,7 +348,11 @@ extension _ReaderMining on _ReaderFushiPageState {
           try {
             if (await dir.exists()) await dir.delete(recursive: true);
           } on FileSystemException catch (e, stack) {
-            ErrorLogService.instance.log('ReaderFushi.mineEntry.cleanupAudio', e, stack);
+            ErrorLogService.instance.log(
+              'ReaderFushi.mineEntry.cleanupAudio',
+              e,
+              stack,
+            );
           }
         }
       }
@@ -360,12 +395,15 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// - 纯 SRT 有声书（[_audioCues.srtBookUid] 非空）→ `'srt|<uid>'`；srt-backed 有声书两身份都试
   ///   （BUG-812：可能存成 `srt|uid`，先 epub 键 miss 再回退，与 host service 同策略）。
   /// 不属任何合集 / 合集已删（孤儿）→ `null`，[buildNoteTags] 不追加。
-  Future<String?> _resolveCollectionName(FushiDatabase db, String bookKey, String? srtUid) async {
+  Future<String?> _resolveCollectionName(
+    FushiDatabase db,
+    String bookKey,
+    String? srtUid,
+  ) async {
     final Map<String, int> primaryByEntry = await db
         .getPrimaryCollectionIdByEntry();
     if (primaryByEntry.isEmpty) return null;
-    final String epubEntryKey =
-        await db.resolveEpubBookUid(bookKey) ?? bookKey;
+    final String epubEntryKey = await db.resolveEpubBookUid(bookKey) ?? bookKey;
     final int? collectionId = srtUid != null
         ? (primaryByEntry[MediaKind.srt.compositeKey(srtUid)] ??
               primaryByEntry[MediaKind.epub.compositeKey(epubEntryKey)])
@@ -410,13 +448,15 @@ extension _ReaderMining on _ReaderFushiPageState {
       review: review,
       overwriteNote: review == null ? overwriteNote : null,
     );
-    final Future<MinePopupResult> pending = _mining.enqueueMining(task);
-    // 出处回看仍需确认候选字段，不能在这里当作已接受。
-    if (review == null) PopupMineTask.accept();
-    return pending;
+    return _mining.enqueueMining(
+      task,
+      // 出处回看仍需确认候选字段，不能在这里当作已接受。
+      onAccepted: review == null ? PopupMineTask.accept : null,
+    );
   }
 
   Future<MinePopupResult> _writePopupMine({
+    required bool Function() isOrigin,
     required BaseAnkiRepository repo,
     required Map<String, String> fields,
     required MiningRequestOverrides? overrides,
@@ -428,13 +468,27 @@ extension _ReaderMining on _ReaderFushiPageState {
     if (overwriteNote == null) {
       await _emitSentenceDiagnostics(repo, miningContext, overrides, review);
     }
+    // 诊断也会异步读取字段配置，确认出处回看前不可隐藏后来打开的查词。
+    if (review != null && !isOrigin()) {
+      return const MinePopupResult.cancelled();
+    }
     final String rawPayloadJson = jsonEncode(fields);
     final MineOutcome outcome = review == null
         ? overwriteNote == null
-            ? await repo.mineEntry(rawPayloadJson: rawPayloadJson, context: miningContext)
-            : await repo.updateMinedNote(note: overwriteNote, rawPayloadJson: rawPayloadJson, context: miningContext)
+              ? await repo.mineEntry(
+                  rawPayloadJson: rawPayloadJson,
+                  context: miningContext,
+                )
+              : await repo.updateMinedNote(
+                  note: overwriteNote,
+                  rawPayloadJson: rawPayloadJson,
+                  context: miningContext,
+                )
         : await runWithLookupPopupHidden<MineOutcome>(
-            () => review.mine(rawPayloadJson: rawPayloadJson, context: miningContext),
+            () => review.mine(
+              rawPayloadJson: rawPayloadJson,
+              context: miningContext,
+            ),
           );
     final bool overwrite = review != null || overwriteNote != null;
     final described = describeMineOutcome(outcome, overwrite: overwrite);
@@ -442,22 +496,24 @@ extension _ReaderMining on _ReaderFushiPageState {
       await _recordMined(origin);
       await _recordMinedSentence(origin, fields, miningContext, outcome.note);
     }
-    if (!described.success) {
-      return MinePopupResult.failed(outcome, message: described.message);
+    if (described.success) {
+      FushiToast.showMine(
+        msg: described.message,
+        status: described.status,
+        detail: described.detail,
+        term: fields['expression'],
+        reading: fields['reading'],
+        action: overwrite
+            ? null
+            : mineResultToastAction(
+                repo,
+                outcome,
+                expression: fields['expression'],
+              ),
+      );
+      return MinePopupResult.mined(outcome);
     }
-    FushiToast.showMine(
-      msg: described.message,
-      status: described.status,
-      detail: described.detail,
-      term: fields['expression'],
-      reading: fields['reading'],
-      action: overwrite ? null : mineResultToastAction(
-        repo,
-        outcome,
-        expression: fields['expression'],
-      ),
-    );
-    return MinePopupResult.mined(outcome);
+    return MinePopupResult.failed(outcome, message: described.message);
   }
 
   /// TODO-948/952：制卡『句子为空 / 字段未映射』诊断（加性、零行为改动）。

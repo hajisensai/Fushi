@@ -369,7 +369,11 @@ class _MineHarness {
   }
 
   /// 模拟 `fushiPopupMineEntryByIndex`：点那颗按钮 → 按模式调对应的制卡桥。
-  Future<CallAsyncJavaScriptResult> click() async {
+  Future<CallAsyncJavaScriptResult> click(String id) async {
+    final entryFields = <String, Object?>{
+      ...this.entryFields,
+      '__fushiConfirmId': id,
+    };
     switch (mode) {
       case _ClickMode.mineEntry:
         await handlers['mineEntry']!(<dynamic>[entryFields]);
@@ -466,7 +470,10 @@ class _MineController extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     if (functionBody.contains('fushiPopupMineEntryByIndex')) {
-      return harness.click();
+      final String id = RegExp(
+        r', (\d+)\) : false',
+      ).firstMatch(functionBody)!.group(1)!;
+      return harness.click(id);
     }
     return null;
   }

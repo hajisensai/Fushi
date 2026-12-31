@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
+import 'package:fushi/src/anki/source_review_session.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:material_ui/material_ui.dart';
@@ -45,8 +47,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         DictionaryPopupWebViewState,
         OpenAdvancedMiningCallback,
         PopupSentenceBridge,
-        QueuedOverwriteReply,
-        closePopupAfterAcceptedMine;
+        QueuedOverwriteReply;
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
@@ -788,41 +789,14 @@ mixin DictionaryPageMixin {
   @protected
   DictionaryPopupResourceSource? get popupResourceSource => null;
 
+  /// 只暂存素材的宿主在真正写入时再决定去向。
+  bool get popupMineDefersWrite => false;
+
   /// 制卡卡图的来源（反馈 Gz7z6Y6Mbr）：截屏识字 / 拍照查词的查词宿主覆写成「这次
   /// 点字用的那张图 + 文本块」，制卡时裁出卡图走 [AnkiMiningContext.coverPath]（与漫画
   /// 卡图同一通道）。默认 null = 不带图；偏好「截屏识字制卡带图」关着时也不带。
   @protected
   ScreenOcrCardImage? get miningCardImage => null;
-
-  /// 按 [miningCardImage] 裁出本次制卡的卡图；没有来源 / 偏好关着 / 裁不出 / 高级
-  /// 制卡选了「不要」返回 null。[overrides] 是「高级制卡」对话框的覆盖项（框选 / 打码
-  /// / 不要图，见 [resolveScreenOcrCardImagePlan]），一键「+」为 null。
-  Future<({String path, Directory dir})?> _prepareMiningCover(
-    MiningRequestOverrides? overrides,
-  ) async {
-    final ScreenOcrCardImage? source = miningCardImage;
-    if (source == null) return null;
-    if (!_mixinPrefs.screenOcrCardImage) return null;
-    final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(
-      overrides,
-    );
-    switch (plan.kind) {
-      case ScreenOcrCardImageKind.omit:
-        return null;
-      case ScreenOcrCardImageKind.auto:
-        return writeScreenOcrCardImage(
-          source,
-          imageTier: _mixinPrefs.miningImageQuality,
-        );
-      case ScreenOcrCardImageKind.crop:
-        return writeScreenOcrCardImage(
-          source,
-          imageTier: _mixinPrefs.miningImageQuality,
-          crop: plan.crop,
-          mosaic: plan.mosaic,
-        );
-    }
-  }
 
   /// 跨应用语音挖掘（拍板 oqk37s3QFL）：应用外查词宿主覆写成「这次查词那一刻落下的
   /// 最近一段其他 app 声音」（没开缓存 / 不是应用外查词为 null）。制卡时从中截出查词前
@@ -830,102 +804,108 @@ mixin DictionaryPageMixin {
   @protected
   Future<CrossAppAudioSnapshot?>? get miningAudioSnapshot => null;
 
-  /// 按 [miningAudioSnapshot] 截出本次制卡的句子音频；没有快照 / 截不出返回 null。
-  /// [overrides] 带着查词卡「调整句子音频」面板拖出的起止偏移（拍板
-  /// design-cross-app-audio-trim-ui），或高级制卡的「不要句子音频」。[into] = 这次覆写的
-  /// 那条现存笔记（新建不给）：要不要音频按它自己的笔记类型判。
-  Future<({String path, Directory dir})?> _prepareMiningSentenceAudio(
-    BaseAnkiRepository repo,
-    MiningRequestOverrides? overrides, {
-    ExistingNoteTarget? into,
-  }) async {
-    final Future<CrossAppAudioSnapshot?>? pending = miningAudioSnapshot;
-    if (pending == null) return null;
-    final CrossAppAudioSnapshot? snapshot = await pending;
-    if (snapshot == null) return null;
-    return CrossAppAudioCapture.instance.prepareSentenceAudio(
-      snapshot,
-      overrides: overrides,
-      repo: repo,
-      into: into,
-      audioFormat: _mixinPrefs.miningAudioFormat,
-    );
-  }
+  Future<MinePopupResult> onMineEntry(Map<String, String> fields) =>
+      _writePopupNote(fields);
 
-  Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
+  Future<MinePopupResult> _writePopupNote(
+    Map<String, String> fields, {
+    AnkiNoteHandle? note,
+  }) async {
     final repo = ref.read(ankiRepositoryProvider);
+    final bool Function() current = PopupMineTask.captureOrigin();
+    final record = captureMiningHistory();
+    final CardSourceLink? sourceLink = miningCardSourceLink;
+    final String? title = sourceLink != null
+        ? minedSentenceOrigin?.title
+        : miningDocumentTitle;
+    final String? url = miningSourceUrl;
+    final source = miningSource;
+    final pendingAudio = miningAudioSnapshot;
+    final audioFormat = _mixinPrefs.miningAudioFormat;
+    final int imageTier = _mixinPrefs.miningImageQuality;
+    final ScreenOcrCardImage? frameSource = _mixinPrefs.screenOcrCardImage
+        ? miningCardImage
+        : null;
     MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(fields);
-    // 拍板 EuOLprw_dV（选 b）：开了「制卡时框选截图」就先推出框选页，用户框好再制；
-    // 点「×」就不制这张卡（弹窗把按钮放回「+」）。高级制卡里已经选过卡图的不再弹。
-    final ScreenOcrCardImage? frameSource = miningCardImage;
-    if (frameSource != null &&
+    if (note == null &&
+        frameSource != null &&
         screenOcrCardFrameNeeded(
-          cardImageEnabled: _mixinPrefs.screenOcrCardImage,
+          cardImageEnabled: true,
           frameOnMine: _mixinPrefs.screenOcrCardFrameOnMine,
           overrides: overrides,
         )) {
       if (!mounted) return const MinePopupResult.cancelled();
-      // 弹窗 WebView 会盖在 Flutter 路由上（与「高级制卡」对话框同理），框选期间停靠屏外。
       final MiningRequestOverrides? frame = await runWithLookupPopupHidden(
         () => pickScreenOcrCardFrame(context, frameSource),
       );
       if (frame == null) return const MinePopupResult.cancelled();
       overrides = mergeScreenOcrCardFrame(overrides, frame);
     }
-    final ({String path, Directory dir})? cover = await _prepareMiningCover(
+    final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(
       overrides,
     );
-    final ({String path, Directory dir})? audio =
-        await _prepareMiningSentenceAudio(repo, overrides);
-    try {
-      return await _mineEntryWithCover(repo, fields, cover?.path, audio?.path);
-    } finally {
-      if (cover != null) unawaited(deleteScreenOcrCardDir(cover.dir));
-      if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
-    }
-  }
-
-  /// 本宿主制卡上下文的唯一构造处，新建与覆写共用：覆写漏带出处会丢掉来源标题，游戏句子
-  /// 也会被当成没有原声的文字去配朗读音（`sentenceTtsAppliesTo`）。覆写时旧卡的出处身份由
-  /// 后端保留（`contextForExistingSourceNote`），这里照给。
-  AnkiMiningContext _cardMiningContext(
-    Map<String, String> fields, {
-    required String? coverPath,
-    required String? sentenceAudioPath,
-  }) {
-    final CardSourceLink? sourceLink = miningCardSourceLink;
-    return AnkiMiningContext(
-      sentence: fields['sentence'] ?? '',
-      coverPath: coverPath,
-      sentenceAudioPath: sentenceAudioPath,
-      source: miningSource,
-      // 有库内定位（回到出处）时标题取出处的标题；否则取宿主给的来源标题（app 内浏览器
-      // = 当前网页标题，其余默认 null）。
-      documentTitle: sourceLink != null
-          ? minedSentenceOrigin?.title
-          : miningDocumentTitle,
-      sourceLink: sourceLink,
-      sourceUrl: miningSourceUrl,
-    );
-  }
-
-  Future<MinePopupResult> _mineEntryWithCover(
-    BaseAnkiRepository repo,
-    Map<String, String> fields,
-    String? coverPath,
-    String? sentenceAudioPath,
-  ) async {
-    final AnkiMiningContext miningContext = _cardMiningContext(
-      fields,
-      coverPath: coverPath,
-      sentenceAudioPath: sentenceAudioPath,
-    );
-    showMinePendingToast(fields);
-    final MineOutcome outcome = await repo.mineEntry(
-      rawPayloadJson: jsonEncode(fields),
-      context: miningContext,
-    );
-    return _presentMineOutcome(repo, fields, outcome);
+    final bool useImage =
+        frameSource != null && plan.kind != ScreenOcrCardImageKind.omit;
+    if (useImage) await frameSource.readBytes();
+    return withOwnedLookupAudio(pendingAudio, (
+      CrossAppAudioFileSnapshot? snapshot,
+    ) async {
+      if (!current()) return const MinePopupResult.cancelled();
+      PopupMineTask.accept();
+      showMinePendingToast(fields);
+      ({String path, Directory dir})? cover;
+      ({String path, Directory dir})? audio;
+      try {
+        if (useImage) {
+          cover = await writeScreenOcrCardImage(
+            frameSource,
+            imageTier: imageTier,
+            crop: plan.crop,
+            mosaic: plan.mosaic,
+          );
+        }
+        if (snapshot != null) {
+          audio = await CrossAppAudioCapture.instance.prepareSentenceAudio(
+            snapshot,
+            overrides: overrides,
+            repo: repo,
+            into: note == null ? null : ExistingNoteTarget.note(note),
+            audioFormat: audioFormat,
+          );
+        }
+        final AnkiMiningContext miningContext = AnkiMiningContext(
+          sentence: fields['sentence'] ?? '',
+          coverPath: cover?.path,
+          sentenceAudioPath: audio?.path,
+          source: source,
+          documentTitle: title,
+          sourceLink: sourceLink,
+          sourceUrl: url,
+        );
+        await PopupMineTask.mediaReady();
+        final String payload = jsonEncode(fields);
+        final MineOutcome outcome = note == null
+            ? await repo.mineEntry(
+                rawPayloadJson: payload,
+                context: miningContext,
+              )
+            : await repo.updateMinedNote(
+                note: note,
+                rawPayloadJson: payload,
+                context: miningContext,
+              );
+        return await _presentMineOutcome(
+          repo,
+          fields,
+          outcome,
+          record,
+          overwrite: note != null,
+        );
+      } finally {
+        if (cover != null) await deleteScreenOcrCardDir(cover.dir);
+        if (audio != null) await deleteCrossAppAudioDir(audio.dir);
+      }
+    });
   }
 
   /// TODO-1325 #6：制卡可能要走网络（AnkiConnect）+ 下音频 / 取页面素材，先弹「制卡中…」
@@ -950,35 +930,33 @@ mixin DictionaryPageMixin {
     ImmersionMinePayload payload,
   ) async {
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+    final record = captureMiningHistory();
+    final settings = immersionMiningMediaSettingsOf(_mixinPrefs);
+    PopupMineTask.accept();
+    await PopupMineTask.mediaReady();
     final ImmersionMineAttempt attempt = await mineImmersionPayload(
       payload,
       repo: repo,
-      settings: immersionMiningMediaSettingsOf(_mixinPrefs),
+      settings: settings,
     );
     final MineOutcome outcome = switch (attempt) {
       ImmersionMineLanded(:final MineOutcome outcome) => outcome,
       ImmersionMineAborted() => attempt.toMineOutcome(),
     };
-    return _presentMineOutcome(repo, fields, outcome);
+    return _presentMineOutcome(repo, fields, outcome, record);
   }
 
   /// 一次新制卡结局的**唯一**呈现口（纯文本与带媒体两条路共用）：统计、例句历史、结果
   /// toast（带撤销 / 查看队列 / 打开复习）与回给弹窗的 [MinePopupResult]。
-  MinePopupResult _presentMineOutcome(
+  Future<MinePopupResult> _presentMineOutcome(
     BaseAnkiRepository repo,
     Map<String, String> fields,
     MineOutcome outcome,
-  ) {
-    // 牌组名由后端随成功结果带回（outcome.deckName，BUG-1549）。
-    final described = describeMineOutcome(outcome);
-    // 制卡成功计入统计（按来源 book/video）。失败不影响制卡结果，吞掉并记日志。
-    if (described.record) unawaited(recordMined());
-    // TODO-633: also land a mined-sentence history row. This mixin path serves
-    // standalone/home lookup (no book context), so locator anchors stay null
-    // (shown as non-navigable in collections, same as existing lookup-only).
-    if (described.record) {
-      unawaited(recordMinedSentence(fields, outcome.note));
-    }
+    Future<void> Function(Map<String, String>, AnkiNoteHandle?) record, {
+    bool overwrite = false,
+  }) async {
+    final described = describeMineOutcome(outcome, overwrite: overwrite);
+    if (described.record) await record(fields, outcome.note);
     // TODO-1325 #6：MD3 着色 + 图标 toast。着色状态由 describeMineOutcome 单一真相
     // 带出（added 绿 / duplicate 橙 / failed 红），此处不再本地 switch。
     if (described.success) {
@@ -989,11 +967,13 @@ mixin DictionaryPageMixin {
         term: fields['expression'],
         reading: fields['reading'],
         // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-        action: mineResultToastAction(
-          repo,
-          outcome,
-          expression: fields['expression'],
-        ),
+        action: overwrite
+            ? null
+            : mineResultToastAction(
+                repo,
+                outcome,
+                expression: fields['expression'],
+              ),
       );
       // TODO-270 D：带回 note id 让弹窗把刚制的这张标记为「最新可改」第三态
       // （AnkiConnect 非空，AnkiDroid 恒 null = 优雅降级进不了第三态）。
@@ -1012,73 +992,7 @@ mixin DictionaryPageMixin {
   Future<MinePopupResult> onUpdateEntry(
     AnkiNoteHandle note,
     Map<String, String> fields,
-  ) async {
-    final repo = ref.read(ankiRepositoryProvider);
-    final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
-      fields,
-    );
-    final ({String path, Directory dir})? cover = await _prepareMiningCover(
-      overrides,
-    );
-    final ({String path, Directory dir})? audio =
-        await _prepareMiningSentenceAudio(
-          repo,
-          overrides,
-          into: ExistingNoteTarget.note(note),
-        );
-    try {
-      return await _updateEntryWithCover(
-        repo,
-        note,
-        fields,
-        cover?.path,
-        audio?.path,
-      );
-    } finally {
-      if (cover != null) unawaited(deleteScreenOcrCardDir(cover.dir));
-      if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
-    }
-  }
-
-  Future<MinePopupResult> _updateEntryWithCover(
-    BaseAnkiRepository repo,
-    AnkiNoteHandle note,
-    Map<String, String> fields,
-    String? coverPath,
-    String? sentenceAudioPath,
-  ) async {
-    final AnkiMiningContext miningContext = _cardMiningContext(
-      fields,
-      coverPath: coverPath,
-      sentenceAudioPath: sentenceAudioPath,
-    );
-    // TODO-1325 #6：覆写同样先弹 pending。
-    FushiToast.showMine(
-      msg: t.card_mining_pending,
-      status: MineToastStatus.pending,
-      term: fields['expression'],
-      reading: fields['reading'],
-    );
-    final outcome = await repo.updateMinedNote(
-      note: note,
-      rawPayloadJson: jsonEncode(fields),
-      context: miningContext,
-    );
-    // 覆盖路径走收口的单一真相（overwrite=true → card_overwritten + 不记账）。
-    final described = describeMineOutcome(outcome, overwrite: true);
-    // TODO-1325 #6：覆写成功也是 added（绿），失败按状态着色。状态取自单一真相。
-    if (described.success) {
-      FushiToast.showMine(
-        msg: described.message,
-        status: described.status,
-        detail: described.detail,
-        term: fields['expression'],
-        reading: fields['reading'],
-      );
-      return MinePopupResult.mined(outcome);
-    }
-    return MinePopupResult.failed(outcome, message: described.message);
-  }
+  ) => _writePopupNote(fields, note: note);
 
   /// Resolves and plays the audio for the entry [request]. [popupState]
   /// looks up the WebView of the popup layer this lookup rendered into (when
@@ -1145,15 +1059,24 @@ mixin DictionaryPageMixin {
       // BUG-2605：与 base_source_page 同口径——mineNew 只在用户已被告知「卡已有」
       // 并选择继续后才会被调，请求必须带 allowDuplicate。
       mineNew: () async {
-        final res = await onMineEntry(
-          AnkiMiningPayload.withAllowDuplicate(fields),
+        final allowed = AnkiMiningPayload.withAllowDuplicate(fields);
+        final res = await PopupMinePolicy.write(
+          popupMineDefersWrite ? null : repo,
+          allowed,
+          () => onMineEntry(allowed),
+          overwrite: false,
         );
         minedNew = res;
         if (!res.accepted) failed = res;
         return (ankiConnect: res.ankiConnect, note: res.note);
       },
       overwrite: (AnkiNoteHandle note) async {
-        final res = await onUpdateEntry(note, fields);
+        final res = await PopupMinePolicy.write(
+          repo,
+          fields,
+          () => onUpdateEntry(note, fields),
+          overwrite: true,
+        );
         if (!res.accepted) failed = res;
         return (ankiConnect: res.ankiConnect, note: res.note);
       },
@@ -1237,16 +1160,22 @@ mixin DictionaryPageMixin {
   /// 直接调本方法记账（来源仍走各自的 [dictionarySourceType]），不必复制
   /// [FushiDatabase.recordMiningEvent] 的契约细节。
   @protected
-  Future<void> recordMined() async {
-    // P4 写侧收敛：全局汇总 + per-book 计数走 DB 复合入口
-    // [FushiDatabase.recordMiningEvent]（同事务，dateKey 由 DB 层从 at 派生），
-    // 半写漂移不再可能。best-effort 契约不变：失败吞掉记日志。
-    final ({String? bookKey, String? title})? identity = lookupBookIdentity;
+  Future<void> recordMined() => _recordMineCount(
+    mixinAppModel.database,
+    lookupBookIdentity,
+    dictionarySourceType,
+  );
+
+  Future<void> _recordMineCount(
+    FushiDatabase db,
+    ({String? bookKey, String? title})? identity,
+    String source,
+  ) async {
     try {
-      await mixinAppModel.database.recordMiningEvent(
+      await db.recordMiningEvent(
         bookKey: identity?.bookKey,
         title: identity?.title ?? '',
-        sourceType: dictionarySourceType,
+        sourceType: source,
         at: DateTime.now(),
       );
     } catch (e, st) {
@@ -1325,30 +1254,32 @@ mixin DictionaryPageMixin {
   @protected
   CardSourceLink? get miningCardSourceLink => null;
 
-  /// TODO-633: land one mined-sentence history row. Locator = [minedSentenceOrigin]
-  /// (null for home/standalone lookup). Best-effort; failure is swallowed + logged.
+  /// 只在点击时读页面状态，后续即使切了来源也记到原库、原作品。
   @protected
-  Future<void> recordMinedSentence(
-    Map<String, String> fields,
-    AnkiNoteHandle? note,
-  ) async {
-    try {
-      final ({String key, String? title})? origin = minedSentenceOrigin;
-      final FushiDatabase db = mixinAppModel.database;
-      await db.addMinedSentence(
-        source: dictionarySourceType,
-        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
-        bookKey: origin?.key,
-        documentTitle: origin?.title,
-        expression: fields['expression'] ?? '',
-        reading: fields['reading'] ?? '',
-        glossary: fields['glossary'] ?? '',
-        sentence: fields['sentence'] ?? '',
-        note: note?.stored,
-      );
-    } catch (e, st) {
-      debugPrint('[fushi-stats] addMinedSentence failed: $e\n$st');
-    }
+  Future<void> Function(Map<String, String>, AnkiNoteHandle?)
+  captureMiningHistory() {
+    final FushiDatabase db = mixinAppModel.database;
+    final identity = lookupBookIdentity;
+    final origin = minedSentenceOrigin;
+    final String source = dictionarySourceType;
+    return (Map<String, String> fields, AnkiNoteHandle? note) async {
+      await _recordMineCount(db, identity, source);
+      try {
+        await db.addMinedSentence(
+          source: source,
+          dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
+          bookKey: origin?.key,
+          documentTitle: origin?.title,
+          expression: fields['expression'] ?? '',
+          reading: fields['reading'] ?? '',
+          glossary: fields['glossary'] ?? '',
+          sentence: fields['sentence'] ?? '',
+          note: note?.stored,
+        );
+      } catch (e, st) {
+        debugPrint('[fushi-stats] addMinedSentence failed: $e\n$st');
+      }
+    };
   }
 
   /// 切换收藏当前词条：已收藏则取消，否则收藏。返回切换后的新状态（true=已收藏）。
@@ -1577,6 +1508,24 @@ mixin DictionaryPageMixin {
         DictionaryPopupLayer(
           // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
           shortcutRouting: DictionaryPopupShortcutRouting.stack,
+          minePolicy: PopupMinePolicy(
+            controller: controller,
+            entry: entry,
+            mounted: () => mounted,
+            repository: (bool overwrite) =>
+                (!overwrite && popupMineDefersWrite) ||
+                    popupResourceSource != null ||
+                    SourceReviewScope.read(context) != null
+                ? null
+                : ref.read(ankiRepositoryProvider),
+            action: () => afterMiningPopupAction,
+            dropPauseMark: () {
+              if (mounted) dropLookupPauseMark();
+            },
+            closeAll: () {
+              if (mounted) onPop(0);
+            },
+          ),
           onLookupMined: (Map<String, String> fields, MinePopupResult result) {
             final LookupMinedCard? card = result.lookupMinedCard(fields);
             if (card != null) controller.noteLookupMined(entry, card);
@@ -1759,17 +1708,8 @@ mixin DictionaryPageMixin {
           refineSource: entry.refineSource,
           // 制卡四个出口都先过 [miningFieldsForLayer]：宿主按层补上它知道的上下文
           // （主窗查词宿主补出自那一行原文的例句，反馈 1Mwaro8UTC）。
-          onMineEntry: closePopupAfterAcceptedMine(
-            (Map<String, String> fields) =>
-                onMineEntry(miningFieldsForLayer(index, controller, fields)),
-            action: () => afterMiningPopupAction,
-            dropPauseMark: () {
-              if (mounted) dropLookupPauseMark();
-            },
-            closeAll: () {
-              if (mounted) onPop(0);
-            },
-          ),
+          onMineEntry: (Map<String, String> fields) =>
+              onMineEntry(miningFieldsForLayer(index, controller, fields)),
           onUpdateEntry: (AnkiNoteHandle note, Map<String, String> fields) =>
               onUpdateEntry(
                 note,

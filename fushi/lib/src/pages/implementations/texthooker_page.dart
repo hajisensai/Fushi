@@ -14,6 +14,7 @@ import 'package:flutter/services.dart'
         KeyRepeatEvent,
         PointerHoverEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -953,10 +954,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         !_hookCapture) {
       // fallback 制卡不走 [GalHookMiningCoordinator]（那条路径由协调器回写 mined）——
       // 这里在 super 成功（ankiConnect）后自己把当前活跃行标记为已制卡。
+      final String? lineId = _activeLineId;
       final MinePopupResult result = await super.onMineEntry(
         _fieldsForMine(fields),
       );
-      final String? lineId = _activeLineId;
       if (result.ankiConnect && lineId != null) {
         // BUG-1799：带上笔记句柄，供日后向 Anki 复核这张卡是否还在。
         TexthookerService.instance.markLineMined(lineId, note: result.note);
@@ -1026,8 +1027,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       _session.activityGameKey,
     );
     final PreferencesRepository prefs = mixinAppModel.prefsRepo;
-    final GalHookMiningResult result = await GalHookMiningCoordinator.instance
-        .mineLine(
+    final Future<void> Function(Map<String, String>, AnkiNoteHandle?) record =
+        captureMiningHistory();
+    final GalHookMiningTicket ticket = await GalHookMiningCoordinator.instance
+        .startMineLine(
           lineId: entry.id,
           fields: effectiveFields,
           sentenceOverride: sentence,
@@ -1050,6 +1053,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           mosaic: mosaic,
           previewStill: previewStill,
         );
+    // 画面与台词已由协调器保管。采样失败时保留弹窗，用真实结局报告原因。
+    if (ticket.captured) PopupMineTask.accept();
+    final GalHookMiningResult result = await ticket.result;
     if (result.aborted) {
       FushiToast.showMine(
         msg: galHookMiningAbortMessage(result),
@@ -1065,8 +1071,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       overwrite: updateNote != null,
     );
     if (updateNote == null && described.record) {
-      unawaited(recordMined());
-      unawaited(recordMinedSentence(effectiveFields, outcome.note));
+      await record(effectiveFields, outcome.note);
     }
     // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
     if (described.success) {

@@ -108,6 +108,32 @@ void main() {
     );
   });
 
+  test('新建与覆写都消费词典媒体，覆写在交接后关窗、继续等真实结果', () {
+    for (final String operation in <String>['mine', 'update']) {
+      final String code = compactCode(
+        methodBody(
+          src,
+          'Future<MinePopupResult> _${operation}FromPlayerMedia(',
+        ),
+      );
+      expect(code, contains('writeFieldsMedia:PopupMineTask.mediaReady,'));
+      expect(code, contains('sameDraft()'));
+      expect(code, contains('sameLookup()'));
+    }
+    final String card = compactCode(
+      methodBody(src, 'Future<MinePopupResult> _mineVideoCard('),
+    );
+    final int media = card.indexOf('fieldsMediaReady:writeFieldsMedia?.call()');
+    final int accepted = card.indexOf('PopupMineTask.accept();');
+    expect(media, isNonNegative);
+    expect(accepted, greaterThan(media));
+    expect(
+      card,
+      contains('updateNote!=null&&reviewSession==null&&!detachedFromDialog'),
+    );
+    expect(card.indexOf('returnland(awaitjob);'), greaterThan(accepted));
+  });
+
   test('_mineVideoCard：锁帧 / 省略标记都在同步前缀里冻结', () {
     final String body = methodBody(
       src,

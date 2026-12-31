@@ -44,14 +44,16 @@ void main() {
       reason: 'reader 应经 describeMineOutcome 判定制卡结果',
     );
     expect(
-      containsCodeLine(src, 'if (described.record) unawaited(_recordMined());'),
+      compactCode(
+        src,
+      ).contains('if(described.record){await_recordMined(origin);'),
       isTrue,
       reason: 'reader 成功（described.record）必须记账，否则统计页「制卡」恒为 0',
     );
     // helper 缺失时 methodBody 直接 fail（不会静默返回空串再让下面的断言假绿）。
     final String recordBody = methodBody(
       src,
-      'Future<void> _recordMined() async {',
+      'Future<void> _recordMined(_ReaderMineOrigin origin) async {',
     );
     expect(
       containsIdentifierCall(recordBody, 'recordMiningEvent'),
@@ -139,7 +141,7 @@ void main() {
     // 裸 `contains('@protected')` 只问「文件里有没有这个注解」——本文件里 @protected
     // 有一大把，recordMined 就算被改回 private 也照绿。这里钉的是**紧邻 recordMined
     // 签名的那一个**。
-    const String signature = 'Future<void> recordMined() async {';
+    const String signature = 'Future<void> recordMined() =>';
     final String masked = maskComments(src);
     final int signatureAt = masked.indexOf(signature);
     expect(
@@ -152,7 +154,7 @@ void main() {
       isTrue,
       reason: 'recordMined 应是 protected 而非 private，子类覆写才能调',
     );
-    final String recordBody = methodBody(src, signature);
+    final String recordBody = methodBody(src, 'Future<void> _recordMineCount(');
     expect(
       containsIdentifierCall(recordBody, 'recordMiningEvent'),
       isTrue,
@@ -162,7 +164,10 @@ void main() {
     );
     // 基类 onMineEntry 经 describeMineOutcome 路由，record 时记账（书内/独立查词页这条不回归）。
     expect(
-      containsCodeLine(src, 'if (described.record) unawaited(recordMined());'),
+      containsCodeLine(
+        src,
+        'if (described.record) await record(fields, outcome.note);',
+      ),
       isTrue,
       reason: '基类成功分支记账不得丢',
     );

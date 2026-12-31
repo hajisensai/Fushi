@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -375,28 +376,49 @@ class MinePopupResult {
 
 /// 「制卡后行为」（拍板台 8ldy3d8XFA，按模块存，见 [AfterMiningPopupAction]）。
 ///
-/// 包住宿主的制卡回调：制卡**落地之后**（[MinePopupResult.accepted]）按 [action] 经
-/// [applyAfterMiningPopupAction] 处理——要关弹窗就（不续播时先 [dropPauseMark] 撤掉
-/// 「因查词暂停」的标记）调 [closeAll] 关栈，续不续播由关栈汇聚点按标记决定。必须等
-/// 结果回来再关，不能提前：阅读器车道经制卡串行队列入队，草稿 / 句子上下文要等排到才
-/// 被读走，提前关栈会把它们清掉（BUG-2627 第二轮）。包装是 async 函数，首个 await 之前
-/// 会同步跑完 [mine] 的同步前缀，BUG-2634 依赖的「宿主在首个 await 前读完 payload」
-/// 时序不变。[action] 每次现读，设置改了立即生效。
+/// 宿主移交输入时就处理查词会话。未提供接收信号的宿主仍以真实回执为准。
+/// [report] 必须在关栈前执行，关栈会立即结束查词事件。真实回包仍交给原按钮。
 Future<MinePopupResult> Function(Map<String, String> fields)
 closePopupAfterAcceptedMine(
   Future<MinePopupResult> Function(Map<String, String> fields) mine, {
   required AfterMiningPopupAction Function() action,
   required VoidCallback dropPauseMark,
   required VoidCallback closeAll,
+  bool Function()? isCurrent,
+  void Function(Map<String, String>, MinePopupResult)? report,
+  bool acceptResult = true,
 }) => (Map<String, String> fields) async {
-  final MinePopupResult result = await mine(fields);
-  if (!result.accepted) return result;
-  applyAfterMiningPopupAction(
-    action(),
-    dropPauseMark: dropPauseMark,
-    closeAll: closeAll,
+  final Completer<MinePopupResult> landing = Completer<MinePopupResult>();
+  final PopupMineTask task = PopupMineTask(
+    isCurrent: isCurrent ?? () => true,
+    onAccepted: () {
+      // 任务可能已在串行队列里。记录或关闭 UI 出错不能截断等待任务的调用链。
+      try {
+        report?.call(fields, MinePopupResult.queuedLanding(landing.future));
+      } catch (error, stack) {
+        ErrorLogService.instance.log('DictPopup.mineLookup', error, stack);
+      }
+      try {
+        applyAfterMiningPopupAction(
+          action(),
+          dropPauseMark: dropPauseMark,
+          closeAll: closeAll,
+        );
+      } catch (error, stack) {
+        ErrorLogService.instance.log('DictPopup.afterMine', error, stack);
+      }
+    },
   );
-  return result;
+  return task.run(() async {
+    try {
+      final MinePopupResult result = await mine(fields);
+      if (acceptResult && result.accepted) PopupMineTask.accept();
+      landing.complete(result.landed ?? Future<MinePopupResult>.value(result));
+      return result;
+    } finally {
+      if (!landing.isCompleted) landing.complete(const MinePopupResult());
+    }
+  });
 };
 
 /// TODO-896 症状②：Windows 桌面右键 Flutter 上下文菜单的动作枚举（替代被禁用的
@@ -637,6 +659,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
 /// 制卡、查重与已制卡操作。局部接入的宿主须明确未接的动作。
 final class PopupMiningBridge {
   const PopupMiningBridge({
+    this.ownsMedia = false,
     required this.onMineEntry,
     required this.onUpdateEntry,
     required this.isSessionOnScreen,
@@ -648,6 +671,8 @@ final class PopupMiningBridge {
     required this.onOpenAdvancedMining,
   });
 
+  /// 由宿主在写卡前等待该请求的词典媒体。
+  final bool ownsMedia;
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
 
@@ -1174,29 +1199,78 @@ class DictionaryPopupWebViewState
   /// 或停驻（热槽在两次查词之间隐身）都算不在。「同一层里换了词」由 popup.js 按发起
   /// 按钮是否还在页面上自己判（见 popup.js `reportMineFailure`）。
   MineOriginOnScreen _captureMineOrigin() {
+    final int session = widget.lookupSession;
+    final bool Function()? onScreen = widget.host.mining?.isSessionOnScreen;
     final int generation = _documentGeneration;
     final Object? platform = _controller?.platform;
     return () =>
         mounted &&
         _documentGeneration == generation &&
         identical(_controller?.platform, platform) &&
-        (widget.host.mining?.isSessionOnScreen?.call() ?? true);
+        widget.lookupSession == session &&
+        (onScreen?.call() ?? true);
   }
 
   /// 制卡 / 覆写 / 已制卡动作三根桥共用的收尾：发起前记下弹窗身份，交给宿主，回包时
   /// 经 [MineFailureNotice.settle] 决定失败原因由弹窗就地说还是宿主 toast。
   ///
-  /// [afterHostEntered] 在 [hostCall] 同步前缀跑完之后、首个 await 之前调用（BUG-2634：
-  /// 宿主担保在首个 await 前读完草稿时据此提前关「高级制卡」对话框）。
+  /// 只有显式接管媒体的宿主能把缓存写入推迟到后台。其余桥仍先准备媒体。
   Future<Map<String, Object?>> _runMineBridge(
     Future<MinePopupResult> Function() hostCall, {
-    VoidCallback? afterHostEntered,
+    Future<void> Function()? writeMedia,
+    bool chooser = false,
+    ConfirmMineRoundTrip? trip,
   }) async {
     final MineOriginOnScreen origin = _captureMineOrigin();
-    final Future<MinePopupResult> pending = hostCall();
-    afterHostEntered?.call();
-    final MinePopupResult result = await pending;
-    return MineFailureNotice.settle(result.toJson(), originOnScreen: origin());
+    final bool release = !chooser && _confirmMineReleaseWhenConsumed;
+    final bool ownsMedia = widget.host.mining?.ownsMedia ?? false;
+    trip?.markHostEntered();
+    bool accepted = false;
+    void owned() {
+      accepted = true;
+      trip?.markOwned();
+      if (release) trip?.markPayloadConsumed();
+    }
+
+    try {
+      final MinePopupResult result;
+      if (writeMedia != null && ownsMedia) {
+        result = await PopupMineTask.withBridge(
+          write: writeMedia,
+          onOwned: owned,
+          isCurrent: origin,
+          dispatch: hostCall,
+        );
+      } else {
+        if (writeMedia != null) {
+          await writeMedia();
+          if (!origin()) return const MinePopupResult.cancelled().toJson();
+        }
+        final Future<MinePopupResult> pending = hostCall();
+        if (release) trip?.markPayloadConsumed();
+        result = await pending;
+      }
+      final Map<String, Object?> reply = result.toJson();
+      if (accepted &&
+          !result.accepted &&
+          !result.cancelled &&
+          !result.duplicate &&
+          result.message == null &&
+          !origin()) {
+        reply['message'] = t.card_export_failed;
+      }
+      return MineFailureNotice.settle(reply, originOnScreen: origin());
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } catch (e, stack) {
+      ErrorLogService.instance.log('DictPopupWebview.mineBridge', e, stack);
+      return MineFailureNotice.settle(<String, Object?>{
+        ...const MinePopupResult().toJson(),
+        'message': t.card_export_failed,
+      }, originOnScreen: origin());
+    } finally {
+      trip?.finishOwned();
+    }
   }
 
   /// 测试入口：走与 `mineEntry` / `updateEntry` / `minedCardAction` 三根桥**同一条**
@@ -2228,6 +2302,7 @@ JSON.stringify((function(){
   /// BUG-2634：当前在路上的那次「确认制卡」往返。没有时为 null，桥 handler 的信号
   /// 全是 no-op。策略（两个信号各管什么、超时盖哪一段）在 [ConfirmMineRoundTrip]。
   ConfirmMineRoundTrip? _confirmMineRoundTrip;
+  int _confirmId = 0;
 
   /// 本次往返的宿主是否保证「在首个 await 之前同步读走草稿 / 制卡上下文」。
   /// 见 [mineEntryByIndex] 的 `releaseWhenPayloadConsumed`。
@@ -2283,41 +2358,25 @@ JSON.stringify((function(){
   /// 三个制卡桥 handler 解析出 fields 后**同步**调用：本次往返带了覆盖项就并进去。
   /// 必须在把 fields 交给宿主之前、且不隔 await——否则 finally 清掉之后才到的桥调用
   /// （或下一次普通「+」）会读错。合并规则见 [applyConfirmMineChoices]。
-  Map<String, String> _withConfirmMineOverrides(Map<String, String> fields) =>
-      applyConfirmMineChoices(
+  ({Map<String, String> fields, ConfirmMineRoundTrip? trip})
+  _withConfirmMineOverrides(Map<String, String> fields) {
+    final String? id = fields.remove('__fushiConfirmId');
+    if (id == null) return (fields: fields, trip: null);
+    if (_confirmMineRoundTrip == null || id != _confirmId.toString()) {
+      throw StateError('Expired advanced mining confirmation');
+    }
+    return (
+      fields: applyConfirmMineChoices(
         fields,
         overrides: _confirmMineOverrides,
         wordAudioUrl: _confirmMineWordAudioUrl,
-      );
-
-  /// 宿主已接手 payload：**只解除超时**，不关窗。三个制卡桥 handler 都在把 payload
-  /// 交出去的那一刻调。
-  void _markConfirmMineHostEntered() =>
-      _confirmMineRoundTrip?.markHostEntered();
-
-  /// 宿主已读走草稿 / 制卡上下文：允许提前关窗的宿主才走到这一步，否则退化成上面那条
-  /// 「只解除超时」。调用点必须在宿主的首个 await **之前**，否则就是在猜。
-  void _markConfirmMinePayloadConsumed() {
-    final ConfirmMineRoundTrip? trip = _confirmMineRoundTrip;
-    if (trip == null) return;
-    if (_confirmMineReleaseWhenConsumed) {
-      trip.markPayloadConsumed();
-    } else {
-      trip.markHostEntered();
-    }
+      ),
+      trip: _confirmMineRoundTrip,
+    );
   }
 
-  /// [releaseWhenPayloadConsumed]：本次往返的宿主是否保证**在首个 `await` 之前**把
-  /// 草稿 / 制卡上下文同步读完。
-  ///
-  /// * 视频车道（mixin 的 `_openAdvancedMiningDialog`）传 true：`_onMineEntryImpl`
-  ///   在 `await _mineVideoCard(...)` 之前就把草稿、cue、历史快照读完，连当前帧截图
-  ///   的 Future 都在点击当下同步启动，所以提前关窗不会截到别的帧。
-  /// * 阅读器车道（`base_source_page` 的 `_openAdvancedMiningDialog`）传 false：它的
-  ///   `onMineFromPopup` 经制卡串行队列入队（TODO-644 / BUG-357），草稿要等前一次制卡
-  ///   整段跑完才被读走；提前关窗会让弹窗关栈把草稿清掉，排到的任务用空草稿合成——
-  ///   卡制出来、toast 报成功、用户刚调的上下文全丢（BUG-2627 第二轮正是修的这个）。
-  ///   它退回「等落地」这条老路，只是不会再因为宿主慢而误报失败。
+  /// [releaseWhenPayloadConsumed] 保留宿主原有的高级制卡结束时机。视频等在
+  /// 接管输入后可返回；阅读器继续等宿主回执。查词弹窗单独由接收信号控制。
   ///
   /// [overrides]：「高级制卡」对话框里用户为这张卡做的调整。只并进**本次往返**回点
   /// 出来的 `mineEntry` / `updateEntry` / `minedCardAction` 桥调用的 fields（见
@@ -2344,6 +2403,8 @@ JSON.stringify((function(){
     final ConfirmMineRoundTrip trip = ConfirmMineRoundTrip(
       preHostTimeout: _kMineRoundTripTimeout,
     );
+    if (_confirmMineRoundTrip != null) return false;
+    _confirmId++;
     _confirmMineRoundTrip = trip;
     _confirmMineReleaseWhenConsumed = releaseWhenPayloadConsumed;
     _confirmMineOverrides = overrides == null || overrides.isEmpty
@@ -2358,7 +2419,7 @@ JSON.stringify((function(){
             functionBody:
                 'return await (window.fushiPopupMineEntryByIndex'
                 ' ? window.fushiPopupMineEntryByIndex('
-                '$idx, null, ${jsonEncode(slot)}) : false);',
+                '$idx, null, ${jsonEncode(slot)}, $_confirmId) : false);',
           )
           .then<bool>(
             (CallAsyncJavaScriptResult? result) {
@@ -4282,29 +4343,18 @@ JSON.stringify((function(){
             widget.host.mining?.onMineEntry != null) {
           // 「高级制卡」往返的覆盖项在这里同步并进 fields（解析后、交宿主前，
           // 不隔 await），普通点「+」时原样不动。
-          final fields = _withConfirmMineOverrides(
+          final (:fields, :trip) = _withConfirmMineOverrides(
             Map<String, String>.from(
               (args[0] as Map).map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
               ),
             ),
           );
-          // 落盘词典媒体（gaiji）字节供 repo 嵌进卡片；必须在 onMineEntry
-          // （->repo.mineEntry 读缓存）之前完成。空/无媒体时内部直接返回。
-          // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
-          await writeDictionaryMediaCache(
-            _dictionaryMediaForLocalMining(fields),
-          );
-          // BUG-2634：Dart 的 async 函数同步执行到首个 await，所以这一行返回
-          // 时宿主已经跑完它的同步前缀。**只有担保「草稿在首个 await 之前读完」
-          // 的宿主**（`releaseWhenPayloadConsumed`）才据此提前关窗；不担保的
-          // （阅读器经制卡串行队列入队）在内部降级成「只解除超时」。
-          // TODO-270 D：回传结构化结果（ankiConnect + noteId）给 popup.js，
-          // 让它把刚制的这张标记为「最新可改」第三态。失败原因经
-          // MineFailureNotice 恰好说一次（弹窗已不在就改由宿主 toast）。
+          final String media = _dictionaryMediaForLocalMining(fields);
           return await _runMineBridge(
             () => widget.host.mining!.onMineEntry!(fields),
-            afterHostEntered: _markConfirmMinePayloadConsumed,
+            trip: trip,
+            writeMedia: () => writeDictionaryMediaCache(media),
           );
         }
       } on NativeLibraryUnavailableError {
@@ -4342,27 +4392,14 @@ JSON.stringify((function(){
             widget.host.mining?.onMinedCardAction != null) {
           // 覆盖项并进这份 fields：宿主的 mineNew / overwrite 两条分支都从它
           // 出发，用户在操作单里选哪条都带着本次的调整。
-          final fields = _withConfirmMineOverrides(
+          final (:fields, :trip) = _withConfirmMineOverrides(
             Map<String, String>.from(
               (args[0] as Map).map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
               ),
             ),
           );
-          // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
-          await writeDictionaryMediaCache(
-            _dictionaryMediaForLocalMining(fields),
-          );
-          // BUG-2634 第二轮：这条路（这个词以前制过卡）会弹「覆写 / 新增重复
-          // / 取消」的模态操作单，**无限等用户做选择**，选完还要等整张卡落地。
-          // 所以这里只解除超时、**不**提前关窗：
-          //   * 不解除 → 45 秒计时盖住「等人」，超时后报的正是用户原话那句
-          //     「查词弹窗已经关掉了」，还会把用户正在用的操作单 pop 掉；
-          //   * 提前关窗 → 草稿是用户选完之后、在 mineNew / overwrite 里才被
-          //     读走的，关早了就会被弹窗关栈清掉（= 另一头的静默丢草稿）。
-          // 对话框在整条链路落地时关，这正是这条路该有的样子：用户本来就在
-          // 上面那张模态单里忙着。
-          _markConfirmMineHostEntered();
+          final String media = _dictionaryMediaForLocalMining(fields);
           // 第二个参数是 popup.js 的手势意图（右键 / 长按 = 管理，必须弹选择单）。
           final Object? intent = args.length > 1 ? args[1] : null;
           final bool openChooser =
@@ -4379,6 +4416,9 @@ JSON.stringify((function(){
               fields,
               openChooser: openChooser,
             ),
+            trip: trip,
+            writeMedia: () => writeDictionaryMediaCache(media),
+            chooser: true,
           );
         }
       } on NativeLibraryUnavailableError {
@@ -4402,13 +4442,15 @@ JSON.stringify((function(){
         if (args.isNotEmpty &&
             args[0] is Map &&
             widget.host.mining?.onQueueOverwrite != null) {
-          final fields = _withConfirmMineOverrides(
+          final (:fields, :trip) = _withConfirmMineOverrides(
             Map<String, String>.from(
               (args[0] as Map).map(
                 (k, v) => MapEntry(k.toString(), v.toString()),
               ),
             ),
           );
+          final MineOriginOnScreen origin = _captureMineOrigin();
+          trip?.markHostEntered();
           await writeDictionaryMediaCache(
             _dictionaryMediaForLocalMining(fields),
           );
@@ -4416,10 +4458,14 @@ JSON.stringify((function(){
           // 锁帧）。只有**收下了**才算读走 payload、允许对话框提前关：没收下时
           // popup.js 会在同一次点击里接着走 minedCardAction（已落地）等正常
           // 路径，那条桥还要读本次往返的覆盖项，提前关窗会把它们清掉。
-          _markConfirmMineHostEntered();
+          if (!origin()) return const QueuedOverwriteReply().toJson();
           final QueuedOverwriteReply reply =
               await widget.host.mining!.onQueueOverwrite!(fields);
-          if (reply.accepted) _markConfirmMinePayloadConsumed();
+          if (reply.accepted) {
+            trip?.markOwned();
+            if (_confirmMineReleaseWhenConsumed) trip?.markPayloadConsumed();
+            trip?.finishOwned();
+          }
           return reply.toJson();
         }
       } on NativeLibraryUnavailableError {
@@ -4491,21 +4537,16 @@ JSON.stringify((function(){
           }
           // 覆写同样带上本次「高级制卡」的覆盖项（媒体类调整照样生效；
           // 卡组覆盖对覆写无效——卡留在原卡组）。
-          final fields = _withConfirmMineOverrides(
+          final (:fields, :trip) = _withConfirmMineOverrides(
             Map<String, String>.from(
               fieldsRaw.map((k, v) => MapEntry(k.toString(), v.toString())),
             ),
           );
-          // 与制卡同链路：先落盘词典媒体字节，再覆盖卡片（repo 从缓存读外字）。
-          // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
-          await writeDictionaryMediaCache(
-            _dictionaryMediaForLocalMining(fields),
-          );
-          // BUG-2634：与 mineEntry 同一条纪律（覆写路径同样在首个 await 之前
-          // 读走草稿），同样按宿主的担保决定是提前关窗还是只解除超时。
+          final String media = _dictionaryMediaForLocalMining(fields);
           return await _runMineBridge(
             () => widget.host.mining!.onUpdateEntry!(note, fields),
-            afterHostEntered: _markConfirmMinePayloadConsumed,
+            trip: trip,
+            writeMedia: () => writeDictionaryMediaCache(media),
           );
         }
       } on NativeLibraryUnavailableError {

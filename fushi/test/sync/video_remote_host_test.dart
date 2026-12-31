@@ -403,17 +403,32 @@ void main() {
         expect(selection.startMs, 0);
         expect(selection.endMs, 2900);
 
-        // Later edits do not reach an accepted card; success consumes the draft.
+        // An accepted card cannot read or consume later edits.
         await context(id, 'set', <String, dynamic>{'prev': 0, 'next': 0});
         expect(player.minedSelection!.sentence, '零\n一\n二（改）');
         await context(id, 'set', <String, dynamic>{'prev': 1, 'next': 0});
         player.mining.complete(<String, Object?>{'success': true});
         await Future<void>.delayed(Duration.zero);
         preview = await context(id, 'preview');
-        expect(preview['total'], 0);
-        expect(preview['prev'], isEmpty);
+        expect(preview['total'], 1);
+        expect(preview['prev'], <String>['零']);
       },
     );
+
+    test('success consumes the submitted draft if still current', () async {
+      final String id = await begin('p1');
+      await context(id, 'set', <String, dynamic>{'prev': 1, 'next': 0});
+      await call('mine', <String, dynamic>{
+        'contextId': id,
+        'fields': <String, dynamic>{
+          'rawFields': <String, dynamic>{'expression': '一'},
+        },
+      });
+      player.mining.complete(<String, Object?>{'success': true});
+      final Map<String, Object?> preview = await context(id, 'preview');
+      expect(preview['total'], 0);
+      expect(preview['prev'], isEmpty);
+    });
 
     // Feedback _RLnsVq_QZ: clearing a context row drops its text but keeps
     // its audio; the original stays available for "restore original".

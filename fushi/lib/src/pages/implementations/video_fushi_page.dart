@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
@@ -10400,6 +10401,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
     );
   }
+
+  @override
+  bool get popupMineDefersWrite => _driver.popupMineDefersWrite;
 
   /// 制卡（覆写 [DictionaryPageMixin.onMineEntry]）：在词典 [fields]（已含单词
   /// 发音 `{audio}`、例句字段等）基础上，注入视频专属上下文——当前帧截图

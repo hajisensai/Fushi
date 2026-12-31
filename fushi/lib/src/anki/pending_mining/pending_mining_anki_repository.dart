@@ -154,7 +154,11 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
     }
     if (outcome.result == MineResult.success && !inner.switchesAppPerNote) {
       // 后台补发失败只影响那几张待发卡（它们留在队列里），不能冒泡成未处理异常。
-      unawaited(_flushQueue().then((_) {}, onError: (Object _) {}));
+      unawaited(
+        AnkiMiningSettings.detached(
+          () => _flushQueue(),
+        ).then((_) {}, onError: (Object _) {}),
+      );
     }
     return outcome;
   }

@@ -93,6 +93,14 @@ class MiningDraftSentence {
 ///
 /// 纯状态容器：不持有任何 UI/平台句柄，可单测。
 class MiningSentenceDraft {
+  int _revision = 0;
+
+  /// 只允许已提交的那版草稿在落卡时被清空。查词会话不变时，用户也可能已再次编辑。
+  bool Function() captureRevision() {
+    final int submitted = _revision;
+    return () => submitted == _revision;
+  }
+
   List<MiningDraftSentence> _prev = const <MiningDraftSentence>[];
   List<MiningDraftSentence> _next = const <MiningDraftSentence>[];
 
@@ -149,6 +157,7 @@ class MiningSentenceDraft {
     List<MiningDraftSentence> prev = const <MiningDraftSentence>[],
     List<MiningDraftSentence> next = const <MiningDraftSentence>[],
   }) {
+    _revision++;
     _prev = <MiningDraftSentence>[
       for (final MiningDraftSentence e in prev)
         if (e.sentence.trim().isNotEmpty) _withStoredEdit(e),
@@ -184,6 +193,7 @@ class MiningSentenceDraft {
     final bool prevDir = slot == SentenceContextSlot.prev;
     final List<MiningDraftSentence> list = prevDir ? _prev : _next;
     if (index < 0 || index >= list.length) return false;
+    _revision++;
     final MiningDraftSentence entry = list[index];
     final String key = entry.sentence.trim();
     if (removed) {
@@ -225,12 +235,14 @@ class MiningSentenceDraft {
   }) {
     final String trimmed = text.trim();
     if (slot == SentenceContextSlot.current) {
+      _revision++;
       _currentEdit = trimmed.isEmpty ? null : trimmed;
       return true;
     }
     final bool prevDir = slot == SentenceContextSlot.prev;
     final List<MiningDraftSentence> list = prevDir ? _prev : _next;
     if (index < 0 || index >= list.length) return false;
+    _revision++;
     final MiningDraftSentence entry = list[index];
     final String key = entry.sentence.trim();
     final bool restore = trimmed == key;
@@ -255,6 +267,7 @@ class MiningSentenceDraft {
   /// 清空草稿（制卡成功、换词查询或关闭弹窗栈后调用）。手改文本一并丢弃——
   /// 换了词条/换了句子，上一句的改写没有任何意义。
   void clear() {
+    _revision++;
     _prev = const <MiningDraftSentence>[];
     _next = const <MiningDraftSentence>[];
     _contextEdits.clear();

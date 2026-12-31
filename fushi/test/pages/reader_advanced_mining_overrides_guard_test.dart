@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart' show topLevelFunctionBody;
 import 'reader_fushi_page_source_corpus.dart';
 
 /// 「高级制卡」阅读器 / 有声书车道守卫。
@@ -89,33 +90,26 @@ void main() {
   });
 
   test('覆盖项从本次 fields 读出（制卡与覆写两条路都认）', () {
-    final String mine = bodyOf(
-      mining,
-      'Future<MinePopupResult> _onMineFromPopupInner(',
-    );
+    final String mine = topLevelFunctionBody(mining, '_enqueuePopupMine')!;
     // 容忍 dart format 的折行与尾逗号：钉的是「从 fields 读出」这件事，不是排版。
     final RegExp readFromFields = RegExp(
       r'MiningRequestOverrides\.readFrom\(\s*fields\s*,?\s*\)',
     );
     final int read = readFromFields.firstMatch(mine)?.start ?? -1;
-    final int firstAwait = mine.indexOf('await ');
+    final int enqueue = mine.indexOf('_mining.enqueueMining(');
     expect(read, greaterThanOrEqualTo(0));
-    expect(
-      read,
-      lessThan(firstAwait),
-      reason: '覆盖项必须在首个 await 之前从冻结的 fields 读出',
-    );
+    expect(read, lessThan(enqueue), reason: '覆盖项必须在入队之前从冻结的 fields 读出');
     expect(
       RegExp(
         r'_prepareMiningContext\(\s*repo: repo,\s*overrides: overrides,',
       ).hasMatch(mine),
       isTrue,
     );
-    final String update = bodyOf(
-      mining,
-      'Future<MinePopupResult> _onUpdateFromPopupInner(',
+    expect(
+      mine,
+      contains('overwriteNote: review == null ? overwriteNote : null'),
     );
-    expect(readFromFields.hasMatch(update), isTrue);
+    expect(mine, isNot(contains('await ')));
   });
 
   test('对话框的区间显示与试听都经 _miningSentenceAudioClip（与写卡同源）', () {

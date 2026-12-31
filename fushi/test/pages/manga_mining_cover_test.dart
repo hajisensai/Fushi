@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
@@ -24,6 +26,62 @@ void main() {
 
     tearDown(() {
       if (imagesDir.existsSync()) imagesDir.deleteSync(recursive: true);
+    });
+
+    test('待写入时换章删除在线页缓存，第二次制卡不会覆盖首张的图，成功失败都可回收', () async {
+      final File page = File(p.join(imagesDir.path, 'p001.jpg'));
+      final Completer<void> firstGate = Completer<void>();
+      final Completer<void> secondGate = Completer<void>();
+      final Completer<File> firstReady = Completer<File>();
+      final Completer<File> secondReady = Completer<File>();
+      Future<int> submit(Completer<File> ready, Completer<void> gate) async {
+        final MangaMiningFiles files = MangaMiningFiles(
+          create: (String prefix) => imagesDir.createTemp(prefix),
+        );
+        try {
+          final File retained = File(
+            await files.retainPage(page.path, transient: true),
+          );
+          ready.complete(retained);
+          await gate.future;
+          return (await retained.readAsBytes()).single;
+        } finally {
+          await files.dispose();
+        }
+      }
+
+      final Future<int> first = submit(firstReady, firstGate);
+      final File a = await firstReady.future;
+      await page.writeAsBytes(<int>[2]);
+      final Future<int> second = submit(secondReady, secondGate);
+      final File b = await secondReady.future;
+      await page.delete();
+      expect(a.path, isNot(b.path));
+      expect(await a.readAsBytes(), <int>[1]);
+      expect(await b.readAsBytes(), <int>[2]);
+      secondGate.completeError(StateError('write failed'));
+      await expectLater(second, throwsStateError);
+      expect(await b.parent.exists(), isFalse);
+      expect(await a.exists(), isTrue);
+      firstGate.complete();
+      expect(await first, 1);
+      expect(await a.parent.exists(), isFalse);
+    });
+
+    test('本地卷原图不随制卡临时目录删除', () async {
+      final File original = File(p.join(imagesDir.path, 'p002.jpg'));
+      final MangaMiningFiles files = MangaMiningFiles(
+        create: (String prefix) => imagesDir.createTemp(prefix),
+      );
+      expect(
+        await files.retainPage(original.path, transient: false),
+        original.path,
+      );
+      final Directory scratch = await files.directory();
+      await File(p.join(scratch.path, 'crop.jpg')).writeAsBytes(<int>[3]);
+      await files.dispose();
+      expect(await scratch.exists(), isFalse);
+      expect(await original.readAsBytes(), <int>[2]);
     });
 
     MokuroPayload payload() => const MokuroPayload(

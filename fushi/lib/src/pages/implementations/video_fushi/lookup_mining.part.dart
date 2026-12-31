@@ -440,9 +440,16 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     // 拍板台 lmJyeqpCaO：「无字幕时间」的人声检测还没跑完就等它（只在真在跑时 await，
     // 已完成时不让出事件循环——高级制卡回点「+」要求上面那段同步读完后立刻用上）。
+    final String queuedEpisode = _playingEpisodeScope;
+    final bool Function() sameLookup = PopupMineTask.captureOrigin();
+    final bool Function() sameDraft = _miningDraft.captureRevision();
     if (_untimedSentenceAudioPending) {
       await _settleUntimedSentenceAudio();
-      if (!mounted || !identical(_controller, controller)) {
+      if (!mounted ||
+          !identical(_controller, controller) ||
+          _playingEpisodeScope != queuedEpisode ||
+          !sameLookup() ||
+          !sameDraft()) {
         return const MinePopupResult();
       }
     }
@@ -458,7 +465,6 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _resolveVideoMiningRange(controller),
       overrides,
     );
-    final String queuedEpisode = _playingEpisodeScope;
     final AudioCue? historyCue = _lastLookupCue;
     // 快速制卡（没进高级制卡）用了猜出的区间：提示一次是怎么截的。高级制卡里已经
     // 看过「来源」小字、也可能改过区间，不再弹。
@@ -489,11 +495,19 @@ extension _VideoLookupMining on _VideoFushiPageState {
           ),
         );
 
+    // 查日期时可能已在同一播放器里换集或换词；不能用新会话的锁帧来制旧卡。
+    if (!mounted ||
+        !identical(_controller, controller) ||
+        _playingEpisodeScope != queuedEpisode ||
+        !sameLookup()) {
+      return const MinePopupResult.cancelled();
+    }
     final bool recordHistory = _sourceReviewSession == null;
     // 后台落卡时页面可能已经关了：历史行写进点击时的库，不经 `ref`。
     final FushiDatabase historyDb = appModel.database;
     final MinePopupResult result = await _mineVideoCard(
       fields: fields,
+      writeFieldsMedia: PopupMineTask.mediaReady,
       // 音频/封面区间 = 合并后的首句起→末句止（单句即该 cue 时间窗，两端相等→不抽）。
       clipStartMs: range.clipStartMs,
       clipEndMs: range.clipEndMs,
@@ -522,6 +536,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       // 里把上下文角标归零），下一次查词从空草稿重新累积。与落卡路径同一道门：页面
       // 已销毁或已换集就不碰新页面 / 新集的草稿。
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (!sameLookup() || !sameDraft()) return result;
       _miningDraft.clear();
       return result;
     }
@@ -535,6 +550,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         unawaited(_recordMinedSentenceForVideo(historySnapshot, result.note));
       }
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (!sameLookup() || !sameDraft()) return result;
       // TODO-270 E：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，两端在
       // 同一事件归零、不漂移）。下一次查词从空草稿重新累积。
       _miningDraft.clear();
@@ -564,9 +580,16 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
+    final String queuedEpisode = _playingEpisodeScope;
+    final bool Function() sameLookup = PopupMineTask.captureOrigin();
+    final bool Function() sameDraft = _miningDraft.captureRevision();
     if (_untimedSentenceAudioPending) {
       await _settleUntimedSentenceAudio();
-      if (!mounted || !identical(_controller, controller)) {
+      if (!mounted ||
+          !identical(_controller, controller) ||
+          _playingEpisodeScope != queuedEpisode ||
+          !sameLookup() ||
+          !sameDraft()) {
         return const MinePopupResult();
       }
     }
@@ -582,7 +605,6 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _resolveVideoMiningRange(controller),
       overrides,
     );
-    final String queuedEpisode = _playingEpisodeScope;
 
     final MinePopupResult result = await _mineVideoCard(
       fields: fields,
@@ -594,9 +616,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
       subtitleTracks: range.subtitleTracks,
       overrides: overrides,
       updateNote: note,
+      writeFieldsMedia: PopupMineTask.mediaReady,
     );
     if (result.ankiConnect) {
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (!sameLookup() || !sameDraft()) return result;
       _miningDraft.clear();
     }
     return result;
@@ -673,6 +697,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         stillOverlay: omitCover
             ? null
             : _snapshotMiningSubtitles(controller, range.stillFrameAtMs),
+        zone: Zone.current,
         repo: ref.read(ankiRepositoryProvider),
       ),
     );
@@ -716,7 +741,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
           return newest;
         },
         overwrite: (AnkiNoteHandle note, _QueuedVideoOverwrite request) =>
-            _runQueuedOverwrite(note, request),
+            request.zone.run(() => _runQueuedOverwrite(note, request)),
         onCancelled: (_QueuedVideoOverwrite _, PendingOverwriteCancel reason) {
           if (!mounted) return;
           // 写入失败：OSD 只有一条，后来的会顶掉 [_landVideoMine] 刚报的失败原因，
@@ -768,6 +793,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     }
     await _mineVideoCard(
       fields: request.fields,
+      frozenRepo: request.repo,
       clipStartMs: request.range.clipStartMs,
       clipEndMs: request.range.clipEndMs,
       stillFrameAtMs: request.range.stillFrameAtMs,
@@ -821,6 +847,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     bool localOnly = false,
     void Function(String code)? onFailure,
     Future<void> Function()? writeFieldsMedia,
+    BaseAnkiRepository? frozenRepo,
     Future<Uint8List?>? frozenCurrentFrame,
     MiningStillOverlay? frozenStillOverlay,
     bool detachedFromDialog = false,
@@ -847,9 +874,13 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 本地 pushReplacement / 远端换流而截到下一集或访问已释放播放器。
     // 遥控制卡（[localOnly]）落在本机：不经「制卡到已配对设备」转发、不进待发队列（失败要
     // 当场报回手机），按本机挖词目标进 Anki 或复习（[MiningChainRole.remoteControl]）。
-    final BaseAnkiRepository repo = ref.read(
-      localOnly ? remoteControlAnkiRepositoryProvider : ankiRepositoryProvider,
-    );
+    final BaseAnkiRepository repo =
+        frozenRepo ??
+        ref.read(
+          localOnly
+              ? remoteControlAnkiRepositoryProvider
+              : ankiRepositoryProvider,
+        );
     final MiningMediaCompression mediaCompression =
         MiningMediaCompression.resolve(
           imageTier: _prefs.miningImageQuality,
@@ -1034,7 +1065,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final VoidCallback? retry =
         dispatch == VideoMineDispatch.awaitLanding || silent
         ? null
-        : () {
+        : Zone.current.bindCallback<void>(() {
             if (!mounted ||
                 !identical(_controller, controller) ||
                 _playingEpisodeScope != episodeScope) {
@@ -1060,13 +1091,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 onBackgroundLanded: onBackgroundLanded,
                 onFailure: onFailure,
                 writeFieldsMedia: writeFieldsMedia,
+                frozenRepo: repo,
                 frozenCurrentFrame: currentFrameSnapshot,
                 frozenStillOverlay: overlay,
                 detachedFromDialog: true,
                 awaitLocalLanding: awaitLocalLanding,
               ),
             );
-          };
+          });
     // 不 await：先把本任务按点击顺序送进共享落卡队列，临时目录由引擎的抽取段自己等。
     // 否则两个连续点击可能因 path_provider 返回先后不同而逆序入队。
     final Future<String> tempDir = AppPaths.sessionTempDirectory().then(
@@ -1331,6 +1363,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
       return landed;
     }
 
+    // 弹窗确认覆写已交接全部输入，但仍须把真实写入结局返回给调用方。
+    // 回看还要等用户勾选待修改的字段，排队覆写也已经在排队时处理过弹窗。
+    if (updateNote != null && reviewSession == null && !detachedFromDialog) {
+      PopupMineTask.accept();
+    }
     if (dispatch == VideoMineDispatch.awaitLanding) return land(await job);
     // BUG-3492：后台**写入 Anki** 的这张卡（不是暂存、不是回看改卡）在落地前可以被排队
     // 覆盖。登记在途，落地时（成功或失败）结算排队的覆盖请求。
@@ -1638,6 +1675,7 @@ class _QueuedVideoOverwrite {
     required this.frame,
     required this.stillOverlay,
     required this.repo,
+    required this.zone,
   });
 
   /// 词典 payload（已并入「高级制卡」覆盖项）。
@@ -1654,6 +1692,9 @@ class _QueuedVideoOverwrite {
   /// 排队时的查词画面（高级制卡锁帧或当时截图）；不要图片时 null。
   final Future<Uint8List?>? frame;
   final MiningStillOverlay? stillOverlay;
+
+  /// 覆写必须在自己的请求上下文运行，不能继承上一张新卡的去向和字段映射。
+  final Zone zone;
 
   /// 排队时的 Anki 仓库：落地时页面可能已经关了，不经 `ref` 读。
   final BaseAnkiRepository repo;

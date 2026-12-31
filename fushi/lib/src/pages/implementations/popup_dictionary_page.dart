@@ -1,3 +1,5 @@
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show ankiRepositoryProvider;
 import 'dart:async';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -694,8 +696,9 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   }
 
   Future<MinePopupResult> _reportMined(Future<MinePopupResult> pending) async {
+    final report = widget.onMined;
     final MinePopupResult result = await pending;
-    widget.onMined?.call(result);
+    report?.call(result);
     return result;
   }
 
@@ -1239,6 +1242,21 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      minePolicy: widget.embedded
+          ? null
+          : PopupMinePolicy(
+              controller: _popup,
+              entry: entry,
+              mounted: () => mounted && !_isClosing,
+              repository: (bool _) => ref.read(ankiRepositoryProvider),
+              action: () => afterMiningPopupAction,
+              dropPauseMark: () {
+                if (mounted) dropLookupPauseMark();
+              },
+              closeAll: () {
+                if (mounted) unawaited(_close());
+              },
+            ),
       onLookupMined: (Map<String, String> fields, MinePopupResult result) {
         final LookupMinedCard? card = result.lookupMinedCard(fields);
         if (card != null) _popup.noteLookupMined(entry, card);
@@ -1359,7 +1377,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 反馈 uEnwXmBIR0：应用外查词窗给「编辑例句后制卡」（编辑框就在本窗口弹）。
       preMineSentenceEdit: true,
       // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
-      isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
+      isSessionOnScreen: () => _popup.isEntryOnScreen(entry) && !_isClosing,
       onDuplicateCheck: checkDuplicate,
       onOverwriteTargetNoteId: findOverwriteTargetNote,
       onCopySentence: copySentenceHandlerForLayer(index, _popup),

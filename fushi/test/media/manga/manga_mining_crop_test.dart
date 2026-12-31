@@ -370,7 +370,7 @@ void main() {
       // 裁不出来时保留整页原图：先算整页 coverPath，裁成功才覆盖。
       expect(
         body.indexOf('coverPath=awaitensureMangaCoverPng(pageImage);'),
-        lessThan(body.indexOf('coverPath=cropped.path;')),
+        lessThan(body.indexOf('coverPath=cropped;')),
       );
       // 打了码的裁图失败：不要卡图，不退回整页原图。
       expect(
@@ -379,7 +379,24 @@ void main() {
       );
       expect(body.contains('mosaic:imagePlan.mosaic,'), isTrue);
       // 临时裁图在制卡结束后清理。
-      expect(body.contains('deleteMangaScratchDir(dir)'), isTrue);
+      expect(body, contains('finally{awaitfiles.dispose();}'));
+      final int accepted = body.indexOf(
+        'if(reviewSession==null)PopupMineTask.accept()',
+      );
+      final int retain = body.indexOf('awaitfiles.retainPage(');
+      expect(retain, isNonNegative);
+      expect(accepted, greaterThan(retain));
+      expect(body.indexOf('await_writeCroppedCover('), greaterThan(accepted));
+      expect(body.indexOf('await_mangaSentenceAudio('), greaterThan(accepted));
+      expect(
+        body,
+        contains('await_autoPanelCropRect(pageImage,miningTextRect,direction,'),
+      );
+      expect(body.substring(accepted), isNot(contains('_host.lookupHost')));
+      final int media = body.indexOf('awaitPopupMineTask.mediaReady()');
+      expect(media, greaterThan(accepted));
+      expect(body.indexOf('awaitrepo.mineEntry('), greaterThan(media));
+      expect(body.indexOf('awaitrepo.updateMinedNote('), greaterThan(media));
     });
 
     test('裁切走引擎的后台 isolate，从原图字节出发', () {

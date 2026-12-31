@@ -10,6 +10,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -596,12 +597,21 @@ void main() {
     );
     late MinePopupResult result;
     await tester.runAsync(() async {
-      result = await state.onMineEntry(<String, String>{
-        'expression': '猫',
-        'reading': 'ねこ',
-        'glossary': 'cat',
-        'sentence': 'Shared sentence',
-      });
+      result =
+          await PopupMineTask(
+            isCurrent: () => state.lookupOpen,
+            onAccepted: () {
+              expect(host.operations, isNot(contains('mineStatus')));
+              state.closeLookup();
+            },
+          ).run(
+            () => state.onMineEntry(<String, String>{
+              'expression': '猫',
+              'reading': 'ねこ',
+              'glossary': 'cat',
+              'sentence': 'Shared sentence',
+            }),
+          );
     });
     expect(result.queued, isTrue);
     expect(host.mines.single['contextId'], 'lookup-1');
@@ -616,7 +626,7 @@ void main() {
       await state.onFavoriteEntry(<String, String>{'expression': '猫'}),
       isFalse,
     );
-    state.closeLookup();
+    expect(state.lookupOpen, isFalse);
     await _wait(tester, () => host.ended.isNotEmpty);
     // 普通关栈不带 resume：电脑照常续播它造成的暂停。
     expect(host.endResume, <Object?>[null]);

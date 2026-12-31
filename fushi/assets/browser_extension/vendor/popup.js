@@ -3263,7 +3263,8 @@ function constructSingleFrequenciesHtml(frequencies) {
 // openCrossAppAudioPanel），由发起请求的调用方一路显式传下来；不传 / null = 一键「+」。
 // HBK-AUDIT-211：以前这里读一份页面全局的「待用覆盖项」，裁剪制卡还在 await 时
 // 别的词条的普通「+」组包也会读到同一份偏移，两张卡都带了裁剪。
-async function buildMinePayload(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
+async function buildMinePayload(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, generation) {
+    const selectionHtml = popupSelectionText && popupSelectionText === lastSelection ? lastSelectionHtml : '';
     const idx = entryIndex || 0;
     // 与 ♪ 同一个请求（同一词条、同一缓存键），连同用户选过的发音一起在第一个 await 之前
     // 取定：组包途中换了词，下标指向的已是别的词条。下标对应的不是这个词条时（宿主直接
@@ -3276,7 +3277,9 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     const audioKey = audioCacheKey(audioRequest);
     const selectedAudio = selectedWordAudio.get(audioKey);
     const furiganaPlain = constructFuriganaPlain(expression, reading);
-    currentExportImageSizes = await probeExportImageSizes(idx);
+    const imageSizes = await probeExportImageSizes(idx);
+    if (generation !== undefined && generation !== window._renderGeneration) throw new Error('Lookup changed during mining');
+    currentExportImageSizes = imageSizes;
     currentDictionaryMedia = new Map();
     currentSelectionHighlights = 0;
     const {glossary, singleGlossaries} = constructGlossaryFields(idx);
@@ -3296,9 +3299,7 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     // {popup-selection-html} 与 {popup-selection-text} 必须描述同一个选区：只有调用方
     // 传进来的纯文本正是这次快照的文本时才带上快照的 HTML，否则（调用方显式传空 /
     // 别的文本）HTML 跟着为空，不会出现两个字段一新一旧。
-    const popupSelectionHtml = popupSelectionText && popupSelectionText === lastSelection
-        ? lastSelectionHtml
-        : '';
+    const popupSelectionHtml = selectionHtml;
     const selectedDictionary = miningDictionaryFor(idx);
     const sourceLanguage = miningSourceLanguage(selectedDictionary, singleGlossaries);
     const glossaryFirst = Object.values(singleGlossaries)[0] || '';
@@ -3376,6 +3377,7 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     };
     // 「调整句子音频」面板确认后回点「+」时带上用户拖出的起止（见 openCrossAppAudioPanel）。
     if (miningOverrides) payload.miningOverrides = JSON.stringify(miningOverrides);
+    if (generation !== undefined && generation !== window._renderGeneration) throw new Error('Lookup changed during mining');
     return payload;
 }
 
@@ -3383,9 +3385,10 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
 // 对话框的 AnkiMiningPayload.withAllowDuplicate（BUG-2605）同一 wire 键 / 同一字符串值：
 // 三个后端的 addNote 以 `settings.allowDupes || payload.allowDuplicate` 放行，单次裁决、
 // 不改全局偏好。不带这个键时 payload 与旧版逐字节一致。
-async function mineEntry(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, allowDuplicate, miningOverrides) {
+async function mineEntry(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, allowDuplicate, miningOverrides, confirmId, generation) {
     const payload = await buildMinePayload(
-        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
+        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, generation);
+    if (confirmId) payload.__fushiConfirmId = confirmId;
     if (allowDuplicate === true) payload.allowDuplicate = 'true';
     return await __fushiPopupBridge.callHandler('mineEntry', payload);
 }
@@ -3394,9 +3397,10 @@ async function mineEntry(expression, reading, frequencies, pitches, rules, match
 // fields (same payload as mineEntry). Used by the green ✓⤺ "latest editable"
 // state so "I mined the wrong content, fix the last card" truly updates that
 // note instead of creating a second one.
-async function updateEntry(note, expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
+async function updateEntry(note, expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, confirmId, generation) {
     const fields = await buildMinePayload(
-        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
+        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, generation);
+    if (confirmId) fields.__fushiConfirmId = confirmId;
     // The whole handle goes back (decision pr5240a): the host refuses it when the
     // collection it came from is no longer the one Anki is using.
     return await __fushiPopupBridge.callHandler('updateEntry', {
@@ -3417,9 +3421,10 @@ async function updateEntry(note, expression, reading, frequencies, pitches, rule
 // 菜单键 ✓），宿主必须弹选择单；false = 单击，「允许重复」开着时宿主直接再制一张。意图走
 // 第二个桥参数，不混进制卡 payload。
 // [buttonLabel]：点的是哪颗制卡方案按钮（操作单顶上写它的名字与牌组，拍板台 pr5389b）。
-async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides, buttonLabel) {
+async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides, buttonLabel, confirmId, generation) {
     const fields = await buildMinePayload(
-        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
+        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, generation);
+    if (confirmId) fields.__fushiConfirmId = confirmId;
     const intent = { openChooser: openChooser === true };
     if (buttonLabel) intent.buttonLabel = buttonLabel;
     return await __fushiPopupBridge.callHandler('minedCardAction', fields, intent);
@@ -3427,9 +3432,10 @@ async function minedCardAction(expression, reading, frequencies, pitches, rules,
 
 // BUG-3492：卡还在后台写入 Anki（按钮显示「已加入」）时的覆盖请求。宿主收下后排到那次
 // 写入之后、落地自动覆盖，回 {accepted, message}；没接这根桥的宿主回 null / accepted:false。
-async function queueOverwrite(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
+async function queueOverwrite(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, confirmId, generation) {
     const fields = await buildMinePayload(
-        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
+        expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides, generation);
+    if (confirmId) fields.__fushiConfirmId = confirmId;
     return await __fushiPopupBridge.callHandler('queueOverwrite', fields);
 }
 
@@ -4685,7 +4691,7 @@ async function openWordInAnki(button, expression, reading) {
 //                    带 allowDuplicate 直接再制一张。
 async function runInPageMinedCardAction(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText,
-        openChooser, miningOverrides, target) {
+        openChooser, miningOverrides, target, confirmId, generation) {
     let matches = await findMinedMatches(expression, reading, openChooser, miningOverrides);
     if (matches === MINED_TAP_MINE_NEW) {
         return { outcome: 'mineNew', result: { ankiConnect: false, note: null } };
@@ -4724,7 +4730,7 @@ async function runInPageMinedCardAction(
                 if (request.undo !== true) {
                     args.fields = await buildMinePayload(
                         expression, reading, frequencies, pitches, rules, matched,
-                        entryIndex, popupSelectionText, miningOverrides);
+                        entryIndex, popupSelectionText, miningOverrides, generation);
                 }
                 return await __fushiPopupBridge.callHandler('swapMainDefinition', args);
             },
@@ -4733,7 +4739,7 @@ async function runInPageMinedCardAction(
     if (choice.action === 'overwrite') {
         const reply = await updateEntry(
             choice.note, expression, reading, frequencies, pitches, rules, matched,
-            entryIndex, popupSelectionText, miningOverrides);
+            entryIndex, popupSelectionText, miningOverrides, confirmId, generation);
         return { outcome: 'handled', result: parseMineResult(reply) };
     }
     if (choice.action === 'duplicate') {
@@ -4741,7 +4747,7 @@ async function runInPageMinedCardAction(
         // allowDupes（默认关）把这次判成重复拒掉——用户选了「新增为重复卡」却只得到「已存在」。
         const reply = await mineEntry(
             expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText,
-            true, miningOverrides);
+            true, miningOverrides, confirmId, generation);
         return { outcome: 'handled', result: parseMineResult(reply) };
     }
     return { outcome: 'handled', result: { ankiConnect: false, note: null } };
@@ -9566,6 +9572,17 @@ function createEntryHeader(entry, idx) {
                 // 等着重试时照常走下面的分支，不再开一次对话框。
                 const confirmed = mineButton.__fushiMineConfirmedOnce === true;
                 mineButton.__fushiMineConfirmedOnce = false;
+                const confirmId = mineButton.__fushiConfirmId;
+                mineButton.__fushiConfirmId = null;
+                const generation = window._renderGeneration;
+                const selectionText = lastSelection;
+                const changed = () => generation !== window._renderGeneration;
+                // A late reply belongs to its original button, never the next lookup's draft.
+                const staleReply = result => {
+                    if (!changed()) return false;
+                    if (result.message && !result.hostReported) reportMineFailure(mineButton, result);
+                    return true;
+                };
                 if (!confirmed && !openChooser && !queuedLocally && !retryToken &&
                     scheme && scheme.openAdvanced && advancedMiningAvailable()) {
                     openAdvancedMiningDialog(mineButton, slot);
@@ -9623,10 +9640,12 @@ function createEntryHeader(entry, idx) {
                         }
                         const landed = await __fushiPopupBridge.callHandler(
                             'duplicateCheck', dupArgs);
+                        if (changed()) return;
                         if (landed !== true) {
                             const reply = await queueOverwrite(
-                                expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                miningOverrides);
+                                expression, reading, frequencies, pitches, rules, matched, idx, selectionText,
+                                miningOverrides, confirmId, generation);
+                            if (changed()) return;
                             const accepted = !!(reply && reply.accepted === true);
                             const message = reply && typeof reply.message === 'string' ? reply.message : '';
                             // 宿主说这次后台写入在上面那次回问之后才结束（赛跑窗口）：落地了 →
@@ -9649,6 +9668,7 @@ function createEntryHeader(entry, idx) {
                     // yet. Join/start the scheduled duplicateCheck before consulting
                     // data-mined, then invalidate late decoration work for this click.
                     await runEntryStateCheckNow(mineButton);
+                    if (changed()) return;
                     invalidateEntryStateCheck(mineButton);
                     // 「管理」手势只对已制卡有意义：探测后发现其实是 +（别处删了）就什么都不做。
                     if (openChooser && mineButton.dataset.mined !== '1') return;
@@ -9659,9 +9679,10 @@ function createEntryHeader(entry, idx) {
                         // carries a real note id → OVERWRITE that note in place with
                         // the freshly-built fields (does NOT create a second card).
                         const reply = await updateEntry(
-                            lastMinedNote, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                            miningOverrides);
+                            lastMinedNote, expression, reading, frequencies, pitches, rules, matched, idx, selectionText,
+                            miningOverrides, confirmId, generation);
                         const result = parseMineResult(reply);
+                        if (staleReply(result)) return;
                         // A successful update keeps the same note id (handler echoes it)
                         // → stays the editable latest. A failed update drops the latest
                         //   flag back to a plain ✓ (the card is still mined).
@@ -9702,18 +9723,19 @@ function createEntryHeader(entry, idx) {
                                 ? {
                                     outcome: 'handled',
                                     result: parseMineResult(await minedCardAction(
-                                        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                        expression, reading, frequencies, pitches, rules, matched, idx, selectionText,
                                         openChooser, miningOverrides,
-                                        details ? scheme.label : '')),
+                                        details ? scheme.label : '', confirmId, generation)),
                                 }
                                 : await runInPageMinedCardAction(
-                                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                    expression, reading, frequencies, pitches, rules, matched, idx, selectionText,
                                     openChooser, miningOverrides,
                                     details ? {
                                         label: scheme.label,
                                         deckLabel: details.deckLabel || '',
                                         deck: __fushiSchemeDeckText(__fushiSchemeDeck(scheme)),
-                                    } : null);
+                                    } : null, confirmId, generation);
+                            if (staleReply(action.result || {})) return;
                             if (action.outcome === 'handled') {
                                 // The host applied the chosen action (or the user cancelled,
                                 // in which case it echoes the unchanged mined state). Refresh
@@ -9752,9 +9774,10 @@ function createEntryHeader(entry, idx) {
                     }
 
                     const reply = await mineEntry(
-                        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                        allowDuplicateThisClick, miningOverrides);
+                        expression, reading, frequencies, pitches, rules, matched, idx, selectionText,
+                        allowDuplicateThisClick, miningOverrides, confirmId, generation);
                     const result = parseMineResult(reply);
+                    if (staleReply(result)) return;
                     // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
                     // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
                     // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
@@ -9824,6 +9847,7 @@ function createEntryHeader(entry, idx) {
                         setMineState(result.duplicate === true);
                     }
                 } catch (e) {
+                    if (changed()) return;
                     // BUG-077: a rejected mineEntry/duplicateCheck (Dart handler threw,
                     // or a JS payload-builder error) must never leave the button stuck
                     // disabled showing '+' with no feedback. Restore it to a clickable
@@ -10350,7 +10374,7 @@ function fushiMineButtonOfSlot(entry, slot) {
 // DOM 序，与打开对话框时的 entryIndex 同源）的制卡按钮，复用其全部制卡/查重/覆写逻辑。
 // [slot]：回点哪颗制卡按钮（默认一键「+」；绑了方案的按钮给它的槽位名）。
 // [miningOverrides]（可选）：这一笔制卡的覆盖项（「调整句子音频」面板），只随这一次回点交给「+」。
-window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine') {
+window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine', confirmId = null) {
     if (!fushiHasBridge('mineEntry')) return false;
     const root = __fushiRootNode();
     const first = root && root.querySelector('.entry');
@@ -10370,12 +10394,14 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
     // 覆盖项只交给这一次调用：处理器在第一个 await 之前就读走并清掉；这里调用后再清一次，
     // 处理器提前返回（单飞守卫等）时也不会留给下一次普通点击。
     b.__fushiMiningOverridesOnce = miningOverrides || null;
+    b.__fushiConfirmId = confirmId;
     b.__fushiMineConfirmedOnce = true;
     let result;
     try {
         result = typeof b.onclick === 'function' ? b.onclick() : b.click();
     } finally {
         b.__fushiMiningOverridesOnce = null;
+        b.__fushiConfirmId = null;
         b.__fushiMineConfirmedOnce = false;
     }
     return Promise.resolve(result).then(() => true);

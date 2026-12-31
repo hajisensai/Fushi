@@ -123,7 +123,8 @@ final class MiningLoudnessRepository extends DelegatingAnkiRepository {
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    final MiningAudioPolicy settings = policy();
+    final MiningAudioPolicy settings =
+        (AnkiMiningSettings.forLayer(this) as MiningAudioPolicy?) ?? policy();
     if (settings.target == 0) {
       return inner.mineEntry(rawPayloadJson: rawPayloadJson, context: context);
     }

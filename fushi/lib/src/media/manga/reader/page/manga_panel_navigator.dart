@@ -94,7 +94,7 @@ final class MangaPanelNavigator {
   /// 分镜导航对当前阅读模式生效：开关开着且不是条漫。
   bool get _active => _prefs.mangaPanelNavigation && !_host.panelHostIsWebtoon;
 
-  PanelReadingDirection get _direction =>
+  PanelReadingDirection get readingDirection =>
       _host.panelHostSpreadDirection == 'rtl'
       ? PanelReadingDirection.rtl
       : PanelReadingDirection.ltr;
@@ -155,7 +155,7 @@ final class MangaPanelNavigator {
       // `detectPrepared` 根本不会调这个闭包，翻回读过的页一次解码都不做。
       final PanelDetectionResult result = await detector.detectPrepared(
         pageKey: session.cacheIdentity(pageIndex),
-        direction: _direction,
+        direction: readingDirection,
         prepare: () async {
           final MangaPageBytes page = await session.page(pageIndex);
           return runIsolateWithRoots(
@@ -196,7 +196,7 @@ final class MangaPanelNavigator {
         pages.add((pageIndex: pageIndex, panels: result.panels));
       }
     }
-    return mergeSpreadPanelEntries(pages, direction: _direction);
+    return mergeSpreadPanelEntries(pages, direction: readingDirection);
   }
 
   /// 翻一格分镜；当前跨页没有下一格（或分镜导航不生效）时返回 false，由调用方

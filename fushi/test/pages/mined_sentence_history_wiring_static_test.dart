@@ -37,7 +37,7 @@ void main() {
     );
     expect(
       src,
-      contains('bookKey: widget.bookKey'),
+      contains('bookKey: origin.bookKey'),
       reason: 'reader 制卡历史必须带 bookKey 定位锚，收藏夹才能跳回原书',
     );
   });
@@ -130,12 +130,16 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/dictionary_page_mixin.dart',
     ).readAsStringSync();
-    expect(src, contains('recordMinedSentence('), reason: '基类成功分支必须落制卡历史行');
-    expect(src, contains('Future<void> recordMinedSentence('));
+    expect(
+      src,
+      contains('await record(fields, outcome.note)'),
+      reason: '基类成功分支必须落制卡历史行',
+    );
+    expect(src, contains('captureMiningHistory()'));
     expect(src, contains('addMinedSentence('));
     expect(
       src,
-      contains('source: dictionarySourceType'),
+      contains('final String source = dictionarySourceType'),
       reason: 'mixin 制卡历史来源跟随 dictionarySourceType（book/video）',
     );
   });

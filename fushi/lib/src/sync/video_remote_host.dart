@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
@@ -985,6 +986,7 @@ final class VideoRemoteHost implements VideoRemoteService {
       final VideoRemotePlaybackBinding binding = lookup.binding;
       // Frozen now: later context edits must not change an accepted card.
       final VideoRemoteMineSelection selection = _selection(lookup);
+      final bool Function() sameDraft = lookup.draft.captureRevision();
       final Future<Map<String, Object?>> work =
           Future<Map<String, Object?>>.sync(
             () => binding.mine(lookup.cue, fields, selection),
@@ -996,7 +998,7 @@ final class VideoRemoteHost implements VideoRemoteService {
             task.status = result['success'] == true ? 'succeeded' : 'failed';
             if (task.status == 'failed') {
               task.error = result['error']?.toString() ?? 'mining_failed';
-            } else if (identical(_lookup, lookup)) {
+            } else if (identical(_lookup, lookup) && sameDraft()) {
               // Same as the desktop page: a landed card consumes the draft.
               lookup.draft.clear();
             }

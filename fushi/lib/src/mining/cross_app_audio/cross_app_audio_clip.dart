@@ -131,6 +131,39 @@ final class CrossAppAudioPinnedSnapshot extends CrossAppAudioSnapshot {
 typedef CrossAppAudioEncoder =
     Future<bool> Function(GalAudioSlice clip, String outputPath);
 
+/// 原生缓存可被下一次查词覆盖。先取得自己的 PCM，再允许宿主关窗；
+/// 编码和切片仍在后台进行。清理只删除本次请求创建的目录。
+Future<T> withOwnedLookupAudio<T>(
+  Future<CrossAppAudioSnapshot?>? pending,
+  Future<T> Function(CrossAppAudioFileSnapshot? audio) run,
+) async {
+  if (pending == null) return run(null);
+  final CrossAppAudioSnapshot? source = await pending;
+  if (source == null) return run(null);
+  final Directory scratch = await createScratchTemp(kCrossAppAudioTempPrefix);
+  try {
+    CrossAppAudioFileSnapshot? owned;
+    try {
+      if (source is CrossAppAudioFileSnapshot) {
+        final File copy = await File(
+          source.pcmPath,
+        ).copy(p.join(scratch.path, 'snapshot.pcm'));
+        owned = CrossAppAudioFileSnapshot(
+          pcmPath: copy.path,
+          format: source.format,
+        );
+      } else {
+        owned = await source.materialize(scratch);
+      }
+    } on FileSystemException catch (error, stack) {
+      ErrorLogService.instance.log('CrossAppAudio.acquire', error, stack);
+    }
+    return await run(owned);
+  } finally {
+    await deleteCrossAppAudioDir(scratch);
+  }
+}
+
 /// 在 [slice] 里找**最后一句**语音的范围（毫秒，已含前后余量）。
 ///
 /// 混音里分不出人声，但分得出「比背景响」：逐帧 RMS 转 dBFS，第 i 帧的阈值取

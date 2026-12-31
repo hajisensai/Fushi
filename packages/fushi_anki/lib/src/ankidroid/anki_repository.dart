@@ -29,6 +29,18 @@ class AnkiRepository extends BaseAnkiRepository {
   static const FushiMethodChannel _channel = FushiChannels.anki;
   static const _legacyDeckKey = 'last_selected_deck';
 
+  /// 弹窗交接请求前等系统权限选择。拒绝时原始的写入路径仍要拿到同一个错误，
+  /// 由原来的分类逻辑提供本地化原因，不能再弹一次权限框。
+  Future<bool> captureMiningPermission(Map<Object, Object> options) async {
+    try {
+      await _ensurePermission();
+      return true;
+    } on PlatformException catch (error) {
+      options[this] = error;
+      return false;
+    }
+  }
+
   /// BUG-2098：碰 AnkiDroid provider 之前**确保权限已到手**。
   ///
   /// 此前每个入口都是裸的 `invokeMethod('requestAnkidroidPermissions')`：native 发起
@@ -40,6 +52,9 @@ class AnkiRepository extends BaseAnkiRepository {
   /// 旧 native / 测试桩返回 `true` 或 `null`（没有这个方法的桩），一律视为已授权，
   /// 保持向后兼容——只有明确的失败终态才短路。
   Future<void> _ensurePermission() async {
+    final PlatformException? denied =
+        AnkiMiningSettings.forLayer(this) as PlatformException?;
+    if (denied != null) throw denied;
     final Object? status = await _channel.invokeMethod(
       'requestAnkidroidPermissions',
     );
@@ -118,6 +133,8 @@ class AnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<AnkiSettings> loadSettings() async {
+    final AnkiSettings? frozen = AnkiMiningSettings.forBackend(this);
+    if (frozen != null) return frozen;
     // 原始串必须经基类 readSettingsJson 取（载入期迁移的唯一通道）；直接读存储
     // 会绕过它们。
     final AnkiSettingsStore store = settingsStore;

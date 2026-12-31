@@ -83,4 +83,16 @@ void main() {
     );
     expect(code.contains('mosaic:mosaic,previewStill:previewStill,'), isTrue);
   });
+  test('捕获完成才交接，真实结果仍等待协调器', () {
+    final String code = compactCode(
+      methodBody(src, 'Future<MinePopupResult> _mineActiveLine('),
+    );
+    final int ticket = code.indexOf('.startMineLine(');
+    final int accepted = code.indexOf(
+      'if(ticket.captured)PopupMineTask.accept();',
+    );
+    expect(ticket, isNonNegative);
+    expect(accepted, greaterThan(ticket));
+    expect(code.indexOf('awaitticket.result'), greaterThan(accepted));
+  });
 }

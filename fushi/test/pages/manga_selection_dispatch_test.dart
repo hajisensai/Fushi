@@ -447,12 +447,12 @@ void main() {
       ).readAsStringSync();
       expect(src.contains('selectPageForMining: _selectPageForMining'), isTrue);
       expect(
-        src.contains(
-          '_miningPageIndex == null\n'
-          '          ? _host.lookupHostCurrentPageImagePath\n'
-          '          : _miningPageImagePath',
+        src,
+        matches(
+          RegExp(
+            r'if \(miningPageIndex != null\) \{\s*pageImage = await _miningPageImagePath;\s*\} else \{\s*pageImage = _host.lookupHostCurrentPageImagePath;',
+          ),
         ),
-        isTrue,
       );
     });
 

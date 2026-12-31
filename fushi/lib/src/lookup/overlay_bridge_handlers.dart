@@ -17,6 +17,9 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
+import 'package:fushi/src/anki/mined_card_undo.dart';
+import 'package:fushi/src/anki/popup_mining_settings.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/anki/mined_card_main_definition.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
@@ -442,6 +445,7 @@ bool maybeHandleOverlayDeferredBridge({
           isOriginOnScreen,
           sentenceAudio,
           preMineSentenceEditor,
+          onMineAccepted,
         ),
       );
       return true;
@@ -701,6 +705,53 @@ SentenceAudioFormat? _hostMiningAudioFormat(
     ? _prefsOf(model).miningAudioFormat
     : null;
 
+/// 先登记发起查词的落地句柄，再执行关窗。委托宿主已有的 queued 回执
+/// 也从这里进，绝不重复触发。返回的 JSON 仍然描述实际写入或已有队列。
+Future<Map<String, Object?>> _submitOverlayMine({
+  required Map<String, String> fields,
+  required MineOriginOnScreen? visible,
+  required VoidCallback? onAccepted,
+  required Future<Map<String, Object?>> Function() write,
+  OverlayLookupMined? report,
+}) async {
+  final Completer<MinePopupResult> landing = Completer<MinePopupResult>();
+  final PopupMineTask task = PopupMineTask(
+    isCurrent: visible ?? () => true,
+    onAccepted: () {
+      try {
+        report?.call(
+          MinePopupResult.queuedLanding(
+            landing.future,
+          ).lookupMinedCard(fields)!,
+        );
+        onAccepted?.call();
+      } catch (error, stack) {
+        ErrorLogService.instance.log(
+          'overlay.mine.afterAccepted',
+          error,
+          stack,
+        );
+      }
+    },
+  );
+  return task.run(() async {
+    try {
+      final Map<String, Object?> reply = await write();
+      final MinePopupResult result = reply['queued'] == true
+          ? const MinePopupResult.queued()
+          : MinePopupResult(
+              ankiConnect: reply['ankiConnect'] == true,
+              note: AnkiNoteHandle.fromMap(reply),
+            );
+      if (result.accepted) PopupMineTask.accept();
+      landing.complete(result);
+      return reply;
+    } finally {
+      if (!landing.isCompleted) landing.complete(const MinePopupResult());
+    }
+  });
+}
+
 /// TODO-1188 follow-up — resolves a DEFERRED mineEntry bridge call and pushes
 /// the {ankiConnect, noteId} result back so popup.js flips the ➕ button
 /// (parseMineResult). Mirrors the in-app [DictionaryPageMixin.onMineEntry].
@@ -718,8 +769,6 @@ Future<void> _handleMineBridge(
   OverlayLookupMined? onLookupMined,
 ) async {
   final int? id = _bridgeIdOf(message);
-  // 真正送去制卡的字段（编辑例句后的；取消 / 没走到制卡为 null）：收下时交给查词事件。
-  Map<String, String>? minedFields;
   Map<String, Object?> reply = const <String, Object?>{
     'ankiConnect': false,
     'noteId': null,
@@ -759,34 +808,40 @@ Future<void> _handleMineBridge(
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
     } else if (model != null && expression.isNotEmpty) {
-      minedFields = fields;
-      glog('mine: handler-start term=$expression');
-      if (miningHandler == null) {
-        reply = await _mineEntry(
-          model,
-          fields,
-          sentenceContext,
-          sentenceAudio: sentenceAudio,
-          // model 非空且没有委托时 audioFormat 必非空（[_hostMiningAudioFormat]）。
-          audioFormat: audioFormat!,
-        );
-      } else {
-        await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-        final Map<String, Object?> handled = await miningHandler(
-          fields: fields,
-        );
-        reply = handled;
-        if (handled['ankiConnect'] == true) {
-          unawaited(
-            recordOverlayMinedStats(
+      reply = await _submitOverlayMine(
+        fields: fields,
+        visible: isOriginOnScreen,
+        onAccepted: onMineAccepted,
+        report: onLookupMined,
+        write: () async {
+          glog('mine: handler-start term=$expression');
+          if (miningHandler == null) {
+            return _mineEntry(
               model,
               fields,
-              AnkiNoteHandle.fromMap(handled),
-              resolveMineSentence(fields, sentenceContext),
-            ),
-          );
-        }
-      }
+              sentenceContext,
+              sentenceAudio: sentenceAudio,
+              // model 非空且没有委托时 audioFormat 必非空（[_hostMiningAudioFormat]）。
+              audioFormat: audioFormat!,
+            );
+          } else {
+            await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
+            final Map<String, Object?> handled = await miningHandler(
+              fields: fields,
+            );
+
+            if (handled['ankiConnect'] == true) {
+              await recordOverlayMinedStats(
+                model,
+                fields,
+                AnkiNoteHandle.fromMap(handled),
+                resolveMineSentence(fields, sentenceContext),
+              );
+            }
+            return handled;
+          }
+        },
+      );
       glog('mine: handler-done term=$expression');
     }
   } on NativeLibraryUnavailableError {
@@ -829,31 +884,6 @@ Future<void> _handleMineBridge(
         ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
       }
     }
-    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
-    // 之后——按钮先翻成已制，再关窗。
-    if (reply['ankiConnect'] == true || reply['queued'] == true) {
-      final Map<String, String>? accepted = minedFields;
-      if (accepted != null) {
-        // 回包是 JSON（popup.js 形状）：后台写入的落地结局不在里面，只有同步落卡带句柄。
-        // 与应用内制卡走同一收藏判据，不能把外部收藏的同号笔记关联到本地复习库。
-        final MinePopupResult result = reply['ankiConnect'] == true
-            ? MinePopupResult(
-                ankiConnect: true,
-                note: AnkiNoteHandle.fromMap(reply),
-              )
-            : const MinePopupResult.queued();
-        onLookupMined?.call(result.lookupMinedCard(accepted)!);
-      }
-      try {
-        onMineAccepted?.call();
-      } catch (error, stack) {
-        ErrorLogService.instance.log(
-          'overlay.mine.afterAccepted',
-          error,
-          stack,
-        );
-      }
-    }
   }
 }
 
@@ -873,41 +903,55 @@ Future<MineOutcome> writeOverlayNote(
   ({String gameId, String? title})? Function() gameOrigin =
       overlayMinedSentenceGameOrigin,
 }) async {
-  await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
   // galgame 会话在跑：卡片带游戏出处（复习时「回到出处」打开该游戏），书域不带。
   final ({String gameId, String? title})? game = gameOrigin();
-  final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(
-        sentenceAudio,
-        repo: repo,
-        fields: fields,
-        audioFormat: audioFormat,
-        into: note == null ? null : ExistingNoteTarget.note(note),
-      );
-  try {
-    final String rawPayloadJson = jsonEncode(fields);
-    final AnkiMiningContext context = AnkiMiningContext(
-      sentence: sentence,
-      coverPath: coverPath,
-      sentenceAudioPath: audio?.path,
-      originalSentenceAudioMissed:
-          audio == null && await _capturingSentenceAudio(sentenceAudio),
-      source: AnkiMiningSource.book,
-      documentTitle: game?.title,
-      sourceLink: game == null
-          ? null
-          : CardSourceLink.tryGame(gameId: game.gameId),
-    );
-    return note == null
-        ? await repo.mineEntry(rawPayloadJson: rawPayloadJson, context: context)
-        : await repo.updateMinedNote(
-            note: note,
-            rawPayloadJson: rawPayloadJson,
-            context: context,
+  return withPopupMiningSettings(
+    repo,
+    () => withOwnedLookupAudio(sentenceAudio, (
+      CrossAppAudioFileSnapshot? owned,
+    ) async {
+      PopupMineTask.accept();
+      await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
+      final ({String path, Directory dir})? audio =
+          await prepareOverlaySentenceAudio(
+            owned == null ? null : Future<CrossAppAudioSnapshot?>.value(owned),
+            repo: repo,
+            fields: fields,
+            audioFormat: audioFormat,
+            into: note == null ? null : ExistingNoteTarget.note(note),
           );
-  } finally {
-    if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
-  }
+      try {
+        final String rawPayloadJson = jsonEncode(fields);
+        final AnkiMiningContext context = AnkiMiningContext(
+          sentence: sentence,
+          coverPath: coverPath,
+          sentenceAudioPath: audio?.path,
+          originalSentenceAudioMissed:
+              audio == null && await _capturingSentenceAudio(sentenceAudio),
+          source: AnkiMiningSource.book,
+          documentTitle: game?.title,
+          sourceLink: game == null
+              ? null
+              : CardSourceLink.tryGame(gameId: game.gameId),
+        );
+        return note == null
+            ? await repo.mineEntry(
+                rawPayloadJson: rawPayloadJson,
+                context: context,
+              )
+            : await repo.updateMinedNote(
+                note: note,
+                rawPayloadJson: rawPayloadJson,
+                context: context,
+              );
+      } finally {
+        if (audio != null) await deleteCrossAppAudioDir(audio.dir);
+      }
+    }),
+    overwrite: note != null,
+    fields: fields,
+    suppressAcceptance: PopupMineTask.suppressAcceptance,
+  );
 }
 
 /// TODO-1188 follow-up — mines [fields] to Anki through the same
@@ -933,10 +977,14 @@ Future<Map<String, Object?>> _mineEntry(
   bool toastOutcome = false,
 }) async {
   final String sentence = resolveMineSentence(fields, sentenceContext);
+  final repo = model.miningAnkiRepository;
+  final game = overlayMinedSentenceGameOrigin();
+  final visible = PopupMineTask.captureOrigin();
   final MineOutcome outcome = await writeOverlayNote(
-    model.miningAnkiRepository,
+    repo,
     fields,
     sentence: sentence,
+    gameOrigin: () => game,
     coverPath: coverPath,
     sentenceAudio: sentenceAudio,
     audioFormat: audioFormat,
@@ -946,13 +994,24 @@ Future<Map<String, Object?>> _mineEntry(
   // queued（popup.js 画 ✓ 不回查），重复回 duplicate（BUG-1908）。
   final described = describeMineOutcome(outcome);
   if (recordStats && described.record) {
-    unawaited(recordOverlayMinedStats(model, fields, outcome.note, sentence));
+    await recordOverlayMinedStats(
+      model,
+      fields,
+      outcome.note,
+      sentence,
+      gameOrigin: () => game,
+    );
   }
-  if (toastOutcome) {
+  if (toastOutcome || (described.success && !visible())) {
     // 发起制卡的浮窗已经收起（截屏识字框选页在主窗里，见
     // [screenOcrOverlayMiningHandler]）：结果只能在主窗里说，说一次。
     FushiToast.showMine(
       msg: described.message,
+      action: mineResultToastAction(
+        repo,
+        outcome,
+        expression: fields['expression'],
+      ),
       status: described.status,
       detail: described.detail,
       term: fields['expression'],
@@ -1096,20 +1155,24 @@ Future<void> recordOverlayMinedStats(
   AppModel model,
   Map<String, String> fields,
   AnkiNoteHandle? note,
-  String sentence,
-) async {
+  String sentence, {
+  ({String gameId, String? title})? Function() gameOrigin =
+      overlayMinedSentenceGameOrigin,
+}) async {
   try {
+    final game = gameOrigin();
     final FushiDatabase db = model.database;
     final DateTime now = DateTime.now();
     final String dateKey = await db.resolveActiveStatDateKey(now);
     // P4 写侧收敛：全局汇总 + per-book 计数走 DB 复合入口（同事务；app 外查词
     // 无书 → bookKey/title 空，只进汇总桶）。制卡历史行与之共用同一时刻的 dateKey。
-    await db.recordMiningEvent(sourceType: overlayStatSourceType(), at: now);
+    await db.recordMiningEvent(
+      sourceType: statSourceTypeForGameKey(game?.gameId),
+      at: now,
+    );
     // 游戏域时记下「哪个游戏」（回到出处 = 打开该游戏的详情 / 文本钩子历史）。
-    final ({String gameId, String? title})? game =
-        overlayMinedSentenceGameOrigin();
     await db.addMinedSentence(
-      source: overlayMinedSentenceSource(),
+      source: minedSentenceSourceForGameKey(game?.gameId),
       dateKey: dateKey,
       bookKey: game?.gameId,
       documentTitle: game?.title,
@@ -1448,6 +1511,7 @@ Future<void> _handleUpdateBridge(
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  VoidCallback? onMineAccepted,
 ) async {
   final int? id = _bridgeIdOf(message);
   Map<String, Object?> reply = const <String, Object?>{
@@ -1483,19 +1547,26 @@ Future<void> _handleUpdateBridge(
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
     } else if (model != null && note != null && expression.isNotEmpty) {
-      if (miningHandler == null) {
-        reply = await _updateEntry(
-          model,
-          note,
-          fields,
-          sentenceContext,
-          sentenceAudio: sentenceAudio,
-          audioFormat: audioFormat!,
-        );
-      } else {
-        await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-        reply = await miningHandler(fields: fields, updateNote: note);
-      }
+      reply = await _submitOverlayMine(
+        fields: fields,
+        visible: isOriginOnScreen,
+        onAccepted: onMineAccepted,
+        write: () async {
+          if (miningHandler == null) {
+            return _updateEntry(
+              model,
+              note,
+              fields,
+              sentenceContext,
+              sentenceAudio: sentenceAudio,
+              audioFormat: audioFormat!,
+            );
+          } else {
+            await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
+            return miningHandler(fields: fields, updateNote: note);
+          }
+        },
+      );
     }
   } on NativeLibraryUnavailableError {
     rethrow;
@@ -1541,6 +1612,15 @@ Future<Map<String, Object?>> _updateEntry(
     audioFormat: audioFormat,
   );
   final bool success = outcome.result == MineResult.success;
+  if (success && !PopupMineTask.captureOrigin()()) {
+    final described = describeMineOutcome(outcome, overwrite: true);
+    FushiToast.showMine(
+      msg: described.message,
+      status: described.status,
+      term: fields['expression'],
+      reading: fields['reading'],
+    );
+  }
   // BUG-1908：覆写失败同样带原因回浮窗（口径与 _mineEntry 一致，overwrite: true
   // 让 describeMineOutcome 给出「已覆写/覆写失败」而不是「已导出」）。
   final String? message = success

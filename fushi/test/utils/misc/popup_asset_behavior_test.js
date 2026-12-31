@@ -1784,6 +1784,46 @@ async function testMineButtonCapturesSelectedDefinitionOnPointerDown() {
   );
 }
 
+async function testMineSessionIsolation() {
+  for (const waitForCheck of [true, false]) {
+    const context = loadPopup();
+    const gate = deferred();
+    const started = deferred();
+    const calls = [];
+    context.window._renderGeneration = 1;
+    context.window.flutter_inappwebview.callHandler = (name, payload) => {
+      if (name === 'duplicateCheck') return waitForCheck ? gate.promise : Promise.resolve(false);
+      if (name === 'mineEntry') {
+        calls.push(payload);
+        started.resolve();
+        return gate.promise;
+      }
+      return Promise.resolve(null);
+    };
+    const button = buildMineHeader(context);
+    let resets = 0;
+    context.window.resetSelectedDictionariesForEntry = () => { resets++; };
+    button.__fushiConfirmId = 12;
+    button.__fushiMineConfirmedOnce = true;
+    const pending = button.onclick();
+    if (waitForCheck) await flush();
+    else await started.promise;
+    context.window._renderGeneration++;
+    gate.resolve(waitForCheck ? false : {ankiConnect: true, noteId: 42});
+    await pending;
+    assert.equal(calls.length, waitForCheck ? 0 : 1);
+    if (calls.length) assert.equal(calls[0].__fushiConfirmId, 12);
+    assert.equal(button.__fushiConfirmId, null);
+    assert.equal(resets, 0, 'an old lookup must not reset the new dictionary selection');
+  }
+  console.log('mining session isolation tests passed');
+}
+
+testMineSessionIsolation().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
 testMineButtonCapturesSelectedDefinitionOnPointerDown().catch((error) => {
   console.error(error);
   process.exitCode = 1;

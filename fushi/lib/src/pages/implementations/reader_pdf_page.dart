@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -1388,9 +1389,21 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
           ? _lastSentence
           : (fields['sentence'] ?? '');
 
+      final String payload = jsonEncode(fields);
+      final FushiDatabase db = appModel.database;
+      final ({String? bookKey, String? title})? identity = lookupBookIdentity;
+      final String bookKey = widget.bookKey;
+      final String? bookTitle = _bookRow?.title;
+      final int sentenceOffset = _lastSentenceOffset;
+      final bool maskCardImages = appModel.prefsRepo.blurNsfwCardImages;
+      final bool tagTitle = appModel.prefsRepo.autoAddBookNameToTags;
+
       // 当前页栅格化成临时 PNG 当卡图；失败则无图落卡（不阻断制卡）。
       String? coverPath;
-      final Uint8List? pagePng = await _renderCurrentPagePng();
+      // 同步选中当前 PdfPage，关窗、翻页后不会改用新页的图片或选区。
+      final Future<Uint8List?> image = _renderCurrentPagePng();
+      PopupMineTask.accept();
+      final Uint8List? pagePng = await image;
       if (pagePng != null) {
         tempDir = await createScratchTemp('fushi_pdf_mine_');
         final File file = File(p.join(tempDir.path, 'page.png'));
@@ -1399,22 +1412,22 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       }
       // NSFW 书 +「制卡图片也模糊」：与漫画页图同口径，存原图、打 NSFW 标签让卡面遮住。
       final bool nsfwCover = await shouldMaskNsfwCardImage(
-        db: appModel.database,
+        db: db,
         path: coverPath,
-        maskCardImages: appModel.prefsRepo.blurNsfwCardImages,
+        maskCardImages: maskCardImages,
         kind: TagHostKind.epub,
-        entryKey: widget.bookKey,
+        entryKey: bookKey,
       );
 
       final AnkiMiningContext miningContext = AnkiMiningContext(
         sentence: sentence,
-        documentTitle: _bookRow?.title,
+        documentTitle: bookTitle,
         coverPath: coverPath,
         nsfwCover: nsfwCover,
-        sentenceOffset: _lastSentenceOffset,
+        sentenceOffset: sentenceOffset,
         source: AnkiMiningSource.book,
-        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
-            ? BaseAnkiRepository.sanitizeTitleTag(_bookRow?.title)
+        bookTitleTag: tagTitle
+            ? BaseAnkiRepository.sanitizeTitleTag(bookTitle)
             : null,
       );
 
@@ -1424,14 +1437,15 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         term: fields['expression'],
         reading: fields['reading'],
       );
+      await PopupMineTask.mediaReady();
       final MineOutcome outcome = overwriteNote != null
           ? await repo.updateMinedNote(
               note: overwriteNote,
-              rawPayloadJson: jsonEncode(fields),
+              rawPayloadJson: payload,
               context: miningContext,
             )
           : await repo.mineEntry(
-              rawPayloadJson: jsonEncode(fields),
+              rawPayloadJson: payload,
               context: miningContext,
             );
       final described = describeMineOutcome(
@@ -1439,7 +1453,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         overwrite: overwriteNote != null,
       );
       if (described.record) {
-        unawaited(_recordMinedCount());
+        await _recordMinedCount(db, identity);
       }
       if (described.success) {
         FushiToast.showMine(
@@ -1463,25 +1477,30 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       return MinePopupResult.failed(outcome, message: described.message);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.onMineFromPopup', e, stack);
-      return const MinePopupResult();
+      return MinePopupResult.failed(
+        MineOutcome.failure(t.card_export_failed),
+        message: t.card_export_failed,
+      );
     } finally {
       // 卡图已由 repo 拷进 Anki 媒体库，临时目录用完即删。
       if (tempDir != null) {
         try {
-          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-        } catch (_) {
-          // 临时文件清理失败无害（系统临时目录会被回收）。
+          await tempDir.delete(recursive: true);
+        } on FileSystemException catch (error, stack) {
+          ErrorLogService.instance.log('ReaderPdfPage.cleanup', error, stack);
         }
       }
     }
   }
 
-  Future<void> _recordMinedCount() async {
+  Future<void> _recordMinedCount(
+    FushiDatabase db,
+    ({String? bookKey, String? title})? identity,
+  ) async {
     // P4 写侧收敛：走 DB 复合入口（同事务全局汇总 + per-book 计数），并补上此前
     // 漏写的书身份（旧代码只写全局 addMiningCount，per-book 恒漏 → 恒等式单边偏差）。
-    final ({String? bookKey, String? title})? identity = lookupBookIdentity;
     try {
-      await appModel.database.recordMiningEvent(
+      await db.recordMiningEvent(
         bookKey: identity?.bookKey,
         title: identity?.title ?? '',
         sourceType: kStatSourceBook,

@@ -1,10 +1,17 @@
+import 'package:fushi/src/anki/popup_mining_settings.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
+    show
+        BaseAnkiRepository,
+        AnkiNoteHandle,
+        AnkiOpenWordOutcome,
+        MiningRequestOverrides;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
@@ -1544,6 +1551,63 @@ class _PopupTopBarLayout extends MultiChildLayoutDelegate {
 /// 顶栏溢出菜单里的动作。
 enum _PopupTopBarOverflowAction { zoomOut, zoomIn, toc }
 
+/// 每层由构造它的宿主提供。热槽复用时 entry 不变，必须另外比对会话号。
+final class PopupMinePolicy {
+  PopupMinePolicy({
+    required this.controller,
+    required this.entry,
+    required this.mounted,
+    required this.repository,
+    required this.action,
+    required this.dropPauseMark,
+    required this.closeAll,
+  }) : session = entry.lookupSession;
+
+  final DictionaryPopupController controller;
+  final DictionaryPopupEntry entry;
+  final int session;
+  final bool Function() mounted;
+  final BaseAnkiRepository? Function(bool overwrite) repository;
+  final AfterMiningPopupAction Function() action;
+  final VoidCallback dropPauseMark;
+  final VoidCallback closeAll;
+
+  bool get current =>
+      mounted() &&
+      entry.lookupSession == session &&
+      controller.isEntryOnScreen(entry);
+
+  bool mayClose() =>
+      current &&
+      controller.lastVisibleIndex >= 0 &&
+      identical(controller.entries[controller.lastVisibleIndex], entry);
+
+  /// 选了新增重复/覆写后才做去向与权限预检。查看和取消不能进入这一步。
+  static Future<MinePopupResult> write(
+    BaseAnkiRepository? repo,
+    Map<String, String> fields,
+    Future<MinePopupResult> Function() run, {
+    required bool overwrite,
+  }) async {
+    final bool Function() valid = PopupMineTask.captureOrigin();
+    Future<MinePopupResult> dispatch() async {
+      if (!valid()) return const MinePopupResult.cancelled();
+      final MinePopupResult result = await run();
+      if (result.accepted) PopupMineTask.accept();
+      return result;
+    }
+
+    if (repo == null) return dispatch();
+    return withPopupMiningSettings(
+      repo,
+      dispatch,
+      overwrite: overwrite,
+      fields: fields,
+      suppressAcceptance: PopupMineTask.suppressAcceptance,
+    );
+  }
+}
+
 class DictionaryPopupLayer extends StatelessWidget {
   const DictionaryPopupLayer({
     required this.result,
@@ -1553,6 +1617,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     required this.onLinkClick,
     this.onMineEntry,
     this.onLookupMined,
+    this.minePolicy,
     this.onDuplicateCheck,
     this.onOverwriteTargetNoteId,
     this.onMinedCardAction,
@@ -1924,19 +1989,63 @@ class DictionaryPopupLayer extends StatelessWidget {
     height: _topActionExtent,
   );
 
-  /// [onMineEntry] 包一层：收下的卡交给 [onLookupMined]（宿主没接查词事件时原样透传）。
+  final PopupMinePolicy? minePolicy;
+
+  Future<MinePopupResult> _submit(
+    Map<String, String> fields,
+    Future<MinePopupResult> Function(Map<String, String>) send, {
+    bool overwrite = false,
+    bool chooser = false,
+  }) async {
+    final PopupMinePolicy? policy = minePolicy;
+    if (policy == null) {
+      final MinePopupResult result = await send(fields);
+      if (result.accepted && !overwrite && !chooser) {
+        onLookupMined?.call(fields, result);
+      }
+      return result;
+    }
+    if (!policy.current) return const MinePopupResult.cancelled();
+    return closePopupAfterAcceptedMine(
+      (Map<String, String> copy) => chooser
+          ? send(copy)
+          : PopupMinePolicy.write(
+              policy.repository(overwrite),
+              copy,
+              () => send(copy),
+              overwrite: overwrite,
+            ),
+      action: policy.action,
+      dropPauseMark: policy.dropPauseMark,
+      closeAll: policy.closeAll,
+      isCurrent: policy.mayClose,
+      report: overwrite ? null : onLookupMined,
+      acceptResult: !chooser,
+    )(Map<String, String>.of(fields));
+  }
+
   Future<MinePopupResult> Function(Map<String, String> fields)?
   _mineEntryReportingLookup() {
-    final Future<MinePopupResult> Function(Map<String, String> fields)? mine =
-        onMineEntry;
-    final void Function(Map<String, String> fields, MinePopupResult result)?
-    report = onLookupMined;
-    if (mine == null || report == null) return mine;
-    return (Map<String, String> fields) async {
-      final MinePopupResult result = await mine(fields);
-      if (result.accepted) report(fields, result);
-      return result;
-    };
+    final mine = onMineEntry;
+    return mine == null
+        ? null
+        : (Map<String, String> fields) => _submit(fields, mine);
+  }
+
+  Future<QueuedOverwriteReply> _queueOverwrite(
+    Map<String, String> fields,
+  ) async {
+    final PopupMinePolicy? policy = minePolicy;
+    if (policy != null && !policy.current) return const QueuedOverwriteReply();
+    final QueuedOverwriteReply reply = await onQueueOverwrite!(fields);
+    if (reply.accepted && policy != null && policy.mayClose()) {
+      applyAfterMiningPopupAction(
+        policy.action(),
+        dropPauseMark: policy.dropPauseMark,
+        closeAll: policy.closeAll,
+      );
+    }
+    return reply;
   }
 
   @override
@@ -2568,12 +2677,33 @@ class DictionaryPopupLayer extends StatelessWidget {
                 ? null
                 : PopupMiningBridge(
                     onMineEntry: _mineEntryReportingLookup(),
-                    onUpdateEntry: onUpdateEntry,
+                    ownsMedia: minePolicy != null,
+                    onUpdateEntry: onUpdateEntry == null
+                        ? null
+                        : (AnkiNoteHandle note, Map<String, String> fields) =>
+                              _submit(
+                                fields,
+                                (Map<String, String> f) =>
+                                    onUpdateEntry!(note, f),
+                                overwrite: true,
+                              ),
                     isSessionOnScreen: isSessionOnScreen,
                     onDuplicateCheck: onDuplicateCheck,
                     onOverwriteTargetNoteId: onOverwriteTargetNoteId,
-                    onMinedCardAction: onMinedCardAction,
-                    onQueueOverwrite: onQueueOverwrite,
+                    onMinedCardAction: onMinedCardAction == null
+                        ? null
+                        : (
+                            Map<String, String> fields, {
+                            bool openChooser = false,
+                          }) => _submit(
+                            fields,
+                            (Map<String, String> f) =>
+                                onMinedCardAction!(f, openChooser: openChooser),
+                            chooser: true,
+                          ),
+                    onQueueOverwrite: onQueueOverwrite == null
+                        ? null
+                        : _queueOverwrite,
                     onOpenInAnki: onOpenInAnki,
                     onOpenAdvancedMining: onOpenAdvancedMining,
                   ),

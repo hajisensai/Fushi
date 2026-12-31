@@ -269,11 +269,12 @@ void main() {
     test('per-book 制卡计数（mining.part.dart _recordMined）聚合键恒 raw', () {
       final String fn = slice(
         miningPart,
-        'Future<void> _recordMined()',
+        'Future<void> _recordMined(_ReaderMineOrigin origin)',
         'Future<void> _recordMinedSentence(',
         where: '_recordMined',
       );
-      expect(fn, contains("title: _session.book?.title ?? '',"));
+      expect(miningPart, contains('rawTitle: _session.book?.title,'));
+      expect(fn, contains("title: origin.rawTitle ?? '',"));
       expect(
         fn,
         isNot(contains('displayTitleFor')),
@@ -293,7 +294,8 @@ void main() {
         'Future<String?> _prepareSentenceAudioCuesJson()',
         where: '_recordMinedSentence',
       );
-      expect(fn, contains('documentTitle: _session.book?.title,'));
+      expect(miningPart, contains('rawTitle: _session.book?.title,'));
+      expect(fn, contains('documentTitle: origin.rawTitle,'));
       expect(
         fn,
         isNot(contains('documentTitle: context.documentTitle')),

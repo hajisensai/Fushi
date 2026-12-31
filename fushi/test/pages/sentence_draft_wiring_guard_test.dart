@@ -172,22 +172,29 @@ void main() {
           '并在音频导出的首次 await 前快照，避免换词或清草稿改变本次制卡内容。',
     );
     expect(
-      body.substring(firstAwaitAt),
+      compactCode(body.substring(firstAwaitAt)),
       contains(
-        'cueSentence: snapshotCueSentence.isNotEmpty ? snapshotCueSentence : null',
+        'cueSentence:snapshotCueSentence.isNotEmpty?snapshotCueSentence:null',
       ),
       reason: '最终 Anki 上下文必须消费先前快照，不能重新读取当前 cue 或草稿。',
     );
   });
 
-  test('reader clears the draft on a new lookup, after mine, and on dismiss', () {
-    final String src = readReaderPageSource();
-    // >=3: new lookup (_handleTextSelected), mine success, onAllPopupsDismissed.
-    expect(
-      '_mining.draft.clear()'.allMatches(src).length,
-      greaterThanOrEqualTo(3),
-    );
-  });
+  test(
+    'reader clears the draft on a new lookup, after mine, and on dismiss',
+    () {
+      final String src = readReaderPageSource();
+      // 新查词、用户清空和整栈关闭直接清草稿。后台成功只清仍属于原会话的原版本。
+      expect(
+        compactCode(src),
+        contains('isOrigin()&&sameDraft()){draft.clear();'),
+      );
+      expect(
+        '_mining.draft.clear()'.allMatches(src).length,
+        greaterThanOrEqualTo(3),
+      );
+    },
+  );
 
   // ---- 可撤销：清空草稿（undo）链路守卫 ----
 

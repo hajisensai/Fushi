@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -27,6 +28,48 @@ export 'anki_note_composer.dart'
         inlineVideoSentenceAudioHtml,
         isAnkiInlineVideoCover,
         synchronizedVideoReplayHtml;
+
+/// 在一张卡的异步调用链里固定后端读取的设置。保留原始设置，由后端对本次
+/// payload 的覆盖项执行一次 forRequest。别的请求、别的后端仍然读自己的设置。
+final class AnkiMiningSettings {
+  AnkiMiningSettings(this.backend, this.settings, this._options);
+
+  final BaseAnkiRepository backend;
+  final AnkiSettings settings;
+  static final Object _key = Object();
+
+  static AnkiMiningSettings? get _active =>
+      Zone.current[_key] as AnkiMiningSettings?;
+
+  // 各装饰层以自身为键保存本次选择。补发、后续请求离开该作用域后都要重新读取。
+  final Map<Object, Object> _options;
+
+  static Object? forLayer(Object layer) => _active?._options[layer];
+
+  static AnkiSettings? forBackend(BaseAnkiRepository backend) {
+    final AnkiMiningSettings? active = _active;
+    return active != null && identical(active.backend, backend)
+        ? active.settings
+        : null;
+  }
+
+  bool hasTarget(Map<String, String> fields) {
+    // 目标只受本次覆盖项影响，不要为了本地预检再编解码整份词典内容与媒体。
+    final String? overrides = fields[MiningRequestOverrides.wireKey];
+    final String selection = jsonEncode(<String, String>{
+      if (overrides != null) MiningRequestOverrides.wireKey: overrides,
+    });
+    return backend.prepareMiningTarget(settings, selection).failure == null;
+  }
+
+  T run<T>(T Function() body) =>
+      runZoned(body, zoneValues: <Object, Object>{_key: this});
+
+  /// 自动补发的是以前入队的卡，不能带上触发补发的这一张的设置。
+  static T detached<T>(T Function() body) => Zone.current[_key] == null
+      ? body()
+      : runZoned(body, zoneValues: <Object, Object?>{_key: null});
+}
 
 abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// [settingsStore] 为 null 时用进程（isolate）级装配点 [defaultSettingsStore]。
@@ -134,6 +177,8 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   }
 
   Future<AnkiSettings> loadSettings() async {
+    final AnkiSettings? frozen = AnkiMiningSettings.forBackend(this);
+    if (frozen != null) return frozen;
     final String? raw = await readSettingsJson(settingsStore);
     if (raw == null) return const AnkiSettings();
     try {

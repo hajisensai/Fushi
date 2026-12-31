@@ -2252,7 +2252,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       clipEndMs: range.clipEndMs,
     );
     // 草稿已冻结进快照；popup.js 收到 queued 回包时同步归零上下文角标。
-    _state._miningDraft.clear();
+    final bool Function() sameDraft = _state._miningDraft.captureRevision();
+    final bool Function() sameLookup = PopupMineTask.captureOrigin();
 
     // YouTube 与浏览器扩展同一条路（[mineWebVideoCueDirectOrQueue]）：按视频 id + 字幕时间窗从
     // 真实视频流裁画面与音频，点下就在后台制卡——不回放，也就没有「回放时没全屏 / 外放声音 /
@@ -2265,10 +2266,13 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
           () => _enqueueWebMine(snapshot),
         ),
       );
+      if (sameDraft()) _state._miningDraft.clear();
       _state._showOsd(t.web_video_mine_background, icon: FushiIcons.checklist);
       return const MinePopupResult.queued();
     }
+    await PopupMineTask.mediaReady();
     await _enqueueWebMine(snapshot);
+    if (sameLookup() && sameDraft()) _state._miningDraft.clear();
     // 卡还没真落地：弹窗画「已加入」✓、不回查 Anki（TODO-448）。空回执会被弹窗当成失败
     // （「导出卡片失败」），用户再点一次就重复入队。
     return const MinePopupResult.queued();
@@ -2360,6 +2364,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     final FushiDatabase mineDb = _state.appModel.database;
     final ({String bookKey, String title}) statIdentity =
         _state._studyStatsIdentity;
+    await PopupMineTask.mediaReady();
     final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
       mineDirect: () => _state.appModel.syncHost
           .createRemoteMiningService()
@@ -2949,6 +2954,12 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       ),
     );
   }
+
+  @override
+  bool get popupMineDefersWrite =>
+      _state._controller != null &&
+      (_state._lastLookupCue ?? _state._controller?.currentCue) != null &&
+      _state._bookRow != null;
 
   /// 画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡。
   @override

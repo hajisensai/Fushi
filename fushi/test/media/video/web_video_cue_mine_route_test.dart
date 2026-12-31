@@ -164,11 +164,13 @@ void main() {
           File(
             'lib/src/pages/implementations/web_video_fushi_page.dart',
           ).readAsStringSync(),
-          'Future<void> _mineYoutubeCueInBackground(',
+          'Future<MinePopupResult> _mineYoutubeCueInBackground(',
         ),
       ),
       contains('t.card_export_failed_detail('),
     );
+    expect(page, contains('returnMinePopupResult.queuedLanding('));
+    expect(page, contains('awaitPopupMineTask.mediaReady();'));
     // 制卡重放宿主页：本页弹窗制卡经 _mineLocalCue（窗口档的顶层查词窗口已随窗口档移出本页）。
     expect(
       RegExp(r'await_mineLocalCue\(').allMatches(page).length,

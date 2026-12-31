@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/popup_mining_settings.dart';
 import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
@@ -300,6 +301,44 @@ void main() {
         expect(inner.mined + chosenChain.mined, 0);
       });
     }
+
+    test('弹窗预检等用户选好再接收，每次请求只问一次；取消后保留待定队列', () async {
+      backend.present = false;
+      final MiningDestinationChoiceAnkiRepository repo = layer();
+      answers.addAll(<MiningDestinationChoiceOutcome>[
+        MiningDestinationChoiceOutcome.dismissed,
+        MiningDestinationChoiceOutcome.chosen,
+      ]);
+      Future<MineOutcome> mine(int attempt, {required bool mayAccept}) {
+        bool suppressed = false;
+        return withPopupMiningSettings(
+          repo,
+          () {
+            expect(asked, attempt);
+            expect(suppressed, !mayAccept);
+            // 记录「下次询问」可能重建制卡链，同一请求不能再问一次。
+            final BaseAnkiRepository current = mayAccept ? repo : layer();
+            return current.mineEntry(rawPayloadJson: '{}', context: _context);
+          },
+          overwrite: false,
+          suppressAcceptance: () => suppressed = true,
+        );
+      }
+
+      expect((await mine(1, mayAccept: false)).result, MineResult.queued);
+      expect(held, <String>['{}']);
+      expect((await mine(2, mayAccept: true)).result, MineResult.success);
+      expect(asked, 2);
+      expect(chosenChain.mined, 1);
+      expect(inner.mined, 0);
+      await withPopupMiningSettings(
+        repo,
+        repo.loadSettings,
+        overwrite: true,
+        suppressAcceptance: () => fail('unexpected rejection'),
+      );
+      expect(asked, 2, reason: '覆写不重新选择去向');
+    });
 
     test('探测抛异常：留痕并按「不在」问用户', () async {
       backend.probeError = Exception('channel down');

@@ -8,6 +8,7 @@ import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart' show LookupMinedCard;
 import '../helpers/lookup_pause_host_scan.dart';
@@ -21,6 +22,55 @@ import '../helpers/source_corpus.dart';
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
+
+  for (final preference in AfterMiningPopupAction.values) {
+    for (final pausedByLookup in [true, false]) {
+      test('接收时立即执行 $preference，查词暂停=$pausedByLookup，旧回包不碰新查词', () async {
+        final pending = Completer<MinePopupResult>();
+        bool pauseMark = pausedByLookup;
+        int session = 1;
+        int closes = 0;
+        int resumes = 0;
+        MinePopupResult? report;
+        final submit = closePopupAfterAcceptedMine(
+          (fields) {
+            PopupMineTask.accept();
+            return pending.future;
+          },
+          action: () => preference,
+          dropPauseMark: () => pauseMark = false,
+          closeAll: () {
+            closes++;
+            if (pauseMark) resumes++;
+          },
+          report: (_, result) => report = result,
+          isCurrent: () => session == 1,
+        );
+        final receipt = submit({'expression': '星'});
+        expect(pending.isCompleted, isFalse);
+        expect(report!.queued, isTrue);
+        expect(report!.ankiConnect, isFalse);
+        final expectedCloses = preference.closesPopup ? 1 : 0;
+        final expectedResumes =
+            preference == AfterMiningPopupAction.closeAndResume &&
+                pausedByLookup
+            ? 1
+            : 0;
+        expect(closes, expectedCloses);
+        expect(resumes, expectedResumes);
+        session++;
+        pauseMark = true;
+        const saved = MinePopupResult(ankiConnect: true);
+        pending.complete(saved);
+        expect(await receipt, same(saved));
+        expect(await report!.landed!, same(saved));
+        expect(closes, expectedCloses);
+        expect(resumes, expectedResumes);
+        expect(pauseMark, isTrue);
+      });
+    }
+  }
+
   // [MinePopupResult.queuedLanding] 的契约：落地结局永不以错误完成（失败也是一个结果），从它派生的查词事件
   // 句柄没人等也不会变成未处理的异步错误。
   group('MinePopupResult.queuedLanding', () {
@@ -110,6 +160,46 @@ void main() {
 
     const MinePopupResult landed = MinePopupResult(ankiConnect: true);
 
+    test('确认覆写后立即关闭，失败回执仍交给调用方且不重复关窗', () async {
+      int closes = 0;
+      final pending = Completer<MinePopupResult>();
+      final receipt = closePopupAfterAcceptedMine(
+        (_) {
+          PopupMineTask.accept();
+          return pending.future;
+        },
+        action: () => AfterMiningPopupAction.close,
+        dropPauseMark: () {},
+        closeAll: () => closes++,
+      )(<String, String>{});
+      expect(closes, 1);
+      expect(pending.isCompleted, isFalse);
+      const failed = MinePopupResult();
+      pending.complete(failed);
+      expect(await receipt, same(failed));
+      expect(closes, 1);
+    });
+
+    test('操作单取消、仅查看和新查词都不触发关闭', () async {
+      for (final choice in ['cancel', 'view', 'stale']) {
+        final decision = Completer<MinePopupResult>();
+        bool current = true;
+        final receipt = closePopupAfterAcceptedMine(
+          (_) => decision.future,
+          action: () => AfterMiningPopupAction.closeAndResume,
+          dropPauseMark: () => fail('不应改动暂停标记'),
+          closeAll: () => fail('不应关闭'),
+          isCurrent: () => current,
+          acceptResult: choice != 'view',
+        )(<String, String>{});
+        current = choice != 'stale';
+        decision.complete(
+          choice == 'cancel' ? const MinePopupResult.cancelled() : landed,
+        );
+        await receipt;
+      }
+    });
+
     test('留弹窗：成功也不关', () async {
       expect(await run(landed, AfterMiningPopupAction.keepOpen), isEmpty);
     });
@@ -148,7 +238,7 @@ void main() {
       }
     });
 
-    test('关栈发生在制卡落地之后，不提前（BUG-2627：提前关栈会清掉草稿）', () async {
+    test('宿主未明确接管时仍等落地，避免提前清空草稿（BUG-2627）', () async {
       final Completer<MinePopupResult> landing = Completer<MinePopupResult>();
       int closed = 0;
       bool hostEntered = false;
@@ -331,8 +421,8 @@ void main() {
         final String src = File(path).readAsStringSync();
         expect(
           RegExp(
-            r'onMineEntry:\s*(cardCreationEnabled\s*\?\s*)?'
-            r'closePopupAfterAcceptedMine\([\s\S]{0,240}?'
+            r'minePolicy:\s*(cardCreationEnabled\s*\?\s*)?'
+            r'PopupMinePolicy\([\s\S]{0,640}?'
             r'action:\s*\(\)\s*=>\s*afterMiningPopupAction,',
           ).hasMatch(src),
           isTrue,

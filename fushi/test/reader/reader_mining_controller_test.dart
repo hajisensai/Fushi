@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/source_review_draft_store.dart';
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_mining_controller.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -113,6 +115,89 @@ void main() {
     expect(await a, 1);
     expect(await b, 2);
     expect(log, <String>['a-start', 'a-end', 'b-start']);
+  });
+
+  test('入队即接收，前一张仍在写入时关闭弹窗也保留两次的草稿、音频与媒体请求', () async {
+    final ReaderMiningController mining = ReaderMiningController(
+      loadFavorites: () async => <FavoriteSentence>[],
+    );
+    addTearDown(mining.dispose);
+    final Completer<void> gate = Completer<void>();
+    final Completer<void> firstStarted = Completer<void>();
+    final List<int> accepted = <int>[];
+    final List<int> media = <int>[];
+    int generation = 0;
+    Future<String> submit(int id) {
+      generation = id;
+      mining.draft.setContext(
+        prev: <MiningDraftSentence>[
+          MiningDraftSentence(
+            sentence: 'before $id',
+            audioRange: AudioPlaybackRange(
+              audioFileIndex: id,
+              startMs: id * 100,
+              endMs: id * 100 + 30,
+            ),
+          ),
+        ],
+      );
+      mining.draft.editSentence(
+        slot: SentenceContextSlot.current,
+        index: 0,
+        text: 'edited $id',
+      );
+      return PopupMineTask.withBridge<String>(
+        onOwned: () {},
+        write: () async {
+          media.add(id);
+        },
+        dispatch: () =>
+            PopupMineTask(
+              isCurrent: () => generation == id,
+              onAccepted: () {
+                accepted.add(id);
+                mining.draft.clear();
+              },
+            ).run(() {
+              final String sentence = mining.draft.composeText('original');
+              final AudioPlaybackRange? range = mining.draft.composeAudioRange(
+                AudioPlaybackRange(
+                  audioFileIndex: id,
+                  startMs: id * 100 + 40,
+                  endMs: id * 100 + 70,
+                ),
+              );
+              return mining.enqueueMining(() async {
+                if (id == 1) {
+                  firstStarted.complete();
+                  await gate.future;
+                }
+                await PopupMineTask.mediaReady();
+                return '$sentence ${range!.audioFileIndex}:${range.startMs}-${range.endMs}';
+              }, onAccepted: PopupMineTask.accept);
+            }),
+      );
+    }
+
+    final Future<String> first = submit(1);
+    expect(accepted, <int>[1]);
+    await firstStarted.future;
+    final Future<String> second = submit(2);
+    expect(gate.isCompleted, isFalse);
+    expect(accepted, <int>[1, 2]);
+    expect(media, isEmpty);
+    generation = 3;
+    mining.draft.editSentence(
+      slot: SentenceContextSlot.current,
+      index: 0,
+      text: 'third',
+    );
+    gate.complete();
+    expect(await first, 'before 1\nedited 1 1:100-170');
+    expect(await second, 'before 2\nedited 2 2:200-270');
+    expect(accepted, <int>[1, 2]);
+    expect(media, <int>[1, 2]);
+    expect(mining.draft.composeText('original'), 'third');
   });
 
   group('卡片来源回看会话', () {

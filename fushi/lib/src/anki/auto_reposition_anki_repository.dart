@@ -62,7 +62,7 @@ class AutoRepositionAnkiRepository extends DelegatingAnkiRepository {
         deck.isNotEmpty &&
         noteId != null &&
         inner.supportsAutoReposition) {
-      _scheduler.notifyMined(deck, noteId);
+      AnkiMiningSettings.detached(() => _scheduler.notifyMined(deck, noteId));
     }
     return outcome;
   }

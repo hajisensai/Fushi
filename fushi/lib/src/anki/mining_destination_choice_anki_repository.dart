@@ -104,7 +104,8 @@ class MiningDestinationChoiceAnkiRepository extends DelegatingAnkiRepository {
   bool _localAnkiSeen = false;
 
   // 一次请求的选择。null 也是明确的答案（待定去向），不能到落卡时再问一次。
-  final Object _choiceKey = Object();
+  // 标记下次询问的偏好写入也可能重建外层仓库，选择应随请求而非仓库实例。
+  static final Object _choiceKey = Object();
 
   Future<T> withMiningDestination<T>(
     Future<T> Function(BaseAnkiRepository? target) run,
@@ -140,7 +141,8 @@ class MiningDestinationChoiceAnkiRepository extends DelegatingAnkiRepository {
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    final decision = Zone.current[_choiceKey] as ({BaseAnkiRepository? target})?;
+    final decision =
+        Zone.current[_choiceKey] as ({BaseAnkiRepository? target})?;
     final BaseAnkiRepository? target = decision == null
         ? await _chooseDestination()
         : decision.target;

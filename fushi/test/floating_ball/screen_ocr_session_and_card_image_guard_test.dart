@@ -257,24 +257,19 @@ void main() {
       final String mixin = File(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       ).readAsStringSync();
-      expect(
-        mixin,
-        contains('if (!_mixinPrefs.screenOcrCardImage) return null;'),
-      );
+      expect(mixin, contains('_mixinPrefs.screenOcrCardImage'));
       final DartSource mixinSource = DartSource.file(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       );
-      for (final String fn in <String>[
-        '_cardMiningContext',
-        '_mineEntryWithCover',
-        '_updateEntryWithCover',
-      ]) {
-        expect(
-          mixinSource.bodyCode(fn),
-          contains('coverPath: coverPath,'),
-          reason: '$fn：制卡与覆写都带图',
-        );
-      }
+      final String write = mixinSource.bodyCode('_writePopupNote');
+      expect(write, contains('coverPath: cover?.path,'));
+      expect(write, contains('repo.mineEntry('));
+      expect(write, contains('repo.updateMinedNote('));
+      expect(write.indexOf('frameSource.readBytes()'), greaterThanOrEqualTo(0));
+      expect(
+        write.indexOf('PopupMineTask.accept()'),
+        greaterThan(write.indexOf('frameSource.readBytes()')),
+      );
       expect(
         File(
           'lib/src/pages/implementations/popup_dictionary_page.dart',

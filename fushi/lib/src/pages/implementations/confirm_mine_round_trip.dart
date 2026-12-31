@@ -27,12 +27,10 @@ import 'dart:async';
 ///   了，再让它计时就是在给「宿主在等用户」判死刑。三个制卡桥 handler 都在把 payload
 ///   交出去的那一刻调它。
 /// * [markPayloadConsumed]：宿主**已经把草稿 / 制卡上下文读走了**，对话框可以关了。
-///   只有能保证「在首个 `await` 之前同步读完」的宿主才调（见
-///   [DictionaryPopupWebViewState.mineEntryByIndex] 的 `releaseWhenPayloadConsumed`）。
-///   不调的宿主退回「等落地」这条老路——慢一点，但绝不丢草稿。
+///   仅当宿主允许 `releaseWhenPayloadConsumed` 才触发。
 ///
-/// 没人调 [markPayloadConsumed] 时本类的行为与 BUG-2634 之前完全一致，**只是不会再
-/// 因为宿主慢而误报失败**。
+/// [markOwned] 标记宿主已独立持有任务。此后查词 WebView 可能消失，不能再靠 JS
+/// 回包推断完成。未提前释放的高级制卡对话框等待 [finishOwned]。
 class ConfirmMineRoundTrip {
   ConfirmMineRoundTrip({required this.preHostTimeout});
 
@@ -43,6 +41,20 @@ class ConfirmMineRoundTrip {
 
   final Completer<void> _hostEntered = Completer<void>();
   final Completer<void> _payloadConsumed = Completer<void>();
+
+  // 查词弹窗按偏好提前移除后，JS promise 可能报错或永不再回来。
+  // 不允许提前结束的对话框只在原宿主真正处理完后才收到完成信号。
+  bool _owned = false;
+  final Completer<void> _finished = Completer<void>();
+
+  void markOwned() {
+    markHostEntered();
+    _owned = true;
+  }
+
+  void finishOwned() {
+    if (_owned && !_finished.isCompleted) _finished.complete();
+  }
 
   /// 宿主已接手 payload；解除 [preHostTimeout]。重复调用是 no-op。
   void markHostEntered() {
@@ -82,7 +94,7 @@ class ConfirmMineRoundTrip {
     } on TimeoutException {
       return ConfirmMineOutcome.bridgeTimedOut;
     }
-    if (settled) {
+    if (settled && !_owned) {
       return clicked
           ? ConfirmMineOutcome.clicked
           : ConfirmMineOutcome.notClicked;
@@ -91,8 +103,16 @@ class ConfirmMineRoundTrip {
     // 第二段：宿主在跑（可能在等用户从操作单里选）。不设上限。
     await Future.any<void>(<Future<void>>[
       _payloadConsumed.future,
+      _finished.future,
       landedSettled,
     ]);
+    if (_owned) {
+      if (!_payloadConsumed.isCompleted) {
+        await _finished.future;
+        return ConfirmMineOutcome.clicked;
+      }
+      return ConfirmMineOutcome.releasedEarly;
+    }
     if (settled) {
       return clicked
           ? ConfirmMineOutcome.clicked

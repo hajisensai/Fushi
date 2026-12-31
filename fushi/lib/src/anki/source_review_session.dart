@@ -1,3 +1,4 @@
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -193,6 +194,7 @@ class SourceReviewSession extends ChangeNotifier {
       // action remains available in the banner.
       return MineOutcome.failure(t.card_source_review_draft_saved);
     }
+    PopupMineTask.accept();
     await _patch(original, selected, nsfwCover: nsfwCover);
     return MineOutcome.success(note: original.note);
   }

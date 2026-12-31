@@ -1224,6 +1224,23 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       child: DictionaryPopupLayer(
         // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
         shortcutRouting: DictionaryPopupShortcutRouting.stack,
+        minePolicy: cardCreationEnabled
+            ? PopupMinePolicy(
+                controller: _popup,
+                entry: item,
+                mounted: () => mounted,
+                repository: (bool _) => SourceReviewScope.read(context) != null
+                    ? null
+                    : ref.read(ankiRepositoryProvider),
+                action: () => afterMiningPopupAction,
+                dropPauseMark: () {
+                  if (mounted) dropLookupPauseMark();
+                },
+                closeAll: () {
+                  if (mounted) clearDictionaryResult();
+                },
+              )
+            : null,
         onLookupMined: (Map<String, String> fields, MinePopupResult result) {
           final LookupMinedCard? card = result.lookupMinedCard(fields);
           if (card != null) _popup.noteLookupMined(item, card);
@@ -1385,16 +1402,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 说明为什么没反应——[DictionaryPopupLayer.onMineEntry] 是必填参数，
         // popup.js 也无条件渲染这颗 + 按钮，所以此处只能落到「可点 + 反馈」这一档。
         onMineEntry: cardCreationEnabled
-            ? closePopupAfterAcceptedMine(
-                onMineFromPopup,
-                action: () => afterMiningPopupAction,
-                dropPauseMark: () {
-                  if (mounted) dropLookupPauseMark();
-                },
-                closeAll: () {
-                  if (mounted) clearDictionaryResult();
-                },
-              )
+            ? onMineFromPopup
             : _mineBlockedByModuleGate,
         onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
         // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
@@ -1577,10 +1585,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
                     slot: slot,
-                    // BUG-2634 第二轮：阅读器的 onMineFromPopup 经制卡串行队列
-                    // 入队（TODO-644 / BUG-357），草稿要等前一次制卡整段跑完才被
-                    // 读走——提前关窗会让弹窗关栈把草稿清掉，排到的任务用空草稿
-                    // 合成。这条车道退回「等落地」，只是不会再因为宿主慢而误报。
+                    // 查词弹窗可在草稿交接后关闭。阅读器高级制卡对话框仍等宿主
+                    // 完成，保留 BUG-2634 修复后的自动关闭时机。
                     releaseWhenPayloadConsumed: false,
                     overrides: overrides,
                     wordAudioUrl: wordAudioUrl,
@@ -1988,15 +1994,24 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // 反查为空后重制）用户都已被告知「这张卡已有」并选择继续，请求必须带上
       // allowDuplicate，否则两后端的 addNote 仍按全局 allowDupes（默认关）判重拒掉。
       mineNew: () async {
-        final res = await onMineFromPopup(
-          AnkiMiningPayload.withAllowDuplicate(fields),
+        final allowed = AnkiMiningPayload.withAllowDuplicate(fields);
+        final res = await PopupMinePolicy.write(
+          repo,
+          allowed,
+          () => onMineFromPopup(allowed),
+          overwrite: false,
         );
         minedNew = res;
         if (!res.accepted) failed = res;
         return (ankiConnect: res.ankiConnect, note: res.note);
       },
       overwrite: (AnkiNoteHandle note) async {
-        final res = await onUpdateFromPopup(note, fields);
+        final res = await PopupMinePolicy.write(
+          repo,
+          fields,
+          () => onUpdateFromPopup(note, fields),
+          overwrite: true,
+        );
         if (!res.accepted) failed = res;
         return (ankiConnect: res.ankiConnect, note: res.note);
       },
