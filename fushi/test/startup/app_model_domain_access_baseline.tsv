@@ -234,7 +234,6 @@ lib/src/pages/implementations/reader_fushi/chrome.part.dart	37
 lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart	1
 lib/src/pages/implementations/reader_fushi/kavita.part.dart	1
 lib/src/pages/implementations/reader_fushi/lyrics.part.dart	9
-lib/src/pages/implementations/reader_fushi/mining.part.dart	1
 lib/src/pages/implementations/reader_fushi/tts.part.dart	4
 lib/src/pages/implementations/reader_fushi/webview.part.dart	3
 lib/src/pages/implementations/reader_fushi_history_page.dart	18

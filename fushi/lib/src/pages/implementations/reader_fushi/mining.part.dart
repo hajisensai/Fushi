@@ -22,7 +22,7 @@ typedef _ReaderMiningInputs = ({
 
 extension _ReaderMining on _ReaderFushiPageState {
   _ReaderMiningInputs _captureMiningInputs(MiningRequestOverrides? overrides) {
-    final PreferencesRepository prefs = appModel.prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     final String currentSentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
     // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把已累积的草稿句 + 当前句合成一段
@@ -142,7 +142,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     required _ReaderMiningInputs inputs,
     ExistingNoteTarget? into,
   }) async {
-    final PreferencesRepository prefs = appModel.prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     final (
       :sentence,
       :ruby,
