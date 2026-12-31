@@ -715,17 +715,38 @@ class SchedGrantHold {
     // Its record is gone: its issuer dropped it (the grant is over), and
     // locking would only create an empty file in its name.
     if (!schedGrantJson(f).existsSync()) return null;
-    final RandomAccessFile? raf;
+    RandomAccessFile? raf;
     try {
-      raf = schedTryLock(f);
+      // The scheduler that looks whether it is taken has it for that moment.
+      for (int i = 0; i < 20 && raf == null; i++) {
+        if (i > 0) sleep(const Duration(milliseconds: 5));
+        raf = schedTryLock(f);
+      }
     } on FileSystemException {
       return null;
     }
     if (raf == null) return null;
+    if (!schedGrantJson(f).existsSync()) {
+      // Taken back between the two: what the lock is on was made by it.
+      raf.closeSync();
+      try {
+        f.deleteSync();
+      } on FileSystemException {
+        // A scan has it open, and deletes it.
+      }
+      return null;
+    }
     final SchedGrantHold h = SchedGrantHold._(f, raf);
     schedProcessLocks[schedLockKey(f)] = h;
     return h;
   }
+
+  /// Whether the grant at [path] is over before anybody took it: its record is
+  /// gone. False without a path (an older scheduler).
+  static bool takenBack(String? path) =>
+      path != null &&
+      path.isNotEmpty &&
+      !schedGrantJson(File(path)).existsSync();
 
   /// Lets go and deletes the grant's files; idempotent. Called before the
   /// daemon is told the work is over.
