@@ -46,9 +46,11 @@ import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_credential_store.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
 import 'package:fushi/src/media/source_library/source_kind_ui.dart';
+import 'package:fushi/src/media/source_library/source_library_location.dart';
 import 'package:fushi/src/media/source_library/source_library_privacy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
+import 'package:fushi/src/media/source_library/source_scan_notices.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -65,7 +67,6 @@ import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_action.dart'
 import 'package:fushi/src/media/video/scraper/video_scrape_diagnostic_exporter.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
-import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/ssh_host_key_prompt.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -756,7 +757,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     return ImportSourceBlockData(
       id: row.id,
       name: row.label,
-      location: _rowLocation(row),
+      location: sourceLibraryLocation(row),
       countText: count,
       lastScanText: scannedAt == null
           ? null
@@ -1011,7 +1012,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
                       ],
                     ),
                     Text(
-                      _rowLocation(row),
+                      sourceLibraryLocation(row),
                       style: subStyle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1328,21 +1329,6 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         disabledReason: rowBlockedReason,
       ),
     ];
-  }
-
-  /// 行副标题的「位置」文案：本地=路径；网络=`TRANSPORT · user@host  rootPath`。
-  String _rowLocation(SourceLibraryRow row) {
-    if (row.transport == 'local') {
-      return row.rootPath;
-    }
-    final SourceConfig config = decodeSourceConfig(row.configJson);
-    final String host = config.string('host') ?? '';
-    final String user = config.string('username') ?? '';
-    final String prefix = row.transport.toUpperCase();
-    final String authority = user.isEmpty
-        ? host
-        : (host.isEmpty ? user : '$user@$host');
-    return '$prefix · $authority  ${row.rootPath}';
   }
 
   Widget _buildStatusLine(
@@ -1816,7 +1802,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
               msg: _ui.countLabel(summary.importedMediaCount),
               severity: ToastSeverity.success,
             );
-            _showAudiobookScanSummary(summary);
+            showAudiobookScanSummary(summary);
           }
         }
       }
@@ -1992,39 +1978,6 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       sourceKindUiOf(kind)!.bookAudiobooks
       ? _appModel.folderImportTranscribePort
       : null;
-
-  /// 来源扫描的有声书摘要：新挂上几本、排了几本转录、几本有音频没字幕（书来源里配上
-  /// 音频的书、有声书文件夹里只有音频的书）、几本因音频归属不清被跳过。「导入文件夹
-  /// （仅此一次）」、常驻来源重扫与「添加本地文件夹」（经 [_rescan]）三处共用；各项都
-  /// 只在扫描真的报了数时才有，种类不产生这些数（视频 / 漫画 / 音乐 / 游戏）就是全零，
-  /// 全为零时不打扰。
-  void _showAudiobookScanSummary(SourceScanSummary summary) {
-    if (!mounted) return;
-    final List<String> lines = <String>[
-      if (summary.attachedAudiobookCount > 0)
-        t.media_source_audiobook_attached(n: summary.attachedAudiobookCount),
-      if (summary.audiobookTranscribeQueuedCount > 0)
-        t.media_source_audiobook_transcribe_queued(
-          n: summary.audiobookTranscribeQueuedCount,
-        ),
-      if (summary.audiobookMissingSubtitleCount > 0)
-        t.media_source_audiobook_missing_subtitle(
-          n: summary.audiobookMissingSubtitleCount,
-        ),
-      if (summary.ambiguousAudiobookBookPaths.isNotEmpty)
-        t.media_source_audiobook_ambiguous(
-          n: summary.ambiguousAudiobookBookPaths.length,
-        ),
-    ];
-    if (lines.isEmpty) return;
-    final bool needsAttention =
-        summary.audiobookMissingSubtitleCount > 0 ||
-        summary.ambiguousAudiobookBookPaths.isNotEmpty;
-    FushiToast.show(
-      msg: lines.join('\n'),
-      severity: needsAttention ? ToastSeverity.warning : ToastSeverity.info,
-    );
-  }
 
   /// 选一个要登记成来源（常驻或仅此一次）的本地文件夹。
   ///
@@ -2263,7 +2216,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
               await _refreshCount(updated ?? row);
               final SourceScanSummary? done = summary;
               if (done != null && done.succeeded) {
-                _showAudiobookScanSummary(done);
+                showAudiobookScanSummary(done);
               }
               if (blockedByScrapeCleanup || done?.blocked != null) {
                 // 扫描器给的 error 就是按 blocked 种类写的本地化文案（清理中 / 来源已移除）。
@@ -2284,19 +2237,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       if (mounted) setState(() => _scanning.remove(row.id));
       return;
     }
-    if (summary?.error == null || row.transport != 'sftp' || !mounted) return;
+    if (summary?.error == null || !mounted) return;
     // 主机密钥变了：扫描已拒绝连接。这里是用户亲手点的重扫，当场问要不要改信。
-    final SourceConfig config = decodeSourceConfig(row.configJson);
-    final SshHostKeyChangedException? change = refusedSshHostKey(
-      config.string('host') ?? '',
-      config.integer('port') ?? 22,
-    );
-    if (change != null &&
-        await confirmTrustSshHostKey(
-          context: context,
-          db: _db,
-          change: change,
-        ) &&
+    if (await offerTrustChangedSourceHost(context, db: _db, source: row) &&
         mounted) {
       await _rescan(row, restoreDissolvedGroups: restoreDissolvedGroups);
     }
