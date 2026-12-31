@@ -134,6 +134,7 @@ import 'test_flow/heavy_analyze_label.dart';
 import 'test_flow/heavy_analyze_path.dart';
 import 'test_flow/heavy_analyze_split.dart';
 import 'test_flow/heavy_android_key.dart';
+import 'test_flow/heavy_aside.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_compile.dart';
 import 'test_flow/heavy_exit_codes.dart';
@@ -151,7 +152,7 @@ import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_workspace_run.dart';
 import 'test_flow/heavy_sdk_check.dart';
-import 'test_flow/heavy_test_closure.dart';
+import 'test_flow/heavy_test_closure.dart' show testTargetsOf;
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/light_client.dart';
@@ -171,6 +172,9 @@ Future<void> main(List<String> args) {
 }
 
 Future<void> _main(List<String> args) async {
+  if (args.firstOrNull == kHeavyAside) {
+    return runHeavyAside(args.sublist(1));
+  }
   // Only arguments before the first separator belong to this client.
   final int sep = args.indexOf('--');
   final List<String> own = sep == -1 ? args : args.sublist(0, sep);
@@ -1020,16 +1024,14 @@ class _Heavy {
       writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
     }
     if (_memory case final SuiteMemory memory) {
-      if (t == HeavyTreeAfterRun.same) {
-        memory.remember();
-      } else if (t == HeavyTreeAfterRun.changed && after != null) {
+      Future<SuiteInputs?> of(String tree) =>
+          SuiteInputs.openCheckout(root, tree, edgeCache: _suiteEdges);
+      final bool same = t == HeavyTreeAfterRun.same;
+      if (same || (t == HeavyTreeAfterRun.changed && after != null)) {
+        final SuiteInputs? started = memory.inputs ?? await of(memory.tree);
         // Each suite whose own inputs are what they were.
-        final SuiteInputs? now = await SuiteInputs.openCheckout(
-          root,
-          after,
-          edgeCache: _suiteEdges,
-        );
-        if (now != null) memory.remember(after: now);
+        final SuiteInputs? now = same ? null : await of(after!);
+        if (same || now != null) memory.remember(before: started, after: now);
       }
     }
     return settled;
@@ -1076,25 +1078,20 @@ class _Heavy {
   Future<int?> _recall(HeavyOffloadTest t, String tree) async {
     if (t.coverageOut != null || !suiteResultsApply(t.flutterArgs)) return null;
     try {
-      final SuiteInputs? inputs = await SuiteInputs.openCheckout(
-        _repoRoot,
-        tree,
+      final List<DistUnit> units = (await planTestAside(
+        _testSpec(t, outputDir: null, noLocal: false),
+      )).units;
+      final SuiteMemory? memory = await recallAside(
+        root: _repoRoot,
+        tree: tree,
         edgeCache: _suiteEdges,
-      );
-      if (inputs == null) return null;
-      final SuiteMemory memory = SuiteMemory(
-        inputs: inputs,
-        store: SuiteResultStore(
-          Directory('${heavyStateDir().path}/$kSuiteResultDir'),
-        ),
+        store: Directory('${heavyStateDir().path}/$kSuiteResultDir'),
         package: t.package,
         flutterArgs: t.flutterArgs,
-        environment: Platform.environment,
+        units: units,
         log: (String l) => stderr.writeln('heavy: $l'),
       );
-      final List<DistUnit> units = planSchedTest(
-        _testSpec(t, outputDir: null, noLocal: false),
-      ).units;
+      if (memory == null) return null;
       final Map<String, SuiteGreen> greens = memory.lookUp(units);
       _memory = memory;
       if (units.isEmpty || greens.length < units.length) return null;
@@ -2319,8 +2316,7 @@ _TestPlan _testPlan(List<String> command) {
   if (targets != null) {
     try {
       // v4: v3 files hold only the first branch of a conditional import.
-      closureFiles = testClosureFiles(
-        Directory.current.path,
+      closureFiles = closureFilesAside(
         targets,
         edgeCache: File('${heavyStateDir().path}/closure-edges-v4.json'),
       );

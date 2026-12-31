@@ -7,12 +7,14 @@
 //   node heavy_client.mjs <heavy|dist_test> [arguments...]
 //
 // runs fushi/tool/<name>.dart of the checkout this file is in, that way. The program is built once for its sources,
-// its SDK and its packages, in a store every checkout of the machine shares, and lies as a link in the checkout's own
-// fushi/.dart_tool (it finds the checkout by where it is). Whatever keeps it from being built, the source runs.
+// its SDK and its packages, in a store every checkout of the machine shares, and lies as a copy in the checkout's own
+// fushi/.dart_tool (it finds the checkout by where it is; and what writes there reaches no other checkout). Both are
+// held against the digest taken when it was built before they are used, as installedEntry does (heavy_kernel.mjs).
+// Whatever keeps it from being built, the source runs.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
   utimesSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -29,34 +31,40 @@ const BUILD_LIMIT = 180000;
 const store = (env) => path.join(env.FUSHI_HEAVY_CLIENTS
   || path.join(env.XDG_CACHE_HOME || path.join(homedir(), '.cache'), 'fushi', 'heavy-clients'));
 
-/** What goes into the program: every file [script] reaches, also in the checkout's own packages, the versions of the
- * others, and the SDK. The same in every checkout with the same files. */
+const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+/** What goes into the program: every file [script] reaches, in other packages too, by its content, and the SDK. No
+ * version or directory stands for a package: a patched or a local one keeps both while it changes. The same in every
+ * checkout with the same files. */
 export function clientKey(checkout, script, dart) {
-  const hash = createHash('sha256');
-  const config = JSON.parse(readFileSync(path.join(checkout, '.dart_tool', 'package_config.json'), 'utf8'));
-  const own = new Map();
-  for (const p of config.packages) {
-    const root = fileURLToPath(new URL(p.rootUri.replace(/\/?$/, '/'), pathToFileURL(path.join(checkout, '.dart_tool') + path.sep)));
-    const rel = path.relative(checkout, root);
-    if (!rel.startsWith('..') && !path.isAbsolute(rel)) own.set(p.name, path.join(root, p.packageUri ?? 'lib/'));
-    // Of a hosted or git one its directory names the version.
-    else hash.update(`package ${p.name} ${path.basename(root)}\n`);
-  }
+  const hash = createHash('sha256').update('v2\n');
+  const dir = path.join(checkout, '.dart_tool');
+  const packages = new Map(JSON.parse(readFileSync(path.join(dir, 'package_config.json'), 'utf8')).packages.map((p) => {
+    const root = new URL(p.rootUri.replace(/\/?$/, '/'), pathToFileURL(dir + path.sep));
+    return [p.name, { lib: fileURLToPath(new URL(p.packageUri ?? 'lib/', root)), language: p.languageVersion }];
+  }));
   hash.update(`dart ${dart}\n`).update(readFileSync(path.join(path.dirname(dart), '../version')));
-  const work = [script];
+  // [file, what it is called here, its package].
+  const work = [[script, path.basename(script), null]];
   const seen = new Set();
   while (work.length) {
-    const file = work.pop();
+    const [file, name, of] = work.pop();
     if (seen.has(file)) continue;
     seen.add(file);
     const bytes = readFileSync(file);
-    const rel = path.relative(checkout, file).replaceAll('\\', '/');
-    hash.update(`${rel} ${bytes.length}\n`).update(bytes);
-    for (const [, uri] of bytes.toString('utf8').matchAll(/^\s*(?:import|export|part)\s+['"]([^'"]+)['"]/gm)) {
-      const inside = /^package:([^/]+)\/(.+)$/.exec(uri);
-      if (inside) {
-        if (own.has(inside[1])) work.push(path.join(own.get(inside[1]), inside[2]));
-      } else if (!uri.includes(':')) work.push(path.resolve(path.dirname(file), uri));
+    hash.update(`${name} ${bytes.length} ${of === null ? '' : packages.get(of).language}\n`).update(bytes);
+    // With the other files of a conditional import: which one is compiled is the compiler's business.
+    for (const [, uris] of bytes.toString('utf8').matchAll(/^\s*(?:import|export|part)\s+(['"][^;]+);/gm)) {
+      for (const [, uri] of uris.matchAll(/['"]([^'"]+)['"]/g)) {
+        const inside = /^package:([^/]+)\/(.+)$/.exec(uri);
+        if (inside) {
+          const p = packages.get(inside[1]);
+          if (p) work.push([path.join(p.lib, inside[2]), uri, inside[1]]);
+        } else if (/[.]dart$/.test(uri) && !uri.includes(':')) {
+          const there = path.resolve(path.dirname(file), uri);
+          if (existsSync(there)) work.push([there, path.posix.join(path.posix.dirname(name), uri), of]);
+        }
+      }
     }
   }
   return hash.digest('hex').slice(0, 24);
@@ -72,13 +80,23 @@ const alive = (pid) => {
   }
 };
 
-/** Builds [to] once however many ask for it. */
-function build(script, dart, to, cwd, say) {
-  mkdirSync(path.dirname(to), { recursive: true });
+/** Whether [file] is there and is what was built; [sum]: where that says so. */
+function intact(file, sum) {
+  try {
+    return digest(file) === readFileSync(sum, 'utf8');
+  } catch {
+    return false;
+  }
+}
+
+/** Builds [to], once however many ask for it. [current]: whether the sources are still those [to] is named by. */
+function build(script, dart, to, cwd, say, current) {
+  mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+  const sum = to + '.sha256';
   const lock = to + '.building';
   const until = Date.now() + BUILD_LIMIT;
   for (;;) {
-    if (existsSync(to)) return true;
+    if (intact(to, sum)) return true;
     try {
       writeFileSync(lock, String(process.pid), { flag: 'wx' });
       break;
@@ -97,7 +115,7 @@ function build(script, dart, to, cwd, say) {
   }
   const temp = `${to}.${process.pid}.tmp${EXE}`;
   try {
-    if (existsSync(to)) return true;
+    if (intact(to, sum)) return true;
     say(`heavy_client: building ${path.basename(script)} (once for these sources)`);
     const r = spawnSync(dart, ['compile', 'exe', `-DFUSHI_LIGHT_CLIENT_DART=${dart}`, '-o', temp, script], {
       cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: BUILD_LIMIT,
@@ -106,11 +124,20 @@ function build(script, dart, to, cwd, say) {
       say(`heavy_client: not built: ${`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim().split('\n').slice(-3).join(' | ')}`);
       return false;
     }
-    chmodSync(temp, 0o755);
+    if (!current()) {
+      say('heavy_client: the sources changed while it was built');
+      return false;
+    }
+    chmodSync(temp, 0o555);
+    // Without its digest it is none: a build cut short here is done again.
+    rmSync(sum, { force: true });
+    writeFileSync(temp + '.sum', digest(temp));
     renameSync(temp, to);
+    renameSync(temp + '.sum', sum);
     return true;
   } finally {
     rmSync(temp, { force: true });
+    rmSync(temp + '.sum', { force: true });
     rmSync(lock, { force: true });
   }
 }
@@ -118,7 +145,7 @@ function build(script, dart, to, cwd, say) {
 /** Deletes in [dir] what [mine] matches and nobody used for a week, but [keep]. What runs stays (Windows). */
 function sweep(dir, mine, keep) {
   for (const name of readdirSync(dir)) {
-    if (!mine.test(name) || name === keep) continue;
+    if (!mine.test(name) || name.startsWith(keep)) continue;
     const file = path.join(dir, name);
     try {
       if (Date.now() - statSync(file).mtimeMs > KEPT) rmSync(file, { force: true });
@@ -137,24 +164,25 @@ export function clientOf(name, checkout, dart, env = process.env, say = (l) => p
     const key = clientKey(checkout, script, dart);
     const dir = path.join(checkout, 'fushi', '.dart_tool');
     const here = path.join(dir, `client-${name}-${key}${EXE}`);
+    const built = path.join(store(env), `${name}-${key}${EXE}`);
     const now = new Date();
-    if (!existsSync(here)) {
-      const built = path.join(store(env), `${name}-${key}${EXE}`);
-      if (!build(script, dart, built, path.join(checkout, 'fushi'), say)) return null;
-      utimesSync(built, now, now);
+    if (!intact(here, built + '.sha256')) {
+      const current = () => clientKey(checkout, script, dart) === key;
+      if (!build(script, dart, built, path.join(checkout, 'fushi'), say, current)) return null;
       sweep(path.dirname(built), new RegExp(`^${name}-[0-9a-f]{24}`), path.basename(built));
       mkdirSync(dir, { recursive: true });
+      const temp = `${here}.${process.pid}.tmp`;
       try {
-        linkSync(built, here);
-      } catch (e) {
-        if (e.code !== 'EEXIST') {
-          const temp = `${here}.${process.pid}.tmp`;
-          copyFileSync(built, temp);
-          renameSync(temp, here);
-        }
+        copyFileSync(built, temp);
+        chmodSync(temp, 0o555);
+        renameSync(temp, here);
+      } finally {
+        rmSync(temp, { force: true });
       }
+      if (!intact(here, built + '.sha256')) return null;
       sweep(dir, new RegExp(`^client-${name}-[0-9a-f]{24}`), path.basename(here));
-    } else utimesSync(here, now, now);
+    }
+    for (const used of [here, built, built + '.sha256']) if (existsSync(used)) utimesSync(used, now, now);
     return here;
   } catch (e) {
     say(`heavy_client: ${e.message}`);

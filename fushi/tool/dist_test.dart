@@ -35,6 +35,7 @@ import 'test_flow/heavy_offload.dart'
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
+import 'test_flow/heavy_aside.dart' show kHeavyAside, runHeavyAside;
 import 'test_flow/light_client.dart';
 import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 
@@ -107,6 +108,9 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 /// admitted, 124 --max-minutes, 130 Ctrl-C, 78 caller gone.
 Future<void> main(List<String> args) async {
   becomeLightClient('dist_test', args);
+  if (args.firstOrNull == kHeavyAside) {
+    return runHeavyAside(args.sublist(1));
+  }
   final DistTestOptions o;
   try {
     o = DistTestOptions.parse(

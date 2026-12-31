@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -114,6 +115,47 @@ void main() {
       store,
     )).lookUp(<DistUnit>[suiteUnit(a)])[a]!;
     expect((g.tests, g.skipped, g.ms, g.node), (3, 1, 1500, 'n'));
+  });
+
+  test('asked for by another process: answers and remembers the same, with the '
+      'inputs opened again afterwards; not what changed meanwhile', () async {
+    final List<DistUnit> units = <DistUnit>[suiteUnit(a), suiteUnit(b)];
+    Future<SuiteMemory> asked() async {
+      final SuiteMemory other = await c.memory(store);
+      return SuiteMemory.recalled(
+        SuiteRecall.fromJson(
+          jsonDecode(jsonEncode(other.recall(units).toJson()))
+              as Map<String, Object?>,
+        ),
+        units: units,
+        tree: other.tree,
+        store: SuiteResultStore(store),
+        package: 'fushi',
+        flutterArgs: const <String>[],
+      );
+    }
+
+    void passes(SuiteMemory m, String suite) => m
+      ..passedIn(batch(<String, String>{suite: '+'}), <String>[
+        suite,
+      ], looks(<String>[suite]))
+      ..complete = true;
+
+    final SuiteMemory first = await asked();
+    expect(first.lookUp(units), isEmpty);
+    expect(first.inputs, isNull);
+    passes(first, a);
+    first.remember();
+    expect((await asked()).lookUp(units), isEmpty, reason: 'no inputs');
+    first.remember(before: await c.inputs());
+    final SuiteMemory second = await asked();
+    expect(second.lookUp(units).keys, <String>[a]);
+    expect(second.partly, isTrue);
+
+    passes(second, b);
+    c.write(b, '// not what was asked for');
+    second.remember(before: await c.inputs());
+    expect((await asked()).lookUp(units).keys, <String>[a]);
   });
 
   test('an edit takes only the suites it touches', () async {
