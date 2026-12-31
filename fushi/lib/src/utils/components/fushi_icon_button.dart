@@ -122,6 +122,20 @@ class FushiHeaderLabelScope extends InheritedWidget {
 /// 此值，行为不变。
 const Duration kIconButtonTooltipHoverDelay = Duration(milliseconds: 500);
 
+/// 祖先给每枚按钮留好了至少 48 的格子（页头动作组 `FushiMastheadActionGroup`）：里面的
+/// [FushiIconButton] 在触控平台上一律按 [FushiIconButton.padTouchTarget] 撑满，格子才
+/// 真的点得到，而不只是空白。外观不变，与设计系统无关。
+class FushiTouchTargetCells extends InheritedWidget {
+  const FushiTouchTargetCells({required super.child, super.key});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FushiTouchTargetCells>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(FushiTouchTargetCells oldWidget) => false;
+}
+
 /// A button that can be set as busy. When busy, the icon is faded out when its
 /// [onTap] action is on-going and processing, which can be used to
 /// indicate when a button cannot be pressed once its click action has been
@@ -182,7 +196,8 @@ class FushiIconButton extends StatefulWidget {
   /// 上把命中与语义区域撑到至少 48×48（官方 IconButton 的 tapTargetSize），
   /// 外观（图标、内边距、state layer）不变；桌面精确指针不受影响。
   ///
-  /// 默认 false：页头 / 工具栏等按钮的存量布局不变。输入框尾部的紧凑动作钮
+  /// 默认 false：工具栏等按钮的存量布局不变；页头动作组里由 [FushiTouchTargetCells]
+  /// 统一打开。输入框尾部的紧凑动作钮
   /// （清除 / 粘贴 / 软键盘 / 密码显隐）外观只有 26–32，必须打开——并排的
   /// 每一枚各占自己的 48 宽，命中区不互相覆盖。
   ///
@@ -519,6 +534,8 @@ class _FushiIconButtonState extends State<FushiIconButton> {
   /// 48 外扩命中区，存量布局不变。调用方给了非圆 [FushiIconButton.shapeBorder]
   /// 的固定用它、不形变；减少动画下形状瞬时切换（墨水屏主题不开 Expressive）。
   Widget _buildMaterialIcon(BuildContext context, FushiDesignTokens tokens) {
+    final bool padTouchTarget =
+        widget.padTouchTarget || FushiTouchTargetCells.of(context);
     final bool eink = isEinkTheme(context);
     // 装在填充槽里（返回圆胶囊 / 单按钮动作胶囊）：按钮 = 可见容器，state
     // layer 与命中区撑满容器、形状取容器的，不做按压变形（容器本身不变形）。
@@ -532,7 +549,7 @@ class _FushiIconButtonState extends State<FushiIconButton> {
         widget.padding ?? EdgeInsets.all(tokens.spacing.gap),
       ),
       minimumSize: const WidgetStatePropertyAll<Size>(Size.zero),
-      tapTargetSize: widget.padTouchTarget
+      tapTargetSize: padTouchTarget
           ? Theme.of(context).materialTapTargetSize
           : MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
@@ -600,7 +617,7 @@ class _FushiIconButtonState extends State<FushiIconButton> {
         child: Center(child: button),
       );
     }
-    if (widget.padTouchTarget &&
+    if (padTouchTarget &&
         Theme.of(context).materialTapTargetSize ==
             MaterialTapTargetSize.padded) {
       final double? band = FushiTouchTargetBand.maybeOf(context);

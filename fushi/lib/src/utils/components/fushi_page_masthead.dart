@@ -8,6 +8,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart'
+    show FushiTouchTargetCells;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiHeaderCrampScope;
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
@@ -912,7 +914,10 @@ class FushiMastheadActionGroup extends StatelessWidget {
                 minHeight: kFushiMastheadActionExtent,
                 maxHeight: kFushiMastheadActionExtent,
               ),
-              child: Center(widthFactor: 1, child: items[i]),
+              child: Center(
+                widthFactor: 1,
+                child: FushiTouchTargetCells(child: items[i]),
+              ),
             ),
           ],
         ],
