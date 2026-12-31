@@ -500,8 +500,9 @@
     postCuesMessage(meta);
   }
   if (typeof setInterval === 'function') {
-    try { setInterval(harvestPlayerState, 2000); } catch (_) {}
-    try { setInterval(harvestVideoMeta, 2000); } catch (_) {}
+    try {
+      setInterval(function () { harvestPlayerState(); harvestVideoMeta(); }, 2000);
+    } catch (_) {}
   }
 
   // 按需取一条还没有地址的轨。串行：同时切两条轨会互相把对方切回去。

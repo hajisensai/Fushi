@@ -34,11 +34,15 @@ const ENDPOINTS = {
   '/api/lookup/lemmas': 'none',
   '/api/duplicate': 'none',
   '/api/anki/open': 'none',
+  '/api/anki/matches': 'none',
+  '/api/anki/note/open': 'none',
+  '/api/anki/overwrite/undo': 'none',
   '/api/srs/term-status': 'none',
   '/api/srs/term-status-batch': 'none',
   '/api/srs/open': 'none',
   '/api/lookup/dictionary': 'stripped',
   '/api/mine': 'stripped',
+  '/api/anki/overwrite': 'stripped',
   '/api/extension/study': 'blocked',
   '/api/extension/video-favorite': 'blocked',
   '/api/extension/site-cookies': 'blocked',
@@ -51,7 +55,8 @@ const ENDPOINTS = {
 };
 
 test('发往 Fushi 的端点全部登记了隐身窗口怎么办', () => {
-  const used = new Set([...BACKGROUND.matchAll(/base \+ '(\/[^'?]+)/g)].map((m) => m[1]));
+  // 认路径字面量，不认 `base + '…'` 的写法：端点也会先存进表 / 变量再拼（fushiMineEndpoint、FUSHI_CARD_PATHS）。
+  const used = new Set([...BACKGROUND.matchAll(/'(\/(?:api\/|serverVersion)[^'?]*)/g)].map((m) => m[1]));
   assert.deepStrictEqual([...used].sort(), Object.keys(ENDPOINTS).sort());
 });
 
@@ -92,6 +97,9 @@ function loadBackground() {
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   };
   sandbox.self = sandbox;
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.createContext(sandbox);
   vm.runInContext(BACKGROUND, sandbox, { filename: 'background.js' });
   return {
@@ -119,15 +127,16 @@ const FAVORITE = { type: 'videoFavorite', kind: 'video', url: 'https://secret.ex
 test('隐身标签页：统计样本不上报也不留身份；查词、制卡、剪辑、收藏状态都不带来源', async () => {
   const bg = loadBackground();
   assert.strictEqual((await bg.send(SAMPLE, true)).error, 'incognito');
-  for (const msg of [LOOKUP, MINE, CLIP, { ...FAVORITE, op: 'state' }]) await bg.send(msg, true);
+  const overwrite = { ...MINE, overwriteNote: { noteId: 77, noteCollection: 'c' } };
+  for (const msg of [LOOKUP, MINE, CLIP, overwrite, { ...FAVORITE, op: 'state' }]) await bg.send(msg, true);
   assert.deepStrictEqual(bg.of('/api/extension/study'), []);
   assert.deepStrictEqual(bg.of('/api/extension/video-favorite'), []);
   const [lookup] = bg.of('/api/lookup/dictionary');
   assert.strictEqual(lookup.term, '猫');
   assert.strictEqual(lookup.record, false, '不进查词历史');
   assert.strictEqual('study' in lookup, false);
-  const mines = bg.of('/api/mine');
-  assert.strictEqual(mines.length, 2);
+  const mines = [...bg.of('/api/mine'), ...bg.of('/api/anki/overwrite')];
+  assert.strictEqual(mines.length, 3, '新制、剪辑、覆写各一条');
   for (const body of mines) {
     assert.strictEqual(body.privateSource, true);
     for (const key of ['documentTitle', 'sourceUrl', 'study']) assert.strictEqual(key in body, false, key);
@@ -191,7 +200,7 @@ test('study-tracker：隐身窗口里不追踪，没有样本也没有身份', (
   for (const incognito of [false, true]) {
     const sent = [];
     const video = {
-      paused: false, ended: false, isConnected: true, duration: 600, currentTime: 5, playbackRate: 1,
+      tagName: 'VIDEO', paused: false, ended: false, isConnected: true, duration: 600, currentTime: 5, playbackRate: 1,
       getBoundingClientRect: () => ({ width: 800, height: 450 }),
     };
     const store = { studyTrackVideoCondition: 'always' };
