@@ -68,7 +68,8 @@ class _FakeJellyfin {
         'books': <Map<String, Object?>>[
           _entry('f-saga', 'Folder', '/data/books/Saga'),
           _entry('b-epub', 'Book', '/data/books/Kokoro.epub', name: 'こころ'),
-          _entry('b-mobi', 'Book', '/data/books/Old.mobi'),
+          _entry('b-mobi', 'Book', '/data/books/Kindle.mobi'),
+          _entry('b-lit', 'Book', '/data/books/Old.lit'),
           _entry(
             'a-one',
             'AudioBook',
@@ -238,10 +239,12 @@ void main() {
     expect(novels.map((DiscoveryEntry e) => e.title), <String>[
       'Saga',
       'こころ',
-      'Old.mobi',
+      'Kindle.mobi',
+      'Old.lit',
     ]);
     expect((novels[1] as DiscoveryResourceItem).isDownloadable, isTrue);
-    expect((novels[2] as DiscoveryResourceItem).isDownloadable, isFalse);
+    expect((novels[2] as DiscoveryResourceItem).isDownloadable, isTrue);
+    expect((novels[3] as DiscoveryResourceItem).isDownloadable, isFalse);
 
     final List<DiscoveryEntry> audio = await browse(
       DiscoveryMediaKind.audiobook,
