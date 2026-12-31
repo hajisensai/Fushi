@@ -228,3 +228,56 @@ fn input_stream_normalizes_newlines_and_keeps_bom() {
         "{d}"
     );
 }
+
+/// 上限只拒绝，不改变结果；不设上限的调用方照旧。
+#[test]
+fn limits_reject_before_copying_and_never_change_the_tree() {
+    use super::{LIMIT_REACHED, Limits, parse_document_within};
+    let within =
+        |html: &str, bytes: u64, steps: u64| parse_document_within(html, Limits { bytes, steps });
+    let reopened = format!("<p><b x=\"{}\">{}", "v".repeat(100_000), "<p>x".repeat(500));
+    let bodies: String = (0..2_000).map(|i| format!("<body a{i}=1>")).collect();
+    let attributes = format!(
+        "<p {}>",
+        (0..20_000).map(|i| format!("a{i} ")).collect::<String>()
+    );
+    for (html, bytes, steps) in [
+        (reopened.as_str(), 1 << 20, u64::MAX),
+        (bodies.as_str(), u64::MAX, 100_000),
+        (bodies.as_str(), 100_000, u64::MAX),
+        (attributes.as_str(), 1 << 20, u64::MAX),
+    ] {
+        assert_eq!(within(html, bytes, steps).err(), Some(LIMIT_REACHED));
+        let free = parse_document(html).unwrap();
+        // 刚好够用的上限给出同一棵树。
+        let enough = within(html, free.bytes(), free.steps()).unwrap();
+        let (mut a, mut b) = (String::new(), String::new());
+        dump(&free, &mut a);
+        dump(&enough, &mut b);
+        assert_eq!(a, b);
+    }
+    let free = parse_document(&reopened).unwrap();
+    assert!(
+        free.bytes() > 50_000_000,
+        "复制的属性要计入：{}",
+        free.bytes()
+    );
+    // 合并保留先到的值与先后顺序。
+    let merged = parse_document("<html a=1 b=2><body c=3><html b=9 d=4><body c=9 e=5>").unwrap();
+    let list = |name: &str| {
+        let id = (0..merged.nodes.len())
+            .find(|&i| merged.local_name(i) == name)
+            .unwrap();
+        let attrs = merged.attrs(id).borrow();
+        attrs
+            .entries
+            .iter()
+            .map(|(k, v)| format!("{}={v}", k.label()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(
+        (list("html"), list("body")),
+        ("a=1 b=2 d=4".into(), "c=3 e=5".into())
+    );
+}

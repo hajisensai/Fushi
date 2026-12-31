@@ -15,13 +15,17 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:path/path.dart' as p;
 
 /// 扩展名本身二义、必须开包才能定性的载体（带点、小写）。其余漫画载体扩展名
 /// （`.cbz` / `.rar` / `.cbr` / `.cb7`）光看扩展名就是漫画包。
-const Set<String> kAmbiguousMangaArchiveExtensions = <String>{'.zip', '.epub'};
+const Set<String> kAmbiguousMangaArchiveExtensions = <String>{
+  '.zip',
+  ...kEpubContainerExtensions,
+};
 
 /// [archivePath] 是否需要开包定性（见 [kAmbiguousMangaArchiveExtensions]）。
 bool mangaArchiveNeedsContentProbe(String archivePath) =>
@@ -42,7 +46,7 @@ Future<bool> looksLikeImageArchiveInBackground(
   String archivePath, {
   FushiDatabase? db,
 }) async {
-  if (p.extension(archivePath).toLowerCase() != '.epub') {
+  if (!isEpubContainerPath(archivePath)) {
     return _looksLikeImageArchiveInIsolate(archivePath);
   }
   final String? probeDir = db == null

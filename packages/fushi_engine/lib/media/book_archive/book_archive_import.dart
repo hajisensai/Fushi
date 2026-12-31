@@ -21,6 +21,7 @@ import 'dart:io';
 import 'package:fushi_compute/fushi_compute.dart' show ffcArchiveEntryNamesSync;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show kMangaPageImageExtensions;
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
@@ -32,9 +33,9 @@ import 'package:fushi_engine/storage/long_path_tree.dart';
 ///
 /// 刻意比书籍导入框能转的文本类（`TextToEpub.supportedExtensions`）窄：小说合集里常夹着
 /// `readme.html`、`info.json`、`.url` 之类的附件，把它们一并转成书只会往书架塞垃圾。
-/// 这里只认明确是一本书的三种：EPUB、PDF、TXT。
+/// 这里只认明确是一本书的几种：EPUB（含 Kindle 容器）、PDF、TXT。
 const Set<String> kBookArchiveMemberExtensions = <String>{
-  '.epub',
+  ...kEpubContainerExtensions,
   '.pdf',
   '.txt',
 };
@@ -435,7 +436,7 @@ class BookArchiveImporter {
 
   Future<BookArchiveItemResult> _importOne(String path, String name) async {
     final BookArchiveMemberImporter importer = switch (_ext(path)) {
-      '.epub' => _importEpub,
+      _ when isEpubContainerPath(path) => _importEpub,
       '.pdf' => _importPdf,
       _ => _importText,
     };

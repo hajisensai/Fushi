@@ -11,6 +11,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_feeds_page.dart';
 
 import '../../helpers/memory_pref_store.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 一篇未读文章的服务器（协议细节由引擎的 `greader_service_test.dart` 管）。
 class _Server {
@@ -84,15 +85,30 @@ void main() {
   late GReaderService account;
   final List<Uri> opened = <Uri>[];
 
-  /// 正文在后台 isolate 里解析：假时钟推不动它，要让真的事件循环走。
-  Future<void> settle(WidgetTester tester) async {
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+  /// 等 [done] 成立，再让收尾的动画走完。正文在后台 isolate 里解析：假时钟推不动它，要让真的
+  /// 事件循环走。
+  Future<void> until(
+    WidgetTester tester,
+    bool Function() done, {
+    required String what,
+  }) async {
+    await pumpRealUntil(tester, done, what: what);
     await tester.pumpAndSettle();
+  }
+
+  bool shown(Finder finder) => finder.evaluate().isNotEmpty;
+
+  bool subscriptionsShown() =>
+      shown(find.text('NHK')) &&
+      shown(find.text(t.web_browser_feeds_unread_count(count: 1)));
+
+  Future<void> openArticles(WidgetTester tester) async {
+    await tester.tap(find.text('NHK'));
+    await until(
+      tester,
+      () => shown(find.text('Morning news')),
+      what: '订阅的文章列表打开',
+    );
   }
 
   Future<void> pump(WidgetTester tester, {bool signedIn = true}) async {
@@ -132,12 +148,22 @@ void main() {
       ),
     );
     await tester.tap(find.text('feeds'));
-    await settle(tester);
+    await until(
+      tester,
+      () => signedIn
+          ? subscriptionsShown()
+          : shown(find.byTooltip(t.web_browser_feeds_account_sign_in)),
+      what: signedIn ? '已登录账号的订阅列出来' : '登录入口出现',
+    );
   }
 
   testWidgets('登录：密码打点显示、首尾空白不丢；错了如实说，对了列出订阅', (WidgetTester tester) async {
     await pump(tester, signedIn: false);
-    Future<void> submit(String password) async {
+    Future<void> submit(
+      String password,
+      bool Function() done, {
+      required String what,
+    }) async {
       await tester.tap(find.byTooltip(t.web_browser_feeds_account_sign_in));
       await tester.pumpAndSettle();
       Finder field(int i) => find.descendant(
@@ -152,13 +178,17 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('fushi_form_confirm')),
       );
-      await settle(tester);
+      await until(tester, done, what: what);
     }
 
-    await submit('wrong');
+    await submit(
+      'wrong',
+      () => shown(find.text(t.web_browser_feeds_account_rejected)),
+      what: '密码错的提示',
+    );
     expect(find.text(t.web_browser_feeds_account_rejected), findsOneWidget);
     expect(account.account, isNull);
-    await submit('secret ');
+    await submit('secret ', subscriptionsShown, what: '登录后列出订阅');
     expect(account.account, isNotNull);
     expect(find.text('NHK'), findsOneWidget);
     expect(
@@ -170,14 +200,21 @@ void main() {
 
   testWidgets('打开文章即标已读并送达；收藏按钮切换', (WidgetTester tester) async {
     await pump(tester);
-    await tester.tap(find.text('NHK'));
-    await settle(tester);
+    await openArticles(tester);
     await tester.tap(find.byTooltip(t.web_browser_feeds_star));
-    await settle(tester);
+    await until(
+      tester,
+      () => server.starred && shown(find.byTooltip(t.web_browser_feeds_unstar)),
+      what: '收藏送达服务器',
+    );
     expect(server.starred, isTrue);
     expect(find.byTooltip(t.web_browser_feeds_unstar), findsOneWidget);
     await tester.tap(find.text('Morning news'));
-    await settle(tester);
+    await until(
+      tester,
+      () => server.read && opened.isNotEmpty,
+      what: '文章打开、已读送达服务器',
+    );
     expect(opened, <Uri>[Uri.parse('https://news.test/5')]);
     expect(server.read, isTrue);
     expect(find.byType(WebBrowserFeedsPage), findsNothing);
@@ -185,11 +222,14 @@ void main() {
 
   testWidgets('断网：文章还在，标的改动显示成待发送，重试后送达', (WidgetTester tester) async {
     await pump(tester);
-    await tester.tap(find.text('NHK'));
-    await settle(tester);
+    await openArticles(tester);
     server.online = false;
     await tester.tap(find.byTooltip(t.manga_series_mark_read));
-    await settle(tester);
+    await until(
+      tester,
+      () => shown(find.textContaining(t.web_browser_feeds_pending(count: 1))),
+      what: '改动显示成待发送',
+    );
     expect(
       find.textContaining(t.web_browser_feeds_pending(count: 1)),
       findsOneWidget,
@@ -198,7 +238,11 @@ void main() {
     expect(server.read, isFalse);
     server.online = true;
     await tester.tap(find.text(t.retry));
-    await settle(tester);
+    await until(
+      tester,
+      () => server.read && !shown(find.text(t.retry)),
+      what: '重试送达、提示收起',
+    );
     expect(server.read, isTrue);
     expect(find.text(t.retry), findsNothing);
   });

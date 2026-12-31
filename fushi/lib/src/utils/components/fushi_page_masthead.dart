@@ -1401,6 +1401,13 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
                 key: widget.labelKey,
                 maxLines: widget.wrap ? null : 1,
                 softWrap: widget.wrap,
+                // 字距是定长、不经 textScaler：跟着字号一起缩，画出来才是上面算好的宽。
+                style: TextStyle(
+                  letterSpacing: switch (widget.style.letterSpacing) {
+                    final double spacing => spacing * widget.fitScale,
+                    null => null,
+                  },
+                ),
                 textScaler: widget.fitScale == 1
                     ? null
                     : _FitTextScaler(

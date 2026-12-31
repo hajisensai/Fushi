@@ -98,24 +98,28 @@ void main() {
   });
 
   // v92：观看时长的 DB 写挪进 StudyClock（`_flush` 已删）。BUG-3491 起播放不再写
-  // 「已看」标记，`_checkCompletionAt` 只剩单集看完的外部上报（媒体追踪，会写库），
+  // 「已看」标记，`_checkCompletionAt` 只剩单集看完的外部上报（媒体追踪，会写库；由 `_reportCompletion` 去报），
   // 判定点 = 播放中每个采样点 + 离开时一次。
   group('video_watch_tracker._checkCompletionAt fire-and-forget 补 log', () {
     test('_checkCompletionAt 的上报包 try/catch 并补 ErrorLogService.log', () {
       const String trackerPath = 'lib/src/media/video/video_watch_tracker.dart';
       final String src = libFile(trackerPath);
-      final String body = DartSource.library(
-        trackerPath,
-      ).bodyCode('_checkCompletionAt');
+      final DartSource tracker = DartSource.library(trackerPath);
+      expect(
+        callsNamed(tracker.body('_checkCompletionAt'), '_reportCompletion'),
+        hasLength(1),
+        reason: '上报只经 _reportCompletion，日志补在它里面。',
+      );
+      final String body = tracker.bodyCode('_reportCompletion');
       expect(
         body,
         contains('VideoWatchTracker.checkCompletion'),
-        reason: '_checkCompletionAt 的上报异常必须补 ErrorLogService.log（source tag）。',
+        reason: '_reportCompletion 的上报异常必须补 ErrorLogService.log（source tag）。',
       );
       expect(
         logRe.hasMatch(body),
         isTrue,
-        reason: '_checkCompletionAt 方法体内必须有 ErrorLogService.instance.log 调用。',
+        reason: '_reportCompletion 方法体内必须有 ErrorLogService.instance.log 调用。',
       );
       // fail-open：采样点上的判定是 unawaited fire-and-forget（异常不冒泡阻塞播放）。
       expect(

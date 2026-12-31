@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi_engine/media/import/import_carrier.dart';
@@ -528,6 +529,18 @@ class _MangaImportDialogState extends State<MangaImportDialog>
     if (_isStaleAdoption(generation)) return false;
     if (!carrier.isMangaCapable) {
       if (!reportRejection) return false;
+      // 有加密的 Kindle 书定不了性，「不支持的格式」不是真正的原因。
+      final KindleBookRejectedException? locked = carrier == ImportCarrier.epub
+          ? await kindleBookRejection(candidate)
+          : null;
+      if (_isStaleAdoption(generation)) return false;
+      if (locked != null) {
+        FushiToast.show(
+          msg: importFailureMessage(locked),
+          severity: ToastSeverity.error,
+        );
+        return false;
+      }
       final String ext = p.extension(candidate).toLowerCase();
       FushiToast.show(
         msg: t.import_unsupported_file_format(

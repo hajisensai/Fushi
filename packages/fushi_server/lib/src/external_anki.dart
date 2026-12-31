@@ -8,6 +8,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_engine/anki_sync/server_external_anki_prefs.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 
@@ -73,11 +74,11 @@ class ServerExternalAnki {
        _service = service ?? _defaultService;
 
   /// 开没开。与地址分开存：关掉以后地址与字段设置还在，再打开不用重填。
-  static const String enabledKey = 'server_external_anki_enabled';
+  static const String enabledKey = kServerExternalAnkiEnabledPref;
 
   /// 这一份 Anki 的全部设置（地址、密钥、牌组、笔记类型、字段映射、标签），[AnkiSettings] 的 JSON。
   /// 与同步客户端那份（`server_anki_settings`）分开：两边是两个收藏，牌组 / 笔记类型的 id 不通用。
-  static const String settingsKey = 'server_external_anki_settings';
+  static const String settingsKey = kServerExternalAnkiSettingsPref;
 
   final ServerPrefs _prefs;
   final ExternalAnkiServiceFactory _service;
@@ -199,5 +200,5 @@ class _ExternalAnkiSettingsStore implements AnkiSettingsStore {
 
   @override
   Future<void> write(String json) =>
-      _owner._prefs.setPref(ServerExternalAnki.settingsKey, json);
+      _owner._prefs.setPref(kServerExternalAnkiSettingsPref, json);
 }

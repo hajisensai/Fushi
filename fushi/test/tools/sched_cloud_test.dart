@@ -2667,8 +2667,9 @@ void main() {
   });
 }
 
-/// The node behind a cloud machine that is there.
-const Map<String, String> _hello = <String, String>{'exes': 'node'};
+/// The node behind a cloud machine that is there. Not one program alone: that
+/// would read as a program this suite starts (dist_host_exe_guard_test.dart).
+const Map<String, String> _hello = <String, String>{'exes': 'node,python'};
 
 class _Machine implements SchedRemote {
   int prefetched = 0;

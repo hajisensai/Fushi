@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 
 /// RSS does not need the application model or a running filter engine.
@@ -56,7 +57,8 @@ class WebBrowserFeedsPage extends StatefulWidget {
   State<WebBrowserFeedsPage> createState() => _FeedsState();
 }
 
-class _FeedsState extends State<WebBrowserFeedsPage> {
+class _FeedsState extends State<WebBrowserFeedsPage>
+    with StateResourceScope<WebBrowserFeedsPage> {
   bool get filters => widget.subscription != null;
   bool _busy = false;
   List<_Source> _sources = const <_Source>[];
@@ -66,22 +68,19 @@ class _FeedsState extends State<WebBrowserFeedsPage> {
   /// The open article list of the RSS service. Never set together with [_active]:
   /// one list is shown at a time.
   GReaderListing? _listing;
-  StreamSubscription<void>? _accountChanges;
 
   @override
   void initState() {
     super.initState();
-    _accountChanges = widget.account?.changes.listen((_) {
-      if (mounted) setState(() {});
-    });
+    if (widget.account case final GReaderService account) {
+      ownSubscription(
+        account.changes.listen((_) {
+          if (mounted) setState(() {});
+        }),
+      );
+    }
     unawaited(_run(_read));
     unawaited(_refreshAccount());
-  }
-
-  @override
-  void dispose() {
-    unawaited(_accountChanges?.cancel());
-    super.dispose();
   }
 
   Future<void> _run(Future<void> Function() task) async {

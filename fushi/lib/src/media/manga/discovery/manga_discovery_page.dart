@@ -30,7 +30,7 @@ import 'package:fushi/src/pages/implementations/discovery/discovery_failure_noti
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_rail.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
-import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
+import 'package:fushi/src/pages/implementations/media_discovery_source_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -316,24 +316,17 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
   /// 只是同一条链路的另一个 `DiscoveryMediaKind`。
   ///
   /// 单域传入 → 那页不出媒体类型分段条；`initialSourceId` 让它直接落在这台
-  /// 服务器上，跳过「先挑来源」的引导态。外面套 FushiPageScaffold（M3E 浮动页头）是因为该页设计为
+  /// 服务器上，跳过「先挑来源」的引导态。外面套页头（[MediaDiscoverySourcePage]）是因为该页设计为
   /// 嵌在库页壳里（`navigation == null` 时它自己不出 header），pushed route
   /// 需要一个返回入口。
   void _openOpdsServer(OpdsServerConfig server) {
     Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
-        builder: (BuildContext context) => FushiPageScaffold(
-          masthead: true,
+        builder: (BuildContext context) => MediaDiscoverySourcePage(
           title: server.displayName,
-          // 不叠放：MediaDiscoveryPage 自带 FushiFloatingChromeOverlay 搜索 /
-          // 面包屑工具区，脚手架不下发浮动工具区作用域时它退化成竖排，叠到页头
-          // 底下工具区会被胶囊盖住。
-          extendBodyBehindHeader: false,
-          body: MediaDiscoveryPage(
-            kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.manga],
-            initialSourceId: opdsSourceIdFor(server.id),
-          ),
+          kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.manga],
+          sourceId: opdsSourceIdFor(server.id),
         ),
       ),
     );

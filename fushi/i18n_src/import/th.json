@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "เรียกดูมังงะของอุปกรณ์อื่น",
   "import_method_audiobook": "หนังสือเสียง",
   "import_method_audiobook_desc": "เปิด นำเข้าหนังสือ โดยขยายส่วนเสียงและคำบรรยายไว้",
-  "import_method_book_desc": "หนังสือ EPUB, PDF, ข้อความ หรือคำบรรยาย นำเสียงมาด้วยได้",
+  "import_method_book_desc": "หนังสือ EPUB, MOBI, PDF, ข้อความ หรือคำบรรยาย นำเสียงมาด้วยได้",
   "import_method_dict_download_desc": "เรียกดูและดาวน์โหลดพจนานุกรมที่แนะนำ",
   "import_method_dict_files_desc": "Yomitan ZIP และไฟล์พจนานุกรมอื่น ๆ",
   "import_method_dict_folder_desc": "นำเข้าพจนานุกรมทุกรายการในโฟลเดอร์",

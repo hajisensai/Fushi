@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "لم يتم تسجيل الدخول إلى أي خادم بعد",
   "jellyfin_servers_signed_in_title": "الخوادم المسجَّل الدخول إليها",
   "jellyfin_settings_hint": "تظهر الفيديوهات على الخادم في مكتبة الفيديو ويتم بثها مباشرة.",
+  "jellyfin_settings_hint_books": "تظهر مكتبات الكتب على الخادم ضمن خوادم الوسائط في الكتب والمانغا. تُحفظ التنزيلات على هذا الجهاز وتُضاف إلى الرف",
   "jellyfin_settings_title": "خادم الوسائط (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "دمج عناصر خادم الوسائط في الرئيسية والمسلسلات وكل الفيديوهات. عند التعطيل: تصفحها في قسم خوادم الوسائط فقط.",
   "jellyfin_show_in_library_title": "عرض في مكتبة الفيديو",

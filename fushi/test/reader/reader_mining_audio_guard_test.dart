@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
@@ -25,11 +26,15 @@ void main() {
       // TODO-644 / BUG-357：sentenceOffset 现在经 await 前快照局部值传入（消除并发
       // 查词在 extractAudioSegment 的 await 处改写选区快照句偏移的 race）。
       // 快照仍源自 JS 的 sentenceOffset（ReaderSelectionController.sentenceOffset），语义不变。
+      // 锁定上下文时不带偏移，其余情况取选区的；await 前后由 reader_mining_race_guard_test 钉。
       expect(
-        source,
-        contains(
-          'final int? snapshotSentenceOffset = _selection.sentenceOffset',
-        ),
+        variableInitializerIn(
+          DartSource.file(
+            'lib/src/pages/implementations/reader_fushi/mining.part.dart',
+          ).body('_prepareMiningContext'),
+          'snapshotSentenceOffset',
+        ).toSource(),
+        '_mining.draft.isLocked ? null : _selection.sentenceOffset',
         reason:
             'AnkiMiningContext.sentenceOffset must be snapshotted from the JS '
             'sentenceOffset BEFORE the extractAudioSegment await, so a '

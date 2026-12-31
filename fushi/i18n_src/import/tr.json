@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Diğer cihazın mangalarına göz at",
   "import_method_audiobook": "Sesli kitap",
   "import_method_audiobook_desc": "Kitap içe aktar'ı ses ve altyazı bölümü genişletilmiş olarak açar",
-  "import_method_book_desc": "EPUB, PDF, metin veya altyazı kitapları; ses de eklenebilir",
+  "import_method_book_desc": "EPUB, MOBI, PDF, metin veya altyazı kitapları; ses de eklenebilir",
   "import_method_dict_download_desc": "Önerilen sözlüklere göz atın ve indirin",
   "import_method_dict_files_desc": "Yomitan ZIP ve diğer sözlük dosyaları",
   "import_method_dict_folder_desc": "Bir klasördeki tüm sözlükleri içe aktar",

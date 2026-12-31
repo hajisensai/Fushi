@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Noch kein Server angemeldet",
   "jellyfin_servers_signed_in_title": "Angemeldete Server",
   "jellyfin_settings_hint": "Videos auf dem Server erscheinen in der Videobibliothek und werden direkt gestreamt.",
+  "jellyfin_settings_hint_books": "Buchbibliotheken des Servers erscheinen in Bücher und Manga unter Medienserver. Downloads werden auf diesem Gerät gespeichert und ins Regal gestellt",
   "jellyfin_settings_title": "Medienserver (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Medienserver-Einträge in Start, Serien und Alle Videos einmischen. Aus: Nur im Bereich Medienserver durchsuchen.",
   "jellyfin_show_in_library_title": "In der Videobibliothek anzeigen",

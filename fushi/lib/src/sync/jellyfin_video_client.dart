@@ -387,6 +387,9 @@ class JellyfinLibraryView {
         'musicvideos',
         'mixed',
       }.contains(collectionType);
+
+  /// 书籍库：电子书 / 漫画（`Book`）与有声书（`AudioBook`）都在这一种库里。
+  bool get isBooks => collectionType == 'books';
 }
 
 /// 条目里的一条字幕流（外挂或内嵌）。
@@ -1191,6 +1194,13 @@ class JellyfinApi {
     'Authorization': authHeaderFor(accessToken, deviceId),
     'X-Emby-Authorization': authHeaderFor(accessToken, deviceId),
     'Content-Type': 'application/json',
+  };
+
+  /// 把一个 GET 交给别的传输（发现页的下载队列、图片加载器）时要附的认证头；只许发往
+  /// 本服务器自己的地址。
+  Map<String, String> get downloadHeaders => <String, String>{
+    for (final MapEntry<String, String> e in _headers.entries)
+      if (e.key != 'Content-Type') e.key: e.value,
   };
 
   Uri _uri(String path, [Map<String, String>? query]) =>

@@ -92,11 +92,10 @@ class InterconnectOwnerDeviceStore {
   }
 
   /// 配对时验签通过的设备公钥指纹（peerId → fingerprint）。
-  Future<Map<String, String>> deviceKeyFingerprints() =>
-      _readPeerMap(kInterconnectPeerDeviceKeysPref);
+  Future<Map<String, String>> deviceKeyFingerprints() async =>
+      _decodePeerMap(await _db.getPref(kInterconnectPeerDeviceKeysPref));
 
-  Future<Map<String, String>> _readPeerMap(String pref) async {
-    final String? raw = await _db.getPref(pref);
+  static Map<String, String> _decodePeerMap(String? raw) {
     if (raw == null || raw.isEmpty) return <String, String>{};
     try {
       final Object? decoded = jsonDecode(raw);
@@ -123,27 +122,25 @@ class InterconnectOwnerDeviceStore {
     } else {
       keys[peerId] = fingerprint;
     }
-    await _writePeerMap(kInterconnectPeerDeviceKeysPref, keys);
+    if (keys.isEmpty) {
+      await _db.deletePref(kInterconnectPeerDeviceKeysPref);
+    } else {
+      await _db.setPref(kInterconnectPeerDeviceKeysPref, _encodePeerMap(keys));
+    }
   }
 
-  Future<void> _writePeerMap(String pref, Map<String, String> byPeer) async {
-    if (byPeer.isEmpty) {
-      await _db.deletePref(pref);
-      return;
-    }
+  /// 键排序，同样的内容写出同样的文本。
+  static String _encodePeerMap(Map<String, String> byPeer) {
     final List<String> ids = byPeer.keys.toList()..sort();
-    await _db.setPref(
-      pref,
-      jsonEncode(<String, String>{
-        for (final String id in ids) id: byPeer[id]!,
-      }),
-    );
+    return jsonEncode(<String, String>{
+      for (final String id in ids) id: byPeer[id]!,
+    });
   }
 
   /// 此刻可以远程永久删除本机复习笔记的 peer：仍是「我的设备」，且设备钥匙还是授权时那一把。
   Future<Set<String>> srsPurgePeerIds() async {
-    final Map<String, String> grants = await _readPeerMap(
-      kInterconnectSrsPurgePeersPref,
+    final Map<String, String> grants = _decodePeerMap(
+      await _db.getPref(kInterconnectSrsPurgePeersPref),
     );
     if (grants.isEmpty) return <String>{};
     final Set<String> owners = await ownerDevicePeerIds();
@@ -168,8 +165,8 @@ class InterconnectOwnerDeviceStore {
       });
 
   Future<void> _setSrsPurgeGrant(String peerId, String? fingerprint) async {
-    final Map<String, String> grants = await _readPeerMap(
-      kInterconnectSrsPurgePeersPref,
+    final Map<String, String> grants = _decodePeerMap(
+      await _db.getPref(kInterconnectSrsPurgePeersPref),
     );
     if (grants[peerId] == fingerprint) return;
     if (fingerprint == null) {
@@ -177,7 +174,11 @@ class InterconnectOwnerDeviceStore {
     } else {
       grants[peerId] = fingerprint;
     }
-    await _writePeerMap(kInterconnectSrsPurgePeersPref, grants);
+    if (grants.isEmpty) {
+      await _db.deletePref(kInterconnectSrsPurgePeersPref);
+    } else {
+      await _db.setPref(kInterconnectSrsPurgePeersPref, _encodePeerMap(grants));
+    }
   }
 
   /// 持 [token] 的已配对 peer 此刻能不能远程永久删除本机复习笔记。每次现读：取消配对（配对行没了）、收回授权、
