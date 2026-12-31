@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5939 条。点号进各自文件。
+> 共 5941 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6973](bugs/BUG-6973-card-fingerprint-bluray-episode-virtual-path.md) | ✅ | ✅ | card-fingerprint-bluray-episode-virtual-path |
 | [BUG-6972](bugs/BUG-6972-reclaimer-child-delete-voids-pending-dir.md) | ✅ | ✅ | reclaimer-child-delete-voids-pending-dir |
 | [BUG-6971](bugs/BUG-6971-shared-scheduler-taken-by-unreleased-branch.md) | ✅ | ✅ | 未发布的分支一跑测试就顶掉正在服务的共用调度器 |
 | [BUG-6970](bugs/BUG-6970-audiobook-numeric-dir-leaks-after-release.md) | ✅ | ✅ | audiobook-numeric-dir-leaks-after-release |
@@ -75,6 +76,7 @@
 | [BUG-6950](bugs/BUG-6950-per-suite-green-cache.md) | ✅ | ✅ | 改一行就把没受影响的测试全部重跑 |
 | [BUG-6949](bugs/BUG-6949-sched-idle-while-queued.md) | ✅ | ✅ | 几百份测试在排队，本机却空着，准备到一半的云机停掉重来 |
 | [BUG-6948](bugs/BUG-6948-disk-fills-from-reproducible-files.md) | ✅ | ✅ | 可再生产物与被杀的 git 传输把磁盘写满 |
+| [BUG-6947](bugs/BUG-6947-cli-launcher-reads-real-install-dirs.md) | ✅ | ✅ | CLI 测试在装了 Fushi 的 macOS 上必红：启动器查找读到真实 /Applications |
 | [BUG-6946](bugs/BUG-6946-link-music-cover-missing.md) | ✅ | ✅ | 关系网与「同一作品」里的歌曲、专辑不显示封面 |
 | [BUG-6945](bugs/BUG-6945-dart-test-spellings-bypass-scheduler.md) | ✅ | ✅ | Dart 测试换个写法就不进调度器 |
 | [BUG-6944](bugs/BUG-6944-linux-screen-stays-awake-after-reading.md) | ✅ | ✅ | Linux 打开过书之后系统不再自动锁屏，直到退出 Fushi |
