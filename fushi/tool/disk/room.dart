@@ -41,6 +41,7 @@ import '../sched/sched_checkout_records.dart';
 import '../sched/sched_local_checkouts.dart';
 import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_job.dart';
+import '../test_flow/session_machine.dart' as session;
 import '../worktree_seed/worktree_env.dart' show parseWorktreeList;
 import 'free_space.dart';
 import 'git_leftovers.dart';
@@ -185,19 +186,10 @@ class DiskRoom {
     );
   }
 
-  /// A machine made for a session or a job and thrown away after it: Anthropic
-  /// says so of its own, tool/cloud_session/setup.sh leaves [kDisposableMark]
-  /// on the others it is run on. Not the mere name of an installation
-  /// (FUSHI_CLOUD_BASE): tool/cloud_units/env.sh sets that wherever it is read,
-  /// on somebody's own computer too. Unknown is somebody's own.
-  static bool isSessionMachine(Map<String, String> env) {
-    if (env['CLAUDE_CODE_REMOTE'] == 'true') return true;
-    final String base = env['FUSHI_CLOUD_BASE'] ?? '';
-    return base.isNotEmpty && File('$base/$kDisposableMark').existsSync();
-  }
-
-  /// In the installation's directory, written by tool/cloud_session/setup.sh.
-  static const String kDisposableMark = 'disposable-machine';
+  /// test_flow/session_machine.dart.
+  static bool isSessionMachine(Map<String, String> env) =>
+      session.isSessionMachine(env);
+  static const String kDisposableMark = session.kDisposableMark;
 
   /// Checkouts of the repositories to look at: each stands for all worktrees
   /// of its repository.

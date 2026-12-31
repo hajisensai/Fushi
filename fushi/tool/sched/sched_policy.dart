@@ -54,7 +54,8 @@
 //    slots (best, hold back, where a speculative copy goes): the wait for
 //    the slot + the estimated run there x the node's price
 //    (SchedNode.timePrice: 1 on a regular remote, kSchedStandbyTimePrice on
-//    a standby one, kSchedLocalTimePrice on this machine). The estimated
+//    a standby one, kSchedLocalTimePrice on this machine when somebody
+//    works on it). The estimated
 //    run = batch weight x node speed (+ [schedPrepareMs] on a remote
 //    slot whose SchedNode.warm[slot] is not the job's snapshot commit,
 //    SchedWorldExtras.jobCommit). So remotes are preferred and this machine
@@ -79,7 +80,9 @@
 //    booked when it would be done with it sooner ([_Round.placeReclaimed]);
 //    and what the slot runs is cut when it is ready, from what is left then
 //    ([schedUnitsWhenReady]). Not a copy: nothing runs twice, so it goes for
-//    tests too (BUG-6865).
+//    tests too (BUG-6865). One that has lost all of it gets ready all the
+//    same, for whoever comes next, and is a slot in use until then
+//    (sched_daemon.dart _stopTask).
 //  - Batch size (test / itest): distChunkBudgetMs over the job's pending
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
@@ -2060,7 +2063,8 @@ String? _unitBar(
 
 /// Why this machine leaves [unit] of [job] to the cloud machines: they are
 /// there so that it is not worn down by what can run elsewhere, and a price
-/// alone does not keep a free slot from taking the next batch.
+/// alone does not keep a free slot from taking the next batch. Only one that
+/// somebody works on ([SchedNode.attended]): any other does its share.
 ///
 ///  - An assisted unit ([SchedJob.assistHosted]) waits for one even while
 ///    none is up: nobody waits for it here, and the hosted shard it stands in
@@ -2085,6 +2089,7 @@ String? _sparedBar(
   required bool hurried,
 }) {
   if (!node.local || !job.cloudOk) return null;
+  if (!node.attended && !job.assistHosted) return null;
   final bool waits;
   switch (job.kind) {
     case SchedJobKind.test:
