@@ -722,6 +722,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'game/TTS speed': 'test/lookup/gal_line_tts_test.dart',
   'game/Tap a word to look it up':
       'test/lookup/gal_hook_overlay_interaction_prefs_test.dart',
+  // 台词平时变淡 / 隐藏：生效点在 runner 自有的 Win32 覆盖窗；偏好 → show 载荷由下面两条
+  // 咬住，收起 / 亮出的时机由 runner 的 caption_idle_reveal_test.cpp 咬住，真显示要真机。
+  'game/Hide text when idle':
+      'test/lookup/gal_hook_overlay_interaction_prefs_test.dart + '
+      'test/settings/gal_hook_toolbar_labels_effect_test.dart + '
+      'DEVICE: hook overlay caption idle hide',
   'game/Auto-hide the toolbar':
       'test/lookup/gal_hook_overlay_interaction_prefs_test.dart',
   'game/Caption still catches clicks while clicking through':

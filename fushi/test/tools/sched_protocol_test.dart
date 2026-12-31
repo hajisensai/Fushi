@@ -1406,7 +1406,13 @@ final Map<String, String> _released = <String, String>{
   '1/101': _fields99,
   '1/102': _fields99,
   '1/103': _fields99,
+  '1/104': _fields104,
 };
+
+/// `lease` and `submit` may say since when they are wanted.
+final String _fields104 = _fields99
+    .replaceFirst('runKey,threads,urgent,', 'runKey,sinceMs,threads,urgent,')
+    .replaceFirst('runKey,snapshot,', 'runKey,sinceMs,snapshot,');
 
 /// `cancel` says which local tasks go on.
 final String _fields99 = _fields96.replaceFirst(
@@ -1642,7 +1648,7 @@ void main() {
     // What a daemon of the same number may not know. Each is one more thing
     // that has to be right when it is dropped (the test below).
     expect(kSchedDelegateOptional, <String, Set<String>>{
-      'submit': <String>{'urgent'},
+      'submit': <String>{'urgent', 'sinceMs'},
       'cancel': <String>{'begun'},
     });
     expect(
@@ -1710,6 +1716,7 @@ void main() {
       maxRun: Duration(minutes: 30),
       priority: SchedPriority.gate,
       urgent: 'why',
+      since: DateTime.fromMillisecondsSinceEpoch(1798720000000),
     );
     final Map<String, Object?> j = w.toJson();
     expect(

@@ -69,11 +69,19 @@ void main() {
         isFalse,
         reason: 'ctx-adjust-button 不得再用原生 title（离屏 WebView2 会飞）',
       );
-      expect(
+      // 提示随上下文锁变，图标与提示都由 paintAdvancedMiningButton 画，建按钮时也走它。
+      final String paintBody = methodBody(
         js,
-        contains('setInlineButtonTip(adjustBtn'),
+        'function paintAdvancedMiningButton(',
+        lexicon: SourceLexicon.js,
+      );
+      expect(
+        paintBody,
+        contains('setInlineButtonTip(button'),
         reason: '「调整上下文」按钮改走 DOM 提示',
       );
+      expect(RegExp(r'\btitle\s*=').hasMatch(paintBody), isFalse);
+      expect(js, contains('paintAdvancedMiningButton(adjustBtn);'));
       // 「清空已加句子」按钮的 refresh 不得再设 button.title，改走 setInlineButtonTip。
       final String refreshBody = methodBody(
         js,

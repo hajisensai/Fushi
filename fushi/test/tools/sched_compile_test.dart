@@ -1017,15 +1017,21 @@ void main() {
       final Process second = await library(run, compilers: 1, out: other);
       expect(await first.exitCode, 0);
       expect(await second.exitCode, 0);
-      // 24 compilers of 0.2 s, 4 at a time.
-      final List<String> steps = log.readAsLinesSync();
-      int now = 0;
-      int below = 0;
-      for (final String l in steps.take(steps.length - 6)) {
-        now += l == '+' ? 1 : -1;
-        if (now < 3) below++;
+      // 24 compilers of 0.2 s, 4 at a time all along: all four may end before
+      // the next begin, so not at every step, but within any few.
+      const int few = 12;
+      final List<int> atWork = <int>[];
+      for (final String l in log.readAsLinesSync()) {
+        atWork.add((atWork.lastOrNull ?? 0) + (l == '+' ? 1 : -1));
       }
-      expect(below, lessThanOrEqualTo(4), reason: 'only while it starts');
+      expect(atWork, hasLength(48));
+      for (int i = 0; i + few <= atWork.length; i++) {
+        expect(
+          atWork.sublist(i, i + few).reduce(max),
+          4,
+          reason: 'steps $i to ${i + few} of $atWork',
+        );
+      }
     });
 
     test('an old make takes the flags cargo hands on', () async {

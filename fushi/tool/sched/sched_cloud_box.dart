@@ -373,6 +373,13 @@ class CloudBoxError implements Exception {
   String toString() => message;
 }
 
+/// The mailbox answered, and what it has could not be read here. Unlike a
+/// mailbox that does not answer, it says nothing of the machine that spoke
+/// there last.
+class CloudUnread extends CloudBoxError {
+  CloudUnread(super.message);
+}
+
 /// A git command of the mailbox's ended from here: its time was up
 /// ([ranOut]), or nobody wanted it any more. It says nothing of what was
 /// asked -- least of all that an object is not there.
@@ -629,16 +636,37 @@ class CloudBox {
       if (File('$repo/HEAD').existsSync() ||
           FileSystemEntity.typeSync('$repo/.git') !=
               FileSystemEntityType.notFound) {
+        await _dropTakes(repo);
         return;
       }
-      await Directory(repo).create(recursive: true);
-      await git(<String>['init', '--quiet', '--bare', '.'], at: repo);
+      await _init(repo);
     } on Object {
       _made = null;
       rethrow;
     }
   }();
   Future<void>? _made;
+
+  /// Makes a repository at [dir] whole or not at all: of two processes that
+  /// make the same one, `git init` in it fails for one, or is used by the other
+  /// half made.
+  Future<void> _init(String dir) async {
+    final Directory mine = Directory('$dir.new-$pid-${_taken++}');
+    await mine.create(recursive: true);
+    try {
+      await git(<String>['init', '--quiet', '--bare', '.'], at: mine.path);
+      final Directory there = Directory(dir);
+      // What one that was ended left; not what another has just made.
+      if (there.existsSync() && !File('$dir/HEAD').existsSync()) {
+        there.deleteSync(recursive: true);
+      }
+      await mine.rename(dir);
+    } on FileSystemException {
+      if (!File('$dir/HEAD').existsSync()) rethrow;
+    } finally {
+      if (mine.existsSync()) mine.deleteSync(recursive: true);
+    }
+  }
 
   /// The object directory of the checkout or repository at [at], for [git].
   Future<String> objectsOf(
@@ -774,29 +802,106 @@ class CloudBox {
     return old.length;
   }
 
-  /// The files of [branch] as pushed now: path -> blob.
-  Future<Map<String, String>> fetch(String branch) async {
+  /// Fetches [branch] and hands [use] a ref that is only this call's.
+  ///
+  /// [repo] is of every scheduler of this machine, and two are there whenever
+  /// one replaces another. A fetch writes the ref it read before only if that is
+  /// still what it was, so of two at once that write `refs/cloud/<branch>` one
+  /// fails (2026-12-31: "cannot lock ref", and two machines at work were called
+  /// unreachable). That ref is only what is had here already, which the
+  /// next fetch need not send again (and what the machine's own scripts read,
+  /// tool/cloud_worker.dart: there is one process there).
+  ///
+  /// [at]: into that repository instead, which is as shared. [kept]: the ref
+  /// that says what is had, instead of `refs/cloud/<branch>`.
+  Future<T> _taking<T>(
+    String branch,
+    Future<T> Function(String ref) use, {
+    String? from,
+    String? at,
+    String? kept,
+    List<String> options = const <String>[],
+    Duration? within,
+    Future<void>? stop,
+  }) async {
+    final String ref =
+        '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
     // Every push has its own commit without a parent: there is no history to
     // leave out.
-    await git(<String>[
-      'fetch',
-      '--quiet',
-      '--no-tags',
-      remote,
-      '+refs/heads/$branch:refs/cloud/$branch',
-    ]);
-    final String out = await git(<String>[
-      'ls-tree',
-      '-r',
-      '-z',
-      'refs/cloud/$branch',
-    ]);
-    return <String, String>{
-      for (final String e in out.split('\x00'))
-        if (e.indexOf('\t') case final int tab when tab > 0)
-          e.substring(tab + 1): e.substring(0, tab).split(' ').last,
-    };
+    await git(
+      <String>[
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        ...options,
+        from ?? remote,
+        '+refs/heads/$branch:$ref',
+      ],
+      at: at,
+      within: within,
+      stop: stop,
+    );
+    try {
+      return await use(ref);
+    } finally {
+      final String mine = 'delete $ref\n';
+      final String have = kept ?? 'refs/cloud/$branch';
+      if (!await _refs('update $have $ref\n$mine', at: at)) {
+        // Another process is at the same one and has it. What stays even so,
+        // [_dropTakes] has later.
+        await _refs(mine, at: at);
+      }
+    }
   }
+
+  /// Of all the boxes of this process.
+  static int _taken = 0;
+  static const String _takes = 'refs/cloud-take';
+
+  /// Whether the refs could be changed, all of [changes] or none.
+  Future<bool> _refs(String changes, {String? at}) async {
+    try {
+      await git(<String>['update-ref', '--stdin'], input: changes, at: at);
+      return true;
+    } on CloudBoxError {
+      return false;
+    }
+  }
+
+  /// What [_taking] of a process that ended in the middle left.
+  Future<void> _dropTakes(String repo) async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final String out = await git(<String>[
+        'for-each-ref',
+        '--format=%(refname)',
+        _takes,
+      ], at: repo);
+      for (final String ref in const LineSplitter().convert(out)) {
+        final int? at = int.tryParse(ref.split('/').elementAtOrNull(2) ?? '');
+        if (at == null || now - at < _takeKept.inMilliseconds) continue;
+        await git(<String>['update-ref', '-d', ref], at: repo);
+      }
+    } on CloudBoxError {
+      // The next process does.
+    }
+  }
+
+  bool _basesSwept = false;
+
+  /// Longer than any fetch takes ([copyFrom]'s has ten minutes).
+  static const Duration _takeKept = Duration(hours: 1);
+
+  /// The files of [branch] as pushed now: path -> blob.
+  Future<Map<String, String>> fetch(String branch) =>
+      _taking(branch, (String ref) async {
+        final String out = await git(<String>['ls-tree', '-r', '-z', ref]);
+        return <String, String>{
+          for (final String e in out.split('\x00'))
+            if (e.indexOf('\t') case final int tab when tab > 0)
+              e.substring(tab + 1): e.substring(0, tab).split(' ').last,
+        };
+      });
 
   /// Makes [as] here the same commit as [branch] at [from], which shares this
   /// end's [repo]: only what this mailbox lacks is sent.
@@ -812,24 +917,20 @@ class CloudBox {
     required String as,
     required String expect,
     required Duration within,
-  }) async {
-    final String ref = 'refs/cloud/$as';
-    await from.git(<String>[
-      'fetch',
-      '--quiet',
-      '--no-tags',
-      from.remote,
-      '+refs/heads/$branch:$ref',
-    ], within: within);
-    await git(<String>[
+  }) => _taking(
+    branch,
+    (String ref) => git(<String>[
       'push',
       '--no-verify',
       '--quiet',
       '--force-with-lease=refs/heads/$as:$expect',
       remote,
       '$ref:refs/heads/$as',
-    ], within: within);
-  }
+    ], within: within),
+    from: from.remote,
+    kept: 'refs/cloud/$as',
+    within: within,
+  );
 
   Future<String> read(String blob) => git(<String>['cat-file', 'blob', blob]);
 
@@ -1198,30 +1299,29 @@ class CloudBox {
     }
     try {
       if (!File('$dir/HEAD').existsSync()) {
-        await Directory(dir).create(recursive: true);
-        await git(<String>['init', '--quiet', '--bare', '.'], at: dir);
+        await _init(dir);
+      } else if (!_basesSwept) {
+        _basesSwept = true;
+        await _dropTakes(dir);
       }
-      await git(
-        <String>[
-          'fetch',
-          '--quiet',
-          '--no-tags',
+      final String base = await _taking(
+        tips.keys.first,
+        (String ref) async => (await git(
+          <String>['rev-list', '--max-parents=0', ref, '--'],
+          at: dir,
+          within: left(),
+          stop: stop,
+        )).trim(),
+        at: dir,
+        kept: 'refs/heads/base',
+        options: const <String>[
           '--no-write-fetch-head',
           '--recurse-submodules=no',
           '--filter=blob:none',
-          remote,
-          '+refs/heads/${tips.keys.first}:refs/heads/base',
         ],
-        at: dir,
         within: left(),
         stop: stop,
       );
-      final String base = (await git(
-        <String>['rev-list', '--max-parents=0', 'refs/heads/base', '--'],
-        at: dir,
-        within: left(),
-        stop: stop,
-      )).trim();
       return (base: base, objects: objects);
     } on CloudBoxGaveUp catch (e) {
       // It hung, or nobody wants the snapshot any more.

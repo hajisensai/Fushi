@@ -129,6 +129,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'MusicPlaylistOps.addTracks': MusicPlaylistOps.addTracks,
   'MusicPlaylistOps.removeTracks': MusicPlaylistOps.removeTracks,
   'MusicPlaylistOps.orderTracks': MusicPlaylistOps.orderTracks,
+  'MusicPlaylistOps.importFile': MusicPlaylistOps.importFile,
   'MusicLyricsOps.search': MusicLyricsOps.search,
   'MusicLyricsOps.apply': MusicLyricsOps.apply,
   'MusicVisualizerOps.assets': MusicVisualizerOps.assets,

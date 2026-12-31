@@ -1601,8 +1601,9 @@ class SyncAssetPackageService {
     final String bookKey = target.identity;
     // 本机现有的登记走唯一读口（只剩配对行的书，登记在配对行上，照样是本机的有声书）；
     // 不按「有没有 audiobooks 行」判，否则这类书「只更新字幕」一律报不在本机。
-    final Audiobook? localRegistration = await AudiobookRepository(_db)
-        .registrationForBook(bookKey);
+    final Audiobook? localRegistration = await AudiobookRepository(
+      _db,
+    ).registrationForBook(bookKey);
     final SrtBookRow? localSrt = await _pairedSrtRowFor(bookKey);
     if (localRegistration == null || localSrt == null) {
       throw const AudiobookSubtitleRefreshException(
@@ -2016,8 +2017,9 @@ class SyncAssetPackageService {
 /// manifest 里一条 cue 的逐 token 时间（v160 起导出端写；旧包没有这个键 = null）。
 /// 先过一遍 [CueTokenTiming.tryParseJson]：坏数据不落库。
 String? _cueTokenTimingJson(Map<String, Object?> cue) =>
-    CueTokenTiming.tryParseJson(_nullableString(cue, 'tokenTimingJson'))
-        ?.toJson();
+    CueTokenTiming.tryParseJson(
+      _nullableString(cue, 'tokenTimingJson'),
+    )?.toJson();
 
 /// Sanitizes a logical id into a filesystem-safe directory name (replaces the
 /// Windows-invalid `\ / : * ? " < > |` and control chars with `_`).

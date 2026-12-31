@@ -4,7 +4,7 @@ import 'package:fushi/src/media/video/video_simultaneous_cues.dart'
     show joinSimultaneousCueText, simultaneousCueGroup;
 import 'package:fushi_anki/fushi_anki_core.dart'
     show SubtitleCueTiming, SubtitleTrackTexts;
-import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_audio/fushi_audio.dart' show AudioCue, foldSignRuns;
 
 // 「制卡句时间窗内某条字幕流的原文」的唯一取法（反馈 di6Ket2Np7：主字幕、副字幕分别映射到
 // Anki 字段，渲染 `{primary-subtitle}` / `{secondary-subtitle}`）。
@@ -30,8 +30,9 @@ String? subtitleStreamTextInWindow({
 }) {
   final int windowMs = windowEndMs - windowStartMs;
   if (windowMs <= 0 || cues.isEmpty) return null;
+  final List<AudioCue> shown = foldSignRuns(cues);
   final List<AudioCue> picked = <AudioCue>[
-    for (final AudioCue cue in cues)
+    for (final AudioCue cue in shown)
       if (_overlapsEnough(cue, delayMs, windowStartMs, windowEndMs)) cue,
   ];
   if (picked.isEmpty) return null;
@@ -40,7 +41,7 @@ String? subtitleStreamTextInWindow({
   for (final AudioCue cue in picked) {
     if (consumed.contains(cue)) continue;
     final List<AudioCue> group = <AudioCue>[
-      for (final AudioCue member in simultaneousCueGroup(cues, cue))
+      for (final AudioCue member in simultaneousCueGroup(shown, cue))
         if (picked.any((AudioCue p) => identical(p, member))) member,
     ];
     consumed.addAll(group);
@@ -66,16 +67,16 @@ List<SubtitleCueTiming> subtitleCueTimingsAround({
   final int from = windowStartMs - kSubtitleCueTimingMarginMs;
   final int to = windowEndMs + kSubtitleCueTimingMarginMs;
   return <SubtitleCueTiming>[
-    for (final AudioCue cue in cues)
+    for (final AudioCue cue in foldSignRuns(cues))
       if (!cue.isRenderOnly &&
           cue.text.trim().isNotEmpty &&
-          cue.endMs > cue.startMs &&
-          cue.startMs + delayMs < to &&
-          cue.endMs + delayMs > from)
+          cue.shownEndMs > cue.shownStartMs &&
+          cue.shownStartMs + delayMs < to &&
+          cue.shownEndMs + delayMs > from)
         SubtitleCueTiming(
           text: cue.text.trim(),
-          startMs: cue.startMs + delayMs,
-          endMs: cue.endMs + delayMs,
+          startMs: cue.shownStartMs + delayMs,
+          endMs: cue.shownEndMs + delayMs,
         ),
   ];
 }
@@ -128,8 +129,8 @@ bool _overlapsEnough(
   int windowEndMs,
 ) {
   if (cue.isRenderOnly || cue.text.trim().isEmpty) return false;
-  final int startMs = cue.startMs + delayMs;
-  final int endMs = cue.endMs + delayMs;
+  final int startMs = cue.shownStartMs + delayMs;
+  final int endMs = cue.shownEndMs + delayMs;
   final int overlapMs =
       (endMs < windowEndMs ? endMs : windowEndMs) -
       (startMs > windowStartMs ? startMs : windowStartMs);

@@ -1,8 +1,8 @@
 // What waits for the scheduler weighs next to nothing, whichever way it was
 // started (tool/claude_hooks/heavy_client.mjs, BUG-7006).
-// tests-for-changes: fushi/tool/heavy.dart, fushi/tool/dist_test.dart
+// tests-for-changes: fushi/tool/heavy.dart fushi/tool/dist_test.dart
 // tests-for-changes: tool/claude_hooks/heavy_client.mjs
-// tests-for-changes: tool/claude_hooks/heavy_exec.mjs, tool/heavy_enter.sh
+// tests-for-changes: tool/claude_hooks/heavy_exec.mjs tool/heavy_enter.sh
 @TestOn('linux')
 library;
 
