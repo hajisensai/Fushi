@@ -750,10 +750,11 @@ const int kSchedProtocol = 1;
 /// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
 /// machine another one works on is placed around, one that another asked for is
 /// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
-/// 108: assistance also runs shards of the full run a develop commit waits
+///
+/// 109: assistance also runs shards of the full run a develop commit waits
 /// with in release.yml, where this machine may sign them; dist_test
 /// --as-hosted. Message fields unchanged.
-const int kSchedGeneration = 107;
+const int kSchedGeneration = 109;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
