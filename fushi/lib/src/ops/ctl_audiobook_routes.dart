@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/subtitle_rematch.dart';
+import 'package:fushi_engine/media/audiobook/srt_book_append.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
@@ -128,6 +129,13 @@ const AudiobookAlignmentMessages kAudiobookCtlAlignmentPhases =
 /// 挂载 / 匹配任务的失败原因 → 命令行文案（认得的异常换成中文，其余原样）。
 String describeAudiobookCtlTaskError(Object error) => switch (error) {
   SrtBookReimportEmptyCuesException() => '这份字幕解析不出任何句子，没有替换',
+  final SrtBookAppendException e =>
+    '${switch (e.reason) {
+          SrtBookAppendRefusal.noLocalAudio => '这本字幕书在本机没有音频，没有可以接在后面的时间轴',
+          SrtBookAppendRefusal.audioMissing => '现有音频缺文件，先重新定位再追加',
+          SrtBookAppendRefusal.durationUnknown => '探不出现有音频的时长，接不上时间轴',
+        }}'
+        '${e.fileNames.isEmpty ? '' : '：${e.fileNames.join('、')}'}',
   SubtitleRematchException(:final SubtitleRematchFailure reason) =>
     switch (reason) {
       SubtitleRematchFailure.noStoredCues => '库里没有存好的字幕句（先挂字幕）',
@@ -254,6 +262,10 @@ class _AudiobookHandlers {
     if (audio.isEmpty && subtitle == null) {
       throw const CtlFailure.badRequest('audio 与 subtitle 至少给一个');
     }
+    final bool append = call.optBool('append') ?? false;
+    if (append && (audio.isEmpty || subtitle == null)) {
+      throw const CtlFailure.badRequest('追加要同时给 audio 与只含新增那段的 subtitle');
+    }
 
     // 先把会失败的判据全部同步做完（参数错直接 4xx），任务里只剩真正的执行。
     // 分派只看有声书身份（[SrtBook.textBookKey]）：独立字幕书走字幕书重新导入；配对行
@@ -293,6 +305,10 @@ class _AudiobookHandlers {
     Future<void> stopPlayback() =>
         _app.audiobookHost.audiobookSession.stopIfPlayingAny(playingKeys);
 
+    if (append && standaloneSrt == null) {
+      throw const CtlFailure.rejected('只有字幕书能追加；书上挂的有声书请把全部音频连同整本字幕一起重新挂');
+    }
+
     if (standaloneSrt != null) {
       // 独立字幕书：交给字幕书重新导入（换字幕连带重建正文）。
       final String uid = standaloneSrt.uid;
@@ -302,26 +318,38 @@ class _AudiobookHandlers {
         key: key,
         run: (LibraryCtlTask task) async {
           await stopPlayback();
-          final SrtBookReimportOutcome outcome = await reimportSrtBook(
-            db: _db,
-            repo: srtRepo,
-            uid: uid,
-            audioPaths: audio.isEmpty ? null : audio,
-            subtitlePath: subtitle,
-            isCancelled: () => task.cancelRequested,
-            onProgress: (double fraction, String _) {
-              // 0.3 起是正文重建 / 持久化 / 写库：提交阶段。
-              if (fraction >= 0.3) task.markCommitting();
-              task.report(
-                phase: fraction >= 0.3 ? 'saving' : 'parsing',
-                progress: fraction,
-              );
-            },
-          );
+          void onProgress(double fraction, String _) {
+            // 0.3 起是正文重建 / 持久化 / 写库：提交阶段。
+            if (fraction >= 0.3) task.markCommitting();
+            task.report(
+              phase: fraction >= 0.3 ? 'saving' : 'parsing',
+              progress: fraction,
+            );
+          }
+
+          final SrtBookReimportOutcome outcome = append
+              ? await appendToSrtBook(
+                  db: _db,
+                  repo: srtRepo,
+                  uid: uid,
+                  audioPaths: audio,
+                  subtitlePath: subtitle!,
+                  isCancelled: () => task.cancelRequested,
+                  onProgress: onProgress,
+                )
+              : await reimportSrtBook(
+                  db: _db,
+                  repo: srtRepo,
+                  uid: uid,
+                  audioPaths: audio.isEmpty ? null : audio,
+                  subtitlePath: subtitle,
+                  isCancelled: () => task.cancelRequested,
+                  onProgress: onProgress,
+                );
           _refreshShelf();
           return <String, Object?>{
             'key': key.wire,
-            'mode': 'srt_reimport',
+            'mode': append ? 'srt_append' : 'srt_reimport',
             'audioReplaced': outcome.audioReplaced,
             'subtitleReplaced': outcome.subtitleReplaced,
             'bodyRebuilt': outcome.bodyRebuilt,

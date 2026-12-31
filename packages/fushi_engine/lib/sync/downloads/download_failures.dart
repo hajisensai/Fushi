@@ -77,8 +77,8 @@ final class DownloadUndoUnsupportedByHost implements Exception {
   final String host;
 
   String get message =>
-      'host「$host」版本较旧，不支持条件撤销：可撤销的下载写操作不能交给它执行'
-      '（任务没有创建 / 改动）。升级这台 host，或用 device=local 在本机执行';
+      '主机「$host」版本较旧，不支持条件撤销：可撤销的下载写操作不能交给它执行'
+      '（任务没有创建 / 改动）。升级这台主机，或用 device=local 在本机执行';
 
   @override
   String toString() => 'DownloadUndoUnsupportedByHost: $message';

@@ -101,18 +101,29 @@ class SchedClaudeAccount {
 typedef SchedClaudePost =
     Future<({int? code, String? body})> Function(Uri url, String token);
 
-/// What an answer that names no session looks like, without a word of what it
-/// says: the kinds of its fields.
+/// What an answer that names no session looks like, without what it says: of a
+/// field that is an id or a link its kind and length, and for a link its host.
 String schedClaudeShape(String? body) {
   if (body == null) return 'no body';
+  String shape(Object? v) {
+    if (v is! String) return '${v.runtimeType}';
+    final Uri? link = v.contains('://') ? Uri.tryParse(v) : null;
+    if (link != null) {
+      return 'link to ${link.host}, ${link.pathSegments.length} parts, '
+          '${v.length} long${link.hasQuery ? ', with a query' : ''}';
+    }
+    final String? kind = RegExp(r'^[a-z]{1,16}(?=[_-])').firstMatch(v)?[0];
+    return '${kind == null ? 'text' : '$kind...'}, ${v.length} long';
+  }
+
   try {
     final Object? m = jsonDecode(body);
     if (m is! Map) return 'JSON, no object';
     final String fields = <String>[
       for (final MapEntry<Object?, Object?> e in m.entries.take(12))
-        '${e.key}: ${e.value.runtimeType}',
-    ].join(', ').replaceAll(RegExp(r'[^ -~]'), '?');
-    return '{${fields.length > 200 ? fields.substring(0, 200) : fields}}';
+        '${e.key}: ${shape(e.value)}',
+    ].join('; ').replaceAll(RegExp(r'[^ -~]'), '?');
+    return '{${fields.length > 300 ? fields.substring(0, 300) : fields}}';
   } on FormatException {
     return '${body.length} characters, not JSON';
   }
@@ -122,23 +133,26 @@ String schedClaudeShape(String? body) {
 /// open; null: [body] names none. "Accepted" is not "running": at the account's
 /// limit of tasks at the same time the session never starts, which only its
 /// page says (BUG-7014).
+///
+/// The service's own link as it is, where it leads to Claude and has nothing
+/// that does not belong into one line: how its ids are made is not documented
+/// for good (2026-12-31 four were accepted whose id was not of the documented
+/// form). Else the id, on the page of sessions.
 String? schedClaudeSession(String? body) {
   try {
     final Object? m = jsonDecode(body ?? '');
     if (m is! Map) return null;
-    // By its id, wherever it stands: how the link around it is written is the
-    // service's own affair (2026-12-31 one was accepted, and none was known).
-    for (final Object? said in <Object?>[
-      m['claude_code_session_id'],
-      m['claude_code_session_url'],
-    ]) {
-      final RegExpMatch? link = RegExp(
-        r'^(?:https://claude\.ai/code/)?(session_[0-9A-Za-z]{1,64})'
-        r'(?:[/?#][!-~]*)?$',
-      ).firstMatch(said is String ? said : '');
-      if (link != null) return 'https://claude.ai/code/${link[1]}';
+    final Object? url = m['claude_code_session_url'];
+    if (url is String &&
+        RegExp(
+          r'^https://(?:claude\.ai|(?:[a-z]+\.)?claude\.com)/[!-~]{1,200}$',
+        ).hasMatch(url)) {
+      return url;
     }
-    return null;
+    final Object? id = m['claude_code_session_id'];
+    return id is String && RegExp(r'^[0-9A-Za-z_-]{8,100}$').hasMatch(id)
+        ? 'https://claude.ai/code/$id'
+        : null;
   } on FormatException {
     return null;
   }

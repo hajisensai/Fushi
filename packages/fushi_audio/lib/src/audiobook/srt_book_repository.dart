@@ -158,10 +158,13 @@ class SrtBookRepository {
   ///
   /// [copy] 为 false 时是引用导入（`syncAudioFiles` 的 `copy: false`）：音频留在原处、
   /// 库里记原始绝对路径——服务端有声书库根重扫补音频用它。
+  ///
+  /// [keepInPlace] 里的源文件无论 [copy] 与否都留在原处（追加音频时原来的那几个）。
   Future<List<String>> replaceAudio({
     required String uid,
     required List<String> pickedPaths,
     bool copy = true,
+    Set<String> keepInPlace = const <String>{},
     void Function(int copied, int total)? onProgress,
   }) async {
     if (pickedPaths.isEmpty) return const <String>[];
@@ -184,6 +187,7 @@ class SrtBookRepository {
       persistDir,
       pickedPaths,
       copy: copy,
+      keepInPlace: keepInPlace,
       onProgress: onProgress,
       commit: (List<String> landed) => _db.transaction(
         () => _commitReplacedAudio(

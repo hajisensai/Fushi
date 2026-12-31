@@ -84,7 +84,8 @@ out. Both hosts build the download pipeline and subscriptions only through `Down
 unavailable, only `auto` falls back to qBittorrent) and construction come from
 `torrent_backend_selection.dart` on both sides. Tracker subscription (auto-add trackers from a
 public list) is on by default on both sides; the server switch is `torrent.tracker_subscription`
-/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). Preference switches the runtime reads
+/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). The shared IP blocklist (listed peers
+get no upload) works the same way: `torrent.upload_blocklist` / `torrent.upload_blocklist_url`. Preference switches the runtime reads
 itself from the shared `preferences` table (skip extras, subscription auto-disable) are not
 slots: they work the same on the server.
 
@@ -112,7 +113,7 @@ now, so it isn't an assembly-time gap and isn't listed:
 | 槽位 | 状态 | 说明 |
 |---|---|---|
 | `onPairPinGenerated` | 不适用 | PIN 由引擎逐会话生成，经配对请求交给宿主（宿主不存共享单槽） |
-| `trustedProxiesProvider` | 不适用 | app 当 host 没有「可信反代」配置项 |
+| `trustedProxiesProvider` | 不适用 | app 当主机没有「可信反代」配置项 |
 | `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
 | `extensionPopupAppearance` | 不适用 | 浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发 |
@@ -316,6 +317,10 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | 操作 | 状态 | 说明 |
 |---|---|---|
 | `downloads.job.targets` | 不适用 | 服务端只往自己那一个托管库下载，没有「执行设备 / 目标」可选（服务端挂载面不声明 targets） |
+| `anki.note.find` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联设备经制卡接口把卡写进服务端的复习库 |
+| `anki.note.update` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联设备经制卡接口把卡写进服务端的复习库 |
+| `anki.note.delete` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联设备经制卡接口把卡写进服务端的复习库 |
+| `anki.mine` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联设备经制卡接口把卡写进服务端的复习库 |
 | `downloads.job.relocate` | 未接 | 服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定 |
 | `downloads.job.import-early` | 未接 | 服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定 |
 | `game.ocr.pause` | 不适用 | 要桌面 app 里正在跑的游戏 OCR 截取会话；服务端的游戏串流不适用 |
@@ -326,16 +331,16 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `music.lyrics.theme.get` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
 | `music.lyrics.theme.set` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
 | `music.playlist.sort` | 未接 | 服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列 |
-| `music.playlist.tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.create` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.rename` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.delete` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.add-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.remove-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.order-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.playlist.import` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
-| `music.lyrics.search` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回 host |
-| `music.lyrics.apply` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回 host |
+| `music.playlist.tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.create` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.rename` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.delete` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.add-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.remove-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.order-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.import` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改主机上的歌单（`EngineMusicLibraryHost`） |
+| `music.lyrics.search` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回主机 |
+| `music.lyrics.apply` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回主机 |
 | `music.visualizer.assets` | 未接 | 服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步 |
 | `music.visualizer.import` | 未接 | 服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步 |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
@@ -349,12 +354,12 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `debug.remote.status` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.open` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.close` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
-| `debug.remote.host-status` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
-| `debug.remote.host-logs` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
+| `debug.remote.host-status` | 不适用 | 这是 app 作为客户端读所连主机的调试信息；服务端不当客户端 |
+| `debug.remote.host-logs` | 不适用 | 这是 app 作为客户端读所连主机的调试信息；服务端不当客户端 |
 | `debug.remote.peers` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.peer-logs` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
-| `peer.book.list` | 不适用 | 服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源 |
-| `peer.book.download` | 不适用 | 服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源 |
+| `peer.book.list` | 不适用 | 服务端是主机，不连别的互联主机、也不读云备份书库，没有可下载的远端书来源 |
+| `peer.book.download` | 不适用 | 服务端是主机，不连别的互联主机、也不读云备份书库，没有可下载的远端书来源 |
 | `tts.studio.voices` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.book` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.status` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |

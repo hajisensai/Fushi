@@ -1702,8 +1702,9 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       pattern: '$_item/audiobook',
       summary:
           'Attach or replace audiobook audio and / or subtitle on an EPUB / PDF '
-          'book or subtitle book (replaces the stored audio / cues). Returns a '
-          'task id.',
+          'book or subtitle book (replaces the stored audio / cues). For a '
+          'subtitle book, append=true adds the audio after the current audio '
+          'instead. Returns a task id.',
       risk: OpRisk.irreversible,
       longRunning: true,
       taskIdOf: opTaskIdFromId,
@@ -1720,6 +1721,13 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
           type: OpParamType.stringList,
           description:
               'One absolute subtitle file path (srt / vtt / ass / lrc…).',
+        ),
+        OpParam.boolean(
+          'append',
+          description:
+              'Subtitle books only: put audio after the current audio and keep '
+              'everything already there. subtitle is required and covers only '
+              'the added audio (times start at 0).',
         ),
         OpParam.boolean('wait', description: 'Wait until the task finishes.'),
       ],

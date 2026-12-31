@@ -106,7 +106,7 @@ jobs:
       - name: Run Claude hook tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: bash
-        run: node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs
+        run: node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs tool/release_shard_sign.test.mjs
       - name: Validate unified release policy
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: pwsh

@@ -102,17 +102,17 @@ void main() {
             _track(2, language: 'eng', title: 'English', isDefault: true),
             _track(4, language: 'chi', title: '简体中文'),
           ];
-      for (final ({String target, String audio}) intent
-          in <({String target, String audio})>[
-            (target: '', audio: 'jpn'),
-            (target: 'ja', audio: ''),
+      for (final ({String subtitle, String audio}) language
+          in <({String subtitle, String audio})>[
+            (subtitle: '', audio: 'jpn'),
+            (subtitle: 'ja', audio: ''),
           ]) {
         expect(
           pickRemoteStartupSubtitleTrack(
             nonJapanese,
             preferences: const <String>[],
-            languageTag: intent.target,
-            audioLanguageTag: intent.audio,
+            languageTag: language.subtitle,
+            audioLanguageTag: language.audio,
           )?.streamIndex,
           2,
         );

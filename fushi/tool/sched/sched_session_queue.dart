@@ -13,6 +13,9 @@
 //                                 `withdrawn` (it then runs the units itself:
 //                                 nobody else ever will). Then the owner's
 //                                 `result.json` ([SessionAnswer]).
+//   <job>-said                    the owner's, to a session that `follows`:
+//                                 where the job stands and what its batches
+//                                 said so far ([_Telling]).
 //   <job>-live                    the session's: it still waits. Its silence
 //                                 ends an accepted job.
 //   <job>-stop                    the session's: it does not wait any more.
@@ -142,6 +145,10 @@ const Set<String> kSessionOwnerFields = <String>{
 /// urgent is one; where that is not understood it is an ordinary one.
 const Set<String> kSessionOptionalFields = <String>{'urgent'};
 
+/// How often at most the owner says how a job goes (<job>-said); a third as
+/// often when only the wait has got shorter. Each time is a push.
+const Duration kSessionTellEvery = Duration(seconds: 20);
+
 /// What silence is measured by: how far a clock has got that only runs on. A
 /// test moves its own by hand, so that how fast its machine is says nothing.
 typedef SessionClock = Duration Function();
@@ -241,6 +248,153 @@ class SessionAnswer {
       );
     }
     throw const FormatException('unexpected job result');
+  }
+}
+
+/// How a job goes, as its owner says it while it runs. Only a session that
+/// asked for it is told (`follows` in job.json); one that is told by nobody
+/// waits for the result alone, as before.
+///
+/// `state.json` has [queued] and how many parts there are, `<n>.json` a list of
+/// events each. A part never changes: a push sends the new ones only. They are
+/// the events of the [SessionAnswer], in its order, from the first on, so that
+/// whoever has read k of them goes on with the k-th of that.
+class _Told {
+  const _Told({required this.parts, this.queued});
+  final int parts;
+  final SchedQueued? queued;
+
+  String encode() => jsonEncode(<String, Object?>{
+    'version': kSessionProtocol,
+    'parts': parts,
+    if (queued case final SchedQueued q)
+      'queued': <String, Object?>{
+        'ahead': q.ahead,
+        'etaMs': ?q.eta?.inMilliseconds,
+        'why': ?q.why,
+      },
+  });
+
+  static _Told decode(String text) {
+    final Object? j = jsonDecode(text);
+    if (j case {'version': kSessionProtocol, 'parts': final int parts}) {
+      return _Told(
+        parts: parts,
+        queued: switch (j['queued']) {
+          {'ahead': final int ahead} && final _Json q => SchedQueued(
+            ahead: ahead,
+            eta: schedMs(q['etaMs']),
+            why: q['why'] as String?,
+          ),
+          _ => null,
+        },
+      );
+    }
+    throw const FormatException('unexpected job state');
+  }
+}
+
+/// All that is said of jobs leaves with [gap] between one push and the next,
+/// however many jobs there are: the mailbox takes only so many a minute, and
+/// the machines and the results go through it, too.
+class _Pace {
+  _Pace(this.gap);
+  final Duration gap;
+  final Stopwatch _clock = Stopwatch()..start();
+  Duration _free = Duration.zero;
+
+  /// Until it is the caller's turn, or [over].
+  Future<void> turn(Future<void> over) async {
+    final Duration now = _clock.elapsed;
+    final Duration at = _free > now ? _free : now;
+    _free = at + gap;
+    if (at == now) return;
+    final Completer<void> due = Completer<void>();
+    final Timer timer = Timer(at - now, due.complete);
+    await Future.any(<Future<void>>[due.future, over]);
+    timer.cancel();
+  }
+}
+
+/// The owner's side of <job>-said.
+class _Telling {
+  _Telling(this._box, this._branch, this._log, this._every, this._pace);
+  final Duration _every;
+  final _Pace _pace;
+  final CloudBox _box;
+  final String _branch;
+  final void Function(String) _log;
+  final Map<String, String> _files = <String, String>{};
+  final List<_Json> _new = <_Json>[];
+  SchedQueued? _queued;
+  int _parts = 0;
+  Timer? _next;
+  Future<void> _pushing = Future<void>.value();
+  final Stopwatch _since = Stopwatch();
+  final Completer<void> _ended = Completer<void>();
+  bool get _over => _ended.isCompleted;
+
+  void event(_Json e) {
+    _new.add(e);
+    // It has begun: it waits for nothing.
+    if (e['t'] == 'start') _queued = null;
+    // The lines of a batch go with what ends it.
+    if (e['t'] != 'line') _soon(_every);
+  }
+
+  void queued(SchedQueued q) {
+    final bool only = _queued?.ahead == q.ahead && _queued?.why == q.why;
+    _queued = q;
+    _soon(only ? _every * 3 : _every);
+  }
+
+  Duration? _due;
+  void _soon(Duration every) {
+    if (_over) return;
+    final Duration left = _since.isRunning
+        ? every - _since.elapsed
+        : Duration.zero;
+    if (_due case final Duration due when due <= left) return;
+    _next?.cancel();
+    _due = left;
+    _next = Timer(left.isNegative ? Duration.zero : left, () {
+      _due = null;
+      _next = null;
+      _since
+        ..reset()
+        ..start();
+      _pushing = _pushing.then((_) => _push());
+    });
+  }
+
+  Future<void> _push() async {
+    await _pace.turn(_ended.future);
+    if (_over) return;
+    final int n = _new.length;
+    try {
+      if (n > 0) {
+        final String part = await _box.store(jsonEncode(_new.sublist(0, n)));
+        // In the parts now, and no longer to be stored: also when the push of
+        // it fails.
+        _new.removeRange(0, n);
+        _files['${_parts++}.json'] = part;
+      }
+      await _box.publish(_branch, <String, String>{
+        ..._files,
+        'state.json': await _box.store(
+          _Told(parts: _parts, queued: _queued).encode(),
+        ),
+      });
+    } on Exception catch (e) {
+      // The next one says it too, and the result all of it.
+      _log('shared scheduler $_branch: $e');
+    }
+  }
+
+  Future<void> end() async {
+    _ended.complete();
+    _next?.cancel();
+    await _pushing;
   }
 }
 
@@ -513,6 +667,7 @@ class SessionJob implements SchedJobHandle {
         input: jsonEncode(<String, Object?>{
           'version': kSessionProtocol,
           'tree': source.tree,
+          'follows': true,
           'job': <String, Object?>{
             for (final MapEntry<String, Object?> e in job.entries)
               if (e.key != 't' &&
@@ -550,6 +705,7 @@ class SessionJob implements SchedJobHandle {
     bool over = false;
     try {
       _say(SchedNote('Sending $token to the shared scheduler'));
+      sent.tell();
       // Not whether it got there: an answer that is lost on its way, or too
       // late, fails a push that arrives.
       bool pushed = true;
@@ -574,12 +730,16 @@ class SessionJob implements SchedJobHandle {
       final _Quiet asked = _Quiet(timing.clock);
       Stopwatch? taken;
       String? seen;
+      String? told;
+      int parts = 0;
+      final _Hearing hearing = _Hearing(this);
       bool heldBack = false;
       int renewals = 0;
       while (!_stop.isCompleted) {
         try {
           if (renewed.elapsed >= timing.renew) {
             renewed.reset();
+            sent.tell();
             await box.publish('$prefix-live', <String, String>{
               'beat': await box.store('${++renewals}'),
             });
@@ -587,6 +747,23 @@ class SessionJob implements SchedJobHandle {
           final Map<String, String> tips = await box.tips();
           owner.look(tips[kSessionBeatBranch]);
           asked.look();
+          if (tips['$prefix-said'] case final String tip
+              when tip != told && !tips.containsKey('$prefix-stop')) {
+            final Map<String, String> files = await box.fetch('$prefix-said');
+            final _Told now = _Told.decode(
+              await box.read(files['state.json'] ?? ''),
+            );
+            for (; parts < now.parts; parts++) {
+              await hearing.more(
+                (jsonDecode(await box.read(files['$parts.json']!))
+                        as List<Object?>)
+                    .cast<_Json>(),
+              );
+            }
+            told = tip;
+            if (now.queued case final SchedQueued q) _say(q);
+            sent.tell(now.queued, _started);
+          }
           if (tips[result] case final String tip when tip != seen) {
             final Map<String, String> files = await box.fetch(result);
             if (files['result.json'] case final String oid) {
@@ -594,7 +771,7 @@ class SessionJob implements SchedJobHandle {
                 await box.read(oid),
               );
               over = true;
-              return await _take(answer, units);
+              return await hearing.end(answer, units);
             }
             if (files.containsKey('withdrawn')) {
               over = true;
@@ -670,31 +847,6 @@ class SessionJob implements SchedJobHandle {
       doneElsewhere(_callOff);
       inBox.complete();
     }
-  }
-
-  /// Hands on what [answer] says. The batches that ended count whatever ended
-  /// the job.
-  Future<List<SchedUnplaceable>> _take(
-    SessionAnswer answer,
-    List<SchedUnit> units,
-  ) async {
-    final List<SchedUnplaceable> back = <SchedUnplaceable>[];
-    for (final _Json event in answer.events) {
-      if (_stop.isCompleted) return const <SchedUnplaceable>[];
-      final SchedJobEvent e = _decode(event);
-      if (e is SchedUnplaceable && answer.end == null) {
-        back.add(e);
-        continue;
-      }
-      if (e is SchedRemoteStarted) _started = true;
-      _say(e);
-      await Future<void>.value();
-    }
-    return switch (answer.end) {
-      null => back,
-      SessionNotRun(:final String why) => <SchedUnplaceable>[_all(units, why)],
-      final Exception end => throw end,
-    };
   }
 
   static Future<bool> _callOffIn(CloudBox box, String prefix) async {
@@ -866,6 +1018,67 @@ class SessionJob implements SchedJobHandle {
   }
 }
 
+/// Hands on what the owner says of a job: each event once, whether it was told
+/// while the job ran or comes with its result.
+class _Hearing {
+  _Hearing(this._job);
+  final SessionJob _job;
+  int _heard = 0;
+
+  /// What came back unrun. What becomes of it is known at the end.
+  final List<SchedUnplaceable> _back = <SchedUnplaceable>[];
+
+  Future<void> more(Iterable<_Json> events) async {
+    for (final _Json event in events) {
+      if (_job._stop.isCompleted) return;
+      final SchedJobEvent e = _decode(event);
+      _heard++;
+      if (e is SchedUnplaceable) {
+        _back.add(e);
+        continue;
+      }
+      if (e is SchedRemoteStarted) _job._started = true;
+      _job._say(e);
+      await Future<void>.value();
+    }
+  }
+
+  /// What [answer] says of [units]. The batches that ended count whatever
+  /// ended the job.
+  Future<List<SchedUnplaceable>> end(
+    SessionAnswer answer,
+    List<SchedUnit> units,
+  ) async {
+    await more(answer.events.skip(_heard));
+    if (_job._stop.isCompleted) return const <SchedUnplaceable>[];
+    switch (answer.end) {
+      case null:
+        return _back;
+      case SessionNotRun(:final String why):
+        return <SchedUnplaceable>[SessionJob._all(units, why)];
+      case final Exception end:
+        _back.forEach(_job._say);
+        throw end;
+    }
+  }
+}
+
+/// Where this machine's jobs stand in a mailbox, for `heavy.dart --status`. A
+/// process that waits for one renews its line; an old one is of none.
+List<String> sessionJobLines({Directory? records, DateTime? now}) {
+  final Directory dir = _SentJob.told(
+    records ?? Directory('${heavyStateDir().path}/session-jobs'),
+  );
+  if (!dir.existsSync()) return const <String>[];
+  return <String>[
+    for (final File f in dir.listSync().whereType<File>())
+      if ((now ?? DateTime.now()).difference(f.statSync().modified) <
+          kSessionLeaseKept)
+        'shared job ${f.uri.pathSegments.last}: '
+            '${f.readAsStringSync().trim()}',
+  ];
+}
+
 /// A job on its way through a mailbox, on this machine's disk. Locked by the
 /// process that waits for it: one that is not is an orphan.
 class _SentJob {
@@ -908,8 +1121,41 @@ class _SentJob {
     }
   }
 
+  /// The record itself is locked, and Windows lets nobody read it: what
+  /// others may see is beside it.
+  static Directory told(Directory records) => Directory('${records.path}-told');
+  File get _told => File(
+    '${told(_file.parent).path}/'
+    '${_file.uri.pathSegments.last.replaceAll('.json', '')}',
+  );
+  String _line = 'sent';
+
+  /// Says where the job stands; without anything new, that somebody waits.
+  void tell([SchedQueued? queued, bool started = false]) {
+    if (queued != null) {
+      final int? min = queued.eta?.inMinutes;
+      _line =
+          'queued, ${queued.ahead} ahead'
+          '${min == null ? '' : ', about $min min'}'
+          '${queued.why == null ? '' : ' (${queued.why})'}';
+    } else if (started) {
+      _line = 'running';
+    }
+    try {
+      told(_file.parent).createSync(recursive: true);
+      _told.writeAsStringSync('$_line\n');
+    } on FileSystemException {
+      // Nobody's result.
+    }
+  }
+
   void close({required bool done}) {
     schedProcessLocks.remove(schedLockKey(_file));
+    try {
+      if (_told.existsSync()) _told.deleteSync();
+    } on FileSystemException {
+      // It is old soon.
+    }
     _lock?.closeSync();
     if (!done) return;
     try {
@@ -1108,7 +1354,10 @@ class SessionQueue {
     required this.records,
     this.leaseKept = kSessionLeaseKept,
     this.clock = _runningTime,
+    this.tellEvery = kSessionTellEvery,
   });
+  final Duration tellEvery;
+  late final _Pace _pace = _Pace(tellEvery ~/ 2);
   final CloudBox box;
   final Future<SchedClient> Function() connect;
   final void Function(String) log;
@@ -1381,7 +1630,29 @@ class SessionQueue {
         ..submitted = true
         ..write();
       log('shared scheduler ${taken.prefix} admitted');
-      return await _collect(client.submit(job), stop);
+      final _Telling? telling = j['follows'] == true
+          ? _Telling(box, '${taken.prefix}-said', log, tellEvery, _pace)
+          : null;
+      final DateTime since = DateTime.now();
+      try {
+        SchedClient now = client;
+        while (true) {
+          now.since = since;
+          final SessionAnswer answer = await _collect(
+            now.submit(job),
+            stop,
+            telling,
+          );
+          if (!now.handedOver) return answer;
+          // Nothing of it has begun: the next scheduler has it, in its place
+          // ([SchedClient.since]).
+          log('shared scheduler ${taken.prefix}: on to the next scheduler');
+          await now.close();
+          now = await answered(connecting = connect());
+        }
+      } finally {
+        await telling?.end();
+      }
     } on Object catch (e) {
       log('shared scheduler ${taken.prefix}: $e');
       return SessionAnswer(
@@ -1528,8 +1799,9 @@ String? _refusal(SchedWork work, List<SchedUnit> units) {
 /// the time limit, and what may not happen here.
 Future<SessionAnswer> _collect(
   SchedJobHandle job,
-  Future<Exception> stop,
-) async {
+  Future<Exception> stop, [
+  _Telling? telling,
+]) async {
   final List<_Json> events = <_Json>[];
   final Completer<Exception?> done = Completer<Exception?>();
   void end(Exception? why) {
@@ -1541,7 +1813,10 @@ Future<SessionAnswer> _collect(
     (SchedJobEvent e) {
       if (done.isCompleted) return;
       switch (e) {
-        case SchedQueued() || SchedNote():
+        case SchedQueued():
+          telling?.queued(e);
+          return;
+        case SchedNote():
           return;
         case SchedJobDone():
           return end(null);
@@ -1557,7 +1832,9 @@ Future<SessionAnswer> _collect(
             SchedUnplaceable():
           break;
       }
-      events.add(_encode(e)!);
+      final _Json said = _encode(e)!;
+      events.add(said);
+      telling?.event(said);
       if (size > 16000000 || events.length > 200000) {
         end(const SchedFailed('session output limit exceeded'));
       }

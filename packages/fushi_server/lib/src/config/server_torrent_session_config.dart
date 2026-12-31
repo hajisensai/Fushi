@@ -13,6 +13,8 @@
 ///   seed_time_limit_minutes: 0   # 做种时长上限（0 = 不限；开上传时生效）
 ///   tracker_subscription: true   # 新下载自动追加订阅的公共 Tracker 列表（会联网拉列表）
 ///   tracker_subscription_url: "https://cf.trackerslist.com/best.txt"
+///   upload_blocklist: true       # 不给共享 IP 名单里的地址上传（开着上传时联网拉名单）
+///   upload_blocklist_url: "https://bcr.pbh-btn.com/combine/all.txt"
 /// ```
 ///
 /// 全部保存即生效（WebUI / admin API 改完由 [ServerDownloadHost] 重新铺到常驻会话），
@@ -24,6 +26,8 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart'
     show kDefaultTrackerSubscriptionUrl;
+import 'package:fushi_engine/media/torrent/upload_blocklist.dart'
+    show kDefaultUploadBlocklistUrl;
 import 'package:fushi_server/src/config/yaml_scalars.dart';
 
 class ServerTorrentSessionConfig {
@@ -39,6 +43,8 @@ class ServerTorrentSessionConfig {
     this.seedTimeLimitMinutes = 0,
     this.autoAddTrackerSubscription = true,
     this.trackerSubscriptionUrl = kDefaultTrackerSubscriptionUrl,
+    this.uploadBlocklistEnabled = true,
+    this.uploadBlocklistUrl = kDefaultUploadBlocklistUrl,
   });
 
   /// 服务端默认不限同时下载数：它是已配对设备借用的 BT 引擎，远程任务交进来
@@ -81,6 +87,13 @@ class ServerTorrentSessionConfig {
 
   /// Tracker 订阅地址（[QbConnectionConfig.trackerSubscriptionUrl]）。
   final String trackerSubscriptionUrl;
+
+  /// 不给共享 IP 名单里的地址上传（[QbConnectionConfig.uploadBlocklistEnabled]，同一
+  /// 语义、同一默认）。只有 [uploadEnabled] 开着才联网拉名单。
+  final bool uploadBlocklistEnabled;
+
+  /// 共享 IP 名单地址（[QbConnectionConfig.uploadBlocklistUrl]）。
+  final String uploadBlocklistUrl;
 
   /// 读 `torrent:` 段（[raw] 是整段映射；缺项取默认，非法值拒绝启动并点名键）。
   factory ServerTorrentSessionConfig.fromYaml(Map<dynamic, dynamic> raw) {
@@ -136,6 +149,15 @@ class ServerTorrentSessionConfig {
             'torrent.tracker_subscription_url',
           ) ??
           d.trackerSubscriptionUrl,
+      uploadBlocklistEnabled:
+          yamlBool(raw['upload_blocklist'], 'torrent.upload_blocklist') ??
+          d.uploadBlocklistEnabled,
+      uploadBlocklistUrl:
+          _yamlUrl(
+            raw['upload_blocklist_url'],
+            'torrent.upload_blocklist_url',
+          ) ??
+          d.uploadBlocklistUrl,
     );
   }
 
@@ -153,6 +175,8 @@ class ServerTorrentSessionConfig {
     b.writeln('  seed_time_limit_minutes: $seedTimeLimitMinutes');
     b.writeln('  tracker_subscription: $autoAddTrackerSubscription');
     b.writeln('  tracker_subscription_url: ${q(trackerSubscriptionUrl)}');
+    b.writeln('  upload_blocklist: $uploadBlocklistEnabled');
+    b.writeln('  upload_blocklist_url: ${q(uploadBlocklistUrl)}');
   }
 
   /// admin API `settings.torrent` 里的会话设置部分（camelCase，与 WebUI 字段键同名）。
@@ -168,6 +192,8 @@ class ServerTorrentSessionConfig {
     'seedTimeLimitMinutes': seedTimeLimitMinutes,
     'autoAddTrackerSubscription': autoAddTrackerSubscription,
     'trackerSubscriptionUrl': trackerSubscriptionUrl,
+    'uploadBlocklistEnabled': uploadBlocklistEnabled,
+    'uploadBlocklistUrl': uploadBlocklistUrl,
   };
 
   /// admin API PUT `settings.torrent` 的增量更新：缺省 / null 的键不改；类型或
@@ -191,6 +217,10 @@ class ServerTorrentSessionConfig {
         autoAddTrackerSubscription,
     trackerSubscriptionUrl:
         _jsonUrl(body, 'trackerSubscriptionUrl') ?? trackerSubscriptionUrl,
+    uploadBlocklistEnabled:
+        _jsonBool(body, 'uploadBlocklistEnabled') ?? uploadBlocklistEnabled,
+    uploadBlocklistUrl:
+        _jsonUrl(body, 'uploadBlocklistUrl') ?? uploadBlocklistUrl,
   );
 
   /// 叠到引擎配置上（[ServerDownloadHost] 的 `_qbConfig` 用）：只覆盖本类管的项，
@@ -207,6 +237,8 @@ class ServerTorrentSessionConfig {
     seedTimeLimitMinutes: seedTimeLimitMinutes,
     autoAddTrackerSubscription: autoAddTrackerSubscription,
     trackerSubscriptionUrl: trackerSubscriptionUrl,
+    uploadBlocklistEnabled: uploadBlocklistEnabled,
+    uploadBlocklistUrl: uploadBlocklistUrl,
   );
 
   @override
@@ -222,7 +254,9 @@ class ServerTorrentSessionConfig {
       other.seedRatioLimit == seedRatioLimit &&
       other.seedTimeLimitMinutes == seedTimeLimitMinutes &&
       other.autoAddTrackerSubscription == autoAddTrackerSubscription &&
-      other.trackerSubscriptionUrl == trackerSubscriptionUrl;
+      other.trackerSubscriptionUrl == trackerSubscriptionUrl &&
+      other.uploadBlocklistEnabled == uploadBlocklistEnabled &&
+      other.uploadBlocklistUrl == uploadBlocklistUrl;
 
   @override
   int get hashCode => Object.hash(
@@ -237,6 +271,8 @@ class ServerTorrentSessionConfig {
     seedTimeLimitMinutes,
     autoAddTrackerSubscription,
     trackerSubscriptionUrl,
+    uploadBlocklistEnabled,
+    uploadBlocklistUrl,
   );
 
   static Never _bad(String key, Object? value, String zhRule, String enRule) =>

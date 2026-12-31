@@ -29,6 +29,7 @@ const Set<String> _seriesFields = <String>{
 /// 标注说话人会改到的选角表字段（合并角色时声音 / 主角 / 头像跟着人走）。
 const Set<String> kTtsCastAnnotateFields = <String>{
   'lines',
+  'cues',
   'roster',
   'annotated',
   'pov',

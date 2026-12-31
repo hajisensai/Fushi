@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show replaceFileAtomically, replaceFileAtomicallySync;
+import 'package:fushi_engine/models/audio_source_config.dart'
+    show kAudioSourceConfigsPrefKey;
 import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
@@ -735,7 +737,7 @@ bool _isSrsMediaTempFile(String path) => path.endsWith('.tmp');
 /// `path` of each entry points at a `local_audio_*.db` file in the support
 /// directory and is rebased onto this device's root on import (TODO-941).
 const String _localAudioDbsPrefKey = LocalAudioLibraryStore.entriesPrefKey;
-const String _audioSourceConfigsPrefKey = 'audio_source_configs';
+const String _audioSourceConfigsPrefKey = LocalAudioReferenceKeys.sources;
 
 /// 本地发音库副本（文件名 [kLocalAudioCopyFileName]，引擎的唯一声明；计数只认库文件本身
 /// [kLocalAudioCopyDbName]）的目录（[EngineStorageArea.localAudioLibraries]）在支持目录 [supportDirectory]
@@ -1043,7 +1045,7 @@ final String settingsPrefPredicate = _buildSettingsPrefPredicate();
 final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
   _contentPrefKey(_favoriteSentencesPrefKey, null),
   kLocalAudioDbsPrefKey,
-  _contentPrefKey(_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
+  kAudioSourceConfigsPrefKey,
   _contentPrefKey(_fontCatalogPrefKey, kFontCatalogPathShape),
   for (final String legacy in _legacyFontPrefKeys)
     _contentPrefKey(legacy, kFontListPathShape),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
@@ -8,8 +9,11 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/torrent_memory.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
+import 'package:fushi_engine/media/torrent/upload_blocklist.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
+import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
+import 'package:path/path.dart' as p;
 
 /// [EmbeddedTorrentHost] 的 UI isolate 一侧（BUG-3577）。
 ///
@@ -27,6 +31,9 @@ class EmbeddedTorrentHostClient {
 
   final EmbeddedTorrentWorker _worker;
   int _nextViewId = 0;
+
+  /// 共享 IP 名单订阅；null = 打开时没给 http client。
+  UploadBlocklistFeed? _uploadBlocklist;
   bool _hasRestored;
 
   /// [post] 已经为「工作 isolate 已关」记过一笔（之后静默丢弃，不每 tick 刷屏）。
@@ -34,9 +41,13 @@ class EmbeddedTorrentHostClient {
 
   /// 起工作 isolate 并在其中打开宿主。DLL 缺失 / session 创建失败返回 null。
   ///
+  /// [httpClientFactory] 供共享 IP 名单订阅联网用（名单缓存放在 resume 目录旁边）；
+  /// 不给就不订阅。
+  ///
   /// [factory] 仅测试覆盖（顶层函数，在工作 isolate 里执行）。
   static Future<EmbeddedTorrentHostClient?> open(
     EmbeddedTorrentHostOpenArgs args, {
+    Future<http.Client> Function()? httpClientFactory,
     EmbeddedTorrentHostFactory factory = openEmbeddedTorrentHost,
   }) async {
     final EmbeddedTorrentWorker? worker = await EmbeddedTorrentWorker.spawn(
@@ -44,7 +55,24 @@ class EmbeddedTorrentHostClient {
       factory: factory,
     );
     if (worker == null) return null;
-    return EmbeddedTorrentHostClient._(worker);
+    final EmbeddedTorrentHostClient client = EmbeddedTorrentHostClient._(
+      worker,
+    );
+    if (httpClientFactory != null) {
+      final UploadBlocklistFeed feed = UploadBlocklistFeed(
+        push: (List<String> cidrs) => client.post(
+          'setUploadBlocklist',
+          worker.run(_setUploadBlocklist(cidrs)),
+        ),
+        httpClientFactory: httpClientFactory,
+        cacheFile: File(
+          p.join(p.dirname(args.resumeDir), 'upload_ip_blocklist.txt'),
+        ),
+      )..update(args.config);
+      client._uploadBlocklist = feed;
+      unawaited(worker.closed.whenComplete(feed.dispose));
+    }
+    return client;
   }
 
   EmbeddedTorrentHostCapabilities get capabilities => _worker.capabilities;
@@ -178,6 +206,7 @@ class EmbeddedTorrentHostClient {
         _applyConfig(config, totalRamMb ?? detectTotalMemoryMb() ?? 0),
       ),
     );
+    _uploadBlocklist?.update(config);
   }
 
   /// 见 [EmbeddedTorrentHost.setActiveSaveRoot]。
@@ -633,6 +662,9 @@ EmbeddedTorrentCommand<void> _applyConfig(
 ) =>
     (EmbeddedTorrentWorkerState s) =>
         s.host.applyConfig(config, totalRamMb: totalRamMb);
+
+EmbeddedTorrentCommand<bool> _setUploadBlocklist(List<String> cidrs) =>
+    (EmbeddedTorrentWorkerState s) => s.host.setUploadBlocklist(cidrs);
 
 int _sweepAntiLeech(EmbeddedTorrentWorkerState s) => s.host.sweepAntiLeech();
 

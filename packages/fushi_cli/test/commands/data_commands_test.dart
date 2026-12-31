@@ -1188,9 +1188,9 @@ void main() {
           'remote': true,
           'jobs': <Object?>[],
         }),
-        '互联 host「PC」上的任务：\n（没有任务）',
+        '互联主机「PC」上的任务：\n（没有任务）',
       );
-      expect(targets, contains('（无在线 host）'));
+      expect(targets, contains('（无在线主机）'));
       expect(
         render('peer', 'pair-link', <String, Object?>{
           'link': 'fushi://pair?h=x',

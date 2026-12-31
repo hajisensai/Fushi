@@ -637,6 +637,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
             listenInterfaces: config.torrentListen,
             maintenanceInterval: maintenanceInterval,
           ),
+          httpClientFactory: () async => createAppHttpIoClient(),
           factory: _embeddedHostFactory,
         );
     if (host == null) {

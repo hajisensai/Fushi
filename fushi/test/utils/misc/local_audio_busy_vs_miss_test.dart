@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -77,6 +78,10 @@ void _seedDb(String path) {
 }
 
 void main() {
+  // 解析核心在引擎里，记日志走 engineLog；生产由 installEngine 接到错误日志服务。
+  setUp(() => engineLog = ErrorLogService.instance);
+  tearDown(resetEngineBindings);
+
   group('BUG-1413: 库忙 vs 库里真没这个词（LocalAudioDb 层）', () {
     late Directory tmp;
     late String dbPath;
@@ -198,8 +203,8 @@ void main() {
 
   group('BUG-1413: WordAudioResolver 分开处置「没答上」与「没有这个词」', () {
     tearDown(() {
-      WordAudioResolver.debugResetRemoteFailureCooldown();
-      WordAudioResolver.debugSetNowProvider(null);
+      WordAudioSourceResolver.debugResetRemoteFailureCooldown();
+      WordAudioSourceResolver.debugSetNowProvider(null);
     });
 
     List<AudioSourceConfig> sourcesLocalThenRemote() => <AudioSourceConfig>[
@@ -312,7 +317,7 @@ void main() {
       'lib/src/lookup/lookup_audio_playback.dart',
     ).readAsStringSync();
     final String dbSrc = File(
-      'lib/src/utils/misc/local_audio_db.dart',
+      '../packages/fushi_engine/lib/dictionary/local_audio_db.dart',
     ).readAsStringSync();
 
     test(

@@ -205,10 +205,11 @@ void main() {
     // 2026-12-31：合并不等 CI，16 片单测在 PR 上只会挤占 develop 全量的机器；全量由合并后的
     // release.yml 跑，full-ci 标签提前打开。本机门（外部 PR）仍按同一个 pattern 跑全量。
     final String plan = job('plan');
-    final String hit = plan.substring(
-      plan.indexOf(r'if hit="$(grep -m1 -P "$pattern"'),
-      plan.indexOf('full "could not match full-suite inputs"'),
-    );
+    // shell 的 then 分支：从这条 if 到它自己的 elif。
+    final String? hit = RegExp(
+      r'if hit="\$\(grep -m1 -P "\$pattern"[\s\S]*?\n *elif ',
+    ).stringMatch(plan);
+    expect(hit, isNotNull, reason: 'plan 缺全量 pattern 的命中分支');
     expect(hit, isNot(contains('full "changed')));
     expect(hit, contains('every_package=true'));
     expect(hit, contains('title=Beyond the fast gate::'));

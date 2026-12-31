@@ -425,7 +425,7 @@ void addCtlHostOptions(ArgParser parser) {
     ..addOption(
       'lang',
       help: tr(
-        'videos subtitle backfill：要的字幕语言（如 ja），缺省按 host 设置',
+        'videos subtitle backfill：要的字幕语言（如 ja），缺省按主机设置',
         'videos subtitle backfill: subtitle language wanted (e.g. ja), defaults to the host setting',
       ),
     )
@@ -500,7 +500,7 @@ void addCtlHostOptions(ArgParser parser) {
     ..addOption(
       'video-id',
       help: tr(
-        'jobs submit video_subtitle：host 库里的视频 id（不上传文件）',
+        'jobs submit video_subtitle：主机库里的视频 id（不上传文件）',
         'jobs submit video_subtitle: video id in the host library (no file upload)',
       ),
     )

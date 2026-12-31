@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/engine_storage_sandbox.dart';
 import '../../../helpers/fake_ai_text_completer.dart';
 import '../../../helpers/fake_video_subtitle.dart';
 
@@ -38,6 +39,7 @@ Future<LyricTimeline> _parse(Uint8List b, String hint, int? d) async =>
     FushiLyrics.parse(b, hint: hint, durationMs: d);
 
 void main() {
+  useEngineStorageSandbox();
   late FushiDatabase db;
   late Directory tmp;
   late Directory out;

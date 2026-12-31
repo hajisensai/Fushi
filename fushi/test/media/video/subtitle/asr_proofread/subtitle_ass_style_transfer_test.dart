@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../helpers/engine_storage_sandbox.dart';
+
 /// 一份典型的中文字幕组 ASS：对白样式 + 顶部样式 + 招牌（\pos）+ 卡拉 OK + 绘图。
 String _referenceAss({int extraLines = 10}) {
   final StringBuffer b = StringBuffer()
@@ -113,6 +115,7 @@ class _FakeRecognizer implements VideoSubtitleRecognizer {
 }
 
 void main() {
+  useEngineStorageSandbox();
   group('parseAssStyleReference', () {
     test('头部段原样保留（Script Info 在首、Fonts 也留着）；绘图 / Comment 不算对白', () {
       final AssStyleReference ref = parseAssStyleReference(

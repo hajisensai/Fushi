@@ -7264,10 +7264,11 @@ class AppModel
       audioSourceConfigsFrom(prefsRepo.audioSourceConfigs);
 
   /// 激活配置的全局音频源（不看打开着的作品）：同步收库、启动整理用。
-  List<AudioSourceConfig> get _globalAudioSourceConfigs => _composeAudioSources(
-    prefsRepo.withoutWorkScope(() => prefsRepo.audioSourceConfigs),
-    localAudioManager.global.entries,
-  );
+  List<AudioSourceConfig> get _globalAudioSourceConfigs =>
+      mergeAudioSourceConfigs(
+        prefsRepo.withoutWorkScope(() => prefsRepo.audioSourceConfigs),
+        localAudioManager.global.entries,
+      );
 
   /// [audioSourceConfigs] 的合成本身：[saved] 是某份偏好里存的音频源配置（App 当前的，
   /// 或浏览器扩展所选配置的只读视图里的），本地音频库条目（本机已装的库，全局事实）按
@@ -7275,44 +7276,7 @@ class AppModel
   @override
   List<AudioSourceConfig> audioSourceConfigsFrom(
     List<AudioSourceConfig> saved,
-  ) => _composeAudioSources(saved, localAudioManager.entries);
-
-  static List<AudioSourceConfig> _composeAudioSources(
-    List<AudioSourceConfig> saved,
-    List<LocalAudioDbEntry> libraries,
-  ) {
-    final Map<String, LocalAudioDbEntry> localByPath =
-        <String, LocalAudioDbEntry>{
-          for (final LocalAudioDbEntry db in libraries) db.path: db,
-        };
-    final Set<String> savedLocalPaths = saved
-        .where(
-          (AudioSourceConfig source) =>
-              source.kind == AudioSourceKind.localAudio &&
-              localByPath.containsKey(source.path),
-        )
-        .map((AudioSourceConfig source) => source.path ?? '')
-        .where((String value) => value.isNotEmpty)
-        .toSet();
-    return <AudioSourceConfig>[
-      for (final AudioSourceConfig source in saved)
-        if (source.kind != AudioSourceKind.localAudio)
-          source
-        else if (localByPath.containsKey(source.path))
-          AudioSourceConfig.localAudio(
-            label: localByPath[source.path]!.displayName,
-            path: source.path!,
-            enabled: localByPath[source.path]!.enabled,
-          ),
-      for (final LocalAudioDbEntry db in libraries)
-        if (!savedLocalPaths.contains(db.path))
-          AudioSourceConfig.localAudio(
-            label: db.displayName,
-            path: db.path,
-            enabled: db.enabled,
-          ),
-    ];
-  }
+  ) => mergeAudioSourceConfigs(saved, localAudioManager.entries);
 
   List<AudioSourceConfig> get enabledAudioSourceConfigs => audioSourceConfigs
       .where((AudioSourceConfig source) => source.enabled)
@@ -7336,9 +7300,9 @@ class AppModel
           .map((AudioSourceConfig source) {
             switch (source.kind) {
               case AudioSourceKind.fushiRemote:
-                return WordAudioResolver.fushiRemoteAudioUrl;
+                return WordAudioSourceResolver.fushiRemoteAudioUrl;
               case AudioSourceKind.localAudio:
-                return WordAudioResolver.localAudioUrl;
+                return WordAudioSourceResolver.localAudioUrl;
               case AudioSourceKind.remoteAudio:
                 return source.url ?? '';
             }
@@ -7347,7 +7311,7 @@ class AppModel
           .toList(growable: false);
     }
     final List<String> sources = legacySources
-        .where((source) => source != WordAudioResolver.localAudioUrl)
+        .where((source) => source != WordAudioSourceResolver.localAudioUrl)
         .toList(growable: false);
     // 删了 master 总开关后，本地音频是否参与 legacy 回退路径，
     // 由「是否存在已启用的本地库」决定（与 typed-config 路径语义一致）。
@@ -7355,7 +7319,7 @@ class AppModel
       return sources;
     }
 
-    return <String>[WordAudioResolver.localAudioUrl, ...sources];
+    return <String>[WordAudioSourceResolver.localAudioUrl, ...sources];
   }
 
   /// [sourcesByPath] 为指定 path 的**新增** local-audio 库预置子来源偏好，让
