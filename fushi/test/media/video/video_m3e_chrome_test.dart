@@ -186,13 +186,12 @@ void main() {
             home: Scaffold(
               body: Center(
                 child: Builder(
-                  builder: (BuildContext context) => VideoM3eIconButton(
-                    icon: const Icon(Icons.subtitles),
+                  builder: (BuildContext _) => VideoM3eSideRailButton(
+                    icon: Icons.subtitles,
+                    tooltip: 'subtitles',
                     onPressed: () => presses++,
-                    extent: 40,
-                    iconSize: 40 * 0.54,
-                    foreground: videoChromeNeutralForeground,
-                    background: videoM3eSideRailBackdropColor(context),
+                    iconSize: 32,
+                    uiScale: 1,
                   ),
                 ),
               ),
@@ -219,6 +218,48 @@ void main() {
       });
     }
 
+    // 拍板卡 pr6060 选 a：加圆底但按钮不缩小；上锁后同一列（解锁钮 + 旁边的按钮）等大。
+    for (final double uiScale in <double>[0.75, 1, 1.5]) {
+      testWidgets('side rail buttons keep the icon size, stay >=48 and match '
+          'the unlock button at scale $uiScale', (WidgetTester tester) async {
+        final double iconSize = 32 * uiScale;
+        await tester.pumpWidget(
+          _host(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                VideoM3eSideRailButton(
+                  icon: Icons.subtitles,
+                  tooltip: 'subtitles',
+                  onPressed: () {},
+                  iconSize: iconSize,
+                  uiScale: uiScale,
+                ),
+                VideoM3eSideRailButton(
+                  icon: Icons.lock_outline,
+                  tooltip: 'unlock',
+                  onPressed: () {},
+                  iconSize: iconSize,
+                  uiScale: uiScale,
+                  colors: (fill: Colors.white, glyph: Colors.green),
+                ),
+              ],
+            ),
+          ),
+        );
+        final Finder buttons = find.byType(VideoM3eSideRailButton);
+        final Size plain = tester.getSize(buttons.at(0));
+        expect(plain, tester.getSize(buttons.at(1)));
+        expect(plain.width, greaterThanOrEqualTo(48));
+        expect(plain.height, plain.width);
+        for (final IconButton button in tester.widgetList<IconButton>(
+          find.byType(IconButton),
+        )) {
+          expect(button.iconSize, iconSize);
+        }
+      });
+    }
+
     testWidgets(
       'side rail icon button uses solid black with white border on eink',
       (WidgetTester tester) async {
@@ -234,13 +275,12 @@ void main() {
             home: Scaffold(
               body: Center(
                 child: Builder(
-                  builder: (BuildContext context) => VideoM3eIconButton(
-                    icon: const Icon(Icons.subtitles),
+                  builder: (BuildContext _) => VideoM3eSideRailButton(
+                    icon: Icons.subtitles,
+                    tooltip: 'subtitles',
                     onPressed: () {},
-                    extent: 40,
-                    iconSize: 40 * 0.54,
-                    foreground: videoChromeNeutralForeground,
-                    background: videoM3eSideRailBackdropColor(context),
+                    iconSize: 32,
+                    uiScale: 1,
                   ),
                 ),
               ),

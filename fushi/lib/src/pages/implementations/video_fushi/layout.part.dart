@@ -1140,9 +1140,9 @@ extension _VideoLayout on _VideoFushiPageState {
   /// TODO-388：rail 按钮与其它控件一致地吃「界面大小」+「主题」（之前硬编码
   /// `Colors.black`/`Colors.white` 背景与图标、且 `IconButton` 不传 `iconSize` →
   /// 永远默认 24px、不随 appUiScale 缩放，也不随主题色变）。改为图标尺寸走
-  /// [_videoControlIconSize]（base × [_videoUiScale]），背景 / 图标走
-  /// [_videoChromeColorScheme]（与侧边锁按钮 [_buildLockToggleButton] 同源），让左 / 右
-  /// 浮动 rail 与底栏 / 顶栏 / 侧边锁按钮在缩放与配色上完全统一。
+  /// [_videoControlIconSize]（base × [_videoUiScale]），外观与尺寸走
+  /// [_VideoChromeSkin.sideRailButton]（解锁钮 [_buildLockToggleButton] 也走它），
+  /// 同一列按钮恒等大。
   Widget _buildVideoSideRailFor(
     VideoPlayerController controller,
     VideoControlSlot slot,
@@ -1161,8 +1161,8 @@ extension _VideoLayout on _VideoFushiPageState {
     if (railItems.isEmpty) return const SizedBox.shrink();
 
     Widget buttonFor(VideoControlItem item) {
-      // 沉浸锁定态的锁按钮是唯一退出口：画成带圆底的解锁按钮（闭锁图标 + 「解锁」
-      // 提示），裸图标压在画面上不够醒目。
+      // 沉浸锁定态的锁按钮是唯一退出口：画成更醒目的解锁按钮（闭锁图标 + 「解锁」
+      // 提示），大小与同列别的按钮一致。
       if (item == VideoControlItem.immersiveLock && _immersiveLocked.value) {
         return _buildLockToggleButton(locked: true);
       }
@@ -1170,8 +1170,10 @@ extension _VideoLayout on _VideoFushiPageState {
           ? _controlPopoverLinkFor(slot, item)
           : null;
       // 外观由 [_VideoChromeSkin.sideRailButton] 按设计系统分派：
-      // - M3E：46% 半透明暗圆底 + 固定纯白字形（撤掉整屏黑幕后裸白图标在纯白画面
-      //   上不可辨，加低调暗圆底在暗画面几乎隐身、白画面可读，不切彩色选中块）；
+      // - M3E：46% 半透明暗圆底 + 固定纯白字形。TODO-635 曾应用户要求去掉圆底、只留
+      //   裸图标，2026-12-31 拍板卡 pr6060 选 a 改掉了那个决定：撤掉整屏黑幕后裸白
+      //   图标在白画面上看不见。这次的圆底是黑色 46%（旧的是主题 surface 55%），
+      //   暗画面里几乎隐身；按钮不缩小；
       // - Cupertino：透明液态玻璃圆钮 + 固定白字形（保持不变）。
       final Widget button = _chromeSkin.sideRailButton(
         this,
@@ -1420,28 +1422,14 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 2s 淡出、点画面 / 鼠标移动唤回）。淡出后不拦点击，但 Esc / Shift+L 始终可解锁（守卫
   /// 已钉）——故淡出不会让用户失去退出口。
   Widget _buildLockToggleButton({required bool locked}) {
-    final ColorScheme cs = _videoChromeColorScheme(context);
-    final _VideoChromeSkin skin = _chromeSkin;
-    // Apple：锁钮是一枚透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，Material 圆底换成
-    // 透明只留裁切）；MD3 带自有 surface 圆底（[_VideoChromeSkin.lockButtonColors]）。
-    final ({Color fill, Color glyph}) colors = skin.lockButtonColors(cs);
-    return skin.glassSurface(
-      child: Material(
-        color: colors.fill,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: FushiIconButtonControl(
-          tooltip: locked ? t.video_immersive_unlock : t.video_menu_lock,
-          iconSize: _videoControlIconSize,
-          // TODO-604：与左 / 右侧浮条按钮、底 / 顶栏按钮统一用主题强调色 cs.primary。
-          color: colors.glyph,
-          // 状态语义（TODO-153/BUG-216）：锁住=闭锁图标、未锁=开锁图标。
-          icon: FushiIcon(
-            locked ? Icons.lock_outline : Icons.lock_open_outlined,
-          ),
-          onPressed: _toggleImmersiveLock,
-        ),
-      ),
+    // 与侧栏别的按钮同一个出口、同一个尺寸，只是更醒目（[prominent]）。
+    return _chromeSkin.sideRailButton(
+      this,
+      // 状态语义（TODO-153/BUG-216）：锁住=闭锁图标、未锁=开锁图标。
+      icon: locked ? Icons.lock_outline : Icons.lock_open_outlined,
+      tooltip: locked ? t.video_immersive_unlock : t.video_menu_lock,
+      prominent: true,
+      onPressed: _toggleImmersiveLock,
     );
   }
 

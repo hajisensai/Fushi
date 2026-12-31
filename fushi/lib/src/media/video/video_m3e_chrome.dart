@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show fushiPlayButtonBorder, fushiPlayButtonRotation;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -477,6 +478,58 @@ class VideoM3eIconButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 侧栏单钮的直径：字形四周各留 8（随界面缩放），不小于 48——它单独浮在画面边上，
+/// 手机上用拇指点，**不**跟控制条密度档缩小。
+double videoM3eSideRailButtonExtent({
+  required double iconSize,
+  required double uiScale,
+}) => math.max(kMinInteractiveDimension, iconSize + 16 * uiScale);
+
+/// 屏幕左 / 右浮动侧栏里的一枚 M3E 图标钮：46% 半透明暗圆底 + 纯白字形。
+///
+/// 侧栏一列里的每一枚（含上锁后的解锁钮）都从这里出，尺寸只有
+/// [videoM3eSideRailButtonExtent] 这一个来源；[colors] 只换底色与字形色，不换大小。
+class VideoM3eSideRailButton extends StatelessWidget {
+  const VideoM3eSideRailButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    required this.iconSize,
+    required this.uiScale,
+    this.colors,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  /// 字形尺寸（与顶 / 底栏图标同一个来源，已乘界面缩放）。
+  final double iconSize;
+
+  /// 界面缩放倍率。
+  final double uiScale;
+
+  /// 醒目配色（解锁钮：锁定态唯一的退出口）；null = 暗圆底 + 纯白字形。
+  final ({Color fill, Color glyph})? colors;
+
+  @override
+  Widget build(BuildContext context) => FushiTooltip(
+    message: tooltip,
+    child: VideoM3eIconButton(
+      icon: FushiIcon(icon),
+      onPressed: onPressed,
+      extent: videoM3eSideRailButtonExtent(
+        iconSize: iconSize,
+        uiScale: uiScale,
+      ),
+      iconSize: iconSize,
+      foreground: colors?.glyph ?? videoChromeNeutralForeground,
+      background: colors?.fill ?? videoM3eSideRailBackdropColor(context),
+    ),
+  );
 }
 
 /// 播放键的材质。
