@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show FlutterView;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -28,6 +29,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
         ankiViewModelProvider;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
@@ -1083,6 +1085,7 @@ class DictionaryPopupWebViewState
   /// 的可见性通知。
   final ValueNotifier<bool> _onStage = ValueNotifier<bool>(true);
   ValueListenable<bool>? _tickerMode;
+  FlutterView? _attachedView;
 
   bool get _ownsShortcuts =>
       widget.host.shortcutRouting == DictionaryPopupShortcutRouting.webView;
@@ -1292,6 +1295,13 @@ class DictionaryPopupWebViewState
 
   @override
   void dispose() {
+    // 仍处于在屏态就卸载（低内存模式关层不停驻、parkedRealms 淘汰、清栈等）：
+    // 若该 WebView 握着 OS 键盘焦点，用挂载期缓存的视图句柄把 OS 焦点交回 FlutterView，
+    // 避免在已失活的 context 上查 View.maybeOf。
+    if (widget.layerOnScreen) {
+      NativeSurfaceFocusArbiter.reclaimFlutterViewFocus(_attachedView);
+    }
+    _attachedView = null;
     _menuDismiss.detach();
     super.dispose();
   }
@@ -2959,7 +2969,18 @@ JSON.stringify((function(){
             'window.__fushiSetBrowseBridge($bridgeJson);',
       );
     }
-    if (oldWidget.layerOnScreen != widget.layerOnScreen) _syncOnStage();
+    if (oldWidget.layerOnScreen != widget.layerOnScreen) {
+      _syncOnStage();
+      // 弹窗层离屏（嵌套层关栈后转入 parkedRealms 停驻、热槽隐藏、或对话框压下）：
+      // Windows 上 BUG-3858 后点击弹窗不再抢回 Flutter 焦点，OS 焦点留在 Chromium 子窗；
+      // 而离屏后下方 _setHostInputBridge 会把停驻层的键表清空为 []，不收回 OS 焦点就会
+      // 导致后续按键（如嵌套查词逐层关到最后一层再按 Esc）全部落进屏外停驻 WebView 被丢弃。
+      // 在此单点经 NativeSurfaceFocusArbiter 交回 FlutterView，覆盖全部弹窗宿主且保持
+      // BUG-1619 主窗前台不变量；ViewFocusDirection.undefined 只恢复已有焦点记忆，不抢对话框。
+      if (oldWidget.layerOnScreen && !widget.layerOnScreen) {
+        NativeSurfaceFocusArbiter.reclaimViewFocus(context);
+      }
+    }
     if (oldWidget.host.shortcutRouting != widget.host.shortcutRouting) {
       _syncOwnRegistration();
     }
@@ -3007,6 +3028,7 @@ JSON.stringify((function(){
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _attachedView = View.maybeOf(context);
     final ValueListenable<bool> tickerMode = TickerMode.getNotifier(context);
     if (!identical(tickerMode, _tickerMode)) {
       _tickerMode = tickerMode;

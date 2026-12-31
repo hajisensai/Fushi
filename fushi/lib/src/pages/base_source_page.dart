@@ -309,8 +309,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       );
 
   /// 弹窗回传 token 的落地点。默认行为：解析出的动作只要属于
-  /// [dictionaryPopupForwardedActions] 就关掉整条弹窗栈——「关闭词典」是这条桥的
-  /// 唯一通用语义。漫画页覆写它，把左右键接回自己的翻页链。
+  /// [dictionaryPopupForwardedActions] 就逐层关闭最上层弹窗（与视频 / 复习页
+  /// 一致）——「关闭词典」是这条桥的唯一通用语义。漫画页覆写它，把左右键接回自己
+  /// 的翻页链。
   ///
   /// 返回**本次是否真的执行了**动作。BUG-2031：鼠标那条路要靠这个回答决定要不要向
   /// `MouseBindingDispatch` 认领这次按下（见 [onDismissBarrierNonPrimaryButton]）。
@@ -328,7 +329,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     if (hit == null) return false;
     if (hit.ranOnPopup) return true;
     if (!dictionaryPopupForwardedActions.contains(hit.action)) return false;
-    clearDictionaryResult();
+    dismissTopPopup();
     return true;
   }
 

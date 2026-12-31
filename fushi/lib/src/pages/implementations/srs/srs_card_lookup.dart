@@ -44,6 +44,8 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
     show AdvancedMiningSentenceSection;
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
+    show SurfaceShortcutHit, resolveDictionaryPopupInputToken;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
@@ -52,6 +54,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart'
     show ReaderSelectionScripts;
+import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -335,6 +339,8 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
     required this.child,
     this.onClosed,
     this.cardSource,
+    this.inputSurface = ShortcutSurface.appRoot,
+    this.forwardedActions = const <ShortcutAction>{ShortcutAction.globalBack},
   });
 
   final SrsCardLookupController controller;
@@ -350,6 +356,14 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
   /// 弹窗里制卡时的卡片来源，制卡那一刻现取（标签页可能已导航）。返回 null = 不带来源
   /// （如无痕标签页）。不传（复习卡面）时制卡与以前完全一样。
   final SrsCardLookupCardSource? Function()? cardSource;
+
+  /// 查词弹窗持焦或鼠标侧键落在弹窗 / barrier 上时的解析界面。
+  /// 复习页传 [ShortcutSurface.srsReview]，其余调用方默认 [ShortcutSurface.appRoot]
+  /// （含弹窗覆盖层与 universal `globalBack`）。
+  final ShortcutSurface? inputSurface;
+
+  /// 弹窗持焦 / 弹窗表面鼠标键需要交回宿主逐层关闭的动作集合。
+  final Set<ShortcutAction> forwardedActions;
 
   @override
   ConsumerState<SrsCardLookupHost> createState() => _SrsCardLookupHostState();
@@ -391,6 +405,28 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   String get lookupDiagHost => 'srs';
+
+  @override
+  ShortcutSurface? get dictionaryPopupInputSurface => widget.inputSurface;
+
+  @override
+  Set<ShortcutAction> get dictionaryPopupForwardedActions =>
+      widget.forwardedActions;
+
+  @override
+  bool onDictionaryPopupInputToken(String token) {
+    final ShortcutSurface? surface = dictionaryPopupInputSurface;
+    if (surface == null) return false;
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
+      registry: _appModel.shortcutRegistry,
+      token: token,
+      surface: surface,
+    );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (!dictionaryPopupForwardedActions.contains(hit.action)) return false;
+    return _closeTop();
+  }
 
   @override
   Future<DictionarySearchResult> searchPopupDictionary({
