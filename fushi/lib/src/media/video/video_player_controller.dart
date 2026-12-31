@@ -3984,8 +3984,11 @@ class VideoPlayerController extends ChangeNotifier
     List<String> preferredSubtitleLanguages = const <String>[],
     // 本视频的目标语言标签（`ja` / `zh-Hant` …，见 subtitle_language_target.dart）：
     // 偏好都没命中时按它挑最匹配的文本轨（中文先挑繁 / 简对上的）；空串 = 语言未知，
-    // 退用音轨语言，再不行才取第一条文本轨（旧行为）。
+    // 退用当前音轨语言；剩下的轨都明确是别的语言时保持关闭，不跨语言兜底。
     String subtitleLanguageTag = '',
+    // 用户 / 合集记忆的音轨 id（libmpv 1-based 如 `'2'`）：用于双语容器里确定实际
+    // 播放音轨的语言，避免误取第 0 条音轨。
+    String? preferredAudioTrackId,
     // 同一集无感热恢复（如远端流中断后静默重载）：保留当前已加载的主/副字幕 cue、
     // 双语拆分、手改覆盖、图形字幕时间表、章节与 A-B 循环，不重复清空/闪烁。
     bool preserveSubtitlesForSameMedia = false,
@@ -4814,6 +4817,7 @@ class VideoPlayerController extends ChangeNotifier
       onEmbeddedSubtitleAutoLoad: onEmbeddedSubtitleAutoLoad,
       preferredSubtitleLanguages: preferredSubtitleLanguages,
       subtitleLanguageTag: subtitleLanguageTag,
+      preferredAudioTrackId: preferredAudioTrackId,
     );
   }
 
@@ -4894,6 +4898,7 @@ class VideoPlayerController extends ChangeNotifier
     onEmbeddedSubtitleAutoLoad,
     required List<String> preferredSubtitleLanguages,
     required String subtitleLanguageTag,
+    String? preferredAudioTrackId,
   }) async {
     // 自动恢复的身份：这次载入的恢复票；载入时没带票的只能按「没换过源」判。
     final SubtitleTrackPick autoPick = restore == null
@@ -4926,6 +4931,7 @@ class VideoPlayerController extends ChangeNotifier
           onResult: onEmbeddedSubtitleAutoLoad,
           preferredLanguages: preferredSubtitleLanguages,
           languageTag: subtitleLanguageTag,
+          preferredAudioTrackId: preferredAudioTrackId,
         ),
       );
     }
@@ -5203,7 +5209,7 @@ class VideoPlayerController extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 桌面端后台自动抽**第一条可转文本的**内嵌字幕轨 → cue → [setCues]，触发
+  /// 桌面端后台自动挑一条可转文本的内嵌字幕轨 → cue → [setCues]，触发
   /// 可点击 overlay。
   ///
   /// 仅当无外挂字幕且当前无 cue 时由 [load] 末尾触发（调用方已门控）。移动端跳过
@@ -5214,7 +5220,8 @@ class VideoPlayerController extends ChangeNotifier
   /// 否则同一个 mp4（`mov_text`）菜单能出字幕、自动加载却静默失败（BUG-071 同源
   /// 不一致）。优先选能转文本 cue 的内嵌轨（跳过 pgs 等图形轨），都不行则不自动
   /// 加载。挑哪一条：[preferredLanguages] > 本视频目标语言 [languageTag] > 音轨语言 >
-  /// 第一条文本轨（见 `loadDefaultTextEmbeddedSubtitleCues`）。
+  /// 没标语言的轨；剩下的都明确是别的语言就不自动加载（见
+  /// `pickDefaultTextEmbeddedSubtitleSource`）。
   ///
   /// 抽字幕较慢（ffmpeg 跑几秒），故 [load] 用 `unawaited` 后台触发不阻塞播放；
   /// 抽完才 [setCues]，overlay 此时才出现。期间若发生重新 [load]（player /
@@ -5239,6 +5246,7 @@ class VideoPlayerController extends ChangeNotifier
     void Function(DefaultEmbeddedSubtitleLoadResult result)? onResult,
     List<String> preferredLanguages = const <String>[],
     String languageTag = '',
+    String? preferredAudioTrackId,
   }) async {
     // 桌面走系统 ffmpeg、移动端走捆绑 ffmpeg-kit（见 resolveFfmpegBackend），两端都能
     // 抽内封字幕，故不再按平台门控（早先「移动端无 ffmpeg」的限制已随捆绑解除）。
@@ -5265,6 +5273,7 @@ class VideoPlayerController extends ChangeNotifier
             isStillCurrent: () => _isCurrentLoad(player, loadToken),
             langCode: languageTag,
             preferredLanguages: preferredLanguages,
+            preferredAudioTrackId: preferredAudioTrackId,
             cancel: _embeddedTextExtractCancel?.future,
             onExtractionStarted: (SubtitleSource chosen) {
               if (!_isCurrentLoad(player, loadToken)) return;
@@ -5310,6 +5319,12 @@ class VideoPlayerController extends ChangeNotifier
           return;
         case DefaultEmbeddedSubtitleLoadStatus.noTextTrack:
           debugPrint('[video-embedded-sub] no text-capable embedded track');
+          onResult?.call(result);
+          return;
+        case DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack:
+          debugPrint(
+            '[video-embedded-sub] no embedded track matches target language',
+          );
           onResult?.call(result);
           return;
         case DefaultEmbeddedSubtitleLoadStatus.emptyCues:
@@ -6445,6 +6460,15 @@ class VideoPlayerController extends ChangeNotifier
     if (_player == null || isAtNaturalEnd) return false;
     await _startPlayback();
     return true;
+  }
+
+  /// 用户在暂停的原盘主菜单上按了确认 / 点了按钮：盘接收了激活，但菜单分支要播放时钟
+  /// 往前走才执行（BUG-6889），这一下就是用户要它放起来，与 [play] 一样算用户接管播放。
+  /// 停在自然播完处时不起播：[play] 会 seek 回 0，把盘从头重开。
+  Future<void> _startPlaybackForDiscActivation() async {
+    if (isAtNaturalEnd) return;
+    onUserPlaybackStart?.call();
+    await _startPlayback();
   }
 
   /// 暂停（未 load 时 no-op 安全）。
@@ -7971,6 +7995,7 @@ typedef EmbeddedSubtitleAutoLoader =
       required bool Function() isStillCurrent,
       String langCode,
       List<String> preferredLanguages,
+      String? preferredAudioTrackId,
       Future<void>? cancel,
       void Function(SubtitleSource chosen)? onExtractionStarted,
     });

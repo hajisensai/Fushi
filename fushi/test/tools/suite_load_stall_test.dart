@@ -4,6 +4,7 @@
 //
 // 背景（2026-11-29）：packages/fushi_engine 的一次运行卡在某个套件的加载阶段，
 // 30 分钟后才被 heavy 的「无 CPU」上限结束；该套件单独跑是绿的。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
+import '../../tool/test_flow/pre_push_selection.dart' show descendantPids;
 import '../../tool/test_flow/suite_load_stall.dart';
 import '../helpers/host_commands.dart';
 import '../helpers/real_until.dart';
@@ -116,6 +118,24 @@ void main() {
     expect(w.stalled(), isEmpty);
     clock = clock.add(const Duration(seconds: 1));
     expect(w.stalled(), <String>['test/b_test.dart']);
+  });
+
+  test('一个事件都还没有、或两份套件之间：没有东西在跑也算停滞；报了 done 就不算', () {
+    final SuiteLoadWatch w = watch();
+    clock = clock.add(kSuiteLoadStallLimit - const Duration(seconds: 1));
+    expect(w.stalled(), isEmpty);
+    clock = clock.add(const Duration(seconds: 1));
+    expect(w.stalled().single, contains('the runner itself'));
+    w
+      ..addLine(_suite(0, 'test/a_test.dart'))
+      ..addLine(_start(1, 0, 'loading test/a_test.dart'))
+      ..addLine(_done(1, hidden: true));
+    expect(w.stalled(), isEmpty);
+    clock = clock.add(kSuiteLoadStallLimit);
+    expect(w.stalled().single, contains('the runner itself'));
+    w.addLine('{"type":"done","success":true}');
+    clock = clock.add(kSuiteLoadStallLimit);
+    expect(w.stalled(), isEmpty);
   });
 
   test('别的套件还在出事件：不算停滞（共用一个编译器，排队加载是常态）', () {
@@ -266,9 +286,12 @@ void main() {
     SuiteLoadGuard guard({
       Duration? Function()? cpuTime,
       bool recover = false,
+      CompilerWatch? compiler,
+      bool started = true,
     }) {
       final SuiteLoadGuard g = SuiteLoadGuard(
         watch: watch(),
+        compiler: compiler,
         recoverFailedLoads: recover,
         // 不靠定时器：每一眼由测试自己看。
         every: const Duration(days: 1),
@@ -276,7 +299,7 @@ void main() {
         cpuTime: cpuTime,
       );
       addTearDown(g.stop);
-      _oneFinishedOneLoading().forEach(g.watch.addLine);
+      if (started) _oneFinishedOneLoading().forEach(g.watch.addLine);
       return g;
     }
 
@@ -290,6 +313,75 @@ void main() {
       'testID': id,
       'isFailure': false,
       'error': 'broken channel',
+    });
+
+    for (final bool started in <bool>[true, false]) {
+      test('编译进程没了而 flutter 还在等它（${started ? '加载套件时' : '第一条事件之前'}）：连看两眼就判，'
+          '不等 $kSuiteLoadStallLimit；报出内核杀了几个进程', () {
+        bool there = false;
+        int kills = 7;
+        final SuiteLoadGuard g = guard(
+          cpuTime: () => cpu,
+          started: started,
+          compiler: CompilerWatch(there: () => there, kills: () => kills),
+        );
+        void look() {
+          clock = clock.add(const Duration(seconds: 10));
+          g.check();
+        }
+
+        // 还没起来，不是没了。
+        look();
+        look();
+        there = true;
+        look();
+        there = false;
+        kills = 8;
+        look();
+        expect(cuts, isEmpty);
+        look();
+        expect(cuts, <List<String>>[
+          <String>[if (started) 'test/b_test.dart'],
+        ]);
+        final String line = loadStallMessage(
+          cuts.single,
+          g.stalledAfter,
+          lostCompiler: g.lostCompiler,
+        );
+        expect(line, startsWith('$kCompilerKilled: '));
+        expect(line, contains('the kernel ended 1 process(es) for memory'));
+      });
+    }
+
+    test('编译进程换了一个、正在干活、有用例在跑、整轮已结束：都不判', () {
+      bool there = true;
+      final SuiteLoadGuard g = guard(
+        cpuTime: () => cpu,
+        compiler: CompilerWatch(there: () => there),
+      );
+      void look({Duration work = Duration.zero}) {
+        clock = clock.add(const Duration(seconds: 10));
+        cpu += work;
+        g.check();
+      }
+
+      look();
+      there = false;
+      look();
+      there = true;
+      look();
+      there = false;
+      look();
+      look(work: kSuiteLoadWorkCpu);
+      look();
+      g.watch.addLine(_start(8, 0, 'runs'));
+      look();
+      look();
+      g.watch.addLine(_done(8, hidden: false));
+      g.watch.addLine(jsonEncode(<String, Object?>{'type': 'done'}));
+      look();
+      look();
+      expect(cuts, isEmpty);
     });
 
     test('加载已报错，其他用例都完成后才从完整的空闲窗口回收', () {
@@ -441,6 +533,69 @@ void main() {
       );
     });
 
+    // 2026-12-31：一条用例等一个没人给的回答，flutter 自己的 10 分钟上限到了才
+    // 失败，会话机器唯一的槽被它占着，后面排了 11 个作业。
+    test('加载完之后用例卡住：没有事件也不用 CPU 满上限就报出它，只报一次；'
+        '在用 CPU 的不算', () {
+      String event(Map<String, Object?> e) => jsonEncode(e);
+      final List<List<String>> hung = <List<String>>[];
+      final SuiteLoadGuard g = SuiteLoadGuard(
+        watch: watch(),
+        every: const Duration(days: 1),
+        onStall: cuts.add,
+        onHung: hung.add,
+        cpuTime: () => cpu,
+      );
+      addTearDown(g.stop);
+      void begin(int id, String name) => g.watch.addLine(
+        event(<String, Object?>{
+          'type': 'testStart',
+          'test': <String, Object?>{'id': id, 'suiteID': 0, 'name': name},
+        }),
+      );
+      g.watch.addLine(
+        event(<String, Object?>{
+          'type': 'suite',
+          'suite': <String, Object?>{'id': 0, 'path': 'test/a_test.dart'},
+        }),
+      );
+      begin(1, 'waits for an answer');
+      clock = clock.add(kTestHungLimit - const Duration(seconds: 10));
+      cpu += const Duration(seconds: 30);
+      g.check();
+      clock = clock.add(kTestHungLimit - const Duration(seconds: 1));
+      g.check();
+      expect(hung, isEmpty);
+      clock = clock.add(const Duration(seconds: 1));
+      g.check();
+      clock = clock.add(kTestHungLimit);
+      g.check();
+      expect(hung, <List<String>>[
+        <String>['test/a_test.dart: waits for an answer'],
+      ]);
+      expect(cuts, isEmpty, reason: '这不是加载停滞，不整个掐掉重跑');
+      expect(
+        testHungMessage(hung.single, kTestHungLimit, 1),
+        contains('4 min'),
+      );
+      g.watch.addLine(
+        event(<String, Object?>{
+          'type': 'testDone',
+          'testID': 1,
+          'result': 'error',
+        }),
+      );
+      expect(g.watch.reportedFailure, isTrue);
+      g.check();
+      clock = clock.add(kTestHungLimit);
+      g.check();
+      expect(hung, hasLength(1), reason: '没有用例在跑');
+      begin(2, 'too');
+      clock = clock.add(kTestHungLimit);
+      g.check();
+      expect(hung, hasLength(2));
+    });
+
     test('读不到 CPU（没有 job：别的宿主、CI）：不判', () {
       final SuiteLoadGuard none = guard();
       expect(none.watching, isFalse);
@@ -491,6 +646,36 @@ void main() {
     }
   });
 
+  test('真进程树里认得出 frontend_server，它没了也看得见', () async {
+    final Directory dir = Directory.systemTemp.createTempSync('compiler');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File fake = File('${dir.path}/frontend_server_aot.sh')
+      ..writeAsStringSync('sleep 60 & wait');
+    final Process root = await Process.start('bash', <String>[
+      '-c',
+      'bash ${fake.path} & echo \$!; sleep 60',
+    ]);
+    final int child = int.parse(
+      await root.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first,
+    );
+    addTearDown(() {
+      Process.killPid(child, ProcessSignal.sigkill);
+      root.kill(ProcessSignal.sigkill);
+    });
+    final CompilerWatch w = compilerWatchOf(root.pid)!;
+    expect(w.lost(idle: true), isFalse);
+    Process.killPid(child, ProcessSignal.sigkill);
+    while (File('/proc/$child/cmdline').existsSync() &&
+        File('/proc/$child/cmdline').readAsStringSync().isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(w.lost(idle: true), isFalse);
+    expect(w.lost(idle: true), isTrue);
+  }, testOn: 'linux');
+
   test('每个本机测试入口都接了加载停滞的监视，并把自己的 job 的 CPU 读数交给它', () {
     for (final String entry in <String>[
       'tool/heavy.dart',
@@ -508,6 +693,11 @@ void main() {
         reason: entry,
       );
       for (final Expression guard in guards) {
+        expect(
+          namedArgumentOf(guard, 'compiler')?.toSource(),
+          startsWith('compilerWatchOf('),
+          reason: '$entry 看不见编译进程被杀',
+        );
         final Expression cpu = namedArgumentOf(guard, 'cpuTime')!;
         expect(
           cpu.toSource(),
@@ -588,6 +778,97 @@ void main() {
             '这些文件自己杀进程：改用 killProcessTree 或经 StepProcesses 起步骤进程（$sanctioned）',
       );
     });
+
+    test('只收底下的 flutter_tester，别的进程不动', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('fushi_hung_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final String tester = '${dir.path}/flutter_tester';
+      File('/bin/sleep').copySync(tester);
+      Process.runSync('chmod', <String>['+x', tester]);
+      final Process other = await Process.start(tester, <String>['60']);
+      final Process p = await Process.start('sh', <String>[
+        '-c',
+        '"$tester" 60; echo "ended \$?"',
+      ]);
+      addTearDown(() {
+        other.kill(ProcessSignal.sigkill);
+        p.kill(ProcessSignal.sigkill);
+      });
+      while (descendantPids(p.pid, processTable()).isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(endTestersUnder(p.pid), 1);
+      expect(
+        await p.stdout.transform(utf8.decoder).join(),
+        contains('ended 143'),
+      );
+      expect(endTestersUnder(p.pid), 0);
+      expect(
+        processTable().any(((int, int) e) => e.$1 == other.pid),
+        isTrue,
+        reason: '别的运行的',
+      );
+    }, skip: Platform.isLinux ? false : '要一个能改名的 sleep');
+
+    test('真的 flutter test：收掉卡住那份的 flutter_tester，它按名字记失败，'
+        '后面的照跑', () async {
+      final String? flutter = Platform.environment['FLUTTER_ROOT'];
+      if (flutter == null) {
+        markTestSkipped('要由 flutter test 起');
+        return;
+      }
+      final Directory dir = Directory.systemTemp.createTempSync('fushi_hung_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      const String head =
+          "import 'dart:async';\n"
+          "import 'package:flutter_test/flutter_test.dart';\n";
+      final File hangs = File('${dir.path}/a_test.dart')
+        ..writeAsStringSync(
+          "${head}void main() => test('hangs', "
+          '() => Completer<void>().future, timeout: Timeout.none);\n',
+        );
+      final File next = File('${dir.path}/b_test.dart')
+        ..writeAsStringSync("${head}void main() => test('next', () {});\n");
+      final Process p = await Process.start(
+        '$flutter/bin/flutter${Platform.isWindows ? '.bat' : ''}',
+        <String>[
+          'test',
+          '--no-pub',
+          '--concurrency=1',
+          '--reporter=json',
+          hangs.path,
+          next.path,
+        ],
+        runInShell: Platform.isWindows,
+      );
+      addTearDown(() => killProcessTree(p.pid));
+      unawaited(p.stderr.drain<void>());
+      final SuiteLoadWatch seen = SuiteLoadWatch(hungLimit: Duration.zero);
+      final List<String> results = <String>[];
+      final Map<Object?, Object?> names = <Object?, Object?>{};
+      int ended = 0;
+      await for (final String line
+          in p.stdout.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (!line.startsWith('{')) continue;
+        seen.addLine(line);
+        final Map<String, Object?> e = jsonDecode(line) as Map<String, Object?>;
+        if (e['type'] == 'testStart') {
+          final Map<String, Object?> t = e['test']! as Map<String, Object?>;
+          names[t['id']] = t['name'];
+          if (t['name'] == 'hangs') {
+            expect(seen.hung().single, endsWith('a_test.dart: hangs'));
+            ended = endTestersUnder(p.pid);
+          }
+        }
+        if (e['type'] == 'testDone' && e['hidden'] != true) {
+          results.add('${names[e['testID']]} ${e['result']}');
+        }
+      }
+      expect(ended, 1);
+      expect(results, <String>['hangs error', 'next success']);
+      expect(await p.exitCode, isNot(0));
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('真的把整棵树收掉：外壳连同它起的子进程', () async {
       // 外壳起一个睡 60 秒的子进程；杀外壳的 pid，子进程也得没。

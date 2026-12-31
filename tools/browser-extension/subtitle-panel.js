@@ -1896,7 +1896,7 @@
       volume: Math.max(0, Math.min(100, Math.round(volume * 100))),
       controlRevision: remote.revision,
       site: typeof fushiSite === 'function' ? fushiSite() : 'other',
-      title: (typeof document !== 'undefined' && document.title) || '',
+      title: typeof fushiPageTitle === 'function' ? fushiPageTitle() : ((typeof document !== 'undefined' && document.title) || ''),
     };
   }
   function remoteState(includeCues) {
@@ -1993,7 +1993,7 @@
       ok: true,
       site: typeof fushiSite === 'function' ? fushiSite() : 'other',
       clip: clip,
-      title: (typeof document !== 'undefined' && document.title) || '',
+      title: typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '',
     };
     var kind = clip && clip.kind;
     if (kind !== 'youtube' && kind !== 'netflix' && typeof fushiCaptureVideoFrame === 'function') {
@@ -2137,7 +2137,7 @@
       if (msg.type === 'fushiSubtitleSidePanelMine') {
         var mineCue = msg.cue && typeof msg.cue === 'object' ? msg.cue : null;
         var result = typeof window.fushiMineFromSidePanel === 'function'
-          ? window.fushiMineFromSidePanel(msg.fields || {}, mineCue)
+          ? window.fushiMineFromSidePanel(msg.fields || {}, mineCue, msg.overwriteNote || null)
           : { ok: false, reason: 'no-queue' };
         // 入队是异步落盘（只在真写进 storage 后才 ok）：等结果再回，异步 sendResponse 要 return true。
         Promise.resolve(result).then(function (r) {

@@ -56,6 +56,7 @@ import '../test_flow/dist_plan.dart'
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import '../test_flow/step_processes.dart' show StepProcesses;
+import 'sched_cloud_box.dart' show kCloudNotSentExit, kCloudSending;
 import 'sched_batch_logs.dart';
 import 'sched_model.dart' show schedSlotLabel;
 import 'sched_exes.dart';
@@ -527,7 +528,7 @@ class _Slot {
   );
 }
 
-class SshSchedRemote implements SchedRemote {
+class SshSchedRemote implements SchedRemote, SchedPushes {
   SshSchedRemote(
     this.config, {
     required String slotScript,
@@ -538,11 +539,13 @@ class SshSchedRemote implements SchedRemote {
     SchedProcessKill? killTree,
     DateTime Function()? clock,
     Duration outputDrain = kSchedOutputDrain,
+    Duration pushStall = kDistPushStall,
     DistExitLine Function()? exitLine,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
        _batchLogs = batchLogs,
        _outputDrain = outputDrain,
+       _pushStall = pushStall,
        _exitLine = exitLine ?? DistExitLine.fresh,
        _startGiven = start,
        _endGiven = killTree,
@@ -561,12 +564,20 @@ class SshSchedRemote implements SchedRemote {
 
   final DistWorkerConfig config;
 
+  void Function({required bool stalled})? _onPushed;
+  @override
+  set onPushed(void Function({required bool stalled})? heard) =>
+      _onPushed = heard;
+
   /// Where each batch's ssh log and streams go (sched_batch_logs.dart),
   /// kept when it does not end clean; null: none are written.
   final SchedBatchLogs? _batchLogs;
 
   /// [kSchedOutputDrain]; tests shorten it.
   final Duration _outputDrain;
+
+  /// [kDistPushStall]; tests shorten it.
+  final Duration _pushStall;
 
   /// A new exit line for each step sent to a trusted worker (a fresh nonce,
   /// [DistExitLine.fresh]); tests fix it.
@@ -1370,7 +1381,7 @@ class SshSchedRemote implements SchedRemote {
         workingDirectory: snapshot.repoRoot,
         environment: <String, String>{'GIT_SSH_COMMAND': sshCommand},
         work: s.work,
-        stallAfter: kDistPushStall,
+        stallAfter: _pushStall,
         ceiling: kDistPrepareCeiling,
       );
     } on _Stopped {
@@ -1388,14 +1399,23 @@ class SshSchedRemote implements SchedRemote {
       '${distCollapseProgress('${r.stderr}')}',
     );
     if (r.exitCode != 0 && (s.work?.stopped ?? false)) throw const _Stopped();
+    // On its way to a cloud machine it had not got past the mailbox: the
+    // machine has no part in that.
+    final bool toMailbox = distLastProgressLine(
+      '${r.stderr}',
+    ).contains(kCloudSending);
     if (done.stalled || done.overran) {
+      _onPushed?.call(stalled: true);
       throw SchedRemoteFailure(
-        SchedRemoteFailureKind.unreachable,
+        toMailbox
+            ? SchedRemoteFailureKind.link
+            : SchedRemoteFailureKind.unreachable,
         'git push to ${_label(s)} stalled and was killed '
         '(${distLastProgressLine('${r.stderr}')})',
       );
     }
     if (r.exitCode == 0) {
+      _onPushed?.call(stalled: false);
       s
         ..have.add(snapshot.commit)
         ..confirmed = _clock();
@@ -1410,7 +1430,9 @@ class SshSchedRemote implements SchedRemote {
       );
     }
     throw SchedRemoteFailure(
-      SchedRemoteFailureKind.other,
+      r.exitCode == kCloudNotSentExit
+          ? SchedRemoteFailureKind.link
+          : SchedRemoteFailureKind.other,
       'git push to ${_label(s)} failed: ${_tail(err)}',
     );
   }

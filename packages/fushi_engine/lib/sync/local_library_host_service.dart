@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
@@ -161,7 +162,6 @@ import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show CollectionSectionResolution, collectionGroupKeysForPaths;
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
-import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
     show
         isMangaChapterDigest,
@@ -208,6 +208,14 @@ void _assertSafeName(String name) {
   }
 }
 
+/// 校验书名。书名是用户数据，可以含 `/` 与 `\`（`12/12 第一卷`）：它只用来查库，磁盘目录
+/// 取自行里的 `extractDir`。仍拒空名与 `..` 段。
+void _assertBookTitle(String title) {
+  if (title.isEmpty || hasParentSegment(title)) {
+    throw ArgumentError.value(title, 'title', 'unsafe book title');
+  }
+}
+
 /// [path] 指向的文件存在则原样返回，否则 null。async：host 跑在 app 主 isolate 上，路径可能落在网络盘
 /// （rclone / SMB 挂载）上，同步 existsSync 冷目录时会冻结整条 isolate（BUG-3756）。
 Future<String?> _existingFilePathAsync(String? path) async {
@@ -220,19 +228,24 @@ Future<String?> _existingFilePathAsync(String? path) async {
 }
 
 /// 库锁：在互斥里跑 [body]。
-typedef LibraryExclusiveRunner =
-    Future<void> Function(Future<void> Function() body);
+typedef LibraryExclusiveRunner = Future<void> Function(
+  Future<void> Function() body,
+);
 
 /// 把对端推来的书包（EPUB / 漫画包）导入书库，返回落地后的真实 bookKey。
 ///
 /// [title] 是对端请求里的原始书名（不含扩展名）；磁盘上的 [bookFile] 使用固定安全临时名，
 /// 不得从 [bookFile.path] 反推书名（Windows 上书名可含 `?` / `:` 等非法字符）。
-typedef LibraryBookImporter =
-    Future<String?> Function(File bookFile, {String? title});
+typedef LibraryBookImporter = Future<String?> Function(
+  File bookFile, {
+  String? title,
+});
 
 /// 把对端推来的 PDF 原件导入书库，返回落地后的 bookKey。
-typedef LibraryPdfBookImporter =
-    Future<String?> Function(File pdfFile, String title);
+typedef LibraryPdfBookImporter = Future<String?> Function(
+  File pdfFile,
+  String title,
+);
 
 /// 对端删书时清掉 DB 行以外、只有宿主知道放在哪的东西（override 书名与封面）。书的解压
 /// 目录、有声书 / 配对字幕书持久目录是那些行的受管文件，删行后由回收器删（BUG-5825），
@@ -242,23 +255,22 @@ typedef LibraryBookDiskCleanup = Future<void> Function(EpubBookRow row);
 /// 一本词典删掉之后，清它在 DB 行与资源目录以外、只有宿主知道放在哪的附属数据（app 的词典
 /// 脚本存储）。是「删词典」这件事本身的一部分：宿主本机删除与对端经互联删除调同一个实现，
 /// 不各写一份。覆盖导入 / 更新不是删除，不调它。
-typedef LibraryDictionaryDeletedCleanup =
-    Future<void> Function(String dictionaryName);
+typedef LibraryDictionaryDeletedCleanup = Future<void> Function(
+  String dictionaryName,
+);
 
 /// 推送方随书带来的显示名 → 本机 override（LWW），返回是否采纳。
-typedef LibraryOverrideTitleAdopter =
-    Future<bool> Function({
-      required String bookKey,
-      required String title,
-      required int updatedAt,
-    });
+typedef LibraryOverrideTitleAdopter = Future<bool> Function({
+  required String bookKey,
+  required String title,
+  required int updatedAt,
+});
 
 /// 给上传的视频抽一张封面，返回封面路径（抽不出来回 null）。
-typedef LibraryVideoCoverExtractor =
-    Future<String?> Function({
-      required String videoPath,
-      required String bookUid,
-    });
+typedef LibraryVideoCoverExtractor = Future<String?> Function({
+  required String videoPath,
+  required String bookUid,
+});
 
 /// 取本机的视频刮削控制器（此刻没有回 null：app 里它归 UI 层持有并按偏好重建）。
 typedef LibraryScrapeControllerResolver =
@@ -1105,9 +1117,8 @@ mixin _LocalLibraryHostShared on _LibraryHostModule {
     ))
       // 种类看身份绑定（正文书的配音），两表齐备看行级 [AudiobookIdentityRows.exists]
       // （正文书绑定 = 有 audiobooks 行）+ 配对行。
-      if (rows.identity.binding case BookTextBinding(
-        :final String bookKey,
-      ) when rows.exists && rows.srtBook != null)
+      if (rows.identity.binding case BookTextBinding(:final String bookKey)
+          when rows.exists && rows.srtBook != null)
         bookKey,
   };
 

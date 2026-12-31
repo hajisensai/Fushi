@@ -67,6 +67,17 @@ void main() {
     );
   });
 
+  test('job 级跳过的名单与 ALLOWED_AUTHORS 是同一份', () {
+    final String yaml = _workflowFile().readAsStringSync();
+    expect(
+      RegExp(
+        r"!contains\(fromJSON\('\[(.*?)\]'\), github\.event\.pull_request\.user\.login\)",
+      ).firstMatch(yaml)?.group(1),
+      parseMergeAllowlist(yaml)!.map((String a) => '"$a"').join(','),
+      reason: '多一个人 = 他的 PR 不再显示红；少一个只是多占一台机器',
+    );
+  });
+
   test('唯一的例外通道是 merge-approved 标签', () {
     final String yaml = _workflowFile().readAsStringSync();
 

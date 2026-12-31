@@ -5,7 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/dictionary_install.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as path;

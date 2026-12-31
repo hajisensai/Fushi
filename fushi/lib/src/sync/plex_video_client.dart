@@ -943,6 +943,11 @@ class PlexVideoClient
     );
     final Map<int, int> ordinals = containerSubtitleOrdinals(part.streams);
     PlexStream? external;
+    // 服务器默认：替账号选中的那条；没选中任何字幕才看文件自带的默认标记。
+    final bool anySelected = part.streams.any(
+      (PlexStream s) => s.isSubtitle && s.selected,
+    );
+    bool serverDefault(PlexStream s) => anySelected ? s.selected : s.isDefault;
     final List<RemoteVideoEmbeddedSubtitleTrack> tracks =
         <RemoteVideoEmbeddedSubtitleTrack>[];
     for (final PlexStream s in part.streams) {
@@ -959,6 +964,7 @@ class PlexVideoClient
           fileName: _subtitleFileName(item, s),
           containerTrackOrdinal: ordinals[s.id],
           isExternalFile: s.isExternal,
+          isDefault: serverDefault(s),
         ),
       );
     }
@@ -968,9 +974,40 @@ class PlexVideoClient
       subtitleFileName: external == null
           ? null
           : _subtitleFileName(item, external),
+      fallbackSubtitleTrack: tracks
+          .where(
+            (RemoteVideoEmbeddedSubtitleTrack t) =>
+                t.streamIndex == external?.id,
+          )
+          .firstOrNull,
       miningVideoHasAudio: true,
       embeddedSubtitleTracks: tracks,
+      defaultAudioLanguage: defaultAudioLanguageForPart(part),
     );
+  }
+
+  /// **纯函数**：提取分片里当前选中 / 首条有语言标签的音轨语言（`streamType == 2`）。
+  @visibleForTesting
+  static String? defaultAudioLanguageForPart(PlexPart part) {
+    String? validLang(PlexStream s) {
+      for (final String? raw in <String?>[s.languageCode, s.language]) {
+        final String lang = (raw ?? '').trim();
+        if (lang.isNotEmpty && lang.toLowerCase() != 'und') return lang;
+      }
+      return null;
+    }
+
+    for (final PlexStream s in part.streams) {
+      if (s.streamType != 2 || !s.selected) continue;
+      final String? lang = validLang(s);
+      if (lang != null) return lang;
+    }
+    for (final PlexStream s in part.streams) {
+      if (s.streamType != 2) continue;
+      final String? lang = validLang(s);
+      if (lang != null) return lang;
+    }
+    return null;
   }
 
   @override

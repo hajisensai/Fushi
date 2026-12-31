@@ -71,6 +71,7 @@ import '../test_flow/dist_plan.dart'
         kDistAppPackage,
         kDistCoverageProcessCost,
         kDistRestartManager;
+import '../test_flow/suite_load_stall.dart' show kLocalRunLosses;
 import '../test_flow/bounded_log.dart';
 import '../test_flow/dist_fault_ledger.dart';
 import '../test_flow/heavy_budget.dart';
@@ -81,11 +82,12 @@ import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
-    show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
+    show heavyBudgetMb, heavySlotCount, processTreesMb, readMemorySnapshot;
 import 'sched_claude_accounts.dart' show SchedClaudeAccounts;
 import 'sched_cloud_standing.dart';
 import 'sched_compile.dart';
 import 'sched_exes.dart';
+import 'sched_health.dart';
 import 'sched_peaks.dart';
 import 'sched_checkout_records.dart' show schedCheckoutPrepareMs;
 import 'sched_jobserver.dart' show SchedJobserverFn, schedClearJobservers;
@@ -108,6 +110,7 @@ import 'sched_remote_cloud.dart'
         CloudSchedRemote,
         SchedWakeable,
         createCloudRemotes,
+        schedCloudWhereToLook,
         schedAssistRuns,
         schedCloudConfigPath,
         schedCloudCounts,
@@ -208,6 +211,10 @@ const Duration kSchedNeverReadyRest = Duration(minutes: 10);
 
 /// A node that failed to prepare a prepare key is skipped for it this long.
 const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
+
+/// On how many machines a snapshot must fail to get ready, and on none
+/// succeed, before that is taken for the snapshot's own fault.
+const int kSchedUnreadyMost = 3;
 
 /// How many prepare keys a daemon remembers where it saw prepared
 /// (SchedDaemon._preparedOn): a key per develop merge and branch in flight.
@@ -564,8 +571,36 @@ class _Job {
   }
 
   final Set<String> tasks = <String>{};
+
+  /// The suites that were given to a node, whatever came of it.
+  final Set<(String node, String path)> given = <(String, String)>{};
+
+  /// How long it was last said to wait, and when that was.
+  ({int ms, int atUs})? told;
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
+
+  /// Why, as the job reads it (SchedJob.avoidWhy).
+  final Map<String, Map<int, String>> avoidWhy = <String, Map<int, String>>{};
+
+  /// [units] do not go to [node] (again): [why]. The first reason stands.
+  void avoidOn(String node, Iterable<int> units, String why) {
+    final Set<int> ids = avoid[node] ??= <int>{};
+    final Map<int, String> said = avoidWhy[node] ??= <int, String>{};
+    for (final int id in units) {
+      if (ids.add(id)) said[id] = why;
+    }
+  }
+
+  /// Unit id -> the nodes where a batch of it came to nothing, whatever the
+  /// reason was.
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
+
+  /// Unit id -> the nodes where a batch of it began its tests and ended without
+  /// a result, and how it did.
+  final Map<int, Map<String, String>> cutShort = <int, Map<String, String>>{};
+
+  /// The nodes that could not get its snapshot ready.
+  final Map<String, String> unready = <String, String>{};
 
   /// Units moved off a node that lacked what they need
   /// (SchedRemoteFailureKind.lacks): their next red is the verdict, whatever
@@ -636,7 +671,7 @@ class _Task {
     required this.memKey,
     this.copyPrepareMs,
     this.slotLock,
-  });
+  }) : firstEstMs = estMs;
 
   final String id;
   final String job;
@@ -646,6 +681,9 @@ class _Task {
   final int memMb;
   int startedUs;
   int estMs;
+
+  /// [estMs] as it began.
+  final int firstEstMs;
   final bool light;
   final SchedWorktree? worktreeExclusive;
   String? duplicateOf;
@@ -990,6 +1028,13 @@ class SchedSlotHolder {
   }
 }
 
+/// Memory of this machine, in MB: free, and held by the processes asked about.
+typedef SchedMemory = ({int freeMb, int heldMb});
+typedef SchedMemoryProbe = SchedMemory? Function(Set<int> holders);
+
+/// What has to stay free beside all that is booked.
+const int kSchedMemoryFloorMb = 512;
+
 class _Foreign {
   const _Foreign(this.slot, this.mb, this.label, this.pid);
   final int slot;
@@ -1012,6 +1057,7 @@ class SchedDaemon {
     int? localSlots,
     int? localBudgetMb,
     bool budgetUnlimited = false,
+    SchedMemoryProbe? memoryProbe,
     int? compileThreads,
     SchedJobserverFn? jobserver,
     this.compat = true,
@@ -1028,6 +1074,8 @@ class SchedDaemon {
     this.quarantineFor = kSchedQuarantineFor,
     this.stalledFor = kSchedStalledFor,
     this.congestedFor = kSchedCongestedFor,
+    this.healthEvery = kSchedHealthEvery,
+    SchedHealthSend? healthSend,
     this.grantTaken = kSchedGrantTaken,
     this.onLog,
     String? Function()? stepProcessesWhy,
@@ -1061,6 +1109,7 @@ class SchedDaemon {
        ),
        // Only a real daemon (its resources loaded) goes to the network for
        // develop's worker scripts; one with injected remotes is told how.
+       _healthSendOf = healthSend,
        officialScripts =
            officialScripts ??
            (resources == null
@@ -1077,6 +1126,14 @@ class SchedDaemon {
     budgetMb = budgetUnlimited
         ? null
         : localBudgetMb ?? heavyBudgetMb(memory, env);
+    // A budget somebody set is theirs to answer for.
+    _memoryProbe =
+        memoryProbe ??
+        (budgetUnlimited ||
+                localBudgetMb != null ||
+                (env['FUSHI_HEAVY_BUDGET_MB'] ?? '').isNotEmpty
+            ? null
+            : _readMemory);
     _compile = SchedCompilePool(
       threads: compileThreads ?? Platform.numberOfProcessors,
       heavyDir: this.heavyDir,
@@ -1086,6 +1143,56 @@ class SchedDaemon {
       log: _log,
     );
   }
+
+  /// The memory that is free on this machine and what its heavy runs hold of
+  /// the rest; null: not looked at.
+  late final SchedMemoryProbe? _memoryProbe;
+
+  static SchedMemory? _readMemory(Set<int> holders) {
+    final int? free = readMemorySnapshot()?.availPhysMb;
+    final int? held = free == null ? null : processTreesMb(holders);
+    return held == null ? null : (freeMb: free!, heldMb: held);
+  }
+
+  /// What of [budgetMb] everything else on this machine has taken: the budget
+  /// is a share of its RAM, for a machine that has the rest to itself. It is
+  /// booked like another scheduler's run. 2026-12-31: 24 waiting clients held
+  /// 6 of 13.4 GB, the budget said 12 were there, and the kernel ended the
+  /// compiler of the run that was let in on them, five times.
+  int _othersMb = 0;
+
+  void _lookAtMemory() {
+    final int? budget = budgetMb;
+    final SchedMemoryProbe? probe = _memoryProbe;
+    if (budget == null || probe == null) return;
+    if (_jobs.isEmpty && _othersMb == 0) return;
+    final SchedMemory? m = probe(<int>{
+      for (final _Task t in _tasks.values)
+        if (t.local) ?_jobs[t.job]?.session.pid,
+      for (final _Foreign f in _foreign) f.pid,
+    });
+    if (m == null) return;
+    // In steps: a few MB more or less are no news.
+    final int others =
+        math.max(0, budget - (m.freeMb + m.heldMb - kSchedMemoryFloorMb)) ~/
+        256 *
+        256;
+    if (others == _othersMb) return;
+    final bool more = others < _othersMb;
+    _othersMb = others;
+    if (_jobs.values.any((_Job j) => j.localAllowed && j.pending.isNotEmpty)) {
+      _event(
+        'memory',
+        '$others of $budget MB taken by what is no scheduled run '
+            '(${m.freeMb} free, ${m.heldMb} in runs)',
+      );
+    }
+    if (more) _kick();
+  }
+
+  /// One line of daemon.log for whoever looks for trouble there: `event <kind>
+  /// <what>`.
+  void _event(String kind, String what) => _log('event $kind $what');
 
   /// This machine's compiler threads, for all that compiles here.
   late final SchedCompilePool _compile;
@@ -1588,6 +1695,10 @@ class SchedDaemon {
   final Duration stalledFor;
   final Duration congestedFor;
 
+  /// [kSchedHealthEvery]; tests shorten it.
+  final Duration healthEvery;
+  final SchedHealthSend? _healthSendOf;
+
   /// [kSchedGrantTaken]; tests shorten it.
   final Duration grantTaken;
 
@@ -1770,6 +1881,7 @@ class SchedDaemon {
     final String? fromEnv = env['FUSHI_DIST_CONFIG'];
     if (fromEnv != null && fromEnv.isNotEmpty) _useConfig(fromEnv);
     _scanForeign();
+    _guard('health', _openHealth);
     _tick = Timer.periodic(scanEvery, (_) => _guard('tick', _onTick));
   }
 
@@ -2021,6 +2133,7 @@ class SchedDaemon {
     try {
       body();
     } on Object catch (e, st) {
+      _health?.error();
       _log('$what failed: $e\n$st');
     }
   }
@@ -2736,6 +2849,7 @@ class SchedDaemon {
   /// failed in it holds none back ([_missed]).
   void _wantNodes() {
     _lookAtClouds(refreshOutages: true);
+    _sayLate();
     if (!drivesRemotes ||
         !_remotes.values.any((_RemoteNode n) => n.remote is SchedWakeable)) {
       return;
@@ -2791,6 +2905,13 @@ class SchedDaemon {
         if (!_stopped) _lookAtClouds(refreshOutages: true);
       },
     );
+    // How many more of each may be asked for at once, where some did not come
+    // or are over the usual time. The rest are tried one by one, like those
+    // that did not.
+    final Map<SchedCloudProvider, int> room = <SchedCloudProvider, int>{
+      for (final SchedCloudProvider p in SchedCloudProvider.values)
+        p: ?_roomToAsk(p),
+    };
     for (final SchedNode node in world.nodes) {
       final _RemoteNode? n = _remotes[node.name];
       if (n == null || n.leaving != null || node.healthy) continue;
@@ -2799,10 +2920,12 @@ class SchedDaemon {
         final bool isOut = out.contains(p);
         if (w.arriving != null || !w.askable) {
           continue;
-        } else if (p != null && (isOut || _missed(p, w) != null)) {
+        } else if (p != null &&
+            (isOut || _missed(p, w) != null || (room[p] ?? 1) <= 0)) {
           (again[p] ??= <(SchedNode, SchedWakeable)>[]).add((node, w));
         } else {
           (away[p] ??= <(SchedNode, SchedWakeable)>[]).add((node, w));
+          if (p != null && room.containsKey(p)) room[p] = room[p]! - 1;
         }
       }
     }
@@ -2882,7 +3005,9 @@ class SchedDaemon {
         )) {
           continue;
         }
-        if (p != null && _missed(p, w) != null) _trying[p] = node.name;
+        if (p != null && (again[p]?.contains((node, w)) ?? false)) {
+          _trying[p] = node.name;
+        }
         want(node, w);
         // Null: it has not come when asked before, and is left alone for now.
         // Else the others count on it, and this machine may leave work to it.
@@ -2895,6 +3020,58 @@ class SchedDaemon {
   /// come: until that is settled, no other is.
   final Map<SchedCloudProvider, String> _trying =
       <SchedCloudProvider, String>{};
+
+  /// How many more of [p]'s machines may be asked for at once; null: as many as
+  /// the work is worth.
+  int? _roomToAsk(SchedCloudProvider p) {
+    final List<SchedWakeable> all = <SchedWakeable>[
+      for (final (_, SchedWakeable w) in _cloudNodes(p)) w,
+    ];
+    final int there = all.where((SchedWakeable w) => w.there).length;
+    final List<Duration> coming = <Duration>[
+      for (final SchedWakeable w in all)
+        if (!w.there) ?w.arriving,
+    ];
+    final SchedCloudCeiling? top = _clouds.letIn(
+      p,
+      there: there,
+      missed: <SchedCloudMissed>[
+        for (final SchedWakeable w in all) ?_missed(p, w),
+      ],
+    );
+    // Some are over the usual time: not late yet, but no reason to ask for
+    // more of them all at once.
+    if (coming.where((Duration d) => d == Duration.zero).length >=
+        kSchedCloudNoShows) {
+      return 0;
+    }
+    return top == null ? null : top.most - there - coming.length;
+  }
+
+  /// Those said to be late: the node, and when it was asked for.
+  final Map<String, int> _saidLate = <String, int>{};
+
+  /// Says once of each that did not come which session was to be it: why it did
+  /// not start, only that session's page tells.
+  void _sayLate() {
+    for (final _RemoteNode n in _remotes.values) {
+      if (n.remote case final CloudSchedRemote c) {
+        final SchedCloudMissed? m = c.missed;
+        if (m == null ||
+            m.kind != SchedCloudMiss.passes ||
+            _saidLate[n.name] == m.atMs) {
+          continue;
+        }
+        _saidLate[n.name] = m.atMs;
+        if (_nowMs - m.atMs > kSchedCloudNoShowKept.inMilliseconds) continue;
+        _log(
+          '${n.name}: ${m.why} within '
+          '${Duration(milliseconds: _nowMs - m.atMs).inMinutes} min; '
+          '${schedCloudWhereToLook(c.session)}',
+        );
+      }
+    }
+  }
 
   /// What of [w]'s, a machine of [p], still counts against asking for it.
   SchedCloudMissed? _missed(SchedCloudProvider p, SchedWakeable w) =>
@@ -2947,6 +3124,9 @@ class SchedDaemon {
     _jobs[j.key] = j;
     _workCame = true;
     s.jobs.add(j.key);
+    // With nothing here it was not looked at, and the round this one starts in
+    // comes before the next scan.
+    if (j.localAllowed) _lookAtMemory();
     final Duration? waitMax = j.waitMax;
     if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
     _log(
@@ -3085,6 +3265,10 @@ class SchedDaemon {
     if (infra != null) {
       // No verdict: never a reason to stop another copy of the units.
       _log('${j.key} local ${t.id} came to no verdict: $infra');
+      if (kLocalRunLosses.where(infra.startsWith).firstOrNull
+          case final String kind) {
+        _event(kind.replaceAll(' ', '-'), '${j.key} ${t.id}: $infra');
+      }
       if (!_handOverToCopy(j, t)) {
         // No other copy runs: the client decides (it gives the units
         // back with more(), or takes this as the end).
@@ -3144,6 +3328,7 @@ class SchedDaemon {
       j.unresolved.add(u.id);
       j.ran(<int>[u.id]);
       j.infraNodes.remove(u.id);
+      j.cutShort.remove(u.id);
       j.movedForLack.remove(u.id);
     }
     if (j.quick case final SchedQuickClaim claim) {
@@ -3157,7 +3342,17 @@ class SchedDaemon {
     if (avoid is Map) {
       for (final MapEntry<Object?, Object?> e in avoid.entries) {
         final int? id = int.tryParse('${e.key}');
-        if (id != null) (j.avoid['${e.value}'] ??= <int>{}).add(id);
+        if (id == null) continue;
+        final String node = '${e.value}';
+        final String? path = j.units[id]?.path;
+        // A delegated job may have run elsewhere, which only its own
+        // scheduler knows.
+        if (path != null &&
+            !j.session.delegated &&
+            !j.given.contains((node, path))) {
+          _health?.phantom(node);
+        }
+        j.avoidOn(node, <int>[id], 'red or cut short there');
       }
     }
     j.doneSent = false;
@@ -3339,6 +3534,17 @@ class SchedDaemon {
     if (t.local) _localEndedUs = _nowUs;
     final int tookMs = (_nowUs - t.startedUs) ~/ 1000;
     _jobs[t.job]?.tookMs += tookMs;
+    if (_jobs[t.job]?.isLease == false &&
+        infra == null &&
+        exitCode != null &&
+        !busy &&
+        !t.killed) {
+      _health?.ended(
+        schedMeasuredAs(t.node),
+        estMs: t.firstEstMs,
+        tookMs: tookMs,
+      );
+    }
     if (t.kind == SchedJobKind.analyze && infra == null && !busy && !t.killed) {
       (_analyzeRuns[t.memKey] ??= <int>[]).add(tookMs);
     }
@@ -3516,6 +3722,7 @@ class SchedDaemon {
     try {
       _roundBody();
     } on Object catch (e, st) {
+      _health?.error();
       _log('placement round failed: $e\n$st');
       for (final _Job j in _jobs.values.toList()) {
         if (j.ended || j.doneSent || j.pending.isEmpty) continue;
@@ -3688,7 +3895,10 @@ class SchedDaemon {
     guestMost: heavyGuestMost(Platform.numberOfProcessors),
     compileThreads: _compile.threads,
     compileOthers: _compile.others,
-    foreignBookedMb: _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb),
+    foreignBookedMb: _foreign.fold<int>(
+      _othersMb,
+      (int s, _Foreign f) => s + f.mb,
+    ),
     foreignSlots: <int>{
       for (final _Foreign f in _foreign)
         if (f.slot < slots) f.slot,
@@ -4097,6 +4307,7 @@ class SchedDaemon {
             for (final MapEntry<String, Set<int>> e in j.avoid.entries)
               e.key: Set<int>.of(e.value),
           },
+      avoidWhy: j.avoidWhy,
       memMb: _beyondParentMb(j),
       capMb: j.localCapMb,
       memMeasured: j.memMeasured || _parentOf(j) != null,
@@ -4415,7 +4626,7 @@ class SchedDaemon {
     if (!local && j.snapshot!.guest && !_mayUploadGuest(j, remote!)) {
       if (j.remoteAllowed) {
         // Tool availability is specific to this node, unlike consent.
-        (j.avoid[p.node] ??= <int>{}).addAll(p.units);
+        j.avoidOn(p.node, p.units, 'it lacks the tools');
         _workCame = true;
       }
       _kick();
@@ -4537,6 +4748,9 @@ class SchedDaemon {
       _loads.remove(kSchedLocalNode);
     }
     _tasks[t.id] = t;
+    j.given.addAll(<(String, String)>[
+      for (final SchedUnit u in _unitsOf(j, units)) (t.node, u.path),
+    ]);
     if (p.ahead) _wentAhead.add(t);
     j.tasks.add(t.id);
     j.blockedSinceUs = null;
@@ -4783,6 +4997,7 @@ class SchedDaemon {
   void _scanForeign() {
     if (_stopped) return;
     _setForeign(_underAdmission(_readForeign));
+    _lookAtMemory();
     _scanRemoteClaims();
   }
 
@@ -5013,6 +5228,7 @@ class SchedDaemon {
     final Duration waited = Duration(microseconds: now - j.requestedUs);
     if (givingUp.containsKey(j.key)) {
       final Duration? etaLeft = givingUp[j.key];
+      if (etaLeft != null && _awaited(j)) _health?.predicted(etaLeft);
       _log(
         etaLeft == null
             ? '${j.key} not admitted after ${waited.inSeconds} s'
@@ -5023,9 +5239,11 @@ class SchedDaemon {
     }
     if (changed) {
       j.lastQueuedKey = key;
+      final int? etaMs = _etaOf(world, j.key, extras: extras)?.inMilliseconds;
+      j.told = etaMs == null ? null : (ms: etaMs, atUs: now);
       _send(j, 'queued', <String, Object?>{
         'ahead': position,
-        'etaMs': _etaOf(world, j.key, extras: extras)?.inMilliseconds,
+        'etaMs': etaMs,
         'why': why,
       });
     }
@@ -5273,6 +5491,10 @@ class SchedDaemon {
     if (work is SchedGuestWork) n.guestWarm.remove(work.repo);
     final SchedRemoteResult r;
     String? lastEvent;
+    // `flutter test` says its first event before it compiles anything.
+    bool began() =>
+        lastEvent != null ||
+        (j.kind != SchedJobKind.test && j.kind != SchedJobKind.itest);
     int? loadMs;
     final SchedNodeFaultScan faults = SchedNodeFaultScan(n.remote.platform);
     try {
@@ -5310,7 +5532,13 @@ class SchedDaemon {
       j.ran(t.units);
       _guard(
         'remote failure',
-        () => _remoteFailed(t, n, SchedRemoteFailureKind.other, '$e'),
+        () => _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.other,
+          '$e',
+          began: began(),
+        ),
       );
       return;
     }
@@ -5398,7 +5626,14 @@ class SchedDaemon {
       }
       if (r.memRoomMb case final int roomMb) _roomSeen(n, t, roomMb);
       if (infra != null) {
-        _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
+        _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.other,
+          infra,
+          peakMb: peak,
+          began: began(),
+        );
         return;
       }
       if (over != null) {
@@ -5415,6 +5650,7 @@ class SchedDaemon {
           '${over.seenMb} MB > ${over.capMb} MB',
           peakMb: sample,
           overCapMb: over.capMb,
+          began: true,
         );
         return;
       }
@@ -5433,6 +5669,7 @@ class SchedDaemon {
                     'it ran (exit ${r.exitCode}'
                     '${peak == null ? '' : ', peak $peak MB'})',
           peakMb: peak,
+          began: true,
         );
         return;
       }
@@ -5454,6 +5691,7 @@ class SchedDaemon {
           'the node lacks ${_capsText(faults.lacks)}, which its tests need: '
           '${faults.said}',
           peakMb: peak,
+          began: true,
         );
         return;
       }
@@ -5611,8 +5849,10 @@ class SchedDaemon {
     int? peakMb,
     int? overCapMb,
     DistMemShort? memShort,
+    bool began = false,
   }) {
     _log('${schedSlotLabel(n.name, t.slot)} ${t.id} ${kind.name}: $message');
+    final String said = _oneLine('${kind.name}: $message');
     // A failed prepare is the snapshot's -- its dependencies, its build
     // files -- unless its prepare key is known to prepare elsewhere (another
     // node, or this machine): only then does it say the node cannot. The
@@ -5638,6 +5878,7 @@ class SchedDaemon {
           SchedRemoteFailureKind.busy ||
           SchedRemoteFailureKind.taken ||
           SchedRemoteFailureKind.leftovers ||
+          SchedRemoteFailureKind.link ||
           SchedRemoteFailureKind.gone ||
           SchedRemoteFailureKind.lacks ||
           SchedRemoteFailureKind.memory => false,
@@ -5664,6 +5905,7 @@ class SchedDaemon {
           kind == SchedRemoteFailureKind.busy ||
           kind == SchedRemoteFailureKind.taken ||
           kind == SchedRemoteFailureKind.leftovers ||
+          kind == SchedRemoteFailureKind.link ||
           kind == SchedRemoteFailureKind.gone ||
           kind == SchedRemoteFailureKind.memory,
     );
@@ -5677,7 +5919,9 @@ class SchedDaemon {
     switch (kind) {
       // Leftovers that could not be ended hold the slot like another run:
       // that slot rests, the node's other slots and the units go on.
-      case SchedRemoteFailureKind.busy || SchedRemoteFailureKind.leftovers:
+      case SchedRemoteFailureKind.busy ||
+          SchedRemoteFailureKind.leftovers ||
+          SchedRemoteFailureKind.link:
         final int streak = n.busyStreak[t.slot] =
             (n.busyStreak[t.slot] ?? 0) + 1;
         n.busyUntilUs[t.slot] =
@@ -5769,12 +6013,12 @@ class SchedDaemon {
         );
       case SchedRemoteFailureKind.machine:
         // Quarantined at once (_noteNodeHealth above).
-        (j.avoid[n.name] ??= <int>{}).addAll(t.units);
+        j.avoidOn(n.name, t.units, 'not run there: $said');
       case SchedRemoteFailureKind.noEvents:
         // Ran none of them: they go elsewhere; the node is quarantined once
         // this happens kSchedNoEventsQuarantineAfter times in a row
         // (_noteNodeHealth above, BUG-6029).
-        (j.avoid[n.name] ??= <int>{}).addAll(t.units);
+        j.avoidOn(n.name, t.units, 'not run there: $said');
       case SchedRemoteFailureKind.prepare:
         final String? key = j.prepareKey;
         if (key != null) {
@@ -5783,11 +6027,26 @@ class SchedDaemon {
               ..removeWhere((String _, int until) => until <= now)
               ..[key] = now + kSchedCannotPrepareFor.inMicroseconds;
           });
+          j.unready[n.name] = said;
+          if (!preparedElsewhere && j.unready.length >= kSchedUnreadyMost) {
+            // The snapshot's own fault by now: no more machines are kept busy,
+            // or called, to find it out again.
+            final String why =
+                'not run anywhere: its snapshot could not be got ready on '
+                '${j.unready.keys.join(', ')}, last $said';
+            for (final String r in _remotes.keys) {
+              j.avoidOn(r, j.units.keys, why);
+            }
+          }
         } else {
-          (j.avoid[n.name] ??= <int>{}).addAll(t.units);
+          j.avoidOn(n.name, t.units, 'not run there: $said');
         }
       case SchedRemoteFailureKind.lacks || SchedRemoteFailureKind.other:
-        (j.avoid[n.name] ??= <int>{}).addAll(t.units);
+        j.avoidOn(
+          n.name,
+          t.units,
+          '${began ? 'cut short' : 'not run'} there: $said',
+        );
     }
     // Busy and a memory refusal are not failures of the units: someone
     // else holds the slot, or the machine's memory, for now. A batch the
@@ -5799,6 +6058,7 @@ class SchedDaemon {
         kind == SchedRemoteFailureKind.busy ||
         kind == SchedRemoteFailureKind.taken ||
         kind == SchedRemoteFailureKind.leftovers ||
+        kind == SchedRemoteFailureKind.link ||
         kind == SchedRemoteFailureKind.gone ||
         (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
@@ -5808,13 +6068,24 @@ class SchedDaemon {
         // keeps coming back and failing cannot keep a unit forever.
         // Busy is not a failure of the unit (another run holds the slot).
         if (!(j.infraNodes[id] ??= <String>{}).add(n.name)) {
-          (j.avoid[n.name] ??= <int>{}).add(id);
+          j.avoidOn(n.name, <int>[
+            id,
+          ], '${began ? 'cut short' : 'not run'} there twice: $said');
         }
-        if (j.infraNodes[id]!.length >= 2) {
-          // Failed on two different nodes: only this machine is left for
-          // it (when its job allows; schedUnitOutlet decides).
+        // What never began says nothing of the unit, however many machines
+        // there were it did not begin on: another may run it. 2026-12-31 two
+        // machines that could not even start a batch kept its suites off all
+        // the others, "failed it there" (130 suites, none had run).
+        if (!began) continue;
+        final Map<String, String> cut = j.cutShort[id] ??= <String, String>{};
+        cut[n.name] = said;
+        if (cut.length >= 2) {
+          // It may be what ends the machines it runs on: only this one is left
+          // for it (when its job allows; schedUnitOutlet decides).
+          final String why =
+              'not run there: cut short on ${<String>[for (final MapEntry<String, String> e in cut.entries) '${e.key} (${e.value})'].join(' and ')}';
           for (final String r in _remotes.keys) {
-            (j.avoid[r] ??= <int>{}).add(id);
+            j.avoidOn(r, <int>[id], why);
           }
         }
       }
@@ -5844,6 +6115,11 @@ class SchedDaemon {
       });
     }
     _kick();
+  }
+
+  static String _oneLine(String s) {
+    final String line = s.split('\n').first.trim();
+    return line.length <= 160 ? line : '${line.substring(0, 160)}...';
   }
 
   /// Who a trial claim or an infra failure comes from, across the
@@ -6166,6 +6442,10 @@ class SchedDaemon {
 
   _RemoteNode _makeRemote(SchedRemoteEntry entry) {
     final SchedRemote r = entry.make();
+    if (r case final SchedPushes p) {
+      p.onPushed = ({required bool stalled}) =>
+          _health?.pushed(schedMeasuredAs(r.name), stalled: stalled);
+    }
     return _RemoteNode(
       r,
       SchedRemoteNodeStore(
@@ -6441,6 +6721,7 @@ class SchedDaemon {
     _scanForeign();
     _endDeaf(now);
     _syncNodes();
+    _lookAtHealth();
     final String? path = _configPath;
     if (path != null) {
       try {
@@ -6510,6 +6791,208 @@ class SchedDaemon {
     if (_retiredDone) unawaited(_shutdown('retired'));
   }
 
+  // ------------------------------------------------------------------ health
+
+  /// Of the machine's released scheduler only: a private one is code somebody
+  /// works on, and the shared one has the machines and everybody's work.
+  /// Null too once it has handed over.
+  SchedHealth? _health;
+  late final SchedHealthFile _healthFile = SchedHealthFile(
+    stateDir,
+    environment: launchEnv,
+    generation: kSchedGeneration,
+  );
+  late final SchedHealthSend? _healthSend =
+      _healthSendOf ?? schedHealthSend(launchEnv, stateDir: stateDir);
+  int _healthUs = 0;
+  bool _healthSaid = false;
+
+  /// Something is to be sent; from when on, when it last was, and how often it
+  /// did not work since.
+  bool _healthDue = false;
+  bool _healthSending = false;
+  int _healthSendUs = 0;
+  int _healthToldUs = 0;
+  int _healthTries = 0;
+
+  void _openHealth() {
+    if (!released) return;
+    final SchedHealth h = _healthFile.open(_nowMs);
+    _healthDue = h.episodes.isNotEmpty;
+    _health = h;
+    _keepHealth();
+  }
+
+  /// Never in the way of the work: whatever goes wrong in here is a line in
+  /// the log, once.
+  void _lookAtHealth() {
+    final SchedHealth? h = _health;
+    final int now = _nowUs;
+    if (h == null || now - _healthUs < healthEvery.inMicroseconds) return;
+    _healthUs = now;
+    try {
+      if (h.tick(_nowMs, _healthSight(now))) {
+        _healthDue = true;
+        _healthTries = 0;
+        _healthSendUs = 0;
+      } else if (now - _healthToldUs >
+              const Duration(hours: 1).inMicroseconds &&
+          h.episodes.any((SchedHealthEpisode e) => e.endedMs == null)) {
+        // That it still is so: one that is heard of no more counts as over.
+        _healthDue = true;
+      }
+    } on Object catch (e, st) {
+      if (!_healthSaid) _log('health: $e\n$st');
+      _healthSaid = true;
+    }
+    _keepHealth();
+    _sendHealth(now);
+  }
+
+  void _keepHealth({String? stopped}) {
+    try {
+      _healthFile.write(_health!, _nowMs, stopped: stopped);
+    } on Object catch (e) {
+      if (!_healthSaid) _log('health.json: $e');
+      _healthSaid = true;
+    }
+  }
+
+  void _closeHealth(String why) {
+    if (_health == null) return;
+    _keepHealth(stopped: why);
+    _health = null;
+  }
+
+  void _sendHealth(int now) {
+    final SchedHealthSend? send = _healthSend;
+    if (send == null || !_healthDue || _healthSending || now < _healthSendUs) {
+      return;
+    }
+    _healthSending = true;
+    _healthDue = false;
+    unawaited(() async {
+      bool took = false;
+      try {
+        took = await send();
+      } on Object catch (e) {
+        _log('sending the health report: $e');
+      }
+      _healthSending = false;
+      // What came meanwhile goes at once, the rest later and later.
+      if (took) {
+        _healthTries = 0;
+        _healthToldUs = _nowUs;
+        return;
+      }
+      if (_healthTries == 0) _log('the health report was not taken; later');
+      _healthDue = true;
+      _healthSendUs =
+          _nowUs +
+          (const Duration(minutes: 10) * (1 << math.min(_healthTries++, 4)))
+              .inMicroseconds;
+    }());
+  }
+
+  /// Whether somebody waits for [j].
+  bool _awaited(_Job j) => j.priority != SchedPriority.gate && !j.assistHosted;
+
+  SchedHealthSight _healthSight(int now) {
+    final List<_Job> waiting = <_Job>[
+      for (final _Job j in _jobs.values)
+        if (!j.ended && !j.doneSent && j.pending.isNotEmpty) j,
+    ];
+    return (
+      clouds: <SchedHealthCloud>[
+        for (final SchedCloudProvider p in SchedCloudProvider.values)
+          if (_cloudNodes(p).toList()
+              case final List<(_RemoteNode, SchedWakeable)> all
+              when all.isNotEmpty)
+            (
+              name: p.prefix,
+              up: all
+                  .where(((_RemoteNode, SchedWakeable) c) => c.$2.there)
+                  .length,
+              machines: all.length,
+              wanted:
+                  _reserveWhy(p) == null &&
+                  waiting.any(
+                    (_Job j) =>
+                        j.cloudOk &&
+                        j.remoteAllowed &&
+                        (j.nodes == null ||
+                            all.any(
+                              ((_RemoteNode, SchedWakeable) c) =>
+                                  j.nodes!.contains(c.$1.name),
+                            )),
+                  ),
+              why: _clouds.of(p).outage?.why,
+              noShows: <String?>[
+                for (final (_RemoteNode n, SchedWakeable w) in all)
+                  if (_missed(p, w) case final SchedCloudMissed m
+                      when m.kind == SchedCloudMiss.passes &&
+                          _nowMs - m.atMs <
+                              kSchedCloudNoShowKept.inMilliseconds)
+                    switch (n.remote) {
+                      final CloudSchedRemote c => c.session,
+                      _ => null,
+                    },
+              ],
+            ),
+      ],
+      waiting: <SchedHealthJob>[
+        for (final _Job j in waiting)
+          // Hosted shards it helps out with start elsewhere if not here.
+          if (!j.assistHosted)
+            (
+              id: j.key,
+              kind: j.kind.name,
+              gate: j.priority == SchedPriority.gate,
+              // Other after any of it began or ended.
+              step:
+                  j.tookMs +
+                  _tasks.values
+                      .where((_Task t) => t.job == j.key)
+                      .fold<int>(0, (int s, _Task t) => s ^ t.startedUs),
+              etaMs: switch (j.told) {
+                (:final int ms, :final int atUs) => math.max(
+                  0,
+                  ms - (now - atUs) ~/ 1000,
+                ),
+                null => null,
+              },
+            ),
+      ],
+      running: <SchedHealthTask>[
+        for (final _Task t in _tasks.values)
+          (
+            id: t.id,
+            node: schedMeasuredAs(t.node),
+            kind: t.kind.name,
+            estMs: _jobs[t.job]?.isLease ?? true
+                ? math.max(t.firstEstMs, kSchedHealthGrantLeast.inMilliseconds)
+                : t.firstEstMs,
+            idle: _heldIdle(t),
+          ),
+      ],
+    );
+  }
+
+  /// Whether [t] has its slot and nothing of it runs: here nobody holds the
+  /// grant (SchedGrantHold: whoever works on it does), elsewhere none of its
+  /// suites are left with it. The lock file is made by who takes the grant and
+  /// goes with him, so the look is never in the way of one just taking it.
+  bool _heldIdle(_Task t) {
+    if (!t.local) {
+      return t.units.isEmpty &&
+          (t.kind == SchedJobKind.test || t.kind == SchedJobKind.itest);
+    }
+    final String? grant = t.grant;
+    if (grant == null) return false;
+    final File lock = File(grant);
+    return !lock.existsSync() || !_heldByAnother(lock, unknown: true);
+  }
+
   // ------------------------------------------------------- retire & shutdown
 
   /// Retiring and nothing in flight is left: its tasks, its jobs and the
@@ -6528,6 +7011,8 @@ class SchedDaemon {
     if (_retiring || _stopped) return;
     _retiring = true;
     _log('retiring: $why');
+    // Before the next one may start: it goes on from this.
+    _closeHealth('retired');
     _stopGettingReady();
     autoGate?.retire();
     SchedEndpoint.deleteIfOurs(stateDir, token);
@@ -6569,6 +7054,7 @@ class SchedDaemon {
     if (_stopped) return;
     _stopped = true;
     _log('shutting down: $why');
+    _closeHealth(why);
     _tick?.cancel();
     _compileTimer?.cancel();
     autoGate?.close('shutting down');
@@ -6671,9 +7157,12 @@ class SchedDaemon {
       );
     }
     for (final _RemoteNode n in _remotes.values) {
-      final int used = _tasks.values
-          .where((_Task t) => t.node == n.name)
-          .length;
+      // What another scheduler here runs there is no free slot either.
+      final int used = <int>{
+        for (final _Task t in _tasks.values)
+          if (t.node == n.name) t.slot,
+        ...n.elsewhere.keys,
+      }.length;
       final List<String> warm = <String>[
         for (int i = 0; i < n.remote.slots; i++)
           if (n.remote.warmCommit(i) case final String c)

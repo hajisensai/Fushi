@@ -12,6 +12,7 @@ import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
 import 'main_definition_swap.dart';
+import 'mined_note_overwrite.dart';
 import 'mining_field_mappings.dart';
 import 'mining_request_overrides.dart';
 
@@ -335,6 +336,48 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
         swap: swap,
         read: sourceNoteFields,
         write: writeSourceNoteFields,
+      );
+
+  /// 能不能覆写已有的卡并撤销（[overwriteMinedNoteUndoably]）：要能按句柄严格读整张卡、
+  /// 只写部分字段，与 [canSwapMainDefinition] 是同一组能力。
+  bool get canUndoOverwrite => canSwapMainDefinition;
+
+  /// 严格读一张卡的全部字段：null = 卡已不在；问不到后端时抛（不同于 fail-soft 的
+  /// [noteFields]）。
+  @protected
+  Future<Map<String, String>?> readMinedNoteFields(AnkiNoteHandle note) =>
+      sourceNoteFields(note);
+
+  /// 只写 [fields] 点名的字段，其余原样留着。
+  @protected
+  Future<void> writeMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => writeSourceNoteFields(note, fields);
+
+  /// [updateMinedNote] 加一份撤销记录（[runMinedNoteOverwrite]）。只在 [canUndoOverwrite]
+  /// 时调用。
+  Future<MinedNoteOverwriteResult> overwriteMinedNoteUndoably({
+    required AnkiNoteHandle note,
+    required String rawPayloadJson,
+    required AnkiMiningContext context,
+  }) => runMinedNoteOverwrite(
+    note: note,
+    read: readMinedNoteFields,
+    update: () => updateMinedNote(
+      note: note,
+      rawPayloadJson: rawPayloadJson,
+      context: context,
+    ),
+  );
+
+  /// 撤销 [overwrite]。失败抛：[MinedNoteUndoException] / [AnkiNoteCollectionMismatch] /
+  /// 后端错误。
+  Future<void> undoMinedNoteOverwrite(MinedNoteOverwrite overwrite) =>
+      runMinedNoteOverwriteUndo(
+        overwrite: overwrite,
+        read: readMinedNoteFields,
+        write: writeMinedNoteFields,
       );
 
   /// 句柄核对（在 Dart 侧比对收藏的后端用；AnkiDroid 由 native 在同一次调用里比对）：

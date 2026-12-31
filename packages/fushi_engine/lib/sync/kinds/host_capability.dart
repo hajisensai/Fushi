@@ -98,7 +98,15 @@ enum HostCapability {
 
   /// 有声书增量包：只传对方没有的文件（`audiobook_partial_package.dart`）。没有这一位的
   /// host，client 照旧传整包。
-  audiobookPartialPackage(kAudiobookPartialPackageCapability);
+  audiobookPartialPackage(kAudiobookPartialPackageCapability),
+
+  /// host 的库单项端点认不透明标识（`LibraryItemAddress`）。没有这一位的 host 会把标识当成
+  /// 书名照收，client 不发给它。
+  opaqueItemAddress('opaqueItemAddress'),
+
+  /// host 收到同名新版 / 改名新版词典时整本换掉旧版并留住自己的设置（反馈 ZHr8nhs8vF）。
+  /// 没有这一位的 host 会把新文件摊在旧文件上，client 不向它推更新。
+  dictionaryEditions('dictionaryEditions');
 
   const HostCapability(this.wireKey);
 

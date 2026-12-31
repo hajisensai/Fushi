@@ -1011,7 +1011,7 @@
   "video_setting_subtitle_position": "ตำแหน่งแนวตั้ง",
   "video_setting_subtitle_position_secondary": "ตำแหน่งคำบรรยายรอง",
   "video_setting_subtitle_preferred_languages": "ภาษาคำบรรยายเริ่มต้น",
-  "video_setting_subtitle_preferred_languages_hint": "When a video has several subtitle tracks, pick the first one matching these entries in order (comma-separated: language codes, names, or words in the track title; join with & to require all, e.g. forced&eng). Empty = first text track.",
+  "video_setting_subtitle_preferred_languages_hint": "เมื่อมีแทร็กคำบรรยายหลายแทร็ก จะเลือกแทร็กแรกที่ตรงตามลำดับ (คั่นด้วยจุลภาค; & = ต้องตรงทั้งหมด) เว้นว่าง = ตามภาษาของวิดีโอ วิดีโอในเครื่องจะไม่แสดงคำบรรยายหากทุกแทร็กเป็นภาษาอื่น ส่วนแทร็กที่เซิร์ฟเวอร์สื่อตั้งเป็นค่าเริ่มต้นยังคงแสดง",
   "video_setting_subtitle_reference_sync": "จัดแนวคำบรรยายที่ดาวน์โหลดอัตโนมัติ",
   "video_setting_subtitle_reference_sync_hint": "ปรับเวลาคำบรรยายที่ดาวน์โหลดให้ตรงกับแทร็กคำบรรยายฝังในวิดีโอ ใช้เฉพาะเมื่อหลักฐานชัดเจน มิฉะนั้นจะไม่แตะไฟล์",
   "video_setting_subtitle_reset": "คืนค่าเริ่มต้น",

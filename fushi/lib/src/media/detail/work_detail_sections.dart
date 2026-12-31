@@ -849,7 +849,8 @@ class WorkDetailFacts extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 7),
                     child: Text(
                       value,
-                      maxLines: 3,
+                      // 文件路径常有四五行，截断的恰好是最想看的末段。
+                      maxLines: 6,
                       overflow: TextOverflow.ellipsis,
                       style: style.copyWith(color: cs.onSurface),
                     ),

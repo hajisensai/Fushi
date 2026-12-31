@@ -25,6 +25,7 @@ import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_stall_recovery.dart';
 import '../test_flow/dist_snapshot.dart';
+import '../test_flow/heavy_aside.dart' show planTestAside;
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
@@ -888,7 +889,7 @@ Future<int> runSchedTestJob(
   try {
     SchedTestPlan plan;
     try {
-      plan = planSchedTest(spec);
+      plan = await planTestAside(spec);
     } on SchedPlanError catch (e) {
       log.err(e.message);
       return kSchedUsageExit;

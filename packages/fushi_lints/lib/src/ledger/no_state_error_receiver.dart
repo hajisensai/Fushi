@@ -27,12 +27,6 @@ abstract final class StateErrorReceivers {
       'MediaCoverService.applyCollectionDiscImage 的 StateError（合集 / 图不在）',
     ),
     Allowance(
-      'fushi/lib/src/media/video/iptv_playlist_import.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'deleteVideoBooksAndReclaimAssets：刮削资料清理在跑',
-    ),
-    Allowance(
       'fushi/lib/src/media/video/subtitle/remote_video_subtitle_sheet.dart',
       StateErrorReceivers.onKind,
       1,

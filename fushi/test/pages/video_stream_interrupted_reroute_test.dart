@@ -318,6 +318,7 @@ class _FakeController extends VideoPlayerController {
     onEmbeddedSubtitleAutoLoad,
     List<String> preferredSubtitleLanguages = const <String>[],
     String subtitleLanguageTag = '',
+    String? preferredAudioTrackId,
     bool preserveSubtitlesForSameMedia = false,
     SubtitleRestoreTickets? subtitleRestore,
   }) async {

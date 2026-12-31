@@ -12,6 +12,7 @@ import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
+import 'package:fushi/src/media/source_library/source_scan_activity.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -41,6 +42,12 @@ class _TestAppModel extends AppModel {
   @override
   FushiDatabase get database => _db;
 }
+
+/// 1×1 PNG。
+final List<int> _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9'
+  'awAAAABJRU5ErkJggg==',
+);
 
 class _FakeOcrService implements MangaOcrService {
   @override
@@ -302,6 +309,64 @@ void main() {
     await tester.tap(link);
     await tester.pump();
     expect(opened, <Uri>[Uri.parse('https://anilist.co/manga/87216')]);
+  });
+
+  testWidgets('从文件夹来源扫进来的卷：写出位置；「重新扫描来源」真的把新卷扫进库', (WidgetTester tester) async {
+    final _Fixture f = await _setUp(tester);
+    final Directory comics = Directory(p.join(f.root.path, 'comics'));
+    final int sourceId = (await tester.runAsync(() async {
+      final Directory volume = Directory(p.join(comics.path, '新しい巻'))
+        ..createSync(recursive: true);
+      for (int i = 0; i < 3; i++) {
+        File(p.join(volume.path, 'p$i.png')).writeAsBytesSync(_png);
+      }
+      final int id = await f.db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'comics',
+          mediaKind: SourceLibraryKind.manga.dbValue,
+          rootPath: normalizeSourceRootPath(comics.path, transport: 'local'),
+          createdAt: 1,
+        ),
+      );
+      await (f.db.update(f.db.epubBooks)
+            ..where(($EpubBooksTable t) => t.bookKey.equals(_bookKey)))
+          .write(EpubBooksCompanion(sourceId: Value<int?>(id)));
+      return id;
+    }))!;
+    await tester.pumpWidget(_harness(f));
+    await _settle(tester, () => _present('manga_series_library_source_rescan'));
+
+    expect(
+      find.text(normalizeSourceRootPath(comics.path, transport: 'local')),
+      findsOne,
+    );
+    expect(_present('manga_series_library_source_view'), isTrue);
+
+    final Finder rescan = find.byKey(
+      const ValueKey<String>('manga_series_library_source_rescan'),
+    );
+    await tester.ensureVisible(rescan);
+    await tester.tap(rescan);
+    int added = 0;
+    await tester.runAsync(
+      () => untilRealAsync(
+        () async {
+          await tester.pump();
+          added = (await f.db.getAllEpubBooks())
+              .where(
+                (EpubBookRow b) =>
+                    b.sourceId == sourceId && b.bookKey != _bookKey,
+              )
+              .length;
+          return added > 0 && !sourceScanActivity.isScanning(sourceId);
+        },
+        what: 'the rescan to import the new volume',
+        interval: const Duration(milliseconds: 50),
+      ),
+    );
+    expect(added, 1);
+    // 提示的计时器走完。
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('单本没刮削、所属合集有作品资料：退到合集资料', (WidgetTester tester) async {

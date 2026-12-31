@@ -21,7 +21,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:just_audio/just_audio.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:material_ui/material_ui.dart';
@@ -165,7 +165,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
   TtsSeriesRun? _seriesRun = activeTtsSeriesRun;
 
   String? _regenerating;
-  AudioPlayer? _player;
+  ClipAudioPlayer? _player;
   TtsRenderJobStatus? _lastStatus;
 
   @override
@@ -896,7 +896,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
   }
 
   Future<void> _play(String path) async {
-    final AudioPlayer player = _player ??= AudioPlayer();
+    final ClipAudioPlayer player = _player ??= ClipAudioPlayer();
     try {
       await player.stop();
       await player.setFilePath(path);

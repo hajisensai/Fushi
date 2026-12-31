@@ -138,9 +138,11 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   assert.match(main.updatedInput.command, /^node ".*\/heavy_exec\.mjs" flutter test a_test\.dart$/);
   const agent = { tool_name: 'Bash', cwd: 'D:/x', agent_id: 'a1', tool_input: input };
   assert.match(answer(agent).hookSpecificOutput.updatedInput.command, /heavy_exec\.mjs" flutter/, 'a subagent queues like anyone else (BUG-6994)');
+  assert.match(answer({ ...agent, tool_input: { command: 'dart tool/heavy.dart -- true; flutter test a_test.dart' } })
+    .hookSpecificOutput.updatedInput.command, /^dart tool\/heavy\.dart -- true; node ".*\/heavy_exec\.mjs" flutter test a_test\.dart$/,
+  'no other hook rewrites a heavy.dart run any more, so there is no clash');
   for (const clash of [
     { ...agent, tool_input: { ...input, timeout: 600000 } },
-    { ...agent, tool_input: { command: 'dart tool/heavy.dart -- true; flutter test a_test.dart' } },
     { tool_name: 'Bash', cwd: 'D:\\x', tool_input: { command: 'cd /d/x && flutter test a_test.dart' } },
     { tool_name: 'Bash', cwd: 'D:/x', tool_input: { command: 'S=/tmp/a; flutter test a_test.dart > $S/log' } },
   ]) {

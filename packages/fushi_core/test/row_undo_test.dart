@@ -4,7 +4,7 @@
 // 变过的行不动；记录结束后不留触发器；列值按存储类型原样往返。
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -16,7 +16,13 @@ void main() {
 
   Future<void> video(String uid) => db
       .into(db.videoBooks)
-      .insert(VideoBooksCompanion.insert(bookUid: uid, title: uid));
+      .insert(
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: StoredPath.external('/$uid.mkv'),
+        ),
+      );
 
   Future<Map<String, List<String>>> dump() async {
     final Map<String, List<String>> out = <String, List<String>>{};
@@ -69,6 +75,19 @@ void main() {
     expect(result.skipped, isEmpty);
     expect(await dump(), before);
     expect((await db.applyRowUndo(log)).applied, isEmpty);
+  });
+
+  test('记录期间改的偏好不记、不放回', () async {
+    await db.setPref('undo_probe', 'before');
+    final (_, RowUndoLog log) = await db.recordRowUndo(() async {
+      await video('v1');
+      await db.setPref('undo_probe', 'after');
+    });
+    expect(<String>{
+      for (final RowUndoEntry e in log.entries) e.table,
+    }, isNot(contains('preferences')));
+    await db.applyRowUndo(roundTrip(log));
+    expect(await db.getPref('undo_probe'), 'after');
   });
 
   test('改过的列只在仍是改后的值时放回；加进来的行没变过才删', () async {
@@ -125,13 +144,9 @@ void main() {
     final RowUndoLog log = RowUndoLog(const <RowUndoEntry>[]);
     expect(roundTrip(log).entries, isEmpty);
     await video('q"\'\n\\');
-    await db.customStatement(
-      "INSERT INTO preferences (key, value) VALUES ('k', 'a\"b')",
-    );
     final Map<String, List<String>> before = await dump();
     final (_, RowUndoLog real) = await db.recordRowUndo(() async {
       await db.deleteVideoBooks(<String>['q"\'\n\\']);
-      await db.customStatement("DELETE FROM preferences WHERE key = 'k'");
     });
     await db.applyRowUndo(roundTrip(real));
     expect(await dump(), before);

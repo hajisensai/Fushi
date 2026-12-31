@@ -3583,6 +3583,26 @@ function bindMinedCardManageTriggers(button, openManage) {
     });
 }
 
+// 这个宿主能不能覆写 / 查看已有的卡。浏览器扩展随查重回包现答（取决于连着的 app 版本与制卡
+// 后端）；其余宿主只回布尔，一直都能。
+let minedCardsManageable = true;
+
+// 查重（画 ✓/+ 的唯一判据）：回布尔，顺带记下宿主说的 manageable。
+async function checkMinedCard(args) {
+    const reply = await __fushiPopupBridge.callHandler('duplicateCheck', args);
+    if (!reply || typeof reply !== 'object') return reply;
+    minedCardsManageable = reply.manageable === true;
+    return reply.duplicate === true;
+}
+
+// ✓ 上的提示只写这个宿主真的做得到的事（反馈 NRFGJuBBVY：扩展此前照抄「覆写 / 查看」，点开
+// 却只有「新增为重复卡 / 取消」）。
+function minedManageHint() {
+    return minedCardsManageable
+        ? (window.i18nMinedManageHint || '右键或长按：覆写 / 查看已有卡片')
+        : (window.i18nMinedDuplicateHint || '右键或长按：新增为重复卡');
+}
+
 // 宿主是否自带原生（Flutter）动作对话框。未注入 = 没有（扩展、以及任何还没接线的
 // 表面）→ 走页内面板，绝不静默。
 function hasNativeMinedCardAction() {
@@ -3591,8 +3611,8 @@ function hasNativeMinedCardAction() {
 
 // 反查 Anki 里这个词的全部命中卡。永不抛：桥抛了就当没有命中，调用方按「卡已不在」
 // 走重新制卡（与 app 内 runAnkiMinedCardAction 的 matches.isEmpty 分支同语义）。
-// 宿主回的不是数组（null）= 这个宿主**列不出**命中卡（浏览器扩展：服务端没有反查笔记的
-// 端点，shim 未接这根桥）→ 返回 null，与「查了，确实没有」的 [] 区分开（反馈 _3tWQR6J2G）。
+// 宿主回的不是数组（null）= 这个宿主**列不出**命中卡（浏览器扩展连着旧版 app / 服务端，或
+// 制卡后端做不到）→ 返回 null，与「查了，确实没有」的 [] 区分开（反馈 _3tWQR6J2G）。
 //
 // 反馈 E0sdqm4h-F：宿主回 {mineNew:true} = 单击（[openChooser] 不为 true）且「允许重复」
 // 开着——与 app 内 runAnkiMinedCardAction 同一判据（Dart 侧 ankiMinedTapMinesNewDirectly，
@@ -3613,6 +3633,7 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
                 preview: (row && typeof row.preview === 'string') ? row.preview : '',
                 canSwapMainDefinition: !!row && row.canSwapMainDefinition === true,
                 canUndoMainDefinition: !!row && row.canUndoMainDefinition === true,
+                canUndoOverwrite: !!row && row.canUndoOverwrite === true,
             }))
             .filter((row) => row.note !== null);
     } catch (_) {
@@ -3701,6 +3722,38 @@ function createMainDefinitionSwap(note, swap, { buttons, isBusy, setBusy }) {
     });
     buttons.push(toggleBtn, undoBtn);
     return { toggleBtn, undoBtn, list, status };
+}
+
+// 已有卡一行里的「撤销上次覆写」（反馈 NRFGJuBBVY）：宿主还留着覆写前的内容时才出。结果就地
+// 说，不结束面板。
+function createOverwriteUndo(note, { buttons, isBusy, setBusy }) {
+    const status = el('div', { className: 'mined-action-subtitle mined-definition-status' });
+    status.style.display = 'none';
+    const button = el('button', {
+        className: 'mined-action-btn ghost mined-overwrite-undo',
+        textContent: window.i18nMinedUndoOverwrite || '撤销上次覆写',
+        onclick: async () => {
+            if (isBusy()) return;
+            setBusy(true);
+            let reply = null;
+            try {
+                reply = await __fushiPopupBridge.callHandler('undoUpdateEntry', {
+                    noteId: note.note.noteId,
+                    noteCollection: note.note.noteCollection,
+                });
+            } catch (e) {
+                window.__fushiReportCaughtError('undoUpdateEntry', e);
+            }
+            setBusy(false);
+            status.textContent = (reply && typeof reply.message === 'string' && reply.message)
+                || window.i18nMinedActionFailed || '操作失败';
+            status.classList.toggle('failed', !(reply && reply.ok === true));
+            status.style.display = '';
+            if (reply) button.style.display = reply.canUndo === true ? '' : 'none';
+        },
+    });
+    buttons.push(button);
+    return { button, status };
 }
 
 // 渲染页内操作面板，resolve 用户的选择：
@@ -3819,6 +3872,11 @@ function showMinedCardActionPanel(matches, options) {
             if (fushiHasBridge('updateEntry')) rowButtons.appendChild(overwriteBtn);
             if (fushiHasBridge('openMinedNote')) rowButtons.appendChild(viewBtn);
             row.appendChild(rowButtons);
+            if (note.canUndoOverwrite && fushiHasBridge('undoUpdateEntry')) {
+                const undo = createOverwriteUndo(note, { buttons, isBusy: () => busy, setBusy });
+                rowButtons.appendChild(undo.button);
+                row.appendChild(undo.status);
+            }
             const swap = options && options.mainDefinition;
             if (note.canSwapMainDefinition && swap && swap.dictionaries.length &&
                 fushiHasBridge('swapMainDefinition')) {
@@ -4732,8 +4790,8 @@ async function runInPageMinedCardAction(
         // 用户只看到「已存在」，根本没有加重复卡的机会（反馈 _3tWQR6J2G）。
         let stillMined = false;
         try {
-            stillMined = await __fushiPopupBridge.callHandler(
-                'duplicateCheck', miningOverrides && typeof miningOverrides === 'object'
+            stillMined = await checkMinedCard(
+                miningOverrides && typeof miningOverrides === 'object'
                     ? { expression, reading, overrides: miningOverrides }
                     : { expression, reading }) === true;
         } catch (_) {
@@ -9505,7 +9563,7 @@ function createEntryHeader(entry, idx) {
             setInlineButtonTip(mineButton, queued
                 ? (window.i18nMineQueued || '已加入制卡队列')
                 : (isMined
-                    ? (window.i18nMinedManageHint || '右键或长按：覆写 / 查看已有卡片')
+                    ? minedManageHint()
                     : idleTip()));
             mineButton.classList.toggle('queued', queued);
             // Single source of truth for the button's lookup-time-detected state.
@@ -9640,8 +9698,7 @@ function createEntryHeader(entry, idx) {
                             showInlineHint(mineButton, window.i18nMineStillQueued || '还在写入 Anki，稍后再试');
                             return;
                         }
-                        const landed = await __fushiPopupBridge.callHandler(
-                            'duplicateCheck', dupArgs);
+                        const landed = await checkMinedCard(dupArgs);
                         if (landed !== true) {
                             const reply = await queueOverwrite(
                                 expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
@@ -9749,7 +9806,7 @@ function createEntryHeader(entry, idx) {
                                 if (action.result.message) {
                                     reportMineFailure(mineButton, action.result);
                                 }
-                                const stillMined = await __fushiPopupBridge.callHandler('duplicateCheck', dupArgs);
+                                const stillMined = await checkMinedCard(dupArgs);
                                 setMineState(stillMined);
                                 return;
                             }
@@ -9779,7 +9836,7 @@ function createEntryHeader(entry, idx) {
                     window.resetSelectedDictionariesForEntry(idx);
                     const refreshFromAnki = async () => {
                         // Re-detect from Anki so the post-mine state is the real one.
-                        const wasAdded = await __fushiPopupBridge.callHandler('duplicateCheck', dupArgs);
+                        const wasAdded = await checkMinedCard(dupArgs);
                         setMineState(wasAdded);
                     };
 
@@ -9917,8 +9974,7 @@ function createEntryHeader(entry, idx) {
                 // 先作废在途的 lazy 探测：它问得比这次早，答案更旧，settle 后不得再
                 // 覆盖我们刚拿到的真值（applyIfCurrent 靠的就是这个 version）。
                 invalidateEntryStateCheck(mineButton);
-                const isMined = await __fushiPopupBridge.callHandler(
-                    'duplicateCheck', dupArgs);
+                const isMined = await checkMinedCard(dupArgs);
                 setMineState(isMined === true);
             } catch (e) {
                 // 刷新只是纠正装饰态：失败一律保持现状，绝不把 ✓ 抹回 +（那会诱导
@@ -9983,8 +10039,7 @@ function createEntryHeader(entry, idx) {
         scheduleEntryStateCheck(
             mineButton,
             `duplicate\u0000${mineEntryKey(expression, reading, slot)}`,
-            () => __fushiPopupBridge.callHandler(
-                'duplicateCheck', dupArgs),
+            () => checkMinedCard(dupArgs),
             async (isDuplicate) => {
                 const stateEpoch = entryStateCheckEpoch;
                 const stateVersion = mineButton.__fushiEntryStateVersion || 0;

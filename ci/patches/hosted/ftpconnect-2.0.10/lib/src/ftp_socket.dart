@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '/src/ftp_reply.dart';
 import '../ftpconnect.dart';
+import 'ftp_reply_reader.dart';
 import 'utils.dart';
 
 class FTPSocket {
@@ -13,6 +14,7 @@ class FTPSocket {
   final int timeout;
   final SecurityType securityType;
   late RawSocket _socket;
+  late FTPReplyReader _replies;
   TransferMode transferMode = TransferMode.passive;
   TransferType _transferType = TransferType.auto;
   ListCommand listCommand = ListCommand.mlsd;
@@ -28,47 +30,13 @@ class FTPSocket {
   /// Supported types are: [TransferType.auto], [TransferType.ascii], [TransferType.binary],
   TransferType get transferType => _transferType;
 
-  /// Read the FTP Server response from the Stream
+  /// The next reply of the FTP Server, waiting for it if it is not here yet.
   ///
-  /// Blocks until data is received!
+  /// Fushi: see [FTPReplyReader]. The original slept 300 ms between looks at
+  /// the socket, so every command took that long, and glued replies that
+  /// arrived in separate reads into one line, losing the second.
   Future<FTPReply> readResponse() async {
-    StringBuffer res = StringBuffer();
-    await Future.doWhile(() async {
-      bool dataReceivedSuccessfully = false;
-
-      //this is used to read all data for specific command line
-      while (_socket.available() > 0) {
-        res.write(Utf8Codec().decode(_socket.read()!).trim());
-        dataReceivedSuccessfully = true;
-      }
-      if (dataReceivedSuccessfully) return false;
-
-      await Future.delayed(Duration(milliseconds: 300));
-      return true;
-    }).timeout(Duration(seconds: timeout), onTimeout: () {
-      throw FTPConnectException('Timeout reached for Receiving response !');
-    });
-
-    String r = res.toString();
-    if (r.startsWith("\n")) r = r.replaceFirst("\n", "");
-
-    if (r.length < 3) throw FTPConnectException("Illegal Reply Exception", r);
-
-    int? code;
-    List<String> lines = r.split('\n');
-    //get last code
-    String? line;
-    for (line in lines) {
-      if (line.length >= 3) code = int.tryParse(line.substring(0, 3)) ?? code;
-    }
-    //multiline response
-    if (line != null && line.length >= 4 && line[3] == '-') {
-      return await readResponse();
-    }
-
-    if (code == null) throw FTPConnectException("Illegal Reply Exception", r);
-
-    FTPReply reply = FTPReply(code, r);
+    final FTPReply reply = await _replies.next(Duration(seconds: timeout));
     logger.log('< ${reply.toString()}');
     return reply;
   }
@@ -77,6 +45,7 @@ class FTPSocket {
   /// if [waitResponse] the function waits for the reply, other wise return ''
   Future<FTPReply> sendCommand(String cmd) {
     logger.log('> $cmd');
+    _replies.discardStale();
     _socket.write(Utf8Codec().encode('$cmd\r\n'));
 
     return readResponse();
@@ -86,6 +55,7 @@ class FTPSocket {
   /// if [waitResponse] the function waits for the reply, other wise return ''
   void sendCommandWithoutWaitingResponse(String cmd) async {
     logger.log('> $cmd');
+    _replies.discardStale();
     _socket.write(Utf8Codec().encode('$cmd\r\n'));
   }
 
@@ -116,6 +86,7 @@ class FTPSocket {
           'Could not connect to $host ($port)', e.toString());
     }
 
+    _replies = FTPReplyReader(_socket);
     logger.log('Connection established, waiting for welcome message...');
     await readResponse();
 
@@ -132,7 +103,9 @@ class FTPSocket {
       }
 
       _socket = await RawSecureSocket.secure(_socket,
+          subscription: _replies.subscription,
           onBadCertificate: (certificate) => true);
+      _replies = FTPReplyReader(_socket);
     }
 
     if ([SecurityType.ftpes, SecurityType.ftps].contains(securityType)) {

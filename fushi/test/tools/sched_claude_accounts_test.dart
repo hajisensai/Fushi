@@ -21,7 +21,8 @@ void main() {
   late List<String> log;
   late Map<String, Object?> first;
   late Map<String, Object?> second;
-  late SchedClaudePost post;
+  late Future<int?> Function(Uri url, String token) post;
+  String? reply;
   Map<String, Object?> pair(String id) => <String, Object?>{
     'fireUrl': 'https://api.anthropic.com/v1/claude_code/routines/$id/fire',
     'tokenFile': '${root.path}/$id.secret',
@@ -41,7 +42,7 @@ void main() {
       clock: () => now,
       post: (Uri u, String token) async {
         calls.add(u.pathSegments[3]);
-        return post(u, token);
+        return (code: await post(u, token), body: reply);
       },
     );
     configure(p, both: both);
@@ -59,6 +60,7 @@ void main() {
     File(second['tokenFile']! as String).writeAsStringSync('secret-B');
     calls = <String>[];
     log = <String>[];
+    reply = null;
     post = (Uri url, String token) async => token == 'secret-A' ? 403 : 200;
   });
   tearDown(() {
@@ -421,6 +423,66 @@ void main() {
       expect(calls, isEmpty);
     },
   );
+
+  test('one that is asked for says which session was to be it', () async {
+    // 2026-12-31 twelve triggers in a row were accepted and not one machine
+    // came; why, only the page of its session says, and nobody knew which.
+    const String session =
+        'https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ';
+    post = (Uri url, String token) async => 200;
+    CloudSchedRemote make(int k) {
+      final CloudSchedRemote node = CloudSchedRemote(
+        link: _TestLink(root),
+        accounts: create(both: false),
+        make: (DistWorkerConfig c) => throw StateError('no worker'),
+        forget: (DistWorkerConfig c) {},
+        record: File('${root.path}/asked-$k.json'),
+        arrivals: SchedCloudArrivals(File('${root.path}/arrivals.json')),
+        changed: () => DateTime(2020),
+        clock: () => now,
+      );
+      addTearDown(node.close);
+      return node;
+    }
+
+    Future<String> ask(int k) async {
+      final CloudSchedRemote node = make(k);
+      node.wanted(const Duration(minutes: 30), log: log.add);
+      await pumpEventQueue();
+      // On record: the scheduler that takes over from this one says it too.
+      return (await make(k).probe()).why ?? '';
+    }
+
+    reply = jsonEncode(<String, Object?>{
+      'type': 'routine_fire',
+      'claude_code_session_url': session,
+    });
+    expect(await ask(1), endsWith('not here yet'));
+    final DateTime asked = now;
+    now = now.add(kSchedCloudArrival);
+    final String late = (await make(1).probe()).why ?? '';
+    expect(late, contains('did not come in 10 min'));
+    expect(late, endsWith(session));
+    now = asked;
+    expect(log.join('\n'), contains('trigger accepted ($session)'));
+    // Whatever else is answered there is not passed on.
+    for (final String? other in <String?>[
+      null,
+      '',
+      'no json',
+      '[]',
+      '{"claude_code_session_url":"https://example.invalid/session_1"}',
+      '{"claude_code_session_url":"$session\\nmore"}',
+    ]) {
+      expect(schedClaudeSession(other), isNull, reason: '$other');
+    }
+    reply = 'no json';
+    log.clear();
+    final String silent = await ask(2);
+    expect(silent, contains('asked for at'));
+    now = now.add(kSchedCloudArrival);
+    expect((await make(2).probe()).why, endsWith('its session is not known'));
+  });
 
   test('previous generation owner records for 403 become retryable', () async {
     final File record = File('${root.path}/old.json')

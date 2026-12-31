@@ -128,6 +128,14 @@ enum SyncPeerGapDimension {
         'copy of the same library may transfer again)',
     capability: HostCapability.localAudioContentId,
     degraded: true,
+  ),
+
+  /// host 不会整本换掉同名旧版词典（老 host 把新文件摊在旧文件上），更新不推过去。
+  dictionaryEditions(
+    label: 'dictionary updates',
+    consequence:
+        'newer versions of dictionaries the host already has were not sent',
+    capability: HostCapability.dictionaryEditions,
   );
 
   const SyncPeerGapDimension({

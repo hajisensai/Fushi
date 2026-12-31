@@ -10,10 +10,6 @@ import '../helpers/dart_decl_ast.dart';
 /// 这是**接线守卫**：动作声明了哪些、各自接到哪个 handler、handler 又落到播放器的哪个
 /// API。画在哪由 popup.js 按用户排布定（`popup_entry_head_harness.mjs`）；时序逻辑（播到
 /// 句尾一次性暂停）由 `test/media/video/video_player_replay_cue_test.dart` 覆盖。
-/// 源码扫描的归一化：压掉全部空白，并把 tall-style 拆行补出来的尾随逗号
-/// （`,)`）收回 `)`。钉调用形态本身，不钉它当天被 dart format 排成什么样。
-String _flat(String v) =>
-    v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
 
 void main() {
   final DartSource page = DartSource.library(

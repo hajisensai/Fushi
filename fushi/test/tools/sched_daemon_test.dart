@@ -10,6 +10,7 @@ import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_cloud_standing.dart';
 import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_health.dart';
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
@@ -97,6 +98,7 @@ void main() {
     SchedRemotesFn? remotesOf,
     int slots = 1,
     int? budgetMb,
+    SchedMemoryProbe? memoryProbe,
     bool compat = true,
     Duration probeEvery = const Duration(hours: 1),
     Duration busyBackoff = kSchedBusyBackoff,
@@ -119,6 +121,8 @@ void main() {
     Map<String, Object?> config = const <String, Object?>{},
     DateTime Function()? clock,
     Map<String, String> machine = const <String, String>{},
+    Duration healthEvery = kSchedHealthEvery,
+    SchedHealthSend? healthSend,
   }) async {
     if (remotes.isNotEmpty || remotesOf != null) {
       File(configPath()).writeAsStringSync(
@@ -139,6 +143,8 @@ void main() {
       stateDir: Directory('${tmp.path}/$stateName'),
       heavyDir: tmp,
       environment: <String, String>{...env(), ...machine},
+      healthEvery: healthEvery,
+      healthSend: healthSend,
       released: released,
       place: place ?? _GreedyPolicy().call,
       eta: eta ?? _noEta,
@@ -151,6 +157,7 @@ void main() {
       localSlots: slots,
       localBudgetMb: budgetMb,
       budgetUnlimited: budgetMb == null,
+      memoryProbe: memoryProbe,
       compat: compat,
       scanEvery: scanEvery,
       probeEvery: probeEvery,
@@ -303,6 +310,62 @@ void main() {
     return name.startsWith(kSchedGrantFilePrefix) && name.endsWith('.lock');
   }).toList();
 
+  group('the budget is what this machine really has left (BUG-7006)', () {
+    test('memory that others took is booked: the run waits, says why, and '
+        'starts when it is there', () async {
+      int free = 5000;
+      final List<String> log = <String>[];
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        place: schedPlace,
+        memoryProbe: (Set<int> _) => (freeMb: free, heldMb: 0),
+        onLog: log.add,
+      );
+      final SchedClient c = await connect();
+      final Future<SchedLease> next = c.lease(leaseReq('test', bookMb: 7680));
+      // 10000 - (5000 - 512), in steps of 256.
+      await _until(() => d.debugWorld().nodes.first.foreignBookedMb == 5376);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(d.debugWorld().running, isEmpty);
+      expect(
+        log.where((String l) => l.contains(' event memory ')).single,
+        contains('5376 of 10000 MB taken by what is no scheduled run'),
+      );
+      free = 9000;
+      final SchedLease got = await next.timeout(const Duration(seconds: 20));
+      await got.release();
+    });
+
+    test('what its own runs hold is theirs, not somebody else\'s', () async {
+      int free = 9500;
+      int held = 0;
+      Set<int> asked = <int>{};
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        place: schedPlace,
+        memoryProbe: (Set<int> holders) {
+          asked = holders;
+          return (freeMb: free, heldMb: held);
+        },
+      );
+      final SchedClient c = await connect();
+      final SchedLease one = await c.lease(leaseReq('one', bookMb: 6000));
+      free = 5500;
+      held = 4000;
+      await _until(() => asked.isNotEmpty);
+      expect(asked, <int>{pid}, reason: 'the client that runs it');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(d.debugWorld().nodes.first.foreignBookedMb, lessThan(1024));
+      final SchedLease two = await c
+          .lease(leaseReq('two', bookMb: 3000))
+          .timeout(const Duration(seconds: 20));
+      await one.release();
+      await two.release();
+    });
+  });
+
   group('grants held by their work (2026-11-30: a daemon that died left its '
       'grants running unseen and the next one granted them again)', () {
     test('a lease its holder still runs counts on the next daemon, compat '
@@ -390,6 +453,104 @@ void main() {
       issuer.closeSync();
       await _until(() => !lock.existsSync() && !alive.existsSync());
       await _until(() => d.debugWorld().nodes.first.foreignSlots == 0);
+    });
+
+    test('its health: what goes wrong is on record, the next one goes on '
+        'from it, and it is sent until taken', () async {
+      DateTime now = DateTime(2026, 12, 31, 12);
+      final _PushRemote node = _PushRemote('cloud-1');
+      int sends = 0;
+      bool taken = false;
+      Future<SchedDaemon> start() => startDaemon(
+        remotes: <SchedRemote>[node],
+        clock: () => now,
+        healthEvery: Duration.zero,
+        healthSend: () async {
+          sends++;
+          return taken;
+        },
+      );
+      final File file = File('${tmp.path}/sched/health.json');
+      Map<String, Object?> health() =>
+          jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      List<String> open() => <String>[
+        for (final Object? e in health()['episodes']! as List<Object?>)
+          if ((e! as Map<String, Object?>)['endedMs'] == null)
+            '${(e as Map<String, Object?>)['rule']} ${e['target']}',
+      ];
+      Future<void> later(Duration by) async {
+        now = now.add(by);
+        await _until(() => health()['atMs'] == now.millisecondsSinceEpoch);
+      }
+
+      SchedDaemon d = await start();
+      await _until(() => node.onPushed != null);
+      for (int i = 0; i < kSchedHealthStalls; i++) {
+        node.onPushed!(stalled: true);
+      }
+      // A unit given back as failed where it never was.
+      final SchedClient c = await connect();
+      final SchedJobHandle h = c.submit(jobReq(4, remote: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+      final SchedRunLocal run = ev.whereType<SchedRunLocal>().first;
+      expect(h.localBegan(run.task), isTrue);
+      final int mine = run.units.first;
+      h.more(
+        const <SchedUnit>[],
+        avoid: <int, String>{for (int i = 0; i < 4; i++) i: 'mac'},
+      );
+      h.more(const <SchedUnit>[], avoid: <int, String>{mine: 'local'});
+      await _until(() => open().length == 2);
+      expect(open(), <String>['push-stuck cloud', 'phantom-failure mac']);
+
+      // Its slot, held by a client that has let go of its grant.
+      final File g = grantFiles().first;
+      (schedProcessLocks[schedLockKey(g)]! as SchedGrantHold).release();
+      for (int i = 0; i < 8; i++) {
+        await later(const Duration(minutes: 1));
+      }
+      expect(open(), contains('slot-idle local'));
+
+      // Not taken: later again, not at every look.
+      await _until(() => sends > 0);
+      final int before = sends;
+      await later(const Duration(minutes: 1));
+      expect(sends, before);
+      taken = true;
+      for (int i = 0; i < 40 && sends == before; i++) {
+        await later(const Duration(minutes: 1));
+      }
+      expect(sends, before + 1);
+
+      await d.stop();
+      expect(health()['stopped'], isNotNull);
+      final Object? source = health()['source'];
+      node.onPushed = null;
+      d = await start();
+      await _until(() => node.onPushed != null);
+      expect(health()['source'], source);
+      expect(health()['stopped'], isNull);
+      expect(open(), contains('push-stuck cloud'));
+    });
+
+    test('its health: nothing of a private scheduler, and a record that '
+        'cannot be written is in nobody\'s way', () async {
+      await startDaemon(
+        stateName: 'dev',
+        released: false,
+        healthEvery: Duration.zero,
+      );
+      expect(File('${tmp.path}/dev/health.json').existsSync(), isFalse);
+      Directory('${tmp.path}/sched/health.json').createSync(recursive: true);
+      final List<String> said = <String>[];
+      await startDaemon(healthEvery: Duration.zero, onLog: said.add);
+      await _until(() => said.any((String l) => l.contains('health.json')));
+      final SchedClient c = await connect();
+      final SchedJobHandle h = c.submit(jobReq(1, remote: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+      expect(said.where((String l) => l.contains('health.json')), hasLength(1));
     });
 
     test('a grant its holder never took goes with its task', () async {
@@ -2078,7 +2239,8 @@ void main() {
         });
 
         test(
-          'none is asked for who would be gone before it is there, $s',
+          'who would be gone before it is there keeps none coming, and counts '
+          'for the first, $s',
           () async {
             final (
               _,
@@ -2091,8 +2253,9 @@ void main() {
               jobsMs: const <int>[20000, 281000],
             );
             // What stays is half of the batch's job and the 20 s: four minutes
-            // at six times what they weigh.
-            expect((cloud.asked, ended(jobs)), (0, 1));
+            // at six times what they weigh. With the job that goes, whose kind
+            // comes again, it is 32: enough where one is of use in 8 (BUG-7008).
+            expect((cloud.asked, ended(jobs)), (ms == 210000 ? 1 : 0, 1));
           },
         );
       }
@@ -2447,6 +2610,74 @@ void main() {
           ),
         );
         await _until(() => reserve.asked == 1);
+      });
+
+      test('machines that do not come: the others are not all asked for as '
+          'well, but as many as were let in, and past that one at a '
+          'time', () async {
+        DateTime now = DateTime.now();
+        DateTime clock() => now;
+        final List<_FakeCloud> all = <_FakeCloud>[
+          for (int i = 1; i <= 10; i++)
+            _FakeCloud('cloud-$i')
+              ..clock = clock
+              ..away = i > 2,
+        ];
+        List<String> asked() => <String>[
+          for (final _FakeCloud c in all)
+            if (c.asked > 0) c.name,
+        ];
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: all,
+          clock: clock,
+          stalledFor: const Duration(hours: 9),
+        );
+        final SchedClient c = await client();
+        // Work for the four that a job names, and later for all of them.
+        collect(
+          c.submit(
+            jobReq(
+              40,
+              weightMs: 300000,
+              localAllowed: false,
+              nodes: <String>{'cloud-3', 'cloud-4', 'cloud-5', 'cloud-6'},
+            ),
+          ),
+        );
+        await _until(() => asked().length == 4);
+        // Over the usual time, not late yet: 2026-12-31 the other eight were
+        // asked for here, and none of the twelve came.
+        now = now.add(kSchedCloudStart + const Duration(minutes: 1));
+        collect(c.submit(jobReq(200, weightMs: 300000, localAllowed: false)));
+        await _until(() => asked().length > 4);
+        await settle();
+        expect(asked(), hasLength(5), reason: '${asked()}');
+        // They did not come, nor did the fifth: none for a while.
+        now = now.add(kSchedCloudArrival);
+        d.debugProbeAll();
+        await settle();
+        expect(asked(), hasLength(5));
+        now = now.add(SchedCloudMiss.passes.rest);
+        d.debugProbeAll();
+        await _until(() => asked().length == 6);
+        await settle();
+        expect(asked(), hasLength(6));
+        // On record: the next scheduler does not begin anew.
+        expect(
+          SchedCloudStandings(tmp).of(SchedCloudProvider.claude).ceiling?.most,
+          2,
+        );
+        // It came: there is room for one more than thought.
+        all.firstWhere((_FakeCloud c) => c.asks.lastOrNull == now).away = false;
+        d.debugProbeAll();
+        await _until(
+          () =>
+              SchedCloudStandings(
+                tmp,
+              ).of(SchedCloudProvider.claude).ceiling?.most ==
+              3,
+        );
       });
 
       test('a retry refusal updates an ongoing outage in status and on disk '
@@ -3680,6 +3911,119 @@ void main() {
       expect(u.noNode, isFalse);
       expect(ev2.whereType<SchedRunLocal>(), isEmpty);
     });
+
+    // 2026-12-31: two cloud machines the snapshot did not get to were enough to
+    // keep a suite off all the others, "failed it there"; 130 of them.
+    test('what never began on two nodes runs on a third, and only a node it '
+        'was not run on for good is left out, with the reason', () async {
+      for (final SchedRemoteFailureKind kind in <SchedRemoteFailureKind>[
+        SchedRemoteFailureKind.unreachable,
+        SchedRemoteFailureKind.other,
+        SchedRemoteFailureKind.noEvents,
+        SchedRemoteFailureKind.prepare,
+      ]) {
+        final List<_FakeRemote> bad = <_FakeRemote>[
+          // Others each time: how a node fared outlives the scheduler.
+          for (final int n in <int>[1, 2])
+            _FakeRemote('${kind.name}$n')
+              ..readyFault = () => SchedRemoteFailure(kind, 'no room for it'),
+        ];
+        final _FakeRemote r3 = _FakeRemote('r3')..autoFinish = true;
+        final SchedDaemon d = await startDaemon(
+          stateName: 'sched',
+          remotes: <SchedRemote>[...bad, r3],
+          place: _GreedyPolicy(remoteFirst: true).call,
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () =>
+              d.debugWorld().nodes.where((SchedNode n) => n.healthy).length ==
+              4,
+        );
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(ev.whereType<SchedUnplaceable>(), isEmpty, reason: kind.name);
+        expect(ev.whereType<SchedRemoteDone>().single.node, 'r3');
+        await c.close();
+        clients.remove(c);
+        await d.stop();
+        daemons.remove(d);
+      }
+    });
+
+    test('a snapshot that does not get out counts against no node and no '
+        'suite: it is sent again', () async {
+      int fails = 6;
+      final List<_FakeRemote> all = <_FakeRemote>[
+        for (final String n in <String>['r1', 'r2'])
+          _FakeRemote(n)
+            ..autoFinish = true
+            ..readyFault = () => fails-- > 0
+                ? const SchedRemoteFailure(
+                    SchedRemoteFailureKind.link,
+                    'HTTP 408',
+                  )
+                : null,
+      ];
+      final SchedDaemon d = await startDaemon(
+        remotes: all,
+        busyBackoff: const Duration(milliseconds: 50),
+        place: _GreedyPolicy(remoteFirst: true).call,
+      );
+      final SchedClient c = await connect();
+      await _until(
+        () =>
+            d.debugWorld().nodes.where((SchedNode n) => n.healthy).length == 3,
+      );
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(3, localAllowed: false)),
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+      expect(fails, lessThanOrEqualTo(0));
+      expect(
+        d.debugWorld().nodes.where((SchedNode n) => n.healthy),
+        hasLength(3),
+        reason: 'none quarantined',
+      );
+    });
+
+    test(
+      'a suite cut short on two nodes goes to no other, and is said so',
+      () async {
+        final List<_FakeRemote> all = <_FakeRemote>[
+          for (final String n in <String>['r1', 'r2', 'r3'])
+            _FakeRemote(n)
+              ..says.add('{"type":"start","time":0}')
+              ..autoInfra = 'the machine went down',
+        ];
+        final SchedDaemon d = await startDaemon(
+          remotes: all,
+          place: _GreedyPolicy(remoteFirst: true).call,
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () =>
+              d.debugWorld().nodes.where((SchedNode n) => n.healthy).length ==
+              4,
+        );
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(all.map((_FakeRemote r) => r.runCount), <int>[1, 1, 0]);
+        expect(
+          ev.whereType<SchedUnplaceable>().single.why,
+          allOf(
+            contains('r3: avoided (not run there: cut short on r1'),
+            contains('the machine went down'),
+            isNot(contains('failed it there')),
+          ),
+        );
+      },
+    );
 
     test('a remote slot that keeps answering busy never holds a one-suite '
         'job back from a free local slot (2026-11-30: such a job waited six '
@@ -8143,9 +8487,9 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   Duration? get arriving {
     arrivingReads++;
     if (!away) return _within(_seen, kSchedCloudArrival) ? Duration.zero : null;
-    return _missed == null && _within(_lastAsk, kSchedCloudArrival)
-        ? start
-        : null;
+    if (_missed != null || !_within(_lastAsk, kSchedCloudArrival)) return null;
+    // Over the usual time and not late yet: any moment now.
+    return _within(_lastAsk, start) ? start : Duration.zero;
   }
 
   @override
@@ -8169,6 +8513,13 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
     _seen ??= clock();
     return super.probe(executables: executables);
   }
+}
+
+class _PushRemote extends _FakeRemote implements SchedPushes {
+  _PushRemote(super.name);
+
+  @override
+  void Function({required bool stalled})? onPushed;
 }
 
 class _FakeRemote implements SchedRemote {
@@ -8421,6 +8772,7 @@ class _FakeRemote implements SchedRemote {
     }
     final String? infra = autoInfra ?? runFault?.call();
     if (infra != null) {
+      says.forEach(onLine);
       return Future<SchedRemoteResult>.value(
         SchedRemoteResult(exitCode: -1, ran: Duration.zero, infra: infra),
       );

@@ -111,7 +111,9 @@ void main() {
 
   /// tool/git_hooks/ 下不是 git 入口的脚本：安装器与入口共用的库 / 起 Dart 的
   /// 公共跑法（入口经它们起 Dart，实跑场景随入口一起覆盖到）。
+  /// sched_generation_guard.sh 由入口 secret_guard.sh 调，实跑 ⑥ 覆盖到。
   const Set<String> helpers = <String>{
+    'sched_generation_guard.sh',
     'install.sh',
     'git_env.sh',
     'run_repo_dart.sh',
@@ -2572,6 +2574,20 @@ exit 0
         isEmpty,
         reason: 'pre-commit 的密钥守卫起了 Dart / Flutter（会带着 GIT_DIR 碰共用 SDK）',
       );
+
+      // ⑥ 提交动了 fushi/tool：同一个钩子再起 SDK 自带的 dart 核对调度代数，
+      // 不带 git 的变量。
+      File('$wt/fushi/tool/new.dart').writeAsStringSync('void main() {}\n');
+      ok(wt, <String>['add', 'fushi/tool/new.dart']);
+      ok(wt, <String>['commit', '-q', '-m', 'tool']);
+      final List<List<String>> checked = <List<String>>[
+        if (record.existsSync())
+          for (final String l in record.readAsLinesSync())
+            if (l.trim().isNotEmpty) l.split(' '),
+      ];
+      expect(checked, <List<String>>[
+        <String>[bundledDart, 'sched_generation.dart', '<unset>'],
+      ], reason: '调度代数的核对没起，或带着 git 的变量、经启动脚本起了 Dart');
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

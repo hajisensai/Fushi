@@ -40,7 +40,7 @@ import { baseName, segmentSpans, wordSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'ci_red_watch.mjs';
 /** Raise it with every change of this file: an older checkout's setup never replaces a newer installed copy. */
-const VERSION = 6;
+const VERSION = 8;
 const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
@@ -677,6 +677,35 @@ export function versionOf(file) {
 }
 
 /**
+ * What the scheduler of this machine found wrong with itself, to the feedback (services/leaderboard/scripts/
+ * sched_health.mjs). Here because this runs every ten minutes, whether or not the scheduler still does.
+ * @param {string} checkout @param {boolean} dryRun
+ */
+export function schedHealth(checkout, dryRun, log = (line) => appendFileSync(path.join(STATE_DIR, 'sweep.log'), `${new Date().toISOString()} ${line}\n`)) {
+  const script = path.join(checkout, 'services', 'leaderboard', 'scripts', 'sched_health.mjs');
+  // A checkout from before there was one.
+  if (!existsSync(script)) return;
+  const said = execFileSync(process.execPath, [script, 'sweep', ...(dryRun ? ['--dry-run'] : [])],
+    { windowsHide: true, timeout: 180_000, encoding: 'utf8' }).trim();
+  if (dryRun) console.log(`\n调度体检：${said}`);
+  else if (said !== '没有要写的') log(`调度体检：${said.replace(/\n/g, '；')}`);
+}
+
+/**
+ * Cancels the Actions runs nobody waits for any more, with this machine's login: when GitHub's queue is long, the
+ * hosted job that does it waits there too. It also notes how long the others wait, for [schedHealth] to report.
+ */
+export function actionsQueue(checkout, dryRun, log = (line) => appendFileSync(path.join(STATE_DIR, 'sweep.log'), `${new Date().toISOString()} ${line}\n`)) {
+  const script = path.join(checkout, 'tool', 'ci_queue.mjs');
+  // A checkout from before there was one.
+  if (!existsSync(script)) return;
+  const said = execFileSync(process.execPath, [script, 'sweep', ...(dryRun ? ['--dry-run'] : [])],
+    { windowsHide: true, timeout: 600_000, encoding: 'utf8' }).trim();
+  if (dryRun) console.log(`\nActions 队列：${said}`);
+  else if (said) log(`Actions 队列：${said}`);
+}
+
+/**
  * Whether the setup of a checkout should install the hook here: a machine with Claude Code whose GitHub login may
  * push to the repository, that does not have this version yet. Contributors, CI and cloud sessions are left alone.
  * @param {string} home @param {Api} api
@@ -724,13 +753,19 @@ if (process.argv[1]?.endsWith(HOOK_FILE)) {
   } else if (args.includes('--sweep')) {
     const checkout = valueOf('--checkout');
     if (!checkout) throw new Error('--sweep needs --checkout <dir>');
-    try {
-      await sweep(checkout, args.includes('--dry-run'));
-    } catch (error) {
-      mkdirSync(STATE_DIR, { recursive: true });
-      appendFileSync(path.join(STATE_DIR, 'sweep.log'), `${new Date().toISOString()} 失败：${error}\n`);
-      throw error;
+    const dryRun = args.includes('--dry-run');
+    const failed = [];
+    // Looks that have nothing to do with each other: one that fails must not cost the others.
+    for (const [what, look] of [['', sweep], ['Actions 队列', actionsQueue], ['调度体检', schedHealth]]) {
+      try {
+        await look(checkout, dryRun);
+      } catch (error) {
+        mkdirSync(STATE_DIR, { recursive: true });
+        appendFileSync(path.join(STATE_DIR, 'sweep.log'), `${new Date().toISOString()} ${what}失败：${error}\n`);
+        failed.push(error);
+      }
     }
+    if (failed.length) throw failed[0];
   } else {
     // A hook that breaks must not disturb the conversation.
     process.exitCode = await hook().catch(() => 0);

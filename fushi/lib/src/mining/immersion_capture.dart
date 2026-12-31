@@ -17,7 +17,7 @@ import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiMiningSource, MiningMosaicRegion;
+    show AnkiMiningSource, AnkiNoteHandle, MiningMosaicRegion;
 
 /// BUG-1416：静态帧模式下「取片段里的哪一刻」。[offsetMs] 是**片段内偏移**（毫秒，t=0 起）。
 ///
@@ -165,6 +165,7 @@ ImmersionMiningRequest buildImmersionRequest(
   bool omitAudio = false,
   bool omitCover = false,
   List<MiningMosaicRegion> coverMosaic = const <MiningMosaicRegion>[],
+  AnkiNoteHandle? updateNote,
 }) {
   final bool useCapture = cap.ok;
   // 同步片段只在捕获**真的**给出了音画片段时成立。片段模式是默认值：没录到片段的来源
@@ -208,6 +209,7 @@ ImmersionMiningRequest buildImmersionRequest(
       : '${origin}_shot.jpg';
   return ImmersionMiningRequest(
     fields: p.fields,
+    updateNote: updateNote,
     mediaSource: null,
     // BUG-2127：卡面时间窗原样透传（扩展上报的播放器时间轴）。这里曾硬编码 0，因为
     // 当时 `hasRange` 就是「窗非空」，填真值会连带打开区间抽取——而 Netflix 前台
@@ -230,7 +232,9 @@ ImmersionMiningRequest buildImmersionRequest(
     // BUG-676：扩展不发 documentTitle 时的回落。同样不能恒为 'Netflix'——非 Netflix 来源
     // 的卡上写着 Netflix 是错的事实，不是缺省值。扩展现在会带页面标题上来，这条回落只在
     // 老版扩展/标题为空时触发。
-    documentTitle: p.documentTitle ?? (fromNetflix ? 'Netflix' : 'Web'),
+    documentTitle: p.cardTitle(
+      p.documentTitle ?? (fromNetflix ? 'Netflix' : 'Web'),
+    ),
     sourceUrl: p.sourceUrl,
     source: pageRegion ? null : AnkiMiningSource.video,
     imageMode: imageMode,
