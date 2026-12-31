@@ -8,6 +8,8 @@
     "mineEntry": "all",
     "popupSettings": "content",
     "openInAnki": "all",
+    "updateEntry": "all",
+    "undoUpdateEntry": "all",
     "duplicateCheck": "all",
     "srsTermStatus": "all",
     "srsTermStatusBatch": "all",
@@ -22,7 +24,8 @@
     "resolveWordAudio": "all",
     "listWordAudioSources": "all",
     "playWordAudioNative": "content",
-    "findMinedMatches": "relay",
+    "findMinedMatches": "all",
+    "openMinedNote": "all",
     "sentenceContextPreview": "relay",
     "openSentenceContextModal": "modal",
     "popupLemmas": "all"

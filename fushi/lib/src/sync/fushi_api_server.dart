@@ -25,6 +25,7 @@ import 'package:fushi/src/srs/srs_term_status_bridge.dart'
     show kSrsTermStatusBatchMax;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsTermQuery;
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -90,6 +91,7 @@ const Set<String> _kExtensionSeenPaths = <String>{
   '/api/mine',
   '/api/duplicate',
   '/api/anki/open',
+  ...kRemoteExistingCardPaths,
   '/api/extension/favorite',
   '/api/extension/video-favorite',
   '/api/srs/term-status',
@@ -110,6 +112,7 @@ const Set<String> _kProfileScopedPaths = <String>{
   '/api/mine',
   '/api/duplicate',
   '/api/anki/open',
+  ...kRemoteExistingCardPaths,
   // 复习标记：词状态 / 点标记打开都按所选配置的复习（挖词目标 = 复习时卡就制进那份配置的复习）。
   '/api/srs/term-status',
   '/api/srs/term-status-batch',
@@ -788,6 +791,21 @@ class FushiApiServer {
       // Issue #1409：弹窗 ↗「在 Anki 中打开」（与 app 内 openInAnki 桥同一 repo 方法）。
       case '/api/anki/open':
         return _routesFor(services).handleOpenInAnki(request);
+      // 反馈 NRFGJuBBVY：已有卡片的查看 / 覆写 / 撤销。
+      case kRemoteCardMatchesPath:
+      case kRemoteCardOpenPath:
+      case kRemoteCardOverwritePath:
+      case kRemoteCardOverwriteUndoPath:
+        return _miningOr404(
+          _routesFor(services),
+          (FushiRemoteMiningService service) =>
+              _routesFor(services).existingCards(
+                request,
+                service,
+                path,
+                resolveButton: (String id) => _resolveMiningButton(service, id),
+              ),
+        );
       case '/api/extension/favorite':
         return _handleExtensionFavorite(request);
       case '/api/srs/term-status':
