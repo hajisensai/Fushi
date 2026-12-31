@@ -16,8 +16,9 @@ class ImmersionMinePayload {
     required this.sentence,
     this.cueSentence,
     this.subtitleTracks,
-    this.documentTitle,
-    this.sourceUrl,
+    String? documentTitle,
+    String? sourceUrl,
+    this.privateSource = false,
     this.timestampMs,
     this.clipStartMs,
     this.clipEndMs,
@@ -36,7 +37,8 @@ class ImmersionMinePayload {
     this.cueStartMs,
     this.mineAtMs,
     this.clipCrop,
-  });
+  }) : documentTitle = privateSource ? null : documentTitle,
+       sourceUrl = privateSource ? null : sourceUrl;
 
   final Map<String, String> fields;
   final String sentence;
@@ -119,6 +121,13 @@ class ImmersionMinePayload {
   /// 即保证该时刻被录进了片段。
   final int? mineAtMs;
 
+  /// 来自隐身窗口：标题与网址不上卡（带了也丢弃），也不许按视频 id 去站点查回来补
+  /// （[cardTitle]）。wire 键 `privateSource`，缺省 = 普通窗口。
+  final bool privateSource;
+
+  /// 沉浸卡的标题。[resolved] 是取流时顺带解析到的标题或站名兜底；隐身来源一律没有标题。
+  String? cardTitle(String? resolved) => privateSource ? null : resolved;
+
   /// true = 带了媒体/时间戳，走沉浸引擎路径；false = 纯文本挖词，走现有 mineEntry 回落。
   bool get isImmersion =>
       screenshotBytes != null ||
@@ -167,6 +176,7 @@ class ImmersionMinePayload {
           ? null
           : _stripImmersionAudioPaths(_normalizeIncomingText(documentTitle)),
       sourceUrl: _sourceUrlFromJson(json['sourceUrl']),
+      privateSource: json['privateSource'] == true,
       timestampMs: (json['timestampMs'] as num?)?.round(),
       clipStartMs: (json['clipStartMs'] as num?)?.round(),
       clipEndMs: (json['clipEndMs'] as num?)?.round(),

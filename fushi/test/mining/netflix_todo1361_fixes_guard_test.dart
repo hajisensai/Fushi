@@ -151,7 +151,9 @@ void main() {
 
       final String background = File('$root/background.js').readAsStringSync();
       expect(
-        background.contains('msg.documentTitle'),
+        background.contains(
+          '...fushiMineSourceBody(msg, { sender: _sender, study: clipStudy })',
+        ),
         isTrue,
         reason: '$root background.js mineClip must forward documentTitle',
       );

@@ -847,6 +847,7 @@ class WebBrowserVideoRemote extends ChangeNotifier {
       subtitleTracks: range.subtitleTracks,
       documentTitle: session.title,
       sourceUrl: webBrowserCardSourceOf(session.tab)?.url.toString(),
+      privateSource: session.tab.incognito,
       clipStartMs: range.clipStartMs,
       clipEndMs: range.clipEndMs,
       cueStartMs: range.stillFrameAtMs,
@@ -880,6 +881,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
   required int clipStartMs,
   required int clipEndMs,
   required int cueStartMs,
+  bool privateSource = false,
 }) {
   final Object? clip = context['clip'];
   final String? kind = clip is Map && clip['kind'] is String
@@ -919,6 +921,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
       subtitleTracks: subtitleTracks,
       documentTitle: title,
       sourceUrl: sourceUrl,
+      privateSource: privateSource,
       youtubeVideoId: id,
       clipStartMs: clipStartMs,
       clipEndMs: clipEndMs,
@@ -939,6 +942,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
     subtitleTracks: subtitleTracks,
     documentTitle: title,
     sourceUrl: sourceUrl,
+    privateSource: privateSource,
     screenshotBytes: screenshot,
     cueStartMs: cueStartMs,
     clipStartMs: clipSource ? clipStartMs : null,

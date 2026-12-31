@@ -254,6 +254,7 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
   // 取法（网飞剧名、子 frame 用所在页面的、隐身窗口不给）只在 subtitle-adapters.js 一处。
   var title = typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '';
   if (title) body.documentTitle = title;
+  if (typeof fushiIsPrivateWindow === 'function' && fushiIsPrivateWindow()) body.privateSource = true;
   if (ctx && ctx.sourceUrl) body.sourceUrl = ctx.sourceUrl;
   return { queue: queue, sentence: sentence, body: body, clip: clip };
 };

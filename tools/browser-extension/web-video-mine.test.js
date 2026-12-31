@@ -284,6 +284,7 @@ test('隐身窗口：页面标题（含所在页面的）和网址都不随制�
     assert.strictEqual(await call('mineEntry', FIELDS), true);
     assert.strictEqual('documentTitle' in sent[0], false);
     assert.strictEqual('sourceUrl' in sent[0], false);
+    assert.strictEqual(sent[0].privateSource, true);
     assert.ok(!JSON.stringify(sent).includes('秘密の記事'));
   }
 });

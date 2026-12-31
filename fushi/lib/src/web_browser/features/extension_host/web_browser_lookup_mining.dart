@@ -85,6 +85,8 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
         ? null
         : str(body['documentTitle']) ?? documentTitle,
     sourceUrl: sourceUrl,
+    // 来源两样都没有 = 无痕标签页：YouTube 等也不许按视频 id 查回标题。
+    privateSource: documentTitle == null && sourceUrl == null,
     // YouTube 从流里裁画面，不用页面解码帧。
     screenshotBytes: youtubeId == null ? screenshot : null,
     pageOrigin: body['pageOrigin'] == true,

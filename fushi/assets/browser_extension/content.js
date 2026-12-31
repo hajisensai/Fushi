@@ -1463,11 +1463,13 @@ window.fushiEnqueue = async function (fields, sentence) {
   const youtubeId = ctx.youtubeId;
   const netflixId = ctx.netflixId;
   const documentTitle = ctx.documentTitle;
+  // 隐身窗口：队列写在磁盘上、之后可能在别的窗口生成，记下来源是隐身的，生成时照样不带标题 /
+  // 网址 / 统计身份，也不让 app 按视频 id 查回标题。
+  const privateSource = typeof fushiIsPrivateWindow === 'function' && fushiIsPrivateWindow();
   // 统计身份在点击那一刻冻结：批量生成时早已离开这页（反馈 PtsjrnVmH9）。
   let study = null;
   try {
-    // 统计身份含标题，隐身窗口里不写进队列；生成时 background 按标签页正在统计的视频认。
-    const tracker = fushiIsPrivateWindow() ? null : window.fushiStudyTracker;
+    const tracker = privateSource ? null : window.fushiStudyTracker;
     study = tracker && typeof tracker.identity === 'function' ? tracker.identity() : null;
   } catch (_) { study = null; }
   // 边距与「立即出卡」那条路同源（`fushiClipWindowWithMargin`）——两条路裁的是同一句话，
@@ -1491,6 +1493,7 @@ window.fushiEnqueue = async function (fields, sentence) {
     netflixId: netflixId,
     documentTitle: documentTitle,
     ...(ctx.sourceUrl ? { sourceUrl: ctx.sourceUrl } : {}),
+    ...(privateSource ? { privateSource: true } : {}),
     // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
     secondarySubtitle: ctx.secondarySubtitle || '',
     primarySubtitle: ctx.primarySubtitle || '',
@@ -1735,6 +1738,7 @@ async function fushiRunNetflixBatch(introGate) {
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
                 ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
+                privateSource: q.privateSource === true,
                 documentTitle: q.documentTitle || (typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '') },
               (resp) => {
                 try { if (chrome.runtime.lastError) return resolve(null); } catch (_) { return resolve(null); }

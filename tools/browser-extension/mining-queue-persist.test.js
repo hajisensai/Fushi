@@ -239,11 +239,13 @@ test('隐身窗口：队列（写在磁盘上）不留这页的标题、网址�
       assert.strictEqual(item.documentTitle, '秘密の作品');
       assert.strictEqual(item.sourceUrl, 'https://www.netflix.com/watch/81001');
       assert.strictEqual(item.study.title, '秘密の作品');
+      assert.strictEqual('privateSource' in item, false);
       continue;
     }
     assert.ok(!item.documentTitle);
     assert.strictEqual('sourceUrl' in item, false);
     assert.strictEqual('study' in item, false);
+    assert.strictEqual(item.privateSource, true, '之后在别的窗口生成也要认得出');
     assert.ok(!JSON.stringify(item).includes('秘密'));
   }
 });
