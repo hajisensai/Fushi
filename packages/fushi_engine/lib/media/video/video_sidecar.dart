@@ -68,7 +68,9 @@ int? _sidecarTier({
   )) {
     SubtitleTargetMatch.exact => 0,
     SubtitleTargetMatch.scriptUnknown => 1,
-    SubtitleTargetMatch.otherScript => 3,
+    // 外挂只有文件名语言标记、没有标题，[SubtitleTargetMatch.mentioned] 到不了这里；
+    // 真有了也只排在最后。
+    SubtitleTargetMatch.otherScript || SubtitleTargetMatch.mentioned => 3,
     SubtitleTargetMatch.none => null,
   };
 }
@@ -161,7 +163,9 @@ List<String> sidecarSubtitlesNeedingScriptSniff(
         return const <String>[];
       case SubtitleTargetMatch.scriptUnknown:
         ambiguous.add(name);
-      case SubtitleTargetMatch.otherScript || SubtitleTargetMatch.none:
+      case SubtitleTargetMatch.otherScript ||
+          SubtitleTargetMatch.mentioned ||
+          SubtitleTargetMatch.none:
         break;
     }
   }

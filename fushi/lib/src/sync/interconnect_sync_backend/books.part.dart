@@ -33,9 +33,10 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     void Function(double progress)? onProgress,
     Future<void>? cancelSignal,
   }) async {
+    final String segment = await _titleSegment(title);
     await _resolvedForLive();
     await downloadContentFile(
-      fileId: '$_apiBase/api/library/books/${Uri.encodeComponent(title)}',
+      fileId: '$_apiBase/api/library/books/$segment',
       destination: destination,
       onProgress: syncTransferFractionOnly(onProgress),
       cancelSignal: cancelSignal,
@@ -64,10 +65,11 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     int? presentSinceAt,
     SyncTransferProgress? onProgress,
   }) async {
+    final String segment = await _titleSegment(title);
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/books/${Uri.encodeComponent(title)}',
+      '$_apiBase/api/library/books/$segment',
     );
     final int length = await file.length();
     req.setHeader('Content-Type', 'application/epub+zip');
@@ -111,10 +113,11 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
   /// 老 host（没有 `/api/library/manga/**`）与关掉库服务的 host 都返回 404，这里
   /// 统一抛 [MangaInterconnectUnsupported]，由源页翻译成「对端 Fushi 版本过低」，
   /// 而不是退化成一本没有页的空章节让阅读器对着空白转圈。
-  Future<RemoteMangaManifest> remoteMangaManifest(String bookKey) =>
-      _fetchMangaManifest(
-        '/api/library/manga/${Uri.encodeComponent(bookKey)}/manifest',
-      );
+  Future<RemoteMangaManifest> remoteMangaManifest(
+    String bookKey,
+  ) => _fetchMangaManifest(
+    '/api/library/manga/${LibraryItemAddress.plainSegment(bookKey)}/manifest',
+  );
 
   /// 对端章节式在线漫画 [bookKey] 中目录摘要 [chapterDigest] 那一章的页表
   /// （BUG-2474）。老 host / 该章对端没下载 → 404 → [MangaInterconnectUnsupported]
@@ -123,7 +126,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     String bookKey,
     String chapterDigest,
   ) => _fetchMangaManifest(
-    '/api/library/manga/${Uri.encodeComponent(bookKey)}'
+    '/api/library/manga/${LibraryItemAddress.plainSegment(bookKey)}'
     '/chapters/$chapterDigest/manifest',
   );
 
@@ -156,7 +159,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     int index, {
     String? expectedKeyDigest,
   }) => _fetchMangaPageBytes(
-    '/api/library/manga/${Uri.encodeComponent(bookKey)}/pages/$index',
+    '/api/library/manga/${LibraryItemAddress.plainSegment(bookKey)}/pages/$index',
     expectedKeyDigest,
   );
 
@@ -167,7 +170,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     int index, {
     String? expectedKeyDigest,
   }) => _fetchMangaPageBytes(
-    '/api/library/manga/${Uri.encodeComponent(bookKey)}'
+    '/api/library/manga/${LibraryItemAddress.plainSegment(bookKey)}'
     '/chapters/$chapterDigest/pages/$index',
     expectedKeyDigest,
   );
@@ -196,10 +199,11 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
 
   /// 通知对端 host 删除书名为 [title] 的书。
   Future<void> deleteRemoteBook(String title) async {
+    final String segment = await _titleSegment(title);
     await _ensureResolved();
     final _HostRequest req = _request(
       'DELETE',
-      '$_apiBase/api/library/books/${Uri.encodeComponent(title)}',
+      '$_apiBase/api/library/books/$segment',
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'DELETE /api/library/books/$title');
@@ -257,7 +261,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     await _resolvedForLive();
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/books/${Uri.encodeComponent(bookKey)}/progress',
+      '$_apiBase/api/library/books/${LibraryItemAddress.plainSegment(bookKey)}/progress',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) {
@@ -281,7 +285,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
     await _resolvedForLive();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/books/${Uri.encodeComponent(bookKey)}/progress',
+      '$_apiBase/api/library/books/${LibraryItemAddress.plainSegment(bookKey)}/progress',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(utf8.encode(jsonEncode(progress.toJson())));

@@ -13,6 +13,7 @@ class ZipCentralDirectoryEntry {
     required this.compressedSize,
     required this.size,
     required this.localHeaderOffset,
+    required this.crc32,
   });
 
   /// 条目路径（通用位 11 置位时按 UTF-8 解，否则按字节原样映射）。
@@ -23,6 +24,9 @@ class ZipCentralDirectoryEntry {
   final int compressedSize;
   final int size;
   final int localHeaderOffset;
+
+  /// 解压后内容的 CRC-32。
+  final int crc32;
 }
 
 /// 中央目录读不出来：不是 zip、目录结尾 / 中央目录损坏、或目录大到超出上限。
@@ -159,6 +163,7 @@ List<ZipCentralDirectoryEntry> _parseCentralDirectory(Uint8List cd, int count) {
     }
     final int flags = c.getUint16(pos + 8, Endian.little);
     final int method = c.getUint16(pos + 10, Endian.little);
+    final int crc32 = c.getUint32(pos + 16, Endian.little);
     int compressed = c.getUint32(pos + 20, Endian.little);
     int size = c.getUint32(pos + 24, Endian.little);
     final int nameLen = c.getUint16(pos + 28, Endian.little);
@@ -206,6 +211,7 @@ List<ZipCentralDirectoryEntry> _parseCentralDirectory(Uint8List cd, int count) {
         compressedSize: compressed,
         size: size,
         localHeaderOffset: offset,
+        crc32: crc32,
       ),
     );
     pos = extraEnd + commentLen;

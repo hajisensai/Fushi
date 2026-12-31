@@ -7,6 +7,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_server/src/cli.dart';
@@ -260,14 +262,19 @@ void main() {
       final DictionaryMetaRow row =
           (await db.getAllDictionaryMetadata()).single;
       expect(row.formatKey, 'yomichan');
-      expect(jsonDecode(row.metadataJson), <String, String>{
+      expect(jsonDecode(row.metadataJson), <String, String?>{
         'revision': '2024-05',
         'sourceLanguage': 'ja',
         'targetLanguage': 'en',
         'isUpdatable': 'false',
         'hasKanji': 'true',
         'typeProbe': '1',
+        // 来源文件的内容摘要与这次安装的标记，同样是 app 导入会记的。
+        kDictContentDigestKey: await dictionaryArchiveDigest(zip),
+        DictionaryInstall.stampKey: DictionaryInstall.stampOf(row.metadataJson),
       });
+      expect(await dictionaryArchiveDigest(zip), isNotNull);
+      expect(DictionaryInstall.stampOf(row.metadataJson), isNotNull);
       final RemoteDictionaryInfo info = RemoteDictionaryInfo.fromMetadataRow(
         row,
       );

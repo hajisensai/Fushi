@@ -450,6 +450,7 @@ void main() {
                   required bool Function() isStillCurrent,
                   String langCode = '',
                   List<String> preferredLanguages = const <String>[],
+                  String? preferredAudioTrackId,
                   Future<void>? cancel,
                   void Function(SubtitleSource chosen)? onExtractionStarted,
                 }) {
@@ -522,6 +523,7 @@ void main() {
               required bool Function() isStillCurrent,
               String langCode = '',
               List<String> preferredLanguages = const <String>[],
+              String? preferredAudioTrackId,
               Future<void>? cancel,
               void Function(SubtitleSource chosen)? onExtractionStarted,
             }) {

@@ -35,6 +35,9 @@ String summarizeSyncReport(SyncRunReport r) {
       t.sync_now_dicts_in(count: r.dictionariesImported),
     if (r.dictionariesExported > 0)
       t.sync_now_dicts_out(count: r.dictionariesExported),
+    // 两边版本不同却分不出新旧的词典没有动，不能混进「无变化」。
+    if (r.dictionariesUndecided.isNotEmpty)
+      t.sync_now_dicts_undecided(names: r.dictionariesUndecided.join(', ')),
     if (r.audiobooksImported > 0)
       t.sync_now_audio_in(count: r.audiobooksImported),
     if (r.audiobooksExported > 0)

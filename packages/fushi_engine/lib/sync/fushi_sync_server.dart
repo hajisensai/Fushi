@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/device_backup_scope.dart';
+import 'package:fushi_engine/storage/path_containment.dart'
+    show hasParentSegment;
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
     show measureTreeBytes;
 import 'package:fushi_core/fushi_core.dart'
@@ -39,8 +41,11 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show
         EmbeddedSubtitleTrack,
+        EmbeddedSubtitleTrackProbeResult,
         extractEmbeddedSubtitleTrackFile,
         listEmbeddedSubtitleTracks,
+        probeEmbeddedSubtitleTracks,
+        resolveEmbeddedAudioLanguageTarget,
         subtitleExtensionForCodec,
         subtitleFormatForCodec;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
@@ -87,6 +92,7 @@ import 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/library_host_modules.dart';
+import 'package:fushi_engine/sync/library_item_address.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
@@ -398,8 +404,11 @@ bool isAddressInUseError(SocketException e) {
 
 /// 互联 host 唯一的请求路径形态：已 URL 解码、带前导 `/`。路由分发与鉴权中间件的
 /// 豁免判定都只用它，两边不会对同一个请求看出两条不同的路径（`%2F` 等编码）。
+///
+/// 按名字寻址的库条目，名字里的 `%2F` 在解码前先换成不透明标识
+/// （[LibraryItemAddress.canonicalize]）：解码后路径里的 `/` 就只有分隔符一种含义。
 String canonicalRequestPath(shelf.Request r) =>
-    Uri.decodeFull('/${r.url.path}');
+    Uri.decodeFull(LibraryItemAddress.canonicalize('/${r.url.path}'));
 
 /// TODO-1215: dictionary media endpoint accepts these query token param
 /// names (aligned with yomitan-api server). A browser <img> GET carries no
@@ -533,6 +542,10 @@ Stream<List<int>> _streamThenDeleteDir(File file) async* {
   }
 }
 
+/// 库条目 id 是不是路径穿越：含 `..` **段**或反斜杠。按段判，名字里连着的点（`Wait... What`）
+/// 不算。所有域共用这一处。
+bool _isTraversalId(String id) => id.contains(r'\') || hasParentSegment(id);
+
 String? _extractVideoId(String reqPath, String suffix) {
   const String prefix = '/api/library/videos/';
   final String fullSuffix = '/$suffix';
@@ -543,8 +556,8 @@ String? _extractVideoId(String reqPath, String suffix) {
     reqPath.length - fullSuffix.length,
   );
   if (id.isEmpty) return null;
-  // 只拒 `..`（路径穿越），允许 `/`（bookUid 形如 video/xxx）
-  if (id.contains('..') || id.contains('\\')) return null;
+  // 允许 `/`（bookUid 形如 video/xxx）；`Wait... What` 这类名字里的点不是穿越。
+  if (_isTraversalId(id)) return null;
   return id;
 }
 

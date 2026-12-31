@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
     show mangaChapterDigest;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
@@ -731,6 +732,7 @@ class RemoteDictionaryInfo {
     this.displayName,
     this.sourceLanguage,
     this.defaultEnabled,
+    this.edition,
   });
   final String name;
   final String type;
@@ -752,6 +754,13 @@ class RemoteDictionaryInfo {
   /// 词典时据此初始化配置的 `hidden`。老 host 不发 = null（客户端按启用处理）。
   final bool? defaultEnabled;
 
+  /// 这一份的版次（摘要与替代记录，反馈 ZHr8nhs8vF）；老 host 不发为 null。
+  final DictionaryEdition? edition;
+
+  /// 比较先后用的版次：老 host 没发时只有名字和版本号。
+  DictionaryEdition get knownEdition =>
+      edition ?? DictionaryEdition(name: name, revision: revision);
+
   Map<String, Object?> toJson() => <String, Object?>{
     'name': name,
     'type': type,
@@ -760,6 +769,7 @@ class RemoteDictionaryInfo {
     if (displayName != null) 'displayName': displayName,
     if (sourceLanguage != null) 'sourceLanguage': sourceLanguage,
     if (defaultEnabled != null) 'defaultEnabled': defaultEnabled,
+    if (edition != null) 'edition': edition!.toJson(),
   };
 
   @remoteJsonParser
@@ -774,6 +784,11 @@ class RemoteDictionaryInfo {
         defaultEnabled: json['defaultEnabled'] is bool
             ? json['defaultEnabled']! as bool
             : null,
+        edition: json['edition'] is Map<String, Object?>
+            ? DictionaryEdition.fromJson(
+                json['edition']! as Map<String, Object?>,
+              )
+            : null,
       );
 
   /// 由一条 `dictionary_metadata` 行生成清单条目（app 当 host 与无头服务端同一份）：
@@ -781,7 +796,10 @@ class RemoteDictionaryInfo {
   /// 词头语言 `languageOverride` 优先（`Dictionary.effectiveSourceLanguage` 同判据），
   /// 显示名取 `displayName` 列；空串 / 纯空白当没有。metadataJson 畸形时这两项为 null。
   /// `defaultEnabled` 按 [isDictionaryHiddenByDefault] 取反（host 一定发）。
-  factory RemoteDictionaryInfo.fromMetadataRow(DictionaryMetaRow row) {
+  factory RemoteDictionaryInfo.fromMetadataRow(
+    DictionaryMetaRow row, {
+    DictionaryEdition? edition,
+  }) {
     Map<Object?, Object?> metadata = const <Object?, Object?>{};
     try {
       final Object? decoded = jsonDecode(row.metadataJson);
@@ -799,6 +817,7 @@ class RemoteDictionaryInfo {
           _optionalString(row.languageOverride) ??
           _optionalString(metadata['sourceLanguage']),
       defaultEnabled: !isDictionaryHiddenByDefault(row),
+      edition: edition,
     );
   }
 
@@ -2729,6 +2748,9 @@ class RemoteVideoEmbeddedSubtitleTrack {
   /// 服务端把这条轨标成**默认**（Jellyfin / Emby `MediaStreams[].IsDefault`，即容器
   /// disposition default 或服务器上设的默认）。起播时 app 的字幕语言偏好没命中任何轨
   /// 才按它自动挂（反馈 wCQIR4Pvz9，见 `pickRemoteStartupSubtitleTrack`）。
+  ///
+  /// Fushi 互联 host 不发它：host 上的是本地视频，按本地规则「语言不对就不弹」，而容器里
+  /// 的 default 标记只是封装者写的，不是谁在服务器上设的默认（拍板卡 pr6061 选 b）。
   final bool isDefault;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -3449,6 +3471,8 @@ class RemoteVideoStreamUrls {
     this.streamIsOriginalContainer = true,
     this.sourceRequiresDolbyVisionReshape = false,
     this.discTitle,
+    this.defaultAudioLanguage,
+    this.fallbackSubtitleTrack,
   });
 
   final String streamUrl;
@@ -3496,6 +3520,16 @@ class RemoteVideoStreamUrls {
   /// 退回只用 [subtitleUrl] / [subtitleFileName] 这一条的旧行为。
   final List<RemoteVideoSidecarSubtitle> sidecarSubtitles;
 
+  /// 流媒体默认 / 主音轨的语言标签（如 `jpn` / `en`），供起播挑字幕在不跨语言
+  /// 兜底时作音频语言证据；未知或老 host 未发时为 null。
+  final String? defaultAudioLanguage;
+
+  /// 非 null = [subtitleUrl] 不是后端挑定的默认字幕，只是「[embeddedSubtitleTracks] 里
+  /// 排第一的外挂文件」（Jellyfin / Emby / Plex 拿它兜底），值就是那条轨。播放页据此判
+  /// 语言，明确是别的语言就只列出、不自动显示。互联 host / 在线源 / 网址导入的
+  /// [subtitleUrl] 都是按各自规则挑定的，保持 null。只在本进程内用，不上 wire。
+  final RemoteVideoEmbeddedSubtitleTrack? fallbackSubtitleTrack;
+
   @remoteJsonParser
   static RemoteVideoStreamUrls fromJson(Map<String, Object?> json) {
     final String streamUrl = json['url']?.toString() ?? '';
@@ -3526,6 +3560,7 @@ class RemoteVideoStreamUrls {
       sidecarSubtitles: _jsonSidecarSubtitles(json['sidecarSubtitles']),
       streamIsOriginalContainer: streamIsOriginalContainer,
       discTitle: BlurayRemoteTitle.fromJson(json['discTitle']),
+      defaultAudioLanguage: _jsonString(json['defaultAudioLanguage']),
     );
   }
 }

@@ -405,7 +405,8 @@ mixin _HostServiceEndpoints on _InterconnectSession
   }) async {
     await _ensureResolved();
     await downloadContentFile(
-      fileId: '$_apiBase/api/library/dictionaries/${Uri.encodeComponent(name)}',
+      fileId:
+          '$_apiBase/api/library/dictionaries/${LibraryItemAddress.plainSegment(name)}',
       destination: destination,
       onProgress: onProgress,
     );
@@ -420,7 +421,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/dictionaries/${Uri.encodeComponent(name)}',
+      '$_apiBase/api/library/dictionaries/${LibraryItemAddress.plainSegment(name)}',
     );
     final int length = await file.length();
     req.setHeader('Content-Type', 'application/octet-stream');
@@ -442,7 +443,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
     await _ensureResolved();
     final _HostRequest req = _request(
       'DELETE',
-      '$_apiBase/api/library/dictionaries/${Uri.encodeComponent(name)}',
+      '$_apiBase/api/library/dictionaries/${LibraryItemAddress.plainSegment(name)}',
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'DELETE /api/library/dictionaries/$name');
