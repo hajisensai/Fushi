@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/video_chrome_colors.dart';
 import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -168,6 +170,100 @@ void main() {
       await tester.pumpAndSettle();
       expect(presses, 1);
     });
+
+    for (final Brightness brightness in Brightness.values) {
+      testWidgets('side rail icon button uses 46% neutral dark circle in '
+          '${brightness.name} mode', (WidgetTester tester) async {
+        int presses = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF5A8C6B),
+                brightness: brightness,
+              ),
+            ),
+            home: Scaffold(
+              body: Center(
+                child: Builder(
+                  builder: (BuildContext context) => VideoM3eIconButton(
+                    icon: const Icon(Icons.subtitles),
+                    onPressed: () => presses++,
+                    extent: 40,
+                    iconSize: 40 * 0.54,
+                    foreground: videoChromeNeutralForeground,
+                    background: videoM3eSideRailBackdropColor(context),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final IconButton btn = tester.widget<IconButton>(
+          find.byType(IconButton),
+        );
+        expect(
+          btn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          Colors.black.withValues(alpha: kVideoM3eSideRailBackdropAlpha),
+        );
+        expect(
+          btn.style?.foregroundColor?.resolve(<WidgetState>{}),
+          videoChromeNeutralForeground,
+        );
+        expect(btn.style?.side?.resolve(<WidgetState>{}), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(presses, 1);
+      });
+    }
+
+    testWidgets(
+      'side rail icon button uses solid black with white border on eink',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF5A8C6B),
+                brightness: Brightness.light,
+              ),
+              extensions: const <ThemeExtension<dynamic>>[FushiEinkTheme(true)],
+            ),
+            home: Scaffold(
+              body: Center(
+                child: Builder(
+                  builder: (BuildContext context) => VideoM3eIconButton(
+                    icon: const Icon(Icons.subtitles),
+                    onPressed: () {},
+                    extent: 40,
+                    iconSize: 40 * 0.54,
+                    foreground: videoChromeNeutralForeground,
+                    background: videoM3eSideRailBackdropColor(context),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final IconButton einkBtn = tester.widget<IconButton>(
+          find.byType(IconButton),
+        );
+        expect(
+          einkBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          Colors.black,
+        );
+        expect(
+          einkBtn.style?.foregroundColor?.resolve(<WidgetState>{}),
+          videoChromeNeutralForeground,
+        );
+        expect(
+          einkBtn.style?.side?.resolve(<WidgetState>{}),
+          const BorderSide(color: Colors.white, width: 1.5),
+        );
+      },
+    );
 
     // 胶囊与胶囊里的按钮跟随 app 的日间 / 深色模式：日间浅底深字、深色深底白字
     // （2026-10-14 用户：播放器不吃日间 / 深色模式）。

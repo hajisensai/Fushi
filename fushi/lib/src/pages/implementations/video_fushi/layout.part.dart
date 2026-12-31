@@ -1169,31 +1169,19 @@ extension _VideoLayout on _VideoFushiPageState {
       final LayerLink? popoverLink = item == VideoControlItem.speed
           ? _controlPopoverLinkFor(slot, item)
           : null;
-      // TODO-635：去掉 rail 按钮外层圆形半透明 `Material(surface@0.55)` 背景——
-      // 用户嫌左 / 右浮条按钮的圆底碍眼，要求只留裸图标浮在画面上。IconButton 自带
-      // InkWell 仍提供点击涟漪，故去掉 Material 容器不丢点击反馈。图标仍走主题强调色
-      // cs.primary + iconSize 走 _videoControlIconSize（吃 appUiScale，TODO-388/604 不变）。
-      // Apple：浮在画面上的单钮是一枚透明液态玻璃圆钮（iOS 26 悬浮控件），
-      // 玻璃垫在按钮背后；MD3 下玻璃层为空，仍是 TODO-635 的裸图标。
-      final Widget button = _chromeSkin.glassSurface(
-        child: FushiIconButtonControl(
-          tooltip: _videoControlItemTooltip(item),
-          iconSize: _videoControlIconSize,
-          icon: FushiIcon(_videoControlItemIcon(item)),
-          // TODO-604：与底栏 / 顶栏按钮的 buttonBarButtonColor 同源。UI 巡检 PR-4：
-          // 同源改为 chrome 固定亮色强调色 [_videoChromeAccent]（裸图标浮在画面 /
-          // 固定深色 scrim 上，跟随 cs.primary 在浅色 / eink 主题下黑压黑）。
-          // 2026-10-06：字形改中性前景，强调色只留给主操作与进度。
-          // 2026-10-14：胶囊里的按钮前景跟随 app 日间 / 深色模式
-          // （[_videoChromeButtonForeground]），这枚是**裸压画面**的单钮、没有胶囊
-          // 垫底，日间近黑会在暗画面上看不见，所以固定近白。
-          color: videoChromeNeutralForeground,
-          onPressed: () => _activateVideoControlItem(
-            item,
-            controller,
-            popoverLink: popoverLink,
-            sourceSlot: slot,
-          ),
+      // 外观由 [_VideoChromeSkin.sideRailButton] 按设计系统分派：
+      // - M3E：46% 半透明暗圆底 + 固定纯白字形（撤掉整屏黑幕后裸白图标在纯白画面
+      //   上不可辨，加低调暗圆底在暗画面几乎隐身、白画面可读，不切彩色选中块）；
+      // - Cupertino：透明液态玻璃圆钮 + 固定白字形（保持不变）。
+      final Widget button = _chromeSkin.sideRailButton(
+        this,
+        icon: _videoControlItemIcon(item),
+        tooltip: _videoControlItemTooltip(item),
+        onPressed: () => _activateVideoControlItem(
+          item,
+          controller,
+          popoverLink: popoverLink,
+          sourceSlot: slot,
         ),
       );
       if (popoverLink == null) return button;

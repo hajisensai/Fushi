@@ -199,6 +199,18 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
     VideoControlSlot slot,
   );
 
+  /// 屏幕左 / 右浮动侧栏里的一枚图标钮。
+  ///
+  /// - M3E：低调的 46% 中性半透明暗圆底 + 固定纯白字形（无投影、无彩色选中块、
+  ///   保留 M3E 按压动效与 40dp 统一缩放；墨水屏纯黑 + 白描边）；
+  /// - Apple（Cupertino）：透明液态玻璃圆钮（[VideoGlassSurface]）+ 白字形。
+  Widget sideRailButton(
+    _VideoFushiPageState s, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+  });
+
   /// 控制条背后的顶 / 底暗化层。
   Widget chromeBackdrop(_VideoFushiPageState s);
 
@@ -551,6 +563,29 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
     _VideoFushiPageState s,
     VideoControlSlot slot,
   ) => s._slotChipItems(slot);
+
+  /// M3E 侧栏单钮：46% 半透明暗圆底 + 纯白字形，深色画面几乎隐身、白色画面可辨，
+  /// 保持低调不切彩色选中态；尺寸与顶 / 底栏 M3E 按钮同源（[_m3eButtonExtent]）。
+  @override
+  Widget sideRailButton(
+    _VideoFushiPageState s, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    final double extent = s._m3eButtonExtent;
+    return FushiTooltip(
+      message: tooltip,
+      child: VideoM3eIconButton(
+        icon: FushiIcon(icon),
+        onPressed: onPressed,
+        extent: extent,
+        iconSize: extent * 0.54,
+        foreground: videoChromeNeutralForeground,
+        background: videoM3eSideRailBackdropColor(s.context),
+      ),
+    );
+  }
 
   /// 零尺寸盒（M3E 的暗角是 [VideoM3eBottomScrim] 那一层）。
   @override
@@ -1001,6 +1036,24 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
         if (!moved.contains(item)) item,
     ];
   }
+
+  /// Cupertino 侧栏单钮：透明液态玻璃圆钮 + 固定白字形，保持现状不变。
+  @override
+  Widget sideRailButton(
+    _VideoFushiPageState s, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) => VideoGlassSurface(
+    enabled: true,
+    child: FushiIconButtonControl(
+      tooltip: tooltip,
+      iconSize: s._videoControlIconSize,
+      icon: FushiIcon(icon),
+      color: videoChromeNeutralForeground,
+      onPressed: onPressed,
+    ),
+  );
 
   /// 很淡的顶 / 底暗化（底部玻璃挂在控制条子树里）。
   @override
