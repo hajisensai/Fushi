@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "Het verzoek is langer dan het contextvenster van het model. Vergroot de contextlengte in je AI-server (bijvoorbeeld LM Studio of Ollama), gebruik een model met een grotere context of begin een nieuw gesprek.",
   "ai_error_empty_response": "Het model gaf niets terug",
   "ai_error_endpoint": "De server antwoordde met een fout in plaats van een antwoord. Controleer de basis-URL — OpenAI-compatibele servers (LM Studio, Ollama…) eindigen meestal op /v1.",
+  "ai_error_handed_to_agent": "Dit deel is aan de externe AI overgelaten; er is geen verzoek naar de provider gestuurd",
   "ai_error_http": "De service gaf een fout terug (${code})",
   "ai_error_network": "Netwerkfout",
   "ai_error_not_configured": "Deze provider is niet volledig geconfigureerd",

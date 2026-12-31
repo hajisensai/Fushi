@@ -31,6 +31,7 @@ String aiFailureText(String code) {
     AiFailureCode.reasoningUnsupported => t.ai_error_reasoning_unsupported,
     AiFailureCode.reasoningConflict => t.ai_error_reasoning_conflict,
     AiFailureCode.unsupportedProtocol => t.ai_error_unsupported_protocol,
+    AiFailureCode.handedToAgent => t.ai_error_handed_to_agent,
     AiFailureCode.unexpected => t.ai_error_unexpected,
     AiFailureCode.replyIncomplete => t.video_subtitle_ai_error_reply_incomplete,
     AiFailureCode.relayUnavailable => t.ai_error_relay_unavailable,

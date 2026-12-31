@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "請求超出了模型的上下文長度。請在 AI 服務端（如 LM Studio、Ollama）調大上下文長度、改用上下文更大的模型，或開始新對話。",
   "ai_error_empty_response": "模型沒有返回內容",
   "ai_error_endpoint": "伺服器返回了錯誤而不是回覆。請檢查介面位址——OpenAI 相容服務（LM Studio、Ollama 等）通常以 /v1 結尾。",
+  "ai_error_handed_to_agent": "這部分交給了外部 AI 做，沒有向提供商發送請求",
   "ai_error_http": "服務返回錯誤（${code}）",
   "ai_error_network": "網絡錯誤",
   "ai_error_not_configured": "這家提供商還沒配置完整",

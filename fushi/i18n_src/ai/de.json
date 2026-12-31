@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "Die Anfrage ist länger als das Kontextfenster des Modells. Erhöhe die Kontextlänge auf deinem KI-Server (z. B. LM Studio oder Ollama), verwende ein Modell mit größerem Kontext oder beginne ein neues Gespräch.",
   "ai_error_empty_response": "Das Modell hat nichts zurückgegeben",
   "ai_error_endpoint": "Der Server hat mit einem Fehler statt einer Antwort reagiert. Prüfe die Basis-URL – OpenAI-kompatible Server (LM Studio, Ollama…) enden meist auf /v1.",
+  "ai_error_handed_to_agent": "Dieser Teil wurde der externen KI überlassen; es wurde keine Anfrage an den Anbieter gesendet",
   "ai_error_http": "Der Dienst hat einen Fehler zurückgegeben (${code})",
   "ai_error_network": "Netzwerkfehler",
   "ai_error_not_configured": "Dieser Anbieter ist nicht vollständig konfiguriert",

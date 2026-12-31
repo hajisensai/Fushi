@@ -1,15 +1,24 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_route_section.dart';
+import 'package:fushi/src/settings/settings_expansion_state.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show GlassSettingsPopUpButton, SettingsChoiceMenuRow;
 import 'package:fushi_cli/fushi_cli.dart' show AiRoute;
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
+  setUp(() async {
+    LocaleSettings.setLocale(AppLocale.zhCn);
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    // 展开状态整个进程共用：每个用例都从折叠开始。
+    await SettingsExpansionState.instance.setExpanded('ai.agent_routes', false);
+  });
 
   testWidgets('默认折叠、摘要写现状；展开后能改全部、能恢复单项、能全清', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 2000);
@@ -116,14 +125,26 @@ void main() {
         (t.ai_agent_route_ask, null),
         (t.ai_agent_route_api, AiRoute.api),
       ]) {
-        await tester.tap(
-          find
-              .descendant(
-                of: find.byKey(const ValueKey<String>('ai-agent-route-all')),
-                matching: find.text(label),
-              )
-              .last,
+        final Finder row = find.byKey(
+          const ValueKey<String>('ai-agent-route-all'),
         );
+        // 放不下三段时整行变成「点开再选」的菜单行。
+        final Finder menu = find.descendant(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (Widget w) =>
+                w is SettingsChoiceMenuRow || w is GlassSettingsPopUpButton,
+          ),
+        );
+        if (menu.evaluate().isEmpty) {
+          await tester.tap(
+            find.descendant(of: row, matching: find.text(label)).last,
+          );
+        } else {
+          await tester.tap(menu);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label).last);
+        }
         await tester.pumpAndSettle();
         expect(routes.fallback, route, reason: label);
       }

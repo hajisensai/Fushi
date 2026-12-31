@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "Permintaan lebih panjang dari jendela konteks model. Perbesar panjang konteks di server AI Anda (misalnya LM Studio atau Ollama), gunakan model dengan konteks lebih besar, atau mulai percakapan baru.",
   "ai_error_empty_response": "Model tidak mengembalikan apa pun",
   "ai_error_endpoint": "Server menjawab dengan galat, bukan balasan. Periksa URL dasar — server yang kompatibel dengan OpenAI (LM Studio, Ollama…) biasanya diakhiri dengan /v1.",
+  "ai_error_handed_to_agent": "Bagian ini diserahkan kepada AI eksternal; tidak ada permintaan yang dikirim ke penyedia",
   "ai_error_http": "Layanan mengembalikan galat (${code})",
   "ai_error_network": "Galat jaringan",
   "ai_error_not_configured": "Penyedia ini belum dikonfigurasi sepenuhnya",

@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "İstek, modelin bağlam penceresinden uzun. Yapay zeka sunucunuzda (örneğin LM Studio veya Ollama) bağlam uzunluğunu artırın, daha geniş bağlamlı bir model kullanın ya da yeni bir konuşma başlatın.",
   "ai_error_empty_response": "Model hiçbir şey döndürmedi",
   "ai_error_endpoint": "Sunucu yanıt yerine hata döndürdü. Temel URL'yi kontrol edin — OpenAI uyumlu sunucular (LM Studio, Ollama…) genellikle /v1 ile biter.",
+  "ai_error_handed_to_agent": "Bu bölüm harici yapay zekaya bırakıldı; sağlayıcıya istek gönderilmedi",
   "ai_error_http": "Hizmet bir hata döndürdü (${code})",
   "ai_error_network": "Ağ hatası",
   "ai_error_not_configured": "Bu sağlayıcı tam olarak yapılandırılmamış",

@@ -101,6 +101,12 @@ class _LoopbackOverrides extends HttpOverrides {
       super.createHttpClient(context)
         ..connectionFactory = (Uri _, String? _, int? _) =>
             Socket.startConnect(InternetAddress.loopbackIPv4, port);
+
+  // 跑测试的机器设了代理时，https 会先对代理发 CONNECT，请求就到不了假服务器。app 的
+  // 客户端自己设 findProxy，最后也问这里。
+  @override
+  String findProxyFromEnvironment(Uri url, Map<String, String>? environment) =>
+      'DIRECT';
 }
 
 class _E2eModel extends AppModel {

@@ -880,6 +880,7 @@ void main() {
       downloads: () => null,
       jobs: () => null,
       dictionaries: () => null,
+      database: () => db,
       aiRoute: api.aiRoute,
     );
     for (final AiFeature feature in AiFeature.values) {

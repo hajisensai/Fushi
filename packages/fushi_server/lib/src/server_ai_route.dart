@@ -81,6 +81,7 @@ final Set<String> _serverOpIds = <String>{
     downloads: () => null,
     jobs: () => null,
     dictionaries: () => null,
+    database: () => throw StateError('只取声明'),
     srs: () => null,
     subscriptions: () => null,
   ).ops)

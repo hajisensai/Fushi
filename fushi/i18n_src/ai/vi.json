@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "Yêu cầu dài hơn cửa sổ ngữ cảnh của mô hình. Hãy tăng độ dài ngữ cảnh trên máy chủ AI (ví dụ LM Studio hoặc Ollama), dùng mô hình có ngữ cảnh lớn hơn, hoặc bắt đầu cuộc trò chuyện mới.",
   "ai_error_empty_response": "Mô hình không trả về gì",
   "ai_error_endpoint": "Máy chủ trả về lỗi thay vì câu trả lời. Hãy kiểm tra URL gốc — các máy chủ tương thích OpenAI (LM Studio, Ollama…) thường kết thúc bằng /v1.",
+  "ai_error_handed_to_agent": "Phần này đã giao cho AI bên ngoài; không gửi yêu cầu nào đến nhà cung cấp",
   "ai_error_http": "Dịch vụ trả về lỗi (${code})",
   "ai_error_network": "Lỗi mạng",
   "ai_error_not_configured": "Nhà cung cấp này chưa được cấu hình đầy đủ",

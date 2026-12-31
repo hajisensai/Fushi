@@ -1561,20 +1561,19 @@ void main() {
       expect(find.text(t.ai_provider_test_ok), findsOneWidget);
     });
 
-    testWidgets('「外部 AI 操作时」只在有本机控制通道的桌面出现', (WidgetTester tester) async {
-      addTearDown(() => debugHostPlatformOverride = null);
-      for (final HostPlatform platform in HostPlatform.values) {
+    for (final HostPlatform platform in HostPlatform.values) {
+      testWidgets('「外部 AI 操作时」只在有本机控制通道的桌面出现：${platform.wireName}', (
+        WidgetTester tester,
+      ) async {
         debugHostPlatformOverride = platform;
+        addTearDown(() => debugHostPlatformOverride = null);
         await pumpSection(tester);
         expect(
           find.byType(AiAgentRouteSection),
           platform.isDesktop ? findsOneWidget : findsNothing,
-          reason: platform.wireName,
         );
-        await tester.pumpWidget(const SizedBox());
-      }
-      debugHostPlatformOverride = null;
-    });
+      });
+    }
 
     testWidgets('候选选择器：没拉过先拉，选中即同时改字段显示与落盘', (WidgetTester tester) async {
       await prefs.setAiProviders(<AiProviderConfig>[

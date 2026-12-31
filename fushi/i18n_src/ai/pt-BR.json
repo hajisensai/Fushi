@@ -112,6 +112,7 @@
   "ai_error_context_overflow": "A solicitação é maior que a janela de contexto do modelo. Aumente o tamanho do contexto no seu servidor de IA (por exemplo, LM Studio ou Ollama), use um modelo com contexto maior ou inicie uma nova conversa.",
   "ai_error_empty_response": "O modelo não retornou nada",
   "ai_error_endpoint": "O servidor respondeu com um erro em vez de uma resposta. Verifique a URL base — servidores compatíveis com OpenAI (LM Studio, Ollama…) geralmente terminam em /v1.",
+  "ai_error_handed_to_agent": "Esta parte ficou a cargo da IA externa; nenhuma solicitação foi enviada ao provedor",
   "ai_error_http": "O serviço retornou um erro (${code})",
   "ai_error_network": "Erro de rede",
   "ai_error_not_configured": "Este provedor não está totalmente configurado",

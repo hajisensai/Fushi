@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 裸读但元素确实是字符串的：文件名:参数名。
@@ -22,7 +23,7 @@ const Set<String> _readsStrings = <String>{
 String? _stringListName(AstNode call) {
   final (String callee, ArgumentList args) = switch (call) {
     MethodInvocation() => (
-      '${call.target?.toSource()}.${call.methodName.name}',
+      '${receiverOf(call)?.toSource()}.${call.methodName.name}',
       call.argumentList,
     ),
     InstanceCreationExpression() => (
@@ -57,7 +58,7 @@ void main() {
       for (final MapEntry<String, CompilationUnit> e in units.entries)
         if (e.key.startsWith('ctl_'))
           for (final IndexExpression read in nodesOf<IndexExpression>(e.value))
-            if (_isBody(read.target) && read.index is StringLiteral)
+            if (_isBody(receiverOf(read)) && read.index is StringLiteral)
               if ((read.index as StringLiteral).stringValue
                   case final String name when declared.contains(name))
                 '${e.key}:$name',
