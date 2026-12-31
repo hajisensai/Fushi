@@ -527,7 +527,7 @@ class _Slot {
   );
 }
 
-class SshSchedRemote implements SchedRemote {
+class SshSchedRemote implements SchedRemote, SchedPushes {
   SshSchedRemote(
     this.config, {
     required String slotScript,
@@ -538,11 +538,13 @@ class SshSchedRemote implements SchedRemote {
     SchedProcessKill? killTree,
     DateTime Function()? clock,
     Duration outputDrain = kSchedOutputDrain,
+    Duration pushStall = kDistPushStall,
     DistExitLine Function()? exitLine,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
        _batchLogs = batchLogs,
        _outputDrain = outputDrain,
+       _pushStall = pushStall,
        _exitLine = exitLine ?? DistExitLine.fresh,
        _startGiven = start,
        _endGiven = killTree,
@@ -561,12 +563,20 @@ class SshSchedRemote implements SchedRemote {
 
   final DistWorkerConfig config;
 
+  void Function({required bool stalled})? _onPushed;
+  @override
+  set onPushed(void Function({required bool stalled})? heard) =>
+      _onPushed = heard;
+
   /// Where each batch's ssh log and streams go (sched_batch_logs.dart),
   /// kept when it does not end clean; null: none are written.
   final SchedBatchLogs? _batchLogs;
 
   /// [kSchedOutputDrain]; tests shorten it.
   final Duration _outputDrain;
+
+  /// [kDistPushStall]; tests shorten it.
+  final Duration _pushStall;
 
   /// A new exit line for each step sent to a trusted worker (a fresh nonce,
   /// [DistExitLine.fresh]); tests fix it.
@@ -1370,7 +1380,7 @@ class SshSchedRemote implements SchedRemote {
         workingDirectory: snapshot.repoRoot,
         environment: <String, String>{'GIT_SSH_COMMAND': sshCommand},
         work: s.work,
-        stallAfter: kDistPushStall,
+        stallAfter: _pushStall,
         ceiling: kDistPrepareCeiling,
       );
     } on _Stopped {
@@ -1389,6 +1399,7 @@ class SshSchedRemote implements SchedRemote {
     );
     if (r.exitCode != 0 && (s.work?.stopped ?? false)) throw const _Stopped();
     if (done.stalled || done.overran) {
+      _onPushed?.call(stalled: true);
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.unreachable,
         'git push to ${_label(s)} stalled and was killed '
@@ -1396,6 +1407,7 @@ class SshSchedRemote implements SchedRemote {
       );
     }
     if (r.exitCode == 0) {
+      _onPushed?.call(stalled: false);
       s
         ..have.add(snapshot.commit)
         ..confirmed = _clock();

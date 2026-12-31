@@ -244,8 +244,12 @@ void main() {
   final List<String> logs = <String>[];
   void log(String line) => logs.add(line);
 
-  SshSchedRemote make(DistWorkerConfig config) => SshSchedRemote(
+  SshSchedRemote make(
+    DistWorkerConfig config, {
+    Duration pushStall = kDistPushStall,
+  }) => SshSchedRemote(
     config,
+    pushStall: pushStall,
     slotScript: _slotScript,
     workerFiles: _haveFiles,
     claims: claims,
@@ -389,6 +393,26 @@ void main() {
         () => t.pushes.length == n,
         what: '${t.pushes.length} push(es), not $n',
       );
+
+      test('a push that makes no progress is told of as stalled, one that '
+          'gets there as there', () async {
+        node = make(
+          const DistWorkerConfig(
+            name: 'friend',
+            kind: DistWorkerKind.sshShim,
+            platform: DistPlatform.linux,
+            host: 'u@friend',
+          ),
+          pushStall: const Duration(milliseconds: 200),
+        );
+        final List<bool> heard = <bool>[];
+        node.onPushed = ({required bool stalled}) => heard.add(stalled);
+        hang(_a);
+        await node.prefetch(_snapA, log: log);
+        expect(heard, <bool>[true]);
+        await node.prefetch(_snapB, log: log);
+        expect(heard, <bool>[true, false]);
+      });
 
       test('a kill while the snapshot is being pushed ends the push', () async {
         hang(_a);
