@@ -38,6 +38,7 @@ const Map<String, String> _kProbeOptions = <String, String>{
   'feature': 'probe',
   'value': 'probe',
   'user': 'probe',
+  'collection': 'probe',
 };
 
 const Set<String> _kProbeFlags = <String>{'yes'};

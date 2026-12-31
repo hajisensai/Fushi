@@ -317,6 +317,10 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | 操作 | 状态 | 说明 |
 |---|---|---|
 | `downloads.job.targets` | 不适用 | 服务端只往自己那一个托管库下载，没有「执行设备 / 目标」可选（服务端挂载面不声明 targets） |
+| `anki.note.find` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联对端经制卡接口把卡写进服务端的复习库 |
+| `anki.note.update` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联对端经制卡接口把卡写进服务端的复习库 |
+| `anki.note.delete` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联对端经制卡接口把卡写进服务端的复习库 |
+| `anki.mine` | 未接 | 服务端没有操作已有 Anki 卡片的能力；浏览器扩展与互联对端经制卡接口把卡写进服务端的复习库 |
 | `downloads.job.relocate` | 未接 | 服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定 |
 | `downloads.job.import-early` | 未接 | 服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定 |
 | `game.ocr.pause` | 不适用 | 要桌面 app 里正在跑的游戏 OCR 截取会话；服务端的游戏串流不适用 |

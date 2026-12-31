@@ -12,6 +12,7 @@ import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
 import 'main_definition_swap.dart';
+import 'mined_note_meta.dart';
 import 'mined_note_overwrite.dart';
 import 'mining_field_mappings.dart';
 import 'mining_request_overrides.dart';
@@ -344,7 +345,6 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
 
   /// 严格读一张卡的全部字段：null = 卡已不在；问不到后端时抛（不同于 fail-soft 的
   /// [noteFields]）。
-  @protected
   Future<Map<String, String>?> readMinedNoteFields(AnkiNoteHandle note) =>
       sourceNoteFields(note);
 
@@ -379,6 +379,23 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
         read: readMinedNoteFields,
         write: writeMinedNoteFields,
       );
+
+  /// 只改 [fields] 点名的字段，写进去的就是给定的值（[runMinedNoteFieldEdit]）；返回撤销记录
+  /// （交给 [undoMinedNoteOverwrite]），卡上本来就是这些值时为 null。只在 [canUndoOverwrite]
+  /// 时调用。
+  Future<MinedNoteOverwrite?> editMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => runMinedNoteFieldEdit(
+    note: note,
+    fields: fields,
+    read: readMinedNoteFields,
+    write: writeMinedNoteFields,
+  );
+
+  /// 严格读一张卡的牌组 / 标签 / 笔记类型：null = 卡已不在，或这个后端不提供；问不到
+  /// 后端时抛。
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) async => null;
 
   /// 句柄核对（在 Dart 侧比对收藏的后端用；AnkiDroid 由 native 在同一次调用里比对）：
   /// [note] 收藏不明，或不是后端此刻的收藏 [current]，抛 [AnkiNoteCollectionMismatch]。
