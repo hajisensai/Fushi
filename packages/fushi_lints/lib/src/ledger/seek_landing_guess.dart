@@ -137,18 +137,6 @@ abstract final class SeekLandingGuess {
         'libmpv 后端',
       ),
       Allowance(
-        'fushi/lib/src/media/video/session/video_quality_lock.dart',
-        intDistance,
-        2,
-        '画质档：两档码率差多少；两次断流是不是断在同一处（这一档续不续得上，不判落地）',
-      ),
-      Allowance(
-        'fushi/lib/src/media/video/session/video_quality_lock.dart',
-        toleranceWindow,
-        1,
-        '画质档：断流续播后有没有越过上次断的地方（不判落地）',
-      ),
-      Allowance(
         'fushi/lib/src/media/video/stream_book_episodes.dart',
         elapsedLifetime,
         1,
