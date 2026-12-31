@@ -156,6 +156,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
         setContext: _setSentenceContextToDraft,
         editSentence: _editSentenceContextText,
         removeSentence: _removeSentenceContext,
+        draft: _miningDraft,
         setLocked: _setSentenceContextLocked,
       );
 

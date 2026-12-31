@@ -773,7 +773,10 @@ const int kSchedProtocol = 1;
 /// 113: the jobserver writes its tokens through package:fushi_ffi_view's
 /// out-of-line view, as the pipes of 28 do; the node probe also looks for
 /// `c++` (`cxx`). Message fields unchanged.
-const int kSchedGeneration = 113;
+///
+/// 114: `ci/run-named-itests.sh` is a known heavy script. Message fields
+/// unchanged.
+const int kSchedGeneration = 114;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

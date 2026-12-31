@@ -38,7 +38,7 @@ import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/base_source_page.dart' show LookupOrigin;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult;
+    show AdvancedMineFields, MinePopupResult;
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/second_screen/companion/companion_lookup_routing.dart';
@@ -785,6 +785,7 @@ final class MangaLookupMiningController {
             : null,
       );
 
+      if (fields is AdvancedMineFields) fields.handoff.captured();
       FushiToast.showMine(
         msg: t.card_mining_pending,
         status: MineToastStatus.pending,

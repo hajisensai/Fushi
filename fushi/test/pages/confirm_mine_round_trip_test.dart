@@ -114,6 +114,26 @@ void main() {
     expect(await run.future, ConfirmMineOutcome.releasedEarly);
   });
 
+  test('已发起任务后 JS 回包丢失，等宿主收尾且不误报没点到', () async {
+    final ConfirmMineRoundTrip trip = newTrip();
+    final Completer<bool> js = Completer<bool>();
+    final run = start(trip, js.future);
+    trip.markDispatched();
+    js.complete(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(run.peek(), isNull);
+    trip.hostFinished(detached: false);
+    expect((await run.future).clickedOrAccepted, isTrue);
+  });
+
+  test('手动关闭后即使 JS 永不返回也由宿主收尾', () async {
+    final ConfirmMineRoundTrip trip = newTrip();
+    final run = start(trip, Completer<bool>().future);
+    trip.markDispatched();
+    trip.hostFinished(detached: true);
+    expect((await run.future).clickedOrAccepted, isTrue);
+  });
+
   test('通道异常折成「没点到」，不漏成未捕获异步错误', () async {
     final ConfirmMineOutcome outcome = await newTrip().run(
       Future<bool>.error(StateError('MissingPluginException')),

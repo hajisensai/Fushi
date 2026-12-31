@@ -186,8 +186,18 @@ void main() {
           methodBody(src, 'Future<MinePopupResult> _onWebMineEntry('),
         ),
         allOf(
-          contains('_state._resolveVideoMiningRange(controller)'),
+          contains('_webMiningInputs(fields)'),
           contains('_state._mineFieldsOnly(_withLookupSentence(fields))'),
+        ),
+      );
+      // 两档都经同一个冻结函数取区间与文本。
+      expect(
+        compactCode(
+          methodBody(src, '_VideoMiningInputs? _captureMiningInputs('),
+        ),
+        allOf(
+          contains('_resolveVideoMiningRange(controller)'),
+          contains('_videoMiningText(controller,anchor).sentence'),
         ),
       );
       expect(

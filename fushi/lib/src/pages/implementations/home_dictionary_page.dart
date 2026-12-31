@@ -36,7 +36,7 @@ import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart'
-    show AdvancedMiningSentenceSection;
+    show AdvancedMiningSentenceSection, AdvancedMiningSubmission;
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
@@ -179,6 +179,9 @@ const int _kRecentSearchAppleRows = 5;
 
 /// MD3 Expressive 结果卡圆角（extra-large 形状档）。
 const double _kResultCardRadiusMd3 = 28;
+
+/// 按下「制卡」那一刻结果区的例句；[chosen] = 用户在高级制卡里选过 / 改过，直接写进例句。
+typedef _ResultMiningInputs = ({String sentence, bool chosen});
 
 /// The body content for the Dictionary tab in the main menu.
 class HomeDictionaryPage extends BaseTabPage {
@@ -2980,16 +2983,30 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 选过前后句 / 改过句子（[_capturedDraft] 非空或有手改）时那就是用户对这张卡的
   /// 明确选择，直接写进例句。
   Map<String, String> _withSourceSentence(Map<String, String> fields) {
-    final String? captured = _capturedMiningSentence;
-    if (captured != null &&
-        (!_capturedDraft.isEmpty || _capturedDraft.hasEdits)) {
-      return <String, String>{...fields, 'sentence': captured};
-    }
-    return withFallbackMiningSentence(
+    final _ResultMiningInputs inputs =
+        AdvancedMineFields.inputsOf<_ResultMiningInputs>(fields) ??
+        _captureResultInputs();
+    return AdvancedMineFields.preserve(
       fields,
-      _resultLookupContext?.sentence ?? '',
+      inputs.chosen
+          ? <String, String>{...fields, 'sentence': inputs.sentence}
+          : withFallbackMiningSentence(fields, inputs.sentence),
     );
   }
+
+  _ResultMiningInputs _captureResultInputs() => (
+    sentence: _resultLookupContext?.sentence ?? '',
+    chosen:
+        _capturedMiningSentence != null &&
+        (!_capturedDraft.isEmpty || _capturedDraft.hasEdits),
+  );
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(
+        isCurrent,
+        capture: (_) => _captureResultInputs(),
+      );
 
   /// 源文本条仍是那次应用外请求的文本时，请求带来的抓取上下文；否则 null。
   CapturedSentenceContext? get _activeCapturedContext =>

@@ -95,7 +95,7 @@ void main() {
 
     test('CardSourceLink offset comes from studySpan, not audio '
         'matchable coords', () {
-      final String b = body('_prepareMiningContext');
+      final String b = body('_captureMiningInputs');
       expect(b, contains('sourceRange=_selection.studySpan;'));
       expect(b, contains('sourceOffset=sourceRange?.offset??'));
       expect(b, contains('charOffset:sourceOffset,'));

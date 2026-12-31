@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/mine_failure_notice.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart' show MineToastStatus;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
@@ -45,6 +48,7 @@ void main() {
     required List<Map<String, String>> actions,
     required List<(AnkiNoteHandle, Map<String, String>)> updated,
     List<Map<String, String>>? queued,
+    MinePopupResult? forcedResult,
     QueuedOverwriteReply queueReply = const QueuedOverwriteReply(
       accepted: true,
       message: 'queued',
@@ -68,6 +72,7 @@ void main() {
               deckChoice: true,
               onMineEntry: (Map<String, String> fields) async {
                 mined.add(fields);
+                if (forcedResult != null) return forcedResult;
                 return const MinePopupResult(
                   ankiConnect: true,
                   note: AnkiNoteHandle(collection: 'test', noteId: 1),
@@ -107,6 +112,77 @@ void main() {
     );
   }
 
+  testWidgets('手动关窗后宿主失败只提示一次，JS 不再重复报错', (WidgetTester tester) async {
+    final List<String> messages = [];
+    MineFailureNotice.debugToastSink = (String message, MineToastStatus _) =>
+        messages.add(message);
+    addTearDown(() => MineFailureNotice.debugToastSink = null);
+    final DictionaryPopupWebViewState state = await pumpPopup(
+      tester,
+      mined: [],
+      actions: [],
+      updated: [],
+      forcedResult: MinePopupResult.failed(
+        const MineOutcome(MineResult.error),
+        message: 'Anki offline',
+      ),
+    );
+    await tester.runAsync(() async {
+      final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+        () => true,
+      );
+      handoff.begin(overrides);
+      final Future<bool> task = state.mineEntryByIndex(
+        0,
+        releaseWhenPayloadConsumed: false,
+        handoff: handoff,
+        overrides: overrides,
+      );
+      final Future<void> release = handoff.releaseAfterDismissal();
+      expect(await task, isTrue);
+      await release;
+      await Future<void>.delayed(Duration.zero);
+    });
+    expect(messages, ['Anki offline']);
+    expect(
+      harness.lastReply,
+      containsPair(MineFailureNotice.hostReportedKey, true),
+    );
+    expect(harness.lastReply, isNot(contains('message')));
+  });
+
+  testWidgets('并行回点各取自己的卡组和发音，普通 + 不读在途选择', (WidgetTester tester) async {
+    final List<Map<String, String>> mined = [];
+    final DictionaryPopupWebViewState state = await pumpPopup(
+      tester,
+      mined: mined,
+      actions: [],
+      updated: [],
+    );
+    await tester.runAsync(() async {
+      final Future<bool> a = state.mineEntryByIndex(
+        0,
+        releaseWhenPayloadConsumed: false,
+        overrides: overrides,
+        wordAudioUrl: 'a',
+      );
+      final Future<bool> b = state.mineEntryByIndex(
+        1,
+        releaseWhenPayloadConsumed: false,
+        overrides: const MiningRequestOverrides(deckName: 'B'),
+        wordAudioUrl: 'b',
+      );
+      await harness.handlers['mineEntry']!(<dynamic>[harness.entryFields]);
+      expect(await Future.wait([a, b]), [true, true]);
+    });
+    expect(mined, hasLength(3));
+    final Map<String?, String?> decks = {
+      for (final fields in mined)
+        fields['audio']: MiningRequestOverrides.readFrom(fields)?.deckName,
+    };
+    expect(decks, {'a': 'Mining::Novel', 'b': 'B', null: null});
+  });
+
   testWidgets('mineEntry：带覆盖项的往返把它并进 fields，之后的普通「+」不带', (
     WidgetTester tester,
   ) async {
@@ -130,6 +206,7 @@ void main() {
             as bool;
     expect(clicked, isTrue);
     expect(mined, hasLength(1));
+    expect(mined.single, isNot(contains('__fushiConfirmId')));
     expect(mined.single['expression'], '語', reason: '原有字段原样保留');
     final MiningRequestOverrides? read = MiningRequestOverrides.readFrom(
       mined.single,
@@ -370,29 +447,33 @@ class _MineHarness {
   }
 
   /// 模拟 `fushiPopupMineEntryByIndex`：点那颗按钮 → 按模式调对应的制卡桥。
-  Future<CallAsyncJavaScriptResult> click() async {
+  Future<CallAsyncJavaScriptResult> click(String id) async {
+    final Map<String, Object?> payload = {
+      ...entryFields,
+      '__fushiConfirmId': id,
+    };
     switch (mode) {
       case _ClickMode.mineEntry:
-        await handlers['mineEntry']!(<dynamic>[entryFields]);
+        lastReply = await handlers['mineEntry']!(<dynamic>[payload]);
       case _ClickMode.minedCardAction:
-        await handlers['minedCardAction']!(<dynamic>[entryFields]);
+        await handlers['minedCardAction']!(<dynamic>[payload]);
       case _ClickMode.updateEntry:
         await handlers['updateEntry']!(<dynamic>[
           <String, Object?>{
             'noteId': 42,
             'noteCollection': 'test',
-            'fields': entryFields,
+            'fields': payload,
           },
         ]);
       case _ClickMode.queueOverwrite:
-        lastReply = await handlers['queueOverwrite']!(<dynamic>[entryFields]);
+        lastReply = await handlers['queueOverwrite']!(<dynamic>[payload]);
       case _ClickMode.queueOverwriteThenMinedCardAction:
-        lastReply = await handlers['queueOverwrite']!(<dynamic>[entryFields]);
+        lastReply = await handlers['queueOverwrite']!(<dynamic>[payload]);
         // 真实 popup.js 两次桥调用之间隔着一次 JS ↔ 原生往返（回执过桥、onclick 继续、
         // 再发下一根桥）：让出真实事件循环，[mineEntryByIndex] 若已收到「payload 已读走」
         // 就会在这期间结束往返、清掉覆盖项——这正是要钉住的赛跑。
         await Future<void>.delayed(const Duration(milliseconds: 20));
-        await handlers['minedCardAction']!(<dynamic>[entryFields]);
+        await handlers['minedCardAction']!(<dynamic>[payload]);
     }
     return CallAsyncJavaScriptResult(value: true, error: null);
   }
@@ -467,7 +548,7 @@ class _MineController extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     if (functionBody.contains('fushiPopupMineEntryByIndex')) {
-      return harness.click();
+      return harness.click(arguments['confirmId'] as String);
     }
     return null;
   }

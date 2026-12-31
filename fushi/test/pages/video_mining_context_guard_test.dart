@@ -109,7 +109,11 @@ void main() {
     // onMineEntry 把解析结果喂给落卡链路 _mineVideoCard（单句/多句同一出口）。
     expect(video.bodyCode('_onMineEntryImpl'), contains('_driver.mineEntry('));
     final String mine = video.declarationCode('_mineFromPlayerMedia');
-    expect(mine, contains('_resolveVideoMiningRange(controller)'));
+    expect(mine, contains('_captureMiningInputs(overrides)'));
+    expect(
+      video.declarationCode('_captureMiningInputs'),
+      contains('_resolveVideoMiningRange(controller)'),
+    );
     expect(mine, contains('clipStartMs: range.clipStartMs'));
     expect(mine, contains('clipEndMs: range.clipEndMs'));
     expect(mine, contains('sentence: range.sentence'));

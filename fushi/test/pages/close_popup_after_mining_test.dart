@@ -14,6 +14,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart' show LookupMinedCard;
+
 import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/lookup_pause_host_scan.dart';
@@ -314,6 +315,26 @@ void main() {
         expect(c.hasVisiblePopup, isFalse);
       });
     }
+
+    test('「高级制卡」：同一次查词里又开了下一次，先前那张落地不关弹窗', () async {
+      for (final _Outlet outlet in _Outlet.values) {
+        bool current = true;
+        int accepted = 0;
+        final Completer<MinePopupResult> landing = Completer<MinePopupResult>();
+        final PopupMiningBridge request = _bridge(
+          mine: () => landing.future,
+          queueOverwrite: () async =>
+              QueuedOverwriteReply(accepted: (await landing.future).accepted),
+          settlement: _alwaysOnScreen(() => accepted++),
+        ).begin(requestCurrent: () => current);
+        final Future<Object> pending = outlet.call(request);
+        current = false;
+        landing.complete(landed);
+        await pending;
+        expect(accepted, 0, reason: outlet.label);
+        expect(request.settlement!.captureOrigin()(), isFalse);
+      }
+    });
 
     test('身份在 begin 时就取定，交给宿主之前换了词也算换了', () async {
       final DictionaryPopupController c = DictionaryPopupController(

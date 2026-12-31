@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Size;
@@ -186,8 +187,13 @@ class AdvancedMiningSentenceSection {
     required this.setContext,
     this.editSentence,
     this.removeSentence,
+    this.draft,
     this.setLocked,
   });
+
+  /// 上面这些回调改的那份草稿。窗口里的调整只归这一次提交：提交后窗口先走时，
+  /// [AdvancedMiningSubmission] 把草稿换回开窗前的样子。null = 草稿在别的设备上。
+  final MiningSentenceDraft? draft;
 
   /// `{prev:[str], current:str, currentOffset:int?, next:[str], prevRemoved:[bool],
   /// nextRemoved:[bool], prevOriginal:[str], nextOriginal:[str], total:int}`
@@ -560,6 +566,91 @@ AdvancedMiningSections withSurfaceSentenceSection(
   );
 }
 
+/// 一次开窗独占。窗口可以先走，宿主接管前仍由这次提交保留停靠的 WebView
+/// 和媒体会话。没有显式交接的宿主沿用原来的安全释放时机。
+class AdvancedMiningSubmission {
+  AdvancedMiningSubmission(this.isCurrent, {this.capture});
+
+  /// 宿主在按下「制卡」的那一刻同步冻结自己的制卡输入（句子、上下文、区间……）。弹窗把
+  /// 内容送回来之前隔着查重与取音，其间窗口已经可以关掉：锁定、解锁、换词都会改宿主状态，
+  /// 所以这一笔只认 [inputs]，不回读。null = 宿主没有随查词变化的输入。
+  final Object? Function(MiningRequestOverrides overrides)? capture;
+  Object? _inputs;
+  Object? get inputs => _inputs;
+
+  final bool Function() isCurrent;
+  final Completer<void> _captured = Completer<void>();
+  // 另一个入口可在交接完毕后立即使用同一个 WebView / 播放器，无须等写卡。
+  Future<void> get readyForNextDialog => _captured.future;
+
+  bool _submitted = false;
+  bool _reserved = false;
+  bool _detached = false;
+  bool get detached => _detached;
+
+  bool _settled = false;
+  MiningSentenceDraft? _draft;
+  MiningDraftSnapshot? _draftBefore;
+  MiningDraftSnapshot? _draftSubmitted;
+  int? _isolatedRevision;
+
+  /// 开窗时记下 [draft] 的原样（见 [releaseAfterDismissal]）。
+  void holdDraft(MiningSentenceDraft? draft) {
+    _draft = draft;
+    _draftBefore = draft?.snapshot();
+  }
+
+  /// 这一笔有了结局（[landed] = 卡已写进去或已交给后台队列）。没成时把窗口里的句子
+  /// 调整还给草稿，重开就能接着制——除非这期间查了别的词、又开了窗或动过草稿。
+  void settled({required bool landed}) {
+    if (_settled) return;
+    _settled = true;
+    final MiningSentenceDraft? draft = _draft;
+    final MiningDraftSnapshot? submitted = _draftSubmitted;
+    if (landed ||
+        draft == null ||
+        submitted == null ||
+        draft.revision != _isolatedRevision ||
+        !isCurrent()) {
+      return;
+    }
+    draft.restore(submitted);
+  }
+
+  void begin(MiningRequestOverrides overrides) {
+    _submitted = true;
+    _inputs = capture?.call(overrides);
+  }
+
+  /// 例如视频需要先等字幕检测和历史日期，再接管锁帧与缓存副本。
+  /// 自动关窗的信号可能更早到，不能据此销毁会话。
+  void reserveMedia() => _reserved = true;
+
+  void roundTripEnded() {
+    if (!_reserved) captured();
+  }
+
+  void captured() {
+    if (!_captured.isCompleted) _captured.complete();
+  }
+
+  Future<void> releaseAfterDismissal() async {
+    if (!_submitted) {
+      captured();
+      return;
+    }
+    _detached = true;
+    await _captured.future;
+    // 宿主已经读完这一笔要的句子。卡还在写时草稿不能继续留着它的前后文与手改：
+    // 同一个弹窗里的下一张会把它们一起带走。上下文锁着时留给后面的词，只记下解锁时清。
+    final MiningSentenceDraft? draft = _draft;
+    if (_settled || draft == null || !isCurrent()) return;
+    _draftSubmitted = draft.snapshot();
+    draft.isLocked ? draft.clear() : draft.restore(_draftBefore!);
+    _isolatedRevision = draft.revision;
+  }
+}
+
 /// 对话框收到的全部输入。
 class AdvancedMiningCapabilities {
   const AdvancedMiningCapabilities({
@@ -568,6 +659,7 @@ class AdvancedMiningCapabilities {
     this.wordAudio,
     required this.sections,
     required this.onConfirm,
+    this.handoff,
     this.expression,
     this.fields,
     this.layout,
@@ -601,4 +693,5 @@ class AdvancedMiningCapabilities {
   final AdvancedMiningWordAudioSection? wordAudio;
   final AdvancedMiningSections sections;
   final AdvancedMiningConfirm onConfirm;
+  final AdvancedMiningSubmission? handoff;
 }

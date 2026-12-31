@@ -161,7 +161,7 @@ class AdvancedMiningController extends ChangeNotifier {
   bool _busy = false;
 
   /// 正在与宿主往返（加减句、编辑落地、确认制卡）。
-  bool get busy => _busy;
+  bool get busy => _busy || _submitted;
 
   set busy(bool value) {
     if (_busy == value) return;
@@ -172,7 +172,47 @@ class AdvancedMiningController extends ChangeNotifier {
   /// 外层控件（加减句 / 试听 / 取消 / 确认 / 关闭 / 各分区选项）是否禁用：正在跟宿主
   /// 通信，或有一句正在编辑——编辑到一半改句数，宿主会整体重解析上下文、改好的文本
   /// 要么丢要么贴错句（沿用旧「调整上下文」对话框的锁）。
-  bool get locked => _busy || editing;
+  bool get locked => _busy || editing || _submitted;
+
+  bool _submitted = false;
+  bool get submitted => _submitted;
+
+  /// 同步冻结控件值。异步阶段只持有本次请求的数据与宿主回调。
+  Future<bool> submit() {
+    if (locked) throw StateError('Advanced mining is locked');
+    _submitted = true;
+    _notify();
+    final AdvancedMiningDeckSection? deck = deckSection;
+    final String? name = deckName;
+    final MiningRequestOverrides overrides = buildOverrides();
+    capabilities.handoff?.begin(overrides);
+    return _submit(
+      capabilities.onConfirm,
+      overrides,
+      resolveWordAudioUrl(),
+      setDeckAsDefault && name != deck?.defaultDeckName ? name : null,
+      deck?.setDefaultDeck,
+    );
+  }
+
+  static Future<bool> _submit(
+    AdvancedMiningConfirm confirm,
+    MiningRequestOverrides overrides,
+    Future<String?> audio,
+    String? name,
+    Future<void> Function(String)? setDefault,
+  ) async {
+    final String? wordAudioUrl = await audio;
+    if (name != null && setDefault != null) {
+      try {
+        await setDefault(name);
+      } catch (e, stack) {
+        // 本次选的卡组已经写进 overrides，持久化失败不影响这张卡。
+        fushiDebugPrint('AdvancedMining.setDefaultDeck: $e\n$stack');
+      }
+    }
+    return confirm(overrides, wordAudioUrl: wordAudioUrl);
+  }
 
   // ───────────────────────────── 句子 ─────────────────────────────
 
@@ -571,7 +611,7 @@ class AdvancedMiningController extends ChangeNotifier {
   ];
 
   void toggleChoosingFields() {
-    if (_busy) return;
+    if (busy) return;
     choosingFields = !choosingFields;
     _notify();
   }
@@ -579,7 +619,7 @@ class AdvancedMiningController extends ChangeNotifier {
   /// 显示 / 隐藏一个字段，并记住选择（持久化失败不挡本次对话框）。
   Future<void> toggleFieldVisible(String name) async {
     final AdvancedMiningFieldsSection? section = fieldsSection;
-    if (_busy || section == null) return;
+    if (busy || section == null) return;
     final Set<String> nextVisible = <String>{...visibleFields};
     if (!nextVisible.remove(name)) nextVisible.add(name);
     visibleFields = nextVisible;

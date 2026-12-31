@@ -75,6 +75,24 @@ class MiningDraftSentence {
   );
 }
 
+/// [MiningSentenceDraft.snapshot] 的结果，不随草稿后续改动变化。
+class MiningDraftSnapshot {
+  MiningDraftSnapshot._(MiningSentenceDraft draft)
+    : _prev = draft._prev,
+      _next = draft._next,
+      _contextEdits = Map<String, String>.of(draft._contextEdits),
+      _removedContext = Set<String>.of(draft._removedContext),
+      _currentEdit = draft._currentEdit,
+      _clearOnUnlock = draft._clearOnUnlock;
+
+  final List<MiningDraftSentence> _prev;
+  final List<MiningDraftSentence> _next;
+  final Map<String, String> _contextEdits;
+  final Set<String> _removedContext;
+  final String? _currentEdit;
+  final bool _clearOnUnlock;
+}
+
 /// 草稿里前文 / 后文此刻各有几句（见 [MiningSentenceDraft.contextCounts]）。
 typedef SentenceContextCounts = ({int prev, int next});
 
@@ -122,6 +140,39 @@ class MiningSentenceDraft {
   /// 会连带污染收藏句、落库快照与音频高亮）。
   String? _currentEdit;
 
+  int _revision = 0;
+
+  /// 每改一次草稿加一：据此判断「从那以后有没有人动过」。
+  int get revision => _revision;
+
+  /// 此刻的完整内容（上下文、手改、移除，以及锁定期间欠着的清空）。
+  MiningDraftSnapshot snapshot() => MiningDraftSnapshot._(this);
+
+  /// 整体换回 [snapshot] 那时的内容。锁定时锁住的那一段不动，只换回「解锁时要不要清空」；
+  /// 没锁而 [snapshot] 欠着清空（那时锁着、内容属于更早的查词）时按已清空算。
+  void restore(MiningDraftSnapshot snapshot) {
+    if (isLocked) {
+      _revision++;
+      _clearOnUnlock = snapshot._clearOnUnlock;
+      return;
+    }
+    if (snapshot._clearOnUnlock) {
+      clear();
+      return;
+    }
+    _revision++;
+    _prev = snapshot._prev;
+    _next = snapshot._next;
+    _contextEdits
+      ..clear()
+      ..addAll(snapshot._contextEdits);
+    _removedContext
+      ..clear()
+      ..addAll(snapshot._removedContext);
+    _currentEdit = snapshot._currentEdit;
+    _publishContextCounts();
+  }
+
   /// 锁定时钉住的当前句（拍板台 gclRWg-hGa）；null = 没锁。见 [lock]。
   MiningDraftSentence? _pinnedCurrent;
   Object? _pinnedAnchor;
@@ -149,6 +200,7 @@ class MiningSentenceDraft {
   /// 传进来的当前句。媒体本身换了（换集 / 换曲）走 [reset]。
   void lock(MiningDraftSentence current, {Object? anchor}) {
     if (isLocked) return;
+    _revision++;
     _pinnedCurrent = current;
     _pinnedAnchor = anchor;
     _clearOnUnlock = false;
@@ -159,6 +211,7 @@ class MiningSentenceDraft {
   /// 还停在锁定时那次查词的，前后句选择原样留着。
   void unlock() {
     if (!isLocked) return;
+    _revision++;
     final bool drop = _clearOnUnlock;
     _pinnedCurrent = null;
     _pinnedAnchor = null;
@@ -224,6 +277,7 @@ class MiningSentenceDraft {
     List<MiningDraftSentence> next = const <MiningDraftSentence>[],
   }) {
     if (isLocked) return;
+    _revision++;
     _prev = <MiningDraftSentence>[
       for (final MiningDraftSentence e in prev)
         if (e.sentence.trim().isNotEmpty) _withStoredEdit(e),
@@ -257,6 +311,7 @@ class MiningSentenceDraft {
     required bool removed,
   }) {
     if (isLocked || slot == SentenceContextSlot.current) return false;
+    _revision++;
     final bool prevDir = slot == SentenceContextSlot.prev;
     final List<MiningDraftSentence> list = prevDir ? _prev : _next;
     if (index < 0 || index >= list.length) return false;
@@ -300,6 +355,7 @@ class MiningSentenceDraft {
     required String text,
   }) {
     if (isLocked) return false;
+    _revision++;
     final String trimmed = text.trim();
     if (slot == SentenceContextSlot.current) {
       _currentEdit = trimmed.isEmpty ? null : trimmed;
@@ -332,6 +388,7 @@ class MiningSentenceDraft {
   /// 清空草稿（制卡成功、换词查询或关闭弹窗栈后调用）。手改文本一并丢弃——
   /// 换了词条/换了句子，上一句的改写没有任何意义。锁定时留到解锁再清（见 [lock]）。
   void clear() {
+    _revision++;
     if (isLocked) {
       _clearOnUnlock = true;
       return;

@@ -82,6 +82,18 @@ flutter test integration_test/<t>_test.dart -d emulator-<port>     # 或 ci/inte
 
 `reader_computer_use_flow` 在 Windows runner 下还会把可见验收证据（function-matrix、flutter-ui-tree、截图）写进 `.codex-test/windows-itest/<run-id>/computer-use/...`——产物清单、判读规则、「截图缺失≠功能失败」见 [computer-use-testing.md](computer-use-testing.md)。
 
+**会话机器上没有设备（云端会话）时，在 GitHub 上跑指定的集成测试**：交给共用调度器的作业只能落到云端 Linux 机器，`--itest` 派不到 Windows / Mac。两条路：
+
+- PR 打了 `full-ci` 标签时按改动跑（进 `develop` 的 PR 默认只跑快门；标签在推送时读，先打标签再推，运行建出来后摘掉，免得以后每次推送都跑全量）：`build-multiplatform.yml` 的 `changes` job 里登记「哪些文件变了 → 跑哪几份」（现有一组：高级制卡关窗，`advanced_mining_itests`）。只登记真相关的产品文件与测试装置，别让无关 PR 多付一次 Windows 构建和一台模拟器。
+- 手动触发（要有 Actions 写权限，云端会话的令牌没有）：
+
+```bash
+gh workflow run build-multiplatform.yml --repo hajisensai/fushi --ref <分支> -f platform=windows -f itests="advanced_mining_dismiss_reader_test.dart advanced_mining_dismiss_video_test.dart"
+gh workflow run build-multiplatform.yml --repo hajisensai/fushi --ref <分支> -f platform=android -f itests="advanced_mining_dismiss_reader_test.dart"
+```
+
+`itests` 是空格分开的 `fushi/integration_test/` 下的文件名，由 `ci/run-named-itests.sh` 逐个校验后执行（PR 上点名的走同一个脚本），任一份红则 job 红；日志与截图在产物 `windows-named-itests` / `android-comprehensive-report`。Windows 是 GitHub 的 `windows-2022` 机器（真 app、真 WebView2，窗口在 runner 自己的桌面上），安卓是带 KVM 的 x86_64 **模拟器**：写证据时照实写，不写成真机。模拟器没有 x86_64 的 FFmpegKit，要现造视频的测试在那里跑不了。
+
 ## 一键运行（全自动，仅模拟器）
 
 集成测试的唯一入口是 `ci/integration-test.sh`：自动选/启一台模拟器（物理真机会被忽略），构建一次 debug APK，自动 provision 所有前置（AnkiDroid 安装+建 collection+授权、字典 zip 推 `/sdcard`），再遍历全部 `integration_test/*_test.dart` 目标逐个 `flutter drive`，最后打印分类 PASS/SKIP/FAIL 汇总（任一失败退出非零）。

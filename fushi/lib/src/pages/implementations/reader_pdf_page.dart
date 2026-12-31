@@ -1383,7 +1383,10 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
       // 当前页栅格化成临时 PNG 当卡图；失败则无图落卡（不阻断制卡）。
       String? coverPath;
-      final Uint8List? pagePng = await _renderCurrentPagePng();
+      final int sentenceOffset = _lastSentenceOffset;
+      final Future<Uint8List?> image = _renderCurrentPagePng();
+      if (fields is AdvancedMineFields) fields.handoff.captured();
+      final Uint8List? pagePng = await image;
       if (pagePng != null) {
         tempDir = await createScratchTemp('fushi_pdf_mine_');
         final File file = File(p.join(tempDir.path, 'page.png'));
@@ -1404,7 +1407,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         documentTitle: _bookRow?.title,
         coverPath: coverPath,
         nsfwCover: nsfwCover,
-        sentenceOffset: _lastSentenceOffset,
+        sentenceOffset: sentenceOffset,
         source: AnkiMiningSource.book,
         bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_bookRow?.title)

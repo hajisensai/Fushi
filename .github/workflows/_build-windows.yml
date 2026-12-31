@@ -7,6 +7,10 @@ on:
         description: Build profile selected by the caller
         type: string
         required: true
+      itests:
+        description: File names under fushi/integration_test/ to run on the debug build
+        type: string
+        default: ''
     secrets:
       ACOUSTID_API_KEY:
         required: false
@@ -451,6 +455,27 @@ jobs:
         working-directory: fushi
         run: >-
           flutter build windows --debug
+
+      # 调用方点名的真 app 集成测试（ci/run-named-itests.sh 校验文件名）。紧跟调试构建：
+      # 原生库都已按本次源码备好，证据在本 job 后面的打包核对之前就能下载。
+      - name: Run the named integration tests
+        id: named_itests
+        if: ${{ !cancelled() && steps.windows_debug_build.outcome == 'success' && inputs.mode == 'pr' && inputs.itests != '' }}
+        shell: bash
+        env:
+          ITESTS: ${{ inputs.itests }}
+          FUSHI_HOST_LIBS_BUILT: app
+        run: bash ci/run-named-itests.sh windows
+
+      - name: Upload named integration test evidence
+        if: ${{ !cancelled() && inputs.mode == 'pr' && (steps.named_itests.outcome == 'success' || steps.named_itests.outcome == 'failure') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-named-itests
+          path: .codex-test/named-itests/
+          if-no-files-found: ignore
 
       - name: Build Windows release
         if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.channel.outcome == 'success' && steps.secrets.outcome == 'success' && steps.i18n.outcome == 'success' && steps.symbols_dir.outcome == 'success' && steps.torrent_build.outcome == 'success' && steps.native_build.outcome == 'success' && inputs.mode == 'release' }}

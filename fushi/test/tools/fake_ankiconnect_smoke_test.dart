@@ -125,6 +125,25 @@ void main() {
       );
       expect(miss['result'], isEmpty);
 
+      final Map<String, Object?> cards = await _post(
+        server,
+        'findCards',
+        params: <String, Object?>{'query': 'nid:$noteId'},
+      );
+      expect(
+        await _post(
+          server,
+          'getDecks',
+          params: <String, Object?>{
+            'cards': <Object?>[...cards['result']! as List<Object?>, 1],
+          },
+        ),
+        <String, Object?>{
+          'result': <String, Object?>{'FushiItest': cards['result']},
+          'error': null,
+        },
+      );
+
       // notesInfo：每项 `{noteId, modelName, tags, fields:{name:{value, order}}}`。
       final Map<String, Object?> info = await _post(
         server,

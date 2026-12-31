@@ -9,6 +9,7 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_controller.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudioPlaybackRange;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
@@ -27,6 +28,266 @@ void main() {
     await c.load();
     return c;
   }
+
+  test('提交同步冻结选择，销毁输入控制器和改变下一次选择不影响请求', () async {
+    final AdvancedMiningController c = await loaded(
+      AdvancedMiningController(
+        host.capabilities(
+          deck: host.deck(),
+          sentence: host.sentence(),
+          audio: host.audio(),
+          wordAudio: host.wordAudio(),
+          fields: const AdvancedMiningFieldsSection(
+            fields: [
+              AdvancedMiningField(name: 'Extra', template: '{sentence}'),
+            ],
+            visibleFields: {'Extra'},
+          ),
+        ),
+      ),
+    );
+    c.startEdit(SentenceContextSlot.prev, 0, c.prev.first);
+    c.editController!.text = '前の文';
+    await c.commitEdit();
+    c.selectDeck('日语::听力');
+    c.selectWordAudio(1);
+    c.nudgeAudioEdge(start: false, deltaMs: 250);
+    c.fieldController('Extra').text = 'edited';
+    final Future<bool> pending = c.submit();
+    expect(c.submit, throwsStateError);
+    c.selectDeck('日语::动画');
+    c.nudgeAudioEdge(start: false, deltaMs: 250);
+    c.dispose();
+    expect(await pending, isTrue);
+    expect(host.confirms.single.deckName, '日语::听力');
+    expect(host.confirms.single.audioEndDeltaMs, 250);
+    expect(host.confirms.single.fieldValues, {'Extra': 'edited'});
+    expect(host.confirmWordAudioUrls.single, contains('https://audio.test/'));
+    expect(host.edits['prev0'], '前の文');
+  });
+
+  test('窗口销毁后仍使用这一张的漫画页与自定义裁框', () async {
+    final AdvancedMiningController c = await loaded(
+      AdvancedMiningController(host.mangaPage()),
+    );
+    c.setCropRect(const Rect.fromLTRB(0.1, 0.1, 0.5, 0.5));
+    final Future<bool> submitted = c.submit();
+    c.dispose();
+    expect(await submitted, isTrue);
+    final MiningImageCrop crop = host.confirms.single.crop!;
+    expect(crop.pageIndex, 46);
+    expect(crop.left, closeTo(0.1, 1e-9));
+    expect(crop.right, closeTo(0.5, 1e-9));
+  });
+
+  test('提交前取消会释放下次开窗，不进入后台制卡', () async {
+    final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+      () => true,
+    );
+    await handoff.releaseAfterDismissal();
+    await handoff.readyForNextDialog;
+    expect(handoff.detached, isFalse);
+  });
+
+  test('视频回点已返回仍要等引擎接管媒体才能释放', () async {
+    final AdvancedMiningSubmission handoff = AdvancedMiningSubmission(
+      () => true,
+    );
+    handoff.begin(const MiningRequestOverrides());
+    handoff.reserveMedia();
+    handoff.roundTripEnded();
+    bool released = false;
+    final Future<void> release = handoff.releaseAfterDismissal().then<void>((
+      _,
+    ) {
+      released = true;
+    });
+    await pumpEventQueue();
+    expect(released, isFalse);
+    handoff.captured();
+    await release;
+    expect(released, isTrue);
+  });
+
+  group('提交后先关窗：句子调整只归这一笔', () {
+    late MiningSentenceDraft draft;
+    late bool current;
+    late AdvancedMiningSubmission handoff;
+
+    void pick(String sentence) => draft.setContext(
+      prev: <MiningDraftSentence>[MiningDraftSentence(sentence: sentence)],
+    );
+
+    // 弹窗里原本选了「甲」，窗口里换成「乙」并改了当前句，提交后手动关窗。
+    Future<void> submitAndDismiss() async {
+      pick('甲');
+      handoff.holdDraft(draft);
+      pick('乙');
+      draft.editSentence(
+        slot: SentenceContextSlot.current,
+        index: 0,
+        text: '改过',
+      );
+      handoff.begin(const MiningRequestOverrides());
+      handoff.captured();
+      await handoff.releaseAfterDismissal();
+    }
+
+    setUp(() {
+      draft = MiningSentenceDraft();
+      current = true;
+      handoff = AdvancedMiningSubmission(() => current);
+    });
+
+    test('卡还在写时草稿已回到开窗前，下一张不带这一笔的前后文和手改', () async {
+      await submitAndDismiss();
+      expect(draft.composeText('句'), '甲\n句');
+      expect(draft.hasEdits, isFalse);
+      handoff.settled(landed: true);
+      expect(draft.composeText('句'), '甲\n句');
+    });
+
+    test('没制成：调整还回来，重开能接着制', () async {
+      await submitAndDismiss();
+      handoff.settled(landed: false);
+      expect(draft.composeText('句'), '乙\n改过');
+    });
+
+    test('没制成但草稿已被动过，或又开了窗：不盖掉新的', () async {
+      await submitAndDismiss();
+      pick('丙');
+      handoff.settled(landed: false);
+      expect(draft.composeText('句'), '丙\n句');
+
+      handoff = AdvancedMiningSubmission(() => current);
+      await submitAndDismiss();
+      current = false;
+      handoff.settled(landed: false);
+      expect(draft.composeText('句'), '甲\n句');
+    });
+
+    test('关窗前已有结局：不动草稿', () async {
+      pick('甲');
+      handoff.holdDraft(draft);
+      pick('乙');
+      handoff.begin(const MiningRequestOverrides());
+      handoff.captured();
+      handoff.settled(landed: false);
+      await handoff.releaseAfterDismissal();
+      expect(draft.composeText('句'), '乙\n句');
+    });
+  });
+
+  group('锁定上下文与后台制卡', () {
+    const AudioPlaybackRange lookupA = AudioPlaybackRange(
+      audioFileIndex: 0,
+      startMs: 2000,
+      endMs: 2900,
+    );
+    late MiningSentenceDraft draft;
+    late String lookup;
+    late bool current;
+
+    // 宿主的取句：锁着用锁住的那一段，否则用此刻查的那句。
+    AdvancedMiningSubmission open() {
+      current = true;
+      return AdvancedMiningSubmission(
+        () => current,
+        capture: (MiningRequestOverrides _) => draft.composeText(lookup),
+      )..holdDraft(draft);
+    }
+
+    Future<void> submitAndDismiss(AdvancedMiningSubmission handoff) async {
+      handoff.begin(const MiningRequestOverrides());
+      handoff.captured();
+      await handoff.releaseAfterDismissal();
+    }
+
+    // 窗口里选好前文、锁定，提交后手动关窗。
+    Future<AdvancedMiningSubmission> submitLocked() async {
+      final AdvancedMiningSubmission handoff = open();
+      draft
+        ..setContext(
+          prev: const <MiningDraftSentence>[
+            MiningDraftSentence(sentence: '甲。'),
+          ],
+        )
+        ..lock(MiningDraftSentence(sentence: lookup, audioRange: lookupA));
+      await submitAndDismiss(handoff);
+      return handoff;
+    }
+
+    setUp(() {
+      draft = MiningSentenceDraft();
+      lookup = '乙。';
+    });
+
+    test('锁着提交、关窗、立刻解锁再查新词：第一张仍是锁住的那段', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      draft.unlock();
+      // 查新词：旧的提交不再拥有草稿，宿主清空后从新句起步。
+      current = false;
+      final bool Function() firstOwns = first.isCurrent;
+      lookup = '丙。';
+      draft.clear();
+      expect(firstOwns(), isFalse);
+      final AdvancedMiningSubmission second = open();
+      await submitAndDismiss(second);
+      first.settled(landed: true);
+
+      expect(first.inputs, '甲。\n乙。');
+      expect(second.inputs, '丙。');
+    });
+
+    test('提交后才锁定别的句子：第一张不受影响', () async {
+      final AdvancedMiningSubmission first = open();
+      await submitAndDismiss(first);
+      lookup = '丙。';
+      draft.lock(MiningDraftSentence(sentence: lookup));
+      expect(first.inputs, '乙。');
+      expect(draft.composeText('丁。'), '丙。');
+    });
+
+    test('锁着提交并关窗：锁住的那段留给后面的词，解锁后不再带着它', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      expect(draft.isLocked, isTrue);
+      expect(draft.composeText('丙。'), '甲。\n乙。');
+      first.settled(landed: true);
+      expect(draft.composeText('丙。'), '甲。\n乙。');
+      draft.unlock();
+      expect(draft.composeText('丙。'), '丙。');
+    });
+
+    test('锁着提交没制成：重开解锁后选好的前文还在', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      first.settled(landed: false);
+      draft.unlock();
+      expect(draft.composeText('乙。'), '甲。\n乙。');
+    });
+
+    test('没制成前已经解锁：不把锁过的那段塞回来', () async {
+      final AdvancedMiningSubmission first = await submitLocked();
+      draft.unlock();
+      first.settled(landed: false);
+      expect(draft.composeText('乙。'), '乙。');
+    });
+
+    test('开窗时锁着更早查词的那段，窗口里解锁再提交：关窗后不把它换回来', () async {
+      draft
+        ..setContext(
+          prev: const <MiningDraftSentence>[
+            MiningDraftSentence(sentence: '旧。'),
+          ],
+        )
+        ..lock(const MiningDraftSentence(sentence: '旧句。'))
+        ..clear();
+      final AdvancedMiningSubmission handoff = open();
+      draft.unlock();
+      await submitAndDismiss(handoff);
+      expect(handoff.inputs, '乙。');
+      expect(draft.composeText('乙。'), '乙。');
+    });
+  });
 
   test('什么都不动：覆盖项为空，与一键「+」等价', () async {
     final AdvancedMiningController c = await loaded(

@@ -22,6 +22,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:flutter/services.dart' show LogicalKeyboardKey, KeyDownEvent;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -119,7 +120,7 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
-    show MinePopupResult;
+    show AdvancedMineFields, MinePopupResult;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
     show musicCoverLocalFile;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
@@ -441,6 +442,17 @@ typedef _MusicAdvancedMiningSession = ({
 AudioPlaybackRange? _musicLineRange(MusicLyricLineWindow w) => w.durationMs > 0
     ? AudioPlaybackRange(audioFileIndex: 0, startMs: w.startMs, endMs: w.endMs)
     : null;
+
+/// 按下「制卡」那一刻的曲目、行窗口与注音；此后换行、换曲、锁定或解锁都不影响这一笔。
+typedef _MusicMiningInputs = ({
+  MusicPlayItem? item,
+  MusicLyricLineWindow? window,
+  ({int startMs, int endMs})? trackClip,
+  LyricTimeline? timeline,
+  ({String furigana, String reading}) ruby,
+  bool speechLyrics,
+  int lookupGeneration,
+});
 
 class MusicLyricsPage extends BaseSourcePage {
   const MusicLyricsPage({super.key, this.startWithLyrics = true})
@@ -1417,6 +1429,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           currentOffset: _lookupCharIndex,
         ),
         setContext: _setMiningContext,
+        draft: _miningDraft,
         editSentence: (SentenceContextSlot slot, int index, String text) async {
           _miningDraft.editSentence(slot: slot, index: index, text: text);
         },
@@ -1505,6 +1518,36 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _lookupHolds.release(PlaybackHoldReason.dialog);
   }
 
+  _MusicMiningInputs _captureMiningInputs(MiningRequestOverrides? overrides) {
+    final LyricTimeline? timeline = _timeline;
+    final MusicLyricLineWindow? current = _lookupWindow;
+    return (
+      item: _engine.current,
+      window: _miningWindow,
+      trackClip: _miningClip(
+        startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
+        endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
+      ),
+      timeline: timeline,
+      ruby: current == null || timeline == null
+          ? (furigana: '', reading: '')
+          : _miningDraft.composeRuby(
+              current.text,
+              musicLyricSentenceRubySpans(
+                timeline.lines[current.lineIndex].syllables,
+                current.text,
+              ),
+            ),
+      // 句子取自本机识别生成的歌词；切歌后 [_lyrics] 就是下一首的了。
+      speechLyrics: _lyrics?.source == MusicLyricsSource.asr,
+      lookupGeneration: activeLookupGeneration,
+    );
+  }
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(isCurrent, capture: _captureMiningInputs);
+
   /// 查词弹窗点「+」制卡（设计 §12）：句子 = 查词那行，音频片段 = 该行（前后扩 0.5 s），
   /// 卡图 = 封面，出处 = `music` 来源链接（复习时「回到出处」按它播原曲片段）。
   ///
@@ -1529,17 +1572,21 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     Map<String, String> fields, {
     AnkiNoteHandle? overwriteNote,
   }) async {
-    // 第一个 await 之前把这次制卡用到的状态读齐：排队期间用户可能已经点了别的行。
-    final MusicPlayItem? item = _engine.current;
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    final MusicLyricLineWindow? window = _miningWindow;
-    final ({int startMs, int endMs})? trackClip = _miningClip(
-      startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
-      endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
-    );
-    final LyricTimeline? timeline = _timeline;
+    // 高级制卡用提交那一刻冻结的；一键「+」在第一个 await 之前读齐：排队期间用户可能
+    // 已经点了别的行。
+    final (
+      :item,
+      :window,
+      :trackClip,
+      :timeline,
+      ruby: lineRuby,
+      :speechLyrics,
+      :lookupGeneration,
+    ) = AdvancedMineFields.inputsOf<_MusicMiningInputs>(fields) ??
+        _captureMiningInputs(overrides);
     // 与音频片段同在曲目时间上裁，换成相对片段开头的秒数。
     final String subtitleTimings = trackClip == null || timeline == null
         ? ''
@@ -1552,26 +1599,12 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             clipEndMs: trackClip.endMs,
           );
     final bool wantImage = !(overrides?.omitImage ?? false);
-    final int lookupGeneration = activeLookupGeneration;
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
-    final MusicLyricLineWindow? current = _lookupWindow;
-    final ({String furigana, String reading}) ruby =
-        current == null ||
-            timeline == null ||
-            window == null ||
-            window.text != sentence
-        ? (furigana: '', reading: '')
-        : _miningDraft.composeRuby(
-            current.text,
-            musicLyricSentenceRubySpans(
-              timeline.lines[current.lineIndex].syllables,
-              current.text,
-            ),
-          );
-    // 句子取自本机识别生成的歌词；切歌后 [_lyrics] 就是下一首的了，同样现在读。
-    final bool speechLyrics = _lyrics?.source == MusicLyricsSource.asr;
+    final ({String furigana, String reading}) ruby = window?.text == sentence
+        ? lineRuby
+        : (furigana: '', reading: '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
     // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
@@ -1582,6 +1615,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           : ExistingNoteTarget.note(overwriteNote),
     );
     final String rawPayloadJson = jsonEncode(fields);
+    if (fields is AdvancedMineFields) fields.handoff.captured();
     appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
     try {
@@ -1758,7 +1792,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       if (described.success) {
         // 选的前后文已经进卡：清掉，下一次「+」回到单行。期间换过词（代次变了）就不碰
         // ——那份草稿属于新的查词。
-        if (mounted && lookupGeneration == activeLookupGeneration) {
+        if (mounted &&
+            lookupGeneration == activeLookupGeneration &&
+            AdvancedMineFields.ownsDraft(fields)) {
           _miningDraft.clear();
         }
         FushiToast.showMine(

@@ -86,6 +86,8 @@ class FakeAdvancedMiningHost {
   /// 与 [confirms] 逐位对应：每次确认交来的 `wordAudioUrl`。
   final List<String?> confirmWordAudioUrls = <String?>[];
   bool confirmResult = true;
+  int completed = 0;
+  AdvancedMiningSubmission? handoff;
   Completer<bool>? confirmGate;
   final List<String> setDefaultDeckCalls = <String>[];
 
@@ -343,6 +345,7 @@ class FakeAdvancedMiningHost {
     AdvancedMiningMangaImageSection? manga,
     AdvancedMiningStillImageSection? still,
   }) => AdvancedMiningCapabilities(
+    handoff: handoff,
     matched: '諦め',
     expression: '諦める',
     deck: deck,
@@ -365,8 +368,10 @@ class FakeAdvancedMiningHost {
         (MiningRequestOverrides overrides, {String? wordAudioUrl}) async {
           confirms.add(overrides);
           confirmWordAudioUrls.add(wordAudioUrl);
-          if (confirmGate != null) return confirmGate!.future;
-          return confirmResult;
+          final bool ok =
+              await (confirmGate?.future ?? Future<bool>.value(confirmResult));
+          if (ok) completed++;
+          return ok;
         },
   );
 

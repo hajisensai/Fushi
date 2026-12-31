@@ -77,16 +77,27 @@ void main() {
       final String compact = compactCode(maskComments(body));
       expect(
         compact,
-        contains(
-          compactCode(
-            'applyVideoMiningOverrides( _resolveVideoMiningRange(controller), '
-            'overrides, )',
-          ),
-        ),
-        reason: '$signature：偏移 / 封面帧加在宿主算好的最终区间上',
+        contains('submitted??_captureMiningInputs(overrides);'),
+        reason: '$signature：高级制卡用提交那一刻冻结的输入，不回读宿主',
       );
       expect(compact, contains('overrides:overrides,'));
     }
+  });
+
+  test('冻结输入：偏移 / 封面帧加在宿主算好的最终区间上，且是同步取的', () {
+    final String capture = maskComments(
+      methodBody(src, '_VideoMiningInputs? _captureMiningInputs('),
+    );
+    expect(capture, isNot(contains('await ')));
+    expect(
+      compactCode(capture),
+      contains(
+        compactCode(
+          'applyVideoMiningOverrides( _resolveVideoMiningRange(controller), '
+          'overrides, )',
+        ),
+      ),
+    );
   });
 
   test('遥控制卡：手机带来的覆盖项同样在首个 await 之前读取', () {

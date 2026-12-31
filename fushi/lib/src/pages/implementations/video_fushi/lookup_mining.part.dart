@@ -1,6 +1,27 @@
 // GENERATED-NOTE: extracted from video_fushi_page.dart (TODO-590 batch14).
 part of '../video_fushi_page.dart';
 
+/// 一次视频制卡的输入，冻结后锁定、解锁、换词都改不到（见 [AdvancedMiningSubmission.capture]）。
+typedef _VideoMiningInputs = ({
+  VideoPlayerController controller,
+
+  /// 已叠上覆盖项的最终区间与文本。
+  VideoMiningRange range,
+
+  /// 查词那条字幕（制卡历史的回跳锚点）；锁定上下文时也是查词的这条。
+  AudioCue? lookupCue,
+
+  /// 只写字段的卡（没有锚点字幕）用的例句。
+  String sentence,
+
+  /// 未留白的句子时间窗（网页档入队用）；没有锚点字幕时为 null。
+  ({int startMs, int endMs})? sentenceWindow,
+
+  /// 句子所在的那条字幕是不是语音识别生成的；锁定上下文时看锁住的那句。
+  Future<bool> speechSubtitle,
+  String episodeScope,
+});
+
 /// Dictionary-lookup mining (制卡) domain extracted via part-of (TODO-590
 /// batch14); shared private scope. Behaviour-preserving: every method body is
 /// moved character-for-character. The stat write that used to go through the
@@ -451,6 +472,51 @@ extension _VideoLookupMining on _VideoFushiPageState {
     draft: _miningDraft,
   );
 
+  /// 按下「制卡」那一刻的区间、句子与锚点。高级制卡由提交对象当场调用；一键「+」由制卡
+  /// 入口在拿到字段时调用。没有播放器时为 null。
+  _VideoMiningInputs? _captureMiningInputs(MiningRequestOverrides? overrides) {
+    final VideoPlayerController? controller = _controller;
+    if (controller == null) return null;
+    final AudioCue? anchor =
+        _lockedMiningCue ?? _lastLookupCue ?? controller.currentCue;
+    return (
+      controller: controller,
+      range: applyVideoMiningOverrides(
+        _resolveVideoMiningRange(controller),
+        overrides,
+      ),
+      lookupCue: _lastLookupCue,
+      sentence: _videoMiningText(controller, anchor).sentence,
+      sentenceWindow: anchor == null
+          ? null
+          : _miningSentenceWindow(controller, anchor),
+      speechSubtitle: _lookupTextSpeechSubtitle(
+        controller,
+        _lockedMiningCue ?? _lastLookupCue,
+      ),
+      episodeScope: _playingEpisodeScope,
+    );
+  }
+
+  /// 制卡句（含草稿里的上下文句）**未留白**的时间窗，播放器轴。
+  ({int startMs, int endMs}) _miningSentenceWindow(
+    VideoPlayerController controller,
+    AudioCue cue,
+  ) {
+    final AudioPlaybackRange own = AudioPlaybackRange(
+      audioFileIndex: 0,
+      startMs: cue.startMs,
+      endMs: cue.endMs,
+    );
+    final AudioPlaybackRange merged =
+        _miningDraft.composeAudioRange(own) ?? own;
+    final int delayMs = controller.delayMsForCue(cue);
+    return (
+      startMs: miningClipTimeMs(merged.startMs, delayMs),
+      endMs: miningClipTimeMs(merged.endMs, delayMs),
+    );
+  }
+
   /// [awaitLocalLanding]：本地视频要不要等卡落地再回结果。查词弹窗（默认 false）不等——
   /// 反馈 OeS0m8tLHc，弹窗点「制卡」后立刻关、视频续播，卡在后台落地；手机遥控制卡传
   /// true，要把真实结果报回手机。网络流照旧按「在线视频制卡」偏好（见
@@ -469,6 +535,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Map<String, String> fields, {
     required bool awaitLocalLanding,
   }) async {
+    if (fields is AdvancedMineFields) fields.handoff.reserveMedia();
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -482,30 +549,22 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     // 拍板台 lmJyeqpCaO：「无字幕时间」的人声检测还没跑完就等它（只在真在跑时 await，
     // 已完成时不让出事件循环——高级制卡回点「+」要求上面那段同步读完后立刻用上）。
-    if (_untimedSentenceAudioPending) {
+    final _VideoMiningInputs? submitted =
+        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields);
+    if (submitted == null && _untimedSentenceAudioPending) {
       await _settleUntimedSentenceAudio();
       if (!mounted || !identical(_controller, controller)) {
         return const MinePopupResult();
       }
     }
-    final ({
-      int clipStartMs,
-      int clipEndMs,
-      int stillFrameAtMs,
-      String sentence,
-      String? cueSentence,
-      SubtitleTrackTexts? subtitleTracks,
-    })
-    range = applyVideoMiningOverrides(
-      _resolveVideoMiningRange(controller),
-      overrides,
-    );
-    final Future<bool> speechSubtitle = _lookupTextSpeechSubtitle(
-      controller,
-      _lastLookupCue,
-    );
-    final String queuedEpisode = _playingEpisodeScope;
-    final AudioCue? historyCue = _lastLookupCue;
+    final _VideoMiningInputs? inputs =
+        submitted ?? _captureMiningInputs(overrides);
+    if (inputs == null || !identical(inputs.controller, controller)) {
+      return const MinePopupResult();
+    }
+    final VideoMiningRange range = inputs.range;
+    final String queuedEpisode = inputs.episodeScope;
+    final AudioCue? historyCue = inputs.lookupCue;
     // 快速制卡（没进高级制卡）用了猜出的区间：提示一次是怎么截的。高级制卡里已经
     // 看过「来源」小字、也可能改过区间，不再弹。
     final _UntimedAudioAnchor? untimedAnchor = overrides == null
@@ -547,7 +606,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: range.sentence,
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
-      speechSubtitle: speechSubtitle,
+      speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
       awaitLocalLanding: awaitLocalLanding,
       historySnapshot: recordHistory ? historySnapshot : null,
@@ -569,6 +628,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
       // 里把上下文角标归零），下一次查词从空草稿重新累积。与落卡路径同一道门：页面
       // 已销毁或已换集就不碰新页面 / 新集的草稿。
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (!AdvancedMineFields.ownsDraft(fields)) {
+        return result;
+      }
       _miningDraft.clear();
       return result;
     }
@@ -582,6 +644,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
         unawaited(_recordMinedSentenceForVideo(historySnapshot, result.note));
       }
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (!AdvancedMineFields.ownsDraft(fields)) {
+        return result;
+      }
       // TODO-270 E：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，两端在
       // 同一事件归零、不漂移）。下一次查词从空草稿重新累积。
       _miningDraft.clear();
@@ -602,6 +667,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
+    if (fields is AdvancedMineFields) fields.handoff.reserveMedia();
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -611,29 +677,21 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    if (_untimedSentenceAudioPending) {
+    final _VideoMiningInputs? submitted =
+        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields);
+    if (submitted == null && _untimedSentenceAudioPending) {
       await _settleUntimedSentenceAudio();
       if (!mounted || !identical(_controller, controller)) {
         return const MinePopupResult();
       }
     }
-    final ({
-      int clipStartMs,
-      int clipEndMs,
-      int stillFrameAtMs,
-      String sentence,
-      String? cueSentence,
-      SubtitleTrackTexts? subtitleTracks,
-    })
-    range = applyVideoMiningOverrides(
-      _resolveVideoMiningRange(controller),
-      overrides,
-    );
-    final Future<bool> speechSubtitle = _lookupTextSpeechSubtitle(
-      controller,
-      _lastLookupCue,
-    );
-    final String queuedEpisode = _playingEpisodeScope;
+    final _VideoMiningInputs? inputs =
+        submitted ?? _captureMiningInputs(overrides);
+    if (inputs == null || !identical(inputs.controller, controller)) {
+      return const MinePopupResult();
+    }
+    final VideoMiningRange range = inputs.range;
+    final String queuedEpisode = inputs.episodeScope;
 
     final MinePopupResult result = await _mineVideoCard(
       fields: fields,
@@ -643,12 +701,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: range.sentence,
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
-      speechSubtitle: speechSubtitle,
+      speechSubtitle: inputs.speechSubtitle,
       overrides: overrides,
       updateNote: note,
     );
     if (result.ankiConnect) {
       if (!mounted || _playingEpisodeScope != queuedEpisode) return result;
+      if (!AdvancedMineFields.ownsDraft(fields)) {
+        return result;
+      }
       _miningDraft.clear();
     }
     return result;
@@ -689,14 +750,13 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    final VideoMiningRange range = applyVideoMiningOverrides(
-      _resolveVideoMiningRange(controller),
-      overrides,
-    );
-    final Future<bool> speechSubtitle = _lookupTextSpeechSubtitle(
-      controller,
-      _lastLookupCue,
-    );
+    final _VideoMiningInputs? inputs =
+        AdvancedMineFields.inputsOf<_VideoMiningInputs>(fields) ??
+        _captureMiningInputs(overrides);
+    if (inputs == null || !identical(inputs.controller, controller)) {
+      return const QueuedOverwriteReply();
+    }
+    final VideoMiningRange range = inputs.range;
     final bool omitCover = overrides?.omitImage ?? false;
     final Future<Uint8List?>? frame = omitCover
         ? null
@@ -722,10 +782,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _QueuedVideoOverwrite(
         fields: fields,
         range: range,
-        speechSubtitle: speechSubtitle,
+        speechSubtitle: inputs.speechSubtitle,
         overrides: overrides,
         controller: controller,
-        episodeScope: _playingEpisodeScope,
+        episodeScope: inputs.episodeScope,
         frame: frame,
         stillOverlay: omitCover
             ? null
@@ -734,8 +794,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       ),
     );
     // 请求已冻结了草稿里的句子：与后台制卡收下时同口径当场清空，下一次查词从空草稿
-    // 重新累积。
-    _miningDraft.clear();
+    // 重新累积。期间已查了别的词的，草稿不归这一笔。
+    if (AdvancedMineFields.ownsDraft(fields)) _miningDraft.clear();
     return QueuedOverwriteReply(
       accepted: true,
       message: t.popup_mine_overwrite_queued,
@@ -1368,6 +1428,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       onAudioSourceFallback: (SentenceAudioFallbackReason reason) =>
           audioSourceFallback ??= reason,
     );
+    // 引擎已持有这一笔的锁帧 Future 与缓冲副本，此后才可归还试听会话。
+    if (fields is AdvancedMineFields) fields.handoff.captured();
     MinePopupResult land(ImmersionMiningResult res) {
       final _VideoOsdMessage? osdBeforeLanding = _osdNotifier.value;
       final MinePopupResult landed = _landVideoMine(

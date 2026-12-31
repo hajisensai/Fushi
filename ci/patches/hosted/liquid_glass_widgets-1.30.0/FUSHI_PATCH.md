@@ -244,3 +244,17 @@ frost 会把 `frostWeight` 写进 alpha，真背景的 alpha 落在 `[min(w, 1/w
 回归测试：`fushi/test/utils/misc/view_display_test.dart`（含守卫：整个库只有那一个文件读 `display`）。
 
 **删除条件**：Flutter 让 `FlutterView.display` 查不到时不抛，或上游自己兜住这两处后，升级并删除这三个文件与本节。
+
+# Fushi：底部弹层外壳不占焦点停靠点
+
+弹层用一个包住全部内容的 `Focus` 监听「里面有东西拿到焦点」（好升到最高档）。上游没关掉它自己的可聚焦性，
+键盘 / 手柄遍历会停在这块看不见的整块容器上：没有焦点环，按确认键没有反应（BUG-7007）。
+
+改法：`lib/widgets/overlays/shared/glass_modal_sheet_state.dart` 给它加 `canRequestFocus: false` 与
+`skipTraversal: true`。后代照常可聚焦，`onFocusChange` 照常触发。
+
+影响范围：两套设计系统窄屏的全部库弹层，只少一个空停靠点。无原生改动。
+
+回归测试：`fushi/test/widgets/adaptive_modal_sheet_focus_stops_test.dart`。
+
+**删除条件**：上游让这层只监听、不可聚焦后，升级并删除这处与本节。

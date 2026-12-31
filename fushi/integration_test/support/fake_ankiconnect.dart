@@ -20,7 +20,8 @@
 //     `nid:a,b,c`（guiBrowse）、`did:N is:new -is:suspended -is:buried -deck:filtered`（重排）、
 //     `"<文件名>"` / `sourceId=…` 裸文本（媒体去重 / 来源反查）
 //   * `notesInfo {notes:[id]}` → `[{noteId, modelName, tags, fields:{name:{value, order}}, cards}]`，
-//     不存在的 note 回 `{}`；`cardsInfo {cards:[id]}` 同理（`AnkiCardInfo.fromJson` 认的键）
+//     不存在的 note 回 `{}`；`cardsInfo {cards:[id]}` 同理（`AnkiCardInfo.fromJson` 认的键）；
+//     `getDecks {cards:[id]}` → `{牌组名: [cardId]}`
 //   * `updateNoteFields {note:{id, fields}}` / `addTags {notes, tags}` →
 //     `[true]`；`setSpecificValueOfCard` 只认非 `due` 键——与 AnkiConnect
 //     26.10.11.0 起重写的 `legacy.py` 同口径，`due` 回
@@ -45,6 +46,44 @@ import 'dart:io';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
     show LapisNoteType, kAnkiConnectDuplicateError;
+
+/// 被扣住的一条请求（[FakeAnkiConnect.holdNext]）：请求已到假 Anki、还没处理也没应答，
+/// 直到测试放行 / 拒绝 / 断线。卡在放行之前不会进 [FakeAnkiConnect.notes]。
+class FakeAnkiHold {
+  FakeAnkiHold._(this.action);
+
+  final String action;
+  final Completer<void> _arrived = Completer<void>();
+  final Completer<_HoldVerdict> _verdict = Completer<_HoldVerdict>();
+
+  /// 请求已经送到、正被扣着。
+  bool get arrived => _arrived.isCompleted;
+
+  /// 已经给过结局。
+  bool get settled => _verdict.isCompleted;
+
+  /// 照常处理并应答。
+  void release() => _settle(const _HoldVerdict.release());
+
+  /// 不处理，回一条 AnkiConnect 错误。
+  void reject(String error) => _settle(_HoldVerdict.reject(error));
+
+  /// 不处理，直接掐断连接（Anki 中途退出）。
+  void disconnect() => _settle(const _HoldVerdict.disconnect());
+
+  void _settle(_HoldVerdict verdict) {
+    if (!_verdict.isCompleted) _verdict.complete(verdict);
+  }
+}
+
+class _HoldVerdict {
+  const _HoldVerdict.release() : error = null, drop = false;
+  const _HoldVerdict.reject(String this.error) : drop = false;
+  const _HoldVerdict.disconnect() : error = null, drop = true;
+
+  final String? error;
+  final bool drop;
+}
 
 /// 一个假 AnkiConnect 实例。用 [FakeAnkiConnect.start] 起，完了 [close]。
 class FakeAnkiConnect {
@@ -165,6 +204,15 @@ class FakeAnkiConnect {
     return out;
   }
 
+  final List<FakeAnkiHold> _holds = <FakeAnkiHold>[];
+
+  /// 扣住下一条顶层 action 为 [action] 的请求，模拟 Anki 慢 / 中途断开。按登记顺序各扣一条。
+  FakeAnkiHold holdNext(String action) {
+    final FakeAnkiHold hold = FakeAnkiHold._(action);
+    _holds.add(hold);
+    return hold;
+  }
+
   /// 在 loopback 随机端口起服务。
   static Future<FakeAnkiConnect> start({
     String deckName = 'FushiItest',
@@ -190,6 +238,9 @@ class FakeAnkiConnect {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    for (final FakeAnkiHold hold in _holds) {
+      hold.disconnect();
+    }
     await _subscription.cancel();
     await _server.close(force: true);
     if (_mediaDir.existsSync()) {
@@ -226,8 +277,21 @@ class FakeAnkiConnect {
         envelope = Map<String, Object?>.from(decoded);
         requests.add(envelope);
       }
+      final FakeAnkiHold? hold = _takeHold(envelope?['action']);
+      String? refusal;
+      if (hold != null) {
+        hold._arrived.complete();
+        final _HoldVerdict verdict = await hold._verdict.future;
+        if (verdict.drop) {
+          (await request.response.detachSocket(writeHeaders: false)).destroy();
+          return;
+        }
+        refusal = verdict.error;
+      }
       final Object? reply = envelope == null
           ? <String, Object?>{'result': null, 'error': 'invalid request body'}
+          : refusal != null
+          ? <String, Object?>{'result': null, 'error': refusal}
           : _reply(envelope);
       request.response
         ..statusCode = HttpStatus.ok
@@ -246,6 +310,13 @@ class FakeAnkiConnect {
         // 连接已断，无事可做。
       }
     }
+  }
+
+  FakeAnkiHold? _takeHold(Object? action) {
+    for (final FakeAnkiHold hold in _holds) {
+      if (!hold.arrived && !hold.settled && hold.action == action) return hold;
+    }
+    return null;
   }
 
   /// `/api/v1`：JSON-RPC 2.0。apiKey 走 `Authorization: Bearer`，错了回空体 401
@@ -442,6 +513,8 @@ class FakeAnkiConnect {
           for (final Object? id in _requireList(params, 'cards'))
             _cardInfo(_asInt(id)),
         ];
+      case 'getDecks':
+        return _cardsByDeck(_requireList(params, 'cards'));
       case 'getActiveProfile':
         return 'User 1';
       case 'deleteNotes':
@@ -742,6 +815,17 @@ class FakeAnkiConnect {
           },
       },
     };
+  }
+
+  /// `getDecks`：`{牌组名: [cardId…]}`，不存在的卡不出现。
+  Map<String, Object?> _cardsByDeck(List<Object?> cards) {
+    final Map<String, List<Object?>> byDeck = <String, List<Object?>>{};
+    for (final Object? id in cards) {
+      final Map<String, Object?>? n = _noteByCardId(_asInt(id));
+      if (n == null) continue;
+      (byDeck[n['deckName'].toString()] ??= <Object?>[]).add(n['cardId']);
+    }
+    return byDeck;
   }
 
   void _updateNoteFields(Map<String, Object?> params) {

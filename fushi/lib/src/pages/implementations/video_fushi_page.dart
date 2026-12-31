@@ -653,6 +653,7 @@ import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
     show writeDictionaryMediaCache;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show
+        AdvancedMineFields,
         MinePopupResult,
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
@@ -10839,6 +10840,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) => super.onUpdateEntry(note, fields);
+
+  @override
+  AdvancedMiningSubmission createMiningHandoff(bool Function() isCurrent) =>
+      AdvancedMiningSubmission(isCurrent, capture: _captureMiningInputs);
 
   @override
   Future<QueuedOverwriteReply> onQueueOverwrite(Map<String, String> fields) =>

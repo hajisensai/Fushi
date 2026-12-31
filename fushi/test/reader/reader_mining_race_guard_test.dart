@@ -9,7 +9,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///
 /// 两条不变量必须保持，否则 race 复发：
 /// 1. `_prepareMiningContext` 在第一个 await（`extractAudioSegment`，让出事件循环数百
-///    ms）**之前**把所有要进 [AnkiMiningContext] 的共享可变成员快照成局部 final；await
+///    ms）**之前**经 `_captureMiningInputs` 把所有要进 [AnkiMiningContext] 的共享可变成员快照成局部 final；await
 ///    之后不得再读 `currentCueSentence` / 选区快照句偏移 `_selection.sentenceOffset`（否则并发查词改写后，
 ///    第一张卡读到第二个词的值）。
 /// 2. `onMineFromPopup` / `onUpdateFromPopup` 经制卡串行队列执行，杜绝快速连制两张卡时
@@ -37,19 +37,26 @@ void main() {
 
   group('TODO-644 制卡并发 race 守卫', () {
     test('await 前快照 cue 句 + 加粗偏移成局部 final', () {
-      for (final String snapshot in [
-        'final String snapshotCueSentence =',
-        'final int? snapshotSentenceOffset =',
+      // 快照收在同步的 _captureMiningInputs 里（高级制卡在提交那一刻就取），
+      // _prepareMiningContext 在 await 之前拿到它。
+      expect(mining.body('_captureMiningInputs').isAsynchronous, isFalse);
+      final String captured = mining.bodyCode('_captureMiningInputs');
+      for (final String snapshot in ['final String snapshotCueSentence =']) {
+        expect(captured, contains(snapshot), reason: snapshot);
+      }
+      for (final String field in [
+        ':snapshotCueSentence',
+        ':snapshotSentenceOffset',
       ]) {
         expect(
-          prepared.indexOf(snapshot),
+          prepared.indexOf(field),
           inInclusiveRange(0, extractAwaitIndex - 1),
-          reason: snapshot,
+          reason: field,
         );
       }
       expect(
         variableInitializerIn(
-          mining.body('_prepareMiningContext'),
+          mining.body('_captureMiningInputs'),
           'snapshotSentenceOffset',
         ).toSource(),
         '_mining.draft.isLocked ? null : _selection.sentenceOffset',
