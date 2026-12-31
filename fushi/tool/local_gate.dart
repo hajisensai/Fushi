@@ -168,11 +168,11 @@ import 'sched/sched_model.dart'
         localGatePriority;
 import 'sched/sched_remote_cloud.dart'
     show
+        SchedCloudSigned,
         schedAssistUnits,
         schedCloudAssistNodeNames,
         schedCloudCounts,
-        schedCloudReadyNodeNames,
-        schedCloudSigned;
+        schedCloudReadyNodeNames;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
@@ -3524,9 +3524,10 @@ Future<int> _assistRelease(LocalGateOptions o) async {
   // Before anything is asked or set up: with no such machine there is nothing
   // to come of it.
   final String? config = heavyOffloadConfig(Platform.environment, _toolApp);
-  final String? refused = schedCloudSigned(config).refused;
+  final (nodes: Set<String> trusted, :String? refused) = await releaseNodesNow(
+    config,
+  );
   if (refused != null) stdout.writeln('RELEASE ASSIST: $refused');
-  final Set<String> trusted = releaseNodes(config);
   if (trusted.isEmpty) {
     stdout.writeln(
       'RELEASE ASSIST: no machine whose logs a release may rest on '
@@ -3668,14 +3669,13 @@ Future<int> _assistRelease(LocalGateOptions o) async {
             for (int i = 0; i < total; i++) i,
           }.difference(signedShards(statuses, total, table!)),
           width: cloud
-              ? gateAssistWidth(
-                  app,
-                  config: heavyOffloadConfig(Platform.environment, _toolApp),
-                  heavyDir: heavyStateDir(),
-                )
+              ? gateAssistWidth(app, config: config, heavyDir: heavyStateDir())
               : kLocalGateUnitConcurrency,
           waits: () => releaseRunWaits(o.repo, run),
           run: (int i) async {
+            final SchedCloudSigned now = await releaseNodesNow(config);
+            final Set<String> usable = nodes.intersection(now.nodes);
+            if (usable.isEmpty) return (null, now.refused ?? 'no machine left');
             final String tag = 'release-$i-of-$total';
             final Directory out = Directory('${logs.path}/dist-$tag');
             final File files = File('${logs.path}/$tag.txt')
@@ -3685,12 +3685,14 @@ Future<int> _assistRelease(LocalGateOptions o) async {
               signal: File('${out.path}/$kHostedStartedFile'),
               started: () async => await releaseRunWaits(o.repo, run) == false,
               run: () => _runDistTest(
-                cloud ? o : o.withoutCloud(),
+                usable.any((String n) => SchedCloudProvider.ofNode(n) != null)
+                    ? o
+                    : o.withoutCloud(),
                 dart,
                 <String>[
                   '--as-hosted',
                   '--files-from=${files.path}',
-                  '--workers=${nodes.join(',')}',
+                  '--workers=${usable.join(',')}',
                   '--output-dir=${out.path}',
                   '--exclude-tags',
                   'golden',
@@ -3702,23 +3704,13 @@ Future<int> _assistRelease(LocalGateOptions o) async {
             final GateVerdict v = judgeDistTest(r.exitCode, r.output);
             stdout.writeln('  [release] $tag: $v');
             if (!v.ok) return (null, v.summary);
-            final ({Set<String> passed, int ran, List<String> why}) proof =
-                provenGreen(
-                  out,
-                  nodes: nodes,
-                  skippedByHosted: readHostedSkips(File(timings)),
-                );
-            if (proof.why.isNotEmpty) {
-              return (null, proof.why.take(5).join('; '));
-            }
-            return (
-              <String, Object?>{
-                'commit': ranCommit(out, sha) ? sha : 'another tree',
-                'exitCode': r.exitCode,
-                'ran': proof.ran,
-                'passed': proof.passed.toList()..sort(),
-              },
-              '',
+            return releaseEvidence(
+              out,
+              sha: sha,
+              exitCode: r.exitCode,
+              nodes: usable,
+              now: () => releaseNodesNow(config),
+              skippedByHosted: readHostedSkips(File(timings)),
             );
           },
           sign: (int i, Map<String, Object?> evidence) async {

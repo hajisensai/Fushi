@@ -119,6 +119,15 @@ abstract interface class CloudPool {
   /// [SchedWakeable.sparing] of its machines.
   bool get sparing;
   bool get countForCi;
+
+  /// The owner's word (`"boxIsMachinesOnly": true`) that nobody writes to
+  /// [box] but these machines and this scheduler: no session, whoever's, not
+  /// even one that named the repository itself. Whoever writes there can write
+  /// a batch's logs, green ones for tests that never ran; that is trusted for a
+  /// hosted shard of a pull request ([countForCi]) and not for the signature of
+  /// a release ([schedCloudSigned]). Never taken for granted: no other entry
+  /// says it, and this machine cannot find it out.
+  bool get boxIsMachinesOnly;
   String configPath(String workers);
   List<String> get wakeSpec;
   DateTime changed(String workers);
@@ -128,23 +137,44 @@ abstract interface class CloudPool {
 /// always belongs to a coding session, never to an owner publishing CI
 /// status, even if a hand-written file says so. Whether it spares machines is
 /// for its config to say: a session has little else to run on (BUG-6992).
-typedef _CloudMode = ({String? desk, bool sparing, bool countForCi});
+typedef _CloudMode = ({
+  String? desk,
+  bool sparing,
+  bool countForCi,
+  bool boxIsMachinesOnly,
+});
 
 _CloudMode _cloudMode(Map<Object?, Object?> json) {
   final Object? desk = json['desk'];
   final Object count = json['countForCi'] ?? true;
   final Object sparing = json['sparing'] ?? false;
+  final Object only = json['boxIsMachinesOnly'] ?? false;
   if (count is! bool) {
     throw DistConfigError('"countForCi" must be true or false');
   }
   if (sparing is! bool) {
     throw DistConfigError('"sparing" must be true or false');
   }
-  if (desk == null) return (desk: null, sparing: sparing, countForCi: count);
+  if (only is! bool) {
+    throw DistConfigError('"boxIsMachinesOnly" must be true or false');
+  }
+  if (desk == null) {
+    return (
+      desk: null,
+      sparing: sparing,
+      countForCi: count,
+      boxIsMachinesOnly: only,
+    );
+  }
   if (desk is! String || !kCloudDesk.hasMatch(desk)) {
     throw DistConfigError('"desk" is not one of tool/cloud_session\'s');
   }
-  return (desk: desk, sparing: sparing, countForCi: false);
+  return (
+    desk: desk,
+    sparing: sparing,
+    countForCi: false,
+    boxIsMachinesOnly: false,
+  );
 }
 
 class SchedCloudConfig implements CloudPool {
@@ -168,6 +198,7 @@ class SchedCloudConfig implements CloudPool {
     required this.box,
     required this.accounts,
     this.countForCi = true,
+    this.boxIsMachinesOnly = false,
     this.desk,
     this.sparing = false,
     this.sessionBox,
@@ -194,14 +225,12 @@ class SchedCloudConfig implements CloudPool {
   /// trusted like whoever may push here: it is the owner's alone.
   final String? sessionBox;
 
-  /// Whether what comes through [mailbox] is from no one but its machines: it
-  /// is not where sessions put their work. Whoever can write there can write a
-  /// batch's logs too, green ones for tests that never ran. For a hosted shard
-  /// of a pull request that is the trust above; for a signature of a release
-  /// (test_flow/release_assist.dart) it is not enough. Compared by owner and
-  /// name, however either is spelt: a session's git may go through a proxy.
-  bool sessionsStayOutOf(String mailbox) =>
-      sessionBox == null || _mailboxName(sessionBox!) != _mailboxName(mailbox);
+  /// Whether [mailbox] is where sessions are known to put their work
+  /// ([sessionBox]). Compared by owner and name, however either is spelt: a
+  /// session's git may go through a proxy. False says nothing: a session names
+  /// its mailbox itself, whatever this file does ([boxIsMachinesOnly]).
+  bool sessionsUse(String mailbox) =>
+      sessionBox != null && _mailboxName(sessionBox!) == _mailboxName(mailbox);
 
   /// Ordered routine triggers sharing one mailbox and a total machine cap.
   final List<SchedClaudeAccount> accounts;
@@ -212,6 +241,8 @@ class SchedCloudConfig implements CloudPool {
   /// false: it is what the machines are for.
   @override
   final bool countForCi;
+  @override
+  final bool boxIsMachinesOnly;
 
   /// Both written by tool/cloud_session/ for a session that writes code in
   /// the cloud: it shares the mailbox and its machines, and has one to work on
@@ -248,6 +279,7 @@ class SchedCloudConfig implements CloudPool {
       desk: mode.desk,
       sparing: mode.sparing,
       countForCi: mode.countForCi,
+      boxIsMachinesOnly: mode.boxIsMachinesOnly,
       machines: machines,
       box: text('box'),
       accounts: accounts,
@@ -306,48 +338,102 @@ Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
   }
 }
 
-/// Those of [schedCloudAssistNodeNames] whose logs a release may rest on: of
-/// each pool whose mailbox no session writes to
-/// ([SchedCloudConfig.sessionsStayOutOf]). None at all when cloud.local.json
-/// cannot be read: whose mailbox is whose is not known then. `refused` says
-/// which are left out and why, for the log and `--status`; null when none is.
-({Set<String> nodes, String? refused}) schedCloudSigned(String? workersConfig) {
-  const String refused = 'cloud results are not signed for releases';
-  if (workersConfig == null) return (nodes: const <String>{}, refused: null);
+/// Cloud machines whose logs a release may rest on, and in `refused` which
+/// are left out and why, for the log and `--status`; null when none is.
+typedef SchedCloudSigned = ({Set<String> nodes, String? refused});
+
+/// By the configs alone, those of [schedCloudAssistNodeNames] that may count
+/// for a release: of each pool whose mailbox is declared to be its machines'
+/// ([CloudPool.boxIsMachinesOnly]) and is not the sessions' as far as is known
+/// ([SchedCloudConfig.sessionsUse]). None at all when cloud.local.json cannot
+/// be read: whose mailbox is whose is not known then. What they have run
+/// counts only by [schedCloudSignedNow].
+SchedCloudSigned schedCloudSigned(String? workersConfig) {
+  final ({List<CloudPool> pools, List<String> why}) by = _signedPools(
+    workersConfig,
+  );
+  return _signed(by.pools, by.why);
+}
+
+/// [schedCloudSigned], with the mailboxes themselves looked at now
+/// ([branches], [cloudBoxBranches]): one with a desk in it has had a session
+/// write there, whatever the config says, and one that cannot be listed may
+/// have.
+Future<SchedCloudSigned> schedCloudSignedNow(
+  String? workersConfig, {
+  Future<Iterable<String>> Function(String box) branches = cloudBoxBranches,
+}) async {
+  final ({List<CloudPool> pools, List<String> why}) by = _signedPools(
+    workersConfig,
+  );
+  final List<CloudPool> pools = <CloudPool>[];
+  for (final CloudPool pool in by.pools) {
+    String? why;
+    try {
+      if (cloudHasDesk(await branches(pool.box))) {
+        why = 'has branches of a session in it';
+      }
+    } on CloudBoxError {
+      why = 'could not be looked at for branches of a session';
+    }
+    if (why == null) {
+      pools.add(pool);
+    } else {
+      by.why.add('the mailbox of ${_machines(pool).join(', ')} $why');
+    }
+  }
+  return _signed(pools, by.why);
+}
+
+SchedCloudSigned _signed(List<CloudPool> pools, List<String> why) => (
+  nodes: <String>{for (final CloudPool p in pools) ..._machines(p)},
+  refused: why.isEmpty
+      ? null
+      : 'cloud results are not signed for releases: ${why.join('; ')} '
+            '(docs/agent/ci.md)',
+);
+
+List<String> _machines(CloudPool pool) => <String>[
+  for (int k = 1; k <= pool.machines; k++) pool.provider.nodeName(k),
+];
+
+({List<CloudPool> pools, List<String> why}) _signedPools(String? workers) {
+  final List<CloudPool> pools = <CloudPool>[];
+  final List<String> why = <String>[];
+  if (workers == null) return (pools: pools, why: why);
   final SchedCloudConfig? claude;
   try {
-    claude = SchedCloudConfig.beside(workersConfig);
+    claude = SchedCloudConfig.beside(workers);
   } on FormatException {
     return (
-      nodes: const <String>{},
-      refused: '$refused: cloud.local.json cannot be read',
+      pools: pools,
+      why: <String>['$kSchedCloudConfigName cannot be used'],
     );
   } on FileSystemException {
     return (
-      nodes: const <String>{},
-      refused: '$refused: cloud.local.json cannot be read',
+      pools: pools,
+      why: <String>['$kSchedCloudConfigName cannot be read'],
     );
   }
-  final Set<String> nodes = <String>{};
-  final List<String> shared = <String>[];
-  for (final CloudPool pool in schedCloudPools(workersConfig)) {
+  for (final CloudPool pool in <CloudPool>[
+    ?claude,
+    ?_codexBeside(workers, claude, bad: why.add),
+  ]) {
     if (!pool.countForCi) continue;
-    final Iterable<String> names = <String>[
-      for (int k = 1; k <= pool.machines; k++) pool.provider.nodeName(k),
-    ];
-    if (claude?.sessionsStayOutOf(pool.box) ?? true) {
-      nodes.addAll(names);
+    final String names = _machines(pool).join(', ');
+    final String file = File(pool.configPath(workers)).uri.pathSegments.last;
+    if (!pool.boxIsMachinesOnly) {
+      why.add('$file does not say "boxIsMachinesOnly": true for $names');
+    } else if (claude?.sessionsUse(pool.box) ?? false) {
+      why.add(
+        'the mailbox of $names is also the "sessionBox" of '
+        '$kSchedCloudConfigName',
+      );
     } else {
-      shared.addAll(names);
+      pools.add(pool);
     }
   }
-  return (
-    nodes: nodes,
-    refused: shared.isEmpty
-        ? null
-        : '$refused: the mailbox of ${shared.join(', ')} is also '
-              'the sessionBox of cloud.local.json (docs/agent/ci.md)',
-  );
+  return (pools: pools, why: why);
 }
 
 /// Those of [schedCloudAssistNodeNames] that there is any capacity on while
@@ -380,9 +466,18 @@ Iterable<CloudPool> schedCloudPools(
     bad: bad,
   );
   if (claude != null) yield claude;
+  final SchedCodexConfig? codex = _codexBeside(workers, claude, bad: bad);
+  if (codex != null) yield codex;
+}
+
+SchedCodexConfig? _codexBeside(
+  String workers,
+  SchedCloudConfig? claude, {
+  void Function(String)? bad,
+}) {
   final File f = File(schedCodexConfigPath(workers));
   try {
-    if (!f.existsSync()) return;
+    if (!f.existsSync()) return null;
     final SchedCodexConfig codex = SchedCodexConfig.fromJson(
       jsonDecode(f.readAsStringSync()),
     );
@@ -396,12 +491,13 @@ Iterable<CloudPool> schedCloudPools(
         'its mailbox is the "sessionBox" of cloud.local.json',
       );
     }
-    yield codex;
+    return codex;
   } on FormatException catch (e) {
     bad?.call('codex.local.json cannot be used: ${e.message}');
   } on FileSystemException {
     bad?.call('codex.local.json cannot be read');
   }
+  return null;
 }
 
 /// The same for every way to write one repository.
@@ -433,6 +529,8 @@ class SchedCodexConfig implements CloudPool {
   final _CloudMode _mode;
   @override
   bool get countForCi => _mode.countForCi;
+  @override
+  bool get boxIsMachinesOnly => _mode.boxIsMachinesOnly;
   @override
   String? get desk => _mode.desk;
   @override
