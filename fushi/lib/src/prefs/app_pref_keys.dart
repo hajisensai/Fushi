@@ -158,7 +158,7 @@ const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
 );
 
 /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段（不到「返回原位置的跳转
-/// 距离」）先按 1× 播，听回跳走之前的位置后恢复倍速。随 Profile、可同步。
+/// 距离」），跳到的那一句按 1× 播，念完这句恢复倍速。随 Profile、可同步。
 ///
 /// 默认关：没开过它的人只会看到「倍速突然没了」（BUG-6791）。
 const PrefKey<bool> kAudiobookRelistenNormalSpeedPref = PrefKey<bool>(
@@ -268,6 +268,15 @@ const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
 const PrefKey<bool> kMusicPlayOpensPlayerPref = PrefKey<bool>(
   'music_play_opens_player',
   defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 视频来源里发现音乐（BD 附带的 CD / OST）时先问、直接加入还是不加入：`ask` / `always` /
+/// `never`（`MusicAdoptMode`，拍板台 GOQq6K6NOE）。
+const PrefKey<String> kMusicAdoptDiscoveredPref = PrefKey<String>(
+  'music_adopt_discovered',
+  defaultValue: 'ask',
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
@@ -409,6 +418,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsSyllableHighlightPref,
   kMusicLyricsLineSweepPref,
   kMusicPlayOpensPlayerPref,
+  kMusicAdoptDiscoveredPref,
   kMusicDeviceLibraryHiddenPref,
   kMusicPlaylistSortPref,
   kMusicLyricsBackdropBlurPref,
@@ -513,6 +523,13 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<double>(
     'gal_hook_text_continuation_indent',
     defaultValue: 0.0,
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
+  // Galgame 文本窗平时怎么收起（0 一直显示 / 1 变淡 / 2 隐藏），同族同策略。
+  PrefKey<int>(
+    'gal_hook_text_idle_mode',
+    defaultValue: 0,
     policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.setting,
   ),

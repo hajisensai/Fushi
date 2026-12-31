@@ -26,6 +26,8 @@ class CliPositionals {
 const Map<String, CliPositionals> kCliPositionals = <String, CliPositionals>{
   'pair ls': CliPositionals(0),
   'pair revoke': CliPositionals.deletes(1),
+  'pair allow-note-purge': CliPositionals(1),
+  'pair deny-note-purge': CliPositionals(1),
   'admin reset-token': CliPositionals(0),
   'admin reset-tls': CliPositionals(0),
   'models status': CliPositionals(0),

@@ -828,7 +828,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         appModel,
         widget.bookKey,
       );
-      if (bundle.cast.lines.isNotEmpty) {
+      if (bundle.cast.lines.isNotEmpty || bundle.cast.cueLines.isNotEmpty) {
         speakers = AudiobookSpeakerIndex.of(bundle.cast);
       }
       final List<String> volumes = <String>[
@@ -971,6 +971,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 布局冻结（awLXfD49Ep / M8YDOqJ5Bm）。
       playbackHeldForLookup: _audiobook.playbackHeldForLookup,
       speed: ctrl.selectedSpeed,
+      relistenSpeed: ctrl.relistenSpeed,
       lyricsMasked: ReaderFushiSource.instance.lyricsBlur,
       clock: _ReaderLyricsClock(this),
       // 跳转记录的 ↶ / ↷：覆盖层顶栏右侧最前（覆盖层本身就是常驻 chrome）。

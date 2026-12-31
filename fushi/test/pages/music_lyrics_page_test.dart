@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show GestureSettings;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -54,6 +55,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/test_music_host.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
@@ -112,6 +114,30 @@ class _Backend implements MusicOutputBackend {
   @override
   Future<List<MusicAudioDevice>> listAudioDevices() async =>
       const <MusicAudioDevice>[];
+}
+
+class _OneFilePicker extends FilePicker {
+  _OneFilePicker(this.path);
+
+  final String path;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async => FilePickerResult(<PlatformFile>[
+    PlatformFile(name: path.split(RegExp(r'[\\/]')).last, path: path, size: 1),
+  ]);
 }
 
 class _NoDesktop implements MusicDesktopLyricsSurface {
@@ -1702,8 +1728,38 @@ void main() {
         timeline: FushiLyrics.parse(srt, hint: 'srt'),
       ),
     );
-    await settle(tester);
+    await pumpRealUntil(
+      tester,
+      () => find.bySemanticsLabel('ドラマの台詞').evaluate().isNotEmpty,
+      what: 'the page shows ドラマの台詞',
+    );
     expect(find.bySemanticsLabel('ドラマの台詞'), findsOneWidget);
+    await unmountPage(tester);
+  });
+
+  // 反馈 wSIjnVmhGJ：文件名与歌曲对不上的 SRT 从「选择歌词来源」里手动选。
+  testWidgets('选择歌词来源 → 从文件选择：选中的文件成为这首的歌词', (WidgetTester tester) async {
+    final File srt = File(
+      '${dir.path}${Platform.pathSeparator}something else.srt',
+    )..writeAsStringSync('1\n00:00:02,000 --> 00:00:04,000\n手で選んだ\n');
+    FilePicker.platform = _OneFilePicker(srt.path);
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.music_lyrics_choose_source));
+    await pumpRealUntil(
+      tester,
+      () => find.text(t.music_lyrics_pick_file).evaluate().isNotEmpty,
+      what: 'the lyrics source dialog offers to pick a file',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.music_lyrics_pick_file));
+    await pumpRealUntil(
+      tester,
+      () => find.bySemanticsLabel('手で選んだ').evaluate().isNotEmpty,
+      what: 'the page shows 手で選んだ',
+    );
+    expect(find.bySemanticsLabel('手で選んだ'), findsOneWidget);
     await unmountPage(tester);
   });
 
@@ -1787,9 +1843,13 @@ void main() {
       '沈む',
     );
     await tester.pump(const Duration(milliseconds: 250));
-    await settle(tester);
     final Finder hit = find.byKey(
       const ValueKey<String>('music_lyrics_search_result_0'),
+    );
+    await pumpRealUntil(
+      tester,
+      () => hit.evaluate().isNotEmpty,
+      what: 'the search finds the line',
     );
     expect(hit, findsOneWidget);
     expect(
@@ -1798,8 +1858,11 @@ void main() {
     );
     backend.log.clear();
     await tester.tap(hit);
-    await settle(tester, rounds: 3);
-    expect(backend.log, contains('seek:4000'));
+    await pumpRealUntil(
+      tester,
+      () => backend.log.contains('seek:4000'),
+      what: 'the hit seeks to its line',
+    );
     await unmountPage(tester);
   });
 

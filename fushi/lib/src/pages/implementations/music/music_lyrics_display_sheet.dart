@@ -57,13 +57,20 @@ const int kMusicLyricsOffsetStepMs = 100;
 
 /// 当前这首的整首偏移：歌词页持有值与写入（写库 + 循环区间跟随），面板只读写这个接口。
 class MusicLyricsOffsetControl {
-  const MusicLyricsOffsetControl({required this.offsetMs, required this.nudge});
+  const MusicLyricsOffsetControl({
+    required this.offsetMs,
+    required this.nudge,
+    this.autoSync,
+  });
 
   /// 当前偏移（正 = 歌词提前）。
   final ValueListenable<int> offsetMs;
 
   /// 按 [deltaMs] 调整并落库。
   final void Function(int deltaMs) nudge;
+
+  /// 按音频自动对时：整首偏移调不好的多半是逐行都不准，入口就摆在偏移旁边。null = 这份歌词对不了。
+  final VoidCallback? autoSync;
 }
 
 /// 播放设置面板。[extras] 是歌词页持有的「当前这首有哪些副行」，[offset] 为 null 时（没有
@@ -105,6 +112,7 @@ class MusicPlayerSettingsPanel extends StatelessWidget {
                       items: <SettingsItem>[
                         ...musicLyricsQuickItems(kMusicLyricsQuickItemIds),
                         ?_offsetItem(offset),
+                        ?_autoSyncItem(context, offset),
                       ],
                     ),
                   ],
@@ -367,6 +375,25 @@ SettingsItem? _offsetItem(MusicLyricsOffsetControl? offset) {
     format: (double v) => '${v.round()} ms',
     onChanged: (SettingsContext _, double v) =>
         offset.nudge(v.round() - offset.offsetMs.value),
+  );
+}
+
+/// 偏移行下面的「按音频自动对时」：先收起面板，进度与结果在歌词页上提示。
+SettingsItem? _autoSyncItem(
+  BuildContext context,
+  MusicLyricsOffsetControl? offset,
+) {
+  final VoidCallback? run = offset?.autoSync;
+  if (run == null) return null;
+  return SettingsActionItem(
+    id: 'music.lyrics_auto_sync',
+    title: t.music_lyrics_auto_sync_action,
+    subtitle: t.music_lyrics_auto_sync_hint,
+    icon: FushiIcons.timer,
+    onTap: (SettingsContext _) {
+      Navigator.of(context).pop();
+      run();
+    },
   );
 }
 

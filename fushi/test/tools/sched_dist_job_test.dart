@@ -145,6 +145,12 @@ class FakeClient implements SchedClient {
   bool get lost => false;
 
   @override
+  set since(DateTime? at) {}
+
+  @override
+  bool get handedOver => false;
+
+  @override
   Future<SchedLease> lease(
     SchedLeaseRequest request, {
     void Function(SchedQueued update)? onQueue,
@@ -626,6 +632,33 @@ void main() {
       expect(weights('packages/demo').values.toSet(), <(int, bool)>{
         (2000 + kDistSuiteOverheadMs, true),
       });
+    });
+
+    test('--as-hosted: a suite of Windows and macOS once, on Linux', () {
+      makeRepo();
+      File('$repo/packages/demo/test/p_test.dart').writeAsStringSync(
+        'final bool w = Platform.isWindows || Platform.isMacOS;\n'
+        'void main() {}\n',
+      );
+      List<Set<DistPlatform>?> where({required bool asHosted}) =>
+          <Set<DistPlatform>?>[
+            for (final DistUnit u in planSchedTest(
+              SchedTestJobSpec(
+                repoRoot: repo,
+                package: 'packages/demo',
+                asHosted: asHosted,
+                paths: const <String>['test/p_test.dart'],
+                localBookMb: 4000,
+                localCapMb: 8000,
+                label: 'flutter test (demo)',
+              ),
+            ).units)
+              u.platforms,
+          ];
+      expect(where(asHosted: false), hasLength(2));
+      expect(where(asHosted: true), <Set<DistPlatform>>[
+        <DistPlatform>{DistPlatform.linux},
+      ]);
     });
 
     test('a suite --exclude-tags leaves nothing of is not planned '

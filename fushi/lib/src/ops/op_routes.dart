@@ -16,6 +16,7 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_route_routes.dart';
+import 'package:fushi/src/ops/ctl_anki_card_routes.dart';
 import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
 import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
@@ -54,6 +55,7 @@ import 'package:fushi/src/ops/ctl_video_iptv_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_transcript_routes.dart';
 import 'package:fushi/src/ops/ctl_voice_pack_routes.dart';
+import 'package:fushi/src/ops/ctl_web_feeds_routes.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
 import 'package:fushi/src/ops/ctl_web_search_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
@@ -156,6 +158,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ),
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
+    ..._routesOf(buildAnkiCardOps(context)),
     ...buildSettingsCtlRoutes(context),
     ..._routesOf(
       buildAiRouteOps(aiRoutes, database: () => context.appModel.database),
@@ -199,6 +202,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildVideoIptvOps(context)),
     ..._routesOf(buildVideoCoverOps(context)),
     ...buildWebCtlRoutes(context),
+    ..._routesOf(buildWebFeedsOps(context)),
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),

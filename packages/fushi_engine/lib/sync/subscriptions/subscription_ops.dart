@@ -43,9 +43,16 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_se
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 
+/// 一条订阅（或它的一条抓取记录）的出参过一遍：属于上锁作品的只留状态，否则原样。
+typedef SubscriptionWireMask =
+    Map<String, Object?> Function(
+      VideoDownloadSubscriptionRow row,
+      Map<String, Object?> wire,
+    );
+
 /// 宿主注入的依赖。
 class SubscriptionOpHost {
-  const SubscriptionOpHost({required this.host, this.availability});
+  const SubscriptionOpHost({required this.host, this.availability, this.mask});
 
   /// 现取订阅门面；null = 这台机器此刻没有订阅能力（列表回 `supported: false`，其余
   /// 400 `unsupported`）。
@@ -53,6 +60,9 @@ class SubscriptionOpHost {
 
   /// 宿主的模块门（app：下载中心）；null = 一直可用。
   final OpAvailability Function()? availability;
+
+  /// 宿主的媒体锁（app）：读与启停的回包都过它；null = 这个宿主没有媒体锁。
+  final Future<SubscriptionWireMask> Function()? mask;
 }
 
 /// 按 [mount] 这一面声明的操作逐条 `bind`（[SubscriptionOpMount.kinds] 的顺序）。
@@ -297,6 +307,10 @@ class _SubscriptionOps {
         'subscriptions not available',
       ));
 
+  Future<SubscriptionWireMask> _mask() async =>
+      await _opHost.mask?.call() ??
+      (VideoDownloadSubscriptionRow _, Map<String, Object?> wire) => wire;
+
   /// 订阅行出参：互联 wire + 目标库、版本规则、来源显示名。
   Map<String, Object?> _rowToWire(
     VideoDownloadSubscriptionRow row,
@@ -337,12 +351,16 @@ class _SubscriptionOps {
     }
     final SubscriptionProviderCatalog catalog = host.providerCatalog();
     final Map<String, Map<String, int>> counts = await host.itemCounts();
+    final SubscriptionWireMask mask = await _mask();
     return <String, Object?>{
       ...await host.capability(),
       'providerOptions': catalog.options,
       'subscriptions': <Map<String, Object?>>[
         for (final VideoDownloadSubscriptionRow row in await host.list())
-          _rowToWire(row, catalog, itemCounts: counts[row.subscriptionId]),
+          mask(
+            row,
+            _rowToWire(row, catalog, itemCounts: counts[row.subscriptionId]),
+          ),
       ],
     };
   }
@@ -350,19 +368,25 @@ class _SubscriptionOps {
   Future<Map<String, Object?>> get(String id) async {
     final HostSubscriptionHost host = _host();
     final VideoDownloadSubscriptionRow row = await _requireRow(host, id);
-    return _rowToWire(
+    final Map<String, Object?> wire = _rowToWire(
       row,
       host.providerCatalog(),
       itemCounts: (await host.itemCounts())[id],
     );
+    return (await _mask())(row, wire);
   }
 
   Future<Map<String, Object?>> items(String id) async {
-    final List<VideoDownloadSubscriptionItemRow> rows = await _host().items(id);
+    final HostSubscriptionHost host = _host();
+    final List<VideoDownloadSubscriptionItemRow> rows = await host.items(id);
+    final VideoDownloadSubscriptionRow? row = await _find(host, id);
+    final SubscriptionWireMask mask = await _mask();
+    Map<String, Object?> shown(Map<String, Object?> wire) =>
+        row == null ? wire : mask(row, wire);
     return <String, Object?>{
       'items': <Map<String, Object?>>[
         for (final VideoDownloadSubscriptionItemRow item in rows)
-          <String, Object?>{
+          shown(<String, Object?>{
             'title': item.title,
             'season': item.season,
             'episode': item.episode,
@@ -372,7 +396,7 @@ class _SubscriptionOps {
             'publishedAt': item.publishedAt,
             'discoveredAt': item.discoveredAt,
             'updatedAt': item.updatedAt,
-          },
+          }),
       ],
     };
   }
@@ -445,9 +469,10 @@ class _SubscriptionOps {
   Future<Map<String, Object?>> setEnabled(String id, bool enabled) async {
     final HostSubscriptionHost host = _host();
     await host.setEnabled(id, enabled);
+    final VideoDownloadSubscriptionRow row = await _requireRow(host, id);
     return <String, Object?>{
       'ok': true,
-      ..._rowToWire(await _requireRow(host, id), host.providerCatalog()),
+      ...(await _mask())(row, _rowToWire(row, host.providerCatalog())),
     };
   }
 
@@ -550,6 +575,12 @@ class _SubscriptionOps {
   Future<Map<String, Object?>> edit(OpArgs args) async {
     final HostSubscriptionHost host = _host();
     final VideoDownloadSubscriptionRow row = await _requireRow(host, _id(args));
+    // 规则里就写着作品名（搜索词、标题过滤），回包与撤销记录都要带它：上锁的不给改，停用 /
+    // 删除照样能做。
+    final Map<String, Object?> now = _rowToWire(row, host.providerCatalog());
+    if (!identical((await _mask())(row, now), now)) {
+      throw const CtlFailure.conflict('这是上锁作品的订阅，先在 app 里解锁再改规则');
+    }
     final VideoDownloadSubscriptionRuleEdit edit = await _parseEdit(
       host,
       args,

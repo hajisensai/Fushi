@@ -23,6 +23,7 @@ import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+
 import '../support/host_test_assembly.dart';
 
 const String _token = 'music-host-token';
@@ -109,6 +110,17 @@ void main() {
           fileMtimeAt: 1,
           fileSize: 1000,
           addedAt: 1,
+        ),
+      );
+
+  Future<void> album(String uid, String title) => db
+      .into(db.musicAlbums)
+      .insert(
+        MusicAlbumsCompanion.insert(
+          albumUid: uid,
+          title: title,
+          addedAt: 1,
+          updatedAt: 1,
         ),
       );
 
@@ -293,6 +305,15 @@ void main() {
       403,
     );
     expect((await call('POST', 'playlists', ticket: ticket)).statusCode, 403);
+    // 同名同目录的另一版会借上锁这版的盘面图：读票能借，没读票的不能跟着拿到（BUG-7025）。
+    File('${tmp.path}/a/disc.jpg').writeAsBytesSync(<int>[0xff, 0xd8, 0xff, 4]);
+    await album('alb3', 'First Album');
+    await track('t3', path: '${tmp.path}/b/01.flac', albumUid: 'alb3');
+    const String shared = 'discs/alb3/art';
+    expect((await call('GET', 'discs', ticket: ticket)).statusCode, 200);
+    expect((await call('GET', shared, ticket: ticket)).statusCode, 200);
+    expect((await call('GET', shared)).statusCode, 404);
+    expect((await call('GET', 'discs/alb1/art')).statusCode, 404);
     final LibraryMediaResolver resolve = module.sessionResolver(
       ticket,
       await authority.authenticate(
@@ -314,6 +335,232 @@ void main() {
     final String last = await unlock();
     await db.setMediaLockCredential('test-v2', at: 2);
     expect((await call('GET', 'tracks/t1', ticket: last)).statusCode, 403);
+  });
+
+  group('读票到期后把正在听的合集播完（拍板台 design-music-private-playback）', () {
+    late _MusicAuthority authority;
+    late MusicLibraryHostModule module;
+    late InterconnectModuleTable table;
+    late DateTime now;
+    late Set<String> owners;
+
+    setUp(() async {
+      authority = _MusicAuthority()..tlsEnabled = true;
+      now = DateTime.utc(2026);
+      owners = <String>{'owner', 'second'};
+      await db.setMediaLockCredential('test-v1', at: 1);
+      await db.setMediaLocked(TagHostKind.musicAlbum, 'alb1', true);
+      await db.setMediaLocked(TagHostKind.musicAlbum, 'alb2', true);
+      module = MusicLibraryHostModule(
+        EngineMusicLibraryHost(
+          database: () => db,
+          verifyPasscode: (String code) async => code == 'test-only',
+        ),
+        usesTls: () => authority.tlsEnabled,
+        isOwner: (String peer) async => owners.contains(peer),
+        now: () => now,
+      );
+      table = InterconnectModuleTable(<InterconnectHostModule>[module]);
+    });
+
+    Future<shelf.Response> call(
+      String method,
+      String path, {
+      String peer = 'owner',
+      String? ticket,
+      Map<String, String>? body,
+    }) async {
+      final String url = '/api/library/music/$path';
+      return (await table.serve(
+        shelf.Request(
+          method,
+          Uri.parse('https://host$url'),
+          headers: <String, String>{
+            'x-peer': peer,
+            MusicLibraryHostModule.ticketHeader: ?ticket,
+          },
+          body: body == null ? null : jsonEncode(body),
+        ),
+        url,
+        authority,
+      ))!;
+    }
+
+    Future<Map<String, dynamic>> object(shelf.Response r) async {
+      expect(r.statusCode, 200);
+      return jsonDecode(await r.readAsString()) as Map<String, dynamic>;
+    }
+
+    Future<String> unlock() async =>
+        (await object(
+              await call(
+                'POST',
+                'unlock',
+                body: const <String, String>{'passcode': 'test-only'},
+              ),
+            ))['ticket']
+            as String;
+
+    Future<Map<String, dynamic>> hold(
+      String read, {
+      String peer = 'owner',
+    }) async => object(
+      await call(
+        'POST',
+        'playback',
+        peer: peer,
+        ticket: read,
+        body: const <String, String>{'trackId': 't1', 'albumId': 'alb1'},
+      ),
+    );
+
+    Future<LibraryMediaResolver> stream(
+      String ticket, {
+      String peer = 'owner',
+    }) async => module.sessionResolver(
+      ticket,
+      await authority.authenticate(
+        shelf.Request(
+          'GET',
+          Uri.parse('https://host/'),
+          headers: <String, String>{'x-peer': peer},
+        ),
+      ),
+      LibraryMediaStreamKind.musicTrack,
+    );
+    LibraryMediaRequest req(String id) =>
+        (id: id, options: const <String, Object?>{});
+    final Matcher refused = throwsA(isA<LibraryMediaUnavailable>());
+
+    test('长曲跨期不断、能切到同合集的下一首；整库与别的专辑照常藏起来', () async {
+      final String read = await unlock();
+      final Map<String, dynamic> held = await hold(read);
+      final String ticket = held['ticket'] as String;
+      expect(held['trackIds'], unorderedEquals(<String>['t1', 't2']));
+      // 起播时凭读票签的那张流。
+      final LibraryMediaResolver playing = await stream(read);
+      expect(await playing(req('t1')), isA<LibraryMediaFile>());
+
+      for (int i = 0; i < 4; i++) {
+        now = now.add(const Duration(minutes: 20));
+        expect((await call('PUT', 'playback', ticket: ticket)).statusCode, 204);
+      }
+      expect(await playing(req('t1')), isA<LibraryMediaFile>());
+      expect(await (await stream(ticket))(req('t2')), isA<LibraryMediaFile>());
+      expect((await call('GET', 'tracks/t2', ticket: ticket)).statusCode, 200);
+      for (final String path in <String>[
+        'albums',
+        'tracks',
+        'search',
+        'albums/alb1/tracks',
+        'tracks/cd',
+        'covers/a:alb2',
+      ]) {
+        expect(
+          (await call('GET', path, ticket: ticket)).statusCode,
+          403,
+          reason: path,
+        );
+      }
+      expect((await call('GET', 'albums', ticket: read)).statusCode, 403);
+      await expectLater(playing(req('cd')), refused);
+      await expectLater((await stream(ticket))(req('cd')), refused);
+    });
+
+    test('只能在读票有效时由 host 定，client 点不出合集外的曲目', () async {
+      final String read = await unlock();
+      expect(
+        (await call(
+          'POST',
+          'playback',
+          ticket: read,
+          body: const <String, String>{'trackId': 'cd', 'albumId': 'alb1'},
+        )).statusCode,
+        404,
+      );
+      // 没说合集 = 只有这一首。
+      final Map<String, dynamic> one = await object(
+        await call(
+          'POST',
+          'playback',
+          ticket: read,
+          body: const <String, String>{'trackId': 't1'},
+        ),
+      );
+      expect(one['trackIds'], <String>['t1']);
+      now = now.add(const Duration(minutes: 31));
+      for (final String ticket in <String>[read, one['ticket'] as String]) {
+        expect(
+          (await call(
+            'POST',
+            'playback',
+            ticket: ticket,
+            body: const <String, String>{'trackId': 't1', 'albumId': 'alb1'},
+          )).statusCode,
+          403,
+        );
+      }
+    });
+
+    test('停 30 分钟、播完、手动上锁、撤权、换口令、换设备都用不了', () async {
+      Future<String> held() async =>
+          (await hold(await unlock()))['ticket'] as String;
+      Future<void> dead(String ticket, {String peer = 'owner'}) async {
+        expect(
+          (await call(
+            'GET',
+            'tracks/t1',
+            ticket: ticket,
+            peer: peer,
+          )).statusCode,
+          403,
+        );
+        await expectLater(
+          (await stream(ticket, peer: peer))(req('t1')),
+          refused,
+        );
+      }
+
+      final String idle = await held();
+      now = now.add(const Duration(minutes: 30));
+      await dead(idle);
+
+      final String done = await held();
+      expect((await call('DELETE', 'playback', ticket: done)).statusCode, 204);
+      await dead(done);
+
+      final String read = await unlock();
+      final String locked = (await hold(read))['ticket'] as String;
+      expect((await call('POST', 'relock', ticket: read)).statusCode, 204);
+      await dead(locked);
+
+      final String other = await held();
+      await dead(other, peer: 'second');
+      expect((await call('GET', 'tracks/t1', ticket: other)).statusCode, 200);
+
+      owners.remove('owner');
+      await dead(other);
+      owners.add('owner');
+      await dead(other);
+
+      final String changed = await held();
+      await db.setMediaLockCredential('test-v2', at: 2);
+      await dead(changed);
+    });
+
+    test('一台设备同一时刻只留一个合集', () async {
+      final String read = await unlock();
+      final String first = (await hold(read))['ticket'] as String;
+      await object(
+        await call(
+          'POST',
+          'playback',
+          ticket: read,
+          body: const <String, String>{'trackId': 'cd', 'albumId': 'alb2'},
+        ),
+      );
+      expect((await call('PUT', 'playback', ticket: first)).statusCode, 403);
+    });
   });
 
   test('私密来源保护散曲、混合专辑和仅来自该来源的艺人', () async {
@@ -825,6 +1072,41 @@ void main() {
       (await _send(server, 'GET', '/api/library/music/covers/a:alb2')).status,
       404,
     );
+  });
+
+  test('光盘与盘面图：列出认得出的专辑、给图；私密的不给', () async {
+    final File art = File('${tmp.path}/a/disc.jpg')
+      ..writeAsBytesSync(<int>[0xff, 0xd8, 0xff, 4, 5]);
+    Future<Map<String, Object?>> discs() async =>
+        (jsonDecode(
+                  (await _send(server, 'GET', '/api/library/music/discs')).body,
+                )
+                as Map<dynamic, dynamic>)
+            .cast<String, Object?>();
+    const String image = '/api/library/music/discs/alb1/art';
+    // 还没列过也取得到（host 刚重启）。
+    final _Res r = await _send(server, 'GET', image);
+    expect(r.status, 200);
+    expect(r.bytes, art.readAsBytesSync());
+    final Map<String, Object?> item =
+        ((await discs())['items']! as List<Object?>).single!
+            as Map<String, Object?>;
+    expect(item['albumId'], 'alb1');
+    expect(item['art'], isA<String>());
+    expect(
+      (await _send(server, 'GET', '/api/library/music/discs/alb2/art')).status,
+      404,
+    );
+    // 同一父目录下同名的另一版借得到；借来的那版转为私密后就借不到了，不拿先前认出的给。
+    await album('alb3', 'First Album');
+    await track('t3', path: '${tmp.path}/b/01.flac', albumUid: 'alb3');
+    const String shared = '/api/library/music/discs/alb3/art';
+    expect((await discs())['items'], hasLength(2));
+    expect((await _send(server, 'GET', shared)).bytes, art.readAsBytesSync());
+    await db.setMediaPrivate(TagHostKind.musicAlbum, 'alb1', true);
+    expect((await _send(server, 'GET', shared)).status, 404);
+    expect((await discs())['items'], isEmpty);
+    expect((await _send(server, 'GET', image)).status, 404);
   });
 
   test('专辑标 NSFW：专辑与它的曲目都带标记；带记号的封面引用照样取得到', () async {

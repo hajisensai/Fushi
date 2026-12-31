@@ -315,6 +315,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
         try {
           await sink.addStream(request.read());
           await sink.close();
+          // 识别生成的字幕按内容登记来源：落盘后叫什么名字、以后谁来取都认得。
+          if (_decodeHeaderValue(request, kSubtitleSpeechRecognizedHeader) ==
+              '1') {
+            await recordSpeechSubtitleFile(tmp.path);
+          }
           // [kSubtitleDefaultHeader]: 1 = 用户在远端播放时导入 / 重定时的字幕，要设成
           // 这一集的默认字幕（后缀由 host 按自己的学习语言定，旧的高优先级 sidecar
           // 改名让位，见 [VideoSubtitleDefaultHost]）。本 host 的库服务不支持该能力时
@@ -1056,8 +1061,11 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     );
     final String encodedId = LibraryItemAddress.videoPath(videoId);
     final File? def = defaultSubtitle;
+    final List<bool> speechRecognized = await Future.wait(<Future<bool>>[
+      for (final File file in files) _isSpeechSidecar(file),
+    ]);
     return <RemoteVideoSidecarSubtitle>[
-      for (final File file in files)
+      for (final (int i, File file) in files.indexed)
         RemoteVideoSidecarSubtitle(
           fileName: p.basename(file.path),
           format: p.extension(file.path).replaceFirst('.', '').toLowerCase(),
@@ -1076,8 +1084,19 @@ extension _FushiSyncServerVideo on FushiSyncServer {
                 },
               )
               .toString(),
+          speechRecognized: speechRecognized[i],
         ),
     ];
+  }
+
+  /// [file] 是不是本机识别出来的字幕（client 制卡打标签用）。读不了的照样列出来，只是
+  /// 不带这个标记：取流不能因为一份字幕读不到就失败。
+  Future<bool> _isSpeechSidecar(File file) async {
+    try {
+      return await isSpeechSubtitleFile(file.path);
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// `/streamurl` 的 `externalAudioTracks[]`（M9OEh1PeYH）：host 不支持

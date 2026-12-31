@@ -219,7 +219,7 @@
   "reader_reader_styles": "優先書籍樣式",
   "reader_render_engine": "Typography engine",
   "reader_render_engine_fushi_layout": "Fushi Layout (trial)",
-  "reader_render_engine_hint": "Use WebView by default. Trying Fushi Layout requires the desktop host. If unavailable, WebView is used.",
+  "reader_render_engine_hint": "預設使用 WebView。試用 Fushi Layout 需要桌面排版宿主，不可用時自動用 WebView。",
   "reader_render_engine_webview": "WebView",
   "reader_scroll": "捲動",
   "reader_settings_panel_move_left": "將設定移到左側",

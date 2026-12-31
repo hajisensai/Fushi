@@ -210,6 +210,24 @@ void main() {
       expect(ForwardedMinePayload.sanitizeExt(123), isNull);
     });
 
+    test('speechSubtitle 往返；false 与老对端都不带键', () {
+      const ForwardedMinePayload on = ForwardedMinePayload(
+        rawPayloadJson: '{}',
+        sentence: 's',
+        speechSubtitle: true,
+      );
+      expect(ForwardedMinePayload.fromJson(on.toJson()).speechSubtitle, isTrue);
+      const ForwardedMinePayload off = ForwardedMinePayload(
+        rawPayloadJson: '{}',
+        sentence: 's',
+      );
+      expect(off.toJson().containsKey('speechSubtitle'), isFalse);
+      expect(
+        ForwardedMinePayload.fromJson(off.toJson()).speechSubtitle,
+        isFalse,
+      );
+    });
+
     test('nsfwCover 往返；false 与老对端都不带键', () {
       const ForwardedMinePayload on = ForwardedMinePayload(
         rawPayloadJson: '{}',

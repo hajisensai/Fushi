@@ -3048,6 +3048,10 @@ void FlutterWindow::RegisterGalHookTextChannel() {
               BoolFromValue(args, "toolbarAutoHide", true));
           gal_hook_text_window_->SetToolbarLabels(
               BoolFromValue(args, "toolbarLabels", false));
+          gal_hook_text_window_->SetCaptionIdle(
+              IntFromValue(args, "captionIdleMode", 0),
+              IntFromValue(args, "captionIdleEnterMs", 0),
+              IntFromValue(args, "captionIdleExitMs", 0));
           gal_hook_text_window_->SetPassThroughBlocksMouse(
               BoolFromValue(args, "passThroughBlocksMouse", true));
           // 置顶按会话复位（与 locked / passThrough / following 同规矩）：上一局
@@ -3101,6 +3105,12 @@ void FlutterWindow::RegisterGalHookTextChannel() {
         } else if (method == "setToolbarAutoHide") {
           gal_hook_text_window_->SetToolbarAutoHide(
               BoolFromValue(args, "enabled", true));
+          result->Success();
+        } else if (method == "setCaptionIdle") {
+          gal_hook_text_window_->SetCaptionIdle(
+              IntFromValue(args, "captionIdleMode", 0),
+              IntFromValue(args, "captionIdleEnterMs", 0),
+              IntFromValue(args, "captionIdleExitMs", 0));
           result->Success();
         } else if (method == "setToolbarLabels") {
           gal_hook_text_window_->SetToolbarLabels(

@@ -654,20 +654,27 @@ jobs:
   suite-timings-pick:
     if: ${{ (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 前几步不到一分钟；验签那几步各有自己的时限，超时也只是照跑。
+    timeout-minutes: 15
     permissions:
       contents: read
       # 按名字查本仓 develop run 的 suite-timings 产物。
       actions: read
+      # 读签名分片的 commit status。
+      statuses: read
     outputs:
-      artifact: ${{ steps.pick.outputs.artifact }}
+      # 有验过签名的分片时，其余分片必须按它签的那张表切。
+      artifact: ${{ steps.signed.outputs.artifact || steps.pick.outputs.artifact }}
+      parts: ${{ steps.signed.outputs.parts }}
+      units: ${{ steps.signed.outputs.units }}
       full: ${{ steps.reuse.outputs.full }}
       analysis: ${{ steps.reuse.outputs.analysis }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         sparse-checkout: |
-          fushi/tool/test_flow/suite_timings_ci.sh
+          fushi/tool/
+          fushi/test/
           tool/ci_reuse_pr_results.py
         sparse-checkout-cone-mode: false
         persist-credentials: false
@@ -686,6 +693,48 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: python3 tool/ci_reuse_pr_results.py
+
+    # 自己的机器跑绿、由主人电脑核对日志后签了名的单测分片不再跑（tool/release_shard_sign.mjs，
+    # docs/agent/ci.md「发包全量的签名分片」）。验签代码与公钥只从 develop 读，不从被测提交读；
+    # develop 上没有公钥就等于没开。下面每一步失败、超时、对不上，都是一片不少地照跑。
+    - name: Check out the verifier and the public key of develop
+      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && steps.reuse.outputs.full != 'true' }}
+      id: trusted
+      continue-on-error: true
+      timeout-minutes: 3
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: refs/heads/develop
+        path: .trusted
+        sparse-checkout: |
+          fushi/tool/
+          tool/release_shard_sign.mjs
+          tool/release_shard_key.pub
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+    - name: Look for signed shards
+      if: ${{ success() && steps.trusted.outcome == 'success' }}
+      id: claims
+      continue-on-error: true
+      timeout-minutes: 2
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: node .trusted/tool/release_shard_sign.mjs claims
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      if: ${{ success() && steps.claims.outputs.found == 'true' }}
+      id: dart
+      continue-on-error: true
+      timeout-minutes: 3
+      with:
+        sdk: '3.12.0'
+    - name: Verify the signed shards
+      if: ${{ success() && steps.dart.outcome == 'success' }}
+      id: signed
+      continue-on-error: true
+      timeout-minutes: 5
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: node .trusted/tool/release_shard_sign.mjs verify --total=9 --tested=. --trusted=.trusted
 
   # TODO-fast-release: the analyze/unit/package suites that used to run as
   # sequential steps at the top of the `build` job (gating `flutter build apk`)
@@ -722,7 +771,8 @@ jobs:
       fail-fast: false
       matrix:
         # full == 'true'：同一内容的 9 片单测与包测试已在 PR 上由托管 CI 跑绿，只留 checks（它要导出设置目录）。
-        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || '["packages","0","1","2","3","4","5","6","7","8","checks"]') }}
+        # parts：去掉了已验过签名的单测分片，packages 与 checks 总在。
+        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || needs.suite-timings-pick.outputs.parts || '["packages","0","1","2","3","4","5","6","7","8","checks"]') }}
     name: tests (${{ matrix.part }})
     needs: [host-test-libs, suite-timings-pick]
     # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
@@ -813,6 +863,15 @@ jobs:
       uses: ./.github/actions/gen-i18n
       with:
         seed: ${{ matrix.part == 'checks' }}
+
+    # How many UI strings are still English in each language: a number to read before a release
+    # (docs/agent/release.md, "发包前的翻译"), never a reason to fail.
+    - name: Count untranslated UI strings
+      if: ${{ success() && matrix.part == 'checks' }}
+      continue-on-error: true
+      env:
+        FUSHI_CI_EFFECT: none
+      run: dart fushi/tool/i18n_untranslated.dart --markdown >> "$GITHUB_STEP_SUMMARY"
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
@@ -1000,7 +1059,7 @@ jobs:
   # 均衡、任何一张表都给出覆盖全部 suite 的分区，所以它不拦任何东西、不是发布物（FUSHI_CI_EFFECT none）。
   suite-timings:
     needs: [suite-timings-pick, tests]
-    if: ${{ !cancelled() && needs.suite-timings-pick.outputs.full != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ !cancelled() && needs.suite-timings-pick.outputs.full != 'true' && needs.suite-timings-pick.outputs.units != 'none' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

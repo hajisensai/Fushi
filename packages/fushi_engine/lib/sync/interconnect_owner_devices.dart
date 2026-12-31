@@ -27,6 +27,11 @@ const String kInterconnectPeerDeviceKeysPref = 'interconnect_peer_device_keys';
 const String kRetiredInterconnectPeerKeysPref =
     'interconnect_retired_device_keys';
 
+/// 可以远程永久删除本机复习笔记的「我的设备」（拍板 design-srs-remote-purge 选 c）：JSON 对象
+/// `{peerId: 授权那一刻已验签的设备公钥指纹}`。默认没有 = 谁都不行；只由主机主人在主机本机上逐台打开
+/// （app 设置页的已配对设备列表 / 服务端本机命令行），不进操作目录、管理接口与 `config run`——AI 助手没有入口。
+const String kInterconnectSrsPurgePeersPref = 'interconnect_srs_purge_peers';
+
 /// 设备归属随本机配对表保存，不能随配置、同步或用户备份转移。
 final List<PrefKeyDef> interconnectOwnershipPrefDefs =
     List<PrefKeyDef>.unmodifiable(<PrefKeyDef>[
@@ -34,6 +39,7 @@ final List<PrefKeyDef> interconnectOwnershipPrefDefs =
         kInterconnectOwnerDevicePeersPref,
         kInterconnectPeerDeviceKeysPref,
         kRetiredInterconnectPeerKeysPref,
+        kInterconnectSrsPurgePeersPref,
       ])
         PrefKey.untyped(name, policy: PrefPolicy.local, kind: PrefKind.state),
     ]);
@@ -69,6 +75,8 @@ class InterconnectOwnerDeviceStore {
     if (effective && !(await deviceKeyFingerprints()).containsKey(peerId)) {
       effective = false;
     }
+    // 不再是「我的设备」：远程永久删除的授权一并收回，以后重新标记也要重新授权。
+    if (!effective) await _setSrsPurgeGrant(peerId, null);
     final Set<String> ids = await ownerDevicePeerIds();
     final bool changed = effective ? ids.add(peerId) : ids.remove(peerId);
     if (!changed) return effective;
@@ -84,8 +92,11 @@ class InterconnectOwnerDeviceStore {
   }
 
   /// 配对时验签通过的设备公钥指纹（peerId → fingerprint）。
-  Future<Map<String, String>> deviceKeyFingerprints() async {
-    final String? raw = await _db.getPref(kInterconnectPeerDeviceKeysPref);
+  Future<Map<String, String>> deviceKeyFingerprints() =>
+      _readPeerMap(kInterconnectPeerDeviceKeysPref);
+
+  Future<Map<String, String>> _readPeerMap(String pref) async {
+    final String? raw = await _db.getPref(pref);
     if (raw == null || raw.isEmpty) return <String, String>{};
     try {
       final Object? decoded = jsonDecode(raw);
@@ -112,17 +123,72 @@ class InterconnectOwnerDeviceStore {
     } else {
       keys[peerId] = fingerprint;
     }
-    if (keys.isEmpty) {
-      await _db.deletePref(kInterconnectPeerDeviceKeysPref);
-    } else {
-      final List<String> ids = keys.keys.toList()..sort();
-      await _db.setPref(
-        kInterconnectPeerDeviceKeysPref,
-        jsonEncode(<String, String>{
-          for (final String id in ids) id: keys[id]!,
-        }),
-      );
+    await _writePeerMap(kInterconnectPeerDeviceKeysPref, keys);
+  }
+
+  Future<void> _writePeerMap(String pref, Map<String, String> byPeer) async {
+    if (byPeer.isEmpty) {
+      await _db.deletePref(pref);
+      return;
     }
+    final List<String> ids = byPeer.keys.toList()..sort();
+    await _db.setPref(
+      pref,
+      jsonEncode(<String, String>{
+        for (final String id in ids) id: byPeer[id]!,
+      }),
+    );
+  }
+
+  /// 此刻可以远程永久删除本机复习笔记的 peer：仍是「我的设备」，且设备钥匙还是授权时那一把。
+  Future<Set<String>> srsPurgePeerIds() async {
+    final Map<String, String> grants = await _readPeerMap(
+      kInterconnectSrsPurgePeersPref,
+    );
+    if (grants.isEmpty) return <String>{};
+    final Set<String> owners = await ownerDevicePeerIds();
+    final Map<String, String> keys = await deviceKeyFingerprints();
+    return <String>{
+      for (final MapEntry<String, String> g in grants.entries)
+        if (owners.contains(g.key) && keys[g.key] == g.value) g.key,
+    };
+  }
+
+  /// 打开 / 收回一台「我的设备」的远程永久删除授权，返回最终有没有授权。不是「我的设备」、或配对时没证明过设备钥匙的
+  /// 授不上。
+  Future<bool> setSrsPurgePeer(String peerId, bool allowed) =>
+      _db.writeLockedTransaction(() async {
+        final String? key = (await deviceKeyFingerprints())[peerId];
+        final bool effective =
+            allowed &&
+            key != null &&
+            (await ownerDevicePeerIds()).contains(peerId);
+        await _setSrsPurgeGrant(peerId, effective ? key : null);
+        return effective;
+      });
+
+  Future<void> _setSrsPurgeGrant(String peerId, String? fingerprint) async {
+    final Map<String, String> grants = await _readPeerMap(
+      kInterconnectSrsPurgePeersPref,
+    );
+    if (grants[peerId] == fingerprint) return;
+    if (fingerprint == null) {
+      grants.remove(peerId);
+    } else {
+      grants[peerId] = fingerprint;
+    }
+    await _writePeerMap(kInterconnectSrsPurgePeersPref, grants);
+  }
+
+  /// 持 [token] 的已配对 peer 此刻能不能远程永久删除本机复习笔记。每次现读：取消配对（配对行没了）、收回授权、
+  /// 取消「我的设备」之后的下一次请求就不行。
+  Future<bool> isSrsPurgePeerToken(String token) async {
+    final Set<String> allowed = await srsPurgePeerIds();
+    if (allowed.isEmpty) return false;
+    for (final FushiPairedPeerRow peer in await _db.getPairedPeers()) {
+      if (peer.token == token) return allowed.contains(peer.peerId);
+    }
+    return false;
   }
 
   /// 在配对写事务内读取。格式异常时不得当作尚未登记。
@@ -151,8 +217,9 @@ class InterconnectOwnerDeviceStore {
   }
 
   /// 一次配对落库后按**本次会话**的结论显式重写这台 peer：先记指纹（没证明设备钥匙 =
-  /// 清掉），再写标记——不沿用这台 peerId 以前的任何标记（PR #2258 审查问题 1）。
+  /// 清掉），再写标记——不沿用这台 peerId 以前的任何标记（PR #2258 审查问题 1）。远程永久删除的授权同样不沿用。
   Future<void> recordPairing(FushiPairedPeerRegistration registration) async {
+    await _setSrsPurgeGrant(registration.peerId, null);
     await setDeviceKeyFingerprint(
       registration.peerId,
       registration.deviceKeyFingerprint,
@@ -160,7 +227,7 @@ class InterconnectOwnerDeviceStore {
     await setOwnerDevicePeer(registration.peerId, registration.ownerDevice);
   }
 
-  /// 吊销一台 peer 时清掉它的标记与指纹。
+  /// 吊销一台 peer 时清掉它的标记、指纹与远程永久删除的授权（后者随标记一起清）。
   Future<void> forgetPeer(String peerId) async {
     await setOwnerDevicePeer(peerId, false);
     await setDeviceKeyFingerprint(peerId, null);

@@ -729,7 +729,44 @@ const int kSchedProtocol = 1;
 /// Snapshots for cloud machines leave one at a time, each once, on top of one
 /// the mailbox has; what does not get out counts against no machine (BUG-7013).
 /// Message fields unchanged.
-const int kSchedGeneration = 103;
+///
+/// 104: a scheduler that is replaced gives back every request of which nothing
+/// has begun, to a client that says since when it is wanted (`sinceMs` of
+/// `lease` and `submit`), as `failed` with `retiring`; that one asks the next
+/// scheduler, as often as it takes, and keeps its place in the queue. What an
+/// older client asked for is run to its end by the scheduler it asked, as
+/// before. Schedulers of one machine read the mailbox each by a ref of its own,
+/// and what cannot be read here says nothing of the cloud machine (BUG-7016).
+///
+/// 105: the owner's machine says how a session's job goes while it runs, a job
+/// of a session goes on to the next scheduler as any other does, and what a job
+/// waits for names the cloud machines on their way. Message fields unchanged.
+///
+/// 106: assistance also takes a pull request whose fast gate, package tests or
+/// extension checks queue at once, the test libraries being cached. Message
+/// fields unchanged.
+///
+/// 107: every scheduler with one mailbox uses the same cloud machines: one
+/// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
+/// machine another one works on is placed around, one that another asked for is
+/// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
+///
+/// 108: which of the schedulers of a pool starts a machine is settled by a
+/// push onto one branch of the mailbox, a machine is another's while it has the
+/// lock there, and a snapshot is sent ahead only to a machine held here
+/// (BUG-7024). Message fields unchanged.
+///
+/// 109: assistance also runs shards of the full run a develop commit waits
+/// with in release.yml, where this machine may sign them; dist_test
+/// --as-hosted. Message fields unchanged.
+///
+/// 110: a Linux machine may take app tests (`itest`), each start of the app with
+/// a display and a session bus of its own. Message fields unchanged.
+///
+/// 111: a cloud machine's result counts for a release only where the owner says
+/// that its mailbox is the machines' alone (`boxIsMachinesOnly`), and no
+/// session has a branch there. Message fields unchanged.
+const int kSchedGeneration = 111;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
@@ -815,9 +852,10 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// [kSchedDelegateProtocol] may not know: it drops them, and the job is right
 /// without. A request that says why it is urgent is an ordinary one there,
 /// where another protocol number would keep every private checkout's jobs on
-/// this machine until all of them and the shared daemon agree again.
+/// this machine until all of them and the shared daemon agree again. One that
+/// says since when it is wanted is as old as its arrival there.
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
-  'submit': <String>{'urgent'},
+  'submit': <String>{'urgent', 'sinceMs'},
   'cancel': <String>{'begun'},
 };
 
@@ -872,6 +910,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'compile',
     'threads',
     'parent',
+    'sinceMs',
   ],
   'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
   'submit': <String>[
@@ -897,6 +936,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'maxRunMs',
     'priority',
     'urgent',
+    'sinceMs',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
@@ -1042,6 +1082,7 @@ Map<String, Object?> schedLeaseMessage({
   HeavyCompile? compile,
   int? threads,
   String? parent,
+  DateTime? since,
 }) => schedMessage('lease', <String, Object?>{
   'id': id,
   'kind': kind.name,
@@ -1060,6 +1101,7 @@ Map<String, Object?> schedLeaseMessage({
   'compile': compile?.name,
   'threads': threads,
   'parent': parent,
+  'sinceMs': since?.millisecondsSinceEpoch,
 });
 
 /// A decoded `lease` message.
@@ -1082,6 +1124,7 @@ class SchedLeaseWire {
     this.compile,
     this.threads = 1,
     this.parent,
+    this.since,
   });
 
   final String id;
@@ -1118,6 +1161,11 @@ class SchedLeaseWire {
   /// one waits for it meanwhile, and what it booked is this one's to use.
   final String? parent;
 
+  /// Since when it is wanted: before this scheduler was asked, when one that was
+  /// replaced gave it back. Null: the client does not ask again when it is given
+  /// back (sched_entry.dart SchedEntry does).
+  final DateTime? since;
+
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
   /// what the daemon compares, never the string as the client spelled it.
   SchedWorktree? get worktree =>
@@ -1147,6 +1195,7 @@ class SchedLeaseWire {
       _ => 1,
     },
     parent: j['parent'] as String?,
+    since: _at(j['sinceMs']),
   );
 }
 
@@ -1176,6 +1225,7 @@ class SchedSubmitWire {
     required this.maxRun,
     this.priority = SchedPriority.normal,
     this.urgent,
+    this.since,
   });
 
   final String id;
@@ -1210,6 +1260,9 @@ class SchedSubmitWire {
   /// daemon that does not know it would refuse the request.
   final String? urgent;
 
+  /// As [SchedLeaseWire.since].
+  final DateTime? since;
+
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
   SchedWorktree? get worktree =>
       worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
@@ -1239,6 +1292,7 @@ class SchedSubmitWire {
     'maxRunMs': maxRun?.inMilliseconds,
     'priority': priority == SchedPriority.normal ? null : priority.name,
     'urgent': urgent,
+    'sinceMs': since?.millisecondsSinceEpoch,
   });
 
   static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
@@ -1279,6 +1333,7 @@ class SchedSubmitWire {
     maxRun: _ms(j['maxRunMs']),
     priority: schedPriorityFromWire(j['priority']),
     urgent: _reason(j['urgent']),
+    since: _at(j['sinceMs']),
   );
 }
 
@@ -1294,6 +1349,13 @@ SchedPriority schedPriorityFromWire(Object? v) => switch (v) {
 
 /// An `urgent` field: the reason, or null for one that says nothing.
 String? _reason(Object? v) => v is String && v.trim().isNotEmpty ? v : null;
+
+DateTime? _at(Object? v) =>
+    v is int ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+
+/// How long ago a request may say it was wanted ([SchedSubmitWire.since]): no
+/// clock that is off puts one before everybody for good.
+const Duration kSchedSinceMost = Duration(hours: 24);
 
 /// An optional millisecond field as a duration.
 Duration? schedMs(Object? v) => _ms(v);

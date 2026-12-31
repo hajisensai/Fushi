@@ -111,6 +111,8 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
   @override
   double get speed => rate;
   @override
+  double? get relistenSpeed => null;
+  @override
   double get volume => vol;
   @override
   Future<void> play() async {

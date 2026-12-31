@@ -21,6 +21,7 @@ class FushiFormField {
     this.hintText,
     this.optional = false,
     this.keyboardType = TextInputType.text,
+    this.obscureText = false,
     this.validator,
   });
 
@@ -32,13 +33,17 @@ class FushiFormField {
   final bool optional;
   final TextInputType keyboardType;
 
+  /// 密码：打点显示、不进输入法联想；首尾空白原样返回（可能就是密码的一部分）。
+  final bool obscureText;
+
   /// 返回非空 = 错误文案（空值且 [optional] 时不调用）。
   final String? Function(String value)? validator;
 }
 
 /// 多字段输入对话框（书签编辑：标题 + 地址；搜索引擎：名称 + 模板 + 联想模板；
 /// 歌词手动搜索：标题 + 艺人）。单字段用 [showFushiTextInputDialog]。
-/// 返回 null = 取消；否则按 [fields] 顺序返回 trim 后的值。[message] 是输入框上方的说明。
+/// 返回 null = 取消；否则按 [fields] 顺序返回 trim 后的值（[FushiFormField.obscureText]
+/// 的不 trim）。[message] 是输入框上方的说明。
 Future<List<String>?> showFushiFormDialog({
   required BuildContext context,
   required String title,
@@ -92,7 +97,9 @@ class _FushiFormDialogState extends State<_FushiFormDialog> {
     super.dispose();
   }
 
-  String _value(int i) => _controllers[i].text.trim();
+  String _value(int i) => widget.fields[i].obscureText
+      ? _controllers[i].text
+      : _controllers[i].text.trim();
 
   String? _error(int i) {
     final FushiFormField field = widget.fields[i];
@@ -139,6 +146,7 @@ class _FushiFormDialogState extends State<_FushiFormDialog> {
                   controller: _controllers[i],
                   autofocus: i == 0,
                   keyboardType: widget.fields[i].keyboardType,
+                  obscureText: widget.fields[i].obscureText,
                   textInputAction: i == widget.fields.length - 1
                       ? TextInputAction.done
                       : TextInputAction.next,

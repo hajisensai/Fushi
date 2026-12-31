@@ -627,17 +627,6 @@ class DistWorkerConfig {
         '(kind "local" or "ssh-trusted"), not an ssh-shim worker',
       );
     }
-    if (platform == DistPlatform.linux &&
-        ((json['capabilities'] as List<Object?>?) ?? const <Object?>[])
-            .contains(kDistItestCapability)) {
-      // Integration tests build and drive the desktop app: Windows through
-      // tool/run_windows_itest.ps1, macOS in worker_run.sh's itest mode.
-      // Neither exists for a (headless) Linux worker.
-      throw DistConfigError(
-        'worker $name: "$kDistItestCapability" runs on Windows and macOS '
-        'workers only',
-      );
-    }
     if (kind == DistWorkerKind.sshTrusted && platform == DistPlatform.windows) {
       throw DistConfigError(
         'worker $name: a Windows worker is reached through the shim '

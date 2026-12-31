@@ -9,7 +9,8 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/companion_snapshot.dart';
 import 'package:fushi/src/second_screen/companion/modules/video_companion_now_playing.dart';
 import 'package:fushi/src/second_screen/companion/modules/video_companion_schema.dart';
-import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_audio/fushi_audio.dart'
+    show AudioCue, foldSignRuns, isSameShownCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
@@ -418,11 +419,15 @@ Map<String, Object?> buildVideoCompanionSnapshot(
   List<VideoCompanionTrack> subtitleTracks = const <VideoCompanionTrack>[],
   int maxCues = VideoCompanionKeys.maxCues,
 }) {
-  final List<AudioCue> cues = frame.cues;
-  final int current =
-      frame.currentCueIndex >= 0 && frame.currentCueIndex < cues.length
-      ? frame.currentCueIndex
-      : -1;
+  // 逐帧招牌字只列一条：不然这个窗口里全是同一块招牌。
+  final List<AudioCue> cues = foldSignRuns(frame.cues);
+  final AudioCue? currentCue =
+      frame.currentCueIndex >= 0 && frame.currentCueIndex < frame.cues.length
+      ? frame.cues[frame.currentCueIndex]
+      : null;
+  final int current = currentCue == null
+      ? -1
+      : cues.indexWhere((AudioCue cue) => isSameShownCue(cue, currentCue));
   int from = 0;
   int to = 0;
   if (cues.isNotEmpty) {
@@ -457,7 +462,7 @@ Map<String, Object?> buildVideoCompanionSnapshot(
       for (int i = from; i < to; i++)
         <String, Object?>{
           VideoCompanionKeys.start: cues[i].startMs,
-          VideoCompanionKeys.end: cues[i].endMs,
+          VideoCompanionKeys.end: cues[i].shownEndMs,
           VideoCompanionKeys.text: cues[i].text,
         },
     ],

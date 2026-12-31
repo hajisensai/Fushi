@@ -950,13 +950,11 @@ window.setSentenceContextMirror = function(prev, next) {
     refreshAllSentenceContextPickers();
 };
 
-function advancedMiningAvailable() {
-    return window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
-}
-
 // 上下文锁（宿主 MiningSentenceDraft.lock）：锁着时后面查的词都用锁住的那一段制卡。锁在「高级
 // 制卡」对话框里开关，这里只负责让人看得见：那颗按钮换成锁形并高亮。唯一写入口是宿主的推送。
 let sentenceContextLocked = false;
+const advancedMiningAvailable = () =>
+    window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
 function paintAdvancedMiningButton(button) {
     setButtonIcon(button, sentenceContextLocked ? 'lock' : 'tune');
     button.classList.toggle('is-on', sentenceContextLocked);

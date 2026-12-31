@@ -5,6 +5,18 @@
     "scoped": "failed",
     "byId": "failed"
   },
+  "anki.mine": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "anki.note.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "audiobook.package.import": {
     "empty": "failed",
     "snapshot": "failed",
@@ -545,6 +557,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "music.playlist.import": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "music.playlist.order-tracks": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -989,6 +1007,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "srs.trash.restore": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "stats.export": {
     "empty": "failed",
     "snapshot": "failed",
@@ -1086,6 +1110,12 @@
     "byId": "superseded"
   },
   "tts.studio.cast.avatar.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.studio.cast.cues.set": {
     "empty": "superseded",
     "snapshot": "superseded",
     "scoped": "superseded",
@@ -1294,5 +1324,11 @@
     "snapshot": "failed",
     "scoped": "failed",
     "byId": "failed"
+  },
+  "web.feeds.mark": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
   }
 }

@@ -109,8 +109,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
     if (cue == null) return null;
     return AudioPlaybackRange(
       audioFileIndex: 0,
-      startMs: cue.startMs,
-      endMs: cue.endMs,
+      startMs: cue.shownStartMs,
+      endMs: cue.shownEndMs,
     );
   }
 
@@ -130,10 +130,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     }
     final List<AudioCue> cues = controller.cueStreamOwning(anchor);
     // 反馈 rLCxUJ-2i4：「句」按同时显示的多行合一切（[groupSimultaneousCues]）——ASS 把
-    // 一句拆成几条起止相同的 Dialogue 时，「上 1 句」不能取到同一句的另一行。
-    final List<List<AudioCue>> sentences = groupSimultaneousCues(cues);
+    // 一句拆成几条起止相同的 Dialogue 时，「上 1 句」不能取到同一句的另一行。逐帧招牌字
+    // 先合成一条（[foldSignRuns]），不然「上 5 句」全是同一块招牌。
+    final List<List<AudioCue>> sentences = groupSimultaneousCues(
+      foldSignRuns(cues),
+    );
     final int idx = sentences.indexWhere(
-      (List<AudioCue> group) => group.any((AudioCue c) => identical(c, anchor)),
+      (List<AudioCue> group) =>
+          group.any((AudioCue c) => isSameShownCue(c, anchor)),
     );
     if (idx < 0) {
       _miningDraft.setContext();
@@ -320,12 +324,13 @@ extension _VideoLookupMining on _VideoFushiPageState {
       // 聊天里查的词按聊天写句子，片段仍用卡片自己记的（BUG-6490）。
       final String text = _lastLookupOrigin == VideoLookupTextOrigin.chat
           ? _lastLookupSentence.trim()
-          : controller.miningCues
+          : foldSignRuns(controller.miningCues)
                 .where((AudioCue cue) {
                   final int delayMs = controller.delayMsForCue(cue);
-                  return miningClipTimeMs(cue.endMs, delayMs) >
+                  return miningClipTimeMs(cue.shownEndMs, delayMs) >
                           restored!.startMs! &&
-                      miningClipTimeMs(cue.startMs, delayMs) < restored.endMs!;
+                      miningClipTimeMs(cue.shownStartMs, delayMs) <
+                          restored.endMs!;
                 })
                 .map((AudioCue cue) => cue.text)
                 .join('\n');
@@ -376,8 +381,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
           ? null
           : AudioPlaybackRange(
               audioFileIndex: 0,
-              startMs: cue.startMs,
-              endMs: cue.endMs,
+              startMs: cue.shownStartMs,
+              endMs: cue.shownEndMs,
             ),
     );
     // TODO-680 / BUG-392：mergedRange / cue 的 startMs/endMs 都是字幕文件坐标，裁
@@ -502,6 +507,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _resolveVideoMiningRange(controller),
       overrides,
     );
+    final Future<bool> speechSubtitle = _lookupTextSpeechSubtitle(
+      controller,
+      _lastLookupCue,
+    );
     final AudioCue? historyCue = _lastLookupCue;
     // 快速制卡（没进高级制卡）用了猜出的区间：提示一次是怎么截的。高级制卡里已经
     // 看过「来源」小字、也可能改过区间，不再弹。
@@ -552,6 +561,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: range.sentence,
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
+      speechSubtitle: speechSubtitle,
       overrides: overrides,
       awaitLocalLanding: awaitLocalLanding,
       historySnapshot: recordHistory ? historySnapshot : null,
@@ -642,6 +652,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _resolveVideoMiningRange(controller),
       overrides,
     );
+    final Future<bool> speechSubtitle = _lookupTextSpeechSubtitle(
+      controller,
+      _lastLookupCue,
+    );
 
     final MinePopupResult result = await _mineVideoCard(
       fields: fields,
@@ -651,6 +665,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: range.sentence,
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
+      speechSubtitle: speechSubtitle,
       overrides: overrides,
       updateNote: note,
       writeFieldsMedia: PopupMineTask.mediaReady,
@@ -702,6 +717,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _resolveVideoMiningRange(controller),
       overrides,
     );
+    final Future<bool> speechSubtitle = _lookupTextSpeechSubtitle(
+      controller,
+      _lastLookupCue,
+    );
     final bool omitCover = overrides?.omitImage ?? false;
     final Future<Uint8List?>? frame = omitCover
         ? null
@@ -727,6 +746,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       _QueuedVideoOverwrite(
         fields: fields,
         range: range,
+        speechSubtitle: speechSubtitle,
         overrides: overrides,
         controller: controller,
         episodeScope: _playingEpisodeScope,
@@ -837,6 +857,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       sentence: request.range.sentence,
       cueSentence: request.range.cueSentence,
       subtitleTracks: request.range.subtitleTracks,
+      speechSubtitle: request.speechSubtitle,
       overrides: request.overrides,
       updateNote: note,
       frozenCurrentFrame: request.frame,
@@ -874,6 +895,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     required String sentence,
     String? cueSentence,
     SubtitleTrackTexts? subtitleTracks,
+    required Future<bool> speechSubtitle,
     MiningRequestOverrides? overrides,
     AnkiNoteHandle? updateNote,
     VideoMiningHistorySnapshot? historySnapshot,
@@ -1125,6 +1147,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 sentence: sentence,
                 cueSentence: cueSentence,
                 subtitleTracks: subtitleTracks,
+                speechSubtitle: speechSubtitle,
                 overrides: overrides,
                 historySnapshot: historySnapshot,
                 onBackgroundLanded: onBackgroundLanded,
@@ -1343,6 +1366,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         // 出处的上一级（反馈 MCJLSBR5Wg）：SRS 出处按「系列 → 集」两级分组。与 collectionTag 同一个来源
         // （本地播放列表的合集名 / 远端作品名），但不看标签开关、不清洗。单视频为 null，出处只有集这一级。
         seriesTitle: _playlistTitle,
+        speechSubtitle: speechSubtitle,
         updateNote: updateNote,
         stillFallback: () => currentFrameSnapshot,
         stillOverlay: overlay,
@@ -1708,6 +1732,7 @@ class _QueuedVideoOverwrite {
   const _QueuedVideoOverwrite({
     required this.fields,
     required this.range,
+    required this.speechSubtitle,
     required this.overrides,
     required this.controller,
     required this.episodeScope,
@@ -1722,6 +1747,9 @@ class _QueuedVideoOverwrite {
 
   /// 排队时解析的句子与音频 / 画面区间（含草稿里的上下文句与覆盖项微调）。
   final VideoMiningRange range;
+
+  /// 排队时那句字幕是不是语音识别生成的。
+  final Future<bool> speechSubtitle;
   final MiningRequestOverrides? overrides;
 
   /// 排队时的播放器与集数：落地时变了就不覆盖。

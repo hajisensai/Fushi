@@ -1,11 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:meta/meta.dart';
 import 'anki_media_dedup.dart';
 import 'anki_models.dart';
 import 'anki_note_handle.dart';
 import 'anki_settings_store.dart';
+// 没装配时的默认设置存储按宿主分：Flutter app / 测试走 SharedPreferences，纯 Dart 宿主（无头
+// 服务端）没有 SharedPreferences，落到 stub，由宿主自己传 `settingsStore`。本文件因此零 Flutter，
+// 可进 fushi_anki_core 子 barrel。
+import 'default_anki_settings_store_stub.dart'
+    if (dart.library.ui) 'default_anki_settings_store_flutter.dart';
 import 'anki_note_type_definition.dart';
 import 'anki_synchronized_clip_template.dart';
 import 'card_source_link.dart';
@@ -13,6 +19,7 @@ import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
 import 'main_definition_swap.dart';
+import 'mined_note_meta.dart';
 import 'mined_note_overwrite.dart';
 import 'mining_field_mappings.dart';
 import 'mining_request_overrides.dart';
@@ -81,9 +88,10 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
 
   /// 进程级装配点：app 在每个 entry point（主 app / `:popup` / 悬浮词典）打开
   /// Drift 库后换成 Drift 实现；没装配（测试、没有 Drift 库的宿主）时是
-  /// SharedPreferences 实现，行为与迁移前一致。
+  /// SharedPreferences 实现，行为与迁移前一致。纯 Dart 宿主没有默认存储，构造时必须传
+  /// `settingsStore`（见 [createDefaultAnkiSettingsStore]）。
   static AnkiSettingsStore defaultSettingsStore =
-      const SharedPreferencesAnkiSettingsStore();
+      createDefaultAnkiSettingsStore();
 
   final AnkiSettingsStore? _settingsStore;
 
@@ -187,7 +195,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     try {
       return AnkiSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (e, stack) {
-      debugPrint('BaseAnkiRepository.loadSettings: $e\n$stack');
+      fushiDebugPrint('BaseAnkiRepository.loadSettings: $e\n$stack');
       return const AnkiSettings();
     }
   }
@@ -391,7 +399,6 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
 
   /// 严格读一张卡的全部字段：null = 卡已不在；问不到后端时抛（不同于 fail-soft 的
   /// [noteFields]）。
-  @protected
   Future<Map<String, String>?> readMinedNoteFields(AnkiNoteHandle note) =>
       sourceNoteFields(note);
 
@@ -426,6 +433,23 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
         read: readMinedNoteFields,
         write: writeMinedNoteFields,
       );
+
+  /// 只改 [fields] 点名的字段，写进去的就是给定的值（[runMinedNoteFieldEdit]）；返回撤销记录
+  /// （交给 [undoMinedNoteOverwrite]），卡上本来就是这些值时为 null。只在 [canUndoOverwrite]
+  /// 时调用。
+  Future<MinedNoteOverwrite?> editMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => runMinedNoteFieldEdit(
+    note: note,
+    fields: fields,
+    read: readMinedNoteFields,
+    write: writeMinedNoteFields,
+  );
+
+  /// 严格读一张卡的牌组 / 标签 / 笔记类型：null = 卡已不在，或这个后端不提供；问不到
+  /// 后端时抛。
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) async => null;
 
   /// 句柄核对（在 Dart 侧比对收藏的后端用；AnkiDroid 由 native 在同一次调用里比对）：
   /// [note] 收藏不明，或不是后端此刻的收藏 [current]，抛 [AnkiNoteCollectionMismatch]。

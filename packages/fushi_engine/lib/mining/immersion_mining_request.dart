@@ -393,6 +393,7 @@ class ImmersionMiningRequest {
     this.bookTitleTag,
     this.collectionTag,
     this.seriesTitle,
+    this.speechSubtitle,
     this.updateNote,
     this.sourceLink,
     this.sourceLinkResolver,
@@ -488,6 +489,10 @@ class ImmersionMiningRequest {
 
   /// 出处的上一级（系列原名，不清洗、不看标签开关）：透传进 [AnkiMiningContext.seriesTitle]。
   final String? seriesTitle;
+
+  /// 制卡句所在的那条字幕是不是语音识别出来的，透传进 [AnkiMiningContext.speechSubtitle]。
+  /// 要读字幕文件才知道，点击那一刻开始查、引擎组 context 前等它；null = 来源没有字幕。
+  final Future<bool>? speechSubtitle;
 
   /// 非 null = 覆盖这张现有卡（走 updateMinedNote，不计统计）。句柄带收藏：Anki 换了
   /// 收藏后后端拒绝、不碰任何卡（拍板台 pr5240a）。
@@ -672,6 +677,7 @@ class ImmersionMiningRequest {
         bookTitleTag: bookTitleTag,
         collectionTag: collectionTag,
         seriesTitle: seriesTitle,
+        speechSubtitle: speechSubtitle,
         updateNote: updateNote,
         sourceLink: sourceLink,
         sourceLinkResolver: sourceLinkResolver,
@@ -743,6 +749,7 @@ class ImmersionMiningRequest {
     bookTitleTag: bookTitleTag,
     collectionTag: collectionTag,
     seriesTitle: seriesTitle,
+    speechSubtitle: speechSubtitle,
     updateNote: updateNote,
     sourceLink: sourceLink,
     sourceLinkResolver: sourceLinkResolver,

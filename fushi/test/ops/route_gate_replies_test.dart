@@ -122,6 +122,10 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // `id`（body），本用例不带，三种状态都回同一个 400；资源搜索的 `id` 在路径里，门照旧。
   'GET /api/admin/video/discovery/search': _Change.paramsBeforeModule,
   'POST /api/admin/video/discovery/acquire': _Change.paramsBeforeModule,
+  // 冲突裁决与重复笔记迁到 OpSpec（`SrsConflictOps` / `SrsDuplicateOps`）：都有必填参数。
+  'POST /api/admin/srs/conflicts/fields/resolve': _Change.paramsBeforeModule,
+  'POST /api/admin/srs/duplicates/merge': _Change.paramsBeforeModule,
+  'POST /api/admin/srs/duplicates/dismiss': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
   // 小说有声书选角（`TtsStudioOps`）：读只挂书架模块门，写另挂只读门。
   'GET /api/admin/tts/studio/books/:key/cast': _Change.newRoute,
@@ -195,9 +199,21 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/srs/rebuild/discard': _Change.newRoute,
   // 看到没查的词（`SrsLookupOps`）：同一道复习模块门。
   'GET /api/admin/srs/lookup/exposures': _Change.newRoute,
+  'GET /api/admin/srs/trash': _Change.newRoute,
+  'POST /api/admin/srs/trash/restore': _Change.newRoute,
+  'POST /api/admin/srs/trash/purge': _Change.newRoute,
   // 远端书库列书（`RemoteBookOps`）：「书架」「同步与互联」两道模块门。download 必带 `id`，
   // 本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/peers/books': _Change.newRoute,
+  // 有声书字幕的说话人（`TtsStudioOps`，#6178 合入时漏登记）：「书架」模块门。改要 `cues`，
+  // 本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/tts/studio/books/:key/cast/cues': _Change.newRoute,
+  // RSS 聚合服务（拍板台 II3mihiKHT，`WebFeedsOps`）：「浏览器」模块门；除看状态外都会写本机的
+  // 缓存或队列，另看只读。mark / sign-in 的必填参数本用例不带，三种状态都回同一个 400。
+  'GET /api/admin/web/feeds-account': _Change.newRoute,
+  'GET /api/admin/web/feeds-account/articles': _Change.newWriteRoute,
+  'POST /api/admin/web/feeds-account/sync': _Change.newWriteRoute,
+  'DELETE /api/admin/web/feeds-account': _Change.newWriteRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。

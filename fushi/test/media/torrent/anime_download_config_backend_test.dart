@@ -3,6 +3,7 @@
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
+import 'package:fushi_engine/media/torrent/upload_blocklist.dart';
 
 void main() {
   test('tracker subscription defaults and codec round-trip', () {
@@ -23,6 +24,22 @@ void main() {
     final QbConnectionConfig legacy = decodeQbConnectionConfig('{}')!;
     expect(legacy.autoAddTrackerSubscription, isTrue);
     expect(legacy.trackerSubscriptionUrl, kDefaultTrackerSubscriptionUrl);
+  });
+
+  test('upload blocklist defaults and codec round-trip', () {
+    final QbConnectionConfig legacy = decodeQbConnectionConfig('{}')!;
+    expect(legacy.uploadBlocklistEnabled, isTrue);
+    expect(legacy.uploadBlocklistUrl, kDefaultUploadBlocklistUrl);
+    final QbConnectionConfig decoded = decodeQbConnectionConfig(
+      encodeQbConnectionConfig(
+        const QbConnectionConfig().copyWith(
+          uploadBlocklistEnabled: false,
+          uploadBlocklistUrl: 'https://example.test/ips.txt',
+        ),
+      ),
+    )!;
+    expect(decoded.uploadBlocklistEnabled, isFalse);
+    expect(decoded.uploadBlocklistUrl, 'https://example.test/ips.txt');
   });
 
   test('backend defaults to auto (resolves per platform)', () {

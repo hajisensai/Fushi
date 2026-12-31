@@ -128,7 +128,7 @@ buildMusicPluginLyrics(
 /// 共用这一条，不各自猜解析提示：
 /// - [kMusicPluginLyricsTracksFormat]：从插件原始各轨重新合并；
 /// - 其余按行记的格式解析。手动指定行的 `format` 记的就是原文的真实格式：选来源存 TTML
-///   （ASS / SSA 原样）、纯文本歌词自动对时存 LRC（[kMusicLyricsAutoSyncFormat]）。
+///   （ASS / SSA 原样）、歌词自动对时存 LRC（[kMusicLyricsAutoSyncFormat]）。
 ///
 /// 原始各轨解不开时抛 [LyricsParseException]（与格式解析失败同一类错误）。
 Future<LyricTimeline> parseStoredMusicLyrics(
@@ -347,16 +347,16 @@ class MusicLyricsService {
   final StreamController<String> _generated =
       StreamController<String>.broadcast();
 
-  /// [saveGenerated] 写完一首就发它的 trackUid（等着这份转录的纯文本歌词自动对时跑完后
+  /// [saveGenerated] 写完一首就发它的 trackUid（等着这份转录的歌词自动对时跑完后
   /// 再发一次），控制通道换了一首的歌词来源也发（[notifyChangedOutsideUi]）：歌词页 / 桌面
   /// 歌词正显示这首时重载（生成任务常在页面关掉之后才结束）。
   Stream<String> get generatedUpdates => _generated.stream;
 
-  /// 等转录的纯文本歌词自动对时（[autoSyncWhenGenerated]）：trackUid → 曲目与歌词。只在
+  /// 等转录的歌词自动对时（[autoSyncWhenGenerated]）：trackUid → 曲目与歌词。只在
   /// 内存里（重启后再点一次即可，转录已经在库里，直接对）。
-  final Map<String, ({MusicLyricsTrackRef track, LyricTimeline plain})>
+  final Map<String, ({MusicLyricsTrackRef track, LyricTimeline lyrics})>
   _pendingAutoSync =
-      <String, ({MusicLyricsTrackRef track, LyricTimeline plain})>{};
+      <String, ({MusicLyricsTrackRef track, LyricTimeline lyrics})>{};
 
   final StreamController<MusicLyricsAutoSyncEvent> _autoSyncResults =
       StreamController<MusicLyricsAutoSyncEvent>.broadcast();
@@ -472,6 +472,64 @@ class MusicLyricsService {
         );
   }
 
+  /// 写手动指定（`user` 行）的唯一写法：同一事务里先把换掉的那份留成
+  /// [MusicLyricsSource.userPrevious]（[keepReplacedMusicLyrics]），再写新的。[timeline] 的偏移不算数，
+  /// 以 [offsetMs] 为准（null = 保留原行的）。
+  Future<void> _writeUserChoice(
+    FushiDatabase db,
+    String trackUid, {
+    required String format,
+    required Uint8List raw,
+    required LyricTimeline timeline,
+    int? offsetMs,
+  }) => db.transaction(() async {
+    await keepReplacedMusicLyrics(
+      db,
+      trackUid,
+      format: format,
+      raw: raw,
+      nowMs: _now(),
+    );
+    await _upsert(
+      db,
+      trackUid: trackUid,
+      source: MusicLyricsSource.user,
+      format: format,
+      raw: raw,
+      timeline: timeline.copyWith(
+        source: MusicLyricsSource.user,
+        isUserEdited: true,
+        offsetMs: 0,
+      ),
+      isUserEdited: true,
+      offsetMs: offsetMs,
+    );
+  });
+
+  /// 借用的上锁插件的曲目：只问插件自己，现取现显示，不入库、不问在线来源。
+  Future<MusicLyricsResolution?> _guestPluginLyrics(
+    MusicLyricsTrackRef track,
+  ) async {
+    final ({String pluginId, String trackId})? plugin =
+        parseMusicPluginTrackPath(track.path);
+    final MusicPluginLyricsFetcher? fetch = _pluginLyrics;
+    if (plugin == null || fetch == null) return null;
+    final MusicPluginLyrics? got;
+    try {
+      got = await fetch(plugin.pluginId, plugin.trackId);
+    } on MusicPluginException {
+      return null;
+    }
+    if (got == null) return null;
+    final ({Uint8List raw, String format, LyricTimeline timeline}) built =
+        await buildMusicPluginLyrics(got, track.durationMs, _parse);
+    final String source = MusicLyricsSource.plugin(plugin.pluginId);
+    return MusicLyricsResolution(
+      timeline: built.timeline.copyWith(source: source),
+      source: source,
+    );
+  }
+
   /// 按优先级解析一首歌的歌词；没有任何来源返回 null。网络错误不吞：在线查询失败时
   /// 已有的本地结果照常返回，没有本地结果时把异常抛给调用方（界面显示「在线查询失败」）。
   Future<MusicLyricsResolution?> resolve(MusicLyricsTrackRef track) async {
@@ -524,7 +582,9 @@ class MusicLyricsService {
       }
     }
 
-    if (!MusicTrackPrivacy.pathMayLeaveTrace(track.path)) return null;
+    if (!MusicTrackPrivacy.pathMayLeaveTrace(track.path)) {
+      return _guestPluginLyrics(track);
+    }
     // ① 用户手动指定。
     for (final MusicLyricRow r in rows) {
       if (r.isUserEdited) {
@@ -1415,7 +1475,8 @@ class MusicLyricsService {
     return (await localCandidates(track)).firstOrNull?.timeline;
   }
 
-  /// 选来源面板：列出所有本地候选（sidecar 正文、各条内嵌、缓存的 LRCLIB 结果）。
+  /// 选来源面板：列出所有本地候选（sidecar 正文、各条内嵌、库里缓存的各来源、
+  /// 上一次的手动指定）。
   Future<List<MusicLyricsCandidate>> localCandidates(
     MusicLyricsTrackRef track,
   ) async {
@@ -1454,8 +1515,19 @@ class MusicLyricsService {
     }
     final FushiDatabase? db = _database();
     if (db != null) {
-      for (final MusicLyricRow r in await _rows(db, track.trackUid)) {
+      final List<MusicLyricRow> rows = await _rows(db, track.trackUid);
+      final MusicLyricRow? chosen = rows
+          .where((MusicLyricRow r) => r.source == MusicLyricsSource.user)
+          .firstOrNull;
+      for (final MusicLyricRow r in rows) {
         if (r.format == kMusicLyricsNoneFormat) continue;
+        // 换下来的那份与正在用的一样（控制通道撤销选用后）：不重复列。
+        if (r.source == MusicLyricsSource.userPrevious &&
+            chosen != null &&
+            musicLyricsDigest(r.format, r.raw) ==
+                musicLyricsDigest(chosen.format, chosen.raw)) {
+          continue;
+        }
         // 插件来源的标签是插件 id；平台曲目自带歌词与歌词插件搜到的是两种来源，界面按
         // [MusicLyricsCandidate.source] 再标出是哪一种。
         // 生成字幕的标签由界面按来源换成本地化名（`musicLyricsCandidateTitle`）。
@@ -1465,6 +1537,8 @@ class MusicLyricsService {
             ? 'ASR'
             : r.source == MusicLyricsSource.server
             ? 'Server'
+            : r.source == MusicLyricsSource.userPrevious
+            ? 'Previous choice'
             : MusicLyricsSource.pluginIdOf(r.source) ??
                   MusicLyricsSource.lyricsPluginIdOf(r.source);
         if (label == null) continue;
@@ -1630,28 +1704,32 @@ class MusicLyricsService {
   /// 注音 / 单行偏移），不接受任意改过的时间轴。纯文本歌词的自动对时与它在通用字幕
   /// 工作台里的逐行微调另走 [saveAutoSynced] / [setAutoSyncedLineStart]。
   Future<void> choose(String trackUid, MusicLyricsCandidate candidate) async {
-    // 用户另选了来源：之前登记的「转录落库后自动对时」作废，否则转录一落库就拿旧的纯文本
+    // 用户另选了来源：之前登记的「转录落库后自动对时」作废，否则转录一落库就拿旧的那份
     // 盖掉这次的手动指定。
     _pendingAutoSync.remove(trackUid);
     final FushiDatabase? db = _database();
     if (db == null) return;
-    final LyricTimeline t = candidate.timeline.copyWith(
-      source: MusicLyricsSource.user,
-      isUserEdited: true,
-    );
-    final bool ass = musicLyricsFormatIsAss(candidate.format);
-    final String format = ass ? candidate.format.toLowerCase() : 'ttml';
-    final Uint8List raw = ass
+    // 换回上一次的手动指定：它已经是落库形态，原样写回（对时得来的 LRC 仍认得出是对时结果）。
+    final bool verbatim =
+        candidate.source == MusicLyricsSource.userPrevious ||
+        musicLyricsFormatIsAss(candidate.format);
+    final String format = verbatim ? candidate.format.toLowerCase() : 'ttml';
+    final Uint8List raw = verbatim
         ? candidate.raw
-        : FushiLyrics.export(t.copyWith(offsetMs: 0), 'ttml');
-    await _upsert(
+        : FushiLyrics.export(
+            candidate.timeline.copyWith(
+              source: MusicLyricsSource.user,
+              isUserEdited: true,
+              offsetMs: 0,
+            ),
+            'ttml',
+          );
+    await _writeUserChoice(
       db,
-      trackUid: trackUid,
-      source: MusicLyricsSource.user,
+      trackUid,
       format: format,
       raw: raw,
-      timeline: t.copyWith(offsetMs: 0),
-      isUserEdited: true,
+      timeline: candidate.timeline,
       offsetMs: candidate.timeline.offsetMs,
     );
     // 互联 host 曲目：手动指定写回 host（另一台设备也看到同一份）。
@@ -1701,23 +1779,23 @@ class MusicLyricsService {
       timeline: timeline.copyWith(source: MusicLyricsSource.asr, offsetMs: 0),
     );
     _generated.add(trackUid);
-    final ({MusicLyricsTrackRef track, LyricTimeline plain})? pending =
+    final ({MusicLyricsTrackRef track, LyricTimeline lyrics})? pending =
         _pendingAutoSync.remove(trackUid);
     // 等着这份转录的自动对时另起一条：它的成败只经 [autoSyncResults] 报给界面，不回传
     // 给生成任务——转录已经落库，对时失败（对齐超限、解析失败）不能把生成任务判成失败、
     // 也不能挡住同一文件后面曲目（CUE）的转录落库。
     if (pending != null) {
-      unawaited(_runPendingAutoSync(pending.track, pending.plain));
+      unawaited(_runPendingAutoSync(pending.track, pending.lyrics));
     }
   }
 
   Future<void> _runPendingAutoSync(
     MusicLyricsTrackRef track,
-    LyricTimeline plain,
+    LyricTimeline lyrics,
   ) async {
     MusicLyricsAutoSyncOutcome outcome;
     try {
-      outcome = await autoSyncPlainLyrics(track, plain);
+      outcome = await autoSyncLyrics(track, lyrics);
     } on Object catch (e) {
       outcome = MusicLyricsAutoSyncOutcome(
         MusicLyricsAutoSyncStatus.failed,
@@ -1745,47 +1823,64 @@ class MusicLyricsService {
     return null;
   }
 
-  /// 纯文本歌词自动对时（拍板台 niQk_Ns4OV）：拿这首的生成字幕当时间参照逐行对时间，
-  /// 对上了就存成本地 LRC、设成这首的手动指定（[saveAutoSynced]）。还没有生成字幕时返回
+  /// 歌词自动对时（拍板台 niQk_Ns4OV、vvXkGg78Ab）：拿这首的生成字幕当时间参照给 [lyrics] 对时间，
+  /// 对上了就设成这首的手动指定（[saveAutoSynced]），原来的歌词留着可换回。纯文本逐行定时间存成 LRC；
+  /// 已有时间轴的保留结构、只换算时刻（[musicRetimedLyrics]）。还没有生成字幕时返回
   /// [MusicLyricsAutoSyncStatus.needsTranscript]（界面先开生成面板，并用
   /// [autoSyncWhenGenerated] 登记，转录落库时自动接着对）。
-  Future<MusicLyricsAutoSyncOutcome> autoSyncPlainLyrics(
+  Future<MusicLyricsAutoSyncOutcome> autoSyncLyrics(
     MusicLyricsTrackRef track,
-    LyricTimeline plain,
+    LyricTimeline lyrics,
   ) async {
-    if (!musicLyricsCanAutoSync(plain)) {
-      return const MusicLyricsAutoSyncOutcome(
-        MusicLyricsAutoSyncStatus.noPlainLyrics,
-      );
-    }
+    const MusicLyricsAutoSyncOutcome noLines = MusicLyricsAutoSyncOutcome(
+      MusicLyricsAutoSyncStatus.noLines,
+    );
+    if (!musicLyricsCanAutoSync(lyrics)) return noLines;
     final LyricTimeline? transcript = await generatedTimeline(track);
     if (transcript == null) {
       return const MusicLyricsAutoSyncOutcome(
         MusicLyricsAutoSyncStatus.needsTranscript,
       );
     }
-    final LyricsAlignment alignment = await alignMusicPlainLyrics(
-      plain,
+    final List<int> lead = musicAutoSyncLeadLines(lyrics);
+    final LyricsAlignment alignment = await alignMusicLyrics(
+      lyrics,
+      lead,
       transcript,
       durationMs: track.durationMs,
     );
-    final Uint8List? lrc = musicAlignedLrc(
-      alignment,
-      title: track.title,
-      artist: track.artist,
+    if (alignment.sungLines == 0) return noLines;
+    final MusicLyricsAutoSyncOutcome unreliable = MusicLyricsAutoSyncOutcome(
+      MusicLyricsAutoSyncStatus.unreliable,
+      anchoredLines: alignment.anchoredLines,
     );
-    if (lrc == null) {
-      return const MusicLyricsAutoSyncOutcome(
-        MusicLyricsAutoSyncStatus.noPlainLyrics,
+    if (!alignment.isReliable) return unreliable;
+    final Uint8List raw;
+    final String format;
+    if (lyrics.isSynced) {
+      final LyricTimeline? retimed = musicRetimedLyrics(
+        lyrics,
+        lead,
+        alignment,
       );
-    }
-    if (!alignment.isReliable) {
-      return MusicLyricsAutoSyncOutcome(
-        MusicLyricsAutoSyncStatus.unreliable,
-        anchoredLines: alignment.anchoredLines,
+      if (retimed == null) return unreliable;
+      raw = _exportTimed(retimed);
+      format = kMusicLyricsAutoSyncTimedFormat;
+    } else {
+      final Uint8List? lrc = musicAlignedLrc(
+        alignment,
+        title: track.title,
+        artist: track.artist,
       );
+      if (lrc == null) return noLines;
+      raw = lrc;
+      format = kMusicLyricsAutoSyncFormat;
     }
-    final LyricTimeline timeline = await saveAutoSynced(track, lrc);
+    final LyricTimeline timeline = await saveAutoSynced(
+      track,
+      raw,
+      format: format,
+    );
     return MusicLyricsAutoSyncOutcome(
       MusicLyricsAutoSyncStatus.synced,
       lines: timeline.lines.length,
@@ -1793,16 +1888,19 @@ class MusicLyricsService {
     );
   }
 
-  /// 登记：这首的生成字幕落库（[saveGenerated]）后自动对时 [plain]。同一首再登记覆盖前一次。
-  void autoSyncWhenGenerated(MusicLyricsTrackRef track, LyricTimeline plain) {
-    _pendingAutoSync[track.trackUid] = (track: track, plain: plain);
+  static Uint8List _exportTimed(LyricTimeline t) =>
+      FushiLyrics.export(t.copyWith(offsetMs: 0), 'ttml');
+
+  /// 登记：这首的生成字幕落库（[saveGenerated]）后自动对时 [lyrics]。同一首再登记覆盖前一次。
+  void autoSyncWhenGenerated(MusicLyricsTrackRef track, LyricTimeline lyrics) {
+    _pendingAutoSync[track.trackUid] = (track: track, lyrics: lyrics);
   }
 
   /// 有没有在等转录的自动对时。
   bool autoSyncPending(String trackUid) =>
       _pendingAutoSync.containsKey(trackUid);
 
-  /// 把一份对好时间的 LRC 存成这首的手动指定（`user` 行，`format = lrc`，原文就是 LRC），
+  /// 把一份对好时间的歌词存成这首的手动指定（`user` 行；[format] 见 [musicLyricsFormatIsAutoSynced]），
   /// 偏移归零（时间是新对的）。互联 host 曲目同样写回 host。返回解析后的时间轴。
   ///
   /// 写入口只有两个：自动对时的结果，与字幕工作台对这份结果的逐行微调
@@ -1810,13 +1908,10 @@ class MusicLyricsService {
   /// 界面」：歌词走通用字幕工作台）。
   Future<LyricTimeline> saveAutoSynced(
     MusicLyricsTrackRef track,
-    Uint8List lrc,
-  ) async {
-    final LyricTimeline parsed = await _parse(
-      lrc,
-      kMusicLyricsAutoSyncFormat,
-      track.durationMs,
-    );
+    Uint8List raw, {
+    String format = kMusicLyricsAutoSyncFormat,
+  }) async {
+    final LyricTimeline parsed = await _parse(raw, format, track.durationMs);
     final LyricTimeline t = parsed.copyWith(
       source: MusicLyricsSource.user,
       isUserEdited: true,
@@ -1824,29 +1919,23 @@ class MusicLyricsService {
     );
     final FushiDatabase? db = _database();
     if (db == null) return t;
-    await _upsert(
+    await _writeUserChoice(
       db,
-      trackUid: track.trackUid,
-      source: MusicLyricsSource.user,
-      format: kMusicLyricsAutoSyncFormat,
-      raw: lrc,
+      track.trackUid,
+      format: format,
+      raw: raw,
       timeline: t,
-      isUserEdited: true,
       offsetMs: 0,
     );
     await _writeBackHost(
       track.trackUid,
-      (MusicHostLyricsLayer h, String path) => h.chooseLyrics(
-        path,
-        format: kMusicLyricsAutoSyncFormat,
-        raw: lrc,
-        offsetMs: 0,
-      ),
+      (MusicHostLyricsLayer h, String path) =>
+          h.chooseLyrics(path, format: format, raw: raw, offsetMs: 0),
     );
     return t;
   }
 
-  /// 生效的手动指定是不是自动对时存下的 LRC（字幕工作台据此给逐行微调）。
+  /// 生效的手动指定是不是自动对时存下的（字幕工作台据此给逐行微调）。
   Future<bool> hasAutoSynced(String trackUid) async =>
       (await _autoSyncedRow(trackUid)) != null;
 
@@ -1856,7 +1945,7 @@ class MusicLyricsService {
     for (final MusicLyricRow r in await _rows(db, trackUid)) {
       if (r.isUserEdited &&
           r.source == MusicLyricsSource.user &&
-          r.format == kMusicLyricsAutoSyncFormat) {
+          musicLyricsFormatIsAutoSynced(r.format)) {
         return r;
       }
     }
@@ -1864,7 +1953,7 @@ class MusicLyricsService {
   }
 
   /// 字幕工作台逐行微调：把自动对时结果第 [index] 行的起点改成 [startMs]（时间轴时间，
-  /// 不含整首偏移），夹在前后两行之间。生效的不是自动对时的 LRC 时什么也不做、返回 false。
+  /// 不含整首偏移），夹在前后两行之间。生效的不是自动对时的结果时什么也不做、返回 false。
   /// 用户调过的整首偏移保留。
   Future<bool> setAutoSyncedLineStart(
     MusicLyricsTrackRef track,
@@ -1875,25 +1964,36 @@ class MusicLyricsService {
     final MusicLyricRow? row = await _autoSyncedRow(track.trackUid);
     if (db == null || row == null) return false;
     final LyricTimeline current = await _timelineOf(db, row, track.durationMs);
-    final Uint8List? lrc = musicLrcWithLineStart(
-      current,
-      index,
-      startMs,
-      title: track.title,
-      artist: track.artist,
-    );
-    if (lrc == null) return false;
+    final Uint8List? raw;
+    if (row.format == kMusicLyricsAutoSyncTimedFormat) {
+      final LyricTimeline? moved = musicTimelineWithLineStart(
+        current,
+        index,
+        startMs,
+      );
+      raw = moved == null ? null : _exportTimed(moved);
+    } else {
+      raw = musicLrcWithLineStart(
+        current,
+        index,
+        startMs,
+        title: track.title,
+        artist: track.artist,
+      );
+    }
+    if (raw == null) return false;
+    final Uint8List saved = raw;
     final LyricTimeline parsed = await _parse(
-      lrc,
-      kMusicLyricsAutoSyncFormat,
+      saved,
+      row.format,
       track.durationMs,
     );
     await _upsert(
       db,
       trackUid: track.trackUid,
       source: MusicLyricsSource.user,
-      format: kMusicLyricsAutoSyncFormat,
-      raw: lrc,
+      format: row.format,
+      raw: saved,
       timeline: parsed.copyWith(
         source: MusicLyricsSource.user,
         isUserEdited: true,
@@ -1905,8 +2005,8 @@ class MusicLyricsService {
       track.trackUid,
       (MusicHostLyricsLayer h, String path) => h.chooseLyrics(
         path,
-        format: kMusicLyricsAutoSyncFormat,
-        raw: lrc,
+        format: row.format,
+        raw: saved,
         offsetMs: row.offsetMs,
       ),
     );
@@ -1948,6 +2048,49 @@ class MusicLyricsService {
     return (await _rows(db, trackUid)).any((MusicLyricRow r) => r.isUserEdited);
   }
 
+  /// 一首歌的歌词文件最多读这么大：纯文本格式里最大的（逐字 TTML、带特效的 ASS）也远不到，选错成音频
+  /// / 图片时不整份读进内存。
+  static const int _kMaxLyricsFileBytes = 16 * 1024 * 1024;
+
+  /// 读并解析一份歌词 / 字幕文件成候选（标签是文件名）。太大、读不了、解析不了、一行
+  /// 都没有返回 null。
+  Future<MusicLyricsCandidate?> _readLyricsFile(
+    String path,
+    int? durationMs,
+  ) async {
+    final String name = File(path).uri.pathSegments.last;
+    final int dot = name.lastIndexOf('.');
+    final String ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+    final Uint8List raw;
+    final LyricTimeline t;
+    try {
+      final File file = File(path);
+      if (await file.length() > _kMaxLyricsFileBytes) return null;
+      raw = await file.readAsBytes();
+      t = await _parse(raw, ext, durationMs);
+    } on FileSystemException {
+      return null;
+    } on LyricsParseException {
+      return null;
+    }
+    if (t.lines.isEmpty) return null;
+    return MusicLyricsCandidate(
+      source: MusicLyricsSource.user,
+      label: name,
+      format: t.format,
+      raw: raw,
+      timeline: t,
+    );
+  }
+
+  /// 选来源面板「从文件选择」（反馈 wSIjnVmhGJ）：文件名与歌曲对不上、放在别处的歌词文件。整份当成
+  /// 这一首的（CUE 虚拟曲目也是：用户是为这首歌选的），经 [choose] 存成手动指定——内容进库，原文件挪走
+  /// 不影响，互联 host 曲目照常写回 host。文件用不了返回 null。
+  Future<MusicLyricsCandidate?> fileCandidate(
+    MusicLyricsTrackRef track,
+    String path,
+  ) => _readLyricsFile(path, track.durationMs);
+
   /// 把一份整文件的字幕 / 歌词文件 [path] 设成这个文件下各曲目 [tracks] 的手动指定
   /// （`user` 行，走 [choose] 同一写法）：存量迁移带走旧视频行上用户选过、又不在音频旁
   /// （sidecar 规则认不到）的字幕——不搬的话删视频行会把 app 目录里的导入副本一起回收
@@ -1962,23 +2105,13 @@ class MusicLyricsService {
   ) async {
     final FushiDatabase? db = _database();
     if (db == null) throw StateError('music lyrics: database not ready');
-    final Uint8List raw;
-    try {
-      raw = await File(path).readAsBytes();
-    } on FileSystemException {
-      return null;
-    }
-    final String name = File(path).uri.pathSegments.last;
-    final int dot = name.lastIndexOf('.');
-    final String ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
     final bool whole = tracks.length == 1 && tracks.single.cueStartMs == null;
-    final LyricTimeline t;
-    try {
-      t = await _parse(raw, ext, whole ? tracks.single.durationMs : null);
-    } on LyricsParseException {
-      return null;
-    }
-    if (t.lines.isEmpty) return null;
+    final MusicLyricsCandidate? file = await _readLyricsFile(
+      path,
+      whole ? tracks.single.durationMs : null,
+    );
+    if (file == null) return null;
+    final LyricTimeline t = file.timeline;
     final List<MusicLyricsFileTrack> pending = <MusicLyricsFileTrack>[
       for (final MusicLyricsFileTrack tr in tracks)
         if (!await hasUserChoice(tr.trackUid)) tr,
@@ -1997,16 +2130,7 @@ class MusicLyricsService {
     int at = 0;
     for (final MusicLyricsFileTrack tr in pending) {
       if (tr.cueStartMs == null) {
-        await choose(
-          tr.trackUid,
-          MusicLyricsCandidate(
-            source: MusicLyricsSource.user,
-            label: name,
-            format: t.format,
-            raw: raw,
-            timeline: t,
-          ),
-        );
+        await choose(tr.trackUid, file);
       } else {
         final ({LyricTimeline timeline, Uint8List ttml}) c = cut[at++];
         // 这一曲的区间里一行都没有：不写空的手动指定（会把这首钉成「没有歌词」）。
@@ -2015,7 +2139,7 @@ class MusicLyricsService {
           tr.trackUid,
           MusicLyricsCandidate(
             source: MusicLyricsSource.user,
-            label: name,
+            label: file.label,
             format: 'ttml',
             raw: c.ttml,
             timeline: c.timeline,
@@ -2084,18 +2208,27 @@ class MusicLyricsService {
     });
   }
 
-  /// 撤销手动指定，回到自动优先级。
+  /// 撤销手动指定，回到自动优先级。撤掉的那份仍列在选来源面板里（[keepReplacedMusicLyrics]）。
   Future<void> clearUserEdit(String trackUid) async {
     // 重置来源同样作废等转录的自动对时（见 [choose]）。
     _pendingAutoSync.remove(trackUid);
     final FushiDatabase? db = _database();
     if (db == null) return;
-    await (db.delete(db.musicLyrics)..where(
-          ($MusicLyricsTable r) =>
-              r.trackUid.equals(trackUid) &
-              r.source.equals(MusicLyricsSource.user),
-        ))
-        .go();
+    await db.transaction(() async {
+      await keepReplacedMusicLyrics(
+        db,
+        trackUid,
+        format: null,
+        raw: null,
+        nowMs: _now(),
+      );
+      await (db.delete(db.musicLyrics)..where(
+            ($MusicLyricsTable r) =>
+                r.trackUid.equals(trackUid) &
+                r.source.equals(MusicLyricsSource.user),
+          ))
+          .go();
+    });
   }
 
   /// 整首偏移（实时生效由界面负责，这里持久化）。

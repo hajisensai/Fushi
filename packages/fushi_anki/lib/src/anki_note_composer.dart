@@ -301,6 +301,10 @@ mixin AnkiNoteComposer {
     titleTag: context.bookTitleTag,
     collectionTag: context.collectionTag,
     nsfwCover: context.nsfwCover,
+    speechTag: context.speechSubtitle && settings.tagSpeechSubtitle
+        ? sanitizeTitleTag(settings.speechSubtitleTag) ??
+              kDefaultSpeechSubtitleTag
+        : null,
   );
 
   Future<String> _newNoteUserTags(
@@ -515,6 +519,8 @@ mixin AnkiNoteComposer {
   ///   **另外**单独打一个分类标签。[source] 为 `null`（无分类）时照旧输出平级作品名。
   /// - [nsfwCover]（[AnkiMiningContext.nsfwCover]）为 `true` 时追加 [kAnkiNsfwTag]，卡片模板
   ///   据此遮住卡图。必传：漏传的后端会把没遮的 NSFW 图直接亮在卡面上。
+  /// - [speechTag] 非空时追加它：句子来自语音识别字幕、且用户开了这个标签（已清洗的
+  ///   [AnkiSettings.speechSubtitleTag]）。它标的是句子可能有误，不挂在分类下。
   /// - 所有后端（AnkiConnect / AnkiDroid / AnkiMobile / Anki 同步）与 SRS 制卡共用
   ///   同一逻辑，避免一端漏加或漂移。
   @protected
@@ -527,6 +533,7 @@ mixin AnkiNoteComposer {
     bool nestTitleUnderCategory = false,
     String? titleTag,
     String? collectionTag,
+    String? speechTag,
   }) {
     final seen = <String>{};
     final result = <String>[];
@@ -556,6 +563,7 @@ mixin AnkiNoteComposer {
     if (cleanCollection != null && seen.add(cleanCollection)) {
       result.add(cleanCollection);
     }
+    if (speechTag != null && seen.add(speechTag)) result.add(speechTag);
     if (nsfwCover && !ankiTagsMarkNsfw(result)) result.add(kAnkiNsfwTag);
     return result;
   }

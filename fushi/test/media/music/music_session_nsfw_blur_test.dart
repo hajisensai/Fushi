@@ -41,6 +41,22 @@ class _Hosts extends InterconnectMusicHosts {
   bool isUnlocked(String hostId) => authorized;
   @override
   bool isTransient(String hostId, String trackUid) => true;
+
+  /// 整库到期后还留着的合集（host 定的）。
+  Set<String> held = <String>{};
+  ({String? track, String? albumId})? told;
+
+  @override
+  bool canPlay(String hostId, String trackUid) =>
+      authorized || held.contains(trackUid);
+
+  @override
+  void playbackChanged({
+    ({String hostId, String trackUid})? track,
+    String? albumId,
+    String? playlistId,
+    required bool Function() playing,
+  }) => told = (track: track?.trackUid, albumId: albumId);
 }
 
 class _Backend implements MusicOutputBackend {
@@ -217,6 +233,54 @@ void main() {
     await pumpEventQueue();
     expect(session.engine.current, isNull);
     expect(session.engine.queue, isEmpty);
+  });
+
+  test('互联授权到期：正在听的合集接着放、能切歌，合集外的出队；停止就告诉 host', () async {
+    final InterconnectMusicHosts? saved = InterconnectMusicHosts.instance;
+    addTearDown(() {
+      InterconnectMusicHosts.instance = saved;
+    });
+    final _Hosts hosts = _Hosts();
+    InterconnectMusicHosts.instance = hosts;
+    await session.engine.playQueue(
+      <MusicPlayItem>[
+        for (final String uid in <String>['t1', 't2', 'other'])
+          MusicPlayItem(
+            trackUid: uid,
+            path: fushiHostMusicTrackPath('host', uid),
+            title: uid,
+            durationMs: 60000,
+          ),
+      ],
+      source: const MusicPlaySource(
+        kind: MusicPlaySourceKind.serverAlbum,
+        id: 'host/alb',
+      ),
+    );
+    await pumpEventQueue();
+    expect(hosts.told, (track: 't1', albumId: 'alb'));
+
+    hosts
+      ..authorized = false
+      ..held = <String>{'t1', 't2'};
+    InterconnectMusicHosts.accessRevision.value++;
+    await pumpEventQueue();
+    expect(session.engine.current?.trackUid, 't1');
+    expect(session.engine.queue.map((MusicPlayItem i) => i.trackUid), <String>[
+      't1',
+      't2',
+    ]);
+    await session.engine.skipNext();
+    await pumpEventQueue();
+    expect(session.engine.current?.trackUid, 't2');
+    expect(hosts.told, (track: 't2', albumId: 'alb'));
+    // 跨期播的照样不留痕。
+    await session.playEventWorkIdle;
+    expect(await session.recentTracks(), isEmpty);
+
+    await session.engine.stop();
+    await pumpEventQueue();
+    expect(hosts.told, (track: null, albumId: null));
   });
 
   test('上锁状态未读完或专辑上锁时不发布系统媒体卡', () async {

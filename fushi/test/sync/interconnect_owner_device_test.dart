@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_cli/lib/**
+
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -12,6 +17,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../helpers/source_corpus.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// host 配对审批的「允许 · 这是我的设备」/「仅互联」：选择只写进**本会话**的
@@ -25,11 +31,37 @@ void main() {
       kInterconnectOwnerDevicePeersPref,
       kInterconnectPeerDeviceKeysPref,
       kRetiredInterconnectPeerKeysPref,
+      kInterconnectSrsPurgePeersPref,
     ]) {
       expect(kFushiPrefRegistry.has(key, PrefTrait.outsideProfile), isTrue);
       expect(kFushiPrefRegistry.has(key, PrefTrait.unsyncable), isTrue);
       expect(kFushiPrefRegistry.has(key, PrefTrait.notBackedUp), isTrue);
     }
+  });
+
+  // 拍板 design-srs-remote-purge 选 c：授权远程永久删除只能由主机主人在主机本机上做。新增调用方要先想清楚它能不能被
+  // AI 助手、管理接口或远端触到。
+  test('远程永久删除的授权只有设置页与服务端本机命令行两个入口', () {
+    final Set<String> callers = <String>{
+      for (final String root in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+        '../packages/fushi_server/lib',
+        '../packages/fushi_cli/lib',
+      ])
+        for (final SourceFile f in dartSourcesUnder(root))
+          if (RegExp(
+            r'setSrsPurgePeer\(|kInterconnectSrsPurgePeersPref'
+            r'|interconnect_srs_purge_peers',
+          ).hasMatch(f.text))
+            f.path.split('/').last,
+    };
+    expect(callers, <String>{
+      'interconnect_owner_devices.dart',
+      'fushi_server_controller.dart',
+      'interconnect.part.dart',
+      'cli.dart',
+    });
   });
 
   late FushiDatabase db;

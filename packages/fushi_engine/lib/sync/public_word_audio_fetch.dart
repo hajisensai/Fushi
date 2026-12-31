@@ -5,6 +5,7 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart' show ankiAudioExtensionFor;
 import 'package:fushi_core/fushi_core.dart' show kMimeTypeByExtension;
@@ -19,8 +20,16 @@ const int kPublicWordAudioMaxBytes = 16 * 1024 * 1024;
 
 const Duration _timeout = Duration(seconds: 20);
 
-/// 取 [url] 的音频。不许连的地址、非 200、超限、超时都抛 [Exception]。
-Future<RemoteAudioLookup> fetchPublicWordAudio(
+/// 一次公网取回的原始结果（状态码不是 200 也照样给，由调用方判）。
+typedef PublicWordAudioResponse = ({
+  int statusCode,
+  Uint8List bytes,
+  ContentType? contentType,
+});
+
+/// 向公网地址 [url] 发 GET。不许连的地址、超限、超时、连不上都抛 [Exception]；非 200 不抛
+/// （字节为空）。无头服务端的在线发音源列表与音频、替对端下载的 `fields.audio` 都走这一处。
+Future<PublicWordAudioResponse> fetchPublicWordAudioResponse(
   Uri url, {
   PublicNetProxyDirective proxyDirective = appPublicNetProxyDirective,
 }) async {
@@ -33,20 +42,16 @@ Future<RemoteAudioLookup> fetchPublicWordAudio(
     resolveHost: systemPublicNetLookup,
     proxyDirective: proxyDirective,
   );
-  Future<RemoteAudioLookup> run() async {
+  Future<PublicWordAudioResponse> run() async {
     final HttpClientResponse response = await (await client.getUrl(
       url,
     )).close();
-    if (response.statusCode != HttpStatus.ok) {
-      throw HttpException('HTTP ${response.statusCode}', uri: url);
-    }
-    final String extension = ankiAudioExtensionFor(
-      response.headers.contentType,
-      url.toString(),
-    );
-    return RemoteAudioLookup(
-      bytes: await readBoundedBytes(response, kPublicWordAudioMaxBytes),
-      contentType: kMimeTypeByExtension[extension] ?? 'audio/mpeg',
+    return (
+      statusCode: response.statusCode,
+      bytes: response.statusCode == HttpStatus.ok
+          ? await readBoundedBytes(response, kPublicWordAudioMaxBytes)
+          : Uint8List(0),
+      contentType: response.headers.contentType,
     );
   }
 
@@ -55,4 +60,26 @@ Future<RemoteAudioLookup> fetchPublicWordAudio(
   } finally {
     client.close(force: true);
   }
+}
+
+/// 取 [url] 的音频。不许连的地址、非 200、超限、超时都抛 [Exception]。
+Future<RemoteAudioLookup> fetchPublicWordAudio(
+  Uri url, {
+  PublicNetProxyDirective proxyDirective = appPublicNetProxyDirective,
+}) async {
+  final PublicWordAudioResponse response = await fetchPublicWordAudioResponse(
+    url,
+    proxyDirective: proxyDirective,
+  );
+  if (response.statusCode != HttpStatus.ok) {
+    throw HttpException('HTTP ${response.statusCode}', uri: url);
+  }
+  final String extension = ankiAudioExtensionFor(
+    response.contentType,
+    url.toString(),
+  );
+  return RemoteAudioLookup(
+    bytes: response.bytes,
+    contentType: kMimeTypeByExtension[extension] ?? 'audio/mpeg',
+  );
 }

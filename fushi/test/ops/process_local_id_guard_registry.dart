@@ -5,6 +5,8 @@ library;
 
 /// 操作层的 id 字段（键：`<文件>#<类名>.<字段名>`）：id 从哪来。
 const Map<String, String> processLocalIdGuardIdSources = <String, String>{
+  'lib/src/ops/tts_cast_submission.dart#TtsCueRow.id':
+      'audio file index + cue start + sentence index of the subtitle',
   'lib/src/ops/ctl_tts_studio_routes.dart#TtsStudioOpsDeps.activePresetId':
       'persisted voice preset id (callback into the preset store)',
   'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
@@ -53,6 +55,26 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._cueLines':
+      'audio file index + cue start + cue text (ttsCueKey)',
+  '../packages/fushi_engine/lib/media/torrent/anti_leech.dart#AntiLeechEngine._peers':
+      'torrent infohash + peer IP',
+  '../packages/fushi_server/lib/src/admin/word_audio_settings.dart#WordAudioSettingsUpdate.localEnabled':
+      'local audio database path (from the settings request)',
+  '../packages/fushi_server/lib/src/word_audio_host.dart#WordAudioOutboundLimiter._sent':
+      'remote host name',
+  '../packages/fushi_server/lib/src/word_audio_host.dart#ServerWordAudio._cache':
+      'audio URL',
+  '../packages/fushi_server/lib/src/word_audio_host.dart#_LookupSession._bytes':
+      'reference used only inside one lookup, never returned to the caller',
+  'lib/src/models/app_updates_host.dart#AppUpdatesHost.notificationHandlers':
+      'static notification payload',
+  'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._playbackPrefReaders':
+      'static preference key',
+  'lib/src/sync/cloud_dictionaries.dart#CloudDictionaries.editions':
+      'dictionary title',
+  'lib/src/sync/cloud_dictionaries.dart#CloudDictionaries._markers':
+      'dictionary title',
   // 选角写回：编一次提交时的对照表，键来自书的正文与角色表。
   'lib/src/ops/tts_cast_submission.dart#TtsCastView.roster':
       'character name in the cast table',
@@ -242,6 +264,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 视频库的 YouTube 订阅：键是用户订阅的频道 / 播放列表 URL（随订阅一起落盘在偏好里）。
   'lib/src/media/video/youtube_subscriptions.dart#YoutubeSubscriptions._feeds':
       'persisted subscription URL entered by the user',
+  '../packages/fushi_engine/lib/media/greader/greader_service.dart#GReaderService._entries':
+      'article id issued by the RSS service (persisted there and in prefs)',
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
       'file path',
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByUid':
@@ -266,8 +290,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'library identity of the subtitle target',
   'lib/src/media/video/url_stream_video.dart#UrlStreamVideoClient._captionCueCache':
       'caption track url',
-  'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._tyranoDomVoiceGroups':
+  'lib/src/mining/tyrano_dom/gal_tyrano_dom_bridge.dart#GalTyranoDomBridge._voiceGroups':
       'line sequence number from the hook session',
+  'lib/src/mining/tyrano_dom/gal_tyrano_dom_bridge.dart#GalTyranoDomBridge._voiceOwnedLines':
+      'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._loopbackFreezeTimers':
       'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._lineVoiceCache':
@@ -531,6 +557,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'lyric line index of the open track',
   'lib/src/media/music/mpv_music_output_backend.dart#MpvMusicOutputBackend._serverLoudness':
       'persistent track uid (music server)',
+  'lib/src/media/music/music_adopt_offers.dart#MusicAdoptOffers._pending':
+      'video source id + music folder path',
   'lib/src/media/music/music_disc_art.dart#MusicDiscArtIndex._byRoot':
       'album folder path',
   'lib/src/media/music/music_disc_art.dart#MusicDiscFaceGeometryCache._done':
@@ -1102,6 +1130,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'case-folded path inside the archive',
   '../packages/fushi_engine/lib/media/manga/panel_detection.dart#PanelDetectionCache._entries':
       'page image cache key (path + size)',
+  '../packages/fushi_engine/lib/media/music/music_disc_art_scan.dart#MemoryMusicDiscFaceVerdicts._faces':
+      'image file path of a classification cache',
   '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#_EmbeddedTorrentWorkerState._views':
       'view id paired with the owning isolate, in process',
   '../packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart#RoutedTorrentBackend._owners':
@@ -1254,6 +1284,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'manga json file path',
   '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#_sourcePagesCache':
       'manga source file path',
+  '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._holds':
+      'paired peer identity (one playback hold per device)',
   '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._sessions':
       'secure-random music read ticket',
   '../packages/fushi_engine/lib/sync/remote_lookup_routes.dart#RemoteAudioTokenStore._tokens':
@@ -1466,6 +1498,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
 /// 它数的是什么、为什么不是进程内对象的对外 id。规则写在键里：只为某种用法登记过的
 /// 计数器，同一个声明里新冒出另一种用法（例：防过期回调的代次被拿去拼 id）是新的一处。
 const Map<String, String> processLocalIdGuardCounters = <String, String>{
+  '../packages/fushi_engine/lib/srs/text/srs_xlsx_writer.dart#SrsXlsxWriter._writeRow:_row(interpolated)':
+      'spreadsheet row number written into the sheet XML',
+  '../packages/fushi_engine/lib/srs/text/srs_xlsx_writer.dart#SrsXlsxWriter._writeRow:_row(interpolated #2)':
+      'spreadsheet row number written into a cell reference',
+  '../packages/fushi_engine/lib/srs/text/srs_xlsx_writer.dart#SrsXlsxWriter._endSheet:_row(interpolated)':
+      'last spreadsheet row, end of the filter range',
+  '../packages/fushi_server/lib/src/admin/word_audio_settings.dart#parseWordAudioSettingsUpdate:online(value)':
+      'count of online sources checked against the limit',
   // 浏览内核回忆率表的缓存钥匙：RWKV 服务换过几次，只用来判缓存失效，不是身份。
   '../packages/fushi_engine/lib/srs/srs_db_store.dart#SrsDbStore._browseRecallKey:_rwkvAttached(interpolated)':
       'cache-invalidation key part (RWKV attach count), never leaves the process',

@@ -313,7 +313,7 @@ SettingsCliAction interconnectProfileTransferCliAction({
       );
     }
     if (name == null) {
-      throw StateError('对端不提供配置读写（host 没开「允许已配对设备读写本机配置」，或版本太旧）');
+      throw StateError('主机不提供配置读写（主机没开「允许已配对设备读写本机配置」，或版本太旧）');
     }
     if (!upload) c.refresh();
     return <String, Object?>{
@@ -552,7 +552,7 @@ Future<Map<String, Object?>> addInterconnectClientUrlForCli(
     ),
     'hint':
         '只记下了地址，还没配对：同网段用 config run sync.lan_devices --arg op=connect，'
-        '或在 host 上 peer pair-link、本机 peer pair <链接> --yes',
+        '或在主机上 peer pair-link、本机 peer pair <链接> --yes',
   };
 }
 
@@ -657,7 +657,7 @@ Future<Map<String, Object?>> updateInterconnectClientUrlForCli(
     position: rawPosition == null ? null : _parsePosition(rawPosition),
   );
   if (_applyClientUrlChanges(before, id, changes) == null) {
-    throw StateError('这条地址还没配对（认不出是哪台 host），不能设「用它查词典」');
+    throw StateError('这条地址还没配对（认不出是哪台主机），不能设「用它查词典」');
   }
   final String current = changes.url ?? id;
   final List<FushiClientUrl> urls = await repo.updateFushiClientUrls(
@@ -695,7 +695,7 @@ const SettingsCliList interconnectClientUrlsCliList = SettingsCliList(
   fields: <SettingsCliParam>[
     SettingsCliParam(
       'url',
-      help: 'http(s)://主机:端口（不写 scheme 时先探测对端讲 https 还是 http）',
+      help: 'http(s)://主机:端口（不写 scheme 时先探测主机讲 https 还是 http）',
       required: false,
     ),
     SettingsCliParam(
@@ -705,7 +705,7 @@ const SettingsCliList interconnectClientUrlsCliList = SettingsCliList(
     ),
     SettingsCliParam(
       'lookup',
-      help: 'true / false：用这台 host 的服务器词典查词（同一台 host 的地址一起改）',
+      help: 'true / false：用这台主机的服务器词典查词（同一台主机的地址一起改）',
       required: false,
     ),
     SettingsCliParam('position', help: '0 = 最先尝试', required: false),
@@ -785,7 +785,7 @@ SettingsCliAction interconnectClientConfigCliAction() => SettingsCliAction(
     ),
     SettingsCliParam(
       'token',
-      help: 'op=token 时的对端访问令牌；不给 = 清掉手动令牌',
+      help: 'op=token 时的主机访问令牌；不给 = 清掉手动令牌',
       required: false,
       secret: true,
     ),
@@ -870,7 +870,7 @@ Future<Map<String, Object?>> pairInterconnectEndpointForCli(
 }) async {
   final String? hostId = probe.ping.hostId;
   if (!probe.ping.supportsPairV2 || hostId == null || hostId.isEmpty) {
-    throw StateError('对端版本太旧（不支持 v2 配对），请在 app 的「配对与设备」里配对');
+    throw StateError('主机版本太旧（不支持 v2 配对），请在 app 的「配对与设备」里配对');
   }
   final String? deviceName = (probe.ping.deviceName?.trim().isNotEmpty ?? false)
       ? probe.ping.deviceName
@@ -883,12 +883,12 @@ Future<Map<String, Object?>> pairInterconnectEndpointForCli(
     }
     if (fingerprint == null || fingerprint.trim().isEmpty) {
       throw StateError(
-        '先核对对端证书指纹（与 ${deviceName ?? probe.baseUrl} 屏幕上显示的一致），'
+        '先核对主机证书指纹（与 ${deviceName ?? probe.baseUrl} 屏幕上显示的一致），'
         '再带 --arg fingerprint=$probed 重跑',
       );
     }
     if (!fingerprintEquals(fingerprint.trim(), probed)) {
-      throw ArgumentError('证书指纹不符：对端是 $probed');
+      throw ArgumentError('证书指纹不符：主机是 $probed');
     }
   }
   final FushiPairLink link = FushiPairLink(
@@ -925,7 +925,7 @@ Future<Map<String, Object?>> pairInterconnectEndpointForCli(
     case InterconnectLinkPairingFailed(:final String reason):
       if (reason == 'cancelled' || reason == 'pin') {
         throw StateError(
-          'host 要求输入 PIN，终端没法输入：在 app 里配对，或在 host 上 peer pair-link、'
+          '主机要求输入 PIN，终端没法输入：在 app 里配对，或在主机上 peer pair-link、'
           '本机 peer pair <链接> --yes',
         );
       }
@@ -941,7 +941,7 @@ String _pairFailureText(String reason) => switch (reason) {
   'timeout' => t.sync_pair_timeout,
   'fingerprint_changed' => t.sync_pair_fingerprint_changed,
   'address_owner_conflict' => '这条地址已归另一台已配对设备，请在 app 里确认后配对',
-  'unreachable' => '连不上对端',
+  'unreachable' => '连不上主机',
   _ => t.sync_pair_failed,
 };
 
@@ -1027,7 +1027,7 @@ SettingsCliAction interconnectLanDevicesCliAction() => SettingsCliAction(
     ),
     SettingsCliParam(
       'fingerprint',
-      help: 'op=connect 且对端是 https 时：核对过的对端证书指纹（不给时报回来供核对）',
+      help: 'op=connect 且主机是 https 时：核对过的主机证书指纹（不给时报回来供核对）',
       required: false,
     ),
   ],
@@ -1112,9 +1112,9 @@ Future<bool> setInterconnectOwnerDevice(
 String? interconnectHostStartError(FushiServerStartOutcome? outcome) =>
     switch (outcome) {
       null || FushiServerStarted() => null,
-      FushiServerPortInUse(:final int port) => '端口 $port 已被占用，host 没在运行',
+      FushiServerPortInUse(:final int port) => '端口 $port 已被占用，主机没在运行',
       FushiServerStartError(:final String message) =>
-        'host 启动失败：${redactInterconnectCliSecrets(message)}',
+        '主机启动失败：${redactInterconnectCliSecrets(message)}',
     };
 
 /// 主机服务的当前配置（令牌只报有没有）。
@@ -1218,7 +1218,7 @@ Future<Map<String, Object?>> interconnectHostActionForCli(
       if (port != null) {
         await repo.setServerPort(port);
         hooks.portChanged(port);
-        if (controller.isRunning) notes.add('端口下次启动 host 时生效');
+        if (controller.isRunning) notes.add('端口下次启动主机时生效');
       }
       if (publicUrls != null) {
         // 每次请求实时读，改完不必重启 host。

@@ -51,7 +51,7 @@ void main() {
       ]);
     });
 
-    test('musicLyricsCanAutoSync only for unsynced text', () async {
+    test('musicLyricsCanAutoSync: any lyrics but the transcript', () async {
       expect(musicLyricsCanAutoSync(null), isFalse);
       expect(
         musicLyricsCanAutoSync(await _parse(utf8.encode(_plain), 'txt', null)),
@@ -61,7 +61,18 @@ void main() {
         musicLyricsCanAutoSync(
           await _parse(utf8.encode(_transcriptSrt), 'srt', null),
         ),
+        isTrue,
+      );
+      expect(
+        musicLyricsCanAutoSync(
+          (await _parse(
+            utf8.encode(_transcriptSrt),
+            'srt',
+            null,
+          )).copyWith(source: MusicLyricsSource.asr),
+        ),
         isFalse,
+        reason: '生成字幕就是时钟，不和自己对',
       );
     });
 
@@ -144,7 +155,7 @@ void main() {
 
     test('without a transcript it asks for one and saves nothing', () async {
       final MusicLyricsService s = service();
-      final MusicLyricsAutoSyncOutcome o = await s.autoSyncPlainLyrics(
+      final MusicLyricsAutoSyncOutcome o = await s.autoSyncLyrics(
         track(),
         await plain(),
       );
@@ -156,7 +167,7 @@ void main() {
         'kept, section markers dropped', () async {
       final MusicLyricsService s = service();
       await saveTranscript(s, _transcriptSrt);
-      final MusicLyricsAutoSyncOutcome o = await s.autoSyncPlainLyrics(
+      final MusicLyricsAutoSyncOutcome o = await s.autoSyncLyrics(
         track(),
         await plain(),
       );
@@ -199,7 +210,7 @@ void main() {
     test('an unrelated transcript is reported and nothing is saved', () async {
       final MusicLyricsService s = service();
       await saveTranscript(s, _unrelatedSrt);
-      final MusicLyricsAutoSyncOutcome o = await s.autoSyncPlainLyrics(
+      final MusicLyricsAutoSyncOutcome o = await s.autoSyncLyrics(
         track(),
         await plain(),
       );
@@ -286,10 +297,86 @@ void main() {
       expect((await s.resolve(track()))?.source, MusicLyricsSource.asr);
     });
 
+    // 拍板台 vvXkGg78Ab：网上的歌词有时间轴但不准。
+    test(
+      'lyrics with wrong timestamps are re-timed: unmatched lines, '
+      'translations and words follow, the original stays available',
+      () async {
+        const String online =
+            '[00:10.00]<00:10.00>きみの<00:11.00>なまえをよんだ<00:12.00>\n'
+            '[00:10.00]I called your name\n'
+            '[00:14.00]<00:14.00>＊＊＊<00:14.50>\n'
+            '[00:15.00]<00:15.00>とおいそらのしたで<00:18.00>\n'
+            '[00:19.00]<00:19.00>またあえるひまで<00:22.00>\n';
+        final MusicLyricsService s = service();
+        await saveTranscript(s, _transcriptSrt);
+        final Uint8List raw = utf8.encode(online);
+        await s.choose(
+          'uid-1',
+          MusicLyricsCandidate(
+            source: MusicLyricsSource.lrclib,
+            label: 'x',
+            format: 'lrc',
+            raw: raw,
+            timeline: await _parse(raw, 'lrc', 60000),
+          ),
+        );
+        final LyricTimeline before = (await s.resolve(track()))!.timeline;
+        final MusicLyricsAutoSyncOutcome o = await s.autoSyncLyrics(
+          track(),
+          before,
+        );
+        expect(o.status, MusicLyricsAutoSyncStatus.synced);
+
+        final LyricTimeline after = (await s.resolve(track()))!.timeline;
+        expect(
+          after.lines.map((LyricLine l) => l.text),
+          before.lines.map((LyricLine l) => l.text),
+        );
+        final List<int> starts = <int>[
+          for (final LyricLine l in after.lines) l.startMs,
+        ];
+        expect(starts.first, 12000);
+        expect(starts[2], 16000);
+        expect(starts[3], 21000);
+        // 没对上的「＊＊＊」夹在两个锚点之间按比例换算：12000 + 4/5 × 4000。
+        expect(starts[1], 15200);
+        expect(
+          after.lines.first.primaryTranslation,
+          before.lines.first.primaryTranslation,
+        );
+        expect(after.timingQuality.isPerSyllable, isTrue);
+        expect(after.lines.first.syllables[1].startMs, 12800);
+
+        // 工作台逐行微调照样能用，译文与逐字不丢。
+        expect(await s.setAutoSyncedLineStart(track(), 1, 15500), isTrue);
+        final LyricTimeline tuned = (await s.resolve(track()))!.timeline;
+        expect(tuned.lines[1].startMs, 15500);
+        expect(tuned.lines[2].startMs, 16000);
+        expect(tuned.timingQuality.isPerSyllable, isTrue);
+
+        // 对时不满意：再对一次也不会把原来那份挤掉，随时换回。
+        await s.autoSyncLyrics(track(), tuned);
+        final MusicLyricsCandidate original = (await s.localCandidates(track()))
+            .singleWhere(
+              (MusicLyricsCandidate c) =>
+                  c.source == MusicLyricsSource.userPrevious,
+            );
+        await s.choose('uid-1', original);
+        expect(
+          (await s.resolve(
+            track(),
+          ))!.timeline.lines.map((LyricLine l) => l.startMs),
+          before.lines.map((LyricLine l) => l.startMs),
+        );
+        expect(await s.hasAutoSynced('uid-1'), isFalse);
+      },
+    );
+
     test('workbench fine-tune moves one line and keeps the offset', () async {
       final MusicLyricsService s = service();
       await saveTranscript(s, _transcriptSrt);
-      await s.autoSyncPlainLyrics(track(), await plain());
+      await s.autoSyncLyrics(track(), await plain());
       await s.setOffset('uid-1', MusicLyricsSource.user, 250);
       expect(await s.setAutoSyncedLineStart(track(), 1, 16800), isTrue);
       final MusicLyricsResolution? r = await s.resolve(track());

@@ -654,9 +654,7 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
 
   @override
   bool get runsItests =>
-      !_shim &&
-      config.platform == DistPlatform.macos &&
-      config.capabilities.contains(kDistItestCapability);
+      !_shim && config.capabilities.contains(kDistItestCapability);
 
   /// The machine's record: whichever scheduler here prepared it.
   @override

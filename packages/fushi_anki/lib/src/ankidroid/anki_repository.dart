@@ -21,6 +21,7 @@ import '../main_definition_swap.dart';
 import '../mining_request_overrides.dart';
 import '../ankiconnect/ankiconnect_repository.dart';
 import '../lapis_note_type.dart';
+import '../mined_note_meta.dart';
 import 'ankidroid_apps.dart';
 
 class AnkiRepository extends BaseAnkiRepository {
@@ -753,6 +754,24 @@ class AnkiRepository extends BaseAnkiRepository {
   Future<Map<String, String>?> sourceNoteFields(AnkiNoteHandle note) async {
     await _ensurePermission();
     return _translateTargetChanged(note, () => notesInfo(note));
+  }
+
+  @override
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) async {
+    await _ensurePermission();
+    final Object? raw = await _translateTargetChanged(
+      note,
+      () => _channel.invokeMethod<Object?>('noteMeta', _noteArgs(note)),
+    );
+    if (raw is! Map) return null;
+    List<String> strings(Object? value) => value is List
+        ? <String>[for (final Object? v in value) '$v']
+        : const <String>[];
+    return MinedNoteMeta(
+      noteTypeName: raw['noteType'] as String?,
+      deckNames: strings(raw['decks']),
+      tags: strings(raw['tags']),
+    );
   }
 
   @override

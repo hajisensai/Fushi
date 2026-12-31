@@ -157,6 +157,54 @@ class RemoteMusicAlbum {
   }
 }
 
+/// host 上一张「光盘」专辑。
+class RemoteMusicDisc {
+  const RemoteMusicDisc({required this.albumId, this.art});
+
+  final String albumId;
+
+  /// 盘面扫描图的版本标记（换了图就变）；没有盘面图为 null。
+  final String? art;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'albumId': albumId,
+    'art': ?art,
+  };
+
+  static RemoteMusicDisc? fromJson(Map<String, Object?> j) {
+    final String? id = _str(j['albumId']);
+    return id == null
+        ? null
+        : RemoteMusicDisc(albumId: id, art: _str(j['art']));
+  }
+}
+
+/// `GET discs`：host 上的光盘专辑。
+class RemoteMusicDiscs {
+  const RemoteMusicDiscs({
+    this.items = const <RemoteMusicDisc>[],
+    this.pending = false,
+  });
+
+  final List<RemoteMusicDisc> items;
+
+  /// host 还在后台认盘面图，过一会再问可能更多。
+  final bool pending;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'items': <Object?>[for (final RemoteMusicDisc d in items) d.toJson()],
+    if (pending) 'pending': true,
+  };
+
+  static RemoteMusicDiscs fromJson(Map<String, Object?> j) => RemoteMusicDiscs(
+    items: RemoteMusicPage.fromJson<RemoteMusicDisc>(
+      j,
+      RemoteMusicDisc.fromJson,
+    ).items,
+    pending: j['pending'] == true,
+  );
+}
+
 class RemoteMusicArtist {
   const RemoteMusicArtist({
     required this.id,

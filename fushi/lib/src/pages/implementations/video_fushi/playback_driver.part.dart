@@ -280,6 +280,10 @@ abstract class _VideoPlaybackDriver {
   /// 生成的字幕文件以什么为档名：网页档 / 远端用片名，本机用视频文件名。
   bool get namesSubtitleFilesByTitle;
 
+  /// 主字幕（[secondary] = 副字幕）现在选着的那条是不是语音识别生成的，制卡据此打标签。
+  /// 选中的是哪条在返回前同步读完。
+  Future<bool> isSpeechSubtitleTrack({required bool secondary});
+
   /// 字幕路线（H7 第三步 2/2）：挑哪一套例程去拿 / 应用字幕——本机库书、原盘会话、网页档
   /// 走 [_LibrarySubtitleRoute]，远端流走 [_RemoteSubtitleRoute]（经后端的字幕来源端点）。
   _VideoSubtitleRoute get subtitleRoute;
@@ -498,6 +502,14 @@ mixin _NoRemoteItemDriver on _VideoPlaybackDriver {
 /// [_RemoteDiscPlayerDriver]）。
 abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   _PlayerVideoPlaybackDriver(super._state);
+
+  /// 双语字幕拆成上下两行显示时没有单独选副字幕：副字幕那行就出自主字幕那一份。
+  @override
+  Future<bool> isSpeechSubtitleTrack({required bool secondary}) =>
+      _state._isSpeechSubtitleSource(
+        (secondary ? _state._currentSecondarySubtitleSource : null) ??
+            _state._currentSubtitleSource,
+      );
 
   @override
   bool get videoShowsThroughPage => false;

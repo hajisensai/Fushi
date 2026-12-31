@@ -750,6 +750,25 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     Map<String, String> fields,
   ) async => _writeReviewFields(await _requireMiner(), note, fields);
 
+  /// 复习笔记自己读写，不转给里层的 Anki（委派基类把下面两个转进里层）。
+  @override
+  Future<MinedNoteOverwrite?> editMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => runMinedNoteFieldEdit(
+    note: note,
+    fields: fields,
+    read: readMinedNoteFields,
+    write: writeMinedNoteFields,
+  );
+
+  @override
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) async {
+    final SrsMiner miner = await _requireMiner();
+    final String? id = await _noteIdOf(miner, note);
+    return id == null ? null : miner.noteMeta(id);
+  }
+
   Future<String> _requireNoteId(SrsMiner miner, AnkiNoteHandle note) async =>
       await _noteIdOf(miner, note) ??
       (throw const MainDefinitionSwapException(

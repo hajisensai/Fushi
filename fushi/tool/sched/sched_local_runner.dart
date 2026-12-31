@@ -8,6 +8,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
@@ -366,7 +367,9 @@ class SchedLocalRunner implements SchedLocalExecutor {
   /// Integration tests: the app is built once per job from the generated
   /// entry (tool/dist_test/itest_entry.sh), then each file is one
   /// `flutter drive` launch of that binary under a fresh data root, off
-  /// screen; Windows launches go through tool/run_windows_itest.ps1.
+  /// screen; Windows launches go through tool/run_windows_itest.ps1, Linux
+  /// ones get an X server and a session bus of their own, as in
+  /// tool/dist_test/worker_run.sh.
   Future<SchedLocalRun> _runItests(_LocalBatch batch) async {
     final SchedLocalBatchRequest r = batch.request;
     if (!r.files.every(isDistItestPath)) {
@@ -388,7 +391,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
             FlutterSdkExecutables.current(checkout: repoRoot).flutter(),
             <String>[
               'build',
-              Platform.isWindows ? 'windows' : 'macos',
+              Platform.operatingSystem,
               '--debug',
               '--no-pub',
               '-t',
@@ -521,17 +524,29 @@ class SchedLocalRunner implements SchedLocalExecutor {
       );
     }
     final Directory root = Directory.systemTemp.createTempSync('sched_itest_');
+    final String flutter = FlutterSdkExecutables.current(
+      checkout: repoRoot,
+    ).flutter();
+    final bool linux = Platform.isLinux;
     return batch.start(
-      FlutterSdkExecutables.current(checkout: repoRoot).flutter(),
+      linux ? 'xvfb-run' : flutter,
       <String>[
+        if (linux) ...<String>[
+          '-a',
+          '-s',
+          '-screen 0 1280x800x24',
+          'dbus-run-session',
+          '--',
+          flutter,
+        ],
         'drive',
         '--no-pub',
         '-d',
-        'macos',
+        Platform.operatingSystem,
         '--driver=test_driver/integration_test.dart',
         '-t',
         kDistItestEntryPath,
-        '--use-application-binary=build/macos/Build/Products/Debug/fushi.app',
+        '--use-application-binary=${linux ? 'build/linux/${Abi.current() == Abi.linuxArm64 ? 'arm64' : 'x64'}/debug/bundle/fushi' : 'build/macos/Build/Products/Debug/fushi.app'}',
       ],
       workingDirectory: _fushiDir,
       environment: <String, String>{
@@ -540,6 +555,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
         'FUSHI_TEST_ROOT': root.path,
         'FUSHI_TEST_RUN_ID': 'sched-itest-$pid',
         'FUSHI_DIST_ITEST': file,
+        if (linux) 'GDK_BACKEND': 'x11',
       },
       includeParentEnvironment: false,
     );

@@ -52,6 +52,9 @@ const List<(String, String)> kDataRoutes = <(String, String)>[
   ('GET', 'srs/stats'),
   ('GET', 'srs/conflicts'),
   ('POST', 'srs/conflicts/pending/resolve'),
+  ('GET', 'srs/trash'),
+  ('POST', 'srs/trash/restore'),
+  ('POST', 'srs/trash/purge'),
   ('POST', 'srs/conflicts/held/c1/delete'),
   ('POST', 'srs/conflicts/held/c1/keep'),
   ('POST', 'srs/conflicts/fields/resolve'),
@@ -68,6 +71,39 @@ const List<(String, String)> kDataRoutes = <(String, String)>[
   ('POST', 'srs/rebuild/clear'),
   ('POST', 'srs/rebuild/discard'),
 ];
+
+/// [kDataRoutes] 里 POST 路由参数齐全的请求体：经操作目录声明的路由先核对参数再取库，要看
+/// 取库那一步的拒绝，参数得先给齐。
+Map<String, Object?> _wellFormedBody(String path) => switch (path) {
+  'srs/conflicts/pending/resolve' => <String, Object?>{
+    'decision': 'keep',
+    'all': true,
+  },
+  'srs/conflicts/held/c1/keep' => <String, Object?>{'confirm': true},
+  'srs/conflicts/fields/resolve' => <String, Object?>{
+    'kind': 'note',
+    'entity': 'x',
+    'key': 'x',
+    'keep': 'current',
+  },
+  'srs/duplicates/merge' => <String, Object?>{
+    'keep': 'x',
+    'absorb': <String>['y'],
+  },
+  'srs/duplicates/dismiss' => <String, Object?>{
+    'notes': <String>['x', 'y'],
+  },
+  'srs/trash/restore' => <String, Object?>{'all': true},
+  'srs/trash/purge' => <String, Object?>{'all': true, 'confirm': true},
+  'srs/rebuild/clear' => <String, Object?>{
+    'collection': 'x',
+    'review': 'x',
+    'confirm': true,
+  },
+  'srs/rebuild/follow' || 'srs/rebuild/revert' || 'srs/rebuild/discard' =>
+    <String, Object?>{'collection': 'x', 'confirm': true},
+  _ => <String, Object?>{},
+};
 
 void main() {
   late Directory tmp;
@@ -315,21 +351,7 @@ void main() {
       (code, body) = await request(
         method,
         path,
-        body: path == 'srs/conflicts/pending/resolve'
-            ? const <String, Object?>{'decision': 'keep', 'all': true}
-            : path == 'srs/rebuild/clear'
-            ? const <String, Object?>{
-                'collection': 'x',
-                'review': 'x',
-                'confirm': true,
-              }
-            : path == 'srs/rebuild/follow' ||
-                  path == 'srs/rebuild/revert' ||
-                  path == 'srs/rebuild/discard'
-            ? const <String, Object?>{'collection': 'x', 'confirm': true}
-            : method == 'POST'
-            ? const <String, Object?>{}
-            : null,
+        body: method == 'POST' ? _wellFormedBody(path) : null,
       );
       expect(code, 409, reason: '$method $path');
       expect(body['reason'], 'profile_required', reason: '$method $path');
@@ -592,6 +614,16 @@ void main() {
         0,
       );
       expect((await store(kJa).note(fish))!.deletedAt, isNull);
+      expect(await ctl(<String>['srs', 'trash']), 0);
+      expect('$out', contains(other), reason: '合并删掉的那条在清单里');
+      expect(await ctl(<String>['srs', 'trash-restore']), 64);
+      expect(await ctl(<String>['srs', 'trash-restore', '--note', other]), 0);
+      expect((await store(kJa).note(other))!.deletedAt, isNull);
+      await store(kJa).deleteNote(other);
+      expect(await ctl(<String>['srs', 'trash-purge', '--all']), 64);
+      expect((await store(kJa).trash()).total, 1);
+      expect(await ctl(<String>['srs', 'trash-purge', '--all', '--yes']), 0);
+      expect((await store(kJa).trash()).total, 0);
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1']), 64);
       expect('$err', contains('--yes'));
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1', '--yes']), 1);
@@ -621,6 +653,9 @@ void main() {
   group('AI 操作目录', () {
     const List<String> kDataOps = <String>[
       'server.srs.conflict.pending.resolve',
+      'server.srs.trash.list',
+      'server.srs.trash.restore',
+      'server.srs.trash.purge',
       'server.srs.deck.order',
       'server.srs.deck.order.update',
       'server.srs.lookup.exposures',
@@ -695,6 +730,7 @@ void main() {
           case OpRisk.irreversible:
             expect(<String>{
               'server.srs.conflict.held.keep',
+              'server.srs.trash.purge',
               'server.srs.retained.delete',
               'server.srs.rebuild.start',
               'server.srs.rebuild.follow',

@@ -196,6 +196,7 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show
         AppVideoSubtitleJob,
         AppVideoSubtitleJobStatus,
+        defaultVideoSubtitleJobsRoot,
         AppVideoSubtitleService,
         AppVideoSubtitleTarget,
         AppVideoSubtitleTargetNotFound;
@@ -604,6 +605,10 @@ import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart
     show ImageSubtitleTranscript, kImageSubtitleFilePrefix;
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
     show SrtBlock;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart'
+    show isSpeechSubtitleFile;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart'
+    show recordSpeechSubtitleFile, recordSpeechSubtitleText;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
     show LibrarySubtitleSeasonFacts, librarySubtitleSeasonFacts;
@@ -6590,6 +6595,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 .downloadDefaultSubtitle(
                   identity,
                   fileName: urls.subtitleFileName,
+                  sidecars: seq.state.remoteSidecarSubtitles,
                   onProgress: (double progress) {
                     // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
                     if (!mounted) return;
@@ -9299,6 +9305,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final File subtitle = await sources.downloadDefaultSubtitle(
         seq.identity,
         fileName: fileName,
+        sidecars: seq.state.remoteSidecarSubtitles,
       );
       final List<AudioCue> cues = await _loadExternalSubtitleCues(
         subtitle.path,

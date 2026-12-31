@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show CompilationUnit, Expression;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -10,6 +11,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   late FushiDatabase db;
@@ -124,7 +127,6 @@ void main() {
   test('守卫：路由不自己拼带数据的长任务读数，一律走 CtlLockedWorks.taskStatus', () {
     // 路由手里是任务对象（没遮过）；`op_descriptions_*` / `op_task_status.dart` 从路由的回答
     // （已遮）里读，不在此列。
-    final RegExp built = RegExp(r'\bOpTaskStatus\(([^;]*?)\);', dotAll: true);
     final List<String> offenders = <String>[];
     int scanned = 0;
     for (final FileSystemEntity f in Directory('lib/src/ops').listSync()) {
@@ -134,9 +136,12 @@ void main() {
       }
       scanned++;
       if (name == 'ctl_locked_works.dart') continue;
-      for (final RegExpMatch m in built.allMatches(f.readAsStringSync())) {
-        if (RegExp(r'\bdata:|\b(task|job)\.').hasMatch(m[1]!)) {
-          offenders.add('$name: ${m[0]!.split('\n').first}');
+      for (final CompilationUnit unit in DartSource.file(f.path).units) {
+        for (final Expression call in callsNamed(unit, 'OpTaskStatus')) {
+          if (namedArgumentOf(call, 'data') != null ||
+              identifiersIn(call).any(<String>{'task', 'job'}.contains)) {
+            offenders.add('$name: ${call.toSource()}');
+          }
         }
       }
     }

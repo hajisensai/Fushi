@@ -141,7 +141,7 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'ls',
-        summary: '列出下载任务（--device <host> 列互联 host 上的代下载任务）',
+        summary: '列出下载任务（--device <host> 列互联主机上的代下载任务）',
         configure: _configureDlDevice,
         op: AppDownloadOps.list,
         call: _callDlDevice,
@@ -166,7 +166,7 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'subtitles',
-        summary: '任务配到的字幕（含互联 host 上的任务）',
+        summary: '任务配到的字幕（含互联主机上的任务）',
         usage: '<jobId>',
         configure: _configureDlDevice,
         op: AppDownloadOps.subtitles,
@@ -254,8 +254,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'rm',
         summary:
-            '删除下载任务（--delete-files 同时删已下载文件；--device 远端任务要 host 支持该选项，'
-            '老 host 不支持时文件去留由它决定）',
+            '删除下载任务（--delete-files 同时删已下载文件；--device 远端任务要主机支持该选项，'
+            '老主机不支持时文件去留由它决定）',
         usage: '<jobId>',
         configure: _configureDlRm,
         op: AppDownloadOps.delete,
@@ -384,17 +384,17 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
   ),
   CtlCommandGroup(
     name: 'peer',
-    summary: '互联对端与本机 host',
+    summary: '已配对的设备与本机主机',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'ls',
-        summary: '已配对的对端（本机连接的 host + 连到本机的设备）',
+        summary: '已配对的设备（本机连接的主机 + 连到本机的设备）',
         build: _peerLs,
         render: _renderPeerLs,
       ),
       CtlCommandSpec(
         name: 'host',
-        summary: '本机互联 host：status / start / stop',
+        summary: '本机互联主机：status / start / stop',
         usage: '<status|start|stop>',
         build: _peerHost,
         render: _renderPeerHost,
@@ -409,21 +409,21 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'pair-link',
-        summary: '本机 host 签发一次性配对链接（--revoke 作废当前链接，需 --yes）',
+        summary: '本机主机签发一次性配对链接（--revoke 作废当前链接，需 --yes）',
         configure: _configurePairLink,
         build: _peerPairLink,
         render: _renderPairLink,
       ),
       CtlCommandSpec(
         name: 'revoke',
-        summary: '吊销一台已配对到本机 host 的设备（peer ls 的 peerId）',
+        summary: '吊销一台已配对到本机主机的设备（peer ls 的 peerId）',
         usage: '<peerId>',
         configure: _configureYes,
         build: _peerRevoke,
       ),
       CtlCommandSpec(
         name: 'forget',
-        summary: '忘记本机连接的一台 host（按 hostId 删掉它的全部地址）',
+        summary: '忘记本机连接的一台主机（按 hostId 删掉它的全部地址）',
         usage: '<hostId|url|设备名>',
         configure: _configureYes,
         build: _peerForget,
@@ -868,7 +868,7 @@ void _configureSyncRun(ArgParser parser) {
       'conflicts',
       allowed: kSyncConflictPolicies,
       help:
-          '同步中途的冲突不弹窗、按策略裁决：keep-local（保留本机）| keep-remote（采用对端）| '
+          '同步中途的冲突不弹窗、按策略裁决：keep-local（保留本机）| keep-remote（采用远端）| '
           'newest（较新的一侧）| ask（不裁决，返回冲突清单，隐含 --wait）；缺省在 app 里弹窗',
     );
 }
@@ -922,7 +922,7 @@ String _renderSyncRun(Object? data) {
     ('标题', 'title'),
     ('保留', 'kept'),
     ('本机更新', 'localUpdatedAt'),
-    ('对端更新', 'remoteUpdatedAt'),
+    ('远端更新', 'remoteUpdatedAt'),
     ('原因', 'error'),
   ], empty: '（无）');
   final Object? unresolved = conflicts['unresolved'];
@@ -943,7 +943,7 @@ String _renderSyncRun(Object? data) {
 void _configureDlDevice(ArgParser parser) {
   parser.addOption(
     'device',
-    help: '互联 host（hostId / 地址 / 设备名，dl targets 查看）；缺省本机',
+    help: '互联主机（hostId / 地址 / 设备名，dl targets 查看）；缺省本机',
   );
 }
 
@@ -965,7 +965,7 @@ CtlOpCall _callDlJob(CtlCommandContext c) =>
 
 String _renderDlLs(Object? data) {
   if (data is Map && data['remote'] == true) {
-    return '互联 host「${data['device']}」上的任务：\n'
+    return '互联主机「${data['device']}」上的任务：\n'
         '${renderCtlTable(data, _dlColumns, listKey: 'jobs', empty: '（没有任务）')}';
   }
   if (data is Map && data['supported'] == false && data['jobs'] is List) {
@@ -1022,8 +1022,7 @@ void _configureDlAdd(ArgParser parser) {
     ..addOption('external-id', help: '作品在 --provider 上的 id')
     ..addOption(
       'device',
-      help:
-          '执行设备：local 或互联 host（hostId / 地址 / 设备名，dl targets 查看）；缺省同下载设置里的「执行设备」',
+      help: '执行设备：local 或互联主机（hostId / 地址 / 设备名，dl targets 查看）；缺省同下载设置里的「执行设备」',
     )
     ..addOption('priority', help: '排队优先级：high / normal（缺省）/ low 或整数');
 }
@@ -1170,14 +1169,14 @@ String _renderDlTargets(Object? data) {
       ('默认', 'default'),
     ], empty: '（没有受管视频来源）'),
     '',
-    '可代下载的互联 host（--device）：',
+    '可代下载的互联主机（--device）：',
     renderCtlTable(data['hosts'], const <(String, String)>[
       ('设备', 'device'),
       ('hostId', 'hostId'),
       ('地址', 'url'),
       ('后端', 'backend'),
       ('内容', 'kinds'),
-    ], empty: '（无在线 host）'),
+    ], empty: '（无在线主机）'),
   ].join('\n');
 }
 
@@ -1227,7 +1226,7 @@ void _configureDlRm(ArgParser parser) {
   parser.addFlag(
     'delete-files',
     negatable: false,
-    help: '同时删除已下载的文件（远端任务要 host 宣告支持，否则报错）',
+    help: '同时删除已下载的文件（远端任务要主机宣告支持，否则报错）',
   );
 }
 
@@ -1535,7 +1534,7 @@ CtlRequestSpec _peerLs(CtlCommandContext c) =>
 String _renderPeerLs(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   return <String>[
-    '本机连接的 host：',
+    '本机连接的主机：',
     renderCtlTable(data['hosts'], const <(String, String)>[
       ('设备', 'deviceName'),
       ('地址', 'url'),
@@ -1568,7 +1567,7 @@ CtlRequestSpec _peerHost(CtlCommandContext c) {
 
 String _renderPeerHost(Object? data) {
   if (data is! Map) return renderCtlJson(data);
-  return '互联 host：${data['running'] == true ? '运行中' : '未运行'}'
+  return '互联主机：${data['running'] == true ? '运行中' : '未运行'}'
       '  端口 ${data['port']}'
       '  开机自启 ${data['enabled'] == true ? '开' : '关'}'
       '  已配对设备 ${data['pairedPeers']}';

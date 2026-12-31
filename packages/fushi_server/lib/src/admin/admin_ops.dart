@@ -141,6 +141,17 @@ Object? srsAgentView(Object? result) {
   return out;
 }
 
+/// `GET /api/admin/anki` 的回包收窄给模型：用户电脑上的 Anki 只留开没开，地址与「密钥设没设」不给。
+Object? ankiAgentView(Object? result) {
+  if (result is! Map) return result;
+  final Map<String, Object?> out = Map<String, Object?>.from(result);
+  final Object? external = out['external'];
+  if (external is Map) {
+    out['external'] = <String, Object?>{'enabled': external['enabled'] == true};
+  }
+  return out;
+}
+
 /// 当前复习配置（`GET /api/admin/srs` 的 `config` 段：profiles / defaultProfile /
 /// rolloverHour / miningTarget / miningDecks / rwkvModel）。
 Future<Map<String, Object?>> _srsConfig(AdminInvoke invoke) async {
@@ -269,7 +280,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.scrapePending);
   expose(ServerOps.settingsGet);
   expose(ServerOps.modelList);
-  expose(ServerOps.ankiStatus);
+  expose(ServerOps.ankiStatus, view: ankiAgentView);
   expose(ServerOps.srsStatus, view: srsAgentView);
   expose(ServerOps.srsProfiles);
   expose(ServerOps.srsMigration);

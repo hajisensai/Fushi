@@ -45,7 +45,8 @@ enum LocalGate {
   /// `bash tool/dart_format.sh check`.
   dartFormat,
 
-  /// `node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs`.
+  /// `node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs
+  /// tool/release_shard_sign.test.mjs`.
   claudeHookTests,
 
   /// tool/check_release_policy.ps1.
@@ -191,6 +192,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Reuse PR results unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),
+    'Shard reuse unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Push range base unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Release gate unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
@@ -249,6 +251,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/package-tests': <String, GateCoverage>{
+    'Is this group already green on the commit': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
     'Resolve the standalone packages': _setup,
@@ -294,6 +297,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/browser-extension': <String, GateCoverage>{
+    'Is this job already green on the commit': _setup,
     'Run JS behavior tests (jsdom)': GateCoverage.local(
       LocalGate.jsBehaviorTests,
     ),
@@ -308,6 +312,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/affected-tests': <String, GateCoverage>{
+    'Is this shard already green on the commit': _setup,
     'Flutter pub get': _setup,
     'Resolve the standalone packages': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,

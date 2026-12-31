@@ -878,6 +878,7 @@ class ServerSrs {
     FsrsEngine Function()? engine,
     void Function()? onPublished,
     String Function()? deviceName,
+    Future<bool> Function(String peerToken)? mayPurge,
     HttpClient Function()? rwkvHttpClient,
     Future<SrsRwkvBackend> Function(File weights)? rwkvBackend,
     SrsGen4MigrationBackend migration = const SrsNativeGen4MigrationBackend(),
@@ -896,6 +897,7 @@ class ServerSrs {
        _engineFactory = engine ?? FfiFsrsEngine.create,
        _onPublishedCb = onPublished,
        _deviceName = deviceName,
+       _mayPurge = mayPurge,
        _rwkvHttpClient = rwkvHttpClient ?? createAppHttpClient,
        _rwkvBackend = rwkvBackend,
        _migrationBackend = migration;
@@ -919,6 +921,9 @@ class ServerSrs {
   /// 服务端的设备名（`fushi_server.yaml` 的 `device_name`）：交给内核当型号，随 head 发布，别的设备的设备列表与
   /// 说明文件里的设备名就是它。null = 不交。
   final String Function()? _deviceName;
+
+  /// 持这个口令的已配对设备有没有远程永久删除的授权（[SrsRemoteStoreService.purge]）；null = 谁都不行。
+  final Future<bool> Function(String peerToken)? _mayPurge;
 
   /// 下载 RWKV 权重用的 HTTP 客户端（缺省走全局代理设置；测试注入一个不碰网络的）。
   final HttpClient Function() _rwkvHttpClient;
@@ -1080,6 +1085,7 @@ class ServerSrs {
         ),
     ],
     readMedia: _readMedia,
+    mayPurge: _mayPurge,
   );
 
   /// 配置里选了要提供的 profile uid（库开没开都算）。

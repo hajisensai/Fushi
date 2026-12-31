@@ -35,7 +35,7 @@ class AnkiBoxLandingReport {
   /// 落不进去、标成失败的卡（管理页可重试）。
   final int failed;
 
-  /// 因为没配置 / 没登录而留着等下一轮的卡。
+  /// 因为没配置 / 没登录 / 连不上 Anki 而留着等下一轮的卡。
   final int waiting;
   final List<String> errors;
 }
@@ -102,7 +102,7 @@ class AnkiBoxLanding {
           failed++;
         case _Landed.waiting:
           waiting++;
-          // 没配置 / 没登录：后面的卡也全会撞墙，停下等下一轮。
+          // 没配置 / 没登录 / 连不上：后面的卡也全会撞墙，停下等下一轮。
           break;
         case _Landed.skipped:
           break;
@@ -175,7 +175,9 @@ class AnkiBoxLanding {
         return _Landed.waiting;
       case MineResult.error:
         final String detail = outcome.errorDetail ?? 'Unknown error';
-        if (outcome.errorCode == AnkiErrorCode.syncClientSignedOut ||
+        // 没登录 / 组件没带 / 确定没送到（用户的电脑关着、Anki 没开）：卡没有问题，留着下一轮再落。
+        if (isUndeliveredMineFailure(outcome) ||
+            outcome.errorCode == AnkiErrorCode.syncClientSignedOut ||
             outcome.errorCode == AnkiErrorCode.syncClientUnavailable) {
           await _store.markPending(row.id, error: detail);
           return _Landed.waiting;
