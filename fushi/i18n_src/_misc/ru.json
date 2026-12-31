@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Ссылка на источник",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "URL страницы (ссылка)",
+  "handlebar_url_plain": "URL страницы (только текст)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Агрегация частот слов",
   "health_match_summary": "Совпадение $pct%",

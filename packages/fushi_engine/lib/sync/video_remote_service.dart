@@ -275,11 +275,13 @@ const String videoRemoteActionUnsupported = 'action_unsupported';
 
 /// Actions of the `lookupContext` operation. Every action answers with the
 /// draft preview (`{prev, current, currentOffset, next, prevRemoved,
-/// nextRemoved, prevOriginal, nextOriginal, total}`, the same map the desktop
+/// nextRemoved, prevOriginal, nextOriginal, total, locked}`, the same map the desktop
 /// dialog renders); the audio actions add `played`. `prev` / `next` carry the
 /// effective text (`''` = text cleared, audio kept); `prevOriginal` /
 /// `nextOriginal` carry the untouched source rows index-aligned with them
-/// (absent from older desktops).
+/// (absent from older desktops). `locked` tells whether the context is locked;
+/// desktops that predate the `lock` action leave it out, and the phone then
+/// shows no lock switch.
 ///
 /// * `preview` — read only.
 /// * `set` — `{prev: int, next: int}`: replace the context with the N rows
@@ -289,6 +291,9 @@ const String videoRemoteActionUnsupported = 'action_unsupported';
 ///   audio; on `current` it restores the original.
 /// * `remove` — `{slot: 'prev'|'next', index: int, removed: bool}`.
 /// * `clear` — drop the context and every edit.
+/// * `lock` — `{locked: bool}`: keep this context (looked-up row included) for
+///   every later lookup of this phone in this video, until unlocked.
+///   `lookupBegin` answers `contextLocked` so the phone can show it.
 /// * `previewAudio` / `stopAudio` — play / stop the span the card would get,
 ///   on the desktop player (the phone has no video audio).
 const Set<String> videoRemoteLookupContextActions = <String>{
@@ -297,6 +302,7 @@ const Set<String> videoRemoteLookupContextActions = <String>{
   'edit',
   'remove',
   'clear',
+  'lock',
   'previewAudio',
   'stopAudio',
 };

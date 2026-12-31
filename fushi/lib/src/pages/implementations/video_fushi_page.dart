@@ -3939,6 +3939,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
       _miningDraft.contextCounts;
 
+  @override
+  ValueListenable<bool> get sentenceContextLocked => _miningDraft.locked;
+
   /// Niratan「制卡前调整·选择句子上下文」（视频车道）：把当前草稿真实上下文句 + 当前
   /// 正查字幕句（[_lastLookupSentence]）打包给弹窗预览。视频无「词在句中的字符偏移」
   /// 缓存（cue 文本非阅读器 DOM 选区），词偏移传 null——弹窗侧回退到首次出现高亮。

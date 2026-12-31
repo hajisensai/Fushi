@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Tautan sumber",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "URL halaman (tautan)",
+  "handlebar_url_plain": "URL halaman (teks saja)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Gabungkan frekuensi kata",
   "health_match_summary": "Kecocokan $pct%",

@@ -291,12 +291,21 @@ void main() {
       final List<String> steps = <String>[];
       expect(
         await send(1, clone.path, clone.second, steps: steps),
-        hasLength(1),
+        hasLength(2),
+        reason: '接在信箱里那份上面，它的目录向信箱要',
       );
       expect(clone.asked(), isEmpty);
-      expect(steps, <String>[
+      const List<String> looks = <String>[
         'asking the mailbox which snapshots it has',
+        'looking whether the mailbox has it',
+      ];
+      expect(steps, <String>[
+        'looking for its files',
+        ...looks,
+        // 轮到它时再看一次：等的时候别的可能已经送到。
+        ...looks,
         'looking for one of them here',
+        'asking the mailbox which files one of them has',
         'checking that every file to send is here',
         kCloudSending,
       ]);
@@ -307,6 +316,44 @@ void main() {
       expect(await send(1, wt, 'HEAD'), hasLength(2));
       expect(clone.asked(), isEmpty);
       gitAt(mailbox, <String>['fsck', '--strict', '--no-dangling']);
+    });
+
+    test('几个调度器同时要基底的目录：谁都接得上，不整份重发（BUG-7016）', () async {
+      final clone = partial();
+      await elsewhere(9);
+      final List<CloudBox> all = <CloudBox>[
+        for (int i = 0; i < 4; i++)
+          CloudBox(repo: '${tmp.path}/box.git', remote: mailbox, scratch: tmp),
+      ];
+      await Future.wait(<Future<void>>[
+        for (final (int i, CloudBox b) in all.indexed)
+          b.publishSnapshot(
+            cloudBranch(i + 1, CloudLeg.code),
+            gitAt(clone.path, <String>['rev-parse', '${clone.second}^{tree}']),
+            at: clone.path,
+            within: const Duration(minutes: 1),
+            // 各是一个进程。
+            uplink: CloudUplink(),
+          ),
+      ]);
+      for (final (int i, CloudBox b) in all.indexed) {
+        expect(
+          gitAt(mailbox, <String>[
+            'rev-list',
+            '--count',
+            cloudBranch(i + 1, CloudLeg.code),
+          ]),
+          '2',
+        );
+        await b.close();
+      }
+      expect(
+        gitAt('${tmp.path}/box.git-bases', <String>[
+          'for-each-ref',
+          'refs/cloud-take',
+        ]),
+        isEmpty,
+      );
     });
 
     test('当基底的那份缺文件不算缺树：照样当基底，也不为它下载', () async {
@@ -367,7 +414,7 @@ void main() {
       );
       await once();
       expect(steps, <String>[
-        'looking for one of them here',
+        'looking for its files',
         'checking that every file to send is here',
         'downloading 1 file(s) this clone lacks',
         'checking that every file to send is here',
@@ -487,8 +534,11 @@ void main() {
       await heard;
       expect('$err'.trim().split('\n').toSet().toList(), <String>[
         'fushi-cloud: reading the snapshot',
+        'fushi-cloud: looking for its files',
         'fushi-cloud: asking the mailbox which snapshots it has',
+        'fushi-cloud: looking whether the mailbox has it',
         'fushi-cloud: looking for one of them here',
+        'fushi-cloud: asking the mailbox which files one of them has',
         'fushi-cloud: checking that every file to send is here',
         'fushi-cloud: $kCloudSending',
       ]);
@@ -507,6 +557,7 @@ class _Hung extends CloudBox {
     String? index,
     String? at,
     String? objects,
+    String? lent,
     Duration? within,
     Future<void>? stop,
     void Function()? heard,
@@ -516,6 +567,7 @@ class _Hung extends CloudBox {
     index: index,
     at: at,
     objects: objects,
+    lent: lent,
     within: args.first == 'rev-list' ? Duration.zero : within,
     stop: stop,
     heard: heard,

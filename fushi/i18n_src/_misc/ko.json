@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "출처 링크",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "페이지 URL(링크)",
+  "handlebar_url_plain": "페이지 URL(텍스트만)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "단어 빈도 집계",
   "health_match_summary": "일치 $pct%",

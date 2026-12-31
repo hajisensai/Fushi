@@ -13,6 +13,7 @@
 // health.json is also what still has to be said: an episode stays in it for a
 // week after it ended, and the sender keeps its own list of what the feedback
 // service took. So a service that cannot be reached loses nothing.
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -20,6 +21,7 @@ import 'dart:math' as math;
 
 import '../test_flow/bounded_log.dart' show replaceFileWhole;
 import '../test_flow/session_machine.dart' show isSessionMachine;
+import '../test_flow/step_processes.dart' show StepProcesses, inStepProcesses;
 
 /// How often the daemon looks, and how often it says that it lives.
 const Duration kSchedHealthEvery = Duration(seconds: 30);
@@ -91,6 +93,9 @@ const Duration kSchedHealthGrantLeast = Duration(minutes: 15);
 const Duration kSchedHealthIdle = Duration(minutes: 5);
 const Duration kSchedHealthIdleAway = Duration(minutes: 30);
 
+/// Machines asked for within an hour that did not come, others there or not.
+const int kSchedHealthNoShows = 3;
+
 /// Units said to have failed on a node that never ran them; its own errors.
 const int kSchedHealthPhantoms = 3;
 const int kSchedHealthErrors = 3;
@@ -114,6 +119,7 @@ const int kSchedHealthMost = 60;
 enum SchedHealthRule {
   pushStuck('push-stuck', null),
   cloudOut('cloud-out', null),
+  cloudNoShow('cloud-no-show', Duration(hours: 1)),
   queueStuck('queue-stuck', Duration(minutes: 10)),
   queueLong('queue-long', Duration(minutes: 30)),
   taskSlow('task-slow', Duration(minutes: 30)),
@@ -210,6 +216,10 @@ typedef SchedHealthCloud = ({
   int machines,
   bool wanted,
   String? why,
+
+  /// Of each asked for lately that did not come: the session it was to be, if
+  /// known. No outage while others are there.
+  List<String?> noShows,
 });
 
 /// A job with units that wait. [step] changes whenever anything of it began or
@@ -344,6 +354,18 @@ class SchedHealth {
     });
 
     for (final SchedHealthCloud c in sight.clouds) {
+      if (c.noShows.length >= kSchedHealthNoShows) {
+        found[(SchedHealthRule.cloudNoShow, c.name)] = (
+          c.noShows.length,
+          <String, Object?>{
+            'up': c.up,
+            // The number alone: who may see it opens it at claude.ai/code/.
+            'sessions': <String>[
+              for (final String? s in c.noShows) ?s?.split('/').last,
+            ].take(3).join(' '),
+          },
+        );
+      }
       final (SchedHealthRule, String) key = (SchedHealthRule.cloudOut, c.name);
       if (c.up > 0) {
         _wanted.remove(c.name);
@@ -691,26 +713,26 @@ SchedHealthSend? schedHealthSend(
   );
   return () async {
     if (!script.existsSync()) return false;
-    final Process p = await Process.start(
-      'node',
-      <String>[script.path, 'sweep', '--state', stateDir.path],
-      environment: <String, String>{
-        ...environment,
-        // Node goes by HTTPS_PROXY only when told to.
-        'NODE_USE_ENV_PROXY': '1',
-      },
-      workingDirectory: stateDir.path,
-    );
-    p.stdout.drain<void>().ignore();
-    p.stderr.drain<void>().ignore();
-    p.stdin.close().ignore();
-    final int code = await p.exitCode.timeout(
-      const Duration(minutes: 8),
-      onTimeout: () {
-        p.kill(ProcessSignal.sigkill);
-        return -1;
-      },
-    );
-    return code == 0;
+    return inStepProcesses((StepProcesses steps) async {
+      final Process p = await steps.start(
+        'node',
+        <String>[script.path, 'sweep', '--state', stateDir.path],
+        environment: <String, String>{
+          ...environment,
+          // Node goes by HTTPS_PROXY only when told to.
+          'NODE_USE_ENV_PROXY': '1',
+        },
+        workingDirectory: stateDir.path,
+      );
+      p.stdout.drain<void>().ignore();
+      p.stderr.drain<void>().ignore();
+      p.stdin.close().ignore();
+      try {
+        return await p.exitCode.timeout(const Duration(minutes: 8)) == 0;
+      } on TimeoutException {
+        await steps.end(p);
+        return false;
+      }
+    });
   };
 }

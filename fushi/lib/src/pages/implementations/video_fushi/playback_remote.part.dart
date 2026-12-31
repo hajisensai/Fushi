@@ -1031,13 +1031,16 @@ class _VideoPagePlaybackRemote
         : simultaneousCueText(controller.cueStreamOwning(cue), cue);
     _state._lastLookupSentence = cueSentence;
     _state._lastLookupOrigin = VideoLookupTextOrigin.subtitle;
-    _state._miningDraft.clear();
+    _state._beginLookupDraft();
     final Map<String, String> payload = <String, String>{
       ...fields,
       if ((fields['sentence'] ?? '').isEmpty && cue != null)
         'sentence': cueSentence,
     };
-    final String sentence = _state._lastLookupSentence;
+    // 上下文锁定时卡片用的是锁住的那一段，回报的也是它。
+    final String sentence = _state._miningDraft.composeText(
+      _state._lastLookupSentence,
+    );
     final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
     final MinePopupResult result = await _collectingOsd(
       osd,
@@ -1088,6 +1091,7 @@ class _VideoPagePlaybackRemote
   /// 与盘菜单键位 / 遥控器同一条路径（[_VideoFushiPageState._runDiscNavigation] 里的
   /// `controller.discMenuKey`），只是失败不弹 OSD、带回给调用方；同样不唤起控制栏。
   @override
+  @startsPlayback
   Future<void> discMenuKey(VideoDiscMenuKey key) async {
     final VideoPlayerController controller = _requireController();
     if (!controller.isBlurayNavigationSession) {

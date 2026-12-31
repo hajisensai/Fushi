@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "رابط المصدر",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "رابط الصفحة (قابل للنقر)",
+  "handlebar_url_plain": "رابط الصفحة (نص فقط)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "تجميع تكرارات الكلمات",
   "health_match_summary": "تطابق $pct%",

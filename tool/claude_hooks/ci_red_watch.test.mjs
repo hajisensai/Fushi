@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newOnDevelop, noteForWaiter, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { actionsQueue, checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newOnDevelop, noteForWaiter, onRed, OWNERS, redNow, resolveTarget, schedHealth, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -273,6 +273,27 @@ test('OWNERS is the merge allowlist', () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const workflow = readFileSync(path.join(root, '.github/workflows/pr-merge-gate.yml'), 'utf8');
   assert.deepEqual(/ALLOWED_AUTHORS: '([^']+)'/.exec(workflow)[1].toLowerCase().split(' '), OWNERS);
+});
+
+test('the sweep looks after the Actions queue, from a checkout that knows how', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ci-queue-'));
+  try {
+    const lines = [];
+    const look = () => actionsQueue(root, false, (line) => lines.push(line));
+    look();
+    mkdirSync(path.join(root, 'tool'));
+    const script = path.join(root, 'tool', 'ci_queue.mjs');
+    writeFileSync(script, '');
+    look();
+    assert.deepEqual(lines, [], 'nothing done, nothing logged');
+    writeFileSync(script, 'console.log(process.argv.slice(2).join())');
+    look();
+    assert.deepEqual(lines, ['Actions 队列：sweep']);
+    writeFileSync(script, 'process.exit(1)');
+    assert.throws(look);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the sweep takes the health of the scheduler along, from a checkout that knows how', () => {

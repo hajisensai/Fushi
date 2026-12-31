@@ -24,6 +24,13 @@ class CapturedSentenceContext {
     this.currentSelStart,
   });
 
+  /// 这次查词没有抓取上下文。
+  static const CapturedSentenceContext empty = CapturedSentenceContext(
+    before: <String>[],
+    current: '',
+    after: <String>[],
+  );
+
   /// 当前句之前的句子，阅读顺序（紧挨当前句的那句在末尾）。
   final List<String> before;
 
@@ -167,4 +174,7 @@ AdvancedMiningSentenceSection capturedContextSentenceSection({
   removeSentence: (SentenceContextSlot slot, int index, bool removed) async {
     draft.setSentenceRemoved(slot: slot, index: index, removed: removed);
   },
+  setLocked: (bool locked) async => locked
+      ? draft.lock(MiningDraftSentence(sentence: context.current))
+      : draft.unlock(),
 );

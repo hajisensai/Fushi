@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "ลิงก์ต้นทาง",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "URL ของหน้า (ลิงก์)",
+  "handlebar_url_plain": "URL ของหน้า (ข้อความเท่านั้น)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "รวมความถี่คำ",
   "health_match_summary": "ตรงกัน $pct%",

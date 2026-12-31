@@ -162,7 +162,7 @@ Linux 静态 torrent bridge。规则：
 
 - **PR 合入 / 关闭**：每条 PR workflow 都监听 `closed`。这个事件建的 run 进同一个并发组，把排队的、在跑的都取消；它自己全部 job 的条件都是假，直接以 skipped 结束。fork PR 一样有效（不需要写权限）。
   - 并发组**必须用 PR 编号**：`${{ github.event.pull_request.number || github.ref }}`。合入后的 `closed` 事件里 `github.ref` 是目标分支（develop），只写 `github.ref` 就撤不到自己的，还会撞进 develop 的组。
-  - 撤不到的（忽略普通 cancel 的 `always()` job、有冲突时关掉的 PR 不发事件、缓存）由 `supersede-develop-releases.yml` 的第二步兜底：按现状扫「没有开着的 PR 认领」的 run 与缓存。同仓 PR 没合就关的仍由 `cache-cleanup.yml` 清。
+  - 撤不到的（忽略普通 cancel 的 `always()` job、有冲突时关掉的 PR 不发事件、缓存）由 `supersede-develop-releases.yml` 的第二步兜底：按现状扫没人要的 run 与缓存。同仓 PR 没合就关的仍由 `cache-cleanup.yml` 清。
 - **develop 连续合入**：每条 push workflow 按分支成组、`cancel-in-progress: false`。排队的永远只有最新那次，中间的被取代。
 - **逐次比较范围的检查也能归并**：`history-guard.yml`（密钥、正则账本）与 `feedback-link.yml` 原来比 `before..after`，丢一个 run 就漏一段，所以一直不敢归并。现在起点取「上一次跑完（成功或失败）的 run 的头提交」（`tool/push_range_base.py`），被取代的 push 都算进下一次的范围；取消 / 超时的不算跑完。查不到历史就让这一步失败，不猜。
 
@@ -183,7 +183,43 @@ Linux 静态 torrent bridge。规则：
 
 标签在推送时读，打完要再推一次或手动 dispatch。
 
+**主人的电脑也看着这条队**：托管的清理 job 自己要排队，积压时轮不到。所以开发机每 10 分钟的巡检（`ci_red_watch.mjs --sweep`）用主人的登录跑 `node tool/ci_queue.mjs sweep`，与上面兜底的那一步是同一份判据：
+
+- 撤：PR 已关的；PR 推了新提交、且看得见新提交那条 run 的；develop 上同一 workflow 排着三条以上时中间的几条。最早和最新的都留，最早的排得最靠前，撤了它，连续合入时就永远轮不到。在跑的 develop run、`main`、手动触发的不碰。普通 cancel 停不下的，下一次强制。
+- 看：还要的 run 等机器超过 40 分钟，登记成反馈「[调度体检] GitHub Actions 排队积压」，最久的一条降到 20 分钟以内自动结案。等自己并发组里前一条的（`pending`）不算。
+- 现看：`node tool/ci_queue.mjs sweep --dry-run`。云端会话只能干跑，没有撤 run 的权限。电脑关着时只剩并发组和托管的兜底。
+
 **改不了的**：GitHub 托管机的总并发由账号套餐定，也没有 run 之间的优先级；让发包和 develop 全量先拿到机器，只能靠少排别的。
+
+## 哪些 job 由自己的机器代跑（2026-12-31）
+
+每个 job 的归属写在一张表里：`fushi/tool/test_flow/ci_job_placement.dart`。新加的 job 没登记、拿着凭据却登记成自己跑、机器对不上，`ci_job_placement_guard_test.dart` 就红。
+
+| 归属 | 哪些 | 为什么 |
+|---|---|---|
+| 自己的 Linux（云机、节点） | 单测分片、快门、包测试、analyze、守卫、`native-*-gate` 的 Linux / Android 检查、服务端检查、Linux 与 Android 的「能编过」 | 不用凭据，结果只看代码 |
+| 主人的 Windows / Mac | 金图、RWKV 训练、MSVC 与缩略图测试、三平台的「能编过」、arm64 字幕对拍 | 同上，但要那个系统 |
+| 只能托管 | 签名与安装包、发布 / 部署 / 推 develop、写反馈服务与 R2 | 密钥只在仓库的 secrets 里 |
+| 只能托管 | 定本次跑什么、汇总、撤 run、写 Actions 缓存、核对谁能合并 | 说的就是这次 run 或 PR 本身，几秒的事 |
+| 只能托管 | 服务端 Docker 镜像 | 要 Docker 守护进程 |
+
+**协议**（与已有的单测分片相同，见 `unit_status.dart`）：自己的机器在同一个提交上跑绿，由主人电脑上受信的调度器核对原始日志后写一条 commit status；托管的那个 job 查到它就不再跑。只写 success，从不写红：红了、日志不全、主人电脑关着，托管那份照跑，检查不会少。
+
+**边界**：
+
+- 写代跑状态和 `release-gate`、撤 run、签名、发布的凭据，云端会话和跑任务的云机都拿不到。云机只交日志，由主人电脑核对（`cloud_credit.dart`）。
+- fork 与名单外作者的代码不上主人的机器；不给仓库注册 self-hosted runner。
+- PR 检查采信代跑状态时不认 `github-actions[bot]` 写的（PR 里的 workflow 能用它写状态）。发包流程一律不采信，只认托管 run 自己的结果，见下面二期。
+
+**分期**（表里每行写着自己在哪一期）：
+
+1. PR 的全量单测分片：已有。2026-12-31 起 PR 默认不跑全量，所以它现在只对带 `full-ci` 的 PR 起作用。
+2. develop 全量（`release.yml` 的 `tests`）：现在最占机器的一项，也是发包门在等的。调度器盯 develop 最新提交，优先于 PR 的活；先跑绿的分片在 `suite-timings-pick` 定矩阵时就去掉，一台托管机都不占；定完矩阵才跑绿的不算，托管照跑。只追最新提交，换了提交不打断手上那轮（同「不饿死」）。
+   **动工前要先确认信任根**：发包门现在只认托管 run 自己的结果（`tool/ci_reuse_pr_results.py`），改成也认 commit status 之后，能写 status 的人就能让没测过的提交发出去。GitHub 只记写入者的账号，不记是哪台机器；云端会话若以主人的账号访问、又有 Commit statuses 写权限，就和主人电脑分不开。凭什么相信写入者在拍板台 `infra-release-assist-trust` 上等主人定，定之前不动 `release.yml`。
+3. PR 上的其余 Linux 检查，按 job 逐个接，不碰发包门。共用的东西只在被测提交的 workflow 里写一次，托管的 job 与主人电脑都读那一处。
+   - 已接 `affected-tests`（6 片，PR 上占机器最多）：片数与选测参数是 `main.yml` 顶上的 `AFFECTED_SHARDS` / `AFFECTED_FLAGS`。主人电脑领还在等机器的片（`local_gate.dart --assist-hosted`），核对日志后写 `affected-tests/<i>-of-<n>`，描述里带改动清单与参数的摘要。托管那边用 `tool/ci_shard_reuse.py` 查两次：`plan` 定矩阵时去掉已绿的片；分片等到机器后先查一次，绿了就此结束。摘要对不上、查不到、GitHub Actions 自己写的，都不算，照跑。要跑 GPU 测试的 PR 整批留在托管。
+   - 后面依次是 `package-tests`、`browser-extension`。
+4. 主人的 Windows / Mac：同一套，条件是机器空闲。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 

@@ -658,12 +658,43 @@ let studyBackoffUntil = 0;
 // 只放内存：会话进行中样本每 1～5 秒一条，SW 不会被回收；万一重启，下一条样本即补回。
 const studyTabSessions = new Map();
 
+// ── 隐身窗口：浏览痕迹不外带 ──
+// 发往 Fushi 的请求里，凡是「用户在看哪一页」（标题、网址、统计身份）都先过这里。页面脚本用
+// subtitle-adapters.js 的 fushiIsPrivateWindow；SW 在 spanning 模式下恒属普通窗口，只能看发件
+// 标签页。新增端点必须在 private-window.test.js 的清单里登记。
+
+/** @param {object|undefined} sender @returns {boolean} 发件标签页是不是隐身窗口 */
+function fushiSenderIsPrivate(sender) {
+  return !!(sender && sender.tab && sender.tab.incognito);
+}
+
+/**
+ * 制卡请求的来源部分（标题 / 网址 / 统计身份），单张、Netflix 剪辑、YouTube 批量共用。
+ * 消息或队列项带了 privateSource 就以它为准（批量生成时所在的标签页不是制卡那一页），否则看发件
+ * 标签页。隐身来源只发 `privateSource: true`；旧版 app 不认识它，会按视频 id 把标题查回来，
+ * 所以 YouTube / bilibili 另带站名占住标题（新版 app 见到 privateSource 就丢弃）。
+ * @param {object} item 消息或队列项
+ * @param {{sender?: object, study?: object|null, site?: string|null}} ctx
+ */
+function fushiMineSourceBody(item, { sender, study, site }) {
+  const isPrivate = typeof item.privateSource === 'boolean'
+    ? item.privateSource : fushiSenderIsPrivate(sender);
+  if (isPrivate) return { privateSource: true, ...(site ? { documentTitle: site } : {}) };
+  return {
+    ...(item.documentTitle ? { documentTitle: item.documentTitle } : {}),
+    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+    // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
+    ...(study ? { study } : {}),
+  };
+}
+
 /**
  * 按样本更新标签页的统计身份。
  * @param {object|undefined} sender chrome.runtime 消息的 sender
  * @param {object} sample study-tracker.js 的样本
  */
 function noteStudySample(sender, sample) {
+  if (fushiSenderIsPrivate(sender)) return;
   const tabId = sender && sender.tab && Number.isInteger(sender.tab.id) ? sender.tab.id : null;
   if (tabId == null || !sample || typeof sample.mediaKey !== 'string' || !sample.mediaKey) return;
   if (sample.ended === true) {
@@ -690,6 +721,7 @@ async function studyIdentityFor(sender, explicit) {
   if (explicit && typeof explicit.mediaKey === 'string' && explicit.mediaKey) {
     return { mediaKey: explicit.mediaKey, title: typeof explicit.title === 'string' ? explicit.title : '' };
   }
+  if (fushiSenderIsPrivate(sender)) return null;
   const tabId = sender && sender.tab && Number.isInteger(sender.tab.id)
     ? sender.tab.id
     : await sidePanelStudyTabFor(sender);
@@ -968,7 +1000,7 @@ async function siteHasOpenTab(host) {
   const api = self.FUSHI_SITE_COOKIES;
   try {
     const tabs = await chrome.tabs.query({});
-    return tabs.some((tab) => api.hostBelongsTo(api.hostOfUrl(tab && tab.url), host));
+    return tabs.some((tab) => !(tab && tab.incognito) && api.hostBelongsTo(api.hostOfUrl(tab && tab.url), host));
   } catch (_) {
     return false;
   }
@@ -1005,7 +1037,7 @@ async function maybeExportSiteCookies(loadedUrl) {
 }
 if (chrome.tabs && chrome.tabs.onUpdated) {
   chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-    if (info && info.status === 'complete' && tab && tab.url) maybeExportSiteCookies(tab.url);
+    if (info && info.status === 'complete' && tab && tab.url && !tab.incognito) maybeExportSiteCookies(tab.url);
   });
 }
 
@@ -1190,11 +1222,14 @@ async function fushiMineYoutubeItem(q) {
         clipStartMs: q.startV, clipEndMs: q.endV,
         ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle, q.subtitleCues),
         ...fushiMiningButtonBody(q.fields),
-        // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
-        // 只能靠它把成功的卡记到那条视频名下（反馈 PtsjrnVmH9）。旧队列项没有就不带。
-        ...(q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
-          ? { study: { mediaKey: q.study.mediaKey, title: typeof q.study.title === 'string' ? q.study.title : '' } }
-          : {}),
+        // 标题由服务端从视频流解析，不用队列项里的。study 是入队那一刻冻结的统计身份（content.js
+        // fushiEnqueue）：批量生成时不在视频页，只能靠它把成功的卡记到那条视频名下（反馈
+        // PtsjrnVmH9）。旧队列项没有就不带。
+        ...fushiMineSourceBody({ sourceUrl: q.sourceUrl, privateSource: q.privateSource === true }, {
+          study: q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
+            ? { mediaKey: q.study.mediaKey, title: typeof q.study.title === 'string' ? q.study.title : '' } : null,
+          site: 'YouTube',
+        }),
       }),
     }));
     return await mineResponse(r);
@@ -1721,6 +1756,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === 'studySample') {
+    // 隐身窗口不计学习统计，与 app 内浏览器的无痕标签页同一条规矩。
+    if (fushiSenderIsPrivate(_sender)) {
+      sendResponse({ ok: false, error: 'incognito' });
+      return true;
+    }
     noteStudySample(_sender, msg.sample);
     forwardStudySample(msg.sample).then(sendResponse, () => sendResponse({ ok: false }));
     return true;
@@ -1894,7 +1934,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
           body: JSON.stringify({
             term: msg.term,
-            record: msg.record === true,
+            record: msg.record === true && !fushiSenderIsPrivate(_sender),
             // BUG-871: popup HTML already contains the entries; only bestLength is
             // consumed from result, so avoid transferring the full duplicate result.
             popupOnly: true,
@@ -2197,11 +2237,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(pgcPlayurlBody ? { clipSourcePlayurlBody: pgcPlayurlBody } : {}),
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
-            ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiMineSourceBody(msg, {
+              sender: _sender, study: mineStudy,
+              site: String(clipSourceKind || '').startsWith('bilibili') ? 'bilibili' : null,
+            }),
             ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
-            // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
-            ...(mineStudy ? { study: mineStudy } : {}),
           }),
         }));
         sendResponse(await mineResponse(r));
@@ -2287,6 +2328,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // POST {op,kind,url,title,text,startMs,endMs} → server /api/extension/video-favorite，
         // 写 App 收藏夹同一份收藏句，回 {favorite?, video, sentences:[{text,startMs}]}。
         // 旧 app 没有这个端点 → 404 → ok:false（页面据此提示更新 Fushi）。
+        // 隐身窗口：换页时自动查收藏状态会把网址发出去，不查；用户点收藏是主动保存，照发。
+        if (msg.op !== 'toggle' && fushiSenderIsPrivate(_sender)) {
+          sendResponse({ ok: false, error: 'incognito' });
+          return;
+        }
         const r = await fushiRequest(({ base, token }) => fetch(base + '/api/extension/video-favorite', {
           method: 'POST',
           signal: AbortSignal.timeout(8000),
@@ -2352,10 +2398,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipStartMs === 'number' && typeof msg.clipEndMs === 'number'
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
-            ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiMineSourceBody(msg, { sender: _sender, study: clipStudy }),
             ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
-            ...(clipStudy ? { study: clipStudy } : {}),
           }),
         }));
         sendResponse(await mineResponse(r));

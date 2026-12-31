@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Bronlink",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "Pagina-URL (link)",
+  "handlebar_url_plain": "Pagina-URL (alleen tekst)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Woordfrequenties aggregeren",
   "health_match_summary": "Overeenkomst $pct%",

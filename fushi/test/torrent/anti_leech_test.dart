@@ -114,23 +114,23 @@ void main() {
 
     setUp(() => engine = AntiLeechEngine());
 
-    // 默认宽限 60000ms：t0 首见（宽限内），t1 已出宽限。
+    // 默认等待窗口 30000ms：t0 首次可疑，t1 窗口到期。
     const int t0 = 1000;
-    const int t1 = t0 + 60000;
+    const int t1 = t0 + 30000;
 
     test('differenceTest：喂出 50% 却自报 5% → ban', () {
       final PeerSnapshot p = peer(
         totalUpload: 50 * kMiB,
         reportedProgress: 0.05,
       );
-      // 首轮在宽限窗口内 → allow。
+      // 首轮只开始计时 → allow。
       final Map<String, BanVerdict> r0 = engine.evaluate(
         <PeerSnapshot>[p],
         ctx(),
         nowMs: t0,
       );
       expect(r0['1.2.3.4']!.banned, isFalse);
-      // 出宽限后 → ban(progressCheat)。
+      // 窗口到期仍对不上 → ban(progressCheat)。
       final Map<String, BanVerdict> r1 = engine.evaluate(
         <PeerSnapshot>[p],
         ctx(),
@@ -155,7 +155,7 @@ void main() {
       expect(r['1.2.3.4']!.banned, isFalse);
     });
 
-    test('宽限窗口内即使作弊数值也 allow', () {
+    test('等待窗口内即使作弊数值也 allow', () {
       final PeerSnapshot p = peer(
         totalUpload: 50 * kMiB,
         reportedProgress: 0.05,
@@ -198,8 +198,21 @@ void main() {
       expect(r['1.2.3.4']!.banned, isFalse);
     });
 
-    test('progressRewind：进度从 0.6 退到 0.5 → ban', () {
-      // 宽限轮登记 lastProgress=0.6（上传量小，differenceTest 不触发）。
+    test('progressRewind：进度从 0.6 退到 0.5 且实喂更多 → ban', () {
+      engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 55 * kMiB, reportedProgress: 0.6)],
+        ctx(),
+        nowMs: t0,
+      );
+      final Map<String, BanVerdict> r = engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 55 * kMiB, reportedProgress: 0.5)],
+        ctx(),
+        nowMs: t1,
+      );
+      expect(r['1.2.3.4']!.reason, BanReason.progressRewind);
+    });
+
+    test('进度倒退但仍不低于实喂 → allow（没有骗上传）', () {
       engine.evaluate(
         <PeerSnapshot>[peer(totalUpload: kMiB, reportedProgress: 0.6)],
         ctx(),
@@ -210,73 +223,136 @@ void main() {
         ctx(),
         nowMs: t1,
       );
-      expect(r['1.2.3.4']!.banned, isTrue);
-      expect(r['1.2.3.4']!.reason, BanReason.progressRewind);
+      expect(r['1.2.3.4']!.banned, isFalse);
     });
 
     test('小幅进度回落不超阈值 → allow', () {
       engine.evaluate(
-        <PeerSnapshot>[peer(totalUpload: kMiB, reportedProgress: 0.6)],
+        <PeerSnapshot>[peer(totalUpload: 58 * kMiB, reportedProgress: 0.6)],
         ctx(),
         nowMs: t0,
       );
       final Map<String, BanVerdict> r = engine.evaluate(
-        <PeerSnapshot>[peer(totalUpload: kMiB, reportedProgress: 0.57)],
+        <PeerSnapshot>[peer(totalUpload: 58 * kMiB, reportedProgress: 0.57)],
         ctx(),
         nowMs: t1,
       );
       expect(r['1.2.3.4']!.banned, isFalse);
     });
 
-    test('excessiveDownload：单 peer 上传 3.5x 种子 → ban', () {
-      final PeerSnapshot p = peer(
-        totalUpload: 350 * kMiB,
-        reportedProgress: 1.0,
-      );
-      engine.evaluate(<PeerSnapshot>[p], ctx(), nowMs: t0);
-      final Map<String, BanVerdict> r = engine.evaluate(
-        <PeerSnapshot>[p],
+    test('excessiveDownload：单 peer 上传超 1.5x 种子 → 立即 ban', () {
+      Map<String, BanVerdict> r = engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 150 * kMiB, reportedProgress: 1.0)],
         ctx(),
-        nowMs: t1,
+        nowMs: t0,
       );
-      expect(r['1.2.3.4']!.banned, isTrue);
+      expect(r['1.2.3.4']!.banned, isFalse);
+      r = engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 151 * kMiB, reportedProgress: 1.0)],
+        ctx(),
+        nowMs: t0 + 1,
+      );
       expect(r['1.2.3.4']!.reason, BanReason.excessiveDownload);
     });
 
     test('excessiveDownload：未完成任务用 completedSize 做基准', () {
-      // completedSize=50MiB，上传 160MiB > 50*3=150MiB → ban；
-      // 若按 totalSize=100MiB 则 160 < 300 不会 ban。
-      final TorrentContext partial = ctx(completedSize: 50 * kMiB);
-      final PeerSnapshot p = peer(
-        totalUpload: 160 * kMiB,
-        reportedProgress: 1.0,
-      );
-      engine.evaluate(<PeerSnapshot>[p], partial, nowMs: t0);
+      // 我们只有 50MiB，它下走 80MiB > 50*1.5 → 同一批分片在反复下。
       final Map<String, BanVerdict> r = engine.evaluate(
-        <PeerSnapshot>[p],
-        partial,
-        nowMs: t1,
+        <PeerSnapshot>[peer(totalUpload: 80 * kMiB, reportedProgress: 1.0)],
+        ctx(completedSize: 50 * kMiB),
+        nowMs: t0,
       );
-      expect(r['1.2.3.4']!.banned, isTrue);
       expect(r['1.2.3.4']!.reason, BanReason.excessiveDownload);
     });
 
-    test('峰值抗断连：断连重连 totalUpload 归零仍按峰值判 → 仍 ban', () {
-      // 首轮建峰值 50MiB（自报一致，宽限内也不会 ban）。
+    test('excessiveDownload：刚开始下载、已有的量很小 → 不误封', () {
+      final Map<String, BanVerdict> r = engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 10 * kMiB, reportedProgress: 0.2)],
+        ctx(completedSize: 2 * kMiB),
+        nowMs: t0,
+      );
+      expect(r['1.2.3.4']!.banned, isFalse);
+    });
+
+    test('断连重连 totalUpload 归零仍累计 → 分段吸血照样 ban', () {
+      // 每次重连只拿十几 MiB、始终自报 5%；单看一次差距不到 10%，合计 40%。
       engine.evaluate(
-        <PeerSnapshot>[peer(totalUpload: 50 * kMiB, reportedProgress: 0.5)],
+        <PeerSnapshot>[peer(totalUpload: 14 * kMiB, reportedProgress: 0.05)],
         ctx(),
         nowMs: t0,
       );
-      // 断连重连：totalUpload=0、自报 0.05 → computedUploaded 按峰值 50MiB，
-      // computedProgress 0.5 - 0.05 = 0.45 > 0.08 → ban。
-      final Map<String, BanVerdict> r = engine.evaluate(
-        <PeerSnapshot>[peer(totalUpload: 0, reportedProgress: 0.05)],
+      engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 13 * kMiB, reportedProgress: 0.05)],
         ctx(),
-        nowMs: t1,
+        nowMs: t0 + 20000,
       );
-      expect(r['1.2.3.4']!.banned, isTrue);
+      final Map<String, BanVerdict> r = engine.evaluate(
+        <PeerSnapshot>[peer(totalUpload: 13 * kMiB, reportedProgress: 0.05)],
+        ctx(),
+        nowMs: t0 + 50000,
+      );
       expect(r['1.2.3.4']!.reason, BanReason.progressCheat);
+    });
+
+    test('同 IP 两条连接各自计数，不互相当成归零重连', () {
+      for (int i = 0; i < 5; i++) {
+        final Map<String, BanVerdict> r = engine.evaluate(
+          <PeerSnapshot>[
+            peer(port: 1001, totalUpload: 40 * kMiB, reportedProgress: 0.45),
+            peer(port: 1002, totalUpload: 5 * kMiB, reportedProgress: 0.45),
+          ],
+          ctx(),
+          nowMs: t0 + i * 20000,
+        );
+        expect(r['1.2.3.4']!.banned, isFalse, reason: 'sweep $i');
+      }
+    });
+
+    test('正常用户同时下两个种子 → 不拿 A 的上传量和进度判 B', () {
+      final TorrentContext big = ctx(infoHash: 'a', totalSize: 10240 * kMiB);
+      final TorrentContext small = ctx(infoHash: 'b', totalSize: 1024 * kMiB);
+      for (int i = 0; i < 5; i++) {
+        final int now = t0 + i * 20000;
+        final Map<String, BanVerdict> a = engine.evaluate(
+          <PeerSnapshot>[peer(totalUpload: 1024 * kMiB, reportedProgress: 0.9)],
+          big,
+          nowMs: now,
+        );
+        final Map<String, BanVerdict> b = engine.evaluate(
+          <PeerSnapshot>[peer(totalUpload: 10 * kMiB, reportedProgress: 0.1)],
+          small,
+          nowMs: now,
+        );
+        expect(a['1.2.3.4']!.banned, isFalse, reason: 'A sweep $i');
+        expect(b['1.2.3.4']!.banned, isFalse, reason: 'B sweep $i');
+      }
+      expect(engine.bannedCidrs, isEmpty);
+    });
+
+    test('重连后进度晚到：窗口内恢复就不封，之后重新计时', () {
+      final PeerSnapshot good = peer(
+        totalUpload: 50 * kMiB,
+        reportedProgress: 0.5,
+      );
+      final PeerSnapshot blank = peer(
+        totalUpload: 50 * kMiB,
+        reportedProgress: 0,
+      );
+      final List<PeerSnapshot> sweeps = <PeerSnapshot>[
+        good,
+        blank,
+        good,
+        blank,
+        good,
+      ];
+      for (int i = 0; i < sweeps.length; i++) {
+        final Map<String, BanVerdict> r = engine.evaluate(
+          <PeerSnapshot>[sweeps[i]],
+          ctx(),
+          nowMs: t0 + i * 20000,
+        );
+        expect(r['1.2.3.4']!.banned, isFalse, reason: 'sweep $i');
+      }
     });
   });
 
@@ -357,7 +433,7 @@ void main() {
           maxProgressDifference: 2.0, // 让 differenceTest 不先命中
         ),
       );
-      // t0（宽限内）建基准 upload=10MiB progress=0.5。
+      // t0建基准 upload=10MiB progress=0.5。
       engine.evaluate(
         <PeerSnapshot>[peer(totalUpload: 10 * kMiB, reportedProgress: 0.5)],
         ctx(),
@@ -539,6 +615,18 @@ void main() {
       expect(r['7.7.7.9']!.reason, BanReason.multiDialing);
     });
 
+    test('先后来过的同段 IP 超过 24 小时不再算多拨', () {
+      const int hour = 60 * 60 * 1000;
+      for (int i = 1; i <= 20; i++) {
+        final Map<String, BanVerdict> r = engine.evaluate(
+          <PeerSnapshot>[peer(ip: '8.8.8.$i')],
+          ctx(),
+          nowMs: i * 4 * hour,
+        );
+        expect(r['8.8.8.$i']!.banned, isFalse, reason: 'ip $i');
+      }
+    });
+
     test('不同种子的同段连接不互相计数', () {
       final List<PeerSnapshot> five = <PeerSnapshot>[
         for (int i = 1; i <= 5; i++) peer(ip: '8.8.8.$i'),
@@ -563,7 +651,7 @@ void main() {
 
     setUp(() => engine = AntiLeechEngine());
 
-    test('一个 IP 被 PCB ban 后，同 /24 另一 IP 下轮直接连坐', () {
+    test('一个 IP 被 PCB ban 后，只连坐同 /30，不牵连整个 /24', () {
       final PeerSnapshot cheat = peer(
         ip: '1.2.3.4',
         totalUpload: 50 * kMiB,
@@ -576,7 +664,7 @@ void main() {
         nowMs: 60000,
       );
       expect(r1['1.2.3.4']!.reason, BanReason.progressCheat);
-      expect(engine.bannedCidrs, contains('1.2.3.0/24'));
+      expect(engine.bannedCidrs, <String>{'1.2.3.4/30'});
 
       final Map<String, BanVerdict> r2 = engine.evaluate(
         <PeerSnapshot>[peer(ip: '1.2.3.5')],
@@ -585,7 +673,13 @@ void main() {
       );
       expect(r2['1.2.3.5']!.banned, isTrue);
       expect(r2['1.2.3.5']!.reason, BanReason.autoRangeBan);
-      expect(r2['1.2.3.5']!.cidr, '1.2.3.0/24');
+      expect(r2['1.2.3.5']!.cidr, '1.2.3.4/30');
+      final Map<String, BanVerdict> r3 = engine.evaluate(
+        <PeerSnapshot>[peer(ip: '1.2.3.9')],
+        ctx(),
+        nowMs: 62000,
+      );
+      expect(r3['1.2.3.9']!.banned, isFalse);
     });
 
     test('连坐优先于黑名单：已封 IP 重连报 autoRangeBan', () {
@@ -605,8 +699,8 @@ void main() {
       expect(r['9.9.9.1']!.cidr, '9.9.9.1/32');
     });
 
-    test('做种期黑名单优先于 PCB 且不受宽限窗口保护', () {
-      // 首见即判（PCB 此时还在宽限窗口内）。BUG-1274 后需做种上下文。
+    test('做种期黑名单优先于 PCB 且不等待窗口', () {
+      // 首见即判（PCB 此时才开始计时）。BUG-1274 后需做种上下文。
       final Map<String, BanVerdict> r = engine.evaluate(
         <PeerSnapshot>[
           peer(
@@ -651,7 +745,7 @@ void main() {
 
     test('BUG-1274：下载期 -SD 放行且继续走 PCB（伪造进度照样被封）', () {
       final AntiLeechEngine engine = AntiLeechEngine();
-      // 黑名单身份 + 作弊数值：下载期不因身份封，但 PCB 出宽限后照封。
+      // 黑名单身份 + 作弊数值：下载期不因身份封，但 PCB 等待窗口到期后照封。
       final PeerSnapshot p = peer(
         peerId: '-SD0100-abcdefabcdef',
         totalUpload: 50 * kMiB,

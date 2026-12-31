@@ -925,6 +925,8 @@ mixin AnkiNoteComposer {
     '{video-clip}',
     '{sentence-audio}',
     '{source-link}',
+    '{url}',
+    '{url-plain}',
     '{clip-timestamp}',
     '{subtitle-timings}',
     '{document-title}',

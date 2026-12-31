@@ -376,7 +376,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _watchTrackerCoverageKey = null;
       _presenceUid = null;
       _presence.clear();
-      _miningDraft.clear();
+      _miningDraft.reset();
       _lastLookupCue = null;
       _lastLookupSentence = '';
       _lastLookupOrigin = VideoLookupTextOrigin.subtitle;

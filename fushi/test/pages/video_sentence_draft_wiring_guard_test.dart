@@ -130,10 +130,11 @@ void main() {
           lookup,
           '_lastLookupSentence = sentence;',
         );
-        final Statement clear = singleStatement(
-          lookup,
-          '_miningDraft.clear();',
-        );
+        final Statement clear = singleStatement(lookup, '_beginLookupDraft();');
+        // 清空（锁定的留着、换了集连锁一起丢）都在 _beginLookupDraft 里。
+        final FunctionBody begin = page.body('_beginLookupDraft');
+        singleStatement(begin, '_miningDraft.clear();');
+        singleStatement(begin, '_miningDraft.reset();');
         final AwaitExpression popup = nodesOf<AwaitExpression>(lookup)
             .singleWhere(
               (AwaitExpression node) =>
