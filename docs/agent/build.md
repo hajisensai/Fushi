@@ -181,6 +181,10 @@ gitignore，消费方（Windows CMake 的 MD5 校验、Gradle、podspec / Makefi
     共享冲突。等锁超过 `LOCK_TIMEOUT_SECONDS`（30 min）直接报错并点名锁文件，不无限等。`.lock` 文件留在缓存里，
     别删（删掉正被等待的锁文件会让两个进程各锁一个文件）。回归：`tool/vendored_binaries_test.py`（由
     `vendored_binaries_manifest_guard_test.dart` 调起：identity 只出 LF、重试策略、多进程同取只下载一次、等锁超时）。
+- **与缓存共用一份数据**（BUG-6922）：归档类文件（`.7z` / `.aar` / `.jar` / `.tar.gz` / `.zip`，约占 95% 的字节）在缓存与检出同一设备时是**硬链接**，十个检出只占一份；跨设备或文件系统不支持时照旧复制。DLL、Mach-O 一类散件仍复制，因为签名、strip、`install_name_tool` 会原地改写它们。`FUSHI_VENDORED_LINK=0` 全部复制，`1` 全部链接。
+  - 链接的文件在 Linux / macOS 上是只读的（0444）。**不要原地改写**：换新版先 `rm` 或用 `mv` 覆盖，不用 `cp` 覆盖；脚本用 `vendored_binaries.replacing(<目标>)`（写同目录临时文件再改名）。Windows 上没有只读保护，全靠这一条，提到这些文件的脚本都登记在 `vendored_archive_writers_guard_test.dart`。万一被改了，下次 `fetch` 核 sha256 时会发现，丢掉坏的缓存项重新取。
+  - 已有检出自动转换：再跑一次 `fetch`，或 `vendored_binaries.py share [--dry-run] <检出>...`；磁盘清理也会做（[heavy-lease.md](heavy-lease.md#7c-磁盘清理)）。
+  - `vendored_binaries.py gc --unused-days N [--dry-run] <检出>...` 删掉缓存里没有任何给定检出的清单还要、也没有检出链接着的旧版本。
 - **谁会调它**：`tool/bootstrap.ps1` / `tool/bootstrap.sh`（`setup_worktree.ps1 -SkipBootstrap` 不取，
   之后要构建 / 测试先跑 bootstrap 或 `tool/vendored_binaries.ps1`）；dist_test worker 的
   `fushi/tool/dist_test/worker_prepare.sh`；CI 用 composite action `.github/actions/fetch-vendored-binaries`
@@ -202,7 +206,7 @@ gitignore，消费方（Windows CMake 的 MD5 校验、Gradle、podspec / Makefi
 
 **升级一个二进制**（以 libmpv 为例）：
 
-1. 按原流程构建产物，放到原路径（同时照旧更新它自己的钉值：CMake `LIBMPV` / `LIBMPV_MD5`、
+1. 按原流程构建产物，放到原路径（原来的文件可能是缓存的硬链接：先删掉再放，或用 `mv` 覆盖；同时照旧更新它自己的钉值：CMake `LIBMPV` / `LIBMPV_MD5`、
    `SHA256SUMS`、`VERSION.json`、`sha256.json`、`provenance.json` 等）。
 2. `python3 tool/vendored_binaries.py register --group windows <新路径>`：写入 sha256 / size / url。
    路径变了（新文件名）就删掉旧条目，并把 `.gitignore` 末尾那段里的旧路径换成新路径。
