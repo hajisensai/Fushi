@@ -91,9 +91,11 @@ fushi_cli start
 fushi_cli library organize --domain video --ai-route agent --ai-route-scope feature --json
 ```
 
-用 MCP 或 `op call` 时，对应的参数是 `aiRoute` 和 `aiRouteScope`。不给范围就只管这一次。选 `all` 不会盖过用户单独定过的功能，这一次也不盖；要改那一项，用 `feature` 或 `ai route-set --feature`。
+用 MCP 或 `op call` 时，对应的参数是 `aiRoute` 和 `aiRouteScope`。不给范围就只管这一次。选 `all` 时，这一次用到的每一项都按这次说的来，用户以前单独定过的也一样；但那些单独的决定本身不改，下一次照旧。要改那一项，用 `feature` 或 `ai route-set --feature`。
 
-选了 `feature` 或 `all`，Fushi 会记住，以后不再问。用户想看、改、忘掉时：
+选了 `feature` 或 `all`，Fushi 会记住，以后不再问。**要记住的是 `api` 时，Fushi 会在自己的窗口里请用户点一次确认**，命令最多等 2 分钟，先告诉用户去点。你不能代答。用户没同意、没人回答或弹不出来时返回 `ai_route_not_confirmed`（退出码 1）：什么都没记住，命令也没执行。这时去问用户，不要自己改成 `once` 再试。`once` 不弹确认。
+
+用户想看、改、忘掉时：
 
 ```bash
 fushi_cli ai route-ls
@@ -101,7 +103,7 @@ fushi_cli ai route-set agent --feature audiobookCast
 fushi_cli ai route-clear --feature audiobookCast
 ```
 
-只在用户明说时才用 `route-set`。有的命令没有 `--ai-route`，因为它不用 AI。
+只在用户明说时才用 `route-set`；`route-set api` 同样要用户在 Fushi 里点确认。有的命令没有 `--ai-route`，因为它不用 AI。
 
 **选 API 不等于同意上传或计费**。`--consent-upload`、`--consent-ai`、`--yes` 仍要按上面第 1、3 条单独问；没给时命令会再拒绝一次。
 

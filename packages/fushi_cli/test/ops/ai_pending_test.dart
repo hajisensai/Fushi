@@ -21,8 +21,6 @@ class _Host implements OpAiRouteHost {
   @override
   Future<void> remember(AiRouteChoice choice) async {}
   @override
-  bool decidedFor(String feature) => false;
-  @override
   void settleFailed(Object error, StackTrace stack) => settleErrors.add(error);
   final List<Object> settleErrors = <Object>[];
 }
