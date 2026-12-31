@@ -53,7 +53,7 @@ export function applySessionEnvironment(runner, env = process.env, home = os.hom
   env.FUSHI_DIST_CONFIG = sessionWorkers(home);
   // Not FUSHI_SCHED_SCOPE: which scheduler a checkout uses follows from its
   // code (fushi/tool/sched/sched_launch.dart schedScope). Set to shared here,
-  // it let every branch replace the machine's (BUG-6968).
+  // it let every branch replace the machine's (BUG-6971).
   env.FUSHI_HEAVY_BUDGET_MB ||= '12288';
   env.FUSHI_CLOUD_BASE = base;
   env.FUSHI_CLOUD_FLUTTER = flutter;

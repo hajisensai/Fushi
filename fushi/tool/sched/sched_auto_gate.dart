@@ -1281,7 +1281,7 @@ String? autoGateCodeOf(String checkout) {
 /// never the one it runs under (SchedDaemon.env, with FUSHI_HEAVY_DIR set):
 /// one that names another state than the machine's makes that the scheduler's
 /// for all code (sched_launch.dart schedScope), and to tools from before
-/// generation 93 (BUG-6968) any does. Without a scheduler scope either, for
+/// generation 93 (BUG-6971) any does. Without a scheduler scope either, for
 /// those tools: `shared` had an unreleased PR's retire the machine's shared
 /// daemon. The gate's dist_test runs belong to whatever scheduler the gated
 /// checkout's tools choose. With [kLocalGatePriorityEnv] saying [priority]; nothing inherited.

@@ -676,7 +676,7 @@ const int kSchedProtocol = 1;
 ///
 /// 93: only released code starts or replaces the machine's shared daemon, and
 /// says so (sched_launch.dart SchedScope.leads, [kSchedRetireReleased],
-/// BUG-6968). A small job is told by its weights at the speed measured, which
+/// BUG-6971). A small job is told by its weights at the speed measured, which
 /// tasks.jsonl keeps (BUG-6969). Message fields unchanged.
 const int kSchedGeneration = 93;
 

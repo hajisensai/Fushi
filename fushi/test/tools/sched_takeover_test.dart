@@ -1,7 +1,7 @@
 // tests-for-changes: fushi/tool/**
 //
 // Who may be the machine's shared scheduler, with real checkouts, real git and
-// real daemons (BUG-6968). A cloud session set FUSHI_SCHED_SCOPE=shared for
+// real daemons (BUG-6971). A cloud session set FUSHI_SCHED_SCOPE=shared for
 // every command, so whoever ran a test on a branch with a new scheduler
 // generation retired the one that served everybody and put the branch's code in
 // its place.
@@ -206,7 +206,7 @@ void main() {
   ]) {
     test('what is not released and took the machine\'s place anyway goes for '
         'the released one: $what', () async {
-      // As the tools of a branch before BUG-6968 start it: nothing in
+      // As the tools of a branch before BUG-6971 start it: nothing in
       // endpoint.json says that it is released, and it retires for its own
       // generation or a newer one.
       final Process taker = await Process.start(
@@ -261,7 +261,7 @@ void main() {
 
   test('the daemon of this process is not touched by an unreleased client of '
       'an older kind', () async {
-    // The wire of the tools before BUG-6968: a newer generation, and nothing
+    // The wire of the tools before BUG-6971: a newer generation, and nothing
     // more. sched_daemon_test.dart has the rest of the rule.
     final SchedDaemon d = SchedDaemon(
       stateDir: shared..createSync(recursive: true),
