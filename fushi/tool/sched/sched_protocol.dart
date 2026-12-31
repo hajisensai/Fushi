@@ -713,6 +713,10 @@ const int kSchedProtocol = 1;
 /// (SchedJobHandle.localBegan). An older client's local tasks all go on, as
 /// they did.
 ///
+/// 100: the released scheduler keeps `health.json`, what it finds wrong with
+/// itself (sched_health.dart), and on a session's machine has it sent. Message
+/// fields unchanged.
+///
 /// 101: this machine's room is what is left of it now, by its control groups
 /// too, and what others hold is booked (BUG-7006); a run whose frontend_server was
 /// ended comes back without a verdict at once. No field changed.

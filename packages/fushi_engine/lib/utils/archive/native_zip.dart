@@ -37,6 +37,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show replaceFileAtomicallySync;
+import 'package:fushi_engine/utils/archive/zip_entry_decoder.dart';
 import 'package:path/path.dart' as p;
 
 /// 读 / 写的分块大小：每块的堆峰值。
@@ -77,26 +78,10 @@ void forEachRawZipChunk(
   }
 }
 
-/// 用原生 zlib 解压原始 DEFLATE 流 [raw]，每产出一块解压数据调用一次 [onChunk]。
-///
-/// 压缩数据损坏时 `dart:io` 抛 [FormatException]；但**截断**的流（缺尾块）
-/// `dart:io` 不报错、只产出前半段（实测），所以条目级的完整性由
-/// [writeZipEntryStreaming] 按中央目录记录的解压后大小核对。
-void inflateRawDeflate(
-  InputStreamBase raw,
-  void Function(List<int> chunk) onChunk,
-) {
-  final Sink<List<int>> inflater = io.ZLibCodec(
-    raw: true,
-  ).decoder.startChunkedConversion(_CallbackSink(onChunk));
-  forEachRawZipChunk(raw, inflater.add);
-  inflater.close();
-}
-
 /// 把一个 zip 条目流式写进 [out]，返回写出的解压后字节数。
 ///
-/// - STORE：原始窗口即解压后数据，分块拷贝；
-/// - DEFLATE：[inflateRawDeflate] 原生分块解压；
+/// - STORE / DEFLATE：[ZipEntryDecoder] 分块解，实际大小与条目头不符抛 [FormatException]，
+///   多出来的当场中止；
 /// - 其它（bzip2 等，本仓自己的包不产出）：退回 archive 的 `writeContent`，
 ///   正确但会整条目入内存。
 ///
@@ -135,8 +120,7 @@ int writeZipEntryStreaming(
   int crc = 0;
   void write(List<int> chunk) {
     if (chunk.isEmpty) return;
-    // 先查上限再写：超限的那一块不落盘，炸弹在越过声明大小 / 上限的那一片当场中止，
-    // 而不是解完再按大小不符报错（那时磁盘可能已经写满）。
+    // 先查上限再写：超限的那一块不落盘。越过声明大小的已被 [ZipEntryDecoder] 拦在前面。
     cap?._checkProduced(file, written + chunk.length);
     if (verifyCrc32) crc = ffcCrc32(chunk, crc);
     out.writeBytes(chunk);
@@ -144,12 +128,17 @@ int writeZipEntryStreaming(
     onBytes?.call(chunk.length);
   }
 
-  if (raw != null && file.compressionType == ArchiveFile.STORE) {
-    forEachRawZipChunk(raw, write);
-    _checkEntrySize(file, written);
-  } else if (raw != null && file.compressionType == ArchiveFile.DEFLATE) {
-    inflateRawDeflate(raw, write);
-    _checkEntrySize(file, written);
+  if (streamable) {
+    final ZipEntryDecoder decoder = ZipEntryDecoder(
+      name: file.name,
+      method: file.compressionType == ArchiveFile.STORE
+          ? ZipEntryDecoder.stored
+          : ZipEntryDecoder.deflate,
+      declaredSize: file.size,
+      onChunk: write,
+    );
+    forEachRawZipChunk(raw, decoder.add);
+    decoder.close();
   } else {
     final Object? content = file.content;
     if (verifyCrc32 && content is List<int>) crc = ffcCrc32(content, crc);
@@ -168,8 +157,6 @@ int writeZipEntryStreaming(
 ///
 /// 一个实例对应一次解压（跨条目累计）：
 /// * 条目声明大小超过 [maxEntryBytes]、或累计声明超过 [maxTotalBytes]，开解之前就拒；
-/// * 解的过程中，实际字节一越过该条目的声明大小就按损坏中止（[FormatException]）——
-///   声明可以谎报，没有这一条，1 KB 声明的条目能先往盘上写几 GB 再被大小核对拦下；
 /// * 实际字节越过 [maxEntryBytes] / [maxTotalBytes] 抛 [ZipExtractionLimitException]。
 ///
 /// 漫画导入的纯图 EPUB 分支用它，与 ZIP 分支（`MangaArchiveExtractionLimits`）同一
@@ -203,12 +190,6 @@ class ZipExtractionCap {
   }
 
   void _checkProduced(ArchiveFile file, int produced) {
-    if (produced > file.size) {
-      throw FormatException(
-        'zip entry ${file.name}: expands beyond its declared '
-        '${file.size} bytes',
-      );
-    }
     if (produced > maxEntryBytes) {
       throw ZipExtractionLimitException(
         'zip entry ${file.name} expands beyond $maxEntryBytes bytes',
@@ -231,16 +212,6 @@ class ZipExtractionLimitException implements Exception {
 
   @override
   String toString() => 'ZipExtractionLimitException: $message';
-}
-
-/// 写出字节数必须等于条目头记录的解压后大小：截断的 DEFLATE 流 `dart:io` 不报错，
-/// 不核对就会把半截文件当成功落盘。
-void _checkEntrySize(ArchiveFile file, int written) {
-  if (written != file.size) {
-    throw FormatException(
-      'zip entry ${file.name}: wrote $written bytes, header says ${file.size}',
-    );
-  }
 }
 
 /// [destPath] 还没解完时内容所在的同目录暂存文件。名字固定（同一个目标每次都一样）：上次

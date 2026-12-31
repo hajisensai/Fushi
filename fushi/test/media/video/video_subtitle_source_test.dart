@@ -7,6 +7,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/media/video/subtitle/plain_subtitle_overlap.dart'
     show debugPlainTextOverlapClampRuns;
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
+    show SubtitleLanguageTarget;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show EmbeddedSubtitleExtractFailure;
@@ -1538,6 +1540,329 @@ At least one output file must be specified
       expect(result.cueFailure, SubtitleCueLoadFailure.extractionFailed);
     });
 
+    test('日语音频 + 多语种内封无日语轨 → 返回 noMatchingTrack，不兜底其他语言也不抽轨', () async {
+      final File video = File(p.join(tempDir.path, 'jpn-no-ja-sub.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      final _CustomProbeSubtitleBackend backend = _CustomProbeSubtitleBackend(
+        probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(jpn): Audio: aac, 48000 Hz (default)
+  Stream #0:2(eng): Subtitle: ass (default)
+    Metadata:
+      title           : English
+  Stream #0:3(spa): Subtitle: ass
+  Stream #0:4(chi): Subtitle: subrip
+''',
+      );
+      setFfmpegBackendForTesting(backend);
+
+      final DefaultEmbeddedSubtitleLoadResult result =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: video.path,
+            bookUid: 'video/jpn-no-ja-sub',
+          );
+
+      expect(result.status, DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack);
+      expect(result.shouldNotifyFailure, isFalse);
+      expect(isTransientDefaultEmbeddedSubtitleLoad(result.status), isFalse);
+      expect(result.cues, isEmpty);
+      expect(result.source, isNull);
+      expect(
+        backend.extractedSubtitleIndices,
+        isEmpty,
+        reason: '未匹配到目标语言时不得触发整轨抽取',
+      );
+    });
+
+    test(
+      '日语音频 + 日语仅 PGS 图形轨 + 其他语言文本轨 → 返回 noMatchingTrack，不误抽外语文本轨',
+      () async {
+        final File video = File(p.join(tempDir.path, 'jpn-pgs-only.mkv'))
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+        final _CustomProbeSubtitleBackend backend = _CustomProbeSubtitleBackend(
+          probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(jpn): Audio: flac (default)
+  Stream #0:2(jpn): Subtitle: hdmv_pgs_subtitle
+  Stream #0:3(eng): Subtitle: ass (default)
+  Stream #0:4(chi): Subtitle: ass
+''',
+        );
+        setFfmpegBackendForTesting(backend);
+
+        final DefaultEmbeddedSubtitleLoadResult result =
+            await loadDefaultTextEmbeddedSubtitleCues(
+              videoPath: video.path,
+              bookUid: 'video/jpn-pgs-only',
+            );
+
+        expect(
+          result.status,
+          DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack,
+        );
+        expect(backend.extractedSubtitleIndices, isEmpty);
+      },
+    );
+
+    test('双语容器按当前音轨（记忆 id > default 音轨）判定音频语言，并避开 forced/signs 轨', () async {
+      final File video = File(p.join(tempDir.path, 'dual-audio.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      final _CustomProbeSubtitleBackend backend = _CustomProbeSubtitleBackend(
+        probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(eng): Audio: aac (default)
+  Stream #0:2(jpn): Audio: aac
+  Stream #0:3(eng): Subtitle: ass (default)
+  Stream #0:4(jpn): Subtitle: ass (forced)
+    Metadata:
+      title           : Signs & Songs
+  Stream #0:5(jpn): Subtitle: ass
+    Metadata:
+      title           : Full Subtitles
+''',
+      );
+      setFfmpegBackendForTesting(backend);
+
+      // 记忆选了第 2 条音轨（jpn）→ 跳过 eng 默认轨与 jpn forced 轨，抽第 2 条字幕（Full Subtitles）。
+      final DefaultEmbeddedSubtitleLoadResult jpnAudioResult =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: video.path,
+            bookUid: 'video/dual-audio',
+            preferredAudioTrackId: '2',
+          );
+      expect(jpnAudioResult.status, DefaultEmbeddedSubtitleLoadStatus.loaded);
+      expect(jpnAudioResult.source?.streamIndex, 2);
+
+      // 同容器但删除日语字幕 → 记忆音轨是 jpn 时必须关闭，不能回退 eng。
+      final File noJaSub = File(p.join(tempDir.path, 'dual-audio-no-ja.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      setFfmpegBackendForTesting(
+        _CustomProbeSubtitleBackend(
+          probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(eng): Audio: aac (default)
+  Stream #0:2(jpn): Audio: aac
+  Stream #0:3(eng): Subtitle: ass (default)
+  Stream #0:4(fre): Subtitle: ass
+''',
+        ),
+      );
+      final DefaultEmbeddedSubtitleLoadResult noJaResult =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: noJaSub.path,
+            bookUid: 'video/dual-audio-no-ja',
+            preferredAudioTrackId: '2',
+          );
+      expect(
+        noJaResult.status,
+        DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack,
+      );
+    });
+
+    test('日语音频 + 唯一一条没标语言的字幕（老字幕组 MKV）→ 照旧自动显示', () async {
+      final File video = File(p.join(tempDir.path, 'untagged-sub.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      setFfmpegBackendForTesting(
+        _CustomProbeSubtitleBackend(
+          probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(jpn): Audio: aac (default)
+  Stream #0:2: Subtitle: ass (default)
+''',
+        ),
+      );
+      final DefaultEmbeddedSubtitleLoadResult result =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: video.path,
+            bookUid: 'video/untagged-sub',
+          );
+      expect(result.status, DefaultEmbeddedSubtitleLoadStatus.loaded);
+      expect(result.source?.streamIndex, 0);
+    });
+
+    test('日语音频 + 标中文、标题「简日双语」→ 自动显示双语轨', () async {
+      final File video = File(p.join(tempDir.path, 'bilingual-sub.mkv'))
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      setFfmpegBackendForTesting(
+        _CustomProbeSubtitleBackend(
+          probeOutput: '''
+  Stream #0:0: Video: h264
+  Stream #0:1(jpn): Audio: aac (default)
+  Stream #0:2(chi): Subtitle: ass (default)
+    Metadata:
+      title           : 简体中文
+  Stream #0:3(chi): Subtitle: ass
+    Metadata:
+      title           : 简日双语
+''',
+        ),
+      );
+      final DefaultEmbeddedSubtitleLoadResult result =
+          await loadDefaultTextEmbeddedSubtitleCues(
+            videoPath: video.path,
+            bookUid: 'video/bilingual-sub',
+          );
+      expect(result.status, DefaultEmbeddedSubtitleLoadStatus.loaded);
+      expect(result.source?.streamIndex, 1);
+    });
+
+    test('没标语言的轨之间：完整对白先于强制 / 看板轨，再看容器默认标记', () {
+      SubtitleSource track(
+        int index,
+        String title, {
+        String? language,
+        bool isDefault = false,
+        bool isForced = false,
+      }) => SubtitleSource.embedded(
+        streamIndex: index,
+        label: '内封 $index: $title / ass',
+        language: language,
+        codec: 'ass',
+        isDefault: isDefault,
+        isForced: isForced,
+      );
+      expect(
+        pickDefaultTextEmbeddedSubtitleSource(<SubtitleSource>[
+          track(0, 'x', language: 'eng', isDefault: true),
+          track(1, 'Signs', isDefault: true),
+          track(2, 'A'),
+          track(3, 'B', isDefault: true),
+        ], target: const SubtitleLanguageTarget('ja'))?.streamIndex,
+        3,
+      );
+    });
+
+    test('主字幕挑不到是定论，副字幕仍按自己的偏好挑；读失败不是', () {
+      for (final DefaultEmbeddedSubtitleLoadStatus status
+          in DefaultEmbeddedSubtitleLoadStatus.values) {
+        expect(
+          DefaultEmbeddedSubtitleLoadResult(
+            status: status,
+            cues: const <AudioCue>[],
+            embeddedProbe: const EmbeddedSubtitleTrackProbeResult(
+              tracks: <EmbeddedSubtitleTrack>[],
+              status: EmbeddedSubtitleTrackProbeStatus.success,
+              timeout: Duration(seconds: 60),
+              sizeBytes: 0,
+            ),
+          ).settledWithoutPrimary,
+          const <DefaultEmbeddedSubtitleLoadStatus>{
+            DefaultEmbeddedSubtitleLoadStatus.noEmbeddedTracks,
+            DefaultEmbeddedSubtitleLoadStatus.noTextTrack,
+            DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack,
+          }.contains(status),
+          reason: '$status',
+        );
+      }
+    });
+
+    test('pickDefaultTextEmbeddedSubtitleSource：偏好 / 目标 / 未知语言边界', () {
+      const SubtitleSource eng = SubtitleSource.embedded(
+        streamIndex: 0,
+        label: '内封 0: eng / ass',
+        language: 'eng',
+        codec: 'ass',
+        isDefault: true,
+      );
+      const SubtitleSource spa = SubtitleSource.embedded(
+        streamIndex: 1,
+        label: '内封 1: spa / ass',
+        language: 'spa',
+        codec: 'ass',
+      );
+      const SubtitleSource chs = SubtitleSource.embedded(
+        streamIndex: 2,
+        label: '内封 2: chi / 简体中文 / ass',
+        language: 'chi',
+        codec: 'ass',
+      );
+
+      // 偏好显式指定 jpn 但容器只有 eng/spa/chs → null（不兜底）
+      expect(
+        pickDefaultTextEmbeddedSubtitleSource(
+          const <SubtitleSource>[eng, spa, chs],
+          preferredLanguages: const <String>['jpn'],
+        ),
+        isNull,
+      );
+      // 偏好写 jpn, chs → 没 jpn 时按偏好次序命中 chs
+      expect(
+        pickDefaultTextEmbeddedSubtitleSource(
+          const <SubtitleSource>[eng, spa, chs],
+          preferredLanguages: const <String>['jpn', 'chs'],
+        )?.streamIndex,
+        2,
+      );
+      // 目标与偏好全空 + 多国语言且无 default 标记 → 不猜，返回 null
+      expect(
+        pickDefaultTextEmbeddedSubtitleSource(const <SubtitleSource>[
+          SubtitleSource.embedded(
+            streamIndex: 0,
+            label: '内封 0: eng / ass',
+            language: 'eng',
+            codec: 'ass',
+          ),
+          spa,
+          chs,
+        ]),
+        isNull,
+      );
+      // 目标与偏好全空 + 唯一语言（或无标签）→ 允许加载
+      expect(
+        pickDefaultTextEmbeddedSubtitleSource(const <SubtitleSource>[
+          SubtitleSource.embedded(
+            streamIndex: 0,
+            label: '内封 0: subrip',
+            codec: 'subrip',
+          ),
+        ])?.streamIndex,
+        0,
+      );
+    });
+
+    test(
+      'parseAudioStreamsFromFfmpegLog 与 resolveEmbeddedAudioLanguageTarget',
+      () {
+        const String log = '''
+  Stream #0:0: Video: h264
+  Stream #0:1(eng): Audio: aac, 48000 Hz
+  Stream #0:2(jpn): Audio: flac, 48000 Hz (default)
+  Stream #0:3(und): Audio: aac, 48000 Hz
+''';
+        final List<EmbeddedAudioTrack> tracks = parseAudioStreamsFromFfmpegLog(
+          log,
+        );
+        expect(tracks.length, 3);
+        expect(tracks[0].language, 'eng');
+        expect(tracks[0].isDefault, isFalse);
+        expect(tracks[1].language, 'jpn');
+        expect(tracks[1].isDefault, isTrue);
+        expect(tracks[2].language, isNull);
+
+        // 未指定记忆音轨 → 优先 (default) 的 jpn，不盲取第 0 条 eng
+        expect(
+          resolveEmbeddedAudioLanguageTarget(audioTracks: tracks),
+          const SubtitleLanguageTarget('ja'),
+        );
+        // 记忆选了第 1 条音轨 → eng
+        expect(
+          resolveEmbeddedAudioLanguageTarget(
+            audioTracks: tracks,
+            preferredAudioTrackId: '1',
+          ),
+          const SubtitleLanguageTarget('en'),
+        );
+        // 记忆选了第 3 条无标签音轨 → 返回 null，不借用其他音轨
+        expect(
+          resolveEmbeddedAudioLanguageTarget(
+            audioTracks: tracks,
+            preferredAudioTrackId: '3',
+          ),
+          isNull,
+        );
+      },
+    );
+
     test('真实 ffmpeg 合成 mkv+SRT 与 mp4 mov_text 都能默认显示文本内封', () async {
       final String? ffmpeg = await _workingFfmpegExecutable();
       if (ffmpeg == null) {
@@ -1904,6 +2229,12 @@ synthetic subtitle
       expect(
         isTransientDefaultEmbeddedSubtitleLoad(
           DefaultEmbeddedSubtitleLoadStatus.noTextTrack,
+        ),
+        isFalse,
+      );
+      expect(
+        isTransientDefaultEmbeddedSubtitleLoad(
+          DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack,
         ),
         isFalse,
       );
@@ -2569,6 +2900,45 @@ class _WatchedSubtitleBackend implements FfmpegBackend, FfmpegWatchedRunner {
     } finally {
       if (!finished.isCompleted) finished.complete();
     }
+  }
+
+  @override
+  Future<FfmpegRunResult> runQuery(List<String> args, Duration timeout) =>
+      run(args, timeout);
+
+  @override
+  Future<FfmpegRunResult> runProbe(List<String> args, Duration timeout) async =>
+      const FfmpegRunResult(returnCode: 0, output: '{"format":{}}');
+}
+
+class _CustomProbeSubtitleBackend implements FfmpegBackend {
+  _CustomProbeSubtitleBackend({required this.probeOutput});
+
+  final String probeOutput;
+  final List<int> extractedSubtitleIndices = <int>[];
+
+  @override
+  Future<FfmpegRunResult> run(List<String> args, Duration timeout) async {
+    if (args.contains('-hide_banner')) {
+      return FfmpegRunResult(returnCode: 1, output: probeOutput);
+    }
+    for (int i = 0; i < args.length - 2; i++) {
+      if (args[i] == '-map' && args[i + 1].startsWith('0:s:')) {
+        final int index = int.parse(args[i + 1].substring('0:s:'.length));
+        extractedSubtitleIndices.add(index);
+        final File output = File(args[i + 2]);
+        output.parent.createSync(recursive: true);
+        output.writeAsStringSync('''
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,こんにちは
+''');
+      }
+    }
+    return const FfmpegRunResult(returnCode: 0, output: '');
   }
 
   @override

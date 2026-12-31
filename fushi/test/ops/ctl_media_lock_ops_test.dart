@@ -29,6 +29,7 @@ import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/video/disc/disc_session_remote.dart';
+import 'package:fushi/src/media/video/video_disc_menu.dart' show VideoDiscType;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/ops/ctl_audiobook_routes.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';

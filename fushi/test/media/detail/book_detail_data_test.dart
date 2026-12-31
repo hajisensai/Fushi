@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/book_detail_actions.dart';
 import 'package:fushi/src/media/detail/book_detail_data.dart';
+import 'package:fushi/src/media/detail/book_detail_source.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -184,6 +186,70 @@ void main() {
     expect(broken.currentPage, 4);
   });
 
+  test('从来源扫进来的书带上来源与它在来源里的位置；手动导入与临时来源没有', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.prefsCore.load();
+    Future<int> source(String root, {String? config}) => db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: root,
+        mediaKind: SourceLibraryKind.manga.dbValue,
+        rootPath: root,
+        createdAt: 1,
+        configJson: Value<String?>(config),
+      ),
+    );
+    Future<BookLibrarySource?> sourceOf(String key, int? sourceId) async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: key,
+          title: key,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored('/data/$key'),
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: 1,
+          format: const Value<String>('manga'),
+          uid: Value<String>('uid-$key'),
+          sourceId: Value<int?>(sourceId),
+        ),
+      );
+      return (await loadBookDetailExtras(
+        db,
+        bookKey: key,
+        title: key,
+      )).librarySource;
+    }
+
+    final int shelf = await source('/comics');
+    for (final (String rel, String state) in <(String, String)>[
+      ('旧位置/第1巻', 'missing'),
+      ('三毛猫/第1巻', 'present'),
+    ]) {
+      await db
+          .into(db.sourceEntries)
+          .insert(
+            SourceEntriesCompanion.insert(
+              sourceId: shelf,
+              relPath: rel,
+              entryRole: 'primary',
+              mediaType: SourceLibraryKind.manga.dbValue,
+              mediaUid: const Value<String?>('uid-scanned'),
+              state: Value<String>(state),
+            ),
+          );
+    }
+    final BookLibrarySource? scanned = await sourceOf('scanned', shelf);
+    expect(scanned!.source.id, shelf);
+    expect(scanned.fact, ('位置', '/comics/三毛猫/第1巻'));
+
+    // 来源成员表里还没有这一卷：给来源根。
+    expect((await sourceOf('no-entry', shelf))!.fact.$2, '/comics');
+    expect(await sourceOf('manual', null), isNull);
+    final int once = await source('/once', config: oneShotSourceConfig(null));
+    expect(await sourceOf('one-shot', once), isNull);
+  });
+
   test('只剩配对登记行的书也算有有声书', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
@@ -344,6 +410,8 @@ void main() {
         banner: h,
         track: h,
         openSource: h,
+        rescanLibrarySource: h,
+        showLibrarySource: h,
         manage: h,
       );
     }

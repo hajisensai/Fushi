@@ -398,6 +398,24 @@ void main() {
       expect(m.readied, 1);
     });
 
+    test('推没推到，换成云机也照样说得出来；机器走了之后的不算', () async {
+      final CloudBox cloud = end('cloud');
+      await say(cloud, machine());
+      final _PushMachine m = _PushMachine();
+      final CloudLink l = link();
+      final CloudSchedRemote node = over(l, m);
+      final List<bool> heard = <bool>[];
+      node.onPushed = ({required bool stalled}) => heard.add(stalled);
+      await node.ready(0, snapshot, log: said.add);
+      m.onPushed!(stalled: true);
+      m.onPushed!(stalled: false);
+      expect(heard, <bool>[true, false]);
+      await say(cloud, machine(beat: 2, boot: 'f' * 16));
+      await l.look();
+      m.onPushed!(stalled: true);
+      expect(heard, hasLength(2));
+    });
+
     Future<CloudIn?> inbox() async {
       final CloudBox box = end('reader');
       final String branch = cloudBranch(1, CloudLeg.inbox);
@@ -2317,6 +2335,11 @@ class _Machine implements SchedRemote {
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PushMachine extends _Machine implements SchedPushes {
+  @override
+  void Function({required bool stalled})? onPushed;
 }
 
 /// Simulates a user revoking consent after a local commit is ready,

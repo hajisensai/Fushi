@@ -163,6 +163,12 @@ const Map<String, ({List<HandoffArg> args, List<String> run})> kHandoffDesk =
         args: <HandoffArg>[HandoffArg.decisionId, HandoffArg.text],
         run: <String>['decisions.mjs', 'close', '@0', '--file', '@1:file'],
       ),
+      // What the scheduler of the session found wrong with itself
+      // (sched/sched_health.dart); only known fields of it are read.
+      'sched-health': (
+        args: <HandoffArg>[HandoffArg.text],
+        run: <String>['sched_health.mjs', 'apply', '@0:file', '--session'],
+      ),
     };
 
 /// The arguments of node for [op] of [kHandoffDesk]; [file] puts a text in a

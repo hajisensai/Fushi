@@ -40,6 +40,8 @@ String syncPeerGapDimensionLabel(
   SyncPeerGapDimension.videoSubtitles => t.sync_peer_gap_dim_video_subtitles,
   SyncPeerGapDimension.pdfBooks => t.sync_peer_gap_dim_pdf_books,
   SyncPeerGapDimension.localAudioIdentity => t.sync_peer_gap_dim_local_audio,
+  SyncPeerGapDimension.dictionaryEditions =>
+    t.sync_peer_gap_dim_dictionary_updates,
   SyncPeerGapDimension.progressOnly => t.sync_peer_gap_dim_progress_only,
   SyncPeerGapDimension.progressOnlyMangaChapters =>
     t.sync_peer_gap_dim_progress_only_manga_chapters,

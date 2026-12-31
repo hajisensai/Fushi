@@ -1841,10 +1841,10 @@ Future<String> _freeBackupPath(String path) async {
   return candidate;
 }
 
-/// 校验视频 id 不含路径穿越字符（`..` / `\`）。id 允许 `/`（bookUid 形如
+/// 校验视频 id 不含路径穿越（`..` 段 / `\`；名字里连着的点不算）。id 允许 `/`（bookUid 形如
 /// `video/xxx`），落盘前经 [_uploadedVideoDirName] 压平。
 void _assertSafeVideoId(String id) {
-  if (id.isEmpty || id.contains('..') || id.contains('\\')) {
+  if (id.isEmpty || id.contains('\\') || hasParentSegment(id)) {
     throw ArgumentError.value(id, 'id', 'unsafe video id');
   }
 }
@@ -1871,7 +1871,7 @@ String _uploadedVideoFileName(String? originalFileName, String id) {
     final String base = p.basename(originalFileName);
     final String safe = base.replaceAll(RegExp(r'[/\\]'), '_');
     if (safe.isNotEmpty &&
-        !safe.contains('..') &&
+        !hasParentSegment(safe) &&
         p.extension(safe).isNotEmpty) {
       return safe;
     }

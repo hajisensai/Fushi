@@ -1011,7 +1011,7 @@
   "video_setting_subtitle_position": "垂直位置",
   "video_setting_subtitle_position_secondary": "副字幕垂直位置",
   "video_setting_subtitle_preferred_languages": "主字幕默认语言",
-  "video_setting_subtitle_preferred_languages_hint": "有多条字幕轨时按顺序挑第一条命中的（逗号分隔，& 表示同时满足）。留空 = 第一条文本轨。",
+  "video_setting_subtitle_preferred_languages_hint": "有多条字幕轨时按顺序挑第一条命中的（逗号分隔，& 表示同时满足）。留空 = 跟随视频语言。本地视频里全是别的语言时不自动显示字幕；媒体服务器标为默认的字幕照样显示。",
   "video_setting_subtitle_reference_sync": "下载字幕自动对齐",
   "video_setting_subtitle_reference_sync_hint": "按视频自带的字幕轨给下载的字幕对时间轴。只在证据充分时才改，否则保持原样。",
   "video_setting_subtitle_reset": "恢复默认",

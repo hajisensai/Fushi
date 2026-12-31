@@ -1402,6 +1402,7 @@ final Map<String, String> _released = <String, String>{
   '1/97': _fields96,
   '1/98': _fields96,
   '1/99': _fields99,
+  '1/100': _fields99,
   '1/101': _fields99,
 };
 

@@ -81,7 +81,7 @@ mixin _VideoEndpoints on _InterconnectSession
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}',
     );
     final int length = await file.length();
     final String baseName = file.path.split(RegExp(r'[/\\]')).last;
@@ -130,7 +130,7 @@ mixin _VideoEndpoints on _InterconnectSession
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/'
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/'
           '$kStreamVideoEntryPathSuffix',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -163,7 +163,7 @@ mixin _VideoEndpoints on _InterconnectSession
     await _ensureResolved();
     final _HostRequest req = _request(
       'DELETE',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404 || res.statusCode == 405) return false;
@@ -264,7 +264,7 @@ mixin _VideoEndpoints on _InterconnectSession
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/subtitle'
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/subtitle'
           '${episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : ''}',
     );
     final int length = await file.length();
@@ -482,7 +482,7 @@ mixin _VideoEndpoints on _InterconnectSession
     try {
       final _HostRequest req = _request(
         'POST',
-        '${t.base}/api/library/videos/${_encodeVideoId(id)}/streamrelease'
+        '${t.base}/api/library/videos/${LibraryItemAddress.videoPath(id)}/streamrelease'
             '?ticket=${Uri.encodeQueryComponent(t.ticket)}',
       );
       final _HostReply res = await _send(req);
@@ -684,7 +684,7 @@ mixin _VideoEndpoints on _InterconnectSession
     required MediaServerQualityPreset? preset,
   }) async {
     await _ensureResolved();
-    final String encodedId = _encodeVideoId(id);
+    final String encodedId = LibraryItemAddress.videoPath(id);
     final Map<String, String> params = <String, String>{
       if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
       if (preset != null) ...<String, String>{
@@ -737,7 +737,7 @@ mixin _VideoEndpoints on _InterconnectSession
     final String query = params.isEmpty ? '' : '?${params.join('&')}';
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/fingerprint$query',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/fingerprint$query',
     );
     final _HostReply res = await _send(req, timeout: _videoFingerprintTimeout);
     if (res.statusCode == 404 ||
@@ -787,7 +787,7 @@ mixin _VideoEndpoints on _InterconnectSession
       if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
     };
     final Uri uri = Uri.parse(
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/subtitle',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/subtitle',
     ).replace(queryParameters: query.isEmpty ? null : query);
     await downloadContentFile(
       fileId: uri.toString(),
@@ -811,7 +811,7 @@ mixin _VideoEndpoints on _InterconnectSession
     await _ensureResolved();
     final Uri uri =
         Uri.parse(
-          '$_apiBase/api/library/videos/${_encodeVideoId(id)}/subtitle',
+          '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/subtitle',
         ).replace(
           queryParameters: <String, String>{
             kVideoSidecarSubtitleQueryParam: fileName,
@@ -870,7 +870,7 @@ mixin _VideoEndpoints on _InterconnectSession
     await _ensureResolved();
     final Uri uri =
         Uri.parse(
-          '$_apiBase/api/library/videos/${_encodeVideoId(id)}/graphicsubtitle',
+          '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/graphicsubtitle',
         ).replace(
           queryParameters: <String, String>{
             'embeddedStreamIndex': '$embeddedStreamIndex',
@@ -938,7 +938,7 @@ mixin _VideoEndpoints on _InterconnectSession
       'bitrate': audioBitrate,
     };
     final Uri uri = Uri.parse(
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/clipaudio',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/clipaudio',
     ).replace(queryParameters: query);
     await downloadContentFile(
       fileId: uri.toString(),
@@ -1004,7 +1004,7 @@ mixin _VideoEndpoints on _InterconnectSession
       if (audioStreamCount != null) 'audioStreamCount': '$audioStreamCount',
     };
     final Uri uri = Uri.parse(
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/clipvideo',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/clipvideo',
     ).replace(queryParameters: query);
     await downloadContentFile(
       fileId: uri.toString(),
@@ -1155,7 +1155,7 @@ mixin _VideoEndpoints on _InterconnectSession
     }
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/videos/${_encodeVideoId(videoId)}/disc',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(videoId)}/disc',
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'GET /api/library/videos/$videoId/disc');
@@ -1272,7 +1272,7 @@ mixin _VideoEndpoints on _InterconnectSession
         : '';
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/position$query',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/position$query',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) {
@@ -1302,7 +1302,7 @@ mixin _VideoEndpoints on _InterconnectSession
         : '';
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/position$query',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/position$query',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(
