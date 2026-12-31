@@ -666,6 +666,17 @@ class EngineMusicLibraryHost {
     return _videoRowFile(row);
   }
 
+  /// MV 绑在哪首曲目上；没有这条为 null。
+  Future<String?> videoTrackUid(String videoId) async {
+    final int? id = int.tryParse(videoId);
+    if (id == null) return null;
+    final FushiDatabase db = _db;
+    final MusicVideoRow? row = await (db.select(
+      db.musicVideos,
+    )..where(($MusicVideosTable t) => t.id.equals(id))).getSingleOrNull();
+    return row?.trackUid;
+  }
+
   Future<File?> _videoRowFile(MusicVideoRow row) async {
     switch (row.kind) {
       case MusicVideoKind.local:

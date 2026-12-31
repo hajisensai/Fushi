@@ -1254,6 +1254,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'manga json file path',
   '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#_sourcePagesCache':
       'manga source file path',
+  '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._holds':
+      'paired peer identity (one playback hold per device)',
   '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._sessions':
       'secure-random music read ticket',
   '../packages/fushi_engine/lib/sync/remote_lookup_routes.dart#RemoteAudioTokenStore._tokens':
