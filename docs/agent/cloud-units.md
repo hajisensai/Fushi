@@ -10,7 +10,7 @@
 
 > 代码见 `tool/cloud_session/`、`fushi/tool/sched/sched_remote_cloud.dart` 和 `fushi/tool/cloud_handoff.dart`。`tool/claude_hooks/cloud_session.test.mjs` 使用本地 Git 信箱和临时目录覆盖安装、启动和换 shell。两种云端写代码环境仍需真机验证，尤其是 hook 加载、信箱写权限和拉起新机器。
 
-**Claude 和 Codex 会话共用开发机上的 CI 调度器。** 开发机照常配置机器池，并按[转交说明](#权限与干不了的事)设置 `sessionBox` 和计划任务。会话只需把 `FUSHI_CLOUD_BOX` 设为这个私有转交仓库的 GitHub 地址，确保能读写它。无需在会话中设置 `FUSHI_CODEX_BOX`、`FUSHI_CODEX_ENV`、触发令牌、机器数或本机登录凭据。开发机、会话的 seed 和 Fushi 检出都要包含共享模式代码。启动时发现工作检出太旧（没有 `sched_session_queue.dart`）就不切到共享模式，提示先合并 `develop`，这期间仍用会话自己配的池。会话里另开的旧检出只在会话机器上跑。
+**Claude 和 Codex 会话共用开发机上的 CI 调度器。** 开发机照常配置机器池，并按[转交说明](#权限与干不了的事)设置 `sessionBox` 和计划任务。会话只需把 `FUSHI_CLOUD_BOX` 设为这个私有转交仓库的 GitHub 地址，确保能读写它。无需在会话中设置 `FUSHI_CODEX_BOX`、`FUSHI_CODEX_ENV`、触发令牌、机器数或本机登录凭据。开发机、会话的 seed 和 Fushi 检出都要包含共享模式代码。启动时发现工作检出太旧（没有 `sched_session_queue.dart`）就不切到共享模式，提示先合并 `develop`，这期间仍用会话自己配的池。会话里另开的旧检出只在会话机器上跑。会话环境不设 `FUSHI_SCHED_SCOPE`：会话机器上用共用还是私有调度器，由每个检出的代码是不是已发布的决定，部署副本 `seed` 也算登记来源（[heavy-lease.md](heavy-lease.md) §3，BUG-6968）。改了调度器的分支自动用私有的，照样能用云机。
 
 - 已信任的 hook 仍把普通重活命令交给 `heavy.dart`。可外派的 Fushi 测试、分析、编译检查和原生作业经 `sched_session_queue.dart` 提交。每个请求用独立分支原子发布作业描述和去除本机密钥改动的源码树，不带 Git 历史。几分钟以内、会话机器此刻就能开跑的测试和分析先在会话机器上跑，不绕信箱。转交信箱会接收未提交源码和测试输出，禁止填任一 CI 信箱。
 - **与 CI 共用机器池，前提是转交信箱只有本人能写。** 两个信箱是分开的，机器不分：会话作业跑在替 CI 记绿的同一批云机器上，同一个系统用户，也共用机器上跨批次保留的东西（原生库、依赖缓存）。能写转交信箱的人就能在那些机器上执行代码，进而影响 CI 的结果，所以它和本仓的推送权限同等看待，不要给别人或别的自动化写权限。
