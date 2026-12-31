@@ -323,6 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
+  "reader_vert_corner_quotes": "Corner brackets for quotes",
   "reader_vert_kerning": "Karakter aralığı (dikey)",
   "reader_vert_text_orient": "Metin yönü",
   "reader_vertical": "Dikey",

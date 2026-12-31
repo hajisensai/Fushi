@@ -323,6 +323,7 @@
   "reader_typography_punctuation_normal": "Standard compression",
   "reader_typography_punctuation_style": "Punctuation width style",
   "reader_typography_punctuation_style_hint": "Control punctuation advance compression across CJK scripts.",
+  "reader_vert_corner_quotes": "弯引号显示为直角引号",
   "reader_vert_kerning": "直排字元緊排（字偶間距）",
   "reader_vert_text_orient": "文字方向",
   "reader_vertical": "直排",

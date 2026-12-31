@@ -221,6 +221,7 @@
   "settings_reading_spread_mode_hint": "จับคู่บทที่เป็นภาพประกอบเต็มหน้าที่อยู่ติดกันเป็นหน้าคู่ เช่น หน้าที่หันหน้าเข้าหากัน โหมดอัตโนมัติจะใช้คำแนะนำหน้าคู่ของหนังสือก่อน แล้วจึงจับคู่ตามขอบภาพ",
   "settings_reading_summary": "เลย์เอาต์ การพลิกหน้า และอินเทอร์เฟซโปรแกรมอ่าน",
   "settings_reading_text_justify_hint": "จัดแต่ละบรรทัดให้ชิดขอบหน้าทั้งสองด้าน",
+  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
   "settings_reading_vert_kerning_hint": "ลดช่องว่างระหว่างเครื่องหมายวรรคตอนกับคานะในข้อความแนวตั้ง",
   "settings_reading_vpal_hint": "ใช้ความกว้างแนวตั้งแบบสัดส่วนของฟอนต์ (OpenType vpal) เพื่อให้เครื่องหมายวรรคตอนชิดกันขึ้น",
   "settings_reset_to_default": "รีเซ็ตเป็นค่าเริ่มต้น",

@@ -221,6 +221,7 @@
   "settings_reading_spread_mode_hint": "Associer les chapitres d'illustrations pleine page adjacents en une double page, comme des pages en vis-à-vis. Automatique suit d'abord les indications de double page du livre, puis la correspondance des bords d'image.",
   "settings_reading_summary": "Mise en page, tourne-page et interface de lecture",
   "settings_reading_text_justify_hint": "Aligner chaque ligne sur les deux bords de la page.",
+  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
   "settings_reading_vert_kerning_hint": "Resserrer les espaces entre la ponctuation et les kana en texte vertical.",
   "settings_reading_vpal_hint": "Utiliser les chasses verticales proportionnelles de la police (OpenType vpal) pour une ponctuation plus serrée.",
   "settings_reset_to_default": "Rétablir la valeur par défaut",

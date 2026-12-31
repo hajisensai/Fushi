@@ -221,6 +221,7 @@
   "settings_reading_spread_mode_hint": "Объединять соседние главы с полностраничными иллюстрациями в один разворот, как смежные страницы. «Авто» следует подсказкам разворотов в книге, затем сопоставлению краёв изображений.",
   "settings_reading_summary": "Макет, перелистывание и интерфейс читалки",
   "settings_reading_text_justify_hint": "Выравнивать каждую строку по обоим краям страницы.",
+  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
   "settings_reading_vert_kerning_hint": "Сокращать промежутки между пунктуацией и каной в вертикальном тексте.",
   "settings_reading_vpal_hint": "Использовать пропорциональную вертикальную ширину шрифта (OpenType vpal) для более плотной пунктуации.",
   "settings_reset_to_default": "Сбросить по умолчанию",

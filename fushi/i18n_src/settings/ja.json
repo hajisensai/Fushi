@@ -221,6 +221,7 @@
   "settings_reading_spread_mode_hint": "見開きページのように、隣り合う全面挿絵の章を 1 つの見開きにまとめます。自動では本自体の見開き指定に従い、次に画像の端の一致で判断します。",
   "settings_reading_summary": "レイアウト、ページ送り、リーダーの画面",
   "settings_reading_text_justify_hint": "各行をページの両端に揃えます。",
+  "settings_reading_vert_corner_quotes_hint": "In vertical Chinese books, show curly quotes as 「」 (Traditional) or 『』 (Simplified). The book's text is not changed.",
   "settings_reading_vert_kerning_hint": "縦書きで句読点と仮名の間隔を詰めます。",
   "settings_reading_vpal_hint": "フォントのプロポーショナル縦幅（OpenType vpal）を使い、句読点を詰めて表示します。",
   "settings_reset_to_default": "デフォルトに戻す",

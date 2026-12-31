@@ -221,6 +221,7 @@
   "settings_reading_spread_mode_hint": "把相邻的整页插图章节配成一个跨页显示（如对开插图）；自动时先看书里的跨页标注，再比对图片边缘",
   "settings_reading_summary": "排版、翻页与阅读界面",
   "settings_reading_text_justify_hint": "让每行文字左右都对齐到页边",
+  "settings_reading_vert_corner_quotes_hint": "中文书竖排时，把弯引号显示为「」（繁体）或『』（简体），不改动书的内容",
   "settings_reading_vert_kerning_hint": "竖排时收紧标点与假名之间的空隙",
   "settings_reading_vpal_hint": "启用字体的竖排标点挤压特性（OpenType vpal），让句号、括号等间距更自然",
   "settings_reset_to_default": "恢复默认",

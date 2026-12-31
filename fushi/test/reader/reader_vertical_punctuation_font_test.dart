@@ -202,10 +202,7 @@ void main() {
         ],
         engine: const <String>['install', 'wheel_paged'],
       );
-      expect(
-        source,
-        contains('if (path == ReaderVerticalPunctuationFont.urlPath)'),
-      );
+      expect(source, contains('path == ReaderVerticalPunctuationFont.urlPath'));
       expect(source, contains('ReaderVerticalPunctuationFont.assetKey'));
     });
   });
