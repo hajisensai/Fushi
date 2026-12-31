@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T13:49:06Z",
+ "generatedAt": "2026-12-31T15:49:26Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f16dff00af1750d5096d56c71fa8c98d59a44611",
-  "seq": 41661
+  "sha": "9fdb1534681fea01ca00593912063569277bf104",
+  "seq": 41789
  },
  "builds": [
   {
@@ -204,10 +204,8 @@
    "unknown": false,
    "publishedAt": "2026-12-25T07:16:26Z",
    "testflight": false,
-   "baseSeq": 40245,
-   "prs": [
-    5839
-   ],
+   "baseSeq": null,
+   "prs": [],
    "direct": [],
    "truncated": false,
    "platforms": {
@@ -215,24 +213,56 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+     "state": "none"
     },
     "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+     "state": "none"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+     "state": "none"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "f16dff00af1750d5096d56c71fa8c98d59a44611",
-  "headSeq": 41661,
+  "headSha": "9fdb1534681fea01ca00593912063569277bf104",
+  "headSeq": 41789,
   "prs": [
+   6180,
+   6186,
+   6185,
+   6183,
+   6182,
+   6181,
+   6184,
+   6179,
+   6178,
+   6177,
+   6176,
+   6166,
+   6173,
+   6175,
+   6174,
+   6172,
+   6171,
+   6170,
+   6169,
+   6168,
+   6160,
+   6155,
+   6167,
+   6165,
+   6164,
+   6159,
+   6163,
+   6161,
+   6158,
+   6156,
+   6153,
+   6154,
+   6151,
+   6152,
+   6150,
    6148,
    6149,
    6147,
@@ -351,6 +381,22 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "9fdb1534681fea01ca00593912063569277bf104",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 894d03958 [skip ci]"
+   },
+   {
+    "sha": "db100e1854cbbc8cb8f8ec787d87d7e29ce0d2dd",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 6160c73da [skip ci]"
+   },
+   {
+    "sha": "1c1383f723e942c9bda78a27a191b75ac49c86ec",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 42a7ab5f8 [skip ci]"
+   },
+   {
+    "sha": "62ee6481fa5ee008383ef1fde99831a81d2efdcb",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 8eaae5d4a [skip ci]"
+   },
    {
     "sha": "f16dff00af1750d5096d56c71fa8c98d59a44611",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on f487618be [skip ci]"
@@ -479,20 +525,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52974427502"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946470"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52974427571"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946541"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52974427571"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946541"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52974427571"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52991946541"
    }
   }
  },
@@ -513,15 +559,6 @@
    "mergedAt": "2026-12-25T08:47:54Z",
    "additions": 6888,
    "deletions": 719,
-   "labels": []
-  },
-  "5839": {
-   "number": 5839,
-   "title": "启用更新清单签名：内置主备公钥",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-25T06:16:45Z",
-   "additions": 9,
-   "deletions": 4,
    "labels": []
   },
   "5840": {
@@ -1675,6 +1712,321 @@
    "author": "hajisensai",
    "mergedAt": "2026-12-31T13:35:58Z",
    "additions": 8,
+   "deletions": 4,
+   "labels": []
+  },
+  "6150": {
+   "number": 6150,
+   "title": "feat(video): 逐帧招牌字合并成一条",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T13:53:14Z",
+   "additions": 388,
+   "deletions": 33,
+   "labels": []
+  },
+  "6151": {
+   "number": 6151,
+   "title": "fix(torrent): 反吸血状态按种子分开记，不再误封同时下两个种子的用户",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T13:56:21Z",
+   "additions": 361,
+   "deletions": 169,
+   "labels": []
+  },
+  "6152": {
+   "number": 6152,
+   "title": "ci: 快门的受影响测试分片可由自己的机器代跑",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T13:56:05Z",
+   "additions": 921,
+   "deletions": 51,
+   "labels": []
+  },
+  "6153": {
+   "number": 6153,
+   "title": "feat(galgame): 台词浮窗平时可变淡或隐藏，鼠标移上去再显示",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:03:05Z",
+   "additions": 516,
+   "deletions": 6,
+   "labels": []
+  },
+  "6154": {
+   "number": 6154,
+   "title": "style: 按包的语言版本排好两个同步文件",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:01:59Z",
+   "additions": 28,
+   "deletions": 29,
+   "labels": []
+  },
+  "6155": {
+   "number": 6155,
+   "title": "fix(gamepad): Linux 不再把虚拟机数位板等绝对坐标指针当手柄（BUG-7016）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:48:49Z",
+   "additions": 145,
+   "deletions": 2,
+   "labels": []
+  },
+  "6156": {
+   "number": 6156,
+   "title": "补登记命令行导入歌单的操作声明",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:12:36Z",
+   "additions": 3,
+   "deletions": 0,
+   "labels": []
+  },
+  "6158": {
+   "number": 6158,
+   "title": "调度器换代时没开跑的作业跟着走；同读一份信箱不再互相挤掉（代数 104）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:22:13Z",
+   "additions": 751,
+   "deletions": 108,
+   "labels": []
+  },
+  "6159": {
+   "number": 6159,
+   "title": "ci: package-tests 与 browser-extension 也由自己的机器代跑，三个 job 共用一份实现",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:32:08Z",
+   "additions": 1336,
+   "deletions": 591,
+   "labels": []
+  },
+  "6160": {
+   "number": 6160,
+   "title": "BT：订阅共享 IP 名单，不给名单里的地址上传",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:49:27Z",
+   "additions": 946,
+   "deletions": 48,
+   "labels": []
+  },
+  "6161": {
+   "number": 6161,
+   "title": "release: 发包全量认自己机器签过名的单测分片（没有公钥时等于没开）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:28:27Z",
+   "additions": 887,
+   "deletions": 12,
+   "labels": []
+  },
+  "6163": {
+   "number": 6163,
+   "title": "native_crates_test 不再继承调度器的编译槽变量",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:31:44Z",
+   "additions": 5,
+   "deletions": 2,
+   "labels": []
+  },
+  "6164": {
+   "number": 6164,
+   "title": "修 develop 上两条上锁守卫红，补上守卫查出的四处漏遮",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:36:05Z",
+   "additions": 958,
+   "deletions": 77,
+   "labels": []
+  },
+  "6165": {
+   "number": 6165,
+   "title": "查词弹窗：高级制卡按钮不再因未定义的函数让整条渲染失败",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:43:21Z",
+   "additions": 10,
+   "deletions": 10,
+   "labels": []
+  },
+  "6166": {
+   "number": 6166,
+   "title": "音乐：视频来源里发现 CD / OST 时先问再收进音乐库",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:03:58Z",
+   "additions": 1533,
+   "deletions": 18,
+   "labels": []
+  },
+  "6167": {
+   "number": 6167,
+   "title": "台词浮窗「平时收起」设置改经 SettingsContext.prefs 读写",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:47:03Z",
+   "additions": 2,
+   "deletions": 2,
+   "labels": []
+  },
+  "6168": {
+   "number": 6168,
+   "title": "音乐：「选择歌词来源」里能从文件选，换下来的那份可换回",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:50:32Z",
+   "additions": 492,
+   "deletions": 98,
+   "labels": []
+  },
+  "6169": {
+   "number": 6169,
+   "title": "音乐：已有时间轴的歌词也能按音频重新对时",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:50:36Z",
+   "additions": 956,
+   "deletions": 276,
+   "labels": []
+  },
+  "6170": {
+   "number": 6170,
+   "title": "feat(ai): AI 助手能查找、修改、删除已有的 Anki 卡片",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:51:00Z",
+   "additions": 1662,
+   "deletions": 142,
+   "labels": []
+  },
+  "6171": {
+   "number": 6171,
+   "title": "有声书增量更新：沿用的文件先落盘；JS 测试必须有 Dart 测试启动",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:53:08Z",
+   "additions": 54,
+   "deletions": 3,
+   "labels": []
+  },
+  "6172": {
+   "number": 6172,
+   "title": "feat(anki): 语音识别生成的字幕制卡时可自动加标签",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T14:53:12Z",
+   "additions": 975,
+   "deletions": 30,
+   "labels": []
+  },
+  "6173": {
+   "number": 6173,
+   "title": "字幕书可在本机转录字幕，并能追加后面的音频",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:03:45Z",
+   "additions": 1065,
+   "deletions": 73,
+   "labels": []
+  },
+  "6174": {
+   "number": 6174,
+   "title": "feat(fushi-server): 服务端给单词发音，本地音频库与在线来源都能用",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:02:39Z",
+   "additions": 3644,
+   "deletions": 1900,
+   "labels": []
+  },
+  "6175": {
+   "number": 6175,
+   "title": "字幕：认识别来源时边读边算，不把整份文件读进内存",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:03:29Z",
+   "additions": 38,
+   "deletions": 11,
+   "labels": []
+  },
+  "6176": {
+   "number": 6176,
+   "title": "fix: 备份先传后删、复习冲突命令可撤销、统计未翻译、统一叫「主机」",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:05:32Z",
+   "additions": 1379,
+   "deletions": 733,
+   "labels": []
+  },
+  "6177": {
+   "number": 6177,
+   "title": "测试：三份源码守卫的旧红，改用语法树取声明与实参",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:06:24Z",
+   "additions": 45,
+   "deletions": 28,
+   "labels": []
+  },
+  "6178": {
+   "number": 6178,
+   "title": "没对上正文的有声书字幕也能记说话人",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:20:03Z",
+   "additions": 1058,
+   "deletions": 26,
+   "labels": []
+  },
+  "6179": {
+   "number": 6179,
+   "title": "feat(fushi-server): 把卡直接发到用户自己电脑上的 Anki",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:20:14Z",
+   "additions": 1219,
+   "deletions": 232,
+   "labels": []
+  },
+  "6180": {
+   "number": 6180,
+   "title": "云端会话和开发机的调度器合用一个云机池（BUG-7018）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:36:34Z",
+   "additions": 663,
+   "deletions": 209,
+   "labels": []
+  },
+  "6181": {
+   "number": 6181,
+   "title": "互联音乐：解锁到期后把正在听的合集播完",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:21:49Z",
+   "additions": 1136,
+   "deletions": 57,
+   "labels": []
+  },
+  "6182": {
+   "number": 6182,
+   "title": "互联音乐：我的设备可临时借用主机上锁的音乐插件",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:25:22Z",
+   "additions": 2404,
+   "deletions": 162,
+   "labels": []
+  },
+  "6183": {
+   "number": 6183,
+   "title": "互联音乐：盘面图与「光盘」页接上另一台设备",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:25:26Z",
+   "additions": 3968,
+   "deletions": 787,
+   "labels": []
+  },
+  "6184": {
+   "number": 6184,
+   "title": "会话作业边跑边交回：排队位置、等待原因和跑完的批次都看得到（代数 105）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:20:37Z",
+   "additions": 561,
+   "deletions": 68,
+   "labels": []
+  },
+  "6185": {
+   "number": 6185,
+   "title": "音乐：补一条进程内表登记，去掉隐私守卫的过时豁免",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:25:30Z",
+   "additions": 2,
+   "deletions": 3,
+   "labels": []
+  },
+  "6186": {
+   "number": 6186,
+   "title": "调度器：直接排队的快门分片也派给自己的机器（代数 106）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T15:28:36Z",
+   "additions": 69,
    "deletions": 4,
    "labels": []
   }
