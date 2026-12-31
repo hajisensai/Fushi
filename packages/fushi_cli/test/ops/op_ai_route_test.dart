@@ -572,7 +572,7 @@ void main() {
           )
           ..bindAiRouteHost(host);
 
-    test('aiRouteScope=all 不盖过单独定过的', () async {
+    test('aiRouteScope=all 这一次也管单独定过的，存下的单独决定不改', () async {
       host.features['f'] = AiRoute.api;
       await call(
         two(second: OpAiRole.assist),
@@ -582,9 +582,10 @@ void main() {
         },
       );
       expect(seen.single, <String, AiRoute>{
-        'f': AiRoute.api,
+        'f': AiRoute.agent,
         'g': AiRoute.agent,
       });
+      expect(host.features['f'], AiRoute.api);
     });
 
     test('主要工作已定外部 AI、另一项没定：直接说交给外部 AI，不先问', () async {
