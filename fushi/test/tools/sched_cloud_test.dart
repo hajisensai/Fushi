@@ -517,6 +517,74 @@ void main() {
       expect((await inbox())?.stay, kCloudStay);
     });
 
+    // 2026-12-31: the scheduler that was being replaced and the new one read
+    // the same word in the same second.
+    test('一份信箱仓库几个调度器同时取：谁都取得到，不留下只供一次的 ref（BUG-7016）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final List<CloudBox> both = <CloudBox>[
+        for (int i = 0; i < 4; i++) end('pc'),
+      ];
+      for (int beat = 0; beat < 8; beat++) {
+        await cloud.publish(out, <String, String>{
+          'beat': await cloud.store('$beat'),
+        });
+        final List<String> read = await Future.wait(<Future<String>>[
+          for (final CloudBox b in both)
+            b.fetch(out).then((Map<String, String> f) => b.read(f['beat']!)),
+        ]);
+        expect(read, everyElement('$beat'));
+      }
+      final String refs = gitAt(<String>[
+        'for-each-ref',
+        '--format=%(refname)',
+      ], at: '${tmp.path}/pc.git');
+      expect(refs, 'refs/cloud/$out');
+      // One of a process that ended in the middle goes with the next to start.
+      gitAt(<String>[
+        'update-ref',
+        'refs/cloud-take/1/2-3',
+        'refs/cloud/$out',
+      ], at: '${tmp.path}/pc.git');
+      await end('pc').fetch(out);
+      expect(
+        gitAt(<String>[
+          'for-each-ref',
+          'refs/cloud-take',
+        ], at: '${tmp.path}/pc.git'),
+        isEmpty,
+      );
+    });
+
+    test('它又说了话、只是本机读不出来：机器还在，进行中的步骤不断（BUG-7016）', () async {
+      final CloudBox cloud = end('cloud');
+      await say(cloud, machine());
+      final CloudLink l = link();
+      final CloudSchedRemote node = over(l, _Machine());
+      expect((await node.probe()).reachable, isTrue);
+      final Future<({int code, String err, String out})> step = call(l, 'true');
+      // No git can write a ref under a file of that name.
+      final Directory refs = Directory('${tmp.path}/pc.git/refs/cloud-take');
+      if (refs.existsSync()) refs.deleteSync(recursive: true);
+      File(refs.path).writeAsStringSync('');
+      await say(cloud, machine());
+      await expectLater(l.look(), throwsA(isA<CloudUnread>()));
+      expect((await node.probe()).reachable, isTrue);
+      File(refs.path).deleteSync();
+      bool over_ = false;
+      unawaited(step.whenComplete(() => over_ = true));
+      await l.look();
+      expect(over_, isFalse);
+      // The mailbox itself does not answer: nothing is known of it.
+      Directory(mailbox()).renameSync('${tmp.path}/away.git');
+      expect(
+        (await node.probe()).why,
+        startsWith('the mailbox: git ls-remote failed'),
+      );
+      await l.close();
+      expect((await step).code, 255);
+    });
+
     test('按它自己说的该走了：给活之前先看一眼（BUG-6491）', () async {
       await say(end('cloud'), machine(leavesIn: Duration.zero));
       final CloudLink l = link();
