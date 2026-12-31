@@ -919,6 +919,18 @@ void main() {
       expect(undone.status, OpUndoStatus.done);
       expect(await listed(), <String>[gone]);
 
+      // 恢复之后又被删掉：撤销那次恢复不动后来的删除。
+      final OpInvocation again = await run('restore', <String, Object?>{
+        'notes': <String>[gone],
+      });
+      await env.ja.deleteNote(gone);
+      final int? deletedAt = (await env.ja.note(gone))!.deletedAt;
+      final OpUndoOutcome late = await catalogOf(
+        env.host,
+      )['server.srs.trash.restore']!.undo!.revert(roundTrip(again.undo!));
+      expect(late.status, OpUndoStatus.superseded);
+      expect((await env.ja.note(gone))!.deletedAt, deletedAt);
+
       await expectLater(
         run('restore', const <String, Object?>{}),
         throwsA(isA<CtlFailure>()),
