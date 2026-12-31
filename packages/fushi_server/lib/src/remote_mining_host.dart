@@ -375,19 +375,19 @@ class ServerRemoteMiningService
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
-    bool originalSentenceAudioMissed = false,
+    AnkiMiningContext? context,
   }) async => (await mineEntryTo(
     fields: fields,
     sentence: sentence,
-    originalSentenceAudioMissed: originalSentenceAudioMissed,
+    context: context,
   )).result;
 
   @override
   Future<RemoteMineLanding> mineEntryTo({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
     RemoteMiningTarget? target,
-    bool originalSentenceAudioMissed = false,
   }) async {
     // 弹窗把外字登记进 fields.dictionaryMedia 并渲染成占位 <img>；先把字节落缓存，
     // 渲染时才替换得上（与 app 的 BUG-2190 同一步骤）。
@@ -395,10 +395,7 @@ class ServerRemoteMiningService
     return _mineTo(
       target,
       jsonEncode(fields),
-      AnkiMiningContext(
-        sentence: sentence,
-        originalSentenceAudioMissed: originalSentenceAudioMissed,
-      ),
+      context ?? AnkiMiningContext(sentence: sentence),
       'ServerMining.mineEntry',
     );
   }

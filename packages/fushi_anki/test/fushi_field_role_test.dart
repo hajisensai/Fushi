@@ -184,6 +184,8 @@ void main() {
       '{phonetic-transcriptions}',
       '{document-title}',
       '{source-link}',
+      '{url}',
+      '{url-plain}',
       '{clip-timestamp}',
       '{subtitle-timings}',
       '{card-image}',

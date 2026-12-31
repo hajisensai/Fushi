@@ -61,7 +61,7 @@ void main() {
       for (final String l in runLines) {
         expect(l, isNot(contains(r'${{')), reason: l);
       }
-      // env 里只许出现这三项表达式，不许出现任何 github.event.*。
+      // 只许出现下面这几项表达式。
       final List<String> exprs = RegExp(
         r'\$\{\{[^}]*\}\}',
       ).allMatches(code).map((RegExpMatch m) => m.group(0)!).toList();
@@ -72,6 +72,10 @@ void main() {
         r'${{ github.token }}',
         r'${{ secrets.FEEDBACK_CI_TOKEN }}',
         r'${{ vars.FEEDBACK_API_BASE }}',
+        // 只是提交 SHA（范围起点）与分组键，不是外部文本。
+        r'${{ github.event.before }}',
+        r'${{ steps.range.outputs.base }}',
+        r"${{ github.ref == 'refs/heads/develop' && github.ref || github.run_id }}",
       });
     });
 
@@ -81,14 +85,22 @@ void main() {
         isNot(contains('ref:')),
         reason: '只检出触发分支上的脚本，不给 checkout 指别的 ref',
       );
-      expect(code, contains('sparse-checkout: tool/feedback_link.mjs'));
+      expect(
+        code,
+        contains(
+          'sparse-checkout: |\n'
+          '            tool/feedback_link.mjs\n'
+          '            tool/push_range_base.py\n'
+          '          sparse-checkout-cone-mode: false',
+        ),
+      );
       expect(code, contains('sparse-checkout-cone-mode: false'));
       expect(code, contains('persist-credentials: false'));
       expect(code, contains('run: node tool/feedback_link.mjs'));
       expect(File('../tool/feedback_link.mjs').existsSync(), isTrue);
     });
 
-    test('权限最小：contents: read + pull-requests: read', () {
+    test('权限最小：contents / pull-requests / actions 都只读', () {
       final RegExp perm = RegExp(
         r'^\s*([a-z-]+):\s*(read|write|none)\s*$',
         multiLine: true,
@@ -97,7 +109,11 @@ void main() {
           .allMatches(code)
           .map((RegExpMatch m) => '${m.group(1)}: ${m.group(2)}')
           .toList();
-      expect(grants, <String>['contents: read', 'pull-requests: read']);
+      expect(grants, <String>[
+        'contents: read',
+        'pull-requests: read',
+        'actions: read',
+      ]);
     });
 
     test('secret、接口根与 GITHUB_TOKEN 经 env 传入', () {

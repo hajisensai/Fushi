@@ -20,8 +20,10 @@ name: Cleanup PR caches
 # develop and was not synced by agents, and main's copy only knew `pull_request`:
 # from then on the job never ran for anyone.
 # Merged PRs of any origin are now cleaned on the develop push instead
-# (merged-pr-cleanup.yml; merging IS a push, which runs develop's own file with a
+# (supersede-develop-releases.yml; merging IS a push, which runs develop's own file with a
 # writable token). This workflow keeps same-repo PRs closed without merging.
+# The runs themselves are mostly gone by now: the PR workflows listen to `closed`
+# and cancel by concurrency group (docs/agent/ci.md).
 on:
   pull_request:
     types: [closed]
@@ -36,8 +38,9 @@ concurrency:
 
 jobs:
   cleanup:
+    # Merged PRs are taken by the push they are (see above), so they need no runner here.
     # A fork PR's token here is read-only: every cancel / delete would 403.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

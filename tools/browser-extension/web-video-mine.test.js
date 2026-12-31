@@ -17,6 +17,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8');
+// 标题 / 隐身窗口的判据在这里，与 manifest 的 content_scripts 同处一个 realm。
+const ADAPTERS = fs.readFileSync(path.join(__dirname, 'subtitle-adapters.js'), 'utf8');
 
 // 装一个受控的 content-script 世界：bridge-shim 依赖的每个外部符号都可注入或缺席
 // （缺席时它必须靠 `typeof x === 'function'` 安全跳过，不能抛）。
@@ -27,6 +29,8 @@ function load({
   enqueueResult = { ok: true, count: 1 },
   title = 'テスト動画_哔哩哔哩_bilibili',
   mineResult = { ok: true, data: { result: 'success' } },
+  incognito = false,
+  top = undefined,         // window.top（子 frame 的所在页面）
   // subtitle-providers.js 导出的裁切窗边距原语（manifest 同隔离世界，恒在场）。
   // 传 null 模拟「老宿主没有这个函数」，验证降级不抛。
   clipWindowWithMargin = (startV, endV) => ({
@@ -62,11 +66,12 @@ function load({
   const ctx = { window: windowObj, chrome, document: { title } };
   if (frame !== undefined) ctx.fushiCaptureCurrentFrame = () => frame;
   if (clipWindowWithMargin) ctx.fushiClipWindowWithMargin = clipWindowWithMargin;
-  if (netflixCueText !== undefined) {
-    ctx.extractNetflixCueText = () => netflixCueText;
-    ctx.netflixSubtitleContainer = () => ({});
-  }
+  if (incognito) chrome.extension = { inIncognitoContext: true };
+  if (top) windowObj.top = top;
   vm.createContext(ctx);
+  vm.runInContext(ADAPTERS, ctx);
+  ctx.extractNetflixCueText = netflixCueText === undefined ? undefined : () => netflixCueText;
+  ctx.netflixSubtitleContainer = netflixCueText === undefined ? undefined : () => ({});
   // manifest 里与 bridge-shim 同一个 content script 世界的真实模块。
   for (const f of ['connection-diagnostics.js', 'mine-outcome.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f });
@@ -274,6 +279,20 @@ test('普通网页带一个无关 <video>：解码帧与页面标题照发（现
   // ⑥ 没有可裁源身份：clip 为 null，服务端不会去解析任何流。
   assert.strictEqual('clipSourceKind' in sent[0], false);
   assert.strictEqual('clipSourceId' in sent[0], false);
+});
+
+test('隐身窗口：页面标题（含所在页面的）和网址都不随制卡请求发出', async () => {
+  for (const title of ['秘密の記事', '']) {
+    const { call, sent } = load({
+      mineContext: { ...bilibiliContext(), sourceUrl: '' }, title, incognito: true,
+      top: { document: { title: '秘密の記事' }, location: { href: 'https://secret.example/' } },
+    });
+    assert.strictEqual(await call('mineEntry', FIELDS), true);
+    assert.strictEqual('documentTitle' in sent[0], false);
+    assert.strictEqual('sourceUrl' in sent[0], false);
+    assert.strictEqual(sent[0].privateSource, true);
+    assert.ok(!JSON.stringify(sent).includes('秘密の記事'));
+  }
 });
 
 test('依赖缺席（老宿主没有 fushiMineContext / 取帧模块）也不抛，退回纯文本卡', async () => {
