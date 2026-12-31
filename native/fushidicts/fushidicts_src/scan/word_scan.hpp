@@ -19,7 +19,13 @@ std::vector<std::string> scan_candidates(const std::string& text, std::size_t sc
 // 这类字母之间」的同一判据。
 bool is_space_delimited_letter(char32_t c);
 
-// 词内字符：空格分词类字母，外加软连字符 U+00AD 与零宽连接/非连接符 U+200C/U+200D
-// （天城文合字与半形控制，如 क्‍ष / र्‍य / श्रीमान्‌）。语料词元化（tokenize.hpp 的
-// tokenize_corpus）也用它决定未命中时整词跳过，而不是从词中间起查。
-bool is_word_internal(char32_t c);
+// 天城文码点（含吠陀扩展与天城文扩展区的标点 / 数字）与其中的字母 / 元音附标。
+bool is_devanagari_cp(char32_t c);
+bool is_devanagari_letter(char32_t c);
+
+// [c] 是否词内字符：空格分词类字母、软连字符 U+00AD，以及紧邻天城文字母的零宽连接/
+// 非连接符 U+200C/U+200D（合字与半形控制，如 क्‍ष / र्‍य / श्रीमान्‌）。其他文字里的 U+200C/U+200D
+// 不算（波斯语半空格 کتاب‌ها 必须能在那里切出词干），所以要看两侧的码点 [before] / [after]
+// （没有时传 0）。语料词元化（tokenize.hpp 的 tokenize_corpus）也用它决定未命中时整词跳过，
+// 而不是从词中间起查。
+bool is_word_internal(char32_t before, char32_t c, char32_t after);

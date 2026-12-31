@@ -239,6 +239,7 @@ std::string build_simple_hi_dict(const std::string& base_dir) {
       {"कम्पनी", "company (half-nasal)"},
       {"जरूरत", "need (no nukta)"},
       {"किताब", "book"},
+      {"کتاب", "book (Persian)"},  // 波斯语 ZWNJ 旧行为（C 段）
       {"गाँव", "village (chandrabindu)"},
       {"आँख", "eye (chandrabindu)"},
       {"हँसना", "to laugh (chandrabindu)"},
@@ -572,6 +573,20 @@ int main(int argc, char** argv) {
           got += "[" + std::to_string(t.start) + "+" + std::to_string(t.length) + " " + t.lemma + "] ";
         }
         fail("C-tokenize-known-zwj-zwnj-nukta: got " + got);
+      }
+    }
+    // 3. ZWNJ 只在紧邻天城文字母时算词内：波斯语半空格后面的词缀不挡住词干，未知波斯语词
+    //    也只跳到半空格为止。
+    {
+      const std::string fa_word = "کتاب\xE2\x80\x8C" "ها";
+      expect_hit_matched(lk, fa_word, "کتاب", "کتاب", "C-fa-zwnj-stem-lookup");
+      const auto known = tokenize_corpus(lk, fa_word, 32, nullptr);
+      if (known.size() != 1 || known[0].lemma != "کتاب" || known[0].start != 0 || known[0].length != 4) {
+        fail("C-tokenize-fa-zwnj-stem: unexpected token count=" + std::to_string(known.size()));
+      }
+      const auto after = tokenize_corpus(lk, "زز\xE2\x80\x8C" "کتاب", 32, nullptr);
+      if (after.size() != 1 || after[0].lemma != "کتاب" || after[0].start != 3 || after[0].length != 4) {
+        fail("C-tokenize-fa-zwnj-after-unknown: unexpected token count=" + std::to_string(after.size()));
       }
     }
   }

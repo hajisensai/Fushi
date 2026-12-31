@@ -951,12 +951,6 @@ constexpr char32_t kDevanagariVisarga = 0x0903;       // ः
 constexpr char32_t kDevanagariNukta = 0x093C;         // ़
 constexpr char32_t kDevanagariVirama = 0x094D;        // ्
 
-bool is_devanagari_cp(char32_t c) {
-  return (c >= 0x0900 && c <= 0x097F) || (c >= 0x1CD0 && c <= 0x1CFF) || (c >= 0xA8E0 && c <= 0xA8FF);
-}
-
-bool is_devanagari_letter(char32_t c) { return is_devanagari_cp(c) && is_space_delimited_letter(c); }
-
 bool has_devanagari(std::u32string_view text) { return std::ranges::any_of(text, is_devanagari_cp); }
 
 // 1. 剥离天城文里的零宽非连接/连接符（U+200C / U+200D，如 क्‍ष / र्‍य / श्रीमान्‌ / हिन्‌दी）。
