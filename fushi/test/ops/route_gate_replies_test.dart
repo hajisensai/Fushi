@@ -202,6 +202,15 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 远端书库列书（`RemoteBookOps`）：「书架」「同步与互联」两道模块门。download 必带 `id`，
   // 本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/peers/books': _Change.newRoute,
+  // 有声书字幕的说话人（`TtsStudioOps`，#6178 合入时漏登记）：「书架」模块门。改要 `cues`，
+  // 本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/tts/studio/books/:key/cast/cues': _Change.newRoute,
+  // RSS 聚合服务（拍板台 II3mihiKHT，`WebFeedsOps`）：「浏览器」模块门；除看状态外都会写本机的
+  // 缓存或队列，另看只读。mark / sign-in 的必填参数本用例不带，三种状态都回同一个 400。
+  'GET /api/admin/web/feeds-account': _Change.newRoute,
+  'GET /api/admin/web/feeds-account/articles': _Change.newWriteRoute,
+  'POST /api/admin/web/feeds-account/sync': _Change.newWriteRoute,
+  'DELETE /api/admin/web/feeds-account': _Change.newWriteRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
