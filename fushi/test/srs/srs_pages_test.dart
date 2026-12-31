@@ -2327,6 +2327,284 @@ void main() {
     });
   });
 
+  // 今天剩余那张卡（Fushi 外观）没有剩余张数时的几种状态。牌组计数与统计直接给定，库是真的（进复习页要用）。
+  group('复习首页今天卡：没有剩余张数时', () {
+    SrsDeckSummary counted(
+      SrsDeckSummary d, {
+      int reviewCount = 0,
+      bool rwkvPending = false,
+      bool rwkvScheduled = false,
+    }) => SrsDeckSummary(
+      deck: d.deck,
+      fullName: d.fullName,
+      depth: d.depth,
+      parentId: d.parentId,
+      newCount: 0,
+      learnCount: 0,
+      reviewCount: reviewCount,
+      newBudget: d.newBudget,
+      totalCards: d.totalCards,
+      rwkvPending: rwkvPending,
+      rwkvScheduled: rwkvScheduled,
+    );
+    Future<(SrsDbStore, SrsDeckSummary)> library(WidgetTester tester) async {
+      final SrsDbStore store = await _openStore(tester);
+      await _addLapis(tester, store, '食べる');
+      final List<SrsDeckSummary> decks = (await tester.runAsync(
+        store.deckSummaries,
+      ))!;
+      return (
+        store,
+        decks.singleWhere(
+          (SrsDeckSummary d) => d.deck.id == store.defaultDeckId,
+        ),
+      );
+    }
+
+    SrsHomeStats statsWith(
+      List<int> forecast, {
+      SrsRwkvNow? rwkvNow,
+      bool hasDueDateCards = true,
+    }) => SrsHomeStats(
+      doneToday: 8,
+      averageMsPerCard: 5000,
+      streak: 1,
+      today: 20000,
+      countsByDay: const <int, int>{20000: 8},
+      forecast: forecast,
+      rwkvNow: rwkvNow,
+      hasDueDateCards: hasDueDateCards,
+    );
+    final Finder today = find.byKey(const ValueKey<String>('srs-home-today'));
+    Finder inToday(Finder what) => find.descendant(of: today, matching: what);
+    final Finder start = inToday(
+      find.byKey(const ValueKey<String>('srs-home-start')),
+    );
+
+    testWidgets('全部完成：只有明天的到期变了，今天卡的「明天 N」跟着变，且没有「开始复习」', (
+      WidgetTester tester,
+    ) async {
+      final (SrsDbStore store, SrsDeckSummary root) = await library(tester);
+      final StateProvider<SrsHomeStats> stats = StateProvider<SrsHomeStats>(
+        (Ref ref) => statsWith(const <int>[0, 20, 0, 0, 0, 0, 0]),
+      );
+      await _pumpPage(
+        tester,
+        store: store,
+        apple: false,
+        page: const SrsDeckListPage(),
+        overrides: <Override>[
+          srsDeckListProvider.overrideWith(
+            (Ref ref) async => SrsDeckListData(
+              store: store,
+              decks: <SrsDeckSummary>[counted(root)],
+            ),
+          ),
+          srsHomeStatsProvider.overrideWith(
+            (Ref ref) async => ref.watch(stats),
+          ),
+        ],
+      );
+      expect(inToday(find.text(t.srs_home_all_done)), findsOneWidget);
+      expect(start, findsNothing);
+      Finder tomorrow(int n) =>
+          inToday(find.textContaining(t.srs_home_forecast_tomorrow(n: n)));
+      expect(tomorrow(20), findsOneWidget);
+
+      ProviderScope.containerOf(
+        tester.element(today),
+      ).read(stats.notifier).state = statsWith(const <int>[
+        0,
+        50,
+        0,
+        0,
+        0,
+        0,
+        0,
+      ]);
+      await _settle(tester);
+      expect(tomorrow(50), findsOneWidget);
+      expect(tomorrow(20), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+
+    testWidgets('纯 RWKV 的库全部完成：没有到期日预测，不写「明天 0」', (WidgetTester tester) async {
+      final (SrsDbStore store, SrsDeckSummary root) = await library(tester);
+      await _pumpPage(
+        tester,
+        store: store,
+        apple: false,
+        page: const SrsDeckListPage(),
+        overrides: <Override>[
+          srsDeckListProvider.overrideWith(
+            (Ref ref) async => SrsDeckListData(
+              store: store,
+              decks: <SrsDeckSummary>[counted(root, rwkvScheduled: true)],
+            ),
+          ),
+          srsHomeStatsProvider.overrideWith(
+            (Ref ref) async => statsWith(
+              const <int>[0, 0, 0, 0, 0, 0, 0],
+              hasDueDateCards: false,
+              rwkvNow: SrsRwkvNow(
+                total: 10,
+                due: 0,
+                near: 3,
+                dailyAverage: 1,
+                ahead: const <int>[1, 4, 6],
+                recallBins: List<int>.filled(20, 0)..[19] = 10,
+              ),
+            ),
+          ),
+        ],
+      );
+      expect(
+        inToday(find.text(t.srs_review_above_target_title)),
+        findsOneWidget,
+      );
+      expect(
+        inToday(find.textContaining(t.srs_home_done_count(n: 8))),
+        findsOneWidget,
+      );
+      expect(
+        inToday(find.textContaining(t.srs_home_forecast_tomorrow(n: 0))),
+        findsNothing,
+        reason: 'RWKV 排队的卡没有到期日，预测里的 0 不代表明天没有卡',
+      );
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+
+    for (final double width in <double>[1280, 412]) {
+      testWidgets('等 RWKV 准备（${width.round()} 宽）：「准备中」旁边仍有「开始复习」，点了进复习页', (
+        WidgetTester tester,
+      ) async {
+        final (SrsDbStore store, SrsDeckSummary root) = await library(tester);
+        await _pumpPage(
+          tester,
+          store: store,
+          apple: false,
+          page: const SrsDeckListPage(),
+          size: Size(width, 915),
+          overrides: <Override>[
+            srsDeckListProvider.overrideWith(
+              (Ref ref) async => SrsDeckListData(
+                store: store,
+                decks: <SrsDeckSummary>[
+                  counted(root, rwkvPending: true, rwkvScheduled: true),
+                ],
+              ),
+            ),
+          ],
+        );
+        expect(inToday(find.text(t.srs_home_meta_pending)), findsOneWidget);
+        expect(start, findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(start);
+        await _settle(tester);
+        expect(
+          tester.widget<SrsReviewPage>(find.byType(SrsReviewPage)).deckId,
+          store.defaultDeckId,
+        );
+        await _unmount(tester);
+      });
+
+      testWidgets('有剩余张数（${width.round()} 宽，系统字号 1.5 倍）：大数字、单位与按钮不溢出', (
+        WidgetTester tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final (SrsDbStore store, SrsDeckSummary root) = await library(tester);
+        await _pumpPage(
+          tester,
+          store: store,
+          apple: false,
+          page: const SrsDeckListPage(),
+          size: Size(width, 915),
+          overrides: <Override>[
+            srsDeckListProvider.overrideWith(
+              (Ref ref) async => SrsDeckListData(
+                store: store,
+                decks: <SrsDeckSummary>[
+                  counted(root, reviewCount: 12345, rwkvScheduled: true),
+                ],
+              ),
+            ),
+          ],
+        );
+        expect(tester.takeException(), isNull);
+        final Rect card = tester.getRect(today);
+        final Rect count = tester.getRect(
+          find.byKey(const ValueKey<String>('srs-home-today-count')),
+        );
+        final Rect unit = tester.getRect(
+          inToday(find.text(t.widget_settings_unit_cards)),
+        );
+        final Rect button = tester.getRect(start);
+        for (final Rect r in <Rect>[count, unit, button]) {
+          expect(r.left, greaterThanOrEqualTo(card.left));
+          expect(r.right, lessThanOrEqualTo(card.right));
+        }
+        expect(unit.left, greaterThanOrEqualTo(count.right));
+        expect(count.overlaps(button), isFalse);
+        expect(
+          unit.bottom,
+          lessThanOrEqualTo(count.bottom),
+          reason: '单位与大数字对齐基线，不沉到数字下面',
+        );
+        await _unmount(tester);
+      });
+    }
+
+    testWidgets('只多了一个子牌组（各顶层计数没变）：「从哪个牌组开始」跟着出现', (WidgetTester tester) async {
+      final (SrsDbStore store, SrsDeckSummary root) = await library(tester);
+      final SrsDeckSummary only = counted(root, reviewCount: 3);
+      final StateProvider<List<SrsDeckSummary>> decks =
+          StateProvider<List<SrsDeckSummary>>(
+            (Ref ref) => <SrsDeckSummary>[only],
+          );
+      await _pumpPage(
+        tester,
+        store: store,
+        apple: false,
+        page: const SrsDeckListPage(),
+        overrides: <Override>[
+          srsDeckListProvider.overrideWith(
+            (Ref ref) async =>
+                SrsDeckListData(store: store, decks: ref.watch(decks)),
+          ),
+        ],
+      );
+      final Finder from = inToday(
+        find.textContaining(t.srs_home_start_from(name: root.deck.name)),
+      );
+      expect(from, findsNothing);
+      expect(
+        tester
+            .getRect(find.byKey(const ValueKey<String>('srs-home-today-count')))
+            .height,
+        moreOrLessEquals(84, epsilon: 1),
+        reason: '宽屏张数放大到 80 号字的行高（80 × 1.05）',
+      );
+      final String child = (await tester.runAsync(
+        () => store.createDeck('Child', parentId: store.defaultDeckId),
+      ))!;
+      final SrsDeckSummary added = (await tester.runAsync(
+        store.deckSummaries,
+      ))!.singleWhere((SrsDeckSummary d) => d.deck.id == child);
+      ProviderScope.containerOf(
+        tester.element(today),
+      ).read(decks.notifier).state = <SrsDeckSummary>[
+        only,
+        counted(added),
+      ];
+      await _settle(tester);
+      expect(from, findsOneWidget);
+      await _unmount(tester);
+    });
+  });
+
   testWidgets('牌组列表：空的默认牌组在有别的顶层牌组时隐藏（Anki hide_default_deck）', (
     WidgetTester tester,
   ) async {

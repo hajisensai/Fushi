@@ -1,8 +1,12 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show FunctionBody, FunctionExpression, ExpressionFunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-1190 守卫：查词弹窗「高亮被查词」补齐所有缺失面（源码扫描，不依赖真机）。
 ///
@@ -30,12 +34,24 @@ void main() {
   final File controller = File('lib/src/lookup/global_lookup_controller.dart');
   final File render = File('lib/src/lookup/global_lookup_render.dart');
 
+  String linkCallback(DartSource page, FunctionBody layer) {
+    final FunctionExpression link =
+        namedArgumentIn(layer, 'onLinkClick') as FunctionExpression;
+    expect(link.parameters?.toSource(), '(query, localRect)');
+    expect(link.body, isA<ExpressionFunctionBody>());
+    return page.code(link.body);
+  }
+
   group('TODO-1190 查词高亮补缺失面守卫', () {
     test('mixin 车道 onTextSelected 高亮父卡片；onLinkClick 原地跳转不叠层', () {
-      final String src = mixin.readAsStringSync();
-      // 选文必须 await onPush 拿匹配长度并 highlightSelection。
+      final DartSource page = DartSource.file(mixin.path);
+      final String src = page.code(page.unit);
+      final FunctionBody layer = page.body('_buildNestedPopupLayerFor');
+      final String textBody = page.code(
+        namedArgumentIn(layer, 'onTextSelected'),
+      );
       final int occurrences = 'highlightSelection(count)'
-          .allMatches(src)
+          .allMatches(textBody)
           .length;
       expect(
         occurrences,
@@ -45,21 +61,12 @@ void main() {
       expect(
         // 第 4 参是被点处那一句（反馈 TnKWBi4C-9），随子层一起交给宿主。
         compactCode(
-          src,
+          textBody,
         ).contains('awaitonPush(text,childRect,rubySpans,contextSentence,)'),
         isTrue,
         reason: 'mixin 未 await onPush 取匹配字数用于高亮',
       );
-      final int link = src.indexOf('onLinkClick: (query, localRect) =>');
-      expect(
-        link,
-        greaterThanOrEqualTo(0),
-        reason: 'mixin onLinkClick 必须是原地跳转（=> navigatePopupInPlace）',
-      );
-      final String linkBody = src.substring(
-        link,
-        src.indexOf('onMineEntry:', link),
-      );
+      final String linkBody = linkCallback(page, layer);
       expect(
         linkBody.contains('navigatePopupInPlace('),
         isTrue,
@@ -103,23 +110,15 @@ void main() {
     });
 
     test('阅读器车道 onTextSelected 高亮父卡片；onLinkClick 原地跳转不叠层', () {
-      final String src = base.readAsStringSync();
-      final int text = src.indexOf(
-        'onTextSelected: (text, localRect, rubySpans, _) async {',
+      final DartSource page = DartSource.file(base.path);
+      final FunctionBody layer = page.body('_buildPopupLayer');
+      final String textBody = page.code(
+        namedArgumentIn(layer, 'onTextSelected'),
       );
       expect(
-        text,
-        greaterThanOrEqualTo(0),
-        reason: 'base_source_page 缺 onTextSelected',
+        compactCode(textBody),
+        startsWith('(text,localRect,rubySpans,_)async{'),
       );
-      final int idx = src.indexOf('onLinkClick: (query, localRect) =>', text);
-      expect(
-        idx,
-        greaterThanOrEqualTo(0),
-        reason: 'base_source_page 缺原地跳转形态的 onLinkClick',
-      );
-      // 定界用**下一个回调的起点**，不用固定字符数（BUG-2054 的教训）。
-      final String textBody = src.substring(text, idx);
       expect(
         // 折叠空白比对：`dart format` 会把 `?.highlightSelection(` 折到下一行。
         compactCode(
@@ -128,11 +127,7 @@ void main() {
         isTrue,
         reason: 'reader onTextSelected 未高亮点中的源词',
       );
-      final int nextCallback = src.indexOf('onScrolledToBottom', idx);
-      final String linkBody = src.substring(
-        idx,
-        nextCallback > idx ? nextCallback : src.length,
-      );
+      final String linkBody = linkCallback(page, layer);
       expect(
         linkBody.contains('navigatePopupInPlace('),
         isTrue,
@@ -207,7 +202,7 @@ void main() {
       // reveal 门，事后重锚会移动已可见的卡片，还会把整个覆盖窗的几何（union
       // bbox → overlaySize → 原生挪窗）在**每次**嵌套查词时重跑一遍（单行选区的
       // 整词 bbox 同样不等于首字符矩形）。
-      final String body = methodBody(src, 'Future<void> _lookupNested(');
+      final String body = DartSource(src).bodyCode('_lookupNested');
       final int awaitAnchor = body.indexOf('_highlightAndAwaitWordAnchor(');
       final int push = body.indexOf('_pushChildFrame(');
       expect(
@@ -228,10 +223,9 @@ void main() {
       );
 
       // 迟到 / 跨路由的回报按 token 认领，不按栈位置（否则会覆盖无关卡片的锚点）。
-      final String handler = methodBody(
+      final String handler = DartSource(
         src,
-        'bool _maybeHandleNestedWordAnchor(',
-      );
+      ).bodyCode('_maybeHandleNestedWordAnchor');
       expect(
         containsCodeLine(handler, '_pendingWordAnchors.remove(token)'),
         isTrue,

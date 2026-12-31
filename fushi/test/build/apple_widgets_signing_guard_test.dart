@@ -70,14 +70,10 @@ void main() {
 
   test('CI 往 FushiWidgets.xcconfig 追加的是手动签名四件套', () {
     final String workflow = workflowRuns('release-desktop.yml', 'ios');
-    final int at = workflow.indexOf(
-      '} >> fushi/ios/Flutter/FushiWidgets.xcconfig',
-    );
-    expect(at, greaterThan(-1));
-    final String injected = workflow.substring(
-      workflow.lastIndexOf('{\n', at),
-      at,
-    );
+    final String injected = RegExp(
+      r'^[ \t]*\{[ \t]*\n((?:[ \t]*echo [^\n]*\n)+)[ \t]*\} >> fushi/ios/Flutter/FushiWidgets\.xcconfig',
+      multiLine: true,
+    ).allMatches(workflow).single.group(1)!;
     for (final String line in const <String>[
       'echo "CODE_SIGN_STYLE = Manual"',
       r'echo "DEVELOPMENT_TEAM = $APPLE_TEAM_ID"',
@@ -101,7 +97,9 @@ void main() {
     final int settingsAt = script.indexOf('settings = {');
     expect(settingsAt, greaterThan(-1));
     expect(
-      script.substring(settingsAt, macBranch).contains("'CODE_SIGN_STYLE' =>"),
+      "'CODE_SIGN_STYLE' =>"
+          .allMatches(script, settingsAt)
+          .any((Match m) => m.start < macBranch),
       isFalse,
       reason:
           '重跑 widgets_target.rb add ios 会把 target 级 CODE_SIGN_STYLE 写回 pbxproj',

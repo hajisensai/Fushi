@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2260 守卫：Netflix 年龄分级/内容提示 overlay（左上角 "RATED 13+ / 暴力, 自杀"）的
@@ -32,12 +33,11 @@ void main() {
       final String src = File('$root/content.js').readAsStringSync();
 
       test('常驻隐藏清单含 advisories 容器（含哈希类名兜底）', () {
-        final int listStart = src.indexOf(
+        final String list = methodBody(
+          src,
           'function fushiNetflixNextEpisodeSelectors()',
+          lexicon: SourceLexicon.js,
         );
-        expect(listStart, greaterThanOrEqualTo(0));
-        final int listEnd = src.indexOf('];', listStart);
-        final String list = src.substring(listStart, listEnd);
         expect(
           list.contains("'$advisorySelector'"),
           isTrue,
@@ -51,14 +51,19 @@ void main() {
       });
 
       test('录制作用域 hideStyle 无条件藏 advisories 容器', () {
-        final int start = src.indexOf('hideStyle.textContent =');
-        expect(start, greaterThanOrEqualTo(0));
-        final int end = src.indexOf(
-          'document.head.appendChild(hideStyle)',
-          start,
+        final String batch = methodBody(
+          src,
+          'async function fushiRunNetflixBatch(',
+          lexicon: SourceLexicon.js,
         );
-        expect(end, greaterThan(start));
-        final String block = src.substring(start, end);
+        final String block = initializerExpression(
+          batch,
+          'hideStyle.textContent',
+        )!;
+        expect(
+          batch.indexOf('document.head.appendChild(hideStyle)'),
+          greaterThan(batch.indexOf(block)),
+        );
         expect(
           block.contains(advisorySelector),
           isTrue,
@@ -81,14 +86,10 @@ void main() {
     ).readAsStringSync();
 
     test('document-start 常驻隐藏 advisories 容器（display:none，每份文档重新注入）', () {
-      final int start = glue.indexOf('NETFLIX_ADVISORY_SELECTORS =');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'glue 必须集中定义 NETFLIX_ADVISORY_SELECTORS',
-      );
-      final int end = glue.indexOf(';', start);
-      final String selectors = glue.substring(start, end);
+      final String selectors = initializerExpression(
+        maskJsComments(glue),
+        'NETFLIX_ADVISORY_SELECTORS',
+      )!;
       expect(selectors.contains(advisorySelector), isTrue);
       expect(selectors.contains(advisoryHashSelector), isTrue);
       expect(
@@ -107,7 +108,11 @@ void main() {
         greaterThan(styleAt),
         reason: '常驻隐藏 style 必须经 appendStyleEarly 挂上（document-start 无 head 时不丢）',
       );
-      final String block = glue.substring(styleAt, appendAt);
+      final String block = initializerExpression(
+        maskJsComments(glue),
+        'advisoryStyle.textContent',
+      )!;
+      expect(glue.indexOf(block), inInclusiveRange(styleAt, appendAt - 1));
       expect(
         block.contains('display:none !important'),
         isTrue,
@@ -116,12 +121,13 @@ void main() {
     });
 
     test('制卡期 chrome 清单复用同一组 advisories 选择器', () {
-      final int start = glue.indexOf('HIDE_CHROME_CSS =');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = glue.indexOf("'{visibility:hidden !important}';", start);
-      expect(end, greaterThan(start));
+      final String chrome = initializerExpression(
+        maskJsComments(glue),
+        'HIDE_CHROME_CSS',
+      )!;
+      expect(chrome, contains('{visibility:hidden !important}'));
       expect(
-        glue.substring(start, end).contains('NETFLIX_ADVISORY_SELECTORS'),
+        chrome.contains('NETFLIX_ADVISORY_SELECTORS'),
         isTrue,
         reason: 'HIDE_CHROME_CSS 必须拼入 NETFLIX_ADVISORY_SELECTORS，别再各抄一份',
       );
@@ -139,12 +145,9 @@ void main() {
       final String session = maskComments(
         File('lib/src/media/video/web_video_session.dart').readAsStringSync(),
       );
-      final int loadStop = session.indexOf('onLoadStop:');
-      expect(loadStop, greaterThanOrEqualTo(0));
-      final int loadStopEnd = session.indexOf('onRenderProcessGone:', loadStop);
-      expect(loadStopEnd, greaterThan(loadStop));
+      final DartSource source = DartSource(session);
       expect(
-        session.substring(loadStop, loadStopEnd),
+        source.code(source.namedArgument('onLoadStop')),
         contains('session._onLoadStop()'),
         reason: '每个文档加载完都要走会话的 _onLoadStop',
       );
@@ -167,14 +170,10 @@ void main() {
     });
 
     test('换集就绪后开录前再挂一次（画面就绪可能早于 onLoadStop）', () {
-      final int start = page.indexOf(
-        'Future<WebMineNavigateOutcome> _navigateForMining(',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('Future<void> _runMineQueue(', start);
-      expect(end, greaterThan(start));
       expect(
-        page.substring(start, end).contains('_setPlayerChromeHidden(true)'),
+        DartSource(page)
+            .bodyCode('_navigateForMining')
+            .contains('_setPlayerChromeHidden(true)'),
         isTrue,
       );
     });

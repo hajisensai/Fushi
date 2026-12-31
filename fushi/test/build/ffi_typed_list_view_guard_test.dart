@@ -10,8 +10,25 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Annotation,
+        Argument,
+        Expression,
+        ExpressionFunctionBody,
+        FormalParameter,
+        FunctionDeclaration,
+        MethodDeclaration,
+        MethodInvocation,
+        NamedArgument,
+        NamedType,
+        SimpleIdentifier,
+        SimpleStringLiteral,
+        TypeAnnotation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 
@@ -94,16 +111,66 @@ void main() {
   });
 
   test('every helper keeps its view creation out of line', () {
-    final String source = File(
+    final DartSource ast = DartSource.file(
       '../packages/fushi_ffi_view/lib/fushi_ffi_view.dart',
-    ).readAsStringSync();
-    final RegExp helper = RegExp(
-      r"@pragma\('vm:never-inline'\)\s+(\w+List) asTypedListOutOfLine\(int length\) =>\s+asTypedList\(length\);",
     );
-    final Set<String> covered = helper
-        .allMatches(source)
-        .map((RegExpMatch m) => m.group(1)!)
-        .toSet();
+    bool hasNeverInline(List<Annotation> metadata) =>
+        metadata.any((Annotation a) {
+          if (a.name.name != 'pragma') return false;
+          final List<Argument>? args = a.arguments?.arguments;
+          if (args == null || args.length != 1) return false;
+          final Argument first = args.single;
+          if (first is NamedArgument) return false;
+          final Expression expr = first.argumentExpression;
+          return expr is SimpleStringLiteral && expr.value == 'vm:never-inline';
+        });
+
+    bool isOutOfLineBody(MethodDeclaration m) {
+      final List<FormalParameter> params =
+          m.parameters?.parameters ?? const <FormalParameter>[];
+      if (params.length != 1) return false;
+      final FormalParameter param = params.single;
+      if (param.isNamed || param.isOptional) return false;
+      final TypeAnnotation? paramType = param.type;
+      if (paramType is! NamedType ||
+          paramType.name.lexeme != 'int' ||
+          paramType.question != null ||
+          param.name?.lexeme != 'length') {
+        return false;
+      }
+      final Object body = m.body;
+      if (body is! ExpressionFunctionBody) return false;
+      final Expression expr = body.expression;
+      if (expr is! MethodInvocation ||
+          !isBareCall(expr) ||
+          expr.methodName.name != 'asTypedList') {
+        return false;
+      }
+      final List<Argument> args = expr.argumentList.arguments;
+      if (args.length != 1 || args.single is NamedArgument) return false;
+      final Expression arg = args.single.argumentExpression;
+      return arg is SimpleIdentifier && arg.name == 'length';
+    }
+
+    int totalHelpers = 0;
+    final Set<String> covered = <String>{};
+    for (final MethodDeclaration m in nodesOf<MethodDeclaration>(ast.unit)) {
+      if (m.name.lexeme != 'asTypedListOutOfLine') continue;
+      totalHelpers++;
+      final TypeAnnotation? ret = m.returnType;
+      if (ret is NamedType &&
+          ret.question == null &&
+          ret.name.lexeme.endsWith('List') &&
+          hasNeverInline(m.metadata) &&
+          isOutOfLineBody(m)) {
+        covered.add(ret.name.lexeme);
+      }
+    }
+    for (final FunctionDeclaration f in nodesOf<FunctionDeclaration>(
+      ast.unit,
+    )) {
+      if (f.name.lexeme == 'asTypedListOutOfLine') totalHelpers++;
+    }
     // 每种 asTypedList 支持的元素类型都要有（缺一个，调用方只能回退到裸调用）。
     expect(covered, <String>{
       'Int8List',
@@ -118,7 +185,7 @@ void main() {
       'Float64List',
     });
     expect(
-      RegExp('asTypedListOutOfLine').allMatches(source).length,
+      totalHelpers,
       covered.length,
       reason: 'every asTypedListOutOfLine must carry vm:never-inline',
     );

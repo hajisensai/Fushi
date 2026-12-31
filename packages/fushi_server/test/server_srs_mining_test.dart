@@ -51,6 +51,36 @@ void main() {
     }
   });
 
+  test('defaultDestination：说的就是没点名落点的卡真去的地方（浏览器扩展制的卡都是）', () async {
+    // 只有复习。
+    expect((await mining.defaultDestination()).toJson(), <String, Object?>{
+      'destination': 'review',
+      'ready': true,
+    });
+    ServerRemoteMiningService withAnki({required bool configured}) =>
+        ServerRemoteMiningService(
+          srs: srs,
+          srsConfig: () => config,
+          mineCard: (String raw, AnkiMiningContext _) async =>
+              const MineOutcome.success(),
+          ankiReady: () => true,
+          ankiConfigured: () async => configured,
+        );
+    // 自动：Anki 登录了就去 Anki；牌组 / 字段没选好时说落不下，不说「好了」。
+    for (final bool configured in <bool>[true, false]) {
+      final ServerMiningDestination d = await withAnki(
+        configured: configured,
+      ).defaultDestination();
+      expect(d.kind, 'anki');
+      expect(d.ready, configured);
+    }
+    // 什么都没有。
+    expect((await ServerRemoteMiningService().defaultDestination()).toJson(), {
+      'destination': null,
+      'ready': false,
+    });
+  });
+
   Future<Map<String, dynamic>> mine(
     String expression, {
     Map<String, Object?>? target,

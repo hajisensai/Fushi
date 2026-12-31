@@ -1,5 +1,9 @@
 // tests-for-changes: fushi/lib/**
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+
 import 'source_corpus.dart';
+import 'source_corpus_ast.dart';
 import 'source_guard.dart';
 
 // 「外观判据」类棘轮共用的扫描件（`test/widgets/glass/` 下的皮肤分支外泄棘轮与
@@ -28,6 +32,7 @@ class MaskedSources {
   /// 路径 → 原文。
   final Map<String, String> raw;
   final Map<String, String> _code = <String, String>{};
+  final Map<String, CompilationUnit> _units = <String, CompilationUnit>{};
 
   /// [path] 遮掉注释与字符串内容后的代码（与原文等长）。
   ///
@@ -40,6 +45,15 @@ class MaskedSources {
         ? shared.maskedCode
         : maskCommentsAndStrings(source);
   });
+
+  /// [path] 的未解析语法树（按路径缓存；与共享语料同份原文时直接复用语料缓存）。
+  CompilationUnit unit(String path) => _units.putIfAbsent(path, () {
+    final String source = raw[path]!;
+    final SourceFile? shared = listedSourceFile(path);
+    return shared != null && identical(shared.text, source)
+        ? shared.unit
+        : parseString(content: source, throwIfDiagnostics: false).unit;
+  });
 }
 
 /// [offset] 在 [text] 里的行号（1 起）。
@@ -47,6 +61,9 @@ int lineOf(String text, int offset) =>
     '\n'.allMatches(text.substring(0, offset)).length + 1;
 
 final RegExp _identifierChar = RegExp(r'[A-Za-z0-9_$]');
+
+bool _isAsciiLetter(int u) =>
+    (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A);
 
 bool _isOpen(String c) => c == '(' || c == '[' || c == '{';
 
@@ -294,71 +311,7 @@ List<({int use, int trigger})> usesGovernedBy(
   return selected;
 }
 
-/// 声明名之后（[from]）的体 / 初始化式：`(…) => e;`、`(…) { … }`、`=> e;`、
-/// `{ … }`、`= e;`。不是这几种形态返回 null。
-String? declarationBody(String code, int from) {
-  int i = _skipSpace(code, from);
-  if (i < code.length && code[i] == '<') {
-    // 泛型参数表：尖括号不参与括号配平，单独跳。
-    int depth = 0;
-    for (; i < code.length; i++) {
-      if (code[i] == '<') depth++;
-      if (code[i] == '>') {
-        depth--;
-        if (depth == 0) {
-          i++;
-          break;
-        }
-      }
-    }
-    i = _skipSpace(code, i);
-  }
-  if (i < code.length && code[i] == '(') {
-    final int close = _matchingClose(code, i);
-    if (close < 0) return null;
-    i = _skipSpace(code, close + 1);
-    for (final String modifier in const <String>['async', 'sync']) {
-      if (_wordAt(code, i, modifier)) {
-        i = _skipSpace(code, i + modifier.length);
-        if (i < code.length && code[i] == '*') i = _skipSpace(code, i + 1);
-      }
-    }
-  }
-  if (i >= code.length) return null;
-  if (code[i] == '{') {
-    final int close = _matchingClose(code, i);
-    return close < 0 ? null : code.substring(i, close + 1);
-  }
-  if (code[i] != '=') return null;
-  // `=> e;` 与 `= e;`：读到同层的分号。
-  int depth = 0;
-  for (int j = i; j < code.length; j++) {
-    final String c = code[j];
-    if (_isOpen(c)) {
-      depth++;
-    } else if (_isClose(c)) {
-      if (depth == 0) return code.substring(i, j);
-      depth--;
-    } else if (depth == 0 && c == ';') {
-      return code.substring(i, j);
-    }
-  }
-  return code.substring(i);
-}
-
-/// [open] 处花括号开的 extension 体里，匹配 [member] 的成员声明。
-Iterable<RegExpMatch> _extensionMembers(String code, RegExp member, int open) {
-  final int close = _matchingClose(code, open);
-  if (close < 0) return const <RegExpMatch>[];
-  return member.allMatches(code.substring(0, close), open + 1);
-}
-
-final RegExp _extensionHeader = RegExp(
-  r'^extension\b[^{;]*\{',
-  multiLine: true,
-);
-
-/// 从 [seed]（正则源码）出发，求「声明的体里读了判据」的传递闭包，返回这些
+/// 从 [seed]（正则源码）出发，按语法树求「声明的体里读了判据」的传递闭包，返回这些
 /// **公开**顶层函数 / getter / 变量与 extension 成员的名字。
 ///
 /// 只认返回类型在 [returnTypes] 里的声明（转手判据的就是 `bool` 这类值；返回
@@ -371,16 +324,9 @@ Set<String> derivedPredicateNames(
   required String seed,
   required List<String> returnTypes,
 }) {
-  final String types = returnTypes.join('|');
-  final RegExp declaration = RegExp(
-    '^(?:(?:final|const|late)\\s+)*(?:$types)\\??\\s+'
-    '(?:get\\s+)?([A-Za-z]\\w*)',
-    multiLine: true,
-  );
-  final RegExp member = RegExp(
-    '^[ \\t]+(?:static\\s+)?(?:$types)\\??\\s+(?:get\\s+)?([A-Za-z]\\w*)',
-    multiLine: true,
-  );
+  final Set<String> typeSet = returnTypes.toSet();
+  bool isMatchingType(TypeAnnotation? type) =>
+      type is NamedType && typeSet.contains(type.name.lexeme);
   final Set<String> names = <String>{};
   while (true) {
     final RegExp predicate = RegExp(
@@ -388,22 +334,60 @@ Set<String> derivedPredicateNames(
     );
     final int before = names.length;
     for (final MapEntry<String, String> entry in sources.raw.entries) {
-      // 快路径：不读判据、或没有这类顶层声明的文件不做词法遮蔽。
+      // 快路径：不读判据、或不含候选返回类型名的文件不做遮蔽与语法树解析。
       if (!predicate.hasMatch(entry.value)) continue;
-      final bool topLevel = declaration.hasMatch(entry.value);
-      final bool extension = _extensionHeader.hasMatch(entry.value);
-      if (!topLevel && !extension) continue;
+      if (!returnTypes.any(entry.value.contains)) continue;
       final String code = sources.code(entry.key);
-      final List<RegExpMatch> declarations = <RegExpMatch>[
-        ...declaration.allMatches(code),
-        for (final RegExpMatch header in _extensionHeader.allMatches(code))
-          ..._extensionMembers(code, member, header.end - 1),
-      ];
-      for (final RegExpMatch match in declarations) {
-        final String name = match.group(1)!;
-        if (names.contains(name)) continue;
-        final String? body = declarationBody(code, match.end);
-        if (body != null && predicate.hasMatch(body)) names.add(name);
+      if (!predicate.hasMatch(code)) continue;
+      final CompilationUnit unit = sources.unit(entry.key);
+
+      void check(String name, AstNode? body) {
+        if (body == null ||
+            name.isEmpty ||
+            !_isAsciiLetter(name.codeUnitAt(0)) ||
+            names.contains(name)) {
+          return;
+        }
+        final String slice = code.substring(body.offset, body.end);
+        if (predicate.hasMatch(slice)) names.add(name);
+      }
+
+      void checkMembers(NodeList<ClassMember> members) {
+        for (final ClassMember member in members) {
+          if (member is MethodDeclaration) {
+            if (!member.isSetter && isMatchingType(member.returnType)) {
+              check(member.name.lexeme, member.body);
+            }
+          } else if (member is FieldDeclaration) {
+            if (!member.isStatic || !isMatchingType(member.fields.type)) {
+              continue;
+            }
+            for (final VariableDeclaration v in member.fields.variables) {
+              check(v.name.lexeme, v.initializer);
+            }
+          }
+        }
+      }
+
+      for (final CompilationUnitMember decl in unit.declarations) {
+        switch (decl) {
+          case FunctionDeclaration():
+            if (!decl.isSetter && isMatchingType(decl.returnType)) {
+              check(decl.name.lexeme, decl.functionExpression.body);
+            }
+          case TopLevelVariableDeclaration():
+            if (isMatchingType(decl.variables.type)) {
+              for (final VariableDeclaration v in decl.variables.variables) {
+                check(v.name.lexeme, v.initializer);
+              }
+            }
+          case ExtensionDeclaration():
+            checkMembers(decl.body.members);
+          case ExtensionTypeDeclaration():
+            checkMembers(decl.body.members);
+          default:
+            break;
+        }
       }
     }
     if (names.length == before) return names;

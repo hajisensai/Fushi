@@ -7,8 +7,8 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../support/app_host_test_assembly.dart';
 
 /// BUG-1558：host 审批通过一台新设备后，`fushi_paired_peers` 落了库，但
@@ -121,12 +121,9 @@ void main() {
 
   group('接线半边：广播得真有人听（否则 notifyListeners 白发）', () {
     test('设置页收到 controller 通知时重拉已配对设备列表', () {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf('  void _onServerChanged() {');
-      expect(start, greaterThanOrEqualTo(0), reason: '_onServerChanged 丢失');
-      final int end = source.indexOf('Future<void> _loadSettings()', start);
-      expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = DartSource.files(
+        syncSettingsSchemaFiles(),
+      ).bodyCode('_onServerChanged');
       expect(
         handler.contains('_reloadPairedPeers()'),
         isTrue,
@@ -135,16 +132,9 @@ void main() {
     });
 
     test('取代旧审批框超时时按失败收尾，不拖悬挂态往下走', () {
-      final String source = maskComments(
-        File('lib/src/sync/fushi_server_controller.dart').readAsStringSync(),
-      );
-      final int start = source.indexOf(
-        '  Future<bool> _promptPairApproval(FushiPairRequest request) async {',
-      );
-      expect(start, greaterThanOrEqualTo(0), reason: '_promptPairApproval 丢失');
-      final int end = source.indexOf('bool _isSamePairSource(', start);
-      expect(end, greaterThan(start));
-      final String body = source.substring(start, end);
+      final String body = DartSource.file(
+        'lib/src/sync/fushi_server_controller.dart',
+      ).bodyCode('_promptPairApproval');
       expect(
         body.contains('onTimeout:'),
         isTrue,

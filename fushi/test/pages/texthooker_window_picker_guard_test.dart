@@ -1,8 +1,28 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
+
+bool _isBareVoidReturn(Statement stmt) => switch (stmt) {
+  ReturnStatement(:final Expression? expression) => expression == null,
+  Block(:final NodeList<Statement> statements) =>
+    statements.length == 1 && _isBareVoidReturn(statements.single),
+  _ => false,
+};
+
+/// [node] 为真时整个条件 [root] 必真：从 [node] 到 [root] 一路只经过括号与 `||`。
+/// 经过 `&&` 或取反的不算（`相等 && 别的条件` 比中了也未必 return）。
+bool _impliesCondition(AstNode node, Expression root) {
+  for (AstNode? p = node; p != null; p = p.parent) {
+    if (p == root) return true;
+    final AstNode? up = p.parent;
+    if (up is ParenthesizedExpression) continue;
+    if (up is BinaryExpression && up.operator.lexeme == '||') continue;
+    return false;
+  }
+  return false;
+}
 
 /// BUG-1049 的静态守卫：捕获目标的窗口选择器必须把 **Fushi 自己启动的游戏**当成
 /// 已选中的那一项。
@@ -24,88 +44,76 @@ import '../helpers/source_guard.dart';
 /// - 处置 = 真的调 `_session.bindWindow(` 的那个方法。
 /// 认不出来一律 `fail`，绝不静默锚到别处。
 void main() {
-  final String source = File(
+  final DartSource source = DartSource.library(
     'lib/src/pages/implementations/texthooker_page.dart',
-  ).readAsStringSync();
+  );
 
-  /// 候选签名按「拆分后 → 拆分前」排，命中后还要用语义判据复核，序号本身不作数。
+  /// 候选方法名按「拆分后 → 拆分前」排，命中后还要用语义判据复核，序号本身不作数。
   const List<String> pickerCandidates = <String>[
-    'Future<ExternalWindowInfo?> _showExternalWindowPicker()',
-    'Future<void> _pickExternalWindow()',
+    '_showExternalWindowPicker',
+    '_pickExternalWindow',
   ];
 
+  bool showsExternalWindowDialog(FunctionBody body) =>
+      nodesOf<MethodInvocation>(body).any((MethodInvocation call) {
+        if (call.methodName.name != 'showAppDialog') return false;
+        final NodeList<TypeAnnotation>? args = call.typeArguments?.arguments;
+        return args != null &&
+            args.length == 1 &&
+            args.single is NamedType &&
+            (args.single as NamedType).name.lexeme == 'ExternalWindowInfo';
+      });
+
   /// 窗口选择器 UI 所在方法的方法体（惰性求值：`expect` / `fail` 只能在 test 里调）。
-  String pickerBody() {
-    for (final String signature in pickerCandidates) {
-      if (!containsCodeLine(source, signature)) continue;
-      final String body = methodBody(source, signature);
-      if (containsCodeLine(body, 'showAppDialog<ExternalWindowInfo>')) {
-        return body;
+  FunctionBody pickerBody() {
+    for (final String name in pickerCandidates) {
+      for (final AstNode decl in source.functionsNamed(name)) {
+        final FunctionBody body = switch (decl) {
+          MethodDeclaration() => decl.body,
+          FunctionDeclaration() => decl.functionExpression.body,
+          _ => fail('意外的声明类型：${decl.runtimeType}'),
+        };
+        if (showsExternalWindowDialog(body)) return body;
       }
     }
     fail(
       '找不到承载窗口选择器对话框（showAppDialog<ExternalWindowInfo>）的方法。'
-      '候选签名：${pickerCandidates.join(' / ')}。'
-      '选择器又被挪走了就把新签名加进候选表，别删断言。',
+      '候选方法：${pickerCandidates.join(' / ')}。'
+      '选择器又被挪走了就把新方法名加进候选表，别删断言。',
     );
-  }
-
-  /// 截出「把窗口列表排好序」那条语句的原文：从声明锚点起，按括号配对找到语句
-  /// 结尾的 `;`。用**语句边界**而不是定长字符窗口——多写一行属性就漂出窗口、
-  /// 或反过来把下一条语句读进来，两个方向都会让断言指向错误的对象。
-  ///
-  /// 断言必须关在这条语句里：`w.pid == gamePid` 这种短锚点在整个方法体上做子串
-  /// 匹配会被同一方法里 `trailing: ... window.pid == gamePid` 的**更长标识符**
-  /// 喂成假绿（`window.pid` 的尾巴就是 `w.pid`）——排序真被改坏了守卫照样绿，
-  /// 本次变异实测抓到的就是这一条。
-  String orderingStatement(String body) {
-    const String anchor = 'final List<ExternalWindowInfo> ordered =';
-    final String structural = maskCommentsAndStrings(body);
-    final int start = structural.indexOf(anchor);
-    if (start < 0) {
-      fail(
-        '选择器里找不到窗口排序语句的锚点：$anchor。'
-        '排序被挪走或改名了就更新锚点，别删断言。',
-      );
-    }
-    int depth = 0;
-    for (int i = start; i < structural.length; i++) {
-      final String c = structural[i];
-      if (c == '(' || c == '[' || c == '{') depth++;
-      if (c == ')' || c == ']' || c == '}') depth--;
-      if (c == ';' && depth == 0) return body.substring(start, i + 1);
-    }
-    fail('窗口排序语句没有以 `;` 收口（括号不配对）：$anchor');
   }
 
   /// 「挑完窗口之后怎么处置」所在方法的方法体：绑定意图那一路。
-  String bindIntentBody() {
-    const String signature = 'Future<void> _pickExternalWindow()';
-    expect(
-      containsCodeLine(source, signature),
-      isTrue,
-      reason: '绑定意图入口 $signature 不见了，选回已绑定窗口的 no-op 守卫无处可锚',
+  FunctionBody bindIntentBody() {
+    final FunctionBody body = source.body('_pickExternalWindow');
+    final bool callsBindWindow = nodesOf<MethodInvocation>(body).any(
+      (MethodInvocation call) =>
+          call.methodName.name == 'bindWindow' &&
+          sameCode(receiverOf(call)?.toSource() ?? '', '_session'),
     );
-    final String body = methodBody(source, signature);
     expect(
-      containsCodeLine(body, '_session.bindWindow('),
+      callsBindWindow,
       isTrue,
       reason:
-          '$signature 必须是把选择结果交给 bindWindow 的那一路，'
+          '_pickExternalWindow 必须是把选择结果交给 bindWindow 的那一路，'
           '否则下面的 no-op 判据锚错了对象',
     );
     return body;
   }
 
   test('窗口列表按会话 gamePid 把当前游戏排到最前', () {
-    final String body = pickerBody();
+    final FunctionBody body = pickerBody();
     expect(
-      containsCodeLine(body, '_session.state.gamePid'),
+      nodesOf<Expression>(
+        body,
+      ).any((Expression e) => sameCode(e.toSource(), '_session.state.gamePid')),
       isTrue,
       reason: '会话已经知道自己启动的游戏 pid，选择器必须用上它',
     );
     // 列表是「命中 gamePid 的一段」+「其余」两段拼起来的，且命中的那段必须在前。
-    final String ordering = maskComments(orderingStatement(body));
+    // 断言关在 `ordered` 变量的初始化式里，不被同方法里其它 `window.pid == gamePid` 喂成假绿。
+    final Expression orderedInit = variableInitializerIn(body, 'ordered');
+    final String ordering = source.code(orderedInit);
     final int matching = ordering.indexOf('pid == gamePid');
     final int rest = ordering.indexOf('pid != gamePid');
     expect(
@@ -128,49 +136,78 @@ void main() {
   test('当前游戏那一项预置焦点（打开即选中、回车即绑）', () {
     // 只断言「出现过 autofocus:」不够：把它写成常量 false 或挂到无关那一行，
     // 焦点驱动照样丢。这里取实参表达式本身，要求它由会话认定的游戏 pid 决定。
-    final List<String> values = namedArgumentValues(pickerBody(), 'autofocus');
+    final List<Expression> values = namedArgumentNodes(
+      pickerBody(),
+      'autofocus',
+    );
     expect(
       values,
       isNotEmpty,
       reason: 'BUG-1049：列表项必须有 autofocus，打开即落在正确窗口上、回车就绑',
     );
     expect(
-      values.any((String v) => v.contains('gamePid')),
+      values.any((Expression v) => identifiersIn(v).contains('gamePid')),
       isTrue,
       reason:
-          '预置焦点必须落在会话认定的游戏窗口那一行，'
-          '而不是列表第一项或某个常量；实参现在是：${values.join(' | ')}',
+          '预置焦点必须落在会话认定的游戏窗口那一行，而不是列表第一项或某个常量；'
+          '实参现在是：${values.map((Expression v) => v.toSource()).join(' | ')}',
     );
   });
 
   test('选回已绑定的窗口是 no-op，不重启会话', () {
     // bindWindow 在捕获模式下会 startAttachedCapture 重启整条会话（launch 会话
     // 会退化成 attach，正在跑的 engine hook 与已收台词一起丢）。
-    final String body = bindIntentBody();
-    final String masked = maskComments(body);
+    final FunctionBody body = bindIntentBody();
     // 判据是「和当前已绑定窗口的 hwnd 比中了就直接 return」，与写成局部变量还是
     // 直接读会话无关：`) return;` 与 `) { return; }` 两种落地形态都认。
-    final RegExpMatch? guard = RegExp(
-      r'picked\.hwnd\s*==\s*([\w.?]+)\s*\)\s*\{?\s*return\s*;',
-    ).firstMatch(masked);
+    Expression? boundExpr;
+    for (final IfStatement ifStmt in nodesOf<IfStatement>(body)) {
+      if (!_isBareVoidReturn(ifStmt.thenStatement)) continue;
+      for (final BinaryExpression bin in nodesOf<BinaryExpression>(
+        ifStmt.expression,
+      )) {
+        if (bin.operator.lexeme != '==' ||
+            !_impliesCondition(bin, ifStmt.expression)) {
+          continue;
+        }
+        if (sameCode(bin.leftOperand.toSource(), 'picked.hwnd')) {
+          boundExpr = bin.rightOperand;
+          break;
+        }
+        if (sameCode(bin.rightOperand.toSource(), 'picked.hwnd')) {
+          boundExpr = bin.leftOperand;
+          break;
+        }
+      }
+      if (boundExpr != null) break;
+    }
     expect(
-      guard,
+      boundExpr,
       isNotNull,
       reason: '选回已绑定窗口必须立刻 return，不能落到 _session.bindWindow(',
     );
-    final String boundExpr = guard!.group(1)!;
-    final bool readsSessionBound =
-        boundExpr.contains('_session.state.boundWindow?.hwnd') ||
-        RegExp(
-          '${RegExp.escape(boundExpr)}\\s*=\\s*'
-          r'_session\.state\.boundWindow\?\.hwnd',
-        ).hasMatch(masked);
+    final Expression rhs = boundExpr!;
+    bool readsSessionBound = sameCode(
+      rhs.toSource(),
+      '_session.state.boundWindow?.hwnd',
+    );
+    if (!readsSessionBound && rhs is SimpleIdentifier) {
+      readsSessionBound = nodesOf<VariableDeclaration>(body).any(
+        (VariableDeclaration v) =>
+            v.name.lexeme == rhs.name &&
+            v.initializer != null &&
+            sameCode(
+              v.initializer!.toSource(),
+              '_session.state.boundWindow?.hwnd',
+            ),
+      );
+    }
     expect(
       readsSessionBound,
       isTrue,
       reason:
           '比较的右侧必须真的是会话当前已绑定窗口的 hwnd，'
-          '现在比的是 `$boundExpr`',
+          '现在比的是 `${rhs.toSource()}`',
     );
   });
 }

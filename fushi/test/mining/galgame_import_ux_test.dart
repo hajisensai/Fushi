@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 用户报的三件事：
@@ -54,10 +56,13 @@ void main() {
       // desktop_drop 的 void 回调上，抛出时异常直接漂进 zone，用户看到的只有
       // 「拖了没反应」。包成 unawaited(...) 等于让回调立刻返回 void，await 什么
       // 也接不到 —— 而「拖了没反应」正是本页要修的那个症状。
-      final int bodyEnd = body.indexOf('addGamesFromPaths(', dropAt);
-      expect(bodyEnd, greaterThan(dropAt));
+      final drop = namedArgumentNodes(
+        DartSource(source).body('_buildImport'),
+        'onDrop',
+      ).single;
+      expect(callsNamed(drop, 'addGamesFromPaths'), hasLength(1));
       expect(
-        body.substring(dropAt, bodyEnd),
+        drop.toSource(),
         isNot(contains('unawaited(')),
         reason: 'onDrop 的 future 必须交回 runDrop，否则落库失败会被静默吞掉',
       );
@@ -219,7 +224,10 @@ void main() {
       expect(cropAt, greaterThan(pickAt));
       expect(persistAt, greaterThan(cropAt), reason: '落盘的必须是裁剪结果。');
       expect(
-        body.substring(cropAt, cropAt + 160),
+        callsNamed(
+          DartSource(source).body('_pickCustomIcon'),
+          'showCropImageDialog',
+        ).single.toSource(),
         contains('aspectRatio: 1'),
         reason: '图标最终按正方形渲染，自由裁出来的长条会被拉伸变形。',
       );
@@ -240,9 +248,18 @@ void main() {
     });
 
     test('取消裁剪 = 取消整个流程（不落一个没裁的图标）', () {
-      final String body = methodBody(source, 'Future<void> _pickCustomIcon(');
-      final int cropAt = body.indexOf('showCropImageDialog(');
-      expect(body.substring(cropAt, cropAt + 260), contains('== null) return'));
+      final pick = DartSource(source).body('_pickCustomIcon');
+      final crop = callsNamed(pick, 'showCropImageDialog').single;
+      final checks = nodesOf<IfStatement>(pick).where(
+        (stmt) =>
+            stmt.expression.toSource() == 'cropped == null' &&
+            stmt.thenStatement.toSource() == 'return;',
+      );
+      expect(checks.single.offset, greaterThan(crop.end));
+      expect(
+        checks.single.end,
+        lessThan(callsNamed(pick, 'applyCustomAppIcon').single.offset),
+      );
     });
 
     test('裁剪对话框支持锁定宽高比，且真的传给了 CropController', () {

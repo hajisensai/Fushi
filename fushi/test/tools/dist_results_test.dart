@@ -584,7 +584,7 @@ void main() {
     });
 
     test('a runner that reported success without a word of some suites is no '
-        'verdict: infra, still not green, those suites no red (BUG-6969)', () {
+        'verdict: infra, still not green, those suites no red (BUG-6986)', () {
       const List<String> three = <String>[
         'test/a_test.dart',
         'test/b_test.dart',

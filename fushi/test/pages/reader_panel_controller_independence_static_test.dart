@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-4945：阅读器侧板（导航 / 设置 / 有声书 / 统计）的构建路径不得依赖正文
 /// WebView 的 `_controller`。
 ///
@@ -23,21 +25,23 @@ void main() {
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       ).readAsStringSync();
 
-      final Map<String, String> regions = <String, String>{
-        '_openReaderPanel builder': _region(
-          source,
-          'builder: (_) => ValueListenableBuilder<String>(',
-          '_syncDictionaryTheme();',
+      final DartSource chrome = DartSource(source);
+      final String builder = chrome.code(
+        namedArgumentOf(
+          callsNamed(
+            chrome.body('_openReaderPanel'),
+            '_presentSideSheet',
+          ).single,
+          'builder',
+        )!,
+      );
+      final Map<String, String> regions = {
+        '_openReaderPanel builder': builder,
+        '_buildReaderPanelContent': chrome.declarationCode(
+          '_buildReaderPanelContent',
         ),
-        '_buildReaderPanelContent': _region(
-          source,
-          '  Widget _buildReaderPanelContent(',
-          '  Future<void> _presentSideSheet({',
-        ),
-        '_buildQuickSettingsSheet': _region(
-          source,
-          '  Widget _buildQuickSettingsSheet({',
-          '  ReaderLyricsCueSearch? _lyricsCueSearch()',
+        '_buildQuickSettingsSheet': chrome.declarationCode(
+          '_buildQuickSettingsSheet',
         ),
       };
 
@@ -60,12 +64,4 @@ void main() {
     expect(source, isNot(contains('InAppWebViewController')));
     expect(source, isNot(contains('webViewController')));
   });
-}
-
-String _region(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

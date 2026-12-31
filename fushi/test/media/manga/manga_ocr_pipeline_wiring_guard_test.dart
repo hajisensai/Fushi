@@ -9,6 +9,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 String _source(String path) => File(path).readAsStringSync();
 
@@ -97,16 +98,9 @@ void main() {
     final String source = _source(
       '../packages/fushi_engine/lib/ocr/manga_ocr_page_cache_store.dart',
     );
-    final int imageCache = source.indexOf('final class MangaOcrImagePageCache');
-    expect(imageCache, greaterThanOrEqualTo(0));
-    final int readStart = source.indexOf(
-      'Future<MokuroImage?> read(',
-      imageCache,
-    );
-    final int readEnd = source.indexOf('Future<void> _write(', readStart);
-    expect(readStart, greaterThanOrEqualTo(0));
-    expect(readEnd, greaterThan(readStart));
-    final String readBody = source.substring(readStart, readEnd);
+    final String readBody = DartSource(
+      source,
+    ).bodyCode('read', owner: 'MangaOcrImagePageCache');
     expect(readBody, contains('readAtomicallyWrittenTextFileIfExists('));
     expect(readBody, contains('maxBytes: kMangaOcrImagePageCacheMaxBytes'));
     expect(readBody, isNot(contains('.readAsString(')));

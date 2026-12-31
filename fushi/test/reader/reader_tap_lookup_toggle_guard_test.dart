@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../../tool/i18n_source.dart';
 
 /// GitHub #3088（反馈 6UvuZxRQkW，BUG-4368）：阅读器「单击查词」开关。
@@ -17,10 +19,13 @@ void main() {
   ).readAsStringSync();
 
   String itemBody(String id) {
-    final int start = schema.indexOf("id: '$id',");
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到设置项 $id');
-    final int end = schema.indexOf('SettingsSwitchItem(', start);
-    return schema.substring(start, end < 0 ? schema.length : end);
+    final DartSource settings = DartSource(schema);
+    return settings.code(
+      callsNamed(
+        settings.units.single,
+        'SettingsSwitchItem',
+      ).singleWhere((c) => namedArgumentOf(c, 'id')?.toSource() == "'$id'"),
+    );
   }
 
   test('设置项标题是「单击查词」并带关闭后的行为说明', () {

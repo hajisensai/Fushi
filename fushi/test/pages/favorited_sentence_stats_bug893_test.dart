@@ -7,6 +7,8 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
   weekStartDay: DateTime.monday,
@@ -203,20 +205,16 @@ void main() {
 
   group('source guards (lock the fix)', () {
     test('reader 书内收藏写入端补了 dateKey', () {
-      final String src = File(
+      final DartSource page = DartSource.file(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
-      ).readAsStringSync();
-      // 锚定方法「定义」（`Future<void> _toggleFavoriteSentence()`），不是它的调用点。
-      final int def = src.indexOf('Future<void> _toggleFavoriteSentence(');
-      expect(def, greaterThanOrEqualTo(0));
-      // 锚定构造赋值（`= FavoriteSentence(`），避开方法名本身含 "FavoriteSentence("。
-      final int ctor = src.indexOf('= FavoriteSentence(', def);
-      expect(ctor, greaterThanOrEqualTo(0));
-      // 构造块内（下一处 `);` 之前）出现 dateKey，取写入侧激活配置的统计日
-      // （`FushiDatabase.resolveActiveStatDateKey`，与 DB 层派生 dateKey 同一来源）。
-      final int ctorEnd = src.indexOf(');', ctor);
-      final String region = src
-          .substring(ctor, ctorEnd)
+      );
+      final String region = page
+          .code(
+            callsNamed(
+              page.body('_toggleFavoriteSentence'),
+              'FavoriteSentence',
+            ).single,
+          )
           .replaceAll(RegExp(r'\s+'), '');
       expect(
         region.contains(

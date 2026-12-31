@@ -46,6 +46,40 @@ void main() {
       MangaOcrEngineId.systemOcr.languageSignature('ja'),
       'system_ocr_v2_ja',
     );
+    // All BCP-47 variants / casing map to the exact same canonical cache signature.
+    for (final String variant in const <String>[
+      'hi',
+      'hi-IN',
+      'hi-in',
+      'HI_Deva',
+    ]) {
+      expect(
+        MangaOcrEngineId.systemOcr.languageSignature(variant),
+        'system_ocr_v2_hi',
+        reason: 'systemOcr variant=$variant',
+      );
+      expect(
+        MangaOcrEngineId.googleLens.languageSignature(variant),
+        'google-lens-v2-niratan-hi',
+        reason: 'googleLens variant=$variant',
+      );
+    }
+    expect(
+      MangaOcrEngineId.googleLens.languageSignature('zh-Hans'),
+      'google-lens-v2-niratan-zh',
+    );
+    expect(
+      MangaOcrEngineId.systemOcr.languageSignature('zh-Hant-TW'),
+      'system_ocr_v2_zh',
+    );
+    expect(
+      MangaOcrEngineId.systemOcr.languageSignature('ja-JP'),
+      'system_ocr_v2_ja',
+    );
+    expect(
+      MangaOcrEngineId.systemOcr.languageSignature('und'),
+      'system_ocr_v2_ja',
+    );
     expect(
       kLocalMangaOcrEngineSignature,
       startsWith(MangaOcrEngineId.localOnnx.signaturePrefix!),

@@ -370,6 +370,7 @@ class LibraryCtlImporter {
           file: File(path),
           title: title,
           language: BookLanguageEvidence.none,
+          split: await textBookSplitFor(_db, title),
         );
         bookKey = await EpubImporter.import(
           db: _db,

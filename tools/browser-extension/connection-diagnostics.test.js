@@ -46,7 +46,7 @@ test('Yomitan API on the same port is reported as an actionable conflict', () =>
     ),
     diagnostics.states.yomitanConflict,
   );
-  const message = diagnostics.copy(diagnostics.states.yomitanConflict, 19633);
+  const message = diagnostics.copy({ state: diagnostics.states.yomitanConflict, port: 19633 });
   assert.match(message.detail, /Enable Yomitan API/);
   assert.match(message.detail, /Fushi/);
   assert.match(message.detail, /19633/);

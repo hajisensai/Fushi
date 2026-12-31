@@ -186,7 +186,8 @@ class MonetLineText {
 
   /// 排版一行。[maxWidth] 为正文换行宽度，[contentWidth] 为栏宽（右对齐时用）。[theme] 有按词着色
   /// 时给命中的词记上颜色；[textStyle] 带主题字体 / 字重。副字幕按 [subtitle]（全局字幕偏好：
-  /// 译文 / 罗马音 / 两行 / 不要）取行，[trackStyle] 已套字幕字体。
+  /// 译文 / 罗马音 / 两行 / 不要）取行，[trackStyle] 已套字幕字体；双行时第二行用
+  /// [secondaryTrackStyle]。
   factory MonetLineText.layout({
     required LyricVisualizerLine line,
     required double fontPx,
@@ -197,6 +198,9 @@ class MonetLineText {
     LyricVisualizerTheme? theme,
     TextStyle textStyle = const TextStyle(fontWeight: FontWeight.w600),
     TextStyle trackStyle = const TextStyle(fontWeight: FontWeight.w500),
+    TextStyle secondaryTrackStyle = const TextStyle(
+      fontWeight: kLyricVisualizerSecondarySubtitleWeight,
+    ),
     LyricVisualizerSubtitleSettings subtitle =
         LyricVisualizerSubtitleSettings.defaults,
   }) {
@@ -368,7 +372,7 @@ class MonetLineText {
             painter: TextPainter(
               text: TextSpan(
                 text: rows[r].text,
-                style: trackStyle.copyWith(
+                style: (secondary ? secondaryTrackStyle : trackStyle).copyWith(
                   color: secondary
                       ? trackColor.withValues(
                           alpha:
@@ -377,10 +381,6 @@ class MonetLineText {
                         )
                       : trackColor,
                   fontSize: px,
-                  fontWeight: secondary
-                      ? theme?.fontWeight ??
-                            kLyricVisualizerSecondarySubtitleWeight
-                      : trackStyle.fontWeight,
                   height: kMonetTranslationLineHeightFactor,
                   letterSpacing: 0,
                 ),
@@ -493,6 +493,9 @@ class MonetRailFrame {
     this.keywordColoring = true,
     this.textStyle = const TextStyle(fontWeight: FontWeight.w600),
     this.trackStyle = const TextStyle(fontWeight: FontWeight.w500),
+    this.secondaryTrackStyle = const TextStyle(
+      fontWeight: kLyricVisualizerSecondarySubtitleWeight,
+    ),
     this.subtitle = LyricVisualizerSubtitleSettings.defaults,
   });
 
@@ -508,6 +511,9 @@ class MonetRailFrame {
   /// 正文 / 译文的字体与字重（已套主题字体）。
   final TextStyle textStyle;
   final TextStyle trackStyle;
+
+  /// 双行时第二行副字幕的字体与字重。
+  final TextStyle secondaryTrackStyle;
 
   final LyricVisualizerRuntime runtime;
   final int timeMs;
@@ -721,6 +727,7 @@ class MonetRailController {
       theme: f.keywordColoring ? f.theme : null,
       textStyle: f.textStyle,
       trackStyle: f.trackStyle,
+      secondaryTrackStyle: f.secondaryTrackStyle,
       subtitle: f.subtitle,
     );
     _texts[index] = made;
@@ -746,6 +753,7 @@ class MonetRailController {
       f.keywordColoring ? f.theme : null,
       f.textStyle,
       f.trackStyle,
+      f.secondaryTrackStyle,
       f.subtitle,
     );
     if (key != _cacheKey) {

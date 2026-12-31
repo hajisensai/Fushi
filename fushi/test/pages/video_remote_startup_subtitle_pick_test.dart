@@ -1,13 +1,11 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoEmbeddedSubtitleTrack;
 
-import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 反馈 wCQIR4Pvz9「Jellyfin 标为默认的字幕起播不显示」。
 ///
@@ -213,76 +211,97 @@ void main() {
     });
 
     test('Jellyfin 客户端把 isDefault 交给播放页的轨', () {
-      final String src = maskComments(
-        File(
-          'lib/src/sync/jellyfin_video_client.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+      final DartSource client = DartSource.file(
+        'lib/src/sync/jellyfin_video_client.dart',
       );
-      final int at = src.indexOf('RemoteVideoEmbeddedSubtitleTrack(');
-      expect(at, greaterThan(-1));
-      final int end = src.indexOf('\n        ),', at);
-      expect(end, greaterThan(at));
-      expect(src.substring(at, end).contains('isDefault: s.isDefault'), isTrue);
+      final Expression track = callsNamed(
+        client.body('remoteVideoStreamUrls'),
+        'RemoteVideoEmbeddedSubtitleTrack',
+      ).single;
+      expect(namedArgumentOf(track, 'isDefault')?.toSource(), 's.isDefault');
     });
   });
 
   group('播放页接线（源码守卫）', () {
-    late String load;
-    setUpAll(() {
-      final String src = maskComments(readVideoFushiSource());
-      final int start = src.indexOf('Future<void> _loadRemoteStream(');
-      expect(start, greaterThan(-1));
-      final int end = src.indexOf('\n  }\n', start);
-      load = src.substring(start, end);
-    });
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
 
+    final FunctionBody load = page.body('_loadRemoteStream');
     test('没有持久化选择时才自动挑轨，偏好取主字幕语言偏好', () {
-      final int pickAt = load.indexOf('pickRemoteStartupSubtitleTrack(');
-      expect(pickAt, greaterThan(-1));
-      final int guardAt = load.lastIndexOf('persistedSub == null', pickAt);
-      expect(guardAt, greaterThan(-1), reason: '持久化选择（含显式关闭）压过自动挑轨');
+      final ConditionalExpression pick =
+          variableInitializerIn(load, 'startupTrack') as ConditionalExpression;
+      expect(pick.condition.toSource(), 'persistedSub == null');
+      expect(pick.elseExpression.toSource(), 'null');
+      final Expression select = callsNamed(
+        load,
+        'pickRemoteStartupSubtitleTrack',
+      ).single;
+      expect(pick.thenExpression, same(select));
       expect(
-        load.indexOf(
+        countExpressions(
+          namedArgumentOf(select, 'preferences')!,
           'appModel.prefsRepo.videoSubtitlePreferredLanguages',
-          pickAt,
         ),
-        greaterThan(pickAt),
+        1,
       );
     });
 
     test('自动挑中的轨走 embedded:<n> 重放路径，且先于后端默认字幕计划', () {
-      final int startupAt = load.indexOf('persistedSub ??');
-      expect(startupAt, greaterThan(-1));
-      final int branchAt = load.indexOf('if (startupSub != null)');
-      expect(branchAt, greaterThan(startupAt));
+      // BUG-5464：本集手选优先，其次沿用合集兄弟成员，最后才取自动挑中的轨。
+      final Expression source = variableInitializerIn(load, 'startupSub');
       expect(
-        load.indexOf('startupRef is SubtitleTrackEmbedded', branchAt),
-        greaterThan(branchAt),
+        normalizeCode(source.toSource()),
+        normalizeCode(
+          'persistedSub ?? inheritedSub ?? '
+          '(startupTrack == null ? null : SubtitleTrackEmbedded(startupTrack.streamIndex).persisted)',
+        ),
       );
-      final int planAt = load.indexOf('planRemoteBackendDefaultSubtitle(');
-      expect(planAt, greaterThan(branchAt));
-      // 旧写法：重放分支只认持久化选择。
-      expect(load.contains('if (persistedSub != null) {'), isFalse);
+      expect(
+        variableInitializerIn(load, 'startupRef').toSource(),
+        'SubtitleTrackRef.parse(startupSub)',
+      );
+      final List<IfStatement> branches = nodesOf<IfStatement>(load);
+      final IfStatement replay = branches.singleWhere(
+        (IfStatement branch) =>
+            branch.expression.toSource() == 'startupSub != null',
+      );
+      expect(replay.offset, greaterThan(source.end));
+      expect(
+        countExpressions(
+          replay.thenStatement,
+          'startupRef is SubtitleTrackEmbedded',
+        ),
+        1,
+      );
+      expect(
+        callsNamed(load, 'planRemoteBackendDefaultSubtitle').single.offset,
+        greaterThan(replay.end),
+      );
+      expect(
+        branches.map((IfStatement branch) => branch.expression.toSource()),
+        isNot(contains('persistedSub != null')),
+      );
     });
 
     test('自动挑轨不写持久化选择', () {
-      expect(load.contains('setRemoteSubtitleSource('), isFalse);
-      // 服务器抽不出、起播后交 libmpv 回落时，_showRemoteEmbeddedTrackViaPlayer 只替
-      // 用户的选择票写记忆：起播这一处必须给恢复票，自动挑中的轨不得被固化。
-      final int fallbackAt = load.indexOf(
-        '? _showRemoteEmbeddedTrackViaPlayer(',
-      );
-      expect(fallbackAt, greaterThan(-1));
-      final int graphicAt = load.indexOf(
-        ': _showRemoteGraphicTrackViaPlayer(',
-        fallbackAt,
-      );
-      expect(graphicAt, greaterThan(fallbackAt));
+      expect(callsNamed(load, 'setRemoteSubtitleSource'), isEmpty);
+      // libmpv 回落时 _showRemoteEmbeddedTrackViaPlayer 只替用户的选择票写记忆：起播
+      // 这一处必须给恢复票，自动挑中的轨不得被固化。
+      final Expression fallback = callsNamed(
+        load,
+        '_showRemoteEmbeddedTrackViaPlayer',
+      ).single;
+      final ConditionalExpression choice =
+          fallback.parent! as ConditionalExpression;
+      expect(choice.thenExpression, same(fallback));
       expect(
-        load
-            .substring(fallbackAt, graphicAt)
-            .contains('ticket: restoring.primary'),
-        isTrue,
+        choice.elseExpression,
+        same(callsNamed(load, '_showRemoteGraphicTrackViaPlayer').single),
+      );
+      expect(
+        namedArgumentOf(fallback, 'ticket')?.toSource(),
+        'restoring.primary',
       );
     });
   });

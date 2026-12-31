@@ -11,7 +11,7 @@
 //     [kHeavyScripts] -- which says how it gets to the scheduler.
 //
 // Data and pure validators only. No checkout access in the scheduler.
-import 'heavy_budget.dart' show HeavyKind;
+import 'heavy_budget.dart' show HeavyCompile, HeavyKind;
 import 'heavy_project_ops.dart';
 
 /// A tool whose runs are heavy.
@@ -22,10 +22,6 @@ class HeavyCommand {
     this.verbs = const <String>{},
     this.firstArg,
     this.hook = true,
-    this.targetedVerbs = const <String>{},
-    this.devVerbs = const <String>{},
-    this.valueOptions = const <String>{},
-    this.releaseOptions = const <String>{},
     this.targetedOptions = const <String>{},
   });
 
@@ -42,17 +38,8 @@ class HeavyCommand {
   /// The hook reroutes a bare run (false: heavy.dart only books it so).
   final bool hook;
 
-  /// Of [verbs]: with a name filter, and none of [releaseOptions], the run is
-  /// one step of an edit loop -- seconds of work -- and is left alone.
-  /// [valueOptions] take the next word as their value (so it is no filter).
-  /// [devVerbs] are such a step without a filter: an incremental, unoptimized
-  /// build.
-  final Set<String> targetedVerbs;
-  final Set<String> devVerbs;
-  final Set<String> valueOptions;
-  final Set<String> releaseOptions;
-
-  /// With any of these it is such a step, or no run at all.
+  /// With any of these it is one step of an edit loop that compiles nothing --
+  /// seconds of work --, or no run at all, and is left alone.
   final Set<String> targetedOptions;
 
   /// Whether [verb], the first word that is no option, is one of [verbs]; one
@@ -68,10 +55,6 @@ class HeavyCommand {
     'kind': kind.name,
     'verbs': _sorted(verbs),
     'firstArg': firstArg,
-    'targetedVerbs': _sorted(targetedVerbs),
-    'devVerbs': _sorted(devVerbs),
-    'valueOptions': _sorted(valueOptions),
-    'releaseOptions': _sorted(releaseOptions),
     'targetedOptions': _sorted(targetedOptions),
   };
 }
@@ -119,37 +102,27 @@ const List<HeavyCommand> kHeavyCommands = <HeavyCommand>[
     kind: HeavyKind.build,
   ),
   HeavyCommand(
+    // Every verb that starts rustc, an edit loop's too: they take no slot, and
+    // one that runs beside the scheduler is one it cannot count.
     exe: <String>{'cargo'},
-    verbs: <String>{'build', 'b', 'test', 't', 'bench', 'nextest', 'ndk'},
-    kind: HeavyKind.native,
-    targetedVerbs: <String>{'test', 't', 'nextest'},
-    devVerbs: <String>{'build', 'b'},
-    valueOptions: <String>{
-      '--manifest-path',
-      '-p',
-      '--package',
-      '--exclude',
-      '-F',
-      '--features',
-      '--target',
-      '--target-dir',
-      '--profile',
-      '--cargo-profile',
-      '-j',
-      '--jobs',
-      '--test',
-      '--bin',
-      '--example',
-      '--bench',
-      '--color',
-      '--message-format',
-      '--config',
-      '--test-threads',
-      '--skip',
-      '--format',
-      '-Z',
+    verbs: <String>{
+      'build',
+      'b',
+      'check',
+      'c',
+      'clippy',
+      'rustc',
+      'run',
+      'r',
+      'test',
+      't',
+      'bench',
+      'nextest',
+      'ndk',
+      'doc',
+      'install',
     },
-    releaseOptions: <String>{'-r', '--release', '--profile=release'},
+    kind: HeavyKind.native,
   ),
   HeavyCommand(
     exe: <String>{'cmake'},
@@ -194,7 +167,7 @@ enum HeavyScriptEntry {
 /// A script (a path from the repository root; `*` is any run of characters
 /// but `/`) that starts one of [kHeavyCommands].
 class HeavyScript {
-  const HeavyScript(this.path, this.entry, this.why, {this.kind});
+  const HeavyScript(this.path, this.entry, this.why, {this.kind, this.compile});
 
   final String path;
   final HeavyScriptEntry entry;
@@ -202,6 +175,10 @@ class HeavyScript {
 
   /// What heavy.dart books it as; null: it never gets there as a whole.
   final HeavyKind? kind;
+
+  /// How it compiles; null of a [HeavyKind.native] one: by the library it is
+  /// in (heavy_compile.dart heavyCompileOf).
+  final HeavyCompile? compile;
 
   bool matches(String repoPath) => heavyPathMatches(path, repoPath);
 
@@ -218,24 +195,28 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
     HeavyScriptEntry.self,
     'enters only for what it has to compile',
     kind: HeavyKind.native,
+    compile: HeavyCompile.coordinator,
   ),
   HeavyScript(
     'tool/native_libs.sh',
     HeavyScriptEntry.self,
     'enters only for what it has to compile',
     kind: HeavyKind.native,
+    compile: HeavyCompile.coordinator,
   ),
   HeavyScript(
     'tool/rust_test.sh',
     HeavyScriptEntry.self,
-    'a whole Rust suite; with a name filter it is an edit loop and just runs',
+    'a Rust suite, or the tests of it that a filter names',
     kind: HeavyKind.native,
+    compile: HeavyCompile.jobserver,
   ),
   HeavyScript(
     'tool/cpp_test.sh',
     HeavyScriptEntry.self,
     'the whole C++ dictionary suite',
     kind: HeavyKind.native,
+    compile: HeavyCompile.fixed,
   ),
   HeavyScript(
     'native/*/build_*.ps1',
@@ -260,18 +241,21 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
     HeavyScriptEntry.inner,
     'the C++ suite with MSVC',
     kind: HeavyKind.native,
+    compile: HeavyCompile.fixed,
   ),
   HeavyScript(
     'native/*/tests/run_all.sh',
     HeavyScriptEntry.inner,
     'the C++ suite, started by tool/cpp_test.sh',
     kind: HeavyKind.native,
+    compile: HeavyCompile.fixed,
   ),
   HeavyScript(
     'native/*/tools/build_distribution.ps1',
     HeavyScriptEntry.inner,
     'the hook helper',
     kind: HeavyKind.native,
+    compile: HeavyCompile.fixed,
   ),
   HeavyScript(
     'native/*/tools/*.py',
@@ -547,6 +531,152 @@ const Map<String, List<String>> kHeavyWorkspaceCommands =
       'mvnw': _mavenTasks,
       'bazel': <String>['build', 'test', 'coverage'],
     };
+
+/// Of the commands above, the ones that do not end by themselves: watchers,
+/// servers, interactive runners. One in the queue holds this machine's only
+/// place for other projects' work until a limit kills it, so they run as
+/// typed. In doubt a name counts as one: a build left alone costs what it
+/// did before there was a queue.
+///
+/// The parts of a task's name (between `:` and `-`) that say so: of any task
+/// under '*', else only of one whose name starts with the key (`build:ui`
+/// builds the ui, `test:ui` opens one). The key can also be a tool with
+/// such a subcommand.
+const Map<String, List<String>> kHeavyEndlessTasks = <String, List<String>>{
+  '*': <String>['watch', 'serve', 'start', 'open'],
+  'test': <String>['ui', 'dev', 'debug'],
+  'run': <String>['server', 'dev'],
+  'dev': <String>['server', 'up'],
+  'vitest': <String>['watch', 'dev'],
+};
+
+/// The options that say so: of any command under '*', else of that tool;
+/// 'script' is a task of a package manager, whose tool is not known. With a
+/// number (`jest -w 4`) or `false` they mean something else.
+const Map<String, List<String>> kHeavyEndlessOptions = <String, List<String>>{
+  '*': <String>['--watch', '--watchAll'],
+  'script': <String>['-w', '--ui'],
+  'tsc': <String>['-w'],
+  'vitest': <String>['-w', '--ui'],
+  'playwright': <String>['--ui', '--debug'],
+  'node': <String>['--watch-path'],
+  'gradle': <String>['-t', '--continuous'],
+};
+
+/// A tool that takes any number of goals, by names each project makes up.
+class HeavyGoalTool {
+  const HeavyGoalTool({
+    this.endless = const <String>[],
+    this.idle = const <String>[],
+    this.idleOptions = const <String>[],
+    this.valueOptions = const <String>[],
+    this.attachedOptions = const <String>[],
+  });
+
+  /// Goals that do not end by themselves, besides [kHeavyEndlessTasks].
+  final List<String> endless;
+
+  /// Goals that build nothing; a run of nothing else is no heavy work.
+  final List<String> idle;
+
+  /// With one of these no goal is built.
+  final List<String> idleOptions;
+
+  /// They take the next word as their value (so it is no goal).
+  final List<String> valueOptions;
+
+  /// What follows them in the same word is their value, not more options.
+  final List<String> attachedOptions;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'endless': endless,
+    'idle': idle,
+    'idleOptions': idleOptions,
+    'valueOptions': valueOptions,
+    'attachedOptions': attachedOptions,
+  };
+}
+
+/// By the tool's name, a wrapper's (`gradlew`, `mvnw`) being its tool's.
+const Map<String, HeavyGoalTool> kHeavyGoalTools = <String, HeavyGoalTool>{
+  'make': HeavyGoalTool(
+    endless: <String>[
+      'run',
+      'dev',
+      'server',
+      'ui',
+      'preview',
+      'up',
+      'logs',
+      'shell',
+      'livehtml',
+    ],
+    idle: <String>[
+      'clean',
+      'distclean',
+      'mostlyclean',
+      'help',
+      'format',
+      'fmt',
+    ],
+    idleOptions: <String>[
+      '-n',
+      '--dry-run',
+      '--just-print',
+      '--recon',
+      '-q',
+      '--question',
+      '-t',
+      '--touch',
+    ],
+    valueOptions: <String>[
+      '-C',
+      '--directory',
+      '-f',
+      '--file',
+      '--makefile',
+      '-I',
+      '--include-dir',
+      '-o',
+      '--old-file',
+      '--assume-old',
+      '-W',
+      '--what-if',
+      '--new-file',
+      '--assume-new',
+    ],
+    attachedOptions: <String>['-j', '-l', '-O'],
+  ),
+  'ninja': HeavyGoalTool(
+    idle: <String>['clean', 'help'],
+    idleOptions: <String>['-n', '-t'],
+    valueOptions: <String>['-C', '-f', '-j', '-k', '-l', '-d', '-w'],
+  ),
+  'gradle': HeavyGoalTool(
+    endless: <String>['run', 'bootRun', 'appRun', 'jettyRun', 'quarkusDev'],
+    valueOptions: <String>[
+      '-x',
+      '--exclude-task',
+      '-p',
+      '--project-dir',
+      '-b',
+      '--build-file',
+      '-c',
+      '--settings-file',
+      '-I',
+      '--init-script',
+      '-g',
+      '--gradle-user-home',
+      '--tests',
+    ],
+    attachedOptions: <String>['-P', '-D'],
+  ),
+  'mvn': HeavyGoalTool(
+    endless: <String>['run', 'dev'],
+    valueOptions: <String>['-f', '-pl', '-P', '-rf', '-s', '-gs', '-t', '-T'],
+    attachedOptions: <String>['-D'],
+  ),
+};
 
 /// Conventional build and check scripts in other checkouts. Treat the
 /// wrapper as a single local job. Actual Fushi scripts use kHeavyScripts.

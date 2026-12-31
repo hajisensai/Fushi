@@ -2,13 +2,15 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   late String js;
   late String css;
 
   setUpAll(() {
-    js = File('assets/popup/popup.js').readAsStringSync();
-    css = File('assets/popup/popup.css').readAsStringSync();
+    js = maskJsComments(File('assets/popup/popup.js').readAsStringSync());
+    css = maskCssComments(File('assets/popup/popup.css').readAsStringSync());
   });
 
   test('变形说明使用正常查词卡片标题与表面', () {
@@ -29,11 +31,10 @@ void main() {
       reason: '变形名称必须作为钉住态说明的标题',
     );
 
-    final RegExpMatch? tooltip = RegExp(
-      r'\.grammar-tooltip\s*\{([^}]*)\}',
-    ).firstMatch(css);
-    expect(tooltip, isNotNull);
-    final String rule = tooltip!.group(1)!;
+    final RegExpMatch tooltip = RegExp(
+      r'\.grammar-tooltip\s*\{',
+    ).firstMatch(css)!;
+    final String rule = balancedBlockFrom(css, tooltip.start);
     expect(
       rule,
       contains('background: var(--surface-container-high);'),
@@ -50,33 +51,28 @@ void main() {
   });
 
   test('每轮新查询与 WebView realm 复用都会清掉旧变形说明', () {
-    final int renderStart = js.indexOf('window.renderPopup = function()');
-    final int renderBodyEnd = js.indexOf(
-      '// Cancel not-yet-visible status probes',
-      renderStart,
-    );
-    expect(renderStart, greaterThanOrEqualTo(0));
-    expect(renderBodyEnd, greaterThan(renderStart));
-    final String renderPreamble = js.substring(renderStart, renderBodyEnd);
-    expect(renderPreamble, contains('hideGrammarTooltip();'));
-
-    final int reuseStart = js.indexOf(
+    for (final String signature in <String>[
+      'window.renderPopup = function()',
       'window.__fushiPrepareRealmForReuse = () => {',
+    ]) {
+      final String body = balancedBlockFrom(
+        js,
+        js.indexOf(signature),
+        lexicon: SourceLexicon.js,
+      );
+      final int hide = body.indexOf('hideGrammarTooltip();');
+      expect(hide, isNonNegative, reason: signature);
+      expect(
+        body.indexOf('resetEntryStateChecks();'),
+        greaterThan(hide),
+        reason: signature,
+      );
+    }
+    final String closeBody = methodBody(
+      js,
+      'function hideGrammarTooltip()',
+      lexicon: SourceLexicon.js,
     );
-    final int reuseEnd = js.indexOf('resetEntryStateChecks();', reuseStart);
-    expect(reuseStart, greaterThanOrEqualTo(0));
-    expect(reuseEnd, greaterThan(reuseStart));
-    final String reusePreamble = js.substring(reuseStart, reuseEnd);
-    expect(reusePreamble, contains('hideGrammarTooltip();'));
-
-    final int closeStart = js.indexOf('function hideGrammarTooltip()');
-    expect(closeStart, greaterThanOrEqualTo(0));
-    final int closeEnd = js.indexOf(
-      'function createFuriganaSegment',
-      closeStart,
-    );
-    expect(closeEnd, greaterThan(closeStart));
-    final String closeBody = js.substring(closeStart, closeEnd);
     expect(closeBody, contains("tooltip.style.display = 'none';"));
     expect(closeBody, contains("if (titleEl) titleEl.textContent = '';"));
     expect(closeBody, contains("if (bodyEl) bodyEl.textContent = '';"));

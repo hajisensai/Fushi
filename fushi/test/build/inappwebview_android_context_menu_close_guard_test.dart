@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Source guard for BUG-4180 (feedback 5Sj-bzv_rm): the vendored
 /// `flutter_inappwebview_android` draws its own floating context menu (the
 /// dictionary popup's search / copy) after finishing the system ActionMode, and
@@ -22,24 +24,15 @@ String _methodBody(String source, String signature) {
   final int start = source.indexOf(signature);
   expect(start, isNonNegative, reason: 'missing method: $signature');
   final int open = source.indexOf('{', start);
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '{') depth++;
-    if (c == '}') {
-      depth--;
-      if (depth == 0) return source.substring(open, i + 1);
-    }
-  }
-  fail('unbalanced braces in $signature');
+  expect(open, isNonNegative, reason: signature);
+  return balancedBlockFrom(source.substring(open), 0, what: signature);
 }
 
 /// Returns the Java string-concatenation expression assigned to [constant].
 String _constantExpression(String source, String constant) {
-  final int start = source.indexOf('$constant = ');
-  expect(start, isNonNegative, reason: 'missing constant: $constant');
-  final int end = source.indexOf(';\n', start);
-  return source.substring(start, end);
+  final String? expression = initializerExpression(source, constant);
+  expect(expression, isNotNull, reason: constant);
+  return expression!;
 }
 
 void main() {
@@ -65,7 +58,14 @@ void main() {
     // selection ending in one frame cannot close another frame's live menu.
     expect(js, contains('win.frames'));
     expect(js, contains('isCollapsed'));
-    final String handler = js.substring(js.indexOf('var onSelectionChange'));
+    final String script = RegExp(
+      r'"((?:\\.|[^"\\])*)"',
+    ).allMatches(maskComments(js)).map((RegExpMatch m) => m.group(1)!).join();
+    final String handler = methodBody(
+      script,
+      'var onSelectionChange = function()',
+      lexicon: SourceLexicon.js,
+    );
     final int guard = handler.indexOf(
       'if (hasSelection(window, 0)) { return; }',
     );

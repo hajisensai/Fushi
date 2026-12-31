@@ -12,6 +12,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -30,8 +31,12 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_audiobook_fetch.dart';
+import 'package:fushi/src/sync/remote_video_client.dart'
+    show RemoteDownloadCancelled;
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteAudiobookInfo;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -2055,6 +2060,340 @@ void main() {
       expect(await _records(localDb, backend), isEmpty);
     });
 
+    // ── 增量包：补一章只传那一章 ─────────────────────────────────────────────
+
+    const int chapterBytes = 200 * 1024;
+
+    /// 一章的音频：大到一眼看得出有没有被重传。
+    void writeChapter(Directory root, String name) => File(
+      p.join(root.path, name),
+    ).writeAsBytesSync(List<int>.filled(chapterBytes, name.hashCode & 0xff));
+
+    Future<(FushiDatabase, _MeteredBackend, SyncOrchestrator)> client(
+      String name,
+    ) async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      final _MeteredBackend backend =
+          await _buildClientBackend(
+                base: serverBase,
+                token: token,
+                db: localDb,
+                create: _MeteredBackend.new,
+              )
+              as _MeteredBackend;
+      return (
+        localDb,
+        backend,
+        _audioOrchestrator(
+          db: localDb,
+          backend: backend,
+          tmp: Directory(p.join(work.path, 'tmp_$name'))..createSync(),
+          syncAudioBookFiles: true,
+        ),
+      );
+    }
+
+    Future<List<List<int>>> audioBytes(FushiDatabase db, String key) async =>
+        <List<int>>[
+          for (final String path in rootRegistry.localPathsOrEmpty(
+            (await db.getAudiobookByBookKey(key))!.audioPathsJson!,
+          ))
+            File(path).readAsBytesSync(),
+        ];
+
+    /// 本机一本两章的书，已推给 host；然后补了第 3 章，还没推。
+    Future<(FushiDatabase, _MeteredBackend, SyncOrchestrator)>
+    grownAfterFirstPush(String name) async {
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await client(name);
+      final Directory root = Directory(p.join(work.path, 'root_$name'))
+        ..createSync();
+      for (final String ch in <String>['c1.mp3', 'c2.mp3', 'c3.mp3']) {
+        writeChapter(root, ch);
+      }
+      await _seedLocalAudiobook(
+        db,
+        work,
+        bookKey: 'PartBook',
+        root: root,
+        tracks: const <String>['c1.mp3', 'c2.mp3'],
+      );
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.audiobooksExported, 1, reason: '${first.errors}');
+      expect(backend.transfers.single.$2, greaterThan(2 * chapterBytes));
+      backend.transfers.clear();
+      backend.results.clear();
+      await _setLocalAudiobookTracks(
+        db,
+        bookKey: 'PartBook',
+        root: root,
+        tracks: const <String>['c1.mp3', 'c2.mp3', 'c3.mp3'],
+      );
+      return (db, backend, orch);
+    }
+
+    test('推：补了一章只传那一章，host 得到完整的一本，再下一轮不动', () async {
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await grownAfterFirstPush('part_push');
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(second.audiobooksExported, 1);
+      expect(backend.transfers, hasLength(1));
+      expect(backend.transfers.single.$2, lessThan(2 * chapterBytes));
+      expect(
+        await audioBytes(hostDb, 'PartBook'),
+        await audioBytes(db, 'PartBook'),
+      );
+      final SyncRunReport third = await _runAudiobookFiles(orch);
+      expect(third.audiobooksExported + third.audiobooksImported, 0);
+    });
+
+    test('推：旧 host 不认增量包 → 照旧整包', () async {
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await grownAfterFirstPush('part_old_host');
+      backend.oldHost = true;
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.audiobooksExported, 1, reason: '${second.errors}');
+      expect(backend.transfers.single.$2, greaterThan(3 * chapterBytes));
+      expect(
+        await audioBytes(hostDb, 'PartBook'),
+        await audioBytes(db, 'PartBook'),
+      );
+    });
+
+    test('推：问完之后 host 丢了一个文件 → 增量包被拒（424），改推整包，不报错', () async {
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await grownAfterFirstPush('part_push_missing');
+      backend.beforePush = () async {
+        backend.beforePush = null;
+        File(
+          rootRegistry
+              .localPathsOrEmpty(
+                (await hostDb.getAudiobookByBookKey(
+                  'PartBook',
+                ))!.audioPathsJson!,
+              )
+              .first,
+        ).deleteSync();
+      };
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(backend.results.first, isA<AudiobookPushReuseMissing>());
+      expect(backend.transfers, hasLength(2));
+      expect(backend.transfers.last.$2, greaterThan(3 * chapterBytes));
+      // host 丢文件也算「判定之后又变了」：整包这一轮可能被推迟，下一轮照样补齐。
+      final SyncRunReport third = await _runAudiobookFiles(orch);
+      expect(third.errors, isEmpty, reason: '${third.errors}');
+      expect(
+        await audioBytes(hostDb, 'PartBook'),
+        await audioBytes(db, 'PartBook'),
+      );
+    });
+
+    /// host 上一本两章的书，本机已拉下来；然后 host 补了第 3 章。
+    Future<(FushiDatabase, _MeteredBackend, SyncOrchestrator)>
+    hostGrownAfterFirstPull(String name) async {
+      final Directory root = Directory(p.join(work.path, 'host_$name'))
+        ..createSync();
+      for (final String ch in <String>['c1.mp3', 'c2.mp3', 'c3.mp3']) {
+        writeChapter(root, ch);
+      }
+      await _setLocalAudiobookTracks(
+        hostDb,
+        bookKey: 'HostAudioBook',
+        root: root,
+        tracks: const <String>['c1.mp3', 'c2.mp3'],
+      );
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await client(name);
+      await _insertLocalEpub(db, work, 'HostAudioBook');
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.audiobooksImported, 1, reason: '${first.errors}');
+      expect(backend.transfers.single.$1, 'whole');
+      backend.transfers.clear();
+      await _setLocalAudiobookTracks(
+        hostDb,
+        bookKey: 'HostAudioBook',
+        root: root,
+        tracks: const <String>['c1.mp3', 'c2.mp3', 'c3.mp3'],
+      );
+      return (db, backend, orch);
+    }
+
+    test('拉：host 补了一章只下那一章，本机得到完整的一本，再下一轮不动', () async {
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await hostGrownAfterFirstPull('part_pull');
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(second.audiobooksImported, 1);
+      expect(backend.transfers, hasLength(1));
+      expect(backend.transfers.single.$1, 'partial');
+      expect(backend.transfers.single.$2, lessThan(2 * chapterBytes));
+      expect(
+        await audioBytes(db, 'HostAudioBook'),
+        await audioBytes(hostDb, 'HostAudioBook'),
+      );
+      final SyncRunReport third = await _runAudiobookFiles(orch);
+      expect(third.audiobooksExported + third.audiobooksImported, 0);
+    });
+
+    test('取：下载期间本机丢了要沿用的文件 → 当场改下整包，照样装好', () async {
+      final (FushiDatabase db, _MeteredBackend backend, _) =
+          await hostGrownAfterFirstPull('part_pull_missing');
+      backend.afterPartial = () async => File(
+        rootRegistry
+            .localPathsOrEmpty(
+              (await db.getAudiobookByBookKey(
+                'HostAudioBook',
+              ))!.audioPathsJson!,
+            )
+            .first,
+      ).deleteSync();
+      final File dest = File(p.join(work.path, 'pull.fushiaudio'));
+      final SyncAssetPackageService packages = SyncAssetPackageService(db: db);
+      Future<void> fetch({bool reuseLocal = true}) => fetchRemoteAudiobook(
+        client: backend,
+        packages: packages,
+        remoteIdentity: 'HostAudioBook',
+        localIdentity: 'HostAudioBook',
+        dest: dest,
+        reuseLocal: reuseLocal,
+        install: () => packages.importAudioDatabasePackage(
+          packageFile: dest,
+          audioDatabaseRoot: Directory(p.join(work.path, 'tmp_pull_missing'))
+            ..createSync(),
+          bookKeyOverride: 'HostAudioBook',
+        ),
+      );
+      await fetch();
+      expect(
+        <String>[for (final (String, int) t in backend.transfers) t.$1],
+        <String>['partial', 'whole'],
+      );
+      expect(
+        await audioBytes(db, 'HostAudioBook'),
+        await audioBytes(hostDb, 'HostAudioBook'),
+      );
+
+      // 「重新下载」：本机文件齐全也整本重取。
+      backend
+        ..afterPartial = null
+        ..transfers.clear();
+      await fetch(reuseLocal: false);
+      expect(backend.transfers.single.$1, 'whole');
+    });
+
+    test('拉：旧 host 不认增量包 → 照旧整包，照样装好', () async {
+      final (FushiDatabase db, _MeteredBackend backend, SyncOrchestrator orch) =
+          await hostGrownAfterFirstPull('part_pull_old_host');
+      backend.oldHost = true;
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.audiobooksImported, 1, reason: '${second.errors}');
+      expect(backend.transfers.single.$1, 'whole');
+      expect(
+        await audioBytes(db, 'HostAudioBook'),
+        await audioBytes(hostDb, 'HostAudioBook'),
+      );
+    });
+
+    test('取：准备阶段（算哈希、等 host 答复）也认取消，不再接着下、也不装', () async {
+      final (FushiDatabase db, _MeteredBackend backend, _) =
+          await hostGrownAfterFirstPull('part_pull_cancel');
+      final File dest = File(p.join(work.path, 'cancelled.fushiaudio'));
+      bool installed = false;
+      // 本机算哈希那一步还没完就取消。
+      await expectLater(
+        fetchRemoteAudiobook(
+          client: backend,
+          packages: SyncAssetPackageService(db: db),
+          remoteIdentity: 'HostAudioBook',
+          localIdentity: 'HostAudioBook',
+          dest: dest,
+          install: () async => installed = true,
+          cancelSignal: Future<void>.value(),
+        ),
+        throwsA(isA<RemoteDownloadCancelled>()),
+      );
+      // 等 host 答复时取消。
+      final Set<AudiobookPackageFile> have = await reusableAudiobookFiles(
+        backend,
+        SyncAssetPackageService(db: db),
+        'HostAudioBook',
+      );
+      expect(have, isNotEmpty);
+      await expectLater(
+        backend.getRemoteAudiobookPartial(
+          'HostAudioBook',
+          dest,
+          have: have,
+          cancelSignal: Future<void>.value(),
+        ),
+        throwsA(isA<RemoteDownloadCancelled>()),
+      );
+      expect(installed, isFalse);
+      expect(dest.existsSync(), isFalse);
+      expect(backend.transfers, isEmpty);
+    });
+
+    test('增量包端点：不认识的 id、别的书、坏清单', () async {
+      final (_, _MeteredBackend backend, _) = await client('part_routes');
+      const AudiobookPackageFile unknown = AudiobookPackageFile(
+        sha256:
+            '0000000000000000000000000000000000000000000000000000000000000000',
+        size: 1,
+      );
+      final File dest = File(p.join(work.path, 'routes.fushiaudio'));
+      const List<AudiobookPackageFile> files = <AudiobookPackageFile>[unknown];
+      expect(
+        await backend.checkRemoteAudiobookFiles('HostAudioBook', files),
+        isEmpty,
+      );
+      expect(
+        await backend.checkRemoteAudiobookFiles('NoSuchBook', files),
+        isEmpty,
+      );
+      expect(
+        await backend.getRemoteAudiobookPartial(
+          'HostAudioBook',
+          dest,
+          have: files,
+        ),
+        isFalse,
+        reason: '一个都用不上 → 下整包',
+      );
+
+      final HttpClient http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      Future<int> status(String method, String path, [String? body]) async {
+        final HttpClientRequest req = await http.openUrl(
+          method,
+          Uri.parse('$serverBase/api/library/audiobooks/$path'),
+        );
+        req.headers.set(
+          'Authorization',
+          'Basic ${base64Encode(utf8.encode('fushi:$token'))}',
+        );
+        if (body != null) req.write(body);
+        final HttpClientResponse res = await req.close();
+        await res.drain<void>();
+        return res.statusCode;
+      }
+
+      const String base = 'HostAudioBook/partial-package';
+      expect(await status('GET', '$base/nope'), 404);
+      expect(await status('GET', base), 405);
+      expect(await status('POST', '$base/nope', '{}'), 405);
+      expect(await status('POST', base, '{"files":[{"size":1}]}'), 400);
+      expect(await status('POST', base, 'not json'), 400);
+      expect(
+        await status('POST', 'HostAudioBook/resource-check', '{"files":[]}'),
+        200,
+      );
+      // 名字恰好与端点同名的书仍是一本书（这里 host 上没有它）。
+      expect(await status('GET', 'partial-package'), 404);
+    });
+
     // ── BUG-2551 自愈：union 的两侧都按「音频文件在不在」判，坏书不再是吸收态 ──
 
     test('自愈 pull：本地是一本零音频的坏有声书，host 有好的 → 拉回音频覆盖', () async {
@@ -3087,6 +3426,85 @@ class _OldPeerBackend extends InterconnectSyncBackend {
   @override
   Future<HostCapabilities> hostCapabilities() async =>
       HostCapabilities.legacyHost;
+}
+
+/// 记下每次有声书传输的字节数；可以在传输前后动手脚。
+class _MeteredBackend extends InterconnectSyncBackend {
+  _MeteredBackend(super.probe) : super.withProbe();
+
+  /// `whole` / `partial` / `push` → 各次传了多少字节。
+  final List<(String, int)> transfers = <(String, int)>[];
+  final List<AudiobookPushResult> results = <AudiobookPushResult>[];
+
+  /// 上传即将开始时 / 增量包刚下完时。
+  Future<void> Function()? beforePush;
+  Future<void> Function()? afterPartial;
+  bool oldHost = false;
+
+  @override
+  Future<HostCapabilities> hostCapabilities() async =>
+      oldHost ? HostCapabilities.legacyHost : await super.hostCapabilities();
+
+  @override
+  Future<AudiobookPushResult> putRemoteAudiobook(
+    String bookKey,
+    File file, {
+    int? presentSinceAt,
+    AudiobookExpectedContent? expected,
+    SyncTransferProgress? onProgress,
+  }) async {
+    transfers.add(('push', file.lengthSync()));
+    await beforePush?.call();
+    final AudiobookPushResult result = await super.putRemoteAudiobook(
+      bookKey,
+      file,
+      presentSinceAt: presentSinceAt,
+      expected: expected,
+      onProgress: onProgress,
+    );
+    results.add(result);
+    return result;
+  }
+
+  @override
+  Future<void> getRemoteAudiobook(
+    String bookKey,
+    File dest, {
+    SyncTransferProgress? onProgress,
+    bool fresh = false,
+    Future<void>? cancelSignal,
+  }) async {
+    await super.getRemoteAudiobook(
+      bookKey,
+      dest,
+      onProgress: onProgress,
+      fresh: fresh,
+      cancelSignal: cancelSignal,
+    );
+    transfers.add(('whole', dest.lengthSync()));
+  }
+
+  @override
+  Future<bool> getRemoteAudiobookPartial(
+    String identity,
+    File dest, {
+    required Iterable<AudiobookPackageFile> have,
+    SyncTransferProgress? onProgress,
+    Future<void>? cancelSignal,
+  }) async {
+    final bool got = await super.getRemoteAudiobookPartial(
+      identity,
+      dest,
+      have: have,
+      onProgress: onProgress,
+      cancelSignal: cancelSignal,
+    );
+    if (got) {
+      transfers.add(('partial', dest.lengthSync()));
+      await afterPartial?.call();
+    }
+    return got;
+  }
 }
 
 /// 写一个 Yomitan 本地音频库（entries + android），每个 [words] 一行。

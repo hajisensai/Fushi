@@ -11,8 +11,10 @@
 //      项的 ReaderPlacement / visible 门（单测层没有真 WebView，接线只能钉存在性）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 
 void main() {
@@ -62,7 +64,12 @@ void main() {
         final int factorAt = src.indexOf('const factor = (coarseMouseNotch');
         expect(instantAt, greaterThanOrEqualTo(0));
         expect(factorAt, greaterThan(instantAt));
-        final String wheelBranch = src.substring(instantAt, factorAt);
+        final String wheelBranch = methodBody(
+          src,
+          'if (window.__fushiPopupInstantScroll)',
+          lexicon: SourceLexicon.js,
+        );
+        expect(instantAt + wheelBranch.length, lessThanOrEqualTo(factorAt));
         expect(
           wheelBranch,
           contains(
@@ -84,11 +91,10 @@ void main() {
         );
 
         // 触摸：popupEinkTouchStep 同法。
-        final int touchAt = src.indexOf('function popupEinkTouchStep(');
-        expect(touchAt, greaterThanOrEqualTo(0));
-        final String touchFn = src.substring(
-          touchAt,
-          src.indexOf('\n}\n', touchAt),
+        final String touchFn = methodBody(
+          src,
+          'function popupEinkTouchStep(',
+          lexicon: SourceLexicon.js,
         );
         expect(
           touchFn,
@@ -217,26 +223,34 @@ void main() {
       final String src = File(
         'lib/src/settings/settings_schema_lookup.dart',
       ).readAsStringSync();
-      final int switchAt = src.indexOf("id: 'lookup.popup_instant_scroll',");
-      final int wheelAt = src.indexOf(
-        "id: 'lookup.popup_instant_scroll_wheel_step',",
+      final DartSource schema = DartSource(src);
+      Expression setting(String type, String id) =>
+          callsNamed(schema.unit, type).singleWhere(
+            (Expression call) =>
+                namedArgumentOf(call, 'id')?.toSource() == "'lookup.$id'",
+          );
+      final Expression toggle = setting(
+        'SettingsSwitchItem',
+        'popup_instant_scroll',
       );
-      final int touchAt = src.indexOf(
-        "id: 'lookup.popup_instant_scroll_touch_step',",
+      final Expression wheel = setting(
+        'SettingsSliderItem',
+        'popup_instant_scroll_wheel_step',
       );
-      expect(switchAt, greaterThanOrEqualTo(0));
-      expect(wheelAt, greaterThan(switchAt));
-      expect(touchAt, greaterThan(wheelAt));
-      final String switchBody = src.substring(switchAt, wheelAt);
-      final String wheelBody = src.substring(wheelAt, touchAt);
-      // 三项同在查词弹窗子页的「滚动」分区，触屏步长是分区末项，下一个分区
-      // （「关闭」）的 id 就是它的终点。
-      final int afterAt = src.indexOf(
-        "id: 'lookup.section.popup_close',",
-        touchAt,
+      final Expression touch = setting(
+        'SettingsSliderItem',
+        'popup_instant_scroll_touch_step',
       );
-      expect(afterAt, greaterThan(touchAt));
-      final String touchBody = src.substring(touchAt, afterAt);
+      final Expression close = setting(
+        'SettingsSection',
+        'section.popup_close',
+      );
+      expect(wheel.offset, greaterThan(toggle.offset));
+      expect(touch.offset, greaterThan(wheel.offset));
+      expect(close.offset, greaterThan(touch.offset));
+      final String switchBody = schema.code(toggle);
+      final String wheelBody = schema.code(wheel);
+      final String touchBody = schema.code(touch);
       for (final String body in <String>[switchBody, wheelBody, touchBody]) {
         expect(
           body,

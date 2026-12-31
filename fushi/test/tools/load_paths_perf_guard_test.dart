@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 加载路径性能守卫（性能三轮优化第三轮）。这些都活在私有方法 / 启动序列上，
@@ -17,12 +18,15 @@ import '../helpers/dart_decl_ast.dart';
 void main() {
   String read(String rel) => File(rel).readAsStringSync();
 
-  /// [signature] 起到该成员的收尾大括号；[topLevel] 的收尾在列 0。
-  String methodBody(String src, String signature, {bool topLevel = false}) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-    final int end = src.indexOf(topLevel ? '\n}\n' : '\n  }\n', start);
-    return src.substring(start, end < 0 ? src.length : end);
+  String batchOf(AstNode scope) {
+    final MethodInvocation wait = nodesOf<MethodInvocation>(scope).singleWhere(
+      (MethodInvocation call) =>
+          call.parent is AwaitExpression &&
+          call.methodName.name == 'wait' &&
+          receiverOf(call)?.toSource() == 'Future' &&
+          call.typeArguments?.toSource() == '<Object?>',
+    );
+    return (wait.argumentList.arguments.single as ListLiteral).toSource();
   }
 
   group('video shelf', () {
@@ -34,10 +38,9 @@ void main() {
     );
 
     test('repairMovedCoverPaths judges existence via one dir snapshot', () {
-      final String body = methodBody(
+      final String body = DartSource(
         maintenance,
-        'Future<int> repairMovedCoverPaths(',
-      );
+      ).bodyCode('repairMovedCoverPaths');
       expect(body.contains('_CoverDirSnapshot.take()'), isTrue);
       expect(
         body.contains('existsSync('),
@@ -48,10 +51,7 @@ void main() {
     });
 
     test('returning from the player does not rerun the whole library load', () {
-      final String open = methodBody(
-        page,
-        'Future<void> _open(VideoBookRow book, {int? playlistCollectionId}) async {',
-      );
+      final String open = DartSource(page).bodyCode('_open');
       expect(
         open.contains('_refreshAfterPlayback()'),
         isTrue,
@@ -65,12 +65,7 @@ void main() {
 
       // 书库行（断点 / 完成时刻 / 字幕源 / 音轨）由读缓存按 uid 自己带到，窄刷新
       // 只剩「最近观看」那两张表。
-      final int narrowAt = page.indexOf('void _refreshAfterPlayback()');
-      expect(narrowAt, greaterThanOrEqualTo(0));
-      final String narrow = page.substring(
-        narrowAt,
-        page.indexOf(';\n', narrowAt),
-      );
+      final String narrow = DartSource(page).bodyCode('_refreshAfterPlayback');
       expect(
         narrow.contains('_loadWatchRecency()'),
         isTrue,
@@ -83,15 +78,9 @@ void main() {
       );
 
       // 窄重载与全量重载必须给出同一份「最近观看」映射，否则排序随刷新来路漂移。
-      final String recency = methodBody(
-        page,
-        'Future<void> _loadWatchRecency() async {',
-      );
+      final String recency = DartSource(page).bodyCode('_loadWatchRecency');
       expect(recency.contains('loadVideoWatchRecency('), isTrue);
-      final String full = methodBody(
-        page,
-        'Future<void> _loadLibraryMapsInner(int requestGeneration)',
-      );
+      final String full = DartSource(page).bodyCode('_loadLibraryMapsInner');
       expect(full.contains('loadVideoWatchRecency('), isTrue);
       // 两条路径各记各的代，互不取消。
       expect(recency.contains('_watchRecencyRequestGeneration'), isTrue);
@@ -99,10 +88,7 @@ void main() {
     });
 
     test('_loadLibraryMapsInner issues its table reads concurrently', () {
-      final String body = methodBody(
-        page,
-        'Future<void> _loadLibraryMapsInner(int requestGeneration)',
-      );
+      final String body = DartSource(page).bodyCode('_loadLibraryMapsInner');
       expect(body.contains('await Future.wait<Object?>('), isTrue);
       for (final String q in <String>[
         'db.getAllMediaCollections()',
@@ -124,11 +110,7 @@ void main() {
         '../packages/fushi_engine/lib/stats/stat_resident.part.dart',
       );
       // 除段之外的来源都经 _readStatSources：先全部发出、再一起等。
-      final String body = methodBody(
-        src,
-        'Future<_StatRows> _readStatSources(',
-        topLevel: true,
-      );
+      final String body = DartSource(src).bodyCode('_readStatSources');
       expect(body.contains('await Future.wait<void>(reads)'), isTrue);
       expect('await '.allMatches(body), hasLength(1));
     });
@@ -137,10 +119,8 @@ void main() {
       final String src = read(
         'lib/src/pages/implementations/home_dashboard_page.dart',
       );
-      final String body = methodBody(
-        src,
-        'Future<void> _loadDashboardDataUnsafe(int generation) async {',
-      );
+      final DartSource dashboard = DartSource(src);
+      final String body = dashboard.bodyCode('_loadDashboardDataUnsafe');
       expect(body.contains('await Future.wait<Object?>('), isTrue);
       expect(body.contains('await db.getAllMediaImages()'), isFalse);
       expect(body.contains('await db.getAllCollectionItems()'), isFalse);
@@ -151,10 +131,7 @@ void main() {
       // 游戏库与追踪状态与其余读同批并发发出（此前排在整批之后串行），
       // 且追踪状态只查一次（#3372 起追踪首页数据入口是 loadHomeSnapshot，
       // 取代旧的 loadStatus）。
-      final String batch = body.substring(
-        body.indexOf('await Future.wait<Object?>('),
-        body.indexOf(']);', body.indexOf('await Future.wait<Object?>(')),
-      );
+      final String batch = batchOf(dashboard.body('_loadDashboardDataUnsafe'));
       expect(batch.contains('gamesF'), isTrue);
       expect(batch.contains('trackingF'), isTrue);
       expect('loadHomeSnapshot()'.allMatches(body).length, 1);
@@ -168,14 +145,9 @@ void main() {
     test('font targets resolve concurrently, web fonts decode off-thread', () {
       final String model = read('lib/src/models/app_model.dart');
       // 四条字体链（界面 / 字幕 / 游戏 / 复习卡片，BUG-3713 补上第四条）在同一个
-      // Future.wait 里并发解析；按批次切片判，不依赖 dart format 把列表排成一行还是多行。
-      const String waitHead = 'await Future.wait<Object?>(<Future<Object?>>[';
-      final int waitAt = model.indexOf(waitHead);
-      expect(waitAt, isNonNegative, reason: '字体链必须并发解析');
-      final String batch = model.substring(
-        waitAt,
-        model.indexOf(']);', waitAt),
-      );
+      // Future.wait 里并发解析。
+      final String batch = batchOf(DartSource(model).body('_initialiseOnce'));
+      expect(batch, startsWith('<Future<Object?>>['));
       for (final String chain in <String>[
         'appFontsF',
         'subtitleFontF',
@@ -263,11 +235,7 @@ void main() {
     test('batch game cover resolution is bounded', () {
       final String src = read('lib/src/mining/galgame_add_flow.dart');
       expect(src.contains('kGameCoverResolveConcurrency'), isTrue);
-      final String body = methodBody(
-        src,
-        'Future<void> addGamesFromPaths(',
-        topLevel: true,
-      );
+      final String body = DartSource(src).bodyCode('addGamesFromPaths');
       expect(body.contains('unawaited(_autoCoverAllSilently('), isTrue);
       expect(
         body.contains(
@@ -281,10 +249,7 @@ void main() {
 
     test('archive sha256 runs in a background isolate', () {
       final String src = read('lib/src/migration/migration_manifest.dart');
-      final String body = methodBody(
-        src,
-        'static Future<String> sha256OfFile(File file)',
-      );
+      final String body = DartSource(src).bodyCode('sha256OfFile');
       expect(body.contains('runIsolateWithRoots('), isTrue);
     });
   });

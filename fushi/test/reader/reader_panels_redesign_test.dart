@@ -8,6 +8,8 @@ import 'package:fushi/src/reader/reader_settings_preview.dart';
 import 'package:fushi/src/reader/reader_settings_side_dialog.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 2026-10 阅读器侧板重设计：统一外壳的宽 / 窄自适应、拖动把手、焦点归还与
 /// 实时预览卡。
 class _MemoryPrefs implements PrefStore {
@@ -276,12 +278,7 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     ).readAsStringSync();
-    final int at = src.indexOf('Future<void> _presentSideSheet(');
-    expect(at, greaterThan(-1));
-    final String body = src.substring(
-      at,
-      src.indexOf('bool _closeSideSheetForWebViewPointer'),
-    );
+    final String body = DartSource(src).bodyCode('_presentSideSheet');
     expect(body, contains('_focusOwnership.guardOverlay'));
     expect(
       'bottomSheetWhenCompact: true'.allMatches(body).length,
@@ -363,7 +360,7 @@ void main() {
       // 首列在最右（vertical-rl）。
       final double firstX = tester.getCenter(find.text('吾')).dx;
       final double secondColX = tester
-          .getCenter(find.text(textOf(columns[1]).substring(0, 1)).first)
+          .getCenter(find.text(textOf(columns[1])[0]).first)
           .dx;
       expect(firstX, greaterThan(secondColX));
       expect(tester.takeException(), isNull);

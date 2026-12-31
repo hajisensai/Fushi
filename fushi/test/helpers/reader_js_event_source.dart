@@ -1,4 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'dart_decl_ast.dart';
 
 /// 阅读器 WebView 事件在 Dart 侧的落地代码，给源码守卫用（G3）。
 ///
@@ -9,20 +12,25 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// 另一个表面上那串 `case A() || B() …: return null;`（本表面不注册的事件）不算处理体。
 List<String> readerJsEventCaseBodies(String code, String eventClass) {
-  final RegExp head = RegExp(
-    r'\bcase ((?:[A-Z]\w*\(\)\s*\|\|\s*)*)' +
-        RegExp.escape(eventClass) +
-        r'\(\)((?:\s*\|\|\s*[A-Z]\w*\(\))*):',
-  );
+  final DartSource src = DartSource(code);
+  if (src.units.every((CompilationUnit u) => u.declarations.isEmpty)) {
+    fail('readerJsEventCaseBodies 要整份源码：方法体片段解析不出声明，永远找不到 case');
+  }
   final List<String> out = <String>[];
-  for (final RegExpMatch m in head.allMatches(code)) {
-    final int end = _caseEnd(code, m.end);
-    final String body = code.substring(m.start, end);
-    final bool alternatives =
-        m.group(1)!.isNotEmpty || m.group(2)!.trim().isNotEmpty;
-    final String statements = code.substring(m.end, end).trim();
-    if (alternatives && statements == 'return null;') continue;
-    out.add(body + _delegates(code, body));
+  for (final CompilationUnit unit in src.units) {
+    for (final SwitchPatternCase branch in nodesOf<SwitchPatternCase>(unit)) {
+      final DartPattern pattern = branch.guardedPattern.pattern;
+      if (!_patternMatchesEvent(pattern, eventClass)) continue;
+      final bool alternatives = pattern is LogicalOrPattern;
+      final bool returnsNullOnly =
+          branch.statements.length == 1 &&
+          branch.statements.single is ReturnStatement &&
+          (branch.statements.single as ReturnStatement).expression
+              is NullLiteral;
+      if (alternatives && returnsNullOnly) continue;
+      final String body = src.code(branch);
+      out.add(body + _delegates(src, branch));
+    }
   }
   return out;
 }
@@ -38,31 +46,33 @@ String readerJsEventCaseBody(String code, String eventClass) {
   return bodies.first;
 }
 
-int _caseEnd(String code, int from) {
-  final int nextCase = code.indexOf('\n      case ', from);
-  final int switchEnd = code.indexOf('\n    }\n', from);
-  if (nextCase < 0) return switchEnd < 0 ? code.length : switchEnd;
-  if (switchEnd < 0) return nextCase;
-  return nextCase < switchEnd ? nextCase : switchEnd;
+bool _patternMatchesEvent(DartPattern pattern, String eventClass) {
+  if (pattern is LogicalOrPattern) {
+    return _patternMatchesEvent(pattern.leftOperand, eventClass) ||
+        _patternMatchesEvent(pattern.rightOperand, eventClass);
+  }
+  if (pattern is ParenthesizedPattern) {
+    return _patternMatchesEvent(pattern.pattern, eventClass);
+  }
+  if (pattern is ObjectPattern) {
+    return pattern.type.name.lexeme == eventClass;
+  }
+  return false;
 }
 
-/// 分支体里调用的 `_onXxx(` 落地方法的方法体（类成员缩进两格）。
-String _delegates(String code, String body) {
+/// 分支体里调用的 `_onXxx(` 落地方法的方法体。
+String _delegates(DartSource src, SwitchPatternCase branch) {
   final StringBuffer out = StringBuffer();
   final Set<String> seen = <String>{};
-  for (final RegExpMatch call in RegExp(
-    r'\b(_on[A-Z]\w*)\(',
-  ).allMatches(body)) {
-    final String name = call.group(1)!;
-    if (!seen.add(name)) continue;
-    final RegExpMatch? decl = RegExp(
-      r'\n  [\w<>?][\w<>?, ]* ' + RegExp.escape(name) + r'\(',
-    ).firstMatch(code);
-    if (decl == null) continue;
-    final int end = code.indexOf('\n  }\n', decl.start);
+  final RegExp delegateName = RegExp(r'^_on[A-Z]\w*$');
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(branch)) {
+    final String name = call.methodName.name;
+    if (!delegateName.hasMatch(name) || !seen.add(name)) continue;
+    final List<AstNode> decls = src.functionsNamed(name);
+    if (decls.isEmpty) continue;
     out
       ..write('\n')
-      ..write(code.substring(decl.start, end < 0 ? code.length : end));
+      ..write(src.code(decls.first));
   }
   return out.toString();
 }

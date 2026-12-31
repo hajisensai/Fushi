@@ -33,9 +33,10 @@ void main() {
     final int start = cmake.indexOf('set(FUSHI_TORRENT_SO');
     final int end = cmake.indexOf('endif()', start);
     expect(start, isNonNegative);
+    expect(end, greaterThan(start));
     expect(
-      cmake.substring(start, end),
-      isNot(contains('FATAL_ERROR')),
+      cmake.indexOf('FATAL_ERROR', start),
+      isNot(inInclusiveRange(start, end - 1)),
       reason: 'a missing torrent .so must not fail the Linux build',
     );
   });

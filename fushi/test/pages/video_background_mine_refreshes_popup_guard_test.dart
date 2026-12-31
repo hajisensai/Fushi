@@ -1,6 +1,5 @@
-import 'dart:io';
-
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';
 
@@ -13,18 +12,22 @@ import '../helpers/dart_decl_ast.dart';
 /// popup.js 侧的行为由 `test/utils/misc/popup_asset_behavior_test.js` 真跑钉住，这里
 /// 只钉住宿主那一半接线没被拆掉。
 void main() {
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+  final FunctionBody mine = page.body('_mineVideoCard');
+  final Expression track = callsNamed(mine, '_trackBackgroundMine').single;
+  final Statement queued = statementsMatching(
+    mine,
+    'return MinePopupResult.queuedLanding(landedMine);',
+  ).single;
+
   test('后台落卡成功后通知弹窗重问这个词的制卡态', () {
-    final String source = File(
-      'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-    ).readAsStringSync();
-    final int background = source.indexOf('_trackBackgroundMine(');
-    expect(background, greaterThan(0), reason: '后台落卡分支不见了');
-    final int queuedReturn = source.indexOf(
-      'return MinePopupResult.queuedLanding(landedMine);',
-      background,
+    expect(track.end, lessThan(queued.offset));
+    final IfStatement notify = nodesOf<IfStatement>(track).singleWhere(
+      (IfStatement gate) => gate.expression.toSource() == 'landed.ankiConnect',
     );
-    expect(queuedReturn, greaterThan(background));
-    final String branch = source.substring(background, queuedReturn);
+    final String branch = page.code(notify);
     expect(
       branch,
       contains("MinedStateSignal.instance.notifyWord(fields['expression']"),
@@ -41,17 +44,10 @@ void main() {
   // 只接 job 自己的错误，onSuccess 里 `land(res)` 抛错时不会走到它——不包住就会让这个词
   // 的在途标记永远不清、排队的覆盖永远不结算。
   test('后台落卡：land 抛错也结算排队的覆盖，且按写入代号结算', () {
-    final String source = File(
-      'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-    ).readAsStringSync();
-    final int background = source.indexOf(
-      'final Future<MinePopupResult> landedMine = job.then',
-    );
-    final int queuedReturn = source.indexOf(
-      'return MinePopupResult.queuedLanding(landedMine);',
-      background,
-    );
-    final String branch = source.substring(background, queuedReturn);
+    final Expression landed = variableInitializerIn(mine, 'landedMine');
+    expect(landed.end, lessThan(track.offset));
+    final String branch = page.code(landed);
+    final String source = page.code(mine);
     expect(
       RegExp(
         r'try \{\s*landed = land\(res\);\s*\} on Object catch \(error\) \{\s*'
@@ -79,10 +75,7 @@ void main() {
   // [MinePopupResult.queuedLanding] 收成「永不抛」，错误只走 _trackBackgroundMine 这一条链报告与重试；
   // 落地 future 的成功分支与出错分支都要先结算排队的覆盖，通知弹窗仍只在卡真进了 Anki 时发。
   test('后台落卡：落地结局交给弹窗时不抛，结算与通知各在原位', () {
-    final String body = DartSource.library(
-      'lib/src/pages/implementations/video_fushi_page.dart',
-    ).bodyCode('_mineVideoCard');
-    // 落地结局：成功分支里 land 抛错先结算，出错分支也先结算。
+    final String body = page.code(mine);
     expect(
       RegExp(
         r'final Future<MinePopupResult> landedMine = job\.then<MinePopupResult>\('
@@ -110,17 +103,18 @@ void main() {
   });
 
   test('迟到的覆盖请求按那次写入的结局回 settled，而不是一律说「还在写入」', () {
-    final String source = File(
-      'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf(
-      'Future<QueuedOverwriteReply> _onQueueOverwriteImpl(',
+    final FunctionBody request = page.body('_onQueueOverwriteImpl');
+    final IfStatement lateRequest = nodesOf<IfStatement>(request).singleWhere(
+      (IfStatement branch) => sameCode(
+        branch.expression.toSource(),
+        '!_pendingOverwrites.isAddPending(key)',
+      ),
     );
-    expect(start, greaterThan(0));
-    final String body = source.substring(
-      start,
-      source.indexOf('final MiningRequestOverrides? overrides', start),
+    expect(
+      lateRequest.end,
+      lessThan(variableInitializerIn(request, 'overrides').offset),
     );
+    final String body = page.code(lateRequest.thenStatement);
     expect(body, contains('_pendingOverwrites.lastLanded(key)'));
     expect(body, contains('QueuedOverwriteSettled.landed'));
     expect(body, contains('QueuedOverwriteSettled.failed'));

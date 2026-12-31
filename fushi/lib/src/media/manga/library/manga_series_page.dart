@@ -139,6 +139,7 @@ class ShelfMangaSeriesTarget extends MangaSeriesTarget {
     this.item,
     this.showShelfMenu,
     this.scrape,
+    this.siblingTarget,
   });
 
   final String bookKey;
@@ -160,6 +161,11 @@ class ShelfMangaSeriesTarget extends MangaSeriesTarget {
   /// 封面 + 资料 + 背景），与书详情页的刮削按钮同源。null = 刮削不可用（「在线
   /// 服务」模块关着 / 书架以外的入口），作品页不出这个按钮。
   final Future<void> Function()? scrape;
+
+  /// 「同系列」点另一卷时那一卷的目标：书架给，带齐那一卷自己的 [item] /
+  /// [showShelfMenu] / [scrape]，与从书架直接打开它一样。书架以外的入口为 null，那一卷
+  /// 只带 bookKey 打开。
+  final ShelfMangaSeriesTarget? Function(String bookKey)? siblingTarget;
 }
 
 /// 还没入库的在线作品，来自一次源浏览。
@@ -257,6 +263,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 没有」。
   bool _refreshSucceeded = false;
   bool _busy = false;
+
+  /// 正在进行的入库（[_busy] 同时为 true）；这期间到的下载等同一次，见
+  /// [_ensureInLibrary]。
+  Future<void>? _addingToLibrary;
   Object? _fatalError;
   OnlineMangaUnavailable? _refreshError;
   Future<void> Function()? _challengeRetry;
@@ -673,7 +683,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }
 
   /// 下载任务按 bookKey 记：未入库的作品先入库（与点章开读同一条规则）。返回能不能
-  /// 接着排任务。
+  /// 接着排任务。入库要走网络取封面，途中再点别的章就等同一次入库。
   Future<bool> _ensureInLibrary() async {
     if (_bookKey == null) await _addToLibrary();
     return mounted && _bookKey != null;
@@ -1178,6 +1188,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
           entry: entry,
           chapter: chapter,
           onlyMissing: onlyMissing,
+          language: row.language,
         ),
       );
     }
@@ -1203,6 +1214,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         bookDir: bookDir,
         entry: entry,
         chapter: chapter,
+        language: row.language,
       );
       if (await readMangaOcrResultState(File(target.mangaJsonPath)) ==
           MangaOcrResultState.empty) {
@@ -1527,11 +1539,22 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     }
   }
 
-  Future<void> _addToLibrary() async {
+  Future<void> _addToLibrary() {
+    final Future<void>? adding = _addingToLibrary;
+    if (adding != null) return adding;
     final OnlineMangaLibraryService? service = _service;
     final OnlineMangaLibraryEntry? entry = _entry;
-    if (service == null || entry == null || _busy || _row != null) return;
+    if (service == null || entry == null || _busy || _row != null) {
+      return Future<void>.value();
+    }
     setState(() => _busy = true);
+    return _addingToLibrary = _runAddToLibrary(service, entry);
+  }
+
+  Future<void> _runAddToLibrary(
+    OnlineMangaLibraryService service,
+    OnlineMangaLibraryEntry entry,
+  ) async {
     try {
       final EpubBookRow row = await service.add(entry);
       if (!mounted) return;
@@ -1549,6 +1572,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         );
       }
     } finally {
+      _addingToLibrary = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -2552,15 +2576,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         coverPath: v.coverPath,
       );
 
-  void _openVolume(BookSeriesVolume v) => unawaited(
-    Navigator.of(context).push(
-      adaptivePageRoute<void>(
-        context: context,
-        builder: (_) =>
-            MangaSeriesPage(target: ShelfMangaSeriesTarget(v.bookKey)),
+  void _openVolume(BookSeriesVolume v) {
+    final ShelfMangaSeriesTarget target = switch (widget.target) {
+      ShelfMangaSeriesTarget(:final siblingTarget?) =>
+        siblingTarget(v.bookKey) ?? ShelfMangaSeriesTarget(v.bookKey),
+      _ => ShelfMangaSeriesTarget(v.bookKey),
+    };
+    unawaited(
+      Navigator.of(context).push(
+        adaptivePageRoute<void>(
+          context: context,
+          builder: (_) => MangaSeriesPage(target: target),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   /// 首读一次，之后收藏句一变就重读（读完回来由 [_reloadAfterReading] 重读）。
   void _watchExtras() {
@@ -2586,16 +2616,19 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         final String? bookKey = _bookKey;
         final AppModel? appModel = _appModelOrNull;
         if (bookKey == null || appModel == null) return;
-        final BookDetailExtras extras = await loadBookDetailExtras(
-          appModel.database,
-          bookKey: bookKey,
-          title: _displayTitle,
-        );
-        if (!mounted) return;
-        setState(() => _extras = extras);
-      } while (_extrasStale);
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log('MangaSeriesPage.extras', error, stack);
+        try {
+          final BookDetailExtras extras = await loadBookDetailExtras(
+            appModel.database,
+            bookKey: bookKey,
+            title: _displayTitle,
+          );
+          if (!mounted) return;
+          setState(() => _extras = extras);
+        } on Exception catch (error, stack) {
+          // 这一轮读失败照旧显示旧数据；期间又来过变化就再读一轮。
+          ErrorLogService.instance.log('MangaSeriesPage.extras', error, stack);
+        }
+      } while (_extrasStale && mounted);
     } finally {
       _extrasLoading = false;
     }
@@ -2693,6 +2726,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
               ? null
               : (OnlineMangaChapter chapter) =>
                     unawaited(_enqueueChapter(chapter)),
+          downloadEnabled: !_busy || _addingToLibrary != null,
           onRetryDownload: _bookKey == null
               ? null
               : (OnlineMangaChapter chapter) =>
@@ -3489,12 +3523,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       startPage: _localPosition?.sectionIndex ?? 0,
       engines:
           widget.ocrEnginesOverride ??
-          resolveMangaOcrWizardEngines(context: context, db: appModel.database),
+          resolveMangaOcrWizardEngines(
+            context: context,
+            db: appModel.database,
+            bookLanguage: row.language,
+          ),
       registry: ref.read(mangaOcrJobRegistryProvider),
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: row.language,
+      ),
       confirmLensUpload: () async {
         if (!mounted) return false;
         return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(

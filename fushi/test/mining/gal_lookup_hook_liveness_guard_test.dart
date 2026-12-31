@@ -64,18 +64,20 @@ void main() {
     // 与 kThreadArm 消息根本没送达（PostThreadMessage 会失败且旧实现不检查返回值）。
     final int livenessBranch = source.indexOf('msg.wParam == liveness_timer');
     expect(livenessBranch, greaterThanOrEqualTo(0), reason: '必须有独立的存活性核对分支');
-    final String livenessBody = source.substring(livenessBranch);
+    final String livenessBody = balancedBlockFrom(source, livenessBranch);
     expect(
-      livenessBody.contains('g_target.load'),
+      livenessBody.contains('HookWanted()'),
+      isTrue,
+      reason: '核对分支必须经 HookWanted() 判断是否需要保活',
+    );
+    expect(
+      methodBody(source, 'bool HookWanted(').contains('g_target.load'),
       isTrue,
       reason: '核对必须以 g_target 为 armed 真值，而不是另建一套状态',
     );
 
     // 核对分支里必须既能补装、又能先卸后重装（被系统摘掉时 HHOOK 仍非空）。
-    final int nextBranch = livenessBody.indexOf('} else if (msg.message ==');
-    final String scoped = nextBranch > 0
-        ? livenessBody.substring(0, nextBranch)
-        : livenessBody;
+    final String scoped = livenessBody;
     expect(
       RegExp('SetWindowsHookEx').allMatches(scoped).length,
       greaterThanOrEqualTo(2),
@@ -91,11 +93,7 @@ void main() {
   test('吊销判据用光标位移，不是「一段时间没事件」', () {
     final int livenessBranch = source.indexOf('msg.wParam == liveness_timer');
     expect(livenessBranch, greaterThanOrEqualTo(0));
-    final String livenessBody = source.substring(livenessBranch);
-    final int nextBranch = livenessBody.indexOf('} else if (msg.message ==');
-    final String scoped = nextBranch > 0
-        ? livenessBody.substring(0, nextBranch)
-        : livenessBody;
+    final String scoped = balancedBlockFrom(source, livenessBranch);
 
     // 「光标动了但回调一次没跑」才是零误报判据。只看「N 秒没事件」会把「用户没动
     // 鼠标」误判成吊销，于是空闲时反复重装全局钩子——那本身就是一次次全系统输入抖动。

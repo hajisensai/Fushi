@@ -12,6 +12,7 @@ import 'package:fushi/src/pages/implementations/dict_style_preview.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import 'dictionary_popup_push_dedup_test.dart'
     show RecordingWebViewHarness, RecordingInAppWebViewPlatform;
+import '../helpers/source_guard.dart';
 
 // BUG-1918：打开「词典样式」→ 可视化页闪退（Windows，0xC0000005）。
 //
@@ -100,14 +101,7 @@ void main() {
     final String source = cpp.readAsStringSync();
 
     const String marker = 'CallJsHandlerCallback::CallJsHandlerCallback()';
-    final int start = source.indexOf(marker);
-    expect(start, greaterThanOrEqualTo(0), reason: '构造函数改名了，先更新本守卫');
-    // 截到下一个构造函数为止，避免把别的 decodeResult 的空守卫当成这一个的。
-    final int next = source.indexOf('Callback::', start + marker.length);
-    final String body = source.substring(
-      start,
-      next < 0 ? source.length : next,
-    );
+    final String body = methodBody(source, marker);
 
     expect(body.contains('decodeResult'), isTrue);
     expect(

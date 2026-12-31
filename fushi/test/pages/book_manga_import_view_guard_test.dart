@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 书 / 漫画「导入」视图（导入稿 v2）接线守卫。
@@ -17,14 +18,6 @@ import '../helpers/source_guard.dart';
 /// 不是接线；落点在桌面 OS 拖放下才触发，headless 也模拟不了 desktop_drop 的全局
 /// 广播。读源码并掩掉注释，防「实现删光、注释里留字面量」的假绿。
 String _read(String path) => maskComments(File(path).readAsStringSync());
-
-String _body(String source, String start, String end) {
-  final int s = source.indexOf(start);
-  expect(s, isNonNegative, reason: 'missing $start');
-  final int e = source.indexOf(end, s + start.length);
-  expect(e, greaterThan(s), reason: 'missing $end after $start');
-  return source.substring(s, e);
-}
 
 void main() {
   final String book = _read(
@@ -44,11 +37,7 @@ void main() {
         ]) {
       test('$name 导入页的 spec 给了 onDrop，落下交给 routeReaderShelfDrop', () {
         expect(source, contains('onDrop: _handleDrop'));
-        final String drop = _body(
-          source,
-          'Future<void> _handleDrop(',
-          'ImportSurfaceSpec _buildSpec()',
-        );
+        final String drop = DartSource(source).bodyCode('_handleDrop');
         expect(drop, contains('routeReaderShelfDrop('));
         expect(drop, contains(mangaOnly));
         expect(
@@ -65,11 +54,9 @@ void main() {
     }
 
     test('骨架在 spec.onDrop 非空时整页包 FushiFileDropTarget', () {
-      final String build = _body(
+      final String build = DartSource(
         collage,
-        'Widget build(BuildContext context) {',
-        'class _ImportCollageBody',
-      );
+      ).bodyCode('build', owner: '_MaterialImportLayoutState');
       expect(build, contains('spec.onDrop'));
       expect(build, contains('FushiFileDropTarget('));
       expect(build, contains('onDrop: onDrop'));
@@ -79,11 +66,8 @@ void main() {
       final String shelf = _read(
         'lib/src/pages/implementations/reader_history/books.part.dart',
       );
-      final String drop = _body(
-        shelf,
-        'Future<void> _handleShelfDrop(',
-        'routeReaderShelfDrop(',
-      );
+      final String drop = DartSource(shelf).declarationCode('_handleShelfDrop');
+      expect(drop, contains('routeReaderShelfDrop('));
       expect(drop, contains('Offset globalPosition'));
       expect(shelf, contains('hitTestCard: _cardDropRegistry.hitTest,'));
       expect(shelf, isNot(contains('decideDropIntent(')));

@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart'
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
     show

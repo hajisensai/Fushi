@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
@@ -43,15 +45,11 @@ void main() {
   });
 
   test('JS 侧 true→false 转换必须 callHandler(onReanchorSettled) 通知 Dart', () {
-    final String js = read(
-      'lib/src/reader/reader_pagination_scripts.dart',
-      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    final String body = methodBody(
+      readerEngineFile('core'),
+      '_setReanchorPending: function(value)',
+      lexicon: SourceLexicon.js,
     );
-    final int start = js.indexOf('_setReanchorPending: function(value)');
-    expect(start, greaterThan(-1));
-    final int end = js.indexOf('\n  },', start);
-    expect(end, greaterThan(start));
-    final String body = js.substring(start, end);
     expect(
       body,
       contains("fushiBridge.emit('onReanchorSettled')"),
@@ -66,17 +64,15 @@ void main() {
   });
 
   test('Dart 侧注册 onReanchorSettled handler 并补刷进度', () {
-    final String webview = read(
+    final DartSource webview = DartSource.file(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      engine: const <String>['install', 'wheel_paged'],
     );
-    expect(
-      webview,
-      contains('case ReaderReanchorSettled():'),
-      reason: 'webview.part.dart 必须注册 settle 通知 handler',
-    );
-    final int start = webview.indexOf('case ReaderReanchorSettled():');
-    final String body = webview.substring(start, start + 400);
+    final SwitchPatternCase settled =
+        nodesOf<SwitchPatternCase>(webview.body('_onBodyJsEvent')).singleWhere(
+          (SwitchPatternCase branch) =>
+              branch.guardedPattern.toSource() == 'ReaderReanchorSettled()',
+        );
+    final String body = webview.code(settled);
     expect(
       body,
       contains('_refreshProgress()'),

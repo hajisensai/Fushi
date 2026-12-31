@@ -18,6 +18,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
@@ -477,14 +478,7 @@ void main() {
 
     String sensitivityGetterBody() {
       final String src = File(kSettingsFile).readAsStringSync();
-      final int at = src.indexOf('double get swipePageTurnSensitivity {');
-      expect(at, greaterThanOrEqualTo(0), reason: '找不到灵敏度 getter');
-      final int end = src.indexOf(
-        'Future<void> setSwipePageTurnSensitivity',
-        at,
-      );
-      expect(end, greaterThan(at));
-      return src.substring(at, end);
+      return DartSource(src).bodyCode('swipePageTurnSensitivity');
     }
 
     test('getter 的兜底默认就是 defaultSwipePageTurnSensitivity', () {

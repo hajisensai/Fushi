@@ -615,6 +615,36 @@ abstract final class AdminEndpoints {
     exposeToAgent: false,
   );
 
+  // ── 签给浏览器扩展的凭据（admin_extension_tokens.dart）：同属配对这条安全边界 ──
+  static const OpSpec extensionTokens = OpSpec(
+    id: 'server.admin.pairing.extension.list',
+    method: 'GET',
+    pattern: '/api/admin/pairing/extensions',
+    paths: CtlPathStyle.span,
+    summary:
+        'Browser extension connection: issued tokens (never the token values), address facts and where cards go.',
+    exposeToAgent: false,
+  );
+  static const OpSpec extensionTokenIssue = OpSpec(
+    id: 'server.admin.pairing.extension.issue',
+    method: 'POST',
+    pattern: '/api/admin/pairing/extensions',
+    paths: CtlPathStyle.span,
+    summary:
+        'Issue a revocable token for one browser extension. Body: {name?}. The token is returned only here.',
+    exposeToAgent: false,
+  );
+  static const OpSpec extensionTokenRevoke = OpSpec(
+    id: 'server.admin.pairing.extension.revoke',
+    method: 'DELETE',
+    pattern: '/api/admin/pairing/extensions/:id',
+    paths: CtlPathStyle.span,
+    summary: 'Revoke a browser extension token.',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[_id],
+    exposeToAgent: false,
+  );
+
   // ── 资源索引器（带凭据的设置）──
   static const String _indexers = '/api/admin/resource-indexers';
   static const OpSpec resourceIndexers = OpSpec(

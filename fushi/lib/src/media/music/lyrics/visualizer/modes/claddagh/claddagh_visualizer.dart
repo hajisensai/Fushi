@@ -61,7 +61,7 @@ class _CladdaghVisualizerState extends State<CladdaghVisualizer> {
       ).style.copyWith(decoration: TextDecoration.none, shadows: null),
     );
     // folia `resolveThemeFontWeight(theme, 700)`（译文 600）：主题给了字重就用主题的。
-    final FontWeight? themeWeight = widget.context.theme?.fontWeight;
+    final FontWeight? themeWeight = widget.context.themeFontWeight;
     final FontWeight lyricWeight = themeWeight ?? FontWeight.w700;
     final FontWeight translationWeight = themeWeight ?? FontWeight.w600;
     final CladdaghScene scene = _scene ??= CladdaghScene(

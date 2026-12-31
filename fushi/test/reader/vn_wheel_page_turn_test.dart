@@ -6,7 +6,6 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
-import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// BUG-2364: VN has a paginator but no `paginationMetrics`. The shared wheel
 /// listener must route that mode into `onWheelPaginate` instead of rejecting it
@@ -17,26 +16,23 @@ void main() {
   late String wheelBody;
 
   setUpAll(() {
-    final String source = readReaderPageSource();
-    final int setupStart = source.indexOf('function _fushiSwipeTurnsPage() {');
-    final int setupEnd = source.indexOf(
-      'window.fushiProgressDetails = function()',
-      setupStart,
-    );
-    expect(setupStart, isNonNegative, reason: 'reader setup start missing');
+    final String source = readerEngineFile('install');
+    final int listener = bodyEngineWheelListenerStart(source);
+    expect(source.indexOf('function _fushiSwipeTurnsPage() {'), isNonNegative);
     expect(
-      setupEnd,
-      greaterThan(setupStart),
-      reason: 'reader setup end missing',
+      listener,
+      greaterThan(source.indexOf('function _fushiSwipeTurnsPage() {')),
     );
-    final String wheelMethod = methodBody(
-      source.substring(setupStart, setupEnd),
-      "'wheel', function",
+    expect(listener, isNonNegative);
+    expect(
+      listener,
+      lessThan(source.indexOf('window.fushiProgressDetails = function()')),
+    );
+    wheelBody = balancedBlockFrom(
+      source,
+      source.indexOf('{', listener),
       lexicon: SourceLexicon.js,
     );
-    final int bodyStart = wheelMethod.indexOf('{');
-    expect(bodyStart, isNonNegative, reason: 'wheel callback body missing');
-    wheelBody = wheelMethod.substring(bodyStart + 1, wheelMethod.length - 1);
   });
 
   test('VN paginator shape reproduces the former capability mismatch', () {

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 
 /// TODO-558 / BUG-326 源码守卫：书架（books 表面）拖入视频/播放列表时，必须**自动切到
@@ -16,13 +19,10 @@ void main() {
     'lib/src/media/drag_drop/reader_shelf_drop_router.dart',
   ).readAsStringSync();
 
-  String caseBlock(String label) {
-    final int start = routerSrc.indexOf('case DropIntent.$label:');
-    expect(start, greaterThan(-1), reason: '$label case must be handled');
-    final int next = routerSrc.indexOf('case DropIntent.', start + 1);
-    expect(next, greaterThan(start));
-    return routerSrc.substring(start, next);
-  }
+  final DartSource router = DartSource(routerSrc);
+  String caseBlock(String label) => nodesOf<SwitchMember>(router.unit)
+      .map(router.code)
+      .singleWhere((String code) => code.startsWith('case DropIntent.$label:'));
 
   test('shelf delegates its drop to the shared router', () {
     expect(readReaderHistorySource(), contains('routeReaderShelfDrop('));

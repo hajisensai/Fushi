@@ -6,15 +6,12 @@
 // 本文件守住结构：不许再长出只认触屏的私有长按计时。
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-/// 截取 popup.js 里名为 [name] 的顶层函数体（到下一个顶层 `function` 为止）。
-String _functionBody(String js, String name) {
-  final int start = js.indexOf('function $name(');
-  expect(start, greaterThanOrEqualTo(0), reason: 'popup.js 缺少 $name');
-  final int end = js.indexOf('\nfunction ', start + 1);
-  return js.substring(start, end < 0 ? js.length : end);
-}
+import '../helpers/source_guard.dart';
+
+String _functionBody(String js, String name) =>
+    methodBody(js, 'function $name(', lexicon: SourceLexicon.js);
 
 void main() {
   final String js = File('assets/popup/popup.js').readAsStringSync();

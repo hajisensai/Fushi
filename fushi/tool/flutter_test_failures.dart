@@ -117,6 +117,7 @@ Future<void> main(List<String> args) async {
             : null,
         via: kHeavyViaFlutterTestFailures,
         urgent: urgent,
+        compile: heavyCompileForKind(need.kind),
       ),
       log: stderr.writeln,
     );

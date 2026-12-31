@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final File sourceFile = File(
     '../packages/flutter_inappwebview_linux/linux/in_app_webview/in_app_webview.cc',
@@ -29,7 +31,16 @@ void main() {
     expect(importStart, isNonNegative);
     expect(nextBufferHandler, greaterThan(importStart));
 
-    final String pixelImport = source.substring(importStart, nextBufferHandler);
+    final int fallback = maskCommentsAndStrings(
+      source,
+    ).lastIndexOf('if (!buffer_handled)', importStart);
+    expect(fallback, isNonNegative);
+    final String pixelImport = balancedBlockFrom(source, fallback);
+    expect(
+      pixelImport,
+      contains('GBytes* pixels = wpe_buffer_import_to_pixels(buffer, &error);'),
+    );
+    expect(fallback + pixelImport.length, lessThanOrEqualTo(nextBufferHandler));
     expect(
       pixelImport,
       contains('const size_t source_stride = size / buf_height;'),
@@ -70,7 +81,13 @@ void main() {
     expect(handlerStart, isNonNegative);
     expect(legacyPath, greaterThan(handlerStart));
 
-    final String wpePointerHandler = source.substring(handlerStart, legacyPath);
+    final String pointerHandler = methodBody(
+      source,
+      'void InAppWebView::SetPointerButton(',
+    );
+    const String legacy = '#elif defined(HAVE_WPE_BACKEND_LEGACY)';
+    expect(pointerHandler, contains(legacy));
+    final String wpePointerHandler = pointerHandler.split(legacy).first;
     final int pointerUp = wpePointerHandler.indexOf(
       'case WpePointerEventKind::Up:',
     );

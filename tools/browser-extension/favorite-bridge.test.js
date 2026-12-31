@@ -31,6 +31,9 @@ function loadShim(responder, windowExtras) {
   const windowObj = Object.assign({ fushiToast: (t) => toasts.push(t) }, windowExtras || {});
   const ctx = { window: windowObj, chrome };
   vm.createContext(ctx);
+  // manifest 里与 bridge-shim 同一个 content script 世界的真实模块。
+  windowObj.FUSHI_CONNECTION = require('./connection-diagnostics.js');
+  windowObj.fushiMineOutcome = require('./mine-outcome.js').fushiMineOutcome;
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), ctx);
   return { call: windowObj.flutter_inappwebview.callHandler, sent, toasts };
 }
@@ -125,6 +128,9 @@ function loadBackground(serverReply) {
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   };
   sandbox.self = sandbox;
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'),
       sandbox, { filename: 'background.js' });
   return {
@@ -153,14 +159,14 @@ test('background favorite：POST /api/extension/favorite 带鉴权，回 {favori
   assert.deepStrictEqual(JSON.parse(JSON.stringify(responses[0].data)), { favorite: true });
 });
 
-test('background favorite：旧 app 无端点（404）→ ok:false，不做连接诊断', async () => {
+test('background favorite：旧 app 无端点（404）→ ok:false，带连接诊断（页面据此区分旧 app 与 fushi_server）', async () => {
   const bg = loadBackground({ ok: false, status: 404, json: () => Promise.reject(new Error('no body')) });
   const responses = bg.send({ type: 'favorite', toggle: true, expression: '猫' });
   await flush();
   assert.strictEqual(responses.length, 1);
   assert.strictEqual(responses[0].ok, false);
   assert.strictEqual(responses[0].status, 404);
-  assert.strictEqual(responses[0].connection, undefined);
+  assert.strictEqual(responses[0].connection.target, 'auto');
 });
 
 // ── 另外两个弹窗宿主 ──────────────────────────────────────────────────────

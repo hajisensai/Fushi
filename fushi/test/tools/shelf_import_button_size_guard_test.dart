@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// Guards the BUG-735 fix: the shelf "添加" (book import) header button must
 /// match the size of its sibling header buttons (管理来源 / 合集 / 统计, which
 /// go through `_headerAction` → `FushiIconButton` with the default 24) and the
@@ -22,19 +24,7 @@ void main() {
 
     // Isolate the buildBookImportButton method body up to the closing of the
     // returned FushiIconButton so we only inspect this one builder.
-    final int start = source.indexOf('Widget buildBookImportButton(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'buildBookImportButton must exist in reader_fushi_source.dart.',
-    );
-    final int end = source.indexOf('\n  }', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: 'Could not find the end of buildBookImportButton.',
-    );
-    final String body = source.substring(start, end);
+    final String body = DartSource(source).bodyCode('buildBookImportButton');
 
     // The returned FushiIconButton must NOT set an explicit icon size — a
     // `size:` argument here diverges from the default-24 sibling buttons and

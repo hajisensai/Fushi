@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   String read(String path) {
     final File file = File(path);
@@ -14,22 +16,17 @@ void main() {
   }
 
   test('macOS global hotkey gates capture on Accessibility permission', () {
-    final String controller = read(
+    final DartSource controller = DartSource.library(
       'lib/src/lookup/global_lookup_controller.dart',
     );
-    expect(controller, contains('Platform.isMacOS'));
-    expect(controller, contains('_ensureMacAccessibilityForSelection()'));
-    expect(
-      controller,
-      contains('SelectionCapture.requestAccessibilityTrust()'),
-    );
+    final String routed = controller.bodyCode('_onHotKeyRouted');
     // 闸门必须排在捕获之前：授权面板一旦成为前台窗口，这时去捕获读到的是面板
     // 自己的文本。钉顺序而不是钉注释原文——注释润色不该让守卫变红，把判据写反
     // 才该变红。
-    final int gate = controller.indexOf(
-      '_ensureMacAccessibilityForSelection()',
+    final int gate = routed.indexOf(
+      'if (Platform.isMacOS && !await _ensureMacAccessibilityForSelection())',
     );
-    final int capture = controller.indexOf(
+    final int capture = routed.indexOf(
       'SelectionCapture.captureForegroundSelection(',
     );
     expect(gate, greaterThanOrEqualTo(0));
@@ -38,14 +35,10 @@ void main() {
     // 未授权时不能只 return false：这条链路的失败形态是「按了键什么都没发生」，
     // 只写 glog 临时诊断文件等于静默吞掉（TODO-1086 已为热键注册失败立过同一条
     // 规矩）。授权面板只开一次，但每次触发都要记一条用户可见的错误。
-    final int fnAt = controller.indexOf(
-      'Future<bool> _ensureMacAccessibilityForSelection()',
+    final String body = controller.bodyCode(
+      '_ensureMacAccessibilityForSelection',
     );
-    expect(fnAt, greaterThanOrEqualTo(0));
-    final String body = controller.substring(
-      fnAt,
-      controller.indexOf('\n  }', fnAt),
-    );
+    expect(body, contains('SelectionCapture.requestAccessibilityTrust()'));
     expect(
       body,
       contains('ErrorLogService.instance.log('),

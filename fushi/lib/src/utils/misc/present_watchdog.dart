@@ -131,6 +131,7 @@ class PresentStallLog {
     markerRelative,
     isWindows: Platform.isWindows,
     localAppData: Platform.environment['LOCALAPPDATA'],
+    testRoot: Platform.environment[kNativeTestRootEnvironment],
   );
 
   /// 生产用取证日志文件（Windows），非 Windows / 无 LOCALAPPDATA 返回 null。路径登记在

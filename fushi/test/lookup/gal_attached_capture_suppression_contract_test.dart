@@ -2,6 +2,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   // 反馈 U9k4hlYaNZ：attached 的字形捕获窗与桌面查词卡都是独立顶层 HWND，按窗口的
   // 游戏截图拍不到它们（BUG-2922 探针）。制卡若在整个采样窗口（动图最坏 8 s）里藏起
@@ -11,10 +15,9 @@ void main() {
     final String controller = File(
       'lib/src/lookup/gal_hook_text_overlay_controller.dart',
     ).readAsStringSync();
-    final int start = controller.indexOf('Future<void> _onAttachedLookupText(');
-    expect(start, greaterThan(0), reason: 'attached 点词入口消失了，守卫锚点失效');
-    final int end = controller.indexOf('\n  }\n', start);
-    final String body = controller.substring(start, end);
+    final String body = DartSource(
+      controller,
+    ).bodyCode('_onAttachedLookupText');
     expect(body, contains('await _onLookupText('));
     expect(
       body,
@@ -110,38 +113,34 @@ void main() {
       final String captureToken = File(
         'windows/runner/attached_capture_token.h',
       ).readAsStringSync();
-      final int restore = attachedNative.indexOf(
+      final String restoreBody = methodBody(
+        attachedNative,
         'AttachedTextSurfaceWindow::RestoreAfterCapture(',
       );
-      final int releaseToken = attachedNative.indexOf(
+      final int releaseToken = restoreBody.indexOf(
         'fushi::attached_capture_token::Release(',
-        restore,
       );
-      final int syncCurrent = attachedNative.indexOf(
+      expect(releaseToken, isNonNegative);
+      final int syncCurrent = restoreBody.indexOf(
         'SyncToTarget();',
         releaseToken,
       );
-      final int barrier = attachedNative.indexOf(
+      final int barrier = restoreBody.indexOf(
         'const HRESULT barrier = DwmFlush();',
         syncCurrent,
       );
-      final int rejectBarrier = attachedNative.indexOf(
+      final int rejectBarrier = restoreBody.indexOf(
         'if (FAILED(barrier))',
         barrier,
       );
       expect(
-        restore < releaseToken &&
+        releaseToken >= 0 &&
             releaseToken < syncCurrent &&
             syncCurrent < barrier &&
             barrier < rejectBarrier,
         isTrue,
         reason: 'exact token 必须先消费，再同步 native 当前 generation 并等待 barrier',
       );
-      final int restoreEnd = attachedNative.indexOf(
-        'bool AttachedTextSurfaceWindow::DesktopOverlayAvailableForTarget(',
-        restore,
-      );
-      final String restoreBody = attachedNative.substring(restore, restoreEnd);
       expect(
         restoreBody,
         isNot(contains('text_generation != text_generation_')),

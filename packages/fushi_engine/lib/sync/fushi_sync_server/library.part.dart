@@ -56,53 +56,13 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
   }) async {
     switch (method) {
       case 'GET':
-        // 经导出缓存 + Range/If-Range：TTL 内的续传钉在同一份字节上（ETag 作验证器）；
-        // 旧 client 不发 Range 收到 200 全量，行为不变。扩展名保留 → Content-Type
-        // 仍由 _guessContentType 按扩展名判定。
-        // `?fresh=1`：client 显式「重新下载」——host 上的内容刚改过（重新转录 /
-        // 换字幕），TTL 内的旧导出不能再当成新的发出去。普通下载 / 续传不带它，
-        // 照旧钉在同一份字节上。
-        final ExportPackageCache exportCache = _exportCache.value;
-        if (request.url.queryParameters['fresh'] == '1') {
-          await exportCache.invalidate(cacheKind, id);
-        }
-        // [contentVersion]（可选）：这一项此刻的内容版本，缓存只在同版本时命中
-        // （[ExportPackageCache] 类注释「内容版本」）。host 上内容一换，下一次普通
-        // 下载就拿到新包；正在传的旧包照常发完，它的续传因 ETag 不匹配收 200 新包。
-        File file;
-        try {
-          final String? version = await contentVersion?.call();
-          file = await exportCache.obtain(
-            cacheKind,
-            id,
-            export,
-            version: version,
-          );
-        } on StateError {
-          return shelf.Response.notFound(notFoundMessage);
-        } on ArgumentError {
-          // 这个域的键不可能长这样（服务层拒收）：是请求的问题，不是 host 故障。
-          return shelf.Response.forbidden('Invalid item address');
-        }
-        final String etag;
-        try {
-          etag = await ExportPackageCache.etagFor(file);
-        } on FileSystemException {
-          return shelf.Response.notFound(notFoundMessage);
-        }
-        final shelf.Response served = await serveFileWithRange(
-          file,
+        return _serveExportedPackage(
           request,
-          etag: etag,
-          reprDigest: exportCache.reprDigestFor(file),
-        );
-        // 流式发送期间每出一块就给缓存续期（滑动 TTL）：长传输断在第 20 分钟时，
-        // 续传仍命中同一份字节，而不是撞上过期重导出从 0 重来（Sn4fYseBt4）。
-        return served.change(
-          body: served.read().map((List<int> chunk) {
-            exportCache.markUsed(cacheKind, id);
-            return chunk;
-          }),
+          id: id,
+          cacheKind: cacheKind,
+          notFoundMessage: notFoundMessage,
+          export: export,
+          contentVersion: contentVersion,
         );
 
       case 'PUT':
@@ -144,6 +104,10 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           return switch (e) {
             AudiobookInUseException() => shelf.Response(423, body: '$e'),
             AudiobookChangedException() => shelf.Response(412, body: '$e'),
+            AudiobookReuseMissingException() => shelf.Response(
+              kAudiobookReuseMissingStatus,
+              body: '$e',
+            ),
             // 包本身不合格（资源名越界、包里的书不是 URL 上那本）：错在请求，不是 host 故障。
             FormatException() => shelf.Response(400, body: 'Bad package: $e'),
             _ => shelf.Response(500, body: 'Import failed: $e'),
@@ -170,6 +134,60 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       default:
         return shelf.Response(405);
     }
+  }
+
+  /// 发一份现打的包：[_serveAssetPackage] 的 GET，与有声书增量包的下载共用。
+  Future<shelf.Response> _serveExportedPackage(
+    shelf.Request request, {
+    required String id,
+    required String cacheKind,
+    required String notFoundMessage,
+    required Future<File> Function() export,
+    Future<String?> Function()? contentVersion,
+  }) async {
+    // 经导出缓存 + Range/If-Range：TTL 内的续传钉在同一份字节上（ETag 作验证器）；
+    // 旧 client 不发 Range 收到 200 全量，行为不变。扩展名保留 → Content-Type
+    // 仍由 _guessContentType 按扩展名判定。
+    // `?fresh=1`：client 显式「重新下载」——host 上的内容刚改过（重新转录 /
+    // 换字幕），TTL 内的旧导出不能再当成新的发出去。普通下载 / 续传不带它，
+    // 照旧钉在同一份字节上。
+    final ExportPackageCache exportCache = _exportCache.value;
+    if (request.url.queryParameters['fresh'] == '1') {
+      await exportCache.invalidate(cacheKind, id);
+    }
+    // [contentVersion]（可选）：这一项此刻的内容版本，缓存只在同版本时命中
+    // （[ExportPackageCache] 类注释「内容版本」）。host 上内容一换，下一次普通
+    // 下载就拿到新包；正在传的旧包照常发完，它的续传因 ETag 不匹配收 200 新包。
+    File file;
+    try {
+      final String? version = await contentVersion?.call();
+      file = await exportCache.obtain(cacheKind, id, export, version: version);
+    } on StateError {
+      return shelf.Response.notFound(notFoundMessage);
+    } on ArgumentError {
+      // 这个域的键不可能长这样（服务层拒收）：是请求的问题，不是 host 故障。
+      return shelf.Response.forbidden('Invalid item address');
+    }
+    final String etag;
+    try {
+      etag = await ExportPackageCache.etagFor(file);
+    } on FileSystemException {
+      return shelf.Response.notFound(notFoundMessage);
+    }
+    final shelf.Response served = await serveFileWithRange(
+      file,
+      request,
+      etag: etag,
+      reprDigest: exportCache.reprDigestFor(file),
+    );
+    // 流式发送期间每出一块就给缓存续期（滑动 TTL）：长传输断在第 20 分钟时，
+    // 续传仍命中同一份字节，而不是撞上过期重导出从 0 重来（Sn4fYseBt4）。
+    return served.change(
+      body: served.read().map((List<int> chunk) {
+        exportCache.markUsed(cacheKind, id);
+        return chunk;
+      }),
+    );
   }
 
   /// 对端推送是否被 host 的同步删除墓碑否决（反馈 Et3pmRzo0k）。
@@ -978,12 +996,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       delete: () => svc.deleteAudiobook(bookKey),
       // 内容版本与清单的 `contentRevision` 同源：host 上换过音频 / 字幕（库根重扫、
       // 换字幕、对端推送）后，下一次普通下载就重新打包，不回 TTL 内的旧包。
-      contentVersion:
-          switch (_libraryModules?.audiobookContentRevision.valueOrNull) {
-            final AudiobookContentRevisionHost revisions =>
-              () => revisions.audiobookContentRevision(bookKey),
-            null => null,
-          },
+      contentVersion: _audiobookVersion(bookKey),
       // 有声书与 EPUB 共享 bookKey：删书（只立 `book` 墓碑）会连带删掉 host 上的有声书，
       // 推回来的有声书包会在 host 落成一条无书可绑的孤儿。纯字幕书身份是 uid，同一端点。
       vetoPush: () => _peerPushVetoed(
@@ -997,4 +1010,123 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       ),
     );
   }
+
+  /// 有声书 [identity] 此刻的内容版本，给导出缓存用；host 没装版本能力 → null。
+  Future<String?> Function()? _audiobookVersion(String identity) =>
+      switch (_libraryModules?.audiobookContentRevision.valueOrNull) {
+        final AudiobookContentRevisionHost revisions =>
+          () => revisions.audiobookContentRevision(identity),
+        null => null,
+      };
+
+  /// `POST /api/library/audiobooks/<身份>/resource-check`：推送方问哪些文件不用传（协议见
+  /// `audiobook_partial_package.dart`）。推回来的增量包没有单独的端点：它就是一份包，走整包
+  /// 的 PUT。
+  Future<shelf.Response> _handleAudiobookResourceCheck(
+    shelf.Request request,
+    String path,
+    AudiobookPartialPackageHost host,
+  ) => _withAudiobookFilesHere(
+    request,
+    path,
+    host,
+    (String _, Set<AudiobookPackageFile> have) async => jsonResponse(
+      <String, Object?>{'have': encodeAudiobookPackageFiles(have)},
+    ),
+  );
+
+  /// `POST /api/library/audiobooks/<身份>/partial-package`：下载方报已有的文件，换一个包 id
+  /// （一个都用不上 → null）。
+  Future<shelf.Response> _handleAudiobookPartialPrepare(
+    shelf.Request request,
+    String path,
+    AudiobookPartialPackageHost host,
+  ) => _withAudiobookFilesHere(request, path, host, (
+    String identity,
+    Set<AudiobookPackageFile> have,
+  ) async {
+    if (have.isEmpty) return jsonResponse(<String, Object?>{'id': null});
+    final ({String id, List<String> evicted}) plan = _audiobookPartialPlans
+        .register(identity, have);
+    for (final String id in plan.evicted) {
+      await _exportCache.value.invalidate(_kPartialAudiobookCacheKind, id);
+    }
+    return jsonResponse(<String, Object?>{'id': plan.id});
+  });
+
+  /// 读出请求体里的文件清单，把其中 host 这本书已有的交给 [answer]。
+  Future<shelf.Response> _withAudiobookFilesHere(
+    shelf.Request request,
+    String path,
+    AudiobookPartialPackageHost host,
+    Future<shelf.Response> Function(
+      String identity,
+      Set<AudiobookPackageFile> have,
+    )
+    answer,
+  ) async {
+    final String identity = _audiobookSubpath(path).first;
+    final shelf.Response? unsafe = _rejectUnsafeAssetId(identity, 'bookKey');
+    if (unsafe != null) return unsafe;
+    final Set<AudiobookPackageFile> offered;
+    try {
+      offered = parseAudiobookPackageFiles(
+        (await readJsonObjectBody(
+          request,
+          maxBytes: kAudiobookPartialBodyMaxBytes,
+        ))?['files'],
+      );
+    } on FormatException catch (e) {
+      return shelf.Response(400, body: e.message);
+    }
+    final Set<AudiobookPackageFile>? have = await host.checkAudiobookFiles(
+      identity,
+      offered,
+    );
+    return have == null
+        ? shelf.Response.notFound('Audiobook not found')
+        : answer(identity, have);
+  }
+
+  /// `GET /api/library/audiobooks/<身份>/partial-package/<id>`：下载准备好的增量包。
+  Future<shelf.Response> _handleAudiobookPartialDownload(
+    shelf.Request request,
+    String path,
+    AudiobookPartialPackageHost host,
+  ) async {
+    final List<String> parts = _audiobookSubpath(path);
+    final String identity = parts.first;
+    final String id = parts.last;
+    final AudiobookPartialPlan? plan = _audiobookPartialPlans.of(identity, id);
+    if (plan == null) return shelf.Response.notFound('Package not found');
+    return _serveExportedPackage(
+      request,
+      id: id,
+      cacheKind: _kPartialAudiobookCacheKind,
+      notFoundMessage: 'Audiobook not found',
+      export: () => host.exportAudiobookPartial(identity, omit: plan.omit),
+      contentVersion: _audiobookVersion(identity),
+    );
+  }
 }
+
+const String _kPartialAudiobookCacheKind = 'audiobook-partial';
+
+/// `/api/library/audiobooks/` 之后的路径段：身份、子端点……。按段分、不按后缀切，所以恰好
+/// 叫 `partial-package` 的书仍是一本书。
+List<String> _audiobookSubpath(String path) => path.split('/').sublist(4);
+
+bool _isAudiobookSubpath(String path, String endpoint, {required int length}) {
+  final List<String> parts = path.split('/');
+  return parts.length == 4 + length && parts[5] == endpoint;
+}
+
+/// 端点表登记增量包三条路由用的路径谓词。
+bool _isAudiobookResourceCheckPath(String path) =>
+    _isAudiobookSubpath(path, kAudiobookResourceCheckSegment, length: 2);
+
+bool _isAudiobookPartialPreparePath(String path) =>
+    _isAudiobookSubpath(path, kAudiobookPartialPackageSegment, length: 2);
+
+bool _isAudiobookPartialDownloadPath(String path) =>
+    _isAudiobookSubpath(path, kAudiobookPartialPackageSegment, length: 3);

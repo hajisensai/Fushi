@@ -5,6 +5,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   String read(String relativeToFushi) {
@@ -51,11 +52,8 @@ void main() {
     }
     // Gamescope picks overlays without checking the map state: kNone must
     // delete every property, not just leave the window hidden.
-    final int none = gamescope.indexOf('if (role == kNone)');
-    final int orElse = gamescope.indexOf('} else {', none);
-    expect(none, greaterThan(0));
     expect(
-      gamescope.substring(none, orElse),
+      methodBody(gamescope, 'if (role == kNone)'),
       allOf(
         contains('"GAMESCOPE_EXTERNAL_OVERLAY"'),
         contains('"STEAM_OVERLAY"'),
@@ -95,11 +93,7 @@ void main() {
   });
 
   test('the card drops its role whenever it hides', () {
-    String body(String signature) {
-      final int start = card.indexOf(signature);
-      expect(start, greaterThan(0), reason: signature);
-      return card.substring(start, card.indexOf('\n}\n', start));
-    }
+    String body(String signature) => methodBody(card, signature);
 
     expect(
       body('void CardOverlay::Hide(bool notify)'),
@@ -117,24 +111,28 @@ void main() {
   });
 
   test('Gamescope focus changes do not close the card', () {
-    final int start = card.indexOf('void CardOverlay::OnActiveWindowChanged()');
-    final int read = card.indexOf('ReadActiveWindow()', start);
-    expect(
-      card.substring(start, read),
-      contains('fushi::gamescope::InGameMode()'),
+    final String changed = methodBody(
+      card,
+      'void CardOverlay::OnActiveWindowChanged()',
     );
+    final int mode = changed.indexOf('fushi::gamescope::InGameMode()');
+    expect(mode, isNonNegative);
+    expect(changed.indexOf('ReadActiveWindow()'), greaterThan(mode));
   });
 
   test('Game Mode captures the Gamescope PipeWire node, never the X root', () {
     expect(capture, contains('pipewiresrc target-object=gamescope'));
-    final int route = capture.indexOf('if (fushi::gamescope::InGameMode())');
-    final int portal = capture.indexOf('if (IsWaylandSession())', route);
+    const String signature = 'if (fushi::gamescope::InGameMode())';
+    final int route = maskComments(capture).indexOf(signature);
+    final int portal = maskComments(
+      capture,
+    ).indexOf('if (IsWaylandSession())', route);
     expect(route, greaterThan(0));
     expect(portal, greaterThan(route));
     // Without GStreamer the Game Mode branch fails instead of falling through
     // to the X root (Steam's display, not the game).
     expect(
-      capture.substring(route, portal),
+      methodBody(capture, signature),
       allOf(contains('"capture_failed"'), contains('return;')),
     );
     expect(cmake, contains('FUSHI_GAMESCOPE_CAPTURE'));

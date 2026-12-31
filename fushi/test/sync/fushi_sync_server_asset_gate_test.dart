@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import 'fushi_sync_server_source_corpus.dart';
 
 /// HBK-AUDIT-012 路径穿越闸门 + 资产包端点骨架的收敛守卫（TODO-2120）。
@@ -82,14 +83,9 @@ void main() {
   });
 
   test('骨架保住三条易抄漏的约束：导出缓存 ETag、临时目录必清、IOSink 双重关闭', () {
-    final int start = src.indexOf('Future<shelf.Response> _serveAssetPackage(');
-    expect(start, isNonNegative);
-    final int end = src.indexOf(
-      'Future<shelf.Response> _handleLibraryDictionaries(',
-      start,
-    );
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = DartSource.files(
+      fushiSyncServerFiles(),
+    ).bodyCode('_serveAssetPackage');
 
     expect(
       body.contains('ExportPackageCache.etagFor(file)'),

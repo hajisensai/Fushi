@@ -1,6 +1,6 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-963 guard：书架标签筛选时合集内有声书成员丢封面。
 ///
@@ -15,25 +15,10 @@ import 'package:test/test.dart';
 /// （变量 `allEpubBooksForBorrow`）为源，与「参与网格展示的筛选后列表」解耦。
 /// 借用是纯展示数据，不该被标签筛选裁剪。此守卫锁死数据来源不回归。
 void main() {
-  final String source = File(
+  final DartSource history = DartSource.file(
     'lib/src/pages/implementations/reader_fushi_history_page.dart',
-  ).readAsStringSync();
-
-  // 切出 _buildBodyWithSrtBooks 方法体（到下一个方法 _buildShelfGroupSlivers 为止），
-  // 避免误命中文件别处同名字面量。
-  String buildBody() {
-    const String start = 'Widget _buildBodyWithSrtBooks(';
-    const String end = 'List<Widget> _buildShelfGroupSlivers(';
-    final int startIdx = source.indexOf(start);
-    final int endIdx = source.indexOf(end);
-    expect(
-      startIdx,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 _buildBodyWithSrtBooks',
-    );
-    expect(endIdx, greaterThan(startIdx), reason: '找不到方法体结束锚点');
-    return source.substring(startIdx, endIdx);
-  }
+  );
+  String buildBody() => history.bodyCode('_buildBodyWithSrtBooks');
 
   test('借用映射源 = 未筛选全量 fushiBooksProvider，而非筛选后的 books 参数', () {
     final String body = buildBody();

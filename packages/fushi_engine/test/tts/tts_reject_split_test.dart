@@ -8,6 +8,7 @@ import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_reject_split.dart';
 import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
+import 'package:fushi_engine/tts/tts_text_split.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:test/test.dart';
 
@@ -121,6 +122,84 @@ void main() {
       );
       expect(halves!.head + halves.tail, text);
       expect(halves.head.runes.length + halves.tail.runes.length, 8);
+    });
+
+    test('天城文句末 danda (। / ॥) 优先于逗号与空白切开', () {
+      final ({String head, String tail})? danda = splitTtsTextForRejection(
+        'यह पहला वाक्य है। और, यह दूसरा वाक्य है',
+      );
+      expect(danda, isNotNull);
+      expect(danda!.head, 'यह पहला वाक्य है।');
+      expect(danda.tail, 'और, यह दूसरा वाक्य है');
+
+      final ({String head, String tail})? doubleDanda =
+          splitTtsTextForRejection('प्रथम श्लोक समाप्त॥ द्वितीय श्लोक प्रारंभ');
+      expect(doubleDanda, isNotNull);
+      expect(doubleDanda!.head, 'प्रथम श्लोक समाप्त॥');
+      expect(doubleDanda.tail, 'द्वितीय श्लोक प्रारंभ');
+    });
+
+    test('天城文无标点硬切不切在组合记号前或 halant (U+094D) 后', () {
+      final RegExp combiningOrJoiner = RegExp(
+        r'^[\p{M}\u200C\u200D]',
+        unicode: true,
+      );
+      for (final String text in const <String>[
+        'किताबेंऔरज़िंदगीअंतर्राष्ट्रीय',
+        'अआइईउर्\u200Dयकखगघङचछजझञ',
+        'नमस्तेस्त्रीअंतर्राष्ट्रीयकिताबें',
+      ]) {
+        final ({String head, String tail})? halves = splitTtsTextForRejection(
+          text,
+        );
+        expect(halves, isNotNull, reason: text);
+        expect(halves!.head + halves.tail, text, reason: text);
+        expect(
+          halves.head.codeUnitAt(halves.head.length - 1),
+          isNot(0x094D),
+          reason: 'head ends with dangling halant: ${halves.head}',
+        );
+        expect(
+          combiningOrJoiner.hasMatch(halves.tail),
+          isFalse,
+          reason: 'tail starts with orphan combining mark: ${halves.tail}',
+        );
+      }
+    });
+  });
+
+  group('splitTtsTextForInputLimit（天城文句末与簇边界）', () {
+    test('按天城文 danda (। / ॥) 切句，超长硬切不拆连字与组合记号', () {
+      expect(
+        splitTtsTextForInputLimit('पहला वाक्य। दूसरा वाक्य॥', maxLength: 15),
+        <String>['पहला वाक्य।', 'दूसरा वाक्य॥'],
+      );
+      expect(splitTtsTextForInputLimit('आज नमस्ते', maxLength: 8), <String>[
+        'आज नम',
+        'स्ते',
+      ]);
+      final List<String> chunks = splitTtsTextForInputLimit(
+        'किताबेंऔरज़िंदगीअंतर्राष्ट्रीयस्त्री',
+        maxLength: 8,
+      );
+      expect(chunks.join(), 'किताबेंऔरज़िंदगीअंतर्राष्ट्रीयस्त्री');
+      final RegExp combiningOrJoiner = RegExp(
+        r'^[\p{M}\u200C\u200D]',
+        unicode: true,
+      );
+      for (final String chunk in chunks) {
+        expect(chunk.length, lessThanOrEqualTo(8), reason: chunk);
+        expect(
+          chunk.codeUnitAt(chunk.length - 1),
+          isNot(0x094D),
+          reason: 'chunk ends with halant: $chunk',
+        );
+        expect(
+          combiningOrJoiner.hasMatch(chunk),
+          isFalse,
+          reason: 'chunk starts with combining mark: $chunk',
+        );
+      }
     });
   });
 

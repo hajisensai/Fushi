@@ -138,6 +138,7 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart';
 import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
@@ -637,6 +638,9 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     audiobookDelay: HostProvided<AudiobookDelayHost>(audiobooks),
     audiobookSubtitles: HostProvided<AudiobookSubtitleHost>(audiobooks),
     audiobookContentRevision: HostProvided<AudiobookContentRevisionHost>(
+      audiobooks,
+    ),
+    audiobookPartialPackage: HostProvided<AudiobookPartialPackageHost>(
       audiobooks,
     ),
     videoSubtitleDefault: HostProvided<VideoSubtitleDefaultHost>(videos),

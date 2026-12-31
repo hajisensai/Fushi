@@ -14,6 +14,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/dart_decl_ast.dart';
+
 MokuroBlock _block(String text, double left) => MokuroBlock(
   rectangle: MokuroRect.fromLTRB(left, 0, left + 10, 10),
   isVertical: true,
@@ -76,15 +78,6 @@ String _readAloudSource() => File(
   ),
 ).readAsStringSync().replaceAll('\r\n', '\n');
 
-/// `name(...) {` 开始到下一个同缩进的 `}` 为止的方法体。
-String _methodBody(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-  final int end = source.indexOf('\n  }\n', start);
-  expect(end, greaterThan(start));
-  return source.substring(start, end);
-}
-
 void main() {
   group('播放端 OCR 签名判据（与导入同一纯函数）', () {
     final List<List<MokuroBlock>> original = <List<MokuroBlock>>[
@@ -133,7 +126,7 @@ void main() {
 
     test('判据只有一份：_audioMismatch 调 mangaManifestVolumeMismatch，不再只核页数', () {
       expect(
-        _methodBody(src, 'MangaAudioImportResult? _audioMismatch('),
+        DartSource(src).bodyCode('_audioMismatch'),
         contains('mangaManifestVolumeMismatch(manifest, payload)'),
       );
       expect(src, isNot(contains('manifest.pageCount != pageCount')));
@@ -141,29 +134,26 @@ void main() {
     });
 
     test('起播与接回会话都核对；对不上就停会话并提示，不接宿主', () {
-      final String start = _methodBody(
-        src,
-        'Future<bool> _startAudioIfRegistered()',
-      );
+      final String start = DartSource(src).bodyCode('_startAudioIfRegistered');
       expect(start, contains('_audioMismatch('));
       expect(
         start.indexOf('_audioMismatch('),
         lessThan(start.indexOf('resolveMangaAudioSessionRequest')),
       );
-      final String attach = _methodBody(src, 'void attachActiveAudio()');
+      final String attach = DartSource(src).bodyCode('attachActiveAudio');
       expect(attach, contains('_audioMismatch(driver.manifest)'));
       expect(
         attach.indexOf('_rejectStaleAudio'),
         lessThan(attach.indexOf('_attachAudio(driver)')),
       );
-      final String reject = _methodBody(src, 'void _rejectStaleAudio(');
+      final String reject = DartSource(src).bodyCode('_rejectStaleAudio');
       expect(reject, contains('_detachAudio()'));
       expect(reject, contains('_session.stop()'));
       expect(reject, contains('clearHighlight()'));
       expect(reject, contains('_toastAudioMismatch(mismatch)'));
       expect(start, contains('await _offerLiveReading()'));
       expect(attach, contains('driver.isPlaying'));
-      final String offer = _methodBody(src, 'Future<void> _offerLiveReading()');
+      final String offer = DartSource(src).bodyCode('_offerLiveReading');
       expect(offer, contains('await showFushiConfirmDialog('));
       expect(offer, contains('confirmed &&'));
       expect(
@@ -171,18 +161,18 @@ void main() {
         lessThan(offer.indexOf('await start()')),
       );
       expect(
-        _methodBody(src, 'void _toastAudioMismatch('),
+        DartSource(src).bodyCode('_toastAudioMismatch'),
         contains('t.manga_audio_playback_ocr_stale'),
       );
     });
 
     test('播放中 OCR 落定 / 整卷完成 / 缓存补回都重新核对', () {
       expect(
-        _methodBody(src, 'void pageTextArrived('),
+        DartSource(src).bodyCode('pageTextArrived'),
         contains('recheckAudioAgainstOcr()'),
       );
       expect(
-        _methodBody(src, 'void volumeSettled('),
+        DartSource(src).bodyCode('volumeSettled'),
         contains('recheckAudioAgainstOcr()'),
       );
       // 缓存补回在 OCR controller：换 payload 后紧跟「补回」出口；页面把这个出口

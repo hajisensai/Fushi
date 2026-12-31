@@ -1,6 +1,6 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart';
 import '../../helpers/reader_engine_sources.dart';
 
 /// BUG-682 / TODO-1367 回归守卫（源码扫描）：有声书音频跟随读过某张图时，必须真正
@@ -23,27 +23,21 @@ import '../../helpers/reader_engine_sources.dart';
 ///
 /// 揭遮罩是 WebView 内 JS，真行为只能设备验证；此处锁定机制契约不被回退。
 void main() {
-  final String bridge = File(
+  final DartSource source = DartSource.file(
     'lib/src/media/audiobook/audiobook_bridge.dart',
-  ).readAsStringSync();
-  final String pagination = readReaderSources(
-    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
   );
-
-  int slice(String src, String startMarker) {
-    final int i = src.indexOf(startMarker);
-    expect(i, greaterThan(-1), reason: '未找到锚点：$startMarker');
-    return i;
-  }
+  final String bridge = stringValue(source.initializer('_highlightFn'));
+  final String pagination = readerEngineFile('core');
+  final String reveal = methodBody(
+    bridge,
+    '__fushiRevealBlurredBetween = function',
+    lexicon: SourceLexicon.js,
+  );
 
   test(
     'audio-follow unblur persists via onImageRevealed (TODO-1367 root cause 2)',
     () {
-      final int rbIdx = slice(bridge, '__fushiRevealBlurredBetween = function');
-      final int rbEnd = bridge.indexOf('};', rbIdx);
-      expect(rbEnd, greaterThan(rbIdx));
-      final String fn = bridge.substring(rbIdx, rbEnd);
+      final String fn = reveal;
       expect(
         fn,
         contains("fushiBridge.emit('onImageRevealed'"),
@@ -61,9 +55,7 @@ void main() {
 
   test('audio-follow unblur marks lazy images revealed before they load '
       '(TODO-1367 root cause 1)', () {
-    final int rbIdx = slice(bridge, '__fushiRevealBlurredBetween = function');
-    final int rbEnd = bridge.indexOf('};', rbIdx);
-    final String fn = bridge.substring(rbIdx, rbEnd);
+    final String fn = reveal;
     // 扫描区间全部 img/svg（含尚未 load 的懒图，此刻没 blurred 类），而非仅 img.blurred。
     expect(
       fn,
@@ -100,12 +92,11 @@ void main() {
             '本会话已揭开活集 _fushiRevealedKeys',
       );
       // 该函数写入的活集必须与 _fushiBlurImage 命中跳过读同一个 _fushiRevealedKeys。
-      final int markIdx = slice(
+      final String markFn = methodBody(
         pagination,
         '__fushiMarkImageRevealed = function',
+        lexicon: SourceLexicon.js,
       );
-      final int markEnd = pagination.indexOf('};', markIdx);
-      final String markFn = pagination.substring(markIdx, markEnd);
       expect(
         markFn,
         contains('_fushiRevealedKeys[key] = true'),
@@ -118,7 +109,7 @@ void main() {
       '(BUG-007 iron rule)', () {
     // 揭遮罩修复绝不重引视口 IntersectionObserver（离散翻页下永不触发）。
     expect(
-      bridge,
+      source.code(source.unit),
       isNot(contains('new IntersectionObserver(')),
       reason: 'BUG-007 铁律：不得退回 IntersectionObserver 视口检测',
     );
@@ -128,9 +119,11 @@ void main() {
       contains("fushiBridge.emit('onImageDetected')"),
       reason: '暂停判据须保留：跨图即通知 Dart 暂停',
     );
-    final int betweenIdx = slice(bridge, '__fushiImageBetween = function');
-    final int betweenEnd = bridge.indexOf('};', betweenIdx);
-    final String between = bridge.substring(betweenIdx, betweenEnd);
+    final String between = methodBody(
+      bridge,
+      '__fushiImageBetween = function',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       between,
       contains('compareDocumentPosition'),

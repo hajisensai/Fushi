@@ -80,17 +80,7 @@ void main() {
     final String src = read('lib/src/media/video/video_player_controller.dart');
 
     test('load() injects network cache tuning before player.open', () {
-      // load() 体很长且含嵌套闭包，非贪婪匹配到 `\n  }` 会停在参数列表收尾；改为
-      // 从方法体开头（`}) async {`）截到「关闭 libmpv 画面字幕渲染」这段注释——
-      // open + 注入都在此段内，足够断言注入位置。
-      final int bodyStart = src.indexOf(
-        '}) async {',
-        src.indexOf('Future<void> load({'),
-      );
-      expect(bodyStart, greaterThanOrEqualTo(0), reason: '找不到 load 方法体');
-      final int bodyEnd = src.indexOf('关闭 libmpv 画面字幕渲染', bodyStart);
-      expect(bodyEnd, greaterThan(bodyStart), reason: '找不到 load 体内的注入段尾界标');
-      final String b = src.substring(bodyStart, bodyEnd);
+      final String b = DartSource(src).bodyCode('load');
       final int openAt = b.indexOf('player.open(');
       final int injectAt = b.indexOf('applyNetworkCachePropertiesToPlayer(');
       expect(openAt, greaterThanOrEqualTo(0), reason: 'load 必须 open 媒体');
@@ -114,14 +104,7 @@ void main() {
     final String src = read('lib/src/media/video/video_player_controller.dart');
 
     test('load() does not persist synthetic initialPositionMs', () {
-      final int bodyStart = src.indexOf(
-        '}) async {',
-        src.indexOf('Future<void> load({'),
-      );
-      expect(bodyStart, greaterThanOrEqualTo(0), reason: '找不到 load 方法体');
-      final int bodyEnd = src.indexOf('订阅播放态翻转', bodyStart);
-      expect(bodyEnd, greaterThan(bodyStart), reason: '找不到 load 恢复段尾界标');
-      final String b = src.substring(bodyStart, bodyEnd);
+      final String b = DartSource(src).bodyCode('load');
       expect(
         b,
         isNot(contains('updateCueForPosition(initialPositionMs)')),
@@ -255,33 +238,8 @@ void main() {
   group('VideoPlayerController guards against libmpv UAF on dispose (BUG-344)', () {
     final String src = read('lib/src/media/video/video_player_controller.dart');
 
-    // 索引式提取（非灾难性正则）：先定位 header，再在其后定位最近的 trailer，取二者之间。
-    // 语义等同旧的 `header(.*?)trailer`（非贪婪＝header 后第一处 trailer），但**不**用一条
-    // 跨全文件的 `.*?` dotAll 正则——Dart RegExp 引擎对超长（本文件 load() 体已 ~15KB）
-    // 非贪婪匹配会触及内部 step 上限、直接返回 null（实测 load() 体每增几百字符就翻车），
-    // 那是引擎限制而非「方法体真不存在」。改成两段短正则 + substring 后，方法体多大都稳。
-    String methodBody(String headerRegex, String trailerRegex) {
-      final RegExpMatch? h = RegExp(headerRegex, dotAll: true).firstMatch(src);
-      expect(h, isNotNull, reason: '找不到方法头: header=$headerRegex');
-      final int start = h!.end;
-      final RegExpMatch? tr = RegExp(
-        trailerRegex,
-        dotAll: true,
-      ).firstMatch(src.substring(start));
-      expect(
-        tr,
-        isNotNull,
-        reason: '找不到方法尾: header=$headerRegex trailer=$trailerRegex',
-      );
-      return src.substring(start, start + tr!.start);
-    }
-
-    // ---- A 层：selectEmbeddedGraphicTrack ----
-    String graphicBody() => methodBody(
-      // BUG-3276 起多了命名参数 timingInput：只锚方法名 + 首个参数，签名再加参数不翻车。
-      r'Future<bool> selectEmbeddedGraphicTrack\(\s*int streamIndex[^)]*\) async \{',
-      r'\n  \}',
-    );
+    final DartSource controller = DartSource(src);
+    String graphicBody() => controller.bodyCode('selectEmbeddedGraphicTrack');
 
     test(
       'A: selectEmbeddedGraphicTrack captures loadToken before first await',
@@ -371,10 +329,7 @@ void main() {
     // 切/关字幕路径上唯一一处 await libmpv 原生下发的方法。关字幕（`no()`）是高频路径，
     // await 期间退出/换集触发 dispose → 向已释放 handle 下发 = 原生 UAF。必须与
     // selectEmbeddedGraphicTrack 同范式：await 前捕获 loadToken，await 后重校验。
-    String selectSubtitleBody() => methodBody(
-      r'Future<void> selectSubtitleTrack\(SubtitleTrack track\) async \{',
-      r'\n  \}',
-    );
+    String selectSubtitleBody() => controller.bodyCode('selectSubtitleTrack');
 
     test('selectSubtitleTrack captures loadToken before the native await and '
         'rechecks _isCurrentLoad after it (TODO-409 UAF guard)', () {
@@ -433,10 +388,7 @@ void main() {
     // ---- load() 主路径（本轮核心）----
     // load() 紧跟着 `bool _isCurrentLoad(...)` getter，用它锚定方法体结束（方法体内
     // 含多处 4/6 空格缩进的 `}`，非贪婪到 `\n  }\n\n  bool _isCurrentLoad` 精确收口）。
-    String loadBody() => methodBody(
-      r'Future<void> load\(\{',
-      r'\n  \}\n\n  bool _isCurrentLoad',
-    );
+    String loadBody() => controller.bodyCode('load');
 
     test('load() captures loadToken before the first native FFI send', () {
       final String b = loadBody();

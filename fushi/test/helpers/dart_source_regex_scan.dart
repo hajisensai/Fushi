@@ -1805,9 +1805,9 @@ class _Flow {
     final Expression x = e.unParenthesized;
     final Expression? chainTarget = chainReceiverOf(x);
     final (String, String?, ArgumentList)? call = switch (x) {
-      InstanceCreationExpression(:final ConstructorName constructorName) => (
-        constructorName.type.name.lexeme,
-        constructorName.name?.name,
+      InstanceCreationExpression() => (
+        constructedNameOf(x).type,
+        constructedNameOf(x).constructor,
         x.argumentList,
       ),
       MethodInvocation(realTarget: null) => (
@@ -2095,10 +2095,7 @@ class _Flow {
   static bool _regExpLiteral(AstNode n) {
     final AstNode x = n is Expression ? n.unParenthesized : n;
     final ArgumentList? args = switch (x) {
-      InstanceCreationExpression(
-        constructorName: ConstructorName(type: NamedType(:final name)),
-      )
-          when name.lexeme == 'RegExp' =>
+      InstanceCreationExpression() when constructedNameOf(x).type == 'RegExp' =>
         x.argumentList,
       MethodInvocation(
         realTarget: null,
@@ -2506,10 +2503,8 @@ class _Flow {
       if (depth > 10) return;
       final Expression x = e.unParenthesized;
       final ArgumentList? args = switch (x) {
-        InstanceCreationExpression(
-          constructorName: ConstructorName(type: NamedType(:final name)),
-        )
-            when name.lexeme == 'RegExp' =>
+        InstanceCreationExpression()
+            when constructedNameOf(x).type == 'RegExp' =>
           x.argumentList,
         MethodInvocation(
           realTarget: null,

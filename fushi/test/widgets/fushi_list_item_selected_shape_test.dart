@@ -6,6 +6,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
     show appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleRow, FushiM3eShape, kFushiMd3RowInset, kFushiMd3RowRadius;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiDialogScope;
 
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
@@ -77,6 +79,42 @@ void main() {
         shape == FushiListItemSelectedShape.pill
             ? accent
             : scheme.secondaryContainer,
+      );
+    }
+  });
+
+  testWidgets('对话框里 tonalPill 照样铺底，其余形状是菜单式选中（不铺底）', (
+    WidgetTester tester,
+  ) async {
+    final ThemeData theme = buildFushiThemeData(
+      scheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1A3DFF)),
+      textTheme: Typography.material2021().black,
+    );
+    for (final FushiListItemSelectedShape shape
+        in FushiListItemSelectedShape.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: FushiDialogScope(
+              child: FushiListItem(
+                title: const Text('検索'),
+                selected: true,
+                selectedShape: shape,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FushiAppleRow>(find.byType(FushiAppleRow))
+            .selectedBackground,
+        shape == FushiListItemSelectedShape.tonalPill
+            ? theme.colorScheme.secondaryContainer
+            : Colors.transparent,
       );
     }
   });

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show CatchClause;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-437 源码守卫：打开书籍偶发永久卡加载、不恢复（双实例更易触发）。
 ///
@@ -37,17 +40,17 @@ void main() {
       isTrue,
       reason: 'init 逻辑应抽进 _initBookInner 由 try 包裹',
     );
-    final int innerStart = src.indexOf('Future<void> _initBookInner() async {');
+    final DartSource reader = DartSource(src);
     expect(
-      src.indexOf('_resolveProfileAndSettings(db)', innerStart),
+      reader
+          .bodyCode('_initBookInner')
+          .indexOf('_resolveProfileAndSettings(db)'),
       greaterThan(-1),
       reason: 'DB await 链应位于 _initBookInner 体内',
     );
 
     // ② _initBook 体内：try → await _initBookInner → catch → 恢复路径。
-    final int bookStart = src.indexOf('Future<void> _initBook() async {');
-    expect(bookStart, greaterThan(-1));
-    final String bookBody = src.substring(bookStart, innerStart);
+    final String bookBody = reader.bodyCode('_initBook');
     expect(
       bookBody.contains('try {'),
       isTrue,
@@ -67,8 +70,14 @@ void main() {
     );
 
     // ③ catch 分支确定性归还加载态：记异常 + toast + pop 退回书架，且 mounted 守卫。
-    final int catchIdx = bookBody.indexOf('} on Exception catch (');
-    final String catchBody = bookBody.substring(catchIdx);
+    final String catchBody = reader.code(
+      nodesOf<CatchClause>(reader.body('_initBook'))
+          .singleWhere(
+            (CatchClause clause) =>
+                clause.exceptionType?.toSource() == 'Exception',
+          )
+          .body,
+    );
     expect(
       catchBody.contains('if (!mounted) return;'),
       isTrue,
