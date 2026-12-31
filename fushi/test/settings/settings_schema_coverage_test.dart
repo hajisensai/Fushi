@@ -58,6 +58,10 @@ const String _kFloatingBallSceneButtons =
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
+  // 「外部 AI 操作时」：只影响外部 AI 经命令行 / MCP 的调用，页面上看不出效果。决定怎样
+  // 拦下请求由 test/ops/ai_route_choice_routes_test.dart 与 ai_route_guard_test.dart 管，
+  // 界面读写由 test/settings/ai_agent_route_section_test.dart 管。
+  'ai/All features': 'test/ops/ai_route_choice_routes_test.dart',
   // 页眉 / 页脚分区手势（拍板台 JONk4qmF8V）：生效点是阅读器页眉 / 页脚的分区
   // 点按 / 长按，harness 设置页里没有阅读器。偏好编解码（宽松解码、不可绑动作丢弃）、
   // 分区命中（绑了的格子跑动作、没绑的落回整条栏）与「每个可绑动作在执行体里有
@@ -1032,6 +1036,8 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'reading/Font kerning (vertical)':
       'test/reader/reader_content_styles_test.dart',
   'reading/VPAL (vertical alt)': 'test/reader/reader_content_styles_test.dart',
+  'reading/Corner brackets for quotes':
+      'test/reader/reader_vertical_quote_font_test.dart',
   // 首页「AI 助手」条显示档：显隐判据与持久化在专项测试里钉死。
   'navigation/AI assistant': 'test/pages/home_ai_agent_panel_test.dart',
   // 首页「媒体库全景」面板显示档：显隐判据在专项测试里钉死。
@@ -1204,10 +1210,18 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
   'lookup/Instant scroll touch step':
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
-  // 弹窗底部跳转按钮排（MDu3nqGVHc）：写 prefsRepo；注入 / theme 下发与真 Chrome 里按钮排的
-  // 出现 / 关闭由专项测试覆盖（harness 设置页里没有弹窗）。
-  'lookup/Show jump buttons':
+  // 弹窗跳转按钮（MDu3nqGVHc）与词头行放不下时的去处：写 prefsRepo；注入 / theme 下发与真 Chrome
+  // 里按钮的展开方式、左右、上下位置、分组、第二排由专项测试覆盖（harness 设置页里没有弹窗）。
+  'lookup/Jump buttons':
       'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump buttons on the': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Jump button position': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Previous / next dictionary':
+      'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Previous / next entry': 'test/dictionary/popup_nav_buttons_test.dart',
+  'lookup/Top and bottom': 'test/dictionary/popup_nav_buttons_test.dart',
+  'cardCreation/When pinned buttons do not fit':
+      'test/dictionary/popup_settings_panel_test.dart',
   // TODO-108 / BUG-4713: 底部停靠开关——每个媒体模块一条独立开关 + 非模块宿主一条。
   // 生效点在纯函数 dockedPopupRect 与 base_source_page/dictionary_page_mixin 的路由分流
   // （非 reader CSS / 主题树），无 reader/appearance 探针；由专项纯函数 + widget 测试覆盖。
@@ -1397,7 +1411,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/reader/reader_popup_scroll_dismiss_wiring_test.dart',
   // 拍板台 8ldy3d8XFA：「制卡后行为」按模块单选（取代 q16Apecgbg 的全局开关）。与上面
   // 两项同一条 MediaSource 偏好通道，harness 里观测不到写穿；生效点是制卡回调落地后的
-  // 关栈 + 是否续播（closePopupAfterAcceptedMine），由专项行为测试、按模块解析的纯
+  // 关栈 + 是否续播（DictionaryPopupLayer.mineSettlement），由专项行为测试、按模块解析的纯
   // 函数测试与两条车道接线守卫覆盖。模块行随模块开关可见，harness 里不一定都出现。
   'lookup/After creating a card in novels':
       'test/pages/close_popup_after_mining_test.dart',
@@ -1483,6 +1497,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 复习同步在跑，专项测试咬住「关掉后各自动口不跑、手动与进复习页照跑」。
   'syncBackup/Auto-sync review data': 'test/srs/srs_sync_scheduler_test.dart',
   'syncBackup/Sync statistics': 'test/sync/sync_gating_test.dart',
+  // 关掉后云通道不再收发收藏词 / 收藏句，与「同步统计」互相独立。
+  'syncBackup/Sync favorites':
+      'test/sync/bug_2421_favorite_words_sync_test.dart',
   // 「同步设置」（反馈 AWp-0BtDDv）：写 sync_settings_enabled，生效点是同步一轮里的
   // SyncPhase.settings（读对端快照 → LWW 采纳 → 写本机快照）；harness 里没有同步在跑，
   // 排除清单与两台设备经同一资产存储往返由专项测试咬住。
@@ -2094,6 +2111,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'profiles/繁體中文 (zh-Hant)': _kLanguageBindingEvidence,
   'profiles/한국어 (ko)': _kLanguageBindingEvidence,
   'profiles/English (en)': _kLanguageBindingEvidence,
+  'profiles/हिन्दी (hi)': _kLanguageBindingEvidence,
   // 制卡字号写的是 SharedPreferences 里的 AnkiSettings JSON blob（与本表既有的
   // cardCreation 开关同因），消费点是 composeLapisCss(fontScalePercent:)。
   'cardCreation/Card font scale':

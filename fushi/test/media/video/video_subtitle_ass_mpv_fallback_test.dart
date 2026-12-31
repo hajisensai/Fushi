@@ -113,7 +113,11 @@ void main() {
   test('generic chain is one list for every platform, Japanese first', () {
     // 语言未知的非 ASS 字幕走通用链；Windows 的 Microsoft YaHei UI 专用链已删
     // （拍板台 design-sub-generic-chain-windows）。
-    expect(kSubtitleCjkFontFallbacks.take(2), <String>[
+    expect(kSubtitleCjkFontFallbacks.take(6), <String>[
+      'Hiragino Sans',
+      'Hiragino Kaku Gothic ProN',
+      'Noto Sans CJK JP',
+      'Noto Sans JP',
       'Yu Gothic',
       'Yu Gothic UI',
     ]);

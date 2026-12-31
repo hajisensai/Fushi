@@ -18,6 +18,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart'
     show isMusicPluginRelayClient;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
@@ -121,6 +122,46 @@ Widget musicRecommendSourceTabs({
   );
 }
 
+/// 封面网格版式的来源筛选：一枚「全部来源 ▾」下拉，与「推荐 / 来源 / 插件」页签同排
+/// （[FushiFloatingChromeBar.secondaryInline]）。选项 key 与页签 / 胶囊同一套
+/// （`music-recommend-source-<key | all>`）。
+Widget musicRecommendSourceMenu({
+  required List<MusicOnlineSource> sources,
+  required String? selected,
+  required ValueChanged<String?> onSelect,
+}) {
+  final String current =
+      musicRecommendEffectiveSource(sources, selected) ??
+      kMusicRecommendAllSources;
+  final List<({String value, String label})> options =
+      <({String value, String label})>[
+        (value: kMusicRecommendAllSources, label: t.music_search_source_all),
+        for (final MusicOnlineSource s in sources)
+          (value: s.key, label: s.name),
+      ];
+  return FushiPopupMenuButton<String>.labeled(
+    key: const ValueKey<String>('music-recommend-source-menu'),
+    label: options
+        .firstWhere((({String value, String label}) o) => o.value == current)
+        .label,
+    initialValue: current,
+    onSelected: (String v) =>
+        onSelect(v == kMusicRecommendAllSources ? null : v),
+    itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+      for (final ({String value, String label}) o in options)
+        FushiPopupMenuItem<String>(
+          key: ValueKey<String>(
+            'music-recommend-source-'
+            '${o.value == kMusicRecommendAllSources ? 'all' : o.value}',
+          ),
+          value: o.value,
+          label: o.label,
+          selected: o.value == current,
+        ),
+    ],
+  );
+}
+
 /// Apple 版来源胶囊行（[AppleMusicSourcePills]）：全部 + 每个来源，胶囊 key 与
 /// M3E 页签同一套（`music-recommend-source-<key | all>`）；本机不跑插件、经互联
 /// 中继用别的设备的插件时，插件胶囊带「电脑」小标。
@@ -180,7 +221,7 @@ class MusicSourcesRecommendView extends ConsumerStatefulWidget {
   /// 宿主持有时的选中来源 key；null = 全部。
   final String? selectedSource;
 
-  /// 插件推荐列表最前面跟着滚动的一块（曲库「继续收听」，与曲库各分区一样当首块、
+  /// 插件推荐列表最前面跟着滚动的一块（搜索框 + 曲库「继续收听」，与曲库各分区一样当首块、
   /// 不钉在列表上方）。只在插件推荐面板（全部 / 单个插件）里出现。
   final Widget? leading;
 
@@ -221,9 +262,9 @@ class _MusicSourcesRecommendViewState
   }
 
   Future<void> _setStorefront(String sf) async {
-    await ref
-        .read(preferencesRepositoryProvider)
-        .setMusicAppleMusicStorefront(sf);
+    await MusicPreferences(
+      ref.read(preferencesRepositoryProvider),
+    ).setMusicAppleMusicStorefront(sf);
     widget.onSourcesChanged();
   }
 
@@ -326,9 +367,9 @@ class _MusicSourcesRecommendViewState
             embedded: true,
             trailing: browser.kind == MusicServerKind.appleMusic
                 ? _AppleMusicRegionButton(
-                    storefront: ref
-                        .read(preferencesRepositoryProvider)
-                        .musicAppleMusicStorefront,
+                    storefront: MusicPreferences(
+                      ref.read(preferencesRepositoryProvider),
+                    ).musicAppleMusicStorefront,
                     onChanged: (String v) => unawaited(_setStorefront(v)),
                   )
                 : null,
@@ -428,6 +469,7 @@ class _ServerShelfState extends State<_ServerShelf> {
         key: ValueKey<String>(
           'music-recommend-view-all-${widget.browser.serverId}',
         ),
+        quiet: !widget.sliver,
         kind: MusicSectionActionKind.viewAll,
         label: t.music_sources_view_all,
         onPressed: widget.onViewAll,

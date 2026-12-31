@@ -506,23 +506,15 @@ final class FlFlowReader {
         for (final r in selection.rects)
           if (clip.overlaps(r)) clip.intersect(r),
       ];
-      final overlay = FlOverlay.fromCommands(slice.raster.version, [
-        if (rects.isNotEmpty) ...[
-          {'op': 'push', 'opacity': 0.36},
-          for (final r in rects)
-            {
-              'op': 'box',
-              'color': [241, 177, 37, 255],
-              'rect': {
-                'x': r.left,
-                'y': r.top,
-                'width': r.width,
-                'height': r.height,
-              },
-            },
-          {'op': 'pop'},
-        ],
-      ]);
+      final overlay = FlOverlay.fromPath(
+        slice.raster.version,
+        ui.Path.combine(
+          ui.PathOperation.intersect,
+          selection.path,
+          ui.Path()..addRect(clip),
+        ),
+        const ui.Color.fromARGB(92, 241, 177, 37),
+      );
       parts.add((
         section: slice.section,
         chapter: spine.items[slice.section].key,

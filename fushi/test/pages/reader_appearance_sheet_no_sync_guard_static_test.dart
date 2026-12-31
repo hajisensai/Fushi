@@ -1,9 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   // BUG-021: 阅读器底栏「调整」面板打开慢半拍。
   //
   // 根因：阅读器页面的 _settings 与 ReaderFushiSource.readerSettings 是同一个
@@ -45,11 +49,7 @@ void main() {
   test(
     '_showAppearanceSheet does not re-persist settings before showing sheet',
     () {
-      final String sheet = _functionSource(
-        stripped,
-        '  Future<void> _showAppearanceSheet(',
-        '  String _currentChapterLabel() {',
-      );
+      final String sheet = readerPage.declarationCode('_showAppearanceSheet');
       expect(
         sheet.contains('.setReaderPref'),
         isFalse,
@@ -59,14 +59,6 @@ void main() {
       );
     },
   );
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
 
 String _stripLineComments(String source) => maskCommentsAndScriptLines(source);

@@ -48,10 +48,17 @@ bool _desktopForm(BuildContext context) {
 class FushiTextContextMenu extends StatelessWidget {
   const FushiTextContextMenu({
     super.key,
+    required this.fieldContext,
     required this.anchors,
     required this.buttonItems,
   });
 
+  /// 菜单属于哪个输入框 / 选区（`EditableTextState.context` /
+  /// `SelectableRegionState.context`）：抵消 SDK 跟随层的位移要用它的坐标系，见
+  /// [textContextMenuFollowerCompensation]。
+  final BuildContext fieldContext;
+
+  /// 窗口坐标的锚点。
   final TextSelectionToolbarAnchors anchors;
   final List<ContextMenuButtonItem> buttonItems;
 
@@ -62,15 +69,52 @@ class FushiTextContextMenu extends StatelessWidget {
       context,
       anchors,
     );
-    if (isGlassDesign(context)) {
-      return AppleTextContextMenu(
-        anchors: local,
-        buttonItems: buttonItems,
-        desktopForm: _desktopForm(context),
-      );
-    }
-    return _materialTextContextMenu(context, local, buttonItems);
+    return Transform(
+      transform: textContextMenuFollowerCompensation(context, fieldContext),
+      child: isGlassDesign(context)
+          ? AppleTextContextMenu(
+              anchors: local,
+              buttonItems: buttonItems,
+              desktopForm: _desktopForm(context),
+            )
+          : _materialTextContextMenu(context, local, buttonItems),
+    );
   }
+}
+
+/// 抵消 SDK 选区菜单外面那层 `CompositedTransformFollower` 的位移，让菜单按 Overlay
+/// 自己的坐标系画。
+///
+/// SDK（`SelectionOverlay.showToolbar`）把菜单挂在输入框的 LayerLink 上，偏移量写成
+/// 「负的输入框**窗口坐标**」，假定输入框与 Overlay 之间没有缩放：那时两者抵消、菜单
+/// 正好落在 Overlay 坐标系里。有整体界面缩放（`FushiAppUiScale`）时偏移量又被乘了一次
+/// 缩放，菜单整体错开 `输入框位置 × (1 − 缩放)`——缩放 0.9 时往下错约 40dp，正好盖住
+/// 正在编辑的字（反馈 i9wAZdYMUT）；锚点换算得再准也没用，屏幕边缘的避让也跟着失准。
+///
+/// 跟随层把内容画在「输入框坐标系再平移 −G」里（G = 输入框的窗口坐标），这里乘上它的逆，
+/// 再接 Overlay 的变换；没有缩放时是单位阵。输入框滚动时菜单照旧跟着走。
+Matrix4 textContextMenuFollowerCompensation(
+  BuildContext menuContext,
+  BuildContext fieldContext,
+) {
+  final RenderObject? overlay = Overlay.maybeOf(
+    menuContext,
+  )?.context.findRenderObject();
+  final RenderObject? field = fieldContext.mounted
+      ? fieldContext.findRenderObject()
+      : null;
+  if (overlay is! RenderBox ||
+      field is! RenderBox ||
+      !overlay.attached ||
+      !field.attached) {
+    return Matrix4.identity();
+  }
+  final Matrix4 windowToField =
+      Matrix4.tryInvert(field.getTransformTo(null)) ?? Matrix4.identity();
+  final Offset origin = field.localToGlobal(Offset.zero);
+  return Matrix4.translationValues(origin.dx, origin.dy, 0)
+    ..multiply(windowToField)
+    ..multiply(overlay.getTransformTo(null));
 }
 
 /// 把 SDK 给的选区菜单锚点（`contextMenuAnchors`，**窗口坐标**）换算到菜单所在
@@ -165,6 +209,7 @@ Widget fushiEditableTextContextMenuBuilder(
   EditableTextState editableTextState,
 ) {
   return FushiTextContextMenu(
+    fieldContext: editableTextState.context,
     anchors: editableTextState.contextMenuAnchors,
     buttonItems: editableTextState.contextMenuButtonItems,
   );
@@ -176,6 +221,7 @@ Widget fushiSelectableRegionContextMenuBuilder(
   SelectableRegionState selectableRegionState,
 ) {
   return FushiTextContextMenu(
+    fieldContext: selectableRegionState.context,
     anchors: selectableRegionState.contextMenuAnchors,
     buttonItems: selectableRegionState.contextMenuButtonItems,
   );

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
+import 'package:fushi/src/sync/remote_video_client.dart'
+    show RemoteDownloadCancelled;
 
 void main() {
   group('InterconnectDownloadManager', () {
@@ -52,6 +54,77 @@ void main() {
       // 进度回调过程中观察到 0.25 / 0.75 的中间值。
       expect(seen.contains(0.25), isTrue);
       expect(seen.contains(0.75), isTrue);
+    });
+
+    test('book download: cancel stops the running transfer and discards; '
+        'not while importing', () async {
+      final String id = InterconnectDownloadManager.bookTaskId('b1');
+      final Completer<void> landed = Completer<void>();
+      int discards = 0;
+      Future<void> start(Future<void> Function() body) =>
+          manager.startBookDownload(
+            downloadId: 'b1',
+            title: 'Book',
+            dest: dest('b1.epub'),
+            stages: const <InterconnectDownloadStage>[
+              InterconnectDownloadStage.content,
+              InterconnectDownloadStage.importing,
+            ],
+            discard: () async {
+              discards++;
+              return true;
+            },
+            run: (File target, {void Function(double progress)? onProgress}) =>
+                body(),
+          );
+      final Future<void> first = start(() async {
+        await manager.cancelSignalOf(id);
+        throw const RemoteDownloadCancelled();
+      });
+      final Future<void> outcome = expectLater(
+        first,
+        throwsA(isA<RemoteDownloadCancelled>()),
+      );
+      await pumpEventQueue();
+      expect(manager.canCancel(id), isTrue);
+      await manager.cancel(id);
+      await outcome;
+      expect(manager.isRunning(id), isFalse);
+      expect(discards, 1);
+
+      final Future<void> second = start(() {
+        manager.setCommitting(id, true);
+        return landed.future;
+      });
+      await pumpEventQueue();
+      expect(manager.canCancel(id), isFalse);
+      landed.complete();
+      await second;
+      expect(manager.taskFor(id)!.status, InterconnectDownloadStatus.completed);
+    });
+
+    test('传输不认取消信号、取消后以别的错误冒出来：记成取消而不是失败', () async {
+      final String id = InterconnectDownloadManager.bookTaskId('cloud');
+      final Completer<void> gate = Completer<void>();
+      final Future<void> outcome = expectLater(
+        manager.startBookDownload(
+          downloadId: 'cloud',
+          title: 'cloud',
+          dest: dest('cloud.epub'),
+          discard: () async => true,
+          run: (File _, {void Function(double progress)? onProgress}) async {
+            await gate.future;
+            throw const SocketException('connection closed');
+          },
+        ),
+        throwsA(isA<RemoteDownloadCancelled>()),
+      );
+      await pumpEventQueue();
+      final Future<bool> cancelled = manager.cancel(id);
+      gate.complete();
+      await outcome;
+      expect(await cancelled, isTrue);
+      expect(manager.taskFor(id), isNull);
     });
 
     test('duplicate start while running is ignored (one task)', () async {

@@ -22,11 +22,13 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:characters/characters.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
@@ -316,7 +318,8 @@ class MangaAiOcrRefiner {
     this.threshold = kMangaAiOcrLowConfidenceThreshold,
     this.blocksPerRequest = kMangaAiOcrBlocksPerRequest,
   }) : assert(mode != MangaAiOcrMode.off),
-       _clientFactory = clientFactory ?? AiChatClient.new;
+       _clientFactory =
+           clientFactory ?? (() => AiChatClient(feature: AiFeature.mangaOcr));
 
   final AiProviderConfig provider;
   final MangaAiOcrMode mode;
@@ -334,6 +337,10 @@ class MangaAiOcrRefiner {
   final double threshold;
   final int blocksPerRequest;
   final AiChatClient Function() _clientFactory;
+
+  /// 建它的那次调用：整卷识别在任务注册表里跑，暂停后还可能由别处接着跑，请求一律按
+  /// 发起任务时的选择核对。
+  final AiCallContext? _aiContext = AiCallContext.current;
 
   String? _fatalFailure;
   bool _cancelled = false;
@@ -653,19 +660,16 @@ class MangaAiOcrRefiner {
           failure = 'bad_response';
           continue;
         }
-        final String local = read.block.lines.join();
-        if (!isPlausibleMangaAiOcrText(text, local: local, block: read.block) ||
-            !mangaAiOcrReplyBelongsToCrop(
-              text,
-              local: local,
-              batchmates: <String>[
-                for (int k = 0; k < batch.length; k++)
-                  if (k != j) batch[k].block.lines.join(),
-              ],
-              nearby: nearby,
-            )) {
-          continue;
-        }
+        final MangaAiOcrRejection? rejection = checkMangaAiOcrText(
+          text,
+          block: read.block,
+          batchmates: <String>[
+            for (int k = 0; k < batch.length; k++)
+              if (k != j) batch[k].block.lines.join(),
+          ],
+          nearby: nearby,
+        );
+        if (rejection != null) continue;
         read.text = text;
         fresh[read.key] = text;
       }
@@ -698,29 +702,33 @@ class MangaAiOcrRefiner {
             MangaAiOcrSource.manga => kMangaAiOcrSystemPrompt,
             MangaAiOcrSource.subtitle => kSubtitleAiOcrSystemPrompt,
           };
-    final String reply = await _sharedClient().complete(
-      provider: provider,
-      maxTokens: 256 + 192 * batch.length,
-      messages: <AiChatMessage>[
-        AiChatMessage.system(
-          map.isEmpty ? system : '$system\n${map.instruction}',
-        ),
-        AiChatMessage.user(
-          buildMangaAiOcrUserPrompt(
-            localGuesses: <String>[
-              for (final _CropRead read in batch) read.guess,
-            ],
-            nearby: nearby,
-            context: safeContext,
-            textOnly: textOnly,
-            masked: !map.isEmpty,
+    final String reply = await AiCallContext.runIn(
+      _aiContext,
+      () => _sharedClient().complete(
+        provider: provider,
+        maxTokens: 256 + 192 * batch.length,
+        messages: <AiChatMessage>[
+          AiChatMessage.system(
+            map.isEmpty ? system : '$system\n${map.instruction}',
           ),
-          images: <AiChatImage>[
-            if (!textOnly)
-              for (final _CropRead read in batch) AiChatImage(bytes: read.crop),
-          ],
-        ),
-      ],
+          AiChatMessage.user(
+            buildMangaAiOcrUserPrompt(
+              localGuesses: <String>[
+                for (final _CropRead read in batch) read.guess,
+              ],
+              nearby: nearby,
+              context: safeContext,
+              textOnly: textOnly,
+              masked: !map.isEmpty,
+            ),
+            images: <AiChatImage>[
+              if (!textOnly)
+                for (final _CropRead read in batch)
+                  AiChatImage(bytes: read.crop),
+            ],
+          ),
+        ],
+      ),
     );
     return parseMangaAiOcrReply(reply, count: batch.length);
   }
@@ -799,6 +807,7 @@ bool isSuspectMangaOcrText(String text, {String? language}) {
     }
   }
   final String lang = (language ?? '')
+      .trim()
       .split(RegExp('[-_]'))
       .first
       .toLowerCase();
@@ -806,6 +815,7 @@ bool isSuspectMangaOcrText(String text, {String? language}) {
   final bool hasLatin = runes.any(_isLatinLetter);
   final bool hasCjk = runes.any(_isCjkOrKana);
   final bool hasHangul = runes.any(_isHangul);
+  final bool hasDevanagari = runes.any(_isDevanagari);
   switch (lang) {
     case 'ja' || 'zh':
       // 「OK」「TV」「NG」「Ｈ」这类 ≤3 字母的大写 / 全角缩写在中日文里本来就常见。
@@ -820,6 +830,9 @@ bool isSuspectMangaOcrText(String text, {String? language}) {
       return false;
     case 'ko':
       return hasLatin && !hasHangul;
+    case 'hi' || 'mr' || 'ne' || 'sa':
+      if (hasCjk || hasHangul) return true;
+      return hasLatin && !hasDevanagari && !_isShortCapsAbbreviation(runes);
     default:
       return _latinScriptLanguages.contains(lang) && (hasCjk || hasHangul);
   }
@@ -870,6 +883,9 @@ bool _isHangul(int rune) =>
     (rune >= 0x1100 && rune <= 0x11FF) ||
     (rune >= 0x3130 && rune <= 0x318F);
 
+bool _isDevanagari(int rune) =>
+    (rune >= 0x0900 && rune <= 0x097F) || (rune >= 0xA8E0 && rune <= 0xA8FF);
+
 /// 解析模型回复：`{"blocks":[{"id":n,"text":"..."}]}`，只收 1..[count] 的编号。
 /// 整体形状不对返回 null；单条坏的跳过。
 Map<int, String>? parseMangaAiOcrReply(String reply, {required int count}) {
@@ -890,6 +906,42 @@ Map<int, String>? parseMangaAiOcrReply(String reply, {required int count}) {
     result.putIfAbsent(id, () => text);
   }
   return result;
+}
+
+/// 一个块的新文字没通过本地校验的原因。
+enum MangaAiOcrRejection {
+  /// 去掉空白后没有字。
+  empty,
+
+  /// 比这个框装得下的字多太多（[isPlausibleMangaAiOcrText]）。
+  tooLong,
+
+  /// 几乎就是别的块的内容（[mangaAiOcrReplyBelongsToCrop]）。
+  otherBlock,
+}
+
+/// 一个块的新文字能不能落进 [block]；能落返回 null。大模型重读与外部提交（外部 AI 经
+/// `library.ocr.blocks.set`）共用这一道：[batchmates] = 同一批一起交来的别的块的本地文字，
+/// [nearby] = 没在这一批里的附近文字。
+MangaAiOcrRejection? checkMangaAiOcrText(
+  String text, {
+  required MokuroBlock block,
+  Iterable<String> batchmates = const <String>[],
+  Iterable<String> nearby = const <String>[],
+}) {
+  final String local = block.lines.join();
+  if (_compactText(text).isEmpty) return MangaAiOcrRejection.empty;
+  if (!isPlausibleMangaAiOcrText(text, local: local, block: block)) {
+    return MangaAiOcrRejection.tooLong;
+  }
+  return mangaAiOcrReplyBelongsToCrop(
+        text,
+        local: local,
+        batchmates: batchmates,
+        nearby: nearby,
+      )
+      ? null
+      : MangaAiOcrRejection.otherBlock;
 }
 
 /// 本地校验：模型回的是不是「这个框里的字」而不是解释、翻译或幻觉。

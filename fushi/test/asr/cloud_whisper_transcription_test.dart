@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -33,6 +34,7 @@ void main() {
       () async {
         late http.Request seen;
         final AiChatClient client = AiChatClient(
+          feature: AiFeature.cloudTranscription,
           rateLimiter: AiRateLimiter(),
           client: MockClient((http.Request request) async {
             seen = request;
@@ -82,6 +84,7 @@ void main() {
       () async {
         int calls = 0;
         final AiChatClient client = AiChatClient(
+          feature: AiFeature.cloudTranscription,
           rateLimiter: AiRateLimiter(),
           client: MockClient((http.Request request) async {
             calls++;
@@ -110,6 +113,7 @@ void main() {
 
     test('401 surfaces as the redacted unauthorized code', () async {
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.cloudTranscription,
         rateLimiter: AiRateLimiter(),
         client: MockClient(
           (http.Request request) async =>
@@ -236,6 +240,7 @@ void main() {
         final _FakeFfmpeg ffmpeg = _FakeFfmpeg(durationSeconds: 25);
         int uploads = 0;
         AiChatClient makeClient() => AiChatClient(
+          feature: AiFeature.cloudTranscription,
           rateLimiter: AiRateLimiter(),
           client: MockClient((http.Request request) async {
             uploads++;
@@ -268,7 +273,18 @@ void main() {
           variant: AsrEncoderVariant.int8,
           preference: AsrAccelerationPreference.auto,
         );
-        final List<AsrTranscribeEvent> events = await running.run().toList();
+        final CloudWhisperRunningTranscription cloud =
+            running as CloudWhisperRunningTranscription;
+        final List<AsrTranscribeEvent> events = <AsrTranscribeEvent>[];
+        final List<AsrTranscribedSegment> live = <AsrTranscribedSegment>[];
+        await for (final AsrTranscribeEvent event in running.run()) {
+          events.add(event);
+          if (event is AsrTranscribeProgressEvent) {
+            live.addAll(cloud.segmentsSince(live.length));
+          }
+        }
+        expect(live, hasLength(6));
+        expect(live[2].startMs, greaterThan(live[1].startMs));
         await running.dispose();
         final AsrTranscribeFinishedEvent done = events
             .whereType<AsrTranscribeFinishedEvent>()

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-872 源码守卫：app 外查词窗的卡片定位分流。
 ///
 /// 红线（用户需求②）——只有悬浮字幕条入口（带 anchorRect）才贴被查字旁定位，其它入口
@@ -29,13 +31,14 @@ void main() {
           reason: 'anchorRect 是可空锚点字段（null = 非悬浮字幕入口）',
         );
 
-        final int methodStart = src.indexOf('_buildPositionedCard');
+        final DartSource page = DartSource(src);
+        final String wrapper = page.bodyCode('_buildPositionedCard');
         expect(
-          methodStart,
-          isNonNegative,
-          reason: '卡片定位收口在 _buildPositionedCard',
+          wrapper,
+          contains('_buildPositionedCardFor('),
+          reason: '_buildPositionedCard 必须委托给 _buildPositionedCardFor',
         );
-        final String method = src.substring(methodStart);
+        final String method = page.bodyCode('_buildPositionedCardFor');
 
         expect(
           method,
@@ -65,11 +68,7 @@ void main() {
         'lib/src/pages/implementations/popup_dictionary_page.dart',
       );
 
-      final int didUpdateStart = src.indexOf('void didUpdateWidget');
-      expect(didUpdateStart, isNonNegative);
-      final int didUpdateEnd = src.indexOf('void dispose', didUpdateStart);
-      expect(didUpdateEnd, greaterThan(didUpdateStart));
-      final String didUpdate = src.substring(didUpdateStart, didUpdateEnd);
+      final String didUpdate = DartSource(src).bodyCode('didUpdateWidget');
 
       expect(
         didUpdate,
@@ -142,9 +141,12 @@ void main() {
         reason: 'TODO-708 P1 ⑥：整条字幕窗矩形字段（可空，仅悬浮字幕入口带）',
       );
 
-      final int methodStart = src.indexOf('_buildPositionedCard');
-      expect(methodStart, isNonNegative);
-      final String method = src.substring(methodStart);
+      final DartSource page = DartSource(src);
+      expect(
+        page.bodyCode('_buildPositionedCard'),
+        contains('_buildPositionedCardFor('),
+      );
+      final String method = page.bodyCode('_buildPositionedCardFor');
       expect(
         method,
         contains('widget.subtitleWindowRect ?? anchor'),

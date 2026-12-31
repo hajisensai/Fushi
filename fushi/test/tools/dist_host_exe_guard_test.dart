@@ -14,6 +14,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 import '../../tool/sched/sched_dist_job.dart'
     show schedEntryScan, schedRepoScripts;
@@ -93,6 +94,11 @@ void main() {
           'import 这些辅助库的测试会经它启动程序，却识别不出来：把辅助库路径加进对应'
           '登记项的 helpers',
     );
+  });
+
+  test('模拟云机的能力列表是期望值，此套件可交给无浏览器与 Node 的 Linux 机器', () {
+    final Set<String> caps = _caps('test/tools/sched_cloud_test.dart');
+    expect(caps.intersection(<String>{'chrome', 'node'}), isEmpty);
   });
 
   test('登记的辅助库都存在', () {
@@ -186,22 +192,28 @@ void main() {
       for (final RegExpMatch m in RegExp(r"'([^']+)'").allMatches(block))
         m.group(1)!,
     ];
-    String between(String text, String open, String close) {
-      final int a = text.indexOf(open);
-      expect(a, greaterThanOrEqualTo(0), reason: open);
-      return text.substring(a + open.length, text.indexOf(close, a));
+    String shellCandidates(String script) {
+      final List<String> lines = script
+          .split('\n')
+          .map((String line) => line.trim())
+          .toList();
+      final int start = lines.indexOf('chrome_candidates=(');
+      expect(start, isNonNegative);
+      final int end = lines.indexOf(')', start);
+      expect(end, greaterThan(start));
+      return lines
+          .getRange(start + 1, end)
+          .where((String line) => !line.startsWith('#'))
+          .join('\n');
     }
 
     final String sh = File('tool/dist_test/worker_slot.sh').readAsStringSync();
-    expect(
-      quoted(between(sh, 'chrome_candidates=(', ')\n')),
-      kDistChromeCandidates,
-    );
+    expect(quoted(shellCandidates(sh)), kDistChromeCandidates);
     final String mjs = File(
       '../tool/reader_pitch_headless/cdp_client.mjs',
     ).readAsStringSync();
     expect(
-      quoted(between(mjs, 'const candidates = [', ']')),
+      quoted(maskJsComments(initializerExpression(mjs, 'candidates')!)),
       kDistChromeCandidates,
     );
   });

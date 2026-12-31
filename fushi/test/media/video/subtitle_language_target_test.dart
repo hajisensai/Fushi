@@ -50,9 +50,150 @@ void main() {
         SubtitleLanguageTarget.parse('ko'),
         const SubtitleLanguageTarget('ko'),
       );
+      expect(
+        SubtitleLanguageTarget.parse('hin'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(
+        SubtitleLanguageTarget.parse('hi-IN'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(
+        matchSubtitleTarget(
+          const SubtitleLanguageTarget('hi'),
+          label: 'Track 2 (हिन्दी)',
+        ),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(
+          const SubtitleLanguageTarget('hi'),
+          label: 'हिंदी Subtitles',
+        ),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        SubtitleLanguageTarget.parse('hi-Deva'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(
+        SubtitleLanguageTarget.parse('hi-FJ'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(SubtitleLanguageTarget.parse('hi-sdh'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-cc'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-forced'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-en'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-fi'), isNull);
       expect(SubtitleLanguageTarget.parse(''), isNull);
       expect(SubtitleLanguageTarget.parse('und'), isNull);
       expect(SubtitleLanguageTarget.parse(null), isNull);
+    });
+
+    test('复合标签与片名词不挡住日 / 中 / 英目标', () {
+      const SubtitleLanguageTarget ja = SubtitleLanguageTarget('ja');
+      const SubtitleLanguageTarget en = SubtitleLanguageTarget('en');
+      SubtitleTargetMatch match(SubtitleLanguageTarget target, String label) =>
+          matchSubtitleTarget(target, label: label);
+
+      expect(match(_hans, 'Show 01 CHS_JPN.ass'), SubtitleTargetMatch.exact);
+      expect(match(_hant, 'Show 01 CHT_JPN.ass'), SubtitleTargetMatch.exact);
+      expect(match(ja, 'Show - 01 JP_SC.ass'), SubtitleTargetMatch.exact);
+      expect(match(en, 'Show.S01E01.ENG-JPN.srt'), SubtitleTargetMatch.exact);
+      expect(match(ja, 'Show_01_Japanese.srt'), SubtitleTargetMatch.exact);
+      expect(match(en, 'Show 01 English-SDH.srt'), SubtitleTargetMatch.exact);
+      expect(match(_hant, 'Show 01 zh-TW'), SubtitleTargetMatch.exact);
+      // `Dan` / `Ice` 是片名词，不是丹麦语 / 冰岛语的三字母码。
+      expect(match(ja, 'Dan Doh - 01 Japanese.srt'), SubtitleTargetMatch.exact);
+      expect(match(en, 'The Ice Man - English.srt'), SubtitleTargetMatch.exact);
+    });
+
+    test('听障 HI 标签不误判为印地语，且不阻断英文目标匹配', () {
+      const SubtitleLanguageTarget en = SubtitleLanguageTarget('en');
+      const SubtitleLanguageTarget hi = SubtitleLanguageTarget('hi');
+
+      expect(
+        matchSubtitleTarget(en, label: '[HI] English'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: '[HI] English'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'HI - English'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'HI - English'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Subtitles (HI)'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'Subtitles (HI)'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(
+          hi,
+          languageTag: 'eng',
+          label: '内封 1: eng / English (HI) / subrip',
+        ),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, languageTag: 'hi-sdh'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'ep01.hi-sdh.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Show.S01E01.en.hi.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'Show.S01E01.en.hi.srt'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Movie.2024.1080p.WEB-DL.HI.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Hi Score Girl - 01.en.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'Hi Score Girl - 01.en.srt'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'ep01.hi.srt'),
+        SubtitleTargetMatch.exact,
+      );
+
+      // 内封轨选轨：English (HI) 排在 Hindi 之前时，目标 hi 必须选 Hindi。
+      final List<SubtitleSource> sources = <SubtitleSource>[
+        const SubtitleSource.embedded(
+          streamIndex: 1,
+          language: 'eng',
+          codec: 'subrip',
+          label: '内封 1: eng / English (HI) / subrip',
+        ),
+        const SubtitleSource.embedded(
+          streamIndex: 2,
+          language: 'hin',
+          codec: 'subrip',
+          label: '内封 2: hin / Hindi / subrip',
+        ),
+      ];
+      expect(pickSubtitleSourceForTarget(sources, hi)?.streamIndex, 2);
+      expect(pickSubtitleSourceForTarget(sources, en)?.streamIndex, 1);
     });
 
     test('中文保留繁 / 简；纯 zh 不猜简体', () {
@@ -469,6 +610,92 @@ void main() {
         isNull,
       );
       expect(pickSubtitleSourceForTarget(embedded, null), isNull);
+
+      // 同语言多条轨：优先完整对白轨，避开 forced / Signs & Songs。
+      final List<SubtitleSource> jpnMulti = <SubtitleSource>[
+        const SubtitleSource.embedded(
+          streamIndex: 0,
+          label: '内封 0: jpn / Signs & Songs / ass',
+          language: 'jpn',
+          codec: 'ass',
+          isForced: true,
+        ),
+        const SubtitleSource.embedded(
+          streamIndex: 1,
+          label: '内封 1: jpn / Full Subtitles / ass',
+          language: 'jpn',
+          codec: 'ass',
+        ),
+      ];
+      expect(
+        pickSubtitleSourceForTarget(
+          jpnMulti,
+          const SubtitleLanguageTarget('ja'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        1,
+      );
+    });
+
+    test('标记与标题任一处含目标语言都算命中：双语轨排在单语轨后面', () {
+      const SubtitleLanguageTarget ja = SubtitleLanguageTarget('ja');
+      for (final String title in <String>[
+        '简日双语',
+        '繁日雙語字幕',
+        '中日',
+        'CHS&JPN',
+        '日语字幕（简体）',
+        '简体日语',
+      ]) {
+        expect(
+          matchSubtitleTarget(ja, languageTag: 'chi', label: title),
+          SubtitleTargetMatch.mentioned,
+          reason: title,
+        );
+      }
+      // 日期、单个简称不是语言写法。
+      for (final String title in <String>['3月2日', '中', '简体中文', '日常']) {
+        expect(
+          matchSubtitleTarget(ja, languageTag: 'chi', label: title),
+          SubtitleTargetMatch.none,
+          reason: title,
+        );
+      }
+      expect(
+        pickSubtitleSourceForTarget(const <SubtitleSource>[
+          SubtitleSource.embedded(
+            streamIndex: 0,
+            label: '内封 0: chi / 简日双语 / ass',
+            language: 'chi',
+            codec: 'ass',
+          ),
+          SubtitleSource.embedded(
+            streamIndex: 1,
+            label: '内封 1: jpn / ass',
+            language: 'jpn',
+            codec: 'ass',
+          ),
+        ], ja)?.streamIndex,
+        1,
+      );
+    });
+
+    test('认不出语言 ≠ 明确是别的语言', () {
+      SubtitleSource track(String? language, String label) =>
+          SubtitleSource.embedded(
+            streamIndex: 0,
+            label: label,
+            language: language,
+            codec: 'ass',
+          );
+      for (final String? tag in <String?>[null, '', 'und', 'mul', 'Unknown']) {
+        expect(isSubtitleLanguageUnknown(track(tag, 'Track')), isTrue);
+      }
+      // 认不出的语言码也是明确声明；标题写了语言同样算表明。
+      expect(isSubtitleLanguageUnknown(track('heb', 'Track')), isFalse);
+      expect(isSubtitleLanguageUnknown(track('eng', 'Track')), isFalse);
+      expect(isSubtitleLanguageUnknown(track(null, 'English')), isFalse);
+      expect(isSubtitleLanguageUnknown(track('und', '简体中文')), isFalse);
     });
 
     test('ffmpeg 日志里的音轨语言成为最后一条证据', () {
@@ -525,6 +752,27 @@ void main() {
         )?.streamIndex,
         3,
       );
+      // 目标语言 / 音频语言是日语、容器内没有日语轨 → 仍用服务器标的默认轨
+      // （BUG-4383，拍板卡 pr6061 选 b）。
+      final int serverDefault = tracks
+          .firstWhere((RemoteVideoEmbeddedSubtitleTrack t) => t.isDefault)
+          .streamIndex;
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          languageTag: 'ja',
+        )?.streamIndex,
+        serverDefault,
+      );
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        )?.streamIndex,
+        serverDefault,
+      );
     });
 
     test('YouTube 字幕按繁简排序', () {
@@ -561,6 +809,7 @@ void main() {
     test('字幕文件夹：繁体内容不认简体标记', () {
       final SubtitleDirectoryMatch match = matchEpisodeSubtitleInDirectory(
         videoPath: '/v/Show - 01.mkv',
+        directorySeason: null,
         fileNames: const <String>[
           'Show - 01.chs.ass',
           'Show - 01.cht.ass',

@@ -25,6 +25,8 @@ melos_*.iml
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+# A directory a disk cleanup is deleting (fushi/tool/disk/products.dart kAside).
+fushi-disk-room-*.deleting/
 .flutter-plugins
 .flutter-plugins-dependencies
 .packages

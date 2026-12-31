@@ -172,14 +172,21 @@ void main() {
 
   setUp(() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    ledger = ManagedFileLedger(db, _areas, now: () => 1000);
+    ledger = ManagedFileLedger(
+      db,
+      _areas,
+      schemaVersion: kFushiDbSchemaVersion,
+      now: () => 1000,
+    );
   });
 
   tearDown(() => db.close());
 
   test('账本声明：每个属主种类恰有一种登记来源（账本列 / 派生目录），都在属主表上、不带行条件', () {
     for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values) {
-      final List<StoredPathColumn> columns = kind.ledgerColumns();
+      final List<StoredPathColumn> columns = kind.ledgerColumnsAt(
+        kFushiDbSchemaVersion,
+      );
       final ManagedDerivedDir? derived = kind.derivedDir;
       expect(
         columns.isNotEmpty != (derived != null),
@@ -190,7 +197,7 @@ void main() {
         final GeneratedColumn<String> key = derived.keyColumn(db);
         expect(key.tableName, kind.ownerTable(db).actualTableName);
         expect(
-          kStoredPathColumns.any(
+          storedPathColumnsAt(kFushiDbSchemaVersion).any(
             (StoredPathColumn c) =>
                 c.of(db).tableName == key.tableName &&
                 c.of(db).name == key.name,
@@ -998,6 +1005,7 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, _home('orphan')),
         isDir: true,
+        unchanged: () async => true,
       ),
       isTrue,
     );
@@ -1006,6 +1014,7 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, 'audiobooks/users'),
         isDir: true,
+        unchanged: () async => true,
       ),
       isTrue,
       reason: '证明不了归 Fushi：留着，也不让调用方自己删',
@@ -1015,6 +1024,7 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, _home('B')),
         isDir: true,
+        unchanged: () async => true,
       ),
       isTrue,
     );
@@ -1023,10 +1033,18 @@ void main() {
       await ledger.discard(
         RootedPath(StorageRootId.documents, 'elsewhere/x'),
         isDir: true,
+        unchanged: () async => true,
       ),
       isFalse,
     );
-    expect(await ledger.discard(ExternalPath('E:/x'), isDir: true), isFalse);
+    expect(
+      await ledger.discard(
+        ExternalPath('E:/x'),
+        isDir: true,
+        unchanged: () async => true,
+      ),
+      isFalse,
+    );
   });
 
   test('区域表：最长前缀、只认受管根、区域本身不算在区域里', () {

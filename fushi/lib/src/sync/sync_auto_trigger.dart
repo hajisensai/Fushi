@@ -527,9 +527,9 @@ class ChannelSyncFlags {
   });
   final bool syncStats;
 
-  /// 收藏词 / 收藏句是否参与本通道的聚合同步。云通道恒等于 [syncStats]（云侧
-  /// 聚合快照里统计与收藏本来就由同一个开关代管，拆开会改变云备份的既有行为）；
-  /// 互联通道读自己的 `interconnect_sync_favorites`。
+  /// 收藏词 / 收藏句是否参与本通道的聚合同步（BUG-2421 起两条通道都与 [syncStats]
+  /// 解绑）：云通道读 `sync_favorites_enabled`，互联通道读 `interconnect_sync_favorites`，
+  /// 两者缺行时都继承旧键 `sync_stats_enabled`（不复位关过旧开关的存量用户）。
   final bool syncFavorites;
 
   /// 浏览器历史是否参与聚合同步：设备级「同步浏览历史」，两条通道读同一个键
@@ -588,7 +588,7 @@ Future<ChannelSyncFlags> resolveChannelSyncFlags(
   if (!isInterconnect) {
     return ChannelSyncFlags(
       syncStats: await repo.isSyncStatsEnabled(),
-      syncFavorites: await repo.isSyncStatsEnabled(),
+      syncFavorites: await repo.isSyncFavoritesEnabled(),
       syncWebHistory: await repo.isWebHistorySyncEnabled(),
       syncSettings: await repo.isSettingsSyncEnabled(),
       syncAudioBookPosition: await repo.isSyncAudioBookEnabled(),
@@ -608,9 +608,8 @@ Future<ChannelSyncFlags> resolveChannelSyncFlags(
         inert: false,
       );
   return ChannelSyncFlags(
-    // 统计与收藏在互联通道上各有自己的开关（缺行时继承旧的 sync_stats_enabled，
-    // 所以关过旧开关的存量用户仍是关的）；云通道仍由 sync_stats_enabled 一把管两族，
-    // 逐字节不变。
+    // 统计与收藏在两条通道上各有自己的开关（缺行时继承旧的 sync_stats_enabled，
+    // 所以关过旧开关的存量用户仍是关的）。
     syncStats: await clientFlag(repo.isInterconnectSyncStatsEnabled()),
     syncFavorites: await clientFlag(repo.isInterconnectSyncFavoritesEnabled()),
     syncWebHistory: await repo.isWebHistorySyncEnabled(),
@@ -1411,6 +1410,7 @@ Future<ManualSyncResult> runManualAssetTransfer({
               tempDir: tempDir,
               localAudioEntries: localAudioEntries,
               onLocalAudioImported: onLocalAudioImported,
+              onDictionaryReplaced: _dictionaryReplacedHook(onPostRun),
               fontSync: fontSync,
               onProgress: (SyncProgress p) {
                 task.progress(p);
@@ -1483,6 +1483,14 @@ Future<ManualSyncResult> runManualAssetTransfer({
   }
 }
 
+/// 同步换掉本机一本旧词典后立刻重载词典（[SyncOrchestrator.onDictionaryReplaced]）：用同一个
+/// 后置钩子，只报「导入了词典」。
+Future<void> Function()? _dictionaryReplacedHook(
+  SyncPostRunCallback? onPostRun,
+) => onPostRun == null
+    ? null
+    : () => onPostRun(SyncRunReport()..dictionariesImported = 1);
+
 /// 单条通道上的一次资产传输。与 [_runSyncChannel] 同形：给鉴权错误钉上通道身份再
 /// 放出去，上层才能把登出这类破坏性副作用**只**作用在出错的那条通道上（BUG-1578）。
 Future<SyncRunReport?> _runAssetTransferChannel({
@@ -1497,6 +1505,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
   required List<LocalAudioDbEntry> localAudioEntries,
   required Future<void> Function(LocalAudioPackageContents)
   onLocalAudioImported,
+  required Future<void> Function()? onDictionaryReplaced,
   required FontSyncLocal? fontSync,
   required void Function(SyncProgress) onProgress,
   required void Function(SyncFailure failure) onError,
@@ -1518,6 +1527,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
       enabled: const <SyncToggle>{},
       localAudioEntries: localAudioEntries,
       onLocalAudioImported: onLocalAudioImported,
+      onDictionaryReplaced: onDictionaryReplaced,
       fontSync: fontSync,
       onProgress: onProgress,
       onError: onError,
@@ -1609,10 +1619,14 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             throw HostDictionaryTransferNotPaired(hostId);
           }
           final SyncRunReport report = SyncRunReport(onError: task.fail);
+          // 换旧本时引擎放开了映射。只传一本，成功时后置钩子紧接着就重载，不在中途多载一次；
+          // 失败时没有那一次，在 finally 里补。
+          bool engineReleased = false;
           final SyncOrchestrator orchestrator = SyncOrchestrator(
             db: db,
             backend: backend,
             dictionaryResourceRoot: dictionaryResourceRoot,
+            onDictionaryReplaced: () async => engineReleased = true,
             tempDir: tempDir,
             deviceId: await repo.getOrCreateDeviceId(),
             // 只传这一本词典，其余维度一个都不跑（与资产传输同纪律）。
@@ -1623,17 +1637,24 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             },
             onError: task.fail,
           );
-          final SingleDictionaryTransferOutcome outcome = await orchestrator
-              .runSingleDictionaryTransfer(
-                name: dictionaryName,
-                direction: direction,
-                report: report,
-                onImporting: onImporting,
-              );
-          channelsRun = 1;
-          logSyncReportErrors(report);
-          await onPostRun?.call(report);
-          return (outcome: outcome, report: report);
+          try {
+            final SingleDictionaryTransferOutcome outcome = await orchestrator
+                .runSingleDictionaryTransfer(
+                  name: dictionaryName,
+                  direction: direction,
+                  report: report,
+                  onImporting: onImporting,
+                );
+            channelsRun = 1;
+            logSyncReportErrors(report);
+            await onPostRun?.call(report);
+            if (report.dictionariesImported > 0) engineReleased = false;
+            return (outcome: outcome, report: report);
+          } finally {
+            if (engineReleased) {
+              await _dictionaryReplacedHook(onPostRun)?.call();
+            }
+          }
         },
       );
       reason = SyncOutcomeReason.completed;

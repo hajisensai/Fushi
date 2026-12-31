@@ -4,7 +4,7 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiPopupMenuItem;
+    show FushiPopupMenuItem, FushiTextField;
 import 'package:fushi/src/utils/components/fushi_text_selection.dart'
     show textContextMenuAnchorsInOverlay;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -140,4 +140,67 @@ void main() {
     );
     expect(local.primaryAnchor, isNot(offsetMoreOrLessEquals(pointer)));
   });
+
+  // 反馈 i9wAZdYMUT：SDK 把菜单挂在输入框的跟随层里、偏移量写窗口坐标，界面缩放 ≠ 1 时
+  // 整块菜单错开「输入框位置 × (1 − 缩放)」，盖住正在编辑的字。这里走真实的长按路径。
+  for (final (double root, double inner) in <(double, double)>[
+    (1, 1),
+    (0.9, 1),
+    (1.3, 1),
+    (0.9, 1 / 0.9),
+  ]) {
+    testWidgets('长按输入框：菜单在选中的字上方、不出屏（整体缩放 $root，页内缩放 $inner）', (
+      WidgetTester tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 800);
+      addTearDown(tester.view.reset);
+      final TextEditingController controller = TextEditingController(
+        text: 'rename',
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        FushiAppUiScale(
+          scale: root,
+          child: MaterialApp(
+            theme: theme().copyWith(platform: TargetPlatform.android),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: Scaffold(
+              body: FushiAppUiScale(
+                scale: inner,
+                child: Align(
+                  alignment: const Alignment(0, 0.3),
+                  child: SizedBox(
+                    width: 240,
+                    child: FushiTextField(controller: controller),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+      final Rect text = tester.getRect(find.byType(EditableText));
+      await tester.longPressAt(text.centerLeft + const Offset(20, 0));
+      await settle(tester);
+      expect(controller.selection.isCollapsed, isFalse);
+      final List<Rect> buttons = tester
+          .widgetList(find.byType(TextSelectionToolbarTextButton))
+          .map((Widget w) => tester.getRect(find.byWidget(w)))
+          .toList();
+      expect(buttons, isNotEmpty);
+      for (final Rect b in buttons) {
+        expect(b.bottom, lessThanOrEqualTo(text.top));
+        expect(text.top - b.bottom, lessThan(40));
+        expect(b.left, greaterThanOrEqualTo(0));
+        expect(b.right, lessThanOrEqualTo(400));
+      }
+      // 画在哪里就点得到哪里。
+      await tester.tap(find.byType(TextSelectionToolbarTextButton).first);
+      await settle(tester);
+      expect(find.byType(TextSelectionToolbarTextButton), findsNothing);
+    });
+  }
 }

@@ -3,13 +3,12 @@ import 'dart:io';
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -640,7 +639,16 @@ class CompanionInfoCard extends StatelessWidget {
           ],
         ),
       if (about != null && about.isNotEmpty)
-        CompanionExpandableText(text: about, collapsedLines: collapsedLines),
+        FushiExpandableText(
+          about,
+          collapsedLines: collapsedLines,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            height: 1.4,
+          ),
+          expandLabel: t.second_screen_info_more,
+          collapseLabel: t.second_screen_info_less,
+        ),
     ];
     return FushiCard(
       padding: const EdgeInsets.all(12),
@@ -654,84 +662,6 @@ class CompanionInfoCard extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// A text collapsed to [collapsedLines]; a focusable "More" / "Less" button
-/// (>= 48 dp) appears only when it is longer than that.
-class CompanionExpandableText extends StatefulWidget {
-  const CompanionExpandableText({
-    required this.text,
-    this.collapsedLines = 3,
-    super.key,
-  });
-
-  final String text;
-  final int collapsedLines;
-
-  @override
-  State<CompanionExpandableText> createState() =>
-      _CompanionExpandableTextState();
-}
-
-class _CompanionExpandableTextState extends State<CompanionExpandableText> {
-  bool _expanded = false;
-
-  @override
-  void didUpdateWidget(CompanionExpandableText oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text) _expanded = false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final TextStyle? style = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-      height: 1.4,
-    );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final TextPainter painter = TextPainter(
-          text: TextSpan(text: widget.text, style: style),
-          maxLines: widget.collapsedLines,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: constraints.maxWidth);
-        final bool long = painter.didExceedMaxLines;
-        painter.dispose();
-        final bool clipped = long && !_expanded;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiAnimatedSize(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              curve: FushiMotion.standard,
-              alignment: Alignment.topLeft,
-              child: Text(
-                widget.text,
-                maxLines: clipped ? widget.collapsedLines : null,
-                overflow: clipped ? TextOverflow.ellipsis : null,
-                style: style,
-              ),
-            ),
-            if (long)
-              FushiPressScale(
-                child: FushiTextButton(
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  onPressed: () => setState(() => _expanded = !_expanded),
-                  child: Text(
-                    _expanded
-                        ? t.second_screen_info_less
-                        : t.second_screen_info_more,
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
     );
   }
 }

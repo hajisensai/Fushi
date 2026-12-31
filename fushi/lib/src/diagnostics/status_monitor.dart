@@ -50,6 +50,7 @@ import 'package:fushi/src/diagnostics/thread_cpu_sampler.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
 import 'package:fushi/src/diagnostics/windows_memory_probe.dart';
 import 'package:fushi/src/srs/srs_memory_probe.dart';
+import 'package:fushi/src/utils/misc/view_display.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 采样间隔。
@@ -367,18 +368,9 @@ List<String> _platformMemoryNotes() {
   return out;
 }
 
-double _currentRefreshRate() {
-  final double rate =
-      SchedulerBinding
-          .instance
-          .platformDispatcher
-          .views
-          .firstOrNull
-          ?.display
-          .refreshRate ??
-      60;
-  return rate > 0 ? rate : 60;
-}
+double _currentRefreshRate() => displayRefreshRateOfView(
+  SchedulerBinding.instance.platformDispatcher.views.firstOrNull,
+);
 
 /// 状态监测的采样器 + 悬浮小窗偏好。
 class StatusMonitor extends ChangeNotifier {
@@ -737,7 +729,10 @@ class StatusMonitor extends ChangeNotifier {
     } else {
       _closeEpisode();
     }
-    notifyListeners();
+    // 轻量档（卡顿黑匣子常驻、状态页未开且悬浮小窗关闭）只靠
+    // onStutterEpisodeClosed 落盘，没有 UI 监听实时采样；此时每秒通知会唤醒
+    // 根层监听者在完全静止的页面上每 1 秒排一帧（BUG-5583 / #5589）。
+    if (fullSampling) notifyListeners();
   }
 
   /// 长延迟而期间几乎没用 CPU：进程被挂起（系统睡眠 / 调试器），不是卡顿。

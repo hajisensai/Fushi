@@ -15,6 +15,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yaml/yaml.dart';
 
 import 'shallow_fetch_guard.dart' hide main;
 import '../../tool/test_flow/ci_workflows.dart';
@@ -30,7 +31,7 @@ void main() {
     expect(
       source,
       contains(
-        r'group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}',
+        r'group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
       ),
     );
     expect(
@@ -38,6 +39,13 @@ void main() {
       contains(
         r"cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
       ),
+    );
+    // A replaced push loses no range: every check compares against the head of
+    // the last run that finished.
+    expect(source, contains('run: python3 tool/push_range_base.py'));
+    expect(
+      'BASE_SHA: \${{ steps.range.outputs.base }}'.allMatches(source),
+      hasLength(3),
     );
   });
   // 测试语料里的参数同样拆开拼。
@@ -680,55 +688,43 @@ for cmd in (
       final String yml = File(
         '${root.path}/.github/workflows/history-guard.yml',
       ).readAsStringSync();
-      final int on = yml.indexOf('\non:\n');
-      final int jobs = yml.indexOf('\njobs:\n');
-      expect(on, greaterThan(0));
-      expect(jobs, greaterThan(on));
-      // 去掉整行注释之后的 on: 段。
-      final String triggers = yml
-          .substring(on, yml.indexOf('\npermissions:\n'))
-          .split('\n')
-          .where((String l) => !l.trimLeft().startsWith('#'))
-          .join('\n');
-      expect(
-        triggers,
-        contains("  pull_request:\n    branches: ['main', 'develop']\n"),
-      );
-      expect(
-        triggers,
-        contains("  push:\n    branches: ['main', 'develop']\n"),
-      );
-      for (final String filter in <String>[
-        'paths:',
-        'paths-ignore:',
-        'branches-ignore:',
-        'types:',
-      ]) {
-        expect(
-          triggers,
-          isNot(contains(filter)),
-          reason:
-              '守卫扫的是全仓被追踪文件：history-guard.yml 的触发不许带 $filter，'
-              '否则有的改动 PR 上不跑、合并后才红',
-        );
+      final YamlMap workflow = loadYaml(yml) as YamlMap;
+      final YamlMap triggers = workflow['on'] as YamlMap;
+      for (final String event in <String>['pull_request', 'push']) {
+        expect(triggers[event]['branches'], <String>['main', 'develop']);
+      }
+      for (final YamlMap trigger in triggers.values.whereType<YamlMap>()) {
+        for (final String filter in <String>[
+          'paths',
+          'paths-ignore',
+          'branches-ignore',
+        ]) {
+          expect(
+            trigger.containsKey(filter),
+            isFalse,
+            reason:
+                '守卫扫的是全仓被追踪文件：history-guard.yml 的触发不许带 $filter，'
+                '否则有的改动 PR 上不跑、合并后才红',
+          );
+        }
       }
 
+      // 默认三种事件都在；closed 只为撤掉旧 run，不跑 job。
+      expect(triggers['pull_request']['types'], <String>[
+        'opened',
+        'synchronize',
+        'reopened',
+        'closed',
+      ]);
+
       // 跑守卫的那个 job：无条件、失败即红、跑的就是那份实现。
-      final int start = yml.indexOf('\n  no-old-history:\n', jobs);
-      expect(start, greaterThan(0), reason: '缺 no-old-history job');
-      final Match? next = RegExp(
-        r'\n  [\w-]+:\n',
-      ).firstMatch(yml.substring(start + 1));
-      final String job = next == null
-          ? yml.substring(start)
-          : yml.substring(start, start + 1 + next.start);
-      expect(job, contains('run: dart $guardSource\n'));
-      for (final String escape in <String>[
-        'continue-on-error',
-        '|| true',
-        'needs:',
-      ]) {
-        expect(job, isNot(contains(escape)), reason: 'job 里不许有 $escape');
+      final YamlMap job = workflow['jobs']['no-old-history'] as YamlMap;
+      final List<YamlMap> steps = (job['steps'] as YamlList).cast<YamlMap>();
+      expect(steps.map((YamlMap s) => s['run']), contains('dart $guardSource'));
+      for (final YamlMap item in [job, ...steps]) {
+        expect(item.containsKey('continue-on-error'), isFalse);
+        expect(item.containsKey('needs'), isFalse);
+        expect(item['run'] ?? '', isNot(contains('|| true')));
       }
       // 共用检出。历史、密钥和浅克隆检查互不依赖，后面的账本步骤可按变更选跑。
       final CiJob parsed = parseCiWorkflow(
@@ -736,10 +732,13 @@ for cmd in (
         yml,
       ).jobs.single;
       expect(parsed.id, 'no-old-history');
-      expect(parsed.condition, isNull);
-      expect(RegExp('uses: actions/checkout@').allMatches(job), hasLength(1));
-      expect(job, contains('fetch-depth: 0'));
-      expect(job, contains('persist-credentials: false'));
+      expect(parsed.condition, r"${{ github.event.action != 'closed' }}");
+      final YamlMap checkout = steps.singleWhere(
+        (YamlMap step) =>
+            (step['uses'] as String?)?.startsWith('actions/checkout@') ?? false,
+      );
+      expect(checkout['with']['fetch-depth'], 0);
+      expect(checkout['with']['persist-credentials'], isFalse);
       expect(parsed.sequence.first.id, 'history_checkout');
       expect(parsed.sequence.first.condition, isNull);
       final CiStep sdk = parsed.sequence.singleWhere(

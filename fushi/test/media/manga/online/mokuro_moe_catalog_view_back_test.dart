@@ -9,6 +9,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeClient extends MokuroMoeClient {
+  _FakeClient() : super(baseUrl: 'https://mokuro.example');
+
   @override
   Future<List<MokuroMoeSeries>> fetchLibrary() async => const <MokuroMoeSeries>[
     MokuroMoeSeries(

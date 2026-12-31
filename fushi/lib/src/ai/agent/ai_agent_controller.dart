@@ -15,6 +15,7 @@ import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_in_process_ops.dart';
@@ -30,9 +31,8 @@ import 'package:fushi/src/ops/op_context.dart';
 const String kAiAgentNoProviderError = 'ai_agent_no_provider';
 
 /// 「AI 助手」当前可用的提供商；null = 未指派（不发任何请求，引导去设置）。
-AiProviderConfig? resolveAiAgentProvider(AiSettingsSource settings) => settings
-    .aiFeatureAssignments
-    .resolve(AiFeature.agent, settings.aiProviders);
+AiProviderConfig? resolveAiAgentProvider(AiSettingsSource settings) =>
+    settings.resolveAiFeatureProvider(AiFeature.agent);
 
 /// AI 页 / 浮层 / 终端共用的界面回调：确认卡片与候选卡片由用户在条目上点。
 ///
@@ -551,7 +551,9 @@ class AiAgentController extends ChangeNotifier
       return sessions;
     }
     final Map<String, String> names = <String, String>{
-      for (final FushiPairedPeerRow peer in await database.getPairedPeers())
+      for (final FushiPairedPeerRow peer in await pairedInterconnectDevices(
+        database,
+      ))
         if ((peer.deviceName ?? '').trim().isNotEmpty)
           peer.peerId: peer.deviceName!.trim(),
     };

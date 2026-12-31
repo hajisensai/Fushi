@@ -54,8 +54,7 @@ class NyaaDiscoverySource extends MediaDiscoverySource {
 
   final bool _userConfigured;
 
-  /// 用户 BT 站展开的源为 true：它的开关是站点配置自己的 `enabled`，不进内置源
-  /// 停用清单（见 [MediaDiscoverySource.isUserConfigured]）。
+  /// 用户 BT 站展开的源为 true：它的开关是站点配置自己的 `enabled`。
   @override
   bool get isUserConfigured => _userConfigured;
 

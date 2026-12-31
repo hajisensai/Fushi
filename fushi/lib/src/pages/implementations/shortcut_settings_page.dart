@@ -12,6 +12,7 @@
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:flutter/foundation.dart';
@@ -57,6 +58,8 @@ import 'package:fushi/src/shortcuts/global_hotkey_backend.dart'
     show GlobalHotKeyBackendKind;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
+import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
+    show dispatchClaimedMouseAction;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';

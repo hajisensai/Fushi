@@ -47,7 +47,8 @@ import 'package:fushi_asr_core/asr_core.dart'
         AsrTranscribePlan,
         AsrTranscribeProgressEvent,
         AsrTranscribeResult,
-        AsrTranscriptionService;
+        AsrTranscriptionService,
+        FfmpegAsrPcmSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -83,6 +84,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_keying.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_tail_check.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
@@ -106,14 +108,14 @@ typedef _SentenceVoice = ({
 });
 
 /// 一份声音在这次制作里的并发与每句间隔。任务的限流参数（「同时请求数」「每句间隔」）
-/// 只作用于在线引擎；本机 / 系统声音照声音预设自己的并发、不加间隔。
+/// 只作用于在线声音；本机 / 系统声音照声音预设自己的并发、不加间隔。
 ({int concurrency, Duration gap}) ttsRenderVoicePacing(
   TtsRenderJob job,
   TtsProviderDescriptor descriptor,
   TtsVoicePreset preset,
 ) {
   final int base = ttsEffectiveConcurrency(descriptor, preset);
-  if (descriptor.category != TtsProviderCategory.online) {
+  if (!descriptor.isOnline(preset)) {
     return (concurrency: base, gap: Duration.zero);
   }
   return (
@@ -980,20 +982,32 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         if (timings != null && timings.length == asrCues.length) {
           attachTtsHeardTimings(chapterCues[c], heard, skip: placeholders);
         }
+        final List<TtsVerifySentence> sentences = <TtsVerifySentence>[
+          // 占位句是静音，已经记在未配音账本里，不再算校对问题。
+          for (final AudioCue cue in chapterCues[c])
+            if (!placeholders.contains(cue.sentenceIndex))
+              TtsVerifySentence(
+                planIndex: cue.sentenceIndex,
+                text: plan.sentences[cue.sentenceIndex].text,
+                spokenText: plan.sentences[cue.sentenceIndex].spokenText,
+                startMs: cue.startMs,
+                endMs: cue.endMs,
+              ),
+        ];
+        final Set<int> vocalizations = sentences.isEmpty
+            ? <int>{}
+            : await ttsVocalizationFlags(
+                FfmpegAsrPcmSource(
+                  backend: const FushiAsrFfmpegBackend(),
+                  parallelism: 1,
+                ).decode(audioPath, chunkSeconds: 60),
+                sentences,
+                checkCancelled: cancel.throwIfCancelled,
+              );
         flags.addAll(
           flagTtsChapterSentences(
-            sentences: <TtsVerifySentence>[
-              // 占位句是静音，已经记在未配音账本里，不再算校对问题。
-              for (final AudioCue cue in chapterCues[c])
-                if (!placeholders.contains(cue.sentenceIndex))
-                  TtsVerifySentence(
-                    planIndex: cue.sentenceIndex,
-                    text: plan.sentences[cue.sentenceIndex].text,
-                    spokenText: plan.sentences[cue.sentenceIndex].spokenText,
-                    startMs: cue.startMs,
-                    endMs: cue.endMs,
-                  ),
-            ],
+            sentences: sentences,
+            vocalizations: vocalizations,
             heard: heard,
             heardRewrites: heardRewrites,
           ),

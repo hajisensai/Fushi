@@ -1,4 +1,4 @@
-/// 按路径列清单（[kStoredPathColumns]）与路径类偏好键改写库里路径值的**唯一实现**（第 3 批
+/// 按路径列清单（[storedPathColumnsAt]）与路径类偏好键改写库里路径值的**唯一实现**（第 3 批
 /// D2-core）。两个调用方共用它：
 ///
 /// - v183 `d2/*` 段：裸绝对路径 → 逻辑路径（`migrations/v183/d2_paths.dart`）；
@@ -23,6 +23,7 @@ import '../storage/stored_path_shape.dart';
 import 'database.dart';
 import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
 import 'database_host_context.dart';
+import 'db_schema_version.dart';
 import 'managed_file_ledger.dart' show ManagedFileKey, provenAudiobookUnit;
 import 'migrations/v183/managed_file_triggers.dart' show kAudiobookPersistArea;
 import 'stored_path_inventory.dart';
@@ -324,7 +325,9 @@ Map<String, Object?> storeRawPathColumns(
   Map<String, Object?> row,
 ) {
   final Map<String, Object?> out = <String, Object?>{...row};
-  for (final StoredPathColumn spec in kStoredPathColumns) {
+  for (final StoredPathColumn spec in storedPathColumnsAt(
+    kFushiDbSchemaVersion,
+  )) {
     final GeneratedColumn<Object> column = spec.of(db);
     if (column.tableName != table || !out.containsKey(column.name)) continue;
     final Object? value = out[column.name];
@@ -385,7 +388,9 @@ Future<int> rehomeStoredPathsOfSource(
       shape is RootDefinitionShape ? rootDefinitions : paths;
 
   final StoredPathColumnCounts counts = StoredPathColumnCounts();
-  for (final StoredPathColumn spec in kStoredPathColumns) {
+  for (final StoredPathColumn spec in storedPathColumnsAt(
+    kFushiDbSchemaVersion,
+  )) {
     final String col = storedPathColumnSql(db, spec).col;
     await rewriteStoredPathColumn(
       db,
@@ -443,7 +448,9 @@ Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
       shape is RootDefinitionShape ? rootDefinitions : paths;
 
   final StoredPathColumnCounts counts = StoredPathColumnCounts();
-  for (final StoredPathColumn spec in kStoredPathColumns) {
+  for (final StoredPathColumn spec in storedPathColumnsAt(
+    kFushiDbSchemaVersion,
+  )) {
     final String col = storedPathColumnSql(db, spec).col;
     await rewriteStoredPathColumn(
       db,
@@ -485,10 +492,13 @@ Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
 ///
 /// 须在调用方的事务里调（迁移台阶里）。返回列改写计数与偏好改了的行数。
 Future<({StoredPathColumnCounts columns, int preferences})>
-canonicalizeExternalStoredPaths(FushiDatabase db) async {
+canonicalizeExternalStoredPaths(
+  FushiDatabase db, {
+  required int schemaVersion,
+}) async {
   const PathElementMapper elements = MappingStoredPathElements(_identity);
   final StoredPathColumnCounts counts = StoredPathColumnCounts();
-  for (final StoredPathColumn spec in kStoredPathColumns) {
+  for (final StoredPathColumn spec in storedPathColumnsAt(schemaVersion)) {
     final String col = storedPathColumnSql(db, spec).col;
     await rewriteStoredPathColumn(
       db,
@@ -512,7 +522,7 @@ canonicalizeExternalStoredPaths(FushiDatabase db) async {
 
 StoredPath _identity(StoredPath path) => path;
 
-/// 按 [map] 改写全库的库内路径值：路径列清单（[kStoredPathColumns]）的每一列（整值与编码 /
+/// 按 [map] 改写全库的库内路径值：路径列清单（[storedPathColumnsAt]）的每一列（整值与编码 /
 /// JSON 形态列，唯一键撞键按清单的留行顺序并掉）、[includePreferences] 时再加两张偏好表里的
 /// 路径类键。每个元素先解析成 [StoredPath] 再交给 [map]（[MappingStoredPathElements]），
 /// **不经根注册表**：调用方在根表即将改变时调（数据根迁移、换下载根、散书合并），此刻登记的
@@ -521,17 +531,21 @@ StoredPath _identity(StoredPath path) => path;
 /// 覆盖面由清单保证（结构守卫断言每个文本列都在清单里），不另列表。[afterColumns] 在列改写
 /// 完、偏好改写前调一次（故障注入用）。须在调用方的事务里调。返回改了的不同值 + 偏好行数。
 ///
+/// [schemaVersion] 是库此刻的结构版本：迁移台阶传自己的版本号，开好的库传
+/// [kFushiDbSchemaVersion]。
+///
 /// 派生列跟着重算：`music_tracks.path_key` 是逻辑路径的比较键（[musicTrackStoredPathKey]，
 /// 不经根注册表），列改写后同一事务里按改写后的值重算、只写有变化的行。
 Future<int> rewriteAllStoredPaths(
   FushiDatabase db,
   StoredPath Function(StoredPath path) map, {
+  required int schemaVersion,
   bool includePreferences = true,
   void Function()? afterColumns,
 }) async {
   final PathElementMapper elements = MappingStoredPathElements(map);
   final StoredPathColumnCounts counts = StoredPathColumnCounts();
-  for (final StoredPathColumn spec in kStoredPathColumns) {
+  for (final StoredPathColumn spec in storedPathColumnsAt(schemaVersion)) {
     final String col = storedPathColumnSql(db, spec).col;
     await rewriteStoredPathColumn(
       db,

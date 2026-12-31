@@ -9,6 +9,7 @@ class _HostRemoteLookupService
         ExtensionMiningButtons,
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
+        FushiRemoteExistingCardService,
         FushiRemoteSourceNoteService,
         FushiRemoteHistoryService {
   const _HostRemoteLookupService(this._assembly, [this._view]);
@@ -21,12 +22,21 @@ class _HostRemoteLookupService
   /// 生效的设置（互联对端 / 未选配置的扩展请求，行为与引入前一致）。
   final ProfileSettingsView? _view;
 
-  /// 替对端 / 扩展制卡、查重、读写出处笔记、在 Anki 中打开用的仓库。
+  /// 替浏览器扩展等无本地制卡链的对端制卡、查重、读写出处笔记、在 Anki 中打开用的仓库。
   BaseAnkiRepository get _miningRepository {
     final ProfileSettingsView? view = _view;
     return view == null
         ? _host.hostMiningAnkiRepository
         : _assembly.hostMiningRepositoryForView(view);
+  }
+
+  /// 替已配对设备落转发卡（`/api/mine/forward`）用的仓库：来源设备已完成例句 TTS 与响度统一，
+  /// 主机跳过媒体制备，避免重复合成与二次重编码。
+  BaseAnkiRepository get _forwardedMiningRepository {
+    final ProfileSettingsView? view = _view;
+    return view == null
+        ? _host.forwardedMiningAnkiRepository
+        : _assembly.forwardedMiningRepositoryForView(view);
   }
 
   @override
@@ -49,6 +59,7 @@ class _HostRemoteLookupService
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
   }) async {
     // BUG-2190：扩展弹窗与 app 内同一份 popup.js、同样把外字登记进 fields.dictionaryMedia
     // 并渲染成 <img src="fushi_dict_N.ext">；app 内制卡入口（dictionary_popup_webview /
@@ -59,7 +70,7 @@ class _HostRemoteLookupService
     final BaseAnkiRepository repo = _miningRepository;
     final MineOutcome outcome = await repo.mineEntry(
       rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(sentence: sentence),
+      context: context ?? AnkiMiningContext(sentence: sentence),
     );
     // TODO-1303：回带诊断 + 失败写错误日志（单一真相：remoteMineResultFromOutcome）。
     return remoteMineResultFromOutcome(outcome);
@@ -100,11 +111,12 @@ class _HostRemoteLookupService
   Future<RemoteMineLanding> mineEntryTo({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
     RemoteMiningTarget? target,
   }) async {
     if (_view != null) {
       return RemoteMineLanding(
-        await mineEntry(fields: fields, sentence: sentence),
+        await mineEntry(fields: fields, sentence: sentence, context: context),
       );
     }
     // BUG-2190：外字字节先落缓存（同 [mineEntry]）。
@@ -112,7 +124,8 @@ class _HostRemoteLookupService
     return _assembly.hostRemoteMiningTargets.mine(
       target,
       rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(sentence: sentence),
+      context: context ?? AnkiMiningContext(sentence: sentence),
+      prepared: false,
     );
   }
 
@@ -125,9 +138,13 @@ class _HostRemoteLookupService
     try {
       return await withMaterializedMiningContext<RemoteMineLanding>(
         payload,
-        (String raw, AnkiMiningContext context) => _assembly
-            .hostRemoteMiningTargets
-            .mine(target, rawPayloadJson: raw, context: context),
+        (String raw, AnkiMiningContext context) =>
+            _assembly.hostRemoteMiningTargets.mine(
+              target,
+              rawPayloadJson: raw,
+              context: context,
+              prepared: true,
+            ),
         // 同 [_withForwardedMiningContext]：客户端搬不来字节的插图由本机词典补齐。
         writeHostDictionaryMedia: writeDictionaryMediaCache,
       );
@@ -203,7 +220,7 @@ class _HostRemoteLookupService
     )
     action,
   ) {
-    final BaseAnkiRepository repo = _miningRepository;
+    final BaseAnkiRepository repo = _forwardedMiningRepository;
     return withMaterializedMiningContext<T>(
       payload,
       (String raw, AnkiMiningContext context) => action(repo, raw, context),
@@ -308,24 +325,109 @@ class _HostRemoteLookupService
     }
   }
 
+  // ── 反馈 NRFGJuBBVY：浏览器扩展对已有卡片的查看 / 覆写 / 撤销，与 app 内已制卡对话框同一组
+  // 仓库方法。
+
   @override
-  Future<RemoteMineResult> mineImmersion(ImmersionMinePayload payload) async {
-    final ProfileSettingsView? view = _view;
-    if (view == null) return _mineImmersion(payload);
-    // 动图「只播一次」由引擎 IO 层经进程级读取器取偏好；按视图制卡时用 zone 值把视图里的
-    // 那一项带下去（[kMiningAnimatedPlayOnceZoneKey]），不改进程级读取器。
-    return runZoned(
-      () => _mineImmersion(payload),
-      zoneValues: <Object, Object>{
-        kMiningAnimatedPlayOnceZoneKey: view.prefs.miningAnimatedPlayOnce,
-      },
+  Future<bool> canManageExistingCards() async {
+    final BaseAnkiRepository repo = _miningRepository;
+    return repo.canVerifyExistingCards && repo.canUndoOverwrite;
+  }
+
+  @override
+  Future<List<RemoteExistingCard>> findExistingCards({
+    required String expression,
+    required String reading,
+    MiningRequestOverrides? overrides,
+  }) async => <RemoteExistingCard>[
+    for (final MinedNoteRef ref in await _miningRepository.findMatchingNotesFor(
+      expression,
+      reading,
+      overrides,
+    ))
+      RemoteExistingCard(ref, canUndoOverwrite: canUndoOverwrite(ref.note)),
+  ];
+
+  @override
+  Future<bool> openExistingCard(AnkiNoteHandle note) async {
+    try {
+      return await _miningRepository.openNoteInAnki(note);
+    } on Exception catch (e, st) {
+      ErrorLogService.instance.log('Anki.openExistingCard.extension', e, st);
+      return false;
+    }
+  }
+
+  @override
+  Future<RemoteMineResult> overwriteExistingCard(
+    AnkiNoteHandle note,
+    ImmersionMinePayload payload,
+  ) async {
+    final BaseAnkiRepository repo = MinedNoteOverwriteUndo.instance.recording(
+      _miningRepository,
+    );
+    if (payload.isImmersion) {
+      return _withViewMiningZone(
+        () => _mineImmersion(payload, repo: repo, updateNote: note),
+      );
+    }
+    // 外字字节先落缓存（同 [mineEntry]）。
+    await writeDictionaryMediaCache(payload.fields['dictionaryMedia'] ?? '');
+    return remoteMineResultFromOutcome(
+      await repo.updateMinedNote(
+        note: note,
+        rawPayloadJson: jsonEncode(payload.fields),
+        context: payload.textContext,
+      ),
     );
   }
 
-  Future<RemoteMineResult> _mineImmersion(ImmersionMinePayload payload) async {
+  @override
+  bool canUndoOverwrite(AnkiNoteHandle note) =>
+      MinedNoteOverwriteUndo.instance.canUndo(note);
+
+  @override
+  Future<RemoteOverwriteUndo> undoOverwrite(AnkiNoteHandle note) async {
+    final MinedNoteUndoReply reply = await MinedNoteOverwriteUndo.instance.undo(
+      repo: _miningRepository,
+      note: note,
+    );
+    return RemoteOverwriteUndo(
+      ok: reply.ok,
+      message: reply.message,
+      canUndo: canUndoOverwrite(note),
+    );
+  }
+
+  @override
+  Future<RemoteMineResult> mineImmersion(ImmersionMinePayload payload) =>
+      _withViewMiningZone(
+        () => _mineImmersion(payload, repo: _miningRepository),
+      );
+
+  /// 动图「只播一次」由引擎 IO 层经进程级读取器取偏好；按视图制卡时用 zone 值把视图里的
+  /// 那一项带下去（[kMiningAnimatedPlayOnceZoneKey]），不改进程级读取器。
+  Future<T> _withViewMiningZone<T>(Future<T> Function() body) {
+    final ProfileSettingsView? view = _view;
+    return view == null
+        ? body()
+        : runZoned(
+            body,
+            zoneValues: <Object, Object>{
+              kMiningAnimatedPlayOnceZoneKey: view.prefs.miningAnimatedPlayOnce,
+            },
+          );
+  }
+
+  Future<RemoteMineResult> _mineImmersion(
+    ImmersionMinePayload payload, {
+    required BaseAnkiRepository repo,
+    AnkiNoteHandle? updateNote,
+  }) async {
     final ImmersionMineAttempt attempt = await mineImmersionPayload(
       payload,
-      repo: _miningRepository,
+      repo: repo,
+      updateNote: updateNote,
       settings: immersionMiningMediaSettingsOf(
         _view?.prefs ?? _assembly._prefs,
       ),

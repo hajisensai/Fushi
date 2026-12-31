@@ -5,6 +5,9 @@
 //   dart fushi/tool/worktree_seed.dart hooks [--repo <worktree root>]
 //     Copy verified native-asset hook downloads (pdfium, sqlite3) from the
 //     machine cache / sibling worktrees (worktree_seed/hook_downloads.dart).
+//     With --fetch <package directory>, then download the ones the hooks of
+//     that package need and nothing had (worktree_seed/hook_fetch.dart):
+//     heavy.dart, before a test run that would wait for them without a limit.
 //
 //   dart fushi/tool/worktree_seed.dart kernel [--repo <root>] [--no-generate]
 //     Put the machine-wide third-party compile seed into
@@ -14,7 +17,8 @@
 //     store it for the next worktree; --no-generate only restores.
 //
 // Exit codes: 0 done (including "nothing to do", with the reason printed),
-// 1 seed generation failed or produced an unusable seed, 64 usage error.
+// 1 seed generation failed or produced an unusable seed, or a --fetch
+// download failed (which one and why printed), 64 usage error.
 
 import 'dart:io';
 
@@ -23,12 +27,14 @@ import 'package:path/path.dart' as p;
 import 'test_flow/step_processes.dart';
 
 import 'worktree_seed/hook_downloads.dart';
+import 'worktree_seed/hook_fetch.dart';
+import 'worktree_seed/hook_needs.dart';
 import 'worktree_seed/test_kernel_seed.dart';
 import 'worktree_seed/worktree_env.dart';
 
 const String _usage =
     'usage: dart fushi/tool/worktree_seed.dart hooks|kernel '
-    '[--repo <worktree root>] [--no-generate]';
+    '[--repo <worktree root>] [--fetch <package directory>] [--no-generate]';
 
 Future<void> main(List<String> args) async {
   if (args.isEmpty) {
@@ -38,10 +44,15 @@ Future<void> main(List<String> args) async {
   }
   final String command = args.first;
   String? repo;
+  String? fetchFor;
   bool generate = true;
   for (int i = 1; i < args.length; i++) {
     if (args[i] == '--repo' && i + 1 < args.length) {
       repo = args[++i];
+    } else if (args[i] == '--fetch' &&
+        command == 'hooks' &&
+        i + 1 < args.length) {
+      fetchFor = args[++i];
     } else if (args[i] == '--no-generate' && command == 'kernel') {
       generate = false;
     } else {
@@ -53,7 +64,8 @@ Future<void> main(List<String> args) async {
   final String root = repo ?? gitTopLevel(Directory.current.path);
   switch (command) {
     case 'hooks':
-      _runHooks(root);
+      final String? cacheRoot = _runHooks(root);
+      if (fetchFor != null) exitCode = await _fetch(root, fetchFor, cacheRoot);
     case 'kernel':
       exitCode = await _runKernel(root, generate: generate);
     default:
@@ -62,7 +74,34 @@ Future<void> main(List<String> args) async {
   }
 }
 
-void _runHooks(String root) {
+/// Downloads what [packageDir]'s hooks still lack. 0 = all there.
+Future<int> _fetch(String root, String packageDir, String? cacheRoot) async {
+  int code = 0;
+  for (final HookNeed need in missingHookDownloads(
+    root: root,
+    packageDir: packageDir,
+  )) {
+    stdout.writeln('hook downloads: fetching ${need.url}');
+    final String? failed = await fetchHookDownload(
+      need,
+      targetShared: hookSharedRoot(root),
+      cacheRoot: cacheRoot,
+    );
+    if (failed == null) continue;
+    code = 1;
+    stdout.writeln(
+      'hook downloads: ${need.url} failed: $failed. The build hook of '
+      '${need.rel.split('/').first} would wait for the same address without a '
+      'limit. Check the proxy (HTTPS_PROXY), or put the library at '
+      '${p.join(cacheRoot ?? hookSharedRoot(root), need.rel)} from a machine '
+      'that has it',
+    );
+  }
+  return code;
+}
+
+/// The machine cache it used.
+String? _runHooks(String root) {
   final String? cacheBase = seedCacheRoot(Platform.environment);
   final String? cacheRoot = cacheBase == null
       ? null
@@ -87,6 +126,7 @@ void _runHooks(String root) {
     'present, ${r.rejected.length} skipped, ${r.cached.length} stored in '
     '${cacheRoot ?? "(no machine cache)"}',
   );
+  return cacheRoot;
 }
 
 Future<int> _runKernel(String root, {required bool generate}) async {

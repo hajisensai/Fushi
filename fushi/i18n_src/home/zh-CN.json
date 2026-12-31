@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "继续新手引导",
   "home_panel_panorama_hint": "全部作品封面与制卡词汇组成的可操作 3D 星空",
   "home_panel_panorama_title": "媒体库全景",
+  "home_pending_cards_notice": "还没发到 Anki，点开查看或发送。",
   "home_profile_chip_tooltip": "默认配置：$name",
   "home_profile_menu_binding_note": "已绑定配置的作品仍使用各自的配置",
   "home_profile_menu_header": "默认配置（没有绑定时使用）",

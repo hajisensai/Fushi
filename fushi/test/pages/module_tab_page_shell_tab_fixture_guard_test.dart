@@ -81,8 +81,7 @@ bool _scopeSetsUp(FunctionBody scope, String tab) {
 
 /// [node] 是不是构造了 [widget]（`W(…)`、`W.named(…)`、`const W(…)`、`new W(…)`）。
 bool _constructs(AstNode node, String widget) => switch (node) {
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme == widget,
+  InstanceCreationExpression() => constructedNameOf(node).type == widget,
   MethodInvocation(realTarget: null, :final SimpleIdentifier methodName) =>
     methodName.name == widget,
   MethodInvocation(realTarget: SimpleIdentifier(:final String name)) =>

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1361 guards: three Netflix browser-extension fixes, asserted in BOTH
 /// extension mirrors (bundled assets/ + real source tools/). Byte-identity of
 /// these files is enforced separately by
@@ -142,7 +144,7 @@ void main() {
       // 生成时把剧名发进 mineClip（旧项回落到录制时现抓）。
       expect(
         content.contains(
-          'q.documentTitle || (typeof netflixDocumentTitle === \'function\' ? netflixDocumentTitle() : \'\')',
+          'q.documentTitle || (typeof fushiCardSourceTitle === \'function\' ? fushiCardSourceTitle() : \'\')',
         ),
         isTrue,
         reason:
@@ -151,7 +153,9 @@ void main() {
 
       final String background = File('$root/background.js').readAsStringSync();
       expect(
-        background.contains('msg.documentTitle'),
+        background.contains(
+          '...fushiMineSourceBody(msg, { sender: _sender, study: clipStudy })',
+        ),
         isTrue,
         reason: '$root background.js mineClip must forward documentTitle',
       );
@@ -169,7 +173,13 @@ Map<String, Object?> _manifestToggles(String root) {
   final int to = src.indexOf(end);
   expect(from, isNonNegative, reason: '$root settings-manifest.js: no BEGIN');
   expect(to, greaterThan(from), reason: '$root settings-manifest.js: no END');
-  final Object? decoded = jsonDecode(src.substring(from + begin.length, to));
+  final String payload = balancedBlockFrom(
+    src,
+    src.indexOf('{', from + begin.length),
+    lexicon: SourceLexicon.js,
+  );
+  expect(src.indexOf(payload, from) + payload.length, lessThanOrEqualTo(to));
+  final Object? decoded = jsonDecode(payload);
   return ((decoded! as Map<String, Object?>)['toggles']!
       as Map<String, Object?>);
 }

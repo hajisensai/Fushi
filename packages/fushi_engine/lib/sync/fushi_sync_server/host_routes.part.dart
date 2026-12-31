@@ -314,6 +314,12 @@ final class _HostFeatures {
         () => _m?.audiobookSubtitles.valueOrNull,
       );
 
+  late final InterconnectFeature<AudiobookPartialPackageHost>
+  audiobookPartialPackage = InterconnectFeature<AudiobookPartialPackageHost>(
+    kAudiobookPartialPackageCapability,
+    () => _m?.audiobookPartialPackage.valueOrNull,
+  );
+
   // 载荷带 API key 与连接凭据：必须 HTTPS + 已配对设备自己的 token，没有写方法。
   late final InterconnectFeature<InterconnectServiceConfigHost> serviceConfig =
       InterconnectFeature<InterconnectServiceConfigHost>(
@@ -610,10 +616,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
               InterconnectRequest r,
               InterconnectCaller? _,
               FutureOr<Uint8List?> Function(String, String) provider,
-            ) async => _handleDictionaryMedia(
+            ) => _lookupRoutes.dictionaryMedia(
               r.raw,
               provider,
               headOnly: r.upperMethod == 'HEAD',
+              allowAnyOrigin: true,
             ),
             methods: _kGetHead,
           ),
@@ -760,6 +767,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'libraryDictionaries',
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['dictionaries'], f.library),
+          _liveFeature(const <String>['dictionaryEditions'], f.library),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(
@@ -774,6 +782,10 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'libraryBooks',
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['books'], f.library),
+          // 单项端点认不透明标识（[LibraryItemAddress]）。老 host 无此字段 → client 不发。
+          _liveFeature(<String>[
+            HostCapability.opaqueItemAddress.wireKey,
+          ], f.library),
           // 能否收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。老 host 无此字段 → client 不推 PDF。
           _live(
             kLiveLibraryPdfBooksCapability,
@@ -843,7 +855,61 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       ),
       _HostModule(
         'libraryAudiobooks',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(const <String>[
+            kAudiobookPartialPackageCapability,
+          ], f.audiobookPartialPackage),
+        ],
         routes: <InterconnectRoute<Object?>>[
+          // 增量包（只传对方没有的文件）：可选功能，没装由表回 404，能力位读同一份声明。
+          _of(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookResourceCheckPath,
+            ),
+            f.audiobookPartialPackage,
+            (InterconnectRequest r, AudiobookPartialPackageHost host) =>
+                _handleAudiobookResourceCheck(r.raw, r.path, host),
+            methods: _kPost,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookResourceCheckPath,
+            ),
+          ),
+          _of(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialPreparePath,
+            ),
+            f.audiobookPartialPackage,
+            (InterconnectRequest r, AudiobookPartialPackageHost host) =>
+                _handleAudiobookPartialPrepare(r.raw, r.path, host),
+            methods: _kPost,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialPreparePath,
+            ),
+          ),
+          _of(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialDownloadPath,
+            ),
+            f.audiobookPartialPackage,
+            (InterconnectRequest r, AudiobookPartialPackageHost host) =>
+                _handleAudiobookPartialDownload(r.raw, r.path, host),
+            methods: _kGet,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialDownloadPath,
+            ),
+          ),
           _of(
             const InterconnectPath.subtree('/api/library/audiobooks'),
             f.library,
@@ -1696,6 +1762,8 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       'dictionaryMediaKey': kDictionaryMediaKeyScheme,
       // 扩展界面语言跟随 host（与 app FushiApiServer 的 `locale` 同一字段）。
       if (appearance != null) 'locale': appearance.appLocale,
+      // 这台 host 是什么（无头服务端回 `server`；app 当 host 时没接这个槽位，缺键）。
+      'hostKind': ?appearance?.hostKind,
     });
   }
 

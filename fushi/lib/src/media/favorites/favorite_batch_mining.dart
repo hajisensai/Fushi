@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -355,7 +356,7 @@ class _FavoriteBatchMiningPageState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         // 查词弹窗预览：结构恒定的尺寸动画外壳，结束后弹窗卸掉、外壳收起。
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: context.fushiMotion.spatialDefault.duration,
           curve: context.fushiMotion.spatialDefault.curve,
           alignment: Alignment.topCenter,
@@ -394,9 +395,9 @@ class _FavoriteBatchMiningPageState
                                 onRenderError: _onPopupRenderError,
                                 onTapOutside: null,
                                 onScrolledToBottom: null,
-                                onScrolledUnderChanged: null,
                                 forwardScrollToHost: false,
                                 onTopPullReleased: null,
+                                onSideSwipeReleased: null,
                                 onContentMetrics: null,
                               ),
                             ),

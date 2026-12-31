@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -69,15 +70,17 @@ void main() {
       withShortcutScope(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(
-              child: MangaChapterList(
-                entry: entry,
-                states: states,
-                newestFirst: newestFirst,
-                unreadOnly: unreadOnly,
-                currentChapterKey: currentChapterKey,
-                onChapterTap: onChapterTap ?? (OnlineMangaChapter _) {},
-              ),
+            body: CustomScrollView(
+              slivers: <Widget>[
+                MangaChapterList(
+                  entry: entry,
+                  states: states,
+                  newestFirst: newestFirst,
+                  unreadOnly: unreadOnly,
+                  currentChapterKey: currentChapterKey,
+                  onChapterTap: onChapterTap ?? (OnlineMangaChapter _) {},
+                ),
+              ],
             ),
           ),
         ),
@@ -119,9 +122,7 @@ void main() {
     ], reason: '「最早在前」必须真的翻转，而不是只改按钮文案');
   });
 
-  // 2026-10 M3E：行是 MediaDetailItemRow。已读 = 行尾 tertiary 对勾（key
-  // media-detail-item-completed）、读了一半 = 副标题「读到第 N 页」（知道总页数
-  // 时另有行内进度条）、未读两样都没有。
+  // 已读 = 行尾「看过」+ 整行降透明度、读了一半 = 「读到第 N 页」、未读两样都没有。
   testWidgets('已读 / 读了一半 / 未读三态可区分', (WidgetTester tester) async {
     await pumpList(
       tester,
@@ -132,20 +133,18 @@ void main() {
       },
     );
 
-    final Finder completed = find.byKey(
-      const ValueKey<String>('media-detail-item-completed'),
-    );
+    final Finder completed = find.text(t.online_work_read_manga);
     expect(completed, findsOneWidget, reason: 'readAt != null = 已读');
     expect(
       find.descendant(
         of: find.ancestor(
           of: find.text('Chapter 3'),
-          matching: find.byType(MediaDetailItemRow),
+          matching: find.byType(WorkItemRow),
         ),
         matching: completed,
       ),
       findsOneWidget,
-      reason: '对勾落在已读的那一行',
+      reason: '「看过」落在已读的那一行',
     );
     expect(
       find.textContaining(t.manga_series_read_progress_partial(page: '6')),
@@ -167,10 +166,7 @@ void main() {
       findsNothing,
       reason: '开了一下就退出不该显示成「读到第 1 页」，那是误导',
     );
-    expect(
-      find.byKey(const ValueKey<String>('media-detail-item-completed')),
-      findsNothing,
-    );
+    expect(find.text(t.online_work_read_manga), findsNothing);
   });
 
   testWidgets('当前章整行高亮', (WidgetTester tester) async {
@@ -180,42 +176,76 @@ void main() {
       currentChapterKey: '/c/2',
     );
     // 几百话的表里，一个 trailing 小图标扫不到；整行底色才是能一眼定位的信号。
-    final List<MediaDetailItemRow> rows = tester
-        .widgetList<MediaDetailItemRow>(find.byType(MediaDetailItemRow))
+    final List<WorkItemRow> rows = tester
+        .widgetList<WorkItemRow>(find.byType(WorkItemRow))
         .toList();
     expect(rows, hasLength(3));
-    expect(rows.where((MediaDetailItemRow row) => row.current), hasLength(1));
+    expect(rows.where((WorkItemRow row) => row.current), hasLength(1));
     expect(
-      rows.singleWhere((MediaDetailItemRow row) => row.current).title,
+      rows.singleWhere((WorkItemRow row) => row.current).title,
       'Chapter 2',
     );
   });
 
-  testWidgets('章节行带话数序号、分段排布且不被撑高', (WidgetTester tester) async {
+  testWidgets('章节行带话数序号、逐行平铺且不被撑高', (WidgetTester tester) async {
     await pumpList(tester, entry: entryWith(chapters));
-    final List<MediaDetailItemRow> rows = tester
-        .widgetList<MediaDetailItemRow>(find.byType(MediaDetailItemRow))
+    final List<WorkItemRow> rows = tester
+        .widgetList<WorkItemRow>(find.byType(WorkItemRow))
         .toList();
     expect(rows, hasLength(3));
-    expect(rows.map((MediaDetailItemRow row) => row.number), <String>[
+    expect(rows.map((WorkItemRow row) => row.number), <String>[
       '3',
       '2',
       '1',
     ], reason: '整数话不带小数点');
-    expect(
-      rows.map((MediaDetailItemRow row) => (row.index, row.count)),
-      <(int, int)>[(0, 3), (1, 3), (2, 3)],
-      reason: '分段列表靠 index / count 决定组首尾圆角',
+    final Rect first = tester.getRect(find.byWidget(rows.first));
+    final Rect second = tester.getRect(find.byWidget(rows[1]));
+    expect(second.top, first.bottom);
+    expect(first.height, lessThanOrEqualTo(72));
+  });
+
+  testWidgets('标题旁写总话数与看到第几话；没有当前章只写总数', (WidgetTester tester) async {
+    await pumpList(tester, entry: entryWith(chapters));
+    expect(find.text(t.online_work_count_manga(n: 3)), findsOneWidget);
+    await pumpList(
+      tester,
+      entry: entryWith(chapters).copyWith(currentChapterIndex: 1),
     );
-    final List<Element> elements = find
-        .byType(MediaDetailItemRow)
-        .evaluate()
-        .toList();
-    final Rect first = tester.getRect(find.byWidget(elements.first.widget));
-    final Rect second = tester.getRect(find.byWidget(elements[1].widget));
-    expect(second.top, greaterThanOrEqualTo(first.bottom));
-    // 标题 + 一行元信息的章节行不超过 M3E 三行列表项高（88）。
-    expect(first.height, lessThanOrEqualTo(88));
+    expect(
+      find.text(t.online_work_progress_manga(count: 3, at: '2')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('没下的章行尾有下载钮，点它只下那一章；已下载的没有', (WidgetTester tester) async {
+    final List<String> downloaded = <String>[];
+    await tester.pumpWidget(
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: <Widget>[
+                MangaChapterList(
+                  entry: entryWith(chapters),
+                  states: const <String, MangaChapterStateRow>{},
+                  newestFirst: true,
+                  unreadOnly: false,
+                  downloadedChapterKeys: const <String>{'/c/3'},
+                  onDownload: (OnlineMangaChapter c) => downloaded.add(c.key),
+                  onChapterTap: (OnlineMangaChapter _) {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Finder button(String key) =>
+        find.byKey(ValueKey<String>('manga_chapter_download_button_$key'));
+    expect(button('/c/3'), findsNothing);
+    await tester.tap(button('/c/2'));
+    expect(downloaded, <String>['/c/2']);
   });
 
   testWidgets('只看未读会滤掉已读的章', (WidgetTester tester) async {
@@ -278,20 +308,22 @@ void main() {
         withShortcutScope(
           MaterialApp(
             home: Scaffold(
-              body: SingleChildScrollView(
-                child: MangaChapterList(
-                  entry: entryWith(const <OnlineMangaChapter>[middle]),
-                  states: const <String, MangaChapterStateRow>{},
-                  newestFirst: true,
-                  unreadOnly: false,
-                  onChapterTap: (OnlineMangaChapter _) {},
-                  downloadedChapterKeys: downloaded
-                      ? <String>{middle.key}
-                      : const <String>{},
-                  onDownload: (OnlineMangaChapter _) {},
-                  onRevealDownload: (OnlineMangaChapter chapter) =>
-                      revealed.add(chapter.key),
-                ),
+              body: CustomScrollView(
+                slivers: <Widget>[
+                  MangaChapterList(
+                    entry: entryWith(const <OnlineMangaChapter>[middle]),
+                    states: const <String, MangaChapterStateRow>{},
+                    newestFirst: true,
+                    unreadOnly: false,
+                    onChapterTap: (OnlineMangaChapter _) {},
+                    downloadedChapterKeys: downloaded
+                        ? <String>{middle.key}
+                        : const <String>{},
+                    onDownload: (OnlineMangaChapter _) {},
+                    onRevealDownload: (OnlineMangaChapter chapter) =>
+                        revealed.add(chapter.key),
+                  ),
+                ],
               ),
             ),
           ),
@@ -324,18 +356,20 @@ void main() {
       withShortcutScope(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(
-              child: MangaChapterList(
-                entry: entryWith(chapters),
-                states: <String, MangaChapterStateRow>{
-                  '/c/3': _state(chapterKey: '/c/3', readAt: 1),
-                },
-                newestFirst: true,
-                unreadOnly: false,
-                downloadedChapterKeys: const <String>{'/c/2'},
-                ocrCompletedChapterKeys: const <String>{'/c/2'},
-                onChapterTap: (OnlineMangaChapter _) {},
-              ),
+            body: CustomScrollView(
+              slivers: <Widget>[
+                MangaChapterList(
+                  entry: entryWith(chapters),
+                  states: <String, MangaChapterStateRow>{
+                    '/c/3': _state(chapterKey: '/c/3', readAt: 1),
+                  },
+                  newestFirst: true,
+                  unreadOnly: false,
+                  downloadedChapterKeys: const <String>{'/c/2'},
+                  ocrCompletedChapterKeys: const <String>{'/c/2'},
+                  onChapterTap: (OnlineMangaChapter _) {},
+                ),
+              ],
             ),
           ),
         ),
@@ -348,24 +382,22 @@ void main() {
           find.descendant(
             of: find.ancestor(
               of: find.text(title),
-              matching: find.byType(MediaDetailItemRow),
+              matching: find.byType(WorkItemRow),
             ),
-            matching: find.byKey(
-              const ValueKey<String>('media-detail-item-content'),
-            ),
+            matching: find.byKey(const ValueKey<String>('work-item-content')),
           ),
         )
         .opacity;
     expect(contentOpacity('Chapter 3'), kMediaDetailCompletedOpacity);
     expect(contentOpacity('Chapter 2'), 1.0);
 
-    expect(_statusTooltip(t.manga_chapter_status_read), findsOneWidget);
+    expect(find.text(t.online_work_read_manga), findsOneWidget);
     expect(_statusTooltip(t.media_detail_status_downloaded), findsOneWidget);
     expect(_statusTooltip(t.manga_chapter_status_ocr_done), findsOneWidget);
     // 读屏名称：每枚状态图标都有显式语义标签（不只靠 tooltip）。可点的行会把子节点
     // 语义并进行节点，所以按「行节点的标签里含这一句」找。
     for (final String label in <String>[
-      t.manga_chapter_status_read,
+      t.online_work_read_manga,
       t.media_detail_status_downloaded,
       t.manga_chapter_status_ocr_done,
     ]) {
@@ -381,7 +413,7 @@ void main() {
     final FushiIcon downloaded = tester.widget<FushiIcon>(
       find.byKey(const ValueKey<String>('media-detail-item-downloaded')),
     );
-    expect(downloaded.color, cs.onSurfaceVariant, reason: '已下载是中性状态，不与已读对勾同色');
+    expect(downloaded.color, cs.onSurfaceVariant, reason: '已下载是中性状态，不用强调色');
     expect(downloaded.color, isNot(cs.primary));
   });
 
@@ -390,17 +422,19 @@ void main() {
       withShortcutScope(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(
-              child: MangaChapterList(
-                entry: entryWith(chapters),
-                states: const <String, MangaChapterStateRow>{},
-                newestFirst: true,
-                unreadOnly: false,
-                downloadedChapterKeys: const <String>{'/c/2'},
-                ocrCompletedChapterKeys: const <String>{'/c/2'},
-                ocrRunningChapterKey: '/c/2',
-                onChapterTap: (OnlineMangaChapter _) {},
-              ),
+            body: CustomScrollView(
+              slivers: <Widget>[
+                MangaChapterList(
+                  entry: entryWith(chapters),
+                  states: const <String, MangaChapterStateRow>{},
+                  newestFirst: true,
+                  unreadOnly: false,
+                  downloadedChapterKeys: const <String>{'/c/2'},
+                  ocrCompletedChapterKeys: const <String>{'/c/2'},
+                  ocrRunningChapterKey: '/c/2',
+                  onChapterTap: (OnlineMangaChapter _) {},
+                ),
+              ],
             ),
           ),
         ),
@@ -420,18 +454,20 @@ void main() {
         withShortcutScope(
           MaterialApp(
             home: Scaffold(
-              body: SingleChildScrollView(
-                child: MangaChapterList(
-                  entry: entryWith(chapters),
-                  states: const <String, MangaChapterStateRow>{},
-                  newestFirst: true,
-                  unreadOnly: false,
-                  selectedChapterKeys: selected,
-                  onChapterSelectGesture: (OnlineMangaChapter c) =>
-                      gestures.add(c.key),
-                  onToggleRead: (OnlineMangaChapter _) {},
-                  onChapterTap: (OnlineMangaChapter _) {},
-                ),
+              body: CustomScrollView(
+                slivers: <Widget>[
+                  MangaChapterList(
+                    entry: entryWith(chapters),
+                    states: const <String, MangaChapterStateRow>{},
+                    newestFirst: true,
+                    unreadOnly: false,
+                    selectedChapterKeys: selected,
+                    onChapterSelectGesture: (OnlineMangaChapter c) =>
+                        gestures.add(c.key),
+                    onToggleRead: (OnlineMangaChapter _) {},
+                    onChapterTap: (OnlineMangaChapter _) {},
+                  ),
+                ],
               ),
             ),
           ),
@@ -451,12 +487,11 @@ void main() {
 
     await pump(selected: const <String>{'/c/2'});
     expect(find.byType(FushiOverflowMenu<String>), findsNothing);
-    final Iterable<MediaDetailItemRow> rows = tester
-        .widgetList<MediaDetailItemRow>(find.byType(MediaDetailItemRow));
+    final Iterable<WorkItemRow> rows = tester.widgetList<WorkItemRow>(
+      find.byType(WorkItemRow),
+    );
     expect(
-      <String, bool?>{
-        for (final MediaDetailItemRow r in rows) r.title: r.selected,
-      },
+      <String, bool?>{for (final WorkItemRow r in rows) r.title: r.selected},
       <String, bool?>{
         'Chapter 3': false,
         'Chapter 2': true,

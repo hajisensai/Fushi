@@ -1107,6 +1107,14 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     count: 1,
     why: '手势演示只在 animate && fushiMotionEnabled 时播放',
   ),
+  'lib/src/utils/components/fushi_busy_swap.dart': (
+    count: 1,
+    why: '转圈只在 fushiMotionEnabled 时 repeat，否则 stop',
+  ),
+  'lib/src/utils/components/fushi_undo_snack_bar.dart': (
+    count: 1,
+    why: '撤销剩余时间，不是动效：减弱动态效果下照样按原时长走',
+  ),
   'lib/src/utils/adaptive/fushi_page_backdrop.dart': (
     count: 2,
     why:
@@ -1256,7 +1264,6 @@ const Map<String, int> _curveBudget = <String, int>{
   'lib/src/media/video/video_apple_chrome.dart': 1,
   'lib/src/media/video/video_subtitle_overlay.dart': 1,
   'lib/src/pages/implementations/reader_fushi_page.dart': 1,
-  'lib/src/pages/implementations/updates_dashboard_banner.dart': 1,
   'lib/src/reader/reader_desktop_chrome.dart': 1,
   'lib/src/settings/settings_search.dart': 1,
   'lib/src/startup/startup_splash_mark.dart': 1,
@@ -1299,9 +1306,10 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
   'lib/src/utils/components/fushi_bottom_action_bar.dart': 1,
   'lib/src/utils/components/fushi_design_tokens.dart': 1,
-  // 自 fushi_material_components.dart 拆出（#5577），两文件合计不变（4 + 1 = 5）。
+  // 自 fushi_material_components.dart 拆出（#5577），拆出前后合计不变（1 + 3 + 1 = 5）。
   'lib/src/utils/components/fushi_chips_and_badge.dart': 1,
-  'lib/src/utils/components/fushi_material_components.dart': 4,
+  'lib/src/utils/components/fushi_dialogs_and_sheets.dart': 3,
+  'lib/src/utils/components/fushi_material_components.dart': 1,
   'lib/src/utils/components/fushi_placeholder_message.dart': 1,
   'lib/src/utils/components/fushi_tag.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_bars.dart': 1,

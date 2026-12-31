@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_core/entity_write_gate.dart';
@@ -37,16 +38,22 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
+import 'package:fushi_engine/media/video/library/release_file_roles.dart'
+    show releasePathSegments;
 import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show expandDownloadSelectionToWholeDiscs;
 import 'package:fushi_engine/media/video/download/due_work_round.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
+import 'package:fushi_engine/media/video/download/video_library_presence.dart'
+    show VideoLibraryPresence, resolveVideoLibraryPresence;
+import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
 import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
@@ -2721,7 +2728,8 @@ class VideoDownloadPipelineService
   /// 看不到这次的变化，所以运行期间的唤醒不能丢：本轮结束后补一轮（BUG-6824）。
   void wake() {
     if (_disposed || _stopped) return;
-    unawaited(_drainRunner.trigger());
+    // 后台任务，不继承唤醒它的那次调用（外部 AI 加了一条下载也会唤醒）。
+    unawaited(AiCallContext.detached(_drainRunner.trigger));
   }
 
   /// 定时轮询只负责「空闲时看一眼有没有到期的」，不带来新工作：正在跑就跳过，

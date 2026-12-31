@@ -5,6 +5,8 @@ import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/highlight_style_page.dart';
@@ -13,7 +15,10 @@ import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart'
-    show kDefaultAutoHideChromeMillis;
+    show
+        kDefaultAutoHideChromeMillis,
+        readerBarsFloatOverText,
+        readerToolbarsFloating;
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
@@ -25,6 +30,7 @@ import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/reader/reader_vertical_quote_font.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -42,6 +48,10 @@ import 'package:material_ui/material_ui.dart';
 
 bool _isVertical(SettingsContext c) =>
     c.readerSource.readerWritingMode.startsWith('vertical');
+
+/// 「直角引号」只在会真的注入引号字体的平台显示（见 [ReaderVerticalQuoteFont.supported]）。
+bool _cornerQuotesApply(SettingsContext c) =>
+    _isVertical(c) && ReaderVerticalQuoteFont.supported();
 
 /// 「竖排比例字距」只在会真的下发 vpal 的平台显示（Linux 上不发，见 [VerticalGlyphFeatures]）。
 bool _vpalApplies(SettingsContext c) =>
@@ -1157,6 +1167,16 @@ SettingsSection _readingMarginsSection() => SettingsSection(
   ],
 );
 
+/// 阅读器工具栏样式（悬浮 / 贴边）。
+String _readerToolbarStyle(SettingsContext c) =>
+    c.ref.read(preferencesRepositoryProvider).readerToolbarStyle;
+
+/// 控制栏浮在正文上（[readerBarsFloatOverText]）时才起作用的行的显隐判据。
+bool _readerBarsFloatOverText(SettingsContext c) => readerBarsFloatOverText(
+  toolbarStyle: _readerToolbarStyle(c),
+  floatOverText: c.readerSource.tapEmptyToHideChrome,
+);
+
 // 工具栏：样式、显隐行为与按钮布局；「恢复默认」动作行紧跟布局编辑器。
 SettingsSection _readingToolbarSection() => SettingsSection(
   id: 'reading.section.toolbar',
@@ -1187,7 +1207,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
           icon: FushiIcons.webAsset,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.prefsRepo.readerToolbarStyle,
+      selected: _readerToolbarStyle,
       onChanged: (SettingsContext c, String value) async {
         await c.appModel.prefsRepo.setReaderToolbarStyle(value);
         notifyReaderChromeReanchored(c);
@@ -1205,6 +1225,10 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       subtitle: t.settings_reading_floating_chrome_hint,
       icon: FushiIcons.fullscreen,
       defaultValue: true,
+      // 贴边栏恒占位置（[readerBarsFloatOverText]），这一行只对悬浮样式有意义。
+      visibleParentId: 'reading_controls.toolbar_style',
+      visible: (SettingsContext c) =>
+          readerToolbarsFloating(_readerToolbarStyle(c)),
       reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 18),
       value: (SettingsContext settingsContext) =>
           settingsContext.readerSource.tapEmptyToHideChrome,
@@ -1228,7 +1252,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       divisions: 9,
       defaultValue: kDefaultAutoHideChromeMillis / 1000.0,
       visibleParentId: 'reading_controls.tap_empty_hide_chrome',
-      visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
+      visible: _readerBarsFloatOverText,
       // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
       // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
       commitOnRelease: true,
@@ -1250,7 +1274,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       icon: FushiIcons.pin,
       defaultValue: true,
       visibleParentId: 'reading_controls.tap_empty_hide_chrome',
-      visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
+      visible: _readerBarsFloatOverText,
       reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 29),
       value: (SettingsContext c) => c.readerSource.statusFooterPersistent,
       onChanged: (SettingsContext c, bool value) {
@@ -1411,6 +1435,20 @@ SettingsSection _readingAdvancedTypographySection() => SettingsSection(
       onChanged: (SettingsContext c, bool value) async {
         await c.readerSource.setReaderPrioritizeReaderStyles(value);
         notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.vert_corner_quotes',
+      title: t.reader_vert_corner_quotes,
+      subtitle: t.settings_reading_vert_corner_quotes_hint,
+      icon: FushiIcons.textVertical,
+      defaultValue: true,
+      visible: _cornerQuotesApply,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 35),
+      value: (SettingsContext c) => c.readerSource.readerVerticalCornerQuotes,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.setReaderVerticalCornerQuotes(value);
+        notifyReaderSettingsChanged(c);
       },
     ),
     SettingsSwitchItem(
@@ -1961,7 +1999,7 @@ Widget buildReaderControlLayoutEditor(SettingsContext context) {
           }
           notifyReaderChromeReanchored(context);
         },
-        floating: context.appModel.prefsRepo.readerToolbarStyle != 'docked',
+        floating: readerToolbarsFloating(_readerToolbarStyle(context)),
         isTouchControls: !isDesktopPlatform,
       ),
     ],

@@ -981,4 +981,64 @@ void main() {
     final img.Pixel probe = rgbOut.getPixel(11, 3);
     expect(<num>[probe.r, probe.g, probe.b], <num>[55, 27, 77]);
   });
+
+  // 反馈 KeGIyJaGBm：JPEG XL 页（无损、有损、带透明、动画、坏文件）。夹具与原生解码测试共用。
+  File jxlFixture(String name) => File(
+    p.join('..', 'native', 'fushi_compute', 'testdata', 'jxl', '$name.jxl'),
+  );
+
+  test('JPEG XL pages are transcoded to PNG on import', () async {
+    final Directory source = Directory(p.join(srcRoot.path, 'jxl'))
+      ..createSync(recursive: true);
+    const Map<String, ({int width, int height, int channels})> fixtures =
+        <String, ({int width, int height, int channels})>{
+          'gray_lossless': (width: 37, height: 53, channels: 1),
+          'rgb_lossy_container': (width: 96, height: 64, channels: 3),
+          'rgba_lossless': (width: 20, height: 10, channels: 4),
+          'animation': (width: 16, height: 16, channels: 3),
+        };
+    for (final String name in fixtures.keys) {
+      jxlFixture(name).copySync(p.join(source.path, '$name.jxl'));
+    }
+    final String bookKey = await MangaImporter.importFromImageFolder(
+      db: db,
+      imageDirPath: source.path,
+      title: 'JXL Scan',
+    );
+    final EpubBookRow row = (await db.getEpubBook(bookKey))!;
+    final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
+    final List<Map<Object?, Object?>> pages =
+        (_readMangaJson(dir)['pages']! as List<Object?>)
+            .cast<Map<Object?, Object?>>();
+    expect(pages, hasLength(fixtures.length));
+    for (final Map<Object?, Object?> page in pages) {
+      final String url = page['url']! as String;
+      expect(p.extension(url), '.png');
+      final ({int width, int height, int channels}) want =
+          fixtures[p.basenameWithoutExtension(url)]!;
+      final img.Image out = img.decodePng(
+        MangaStorage.destFile(dir, url).readAsBytesSync(),
+      )!;
+      expect((out.width, out.height), (want.width, want.height));
+      expect(out.numChannels, want.channels, reason: url);
+      expect(page['img_width'] ?? page['width'], want.width);
+    }
+  });
+
+  test('a damaged JPEG XL page fails the import instead of a blank page', () {
+    final Directory source = Directory(p.join(srcRoot.path, 'jxl_bad'))
+      ..createSync(recursive: true);
+    final Uint8List bytes = jxlFixture('gray_lossless').readAsBytesSync();
+    File(
+      p.join(source.path, '1.jxl'),
+    ).writeAsBytesSync(Uint8List.sublistView(bytes, 0, bytes.length ~/ 2));
+    return expectLater(
+      MangaImporter.importFromImageFolder(
+        db: db,
+        imageDirPath: source.path,
+        title: 'Bad JXL',
+      ),
+      throwsA(isA<MangaImportException>()),
+    );
+  });
 }

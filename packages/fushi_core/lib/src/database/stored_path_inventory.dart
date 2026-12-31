@@ -8,7 +8,7 @@
 /// **每一列文本**都必须在这里有一条声明（结构守卫 `stored_path_inventory_guard_test.dart`
 /// 遍历 `allTables` 的全部文本列，不按列名筛）：
 ///
-/// - [kStoredPathColumns]：承载文件引用的列，带值的形态（[PathValueShape]）与空串的处置
+/// - [storedPathColumnsAt]：承载文件引用的列，带值的形态（[PathValueShape]）与空串的处置
 ///   （[EmptyStoredPath]）。整值是路径的列（[StoredPathColumn.typed]）的 Dart 类型是
 ///   `StoredPath`（`StoredPathConverter` / `OptionalStoredPathConverter`），绝对路径字符串
 ///   在类型上写不进去；编码 / JSON 列的路径元素是 `StoredPath` 文本，由形态在读写边界换算。
@@ -48,7 +48,13 @@ final class StoredPathColumn {
     this.unique,
     this.rowFilter,
     this.ledger,
+    this.sinceSchema = 183,
   });
+
+  /// 哪个 schema 版本起库里才有这一列（清单从 v183 启用）。[storedPathColumnsAt] 按它筛，
+  /// 更早的台阶拿不到这一列；漏标的由 `stored_path_inventory_guard_test.dart` 从 v182 逐版
+  /// 升级判红。
+  final int sinceSchema;
 
   /// 从库实例取这一列（按生成的列键控）。
   final GeneratedColumn<Object> Function(FushiDatabase db) of;
@@ -148,9 +154,18 @@ ManagedLedgerSpec _ledger(
   releaseOnChange: releaseOnChange,
 );
 
-/// 全部路径列（按表定义文件出现顺序）。
+/// 结构停在 [schemaVersion] 的库里有的路径列（按表定义文件出现顺序）。
+///
+/// 清单的**唯一入口**，没有不带版本的整份：迁移台阶传自己的版本号——那时后面台阶的表和列还
+/// 没建，访问就是 `no such table`，升级中断、库打不开；开好的库传 [kFushiDbSchemaVersion]。
+List<StoredPathColumn> storedPathColumnsAt(int schemaVersion) =>
+    <StoredPathColumn>[
+      for (final StoredPathColumn column in _storedPathColumns)
+        if (column.sinceSchema <= schemaVersion) column,
+    ];
+
 final List<StoredPathColumn>
-kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
+_storedPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
   // ── 有声书 / 字幕书 ──
   StoredPathColumn(
     (FushiDatabase db) => db.audiobooks.audioRoot,
@@ -403,6 +418,17 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     _bare,
     empty: EmptyStoredPath.toNull,
   ),
+  // ── 按目录指定的季号 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoDirectorySeasons.directoryPath,
+    _bare,
+    sinceSchema: 193,
+    empty: EmptyStoredPath.deleteRow,
+    unique: const UniquePathKey(
+      keepOrder: 'updated_at DESC, rowid DESC',
+      reason: '用户给同一个目录指定的季号：留最近一次的选择。',
+    ),
+  ),
   // ── 最近打开 ──
   StoredPathColumn(
     (FushiDatabase db) => db.mediaOpenHistory.snapshotJson,
@@ -490,7 +516,7 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
 const String _kPlain = '标识 / 键、名称、枚举、正文、URL、远端 id 或元数据文本，不指向本机文件。';
 
 /// 不承载文件引用的文本列（按表名排序；结构守卫要求全部文本列都在这里或
-/// [kStoredPathColumns] 里，且这里列出的列都真实存在）。
+/// [storedPathColumnsAt] 里，且这里列出的列都真实存在）。
 const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
   NotStoredPathText('activity_events', <String>[
     'event_type',

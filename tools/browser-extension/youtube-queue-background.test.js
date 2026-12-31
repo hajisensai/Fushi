@@ -34,6 +34,7 @@ function permissive() {
 function loadBackground(queue, respond) {
   const store = { fushiQueue: queue };
   const posts = [];
+  const urls = [];
   const toasts = [];
   const broadcasts = [];
   const tabUpdates = [];
@@ -82,10 +83,11 @@ function loadBackground(queue, respond) {
     chrome: chromeMock, console,
     fetch: async (url, init) => {
       const body = init && init.body ? JSON.parse(init.body) : null;
-      if (!String(url).endsWith('/api/mine')) {
+      if (!/\/api\/(mine|anki\/overwrite)$/.test(String(url))) {
         return { ok: true, status: 200, json: async () => ({}) };
       }
       posts.push(body);
+      urls.push(new URL(String(url)).pathname);
       if (typeof releaseFetch === 'function' || posts.length === holdAt) {
         await new Promise((r) => { releaseFetch = r; });
       }
@@ -102,10 +104,13 @@ function loadBackground(queue, respond) {
   };
   sandbox.self = sandbox;
   vm.createContext(sandbox);
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'mine-outcome.js'), 'utf8'), sandbox, { filename: 'mine-outcome.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'), sandbox, { filename: 'background.js' });
   return {
-    store, posts, toasts, broadcasts, tabUpdates, sandbox,
+    store, posts, urls, toasts, broadcasts, tabUpdates, sandbox,
     holdFetch() { releaseFetch = () => {}; },
     holdNth(n) { holdAt = n; },
     failWrites(message) { writeError = message; },
@@ -141,6 +146,19 @@ test('generates YouTube cards from a non-YouTube tab and keeps only failures + N
   assert.ok(last.msg.text.includes('gen_done_processed'), last.msg.text);
   assert.ok(last.msg.text.includes('YouTube 视频流解析失败'), '失败原因要随结果给出：' + last.msg.text);
   assert.strictEqual(last.msg.sticky, false);
+});
+
+test('队列项带 overwriteNote：生成时写进那张已有的卡，不新建', async () => {
+  const note = { noteId: 77, noteCollection: 'c' };
+  const bg = loadBackground([yt('a', 'vidA', { overwriteNote: note }), yt('b', 'vidB')], () => ({ result: 'success' }));
+  bg.send({ type: 'fushiIconAction', tab: { id: 7, url: 'https://example.com/' } });
+  await flush();
+  assert.deepStrictEqual(bg.urls, ['/api/anki/overwrite', '/api/mine']);
+  assert.strictEqual(bg.posts[0].noteId, 77);
+  assert.strictEqual(bg.posts[0].noteCollection, 'c');
+  assert.strictEqual(bg.posts[0].youtubeVideoId, 'vidA');
+  assert.strictEqual('noteId' in bg.posts[1], false);
+  assert.deepStrictEqual(bg.store.fushiQueue, []);
 });
 
 test('Netflix tab with only YouTube items still generates YouTube (no wrong-site dead end)', async () => {

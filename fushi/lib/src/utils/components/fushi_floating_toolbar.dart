@@ -39,6 +39,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart'
+    show FushiMenuPressHold;
+import 'package:fushi/src/utils/components/glass/fushi_menu_placement.dart';
 import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -116,7 +119,8 @@ class FushiToolbarItem {
     this.onLongPress,
     this.emphasized = false,
     this.busy = false,
-  });
+    this.opensMenu = false,
+  }) : assert(!opensMenu || onLongPress == null, '按住已经用来打开菜单 / 面板，不能再有另一个长按动作');
 
   final IconData icon;
 
@@ -141,6 +145,11 @@ class FushiToolbarItem {
   /// 进行中：纯图标按钮的图标位换成 Expressive 加载指示（形变多边形转圈），
   /// 按钮照常可点（漫画阅读器「整卷识别」进行中再点 = 取消）。
   final bool busy;
+
+  /// 点按打开一张菜单 / 锚定面板。触摸按住同样打开，不等抬手、不弹名称提示
+  /// （[FushiMenuPressHold]，与 `FushiIconButton.opensMenu` 同义）。收进「⋯」后它是
+  /// 菜单里的一项，选中才打开，「⋯」自己已经按住即开。
+  final bool opensMenu;
 }
 
 /// 顶栏 / 悬浮条 leading 里的**返回键**：全应用唯一的构造处。
@@ -347,8 +356,9 @@ class FushiFloatingPill extends StatelessWidget {
 
   // 浮动胶囊统一按 [kFushiFloatingCapsuleScale] 缩（外层已缩过时不叠加）。
   @override
-  Widget build(BuildContext context) =>
-      FushiCapsuleScale(child: _buildCapsule(context));
+  Widget build(BuildContext context) => FushiCapsuleScale(
+    child: FushiMenuClearance(child: _buildCapsule(context)),
+  );
 
   Widget _buildCapsule(BuildContext context) {
     if (FushiBareToolbarScope.of(context)) {
@@ -383,7 +393,7 @@ class FushiFloatingPill extends StatelessWidget {
         ),
       );
     }
-    // 只有一枚弹菜单的按钮时，菜单从整枚胶囊变形展开（Apple 分支由
+    // 只有一枚弹菜单的按钮时，菜单让开整枚胶囊（Apple 分支由
     // [FushiAppleFloatingSurface] 自带）。
     return FushiMenuTriggerHost(
       child: DecoratedBox(
@@ -672,9 +682,13 @@ class FushiToolbarButton extends StatelessWidget {
             onInvoke: contextMenuInvoker(longPress),
             child: GestureDetector(onLongPress: longPress, child: shown),
           );
+    // 纯图标 / 带标签 / 横排胶囊 / 宿主自带外观四种形态同一处接。
+    final Widget held = item.opensMenu
+        ? FushiMenuPressHold(onOpen: item.onPressed, child: withLongPress)
+        : withLongPress;
     final Widget slotted = FushiHoverMarkSlot(
       enabled: item.onPressed != null,
-      child: withLongPress,
+      child: held,
     );
     if (item.semanticsId == null) return slotted;
     return Semantics(identifier: item.semanticsId, child: slotted);
@@ -908,8 +922,9 @@ class FushiFloatingToolbar extends StatelessWidget {
 
   // 浮动胶囊统一按 [kFushiFloatingCapsuleScale] 缩（外层已缩过时不叠加）。
   @override
-  Widget build(BuildContext context) =>
-      FushiCapsuleScale(child: _buildCapsule(context));
+  Widget build(BuildContext context) => FushiCapsuleScale(
+    child: FushiMenuClearance(child: _buildCapsule(context)),
+  );
 
   Widget _buildCapsule(BuildContext context) {
     final ({
@@ -2376,8 +2391,9 @@ class _FushiToolbarFabState extends State<FushiToolbarFab>
 
   // 浮动胶囊统一按 [kFushiFloatingCapsuleScale] 缩（外层已缩过时不叠加）。
   @override
-  Widget build(BuildContext context) =>
-      FushiCapsuleScale(child: _buildCapsule(context));
+  Widget build(BuildContext context) => FushiCapsuleScale(
+    child: FushiMenuClearance(child: _buildCapsule(context)),
+  );
 
   Widget _buildCapsule(BuildContext context) {
     final bool glass = isGlassDesign(context);

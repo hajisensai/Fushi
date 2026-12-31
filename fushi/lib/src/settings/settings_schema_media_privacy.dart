@@ -183,6 +183,7 @@ Future<void> _clearArchivePasswords(SettingsContext settingsContext) async {
     message: t.archive_password_clear_confirm_body,
     icon: FushiIcons.key,
     destructive: true,
+    nearTrigger: true,
   );
   if (!confirmed) return;
   final ({int cleared, List<String> kept}) result;

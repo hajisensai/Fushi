@@ -10,6 +10,12 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 class _Repo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? context;
   bool mediaExistedDuringImport = false;
   List<String> subdirectoriesDuringImport = const <String>[];

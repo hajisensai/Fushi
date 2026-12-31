@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// 漫画页触屏长按页图 → `onMangaPageLongPress`（Dart 弹全局图片动作面板）。
 ///
 /// 跑的是生成文档里**真实的**长按状态机与 pointerdown / pointermove /
@@ -36,22 +38,19 @@ void main() {
         enableMouseTextSelection: enableMouseTextSelection,
       );
 
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
   String harness(String body, {bool enableMouseTextSelection = false}) {
-    final String gestures = section(
+    final String gestures = MangaScript(
       buildDocument(enableMouseTextSelection: enableMouseTextSelection),
-      '  var LONG_PRESS_MS',
-      "  document.addEventListener('contextmenu'",
-    );
+    ).statements('LONG_PRESS_MS', "document.addEventListener('pointercancel'");
+    final String pinchSteps = MangaScript(
+      buildDocument(enableMouseTextSelection: enableMouseTextSelection),
+    ).statements('_beginPinch', '_releasePinchFinger');
     return '''
 const assert=require('node:assert/strict');
+var IS_WEBTOON=false, tapBrakesScroll=false, nativePanOwned=false, touchHeld=0;
+var lastStripScrollAt=-Infinity;
+function _nativeTouchScroll(){ return false; }
+function _isTwoFingerTap(){ return false; }
 var ZOOM=1, ZOOM_SENS=1, has=false, panDrag=null, touchPts={}, pinch=null;
 var pinchGuard=false, rightDrag=null, dblArmed=false;
 const listeners={};
@@ -104,6 +103,7 @@ function _end(x,y){ ends.push([x,y]); }
 function _cancelPendingTap(){}
 function _snapPinchZoom(){} function _zoomAbout(){}
 function _startFlick(){} function _releaseVelocity(){ return 0; }
+$pinchSteps
 $gestures
 function ev(type,o){ listeners[type](Object.assign({
   pointerType:'touch', pointerId:1, isPrimary:true, button:0,

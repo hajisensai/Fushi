@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/media/download_tasks/download_execution_host_pref.dart';
 import 'package:clipboard/clipboard.dart';
 import 'package:file_picker/file_picker.dart';
@@ -288,9 +289,30 @@ SettingsDestination buildSyncBackupDestination() {
             value: (SettingsContext ctx) => _syncSettings(ctx).syncStats,
             onChanged: (SettingsContext ctx, bool value) async {
               _syncSettings(ctx).syncStats = value;
+              final SyncRepository repo = SyncRepository(ctx.appModel.database);
+              await repo.setSyncStatsEnabled(value);
+              // 没单独设过的收藏夹开关跟着变，界面上要看得出来。
+              _syncSettings(ctx).syncFavorites = await repo
+                  .isSyncFavoritesEnabled();
+              ctx.refresh();
+            },
+          ),
+          // 云备份通道的收藏夹（BUG-2421）：没单独设过时跟着上面的「同步统计」。互联通道
+          // 另有自己的开关（interconnect.share_favorites），所以只在云通道会跑时显示。
+          SettingsSwitchItem(
+            id: 'sync.favorites',
+            title: t.sync_favorites,
+            subtitle: t.interconnect_share_favorites_hint,
+            icon: FushiIcons.star,
+            visible: (SettingsContext ctx) =>
+                _cloudSyncOn(ctx) &&
+                _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
+            value: (SettingsContext ctx) => _syncSettings(ctx).syncFavorites,
+            onChanged: (SettingsContext ctx, bool value) async {
+              _syncSettings(ctx).syncFavorites = value;
               await SyncRepository(
                 ctx.appModel.database,
-              ).setSyncStatsEnabled(value);
+              ).setSyncFavoritesEnabled(value);
             },
           ),
           // 设备级「同步设置」（反馈 AWp-0BtDDv，默认关）：可移植的偏好设置随云备份与
@@ -645,7 +667,7 @@ SettingsDestination buildSyncBackupDestination() {
               ).setBackupMergeSettingsEnabled(value);
             },
           ),
-          // 第三方阅读器的备份：Hoshi Reader（iOS / Android）的 `.hoshi` 书库备份、
+          // 第三方阅读器的备份：Hoshi Reader（iOS / Android）的书库备份、
           // ッツ Ebook Reader 的导出 zip / `ttu-reader-data` 文件夹。书 + 阅读位置 +
           // 统计。五端都给——备份文件本身跨端通用。id 沿用 `sync.hoshi_import`
           // （CLI 已公开的名字，改名会让脚本失效）。
@@ -661,7 +683,7 @@ SettingsDestination buildSyncBackupDestination() {
               params: const <SettingsCliParam>[
                 SettingsCliParam(
                   'value',
-                  help: '备份文件（.hoshi / .zip）或备份文件夹的绝对路径',
+                  help: '备份文件（.hoshi / .hoshi_b / .zip）或备份文件夹的绝对路径',
                   path: true,
                 ),
                 SettingsCliParam(
@@ -1862,6 +1884,7 @@ class _SyncSettingsState {
   /// 复习数据的自动同步（`sync.srs_auto_sync`，默认开，反馈 VNz9dsLeIy）。
   bool srsAutoSync = true;
   bool syncStats = true;
+  bool syncFavorites = true;
   bool syncWebHistory = false;
 
   /// 设备级「同步设置」（`sync.settings`，默认关，AWp-0BtDDv）。
@@ -2022,6 +2045,7 @@ class _SyncSettingsState {
       interconnectAutoSync = await _repo.isInterconnectAutoSyncEnabled();
       srsAutoSync = await _repo.isSrsAutoSyncEnabled();
       syncStats = await _repo.isSyncStatsEnabled();
+      syncFavorites = await _repo.isSyncFavoritesEnabled();
       syncWebHistory = await _repo.isWebHistorySyncEnabled();
       syncPortableSettings = await _repo.isSettingsSyncEnabled();
       backupMergeSettings = await _repo.isBackupMergeSettingsEnabled();

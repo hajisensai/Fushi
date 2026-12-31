@@ -9,8 +9,14 @@ name: Build and Test Android / macOS / Linux / Windows
 # zero exit code.
 # Linux: only the headless server's native bundle (linux-server job). The Linux
 # app is a separate Flatpak build in the desktop release workflow.
-# On pull_request every platform job is path-gated by the `changes` job (only
-# PRs that touch that platform's native / packaging inputs build it); push (main),
+# On pull requests into develop nothing here runs by default (2026-12-31: merging
+# does not wait for CI, so a PR only gets checks that answer fast). The `full-ci`
+# label turns it on, and the `changes` job then opens only the platforms whose
+# native / packaging inputs changed. What it checks is covered after the merge:
+# release-desktop.yml builds Windows / macOS / iOS on every push to develop, and
+# the nightly run below does the rest (appSmoke, debug builds, FFI calls). One
+# platform on demand: `gh workflow run build-multiplatform.yml --ref <branch> -f
+# platform=<name>`. push (main),
 # workflow_dispatch and the nightly schedule (which runs on the default branch,
 # develop) run everything. See the comments on the `changes` job.
 on:
@@ -30,9 +36,7 @@ on:
     # develop push 上只保留 release.yml（Build Release APK，本仓唯一带 app 全量单测门的
     # workflow）。此前每次合并会同时点燃三条长 workflow，runner 排队到互相 cancel，
     # 「Build and Test」实测常年被后续 push 的 concurrency 取消、等于没跑。
-    # **日常覆盖没有减少**：下面的 pull_request 仍是 ['main','develop']，develop 的每条
-    # PR 照跑四平台编译门；手动 workflow_dispatch 也在。去掉的只是「合进 develop 之后
-    # 再重跑一遍」这份纯冗余。
+    # develop 上的平台编译由 release-desktop.yml 每次 push 覆盖，其余由夜间整轮覆盖。
     branches: ['main']
     paths: &multiplatform_paths
       - 'fushi/**'
@@ -80,6 +84,7 @@ on:
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/run_windows_only_tests.sh'
       - '.github/scripts/check_glibc_baseline.sh'
+      - '.github/scripts/server_smoke_status.sh'
       - '.github/scripts/server_path_filter.py'
       - '.github/scripts/fetch_onnxruntime_nuget.py'
       - 'pubspec.yaml'
@@ -93,12 +98,13 @@ on:
       - '!**/*.md'
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths: *multiplatform_paths
 
 # Cancel a superseded PR run (4 build jobs incl. 2 expensive macOS runners) when
 # the PR is force-pushed; keep pushes and manual-dispatch runs to completion.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -152,6 +158,8 @@ jobs:
   # 与平台 job 实际构建的是同一个提交；只要两层提交 + 树，blob:none + sparse 让它几秒完成。
   # --no-renames：改名同时列出旧路径和新路径，两边都要算。
   changes:
+    # PR 上默认不跑（见文件头）：打了 full-ci 标签或进 main 才按路径开平台。
+    if: ${{ github.event.action != 'closed' && (github.event_name != 'pull_request' || github.base_ref != 'develop' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -211,11 +219,11 @@ jobs:
           app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/)'
           # All four jobs call ci/apply-patches.sh, even when the smoke runner
           # no longer imports the SDK builder directly.
-          sdk_inputs='^fushi/tool/(flutter_sdk_store|test_flow/(flutter_sdk_paths|sha256_hex))\.dart$'
+          sdk_inputs='^fushi/tool/(flutter_sdk_store|test_flow/(flutter_sdk_paths|self_program|sha256_hex))\.dart$'
           # Keep this in sync with the relative imports of the four appSmoke
           # entry points (multiplatform_pr_gating_guard_test). A change to a
           # PR selection tool alone must not rebuild both desktop applications.
-          smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|test/helpers/glass_unwrap|tool/(comprehensive_test_runner|generate_test_fixtures|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|commands|exit_codes|history|job|worktree_key)|host_native_libs|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
+          smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|tool/(comprehensive_test_runner|generate_test_fixtures|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|commands|exit_codes|history|job|project_ops|worktree_key)|host_native_libs|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
           windows_only='^(\.github/workflows/_build-windows\.yml$|\.github/actions/((build-libtorrent|build-mihon)-windows|build-galgame-helper)/|fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
           macos_only='^(\.github/workflows/_build-macos\.yml$|\.github/actions/((build-libtorrent|build-mihon)-macos)/|fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
           ios_only='^(\.github/workflows/_build-ios\.yml$|fushi/(ios|apple)/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
@@ -225,7 +233,7 @@ jobs:
           if [ "$all" != true ]; then
             server_deps="$(python3 .github/scripts/server_path_filter.py .)"
           fi
-          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|fushi/assets/transforms/|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|fushi/assets/transforms/|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/server_smoke_status\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
@@ -1018,34 +1026,33 @@ jobs:
           build/fushi_server_linux/bundle/bin/fushi_server serve --config "$cfg/fushi_server.yaml" \
             > "$cfg/serve.log" 2>&1 &
           pid=$!
-          trap 'kill $pid 2>/dev/null || true' EXIT
-          for _ in $(seq 1 60); do
-            curl -fsS -o /dev/null http://127.0.0.1:48780/ && break
-            sleep 0.5
-          done
-          status="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/status)"
+          # 从这里起任何一条语句失败，都由退出处理输出进程状态与 serve.log（BUG-6398）；
+          # 下面各判据只报自己的结论与响应正文。
+          source .github/scripts/server_smoke_status.sh
+          server_smoke_watch "$pid" "$cfg/serve.log"
+          status="$(server_smoke_status)"
           echo "$status"
           # here-string 而不是 `echo "$x" | grep -q`：pipefail 下写端吃 SIGPIPE 会把命中读成
           # 未命中（BUG-2804）。
           jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null \
-            || { echo "::error::embedded torrent engine not resolved (bundled .so not loaded)"; cat "$cfg/serve.log"; exit 1; }
-          models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
+            || { echo "::error::embedded torrent engine not resolved (bundled .so not loaded)"; exit 1; }
+          models="$(server_smoke_get /api/admin/models)"
           jq -e '.asr | type == "array"' <<< "$models" > /dev/null \
-            || { echo "::error::models endpoint failed"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+            || { echo "::error::models endpoint failed"; echo "$models"; exit 1; }
           jq -e '[(.asr[]?, .ocrModels[]?) | objects | select(has("error"))] | length == 0' <<< "$models" > /dev/null \
-            || { echo "::error::an ASR / OCR model failed to plan (onnxruntime not loadable?)"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+            || { echo "::error::an ASR / OCR model failed to plan (onnxruntime not loadable?)"; echo "$models"; exit 1; }
           # 词典引擎在 serve 里也加载成功：互联能力位 lookup.dictionary=true（加载失败时
           # 查词路由不接线、这里是 false），再经 admin 代理真查一次——「食べた」要靠随包
           # 变形表去屈折才命中「食べる」，同时验 .so 与 share/fushi/transforms 两样随包件。
-          caps="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/host/capabilities)"
+          caps="$(server_smoke_get /api/admin/host/capabilities)"
           jq -e '.lookup.dictionary == true' <<< "$caps" > /dev/null \
-            || { echo "::error::dictionary engine not loaded in serve (bundled libfushidicts_ffi.so)"; echo "$caps"; cat "$cfg/serve.log"; exit 1; }
-          lookup="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' -H 'Content-Type: application/json' \
-            -d '{"term":"食べた"}' http://127.0.0.1:48780/api/admin/host/lookup/dictionary)"
+            || { echo "::error::dictionary engine not loaded in serve (bundled libfushidicts_ffi.so)"; echo "$caps"; exit 1; }
+          lookup="$(server_smoke_get /api/admin/host/lookup/dictionary \
+            -H 'Content-Type: application/json' -d '{"term":"食べた"}')"
           # 词典里只有「食べる」一条、查询串是「食べた」：响应里出现「食べる」只能是命中
           # （不去屈折时前缀扫描只会试「食べた / 食べ / 食」，全落空）。
           jq -e '[.. | strings | select(contains("食べる"))] | length > 0' <<< "$lookup" > /dev/null \
-            || { echo "::error::lookup of 食べた did not deinflect to 食べる (transforms not bundled?)"; echo "$lookup"; cat "$cfg/serve.log"; exit 1; }
+            || { echo "::error::lookup of 食べた did not deinflect to 食べる (transforms not bundled?)"; echo "$lookup"; exit 1; }
           kill $pid; wait $pid || true
           cat "$cfg/serve.log"
       # README 声明的 glibc 基线（BUG-4843）：bundle 里每个 ELF 的最大 GLIBC_ 符号版本都不得

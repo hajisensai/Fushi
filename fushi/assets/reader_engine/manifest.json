@@ -6,6 +6,7 @@
     "sentence_audio_ownership",
     "sentence_audio_relocation",
     "core",
+    "author_styles",
     "part_ruby_gap",
     "ruby_metrics",
     "caret",

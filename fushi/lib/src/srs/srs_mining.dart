@@ -737,6 +737,19 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     );
   }
 
+  @override
+  bool get canUndoOverwrite => true;
+
+  @override
+  Future<Map<String, String>?> readMinedNoteFields(AnkiNoteHandle note) async =>
+      _reviewFields(await _requireMiner(), note);
+
+  @override
+  Future<void> writeMinedNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) async => _writeReviewFields(await _requireMiner(), note, fields);
+
   Future<String> _requireNoteId(SrsMiner miner, AnkiNoteHandle note) async =>
       await _noteIdOf(miner, note) ??
       (throw const MainDefinitionSwapException(

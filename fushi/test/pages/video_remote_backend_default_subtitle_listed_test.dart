@@ -1,12 +1,14 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 
-import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 反馈 1QkmT2vVTm「我的互联日语字幕消失了」。
 ///
-/// 根因：`_loadRemoteEpisode` 只在「这一集没有持久化字幕选择」时才下载 host 默认
+/// 根因：`_loadRemoteStream` 只在「这一集没有持久化字幕选择」时才下载 host 默认
 /// 字幕，而菜单「服务端字幕」行唯一的数据源 `_remoteSubtitlePath` 只在那条分支里赋值。
 /// 用户关过一次字幕（`off:`）、或选过一次内嵌英文轨（`embedded:0`），重进后 host 上的
 /// 日语 sidecar 就不再出现在字幕菜单里，再也选不回来。
@@ -72,61 +74,91 @@ void main() {
   });
 
   group('播放页接线（源码守卫）', () {
-    late String src;
-    setUpAll(() => src = maskComments(readVideoFushiSource()));
-
-    String methodBody(String signature) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThan(-1), reason: '缺少 $signature');
-      final int end = src.indexOf('\n  }\n', start);
-      expect(end, greaterThan(start));
-      return src.substring(start, end);
-    }
-
+    final DartSource page = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
+    final FunctionBody load = page.body(
+      '_loadRemoteStream',
+      owner: '_VideoFushiPageState',
+    );
     test('计划由已恢复的选择驱动，而不是选择本身挡掉下载', () {
-      final String load = methodBody('Future<void> _loadRemoteStream(');
-      final int planAt = load.indexOf('planRemoteBackendDefaultSubtitle(');
-      expect(planAt, greaterThan(-1));
+      final Expression plan = callsNamed(
+        load,
+        'planRemoteBackendDefaultSubtitle',
+      ).single;
       expect(
-        load.indexOf('selectionRestored: subtitleResolved', planAt),
-        greaterThan(planAt),
+        namedArgumentNodes(plan, 'selectionRestored').single.toSource(),
+        'subtitleResolved',
       );
-      // 旧写法：`else if (urls.subtitleUrl != null)` 挂在 `if (subtitleResolved)`
-      // 的 else 链上，选择一旦恢复就不下载。
-      expect(load.contains('} else if (urls.subtitleUrl != null) {'), isFalse);
+      expect(
+        nodesOf<IfStatement>(load).where(
+          (node) =>
+              sameCode(
+                node.expression.toSource(),
+                'urls.subtitleUrl != null',
+              ) &&
+              node.parent is IfStatement,
+        ),
+        isEmpty,
+      );
     });
 
     test('listOnly 在起播成功后登记菜单行，且换集作废', () {
-      final String load = methodBody('Future<void> _loadRemoteStream(');
-      final int listAt = load.indexOf(
-        'backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.listOnly',
+      final Expression apply = callsNamed(load, '_applyLoad').single;
+      final IfStatement listOnly = nodesOf<IfStatement>(load).singleWhere(
+        (node) => sameCode(
+          node.expression.toSource(),
+          'backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.listOnly',
+        ),
       );
-      expect(listAt, greaterThan(-1), reason: 'listOnly 分支必须存在');
-      final int applyLoadAt = load.indexOf('_applyLoad(');
-      expect(listAt, greaterThan(applyLoadAt), reason: '不拖慢起播：起播后再取');
+      final IfStatement success = listOnly.parent!
+          .thisOrAncestorOfType<IfStatement>()!;
+      expect(success.offset, greaterThan(apply.end));
       expect(
-        load.indexOf('_listRemoteBackendDefaultSubtitle(', listAt),
-        greaterThan(listAt),
+        sameCode(
+          success.expression.toSource(),
+          'seq.isCurrent && mounted && !_failed',
+        ),
+        isTrue,
       );
+      expect(
+        nodesOf<IfStatement>(success.thenStatement),
+        contains(same(listOnly)),
+      );
+      final Expression request = callsNamed(
+        listOnly.thenStatement,
+        '_listRemoteBackendDefaultSubtitle',
+      ).single;
+      expect(namedArgumentNodes(request, 'seq').single.toSource(), 'seq');
 
-      final String list = methodBody(
-        'Future<void> _listRemoteBackendDefaultSubtitle(',
+      final FunctionBody list = page.body(
+        '_listRemoteBackendDefaultSubtitle',
+        owner: '_VideoFushiPageState',
       );
-      final int seqAt = list.indexOf('!seq.isCurrent');
-      final int assignAt = list.indexOf(
-        // 写进发起那一程（seq），不经 await 后的当前一程 getter。
-        'seq.state.remoteSubtitlePath = subtitle.path',
+      final Statement guard = singleStatement(
+        list,
+        'if (!seq.isEpisodeCurrent || !mounted) return;',
       );
-      expect(seqAt, greaterThan(-1), reason: '换集后迟到的结果不得写进新集');
-      expect(assignAt, greaterThan(seqAt));
+      final IfStatement empty = nodesOf<IfStatement>(
+        list,
+      ).singleWhere((node) => node.expression.toSource() == 'cues.isEmpty');
+      expect(hasStatement(empty.thenStatement, 'return;'), isTrue);
+      final AssignmentExpression write = nodesOf<AssignmentExpression>(list)
+          .singleWhere(
+            (node) => sameCode(
+              node.toSource(),
+              'seq.state.remoteSubtitlePath = subtitle.path',
+            ),
+          );
       expect(
-        list.indexOf('cues.isEmpty'),
-        allOf(greaterThan(-1), lessThan(assignAt)),
-        reason: '解析不出 cue 的文件不登记成可选行',
+        guard.offset,
+        greaterThan(callsNamed(list, '_loadExternalSubtitleCues').single.end),
       );
-      // 只列不挂：不得碰主字幕选择与播放器 cue。
-      expect(list.contains('_currentSubtitleSource'), isFalse);
-      expect(list.contains('setCues('), isFalse);
+      expect(write.offset, greaterThan(guard.end));
+      expect(write.offset, greaterThan(empty.end));
+      // 只列不挂，不改主字幕选择与播放器 cue。
+      expect(identifiersIn(list), isNot(contains('_currentSubtitleSource')));
+      expect(callsNamed(list, 'setCues'), isEmpty);
     });
   });
 }

@@ -32,6 +32,7 @@ class _FakePlatform implements SystemOcrPixelPlatform {
   final Map<String, List<SystemOcrTextLine>> _byPage;
   final List<int> requestSizes = <int>[];
   final List<List<int>> requestHeads = <List<int>>[];
+  final List<String> requestLanguages = <String>[];
 
   @override
   Future<bool> isAvailable() async => available;
@@ -44,6 +45,7 @@ class _FakePlatform implements SystemOcrPixelPlatform {
   }) async {
     requestSizes.add(imageBytes.length);
     requestHeads.add(imageBytes.take(3).toList());
+    requestLanguages.add(language);
     // fake 图片字节的首字节当页号用，让每页拿到不同结果。
     final String key = String.fromCharCode(imageBytes.first);
     return SystemOcrPageResult(
@@ -477,6 +479,14 @@ void main() {
       expect((png.width, png.height), (12, 30));
     });
 
+    test('JPEG XL 先转成 PNG（平台解码器多半不认）', () async {
+      final Uint8List jxl = File(
+        '../native/fushi_compute/testdata/jxl/gray_lossless.jxl',
+      ).readAsBytesSync();
+      final img.Image png = img.decodePng(await systemOcrDecodableBytes(jxl))!;
+      expect((png.width, png.height), (37, 53));
+    });
+
     test('非 AVIF 原样透传（同一对象，不重编码）', () async {
       final Uint8List png = Uint8List.fromList(
         img.encodePng(img.Image(width: 8, height: 4)),
@@ -593,6 +603,30 @@ void main() {
         MangaOcrEngineId.systemOcr.languageSignature('ja'),
         'system_ocr_v2_ja',
       );
+      expect(
+        MangaOcrEngineId.systemOcr.languageSignature('hi'),
+        'system_ocr_v2_hi',
+      );
+    });
+
+    test('印地语标签原样传给平台识别与模型状态查询', () async {
+      final _ModelStatusPlatform platform = _ModelStatusPlatform(
+        SystemOcrModelStatus.ready,
+      );
+      final SystemOcrMangaService service = SystemOcrMangaService(
+        platform: platform,
+      );
+      expect(
+        await service.modelStatus(language: 'hi'),
+        SystemOcrModelStatus.ready,
+      );
+      await service.recognizePageBytes(
+        Uint8List.fromList(<int>[0x30, 1, 2, 3]),
+        relativeUrl: 'images/001.jpg',
+        language: 'hi',
+      );
+      expect(platform.languages, <String>['hi']);
+      expect(platform.requestLanguages, <String>['hi']);
     });
   });
 

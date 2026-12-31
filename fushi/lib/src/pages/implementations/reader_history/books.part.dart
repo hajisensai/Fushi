@@ -351,12 +351,14 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     BuildContext dialogContext,
     SrtBook book, {
     VoidCallback? removeFromCollection,
+    bool fromDetailPage = false,
   }) => _bookMenuActions(
     _BookMenuTarget.srtCard(
       book: book,
       item: _srtBookMediaItem(book),
       menuContext: dialogContext,
       removeFromCollection: removeFromCollection,
+      fromDetailPage: fromDetailPage,
     ),
   );
 
@@ -388,9 +390,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final MediaItem item = target.item;
     final String bookKey = target.bookKey;
     final SrtBook? book = target.srtBook;
-    final BuildContext menu = target.menuContext;
+    final BuildContext menu = target.menuContext ?? context;
     final bool listening = modules.isEnabled(ModuleId.listening);
-    bool offers(BookMenuAction a) => a.hosts.contains(target.host);
     switch (action) {
       case BookMenuAction.delete:
         return <DialogAction>[
@@ -449,7 +450,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           ),
         ];
       case BookMenuAction.audioWorkbench:
-        return _bookMenuAudioWorkbench(target, modules, offers);
+        return _bookMenuAudioWorkbench(target, modules);
       case BookMenuAction.importAudiobook ||
           BookMenuAction.reimportAudiobook ||
           BookMenuAction.removeAudiobook ||
@@ -503,10 +504,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // （[_remoteSrtRefetchFor]）——BUG-4197：收下来的字幕书 bookKey 指向收端再生成
         // 的正文，不再为空，按 bookKey 为空判会把入口藏掉。
         if (book != null && _remoteSrtRefetchFor(book.uid) != null) {
+          final bool updateAvailable = _remoteAudiobookHasUpdate(
+            remoteAudiobookRevisionKeyForSrt(book.uid),
+          );
           return _remoteRefetchActions(
-            updateAvailable: _remoteAudiobookHasUpdate(
-              remoteAudiobookRevisionKeyForSrt(book.uid),
-            ),
+            updateAvailable: updateAvailable,
             refreshSubtitles: () async {
               final RemoteAudiobookInfo remote = _remoteSrtRefetchFor(
                 book.uid,
@@ -519,7 +521,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                 book.uid,
               )!;
               Navigator.pop(menu);
-              await _refetchRemoteSrtAudiobook(remote, subtitlesOnly: false);
+              await _refetchRemoteSrtAudiobook(
+                remote,
+                subtitlesOnly: false,
+                updateOnly: updateAvailable,
+              );
             },
           );
         }
@@ -528,10 +534,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         if (bookKey.isEmpty || _remoteAudiobookRefetchFor(bookKey) == null) {
           return const <DialogAction>[];
         }
+        final bool updateAvailable = _remoteAudiobookHasUpdate(
+          remoteAudiobookRevisionKeyForBook(bookKey),
+        );
         return _remoteRefetchActions(
-          updateAvailable: _remoteAudiobookHasUpdate(
-            remoteAudiobookRevisionKeyForBook(bookKey),
-          ),
+          updateAvailable: updateAvailable,
           refreshSubtitles: () => _refetchRemoteAudiobook(
             _remoteAudiobookRefetchFor(bookKey)!,
             bookKey,
@@ -541,6 +548,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             _remoteAudiobookRefetchFor(bookKey)!,
             bookKey,
             subtitlesOnly: false,
+            updateOnly: updateAvailable,
           ),
           keepLocal: _remoteAudiobookInConflict(bookKey)
               ? () => _keepLocalAudiobookVersion(bookKey)
@@ -560,6 +568,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       case BookMenuAction.detail:
         // 元数据详情页（与视频卡「详情」同一套海报面板外观）：封面 / 刮削资料 /
         // 进度 / 开始阅读 / 刮削。
+        // 漫画的详情页就是作品页（[BookMenuAction.mangaSeries]），不再另开一张；
+        // 从详情页「管理本书」打开时详情页已在栈上。
+        if (target.fromDetailPage || _isMangaItem(item)) {
+          return const <DialogAction>[];
+        }
         return <DialogAction>[
           DialogListAction(
             label: t.book_detail_open_action,
@@ -617,13 +630,14 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         ];
       case BookMenuAction.tracking:
         // 追踪（MangaBaka / AniList）：链接、待确认的匹配、手动搜索。
-        if (!isMediaTrackingEnabled(modules)) return const <DialogAction>[];
+        final VoidCallback? track = _bookTrackingEntry(target, modules);
+        if (track == null) return const <DialogAction>[];
         return <DialogAction>[
           DialogListAction(
             label: t.media_tracking_track_action,
             icon: FushiIcons.tracking,
             group: DialogActionGroup.progress,
-            onPressed: () => _openBookTracking(bookKey),
+            onPressed: track,
           ),
         ];
       case BookMenuAction.completed:
@@ -819,7 +833,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // 不给（作品页已在栈上）。
         if (!_isMangaItem(item) ||
             !modules.isEnabled(ModuleId.manga) ||
-            target.fromSeriesPage) {
+            target.fromDetailPage) {
           return const <DialogAction>[];
         }
         return <DialogAction>[
@@ -867,25 +881,52 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     }
   }
 
+  /// 「追踪」的可用性与实现，菜单与详情页共用；null = 这张卡上没有。
+  VoidCallback? _bookTrackingEntry(
+    _BookMenuTarget target,
+    ModuleVisibility modules,
+  ) =>
+      BookMenuAction.tracking.hosts.contains(target.host) &&
+          isMediaTrackingEnabled(modules)
+      ? target.closing(() => _openBookTracking(target.bookKey))
+      : null;
+
   /// 有声工作台入口组（拍板 Ew0AxAgycu 方案 a，见 [bookCardAudioWorkbenchActions]）：
   /// 「导入」在上、「制作」紧随，同为工作台级、都不进「更多」。每一项先看登记表
-  /// （[offers]）再看运行时条件。
+  /// 再看运行时条件。
   ///
   /// * 小说书卡：导入有声书 → 制作有声书；
   /// * 有声书卡（配对行）：重新导入（音频 + 字幕两半）→ 制作有声书（同一本书，工作室
   ///   本就支持已有音频的书：替换提醒、重新生成所选、补未配音句子、导出）→ 移除有声书
   ///   （只删有声书、保留书，拍板 pr4880b）；
   /// * 独立字幕书卡：重新导入（与有声书卡同组同外观，拍板 pr4881c）；
-  /// * 漫画卡：导入漫画有声 → 有声漫画工作台（受漫画模块门控，导入与工作台里的导入
+  /// * 漫画卡：导入有声漫画 → 有声漫画工作台（受漫画模块门控，导入与工作台里的导入
   ///   步骤同一个函数 [pickAndImportMangaAudio]）。
   List<DialogAction> _bookMenuAudioWorkbench(
     _BookMenuTarget target,
     ModuleVisibility modules,
-    bool Function(BookMenuAction action) offers,
   ) {
+    final _BookAudioEntries entries = _bookAudioEntries(target, modules);
+    return bookCardAudioWorkbenchActions(
+      importAudiobook: entries.importAudiobook,
+      reimportAudiobook: entries.reimportAudiobook,
+      removeAudiobook: entries.removeAudiobook,
+      makeAudiobook: entries.makeAudiobook,
+      importMangaAudio: entries.importMangaAudio,
+      openMangaWorkbench: entries.openMangaWorkbench,
+      mangaWorkbenchStatus: () =>
+          MangaAudioWorkbenchEntry.statusLine(context, target.bookKey),
+    );
+  }
+
+  /// 有声入口的可用性与实现，菜单与详情页共用这一份判据；null = 这张卡上没有该入口。
+  _BookAudioEntries _bookAudioEntries(
+    _BookMenuTarget target,
+    ModuleVisibility modules,
+  ) {
+    bool offers(BookMenuAction a) => a.hosts.contains(target.host);
     final MediaItem item = target.item;
     final String bookKey = target.bookKey;
-    final BuildContext menu = target.menuContext;
     final bool listening = modules.isEnabled(ModuleId.listening);
     // 「导入有声书」只给能挂有声书的书（EPUB / PDF）；ctl 挂音频的拒绝分支与这里
     // 共用 [BookFormat.supportsAudiobook]。「有声书工作室」的判据只在
@@ -921,41 +962,30 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         _isMangaItem(item) &&
         modules.isEnabled(ModuleId.manga) &&
         MangaAudioWorkbenchEntry.isAvailable;
-    return bookCardAudioWorkbenchActions(
+    return (
       importAudiobook: canAttachAudiobook
-          ? () => _openAudiobookImport(item, bookKey)
+          ? target.closing(() => _openAudiobookImport(item, bookKey))
           : null,
       reimportAudiobook: reimportBook == null
           ? null
-          : () async {
-              Navigator.pop(menu);
-              await _openSrtBookReimport(reimportBook);
-            },
+          : target.closing(() => _openSrtBookReimport(reimportBook)),
       removeAudiobook: removeBook == null
           ? null
-          : () async {
-              Navigator.pop(menu);
-              await _removeAudiobookFromShelf(removeBook);
-            },
+          : target.closing(() => _removeAudiobookFromShelf(removeBook)),
       makeAudiobook: canOpenAudiobookStudio
-          ? () => _openAudiobookStudio(bookKey)
+          ? target.closing(() => _openAudiobookStudio(bookKey))
           : null,
       importMangaAudio:
           offers(BookMenuAction.importMangaAudio) &&
               canOpenMangaWorkbench &&
               listening
-          ? () => _importMangaAudio(bookKey)
+          ? target.closing(() => _importMangaAudio(bookKey))
           : null,
       openMangaWorkbench: canOpenMangaWorkbench
-          ? () {
-              Navigator.pop(context);
-              unawaited(
-                MangaAudioWorkbenchEntry.open(context, bookKey: bookKey),
-              );
-            }
+          ? target.closing(
+              () => MangaAudioWorkbenchEntry.open(context, bookKey: bookKey),
+            )
           : null,
-      mangaWorkbenchStatus: () =>
-          MangaAudioWorkbenchEntry.statusLine(context, bookKey),
     );
   }
 
@@ -1008,8 +1038,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final bool added = await showAddToCollectionDialog(
       context: context,
       database: appModel.database,
-      mediaType: MediaKind.srt,
-      entryKey: book.uid,
+      members: <CollectionMemberAddition>[
+        CollectionMemberAddition.of(MediaKind.srt, book.uid),
+      ],
       isMemberVisible: _isCollectionMemberVisible,
       // P4：用户看到的默认合集名用改名后的显示名（身份 entryKey 仍是 raw uid）。
       defaultNewName: deriveSeriesDefaultName(<String>[
@@ -1024,6 +1055,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   Future<void> _showSrtBookDialog(
     SrtBook book, {
     VoidCallback? removeFromCollection,
+    bool fromDetailPage = false,
   }) async {
     await showMediaItemActions(
       context: context,
@@ -1041,6 +1073,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           ctx,
           book,
           removeFromCollection: removeFromCollection,
+          fromDetailPage: fromDetailPage,
         ),
       ),
     );
@@ -1364,6 +1397,18 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         icon: Icons.playlist_add,
         label: t.combine_into_series,
       ),
+      // 加进已有合集或新建：与「组合」并存（反馈 HWqknkaR8P）。选中了合集时含义不清（是它的
+      // 成员还是它自己），交给「组合」。
+      BatchAction(
+        key: 'reader_shelf_batch_add_to_collection',
+        enabled: localKeys.isNotEmpty && _selectedCollectionIds.isEmpty,
+        disabledReason: _selectedCollectionIds.isEmpty
+            ? null
+            : t.add_to_collection_not_for_collections,
+        onPressed: () => unawaited(_batchAddToCollection()),
+        icon: FushiIcons.collections,
+        label: t.add_to_collection,
+      ),
       // AI 整理所选（spec 2026-10-20 §10.1）：只把选中的散卡与选中合集的成员交给 AI。
       if (isAiModuleEnabled(_moduleVisibility))
         BatchAction(
@@ -1433,7 +1478,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       selectedCount: _selectedKeys.length + _selectedCollectionIds.length,
       onSelectAll: _selectAll,
       onInvertSelection: _invertSelection,
-      actions: batchActionButtons(context, _batchActions()),
+      actions: _batchActions(),
+      onExit: _exitSelectionMode,
     );
   }
 
@@ -2068,15 +2114,37 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     await _aiOrganizeShelf(onlyEntryKeys: keys);
   }
 
-  /// 块3：批量「组合」按钮三档自适应（[classifyCombine]）。书架选择键经
-  /// shelfSelectionToEntry 解码成 (mediaType, entryKey)：
-  /// - 仅散卡 → 命名弹窗新建合集（[_combineCreateNew]）；
-  /// - 恰 1 合集 + 若干散卡 → 散卡并入该合集（[_combineAddToExisting]，不弹命名）；
-  /// - ≥2 合集（可带散卡）→ 合并成一个（[_combineMergeCollections]，默认名=成员最多合集名）。
-  Future<void> _batchCombineIntoSeries() async {
-    // 幽灵键会让 addToCollection 撞外键且无人 catch（用户只看到「点了没反应」）。
+  /// 批量「加入合集」：把选中的散卡加进一个已有合集或新建的合集（与单卡菜单同一个弹窗）。
+  /// 和「组合」不同，不必先选中目标合集。
+  Future<void> _batchAddToCollection() async {
     if (!await _pruneStaleSelection() || !mounted) return;
-    final List<int> collectionIds = _selectedCollectionIds.toList()..sort();
+    final List<ShelfEntryRef> refs = _selectedLooseRefsInOrder();
+    if (refs.isEmpty) return;
+    final ({String name, List<Widget> covers}) draft =
+        _newCollectionDraftForSelection();
+    final bool added = await showAddToCollectionDialog(
+      context: context,
+      database: appModel.database,
+      // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
+      members: <CollectionMemberAddition>[
+        for (final ShelfEntryRef ref in refs)
+          CollectionMemberAddition.of(
+            ref.mediaType,
+            _collectionEntryKeyFor(ref),
+          ),
+      ],
+      defaultNewName: draft.name,
+      previewCovers: draft.covers,
+      isMemberVisible: _isCollectionMemberVisible,
+    );
+    if (!added || !mounted) return;
+    _exitSelectionMode();
+    _shelfMapsFuture = _loadShelfMaps();
+    _rebuild(() {});
+  }
+
+  /// 选中的本地散卡，按显示标题自然序（「组合」与「加入合集」共用）。
+  List<ShelfEntryRef> _selectedLooseRefsInOrder() {
     // 成员序按显示标题自然序落盘（`卷1 < 卷2 < 卷10`），不用 `_selectedKeys` 的
     // 点选顺序——否则框选一套书建出来的合集内部是乱的（BUG-1436）。标题走
     // display-title 门面，与用户看到的一致。
@@ -2096,7 +2164,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       for (final SrtBook book in _visibleSrtBooks)
         '${MediaKind.srt}|${book.uid}': _srtDisplayTitle(book),
     };
-    final List<ShelfEntryRef> looseRefs = sortNewCollectionMembersNaturally(
+    return sortNewCollectionMembersNaturally(
       <ShelfEntryRef>[
         for (final String key in _selectedLocalKeys)
           if (shelfSelectionToEntry(key, ShelfSelectionSurface.books)
@@ -2106,6 +2174,18 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       titleOf: (ShelfEntryRef r) =>
           titleByRef['${r.mediaType}|${r.entryKey}'] ?? r.entryKey,
     );
+  }
+
+  /// 块3：批量「组合」按钮三档自适应（[classifyCombine]）。书架选择键经
+  /// shelfSelectionToEntry 解码成 (mediaType, entryKey)：
+  /// - 仅散卡 → 命名弹窗新建合集（[_combineCreateNew]）；
+  /// - 恰 1 合集 + 若干散卡 → 散卡并入该合集（[_combineAddToExisting]，不弹命名）；
+  /// - ≥2 合集（可带散卡）→ 合并成一个（[_combineMergeCollections]，默认名=成员最多合集名）。
+  Future<void> _batchCombineIntoSeries() async {
+    // 幽灵键会让 addToCollection 撞外键且无人 catch（用户只看到「点了没反应」）。
+    if (!await _pruneStaleSelection() || !mounted) return;
+    final List<int> collectionIds = _selectedCollectionIds.toList()..sort();
+    final List<ShelfEntryRef> looseRefs = _selectedLooseRefsInOrder();
     final CombineTier tier = classifyCombine(
       collectionCount: collectionIds.length,
       looseCount: looseRefs.length,
@@ -2122,8 +2202,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     }
   }
 
-  /// 档1：仅散卡 → 命名弹窗新建合集，逐条 addToCollection。
-  Future<void> _combineCreateNew(List<ShelfEntryRef> refs) async {
+  /// 用选中的散卡新建合集时，命名弹窗的默认名与封面拼图。
+  ({String name, List<Widget> covers}) _newCollectionDraftForSelection() {
     // TODO-1125 B：预填合集默认名——收集选中条目标题（epub 用 mediaIdentifier、srt 用
     // 'srt_<uid>' 与选择键同编码匹配），经 deriveSeriesDefaultName 剥卷号取公共前缀；
     // 推导为空则兜底 t.series_default_name（「新系列」）。
@@ -2150,11 +2230,18 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         if (_selectedKeys.contains('srt_${book.uid}'))
           _slotCover(_ShelfBookSlot(srt: book), _epubCoverUrisByBookKey),
     ].take(4).toList();
+    return (name: defaultName, covers: previewCovers);
+  }
+
+  /// 档1：仅散卡 → 命名弹窗新建合集，逐条 addToCollection。
+  Future<void> _combineCreateNew(List<ShelfEntryRef> refs) async {
+    final ({String name, List<Widget> covers}) draft =
+        _newCollectionDraftForSelection();
     final String? name = await showCollectionNameDialog(
       context: context,
       title: t.create_series,
-      initialName: defaultName,
-      previewCovers: previewCovers,
+      initialName: draft.name,
+      previewCovers: draft.covers,
     );
     if (name == null || !mounted) return;
     final int collectionId = await appModel.database.createMediaCollection(
@@ -2461,9 +2548,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
-  /// 书卡菜单「追踪」：关掉菜单后打开本书的追踪对话框（书 / 漫画同走 bookKey）。
+  /// 「追踪」：打开本书的追踪对话框（书 / 漫画同走 bookKey；菜单由
+  /// [_BookMenuTarget.closing] 先收起。
   Future<void> _openBookTracking(String bookKey) async {
-    Navigator.pop(context);
     await showBookTrackingDialog(
       context,
       service: appModel.mediaTrackingService,
@@ -2640,20 +2727,17 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   }
 
   Future<void> _openAudiobookImport(MediaItem item, String bookKey) async {
-    Navigator.pop(context);
     await _openAudiobookImportForKey(bookKey);
   }
 
   Future<void> _openAudiobookStudio(String bookKey) async {
-    Navigator.pop(context);
     await openTtsStudioPage(context, appModel: appModel, bookKey: bookKey);
     if (mounted) _rebuild(() {});
   }
 
-  /// 漫画卡「导入漫画有声」直达入口（拍板 Ew0AxAgycu）：与有声漫画工作台里的导入
+  /// 漫画卡「导入有声漫画」直达入口（拍板 Ew0AxAgycu）：与有声漫画工作台里的导入
   /// 步骤同一个函数，只是不必先进工作台。
   Future<void> _importMangaAudio(String bookKey) async {
-    Navigator.pop(context);
     await pickAndImportMangaAudio(appModel.database, bookKey);
     if (mounted) _rebuild(() {});
   }

@@ -5,4 +5,5 @@
   - UI：`work_network_page` / `media_links_section`（作品关系网）、`music_history.dart`（最近播放）、`media_history_repository`、`srs_card_source_jump`、标签页 / `media_sources_view`、`interconnect_manga_browse_page`、`hidden_remote_books_page`、`media_collection_detail_page` 的远端成员；`companion_library_service`（未确认）。
 - **[ ] ① 未修复** — 每处都要经 `MediaVisibility`（`hidesWork` / `hidesRemoteEntry` / `hidesMusicTrack` 等）过滤，不在消费端另写判据。
 - **[ ] ② 未加自动化测试** — 每接一处加对应过滤测试。
+- **进展**：控制通道里的 `ctl_media_links_routes.dart`、`ctl_disc_routes.dart`、`ctl_video_organize_routes.dart` 已随 BUG-6983 接上；余下的任务 / 作业列表按拍板 `design-ctl-lock-tasks` 已接上（`ctl_locked_works.dart`，见 BUG-6983 备注）；UI 各项未动。
 - **备注**：主路径已在 PR #4144 修完，这里是次要入口，分期登记。

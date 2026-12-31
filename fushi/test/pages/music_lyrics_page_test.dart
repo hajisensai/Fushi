@@ -22,6 +22,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/music_study_tracker.dart';
@@ -192,7 +193,7 @@ class _LyricsAppModel extends AppModel {
     baseSettings: () => MusicOutputSettings(
       gapless: true,
       replayGain: MusicReplayGainMode.off,
-      volume: prefsRepo.musicVolume,
+      volume: MusicPreferences(prefsRepo).musicVolume,
     ),
   );
 
@@ -293,7 +294,10 @@ class _LyricsAppModelPrefs extends PreferencesRepository {
   final _LyricsAppModel _app;
 
   @override
-  bool get musicLyricsLookupPause => _app.lookupPause;
+  Object? getPref(String key, {Object? defaultValue}) {
+    if (key == 'music_lyrics_lookup_pause') return _app.lookupPause;
+    return super.getPref(key, defaultValue: defaultValue);
+  }
 
   @override
   bool get popupBottomDocked => false;
@@ -542,13 +546,12 @@ void main() {
     expect(appearance().syllableHighlight, isTrue);
     final double baseSize = appearance().fontSize;
 
+    final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
     await tester.runAsync(() async {
-      await app.prefsRepo.setMusicLyricsInactiveLines(
-        KaraokeInactiveLines.hidden,
-      );
-      await app.prefsRepo.setMusicLyricsFontScale(1.2);
-      await app.prefsRepo.setMusicLyricsAlign(KaraokeLyricsAlign.center);
-      await app.prefsRepo.setMusicLyricsSyllableHighlight(false);
+      await musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.hidden);
+      await musicPrefs.setMusicLyricsFontScale(1.2);
+      await musicPrefs.setMusicLyricsAlign(KaraokeLyricsAlign.center);
+      await musicPrefs.setMusicLyricsSyllableHighlight(false);
     });
     await tester.pump();
     expect(appearance().inactiveLines, KaraokeInactiveLines.hidden);
@@ -557,8 +560,7 @@ void main() {
     expect(appearance().syllableHighlight, isFalse);
 
     await tester.runAsync(
-      () =>
-          app.prefsRepo.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
+      () => musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.clear),
     );
     await tester.pump();
     expect(appearance().blurInactive, isFalse);
@@ -642,7 +644,8 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(app.prefsRepo.musicLyricsShowTranslation, isFalse);
+    final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
+    expect(musicPrefs.musicLyricsShowTranslation, isFalse);
     expect(switchOf('music.lyrics_show_translation').value, isFalse);
     expect(view().appearance.showTranslation, isFalse, reason: '单语');
 
@@ -650,17 +653,15 @@ void main() {
       find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
     );
     await tester.pumpAndSettle();
-    await tester.runAsync(
-      () => app.prefsRepo.setMusicLyricsShowTranslation(true),
-    );
+    await tester.runAsync(() => musicPrefs.setMusicLyricsShowTranslation(true));
     await tester.pump();
     expect(view().appearance.showTranslation, isTrue);
 
     // 设置页那两项（罗马音 / 注音）写同一组偏好，歌词页即时跟上。
     await tester.runAsync(
-      () => app.prefsRepo.setMusicLyricsShowRomanization(false),
+      () => musicPrefs.setMusicLyricsShowRomanization(false),
     );
-    await tester.runAsync(() => app.prefsRepo.setMusicLyricsShowRuby(false));
+    await tester.runAsync(() => musicPrefs.setMusicLyricsShowRuby(false));
     await tester.pump();
     expect(view().appearance.showRomanization, isFalse);
     expect(view().appearance.showRuby, isFalse);
@@ -786,7 +787,9 @@ void main() {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.disc.prefValue);
+    await MusicPreferences(
+      app.prefsRepo,
+    ).setMusicLyricsLayout(MusicLyricsLayout.disc.prefValue);
     final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
     File(disc).writeAsBytesSync(
       base64Decode(
@@ -833,7 +836,9 @@ void main() {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.stage.prefValue);
+    await MusicPreferences(
+      app.prefsRepo,
+    ).setMusicLyricsLayout(MusicLyricsLayout.stage.prefValue);
     final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
     File(disc).writeAsBytesSync(
       base64Decode(
@@ -872,7 +877,9 @@ void main() {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.split.prefValue);
+    await MusicPreferences(
+      app.prefsRepo,
+    ).setMusicLyricsLayout(MusicLyricsLayout.split.prefValue);
     final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
     File(disc).writeAsBytesSync(
       base64Decode(
@@ -1140,8 +1147,11 @@ void main() {
     expect(musicLyricsLookupTerm(hit), 'ように ');
   });
 
-  testWidgets('全屏动画点字查词；Esc 先关弹窗、再退出动画', (WidgetTester tester) async {
+  testWidgets('全屏动画点字查词；Esc 逐层关弹窗并续播、再退出动画', (WidgetTester tester) async {
     await pumpPage(tester);
+    await app.musicHost.musicSession.engine.play();
+    await tester.pump();
+    backend.log.clear();
     await tester.tap(
       find.byKey(const ValueKey<String>('music_lyrics_visualizer')),
     );
@@ -1169,10 +1179,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(app.searches, isNotEmpty);
     expect(app.searches.last, startsWith('沈むように'));
+    List<String> playback() =>
+        backend.log.where((String l) => l == 'play' || l == 'pause').toList();
+    expect(playback(), <String>['pause'], reason: '查词时按设置暂停');
+
+    // 弹窗开着时在动画里点另一个字：换词原地复用，不当成「关查词」续播。
+    v.onLookup!(
+      LyricVisualizerTextHit(
+        timelineIndex: row,
+        text: '沈むように',
+        charIndex: 2,
+        globalRect: const Rect.fromLTWH(340, 200, 20, 20),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(playback(), <String>['pause'], reason: '换词期间保持暂停');
 
     v.onExit();
     await tester.pump(const Duration(milliseconds: 500));
     expect(view, findsOneWidget, reason: '先关查词弹窗');
+    expect(playback(), <String>['pause', 'play'], reason: '最后一层关掉即续播');
     tester.widget<MusicLyricVisualizerView>(view).onExit();
     await tester.pump(const Duration(milliseconds: 500));
     expect(view, findsNothing);

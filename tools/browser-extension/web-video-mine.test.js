@@ -17,6 +17,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8');
+// 标题 / 隐身窗口的判据在这里，与 manifest 的 content_scripts 同处一个 realm。
+const ADAPTERS = fs.readFileSync(path.join(__dirname, 'subtitle-adapters.js'), 'utf8');
 
 // 装一个受控的 content-script 世界：bridge-shim 依赖的每个外部符号都可注入或缺席
 // （缺席时它必须靠 `typeof x === 'function'` 安全跳过，不能抛）。
@@ -27,6 +29,8 @@ function load({
   enqueueResult = { ok: true, count: 1 },
   title = 'テスト動画_哔哩哔哩_bilibili',
   mineResult = { ok: true, data: { result: 'success' } },
+  incognito = false,
+  top = undefined,         // window.top（子 frame 的所在页面）
   // subtitle-providers.js 导出的裁切窗边距原语（manifest 同隔离世界，恒在场）。
   // 传 null 模拟「老宿主没有这个函数」，验证降级不抛。
   clipWindowWithMargin = (startV, endV) => ({
@@ -36,6 +40,7 @@ function load({
   const sent = [];
   const enqueued = [];
   const toasts = [];
+  const toastSettings = []; // 与 toasts 逐条对应：这条提示点了会不会打开扩展设置
   const chrome = {
     runtime: {
       sendMessage: (msg, cb) => {
@@ -51,7 +56,7 @@ function load({
   };
   const windowObj = {
     fushiT: FUSHI_T,
-    fushiToast: (text) => toasts.push(text),
+    fushiToast: (text, sticky, openSettings) => { toasts.push(text); toastSettings.push(!!openSettings); },
     fushiEnqueue: (fields, sentence) => {
       enqueued.push({ fields, sentence });
       return enqueueResult;
@@ -61,15 +66,21 @@ function load({
   const ctx = { window: windowObj, chrome, document: { title } };
   if (frame !== undefined) ctx.fushiCaptureCurrentFrame = () => frame;
   if (clipWindowWithMargin) ctx.fushiClipWindowWithMargin = clipWindowWithMargin;
-  if (netflixCueText !== undefined) {
-    ctx.extractNetflixCueText = () => netflixCueText;
-    ctx.netflixSubtitleContainer = () => ({});
-  }
+  if (incognito) chrome.extension = { inIncognitoContext: true };
+  if (top) windowObj.top = top;
   vm.createContext(ctx);
+  vm.runInContext(ADAPTERS, ctx);
+  ctx.extractNetflixCueText = netflixCueText === undefined ? undefined : () => netflixCueText;
+  ctx.netflixSubtitleContainer = netflixCueText === undefined ? undefined : () => ({});
+  // manifest 里与 bridge-shim 同一个 content script 世界的真实模块。
+  for (const f of ['connection-diagnostics.js', 'mine-outcome.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f });
+    if (ctx.FUSHI_CONNECTION) windowObj.FUSHI_CONNECTION = ctx.FUSHI_CONNECTION;
+  }
   vm.runInContext(SRC, ctx);
   return {
     call: windowObj.flutter_inappwebview.callHandler,
-    sent, enqueued, toasts, windowObj,
+    sent, enqueued, toasts, toastSettings, windowObj,
   };
 }
 
@@ -270,6 +281,20 @@ test('普通网页带一个无关 <video>：解码帧与页面标题照发（现
   assert.strictEqual('clipSourceId' in sent[0], false);
 });
 
+test('隐身窗口：页面标题（含所在页面的）和网址都不随制卡请求发出', async () => {
+  for (const title of ['秘密の記事', '']) {
+    const { call, sent } = load({
+      mineContext: { ...bilibiliContext(), sourceUrl: '' }, title, incognito: true,
+      top: { document: { title: '秘密の記事' }, location: { href: 'https://secret.example/' } },
+    });
+    assert.strictEqual(await call('mineEntry', FIELDS), true);
+    assert.strictEqual('documentTitle' in sent[0], false);
+    assert.strictEqual('sourceUrl' in sent[0], false);
+    assert.strictEqual(sent[0].privateSource, true);
+    assert.ok(!JSON.stringify(sent).includes('秘密の記事'));
+  }
+});
+
 test('依赖缺席（老宿主没有 fushiMineContext / 取帧模块）也不抛，退回纯文本卡', async () => {
   const { call, sent } = load({ mineContext: null, frame: undefined });
   const ok = await call('mineEntry', { ...FIELDS, popupSelectionText: 'せんたく' });
@@ -449,3 +474,58 @@ test('共用拼装口：queue 档默认不出 body；forceImmediate（app 内无
   assert.strictEqual(forced.clip.kind, 'youtube', 'app 侧据 clip 身份按视频 id 直裁');
   assert.strictEqual('clipSourceKind' in forced.body, false, 'queue 档不冒充 immediate 可裁流');
 });
+
+test('普通网页框选区域截图：body 带 screenshotBase64 与 pageOrigin=true，且不采无关视频帧', async () => {
+  const { call, sent, windowObj } = load({
+    mineContext: {
+      window: null, site: 'other', clip: null, pageOrigin: true,
+      pageSentence: '这是普通网页正文里的一句例句。',
+      youtubeId: null, netflixId: null, mineAtV: null, documentTitle: '',
+    },
+    frame: { base64: 'VklERU8=', width: 640, height: 360 },
+    title: '普通文章页',
+  });
+  windowObj.fushiConfirmedRegion = () => 'UkVHSU9O';
+  const req = windowObj.fushiImmediateMineRequest('');
+  assert.strictEqual(req.queue, false);
+  assert.strictEqual(req.body.screenshotBase64, 'UkVHSU9O');
+  assert.strictEqual(req.body.pageOrigin, true);
+  assert.strictEqual(req.body.sentence, '这是普通网页正文里的一句例句。');
+  await call('mineEntry', FIELDS);
+  assert.strictEqual(sent[0].screenshotBase64, 'UkVHSU9O');
+  assert.strictEqual(sent[0].pageOrigin, true);
+});
+
+test('即时制卡成功但回带音频警告（如例句 TTS 失败）：toast 显示警告原因', async () => {
+  const { call, toasts } = load({
+    mineContext: {
+      window: null, site: 'other', clip: null, pageOrigin: true,
+      pageSentence: 'Example sentence.',
+      youtubeId: null, netflixId: null, mineAtV: null, documentTitle: '',
+    },
+    mineResult: { ok: true, status: 200, data: { result: 'success', message: '语音服务不可用' } },
+  });
+  const ok = await call('mineEntry', FIELDS);
+  assert.strictEqual(ok, true);
+  assert.deepStrictEqual(toasts, ['✓ ' + FUSHI_T('mine_done') + '\n⚠ 语音服务不可用']);
+});
+
+// 立即出卡失败时说真实原因：此前一律「制卡失败」，密钥错、服务端没有卡可落都看不出来。
+const HOST = { host: true, port: false, token: true };
+const onServer = (o) => ({
+  base: 'http://192.168.1.5:38765', port: 38765, manual: HOST, hostKind: 'server', target: 'server', reason: null, ...o,
+});
+for (const [name, mineResult, key, settings] of [
+  ['服务端没有卡可落（404）', { ok: false, status: 404, data: null, connection: onServer({ state: 'connected' }) }, 'mine_err_404_server', false],
+  ['服务端 Anki 没配好（notConfigured）', { ok: true, status: 200, data: { result: 'notConfigured' }, connection: onServer({ state: 'connected' }) }, 'mine_err_404_server', false],
+  ['服务端凭据被吊销（401）', { ok: false, status: 401, data: null, connection: onServer({ state: 'unauthorized' }) }, 'conn_unauthorized_server', true],
+  ['本机 app 密钥不对（401）', { ok: false, status: 401, data: null, connection: { state: 'unauthorized', target: 'auto' } }, 'mine_err_401', true],
+  ['本机 app 的 Anki 没配好', { ok: true, status: 200, data: { result: 'notConfigured' }, connection: { state: 'connected', target: 'auto' } }, 'mine_unconfigured', false],
+]) {
+  test('立即出卡失败说原因：' + name, async () => {
+    const { call, toasts, toastSettings } = load({ mineContext: bilibiliContext(), frame: null, mineResult });
+    assert.strictEqual(await call('mineEntry', FIELDS), false);
+    assert.deepStrictEqual(toasts, ['✗ ' + FUSHI_T(key)]);
+    assert.deepStrictEqual(toastSettings, [settings]);
+  });
+}

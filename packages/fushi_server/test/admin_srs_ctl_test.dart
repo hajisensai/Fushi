@@ -656,6 +656,7 @@ void main() {
       () => api.invoke,
       downloads: () => null,
       jobs: () => null,
+      database: () => throw StateError('unused'),
       dictionaries: () => null,
       srs: () => host.srs,
     );
@@ -665,6 +666,7 @@ void main() {
         () => api.invoke,
         downloads: () => null,
         jobs: () => null,
+        database: () => throw StateError('unused'),
         dictionaries: () => null,
       );
       final OpCatalog with_ = catalog();
@@ -817,6 +819,7 @@ void main() {
           }),
           downloads: () => null,
           jobs: () => null,
+          database: () => throw StateError('unused'),
           dictionaries: () => null,
           srs: () => host.srs,
         ),

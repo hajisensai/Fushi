@@ -9,6 +9,8 @@
 ///   成品时要 `confirm=true`（否则 409），本机卷在标注 / 生成时 409；再起后台任务。
 library;
 
+import 'package:fushi/src/ops/ctl_locked_works.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -173,7 +175,7 @@ class _PackageHandlers {
       throw ttsMangaPackageFailure(e);
     }
     if (call.optBool('wait') == true) await task.whenDone;
-    return task.toJson();
+    return await _json(task);
   }
 
   Future<List<String>> _exportKeys(CtlCall call) async {
@@ -203,10 +205,11 @@ class _PackageHandlers {
       // 整个系列：只取能导出的卷——要成品的话是有登记成品的卷（没有成品的卷要
       // 明确点名或用 scriptOnly），只要演出稿的话是本地漫画卷全部。
       final FushiDatabase db = _deps.appModel.database;
+      final CtlLibraryLookup lookup = await CtlLibraryLookup(db).pinned();
       final bool scriptOnly = call.optBool('scriptOnly') ?? false;
       final List<String> picked = <String>[];
       for (final String key in members) {
-        final EpubBookRow? row = await db.getEpubBook(key);
+        final EpubBookRow? row = await lookup.book(key);
         if (row == null || !isLocalMangaVolume(row)) continue;
         if (!scriptOnly && !await mangaHasAudio(db, key)) continue;
         picked.add(key);
@@ -347,7 +350,7 @@ class _PackageHandlers {
       throw ttsMangaPackageFailure(e);
     }
     if (call.optBool('wait') == true) await task.whenDone;
-    return task.toJson();
+    return await _json(task);
   }
 
   Map<String, Object?> _wirePlan(MangaPackageImportPlan plan) {
@@ -361,6 +364,12 @@ class _PackageHandlers {
     };
   }
 
+  Future<Map<String, Object?>> _json(MangaAudioPackageTask task) async =>
+      ctlPackageTaskJson(
+        task,
+        await CtlLockedWorks.load(_deps.appModel.database),
+      );
+
   MangaAudioPackageTask _requireTask(CtlCall call) {
     final String id = call.params['id'] ?? '';
     final MangaAudioPackageTask? task = _tasks.byId(id);
@@ -372,13 +381,13 @@ class _PackageHandlers {
   Future<Object?> task(CtlCall call) async {
     final MangaAudioPackageTask task = _requireTask(call);
     if (call.optBool('wait') == true) await task.whenDone;
-    return task.toJson();
+    return await _json(task);
   }
 
   Future<Object?> cancel(CtlCall call) async {
     final MangaAudioPackageTask task = _requireTask(call);
     return switch (_tasks.cancel(task)) {
-      MangaAudioPackageCancelOutcome.requested => task.toJson(),
+      MangaAudioPackageCancelOutcome.requested => await _json(task),
       MangaAudioPackageCancelOutcome.committing =>
         throw const CtlFailure.conflict('导入已经开始落库，不能取消（结束后可撤销）'),
       MangaAudioPackageCancelOutcome.finished =>

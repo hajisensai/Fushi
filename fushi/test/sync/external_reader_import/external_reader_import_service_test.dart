@@ -226,9 +226,13 @@ void main() {
     );
   });
 
-  test('re-importing the same backup changes nothing', () async {
+  test('re-importing .hoshi_b as .hoshi is idempotent', () async {
     final String path = writeBackup();
-    await runImport(path);
+    final File iosBackup = await File(path).copy('${path}_b');
+    final ExternalReaderImportReport first = await runImport(iosBackup.path);
+    expect(first.booksImported, 2);
+    expect(first.positionsWritten, 1);
+    expect(first.sessionsImported, 2);
     final List<StudySegmentRow> before = await db.getStudySegments(
       allProfiles: true,
     );

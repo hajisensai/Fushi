@@ -691,6 +691,7 @@ Future<void> _deleteOwnPlaylist(
     message: t.music_action_delete_playlist_confirm(name: playlist.title),
     icon: FushiIcons.delete,
     destructive: true,
+    nearTrigger: true,
   );
   if (!ok) return;
   try {

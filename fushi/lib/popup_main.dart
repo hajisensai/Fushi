@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi/src/startup/top_level_error_hooks.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart'
+    show registerLookupPopupSettingsPanel;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -17,6 +19,8 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
 import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show withoutFushiPageBackdrop;
@@ -27,6 +31,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_loading_view.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
+import 'package:fushi/src/pages/implementations/lookup_popup_settings_panel.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
@@ -51,6 +56,8 @@ void popupMain() {
       // 兜底取缓存目录即抛，app 外查词没有兜底发音（BUG-4940）。
       installEntryPointHostBindings();
       installRestrictedFeatures();
+      // 应用外查词窗的「弹窗设置」：窗口就是弹窗，面板整页打开。
+      registerLookupPopupSettingsPanel(LookupPopupSettingsPanel.new);
       // 查词弹窗的 WebView 同步读阅读器 JS 引擎源码（选区 / 光标脚本），runApp 前装好。
       await ReaderEngineAssets.preload();
       // BUG-2790：本引擎缓存复用、关窗只 detach，查词 WebView 必须走 TLHC，见
@@ -284,10 +291,15 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
       child: MaterialApp(
         navigatorKey: _toastNavigatorKey,
         debugShowCheckedModeBanner: false,
-        builder: (BuildContext context, Widget? child) => _buildWithSpacing(
-          context,
-          child,
-          appModel.themeNotifier.appUiScale,
+        // 本窗不经主 app 根的 wrapWithGlobalNavigation，快捷键绑定表在这里自己递给子树：「弹窗设置」
+        // 面板外的右键（ContextMenuTrigger）从它取绑定，没有就在按下时抛。
+        builder: (BuildContext context, Widget? child) => ShortcutBindingScope(
+          registry: appModel.shortcutRegistry,
+          child: _buildWithSpacing(
+            context,
+            child,
+            appModel.themeNotifier.appUiScale,
+          ),
         ),
         // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
         theme: withoutFushiPageBackdrop(

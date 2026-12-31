@@ -104,7 +104,7 @@ double librarySearchFieldHeight(BuildContext context) =>
 ///
 /// MD3（M3 Expressive filter chip）：与搜索框同高的全胶囊；未激活 = surfaceContainerHigh
 /// 填充（与并排的填充式搜索框同一语言）+ onSurfaceVariant 字；激活 =
-/// secondaryContainer 填充 + 前置对勾 + onSecondaryContainer 字。
+/// primary 填充 + 前置对勾 + onPrimary 字（与 [FushiFilterChip] 同一口径）。
 /// Apple：公共 pop-up 按钮外观 [FushiApplePopUpButtonFace]——iOS 27 是
 /// `tertiarySystemFill` 灰填充胶囊（无描边、内容自适应宽、15pt + 上下双箭头），
 /// macOS 27 宽窗是 `secondarySystemFill` 圆角 7 的 pop-up button（13pt）；高度
@@ -139,12 +139,12 @@ class LibraryFilterChip extends StatelessWidget
     return _FilterChipFace.of(context).face(context, this);
   }
 
-  /// M3E 筛选 chip：激活 = secondaryContainer 选中底 + 对勾，未激活 = 搜索面底。
+  /// M3E 筛选 chip：激活 = primary 选中底 + 对勾，未激活 = 搜索面底。
   Widget _buildMaterial(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final double height = libraryFilterChipHeight(context);
     final Color foreground = active
-        ? colors.onSecondaryContainer
+        ? colors.onPrimary
         : colors.onSurfaceVariant;
     final TextStyle? textStyle = Theme.of(context).textTheme.labelLarge
         ?.copyWith(
@@ -180,7 +180,7 @@ class LibraryFilterChip extends StatelessWidget
       alignment: Alignment.center,
       decoration: ShapeDecoration(
         color: active
-            ? FushiDesignTokens.of(context).surfaces.selected
+            ? colors.primary
             : FushiDesignTokens.of(context).surfaces.search,
         shape: const StadiumBorder(),
       ),

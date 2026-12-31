@@ -10,12 +10,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
-import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogAction;
+import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
+import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
+import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -47,8 +51,13 @@ import '../../helpers/real_until.dart';
 /// 作品页阶段 C（设计稿 2026-09-12 §1.3 / §2.3 / §5）：「下载全部」、「完成后自动
 /// 识别」chip、「识别本章」、「识别全部已下载」、订阅 / 新章自动下载。
 class _FakeAdapter implements OnlineMangaRuntimeAdapter {
+  _FakeAdapter([this.kind = OnlineMangaRuntimeKind.mihon]);
+
   @override
-  OnlineMangaRuntimeKind get kind => OnlineMangaRuntimeKind.mihon;
+  final OnlineMangaRuntimeKind kind;
+
+  /// 非 null 时刷新由它答复。
+  Future<OnlineMangaRefreshResult> Function()? onRefresh;
 
   @override
   bool get isSupportedOnThisPlatform => true;
@@ -60,6 +69,7 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
   Future<OnlineMangaRefreshResult> refresh(
     OnlineMangaLibraryEntry entry,
   ) async =>
+      await onRefresh?.call() ??
       OnlineMangaRefreshResult(series: entry.series, chapters: entry.chapters);
 
   @override
@@ -332,15 +342,11 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-/// 作品页 hero 的「⋯」更多操作（M3E 详情骨架：原 AppBar 动作、自动识别、
-/// 识别全部已下载都在这里）。
-const ValueKey<String> _moreKey = ValueKey<String>('online_work_more');
-
 /// 某一章行尾的溢出菜单按钮。
 Finder _chapterMenu(String chapterName) => find.descendant(
   of: find.ancestor(
     of: find.text(chapterName),
-    matching: find.byType(MediaDetailItemRow),
+    matching: find.byType(WorkItemRow),
   ),
   matching: find.byType(FushiOverflowMenu<String>),
 );
@@ -460,11 +466,12 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
-      await _pumpUntil(tester, find.byKey(_moreKey));
+      await _pumpUntil(
+        tester,
+        find.byKey(const ValueKey<String>('manga_series_auto_ocr_chip')),
+      );
       expect(appModel.prefsRepo.mangaDownloadAutoOcr, isFalse);
 
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_auto_ocr_chip')),
       );
@@ -642,8 +649,6 @@ void main() {
         findsNWidgets(2),
       );
 
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_ocr_all_downloaded')),
       );
@@ -658,7 +663,7 @@ void main() {
     expect(registry.records.single.bookKey, bookKey);
   });
 
-  testWidgets('订阅：书签开 → subscribed+autoDownload；菜单关自动下载；书签关两位都关', (
+  testWidgets('订阅：书签开 → subscribed+autoDownload；开关关自动下载；书签关两位都关', (
     WidgetTester tester,
   ) async {
     sizeView(tester);
@@ -683,16 +688,11 @@ void main() {
         find.byKey(const ValueKey<String>('manga_series_subscribe')),
       );
       expect(find.byIcon(FushiIcons.bookmarkAdd), findsOneWidget);
-      // 没订阅时「⋯」里没有「新章自动下载」。
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      // 没订阅时右栏没有「新章自动下载」开关。
       expect(
         find.byKey(const ValueKey<String>('manga_series_auto_download')),
         findsNothing,
       );
-      // 点遮罩关菜单。
-      await tester.tapAt(const Offset(4, 4));
-      await _settle(tester);
 
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_subscribe')),
@@ -706,8 +706,6 @@ void main() {
     expect(find.byIcon(FushiIcons.filled(FushiIcons.bookmark)), findsOneWidget);
 
     await tester.runAsync(() async {
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_auto_download')),
       );
@@ -727,10 +725,6 @@ void main() {
     expect(entry.subscribed, isFalse);
     expect(entry.autoDownload, isFalse, reason: '关订阅把两位一起关');
     expect(find.byIcon(FushiIcons.bookmarkAdd), findsOneWidget);
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
-    });
     expect(
       find.byKey(const ValueKey<String>('manga_series_auto_download')),
       findsNothing,
@@ -774,7 +768,7 @@ void main() {
       find.descendant(
         of: find.ancestor(
           of: find.text('Chapter 2'),
-          matching: find.byType(MediaDetailItemRow),
+          matching: find.byType(WorkItemRow),
         ),
         matching: done,
       ),
@@ -879,6 +873,162 @@ void main() {
       states.values.where((MangaChapterStateRow s) => s.readAt != null),
       isEmpty,
     );
+  });
+
+  // 页面关掉后 `ref` 不能再用：要写的库与同步基线得在发请求之前取好。
+  group('Kavita：等服务器答复时离开作品页', () {
+    OnlineMangaChapter chapter({int? pagesRead}) => OnlineMangaChapter(
+      key: '201',
+      name: 'Chapter 1',
+      raw: <String, Object?>{
+        'chapterId': 201,
+        'volumeId': 11,
+        'pages': 10,
+        'pagesRead': ?pagesRead,
+      },
+    );
+    const OnlineMangaSeries series = OnlineMangaSeries(
+      key: '42',
+      title: 'Series',
+      raw: <String, Object?>{'seriesId': 42, 'libraryId': 1},
+    );
+
+    Future<EpubBookRow> open(
+      WidgetTester tester,
+      _TestAppModel appModel,
+      OnlineMangaLibraryService shelf,
+    ) async {
+      final EpubBookRow row = await shelf.add(
+        OnlineMangaLibraryEntry(
+          runtime: OnlineMangaRuntimeKind.kavita,
+          extensionPackage: kKavitaMangaPackage,
+          sourceId: 'srv',
+          series: series,
+          chapters: <OnlineMangaChapter>[chapter()],
+        ),
+      );
+      await tester.pumpWidget(
+        _harness(appModel, row.bookKey, registry: _RecordingRegistry()),
+      );
+      await _pumpUntil(tester, find.text('Chapter 1'));
+      await _settle(tester);
+      return row;
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      Navigator.of(tester.element(find.byType(MangaSeriesPage)))
+          .pushReplacement(
+            MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+          )
+          .ignore();
+      await _settle(tester);
+      await _settle(tester);
+      expect(find.byType(MangaSeriesPage), findsNothing);
+    }
+
+    testWidgets('标已读：本机照样标上', (WidgetTester tester) async {
+      sizeView(tester);
+      final HttpOverrides? overrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = overrides);
+      addTearDown(KavitaApiRegistry.instance.closeAll);
+      final OnlineMangaLibraryService shelf = OnlineMangaLibraryService(
+        database: db,
+        rootDirectory: Directory(p.join(root.path, 'legacy')),
+        adapter: _FakeAdapter(OnlineMangaRuntimeKind.kavita),
+      );
+      final _TestAppModel appModel = _TestAppModel(db, shelf, root);
+      await tester.runAsync(() async {
+        final Completer<void> marking = Completer<void>();
+        final Completer<void> reply = Completer<void>();
+        final HttpServer http = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        http.listen((HttpRequest request) async {
+          await request.drain<void>();
+          if (request.uri.path == '/api/Reader/mark-multiple-read') {
+            marking.complete();
+            await reply.future;
+          }
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{"token":"jwt"}');
+          await request.response.close();
+        });
+        await appModel.prefsRepo.setKavitaServers(<KavitaServerConfig>[
+          KavitaServerConfig(
+            id: 'srv',
+            name: 'Kavita',
+            serverUrl: Uri.parse('http://127.0.0.1:${http.port}'),
+            apiKey: 'K',
+            allowInsecureHttp: true,
+          ),
+        ]);
+        final EpubBookRow row = await open(tester, appModel, shelf);
+        await tester.tap(_chapterMenu('Chapter 1'));
+        await _settle(tester);
+        await tester.tap(find.text(t.manga_series_mark_read));
+        await _settle(tester);
+        await marking.future;
+        await leave(tester);
+        reply.complete();
+        await untilRealAsync(
+          () async =>
+              (await db.getMangaChapterState(
+                bookUid: row.uid,
+                chapterKey: '201',
+              ))?.readAt !=
+              null,
+          what: '本机标上已读',
+          timeout: const Duration(seconds: 5),
+        );
+        await untilReal(
+          () => appModel.prefsRepo
+              .prefOf<String>(kKavitaMangaSyncStatePref, '')
+              .isNotEmpty,
+          what: '记下两侧一致的页',
+          timeout: const Duration(seconds: 5),
+        );
+        await http.close(force: true);
+      });
+    });
+
+    testWidgets('刷新：服务器上读到的页照样并进本机', (WidgetTester tester) async {
+      sizeView(tester);
+      final _FakeAdapter adapter = _FakeAdapter(OnlineMangaRuntimeKind.kavita);
+      final OnlineMangaLibraryService shelf = OnlineMangaLibraryService(
+        database: db,
+        rootDirectory: Directory(p.join(root.path, 'legacy')),
+        adapter: adapter,
+      );
+      final _TestAppModel appModel = _TestAppModel(db, shelf, root);
+      await tester.runAsync(() async {
+        final Completer<void> asked = Completer<void>();
+        final Completer<void> reply = Completer<void>();
+        adapter.onRefresh = () async {
+          if (!asked.isCompleted) asked.complete();
+          await reply.future;
+          return OnlineMangaRefreshResult(
+            series: series,
+            chapters: <OnlineMangaChapter>[chapter(pagesRead: 4)],
+          );
+        };
+        final EpubBookRow row = await open(tester, appModel, shelf);
+        await asked.future;
+        await leave(tester);
+        reply.complete();
+        await untilRealAsync(
+          () async =>
+              (await db.getMangaChapterState(
+                bookUid: row.uid,
+                chapterKey: '201',
+              ))?.lastPage ==
+              4,
+          what: '本机跟上服务器的页',
+          timeout: const Duration(seconds: 5),
+        );
+      });
+    });
   });
 
   testWidgets('章节多选：批量识别只排已下载的章（旧→新），全没下载时提示且不排', (WidgetTester tester) async {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -41,6 +42,7 @@ void main() {
   (AiChatClient Function(), List<List<Object?>>) capture() {
     final List<List<Object?>> requests = <List<Object?>>[];
     AiChatClient factory() => AiChatClient(
+      feature: AiFeature.mangaOcr,
       client: MockClient((http.Request request) async {
         final Map<String, Object?> body =
             jsonDecode(request.body) as Map<String, Object?>;
@@ -129,6 +131,17 @@ void main() {
       expect(isSuspectMangaOcrText('안녕하세요', language: 'ko'), isFalse);
       expect(isSuspectMangaOcrText('Hello あ', language: 'en'), isTrue);
       expect(isSuspectMangaOcrText("I can't do it", language: 'en'), isFalse);
+    });
+
+    test('天城文（印地语等）：纯拉丁乱码或混进中日韩文字判可疑，正常天城文与短大写缩写不判', () {
+      expect(isSuspectMangaOcrText('Il0', language: 'hi'), isTrue);
+      expect(isSuspectMangaOcrText('hello', language: 'hi-IN'), isTrue);
+      expect(isSuspectMangaOcrText('hello', language: ' hi-IN '), isTrue);
+      expect(isSuspectMangaOcrText('नमस्ते あ', language: 'hi'), isTrue);
+      expect(isSuspectMangaOcrText('नमस्ते दुनिया', language: 'hi'), isFalse);
+      expect(isSuspectMangaOcrText('नमस्ते दुनिया', language: ' hi '), isFalse);
+      expect(isSuspectMangaOcrText('नमस्कार', language: 'mr'), isFalse);
+      expect(isSuspectMangaOcrText('OK', language: 'hi'), isFalse);
     });
   });
 

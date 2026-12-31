@@ -261,9 +261,13 @@ VoiceHookLookupError LookupGateLocked(const SharedHeader* h,
 // intentionally retries its writer claim for up to one second; WH_MOUSE_LL may
 // never do that because Windows synchronously stalls global input until the
 // callback returns. This path accepts one CAS attempt and otherwise fails open.
+// |expected_seq| != 0 makes the write conditional: it only lands on that exact
+// stable generation, so "retire what I just read" can never overwrite a request
+// another owner published in between.
 uint32_t TryPublishLookupShieldRequestOnce(
     SharedHeader* header, uint32_t owner_kind, uint64_t target_hwnd,
-    uint64_t transaction_id, uint32_t active_buttons, bool allow_risk) {
+    uint64_t transaction_id, uint32_t active_buttons, bool allow_risk,
+    uint32_t expected_seq = 0) {
   if (header == nullptr) return 0;
   const uint32_t normalized_buttons =
       active_buttons & fushi_voice_hook::kLookupShieldButtonMask;
@@ -285,6 +289,7 @@ uint32_t TryPublishLookupShieldRequestOnce(
   if ((current & fushi_voice_hook::kLookupShieldRequestWriteInProgress) != 0) {
     return 0;
   }
+  if (expected_seq != 0 && current != expected_seq) return 0;
   const uint32_t token =
       current | fushi_voice_hook::kLookupShieldRequestWriteInProgress;
   const LONG observed = InterlockedCompareExchange(
@@ -360,10 +365,29 @@ void ResetLookupCursorsLocked(ReaderState& st, const SharedHeader* h) {
   }
 }
 
+// BUG-7004 — 解除映射前退役覆盖窗口（Popup）留在请求槽里的事务。Fushi 可以在游戏还
+// 开着时关掉会话：之后宿主再也够不着这块共享内存，槽里若停在「按下」，游戏的左键会被
+// 一直藏掉；停在「已结束」，下一次真正点游戏的那一下会被当成快击余波吞掉。
+// 调用方持 mapping_lifetime 独占端，因此没有覆盖窗口回调正在写。
+void RetireOverlayClickShieldBeforeUnmap(SharedHeader* header) {
+  if (LookupGateLocked(header, false) != VoiceHookLookupError::kNone) return;
+  const fushi_voice_hook::LookupShieldRequestSnapshot stable =
+      fushi_voice_hook::ReadLookupShieldRequest(header);
+  if (!stable.valid ||
+      stable.owner_kind != fushi_voice_hook::kLookupShieldOwnerPopup ||
+      (stable.transaction_id == 0 && stable.active_buttons == 0)) {
+    return;
+  }
+  TryPublishLookupShieldRequestOnce(
+      header, fushi_voice_hook::kLookupShieldOwnerPopup, stable.target_hwnd,
+      /*transaction_id=*/0, /*active_buttons=*/0u, false, stable.seq);
+}
+
 // 解除映射、清句柄。调用方持锁。
 void CloseLocked(ReaderState& st) {
   if (st.header != nullptr) {
     AcquireSRWLockExclusive(&st.mapping_lifetime);
+    RetireOverlayClickShieldBeforeUnmap(st.header);
     UnmapViewOfFile(st.header);
     st.header = nullptr;
     ReleaseSRWLockExclusive(&st.mapping_lifetime);
@@ -1125,11 +1149,14 @@ void HandleLookupPresent(
                               &client_height, &root_client_x,
                               &root_client_y)) {
       // Only retire the old bitmap AFTER the live composition surface is in
-      // place. Dismissing first created a guaranteed blank interval whenever
+      // place. Retiring first created a guaranteed blank interval whenever
       // direct presentation failed and CapturePreview had to recover.
-      const VoiceHookLookupError dismiss = reader.WriteLookupDismiss(meta.seq);
-      if (dismiss != VoiceHookLookupError::kNone) {
-        result->Success(LookupErrorMap(dismiss));
+      // This is not a dismiss: the lookup is open on the direct surface, so
+      // the same frame carries the looked-up term's highlight range.
+      const VoiceHookLookupError handed_off =
+          reader.WriteLookupDirectSurface(meta);
+      if (handed_off != VoiceHookLookupError::kNone) {
+        result->Success(LookupErrorMap(handed_off));
         return;
       }
       result->Success(flutter::EncodableValue(flutter::EncodableMap{
@@ -1214,7 +1241,6 @@ bool HandleLookupCall(const flutter::MethodCall<flutter::EncodableValue>& call,
   if (method != "galLookupSetEnabled" &&
       method != "galLookupSetGeometryAdmission" &&
       method != "galLookupPresent" &&
-      method != "galLookupPresentHighlight" &&
       method != "galLookupDismiss" &&
       method != "galLookupSuspendForCapture" &&
       method != "galLookupInput") {
@@ -1310,27 +1336,6 @@ bool HandleLookupCall(const flutter::MethodCall<flutter::EncodableValue>& call,
     }
     return true;
   }
-  if (method == "galLookupPresentHighlight") {
-    // 悬停只挪高亮：不抓帧、不拷像素。
-    VoiceHookLookupPresent meta;
-    meta.seq = static_cast<uint64_t>(ReadLookupInt(call, "seq"));
-    meta.anchor_x = static_cast<int32_t>(ReadLookupInt(call, "anchorX"));
-    meta.anchor_y = static_cast<int32_t>(ReadLookupInt(call, "anchorY"));
-    meta.highlight_start =
-        static_cast<uint32_t>(ReadLookupInt(call, "highlightStart"));
-    meta.highlight_len =
-        static_cast<uint32_t>(ReadLookupInt(call, "highlightLen"));
-    const VoiceHookLookupError error =
-        VoiceHookReader::Instance().WriteLookupHighlight(meta);
-    if (error != VoiceHookLookupError::kNone) {
-      result->Success(LookupErrorMap(error));
-      return true;
-    }
-    result->Success(flutter::EncodableValue(flutter::EncodableMap{
-        {flutter::EncodableValue("ok"), flutter::EncodableValue(true)}}));
-    return true;
-  }
-
   if (method == "galLookupPresent") {
     HandleLookupPresent(call, std::move(result));
     return true;
@@ -2441,6 +2446,29 @@ uint32_t VoiceHookReader::TryPublishOverlayClickShieldTransaction(
       down ? fushi_voice_hook::kLookupShieldButtonLeft : 0u, false);
 }
 
+uint32_t VoiceHookReader::TryClearCompletedOverlayClickShieldTransaction(
+    HWND game, uint64_t completed_transaction_id) {
+  if (game == nullptr || completed_transaction_id == 0) return 0;
+  ReaderState& st = State();
+  MappingLifetimeShared mapping(st);
+  if (!mapping.owned() ||
+      LookupGateLocked(st.header, false) != VoiceHookLookupError::kNone) {
+    return 0;
+  }
+  const fushi_voice_hook::LookupShieldRequestSnapshot stable =
+      fushi_voice_hook::ReadLookupShieldRequest(st.header);
+  if (!stable.valid ||
+      stable.owner_kind != fushi_voice_hook::kLookupShieldOwnerPopup ||
+      stable.transaction_id != completed_transaction_id ||
+      stable.active_buttons != 0) {
+    return 0;
+  }
+  return TryPublishLookupShieldRequestOnce(
+      st.header, fushi_voice_hook::kLookupShieldOwnerPopup,
+      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(game)),
+      /*transaction_id=*/0, /*active_buttons=*/0u, false, stable.seq);
+}
+
 bool VoiceHookReader::OverlayClickShieldTransactionOrphaned(
     HWND game, uint64_t transaction_id) {
   if (game == nullptr || transaction_id == 0) return true;
@@ -2875,7 +2903,7 @@ VoiceHookLookupWriteResult VoiceHookReader::WriteLookupFrame(
   return out;
 }
 
-VoiceHookLookupError VoiceHookReader::WriteLookupHighlight(
+VoiceHookLookupError VoiceHookReader::WriteLookupDirectSurface(
     const VoiceHookLookupPresent& meta) {
   ReaderState& st = State();
   std::lock_guard<std::mutex> lock(st.mutex);
@@ -2884,12 +2912,7 @@ VoiceHookLookupError VoiceHookReader::WriteLookupHighlight(
   if (gate != VoiceHookLookupError::kNone) {
     return gate;
   }
-  // 只更新高亮：与收卡同构的"无像素帧"，区别只在 flags。
-  //
-  // 为什么值得单开一条路：悬停换一个字，卡片内容一个像素都没变，但普通 present 会
-  // 走完整的「CapturePreview → PNG 编码 → WIC 解码 → 全卡 memcpy」。鼠标划过一行就是
-  // 几十次，真机症状就是"太卡了"。高亮画在游戏自己的图层上、不在卡片位图里，所以这条
-  // 路一个像素都不需要。
+  // 与收卡同构的"无像素帧"，区别只在 flags 与它带着的高亮区间。
   const uint64_t publish_seq = ++st.lookup_publish_seq;
   const uint32_t index =
       static_cast<uint32_t>(publish_seq % h->lookup_frame_count);
@@ -2908,7 +2931,7 @@ VoiceHookLookupError VoiceHookReader::WriteLookupHighlight(
   frame->highlight_len = meta.highlight_len;
   frame->byte_len = 0;
   frame->hit_seq = meta.seq;
-  frame->flags = fushi_voice_hook::kLookupFrameHighlightOnly;
+  frame->flags = fushi_voice_hook::kLookupFrameDirectSurface;
   frame->reserved = 0;
   frame->reserved2 = 0;
   fushi_voice_hook::AtomicStorePreview64(&frame->seq, publish_seq);

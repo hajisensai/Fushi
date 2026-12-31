@@ -174,7 +174,7 @@ class TtsVerifySentence {
   final int endMs;
 }
 
-/// 一章的校对：低于 [threshold] 的句标出来。
+/// 一章的校对：标出文字相似度低或有异常尾声的句子，同一句只出现一次。
 ///
 /// [heardRewrites] 是「识别后替换」规则（[TtsTextRuleKind.postRecognition]）：每句
 /// 听到的文本先按它改回原文写法再比对（规则可能跨识别 token，所以按句拼好之后再
@@ -183,6 +183,7 @@ List<TtsRenderFlag> flagTtsChapterSentences({
   required List<TtsVerifySentence> sentences,
   required List<TtsHeardToken> heard,
   double threshold = kAsrSuggestedSimilarityThreshold,
+  Set<int> vocalizations = const <int>{},
   List<TtsPronunciationRule> heardRewrites = const <TtsPronunciationRule>[],
 }) {
   final List<String> texts = <String>[
@@ -202,11 +203,13 @@ List<TtsRenderFlag> flagTtsChapterSentences({
       text: sentences[i].text,
       spokenText: sentences[i].spokenText,
     );
-    if (similarity < threshold) {
+    final bool tail = vocalizations.contains(sentences[i].planIndex);
+    if (similarity < threshold || tail) {
       flags.add(
         TtsRenderFlag(
           sentence: sentences[i].planIndex,
           similarity: similarity,
+          tailVocalization: tail,
           heard: texts[i],
         ),
       );

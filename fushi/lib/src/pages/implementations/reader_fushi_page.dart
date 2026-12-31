@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
+import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -62,19 +63,22 @@ import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/media/novel/web/web_novel_library.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
+import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButton;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, deriveSurfaceRolesFrom;
 import 'package:fushi/src/models/fushi_reader_palette.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
-    show
-        DictionaryPopupToolGroup,
-        dictionaryPopupTopActionConstraints,
-        kDictionaryPopupTopActionIconSize;
+    show DictionaryPopupHostAction, DictionaryPopupHostGlyph;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show
         DictionaryPopupInputSpec,
@@ -123,7 +127,6 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_resume_store.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
     show AudiobookSpeedSlider;
-import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
@@ -152,7 +155,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_typography_panel.
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_av_sync_panel.dart'
     show showLyricsAvSyncPanel;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart'
-    show showLyricsSpeedPanel;
+    show showLyricsAnchoredPanel, showLyricsSpeedPanel;
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi/src/media/audiobook/audiobook_subtitle_export_flow.dart';
@@ -169,10 +172,8 @@ import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
-import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
@@ -198,6 +199,7 @@ import 'package:fushi/src/reader/reader_bookmark_logic.dart';
 import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/reader/font_vertical_baseline_flag.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_vertical_quote_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
@@ -280,6 +282,7 @@ import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/stats/lyrics_read_unit.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
@@ -311,7 +314,6 @@ import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/volume_key_channel.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -321,7 +323,6 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
         FushiDesktopTitleBar,
         FushiTitleBarColorScope,
         FushiTitleBarRevealScope;
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart'
@@ -772,6 +773,50 @@ typedef ReaderThemeOverrides = ({
   Color? selectionText,
   Color? link,
 });
+
+/// 自定义主题在阅读器四角色上的显式覆盖（BUG-2187）：全部经 AppModel 的
+/// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
+/// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
+ReaderThemeOverrides readerThemeOverridesOf(ThemeNotifier theme) => (
+  bg: theme.activeCustomThemeBackgroundColor,
+  fg: theme.activeCustomThemeFontColor,
+  selection: theme.activeCustomThemeSelectionColor,
+  selectionText: theme.activeCustomThemeSelectionTextColor,
+  link: theme.activeCustomThemeLinkColor,
+);
+
+/// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
+/// preset 命中用手调底色，未命中（light/system/自定义/未来 key）跟随真实
+/// ColorScheme，自定义主题再盖上用户显式指定的角色。
+///
+/// 不依赖阅读器页面，所以「导出片段视频」的命令行路径与页面取同一份颜色。
+ReaderThemeColors readerThemeColorsOf(ThemeNotifier theme) {
+  // 墨水屏：正文 CSS 无视主题 key 一律纯黑白（[ReaderContentStyles.css] 的
+  // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
+  // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
+  // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
+  if (theme.einkMode) {
+    final bool dark = theme.isDarkMode;
+    final ReaderThemeColors themed = resolveReaderThemeColors(
+      themeKey: theme.readerThemeKey,
+      presetMap: kReaderPaperPresets,
+      scheme: theme.buildColorScheme(dark ? Brightness.dark : Brightness.light),
+      customOverrides: readerThemeOverridesOf(theme),
+      audioHighlightOverride: theme.audioHighlightColor,
+    );
+    return einkReaderThemeColors(themed, dark: dark);
+  }
+  return resolveReaderThemeColors(
+    themeKey: theme.readerThemeKey,
+    presetMap: kReaderPaperPresets,
+    scheme: theme.buildColorScheme(
+      theme.isDarkMode ? Brightness.dark : Brightness.light,
+    ),
+    customOverrides: readerThemeOverridesOf(theme),
+    // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
+    audioHighlightOverride: theme.audioHighlightColor,
+  );
+}
 
 /// 把 [overrides] 里非空的角色盖到 [base] 上。
 ///
@@ -1737,8 +1782,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// part 调用。
   DictionaryPopupWebViewState? get _caretTopPopupState => topPopupState;
 
-  int get _caretTopVisiblePopupIndex => topVisiblePopupIndex;
-
   List<DictionaryPopupWebViewState> get _caretVisiblePopupStatesTopDown =>
       visiblePopupStatesTopDown;
 
@@ -1987,6 +2030,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （BUG-1107 / BUG-2206）；账本只计翻走的单元，跳过的从未成为当前单元，结构上
   /// 不需要播种。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
+    isRunning: () => _studyClock.ensure().isRunning,
     onCredit: (List<(int, int)> fresh) =>
         _studyClock.ensure().addChars(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>
@@ -2140,6 +2184,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 听书按钮 / B 键据此先告诉用户缺的是哪个文件，再给朗读 / 导入入口。
   AudiobookLaunchAudioIncomplete? _audiobookLaunchRefusal;
 
+  /// 本书的录音有声书这次怎么样了（[_resolveAudioSlot] 写，朗读不改它）。控制器为空说明
+  /// 不了「没有有声书」：也可能是缺文件、起动失败、「听书」关着。
+  _RecordingSlot _recordingSlot = _RecordingSlot.unresolved;
+
+  /// 与正文同在一处的那次朗读：从正文这里起的、已定到采用来的那一章，或用户自己挪过去的。它
+  /// 往下念就是用户在往下读，不算「有声书把正文带走」。
+  TtsReadAlong? _narrationWithText;
+
   /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、
   /// 文档代次、cue 窗口、歌词阅读位置、插图与「弹出停留」、歌词主题都归它；编排在
   /// lyrics.part.dart。
@@ -2223,8 +2275,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 当前可交互文档的 WebView：歌词覆盖层在场时是歌词 WebView，否则是正文。
   /// 选词 / 清选区 / 查词高亮这类「对用户正在看的那份文档」的操作都走它。
-  InAppWebViewController? get _surfaceController =>
-      _lyrics.mode ? _lyrics.controller : _controller;
+  /// 全屏歌词动画盖着时两个 WebView 都看不见，没有可交互文档，为 null：否则按屏幕坐标
+  /// 取词会选中停在屏外的歌词页上的字（BUG-6783）。
+  InAppWebViewController? get _surfaceController => _lyrics.visualizerShown
+      ? null
+      : _lyrics.mode
+      ? _lyrics.controller
+      : _controller;
 
   /// 与 [_surfaceController] 配对的 RenderBox 钥匙。
   GlobalKey get _surfaceWebViewKey =>
@@ -2284,13 +2341,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     debugLabel: 'readerChrome',
   );
 
-  // The dictionary popup's Flutter header toolbar (favourite / replay / play /
-  // play-from-cue) is a sibling layer of the popup WebView content, reached by
-  // Up at the top of the content — exactly like the reader bottom bar relative
-  // to the reading content. Its own scope so focus can move into it and back.
-  final FocusScopeNode _popupHeaderScope = FocusScopeNode(
-    debugLabel: 'popupHeader',
-  );
+  /// 手柄 / 方向键的焦点此刻停在哪一层弹窗的词头行（或它的「⋯」菜单）里；null = 不在。那一行
+  /// 画在弹窗网页里，Flutter 焦点始终留在 [_focusNode]，按键由本页转给
+  /// `DictionaryPopupWebViewState.headNav`。
+  DictionaryPopupWebViewState? _popupHeadOwner;
 
   // The char-level dictionary reading-cursor state machine, owned by the shared
   // [DictionaryCaretController] (TODO-387) so video / home / standalone-window
@@ -2508,10 +2562,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   bool get _topProgressFloating =>
       ReaderFushiSource.instance.topProgressFloating;
 
-  /// 底栏是否悬浮 == 「悬浮控制栏」开关（偏好键沿用旧名 `tap_empty_hide_chrome`）。
-  /// 它只定栏浮在正文上还是占位置；点空白收放两种形态都响应（[_toggleControlBar]）。
-  bool get _bottomBarFloating =>
-      ReaderFushiSource.instance.tapEmptyToHideChrome;
+  /// 控制栏是否浮在正文上（不占位置）：只有悬浮样式才可能，贴边栏恒占位
+  /// （[readerBarsFloatOverText]）。点空白收放两种形态都响应（[_toggleControlBar]）。
+  bool get _bottomBarFloating => readerBarsFloatOverText(
+    toolbarStyle: _toolbarStyle,
+    floatOverText: ReaderFushiSource.instance.tapEmptyToHideChrome,
+  );
 
   /// TODO-975：顶部进度的预留高（单一真相源）。关进度 / 悬浮态恒 0（需求 A：关进度
   /// 回收 18px），挤压且显示时占 [_infoStripHeight]。
@@ -2775,6 +2831,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }());
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    onTeardown(
+      watchReadingClockLifecycle(
+        setStopped: _studyClock.setLifecycleStopped,
+        flushPosition: _syncAndFlushPosition,
+      ),
+    );
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
     _sessionRemoteRelease = onTeardown(
@@ -2903,7 +2965,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (_popInProgress) return;
       _popInProgress = true;
       Navigator.of(context).pop();
+    } finally {
+      _markSectionLayoutReady(); // 中途退出的也放行等它的对账。
     }
+  }
+
+  /// 双页 / 图片合并的拼合表建好了（或不会再建）：Kavita 对账等它，才知道哪些章显示在同一屏。
+  final Completer<void> _sectionLayoutReady = Completer<void>();
+
+  void _markSectionLayoutReady() {
+    if (!_sectionLayoutReady.isCompleted) _sectionLayoutReady.complete();
   }
 
   /// BUG-898：打开书时从 Drift 灌入本书已揭开的图片 key（跨 app 重启持久 + 图片库双向
@@ -3120,7 +3191,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _openTrace.markLate('audioSlot');
     });
     await Future.wait(<Future<void>>[
-      _initSpreadMap(appModelNoUpdate.database),
+      _initSpreadMap(
+        appModelNoUpdate.database,
+      ).whenComplete(_markSectionLayoutReady),
       _loadRevealedImageKeys(db),
     ]);
     if (!mounted) return;
@@ -3217,10 +3290,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
     _openTrace.mark('position');
 
-    if (_settings!.keepScreenAwake) {
-      unawaited(setScreenWakelock(enable: true, source: 'reader open'));
-    }
-
     final ReaderFushiSource src = ReaderFushiSource.instance;
     if (src.volumePageTurningEnabled) {
       _setupVolumeKeyHandlers();
@@ -3238,7 +3307,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
-    await _alignAudioToAdoptedKavitaSection();
+    await _settleKavitaLandingOnOpen();
     if (!mounted) return;
 
     _audioCues.markSlotResolved();
@@ -3635,8 +3704,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
     _focusNode.dispose();
     _chromeFocusScope.dispose();
-    _popupHeaderScope.dispose();
-    unawaited(setScreenWakelock(enable: false, source: 'reader dispose'));
     super.dispose();
   }
 
@@ -3769,32 +3836,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _audiobook.controller?.setReaderVisible(
       readerVisibleForLifecycleState(state),
     );
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      // HBK-AUDIT-122: sync lyrics cue position before flushing so backgrounding
-      // in lyrics mode persists the current playback position, not a stale scroll.
-      _syncAndFlushPosition();
-      // BUG-892: 进后台/失焦（桌面切窗 = inactive）时停掉阅读时钟——否则后台挂起、
-      // 熄屏、睡眠期间的墙钟时长会在恢复时被一次性计入（34h 的书 / 单小时 >1h / 凌晨
-      // 幻影阅读）。这就是「切屏自动暂停」：stop() 先结算失焦瞬间的部分窗口（受
-      // kMaxReadingGap 守卫）再封段落库，时长与字数在同一段里一起写穿。
-      // BUG-2209：置生命周期旗再经统一判据停表——后台听书跟随经 _studyClock.ensure
-      // 到达时看到旗子，不会把时钟重新起起来。
-      // BUG-2558：判据里「有声书此刻在播」能豁免这枚旗（媒体中心后台播放 = 在听书
-      // 学习，照常计时），所以这里只管置旗，停不停交给统一判据。
-      // 熄屏 / 挂起但**没在播**的情形与从前完全一致：判据照样停表。
-      _studyClock.setLifecycleStopped(true);
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到
       // 页级 [_focusNode]，导致切窗回来后页级 / 全局快捷键全死，且因是焦点状态而非可
       // 重建对象，只有重启 app 才靠 autofocus 抢回。对齐视频页 [_reclaimVideoFocusIfOwned]
       // 的 resumed 回收范式，把焦点收回正文（门控见 helper，绝不抢对话框 / 查词焦点）。
       _focusOwnership.reclaim(FocusReclaimCause.appResumed);
-      // BUG-892 / BUG-1052: 后台那段间隔靠「时钟停着」丢弃，而不是靠回前台重锚一个
-      // 墙钟基准——后者会连同重锚前那段**真实前台阅读时长**一起抹掉。start() 只重锚
-      // tick 起点并开新段；不存在第二个可被重置的时钟。用户手动暂停 / 面板仍开着时
-      // 不自动续表（统一判据 studyClockMayRun）。
-      _studyClock.setLifecycleStopped(false);
       // BUG-2961：后台听书期间视口这份「音频位置的投影」会丢：WebView 不可见被节流，
       // 跟随滚动没落地；帧被冻结，积压的 post-frame（跨章恢复重锚的提交）到回前台第一
       // 帧才执行，把视口拽回进章那一句。之前只能等下一次 cue 变化才纠正。排在第一帧
@@ -4021,7 +4068,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                     explicitExit: _exitBookRequested,
                   )) {
                     case ReaderBackStep.closeDictionary:
-                      clearDictionaryResult();
+                      dismissTopPopup();
                       return;
                     case ReaderBackStep.closeVisualizer:
                       _closeLyricsVisualizer();
@@ -4656,9 +4703,10 @@ $liveConfigJs
 
   Future<void> _applyChapterHighlights() async {
     if (_controller == null) return;
+    final int section = _currentChapter;
     final List<FavoriteSentence> chapterFavs = await _mining
-        .favoritesForSection(_currentChapter);
-    if (!mounted || _controller == null) return;
+        .favoritesForSection(section);
+    if (!mounted || _controller == null || section != _currentChapter) return;
     if (chapterFavs.isEmpty) return;
     await _controller!.evaluateJavascript(
       source: _chapterHighlightsScript(chapterFavs),
@@ -4745,6 +4793,9 @@ $liveConfigJs
   /// audiobook.part.dart 的 [_handleExplicitCueJump]。
   @override
   void onExplicitCueJump(AudioCue cue) => _handleExplicitCueJump(cue);
+
+  @override
+  void onUserAudioSeek(AudioCue? target) => _handleUserAudioSeek(target);
 
   /// 大跨度音频跳转的出发点 → 「跳转回退」历史（jump_history.part.dart）。
   @override
@@ -4855,6 +4906,10 @@ $liveConfigJs
     _mining.draft.clear();
     return _mining.draft.length;
   }
+
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _mining.draft.contextCounts;
 
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见
@@ -5001,7 +5056,14 @@ $liveConfigJs
   @override
   void onAllPopupsDismissed() {
     if (!mounted) return;
+    _releasePopupHead();
 
+    // 逐层关闭到最后一层（dismissTopPopup → _dismissPopupAt(0)）不经
+    // clearDictionaryResult()，在此同口径收尾查词会话选区与锚点句（幂等）。
+    _audiobook.lookupCue = null;
+    _selection.clear();
+    _mining.currentSentenceFavorited = false;
+    appModel.currentMediaSource?.clearCurrentCueSentence();
     // TODO-270 F/G：整条查词浮层栈关闭 = 一次「查词会话」结束，丢弃未制卡的多句
     // 草稿（避免下次查词带着上次没用掉的累积句）。制卡成功已在 onMineFromPopup
     // 清过，这里兜住「攒了几句但没制卡就关掉」的情况。
@@ -5088,7 +5150,10 @@ $liveConfigJs
   /// remains: keep the cursor on the popup surface, follow it to the new top, and
   /// re-measure its ring.
   @override
-  void onDictionaryStackChanged() => _caret.onDictionaryStackChanged();
+  void onDictionaryStackChanged() {
+    _releasePopupHead();
+    _caret.onDictionaryStackChanged();
+  }
 
   /// Hand the char-level cursor to the freshly rendered top popup when in cursor
   /// mode. Pure-touch users (surface == none) are unaffected. The controller
@@ -5097,6 +5162,8 @@ $liveConfigJs
   /// ([_ReaderControllerLookupTarget.enterResult]).
   @override
   void onDictionaryPopupRendered(int index) {
+    // 换了内容：词头行是新画的，焦点回到正文（下面把光标交给它）。
+    _releasePopupHead();
     if (!(_controllerLookupTarget?.holdsCursorInText ?? false)) {
       _caret.onDictionaryPopupRendered(index);
     }
@@ -5413,8 +5480,17 @@ $liveConfigJs
   ///   • 命中真空白 → JS fire onTapEmpty，有可见弹窗时在那里 clearDictionaryResult 关栈
   ///     （并由 onAllPopupsDismissed 触发续播BUG-072）。
   /// RenderBox 不可用时（不应发生：barrier 在屏说明 WebView 也在树上）退回默认清栈。
+  ///
+  /// 全屏歌词动画在场时用户看到的字由动画自己画，落点交给它判（BUG-6783）：点中字换词，
+  /// 空白关栈。
   @override
   void onDismissBarrierTap(Offset globalPos) {
+    if (_lyrics.visualizerShown) {
+      if (!_lyrics.visualizerLookup.lookupAt(globalPos)) {
+        clearDictionaryResult();
+      }
+      return;
+    }
     final RenderObject? obj = _surfaceWebViewKey.currentContext
         ?.findRenderObject();
     if (obj is! RenderBox || !obj.attached || !obj.hasSize) {
@@ -5457,107 +5533,68 @@ $liveConfigJs
     return readerColorToCssRgba(c);
   }
 
+  /// 弹窗词头行 / 「⋯」里由阅读器执行的动作：收藏本句；有声书另加重播、播放 / 暂停、从本句
+  /// 播放。只有根弹窗对应正文里的这一句。
   @override
-  Widget? buildPopupAudioControls() {
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      index == 0 ? _readerPopupHostActions : null;
+
+  /// 播放状态、本句 cue 变化时弹窗跟着更新。
+  @override
+  Listenable? get popupHostActionsListenable => _popupAudioController;
+
+  AudiobookPlayerController? get _popupAudioController {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
-    final bool hasAudio = ctrl != null && ctrl.chapterCueCount > 0;
+    return ctrl != null && ctrl.chapterCueCount > 0 ? ctrl : null;
+  }
 
-    Widget buildRow(ThemeData theme) {
-      final AudioCue? cue = _audiobook.lookupCue;
-      final bool hasCue = cue != null;
-      // 用户 10-09：顶栏按钮统一尺寸——每颗都用 [dictionaryPopupTopActionConstraints]
-      // （与左簇 A−/A+、右簇关闭同一个命中盒、同一个 [kDictionaryPopupTopActionIconSize]
-      // 图标，BUG-3412），不再各自 padding 凑大小。
-      // 整条顶栏（含本 header）的界面大小 / 词典字号缩放由 [DictionaryPopupLayer] 统一
-      // 处理（topBarScale），这里不再套 ReaderChromeScaler：只缩 header 不缩两侧，
-      // 中间的收藏按钮就和两侧大小不一。高度贴住按钮（不再额外 48 高 + 上下留白，
-      // 「额头太高」）。
-      final BoxConstraints actionBox = dictionaryPopupTopActionConstraints();
-      // BUG-826：窄宽下顶栏只给 header 有界宽度；音频行是固定尺寸按钮，用 [FittedBox]
-      // (`scaleDown`) 把整行等比缩小到刚好放下——绝不横向溢出/裁切，也不重叠。
-      return FittedBox(
-        fit: BoxFit.scaleDown,
-        child: DictionaryPopupToolGroup(
-          children: [
-            FushiIconButton(
-              icon: _mining.currentSentenceFavorited
-                  ? Icons.star
-                  : Icons.star_border,
-              size: kDictionaryPopupTopActionIconSize,
-              enabledColor: _mining.currentSentenceFavorited
-                  ? theme.colorScheme.primary
-                  : null,
-              onTap: _toggleFavoriteSentence,
-              tooltip: t.action_favorite,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-            ),
-            if (hasAudio) ...[
-              FushiIconButton(
-                icon: Icons.replay_outlined,
-                size: kDictionaryPopupTopActionIconSize,
-                onTap: hasCue
-                    ? () {
-                        final AudioCue? cue = _audiobook.lookupCue;
-                        if (cue == null) return;
-                        ctrl.playCueOnce(cue);
-                      }
-                    : null,
-                tooltip: t.repeat_cue,
-                constraints: actionBox,
-                padding: EdgeInsets.zero,
-              ),
-              FushiIconButton(
-                icon: ctrl.isPlaying
-                    ? Icons.pause_outlined
-                    : Icons.play_arrow_outlined,
-                size: kDictionaryPopupTopActionIconSize,
-                onTap: ctrl.togglePlayPause,
-                tooltip: ctrl.isPlaying ? t.pause : t.play,
-                constraints: actionBox,
-                padding: EdgeInsets.zero,
-              ),
-              FushiIconButton(
-                icon: Icons.play_circle_outline,
-                size: kDictionaryPopupTopActionIconSize,
-                onTap: hasCue
-                    ? () {
-                        final AudioCue? cue = _audiobook.lookupCue;
-                        if (cue == null) return;
-                        ctrl.playCueAndContinue(cue);
-                        clearDictionaryResult();
-                      }
-                    : null,
-                tooltip: t.play_from_cue,
-                constraints: actionBox,
-                padding: EdgeInsets.zero,
-              ),
-              // TODO-954：导出片段入口已从查词弹窗 header 迁到「文字选区右键菜单」
-              // （Windows Flutter 菜单 / 移动端原生 ContextMenu），见
-              // chrome.part.dart `_showReaderTextContextMenu` 与 webview.part.dart。
-            ],
-          ],
-        ),
-      );
-    }
-
-    // Own focus scope so the gamepad can move focus into the header (Up from the
-    // popup content top) and the buttons traverse with Left/Right. The node is a
-    // State field (stable across rebuilds); only the index==0 popup gets a
-    // header, so exactly one widget ever uses this node at a time.
-    if (!hasAudio) {
-      return FocusScope(
-        node: _popupHeaderScope,
-        child: Builder(builder: (context) => buildRow(Theme.of(context))),
-      );
-    }
-    return FocusScope(
-      node: _popupHeaderScope,
-      child: ListenableBuilder(
-        listenable: ctrl,
-        builder: (context, _) => buildRow(Theme.of(context)),
+  List<DictionaryPopupHostAction> _readerPopupHostActions() {
+    final AudiobookPlayerController? ctrl = _popupAudioController;
+    final bool hasCue = _audiobook.lookupCue != null;
+    final bool favorited = _mining.currentSentenceFavorited;
+    return <DictionaryPopupHostAction>[
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.favoriteSentence,
+        glyph: favorited
+            ? DictionaryPopupHostGlyph.sentenceFavorited
+            : DictionaryPopupHostGlyph.sentenceFavorite,
+        label: t.popup_header_button_favorite_sentence,
+        active: favorited,
+        onTap: _toggleFavoriteSentence,
       ),
-    );
+      if (ctrl != null) ...<DictionaryPopupHostAction>[
+        DictionaryPopupHostAction(
+          slot: PopupHeaderButton.replaySentence,
+          glyph: DictionaryPopupHostGlyph.replay,
+          label: t.popup_header_button_replay,
+          enabled: hasCue,
+          onTap: () {
+            final AudioCue? cue = _audiobook.lookupCue;
+            if (cue != null) ctrl.playCueOnce(cue);
+          },
+        ),
+        DictionaryPopupHostAction(
+          slot: PopupHeaderButton.playPause,
+          glyph: ctrl.isPlaying
+              ? DictionaryPopupHostGlyph.pause
+              : DictionaryPopupHostGlyph.play,
+          label: ctrl.isPlaying ? t.pause : t.play,
+          onTap: ctrl.togglePlayPause,
+        ),
+        DictionaryPopupHostAction(
+          slot: PopupHeaderButton.playFromSentence,
+          glyph: DictionaryPopupHostGlyph.playFrom,
+          label: t.popup_header_button_play_from,
+          enabled: hasCue,
+          onTap: () {
+            final AudioCue? cue = _audiobook.lookupCue;
+            if (cue == null) return;
+            ctrl.playCueAndContinue(cue);
+            clearDictionaryResult();
+          },
+        ),
+      ],
+    ];
   }
 
   // ── Helpers ───────────────────────────────────────────────────────

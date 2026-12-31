@@ -16,7 +16,11 @@ import '../../constants/glass_defaults.dart';
 import '../../types/glass_quality.dart';
 import '../containers/glass_container.dart';
 import '../shared/adaptive_liquid_glass_layer.dart';
-import 'glass_menu.dart' show GlassMenuAlignment;
+import 'glass_menu.dart'
+    show
+        GlassAnchorPlacement,
+        GlassAnchorPlacementResolver,
+        GlassMenuAlignment;
 import '../../theme/glass_theme_helpers.dart';
 import '../../theme/glass_theme.dart';
 import '../shared/glass_accessibility_scope.dart';
@@ -148,6 +152,7 @@ class GlassPopover extends StatefulWidget {
     this.popoverHeight,
     double? popoverBorderRadius,
     this.alignment,
+    this.placement,
     this.showArrow = false,
     this.arrowEdge,
     this.autoAdjustToScreen = true,
@@ -259,6 +264,11 @@ class GlassPopover extends StatefulWidget {
   /// position. When [showArrow] is `true`, placement is controlled by
   /// [arrowEdge] instead.
   final GlassMenuAlignment? alignment;
+
+  /// Fushi: places the popover clear of its trigger instead of morphing over
+  /// it, growing from the line it returns. Overrides [alignment]; ignored with
+  /// [showArrow].
+  final GlassAnchorPlacementResolver? placement;
 
   /// Whether to present the popover in iOS 27 `UIPopoverPresentationController`
   /// directional-arrow mode with an integral `13 pt` SDF-filleted glass

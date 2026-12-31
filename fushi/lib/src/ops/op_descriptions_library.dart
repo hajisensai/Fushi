@@ -1,14 +1,15 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart' show MangaAiOcrMode;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/video/video_watched_marks.dart'
     show writeBackMediaServerPlayed;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_collection_routes.dart'
     show resolveCollectionCtlKeys;
 import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
@@ -409,7 +410,8 @@ int _undoCollectionId(Object? raw) {
 int _undoCollectionScopeId(Map<String, Object?> payload) =>
     _undoCollectionId(opUndoScopeFromPayload(payload).params['id']);
 
-/// 比对的是整份当前顺序，包括未在界面上显示的成员，不能将后来的顺序覆盖掉。
+/// 比对的是整份当前顺序，包括未在界面上显示的成员，不能将后来的顺序覆盖掉。例外是上锁
+/// 的成员：动手那会儿看不见就没记进凭据，排序时它们留在原槽位，撤销也原样留着。
 Future<bool> _restoreOrder(
   FushiDatabase db,
   LibraryCtlShelf shelf,
@@ -421,9 +423,12 @@ Future<bool> _restoreOrder(
   final List<String> keys = await shelf.memberWireKeys(
     LibraryCtlShelf.memberKeysOf(items),
   );
+  final CtlLibraryLookup marks = await CtlLibraryLookup.byMarks(db);
+  final Set<String> recorded = expected.toSet();
   final List<({MediaCollectionItemRow row, String key})> rows = [
     for (final (int i, MediaCollectionItemRow row) in items.indexed)
-      (row: row, key: keys[i]),
+      if (recorded.contains(keys[i]) || !await marks.hidesWire(keys[i]))
+        (row: row, key: keys[i]),
   ];
   if (!OpDescribeKit.sameJson(<String>[
         for (final r in rows) r.key,
@@ -930,6 +935,9 @@ List<OpDescription> _describeCollectionOps(
         'One-key sort of collection members by title, import time, or AI (uses '
         'the LLM assigned to collection sorting). dryRun only previews.',
     risk: OpRisk.write,
+    aiUses: const <OpAiUse>[
+      OpAiUse.primary('collectionOrder', when: _sortsByAi),
+    ],
     params: const <OpParam>[
       _collectionIdParam,
       OpParam.string(
@@ -1172,14 +1180,12 @@ ConditionalRestore _restoreTitle(OpDescribeKit kit) {
 }
 
 Future<Map<String, Object?>> _completionSnapshot(
-  FushiDatabase db,
+  CtlLibraryLookup lookup,
   String wire,
 ) async {
   final LibraryCtlKey key = LibraryCtlKey.tryParse(wire)!;
   if (key.store == LibraryCtlStore.video) {
-    final VideoBookRow? row = await VideoBookRepository(
-      db,
-    ).getByBookUid(key.id);
+    final VideoBookRow? row = await lookup.video(key.id);
     if (row == null) throw CtlFailure.notFound(wire);
     return <String, Object?>{
       'completed': row.completedAt != null,
@@ -1188,10 +1194,10 @@ Future<Map<String, Object?>> _completionSnapshot(
     };
   }
   final String? bookKey = key.store == LibraryCtlStore.srt
-      ? (await SrtBookRepository(db).findByUid(key.id))?.bookKey
+      ? (await lookup.srt(key.id))?.bookKey
       : key.id;
   if (bookKey == null || bookKey.isEmpty) throw CtlFailure.notFound(wire);
-  final EpubBookRow? row = await db.getEpubBook(bookKey);
+  final EpubBookRow? row = await lookup.book(bookKey);
   if (row == null) throw CtlFailure.notFound(wire);
   return <String, Object?>{
     'bookKey': bookKey,
@@ -1209,7 +1215,10 @@ ConditionalRestore _restoreCompletion(OpDescribeKit kit) => databaseRestore(
     final LibraryCtlKey key = LibraryCtlKey.tryParse(wire)!;
     final Map<String, Object?> previous = _map(payload['old']);
     final Map<String, Object?> expected = _map(payload['new']);
-    final Map<String, Object?> current = await _completionSnapshot(db, wire);
+    final Map<String, Object?> current = await _completionSnapshot(
+      CtlLibraryLookup.ignoringLock(db),
+      wire,
+    );
     if (!fields.contains('completedAt') ||
         !previous.containsKey('completedAt') ||
         !expected.containsKey('completed') ||
@@ -1466,7 +1475,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
     ],
     undo: opScopedSnapshotUndo(
       read: (OpUndoScope scope) => _completionSnapshot(
-        kit.context.appModel.database,
+        CtlLibraryLookup(kit.context.appModel.database),
         scope.params['key']!,
       ),
       ownedFields: const <String>{'completedAt', 'positionMs'},
@@ -1924,7 +1933,8 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
       pattern: _ocr,
       summary:
           'Manga OCR jobs: all running / queued, or one manga (key) with its '
-          'pending part count.',
+          'pending part count. A work locked in the app is listed as locked: '
+          'true without its name; its key is a handle for library.ocr.cancel.',
       params: const <OpParam>[
         OpParam.string('key', description: 'Manga item key (book:...).'),
       ],
@@ -1938,6 +1948,14 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
           'force re-runs the whole volume and drops cached page results). The '
           'engine may be Google Lens, which uploads pages to Google.',
       risk: OpRisk.irreversible,
+      aiUses: const <OpAiUse>[OpAiUse.assist('mangaOcr')],
+      ai: OpAiRuntime(
+        needed: (CtlCall call, String feature) =>
+            MangaAiOcrMode.fromStorageKey(
+              kit.context.preferences.mangaOcrAiMode,
+            ) !=
+            MangaAiOcrMode.off,
+      ),
       params: const <OpParam>[
         OpParam.string(
           'key',
@@ -1968,7 +1986,9 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
       params: const <OpParam>[
         OpParam.string(
           'key',
-          description: 'Manga item key (book:...).',
+          description:
+              'Manga item key (book:...), or the key of a locked row in '
+              'library.ocr.status.',
           required: true,
         ),
       ],
@@ -2024,6 +2044,9 @@ List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
         'titles, authors / brands, years and video folder names to the LLM '
         'assigned to library organizing). Undo reverts the whole run.',
     risk: OpRisk.write,
+    aiUses: const <OpAiUse>[
+      OpAiUse.assist('libraryOrganize', when: _organizesWithAi),
+    ],
     params: const <OpParam>[
       OpParam.string(
         'domain',
@@ -2199,3 +2222,9 @@ List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
     ],
   ),
 ];
+
+/// 只有「按 AI」那种排法问 AI。
+bool _sortsByAi(CtlCall call) => call.body['by'] == 'ai';
+
+/// 只跑规则分组时不问 AI。
+bool _organizesWithAi(CtlCall call) => call.optBool('rulesOnly') != true;

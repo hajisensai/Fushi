@@ -1,6 +1,6 @@
 // TODO-1087：自动配置默认值。app 安装助手在解压时把当前 server 真值写进 fushi-defaults.js，
 // 于是加载已解压扩展后无需手填。用户仍可在 options 手动覆盖（chrome.storage.local 优先于默认）。
-try { importScripts('fushi-defaults.js', 'auto-config.js', 'locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'mine-outcome.js', 'self-update.js', 'site-cookie-export.js', 'dict-media-key.js', 'browser-capabilities.js', 'profile-selection.js'); } catch (_) { /* 缺省文件时回落硬编码默认 */ }
+try { importScripts('fushi-defaults.js', 'auto-config.js', 'locales/en.js', 'i18n.js', 'connection-address.js', 'connection-diagnostics.js', 'mine-outcome.js', 'self-update.js', 'site-cookie-export.js', 'dict-media-key.js', 'browser-capabilities.js', 'profile-selection.js'); } catch (_) { /* 缺省文件时回落硬编码默认 */ }
 const FUSHI_DEFAULTS =
     (self.FUSHI_DEFAULTS) || { host: '127.0.0.1', port: 19633, token: '' };
 // 自动配置的连接三元组。初值 = SW 启动时 importScripts 读到的 fushi-defaults.js；app 改密钥 /
@@ -103,8 +103,11 @@ async function cfg() {
   if (!connectionConfigPromise) {
     // Yomitan 的热路径不会在每次扫描前重新读取扩展存储。连接配置在 service worker
     // 生命周期内复用；options 写入时由 storage.onChanged 精确失效。
-    connectionConfigPromise = chrome.storage.local.get(['host', 'port', 'token'])
-      .then((saved) => resolveConnection(saved))
+    connectionConfigPromise = chrome.storage.local.get(['host', 'port', 'token', HOST_KIND_STORAGE_KEY])
+      .then((saved) => {
+        if (!hostKindSeen) hostKindSeen = storedHostKind(saved && saved[HOST_KIND_STORAGE_KEY]);
+        return resolveConnection(saved);
+      })
       .catch((error) => {
         connectionConfigPromise = null;
         throw error;
@@ -122,10 +125,18 @@ function resolveConnection(saved) {
     port: s.port != null && s.port !== 0,
     token: s.token != null && s.token !== '',
   };
-  const host = manual.host ? s.host : autoConfigDefaults.host;
-  const port = manual.port ? s.port : autoConfigDefaults.port;
-  const token = manual.token ? s.token : autoConfigDefaults.token;
-  return { base: `http://${host}:${port}`, token, manual };
+  const address = self.FUSHI_ADDRESS.resolve({
+    host: manual.host ? s.host : '',
+    port: manual.port ? s.port : 0,
+    defaultHost: autoConfigDefaults.host,
+    defaultPort: autoConfigDefaults.port,
+  });
+  // 自动配置的密钥只发给自动配置的那台机器；手填了别的地址又没填密钥时发空密钥，对方回 401 提示去填。
+  const token = manual.token ? s.token : (address.autoHost ? autoConfigDefaults.token : '');
+  // 地址解析不出来（设置页会拦，但旧版可能存过坏值）：没有 base，请求一律不发，诊断报 invalid-address。
+  if (!address.ok) return { base: '', token, manual, addressError: address.error };
+  // 端口写在 Host 栏里也算用户自己定的，不跟随自动配置。
+  return { base: address.base, token, manual: { ...manual, port: manual.port || address.ownsPort } };
 }
 
 // 自动配置重读：取扩展目录里 fushi-defaults.js 的**磁盘当前内容**（扩展自身资源，cache:
@@ -177,6 +188,7 @@ function isNetworkFailure(error) {
 // 反馈 biLEesNqWb：工厂额外拿到 profileId（扩展所选 Fushi 配置，null = 跟随 Fushi）。按配置生效的
 // 端点用 profileHeaders() 把它放进请求头；其余端点忽略。响应头报「所选配置已被删」时在这里统一回退。
 async function fetchWithAutoConfigRetry(conn, request) {
+  if (!conn.base) throw new Error('invalid Fushi address');
   const selection = await currentProfileSelection();
   const profileId = selection ? selection.id : null;
   const send = async (c) => {
@@ -274,48 +286,79 @@ function statusRequestBody() {
 
 let connectionCache = null;
 
+// 这个地址上次报的 host 种类（connection-diagnostics.js hostKindOf）：'server' = fushi_server，null = app 或
+// 没报过。服务端停了 / token 被吊销之后的诊断拿不到状态回包，文案仍要按服务端说，所以单独记着；按 base 认，
+// 换地址即失效。SW 空闲几十秒就被回收，而那时恰好没有成功的回包能重新学到它，所以同时存进
+// storage.local（只有地址，没有凭据），cfg() 读连接设置时一并取回。null = 还没读。
+const HOST_KIND_STORAGE_KEY = 'fushiHostKind';
+let hostKindSeen = null;
+function storedHostKind(raw) {
+  return raw && typeof raw.base === 'string' && raw.kind === self.FUSHI_CONNECTION.targets.server
+    ? { base: raw.base, kind: raw.kind } : { base: '', kind: null };
+}
+// 只在变化时写盘（storage.onChanged 会惊动所有页面）；连 app 的用户从不写这个键。
+function setHostKind(base, kind) {
+  const before = hostKindSeen || { base: '', kind: null };
+  hostKindSeen = { base, kind };
+  if (before.kind === kind && (kind === null || before.base === base)) return;
+  try {
+    (kind ? chrome.storage.local.set({ [HOST_KIND_STORAGE_KEY]: hostKindSeen })
+      : chrome.storage.local.remove(HOST_KIND_STORAGE_KEY)).catch(() => {});
+  } catch (_) { /* 存不进去：这次 SW 生命周期内仍记得 */ }
+}
+/**
+ * 诊断回给各界面的唯一形状。target 是「连的是谁」（connection-diagnostics.js targetOf）。
+ * @param {{base: string, manual: object}} conn resolveConnection 的结果
+ * @param {string} state
+ * @param {string|null} [reason]
+ */
+function connectionValue(conn, state, reason) {
+  const value = {
+    state, base: conn.base, port: self.FUSHI_ADDRESS.portOf(conn.base), manual: conn.manual || null,
+    reason: reason || null, hostKind: hostKindSeen && hostKindSeen.base === conn.base ? hostKindSeen.kind : null,
+  };
+  return { ...value, target: self.FUSHI_CONNECTION.targetOf(value) };
+}
+
 // BUG-4394：词典媒体 query 凭据的能力位缓存。host 在 /api/extension/status 里报
-// dictionaryMediaKey（'fmk1'）时，dictMediaConfig 回由 token 派生的作用域 key
-// （dict-media-key.js），不再把 token 原值拼进 <img> URL；没报（旧 host / FushiApiServer）
-// 回原 token。connKey = base + '|' + token：与当前 cfg() 不一致（换 host / 端口 / 密钥）即视为
-// 未命中；SW 回收后内存清空同样未命中。
+// dictionaryMediaKey（'fmk1'）时，回给页面的是由 token 派生的作用域 key（dict-media-key.js），不把 token
+// 原值拼进 <img> URL；host 答了话但没报（旧 host / FushiApiServer）才回原 token——那些 host 只认它。
+// 「没问到」不等于「不支持」：连不上 / 出错时不给任何凭据，页面下次查词前再问。connKey = base + '|' + token：
+// 与当前 cfg() 不一致（换 host / 端口 / 密钥）即视为未命中；SW 回收后内存清空同样未命中。
 // connKey 初值用空串（未查过）：与真 key 同为字符串，且真 key 必含 '|'，不会相等。
 let dictMediaCapability = { connKey: '', scheme: null };
 let dictMediaCapabilityInflight = null;
-function rememberDictMediaCapability(base, token, status) {
-  const scheme = status && typeof status.dictionaryMediaKey === 'string'
-    ? status.dictionaryMediaKey : null;
-  dictMediaCapability = { connKey: base + '|' + token, scheme };
+function dictMediaConnKey(conn) { return conn.base + '|' + conn.token; }
+// 记下状态回包说明的事：host 的种类与词典媒体能力位。不是 Fushi 的回包什么都说明不了，不记。
+function rememberHostStatus(base, token, status) {
+  if (!status || status.app !== 'fushi') return;
+  setHostKind(base, self.FUSHI_CONNECTION.hostKindOf(status));
+  const scheme = typeof status.dictionaryMediaKey === 'string' ? status.dictionaryMediaKey : null;
+  dictMediaCapability = { connKey: dictMediaConnKey({ base, token }), scheme };
 }
-// 未命中时单飞地查一次 status；查询失败（非 2xx / 网络错误）返回 null、不写缓存。
-// send 把「给定连接 → fetch」工厂发出去并返回 fetchWithAutoConfigRetry 形状的
-// { response, base, token }；本函数返回 { base, token, scheme } 或 null。
-function lookupDictMediaCapability(send) {
+// 当前连接的能力位未知时单飞地限时诊断一次（diagnoseConnection 在 connected / legacy 时记下能力位，401 / 连不上
+// 时会随自动配置重读换连接）。
+function probeDictMediaCapability() {
   if (!dictMediaCapabilityInflight) {
-    dictMediaCapabilityInflight = (async () => {
-      try {
-        const out = await send(({ base, token }) => fetch(base + '/api/extension/status', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: authHeader(token) },
-          body: statusRequestBody(),
-        }));
-        if (!out.response.ok) return null;
-        const status = await responseJson(out.response);
-        rememberDictMediaCapability(out.base, out.token, status);
-        return { base: out.base, token: out.token, scheme: dictMediaCapability.scheme };
-      } catch (_) {
-        return null;
-      }
-    })().finally(() => { dictMediaCapabilityInflight = null; });
+    dictMediaCapabilityInflight = diagnoseConnectionCapped()
+      .finally(() => { dictMediaCapabilityInflight = null; });
   }
   return dictMediaCapabilityInflight;
 }
-// dictMediaConfig 回给 content script 的 query 凭据：能力位是 fmk1 时派生 key，否则原 token。
-async function dictMediaQueryToken(scheme, token) {
-  if (scheme === 'fmk1' && self.FUSHI_DICT_MEDIA_KEY) {
-    return self.FUSHI_DICT_MEDIA_KEY.derive(token);
+/**
+ * 页面取词典图片 / 字体用的地址与 query 凭据。能力位没问到 → 两项都是空串（没有可用的凭据）。
+ * @returns {Promise<{base: string, token: string}>}
+ */
+async function dictMediaCredential() {
+  let conn = await cfg();
+  if (conn.base && dictMediaCapability.connKey !== dictMediaConnKey(conn)) {
+    await probeDictMediaCapability();
+    conn = await cfg();
   }
-  return token;
+  if (!conn.base || dictMediaCapability.connKey !== dictMediaConnKey(conn)) return { base: '', token: '' };
+  const token = dictMediaCapability.scheme === 'fmk1' && self.FUSHI_DICT_MEDIA_KEY
+    ? await self.FUSHI_DICT_MEDIA_KEY.derive(conn.token) : conn.token;
+  return { base: conn.base, token };
 }
 // 扩展主题（options 的 extensionTheme，见 theme.js）。显式 light/dark 时查词请求带
 // colorScheme 提示，app 按该明暗生成弹窗 --md-* 配色；auto 不带（app 按自己当前明暗）。
@@ -354,7 +397,8 @@ async function listFushiProfiles() {
     headers: { 'Content-Type': 'application/json', Authorization: authHeader(token) },
     body: '{}',
   }));
-  if (!r.ok) return { ok: false, status: r.status, selection };
+  // 带上诊断：菜单要区分「没连上」与「连上了但这个 Fushi 没有配置列表」（fushi_server、旧 app）。
+  if (!r.ok) return { ok: false, status: r.status, selection, ...(await failureDetails(r)) };
   const list = FUSHI_PROFILE_API.fushiParseProfileList(await responseJson(r));
   if (!list) return { ok: false, status: r.status, selection };
   const reconciled = FUSHI_PROFILE_API.fushiReconcileProfileSelection(selection, list);
@@ -381,9 +425,17 @@ async function diagnosticResponse(resp) {
   try { body = text ? JSON.parse(text) : null; } catch (_) {}
   return { status: resp.status, body, text };
 }
+// 业务请求失败（非 2xx）附给页面的说明：机读错误码（正文 {"error": code}，没有就不带）+ 限时连接诊断。
+async function failureDetails(response) {
+  const { body } = await diagnosticResponse(response);
+  const code = body && typeof body.error === 'string' ? body.error : null;
+  return { ...(code ? { code } : {}), connection: await diagnoseConnectionCapped() };
+}
 async function diagnoseConnection(force, healed) {
   const conn = await cfg();
   const { base, token } = conn;
+  const states = self.FUSHI_CONNECTION.states;
+  if (!base) return connectionValue(conn, states.invalidAddress, conn.addressError);
   const cacheKey = base + '|' + token;
   const now = Date.now();
   if (!force && connectionCache && connectionCache.key === cacheKey && now - connectionCache.at < 5000) {
@@ -409,10 +461,8 @@ async function diagnoseConnection(force, healed) {
       legacy = await diagnosticResponse(old);
     }
     const preliminary = self.FUSHI_CONNECTION.classify(primary, legacy, null, false);
-    if (preliminary !== self.FUSHI_CONNECTION.states.connected &&
-        preliminary !== self.FUSHI_CONNECTION.states.legacy &&
-        preliminary !== self.FUSHI_CONNECTION.states.unauthorized &&
-        preliminary !== self.FUSHI_CONNECTION.states.forbidden) {
+    if (preliminary !== states.connected && preliminary !== states.legacy &&
+        preliminary !== states.unauthorized && preliminary !== states.forbidden) {
       const v = await fetch(base + '/serverVersion', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -431,29 +481,41 @@ async function diagnoseConnection(force, healed) {
     return diagnoseConnection(true, true);
   }
   const state = self.FUSHI_CONNECTION.classify(primary, legacy, version, networkError);
-  const value = {
-    state, base, port: Number(new URL(base).port) || 19633, manual: conn.manual || null,
-    reason: state === self.FUSHI_CONNECTION.states.forbidden
-      ? self.FUSHI_CONNECTION.forbiddenReason(primary, legacy) : null,
-  };
+  if (state === states.connected) {
+    rememberHostStatus(base, token, primary.body);
+  } else if (state === states.legacy) {
+    setHostKind('', null);
+    dictMediaCapability = { connKey: cacheKey, scheme: null }; // 没有状态端点的旧 app：只认原 token
+  } else if (state === states.yomitanConflict || (state === states.wrongService && primary.status < 500)) {
+    // 地址上答话的已经不是那台 Fushi 了：之前记的种类作废。5xx 不算——那是反向代理在说后面的服务端没开。
+    setHostKind('', null);
+  }
+  const value = connectionValue(conn, state,
+    state === states.forbidden ? self.FUSHI_CONNECTION.forbiddenReason(primary, legacy) : null);
   connectionCache = { key: cacheKey, at: now, value };
   return value;
 }
 
-async function diagnoseConnectionCapped(base, timeoutMs = 750) {
+// 限时诊断的上限。自动配置连的是本机：拒绝连接几毫秒内就有结果。手动地址可能在局域网 / 公网 / https 后面，
+// 一次握手就要几个来回，用本机的上限会把慢一点的服务端误报成「没有响应」。
+const DIAGNOSE_CAP_LOCAL_MS = 750;
+const DIAGNOSE_CAP_REMOTE_MS = 3000;
+async function diagnoseConnectionCapped() {
+  let conn;
+  try { conn = await cfg(); } catch (_) { conn = resolveConnection(null); }
+  const states = self.FUSHI_CONNECTION.states;
+  if (!conn.base) return connectionValue(conn, states.invalidAddress, conn.addressError);
   let timer = null;
-  let port = 19633;
-  try { port = Number(new URL(base).port) || port; } catch (_) {}
-  const offline = { state: 'offline', base, port };
+  const timeoutMs = connectionValue(conn, states.offline).target === self.FUSHI_CONNECTION.targets.auto
+    ? DIAGNOSE_CAP_LOCAL_MS : DIAGNOSE_CAP_REMOTE_MS;
   // BUG-3146：限时内状态探测没回话 ≠ API 没开。连不上（拒绝连接 / 端口没人听）会在几毫秒内
   // 以 networkError 落成 offline；能拖过时限的只有「端口上的 Fushi 在跑却没有应答」。此前两者
   // 都报「Fushi API 未开启，请去设置里打开」——用户明明开着，只会被误导去翻设置。
-  const noResponse = { state: 'no-response', base, port };
   try {
     return await Promise.race([
-      diagnoseConnection(true).catch(() => offline),
+      diagnoseConnection(true).catch(() => connectionValue(conn, states.offline)),
       new Promise((resolve) => {
-        timer = setTimeout(() => resolve(noResponse), timeoutMs);
+        timer = setTimeout(() => resolve(connectionValue(conn, states.noResponse)), timeoutMs);
       }),
     ]);
   } finally {
@@ -596,12 +658,43 @@ let studyBackoffUntil = 0;
 // 只放内存：会话进行中样本每 1～5 秒一条，SW 不会被回收；万一重启，下一条样本即补回。
 const studyTabSessions = new Map();
 
+// ── 隐身窗口：浏览痕迹不外带 ──
+// 发往 Fushi 的请求里，凡是「用户在看哪一页」（标题、网址、统计身份）都先过这里。页面脚本用
+// subtitle-adapters.js 的 fushiIsPrivateWindow；SW 在 spanning 模式下恒属普通窗口，只能看发件
+// 标签页。新增端点必须在 private-window.test.js 的清单里登记。
+
+/** @param {object|undefined} sender @returns {boolean} 发件标签页是不是隐身窗口 */
+function fushiSenderIsPrivate(sender) {
+  return !!(sender && sender.tab && sender.tab.incognito);
+}
+
+/**
+ * 制卡请求的来源部分（标题 / 网址 / 统计身份），单张、Netflix 剪辑、YouTube 批量共用。
+ * 消息或队列项带了 privateSource 就以它为准（批量生成时所在的标签页不是制卡那一页），否则看发件
+ * 标签页。隐身来源只发 `privateSource: true`；旧版 app 不认识它，会按视频 id 把标题查回来，
+ * 所以 YouTube / bilibili 另带站名占住标题（新版 app 见到 privateSource 就丢弃）。
+ * @param {object} item 消息或队列项
+ * @param {{sender?: object, study?: object|null, site?: string|null}} ctx
+ */
+function fushiMineSourceBody(item, { sender, study, site }) {
+  const isPrivate = typeof item.privateSource === 'boolean'
+    ? item.privateSource : fushiSenderIsPrivate(sender);
+  if (isPrivate) return { privateSource: true, ...(site ? { documentTitle: site } : {}) };
+  return {
+    ...(item.documentTitle ? { documentTitle: item.documentTitle } : {}),
+    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+    // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
+    ...(study ? { study } : {}),
+  };
+}
+
 /**
  * 按样本更新标签页的统计身份。
  * @param {object|undefined} sender chrome.runtime 消息的 sender
  * @param {object} sample study-tracker.js 的样本
  */
 function noteStudySample(sender, sample) {
+  if (fushiSenderIsPrivate(sender)) return;
   const tabId = sender && sender.tab && Number.isInteger(sender.tab.id) ? sender.tab.id : null;
   if (tabId == null || !sample || typeof sample.mediaKey !== 'string' || !sample.mediaKey) return;
   if (sample.ended === true) {
@@ -628,6 +721,7 @@ async function studyIdentityFor(sender, explicit) {
   if (explicit && typeof explicit.mediaKey === 'string' && explicit.mediaKey) {
     return { mediaKey: explicit.mediaKey, title: typeof explicit.title === 'string' ? explicit.title : '' };
   }
+  if (fushiSenderIsPrivate(sender)) return null;
   const tabId = sender && sender.tab && Number.isInteger(sender.tab.id)
     ? sender.tab.id
     : await sidePanelStudyTabFor(sender);
@@ -846,7 +940,7 @@ async function checkVersionOnStartup() {
     }));
     if (!r.ok) return;
     const status = await responseJson(r);
-    rememberDictMediaCapability(base, token, status);
+    rememberHostStatus(base, token, status);
     if (status) await maybeSelfReload(status);
   } catch (_) { /* server 未开 / 离线：启动检查静默失败，下次查词仍会兜底比对 */ }
 }
@@ -896,7 +990,7 @@ async function fetchCookieImportRequest() {
     }));
     if (!r.ok) return null;
     const status = await responseJson(r);
-    rememberDictMediaCapability(base, token, status);
+    rememberHostStatus(base, token, status);
     return api.parseImportRequest(status);
   } catch (_) {
     return null;
@@ -906,7 +1000,7 @@ async function siteHasOpenTab(host) {
   const api = self.FUSHI_SITE_COOKIES;
   try {
     const tabs = await chrome.tabs.query({});
-    return tabs.some((tab) => api.hostBelongsTo(api.hostOfUrl(tab && tab.url), host));
+    return tabs.some((tab) => !(tab && tab.incognito) && api.hostBelongsTo(api.hostOfUrl(tab && tab.url), host));
   } catch (_) {
     return false;
   }
@@ -943,7 +1037,7 @@ async function maybeExportSiteCookies(loadedUrl) {
 }
 if (chrome.tabs && chrome.tabs.onUpdated) {
   chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-    if (info && info.status === 'complete' && tab && tab.url) maybeExportSiteCookies(tab.url);
+    if (info && info.status === 'complete' && tab && tab.url && !tab.incognito) maybeExportSiteCookies(tab.url);
   });
 }
 
@@ -1085,6 +1179,21 @@ function fushiSubtitleTracksBody(primary, secondary, cues) {
   return Object.keys(subtitleTracks).length ? { subtitleTracks } : {};
 }
 
+// 制卡请求送到哪：带 overwriteNote = 覆写那张已有的卡（反馈 NRFGJuBBVY），请求体相同、外加笔记句柄。
+// 单独的端点：旧 app 不认识它只会 404，不会当成新制一张。
+function fushiMineEndpoint(overwriteNote) {
+  return overwriteNote
+    ? { path: '/api/anki/overwrite', note: { noteId: overwriteNote.noteId, noteCollection: overwriteNote.noteCollection } }
+    : { path: '/api/mine', note: {} };
+}
+
+// 已有卡片的查看 / 撤销（mined-cards.js 发来的消息类型 → 端点）。
+const FUSHI_CARD_PATHS = {
+  cardMatches: '/api/anki/matches',
+  cardOpen: '/api/anki/note/open',
+  cardOverwriteUndo: '/api/anki/overwrite/undo',
+};
+
 function fushiMiningButtonBody(fields) {
   if (!fields || !fields.miningOverrides) return {};
   const overrides = JSON.parse(fields.miningOverrides);
@@ -1102,26 +1211,45 @@ function fushiMiningButtonBody(fields) {
  */
 async function fushiMineYoutubeItem(q) {
   try {
-    const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + '/api/mine', {
+    const endpoint = fushiMineEndpoint(q.overwriteNote);
+    const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + endpoint.path, {
       method: 'POST',
       headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
       body: JSON.stringify({
+        ...endpoint.note,
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
         ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle, q.subtitleCues),
         ...fushiMiningButtonBody(q.fields),
-        // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
-        // 只能靠它把成功的卡记到那条视频名下（反馈 PtsjrnVmH9）。旧队列项没有就不带。
-        ...(q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
-          ? { study: { mediaKey: q.study.mediaKey, title: typeof q.study.title === 'string' ? q.study.title : '' } }
-          : {}),
+        // 标题由服务端从视频流解析，不用队列项里的。study 是入队那一刻冻结的统计身份（content.js
+        // fushiEnqueue）：批量生成时不在视频页，只能靠它把成功的卡记到那条视频名下（反馈
+        // PtsjrnVmH9）。旧队列项没有就不带。
+        ...fushiMineSourceBody({ sourceUrl: q.sourceUrl, privateSource: q.privateSource === true }, {
+          study: q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
+            ? { mediaKey: q.study.mediaKey, title: typeof q.study.title === 'string' ? q.study.title : '' } : null,
+          site: 'YouTube',
+        }),
       }),
     }));
-    return { ok: r.ok, status: r.status, data: r.ok ? await r.json() : null };
+    return await mineResponse(r);
   } catch (e) {
-    return { ok: false, error: String(e && e.message || e) };
+    return { ok: false, error: String(e && e.message || e), connection: await diagnoseConnectionCapped() };
   }
+}
+/**
+ * /api/mine 的回包 → 交给 mine-outcome.js 分类的形状。没制成卡时带上连接诊断：同一个 404 / notConfigured
+ * 在 app 与 fushi_server 上解法不同（app 里开服务 / 配 Anki，服务端去 WebUI 选卡存到哪）。
+ * @param {Response} r
+ * @returns {Promise<{ok: boolean, status: number, data: object|null, code?: string, connection?: object}>}
+ */
+async function mineResponse(r) {
+  if (!r.ok) return { ok: false, status: r.status, data: null, ...(await failureDetails(r)) };
+  const data = await r.json();
+  return {
+    ok: true, status: r.status, data,
+    ...(data && data.result === 'notConfigured' ? { connection: await diagnoseConnectionCapped() } : {}),
+  };
 }
 
 /**
@@ -1259,7 +1387,8 @@ async function fushiRunYoutubeQueue(toastTabId) {
       if ((await fushiReadQueue()).some((it) => it && it.id === q.id)) {
         const o = self.fushiMineOutcome(await fushiMineYoutubeItem(q), bgT);
         if (o.cls === 'done') { ok++; await fushiRemoveQueuedId(q.id); }
-        else if (o.cls === 'unconfigured') unconfigured++;
+        // 自带说明的（fushi_server）按它的说明报，不套「去 Fushi 里配 Anki」。
+        else if (o.cls === 'unconfigured') { if (!o.notice) unconfigured++; }
         else if (await fushiRecordQueuedFailure(q.id, o)) movedToFailed++;
         // 一条条弹会被下一条进度盖掉；留第一条原因随最终结果一起给（同类失败通常同因）。
         if (o.notice && !firstNotice) firstNotice = o;
@@ -1627,6 +1756,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === 'studySample') {
+    // 隐身窗口不计学习统计，与 app 内浏览器的无痕标签页同一条规矩。
+    if (fushiSenderIsPrivate(_sender)) {
+      sendResponse({ ok: false, error: 'incognito' });
+      return true;
+    }
     noteStudySample(_sender, msg.sample);
     forwardStudySample(msg.sample).then(sendResponse, () => sendResponse({ ok: false }));
     return true;
@@ -1721,23 +1855,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // TODO-1215: content-script dict media image rewrite needs the server
         // base URL + token to build GET /api/media/dictionary. Same source as
         // lookup/mine (cfg()): installer-injected defaults or options override.
-        // BUG-4394：host 报了 fmk1 能力位时，token 换成派生的作用域 key（见
-        // dictMediaQueryToken）；能力位未知时单飞地查一次 status，查不到本次回原 token。
-        let scheme = null;
-        if (dictMediaCapability.connKey === base + '|' + token) {
-          scheme = dictMediaCapability.scheme;
-        } else {
-          // 401 / 连不上时随自动配置重读换连接（同 fushiRequest）；回包的 base / token 是
-          // 实际用上的那份，并发的同条消息共用同一次查询的结果。
-          const looked = await lookupDictMediaCapability(
-            (request) => fetchWithAutoConfigRetry({ base, token }, request));
-          if (looked) {
-            ({ base, token } = looked);
-            scheme = looked.scheme;
-          }
-        }
-        token = await dictMediaQueryToken(scheme, token);
-        sendResponse({ ok: true, base, token });
+        // BUG-4394：token 是派生的作用域 key 还是原值、什么时候什么都不给，见 dictMediaCredential。
+        ({ base, token } = await dictMediaCredential());
+        sendResponse({ ok: !!base, base, token });
       } else if (msg.type === 'subtitleFonts') {
         // 字幕外观的字体下拉 + 覆盖层 @font-face：字体真源在 app（自定义字体目录）。
         // 列表经 POST /api/extension/fonts（Basic 鉴权）；每条附上可直接进 @font-face 的
@@ -1756,7 +1876,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           status: r.status,
           fonts: decorateSubtitleFonts(data && data.fonts, base, token),
           recommended: data && Array.isArray(data.recommended) ? data.recommended : [],
-          ...(!r.ok ? { connection: await diagnoseConnectionCapped(base) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'subtitleFontDownload') {
         // 下拉旁「下载」：让 app 走它自己的推荐字体下载（多源回退 + 校验 + 入目录），扩展只等结果。
@@ -1788,6 +1908,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           body: JSON.stringify({ maxWidth: msg.maxWidth, maxHeight: msg.maxHeight }),
         }));
         sendResponse({ ok: r.ok, status: r.status });
+      } else if (msg.type === 'popupSettings') {
+        // 弹窗里的「弹窗设置」面板：读写 app 的同一份设置，回包带写入后的 theme。
+        const colorScheme = await extensionColorScheme();
+        const r = await fushiRequest(({ base, token }) => fetch(base + '/api/extension/popup-settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: authHeader(token) },
+          body: JSON.stringify(Object.assign({}, msg.request, colorScheme ? { colorScheme } : {})),
+        }));
+        sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
       } else if (msg.type === 'lookup') {
         const lookupId = lookupTrace.id;
         const maximumTerms = lookupTrace.maximumTerms;
@@ -1805,7 +1934,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
           body: JSON.stringify({
             term: msg.term,
-            record: msg.record === true,
+            record: msg.record === true && !fushiSenderIsPrivate(_sender),
             // BUG-871: popup HTML already contains the entries; only bestLength is
             // consumed from result, so avoid transferring the full duplicate result.
             popupOnly: true,
@@ -1872,14 +2001,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ...serverTiming,
           ...(parseError ? { parseError } : {}),
         };
-        let connection = null;
+        let failed = null;
         if (!r.ok) {
           // HTTP 失败本身已经终态，先持久化；连接分类另设上限并单独计时，不能让
           // 一个无 timeout 的诊断把查词回调继续挂住或伪装成 SW/IPC 延迟。
           recordLookupPerf(lookupPerf);
           lookupTrace.phase = 'connection-diagnostic';
           const diagnosticStartedAt = performance.now();
-          connection = await diagnoseConnectionCapped(base);
+          failed = await failureDetails(r);
           lookupPerf.diagnosticMs = Number(
             (performance.now() - diagnosticStartedAt).toFixed(1));
           recordLookupPerf({
@@ -1888,7 +2017,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             stage: 'connection-diagnostic',
             term: lookupTrace.term,
             diagnosticMs: lookupPerf.diagnosticMs,
-            connectionState: connection.state,
+            connectionState: failed.connection.state,
           });
         }
         lookupPerf.responseReadyEpochMs = performance.timeOrigin + performance.now();
@@ -1897,7 +2026,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           status: r.status,
           data,
           lookupPerf,
-          ...(!r.ok ? { connection } : {}),
+          ...(failed || {}),
         });
         // 先把结果交给页面，再异步写环形日志；诊断绝不延长弹框首显。
         if (r.ok) recordLookupPerf(lookupPerf);
@@ -1965,7 +2094,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok,
           status: r.status,
           data: r.ok ? await r.json() : null,
-          ...(!r.ok ? { connection: await diagnoseConnection(true) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'ocrImage') {
         // canvas 阅读器抓图取词：截图（base64 PNG）→ POST /api/ocr/image → app 用漫画 / 视频
@@ -1981,7 +2110,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok,
           status: r.status,
           data: r.ok ? await r.json() : null,
-          ...(!r.ok ? { connection: await diagnoseConnection(true) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'parseSubtitle') {
         // B（asb 招牌）：给任意网页视频加载用户自己的外挂字幕文件——扩展读本地 srt/ass/vtt 文本
@@ -1999,7 +2128,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok,
           status: r.status,
           data: r.ok ? await r.json() : null,
-          ...(!r.ok ? { connection: await diagnoseConnectionCapped(base) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'subtitleAlign') {
         // 反馈 0wkJImhZUp：网页视频自动对轴。subtitle-align.js 边播边听攒的 100ms 栅格能量包络 +
@@ -2020,7 +2149,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok,
           status: r.status,
           data: r.ok ? await r.json() : null,
-          ...(!r.ok ? { connection: await diagnoseConnection(true) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'subtitleSearch') {
         // 查字幕①：Side Panel 搜索框 → server /api/subtitle/search。server 扇出
@@ -2043,7 +2172,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok,
           status: r.status,
           data: r.ok ? await r.json() : null,
-          ...(!r.ok ? { connection: await diagnoseConnection(true) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'subtitleFetch') {
         // 查字幕②：候选 handle → server 按 handle 找回候选、交还给**它自己的来源**下载，
@@ -2059,7 +2188,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok,
           status: r.status,
           data: r.ok ? await r.json() : null,
-          ...(!r.ok ? { connection: await diagnoseConnection(true) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'mine') {
         // 立即出卡（不进批量剪辑队列的一切页面：普通网页 + 有字幕轨/有视频但尚无流解析器的
@@ -2090,12 +2219,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ? null
           : msg.clipSourceKind;
         const mineStudy = await studyIdentityFor(_sender, msg.study);
-        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/mine', {
+        const endpoint = fushiMineEndpoint(msg.overwriteNote);
+        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + endpoint.path, {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
           body: JSON.stringify({
+            ...endpoint.note,
             fields: msg.fields, sentence: msg.sentence || '',
             ...(msg.screenshotBase64 ? { screenshotBase64: msg.screenshotBase64 } : {}),
+            ...(msg.pageOrigin ? { pageOrigin: true } : {}),
             ...(typeof msg.cueStartMs === 'number' ? { cueStartMs: msg.cueStartMs } : {}),
             ...(typeof msg.clipStartMs === 'number' ? { clipStartMs: msg.clipStartMs } : {}),
             ...(typeof msg.clipEndMs === 'number' ? { clipEndMs: msg.clipEndMs } : {}),
@@ -2105,14 +2237,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(pgcPlayurlBody ? { clipSourcePlayurlBody: pgcPlayurlBody } : {}),
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
-            ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiMineSourceBody(msg, {
+              sender: _sender, study: mineStudy,
+              site: String(clipSourceKind || '').startsWith('bilibili') ? 'bilibili' : null,
+            }),
             ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
-            // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
-            ...(mineStudy ? { study: mineStudy } : {}),
           }),
         }));
-        sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
+        sendResponse(await mineResponse(r));
       } else if (msg.type === 'duplicate') {
         // TODO-1176：查词弹窗制卡按钮真查重（+→✓，与 app 一致）。POST {expression,reading}
         // → server /api/duplicate，经 Anki 后端判断该词是否已存在，返回 {duplicate:bool}。
@@ -2121,6 +2254,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
           body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '',
             ...(msg.miningButtonId ? { miningButtonId: msg.miningButtonId } : {}) }),
+        }));
+        sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
+      } else if (Object.hasOwn(FUSHI_CARD_PATHS, msg.type)) {
+        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + FUSHI_CARD_PATHS[msg.type], {
+          method: 'POST',
+          headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
+          body: JSON.stringify(msg.note || {
+            expression: msg.expression || '', reading: msg.reading || '', openChooser: msg.openChooser === true,
+            ...(msg.miningButtonId ? { miningButtonId: msg.miningButtonId } : {}),
+          }),
         }));
         sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
       } else if (msg.type === 'srsTermStatus') {
@@ -2178,13 +2321,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok && !!data && typeof data.favorite === 'boolean',
           status: r.status,
           data,
-          ...(!r.ok && r.status !== 404 ? { connection: await diagnoseConnectionCapped(base) } : {}),
+          ...(r.ok ? {} : await failureDetails(r)),
         });
       } else if (msg.type === 'videoFavorite') {
         // 反馈 KGC1ifR1a3：看网页视频时收藏当前句 / 视频本身（video-favorite.js 构造消息）。
         // POST {op,kind,url,title,text,startMs,endMs} → server /api/extension/video-favorite，
         // 写 App 收藏夹同一份收藏句，回 {favorite?, video, sentences:[{text,startMs}]}。
         // 旧 app 没有这个端点 → 404 → ok:false（页面据此提示更新 Fushi）。
+        // 隐身窗口：换页时自动查收藏状态会把网址发出去，不查；用户点收藏是主动保存，照发。
+        if (msg.op !== 'toggle' && fushiSenderIsPrivate(_sender)) {
+          sendResponse({ ok: false, error: 'incognito' });
+          return;
+        }
         const r = await fushiRequest(({ base, token }) => fetch(base + '/api/extension/video-favorite', {
           method: 'POST',
           signal: AbortSignal.timeout(8000),
@@ -2204,6 +2352,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: r.ok && !!data && typeof data.video === 'boolean' && Array.isArray(data.sentences),
           status: r.status,
           data,
+          // 打开视频时的静默状态查询不需要诊断，用户点了收藏才要。
+          ...(!r.ok && msg.op === 'toggle' ? await failureDetails(r) : {}),
         });
       } else if (msg.type === 'openInAnki') {
         // Issue #1409：弹窗 ↗「在 Anki 中打开这个词的卡」。POST {expression,reading}
@@ -2214,16 +2364,24 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
           body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '' }),
         }));
-        sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
+        const data = r.ok ? await r.json() : null;
+        sendResponse({
+          ok: r.ok, status: r.status, data,
+          // 没打开时带上「连的是谁」：fushi_server 没有 Anki 程序可开，页面据此说清楚。
+          ...(!r.ok ? await failureDetails(r)
+            : data && data.outcome === 'failed' ? { connection: await diagnoseConnectionCapped() } : {}),
+        });
       } else if (msg.type === 'mineClip') {
         const clipStudy = await studyIdentityFor(_sender, msg.study);
         // Netflix 回放录到的整段 webm → 服务端整段裁 [0,时长] 转 GIF+音频（无偏移运算）。
         // BUG-676（TODO-1361 ③）：带上剧名 documentTitle（服务端映射到 Anki {document-title} 视频名
         // 字段）；不发时服务端回落字面「Netflix」。空串不发（保持旧行为 → 回落 Netflix）。
-        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/mine', {
+        const endpoint = fushiMineEndpoint(msg.overwriteNote);
+        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + endpoint.path, {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
           body: JSON.stringify({
+            ...endpoint.note,
             fields: msg.fields, sentence: msg.sentence || '',
             clipBase64: msg.clipBase64, clipDurationMs: msg.clipDurationMs,
             // BUG-2192：可见画面比例矩形（{x,y,w,h} ∈ [0,1]），服务端抽帧前先 crop 掉黑边。
@@ -2240,13 +2398,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipStartMs === 'number' && typeof msg.clipEndMs === 'number'
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
-            ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiMineSourceBody(msg, { sender: _sender, study: clipStudy }),
             ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
-            ...(clipStudy ? { study: clipStudy } : {}),
           }),
         }));
-        sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
+        sendResponse(await mineResponse(r));
       } else if (msg.type === 'nfEnsureCapture') {
         // 到位后开录：还在录就复用，否则用仍有效的 activeTab 重取 streamId 起录（无需新手势）。
         const rec = await isOffscreenRecording();
@@ -2290,7 +2447,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const diagnosticStartedAt = performance.now();
       // 所有消息一律限时诊断：失败的那一刻 app 常常正是不应答的状态，不限时的诊断会把
       // sendResponse 一起挂住（BUG-3146：页面上表现为「点了没反应」）。
-      const connection = await diagnoseConnectionCapped(base);
+      const connection = await diagnoseConnectionCapped();
       if (lookupPerf) {
         lookupPerf.diagnosticMs = Number(
           (performance.now() - diagnosticStartedAt).toFixed(1));

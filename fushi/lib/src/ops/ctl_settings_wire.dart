@@ -405,9 +405,15 @@ TtsVoicePreset applyCtlTtsParams(
   final Map<String, TtsParamSpec> specs = <String, TtsParamSpec>{
     for (final TtsParamSpec spec in descriptor.params) spec.key: spec,
   };
-  final Map<String, String> params = Map<String, String>.of(preset.params);
-  final Map<String, String> secrets = Map<String, String>.of(preset.secrets);
-  for (final MapEntry<String, String> entry in values.entries) {
+  // 选择类参数先落：选项可能连带改别的参数与凭据（自定义 HTTP 的服务模板会清掉上一家的
+  // 密钥），同一次调用里给的其余值要落在它之后，与书写顺序无关。
+  bool isChoice(String key) => specs[key]?.kind == TtsParamKind.choice;
+  final List<MapEntry<String, String>> ordered = <MapEntry<String, String>>[
+    ...values.entries.where((MapEntry<String, String> e) => isChoice(e.key)),
+    ...values.entries.where((MapEntry<String, String> e) => !isChoice(e.key)),
+  ];
+  TtsVoicePreset next = preset;
+  for (final MapEntry<String, String> entry in ordered) {
     final TtsParamSpec? spec = specs[entry.key];
     if (spec == null && entry.key != kTtsConcurrencyParam) {
       throw CtlFailure.badRequest(
@@ -428,6 +434,8 @@ TtsVoicePreset applyCtlTtsParams(
           '参数「${entry.key}」只能是 ${spec.choices.join(' | ')}',
         );
       }
+      next = descriptor.presetForPickedChoice(next, entry.key, entry.value);
+      continue;
     }
     final bool secret = spec?.kind == TtsParamKind.secret;
     if (secret && !secretSources.contains(entry.key)) {
@@ -435,14 +443,19 @@ TtsVoicePreset applyCtlTtsParams(
         '「${entry.key}」是凭据，只能经 --secret-stdin / --secret-from-env 传入',
       );
     }
-    final Map<String, String> target = secret ? secrets : params;
+    final Map<String, String> target = Map<String, String>.of(
+      secret ? next.secrets : next.params,
+    );
     if (entry.value.isEmpty) {
       target.remove(entry.key);
     } else {
       target[entry.key] = entry.value;
     }
+    next = secret
+        ? next.copyWith(secrets: target)
+        : next.copyWith(params: target);
   }
-  return preset.copyWith(params: params, secrets: secrets);
+  return next;
 }
 
 /// 一份声音预设在应答里的形状：凭据只报「已设」不回显值。

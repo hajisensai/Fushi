@@ -8,7 +8,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 // TODO-1380 / BUG-694：日志面板选中文本弹出右键菜单后崩溃
 // `Null check operator used on a null value`（用户日志 2026-07-10 01:21，两条同栈
@@ -277,19 +277,9 @@ void main() {
   test('TODO-1380 source guard: context menu anchors come from the tracked '
       'pointer-down position, never from geometry-dependent getters', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
-    // 只扫代码：注释统一换成**等长空白**（共享 `maskComments`），避免误伤注释里
-    // 解释这些 getter 为何被禁的文字。旧写法只丢整行 `//`，块注释与行尾注释都漏
-    // ——`anchors: ctx.contextMenuAnchors, /* 待办 */` 这种既能骗过禁止型断言，也
-    // 能让下面两条**要求型**断言只靠注释里的同名文字就绿。掩码等长，故先掩码再
-    // 按下标切片与直接切原文完全等价。
-    final String code = maskComments(source);
-    final String panel = code.substring(
-      code.indexOf('class _FushiLogPanelState'),
-      code.indexOf('class _LogSelectionScrollController'),
-    );
-
+    final String panel = DartSource(source).typeCode('_FushiLogPanelState');
     for (final String banned in <String>[
       '.contextMenuAnchors',
       '.startGlyphHeight',

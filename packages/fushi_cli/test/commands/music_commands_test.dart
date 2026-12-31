@@ -10,8 +10,15 @@ CtlCommandSpec _spec(String command) => _group().find(command)!;
 CtlRequestSpec _build(String command, List<String> args) {
   final CtlCommandSpec spec = _spec(command);
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
+}
+
+CtlOpCall _call(String command, List<String> args) {
+  final CtlCommandSpec spec = _spec(command);
+  final ArgParser parser = ArgParser();
+  spec.configure?.call(parser);
+  return spec.call!(CtlCommandContext(parser.parse(args)));
 }
 
 Matcher _usageError() => throwsA(isA<CtlUsageError>());
@@ -43,6 +50,57 @@ void main() {
         'prev',
         'now',
       ]),
+    );
+  });
+
+  test('lyrics-theme / lyrics-theme-set：主题与 --clear 二选一，写走可撤销入口', () {
+    expect(
+      _build('lyrics-theme', <String>['t1']).path,
+      '/api/admin/music/tracks/t1/lyrics/theme',
+    );
+    final CtlRequestSpec write = _build('lyrics-theme-set', <String>[
+      't1',
+      '--set-json',
+      '{"fontStyle":"serif"}',
+      '--revision',
+      'r1',
+    ]);
+    expect(write.path, kCtlOpsCallPath);
+    expect(write.body, <String, Object?>{
+      'id': MusicLyricsThemeOps.write.id,
+      'args': <String, Object?>{
+        'uid': 't1',
+        'revision': 'r1',
+        'theme': <String, Object?>{'fontStyle': 'serif'},
+      },
+    });
+    final CtlRequestSpec dry = _build('lyrics-theme-set', <String>[
+      't1',
+      '--clear',
+      '--revision',
+      'r1',
+      '--dry-run',
+    ]);
+    expect(dry.path, '/api/admin/music/tracks/t1/lyrics/theme');
+    expect(dry.body, <String, Object?>{
+      'revision': 'r1',
+      'clear': true,
+      'dryRun': true,
+    });
+    expect(() => _build('lyrics-theme-set', <String>['t1']), _usageError());
+    expect(
+      () => _build('lyrics-theme-set', <String>['t1', '--clear']),
+      _usageError(),
+      reason: '没带 --revision',
+    );
+    expect(
+      () => _build('lyrics-theme-set', <String>[
+        't1',
+        '--set-json',
+        '{}',
+        '--clear',
+      ]),
+      _usageError(),
     );
   });
 
@@ -371,5 +429,192 @@ void main() {
       },
     );
     expect(() => call(const <String>[]), _usageError());
+  });
+
+  group('歌单增删改与曲目（BUG-5123 第三批）', () {
+    void expectCall(
+      String command,
+      List<String> args,
+      OpSpec op, {
+      Map<String, String> pathArgs = const <String, String>{},
+      Map<String, Object?> body = const <String, Object?>{},
+      bool undo = true,
+    }) {
+      expect(_spec(command).op, op, reason: command);
+      final CtlOpCall call = _call(command, args);
+      expect(call.pathArgs, pathArgs, reason: command);
+      expect(call.args, body, reason: command);
+      expect(call.recordUndo, undo, reason: command);
+    }
+
+    const Map<String, String> pl = <String, String>{'uid': 'p-1'};
+
+    test('命令解析成对应的操作与参数', () {
+      expectCall(
+        'playlist-import',
+        <String>['Night Drive.m3u8'],
+        MusicPlaylistOps.importFile,
+        body: <String, Object?>{'path': ctlAbsolutePath('Night Drive.m3u8')},
+      );
+      expectCall(
+        'playlist-tracks',
+        <String>['p-1'],
+        MusicPlaylistOps.listTracks,
+        pathArgs: pl,
+        undo: false,
+      );
+      expectCall(
+        'playlist-create',
+        <String>['Night Drive', 't-1', 't-2'],
+        MusicPlaylistOps.create,
+        body: <String, Object?>{
+          'name': 'Night Drive',
+          'tracks': <String>['t-1', 't-2'],
+        },
+      );
+      expectCall(
+        'playlist-create',
+        <String>['空'],
+        MusicPlaylistOps.create,
+        body: <String, Object?>{'name': '空'},
+      );
+      expectCall(
+        'playlist-rename',
+        <String>['p-1', 'Night', 'Drive'],
+        MusicPlaylistOps.rename,
+        pathArgs: pl,
+        body: <String, Object?>{'name': 'Night Drive'},
+      );
+      expectCall(
+        'playlist-rm',
+        <String>['p-1'],
+        MusicPlaylistOps.delete,
+        pathArgs: pl,
+      );
+      expectCall(
+        'playlist-track-add',
+        <String>['p-1', 't-1', 't-1'],
+        MusicPlaylistOps.addTracks,
+        pathArgs: pl,
+        body: <String, Object?>{
+          'tracks': <String>['t-1', 't-1'],
+        },
+      );
+      expectCall(
+        'playlist-track-rm',
+        <String>['p-1', '4', '7'],
+        MusicPlaylistOps.removeTracks,
+        pathArgs: pl,
+        body: <String, Object?>{
+          'entries': <String>['4', '7'],
+        },
+      );
+      expectCall(
+        'playlist-track-order',
+        <String>['p-1', '7', '4'],
+        MusicPlaylistOps.orderTracks,
+        pathArgs: pl,
+        body: <String, Object?>{
+          'entries': <String>['7', '4'],
+        },
+      );
+    });
+
+    test('删除可撤销，不要求 --yes；经操作目录留撤销记录', () {
+      final CtlRequestSpec r = _build('playlist-rm', <String>['p-1']);
+      expect(r.path, '/api/admin/ops/call');
+      expect(r.body, <String, Object?>{
+        'id': 'music.playlist.delete',
+        'args': <String, Object?>{'uid': 'p-1'},
+      });
+    });
+
+    test('缺参数 / 把曲目 uid 当条目 id 是用法错误', () {
+      for (final (String command, List<String> args)
+          in <(String, List<String>)>[
+            ('playlist-tracks', <String>[]),
+            ('playlist-import', <String>[]),
+            ('playlist-import', <String>['a.m3u', 'b.m3u']),
+            ('playlist-create', <String>[]),
+            ('playlist-rename', <String>['p-1']),
+            ('playlist-rm', <String>[]),
+            ('playlist-track-add', <String>['p-1']),
+            ('playlist-track-rm', <String>['p-1']),
+            ('playlist-track-rm', <String>['p-1', 't-1']),
+            ('playlist-track-order', <String>['p-1', 't-1']),
+          ]) {
+        expect(() => _call(command, args), _usageError(), reason: command);
+      }
+    });
+  });
+
+  group('歌词搜索与选用（BUG-5123 第三批）', () {
+    test('搜索只读；关键词给了才带，空艺人照传', () {
+      expect(_spec('lyrics-search').op, MusicLyricsOps.search);
+      final CtlOpCall plain = _call('lyrics-search', <String>['t-1']);
+      expect(plain.pathArgs, <String, String>{'uid': 't-1'});
+      expect(plain.args, isEmpty);
+      expect(plain.recordUndo, isFalse);
+      expect(
+        _call('lyrics-search', <String>[
+          't-1',
+          '--title',
+          'Racing',
+          '--artist',
+          '',
+        ]).args,
+        <String, Object?>{'title': 'Racing', 'artist': ''},
+      );
+    });
+
+    test('选用带候选 id 与同一组关键词，可撤销', () {
+      expect(_spec('lyrics-apply').op, MusicLyricsOps.apply);
+      final CtlOpCall call = _call('lyrics-apply', <String>[
+        't-1',
+        'provider:lrclib#abc',
+        '--title',
+        'Racing',
+      ]);
+      expect(call.pathArgs, <String, String>{'uid': 't-1'});
+      expect(call.args, <String, Object?>{
+        'candidate': 'provider:lrclib#abc',
+        'title': 'Racing',
+      });
+      expect(call.recordUndo, isTrue);
+      expect(() => _call('lyrics-apply', <String>['t-1']), _usageError());
+    });
+  });
+
+  group('歌词动画素材包（BUG-5123 第三批）', () {
+    test('列样式 / 列一个包', () {
+      expect(_spec('visualizer-assets').op, MusicVisualizerOps.assets);
+      expect(_call('visualizer-assets', <String>[]).args, isEmpty);
+      final CtlOpCall call = _call('visualizer-assets', <String>[
+        'monet',
+        'default',
+      ]);
+      expect(call.args, <String, Object?>{'style': 'monet', 'pack': 'default'});
+      expect(call.recordUndo, isFalse);
+    });
+
+    test('导入：图片按命令行所在目录变成绝对路径；缺图片是用法错误', () {
+      expect(_spec('visualizer-import').op, MusicVisualizerOps.importImages);
+      final CtlOpCall call = _call('visualizer-import', <String>[
+        'monet',
+        'mine',
+        'a.png',
+        'b.jpg',
+      ]);
+      expect(call.args, <String, Object?>{
+        'style': 'monet',
+        'pack': 'mine',
+        'paths': <String>[ctlAbsolutePath('a.png'), ctlAbsolutePath('b.jpg')],
+      });
+      expect(call.recordUndo, isTrue);
+      expect(
+        () => _call('visualizer-import', <String>['monet', 'mine']),
+        _usageError(),
+      );
+    });
   });
 }

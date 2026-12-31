@@ -6,6 +6,8 @@ import 'package:fushi/src/epub/epub_spread_map.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-1333 回归：图片合并了以后章节列表没了。
 ///
 /// 根因：`chrome.part.dart _buildTtuToc` 旧实现（TODO-1128）把「被吸收进后续文本章的
@@ -185,11 +187,11 @@ void main() {
           reason: '纯压平函数不得再按 isAbsorbedImageChapter 隐藏目录项',
         );
         final String src = chrome.readAsStringSync();
-        final int start = src.indexOf('List<TtuTocEntry> _buildTtuToc()');
-        expect(start, greaterThanOrEqualTo(0));
-        final int end = src.indexOf('_reloadWithCurrentSettings', start);
-        expect(end, greaterThan(start));
-        final String buildToc = src.substring(start, end);
+        final DartSource page = DartSource(src);
+        final String buildToc = [
+          page.bodyCode('_buildTtuToc'),
+          page.bodyCode('_flattenTtuToc'),
+        ].join('\n');
         expect(
           buildToc.contains('isAbsorbedImageChapter('),
           isFalse,

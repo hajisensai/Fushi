@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-2527：本文件所有窗口从**掩码语料**上切、断言一律 [containsCodeLine]。
 ///
@@ -12,20 +12,15 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// - 窗口右边界是 `indexOf('}, {passive:')` / 「下一个函数签名」这种**文本**标记，
 ///   窗口会横跨到别的监听器 / 别的函数里，断言命中的可能根本不是被守的那一段。
 ///
-/// 现在：语料先过 [maskCommentsAndScriptLines]（Dart 注释 + 三引号里的 JS 注释一起换
-/// 等长空白），窗口由 [methodBody] 的花括号配对给出（JS 词法），断言走 [containsCodeLine]。
+/// 直接在 install.js 的 install 函数内，按 JS 词法提取回调和函数体。
 void main() {
   late String setupScript;
 
   setUpAll(() {
-    // TODO-589 batch8: setup 脚本(鼠标拖动状态机)已搬到
-    // reader_fushi/webview.part.dart，改读「主壳 + 全部 part」合并语料。
-    // TODO-2527: 语料先掩码——三引号里的 JS 注释与 Dart 注释一起变等长空白，
-    // 下标与原文逐字节对齐，切片位置不变、注释不再能满足任何断言。
-    setupScript = _between(
-      maskCommentsAndScriptLines(readReaderPageSource()),
-      'function _fushiSwipeTurnsPage() {',
-      'window.fushiProgressDetails = function()',
+    setupScript = methodBody(
+      readerEngineFile('install'),
+      'install: function(C)',
+      lexicon: SourceLexicon.js,
     );
   });
 
@@ -422,17 +417,6 @@ void main() {
           'drag machine, mirroring the pointermove exclusion',
     );
   });
-}
-
-/// 从**掩码后**的合并语料里切出 setup 脚本这一段。
-///
-/// 两个标记都是 JS 语句本体，掩码后仍在；注释里写着同样的文字也不会再把边界锚歪。
-String _between(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
 
 /// JS 函数体窗口（花括号配对，JS 词法）。

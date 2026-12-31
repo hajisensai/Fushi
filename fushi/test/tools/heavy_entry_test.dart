@@ -45,6 +45,116 @@ void main() {
     timeout: const Timeout(Duration(minutes: 3)),
   );
 
+  test('a run that says why it is urgent tells the scheduler; without a reason '
+      'it does not run', () async {
+    await fx.startDaemon();
+    final String cwd = '${fx.tmp.path}/plain';
+    final File log = File('${fx.tmp.path}/heavy/sched/daemon.log');
+    Future<ProcessResult> version(List<String> own) =>
+        fx.run(<String>[...own, '--', 'dart', '--version'], cwd);
+    final ProcessResult flag = await version(<String>[
+      '--urgent=every run hangs',
+    ]);
+    expect(flag.exitCode, 0, reason: '${flag.stderr}');
+    expect('${flag.stderr}', contains('heavy: urgent: every run hangs'));
+    expect(log.readAsStringSync(), contains(', urgent: every run hangs'));
+    fx.env['FUSHI_SCHED_URGENT'] = 'said by the shell';
+    expect((await version(const <String>[])).exitCode, 0);
+    expect(log.readAsStringSync(), contains(', urgent: said by the shell'));
+    final int before = log.lengthSync();
+    final ProcessResult none = await version(<String>['--urgent']);
+    expect(none.exitCode, kHeavyUsageExit, reason: '${none.stderr}');
+    expect('${none.stderr}', contains('needs a reason'));
+    expect(log.lengthSync(), before);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test(
+    'workspace labels never retain arbitrary options, task suffixes or paths',
+    () {
+      expect(heavyWorkspaceLabel(<String>['make', 'TOKEN=demo']), 'make');
+      expect(
+        heavyWorkspaceLabel(<String>[
+          r'D:\tools\dotnet.exe',
+          'publish',
+          '-p:Password=demo',
+        ]),
+        'dotnet publish',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['npm', 'run', 'test:private']),
+        'npm',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['npm.cmd', 'run', 'build', 'secret']),
+        'npm run build',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['flutter', 'test', 'secret']),
+        'flutter test',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['/private/build.sh', 'secret']),
+        'workspace',
+      );
+    },
+  );
+
+  test(
+    'workspace argv reaches the program unchanged and stays out of history',
+    () async {
+      await fx.startDaemon();
+      final String cwd = '${fx.tmp.path}/plain';
+      File('$cwd/show.dart').writeAsStringSync(
+        "import 'dart:convert'; import 'dart:io'; "
+        'void main(List<String> args) { print(jsonEncode(args)); exit(7); }',
+      );
+      const List<String> args = <String>[
+        'TOKEN=demo',
+        '--',
+        '--status',
+        'Foo|Bar',
+        'a&b',
+        'x^y',
+        '',
+        'two words',
+        'x"y|z',
+        r'folder name\',
+        '%TEST_ARG%',
+        '!TEST_ARG!',
+      ];
+      fx.env['TEST_ARG'] = 'expanded';
+      final ProcessResult r = await fx.run(<String>[
+        '--workspace',
+        '--',
+        fx.dart,
+        'show.dart',
+        ...args,
+      ], cwd);
+      expect(r.exitCode, 7, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stdout}', contains(jsonEncode(args)));
+      for (final String log in <String>['history.jsonl', 'sched/tasks.jsonl']) {
+        final String line = File(
+          '${fx.tmp.path}/heavy/$log',
+        ).readAsLinesSync().last;
+        expect(line, isNot(contains('TOKEN=demo')));
+        expect(jsonDecode(line), containsPair('label', 'dart'));
+      }
+      if (!Platform.isWindows) return;
+      // As used by npm.cmd and flutter.bat: %* forwards the parsed argv.
+      final File wrapper = File('$cwd/check args.cmd')
+        ..writeAsStringSync('@"${fx.dart}" show.dart %*\r\n');
+      final ProcessResult cmd = await fx.run(<String>[
+        '--workspace',
+        '--',
+        wrapper.path,
+        ...args,
+      ], cwd);
+      expect(cmd.exitCode, 7, reason: '${cmd.stdout}\n${cmd.stderr}');
+      expect('${cmd.stdout}', contains(jsonEncode(args)));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
   test(
     'in another registered repository: runs there on a grant, gets nothing of '
     'this one ready, writes nothing there, and takes no place inside a run',
@@ -271,7 +381,7 @@ void main() {
   test('a dart test of a package goes to the scheduler as a test job; this '
       'machine runs its batch', () async {
     await fx.startDaemon();
-    final String mini = _miniCheckout(fx.tmp, fx.repoRoot);
+    final String mini = heavyMiniCheckout(fx.tmp, fx.repoRoot);
     final ProcessResult r = await fx.run(<String>[
       '--no-cache',
       '--',
@@ -296,7 +406,7 @@ void main() {
       'changed while it ran is no verdict (73), one whose checkout went is a '
       'failure (74), neither is remembered (2026-12-02)', () async {
     await fx.startDaemon();
-    final String mini = _miniCheckout(fx.tmp, fx.repoRoot);
+    final String mini = heavyMiniCheckout(fx.tmp, fx.repoRoot);
     final String root = Directory('$mini/../..').absolute.path;
     File('$mini/test/edits_test.dart').writeAsStringSync(
       "import 'dart:io';\n\nimport 'package:test/test.dart';\n\n"
@@ -422,6 +532,7 @@ void main() {
     fx.clients.add(holder);
     final SchedLease held = await holder.lease(
       SchedLeaseRequest(
+        compile: heavyCompileForKind(HeavyKind.test),
         kind: HeavyKind.test,
         label: 'holder',
         cwd: fx.tmp.path,
@@ -481,77 +592,4 @@ void main() {
     expect(code, 0, reason: '$err');
     expect('$err', matches(RegExp(r'-> exit 0, slot 0')));
   }, timeout: const Timeout(Duration(minutes: 4)));
-}
-
-/// A checkout of one pure-Dart package (packages/mini, one passing test)
-/// resolved against this repo's pub cache, with native library scripts that
-/// say "fresh": the smallest thing heavy.dart offloads. Returns the
-/// package's directory.
-String _miniCheckout(Directory tmp, String repoRoot) {
-  final String root = '${tmp.path}/repo';
-  final String pkg = '$root/packages/mini';
-  Directory('$pkg/test').createSync(recursive: true);
-  Directory('$pkg/.dart_tool').createSync(recursive: true);
-  Directory('$root/tool').createSync(recursive: true);
-  // What running a test writes there is ignored as in this repo's
-  // .gitignore: pub's output, a package's lock that pub resolves again
-  // (packages/*/pubspec.lock) and heavy's own worktree lock (.codex-test/).
-  // It is no content of the tree (heavy_result_cache.dart heavyWorkingTree
-  // honours .gitignore).
-  File(
-    '$root/.gitignore',
-  ).writeAsStringSync('.dart_tool/\n.codex-test/\npackages/*/pubspec.lock\n');
-  File('$pkg/pubspec.yaml').writeAsStringSync(
-    'name: mini\nenvironment:\n  sdk: ^3.9.0\ndev_dependencies:\n  test: any\n',
-  );
-  File('$pkg/test/a_test.dart').writeAsStringSync(
-    "import 'package:test/test.dart';\n\n"
-    "void main() {\n  test('one', () => expect(1 + 1, 2));\n}\n",
-  );
-  File('$repoRoot/pubspec.lock').copySync('$pkg/pubspec.lock');
-  final Map<String, Object?> config =
-      jsonDecode(
-            File('$repoRoot/.dart_tool/package_config.json').readAsStringSync(),
-          )
-          as Map<String, Object?>;
-  config['packages'] = <Object?>[
-    for (final Object? p in config['packages']! as List<Object?>)
-      if ('${(p! as Map<String, Object?>)['rootUri']}'.startsWith('file:')) p,
-    <String, Object?>{
-      'name': 'mini',
-      'rootUri': '../',
-      'packageUri': 'lib/',
-      'languageVersion': '3.9',
-    },
-  ];
-  File(
-    '$pkg/.dart_tool/package_config.json',
-  ).writeAsStringSync(jsonEncode(config));
-  File(
-    '$root/tool/native_libs.ps1',
-  ).writeAsStringSync('Write-Output "status`tfresh"\n');
-  File(
-    '$root/tool/native_libs.sh',
-  ).writeAsStringSync('printf "status\\tfresh\\n"\n');
-  void git(List<String> args) {
-    final ProcessResult r = Process.runSync(
-      'git',
-      args,
-      workingDirectory: root,
-    );
-    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
-  }
-
-  git(<String>['init', '-q']);
-  git(<String>['add', '-A']);
-  git(<String>[
-    '-c',
-    'user.email=t@t',
-    '-c',
-    'user.name=t',
-    'commit',
-    '-qm',
-    'init',
-  ]);
-  return pkg;
 }

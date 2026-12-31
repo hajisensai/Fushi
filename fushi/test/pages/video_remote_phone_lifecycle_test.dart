@@ -636,7 +636,7 @@ void main() {
   testWidgets(
     'after mining with "close, keep paused" the lookup ends with resume: false',
     (WidgetTester tester) async {
-      // 制卡后「关闭弹窗、不续播」：closePopupAfterAcceptedMine 先调宿主的
+      // 制卡后「关闭弹窗、不续播」：mineSettlement 收下后先调宿主的
       // dropLookupPauseMark 再关栈（onPop(0) = _popAt(0)）。手机这边的「暂停标记」
       // 在电脑上，所以关栈发的 lookupEnd 要告诉电脑别续播。
       await open(tester);

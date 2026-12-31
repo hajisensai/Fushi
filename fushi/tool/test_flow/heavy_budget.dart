@@ -30,11 +30,11 @@ enum HeavyKind {
   analyze,
   build,
 
-  /// cargo, cmake, ctest and the scripts that run them. It is started as
-  /// soon as it is asked for -- compiling side by side is what makes it fast,
-  /// and a caller may hold this checkout's worktree lock while it waits --
-  /// but it is booked, so that the tests and builds that do queue leave it
-  /// its memory (sched_policy.dart _slotBar).
+  /// cargo, cmake, ctest and the scripts that run them. It takes no slot: it
+  /// waits only for one of this machine's compiler threads and for its memory
+  /// next to other compiles ([HeavyCompile], sched_compile.dart), because a
+  /// caller may hold this checkout's worktree lock or a slot of its own while
+  /// it waits.
   native,
 
   /// cargo in another repository that is registered here (heavy_commands.dart
@@ -43,6 +43,53 @@ enum HeavyKind {
   guest,
   other,
 }
+
+/// How a run compiles, and so what it takes of this machine's compiler
+/// threads (sched/sched_compile.dart).
+enum HeavyCompile {
+  /// Starts compiles that each ask for their own, and compiles nothing
+  /// itself (tool/native_libs.*). It starts at once: one of those that waits
+  /// would otherwise wait for it.
+  coordinator,
+
+  /// cargo: a thread to begin with, more from its jobserver.
+  jobserver,
+
+  /// cmake, ninja, make, ctest: as many as are free when it starts.
+  fixed,
+
+  /// A run that also compiles (flutter build, gradle, xcodebuild, another
+  /// repository's checks), or that goes on when it has compiled (cargo run).
+  /// It may wait for a compile, or never end: it never waits for a
+  /// thread, and no compile waits for it to end.
+  shared,
+
+  /// The same for one that knows no jobserver (make and ninja elsewhere).
+  sharedFixed;
+
+  /// Whether it waits for its first thread. Such a run waits for nothing
+  /// else, or two could wait for each other.
+  bool get waits => this == jobserver || this == fixed;
+  bool get usesJobserver => this == jobserver || this == shared;
+}
+
+/// How runs of [kind] compile unless the command says more
+/// (heavy_compile.dart heavyCompileOf). Null: not at all. Every new kind has
+/// to be decided here.
+HeavyCompile? heavyCompileForKind(HeavyKind kind) => switch (kind) {
+  HeavyKind.native => HeavyCompile.jobserver,
+  HeavyKind.build || HeavyKind.guest => HeavyCompile.shared,
+  // A test's libraries are prepared by a coordinator of its own.
+  HeavyKind.test || HeavyKind.analyze || HeavyKind.other => null,
+};
+
+/// How a run of [kind] compiles whose client does not say: one from before
+/// generation 96 (sched_protocol.dart). Of a native one nothing is known but
+/// that it may be a tool/native_libs.* that waits inside for a library another
+/// one compiles, so it is no compile that others may wait for: it starts at
+/// once, as it did, and what cargo runs in it takes threads as they are free.
+HeavyCompile? heavyCompileUnsaid(HeavyKind kind) =>
+    kind == HeavyKind.native ? HeavyCompile.shared : heavyCompileForKind(kind);
 
 /// The limits of one heavy run.
 class HeavyNeed {
@@ -100,7 +147,7 @@ const int kLightSlotBase = 100;
 const int kLightSlotCount = 2;
 
 /// Native runs ([HeavyKind.native]) are numbered from here, above the light
-/// lanes. There is always a free number: they do not wait.
+/// lanes. There is always a free number: what they wait for is a thread.
 const int kNativeSlotBase = 200;
 
 const HeavyNeed _test = HeavyNeed(
@@ -217,7 +264,7 @@ const HeavyNeed _build = HeavyNeed(
   worktreeExclusive: true,
 );
 // 4 GB is an estimate until its runs are measured (heavy_history.dart
-// heavyLocalBook); it only counts against what queues, a native run does not.
+// heavyLocalBook).
 // cargo locks its own target/, and nothing of it is in the app's build/.
 const HeavyNeed _native = HeavyNeed(
   kind: HeavyKind.native,
@@ -234,6 +281,11 @@ const HeavyNeed _guest = HeavyNeed(
   bookMb: 8192,
   worktreeExclusive: false,
 );
+
+/// What tests of scripts book until runs of theirs are measured
+/// (heavy_workspace_run.dart): one interpreter per test file and core. Those
+/// of tool/claude_hooks took 0.1 GB together on 4 cores (2026-12-31).
+const int kHeavyScriptTestMb = 2048;
 const HeavyNeed _other = HeavyNeed(
   kind: HeavyKind.other,
   capMb: 16384,
@@ -274,16 +326,21 @@ String _base(String path) {
   return dot > 0 ? name.substring(0, dot) : name;
 }
 
+/// What [argv]'s tool is asked to do: its first word that is no option and no
+/// toolchain (`cargo +nightly test`).
+String? heavyVerbOf(List<String> argv) => argv
+    .skip(1)
+    .where((String a) => !a.startsWith('-') && !a.startsWith('+'))
+    .firstOrNull
+    ?.toLowerCase();
+
 /// Classifies `argv` (`flutter test ...`, `dart analyze`, `gradlew.bat
 /// assembleRelease`, `powershell -File tool/run_windows_itest.ps1`, ...).
 HeavyNeed classifyHeavyCommand(List<String> argv) {
   if (argv.isEmpty) return _other;
   final String exe = _base(argv.first);
   final List<String> rest = argv.skip(1).toList();
-  final String? verb = rest
-      .where((String a) => !a.startsWith('-') && !a.startsWith('+'))
-      .firstOrNull
-      ?.toLowerCase();
+  final String? verb = heavyVerbOf(argv);
   // `fvm flutter test` / `fvm dart analyze`: classify the inner tool.
   if (exe == 'fvm' && rest.isNotEmpty) return classifyHeavyCommand(rest);
   if (exe == 'dart') {

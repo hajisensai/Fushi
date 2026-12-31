@@ -4,6 +4,7 @@ import 'package:analyzer/dart/ast/ast.dart' show BlockFunctionBody, IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource, hasStatement;
 
 /// TODO-501 guard: when swipe-to-close is disabled, nested dictionary popups
@@ -11,21 +12,14 @@ import '../helpers/dart_decl_ast.dart' show DartSource, hasStatement;
 void main() {
   String read(String path) => File(path).readAsStringSync();
 
-  test('shared popup layer sizes action affordances consistently', () {
+  // 按钮尺寸、点关闭 / 返回真的落到回调：test/pages/dictionary_popup_chrome_test.dart。
+  test('layer hands onClose / onBack to the one chrome declaration', () {
     final String layer = read(
       'lib/src/pages/implementations/dictionary_popup_layer.dart',
     );
-
-    expect(layer, contains('final VoidCallback? onBack;'));
-    expect(layer, contains('Icons.close'));
-    // BUG-3412：边长按平台取值（桌面 36、移动端 44 触控下限），仍由唯一的
-    // dictionaryPopupTopActionExtent 统一给所有顶栏按钮；图标尺寸同样只有
-    // kDictionaryPopupTopActionIconSize 一个来源。
-    expect(layer, contains('mobile ? 44 : 36'));
-    expect(layer, contains('BoxConstraints.tightFor('));
-    expect(layer, contains('size: kDictionaryPopupTopActionIconSize'));
-    expect(layer, contains('onTap: onBack'));
-    expect(layer, contains('onTap: onClose'));
+    expect(layer, contains('onClose: onClose,'));
+    expect(layer, contains('onBack: onBack,'));
+    expect(layer, contains('chrome: _chrome,'));
   });
 
   test('reader host routes nested layers through right-side close', () {
@@ -219,14 +213,8 @@ void main() {
     // 点所有弹窗外清整栈（保留热槽 + 会话收尾恢复播放/清草稿/收回焦点）。
     // 取 _onDismissBarrierTap 方法体（到下一个方法 _handleSubtitleLookupTap 之前），
     // 精确断言 barrier 分支清整栈，且不串到 back/Esc 逐层退回的 _handleBackOrExit。
-    final int barrierStart = video.indexOf('void _onDismissBarrierTap(');
-    expect(barrierStart, greaterThanOrEqualTo(0), reason: 'barrier 方法存在');
-    final int barrierEnd = video.indexOf(
-      'Future<int> _handleSubtitleLookupTap(',
-      barrierStart,
-    );
-    expect(barrierEnd, greaterThan(barrierStart));
-    final String barrierBody = video.substring(barrierStart, barrierEnd);
+    final DartSource page = DartSource(video);
+    final String barrierBody = page.bodyCode('_onDismissBarrierTap');
 
     expect(
       barrierBody,
@@ -253,16 +241,13 @@ void main() {
       contains('Future<void> _handleBackOrExit()'),
       reason: 'back/Esc 退出汇聚点仍在',
     );
-    final int backStart = video.indexOf('Future<void> _handleBackOrExit()');
-    final String backBody = video.substring(backStart, backStart + 220);
+    final String backBody = page.bodyCode('_handleBackOrExit');
     expect(
       backBody,
       contains('_dismissTopForegroundLayer()'),
       reason: 'back/Esc 必须先走共用层级表逐级关层',
     );
-    final int tableStart = video.indexOf('bool _dismissTopForegroundLayer() {');
-    expect(tableStart, greaterThanOrEqualTo(0), reason: '缺共用层级表');
-    final String tableBody = video.substring(tableStart, tableStart + 900);
+    final String tableBody = page.bodyCode('_dismissTopForegroundLayer');
     expect(
       tableBody,
       contains('_popNestedPopupAt(_topVisiblePopupIndex);'),
@@ -457,17 +442,11 @@ void main() {
       final String js = read('assets/popup/popup.js');
       // 取 .glossary-content 分支体（到下一个分支 .entry 卡片判定之前）。
       // BUG-2460 起该分支也覆盖汉字卡片正文（.kanji-card-value / -meanings）。
-      final int start = js.indexOf(
-        "if (target?.closest('.glossary-content, .kanji-card-value, .kanji-card-meanings')) {",
+      final String branch = methodBody(
+        js,
+        "if (target?.closest('.glossary-content, .kanji-card-value, .kanji-card-meanings'))",
+        lexicon: SourceLexicon.js,
       );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'glossary-content branch present',
-      );
-      final int end = js.indexOf("if (target?.closest('.entry')", start);
-      expect(end, greaterThan(start));
-      final String branch = js.substring(start, end);
 
       // 有子弹窗时该分支发 tapOutside（关后代），而非只走 selectText。
       final RegExp gated = RegExp(

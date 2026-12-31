@@ -12,11 +12,14 @@ import 'package:fushi/src/media/audio_cd/audio_cd_import.dart';
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart'
+    show ctlMusicLyricsTrackRef;
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
-import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
+import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
     show musicDiscChapterDefaultTitle;
 
@@ -248,10 +251,10 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
   Future<Set<String>> hiddenDiscs(FushiDatabase db) async {
     final List<MusicAlbumRow> albums = await db.listMusicAlbums();
-    final Set<String> hidden = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    final MediaVisibility visibility = await MediaVisibility.load(db);
     return <String>{
       for (final MusicAlbumRow album in albums)
-        if (hidden.contains(album.albumUid)) ?album.discUid,
+        if (visibility.hidesMusicAlbum(album.albumUid)) ?album.discUid,
     };
   }
 
@@ -499,18 +502,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'format 只能是 ${kMusicLyricsExportFormats.join(' / ')}：$format',
         );
       }
-      final MusicAlbumRow? album = track.albumUid == null
-          ? null
-          : await db.getMusicAlbum(track.albumUid!);
-      final MusicLyricsTrackRef ref = MusicLyricsTrackRef(
-        trackUid: track.trackUid,
-        path: rootRegistry.localPathOrEmpty(track.path),
-        title: track.title,
-        artist: track.artistCredit ?? album?.albumArtistCredit,
-        album: album?.title,
-        durationMs: track.durationMs,
-        cueStartMs: track.cueStartMs,
-      );
+      final MusicLyricsTrackRef ref = await ctlMusicLyricsTrackRef(db, track);
       if (!ref.isLocalFile) {
         throw const CtlFailure.rejected('这首不是本机文件（网络 / 插件 / 光盘曲目），没有「文件旁边」');
       }

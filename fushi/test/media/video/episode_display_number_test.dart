@@ -33,7 +33,7 @@ void main() {
     });
   });
 
-  testWidgets('缺集时集卡角标显示真实集号 05，而不是顺位号 03', (WidgetTester tester) async {
+  testWidgets('缺集时集卡标题显示真实集号 5，而不是顺位号 3', (WidgetTester tester) async {
     // 用户实测场景：E01/E02 之后跳到 E05/E06（中间两集没导入）。
     const List<String> paths = <String>[
       'Young.Ladies.Dont.Play.Fighting.Games.S01E01.1080p.mkv',
@@ -65,12 +65,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('02'), findsOneWidget);
-    expect(find.text('05'), findsOneWidget, reason: '第 3 张卡是 E05，不是顺位号 03');
-    // M3E 选集轨道（bb1aaee2010）的集卡更宽，第 4 张落在横向懒加载视口外、
-    // 还没构建——先把轨道滚到它，再断言角标。
+    Finder numbered(int n) => find.textContaining(RegExp('^$n\\. '));
+    expect(numbered(2), findsOneWidget);
+    expect(numbered(5), findsOneWidget, reason: '第 3 张卡是 E05，不是顺位号 3');
+    // 第 4 张可能落在横向懒加载视口外、还没构建——先把轨道滚到它，再断言集号。
     await tester.scrollUntilVisible(
-      find.text('06'),
+      numbered(6),
       200,
       scrollable: find
           .descendant(
@@ -79,9 +79,9 @@ void main() {
           )
           .first,
     );
-    expect(find.text('06'), findsOneWidget);
-    expect(find.text('03'), findsNothing, reason: '顺位号 03 不该出现（没有第 3 集）');
-    expect(find.text('04'), findsNothing);
+    expect(numbered(6), findsOneWidget);
+    expect(numbered(3), findsNothing, reason: '顺位号 3 不该出现（没有第 3 集）');
+    expect(numbered(4), findsNothing);
   });
 
   testWidgets('解析不出集号的条目回落顺位号', (WidgetTester tester) async {
@@ -108,6 +108,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('02'), findsOneWidget, reason: '无集号 → 回落顺位号 02');
+    expect(
+      find.text('2. Special Preview.mkv'),
+      findsOneWidget,
+      reason: '无集号 → 回落顺位号 2',
+    );
   });
 }

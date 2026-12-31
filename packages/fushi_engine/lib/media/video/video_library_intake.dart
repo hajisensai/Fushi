@@ -466,11 +466,14 @@ class VideoLibraryIntake {
   ///
   /// 同名集可以来自不同目录，首导时有各自的 uid。先按归一路径一对一保留原成员，
   /// 剩余路径交给首导的准入器识别，最终按真实 uid 对账。先加后删，只解绑，不删视频。
+  /// [offlinePaths] 仅保留清单里仍列着的原成员，不参与新增或搬家匹配。
   Future<({int added, int removed})> reconcileSplitPlaylist({
     required int collectionId,
     required List<PlaylistEntry> entries,
+    Set<String> offlinePaths = const <String>{},
     int? sourceId,
   }) async {
+    final Set<String> offline = offlinePaths.map(normalizeVideoPath).toSet();
     final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
       collectionId,
     );
@@ -493,7 +496,8 @@ class VideoLibraryIntake {
       if (row == null) continue;
       members[row.bookUid] = row;
       final String path = rootRegistry.localPathOrEmpty(row.videoPath);
-      if (pending.remove(normalizeVideoPath(path)) != null) {
+      final String key = normalizeVideoPath(path);
+      if (pending.remove(key) != null || offline.contains(key)) {
         retained.add(row.bookUid);
       } else {
         (unmatched[coreSingleVideoBookUid(path)] ??= <VideoBookRow>[]).add(row);

@@ -18,8 +18,6 @@ import 'package:fushi/src/utils/components/content_language_picker.dart'
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
     show FushiMastheadHeader;
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiAlertDialog;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -777,15 +775,15 @@ void main() {
       find.byKey(const ValueKey<String>('dict-row-forget-$_goneKey')),
     );
     await _pressEnter(tester);
+    // 面板在下一帧才从按钮旁展开。
+    await _settle(tester);
     // 先确认：还没忘。
     expect(find.text('Forget Gone Dict?'), findsOneWidget);
     expect(model.forgotten, isEmpty);
-    await _focusInside(
-      tester,
-      find.descendant(
-        of: find.byType(FushiAlertDialog),
-        matching: find.text('Forget'),
-      ),
+    // 确认动作自动拿到焦点，再按一次 Enter 就是确认。
+    expect(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+      findsOneWidget,
     );
     await _pressEnter(tester);
     expect(model.forgotten, <(String, String)>[('h1', 'Gone Dict')]);

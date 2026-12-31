@@ -39,6 +39,7 @@ on:
       - 'ci/**'
       - 'tool/check_release_policy.ps1'
       - 'tool/release_sequence.sh'
+      - 'tool/release_gate.py'
       - 'tool/publish_update_manifest.sh'
       - 'tool/publish_debug_pulse.sh'
       - 'tool/merge_update_manifest.py'
@@ -344,13 +345,43 @@ jobs:
       OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
 
+  # 发包门（2026-12-30）：桌面 / iOS 包在同一提交的 release.yml tests 全绿之前不外发。此前本
+  # workflow 不看测试，单测红着的提交照样把桌面包推给用户。证据是 release.yml 写的 commit status
+  # `release-gate`；那边还在跑就等。等 ios 编完才开始，免得一台 runner 从头空等。
+  # push：没拿到章就安静地不发（passed 不是 true；测试红在 release.yml 那条上看，被新提交顶掉的
+  # 由后一轮发）。手动 / release 事件：没拿到章直接红，说明怎么补。
+  release-gate:
+    needs: ios
+    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && !cancelled() && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    outputs:
+      passed: ${{ steps.gate.outputs.passed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: tool/release_gate.py
+          sparse-checkout-cone-mode: false
+      - name: Wait for the release gate of this commit
+        id: gate
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/release_gate.py
+
   # TestFlight 上传（2026-10-17 从 ios job 拆出）：与 publish 同一个审批门。正式 / 测试版
   # dispatch 走环境 `release-publish`，ios job 签好的 IPA 停在这里等批准；push 的
   # debug 与 testflight_only 补传走无保护规则的 `release-auto`，照旧直传。
   # 门本身（传不传）仍是 ios job「Resolve Apple signing mode」那一处判定，这里只认它的输出。
   testflight:
-    needs: ios
-    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.ios.outputs.testflight == 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    needs: [ios, release-gate]
+    if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.release-gate.outputs.passed == 'true' && needs.ios.outputs.testflight == 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
     runs-on: xcode-27
     timeout-minutes: 45
@@ -431,7 +462,7 @@ jobs:
           echo "已上传 TestFlight；App Store Connect 处理完成（通常 5-30 分钟）后才会出现在测试员列表里。"
 
   publish:
-    needs: [windows, macos, ios, linux]
+    needs: [windows, macos, ios, linux, release-gate]
     # testflight_only 下三个平台 job 要么 skipped 要么只传了 TestFlight，没有任何
     # Release 资产可发；整个 publish 跳过，rolling debug / 清单一根手指都不碰。
     # BUG-2817：always() 会无视上游 job 被跳过，这里必须自己再挡一次非应用 tag。
@@ -442,7 +473,7 @@ jobs:
     # hajisensai），三个平台构建完后停在这里等「发版」批准；push / `release` 事件走无
     # 保护规则的 `release-auto`。build_only 什么都不发，整个 job 跳过、不弹审批。理由与
     # 流程见 release.yml publish-android job 头注释与 docs/agent/release.md「正式版预构建与审批发布」。
-    if: ${{ always() && !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.ios.result == 'success' || needs.linux.result == 'success') && github.event.inputs.testflight_only != 'true' && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ always() && !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.release-gate.result == 'success' && needs.release-gate.outputs.passed == 'true' && (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.ios.result == 'success' || needs.linux.result == 'success') && github.event.inputs.testflight_only != 'true' && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：PGS 等**图形内封字幕**的处理（BUG-122）。
@@ -20,6 +23,7 @@ import 'video_fushi_page_source_corpus.dart';
 /// media_kit 在 headless test 跑不起真视频 widget（无 libmpv），故用源码扫描守卫，
 /// 与 [video_subtitle_loading_overlay_guard_test] 同范式。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   String read(String rel) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '源文件应存在: $rel');
@@ -50,10 +54,12 @@ void main() {
   test('控制器有图形轨画面渲染入口 + load 恢复参数', () {
     final String src = read('lib/src/media/video/video_player_controller.dart');
     // 首个位置参数仍是轨序号；可选的 `timingInput` 指定逐句时间表的整轨来源（互联
-    // host 回传的整轨等，缺省按播放源推导）——不许变成必填、也不许丢掉轨序号。
+    // host 回传的整轨等，缺省按播放源推导），不许变成必填、也不许丢掉轨序号。`pick`（谁在
+    // 选、何时让位）必填：漏给就会盖掉用户的选择（BUG-6968）。
     expect(
       RegExp(
         r'Future<bool> selectEmbeddedGraphicTrack\(\s*int streamIndex,\s*\{\s*'
+        r'required SubtitleTrackPick pick,\s*'
         r'GraphicSubtitleTimingInput\? timingInput,\s*\}\)',
       ).hasMatch(src),
       isTrue,
@@ -73,7 +79,7 @@ void main() {
   });
 
   test('视频页：图形轨标注 + 走画面渲染分支（不走加载遮罩）', () {
-    final String src = readVideoFushiSource();
+    final String src = video.units.map(video.code).join('\n');
     // 菜单对图形轨标注。
     expect(src.contains('source.isGraphicEmbedded'), isTrue);
     expect(
@@ -94,7 +100,7 @@ void main() {
   });
 
   test('视频页：图形轨有「整轨 OCR 成文字字幕」入口并当外挂字幕加载', () {
-    final String src = readVideoFushiSource();
+    final String src = video.units.map(video.code).join('\n');
     final int tile = src.indexOf('Text(t.video_subtitle_graphic_ocr_track)');
     expect(tile, greaterThan(-1), reason: '图形轨行下应有整轨 OCR 按钮');
     expect(
@@ -106,13 +112,8 @@ void main() {
       reason: '按钮应触发整轨 OCR',
     );
     // 本地入口：取数与控制器逐句时间表同一口径，再交共用流程。
-    final int local = src.indexOf(
-      'Future<void> _generateSubtitleFromGraphicTrack(',
-    );
-    expect(local, greaterThan(-1));
-    final String localBody = src.substring(
-      local,
-      src.indexOf('\n  }\n', local),
+    final String localBody = video.bodyCode(
+      '_generateSubtitleFromGraphicTrack',
     );
     expect(
       RegExp(
@@ -122,14 +123,7 @@ void main() {
     );
     expect(localBody.contains('_runGraphicTrackOcr('), isTrue);
     // 取数口径：图形轨 + 可解码编码（PGS / VobSub / DVB）+ 控制器推导出的输入。
-    final int inputAt = src.indexOf(
-      'GraphicSubtitleTimingInput? _graphicTrackOcrInput(',
-    );
-    expect(inputAt, greaterThan(-1));
-    final String inputBody = src.substring(
-      inputAt,
-      src.indexOf('\n  }\n', inputAt),
-    );
+    final String inputBody = video.bodyCode('_graphicTrackOcrInput');
     expect(
       inputBody.contains('graphicSubtitleTrackOcrSupportsCodec(source.codec)'),
       isTrue,
@@ -138,9 +132,7 @@ void main() {
       inputBody.contains('controller.graphicSubtitleTimingInputForTrack('),
       isTrue,
     );
-    final int method = src.indexOf('Future<void> _runGraphicTrackOcr(');
-    expect(method, greaterThan(-1));
-    final String body = src.substring(method, src.indexOf('\n  }\n', method));
+    final String body = video.bodyCode('_runGraphicTrackOcr');
     // 取整轨载荷（带编码的抽轨 / host 整轨）→ 按轨头解码 → 识别（AI 重读与漫画同一
     // 引擎装配）→ SRT。
     for (final String step in <String>[
@@ -152,7 +144,9 @@ void main() {
       // 边抽边识别：识别出的字实时补进可点字幕。
       'recognizeGraphicSubtitleCuesLive(',
       'controller.setCues(live)',
-      'buildGraphicSubtitleSrt(',
+      'graphicSubtitleSrtBlocks(texts)',
+      // 落盘连同识别记录：外部 AI 按它逐条读写。
+      'ImageSubtitleTranscript.create(',
       // 产物与 ASR 同口径：当外挂文字字幕加载，播放中即可点字查词（本地入口传
       // `_importExternalSubtitle`，远端入口传 `_applyRemoteSubtitle`）。
       'await applyResult(target);',
@@ -172,7 +166,7 @@ void main() {
   });
 
   test('远端图形轨也有整轨 OCR 入口：互联下 host 整轨、其它按流地址 + 请求头', () {
-    final String src = readVideoFushiSource();
+    final String src = video.units.map(video.code).join('\n');
     expect(
       RegExp(
         r'_generateSubtitleFromRemoteGraphicTrack\(\s*sources,\s*controller,\s*track,?\s*\)',
@@ -180,11 +174,7 @@ void main() {
       isTrue,
       reason: '远端字幕轨行下应有整轨 OCR 按钮',
     );
-    final int at = src.indexOf(
-      'GraphicSubtitleTimingInput? _remoteGraphicTrackOcrInput(',
-    );
-    expect(at, greaterThan(-1));
-    final String body = src.substring(at, src.indexOf('\n  }\n', at));
+    final String body = video.bodyCode('_remoteGraphicTrackOcrInput');
     // 互联：下载 host 抽好的整轨，绝不读整片流（判据与取数在字幕来源端点上）。
     expect(body.contains('sources.fetchesGraphicTracksFromHost'), isTrue);
     expect(body.contains('sources.graphicTrackTiming('), isTrue);
@@ -209,10 +199,9 @@ void main() {
       body.indexOf('sources.graphicTrackTiming('),
       lessThan(body.indexOf('controller.graphicSubtitleTimingInputForTrack(')),
     );
-    final int run = src.indexOf(
-      'Future<void> _generateSubtitleFromRemoteGraphicTrack(',
+    final String runBody = video.bodyCode(
+      '_generateSubtitleFromRemoteGraphicTrack',
     );
-    final String runBody = src.substring(run, src.indexOf('\n  }\n', run));
     expect(runBody.contains('_runGraphicTrackOcr('), isTrue);
     expect(
       runBody.contains('_applyRemoteSubtitle(controller, target)'),
@@ -220,16 +209,51 @@ void main() {
     );
   });
 
+  group('整轨转文字让位给用户', () {
+    final FunctionBody run = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).body('_runGraphicTrackOcr', owner: '_VideoSubtitle');
+
+    test('边识别边补：首次发布的每次等待之后都再问一次用户有没有改选', () {
+      final List<Statement> first = nodesOf<IfStatement>(run)
+          .where((IfStatement s) => s.expression.toSource() == '!livePublished')
+          .map((IfStatement s) => (s.thenStatement as Block).statements)
+          .single;
+      final int publish = first.indexWhere(
+        (Statement s) => s.toSource() == 'controller.setCues(live);',
+      );
+      expect(publish, isNonNegative);
+      final List<int> waits = <int>[
+        for (int i = 0; i < publish; i++)
+          if (nodesOf<AwaitExpression>(first[i]).isNotEmpty) i,
+      ];
+      expect(waits, hasLength(2));
+      for (final int wait in waits) {
+        expect(
+          first[wait + 1].toSource(),
+          'if (!isCurrent() || !userKeepsSource()) return;',
+        );
+      }
+    });
+
+    test('识别完让给了用户：不算落成产物，半截文字由收尾接回图形字幕', () {
+      final IfStatement yielded = nodesOf<IfStatement>(run).singleWhere(
+        (IfStatement s) => s.expression.toSource() == '!userKeepsSource()',
+      );
+      const String done = 'succeeded = true;';
+      expect(yielded.thenStatement.toSource(), isNot(contains(done)));
+      expect(yielded.elseStatement!.toSource(), contains(done));
+      expect(done.allMatches(run.toSource()), hasLength(1));
+    });
+  });
+
   test('图形分支在加载遮罩之前 return，不弹遮罩（瞬时切轨）', () {
-    final String src = readVideoFushiSource();
-    final int start = src.indexOf('Future<bool> _selectSubtitleSource(');
-    expect(start, greaterThan(-1));
-    final int graphicAt = src.indexOf('if (source.isGraphicEmbedded)', start);
+    final String src = video.bodyCode('_selectSubtitleSource');
+    final int graphicAt = src.indexOf('if (source.isGraphicEmbedded)');
     final int showAt = src.indexOf(
       '_showSubtitleLoadingOverlay(origin: origin);',
-      start,
     );
-    expect(graphicAt, greaterThan(start));
+    expect(graphicAt, isNonNegative);
     expect(
       showAt,
       greaterThan(graphicAt),

@@ -94,6 +94,7 @@ MangaOcrTarget mangaChapterOcrTarget({
   required OnlineMangaLibraryEntry entry,
   required OnlineMangaChapter chapter,
   bool onlyMissing = true,
+  String? language,
 }) {
   final Directory chapterDir = mangaChapterDirectory(bookDir, chapter.key);
   return MangaOcrTarget(
@@ -102,6 +103,7 @@ MangaOcrTarget mangaChapterOcrTarget({
     mangaJsonPath: mangaChapterJsonFile(chapterDir).path,
     title: '${entry.series.title} ${mangaChapterDisplayName(chapter)}',
     onlyMissing: onlyMissing,
+    language: language,
   );
 }
 
@@ -165,6 +167,7 @@ class MangaBookOcrStatus {
             mangaJsonPath: unit.target.mangaJsonPath,
             title: unit.target.title,
             onlyMissing: false,
+            language: unit.target.language,
           ),
     ];
   }
@@ -200,6 +203,7 @@ List<_OcrUnitCandidate> _ocrUnitCandidates(EpubBookRow row) {
           directory: bookDir,
           mangaJsonPath: p.join(bookDir, row.epubPath),
           title: row.title,
+          language: row.language,
         ),
         bookDir: null,
         chapterKey: null,
@@ -214,12 +218,19 @@ List<_OcrUnitCandidate> _ocrUnitCandidates(EpubBookRow row) {
           bookDir: bookDir,
           entry: entry,
           chapter: chapter,
+          language: row.language,
         ),
         bookDir: bookDir,
         chapterKey: chapter.key,
       ),
   ];
 }
+
+/// [row] 的全部识别单元（纯计算，不看下没下载）：本地卷一个，在线作品每章一个，按阅读
+/// 顺序（旧到新）——`chapter` 参数的「第几章」就是在这张表里数的。
+List<MangaOcrTarget> mangaOcrUnitTargets(EpubBookRow row) => <MangaOcrTarget>[
+  for (final _OcrUnitCandidate unit in _ocrUnitCandidates(row)) unit.target,
+];
 
 /// 后台 isolate 入口：逐个单元读识别状态，未下载的章回 null。
 Future<List<MangaOcrResultState?>> _probeOcrUnits(List<_OcrUnitProbe> probes) =>

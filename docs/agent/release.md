@@ -26,9 +26,20 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - 两条图表 workflow（`dev-activity.yml` / `star-history.yml`）的机器人提交改落 develop（`[skip ci]` + GITHUB_TOKEN，不触发任何构建），推送被拒时 rebase 重试；develop 历史里因此每天最多多两条 `chore(readme)` 提交。
 - 滚动 debug release 的 `target_commitish` 与 `tool/bump_rolling_release_tag.sh` 挪 tag 用的「默认分支尖端」随之变成 develop 尖端，与构建产物同一条线。
 - `native-cache-warm.yml` 的每日 schedule、其余只认默认分支定义的触发器自动改读 develop 上的定义。
-- `cache-cleanup` / `merged-pr-cleanup` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
+- `cache-cleanup` / `supersede-develop-releases` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
 
 外部贡献者开 PR 默认指向 develop，不用再手动改 base。
+
+## 发包门
+
+用户 2026-12-30：合并不再强制 `gate`，「但是发包之前强制gate。也就是调试版测试版正式版的包推送之前」。
+
+- **凭证**：提交上的 commit status `release-gate`=success。只有 `release.yml` 的 `mark-publishable` job 会写，且只在同一轮 Android 构建与 `tests`（analyze + 全量单测 + 各 package）都绿后写；红的、取消的、跳过的都不写，也没有手动开关。
+- **谁要它**：Android（`publish-android` 直接要求 `tests` 成功）；桌面 / iOS / TestFlight（`release-desktop.yml` 的 `release-gate` job 跑 `tool/release_gate.py` 等同一提交的 `release.yml` 出结果，`testflight` 与 `publish` 都要它通过）；服务端（`tool/server_release_plan.py` 只挑带凭证、且到它为止最近一次 `server-gate.yml` 也绿的提交，缺记录不算绿，debug 取最新一个绿的、不往回退，显式指定通道而提交没过就拒绝）。
+- **没过时**：push 的那一轮桌面构建照跑、但不发布，job 是绿的并带一条警告；手动触发的 beta / formal 直接红，并写明怎么补。修好 `develop`、新提交过门后自动恢复发包。
+- **被顶掉的提交**：短时间内连续合并时，正在跑的那轮 `release.yml` 会跑完，还在排队的会被更新的 push 顶掉；被顶掉的提交没有凭证，它的桌面包也不发，由后面的提交发。
+- **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。
+- 守卫：`fushi/test/build/release_gate_guard_test.dart`、`tool/release_gate_test.py`、`tool/server_release_plan_test.py`。
 
 ## 发布通道
 
@@ -165,12 +176,10 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
   它钉的是**效果**（整式比对、每条校验后必须 `Result := False;`、`if ... then Exit;`
   成对、跨语句顺序），改动 iss 后新增断言必须做变异实测再提交。
 
-### 快速发版（跳测试）
+### 发版速度与 main 同步
 
-手动发版嫌慢时用「快速编译」路径：`release.yml`（Android）的 `workflow_dispatch` 带 `skip_tests` 输入，**默认 `true`**——手动 dispatch（debug/beta/formal 任意通道）默认跳过 `flutter analyze` + 主 app 单元测试 + 5 个 package 测试，直接进编译+发布。`release build` 步骤本身仍会挡住硬编译失败，发版前的真机验证仍按 [CLAUDE.md](../../CLAUDE.md) 走。约束：
-- `skip_tests` **只在 `workflow_dispatch` 生效**；`push`（自动 debug）与 `release`（手动 GitHub Release）事件的 `github.event.inputs.skip_tests` 为空，恒跑完整测试门——`main`/`develop` 的持续测试信号不被削弱，慢的只让手动、你在等的那次发版跳过。
-- 想手动发版也跑测试：dispatch 时把 `skip_tests` 取消勾选（设为 `false`）。
-- `release-desktop.yml`（Win/mac/iOS）本就无测试步骤，天生快，无需该开关。
+手动发版不能跳测试（2026-12-30 删掉了 `skip_tests`，见上「发包门」）。要快就在已经过门的 `develop` 提交上 dispatch：测试直接复用，只剩编译。
+
 - **正式版发布后 main 自动同步成 develop**（2026-09-08 起）：`release.yml` 的 `publish-android` job（2026-10-17 前在 build job 里）在正式通道（`workflow_dispatch channel=formal` 或手动发非 prerelease 的 GitHub Release）写完更新清单后，在临时克隆里 `git merge --no-ff -X theirs origin/develop` 进 main 再推（提交信息沿用人工时代的 `Merge develop into main for <tag>`）。main 上只有两种提交——从 develop 合来的合并提交，和 2026-11-25 之前两条图表 workflow 的机器人提交（当时默认分支是 main，scheduled 只在默认分支跑，SVG 落 main；之后改落 develop），所以 main 永远不是 develop 的祖先、纯快进不可行；`-X theirs` 让图表 SVG 冲突取 develop 的，其它冲突（modify/delete）直接红、绝不 force-push。只在 `release.yml` 做一次（桌面 workflow 不做，两条并行时不会推两条合并提交）；GITHUB_TOKEN 的 push 不级联触发 main 的 push 构建。守卫 `fushi/test/build/release_workflow_main_sync_guard_test.dart`。
 - 平台并行：Android（`release.yml`）与桌面（`release-desktop.yml`）是两条独立 workflow，concurrency 组名含各自 workflow 名，同一 tag 同时 dispatch / 同一 `release: published` 事件点燃即真并行（2026-09-08 起；此前两条同名组会串行、后到的 pending 还会取消先到的 pending）。Windows、macOS、iOS 并行构建，Linux 等待 `flatpak-baseapp`。`publish` 汇总各平台成功的构建结果。
 
@@ -205,7 +214,7 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
    gh workflow run release-desktop.yml --repo hajisensai/fushi --ref develop -f channel=formal
    ```
 
-3. 等两条 run 都停在门口：Android 是 `publish-android` 在等；桌面是 `testflight`（`ios` 一完就到）与 `publish`（三平台都完才到）两个 job 在等。**批之前确认构建全绿**：桌面 `publish` 是 `always()`，某个平台构建失败时它照样会进门，批了就只发出其余平台。
+3. 等两条 run 都停在门口：Android 是 `publish-android` 在等；桌面是 `testflight`（`ios` 一完就到）与 `publish`（三平台都完才到）两个 job 在等。桌面两个 job 还要先过发包门，同一提交的 `release.yml` 测试没绿就不会到门口。**批之前确认构建全绿**：桌面 `publish` 是 `always()`，某个平台构建失败时它照样会进门，批了就只发出其余平台。
 
    ```bash
    gh run list --repo hajisensai/fushi --workflow release.yml         --event workflow_dispatch --status waiting --json databaseId,headSha,displayTitle,createdAt
@@ -238,7 +247,7 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 - **TestFlight 上传两条路**：手动 `workflow_dispatch` 的 beta / formal 放行（输入
   `upload_testflight`，默认开；签名 IPA 在 `ios` job 里构建好，上传在独立的 `testflight` job，
   要等审批门批准，见下「正式版预构建与审批发布」），debug 只在 `testflight_only=true` 时放行；**push 的 debug 通道
-  每次都传**（2026-11-02 用户拍板「改成每次 ci 自动推 tf，不用每次看」，取代 09-16 的「发布
+  每次都传**（先过上面的「发包门」；2026-11-02 用户拍板「改成每次 ci 自动推 tf，不用每次看」，取代 09-16 的「发布
   序列 % 3 == 0 才传」与 10-14 的「大合并后核序列、不整除手动补发」）。构建号 = 共享发布序列
   （commit 计数），沿 develop 每次 push 单调递增。只认 develop：`main` 的 push 不传（main 的 commit 数远低于 develop，序列落在已传号段下面，快进到已传过的 sha 时必撞号，见下条）。代价：每条 push 多一趟约 15 分钟签名构建，TestFlight 列表
   debug 构建变多（每个挂 90 天）。缺任一 Apple 密钥 push 门直接关（fork 照常绿）。被后续 push
@@ -302,6 +311,10 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
   `[dart] 函数 (文件:行)`（经 `flutter symbolize`）。
 - **看门狗自己没跑也会记**：看门狗线程两圈之间隔了 ≥2 s（不含系统睡眠）就往 `hang_watchdog.log` 写
   `watchdog thread did not run for … ms (wall clock … ms)`——整个进程没被调度时其它判据全都量不到。
+- **dump 取自进程快照**（`PssCaptureSnapshot`），不对活进程写：在自己进程里对活进程调 `MiniDumpWriteDump`
+  会先挂起其余线程，再去等其中某个线程握着的堆锁，整个进程冻死、dump 0 字节。快照拍不出来就记 `(write failed)`。
+- **同一时刻只有一个线程写 dump**（`dump_lock.h`；dbghelp 不许并发进入）：崩溃 dump 优先，看门狗遇到有人在写或进程正在
+  崩溃就放弃这一份，也记 `(write failed)`；崩溃线程最多等 10 秒，等不到时 `crash_summary.log` 照写、`dump=<not written>`。
 
 ### iOS 包体积与崩溃符号（2026-11-15）
 

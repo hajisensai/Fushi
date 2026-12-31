@@ -68,6 +68,49 @@ void main() {
     expect(liftOf(tester, elastic), 0);
   });
 
+  testWidgets('按下亮起一片光，松手淡出；移出 48 以外放回', (WidgetTester tester) async {
+    await pump(tester, button(onPressed: () {}));
+    final FushiElasticPressState state = tester.state(elastic);
+    final TestGesture finger = await tester.startGesture(
+      tester.getCenter(find.text('Go')),
+    );
+    await frames(tester, 300);
+    expect(state.debugGlow, greaterThan(0.9));
+    await finger.moveBy(const Offset(0, 200));
+    await frames(tester, 1500);
+    expect(state.debugGlow, lessThan(0.01));
+    expect(state.debugLift, closeTo(0, 0.01));
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('按住不动时停帧；里面的按钮不再叠自己的按下遮罩', (WidgetTester tester) async {
+    await pump(tester, button(onPressed: () {}));
+    final BuildContext inside = tester.element(find.byType(FilledButton));
+    final TestGesture finger = await tester.startGesture(
+      tester.getCenter(find.text('Go')),
+    );
+    await tester.pumpAndSettle();
+    expect(liftOf(tester, elastic), 1);
+    expect(
+      FilledButtonTheme.of(
+        inside,
+      ).style?.overlayColor?.resolve(<WidgetState>{WidgetState.pressed}),
+      Colors.transparent,
+    );
+    expect(Theme.of(inside).splashFactory, NoSplash.splashFactory);
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(liftOf(tester, elastic), 0);
+  });
+
+  test('放大幅度：每侧至多长 maxGrow，整体至多 8%', () {
+    expect(FushiElasticPress.growthOf(48), 0.08);
+    expect(FushiElasticPress.growthOf(300), closeTo(0.04, 1e-9));
+    expect(FushiElasticPress.growthOf(120, maxGrow: 3), closeTo(0.05, 1e-9));
+    expect(FushiElasticPress.growthOf(0), 0);
+  });
+
   testWidgets('禁用、Apple、墨水屏都不鼓', (WidgetTester tester) async {
     for (final (bool apple, bool eink, bool enabled) in <(bool, bool, bool)>[
       (false, false, false),

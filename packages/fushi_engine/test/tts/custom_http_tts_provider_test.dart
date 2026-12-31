@@ -39,8 +39,15 @@ void main() {
       contains(CustomHttpTtsDescriptor.providerId),
     );
     expect(_descriptor.category, TtsProviderCategory.external);
-    // 不预置任何第三方服务地址。
-    expect(_descriptor.params.first.defaultValue, isNull);
+    // 没选服务模板时不带任何第三方服务地址。
+    expect(
+      _descriptor.params
+          .firstWhere(
+            (TtsParamSpec s) => s.key == CustomHttpTtsDescriptor.endpointKey,
+          )
+          .defaultValue,
+      isNull,
+    );
   });
 
   group('buildCustomHttpTtsRequest', () {

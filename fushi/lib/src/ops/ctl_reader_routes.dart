@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 
@@ -21,7 +22,7 @@ List<CtlRoute> buildReaderCtlRoutes(
       final ReaderSessionRemote? remote = remotes.current.value;
       final ReaderSessionSnapshot? snapshot = remote?.snapshot();
       if (snapshot == null) return <String, Object?>{'active': false};
-      return readerCtlSnapshotJson(snapshot);
+      return _view(context, snapshot);
     }),
     CtlRoute.post('$kReaderCtlPath/turn', (CtlCall call) async {
       final ReaderSessionRemote remote = _requireRemote(remotes);
@@ -36,7 +37,7 @@ List<CtlRoute> buildReaderCtlRoutes(
       for (int i = 0; i < count; i++) {
         await remote.turnPage(forward: direction == 'next');
       }
-      return _snapshotOrInactive(remote);
+      return _snapshotOrInactive(context, remote);
     }),
     CtlRoute.post('$kReaderCtlPath/goto', (CtlCall call) async {
       final ReaderSessionRemote remote = _requireRemote(remotes);
@@ -55,7 +56,7 @@ List<CtlRoute> buildReaderCtlRoutes(
           _ => '跳转没有落定（阅读器正在加载或导航被打断）',
         });
       }
-      return _snapshotOrInactive(remote);
+      return _snapshotOrInactive(context, remote);
     }),
   ];
 }
@@ -75,8 +76,10 @@ Future<bool> _goTo(ReaderSessionRemote remote, ReaderCtlGotoTarget target) =>
 /// 章内位置可用时不依赖仍在后台统计的全书字数。
 Map<String, Object?>? readerCtlPosition(Object? value) {
   if (value is! Map || value['active'] != true) return null;
+  final Object? key = value['key'];
   return <String, Object?>{
-    'key': value['key'],
+    // 记下之后才上锁 / 解锁的，一边是键一边是代号：都还原成键再比。
+    'key': key is String ? CtlLockedWorks.bareKeyOf(key) : key,
     'kind': value['kind'],
     'chapter': value['chapter'],
     'page': value['page'],
@@ -101,7 +104,7 @@ ConditionalRestore readerCtlPositionRestore({
   }
   final Map<String, Object?> now = readerCtlSnapshotJson(snapshot);
   // 核对当前会话后同步提交命令，中间不能 await 或重新选择远端。
-  if (before['key'] != now['key'] ||
+  if (!CtlLockedWorks.sameWork(before['key'], now['key']) ||
       before['kind'] != now['kind'] ||
       !mapEquals(readerCtlPosition(now), readerCtlPosition(payload['new']))) {
     return const OpUndoOutcome.superseded();
@@ -256,12 +259,31 @@ ReaderSessionRemote _requireRemote(ReaderSessionRemoteRegistry remotes) {
   return remote;
 }
 
-Map<String, Object?> _snapshotOrInactive(ReaderSessionRemote remote) {
+Future<Map<String, Object?>> _snapshotOrInactive(
+  OpContext context,
+  ReaderSessionRemote remote,
+) async {
   final ReaderSessionSnapshot? snapshot = remote.snapshot();
   return snapshot == null
       ? <String, Object?>{'active': false}
-      : readerCtlSnapshotJson(snapshot);
+      : _view(context, snapshot);
 }
+
+/// 正在读的是上锁（未解锁）的书时只报读到哪，不说是哪本。
+Future<Map<String, Object?>> _view(
+  OpContext context,
+  ReaderSessionSnapshot snapshot,
+) async => (await CtlLockedWorks.load(context.appModel.database)).row(
+  readerCtlSnapshotJson(snapshot),
+  keep: const <String>{
+    'chapter',
+    'chapterCount',
+    'chapterProgress',
+    'percent',
+    'page',
+    'pageCount',
+  },
+);
 
 double? _optDouble(CtlCall call, String name) {
   final Object? raw = call.body[name] ?? call.query[name];

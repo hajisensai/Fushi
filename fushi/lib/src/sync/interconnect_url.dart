@@ -61,8 +61,10 @@ List<FushiPairingCandidate>? fushiInterconnectManualPairingCandidates(
 /// 指纹的入口，用户看到的只是「这条地址永远连不上」，删了重加才活。同一端点
 /// （只是补了个斜杠 / 改了大小写）则保留指纹，不平白丢掉已建立的信任。
 bool isSameInterconnectEndpoint(String a, String b) {
-  final Uri? ua = Uri.tryParse(WebDavOps.normalizeUrl(a.trim()));
-  final Uri? ub = Uri.tryParse(WebDavOps.normalizeUrl(b.trim()));
+  // 只解析、不套 WebDAV 的 scheme 检查：存着的行可能是 `p2p://`，把它改成直连地址
+  // 就是「换了一个端点」，不是输入错误。
+  final Uri? ua = Uri.tryParse(a.trim());
+  final Uri? ub = Uri.tryParse(b.trim());
   if (ua == null || ub == null) return false;
   if (ua.host.isEmpty || ub.host.isEmpty) return a.trim() == b.trim();
   final String schemeA = ua.scheme.toLowerCase();

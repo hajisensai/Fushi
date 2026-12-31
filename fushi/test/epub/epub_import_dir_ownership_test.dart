@@ -317,10 +317,97 @@ void main() {
       expect(readFile(p.join('旧书', 'only.txt')), 'only copy');
     });
 
-    test('拷贝回退落位完成后不留未完成标记', () {
+    // BUG-6404：标记撤掉、源与旧树删掉之前，内容必须已经在盘上。
+    test('拷贝回退：每个文件落盘时标记、源、旧树都还在', () async {
+      writeFile(p.join('.tmp-9-9', 'a', 'b.txt'), 'content');
+      writeFile(p.join('.tmp-9-9', 'c.txt'), 'content');
+      writeFile(p.join('书', 'old.txt'), 'old');
+      final List<String> flushed = <String>[];
+
+      await EpubStorage.moveDirIntoPlace(
+        srcDir: Directory(p.join(booksRoot, '.tmp-9-9')),
+        targetDir: p.join(booksRoot, '书'),
+        liveExtractDirs: const <String>[],
+        forceCopyFallback: true,
+        flushFile: (String path) async {
+          flushed.add(p.basename(path));
+          expect(rootNames(), hasLength(3), reason: '源、目标、让位的旧树');
+          expect(
+            File(
+              p.join(booksRoot, '书', EpubStorage.kIncompleteMarkerFileName),
+            ).existsSync(),
+            isTrue,
+          );
+        },
+      );
+
+      expect(flushed, unorderedEquals(<String>['b.txt', 'c.txt']));
+      expect(rootNames(), <String>['书']);
+      expect(readFile(p.join('书', 'c.txt')), 'content');
+    });
+
+    test('拷贝回退落盘失败：旧书还原，源还在，不留半成品', () async {
+      writeFile(p.join('.tmp-9-9', 'b.txt'), 'content');
+      writeFile(p.join('书', 'old.txt'), 'old');
+
+      await expectLater(
+        EpubStorage.moveDirIntoPlace(
+          srcDir: Directory(p.join(booksRoot, '.tmp-9-9')),
+          targetDir: p.join(booksRoot, '书'),
+          liveExtractDirs: const <String>[],
+          forceCopyFallback: true,
+          flushFile: (String _) async => throw const FileSystemException('EIO'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      expect(rootNames(), <String>['.tmp-9-9', '书']);
+      expect(readFile(p.join('书', 'old.txt')), 'old');
+      expect(readFile(p.join('.tmp-9-9', 'b.txt')), 'content');
+    });
+
+    test('同盘改名落位不逐文件落盘', () async {
+      writeFile(p.join('.tmp-9-9', 'b.txt'), 'content');
+      await EpubStorage.moveDirIntoPlace(
+        srcDir: Directory(p.join(booksRoot, '.tmp-9-9')),
+        targetDir: p.join(booksRoot, '书'),
+        liveExtractDirs: const <String>[],
+        flushFile: (String _) async => fail('改名不涉及文件内容'),
+      );
+      expect(readFile(p.join('书', 'b.txt')), 'content');
+    });
+
+    test('拷贝落位进行中，清扫不碰它和让位的旧树', () async {
+      writeFile(p.join('.tmp-9-9', 'b.txt'), 'content');
+      writeFile(p.join('书', 'old.txt'), 'old');
+      List<String>? swept;
+
+      await EpubStorage.moveDirIntoPlace(
+        srcDir: Directory(p.join(booksRoot, '.tmp-9-9')),
+        targetDir: p.join(booksRoot, '书'),
+        liveExtractDirs: const <String>[],
+        forceCopyFallback: true,
+        flushFile: (String _) async =>
+            swept = await EpubStorage.sweepImportResidue(
+              booksRoot: booksRoot,
+              // 暂存目录在测试里不是经 createStagingDirectory 建的，当活行护住。
+              liveExtractDirs: <String>[p.join(booksRoot, '.tmp-9-9')],
+            ),
+      );
+
+      expect(swept, isEmpty);
+      expect(rootNames(), <String>['书']);
+      expect(readFile(p.join('书', 'b.txt')), 'content');
+      expect(
+        EpubStorage.isPlacementInProgress(p.join(booksRoot, '书')),
+        isFalse,
+      );
+    });
+
+    test('拷贝回退落位完成后不留未完成标记', () async {
       writeFile(p.join('.tmp-9-9', 'a', 'b.txt'), 'content');
 
-      final String placed = EpubStorage.moveDirIntoPlace(
+      final String placed = await EpubStorage.moveDirIntoPlace(
         srcDir: Directory(p.join(booksRoot, '.tmp-9-9')),
         targetDir: p.join(booksRoot, '书'),
         liveExtractDirs: const <String>[],

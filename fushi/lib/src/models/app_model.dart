@@ -237,6 +237,7 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
@@ -312,10 +313,12 @@ import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
         kBackupMirrorErrorCloudUnreachable;
 import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
 import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
-import 'package:fushi/src/sync/sync_remote_channel.dart' show liveHostOf;
+import 'package:fushi/src/sync/sync_remote_channel.dart'
+    show fileStoreOf, liveHostOf;
 import 'package:fushi/src/sync/sync_backend.dart'
     show
         SyncAuthError,
+        SyncBackend,
         SyncBackendType,
         SyncPeerUnreachableError,
         SyncRemote,
@@ -343,6 +346,7 @@ import 'package:fushi/src/sync/host_keyed_state.dart'
     show bindSrsDirectoryRenamer;
 import 'package:fushi/src/mining/local_mining_inputs.dart'
     show localMiningInputs;
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -4631,9 +4635,6 @@ class AppModel
     await loadedPrefs.settleSrsMiningTargetInstallDefault(
       freshOnboardingPackImport: freshOnboardingPackImport,
     );
-    // 旧内置 BT 站（#2563 删除）→ 用户 BT 站：老用户首次启动迁一次，新装不迁。
-    // 必须在首页首帧写 first_time_setup 之前判、在任何消费方读 btSites 之前跑。
-    await discoveryHost.settleLegacyBuiltinBtSites();
     // 复习默认开之后，新装用户从不经过 [setModuleEnabled] 打开复习，那里「第一次打开
     // 复习时把日界设成凌晨 4 点（与 Anki 一致）」的落点就够不着：在这里补同一条规则。
     // 只在日界从没设过时写（老用户迁移后复习是关的，走不到这里）。
@@ -4730,6 +4731,7 @@ class AppModel
             await dictRepo.recoverDictionaryInstall(
               dictionaryResourceDirectory,
             );
+            await DictionaryInstall.purgeStages(dictionaryResourceDirectory);
           }
           await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
         }),
@@ -5796,8 +5798,11 @@ class AppModel
   /// 排队 / 识别的运行期失败只记日志，导入本身已经完成、不受影响。
   Future<void> _autoOcrImportedManga(MangaImportedEvent imported) async {
     if (!prefsRepo.mangaImportAutoOcr) return;
+    final String? bookLanguage = (await database.getEpubBook(
+      imported.bookKey,
+    ))?.language;
     final BuildContext? context = navigatorKey.currentContext;
-    if (context == null) {
+    if (context == null || !context.mounted) {
       ErrorLogService.instance.log(
         'MangaImportAutoOcr.noContext ${imported.bookKey}',
         StateError('No navigator context to assemble OCR engines'),
@@ -5812,10 +5817,13 @@ class AppModel
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: database,
+      bookLanguage: bookLanguage,
     );
     final MangaOcrEnginePreference preference =
         MangaOcrEnginePreferenceKey.fromKey(prefsRepo.mangaOcrEnginePreference);
-    final String lensLanguage = prefsRepo.mangaOcrLensLanguage;
+    final String? lensLanguage = prefsRepo.mangaOcrLanguageFor(
+      bookLanguage: bookLanguage,
+    );
     try {
       await runAutoMangaOcrForImportedBook(
         database: database,
@@ -5824,6 +5832,8 @@ class AppModel
         registry: container.read(mangaOcrJobRegistryProvider),
         preference: preference,
         lensLanguage: lensLanguage,
+        resolveLanguage: (String? lang) =>
+            prefsRepo.mangaOcrLanguageFor(bookLanguage: lang),
       );
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
@@ -5844,8 +5854,11 @@ class AppModel
   Future<void> _autoOcrDownloadedMangaChapter(
     MangaDownloadedChapter chapter,
   ) async {
+    final String? bookLanguage = (await database.getEpubBook(
+      chapter.bookKey,
+    ))?.language;
     final BuildContext? context = navigatorKey.currentContext;
-    if (context == null) {
+    if (context == null || !context.mounted) {
       ErrorLogService.instance.log(
         'MangaDownloadAutoOcr.noContext ${chapter.bookKey}',
         StateError('No navigator context to assemble OCR engines'),
@@ -5860,6 +5873,7 @@ class AppModel
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: database,
+      bookLanguage: bookLanguage,
     );
     unawaited(
       runAutoMangaOcrForDownloadedChapter(
@@ -5869,7 +5883,7 @@ class AppModel
         preference: MangaOcrEnginePreferenceKey.fromKey(
           prefsRepo.mangaOcrEnginePreference,
         ),
-        lensLanguage: prefsRepo.mangaOcrLensLanguage,
+        lensLanguage: prefsRepo.mangaOcrLanguageFor(bookLanguage: bookLanguage),
       ).then<void>(
         (_) {},
         onError: (Object error, StackTrace stack) {
@@ -6305,9 +6319,6 @@ class AppModel
     _overrideDictionaryColor = null;
     _overrideDictionaryTheme = null;
 
-    if (ReaderFushiSource.instance.keepScreenAwake) {
-      await setScreenWakelock(enable: true, source: 'openMedia');
-    }
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
     if (recordHistory && item != null && mediaSource.implementsHistory) {
@@ -6328,6 +6339,10 @@ class AppModel
     final Future<dynamic> routeDone = pushReplacement
         ? Navigator.pushReplacement(ctx, route)
         : Navigator.push(ctx, route);
+    MediaSessionWakelock.holdUntilClosed(
+      routeDone,
+      enable: ReaderFushiSource.instance.keepScreenAwake,
+    );
     if (waitUntilClosed) {
       await routeDone;
     } else {
@@ -6354,7 +6369,6 @@ class AppModel
     mediaOpenNotifier.value = false;
     _overrideDictionaryColor = null;
     _overrideDictionaryTheme = null;
-    await setScreenWakelock(enable: false, source: 'closeMedia');
     // Returning to the home/menu shell: restore both system bars.
     await setHomeShellSystemUiMode();
     // TODO-1275 / BUG-361 / BUOxDR9WIJ: returning to the home shell — verify
@@ -7466,7 +7480,7 @@ class AppModel
       preference: MangaOcrEnginePreferenceKey.fromKey(
         prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: prefsRepo.mangaOcrLanguageFor(),
       confirmLensUpload: () =>
           hasGoogleLensDisclosure(scene: GoogleLensDisclosureScene.mangaPages),
     );
@@ -7498,11 +7512,20 @@ class AppModel
   /// 读 `hostMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入（同上，未注入即装配错误）。
   late final BaseAnkiRepository Function() hostMiningRepositoryReader;
 
-  /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展）用的仓库：裸本机后端，
-  /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。
+  /// 替浏览器扩展（`/api/mine`）/ 游戏串流等无本地制卡链的对端制卡用的仓库：裸本机后端，
+  /// 走媒体制备（例句 TTS / 响度统一），并遵守本机挖词目标（目标是 Fushi 复习时落复习）。
   @override
   BaseAnkiRepository get hostMiningAnkiRepository =>
       hostMiningRepositoryReader();
+
+  /// 读 `forwardedMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入（未注入即装配错误）。
+  late final BaseAnkiRepository Function() forwardedMiningRepositoryReader;
+
+  /// 互联主机收已配对设备转发卡（`/api/mine/forward`）用的仓库：来源设备已完成媒体制备，
+  /// 跳过例句 TTS 与响度统一，其余与 [hostMiningAnkiRepository] 相同。
+  @override
+  BaseAnkiRepository get forwardedMiningAnkiRepository =>
+      forwardedMiningRepositoryReader();
 
   /// 修复旧版本保存的临时缓存引用后再绑定，主入口与弹窗入口共用。
   Future<void> _prepareLocalAudioForPlayback() async {
@@ -8066,6 +8089,14 @@ class _AppAutoBackupHost implements AutoBackupHost {
           store: backend,
           namespace: () async {
             // FTP / SFTP / WebDAV 的 ensureNamespace 不建同步根，先确保它在。
+            final SyncBackend? store = fileStoreOf(backend);
+            if (store != null) {
+              return withSyncRoot(
+                store,
+                repo,
+                (String _) => store.ensureNamespace(kCloudBackupNamespace),
+              );
+            }
             await backend.findOrCreateRootFolder();
             return backend.ensureNamespace(kCloudBackupNamespace);
           },

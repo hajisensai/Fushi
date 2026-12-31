@@ -20,6 +20,7 @@ import 'package:fushi_server/src/admin/web_kit.dart';
 import 'package:fushi_server/src/admin/web_ui.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart' show CtlCallOrigin;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 
@@ -123,12 +124,15 @@ class AdminServer {
     if (method == 'POST' && path == '/logout') return _logout(request);
 
     if (path.startsWith('/api/admin/')) {
-      if (_bearer(request)) return _api.handle(request);
+      // 拿口令来的是命令行、脚本、外部 AI；WebUI 只用登录会话（见 server_ai_route.dart）。
+      if (_bearer(request)) {
+        return _api.handle(request, origin: CtlCallOrigin.cli);
+      }
       if (!_session(request)) {
         return _refused(401, const <String, Object?>{'error': 'unauthorized'});
       }
       if (!adminCookieRequestAllowed(request.headers)) return _foreignOrigin();
-      return _api.handle(request);
+      return _api.handle(request, origin: CtlCallOrigin.app);
     }
 
     if (method == 'GET' && path.startsWith('/kit/')) {

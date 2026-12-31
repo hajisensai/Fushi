@@ -51,11 +51,27 @@ final class AudiobookPushDeferred extends AudiobookPushResult {
   final String reason;
 }
 
-/// 对端明确回了 HTTP 404（资源不存在）。是 [SyncBackendError] 的子类，既有按
-/// 基类捕获 / 重试的调用方行为不变；需要区分「不存在」的调用方按类型判断，
-/// 不要匹配 message 文本。
+/// 推的是增量包，而 host 那本已经没有包里指明的某个文件（HTTP 424）：它那份没动，推送方
+/// 当场改推整包。
+final class AudiobookPushReuseMissing extends AudiobookPushResult {
+  const AudiobookPushReuseMissing();
+}
+
+/// 对端明确回了资源不存在（HTTP 404 或 Dropbox 409 `not_found`）。
+///
+/// 是 [SyncBackendError] 的子类，默认 `isRetryable: false`（BUG-2169：把「不存在」
+/// 与「瞬时网络/限流故障」拆成两个信号）。需要区分「不存在」的调用方按类型判断，不要
+/// 匹配 message 文本，也不要复用 `isRetryable`。
+///
+/// 所有文件箱后端都用它报「不存在」：HTTP 404、Dropbox 409 `not_found`、WebDAV 往
+/// 没有父目录的路径写时的 409、SFTP `noSuchFile`、FTP 550。用缓存的文件夹定位符时收到
+/// 它，说明定位符陈旧：作废后重新解析一次（`sync_folder_recovery.dart`）。
 class SyncNotFoundError extends SyncBackendError {
-  SyncNotFoundError(super.message, {super.isRetryable, this.statusCode = 404});
+  SyncNotFoundError(
+    super.message, {
+    super.isRetryable = false,
+    this.statusCode = 404,
+  });
   final int statusCode;
 }
 

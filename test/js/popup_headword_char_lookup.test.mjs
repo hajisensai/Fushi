@@ -176,3 +176,133 @@ test("字面与 expression 对不上时退回整词，绝不查错位串", () =>
   ka.setAttribute("data-char-index", "2"); // 人为错位：2 号位是「な」
   assert.equal(tap(win, expression, ka), null);
 });
+
+/// 无注音词头（与 createEntryHeader 的 no-ruby 路径同形：整段词头在一个 TextNode 里）。
+function createPlainHeadword(expression) {
+  const dom = new JSDOM("<!DOCTYPE html><body></body>", {
+    runScripts: "outside-only",
+  });
+  const win = dom.window;
+  const root = win.document.createElement("span");
+  root.className = "expression";
+  root.textContent = expression;
+  win.document.body.appendChild(root);
+  win.eval(HEADWORD_TAP_CODE);
+  win.wrapExpressionInlineKanji(root);
+  return { win, root };
+}
+
+test("天城文整词保留在单个字格里（不断裂连字/元音附标），空格与句号।/॥分开", () => {
+  for (const word of ["हिन्दी", "स्त्रीं", "र्\u200Dय", "क्\u200Cष"]) {
+    const { win, root } = createPlainHeadword(word);
+    const list = cells(root);
+    assert.deepEqual(
+      list.map((c) => c.textContent),
+      [word],
+    );
+    assert.equal(list[0].classList.contains("kanji-inline"), false);
+    assert.equal(tap(win, word, list[0]).term, word);
+  }
+
+  const phrase = "हिन्दी भाषा";
+  const { win: pWin, root: pRoot } = createPlainHeadword(phrase);
+  const pCells = cells(pRoot);
+  assert.deepEqual(
+    pCells.map((c) => [c.textContent, c.getAttribute("data-char-index")]),
+    [
+      ["हिन्दी", "0"],
+      [" ", "6"],
+      ["भाषा", "7"],
+    ],
+  );
+  assert.equal(tap(pWin, phrase, pCells[2]).term, "भाषा");
+
+  for (const [text, mark] of [
+    ["नमस्ते।", "।"],
+    ["नमस्ते॥", "॥"],
+  ]) {
+    const { root } = createPlainHeadword(text);
+    assert.deepEqual(
+      cells(root).map((c) => c.textContent),
+      ["नमस्ते", mark],
+    );
+  }
+});
+
+test("阿拉伯文与高棉文整词保留成形，但标点与菲律宾文字范围不并入词格", () => {
+  const arabic = "كتاب، مدرسة؛ سؤال؟";
+  const { win: aWin, root: aRoot } = createPlainHeadword(arabic);
+  const aCells = cells(aRoot);
+  assert.deepEqual(
+    aCells.map((c) => c.textContent),
+    ["كتاب", "،", " ", "مدرسة", "؛", " ", "سؤال", "؟"],
+  );
+  assert.equal(tap(aWin, arabic, aCells[3]).term, "مدرسة؛ سؤال؟");
+
+  const khmer = "កម្ពុជា។";
+  const { root: kRoot } = createPlainHeadword(khmer);
+  assert.deepEqual(
+    cells(kRoot).map((c) => c.textContent),
+    ["កម្ពុជា", "។"],
+  );
+
+  // U+1700..177F 是菲律宾文字（Tagalog 等），不并进高棉文整词连写。
+  const tagalog = "\u1703\u1704";
+  const { root: tRoot } = createPlainHeadword(tagalog);
+  assert.deepEqual(
+    cells(tRoot).map((c) => c.textContent),
+    ["\u1703", "\u1704"],
+  );
+});
+
+test("组合附标贴合基字，ZWNJ 仅向前依附而不吞掉后一个字", () => {
+  const { root: combRoot } = createPlainHeadword("e\u0301a");
+  assert.deepEqual(
+    cells(combRoot).map((c) => [c.textContent, c.getAttribute("data-char-index")]),
+    [
+      ["e\u0301", "0"],
+      ["a", "2"],
+    ],
+  );
+
+  const { root: zwnjLatin } = createPlainHeadword("a\u200Cb");
+  assert.deepEqual(
+    cells(zwnjLatin).map((c) => c.textContent),
+    ["a\u200C", "b"],
+  );
+
+  const { root: zwnjKanji } = createPlainHeadword("漢\u200C字");
+  const zCells = cells(zwnjKanji);
+  assert.deepEqual(
+    zCells.map((c) => c.textContent),
+    ["漢\u200C", "字"],
+  );
+  assert.equal(zCells[1].classList.contains("kanji-inline"), true);
+});
+
+test("kanji-inline 仅标单汉字（含变体选择符/IVS），多基字 ZWJ 序列不误标", () => {
+  const { win: ivsWin, root: ivsRoot } = createPlainHeadword("葛\u{E0100}飾");
+  const ivsCells = cells(ivsRoot);
+  assert.deepEqual(
+    ivsCells.map((c) => c.textContent),
+    ["葛\u{E0100}", "飾"],
+  );
+  assert.equal(ivsCells[0].classList.contains("kanji-inline"), true);
+  assert.equal(ivsCells[1].classList.contains("kanji-inline"), true);
+  assert.equal(tap(ivsWin, "葛\u{E0100}飾", ivsCells[0]).term, "葛\u{E0100}");
+
+  for (const joined of ["字\u200D語", "A\u200D漢"]) {
+    const { win, root } = createPlainHeadword(joined);
+    const jCells = cells(root);
+    assert.deepEqual(
+      jCells.map((c) => c.textContent),
+      [joined],
+    );
+    assert.equal(
+      jCells[0].classList.contains("kanji-inline"),
+      false,
+      `${joined} must not get .kanji-inline`,
+    );
+    assert.equal(tap(win, joined, jCells[0]).term, joined);
+  }
+});

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/reader/reader_caret_scripts.dart';
 
 /// Which WebView surface the char-level reading cursor lives on. The cursor is
 /// on the reader content, or — after a dictionary lookup — on the top popup,
@@ -90,6 +91,12 @@ class DictionaryCaretController {
   /// cursor jump. New directional input is dropped while an op is in flight.
   bool busy = false;
 
+  /// Where the cursor starts in a popup that opens (or whose content is
+  /// replaced) under it. Set by whoever drives the cursor, along with each
+  /// step: the popup renders later, on its own callback, so the choice has to
+  /// outlive the step that opened it.
+  PopupCaretLanding landing = PopupCaretLanding.text;
+
   bool get active => surface != CaretSurface.none;
   bool get onReader => surface == CaretSurface.reader;
   bool get onLyrics => surface == CaretSurface.lyrics;
@@ -140,7 +147,7 @@ class DictionaryCaretController {
     if (newTop == null) return;
     if (!identical(newTop, popupState)) {
       _host.caretSetState(() => popupState = newTop);
-      unawaited(newTop.caretRefresh());
+      unawaited(newTop.caretRefresh(landing: landing));
     }
   }
 
@@ -152,8 +159,9 @@ class DictionaryCaretController {
     final DictionaryPopupWebViewState? state = _host.caretTopPopupState;
     if (state == null) return;
     if (surface == CaretSurface.popup && identical(state, popupState)) {
-      // Same popup re-rendered (e.g. load-more) — just re-measure its ring.
-      unawaited(state.caretRefresh());
+      // Same popup re-rendered (e.g. load-more) — just re-measure its ring; a
+      // link followed in place replaced the content, so it starts over.
+      unawaited(state.caretRefresh(landing: landing));
       return;
     }
     unawaited(transferToTopPopup(state));
@@ -165,14 +173,14 @@ class DictionaryCaretController {
   /// return trip). Retries once if the popup's body has not laid out yet.
   Future<void> transferToTopPopup(DictionaryPopupWebViewState state) async {
     await state.caretInit();
-    String status = await state.caretEnter();
+    String status = await state.caretEnter(landing: landing);
     if (!_host.caretHostMounted || _host.caretTopPopupState != state) return;
     if (status != 'moved') {
       // The popup may not have laid out its definition body yet (the cursor only
       // stops inside .glossary-content). Give it a frame and retry once.
       await Future<void>.delayed(const Duration(milliseconds: 120));
       if (!_host.caretHostMounted || _host.caretTopPopupState != state) return;
-      status = await state.caretEnter();
+      status = await state.caretEnter(landing: landing);
       if (!_host.caretHostMounted) return;
     }
     if (status != 'moved') {

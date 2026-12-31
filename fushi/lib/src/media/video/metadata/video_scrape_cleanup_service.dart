@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
+import 'package:fushi_engine/platform/windows_directory_boundary.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindUiOfDbValue;
@@ -1131,11 +1132,7 @@ class VideoScrapeCleanupService {
       if (!await root.exists()) return false;
       final Directory parent = Directory(p.dirname(target));
       if (!await parent.exists()) return false;
-      final String realRoot = p.normalize(await root.resolveSymbolicLinks());
-      final String realParent = p.normalize(
-        await parent.resolveSymbolicLinks(),
-      );
-      return p.equals(realRoot, realParent) || p.isWithin(realRoot, realParent);
+      return await isRealDirectoryWithinRoot(root, parent);
     } on Object {
       return false;
     }
@@ -1143,13 +1140,10 @@ class VideoScrapeCleanupService {
 
   static Future<bool> _hasResolvedParent(String target, String root) async {
     try {
-      final String realRoot = p.normalize(
-        await Directory(root).resolveSymbolicLinks(),
+      return await isSameRealDirectory(
+        Directory(root),
+        Directory(p.dirname(target)),
       );
-      final String realParent = p.normalize(
-        await Directory(p.dirname(target)).resolveSymbolicLinks(),
-      );
-      return p.equals(realRoot, realParent);
     } on Object {
       return false;
     }

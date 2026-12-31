@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart'
-    show MangaJsonDocument, decodeMangaJsonInSlices;
+    show readMangaJsonInBackground, MangaJsonDocument, decodeMangaJsonInSlices;
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
@@ -146,6 +146,7 @@ final class MangaReaderOcrController {
        _prefs = prefs,
        _ocrService = ocrService {
     _registryChanges = registry.changes.listen((_) => _syncVolumeJob());
+    _textEdits = registry.textEdits.listen(_reloadEditedText);
   }
 
   final MangaReaderOcrHost _host;
@@ -160,6 +161,10 @@ final class MangaReaderOcrController {
 
   /// 注册表任务集合变化的订阅（[_syncVolumeJob]）。
   StreamSubscription<void>? _registryChanges;
+
+  /// 识别文字被外部改过的通知（[_reloadEditedText]）。
+  StreamSubscription<String>? _textEdits;
+  int _textEditSerial = 0;
 
   /// 本页实例已自动排过的目录。取消 / 失败后不再自动重排（否则用户点了取消，下一次
   /// 设置变更又把它排回去）；换书重进页面才重来。
@@ -301,6 +306,8 @@ final class MangaReaderOcrController {
     _observedJob = null;
     unawaited(_registryChanges?.cancel());
     _registryChanges = null;
+    unawaited(_textEdits?.cancel());
+    _textEdits = null;
     closeStream();
   }
 
@@ -550,7 +557,7 @@ final class MangaReaderOcrController {
             engines: _host.ocrHostEngines(),
             registry: _registry,
             preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-            lensLanguage: _prefs.mangaOcrLensLanguage,
+            lensLanguage: _ocrLanguage,
             requiredEngine: relayout ? MangaOcrEngineId.localOnnx : null,
             automatic: !userInitiated,
             confirmLensUpload: () =>
@@ -814,7 +821,7 @@ final class MangaReaderOcrController {
             FushiToast.show(
               msg:
                   '${t.manga_ocr_wizard_failed}: '
-                  '${mangaOcrRunErrorMessage(error)}',
+                  '${mangaOcrRunErrorMessage(error, language: _ocrLanguage)}',
               severity: ToastSeverity.error,
             );
           },
@@ -890,6 +897,53 @@ final class MangaReaderOcrController {
     );
   }
 
+  /// 眼前这一卷 / 章的识别文字被外部改过（`rewriteMangaPageTexts`，已落盘）：从盘上重读，
+  /// 换正文与覆盖层。只换了框里的字，翻页位置与任务状态都不动。
+  Future<void> _reloadEditedText(String directory) async {
+    final int serial = ++_textEditSerial;
+    String? path() {
+      final EpubBookRow? row = _host.ocrHostBookRow;
+      if (!_host.ocrHostAlive ||
+          row == null ||
+          _host.ocrHostPayload == null ||
+          _host.ocrHostStreamingChapter ||
+          !p.equals(rootRegistry.localPathOrEmpty(row.extractDir), directory)) {
+        return null;
+      }
+      return p.join(directory, row.epubPath);
+    }
+
+    final String? at = path();
+    if (at == null) return;
+    try {
+      final MokuroPayload payload = await readMangaJsonInBackground(at);
+      // 读盘期间换了章，或又改了一次（那一次自己会读到更新的）。
+      if (path() != at || serial != _textEditSerial) return;
+      _host.ocrHostApplyPayload(payload);
+      // 按内容算签名的卷，签名跟着文字变：手里那份成品要重新核对。
+      _host.ocrVolumeTextRecovered();
+      await _replaceLoadedOverlays(payload);
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log(
+        'MangaFushiPage.reloadEditedText',
+        error,
+        stack,
+      );
+    }
+  }
+
+  /// 正文整卷换过之后，把当前窗口里挂着的页换成新的覆盖层。
+  Future<void> _replaceLoadedOverlays(MokuroPayload payload) async {
+    for (final int pageIndex in _host.ocrHostLoadedPageIndices()) {
+      if (pageIndex >= 0 && pageIndex < payload.images.length) {
+        await _host.ocrHostReplacePageOverlay(
+          pageIndex,
+          payload.images[pageIndex],
+        );
+      }
+    }
+  }
+
   Future<void> _finishVolume(MangaOcrBackgroundEvent event) async {
     // 落盘已由注册表在转发 finished 之前完成（BUG-2449）；这里只刷新本页显示。
     final MangaOcrRunningJob? job = _observedJob;
@@ -906,14 +960,7 @@ final class MangaReaderOcrController {
     _volumeRunning = false;
     _host.ocrHostApplyPayload(payload);
     _host.ocrVolumeTextSettled(payload);
-    for (final int pageIndex in _host.ocrHostLoadedPageIndices()) {
-      if (pageIndex >= 0 && pageIndex < payload.images.length) {
-        await _host.ocrHostReplacePageOverlay(
-          pageIndex,
-          payload.images[pageIndex],
-        );
-      }
-    }
+    await _replaceLoadedOverlays(payload);
     // 整卷 OCR 只是就地重写已入库书的 manga.json，没有发生任何导入：这里必须用
     // OCR 语义的文案，不能复用向导的「漫画已导入」（用户在阅读器里跑完 OCR 却看到
     // 「导入已完成」）。
@@ -968,7 +1015,7 @@ final class MangaReaderOcrController {
         imageDirPath: session.directory.path,
         engines: _host.ocrHostEngines(),
         preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-        lensLanguage: _prefs.mangaOcrLensLanguage,
+        lensLanguage: _ocrLanguage,
         confirmLensUpload: () =>
             _confirmLensUpload(enginePreference, userInitiated),
       );
@@ -1101,10 +1148,16 @@ final class MangaReaderOcrController {
     _streamFailureNotified = true;
     if (_showSystemOcrSetupFor(engine, error)) return;
     FushiToast.show(
-      msg: '${t.manga_ocr_wizard_failed}: ${mangaOcrRunErrorMessage(error)}',
+      msg:
+          '${t.manga_ocr_wizard_failed}: '
+          '${mangaOcrRunErrorMessage(error, language: _ocrLanguage)}',
       severity: ToastSeverity.error,
     );
   }
+
+  /// 当前卷 / 章有依据的 OCR 语言：显式覆盖 → 书行语言；都没有时为 null（识别按日语）。
+  String? get _ocrLanguage =>
+      _prefs.mangaOcrLanguageFor(bookLanguage: _host.ocrHostBookRow?.language);
 
   /// 系统 OCR 因「没有可用模型 / Play 服务」失败（BUG-4705）：弹本地化的引导弹窗
   /// （说明缺什么、能修的给修复入口、修不了的指向本机模型），不把原始异常

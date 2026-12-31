@@ -2,11 +2,16 @@
 // tests-for-changes: packages/fushi_engine/lib/**
 // tests-for-changes: packages/fushi_server/lib/**
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_guard.dart';
 
 /// 语料路径（相对 `fushi/`）→ 仓库相对路径（登记表的键）。
 String _repoRel(String corpusPath) => corpusPath.startsWith('../')
@@ -34,40 +39,102 @@ const Map<String, String> _allowed = <String, String>{
       'CLI `subs download --to <video>`：用户在命令行给的文件路径，不是库路径',
 };
 
-/// `File(<表达式以 videoPath 结尾>)` 直接接 `.exists(` / `.existsSync(`。
-final RegExp _direct = RegExp(
-  r'File\(\s*([\w.!?]*[vV]ideoPath)\s*\)\s*\.\s*exists(?:Sync)?\(',
-);
+CompilationUnit _parseDartOrSnippet(String source) {
+  final ParseStringResult direct = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  if (direct.errors.isEmpty) return direct.unit;
+  final ParseStringResult wrapped = parseString(
+    content: 'Future<void> _snippet() async {\n$source\n}',
+    throwIfDiagnostics: false,
+  );
+  return wrapped.errors.length < direct.errors.length
+      ? wrapped.unit
+      : direct.unit;
+}
 
-/// `final File x = File(<…videoPath>);` 之后（同一段内）对 `x` 判 exists。
-final RegExp _assigned = RegExp(
-  r'(?:final|var)\s+File\s+(\w+)\s*=\s*File\(\s*([\w.!?]*[vV]ideoPath)\s*\)\s*;',
-);
+bool _endsWithVideoPath(String name) =>
+    name.endsWith('videoPath') || name.endsWith('VideoPath');
+
+bool _isVideoPathExpression(Expression expr) {
+  final Expression x = expr.unParenthesized;
+  return switch (x) {
+    PostfixExpression(operator: Token(lexeme: '!')) => _isVideoPathExpression(
+      x.operand,
+    ),
+    SimpleIdentifier() => _endsWithVideoPath(x.name),
+    PrefixedIdentifier() => _endsWithVideoPath(x.identifier.name),
+    PropertyAccess() => _endsWithVideoPath(x.propertyName.name),
+    _ => false,
+  };
+}
+
+/// 若 [expr] 是 `File(<单个位置实参>)` 构造调用（含带导入前缀的 `io.File(...)`），返回
+/// 那个路径实参表达式；否则返回 null。
+Expression? _fileConstructorArg(Expression? expr) {
+  if (expr == null) return null;
+  final Expression x = expr.unParenthesized;
+  final ArgumentList? args = switch (x) {
+    MethodInvocation() when x.methodName.name == 'File' => x.argumentList,
+    InstanceCreationExpression()
+        when constructedNameOf(x) == (type: 'File', constructor: null) =>
+      x.argumentList,
+    _ => null,
+  };
+  if (args == null || args.arguments.length != 1) return null;
+  final Argument only = args.arguments.single;
+  if (only is NamedArgument) return null;
+  return only.argumentExpression;
+}
+
+bool _isFileOfVideoPath(Expression? expr) {
+  final Expression? arg = _fileConstructorArg(expr);
+  return arg != null && _isVideoPathExpression(arg);
+}
+
+/// 判「在不在」的调用：`exists` / `stat`（含 Sync）——stat 也是在判存在，对虚拟成员
+/// 路径同样恒为不存在。
+bool _isExistsCall(MethodInvocation call) => const <String>{
+  'exists',
+  'existsSync',
+  'stat',
+  'statSync',
+}.contains(call.methodName.name);
 
 List<String> findBareVideoPathExistsChecks(String source) {
-  // 注释（行注释、行尾注释、块注释）里引用反面写法不算违规；遮罩保持下标不变。
-  final String code = maskComments(source);
-  final List<String> hits = <String>[];
-  for (final RegExpMatch m in _direct.allMatches(code)) {
-    hits.add(m.group(0)!);
+  if (!source.contains('videoPath') && !source.contains('VideoPath')) {
+    return const <String>[];
   }
-  for (final RegExpMatch m in _assigned.allMatches(code)) {
-    final String name = m.group(1)!;
-    final int end = m.end + 600 < code.length ? m.end + 600 : code.length;
-    final String window = code.substring(m.end, end);
-    if (RegExp(
-      '(?:^|[^\\w])${RegExp.escape(name)}\\s*\\.\\s*exists(?:Sync)?\\(',
-    ).hasMatch(window)) {
-      hits.add(m.group(0)!);
+  final CompilationUnit unit = _parseDartOrSnippet(source);
+  final List<String> hits = <String>[];
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    if (_isExistsCall(call) && _isFileOfVideoPath(receiverOf(call))) {
+      hits.add(call.toSource());
+    }
+  }
+  for (final VariableDeclaration v in nodesOf<VariableDeclaration>(unit)) {
+    if (!_isFileOfVideoPath(v.initializer)) continue;
+    final String name = v.name.lexeme;
+    final AstNode scope =
+        v.thisOrAncestorOfType<Block>() ??
+        v.thisOrAncestorOfType<FunctionBody>() ??
+        unit;
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(scope)) {
+      if (call.offset <= v.end || !_isExistsCall(call)) continue;
+      final Expression? recv = receiverOf(call)?.unParenthesized;
+      final Expression? base = switch (recv) {
+        PostfixExpression(operator: Token(lexeme: '!')) => recv.operand,
+        _ => recv,
+      };
+      if (base is SimpleIdentifier && base.name == name) {
+        hits.add('${v.toSource()}; … ${call.toSource()}');
+        break;
+      }
     }
   }
   return hits;
 }
-
-/// `hasLocalMediaFile(<表达式>)` / `hasLocalMediaFileSync(<表达式>)` 的调用。
-final RegExp _mediaCheck = RegExp(
-  r'hasLocalMediaFile(?:Sync)?\(\s*([\w.!?]+)\s*\)',
-);
 
 /// 判真之后往下这么多字符内（同一个函数体的量级）不许出现 `File(<同一表达式>)`。
 const int _byteReadWindow = 1500;
@@ -77,20 +144,34 @@ const int _byteReadWindow = 1500;
 /// 会抛 PathNotFoundException 或读到几百字节的索引；按字节读要先过
 /// `hasLocalSingleMediaFile*`。
 List<String> findByteReadsAfterMediaCheck(String source) {
-  final String code = maskComments(source);
+  if (!source.contains('hasLocalMediaFile')) return const <String>[];
+  final CompilationUnit unit = _parseDartOrSnippet(source);
   final List<String> hits = <String>[];
-  for (final RegExpMatch m in _mediaCheck.allMatches(code)) {
-    final String expr = m.group(1)!;
-    final int end = m.end + _byteReadWindow < code.length
-        ? m.end + _byteReadWindow
-        : code.length;
-    // `File(` 前面不能紧挨标识符字符：判真之后对同一路径再问别的判据
-    // （`hasLocalMediaFile(path)` / `lacksLocalMediaFile(path)`）不是按字节读。
-    final RegExp read = RegExp(
-      '(?<!\\w)File\\(\\s*${RegExp.escape(expr)}\\s*\\)',
-    );
-    final Match? hit = read.firstMatch(code.substring(m.end, end));
-    if (hit != null) hits.add('${m.group(0)} … ${hit.group(0)}');
+  for (final MethodInvocation check in nodesOf<MethodInvocation>(unit)) {
+    final String name = check.methodName.name;
+    if (name != 'hasLocalMediaFile' && name != 'hasLocalMediaFileSync') {
+      continue;
+    }
+    if (check.argumentList.arguments.length != 1) continue;
+    final Argument first = check.argumentList.arguments.single;
+    if (first is NamedArgument) continue;
+    final String exprCode = normalizeCode(first.argumentExpression.toSource());
+    // 取最外层函数体：判真写在闭包里、读字节写在闭包外的也要认。
+    AstNode scope = unit;
+    for (AstNode? p = check.parent; p != null; p = p.parent) {
+      if (p is FunctionBody) scope = p;
+    }
+    for (final Expression candidate in nodesOf<Expression>(scope)) {
+      if (candidate.offset <= check.end ||
+          candidate.offset - check.end > _byteReadWindow) {
+        continue;
+      }
+      final Expression? fileArg = _fileConstructorArg(candidate);
+      if (fileArg != null && normalizeCode(fileArg.toSource()) == exprCode) {
+        hits.add('${check.toSource()} … ${candidate.toSource()}');
+        break;
+      }
+    }
   }
   return hits;
 }
@@ -101,6 +182,13 @@ void main() {
       findByteReadsAfterMediaCheck(
         'if (!await hasLocalMediaFile(v.videoPath)) return;\n'
         'final File file = File(v.videoPath);\nawait file.length();',
+      ),
+      hasLength(1),
+    );
+    expect(
+      findByteReadsAfterMediaCheck(
+        'final bool ok = await run(() => hasLocalMediaFile(path));\n'
+        'if (ok) await io.File(path).length();',
       ),
       hasLength(1),
     );
@@ -175,9 +263,18 @@ void main() {
       hasLength(1),
     );
     expect(
+      findBareVideoPathExistsChecks('io.File(row.videoPath!).exists();'),
+      hasLength(1),
+    );
+    expect(
       findBareVideoPathExistsChecks(
         'final File f = File(v.videoPath);\n  if (!await f.exists()) return;',
       ),
+      hasLength(1),
+    );
+    // stat 也是判存在（BUG-6973）。
+    expect(
+      findBareVideoPathExistsChecks('await File(videoPath).stat();'),
       hasLength(1),
     );
     expect(

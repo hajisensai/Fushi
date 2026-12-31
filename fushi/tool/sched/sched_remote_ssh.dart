@@ -50,17 +50,13 @@ import '../test_flow/dist_plan.dart'
     show
         DistPlatform,
         isDistItestPath,
-        isDistPackageDir,
-        isSafeDistAnalyzeRepoPath,
-        isSafeDistTestPath,
-        kDistAnalyzeOptions,
-        kDistAnalyzeTools,
         kDistAppPackage,
         kDistItestCapability,
         kDistPackageOption,
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import '../test_flow/step_processes.dart' show StepProcesses;
+import 'sched_cloud_box.dart' show kCloudNotSentExit, kCloudSending;
 import 'sched_batch_logs.dart';
 import 'sched_model.dart' show schedSlotLabel;
 import 'sched_exes.dart';
@@ -532,7 +528,7 @@ class _Slot {
   );
 }
 
-class SshSchedRemote implements SchedRemote {
+class SshSchedRemote implements SchedRemote, SchedPushes {
   SshSchedRemote(
     this.config, {
     required String slotScript,
@@ -543,11 +539,13 @@ class SshSchedRemote implements SchedRemote {
     SchedProcessKill? killTree,
     DateTime Function()? clock,
     Duration outputDrain = kSchedOutputDrain,
+    Duration pushStall = kDistPushStall,
     DistExitLine Function()? exitLine,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
        _batchLogs = batchLogs,
        _outputDrain = outputDrain,
+       _pushStall = pushStall,
        _exitLine = exitLine ?? DistExitLine.fresh,
        _startGiven = start,
        _endGiven = killTree,
@@ -566,12 +564,20 @@ class SshSchedRemote implements SchedRemote {
 
   final DistWorkerConfig config;
 
+  void Function({required bool stalled})? _onPushed;
+  @override
+  set onPushed(void Function({required bool stalled})? heard) =>
+      _onPushed = heard;
+
   /// Where each batch's ssh log and streams go (sched_batch_logs.dart),
   /// kept when it does not end clean; null: none are written.
   final SchedBatchLogs? _batchLogs;
 
   /// [kSchedOutputDrain]; tests shorten it.
   final Duration _outputDrain;
+
+  /// [kDistPushStall]; tests shorten it.
+  final Duration _pushStall;
 
   /// A new exit line for each step sent to a trusted worker (a fresh nonce,
   /// [DistExitLine.fresh]); tests fix it.
@@ -1375,7 +1381,7 @@ class SshSchedRemote implements SchedRemote {
         workingDirectory: snapshot.repoRoot,
         environment: <String, String>{'GIT_SSH_COMMAND': sshCommand},
         work: s.work,
-        stallAfter: kDistPushStall,
+        stallAfter: _pushStall,
         ceiling: kDistPrepareCeiling,
       );
     } on _Stopped {
@@ -1393,14 +1399,23 @@ class SshSchedRemote implements SchedRemote {
       '${distCollapseProgress('${r.stderr}')}',
     );
     if (r.exitCode != 0 && (s.work?.stopped ?? false)) throw const _Stopped();
+    // On its way to a cloud machine it had not got past the mailbox: the
+    // machine has no part in that.
+    final bool toMailbox = distLastProgressLine(
+      '${r.stderr}',
+    ).contains(kCloudSending);
     if (done.stalled || done.overran) {
+      _onPushed?.call(stalled: true);
       throw SchedRemoteFailure(
-        SchedRemoteFailureKind.unreachable,
+        toMailbox
+            ? SchedRemoteFailureKind.link
+            : SchedRemoteFailureKind.unreachable,
         'git push to ${_label(s)} stalled and was killed '
         '(${distLastProgressLine('${r.stderr}')})',
       );
     }
     if (r.exitCode == 0) {
+      _onPushed?.call(stalled: false);
       s
         ..have.add(snapshot.commit)
         ..confirmed = _clock();
@@ -1415,7 +1430,9 @@ class SshSchedRemote implements SchedRemote {
       );
     }
     throw SchedRemoteFailure(
-      SchedRemoteFailureKind.other,
+      r.exitCode == kCloudNotSentExit
+          ? SchedRemoteFailureKind.link
+          : SchedRemoteFailureKind.other,
       'git push to ${_label(s)} failed: ${_tail(err)}',
     );
   }
@@ -2134,19 +2151,13 @@ class SshSchedRemote implements SchedRemote {
     final String cap =
         '$mem${scratch == null ? '' : 'DIST_SCRATCH_DIR=${shellQuote(scratch)} '}'
         '${exitLine == null ? '' : '${exitLine.env} '}';
+    final String? refused = schedWorkRefusal(work, units);
+    if (refused != null) throw DistWorkerError(refused);
     switch (work) {
       case SchedTestWork():
-        for (final String f in units) {
-          if (!isSafeDistTestPath(f)) {
-            throw DistWorkerError('refusing to send unsafe test path "$f"');
-          }
-        }
-        if (!isDistPackageDir(work.package)) {
-          throw DistWorkerError('refusing to send package "${work.package}"');
-        }
         final bool itest = work.itest || units.any(isDistItestPath);
         if (itest) {
-          if (_shim || !units.every(isDistItestPath)) {
+          if (_shim) {
             throw DistWorkerError(
               'integration tests run alone and never through the shim',
             );
@@ -2246,24 +2257,9 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// What worker_analyze.sh reads on stdin for [work]: the line
-  /// `<tool> <dir>`, then one checkout-relative path per line. Throws
-  /// [DistWorkerError] for anything the script would refuse.
+  /// `<tool> <dir>`, then one checkout-relative path per line
+  /// (sched_work.dart schedWorkRefusal has passed them).
   static String _analyzeInput(SchedAnalyzeWork work) {
-    for (final String o in work.options) {
-      if (!kDistAnalyzeOptions.contains(o)) {
-        throw DistWorkerError('refusing to send analyze option "$o"');
-      }
-    }
-    if (!kDistAnalyzeTools.contains(work.tool) || !isDistPackageDir(work.dir)) {
-      throw DistWorkerError(
-        'refusing to send analyze "${work.tool}" in "${work.dir}"',
-      );
-    }
-    for (final String p in work.paths) {
-      if (!isSafeDistAnalyzeRepoPath(p)) {
-        throw DistWorkerError('refusing to send unsafe analyze path "$p"');
-      }
-    }
     return '${work.tool} ${work.dir}\n'
         '${work.paths.map((String p) => '$p\n').join()}';
   }
@@ -2524,6 +2520,7 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
     reachable: true,
     flutterVersion: flutter.isEmpty ? null : flutter,
     paused: hello['paused'] == 'yes',
+    ownPlatformOnly: hello['own_platform_only'] == 'yes',
     freeDiskGb: int.tryParse(hello['free_disk_gb'] ?? ''),
     minFreeDiskGb:
         int.tryParse(hello['min_free_disk_gb'] ?? '') ??

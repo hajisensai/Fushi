@@ -42,6 +42,7 @@ class SchedProbe {
     required this.reachable,
     this.flutterVersion,
     this.paused = false,
+    this.ownPlatformOnly = false,
     this.freeDiskGb,
     this.minFreeDiskGb,
     this.memTotalMb,
@@ -60,6 +61,10 @@ class SchedProbe {
 
   /// The owner paused it (worker_shim pause).
   final bool paused;
+
+  /// Its owner lets it take only what no other platform can do
+  /// (worker_shim limits `OWN_PLATFORM_ONLY`, SchedNode.ownPlatformOnly).
+  final bool ownPlatformOnly;
   final int? freeDiskGb;
   final int? minFreeDiskGb;
 
@@ -204,7 +209,13 @@ enum SchedRemoteFailureKind {
   /// failure of the units -- they never got there.
   leftovers,
 
-  /// Anything else (push failed, disk full ...): the batch goes elsewhere.
+  /// What this machine had to send did not get out, for its own network or the
+  /// mailbox's host (sched_cloud_box.dart CloudNotSent): nothing against the
+  /// node or the units, which never got there. The slot rests for a backoff,
+  /// like a busy one.
+  link,
+
+  /// Anything else (disk full ...): the batch goes elsewhere.
   other,
 }
 
@@ -332,6 +343,13 @@ class SchedRemoteEntry {
 
   /// Makes the node. Nothing is taken or reached by it.
   final SchedRemote Function() make;
+}
+
+/// A node that snapshots are pushed to, which says how that went: every push,
+/// also one ahead of its batch, whose failure nobody else hears of.
+abstract interface class SchedPushes {
+  /// Got there, or [stalled]: it was ended for want of progress.
+  set onPushed(void Function({required bool stalled})? heard);
 }
 
 abstract class SchedRemote {

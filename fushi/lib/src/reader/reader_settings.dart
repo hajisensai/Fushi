@@ -243,7 +243,10 @@ class ReaderSettings {
 
   // ── Display settings (same Hive keys as old ReaderTtuSource) ──────
 
-  double get fontSize => _get<double>('font_size', 22);
+  /// 正文字号的出厂值（px）。书里写死的绝对字号以它为 1 倍缩放
+  /// （[ReaderContentStyles] 的 `--fushi-font-scale`），所以没调过字号的人看到的不变。
+  static const double defaultFontSize = 22;
+  double get fontSize => _get<double>('font_size', defaultFontSize);
   Future<void> setFontSize(double v) => _set<double>('font_size', v);
 
   /// 正文字重（CSS `font-weight` 数值轴 100~900，步进 100）。默认 400 = CSS
@@ -445,7 +448,9 @@ class ReaderSettings {
           kind: highlightStrokeConfig(kind),
       };
 
-  double get lineHeight => _get<double>('line_height', 1.65);
+  /// 行高的出厂值；书里写死的行高以它为 1 倍缩放（`--fushi-line-scale`）。
+  static const double defaultLineHeight = 1.65;
+  double get lineHeight => _get<double>('line_height', defaultLineHeight);
   Future<void> setLineHeight(double v) => _set<double>('line_height', v);
 
   /// **生效**的排版方向：「跟随原书」开着且当前打开的书声明了方向时取书本的
@@ -743,10 +748,19 @@ class ReaderSettings {
   Future<void> setVerticalTextOrientation(String v) =>
       _set<String>('vert_text_orient', v);
 
+  /// 中文竖排时把弯引号 “ ” 画成直角引号（见 `ReaderVerticalQuoteFont`）。
+  bool get verticalCornerQuotes => _get<bool>('vert_corner_quotes', true);
+  Future<void> setVerticalCornerQuotes(bool v) =>
+      _set<bool>('vert_corner_quotes', v);
+
   bool get enableTextJustification => _get<bool>('text_justify', false);
   Future<void> setEnableTextJustification(bool v) =>
       _set<bool>('text_justify', v);
 
+  /// 「优先书籍样式」。书写死的字号始终按用户字号的倍率缩放；关掉时书写死的字体换成用户选的
+  /// 正文字体、行高按倍率缩放（[ReaderContentStyles] 的 `_authorTypeCss` + 引擎的
+  /// author_styles.js，反馈 faNr7qYulV / y638RgXk6b）。
+  ///
   /// When true the reader stops stamping `!important` on the image-sizing and
   /// link-colour declarations it generates, so the book's own stylesheet wins.
   /// Defaults to true: publisher CSS is authored for the illustrations it ships

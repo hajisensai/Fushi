@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
@@ -85,7 +86,7 @@ Future<List<MusicOrderedSource>> loadOrderedMusicOnlineSources(
   final List<MusicOnlineSource> sources = await loadMusicOnlineSources(app);
   return orderMusicOnlineSources(
     sources,
-    parseLyricsProviders(app.prefsRepo.musicOnlineSourcesRaw),
+    parseLyricsProviders(MusicPreferences(app.prefsRepo).musicOnlineSourcesRaw),
   );
 }
 
@@ -138,7 +139,15 @@ final class _YoutubeOffSource extends MusicOnlineSource {
 /// 页面体收 `.fushiplug` 拖放（BUG-4712；歌词来源的 [MusicLyricsProvidersBody] 自己不挂
 /// 落点，免得同一次拖放装两遍）。
 class MusicOnlineSourcesView extends ConsumerStatefulWidget {
-  const MusicOnlineSourcesView({super.key, this.onChanged, this.onOpenPlugins});
+  const MusicOnlineSourcesView({
+    super.key,
+    this.onChanged,
+    this.onOpenPlugins,
+    this.leading,
+  });
+
+  /// 列表最前跟着滚动的一块（曲库页的搜索框，自带与下方内容的间距）。
+  final Widget? leading;
 
   /// 音源的顺序 / 开关 / 启用 / 新加的服务器变了：宿主（曲库页）据此重读「推荐」与搜索
   /// 用的来源。
@@ -161,6 +170,11 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
 
   /// initState 里取一次：await 之后页面可能已 dispose，不再经过 ref。
   late final AppModel _app = ref.read(appProvider);
+
+  /// 每次经 ref 取当前的偏好仓库：await 之后要先确认 [mounted] 才能读，已卸载的 State 上
+  /// ref 会抛。
+  MusicPreferences get _musicPrefs =>
+      MusicPreferences(ref.read(preferencesRepositoryProvider));
   late final MusicPluginManager _plugins = ref
       .read(musicHostProvider)
       .musicPluginManager;
@@ -191,6 +205,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     final int revision = ++_loadRevision;
     if (!mounted) return;
     final List<MusicOnlineSource> sources = await loadMusicOnlineSources(_app);
+    if (!mounted || revision != _loadRevision) return;
     if (!sources.any((MusicOnlineSource s) => s.key == kAppleMusicSourceKey)) {
       sources.add(const _AppleMusicOffSource());
     }
@@ -202,9 +217,8 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     }
     final List<MusicOrderedSource> rows = orderMusicOnlineSources(
       sources,
-      parseLyricsProviders(_app.prefsRepo.musicOnlineSourcesRaw),
+      parseLyricsProviders(_musicPrefs.musicOnlineSourcesRaw),
     );
-    if (!mounted || revision != _loadRevision) return;
     // 读的过程里可能又上了锁 / 收回了解锁：落地前按此刻的状态再过一遍。
     setState(() => _rows = visibleMusicOnlineSources(rows, _plugins.isHidden));
   }
@@ -218,10 +232,10 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
   Future<void> _commit(List<MusicOrderedSource> rows) async {
     final VoidCallback? notify = widget.onChanged;
     setState(() => _rows = rows);
-    await _app.prefsRepo.setMusicOnlineSourcesRaw(
+    await _musicPrefs.setMusicOnlineSourcesRaw(
       serializeLyricsProviders(
         applyMusicOnlineSourceEdits(
-          parseLyricsProviders(_app.prefsRepo.musicOnlineSourcesRaw),
+          parseLyricsProviders(_musicPrefs.musicOnlineSourcesRaw),
           <LyricsProviderEntry>[
             for (final MusicOrderedSource r in rows)
               LyricsProviderEntry(id: r.source.key, enabled: r.enabled),
@@ -245,14 +259,12 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     if (rows == null) return;
     if (row.source.key == kAppleMusicSourceKey) {
       // Apple Music 的开关就是启用开关：关着时没有浏览器实例，条目本身恒为显示。
-      await _persistThenReload(
-        () => _app.prefsRepo.setMusicAppleMusicEnabled(on),
-      );
+      await _persistThenReload(() => _musicPrefs.setMusicAppleMusicEnabled(on));
       return;
     }
     if (row.source.key == kYoutubeMusicSourceKey) {
       // 同上：YouTube 内置音源的开关就是启用开关。
-      await _persistThenReload(() => _app.prefsRepo.setMusicYoutubeEnabled(on));
+      await _persistThenReload(() => _musicPrefs.setMusicYoutubeEnabled(on));
       return;
     }
     await _commit(<MusicOrderedSource>[
@@ -273,13 +285,13 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
   }
 
   bool _isOn(MusicOrderedSource row) => switch (row.source.key) {
-    kAppleMusicSourceKey => _app.prefsRepo.musicAppleMusicEnabled,
-    kYoutubeMusicSourceKey => _app.prefsRepo.musicYoutubeEnabled,
+    kAppleMusicSourceKey => _musicPrefs.musicAppleMusicEnabled,
+    kYoutubeMusicSourceKey => _musicPrefs.musicYoutubeEnabled,
     _ => row.enabled,
   };
 
   Future<void> _setStorefront(String sf) =>
-      _persistThenReload(() => _app.prefsRepo.setMusicAppleMusicStorefront(sf));
+      _persistThenReload(() => _musicPrefs.setMusicAppleMusicStorefront(sf));
 
   Future<void> _openPlugins() async {
     final VoidCallback? select = widget.onOpenPlugins;
@@ -481,6 +493,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     // 曲库「在线 › 来源」排在大字页头下面：页头已给让位 + 一档间距，不再叠
     // musicBrowsePagePadding 的顶距（那是给滚到大字底下的推荐页用的）。
     padding: appleMusicListPagePadding(context),
+    leading: widget.leading,
     lyrics: isMusicPluginSourcesUsable
         ? MusicLyricsProvidersBody(
             appModel: _app,
@@ -494,7 +507,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<MusicOrderedSource>? rows = _rows;
-    final String storefront = _app.prefsRepo.musicAppleMusicStorefront;
+    final String storefront = _musicPrefs.musicAppleMusicStorefront;
     final Widget body = FushiSkinSwitch(
       apple: (BuildContext context) => _buildApple(context, rows, storefront),
       material: (BuildContext context) => SingleChildScrollView(
@@ -505,6 +518,8 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: tokens.spacing.gap,
             children: <Widget>[
+              if (widget.leading case final Widget leading)
+                FushiStaggeredEntrance(index: 0, child: leading),
               FushiStaggeredEntrance(
                 index: 0,
                 child: Text(

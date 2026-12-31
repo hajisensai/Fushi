@@ -59,6 +59,7 @@ import 'package:fushi_engine/pdf/pdf_text_sections.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show ensurePdfium;
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -106,7 +107,6 @@ class ReaderPdfPage extends BaseSourcePage {
 }
 
 class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
-    with WidgetsBindingObserver
     implements ReaderAudiobookView {
   final PdfViewerController _pdfController = PdfViewerController();
 
@@ -199,6 +199,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 回到已读页并集已覆盖 → 0；无存档预置（续读时存档页是当前单元，翻走计一次）。
   /// 此前是标量水位 `_sessionMaxPageIndex`（BUG-2222：跳 N 页计 N 页），已废。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
+    isRunning: () => _studyClock?.isRunning ?? false,
     onCredit: (List<(int, int)> fresh) =>
         _studyClock?.addPages(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>
@@ -287,8 +288,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     );
     // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
     onTeardown(_presence.close);
-    WidgetsBinding.instance.addObserver(this);
-    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    onTeardown(
+      watchReadingClockLifecycle(
+        setStopped: _studyClockGate.setLifecycleStopped,
+        flushPosition: _flushPosition,
+      ),
+    );
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB 阅读器同纪律）。
     ExitFlushRegistry.instance.register(_flushForExit);
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
@@ -328,22 +333,6 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 站着的那页不结算（`ReadUnitLedger` 类文档）；学习段由时钟 stop / detach 写穿。
   Future<void> _flushForExit() async {
     await _flushPosition();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      // 切屏 / 进后台自动暂停阅读计时（BUG-892）：stop 先结算失焦瞬间的部分窗口再
-      // 封段落库；顺序同 EPUB 侧。
-      _studyClockGate.setLifecycleStopped(true);
-      unawaited(_flushPosition());
-    } else if (state == AppLifecycleState.resumed) {
-      // BUG-892 / BUG-1052: 后台那段靠「时钟停着」丢弃，不再重锚墙钟基准。
-      // 仍被路由盖着时不续表（BUG-3994）。
-      _studyClockGate.setLifecycleStopped(false);
-    }
   }
 
   @override
@@ -803,6 +792,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
               engines: resolveMangaOcrWizardEngines(
                 context: context,
                 db: appModel.database,
+                bookLanguage: _bookRow?.language,
               ),
             );
           },
@@ -1177,6 +1167,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// PDF 的阅读统计按页记（翻走即计），没有字数水位可抬。
   @override
   void onExplicitCueJump(AudioCue cue) {}
+
+  @override
+  void onUserAudioSeek(AudioCue? target) {}
 
   /// PDF 阅读器没有「跳转回退」面板，大跨度跳转不记出发点。
   @override

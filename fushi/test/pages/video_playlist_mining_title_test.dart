@@ -1,9 +1,10 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// TODO-761（方案 B）：播放列表中的视频制卡，`documentTitle`（渲染到 Anki
@@ -15,6 +16,7 @@ import 'video_fushi_page_source_corpus.dart';
 /// 整页无法 headless 驱动）；再加源码守卫确认 `_mineVideoCard` 的 documentTitle
 /// 确实经该 helper（拼接不被静默改回 `_title`）。
 void main() {
+  final DartSource page = DartSource.files(videoFushiPageFiles());
   group('composeVideoMiningDocumentTitle（方案 B 拼接）', () {
     test('播放列表 → 「系列名 - 剧集名」', () {
       expect(
@@ -105,12 +107,7 @@ void main() {
   });
 
   group('源码守卫：制卡 documentTitle 经播放列表感知 helper', () {
-    late String src;
-    setUpAll(() {
-      // 必须先剥行注释：否则把 helper 调用降级成注释、生产改回裸 `_title`，
-      // 下面的 contains 仍会命中注释里的字面量而假绿。
-      src = maskComments(readVideoFushiSource());
-    });
+    final String src = page.units.map(page.code).join('\n');
 
     test('_init 播放列表分支记合集名到 _playlistTitle', () {
       expect(
@@ -133,35 +130,28 @@ void main() {
     test('_mineVideoCard 的 documentTitle 经 helper 而非裸 _title（喂进沉浸引擎请求）', () {
       // TODO-1000: AnkiMiningContext 组装搬进 ImmersionMiningEngine。排队制卡
       // 必须在点击时先冻结 helper 结果，再把该快照喂进请求，不能到出队时重读页面状态。
-      final int mineIdx = src.indexOf(
-        'Future<MinePopupResult> _mineVideoCard({',
-      );
-      final int mineEnd = src.indexOf(
-        'Future<void> _recordMinedSentenceForVideo(',
-        mineIdx,
-      );
-      expect(mineIdx, greaterThanOrEqualTo(0));
-      expect(mineEnd, greaterThan(mineIdx));
-      final String mine = src.substring(mineIdx, mineEnd);
-      expect(
+      final FunctionBody mine = page.body('_mineVideoCard');
+      final Statement freeze = statementsMatching(
         mine,
-        contains('final String? documentTitle = _videoMiningDocumentTitle();'),
+        'final String? documentTitle = _videoMiningDocumentTitle();',
+      ).single;
+      final Expression request = callsNamed(
+        mine,
+        'ImmersionMiningRequest',
+      ).single;
+      expect(
+        freeze.end,
+        lessThan(request.offset),
         reason: '排队前须冻结播放列表感知标题，防换集后串到下一集',
       );
-      final int reqIdx = mine.indexOf('ImmersionMiningRequest(');
-      expect(reqIdx, greaterThanOrEqualTo(0));
-      final int reqEnd = mine.indexOf('source: AnkiMiningSource.video', reqIdx);
-      expect(reqEnd, greaterThan(reqIdx));
-      final String req = mine.substring(reqIdx, reqEnd);
       expect(
-        req.contains('documentTitle: documentTitle,'),
-        isTrue,
-        reason: '制卡请求必须使用入队前冻结的播放列表感知标题。',
+        namedArgumentOf(request, 'source')?.toSource(),
+        'AnkiMiningSource.video',
       );
       expect(
-        req.contains('documentTitle: _title,'),
-        isFalse,
-        reason: '不得保留旧的裸 _title 赋值（会绕过系列名拼接）。',
+        namedArgumentOf(request, 'documentTitle')?.toSource(),
+        'documentTitle',
+        reason: '请求必须使用入队前冻结的标题，不能直接使用裸 _title',
       );
     });
 
@@ -222,10 +212,7 @@ void main() {
     });
 
     test('远端初始化把作品名填进制卡用的系列名槽位', () {
-      final String body = methodBody(
-        maskComments(readVideoFushiSource()),
-        'Future<void> _initRemote(',
-      );
+      final String body = page.bodyCode('_initRemote');
       expect(
         // 流媒体书合集没有远端作品名时回落合集名（拍板台 zGXhhMAglH）。
         body.contains(

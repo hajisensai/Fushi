@@ -9,6 +9,7 @@
 /// 返回旧的」静默吞掉；跨书再受全局名额约束，一次导入几十卷也只是排队。
 library;
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
@@ -27,6 +28,7 @@ class MangaOcrTarget {
     required this.mangaJsonPath,
     required this.title,
     this.onlyMissing = true,
+    this.language,
   });
 
   final String bookKey;
@@ -42,6 +44,9 @@ class MangaOcrTarget {
 
   /// false = 丢掉逐页缓存重新识别（见 [MangaOcrJobSpec.onlyMissing]）。
   final bool onlyMissing;
+
+  /// 书籍 / 来源声明的 BCP-47 语言标签（可选，用于未显式覆盖 OCR 语言时的回退）。
+  final String? language;
 }
 
 /// 为 [targets] 各排一个后台整卷 OCR 任务（引擎只解析一次）。
@@ -56,8 +61,9 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
   required MangaOcrWizardEngines engines,
   required MangaOcrJobRegistry registry,
   required MangaOcrEnginePreference preference,
-  required String lensLanguage,
+  required String? lensLanguage,
   required String logTag,
+  String? Function(String? bookLanguage)? resolveLanguage,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
 }) async {
   if (targets.isEmpty) return const <Future<MangaOcrRunningJob?>>[];
@@ -80,25 +86,31 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
     );
     return const <Future<MangaOcrRunningJob?>>[];
   }
-  return <Future<MangaOcrRunningJob?>>[
-    for (final MangaOcrTarget target in targets)
-      registry.enqueue(
-        job: mangaOcrBackgroundJob(
-          bookKey: target.bookKey,
-          spec: MangaOcrJobSpec(
-            engine: engine,
-            engines: engines,
-            imageDirPath: target.directory,
-            lensLanguage: lensLanguage,
-            onlyMissing: target.onlyMissing,
-            volumeTitle: target.title,
-            remoteTarget: availability.remoteTarget,
-            // 读者正读着这一卷时阅读器会接回任务，经它让识别跟着读者翻页走。
-            focus: MangaOcrPageFocus(),
+  // 下载 / 导入后的自动识别是后台任务，不继承触发它的那次调用。
+  return AiCallContext.detached(
+    () => <Future<MangaOcrRunningJob?>>[
+      for (final MangaOcrTarget target in targets)
+        registry.enqueue(
+          job: mangaOcrBackgroundJob(
+            bookKey: target.bookKey,
+            spec: MangaOcrJobSpec(
+              engine: engine,
+              engines: engines,
+              imageDirPath: target.directory,
+              // resolveLanguage 回 null = 这本书没有依据，不是「没解析」。
+              lensLanguage: resolveLanguage == null
+                  ? lensLanguage
+                  : resolveLanguage(target.language),
+              onlyMissing: target.onlyMissing,
+              volumeTitle: target.title,
+              remoteTarget: availability.remoteTarget,
+              // 读者正读着这一卷时阅读器会接回任务，经它让识别跟着读者翻页走。
+              focus: MangaOcrPageFocus(),
+            ),
+            buildEvents: buildEvents,
           ),
-          buildEvents: buildEvents,
+          mangaJsonPath: target.mangaJsonPath,
         ),
-        mangaJsonPath: target.mangaJsonPath,
-      ),
-  ];
+    ],
+  );
 }

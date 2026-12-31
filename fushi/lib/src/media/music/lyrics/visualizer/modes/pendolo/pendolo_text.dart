@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_subtitle_settings.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
@@ -124,6 +125,7 @@ class PendoloLineBlock {
     required Color fillColor,
     required Color secondary,
     TextStyle baseStyle = const TextStyle(),
+    LyricVisualizerFont hostFont = LyricVisualizerFont.none,
     LyricVisualizerTheme? theme,
     Color? glowAccent,
     double chorusGlow = 0,
@@ -194,7 +196,7 @@ class PendoloLineBlock {
           text: TextSpan(
             text: track.text,
             style: track
-                .style(subtitle, theme)
+                .style(subtitle, theme, hostFont)
                 .copyWith(
                   color: rowColor.withValues(
                     alpha: rowColor.a * track.opacityFactor,
@@ -435,14 +437,16 @@ class PendoloSubtitleTrack {
   TextStyle style(
     LyricVisualizerSubtitleSettings subtitle,
     LyricVisualizerTheme? theme,
+    LyricVisualizerFont hostFont,
   ) => subtitle.applyFont(
-    TextStyle(
+    hostFont.style.copyWith(
       fontSize: fontPx,
       height: kPendoloSubtitleLineHeight,
-      fontWeight: theme?.fontWeight ?? weightFallback,
+      fontWeight: hostFont.weight(theme?.fontWeight ?? weightFallback),
       letterSpacing: fontPx * 0.01,
     ),
     theme,
+    hostFont,
   );
 }
 
@@ -543,6 +547,7 @@ double pendoloFocalBlockHeight(
   required double measureWidth,
   required double activeScale,
   TextStyle baseStyle = const TextStyle(),
+  LyricVisualizerFont hostFont = LyricVisualizerFont.none,
   LyricVisualizerSubtitleSettings subtitle =
       LyricVisualizerSubtitleSettings.defaults,
   LyricVisualizerTheme? theme,
@@ -564,7 +569,10 @@ double pendoloFocalBlockHeight(
     fontScale: fontScale,
   )) {
     final TextPainter s = TextPainter(
-      text: TextSpan(text: track.text, style: track.style(subtitle, theme)),
+      text: TextSpan(
+        text: track.text,
+        style: track.style(subtitle, theme, hostFont),
+      ),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: math.max(1, measureWidth));
     h += s.height + track.fontPx * track.gapEm;

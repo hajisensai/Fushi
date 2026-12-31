@@ -201,6 +201,23 @@ void main() {
     expect(fullFn[0], contains('echo "packages=true"'));
   });
 
+  test('选测看不全的改动仍只跑快门：开全部包测试、日志写明，不自动跑全量', () {
+    // 2026-12-31：合并不等 CI，16 片单测在 PR 上只会挤占 develop 全量的机器；全量由合并后的
+    // release.yml 跑，full-ci 标签提前打开。本机门（外部 PR）仍按同一个 pattern 跑全量。
+    final String plan = job('plan');
+    final String hit = plan.substring(
+      plan.indexOf(r'if hit="$(grep -m1 -P "$pattern"'),
+      plan.indexOf('full "could not match full-suite inputs"'),
+    );
+    expect(hit, isNot(contains('full "changed')));
+    expect(hit, contains('every_package=true'));
+    expect(hit, contains('title=Beyond the fast gate::'));
+    expect(
+      plan,
+      contains(r'if [ "$every_package" = true ] || grep -qE "$all_packages"'),
+    );
+  });
+
   test('仅主机测试和 Jammy 工具链变更不编 APK，Android 源码只编 APK', () {
     RegExp trigger(String name) =>
         RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job(name))![1]!);
@@ -382,7 +399,7 @@ void main() {
     // Only the PR-title / body edits that BUG-6000 skips everywhere.
     expect(
       node.condition,
-      r"${{ github.event.action != 'edited' || github.event.changes.base != null }}",
+      r"${{ github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null) }}",
     );
     expect(node.needs, isEmpty);
     expect(node.sequence.first.inputs['persist-credentials'], 'false');
@@ -434,10 +451,10 @@ void main() {
     );
   });
 
-  test('PR 包测试两组互补，在全局选测后才按同一提交分配', () {
+  test('PR 包测试三组互补，在全局选测后才按同一提交分配', () {
     expect(
       workflowJob('main.yml', 'package-tests')['strategy']['matrix']['group'],
-      <String>['largest', 'rest'],
+      <String>['largest', 'second', 'rest'],
     );
     final String script = job('package-tests');
     expect(script, contains(r'PACKAGE_GROUP: ${{ matrix.group }}'));
@@ -447,7 +464,7 @@ void main() {
       'package-tests',
     ).split("python3 -c '\n").last.split("\n' ").first;
     final List<String> python = resolvePython3();
-    ProcessResult largest(List<String> files) {
+    ProcessResult ranked(List<String> files) {
       final String input = jsonEncode(files.join('\x00'));
       return Process.runSync(python.first, <String>[
         ...python.skip(1),
@@ -465,13 +482,18 @@ void main() {
       'packages/vendor/test/x_test.dart',
       'packages/vendor/test/y_test.dart',
     ];
-    expect(largest(paths).stdout.toString().trim(), 'a');
+    expect(ranked(paths).stdout.toString().trim(), 'a b');
     paths.add('packages/b/test/z_test.dart');
-    expect(largest(paths).stdout.toString().trim(), 'b');
-    expect(largest(<String>[]).exitCode, isNot(0));
+    expect(ranked(paths).stdout.toString().trim(), 'b a');
+    expect(ranked(<String>[]).exitCode, isNot(0));
+    expect(script, contains(r'read -r largest second <<< "$ranked"'));
     expect(
       script,
       contains(r'if [[ "$name" == "$largest" ]]; then group=largest; fi'),
+    );
+    expect(
+      script,
+      contains(r'if [[ "$name" == "$second" ]]; then group=second; fi'),
     );
     final int assigned = script.indexOf(
       r'if [[ "$group" != "$PACKAGE_GROUP" ]]',
@@ -592,7 +614,7 @@ void main() {
   // 每个未取消的 run 都要聚合；取消后不能有状态写入。
   group('必过检查 ci-required', () {
     const String reviewEvent =
-        "github.event.action != 'edited' || github.event.changes.base != null";
+        "github.event.action != 'closed' && (github.event.action != 'edited' || github.event.changes.base != null)";
 
     test('BUG-6000 最上层改投 develop 补跑整串，改标题或正文不抢槽、不签发 gate', () {
       final YamlMap workflow = workflowYaml('main.yml');
@@ -604,18 +626,19 @@ void main() {
         'synchronize',
         'reopened',
         'edited',
+        'closed',
       ]);
       expect(triggers.containsKey('workflow_dispatch'), isTrue);
       expect(
         (workflow['concurrency'] as YamlMap)['group'],
-        r"${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}",
+        r"${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.event.pull_request.number || github.ref }}",
       );
       for (final String root in <String>['plan', 'browser-extension']) {
         expect(jobs[root]['if'], '\${{ $reviewEvent }}', reason: root);
       }
       expect(
         jobs['merge-permission']['if'],
-        "\${{ github.event_name == 'pull_request' && ($reviewEvent) }}",
+        "\${{ github.event_name == 'pull_request' && $reviewEvent }}",
       );
       // 纯改标题时 plan 被跳过，必须没有写状态的机会。
       expect(jobs['host-test-libs']['needs'], ['plan']);
@@ -1053,7 +1076,12 @@ void main() {
         job('unit-tests'),
         contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]'));
+      expect(
+        mainWorkflow,
+        contains(
+          'shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]',
+        ),
+      );
     });
 
     test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {

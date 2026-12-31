@@ -57,7 +57,7 @@ enum OnlineSourceKind {
     module: ModuleId.manga,
     hostName: 'Mihon 扩展宿主',
     complianceName: '在线漫画源',
-    // 内置的 mokuro.moe 是个网站、不需要扩展宿主：没有 Mihon 宿主的平台（Linux 无
+    // Mokuro 目录是个网站、不需要扩展宿主：没有 Mihon 宿主的平台（Linux 无
     // JRE 时也一样走这条）漫画域照样出现，扩展相关的节自己换成「本平台不可用」。
     hasHostlessSources: true,
   ),
@@ -91,7 +91,7 @@ enum OnlineSourceKind {
   /// 合规能力的名字（ops 报「本平台构建不提供 X（商店合规）」用）。
   final String complianceName;
 
-  /// 这一域有不需要宿主运行时的内置来源（漫画的 mokuro.moe）。
+  /// 这一域有不需要宿主运行时的来源（漫画的 Mokuro 目录，用户自己填地址）。
   final bool hasHostlessSources;
 
   /// Mihon 宿主内部的生态（持久化 `media_kind`）；小说不走 Mihon，为 null。
@@ -128,7 +128,7 @@ enum OnlineSourceKind {
   bool get isAvailable => availability == OnlineSourceAvailability.available;
 
   /// 「浏览」模块与库页的来源 / 扩展子标签里这一域该不该出现：宿主可用，或合规上
-  /// 允许且有不需要宿主的内置来源（[hasHostlessSources]）。
+  /// 允许且有不需要宿主的来源（[hasHostlessSources]）。
   bool get isDomainAvailable => switch (availability) {
     OnlineSourceAvailability.available => true,
     OnlineSourceAvailability.noHost => hasHostlessSources,

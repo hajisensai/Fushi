@@ -543,7 +543,7 @@ class _MangaPlayBar extends StatelessWidget {
                 _PrimaryButton(action: primary),
                 next,
                 const SizedBox(width: 8),
-                Flexible(
+                Expanded(
                   flex: 2,
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
@@ -808,7 +808,13 @@ class _VolumeButton extends StatelessWidget {
     return _PopoverButton(
       icon: volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
       tooltip: '${t.audio_volume} ${AudiobookVolumeSlider.format(volume)}',
-      panel: _VolumeRow(volume: volume, onChanged: onChanged),
+      panel: AudiobookVolumeControl(
+        volume: volume,
+        onChanged: onChanged,
+        color: MangaChromeSkin.of(context).secondaryForeground,
+        sliderKey: const ValueKey<String>('manga_audio_volume_slider'),
+        readoutKey: const ValueKey<String>('manga_audio_volume_readout'),
+      ),
     );
   }
 }
@@ -937,51 +943,6 @@ class _SpeedRow extends StatelessWidget {
             key: const ValueKey<String>('manga_read_aloud_speed_slider'),
             speed: speed,
             onChanged: onChanged,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// 音量一行（成品音频）：图标 + 与有声书快捷设置同一口径的音量条 + 百分比读数
-/// （1% / 5% 的细步进没有常驻读数等于白调）。
-class _VolumeRow extends StatelessWidget {
-  const _VolumeRow({required this.volume, required this.onChanged});
-
-  final double volume;
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final MangaChromeSkin colors = MangaChromeSkin.of(context);
-    return Row(
-      children: <Widget>[
-        FushiIcon(
-          FushiIcons.volumeUp,
-          size: 20,
-          color: colors.secondaryForeground,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: AudiobookVolumeSlider(
-            key: const ValueKey<String>('manga_audio_volume_slider'),
-            volume: volume,
-            onChanged: onChanged,
-          ),
-        ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48),
-          child: Text(
-            AudiobookVolumeSlider.format(volume),
-            key: const ValueKey<String>('manga_audio_volume_readout'),
-            textAlign: TextAlign.end,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: colors.secondaryForeground,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
           ),
         ),
       ],

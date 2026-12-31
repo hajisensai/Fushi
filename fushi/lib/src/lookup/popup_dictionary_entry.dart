@@ -270,6 +270,7 @@ class PopupDictionaryEntry extends ChangeNotifier
     dictionaryFontSize: _prefs.dictionaryFontSize,
     popupSize: extensionPopupEffectiveSize,
     swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
+    lookupAudioVolumeGain: ReaderFushiSource.instance.lookupAudioVolumeGain,
     wheelSpeed: _prefs.popupWheelSpeed,
     instantScroll: _prefs.popupInstantScroll,
     instantScrollWheelStep: _prefs.popupInstantScrollWheelStep,
@@ -297,6 +298,9 @@ class PopupDictionaryEntry extends ChangeNotifier
       dictionaryFontSize: p.dictionaryFontSize,
       popupSize: extensionPopupEffectiveSizeIn(p),
       swipeToClose: ReaderFushiSource.instance.enableSwipeToCloseIn(
+        view.prefsMap,
+      ),
+      lookupAudioVolumeGain: ReaderFushiSource.instance.lookupAudioVolumeGainIn(
         view.prefsMap,
       ),
       wheelSpeed: p.popupWheelSpeed,

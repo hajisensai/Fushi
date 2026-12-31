@@ -18,37 +18,251 @@
 //
 // 豁免按「文件 → 规则」逐条登记并写明理由；登记了却不再命中的过期项判红。
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Argument,
+        ArgumentList,
+        AstNode,
+        BinaryExpression,
+        Comment,
+        CompilationUnit,
+        DoubleLiteral,
+        Expression,
+        InstanceCreationExpression,
+        IntegerLiteral,
+        MethodInvocation,
+        NamedArgument,
+        NamedType,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/apple_design_sources.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
-/// 规则名 → 禁止形态（在剥掉注释的源码上匹配）。
-final Map<String, RegExp> _rules = <String, RegExp>{
-  'm3e-token': RegExp(
-    r'\bFushiBorderRadius\.|\bFushiRadii\b|\bFushiM3eShape\b|\bkFushiMd3\w*'
-    r'|\.radii\b',
-  ),
-  'material-control': RegExp(
-    r'(?<![\w.$])(?:IconButton|AlertDialog|SimpleDialog|ListTile'
-    r'|SwitchListTile|CheckboxListTile|RadioListTile|PopupMenuButton|Card'
-    r'|InkWell|InkResponse|FilledButton|ElevatedButton|OutlinedButton'
-    r'|TextButton|SegmentedButton|Chip|ActionChip|FilterChip|ChoiceChip'
-    r'|InputChip|Switch|Checkbox|Radio|Slider|AppBar|SliverAppBar'
-    r'|NavigationBar|NavigationRail|BottomNavigationBar|FloatingActionButton'
-    r'|Divider|VerticalDivider|SnackBar|Tooltip|DropdownButton|TabBar'
-    r'|ExpansionTile|Material)(?:\.\w+)?\('
-    r'|(?<![\w.$])(?:showDialog|showModalBottomSheet|showMenu)\s*[<(]',
-  ),
-  // `colorScheme:` 是命名参数标签（把派生好的配色传给共享子件），不是读色调。
-  'material-tone': RegExp(
-    r'\bcolorScheme\b(?!\.brightness|\s*:)|\bColorScheme\b',
-  ),
-  'literal-radius': RegExp(
-    r'Radius\.(?:circular|elliptical)\(\s*[\d.]+\s*[,)*]',
-  ),
+const List<String> _ruleNames = <String>[
+  'm3e-token',
+  'material-control',
+  'material-tone',
+  'literal-radius',
+];
+
+const Set<String> _materialControls = <String>{
+  'IconButton',
+  'AlertDialog',
+  'SimpleDialog',
+  'ListTile',
+  'SwitchListTile',
+  'CheckboxListTile',
+  'RadioListTile',
+  'PopupMenuButton',
+  'Card',
+  'InkWell',
+  'InkResponse',
+  'FilledButton',
+  'ElevatedButton',
+  'OutlinedButton',
+  'TextButton',
+  'SegmentedButton',
+  'Chip',
+  'ActionChip',
+  'FilterChip',
+  'ChoiceChip',
+  'InputChip',
+  'Switch',
+  'Checkbox',
+  'Radio',
+  'Slider',
+  'AppBar',
+  'SliverAppBar',
+  'NavigationBar',
+  'NavigationRail',
+  'BottomNavigationBar',
+  'FloatingActionButton',
+  'Divider',
+  'VerticalDivider',
+  'SnackBar',
+  'Tooltip',
+  'DropdownButton',
+  'TabBar',
+  'ExpansionTile',
+  'Material',
 };
+
+const Set<String> _materialDialogs = <String>{
+  'showDialog',
+  'showModalBottomSheet',
+  'showMenu',
+};
+
+typedef _RuleHit = ({int line, String detail});
+
+bool _isColorSchemeBrightness(SimpleIdentifier id) {
+  final AstNode? parent = id.parent;
+  if (parent is PrefixedIdentifier) {
+    if (identical(parent.prefix, id)) {
+      return parent.identifier.name == 'brightness';
+    }
+    if (identical(parent.identifier, id)) {
+      final AstNode? grand = parent.parent;
+      return grand is PropertyAccess && grand.propertyName.name == 'brightness';
+    }
+  }
+  if (parent is PropertyAccess) {
+    if (identical(receiverOf(parent), id)) {
+      return parent.propertyName.name == 'brightness';
+    }
+    if (identical(parent.propertyName, id)) {
+      final AstNode? grand = parent.parent;
+      return grand is PropertyAccess && grand.propertyName.name == 'brightness';
+    }
+  }
+  return false;
+}
+
+bool _isNumericLiteral(Expression e) =>
+    e is IntegerLiteral || e is DoubleLiteral;
+
+bool _isLiteralRadiusArg(Expression expr) {
+  final Expression u = expr.unParenthesized;
+  if (_isNumericLiteral(u)) return true;
+  return u is BinaryExpression &&
+      u.operator.lexeme == '*' &&
+      _isNumericLiteral(u.leftOperand.unParenthesized);
+}
+
+List<Expression> _positionalArgs(ArgumentList list) => <Expression>[
+  for (final Argument a in list.arguments)
+    if (a is! NamedArgument) a.argumentExpression,
+];
+
+List<_RuleHit> _ruleHits(String rule, CompilationUnit unit) {
+  int lineOf(AstNode n) => unit.lineInfo.getLocation(n.offset).lineNumber;
+  final List<_RuleHit> out = <_RuleHit>[];
+  switch (rule) {
+    case 'm3e-token':
+      for (final PrefixedIdentifier p in nodesOf<PrefixedIdentifier>(unit)) {
+        if (p.thisOrAncestorOfType<Comment>() != null) continue;
+        if (p.prefix.name == 'FushiBorderRadius' ||
+            p.identifier.name == 'radii') {
+          out.add((line: lineOf(p), detail: p.toSource()));
+        }
+      }
+      for (final PropertyAccess p in nodesOf<PropertyAccess>(unit)) {
+        if (p.thisOrAncestorOfType<Comment>() != null) continue;
+        if (p.propertyName.name == 'radii') {
+          out.add((line: lineOf(p), detail: '.radii'));
+        }
+      }
+      for (final MethodInvocation m in nodesOf<MethodInvocation>(unit)) {
+        if (m.thisOrAncestorOfType<Comment>() != null) continue;
+        final Expression? recv = chainReceiverOf(m);
+        if (recv is SimpleIdentifier && recv.name == 'FushiBorderRadius') {
+          out.add((
+            line: lineOf(m),
+            detail: 'FushiBorderRadius.${m.methodName.name}',
+          ));
+        } else if (!isBareCall(m) && m.methodName.name == 'radii') {
+          out.add((line: lineOf(m), detail: '.radii'));
+        }
+      }
+      for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(unit)) {
+        if (id.thisOrAncestorOfType<Comment>() != null) continue;
+        final String name = id.name;
+        if (name == 'FushiRadii' ||
+            name == 'FushiM3eShape' ||
+            name.startsWith('kFushiMd3')) {
+          out.add((line: lineOf(id), detail: name));
+        }
+      }
+      for (final NamedType t in nodesOf<NamedType>(unit)) {
+        if (t.thisOrAncestorOfType<Comment>() != null) continue;
+        // `const FushiRadii.x()` 未解析时类名落在 importPrefix 上。
+        final AstNode? owner = t.parent?.parent;
+        final String name =
+            owner is InstanceCreationExpression &&
+                identical(owner.constructorName.type, t)
+            ? constructedNameOf(owner).type
+            : t.name.lexeme;
+        if (name == 'FushiRadii' ||
+            name == 'FushiM3eShape' ||
+            name == 'FushiBorderRadius') {
+          out.add((line: lineOf(t), detail: name));
+        }
+      }
+    case 'material-control':
+      for (final InstanceCreationExpression e
+          in nodesOf<InstanceCreationExpression>(unit)) {
+        final String typeName = constructedNameOf(e).type;
+        if (_materialControls.contains(typeName)) {
+          out.add((line: lineOf(e), detail: e.constructorName.toSource()));
+        }
+      }
+      for (final MethodInvocation m in nodesOf<MethodInvocation>(unit)) {
+        if (isBareCall(m)) {
+          final String name = m.methodName.name;
+          if (_materialControls.contains(name) ||
+              _materialDialogs.contains(name)) {
+            out.add((line: lineOf(m), detail: '$name('));
+          }
+        } else if (chainReceiverOf(m) case final SimpleIdentifier cls
+            when _materialControls.contains(cls.name)) {
+          out.add((
+            line: lineOf(m),
+            detail: '${cls.name}.${m.methodName.name}(',
+          ));
+        }
+      }
+    case 'material-tone':
+      for (final NamedType t in nodesOf<NamedType>(unit)) {
+        if (t.thisOrAncestorOfType<Comment>() != null) continue;
+        if (t.name.lexeme == 'ColorScheme') {
+          out.add((line: lineOf(t), detail: 'ColorScheme'));
+        }
+      }
+      for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(unit)) {
+        if (id.thisOrAncestorOfType<Comment>() != null) continue;
+        if (id.name == 'ColorScheme') {
+          out.add((line: lineOf(id), detail: 'ColorScheme'));
+        } else if (id.name == 'colorScheme' && !_isColorSchemeBrightness(id)) {
+          out.add((line: lineOf(id), detail: 'colorScheme'));
+        }
+      }
+    case 'literal-radius':
+      for (final MethodInvocation m in nodesOf<MethodInvocation>(unit)) {
+        final String method = m.methodName.name;
+        if (method != 'circular' && method != 'elliptical') continue;
+        final Expression? recv = chainReceiverOf(m);
+        if (recv is! SimpleIdentifier || !recv.name.endsWith('Radius')) {
+          continue;
+        }
+        final List<Expression> positional = _positionalArgs(m.argumentList);
+        if (positional.isNotEmpty && _isLiteralRadiusArg(positional.first)) {
+          out.add((line: lineOf(m), detail: m.toSource()));
+        }
+      }
+      for (final InstanceCreationExpression e
+          in nodesOf<InstanceCreationExpression>(unit)) {
+        final (type: String typeName, constructor: String? ctor) =
+            constructedNameOf(e);
+        if (!typeName.endsWith('Radius') ||
+            (ctor != 'circular' && ctor != 'elliptical')) {
+          continue;
+        }
+        final List<Expression> positional = _positionalArgs(e.argumentList);
+        if (positional.isNotEmpty && _isLiteralRadiusArg(positional.first)) {
+          out.add((line: lineOf(e), detail: e.toSource()));
+        }
+      }
+  }
+  return out;
+}
 
 /// 审过的豁免：文件 → 规则 → 理由。
 const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
@@ -61,15 +275,12 @@ const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
 };
 
 void main() {
-  late final Map<String, String> sources;
+  late final List<SourceFile> files;
 
   setUpAll(() {
-    final List<SourceFile> files = dartSourcesUnder('lib/src')
+    files = dartSourcesUnder('lib/src')
         .where((SourceFile file) => isAppleDesignOnlySource(file.path))
         .toList(growable: false);
-    sources = <String, String>{
-      for (final SourceFile file in files) file.path: file.masked,
-    };
   });
 
   test('Apple-only source classification excludes Apple service names', () {
@@ -96,31 +307,27 @@ void main() {
 
   test('Apple-only files use Apple tokens and Apple components only', () {
     expectScanScale(
-      sources.length,
+      files.length,
       what: 'lib/src 下的 Apple 设计系统专属 .dart',
       atLeast: 50,
       measured: 65,
     );
     final List<String> violations = <String>[];
     final Map<String, Set<String>> liveAllowed = <String, Set<String>>{};
-    for (final MapEntry<String, String> entry in sources.entries) {
-      final String path = entry.key;
-      final String source = entry.value;
+    for (final SourceFile file in files) {
+      final String path = file.path;
+      final CompilationUnit unit = file.unit;
       final Map<String, String> allowedRules =
           _allowed[path] ?? const <String, String>{};
-      for (final MapEntry<String, RegExp> rule in _rules.entries) {
-        final List<RegExpMatch> hits = rule.value
-            .allMatches(source)
-            .toList(growable: false);
+      for (final String rule in _ruleNames) {
+        final List<_RuleHit> hits = _ruleHits(rule, unit);
         if (hits.isEmpty) continue;
-        if (allowedRules.containsKey(rule.key)) {
-          liveAllowed.putIfAbsent(path, () => <String>{}).add(rule.key);
+        if (allowedRules.containsKey(rule)) {
+          liveAllowed.putIfAbsent(path, () => <String>{}).add(rule);
           continue;
         }
-        for (final RegExpMatch hit in hits) {
-          final int line =
-              '\n'.allMatches(source.substring(0, hit.start)).length + 1;
-          violations.add('$path:$line [${rule.key}] ${hit.group(0)}');
+        for (final _RuleHit hit in hits) {
+          violations.add('$path:${hit.line} [$rule] ${hit.detail}');
         }
       }
     }
@@ -143,14 +350,31 @@ void main() {
   });
 
   test('rules catch the forms they are meant to ban', () {
-    bool hits(String rule, String code) => _rules[rule]!.hasMatch(code);
+    bool hits(String rule, String code) {
+      final CompilationUnit unit = parseString(
+        content: 'Future<void> _f() async { _use($code); }',
+        throwIfDiagnostics: false,
+      ).unit;
+      return _ruleHits(rule, unit).isNotEmpty;
+    }
+
     expect(hits('m3e-token', 'borderRadius: FushiBorderRadius.chip,'), isTrue);
     expect(hits('m3e-token', 'FushiM3eShape.cardRadius'), isTrue);
     expect(hits('m3e-token', 'context.fushiType.bodyMedium'), isFalse);
-    expect(hits('material-control', 'child: IconButton('), isTrue);
+    expect(
+      hits('material-control', 'child: IconButton(onPressed: null, icon: x),'),
+      isTrue,
+    );
     expect(hits('material-control', 'const Card(child: x)'), isTrue);
-    expect(hits('material-control', 'await showMenu<int>('), isTrue);
-    expect(hits('material-control', 'FushiCardControl('), isFalse);
+    expect(hits('material-control', 'const Card.filled(child: x)'), isTrue);
+    expect(
+      hits(
+        'material-control',
+        'await showMenu<int>(context: c, position: p, items: const [])',
+      ),
+      isTrue,
+    );
+    expect(hits('material-control', 'FushiCardControl(child: x)'), isFalse);
     expect(hits('material-control', 'actions.showMenu(game)'), isFalse);
     expect(
       hits('material-tone', 'Theme.of(context).colorScheme.primary'),

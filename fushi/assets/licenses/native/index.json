@@ -5,16 +5,16 @@
   "inputs": {
     "native/fushi_anki_sync/Cargo.lock": "0423cf9ecbaa664832285f4f5230d9b0c691ea29c8c035b847a970ba077d398f",
     "native/fushi_anki_sync/Cargo.toml": "5e2fab544da4eb3ff0b9481130104a95c8ed094d7c54da1fe8959d3b1e22aecb",
-    "native/fushi_compute/Cargo.lock": "642d93d92ab832f7a82402bec7f5a8d01bdbad4c5e6046fb0a2dfa32d4f24c45",
-    "native/fushi_compute/Cargo.toml": "0601efe997d15abb7818053c0531f8073cbddc2b43b9e23fad69130649004c10",
+    "native/fushi_compute/Cargo.lock": "a1abbfcb5dc088addb728956d9c9b317457f07aee7a80ec4958290270758a031",
+    "native/fushi_compute/Cargo.toml": "fbf6a7cf46809109d8aa4e3aa3ff306ca8c029ffb930c83c84ccdf49fa2868b6",
     "native/fushi_corpus/Cargo.lock": "05c524f4af891d942678fc8f5dffaf2c8cc1ebc9202757bfe7d34eaf8113bf21",
     "native/fushi_corpus/Cargo.toml": "6f3dd0283cce59a9c3f469c21cf9f00cb6ec76d01fd773224f84f29a07c84cf2",
     "native/fushi_ffi_core/Cargo.lock": "698ac7e5725df52ea85bf7c487541e0c01ed7b44125ce50a2cf0849b30656586",
     "native/fushi_ffi_core/Cargo.toml": "9ce190af4d932c3923b25f4f53631ab077e756f6e624b8d6a98a6e38fc9ac0ed",
     "native/fushi_fsrs/Cargo.lock": "eda8c64b768c5a53643c7f632a98d0c4c60b0e0e10f7d485f5660e50ea2148d6",
     "native/fushi_fsrs/Cargo.toml": "4622875cdeace26f94e0d72d1d2839dc33115d9e33484210b37ef7ca0e9fdf16",
-    "native/fushi_ios_umbrella/Cargo.lock": "4cdb5121b6015957c12c5139b7bfa7f540745aa52e513e9f6421b9cfcad173b6",
-    "native/fushi_ios_umbrella/Cargo.toml": "cbf3207d87e080941f3ac5c92e1186634ac0bbd781a6f1ef8c04aadc0895501c",
+    "native/fushi_ios_umbrella/Cargo.lock": "c9f085c18f2f9fb63d1c9ac05a6af50684ff304d84bc06a24146eb909fdbbddf",
+    "native/fushi_ios_umbrella/Cargo.toml": "e7587cb6d5a0e9d54b58365d4a597c1b7217efa71091040342a67f442cc22544",
     "native/fushi_music/Cargo.lock": "9e4b648e94c06379eb0abda1555172b0959ebe5d8cc43f187a6f089df5aeb1d6",
     "native/fushi_music/Cargo.toml": "01a89ffe930b4a5fa854dc056b134301029e278e1e460abf686d220254604616",
     "native/fushi_p2p/Cargo.lock": "e50e51d44154f56bc3771a7278dbae39ba260f5d884fa68f9e98d0dd501be4e4",
@@ -37,7 +37,7 @@
     "native/galgame_hook/third_party/locale_emulator/LICENSE-LGPL.txt": "ea8af5e789cb2d4e9b10bce3874982ade163b749b6bfbdb32e2df21c4d106de1",
     "native/galgame_hook/third_party/lunahook/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "native/galgame_hook/third_party/minhook/LICENSE.txt": "2bfff5fa29fc5d1cb2745acfaad9d930e983f5c8dd97e0ec5735d9199cf8f416",
-    "native/third_party_licenses/manifest.json": "c60663c8ad4109640165a388d97c87028d7b703fcbdec0764c9539655757197b",
+    "native/third_party_licenses/manifest.json": "16a8ef0f0ea81de6a404eb4915de646a63742c644cce539c496a3683d5f2fd48",
     "native/third_party_licenses/texts/7zip-26.02/DOC-copying.txt": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
     "native/third_party_licenses/texts/7zip-26.02/License.txt": "32369594a3a9f7c643d124035120eaa6a7707e75e57c4386ef509f801447bc49",
     "native/third_party_licenses/texts/boost-1.91.0-LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
@@ -52,6 +52,7 @@
     "native/third_party_licenses/texts/crates/Serial-ATA-lofty-rs-d9eb83ba/LICENSE-APACHE": "33ee463a651c2dd0417e68e97d97c811c7bb19280c2116bff9906fe8d2718551",
     "native/third_party_licenses/texts/crates/Serial-ATA-lofty-rs-d9eb83ba/LICENSE-MIT": "0884e92e74c08412d08bb7cbd121e3c09cbf2ae357972440b06f81b3305b0176",
     "native/third_party_licenses/texts/crates/dropbox-rust-alloc-no-stdlib-0a81fd69/LICENSE": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+    "native/third_party_licenses/texts/crates/dropbox-rust-alloc-no-stdlib-ae42d220/LICENSE": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
     "native/third_party_licenses/texts/crates/garro95-priority-queue-0c76fb8f/LGPL-3.0-or-later.txt": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
     "native/third_party_licenses/texts/crates/garro95-priority-queue-0c76fb8f/MPL-2.0.txt": "c73cc0c27b0f24d5612e76bf83b5845c4fbd0374a1a8483f3d16befe58a60c9a",
     "native/third_party_licenses/texts/crates/google-flatbuffers-7e163021/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
@@ -473,9 +474,7 @@
         "htmlescape",
         "io_tee",
         "objc2-core-foundation",
-        "objc2-core-wlan",
         "objc2-security",
-        "objc2-security-foundation",
         "objc2-system-configuration"
       ]
     },
@@ -1014,12 +1013,6 @@
       ]
     },
     {
-      "file": "216486f29671a426.txt",
-      "packages": [
-        "android_system_properties"
-      ]
-    },
-    {
       "file": "2200505ceae34bd9.txt",
       "packages": [
         "chrono"
@@ -1074,6 +1067,19 @@
         "group",
         "intl_pluralrules",
         "itoa",
+        "jxl-bitstream",
+        "jxl-coding",
+        "jxl-color",
+        "jxl-frame",
+        "jxl-grid",
+        "jxl-image",
+        "jxl-jbr",
+        "jxl-modular",
+        "jxl-oxide",
+        "jxl-oxide-common",
+        "jxl-render",
+        "jxl-threadpool",
+        "jxl-vardct",
         "linux-raw-sys",
         "num_enum",
         "once_cell",
@@ -1525,9 +1531,7 @@
         "windows-result",
         "windows-strings",
         "windows-sys",
-        "windows-targets",
-        "windows-threading",
-        "windows_x86_64_msvc"
+        "windows-threading"
       ]
     },
     {
@@ -2562,11 +2566,8 @@
         "dispatch2",
         "objc2",
         "objc2-core-foundation",
-        "objc2-core-wlan",
         "objc2-encode",
-        "objc2-foundation",
         "objc2-security",
-        "objc2-security-foundation",
         "objc2-system-configuration"
       ]
     },
@@ -2599,12 +2600,6 @@
       "file": "7fec5de83c2e9f60.txt",
       "packages": [
         "PDFium (pdfium-xcframework repackage)"
-      ]
-    },
-    {
-      "file": "80f275e90d799911.txt",
-      "packages": [
-        "android_system_properties"
       ]
     },
     {
@@ -3196,8 +3191,7 @@
         "jni-sys",
         "quick-error",
         "rustfft",
-        "strength_reduce",
-        "winapi"
+        "strength_reduce"
       ]
     },
     {
@@ -3322,11 +3316,8 @@
         "io_tee",
         "objc2",
         "objc2-core-foundation",
-        "objc2-core-wlan",
         "objc2-encode",
-        "objc2-foundation",
         "objc2-security",
-        "objc2-security-foundation",
         "objc2-system-configuration",
         "rusty-chromaprint"
       ]
@@ -3359,6 +3350,19 @@
         "dyn-clone",
         "intl_pluralrules",
         "itoa",
+        "jxl-bitstream",
+        "jxl-coding",
+        "jxl-color",
+        "jxl-frame",
+        "jxl-grid",
+        "jxl-image",
+        "jxl-jbr",
+        "jxl-modular",
+        "jxl-oxide",
+        "jxl-oxide-common",
+        "jxl-render",
+        "jxl-threadpool",
+        "jxl-vardct",
         "libc",
         "num_enum",
         "rustc-hash",
@@ -3573,9 +3577,7 @@
       "packages": [
         "dispatch2",
         "objc2-core-foundation",
-        "objc2-core-wlan",
         "objc2-security",
-        "objc2-security-foundation",
         "objc2-system-configuration"
       ]
     },
@@ -3779,9 +3781,7 @@
         "windows-result",
         "windows-strings",
         "windows-sys",
-        "windows-targets",
-        "windows-threading",
-        "windows_x86_64_msvc"
+        "windows-threading"
       ]
     },
     {
@@ -3849,12 +3849,6 @@
         "zstd",
         "zstd-safe",
         "zstd-sys"
-      ]
-    },
-    {
-      "file": "ce7bc3499fee93d5.txt",
-      "packages": [
-        "winapi"
       ]
     },
     {
@@ -4745,6 +4739,19 @@
     },
     {
       "name": "alloc-no-stdlib",
+      "version": "2.0.4",
+      "license": "BSD-3-Clause",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "c0c56f26d9c051ca.txt"
+      ]
+    },
+    {
+      "name": "alloc-no-stdlib",
       "version": "3.0.0",
       "license": "BSD-3-Clause",
       "origin": [
@@ -4755,6 +4762,20 @@
       "texts": [
         "c0c56f26d9c051ca.txt"
       ]
+    },
+    {
+      "name": "alloc-stdlib",
+      "version": "0.2.4",
+      "license": "BSD-3-Clause",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "upstream",
+      "texts": [
+        "c0c56f26d9c051ca.txt"
+      ],
+      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/dropbox/rust-alloc-no-stdlib/tree/ae42d22078b98549e987d2f03d12df7b984fde47。alloc-stdlib lives in a subdirectory of the alloc-no-stdlib repo and its crate ships no LICENSE; the repo-root LICENSE at the commit in .cargo_vcs_info.json covers both crates"
     },
     {
       "name": "alloc-stdlib",
@@ -4794,32 +4815,6 @@
       "texts": [
         "a8ad31b1c3f40dca.txt",
         "6ced8d1b9d96dae2.txt"
-      ]
-    },
-    {
-      "name": "android_system_properties",
-      "version": "0.1.6",
-      "license": "MIT OR Apache-2.0",
-      "origin": [
-        "fushi_p2p"
-      ],
-      "textSource": "package",
-      "texts": [
-        "216486f29671a426.txt",
-        "80f275e90d799911.txt"
-      ]
-    },
-    {
-      "name": "android_system_properties",
-      "version": "0.1.7",
-      "license": "MIT OR Apache-2.0",
-      "origin": [
-        "fushi_compute"
-      ],
-      "textSource": "package",
-      "texts": [
-        "216486f29671a426.txt",
-        "80f275e90d799911.txt"
       ]
     },
     {
@@ -5471,6 +5466,19 @@
     },
     {
       "name": "brotli-decompressor",
+      "version": "5.0.3",
+      "license": "BSD-3-Clause/MIT",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "c0c56f26d9c051ca.txt"
+      ]
+    },
+    {
+      "name": "brotli-decompressor",
       "version": "6.1.0",
       "license": "BSD-3-Clause/MIT",
       "origin": [
@@ -6038,7 +6046,6 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
-        "fushi_compute",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -8720,9 +8727,7 @@
       "version": "0.1.65",
       "license": "MIT OR Apache-2.0",
       "origin": [
-        "fushi_anki_sync",
-        "fushi_compute",
-        "fushi_p2p"
+        "fushi_anki_sync"
       ],
       "textSource": "package",
       "texts": [
@@ -9357,6 +9362,188 @@
       "texts": [
         "edfef5a78ec8eba2.txt",
         "0ecd43cdff2dc2be.txt"
+      ]
+    },
+    {
+      "name": "jxl-bitstream",
+      "version": "1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-coding",
+      "version": "1.0.1",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-color",
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-frame",
+      "version": "0.13.3",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-grid",
+      "version": "0.6.2",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-image",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-jbr",
+      "version": "0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-modular",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-oxide",
+      "version": "0.12.6",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-oxide-common",
+      "version": "1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-render",
+      "version": "0.12.4",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-threadpool",
+      "version": "1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "jxl-vardct",
+      "version": "0.11.1",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
       ]
     },
     {
@@ -11957,22 +12144,6 @@
       "note": "crate 包内没有许可文件；原文取自上游 https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b。Upstream LICENSE.md only names the licenses and carries no license body or copyright line; it also notes the crates are derived from Apple SDKs。附 Zlib OR Apache-2.0 OR MIT 的 SPDX 标准正文；crate 作者："
     },
     {
-      "name": "objc2-core-wlan",
-      "version": "0.3.2",
-      "license": "Zlib OR Apache-2.0 OR MIT",
-      "origin": [
-        "fushi_p2p"
-      ],
-      "textSource": "upstream+spdx",
-      "texts": [
-        "7f976f7e9cb2d87d.txt",
-        "bfb1112d49db5b1d.txt",
-        "074e6e32c86a4c0e.txt",
-        "b05785f9f18e6716.txt"
-      ],
-      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b。Upstream LICENSE.md only names the licenses and carries no license body or copyright line; it also notes the crates are derived from Apple SDKs。附 Zlib OR Apache-2.0 OR MIT 的 SPDX 标准正文；crate 作者："
-    },
-    {
       "name": "objc2-encode",
       "version": "4.1.0",
       "license": "MIT",
@@ -11988,41 +12159,11 @@
       "note": "crate 包内没有许可文件；原文取自上游 https://github.com/madsmtm/objc2/tree/8d214f5477365ffcbcbb7de058c86ed9a518efb7。Upstream LICENSE.md only names the licenses and carries no license body or copyright line; it also notes the crates are derived from Apple SDKs。附 MIT 的 SPDX 标准正文；crate 作者：Mads Marquart <mads@marquart.dk>"
     },
     {
-      "name": "objc2-foundation",
-      "version": "0.3.2",
-      "license": "MIT",
-      "origin": [
-        "fushi_p2p"
-      ],
-      "textSource": "upstream+spdx",
-      "texts": [
-        "7f976f7e9cb2d87d.txt",
-        "b05785f9f18e6716.txt"
-      ],
-      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b。Upstream LICENSE.md only names the licenses and carries no license body or copyright line; it also notes the crates are derived from Apple SDKs。附 MIT 的 SPDX 标准正文；crate 作者："
-    },
-    {
       "name": "objc2-security",
       "version": "0.3.2",
       "license": "Zlib OR Apache-2.0 OR MIT",
       "origin": [
         "fushi_ios_umbrella",
-        "fushi_p2p"
-      ],
-      "textSource": "upstream+spdx",
-      "texts": [
-        "7f976f7e9cb2d87d.txt",
-        "bfb1112d49db5b1d.txt",
-        "074e6e32c86a4c0e.txt",
-        "b05785f9f18e6716.txt"
-      ],
-      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b。Upstream LICENSE.md only names the licenses and carries no license body or copyright line; it also notes the crates are derived from Apple SDKs。附 Zlib OR Apache-2.0 OR MIT 的 SPDX 标准正文；crate 作者："
-    },
-    {
-      "name": "objc2-security-foundation",
-      "version": "0.3.2",
-      "license": "Zlib OR Apache-2.0 OR MIT",
-      "origin": [
         "fushi_p2p"
       ],
       "textSource": "upstream+spdx",
@@ -14165,8 +14306,7 @@
       "version": "0.1.29",
       "license": "MIT",
       "origin": [
-        "fushi_anki_sync",
-        "fushi_p2p"
+        "fushi_anki_sync"
       ],
       "textSource": "package",
       "texts": [
@@ -16406,19 +16546,6 @@
       ]
     },
     {
-      "name": "winapi",
-      "version": "0.3.9",
-      "license": "MIT/Apache-2.0",
-      "origin": [
-        "fushi_p2p"
-      ],
-      "textSource": "package",
-      "texts": [
-        "a8ad31b1c3f40dca.txt",
-        "ce7bc3499fee93d5.txt"
-      ]
-    },
-    {
       "name": "winapi-util",
       "version": "0.1.11",
       "license": "Unlicense OR MIT",
@@ -16522,8 +16649,6 @@
       "version": "0.62.2",
       "license": "MIT OR Apache-2.0",
       "origin": [
-        "fushi_anki_sync",
-        "fushi_compute",
         "fushi_p2p",
         "fushi_shell_thumbs"
       ],
@@ -16650,8 +16775,6 @@
       "version": "0.4.1",
       "license": "MIT OR Apache-2.0",
       "origin": [
-        "fushi_anki_sync",
-        "fushi_compute",
         "fushi_p2p",
         "fushi_shell_thumbs"
       ],
@@ -16679,23 +16802,8 @@
       "version": "0.5.1",
       "license": "MIT OR Apache-2.0",
       "origin": [
-        "fushi_anki_sync",
-        "fushi_compute",
         "fushi_p2p",
         "fushi_shell_thumbs"
-      ],
-      "textSource": "package",
-      "texts": [
-        "cb3b46a575dd9b39.txt",
-        "3d4ada4e04d153d7.txt"
-      ]
-    },
-    {
-      "name": "windows-sys",
-      "version": "0.45.0",
-      "license": "MIT OR Apache-2.0",
-      "origin": [
-        "fushi_p2p"
       ],
       "textSource": "package",
       "texts": [
@@ -16712,19 +16820,6 @@
         "fushi_compute",
         "fushi_fsrs",
         "fushi_music",
-        "fushi_p2p"
-      ],
-      "textSource": "package",
-      "texts": [
-        "cb3b46a575dd9b39.txt",
-        "3d4ada4e04d153d7.txt"
-      ]
-    },
-    {
-      "name": "windows-targets",
-      "version": "0.42.2",
-      "license": "MIT OR Apache-2.0",
-      "origin": [
         "fushi_p2p"
       ],
       "textSource": "package",
@@ -16753,19 +16848,6 @@
       "origin": [
         "fushi_p2p",
         "fushi_shell_thumbs"
-      ],
-      "textSource": "package",
-      "texts": [
-        "cb3b46a575dd9b39.txt",
-        "3d4ada4e04d153d7.txt"
-      ]
-    },
-    {
-      "name": "windows_x86_64_msvc",
-      "version": "0.42.2",
-      "license": "MIT OR Apache-2.0",
-      "origin": [
-        "fushi_p2p"
       ],
       "textSource": "package",
       "texts": [

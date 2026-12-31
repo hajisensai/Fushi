@@ -127,15 +127,18 @@ List<ImageProvider> videoEpisodeThumbCandidates({
   required ImageProvider? cover,
   required bool? coverIsUserChosen,
   required ImageProvider? still,
+  ImageProvider? remoteStill,
 }) {
-  if (coverIsUserChosen == null && cover != null && still != null) {
+  if (coverIsUserChosen == null &&
+      cover != null &&
+      (still != null || remoteStill != null)) {
     return const <ImageProvider>[kPendingCoverImage];
   }
   return <ImageProvider>[
     for (final ImageProvider? image
         in (coverIsUserChosen ?? false)
-            ? <ImageProvider?>[cover, still]
-            : <ImageProvider?>[still, cover])
+            ? <ImageProvider?>[cover, still, remoteStill]
+            : <ImageProvider?>[still, remoteStill, cover])
       ?image,
   ];
 }
@@ -151,12 +154,14 @@ List<ImageProvider> videoPanelEpisodeThumbCandidates({
   required ImageProvider? cover,
   required bool? coverIsUserChosen,
   required ImageProvider? still,
+  ImageProvider? remoteStill,
   required ImageProvider? seriesFallback,
 }) => <ImageProvider>[
   ...videoEpisodeThumbCandidates(
     cover: cover,
     coverIsUserChosen: coverIsUserChosen,
     still: still,
+    remoteStill: remoteStill,
   ),
   ?seriesFallback,
 ];

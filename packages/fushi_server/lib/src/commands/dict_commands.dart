@@ -17,12 +17,15 @@ import 'package:archive/archive_io.dart';
 import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/storage/directory_move.dart'
+    show moveDirectoryMerging;
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_cli/cli_output.dart';
-import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -109,19 +112,31 @@ Future<DictImportOutcome> importDictionaryArchive({
       replaced = previous != null;
       final Directory inner = Directory(p.join(staging.path, name));
       final Directory source = inner.existsSync() ? inner : staging;
-      final Directory target = Directory(p.join(resourceRoot.path, name));
       await resourceRoot.create(recursive: true);
-      await deleteDictionaryDirectory(target, reloadEngine: () {});
-      await _moveDirectory(source, target);
-      language = await _writeImportedMetadata(
-        db: db,
-        rows: rows,
-        previous: previous,
+      final DictionaryEdition? replacedEdition = previous == null
+          ? null
+          : await DictionaryEdition.readInstalled(previous, resourceRoot);
+      await DictionaryInstall.run(
+        root: resourceRoot,
         name: name,
-        type: type,
-        result: result,
-        target: target,
-        archive: archive,
+        previous: previous?.name,
+        publish: (Directory target) => moveDirectoryMerging(source, target),
+        commit: (String stamp, void Function() committed) async {
+          language = await _writeImportedMetadata(
+            db: db,
+            rows: rows,
+            previous: previous,
+            replacedEdition: replacedEdition,
+            stamp: stamp,
+            name: name,
+            type: type,
+            result: result,
+            target: Directory(p.join(resourceRoot.path, name)),
+            archive: archive,
+          );
+          committed();
+        },
+        flushCommits: db.flushCommitsToDisk,
       );
     }
 
@@ -149,6 +164,8 @@ Future<String?> _writeImportedMetadata({
   required FushiDatabase db,
   required List<DictionaryMetaRow> rows,
   required DictionaryMetaRow? previous,
+  required DictionaryEdition? replacedEdition,
+  required String stamp,
   required String name,
   required String type,
   required FushiImportResult result,
@@ -167,6 +184,22 @@ Future<String?> _writeImportedMetadata({
     importedDir: target,
     archive: archive,
   );
+  final Map<String, String> metadata = <String, String>{
+    // 来源与内容语言（revision / sourceLanguage / …），见该函数注释。
+    ...source,
+    if (result.kanjiCount > 0) kDictHasKanjiKey: 'true',
+    // 混合词典汉字部分的开关 / 位置是用户设置，同名重导继承（与 app 同口径）。
+    if (result.kanjiCount > 0 && previous != null)
+      ...kanjiPartSettingsIn(_decodeMetadata(previous.metadataJson)),
+    // 导入时原生侧已数过 term / kanji 记录，等于类型探测刚做完（与 app 同一标记）。
+    'typeProbe': '1',
+    kDictContentDigestKey: ?await dictionaryArchiveDigest(archive),
+    DictionaryInstall.stampKey: stamp,
+  };
+  final String? lineage = DictionaryEdition.fromMetadata(
+    name,
+    jsonEncode(metadata),
+  ).replacing(<DictionaryEdition>[?replacedEdition]).supersedesMetadata;
   await db.upsertDictionaryMeta(
     DictionaryMetadataCompanion.insert(
       name: name,
@@ -174,16 +207,7 @@ Future<String?> _writeImportedMetadata({
       order: order,
       type: Value<String>(type),
       metadataJson: Value<String>(
-        jsonEncode(<String, String>{
-          // 来源与内容语言（revision / sourceLanguage / …），见该函数注释。
-          ...source,
-          if (result.kanjiCount > 0) kDictHasKanjiKey: 'true',
-          // 混合词典汉字部分的开关 / 位置是用户设置，同名重导继承（与 app 同口径）。
-          if (result.kanjiCount > 0 && previous != null)
-            ...kanjiPartSettingsIn(_decodeMetadata(previous.metadataJson)),
-          // 导入时原生侧已数过 term / kanji 记录，等于类型探测刚做完（与 app 同一标记）。
-          'typeProbe': '1',
-        }),
+        jsonEncode(<String, String>{...metadata, kDictSupersedesKey: ?lineage}),
       ),
       hiddenLanguagesJson: Value<String>(previous?.hiddenLanguagesJson ?? '[]'),
       collapsedLanguagesJson: Value<String>(
@@ -307,26 +331,6 @@ String sanitizeDictionaryTitle(String raw) {
     );
   }
   return cleaned;
-}
-
-Future<void> _moveDirectory(Directory from, Directory to) async {
-  try {
-    await from.rename(to.path);
-  } on FileSystemException {
-    // 跨文件系统（临时目录在 tmpfs）改名失败：逐文件复制。
-    await for (final FileSystemEntity e in listTree(
-      from.path,
-      followLinks: true,
-    )) {
-      final String rel = p.relative(e.path, from: from.path);
-      if (e is Directory) {
-        await Directory(p.join(to.path, rel)).create(recursive: true);
-      } else if (e is File) {
-        await File(p.join(to.path, rel)).parent.create(recursive: true);
-        await e.copy(p.join(to.path, rel));
-      }
-    }
-  }
 }
 
 /// 一条词典的列表行（`dict ls --json` 的形状）。

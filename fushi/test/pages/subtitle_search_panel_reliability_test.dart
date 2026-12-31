@@ -722,6 +722,7 @@ void main() {
             orderUpdatedAt: 0,
           ),
           members: const <VideoBookRow>[],
+          directorySeasons: const <String, int>{},
         );
         await openWorkbench(tester, (VideoSubtitleCandidate c) {
           if (c.episode != 3) {

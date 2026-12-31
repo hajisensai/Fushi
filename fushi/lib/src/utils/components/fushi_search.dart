@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +20,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -317,7 +321,7 @@ class _FushiSearchBarState extends State<FushiSearchBar>
     if (widget.leading != null) return widget.leading;
     final VoidCallback? onBack = widget.onBack;
     if (onBack == null) return null;
-    final bool large = widget.size == FushiSearchFieldSize.large;
+    final bool large = widget.size.standalone;
     return FushiIconButton(
       icon: FushiIcons.back,
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
@@ -1104,96 +1108,219 @@ class _FushiSearchAnchorState extends State<FushiSearchAnchor> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = usesAppleContentLayer(context);
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme cs = theme.colorScheme;
-    final bool large = !apple && widget.size == FushiSearchFieldSize.large;
-    // Fushi 设计的工具条控件都是 40 高（与 [FushiTextFieldControl] 的搜索框同口径）。
-    final double height = apple
-        ? (isGlassDesign(context) ? 36 : 40)
-        : (large ? kFushiSearchFieldLargeHeight : kFushiSearchFieldHeight);
-    final double iconSize = large
-        ? kFushiSearchFieldLargeIconSize
-        : kFushiSearchFieldIconSize;
-    final Color fill = apple
-        ? appleColorsOf(context).tertiaryFill
-        : cs.surfaceContainerHigh;
-    final Color hintColor = apple
-        ? appleColorsOf(context).secondaryLabel
-        : cs.onSurfaceVariant;
-    final TextStyle base =
-        (large ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium) ??
-        const TextStyle();
-    final bool hasQuery = widget.query.isNotEmpty;
-    final Widget? avatar = widget.avatar;
-    final Widget content = Row(
-      children: <Widget>[
-        SizedBox(width: large ? 16 : 12),
-        FushiIcon(FushiIcons.search, size: iconSize, color: hintColor),
-        SizedBox(width: large ? 12 : 8),
-        Expanded(
-          child: Text(
-            hasQuery ? widget.query : widget.hintText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: base.copyWith(
-              color: hasQuery ? cs.onSurface : hintColor,
-              height: 1.25,
-              leadingDistribution: TextLeadingDistribution.even,
-            ),
-          ),
-        ),
-        ...widget.trailing,
-        if (avatar != null)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(start: 4),
-            child: SizedBox.square(
-              dimension: 32,
-              child: ClipOval(child: avatar),
-            ),
-          ),
-        SizedBox(width: large ? 8 : 4),
-      ],
-    );
-    if (apple) {
-      // iOS 搜索框（UISearchTextField）：圆角 10 的 tertiaryFill 实色框；按下
-      // 叠一层高亮（[FushiPlainButton] 的有底形态），不缩放、无水波纹。
-      // 展开期间同样藏起：搜索视图在原位淡入。
-      return Opacity(
-        opacity: _open ? 0 : 1,
-        child: FushiPlainButton(
-          focusNode: _focusNode,
-          onPressed: _openView,
-          fill: fill,
-          borderRadius: const BorderRadius.all(Radius.circular(10)),
-          semanticLabel: widget.hintText,
-          child: SizedBox(height: height, child: content),
-        ),
-      );
-    }
-    // 展开期间把胶囊藏起来：容器变换的表面从这里「长」出去，原位留空。
+    // 展开期间把胶囊藏起来：容器变换的表面从这里「长」出去（Apple 在原位淡入），
+    // 原位留空。
     return Opacity(
       opacity: _open ? 0 : 1,
-      child: FushiPressScale(
-        child: Material(
-          color: fill,
+      child: FushiSearchEntryButton(
+        hintText: widget.hintText,
+        query: widget.query,
+        onPressed: _openView,
+        focusNode: _focusNode,
+        size: widget.size,
+        trailing: widget.trailing,
+        avatar: widget.avatar,
+      ),
+    );
+  }
+}
+
+/// 长得像搜索栏的按钮：放大镜 + 占位（或当前查询）+ 尾部动作，点按 / 回车去真正
+/// 能输入的地方（[FushiSearchAnchor] 的搜索视图、音乐的二级搜索页）。自己不接输入。
+///
+/// - [FushiSearchFieldSize.page]（浏览页 / 在线区的页内搜索框）：Fushi 与墨水屏是
+///   高 48、圆角 14 的描边框，Apple 是大标题下的独立搜索胶囊；
+/// - 其余档：墨水屏是 M3E 全圆角胶囊，Fushi / Apple 是圆角 10 的实色框。
+class FushiSearchEntryButton extends StatelessWidget {
+  const FushiSearchEntryButton({
+    required this.hintText,
+    required this.onPressed,
+    super.key,
+    this.query = '',
+    this.focusNode,
+    this.size = FushiSearchFieldSize.large,
+    this.trailing = const <Widget>[],
+    this.avatar,
+  });
+
+  final String hintText;
+  final VoidCallback onPressed;
+
+  /// 当前查询；空 = 显示 [hintText]。
+  final String query;
+  final FocusNode? focusNode;
+  final FushiSearchFieldSize size;
+  final List<Widget> trailing;
+  final Widget? avatar;
+
+  /// 这一处的外观。与同档的 [FushiSearchField] 同尺寸同底色，两者并排或先后出现
+  /// 时看着是同一个搜索框。
+  _FushiSearchEntryLook _look(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool glass = isGlassDesign(context);
+    if (size.inPage) {
+      if (glass) {
+        final double macScale = fushiAppleMacScale(context);
+        final bool desktop = FushiAppleMetrics.of(context).desktop;
+        final double height = desktop
+            ? 28 * macScale
+            : kFushiAppleSearchBarHeight;
+        return (
+          height: height,
           shape: const StadiumBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            focusNode: _focusNode,
-            onTap: _openView,
-            hoverColor: cs.onSurface.withValues(
-              alpha: kFushiFieldHoverStateOpacity,
+          fill: appleColorsOf(context).tertiaryFill,
+          hint: appleColorsOf(context).secondaryLabel,
+          icon: CupertinoIcons.search,
+          iconSize: desktop ? 14 * macScale : kFushiAppleSearchBarIconSize,
+          start: desktop ? 8 * macScale : kFushiAppleSearchBarHorizontalPadding,
+          gap: desktop ? 6 * macScale : kFushiAppleSearchBarIconGap,
+          end: 4,
+        );
+      }
+      final bool eink = isEinkTheme(context);
+      final ({double height, double radius}) geometry = size.md3Geometry;
+      return (
+        height: geometry.height,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(geometry.radius),
+          side: BorderSide(color: eink ? cs.onSurface : cs.outlineVariant),
+        ),
+        fill: eink ? cs.surface : FushiDesignTokens.of(context).surfaces.card,
+        hint: cs.onSurfaceVariant,
+        icon: FushiIcons.search,
+        iconSize: kFushiSearchFieldLargeIconSize,
+        start: 16,
+        gap: 12,
+        end: 8,
+      );
+    }
+    if (usesAppleContentLayer(context)) {
+      return (
+        // Fushi 设计的工具条控件都是 40 高（与 [FushiTextFieldControl] 的搜索框
+        // 同口径）。
+        height: glass ? 36 : 40,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+        ),
+        fill: appleColorsOf(context).tertiaryFill,
+        hint: appleColorsOf(context).secondaryLabel,
+        icon: FushiIcons.search,
+        iconSize: kFushiSearchFieldIconSize,
+        start: 12,
+        gap: 8,
+        end: 4,
+      );
+    }
+    final bool large = size == FushiSearchFieldSize.large;
+    return (
+      height: large ? kFushiSearchFieldLargeHeight : kFushiSearchFieldHeight,
+      shape: const StadiumBorder(),
+      fill: cs.surfaceContainerHigh,
+      hint: cs.onSurfaceVariant,
+      icon: FushiIcons.search,
+      iconSize: large
+          ? kFushiSearchFieldLargeIconSize
+          : kFushiSearchFieldIconSize,
+      start: large ? 16 : 12,
+      gap: large ? 12 : 8,
+      end: large ? 8 : 4,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    final _FushiSearchEntryLook look = _look(context);
+    final bool roomy =
+        size.inPage ||
+        (size == FushiSearchFieldSize.large && !usesAppleContentLayer(context));
+    final bool hasQuery = query.isNotEmpty;
+    final TextStyle text =
+        ((roomy ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium) ??
+                const TextStyle())
+            .copyWith(
+              color: hasQuery ? cs.onSurface : look.hint,
+              height: 1.25,
+              leadingDistribution: TextLeadingDistribution.even,
+            );
+    final Widget? avatar = this.avatar;
+    final Widget content = SizedBox(
+      // 大字号下跟着字高长，不裁字（与 [FushiSearchField] 同一算法）。
+      height: math.max(look.height, textLineHeight(context, text) + 12),
+      child: Row(
+        children: <Widget>[
+          SizedBox(width: look.start),
+          FushiIcon(look.icon, size: look.iconSize, color: look.hint),
+          SizedBox(width: look.gap),
+          Expanded(
+            child: Text(
+              hasQuery ? query : hintText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text,
             ),
-            focusColor: cs.onSurface.withValues(alpha: 0.10),
-            child: Semantics(
-              button: true,
-              label: widget.hintText,
-              child: SizedBox(height: height, child: content),
+          ),
+          ...trailing,
+          if (avatar != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 4),
+              child: SizedBox.square(
+                dimension: 32,
+                child: ClipOval(child: avatar),
+              ),
             ),
+          SizedBox(width: look.end),
+        ],
+      ),
+    );
+    if (isGlassDesign(context) ||
+        (!size.inPage && usesAppleContentLayer(context))) {
+      // iOS 搜索框（UISearchTextField）：tertiaryFill 实色框；按下叠一层高亮
+      // （[FushiPlainButton] 的有底形态），不缩放、无水波纹。
+      return FushiPlainButton(
+        focusNode: focusNode,
+        onPressed: onPressed,
+        fill: look.fill,
+        borderRadius: size.inPage
+            ? BorderRadius.circular(look.height)
+            : const BorderRadius.all(Radius.circular(10)),
+        semanticLabel: hintText,
+        child: content,
+      );
+    }
+    return FushiPressScale(
+      child: Material(
+        color: look.fill,
+        shape: look.shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusNode: focusNode,
+          onTap: onPressed,
+          hoverColor: cs.onSurface.withValues(
+            alpha: kFushiFieldHoverStateOpacity,
+          ),
+          focusColor: cs.onSurface.withValues(alpha: 0.10),
+          child: Semantics(
+            button: true,
+            label: hintText,
+            excludeSemantics: trailing.isEmpty && avatar == null,
+            child: content,
           ),
         ),
       ),
     );
   }
 }
+
+typedef _FushiSearchEntryLook = ({
+  double height,
+  ShapeBorder shape,
+  Color fill,
+  Color hint,
+  IconData icon,
+  double iconSize,
+  double start,
+  double gap,
+  double end,
+});

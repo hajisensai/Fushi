@@ -32,10 +32,13 @@ abstract class RemoteBookClient implements RemoteLibrarySource {
 
   Future<List<RemoteBookInfo>> listRemoteBooks();
 
+  /// 把书包下载到 [destination]。[cancelSignal] 完成 = 用户取消：传输能中途断的来源
+  /// （互联）立即停下并抛 `RemoteDownloadCancelled`；云盘传输断不了，传完才认。
   Future<void> getRemoteBook(
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   });
 
   /// 读 host 端记录的书 [bookKey] 阅读进度（TODO-767 跨设备同步）。

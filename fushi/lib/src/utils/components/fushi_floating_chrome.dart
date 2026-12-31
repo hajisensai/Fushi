@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
     show FushiDesktopTitleBar;
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
+import 'package:fushi/src/utils/components/fushi_tier_tabs.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_header_search.dart'
@@ -23,7 +24,10 @@ import 'package:fushi/src/utils/components/fushi_header_search.dart'
         FushiHeaderSearchController,
         fushiVisibleHeaderSearch;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiHeaderCrampScope, FushiShellHeaderActions;
+    show
+        FushiHeaderCrampScope,
+        FushiShellHeaderActions,
+        fushiMastheadMinActionsExtent;
 import 'package:fushi/src/utils/components/fushi_toolbar.dart'
     show FushiToolbar;
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
@@ -1822,9 +1826,22 @@ class FushiFloatingChromeBar extends StatefulWidget {
     this.leading,
     this.trailing,
     this.secondary,
+    this.secondaryInline = false,
     this.titleWrapper,
+    this.tier,
     super.key,
   });
+
+  /// 右上角的页签分段（「浏览」的 发现 / 在线源 / 下载）。给了它，[tabs] 就是这一页
+  /// 的**并列标题**（同字号大字、无「/」，见 [FushiMastheadSwitchHeadline.peers]），
+  /// 外壳页名不再画。
+  ///
+  /// - 放得下：标题在左，分段 + 动作组在右，同一行；
+  /// - 手机 / 放不下：第一行 分段（左）+ 动作组（右），标题换到第二行整行宽。
+  ///
+  /// Fushi 与墨水屏都按这个版式画（墨水屏不随滚动收缩）；Apple 设计系统的一级在
+  /// 大标题菜单 / 侧栏里，不传它。
+  final FushiTierTabs<Object>? tier;
 
   final Widget tabs;
   final FushiShellActionsSlot slot;
@@ -1836,10 +1853,14 @@ class FushiFloatingChromeBar extends StatefulWidget {
   titleWrapper;
 
   /// 二级页签（库页壳当前组的 [LibrarySectionTabs]，不带外层页边 / 对齐）。
-  /// 只在页头大字顶栏里用：宽窗放得下时与页名同一行，否则排在大字行下方；
+  /// 只在页头大字顶栏里用：排在大字行下方（[secondaryInline] 时放得下就同一行）；
   /// 此时嵌套的 `FushiFloatingChromeOverlay(masthead: true)` 不再画自己那份。
   /// 不在页头大字顶栏里时忽略（二级行仍由嵌套 overlay 画）。
   final Widget? secondary;
+
+  /// 宽窗下 [secondary] 跟在一级切换后面排成一行（音乐「在线」的封面网格版式）；连同
+  /// 动作组的保底宽放不下时照旧排到大字行下方。Apple 导航栏与手机不生效。
+  final bool secondaryInline;
   final EdgeInsetsGeometry? padding;
 
   /// 页签胶囊左边的前导（独立 push 进来的页面的返回键，一枚圆胶囊）；与
@@ -1875,8 +1896,122 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
   @override
   Widget build(BuildContext context) =>
       fushiMastheadRoleOf(context) == FushiMastheadRole.primary
-      ? _buildMasthead(context)
-      : FushiCapsuleScale(child: _buildChrome(context));
+      ? _withTierLayout(context, _buildMasthead)
+      : FushiCapsuleScale(
+          child: widget.tier == null
+              ? _buildChrome(context)
+              : _withTierLayout(context, _buildFlatTier),
+        );
+
+  /// [FushiFloatingChromeBar.tier] 的摆法：按可用宽判标题与分段同一行还是各占一行。
+  /// 没有 tier 时原样画、不多一层布局。
+  Widget _withTierLayout(
+    BuildContext context,
+    Widget Function(BuildContext context, _TierLayout? tier) build,
+  ) {
+    final FushiTierTabs<Object>? tier = widget.tier;
+    if (tier == null) return build(context, null);
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    final EdgeInsets padding =
+        (widget.padding ?? EdgeInsets.symmetric(horizontal: page)).resolve(
+          Directionality.of(context),
+        );
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double lead = widget.leading == null
+            ? 0
+            : kFushiMastheadActionExtent + FushiMastheadGeometry.leadingGap;
+        final double room = math.max(
+          0,
+          constraints.maxWidth - padding.horizontal - lead,
+        );
+        final double natural = tier.naturalWidth(context);
+        final double? title = _tabsNaturalWidth;
+        // 标题自然宽还没上报（首帧）先按 0 计：宽窗首帧就是一行。
+        final bool stacked =
+            fushiMastheadCompact(context) ||
+            (title ?? 0) +
+                    _kMastheadMiddleGap +
+                    natural +
+                    _kTierActionsGap +
+                    2 * kFushiMastheadActionExtent >
+                room;
+        return build(
+          context,
+          _TierLayout(
+            stacked: stacked,
+            tier: tier,
+            // 动作组再挤也留一格「⋯」，其余先给分段；还不够时分段整枚缩小。
+            maxTierExtent: math.max(
+              0,
+              room - _kTierActionsGap - kFushiMastheadActionExtent,
+            ),
+            tierExtent: natural,
+          ),
+        );
+      },
+    );
+  }
+
+  /// 墨水屏：标题 / 分段 / 动作平铺，不套胶囊、不随滚动收缩。
+  Widget _buildFlatTier(BuildContext context, _TierLayout? layout) {
+    final _TierLayout tier = layout!;
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    final Widget? leading = widget.leading;
+    final Widget title = FushiHeaderCrampScope(
+      reportTitleNaturalWidth: _onTabsWidthReported,
+      child: FushiMastheadSwitchHeadline(
+        headline: true,
+        peers: true,
+        child: widget.tabs,
+      ),
+    );
+    final Widget controls = tier.row(
+      FushiFloatingActionsPill(slot: widget.slot),
+    );
+    final Widget top = Row(
+      children: <Widget>[
+        if (leading != null) ...<Widget>[
+          leading,
+          const SizedBox(width: FushiMastheadGeometry.leadingGap),
+        ],
+        if (tier.stacked)
+          Expanded(child: controls)
+        else ...<Widget>[
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: title,
+            ),
+          ),
+          controls,
+        ],
+      ],
+    );
+    return Padding(
+      padding:
+          widget.padding ??
+          EdgeInsets.fromLTRB(page, page / 2, page, kFushiFloatingChromeGap),
+      child: _withExpandableSearch(
+        context,
+        FocusTraversalGroup(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              top,
+              if (tier.stacked)
+                Padding(
+                  padding: const EdgeInsets.only(top: kFushiFloatingChromeGap),
+                  child: title,
+                ),
+            ],
+          ),
+        ),
+        kFushiMastheadActionExtent,
+      ),
+    );
+  }
 
   /// 所在库页工具区（随滚动收缩、画页头底板的宿主）；不在库页工具区里（音乐
   /// 页的页头）为 null：不收缩、不画底板。
@@ -1899,7 +2034,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
   /// 摆放由 [_MastheadLayout] 一个渲染对象做：七个子节点恒定（没有的段是
   /// 空盒），宽窄窗 / 有没有二级页签都不改元素树。版面高度恒为展开态，随滚动
   /// 收缩只在绘制层（[FushiMastheadGeometry]）。
-  Widget _buildMasthead(BuildContext context) {
+  Widget _buildMasthead(BuildContext context, _TierLayout? tier) {
     final _FushiMastheadHost? host = context
         .dependOnInheritedWidgetOfExactType<_FushiMastheadHost>();
     _host = host;
@@ -1919,7 +2054,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
     // （2026-12-15 用户「横屏要和窄屏一样」）：一级切换顶上来当这一行的标题。
     // 有没有切换看它上报的自然宽（[_onTabsWidthReported]）。
     final bool switchHeadline =
-        !apple && !soloTabs && (_tabsNaturalWidth ?? 0) > 0;
+        !apple && !soloTabs && (tier != null || (_tabsNaturalWidth ?? 0) > 0);
     final String? title =
         shellTitle != null && shellTitle.isNotEmpty && !switchHeadline
         ? shellTitle
@@ -1927,6 +2062,8 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
     final double page = FushiDesignTokens.of(context).spacing.page;
     final TextStyle titleStyle = apple
         ? fushiAppleNavTitleStyle(context, compact: compact)
+        : tier != null
+        ? fushiMastheadPeersStyle(context)
         : switchHeadline
         ? fushiMastheadHeadlineStyle(context)
         : fushiMastheadTitleStyle(context, compact: compact);
@@ -2027,9 +2164,20 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       compact: compact,
                       // 搜索栏展开时动作槽里是输入框，窄窗下不能像按钮组那样
                       // 收成一格「⋯」——它优先拿宽，一级切换与徽标让位。
-                      minActionsExtent: expanded && search != null
-                          ? _kMastheadSearchExtent
-                          : kFushiMastheadActionExtent,
+                      minActionsExtent:
+                          (expanded && search != null
+                              ? _kMastheadSearchExtent
+                              : fushiMastheadMinActionsExtent(
+                                  context,
+                                  widget.slot.actions,
+                                  trailingExtent: absorbPrimary
+                                      ? FushiPageTitleMetrics.of(
+                                          context,
+                                        ).primaryExtent
+                                      : 0,
+                                )) +
+                          (tier?.reservedExtent ?? 0),
+                      forceStacked: tier?.stacked ?? false,
                       textDirection: Directionality.of(context),
                       titleBaseline: titleBaseline,
                       titleInkCenter: titleLine.inkCenter,
@@ -2040,6 +2188,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       motionEnabled: fushiMotionEnabled(context),
                       onGeometry: host == null ? null : _onMastheadGeometry,
                       apple: apple,
+                      secondaryInline: widget.secondaryInline,
                       children: <Widget>[
                         leading ?? const SizedBox.shrink(),
                         if (title != null)
@@ -2070,10 +2219,11 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                           reportTitleNaturalWidth: _onTabsWidthReported,
                           child: FushiMastheadSwitchHeadline(
                             headline: switchHeadline,
+                            peers: tier != null,
                             child: widget.tabs,
                           ),
                         ),
-                        actions,
+                        tier?.row(actions) ?? actions,
                         if (trailing != null && !absorbPrimary)
                           KeyedSubtree(
                             key: const ValueKey<String>(
@@ -2276,6 +2426,43 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
   }
 }
 
+/// 页签分段与动作组之间的间距。
+const double _kTierActionsGap = 12;
+
+/// [FushiFloatingChromeBar.tier] 这一次的摆法。
+class _TierLayout {
+  const _TierLayout({
+    required this.stacked,
+    required this.tier,
+    required this.tierExtent,
+    required this.maxTierExtent,
+  });
+
+  /// 标题另起一行，分段 + 动作组铺满第一行。
+  final bool stacked;
+  final Widget tier;
+  final double tierExtent;
+  final double maxTierExtent;
+
+  /// 动作槽里除动作组之外要留给分段的宽。
+  double get reservedExtent =>
+      math.min(tierExtent, maxTierExtent) + _kTierActionsGap;
+
+  /// 分段 + 动作组。两种摆法同一棵树，窗口缩放时不重挂。
+  Widget row(Widget actions) => Row(
+    mainAxisSize: stacked ? MainAxisSize.max : MainAxisSize.min,
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: <Widget>[
+      ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxTierExtent),
+        child: tier,
+      ),
+      const SizedBox(width: _kTierActionsGap),
+      Flexible(child: actions),
+    ],
+  );
+}
+
 /// 页头大字的摆放（设计稿 `.cap-B`）。子节点恒为七个，顺序固定：
 /// 前导（返回键）/ 页名 / 徽标 / 一级切换 / 动作组 / 主按钮 / 二级页签；
 /// 没有的段由调用方给空盒。
@@ -2286,6 +2473,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
 /// 滚动时只重绘不重排。
 class _MastheadLayout extends MultiChildRenderObjectWidget {
   const _MastheadLayout({
+    this.forceStacked = false,
     required this.compact,
     required this.minActionsExtent,
     required this.textDirection,
@@ -2298,13 +2486,20 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
     required this.motionEnabled,
     required this.onGeometry,
     this.apple = false,
+    this.secondaryInline = false,
     required super.children,
   }) : assert(children.length == _kMastheadSlots);
 
   final bool compact;
 
+  /// 主标题恒单独一行，不看放不放得下（[FushiFloatingChromeBar.tier] 的两行版式）。
+  final bool forceStacked;
+
   /// Apple（Cupertino）导航栏形态（见 [FushiMastheadGeometry.apple]）。
   final bool apple;
+
+  /// 见 [FushiFloatingChromeBar.secondaryInline]。
+  final bool secondaryInline;
 
   /// 第一行挤的时候动作槽至少要留的宽（有这么多就给这么多）。
   final double minActionsExtent;
@@ -2327,6 +2522,7 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
   @override
   _RenderMastheadLayout createRenderObject(BuildContext context) =>
       _RenderMastheadLayout(
+        forceStacked: forceStacked,
         compact: compact,
         minActionsExtent: minActionsExtent,
         textDirection: textDirection,
@@ -2339,6 +2535,7 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
         motionEnabled: motionEnabled,
         onGeometry: onGeometry,
         apple: apple,
+        secondaryInline: secondaryInline,
       );
 
   @override
@@ -2347,6 +2544,7 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
     _RenderMastheadLayout renderObject,
   ) {
     renderObject
+      ..forceStacked = forceStacked
       ..compact = compact
       ..minActionsExtent = minActionsExtent
       ..textDirection = textDirection
@@ -2358,7 +2556,8 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
       ..scrollOffset = scrollOffset
       ..motionEnabled = motionEnabled
       ..onGeometry = onGeometry
-      ..apple = apple;
+      ..apple = apple
+      ..secondaryInline = secondaryInline;
   }
 }
 
@@ -2374,6 +2573,9 @@ const int _kSlotSecondary = 6;
 /// 页名组与右侧动作组之间至少留的空。
 const double _kMastheadMiddleGap = 20;
 
+/// 一级切换与同行的二级页签之间的空（比页名到一级切换宽，两级读得开）。
+const double _kMastheadInlineGap = 24;
+
 /// 页头里展开的搜索栏的宽（设计稿 `.tb .sr.open`）。
 const double _kMastheadSearchExtent = 320;
 
@@ -2384,6 +2586,7 @@ class _RenderMastheadLayout extends RenderBox
         ContainerRenderObjectMixin<RenderBox, _MastheadParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _MastheadParentData> {
   _RenderMastheadLayout({
+    required bool forceStacked,
     required bool compact,
     required double minActionsExtent,
     required TextDirection textDirection,
@@ -2396,7 +2599,10 @@ class _RenderMastheadLayout extends RenderBox
     required bool motionEnabled,
     required this.onGeometry,
     bool apple = false,
+    bool secondaryInline = false,
   }) : _apple = apple,
+       _secondaryInline = secondaryInline,
+       _forceStacked = forceStacked,
        _compact = compact,
        _minActionsExtent = minActionsExtent,
        _textDirection = textDirection,
@@ -2415,6 +2621,25 @@ class _RenderMastheadLayout extends RenderBox
   set apple(bool value) {
     if (value == _apple) return;
     _apple = value;
+    markNeedsLayout();
+  }
+
+  bool get secondaryInline => _secondaryInline;
+  bool _secondaryInline;
+  set secondaryInline(bool value) {
+    if (value == _secondaryInline) return;
+    _secondaryInline = value;
+    markNeedsLayout();
+  }
+
+  /// 本次版面二级页签排在了一级切换后面（要求同行且放得下）。
+  bool _inlined = false;
+
+  bool get forceStacked => _forceStacked;
+  bool _forceStacked;
+  set forceStacked(bool value) {
+    if (value == _forceStacked) return;
+    _forceStacked = value;
     markNeedsLayout();
   }
 
@@ -2615,6 +2840,7 @@ class _RenderMastheadLayout extends RenderBox
     ]) {
       c[slot].layout(loose, parentUsesSize: true);
     }
+    _inlined = false;
     if (_apple) {
       _layoutApple(c, w);
       return;
@@ -2653,14 +2879,21 @@ class _RenderMastheadLayout extends RenderBox
     // 主标题缩到下限（[FushiPageTitleMetrics.minTitleScale]）仍放不进「动作
     // 全收进⋯、徽标让掉」之后的原行：换到动作行下面单独一行（整行宽）。
     _stacked =
-        _compact &&
-        _headlineNatural > 0 &&
-        !FushiPageTitleMetrics.fitsInline(
-          natural: _headlineNatural,
-          room: rightRoom - middleGap - leadSpace - minActionsCap,
-        );
+        _forceStacked ||
+        (_compact &&
+            _headlineNatural > 0 &&
+            !FushiPageTitleMetrics.fitsInline(
+              natural: _headlineNatural,
+              room: rightRoom - middleGap - leadSpace - minActionsCap,
+            ));
     if (_stacked) {
-      _layoutStacked(c, w, rightRoom - middleGap - leadSpace, badgeSpace);
+      _layoutStacked(
+        c,
+        w,
+        // 动作行里有页签分段时它从前导之后起、铺满整行（左缘对齐页边）。
+        rightRoom - leadSpace - (_forceStacked ? 0 : middleGap),
+        badgeSpace,
+      );
       return;
     }
     final double withBadge =
@@ -2713,6 +2946,14 @@ class _RenderMastheadLayout extends RenderBox
       BoxConstraints(maxWidth: math.max(0.0, actionsMax)),
       parentUsesSize: true,
     );
+    // 动作组已按整段余宽排过（没被挤进「⋯」），剩下的空还放得下二级页签才并行。
+    final double secondaryW = c[_kSlotSecondary].size.width;
+    _inlined =
+        _secondaryInline &&
+        !_compact &&
+        secondaryW > 0 &&
+        c[_kSlotActions].size.width + _kMastheadInlineGap + secondaryW <=
+            actionsMax;
     _finishLayout(c, w);
   }
 
@@ -2847,6 +3088,7 @@ class _RenderMastheadLayout extends RenderBox
         actions: c[_kSlotActions].hasSize ? c[_kSlotActions].size : Size.zero,
         primary: c[_kSlotPrimary].size,
         secondary: c[_kSlotSecondary].size,
+        secondaryInline: _inlined,
         apple: _apple,
       );
 
@@ -2933,7 +3175,14 @@ class _RenderMastheadLayout extends RenderBox
       onCenter(g.actions, 1),
       1,
     );
-    place(_kSlotSecondary, 0, g.secondaryTopAt(p) + g.secondary.height, 1);
+    if (g.secondaryInline) {
+      if (g.switcher.width > 0) {
+        cursor += g.switcher.width * g.switchScaleAt(p) + _kMastheadInlineGap;
+      }
+      place(_kSlotSecondary, cursor, onCenter(g.secondary, 1), 1);
+    } else {
+      place(_kSlotSecondary, 0, g.secondaryTopAt(p) + g.secondary.height, 1);
+    }
     return out;
   }
 

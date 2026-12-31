@@ -15,5 +15,5 @@ Future<void> main(List<String> args) async {
   // 出站 TLS 认随包 Mozilla 根（BUG-5994）：精简容器没装 ca-certificates、Windows 本机存储
   // 缺根时，同步 / 刮削 / 模型下载照样能握手。
   ensureAppTlsTrust();
-  exitCode = await runFushiServerCli(args);
+  exitCode = await runFushiServerCli(args, ownsStdout: true);
 }

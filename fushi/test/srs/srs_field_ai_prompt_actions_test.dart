@@ -1,3 +1,4 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +49,7 @@ class _Store implements AiSrsFieldActionStore, AiSavedPromptStore {
 
 /// 截住发出去的消息（与 `srs_note_editing_markup_test.dart` 同一写法），回复可设。
 class _CapturingClient extends AiChatClient {
+  _CapturingClient() : super(feature: AiFeature.srsNoteField);
   final List<List<AiChatMessage>> sent = <List<AiChatMessage>>[];
   String reply = '{"value": "I go.", "explanation": "direct"}';
 

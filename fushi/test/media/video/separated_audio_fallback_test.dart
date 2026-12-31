@@ -3,6 +3,7 @@ import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// 反馈 s3sOy3sD1J：YouTube 分离流的 audio-only 外挂音轨被 googlevideo 403（YouTube
@@ -129,6 +130,7 @@ void main() {
   // 起播收尾 / 切档收尾都会处理在途期间记下的失败，处理走「回退 muxed 或提示」。
   group('页面接线（源码守卫）', () {
     final String src = readVideoFushiSource();
+    final DartSource video = DartSource.files(videoFushiPageFiles());
 
     test('_applyLoad 把音轨失败回调接到页面', () {
       expect(
@@ -155,11 +157,7 @@ void main() {
     });
 
     test('回退分支：有 muxed 换流重载（不再挂外挂音轨），没有则提示无声', () {
-      final int start = src.indexOf(
-        'Future<void> _recoverFromExternalAudioFailure() async {',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final String body = _methodBody(src, start);
+      final String body = video.bodyCode('_recoverFromExternalAudioFailure');
       expect(body, contains('controller.externalAudioTrackFailed'));
       expect(body, contains('t.video_audio_track_load_failed'));
       expect(body, contains('mediaUri: fallback,'));
@@ -183,29 +181,25 @@ void main() {
             '外挂音轨，同样要经令牌记账；回退那程在 guard.recover 内部 runLoad）',
       );
       // HLS 切档那一处：挂的确实是本条流的外挂音轨，且收尾按集序号作废。
-      final int hlsStart = src.indexOf(
-        'externalAudioTracks: seq.state.streamExternalAudioTracks,',
+      final hls = video.body('_switchHlsVariant');
+      final run = callsNamed(hls, 'runLoad').singleWhere(
+        (call) => call.toSource().startsWith('_separatedAudio.runLoad<void>'),
       );
-      expect(hlsStart, greaterThanOrEqualTo(0), reason: 'HLS 切档沿用本条流的外挂音轨');
-      final int hlsRunLoad = src.lastIndexOf(
-        '_separatedAudio.runLoad<void>(',
-        hlsStart,
-      );
-      expect(hlsRunLoad, greaterThanOrEqualTo(0));
+      final load = callsNamed(run, '_applyLoad').single;
       expect(
-        src.substring(hlsRunLoad, hlsStart),
-        isNot(contains('Future<')),
-        reason: '外挂音轨参数必须落在 runLoad 包着的那次 _applyLoad 里',
+        namedArgumentOf(load, 'externalAudioTracks')?.toSource(),
+        'seq.state.streamExternalAudioTracks',
       );
+      final check = callsNamed(hls, 'isCurrent').singleWhere(
+        (call) =>
+            call.offset > run.end &&
+            call.toSource() == '_separatedAudio.isCurrent(seq)',
+      );
+      expect(check.offset, greaterThan(run.end), reason: '切档收尾按集序号作废');
       expect(
-        src.substring(hlsStart, hlsStart + 600),
-        contains('_separatedAudio.isCurrent(seq)'),
-        reason: '切档收尾按集序号作废',
+        video.bodyCode('_recoverFromExternalAudioFailure'),
+        contains('_separatedAudio.recover('),
       );
-      final int start = src.indexOf(
-        'Future<void> _recoverFromExternalAudioFailure() async {',
-      );
-      expect(_methodBody(src, start), contains('_separatedAudio.recover('));
       expect(
         src,
         contains('if (_separatedAudio.loadInFlight) return;'),
@@ -214,15 +208,11 @@ void main() {
     });
 
     test('YouTube 切档：被拒后不再挂同一条音频流，await 前后校验集序号', () {
-      final int start = src.indexOf(
-        'Future<void> _switchYoutubeVariant(int index) async {',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final String body = _methodBody(src, start);
+      final String body = video.bodyCode('_switchYoutubeVariant');
       final int refusedAt = body.indexOf(
         'if (_separatedAudio.separatedAudioRefused) {',
       );
-      final int relayAt = body.indexOf('await relayYoutubeStreamUrl(');
+      final int relayAt = body.indexOf('await _relayYoutubeVariant(');
       final int loadAt = body.indexOf('_separatedAudio.runLoad<void>(');
       final int osdAt = body.indexOf('t.video_quality_switched(');
       expect(refusedAt, greaterThanOrEqualTo(0), reason: '被拒后必须早退');
@@ -258,10 +248,4 @@ void main() {
       expect(src, contains("'video-quality-youtube-separated-audio-refused'"));
     });
   });
-}
-
-/// 从 [start]（方法签名处）切到该方法的结束花括号（part 成员 2 空格缩进）。
-String _methodBody(String src, int start) {
-  final int end = src.indexOf('\n  }\n', start);
-  return src.substring(start, end < 0 ? src.length : end);
 }

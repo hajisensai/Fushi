@@ -222,6 +222,7 @@ void main() {
       file: txt,
       title: 'Neko',
       language: BookLanguageEvidence.none,
+      split: TextBookSplit.byChapter,
     );
     _write(p.join(root.path, 'Neko', 'Neko.epub'), epub);
     _writeText(p.join(root.path, 'Neko', 'neko.srt'), _kSrt);
@@ -388,6 +389,7 @@ void main() {
       file: txt,
       title: 'Neko',
       language: BookLanguageEvidence.none,
+      split: TextBookSplit.byChapter,
     );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
@@ -446,6 +448,7 @@ void main() {
       file: txt,
       title: 'Neko',
       language: BookLanguageEvidence.none,
+      split: TextBookSplit.byChapter,
     );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
@@ -676,6 +679,7 @@ void main() {
       file: txt,
       title: 'Neko',
       language: BookLanguageEvidence.none,
+      split: TextBookSplit.byChapter,
     );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
@@ -743,6 +747,7 @@ void main() {
       file: txt,
       title: 'Neko',
       language: BookLanguageEvidence.none,
+      split: TextBookSplit.byChapter,
     );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);

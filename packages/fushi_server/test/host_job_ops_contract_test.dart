@@ -13,6 +13,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import '../../fushi_engine/test/support/host_test_assembly.dart';
+import 'support/poll_until.dart';
 
 /// 宿主任务能力的两个宿主（服务端 admin `/api/admin/jobs`、互联 host `/api/jobs`）挂的是
 /// 同一份实现（engine `host_job_ops.dart`，架构重构 C3）。同一个任务管理器、同一组用例从
@@ -69,6 +70,19 @@ Future<_Reply> _shelf(
     ),
   );
   return (status: r.statusCode, text: await r.readAsString());
+}
+
+/// 记下每个任务是在谁的上下文里跑的；第一个任务等 [gate] 放行，让后面的排队。
+class _OriginRunner extends _EchoRunner {
+  final Completer<void> gate = Completer<void>();
+  final List<CtlCallOrigin?> origins = <CtlCallOrigin?>[];
+
+  @override
+  Future<HostJobOutcome> run(HostJobContext ctx) async {
+    origins.add(AiCallContext.current?.origin);
+    await gate.future;
+    return const HostJobOutcome(outputs: <String, String>{});
+  }
 }
 
 void main() {
@@ -254,5 +268,35 @@ void main() {
         expect(identical(a.params[k], b.params[k]), isTrue, reason: '$kind');
       }
     }
+  });
+
+  test('排队的任务各用自己启动者的 AI 选择，不串到第一个启动者头上', () async {
+    final _OriginRunner runner = _OriginRunner();
+    final HostJobManager queue = HostJobManager(
+      jobRoot: Directory('${tmp.path}/queue'),
+      runners: <HostJobRunner>[runner],
+    );
+    Future<void> start(CtlCallOrigin? origin) async {
+      final HostJobRecord job = await queue.create('echo', <String, Object?>{});
+      await AiCallContext.runIn(
+        origin == null ? null : AiCallContext(origin: origin),
+        () => queue.start(job.id),
+      );
+    }
+
+    await start(CtlCallOrigin.cli);
+    await start(null);
+    await start(CtlCallOrigin.mcp);
+    runner.gate.complete();
+    await pollUntil(
+      () => queue.list().every((HostJobRecord j) => j.isTerminal),
+      reason: '三个任务都跑完',
+    );
+    await queue.whenIdle();
+    expect(runner.origins, <CtlCallOrigin?>[
+      CtlCallOrigin.cli,
+      null,
+      CtlCallOrigin.mcp,
+    ]);
   });
 }

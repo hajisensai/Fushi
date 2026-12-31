@@ -17,9 +17,15 @@
 /// 红，要么改走入口，要么在这里写明理由。
 library;
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// 引用了这些 API 的文件就算「触碰逐页缓存」：逐页缓存的目录 / 文件推导、两种缓存
 /// 格式、整卷编排 [MangaOcrVolume]，以及能拿到缓存身份的入口——引擎签名
@@ -28,16 +34,58 @@ import '../helpers/source_corpus.dart';
 /// 页会话的 `ocrPage`（会写逐页缓存）。页级接口本身不交出缓存路径（`ocrPage` 只回
 /// 页结果），这里把入口也列上，免得新宿主拿签名自己拼路径再删。
 final RegExp _pageCacheApi = RegExp(
-  r'mangaOcrPageCache(Directory|Root)|kMangaOcrPagesCacheDirName|'
+  r'mangaOcrPageCache(?:Directory|Root)|kMangaOcrPagesCacheDirName|'
   r'MangaOcrFilePageCache|MangaOcrImagePageCache|MangaOcrPageCacheStore|'
-  r'MangaOcrVolume\b|resolve(MangaOcr)?EngineSignature|\.ocrPage\(|'
+  r'MangaOcrVolume\b|resolve(?:MangaOcr)?EngineSignature|\.ocrPage\(|'
   r'\.pageFile\(',
 );
 
-/// 删除调用及其接收者（`dir.delete(` → `dir`，`job.dir.deleteSync(` → `job.dir`）。
-final RegExp _delete = RegExp(
-  r'([A-Za-z_\$][\w\$]*(?:\.[A-Za-z_\$][\w\$]*)*)?\.delete(Sync)?\(',
-);
+/// 接收者标识符链（`dir` → `dir`，`job.dir` → `job.dir`，`open().dir` → `<expr>.dir`，
+/// 其它复杂表达式 → `<expr>`）。链尾的成员名必须留着：都记成 `<expr>` 就认不出换了
+/// 删的对象。
+String _receiverChain(Expression target) {
+  if (target is ThisExpression) return 'this';
+  if (target is SimpleIdentifier) return target.name;
+  if (target is PrefixedIdentifier) {
+    return '${target.prefix.name}.${target.identifier.name}';
+  }
+  if (target is PropertyAccess) {
+    final Expression? inner = receiverOf(target);
+    if (inner != null) {
+      return '${_receiverChain(inner)}.${target.propertyName.name}';
+    }
+  }
+  return '<expr>';
+}
+
+/// 按语法树提取 [unit] 中所有 `.delete(` / `.deleteSync(` 调用的接收者（含级联段）。
+List<String> _deleteReceiversInUnit(CompilationUnit unit) {
+  final List<String> receivers = <String>[];
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    final String name = call.methodName.name;
+    if (name != 'delete' && name != 'deleteSync') continue;
+    final Expression? target = receiverOf(call);
+    if (target == null) continue;
+    receivers.add(_receiverChain(target));
+  }
+  return receivers;
+}
+
+/// 自检用：解析一段语句或完整源码并提取删除接收者。
+List<String> _deleteReceiversInSnippet(String source) {
+  final ParseStringResult direct = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  if (direct.errors.isEmpty) return _deleteReceiversInUnit(direct.unit);
+  final ParseStringResult wrapped = parseString(
+    content: 'Future<void> _() async {\n$source\n}',
+    throwIfDiagnostics: false,
+  );
+  return _deleteReceiversInUnit(
+    wrapped.errors.length < direct.errors.length ? wrapped.unit : direct.unit,
+  );
+}
 
 /// 与逐页缓存无关的删除（文件 → 各处删除的接收者，按出现顺序）。
 const Map<String, List<String>> _unrelatedDeletes = <String, List<String>>{
@@ -86,21 +134,27 @@ void main() {
   });
 
   test('删除按接收者记账：换了删的对象次数不变也认得出来', () {
-    List<String> receivers(String source) => <String>[
-      for (final RegExpMatch m in _delete.allMatches(source))
-        m.group(1) ?? '<expr>',
-    ];
     expect(
-      receivers('if (await dir.exists()) await dir.delete(recursive: true);'),
+      _deleteReceiversInSnippet(
+        'if (await dir.exists()) await dir.delete(recursive: true);',
+      ),
       <String>['dir'],
     );
-    expect(receivers('job.dir.deleteSync(recursive: true);'), <String>[
-      'job.dir',
+    expect(
+      _deleteReceiversInSnippet('job.dir.deleteSync(recursive: true);'),
+      <String>['job.dir'],
+    );
+    expect(
+      _deleteReceiversInSnippet('await cacheRoot.delete(recursive: true);'),
+      <String>['cacheRoot'],
+    );
+    expect(_deleteReceiversInSnippet('(await open()).delete();'), <String>[
+      '<expr>',
     ]);
-    expect(receivers('await cacheRoot.delete(recursive: true);'), <String>[
-      'cacheRoot',
-    ]);
-    expect(receivers('(await open()).delete();'), <String>['<expr>']);
+    expect(
+      _deleteReceiversInSnippet('open().cacheDir.delete(); this.dir.delete();'),
+      <String>['<expr>.cacheDir', 'this.dir'],
+    );
   });
 
   test('触碰逐页缓存的宿主文件不手写删除，只经 MangaOcrVolume 的作废入口', () {
@@ -116,10 +170,7 @@ void main() {
         // 只看代码：注释（行注释、行尾注释、块注释）里提到缓存类名不算触碰。
         final String source = file.masked;
         if (!_pageCacheApi.hasMatch(source)) continue;
-        final List<String> deletes = <String>[
-          for (final RegExpMatch m in _delete.allMatches(source))
-            m.group(1) ?? '<expr>',
-        ];
+        final List<String> deletes = _deleteReceiversInUnit(file.unit);
         if (deletes.isNotEmpty) found[key] = deletes;
       }
     }

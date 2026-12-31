@@ -9,6 +9,8 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:characters/characters.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
+    show normalizeMangaOcrCacheLanguage;
 import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
 import 'package:fushi_engine/media/image_kernels.dart'
@@ -35,20 +37,15 @@ const List<(String, String)> kGoogleLensLanguageOptions = <(String, String)>[
   ('ru', 'Русский'),
   ('id', 'Bahasa Indonesia'),
   ('ar', 'العربية'),
+  ('hi', 'हिन्दी'),
 ];
 
 /// 把外部语言标签（Mihon `en`/`pt-BR`、Aidoku `zh-hans`、BCP-47 等）压成
-/// Lens LocaleContext 用的主子标签；空/`multi` 等非语言值回退 [fallback]。
-String normalizeLensLanguage(String? raw, {String fallback = 'ja'}) {
-  final String trimmed = raw?.trim().toLowerCase() ?? '';
-  if (trimmed.isEmpty) return fallback;
-  final String primary = trimmed.split(RegExp(r'[-_]')).first;
-  final bool looksLikeLanguage =
-      RegExp(r'^[a-z]{2,3}$').hasMatch(primary) &&
-      primary != 'all' &&
-      primary != 'mul';
-  return looksLikeLanguage ? primary : fallback;
-}
+/// Lens LocaleContext 用的主子标签；空/`multi`/`und` 等非语言值回退 [fallback]。
+///
+/// 直接复用 [normalizeMangaOcrCacheLanguage]，与逐页 OCR 缓存签名保持同一口径。
+String normalizeLensLanguage(String? raw, {String fallback = 'ja'}) =>
+    normalizeMangaOcrCacheLanguage(raw, fallback: fallback);
 
 /// Chromium Lens overlay protobuf 的字段号真值表（BUG-1163 配套）。
 ///
@@ -310,7 +307,10 @@ class GoogleLensProtocol {
           client.message(GoogleLensWireFields.clientContextLocaleContext, (
             _ProtobufWriter locale,
           ) {
-            locale.string(GoogleLensWireFields.localeContextLanguage, language);
+            locale.string(
+              GoogleLensWireFields.localeContextLanguage,
+              normalizeLensLanguage(language),
+            );
             locale.string(GoogleLensWireFields.localeContextRegion, 'US');
             locale.string(
               GoogleLensWireFields.localeContextTimeZone,
@@ -353,6 +353,7 @@ class GoogleLensProtocol {
     if (imageWidth <= 0 || imageHeight <= 0) {
       throw const GoogleLensProtocolException('invalid image dimensions');
     }
+    final String normalizedLanguage = normalizeLensLanguage(language);
     final double aspect = imageWidth / imageHeight;
     final _ProtobufMessage root = _ProtobufMessage(data);
     final List<_ProtobufMessage> paragraphs =
@@ -379,7 +380,7 @@ class GoogleLensProtocol {
                   '${word.string(GoogleLensWireFields.wordTextSeparator)}',
             )
             .join();
-        final String text = _normalize(rawText, language);
+        final String text = _normalize(rawText, normalizedLanguage);
         final _LensGeometry? geometry = line
             .firstMessage(GoogleLensWireFields.lineGeometry)
             ?.let((_ProtobufMessage box) => _readGeometry(box, aspect));
@@ -676,11 +677,11 @@ class GoogleLensProtocol {
   }
 
   static String _normalize(String text, String language) {
-    final String trimmed = text.trim();
-    if (language == 'ja' || language == 'zh') {
-      return trimmed.replaceAll(RegExp(r'\s+'), '');
+    final String primary = normalizeLensLanguage(language);
+    if (primary == 'ja' || primary == 'zh') {
+      return mangaOcrStripCjkSpaces(text);
     }
-    return trimmed.split(RegExp(r'\s+')).join(' ');
+    return text.trim().split(RegExp(r'\s+')).join(' ');
   }
 
   static int _randomRequestId() {

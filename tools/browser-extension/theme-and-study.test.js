@@ -128,6 +128,9 @@ test('background：显式明暗随查词请求带 colorScheme；auto 不带', as
   sandbox.globalThis = sandbox;
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(BG_SRC, sandbox, { filename: 'background.js' });
   const ask = (msg) => new Promise((resolve) => { sandbox._onMessage(msg, { tab: { id: 1 } }, resolve); });
   await ask({ type: 'lookup', term: '世界' });
@@ -561,6 +564,9 @@ function loadBackgroundForStudy(opts) {
   sandbox.globalThis = sandbox;
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(BG_SRC, sandbox, { filename: 'background.js' });
   const ask = (msg, tabId) => new Promise((resolve) => {
     sandbox._onMessage(msg, tabId == null ? {} : { tab: { id: tabId } }, resolve);
@@ -607,7 +613,7 @@ test('background：查词 / 制卡带上本标签页正在统计的视频；别�
 });
 
 test('YouTube 批量制卡：队列项入队时冻结的 study 随 /api/mine 发出；content 入队与 Netflix 回放都带它', () => {
-  assert.match(BG_SRC, /youtubeVideoId: q\.youtubeId,[\s\S]{0,400}study: \{ mediaKey: q\.study\.mediaKey/);
+  assert.match(BG_SRC, /youtubeVideoId: q\.youtubeId,[\s\S]{0,900}study: q\.study &&[^\n]*\n\s*\? \{ mediaKey: q\.study\.mediaKey/);
   const CONTENT_SRC = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
   assert.match(CONTENT_SRC, /tracker\.identity\(\)/, 'fushiEnqueue 要在点击那一刻冻结统计身份');
   assert.match(CONTENT_SRC, /\.\.\.\(study \? \{ study: study \} : \{\}\)/);

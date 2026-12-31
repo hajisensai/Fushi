@@ -109,7 +109,19 @@ if ! command -v cargo >/dev/null || ! command -v rustc >/dev/null; then
   step "$(cargo --version)"
 fi
 
+# An image with another Rust still lacks the pinned toolchain: rustup fetches it on first use from here.
+step "$(cd "$here/../.." && rustc --version)"
+
 # Fills the pub cache, the patched-package and SDK stores and the vendored
 # binary cache; a later commit only fetches what differs.
 bash "$here/prepare.sh" deps "$base/seed"
 step "dependencies"
+
+# Explicit pre-warm only. No optional downloads in toolchain.sh (run at
+# every wake), and no failed optional tool may cost the node its other jobs.
+if [[ -n ${FUSHI_CLOUD_GUEST_TOOLS:-} ]]; then
+  read -r -a guest_tools <<< "$FUSHI_CLOUD_GUEST_TOOLS"
+  if ! bash "$here/guest_tools.sh" install "${guest_tools[@]}"; then
+    step "some guest tools unavailable; the worker will advertise only usable ones"
+  fi
+fi

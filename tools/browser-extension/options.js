@@ -30,7 +30,6 @@ const toggleIds = Object.freeze({
   subtitleResumeOnLookupLeave: 'subtitleResumeOnLookupLeave',
   subtitleOverlayAutoLookup: 'subtitleOverlayAutoLookup',
   subtitleLookupOnPage: 'subtitleLookupOnPage',
-  subtitleOverlayBlur: 'subtitleOverlayBlur',
   subtitleOverlayAllTracks: 'subtitleOverlayAllTracks',
   subtitleOverlayBackground: 'subtitleOverlayBackground',
   studyTrackVideo: 'studyTrackVideo',
@@ -106,8 +105,17 @@ async function loadAutoDefaults() {
 
 function applyAutoDefaultPlaceholders() {
   $('host').placeholder = D.host || '127.0.0.1';
-  $('port').placeholder = String(D.port || 19633);
-  $('token').placeholder = D.token ? tr('opt_token_auto_placeholder') : '';
+  showHostDependentPlaceholders();
+}
+
+// 端口、密钥两栏的占位 = 留空时真正会用的值，跟着 Host 栏变：https 地址的端口是 443，不是自动配置的
+// 端口；自动配置的密钥只用于自动配置的那台机器，换了地址就要自己填。
+function showHostDependentPlaceholders() {
+  const address = self.FUSHI_ADDRESS.resolve({
+    host: $('host').value, port: '', defaultHost: D.host, defaultPort: D.port || 19633,
+  });
+  $('port').placeholder = String(address.ok ? address.port : D.port || 19633);
+  $('token').placeholder = D.token && address.ok && address.autoHost ? tr('opt_token_auto_placeholder') : '';
 }
 
 // 「恢复自动配置」：清掉手动保存的 host / port / token，改用 Fushi 写入的自动配置。高级连接设置里的
@@ -117,14 +125,46 @@ async function restoreAutoConfig() {
   $('host').value = '';
   $('port').value = '';
   $('token').value = '';
+  showAddressError(null);
   await loadAutoDefaults();
   applyAutoDefaultPlaceholders();
   toast(tr('opt_toast_auto_config_restored'));
   await refreshConnection(true);
 }
 
-function effectivePort() {
-  return parseInt($('port').value, 10) || Number(D.port) || 19633;
+// 输入框里的地址按 connection-address.js 解析（空栏 = 自动配置）：与 background 发请求用的是同一套规则。
+function typedAddress() {
+  return self.FUSHI_ADDRESS.resolve({
+    host: $('host').value, port: $('port').value, defaultHost: D.host, defaultPort: D.port,
+  });
+}
+// background 没回诊断时（刚重载 / 被回收）的兜底显示。
+function fallbackConnection() {
+  const address = typedAddress();
+  return address.ok
+    ? { state: 'offline', port: address.port, base: address.base }
+    : { state: 'invalid-address', port: null, base: '', reason: address.error };
+}
+
+/**
+ * 地址栏下方的错误说明；null = 收起。
+ * @param {string|null} message
+ */
+function showAddressError(message) {
+  const el = $('addressError');
+  if (!el) return;
+  el.textContent = message || '';
+  el.hidden = !message;
+}
+// 保存前的检查：解析不出来，或两处定的端口不同（以哪个为准用户看不出来），都不保存。完整地址没写端口也
+// 算定了端口（80 / 443）：以前存过的端口还留在 Port 栏里时，新贴进来的地址会被悄悄接上那个旧端口。
+function addressProblem() {
+  const address = typedAddress();
+  if (!address.ok) return self.FUSHI_CONNECTION.addressErrorText(address.error);
+  if (address.hostPort !== null && address.hostPort !== address.port) {
+    return tr('opt_address_err_port_conflict', { inAddress: address.hostPort, inField: address.port });
+  }
+  return null;
 }
 
 // 连接探测结果（null = 探测中）。文案由 renderConnectionCopy 按当前语言现算：语言包异步到货 /
@@ -141,7 +181,7 @@ function renderConnectionCopy() {
     return;
   }
   const c = connectionShown;
-  const copy = self.FUSHI_CONNECTION.copy(c.state, c.port, c.manual, c.reason);
+  const copy = self.FUSHI_CONNECTION.copy(c);
   if (card) card.dataset.tone = copy.tone;
   if (title) title.textContent = copy.title;
   if (detail) detail.textContent = copy.detail;
@@ -157,19 +197,23 @@ async function refreshConnection(force) {
   const response = await runtimeMessage({ type: 'connectionStatus', force: force === true });
   const connection = response && response.connection
     ? response.connection
-    : { state: 'offline', port: effectivePort(), base: 'http://127.0.0.1:' + effectivePort() };
+    : fallbackConnection();
   connectionShown = connection;
   renderConnectionCopy();
-  if (endpoint) endpoint.textContent = connection.base || ('http://127.0.0.1:' + effectivePort());
+  if (endpoint) endpoint.textContent = connection.base || $('host').value.trim();
   if (button) button.disabled = false;
   // 状态卡就地给出解法：只在「恢复自动配置」确实能解决当前状态时出现（用户手动覆盖过连接设置）。
   const restore = $('connRestoreAuto');
   if (restore) {
-    restore.hidden = !self.FUSHI_CONNECTION.autoConfigFixable(connection.state, connection.manual);
+    restore.hidden = !self.FUSHI_CONNECTION.autoConfigFixable(connection);
   }
 
-  if (connection.state === self.FUSHI_CONNECTION.states.unauthorized ||
-      connection.state === self.FUSHI_CONNECTION.states.wrongService) {
+  // 解法就在这份表单里的状态直接展开它；手动填的地址连不上也算（多半是地址 / 端口填错）。
+  const states = self.FUSHI_CONNECTION.states;
+  const manualAddress = self.FUSHI_CONNECTION.targetOf(connection) !== self.FUSHI_CONNECTION.targets.auto;
+  if (connection.state === states.unauthorized || connection.state === states.wrongService ||
+      connection.state === states.invalidAddress ||
+      (manualAddress && (connection.state === states.offline || connection.state === states.noResponse))) {
     $('advancedConnection').open = true;
   }
 }
@@ -187,6 +231,7 @@ async function loadSettings() {
   if (saved.host != null && saved.host !== '') $('host').value = saved.host;
   if (saved.port != null && saved.port !== 0) $('port').value = saved.port;
   if (saved.token != null && saved.token !== '') $('token').value = saved.token;
+  showHostDependentPlaceholders();
 
   for (const [id, key] of Object.entries(toggleIds)) {
     const input = $(id);
@@ -211,7 +256,7 @@ async function loadSettings() {
   for (const [id, spec] of Object.entries(selectSettings)) {
     const select = $(id);
     if (!select) continue;
-    const value = saved[spec.key];
+    const value = SETTINGS_MANIFEST.select(saved, spec.key);
     const known = Array.from(select.options).some((o) => o.value === value);
     select.value = known ? value : spec.fallback;
     select.addEventListener('change', async () => {
@@ -221,6 +266,7 @@ async function loadSettings() {
   }
   await loadPopupSize(saved);
   await loadPopupFontSize();
+  await loadWordAudioVolume();
   await loadScanDelay();
   await loadShortcutKeys();
 }
@@ -412,6 +458,33 @@ async function loadPopupFontSize() {
   on('popupFontSize', 'change', submitPopupFontSize);
 }
 
+// ── 查词音量（只作用于浏览器的可选覆盖，见 word-audio-volume.js）──
+function fillWordAudioVolume(value) {
+  const input = $('wordAudioVolume');
+  if (!input || document.activeElement === input) return;
+  const percent = fushiNormalizeWordAudioVolume(value);
+  input.value = percent === null ? '' : String(percent);
+}
+
+async function submitWordAudioVolume() {
+  const input = $('wordAudioVolume');
+  const raw = input.value.trim();
+  if (raw === '') {
+    await chrome.storage.local.remove(FUSHI_WORD_AUDIO_VOLUME_KEY);
+  } else {
+    const percent = Math.min(100, Math.max(0, Math.round(Number(raw)))); // type=number：raw 必是数
+    input.value = String(percent);
+    await chrome.storage.local.set({ [FUSHI_WORD_AUDIO_VOLUME_KEY]: percent });
+  }
+  toast(tr('opt_toast_updated', { name: tr('opt_wordAudioVolume_title') }));
+}
+
+async function loadWordAudioVolume() {
+  const store = await chrome.storage.local.get([FUSHI_WORD_AUDIO_VOLUME_KEY]);
+  fillWordAudioVolume(store[FUSHI_WORD_AUDIO_VOLUME_KEY]);
+  on('wordAudioVolume', 'change', submitWordAudioVolume);
+}
+
 // ── 悬停扫描延迟（反馈 L4Vhk0hOjM，content.js / side-panel.js fushiNormalizeScanDelay 读）──
 // storage.scanDelay：毫秒整数 0–2000，缺省 0（立即查）。只在查词按键为 none 时生效，
 // 按键模式下输入框置灰（值保留，切回 none 即恢复）。
@@ -456,6 +529,9 @@ async function loadScanDelay() {
 
 on('connectionForm', 'submit', async (event) => {
   event.preventDefault();
+  const problem = addressProblem();
+  showAddressError(problem);
+  if (problem) return;
   await chrome.storage.local.set({
     host: $('host').value.trim(),
     port: parseInt($('port').value, 10) || 0,
@@ -464,6 +540,9 @@ on('connectionForm', 'submit', async (event) => {
   toast(tr('opt_toast_connection_saved'));
   await refreshConnection(true);
 });
+
+for (const id of ['host', 'port']) on(id, 'input', () => showAddressError(null));
+on('host', 'input', showHostDependentPlaceholders);
 
 on('reset', 'click', restoreAutoConfig);
 on('connRestoreAuto', 'click', restoreAutoConfig);
@@ -684,9 +763,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   for (const [id, spec] of Object.entries(selectSettings)) {
     if (!changes[spec.key]) continue;
     const select = $(id);
-    if (select) select.value = changes[spec.key].newValue || spec.fallback;
+    if (select) select.value = SETTINGS_MANIFEST.select({ [spec.key]: changes[spec.key].newValue }, spec.key);
   }
   if (changes.popupSizeFromApp) fillPopupSizeInputs(changes.popupSizeFromApp.newValue);
+  if (changes[FUSHI_WORD_AUDIO_VOLUME_KEY]) fillWordAudioVolume(changes[FUSHI_WORD_AUDIO_VOLUME_KEY].newValue);
   if (changes[POPUP_FONT_KEY]) fillPopupFontSize(changes[POPUP_FONT_KEY].newValue);
   if (changes.scanDelay) fillScanDelay(changes.scanDelay.newValue);
   if (changes.scanModifier) syncScanDelayEnabled();

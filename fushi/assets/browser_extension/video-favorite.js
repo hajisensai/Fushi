@@ -171,7 +171,7 @@
   }
 
   function pageTitle() {
-    try { return String(document.title || ''); } catch (_) { return ''; }
+    try { return String((typeof fushiPageTitle === 'function' ? fushiPageTitle() : document.title) || ''); } catch (_) { return ''; }
   }
 
   // 切换收藏。回 Promise<bool|null>：切换后的状态；null = 没收藏上（已 toast 说明原因）。
@@ -185,9 +185,12 @@
     if (href !== st.href) refresh(true);
     return send(msg).then(function (resp) {
       var parsed = parseResponse(resp);
-      var key = toastKey(kind, parsed);
-      toast((parsed.ok ? '' : '✗ ') + tr(key));
-      if (!parsed.ok) return null;
+      var text = tr(toastKey(kind, parsed));
+      if (!parsed.ok) {
+        toast('✗ ' + window.FUSHI_CONNECTION.remoteFailureText(resp, text));
+        return null;
+      }
+      toast(text);
       adopt(href, parsed);
       return parsed.favorite;
     });

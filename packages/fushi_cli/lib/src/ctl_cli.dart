@@ -15,6 +15,7 @@ import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/ctl_launcher.dart';
 import 'package:fushi_cli/src/ctl_paths.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
+import 'package:fushi_cli/src/guide/ai_guide.dart';
 import 'package:fushi_cli/src/mcp/mcp_stdio_bridge.dart';
 
 const Duration _defaultTimeout = Duration(seconds: 90);
@@ -26,7 +27,11 @@ enum _AppCommand {
   open('打开视频文件 / fushi:// 深链 / 卡片来源 URL', '<路径|URL>'),
   lookup('弹出查词', '<词>'),
   quit('落库后退出 app'),
-  mcp('MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录');
+  mcp('MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录'),
+  guide(
+    '给 AI 照着执行的操作流程：有声书 / 有声漫画 / 字幕 / 下载 / 整理库 / 制卡 / galgame / 备份（不需要 app）',
+    '[<主题>]',
+  );
 
   const _AppCommand(this.summary, [this.usage = '']);
   final String summary;
@@ -62,6 +67,8 @@ ArgParser buildCtlCliParser([
           help: '配对令牌（缺省读环境变量 $kMcpTokenEnv；放命令行会出现在进程列表里，优先用环境变量）',
         )
         ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
+    } else if (command == _AppCommand.guide) {
+      appParser.addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
     }
   }
   for (final CtlCommandGroup group in groups) {
@@ -76,7 +83,7 @@ ArgParser buildCtlCliParser([
       for (final String alias in spec.aliases) {
         groupParser.addCommand(alias, commandParser);
       }
-      spec.configure?.call(commandParser);
+      spec.configureParser(commandParser);
     }
   }
   return parser;
@@ -134,12 +141,14 @@ void _usage(ArgParser parser, List<CtlCommandGroup> groups, StringSink sink) {
     ..writeln(parser.usage);
 }
 
-/// CLI 入口。所有外部依赖都可注入，便于测试。
+/// CLI 入口。所有外部依赖都可注入，便于测试。[appInstallRoots] 是找已安装 app 的目录，
+/// 缺省为本机真实安装位置（[defaultFushiAppInstallRoots]），测试必须给出。
 Future<ExitCode> runFushiCli(
   List<String> args, {
   Map<String, String>? environment,
   String? operatingSystem,
   String? cliExecutable,
+  List<String>? appInstallRoots,
   StringSink? out,
   StringSink? err,
   CtlProcessStarter starter = startDetachedProcess,
@@ -147,6 +156,7 @@ Future<ExitCode> runFushiCli(
   List<CtlCommandGroup> groups = kCtlCommandGroups,
   Future<String?> Function()? readLine,
   Stream<List<int>>? input,
+  bool? interactive,
 }) async {
   final StringSink stdoutSink = out ?? stdout;
   final StringSink stderrSink = err ?? stderr;
@@ -194,6 +204,7 @@ Future<ExitCode> runFushiCli(
     environment: env,
     operatingSystem: os,
     cliExecutable: cliExecutable ?? Platform.resolvedExecutable,
+    appInstallRoots: appInstallRoots,
     explicitApp: results['app'] as String?,
     allowLaunch: results['launch'] as bool,
     timeout: Duration(seconds: timeoutSeconds),
@@ -211,6 +222,7 @@ Future<ExitCode> runFushiCli(
     parser: parser,
     readLine: readLine ?? _readStdinLine,
     input: input ?? stdin,
+    interactive: interactive ?? (stdin.hasTerminal && stdout.hasTerminal),
   );
   try {
     return await cli.run(command);
@@ -233,6 +245,7 @@ class _Cli {
     required this.environment,
     required this.operatingSystem,
     required this.cliExecutable,
+    required this.appInstallRoots,
     required this.explicitApp,
     required this.allowLaunch,
     required this.timeout,
@@ -243,7 +256,11 @@ class _Cli {
     required this.parser,
     required this.readLine,
     required this.input,
+    required this.interactive,
   });
+
+  /// 标准输入输出都接着终端：有人在，可以当场问。
+  final bool interactive;
 
   /// `fushi_cli mcp` 读 JSON-RPC 的输入流（默认 stdin）。
   final Stream<List<int>> input;
@@ -260,6 +277,7 @@ class _Cli {
   final Map<String, String> environment;
   final String operatingSystem;
   final String cliExecutable;
+  final List<String>? appInstallRoots;
   final String? explicitApp;
   final bool allowLaunch;
   final Duration timeout;
@@ -291,6 +309,8 @@ class _Cli {
           return await _quit();
         case _AppCommand.mcp:
           return await _mcp(command);
+        case _AppCommand.guide:
+          return _guide(command);
         case null:
           final CtlCommandGroup? group = findCtlGroup(groups, command.name!);
           if (group != null) return await _runGroup(group, command);
@@ -338,6 +358,7 @@ class _Cli {
         (StringSink sink) => _commandUsage(group, spec, commandParser, sink),
       ),
       readLine: readLine,
+      interactive: interactive,
       delay: () => Future<void>.delayed(pollInterval),
     );
   }
@@ -398,6 +419,27 @@ class _Cli {
     }
     await _client!.quit();
     _emit(<String, Object?>{'ok': true, 'pid': status.pid}, '已请求 Fushi 退出');
+    return kExitOk;
+  }
+
+  /// 读内置的操作流程。文字编在程序里，不连 app。
+  ExitCode _guide(ArgResults command) {
+    final String topics = aiGuideTopics.join(' | ');
+    if (command['help'] as bool) {
+      out
+        ..writeln('fushi_cli guide [<主题>]')
+        ..writeln('  给 AI 照着执行的操作流程；不给主题 = 总入口。')
+        ..writeln('  主题：$topics');
+      return kExitOk;
+    }
+    if (command.rest.length > 1) {
+      throw const _CliFailure(kExitUsage, '一次只读一个主题');
+    }
+    final AiGuidePage? page = aiGuidePage(command.rest.firstOrNull);
+    if (page == null) {
+      throw _CliFailure(kExitUsage, '没有主题「${command.rest.first}」；可选：$topics');
+    }
+    _emit(page.toJson(), page.text);
     return kExitOk;
   }
 
@@ -520,6 +562,7 @@ class _Cli {
         operatingSystem: operatingSystem,
         cliExecutable: cliExecutable,
         explicitPath: explicitApp,
+        installRoots: appInstallRoots,
       );
       if (app == null) {
         throw const _CliFailure(

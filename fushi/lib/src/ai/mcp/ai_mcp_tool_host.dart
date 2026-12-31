@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -62,7 +64,8 @@ typedef AiMcpConfirm =
 /// §10 的「以后可以加」，所有者 2026-10-31 要求做完）。
 ///
 /// - 清单：目录里当前可用、可对外的每条操作一个工具，由描述生成（[mcpToolOf]），
-///   不另写一份；外加 [kAiMcpUndoTool]。
+///   不另写一份；外加 [kMcpGuideTool]（内置操作流程）与
+///   [kAiMcpUndoTool]。
 /// - 执行：一律以**模型**身份经 [AiAgentToolbox] 调用——与 app 内 AI 助手同一套
 ///   表态参数注入、凭据脱敏、记账与撤销。外部调用方填不出表态参数（`OpCaller.model`
 ///   见到就 400），也改不了风险级：`needsConfirmation` 的操作（不可逆、装扩展）先在
@@ -103,6 +106,7 @@ class AiMcpToolHost implements McpToolHost {
           ..sort((FushiOp a, FushiOp b) => a.id.compareTo(b.id));
     return <McpTool>[
       for (final FushiOp op in ops) mcpToolOf(op.spec),
+      mcpGuideTool,
       _undoTool,
     ];
   }
@@ -128,13 +132,32 @@ class AiMcpToolHost implements McpToolHost {
     },
   );
 
+  static final Object _callKey = Object();
+
+  /// 正在执行的 MCP 调用（客户端名、有没有取消）；不在 MCP 调用里为 null。执行途中才弹的确认
+  /// （[confirmAiRouteApi]）据它写明是谁要的、客户端放弃时关掉。
+  static McpCallContext? get currentCall => switch (Zone.current[_callKey]) {
+    final McpCallContext context => context,
+    _ => null,
+  };
+
   @override
   Future<McpToolResult> callTool(
     String name,
     Map<String, Object?> arguments,
     McpCallContext context,
+  ) => runZoned<Future<McpToolResult>>(
+    () => _callTool(name, arguments, context),
+    zoneValues: <Object, Object?>{_callKey: context},
+  );
+
+  Future<McpToolResult> _callTool(
+    String name,
+    Map<String, Object?> arguments,
+    McpCallContext context,
   ) async {
     final AiAgentToolbox box = _box;
+    if (name == kMcpGuideTool) return callMcpGuide(arguments);
     if (name == kAiMcpUndoTool) return _undo(box, arguments, context);
     final String id = mcpOpIdOf(name);
     final FushiOp? op = box.catalog[id];
@@ -148,9 +171,21 @@ class AiMcpToolHost implements McpToolHost {
       final AgentToolResult? unavailable = box.unavailableResultOf(op);
       if (unavailable != null) return _errorOf(unavailable);
       try {
-        box.invoker.buildCall(op, arguments, caller: OpCaller.model);
+        // 「AI 那部分由谁做」也先核对：没决定的不必让用户先点一次同意再被退回来。
+        await op.route.checkAiRoute(
+          box.invoker.buildCall(
+            op,
+            arguments,
+            caller: OpCaller.model,
+            origin: box.origin,
+          ),
+        );
       } on CtlFailure catch (failure) {
-        return McpToolResult.error(failure.code, failure.message);
+        return McpToolResult.error(
+          failure.code,
+          failure.message,
+          failure.details,
+        );
       }
       if (context.cancellation.isCancelled) return _cancelled;
       final AiMcpConfirmOutcome outcome = await confirm(
@@ -210,8 +245,11 @@ class AiMcpToolHost implements McpToolHost {
     'The client cancelled this call; it was not executed.',
   );
 
-  static McpToolResult _errorOf(AgentToolResult result) =>
-      McpToolResult.error(result.errorCode!, result.errorMessage);
+  static McpToolResult _errorOf(AgentToolResult result) => McpToolResult.error(
+    result.errorCode!,
+    result.errorMessage,
+    result.errorDetails,
+  );
 
   Future<McpToolResult> _undo(
     AiAgentToolbox box,
@@ -229,7 +267,10 @@ class AiMcpToolHost implements McpToolHost {
     if (row == null || row.sessionId != aiMcpActionSessionIdOf(context)) {
       return McpToolResult.error('not_found', 'No such action: $id');
     }
-    final AgentUndoResult result = await box.undo('$id');
+    // 撤销本身不受 AI 选择约束，但要留着「是外部 AI 要撤的」（[AiCallContext.caller]）。
+    final AgentUndoResult result = await AiCallContext(
+      origin: box.origin,
+    ).run(() => box.undo('$id'));
     return switch (result.status) {
       AgentUndoStatus.done => McpToolResult.ok(<String, Object?>{
         'status': 'done',

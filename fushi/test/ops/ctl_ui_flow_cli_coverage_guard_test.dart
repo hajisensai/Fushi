@@ -3,6 +3,8 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -129,32 +131,97 @@ const Map<String, String> _notRouted = <String, String>{
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',
-  // ── 待补（docs/bugs/BUG-*-cli-ui-only-ops-gaps.md 盘点清单） ────────────────────────────────────────
   'lib/src/media/music/music_audio_intake_port.dart#importMusicFiles':
       'covered: 端口接口声明；实现 MusicAudioIntake.importMusicFiles 经 fushi_cli music import 调用',
   'importMusicFolder':
       'covered: 音乐页「添加文件夹」，与 music.source.add 同走 addLocalFolderAsSource（登记即扫描）；已登记的目录对应 music.scan',
-  'importFiles': 'pending cli-ui-only-ops-gaps: 歌词可视化素材包导入图片',
-  'importIptvChannels': 'pending cli-ui-only-ops-gaps: IPTV 播放列表导入频道',
-  'pickAndApplyVideoFrameCover': 'pending cli-ui-only-ops-gaps: 视频取帧当封面',
-  'exportTranscribedSrt': 'pending cli-ui-only-ops-gaps: 有声书转录结果导出 SRT',
+  'importIptvChannels':
+      'covered: fushi_cli video iptv-import（经 importLoadedIptvPlaylist 落库，界面与路由共用）',
+  'pickAndApplyVideoFrameCover':
+      'covered: fushi_cli video cover-frame（界面版多一步滑动选帧，换封面同一函数）',
+  'exportTranscribedSrt':
+      'covered: fushi_cli audiobook export-transcript（没挂到书上的转录结果，同取 preferredTranscriptExportPath；已挂到书上的用 export-srt）',
   'exportWindowRecording':
       'internal: 制卡管线内部取录制帧拼片段（gal_hook_mining_coordinator），用户入口是 fushi_cli game mine',
-  'exportTtsAudiobookM4b': 'pending cli-ui-only-ops-gaps: TTS 有声书导出 M4B',
   'exportAudiobookM4b':
-      'pending cli-ui-only-ops-gaps: 有声书导出 M4B 的管线本体（exportTtsAudiobookM4b 读库后调它），与其同接',
+      'covered: fushi_cli audiobook export-m4b（管线本体，exportTtsAudiobookM4b 读库后调它）',
   'lib/src/media/manga/reader/page/manga_read_aloud_support.dart#exportClip':
-      'pending cli-ui-only-ops-gaps: 漫画有声书播放条导出当前句片段视频（MangaReadAloud.exportClip）',
-  'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
+      'covered: fushi_cli tts clip（MangaReadAloud.exportClip 与它同走 exportMangaLineClipVideo）',
+  'importSyncedBookFile':
+      'covered: fushi_cli peer book-download（书架页下载与它同走 RemoteBookDownloader；云同步对比那条是 config run sync.compare_apply）',
 };
 
-final RegExp _flowDecl = RegExp(
-  r'Future<[^;{=]*?>\s+((?:pickAnd|import|export)[A-Z]\w*)\s*\(',
-);
+const Set<String> _validReasonPrefixes = <String>{
+  'covered',
+  'ui-only',
+  'internal',
+};
 
-final RegExp _reasonShape = RegExp(
-  r'^(covered|ui-only|internal): \S|^pending ([a-z0-9-]+): \S',
-);
+final RegExp _pendingSlugPattern = RegExp(r'^[a-z0-9-]+$');
+
+bool _isFlowName(String name) {
+  for (final String prefix in const <String>['pickAnd', 'import', 'export']) {
+    if (name.startsWith(prefix) && name.length > prefix.length) {
+      final int next = name.codeUnitAt(prefix.length);
+      return next >= 0x41 && next <= 0x5A;
+    }
+  }
+  return false;
+}
+
+bool _isFutureReturnType(TypeAnnotation? type) =>
+    type is NamedType &&
+    type.name.lexeme == 'Future' &&
+    type.typeArguments != null &&
+    type.question == null;
+
+List<String> _declaredFlowsIn(String source) {
+  if (!source.contains('Future<')) return const <String>[];
+  if (!source.contains('pickAnd') &&
+      !source.contains('import') &&
+      !source.contains('export')) {
+    return const <String>[];
+  }
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> names = <String>[];
+  for (final FunctionDeclaration f in nodesOf<FunctionDeclaration>(unit)) {
+    if (f.isGetter || f.isSetter) continue;
+    if (f.functionExpression.typeParameters != null) continue;
+    if (_isFutureReturnType(f.returnType) && _isFlowName(f.name.lexeme)) {
+      names.add(f.name.lexeme);
+    }
+  }
+  for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit)) {
+    if (m.isGetter || m.isSetter || m.isOperator) continue;
+    if (m.typeParameters != null) continue;
+    if (_isFutureReturnType(m.returnType) && _isFlowName(m.name.lexeme)) {
+      names.add(m.name.lexeme);
+    }
+  }
+  return names;
+}
+
+/// 校验登记理由的格式；通过时返回 `pending` 指向的 BUG slug（非 pending 返回 null），
+/// 格式不对时抛出断言失败。
+String? _parseReasonOrFail(String key, String reason) {
+  final int colon = reason.indexOf(':');
+  final bool hasBody =
+      colon > 0 &&
+      colon + 2 < reason.length &&
+      reason[colon + 1] == ' ' &&
+      reason[colon + 2].trim().isNotEmpty;
+  expect(hasBody, isTrue, reason: '$key：$reason');
+  final String head = reason.substring(0, colon);
+  if (_validReasonPrefixes.contains(head)) return null;
+  const String pendingPrefix = 'pending ';
+  expect(head.startsWith(pendingPrefix), isTrue, reason: '$key：$reason');
+  final String slug = head.substring(pendingPrefix.length);
+  expect(_pendingSlugPattern.hasMatch(slug), isTrue, reason: '$key：$reason');
+  return slug;
+}
 
 /// [file]（`lib/…` 路径）被别的文件 import 时写的 URI。
 String _packageUri(String file) => 'package:fushi/${file.substring(4)}';
@@ -173,8 +240,8 @@ void main() {
   final Map<String, Set<String>> flows = <String, Set<String>>{};
   for (final MapEntry<String, String> e in sources.entries) {
     if (isOps(e.key)) continue;
-    for (final RegExpMatch m in _flowDecl.allMatches(e.value)) {
-      flows.putIfAbsent(m.group(1)!, () => <String>{}).add(e.key);
+    for (final String name in _declaredFlowsIn(e.value)) {
+      flows.putIfAbsent(name, () => <String>{}).add(e.key);
     }
   }
   bool ambiguous(String name) => flows[name]!.length > 1;
@@ -196,6 +263,31 @@ void main() {
     final String key = '$file#$name';
     return _notRouted.containsKey(key) ? key : null;
   }
+
+  // 手动导入已迁到 fushi_engine，扫描 app 的 lib/ 不再能从函数声明发现它。
+  test('歌单导入命令和音乐页使用同一个手动快照入口', () {
+    const String entry = 'importMusicPlaylistFileManually';
+    final route = DartSource(
+      opsSources['lib/src/ops/ctl_music_playlist_routes.dart']!,
+    );
+    final binding =
+        nodesOf<MethodInvocation>(
+          route.body('_buildPlaylistEditOps'),
+        ).singleWhere(
+          (call) =>
+              call.methodName.name == 'write' &&
+              call.argumentList.arguments.first.toSource() ==
+                  'MusicPlaylistOps.importFile',
+        );
+    expect(callsNamed(binding.argumentList.arguments[1], entry), hasLength(1));
+    final page = DartSource(
+      sources['lib/src/pages/implementations/music/music_playlist_actions.dart']!,
+    );
+    expect(
+      callsNamed(page.body('musicImportPlaylistFile'), entry),
+      hasLength(1),
+    );
+  });
 
   test('扫描器自检：已接路由的流程与登记的流程都扫得到', () {
     expect(flows, contains('importMangaAudioManifest'));
@@ -339,9 +431,7 @@ void main() {
         e.uri.pathSegments.last,
     ];
     for (final MapEntry<String, String> e in _notRouted.entries) {
-      final RegExpMatch? m = _reasonShape.firstMatch(e.value);
-      expect(m, isNotNull, reason: '${e.key}：${e.value}');
-      final String? bug = m!.group(2);
+      final String? bug = _parseReasonOrFail(e.key, e.value);
       if (bug != null) {
         expect(
           bugFiles.any(

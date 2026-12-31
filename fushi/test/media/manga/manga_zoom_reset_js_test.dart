@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// BUG-2908：缩小到贴合以下后回不到正常比例。双击在任何非 100% 倍率下都要一击
 /// 回到正好 100%（旧判据 ZOOM>1.01 让缩小态先跳 2×）；捏合松手落在 100% ±10%
 /// 内要吸附回正好 100%（无级捏合人手凑不准）——但只在这次捏合真的改变了缩放时；
@@ -28,23 +30,12 @@ void main() {
     animateDoubleTap: animate,
   );
 
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
   String harness(String document, String body) {
     // 缩放下限 / 快速缩回的设置变量（反馈 EjyFnomM6w）：默认值下双击与吸附
     // 行为不变，这里注入的就是默认值。
-    final String vars = section(document, '  var ZOOM_OUT_LIMIT', '  // 灵敏度倍率');
-    final String zoom = section(
-      document,
-      '  function _clampZoom(z){',
-      "  document.addEventListener('pointerdown',_cancelDoubleTapZoom",
-    );
+    final MangaScript js = MangaScript(document);
+    final String vars = js.zoomOptions;
+    final String zoom = js.statements('_clampZoom', '_snapPinchZoom');
     return '''
 const assert=require('node:assert/strict');
 var ZOOM_MIN=0.5, ZOOM_MAX=4, ZOOM=1, PAN_X=0, PAN_Y=0, IS_WEBTOON=false;
@@ -234,12 +225,12 @@ for (const end of [1.05, 1.052, 1.06, 1.035]) {
     // 捏合结束先分流双指轻点（快速缩回，反馈 EjyFnomM6w；没选该手势时恒为假），
     // 其余照旧吸附。
     final int nullAt = document.indexOf(
-      '          pinch = null;\n'
-      '          if (_isTwoFingerTap(lastPinch)) {',
+      '      pinch = null;\n'
+      '      if (_isTwoFingerTap(lastPinch)) {',
     );
     expect(nullAt, greaterThanOrEqualTo(0));
     final int snapAt = document.indexOf(
-      '            _snapPinchZoom(lastPinch.cx, lastPinch.cy, lastPinch.zoom);',
+      '        _snapPinchZoom(lastPinch.cx, lastPinch.cy, lastPinch.zoom);',
       nullAt,
     );
     expect(snapAt, greaterThan(nullAt));

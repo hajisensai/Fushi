@@ -16,8 +16,8 @@ part of 'media_item_dialog_page.dart';
 //   危险操作（单独一段，红色）
 //
 // 键盘：↑ / ↓ 在行间移动，主操作行里 ← / → 左右移动；子菜单行上 → / Enter 进
-// 二级菜单，← / Esc 返回；最外层 Esc 关菜单。桌面右键二级菜单浮在行旁；手机
-// 底部面板里改成面板内下钻（同一份数据）。
+// 二级菜单，← / Esc 返回；最外层 Esc 关菜单。桌面右键二级菜单浮在行旁；长按
+// 卡片、手机底部面板与放不下的窄窗口里改成面板内下钻（同一份数据）。
 
 /// 分好段的菜单数据（右键菜单与底部面板共用）。
 class _ItemMenuModel {
@@ -105,20 +105,43 @@ class _ItemMenuPage {
   final FocusNode origin;
 }
 
-/// 统一条目菜单本体。[flyout] = 桌面右键菜单（定宽，二级菜单浮在行旁）；
-/// 否则 = 手机底部面板（铺满宽度，二级菜单面板内下钻）。
+/// 菜单行的最小高度：鼠标点的 40，手指点的 48。
+class _ItemMenuDensity extends InheritedWidget {
+  const _ItemMenuDensity({required this.row, required super.child});
+
+  final double row;
+
+  static double rowOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ItemMenuDensity>()?.row ?? 40;
+
+  @override
+  bool updateShouldNotify(_ItemMenuDensity oldWidget) => oldWidget.row != row;
+}
+
+/// 统一条目菜单本体。[floating] = 浮在页面上的定宽面板（右键菜单、抬起卡片旁边的菜单），
+/// 否则铺满手机底部面板。[flyout] = 二级菜单浮在行旁（鼠标、且旁边放得下），否则在面板内
+/// 下钻、行高给到 48。
 class _ItemMenuPanel extends StatefulWidget {
   const _ItemMenuPanel({
     required this.frame,
     required this.aspect,
     required this.flyout,
+    required this.floating,
   });
 
   final MediaItemDialogFrame frame;
   final double? aspect;
   final bool flyout;
+  final bool floating;
 
   static const double width = 320;
+
+  /// 主菜单旁边摆得下二级菜单的最小窗口宽度。
+  static const double flyoutMinWidth =
+      width +
+      _ItemSubmenuRowState._width +
+      _ItemSubmenuRowState._gap +
+      2 * _SubmenuLayout._margin;
 
   @override
   State<_ItemMenuPanel> createState() => _ItemMenuPanelState();
@@ -192,24 +215,27 @@ class _ItemMenuPanelState extends State<_ItemMenuPanel> {
               _buildPage(context, page),
             ],
           );
-    final Widget body = Focus(
-      focusNode: _bodyNode,
-      onKeyEvent: _onKey,
-      child: Shortcuts(
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowUp): PreviousFocusIntent(),
-        },
-        child: FocusTraversalGroup(
-          policy: OrderedTraversalPolicy(),
-          child: Padding(
-            padding: EdgeInsets.all(widget.flyout ? 6 : 12),
-            child: content,
+    final Widget body = _ItemMenuDensity(
+      row: widget.flyout ? 40 : 48,
+      child: Focus(
+        focusNode: _bodyNode,
+        onKeyEvent: _onKey,
+        child: Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
+            SingleActivator(LogicalKeyboardKey.arrowUp): PreviousFocusIntent(),
+          },
+          child: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: Padding(
+              padding: EdgeInsets.all(widget.floating ? 6 : 12),
+              child: content,
+            ),
           ),
         ),
       ),
     );
-    if (!widget.flyout) return body;
+    if (!widget.floating) return body;
     return SizedBox(
       width: _ItemMenuPanel.width,
       child: _ItemMenuSurface(child: SingleChildScrollView(child: body)),
@@ -402,7 +428,6 @@ class _AppleItemMenu extends StatelessWidget {
         child: FushiGlassMenu(
           route: route is FushiGlassMenuRouteMixin<Object?> ? route : null,
           focusFirst: true,
-          host: () => null,
           constraints: const BoxConstraints(minWidth: 300, maxWidth: 320),
           semanticLabel: frame.title,
           items: _items,
@@ -964,7 +989,9 @@ class _ItemWorkbenchTile extends StatelessWidget {
             label: status == null ? label : '$label, $status',
             excludeSemantics: true,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
+              constraints: BoxConstraints(
+                minHeight: math.max(44, _ItemMenuDensity.rowOf(context)),
+              ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -1146,7 +1173,7 @@ class _ItemMenuBackRow extends StatelessWidget {
 ///
 /// [flyout]：悬停、点按、Enter 或 → 打开紧贴本行的浮出二级菜单（右侧放不下时
 /// 翻到左侧，纵向夹在屏幕内），焦点移进二级菜单首项；← / Esc 收起并把焦点还给
-/// 本行。否则（手机底部面板）点了在面板内下钻。
+/// 本行。否则（长按卡片、手机底部面板、窄窗口）点了在面板内下钻。
 class _ItemSubmenuRow extends StatefulWidget {
   const _ItemSubmenuRow({
     required this.icon,

@@ -131,13 +131,10 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
     show leadingHeadwordOf;
 import 'package:fushi/src/media/manga/reader/page/manga_sentence_favorite.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButton;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
-    show
-        DictionaryPopupToolGroup,
-        dictionaryPopupTopActionConstraints,
-        kDictionaryPopupTopActionIconSize;
-import 'package:fushi/src/utils/components/fushi_icon_button.dart'
-    show FushiIconButton;
+    show DictionaryPopupHostAction, DictionaryPopupHostGlyph;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show DictionaryPopupInputSpec, dictionaryPopupInputSpecArrowPageTurn;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -146,12 +143,14 @@ import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show mangaOcrRecognitionLanguage;
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
@@ -867,6 +866,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    onTeardown(
+      watchReadingClockLifecycle(
+        setStopped: _study.setLifecycleStopped,
+        flushPosition: _flushPosition,
+      ),
+    );
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
     _sessionRemoteRelease = onTeardown(
@@ -973,17 +978,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     // 朗读是音频播放，按「画面是否可见」暂停（inactive 不停），与学习计时的
-    // 判据不同，不能并进下面的分支。
+    // 判据不同，由阅读时钟单独监听。
     _readAloud.onAppLifecycleChanged(state);
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      // 切屏 / 进后台自动暂停阅读计时（BUG-892）：stop 先结算部分窗口再封段落库。
-      _study.setLifecycleStopped(true);
-      unawaited(_flushPosition());
-    } else if (state == AppLifecycleState.resumed) {
-      // BUG-892 同款纪律：start() 只重锚 tick 起点并开新段，后台时长不会被计入。
-      // 仍被路由盖着时不续表（BUG-3994）。
-      _study.setLifecycleStopped(false);
+    if (state == AppLifecycleState.resumed) {
       // OS 层焦点丢失后 Flutter 不保证归还到原节点：切窗回来若不收回，翻页键全死。
       _focusOwnership.reclaim(FocusReclaimCause.appResumed);
     }
@@ -1794,6 +1791,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void inputHostClearDictionary() => clearDictionaryResult();
 
   @override
+  void inputHostDismissTopDictionary() => dismissTopPopup();
+
+  @override
   bool get inputHostReadAloudActive => _readAloud.active;
 
   @override
@@ -1885,7 +1885,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   MangaOcrWizardEngines ocrHostEngines() =>
       widget.ocrEnginesOverride ??
-      resolveMangaOcrWizardEngines(context: context, db: appModel.database);
+      resolveMangaOcrWizardEngines(
+        context: context,
+        db: appModel.database,
+        bookLanguage: _bookRow?.language,
+      );
 
   @override
   Future<bool> ocrHostConfirmLensUpload() =>
@@ -1908,7 +1912,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(
       showSystemOcrSetupDialog(
         context,
-        language: appModel.prefsRepo.mangaOcrLensLanguage,
+        language: mangaOcrRecognitionLanguage(
+          appModel.prefsRepo.mangaOcrLanguageFor(
+            bookLanguage: _bookRow?.language,
+          ),
+        ),
         setup: widget.systemOcrSetupOverride ?? const MethodChannelSystemOcr(),
       ),
     );
@@ -1961,59 +1969,62 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   // ── 查词（L7）────────────────────────────────────────────────────────
 
   MangaSentenceFavorite? _lookupFavorite;
-  Future<bool?>? _lookupFavoriteStatus;
 
-  /// 根弹窗顶栏的句子收藏与词条旁的单词收藏各用自己的身份。
+  /// 根弹窗那一句收藏了没有；null = 还在读，或读不出来（[_lookupFavoriteReadable] 为假，不给
+  /// 按钮）。
+  bool? _lookupFavoriteSaved;
+  bool _lookupFavoriteReadable = true;
+
+  Future<void> _readLookupFavoriteStatus(MangaSentenceFavorite target) async {
+    bool? saved;
+    try {
+      saved = await target.readStatus(appModel.database);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('MangaFushi.lookupFavoriteStatus', e, stack);
+    }
+    if (!mounted || !identical(target, _lookupFavorite)) return;
+    setState(() {
+      _lookupFavoriteSaved = saved;
+      _lookupFavoriteReadable = saved != null;
+    });
+  }
+
+  /// 根弹窗词头行 / 「⋯」里的句子收藏；与词条的单词收藏各用自己的身份。
   @override
-  Widget? buildPopupAudioControls() {
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      index == 0 ? _mangaPopupHostActions : null;
+
+  List<DictionaryPopupHostAction> _mangaPopupHostActions() {
     final MangaSentenceFavorite? target = _lookupFavorite;
-    if (target == null) return null;
-    return FutureBuilder<bool?>(
-      key: ObjectKey(target),
-      future: _lookupFavoriteStatus,
-      builder: (BuildContext context, AsyncSnapshot<bool?> snapshot) {
-        if (snapshot.connectionState == ConnectionState.done &&
-            !snapshot.hasData) {
-          return const SizedBox.shrink();
-        }
-        final bool saved = snapshot.data ?? false;
-        return FittedBox(
-          fit: BoxFit.scaleDown,
-          child: DictionaryPopupToolGroup(
-            children: <Widget>[
-              FushiIconButton(
-                icon: FushiIcons.resolve(FushiIcons.star, filled: saved),
-                tooltip: saved
-                    ? t.video_remote_control_unfavorite
-                    : t.widget_activity_favorite_sentence,
-                size: kDictionaryPopupTopActionIconSize,
-                enabledColor: saved
-                    ? Theme.of(context).colorScheme.primary
-                    : null,
-                constraints: dictionaryPopupTopActionConstraints(),
-                padding: EdgeInsets.zero,
-                enabled: snapshot.connectionState == ConnectionState.done,
-                onTap: () async {
-                  final bool changed = await target.apply(
-                    appModel.database,
-                    save: !saved,
-                    headword: leadingHeadwordOf(rootLookupResult),
-                  );
-                  if (!mounted ||
-                      !identical(target, _lookupFavorite) ||
-                      !changed) {
-                    return;
-                  }
-                  setState(() {
-                    _lookupFavoriteStatus = Future<bool>.value(!saved);
-                  });
-                },
-              ),
-            ],
-          ),
-        );
-      },
+    if (target == null || !_lookupFavoriteReadable) {
+      return const <DictionaryPopupHostAction>[];
+    }
+    final bool saved = _lookupFavoriteSaved ?? false;
+    return <DictionaryPopupHostAction>[
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.favoriteSentence,
+        glyph: saved
+            ? DictionaryPopupHostGlyph.sentenceFavorited
+            : DictionaryPopupHostGlyph.sentenceFavorite,
+        label: t.popup_header_button_favorite_sentence,
+        active: saved,
+        enabled: _lookupFavoriteSaved != null,
+        onTap: () => unawaited(_toggleLookupFavorite(target, save: !saved)),
+      ),
+    ];
+  }
+
+  Future<void> _toggleLookupFavorite(
+    MangaSentenceFavorite target, {
+    required bool save,
+  }) async {
+    final bool changed = await target.apply(
+      appModel.database,
+      save: save,
+      headword: leadingHeadwordOf(rootLookupResult),
     );
+    if (!mounted || !identical(target, _lookupFavorite) || !changed) return;
+    setState(() => _lookupFavoriteSaved = save);
   }
 
   /// 处理 OCR 文字命中后的选词 payload：查词与制卡上下文由
@@ -2034,7 +2045,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         data.mangaPageIndex,
         data.mangaSentenceGroup,
       );
-      _lookupFavoriteStatus = _lookupFavorite?.readStatus(appModel.database);
+      _lookupFavoriteSaved = null;
+      _lookupFavoriteReadable = true;
+      if (_lookupFavorite case final MangaSentenceFavorite target) {
+        unawaited(_readLookupFavoriteStatus(target));
+      }
     }
     int matched = 0;
     try {
@@ -2856,6 +2871,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       initialSettings: InAppWebViewSettings(
         verticalScrollBarEnabled: false,
         horizontalScrollBarEnabled: false,
+        // 条漫未放大时由浏览器原生滚动：头尾的平台回弹 / 拉伸（Android EdgeEffect、iOS
+        // bounces）不对应阅读动作，与小说阅读器连续模式同口径关掉（BUG-2578）。
+        overScrollMode: OverScrollMode.NEVER,
+        disallowOverScroll: true,
         scrollbarFadingEnabled: false,
         databaseEnabled: false,
         domStorageEnabled: false,

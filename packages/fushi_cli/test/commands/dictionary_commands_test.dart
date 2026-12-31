@@ -13,7 +13,7 @@ CtlRequestSpec _build(String group, String command, List<String> args) {
   final CtlCommandSpec spec = _spec(group, command);
   final ArgParser parser = ArgParser()
     ..addFlag('help', abbr: 'h', negatable: false);
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

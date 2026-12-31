@@ -7,11 +7,14 @@
 // 首页查词结果卡确实打开了转发。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('WebViewScrollNotificationBridge drives the shell bottom bar', () {
@@ -179,12 +182,17 @@ void main() {
     ).readAsStringSync();
 
     test('home lookup result WebView forwards its scroll to the shell', () {
-      final int webviewAt = page.indexOf('key: _resultWebViewKey,');
-      expect(webviewAt, greaterThan(0));
-      final int end = page.indexOf('nudgeSurfaceOnRender', webviewAt);
+      final DartSource home = DartSource(page);
+      final Expression result = callsNamed(home.unit, 'DictionaryPopupWebView')
+          .where(
+            (Expression call) =>
+                namedArgumentOf(call, 'key')?.toSource() == '_resultWebViewKey',
+          )
+          .single;
+      final Expression layout = callsNamed(result, 'PopupLayoutBridge').single;
       expect(
-        page.substring(webviewAt, end),
-        contains('forwardScrollToHost: true'),
+        namedArgumentOf(layout, 'forwardScrollToHost')?.toSource(),
+        'true',
       );
     });
 

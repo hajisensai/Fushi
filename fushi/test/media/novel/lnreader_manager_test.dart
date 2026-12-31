@@ -757,8 +757,10 @@ void main() {
       'https://a.b/c.json',
     );
     expect(
-      lnReaderStoreDisplayName(kLnReaderLegacyOfficialStoreUrl),
-      'LNReader/lnreader-plugins',
+      lnReaderStoreDisplayName(
+        'https://raw.githubusercontent.com/user/repo/main/plugins.min.json',
+      ),
+      'user/repo',
     );
   });
 

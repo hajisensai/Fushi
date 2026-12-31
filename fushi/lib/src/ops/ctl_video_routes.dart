@@ -7,16 +7,12 @@ import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindUiOfDbValue;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
-    show VideoMetadataDatabaseStore;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind, VideoMetadataProviderKind;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
     show lookupOfWork;
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
-    show kSelectableVideoMetadataProviders;
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart'
     show TmdbCollectionPartsRefreshResult, productionAniDbXmlDirectory;
 import 'package:fushi_engine/media/video/metadata/video_series_relation_refresh.dart';
@@ -28,6 +24,7 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
 import 'package:fushi/src/ops/ctl_video_player_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
@@ -152,40 +149,10 @@ class _VideoCtl {
 
   // ── 作品定位 ────────────────────────────────────────────────────────────
 
-  /// 作品 id → 计划器作品单元（与库页「重新刮削」同两条定位函数）。
-  ///
-  /// 合集在计划里可能是 N 个独立作品（BUG-2433）：[allowAmbiguous] 为 false 时
-  /// 不默选第一个（写身份猜错就写到别的作品上），回 409 并列出成员作品 id。
   Future<VideoPendingScrapeWork> _plannedWork(
     CtlVideoWorkId id, {
     bool allowAmbiguous = false,
-  }) async {
-    switch (id) {
-      case CtlVideoBookWorkId(:final String bookUid):
-        final VideoPendingScrapeWork? planned =
-            await planScrapeWorkForVideoBook(_db, bookUid);
-        if (planned == null) {
-          throw CtlFailure.notFound(
-            '${id.stableKey} 不在任何本机视频的刮削计划里'
-            '（远端流 / 媒体服务器视频、目录分组导入或特典不参与刮削）',
-          );
-        }
-        return planned;
-      case CtlVideoCollectionWorkId(:final int collectionId):
-        final List<VideoPendingScrapeWork> planned =
-            await planScrapeWorksForCollection(_db, collectionId);
-        if (planned.isEmpty) {
-          throw CtlFailure.notFound('${id.stableKey} 不在任何本机视频来源的刮削计划里');
-        }
-        if (planned.length > 1 && !allowAmbiguous) {
-          throw CtlFailure.conflict(
-            '${id.stableKey} 在刮削计划里是 ${planned.length} 个独立作品，请指定其一：'
-            '${planned.map((VideoPendingScrapeWork u) => u.work.stableKey).join(' ')}',
-          );
-        }
-        return planned.first;
-    }
-  }
+  }) => planCtlVideoWork(_db, id, allowAmbiguous: allowAmbiguous);
 
   // ── 作品列表 ────────────────────────────────────────────────────────────
 
@@ -438,16 +405,12 @@ class _VideoCtl {
         return <String, Object?>{...head, ...await _awaitReport(task)};
       case CtlVideoWorkTarget(:final CtlVideoWorkId workId):
         final VideoPendingScrapeWork unit = await _plannedWork(workId);
-        final VideoMetadataLookup? confirmed = await VideoMetadataDatabaseStore(
+        final VideoMetadataLookup? confirmed = await ctlVideoRescrapeIdentity(
           _db,
-        ).confirmedLookup(unit.work);
-        // 只有生产主源身份才按身份直取；历史 provider（AniList…）的
-        // 旧身份不得触发退役 provider 的网络请求，按未识别处理。
-        final bool byIdentity =
-            confirmed != null &&
-            kSelectableVideoMetadataProviders.contains(confirmed.provider);
+          unit.work,
+        );
         final Future<SourceScrapeReport> task;
-        if (byIdentity) {
+        if (confirmed != null) {
           task = runtime.observe(
             controller.rescrapeWorkWithLookup(
               source: unit.source,
@@ -473,8 +436,8 @@ class _VideoCtl {
         final Map<String, Object?> head = <String, Object?>{
           'workId': unit.work.stableKey,
           'title': unit.work.title,
-          'mode': byIdentity ? 'identity' : 'auto',
-          if (byIdentity) 'identity': ctlVideoLookupJson(confirmed),
+          'mode': confirmed != null ? 'identity' : 'auto',
+          if (confirmed != null) 'identity': ctlVideoLookupJson(confirmed),
         };
         if (!wait) {
           unawaited(
@@ -497,20 +460,30 @@ class _VideoCtl {
         .getVideoSourceScrapeRuns(limit: limit);
     final VideoSourceScrapeConfirmation? confirmation =
         controller?.pendingConfirmation;
+    final CtlLockedWorks locked = await CtlLockedWorks.load(_db);
     return <String, Object?>{
       'busy': controller?.isBusy ?? false,
       'progress': controller == null
           ? null
-          : ctlVideoProgressJson(controller.progress),
+          : locked.row(
+              ctlVideoProgressJson(controller.progress),
+              keep: const <String>{'sourceId', 'source'},
+            ),
       'queuedManual': controller?.queuedManualRequestCount ?? 0,
+      if (controller != null)
+        ...locked.aiPending(aiPendingPageOf(controller.aiPending)),
       'pendingConfirmation': confirmation == null
           ? null
-          : <String, Object?>{
-              'id': ctlVideoConfirmationId(confirmation).value,
-              'work': confirmation.localWorkTitle,
-              'source': confirmation.sourceLabel,
-              'candidates': confirmation.candidates.length,
-            },
+          : locked.row(
+              <String, Object?>{
+                'id': ctlVideoConfirmationId(confirmation).value,
+                'work': confirmation.localWorkTitle,
+                'source': confirmation.sourceLabel,
+                'candidates': confirmation.candidates.length,
+              },
+              hidden: locked.names(confirmation.workStableKey),
+              keep: const <String>{'source', 'candidates'},
+            ),
       'runs': <Map<String, Object?>>[
         for (final VideoSourceScrapeRunRow run in runs)
           <String, Object?>{
@@ -581,7 +554,10 @@ class _VideoCtl {
       'busy': controller?.isBusy ?? false,
       'pending': confirmation == null
           ? null
-          : ctlVideoConfirmationJson(confirmation),
+          : (await CtlLockedWorks.load(_db)).row(
+              ctlVideoConfirmationJson(confirmation),
+              keep: const <String>{'sourceId', 'source'},
+            ),
     };
   }
 

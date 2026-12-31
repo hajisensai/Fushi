@@ -26,6 +26,7 @@ import 'dart:typed_data';
 
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show VideoDownloadJobRow;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
@@ -38,6 +39,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/discovery/direct_link_download.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/ctl_download_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -128,24 +130,58 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   @override
   Future<Map<String, Object?>> capability() => _pipeline.capability();
 
+  /// 上锁（未解锁）作品的下载照列、照样能管，只遮掉是哪部：任务归进了上锁的合集，或标题就是
+  /// 上锁作品的。
+  Future<Map<String, Object?> Function(Map<String, Object?> wire)>
+  _mask() async {
+    final CtlLockedWorks locked = await CtlLockedWorks.load(_appModel.database);
+    if (!locked.visibility.hidesAnything) {
+      return (Map<String, Object?> wire) => wire;
+    }
+    final Set<String> hidden = <String>{
+      for (final VideoDownloadJobRow row in await _pipeline.host.listJobs())
+        if (row.collectionId case final int id
+            when locked.visibility.hidesCollection(id))
+          row.jobId,
+    };
+    return (Map<String, Object?> wire) => locked.row(
+      wire,
+      hidden: hidden.contains(wire['jobId']),
+      keep: const <String>{'mediaKind'},
+    );
+  }
+
+  Future<Map<String, Object?>> _masked(
+    Future<Map<String, Object?>> wire,
+  ) async => (await _mask())(await wire);
+
   @override
   Future<List<Map<String, Object?>>> listJobs() async => <Map<String, Object?>>[
     ...await _pipeline.listJobs(),
     // 直链队列（下载页「直链下载」分区）的任务并进同一张表，id 带 `direct:` 前缀。
     ...await _direct.listJobs(),
-  ];
+  ].map(await _mask()).toList();
 
   @override
   Future<Map<String, Object?>> getJob(String id) =>
-      _isDirect(id) ? _direct.getJob(id) : _pipeline.getJob(id);
+      _masked(_isDirect(id) ? _direct.getJob(id) : _pipeline.getJob(id));
 
   @override
   Future<Map<String, Object?>> details(String id) =>
-      _isDirect(id) ? _direct.details(id) : _pipeline.details(id);
+      _masked(_isDirect(id) ? _direct.details(id) : _pipeline.details(id));
 
   @override
-  Future<List<Map<String, Object?>>> subtitles(String id) =>
-      _isDirect(id) ? _direct.subtitles(id) : _pipeline.subtitles(id);
+  Future<List<Map<String, Object?>>> subtitles(String id) async {
+    if (_isDirect(id)) return _direct.subtitles(id);
+    final bool hidden = (await getJob(id))['locked'] == true;
+    final List<Map<String, Object?>> rows = await _pipeline.subtitles(id);
+    if (!hidden) return rows;
+    final CtlLockedWorks locked = await CtlLockedWorks.load(_appModel.database);
+    return <Map<String, Object?>>[
+      for (final Map<String, Object?> row in rows)
+        locked.row(row, hidden: true, keep: const <String>{'subtitleId'}),
+    ];
+  }
 
   @override
   Future<Map<String, Object?>> add(Map<String, Object?> values) async {
@@ -207,13 +243,14 @@ class _LocalDownloadFacade implements DownloadOpFacade {
 
   @override
   Future<Map<String, Object?>> resume(String id) =>
-      _isDirect(id) ? _direct.resume(id) : _pipeline.resume(id);
+      _masked(_isDirect(id) ? _direct.resume(id) : _pipeline.resume(id));
 
   @override
-  Future<Map<String, Object?>> setPriority(String id, int priority) =>
-      _isDirect(id)
-      ? _direct.setPriority(id, priority)
-      : _pipeline.setPriority(id, priority);
+  Future<Map<String, Object?>> setPriority(String id, int priority) => _masked(
+    _isDirect(id)
+        ? _direct.setPriority(id, priority)
+        : _pipeline.setPriority(id, priority),
+  );
 
   /// 与下载页任务面板「删除」同一路径：本机缺省保留已下载文件（BUG-3437）。
   @override

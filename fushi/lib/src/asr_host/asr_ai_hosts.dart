@@ -80,6 +80,7 @@ AsrProofreadHost appAsrProofreadHost(
           throw const SubtitleAiRequestFailure(kSubtitleAiNotConfigured);
         }
         final AiChatClient client = AiChatClient(
+          feature: AiFeature.subtitleProofread,
           cancelled: cancel.whenCancelled,
         );
         try {

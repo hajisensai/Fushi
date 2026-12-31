@@ -21,6 +21,7 @@ import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
@@ -55,7 +56,6 @@ List<CtlRoute> buildMusicCtlRoutes(OpContext context) {
   return buildMusicCtlRoutesFor(
     database: () => context.appModel.database,
     gates: context.gates,
-    isLockedPlugin: (String id) => music().musicPluginManager.isLocked(id),
     player: () => EngineMusicCtlPlayer(music().musicSession.engine),
     scraper: () {
       final MusicScrapeService service = music().musicScrape;
@@ -244,7 +244,6 @@ List<CtlRoute> buildMusicCtlRoutesFor({
   required MusicCtlScraper Function() scraper,
   required Future<void> Function(FushiDatabase db, int sourceId) removeSource,
   MusicScrapeJobs? jobs,
-  bool Function(String id)? isLockedPlugin,
   int Function()? clock,
 }) {
   final MusicScrapeJobs registry = jobs ?? MusicScrapeJobs.instance;
@@ -266,16 +265,18 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         ?p.current?.trackUid,
       ],
     );
-    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    final MediaVisibility visibility = await MediaVisibility.load(db);
     bool visible(MusicPlayItem item) {
       final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
-      if (plugin != null) return isLockedPlugin?.call(plugin) == false;
+      if (visibility.hidesMusicTrack(item.trackUid) ||
+          (item.albumUid != null &&
+              visibility.hidesMusicAlbum(item.albumUid!))) {
+        return false;
+      }
+      if (plugin != null) return !visibility.hidesMusicPlugin(plugin);
       if (item.serverTrack != null) return true;
       final MusicTrackRow? track = tracks[item.trackUid];
-      return track != null &&
-          track.deletedAt == null &&
-          !locked.contains(track.albumUid) &&
-          !locked.contains(item.albumUid);
+      return track != null && track.deletedAt == null;
     }
 
     return (p.current == null || visible(p.current!)) && p.queue.every(visible);
@@ -299,11 +300,19 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     return musicPlayerStateJson(p);
   }
 
+  Future<List<MediaSourceRow>> visibleSources() async {
+    final FushiDatabase db = database();
+    final MediaVisibility visibility = await MediaVisibility.load(db);
+    return <MediaSourceRow>[
+      for (final MediaSourceRow row in await db.getMediaSourcesByKind(
+        SourceLibraryKind.music.dbValue,
+      ))
+        if (!visibility.hidesMusicSource(row)) row,
+    ];
+  }
+
   Future<List<MusicSourceRowJson>> musicSources() async => <MusicSourceRowJson>[
-    for (final MediaSourceRow row in await database().getMediaSourcesByKind(
-      SourceLibraryKind.music.dbValue,
-    ))
-      if (!row.isMusicLocked) _sourceJson(row),
+    for (final MediaSourceRow row in await visibleSources()) _sourceJson(row),
   ];
 
   return <CtlRoute>[
@@ -595,12 +604,10 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       (CtlCall call) async {
         final int? id = int.tryParse(call.params['id'] ?? '');
         final FushiDatabase db = database();
-        final MediaSourceRow? row = id == null
-            ? null
-            : await db.getMediaSourceById(id);
-        if (row == null ||
-            row.isMusicLocked ||
-            row.mediaKind != SourceLibraryKind.music.dbValue) {
+        final MediaSourceRow? row = (await visibleSources())
+            .where((MediaSourceRow r) => r.id == id)
+            .firstOrNull;
+        if (row == null) {
           throw CtlFailure.notFound('没有 id=${call.params['id']} 的音乐扫描根');
         }
         // 曲目行不挂来源外键，只删来源会留下曲库里的孤儿曲目：先按扫描器「文件已不在」
@@ -627,10 +634,8 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         final FushiDatabase db = database();
         final int? only = call.optInt('source');
         final List<MediaSourceRow> targets = <MediaSourceRow>[
-          for (final MediaSourceRow row in await db.getMediaSourcesByKind(
-            SourceLibraryKind.music.dbValue,
-          ))
-            if (!row.isMusicLocked && (only == null || row.id == only)) row,
+          for (final MediaSourceRow row in await visibleSources())
+            if (only == null || row.id == only) row,
         ];
         if (only != null && targets.isEmpty) {
           throw CtlFailure.notFound('没有 id=$only 的音乐扫描根');
@@ -798,12 +803,12 @@ Map<String, Object?> musicPlayerStateJson(MusicCtlPlayer p) {
   };
 }
 
-/// 控制通道 / AI 看到的曲库快照：上锁的专辑与其曲目一律不给，不继承前台的解锁会话
-/// （路由与播放撤销共用）。
+/// 控制通道 / AI 看到的曲库快照：上锁（未解锁）的专辑与其曲目不在里面（路由与播放撤销
+/// 共用）。
 Future<MusicLibrarySnapshot> loadMusicCtlSnapshot(FushiDatabase db) async {
   final MusicLibrarySnapshot library = await MusicLibrarySnapshot.load(db);
   return library.withoutAlbums(
-    (await db.lockedEntryKeys(TagHostKind.musicAlbum)).contains,
+    (await MediaVisibility.load(db)).hidesMusicAlbum,
   );
 }
 

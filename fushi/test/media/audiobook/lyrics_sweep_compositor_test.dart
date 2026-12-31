@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:html/parser.dart' as html;
+import '../../helpers/source_guard.dart';
 
 /// 歌词逐字扫过只靠合成器可动画的属性推进。
 ///
@@ -55,16 +57,23 @@ String _html({required bool vertical}) => LyricsModeHtml.generate(
   theme: _theme,
 );
 
-String _section(String doc, String start, String end) {
-  final int from = doc.indexOf(start);
-  if (from < 0) throw StateError('生成文档里找不到 $start');
-  final int to = doc.indexOf(end, from);
-  if (to < 0) throw StateError('生成文档里找不到 $end');
-  return doc.substring(from, to);
+String _sweepJs(String doc) {
+  final String script = html
+      .parse(doc)
+      .querySelectorAll('script')
+      .map((e) => e.text)
+      .join('\n');
+  return balancedBlockFrom(
+    script,
+    anchorIndex(script, 'function _lyTx(', lexicon: SourceLexicon.js),
+    openSearchFrom: anchorIndex(
+      script,
+      'window.__lyricsSetPlaying = function',
+      lexicon: SourceLexicon.js,
+    ),
+    lexicon: SourceLexicon.js,
+  );
 }
-
-String _sweepJs(String doc) =>
-    _section(doc, '// ── 逐字扫过（Niratan line progress）──', '// 覆盖层主题热更');
 
 Future<void> _runJs(String code) async {
   final Directory dir = Directory.systemTemp.createTempSync('lyrics-sweep-');
@@ -268,10 +277,19 @@ console.log('SWEEP_OK');
 
   test('进度映射与旧渐变一致：软边中心 = 全句进度，跨行接续，竖排右起逐列', () async {
     final String sweep = _sweepJs(_html(vertical: true));
-    final String pure = _section(
+    final String pure = balancedBlockFrom(
       sweep,
-      'function __lyricsSweepLines(',
-      'function _lyCueScale(',
+      anchorIndex(
+        sweep,
+        'function __lyricsSweepLines(',
+        lexicon: SourceLexicon.js,
+      ),
+      openSearchFrom: anchorIndex(
+        sweep,
+        'function __lyricsSweepFrames(',
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
     );
     await _runJs('''
 const assert=require('node:assert/strict');

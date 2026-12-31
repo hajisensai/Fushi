@@ -3236,10 +3236,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   ///
   AiProviderConfig? _resolveTextProcessAiProvider() {
     final PreferencesRepository prefs = _appModel.prefsRepo;
-    return prefs.aiFeatureAssignments.resolve(
-      AiFeature.galgameTextProcess,
-      prefs.aiProviders,
-    );
+    return prefs.resolveAiFeatureProvider(AiFeature.galgameTextProcess);
   }
 
   /// 线程选择（下拉 / Apple pop-up 共用）：空串 = 不选；换线程清掉选中行与未读。

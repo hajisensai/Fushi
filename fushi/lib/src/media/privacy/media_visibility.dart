@@ -150,6 +150,9 @@ final class MediaVisibility {
   /// 此刻有没有任何本机条目被藏（false 时消费端可跳过逐条判定）。
   bool get hidesAnything => _pending || _snapshot != null;
 
+  /// 交给按快照过滤的引擎函数（整库地图）：已解锁 = 没有上锁的。
+  MediaLockSnapshot get locks => _snapshot ?? MediaLockSnapshot.none;
+
   /// 按标签宿主种类问。
   bool hides(TagHostKind kind, String entryKey) =>
       _pending || (_snapshot?.isLocked(kind, entryKey) ?? false);
@@ -159,6 +162,13 @@ final class MediaVisibility {
 
   /// 字幕书 / 有声书（`srt_books.uid`）。
   bool hidesSrtBook(String uid) => hides(TagHostKind.srt, uid);
+
+  /// 能读 / 能听的一部作品：正文书与配对的字幕书是同一部，任一上锁（含所在合集上锁）都算。
+  /// 按键取作品的地方用它；手里只有一种键时只给那一种。
+  bool hidesReading({String? bookKey, String? srtUid}) =>
+      _pending ||
+      (bookKey != null && bookKey.isNotEmpty && hidesWork(key: bookKey)) ||
+      (srtUid != null && srtUid.isNotEmpty && hidesWork(key: srtUid));
 
   /// 视频文件（`video_books.book_uid`）。
   bool hidesVideo(String bookUid) => hides(TagHostKind.video, bookUid);
@@ -181,6 +191,10 @@ final class MediaVisibility {
   /// 这些只拿着 trackUid 的地方用它。
   bool hidesMusicTrack(String trackUid) =>
       _pending || (_snapshot?.isMusicTrackLocked(trackUid) ?? false);
+
+  /// 音乐来源（扫描根）自己上了锁：连这个来源在库里都不说。
+  bool hidesMusicSource(MediaSourceRow source) =>
+      !_unlocked && source.isMusicLocked;
 
   /// 合集成员行（`media_collection_items` 的 mediaType / entryKey）。认不出的种类不藏。
   bool hidesCollectionMember(String mediaType, String entryKey) =>

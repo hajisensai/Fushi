@@ -254,7 +254,7 @@ abstract final class DesignControls {
       _m3ePending,
     ),
     Allowance(
-      'fushi/lib/src/utils/components/fushi_material_components.dart',
+      'fushi/lib/src/utils/components/fushi_log_and_editor_panels.dart',
       'Tooltip',
       1,
       _m3ePending,
@@ -336,6 +336,12 @@ abstract final class DesignControls {
       'extends SnackBar',
       1,
       'FushiSnackBar 本体：继承 SnackBar 才能交给 ScaffoldMessenger，外观全部自绘',
+    ),
+    Allowance(
+      'fushi/lib/src/utils/components/fushi_undo_snack_bar.dart',
+      'extends SnackBar',
+      1,
+      'FushiUndoSnackBar 本体：继承 SnackBar 才能交给 ScaffoldMessenger，外观全部自绘',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/gal_lookup_samples_dialog.dart',

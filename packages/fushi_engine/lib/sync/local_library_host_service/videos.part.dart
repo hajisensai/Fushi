@@ -210,7 +210,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // 无从服务——整段不碰文件系统，sizeBytes 留 null、hasSubtitle 为 false。
     if (videoPath.isNotEmpty && !lacksLocalMediaFile(videoPath)) {
       // 一次 stat 同时拿存在性与体积（旧实现 existsSync + lengthSync 两次同步调用）。
-      final FileStat? stat = await _statRegularFile(videoPath);
+      // 原盘分集是虚拟路径，按它背后的 `.mpls` 判（与整卷标题同一口径）。
+      final FileStat? stat = await _statRegularFile(
+        videoMemberPresencePath(videoPath),
+      );
       if (stat != null) {
         sizeBytes = stat.size;
         // 只下发文件名（basename），目录结构留在 host（BUG-3613，见
@@ -470,8 +473,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     if (path == null || path.isEmpty) return null;
     if (lacksLocalMediaFile(path)) return null;
     // async stat：视频常在网络盘上，同步 existsSync 会冻结 host 所在 isolate（BUG-3756）。
-    final String? existing = await _existingFilePathAsync(path);
-    return existing == null ? null : File(existing);
+    // 蓝光分集（`00001.p03.mpls`）是虚拟路径：按背后的 `.mpls` 判在不在，返回的仍是成员
+    // 路径——段表、ffmpeg 与指纹都按它认出是哪一集。
+    final String? existing = await _existingFilePathAsync(
+      videoMemberPresencePath(path),
+    );
+    return existing == null ? null : File(path);
   }
 
   /// 远端原盘（[VideoDiscShareHost]）：视频行的成员路径是原盘标题时反推盘根。只认
@@ -526,7 +533,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     int episodeIndex = 0,
   }) async {
     final File? file = await resolveVideoFile(id, episodeIndex: episodeIndex);
-    if (file == null) return null;
+    // 按字节读：原盘标题没有这样一个文件（`.mpls` 只是索引），与本机播放同一判据。
+    if (file == null || !await hasLocalSingleMediaFile(file.path)) return null;
     return dandanplayFileKeyOf(file);
   }
 
@@ -1028,8 +1036,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 与 host 用户在自己视频库长按删除同语义：repository 的完整删除 operation 负责
   /// DB 行 + 字幕 cue + 合集引用 + 删除墓碑及 app-owned 配图/字幕回收；host 再回收
   /// 自己接收上传时创建的视频副本。用户自己导入的原始视频文件绝不删除。
+  ///
+  /// [dismissFromSources] 与 [LocalBookLibraryHost.deleteBook] 同口径。
   @override
-  Future<void> deleteVideo(String id) async {
+  Future<void> deleteVideo(String id, {bool dismissFromSources = true}) async {
     _assertSafeVideoId(id);
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
@@ -1037,7 +1047,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     try {
       VideoBookRow? removed;
       Future<void> Function()? reclaim;
-      await _runDeletion(
+      Future<void> remove() => _runDeletion(
         (PeerDeleteOperation? operation) async {
           final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
           if (row == null) return;
@@ -1051,6 +1061,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
                 id,
                 scope: DeleteScope.syncEverywhere,
                 compactDatabase: false,
+                dismissFromSources: dismissFromSources,
                 deferReclaim: (Future<void> Function() run) => reclaim = run,
               );
           if (deleted) removed = row;
@@ -1063,6 +1074,16 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
             await _deleteUploadedVideoCopy(row);
           }
         },
+      );
+      if (!dismissFromSources) {
+        await remove();
+        return;
+      }
+      // 删行与回执同一个事务：来源里原件的指纹要在开事务之前取好。
+      await _db.withSourceDismissalFingerprints(
+        mediaTypes: <String>{SourceLibraryKind.video.dbValue},
+        uids: <String>[id],
+        action: remove,
       );
     } finally {
       lease.release();
@@ -1820,10 +1841,10 @@ Future<String> _freeBackupPath(String path) async {
   return candidate;
 }
 
-/// 校验视频 id 不含路径穿越字符（`..` / `\`）。id 允许 `/`（bookUid 形如
+/// 校验视频 id 不含路径穿越（`..` 段 / `\`；名字里连着的点不算）。id 允许 `/`（bookUid 形如
 /// `video/xxx`），落盘前经 [_uploadedVideoDirName] 压平。
 void _assertSafeVideoId(String id) {
-  if (id.isEmpty || id.contains('..') || id.contains('\\')) {
+  if (id.isEmpty || id.contains('\\') || hasParentSegment(id)) {
     throw ArgumentError.value(id, 'id', 'unsafe video id');
   }
 }
@@ -1850,7 +1871,7 @@ String _uploadedVideoFileName(String? originalFileName, String id) {
     final String base = p.basename(originalFileName);
     final String safe = base.replaceAll(RegExp(r'[/\\]'), '_');
     if (safe.isNotEmpty &&
-        !safe.contains('..') &&
+        !hasParentSegment(safe) &&
         p.extension(safe).isNotEmpty) {
       return safe;
     }

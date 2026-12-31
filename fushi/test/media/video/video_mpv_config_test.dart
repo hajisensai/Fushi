@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show BlurayEdlSegment, buildBlurayEdlUri;
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('parseMpvConf', () {
@@ -167,27 +168,21 @@ keep-open=yes
           final String src = File(
             'lib/src/media/video/video_player_controller.dart',
           ).readAsStringSync();
-          String body(String signature) {
-            final int start = src.indexOf(signature);
-            expect(start, isNonNegative, reason: signature);
-            final int end = src.indexOf('\n  }\n', start);
-            return src.substring(start, end);
-          }
 
           expect(
-            body('Future<void> setSpeed(double rate)'),
+            DartSource(src).declarationCode('setSpeed'),
             contains('_syncAudioSpdif()'),
           );
           expect(
-            body('Future<void> setVolume(double value)'),
+            DartSource(src).declarationCode('setVolume'),
             contains('_syncAudioSpdif()'),
           );
           expect(
-            body('Future<double> toggleMute()'),
+            DartSource(src).declarationCode('toggleMute'),
             contains('_syncAudioSpdif()'),
           );
           expect(
-            body('Future<void> applyMpvConfig(VideoMpvConfig config)'),
+            DartSource(src).declarationCode('applyMpvConfig'),
             contains('outputVolume: _outputVolume'),
           );
           expect(
@@ -778,22 +773,14 @@ keep-open=yes
       final String src = File(
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync();
-      final int select = src.indexOf(
-        // BUG-3276 起签名多了命名参数 timingInput，只锚方法名。
-        'Future<bool> selectEmbeddedGraphicTrack(',
-      );
-      final String selectBody = src.substring(
-        select,
-        src.indexOf('\n  }\n', select),
-      );
+      final String selectBody = DartSource(
+        src,
+      ).bodyCode('selectEmbeddedGraphicTrack');
       expect(
         selectBody.contains('buildGraphicSubtitleSeekPrerollProperties('),
         isTrue,
       );
-      final int off = src.indexOf(
-        'Future<void> selectSubtitleTrack(SubtitleTrack track)',
-      );
-      final String offBody = src.substring(off, src.indexOf('\n  }\n', off));
+      final String offBody = DartSource(src).bodyCode('selectSubtitleTrack');
       expect(
         offBody.contains('buildDefaultSubtitleSeekPrerollProperties()'),
         isTrue,
@@ -850,6 +837,12 @@ keep-open=yes
       expect(m['demuxer-max-back-bytes'], '${64 * 1024 * 1024}');
       // 容忍 WiFi 抖动：放宽 media_kit 默认 5s 超时到 30s。
       expect(m['network-timeout'], '30');
+      // FFmpeg http 断流重连：只管读到一半断了；打开阶段的失败由中继重试并回 502，
+      // 再让 FFmpeg 退避重试只会让死源的「打不开」晚报。
+      expect(m['stream-lavf-o'], kMpvNetworkStreamLavfOptions);
+      expect(m['stream-lavf-o'], contains('reconnect=1'));
+      expect(m['stream-lavf-o'], contains('reconnect_streamed=1'));
+      expect(m['stream-lavf-o'], isNot(contains('reconnect_on_')));
     });
 
     test('mobile halves the demuxer buffers (iOS jetsam headroom)', () {
@@ -920,7 +913,7 @@ keep-open=yes
       expect(m.containsKey('scale'), isFalse);
       expect(m.containsKey('hwdec'), isFalse);
       expect(m.containsKey('video-rotate'), isFalse);
-      // 全是网络缓存族属性。
+      // 全是网络缓存与重连族属性。
       expect(m.keys.toSet(), <String>{
         'cache',
         'cache-on-disk',
@@ -928,6 +921,7 @@ keep-open=yes
         'demuxer-max-bytes',
         'demuxer-max-back-bytes',
         'network-timeout',
+        'stream-lavf-o',
       });
     });
   });

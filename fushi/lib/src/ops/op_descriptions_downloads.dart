@@ -25,6 +25,7 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'Open an AI download session from one sentence ("download Frieren '
           'episode 3", a novel title…). It parses and searches only; nothing is '
           'downloaded until downloads.ai-session.confirm. Returns the session id.',
+      aiUses: const <OpAiUse>[OpAiUse.primary('videoAcquire')],
       params: const <OpParam>[
         OpParam.string(
           'domain',

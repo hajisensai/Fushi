@@ -257,12 +257,11 @@ void main() {
       int builds = 0;
       Widget bar(BuildContext _) {
         builds++;
-        return Text(c.actionBarData?.text ?? '');
+        return Text(c.actionBarSelection?.data.text ?? '');
       }
 
       c.showActionBar(
-        _data(),
-        sectionIndex: 3,
+        ReaderMenuSelection.body(_data(), 3),
         overlay: () => Overlay.maybeOf(context),
         builder: bar,
       );
@@ -271,9 +270,15 @@ void main() {
       expect(builds, 1);
 
       int overlayLookups = 0;
+      final ReaderSelectionData lyrics = _data(
+        normalizedOffset: null,
+        normalizedLength: null,
+      );
       c.showActionBar(
-        _data(),
-        sectionIndex: 5,
+        ReaderMenuSelection.lyrics(lyrics, (
+          sectionIndex: 5,
+          span: (offset: 14, length: 1),
+        )),
         overlay: () {
           overlayLookups++;
           return Overlay.maybeOf(context);
@@ -284,10 +289,12 @@ void main() {
       expect(overlayLookups, 0, reason: '已有操作条时原地刷新，不再插入');
       expect(builds, 2);
 
-      final ({ReaderSelectionData data, int? sectionIndex})? taken = c
-          .takeActionBar();
+      c.adoptSelectionData(_data(), sectionIndex: 99);
+      final ReaderMenuSelection? taken = c.takeActionBar();
+      expect(taken?.data, same(lyrics));
       expect(taken?.sectionIndex, 5);
-      expect(c.actionBarData, isNull);
+      expect((taken?.offset, taken?.length), (14, 1));
+      expect(c.actionBarSelection, isNull);
       await tester.pump();
       expect(find.text('本'), findsNothing);
       expect(c.takeActionBar(), isNull);

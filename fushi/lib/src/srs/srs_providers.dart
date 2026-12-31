@@ -29,8 +29,10 @@ import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show
         ChangeNotifier,
+        TargetPlatform,
         ValueListenable,
         ValueNotifier,
+        defaultTargetPlatform,
         mapEquals,
         visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,11 +54,18 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
     show readSrsMiningTargetOrNotify;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/content_font_chain.dart'
+    show SystemFontCoverage;
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/shortcuts/input_binding.dart' show ShortcutBindingSet;
+import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
+import 'package:fushi/src/shortcuts/shortcut_registry.dart'
+    show FushiShortcutRegistry;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/preference_keys.dart'
@@ -213,6 +222,15 @@ final Provider<List<String>> srsCardFontFamiliesProvider =
       return (jsonDecode(joined) as List<Object?>).whereType<String>().toList();
     });
 
+/// 本机 Windows 已装字体的日文覆盖表（其它平台 / 问不到为 null）。
+///
+/// 原生卡面据此判断日文字形是否落到系统 `Yu Gothic` Regular
+/// （`contentUsesThinYuGothic`）。仅查原生字体通道（不扫盘）。
+final FutureProvider<SystemFontCoverage?> windowsFontCoverageProvider =
+    FutureProvider<SystemFontCoverage?>(
+      (Ref ref) => SystemFontCatalog.ensureCoverage(),
+    );
+
 /// 复习页评分栏是否只留「重来 / 良好」（按 profile 的偏好，对齐 AnkiDroid
 /// hideHardAndEasy；键盘 2/4 仍有效）。
 final Provider<bool> srsReviewHideHardEasyProvider = Provider<bool>(
@@ -228,6 +246,48 @@ final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
         appProvider.select((AppModel app) => app.prefsRepo.srsReviewGestures),
       ),
     );
+
+/// 用户要不要藏评分按钮（按 profile 的偏好，默认不藏）。真藏不藏还要看
+/// [srsReviewRatingBarHideableProvider]。
+final Provider<bool> srsReviewHideRatingBarProvider = Provider<bool>(
+  (Ref ref) =>
+      _watchPref(ref, (PreferencesRepository p) => p.srsReviewHideRatingBar),
+);
+
+/// 藏掉评分按钮后还评不评得了：答案面的手势至少能评「重来」和「良好」；桌面上滑动 / 长按
+/// 用鼠标做不出来，那两档还要有鼠标能做的手势、或键盘 / 鼠标快捷键。
+///
+/// 按钮显不显示由它现算、不回写偏好：手势或快捷键被清掉，按钮当场回来；绑回去又藏起来。
+final Provider<bool> srsReviewRatingBarHideableProvider = Provider<bool>((
+  Ref ref,
+) {
+  final SrsReviewGestureMap gestures = ref.watch(srsReviewGesturesProvider);
+  final bool hideHardEasy = ref.watch(srsReviewHideHardEasyProvider);
+  if (!gestures.canRateByGesture(hideHardEasy: hideHardEasy)) return false;
+  switch (defaultTargetPlatform) {
+    case TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia:
+      return true;
+    case TargetPlatform.windows || TargetPlatform.macOS || TargetPlatform.linux:
+      break;
+  }
+  if (gestures.canRateByGesture(hideHardEasy: hideHardEasy, mouseOnly: true)) {
+    return true;
+  }
+  final FushiShortcutRegistry shortcuts = ref.watch(
+    appProvider.select((AppModel app) => app.shortcutRegistry),
+  );
+  shortcuts.addListener(ref.invalidateSelf);
+  ref.onDispose(() => shortcuts.removeListener(ref.invalidateSelf));
+  bool bound(ShortcutAction action) {
+    final ShortcutBindingSet set = shortcuts.bindingsFor(action);
+    return set.keyboardBindings.isNotEmpty || set.mouseBindings.isNotEmpty;
+  }
+
+  return bound(ShortcutAction.srsReviewAgain) &&
+      (bound(ShortcutAction.srsReviewGood) ||
+          // 主键在答案面就是评「良好」。
+          bound(ShortcutAction.srsReviewPrimary));
+});
 
 /// 复习页底部操作行一端的重播音频键（按 profile 偏好，默认不放）。
 final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =

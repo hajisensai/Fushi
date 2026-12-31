@@ -1,13 +1,17 @@
 import 'package:args/args.dart';
 
-import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/ctl_json_input.dart';
 import 'package:fushi_cli/src/commands/music_import_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_theme_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_visualizer_ops.dart';
 
 /// `fushi_cli music …`：音乐库：列表 / 刮削 / 指定录音 / 歌单 / 播放（app 侧路由见 `fushi/lib/src/ops/ctl_music_routes.dart`）。
 ///
 /// 音乐扫描根也在这里（`sources` / `source-add` / `source-rm` / `scan`）：`library`
-/// 组的来源命令刻意不认 music。歌单能列、能排序（`playlist-sort`）；改内容在 app 里做。
+/// 组的来源命令刻意不认 music。歌单用 `playlists` / `playlist-*`。
 const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'music',
@@ -72,6 +76,88 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
         op: MusicPlaylistOps.setOrder,
         call: _callPlaylistSort,
         render: _renderPlaylists,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-tracks',
+        summary: '一张歌单里的曲目（条目 id 用于移除 / 重排）',
+        usage: '<playlistUid>',
+        op: MusicPlaylistOps.listTracks,
+        call: _callPlaylistTracks,
+        render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-import',
+        summary: '导入歌单快照（只收录曲库已有曲目，不随文件更新）',
+        usage: '<文件.m3u|文件.m3u8>',
+        op: MusicPlaylistOps.importFile,
+        call: _callPlaylistImport,
+        render: _renderPlaylistImport,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-create',
+        summary: '新建歌单（可带初始曲目）',
+        usage: '<名字> [trackUid...]',
+        op: MusicPlaylistOps.create,
+        call: _callPlaylistCreate,
+        render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-rename',
+        summary: '歌单改名',
+        usage: '<playlistUid> <新名字>',
+        op: MusicPlaylistOps.rename,
+        call: _callPlaylistRename,
+        render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-rm',
+        summary: '删除歌单（曲目留在曲库；可撤销，连曲目与次序放回）',
+        usage: '<playlistUid>',
+        op: MusicPlaylistOps.delete,
+        call: _callPlaylistDelete,
+        render: _renderPlaylistDeleted,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-track-add',
+        summary: '把曲目追加到歌单末尾（智能歌单不行）',
+        usage: '<playlistUid> <trackUid...>',
+        op: MusicPlaylistOps.addTracks,
+        call: _callPlaylistAddTracks,
+        render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-track-rm',
+        summary: '从歌单移除条目（playlist-tracks 列出的条目 id，不是曲目 uid）',
+        usage: '<playlistUid> <entryId...>',
+        op: MusicPlaylistOps.removeTracks,
+        call: _callPlaylistRemoveTracks,
+        render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-track-order',
+        summary: '调整歌单里的曲目次序：按想要的先后给条目 id，没列到的排在后面',
+        usage: '<playlistUid> <entryId...>',
+        op: MusicPlaylistOps.orderTracks,
+        call: _callPlaylistOrderTracks,
+        render: _renderPlaylist,
+      ),
+      CtlCommandSpec(
+        name: 'lyrics-theme',
+        summary: '看一首的歌词与歌词动画主题，附可用取值（外部 AI 设计主题前先读它）',
+        usage: '<trackUid>',
+        op: MusicLyricsThemeOps.read,
+        call: _callLyricsTheme,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'lyrics-theme-set',
+        summary: '写一首的歌词动画主题（形状同 lyrics-theme 返回的 theme）；--clear 改回封面取色，可撤销',
+        usage:
+            '<trackUid> --revision <r> (--set-file <json> | --set-json <json> | --clear)',
+        configure: _configureLyricsThemeSet,
+        op: MusicLyricsThemeOps.write,
+        call: _callLyricsThemeSet,
+        render: renderCtlJson,
       ),
       CtlCommandSpec(
         name: 'scrape',
@@ -164,6 +250,41 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
         build: _buildJump,
         render: renderMusicPlayer,
       ),
+      CtlCommandSpec(
+        name: 'lyrics-search',
+        summary: '在线搜一首歌的歌词（LRCLIB 与歌词插件），列出候选；不保存',
+        usage: '<trackUid>',
+        configure: _configureLyricsKeywords,
+        op: MusicLyricsOps.search,
+        call: _callLyricsSearch,
+        render: _renderLyricsCandidates,
+      ),
+      CtlCommandSpec(
+        name: 'lyrics-apply',
+        summary:
+            '选用 lyrics-search 列出的一个候选作这首的歌词（搜索时带过 --title / --artist 就照样带上）',
+        usage: '<trackUid> <候选 id>',
+        configure: _configureLyricsKeywords,
+        op: MusicLyricsOps.apply,
+        call: _callLyricsApply,
+        render: _renderLyricsApplied,
+      ),
+      CtlCommandSpec(
+        name: 'visualizer-assets',
+        summary: '歌词动画的素材包：各样式有哪些包；给了包就列里面的图片',
+        usage: '[样式] [包]',
+        op: MusicVisualizerOps.assets,
+        call: _callVisualizerAssets,
+        render: _renderVisualizerAssets,
+      ),
+      CtlCommandSpec(
+        name: 'visualizer-import',
+        summary: '把本机图片复制进歌词动画的素材包（不覆盖已有的；放不下就整批不做）',
+        usage: '<样式> <包> <图片...>',
+        op: MusicVisualizerOps.importImages,
+        call: _callVisualizerImport,
+        render: _renderVisualizerAssets,
+      ),
       ...musicImportCommands,
     ],
   ),
@@ -243,6 +364,199 @@ CtlOpCall _callPlaylistSort(CtlCommandContext c) {
     args: <String, Object?>{
       MusicPlaylistOps.sort.name: ?sort,
       if (order.isNotEmpty) MusicPlaylistOps.order.name: order,
+    },
+  );
+}
+
+Map<String, String> _playlistArg(CtlCommandContext c) => <String, String>{
+  MusicPlaylistOps.uid.name: c.positional(0, 'playlistUid'),
+};
+
+/// 第一个位置参数之后的全部，去空白；一个都没有是用法错误。
+List<String> _restAfterFirst(CtlCommandContext c, String what) {
+  final List<String> values = <String>[
+    for (final String v in c.rest.skip(1))
+      if (v.trim().isNotEmpty) v.trim(),
+  ];
+  if (values.isEmpty) throw CtlUsageError('缺少参数 <$what>');
+  return values;
+}
+
+CtlOpCall _callPlaylistTracks(CtlCommandContext c) =>
+    CtlOpCall(pathArgs: _playlistArg(c));
+
+CtlOpCall _callPlaylistImport(CtlCommandContext c) {
+  if (c.rest.length != 1) throw const CtlUsageError('请指定一个歌单文件');
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      MusicPlaylistOps.filePath.name: ctlAbsolutePath(c.positional(0, '歌单文件')),
+    },
+  );
+}
+
+String _renderPlaylistImport(Object? data) => switch (data) {
+  {
+    'outcome': 'imported',
+    'uid': final String uid,
+    'matched': final int count,
+  } =>
+    '已导入 $count 首曲目，歌单 $uid',
+  {'outcome': 'alreadyImported', 'uid': final String uid} => '已导入过，保留原歌单 $uid',
+  {'outcome': 'noMatches'} => '没有匹配的曲库曲目，未创建歌单',
+  _ => renderCtlJson(data),
+};
+
+CtlOpCall _callPlaylistCreate(CtlCommandContext c) {
+  final String name = c.positional(0, '名字');
+  final List<String> tracks = <String>[
+    for (final String v in c.rest.skip(1))
+      if (v.trim().isNotEmpty) v.trim(),
+  ];
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      MusicPlaylistOps.name.name: name,
+      if (tracks.isNotEmpty) MusicPlaylistOps.initialTracks.name: tracks,
+    },
+  );
+}
+
+CtlOpCall _callPlaylistRename(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: _playlistArg(c),
+  args: <String, Object?>{
+    MusicPlaylistOps.name.name: _restAfterFirst(c, '新名字').join(' '),
+  },
+);
+
+CtlOpCall _callPlaylistDelete(CtlCommandContext c) =>
+    CtlOpCall(recordUndo: true, pathArgs: _playlistArg(c));
+
+CtlOpCall _callPlaylistAddTracks(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: _playlistArg(c),
+  args: <String, Object?>{
+    MusicPlaylistOps.tracks.name: _restAfterFirst(c, 'trackUid...'),
+  },
+);
+
+/// 条目 id（`playlist-tracks` 的「条目」列）：都是整数，给成曲目 uid 当场报用法错误。
+List<String> _entryIds(CtlCommandContext c) {
+  final List<String> ids = _restAfterFirst(c, 'entryId...');
+  for (final String id in ids) {
+    if (int.tryParse(id) == null) {
+      throw CtlUsageError('<entryId> 是 playlist-tracks 列出的条目 id（整数）：$id');
+    }
+  }
+  return ids;
+}
+
+CtlOpCall _callPlaylistRemoveTracks(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: _playlistArg(c),
+  args: <String, Object?>{MusicPlaylistOps.removeEntries.name: _entryIds(c)},
+);
+
+CtlOpCall _callPlaylistOrderTracks(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: _playlistArg(c),
+  args: <String, Object?>{MusicPlaylistOps.orderEntries.name: _entryIds(c)},
+);
+
+void _configureLyricsKeywords(ArgParser parser) => parser
+  ..addOption('title', help: '按这个歌名搜（缺省用曲目标题）')
+  ..addOption('artist', help: '按这个艺人搜（缺省用曲目艺人；给空串 = 不限艺人）');
+
+Map<String, Object?> _lyricsKeywords(CtlCommandContext c) => <String, Object?>{
+  MusicLyricsOps.title.name: ?c.option('title'),
+  // 空串有意义（不限艺人），不经 option() 把空白折成「没给」。
+  MusicLyricsOps.artist.name: ?(c.args['artist'] as String?)?.trim(),
+};
+
+CtlOpCall _callLyricsSearch(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    MusicLyricsOps.uid.name: c.positional(0, 'trackUid'),
+  },
+  args: _lyricsKeywords(c),
+);
+
+CtlOpCall _callLyricsApply(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: <String, String>{
+    MusicLyricsOps.uid.name: c.positional(0, 'trackUid'),
+  },
+  args: <String, Object?>{
+    MusicLyricsOps.candidate.name: c.positional(1, '候选 id'),
+    ..._lyricsKeywords(c),
+  },
+);
+
+CtlOpCall _callVisualizerAssets(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    MusicVisualizerOps.listStyle.name: ?c.optionalPositional(0),
+    MusicVisualizerOps.listPack.name: ?c.optionalPositional(1),
+  },
+);
+
+CtlOpCall _callVisualizerImport(CtlCommandContext c) {
+  final String style = c.positional(0, '样式');
+  final String pack = c.positional(1, '包');
+  final List<String> paths = <String>[
+    for (final String v in c.rest.skip(2))
+      if (v.trim().isNotEmpty) ctlAbsolutePath(v.trim()),
+  ];
+  if (paths.isEmpty) throw const CtlUsageError('缺少参数 <图片...>');
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      MusicVisualizerOps.style.name: style,
+      MusicVisualizerOps.pack.name: pack,
+      MusicVisualizerOps.paths.name: paths,
+    },
+  );
+}
+
+CtlOpCall _callLyricsTheme(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    MusicLyricsThemeOps.trackUid.name: c.positional(0, 'trackUid'),
+  },
+);
+
+void _configureLyricsThemeSet(ArgParser parser) {
+  addJsonInputOptions(parser, fileHelp: '从 JSON 文件读主题', jsonHelp: '直接给主题 JSON');
+  parser
+    ..addOption(
+      'revision',
+      help: 'lyrics-theme 给的 revision（必填）；之后主题又变过就不写，重新读取再改',
+    )
+    ..addFlag('clear', negatable: false, help: '去掉这首的主题，改回封面取色')
+    ..addFlag('dry-run', negatable: false, help: '只校验，返回会存成什么样、哪些值没被采用');
+}
+
+CtlOpCall _callLyricsThemeSet(CtlCommandContext c) {
+  final ({Object? value})? input = readJsonInput(c);
+  final bool clear = c.flag('clear'), dryRun = c.flag('dry-run');
+  if ((input == null) != clear) {
+    throw const CtlUsageError('--set-file / --set-json / --clear 给一个');
+  }
+  if (input != null && input.value is! Map) {
+    throw const CtlUsageError('主题必须是 JSON 对象');
+  }
+  final String? revision = c.option('revision');
+  if (revision == null || revision.isEmpty) {
+    throw const CtlUsageError('缺少 --revision（lyrics-theme 输出里的 revision）');
+  }
+  return CtlOpCall(
+    recordUndo: !dryRun,
+    pathArgs: <String, String>{
+      MusicLyricsThemeOps.trackUid.name: c.positional(0, 'trackUid'),
+    },
+    args: <String, Object?>{
+      MusicLyricsThemeOps.revision.name: revision,
+      MusicLyricsThemeOps.theme.name: ?input?.value,
+      if (clear) MusicLyricsThemeOps.clear.name: true,
+      if (dryRun) MusicLyricsThemeOps.dryRun.name: true,
     },
   );
 }
@@ -551,6 +865,100 @@ String _renderPlaylists(Object? data) => renderCtlTable(
   listKey: 'playlists',
   empty: '没有歌单',
 );
+
+/// 一张歌单 + 曲目表。
+String _renderPlaylist(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? tracks = data['tracks'];
+  final String table = renderCtlTable(
+    <Map<String, Object?>>[
+      if (tracks is List)
+        for (final Object? t in tracks)
+          if (t is Map)
+            <String, Object?>{
+              'entryId': t['entryId'],
+              'uid': t['uid'],
+              'title': t['title'],
+              'artist': t['artist'],
+              'length': _durationText(t['durationMs']),
+            },
+    ],
+    const <(String, String)>[
+      ('条目', 'entryId'),
+      ('uid', 'uid'),
+      ('曲目', 'title'),
+      ('艺人', 'artist'),
+      ('时长', 'length'),
+    ],
+    empty: '没有曲目',
+  );
+  return '${data['name']}${data['smart'] == true ? '（智能歌单）' : ''} · '
+      '${data['uid']}\n$table';
+}
+
+String _renderPlaylistDeleted(Object? data) =>
+    data is Map ? '已删除歌单：${data['name']}' : renderCtlJson(data);
+
+String _lyricsCandidate(Map<Object?, Object?> c) {
+  final Object? preview = c['preview'];
+  return <String>[
+    '${c['label']} · ${c['source']} · ${c['format']} · ${c['timing']} · '
+        '${c['lines']} 行${c['script'] == null ? '' : ' · ${c['script']}'}',
+    if (preview is List)
+      for (final Object? line in preview) '    $line',
+  ].join('\n');
+}
+
+String _renderLyricsCandidates(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? found = data['candidates'];
+  if (found is! List || found.isEmpty) return '没有找到歌词';
+  return <String>[
+    for (final Object? c in found)
+      if (c is Map) '${c['id']}\n  ${_lyricsCandidate(c)}',
+  ].join('\n');
+}
+
+String _renderLyricsApplied(Object? data) => switch (data) {
+  {'applied': final Map<Object?, Object?> c} => '已选用：${_lyricsCandidate(c)}',
+  _ => renderCtlJson(data),
+};
+
+String _renderVisualizerAssets(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? styles = data['styles'], images = data['images'];
+  if (styles is List) {
+    return renderCtlTable(
+      <Map<String, Object?>>[
+        for (final Object? s in styles)
+          if (s is Map)
+            <String, Object?>{
+              'style': s['style'],
+              'max': s['maxFiles'],
+              'packs': (s['packs']! as List<Object?>).join(' '),
+            },
+      ],
+      const <(String, String)>[
+        ('样式', 'style'),
+        ('每包上限', 'max'),
+        ('素材包', 'packs'),
+      ],
+      empty: '没有收素材的样式',
+    );
+  }
+  if (images is! List) return renderCtlJson(data);
+  final Object? added = data['added'];
+  final String table = renderCtlTable(
+    <Map<String, Object?>>[
+      for (final Object? i in images)
+        if (i is Map) <String, Object?>{'name': i['name'], 'bytes': i['bytes']},
+    ],
+    const <(String, String)>[('图片', 'name'), ('字节', 'bytes')],
+    empty: '包里没有图片',
+  );
+  return '${data['style']} / ${data['pack']}'
+      '${added is List ? ' · 新增 ${added.length} 张' : ''}\n$table';
+}
 
 /// 整库识别任务 → 一句话。
 String renderMusicScrapeJob(Object? data) {

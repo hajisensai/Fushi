@@ -1,12 +1,7 @@
 /// 「OPDS 书目服务器」设置区：用户自配的 OPDS 目录增删改 + 连接自检。
 ///
-/// 与「发现来源」开关区（`discovery_source_settings_section.dart`）的分界，
-/// 沿用视频域内置源 vs 自配 Torznab 的既定切法：
-/// - **内置源**只有开/关，停用清单是一个逗号分隔的偏好；
-/// - **自配服务器**是一份带 `enabled` 字段的记录列表，增删改都在这里。
-///
-/// 两者不共用「停用」语义——自配服务器关掉就是不进注册表，不会在源开关区里
-/// 再出现一条既在清单里又被排除的幽灵行。
+/// 自配服务器是一份带 `enabled` 字段的记录列表，增删改都在这里；关掉就是不进发现源
+/// 注册表。
 ///
 /// 草稿态 + 防抖保存 + dispose 时 flush 的形状照抄
 /// `video_external_provider_settings_section.dart` 的 Torznab 段：逐字符落盘会
@@ -30,7 +25,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -238,13 +232,8 @@ class _OpdsServerSettingsSectionState
                 onPressed: draft.toConfig() == null || probe?.running == true
                     ? null
                     : () => unawaited(_probe(draft)),
-                icon: probe?.running == true
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(FushiIcons.wifi),
+                busy: probe?.running == true,
+                icon: const FushiIcon(FushiIcons.wifi),
                 label: Text(t.discovery_opds_test),
               ),
               if (probe != null && !probe.running) ...<Widget>[

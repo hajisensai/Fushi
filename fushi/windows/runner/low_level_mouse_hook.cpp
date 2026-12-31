@@ -26,7 +26,16 @@ constexpr UINT kThreadArm = WM_APP + 0x60;
 constexpr UINT kThreadDisarm = WM_APP + 0x61;
 constexpr UINT kThreadBarrier = WM_APP + 0x62;
 constexpr UINT kThreadReconcileAttached = WM_APP + 0x63;
+// BUG-7004 — 覆盖窗口左键 up 的延迟 release：WH_MOUSE_LL 回调在系统更新物理键态
+// 之前执行，若在回调内直接清 active_buttons，会在 CallNextHookEx 返回 win32k 之前
+// 制造「active=0 但物理左键仍按着」的窗口。投到钩子线程消息队列尾部，等回调返回
+// 系统更新完键态后再发布 release。
+constexpr UINT kThreadEndOverlayShield = WM_APP + 0x64;
 constexpr UINT kAttachedReleasePollMs = 10;
+// 上面那条消息只保证「回调返回之后」，不保证系统已经把物理左键标成松开（异步键态由
+// 原始输入线程更新，与本线程出队没有先后约束）。出队时左键若还按着，就按这个间隔
+// 再核一次，绝不拿「消息排在后面」当「键态已更新」用。
+constexpr UINT kOverlayReleasePollMs = 10;
 // Once a real/safely reconciled physical up exists, an injected reducer that
 // never acknowledges down or neutral must not turn the process-wide LL hook
 // into a permanent left-click sink. This deadline never runs while held.
@@ -341,6 +350,12 @@ std::atomic<HWND (*)()> g_overlay_shield_game_resolver{nullptr};
 // 锁；两个字段之间没有原子性要求——id 是真值，game 只是它的附属。
 std::atomic<HWND> g_overlay_transaction_game{nullptr};
 std::atomic<uint64_t> g_overlay_transaction_id{0};
+// BUG-7004 — 最近一笔已发布 release（active_buttons=0）的覆盖窗口 Popup 事务。
+// 注入侧会借该 transaction_id 吸收快击余波（down→up 落在两次采样之间）；当用户
+// 随后在**非覆盖窗口**（游戏本身）按下新的左键时，宿主在 CallNextHookEx 之前先清
+// 掉这个 id，保证新的游戏点击绝不会被误当成上一次查词卡点击的余波。
+std::atomic<HWND> g_overlay_completed_game{nullptr};
+std::atomic<uint64_t> g_overlay_completed_transaction_id{0};
 std::atomic<uint32_t> g_overlay_transaction_counter{0};
 // transaction_id 高 16 位打上标记，日志里一眼能和 attached 事务（高 32 位是快照
 // token）区分开。
@@ -507,8 +522,10 @@ bool EndOverlayClickShieldTransaction() {
   const uint64_t id = g_overlay_transaction_id.load(std::memory_order_relaxed);
   if (id == 0) return true;
   const HWND game = g_overlay_transaction_game.load(std::memory_order_relaxed);
-  if (VoiceHookReader::Instance().TryPublishOverlayClickShieldTransaction(
-          game, id, false) == 0) {
+  const bool published =
+      VoiceHookReader::Instance().TryPublishOverlayClickShieldTransaction(
+          game, id, false) != 0;
+  if (!published) {
     // 只有「写者忙」才值得重试。gate 已关（会话结束、共享内存没了）release 永远
     // 发不出去；槽位已被别的 owner / 事务接管则我方 release 只会盖掉人家的 down。
     // 两种孤儿状态都按 attached 的 fail-open 退役口径放弃事务——否则
@@ -518,9 +535,51 @@ bool EndOverlayClickShieldTransaction() {
             game, id)) {
       return false;
     }
+  } else {
+    g_overlay_completed_game.store(game, std::memory_order_relaxed);
+    g_overlay_completed_transaction_id.store(id, std::memory_order_relaxed);
   }
   g_overlay_transaction_id.store(0, std::memory_order_relaxed);
   g_overlay_transaction_game.store(nullptr, std::memory_order_relaxed);
+  return true;
+}
+
+void DeferEndOverlayClickShieldTransaction() {
+  const uint64_t id = g_overlay_transaction_id.load(std::memory_order_relaxed);
+  if (id == 0) return;
+  static_assert(sizeof(WPARAM) >= sizeof(uint64_t),
+                "kThreadEndOverlayShield carries full 64-bit transaction id");
+  const DWORD thread_id = g_thread_id.load(std::memory_order_acquire);
+  if (thread_id != 0 &&
+      PostThreadMessage(thread_id, kThreadEndOverlayShield,
+                        static_cast<WPARAM>(id), 0)) {
+    return;
+  }
+  // 投递失败（队列满等极罕见路径）退回同步 release，绝不让槽位卡在 down。
+  EndOverlayClickShieldTransaction();
+}
+
+// 退役最近一笔「已结束」的 Popup 事务。返回 true = 共享内存里不再留着它（清掉了 /
+// 本来就没有 / 槽位已不归它），false = 写者忙，这次没清成。
+//
+// 没清成时调用方**不许**丢掉记录：注入侧会把留在槽里的 id 当成「还没消费的快击余波」，
+// 游戏用 RawInput / DirectInput 缓冲读鼠标时，下一次真正点游戏的那一下就会被吞掉。
+bool ClearCompletedOverlayClickShieldTransaction() {
+  const uint64_t completed_id =
+      g_overlay_completed_transaction_id.load(std::memory_order_relaxed);
+  if (completed_id == 0) return true;
+  const HWND completed_game =
+      g_overlay_completed_game.load(std::memory_order_relaxed);
+  if (VoiceHookReader::Instance()
+          .TryClearCompletedOverlayClickShieldTransaction(completed_game,
+                                                          completed_id) == 0) {
+    if (!VoiceHookReader::Instance().OverlayClickShieldTransactionOrphaned(
+            completed_game, completed_id)) {
+      return false;
+    }
+  }
+  g_overlay_completed_transaction_id.store(0, std::memory_order_relaxed);
+  g_overlay_completed_game.store(nullptr, std::memory_order_relaxed);
   return true;
 }
 
@@ -528,22 +587,29 @@ bool EndOverlayClickShieldTransaction() {
 // 只做一次 CAS，失败即 fail-open（这一下会漏给游戏，但绝不阻塞系统输入）。
 void BeginOverlayClickShieldTransaction(POINT pt) {
   if (g_overlay_shield_count.load(std::memory_order_relaxed) == 0 &&
-      g_overlay_transaction_id.load(std::memory_order_relaxed) == 0) {
+      g_overlay_transaction_id.load(std::memory_order_relaxed) == 0 &&
+      g_overlay_completed_transaction_id.load(std::memory_order_relaxed) == 0) {
     return;
   }
-  // 同一物理键的新 down 证明上一笔事务已经结束（up 丢了 / release 发布失败）：
-  // 先补发 release。补不上时旧事务**保留**——只有下面新的 down 请求真的发布成功
-  // （它替换的是同一个请求槽，注入侧的 latch 跨代际保留「按下后一直隐藏到物理
-  // 松开」的不变式）才把它换掉；新 down 不落在覆盖窗口上或发布失败，旧事务仍留给
-  // up / 定时器去 release，否则请求槽会永远停在 down。
+  // 同一物理键的新 down 证明上一笔事务已经结束（up 丢了 / 延迟 release 尚未出队
+  // / release 发布失败）：先补发 release。补不上时旧事务**保留**——只有下面新的
+  // down 请求真的发布成功才把它换掉；新 down 不落在覆盖窗口上或发布失败，旧事务
+  // 仍留给 up / 定时器去 release，否则请求槽会永远停在 down。
   EndOverlayClickShieldTransaction();
   const HWND game = OverlayClickShieldGameAt(pt);
-  if (game == nullptr) return;
+  if (game == nullptr) {
+    // 非覆盖窗口（例如游戏本身）的真实按下：先清掉上一笔已结束 Popup 事务的 id，
+    // 避免游戏下一帧把这一下真实点击误当成查词卡快击余波。
+    ClearCompletedOverlayClickShieldTransaction();
+    return;
+  }
   const uint64_t id = NextOverlayTransactionId();
   if (VoiceHookReader::Instance().TryPublishOverlayClickShieldTransaction(
           game, id, true) == 0) {
     return;
   }
+  g_overlay_completed_transaction_id.store(0, std::memory_order_relaxed);
+  g_overlay_completed_game.store(nullptr, std::memory_order_relaxed);
   g_overlay_transaction_game.store(game, std::memory_order_relaxed);
   g_overlay_transaction_id.store(id, std::memory_order_relaxed);
   // 第三条重试路：与 attached 的 down 同款，安排宽限期定时器做物理键态对账。
@@ -560,6 +626,18 @@ bool ReconcileOverlayClickShieldTransactionWithPhysicalState() {
   }
   if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) return true;
   return !EndOverlayClickShieldTransaction();
+}
+
+// 延迟 release 的一拍：|expected_id| 仍在飞、且物理左键已经松开才发布 release。
+// 返回 true = 这笔还没了结（左键还按着，或写者忙），调用方隔 kOverlayReleasePollMs
+// 再来一拍。事务已被新的 down 换掉时直接了结，不会误关新一笔按下。
+bool SettleOverlayClickShieldRelease(uint64_t expected_id) {
+  if (expected_id == 0 ||
+      g_overlay_transaction_id.load(std::memory_order_relaxed) !=
+          expected_id) {
+    return false;
+  }
+  return ReconcileOverlayClickShieldTransactionWithPhysicalState();
 }
 
 uint32_t ReconcileSwallowedButtonsWithPhysicalState() {
@@ -1623,9 +1701,10 @@ LRESULT CALLBACK HookProc(int code, WPARAM wparam, LPARAM lparam) {
     }
     if (wparam == WM_LBUTTONUP) {
       EndAttachedGlyphTransaction(info->pt);
-      // BUG-2613 — 覆盖窗口事务的配对 up：也在 g_target 闸门之前，台词浮窗上的
-      // 点击根本没有 g_target。
-      EndOverlayClickShieldTransaction();
+      // BUG-2613 / BUG-7004 — 覆盖窗口事务的配对 up：在 g_target 闸门之前处理，
+      // 但延迟到本回调返回 win32k 更新物理键态之后再发 release（见
+      // kThreadEndOverlayShield）。
+      DeferEndOverlayClickShieldTransaction();
     }
     if (bit != 0) {
       const uint32_t previous = g_direct_input_shield_buttons.fetch_and(
@@ -2005,6 +2084,9 @@ void HookThreadMain() {
   HHOOK keyboard_hook = nullptr;
   // 宽限期卸载定时器（线程定时器，WM_TIMER 走本线程消息队列）。0 = 未挂起。
   UINT_PTR disarm_timer = 0;
+  // BUG-7004 — 覆盖窗口 release 在等物理左键松开时的短定时器与它等的那一笔。
+  UINT_PTR overlay_release_timer = 0;
+  uint64_t overlay_release_id = 0;
   // BUG-1286 — 存活性核对定时器：常驻，不随 Arm/Disarm 起停。armed 状态的真值是
   // g_target，Arm/Disarm 消息只是「立刻生效」的快路径；让这只定时器周期性地把实际
   // 钩子状态收敛到 g_target，SetWindowsHookEx 失败、PostThreadMessage 丢失、系统
@@ -2111,6 +2193,25 @@ void HookThreadMain() {
       if (hook != nullptr && disarm_timer == 0) {
         disarm_timer = SetTimer(nullptr, 0, kDisarmGraceMs, nullptr);
       }
+    } else if (msg.message == kThreadEndOverlayShield) {
+      // BUG-7004 — 回调已经返回，但系统是否已更新物理左键状态要当场核实：松开了
+      // 才把覆盖窗口护盾从 down 切到 release，没松就挂短定时器等下一拍。核对
+      // expected_id 避免陈旧消息误关新一笔按下。
+      const uint64_t expected_id = static_cast<uint64_t>(msg.wParam);
+      if (SettleOverlayClickShieldRelease(expected_id)) {
+        overlay_release_id = expected_id;
+        if (overlay_release_timer == 0) {
+          overlay_release_timer =
+              SetTimer(nullptr, 0, kOverlayReleasePollMs, nullptr);
+        }
+      }
+    } else if (msg.message == WM_TIMER && overlay_release_timer != 0 &&
+               msg.wParam == overlay_release_timer) {
+      if (!SettleOverlayClickShieldRelease(overlay_release_id)) {
+        KillTimer(nullptr, overlay_release_timer);
+        overlay_release_timer = 0;
+        overlay_release_id = 0;
+      }
     } else if (msg.message == kThreadBarrier) {
       // PostThreadMessage is serialized with HookProc on this installing
       // thread.  Reaching this message proves every callback that could have
@@ -2160,6 +2261,13 @@ void HookThreadMain() {
       // 再核一次 g_target 防御 Arm 消息尚在队列里的窗口期。
       // BUG-2613 — 登记着覆盖窗口时同样不卸：它们的护盾请求只能在回调里发。
       if (hook != nullptr && !HookWanted()) {
+        // BUG-7004 — 卸钩之后再没有人能在「下一次真正点游戏」之前退役已结束的
+        // Popup 事务，留在共享内存里它就会把那一下吞掉。所以先清、清掉了才卸；
+        // 写者忙就留着钩子，下一拍再来。
+        if (!ClearCompletedOverlayClickShieldTransaction()) {
+          disarm_timer = SetTimer(nullptr, 0, kDisarmGraceMs, nullptr);
+          continue;
+        }
         UnhookWindowsHookEx(hook);
         hook = nullptr;
         g_hook_active.store(false, std::memory_order_release);
@@ -2174,6 +2282,9 @@ void HookThreadMain() {
   }
   if (liveness_timer != 0) {
     KillTimer(nullptr, liveness_timer);
+  }
+  if (overlay_release_timer != 0) {
+    KillTimer(nullptr, overlay_release_timer);
   }
   SyncKeyboardHook(false, &keyboard_hook);
   if (hook != nullptr) {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -37,6 +38,7 @@ void main() {
   group('AiChatClient wire', () {
     late Map<String, Object?> sent;
     AiChatClient client(Object? reply) => AiChatClient(
+      feature: AiFeature.subtitleProofread,
       client: MockClient((http.Request request) async {
         sent = jsonDecode(request.body) as Map<String, Object?>;
         return http.Response(

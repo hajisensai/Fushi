@@ -68,6 +68,12 @@
 #   MIN_FREE_MEM_MB    refuse a batch below this much free memory (4096)
 #   MIN_FREE_DISK_GB   refuse a run below this much free disk (20)
 #   ALLOW_BUILD        0 turns compile checks (`build`) off (default 1)
+#   OWN_PLATFORM_ONLY  1: only work no other platform can do -- the tests and
+#                      compile checks pinned to this machine's own (default
+#                      0). For a machine its owner uses: each test file of a
+#                      `flutter test` streams its whole-program kernel
+#                      (~420 MB) to the disk, which held one at ~400 MB/s
+#                      (BUG-6915). The scheduler reads it from hello
 #   AUTO_UPDATE        1 lets the requester ask for `update` (default 0:
 #                      the installed scripts change only when the owner
 #                      reruns worker_setup or runs `shim update` by hand)
@@ -331,6 +337,7 @@ cmd_hello() {
   echo "max_slots=$(max_slots)"
   echo "max_concurrency=$(max_concurrency)"
   echo "paused=$(paused && echo yes || echo no)"
+  echo "own_platform_only=$([ "$(limit OWN_PLATFORM_ONLY 0)" = 1 ] && echo yes || echo no)"
   echo "analyze=yes"
   echo "queue=$([ -f "$W/slot.sh" ] && echo yes || echo no)"
   # `lock ... handover` and `as <runId> <verb>` (BUG-5831).

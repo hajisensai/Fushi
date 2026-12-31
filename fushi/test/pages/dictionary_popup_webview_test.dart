@@ -6,6 +6,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
@@ -176,15 +177,13 @@ void main() {
 
       expect(source, contains('final String beforeRenderJs = isLoadMore'));
       // BUG-297 / TODO-393：换词复用热槽 WebView 时，renderPopup 之前必须先 (a) 复位
-      // 视口滚动（热槽 DOM 残留旧滚动位置），(b) 归零 JS 句子上下文镜像标量（否则重建的
-      // 「上 N / 下 N」选择器据残留值着色，与已清的宿主草稿不一致）。断言三者顺序：
-      // __fushiResetPopupScroll → resetSentenceContextMirror → renderPopup。
+      // 视口滚动（热槽 DOM 残留旧滚动位置），(b) 推上宿主草稿的实际句数（否则重建的
+      // 「上 N / 下 N」选择器显示的不是会制进卡片的那几句）。断言三者顺序：
+      // __fushiResetPopupScroll → _sentenceContextJs() → renderPopup。
       final int scrollResetAt = source.indexOf(
         'window.__fushiResetPopupScroll();',
       );
-      final int mirrorResetAt = source.indexOf(
-        'window.resetSentenceContextMirror();',
-      );
+      final int mirrorResetAt = source.indexOf(r'${_sentenceContextJs()}');
       final int renderAt = source.indexOf('window.renderPopup();');
       expect(
         scrollResetAt,
@@ -197,8 +196,8 @@ void main() {
         mirrorResetAt,
         greaterThanOrEqualTo(0),
         reason:
-            'Fresh lookups must zero the JS sentence-context mirror so the '
-            'rebuilt picker matches the host-cleared draft (BUG-297).',
+            'A full render must carry the host draft counts so the rebuilt '
+            'picker shows what will land on the card (BUG-297).',
       );
       expect(renderAt, greaterThan(mirrorResetAt));
       expect(mirrorResetAt, greaterThan(scrollResetAt));
@@ -312,9 +311,9 @@ void main() {
             'entries payload, not a separate code path.',
       );
 
-      final int pushStart = source.indexOf('void _pushResults(');
-      expect(pushStart, greaterThanOrEqualTo(0));
-      final String pushBody = source.substring(pushStart);
+      final DartSource page = DartSource(source);
+      final push = page.body('_pushResults');
+      final String pushBody = page.code(push);
 
       // BUG-712 ③ / BUG-717 ③：in-app 推送把负载分成「每次必发」与「变了才发」两
       // 类。这里钉的是**契约语义**而不是某一版的模板文本——BUG-717 ③ 已把三元条件
@@ -326,9 +325,15 @@ void main() {
       //   (b) 注入顺序 static → in-app extras → entries → beforeRender(+renderPopup)，
       //       空结果 / kanji-only 负载才能到达 renderPopup。
 
+      // 门控收在 _takeSettingsJs：查词推送与「设置变了当场下发」两条路共用它。
+      final String takeBody = DartSource.library(
+        'lib/src/pages/implementations/dictionary_popup_webview.dart',
+      ).bodyCode('_takeSettingsJs');
+      expect(pushBody, contains('_takeSettingsJs(_buildStaticSettings())'));
+
       // (a) 条件语义：判据是 revision 比较，不是别的东西。
       expect(
-        pushBody,
+        takeBody,
         matches(
           RegExp(
             r'final\s+bool\s+staticChanged\s*=\s*'
@@ -341,7 +346,7 @@ void main() {
       );
       // 门控命中后必须推进已发 revision，否则每次推送都重发 = 去重失效。
       expect(
-        pushBody,
+        takeBody,
         matches(
           RegExp(
             r'if\s*\(\s*staticChanged\s*\)\s*\{\s*'
@@ -354,7 +359,7 @@ void main() {
       );
       // 未变时负载必须是空串（两种等价写法都放行）。
       expect(
-        pushBody,
+        takeBody,
         matches(
           RegExp(
             r'final\s+String\s+staticSettingsJs\s*=\s*(?:'
@@ -370,22 +375,27 @@ void main() {
 
       // (b) 注入顺序：只看真正下发的那段模板，避免被声明顺序蒙混。
       // 版式无关：`dart format` 会把 `(source:` 拆到下一行。
-      final int evalAt =
-          RegExp(
-            r'_controller!\s*\.evaluateJavascript\(\s*source:',
-          ).firstMatch(pushBody)?.start ??
-          -1;
-      expect(evalAt, greaterThanOrEqualTo(0));
-      final String evalTemplate = pushBody.substring(evalAt);
-      final int staticAt = evalTemplate.indexOf(r'$staticSettingsJs');
-      final int extrasAt = evalTemplate.indexOf(r'$inAppExtrasJs');
+      final evaluation = callsNamed(
+        push,
+        'evaluateJavascript',
+      ).singleWhere((call) => page.code(call).contains(r'${settings.js}'));
+      expect(
+        page.code(evaluation),
+        startsWith('_controller!.evaluateJavascript('),
+      );
+      final String evalTemplate = page.code(
+        namedArgumentOf(evaluation, 'source')!,
+      );
+      final int settingsAt = evalTemplate.indexOf(r'${settings.js}');
+      final int staticAt = takeBody.indexOf(r'$staticSettingsJs');
+      final int extrasAt = takeBody.indexOf(r'$inAppExtrasJs');
       final int entriesJsAt = evalTemplate.indexOf(r'$entriesJs');
       // P1-B：渲染收尾（含 $beforeRenderJs）收进 afterEntriesJs——字面量投递时紧跟
       // 词条段同步执行，拦截取回时由取回回调执行。顺序语义不变：收尾在词条之后。
-      final int afterDefAt = pushBody.indexOf('final String afterEntriesJs =');
-      expect(afterDefAt, greaterThanOrEqualTo(0));
+      final afterEntries = variableInitializerIn(push, 'afterEntriesJs');
+      expect(afterEntries.end, lessThan(evaluation.offset));
       expect(
-        pushBody.substring(afterDefAt, evalAt),
+        page.code(afterEntries),
         contains(r'$beforeRenderJs'),
         reason:
             'beforeRenderJs（renderPopup / updatePopupIncremental）属于'
@@ -406,9 +416,10 @@ void main() {
             'BUG-717 ③ 的 in-app 固定块（重置钩子 / 句子上下文 i18n）跟在静态'
             '段之后，同属「变了才发」的一半',
       );
+      expect(settingsAt, greaterThanOrEqualTo(0));
       expect(
         entriesJsAt,
-        greaterThan(extrasAt),
+        greaterThan(settingsAt),
         reason:
             'the entries/kanji/no-results payload must be emitted into '
             'EVERY WebView push, after the (conditional) static payloads',
@@ -923,13 +934,11 @@ void main() {
             '判成滑动关闭（症状①）。',
       );
       // 与 LongPress / VerticalDrag 并列在同一个 gestureRecognizers 集合里。
-      final int setStart = source.indexOf(
-        'gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{',
+      final DartSource page = DartSource(source);
+      final String setBody = page.code(
+        page.namedArgument('gestureRecognizers'),
       );
-      expect(setStart, greaterThanOrEqualTo(0));
-      final int setEnd = source.indexOf('},', setStart);
-      expect(setEnd, greaterThan(setStart));
-      final String setBody = source.substring(setStart, setEnd);
+      expect(setBody, startsWith('<Factory<OneSequenceGestureRecognizer>>{'));
       expect(setBody.contains('LongPressGestureRecognizer'), isTrue);
       expect(setBody.contains('VerticalDragGestureRecognizer'), isTrue);
       expect(

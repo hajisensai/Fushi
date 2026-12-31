@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_intensity_slider.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_backdrop_frost.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fading_edge_scrollview/fading_edge_scrollview.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
 import 'package:flutter/rendering.dart'
     show
         BoxHitTestResult,
@@ -23,7 +25,9 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_counter_text.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiTextInputDialog;
 import 'package:fushi/src/utils/misc/decimal_input.dart';
@@ -139,10 +143,10 @@ const double kSettingsStepperValueWidth = 72;
 /// Stepper 按钮的布局与触控边界；内部 XS 图形仍由共享按钮渲染。
 const double kSettingsStepperButtonWidth = kMinInteractiveDimension;
 
-/// stepper 行 trailing（`−` / 读数 / `+`）的固有宽度：两个
-/// [kSettingsStepperButtonWidth] 触控区 + [Wrap] 的两处 4
-/// 间距 + [kSettingsStepperValueWidth] 读数槽。读数走 [FittedBox] 缩放，所以
-/// 这个盒子不随文字缩放变宽。
+/// stepper 行 trailing 的固有宽度：[kSettingsStepperValueWidth] 读数槽 + 两个
+/// [kSettingsStepperButtonWidth] 触控区 + 两处 4 间距（墨水屏的排法）。Fushi 的
+/// 两颗胶囊排法（[_StepperPills]）与它同宽。读数走 [FittedBox] 缩放，所以这个盒子
+/// 不随文字缩放变宽。
 ///
 /// 之所以要写成常量：它是 [AdaptiveSettingsRow] 堆叠判据的输入之一（见
 /// [AdaptiveSettingsRow.trailingWidth]）——判「这行还放不放得下标题」必须知道
@@ -3969,9 +3973,14 @@ class _StepperValueButton extends StatelessWidget {
 }
 
 class _StepperValueText extends StatelessWidget {
-  const _StepperValueText(this.label, {this.style});
+  const _StepperValueText(
+    this.label, {
+    this.style,
+    this.alignment = Alignment.center,
+  });
 
   final String label;
+  final AlignmentGeometry alignment;
 
   /// null = 正文大号。
   final TextStyle? style;
@@ -3979,12 +3988,9 @@ class _StepperValueText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FittedBox(
     fit: BoxFit.scaleDown,
-    alignment: Alignment.center,
-    child: Text(
+    alignment: alignment,
+    child: FushiCounterText(
       label,
-      textAlign: TextAlign.center,
-      softWrap: false,
-      maxLines: 1,
       style: style ?? Theme.of(context).textTheme.bodyLarge,
     ),
   );
@@ -4154,13 +4160,20 @@ class _KeyboardStepper extends StatelessWidget {
     onChanged((value - step).clamp(min, max));
   }
 
-  Widget _valueSlot([TextStyle? style]) {
+  Widget _valueSlot({
+    TextStyle? style,
+    AlignmentGeometry alignment = Alignment.center,
+  }) {
     final VoidCallback? edit = onEditValue;
     return SizedBox(
       width: kSettingsStepperValueWidth,
       child: edit == null
-          ? _StepperValueText(format(value), style: style)
-          : _StepperValueButton(label: format(value), onTap: edit),
+          ? _StepperValueText(format(value), style: style, alignment: alignment)
+          : Align(
+              alignment: alignment,
+              heightFactor: 1,
+              child: _StepperValueButton(label: format(value), onTap: edit),
+            ),
     );
   }
 
@@ -4223,7 +4236,7 @@ class _KeyboardStepper extends StatelessWidget {
             children: <Widget>[
               _valueSlot(
                 // 读数与行标题同号、次要灰（iOS 行尾读数）。
-                appleTextStyle(
+                style: appleTextStyle(
                   context,
                   size: FushiAppleMetrics.of(context).titleSize,
                   color: appleColorsOf(context).secondaryLabel,
@@ -4273,27 +4286,194 @@ class _KeyboardStepper extends StatelessWidget {
         onIncrease: _canIncrement ? _increment : null,
         onDecrease: _canDecrement ? _decrement : null,
         excludeSemantics: true,
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            _SettingsStepButton(
-              icon: Icons.remove,
-              // 只读步进行沿用「到底了也能点」的旧样子；可输入时减不下一档就置灰。
-              onPressed: onEditValue == null || _canDecrement
-                  ? _decrement
-                  : null,
-              tooltip: t.decrease,
+        child: !isEinkTheme(context)
+            // 行里放不下时读数和按钮各占一行（与墨水屏同样靠 [Wrap] 折行）。
+            ? Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                children: <Widget>[
+                  _valueSlot(alignment: AlignmentDirectional.centerEnd),
+                  _StepperPills(
+                    onDecrement: _canDecrement ? _decrement : null,
+                    onIncrement: _canIncrement ? _increment : null,
+                  ),
+                ],
+              )
+            : Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  _SettingsStepButton(
+                    icon: Icons.remove,
+                    // 只读步进行沿用「到底了也能点」的旧样子；可输入时减不下一档就置灰。
+                    onPressed: onEditValue == null || _canDecrement
+                        ? _decrement
+                        : null,
+                    tooltip: t.decrease,
+                  ),
+                  _valueSlot(),
+                  _SettingsStepButton(
+                    icon: Icons.add,
+                    onPressed: _increment,
+                    tooltip: t.increase,
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+/// Fushi 步进器的「−」「＋」：两颗分开的浅主题色胶囊，到头的一侧变灰。按住半秒后
+/// 连续加减，越来越快。
+///
+/// 尺寸与连发节奏取自 mochi-compose（Apache-2.0）的 basic/MochiStepper.kt。只属于
+/// Fushi 设计：Apple 用 [GlassStepper]，墨水屏用 [_SettingsStepButton]。
+class _StepperPills extends StatelessWidget {
+  const _StepperPills({required this.onDecrement, required this.onIncrement});
+
+  final VoidCallback? onDecrement;
+  final VoidCallback? onIncrement;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      _StepperPill(
+        icon: FushiIcons.remove,
+        tooltip: t.decrease,
+        onStep: onDecrement,
+      ),
+      const SizedBox(width: 2),
+      _StepperPill(
+        icon: FushiIcons.add,
+        tooltip: t.increase,
+        onStep: onIncrement,
+      ),
+    ],
+  );
+}
+
+class _StepperPill extends StatefulWidget {
+  const _StepperPill({
+    required this.icon,
+    required this.tooltip,
+    required this.onStep,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onStep;
+
+  @override
+  State<_StepperPill> createState() => _StepperPillState();
+}
+
+class _StepperPillState extends State<_StepperPill>
+    with StateResourceScope<_StepperPill> {
+  static const Size _size = Size(46, 34);
+  static const Duration _holdDelay = Duration(milliseconds: 500);
+  static const double _firstGapMs = 180;
+  static const double _shortestGapMs = 40;
+  static const double _gapDecay = 0.86;
+
+  final Object _repeatSlot = Object();
+  Offset? _down;
+  double _gap = _firstGapMs;
+
+  /// 这一次按下已经连发过：松手那一下不再多加。
+  bool _repeated = false;
+
+  void _onDown(PointerDownEvent event) {
+    if (event.buttons & kPrimaryButton == 0) return;
+    _down = event.position;
+    _repeated = false;
+    _gap = _firstGapMs;
+    ownTimer(Timer(_holdDelay, _repeat), slot: _repeatSlot);
+  }
+
+  void _repeat() {
+    final VoidCallback? step = widget.onStep;
+    if (step == null || _down == null) return;
+    _repeated = true;
+    step();
+    ownTimer(
+      Timer(Duration(microseconds: (_gap * 1000).round()), _repeat),
+      slot: _repeatSlot,
+    );
+    _gap = math.max(_shortestGapMs, _gap * _gapDecay);
+  }
+
+  void _stop() {
+    _down = null;
+    releaseSlot(_repeatSlot);
+  }
+
+  void _onMove(PointerMoveEvent event) {
+    final Offset? down = _down;
+    if (down != null && (event.position - down).distance > kTouchSlop) _stop();
+  }
+
+  @override
+  void dispose() {
+    releaseResources();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool enabled = widget.onStep != null;
+    return FushiTooltip(
+      message: widget.tooltip,
+      // 长按归连发：默认触发方式也是按住半秒，会一边连加一边弹提示。鼠标悬停照旧出。
+      triggerMode: TooltipTriggerMode.manual,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+        child: Listener(
+          onPointerDown: _onDown,
+          onPointerMove: _onMove,
+          onPointerUp: (_) => _stop(),
+          onPointerCancel: (_) => _stop(),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: enabled
+                ? () {
+                    if (!_repeated) widget.onStep?.call();
+                  }
+                : null,
+            // 胶囊高 34，上下各让出 7 凑满 48 的命中区。
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: (kMinInteractiveDimension - _size.height) / 2,
+              ),
+              child: FushiElasticPress(
+                enabled: enabled,
+                maxGrow: 3,
+                child: AnimatedContainer(
+                  duration: fushiMotionDuration(context, FushiMotion.short),
+                  width: _size.width,
+                  height: _size.height,
+                  decoration: ShapeDecoration(
+                    shape: const StadiumBorder(),
+                    color: enabled
+                        ? cs.secondaryContainer
+                        : cs.onSurface.withValues(alpha: 0.12),
+                  ),
+                  child: FushiIcon(
+                    widget.icon,
+                    size: 20,
+                    color: enabled
+                        ? cs.onSecondaryContainer
+                        : cs.onSurface.withValues(alpha: 0.38),
+                  ),
+                ),
+              ),
             ),
-            _valueSlot(),
-            _SettingsStepButton(
-              icon: Icons.add,
-              onPressed: _increment,
-              tooltip: t.increase,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -4325,6 +4505,7 @@ class _KeyboardSlider extends StatefulWidget {
     this.step,
     this.autofocus = false,
     this.stepButtonsTitle,
+    this.intensity = false,
   });
 
   final double value;
@@ -4341,6 +4522,9 @@ class _KeyboardSlider extends StatefulWidget {
   /// 「减小 / 增大 <本值>」。点按与方向键同一步长、同一提交节奏（onChanged +
   /// onChangeEnd 各一次）。
   final String? stepButtonsTitle;
+
+  /// 换成强度滑条（[FushiIntensitySlider]）的外观，调值方式不变。
+  final bool intensity;
 
   @override
   State<_KeyboardSlider> createState() => _KeyboardSliderState();
@@ -4458,17 +4642,30 @@ class _KeyboardSliderState extends State<_KeyboardSlider> {
         onIncrease: value < widget.max ? () => _adjust(_step) : null,
         onDecrease: value > widget.min ? () => _adjust(-_step) : null,
         excludeSemantics: true,
-        child: adaptiveSlider(
-          context: context,
-          value: value,
-          min: widget.min,
-          max: widget.max,
-          divisions: widget.divisions,
-          label: widget.label,
-          onChanged: _handleChanged,
-          onChangeEnd: _handleChangeEnd,
-        ),
+        child: widget.intensity
+            ? _buildIntensity(value)
+            : adaptiveSlider(
+                context: context,
+                value: value,
+                min: widget.min,
+                max: widget.max,
+                divisions: widget.divisions,
+                label: widget.label,
+                onChanged: _handleChanged,
+                onChangeEnd: _handleChangeEnd,
+              ),
       ),
+    );
+  }
+
+  Widget _buildIntensity(double value) {
+    final double range = widget.max - widget.min;
+    double at(double fraction) => widget.min + fraction * range;
+    return FushiIntensitySlider(
+      value: range <= 0 ? 0 : (value - widget.min) / range,
+      divisions: widget.divisions,
+      onChanged: (double f) => _handleChanged(at(f)),
+      onChangeEnd: (double f) => _handleChangeEnd(at(f)),
     );
   }
 }
@@ -4488,6 +4685,7 @@ Widget gamepadSeekableSlider({
   ValueChanged<double>? onChangeEnd,
   double? step,
   bool autofocus = false,
+  bool intensity = false,
 }) {
   return _KeyboardSlider(
     value: value,
@@ -4499,6 +4697,7 @@ Widget gamepadSeekableSlider({
     onChangeEnd: onChangeEnd,
     step: step,
     autofocus: autofocus,
+    intensity: intensity,
   );
 }
 
@@ -4520,6 +4719,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
     this.step,
     this.readout,
     this.stepButtons = false,
+    this.intensity = false,
   });
 
   final String title;
@@ -4533,6 +4733,9 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
   /// 玻璃触屏形态本来就带；MD3 与玻璃桌面形态默认不带，由本开关显式打开——给在
   /// 大缩放下难以精确落点的滑条（界面大小）用，不另立一行步进项。
   final bool stepButtons;
+
+  /// 用强度滑条（过半后带流光）。只给「越往右越强」的设置，普通数值别开。
+  final bool intensity;
   final double value;
   final double min;
   final double max;
@@ -4589,26 +4792,24 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
               onChangeEnd: onChangeEnd,
               step: step,
               stepButtonsTitle: stepButtons ? title : null,
+              intensity: intensity,
             ),
           ),
           if (valueText != null && valueText.isNotEmpty)
             // 读数槽定宽（不是 minWidth）：读数长短不一（「28」与「1.0x」），
             // 槽宽随字变时同一页各行滑条的右端就参差不齐；超长读数在槽内
             // 等比缩小而不是把滑条挤短。
-            SizedBox(
+            Container(
               width: 56,
+              // 文字读数（「medium」）会占满整个槽，留一道缝不贴着滑轨。
+              padding: const EdgeInsetsDirectional.only(start: 8),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
-                child: Text(
+                child: FushiCounterText(
                   valueText,
-                  textAlign: TextAlign.end,
-                  maxLines: 1,
                   style: theme.textTheme.labelLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
                   ),
                 ),
               ),
@@ -4651,6 +4852,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
           onChangeEnd: onChangeEnd,
           step: step,
           stepButtonsTitle: title,
+          intensity: intensity,
         ),
       ),
     );
@@ -4689,6 +4891,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget
                     onChangeEnd: onChangeEnd,
                     step: step,
                     stepButtonsTitle: stepButtons ? title : null,
+                    intensity: intensity,
                   ),
                 ),
                 if (valueText != null && valueText.isNotEmpty) ...<Widget>[

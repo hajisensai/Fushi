@@ -49,7 +49,7 @@ const int kMangaPromptMaxRoster = 60;
 const String kMangaPromptUnknown = 'UNKNOWN';
 const String kMangaPromptNarrator = 'NARRATOR';
 
-String _toPromptSpeaker(String speaker) => switch (speaker) {
+String mangaPromptSpeaker(String speaker) => switch (speaker) {
   kTtsUnknown => kMangaPromptUnknown,
   kTtsNarrator => kMangaPromptNarrator,
   _ => speaker,
@@ -285,7 +285,7 @@ String buildMangaPageUserPrompt({
   if (previous.isEmpty) b.writeln('(none)');
   for (final MangaPreviousLine l in previous.take(kMangaPagePreviousLines)) {
     b.writeln(
-      '- ${_toPromptSpeaker(view.speakerFor(l.speaker))} (${l.kind.wire}): ${jsonEncode(l.text)}',
+      '- ${mangaPromptSpeaker(view.speakerFor(l.speaker))} (${l.kind.wire}): ${jsonEncode(l.text)}',
     );
   }
   b.writeln();
@@ -484,7 +484,7 @@ String buildMangaSceneReviewUserPrompt({
           ? '-'
           : '${l.emotion!.wire}/${l.intensity ?? '-'}';
       b.writeln(
-        '${l.lineId} | ${_toPromptSpeaker(view.speakerFor(l.speaker))} | ${l.kind.wire} | '
+        '${l.lineId} | ${mangaPromptSpeaker(view.speakerFor(l.speaker))} | ${l.kind.wire} | '
         '$emotion | ${l.tone == null ? '-' : applyCastSubstitutions(l.tone!, substitutions)} | ${l.beatMs} | ${jsonEncode(textOf(l))}',
       );
     }

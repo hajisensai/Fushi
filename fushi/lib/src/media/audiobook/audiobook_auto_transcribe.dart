@@ -14,7 +14,10 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/media/audiobook/live_transcript.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
+    show settleAsrTranscript;
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
@@ -90,7 +93,11 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
       job.audioPaths,
       language,
     );
-    if (finished != null) return finished;
+    if (finished != null) {
+      // 上次改字断在中间的先做完，导入时稿子与逐字时间才对得上。
+      await settleAsrTranscript(finished);
+      return finished;
+    }
 
     AsrTranscribePlan plan = await service.plan(
       language: language,
@@ -125,6 +132,12 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
       variant: plan.variant,
       preference: _preference,
     );
+    final LiveTranscript live = LiveTranscript.local(
+      job.audioPaths,
+      service,
+      language,
+    );
+    LiveTranscript.jobs[job] = live;
     onProgress(AudiobookTranscribeJobPhase.transcribing, 0);
     cancel.onCancel(running.requestPause);
     AsrTranscribeResult? result;
@@ -134,6 +147,7 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
           case AsrTranscribeProgressEvent(
             progress: final AsrTranscribeProgress progress,
           ):
+            live.update(progress.segmentsDone);
             onProgress(
               AudiobookTranscribeJobPhase.transcribing,
               progress.fraction,
@@ -145,10 +159,13 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
           case AsrTranscribeFinishedEvent(
             result: final AsrTranscribeResult done,
           ):
+            live.finish(done);
             result = done;
         }
       }
     } finally {
+      LiveTranscript.jobs[job] = null;
+      live.stop();
       await running.dispose();
     }
     final AsrTranscribeResult done =

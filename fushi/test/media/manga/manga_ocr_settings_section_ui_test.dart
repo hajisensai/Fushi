@@ -338,6 +338,18 @@ void main() {
       find.descendant(of: row, matching: find.text('English')),
       findsOneWidget,
     );
+
+    // 随时可以切回「自动（跟随书籍，未标明时按日语）」，清空显式覆盖。
+    await tapVisible(tester, row);
+    await tapVisible(tester, find.text(t.manga_ocr_lens_language_auto).last);
+    expect(stored, '');
+    expect(
+      find.descendant(
+        of: row,
+        matching: find.text(t.manga_ocr_lens_language_auto),
+      ),
+      findsOneWidget,
+    );
   });
 
   // 2026-10-13：档位没选过（偏好空串）= 默认意图「低置信度」，首次使用前才确认；
@@ -1141,7 +1153,9 @@ void main() {
       tester,
       find.widgetWithText(OutlinedButton, t.manga_ocr_delete).first,
     );
-    await tester.tap(find.widgetWithText(FilledButton, t.manga_ocr_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     await tester.pumpAndSettle();
     expect(service.deleteCalls, 1);
   });

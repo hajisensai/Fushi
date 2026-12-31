@@ -28,6 +28,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassScrollEdgeEffect, GlassScrollEdgeStyle;
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 2026-10-09 用户「按钮的悬停 / 按下反馈与可点范围要和可见形状完全一致，全 app
 /// 统一，可以选满」：反馈页刷新键、词典管理返回键悬停只亮中间一枚更小的圆 /
 /// 方块；书架页签悬停胶囊、选中胶囊、可点区域三者不一致。
@@ -348,22 +350,6 @@ void main() {
     });
   });
 
-  test('词典弹窗：没有注音的词头不背注音预留（顶栏与词头之间不再空一行）', () {
-    final String css = File('assets/popup/popup.css').readAsStringSync();
-    // 判据与 #2019 统一：createEntryHeader 只在没有读音时给 .entry-header 挂
-    // .no-ruby（不用 :has(rt)——旧 Android WebView 不支持 :has，且按钮位置的 M3E
-    // 规则也按同一个 class 调整）。
-    final RegExp rule = RegExp(
-      r'\.entry-header\.no-ruby \.expression\s*\{[^}]*padding-top:\s*0;',
-    );
-    expect(rule.hasMatch(css), isTrue);
-    // 有注音时预留照旧（BUG-1098 / BUG-2568 的裁切防线）。
-    expect(
-      RegExp(r'\.expression\s*\{[^}]*padding-top:\s*0\.66em;').hasMatch(css),
-      isTrue,
-    );
-  });
-
   group('主题过渡：原生窗口只认目标主题', () {
     final ThemeData light = ThemeData(brightness: Brightness.light);
     final ThemeData dark = ThemeData(brightness: Brightness.dark);
@@ -469,19 +455,12 @@ void main() {
     final String src = File(
       'lib/src/utils/components/glass/fushi_glass_bars.dart',
     ).readAsStringSync();
-    final int at = src.indexOf('class _AppleBarScrollEdgeState');
-    final String body = src.substring(at, src.indexOf('\nclass ', at + 10));
-    // 9b97d7975b（所有者 2026-11-24 照 iOS 27 定版）起顶栏 scroll edge 是一整块
-    // 模糊压暗底（FushiAppleScrollEdgeBackdrop）：Positioned.fill 铺满栏区，
-    // fill 形态的底高取父级给的整段高（从窗口顶到栏下沿），下沿外再一小段渐隐。
+    final DartSource bars = DartSource(src);
+    final String body = bars.typeCode('_AppleBarScrollEdgeState');
     expect(body, contains('Positioned.fill('));
     expect(body, contains('FushiAppleSoftScrollEdge('));
     expect(body, contains('fill: true'));
-    final int soft = src.indexOf('class FushiAppleSoftScrollEdge');
-    final String softBody = src.substring(
-      soft,
-      src.indexOf('\nclass ', soft + 10),
-    );
+    final String softBody = bars.typeCode('FushiAppleSoftScrollEdge');
     expect(softBody, contains('height: constraints.maxHeight'));
   });
 

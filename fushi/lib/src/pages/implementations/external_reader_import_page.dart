@@ -29,7 +29,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 
-/// 「第三方导入」页：选第三方阅读器的备份（Hoshi `.hoshi`、ッツ 导出 zip，或解压 /
+/// 「第三方导入」页：选第三方阅读器的备份（Hoshi 书库、ッツ 导出 zip，或解压 /
 /// 从云盘下载的备份文件夹）→ 扫描并预览 → 逐本导入书、阅读位置与统计 → 结果报告。落库逻辑全在 [ExternalReaderImportService]，
 /// 本页只管选文件、展示与进度；导入结束自己失效书库相关 provider。
 class ExternalReaderImportPage extends ConsumerStatefulWidget {
@@ -110,22 +110,19 @@ Future<Map<String, Object?>> runExternalReaderImportFromCli(
         ..detail['file'] = path
         ..detail['preview'] = previewJson
         ..report(phase: 'importing', progress: 0);
-      await setScreenWakelock(enable: true, source: 'external reader import');
       final ExternalReaderImportReport report;
       try {
-        report = await service.run(
-          backup,
-          onProgress: (int done, int total, String title) {
-            task.report(progress: total == 0 ? null : done / total);
-            if (title.isNotEmpty) task.detail['current'] = title;
-          },
-          isCancelled: () => cancelRequested,
+        report = await keepScreenAwakeWhile(
+          () => service.run(
+            backup,
+            onProgress: (int done, int total, String title) {
+              task.report(progress: total == 0 ? null : done / total);
+              if (title.isNotEmpty) task.detail['current'] = title;
+            },
+            isCancelled: () => cancelRequested,
+          ),
         );
       } finally {
-        await setScreenWakelock(
-          enable: false,
-          source: 'external reader import',
-        );
         invalidateLibraryAfterExternalReaderImport(ref);
       }
       final Map<String, Object?> result = <String, Object?>{
@@ -201,7 +198,7 @@ class _ExternalReaderImportPageState
         ? await debugPick()
         : await pickSystemFilePath(
             context: context,
-            allowedExtensions: const <String>{'hoshi', 'zip'},
+            allowedExtensions: kExternalReaderBackupExtensions,
           );
     if (path == null || !mounted) return;
     _discardStagedFolder();
@@ -279,24 +276,25 @@ class _ExternalReaderImportPageState
       _progressValue = 0;
       _progressLabel = null;
     });
-    await setScreenWakelock(enable: true, source: 'external reader import');
     try {
-      final ExternalReaderImportReport report = await _service.run(
-        backup,
-        onProgress: (int done, int total, String title) {
-          if (!mounted) return;
-          setState(() {
-            _progressValue = total == 0 ? null : done / total;
-            _progressLabel = title.isEmpty
-                ? null
-                : t.external_import_book_running(
-                    current: done + 1,
-                    total: total,
-                    title: title,
-                  );
-          });
-        },
-        isCancelled: () => _cancelRequested,
+      final ExternalReaderImportReport report = await keepScreenAwakeWhile(
+        () => _service.run(
+          backup,
+          onProgress: (int done, int total, String title) {
+            if (!mounted) return;
+            setState(() {
+              _progressValue = total == 0 ? null : done / total;
+              _progressLabel = title.isEmpty
+                  ? null
+                  : t.external_import_book_running(
+                      current: done + 1,
+                      total: total,
+                      title: title,
+                    );
+            });
+          },
+          isCancelled: () => _cancelRequested,
+        ),
       );
       if (!mounted) return;
       setState(() {
@@ -309,7 +307,6 @@ class _ExternalReaderImportPageState
       if (!mounted) return;
       setState(() => _error = '$e');
     } finally {
-      await setScreenWakelock(enable: false, source: 'external reader import');
       // 移动端系统选择器把整份备份拷进了缓存：用完即清，免得几个 GB 常驻。
       if (Platform.isAndroid || Platform.isIOS) {
         await FilePicker.platform.clearTemporaryFiles();
@@ -338,7 +335,7 @@ class _ExternalReaderImportPageState
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<Widget> sections = <Widget>[
-      // 起点卡：怎么拿到 .hoshi 备份 + 选文件（tonal，扫描 / 导入中禁用）。
+      // 起点卡：如何导出备份 + 选文件（tonal，扫描 / 导入中禁用）。
       FushiCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -361,7 +358,7 @@ class _ExternalReaderImportPageState
               ],
             ),
             SizedBox(height: tokens.spacing.card),
-            // 备份可以是一个文件（zip / .hoshi），也可以是解压 / 从云盘下载的文件夹。
+            // 备份可以是一个文件，也可以是解压 / 从云盘下载的文件夹。
             Wrap(
               alignment: WrapAlignment.end,
               spacing: tokens.spacing.gap,

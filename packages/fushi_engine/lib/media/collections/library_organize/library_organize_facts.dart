@@ -7,6 +7,7 @@ import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart'
     show isOnlineMangaSourceMetadata;
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -309,6 +310,11 @@ Future<List<_Candidate>> _videoCandidates(
   FushiDatabase db,
   Map<String, List<int>> collectionsOfMember,
 ) async {
+  final List<VideoBookRow> videos = await db.allVideoBooks();
+  final Map<String, (int, int?)> assigned = await episodesInAssignedDirectories(
+    db,
+    videos,
+  );
   // 刮削作品（按 bookUid 或按合集挂）+ 外部 id，一次读完。
   final Map<String, ({String title, int? year, String? key})> workByBook =
       <String, ({String title, int? year, String? key})>{};
@@ -355,7 +361,7 @@ Future<List<_Candidate>> _videoCandidates(
   });
 
   final List<_Candidate> out = <_Candidate>[];
-  for (final VideoBookRow v in await db.allVideoBooks()) {
+  for (final VideoBookRow v in videos) {
     final String memberKey = '${MediaKind.video.dbValue}\u0000${v.bookUid}';
     // 权威作品身份（BUG-5480）：刮削作品只认挂在这一条本身上的（下面按合集补的那份
     // 是「它在这个合集里」推出来的，不能拿来判它该不该留在这个合集）。
@@ -398,8 +404,8 @@ Future<List<_Candidate>> _videoCandidates(
               : v.title,
           year: work?.year,
           folder: folder == '.' ? null : folder,
-          season: info.season,
-          episode: info.episode,
+          season: assigned[v.bookUid]?.$1 ?? info.presumedSeason,
+          episode: assigned[v.bookUid]?.$2 ?? info.episode,
         ),
       ),
     );

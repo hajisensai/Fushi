@@ -79,6 +79,11 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
           'skipped when none is assigned. Undo reverts every write of the run. '
           'Slow; check library.curate.estimate first for the request count.',
       risk: OpRisk.write,
+      aiUses: const <OpAiUse>[
+        OpAiUse.assist('libraryOrganize'),
+        OpAiUse.assist('videoIdentify'),
+        OpAiUse.assist('mediaLinks'),
+      ],
       params: const <OpParam>[
         OpParam.boolean(
           'full',
@@ -194,6 +199,7 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
           'the LLM pick among candidates; writes only when confident. Recorded '
           'as a curator run (undo reverts it); does not move the watermark.',
       risk: OpRisk.write,
+      aiUses: const <OpAiUse>[OpAiUse.assist('videoIdentify')],
       params: const <OpParam>[
         OpParam.string(
           'stage',
@@ -268,6 +274,7 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
           'LLM). A link that would fuse two existing works is only suggested '
           'on the auto path. Undo removes what this call wrote.',
       risk: OpRisk.write,
+      aiUses: const <OpAiUse>[OpAiUse.assist('mediaLinks')],
       params: const <OpParam>[
         OpParam.stringList(
           'items',
@@ -289,6 +296,9 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
           'links" LLM or become suggestions). Local data only. Undo removes '
           'what this call wrote.',
       risk: OpRisk.write,
+      aiUses: const <OpAiUse>[
+        OpAiUse.assist('mediaLinks', when: _musicLinksWithAi),
+      ],
       params: const <OpParam>[
         trigger,
         OpParam.boolean(
@@ -309,3 +319,5 @@ const Set<String> _curateLinkFields = <String>{
   'confidence',
   'reason',
 };
+
+bool _musicLinksWithAi(CtlCall call) => call.optBool('useAi') != false;

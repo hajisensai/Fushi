@@ -75,6 +75,7 @@ Future<bool> confirmBookmarkRemoval(
     confirmLabel: t.dialog_delete,
     icon: FushiIcons.delete,
     destructive: true,
+    nearTrigger: true,
   );
 }
 

@@ -34,7 +34,12 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     final String? wantId = _currentAudioTrackId;
     if (wantId == null || wantId.isEmpty) return;
     final AudioTrack? track = await controller.waitForAudioTrack(wantId);
-    if (track == null || !mounted || _controller != controller) return;
+    if (track == null ||
+        !mounted ||
+        _controller != controller ||
+        _currentAudioTrackId != wantId) {
+      return;
+    }
     await controller.selectAudioTrack(track);
   }
 
@@ -45,9 +50,17 @@ extension _VideoAudioTrack on _VideoFushiPageState {
   ) async {
     if (_discLearningBlocked) return;
     final String bookUid = _activeBookUid;
-    final VideoEpisodeSession generation = _episodeSlot.current;
+    final VideoTrackChoice choice = _episodeSlot.chooseTrack(
+      VideoTrackLine.audio,
+    );
+    final VideoEpisodeSession generation = choice.session;
+    choice.land();
+    // 选择先落定再等原生与落库：断流恢复在新流上按它接回音轨（[_restoreAudioTrack]），等
+    // 旧流那次下发返回才记，恢复读到的就还是上一条轨，新流放的和用户选的对不上。
+    _rebuild(() => _currentAudioTrackId = track.id);
     await controller.selectAudioTrack(track);
-    if (!mounted || !generation.isCurrent) return;
+    // 期间又选了另一条：记忆与提示归后一次。
+    if (!mounted || !choice.holds) return;
     // 记忆与提示按画面来源（网页档的音轨 id 是站点的，不落库，
     // [_WebVideoPlaybackController.rememberAudioTrack]）。
     await _driver.rememberAudioTrack(
@@ -79,8 +92,12 @@ extension _VideoAudioTrack on _VideoFushiPageState {
       _ReviewChoiceKind.audioTrack,
       () => driver.saveAudioTrack(track.id, key),
     );
-    if (!mounted || !generation.isCurrent) return;
-    _rebuild(() => _currentAudioTrackId = track.id);
+    // 期间又选了另一条：提示归后一次。
+    if (!mounted ||
+        !generation.isEpisodeCurrent ||
+        _currentAudioTrackId != track.id) {
+      return;
+    }
     _showOsd(
       t.video_audio_track_switched(
         label: _trackLabel(track.title, track.language, track.id),

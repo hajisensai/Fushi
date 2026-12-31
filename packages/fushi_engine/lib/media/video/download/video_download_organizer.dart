@@ -3,12 +3,11 @@ import 'dart:io';
 
 import 'package:fushi_engine/media/media_extensions.dart' show kAudioExtensions;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart';
 import 'package:fushi_engine/media/video/library/release_file_roles.dart';
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
-import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
-    show ParsedMediaName;
+import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
@@ -25,15 +24,26 @@ class VideoOrganizationRequest {
     required this.sourceRoot,
     required this.pathMapping,
     this.year,
-    this.defaultSeasonNumber = 1,
+    this.defaultSeasonNumber,
     this.legacyUnderscoreNames = false,
-  });
+    VideoReleaseSeasons? releaseSeasons,
+  }) : releaseSeasons =
+           releaseSeasons ??
+           VideoReleaseSeasons(
+             names: WorkNames(
+               main: <List<String>>[
+                 <String>[title],
+               ],
+             ),
+           );
 
   final String torrentId;
   final String title;
   final int? year;
   final VideoOrganizationKind kind;
-  final int defaultSeasonNumber;
+
+  /// 任务要的是第几季；没指定为 null，文件名、目录名都没写时按第 1 季。
+  final int? defaultSeasonNumber;
   final String sourceRoot;
   final VideoDownloadPathMapping pathMapping;
 
@@ -41,6 +51,9 @@ class VideoOrganizationRequest {
   /// 已经落过盘 / 落过整理意图」的任务用，判据见
   /// [videoOrganizationKeepsLegacyNames]。
   final bool legacyUnderscoreNames;
+
+  /// 种子里的文件名说的是第几季（末尾裸数字是不是季号）；缺省只凭 [title] 判。
+  final VideoReleaseSeasons releaseSeasons;
 }
 
 /// 整理目标的作品目录名（`标题 (年份)`），与 [VideoDownloadOrganizer.plan] 同一
@@ -288,7 +301,7 @@ class VideoDownloadOrganizer {
         ? VideoOrganizationKind.episodic
         : request.kind;
     // 共享发布根看视频与盘内文件（与 [videoDownloadSharedRoot] 同一口径）。
-    final String? sharedRoot = _sharedRootOfNames(<String>[
+    final String? sharedRoot = releaseSharedRoot(<String>[
       for (final TorrentFileEntry file in videoFiles) file.name,
       for (final TorrentFileEntry file in discFiles) file.name,
     ]);
@@ -608,11 +621,11 @@ class VideoDownloadOrganizer {
         <VideoOrganizationFilePlan>[];
     var recognizedEpisodes = 0;
     final _PackSeasonLayout layout = kind == VideoOrganizationKind.episodic
-        ? _packSeasonLayout(<TorrentFileEntry>[
+        ? _packSeasonLayout(request.releaseSeasons, <String>[
             for (final TorrentFileEntry file in videoFiles)
               if (!(classifyExtras &&
                   isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot)))
-                file,
+                file.name,
           ], sharedRoot: sharedRoot)
         : _PackSeasonLayout.empty;
     for (final TorrentFileEntry file in videoFiles) {
@@ -620,7 +633,7 @@ class VideoDownloadOrganizer {
       late final String relative;
       int? seasonNumber;
       int? episodeNumber;
-      final bool siblingWork = layout.siblingIndexes.contains(file.index);
+      final bool siblingWork = layout.siblings.contains(file.name);
       // 剧集与电影共用同一条 Extras 规则：认得出集号的进 Season 目录，其余
       // 一律镜像进 Extras（预告/特典/菜单等，BUG-1785），下游 `kind: 'extra'`
       // 已是既有概念。电影额外把最大文件抬成正片。
@@ -639,12 +652,11 @@ class VideoDownloadOrganizer {
         );
         episodeNumber = parsed.episode;
         if (episodeNumber != null) {
-          // 季号证据的优先级：文件名 > 所在季目录（只在多目录合集包里取，见
-          // [_packSeasonLayout]）> 任务的默认季。
-          seasonNumber =
-              parsed.season ??
-              layout.directorySeasonByIndex[file.index] ??
-              request.defaultSeasonNumber;
+          seasonNumber = request.releaseSeasons.placedSeasonOf(
+            parsed,
+            directory: layout.directorySeasons[file.name],
+            requested: request.defaultSeasonNumber,
+          );
         }
       }
       if (siblingWork) {
@@ -876,57 +888,37 @@ class VideoDownloadOrganizer {
   ///    基础作品（目录名同系列、互不为前缀）就什么都不改，撞名照旧显式失败，
   ///    绝不猜季号、更不覆盖。
   static _PackSeasonLayout _packSeasonLayout(
-    List<TorrentFileEntry> candidates, {
+    VideoReleaseSeasons seasons,
+    List<String> candidates, {
     required String? sharedRoot,
   }) {
-    final Map<String, List<TorrentFileEntry>> groups =
-        <String, List<TorrentFileEntry>>{};
-    for (final TorrentFileEntry file in candidates) {
-      final List<String> segments = releasePathSegments(file.name);
-      if (segments.isEmpty) continue;
-      if (parseVideoFilename(segments.last).episode == null) continue;
-      final String key = segments
-          .sublist(0, segments.length - 1)
-          .join('/')
-          .toLowerCase();
-      (groups[key] ??= <TorrentFileEntry>[]).add(file);
-    }
+    final Map<String, List<String>> groups = releaseEpisodeDirectories(
+      candidates,
+    );
     if (groups.length < 2) return _PackSeasonLayout.empty;
 
-    final Map<int, int> directorySeason = <int, int>{};
-    final Map<String, List<TorrentFileEntry>> undetermined =
-        <String, List<TorrentFileEntry>>{};
-    groups.forEach((String key, List<TorrentFileEntry> files) {
-      final List<String> segments = releasePathSegments(files.first.name);
-      final String? parent = segments.length >= 2
-          ? segments[segments.length - 2]
-          : null;
-      // 共享发布根是所有文件共同的目录，它的名字不区分季。
-      final bool parentIsSharedRoot =
-          parent != null && segments.length == 2 && parent == sharedRoot;
-      final int? season = parent == null || parentIsSharedRoot
-          ? null
-          : _directorySeason(parent);
-      if (season != null) {
-        for (final TorrentFileEntry file in files) {
-          directorySeason[file.index] = season;
-        }
-        return;
-      }
-      final bool anyFilenameSeason = files.any(
-        (TorrentFileEntry file) =>
-            parseVideoFilename(releasePathSegments(file.name).last).season !=
-            null,
-      );
-      if (!anyFilenameSeason) undetermined[key] = files;
-    });
+    final Map<String, int> directorySeasons = seasons.directorySeasonsOf(
+      groups,
+      sharedRoot: sharedRoot,
+    );
+    final Map<String, List<String>> undetermined = <String, List<String>>{
+      for (final MapEntry<String, List<String>> group in groups.entries)
+        if (!directorySeasons.containsKey(group.value.first) &&
+            !group.value.any(
+              (String name) =>
+                  seasons.writtenSeasonOf(
+                    parseVideoFilename(releasePathSegments(name).last),
+                  ) !=
+                  null,
+            ))
+          group.key: group.value,
+    };
 
-    final Set<int> siblings = <int>{};
+    final Set<String> siblings = <String>{};
     if (undetermined.length >= 2 && _episodesOverlap(undetermined.values)) {
       final Map<String, String> seriesByGroup = <String, String>{
-        for (final MapEntry<String, List<TorrentFileEntry>> entry
-            in undetermined.entries)
-          entry.key: _seriesKey(entry.value.first.name),
+        for (final MapEntry<String, List<String>> entry in undetermined.entries)
+          entry.key: _seriesKey(entry.value.first),
       };
       final List<String> bases = <String>[
         for (final MapEntry<String, String> entry in seriesByGroup.entries)
@@ -939,34 +931,24 @@ class VideoDownloadOrganizer {
             entry.key,
       ];
       if (bases.length == 1) {
-        for (final MapEntry<String, List<TorrentFileEntry>> entry
+        for (final MapEntry<String, List<String>> entry
             in undetermined.entries) {
-          if (entry.key == bases.single) continue;
-          for (final TorrentFileEntry file in entry.value) {
-            siblings.add(file.index);
-          }
+          if (entry.key != bases.single) siblings.addAll(entry.value);
         }
       }
     }
     return _PackSeasonLayout(
-      directorySeasonByIndex: directorySeason,
-      siblingIndexes: siblings,
+      directorySeasons: directorySeasons,
+      siblings: siblings,
     );
   }
 
-  /// 目录名里的季号（与 [parseVideoPath] 的目录回落同一判据）。
-  static int? _directorySeason(String directory) {
-    final ParsedMediaName parsed = FilenameParser.parse(directory);
-    return parsed.season ??
-        FilenameParser.takeTrailingNumericSeason(parsed.title)?.season;
-  }
-
-  static bool _episodesOverlap(Iterable<List<TorrentFileEntry>> groups) {
+  static bool _episodesOverlap(Iterable<List<String>> groups) {
     final Set<int> seen = <int>{};
-    for (final List<TorrentFileEntry> files in groups) {
+    for (final List<String> names in groups) {
       final Set<int> episodes = <int>{
-        for (final TorrentFileEntry file in files)
-          if (parseVideoFilename(releasePathSegments(file.name).last).episode
+        for (final String name in names)
+          if (parseVideoFilename(releasePathSegments(name).last).episode
               case final int episode)
             episode,
       };
@@ -979,7 +961,7 @@ class VideoDownloadOrganizer {
   /// 归一的系列名：文件名解析出的标题，转小写、压空白。
   static String _seriesKey(String name) => parseVideoFilename(
     releasePathSegments(name).last,
-  ).series.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+  ).numberedSeries.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// [base] 是否是 [other] 的**真**词前缀（`a b` 之于 `a b c`；相等不算）。
   static bool _isProperWordPrefix(String base, String other) =>
@@ -1013,22 +995,6 @@ class VideoDownloadOrganizer {
 
   static String _normalizeRelative(String value) =>
       value.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-
-  /// 单根种子的发布目录名（所有 [names] 共享的第一段）；平铺种子返回 null。
-  /// Extras 镜像时剥掉它，免得多出一层 `[Group] Title [1080p]` 噪音目录。
-  static String? _sharedRootOfNames(List<String> names) {
-    String? root;
-    for (final String name in names) {
-      final List<String> segments = releasePathSegments(name);
-      if (segments.length < 2) return null;
-      if (root == null) {
-        root = segments.first;
-      } else if (segments.first != root) {
-        return null;
-      }
-    }
-    return root;
-  }
 
   /// 剧集请求两趟都认不出集号时，种子里那**唯一一部**正片（9Fpg5zXriP）。
   ///
@@ -1116,7 +1082,7 @@ String? videoDownloadSharedRoot(List<TorrentFileEntry> files) {
   final List<DownloadDiscRoot> discs = planDownloadDiscRoots(
     files.map((TorrentFileEntry file) => file.name),
   );
-  return VideoDownloadOrganizer._sharedRootOfNames(<String>[
+  return releaseSharedRoot(<String>[
     for (final TorrentFileEntry file in files)
       if (VideoDownloadOrganizer._isVideo(file.name) ||
           downloadDiscRootOf(file.name, discs) != null)
@@ -1170,20 +1136,23 @@ bool _downloadDiscIsExtra(DownloadDiscRoot disc, {String? sharedRoot}) {
 }
 
 /// [VideoDownloadOrganizer._packSeasonLayout] 的结果：按目录给出的季号证据 +
-/// 判成并列作品的文件（都按后端文件 index 记）。
+/// 判成并列作品的文件（都按文件相对路径记）。
 class _PackSeasonLayout {
   const _PackSeasonLayout({
-    required this.directorySeasonByIndex,
-    required this.siblingIndexes,
+    required this.directorySeasons,
+    required this.siblings,
   });
 
   static const _PackSeasonLayout empty = _PackSeasonLayout(
-    directorySeasonByIndex: <int, int>{},
-    siblingIndexes: <int>{},
+    directorySeasons: <String, int>{},
+    siblings: <String>{},
   );
 
-  final Map<int, int> directorySeasonByIndex;
-  final Set<int> siblingIndexes;
+  /// 文件相对路径 → 所在目录写着的季号。
+  final Map<String, int> directorySeasons;
+
+  /// 同包里另一部作品的文件（相对路径）。
+  final Set<String> siblings;
 }
 
 /// 一趟排布的产物：目标计划 + 认出的正片集数。
@@ -1228,7 +1197,7 @@ VideoPackEpisodeEvidence videoPackEpisodeEvidence(List<String> fileNames) {
   final List<String> videos = fileNames
       .where(VideoDownloadOrganizer._isVideo)
       .toList(growable: false);
-  final String? sharedRoot = VideoDownloadOrganizer._sharedRootOfNames(videos);
+  final String? sharedRoot = releaseSharedRoot(videos);
   final Set<int> episodes = <int>{};
   int numbered = 0;
   int unnumbered = 0;

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 // BUG-186 (TODO-084/087): the popup mine button's "已制卡 ✓ / 可制卡 +" state is
 // DETECTED AT LOOKUP TIME and reflects Anki's REAL card existence.
 //
@@ -33,28 +35,29 @@ import 'package:test/test.dart';
 void main() {
   late String source;
   late String mineButtonBlock;
+  late String onclickBody;
 
   setUpAll(() {
     source = File('assets/popup/popup.js').readAsStringSync();
-    // class 列表可带布局基类前缀（BUG-1895 起是 'inline-action-button mine-button'）；
-    // 这里只是定位块起点，别把 class 名的确切拼写当判据。
-    final int start = source.indexOf(
-      RegExp(r"className: '[^']*\bmine-button',"),
+    final String code = maskJsComments(source);
+    mineButtonBlock = balancedBlockFrom(
+      code,
+      code.indexOf('const buildMineButton ='),
+      lexicon: SourceLexicon.js,
     );
     expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'mine button element not found',
+      mineButtonBlock,
+      contains("className: 'inline-action-button mine-button'"),
     );
-    // Bound the block at the header appendChild that follows the initial
-    // scheduled duplicateCheck, covering setMineState wiring + onclick + the
-    // lookup-time detection call.
-    final int end = source.indexOf(
-      'header.appendChild(buttonsContainer)',
-      start,
+    final int button = mineButtonBlock.indexOf(
+      "const mineButton = el('button'",
     );
-    expect(end, greaterThan(start));
-    mineButtonBlock = source.substring(start, end);
+    expect(button, isNonNegative);
+    onclickBody = balancedBlockFrom(
+      mineButtonBlock,
+      mineButtonBlock.indexOf('onclick: async () => {', button),
+      lexicon: SourceLexicon.js,
+    );
   });
 
   test('mine button is never permanently disabled by a duplicate', () {
@@ -100,10 +103,20 @@ void main() {
         reason:
             'lookup-time duplicateCheck must be scheduled for the mine button',
       );
-      final String initBody = mineButtonBlock.substring(initIdx);
+      final String initBody = balancedBlockFrom(
+        mineButtonBlock,
+        initIdx,
+        openSearchFrom: mineButtonBlock.indexOf(
+          'async (isDuplicate) =>',
+          initIdx,
+        ),
+        lexicon: SourceLexicon.js,
+      );
       expect(
         // dupArgs = { expression, reading }（方案按钮再带 overrides，拍板台 b1JDe8McbS）。
-        initBody.contains("'duplicateCheck', dupArgs") &&
+        initBody.contains('checkMinedCard(dupArgs)') &&
+            // checkMinedCard 是 duplicateCheck 的唯一出口。
+            source.contains("callHandler('duplicateCheck', args)") &&
             source.contains(': { expression, reading };'),
         isTrue,
         reason: 'the scheduled state probe must still query real Anki state',
@@ -130,9 +143,7 @@ void main() {
             'the button must carry a real data-mined state set at lookup '
             'time, not just a ✓ glyph',
       );
-      final int onclickIdx = mineButtonBlock.indexOf('onclick: async () => {');
-      expect(onclickIdx, greaterThanOrEqualTo(0));
-      final String onclickBody = mineButtonBlock.substring(onclickIdx);
+
       expect(
         onclickBody.contains("dataset.mined === '1'"),
         isTrue,
@@ -144,15 +155,12 @@ void main() {
   test(
     'TODO-087 edge case: clicking a mined ✓ re-verifies Anki before mining',
     () {
-      final int onclickIdx = mineButtonBlock.indexOf('onclick: async () => {');
-      expect(onclickIdx, greaterThanOrEqualTo(0));
-      final String onclickBody = mineButtonBlock.substring(onclickIdx);
       // The mined branch re-queries Anki, and the duplicateCheck inside it runs
       // BEFORE mineEntry so a card deleted in Anki is re-mined.
       final int minedBranchIdx = onclickBody.indexOf("dataset.mined === '1'");
       expect(minedBranchIdx, greaterThanOrEqualTo(0));
       final int dupCheckIdx = onclickBody.indexOf(
-        "callHandler('duplicateCheck'",
+        'checkMinedCard(',
         minedBranchIdx,
       );
       final int mineIdx = onclickBody.indexOf('mineEntry(', minedBranchIdx);
@@ -172,8 +180,6 @@ void main() {
   );
 
   test('the in-flight guard is always released', () {
-    final int onclickIdx = mineButtonBlock.indexOf('onclick: async () => {');
-    final String onclickBody = mineButtonBlock.substring(onclickIdx);
     expect(
       onclickBody.contains('finally {'),
       isTrue,
@@ -195,14 +201,6 @@ void main() {
   // (`packages/fushi_anki/test/mine_entry_never_throws_test.dart`).
   // (Merged verbatim from popup_mine_button_recovers_static_test.dart.)
   test('popup mine button restores itself when mining throws (BUG-077)', () {
-    final int onclickIdx = mineButtonBlock.indexOf('onclick: async () => {');
-    expect(
-      onclickIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'mine button onclick handler not found',
-    );
-    final String onclickBody = mineButtonBlock.substring(onclickIdx);
-
     expect(
       onclickBody,
       contains('try {'),

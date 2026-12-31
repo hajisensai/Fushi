@@ -406,12 +406,7 @@ function Invoke-NativeCrateBuild {
     $toolNote = if ($cargo) { "cargo: $($cargo.Source)" } else { $ScriptName }
     Write-Host "Building native/$Crate ($toolNote)$(if ($envNote) { " $envNote" })..." -ForegroundColor Cyan
     $runBuild = {
-        if ($ScriptName.EndsWith('.ps1')) {
-            if ($IdAudit) { & $script -IdAudit } else { & $script }
-            return
-        }
-        & $GitBash $script
-        if ($LASTEXITCODE -ne 0) { throw "native/$Crate/$ScriptName failed (exit $LASTEXITCODE)." }
+        Invoke-NativeBuildScript -Crate $Crate -IsRust $isRust -Script $script -GitBash $GitBash -Tail $(if ($IdAudit) { '-IdAudit' } else { '' })
     }
     try {
         # 本函数自己挂上的 sccache 才有「不挂再编一次」：调用方设的 RUSTC_WRAPPER 是调用方的选择，
@@ -433,6 +428,44 @@ function Invoke-NativeCrateBuild {
             [Environment]::SetEnvironmentVariable($name, $previousEnv[$name], 'Process')
         }
     }
+}
+
+# 跑一个构建脚本。编译线程整台机器一份，由放行这次运行的调度器发（tool/compile_slot.py，
+# docs/agent/heavy-lease.md「编译线程」）；拿着源码键锁最后才要：拿到线程的只管编、不再等任何人。
+# 没有调度器（CI、dist worker）就直接跑。
+function Invoke-NativeBuildScript {
+    [OutputType([void])]
+    param([string]$Crate, [bool]$IsRust, [string]$Script, [string]$GitBash, [string]$Tail)
+
+    # -Command 而不是 -File：-File 收不了数组参数（-Abis）。
+    $line = if ($Script.EndsWith('.ps1')) {
+        @([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName, '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-Command', "& '$($Script -replace "'", "''")' $Tail".Trim())
+    }
+    else { @($GitBash, $Script) }
+    $exe = $line[0]
+    $rest = @($line | Select-Object -Skip 1)
+    if ($env:FUSHI_COMPILE_SCHED) {
+        $slot = @($NativePython | Select-Object -Skip 1) + @((Join-Path $PSScriptRoot 'compile_slot.py'),
+            '--label', "native/$Crate", '--how', $(if ($IsRust) { 'jobserver' } else { 'fixed' }),
+            # -IdAudit：脚本另起一个 cargo 同时编审计那份。
+            '--cargos', $(if ($Tail -eq '-IdAudit') { '2' } else { '1' }), '--')
+        $rest = $slot + $line
+        $exe = $NativePython[0]
+    }
+    & $exe @rest
+    if ($LASTEXITCODE -ne 0) { throw "$Script failed (exit $LASTEXITCODE)." }
+}
+
+# 别的进程正在写的文件现在多长。目录项里的大小（Get-ChildItem 的 Length）要到写的那个句柄关掉才更新，
+# 看不出日志在长；自己打开一次问到的才是真的。还没有这个文件就是 0。
+function Get-OpenFileLength {
+    [OutputType([long])]
+    param([string]$Path)
+
+    try { $file = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete') }
+    catch [IO.IOException] { return [long]0 }
+    try { return $file.Length } finally { $file.Dispose() }
 }
 
 # 备一个 crate：先走不用编的几条路，都不行且给了 -Compile 才编。返回 $true = 备好了，$false = 要编（没给 -Compile）。
@@ -569,6 +602,13 @@ function Invoke-NativeCratesTogether {
     $running = @()
     $failed = @()
     try {
+        # rustup 会在首次使用时装缺的锁定工具链，几个构建同时装会互相弄坏，所以先逐个 crate 解析一遍。
+        if (Get-Command rustc -ErrorAction SilentlyContinue) {
+            foreach ($crate in $Crates) {
+                Push-Location (Join-Path $root "native/$crate")
+                try { & rustc --version | Out-Null } finally { Pop-Location }
+            }
+        }
         foreach ($crate in $Crates) {
             $out = Join-Path $logs "$crate.out"
             $err = Join-Path $logs "$crate.err"
@@ -580,7 +620,17 @@ function Invoke-NativeCratesTogether {
             $running += @{ Crate = $crate; Process = $p; Logs = @($out, $err) }
         }
         Write-Host "同时编 $($Crates.Count) 个：$($Crates -join '、')（日志 $logs）" -ForegroundColor Cyan
+        # 输出到结束才打；这之前每分钟说一声各自还在出东西（等编译线程的也会说）：调用方把长时间没输出当成卡死。
+        $said = 0
+        $sayAt = [DateTime]::UtcNow.AddMinutes(1)
         while ($running.Count -gt 0) {
+            if ([DateTime]::UtcNow -ge $sayAt) {
+                $sayAt = [DateTime]::UtcNow.AddMinutes(1)
+                $now = [long]0
+                foreach ($one in $running) { foreach ($log in $one.Logs) { $now += Get-OpenFileLength -Path $log } }
+                if ($now -ne $said) { Write-Host "还在编：$(@($running | ForEach-Object { $_.Crate }) -join '、')" }
+                $said = $now
+            }
             $done = @($running | Where-Object { $_.Process.HasExited })
             foreach ($one in $done) {
                 $one.Process.WaitForExit()
@@ -687,7 +737,9 @@ function Install-NativeAndroidCrate {
         Write-Host "Building native/$Crate for Android ($($Abis -join ', '))..." -ForegroundColor Cyan
         $sw = [Diagnostics.Stopwatch]::StartNew()
         # 一次调用编齐全部 ABI：依赖只解析一遍，产物齐不齐由下面逐个核对。
-        & (Join-Path (Join-Path $RepoRoot "native/$Crate") 'build_android_so.ps1') -Abis $Abis | ForEach-Object { Write-Host $_ }
+        $androidScript = Join-Path (Join-Path $RepoRoot "native/$Crate") 'build_android_so.ps1'
+        Invoke-NativeBuildScript -Crate $Crate -IsRust $true -Script $androidScript -Tail "-Abis $($Abis -join ',')" |
+            ForEach-Object { Write-Host $_ }
         foreach ($rel in $relLibs) {
             $lib = Join-Path $RepoRoot $rel
             if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }

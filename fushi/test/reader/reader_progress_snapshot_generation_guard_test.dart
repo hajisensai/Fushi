@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SimpleIdentifier, Statement;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 进度快照的取样与「JS 往返之后这份快照还作不作数」的闸只有一份：
@@ -37,23 +39,25 @@ void main() {
         reason: '一次取样对应一次闸；多一次 eval 就多一段没被闸住的往返',
       );
       expect(
-        code.substring(request),
-        contains('ReaderPaginationScripts.stableProgressInvocation()'),
+        code.indexOf(
+          'ReaderPaginationScripts.stableProgressInvocation()',
+          request,
+        ),
+        isNonNegative,
       );
     });
 
     test('取样之前记下 controller 与位置机的样本令牌', () {
-      final String before = code.substring(0, request);
-      expect(
-        before,
-        contains('final InAppWebViewController? controller = _controller;'),
-      );
-      expect(
-        before,
-        contains(
-          'final PositionSampleToken token = _position.state.sampleToken;',
-        ),
-      );
+      for (final String capture in [
+        'final InAppWebViewController? controller = _controller;',
+        'final PositionSampleToken token = _position.state.sampleToken;',
+      ]) {
+        expect(
+          code.indexOf(capture),
+          inInclusiveRange(0, request - 1),
+          reason: capture,
+        );
+      }
     });
 
     test('evaluateJavascript 有错误边界，fail-open 且按调用方给的 source 记日志', () {
@@ -74,7 +78,10 @@ void main() {
         'return (token: token, result: result);',
       );
       expect(returnResult, greaterThan(request));
-      final String gate = code.substring(request, returnResult);
+      final int start = code.indexOf('if (!mounted', request);
+      final String gate = balancedBlockFrom(code, start);
+      expect(start + gate.length, lessThan(returnResult));
+      expect(code.lastIndexOf('}', returnResult), start + gate.length - 1);
       for (final String condition in <String>[
         '!mounted',
         'result == null',
@@ -131,7 +138,28 @@ void main() {
       expect(parse, greaterThan(take));
       // 取样之后、解析之前：null（被闸丢弃 / eval 失败 / JS 早退）必须先 return，
       // 之间不得出现任何进度 / 恢复锚 / 账本写入。
-      final String between = code.substring(take, parse);
+      final DartSource nav = DartSource(source);
+      final scope = nav.body(method);
+      final first = callsNamed(scope, '_takeStableProgressSnapshot').single;
+      final last = callsNamed(scope, 'parseReaderStableProgressDetails').single;
+      final String between = nodesOf<Statement>(scope)
+          .where((s) => s.offset >= first.end && s.end <= last.offset)
+          .map(nav.code)
+          .join();
+      for (final id in nodesOf<SimpleIdentifier>(
+        scope,
+      ).where((s) => s.offset >= first.offset && s.offset < last.offset)) {
+        expect(
+          id.name,
+          isNot(
+            isIn([
+              '_dispatchPosition',
+              '_readLedger',
+              '_applyImagePageProgressFallback',
+            ]),
+          ),
+        );
+      }
       expect(
         between,
         matches(RegExp(r'if \(sample == null\)')),

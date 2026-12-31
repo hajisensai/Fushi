@@ -1657,6 +1657,24 @@ mixin _FushiDbPrefsMedia
     ];
   }
 
+  /// 全部视频行的 uid 与库内路径。写事务里要按路径找出受影响的视频时用：事务里读得到自己刚写
+  /// 的，又不必把整行（含 `playlistJson` 等几十列）搬出来。
+  Future<List<({String bookUid, StoredPath? videoPath})>>
+  videoBookStoredPaths() async => <({String bookUid, StoredPath? videoPath})>[
+    for (final TypedResult row
+        in await (selectOnly(videoBooks)..addColumns(<Expression<Object>>[
+              videoBooks.bookUid,
+              videoBooks.videoPath,
+            ]))
+            .get())
+      (
+        bookUid: row.read(videoBooks.bookUid)!,
+        videoPath: row.readWithConverter<StoredPath?, String>(
+          videoBooks.videoPath,
+        ),
+      ),
+  ];
+
   /// 有封面指针的视频行的瘦投影（存储页「封面」类目按条目列视频封面）：`book_uid` /
   /// `title` / 封面的本机绝对路径。指针解析不出本机路径的行不在结果里。
   Future<List<({String bookUid, String title, String coverPath})>>

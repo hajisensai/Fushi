@@ -105,9 +105,11 @@ import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
+import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_sdk_check.dart' show readPinnedFlutterVersion;
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
@@ -141,10 +143,18 @@ class _Step {
 /// is not run "anyway": that is what took the machine down); --gate=0 and
 /// --no-lease turn the lease off.
 class _Leases {
-  _Leases({required this.enabled, required this.waitMax, required this.root});
+  _Leases({
+    required this.enabled,
+    required this.waitMax,
+    required this.root,
+    required this.urgent,
+  });
 
   final bool enabled;
   final Duration? waitMax;
+
+  /// Why its steps go before all others (test_flow/heavy_urgent.dart).
+  final String? urgent;
   final String root;
   final List<String> notes = <String>[];
 
@@ -208,6 +218,8 @@ class _Leases {
           worktreeExclusive: need.worktreeExclusive,
           waitMax: limit,
           via: kHeavyViaPrePush,
+          urgent: urgent,
+          compile: heavyCompileForKind(kind),
         ),
         log: (String l) => stdout.writeln('   $l'),
       );
@@ -363,8 +375,20 @@ Future<void> main(List<String> args) async {
   final int concurrency = _intArg(args, '--concurrency=', 4);
   final int batchSize = _intArg(args, '--batch-size=', 20);
   final bool noLease = args.contains('--no-lease');
+  final bool leases = !noLease && _intArg(args, '--gate=', 1) > 0;
+  final String? urgent;
+  try {
+    urgent = !leases || listOnly
+        ? null
+        : heavyUrgentWhy(environment: Platform.environment, checkout: root);
+  } on FormatException catch (e) {
+    stderr.writeln(e.message);
+    exitCode = kHeavyUsageExit;
+    return;
+  }
   final _Leases gate = _Leases(
-    enabled: !noLease && _intArg(args, '--gate=', 1) > 0,
+    enabled: leases,
+    urgent: urgent,
     waitMax: _intArg(args, '--gate-timeout-min=', 0) > 0
         ? Duration(minutes: _intArg(args, '--gate-timeout-min=', 0))
         : null,
@@ -1018,6 +1042,7 @@ typedef _TestAttempt = ({
 
   /// The suites it was cut off on while they loaded; null when it was not.
   List<String>? stalled,
+  String? lostCompiler,
 });
 
 /// Runs [argv] (a `flutter test --reporter json ...` in [cwd]) under the
@@ -1037,6 +1062,7 @@ Future<_TestAttempt> _testAttempt(
     // The step's own tree where it has a job (with --parallel the tool's
     // also holds the analyze lane, whose CPU would pass for the load's).
     cpuTime: steps.cpuTime ?? _toolJob?.cpuTime,
+    compiler: compilerWatchOf(p.pid, kills: readCgroupOomKills),
   );
   final List<String> lines = <String>[];
   final IOSink log = File('$logBase.jsonl').openWrite();
@@ -1066,6 +1092,7 @@ Future<_TestAttempt> _testAttempt(
     lines: lines,
     watch: guard.watch,
     stalled: guard.stalledSuites,
+    lostCompiler: guard.lostCompiler,
   );
 }
 
@@ -1108,7 +1135,7 @@ Future<(bool, String)> _flutterTests(
     summary = parseFlutterTestJsonEvents(first.lines);
     if (first.stalled != null && !_budget.exceeded) {
       stdout.writeln(
-        '   ${loadStallMessage(first.stalled!, kSuiteLoadStallLimit)}',
+        '   ${loadStallMessage(first.stalled!, kSuiteLoadStallLimit, lostCompiler: first.lostCompiler)}',
       );
       final List<String>? rerun = rerunAfterLoadStall(
         files,
@@ -1119,7 +1146,12 @@ Future<(bool, String)> _flutterTests(
       if (last.stalled != null) {
         return (
           false,
-          loadStallMessage(last.stalled!, kSuiteLoadStallLimit, again: true),
+          loadStallMessage(
+            last.stalled!,
+            kSuiteLoadStallLimit,
+            again: true,
+            lostCompiler: last.lostCompiler,
+          ),
         );
       }
       final FlutterTestRunSummary retry = parseFlutterTestJsonEvents(

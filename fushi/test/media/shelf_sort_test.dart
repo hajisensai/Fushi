@@ -5,6 +5,8 @@ import 'package:fushi_engine/media/collections/book_series_key.dart'
     show BookVolumeOrder;
 import 'package:fushi_engine/media/collections/shelf_sort.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 排序交互重设计层次 A：排序模式纯函数（naturalCompare + compareShelfSortKeys）。
 ShelfSortKey _key({
   int recentScore = 0,
@@ -73,21 +75,12 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
     ).readAsStringSync();
-    final int start = source.indexOf('ShelfSortKey _shelfGroupSortKey(');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('void _toggleFilter(', start);
-    expect(end, greaterThan(start));
-    // 排序键与卡片同取 [_slotDisplayTitle]（BUG-3915 抽成顶层函数，合集卷号判据也读它）。
-    final String sortKey = source.substring(start, end);
+    final DartSource shelf = DartSource(source);
+    final String sortKey = shelf.bodyCode('_shelfGroupSortKey');
     expect(sortKey, contains('title: _slotDisplayTitle(it.payload)'));
     expect(sortKey, isNot(contains('.epub?.title')));
     expect(sortKey, isNot(contains('.srt?.title')));
-    final int helperStart = source.indexOf('String _slotDisplayTitle(');
-    expect(helperStart, isNonNegative);
-    final String helper = source.substring(
-      helperStart,
-      source.indexOf('class _ShelfBookSlot', helperStart),
-    );
+    final String helper = shelf.bodyCode('_slotDisplayTitle');
     expect(helper, contains('displayTitleForBook('));
   });
 
@@ -426,10 +419,47 @@ void main() {
       ).readAsStringSync();
       // BUG-5332：hero 改走共享选书 selectMediaItemContinueCandidates（与速览、
       // 首页同一份），读完判据随参数传入。
-      final int call = source.indexOf('selectMediaItemContinueCandidates(');
-      expect(call, isNonNegative);
-      final String args = source.substring(call, source.indexOf(');', call));
-      expect(args, contains('completedBookKeys: _completedBookKeys'));
+      final call = callsNamed(
+        DartSource(source).units.single,
+        'selectMediaItemContinueCandidates',
+      ).single;
+      expect(
+        namedArgumentOf(call, 'completedBookKeys')?.toSource(),
+        '_completedBookKeys',
+      );
+    });
+  });
+
+  group('readingRestartsOnOpen（读完的书再打开：重读还是接着读）', () {
+    bool restarts(
+      int position, {
+      bool completed = true,
+      int duration = 10,
+      int lastScreenUnits = 1,
+    }) => readingRestartsOnOpen(
+      completed: completed,
+      position: position,
+      duration: duration,
+      lastScreenUnits: lastScreenUnits,
+    );
+
+    test('没标读完：不论停在哪都接着读', () {
+      expect(restarts(0, completed: false), isFalse);
+      expect(restarts(10, completed: false), isFalse);
+    });
+
+    test('读完：停在末尾或没有位置才从头，重读到一半接着读', () {
+      expect(restarts(10), isTrue);
+      expect(restarts(0), isTrue);
+      expect(restarts(0, duration: 0), isTrue);
+      expect(restarts(4), isFalse);
+      expect(restarts(9), isFalse);
+      expect(restarts(9800, duration: 10000), isTrue, reason: '只剩后记');
+    });
+
+    test('漫画双页展开：最后一屏只记到倒数第二页也算末尾', () {
+      expect(restarts(9, lastScreenUnits: 2), isTrue);
+      expect(restarts(8, lastScreenUnits: 2), isFalse);
     });
   });
 

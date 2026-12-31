@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -11,6 +13,8 @@ import 'package:fushi_engine/media/library_curate/library_curator.dart';
 import 'package:fushi/src/media/library_curate/library_curate_host.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_media_links_routes.dart'
     show parseMediaLinkEndpoint;
 import 'package:fushi/src/ops/op_context.dart';
@@ -50,6 +54,8 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
 }) {
   bool aiModuleEnabled() => gates.isModuleOn(ModuleId.ai);
 
+  Future<CtlLockedWorks> locked() => CtlLockedWorks.load(database());
+
   AiProviderConfig? linkProvider(bool wanted) =>
       wanted && aiModuleEnabled() ? resolveMediaLinkAiProvider(prefs()) : null;
 
@@ -61,7 +67,12 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
         p,
         aiModuleEnabled: aiModuleEnabled(),
       );
-      final bool anyAi = ai.organize || ai.videoIdentify || ai.mediaLinks;
+      // 交给外部 AI 自己做的那几步什么都不发给提供商，也就不用同意。
+      final bool anyAi =
+          ai.organize && !aiFeatureHandedToAgent(AiFeature.libraryOrganize) ||
+          ai.videoIdentify &&
+              !aiFeatureHandedToAgent(AiFeature.videoIdentify) ||
+          ai.mediaLinks && !aiFeatureHandedToAgent(AiFeature.mediaLinks);
       // 「会发送什么」的同意与 AI 整理库共用一份（发出去的口径相同：标题、作者 /
       // 品牌、年份、卷 / 集数、视频文件夹末级名，spec §9）。一个 AI 都没指派时
       // 不发请求，也就不用同意。
@@ -105,7 +116,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       } on LibraryCurateBusy catch (e) {
         throw CtlFailure.conflict('已有一趟库管家在跑（#${e.runId}）');
       }
-      return libraryCurateRunJson(run);
+      return libraryCurateRunJson(run, await locked());
     }, availabilityFor: gates.writes),
     CtlRoute.get('$kLibraryCurateCtlRoot/estimate', (CtlCall call) async {
       final LibraryCurateEstimate e = await curator().estimate(
@@ -117,21 +128,24 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       final LibraryCurator c = curator();
       final LibraryCurateRun? current = c.current;
       final List<LibraryCurateRun> runs = await c.runs();
+      final CtlLockedWorks works = await locked();
       return <String, Object?>{
         'running': c.isRunning,
-        if (current != null) 'run': libraryCurateRunJson(current),
+        if (current != null) 'run': libraryCurateRunJson(current, works),
+        ...works.aiPending(aiPendingPageOf(c.aiPendingLogs)),
         if (c.currentStage != null) 'stage': c.currentStage!.wire,
         if (runs.isNotEmpty && runs.first.id != current?.id)
-          'last': libraryCurateRunJson(runs.first),
+          'last': libraryCurateRunJson(runs.first, works),
         'auto': prefs().libraryCurateAuto,
       };
     }),
     CtlRoute.get('$kLibraryCurateCtlRoot/runs', (CtlCall call) async {
       final int limit = (call.optInt('limit') ?? 20).clamp(1, 200);
+      final CtlLockedWorks works = await locked();
       return <String, Object?>{
         'runs': <Object?>[
           for (final LibraryCurateRun r in (await curator().runs()).take(limit))
-            libraryCurateRunJson(r),
+            libraryCurateRunJson(r, works),
         ],
       };
     }),
@@ -162,7 +176,9 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
         p,
         aiModuleEnabled: aiModuleEnabled(),
       );
-      if (ai.videoIdentify && !p.libraryOrganizeConsented) {
+      if (ai.videoIdentify &&
+          !aiFeatureHandedToAgent(AiFeature.videoIdentify) &&
+          !p.libraryOrganizeConsented) {
         if (call.optBool('yes') != true) {
           throw const CtlFailure.rejected(
             '会把标题、作者或品牌、年份、卷数发给 AI 提供商（可能计费）；'
@@ -174,6 +190,7 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       try {
         return libraryCurateRunJson(
           await curator().retryScrape(stage: stage, ref: ref),
+          await locked(),
         );
       } on LibraryCurateBusy catch (e) {
         throw CtlFailure.conflict('已有一趟库管家在跑（#${e.runId}）');
@@ -183,18 +200,19 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
     // 最近几趟留下的待确认项（没认出来的视频作品、要用户确认才执行的操作）。
     CtlRoute.get('$kLibraryCurateCtlRoot/pending', (CtlCall call) async {
       final List<LibraryCurateRun> runs = await curator().runs();
+      final CtlLockedWorks works = await locked();
       return <String, Object?>{
         'organizeProposals': <Object?>[
           for (final LibraryOrganizeProposalView v
               in await loadLibraryOrganizeProposals(database()))
-            v.toJson(),
+            works.row(v.toJson(), keep: const <String>{'reasonCode'}),
         ],
         'items': <Object?>[
           for (final LibraryCurateRun r in runs.take(5))
             if (r.undoneAt == null)
               for (final LibraryCuratePendingItem i in r.pendingItems)
                 if (i.kind != 'organize_proposal')
-                  <String, Object?>{'runId': r.id, ...i.toJson()},
+                  works.row(<String, Object?>{'runId': r.id, ...i.toJson()}),
         ],
       };
     }),
@@ -205,8 +223,13 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       if (raw.length > 50) {
         throw const CtlFailure.badRequest('一次最多 50 个条目');
       }
+      // 不在库里的端点原本就推不出关系、静默略过，上锁（未解锁）的同样略过。
+      final CtlLibraryLookup lookup = await CtlLibraryLookup(
+        database(),
+      ).pinned();
       final List<MediaLinkEndpoint> endpoints = <MediaLinkEndpoint>[
-        for (final String e in raw) parseMediaLinkEndpoint(e),
+        for (final MediaLinkEndpoint e in raw.map(parseMediaLinkEndpoint))
+          if (!await lookup.hidesEndpoint(e.kind, e.key)) e,
       ];
       final ({LibraryCurateLinkDeps deps, void Function() close}) d = linkDeps(
         linkProvider(true),
@@ -244,5 +267,16 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
   ];
 }
 
-/// 一趟的线上形状（CLI / 设置页 / AI 助手共用）。
-Map<String, Object?> libraryCurateRunJson(LibraryCurateRun run) => run.toJson();
+/// 一趟的线上形状（CLI / AI 助手共用）：一趟跑过许多作品，只遮上锁（未解锁）的那几条。
+Map<String, Object?> libraryCurateRunJson(
+  LibraryCurateRun run,
+  CtlLockedWorks locked,
+) {
+  final Map<String, Object?> json = run.toJson();
+  return <String, Object?>{
+    ...json,
+    if (json['target'] case final Object target when locked.names(target))
+      'target': kCtlLockedWorkTitle,
+    'pendingItems': locked.rows(json['pendingItems']),
+  };
+}

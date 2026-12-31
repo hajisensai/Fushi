@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart'
@@ -19,13 +22,20 @@ import 'package:fushi_engine/media/import/epub_backed_srt_book.dart'
     show epubBackedSrtBookUid;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
+import 'package:fushi_engine/platform/file_hard_link.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
     show audiobookContentState;
 import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
+import 'package:fushi_engine/utils/archive/zip_range_archive.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/storage/directory_move.dart'
+    show moveDirectoryMerging;
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show kDictKanjiPartSettingKeys, kanjiPartSettingsIn;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
@@ -186,9 +196,20 @@ class SyncAssetPackageService {
     return outputFile;
   }
 
-  Future<void> importDictionaryPackage({
+  /// 把同步包 [packageFile] 装进本机词典库，返回被它换掉的那本的真名（全新的一本为 null）。
+  ///
+  /// 换掉哪一本由版次定（[DictionaryEdition]），两种：同名的，和这个包的替代记录点名、且
+  /// 本机那份的 `index.json` 摘要也对得上的旧版（[DictionaryEdition.mayRemove]，改名更新）。
+  /// 名字像、版本号像都不算。换掉的那本的位置、开关、折叠、内容语言、显示名由新的一本继承：
+  /// 包里带的是对端自己的设置。
+  ///
+  /// 先解到暂存目录，再经 [DictionaryInstall.run] 一次切换：旧本在新本完整落地、元数据提交
+  /// 之后才删，失败或中途退出都回到旧本。只有切换那一小步释放引擎映射；换掉了旧本（包括
+  /// 失败回滚）时引擎是空的，由 [reloadEngine] 装回。
+  Future<String?> importDictionaryPackage({
     required File packageFile,
     required Directory dictionaryResourceRoot,
+    Future<void> Function()? reloadEngine,
   }) async {
     final String manifestJson = await _readManifestInIsolate(packageFile.path);
     final Map<String, Object?> manifest = _typedMap(jsonDecode(manifestJson));
@@ -200,48 +221,200 @@ class SyncAssetPackageService {
       _stringValue(dictionary, 'name'),
       'name',
     );
+    DictionaryInstall.checkName(name);
+    final String metadataJson = _stringValue(dictionary, 'metadataJson');
 
-    // 这里**只列 manifest 带的列**，用户设置列（改名 display_name、手动指定的
-    // 内容语言 language_override）刻意留 absent：`upsertDictionaryMeta` 走的是
-    // drift 的 `insertOnConflictUpdate`，companion 里 absent 的列在冲突更新时
-    // **保持原值不变**，于是重新导入一本已有的同名词典不会动本机的这两项。
-    //
-    // 危险的从来不是 absent，而是显式 `Value(null)`——那才是真的写 NULL。本仓
-    // 踩过的丢数据路径长这样：new 一个模型对象漏填字段 → 每列都 Value(...) 的
-    // companion → 静默抹掉用户设置（见 `Dictionary.copyWith` 的注释）。
-    await _db.upsertDictionaryMeta(
-      DictionaryMetadataCompanion.insert(
+    final Directory stage = await DictionaryInstall.createStage(
+      dictionaryResourceRoot,
+    );
+    try {
+      final Directory staged = Directory(p.join(stage.path, 'dictionary'));
+      await staged.create();
+      await _extractResourcesInIsolate(
+        packagePath: packageFile.path,
+        targetDirPath: staged.path,
+        prefix: 'resources',
+      );
+      final DictionaryEdition incoming = DictionaryEdition.fromMetadata(
+        name,
+        metadataJson,
+        indexDigest: await readDictionaryIndexDigest(staged),
+      );
+      final ({DictionaryMetaRow row, DictionaryEdition edition})? replaced =
+          await _dictionaryReplacedBy(incoming, dictionaryResourceRoot);
+      if (replaced != null && await staged.list().isEmpty) {
+        // 空包（对端丢了词典文件还照样打的包）不能换掉一本好的。
+        throw FormatException('Dictionary package carries no files: $name');
+      }
+
+      Future<void> install() => DictionaryInstall.run(
+        root: dictionaryResourceRoot,
         name: name,
-        formatKey: _stringValue(dictionary, 'formatKey'),
-        order: _intValue(dictionary, 'order'),
-        type: Value(_stringValue(dictionary, 'type')),
-        metadataJson: Value(_stringValue(dictionary, 'metadataJson')),
-        hiddenLanguagesJson: Value(
-          _stringValue(dictionary, 'hiddenLanguagesJson'),
-        ),
-        collapsedLanguagesJson: Value(
-          _stringValue(dictionary, 'collapsedLanguagesJson'),
-        ),
-        // BUG-2158 新增列。**不能用 _stringValue**：它缺键就抛 FormatException，
-        // 而本次改动之前生成的同步包里根本没有这个键——那样等于让所有存量同步包
-        // 一导入就炸。缺键 → '[]' = 全部「继承」= 与新增此列前的行为一致。
-        expandedLanguagesJson: Value(
-          dictionary['expandedLanguagesJson'] is String
-              ? dictionary['expandedLanguagesJson']! as String
-              : '[]',
-        ),
-      ),
-    );
+        previous: replaced?.row.name,
+        publish: (Directory destination) =>
+            moveDirectoryMerging(staged, destination),
+        commit: (String stamp, void Function() committed) async {
+          await _db.transaction(() async {
+            if (replaced != null && replaced.row.name != name) {
+              await _db.deleteDictionaryMeta(replaced.row.name);
+            }
+            await _db.upsertDictionaryMeta(
+              _importedDictionaryRow(
+                dictionary,
+                name: name,
+                metadataJson: _installedMetadata(
+                  metadataJson,
+                  stamp: stamp,
+                  lineage: incoming.replacing(<DictionaryEdition>[
+                    ?replaced?.edition,
+                  ]).supersedesMetadata,
+                  settingsFrom: replaced?.row.metadataJson,
+                ),
+                settings: replaced?.row,
+              ),
+            );
+          });
+          committed();
+        },
+        flushCommits: _db.flushCommitsToDisk,
+      );
 
-    final Directory targetDir = Directory(
-      p.join(dictionaryResourceRoot.path, name),
-    );
-    await _extractResourcesInIsolate(
-      packagePath: packageFile.path,
-      targetDirPath: targetDir.path,
-      prefix: 'resources',
+      if (replaced == null) {
+        // 全新的一本：没有被映射的旧文件，引擎不必停。
+        await install();
+        return null;
+      }
+      try {
+        await withDictionaryMappingsReleased<void>(install);
+      } finally {
+        await reloadEngine?.call();
+      }
+      return replaced.row.name;
+    } finally {
+      try {
+        if (await stage.exists()) await stage.delete(recursive: true);
+      } on FileSystemException catch (error, stack) {
+        engineLog.log('SyncAssetPackage.dictionaryStage', error, stack);
+      }
+    }
+  }
+
+  /// 词典同步包 [archive] 自己声明的版次（清单里的元数据 + 包内 `index.json` 的摘要）；不是
+  /// 词典包为 null。只读目录与这两个小条目，云端的包不用整份下载。
+  static Future<DictionaryEdition?> readDictionaryPackageEdition(
+    ZipRangeArchive archive,
+  ) async {
+    final Uint8List? manifestBytes = await archive.readEntry('manifest.json');
+    if (manifestBytes == null) return null;
+    final Object? manifest = jsonDecode(utf8.decode(manifestBytes));
+    if (manifest is! Map || manifest['kind'] != 'dictionary') return null;
+    final Map<String, Object?> dictionary = _typedMap(manifest['dictionary']);
+    final Uint8List? index = await archive.readEntry('resources/index.json');
+    return DictionaryEdition.fromMetadata(
+      _stringValue(dictionary, 'name'),
+      _stringValue(dictionary, 'metadataJson'),
+      indexDigest: index == null
+          ? null
+          : dictionaryIndexDigest(utf8.decode(index, allowMalformed: true)),
     );
   }
+
+  /// [incoming] 装进来要换掉本机的哪一本；没有为 null。改名更新只认替代记录里最近的那一份：
+  /// 更早的还在，说明是用户自己留着的。
+  Future<({DictionaryMetaRow row, DictionaryEdition edition})?>
+  _dictionaryReplacedBy(DictionaryEdition incoming, Directory root) async {
+    final Map<String, DictionaryMetaRow> rows = <String, DictionaryMetaRow>{
+      for (final DictionaryMetaRow r in await _db.getAllDictionaryMetadata())
+        r.name: r,
+    };
+    for (final String name in <String>{
+      incoming.name,
+      for (final DictionaryEdition e in incoming.supersedes) e.name,
+    }) {
+      final DictionaryMetaRow? row = rows[name];
+      if (row == null) continue;
+      final DictionaryEdition edition = await DictionaryEdition.readInstalled(
+        row,
+        root,
+      );
+      if (name == incoming.name || incoming.mayRemove(edition)) {
+        return (row: row, edition: edition);
+      }
+    }
+    return null;
+  }
+
+  /// 同步包装进来后的元数据：包里的安装事实 + 本机印记 + 替代记录，混合词典汉字部分的开关 /
+  /// 位置属于用户设置，取被换掉的那本的（[settingsFrom]）。
+  static String _installedMetadata(
+    String packaged, {
+    required String stamp,
+    required String? lineage,
+    required String? settingsFrom,
+  }) {
+    final Map<String, String> settings = <String, String>{};
+    if (settingsFrom != null) {
+      settings.addAll(kanjiPartSettingsIn(_metadataMap(settingsFrom)));
+    }
+    return jsonEncode(<String, String>{
+      for (final MapEntry<String, String> e in _metadataMap(packaged).entries)
+        if (settingsFrom == null || !kDictKanjiPartSettingKeys.contains(e.key))
+          e.key: e.value,
+      ...settings,
+      kDictSupersedesKey: ?lineage,
+      DictionaryInstall.stampKey: stamp,
+    });
+  }
+
+  static Map<String, String> _metadataMap(String json) {
+    try {
+      final Object? decoded = jsonDecode(json);
+      return <String, String>{
+        if (decoded is Map)
+          for (final MapEntry<Object?, Object?> e in decoded.entries)
+            if (e.value is String) '${e.key}': e.value! as String,
+      };
+    } on FormatException {
+      return const <String, String>{};
+    }
+  }
+
+  /// [settings]：继承设置的那一行（被换掉的旧本）；null 时用包里的。
+  static DictionaryMetadataCompanion _importedDictionaryRow(
+    Map<String, Object?> dictionary, {
+    required String name,
+    required String metadataJson,
+    required DictionaryMetaRow? settings,
+  }) => DictionaryMetadataCompanion.insert(
+    name: name,
+    formatKey: _stringValue(dictionary, 'formatKey'),
+    order: settings?.order ?? _intValue(dictionary, 'order'),
+    type: Value(_stringValue(dictionary, 'type')),
+    metadataJson: Value(metadataJson),
+    hiddenLanguagesJson: Value(
+      settings?.hiddenLanguagesJson ??
+          _stringValue(dictionary, 'hiddenLanguagesJson'),
+    ),
+    collapsedLanguagesJson: Value(
+      settings?.collapsedLanguagesJson ??
+          _stringValue(dictionary, 'collapsedLanguagesJson'),
+    ),
+    // BUG-2158 新增列。**不能用 _stringValue**：它缺键就抛 FormatException，
+    // 而那之前生成的同步包里根本没有这个键。缺键 → '[]' = 全部「继承」。
+    expandedLanguagesJson: Value(
+      settings?.expandedLanguagesJson ??
+          (dictionary['expandedLanguagesJson'] is String
+              ? dictionary['expandedLanguagesJson']! as String
+              : '[]'),
+    ),
+    // 包里没有这两项（它们是各设备自己的设置）：有旧本就继承，没有就不写。
+    languageOverride: settings == null
+        ? const Value<String?>.absent()
+        : Value<String?>(settings.languageOverride),
+    displayName: settings == null
+        ? const Value<String?>.absent()
+        : Value<String?>(settings.displayName),
+  );
 
   /// 读 `.fushiaudio` 包 manifest 里的 `contentRevision`（打包时 host 的内容版本，
   /// 见 [exportAudioDatabasePackage]）。旧 host 打的包没有这个键 → null。只读中央
@@ -269,11 +442,15 @@ class SyncAssetPackageService {
   ///
   /// [relativePaths]：清单里的路径只写包内名字，不写本机绝对路径（要分享给别人的包：绝对路径
   /// 里有系统用户名）。读端只拿它当 `resources` 的键，两种写法都认。
+  ///
+  /// [omit]：收端已经有的文件内容（增量包，`audiobook_partial_package.dart`）。内容在里面的
+  /// 文件不进包，只在清单的 `reuse` 段按内容指明。只能发给认得 `reuse` 的收端。
   Future<File> exportAudioDatabasePackage({
     required String srtBookUid,
     required File outputFile,
     String? bookKey,
     bool relativePaths = false,
+    Set<AudiobookPackageFile> omit = const <AudiobookPackageFile>{},
   }) async {
     final SrtBookRow srtBook = (await _db.getSrtBookByUid(srtBookUid))!;
     final String effectiveBookKey = (bookKey != null && bookKey.isNotEmpty)
@@ -377,6 +554,18 @@ class SyncAssetPackageService {
       archivePathToSource['resources/$name'] = chapterManifest.path;
     }
 
+    final Map<String, Object?> reuse = <String, Object?>{};
+    if (omit.isNotEmpty) {
+      final Map<String, AudiobookPackageFile> digests =
+          await digestAudiobookFiles(resourceNames.keys);
+      for (final MapEntry<String, String> e in resourceNames.entries) {
+        final AudiobookPackageFile? file = digests[e.key];
+        if (file == null || !omit.contains(file)) continue;
+        archivePathToSource.remove('resources/${e.value}');
+        reuse[e.value] = file.toJson();
+      }
+    }
+
     // 这份包是 host 哪一版内容打的（与互联清单的 `contentRevision`、导出缓存的
     // 版本同一个值）。在打包前算：文件若在打包途中又变了，记下的只会比包旧——下载端
     // 最多多提示一次「有更新」，不会漏报。旧导入端忽略未知键。
@@ -400,6 +589,7 @@ class SyncAssetPackageService {
       },
       'cues': cues.map(_audioCueManifest).toList(),
       'resources': resourceNames,
+      if (reuse.isNotEmpty) kAudiobookPackageReuseKey: reuse,
       // 只在真有缺失时出现：健康包与旧包同形（旧导入端忽略未知键，向后兼容）。
       // 导出**不因部分缺失整包失败**——一本书缺 1 个文件不该让整个备份/同步中断，
       // 拒绝落库的判断留给导入端（它才知道哪些资源是必需的）。
@@ -425,7 +615,8 @@ class SyncAssetPackageService {
 
   /// 后台同步用的 [importAudioDatabasePackage]：本机这本书已不是 [expected] 那一版、或正装
   /// 在播放器里时**返回**拒绝的原因（本机那份没动，下一轮重新判，不是失败）；装好了返回
-  /// null。坏包、断流、磁盘满等真正的失败照旧抛。
+  /// null。坏包、断流、磁盘满等真正的失败照旧抛；增量包引用的文件没了
+  /// （[AudiobookReuseMissingException]）也抛——那不是「下一轮再说」，是当场改用整包。
   Future<AudiobookInstallRefused?> installAudioDatabasePackageIfUnchanged({
     required File packageFile,
     required Directory audioDatabaseRoot,
@@ -440,6 +631,8 @@ class SyncAssetPackageService {
         expected: expected,
       );
       return null;
+    } on AudiobookReuseMissingException {
+      rethrow;
     } on AudiobookInstallRefused catch (refused) {
       return refused;
     }
@@ -503,6 +696,7 @@ class SyncAssetPackageService {
         missingAtExport: missingAtExport,
         unresolvedAudioRoots: unresolvedAudioRoots,
         cues: _listValue(manifest, 'cues'),
+        reuse: manifest[kAudiobookPackageReuseKey],
         expected: expected,
         stopPlayback: stopPlayback,
       );
@@ -667,10 +861,12 @@ class SyncAssetPackageService {
       'coverPath',
     );
 
-    await _extractResourcesInIsolate(
-      packagePath: packageFile.path,
-      targetDirPath: targetDir.path,
-      prefix: 'resources',
+    await _unpackVersion(
+      staged: staged,
+      packageFile: packageFile,
+      reuse: manifest[kAudiobookPackageReuseKey],
+      identity: bookKey,
+      audioPaths: audioPaths,
     );
     await _requireExtracted(
       targetDir,
@@ -700,7 +896,7 @@ class SyncAssetPackageService {
     // 先记下来：写库后新行不再指着的、又落在本书目录里的，交给回收（[discardSupersededFiles]）。
     if (stopPlayback) await _playback?.releaseAudiobook(bookKey);
     final List<String> previousFiles = await registeredFilesOfBook(bookKey);
-    await _db.transaction(() async {
+    await _db.writeLockedTransaction(() async {
       await _assertReplaceable(
         bookKey,
         expected,
@@ -818,6 +1014,7 @@ class SyncAssetPackageService {
     required List<String> missingAtExport,
     required List<String> unresolvedAudioRoots,
     required List<Object?> cues,
+    required Object? reuse,
     required AudiobookExpectedContent? expected,
     required bool stopPlayback,
   }) async {
@@ -836,6 +1033,7 @@ class SyncAssetPackageService {
         missingAtExport: missingAtExport,
         unresolvedAudioRoots: unresolvedAudioRoots,
         cues: cues,
+        reuse: reuse,
         uid: uid,
         expected: expected,
         stopPlayback: stopPlayback,
@@ -852,6 +1050,7 @@ class SyncAssetPackageService {
     required List<String> missingAtExport,
     required List<String> unresolvedAudioRoots,
     required List<Object?> cues,
+    required Object? reuse,
     required String uid,
     required AudiobookExpectedContent? expected,
     required bool stopPlayback,
@@ -892,10 +1091,12 @@ class SyncAssetPackageService {
       'coverPath',
     );
 
-    await _extractResourcesInIsolate(
-      packagePath: packageFile.path,
-      targetDirPath: targetDir.path,
-      prefix: 'resources',
+    await _unpackVersion(
+      staged: staged,
+      packageFile: packageFile,
+      reuse: reuse,
+      identity: uid,
+      audioPaths: audioPaths,
     );
     await _requireExtracted(targetDir, <String>[
       ...audioPaths,
@@ -948,7 +1149,7 @@ class SyncAssetPackageService {
     // 与 srt-backed 分支同纪律：写库段原子（BUG-2551）。半写下的 SrtBooks 行会让
     // 书架上的 standalone 占位卡永久消失，用户再没有第二次下载的入口。
     try {
-      await _db.transaction(() async {
+      await _db.writeLockedTransaction(() async {
         // BUG-3098：同 uid 已在本机（重新下载）→ 带 id 原位更新，不撞 UNIQUE(uid)。
         final SrtBookRow? existingSrt = await _db.getSrtBookByUid(uid);
         await _assertReplaceable(uid, expected, srtBook: existingSrt);
@@ -1344,7 +1545,7 @@ class SyncAssetPackageService {
           await _requireExtracted(staged.dir, <String>[
             srtPath,
           ], missingAtExport);
-          await _db.transaction(() async {
+          await _db.writeLockedTransaction(() async {
             await releaseSupersededVersions(
               staged.bookDir,
               keep: _keptBySubtitleRefresh(srtBook: local),
@@ -1400,9 +1601,8 @@ class SyncAssetPackageService {
     final String bookKey = target.identity;
     // 本机现有的登记走唯一读口（只剩配对行的书，登记在配对行上，照样是本机的有声书）；
     // 不按「有没有 audiobooks 行」判，否则这类书「只更新字幕」一律报不在本机。
-    final Audiobook? localRegistration = await AudiobookRepository(
-      _db,
-    ).registrationForBook(bookKey);
+    final Audiobook? localRegistration = await AudiobookRepository(_db)
+        .registrationForBook(bookKey);
     final SrtBookRow? localSrt = await _pairedSrtRowFor(bookKey);
     if (localRegistration == null || localSrt == null) {
       throw const AudiobookSubtitleRefreshException(
@@ -1443,7 +1643,7 @@ class SyncAssetPackageService {
           alignmentPath,
           srtPath,
         ], missingAtExport);
-        await _db.transaction(() async {
+        await _db.writeLockedTransaction(() async {
           // 只写字幕侧的列：audioRoot / audioPathsJson（用户的本机文件）原样不动。健康度是
           // 对齐质量的度量，跟着新对齐一起换。只剩配对行时先按配对行的登记补回 audiobooks
           // 行（音频照抄），再改字幕侧的列。
@@ -1524,6 +1724,74 @@ class SyncAssetPackageService {
         audiobook: await _db.getAudiobookByBookKey(bookKey),
         srtBook: await _pairedSrtRowFor(bookKey),
       );
+
+  /// wire 身份为 [identity] 的有声书登记的每个文件的内容身份：路径 → 身份（盘上没有的不在
+  /// 里面）。增量包两头都用它：发送方报自己有什么，收端看其中哪些已经有了。
+  Future<Map<String, AudiobookPackageFile>> audiobookFileDigests(
+    String identity,
+  ) async {
+    final AudiobookIdentityRows? rows =
+        await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+    if (rows == null || !rows.exists) {
+      return <String, AudiobookPackageFile>{};
+    }
+    return digestAudiobookFiles(
+      _registeredBookFiles(
+        audiobook: rows.audiobooksRow,
+        srtBook: rows.srtBook,
+      ),
+    );
+  }
+
+  /// 把一份包的文件全部放进 [staged]：包里带的解出来，[reuse]（清单的 `reuse` 段）指明的从
+  /// 本机 [identity] 这本书现有的文件里取。之后 [staged] 自成完整的一套，后面的核对、切换、
+  /// 回收都不必知道它是不是增量包。
+  ///
+  /// 沿用的音频（[audioPaths] 里的）若已在某个版本目录里就硬链接，不占第二份空间：版本目录
+  /// 里的文件从不原地改写（[_StagedAudiobook]）。其余一律复制——用户自己目录里的原件随时可能
+  /// 被原地编辑，链接过去会跟着变。
+  Future<void> _unpackVersion({
+    required _StagedAudiobook staged,
+    required File packageFile,
+    required Object? reuse,
+    required String identity,
+    required List<String> audioPaths,
+  }) async {
+    await _extractResourcesInIsolate(
+      packagePath: packageFile.path,
+      targetDirPath: staged.dir.path,
+      prefix: 'resources',
+    );
+    final Map<String, AudiobookPackageFile> wanted = _reusedFiles(reuse);
+    if (wanted.isEmpty) return;
+    final Map<AudiobookPackageFile, String> own =
+        <AudiobookPackageFile, String>{
+          for (final MapEntry<String, AudiobookPackageFile> e
+              in (await audiobookFileDigests(identity)).entries)
+            e.value: e.key,
+        };
+    final Set<String> audio = audioPaths.map(p.canonicalize).toSet();
+    await staged.dir.create(recursive: true);
+    for (final MapEntry<String, AudiobookPackageFile> e in wanted.entries) {
+      final String? source = own[e.value];
+      if (source == null) throw AudiobookReuseMissingException(identity);
+      final String target = p.join(staged.dir.path, e.key);
+      // 沿用的文件只放到空位上：包里又带了同名的一份就是坏包，不猜用哪份。
+      if (await File(target).exists()) {
+        throw FormatException('Package entry ${e.key} is also reused');
+      }
+      final bool linkable =
+          audio.contains(p.canonicalize(target)) &&
+          _StagedAudiobook.owns(staged.bookDir, source);
+      if (linkable && tryCreateHardLink(source, target)) continue;
+      try {
+        await File(source).copy(target);
+      } on PathNotFoundException {
+        throw AudiobookReuseMissingException(identity);
+      }
+    }
+    carryAudiobookDigests(staged.dir, wanted);
+  }
 
   /// 整组换 cue（整包更新 / 只更新字幕），本机听书断点按**真实时间位置**跟着换编码（BUG-3251，
   /// 与 `AudiobookRepository.saveCues` 同口径，BUG-3197）：全书毫秒按 cue 推出的
@@ -1748,9 +2016,8 @@ class SyncAssetPackageService {
 /// manifest 里一条 cue 的逐 token 时间（v160 起导出端写；旧包没有这个键 = null）。
 /// 先过一遍 [CueTokenTiming.tryParseJson]：坏数据不落库。
 String? _cueTokenTimingJson(Map<String, Object?> cue) =>
-    CueTokenTiming.tryParseJson(
-      _nullableString(cue, 'tokenTimingJson'),
-    )?.toJson();
+    CueTokenTiming.tryParseJson(_nullableString(cue, 'tokenTimingJson'))
+        ?.toJson();
 
 /// Sanitizes a logical id into a filesystem-safe directory name (replaces the
 /// Windows-invalid `\ / : * ? " < > |` and control chars with `_`).
@@ -1917,6 +2184,20 @@ String? _resourceName(Map<String, Object?> resources, String sourcePath) {
   return name is String ? name : null;
 }
 
+/// 清单的 `reuse` 段：包内文件名 → 内容身份；没有这一段（整包）→ 空。对端数据，文件名必须是
+/// 单个路径段。
+Map<String, AudiobookPackageFile> _reusedFiles(Object? raw) {
+  if (raw == null) return const <String, AudiobookPackageFile>{};
+  if (raw is! Map || raw.length > kAudiobookPartialMaxFiles) {
+    throw const FormatException('Invalid package field: reuse');
+  }
+  return <String, AudiobookPackageFile>{
+    for (final MapEntry<Object?, Object?> e in raw.entries)
+      _requireSinglePathSegment('${e.key}', 'reuse'):
+          AudiobookPackageFile.fromJson(e.value),
+  };
+}
+
 /// 解包之后、写库之前核对：[paths]（必需资源的落地路径）每一个都真的在盘上。manifest 的
 /// `resources` 登记了、zip 里却没有这一条的包，走到这里才看得出来。
 ///
@@ -1957,7 +2238,7 @@ Future<void> _discardOwned(FushiDatabase db, FileSystemEntity entity) async {
 class _StagedAudiobook {
   _StagedAudiobook._(this.bookDir, this.dir);
 
-  static const String _prefix = 'rev-';
+  static const String _prefix = kAudiobookVersionDirPrefix;
 
   /// 本进程里正在安装的版本目录：清理旧版本时不碰它们。
   static final Set<String> _active = <String>{};
@@ -1999,6 +2280,13 @@ class _StagedAudiobook {
       }
       _active.remove(key);
     }
+  }
+
+  /// [path] 是不是 [bookDir] 某个版本目录里的文件（只由安装写下、之后不改）。
+  static bool owns(Directory bookDir, String path) {
+    final Directory version = File(path).parent;
+    return p.basename(version.path).startsWith(_prefix) &&
+        p.equals(version.parent.path, bookDir.path);
   }
 
   /// [bookDir] 里已有的版本目录，不含正在安装的。

@@ -41,16 +41,52 @@ void main() {
     fail('函数 $signature 的大括号没配平。');
   }
 
-  const Map<String, List<String>> markerWriters = <String, List<String>>{
+  // 运行中反复写的标记：连「打开 / 新建 / 截断 / 删除文件」都不许在主线程上做（Mac 磁盘忙时
+  // 一次能卡 1 秒），只能经 HeldMarkerFile 往常驻句柄里原地写。
+  const Map<String, List<String>> heldWriters = <String, List<String>>{
     'lib/src/diagnostics/previous_exit_log.dart': <String>[
       // SessionMarker：每 30 秒内存采样、每次生命周期 / 内存压力都调。
       '  void _write(',
-      // ActivityBreadcrumb：查词弹窗、复习同步各阶段、ASR 内存闸都调。
+      // ActivityBreadcrumb：复习同步各阶段、ASR 内存闸都调。
       '  static void mark(',
+      '  static void clear(',
     ],
     'lib/src/utils/misc/error_log_service.dart': <String>[
-      '  void markImportStart(',
       '  void markLookupStackDepth(',
+      '  void clearLookupBreadcrumb(',
+    ],
+  };
+  for (final MapEntry<String, List<String>> file in heldWriters.entries) {
+    for (final String signature in file.value) {
+      test('${file.key} ${signature.trim()} 只经常驻句柄写', () {
+        final String body = fnBody(libFile(file.key), signature);
+        expect(body, matches(RegExp(r'\.(write|clear)\(')));
+        expect(
+          body,
+          isNot(
+            matches(
+              RegExp(r'(writeAs\w+|open|delete|exists|create|rename)Sync\('),
+            ),
+          ),
+          reason: '热路径上的标记不得每次打开 / 新建 / 删除文件，见 HeldMarkerFile。',
+        );
+      });
+    }
+  }
+
+  test('HeldMarkerFile 同步写、不 fsync、不截断', () {
+    final String src = libFile('lib/src/utils/misc/held_marker_file.dart');
+    final String body = fnBody(src, '  void _put(');
+    expect(body, contains('writeFromSync('));
+    expect(body, isNot(contains('truncate')));
+    expect(src, isNot(contains('flushSync(')));
+    expect(src, isNot(contains('flush: true')));
+  });
+
+  // 一次运行只写寥寥几次的标记：仍是整份写文件。
+  const Map<String, List<String>> markerWriters = <String, List<String>>{
+    'lib/src/utils/misc/error_log_service.dart': <String>[
+      '  void markImportStart(',
       '  void markInitStep(',
       '  void logFatal(',
       '  void _trimLogFileToMaxBytesSync(',

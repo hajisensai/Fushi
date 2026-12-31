@@ -23,8 +23,19 @@ import '../test_flow/flutter_sdk_executables.dart';
 import '../test_flow/heavy_budget.dart' show kDefaultTestConcurrency;
 import '../test_flow/host_native_libs.dart';
 import '../test_flow/step_processes.dart';
+import '../test_flow/suite_reads.dart' show SuiteReadsRecorder;
+import '../test_flow/heavy_job.dart' show readCgroupOomKills;
 import '../test_flow/suite_load_stall.dart'
-    show SuiteLoadGuard, loadsSuitesOneByOne, loadStallMessage;
+    show
+        SuiteLoadGuard,
+        compilerWatchOf,
+        endTestersUnder,
+        kTestHungLimit,
+        testHungMessage,
+        kCompilerKilled,
+        kSuiteLoadStalled,
+        loadsSuitesOneByOne,
+        loadStallMessage;
 import 'sched_proc.dart'
     show
         DistWorkerStalled,
@@ -267,6 +278,12 @@ class SchedLocalRunner implements SchedLocalExecutor {
     final Stopwatch elapsed = Stopwatch()..start();
     int exitCode = 0;
     int part = 0;
+    // Coverage is never answered from a remembered green.
+    final SuiteReadsRecorder? reads = work.coverage
+        ? null
+        : await SuiteReadsRecorder.begin(repoRoot, dart: dart);
+    Future<List<String>> recorded() async =>
+        await reads?.finish() ?? const <String>[];
     try {
       for (final List<String> chunk in splitByPathChars(
         r.files,
@@ -299,10 +316,14 @@ class SchedLocalRunner implements SchedLocalExecutor {
             ...chunk,
           ],
           workingDirectory: dir,
-          environment: _environment(r),
+          environment: <String, String>{
+            ..._environment(r),
+            ...?reads?.environment,
+          },
           includeParentEnvironment: false,
           shellOnWindows: true,
         );
+        reads?.started();
         final _Drive run = await batch.drive(
           process,
           timeout: _left(r.timeout, elapsed),
@@ -321,20 +342,25 @@ class SchedLocalRunner implements SchedLocalExecutor {
         if (run.infraError != null) {
           return await batch.result(
             exitCode: run.exitCode,
-            lines: lines,
+            lines: <String>[...lines, ...await recorded()],
             coverage: lcov,
             infraError: run.infraError,
           );
         }
       }
     } on ProcessException catch (e) {
+      await recorded();
       return await batch.result(
         exitCode: -1,
         lines: lines,
         infraError: 'could not start: ${e.message}',
       );
     }
-    return await batch.result(exitCode: exitCode, lines: lines, coverage: lcov);
+    return await batch.result(
+      exitCode: exitCode,
+      lines: <String>[...lines, ...await recorded()],
+      coverage: lcov,
+    );
   }
 
   /// Integration tests: the app is built once per job from the generated
@@ -621,11 +647,23 @@ class _LocalBatch implements SchedLocalBatch {
             recoverFailedLoads: recoverFailedLoads,
             onStall: (List<String> suites) {
               request.stderrLog.writeln(
-                loadStallMessage(suites, load!.stalledAfter),
+                loadStallMessage(
+                  suites,
+                  load!.stalledAfter,
+                  lostCompiler: load.lostCompiler,
+                ),
               );
               unawaited(_processes.end(process));
             },
+            onHung: (List<String> tests) => request.stderrLog.writeln(
+              testHungMessage(
+                tests,
+                kTestHungLimit,
+                endTestersUnder(process.pid),
+              ),
+            ),
             cpuTime: _processes.cpuTime,
+            compiler: compilerWatchOf(process.pid, kills: readCgroupOomKills),
           )
         : null;
     final Future<void> out = process.stdout
@@ -669,8 +707,10 @@ class _LocalBatch implements SchedLocalBatch {
       lines: lines,
       infraError: timedOut
           ? 'timed out after ${timeout.inMinutes} min and was killed'
+          : load?.lostCompiler != null
+          ? '$kCompilerKilled (${load!.lostCompiler}) and the run was ended'
           : load?.stalledSuites != null
-          ? 'suite load stalled (${load!.stalledSuites!.join(', ')}) and '
+          ? '$kSuiteLoadStalled (${load!.stalledSuites!.join(', ')}) and '
                 'was killed'
           : null,
     );

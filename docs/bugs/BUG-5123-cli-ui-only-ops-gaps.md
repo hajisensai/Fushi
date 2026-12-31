@@ -1,7 +1,7 @@
 ## BUG-5123 · cli-ui-only-ops-gaps
 - **报告**：2026-11-22（拍板台 PGpPujl99g，维护者：「全部都补齐 cli，cli 不是要支持所有功能吗，应该支持就得支持」）
 - **真实性**：✅ 真缺口。操作目录（`fushi/lib/src/ops/`）只覆盖已写路由的动作；界面里还有一批导入 / 导出 / 选文件流程没有 ctl 路由，`fushi_cli` / AI 助手 / MCP 都做不了。首个实例：漫画卡「导入漫画有声」只有 `pickAndImportMangaAudio`（`fushi/lib/src/media/manga/audio/manga_audio_import_flow.dart:37`）选文件入口，没有路由。已有守卫（`ctl_cli_route_coverage_guard_test` 路由↔CLI、`op_catalog_ratchet_guard_test` 路由↔描述、`ctl_ui_action_facade_coverage_guard_test` 已登记门面）都只管「已经有路由的」，管不到「根本没路由的界面流程」。
-- **[ ] ① 部分修复**
+- **[x] ① 已修复**（分三批）
   - 第一批（分支 `claude/fix-dec-pgppujl99g`）：
     - 漫画有声成品导入：`POST /api/admin/tts/manga/:key/import` + `tts.manga.import` + `fushi_cli tts import <key> <manifest.json> [--yes]`；校验抽成 `checkMangaAudioManifest` 与界面共用；已有成品要 `confirm` 才替换；撤销按登记指纹放回前态。
     - 结构保证：新守卫 `fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart` 扫 `lib/`（`ops/` 以外）所有公开 `Future<…> pickAnd*/import*/export*(`，名字没在 `lib/src/ops/` 出现就必须登记 `covered:` / `ui-only:` / `internal:` / `pending cli-ui-only-ops-gaps:` 之一，新流程不接路由也不登记就红。
@@ -13,13 +13,14 @@
     - 动画下载：计划列表 + 立即导入边下边播 `importNow`（`anime plans` / `anime import-now`，iOS 合规按 `downloads` 能力门控）。
     - 页面背景图：`importPageBackdropImage` / `importPageBackdropModuleImage`（`config backdrop-image <路径> [--portrait] [--module]`）。
     - 守卫登记：`exportWindowRecording` 改登记 `internal:`（制卡管线内部取录制帧，用户入口是 `game mine`）。
-- **剩余（守卫里 `pending cli-ui-only-ops-gaps` 的条目，每接一个删一条；第三批方案见 `docs/specs/2026-11-23-cli-ui-flow-gaps-batch3.md`）**：
-  - 视频：`importIptvChannels`（IPTV 播放列表）、`pickAndApplyVideoFrameCover`（取帧当封面）。
-  - 音乐：`importFiles`（歌词可视化素材包导入图片，`LyricVisualizerAssetStore`）。
-  - 有声书 / TTS：`exportTranscribedSrt`（转录结果导出 SRT）、`exportTtsAudiobookM4b`（TTS 有声书导出 M4B）。
-  - 漫画有声书：`exportClip`（播放条「导出片段视频」，`fushi/lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart`，9dd3ea1146 / 反馈 pZhONQTAap 新增时没接路由也没登记，develop 单测门红）。现状依赖打开着的阅读器会话（当前框着的句、页图取自会话）；接路由时应改成按 `bookKey + lineId` 取成品音频（`resolveMangaLineAudioClip`）与页图、合成（`synthMangaAudioClipVideo`）到指定输出路径，与界面共用同一条管线。小说有声书的同类导出是私有方法（`reader_fushi/chrome.part.dart` `_exportAudiobookClipFromSelection`），守卫按命名扫不到，同样没有路由，一并补。
-  - 阅读历史：`importSyncedBookFile`（云端列表下载单本；云同步对比那条已由 `config run sync.compare_apply` 覆盖，互联远端书库走 `InterconnectDownloadManager` 的那条还没有路由）。
-  - 守卫扫不到的非 import/export 命名写操作：音乐**歌单增删改 / 加歌**、歌词搜索没有路由。**歌词单独编辑界面在功能黑名单里**（`docs/agent/feature-blacklist.md`），不做路由。
-  - 盘点的局限：守卫按命名扫「搬进 / 搬出」类流程；不叫 import/export/pickAnd 的纯界面写操作要靠按域逐页盘点，每补一个域顺手盘一遍该域页面并补进这里。
-- **[x] ② 已加自动化测试** — 第一批：`fushi/test/ops/ctl_tts_routes_test.dart`、`packages/fushi_cli/test/commands/tts_commands_test.dart`、`fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart`。第二批：`fushi/test/ops/ctl_music_import_routes_test.dart`、`ctl_game_hook_code_routes_test.dart`、`ctl_srs_mined_import_routes_test.dart`、`ctl_anime_leaderboard_routes_test.dart`、`fushi/test/mining/galgame_hook_code_profile_test.dart`（空备注往返）、`packages/fushi_cli/test/commands/music_commands_test.dart`、`cli_gap_batch2_commands_test.dart`。
+  - 第三批（分支 `claude/competent-hermann-f45d3a`，操作声明都在 `packages/fushi_cli/lib/src/ops/specs/`）：
+    - 有声书导出（`AudiobookExportOps` / `ctl_audiobook_export_routes.dart`）：`audiobook export-m4b`（长任务，可取消；要重新编码时须明说 `--reencode`）、`audiobook export-srt`（单时间轴，与播放页「导出当前字幕」同一函数；已挂到书上的转录结果就是这本书的 cue）、`audiobook export-transcript`（转完但没挂到书上的结果，按转录任务或音频文件认，对应界面的 `exportTranscribedSrt`）、`audiobook cues` + `audiobook clip`（句子片段视频）。片段合成从阅读器私有方法抽到 `audiobook_clip_pipeline.dart`，阅读器与操作共用。
+    - 漫画有声书一句的片段视频：`tts clip`，与播放条同走 `exportMangaLineClipVideo`，不再依赖打开着的阅读器会话。
+    - 视频：`video iptv-import`（列表里已没有的频道先确认再删，可撤销）、`video cover-frame`（旧封面先备份，可撤销）。
+    - 音乐：歌单看曲目 / 新建 / 改名 / 删除 / 加歌 / 移除 / 重排，歌词在线搜索与选用，歌词动画素材包列出与导入；写操作都可撤销。顺带修了素材包并发导入在 Windows 上互相覆盖 / 失败（`LyricVisualizerAssetStore.importFiles` 先独占建名再写）。
+    - 互联：远端书库列出与下载单本（`RemoteBookOps`，`peer.book.list` / `peer.book.download`）。
+    - 导出类只写调用方给的文件，声明为 irreversible；同名文件要显式 `overwrite`，且不许覆盖书自己的音频 / 字幕与书库里登记的其它文件；落点规则在 `ctl_export_target.dart`，写出那一刻再判一次。
+- **不做**：歌词单独编辑界面在功能黑名单里（`docs/agent/feature-blacklist.md`）。
+- **盘点的局限**：守卫按命名扫「搬进 / 搬出」类流程；不叫 import/export/pickAnd 的纯界面写操作要靠按域逐页盘点，每补一个域顺手盘一遍该域页面。
+- **[x] ② 已加自动化测试** — 第一批：`fushi/test/ops/ctl_tts_routes_test.dart`、`packages/fushi_cli/test/commands/tts_commands_test.dart`、`fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart`。第二批：`fushi/test/ops/ctl_music_import_routes_test.dart`、`ctl_game_hook_code_routes_test.dart`、`ctl_srs_mined_import_routes_test.dart`、`ctl_anime_leaderboard_routes_test.dart`、`fushi/test/mining/galgame_hook_code_profile_test.dart`（空备注往返）、`packages/fushi_cli/test/commands/music_commands_test.dart`、`cli_gap_batch2_commands_test.dart`。第三批：`fushi/test/ops/` 下 `ctl_audiobook_export_routes_test.dart`、`ctl_video_iptv_routes_test.dart`、`ctl_video_cover_routes_test.dart`、`ctl_music_playlist_routes_test.dart`、`ctl_music_lyrics_routes_test.dart`、`ctl_music_visualizer_routes_test.dart`、`ctl_remote_book_routes_test.dart`；`packages/fushi_cli/test/commands/` 下 `audiobook_export_commands_test.dart`、`video_iptv_cover_commands_test.dart`、`music_commands_test.dart`、`remote_book_commands_test.dart`。
 - **备注**：撤销导入时 `ensureAudiobook` 清掉的 sync 删除墓碑不恢复（导入即「重新拥有」，与界面导入一致）。

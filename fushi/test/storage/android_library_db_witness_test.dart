@@ -402,6 +402,37 @@ void main() {
       }
     });
 
+    test('合并：暂存件落盘失败 → 不改库、不删源（BUG-6404）', () async {
+      writeBook(externalRoot, 'A');
+      writeBook(internalRoot, 'New', body: 'stray');
+      await seed(<String, Directory>{'A': externalRoot, 'New': internalRoot});
+      final FushiDatabase db = FushiDatabase(support.path);
+      final List<String> flushed = <String>[];
+      final AndroidStrayMergeOutcome outcome;
+      try {
+        outcome = await AndroidStrayLibraryMerge.run(
+          db: db,
+          libraryRoot: externalRoot,
+          strayRoot: internalRoot,
+          flushFile: (String path) async {
+            flushed.add(path);
+            throw const FileSystemException('EIO');
+          },
+        );
+      } finally {
+        await db.close();
+      }
+      expect(outcome.status, AndroidStrayMergeStatus.failed);
+      expect(flushed, hasLength(1));
+      expect(File(flushed.single).existsSync(), isFalse, reason: '暂存件已清');
+      expect(bookFile(internalRoot, 'New').readAsStringSync(), 'stray');
+      expect(bookFile(externalRoot, 'New').existsSync(), isFalse);
+      expect(
+        (await extractDirs())['New'],
+        p.join(internalRoot.path, 'fushi_books', 'New'),
+      );
+    });
+
     test('合并：同名文件内容不同 → 整次放弃，磁盘与主库一个字节都不动', () async {
       writeBook(externalRoot, 'A', body: 'library');
       writeBook(internalRoot, 'A', body: 'different');

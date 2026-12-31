@@ -9,10 +9,12 @@ import 'package:fushi/src/focus/webview_key_bridge.dart'
     show webViewMouseHoldRepeatScript;
 import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
-import 'package:fushi/src/models/cjk_font_families.dart' show CjkFontStyle;
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show CjkFontStyle, kWindowsJaContentFontAlias;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_vertical_quote_font.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 
@@ -287,6 +289,7 @@ class LyricsModeHtml {
     String followLabel = '',
     String? contentLanguage,
     String verticalTextOrientation = 'mixed',
+    bool verticalCornerQuotes = true,
     TargetPlatform? platform,
     bool showSkippedText = true,
     String keyBridgeScript = '',
@@ -423,14 +426,24 @@ body.ly-themed .lyrics-container > .ly-gap {
     // 语言——英文 / 西语有声书（或语言未知的书）不能被塞进日文 CJK 链；只有内容
     // 语言确为 CJK 时才给 CJK 链，否则落回通用族（无主题 serif，与正文同；覆盖层
     // 主题保持无衬线的系统字体观感）。
+    final TargetPlatform effectivePlatform = platform ?? defaultTargetPlatform;
     final String lyricsFallbackFonts = _lyricsFallbackFonts(
       contentLanguage: contentLanguage,
-      platform: platform ?? defaultTargetPlatform,
+      platform: effectivePlatform,
       themed: theme != null,
     );
-    final String chainFontFamily = fontFamilyCss.isEmpty
+    final String baseFontFamily = fontFamilyCss.isEmpty
         ? lyricsFallbackFonts
         : '$fontFamilyCss, $lyricsFallbackFonts';
+    // 中文竖排的弯引号画成直角引号，与正文同一开关、同一判据。
+    final ReaderVerticalQuoteFont? quoteFont = ReaderVerticalQuoteFont.resolve(
+      enabled: verticalCornerQuotes,
+      vertical: vertical,
+      contentLanguage: contentLanguage,
+      platform: effectivePlatform,
+    );
+    final String chainFontFamily =
+        quoteFont?.prependTo(baseFontFamily) ?? baseFontFamily;
     // BUG-3606：竖排与正文同一套标点子集与同一判据（链首 + unicode-range）。
     final bool verticalPunctuation = ReaderVerticalPunctuationFont.appliesTo(
       vertical: vertical,
@@ -439,9 +452,20 @@ body.ly-themed .lyrics-container > .ly-gap {
     final String bodyFontFamily = verticalPunctuation
         ? ReaderVerticalPunctuationFont.prependTo(chainFontFamily)
         : chainFontFamily;
-    final String bodyFontFaceCss = verticalPunctuation
-        ? '${ReaderVerticalPunctuationFont.fontFace()}\n$fontFaceCss'
-        : fontFaceCss;
+    final String contentAliasFaces =
+        theme != null &&
+            lyricsFallbackFonts.contains(kWindowsJaContentFontAlias)
+        ? contentFontFaceCss(
+            platform: effectivePlatform,
+            style: CjkFontStyle.sansSerif,
+          )
+        : '';
+    final String bodyFontFaceCss = <String>[
+      if (verticalPunctuation) ReaderVerticalPunctuationFont.fontFace(),
+      if (quoteFont != null) quoteFont.fontFace,
+      if (contentAliasFaces.isNotEmpty) contentAliasFaces,
+      if (fontFaceCss.isNotEmpty) fontFaceCss,
+    ].join('\n');
     // 正文字体的手动可变轴（opsz / wdth / GRAD…）：歌词视图与正文同一条字体链，
     // 轴值也同一份。没有手动轴时不输出，与改动前逐字节相同。
     final String bodyFontVariationCss = fontVariationSettings.isEmpty
@@ -1913,6 +1937,30 @@ window.__lyricsSelectionRows = function(parts) {
     var gap = rowOf(part, '.ly-gap');
     return gap ? parseInt(gap.getAttribute('data-after'), 10) : null;
   }
+  // BUG-6394：只传首尾行没选中的正文。和选区共用 walker，跳过 rt / rp 等，
+  // 节点内偏移不能跨 ruby 相加，也不能按选中文字在重复句里反查。
+  function outside(part, leading) {
+    var row = rowOf(part, '.cue, .ly-gap');
+    if (!row) return null;
+    var walker = window.fushiSelection.createWalker(row);
+    var text = '', found = false, node;
+    while ((node = walker.nextNode())) {
+      if (node === part.node) {
+        if (leading) return text + node.data.slice(0, part.start);
+        found = true;
+        text = node.data.slice(part.end);
+      } else if (leading || found) {
+        text += node.data;
+      }
+    }
+    return found ? text : null;
+  }
+  function gapNeighbor(part, leading) {
+    var gap = rowOf(part, '.ly-gap');
+    if (!gap) return null;
+    var cue = leading ? gap.previousElementSibling : gap.nextElementSibling;
+    return cue && cue.getAttribute('data-text-fragment-id');
+  }
   var cues = [];
   var last = null;
   for (var i = 0; i < parts.length; i++) {
@@ -1928,6 +1976,10 @@ window.__lyricsSelectionRows = function(parts) {
     cues: cues,
     leadingGapAfter: gapAfter(parts[0]),
     trailingGapAfter: gapAfter(parts[parts.length - 1]),
+    prefix: outside(parts[0], true),
+    suffix: outside(parts[parts.length - 1], false),
+    leadingGapNeighbor: gapNeighbor(parts[0], true),
+    trailingGapNeighbor: gapNeighbor(parts[parts.length - 1], false),
   };
 };
 

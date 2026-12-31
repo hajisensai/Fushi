@@ -199,7 +199,7 @@ function loadOptions(locale, connection) {
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext("self.FUSHI_DEFAULTS = { host: '127.0.0.1', port: 19633, token: 'k' };", sandbox);
-  for (const f of ['auto-config.js', 'connection-diagnostics.js', 'self-update.js', 'options.js']) {
+  for (const f of ['auto-config.js', 'connection-address.js', 'connection-diagnostics.js', 'self-update.js', 'word-audio-volume.js', 'options.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), sandbox, { filename: f });
   }
   return { el: getEl };

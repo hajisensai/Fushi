@@ -191,7 +191,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/video/metadata/video_sidecar_writer_test.dart': (
-    sites: 1,
+    sites: 3,
     reason: _fixture,
   ),
   'fushi/test/media/video/subtitle/video_stream_subtitle_audio_test.dart': (
@@ -279,9 +279,17 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/tools/disk_room_test.dart': (
+    sites: 1,
+    reason: '假目录 _FullDirectory 原样转交 listSync，列的是测试自己建的临时仓库，不是仓库树',
+  ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
+  'fushi/test/tools/heavy_dart_spelling_entry_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
@@ -291,9 +299,18 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '列的是临时目录里 git init 的 fixture 仓库的钩子目录（安装器报出的路径），不是本仓库',
   ),
+  'fushi/test/tools/sched_takeover_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/shallow_fetch_guard.dart': (
     sites: 1,
     reason: 'git ls-files -s 的工作目录由调用方传入（仓库根），由本文件声明的 ** 覆盖',
+  ),
+  'fushi/test/tools/suite_git_test.dart': (
+    sites: 1,
+    reason: '交给 gitTold 判断的 git 命令行样本（字符串数据），一条都不执行',
+  ),
+  'fushi/test/tools/suite_inputs_test.dart': (
+    sites: 2,
+    reason: '列的是测试自己建的 fixture 目录；另一处是 git 命令行样本（字符串数据），不执行',
   ),
   'fushi/test/tools/test_entry_test.dart': (
     sites: 1,
@@ -340,7 +357,10 @@ kUnscopedListings = <String, UnscopedListing>{
         'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
-  'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_compile.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_daemon.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_jobserver.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_stats.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_auto_gate.dart': (
     sites: 1,
     reason:
@@ -359,6 +379,12 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/cloud_handoff.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
+  'fushi/tool/disk/git_leftovers.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/disk/open_paths.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/disk/room.dart': (sites: 5, reason: _toolRuntime),
+  'fushi/tool/git_transfer.dart': (sites: 2, reason: _toolRuntime),
+  // 会话转交队列自己的作业目录（调度器状态目录下，运行时给）。
+  'fushi/tool/sched/sched_session_queue.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
@@ -384,7 +410,21 @@ kUnscopedListings = <String, UnscopedListing>{
         'Platform.script 求出的 fushi/tool，追不到（列的就是 fushi/tool/sched，本文件经 import '
         '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
   ),
-  'fushi/tool/test_flow/dist_snapshot.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/test_flow/git_changed_paths.dart': (
+    sites: 1,
+    reason:
+        'gitUntrackedPaths 列调用方检出里未跟踪的文件（运行时给的检出根，判断那份检出的改动以什么为主），'
+        '不是读仓库树的内容',
+  ),
+  'fushi/tool/test_flow/heavy_project_consent.dart': (
+    sites: 1,
+    reason: _toolRuntime,
+  ),
+  'fushi/tool/test_flow/heavy_project_tools.dart': (
+    sites: 2,
+    reason: '列的是用户敲命令所在的外部项目目录（运行时给），不是本仓库；测试里是临时目录里的 fixture',
+  ),
   'fushi/tool/test_flow/heavy_analyze_path.dart': (
     sites: 3,
     reason: _toolRuntime,
@@ -414,6 +454,13 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _toolRuntime,
   ),
+  'fushi/tool/test_flow/suite_inputs.dart': (
+    sites: 1,
+    reason:
+        'CheckoutContent.readCheckout 对调用方给的 checkout 取索引（git ls-files -s）；'
+        '工具读的仓库文件由调用它的测试各自声明',
+  ),
+  'fushi/tool/test_flow/suite_results.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/tests_for_changes.dart': (
     sites: 2,
     reason:
@@ -426,6 +473,10 @@ kUnscopedListings = <String, UnscopedListing>{
         'packageReadsChanged 列门的临时 worktree 里被改动的那个包（路径运行时给），'
         '读的是该包自己的源码；被测时用的是 local_gate_reuse_test 建的 fixture 目录',
   ),
+  'fushi/tool/test_flow/local_gate_reads.dart': (
+    sites: 1,
+    reason: _toolRuntime,
+  ),
   'fushi/tool/test_flow/local_gate_reuse.dart': (
     sites: 2,
     reason: _toolRuntime,
@@ -435,6 +486,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         'reapDeadGateRuns 列门的锁目录（<git common dir>/fushi-local-gate/locks，'
         '运行时给），找持有者已死的账本；被测时用 local_gate_lock_test 建的临时目录',
+  ),
+  'fushi/tool/worktree_seed/hook_downloads.dart': (
+    sites: 1,
+    reason: _toolRuntime,
   ),
   'fushi/tool/worktree_seed/test_kernel_seed.dart': (
     sites: 1,
@@ -451,6 +506,12 @@ kUnscopedListings = <String, UnscopedListing>{
         'cropFiles 列 scratchSessionDirectory()：本测试进程的会话临时目录（经 lib 函数，数据流'
         '追不到 systemTemp），比对裁切前后留没留在途文件，不是仓库树',
   ),
+  'fushi/test/pages/video_profile_switch_test.dart': (
+    sites: 1,
+    reason:
+        '_ScannedDirectory 替换 IOOverrides 里那一个目录并数它被列了几次：列的是用例自建的'
+        '系统临时视频目录（经字段传入，数据流追不到 systemTemp），不是仓库树',
+  ),
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
@@ -465,6 +526,16 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     reason:
         '守 local_gate 的 analyze 复用键：递归扫 fushi/ 与 packages/ 的全部 Dart 源码与 pubspec，'
         '断言没有 import / part / path 依赖伸进 docs/、.github/、.claude/（这些路径不进 analyze 键）',
+  ),
+  'fushi/test/tools/dart_directives_test.dart': (
+    globs: <String>{'**/*.dart'},
+    reason: '指令扫描器与 analyzer 对全仓每个 Dart 文件逐一比对，哪里新增一种写法都要查',
+  ),
+  'fushi/test/tools/suite_inputs_checkout_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '取全仓库的文件清单，逐个原生库、逐个登记资产核对绿结果缓存的输入规则；'
+        '产生方的清单（native_crates.py、pubspec、gen_i18n）能指到仓库任何地方',
   ),
   'fushi/test/helpers/scan_scope_check.dart': (
     globs: <String>{'**'},
@@ -539,6 +610,18 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
         '登记面扫全仓库被跟踪的脚本 / 构建配置 / 代码文件（git ls-files 不带 pathspec）：'
         '哪里新增起 git、写 git 配置的写法都要查；tool/git_hooks/ 是其中的入口目录',
   ),
+  'fushi/test/tools/git_transfer_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '全仓库被跟踪的脚本 / 构建配置 / 工具代码（git ls-files 不带 pathspec）：哪里新增一处给 '
+        'git 传输套超时都要查',
+  ),
+  'fushi/test/build/vendored_archive_writers_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '全仓库被跟踪的脚本与构建配置（git ls-files 不带 pathspec）：哪里新增一处提到共用数据的 '
+        'vendored 归档都要登记是读还是换',
+  ),
   'fushi/test/tools/heavy_commands_test.dart': (
     globs: <String>{
       '**/*.bat',
@@ -547,8 +630,11 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
       '**/*.ps1',
       '**/*.py',
       '**/*.sh',
+      '**/*.md',
     },
-    reason: '仓库里任何脚本起了重活都要登记进 heavy_commands.dart（git ls-files 按扩展名跨目录匹配）',
+    reason:
+        '仓库里任何脚本起了重活都要登记进 heavy_commands.dart（git ls-files 按扩展名跨目录匹配）；'
+        '文档里不许教人绕开调度器（git grep 全部 *.md）',
   ),
   'fushi/test/tools/host_native_libs_entry_guard_test.dart': (
     globs: <String>{'**/*.mjs', '**/*.ps1', '**/*.py', '**/*.sh'},

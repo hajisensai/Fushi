@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:analyzer/dart/ast/ast.dart'
-    show ConditionalExpression, Expression;
+    show ConditionalExpression, Expression, ListLiteral;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
@@ -121,7 +121,7 @@ void main() {
       // 曾经各页各写一份「底色 → 透明」两色线性渐变（线性渐变末端斜率突变，
       // 在模糊背景上是一道看得见的 Mach 带）。
       final String discovery = File(
-        'lib/src/pages/implementations/discovery/discovery_hero_carousel.dart',
+        'lib/src/pages/implementations/discovery/discovery_scroll_top_fade.dart',
       ).readAsStringSync();
       expect(discovery.contains('FushiTopFadeScrim('), isTrue);
     });
@@ -169,10 +169,8 @@ void main() {
       // FushiFloatingChromeScrollInset / InsetSpacer；InsetPadding 只留给不滚动
       // 的占位 / 加载 / 错误态，以及下面这些已审过的点。只许减，不许加。
       const Map<String, int> allowed = <String, int>{
-        'lib/src/pages/implementations/browse_page.dart': 1,
         'lib/src/pages/implementations/home_game_page.dart': 1,
         'lib/src/pages/implementations/home_reader_page.dart': 1,
-        'lib/src/pages/implementations/media_discovery_page.dart': 7,
         'lib/src/pages/implementations/media_library_shell.dart': 1,
         'lib/src/pages/implementations/media_server/media_server_widgets.dart':
             1,
@@ -205,7 +203,7 @@ void main() {
         'lib/src/utils/components/fushi_floating_chrome.dart',
         'lib/src/utils/components/fushi_material_components.dart',
         'lib/src/utils/components/glass/fushi_glass_bars.dart',
-        'lib/src/pages/implementations/discovery/discovery_hero_carousel.dart',
+        'lib/src/pages/implementations/discovery/discovery_scroll_top_fade.dart',
         // Narrow settings owns its header without the embedded page shell.
         'lib/src/settings/settings_home_page.dart',
         // The shared detail shell owns one scrim above its scrolling body.
@@ -227,7 +225,6 @@ void main() {
       // FushiAppBar 页必须 extendBodyBehindAppBar，背景从窗口顶端画起。
       // 白名单里的渐变是卡片 / 发现卡的局部遮罩，不是页面顶部。
       const Set<String> allowed = <String>{
-        'lib/src/pages/implementations/discovery/discovery_layout.dart',
         'lib/src/pages/implementations/games_library_page.dart',
       };
       final List<String> offenders = <String>[];
@@ -333,29 +330,34 @@ void main() {
 
       // ① 页面整窗铺满：页面子树挂在 Positioned.fill 里（经 MediaQuery 拿顶部
       // 让位），不是 Column 里标题行下面的 Expanded。
-      final int page = bar.indexOf('child: widget.child');
-      expect(page, isNonNegative, reason: '找不到页面子树挂载点');
-      final int fill = bar.lastIndexOf('Positioned.fill(', page);
-      expect(fill, isNonNegative, reason: '页面子树必须挂在 Positioned.fill 里');
-      final String fillToPage = bar.substring(fill, page);
-      expect(fillToPage.contains('Expanded('), isFalse);
-      expect(fillToPage.contains('Column('), isFalse);
+      final DartSource title = DartSource(bar);
+      final Expression fill = nodesOf<Expression>(title.units.single)
+          .singleWhere((Expression e) {
+            if (!e.toSource().startsWith('Positioned.fill(')) return false;
+            final Expression? mq = namedArgumentOf(e, 'child');
+            return mq != null &&
+                mq.toSource().startsWith('MediaQuery(') &&
+                namedArgumentOf(mq, 'child')?.toSource() == 'widget.child';
+          });
+      expect(fill.toSource(), contains('top: mediaQuery.padding.top + inset'));
+      final ListLiteral children = fill.parent! as ListLiteral;
       expect(
-        RegExp(
-          r'Positioned\.fill\(\s*child: MediaQuery\(',
-        ).hasMatch(bar.substring(fill)),
+        callsNamed(title.units.single, 'Stack').any(
+          (Expression stack) =>
+              identical(namedArgumentOf(stack, 'children'), children),
+        ),
         isTrue,
-        reason: '页面经 MediaQuery 拿顶部让位，自身仍铺满整窗',
       );
-      expect(bar.contains('top: mediaQuery.padding.top + inset'), isTrue);
-
-      // ② 标题行是同一个 Stack 里压在页面上方的一层（Positioned 贴顶、定高），
-      // 不占版面高度。
       expect(
-        RegExp(
-          r'Positioned\(\s*top: 0,\s*left: 0,\s*right: 0,\s*'
-          r'height: FushiDesktopTitleBar\.height,',
-        ).hasMatch(bar.substring(page)),
+        callsNamed(children, 'Positioned').any(
+          (Expression p) =>
+              p.offset > fill.end &&
+              namedArgumentOf(p, 'top')?.toSource() == '0' &&
+              namedArgumentOf(p, 'left')?.toSource() == '0' &&
+              namedArgumentOf(p, 'right')?.toSource() == '0' &&
+              namedArgumentOf(p, 'height')?.toSource() ==
+                  'FushiDesktopTitleBar.height',
+        ),
         isTrue,
         reason: '标题行必须是页面之后、贴顶定高的 Positioned 叠层',
       );

@@ -12,6 +12,47 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 
+bool _isRefChar(int u) =>
+    (u >= 0x61 && u <= 0x7A) || (u >= 0x30 && u <= 0x39) || u == 0x5F;
+
+bool _isWordChar(int u) => _isRefChar(u) || (u >= 0x41 && u <= 0x5A);
+
+/// 从单行文本提取独立词边界内的 `[a-z0-9_]+_test.dart` 文件名。
+Iterable<String> _testFileRefsInLine(String line) sync* {
+  const String suffix = '_test.dart';
+  const String dotDart = '.dart';
+  final int n = line.length;
+  int i = 0;
+  while (i < n) {
+    if (!_isWordChar(line.codeUnitAt(i))) {
+      i++;
+      continue;
+    }
+    final int start = i;
+    while (i < n && _isWordChar(line.codeUnitAt(i))) {
+      i++;
+    }
+    final int end = i + dotDart.length;
+    if (end <= n &&
+        line.startsWith(dotDart, i) &&
+        (end == n || !_isWordChar(line.codeUnitAt(end))) &&
+        end - start > suffix.length &&
+        line.startsWith(suffix, end - suffix.length)) {
+      bool allLower = true;
+      for (int k = start; k < end - suffix.length; k++) {
+        if (!_isRefChar(line.codeUnitAt(k))) {
+          allLower = false;
+          break;
+        }
+      }
+      if (allLower) {
+        yield line.substring(start, end);
+        i = end;
+      }
+    }
+  }
+}
+
 /// 源码注释里写「由 `xxx_test.dart` 守卫 / 钉住」的，那个测试文件必须真的存在。
 ///
 /// 起因（架构重构 B1 返修）：三处注释引用了从没建过的守卫文件，读代码的人以为那条
@@ -46,17 +87,17 @@ void main() {
     };
     expect(known.length, greaterThan(3000));
 
-    final RegExp ref = RegExp(r'\b([a-z0-9_]+_test\.dart)\b');
     final Map<String, List<String>> stale = <String, List<String>>{};
     int scanned = 0;
     // app 与 packages/ 下每个包的 lib/（含 fushi_core / fushi_audio / fushi_lints），
     // 不按包名列：新加的包自动纳入。
     for (final SourceFile f in productDartSources()) {
       scanned++;
+      if (!f.text.contains('_test.dart')) continue;
       final List<String> lines = const LineSplitter().convert(f.text);
       for (int i = 0; i < lines.length; i++) {
-        for (final RegExpMatch m in ref.allMatches(lines[i])) {
-          final String name = m[1]!;
+        if (!lines[i].contains('_test.dart')) continue;
+        for (final String name in _testFileRefsInLine(lines[i])) {
           if (known.contains(name)) continue;
           (stale[name] ??= <String>[]).add('${f.path}:${i + 1}');
         }

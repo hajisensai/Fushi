@@ -42,6 +42,7 @@ const Map<String, String> kWebBrowserExtensionOmittedSettings =
       'lookupPerfPanel': '查词性能日志记录的是扩展 background 的 HTTP 查词，app 内查词不经它',
       'updateCard': '扩展自更新：app 内脚本随 app 资产更新',
       'popupFontSize': '页内查词弹窗字号覆盖：app 内查词用 app 自己的查词弹窗（字号在「查词」设置）',
+      'wordAudioVolume': '发音音量覆盖：app 内查词由 app 自己的弹窗发音，直接用「查词音量」',
       'popupSizeWidth / popupSizeHeight': '同上，弹窗尺寸本就是 app 偏好（「查词」设置）',
       'touchLookupTap / touchLookupHold':
           'touch-lookup.js 不装进 app 宿主（网页正文取词由宿主自己的取词脚本负责）',
@@ -151,7 +152,10 @@ SettingsSegmentedItem<String> _choice(
   options: options,
   selected: (SettingsContext c) {
     final String fallback = _selectDefault(key);
-    final String v = _readString(c, key, fallback);
+    // 由开关改成多选一的键：存量布尔 true 读成描述表的 legacyTrue（与扩展 select() 同义）。
+    final String v = _read(c, key) == true
+        ? kWebBrowserExtensionSelectLegacyTrue[key] ?? fallback
+        : _readString(c, key, fallback);
     return options.any((SettingsSegmentOption<String> o) => o.value == v)
         ? v
         : fallback;
@@ -272,10 +276,18 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
       id: 'subtitle_more',
       title: _x('opt_more_options'),
       items: <SettingsItem>[
-        _switch(
+        _choice(
           'subtitleOverlayBlur',
           label: 'opt_subtitleOverlayBlur',
           icon: FushiIcons.blur,
+          options: <SettingsSegmentOption<String>>[
+            for (final String v
+                in kWebBrowserExtensionSelectOptions['subtitleOverlayBlur']!)
+              SettingsSegmentOption<String>(
+                value: v,
+                label: _x('opt_subtitleOverlayBlur_option_$v'),
+              ),
+          ],
         ),
         _switch(
           'subtitleOverlayAllTracks',

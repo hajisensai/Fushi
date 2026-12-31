@@ -30,6 +30,7 @@ import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
 import 'sched_model.dart' show schedPurpose;
+import 'sched_session_queue.dart' show endSessionJobs;
 import 'sched_remote.dart' show schedNoStepsLine;
 
 /// The scheduler could not be reached, or went away twice for one request.
@@ -50,6 +51,7 @@ class SchedEntry {
     String purpose, {
     void Function(String line)? log,
     Map<String, String>? environment,
+    bool compiles = false,
     Future<SchedClient> Function()? connect,
   }) async {
     final void Function(String) say = log ?? (String _) {};
@@ -59,6 +61,7 @@ class SchedEntry {
           purpose: schedPurpose(purpose, environment ?? Platform.environment),
           log: say,
           environment: environment,
+          compiles: compiles,
         );
     return SchedEntry._(purpose, await _dial(dial), say, dial);
   }
@@ -126,21 +129,8 @@ class SchedEntry {
       final Duration? limit = request.waitMax;
       final SchedLeaseRequest r = attempt == 0 || limit == null
           ? request
-          : SchedLeaseRequest(
-              kind: request.kind,
-              label: request.label,
-              cwd: request.cwd,
-              worktreeRoot: request.worktreeRoot,
-              bookMb: request.bookMb,
-              bookMeasured: request.bookMeasured,
-              capMb: request.capMb,
-              light: request.light,
-              worktreeExclusive: request.worktreeExclusive,
-              runKey: request.runKey,
-              waitMax: waited.elapsed >= limit
-                  ? Duration.zero
-                  : limit - waited.elapsed,
-              via: request.via,
+          : request.waiting(
+              waited.elapsed >= limit ? Duration.zero : limit - waited.elapsed,
             );
       try {
         return await _leaseWatched(r, onQueue, callerGone, every);
@@ -225,7 +215,11 @@ class SchedEntry {
     }
   }
 
-  Future<void> close() => _client.close();
+  Future<void> close() async {
+    // A job given up early may still be in the mailbox.
+    await endSessionJobs();
+    await _client.close();
+  }
 }
 
 /// `heavy.dart --status` / `dist_test.dart --status`: the scheduler's live

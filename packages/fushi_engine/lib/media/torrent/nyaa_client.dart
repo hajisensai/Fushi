@@ -17,8 +17,8 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// nyaa 扩展字段命名空间的固定路径。上游 nyaa 软件把命名空间拼成
 /// `<站点 origin>/xmlns/nyaa`（`url_for('main.home', _external=True)`），
-/// 所以 nyaa.si / sukebei.nyaa.si / 各镜像的 host 各不相同，只有路径恒定；
-/// 硬编码 `https://nyaa.si/xmlns/nyaa` 会把 sukebei 每条 item 判成
+/// 所以 nyaa.si / 其子站 / 各镜像的 host 各不相同，只有路径恒定；
+/// 硬编码 `https://nyaa.si/xmlns/nyaa` 会把其它站的每条 item 判成
 /// invalidNamespace（BUG-1946）。
 const String _nyaaNamespacePath = '/xmlns/nyaa';
 
@@ -137,10 +137,10 @@ class NyaaTorrent {
   /// 从标题解析的单集号（复用 [parseVideoFilename]）；认不出为 null。
   int? get episode => parseVideoFilename(title).episode;
 
-  /// 从标题解析的季号（`S1` / `Season 2` / `第二季` 等，复用 [parseVideoFilename]）；
-  /// 认不出为 null。整季包（标季不标集号）靠它与 [episode] 一起判定，见
+  /// 从标题解析的季号（`S1` / `Season 2` / `第二季` 等，复用 [parseVideoFilename]，标题末尾的
+  /// 裸数字也算：只用来排序和与条目名比对）；认不出为 null。整季包（标季不标集号）靠它与 [episode] 一起判定，见
   /// `torrentEpisodeScope`。
-  int? get season => parseVideoFilename(title).season;
+  int? get season => parseVideoFilename(title).presumedSeason;
 
   /// 从标题解析的系列名（复用 [parseVideoFilename]，剥字幕组 tag / 画质 / 集号）。
   String get parsedSeries => parseVideoFilename(title).series;

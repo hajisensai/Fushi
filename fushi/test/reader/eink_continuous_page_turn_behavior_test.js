@@ -138,4 +138,29 @@ function deliverScroll(reader) {
   assert.strictEqual(einkPages(env), 3, 'vertical-rl continuous steps count one page each');
 }
 
+// BUG-6959：一次翻屏的正文必须衔接；改变边距后仍只报一页，回翻走相反的步长。
+for (const mode of ['horizontal-tb', 'vertical-rl']) {
+  const env = makeEnv(mode);
+  const reader = instantiate(env);
+  const pos = () => env.vertical ? -env.window.scrollX : env.root.scrollTop;
+  const style = env.getComputedStyle();
+  style.lineHeight = '35.5px';
+  reader.paginate('forward');
+  assert.strictEqual(pos(), 720, 'keep the existing step when there is room');
+  const origin = pos();
+  Object.assign(style, env.vertical
+    ? {paddingRight: '110.25px', paddingLeft: '76.5px'}
+    : {paddingTop: '110.25px', paddingBottom: '76.5px'});
+  assert.strictEqual(reader.paginate('forward'), 'scrolled');
+  const moved = pos() - origin;
+  const band = 800 - 110.25 - 76.5;
+  assert.ok(moved >= band / 2 && moved <= band - 35.5,
+    mode + ' must leave a full line between screens, got ' + moved);
+  deliverScroll(reader);
+  assert.strictEqual(reader.paginate('backward'), 'scrolled');
+  assert.strictEqual(pos(), origin);
+  deliverScroll(reader);
+  assert.strictEqual(einkPages(env), 3);
+}
+
 console.log('all assertions passed');

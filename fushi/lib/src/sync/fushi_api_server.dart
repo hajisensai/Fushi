@@ -25,13 +25,19 @@ import 'package:fushi/src/srs/srs_term_status_bridge.dart'
     show kSrsTermStatusBatchMax;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsTermQuery;
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart'
     show FushiPairingProtocol;
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
-    show SyncServerPortInUseException, isAddressInUseError;
+    show
+        HostDictionaryMediaProvider,
+        SyncServerPortInUseException,
+        dictionaryMediaKeyFor,
+        isAddressInUseError,
+        kDictionaryMediaKeyScheme;
 import 'package:fushi_engine/utils/net/bounded_read.dart'
     show BodyTooLargeException;
 import 'package:fushi/src/sync/browser_extension_test_page.dart'
@@ -44,6 +50,9 @@ import 'package:fushi/src/sync/fushi_api_cors.dart';
 import 'package:fushi/src/sync/fushi_extension_api_core.dart';
 import 'package:fushi/src/sync/yomitan_term_entries_adapter.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
+
+/// 词典图片（外字 / 音调 SVG 等）的取字节端点，扩展弹窗把 `image://` 改写到这里。
+const String _kDictionaryMediaPath = '/api/media/dictionary';
 
 /// yomitan-api 默认端口（Kuuuube/yomitan-api）。
 const int kFushiApiDefaultPort = 19633;
@@ -69,7 +78,8 @@ const List<String> _apiKeyParameterNames = <String>[
 /// x-api-key / Bearer / 裸 Authorization / query / body，也支持扩展用的
 /// `Basic base64('fushi:'+key)`）。端点：serverVersion/yomitanVersion/termEntries/tokenize
 /// （yomitan-api 兼容）+ `/api/lookup/dictionary` + `/api/mine`（BUG-530：浏览器扩展契约，
-/// 与 FushiSyncServer 共享 [buildRemoteDictionaryLookupResponse]/[buildRemoteMineResponse]）。
+/// 与 FushiSyncServer 共享 [buildRemoteDictionaryLookupResponse]/[buildRemoteMineResponse]）
+/// + `GET|HEAD /api/media/dictionary`（词典图片，正文同样共享）。
 /// 浏览器扩展连接探活的 POST 端点集合：命中其一即视作「扩展（或 in-app 弹窗）活跃」。
 /// 只列扩展真正会主动打的端点——状态探测 + 查词/制卡/查重/音频，不含裸 GET 音频文件。
 const Set<String> _kExtensionSeenPaths = <String>{
@@ -81,6 +91,7 @@ const Set<String> _kExtensionSeenPaths = <String>{
   '/api/mine',
   '/api/duplicate',
   '/api/anki/open',
+  ...kRemoteExistingCardPaths,
   '/api/extension/favorite',
   '/api/extension/video-favorite',
   '/api/srs/term-status',
@@ -101,6 +112,7 @@ const Set<String> _kProfileScopedPaths = <String>{
   '/api/mine',
   '/api/duplicate',
   '/api/anki/open',
+  ...kRemoteExistingCardPaths,
   // 复习标记：词状态 / 点标记打开都按所选配置的复习（挖词目标 = 复习时卡就制进那份配置的复习）。
   '/api/srs/term-status',
   '/api/srs/term-status-batch',
@@ -180,7 +192,9 @@ class FushiApiServer {
     String? Function()? extensionBuildProvider,
     String Function()? appLocaleProvider,
     RemotePopupDictionaryCss Function()? popupDictionaryCssProvider,
+    HostDictionaryMediaProvider? dictionaryMediaProvider,
     void Function(double maxWidth, double maxHeight)? onExtensionPopupSize,
+    ExtensionPopupSettingsHandler? onExtensionPopupSettings,
     void Function(BrowserVideoSample sample)? onExtensionStudy,
     BrowserVideoStudyActivitySink? onExtensionStudyActivity,
     ExtensionFavoriteHandler? onExtensionFavorite,
@@ -212,6 +226,7 @@ class FushiApiServer {
        _extensionBuildProvider = extensionBuildProvider,
        _appLocaleProvider = appLocaleProvider,
        _popupDictionaryCssProvider = popupDictionaryCssProvider,
+       _dictionaryMediaProvider = dictionaryMediaProvider,
        _onExtensionStudyActivity = onExtensionStudyActivity,
        _onExtensionFavorite = onExtensionFavorite,
        _onExtensionSeen = onExtensionSeen,
@@ -229,6 +244,7 @@ class FushiApiServer {
              subtitleRegistryProvider: subtitleRegistryProvider,
              fontApi: fontApi,
              onExtensionPopupSize: onExtensionPopupSize,
+             onExtensionPopupSettings: onExtensionPopupSettings,
              onExtensionStudy: onExtensionStudy,
              onVideoFavorite: onExtensionVideoFavorite,
            );
@@ -257,6 +273,10 @@ class FushiApiServer {
   final String Function()? _appLocaleProvider;
   // BUG-1718：词典自带 CSS + 用户自定义 CSS 供给器，按 revision 门控随查词响应下发给扩展弹窗。
   final RemotePopupDictionaryCss Function()? _popupDictionaryCssProvider;
+
+  /// 词典图片的字节供给器（[_kDictionaryMediaPath]）。未注入时该路由 404、status 不报
+  /// `dictionaryMediaKey` 能力位。
+  final HostDictionaryMediaProvider? _dictionaryMediaProvider;
   // 浏览器扩展与 HTTP 无关的一组端点（YouTube 字幕 / 外挂字幕解析 / 在线字幕搜索下载 /
   // 字体列表 / 弹窗尺寸回写 / 视频沉浸时间）的核心逻辑，见 [FushiExtensionApiCore.paths]。
   // 弹窗尺寸 / 沉浸时间 sink、在线字幕 registry 供给器都在这里；未注入时对应端点 404
@@ -467,6 +487,14 @@ class FushiApiServer {
         if (provided != null && _keyEquals(provided, key)) {
           return inner(request);
         }
+        // 词典图片的 <img src> 只能把凭据拼进 URL，所以另收由密钥派生的作用域 key
+        // （BUG-4394，与 FushiSyncServer 同一份 [dictionaryMediaKeyFor]），只在取图的
+        // GET / HEAD 上有效；密钥换了它随之失效。
+        if (provided != null &&
+            _isDictionaryMediaRead(request) &&
+            _keyEquals(provided, dictionaryMediaKeyFor(key))) {
+          return inner(request);
+        }
 
         // 只为在 body 里找 key（yomitan-api 兼容）最多读 64 KiB；超限抛
         // BodyTooLargeException 由 bodyLimitMiddleware 回 413，未鉴权的巨体不整读。
@@ -493,6 +521,12 @@ class FushiApiServer {
         return shelf.Response(401, body: 'Unauthorized');
       };
     };
+  }
+
+  static bool _isDictionaryMediaRead(shelf.Request request) {
+    final String method = request.method.toUpperCase();
+    return '/${request.url.path}' == _kDictionaryMediaPath &&
+        (method == 'GET' || method == 'HEAD');
   }
 
   /// 常量时间比较 API key，不让响应时间泄露前缀匹配长度。
@@ -599,6 +633,19 @@ class FushiApiServer {
         dictionary: true,
       );
     }
+    // 词典图片同样是裸 GET/HEAD（扩展弹窗的 <img src>）→ 405 门之前处理，仍走鉴权中间件。
+    if (path == _kDictionaryMediaPath) {
+      if (method != 'GET' && method != 'HEAD') {
+        return shelf.Response(405, body: 'Method Not Allowed');
+      }
+      final HostDictionaryMediaProvider? provider = _dictionaryMediaProvider;
+      if (provider == null) return shelf.Response.notFound('Not Found');
+      return _lookupRoutes.dictionaryMedia(
+        request,
+        provider,
+        headOnly: method == 'HEAD',
+      );
+    }
     // AnkiConnect 兼容端点（根路径）：OPTIONS 预检与 GET 探活都要在 405 门之前处理。
     if (path == '/') {
       final SrsAnkiConnectEndpoint? endpoint = _ankiConnect;
@@ -676,6 +723,26 @@ class FushiApiServer {
     return body(service);
   }
 
+  /// 已有卡片的查看 / 覆写 / 撤销（反馈 NRFGJuBBVY）：制卡 service 没有这项能力、或此刻的后端
+  /// 做不到时回 404，同 [_miningOr404] 只在这里判一遍。
+  Future<shelf.Response> _handleExistingCards(
+    RemoteLookupRoutes routes,
+    shelf.Request request,
+    FushiRemoteMiningService service,
+    String path,
+  ) async {
+    if (service case final FushiRemoteExistingCardService cards
+        when await cards.canManageExistingCards()) {
+      return routes.existingCards(
+        request,
+        cards,
+        path,
+        resolveButton: (String id) => _resolveMiningButton(service, id),
+      );
+    }
+    return shelf.Response.notFound('Existing cards unavailable');
+  }
+
   /// 反馈 biLEesNqWb：`/api/extension/profiles` → `{profiles:[{id,name}], activeProfileId}`。
   Future<shelf.Response> _handleExtensionProfiles() async {
     final ExtensionProfileApi? api = _profileApi;
@@ -744,6 +811,20 @@ class FushiApiServer {
       // Issue #1409：弹窗 ↗「在 Anki 中打开」（与 app 内 openInAnki 桥同一 repo 方法）。
       case '/api/anki/open':
         return _routesFor(services).handleOpenInAnki(request);
+      // 反馈 NRFGJuBBVY：已有卡片的查看 / 覆写 / 撤销。
+      case kRemoteCardMatchesPath:
+      case kRemoteCardOpenPath:
+      case kRemoteCardOverwritePath:
+      case kRemoteCardOverwriteUndoPath:
+        return _miningOr404(
+          _routesFor(services),
+          (FushiRemoteMiningService service) => _handleExistingCards(
+            _routesFor(services),
+            request,
+            service,
+            path,
+          ),
+        );
       case '/api/extension/favorite':
         return _handleExtensionFavorite(request);
       case '/api/srs/term-status':
@@ -828,6 +909,9 @@ class FushiApiServer {
       'port': port,
       if (extensionBuild != null) 'extensionBuild': extensionBuild,
       if (locale != null) 'locale': locale,
+      // BUG-4394：能力位——扩展见到它才把词典图片 URL 里的密钥换成派生 key。
+      if (_dictionaryMediaProvider != null)
+        'dictionaryMediaKey': kDictionaryMediaKeyScheme,
       if (cookieImport != null) 'cookieImport': cookieImport.toJson(),
     });
   }
@@ -1023,19 +1107,7 @@ class FushiApiServer {
           appLocaleProvider: _appLocaleProvider,
         );
     if (services.mining case final ExtensionMiningButtons buttons) {
-      final PopupHeaderButtonsConfig config = buttons.headerButtons;
-      response['headerButtons'] = <String, Object?>{
-        'order': config.order,
-        'hidden': config.hidden.toList(),
-        'schemes': <String, Object?>{
-          for (final PopupMiningScheme scheme in config.schemes)
-            if (!config.isHidden(scheme.slot))
-              scheme.slot: <String, Object?>{
-                'label': scheme.label,
-                'overrides': <String, String>{'miningButtonId': scheme.slot},
-              },
-        },
-      };
+      response['headerButtons'] = buttons.headerButtons.toExtensionJson();
     }
     handlerWatch.stop();
     // 查到了东西（弹窗有内容）才算一次查词，与 app 内弹窗只在开弹窗时计数同口径。

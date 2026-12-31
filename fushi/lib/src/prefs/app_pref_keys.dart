@@ -47,8 +47,9 @@ import 'package:fushi/src/models/preference_keys.dart'
         kSrsDayRolloverPendingPrefKeyPrefix,
         kSrsDayRolloverSeenPrefKeyPrefix,
         kSrsLapisMigrationReminderPrefKey;
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
-    show kPopupHeaderButtonsPref;
+    show kPopupHeaderButtonsPref, kPopupHeaderOverflowWrapPref;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
@@ -211,7 +212,7 @@ const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
 
 /// 歌词显示（设置 › 音乐 › 歌词「显示」分段，歌词页快捷面板同一组键）。与同组存量键
 /// （`music_lyrics_show_*` 等，[kKnownPreferenceKeys] 里按默认策略处理）同一策略：随 Profile、
-/// 可同步的观感设置。读取 / 规整在 `PreferencesRepository.musicLyricsDisplay`。
+/// 可同步的观感设置。读取 / 规整在 `MusicPreferences.musicLyricsDisplay`。
 ///
 /// 歌词主行字号倍数（0.7–1.6，乘在各布局自己的基准字号上）。
 const PrefKey<double> kMusicLyricsFontScalePref = PrefKey<double>(
@@ -414,6 +415,13 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kAudiobookImagePauseSecPref,
   kAudiobookRelistenNormalSpeedPref,
   kPopupHeaderButtonsPref,
+  kPopupHeaderOverflowWrapPref,
+  kPopupNavAlwaysOpenPref,
+  kPopupNavLeftPref,
+  kPopupNavPositionPref,
+  kPopupNavDictionariesPref,
+  kPopupNavEntriesPref,
+  kPopupNavEndsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
   // 形状的按 profileUnsynced），只是补上形态。

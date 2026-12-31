@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/video/video_fingerprint_store.dart';
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoMemberPresencePath;
 import 'package:meta/meta.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
@@ -102,6 +104,10 @@ final class _PendingFingerprint {
 }
 
 /// Full-file identity for card sources. The library UID alone is name-derived.
+///
+/// 库路径不全是真实文件：蓝光分集 / 角度成员（`00002.p06.mpls`）与 DVD title 是虚拟路径。
+/// 它们的身份取背后真实存在的那个文件（[videoMemberPresencePath]：`.mpls` /
+/// `VIDEO_TS.IFO` / `.iso`），与整卷 `.mpls` 同一口径；是哪一集由库 uid 区分。
 class VideoSourceFingerprint {
   VideoSourceFingerprint({
     this.maxCachedFiles = 128,
@@ -225,13 +231,33 @@ class VideoSourceFingerprint {
     return _knownFor(absolutePath, stat);
   }
 
+  /// 收下别处存着的 [digest]（视频库的整文件哈希，见 `libraryVideoFullHash`）：[path]
+  /// 此刻的大小与修改时刻（毫秒）同算它时一致才收，之后 [fingerprint] / [matches] /
+  /// [known] 直接命中，不再整份读盘。已有缓存时不动它。
+  Future<void> adopt(
+    String path, {
+    required int sizeBytes,
+    required int modifiedAtMs,
+    required String digest,
+  }) async {
+    final (String absolutePath, FileStat stat) = await _statLocal(path);
+    if (stat.size != sizeBytes ||
+        stat.modified.millisecondsSinceEpoch != modifiedAtMs ||
+        await _knownFor(absolutePath, stat) != null) {
+      return;
+    }
+    _remember(absolutePath, stat, digest);
+  }
+
   Future<(String, FileStat)> _statLocal(String path) async {
     if (!isLocalPath(path)) {
       throw const FileSystemException(
         'Card sources require a local video file',
       );
     }
-    final String absolutePath = File(path).absolute.path;
+    final String absolutePath = File(
+      videoMemberPresencePath(path),
+    ).absolute.path;
     final FileStat stat = await File(absolutePath).stat();
     if (stat.type != FileSystemEntityType.file) {
       throw FileSystemException('Card source video is missing', path);

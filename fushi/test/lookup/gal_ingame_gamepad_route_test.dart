@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression, TryStatement;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
@@ -8,6 +9,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 import '../helpers/source_guard.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 手柄重设计 P5：游戏内查词卡片的独占手柄路由（行为 + 三层接线源码守卫）。
 void main() {
@@ -147,44 +150,34 @@ void main() {
       ).readAsStringSync();
       // 只查符号存在不够（改名/删执行都可能漏）：切出 DispatchGamepadAction 函数
       // 体，白名单数组与「未命中即 return」的执行判据必须都在其中。
-      final int fnIdx = glw.indexOf(
-        'void GlobalLookupWindow::DispatchGamepadAction',
+      final String dispatch = methodBody(
+        glw,
+        'void GlobalLookupWindow::DispatchGamepadAction(',
       );
-      expect(
-        fnIdx,
-        greaterThanOrEqualTo(0),
-        reason: 'DispatchGamepadAction 实现缺席',
+      final int execute = dispatch.indexOf('webview_->ExecuteScript');
+      final int allowed = dispatch.indexOf('kAllowedActions');
+      final int reject = dispatch.indexOf(
+        RegExp(r'if \(!allowed\) \{\s*return;\s*\}'),
       );
-      // 终点锚用真实调用 `webview_->ExecuteScript`（裸 'ExecuteScript' 会被
-      // 函数体注释里的同词提前截断）。
-      final int endIdx = glw.indexOf('webview_->ExecuteScript', fnIdx);
+      expect(allowed, isNonNegative);
+      expect(reject, greaterThan(allowed), reason: '白名单未命中即 return');
+      expect(execute, greaterThan(reject), reason: '动作名必须走白名单再拼 ExecuteScript');
       expect(
-        endIdx,
-        greaterThan(fnIdx),
-        reason: 'DispatchGamepadAction 里没有真实的 ExecuteScript 调用',
-      );
-      final String fnSlice = glw.substring(fnIdx, endIdx);
-      expect(
-        fnSlice.contains('kAllowedActions'),
+        dispatch.contains('window.__globalLookupHost.gamepadAction('),
         isTrue,
-        reason: '动作名必须走白名单再拼 ExecuteScript',
       );
-      expect(
-        RegExp(r'if \(!allowed\) \{\s*return;\s*\}').hasMatch(fnSlice),
-        isTrue,
-        reason: '白名单必须真的拦截（未命中即 return），不能只是摆着的数组',
-      );
-      expect(glw.contains('window.__globalLookupHost.gamepadAction('), isTrue);
     });
 
     test('gal 控制器：独占谓词必须带前台门，route 作废必须无条件', () {
-      final String code = maskComments(
-        File(
-          'lib/src/lookup/gal_ingame_lookup_controller.dart',
-        ).readAsStringSync(),
+      final DartSource controller = DartSource.file(
+        'lib/src/lookup/gal_ingame_lookup_controller.dart',
       );
-      expect(code.contains('GalIngameLookupGamepadRoute.set('), isTrue);
-      expect(code.contains("_dispatchGamepadAction('mine')"), isTrue);
+      final Expression hook = callsNamed(
+        controller.body('start'),
+        'GalIngameLookupGamepadRoute',
+      ).single;
+      expect(hook.toSource(), startsWith('GalIngameLookupGamepadRoute.set('));
+      expect(countExpressions(hook, "_dispatchGamepadAction('mine')"), 1);
 
       // 独占的**前提**是「游戏在前台、app 在后台，手柄输入属于游戏那一侧」。少了
       // 前台门，用户在游戏里查了词、不 dismiss 直接 Alt-Tab 回 Fushi，卡片仍活着
@@ -194,33 +187,30 @@ void main() {
       // GalIngameLookupGamepadRoute.current 的可见性过滤兜住，而按字面去守
       // `set(null);` 会匹配到 @visibleForTesting 的 stopForTesting —— 守卫看着绿，
       // 一天都没守住东西。
-      final int hookIdx = code.indexOf('GalIngameLookupGamepadRoute.set(');
-      final String predicate = code.substring(
-        hookIdx,
-        code.indexOf('));', hookIdx),
-      );
+      final Expression predicate = namedArgumentIn(hook, 'hasVisiblePopup');
       expect(
-        predicate.contains(
-          'DesktopForegroundGuard.isForegroundOwnedByCurrentProcess()',
+        countExpressions(
+          predicate,
+          '!DesktopForegroundGuard.isForegroundOwnedByCurrentProcess()',
         ),
-        isTrue,
+        1,
         reason: '独占谓词缺前台门 = Alt-Tab 回 app 后手柄全哑，B 也退不出去',
       );
 
       // hide() 是尽力而为的视觉收尾（WebView2 崩溃 / 窗口已销毁会抛）；作废 route 是
       // 账本，必须无条件发生。写在 await 之后就会被跳过，_activeRoute 残留非空 ⇒
       // 本会话剩余时间手柄被全吞。
-      final int hideIdx = code.indexOf(
-        'Future<void> _hideThenInvalidateRoute(',
-      );
-      expect(hideIdx, greaterThan(0));
-      final String lineBreakBrace = '${String.fromCharCode(10)}  }';
-      final String hideBodyText = code.substring(
-        hideIdx,
-        code.indexOf(lineBreakBrace, hideIdx),
-      );
+      final TryStatement hide =
+          nodesOf<TryStatement>(
+            controller.body('_hideThenInvalidateRoute'),
+          ).singleWhere(
+            (TryStatement node) => callsNamed(node.body, 'hide').isNotEmpty,
+          );
       expect(
-        hideBodyText.contains('} finally {'),
+        hasStatement(
+          hide.finallyBlock!,
+          'GlobalLookupChannel.invalidateRoute(route);',
+        ),
         isTrue,
         reason: 'hide() 抛出时 route 作废被跳过 = 手柄本会话全吞',
       );
@@ -230,15 +220,11 @@ void main() {
       final String js = maskJsComments(
         File('assets/popup/global_lookup_host.js').readAsStringSync(),
       );
-      final int idx = js.indexOf('function gamepadAction(');
-      expect(idx, greaterThan(0));
-      final String jsBody = js.substring(
-        idx,
-        js.indexOf('${String.fromCharCode(10)}  }', idx),
+      final String jsBody = methodBody(
+        js,
+        'function gamepadAction(',
+        lexicon: SourceLexicon.js,
       );
-      // 卡片 blit 进游戏 Layer，requestGalFrameDirty 是唯一重采触发；滚动不是 DOM
-      // mutation，observeGalFrameDirty 的 MutationObserver 看不见它。缺这一句 =
-      // 右摇杆滚卡片在游戏里 100% 无变化（handleGlobalWheel 同理，它补了）。
       expect(
         jsBody.contains('requestGalFrameDirty('),
         isTrue,

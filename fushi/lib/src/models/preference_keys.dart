@@ -14,6 +14,9 @@
 /// 明文导出**（红线与 MediaSources.configJson / FushiPairedPeers.token 同源）。
 library;
 
+export 'package:fushi_engine/media/music/music_library_scanner.dart'
+    show kMusicScanParserRevisionPrefKeyPrefix;
+
 /// 「后台自动更新扩展」开关（bool，默认 false；漫画 / 视频 / 小说扩展共用，
 /// 持久化名冻结）。
 const String kMihonExtensionAutoUpdatePref = 'mihon_extension_auto_update';
@@ -99,13 +102,6 @@ const String kMiningTtsFallbackVoiceProfilePrefKeyPrefix =
 /// 本机最后写下 / 采纳的复习翻日时刻修改记录 ID（String）：后缀 = profile uid。同步拉入后生效记录还是它就不改本机
 /// 统计日界（`AppModel.adoptSyncedDayRollover`）。设备本地，同上。
 const String kSrsDayRolloverSeenPrefKeyPrefix = 'srs_day_rollover_seen::';
-
-/// 音乐来源上次**全量解析**时 Rust 扫描的解析修订号（int，`musicScanParserRevision`）：后缀 = 来源 id。
-/// 与当前修订号不一致时扫描器不传已知文件清单、整源重新解析，让解析改动（如 BUG-4493 合写署名拆分）
-/// 落到已入库的曲目上，扫完才记下新值。是这台设备曲库（`music_tracks` 等设备本地表）的扫描状态：
-/// 设备本地（偏好键登记表的设备本地键族），不进 Profile 快照 / 备份 / 设置同步。
-const String kMusicScanParserRevisionPrefKeyPrefix =
-    'music_scan_parser_revision::';
 
 /// 在线源条目同步的本机账本（JSON：`<种类>:<身份>` → 本机见过的最大 addedAt，拍板台
 /// mY5VWg1nD-，`online_library_items.dart`）：区分「对端新加的」与「本机删掉的」。描述的是
@@ -281,6 +277,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'dictionary_update_interval',
   // 发现页「全部源」聚合排除的内置源 id（逗号分隔，默认空）。String，读写见
   // PreferencesRepository。用户 BT 站展开的发现源各自带 enabled，不进这里。
+  // 冻结：旧「内置发现源」停用清单。内置源已全部移除，不再读写。
   'discovery_disabled_sources',
   // bool（默认 true）：发现页隐藏疑似漫画（`DiscoveryContentHint.manga`）的
   // 条目；undecided 保留。读写见 PreferencesRepository。
@@ -769,7 +766,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'popup_max_width',
   // bool：额外制卡按钮的提示写出牌组等详情（拍板台 pr5389b）。默认 true。
   'popup_mining_scheme_details',
-  // bool：查词弹窗 / 查词页底部的跳转按钮排（反馈 MDu3nqGVHc）。默认 true。
+  // bool：查词弹窗 / 查词页右侧的跳转按钮排（反馈 MDu3nqGVHc）。默认 true。
   'popup_nav_buttons',
   // double（默认 1.0，0.5–2.0）：查词弹窗独立缩放，乘在 app_ui_scale 之上（反馈
   // 2jGkpD-iD6，见 lookup/popup_ui_scale.dart）。阅读偏好，随 Profile 快照走。
@@ -903,6 +900,10 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 false）：复习页底部评分栏只留「重来 / 良好」两个按钮（对齐 AnkiDroid
   // 的 hideHardAndEasy）；键盘 2/4 仍可评「困难 / 简单」。非凭据、跨设备。
   'srs_review_hide_hard_easy',
+  // bool（默认 false）：复习页答案面不显示评分按钮，只用手势评分。实际藏不藏由
+  // srsReviewRatingBarHideableProvider 现算（手势够评「重来 / 良好」才藏），不回写这里。
+  // 非凭据、跨设备。
+  'srs_review_hide_rating_bar',
   // String（SrsReviewImageSize.wire：'original' | 'fit_width' | 'large'，默认
   // 'original'）：复习卡面图片大小（牌组 CSS 限得太小 / 原图像素小时放大）。非凭据、跨设备。
   'srs_review_image_size',
@@ -957,6 +958,8 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'sync_content_enabled',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'sync_dictionary_enabled',
+  // bool（缺行时继承 sync_stats_enabled，BUG-2421）：云备份通道「同步收藏夹」（收藏词 + 收藏句）。
+  'sync_favorites_enabled',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'sync_interconnect_backend_migrated',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
@@ -1109,8 +1112,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
   'video_remote_control_layout',
   // 旧「内置视频资源索引器」停用清单（逗号分隔）。内置 BT 站已整体移除（用户
-  // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再写；只有一次性升级迁移
-  // （引擎 bt_site_legacy_migration.dart）读它决定迁出站点的启停。留在这里也为键名
+  // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再读写；留在这里只为键名
   // 不被别的功能复用。
   'video_resource_disabled_sources',
   'video_respect_ass_style',

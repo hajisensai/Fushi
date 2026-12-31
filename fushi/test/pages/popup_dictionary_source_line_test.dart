@@ -8,11 +8,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/popup_main.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -215,6 +222,7 @@ Widget _buildApp({
   ValueChanged<String>? onHeadword,
   bool sourceTextCollapsed = false,
   bool embedded = false,
+  VoidCallback? onClosed,
 }) {
   return ProviderScope(
     overrides: [
@@ -233,7 +241,7 @@ Widget _buildApp({
           sourceBlockOffset: sourceBlockOffset,
           sourceTextCollapsed: sourceTextCollapsed,
           embedded: embedded,
-          closeInApp: () {},
+          closeInApp: onClosed ?? () {},
           onHeadword: onHeadword,
         ),
       ),
@@ -256,6 +264,7 @@ Widget _buildHostedApp({
   required AppModel appModel,
   required BaseAnkiRepository repo,
   required ValueNotifier<_Push> push,
+  VoidCallback? onClosed,
 }) {
   return ProviderScope(
     overrides: [
@@ -274,7 +283,7 @@ Widget _buildHostedApp({
                 searchTerm: value.text,
                 searchGeneration: value.generation,
                 sourceCharIndex: value.charIndex,
-                closeInApp: () {},
+                closeInApp: onClosed ?? () {},
               ),
         ),
       ),
@@ -321,6 +330,85 @@ void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+
+  // 反馈 Pj1CjbIZel 同类：外部查词窗声明听「查词」那一行，却没有任何制卡出口接过来。
+  testWidgets('after-mining setting of the lookup row closes the window', (
+    tester,
+  ) async {
+    Future<int> closesWith(
+      AfterMiningPopupAction action, {
+      bool embedded = false,
+    }) async {
+      await tester.runAsync(
+        () => ReaderFushiSource.instance.setAfterMiningPopupAction(
+          ModuleId.lookup,
+          action,
+        ),
+      );
+      final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      int closed = 0;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _buildApp(
+          appModel: appModel,
+          repo: _RecordingAnkiRepo(),
+          text: '猫がいる',
+          charIndex: 0,
+          embedded: embedded,
+          onClosed: () => closed++,
+        ),
+      );
+      await _settle(tester);
+      _baseLayer(tester).mineSettlement!.begin().settleAccepted();
+      await _settle(tester);
+      return closed;
+    }
+
+    expect(await closesWith(AfterMiningPopupAction.keepOpen), 0);
+    expect(await closesWith(AfterMiningPopupAction.close), 1);
+    // 伴屏里嵌着的是常驻面板，不是弹窗。
+    expect(await closesWith(AfterMiningPopupAction.close, embedded: true), 0);
+  });
+
+  // BUG-6937：常驻引擎的热槽在两次查词之间是同一层，只有查词代次会变。
+  testWidgets('a card landing after the next lookup leaves the window open', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => ReaderFushiSource.instance.setAfterMiningPopupAction(
+        ModuleId.lookup,
+        AfterMiningPopupAction.close,
+      ),
+    );
+    final _SourceLineAppModel appModel = _SourceLineAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    final ValueNotifier<_Push> push = ValueNotifier<_Push>(
+      const _Push('猫がいる', 0, 1),
+    );
+    addTearDown(push.dispose);
+    int closed = 0;
+    await tester.pumpWidget(
+      _buildHostedApp(
+        appModel: appModel,
+        repo: _RecordingAnkiRepo(),
+        push: push,
+        onClosed: () => closed++,
+      ),
+    );
+    await _settle(tester);
+    final PendingMine first = _baseLayer(tester).mineSettlement!.begin();
+
+    push.value = const _Push('犬がいる', 0, 2);
+    await _settle(tester);
+    first.settleAccepted();
+    await _settle(tester);
+    expect(closed, 0, reason: 'the window now shows a later lookup');
+
+    _baseLayer(tester).mineSettlement!.begin().settleAccepted();
+    await _settle(tester);
+    expect(closed, 1);
+  });
 
   testWidgets(
     'embedded dictionary bounds the source like the external popup and keeps '
@@ -458,6 +546,126 @@ void main() {
             .text,
         text,
       );
+    },
+  );
+
+  testWidgets(
+    'fypA6aWBRE: toggling source text resizes the definition WebView once '
+    'with no per-frame intermediate heights and keeps steady-state height '
+    'equal to the visible area',
+    (WidgetTester tester) async {
+      // 上报手机视口（384×853）：展开长句后源文本占 1/3 高，下方 WebView 与跳转条
+      // 跨过矮视口阈值。此前源文本区包 FushiAnimatedSize，每帧改下方 Expanded 的
+      // BoxConstraints，Android :popup 的 TLHC WebView 连吃十余次 setSize 停顿跳变。
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(384, 853);
+      addTearDown(tester.view.reset);
+
+      const String longSentence =
+          '「グラクロ」対人戦で念願の最高クラスに到達したので、自分に戦い方を教えてくれた'
+          '“師匠”に勝負を挑む無謀な挑戦記';
+      final int tapIndex = longSentence.indexOf('師匠');
+      final _SourceLineAppModel appModel = _SourceLineAppModel()
+        ..wordHits[longSentence.substring(tapIndex)] = '師匠';
+      await ensureMemoryPrefs(appModel, tester: tester);
+      await tester.pumpWidget(
+        _buildApp(
+          appModel: appModel,
+          repo: _RecordingAnkiRepo(),
+          text: longSentence,
+          charIndex: tapIndex,
+          sourceTextCollapsed: true,
+        ),
+      );
+      await _settle(tester);
+
+      final Finder webViewFinder = find.byType(DictionaryPopupWebView).first;
+      final Finder layerFinder = find.byType(DictionaryPopupLayer).first;
+      expect(webViewFinder, findsOneWidget);
+      final State webViewStateBefore = tester.state(webViewFinder);
+      final double collapsedHeight = tester.getSize(webViewFinder).height;
+      expect(collapsedHeight, greaterThan(0));
+      expect(
+        collapsedHeight,
+        moreOrLessEquals(tester.getSize(layerFinder).height, epsilon: 0.5),
+        reason: '稳态（收起）下 WebView 布局高度必须等于可见层高度，不能靠裁剪藏掉底边。',
+      );
+
+      // 点击展开：逐帧泵 400ms（覆盖原 FushiMotion.short 动画窗口），记录每一帧高度。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup_source_toggle')),
+      );
+      final List<double> expandFrames = <double>[];
+      await tester.pump();
+      expandFrames.add(tester.getSize(webViewFinder).height);
+      for (int i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expandFrames.add(tester.getSize(webViewFinder).height);
+      }
+      final Set<double> distinctExpandHeights = expandFrames
+          .map((double h) => (h * 10).round() / 10)
+          .toSet();
+      expect(
+        distinctExpandHeights,
+        hasLength(1),
+        reason: '展开源文本期间 WebView 只能一次切到终态高度，不得逐帧变化: $expandFrames',
+      );
+      final double expandedHeight = distinctExpandHeights.single;
+      expect(
+        expandedHeight,
+        lessThan(collapsedHeight),
+        reason: '展开源文本后 WebView 应让出源文本区高度',
+      );
+      expect(
+        expandedHeight,
+        moreOrLessEquals(tester.getSize(layerFinder).height, epsilon: 0.5),
+        reason: '稳态（展开）下 WebView 布局高度必须等于真实可见高度，否则末尾滚不到。',
+      );
+      expect(
+        tester.getRect(layerFinder).top,
+        greaterThanOrEqualTo(
+          tester
+              .getRect(
+                find.byKey(const ValueKey<String>('popup_source_scroll')),
+              )
+              .bottom,
+        ),
+      );
+      expect(
+        tester.state(webViewFinder),
+        same(webViewStateBefore),
+        reason: '展开源文本不得拆建下方 WebView State',
+      );
+
+      // 点击收起：同样验证最多 1 次高度变化，且回到收起稳态高度。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup_source_toggle')),
+      );
+      final List<double> collapseFrames = <double>[];
+      await tester.pump();
+      collapseFrames.add(tester.getSize(webViewFinder).height);
+      for (int i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        collapseFrames.add(tester.getSize(webViewFinder).height);
+      }
+      final Set<double> distinctCollapseHeights = collapseFrames
+          .map((double h) => (h * 10).round() / 10)
+          .toSet();
+      expect(
+        distinctCollapseHeights,
+        hasLength(1),
+        reason: '收起源文本期间 WebView 只能一次切回终态高度，不得逐帧变化: $collapseFrames',
+      );
+      expect(
+        distinctCollapseHeights.single,
+        moreOrLessEquals(collapsedHeight, epsilon: 0.5),
+      );
+      expect(
+        tester.state(webViewFinder),
+        same(webViewStateBefore),
+        reason: '收起源文本不得拆建下方 WebView State',
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -1026,6 +1234,30 @@ void main() {
       );
     },
   );
+
+  testWidgets('PopupDictApp hands its shortcut registry to the whole window', (
+    WidgetTester tester,
+  ) async {
+    // 查词窗不经 app 根的 wrapWithGlobalNavigation；「弹窗设置」面板外的按键从
+    // ShortcutBindingScope 取绑定，缺了就在按下的那一刻抛。
+    final _SourceLineAppModel appModel = _SourceLineAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appProvider.overrideWith((ref) => appModel),
+          ...popupMiningTargetTestOverrides(),
+        ],
+        child: const PopupDictApp(),
+      ),
+    );
+    await _settle(tester);
+    final NavigatorState navigator = tester.state(find.byType(Navigator).first);
+    expect(
+      ShortcutBindingScope.of(navigator.context),
+      same(appModel.shortcutRegistry),
+    );
+  });
 
   testWidgets(
     'BUG-2899: PopupDictApp hands the whole line from the native channel to '

@@ -91,7 +91,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '端口': 'Port',
   '默认': 'Default',
   '提供': 'Serve',
-  '开关': 'Enabled',
   '关闭': 'Off',
   '完成': 'Done',
   '等待': 'Waiting',
@@ -155,7 +154,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '{0} 分钟内有效，只能用一次。在 Fushi 的互联设置里点「粘贴配对链接」使用。':
       'Valid for {0} minutes, single use. In the interconnect settings of Fushi, tap "Paste pairing link".',
   '浏览器不让复制，请手动选中':
-      'The browser blocked copying; select the link and copy it manually',
+      'The browser blocked copying; select the text and copy it manually',
   '已复制': 'Copied',
   '互联服务没在运行': 'The interconnect service is not running',
   '没有能放进链接的地址：配对链接只收 HTTPS 地址或 P2P 隧道。请开启 TLS、在「设置 › 远程访问」填写 HTTPS 公网地址，或开启 P2P 隧道':
@@ -175,6 +174,74 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '标为「我的设备」？它将能跟随本机的 Fushi 排行榜账户自动登录（代绑出去的设备钥匙在账户里是满权限）。只标你自己的设备。':
       'Mark as "my device"? It will be able to sign in with this server\'s Fushi leaderboard account (a linked device key has full rights on the account). Only mark your own devices.',
   '已标为我的设备': 'Marked as my device',
+
+  // ── 连接浏览器扩展 ──
+  '连接浏览器扩展': 'Connect browser extension',
+  '浏览器里的 Fushi 扩展可以直接连这台服务端查词、制卡。每个浏览器单独签一枚 token，不用了只吊销那一枚；它只能用扩展的功能，进不了你的库、同步数据和设置。':
+      'The Fushi browser extension can connect straight to this server to look up words and save cards. Issue a separate token for each browser, so you can revoke just that one later. A token only works for the extension\'s own features; it gives no access to your library, sync data or settings.',
+  '还没装扩展的话：电脑上有 Fushi，就在它的「浏览器扩展」页按引导安装；没有的话，下载 Fushi 源码，在 Chrome / Edge 的扩展管理页打开「开发者模式」，点「加载已解压的扩展程序」，选源码里的 tools/browser-extension 文件夹（这样装的扩展要自己更新）。':
+      'No extension yet? If you have Fushi on your computer, install it from its Browser extension page. Without the app, download the Fushi source, turn on "Developer mode" on the extensions page of Chrome or Edge, click "Load unpacked" and pick the tools/browser-extension folder (a copy installed this way has to be updated by hand).',
+  '这个浏览器的名字（可空）': 'Name for this browser (optional)',
+  '客厅电脑的 Chrome': 'Chrome on the living room PC',
+  '签发 token': 'Issue token',
+  '在扩展的设置页打开「高级 › 连接与诊断 › 高级连接设置」：地址整条填进「主机或地址」，token 填进「Token（API 密钥）」，端口留空，再点「保存并检测」。':
+      'In the extension\'s settings, open "Advanced › Connection and diagnostics › Advanced connection settings". Paste the whole address into "Host or address" and the token into "Token (API key)", leave the port empty, then press "Save and check".',
+  '注意': 'Note',
+  '互联服务没在运行，扩展现在连不上。':
+      'The interconnect service is not running, so the extension cannot connect right now.',
+  '服务端地址': 'Server address',
+  '复制地址 {0}': 'Copy address {0}',
+  '任选一条这个浏览器打得开的。': 'Use any one that this browser can open.',
+  '扩展现在连不上这台服务端：它用的是自签证书，而浏览器扩展只接受浏览器信任的证书，在标签页里点过证书警告也不行。':
+      'The extension cannot connect to this server yet: the server uses a self-signed certificate, and browser extensions only accept certificates the browser trusts. Accepting the warning in a tab does not help.',
+  '先用这个浏览器的无痕窗口打开上面的 https 地址：出现证书警告，或地址栏显示「不安全」，就说明证书不受信任，扩展用不了它。在普通窗口里看也行，但以前点过「继续前往」的警告不会再出现，要看地址栏。':
+      'First open the https address above in a private window of this browser. If you see a certificate warning, or the address bar says "Not secure", the certificate is not trusted and the extension cannot use that address. A normal window works too, but a warning you accepted before does not come back, so look at the address bar.',
+  '两种办法：① 在反向代理或 Tailscale Serve 上挂受信任的证书，再把它的 https 地址（不带路径）填进「设置 › 远程访问」的公网地址；② 只在可信的家庭网络里用时，到「设置」关掉 TLS 并重启服务端。关掉后所有设备都走明文，已配对设备可能要重新填地址；这个 WebUI 也从 https:// 变成 http://，重启后要按新地址打开、重新登录。':
+      'Two ways to fix this: (1) put a trusted certificate in front of the server with a reverse proxy or Tailscale Serve, then add its https address (without a path) under Settings › Remote access › Public addresses; (2) if you only use it on a trusted home network, turn TLS off in Settings and restart the server. With TLS off every device talks to the server unencrypted, and paired devices may need the address entered again. This WebUI also moves from https:// to http://, so after the restart open the new address and sign in again.',
+  '打开设置': 'Open settings',
+  '互联服务只监听本机，只有服务端那台机器上的浏览器连得上。要从别的电脑连，请到「设置」改绑定地址并重启服务端。':
+      'The interconnect service only listens on this machine, so only a browser on the server itself can connect. To connect from another computer, change the bind address in Settings and restart the server.',
+  '你是用本机地址打开这个页面的：别的电脑要把地址里的 {0} 换成服务端的局域网 IP 或主机名。':
+      'You opened this page through a local address. On another computer, replace {0} in the address with the server\'s LAN IP or host name.',
+  '服务端在容器里：如果改过端口映射的宿主机一侧（FUSHI_SYNC_PORT），请把地址里的端口换成它。':
+      'The server runs in a container. If you changed the host side of the port mapping (FUSHI_SYNC_PORT), use that port in the address.',
+  'http 地址不加密，token 和查的词在网络上看得见：只在可信的家庭网络里用。':
+      'An http address is not encrypted: the token and the words you look up are visible on the network. Only use it on a trusted home network.',
+  '扩展用不了公网地址 {0}：{1}。': 'The extension cannot use the public address {0}: {1}.',
+  '扩展只认不带路径的地址': 'it needs an address without a path',
+  '服务端开着 TLS，不接受 http 连接':
+      'TLS is on, so the server does not accept http connections',
+  '用 IP 的 https 地址拿到的是服务端自己的自签证书，浏览器不信任':
+      'an https address with an IP gets the server\'s own self-signed certificate, which the browser does not trust',
+  '不是 http / https 地址': 'it is not an http or https address',
+  '读不到浏览器扩展的连接信息：{0}':
+      'Could not load the browser extension connection details: {0}',
+  '没起名字的浏览器': 'Unnamed browser',
+  '打开 Anki 页': 'Open the Anki page',
+  '打开复习页': 'Open the Review page',
+  '带截图、动图或句子音频的卡服务端还做不了，扩展会报失败；这类卡请连接电脑上的 Fushi。':
+      'The server cannot make cards with screenshots, animations or sentence audio yet, so the extension reports a failure for those. Connect to Fushi on your computer for such cards.',
+  '用扩展制的卡写进这台服务端的 Anki 牌组集合，再随「Anki」页的账号同步到你的桌面 Anki。':
+      'Cards saved from the extension go into this server\'s Anki collection and reach your desktop Anki through the account on the Anki page.',
+  '用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。':
+      'Cards saved from the extension go into Fushi review on this server. To send them to desktop Anki instead, sign in to a sync account and choose a deck on the Anki page, and do not set Review › Where saved cards go to Fushi review.',
+  '扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号，或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。':
+      'The extension can look up words, but saving cards fails for now: cards go to Anki on this server, and it is not signed in to a sync account yet, or the deck, note type and fields are not chosen. To use Fushi review instead, tick a profile on the Review page and set Where saved cards go to Fushi review.',
+  'Fushi 复习的数据正在升级或升级没成功，处理好之前用扩展制不了卡，请到「复习」页查看。':
+      'Fushi review data is being upgraded, or the upgrade did not finish. The extension cannot save cards until that is sorted out; see the Review page.',
+  '扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。':
+      'The extension can look up words, but saved cards have nowhere to go yet. Sign in to a sync account on the Anki page and choose the deck, note type and fields, or tick a profile to serve on the Review page.',
+  '签发于 {0}': 'Issued {0}',
+  '吊销 {0}（签发于 {1}）': 'Revoke {0} (issued {1})',
+  '还没有给浏览器扩展签发 token': 'No browser extension tokens yet',
+  '吊销「{0}」（签发于 {1}）的 token？用它的浏览器会立刻连不上，要重新签一枚。':
+      'Revoke the token for "{0}" (issued {1})? The browser using it is disconnected at once and will need a new token.',
+  '「{0}」的 token': 'Token for "{0}"',
+  '复制 token': 'Copy token',
+  '只显示这一次。没来得及复制就吊销它，再签一枚。':
+      'Shown only once. If you lose it, revoke it and issue another.',
+  '我已保存': 'I have saved it',
+
   '配置文件寄存': 'Profile storage',
   '已配对设备在「互联 → 上传配置 / 下载配置」里把配置方案（Profile）推到本机寄存，另一台设备再拉走。本机只寄存、不应用；设备拉取时交出标「分发中」的那一份（缺省为最近收到的）。凭据已由发送端剔除。仅 TLS 下可用。':
       'Paired devices push a settings profile here from "Interconnect → Upload settings / Download settings", and another device pulls it. This server only stores profiles and never applies them; a pull gets the one marked "Shared" (by default the most recent). The sender strips credentials. TLS only.',
@@ -200,6 +267,13 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '存在': 'Found',
   '目录不存在': 'Folder missing',
   '移除并清理': 'Remove and clean up',
+  '移除过的条目：{0} 条': 'Removed items: {0}',
+  '文件还在库根里，扫描不会再把它们加回来':
+      'The files are still in a library root; scans no longer add them back',
+  '恢复…': 'Restore…',
+  '把这些条目恢复到库里？下次扫描时重新入库，阅读进度从头开始。':
+      'Restore these items to the library? The next scan imports them again, with reading progress starting over.',
+  '已恢复 {0} 条，扫描后重新入库': 'Restored {0}; run a scan to import them again',
   '还没有扫描根': 'No library roots yet',
   '从配置移除该库根？（不删文件、不删已入库条目）':
       'Remove this library root from the config? (Files and imported items are kept.)',
@@ -359,6 +433,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   'Anki 落地': 'Anki delivery',
   '打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。':
       'When on, cards waiting on other devices (phones without Anki, etc.) arrive over interconnect, and this server writes them into Anki, then syncs to AnkiWeb or your own Anki sync server. Needs the bundled fushi-anki-sync.',
+  '想让卡片进你电脑上的桌面 Anki，走的就是这一页：在下面登录桌面 Anki 用的同一个同步账号，桌面 Anki 同步后就能看到。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。':
+      'This page is how cards reach the desktop Anki on your computer: sign in below with the sync account your desktop Anki uses, and the cards appear there after it syncs. The AnkiConnect-compatible interface on the Review page only adds cards to Fushi review on this server and does not go through Anki.',
   '接收其他设备的卡片': 'Receive cards from other devices',
   '立即落地': 'Deliver now',
   '重试失败的卡': 'Retry failed cards',
@@ -417,8 +493,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
 
   // ── 复习 ──
   'Fushi 复习': 'Fushi review',
-  '本机替已配对设备保管 Fushi 复习的收藏：手机可以远程复习、制卡落到这里，Yomitan 可经下面的 AnkiConnect 往这里加卡。勾选要提供的配置文件（每门语言一份）；不勾选任何一份 = 关闭。同步位置开了端到端加密的配置文件暂不支持。':
-      'This server keeps the Fushi review collection for paired devices: phones can review remotely and save cards here, and Yomitan can add cards through the AnkiConnect interface below. Tick the profiles to serve (one per language); none ticked = off. Profiles whose sync location uses end-to-end encryption are not supported yet.',
+  '本机替已配对设备保管 Fushi 复习的收藏：手机可以远程复习、制卡落到这里，Yomitan 等工具可经下面的 AnkiConnect 兼容接口把卡加进这里。勾选要提供的配置文件（每门语言一份）；不勾选任何一份 = 关闭。同步位置开了端到端加密的配置文件暂不支持。':
+      'This server keeps the Fushi review collection for paired devices: phones can review remotely and save cards here, and tools such as Yomitan can add cards here through the AnkiConnect-compatible interface below. Tick the profiles to serve (one per language); none ticked = off. Profiles whose sync location uses end-to-end encryption are not supported yet.',
   '制卡落点': 'Where saved cards go',
   'RWKV 模型': 'RWKV model',
   '算法是 RWKV 的牌组用哪个模型排程（整台设备一个设置，各份配置文件共用）。换了当场生效：需要时先下载新权重，没有这一档的快照时按全部复习历史重放一次，期间这些牌组不出复习卡。':
@@ -433,6 +509,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   'RWKV 就绪': 'RWKV ready',
   'RWKV 出错': 'RWKV error',
   'AnkiConnect 兼容接口': 'AnkiConnect-compatible interface',
+  '让 Yomitan 这类支持 AnkiConnect 的工具把卡加进这台服务端的 Fushi 复习。它不会把卡发到你电脑上的桌面 Anki：要进桌面 Anki，请在「Anki」页登录 AnkiWeb 或自建同步服务器。Fushi 浏览器扩展也不走这里，请到「配对 › 连接浏览器扩展」。':
+      'Lets tools that speak AnkiConnect, such as Yomitan, add cards to Fushi review on this server. It does not send cards to the desktop Anki on your computer: for that, sign in to AnkiWeb or your own sync server on the Anki page. The Fushi browser extension does not use this either; set it up under Pairing › Connect browser extension.',
+  '允许其他工具往 Fushi 复习加卡': 'Let other tools add cards to Fushi review',
   '默认关闭。只监听本机时可以不设 key；监听局域网地址必须设 key。每份配置文件可以有自己的 key（Yomitan 里一门语言一个 key），共用 key 落到默认那份。':
       'Off by default. A key is optional when listening on this machine only, and required on a LAN address. Each profile can have its own key (one key per language in Yomitan); the shared key goes to the default profile.',
   '打开中': 'Opening',
@@ -741,6 +820,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '繁体中文 (zh-Hant)': 'Traditional Chinese (zh-Hant)',
   '韩语 (ko)': 'Korean (ko)',
   '英语 (en)': 'English (en)',
+  '印地语 (hi)': 'Hindi (hi)',
   '自动（包内声明：{0}）': 'Auto (package declares {0})',
   '自动（包内未声明）': 'Auto (package declares none)',
   '词典语言': 'Dictionary language',

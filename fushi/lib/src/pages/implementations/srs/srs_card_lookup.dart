@@ -44,6 +44,8 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
     show AdvancedMiningSentenceSection;
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
+    show SurfaceShortcutHit, resolveDictionaryPopupInputToken;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
@@ -52,6 +54,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart'
     show ReaderSelectionScripts;
+import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart' show ShortcutSurface;
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -131,8 +135,9 @@ abstract interface class SrsCardLookupSurface {
 /// 照常走纯文本制卡。
 abstract interface class SrsCardLookupMediaSource {
   /// 本次制卡的沉浸素材。[fields] 已补过例句兜底；[documentTitle] / [sourceUrl] 是宿主的卡片
-  /// 来源（无痕标签页为 null）。返回 null = 此刻没有媒体可带（普通网页、DRM 画面、页面没回
-  /// 应），宿主改走纯文本制卡。
+  /// 来源（无痕标签页为 null）。返回 null = 此刻没有素材可带（普通网页、页面没回应），宿主改走
+  /// 纯文本制卡；返回的载荷不带媒体（[ImmersionMinePayload.isImmersion] 为 false：视频字幕行
+  /// 但画面受保护）时也走纯文本，并按 [ImmersionMinePayload.fromVideoCue] 标明这句本来有原声。
   Future<ImmersionMinePayload?> miningMediaPayload(
     Map<String, String> fields, {
     required String? documentTitle,
@@ -335,6 +340,8 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
     required this.child,
     this.onClosed,
     this.cardSource,
+    this.inputSurface = ShortcutSurface.appRoot,
+    this.forwardedActions = const <ShortcutAction>{ShortcutAction.globalBack},
   });
 
   final SrsCardLookupController controller;
@@ -350,6 +357,14 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
   /// 弹窗里制卡时的卡片来源，制卡那一刻现取（标签页可能已导航）。返回 null = 不带来源
   /// （如无痕标签页）。不传（复习卡面）时制卡与以前完全一样。
   final SrsCardLookupCardSource? Function()? cardSource;
+
+  /// 查词弹窗持焦或鼠标侧键落在弹窗 / barrier 上时的解析界面。
+  /// 复习页传 [ShortcutSurface.srsReview]，其余调用方默认 [ShortcutSurface.appRoot]
+  /// （含弹窗覆盖层与 universal `globalBack`）。
+  final ShortcutSurface? inputSurface;
+
+  /// 弹窗持焦 / 弹窗表面鼠标键需要交回宿主逐层关闭的动作集合。
+  final Set<ShortcutAction> forwardedActions;
 
   @override
   ConsumerState<SrsCardLookupHost> createState() => _SrsCardLookupHostState();
@@ -393,6 +408,28 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   String get lookupDiagHost => 'srs';
 
   @override
+  ShortcutSurface? get dictionaryPopupInputSurface => widget.inputSurface;
+
+  @override
+  Set<ShortcutAction> get dictionaryPopupForwardedActions =>
+      widget.forwardedActions;
+
+  @override
+  bool onDictionaryPopupInputToken(String token) {
+    final ShortcutSurface? surface = dictionaryPopupInputSurface;
+    if (surface == null) return false;
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
+      registry: _appModel.shortcutRegistry,
+      token: token,
+      surface: surface,
+    );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (!dictionaryPopupForwardedActions.contains(hit.action)) return false;
+    return _closeTop();
+  }
+
+  @override
   Future<DictionarySearchResult> searchPopupDictionary({
     required String term,
     required int maximumTerms,
@@ -431,7 +468,12 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
         sourceUrl: miningSourceUrl,
       );
       if (payload != null) {
-        return mineEntryWithImmersionPayload(withSentence, payload);
+        return payload.isImmersion
+            ? mineEntryWithImmersionPayload(withSentence, payload)
+            : mineTextEntry(
+                withSentence,
+                originalSentenceAudioMissed: payload.fromVideoCue,
+              );
       }
     }
     return super.onMineEntry(withSentence);

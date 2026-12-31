@@ -659,6 +659,21 @@ bool isVideoDiscInputCommand(List<String> command) =>
       'mouse-click',
     }.contains(command[1]);
 
+/// A paused HDMV menu accepts activation but needs the media clock to
+/// advance before its branch can run. A pop-up over a paused feature must
+/// leave the user's pause alone.
+bool isBlurayMenuActivation(
+  VideoDiscNavigationState? state,
+  List<String> command,
+) =>
+    state != null &&
+    state.discType == VideoDiscType.bluray &&
+    state.navigationActive &&
+    state.menuDomain &&
+    state.menuActive &&
+    isVideoDiscInputCommand(command) &&
+    (command[1] == 'select' || command[1] == 'mouse-click');
+
 /// Sends a disc input (see [isVideoDiscInputCommand]) and reports whether the
 /// disc consumed it. An unconsumed key is a normal remote-control outcome, so it
 /// is a `false` result rather than a [VideoDiscMenuException].

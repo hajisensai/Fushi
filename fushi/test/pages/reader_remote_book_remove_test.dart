@@ -31,6 +31,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/book_stream_overrides.dart';
+import '../helpers/pump_undo_notice.dart';
 
 /// 反馈 nvlhtczbro：云端（互联）书从书架移除给两个明确的按钮。
 ///
@@ -149,7 +150,7 @@ void main() {
     );
 
     await tester.tap(find.text(t.remote_book_hide_local));
-    await tester.pumpAndSettle();
+    await pumpUndoNotice(tester);
     expect(card, findsNothing);
     expect(prefs.hiddenRemoteBooks.map((HiddenRemoteBook h) => h.key), <String>[
       hiddenRemoteBookKey(
@@ -751,6 +752,7 @@ class _FakeCloudClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {}
 
   @override

@@ -137,7 +137,105 @@ class _FakeVideoSession implements HostAssistantSession {
   }
 }
 
+/// 只记每一步动作是在什么许可下执行的。
+class _PermissionSession extends _FakeVideoSession {
+  _PermissionSession(this.seen);
+
+  final List<AiPermission> seen;
+
+  @override
+  Future<void> act(Map<String, Object?> action) {
+    seen.add(AiCallContext.permissionFor('videoAcquire'));
+    return super.act(action);
+  }
+}
+
+/// 动作里走到没声明的 AI 功能，又把异常吞掉退回规则。
+class _LeakySession extends _FakeVideoSession {
+  bool leaks = false;
+  Completer<void>? later;
+  Future<void>? background;
+
+  static void _leak() {
+    try {
+      AiCallContext.current!.refuseUndeclared('mangaOcr');
+    } on Object catch (_) {}
+  }
+
+  @override
+  Future<void> act(Map<String, Object?> action) {
+    if (leaks) _leak();
+    background = later?.future.then((_) => _leak());
+    return super.act(action);
+  }
+}
+
 void main() {
+  test('会话里的每一步都按开会话那次的选择核对，与谁来推无关', () async {
+    final List<AiPermission> seen = <AiPermission>[];
+    final CtlAiDownloadSessions sessions = CtlAiDownloadSessions(
+      (CtlAiDownloadFeature _) async => _PermissionSession(seen),
+    );
+    AiCallContext external(AiRoute? route) => AiCallContext(
+      origin: CtlCallOrigin.cli,
+      routes: <String, AiRoute>{'videoAcquire': ?route},
+    );
+    final Map<String, Object?> opened = await external(
+      AiRoute.api,
+    ).run(() => sessions.start(CtlAiDownloadFeature.novel, '找书'));
+    final String id = '${opened['id']}';
+    // 往里说话的那次调用自己没有选择。
+    await external(
+      null,
+    ).run(() => sessions.act(id, const <String, Object?>{'type': 'confirm'}));
+    expect(seen, <AiPermission>[AiPermission.api, AiPermission.api]);
+    // 登记没了（关闭 / 过期）就没有上下文，也不放行。
+    await sessions.close(id);
+    await expectLater(
+      sessions.act(id, const <String, Object?>{'type': 'confirm'}),
+      throwsA(isA<CtlFailure>()),
+    );
+    expect(seen, hasLength(2));
+  });
+
+  test('动作走到没声明的 AI 功能：当场报；后台才走到的读状态时报；下一个动作不受牵连', () async {
+    final _LeakySession session = _LeakySession();
+    final CtlAiDownloadSessions sessions = CtlAiDownloadSessions(
+      (CtlAiDownloadFeature _) async => session,
+    );
+    final Map<String, Object?> opened = await AiCallContext(
+      origin: CtlCallOrigin.cli,
+      routes: const <String, AiRoute>{'videoAcquire': AiRoute.api},
+    ).run(() => sessions.start(CtlAiDownloadFeature.novel, '找书'));
+    final String id = '${opened['id']}';
+    const Map<String, Object?> confirm = <String, Object?>{'type': 'confirm'};
+
+    session.leaks = true;
+    await expectLater(
+      sessions.act(id, confirm),
+      throwsA(
+        isA<AiRouteUndeclaredFailure>().having(
+          (AiRouteUndeclaredFailure e) => e.cause.feature,
+          'feature',
+          'mangaOcr',
+        ),
+      ),
+    );
+    session
+      ..leaks = false
+      ..later = Completer<void>();
+    expect(await sessions.act(id, confirm), isNot(contains('aiRouteError')));
+    session.later!.complete();
+    await session.background;
+    expect(
+      ((await sessions.read(id))['aiRouteError']! as Map)['details'],
+      containsPair('feature', 'mangaOcr'),
+    );
+    session.later = null;
+    expect(await sessions.act(id, confirm), isNot(contains('aiRouteError')));
+    expect(await sessions.read(id), isNot(contains('aiRouteError')));
+  });
+
   group('CtlMediaAcquisitionSession', () {
     test('一句话 → 候选（推荐在前）→ choose → confirm 才下载', () async {
       final _FakeBackend backend = _FakeBackend(<String>['甲', '乙', '丙']);

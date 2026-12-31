@@ -17,9 +17,11 @@
 // flutter test cwd 是 fushi 包根。
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/popup_display_settings.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+
+import '../helpers/source_guard.dart';
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
@@ -36,7 +38,7 @@ void main() {
   group('BUG-2284 popup instant-scroll guard', () {
     for (final String path in popupCopies) {
       test('[$path] 滚轮按 __fushiPopupInstantScroll 走固定步长瞬跳', () {
-        final String src = File(path).readAsStringSync();
+        final String src = maskJsComments(File(path).readAsStringSync());
 
         // ① 偏好真的被滚轮路径消费（此前只有 fushiCaret 读它）。
         expect(
@@ -65,7 +67,11 @@ void main() {
         //    「按固定距离瞬时跳动」。
         expect(src, contains('POPUP_EINK_WHEEL_VIEWPORT_FRACTION'));
         expect(src, contains('function popupEinkWheelExtent('));
-        final String instantBranch = src.substring(instantAt, factorAt);
+        final String instantBranch = balancedBlockFrom(
+          src,
+          instantAt,
+          lexicon: SourceLexicon.js,
+        );
         expect(
           instantBranch.contains('deltaPx *'),
           isFalse,
@@ -100,15 +106,16 @@ void main() {
       // 静态段有 memo（BUG-717 ③）：偏好不进命中判据 = 改了设置也不重建注入串，
       // 开关要等到别的输入变化才生效。
       final DartSource injection = DartSource(src);
-      final String key = injection.code(
+      String key(String name) => injection.code(
         variableInitializerIn(
           injection.body('buildPopupStaticSettingsJs'),
-          'memoKey',
+          name,
         ),
       );
-      expect(key, contains('prefs.popupInstantScroll,'));
-      expect(key, contains('...display.memoValues,'));
-      expect(src, contains('listEquals(cached.key, memoKey)'));
+      expect(key('contentKey'), contains('prefs.popupInstantScroll,'));
+      expect(key('layoutKey'), contains('...display.memoValues,'));
+      expect(src, contains('listEquals(cached.contentKey, contentKey)'));
+      expect(src, contains('listEquals(cached.layoutKey, layoutKey)'));
     });
 
     test('偏好经 theme 通道下发到浏览器扩展弹窗', () {

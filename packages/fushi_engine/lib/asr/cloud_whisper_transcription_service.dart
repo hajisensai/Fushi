@@ -33,6 +33,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
@@ -324,7 +325,9 @@ class CloudWhisperTranscriptionService extends AsrTranscriptionService {
     this.cutSearchMs = 60 * 1000,
   }) : _resolveProvider = resolveProvider,
        _ffmpeg = ffmpeg,
-       _clientFactory = clientFactory ?? AiChatClient.new,
+       _clientFactory =
+           clientFactory ??
+           (() => AiChatClient(feature: AiFeature.cloudTranscription)),
        _jobsRootOverride = jobsRoot,
        super(
          // 父类构造要一个 backend，本服务把每个会用到它的方法都覆写了，ONNX
@@ -530,6 +533,12 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
   final FfmpegAsrPcmSource _pcm;
   final List<String> audioPaths;
   final AsrLanguage language;
+  final List<AsrTranscribedSegment> _segments = <AsrTranscribedSegment>[];
+
+  /// 本次运行已完成的分块，时间相对各自音轨。调用方只取上次游标之后的段。
+  List<AsrTranscribedSegment> segmentsSince(int offset) =>
+      _segments.sublist(offset);
+
   final Directory jobDir;
   final String modelKey;
   final int chunkMs;
@@ -602,7 +611,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
         p.join(jobDir.path, kCloudWhisperChunkCacheDir),
       );
       await cache.create(recursive: true);
-      final List<AsrTranscribedSegment> segments = <AsrTranscribedSegment>[];
+
       for (int index = 0; index < audioPaths.length; index++) {
         currentFile = index;
         final List<CloudWhisperChunk> chunks = await _planChunks(
@@ -632,7 +641,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
             chunkStartMs: chunk.startMs,
             chunkEndMs: chunk.endMs,
           );
-          segments.addAll(part);
+          _segments.addAll(part);
           segmentsDone += part.length;
           processedMs += chunk.durationMs;
           emit(AsrTranscribeProgressEvent(progress()));
@@ -640,7 +649,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
       }
 
       final List<AsrCue> cues = const AsrCueBuilder().build(
-        segments,
+        _segments,
         fileOffsetsMs: asrFileOffsetsFromDurations(durations),
       );
       final File srt = File(p.join(jobDir.path, AsrJobFiles.srt));
@@ -654,7 +663,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
             srtPath: srt.path,
             segmentsPath: p.join(jobDir.path, AsrJobFiles.segments),
             cueCount: cues.where((AsrCue c) => c.text.isNotEmpty).length,
-            segmentCount: segments.length,
+            segmentCount: _segments.length,
             totalMs: totalMs,
             fileDurationsMs: durations,
           ),

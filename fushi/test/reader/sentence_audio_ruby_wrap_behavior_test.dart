@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2780：有声书跟随高亮在带振假名的词上断开留缝（iOS 真机「会|釈|をす」）或
@@ -72,30 +73,32 @@ void main() {
   // 只经选区脚本里的 __fushiLiveRanges（行为由同名 .js 用 node 真跑）。
   test('BUG-3326 review: sentence wrapping splits and moves text only through '
       '__fushiLiveRanges, never extractContents', () {
-    String slice(String source, String from, String to) {
-      final int start = source.indexOf(from);
-      expect(start, isNonNegative, reason: 'missing $from');
-      final int end = source.indexOf(to, start);
-      expect(end, greaterThan(start), reason: 'missing $to after $from');
-      return source.substring(start, end);
-    }
-
     final Map<String, String> wrapBodies = <String, String>{
-      'paginated': slice(
+      'paginated': methodBody(
         readerEngineModeJs(ReaderViewMode.paginated),
         'applySentenceAudioCues: function',
-        'highlightSentenceAudioCue: function',
+        lexicon: SourceLexicon.js,
       ),
-      'continuous': slice(
+      'continuous': methodBody(
         readerEngineModeJs(ReaderViewMode.continuous),
         'applySentenceAudioCues: function',
-        'highlightSentenceAudioCue: function',
+        lexicon: SourceLexicon.js,
       ),
-      'vn': slice(
-        readerEngineModeJs(ReaderViewMode.vn),
-        'wrapSentenceAudioCueRanges: function',
-        'prepareSentenceAudioInlineTargets: function',
-      ),
+      'vn': () {
+        final String vnJs = readerEngineModeJs(ReaderViewMode.vn);
+        final String entry = methodBody(
+          vnJs,
+          'wrapSentenceAudioCueRanges: function',
+          lexicon: SourceLexicon.js,
+        );
+        expect(entry, contains('wrapSentenceAudioCueRangesInBatch('));
+        final String batch = methodBody(
+          vnJs,
+          'wrapSentenceAudioCueRangesInBatch: function',
+          lexicon: SourceLexicon.js,
+        );
+        return '$entry\n$batch';
+      }(),
     };
     for (final MapEntry<String, String> body in wrapBodies.entries) {
       expect(

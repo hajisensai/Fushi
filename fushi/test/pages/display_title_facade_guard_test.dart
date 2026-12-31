@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// P4 display-title 门面面级守卫（沿 shelf_srt_card_override_title_guard_test
@@ -16,16 +17,6 @@ import '../helpers/source_guard.dart';
 /// 分叉成两个桶、快照身份会漂移。
 void main() {
   String read(String path) => File(path).readAsStringSync();
-
-  /// 取 [start]（含）到其后第一个 [end]（不含）的源码切片；找不到即 fail，
-  /// 防止函数被改名后守卫静默空转。
-  String slice(String src, String start, String end, {required String where}) {
-    final int a = src.indexOf(start);
-    expect(a, greaterThanOrEqualTo(0), reason: '$where：找不到切片起点 `$start`');
-    final int b = src.indexOf(end, a + start.length);
-    expect(b, greaterThan(a), reason: '$where：找不到切片终点 `$end`');
-    return src.substring(a, b);
-  }
 
   final String facade = read('lib/src/media/display_title.dart');
   final String dashboard = read(
@@ -187,50 +178,31 @@ void main() {
         booksPart,
         contains('t.srt_delete_confirm(title: _srtDisplayTitle(book))'),
       );
-      final String fn = slice(
-        booksPart,
-        'Future<void> _confirmDeleteEpub(',
-        'Future<void> _openIllustrations(',
-        where: '_confirmDeleteEpub',
-      );
+      final String fn = DartSource(booksPart).bodyCode('_confirmDeleteEpub');
       expect(fn, contains('displayTitleForBook(item: item'));
     });
 
     test('「查看插画」页标题经门面', () {
-      final String fn = slice(
-        booksPart,
-        'Future<void> _openIllustrations(',
-        'Future<void> _openSrtBookReimport(',
-        where: '_openIllustrations',
-      );
+      final String fn = DartSource(booksPart).bodyCode('_openIllustrations');
       expect(fn, contains('bookTitle: displayTitleForBook(item: item'));
     });
 
     test('批量组合默认名与单卡加入合集默认名经门面', () {
-      // 批量档1（EPUB + SRT 成员标题）。
-      final String combine = slice(
+      // 批量「组合」与「加入合集」新建时共用（EPUB + SRT 成员标题）。
+      final String combine = DartSource(
         booksPart,
-        'Future<void> _combineCreateNew(',
-        'Future<void> _combineAddToExisting(',
-        where: '_combineCreateNew',
-      );
+      ).bodyCode('_newCollectionDraftForSelection');
       expect(combine, contains('displayTitleForBook(item: item'));
       expect(combine, contains('_srtDisplayTitle(book)'));
       // 单卡：SRT 侧。
-      final String srtAdd = slice(
+      final String srtAdd = DartSource(
         booksPart,
-        'Future<void> _addSrtToCollection(',
-        'Future<void> _showSrtBookDialog(',
-        where: '_addSrtToCollection',
-      );
+      ).bodyCode('_addSrtToCollection');
       expect(srtAdd, contains('_srtDisplayTitle(book)'));
       // 单卡：EPUB 侧（宿主文件）。
-      final String epubAdd = slice(
+      final String epubAdd = DartSource(
         historyPage,
-        'Future<void> _addEpubToCollection(',
-        'Future<void> _toggleBookCompleted(',
-        where: '_addEpubToCollection',
-      );
+      ).bodyCode('_addEpubToCollection');
       expect(epubAdd, contains('displayTitleForBook(item: item'));
     });
   });
@@ -251,12 +223,12 @@ void main() {
       // v92：统计落库走 StudyClock，title 快照在建时钟时取一次（study_segments
       // 按 mediaKey 分组，title 只是回退显示）——仍必须是 raw 书名，禁过门面。
       // G6：建时钟的工厂由主壳交给 ReaderStudyClockController。
-      final String fn = slice(
-        readerPage,
-        'createClock: () => StudyClock(',
-        'startMode:',
-        where: 'createClock',
+      final DartSource page = DartSource(readerPage);
+      final String fn = page.code(
+        callsNamed(page.unit, 'ReaderStudyClockController').single,
       );
+      expect(fn, contains('createClock: () => StudyClock('));
+      expect(fn, contains('startMode:'));
       expect(fn, contains('title: _session.book?.title ?? widget.bookKey,'));
       expect(fn, contains('mediaKey: widget.bookKey,'));
       expect(
@@ -267,12 +239,7 @@ void main() {
     });
 
     test('per-book 制卡计数（mining.part.dart _recordMined）聚合键恒 raw', () {
-      final String fn = slice(
-        miningPart,
-        'Future<void> _recordMined(_ReaderMineOrigin origin)',
-        'Future<void> _recordMinedSentence(',
-        where: '_recordMined',
-      );
+      final String fn = DartSource(miningPart).bodyCode('_recordMined');
       expect(miningPart, contains('rawTitle: _session.book?.title,'));
       expect(fn, contains("title: origin.rawTitle ?? '',"));
       expect(
@@ -288,12 +255,7 @@ void main() {
     });
 
     test('制卡历史快照（_recordMinedSentence）documentTitle 恒 raw', () {
-      final String fn = slice(
-        miningPart,
-        'Future<void> _recordMinedSentence(',
-        'Future<String?> _prepareSentenceAudioCuesJson()',
-        where: '_recordMinedSentence',
-      );
+      final String fn = DartSource(miningPart).bodyCode('_recordMinedSentence');
       expect(miningPart, contains('rawTitle: _session.book?.title,'));
       expect(fn, contains('documentTitle: origin.rawTitle,'));
       expect(

@@ -45,6 +45,8 @@
 /// 顺序，而不是让引擎按系统 locale 随机挑」。用户随时可以手动指定来推翻它。
 library;
 
+import 'dart:ui' show FontWeight;
+
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:fushi/src/models/cjk_font_families.dart';
 export 'package:fushi_engine/models/content_language.dart'
@@ -119,18 +121,33 @@ List<String> contentFontFamilies({
     if (trimmed.isNotEmpty) chain.add(trimmed);
   }
 
-  final Map<CjkScript, List<String>> fonts = cjkFontsFor(platform, style);
+  final Map<CjkScript, List<String>> fonts = cjkFontsFor(
+    platform,
+    style,
+    role: CjkFontRole.content,
+  );
   final CjkScript? script = cjkScriptForLanguageTag(languageTag);
+  final bool isDevanagari =
+      script == null && isDevanagariLanguageTag(languageTag);
 
   final List<String> latin =
-      latinFaceForNonCjk && isKnownNonCjkLanguage(languageTag)
+      latinFaceForNonCjk && !isDevanagari && isKnownNonCjkLanguage(languageTag)
       ? latinContentFontFamilies(platform, style)
       : const <String>[];
 
   if (script != null) {
     chain.addAll(fonts[script]!);
+  } else if (isDevanagari) {
+    chain.addAll(devanagariFontsFor(platform, style));
+    // 正文 / 歌词 / 节点级 :lang(hi)（fallbackWhenUnknown == false）不追加 CJK 兜底：
+    // Noto Sans/Serif Devanagari 不含拉丁字母，后面若紧跟 Noto Sans CJK 会把混排西文
+    // 拽进 CJK 字体；让西文自然落到平台 generic family。弹窗根兜底（fallbackWhenUnknown
+    // == true）仍续接 CJK 兜底，保证 hi-ja / hi-zh 混排词典的 CJK 字形受控。
+    if (!fallbackWhenUnknown) {
+      return List<String>.unmodifiable(chain);
+    }
   } else if (!fallbackWhenUnknown && chain.isEmpty) {
-    // 用户没指定字体、语言又不是 CJK：不放 CJK face（见 library 注释）。语言已知时
+    // 用户没指定字体、语言又不是 CJK / 天城文：不放 CJK face（见 library 注释）。语言已知时
     // 只钉拉丁 face（多数平台为空 = 保持调用方原样），未知时什么都不写。
     return List<String>.unmodifiable(latin);
   }
@@ -145,11 +162,113 @@ List<String> contentFontFamilies({
   return List<String>.unmodifiable(chain);
 }
 
+/// 本机系统字体：族名（小写）→ 字体自身是否带日文字形（假名 + 汉字）。
+///
+/// 不在表里 = 没装。来源是 `SystemFontCatalog.coverage`（原生通道的真实枚举）；
+/// 清单还没到手 / 问不到时，消费处拿到的是 null，不是空表。
+typedef SystemFontCoverage = Map<String, bool>;
+
+/// 游ゴシック的族名（英文名 / 日文名，DirectWrite 两个都认）。
+const Set<String> _kYuGothicNames = <String>{'yu gothic', '游ゴシック'};
+
+/// Flutter 自绘的日文内容，字形是否会落到 Windows 系统的 `Yu Gothic` Regular。
+///
+/// 该字面的 400 笔画极细（见 [kWindowsJaContentFontAlias]）。WebView 用
+/// [contentFontFaceCss] 的别名把 400 映射到 Medium；Flutter 没有 `@font-face`，
+/// 所有自绘消费面（Fushi 卡面、HTML 卡面、字幕、字幕预览）一律用本函数判定，再经
+/// [contentTextWeight] 提到 500。
+///
+/// 判据是「链上第一个真能画日文的族是谁」：没装的、装了但不带日文字形的（卡片
+/// 常见的 `Arial`、界面字体 `Segoe UI`）都跳过，它们不参与日文字形的选择。内容语言
+/// 已知且不是 CJK（英文卡、法文字幕）时正文是西文，链上第一个装了的族就把它画完，
+/// 判据随之换成「第一个装了的族是谁」。
+///
+/// - [systemFamilies]：受控的系统字体链（[contentFontFamilies] 的结果）。
+/// - [coverage]：本机字体清单；null（未知）时只认「前面只剩 Noto 日语族」。
+/// - [customFamilies]：用户从字体库选的字体（引擎里注册的，不在系统清单里）。
+///   非空即保持原字重。
+/// - [authorFamilies]：内容自带样式点名的族（卡片 CSS），排在系统链之前。作者自己
+///   点名 `Yu Gothic` 时尊重原字重。
+/// - [ambientFamily]：从 `DefaultTextStyle` 继承来的主字体，排在系统链之前。它不在
+///   系统清单、也不是受控系统族时，就是用户导入的界面字体，保持原字重。
+bool contentUsesThinYuGothic({
+  required String? languageTag,
+  required TargetPlatform platform,
+  required List<String> systemFamilies,
+  required SystemFontCoverage? coverage,
+  List<String> customFamilies = const <String>[],
+  List<String> authorFamilies = const <String>[],
+  String? ambientFamily,
+}) {
+  if (platform != TargetPlatform.windows || customFamilies.isNotEmpty) {
+    return false;
+  }
+  // 中文 / 韩文内容由各自的字体画，走不到游ゴシック。
+  final CjkScript? script = cjkScriptForLanguageTag(languageTag);
+  if (script != null && script != CjkScript.japanese) return false;
+
+  if (coverage == null) {
+    if (authorFamilies.isNotEmpty) return false;
+    for (final String family in <String>[?ambientFamily, ...systemFamilies]) {
+      if (isWindowsJaNotoSansFamily(family)) continue;
+      return _kYuGothicNames.contains(family.trim().toLowerCase());
+    }
+    return false;
+  }
+
+  if (ambientFamily != null &&
+      !coverage.containsKey(ambientFamily.trim().toLowerCase()) &&
+      !isWindowsCjkSansFamily(ambientFamily)) {
+    return false;
+  }
+  // 装了、且带正文字形的族才画得了正文；西文字形每款字体都有，装了就算。
+  final bool latinText = isKnownNonCjkLanguage(languageTag);
+  bool drawsText(String key) =>
+      latinText ? coverage.containsKey(key) : coverage[key] ?? false;
+  for (final String family in authorFamilies) {
+    final String key = family.trim().toLowerCase();
+    if (_kYuGothicNames.contains(key) || drawsText(key)) return false;
+  }
+  for (final String family in <String>[?ambientFamily, ...systemFamilies]) {
+    final String key = family.trim().toLowerCase();
+    if (drawsText(key)) return _kYuGothicNames.contains(key);
+  }
+  return false;
+}
+
+/// 自绘内容的实际字重：落到游ゴシック（[contentUsesThinYuGothic]）时常规字重提到
+/// Medium，其余字重（细体、粗体）是明确的选择，原样返回。
+FontWeight contentTextWeight(
+  FontWeight requested, {
+  required bool thinYuGothic,
+}) =>
+    thinYuGothic && requested == FontWeight.w400 ? FontWeight.w500 : requested;
+
+/// WebView 内容链配套的本地 `@font-face` 声明。
+///
+/// Windows 无衬线日语内容需要 [kWindowsJaContentFontAlias] 把 `400` 映射到
+/// `Yu Gothic Medium`、`700` 映射到 `Yu Gothic Bold`；其它平台与衬线风格无需
+/// 额外声明，返回空串。所有把 [contentFontFamilyCss] 写进 WebView 的调用方都应
+/// 把返回值放进文档级 `<style>`。
+String contentFontFaceCss({
+  required TargetPlatform platform,
+  CjkFontStyle style = CjkFontStyle.sansSerif,
+}) {
+  if (platform == TargetPlatform.windows && style == CjkFontStyle.sansSerif) {
+    return kWindowsJaContentFontFaceCss;
+  }
+  return '';
+}
+
 /// [contentFontFamilies] 的 CSS 形态：产出可直接拼进 `font-family: ...` 的值。
 ///
 /// 家族名一律加双引号（含空格的名字必须引，不含的引了也合法，统一比分支更不容易
 /// 出错），末尾追加 CSS generic family 作最终兜底。链为空时返回空串，调用方据此
 /// 决定「整条 `font-family` 声明都不要写」。
+///
+/// Windows 无衬线内容链里，只要用户没有显式自选 `Yu Gothic`，就会在系统段的
+/// `Yu Gothic` 之前插入 [kWindowsJaContentFontAlias]（需配合 [contentFontFaceCss]
+/// 声明 `@font-face`），让 400 正文走 `Yu Gothic Medium` 而非过细的 Regular。
 String contentFontFamilyCss({
   required String? languageTag,
   required TargetPlatform platform,
@@ -157,7 +276,7 @@ String contentFontFamilyCss({
   List<String> customFamilies = const <String>[],
   bool fallbackWhenUnknown = false,
 }) {
-  final List<String> families = contentFontFamilies(
+  final List<String> baseFamilies = contentFontFamilies(
     languageTag: languageTag,
     platform: platform,
     style: style,
@@ -165,7 +284,24 @@ String contentFontFamilyCss({
     fallbackWhenUnknown: fallbackWhenUnknown,
     latinFaceForNonCjk: true,
   );
-  if (families.isEmpty) return '';
+  if (baseFamilies.isEmpty) return '';
+
+  List<String> families = baseFamilies;
+  if (platform == TargetPlatform.windows && style == CjkFontStyle.sansSerif) {
+    final bool userExplicitYuGothic = customFamilies.any(
+      (String f) => f.trim() == 'Yu Gothic',
+    );
+    final int yuGothicIndex = baseFamilies.indexOf('Yu Gothic');
+    if (!userExplicitYuGothic &&
+        yuGothicIndex >= 0 &&
+        !baseFamilies.contains(kWindowsJaContentFontAlias)) {
+      families = <String>[
+        ...baseFamilies.sublist(0, yuGothicIndex),
+        kWindowsJaContentFontAlias,
+        ...baseFamilies.sublist(yuGothicIndex),
+      ];
+    }
+  }
 
   final String generic = style == CjkFontStyle.serif ? 'serif' : 'sans-serif';
   final String quoted = families

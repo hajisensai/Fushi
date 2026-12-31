@@ -340,6 +340,12 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     };
     final AudiobookPlayerController? controller = session.controller;
     if (!mounted || controller == null) return;
+    // 从这里起的就在正文处；接着断点（或换声音前那一句）念的，看它是不是也在这一章。
+    final bool fromHere = at == null && !resume;
+    _narrationWithText =
+        fromHere || readAlong.currentSentence?.section == _currentChapter
+        ? readAlong
+        : null;
     await _attachTtsSession(session, readAlong, controller);
   }
 

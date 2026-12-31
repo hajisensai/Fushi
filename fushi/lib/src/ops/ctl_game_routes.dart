@@ -37,6 +37,7 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -200,7 +201,7 @@ List<CtlRoute> buildGameCtlRoutesWith(
     ),
     CtlRoute.put(
       '/api/admin/game/ocr/region',
-      ctl.setOcrRegion,
+      ctl.unlocked(ctl.setOcrRegion),
       availability: hook,
       availabilityFor: gates.writes,
     ),
@@ -209,18 +210,22 @@ List<CtlRoute> buildGameCtlRoutesWith(
     // 静态段 `/threads/select` 只有 POST，`/threads` 只有 GET，不会互相遮挡。
     CtlRoute.get(
       '/api/admin/game/threads',
-      ctl.listThreads,
+      ctl.unlocked(ctl.listThreads),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/threads/select',
-      ctl.selectThread,
+      ctl.unlocked(ctl.selectThread),
       availability: hook,
     ),
-    CtlRoute.get('/api/admin/game/text', ctl.text, availability: hook),
+    CtlRoute.get(
+      '/api/admin/game/text',
+      ctl.unlocked(ctl.text),
+      availability: hook,
+    ),
     CtlRoute.post(
       '/api/admin/game/mine',
-      ctl.mine,
+      ctl.unlocked(ctl.mine),
       availability: hook,
       availabilityFor: gates.writes,
     ),
@@ -301,20 +306,24 @@ List<CtlRoute> buildGameCtlRoutesWith(
       ctl.setWindowMode,
       availability: hook,
     ),
-    CtlRoute.get('/api/admin/game/tracks', ctl.listTracks, availability: hook),
+    CtlRoute.get(
+      '/api/admin/game/tracks',
+      ctl.unlocked(ctl.listTracks),
+      availability: hook,
+    ),
     CtlRoute.post(
       '/api/admin/game/tracks/select',
-      ctl.selectTrack,
+      ctl.unlocked(ctl.selectTrack),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/tracks/exclude',
-      ctl.excludeTrack,
+      ctl.unlocked(ctl.excludeTrack),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/tracks/preview',
-      ctl.previewTrack,
+      ctl.unlocked(ctl.previewTrack),
       availability: hook,
     ),
     CtlRoute.post(
@@ -329,37 +338,37 @@ List<CtlRoute> buildGameCtlRoutesWith(
     ),
     CtlRoute.get(
       '/api/admin/game/lines/:id/tracks',
-      ctl.lineTracks,
+      ctl.unlocked(ctl.lineTracks),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/lines/:id/track',
-      ctl.setLineTrack,
+      ctl.unlocked(ctl.setLineTrack),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/lines/:id/preview',
-      ctl.previewLine,
+      ctl.unlocked(ctl.previewLine),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/lines/:id/recapture',
-      ctl.recaptureLine,
+      ctl.unlocked(ctl.recaptureLine),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/lines/:id/favorite',
-      ctl.favoriteLine,
+      ctl.unlocked(ctl.favoriteLine),
       availability: hook,
     ),
     CtlRoute.get(
       '/api/admin/game/textproc',
-      ctl.getTextProcess,
+      ctl.unlocked(ctl.getTextProcess),
       availability: hook,
     ),
     CtlRoute.put(
       '/api/admin/game/textproc',
-      ctl.setTextProcess,
+      ctl.unlocked(ctl.setTextProcess),
       availability: hook,
     ),
     CtlRoute.post(
@@ -369,33 +378,33 @@ List<CtlRoute> buildGameCtlRoutesWith(
     ),
     CtlRoute.get(
       '/api/admin/game/lookup-mode',
-      ctl.getLookupMode,
+      ctl.unlocked(ctl.getLookupMode),
       availability: hook,
     ),
     CtlRoute.put(
       '/api/admin/game/lookup-mode',
-      ctl.setLookupMode,
+      ctl.unlocked(ctl.setLookupMode),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/lookup-profile/clear',
-      ctl.clearLookupProfile,
+      ctl.unlocked(ctl.clearLookupProfile),
       availability: hook,
     ),
     CtlRoute.get(
       '/api/admin/game/lookup-profile',
-      ctl.getLookupProfile,
+      ctl.unlocked(ctl.getLookupProfile),
       availability: hook,
     ),
     CtlRoute.post(
       '/api/admin/game/lookup-calibrate',
-      ctl.calibrateLookup,
+      ctl.unlocked(ctl.calibrateLookup),
       availability: hook,
       availabilityFor: gates.writes,
     ),
     CtlRoute.post(
       '/api/admin/game/screenshot',
-      ctl.screenshot,
+      ctl.unlocked(ctl.screenshot),
       availability: hook,
     ),
   ];
@@ -445,6 +454,7 @@ class GameCtlSessionSnapshot {
     this.textProcessPipeline = kGalDefaultTextProcessPipeline,
     this.attachedExecutable,
     this.attachedMode,
+    this.origins = const <GalHookCaptureOrigin>[],
   });
 
   /// 正在补录的台词行（同一时刻至多一行）。
@@ -473,7 +483,60 @@ class GameCtlSessionSnapshot {
 
   /// 外部 WebSocket 文本端点（Textractor 等）的连接状态。
   final List<TexthookerEndpointStatus> endpoints;
+
+  /// [sessionLines] / [textThreads] / [events] 先后来自哪些游戏。
+  final List<GalHookCaptureOrigin> origins;
+
+  /// 这一局（停了就是最近那一局）是不是 [locked] 认的游戏。看数据的归属，不看还在不在跑：
+  /// 停止后身份清了、缓冲还在。
+  bool belongsTo(GameCtlExePredicate locked) => <String?>[
+    state.launchExe,
+    captureExecutable,
+    attachedExecutable,
+    if (origins.isNotEmpty) origins.last.executable,
+  ].nonNulls.any(locked);
+
+  /// 去掉 [locked] 的游戏留在缓冲里的台词、线程与事件（换到别的游戏之后它们还在）。
+  GameCtlSessionSnapshot without(GameCtlExePredicate locked) {
+    bool keeps(DateTime at) {
+      final String? exe = GalHookCaptureOrigin.at(origins, at)?.executable;
+      return exe == null || !locked(exe);
+    }
+
+    final List<TexthookerTextThread> threads = <TexthookerTextThread>[
+      for (final TexthookerTextThread t in textThreads)
+        if (keeps(t.latestAt)) t,
+    ];
+    return GameCtlSessionSnapshot(
+      state: state,
+      hasEngineSource: hasEngineSource,
+      captureExecutable: captureExecutable,
+      textThreads: threads,
+      selectedThreadKey:
+          threads.any((TexthookerTextThread t) => t.key == selectedThreadKey) ||
+              threads.length == textThreads.length
+          ? selectedThreadKey
+          : null,
+      sessionLines: <TexthookerLineEntry>[
+        for (final TexthookerLineEntry line in sessionLines)
+          if (keeps(line.receivedAt)) line,
+      ],
+      events: <GalHookEvent>[
+        for (final GalHookEvent e in events)
+          if (keeps(e.timestamp)) e,
+      ],
+      endpoints: endpoints,
+      recapturingLineId: recapturingLineId,
+      textProcessPipeline: textProcessPipeline,
+      attachedExecutable: attachedExecutable,
+      attachedMode: attachedMode,
+      origins: origins,
+    );
+  }
 }
+
+/// 这个 exe 是不是某款游戏的。
+typedef GameCtlExePredicate = bool Function(String exe);
 
 /// 启动预检没通过的原因（游戏进程根本没被拉起）。
 enum GameCtlLaunchPreflight { exeMissing, helperMissing }
@@ -494,6 +557,12 @@ class GameCtlLaunchReport {
 abstract interface class GameCtlHost {
   Future<List<GalgameEntry>> loadGames();
   GameCtlSessionSnapshot snapshot();
+
+  /// 认上锁（未解锁）游戏的 exe；此刻没有上锁的游戏时为 null。
+  Future<GameCtlExePredicate?> lockedGameExes();
+
+  /// 窗口所属进程的 exe 全路径；查不到为 null。
+  String? executableOfWindow(ExternalWindowInfo window);
 
   Future<GameCtlLaunchReport> launch(GalgameEntry game);
   Future<List<ExternalWindowInfo>> listWindows();
@@ -683,6 +752,27 @@ class _AppGameCtlHost implements GameCtlHost {
   }
 
   @override
+  Future<GameCtlExePredicate?> lockedGameExes() async {
+    final MediaVisibility visibility = await MediaVisibility.load(
+      _app.database,
+    );
+    if (!visibility.hidesAnything) return null;
+    final GalgameRepository repo = _app.galgameRepo;
+    if (!repo.isLoaded) await repo.load();
+    final List<GalgameEntry> locked = <GalgameEntry>[
+      for (final GalgameEntry game in repo.games)
+        if (visibility.hidesGame(game.id)) game,
+    ];
+    if (locked.isEmpty) return null;
+    return (String exe) =>
+        locked.any((GalgameEntry game) => _GameCtl._sameExe(exe, game.exePath));
+  }
+
+  @override
+  String? executableOfWindow(ExternalWindowInfo window) =>
+      _session.executableOfWindow(window);
+
+  @override
   GameCtlSessionSnapshot snapshot() {
     final GalHookSessionController session = _session;
     return GameCtlSessionSnapshot(
@@ -698,6 +788,7 @@ class _AppGameCtlHost implements GameCtlHost {
       textProcessPipeline: session.textProcessPipeline,
       attachedExecutable: _attached.executablePath,
       attachedMode: _attached.profile?.mode,
+      origins: session.captureOrigins,
     );
   }
 
@@ -1186,6 +1277,12 @@ class _AppGameCtlHost implements GameCtlHost {
 
 // ── 路由处理 ──────────────────────────────────────────────────────────────
 
+typedef _SessionView = ({
+  GameCtlSessionSnapshot snap,
+  bool locked,
+  GameCtlExePredicate? lockedExe,
+});
+
 class _GameCtl {
   _GameCtl(this.host);
 
@@ -1203,8 +1300,71 @@ class _GameCtl {
     throw CtlFailure.notFound('游戏库里没有 game:$trimmed（见 game ls）');
   }
 
-  Map<String, Object?> _sessionJson(GameCtlSessionSnapshot snap) =>
-      galHookCtlSessionJson(snap);
+  /// 正在进行的是上锁（未解锁）的游戏时只报会话状态，不说是哪个（窗口标题、exe、线程名）。
+  Future<Map<String, Object?>> _sessionJson() async =>
+      _sessionJsonOf(await _view());
+
+  static Map<String, Object?> _sessionJsonOf(_SessionView view) =>
+      CtlLockedWorks.none.row(
+        galHookCtlSessionJson(view.snap),
+        hidden: view.locked,
+        keep: const <String>{'mode', 'threadCount', 'lineCount'},
+      );
+
+  /// 会话 + 走到哪一阶段（+ 动的是哪个窗口）：开始 / 换一局的操作与 [status] 都这样回答。
+  /// 阶段的证据里有线程名、最后一句的时间、窗口标题，上锁的游戏不给。
+  Future<Map<String, Object?>> _sessionReply({
+    ExternalWindowInfo? window,
+  }) async {
+    final _SessionView view = await _view();
+    return <String, Object?>{
+      if (window != null) 'window': _windowJson(window, view.lockedExe),
+      'session': _sessionJsonOf(view),
+      if (!view.locked) 'stages': galHookCtlStages(view.snap),
+    };
+  }
+
+  /// 给人看的会话：已去掉上锁游戏留在缓冲里的东西；`locked` = 这一局本身就是上锁的游戏。
+  /// 读台词、线程、事件一律从这里取，不直接用 [GameCtlHost.snapshot]。
+  Future<_SessionView> _view() async {
+    final GameCtlExePredicate? lockedExe = await host.lockedGameExes();
+    final GameCtlSessionSnapshot snap = host.snapshot();
+    if (lockedExe == null) return (snap: snap, locked: false, lockedExe: null);
+    return (
+      snap: snap.without(lockedExe),
+      locked: snap.belongsTo(lockedExe),
+      lockedExe: lockedExe,
+    );
+  }
+
+  /// 一个窗口；上锁游戏的窗口只剩句柄与进程号（照样能绑定、停止），标题不给。
+  Map<String, Object?> _windowJson(
+    ExternalWindowInfo window,
+    GameCtlExePredicate? lockedExe, {
+    Map<String, Object?> extra = const <String, Object?>{},
+  }) {
+    final String? exe = lockedExe == null
+        ? null
+        : host.executableOfWindow(window);
+    return CtlLockedWorks.none.row(
+      <String, Object?>{
+        'hwnd': window.hwnd,
+        'pid': window.pid,
+        'title': window.title,
+        ...extra,
+      },
+      hidden: exe != null && lockedExe!(exe),
+      keep: <String>{'hwnd', 'pid', ...extra.keys},
+    );
+  }
+
+  /// 要读出或改动这一局内容的操作（台词、音轨、截图、取词）：上锁（未解锁）的游戏不给。
+  CtlRouteHandler unlocked(CtlRouteHandler handler) => (CtlCall call) async {
+    if ((await _view()).locked) {
+      throw const CtlFailure.conflict('这一局是上锁的游戏，先在 app 里解锁');
+    }
+    return handler(call);
+  };
 
   // ── games ──────────────────────────────────────────────────────────────
 
@@ -1244,8 +1404,11 @@ class _GameCtl {
     if (otherRunning && call.optBool('replace') != true) {
       // 启动会先拆掉当前会话（文本 Hook、制卡、计时）。工作台按钮是用户当面点的，
       // CLI 可能是脚本误触：显式确认才替换。
+      final String running = (await _view()).locked
+          ? '上锁的游戏'
+          : before.launchExe ?? before.boundWindow?.title ?? '外部窗口';
       throw CtlFailure.conflict(
-        '已有正在捕获的会话（${before.launchExe ?? before.boundWindow?.title ?? '外部窗口'}），'
+        '已有正在捕获的会话（$running），'
         '替换需要 replace=true',
       );
     }
@@ -1265,7 +1428,7 @@ class _GameCtl {
           GameCtlLaunchPreflight.helperMissing =>
             '捕获组件（随包 injector）未就绪或校验失败，未启动游戏',
         },
-        'stages': galHookCtlStages(after),
+        ...await _sessionReply(),
       };
     }
     final GalHookLaunchResult result = report.result!;
@@ -1292,8 +1455,7 @@ class _GameCtl {
           'stderrTail': result.diagnostics.stderrTail,
         },
       'replacedSession': otherRunning,
-      'session': _sessionJson(after),
-      'stages': galHookCtlStages(after),
+      ...await _sessionReply(),
     };
   }
 
@@ -1302,16 +1464,18 @@ class _GameCtl {
   Future<Object?> listWindows(CtlCall call) async {
     final GalHookSessionState state = host.snapshot().state;
     final List<ExternalWindowInfo> windows = await host.listWindows();
+    final GameCtlExePredicate? lockedExe = await host.lockedGameExes();
     return <String, Object?>{
       'windows': <Map<String, Object?>>[
         for (final ExternalWindowInfo w in windows)
-          <String, Object?>{
-            'hwnd': w.hwnd,
-            'pid': w.pid,
-            'title': w.title,
-            'currentGame': state.gamePid != null && w.pid == state.gamePid,
-            'bound': state.boundWindow?.hwnd == w.hwnd,
-          },
+          _windowJson(
+            w,
+            lockedExe,
+            extra: <String, Object?>{
+              'currentGame': state.gamePid != null && w.pid == state.gamePid,
+              'bound': state.boundWindow?.hwnd == w.hwnd,
+            },
+          ),
       ],
     };
   }
@@ -1336,9 +1500,10 @@ class _GameCtl {
       throw CtlFailure.notFound('进程 $pid 没有可捕获的顶层窗口（见 game windows）');
     }
     if (matched.length > 1) {
+      final GameCtlExePredicate? lockedExe = await host.lockedGameExes();
       throw CtlFailure.conflict(
         '进程 $pid 有 ${matched.length} 个窗口，请用 hwnd 指定：'
-        '${matched.map((ExternalWindowInfo w) => '${w.hwnd}「${w.title}」').join(' ')}',
+        '${matched.map((ExternalWindowInfo w) => '${w.hwnd}「${_windowJson(w, lockedExe)['title']}」').join(' ')}',
       );
     }
     return matched.single;
@@ -1359,13 +1524,7 @@ class _GameCtl {
     return <String, Object?>{
       'ok': after.state.isActive,
       'alreadyAttached': already,
-      'window': <String, Object?>{
-        'hwnd': window.hwnd,
-        'pid': window.pid,
-        'title': window.title,
-      },
-      'session': _sessionJson(after),
-      'stages': galHookCtlStages(after),
+      ...await _sessionReply(window: window),
     };
   }
 
@@ -1405,13 +1564,7 @@ class _GameCtl {
     return <String, Object?>{
       'ok': after.state.isActive && after.state.isOcrMode,
       'alreadyRunning': already,
-      'window': <String, Object?>{
-        'hwnd': window.hwnd,
-        'pid': window.pid,
-        'title': window.title,
-      },
-      'session': _sessionJson(after),
-      'stages': galHookCtlStages(after),
+      ...await _sessionReply(window: window),
     };
   }
 
@@ -1468,7 +1621,7 @@ class _GameCtl {
     return <String, Object?>{
       'ok': !after.state.isActive,
       'wasActive': wasActive,
-      'session': _sessionJson(after),
+      'session': await _sessionJson(),
     };
   }
 
@@ -1477,35 +1630,37 @@ class _GameCtl {
   Future<Object?> status(CtlCall call) async {
     final int events = call.optInt('events') ?? 20;
     if (events < 0) throw const CtlFailure.badRequest('events 不能为负');
-    final GameCtlSessionSnapshot snap = host.snapshot();
+    final _SessionView view = await _view();
+    final GameCtlSessionSnapshot snap = view.snap;
     final List<GalHookEvent> recent = snap.events.length <= events
         ? snap.events
         : snap.events.sublist(snap.events.length - events);
     return <String, Object?>{
-      'session': _sessionJson(snap),
-      'stages': galHookCtlStages(snap),
-      'events': <Map<String, Object?>>[
-        for (final GalHookEvent e in recent)
-          <String, Object?>{
-            'at': e.timestamp.toIso8601String(),
-            'severity': e.severity.name,
-            'stage': e.stage,
-            'code': e.code,
-            'summary': e.summary,
-            if (e.details.isNotEmpty)
-              'details': <String, Object?>{
-                for (final MapEntry<String, Object?> d in e.details.entries)
-                  d.key: _jsonSafe(d.value),
-              },
-          },
-      ],
+      ...await _sessionReply(),
+      // 事件的说明与细节里有窗口标题、exe 路径。
+      if (!view.locked)
+        'events': <Map<String, Object?>>[
+          for (final GalHookEvent e in recent)
+            <String, Object?>{
+              'at': e.timestamp.toIso8601String(),
+              'severity': e.severity.name,
+              'stage': e.stage,
+              'code': e.code,
+              'summary': e.summary,
+              if (e.details.isNotEmpty)
+                'details': <String, Object?>{
+                  for (final MapEntry<String, Object?> d in e.details.entries)
+                    d.key: _jsonSafe(d.value),
+                },
+            },
+        ],
     };
   }
 
   // ── threads ────────────────────────────────────────────────────────────
 
   Future<Object?> listThreads(CtlCall call) async {
-    final GameCtlSessionSnapshot snap = host.snapshot();
+    final GameCtlSessionSnapshot snap = (await _view()).snap;
     return <String, Object?>{
       'active': snap.state.isActive,
       'selected': snap.selectedThreadKey,
@@ -1557,7 +1712,7 @@ class _GameCtl {
   Future<Object?> text(CtlCall call) async {
     final int limit = call.optInt('limit') ?? 1;
     if (limit < 1) throw const CtlFailure.badRequest('limit 至少为 1');
-    final GameCtlSessionSnapshot snap = host.snapshot();
+    final GameCtlSessionSnapshot snap = (await _view()).snap;
     final List<TexthookerLineEntry> lines = snap.sessionLines;
     final List<TexthookerLineEntry> recent = lines.length <= limit
         ? lines
@@ -1812,7 +1967,7 @@ class _GameCtl {
         return <String, Object?>{
           'ok': true,
           'unchanged': true,
-          'session': _sessionJson(host.snapshot()),
+          'session': await _sessionJson(),
         };
       }
     }
@@ -1822,7 +1977,7 @@ class _GameCtl {
       'ok': clear
           ? after.state.boundWindow == null
           : after.state.boundWindow?.hwnd == window!.hwnd,
-      'session': _sessionJson(after),
+      'session': await _sessionJson(),
     };
   }
 
@@ -1836,7 +1991,7 @@ class _GameCtl {
       'enabled': after.state.externalWindowMode,
       if (enabled && after.state.boundWindow == null)
         'hint': '已开启，但还没绑定窗口（game bind --hwnd <句柄>）',
-      'session': _sessionJson(after),
+      'session': await _sessionJson(),
     };
   }
 

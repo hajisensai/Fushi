@@ -35,8 +35,8 @@ void main() {
       'lib/src/media/audiobook/audiobook_clip_webview_render.dart';
   const String layoutPath =
       'lib/src/media/audiobook/audiobook_clip_layout.dart';
-  const String audiobookPartPath =
-      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart';
+  const String pipelinePath =
+      'lib/src/media/audiobook/audiobook_clip_pipeline.dart';
 
   group('(a) JPEG 编码卸到后台 isolate（不在 UI isolate 同步跑 2MP 解码/编码）', () {
     test('encodeClipTextFrameAsJpgAsync 存在且经 runIsolateWithRoots 卸载', () {
@@ -59,13 +59,13 @@ void main() {
     });
 
     test('导出管线不再同步调 encodeClipTextFrameAsJpg（只走 Async 版）', () {
-      final String code = _read(audiobookPartPath);
+      final String code = _read(pipelinePath);
       final RegExp syncCall = RegExp(r'encodeClipTextFrameAsJpg\(');
       expect(
         syncCall.allMatches(code).length,
         0,
         reason:
-            'audiobook.part.dart 内不得同步调 encodeClipTextFrameAsJpg('
+            'audiobook_clip_pipeline.dart 内不得同步调 encodeClipTextFrameAsJpg('
             '（UI isolate 冻结 → ANR），一律走 encodeClipTextFrameAsJpgAsync',
       );
       final RegExp asyncCall = RegExp(r'encodeClipTextFrameAsJpgAsync\(');
@@ -139,7 +139,7 @@ void main() {
     });
 
     test('_synthDynamicClipVideo 逐帧落盘母帧，不再攒满 pngs/jpgByIndex', () {
-      final String code = _read(audiobookPartPath);
+      final String code = _read(pipelinePath);
       expect(
         code.contains('final List<Uint8List?> pngs'),
         isFalse,

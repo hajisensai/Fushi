@@ -58,6 +58,9 @@ function loadBackground() {
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   };
   sandbox.self = sandbox;
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'),
       sandbox, { filename: 'background.js' });
   return {
@@ -65,6 +68,20 @@ function loadBackground() {
     send(msg) { for (const fn of messageListeners) fn(msg, {}, () => {}); },
   };
 }
+
+test('来源网址（w64VNcTngq）：录屏卡与立即出卡都把 sourceUrl 发给 /api/mine，没有就不发', async () => {
+  for (const msg of [mineClipMsg(), { type: 'mine', fields: { expression: 'x' }, sentence: '' }]) {
+    const bg = loadBackground();
+    bg.send(Object.assign({}, msg, { sourceUrl: 'https://example.com/v' }));
+    await flush();
+    const body = bg.posts.map((p) => p.body).find((b) => b && b.fields);
+    assert.strictEqual(body.sourceUrl, 'https://example.com/v', msg.type);
+    const bare = loadBackground();
+    bare.send(msg);
+    await flush();
+    assert.ok(!('sourceUrl' in bare.posts.map((p) => p.body).find((b) => b && b.fields)), msg.type);
+  }
+});
 
 function mineClipMsg(extra) {
   return Object.assign({

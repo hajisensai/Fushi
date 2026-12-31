@@ -1,0 +1,12 @@
+## BUG-6986 · fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑
+- **报告**：2026-12-31（用户：把测试没输出时的白等优化掉；来自 12-30 晚的会话记录）
+- **真实性**：✅ 真 bug，不是 mac 的问题。同一晚 self-mac 三次、self-linux 一次，每次都是 `packages/fushi_server` 的整包 `dart test`，没输出的总是相邻的 4～5 份（`credential_http_proxy_test` 到 `ctl_registry_test`），runner 退出 0。
+  - **根因**：`packages/fushi_server/lib/src/cli.dart` `runFushiServerCli` 对每条 `--json` 命令都调 `runWithJsonStdoutIsolation`，用 `dup2(2, 1)` 把 **fd 1** 改道到 stderr，跑完再还原。fd 1 是全进程的，而 `dart test` 把所有套件的 isolate 和 reporter 放在同一个进程里：`cli_json_and_exit_codes_test` 等在进程内跑 `--json` 命令的那段时间，reporter 的事件全部写进了 stderr，正好在那时开始加载的套件连 `suite` 事件都没有。Windows 不做改道，所以只有 mac 和 Linux 遇到。
+  - **重现**（Linux，`dart test --reporter json -j4`，`cli_json_and_exit_codes_test` 到 `ctl_transport_test` 共 12 份）：改前 stdout 405 条事件，另有 53 条在 stderr，2 份没有任何事件；改后 458 条都在 stdout，一份不少，连跑两次相同。
+  - **为什么要手动重跑**：`fushi/tool/test_flow/dist_results.dart` `DistBatchResult.failure` 把「runner 说全过、有套件没事件」判成红；`dist_node_fault.dart` 又因为不知道是哪个用例红（`DistRedKind.unclear`）而一次都不复跑。
+- **[x] ① 已修复** —
+  - 根因：只有进程入口 `bin/fushi_server.dart` 传 `ownsStdout: true` 才改道，嵌在别人进程里的调用不碰 fd 1。命令行本身的行为不变。
+  - 判定：`DistBatchResult.suitesUnreported`。退出 0、`done` 为成功、没有报错、却有套件没有任何事件，是输出丢了、不是判决，走已有的 infra 路径：整批换一台机器自动跑一次。那边还缺，或者那边有红，仍然不是绿。退出码非 0 或有任何报错的批次照旧是判决。
+  - 只动客户端，守护进程的行为没变，所以只更新行为哈希，不加代数。
+- **[x] ② 已加自动化测试** — `packages/fushi_server/test/json_stdout_test.dart`「同进程里别处写的 stdout」（真子进程：嵌入调用不改道、进程入口照旧改道）；`fushi/test/tools/dist_results_test.dart`「a runner that reported success without a word of some suites …」；`fushi/test/tools/sched_dist_job_test.dart`「a batch that reported success without a word of some suites goes to another node by itself」「unreported on the other node too, or a test red there: never green, no third run」。
+- **备注**：入口真的改了道由 `built_cli_test.dart`「audiobook align --json」用真产物守着。没有在 self-mac 上跑过。

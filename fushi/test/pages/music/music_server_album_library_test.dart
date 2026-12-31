@@ -23,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/pump_real_until.dart';
+import '../../helpers/pump_undo_notice.dart';
 
 const MusicServerAlbum _album = MusicServerAlbum(
   id: 'alb1',
@@ -55,6 +57,20 @@ Future<void> _settle(WidgetTester tester) async {
     );
     await tester.pumpAndSettle();
   }
+}
+
+/// 移出曲库读写真实的库，提示条出来后不能再 [_settle]（会等到倒计时走完）。
+Future<void> _settleUndoNotice(WidgetTester tester) async {
+  await pumpRealUntil(
+    tester,
+    () => find
+        .byKey(const ValueKey<String>('music-undo-action'))
+        .evaluate()
+        .isNotEmpty,
+    what: '移出曲库后的撤销提示',
+    pumpStep: const Duration(milliseconds: 16),
+  );
+  await pumpUndoNotice(tester);
 }
 
 void main() {
@@ -175,7 +191,7 @@ void main() {
         ),
       ),
     );
-    await _settle(tester);
+    await _settleUndoNotice(tester);
     expect(
       (await tester.runAsync(() => h.db.musicRemoteLibraryUidsOf(uids)))!,
       isEmpty,
@@ -265,7 +281,7 @@ void main() {
         ),
       ),
     );
-    await _settle(tester);
+    await _settleUndoNotice(tester);
     expect(
       (await tester.runAsync(
         () => h.db.musicRemoteLibraryUidsOf(<String>[uid]),

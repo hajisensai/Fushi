@@ -526,14 +526,14 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser>
     if (!action.channels.contains(ShortcutChannel.mouse) || !_mouseCapturable) {
       return;
     }
-    final int? button = _domButtonFromPointerButtons(event.buttons);
-    if (button == null) return;
-    final Set<int>? allowed = action.allowedMouseButtons;
-    if (allowed != null && !allowed.contains(button)) {
-      _warn(action, t.shortcut_mouse_button_not_supported);
-      return;
-    }
-    _captured(MouseBinding(button));
+    _captureMouseButton(event, (int button) {
+      final Set<int>? allowed = action.allowedMouseButtons;
+      if (allowed != null && !allowed.contains(button)) {
+        _warn(action, t.shortcut_mouse_button_not_supported);
+        return;
+      }
+      _captured(MouseBinding(button));
+    });
   }
 
   void _onRecordPointerSignal(PointerSignalEvent event) {
@@ -793,7 +793,7 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser>
               ),
           ],
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.short),
           curve: FushiMotion.standard,
           alignment: Alignment.topCenter,
@@ -1217,30 +1217,35 @@ class _GroupHeader extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            FushiIcon(_scopeIcon(scope), size: 18, color: muted),
-            SizedBox(width: tokens.spacing.gap),
-            Flexible(
-              child: Text(
-                scope.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: tokens.type.sectionLabel,
+            Expanded(
+              child: Row(
+                children: <Widget>[
+                  FushiIcon(_scopeIcon(scope), size: 18, color: muted),
+                  SizedBox(width: tokens.spacing.gap),
+                  Flexible(
+                    child: Text(
+                      scope.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tokens.type.sectionLabel,
+                    ),
+                  ),
+                  SizedBox(width: tokens.spacing.gap),
+                  AnimatedSwitcher(
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    child: Text(
+                      '$count',
+                      key: ValueKey<int>(count),
+                      style: tokens.type.metadata.copyWith(color: muted),
+                    ),
+                  ),
+                  if (modified) ...<Widget>[
+                    SizedBox(width: tokens.spacing.gap / 2),
+                    const _ModifiedDot(),
+                  ],
+                ],
               ),
             ),
-            SizedBox(width: tokens.spacing.gap),
-            AnimatedSwitcher(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              child: Text(
-                '$count',
-                key: ValueKey<int>(count),
-                style: tokens.type.metadata.copyWith(color: muted),
-              ),
-            ),
-            if (modified) ...<Widget>[
-              SizedBox(width: tokens.spacing.gap / 2),
-              const _ModifiedDot(),
-            ],
-            const Spacer(),
             if (onReset != null)
               FushiTextButton(
                 key: ValueKey<String>('shortcut-reset-scope-${scope.name}'),
@@ -1368,10 +1373,9 @@ class _KeySearchCapture extends StatelessWidget {
         autofocus: true,
         onKeyEvent: onKeyEvent,
         child: Listener(
-          onPointerDown: (PointerDownEvent event) {
-            final int? button = _domButtonFromPointerButtons(event.buttons);
-            if (button != null) onMouseButton(button);
-          },
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (PointerDownEvent event) =>
+              _captureMouseButton(event, onMouseButton),
           child: _CaptureSurface(
             prompt: t.shortcut_search_by_key_prompt,
             onCancel: onCancel,
@@ -1411,25 +1415,30 @@ class _KeyFilterBar extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          FushiIcon(
-            FushiIcons.commandKey,
-            size: 20,
-            color: skin.chip(context).secondary,
-          ),
-          SizedBox(width: tokens.spacing.gap),
-          Flexible(
-            child: Text(
-              t.shortcut_search_by_key_result,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: skin.chip(context).foreground,
-              ),
+          Expanded(
+            child: Row(
+              children: <Widget>[
+                FushiIcon(
+                  FushiIcons.commandKey,
+                  size: 20,
+                  color: skin.chip(context).secondary,
+                ),
+                SizedBox(width: tokens.spacing.gap),
+                Flexible(
+                  child: Text(
+                    t.shortcut_search_by_key_result,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: skin.chip(context).foreground,
+                    ),
+                  ),
+                ),
+                SizedBox(width: tokens.spacing.gap),
+                _BindingKeycap(binding: binding, brand: brand),
+              ],
             ),
           ),
-          SizedBox(width: tokens.spacing.gap),
-          _BindingKeycap(binding: binding, brand: brand),
-          const Spacer(),
           FushiIconButton(
             key: const Key('shortcut_key_search_rearm'),
             icon: FushiIcons.commandKey,

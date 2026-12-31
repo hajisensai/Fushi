@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   final String header = File(
     '../native/galgame_hook/hook/adapters/sgre_lookup.h',
@@ -176,10 +178,10 @@ void main() {
       methodBody(overlaySource, 'void PollOverlayFrame()'),
     );
     final String handleInput = compactCode(
-      methodBody(controllerSource, 'Future<void> handleInput('),
+      DartSource(controllerSource).bodyCode('handleInput'),
     );
     final String dismissControl = compactCode(
-      methodBody(controllerSource, 'Future<void> _runQueuedOutsideDismiss('),
+      DartSource(controllerSource).bodyCode('_runQueuedOutsideDismiss'),
     );
 
     expect(ipcHeader.contains('kLookupInputDismissOutside = 5'), isTrue);
@@ -207,13 +209,15 @@ void main() {
       isTrue,
       reason: 'DirectInput detour 不能与 overlay WndProc 并发写共享输入环',
     );
-    final int queueDismiss = poll.indexOf('kLookupInputDismissOutside');
-    final int queueReturn = poll.indexOf('return', queueDismiss);
-    expect(queueDismiss, greaterThanOrEqualTo(0));
-    expect(queueReturn, greaterThan(queueDismiss));
+    final String dismiss = balancedBlockFrom(
+      poll,
+      poll.indexOf('if(dismiss_epoch!=0&&dismiss_epoch==visible_epoch'),
+    );
+    expect(dismiss, contains('kLookupInputDismissOutside'));
+    expect(dismiss, endsWith('return;}'));
     expect(
-      poll.substring(queueDismiss, queueReturn).contains('HideOverlay()'),
-      isFalse,
+      dismiss,
+      isNot(contains('HideOverlay()')),
       reason: '必须等 Dart 普通 dismiss 帧返回，期间保持 raw-input shield fail-closed',
     );
     expect(poll.contains('g_overlay.outside_dismiss_pending=true'), isTrue);

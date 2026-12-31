@@ -9,6 +9,7 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/pages/implementations/book_detail_page.dart';
 import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_audio/fushi_audio.dart' show SrtBook, SrtBookRepository;
@@ -23,6 +24,7 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/test_sfnt.dart';
 import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/test_platform_services.dart';
@@ -49,17 +51,12 @@ void main() {
       ).readAsStringSync();
       final String historySource = readReaderHistorySource();
 
-      final int actionsStart = source.indexOf('List<Widget> getActions');
-      final int importButtonStart = source.indexOf(
-        'Widget buildBookImportButton',
+      final DartSource reader = DartSource(source);
+      final String actionsBody = reader.bodyCode('getActions');
+      expect(
+        reader.declarationCode('buildBookImportButton'),
+        contains('Widget buildBookImportButton'),
       );
-      final String actionsBody = source.substring(
-        actionsStart,
-        importButtonStart,
-      );
-
-      expect(actionsStart, isNonNegative);
-      expect(importButtonStart, isNonNegative);
       expect(actionsBody, contains('buildBookImportButton'));
       expect(actionsBody, isNot(contains('buildTweaksButton')));
       expect(source, isNot(contains('Widget buildTweaksButton')));
@@ -1036,16 +1033,9 @@ void main() {
       final String src = File(
         'lib/src/media/sources/reader_fushi_source.dart',
       ).readAsStringSync();
-      final int start = src.indexOf('Future<DeleteBookResult> deleteBook(');
-      final int end = src.indexOf(
-        'static ReaderSettings? readerSettings',
-        start,
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource(src).bodyCode('deleteBook');
 
-      final int rowDelete = body.indexOf('deleteEpubBook(bookKey');
+      final int rowDelete = body.indexOf(RegExp(r'deleteEpubBook\(\s*bookKey'));
       final int cleanupCatch = body.indexOf(
         "'ReaderFushiSource.deleteBook.cleanup'",
       );
@@ -1507,6 +1497,44 @@ void main() {
         prog.position,
         before + 250,
         reason: 'charOffset>=0 是精确值，必须压过归一化分数',
+      );
+    });
+
+    test('读到章末时 charOffset 是末屏首字：按满章算，短篇读完就是读完', () {
+      // 阅读器落库的真实形状：3000 字的单章书，末屏从第 2600 字起。
+      final ({int position, int duration}) prog = computeBookProgress(
+        sectionChars: const <int>[3000],
+        sectionIndex: 0,
+        charOffset: 2600,
+        normCharOffset: 10000,
+      );
+      expect(prog, (position: 3000, duration: 3000));
+      expect(
+        BookDetailSnapshot.fromShelf(
+          title: '短篇',
+          markedRead: true,
+          position: prog.position,
+          duration: prog.duration,
+        ).completed,
+        isTrue,
+        reason: '主按钮应是「重读」，不是「继续」',
+      );
+      // 重读到一半退出：分数不满，照精确偏移接着读。
+      final ({int position, int duration}) again = computeBookProgress(
+        sectionChars: const <int>[3000],
+        sectionIndex: 0,
+        charOffset: 1200,
+        normCharOffset: 4000,
+      );
+      expect(again.position, 1200);
+      expect(
+        BookDetailSnapshot.fromShelf(
+          title: '短篇',
+          markedRead: true,
+          position: again.position,
+          duration: again.duration,
+        ).completed,
+        isFalse,
       );
     });
 

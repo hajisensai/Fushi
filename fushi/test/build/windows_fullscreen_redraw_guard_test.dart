@@ -23,7 +23,10 @@ void main() {
       );
       expect(start, isNonNegative);
       expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = methodBody(
+        source,
+        'void FlutterWindow::WindowSetFullscreen(',
+      );
       final int before = handler.indexOf(
         'const bool was_fullscreen = IsFullscreen();',
       );

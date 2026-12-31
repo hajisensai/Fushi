@@ -93,6 +93,7 @@ class _WebBrowserSearchEnginesPageState
       icon: FushiIcons.delete,
       confirmLabel: t.options_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok) return;
     await removeWebBrowserCustomSearchEngine(widget.prefs, engine.id);

@@ -7,6 +7,7 @@ MCP 客户端直接调用：查库、改设置、下字幕、管下载……app 
 
 - 工具清单由操作目录的描述**自动生成**（每条操作一个工具），不另写一份；目录里新增的操作
   自动出现在 MCP 里。
+- 有声书、有声漫画、字幕这类多步任务，先让 AI 用 `guide` 工具读内置的操作流程（与 [ai/](ai/README.md) 同一份）。
 - 默认**关闭**。要在设置里亲手打开，并生成配对令牌。
 - 只监听本机回环地址 `127.0.0.1`，网页里的请求一律拒绝。
 
@@ -83,7 +84,7 @@ claude mcp add fushi -e FUSHI_MCP_TOKEN=<配对令牌> -- "C:\Users\<你>\AppDat
 ## 3. 外部 AI 能做什么、不能做什么
 
 工具名是操作 id 把 `.` 换成 `__`（例如 `settings.set` → `settings__set`），说明就是目录里
-给模型看的英文说明，末尾写明执行方式。另有一个 `undo_action` 工具。
+给模型看的英文说明，末尾写明执行方式。另有 `undo_action` 与 `guide`（读内置的操作流程，只读）两个工具。
 
 | 风险级（沿用操作描述） | 外部调用时 |
 |---|---|
@@ -91,6 +92,10 @@ claude mcp add fushi -e FUSHI_MCP_TOKEN=<配对令牌> -- "C:\Users\<你>\AppDat
 | 可撤销的写 | 直接执行；结果里带 `actionId`，记入「AI 操作记录」 |
 | 装扩展、添加扩展仓库等（`confirm`） | **Fushi 窗口里弹确认框**，你点「执行」才跑；之后仍可撤销 |
 | 不可逆（删磁盘文件、向第三方发数据……） | **Fushi 窗口里弹确认框**，你点「执行」才跑 |
+
+- **以后都用 API**：外部 AI 要把「AI 功能一律用 API」长期记下来时（`aiRoute=api` 且范围是
+  `feature` / `all`，或 `settings.ai.route.set` 等），也在 Fushi 窗口里弹确认框，你点「以后都用
+  API」才记住；没点就不记、也不执行那次操作。命令行来的同样要点。只这一次用 API 不弹。
 
 - 确认框只能在 Fushi 里点。外部 AI 填不出「已确认」：确认类参数（`confirm`、
   `trustSigner` 等）不在工具 schema 里，带上就直接报错；风险级也由目录决定，调用方改不了。
@@ -116,8 +121,8 @@ claude mcp add fushi -e FUSHI_MCP_TOKEN=<配对令牌> -- "C:\Users\<你>\AppDat
 
 - **信任边界是「本机的这个系统用户」。** 控制通道的发现文件 `endpoint.json`（位置见上文
   「直接走 HTTP」）里有控制通道 token，任何以你的身份运行、能读你文件的程序都能读到它，
-  然后直接调控制通道 `/api/admin/...`——那里是「用户本人」身份，没有确认框、没有 MCP 的
-  这些限制，等同于你自己在操作 Fushi。
+  然后直接调控制通道 `/api/admin/...`——那里是「用户本人」身份，除了上面的「以后都用
+  API」，没有确认框、没有 MCP 的这些限制，等同于你自己在操作 Fushi。
 - 因此，**一个同时有文件读写或 shell 权限的 MCP 客户端**（例如能执行命令的编码代理、开了
   文件系统工具的桌面客户端）在能力上等于你本人：它可以绕开 MCP 通道去读发现文件、直接
   调控制通道。只开 MCP、不给它文件 / shell 权限时，上面的限制才真正生效。
@@ -153,6 +158,7 @@ claude mcp add fushi -e FUSHI_MCP_TOKEN=<配对令牌> -- "C:\Users\<你>\AppDat
 | `Fushi is still starting up` | app 还在初始化，稍后再试 |
 | 工具调用一直不返回 | Fushi 里在等你点确认框（窗口可能在别的桌面 / 被最小化了） |
 | `user_declined` / `confirmation_expired` | 你拒绝了，或 2 分钟内没回答 |
+| `ai_route_not_confirmed` | 要长期记住用 API，而你没有在 Fushi 里同意（`details.reason` 写明是拒绝、超时、弹不出来还是取消） |
 | `rejected` | 这条操作当前不可用（模块被关、平台不支持、没配置），与工具清单不列它是同一原因 |
 | `undo_action` 回 `not_found` | 不是这条连接做的（别的连接、app 内 AI 助手，或 Fushi 重启后会话变了）；到操作记录页撤 |
 | 手机上没有这个开关 | MCP 挂在桌面控制通道上，只有桌面版有 |

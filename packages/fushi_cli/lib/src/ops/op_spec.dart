@@ -20,6 +20,7 @@ library;
 
 import 'package:fushi_cli/src/ctl_routes.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 
 /// handler：拿按参数表解析的 [OpArgs]（带类型取值）。返回值必须可 JSON 编码；
 /// null 视为 `{"ok": true}`。
@@ -58,7 +59,8 @@ class OpSpec {
     required this.method,
     required this.pattern,
     required this.summary,
-    this.params = const <OpParam>[],
+    List<OpParam> params = const <OpParam>[],
+    this.aiUses = const <OpAiUse>[],
     this.risk = OpRisk.read,
     this.longRunning = false,
     this.needsUi = false,
@@ -70,7 +72,8 @@ class OpSpec {
     this.inProcessOnly = false,
     this.exposeToAgent = true,
     this.paths = CtlPathStyle.segments,
-  }) : raw = false;
+  }) : raw = false,
+       ownParams = params;
 
   /// 原始端点（上传原始字节、流式代理、文件下载）：处理器直接拿 shelf 请求、回 shelf
   /// 响应（[bindRaw]）。它不进操作目录——模型给不了字节流、也收不了文件——所以没有
@@ -81,10 +84,12 @@ class OpSpec {
     required this.method,
     required this.pattern,
     required this.summary,
-    this.params = const <OpParam>[],
+    List<OpParam> params = const <OpParam>[],
     this.requiresReady = true,
     this.paths = CtlPathStyle.segments,
   }) : raw = true,
+       ownParams = params,
+       aiUses = const <OpAiUse>[],
        exposeToAgent = false,
        risk = OpRisk.read,
        longRunning = false,
@@ -107,7 +112,16 @@ class OpSpec {
   /// 给模型和 `op ls` 用的英文一句话。
   final String summary;
 
-  final List<OpParam> params;
+  /// 声明里手写的参数。
+  final List<OpParam> ownParams;
+
+  /// 这个操作会用到哪些 AI 功能（[OpAiUse]）。声明了就自动带上「由谁做」两个参数。
+  final List<OpAiUse> aiUses;
+
+  /// 全部参数：手写的，加上由 [aiUses] 派生的 [kAiRouteParams]。
+  List<OpParam> get params =>
+      aiUses.isEmpty ? ownParams : <OpParam>[...ownParams, ...kAiRouteParams];
+
   final OpRisk risk;
 
   /// 见 [FushiOpSpec.longRunning]。
@@ -195,6 +209,7 @@ class OpSpec {
     String? Function(Object? result)? taskIdOf,
     bool Function()? consentGranted,
     Map<OpParam, OpGateRule> gates = const <OpParam, OpGateRule>{},
+    OpAiRuntime? ai,
   }) => FushiOp.fromSpec(
     this,
     handler: handler,
@@ -206,6 +221,7 @@ class OpSpec {
     taskIdOf: taskIdOf,
     consentGranted: consentGranted,
     gates: gates,
+    ai: ai,
   );
 
   /// 只挂成一条 HTTP 路由（不产生 [FushiOp]、不进操作目录）。
@@ -372,6 +388,12 @@ Map<String, OpParam> opParamsByWireName(OpSpec spec) {
 /// [OpSpec] 的构造期约束（见 [OpSpec] 文档）。违反抛 [ArgumentError]。
 void validateOpSpec(OpSpec spec) {
   opParamsByWireName(spec);
+  final Set<String> aiFeatures = <String>{
+    for (final OpAiUse use in spec.aiUses) use.feature,
+  };
+  if (aiFeatures.length != spec.aiUses.length) {
+    throw ArgumentError('${spec.id}：aiUses 里同一个功能只写一次');
+  }
   for (final OpParam p in spec.params) {
     if (p.userGate && p.type != OpParamType.boolean) {
       throw ArgumentError('${spec.id}：表态参数 ${p.name} 必须是布尔');
@@ -503,6 +525,7 @@ class OpArgs extends CtlCall {
     super.query,
     super.body,
     super.fromModel,
+    super.origin,
     super.ignoredParams,
     super.undoReceipt,
   }) : _spread = spread;
@@ -566,6 +589,7 @@ class OpArgs extends CtlCall {
       query: call.query,
       body: call.body,
       fromModel: call.fromModel,
+      origin: call.origin,
       ignoredParams: call.ignoredParams,
       undoReceipt: call.undoReceipt,
     );
@@ -601,7 +625,10 @@ class OpArgs extends CtlCall {
   /// 写的原始值（模型常把布尔 / 整数写成字符串），这里是按声明转换过的。
   Map<String, Object?> get declaredValues => <String, Object?>{
     for (final OpParam p in spec.params)
-      if (!p.userGate && !p.inPath && _coerced.containsKey(p.name))
+      if (!p.userGate &&
+          !p.inPath &&
+          !kAiRouteParams.contains(p) &&
+          _coerced.containsKey(p.name))
         p.name: _coerced[p.name],
   };
 

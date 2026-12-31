@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
@@ -414,25 +415,17 @@ class _AudiobookshelfLibraryViewState extends State<AudiobookshelfLibraryView>
             )
           else
             _grid(context, tokens),
-          if (_loadingMore)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(tokens.spacing.card),
-                child: const FushiLoadingView(compact: true),
+          SliverToBoxAdapter(
+            child: FushiLoadMoreFooter(
+              status: FushiLoadMoreStatus.of(
+                // 搜索只在已加载的里面筛，不翻页。
+                hasMore: _hasMore && _query.isEmpty,
+                loading: _loadingMore,
+                failed: _loadMoreFailed,
               ),
-            )
-          else if (_loadMoreFailed)
-            SliverToBoxAdapter(
-              child: Center(
-                child: FushiTextButton.icon(
-                  onPressed: () => unawaited(_loadMore()),
-                  icon: const FushiIcon(FushiIcons.refresh),
-                  label: Text(t.retry),
-                ),
-              ),
-            )
-          else
-            SliverToBoxAdapter(child: SizedBox(height: tokens.spacing.section)),
+              onLoadMore: () => unawaited(_loadMore()),
+            ),
+          ),
         ],
       ),
     );

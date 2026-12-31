@@ -9,7 +9,7 @@
 ///   时排空）。释放由库触发器做（属主删除 / 改值），这里不管。
 /// - **回收器**：Fushi 里**唯一**删受管文件的地方。账本行进 `pending_delete` 后被唤醒，
 ///   按键集分页把待删从头走到尾（删不掉的行不挡后面的）。每页一个事务、先拿写锁
-///   （[ManagedFileLedger.lockForReclaim]），在锁内对全部路径列做权威核对（仍被指着就
+///   （[FushiDatabase.writeLockedTransaction]），在锁内对全部路径列做权威核对（仍被指着就
 ///   复活、不删）、再删文件 / 改名墓碑、删账本行，核对与删除之间别处写不进新引用；
 ///   文件在释放之后又被写过（同名覆盖、重新导入到同一目录）就作废这条待删（删账本行、
 ///   不删文件：盘上已不是被释放的那份）；删不掉（被占用 / 权限）保持待删、
@@ -167,6 +167,13 @@ final class ManagedReconcileReport {
   ManagedReclaimReport reclaim = ManagedReclaimReport();
 }
 
+/// 对账扫描判成孤儿的一项：判定时量到的修改时刻，与照同一口径再量一次的办法。
+typedef _Orphan = ({
+  ManagedFileKey key,
+  int modified,
+  Future<int> Function() measure,
+});
+
 /// 受管文件账本的引擎侧（见库文档）。
 final class ManagedFileKeeper {
   /// [areas] 缺省取本 isolate 根注册表登记的区域表；[now] 只给测试。
@@ -184,6 +191,7 @@ final class ManagedFileKeeper {
        _ledger = ManagedFileLedger(
          _db,
          areas ?? rootRegistry.hostRoots.managedAreas,
+         schemaVersion: kFushiDbSchemaVersion,
          now: now,
        );
 
@@ -359,10 +367,9 @@ final class ManagedFileKeeper {
   /// 看一次（改名的墓碑换了键，可能在游标后面再出现，用 `seen` 挡掉）。本会话删失败过的键先跳过；这一轮有新的回收工作时再连同它们一起重试一次（只剩它们时不重试：那是
   /// 自己记失败的写唤醒的，原地重试就成了忙等）。
   ///
-  /// 目录先于文件：删掉目录里的一个文件会刷新目录的修改时刻，之后再轮到这个目录就会被当成
-  /// 「释放后又被写过」作废，里面没登记的文件从此没人删。先后不能靠释放时刻排：目录由
-  /// [ManagedFileLedger.discard] 按 Dart 的钟记，目录里的文件由库触发器按 SQLite 的钟记，
-  /// 同一个事务里两只钟能差出先后。
+  /// 落在另一个待删目录里面的条目不单独动（[ManagedFileLedger.insidePendingDir]），也不算新
+  /// 工作（目录失败着、里面有待删时，算进去会被自己记失败的写反复唤醒）。目录先于文件只是
+  /// 让里面的文件在目录有结果之后同一轮就能处理，正确性不靠这个先后。
   Future<ManagedReclaimReport> _reclaimUnlocked() async {
     final ManagedReclaimReport report = ManagedReclaimReport();
     final int horizon = _now();
@@ -380,10 +387,13 @@ final class ManagedFileKeeper {
         );
         if (rows.isEmpty) break;
         cursor = rows.last;
+        final Set<ManagedFileKey> inside = await _ledger.insidePendingDir(
+          rows.map(_keyOf).nonNulls,
+        );
         final List<ManagedFileRow> fresh = <ManagedFileRow>[];
         for (final ManagedFileRow row in rows) {
           final ManagedFileKey? key = _keyOf(row);
-          if (key == null || !seen.add(key)) continue;
+          if (key == null || inside.contains(key) || !seen.add(key)) continue;
           (_failedThisSession.contains(key) ? retry : fresh).add(row);
         }
         if (fresh.isEmpty) continue;
@@ -405,8 +415,12 @@ final class ManagedFileKeeper {
     return report;
   }
 
-  /// 一页待删：一个先拿写锁的事务里做权威核对、删文件 / 改名墓碑、删账本行；墓碑在事务外
-  /// 递归删。新墓碑的键记进 [seen]（本轮不再看它）。
+  /// 一页待删：一个先拿写锁的事务里做权威核对、删文件 / 改名墓碑、删账本行；墓碑里的内容在
+  /// 事务外递归删。新墓碑的键记进 [seen]（本轮不再看它）。
+  ///
+  /// 会刷新别的受管目录修改时刻的动作（删文件、改名、删掉墓碑本身）全在写锁里、核对过没有
+  /// 待删目录罩着之后才做：释放时刻也在写锁里取，所以回收器自己的动作一定早于罩着它的目录
+  /// 的释放，「修改时刻晚于释放时刻」只可能是别人写的。
   Future<void> _reclaimPage(
     List<ManagedFileRow> rows,
     ManagedReclaimReport report,
@@ -415,8 +429,7 @@ final class ManagedFileKeeper {
     final List<({String path, ManagedFileKey tomb, ManagedFileKey key})>
     tombstones = <({String path, ManagedFileKey tomb, ManagedFileKey key})>[];
     final Set<ManagedFileKey> done = <ManagedFileKey>{};
-    await _db.transaction(() async {
-      await _ledger.lockForReclaim();
+    await _db.writeLockedTransaction(() async {
       final Set<ManagedFileKey> referenced = await _ledger
           .referencedAnywhere(<(ManagedFileKey, bool)>[
             for (final ManagedFileRow row in rows)
@@ -439,9 +452,15 @@ final class ManagedFileKeeper {
             for (final ManagedFileRow row in rows)
               if (_keyOf(row) case final ManagedFileKey key) (key, row.isDir),
           ]);
+      // 选出这一页之后、拿到写锁之前，罩着它的目录可能刚被释放。
+      final Set<ManagedFileKey> inside = await _ledger.insidePendingDir(
+        rows.map(_keyOf).nonNulls,
+      );
       for (final ManagedFileRow row in rows) {
         final ManagedFileKey? key = _keyOf(row);
-        if (key == null || referenced.contains(key)) continue;
+        if (key == null || referenced.contains(key) || inside.contains(key)) {
+          continue;
+        }
         if (!ours.contains(key)) {
           await _ledger.abandonSuperseded(key);
           report.disowned++;
@@ -456,14 +475,26 @@ final class ManagedFileKeeper {
         in tombstones) {
       seen.add(t.tomb);
       try {
-        await Directory(t.path).delete(recursive: true);
+        for (final FileSystemEntity e in await Directory(
+          t.path,
+        ).list(followLinks: false).toList()) {
+          await e.delete(recursive: true);
+        }
+        await _db.writeLockedTransaction(() async {
+          // 罩着它的目录在改名之后被释放：墓碑留在原处，跟着目录走。
+          if ((await _ledger.insidePendingDir(<ManagedFileKey>[
+            t.tomb,
+          ])).isNotEmpty) {
+            return;
+          }
+          await Directory(t.path).delete(recursive: true);
+          await _ledger.forgetReclaimed(t.tomb);
+          await _removeEmptiedBookDir(t.tomb, t.path);
+          done.add(t.key);
+        });
       } on FileSystemException catch (e) {
         await _fail(t.tomb, e.toString(), report);
-        continue;
       }
-      await _ledger.forgetReclaimed(t.tomb);
-      done.add(t.key);
-      await _removeEmptiedBookDir(t.tomb, t.path);
     }
     for (final ManagedFileKey key in done) {
       _failedThisSession.remove(key);
@@ -725,10 +756,24 @@ final class ManagedFileKeeper {
             rel.substring(0, i),
         ],
       };
-      final List<(ManagedFileKey, String)> orphanFiles =
-          <(ManagedFileKey, String)>[];
-      final List<(ManagedFileKey, String)> orphanDirs =
-          <(ManagedFileKey, String)>[];
+      final List<_Orphan> orphanFiles = <_Orphan>[];
+      final List<_Orphan> orphanDirs = <_Orphan>[];
+      // 判孤儿用的修改时刻一起带走：登记时在写锁里照同一个量法再量一次，变了就不收。
+      Future<void> judge(
+        List<_Orphan> into,
+        String rel,
+        Future<int> Function() measure,
+        bool Function(int modifiedMs) keep,
+      ) async {
+        final int modified = await measure();
+        if (keep(modified)) return;
+        into.add((
+          key: ManagedFileKey(area.root, rel),
+          modified: modified,
+          measure: measure,
+        ));
+      }
+
       try {
         await for (final FileSystemEntity e in dir.list(followLinks: false)) {
           final String name = p.basename(e.path);
@@ -747,18 +792,19 @@ final class ManagedFileKeeper {
                   known.contains(rel)) {
                 continue;
               }
-              final FileStat stat = await e.stat();
-              if (keeps(stat.modified.millisecondsSinceEpoch)) continue;
-              orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
+              await judge(orphanFiles, rel, () => _modifiedMs(e), keeps);
             case ManagedSweepKind.reclaimTombstones:
               if (e is! Directory ||
                   !name.contains(kManagedReclaimTombstoneMarker) ||
                   known.contains(rel)) {
                 continue;
               }
-              final FileStat stat = await e.stat();
-              if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
-              orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
+              await judge(
+                orphanDirs,
+                rel,
+                () => _modifiedMs(e),
+                (int modifiedMs) => modifiedMs > cutoff,
+              );
             case ManagedSweepKind.unregisteredEntries:
               if (e is! Directory || known.contains(rel)) continue;
               // 自己能证明的收自己；不能的只往里看一层版本目录。
@@ -768,11 +814,13 @@ final class ManagedFileKeeper {
                   ? <(Directory, String)>[(e, rel)]
                   : await _revisionDirsIn(area, e, rel);
               for (final (Directory dir, String dirRel) in candidates) {
-                if (claimed.contains(dirRel) ||
-                    keeps(await _newestModifiedMs(dir))) {
-                  continue;
-                }
-                orphanDirs.add((ManagedFileKey(area.root, dirRel), area.id));
+                if (claimed.contains(dirRel)) continue;
+                await judge(
+                  orphanDirs,
+                  dirRel,
+                  () => _newestModifiedMs(dir),
+                  keeps,
+                );
               }
           }
         }
@@ -780,17 +828,29 @@ final class ManagedFileKeeper {
         engineLog.log('managedFiles.sweep', e);
         continue;
       }
-      if (orphanFiles.isNotEmpty) {
-        await _ledger.adoptOrphans(orphanFiles);
-        adopted += orphanFiles.length;
-      }
-      if (orphanDirs.isNotEmpty) {
-        await _ledger.adoptOrphans(orphanDirs, isDir: true);
-        adopted += orphanDirs.length;
+      for (final (List<_Orphan> orphans, bool isDir) in <(List<_Orphan>, bool)>[
+        (orphanFiles, false),
+        (orphanDirs, true),
+      ]) {
+        if (orphans.isEmpty) continue;
+        final Map<ManagedFileKey, _Orphan> judged = <ManagedFileKey, _Orphan>{
+          for (final _Orphan orphan in orphans) orphan.key: orphan,
+        };
+        adopted += await _ledger.adoptOrphans(
+          judged.keys.map((ManagedFileKey key) => (key, area.id)),
+          isDir: isDir,
+          unchanged: (ManagedFileKey key) async {
+            final _Orphan orphan = judged[key]!;
+            return await orphan.measure() == orphan.modified;
+          },
+        );
       }
     }
     return adopted;
   }
+
+  static Future<int> _modifiedMs(FileSystemEntity e) async =>
+      (await e.stat()).modified.millisecondsSinceEpoch;
 
   /// 书目录 [bookDir]（区域根下的 [bookRel]）里同步安装的版本目录。列不了的目录（用户自己的、
   /// 没权限的）当没有，不连累别的目录。
@@ -848,14 +908,53 @@ final class ManagedFileKeeper {
 /// 表判区域；返回 false = [path] 不在账本会登记的区域里（不归账本，调用方自行处置）。
 /// 只按宿主根换算、不看来源：受管区域的文件夹登记成来源后，同一个文件的写法变成
 /// `fushi-src:`，但它仍在受管区域里，不能落到「调用方自行删」。
+///
+/// 交回的是调用这一刻盘上的内容：等库的写锁期间又写进来的（同一路径重新导入、库行还没
+/// 提交）不在内，拿到锁后逐个文件比对，多了或变了就不登记。只是少了东西不算：那是回收器在
+/// 锁里收走了里面先释放的条目。
 Future<bool> discardIntoManagedReclaim(
   FushiDatabase db,
   String path, {
   required bool isDir,
-}) => ManagedFileLedger(db, rootRegistry.hostRoots.managedAreas).discard(
-  buildStoredPathMapper(
-    rootRegistry.hostRoots,
-    DatabaseDefinedRoots.none,
-  ).classify(path),
-  isDir: isDir,
-);
+}) async {
+  final Map<String, (int, int)> before = await _contentOf(path, isDir: isDir);
+  return ManagedFileLedger(
+    db,
+    rootRegistry.hostRoots.managedAreas,
+    schemaVersion: kFushiDbSchemaVersion,
+  ).discard(
+    buildStoredPathMapper(
+      rootRegistry.hostRoots,
+      DatabaseDefinedRoots.none,
+    ).classify(path),
+    isDir: isDir,
+    unchanged: () async {
+      final Map<String, (int, int)> now = await _contentOf(path, isDir: isDir);
+      return now.entries.every(
+        (MapEntry<String, (int, int)> e) => before[e.key] == e.value,
+      );
+    },
+  );
+}
+
+/// [path] 里的全部文件：路径 → 修改时刻（微秒）与大小。回收器改名出来的墓碑里的不算（同一份
+/// 内容换了路径，不是新写的）。
+Future<Map<String, (int, int)>> _contentOf(
+  String path, {
+  required bool isDir,
+}) async {
+  if (!isDir) {
+    final FileStat stat = await FileStat.stat(path);
+    return <String, (int, int)>{
+      if (stat.type != FileSystemEntityType.notFound)
+        path: (stat.modified.microsecondsSinceEpoch, stat.size),
+    };
+  }
+  return <String, (int, int)>{
+    for (final StorageFileEntry file in await measureTreeFiles(path))
+      if (!p
+          .relative(file.path, from: path)
+          .contains(kManagedReclaimTombstoneMarker))
+        file.path: (file.modified.microsecondsSinceEpoch, file.bytes),
+  };
+}

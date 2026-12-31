@@ -42,6 +42,14 @@ Future<void> main(List<String> args) async {
   final CloudWorker w = CloudWorker(
     box: CloudBox(repo: box, remote: 'origin', scratch: scratch),
     home: Platform.environment['HOME']!,
+    guestInstaller:
+        Platform.isLinux &&
+            Platform.environment['FUSHI_CLOUD_GUEST_AUTO'] == '1' &&
+            Platform.environment['FUSHI_CLOUD_BASE']?.startsWith('/') == true
+        ? File.fromUri(
+            Platform.script.resolve('../../tool/cloud_units/guest_tools.sh'),
+          ).path
+        : null,
     scripts: '${File.fromUri(Platform.script).parent.path}/dist_test',
     idleFor: Duration(minutes: idle),
     log: (String l) => stdout.writeln('${DateTime.now().toUtc()} $l'),
@@ -59,19 +67,24 @@ class CloudWorker {
     required this.home,
     required this.scripts,
     required this.idleFor,
+    this.guestInstaller,
     required this.log,
     this.tick = const Duration(seconds: 2),
     this.beat = kCloudBeat,
     this.idleTick = kCloudIdleTick,
     this.idleBeat = kCloudIdleBeat,
+    this.retryAfter = const Duration(seconds: 5),
     this.environment = const <String, String>{},
-  });
+    StepProcesses? steps,
+  }) : _steps = steps ?? StepProcesses();
 
   final CloudBox box;
   final String home;
 
   /// develop's worker scripts (tool/dist_test).
   final String scripts;
+  final String? guestInstaller;
+  final String _guestSession = schedCloudId();
   final Duration idleFor;
   final Duration tick;
   final Duration beat;
@@ -80,11 +93,14 @@ class CloudWorker {
   final Duration idleTick;
   final Duration idleBeat;
 
+  /// How long to wait after a round in which the mailbox failed.
+  final Duration retryAfter;
+
   /// Added to the environment of every call.
   final Map<String, String> environment;
   final void Function(String line) log;
 
-  final StepProcesses _steps = StepProcesses();
+  final StepProcesses _steps;
   final Map<String, _Call> _calls = <String, _Call>{};
   late final int machine;
 
@@ -96,7 +112,9 @@ class CloudWorker {
   int _beats = 0;
   bool _dirty = false;
   final Stopwatch _sincePush = Stopwatch()..start();
-  final Stopwatch _idle = Stopwatch()..start();
+  // Booting, discovering the toolchain and publishing readiness are not
+  // idle time. Nobody can send work until the ready heartbeat is visible.
+  final Stopwatch _idle = Stopwatch();
 
   /// What the scheduler last wrote, and its word that work is on its way
   /// ([CloudIn.stay]), counted from when it was read.
@@ -115,7 +133,8 @@ class CloudWorker {
 
   Map<String, String> _fixed = const <String, String>{};
 
-  bool get _busy => _calls.values.any((_Call c) => !c.over);
+  bool get _busy =>
+      _installing != null || _calls.values.any((_Call c) => !c.over);
 
   /// The libraries another machine compiled, as a checkout
   /// worker_cache.sh can take them from (DIST_NATIVE_PEER).
@@ -125,21 +144,41 @@ class CloudWorker {
   /// Where this machine's kind of libraries is ([cloudNativeBranch]).
   late final String nativeBranch;
 
-  /// The tip of [nativeBranch] that [_peer] holds.
-  String? _nativeTip;
+  /// The tips of the native branches that [_peer] holds, this machine's own
+  /// kind and the others'.
+  Map<String, String> _nativeTips = const <String, String>{};
 
   /// [_shareNative] at work, and how long it rests after a failure.
   Future<void>? _sharing;
   Duration _shareWait = Duration.zero;
   final Stopwatch _shareRest = Stopwatch()..start();
 
-  Future<bool> serve() async {
+  Future<bool>? _serving;
+  bool _stopping = false;
+
+  Future<bool> serve() => _serving ??= _serve().whenComplete(() async {
+    _stopping = true;
+    if (_installerProcess case final Process p) await _steps.end(p);
+    await _installing;
+    await _sharing;
+    await _steps.close();
+    await box.close();
+  });
+
+  /// Stop taking work and release the current calls before the caller
+  /// removes this worker's checkout and mailbox.
+  Future<void> stop() async {
+    _stopping = true;
+    await _serving;
+  }
+
+  Future<bool> _serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
     log('cloud machine $machine${desk == null ? '' : ' of $desk'}, disk $boot');
     nativeBranch = cloudNativeBranch(await _toolchain());
     try {
-      await _fetchNative((await box.tips())[nativeBranch]);
+      await _fetchNative(_nativeOf(await box.tips()));
     } on Object catch (e) {
       log('native libraries from the mailbox: $e');
     }
@@ -147,14 +186,14 @@ class CloudWorker {
     log('ready: ${_fixed.entries.map((e) => '${e.key}=${e.value}').join(' ')}');
     _dirty = true;
     String? inTip;
-    String? nativeTip = _nativeTip;
+    Map<String, String> nativeTips = _nativeTips;
     int failures = 0;
     bool left = false;
-    while (true) {
+    while (!_stopping) {
       bool failed = false;
       try {
         final Map<String, String> tips = await box.tips();
-        nativeTip = tips[nativeBranch];
+        nativeTips = _nativeOf(tips);
         final String? tip = tips[_branch(CloudLeg.inbox)];
         if (tip != null && tip != inTip) {
           await _take(await box.fetch(_branch(CloudLeg.inbox)));
@@ -164,6 +203,7 @@ class CloudWorker {
         failed = true;
         log('mailbox read: $e');
       }
+      _prepareWhenIdle();
       // A slow ls-remote can consume the whole heartbeat interval. Even
       // when it failed, send buffered output and exits before the next read.
       try {
@@ -181,13 +221,13 @@ class CloudWorker {
         failures++;
         // The scheduler took this machine for gone long ago.
         if (failures > 60) break;
-        await Future<void>.delayed(const Duration(seconds: 5));
+        await Future<void>.delayed(retryAfter);
       } else {
         failures = 0;
       }
       if (_busy) {
         _idle.reset();
-      } else if (_leavesIn == Duration.zero) {
+      } else if (_idle.isRunning && _leavesIn == Duration.zero) {
         // Not until the mailbox has agreed that nothing came meanwhile.
         try {
           if (await _leave(inTip)) {
@@ -203,11 +243,11 @@ class CloudWorker {
           if (failures > 60) break;
         }
       }
-      _shareNative(nativeTip);
+      _shareNative(nativeTips);
       await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
-      if (!c.over) await _steps.end(c.process!);
+      if (c.running case final Process p) await _steps.end(p);
     }
     if (!left) {
       try {
@@ -216,9 +256,6 @@ class CloudWorker {
         log('mailbox: $e');
       }
     }
-    await _sharing;
-    await _steps.close();
-    await box.close();
     return true;
   }
 
@@ -304,33 +341,56 @@ class CloudWorker {
     for (final _Call c in _calls.values.toList()) {
       if (want.calls.contains(c.id)) continue;
       _calls.remove(c.id);
-      if (!c.over) {
+      if (c.running case final Process p) {
         log('call ${c.id} given up');
-        await _steps.end(c.process!);
+        await _steps.end(p);
       }
     }
     for (final String id in want.calls) {
-      final String? cmd = files['$id/cmd'];
-      final String? input = files['$id/stdin'];
-      if (_calls.containsKey(id) || cmd == null || input == null) continue;
+      if (_calls.containsKey(id)) continue;
       _idle.reset();
-      final _Call c = _calls[id] = _Call(id);
-      await _start(c, await box.read(cmd), await box.read(input));
+      _calls[id] = await _start(id, files['$id/cmd'], files['$id/stdin']);
     }
   }
 
-  Future<void> _start(_Call c, String command, String input) async {
-    final Process p = c.process = await _steps.start(
-      'bash',
-      <String>['-c', command],
-      workingDirectory: home,
-      environment: <String, String>{
-        ...environment,
-        'HOME': home,
-        'FUSHI_CLOUD_BOX': box.repo,
-        'DIST_NATIVE_PEER': _peer,
-      },
-    );
+  /// A call is either running or has an exit to send. Do not let a failed
+  /// read or spawn leave a call that can neither finish nor be cancelled
+  /// (BUG-6879). An unmarked 255 lets the scheduler reassign its work.
+  Future<_Call> _start(String id, String? cmd, String? stdinBlob) async {
+    final Process p;
+    final String input;
+    try {
+      if (cmd == null || stdinBlob == null) {
+        throw CloudBoxError('missing command or stdin');
+      }
+      final String command = await box.read(cmd);
+      // On Linux the process launcher can truncate an argv word at NUL
+      // rather than rejecting it. Never run a prefix of a mailbox command.
+      if (command.contains('\x00')) throw CloudBoxError('invalid command');
+      input = await box.read(stdinBlob);
+      p = await _steps.start(
+        'bash',
+        <String>['-c', command],
+        workingDirectory: home,
+        environment: <String, String>{
+          ...environment,
+          if (_guestPath != null) 'PATH': _guestPath!,
+          'HOME': home,
+          'FUSHI_CLOUD_BOX': box.repo,
+          'DIST_NATIVE_PEER': _peer,
+        },
+      );
+    } on Object catch (e) {
+      // A ProcessException's full text includes the command and arguments.
+      final String why = switch (e) {
+        ProcessException() => e.message,
+        CloudBoxError() => e.message,
+        _ => e.runtimeType.toString(),
+      };
+      log('call $id could not start: $why');
+      return _Call.failed(id, why);
+    }
+    final _Call c = _Call(id, p);
     Future<void> gather(Stream<List<int>> s, StringBuffer into) => s
         .transform(const Utf8Decoder(allowMalformed: true))
         .forEach(into.write);
@@ -351,10 +411,9 @@ class CloudWorker {
         out,
         err,
       ]).timeout(const Duration(seconds: 10), onTimeout: () => <void>[]);
-      c
-        ..exit = code
-        ..over = true;
+      c.exit = code;
     }());
+    return c;
   }
 
   /// The last push ([CloudBox.leave]); false: there is work after all.
@@ -418,6 +477,7 @@ class CloudWorker {
     );
     files[kCloudStateFile] = await box.store(say.encode());
     await box.publish(_branch(CloudLeg.outbox), files);
+    if (!closed && !_idle.isRunning) _idle.start();
     for (final _Call c in ended) {
       c.told = true;
     }
@@ -433,7 +493,11 @@ class CloudWorker {
           'bash',
           <String>['-c', script, 'bash', ...args],
           workingDirectory: home,
-          environment: <String, String>{...environment, 'HOME': home},
+          environment: <String, String>{
+            ...environment,
+            if (_guestPath != null) 'PATH': _guestPath!,
+            'HOME': home,
+          },
         );
         await p.stdin.close();
         final ({ProcessResult result, bool stalled, bool overran}) done =
@@ -446,15 +510,112 @@ class CloudWorker {
         return '${done.result.stdout}';
       });
 
-  /// What an ssh worker's probe asks (sched_remote_ssh.dart probe).
-  Future<Map<String, String>> _hello() async {
+  // Preparing an SDK is never a prerequisite for the heartbeat or for
+  // running an unrelated job. No caller can name a script, URL or version.
+  final Set<String> _attempted = <String>{};
+  Future<void>? _installing;
+  Process? _installerProcess;
+  String? _guestPath;
+  bool _newProbe = false;
+
+  void _prepareWhenIdle() {
+    if (_newProbe) {
+      _dirty = true;
+      _newProbe = false;
+    }
+    final String? installer = guestInstaller;
+    if (installer == null || _stopping || _busy) return;
+    final Set<String> needed = _want
+        .guestPackages(
+          _guestSession,
+          schedExesOf(_fixed['exes']) ?? const <String>{},
+        )
+        .difference(_attempted);
+    if (needed.isEmpty) return;
+    // Once per worker, including failed downloads. A later job can
+    // still run locally or elsewhere and the node keeps all other tools.
+    _attempted.addAll(needed);
+    _installing = _prepare(installer, needed)
+        .catchError((Object error) {
+          log('guest preparation unavailable (${error.runtimeType})');
+        })
+        .whenComplete(() {
+          _installing = null;
+          _newProbe = true;
+        });
+  }
+
+  Future<void> _prepare(String installer, Set<String> needed) async {
+    final Map<String, String> env = <String, String>{
+      ...Platform.environment,
+      ...environment,
+    };
+    log('preparing optional guest tools: ${needed.join(', ')}');
+    final Process child = await _steps.start(
+      'bash',
+      <String>[
+        '-c',
+        r'''
+bash "$1" install "${@:2}" >&2
+result=$?
+. "${1%/*}/env.sh" || exit 1
+printf %s "$PATH"
+exit "$result"
+''',
+        'bash',
+        installer,
+        ...needed,
+      ],
+      workingDirectory: home,
+      includeParentEnvironment: false,
+      environment: <String, String>{
+        'HOME': home,
+        'PATH': _guestPath ?? env['PATH']!,
+        'LANG': 'C.UTF-8',
+        'FUSHI_CLOUD_BASE': env['FUSHI_CLOUD_BASE']!,
+      },
+    );
+    _installerProcess = child;
+    try {
+      await child.stdin.close();
+      if (_stopping) await _steps.end(child);
+      final ({ProcessResult result, bool stalled, bool overran}) done =
+          await collectDistProcess(
+            child,
+            ceiling: const Duration(minutes: 10),
+            kill: () => _steps.end(child),
+            afterExit: () => _steps.end(child),
+          );
+      if (_stopping) return;
+      final String path = '${done.result.stdout}'.trim();
+      if (path.startsWith('/') && !path.contains(RegExp(r'[\r\n\x00]'))) {
+        _guestPath = path;
+      }
+      if (done.result.exitCode != 0) {
+        log('some optional guest tools unavailable');
+      }
+    } finally {
+      _installerProcess = null;
+    }
+    // A successful download alone does not grant any new capability.
+    final String probed = await _probeExes();
+    _fixed = <String, String>{..._fixed, 'exes': probed};
+    log('guest tools probed again');
+  }
+
+  Future<String> _probeExes() async {
     final String exes = await _bash(
       'bash "\$1/worker_slot.sh" exes "\${@:2}"',
-      <String>[scripts, ...schedExeProbeSpecs()],
+      <String>[scripts, ...schedExeProbeSpecs(cloud: true)],
     );
-    final Set<String> found =
-        schedExesOf(parseDistHello(exes)['exes']) ?? <String>{};
+    return (schedExesOf(parseDistHello(exes)['exes']) ?? <String>{}).join(',');
+  }
+
+  /// What an ssh worker's probe asks (sched_remote_ssh.dart probe).
+  Future<Map<String, String>> _hello() async {
+    final String exes = await _probeExes();
     return <String, String>{
+      if (guestInstaller != null) 'guestSession': _guestSession,
       ...parseDistHello(
         await _bash(
           r'''
@@ -473,7 +634,7 @@ printf 'prepare_missing=%s\n' "$(bash "$1/worker_prepare.sh" --missing 2> /dev/n
           <String>[scripts],
         ),
       ),
-      'exes': found.join(','),
+      'exes': exes,
       // The allowance of a cloud disk is about 30 GB; a checkout with its
       // builds takes under 10.
       'min_free_disk_gb': '3',
@@ -501,10 +662,22 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
     return <String>{
       for (final Directory crate in d.listSync().whereType<Directory>())
         for (final Directory key in crate.listSync().whereType<Directory>())
-          if (!_nameOf(key).startsWith('.'))
-            '${_nameOf(crate)}/${_nameOf(key)}',
+          if ('${_nameOf(crate)}/${_nameOf(key)}' case final String set
+              when kCloudNativeSet.hasMatch(set))
+            set,
     };
   }
+
+  /// Of the sets of the checkout, the ones compiled there: worker_cache.sh
+  /// writes that down as it happens, on the disk beside them. Only these are
+  /// left for the others: whose a set is cannot be told later from which
+  /// branches there are -- the one it came from may be gone, and this may be
+  /// another process on the same disk.
+  Set<String> _nativeBuilt() => <String>{
+    for (final String set in _nativeSets(_checkout))
+      if (File('$_checkout/.git/fushi-dist/native-built/$set').existsSync())
+        set,
+  };
 
   static String _nameOf(Directory d) => d.path.split('/').last;
 
@@ -530,15 +703,26 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   /// Brings what the others compiled and leaves what this machine did, beside
   /// whatever runs here: a crate just built is there for every machine while
   /// this one is still at the next crate, or at its tests (BUG-6448). One at a
-  /// time; [tip]: the branch as it is now.
-  void _shareNative(String? tip) {
+  /// time; [tips]: the native branches as they are now ([_nativeOf]).
+  void _shareNative(Map<String, String> tips) {
     if (_sharing != null || _shareRest.elapsed < _shareWait) return;
-    _sharing = _share(tip).whenComplete(() => _sharing = null);
+    _sharing = _share(tips).whenComplete(() => _sharing = null);
   }
 
-  Future<void> _share(String? tip) async {
+  static Map<String, String> _nativeOf(Map<String, String> tips) =>
+      <String, String>{
+        for (final MapEntry<String, String> e in tips.entries)
+          if (cloudIsNative(e.key, mirrored: true)) e.key: e.value,
+      };
+
+  Future<void> _share(Map<String, String> tips) async {
     try {
-      if (tip != _nativeTip) await _fetchNative(tip);
+      if (tips.length != _nativeTips.length ||
+          tips.entries.any(
+            (MapEntry<String, String> e) => _nativeTips[e.key] != e.value,
+          )) {
+        await _fetchNative(tips);
+      }
       if (_haveNew()) await _keepNative();
       _shareWait = Duration.zero;
     } on Object catch (e) {
@@ -549,54 +733,122 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   }
 
   String get _checkout => '$home/fushi-dist/$boot';
-  bool _haveNew() => !_nativeKept.containsAll(_nativeSets(_checkout));
+  bool _haveNew() => !_nativeKept.containsAll(_nativeBuilt());
 
-  /// Brings what the other machines compiled ([tip]: their branch as it is
-  /// now): ten minutes of a cold start, and of every changed crate after it.
-  /// Each set appears whole, and none goes while a call may be reading it.
-  Future<void> _fetchNative(String? tip) async {
-    final Set<String> theirs = tip == null
-        ? <String>{}
-        : await _setsOf(nativeBranch);
-    if (tip != null) {
-      final String done = await _bash(
-        r'''
-set -euo pipefail
-rm -rf "$2.in" && mkdir -p "$2.in" "$2"
-git -C "$1" archive "refs/cloud/$3" | tar -x -C "$2.in"
-cd "$2.in"
-for set in */*/; do
-  set=${set%/}
-  [ ! -e "$2/$set" ] || continue
-  mkdir -p "$2/${set%/*}"
-  mv "$set" "$2/$set"
-done
-rm -rf "$2.in"
-echo whole
-''',
-        <String>[box.repo, '$_peer/.git/fushi-dist/native', nativeBranch],
+  /// Brings what the other machines compiled ([tips]: the native branches as
+  /// they are now): ten minutes of a cold start, and of every changed crate
+  /// after it. Each set appears whole, and none goes while a call may be
+  /// reading it.
+  ///
+  /// A set's key says what it was compiled from, not on what: one of another
+  /// kind of machine is as good if it loads here (BUG-6902: Codex's machines,
+  /// Debian 13, compiled for 9 to 15 minutes what Claude's, Ubuntu 24.04, had
+  /// ready, all eight of them at once).
+  Future<void> _fetchNative(Map<String, String> tips) async {
+    final Set<String> mine = tips.containsKey(nativeBranch)
+        ? await _setsOf(nativeBranch)
+        : <String>{};
+    await _unpack(nativeBranch, mine.difference(_nativeSets(_peer)));
+    final Set<String> foreign = <String>{};
+    for (final String branch in tips.keys) {
+      if (branch == nativeBranch) continue;
+      final Set<String> theirs = (await _setsOf(branch)).difference(mine);
+      await _unpack(
+        branch,
+        theirs.difference(_nativeSets(_peer)),
+        proven: false,
       );
-      if (done.trim() != 'whole') {
-        throw StateError('the sets from the mailbox did not unpack');
-      }
+      foreign.addAll(theirs.intersection(_nativeSets(_peer)));
     }
     // Without a pause: no call starts in between.
     if (!_busy) {
-      for (final String set in _nativeSets(_peer).difference(theirs)) {
+      for (final String set in _nativeSets(
+        _peer,
+      ).difference(mine).difference(foreign)) {
         Directory(
           '$_peer/.git/fushi-dist/native/$set',
         ).deleteSync(recursive: true);
       }
     }
-    _nativeTip = tip;
-    _nativeKept = theirs;
-    log('native libraries from the mailbox: ${theirs.length} set(s)');
+    _nativeTips = tips;
+    _nativeKept = mine;
+    log(
+      'native libraries from the mailbox: ${mine.length} set(s)'
+      '${foreign.isEmpty ? '' : ', ${foreign.length} of other machines'}',
+    );
   }
 
-  Future<Set<String>> _setsOf(String branch) async => <String>{
-    for (final String path in (await box.fetch(branch)).keys)
-      path.split('/').take(2).join('/'),
-  };
+  /// Puts [sets] of [branch] into [_peer]; of those not [proven] to be of
+  /// this kind of machine only the ones whose every library loads here now,
+  /// all its symbols bound: that, and not a version, is what is asked of them.
+  /// (Loading runs a library's code, but no code that would not run here
+  /// anyway: the tests load the same files next.) What is unpacked is only
+  /// data to every program here: none runs in that directory, Python takes no
+  /// module from around it (-I), and only [sets] leave it, without links.
+  Future<void> _unpack(
+    String branch,
+    Set<String> sets, {
+    bool proven = true,
+  }) async {
+    if (sets.isEmpty) return;
+    final String said = await _bash(
+      r'''
+set -euo pipefail
+repo=$1 to=$2 ref=refs/cloud/$3 proven=$4
+shift 4
+rm -rf "$to.in" && mkdir -p "$to.in" "$to"
+git -C "$repo" archive "$ref" -- "$@" | tar -x -C "$to.in"
+cd /
+for set in "$@"; do
+  from="$to.in/$set"
+  [ ! -e "$to/$set" ] || continue
+  if [ -L "${from%/*}" ] || [ -n "$(find "$from" -type l)" ]; then
+    echo "$set has links"
+    continue
+  fi
+  if [ "$proven" != true ] && ! find "$from" -type f -name '*.so' -print0 |
+      xargs -0 python3 -I -c '
+import ctypes, os, sys
+sys.exit(not sys.argv[1:] or not all(ctypes.CDLL(f, os.RTLD_NOW) for f in sys.argv[1:]))
+' 2> /dev/null; then
+    echo "$set does not load here"
+    continue
+  fi
+  mkdir -p "$to/${set%/*}"
+  mv "$from" "$to/$set"
+done
+rm -rf "$to.in"
+echo whole
+''',
+      <String>[
+        box.repo,
+        '$_peer/.git/fushi-dist/native',
+        branch,
+        '$proven',
+        ...sets,
+      ],
+    );
+    final List<String> lines = said.trim().split('\n');
+    if (lines.removeLast() != 'whole') {
+      throw StateError('the sets from the mailbox did not unpack');
+    }
+    lines.forEach(log);
+  }
+
+  Future<Set<String>> _setsOf(String branch) async {
+    final Set<String> all = <String>{
+      for (final String path in (await box.fetch(branch)).keys)
+        path.split('/').take(2).join('/'),
+    };
+    final Set<String> sets = all.where(kCloudNativeSet.hasMatch).toSet();
+    if (sets.length < all.length) {
+      log(
+        '$branch: ${all.length - sets.length} name(s) that are no library '
+        'set, left alone',
+      );
+    }
+    return sets;
+  }
 
   /// The files of [sets] under [from], with their sizes.
   Set<String> _filesOf(String from, Iterable<String> sets) => <String>{
@@ -612,7 +864,7 @@ echo whole
   /// Leaves this machine's compiled libraries for the others, beside theirs:
   /// machines work on different branches, so none has every set in use.
   Future<void> _keepNative() async {
-    final Set<String> have = _nativeSets(_checkout);
+    final Set<String> have = _nativeBuilt();
     final String index = '${box.scratch.path}/native-$boot.index';
     try {
       final String from = '$_checkout/.git/fushi-dist/native';
@@ -628,7 +880,11 @@ echo whole
           'read-tree',
           'refs/cloud/$nativeBranch',
         ], index: index);
-        final Set<String> drop = cloudNativeDrop(theirs, have);
+        // In use here, whoever compiled them.
+        final Set<String> drop = cloudNativeDrop(theirs, <String>{
+          ...have,
+          ...theirs.intersection(_nativeSets(_checkout)),
+        });
         if (drop.isNotEmpty) {
           await box.git(<String>[
             'rm',
@@ -720,14 +976,20 @@ Set<String> cloudNativeDrop(Set<String> theirs, Set<String> mine) {
 }
 
 class _Call {
-  _Call(this.id);
+  _Call(this.id, Process process) : _process = process;
+
+  _Call.failed(this.id, String why) : _process = null, exit = 255 {
+    err.writeln('fushi-cloud: call $id could not start: $why');
+  }
+
   final String id;
-  Process? process;
+  final Process? _process;
+  Process? get running => over ? null : _process;
   final StringBuffer out = StringBuffer();
   final StringBuffer err = StringBuffer();
   final Map<String, String> parts = <String, String>{};
   int? exit;
-  bool over = false;
+  bool get over => exit != null;
 
   /// Its end was pushed.
   bool told = false;

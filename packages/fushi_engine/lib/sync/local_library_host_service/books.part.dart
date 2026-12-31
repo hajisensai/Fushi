@@ -305,7 +305,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 书不存在或 extractDir 为空/不存在时抛 [StateError]。
   @override
   Future<File> exportBook(String title) async {
-    _assertSafeName(title);
+    _assertBookTitle(title);
     final List<EpubBookRow> rows = await _db.getAllEpubBooks();
     final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
     if (row == null) {
@@ -394,7 +394,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 把推送方随书带来的显示名落成 host 本机的 override，last-write-wins
   /// （BUG-1503 + BUG-1502）。
   ///
-  /// 与 client 端下载后的采纳（`_adoptRemoteBookDisplayTitle`）和备份合并
+  /// 与 client 端下载后的采纳（`adoptBookDisplayTitle`）和备份合并
   /// （`BackupMergeEngine._mergeOverrideTitlePrefs`）共用同一条裁决规则：严格更新
   /// 才覆盖、平局保留本机、本机没有该行则无条件采纳。三条通道语义不一致就等于没修。
   ///
@@ -432,11 +432,18 @@ final class LocalBookLibraryHost extends _LibraryHostModule
 
   /// 从 host 书库删除书名为 [title] 的书（DB 行 + 磁盘目录）。
   /// [title] 含路径穿越字符时抛 [ArgumentError]。
+  ///
+  /// [dismissFromSources]：配对设备上的用户删的，与 host 自己删同一件事，host 的库根下次扫描不再
+  /// 加回来（默认）。服务端管理端清理不属于任何现有库根的条目时为假：同一本书还在现有库根里的，
+  /// 以库根为准、下次扫描照常入库。
   @override
-  Future<void> deleteBook(String title) async {
-    _assertSafeName(title);
+  Future<void> deleteBook(
+    String title, {
+    bool dismissFromSources = true,
+  }) async {
+    _assertBookTitle(title);
     EpubBookRow? removed;
-    await _runDeletion(
+    Future<void> remove() => _runDeletion(
       (PeerDeleteOperation? operation) async {
         final List<EpubBookRow> rows = await _db.getAllEpubBooks();
         final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
@@ -455,6 +462,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         final int deleted = await _db.deleteEpubBook(
           row.bookKey,
           tombstone: true,
+          dismissSourceKinds: dismissFromSources ? null : const <String>{},
         );
         if (deleted > 0) removed = row;
         // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
@@ -476,6 +484,17 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           await _cleanupBookOnDisk?.call(row);
         }
       },
+    );
+    if (!dismissFromSources) return remove();
+    // 删行与回执同一个事务：来源里原件的指纹要在开事务之前取好。
+    final EpubBookRow? target = _findBookByTitleOrKey(
+      await _db.getAllEpubBooks(),
+      title,
+    );
+    await _db.withSourceDismissalFingerprints(
+      mediaTypes: kBookRowSourceMediaTypes,
+      uids: <String>[?target?.uid],
+      action: remove,
     );
   }
 

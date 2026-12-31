@@ -24,7 +24,7 @@ set -uo pipefail
 
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
 EMULATOR="${EMULATOR:-$(command -v emulator 2>/dev/null || echo /d/android_sdk/emulator/emulator)}"
-FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_extracted/flutter/bin/flutter)}"
+FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_3.50.3/bin/flutter)}"
 AVD="${AVD:-}"   # resolved lazily below (boot block) if left empty
 PKG="${PKG:-app.fushi.reader}"
 # Dictionary fixture for popup_dictionary / reader_dictionary. Those tests look
@@ -282,7 +282,7 @@ run_target() {
   # suspenders against a 0-test run that exits 0 with no clear verdict).
   # BUG-2500: Flutter drive's default completion cleanup stops AND uninstalls
   # the app. Keep it installed/running so each target preserves app data.
-  if "$FLUTTER" drive \
+  if heavy_run "$FLUTTER" drive \
         --keep-app-running \
         --driver=test_driver/integration_test.dart \
         --target="$file" -d "$DEVICE" >"$log" 2>&1 \

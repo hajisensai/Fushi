@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/models/content_font_chain.dart'
+    show SystemFontCoverage;
 import 'package:fushi/src/reader/font_file_health.dart'
     show kFontFileExtensions;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -137,25 +139,63 @@ class SystemFontCatalog {
   @visibleForTesting
   static void debugReset() {
     _cache = null;
+    _coverageLoad = null;
+    _coverage.value = null;
     debugLoaderOverride = null;
   }
 
-  static Future<SystemFontList> load() async {
+  /// 加载系统字体清单。
+  ///
+  /// [allowDirectoryScan] 为 false 时仅查询缓存 / 测试注入 / 原生通道，不回退到
+  /// 扫描磁盘字体目录（适用于只需要可靠原生族名、且不该触发扫盘的场景）。
+  static Future<SystemFontList> load({bool allowDirectoryScan = true}) async {
     final SystemFontList? cached = _cache;
     if (cached != null) return cached;
     final Future<SystemFontList> Function()? override = debugLoaderOverride;
     final SystemFontList result = override != null
         ? await override()
-        : await _loadFromPlatform();
+        : await _loadFromPlatform(allowDirectoryScan: allowDirectoryScan);
     if (result.families.isNotEmpty) _cache = result;
     return result;
   }
 
-  static Future<SystemFontList> _loadFromPlatform() async {
+  static final ValueNotifier<SystemFontCoverage?> _coverage =
+      ValueNotifier<SystemFontCoverage?>(null);
+  static Future<SystemFontCoverage?>? _coverageLoad;
+
+  /// Windows 已装字体的日文覆盖表，供自绘内容判断字形落到哪款字体
+  /// （`contentUsesThinYuGothic`）。null = 还没到手（先调 [ensureCoverage]）、问不到，
+  /// 或不是 Windows。
+  static ValueListenable<SystemFontCoverage?> get coverage => _coverage;
+
+  /// 加载 [coverage]；并发调用共用一次原生枚举，不扫盘。
+  static Future<SystemFontCoverage?> ensureCoverage() {
+    if (defaultTargetPlatform != TargetPlatform.windows) {
+      return Future<SystemFontCoverage?>.value();
+    }
+    final SystemFontCoverage? ready = _coverage.value;
+    if (ready != null) return Future<SystemFontCoverage?>.value(ready);
+    return _coverageLoad ??= _loadCoverage();
+  }
+
+  static Future<SystemFontCoverage?> _loadCoverage() async {
+    final SystemFontList list = await load(allowDirectoryScan: false);
+    _coverageLoad = null;
+    if (!list.namesReliable || list.families.isEmpty) return null;
+    return _coverage.value = <String, bool>{
+      for (final SystemFontFamily f in list.families)
+        f.family.toLowerCase(): f.supportsJapanese ?? false,
+    };
+  }
+
+  static Future<SystemFontList> _loadFromPlatform({
+    required bool allowDirectoryScan,
+  }) async {
     final List<SystemFontFamily> fromChannel = await _loadFromChannel();
     if (fromChannel.isNotEmpty) {
       return SystemFontList(families: fromChannel, namesReliable: true);
     }
+    if (!allowDirectoryScan) return SystemFontList.empty;
     if (Platform.isLinux) {
       final List<SystemFontFamily> fromFc = await _loadFromFcList();
       if (fromFc.isNotEmpty) {

@@ -38,6 +38,7 @@ import '../test_flow/heavy_history.dart'
         heavyPercentile,
         kHeavyMeasuredMaxSamples,
         kHeavyMeasuredMinSamples;
+import 'sched_quick.dart' show SchedPace, SchedPaces;
 
 /// What became of one task (one batch / lease on one node slot).
 enum SchedTaskOutcome {
@@ -62,8 +63,8 @@ enum SchedTaskOutcome {
   /// Stopped because another copy of the same units came to a verdict first.
   speculativeLost('speculative-lost'),
 
-  /// Stopped while its slot was still getting ready: other slots had all its
-  /// units by then.
+  /// Others had all its units while its slot was still getting ready. That
+  /// went on to its end (`prepareMs`), or was stopped or failed (none).
   reclaimed('reclaimed');
 
   const SchedTaskOutcome(this.wire);
@@ -117,6 +118,7 @@ class SchedTaskRecord {
     this.prepareMs,
     this.fresh = false,
     this.spawnUnits,
+    this.pace,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -140,6 +142,10 @@ class SchedTaskRecord {
   /// How many of them start processes (SchedUnit.spawns; journal
   /// `spawnUnits`): a test batch that came to a verdict, else null.
   final int? spawnUnits;
+
+  /// What the batch's tests took alone and weighed, where that times its node
+  /// (sched_quick.dart SchedPaces; journal `testedMs`, `weightMs`).
+  final SchedPace? pace;
 
   /// A remote test batch: how much of its run was not its tests (journal
   /// `overheadMs`); null when its runner did not say how long those took.
@@ -229,6 +235,12 @@ class SchedTaskRecord {
           : null,
       fresh: j['fresh'] == true,
       spawnUnits: j['spawnUnits'] is int ? j['spawnUnits']! as int : null,
+      pace: switch (j) {
+        {'testedMs': final int ms, 'weightMs': final int weight}
+            when ms > 0 && weight > 0 =>
+          (tookMs: ms, weightMs: weight),
+        _ => null,
+      },
     );
   }
 
@@ -280,6 +292,49 @@ int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
   return null;
 }
 
+/// When the test that [line] says to begin did; null for any other line, and
+/// for the loading of a suite, which the runner calls a test too.
+///
+/// All that comes before the first of them is starting and compiling, which no
+/// weight says anything of. 2026-12-30: eight batches of one to four suites on a
+/// busy machine took 40 to 162 s besides their tests, and those as little as 5 s
+/// (BUG-6921).
+int? schedFirstTestMs(String line) {
+  if (!line.startsWith('{') || !line.contains('"testStart"')) return null;
+  try {
+    if (jsonDecode(line) case {
+      'type': 'testStart',
+      'time': final int time,
+      'test': {'name': final String name},
+    } when !name.startsWith('loading ')) {
+      return time;
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+/// How long the tests of a batch of [lines] took, from the first of them on, in
+/// all the runs of its runner; [ran], all of it, when [lines] do not say.
+Duration schedBatchTested(Duration ran, Iterable<String> lines) {
+  int? tested;
+  int? first;
+  for (final String line in lines) {
+    first ??= schedFirstTestMs(line);
+    if (!line.startsWith('{') || !line.contains('"done"')) continue;
+    try {
+      if (jsonDecode(line) case {'type': 'done', 'time': final int time}) {
+        tested = (tested ?? 0) + (first == null ? 0 : time - first);
+        first = null;
+      }
+    } on FormatException {
+      continue;
+    }
+  }
+  return tested == null ? ran : Duration(milliseconds: tested);
+}
+
 /// What a test batch of a node takes besides its tests, or a prepare there,
 /// by its last [samples] (oldest first): their median, so that one slow connection does
 /// not make all its batches long. Null without any.
@@ -326,6 +381,36 @@ List<SchedTaskRecord> readSchedTasks(File journal, {required DateTime since}) {
       r = null;
     }
     if (r != null && r.endedUs >= from) out.add(r);
+  }
+  return out;
+}
+
+/// The journals of all daemons of a machine: the shared one's and every
+/// private one's under its [heavyDir].
+List<File> schedJournals(Directory heavyDir) {
+  final List<File> out = <File>[File('${heavyDir.path}/sched/tasks.jsonl')];
+  try {
+    for (final Directory d in Directory(
+      '${heavyDir.path}/sched-dev',
+    ).listSync(followLinks: false).whereType<Directory>()) {
+      out.add(File('${d.path}/tasks.jsonl'));
+    }
+  } on FileSystemException {
+    // No private daemon ever ran here.
+  }
+  return out;
+}
+
+/// How long tests take on the machines [journals] tell of ([SchedPaces]).
+SchedPaces schedReadPaces(Iterable<File> journals, {required DateTime since}) {
+  final List<SchedTaskRecord> timed = <SchedTaskRecord>[
+    for (final File f in journals)
+      for (final SchedTaskRecord r in readSchedTasks(f, since: since))
+        if (r.pace != null) r,
+  ]..sort((SchedTaskRecord a, SchedTaskRecord b) => a.endedUs - b.endedUs);
+  final SchedPaces out = SchedPaces();
+  for (final SchedTaskRecord r in timed) {
+    out.add(r.node, r.kind, r.pace!);
   }
   return out;
 }

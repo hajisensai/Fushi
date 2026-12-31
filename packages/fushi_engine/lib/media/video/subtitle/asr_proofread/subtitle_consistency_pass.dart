@@ -20,6 +20,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossar
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_prompts_zh.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_proofreader.dart'
+    show acceptedSubtitleText;
 
 /// S4 提示词（`consistency.py` 的 `RULES`；除输出格式一句外逐字照搬——基准要求 JSON
 /// 写全部 id，这里只写改动的行）。占位符：`{title}` / `{glossary}` / `{lines}`。
@@ -319,14 +321,11 @@ class SubtitleConsistencyPass {
       final int? i = int.tryParse(e.key);
       final Object? v = e.value;
       if (i == null || i < 0 || i >= out.length) continue;
-      // 写坏占位标记的改写弃用，这一句保留 S3 的稿。
-      if (v is String &&
-          v.trim().isNotEmpty &&
-          v != out[i].text &&
-          settings.keepsMarkers(cues[i].text, v)) {
-        out[i] = out[i].copyWith(text: fullWidthSubtitlePunctuation(v));
-        changed++;
-      }
+      if (v is! String || v.trim().isEmpty || v == out[i].text) continue;
+      final String? text = acceptedSubtitleText(cues[i].text, v, settings);
+      if (text == null) continue;
+      out[i] = out[i].copyWith(text: text);
+      changed++;
     }
     return SubtitleConsistencyResult(
       cues: out,
@@ -385,17 +384,15 @@ class SubtitleConsistencyPass {
       ].join('\n'),
       absorb: (List<String> lines) {
         final int from = next;
-        int added = 0;
-        for (final String line in lines) {
-          final (String, String)? record = splitAiLineRecord(line);
-          final int? id = record == null ? null : int.tryParse(record.$1);
-          if (id == null || id < from || !flagged.containsKey(id)) continue;
-          if (!chunk.contains(id) || answered.containsKey('$id')) continue;
-          answered['$id'] = record!.$2;
-          added++;
-          if (id >= next) next = id + 1;
-        }
-        return added;
+        return collectAiLineRecords(
+          lines,
+          into: answered,
+          accepts: (int id) =>
+              id >= from && flagged.containsKey(id) && chunk.contains(id),
+          onAdded: (int id) {
+            if (id >= next) next = id + 1;
+          },
+        );
       },
       done: (AiLineReply reply) => reply.complete || next > chunk.last,
       failureDetail: () =>

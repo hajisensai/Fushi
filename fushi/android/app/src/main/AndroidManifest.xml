@@ -415,19 +415,17 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/provider_paths" />
         </provider>
-        <!-- TODO-1110 / BUG-535：禁用 Flutter 的 Android SurfaceControl 后端。
-             media_kit_video 1.3.0 起把 Android 纹理从 SurfaceTextureEntry 迁到
-             TextureRegistry.SurfaceProducer。在部分 Android 11 ROM/GPU 驱动
-             （如 RMX3085/realme 8）上，SurfaceControl 支撑的 SurfaceProducer 首次
-             onSurfaceAvailable 回调不触发 → native wid 永为 0 → android_video_controller
-             widListener 永远设 vo=null → mpv 拿不到 GL surface（current-vo/gpu-api 全空、
-             texture id 停 null）→ 解码出帧但无画面（黑屏）。参见 flutter/flutter#156488、
-             #162902（SurfaceProducer 表面生命周期），媒体渲染最广兼容路径是关掉
-             SurfaceControl，让 SurfaceProducer 回落到经典 ImageReader/SurfaceTexture 支撑
-             （表面同步可用）。这是 Flutter 官方文档化的后端选择开关，非绕过/掩盖补丁；
-             对已正常出画的设备无功能差异（只是不用较新的 SurfaceControl 合成路径）。 -->
+        <!-- 明确关掉 HCPP（Hybrid Composition++，Android 14+ 的 SurfaceControl 平台视图合成）。
+             Flutter 工具按 SDK 通道决定它的默认值：stable 关，其余（master / beta，以及从 git
+             检出、认不出通道的 SDK）开，并写进构建产物的 manifest；这里的显式值优先于它。
+             · BUG-6966：HCPP 把 Flutter 层里被后一个平台视图盖住的部分裁掉。查词弹窗的面板底由
+               Flutter 画、文字由透明的弹窗 WebView 画，正文又是另一个 WebView，于是弹窗后面的
+               底被挖空，词条直接叠在书页上。
+             · BUG-535：当年用 EnableSurfaceControl=false 关 SurfaceControl（部分 Android 11 ROM
+               上视频纹理的首个 onSurfaceAvailable 不来，黑屏）。那个键引擎已不再读取，现在管
+               SurfaceControl 的就是这一个。 -->
         <meta-data
-            android:name="io.flutter.embedding.android.EnableSurfaceControl"
+            android:name="io.flutter.embedding.android.EnableHcpp"
             android:value="false" />
         <!-- Flutter GPU（package:flutter_gpu）：全屏歌词「镜台」的真 3D 渲染器。只放开 Dart 侧拿
              GpuContext，不改 Impeller 后端；拿不到（老 GLES 设备）时样式自己退回 Canvas 实现
@@ -437,14 +435,14 @@
             android:value="true" />
         <!-- 设备自带 OCR（SystemOcrChannel）用的是 unbundled ML Kit：模型住在 Google
              Play 服务里，不进 APK。这条 meta-data 让 Play 服务在**安装时**就把声明的
-             四套文字模型取下来，而不是拖到用户第一次识别时才现下——「安装完就能用、
+             五套文字模型取下来，而不是拖到用户第一次识别时才现下——「安装完就能用、
              不用自己下模型」靠的就是它。取不下来（无 GMS / 网络不通）不会静默：
              SystemOcrChannel 把 ML Kit 的 UNAVAILABLE 单独报成 MODEL_UNAVAILABLE。
-             四套都声明的理由见 build.gradle：Fushi 没有全局学习语言，内容语言由调用方
+             五套都声明的理由见 build.gradle：Fushi 没有全局学习语言，内容语言由调用方
              传入，只声明日文等于替用户假设了学习语言。 -->
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="ocr,ocr_japanese,ocr_chinese,ocr_korean" />
+            android:value="ocr,ocr_japanese,ocr_chinese,ocr_korean,ocr_devanagari" />
         <!-- Don't delete the meta-data below.
                 This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

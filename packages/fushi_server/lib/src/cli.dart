@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisionin
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart'
     show revokeInterconnectPairedPeer;
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
@@ -234,7 +235,17 @@ String _usageText(ArgParser parser) {
   return '$b';
 }
 
-Future<ExitCode> runFushiServerCli(List<String> args) async {
+/// 跑一条 `fushi_server` 命令，返回退出码。
+///
+/// [ownsStdout]：这次调用独占整个进程的 fd 1，`--json` 时可以把它改道
+/// （[runWithJsonStdoutIsolation]）。只有进程入口 `bin/fushi_server.dart` 传 true。
+/// 嵌在别人进程里的调用不行：fd 1 是全进程的，`dart test` 把所有套件跑在同一个
+/// 进程里，改道期间 reporter 的事件会全部落到 stderr，那段时间开始加载的套件就成了
+/// 「没有任何输出」（BUG-6986）。
+Future<ExitCode> runFushiServerCli(
+  List<String> args, {
+  bool ownsStdout = false,
+}) async {
   if (serveStopDeadlineOverride() case final Duration forced) {
     stderr.writeln(
       'warning: $kServeStopDeadlineOverrideEnv=${forced.inMilliseconds} is set '
@@ -295,7 +306,7 @@ Future<ExitCode> runFushiServerCli(List<String> args) async {
   );
   try {
     // --json：stdout 只留给最终 JSON，后台 isolate / 原生库的打印整体改道 stderr。
-    if (ctx.io.json) {
+    if (ctx.io.json && ownsStdout) {
       return await runWithJsonStdoutIsolation(
         () => _dispatch(parser, command, ctx),
       );
@@ -707,7 +718,7 @@ ExitCode scanExitCode(ScanSummary summary, VideoScrapeSweepRound? scraped) =>
     );
 
 Future<ExitCode> _status(ServerRuntime rt, CommandIo io) async {
-  final List<FushiPairedPeerRow> peers = await rt.db.getPairedPeers();
+  final List<FushiPairedPeerRow> peers = await pairedInterconnectDevices(rt.db);
   final int videos = (await rt.db.allVideoBooks()).length;
   io.out.writeln('config:      ${rt.configFile.path}');
   io.out.writeln('data_dir:    ${rt.config.dataDir}');
@@ -750,7 +761,9 @@ Future<ExitCode> _pair(
         io.out.writeln(
           '${terminalCell(peer.peerId)}  ${terminalCell(peer.deviceName ?? '-')}  '
           '${peer.lastSeenIp ?? '-'}  paired $at'
-          '${owner ? tr('  [我的设备]', '  [my device]') : ''}',
+          '${owner ? tr('  [我的设备]', '  [my device]') : ''}'
+          // 签给浏览器扩展的凭据不是设备，但在这里也列出来：离线时要吊销它得先看得到 id。
+          '${isBrowserExtensionPeerId(peer.peerId) ? tr('  [浏览器扩展]', '  [browser extension]') : ''}',
         );
       }
       return kExitOk;
@@ -765,7 +778,9 @@ Future<ExitCode> _pair(
         );
       }
       // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
-      final bool revoked = await revokeInterconnectPairedPeer(rt.db, rest[1]);
+      final bool revoked = isBrowserExtensionPeerId(rest[1])
+          ? await revokeBrowserExtensionToken(rt.db, rest[1])
+          : await revokeInterconnectPairedPeer(rt.db, rest[1]);
       if (!revoked) {
         return io.fail(kExitFailure, tr('没有这个对端', 'No such peer'));
       }

@@ -22,8 +22,10 @@ const String kWebBrowserLookupMineContextMessage = 'fushiLookupMineContext';
 ///   就连 kind 一起不发（服务端落到「解码帧 + 例句」，同 background.js）；
 /// - 其它站点：当前解码帧 + 字幕时间窗（没有可裁的原始流，卡上没有句子音频）。
 ///
-/// 返回 null = 此刻没有任何媒体可带（普通网页、DRM 画面、页面没装整栈 / 超时）：调用方
-/// 照常走纯文本制卡（那条路还带网页来源链接）。
+/// 返回 null = 此刻没有任何素材可带（普通网页、页面没装整栈 / 超时）：调用方照常走纯文本
+/// 制卡（那条路还带网页来源链接）。视频字幕行取不到媒体（DRM 画面）时仍返回载荷，
+/// [ImmersionMinePayload.isImmersion] 为 false：同样走纯文本，但这句本来有原声
+/// （[ImmersionMinePayload.fromVideoCue]），不配合成例句音。
 ///
 /// [sentence] 是弹窗字段里的例句（为空时用页面算的那句）；[documentTitle] / [sourceUrl] 是
 /// 卡片来源（无痕标签页两者都是 null：不把浏览痕迹写进卡片）。
@@ -79,10 +81,17 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
       secondary: str(body['secondarySubtitle']),
       cues: SubtitleCueTiming.listFromJson(body['subtitleCues']),
     ),
-    documentTitle: documentTitle,
+    // 页面脚本认得出的标题更准（网飞标签页的标题只有「Netflix」，脚本给剧名 + 集数）；
+    // 无痕页（documentTitle 为 null）照旧什么都不带。
+    documentTitle: documentTitle == null
+        ? null
+        : str(body['documentTitle']) ?? documentTitle,
     sourceUrl: sourceUrl,
+    // 来源两样都没有 = 无痕标签页：YouTube 等也不许按视频 id 查回标题。
+    privateSource: documentTitle == null && sourceUrl == null,
     // YouTube 从流里裁画面，不用页面解码帧。
     screenshotBytes: youtubeId == null ? screenshot : null,
+    pageOrigin: body['pageOrigin'] == true,
     youtubeVideoId: youtubeId,
     cueStartMs: cueStartMs,
     mineAtMs: ms(body['mineAtMs']),
@@ -93,5 +102,5 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
     clipSourcePart: clipSource ? ms(body['clipSourcePart']) : null,
     clipSourcePlayurlBody: clipSource ? playurl : null,
   );
-  return payload.isImmersion ? payload : null;
+  return payload.isImmersion || payload.fromVideoCue ? payload : null;
 }

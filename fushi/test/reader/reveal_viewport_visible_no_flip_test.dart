@@ -7,6 +7,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+
+import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// 分页 reveal 落页的**网格相位**契约：BUG-875 与 BUG-1764 是同一个缺陷的两面。
@@ -195,22 +197,16 @@ void main() {
       engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
 
-    String functionBody(String signature, String nextSignature) {
-      final int start = scripts.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-      final int end = scripts.indexOf(nextSignature, start);
-      return scripts.substring(start, end >= 0 ? end : scripts.length);
-    }
-
     test('getScrollContext 暴露 contentStart（turn 轴起始 padding）', () {
       // 必须框进 getScrollContext 的函数体再断言：同文件 Dart 影子
       // （revealAnchorTargetScrollForTesting 的传参）里也有一行同形的
       // `contentStart: contentStart,`，扫全文的话把 JS 返回对象里那行删掉仍然全绿
       // —— context.contentStart 变 undefined、相位塌成 0，BUG-875 与 BUG-1764 同时
       // 复活而测试不红。
-      final String contextBody = functionBody(
+      final String contextBody = methodBody(
+        scripts,
         'getScrollContext: function()',
-        'getPagePosition: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(r'contentStart\s*:\s*contentStart').hasMatch(contextBody),
@@ -227,9 +223,10 @@ void main() {
     });
 
     test('alignToPage 先减相位再 floor', () {
-      final String body = functionBody(
+      final String body = methodBody(
+        scripts,
         'alignToPage: function(context, offset)',
-        'alignContentStartToPage: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(r'offset\s*-\s*phase').hasMatch(body),
@@ -250,9 +247,10 @@ void main() {
       // 结束锚必须真的在 scrollToRange **之后**：notifyRestoreComplete 定义在它前面，
       // indexOf(next, start) 返回 -1 会让 functionBody 静默退化成「扫到文件尾」，
       // 框定意图落空（只会误红不会漏红，但断言就不再是针对这一个函数了）。
-      final String body = functionBody(
+      final String body = methodBody(
+        scripts,
         'scrollToRange: function(range)',
-        'contentLastPageScroll: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(

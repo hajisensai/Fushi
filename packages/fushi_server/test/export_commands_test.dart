@@ -10,6 +10,8 @@ import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart'
+    show AudiobookPackageFile;
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_server/src/commands/export_commands.dart';
@@ -270,6 +272,7 @@ class _RecordingPackages extends SyncAssetPackageService {
     required File outputFile,
     String? bookKey,
     bool relativePaths = false,
+    Set<AudiobookPackageFile> omit = const <AudiobookPackageFile>{},
   }) async {
     exported.add(srtBookUid);
     return outputFile;

@@ -339,7 +339,7 @@ Require-Text $windowsPath $builds.windows 'Magpie-hibiki-slim-x64.zip.sha256' 't
 $debugPauseExpr = "!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))"
 $debugPauseExpected = @{
   '.github/workflows/release.yml'         = 3
-  '.github/workflows/release-desktop.yml' = 7
+  '.github/workflows/release-desktop.yml' = 8
 }
 foreach ($relativePath in $debugPauseExpected.Keys) {
   $content = Read-RepoFile $relativePath

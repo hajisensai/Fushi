@@ -14,6 +14,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
 import 'pref_entry_points.dart';
 
 CompilationUnit _parse(String source) =>
@@ -136,7 +137,8 @@ List<PrefKeyCall> prefKeyCalls(
 ];
 
 /// `const` 字符串声明（类型省略或是 `String`、初值是不带插值 / 转义的单个字面量）：
-/// 名字 → 取值集合。
+/// 名字 → 取值集合。类型化键常量（`const PrefKey<bool> kFoo = PrefKey<bool>('foo', …)`）记在
+/// `kFoo.name` 下。
 Map<String, Set<String>> extractStringConsts(String source) =>
     stringConstsOf(_parse(source));
 
@@ -145,11 +147,15 @@ Map<String, Set<String>> stringConstsOf(CompilationUnit unit) {
   for (final VariableDeclarationList list in _all<VariableDeclarationList>(
     unit,
   )) {
-    if (!list.isConst || !_isPlainStringType(list.type, allowOmitted: true)) {
-      continue;
-    }
+    if (!list.isConst) continue;
+    final bool plainString = _isPlainStringType(list.type, allowOmitted: true);
     for (final VariableDeclaration v in list.variables) {
       final Expression? init = v.initializer;
+      if (_prefKeyConstName(init) case final String key?) {
+        out.putIfAbsent('${v.name.lexeme}.name', () => <String>{}).add(key);
+        continue;
+      }
+      if (!plainString) continue;
       if (init is! SimpleStringLiteral || init.isMultiline) continue;
       final String lexeme = init.literal.lexeme;
       if (lexeme.contains(r'$') || lexeme.contains(r'\')) continue;
@@ -157,6 +163,29 @@ Map<String, Set<String>> stringConstsOf(CompilationUnit unit) {
     }
   }
   return out;
+}
+
+/// [init] 是 `PrefKey<T>('键名', …)` 常量时的键名。未解析的语法树上，省略 `const` 的构造
+/// 与函数调用是同一种节点，两种都认。
+String? _prefKeyConstName(Expression? init) {
+  final ArgumentList args;
+  switch (init) {
+    case MethodInvocation(
+      realTarget: null,
+      methodName: SimpleIdentifier(name: 'PrefKey'),
+      :final ArgumentList argumentList,
+    ):
+      args = argumentList;
+    case final InstanceCreationExpression node
+        when constructedNameOf(node) == (type: 'PrefKey', constructor: null):
+      args = node.argumentList;
+    default:
+      return null;
+  }
+  return switch (args.arguments.firstOrNull) {
+    SimpleStringLiteral(:final String value) => value,
+    _ => null,
+  };
 }
 
 /// 类型注解是不可空的 `String`（[allowOmitted]：省略类型也算）。
@@ -181,7 +210,16 @@ List<String> resolveNamedPrefKey(
   required Map<String, Set<String>> fileConsts,
   required Map<String, Set<String>> globalConsts,
 }) {
-  final String name = expr.split('.').last;
+  final List<String> parts = expr.split('.');
+  final String name = parts.last;
+  // `kFoo.name` / `Type.kFoo.name`：类型化键常量的键名（[_prefKeyConstName]）。
+  if (name == 'name' && parts.length > 1) {
+    final String constant = '${parts[parts.length - 2]}.name';
+    final Set<String>? values = parts.length == 2
+        ? fileConsts[constant] ?? globalConsts[constant]
+        : globalConsts[constant];
+    if (values != null && values.length == 1) return <String>[values.single];
+  }
   final Set<String>? local = expr.contains('.') ? null : fileConsts[name];
   if (local != null) return local.toList();
   final bool constantLike =

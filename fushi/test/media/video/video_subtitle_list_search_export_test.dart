@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../helpers/glass_unwrap.dart';
 
@@ -343,11 +345,12 @@ void main() {
 
     test('_toggleSubtitleJumpList 的打开分支把 _subtitleSearchRequests 归零', () {
       final String src = subtitlePartSource();
-      final int start = src.indexOf('void _toggleSubtitleJumpList() {');
-      expect(start, isNonNegative, reason: '方法被改名了，守卫要跟着改');
-      final int elseAt = src.indexOf('} else {', start);
-      expect(elseAt, isNonNegative);
-      final String openBranch = src.substring(start, elseAt);
+      final DartSource video = DartSource(src);
+      final IfStatement toggle = nodesOf<IfStatement>(
+        video.body('_toggleSubtitleJumpList'),
+      ).singleWhere((IfStatement stmt) => stmt.expression.toSource() == 'next');
+      expect(toggle.elseStatement, isNotNull);
+      final String openBranch = video.code(toggle.thenStatement);
       expect(
         containsCodeLine(openBranch, '_subtitleSearchRequests.value = 0;'),
         isTrue,
@@ -359,9 +362,9 @@ void main() {
 
     test('_requestSubtitleListSearch 仍是「先开列表再 +1」（水位线语义的前提）', () {
       final String src = subtitlePartSource();
-      final int start = src.indexOf('void _requestSubtitleListSearch() {');
-      expect(start, isNonNegative);
-      final String body = src.substring(start, src.indexOf('\n  }', start));
+      final String body = DartSource(
+        src,
+      ).bodyCode('_requestSubtitleListSearch');
       expect(containsCodeLine(body, '_toggleSubtitleJumpList();'), isTrue);
       expect(
         containsCodeLine(

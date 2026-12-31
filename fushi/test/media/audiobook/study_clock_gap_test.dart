@@ -1,11 +1,11 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
@@ -19,10 +19,7 @@ const StatCalendar _kCal = StatCalendar(
 //
 // 下面的源码守卫一律先跑共享的 [maskComments] 再匹配——本轮修复的注释里**刻意**
 // 保留了旧字段名（`_sessionStartTime`）作为历史说明，不能让它把「字段已删除」的
-// 断言判假。旧的本地 `_codeOnly` 只丢掉整行 `//` 开头的行，`/* _sessionStartTime =
-// DateTime.now(); */` 这类块注释与行尾注释一概放行；而且「整行删除」会改变长度，
-// 底下那些 `indexOf(锚点)` + `substring(i, i + N)` 的窗口全部落在一份与原文行号
-// 错位的文本上。[maskComments] 换成**等长空白**，窗口下标与原文逐字节对齐。
+// 断言判假。方法和分支的边界由语法树确定。
 
 void main() {
   group('isContinuousReadingGap (discard suspend/sleep timer gaps)', () {
@@ -136,47 +133,34 @@ void main() {
   });
 
   group('BUG-892 lifecycle wiring guards (reader page)', () {
-    late String src;
-    setUpAll(() {
-      src = maskComments(
-        File(
-          'lib/src/pages/implementations/reader_fushi_page.dart',
-        ).readAsStringSync(),
-      );
-    });
+    final DartSource reader = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    );
+    final String src = reader.code(reader.unit);
 
-    test('进后台/失焦时停掉阅读时钟', () {
-      final int i = src.indexOf('didChangeAppLifecycleState');
-      expect(i, greaterThanOrEqualTo(0));
-      final int resumed = src.indexOf('AppLifecycleState.resumed', i);
-      // paused/inactive 分支（resumed 之前）里停时钟。
-      final String pausedBranch = src.substring(i, resumed);
-      // BUG-2209：不再直接停时钟，改置生命周期旗 + 统一判据同步（controller 的
-      // ensure 在后台到达时看到旗子不会把时钟重新起起来）。
-      expect(
-        pausedBranch.contains('_studyClock.setLifecycleStopped(true);'),
-        isTrue,
-        reason: 'BUG-892 / BUG-2209 回归：后台不置停表旗 → 挂起时长被计入 / 后台听书重启时钟',
+    test('真失焦和恢复都经统一判据，阅读器不重锚前台时间', () {
+      final String init = compactCode(
+        reader.bodyCode('initState', owner: '_ReaderFushiPageState'),
       );
-    });
-
-    test('恢复前台时重启时钟（后台段靠「时钟停着」丢弃，不靠重锚墙钟）', () {
-      final int resumed = src.indexOf('AppLifecycleState.resumed');
-      final String resumedBranch = src.substring(resumed, resumed + 900);
       expect(
-        resumedBranch.contains('_studyClock.setLifecycleStopped(false);'),
-        isTrue,
-        reason: 'BUG-892 / BUG-2209：不清停表旗 → 回前台后时钟永远起不来',
+        init,
+        contains(
+          'watchReadingClockLifecycle(setStopped:_studyClock.setLifecycleStopped,',
+        ),
       );
-      // BUG-1052：这里曾经是 `_sessionStartTime = DateTime.now()`。那个重锚在丢弃
-      // 后台段的同时，把**重锚前那段还没落库的前台阅读时长**一并抹掉（`_flushReadingStats`
-      // 以 `_sessionCharsRead <= 0` 早退时根本不消费它）。查词频繁 = 失焦/回前台频繁
-      // = 几乎全部时长蒸发。现在后台段由「时钟停着不 tick」天然排除，无需重锚。
-      expect(
-        resumedBranch.contains('_sessionStartTime'),
-        isFalse,
-        reason: 'BUG-1052 回归：resumed 重锚墙钟基准会吃掉未落库的前台阅读时长',
+      final String lifecycle = maskComments(
+        File('lib/src/stats/reading_clock_lifecycle.dart').readAsStringSync(),
       );
+      expect(lifecycle, contains('setStopped(true);'));
+      expect(lifecycle, contains('setStopped(false);'));
+      expect(lifecycle, contains('setStopped(next);'));
+      for (final String source in <String>[src, lifecycle]) {
+        expect(
+          source,
+          isNot(contains('_sessionStartTime')),
+          reason: 'BUG-1052 回归：重锚墙钟会吃掉未落库的前台阅读时长',
+        );
+      }
     });
   });
 
@@ -253,12 +237,7 @@ void main() {
       final String nav = readMasked(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
-      final int i = nav.indexOf(
-        'void _onRestoreComplete({required bool revealed})',
-      );
-      expect(i, greaterThanOrEqualTo(0));
-      final int end = nav.indexOf('\n  void ', i + 10);
-      final String body = nav.substring(i, end > i ? end : i + 4000);
+      final String body = DartSource(nav).bodyCode('_onRestoreComplete');
       expect(
         body.contains('_sessionStartTime'),
         isFalse,
@@ -277,9 +256,7 @@ void main() {
         'lib/src/pages/implementations/reader_pdf_page.dart',
       );
       expect(pdf.contains('DateTime _sessionStartTime'), isFalse);
-      final int i = pdf.indexOf('Future<void> _flushReadingStats()');
-      expect(i, greaterThanOrEqualTo(0));
-      final String body = pdf.substring(i, math.min(i + 1400, pdf.length));
+      final String body = DartSource(pdf).bodyCode('_flushReadingStats');
       // 旧写法：if (!isContinuousReadingGap(now - elapsed, now)) return;
       // → 任何 >120s 的正常 PDF 阅读会话被整段丢弃，读多久都记 0。
       expect(

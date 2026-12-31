@@ -83,7 +83,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       return;
     }
 
-    final VideoEpisodeTask generation = _episodeSlot.currentTask(
+    final VideoEpisodeTask generation = _episodeSlot.beginTask(
       VideoEpisodeTaskKind.clipExport,
     );
     final int? audioStreamIndex = _clipExportStartAudioStreamIndex;

@@ -56,9 +56,16 @@ Future<void> main(List<String> args) async {
         schedScope(toolDir: schedToolDir()).stateDir,
       );
       final int? daemon = await schedRetireExisting();
-      if (daemon == null || ep == null) {
+      if (ep == null || (daemon == null && !await schedEndpointAnswers(ep))) {
         stdout.writeln('scheduler: not running');
         exit(0);
+      }
+      if (daemon == null) {
+        stdout.writeln(
+          'scheduler (pid ${ep.pid}, generation ${ep.generation}) does not '
+          'retire for this checkout; see its daemon.log',
+        );
+        exit(1);
       }
       stdout.writeln('scheduler (pid $daemon) retiring');
       final Stopwatch sw = Stopwatch()..start();
@@ -97,6 +104,7 @@ Future<int> _serve(List<String> args) async {
   String? heavy;
   Duration? idleExit;
   bool private = false;
+  bool released = false;
   String hash = 'dev';
   final List<String> bad = <String>[];
   final Map<String, String> env = Map<String, String>.of(Platform.environment);
@@ -116,6 +124,8 @@ Future<int> _serve(List<String> args) async {
       }
     } else if (a == '--private') {
       private = true;
+    } else if (a == '--released') {
+      released = true;
     } else if (a.startsWith('--hash=')) {
       hash = a.substring('--hash='.length);
     } else if (a.startsWith('--env=')) {
@@ -173,6 +183,7 @@ Future<int> _serve(List<String> args) async {
     hash: hash,
     resources: loaded,
     drivesRemotes: !private,
+    released: released,
   );
   final Completer<int> exitCode = Completer<int>();
   runZonedGuarded(

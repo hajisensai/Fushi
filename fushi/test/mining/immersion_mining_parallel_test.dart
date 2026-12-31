@@ -14,6 +14,12 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 ///  ② 失败摘要必须按**来源**分流，不能再靠 onFailure 的调用顺序区分「首个=封面、
 ///     末个=音频」——并行后顺序不再确定，靠顺序必然串味。
 class _FakeRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? minedContext;
 
   @override

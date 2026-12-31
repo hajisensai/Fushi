@@ -404,17 +404,21 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
     // 反馈——否则当前项悬停没有任何反应。
     final Color selectedBg = widget.selectedBackground ?? apple.secondaryFill;
     final bool paintSelected = widget.selected && selectedBg.a > 0;
+    // 没有底色时停在「高亮色的全透明」上，不用 [Colors.transparent]：那是透明的黑，
+    // 不透明的高亮渐变过去，半路会发黑。
+    final Color? given = widget.background;
+    final Color rest = given == null || given.a == 0
+        ? apple.fill.withValues(alpha: 0)
+        : given;
     final Color background = !interactive || !widget.stateBackground
-        ? (paintSelected
-              ? selectedBg
-              : (widget.background ?? Colors.transparent))
+        ? (paintSelected ? selectedBg : rest)
         : _pressed
         ? apple.fill
         : paintSelected
         ? selectedBg
         : _hovered
         ? apple.tertiaryFill
-        : (widget.background ?? Colors.transparent);
+        : rest;
     final BorderRadius radius = widget.borderRadius ?? BorderRadius.zero;
     final Widget row = Semantics(
       button: interactive && widget.onTap != null,

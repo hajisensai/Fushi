@@ -48,6 +48,10 @@ class _Facts implements LibraryCurateFacts {
   ) async => null;
 
   @override
+  Future<Set<String>> organizeEntries(CollectionShelfDomain domain) async =>
+      const <String>{};
+
+  @override
   Future<int> organizeRequestEstimate(
     CollectionShelfDomain domain,
     Set<String>? only,

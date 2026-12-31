@@ -29,14 +29,6 @@ void main() {
     return f.readAsStringSync();
   }
 
-  String functionBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThan(-1), reason: '找不到 $signature');
-    final int end = src.indexOf('\n}', start);
-    expect(end, greaterThan(start));
-    return src.substring(start, end);
-  }
-
   test('完成标记/版本判定（util/dict_marker.hpp）同时接受新旧全部名字', () {
     final String marker = readSource('util/dict_marker.hpp');
 
@@ -55,13 +47,13 @@ void main() {
     }
 
     // 读侧判定：record_version 先看 .fushidicts_3，否则落到旧式三名。
-    final String recordVersion = functionBody(
+    final String recordVersion = methodBody(
       marker,
       'inline int record_version(',
     );
     expect(recordVersion, contains('kKeyIndexMarker'));
     expect(recordVersion, contains('legacy_record_version'));
-    final String legacy = functionBody(
+    final String legacy = methodBody(
       marker,
       'inline int legacy_record_version(',
     );
@@ -84,7 +76,7 @@ void main() {
 
   test('query.cpp 的 add_dict 走共享判定', () {
     final String src = readSource('query.cpp');
-    final String fn = functionBody(src, 'int dict_format_version(');
+    final String fn = methodBody(src, 'int dict_format_version(');
     expect(
       fn,
       contains('dict_marker::record_version'),
@@ -92,12 +84,7 @@ void main() {
     );
 
     // 且 add_dict 必须真的走这个判定，而不是自己再判一次单一名字。
-    final int addIdx = src.indexOf('void DictionaryQuery::add_dict');
-    expect(addIdx, greaterThan(-1));
-    final String addBody = src.substring(
-      addIdx,
-      (addIdx + 400).clamp(0, src.length),
-    );
+    final String addBody = methodBody(src, 'void DictionaryQuery::add_dict');
     expect(
       addBody,
       contains('dict_format_version'),

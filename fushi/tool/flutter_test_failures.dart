@@ -12,6 +12,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
@@ -85,6 +86,18 @@ Future<void> main(List<String> args) async {
     }
     if (native.prepared) stderr.writeln(native.message);
   }
+  // Said only (test_flow/heavy_urgent.dart): this is a suite or a shard of it.
+  final String? urgent;
+  try {
+    urgent = heavyUrgentWhy(
+      environment: Platform.environment,
+      checkout: checkout,
+      automatic: false,
+    );
+  } on FormatException catch (e) {
+    stderr.writeln(e.message);
+    exit(kHeavyUsageExit);
+  }
   final SchedEntry entry;
   final SchedHeld lease;
   try {
@@ -103,6 +116,8 @@ Future<void> main(List<String> args) async {
             ? Duration(minutes: options.waitMaxMinutes)
             : null,
         via: kHeavyViaFlutterTestFailures,
+        urgent: urgent,
+        compile: heavyCompileForKind(need.kind),
       ),
       log: stderr.writeln,
     );
@@ -267,6 +282,7 @@ typedef _TestRun = ({
 
   /// The suites the run was cut off on while they loaded; null when not.
   List<String>? stalled,
+  String? lostCompiler,
 });
 
 /// One test process: its stdout lines go to [logSink] (and are returned for
@@ -302,6 +318,7 @@ Future<_TestRun> _runFlutterTest(
     final SuiteLoadGuard guard = SuiteLoadGuard(
       onStall: (List<String> suites) => unawaited(steps.end(process)),
       cpuTime: steps.cpuTime ?? _job?.cpuTime,
+      compiler: compilerWatchOf(process.pid, kills: readCgroupOomKills),
       enabled: loadsSuitesOneByOne(flutterArgs),
     );
     const Duration reportInterval = Duration(minutes: 1);
@@ -364,6 +381,7 @@ Future<_TestRun> _runFlutterTest(
       lines: jsonLines,
       watch: guard.watch,
       stalled: guard.stalledSuites,
+      lostCompiler: guard.lostCompiler,
     );
   });
 }
@@ -402,7 +420,13 @@ Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
       summary: parseFlutterTestJsonEvents(first.lines),
     );
   }
-  stderr.writeln(loadStallMessage(stalled, kSuiteLoadStallLimit));
+  stderr.writeln(
+    loadStallMessage(
+      stalled,
+      kSuiteLoadStallLimit,
+      lostCompiler: first.lostCompiler,
+    ),
+  );
   final List<String>? rerun = rerunAfterLoadStall(files, first.watch.finished);
   final _TestRun retry = await _runFlutterTest(
     <String>[...baseArgs, ...(rerun ?? files)],
@@ -412,7 +436,12 @@ Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   );
   if (retry.stalled != null) {
     stderr.writeln(
-      loadStallMessage(retry.stalled!, kSuiteLoadStallLimit, again: true),
+      loadStallMessage(
+        retry.stalled!,
+        kSuiteLoadStallLimit,
+        again: true,
+        lostCompiler: retry.lostCompiler,
+      ),
     );
     // No `done` event: the verdict reports a run that never finished.
     return (

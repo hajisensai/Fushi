@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'support/schema_snapshot.dart';
 
 /// 各编码 / JSON 形态的库内文本样本（元素含本机多半解析不了的来源形态与读不出的坏元素）。
 final Map<PathValueShape, String> _canonicalSamples = <PathValueShape, String>{
@@ -16,7 +21,7 @@ final Map<PathValueShape, String> _canonicalSamples = <PathValueShape, String>{
 };
 
 /// 第 3 批 D2-core：路径列清单的结构守卫（设计 §3.1「清单」）。遍历 `allTables` 的**每个**
-/// 文本列（不按列名筛），每列必须恰好在 [kStoredPathColumns]（文件引用）或
+/// 文本列（不按列名筛），每列必须恰好在 [storedPathColumnsAt]（文件引用）或
 /// [kNotStoredPathTextColumns]（写明理由的豁免）里有一条声明——新增一列文本而忘了判断它是不
 /// 是文件引用就红，不再扫源码。
 void main() {
@@ -35,7 +40,8 @@ void main() {
       };
 
   List<String> declarations() => <String>[
-    for (final StoredPathColumn c in kStoredPathColumns) key(c.of(db)),
+    for (final StoredPathColumn c in storedPathColumnsAt(kFushiDbSchemaVersion))
+      key(c.of(db)),
     for (final NotStoredPathText entry in kNotStoredPathTextColumns)
       for (final String column in entry.columns) '${entry.table}.$column',
   ];
@@ -59,7 +65,7 @@ void main() {
       columns.keys.where((String c) => !counts.containsKey(c)).toList()..sort(),
       isEmpty,
       reason:
-          '这些文本列没有声明：承载文件引用的加进 kStoredPathColumns（给形态与空串处置），'
+          '这些文本列没有声明：承载文件引用的加进 storedPathColumnsAt（给形态与空串处置），'
           '不是的加进 kNotStoredPathTextColumns 并写明理由',
     );
     expect(
@@ -67,6 +73,43 @@ void main() {
       isEmpty,
       reason: '这些声明指向不存在的文本列（删列 / 改名后没清理）',
     );
+  });
+
+  test('升级走到哪一版，清单给那一版的列就都在（新表 / 新列必须标 sinceSchema）', () async {
+    // 清单从 v183 启用。从真实的 v182 结构逐版往上走，每停一版核对一次：漏标的列会让更早的台阶
+    // 去访问还没建的表，旧库升级中断、再也打不开。
+    final Directory tmp = Directory.systemTemp.createTempSync('fushi_paths_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    createSchemaSnapshotDatabase(p.join(tmp.path, fushiDatabaseFileName), 182);
+    for (int version = 183; version <= kFushiDbSchemaVersion; version++) {
+      final FushiDatabase upgraded = FushiDatabase(
+        tmp.path,
+        hostContext: DatabaseHostContext.forTests(migrateToVersion: version),
+      );
+      try {
+        final List<String> missing = <String>[];
+        for (final StoredPathColumn spec in storedPathColumnsAt(version)) {
+          final GeneratedColumn<Object> column = spec.of(upgraded);
+          final List<QueryRow> found = await upgraded
+              .customSelect(
+                'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
+                variables: <Variable<Object>>[
+                  Variable<String>(column.tableName),
+                  Variable<String>(column.name),
+                ],
+              )
+              .get();
+          if (found.isEmpty) missing.add(key(column));
+        }
+        expect(
+          missing,
+          isEmpty,
+          reason: '升到 v$version 时库里还没有这些列：给它们标上首次可用的 sinceSchema',
+        );
+      } finally {
+        await upgraded.close();
+      }
+    }
   });
 
   test('豁免必须写明理由', () {
@@ -77,7 +120,9 @@ void main() {
   });
 
   test('整值路径列的 Dart 类型是 StoredPath，空串处置与可空性一致', () {
-    for (final StoredPathColumn spec in kStoredPathColumns) {
+    for (final StoredPathColumn spec in storedPathColumnsAt(
+      kFushiDbSchemaVersion,
+    )) {
       final GeneratedColumn<Object> column = spec.of(db);
       final String name = key(column);
       final Object? converter = column is GeneratedColumnWithTypeConverter
@@ -166,7 +211,9 @@ void main() {
       return out;
     }
 
-    for (final StoredPathColumn spec in kStoredPathColumns) {
+    for (final StoredPathColumn spec in storedPathColumnsAt(
+      kFushiDbSchemaVersion,
+    )) {
       final GeneratedColumn<Object> column = spec.of(db);
       final String name = key(column);
       final List<Set<String>> containing = <Set<String>>[
@@ -200,7 +247,9 @@ void main() {
         'CREATE TEMP TABLE stored_path_map '
         '(old TEXT NOT NULL PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID',
       );
-      for (final StoredPathColumn spec in kStoredPathColumns) {
+      for (final StoredPathColumn spec in storedPathColumnsAt(
+        kFushiDbSchemaVersion,
+      )) {
         if (spec.unique case final UniquePathKey unique) {
           await expectLater(
             mergeStoredPathCollisions(db, spec, unique),
@@ -210,7 +259,9 @@ void main() {
         }
       }
       await db.customStatement('DROP TABLE temp.stored_path_map');
-      for (final StoredPathColumn spec in kStoredPathColumns) {
+      for (final StoredPathColumn spec in storedPathColumnsAt(
+        kFushiDbSchemaVersion,
+      )) {
         final StoredPathColumnCounts counts = StoredPathColumnCounts();
         await rewriteStoredPathColumn(
           db,

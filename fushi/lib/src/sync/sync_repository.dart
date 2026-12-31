@@ -382,6 +382,9 @@ class SyncRepository implements InterconnectPairingSource {
   // 不进导出。条目按后端内容版本标记校验，带到别处也不会给出错的结论。
   static const _keyContentSniffCache = 'sync_content_sniff_cache';
   static const _keySyncStats = 'sync_stats_enabled';
+  // 云备份通道「同步收藏夹」（收藏词 + 收藏句及墓碑，BUG-2421）。缺行时继承
+  // `sync_stats_enabled`，不复位关过旧开关的存量用户；显式写入后与统计独立。
+  static const _keySyncFavorites = 'sync_favorites_enabled';
   static const _keySyncAudioBook = 'sync_audiobook_enabled';
   // 废弃：词典与本地音频源数据库不再有「同步开关」，改成设置页的显式上传 / 下载
   // 动作（见 `SyncOrchestrator.runAssetTransferOnly`）。存量库里的这两行不做 schema
@@ -648,6 +651,14 @@ class SyncRepository implements InterconnectPairingSource {
       _db.getPrefTyped<bool>(_keySyncStats, true);
   Future<void> setSyncStatsEnabled(bool v) =>
       _db.setPrefTyped<bool>(_keySyncStats, v);
+
+  /// 云备份通道「同步收藏夹」（收藏词 + 收藏句及它们的删除墓碑，BUG-2421）。
+  /// 缺行时继承旧键 [isSyncStatsEnabled]（拆开关前两族由 `sync_stats_enabled` 一把管），
+  /// 不复位关过旧开关的存量用户；显式写过后与 [isSyncStatsEnabled] 互相独立。
+  Future<bool> isSyncFavoritesEnabled() =>
+      _interconnectAggregateFlag(_keySyncFavorites);
+  Future<void> setSyncFavoritesEnabled(bool v) =>
+      _db.setPrefTyped<bool>(_keySyncFavorites, v);
 
   Future<bool> isSyncAudioBookEnabled() async => true;
   Future<void> setSyncAudioBookEnabled(bool v) =>
@@ -1024,7 +1035,7 @@ class SyncRepository implements InterconnectPairingSource {
 
   /// 有没有已配对到本机主机的设备（它们会来读本机的墓碑等）。零网络，库表读。
   Future<bool> hasPairedClientDevices() async =>
-      (await _db.getPairedPeers()).isNotEmpty;
+      (await pairedInterconnectDevices(_db)).isNotEmpty;
 
   /// 一次性迁移：把已废弃的 "SMB"(实为 WebDAV 网关) 配置并入 WebDAV，并删除全部
   /// `sync_smb_*` 死键。仅当对应 WebDAV 字段为空时才搬运，绝不覆盖用户已有的
@@ -2962,8 +2973,7 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.localCredential,
       kind: PrefKind.setting,
     ),
-    // 旧内置 BT 站迁移的已跑标记：描述本安装的一次性判定，随备份漂到新装设备会让
-    // 新设备跳过判定、漂回老设备会让它重跑，都不对。
+    // 旧内置 BT 站迁移的已跑标记（冻结，迁移已删）：只描述旧安装，不带到别的设备。
     PrefKey.untyped(
       kBtSitesLegacyMigrationPref,
       policy: PrefPolicy.local,
@@ -2984,6 +2994,13 @@ class SyncRepository implements InterconnectPairingSource {
     ),
     PrefKey<String>(
       'ai_feature_providers',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 外部 AI 操作本机时用到 AI 的部分由谁做：只管这台机器上的 CLI / MCP，与功能映射同口径。
+    PrefKey<String>(
+      'ai_agent_routes',
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
@@ -3260,6 +3277,13 @@ class SyncRepository implements InterconnectPairingSource {
     // 设备会让进度决策的基线错位（把别处的推进误判成冲突或被覆盖）。
     PrefKey.untyped(
       'kavita_manga_sync_state',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    // Kavita 漫画每章发出去、没收到答复的页：说的是这台设备自己的推送，别的设备没发过。
+    PrefKey<String>(
+      'kavita_manga_unanswered_pages',
+      defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
     ),

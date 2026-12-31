@@ -7,7 +7,6 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart'
     show
-        EpubBookRow,
         FushiPairedPeerRow,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
@@ -21,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart'
         VideoBookRow;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
+import 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:path/path.dart' as p;
@@ -29,6 +29,7 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -698,12 +699,15 @@ List<CtlRoute> _backupRoutes(
       }
       categories = <BackupCategory>{...categories, BackupCategory.videos};
     }
+    final CtlLibraryLookup lookup = await CtlLibraryLookup(
+      appModel.database,
+    ).pinned();
     for (final String key in bookKeys) {
-      final EpubBookRow? row = await appModel.database.getEpubBook(key);
-      if (row == null) throw CtlFailure.notFound('没有这本书：$key');
+      if (await lookup.book(key) == null) {
+        throw CtlFailure.notFound('没有这本书：$key');
+      }
     }
-    final Map<String, VideoBookRow> videos = await appModel.database
-        .videoBooksByUids(videoKeys);
+    final Map<String, VideoBookRow> videos = await lookup.videos(videoKeys);
     for (final String key in videoKeys) {
       if (!videos.containsKey(key)) throw CtlFailure.notFound('没有这个视频：$key');
     }
@@ -1060,7 +1064,7 @@ Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
     'hostRevision': controller.hostRevision,
     'enabled': await repo.isServerEnabled(),
     'port': controller.boundPort ?? await repo.getServerPort(),
-    'pairedPeers': (await appModel.database.getPairedPeers()).length,
+    'pairedPeers': (await pairedInterconnectDevices(appModel.database)).length,
   };
 }
 
@@ -1117,8 +1121,9 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.get('/api/admin/peers', (CtlCall call) async {
     final AppModel appModel = context.appModel;
     final SyncRepository repo = SyncRepository(appModel.database);
-    final List<FushiPairedPeerRow> paired = await appModel.database
-        .getPairedPeers();
+    final List<FushiPairedPeerRow> paired = await pairedInterconnectDevices(
+      appModel.database,
+    );
     return <String, Object?>{
       'hosts': (await repo.getFushiClientUrls())
           .map(peerHostUrlToWire)

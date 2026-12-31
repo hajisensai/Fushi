@@ -33,6 +33,8 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 卡片与被点字形之间的间距（primaryLayer px），与控制器退化分支同值。
 const int _kCardGap = 4;
 
@@ -832,27 +834,6 @@ void main() {
       expect(result.directSurface, isTrue);
     });
 
-    test('galLookupPresentHighlight 只带序号/锚点/高亮区间（BUG-2087 直连路径追加帧）', () async {
-      mockRunner((_) => <String, Object?>{});
-      final GalLookupCallResult result =
-          await GalHookTextOverlayChannel.galLookupPresentHighlight(
-            seq: 9,
-            anchorX: 640,
-            anchorY: 570,
-            highlightStart: 10,
-            highlightLen: 4,
-          );
-      expect(calls.single.method, 'galLookupPresentHighlight');
-      expect(calls.single.arguments, <String, Object?>{
-        'seq': 9,
-        'anchorX': 640,
-        'anchorY': 570,
-        'highlightStart': 10,
-        'highlightLen': 4,
-      });
-      expect(result.ok, isTrue);
-    });
-
     // 接线层：纯函数（_resolveRootPlacement / resolveGalRootTopLeft）单测再漂亮，
     // 也证明不了「reveal 报的根卡高度真的走到了 present 的 anchor 上」。下面三条
     // 咬的就是那几行接线：host 上报的 rootHeight 被采信、_drainRecapture 走 placement
@@ -918,21 +899,15 @@ void main() {
         expect(args['cardWidth'], 600);
         expect(args['cardHeight'], 400);
 
-        // BUG-2087：直连 present 成功且高亮区间非空 → 追一张 highlight-only 帧。
-        final MethodCall highlight = calls.firstWhere(
-          (MethodCall call) => call.method == 'galLookupPresentHighlight',
-        );
-        expect(highlight.arguments, <String, Object?>{
-          'seq': 88,
-          'anchorX': 400,
-          'anchorY': 436,
-          'highlightStart': hit.charIndex,
-          'highlightLen': 1,
-        });
+        // 被查整词的区间随 present 一起交给 runner，由同一帧撤旧位图卡并画高亮。分成
+        // 「先撤卡、再补高亮」两帧时，前一帧会清掉游戏侧的命中，后一帧没有字可画，
+        // 整词只亮点中的那一个字。
+        expect(args['highlightStart'], hit.charIndex);
+        expect(args['highlightLen'], 1);
         expect(
-          calls.indexOf(present) < calls.indexOf(highlight),
-          isTrue,
-          reason: 'highlight-only 帧必须跟在 present 之后，不能顶掉卡片那一帧',
+          calls.where((MethodCall call) => call.method != 'galLookupPresent'),
+          isEmpty,
+          reason: '直连 present 之后不得再补发第二张控制帧',
         );
       } finally {
         await controller.stopForTesting();
@@ -1124,25 +1099,21 @@ void main() {
         contains('_directSurfaceActive = result.directSurface;'),
         reason: 'direct→bitmap 降级必须恢复 dirty 重抓，不能保留陈旧 direct 状态',
       );
-      final int acquireAt = source.indexOf(
-        'Future<GalHookCaptureLease> acquireMiningCaptureLease()',
+      final String acquireBody = DartSource(
+        source,
+      ).bodyCode('acquireMiningCaptureLease');
+      final int suppressAt = acquireBody.indexOf(
+        'await GalHookTextOverlayChannel.galLookupSuspendForCapture(hit.seq)',
       );
-      final int suppressAt = source.indexOf(
-        'galLookupSuspendForCapture(hit.seq)',
-        acquireAt,
-      );
-      final int leaseAt = source.indexOf(
-        'return _GalIngameCaptureLease(',
-        suppressAt,
-      );
+      final int leaseAt = acquireBody.indexOf('return _GalIngameCaptureLease(');
+      expect(suppressAt, isNonNegative);
       expect(
-        acquireAt >= 0 && acquireAt < suppressAt && suppressAt < leaseAt,
-        isTrue,
+        leaseAt,
+        greaterThan(suppressAt),
         reason: '制卡截图 lease 只能在 hook suppress ack 后发放',
       );
       // BUG-2922 — 直连卡是独立顶层 HWND，按窗口捕获（WGC / PrintWindow）拍不进它；
       // 在 lease 里把它 hide 只会让卡片每次点制卡都消失一下。
-      final String acquireBody = source.substring(acquireAt, leaseAt);
       expect(
         acquireBody,
         isNot(contains('GlobalLookupChannel.hide(')),

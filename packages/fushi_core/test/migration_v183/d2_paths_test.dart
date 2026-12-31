@@ -49,7 +49,7 @@ void main() {
       final List<String> ids = segments.map((DbSegment s) => s.id).toList();
       expect(ids.toSet().length, ids.length);
       final Set<String> tables = <String>{
-        for (final StoredPathColumn c in kStoredPathColumns)
+        for (final StoredPathColumn c in storedPathColumnsAt(183))
           'd2/${c.of(db).tableName}',
       };
       expect(ids.toSet(), <String>{
@@ -92,7 +92,7 @@ void main() {
         );
 
     List<StoredPathColumn> columnsOf(String table) => <StoredPathColumn>[
-      for (final StoredPathColumn c in kStoredPathColumns)
+      for (final StoredPathColumn c in storedPathColumnsAt(183))
         if (c.of(db).tableName == table) c,
     ];
 

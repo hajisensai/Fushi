@@ -58,9 +58,29 @@ Future<AudiobookPlayerController> loadFakeAudiobookController({
   return c;
 }
 
-/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端不会随时间前进，由测试推。
+/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端自己不发事件，由测试推。
+/// 但在播时 just_audio 的 `position` 会从这里按真实时钟接着往前走，要用足够长的句子隔开。
 void playFakeAudioTo(int ms) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(ms);
+
+/// 播放器从最后报的位置（载入 / 最近一次 seek / 上次推到的地方）再往前播 [ms]。
+void playFakeAudioBy(int ms) {
+  final _FakeAudioPlayer player =
+      (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!;
+  player._emit(player._lastMs + ms);
+}
+
+/// 之后的平台播放请求都以 [error] 失败；传 null 恢复正常。播放器载入后才能调。
+void failFakeAudioPlay(Exception? error) =>
+    (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._playError =
+        error;
+
+/// 播放器自己播到第 [index] 个音频文件的 [ms]（朗读会话每句一个文件）。
+void playFakeAudioToFile(int index, {int ms = 0}) =>
+    (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(
+      ms,
+      index: index,
+    );
 
 class _FakeJustAudioPlatform extends JustAudioPlatform {
   _FakeJustAudioPlatform(this.duration);
@@ -99,7 +119,13 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
   final StreamController<PlaybackEventMessage> _events =
       StreamController<PlaybackEventMessage>.broadcast();
 
-  void _emit(int ms) {
+  int _lastMs = 0;
+  Exception? _playError;
+  int _index = 0;
+
+  void _emit(int ms, {int? index}) {
+    _lastMs = ms;
+    _index = index ?? _index;
     _events.add(
       PlaybackEventMessage(
         processingState: ProcessingStateMessage.ready,
@@ -108,7 +134,7 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
         bufferedPosition: Duration(milliseconds: ms),
         duration: duration,
         icyMetadata: null,
-        currentIndex: 0,
+        currentIndex: _index,
         androidAudioSessionId: null,
       ),
     );
@@ -119,7 +145,10 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
-    _emit(request.initialPosition?.inMilliseconds ?? 0);
+    _emit(
+      request.initialPosition?.inMilliseconds ?? 0,
+      index: request.initialIndex,
+    );
     return LoadResponse(duration: duration);
   }
 
@@ -127,11 +156,15 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
   Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
 
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<PlayResponse> play(PlayRequest request) async {
+    final Exception? error = _playError;
+    if (error != null) throw error;
+    return PlayResponse();
+  }
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
-    _emit(request.position?.inMilliseconds ?? 0);
+    _emit(request.position?.inMilliseconds ?? 0, index: request.index);
     return SeekResponse();
   }
 

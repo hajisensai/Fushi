@@ -126,6 +126,10 @@ void main() {
           const RemoteBookInfo(title: 'Cloud One', hasContent: true),
           const RemoteBookInfo(title: 'Cloud Two', hasContent: true),
         ]);
+    // 宽到放得下全部批量动作：放不下时靠后的收进「⋯」，读不到它的可用态。
+    tester.view.physicalSize = const Size(1400, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(buildApp(client: client));
     await tester.pumpAndSettle();
     expect(remoteCard('Cloud One'), findsOneWidget);
@@ -263,6 +267,7 @@ class _CountingRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     fetched.add(title);
     await _gate.future;

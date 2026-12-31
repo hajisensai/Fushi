@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "Kuruluma devam et",
   "home_panel_panorama_hint": "Tüm kapakların ve topladığın kelimeler keşfedilebilir bir 3B gökyüzünde",
   "home_panel_panorama_title": "Kütüphane panoraması",
+  "home_pending_cards_notice": "Henüz Anki'ye gönderilmedi. İncelemek veya göndermek için açın.",
   "home_profile_chip_tooltip": "Varsayılan profil: $name",
   "home_profile_menu_binding_note": "Profile bağlı eserler kendi profillerini kullanmaya devam eder",
   "home_profile_menu_header": "Varsayılan profil (bağlı profil yokken kullanılır)",

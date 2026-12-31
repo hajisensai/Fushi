@@ -409,6 +409,7 @@ extension _VideoLayout on _VideoFushiPageState {
       listenable: Listenable.merge(<Listenable>[
         controller,
         _controlLayoutNotifier,
+        _videoOverlayPrefs,
         _subtitleListVisible,
         _episodeListVisible,
         _liveChatVisible,
@@ -597,13 +598,12 @@ extension _VideoLayout on _VideoFushiPageState {
                               // BUG-371：[_subtitleListVisible] 不再 gate media_kit
                               // controls 指针——字幕跳转列表是 push-aside 侧栏（画面挤窄、
                               // 不遮控制条），开列表时 media_kit 顶 / 底栏按钮应继续可点
-                              // （左侧按钮可用）；仅沉浸锁 / 真 overlay 面板 / 剧集列表 /
-                              // 编辑态拦截指针。
+                              // （左侧按钮可用）；仅沉浸锁 / 真 overlay 面板 / 编辑态拦截
+                              // 指针；选集面板浮在播放条上方，也不拦。
                               return ListenableBuilder(
                                 listenable: Listenable.merge(<Listenable>[
                                   _immersiveLocked,
                                   _videoSidePanel,
-                                  _episodeListVisible,
                                   _videoControlEditMode,
                                 ]),
                                 builder: (BuildContext _, __) => IgnorePointer(
@@ -646,19 +646,22 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           child: _hdrGraphicsWhiteLevel(
                             controller,
-                            VideoDanmakuOverlay(
-                              // TODO-1376：送屏蔽过滤后的可见弹幕 + 当前样式（字号/透明度/速度/区域）。
-                              items: _danmakuVisibleItems,
-                              enabled: appModel.prefsRepo.videoDanmakuEnabled,
-                              maxActive:
-                                  appModel.prefsRepo.videoDanmakuMaxActive,
-                              positionMs: () =>
-                                  controller.subtitleClockMs?.sinkMs ?? 0,
-                              // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
-                              // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
-                              isPlaying: () => controller.isPlaying,
-                              speed: () => controller.speed,
-                              style: _danmakuStyle,
+                            ListenableBuilder(
+                              listenable: _danmakuController,
+                              builder: (BuildContext context, Widget? _) =>
+                                  VideoDanmakuOverlay(
+                                    // TODO-1376：送屏蔽过滤后的可见弹幕 + 当前样式（字号/透明度/速度/区域）。
+                                    items: _danmakuController.visibleItems,
+                                    enabled: _danmakuController.enabled,
+                                    maxActive: _danmakuController.maxActive,
+                                    positionMs: () =>
+                                        controller.subtitleClockMs?.sinkMs ?? 0,
+                                    // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
+                                    // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
+                                    isPlaying: () => controller.isPlaying,
+                                    speed: () => controller.speed,
+                                    style: _danmakuController.style,
+                                  ),
                             ),
                           ),
                         ),
@@ -1075,7 +1078,8 @@ extension _VideoLayout on _VideoFushiPageState {
         builder: (BuildContext context, __) {
           final bool controlsVisible = _videoControlsVisible.value;
           final bool railHovered = _railHovered.value;
-          if (_videoSidePanel.value != null) {
+          // 选集面板铺满播放条以上的宽度，侧边按钮在它与点外关闭层底下，收起。
+          if (_videoSidePanel.value != null || _episodeListVisible.value) {
             return const SizedBox.shrink();
           }
           if (_immersiveLocked.value) {
@@ -1136,9 +1140,9 @@ extension _VideoLayout on _VideoFushiPageState {
   /// TODO-388：rail 按钮与其它控件一致地吃「界面大小」+「主题」（之前硬编码
   /// `Colors.black`/`Colors.white` 背景与图标、且 `IconButton` 不传 `iconSize` →
   /// 永远默认 24px、不随 appUiScale 缩放，也不随主题色变）。改为图标尺寸走
-  /// [_videoControlIconSize]（base × [_videoUiScale]），背景 / 图标走
-  /// [_videoChromeColorScheme]（与侧边锁按钮 [_buildLockToggleButton] 同源），让左 / 右
-  /// 浮动 rail 与底栏 / 顶栏 / 侧边锁按钮在缩放与配色上完全统一。
+  /// [_videoControlIconSize]（base × [_videoUiScale]），外观与尺寸走
+  /// [_VideoChromeSkin.sideRailButton]（解锁钮 [_buildLockToggleButton] 也走它），
+  /// 同一列按钮恒等大。
   Widget _buildVideoSideRailFor(
     VideoPlayerController controller,
     VideoControlSlot slot,
@@ -1157,39 +1161,29 @@ extension _VideoLayout on _VideoFushiPageState {
     if (railItems.isEmpty) return const SizedBox.shrink();
 
     Widget buttonFor(VideoControlItem item) {
-      // 沉浸锁定态的锁按钮是唯一退出口：画成带圆底的解锁按钮（闭锁图标 + 「解锁」
-      // 提示），裸图标压在画面上不够醒目。
+      // 沉浸锁定态的锁按钮是唯一退出口：画成更醒目的解锁按钮（闭锁图标 + 「解锁」
+      // 提示），大小与同列别的按钮一致。
       if (item == VideoControlItem.immersiveLock && _immersiveLocked.value) {
         return _buildLockToggleButton(locked: true);
       }
       final LayerLink? popoverLink = item == VideoControlItem.speed
           ? _controlPopoverLinkFor(slot, item)
           : null;
-      // TODO-635：去掉 rail 按钮外层圆形半透明 `Material(surface@0.55)` 背景——
-      // 用户嫌左 / 右浮条按钮的圆底碍眼，要求只留裸图标浮在画面上。IconButton 自带
-      // InkWell 仍提供点击涟漪，故去掉 Material 容器不丢点击反馈。图标仍走主题强调色
-      // cs.primary + iconSize 走 _videoControlIconSize（吃 appUiScale，TODO-388/604 不变）。
-      // Apple：浮在画面上的单钮是一枚透明液态玻璃圆钮（iOS 26 悬浮控件），
-      // 玻璃垫在按钮背后；MD3 下玻璃层为空，仍是 TODO-635 的裸图标。
-      final Widget button = _chromeSkin.glassSurface(
-        child: FushiIconButtonControl(
-          tooltip: _videoControlItemTooltip(item),
-          iconSize: _videoControlIconSize,
-          icon: FushiIcon(_videoControlItemIcon(item)),
-          // TODO-604：与底栏 / 顶栏按钮的 buttonBarButtonColor 同源。UI 巡检 PR-4：
-          // 同源改为 chrome 固定亮色强调色 [_videoChromeAccent]（裸图标浮在画面 /
-          // 固定深色 scrim 上，跟随 cs.primary 在浅色 / eink 主题下黑压黑）。
-          // 2026-10-06：字形改中性前景，强调色只留给主操作与进度。
-          // 2026-10-14：胶囊里的按钮前景跟随 app 日间 / 深色模式
-          // （[_videoChromeButtonForeground]），这枚是**裸压画面**的单钮、没有胶囊
-          // 垫底，日间近黑会在暗画面上看不见，所以固定近白。
-          color: videoChromeNeutralForeground,
-          onPressed: () => _activateVideoControlItem(
-            item,
-            controller,
-            popoverLink: popoverLink,
-            sourceSlot: slot,
-          ),
+      // 外观由 [_VideoChromeSkin.sideRailButton] 按设计系统分派：
+      // - M3E：46% 半透明暗圆底 + 固定纯白字形。TODO-635 曾应用户要求去掉圆底、只留
+      //   裸图标，2026-12-31 拍板卡 pr6060 选 a 改掉了那个决定：撤掉整屏黑幕后裸白
+      //   图标在白画面上看不见。这次的圆底是黑色 46%（旧的是主题 surface 55%），
+      //   暗画面里几乎隐身；按钮不缩小；
+      // - Cupertino：透明液态玻璃圆钮 + 固定白字形（保持不变）。
+      final Widget button = _chromeSkin.sideRailButton(
+        this,
+        icon: _videoControlItemIcon(item),
+        tooltip: _videoControlItemTooltip(item),
+        onPressed: () => _activateVideoControlItem(
+          item,
+          controller,
+          popoverLink: popoverLink,
+          sourceSlot: slot,
         ),
       );
       if (popoverLink == null) return button;
@@ -1355,6 +1349,9 @@ extension _VideoLayout on _VideoFushiPageState {
             // 横轨卡片 / X 位于其后绘制，仍优先命中自身。隐藏态完全不挂，零拦截。
             if (episodeVisible)
               Positioned.fill(
+                // 顶栏与播放条留给它们自己：面板开着时按钮与进度条照常可点。
+                top: _subtitleControlsTopReserve(),
+                bottom: _videoBarBottomReserve(),
                 child: GestureDetector(
                   key: const ValueKey<String>('video-episode-dismiss-barrier'),
                   behavior: HitTestBehavior.opaque,
@@ -1425,28 +1422,14 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 2s 淡出、点画面 / 鼠标移动唤回）。淡出后不拦点击，但 Esc / Shift+L 始终可解锁（守卫
   /// 已钉）——故淡出不会让用户失去退出口。
   Widget _buildLockToggleButton({required bool locked}) {
-    final ColorScheme cs = _videoChromeColorScheme(context);
-    final _VideoChromeSkin skin = _chromeSkin;
-    // Apple：锁钮是一枚透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，Material 圆底换成
-    // 透明只留裁切）；MD3 带自有 surface 圆底（[_VideoChromeSkin.lockButtonColors]）。
-    final ({Color fill, Color glyph}) colors = skin.lockButtonColors(cs);
-    return skin.glassSurface(
-      child: Material(
-        color: colors.fill,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: FushiIconButtonControl(
-          tooltip: locked ? t.video_immersive_unlock : t.video_menu_lock,
-          iconSize: _videoControlIconSize,
-          // TODO-604：与左 / 右侧浮条按钮、底 / 顶栏按钮统一用主题强调色 cs.primary。
-          color: colors.glyph,
-          // 状态语义（TODO-153/BUG-216）：锁住=闭锁图标、未锁=开锁图标。
-          icon: FushiIcon(
-            locked ? Icons.lock_outline : Icons.lock_open_outlined,
-          ),
-          onPressed: _toggleImmersiveLock,
-        ),
-      ),
+    // 与侧栏别的按钮同一个出口、同一个尺寸，只是更醒目（[prominent]）。
+    return _chromeSkin.sideRailButton(
+      this,
+      // 状态语义（TODO-153/BUG-216）：锁住=闭锁图标、未锁=开锁图标。
+      icon: locked ? Icons.lock_outline : Icons.lock_open_outlined,
+      tooltip: locked ? t.video_immersive_unlock : t.video_menu_lock,
+      prominent: true,
+      onPressed: _toggleImmersiveLock,
     );
   }
 

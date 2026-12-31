@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
+        copyFileToDisk,
         legacyHibikiDatabaseFileName,
         scratchRootDirectory,
         scratchSessionDirectory,
@@ -1556,7 +1557,7 @@ class AppPaths {
   // ---- 诊断目录（错误日志 / 崩溃面包屑 / 诊断日志） ----
 
   /// 诊断文件（`error_log.txt`、各 `*_breadcrumb.txt`、`crash_report_state.json`、
-  /// `previous_exit_state.json`、`session_marker.json`、`activity_*`、视频 / 学习诊断
+  /// `previous_exit_state.json`、`session_marker*.json`、`activity_*`、视频 / 学习诊断
   /// 日志）的唯一落点。
   ///
   /// 4w_veZGiQ7：这些文件曾由 `ErrorLogService` / `VideoDiagLog` / `StudyDiagLog` 各自直连
@@ -1748,7 +1749,7 @@ class AppPaths {
           await legacy.rename(target.path);
         } on FileSystemException {
           // 跨卷（自定义 Documents 重定向到别的盘）rename 不成：复制后删源。
-          await legacy.copy(target.path);
+          await copyFileToDisk(legacy, target.path);
           await legacy.delete();
         }
       } catch (e) {
@@ -1860,7 +1861,7 @@ class AppPaths {
 
   /// 音乐刮削封面目录 `<documents>/music_covers`（文件名 = 发行 MBID）。
   static Future<Directory> musicCoversDirectory() =>
-      areaDirectory(AppStorageArea.musicCovers);
+      areaDirectory(EngineStorageArea.musicCovers);
 
   /// 视频外挂字幕副本目录 `<documents>/video_subtitles`。
   static Future<Directory> videoSubtitlesDirectory() =>

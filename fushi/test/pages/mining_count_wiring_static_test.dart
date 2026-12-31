@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
@@ -141,16 +143,12 @@ void main() {
     // 裸 `contains('@protected')` 只问「文件里有没有这个注解」——本文件里 @protected
     // 有一大把，recordMined 就算被改回 private 也照绿。这里钉的是**紧邻 recordMined
     // 签名的那一个**。
-    const String signature = 'Future<void> recordMined() =>';
-    final String masked = maskComments(src);
-    final int signatureAt = masked.indexOf(signature);
+    final MethodDeclaration record =
+        DartSource(src).declaration('recordMined') as MethodDeclaration;
     expect(
-      signatureAt,
-      greaterThanOrEqualTo(0),
-      reason: 'mixin 必须自带 recordMined 记账 helper',
-    );
-    expect(
-      masked.substring(0, signatureAt).trimRight().endsWith('@protected'),
+      record.metadata.any(
+        (annotation) => annotation.toSource() == '@protected',
+      ),
       isTrue,
       reason: 'recordMined 应是 protected 而非 private，子类覆写才能调',
     );

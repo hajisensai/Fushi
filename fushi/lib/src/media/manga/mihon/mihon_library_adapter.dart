@@ -4,14 +4,16 @@ library;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:flutter/widgets.dart' show BuildContext;
+import 'package:flutter/widgets.dart' show BuildContext, Navigator;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/manga/online/mokuro_sidecar_fetch.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
+import 'package:fushi/src/media/manga/manga_global_search_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_solver.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
@@ -19,6 +21,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_url.dart';
 import 'package:fushi/src/media/manga/mihon/quirks/comico_magazine_comic_quirk.dart';
 import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
@@ -66,6 +69,7 @@ class MihonLibraryAdapter
         OnlineMangaLoginCapable,
         OnlineMangaWebUrlCapable,
         OnlineMangaLanguageScoped,
+        OnlineMangaSourceSearchCapable,
         OnlineMangaPageCancellable,
         OnlineMangaChallengeSolver {
   const MihonLibraryAdapter(
@@ -166,6 +170,27 @@ class MihonLibraryAdapter
         runtime: target.runtime,
         sourceName: target.sourceName,
         baseUrl: target.baseUrl,
+      );
+
+  @override
+  bool hasOtherSources(OnlineMangaLibraryEntry entry) =>
+      enabledMangaOnlineSources(manager).any(
+        (MangaOnlineSourceRow row) =>
+            row.extensionPackage != entry.extensionPackage ||
+            row.sourceId != entry.sourceId,
+      );
+
+  @override
+  Future<void> searchOtherSources(BuildContext context, String title) =>
+      Navigator.of(context).push(
+        adaptivePageRoute<void>(
+          context: context,
+          builder: (BuildContext context) => MangaGlobalSearchPage(
+            mihonManager: manager,
+            mihonSources: enabledMangaOnlineSources(manager),
+            initialQuery: title,
+          ),
+        ),
       );
 
   @override

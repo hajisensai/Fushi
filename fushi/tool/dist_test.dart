@@ -32,8 +32,11 @@ import 'test_flow/heavy_offload.dart'
         heavyOffloadConfig,
         heavySourcesRead,
         parseDistTestArgs;
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
+import 'test_flow/heavy_aside.dart' show kHeavyAside, runHeavyAside;
+import 'test_flow/light_client.dart';
 import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 
 /// Runs the unit tests spread over several machines -- a thin command line
@@ -84,6 +87,9 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 ///   the FUSHI_SCHED_PRIORITY variable (kSchedPriorityEnv), else normal.
 ///   Only tool/local_gate.dart asks, through the variable
 ///   (test/tools/sched_priority_test.dart).
+///   --urgent="<reason>"  (or FUSHI_SCHED_URGENT) a repair or a speed-up
+///   others wait for: before every other job within a share of the slots'
+///   time (test_flow/heavy_urgent.dart)
 ///
 /// The other options are the test options every batch passes on to
 /// `flutter test` / `dart test` (name / tag / timeout filters such as
@@ -101,6 +107,10 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 /// 64 usage, 71 scheduler unavailable (sched/sched_entry.dart), 75 not
 /// admitted, 124 --max-minutes, 130 Ctrl-C, 78 caller gone.
 Future<void> main(List<String> args) async {
+  becomeLightClient('dist_test', args);
+  if (args.firstOrNull == kHeavyAside) {
+    return runHeavyAside(args.sublist(1));
+  }
   final DistTestOptions o;
   try {
     o = DistTestOptions.parse(
@@ -135,6 +145,25 @@ Future<void> main(List<String> args) async {
         ? HeavyKind.build
         : HeavyKind.test,
   );
+  final String? urgent;
+  try {
+    urgent =
+        o.dryRun ||
+            o.priorityStated ||
+            heavyLeaseSkipReason(Platform.environment) != null
+        ? null
+        : heavyUrgentWhy(
+            option: o.urgent,
+            environment: Platform.environment,
+            checkout: repoRoot,
+            automatic:
+                o.analyze || o.buildCommand != null || heavyTestsNamed(o.paths),
+          );
+  } on FormatException catch (e) {
+    stderr.writeln('dist_test: ${e.message}');
+    exit(kSchedUsageExit);
+  }
+  if (urgent != null) stderr.writeln('dist_test: urgent: $urgent');
   final Duration? maxRun = o.maxMinutes > 0
       ? Duration(minutes: o.maxMinutes)
       : null;
@@ -187,6 +216,7 @@ Future<void> main(List<String> args) async {
           assistHosted: isAssistedUnit(o.outputDir, Platform.environment),
           watchGreen: isGreenWatchUnit(o.outputDir, Platform.environment),
           priority: o.priority,
+          urgent: urgent,
         );
   if (o.dryRun) exit(_dryRun(o, test));
 
@@ -210,8 +240,7 @@ Future<void> main(List<String> args) async {
   void leave(int code, String why) {
     stderr.writeln(why);
     // The build / analyze started here, with all it started.
-    endEveryStepProcessNow();
-    exit(code);
+    unawaited(endToolNow(code));
   }
 
   final Timer? watch = caller.watching
@@ -278,6 +307,7 @@ Future<void> main(List<String> args) async {
           maxRun: maxRun,
           outputDir: o.outputDir,
           priority: o.priority,
+          urgent: urgent,
         ),
         runHere: (SchedRunLocal grant, SchedLocalTask task) =>
             inStepProcesses((StepProcesses steps) async {
@@ -296,7 +326,7 @@ Future<void> main(List<String> args) async {
                     heavyI18nDart(
                       argv,
                       checkout: repoRoot,
-                      fallback: Platform.resolvedExecutable,
+                      fallback: selfDart,
                       isWindows: Platform.isWindows,
                     ),
                     <String>['$repoRoot/fushi/tool/gen_shader_bundles.dart'],
@@ -326,7 +356,7 @@ Future<void> main(List<String> args) async {
                             dart: heavyI18nDart(
                               argv,
                               checkout: repoRoot,
-                              fallback: Platform.resolvedExecutable,
+                              fallback: selfDart,
                               isWindows: Platform.isWindows,
                             ),
                           )) ??
@@ -485,6 +515,8 @@ class DistTestOptions {
     required this.concurrency,
     this.analyzeJob,
     this.priority = SchedPriority.normal,
+    this.priorityStated = false,
+    this.urgent,
   });
 
   final List<String> paths;
@@ -526,6 +558,12 @@ class DistTestOptions {
   /// the job's class in the scheduler.
   final SchedPriority priority;
 
+  /// `--priority=` was given: that and nothing else is its class.
+  final bool priorityStated;
+
+  /// `--urgent=<reason>` (heavy_urgent.dart heavyUrgentOption).
+  final String? urgent;
+
   /// [dartTests]: whether a package's tests run under `dart test` (its
   /// options are judged by that runner's list).
   /// [analyzePathExists]: whether a path (relative to the package
@@ -561,6 +599,8 @@ class DistTestOptions {
       environment[kSchedPriorityEnv] ?? SchedPriority.normal.name,
       kSchedPriorityEnv,
     );
+    bool stated = false;
+    String? urgent;
     String analyzer = 'flutter';
     DistAnalyze? analyzeJob;
     final List<String> listed = <String>[];
@@ -597,7 +637,10 @@ class DistTestOptions {
       } else if (arg.startsWith('--concurrency=')) {
         final int? n = int.tryParse(arg.substring('--concurrency='.length));
         concurrency = n != null && n >= 1 ? n : null;
+      } else if (isUrgentOption(arg)) {
+        urgent = heavyUrgentOption(<String>[arg]);
       } else if (arg.startsWith('--priority=')) {
+        stated = true;
         priority = _priorityOf(
           arg.substring('--priority='.length),
           '--priority',
@@ -621,6 +664,11 @@ class DistTestOptions {
       } else {
         rest.add(arg);
       }
+    }
+    if (urgent != null && stated) {
+      throw const FormatException(
+        '--urgent and --priority each name a class: give one',
+      );
     }
     if (filesFrom && (analyze || build)) {
       throw const FormatException(
@@ -686,6 +734,8 @@ class DistTestOptions {
       concurrency: concurrency,
       analyzeJob: analyzeJob,
       priority: priority,
+      priorityStated: stated,
+      urgent: urgent,
     );
   }
 }
@@ -703,5 +753,5 @@ bool _analyzePathExists(String package, String path) {
 SchedPriority _priorityOf(String text, String source) =>
     SchedPriority.parse(text) ??
     (throw FormatException(
-      '$source takes ${SchedPriority.values.map((SchedPriority p) => p.name).join(' or ')}, not $text',
+      '$source takes ${SchedPriority.named.map((SchedPriority p) => p.name).join(' or ')}, not $text',
     ));

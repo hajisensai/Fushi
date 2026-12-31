@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -62,6 +63,20 @@ void main() {
     await closing;
     expect(closed, 1);
     expect(teardown.inFlightCount, 0);
+  });
+
+  test('在途收尾：退出 app 的流程也等它（BUG-2251）', () async {
+    ExitFlushRegistry.instance.clear();
+    addTearDown(ExitFlushRegistry.instance.clear);
+    bool sent = false;
+    unawaited(
+      RemoteClientTeardown().track(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        sent = true;
+      }),
+    );
+    await ExitFlushRegistry.instance.flushAll();
+    expect(sent, isTrue);
   });
 
   test('在途收尾失败也照样关闭，错误仍交给发起方', () async {

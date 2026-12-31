@@ -153,10 +153,9 @@ class _AppleVolumeRowState extends State<_AppleVolumeRow> {
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final double v = (_dragging ?? widget.appModel.prefsRepo.musicVolume).clamp(
-      0,
-      100,
-    );
+    final double v =
+        (_dragging ?? MusicPreferences(widget.appModel.prefsRepo).musicVolume)
+            .clamp(0, 100);
     return Row(
       key: const ValueKey<String>('music_lyrics_apple_volume'),
       children: <Widget>[
@@ -539,7 +538,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
         toggle(
           'music_lyrics_desktop_menu',
           t.music_desktop_lyrics_title,
-          appModel.prefsRepo.musicDesktopLyrics,
+          MusicPreferences(appModel.prefsRepo).musicDesktopLyrics,
           () => unawaited(_toggleDesktopLyrics()),
         ),
       action(

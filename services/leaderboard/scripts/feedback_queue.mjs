@@ -12,7 +12,9 @@ export function systemGit(platform = process.platform) {
 
 export function mergedCommits() {
   // 不信任反馈里的 SHA 为命令参数。浅克隆、缺远端或离线时宁可待复核。
-  const git = spawnSync(systemGit(), ['--no-lazy-fetch', 'rev-list', 'refs/remotes/origin/develop'], {
+  const git = spawnSync(systemGit(), ['rev-list', 'refs/remotes/origin/develop'], {
+    // 用环境变量，不用 --no-lazy-fetch：系统 Git 低于 2.45 时不认该参数会直接失败，环境变量则忽略。
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
     windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
   return git.status === 0 ? new Set(git.stdout.trim().split(/\r?\n/)) : null;
@@ -68,7 +70,9 @@ function feedbackPage(after, last) {
     coalesce((SELECT max(created_at) FROM feedback_messages WHERE feedback_id=f.id AND author='dev'
       AND length(trim(body)) > 0), 0) AS reply_at,
     coalesce((SELECT author FROM feedback_messages WHERE feedback_id=f.id AND status=f.status
-      ORDER BY id DESC LIMIT 1), '') AS status_author
+      ORDER BY id DESC LIMIT 1), '') AS status_author,
+    CASE WHEN f.status='closed' AND json_valid(f.meta) THEN
+      coalesce(json_extract(f.meta, '$.schedHealth.over'), 0) ELSE 0 END AS healed
     FROM feedback f WHERE f.rowid > ${after} AND f.rowid <= ${last}
     ORDER BY f.rowid LIMIT 1000`;
 }
@@ -97,7 +101,8 @@ export function scanQueue(query, merged) {
       && ['skip', 'never'].includes(d.verdict));
     if (!active && !pending.length && !newReply) {
       if (confirmed) { counts.merged++; continue; }
-      if ((row.status === 'closed' && row.status_author === 'user')
+      // healed：调度体检自己登记、恢复后自己结的（sched_health.mjs），没有代码要合入；再犯会重开。
+      if ((row.status === 'closed' && row.status_author === 'user') || (row.healed && row.insider)
         || (declined && ['wont_fix', 'closed'].includes(row.status))) {
         counts.dismissed++;
         continue;

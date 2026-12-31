@@ -61,7 +61,9 @@ void main() {
             '按 streamIndex 去选会选中另一条不相干的内嵌轨',
       );
       expect(
-        body.contains('selectExternalTextSubtitleViaPlayer(url)'),
+        RegExp(
+          r'selectExternalTextSubtitleViaPlayer\(\s*url\s*[,)]',
+        ).hasMatch(body),
         isTrue,
         reason: 'BUG-3191：外挂文件轨按它自己的地址交给 libmpv 原格式读',
       );

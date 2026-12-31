@@ -15,6 +15,8 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_daemon.dart';
@@ -25,10 +27,6 @@ import '../helpers/source_guard.dart';
 /// The files `dart compile kernel tool/sched.dart` takes in: tool/sched.dart
 /// and its relative imports, transitively.
 List<String> _daemonClosure() {
-  final RegExp directive = RegExp(
-    r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
-    multiLine: true,
-  );
   final Set<String> seen = <String>{};
   final List<Uri> todo = <Uri>[
     Directory.current.uri.resolve('tool/sched.dart'),
@@ -39,10 +37,19 @@ List<String> _daemonClosure() {
     if (!seen.add(path)) continue;
     final File f = File(path);
     if (!f.existsSync()) continue;
-    for (final RegExpMatch m in directive.allMatches(f.readAsStringSync())) {
-      final String target = m.group(1)!;
-      if (target.contains(':')) continue;
-      todo.add(u.resolve(target));
+    final CompilationUnit unit = parseString(
+      content: f.readAsStringSync(),
+      throwIfDiagnostics: false,
+    ).unit;
+    for (final Directive d in unit.directives) {
+      final String? uri = switch (d) {
+        ImportDirective() => d.uri.stringValue,
+        ExportDirective() => d.uri.stringValue,
+        PartDirective() => d.uri.stringValue,
+        _ => null,
+      };
+      if (uri == null || uri.contains(':')) continue;
+      todo.add(u.resolve(uri));
     }
   }
   return seen.toList()..sort();
@@ -68,6 +75,10 @@ const Map<String, int> _allowed = <String, int>{
   // heavyWorktreeKey resolves a relative root; the daemon gets absolute ones
   // only (schedWirePath checks before SchedWorktree.of is made).
   'tool/test_flow/heavy_worktree_key.dart': 1,
+  // selfCommand / selfToolDir: a queued client starting itself again
+  // (heavy_aside.dart, disk_room.dart). The daemon's closure takes only
+  // selfDart from there, which looks nothing up.
+  'tool/test_flow/self_program.dart': 2,
   // _resolvePosix: execvp's own rule, which Process.start would apply to the
   // same arguments -- an exe with a `/` or an empty PATH entry stands for
   // the child's working directory, this process's when none is given. No

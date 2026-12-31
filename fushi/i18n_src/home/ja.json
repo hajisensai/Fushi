@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "セットアップを続ける",
   "home_panel_panorama_hint": "すべての表紙とマイニングした単語でできた、操作できる 3D の星空",
   "home_panel_panorama_title": "ライブラリ全景",
+  "home_pending_cards_notice": "まだ Anki に送信されていません。開いて確認・送信できます。",
   "home_profile_chip_tooltip": "既定のプロファイル：$name",
   "home_profile_menu_binding_note": "プロファイルを割り当てた作品はそれぞれのプロファイルを使います",
   "home_profile_menu_header": "既定のプロファイル（割り当てがないときに使用）",

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 import '../../tool/test_flow/heavy_i18n.dart';
 
@@ -255,17 +256,10 @@ void main() {
     });
   });
 
-  /// The body of the method of tool/heavy.dart that starts with [head].
-  String body(String heavy, String head) {
-    final int at = heavy.indexOf(head);
-    expect(at, greaterThan(0), reason: head);
-    final int end = heavy.indexOf('\n  }\n', at);
-    return heavy.substring(at, end);
-  }
-
   test('heavy.dart 本机跑前的准备（生成 / gradlew 先 --config-only）在租约之前，失败即失败', () {
     final String heavy = File('tool/heavy.dart').readAsStringSync();
-    final String prepare = body(heavy, 'Future<int> _prepareHere() async {');
+    final DartSource source = DartSource(heavy);
+    final String prepare = source.bodyCode('_prepareHere');
     final int gen = prepare.indexOf('await _localTreeReady()');
     final int config = prepare.indexOf('heavyCommandIsAppGradle(');
     expect(gen, greaterThan(0));
@@ -273,10 +267,7 @@ void main() {
     expect(prepare, contains('return config;'));
     expect(prepare, contains('if (gen != 0) return gen;'));
     expect(heavy, contains("<String>['build', 'apk', '--config-only']"));
-    final String local = body(
-      heavy,
-      'Future<int> _local(SchedEntry entry) async {',
-    );
+    final String local = source.bodyCode('_local');
     expect(
       local.indexOf('await _prepareHere()'),
       allOf(greaterThan(0), lessThan(local.indexOf('await entry.holdHere('))),
@@ -285,33 +276,32 @@ void main() {
   });
 
   test('heavy.dart 交给调度器的任务：本机批次前先生成，本机落地时同样先准备', () {
-    final String heavy = File('tool/heavy.dart').readAsStringSync();
-    final String i18n = body(
-      heavy,
-      'Future<int> _i18nIfNeeded(String root) async {',
-    );
+    final DartSource source = DartSource.file('tool/heavy.dart');
+    final String i18n = source.bodyCode('_i18nIfNeeded');
     expect(i18n, contains('heavyCommandNeedsI18n('));
     // The tree a local run builds on: patched packages linked first, then
     // strings.g.dart; a failed step is "could not start", never a red verdict.
-    final String ready = body(heavy, 'Future<int> _localTreeReady() async {');
+    final String ready = source.bodyCode('_localTreeReady');
     final int link = ready.indexOf('await _linkPatchedPub(');
     expect(link, greaterThan(0));
     expect(ready.indexOf('_i18nIfNeeded(root)'), greaterThan(link));
     expect(ready, contains('return kHeavyCannotStartExit;'));
     expect(i18n, contains('return kHeavyCannotStartExit;'));
-    final String test = body(
-      heavy,
-      'Future<int> _offloadTest(SchedEntry entry, HeavyOffloadTest t) async {',
-    );
+    final String test = source.bodyCode('_offloadTest');
     expect(
-      test.indexOf('await _localTreeReady()'),
+      test.indexOf('await _localTreeReady(hookDownloads: false)'),
       allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
     );
     expect(test, contains('if (gen != 0) return gen;'));
-    final String single = body(
-      heavy,
-      'Future<int> _single(SchedEntry entry, HeavyOffload o) async {',
+    // What the build hooks here cannot download: the job runs elsewhere, with
+    // no batch of it here, or not at all.
+    final int hooks = test.indexOf('await _hookDownloads(_repoRoot)');
+    expect(
+      hooks,
+      allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
     );
+    expect(test, contains('noLocal: hooks != 0'));
+    final String single = source.bodyCode('_single');
     final int here = single.indexOf(
       'runHere: (SchedRunLocal grant, SchedLocalTask task) async {',
     );

@@ -13,6 +13,7 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
     show RemoteThemeColorsProvider;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi/src/media/favorites/web_video_favorite.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
@@ -111,6 +112,7 @@ class _FakeMining implements FushiRemoteMiningService, ExtensionMiningButtons {
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
   }) async {
     plainFields = fields;
     return RemoteMineResult(result: plainResult);
@@ -190,6 +192,56 @@ class _FakeMining implements FushiRemoteMiningService, ExtensionMiningButtons {
       null;
 }
 
+/// 能管理已有卡片的主机（反馈 NRFGJuBBVY）。
+class _FakeCardMining extends _FakeMining
+    implements FushiRemoteExistingCardService {
+  final List<(AnkiNoteHandle, ImmersionMinePayload)> overwrites =
+      <(AnkiNoteHandle, ImmersionMinePayload)>[];
+  AnkiNoteHandle? opened;
+
+  @override
+  Future<bool> canManageExistingCards() async => true;
+
+  @override
+  Future<List<RemoteExistingCard>> findExistingCards({
+    required String expression,
+    required String reading,
+    MiningRequestOverrides? overrides,
+  }) async => <RemoteExistingCard>[
+    RemoteExistingCard(
+      const MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'c', noteId: 7),
+        preview: '猫',
+      ),
+      canUndoOverwrite: overwrites.isNotEmpty,
+    ),
+  ];
+
+  @override
+  Future<bool> openExistingCard(AnkiNoteHandle note) async {
+    opened = note;
+    return true;
+  }
+
+  @override
+  Future<RemoteMineResult> overwriteExistingCard(
+    AnkiNoteHandle note,
+    ImmersionMinePayload payload,
+  ) async {
+    overwrites.add((note, payload));
+    return const RemoteMineResult(result: 'success');
+  }
+
+  @override
+  bool canUndoOverwrite(AnkiNoteHandle note) => overwrites.isNotEmpty;
+
+  @override
+  Future<RemoteOverwriteUndo> undoOverwrite(AnkiNoteHandle note) async {
+    overwrites.clear();
+    return const RemoteOverwriteUndo(ok: true, message: '已恢复');
+  }
+}
+
 String _basic(String token) =>
     'Basic ${base64Encode(utf8.encode('hibiki:$token'))}';
 
@@ -249,9 +301,10 @@ void main() {
       ExtensionFavoriteHandler? onExtensionFavorite,
       ExtensionVideoFavoriteHandler? onExtensionVideoFavorite,
       bool withMining = true,
+      bool withCards = false,
     }) async {
       lookup = _FakeLookup();
-      mining = _FakeMining();
+      mining = withCards ? _FakeCardMining() : _FakeMining();
       server = FushiApiServer(
         port: 0, // ephemeral
         lookupService: lookup,
@@ -272,6 +325,97 @@ void main() {
     }
 
     tearDown(() async => server.stop());
+
+    test('已有卡片端点：列出 → 覆写 → 撤销，覆写不走新建', () async {
+      await startServer(apiKey: 'k123', withCards: true);
+      final _FakeCardMining cards = mining as _FakeCardMining;
+      Future<Map<String, dynamic>> post(
+        String path,
+        Map<String, dynamic> body,
+      ) async {
+        final HttpClientResponse resp = await _post(
+          server.port,
+          path,
+          body,
+          auth: _basic('k123'),
+        );
+        expect(resp.statusCode, 200, reason: path);
+        return _json(resp);
+      }
+
+      const Map<String, dynamic> note = <String, dynamic>{
+        'noteId': 7,
+        'noteCollection': 'c',
+      };
+      const Map<String, dynamic> word = <String, dynamic>{'expression': '猫'};
+      mining.dupResult = true;
+      expect((await post('/api/duplicate', word))['manageable'], isTrue);
+      expect(
+        ((await post('/api/anki/matches', word))['matches'] as List<dynamic>)
+            .single,
+        <String, dynamic>{...note, 'preview': '猫'},
+      );
+      expect((await post('/api/anki/note/open', note))['opened'], isTrue);
+      expect(cards.opened?.noteId, 7);
+
+      final Map<String, dynamic> out = await post(
+        '/api/anki/overwrite',
+        <String, dynamic>{
+          ...note,
+          'fields': <String, String>{'expression': '猫'},
+          'sentence': '猫が走る。',
+        },
+      );
+      expect(out['result'], 'success');
+      expect(out['canUndo'], isTrue);
+      expect(cards.overwrites.single.$1.noteId, 7);
+      expect(cards.overwrites.single.$2.sentence, '猫が走る。');
+      expect(mining.plainFields, isNull);
+      expect(mining.immersionPayload, isNull);
+      expect(await post('/api/anki/overwrite/undo', note), <String, dynamic>{
+        'ok': true,
+        'message': '已恢复',
+        'canUndo': false,
+      });
+    });
+
+    test('已有卡片端点：没点名笔记回 400；主机没有这项能力回 404、不新建', () async {
+      await startServer(apiKey: 'k123', withCards: true);
+      final HttpClientResponse bad = await _post(
+        server.port,
+        '/api/anki/overwrite',
+        <String, dynamic>{
+          'fields': <String, String>{'expression': '猫'},
+        },
+        auth: _basic('k123'),
+      );
+      expect(bad.statusCode, 400);
+      await server.stop();
+
+      await startServer(apiKey: 'k123');
+      mining.dupResult = true;
+      for (final String path in kRemoteExistingCardPaths) {
+        final HttpClientResponse resp = await _post(
+          server.port,
+          path,
+          <String, dynamic>{
+            'noteId': 7,
+            'noteCollection': 'c',
+            'expression': '猫',
+            'fields': <String, String>{'expression': '猫'},
+          },
+          auth: _basic('k123'),
+        );
+        expect(resp.statusCode, 404, reason: path);
+      }
+      expect(mining.plainFields, isNull);
+      final Map<String, dynamic> dup = await _json(
+        await _post(server.port, '/api/duplicate', <String, dynamic>{
+          'expression': '猫',
+        }, auth: _basic('k123')),
+      );
+      expect(dup.containsKey('manageable'), isFalse);
+    });
 
     test('/api/lookup/dictionary works with Basic auth', () async {
       await startServer(apiKey: 'k123');
@@ -545,7 +689,10 @@ void main() {
       mining.plainFields = null;
       mining.duplicateOverrides = null;
       for (final PopupHeaderButtonsConfig config in <PopupHeaderButtonsConfig>[
-        mining.headerButtons.withHidden(scheme.slot, true),
+        mining.headerButtons.withTier(
+          scheme.slot,
+          PopupHeaderButtonTier.hidden,
+        ),
         PopupHeaderButtonsConfig.defaults,
       ]) {
         mining.headerButtons = config;

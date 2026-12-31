@@ -2,14 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
 import 'package:fushi_engine/anki_sync/pending_mine_relay.dart';
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_server/src/anki_landing.dart';
+import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'support/poll_until.dart';
 
 /// 内存里的 helper：本地库 = [local]，服务器 = [server]。
 class _FakeHelper implements FushiAnkiSyncClient {
@@ -169,6 +174,29 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  test('miningConfigured：登录着、并拿到牌组与笔记类型才算真落得下卡；退出登录后不算', () async {
+    Future<MineOutcome> mine(String word) => anki.mineCard(
+      jsonEncode(<String, String>{'expression': word, 'glossary': 'g'}),
+      const AnkiMiningContext(sentence: ''),
+    );
+    expect(await anki.miningConfigured(), isFalse);
+    await session.signIn(endpoint: 'http://nas/', username: 'u', password: 'p');
+    expect(await anki.miningConfigured(), isFalse, reason: '还不知道有哪些牌组 / 笔记类型');
+    await anki.refreshMeta();
+    expect(await anki.miningConfigured(), isTrue);
+    expect((await mine('猫')).result, MineResult.success);
+
+    // 退出登录留着牌组 / 字段设置，但卡落不下去了；这是环境问题，不归咎于那张卡。
+    await session.signOut(discardUnsynced: true);
+    expect(anki.settings.availableDecks, isNotEmpty);
+    expect(await anki.miningConfigured(), isFalse);
+    final MineOutcome refused = await mine('犬');
+    expect(refused.result, MineResult.error);
+    final RemoteMineResult wire = serverRemoteMineResult(refused);
+    expect(wire.errorKind, RemoteMineErrorKind.transient);
+    expect(wire.errorCode, AnkiErrorCode.syncClientSignedOut);
+  });
+
   test('落地没开：不认领、不收卡', () async {
     phoneUploads('a1', '猫');
     expect(await anki.runNow(), isNull);
@@ -208,7 +236,10 @@ void main() {
     expect(files(), isNot(contains('a1.json')));
 
     // 加卡后会话自己排一次同步。
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pollUntil(
+      () => helper.server.isNotEmpty && session.state.unsynced == 0,
+      reason: '加卡后的那次同步做完',
+    );
     expect(helper.server.single.first, '猫');
     expect(session.state.unsynced, 0);
   });
@@ -342,8 +373,10 @@ void main() {
         username: 'u',
         password: 'p',
       );
+      final int beforeStart = helper.syncs;
       pullingAnki.start();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // 开机补的那一次同步过了才加远端的卡：之后再有同步，只能是定时拉取。
+      await pollUntil(() => helper.syncs > beforeStart, reason: '开机补一次同步');
       final int afterStart = helper.syncs;
 
       helper.remoteAdds.add(<String>['走る', 'run']);
@@ -351,8 +384,7 @@ void main() {
         await helper.isDuplicate(notetype: 'Vocab', firstField: '走る'),
         isFalse,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(helper.syncs, greaterThan(afterStart));
+      await pollUntil(() => helper.syncs > afterStart, reason: '定时拉取同步一次');
       expect(
         await helper.isDuplicate(notetype: 'Vocab', firstField: '走る'),
         isTrue,
@@ -372,8 +404,9 @@ void main() {
         username: 'u',
         password: 'p',
       );
+      final int beforeStart = helper.syncs;
       pullingAnki.start();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pollUntil(() => helper.syncs > beforeStart, reason: '停机前在同步');
       await pullingAnki.stop();
       final int atStop = helper.syncs;
       await Future<void>.delayed(const Duration(milliseconds: 200));

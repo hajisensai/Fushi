@@ -2,8 +2,9 @@
 
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart'
-    show Expression, FunctionBody, TryStatement;
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
@@ -24,6 +25,76 @@ import '../../helpers/source_guard.dart';
 ///    新写一处「事后替用户播起来」——不管记账的变量叫什么——都要多一个调用点，于是红；
 /// 2. **「记住原来在不在播 / 是谁停的」这类名字是登记清单**，新增一个就红；
 /// 3. 每种媒体持有一个 [PlaybackHoldSet]，手机遥控查词经播放页自己的那一个。
+
+const Set<String> _bannedExactIdentifiers = <String>{
+  'shouldResumeAfterLookupDismiss',
+  'shouldResumeAfterBackground',
+  'MusicLookupPause',
+  'musicLyricsShouldPauseForLookup',
+};
+
+bool _isBannedIdentifier(String name) {
+  if (_bannedExactIdentifiers.contains(name)) return true;
+  if (name.startsWith('_pausedFor') && name.length > '_pausedFor'.length) {
+    final int codeUnit = name.codeUnitAt('_pausedFor'.length);
+    return codeUnit >= 0x41 && codeUnit <= 0x5A;
+  }
+  return false;
+}
+
+List<String> _findRemovedPlaybackHoldPatterns(String source) {
+  if (!source.contains('_pausedFor') &&
+      !source.contains('shouldResumeAfter') &&
+      !source.contains('MusicLookupPause') &&
+      !source.contains('musicLyricsShouldPauseForLookup') &&
+      !source.contains('wasPlaying')) {
+    return const <String>[];
+  }
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> hits = <String>[];
+  for (Token t = unit.beginToken; !t.isEof; t = t.next!) {
+    if (t.isKeywordOrIdentifier && _isBannedIdentifier(t.lexeme)) {
+      hits.add(t.lexeme);
+    }
+  }
+  // 「记下原来在不在播 → 暂停 → 事后照原样续播」的局部写法：
+  // `bool wasPlaying = <含 isPlaying>; if (wasPlaying) [await] <...>.pause(...);`
+  // 语句表有两种宿主：块与 switch 的 case 体（case 体不包 Block）。
+  final List<NodeList<Statement>> statementLists = <NodeList<Statement>>[
+    for (final Block block in nodesOf<Block>(unit)) block.statements,
+    for (final SwitchMember member in nodesOf<SwitchMember>(unit))
+      member.statements,
+  ];
+  for (final NodeList<Statement> stmts in statementLists) {
+    for (int i = 0; i + 1 < stmts.length; i++) {
+      final Statement first = stmts[i];
+      final Statement second = stmts[i + 1];
+      if (first is! VariableDeclarationStatement || second is! IfStatement) {
+        continue;
+      }
+      final bool declaresWasPlaying = first.variables.variables.any(
+        (VariableDeclaration v) =>
+            v.name.lexeme == 'wasPlaying' &&
+            v.initializer != null &&
+            identifiersIn(v.initializer!).contains('isPlaying'),
+      );
+      if (!declaresWasPlaying) continue;
+      final Expression cond = second.expression.unParenthesized;
+      if (cond is! SimpleIdentifier || cond.name != 'wasPlaying') continue;
+      final bool callsPause = nodesOf<MethodInvocation>(
+        second.thenStatement,
+      ).any((MethodInvocation call) => call.methodName.name == 'pause');
+      if (callsPause) {
+        hits.add('${first.toSource()} ${second.toSource()}');
+      }
+    }
+  }
+  return hits;
+}
+
 void main() {
   Map<String, String> masked() => <String, String>{
     for (final SourceFile f in dartSourcesUnder('lib'))
@@ -31,24 +102,12 @@ void main() {
   };
 
   test('已删的标志位、组合谓词与各媒体自备的小抽象不再写回来', () {
-    final List<RegExp> banned = <RegExp>[
-      RegExp(r'\b_pausedFor[A-Z]\w*'),
-      RegExp(r'\bshouldResumeAfter(LookupDismiss|Background)\b'),
-      RegExp(r'\bMusicLookupPause\b'),
-      RegExp(r'\bmusicLyricsShouldPauseForLookup\b'),
-      // 「记下原来在不在播 → 暂停 → 事后照原样续播」的局部写法。
-      RegExp(
-        r'bool wasPlaying = [^;]*isPlaying;\s*if \(wasPlaying\)\s*(await\s+)?[\w.?!]*pause\(',
-      ),
-    ];
     final List<String> hits = <String>[];
-    masked().forEach((String path, String code) {
-      for (final RegExp pattern in banned) {
-        for (final RegExpMatch m in pattern.allMatches(code)) {
-          hits.add('$path: ${m.group(0)}');
-        }
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      for (final String hit in _findRemovedPlaybackHoldPatterns(f.text)) {
+        hits.add('${f.path}: $hit');
       }
-    });
+    }
     expect(hits, isEmpty);
   });
 
@@ -191,7 +250,7 @@ void main() {
         ],
         <String>['lookupStarted'],
       );
-      expect(music, contains('_prefsRepo.musicLyricsLookupPause'));
+      expect(music, contains('_musicPrefs.musicLyricsLookupPause'));
       final String app = read('lib/src/models/app_model.dart');
       final String body = DartSource.library(
         'lib/src/models/app_model.dart',
@@ -324,9 +383,9 @@ void main() {
             'pause: ReaderFushiSource.instance.pauseOnLookup',
         'lib/src/media/manga/reader/manga_lookup_pause.dart': 'pause: enabled',
         'lib/src/pages/implementations/music/music_lyrics_page.dart':
-            'pause: appModel.prefsRepo.musicLyricsLookupPause',
+            'pause: MusicPreferences(appModel.prefsRepo).musicLyricsLookupPause',
         'lib/src/models/music_host.dart':
-            'pause: _prefsRepo.musicLyricsLookupPause',
+            'pause: _musicPrefs.musicLyricsLookupPause',
         'lib/src/sync/video_remote_host.dart': 'pause: pause',
         // 有声书悬浮字幕点词：会话把注入的「查词时暂停」传给控制器，控制器原样传给 acquire。
         'lib/src/media/audiobook/audiobook_session.dart':

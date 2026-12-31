@@ -21,7 +21,7 @@ CtlRequestSpec _build(
   final CtlCommandSpec spec = _spec(name, group: group);
   final ArgParser parser = ArgParser()
     ..addFlag('help', abbr: 'h', negatable: false);
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 
@@ -270,6 +270,8 @@ void main() {
         'history',
         'sources',
         'scan',
+        'removed',
+        'removed-restore',
         'organize',
         'organize-history',
         'organize-undo',
@@ -371,6 +373,27 @@ void main() {
       });
       expect(_spec('unarchive').op, same(LibraryArchiveOps.unarchive));
     });
+  });
+
+  test('removed / removed-restore：列出与恢复移除过的条目', () {
+    final CtlRequestSpec list = _build('removed', <String>['--source', '4']);
+    expect(list.method, 'GET');
+    expect(list.path, '/api/admin/library/removed');
+    final CtlRequestSpec restore = _build('removed-restore', <String>[
+      '4',
+      'a.epub',
+      'sub/b.epub',
+    ]);
+    expect(restore.method, 'POST');
+    expect(restore.path, '/api/admin/library/removed/restore');
+    expect(restore.body, <String, Object?>{
+      'source': 4,
+      'entries': <String>['a.epub', 'sub/b.epub'],
+    });
+    expect(
+      () => _build('removed-restore', <String>['4']),
+      throwsA(isA<CtlUsageError>()),
+    );
   });
 
   test('全部请求都落在 /api/admin/library/ 下', () {

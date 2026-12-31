@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
+    show kSentenceContextPickerEnabled;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
@@ -32,26 +34,16 @@ void main() {
     );
     expect(src, contains('PopupBridge.setSentenceContext => ('));
     expect(src, contains('onSetSentenceContext'));
-    // TODO-426：选择器 UI 暂时砍掉——sentenceDraftEnabled 由 kSentenceContextPickerEnabled
-    // （恒 false）与宿主回调一起门控；常量为 false 时弹窗不渲染选择器。回调链 / handler /
-    // i18n 注入全保留，将来把常量改回 true 即恢复。
     // TODO-895：sentenceDraftEnabled 的 window.* 注入搬进单一真相源
-    // popup_settings_injection.dart；webview 仍按同一谓词把它喂给共享 builder 的
-    // PopupSettingsOptions，injection 体据该 option 注入标量。两段一起钉死等价接线。
+    // popup_settings_injection.dart；webview 按「TODO-426 总开关 && 宿主接了回调」把它喂进去。
+    // 前后文加减句画在「⋯」菜单里原句的下面，总开关打开后显隐归用户的按钮排布（槽位 context）。
     expect(
       compactCode(src),
       contains(
         'sentenceDraftEnabled:kSentenceContextPickerEnabled&&'
         'widget.host.sentences?.onSetSentenceContext!=null',
       ),
-      reason:
-          'webview must still gate the flag on the SAME predicate '
-          '(kSentenceContextPickerEnabled && host callback present) and pass '
-          'it into the shared popup-settings builder.',
-    );
-    expect(
-      src,
-      contains('widget.host.sentences?.onSetSentenceContext != null'),
+      reason: '总开关打开且接得出上下文的宿主才给加减句',
     );
     final String injection = readSource(
       'lib/src/pages/implementations/popup_settings_injection.dart',
@@ -71,11 +63,8 @@ void main() {
   });
 
   test('sentence-context picker is temporarily disabled (TODO-426)', () {
-    final String src = readSource(
-      'lib/src/pages/implementations/dictionary_popup_webview.dart',
-    );
-    // 用户要求暂时砍掉上下文选择器 UI；总开关常量恒 false，弹窗不渲染选择器。
-    expect(src, contains('const bool kSentenceContextPickerEnabled = false;'));
+    // 用户要求暂时移除加减句 UI；重新打开要用户拍板，不随重构顺手改回来。
+    expect(kSentenceContextPickerEnabled, isFalse);
   });
 
   test('popup layer forwards onSetSentenceContext to the webview', () {
@@ -250,40 +239,42 @@ void main() {
     expect(js, contains('(sentenceCtxPrev + sentenceCtxNext) <= 0'));
   });
 
-  // ---- BUG-297：换词复用热槽 WebView 时重置 JS 镜像标量（视觉态归零）守卫 ----
+  // ---- BUG-297：弹窗显示的上下文句数只来自宿主草稿 ----
 
-  test(
-    'popup.js exposes resetSentenceContextMirror that zeros both scalars',
-    () {
-      final String js = readSource('assets/popup/popup.js');
-      // 暴露一个把镜像标量归零的函数，供宿主换词注入时调用（不重载页面、不发宿主信号）。
-      expect(js, contains('window.resetSentenceContextMirror = function() {'));
-      // 函数体把上 N / 下 N 两个方向标量都置 0（撤掉任一行本守卫转红）。
-      // 窗口=该函数体（花括号配对，JS 词法：认模板串与正则字面量），不再是
-      // `resetAt + 200` 定长窗口——旧窗口已经越过函数尾滑进后面的注释块，函数里
-      // 多加两行归零就会把断言目标挤出窗口。
-      final String resetBody = methodBody(
-        js,
-        'window.resetSentenceContextMirror = function() {',
-        lexicon: SourceLexicon.js,
-      );
-      expect(resetBody, contains('sentenceCtxPrev = 0;'));
-      expect(resetBody, contains('sentenceCtxNext = 0;'));
-    },
-  );
+  test('popup.js only takes the sentence-context counts from the host', () {
+    final String js = readSource('assets/popup/popup.js');
+    // 窗口=该函数体（花括号配对，JS 词法：认模板串与正则字面量），不再是
+    // 定长窗口。
+    final String body = methodBody(
+      js,
+      'window.setSentenceContextMirror = function(prev, next) {',
+      lexicon: SourceLexicon.js,
+    );
+    expect(body, contains('refreshAllSentenceContextPickers();'));
+    // 除声明外，两个显示值只在这一处写：页面自己加减 / 归零（制卡失败也归零过）都会
+    // 与宿主草稿、也就是真正写进卡片的句子对不上。
+    for (final String scalar in <String>[
+      'sentenceCtxPrev',
+      'sentenceCtxNext',
+    ]) {
+      final RegExp write = RegExp('(?<!let )\\b$scalar = ');
+      expect(write.allMatches(js), hasLength(1), reason: scalar);
+      expect(write.allMatches(body), hasLength(1), reason: scalar);
+    }
+  });
 
-  test('webview resets the JS sentence-context mirror on a word switch', () {
+  test('webview pushes the draft counts with every full render', () {
     final String src = readSource(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     );
-    // 换词注入路径（非 loadMore）必须在 renderPopup() 之前把 JS 镜像归零，否则热槽残留
+    // 全量注入路径（非 loadMore）必须在 renderPopup() 之前推上宿主草稿的句数，否则热槽残留
     // 标量会把上一个词的「上 N / 下 N」按钮着色成已选、与已清的宿主草稿不一致（BUG-297 C-1）。
-    expect(src, contains('window.resetSentenceContextMirror();'));
-    final int resetCall = src.indexOf('window.resetSentenceContextMirror();');
+    // 推送的值与时机由 dictionary_popup_host_state_sync_test.dart 覆盖。
+    final int resetCall = src.indexOf(r'${_sentenceContextJs()}');
     final int renderCall = src.indexOf('window.renderPopup();');
     expect(resetCall, greaterThanOrEqualTo(0));
     expect(renderCall, greaterThanOrEqualTo(0));
-    // 归零调用排在 renderPopup() 之前，保证重建的选择器读到的是已归零的标量。
+    // 排在 renderPopup() 之前，保证重建的选择器读到的是推过来的值。
     expect(resetCall, lessThan(renderCall));
   });
 

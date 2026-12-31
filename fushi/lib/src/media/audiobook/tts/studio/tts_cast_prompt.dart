@@ -405,6 +405,15 @@ String buildTtsRosterUserPrompt(
 
 enum TtsRosterOpKind { add, update, merge }
 
+/// 一条角色表操作整条没收的原因（[applyTtsRosterOps]）。
+enum TtsRosterOpSkip {
+  /// 名字是「我」「僕」这类自称，不是名字。
+  selfWord,
+
+  /// merge 的 `into` 不在角色表里。
+  unknownTarget,
+}
+
 /// 第一遍的一条操作。[kind] 为 merge 时只有 [name]（被并掉的）与 [into]。
 class TtsRosterOp {
   const TtsRosterOp({
@@ -568,11 +577,15 @@ String? ttsRosterReplyFailureReason(TtsRosterParseResult? parsed) {
 ///   当别名收；
 /// - 带 `pov` 的 add / update 把这个角色登记成 [section] 的第一人称叙述者
 ///   （[TtsCast.addNarrator]）。
-void applyTtsRosterOps(
+///
+/// 返回整条没收的操作与原因：内置标注照旧略过，外部 AI 交来的要告诉对方。
+List<({TtsRosterOp op, TtsRosterOpSkip reason})> applyTtsRosterOps(
   TtsCast cast,
   List<TtsRosterOp> ops, {
   required int section,
 }) {
+  final List<({TtsRosterOp op, TtsRosterOpSkip reason})> skipped =
+      <({TtsRosterOp op, TtsRosterOpSkip reason})>[];
   for (final TtsRosterOp op in ops) {
     final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(cast.roster.values);
     // 名字只由固定表否决：模型报的 self 是「这个角色怎么自称」，拿它反过来否决
@@ -580,9 +593,15 @@ void applyTtsRosterOps(
     bool isCommonSelfWord(String name) =>
         !index.isCanonicalName(name) && isCastFirstPersonWord(name);
     if (op.kind == TtsRosterOpKind.merge) {
-      if (isCommonSelfWord(op.name) || isCommonSelfWord(op.into!)) continue;
+      if (isCommonSelfWord(op.name) || isCommonSelfWord(op.into!)) {
+        skipped.add((op: op, reason: TtsRosterOpSkip.selfWord));
+        continue;
+      }
       final String? into = index.canonicalOf(op.into!);
-      if (into == null) continue;
+      if (into == null) {
+        skipped.add((op: op, reason: TtsRosterOpSkip.unknownTarget));
+        continue;
+      }
       final String? from = index.canonicalOf(op.name);
       if (from == into) continue;
       if (from != null) {
@@ -596,7 +615,10 @@ void applyTtsRosterOps(
       }
       continue;
     }
-    if (isCommonSelfWord(op.name)) continue;
+    if (isCommonSelfWord(op.name)) {
+      skipped.add((op: op, reason: TtsRosterOpSkip.selfWord));
+      continue;
+    }
     final String name = index.canonicalOf(op.name) ?? op.name;
     final Set<String> ownNames = <String>{_normName(op.name), _normName(name)};
     final List<String> selfWords = <String>[
@@ -624,6 +646,7 @@ void applyTtsRosterOps(
     ]);
     if (op.pov) cast.addNarrator(section, name, words: selfWords);
   }
+  return skipped;
 }
 
 // ---------------------------------------------------------------------------
@@ -983,6 +1006,45 @@ typedef TtsCastParseResult = ({
   int covered,
 });
 
+/// 归属给 [speaker] 的一行，[entry] 是模型那条回复（字段名见
+/// [ttsCastLinesSystemPrompt]）：旁白不带演出字段与把握。外部 AI 交来的标注换成同一组
+/// 字段名后也走这里。
+TtsCastLabel ttsCastLabelOf(
+  int index,
+  String speaker,
+  Map<Object?, Object?> entry,
+) {
+  final bool narrator = speaker == kTtsNarrator;
+  return TtsCastLabel(
+    index: index,
+    speaker: speaker,
+    kind: narrator ? null : ttsCastDialogueKind(entry['k']),
+    direction: narrator ? const CastLineDirection() : ttsCastAiDirection(entry),
+    confidence: narrator ? null : _asConfidence(entry['c']),
+    evidence: narrator
+        ? null
+        : switch (entry['ev']) {
+            'explicit' => TtsCastEvidence.explicit,
+            'anaphoric' => TtsCastEvidence.anaphoric,
+            'implicit' => TtsCastEvidence.implicit,
+            _ => null,
+          },
+  );
+}
+
+/// 一条归属 → 选角表里的行（llm 来源：重新标注会换掉，把握低的进复核）。
+TtsCastLine ttsCastLineOfLabel(TtsCastLabel l) => TtsCastLine(
+  speaker: l.speaker,
+  source: TtsCastSource.llm,
+  kind: l.kind,
+  beatMs: l.direction.beatMs,
+  emotion: l.direction.emotion,
+  intensity: l.direction.intensity,
+  tone: l.direction.tone,
+  confidence: l.confidence,
+  evidence: l.evidence,
+);
+
 /// 解析第二遍回复。找不到可解析的 JSON 数组返回 null。编号越界 / 重复（取第一个）
 /// / 缺说话人的元素丢弃；说话人按 [speakers] 解析（别名 → 规范名，表外 → 不明；
 /// 模型回了第一人称自称时按这一章的叙述者解析，见
@@ -1016,24 +1078,7 @@ TtsCastParseResult? parseTtsCastReply(
         speakers.firstPerson(raw) ??
         promptRoster?.canonicalName(raw) ??
         speakers.resolve(promptRoster?.restoreSpeaker(raw) ?? raw);
-    final bool narrator = speaker == kTtsNarrator;
-    byIndex[index] = TtsCastLabel(
-      index: index,
-      speaker: speaker,
-      kind: narrator ? null : ttsCastDialogueKind(entry['k']),
-      direction: narrator
-          ? const CastLineDirection()
-          : ttsCastAiDirection(entry),
-      confidence: narrator ? null : _asConfidence(entry['c']),
-      evidence: narrator
-          ? null
-          : switch (entry['ev']) {
-              'explicit' => TtsCastEvidence.explicit,
-              'anaphoric' => TtsCastEvidence.anaphoric,
-              'implicit' => TtsCastEvidence.implicit,
-              _ => null,
-            },
-    );
+    byIndex[index] = ttsCastLabelOf(index, speaker, entry);
   }
   final List<TtsCastLabel> labels = byIndex.values.toList()
     ..sort((TtsCastLabel a, TtsCastLabel b) => a.index.compareTo(b.index));
@@ -1093,17 +1138,7 @@ Map<String, TtsCastLine> ttsCastLinesForChunk(
         chunk.sentences[i].section,
         chunk.sentences[i].matchStart,
       ): switch (byIndex[i + 1]) {
-        final TtsCastLabel l => TtsCastLine(
-          speaker: l.speaker,
-          source: TtsCastSource.llm,
-          kind: l.kind,
-          beatMs: l.direction.beatMs,
-          emotion: l.direction.emotion,
-          intensity: l.direction.intensity,
-          tone: l.direction.tone,
-          confidence: l.confidence,
-          evidence: l.evidence,
-        ),
+        final TtsCastLabel l => ttsCastLineOfLabel(l),
         null when chunk.dialogue[i] => const TtsCastLine(
           speaker: kTtsUnknown,
           source: TtsCastSource.llm,

@@ -744,11 +744,10 @@ class MangaReaderSettingsController {
     _host.settingsHostPreferencesApplied(prefs);
     try {
       // 保持亮屏同理：没有本书覆盖时回到全局「保持屏幕常亮」（openMedia 的口径）。
-      await setScreenWakelock(
+      MediaSessionWakelock.setCurrent(
         enable: hasKeepScreenOnOverride
             ? prefs.keepScreenOn
             : _host.settingsHostKeepScreenAwake,
-        source: 'manga settings',
       );
       if (fullscreenChanged) {
         await _fullscreen.applyPreference(prefs.fullscreen);

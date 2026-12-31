@@ -29,6 +29,7 @@ import 'package:fushi_engine/stats/study_goal_language.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
+import 'package:fushi/src/pages/implementations/home_pending_cards_notice.dart';
 import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
@@ -591,14 +592,11 @@ void main() {
               .properties
               .label ??
           '';
-      final int cut = label.indexOf(' · ');
+      final List<String> parts = label.split(' · ');
       rows.add(
-        cut < 0
+        parts.length < 2
             ? (title: label, subtitle: '')
-            : (
-                title: label.substring(0, cut),
-                subtitle: label.substring(cut + 3),
-              ),
+            : (title: parts.first, subtitle: parts.sublist(1).join(' · ')),
       );
     }
     return rows;
@@ -3346,6 +3344,67 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(title, findsNothing);
   });
+
+  // 反馈 f-HOLYvC4T：待发卡片的入口在设置深处，有卡没发时首页顶部要提醒；两种首页外壳都接。
+  for (final bool shell in <bool>[true, false]) {
+    final String shellName = shell ? '重设计外壳' : '旧外壳';
+    final Finder notice = find.byKey(
+      const ValueKey<String>('home-pending-cards-notice'),
+    );
+    Future<void> queueCard() => db
+        .into(db.pendingMineQueue)
+        .insert(
+          PendingMineQueueCompanion.insert(
+            id: 'one',
+            expression: '言葉',
+            createdAt: 1,
+          ),
+        );
+
+    testWidgets('有卡还没发到 Anki：首页顶部出现提醒，发完消失（$shellName）', (
+      WidgetTester tester,
+    ) async {
+      HomePendingCardsNotice.debugResetDismissed();
+      useSize(tester, const Size(1280, 900));
+      fushiTheme = shell;
+      await tester.pumpWidget(buildApp());
+      await pumpDashboard(tester);
+      expect(notice, findsNothing);
+
+      await queueCard();
+      await pumpDashboard(tester);
+      await pumpDashboard(tester);
+      expect(notice, findsOneWidget);
+
+      await db.delete(db.pendingMineQueue).go();
+      await pumpDashboard(tester);
+      await pumpDashboard(tester);
+      expect(notice, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('有卡还没发到 Anki：首页已经放了「待发卡片」小组件就不重复提醒（$shellName）', (
+      WidgetTester tester,
+    ) async {
+      HomePendingCardsNotice.debugResetDismissed();
+      useSize(tester, const Size(1280, 900));
+      fushiTheme = shell;
+      await queueCard();
+      await storeHomeLayout(
+        wide: const <HomeWidgetItem>[
+          HomeWidgetItem(HomeWidgetKind.pendingCards, HomeWidgetSize(2, 1)),
+        ],
+      );
+      await tester.pumpWidget(buildApp());
+      await pumpDashboard(tester);
+      expect(notice, findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('home-pending-cards-panel')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('新装：没有任何目标（和改版前一样），今日格是经典外观、字数 + 设定入口', (
     WidgetTester tester,

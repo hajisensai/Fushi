@@ -4,12 +4,51 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Comment,
+        CompilationUnit,
+        Expression,
+        ParenthesizedExpression,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_guard.dart';
+
+Expression _unwrapParens(Expression expr) {
+  Expression current = expr;
+  while (current is ParenthesizedExpression) {
+    current = current.expression;
+  }
+  return current;
+}
+
+int _countNakedRuneOrCharLength(CompilationUnit unit) {
+  int count = 0;
+  for (final PropertyAccess p in nodesOf<PropertyAccess>(unit)) {
+    if (p.thisOrAncestorOfType<Comment>() != null) continue;
+    if (p.propertyName.name != 'length') continue;
+    final Expression? recv = receiverOf(p);
+    if (recv == null) continue;
+    final String? middle = switch (_unwrapParens(recv)) {
+      PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+      PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+      _ => null,
+    };
+    if (middle == 'runes' || middle == 'characters') {
+      count++;
+    }
+  }
+  return count;
+}
 
 /// BUG-2058 的**结构性**守卫：口径统一这件事本身此前零护栏。
 ///
@@ -139,6 +178,10 @@ void main() {
         // AI 整理库：新合集名的长度上限（80 个码点），是校验判据不是学习计数。
         'packages/fushi_engine/lib/media/collections/library_organize/library_organize_plan.dart':
             1,
+        // TXT 分章：自动识别的标题长度上限、用户正则认的标题长度上限（按码点，两处），
+        // 是「这行像不像标题」的判据不是学习计数。
+        'packages/fushi_engine/lib/media/audiobook/text_chapter_detector.dart':
+            2,
         // PDF 文字层：一页文字层字素数是否达到「整页正文就是文字层」门槛
         // （kPdfTextLayerCompletePageMinChars），是覆盖判据不是学习计数。
         'packages/fushi_engine/lib/media/manga/manga_pdf_text_layer.dart': 1,
@@ -208,7 +251,7 @@ void main() {
         // 是展示判据不是学习计数。
         'lib/src/media/panorama/panorama_library.dart': 2,
         // 有声书片段排版：决定字号/换行的文本长度，不进统计。
-        'lib/src/pages/implementations/reader_fushi/audiobook.part.dart': 1,
+        'lib/src/media/audiobook/audiobook_clip_pipeline.dart': 1,
         // 判断是否「逐字 cue」（per-character cue），不是计数。
         'lib/src/media/video/video_subtitle_jump_panel.dart': 1,
         // 从上面那个面板抽出来的共享整句渲染器：字素数是**键盘光标在句内左右移动
@@ -250,12 +293,15 @@ void main() {
         // 复习卡面点词查词：点击位置的码元偏移折成字素下标（查词高亮定位），以及
         // 查词串的长度上限（100 字素）保护；是定位 / 校验不是记账。
         'lib/src/pages/implementations/srs/srs_card_lookup.dart': 2,
+        // 音乐歌词页手柄查词的选区右端上限：光标到行尾的字素数，是定位不是记账。
+        'lib/src/pages/implementations/music/music_lyrics_page.dart': 1,
         // 捐赠内容文件的 `chars` 特征（srsDonationCharCount）：词头码点数，是与训练端
         // tool/rwkv_train content.py（Python len = 码点数）的线上契约，不是学习计数。
         'packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart': 1,
+        // 签给浏览器扩展的凭据名：长度上限校验（最多 64 个码点），不是学习计数。
+        'packages/fushi_engine/lib/sync/interconnect_extension_tokens.dart': 1,
       };
 
-      final RegExp naked = RegExp(r'\.(runes|characters)\.length\b');
       final Map<String, int> found = <String, int>{};
       int scanned = 0;
 
@@ -267,7 +313,10 @@ void main() {
       );
       for (final SourceFile f in productDartSources()) {
         scanned++;
-        final int n = naked.allMatches(f.masked).length;
+        if (!f.text.contains('.runes') && !f.text.contains('.characters')) {
+          continue;
+        }
+        final int n = _countNakedRuneOrCharLength(f.unit);
         if (n == 0) continue;
         final String prefix = f.path.startsWith('../packages/')
             ? 'packages/${f.path.split('/')[2]}/'

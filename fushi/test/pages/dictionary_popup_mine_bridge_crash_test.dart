@@ -106,12 +106,12 @@ void main() {
         fallbackSnippet: 'MinePopupResult().toJson()',
         guardedSnippets: <String>[
           'writeDictionaryMediaCache(',
-          'widget.host.mining!.onMineEntry!(',
+          'mine.mining!.onMineEntry!(',
         ],
       );
       final String body = handlerBody('mineEntry');
       expect(
-        body.contains('widget.host.mining!.onMineEntry!('),
+        body.contains('mine.mining!.onMineEntry!('),
         isTrue,
         reason: 'the mineEntry override invocation must be guarded.',
       );
@@ -126,12 +126,12 @@ void main() {
         fallbackSnippet: 'MinePopupResult().toJson()',
         guardedSnippets: <String>[
           'writeDictionaryMediaCache(',
-          'widget.host.mining!.onUpdateEntry!(',
+          'mine.mining!.onUpdateEntry!(',
         ],
       );
       final String body = handlerBody('updateEntry');
       expect(
-        body.contains('widget.host.mining!.onUpdateEntry!('),
+        body.contains('mine.mining!.onUpdateEntry!('),
         isTrue,
         reason:
             'the update-in-place override (green ✓↩ re-mine after delete) '

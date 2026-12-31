@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -61,6 +62,7 @@ void main() {
     final List<int> imagesPerRequest = <int>[];
     int calls = 0;
     AiChatClient factory() => AiChatClient(
+      feature: AiFeature.mangaOcr,
       client: MockClient((http.Request request) async {
         final Map<String, Object?> body =
             jsonDecode(request.body) as Map<String, Object?>;
@@ -574,6 +576,13 @@ void main() {
       );
     });
 
+    test('天城文（印地语）：按词分写，空格保留且行间接缝补空格', () {
+      expect(
+        applyMangaAiOcrText(horizontal('नमस्ते'), 'मैं कल\nबाज़ार  गया।').lines,
+        <String>['मैं कल बाज़ार गया।'],
+      );
+    });
+
     test('日文：假名 / 汉字之间的空白去掉，拉丁词贴着日文也去掉', () {
       expect(applyMangaAiOcrText(block('x'), 'ありがとう ございます').lines, <String>[
         'ありがとうございます',
@@ -729,7 +738,7 @@ void main() {
 
 /// 请求挂起直到 [release] 或 [close]（close 模拟真实客户端关闭时中止在途请求）。
 class _GatedChatClient extends AiChatClient {
-  _GatedChatClient(this.reply);
+  _GatedChatClient(this.reply) : super(feature: AiFeature.mangaOcr);
 
   final String reply;
   final Completer<void> started = Completer<void>();

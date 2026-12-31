@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-060：高亮坐标改由实时 DOM 权威定位。验证搜索逻辑三不变量：
 /// ① 上游 N 字漂移自愈（用 cue 原文在 DOM 就近重定位，不用死的偏移）；
@@ -28,11 +29,11 @@ List<int> _resolve(
 /// 三种 view mode 共用的重定位算法函数体（`readerEngineFile('sentence_audio_relocation')` 的 resolveSpans）。
 String _relocationBody() {
   final String src = readerEngineFile('sentence_audio_relocation');
-  final int fnStart = src.indexOf('var WINDOW = ');
-  expect(fnStart, greaterThanOrEqualTo(0));
-  final int fnEnd = src.indexOf('return {', fnStart);
-  expect(fnEnd, greaterThan(fnStart));
-  return src.substring(fnStart, fnEnd);
+  final int start = src.indexOf(
+    'window.fushiSentenceAudioRelocation = (function()',
+  );
+  expect(start, greaterThanOrEqualTo(0));
+  return balancedBlockFrom(src, start, lexicon: SourceLexicon.js);
 }
 
 List<(int, int)> _resolveSpans(
@@ -354,6 +355,50 @@ void main() {
       expect(ReaderPaginationScripts.foldNormalizeForTesting(ext), ext);
       expectParity(ext);
     });
+
+    test('天城文保留组合记号、数字折成 ASCII、剥 danda', () {
+      expect(
+        ReaderPaginationScripts.foldNormalizeForTesting('नमस्ते दुनिया। १२३॥'),
+        'नमस्तेदुनिया123',
+      );
+      expectParity('नमस्ते दुनिया। यह हैं कहाँ, क़िताबें ०१२३॥ डॉ॰');
+    });
+
+    test('全 Unicode 码点（0..0x10FFFF）与 AudioTextNormalizer 及 Rust 摘要一致', () {
+      int hash = 0x811c9dc5;
+      void mixI32(int v) {
+        final int u = v & 0xffffffff;
+        for (int k = 0; k < 4; k++) {
+          hash ^= (u >>> (8 * k)) & 0xff;
+          hash = (hash * 0x01000193) & 0xffffffff;
+        }
+      }
+
+      final StringBuffer allNonSurrogates = StringBuffer();
+      for (int cp = 0; cp < 0x110000; cp++) {
+        if (cp >= 0xd800 && cp <= 0xdfff) {
+          mixI32(-1);
+          continue;
+        }
+        allNonSurrogates.writeCharCode(cp);
+        final String folded = ReaderPaginationScripts.foldNormalizeForTesting(
+          String.fromCharCode(cp),
+        );
+        mixI32(folded.isEmpty ? -1 : folded.runes.single);
+      }
+
+      expect(
+        hash,
+        0x2cdc06ee,
+        reason: 'Dart 影子全码点 FNV-1a 摘要必须与 Rust fold.rs FOLD_FNV1A 一致',
+      );
+      final String allText = allNonSurrogates.toString();
+      expect(
+        ReaderPaginationScripts.foldNormalizeForTesting(allText),
+        AudioTextNormalizer.normalize(allText),
+        reason: 'Dart 影子与原生 AudioTextNormalizer 全非代理码点输出必须逐字一致',
+      );
+    });
   });
 
   // 折叠类书的运行期重定位：needle（folded）必须在 full（folded）里命中（而非回落 hint）。
@@ -388,6 +433,16 @@ void main() {
           0,
           reason: '未折叠时 indexOf 落空 → 回落 hint=0（这是被修复的错误行为）',
         );
+      });
+      test('天城文数字 cue 在 ASCII 数字 DOM 全文里命中（折叠后 indexOf 不落空）', () {
+        const String full = 'नमस्तेअध्याय123दुनिया';
+        final String needle = ReaderPaginationScripts.foldNormalizeForTesting(
+          'अध्याय १२३',
+        );
+        final List<int> out = _resolve(full, <SentenceAudioCueHint>[
+          SentenceAudioCueHint(needle: needle, hint: 0, length: needle.length),
+        ]);
+        expect(out.single, 'नमस्ते'.length);
       });
     },
   );

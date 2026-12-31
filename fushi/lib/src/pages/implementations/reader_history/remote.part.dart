@@ -430,7 +430,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     bool selectable = true,
     String focusIdPrefix = '',
   }) {
-    final String safeKey = _safeRemoteBookKey(book.title);
+    final String safeKey = remoteDownloadFileBaseName(book.title);
     return _bookCardShell(
       slotAspectRatio: kShelfBookCardAspectRatio,
       cardKey: ValueKey<String>('remote_book_card_$safeKey'),
@@ -815,15 +815,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     );
     if (hidden == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      FushiSnackBar(
-        content: Text(t.remote_book_hidden_message),
-        action: SnackBarAction(
-          label: t.undo,
-          // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
-          // 显示期间配对写口可能已把这台 host 的键并走。
-          onPressed: () =>
-              prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
-        ),
+      FushiUndoSnackBar(
+        message: t.remote_book_hidden_message,
+        undoLabel: t.undo,
+        // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
+        // 显示期间配对写口可能已把这台 host 的键并走。
+        onUndo: () => prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
       ),
     );
   }
@@ -1027,7 +1024,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   }
 
   Widget _buildRemoteBookCover(RemoteBookInfo book) {
-    final String safeKey = _safeRemoteBookKey(book.title);
+    final String safeKey = remoteDownloadFileBaseName(book.title);
     final ImageProvider? local = presentCoverImage(book.coverPath);
     if (local != null) {
       return FadeInImage(
@@ -1083,23 +1080,22 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     )) {
       return;
     }
-    final File dest = await _remoteBookDestination(book);
     try {
-      await manager.startBookDownload(
-        downloadId: book.downloadId,
-        title: book.displayName,
-        dest: dest,
-        stages: _remoteBookDownloadStages(book, client),
-        run: (File target, {void Function(double progress)? onProgress}) =>
-            _runRemoteBookDownload(
-              book,
-              client,
-              target,
-              manager: manager,
-              onProgress: onProgress,
-            ),
+      await _remoteBookDownloader(manager).download(
+        book,
+        client,
+        // BUG-3452：刚写进的对端阅读时刻要进「最近阅读」排序。最后阅读时间 provider
+        // 平时只在关书时失效，不失效的话这本书查不到阅读记录、回落到入库时刻。
+        onProgressAdopted: () {
+          if (mounted) ref.invalidate(bookLastReadAtProvider);
+        },
       );
-    } on _RemoteAudiobookException catch (e, stack) {
+    } on RemoteBookDownloadBusy {
+      // 别处（命令行 / AI 助手）刚起了同一本：占位卡显示的就是那条任务。
+      return;
+    } on RemoteDownloadCancelled {
+      return;
+    } on RemoteBookAudiobookException catch (e, stack) {
       // EPUB 已成功入库，只是有声书没拉到：给专用可见提示（不静默吞），并照常
       // 刷新书架（EPUB 行已在）。不再走下方成功路径弹「下载成功」。
       ErrorLogService.instance.log(
@@ -1196,197 +1192,21 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     ).showSnackBar(FushiSnackBar(content: Text(t.remote_manga_added_to_shelf)));
   }
 
-  /// 远端书下载任务本体（在 [InterconnectDownloadManager] 的任务里跑，**不得
-  /// 依赖本页存活**）：拉 EPUB/漫画包 → 导入落库 → 回填阅读模式/标签/显示名/
-  /// 进度 → 按需接有声书包。DB 写入经 [appModel]（dispose 后回落缓存实例，见
-  /// base_page.dart），与页面生命周期无关。阶段 / 进度 / 落地的本地书键都直报
-  /// [manager]（null 只出现在测试直调），书架页从任务上读，不另存页面态。
-  Future<void> _runRemoteBookDownload(
-    RemoteBookInfo book,
-    RemoteBookClient client,
-    File dest, {
-    InterconnectDownloadManager? manager,
-    void Function(double progress)? onProgress,
-  }) async {
-    final String taskId = InterconnectDownloadManager.bookTaskId(
-      book.downloadId,
-    );
-    // 每个阶段的进度各自 0..1（阶段名由任务的 stage 说明，见
-    // [InterconnectDownloadStage]）——不再把正文 / 有声书硬折成前后两半。
-    await client.getRemoteBook(book.downloadId, dest, onProgress: onProgress);
-    manager?.reportStage(taskId, InterconnectDownloadStage.importing);
-    // 后续有声书失败可重试，已经落地的 EPUB/漫画必须复用实际行。
-    final CollectionBookIdentityIndex identities =
-        await CollectionBookIdentityIndex.load(appModel.database);
-    final String? existingUid = identities.uidByKey[book.downloadId];
-    final EpubBookRow? existingBook = existingUid == null
-        ? null
-        : await appModel.database.getEpubBookByUid(existingUid);
-    final bool hasExistingContent =
-        existingBook != null &&
-        switch (BookFormat.parseOrEpub(existingBook.format)) {
-          BookFormat.manga => hasExportableMangaContent(
-            rootRegistry.localPathOrEmpty(existingBook.extractDir),
-          ),
-          BookFormat.pdf => hasExportablePdfContent(existingBook),
-          BookFormat.epub =>
-            resolveExtractedEpubRoot(
-                  rootRegistry.localPathOrEmpty(existingBook.extractDir),
-                ) !=
-                null,
-        };
-    final String? localBookKey =
-        (hasExistingContent ? existingBook.bookKey : null) ??
-        await _importRemoteBookFile(dest, title: book.title);
-    // BUG-3452：刚从对端落地的书沿用它在对端的入库时刻。书架「最近阅读」对没有
-    // 阅读记录的书回落到入库时刻、「导入时间」直接按它排；不改的话入库时刻 = 下载
-    // 那一刻，对端没读过的书一下完就顶到最前，和下载前占位卡的位置（同样按 host
-    // 的入库时刻排）对不上。只动这次新导入的行：已在本机的书（有声书补拉重试）
-    // 是用户自己的入库记录，不改；旧 host 不带该字段时保持本机时刻。
-    // 只改 importedAt（原始入库时刻）：本机开始拥有的时刻 localAddedAt 由
-    // insertEpubBook 记成落地那一刻、这里不动——删除墓碑仲裁与首页「最近添加」
-    // 读的是它（v118）。
-    final int? hostImportedAt = book.importedAt;
-    if (!hasExistingContent &&
-        localBookKey != null &&
-        hostImportedAt != null &&
-        hostImportedAt > 0) {
-      final FushiDatabase db = appModel.database;
-      await (db.update(db.epubBooks)
-            ..where(($EpubBooksTable t) => t.bookKey.equals(localBookKey)))
-          .write(EpubBooksCompanion(importedAt: Value<int>(hostImportedAt)));
-    }
-    if (localBookKey != null) {
-      final EpubBookRow? localBook = await appModel.database.getEpubBook(
-        localBookKey,
-      );
-      if (localBook != null) {
-        await RemoteCollectionAdoptionService(
-          appModel.database,
-        ).adoptBook(book, localBook: localBook);
-      }
-      // 先把「本地卡接手这条任务的进度」登记到任务上，再让占位卡让位：本地卡
-      // 一出现就带着任务遮罩，中间没有一帧「普通书」。
-      manager?.reportLanded(taskId, localBookKey);
-      // 本机身份（入库行 + 别名 + 合集归属）此刻已齐：占位卡让位，不等整个
-      // 任务（进度回填、有声书包）跑完。
-      _onRemoteBookLanded(book.downloadId);
-    }
-    // 漫画：把 host 端按本阅读模式作为初始值落地（互联完整支持批次；一次性，
-    // 之后两端各自记忆）。best-effort，不阻塞下载主流程。
-    if (localBookKey != null &&
-        book.format == BookFormat.manga.dbValue &&
-        book.mangaReadingMode != null) {
-      try {
-        final FushiDatabase db = appModel.database;
-        await (db.update(
-          db.epubBooks,
-        )..where(($EpubBooksTable t) => t.bookKey.equals(localBookKey))).write(
-          EpubBooksCompanion(
-            mangaReadingMode: Value<String?>(book.mangaReadingMode),
-          ),
-        );
-      } catch (e, stack) {
-        ErrorLogService.instance.log(
-          'ReaderFushiHistoryPage.adoptRemoteMangaReadingMode',
-          e,
-          stack,
-        );
-      }
-    }
-    if (localBookKey != null &&
-        book.format == BookFormat.manga.dbValue &&
-        (book.hasMangaReaderOverrides || book.mangaReaderOverrideDeleted) &&
-        book.mangaReaderOverrideUpdatedAt >= 0) {
-      try {
-        final EpubBookRow? localBook = await appModel.database.getEpubBook(
-          localBookKey,
-        );
-        if (localBook != null && localBook.uid.isNotEmpty) {
-          await appModel.database.mergeMangaReaderOverride(
-            localBook.uid,
-            overridesJson: book.mangaReaderOverridesJson,
-            updatedAt: book.mangaReaderOverrideUpdatedAt,
-            deleted: book.mangaReaderOverrideDeleted,
-          );
-        }
-      } catch (e, stack) {
-        ErrorLogService.instance.log(
-          'ReaderFushiHistoryPage.adoptRemoteMangaReaderOverride',
-          e,
-          stack,
-        );
-      }
-    }
-    // v83：旧「远端书下载后 bookKey 漂移改键迁移」（TODO-616 §0🔴2）已删——
-    // epub 域 entryKey 换稳定 uid 后导入时刻定死；且该路径删除前已恒 no-op
-    //（能建 downloadId 行的写入方早随 shelf_reorder_page 消亡）。
-    // tags 稳健档：LWW 合并 host 传来的标签时钟 + 移除墓碑（删除/改名跨端传播、
-    // 防复活）。host 带 tagsAddedAt/tagTombstones（v2）→ mergeRemoteBookTags；旧 host
-    // 只有 tags 名单 → 合成 addedAt=1 退化为「只增 + 尊重本地移除墓碑」（向后兼容）。
-    // localBookKey 为 null（注入测试 importer 不返 key）即跳过。
-    if (localBookKey != null &&
-        (book.tagsAddedAt.isNotEmpty ||
-            book.tagTombstones.isNotEmpty ||
-            book.tags.isNotEmpty)) {
-      final Map<String, int> remoteAddedAt = book.tagsAddedAt.isNotEmpty
-          ? book.tagsAddedAt
-          : <String, int>{
-              for (final String name in book.tags)
-                if (name.isNotEmpty) name: 1,
-            };
-      await appModel.database.mergeRemoteBookTags(
-        localBookKey,
-        remoteAddedAt: remoteAddedAt,
-        remoteTombstones: book.tagTombstones,
-      );
-    }
-    // BUG-1488：把 host 上的自定义书名一并落成本地 override，否则下载后的本地卡
-    // 又变回原始书名（本地书的显示名只认 override 偏好，raw title 来自 EPUB 元
-    // 数据）。放在标签之后、进度之前，与它们同样独立吞错。
-    await _adoptRemoteBookDisplayTitle(book, localBookKey);
-    // BUG-813：把该书在 host 端的阅读进度 + 有声书播放断点一并拉回本地，手动下载
-    // 远端书时不再丢「阅读记录」（放在有声书下载之前、独立吞错，保证进度回填不被
-    // 有声书失败连带跳过）。
-    await _downloadRemoteBookProgress(book, client, localBookKey);
-    // BUG-3452：刚写进的对端阅读时刻要进「最近阅读」排序。最后阅读时间 provider
-    // 平时只在关书时失效，不失效的话这本书查不到阅读记录、回落到入库时刻。
-    if (mounted) ref.invalidate(bookLastReadAtProvider);
-    // EPUB 导入成功后才接有声书；EPUB 失败已在上面 throw，不会走到这里。
-    // 失败包成 [_RemoteAudiobookException] 上抛：任务在管理器里落 failed 账，
-    // [_downloadRemoteBook] 的 catch 再按「EPUB 已入库」给专用提示。
-    manager?.reportStage(taskId, InterconnectDownloadStage.audiobook);
-    await _downloadRemoteAudiobook(
-      book,
-      client,
-      localBookKey,
-      onProgress: onProgress,
-      onBytes: manager == null
-          ? null
-          : (int received, int? total) =>
-                manager.reportBytes(taskId, received, total),
-    );
-  }
-
-  /// 远端书下载任务会经过的阶段：正文 → 导入；对端有配套有声书、且来源能端
-  /// 有声书（互联后端，或测试注入的有声书钩子——与 [_downloadRemoteAudiobook]
-  /// 的门同一判据）时再加有声书阶段。不在表里的阶段 [InterconnectDownloadManager
-  /// .reportStage] 不认，所以没有有声书的书不会出现空的有声书阶段。
-  List<InterconnectDownloadStage> _remoteBookDownloadStages(
-    RemoteBookInfo book,
-    RemoteBookClient client,
-  ) {
-    final bool audiobook =
-        book.hasAudiobook &&
-        (interconnectHostOf(client) != null ||
-            _pageWidget.remoteAudiobookFetcher != null ||
-            _pageWidget.remoteAudiobookImporter != null);
-    return <InterconnectDownloadStage>[
-      InterconnectDownloadStage.content,
-      InterconnectDownloadStage.importing,
-      if (audiobook) InterconnectDownloadStage.audiobook,
-    ];
-  }
+  /// 远端书下载流程（[RemoteBookDownloader]，与控制通道共用）。它跑在 app 级任务里、
+  /// **不得依赖本页存活**：库经 [appModel]（dispose 后回落缓存实例，见
+  /// base_page.dart），本页只在回调里按 `mounted` 刷新自己。
+  RemoteBookDownloader _remoteBookDownloader(
+    InterconnectDownloadManager manager,
+  ) => RemoteBookDownloader(
+    db: appModel.database,
+    manager: manager,
+    audiobookRoot: _audiobookDatabaseRoot,
+    adoptDisplayTitle: ReaderFushiSource.instance.adoptBookDisplayTitle,
+    destination: _pageWidget.remoteBookDownloadDestination,
+    importer: _pageWidget.remoteBookImporter,
+    audiobookFetcher: _pageWidget.remoteAudiobookFetcher,
+    audiobookImporter: _pageWidget.remoteAudiobookImporter,
+  );
 
   /// 对端书在本机落地（入库 + 别名 / 合集归属已写完）后的书架收尾（BUG-3452）。
   ///
@@ -1395,11 +1215,29 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 有声书包，后者可以很久）里旧占位卡还在——合集归属已提升到本地 uid 后它掉出
   /// 合集、以「未下载」散卡挂在合集外，合集里本地卡与占位卡并存时册数翻倍。
   ///
+  /// 认的是任务表（谁起的下载都算：书架点的、控制通道 / 命令行起的），不靠发起者回调。
+  ///
   /// 这里立刻：① 把它记进 [_landedRemoteDownloadIds]，渲染时不再画它的占位卡；
   /// ② 重载折叠映射（新书的 uid / 入库时刻 / 合集归属）与远端清单（TTL 内不联网，
   /// 只按本地现状重新去重）。那一轮远端清单回来后去重已是权威结果，记号随即摘掉
   /// ——本地书之后被删，占位卡照常回来。任务在 app 级管理器里跑、页面可能已卸载：
   /// 未挂载时什么都不做（重建的页面实例首帧就会按 DB 现状重新取数）。
+  void _onRemoteBookDownloadsChanged() {
+    final Set<String> landed = <String>{
+      for (final InterconnectDownloadTask task
+          in ref.read(interconnectDownloadManagerProvider).tasks.values)
+        if (task.isRunning &&
+            task.landedBookKey != null &&
+            task.stages.contains(InterconnectDownloadStage.content))
+          task.id,
+    };
+    final Set<String> fresh = landed.difference(_landedBookTaskIds);
+    _landedBookTaskIds = landed;
+    for (final String taskId in fresh) {
+      _onRemoteBookLanded(InterconnectDownloadManager.downloadIdOf(taskId));
+    }
+  }
+
   void _onRemoteBookLanded(String downloadId) {
     if (!mounted) return;
     // 交接顺序：先重载折叠映射（新书的 uid / 入库时刻 / 合集归属），**映射到位
@@ -1427,234 +1265,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     );
   }
 
-  /// EPUB 导入成功后，把 host 端用户改过的书名落成本地 override（BUG-1488）。
-  ///
-  /// 本地书的显示名唯一来源是 `override_title://` 偏好；下载落库的 raw title 来自
-  /// EPUB 元数据（还可能因同名冲突加了 `(2)` 后缀），所以不落 override 的话，母
-  /// 设备改的名字在子设备上永远看不到。
-  ///
-  /// 裁决走 last-write-wins（BUG-1502）：host 的改名戳（`displayTitleAt`）严格晚于
-  /// 本机这行的戳才覆盖，平局保留本机，本机没有 override 则无条件采纳。所以 host
-  /// 的**第二次**改名也能落到「本机也改过名」的这台设备上，而旧 host（不带时刻 →
-  /// 0）退化成原来的 insert-if-absent，绝不覆盖本机用户刚改的名字。
-  /// host 没改过名（[RemoteBookInfo.displayTitle] 为 null）时是纯 no-op。
-  Future<void> _adoptRemoteBookDisplayTitle(
-    RemoteBookInfo book,
-    String? localBookKey,
-  ) async {
-    final String? remoteTitle = book.displayTitle;
-    if (localBookKey == null || remoteTitle == null || remoteTitle.isEmpty) {
-      return;
-    }
-    try {
-      final ReaderFushiSource source = ReaderFushiSource.instance;
-      await source.adoptOverrideTitleIfNewer(
-        item: source.overrideTitleMediaItemForBookKey(localBookKey),
-        title: remoteTitle,
-        updatedAt: book.displayTitleAt,
-      );
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log(
-        'ReaderFushiHistoryPage.adoptRemoteBookDisplayTitle',
-        e,
-        stack,
-      );
-    }
-  }
-
-  /// EPUB 导入成功后，把该书在 host 端的**阅读进度**（reader_positions）与**有声书
-  /// 播放断点**（prefs）拉回本地（BUG-813）。此前进度双向同步只在整库「立即同步」
-  /// sweep 里对**已在本地**的书跑（[SyncOrchestrator._syncBookProgressLive] /
-  /// `_syncAudiobookPositionLive`），手动下载动作本身零回填 → 下到的书「没有阅读记录」。
-  ///
-  /// 契约与 sweep 同源：用 host 端真实 key [RemoteBookInfo.downloadId] 拉取，写本地用
-  /// 刚导入的 [localBookKey]（标题派生 key 可能漂移，BUG-414）。live progress API 仅
-  /// 存在于互联后端；云盘后端跳过（真实能力边界）。新下载的书本地无既有进度，host
-  /// 侧有记录（updatedAtMs>0）即直接落库。书进度与有声书断点各自 try/catch 吞错，
-  /// 绝不阻断主下载。
-  Future<void> _downloadRemoteBookProgress(
-    RemoteBookInfo book,
-    RemoteBookClient client,
-    String? localBookKey,
-  ) async {
-    if (localBookKey == null) return;
-
-    // 书阅读进度 → 本地书级进度（新书本地无记录，host 有记录即落）。
-    // `remoteBookProgress` 是 [RemoteBookClient] 接口方法（互联 + 云盘后端都实现），
-    // 故不按后端类型门控——两种远端来源下载都能带回阅读进度。
-    try {
-      final RemoteBookProgress remote = await client.remoteBookProgress(
-        book.downloadId,
-      );
-      // v82：子表键 = 书 uid。刚导入的书必有行，反查不到（异常路径）直接跳过。
-      final String? localUid = await appModel.database.resolveEpubBookUid(
-        localBookKey,
-      );
-      // 书级进度经书级进度仓落（BUG-5655；存放处按形态由数据层分派：文字书一行、单卷漫画
-      // 那一章的状态）；章节式漫画没有书级进度。一次性回填，没有基线可比：host 的进度
-      // 严格新于本地（或本地没有）才落。
-      if (remote.updatedAtMs > 0 && localUid != null) {
-        final FushiDatabase db = appModel.database;
-        if ((await db.bookProgressShapeOf(localUid)).hasBookLevel) {
-          await ReaderProgressStore(db).commit(
-            AdoptedProgressWrite(
-              bookUid: localUid,
-              sectionIndex: remote.sectionIndex,
-              normCharOffset: remote.normCharOffset,
-              charAnchor: remote.charOffset >= 0
-                  ? ReaderCharAnchor.exact(remote.charOffset)
-                  : ReaderCharAnchor.none,
-              sourceStamp: remote.updatedAtMs,
-              guard: const SourceNewer(),
-            ),
-          );
-        }
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'ReaderFushiHistoryPage.downloadRemoteBookProgress',
-        e,
-        stack,
-      );
-    }
-
-    // 有声书播放断点 → prefs（与 resume/播放写键空间同源，见 sync sweep）。
-    // `remoteAudiobookPosition` 仅互联后端具备（live API），故此段按类型门控。
-    final InterconnectSyncBackend? liveHost = book.hasAudiobook
-        ? interconnectHostOf(client)
-        : null;
-    if (liveHost != null) {
-      await backfillRemoteAudiobookPosition(
-        client: liveHost,
-        database: appModel.database,
-        remoteKey: book.downloadId,
-        localKey: localBookKey,
-        logSource: 'ReaderFushiHistoryPage.downloadRemoteAudiobookPosition',
-      );
-    }
-  }
-
-  /// EPUB 导入成功后，按需补下该书的有声书包（750a 手动下载补音频）。
-  ///
-  /// 仅当远端书带有声书（[RemoteBookInfo.hasAudiobook]）才动作；下载经
-  /// [InterconnectSyncBackend.getRemoteAudiobook]（live API 仅存在于互联后端，
-  /// 云盘后端 [CloudRemoteBookClient] 无此能力，按类型分支跳过——这是真实能力
-  /// 边界，非掩盖性特例）。解包经 [SyncAssetPackageService.importAudioDatabasePackage]，
-  /// 用刚导入的本地 EPUB 的 [localBookKey] 作 `bookKeyOverride` 把音频绑定到本地书。
-  ///
-  /// 下载用的远端 bookKey = [RemoteBookInfo.downloadId]（= host 传来的真实
-  /// `bookKey ?? title`），与 EPUB 下载（getRemoteBook(book.downloadId)）同源，
-  /// 即 host 端 `Audiobooks.bookKey`（= host EPUB 的 bookKey）。不要再按书名
-  /// 重算 ttu 文件名——书名重名加后缀或迁移时会算出 host 不存在的 key 致 404
-  /// （BUG-414 回归根因）。
-  ///
-  /// 失败处理：有声书下载/导入失败抛出 [_RemoteAudiobookException]，由调用方
-  /// 转成可见错误提示（不静默吞）；EPUB 已成功入库，故不回滚 EPUB。
-  Future<void> _downloadRemoteAudiobook(
-    RemoteBookInfo book,
-    RemoteBookClient client,
-    String? localBookKey, {
-    void Function(double progress)? onProgress,
-    void Function(int received, int? total)? onBytes,
-    bool fresh = false,
-  }) async {
-    if (!book.hasAudiobook) return;
-    // 注入式测试钩子：绕过 backend 类型门，直接驱动下载/导入接线（与
-    // [_pageWidget.remoteBookImporter] 同模式，让接线在 widget 测试可落地）。
-    final Future<File> Function(String remoteBookKey)? injectedFetch =
-        _pageWidget.remoteAudiobookFetcher;
-    final Future<void> Function(File package, String? bookKeyOverride)?
-    injectedImport = _pageWidget.remoteAudiobookImporter;
-
-    // 生产路径：有声书 live API 仅存在于互联后端。云盘后端无此能力，按类型分支
-    // 跳过（真实能力边界）。注入钩子缺省时才据此门控。
-    if (injectedFetch == null &&
-        injectedImport == null &&
-        interconnectHostOf(client) == null) {
-      return;
-    }
-
-    // host 传来的真实 bookKey（= `book.bookKey ?? book.title`），与 EPUB 下载
-    // (:getRemoteBook(book.downloadId)) 同源。书名重名/迁移时按书名重算 ttu 文件名
-    // 会算出 host 不存在的 key 致 404（BUG-414），故复用 downloadId 消除不对称。
-    final String remoteBookKey = book.downloadId;
-    File? audioTmp;
-    try {
-      if (injectedFetch != null) {
-        audioTmp = await injectedFetch(remoteBookKey);
-      } else {
-        audioTmp = await _remoteAudiobookDestination(book);
-        await interconnectHostOf(client)!.getRemoteAudiobook(
-          remoteBookKey,
-          audioTmp,
-          // 原始 0..1 = 有声书阶段的进度（整书任务此时已切到有声书阶段；只补
-          // 有声书的任务（BUG-2505）整条就这一个阶段）。传输层数得出字节就一并
-          // 报，后台任务弹层据此写「144 / 320 MB」。
-          onProgress: _audiobookTransferProgress(onProgress, onBytes),
-          fresh: fresh,
-        );
-      }
-
-      if (injectedImport != null) {
-        await injectedImport(audioTmp, localBookKey);
-      } else {
-        await SyncAssetPackageService(
-          db: appModel.database,
-        ).importAudioDatabasePackage(
-          packageFile: audioTmp,
-          audioDatabaseRoot: _audiobookDatabaseRoot(),
-          bookKeyOverride: localBookKey,
-          // 「下载更新」/「重新下载」是用户自己点的：本机这本正在播的话，等新文件整套
-          // 就绪再停下、换过去（BUG-6374）。首次下载时本机没有这本，空操作。
-          stopPlayback: true,
-        );
-      }
-      if (localBookKey != null) {
-        await recordRemoteAudiobookPackageDownload(
-          db: appModelNoUpdate.database,
-          client: client,
-          key: remoteAudiobookRevisionKeyForBook(localBookKey),
-          package: audioTmp,
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log(
-        'ReaderFushiHistoryPage.downloadRemoteAudiobook',
-        e,
-        stack,
-      );
-      // 包成可见错误：调用方 catch 后弹专用提示，不与 EPUB 失败混淆。
-      throw _RemoteAudiobookException(e);
-    } finally {
-      // 临时音频包用完即删（导入已落盘到 audiobook 根目录，不依赖临时文件）。
-      if (audioTmp != null && injectedFetch == null) {
-        try {
-          if (audioTmp.existsSync()) audioTmp.deleteSync();
-        } catch (_) {
-          // best-effort temp cleanup
-        }
-      }
-    }
-  }
-
-  /// [_downloadRemoteAudiobook] 的传输回调：比例照转 [onProgress]，带字节时再转
-  /// [onBytes]（总量 = 已传 ÷ 比例，比例为 0 时未知）。
-  static SyncTransferProgress? _audiobookTransferProgress(
-    void Function(double progress)? onProgress,
-    void Function(int received, int? total)? onBytes,
-  ) {
-    if (onBytes == null) return syncTransferFractionOnly(onProgress);
-    return (double fraction, [int? bytesDone]) {
-      onProgress?.call(fraction);
-      if (bytesDone != null) {
-        onBytes(
-          bytesDone,
-          fraction > 0 ? (bytesDone / fraction).round() : null,
-        );
-      }
-    };
-  }
-
   /// 本地已有这本书、只从对端补拉它的有声书（BUG-2505）。
   ///
   /// 「只下到书、没下到有声书」（有声书包拉取失败 / host 后来才配音）之后，远端卡按
@@ -1662,8 +1272,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 补拉入口；唯一的自动补拉藏在「上传有声书文件」开关驱动的 sweep 里。这里给本地
   /// 书卡菜单一个显式动作：任务挂 app 级 [InterconnectDownloadManager]（键与整书下载
   /// 同为 [InterconnectDownloadManager.bookTaskId]——同一本书的整书任务与补音频任务
-  /// 互斥，不会并跑两条），拉包 + 解包复用 [_downloadRemoteAudiobook]，随后与整书
-  /// 下载同样回填 host 端听书断点（[_downloadRemoteBookProgress] 的有声书段）。
+  /// 互斥，不会并跑两条），拉包 + 解包复用 [RemoteBookDownloader
+  /// .downloadAudiobook]，随后与整书下载同样回填 host 端听书断点。
   Future<void> _downloadRemoteAudiobookOnly(
     RemoteBookInfo book,
     String localBookKey,
@@ -1686,12 +1296,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         manager.isBookDownloadRunning(localBookKey)) {
       return;
     }
-    // 管理器要一个 dest 作任务登记；本任务的临时包路径由 [_downloadRemoteAudiobook]
+    // 管理器要一个 dest 作任务登记；本任务的临时包路径由下载流程
     // 自己解析并用完即删，这里传同一路径只为登记。
-    final File dest = await _remoteAudiobookDestination(book);
-    final String taskId = InterconnectDownloadManager.bookTaskId(
-      book.downloadId,
-    );
+    final File dest = await remoteBookAudiobookFile(book);
     try {
       await manager.startBookDownload(
         downloadId: book.downloadId,
@@ -1702,17 +1309,15 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           InterconnectDownloadStage.audiobook,
         ],
         run: (File target, {void Function(double progress)? onProgress}) =>
-            _downloadRemoteAudiobook(
+            _remoteBookDownloader(manager).downloadAudiobook(
               book,
               client,
               localBookKey,
               onProgress: onProgress,
-              onBytes: (int received, int? total) =>
-                  manager.reportBytes(taskId, received, total),
             ),
       );
     } on Exception catch (e, stack) {
-      final Object cause = e is _RemoteAudiobookException ? e.cause : e;
+      final Object cause = e is RemoteBookAudiobookException ? e.cause : e;
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteAudiobookOnly',
         cause,
@@ -1821,6 +1426,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 本机已有书**和**有声书时，从互联对端重新拉取它：[subtitlesOnly] 为 true 只拉
   /// 字幕侧（对齐文件 + 字幕 + cue，几十 KB），否则整本有声书重下（`?fresh=1`
   /// 绕过 host 的导出缓存）。用于 host 上重新转录 / 重新对齐 / 换了字幕之后。
+  /// [updateOnly]（「下载更新」）：本机已有的文件不再传；「重新下载」整本重取，本机文件坏了
+  /// 也能靠它换掉。
   ///
   /// 与补拉（[_downloadRemoteAudiobookOnly]）同一套任务挂法：app 级
   /// [InterconnectDownloadManager]、键 [InterconnectDownloadManager.bookTaskId]
@@ -1832,6 +1439,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteBookInfo book,
     String localBookKey, {
     required bool subtitlesOnly,
+    bool updateOnly = false,
   }) async {
     final RemoteBookClient? client = _remoteBookOwnerOf(book);
     final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
@@ -1852,10 +1460,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         manager.isBookDownloadRunning(localBookKey)) {
       return;
     }
-    final File dest = await _remoteAudiobookDestination(book);
-    final String taskId = InterconnectDownloadManager.bookTaskId(
-      book.downloadId,
-    );
+    final File dest = await remoteBookAudiobookFile(book);
     try {
       await manager.startBookDownload(
         downloadId: book.downloadId,
@@ -1874,18 +1479,17 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 target,
                 onProgress: onProgress,
               )
-            : _downloadRemoteAudiobook(
+            : _remoteBookDownloader(manager).downloadAudiobook(
                 book,
                 liveHost,
                 localBookKey,
                 onProgress: onProgress,
-                onBytes: (int received, int? total) =>
-                    manager.reportBytes(taskId, received, total),
                 fresh: true,
+                reuseLocal: updateOnly,
               ),
       );
     } on Exception catch (e, stack) {
-      final Object cause = e is _RemoteAudiobookException ? e.cause : e;
+      final Object cause = e is RemoteBookAudiobookException ? e.cause : e;
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.refetchRemoteAudiobook',
         cause,
@@ -2056,7 +1660,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     String focusIdPrefix = '',
   }) {
     final String title = book.title ?? book.identity;
-    final String safeKey = _safeRemoteBookKey(title);
+    final String safeKey = remoteDownloadFileBaseName(title);
     return _bookCardShell(
       slotAspectRatio: kShelfBookCardAspectRatio,
       cardKey: ValueKey<String>('remote_srt_card_$safeKey'),
@@ -2287,7 +1891,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       return;
     }
     // BUG-1637：下载后回填 host 端听书断点（与 srt-backed 路径的
-    // [_downloadRemoteBookProgress] 有声书段对称——此前纯 SRT 下载完从 0 开始，
+    // [RemoteBookDownloader] 有声书段对称——此前纯 SRT 下载完从 0 开始，
     // 且 sweep 交集键 bug 让它之后也永远同步不上）。standalone 的 identity=uid
     // 恰为本地进度行的 progress key，写穿即正确的行。best-effort。
     await backfillRemoteAudiobookPosition(
@@ -2304,7 +1908,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     ).showSnackBar(FushiSnackBar(content: Text(t.remote_book_downloaded)));
   }
 
-  /// 纯 SRT 有声书整包下载任务本体：`getRemoteAudiobook(identity=uid)` 拉包到
+  /// 纯 SRT 有声书下载任务本体：[fetchRemoteAudiobook]（identity=uid）拉包到
   /// [target] → `importAudioDatabasePackage` 纯 SRT 分支落库 → 删临时包。首次下载与
   /// 详情里的「重新下载有声书」共用；[fresh] 让 host 作废 15 分钟导出缓存
   /// （host 刚重新转录时，不带它拿回来的还是改之前打的包）。
@@ -2314,23 +1918,29 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     File target, {
     void Function(double progress)? onProgress,
     bool fresh = false,
+    bool reuseLocal = true,
   }) async {
     try {
-      await client.getRemoteAudiobook(
-        book.identity,
-        target,
-        onProgress: syncTransferFractionOnly(onProgress),
-        fresh: fresh,
-      );
-      await SyncAssetPackageService(
+      final SyncAssetPackageService packages = SyncAssetPackageService(
         db: appModel.database,
-      ).importAudioDatabasePackage(
-        packageFile: target,
-        audioDatabaseRoot: _audiobookDatabaseRoot(),
-        // 纯 SRT 包无 audiobook 段：importAudioDatabasePackage 走 standalone
-        // 分支、忽略 bookKeyOverride，bookKey 保持空、身份=uid。二次导入同一 uid
-        // 按 uid 原位更新（BUG-3098）。用户自己点的重新下载：正在播就在切换前停下。
-        stopPlayback: true,
+      );
+      await fetchRemoteAudiobook(
+        client: client,
+        packages: packages,
+        remoteIdentity: book.identity,
+        localIdentity: book.identity,
+        dest: target,
+        install: () => packages.importAudioDatabasePackage(
+          packageFile: target,
+          audioDatabaseRoot: _audiobookDatabaseRoot(),
+          // 纯 SRT 包无 audiobook 段：importAudioDatabasePackage 走 standalone
+          // 分支、忽略 bookKeyOverride，bookKey 保持空、身份=uid。二次导入同一 uid
+          // 按 uid 原位更新（BUG-3098）。用户自己点的重新下载：正在播就在切换前停下。
+          stopPlayback: true,
+        ),
+        onProgress: syncTransferFractionOnly(onProgress),
+        reuseLocal: reuseLocal,
+        fresh: fresh,
       );
       await recordRemoteAudiobookPackageDownload(
         db: appModelNoUpdate.database,
@@ -2355,13 +1965,15 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 纯字幕（standalone SRT）有声书：从互联对端重新拉取。[subtitlesOnly] 为 true
   /// 只拉字幕侧（`/subtitles` 端点 → `importAudioSubtitlePackage` standalone 分支：
-  /// 只换 srtPath 与 cue，音频不动），否则整本重下（`?fresh=1`）。与书卡的
+  /// 只换 srtPath 与 cue，音频不动），否则整本重下（`?fresh=1`；[updateOnly] 时只下本机
+  /// 没有的文件）。与书卡的
   /// [_refetchRemoteAudiobook] 同一套语义：**不回填 host 的听书断点**，本机进度 /
   /// 断点 / 调轴都保留；失败按 [AudiobookSubtitleRefreshFailure] 给对应提示。
   /// 任务挂 app 级 [InterconnectDownloadManager] 的纯 SRT 槽（与首次下载互斥）。
   Future<void> _refetchRemoteSrtAudiobook(
     RemoteAudiobookInfo book, {
     required bool subtitlesOnly,
+    bool updateOnly = false,
   }) async {
     final RemoteBookClient? client = _remoteSrtOwnerOf(book);
     final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
@@ -2400,6 +2012,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 target,
                 onProgress: onProgress,
                 fresh: true,
+                reuseLocal: updateOnly,
               ),
       );
     } on Exception catch (e, stack) {
@@ -2468,20 +2081,13 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 纯 SRT 有声书包下载临时目标文件（`.fushiaudio`）。
   Future<File> _remoteSrtDestination(RemoteAudiobookInfo book) async {
-    final String safeKey = _safeRemoteBookKey(book.title ?? book.identity);
-    return _remoteTempFile(
+    final String safeKey = remoteDownloadFileBaseName(
+      book.title ?? book.identity,
+    );
+    return prepareRemoteDownloadFile(
       area: AppStorageArea.remoteAudiobookDownloadsTemp,
       identity: InterconnectDownloadManager.srtAudiobookTaskId(book.identity),
       fileName: 'srt_$safeKey.fushiaudio',
-    );
-  }
-
-  /// 有声书包下载临时目标文件（`.fushiaudio`）。
-  Future<File> _remoteAudiobookDestination(RemoteBookInfo book) async {
-    return _remoteTempFile(
-      area: AppStorageArea.remoteAudiobookDownloadsTemp,
-      identity: InterconnectDownloadManager.bookTaskId(book.downloadId),
-      fileName: '${_safeRemoteBookKey(book.title)}.fushiaudio',
     );
   }
 
@@ -2490,57 +2096,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Directory _audiobookDatabaseRoot() => Directory(
     EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
   );
-
-  Future<File> _remoteBookDestination(RemoteBookInfo book) async {
-    final Future<File> Function(RemoteBookInfo book)? injected =
-        _pageWidget.remoteBookDownloadDestination;
-    if (injected != null) return injected(book);
-    return _remoteTempFile(
-      area: AppStorageArea.remoteBookDownloadsTemp,
-      identity: InterconnectDownloadManager.bookTaskId(book.downloadId),
-      fileName: '${_safeRemoteBookKey(book.title)}.epub',
-    );
-  }
-
-  /// 三种远端下载临时落点的共用骨架（BUG-3337）：按**任务身份**分目录
-  /// （[remoteDownloadTempFile]），书名派生的 [fileName] 只作 basename。
-  Future<File> _remoteTempFile({
-    required AppStorageArea area,
-    required String identity,
-    required String fileName,
-  }) async {
-    final File file = remoteDownloadTempFile(
-      root: await AppPaths.areaDirectory(area),
-      identity: identity,
-      fileName: fileName,
-    );
-    await file.parent.create(recursive: true);
-    return file;
-  }
-
-  /// 导入下载到本地的书包（EPUB / 漫画包 / PDF 原件），返回本地入库的 bookKey
-  /// （= `sanitizeTtuFilename` 后的存储标题，可能因同名冲突重命名而与远端书名派生
-  /// key 不同）。注入的测试 importer 不返回 key 时返回 null（音频接线据此降级跳过
-  /// override 绑定）。
-  Future<String?> _importRemoteBookFile(File file, {String? title}) async {
-    final Future<String?> Function(File file)? injected =
-        _pageWidget.remoteBookImporter;
-    if (injected != null) {
-      return injected(file);
-    }
-    // 按内容嗅探分流（PDF / 漫画包 / EPUB），与「同步对比」弹窗下载同一个入口。
-    // 标题用 [title]（远端 raw title——漫画 / PDF 的身份键 bookKey 由它派生）而非
-    // 本地临时文件名（`_safeRemoteBookKey` 已把非 ASCII 打成下划线，会漂键）。
-    return importSyncedBookFile(
-      db: appModel.database,
-      file: file,
-      title: title,
-      epubFileName: p.basename(file.path),
-    );
-  }
-
-  String _safeRemoteBookKey(String title) =>
-      sanitizeTtuFilename(title).replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
 }
 
 /// 远端占位卡的下载态在卡上的呈现（[_ReaderHistoryRemote._remoteCardTaskView]）：
@@ -2825,41 +2380,3 @@ List<Object?> _remoteBookSignature(RemoteBookInfo book) => <Object?>[
   book.coverPath,
   book.toJson(),
 ];
-
-/// 有声书下载/导入失败的内部信号：[_downloadRemoteBook] 据此与 EPUB 失败区分，
-/// 弹专用提示而非通用「下载失败」。[cause] 是底层真实异常（已记日志）。
-class _RemoteAudiobookException implements Exception {
-  const _RemoteAudiobookException(this.cause);
-  final Object cause;
-
-  @override
-  String toString() => '_RemoteAudiobookException: $cause';
-}
-
-/// 互联下载编排里「把 host 端听书断点拉回本机」的唯一实现（gap-novelmisc-6：整书下载、
-/// 补拉有声书、纯 SRT 有声书下载三处原先各抄一份）。
-///
-/// 用 host 端真实 key [remoteKey] 拉，写本机进度行 [localKey]（`audiobook_progress`，
-/// 与 resume / 播放 / sync sweep 同源）。host 没有记录（updatedAtMs == 0）不写；按 LWW
-/// 落地（[AudiobookStateStore.applyPositionIfNewer]：本机已有更新的断点就不盖）；拉取或
-/// 落库出错记进 [logSource] 后吞掉——best-effort，绝不阻断主下载。
-Future<void> backfillRemoteAudiobookPosition({
-  required InterconnectSyncBackend client,
-  required FushiDatabase database,
-  required String remoteKey,
-  required String localKey,
-  required String logSource,
-}) async {
-  try {
-    final ({int positionMs, int updatedAtMs}) pos = await client
-        .remoteAudiobookPosition(remoteKey);
-    if (pos.updatedAtMs <= 0) return;
-    await AudiobookStateStore(database).applyPositionIfNewer(
-      localKey,
-      positionMs: pos.positionMs,
-      stampMs: pos.updatedAtMs,
-    );
-  } catch (e, stack) {
-    ErrorLogService.instance.log(logSource, e, stack);
-  }
-}

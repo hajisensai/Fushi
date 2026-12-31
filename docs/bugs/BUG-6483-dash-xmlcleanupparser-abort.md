@@ -9,3 +9,5 @@
   - 待做：重编并 vendor Android / iOS / macOS / Windows 的 FFmpeg、Windows 的 libbluray、Android 的 libmpv。步骤见 `docs/specs/2026-10-17-unified-ffmpeg.md`「补丁 0005 与 libbluray 补丁」，欠账在 `tool/ffmpeg-unified/vendored_patch_lag.json`，清空后才能勾这一项。
 - **[x] ② 已加自动化测试** — `fushi/test/build/libxml2_process_teardown_guard_test.dart`（补丁、整树检查、冒烟、打包拒绝都在）；`fushi/test/build/vendored_patch_lag_guard_test.dart`（随包产物缺的补丁与登记严格一致）；`tool/bluray/test_probe_libmpv.py` 的 `test_libxml2_process_teardown_is_rejected_by_library_name`；原生并发回归 `tool/ffmpeg-unified/dash_concurrent_open_smoke.sh` 挂在 `ffmpeg-unified-mobile.yml` 的 Android 正式构建之前。
 - **备注**：Linux 桌面用发行版的 libmpv / FFmpeg，不经本仓配方，补丁到不了；制卡在 Linux 上走独立 ffmpeg 进程，同进程只有播放器自己。上游 FFmpeg master 与 libbluray 1.5.0 至今仍有这两处调用。
+
+- **复核（#5564，`2b7ee37dac36`）** 随包风险仍在。`1c8c24d9e5` 已改配方，`tool/ffmpeg-unified/vendored_patch_lag.json` 仍登记四个平台的 FFmpeg 和两个平台的 libbluray 缺补丁。Windows 上实查 `tool/vendored_binaries.json` 指定的 mpv 归档（SHA-256 前缀 `2407c208d6e00dbb`）。`fbdormat-63.dll` 与 `fbdbluray-4.dll` 均从 `fbdxml2-16.dll` 导入 `xmlCleanupParser`，两份文件与本次 Profile 构建产物分别逐字节一致。配方和差异登记的测试均通过，仍需重新打包核验。此次未重放崩溃。

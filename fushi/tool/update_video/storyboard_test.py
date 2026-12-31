@@ -12,6 +12,7 @@ from storyboard import from_film3d, used_segments
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "film3d"))
 import film  # noqa: E402  只用标准库
+from cuts import bounds  # noqa: E402
 
 
 class UsedSegments(unittest.TestCase):
@@ -35,16 +36,19 @@ class Film3d(unittest.TestCase):
         spec["features"][0]["skipOn"] = ["xiaohongshu"]
         spec["features"][1]["vertical"] = {"x": 0.2, "w": 0.5}
         kit = from_film3d(spec)
-        total = len(spec["pages"]) + 1 + len(spec["features"])
+        total = len(spec["pages"]) + len(spec["features"])
         self.assertEqual(len(used_segments(kit, "bilibili")), total)
         used = used_segments(kit, "xiaohongshu")
         self.assertEqual(len(used), total - 2)
-        self.assertNotIn(spec["features"][0]["caption"], [s["caption"] for s in used])
+        self.assertEqual(spec["features"][0]["caption"][0]["text"], kit["segments"][len(spec["pages"])]["caption"])
+        self.assertTrue(all(isinstance(s["caption"], str) for s in used))
+        self.assertNotIn(spec["features"][0]["caption"][0]["text"], [s["caption"] for s in used])
         self.assertEqual(used[0]["caption"], "短")
         self.assertEqual([s["vertical"] for s in used if "vertical" in s], [{"x": 0.2, "w": 0.5}])
         first = kit["segments"][0]
         self.assertEqual((first["type"], first["file"]), ("clip", spec["pages"][0]["src"]))
-        self.assertAlmostEqual(first["to"], spec["pages"][0]["from"] + 7 * 0.48)
+        page = spec["pages"][0]
+        self.assertAlmostEqual(first["to"], min(page["from"] + page["beats"] * spec["bgm"]["beat"], page["to"]))
 
     def test_atlas_key_follows_images(self):
         """同名换图、换图标都要重做封面图集；没变就沿用。"""
@@ -67,6 +71,17 @@ class Film3d(unittest.TestCase):
                 key = changed
             os.utime(files[1], ns=(10**18 + 10**9, 10**18 + 10**9))
             self.assertNotEqual(film.atlas_key(spec, assets), key)
+
+
+class FilmCuts(unittest.TestCase):
+    def test_draft_frames_match_length(self):
+        """草稿隔帧渲：各块帧数加起来必须等于全片的一半，奇数起点也不许多出帧。"""
+        starts, total = [0, 395, 589, 769, 949, 1215, 1387, 1547, 1873], 2253
+        blocks = [b for sec in bounds(starts, total) for b in sec]
+        self.assertEqual(blocks[0][0], 0)
+        self.assertEqual(blocks[-1][1], total)
+        self.assertTrue(all(p[1] == q[0] for p, q in zip(blocks, blocks[1:])))
+        self.assertEqual(sum(len(range(a, z, 2)) for a, z in blocks), len(range(0, total, 2)))
 
 
 if __name__ == "__main__":

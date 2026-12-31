@@ -21,6 +21,7 @@ import 'dart:io';
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_state_read_audit.dart';
@@ -60,6 +61,8 @@ import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/ocr/google_lens_screen_ocr.dart';
 import 'package:fushi/src/ocr/local_screen_ocr.dart';
+import 'package:fushi/src/ocr/system_ocr_error_text.dart'
+    show systemOcrLanguageErrorMessage;
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
@@ -76,8 +79,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart' show ProfileRow, computeWithRoots;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/content_language_picker.dart'
-    show contentLanguageLabelOf;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -261,9 +262,19 @@ Map<String, int> floatingBallNativeColors(
 /// iconImages 里按这个键取，着 `onBallOpen` 色（按钮图标是 `onButtonContainer`）。
 const String kFloatingBallNativeBallCloseKey = 'ball_close';
 
-/// 本平台有没有这个全局按钮的能力。
-bool floatingBallGlobalActionAvailable(FloatingBallGlobalAction action) =>
-    action.availableOn(isAndroid: Platform.isAndroid, isIOS: Platform.isIOS);
+/// 应用内球在 [scope] 场景有没有这颗全局按钮。查词模块开关只管应用外球的「打开
+/// 查词页」，与应用内无关。
+bool floatingBallInAppActionAvailable(
+  FloatingBallGlobalAction action, {
+  required FloatingBallScope scope,
+}) => action.availableIn(
+  scope,
+  isAndroid: Platform.isAndroid,
+  isIOS: Platform.isIOS,
+  isDesktop: isDesktopSystemBallPlatform,
+  lookupModuleEnabled: true,
+  globalLookupSupported: GlobalLookupController.isSupported,
+);
 
 /// 本平台有没有应用外悬浮球。
 bool get floatingBallSystemBallSupported =>
@@ -544,16 +555,16 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         }),
       );
     }
-    listenTo(_registry, _onChanged);
-    listenTo(pendingExternalLookup, _onChanged);
-    listenTo(pendingOpenLookupPage, _onChanged);
-    listenTo(pendingCameraOcr, _onChanged);
-    listenTo(pendingClipboardLookup, _onChanged);
-    listenTo(pendingSync, _onChanged);
-    listenTo(pendingOpenAi, _onChanged);
-    listenTo(pendingProfileSwitch, _onChanged);
-    listenTo(pendingSystemOcrSetup, _onChanged);
-    listenTo(feedbackWindowCaptureActive, _onChanged);
+    listenTo(_registry, _onSceneChanged);
+    listenTo(pendingExternalLookup, _onPendingChanged);
+    listenTo(pendingOpenLookupPage, _onPendingChanged);
+    listenTo(pendingCameraOcr, _onPendingChanged);
+    listenTo(pendingClipboardLookup, _onPendingChanged);
+    listenTo(pendingSync, _onPendingChanged);
+    listenTo(pendingOpenAi, _onPendingChanged);
+    listenTo(pendingProfileSwitch, _onPendingChanged);
+    listenTo(pendingSystemOcrSetup, _onPendingChanged);
+    listenTo(feedbackWindowCaptureActive, _onFeedbackCaptureChanged);
     // 「图标跟随主题色」开关一变，桌面系统球球面要重画。
     listenTo(appLogoFollowsAccent, _onLogoTintChanged);
     if (Platform.isIOS ||
@@ -633,9 +644,42 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     super.dispose();
   }
 
-  void _onChanged() {
+  bool get _hasPendingRequest =>
+      pendingExternalLookup.value != null ||
+      pendingOpenLookupPage.value ||
+      pendingCameraOcr.value ||
+      pendingClipboardLookup.value ||
+      pendingSync.value ||
+      pendingOpenAi.value ||
+      pendingProfileSwitch.value ||
+      pendingSystemOcrSetup.value;
+
+  void _onSceneChanged() {
+    final FloatingBallSceneSnapshot? drawn = _drawnScene;
+    if (drawn != null &&
+        sameFloatingBallSceneSnapshot(drawn, _registry.current)) {
+      return;
+    }
     if (mounted) setState(() {});
   }
+
+  void _onPendingChanged() {
+    // _flush* 在帧后把挂起标记清回 false / null 时不再触发一次多余重建（BUG-5583 / #5589）。
+    if (!mounted || !_hasPendingRequest) return;
+    setState(() {});
+  }
+
+  void _onFeedbackCaptureChanged() {
+    if (!mounted ||
+        feedbackWindowCaptureActive.value == _drawnFeedbackCaptureActive) {
+      return;
+    }
+    setState(() {});
+  }
+
+  /// 上次 build 画的场景快照与反馈截屏隐藏态。
+  FloatingBallSceneSnapshot? _drawnScene;
+  bool? _drawnFeedbackCaptureActive;
 
   void _onLogoTintChanged() {
     if (mounted) _syncSystemBall();
@@ -1108,9 +1152,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     await _desktopScreenOcr(null);
   }
 
-  /// 桌面应用外球的截屏识字：原生截球所在的显示器并盖上冻结层 → 系统 OCR →
-  /// 原生画行框 → 点字（[_onDesktopScreenOcrTap]）用全局查词卡查。按钮只在查词
-  /// 模块开着时下发（结果要用覆盖窗，见 [FloatingBallGlobalAction.availableIn]）。
+  /// 桌面的截屏识字（应用外球 / 应用内球 / 全局快捷键）：原生截球（没有就按光标）
+  /// 所在的显示器并盖上冻结层 → 系统 OCR → 原生画行框 → 点字
+  /// （[_onDesktopScreenOcrTap]）用全局查词卡查。按钮只在有全局查词卡时出现（见
+  /// [FloatingBallGlobalAction.availableIn]）。
   Future<void> _desktopScreenOcr(Rect? anchor) async {
     final DesktopSystemBallActionTarget target = desktopSystemBallActionTarget;
     if (!target.overlayLookupAvailable) {
@@ -1147,16 +1192,17 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     // 反馈 Eemf0HOZhj（macOS 4K 屏截屏识字要一分钟以上才出行框）：分段计时记进
     // 诊断日志，下一份反馈能直接看出时间花在截图 / 传图还是识别上。
     final Stopwatch captureClock = Stopwatch()..start();
-    final DesktopScreenOcrCapture capture =
-        await FloatingBallChannel.startScreenOcrCapture(
-          anchor: anchor,
-          labels: <String, String>{
-            'recognizing': t.floating_ball_ocr_recognizing,
-            'hint': t.floating_ball_ocr_pick_hint,
-            'close': t.floating_ball_ocr_close,
-          },
-          colors: colors,
-        );
+    final DesktopScreenOcrCapture capture = await _withInAppBallHidden(
+      () => FloatingBallChannel.startScreenOcrCapture(
+        anchor: anchor,
+        labels: <String, String>{
+          'recognizing': t.floating_ball_ocr_recognizing,
+          'hint': t.floating_ball_ocr_pick_hint,
+          'close': t.floating_ball_ocr_close,
+        },
+        colors: colors,
+      ),
+    );
     // 原生取帧路径的诊断（HDR 显示器走 scRGB 取帧 / 为什么回落 GDI，BUG-3480）。
     final String? captureDiagnostic = capture.diagnostic;
     if (captureDiagnostic != null) {
@@ -1212,15 +1258,14 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       );
       if (result.isEmpty) message = t.floating_ball_ocr_empty;
     } on SystemOcrUnavailableException catch (error) {
-      message = switch (error.reason) {
-        kSystemOcrLanguageUnavailableReason =>
-          t.floating_ball_ocr_language_pack_missing(
-            language: contentLanguageLabelOf(language),
-          ),
-        // 本机 OCR 模型还没下载（设置里下载）。
-        kSystemOcrModelUnavailableReason => t.floating_ball_ocr_model_missing,
-        _ => t.floating_ball_ocr_failed,
-      };
+      message =
+          systemOcrLanguageErrorMessage(error.reason, language) ??
+          switch (error.reason) {
+            // 本机 OCR 模型还没下载（设置里下载）。
+            kSystemOcrModelUnavailableReason =>
+              t.floating_ball_ocr_model_missing,
+            _ => t.floating_ball_ocr_failed,
+          };
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       message = t.floating_ball_ocr_failed;
@@ -1359,9 +1404,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     } on SystemOcrUnavailableException catch (error) {
       if (fallback) return const <String, Object?>{'unavailable': true};
       return <String, Object?>{
-        'message': error.reason == kSystemOcrModelUnavailableReason
-            ? t.floating_ball_ocr_model_missing
-            : t.floating_ball_ocr_failed,
+        'message':
+            systemOcrLanguageErrorMessage(error.reason, _ocrLanguage) ??
+            switch (error.reason) {
+              kSystemOcrModelUnavailableReason =>
+                t.floating_ball_ocr_model_missing,
+              _ => t.floating_ball_ocr_failed,
+            },
       };
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
@@ -1882,21 +1931,34 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       }
       return;
     }
+    if (isDesktopSystemBallPlatform) {
+      // 点球时光标就在球上：不带锚点，原生按光标取所在的显示器。
+      await _desktopScreenOcr(null);
+      return;
+    }
     if (Platform.isIOS) await _screenOcrInApp();
+  }
+
+  /// 藏掉应用内球（连同展开的按钮列），等它从画面上消失后再跑 [capture]，完了放回。
+  /// 截的是屏幕 / 窗口本身，球不藏就会被拍进去，还挡着它底下的字。主窗最小化 / 隐藏
+  /// 时引擎不出帧，球本来也不在屏幕上：不等。
+  Future<T> _withInAppBallHidden<T>(Future<T> Function() capture) async {
+    if (!mounted || !SchedulerBinding.instance.framesEnabled) return capture();
+    setState(() => _capturing = true);
+    try {
+      SchedulerBinding.instance.scheduleFrame();
+      await SchedulerBinding.instance.endOfFrame;
+      return await capture();
+    } finally {
+      if (mounted) setState(() => _capturing = false);
+    }
   }
 
   /// iOS：截自己的窗口 → Vision → 选取页。
   Future<void> _screenOcrInApp() async {
-    setState(() => _capturing = true);
-    // 等球从画面上消失再截。
-    WidgetsBinding.instance.scheduleFrame();
-    await WidgetsBinding.instance.endOfFrame;
-    final Uint8List? bytes;
-    try {
-      bytes = await FloatingBallChannel.captureScreen();
-    } finally {
-      if (mounted) setState(() => _capturing = false);
-    }
+    final Uint8List? bytes = await _withInAppBallHidden(
+      FloatingBallChannel.captureScreen,
+    );
     if (bytes == null) {
       _toast(t.floating_ball_ocr_failed);
       return;
@@ -1948,9 +2010,15 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         language: _ocrLanguage,
       );
     } on SystemOcrUnavailableException catch (error) {
+      final String? languageMessage = systemOcrLanguageErrorMessage(
+        error.reason,
+        _ocrLanguage,
+      );
       if (error.reason == kSystemOcrModelUnavailableReason) {
         // 不只提示「没就绪」：直接带用户去把模型配好（BUG-2906）。
         pendingSystemOcrSetup.value = true;
+      } else if (languageMessage != null) {
+        _toast(languageMessage);
       } else {
         await _offerVisualSearch(t.floating_ball_ocr_failed, bytes);
       }
@@ -2085,7 +2153,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         FloatingBallGlobalAction.fromStorage(id);
     if (global == null) return scene.actions[id];
     if (global == FloatingBallGlobalAction.ai && !_aiModuleEnabled) return null;
-    return floatingBallGlobalActionAvailable(global)
+    return floatingBallInAppActionAvailable(global, scope: scene.scope)
         ? _globalAction(global)
         : null;
   }
@@ -2127,6 +2195,8 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     _flushSystemOcrSetup();
 
     final FloatingBallSceneSnapshot scene = _registry.current;
+    _drawnScene = scene;
+    _drawnFeedbackCaptureActive = feedbackWindowCaptureActive.value;
     // 页面把必需入口托付给了球（阅读器关掉顶栏和底栏）：球必须在，本页不能被
     // 「关闭」——哪怕是之前在这页的弹层上点的关闭（那时场景不是当前，关闭键还在）。
     final bool pinned = scene.pinnedIds.isNotEmpty;

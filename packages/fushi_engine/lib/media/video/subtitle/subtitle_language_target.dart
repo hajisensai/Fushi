@@ -14,8 +14,12 @@
 /// 语言未知时一律返回 null，**不猜**——尤其不许兜底成日语（本 app 没有全局学习语言）。
 library;
 
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
-    show normalizeSubtitleLanguageCode, trackPreferenceLanguageCode;
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
+    show
+        normalizeSubtitleLanguageCode,
+        subtitleLabelLanguageCodes,
+        subtitleLabelTokens,
+        trackPreferenceLanguageCode;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource;
 import 'package:fushi_engine/models/content_language.dart';
@@ -138,18 +142,13 @@ String? subtitleTokenLanguageCode(String? token) {
   return chineseScriptOfLanguageTag(token) != null ? 'zh' : null;
 }
 
-Iterable<String> _labelWords(String label) => label
-    .toLowerCase()
-    .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
-    .where((String w) => w.isNotEmpty);
-
 /// 轨标题 / 标签里表明的中文书写系统（`繁體中文` / `Simplified Chinese` / `CHT` /
 /// `中文 (Taiwan)`）。两种都出现（`简繁双语`）或都没有时返回 null。
 ChineseScript? chineseScriptOfLabel(String? label) {
   final String text = label ?? '';
   if (text.trim().isEmpty) return null;
   final Set<ChineseScript> seen = <ChineseScript>{};
-  for (final String word in _labelWords(text)) {
+  for (final String word in subtitleLabelTokens(text)) {
     final ChineseScript? script = chineseScriptOfLanguageTag(word);
     if (script != null) seen.add(script);
   }
@@ -163,14 +162,18 @@ ChineseScript? chineseScriptOfLabel(String? label) {
   return seen.length == 1 ? seen.single : null;
 }
 
-String? _labelLanguageCode(String? label) {
+/// 轨标题 / 标签里表明的全部语言：[subtitleLabelLanguageCodes] 再加只表明繁 / 简的
+/// 写法（`big5` / `繁體` …，它们一定是中文）。按出现先后，认不出是空集。
+Set<String> _labelLanguageCodes(String? label) {
   final String text = label ?? '';
-  for (final String word in _labelWords(text)) {
-    final String? code = subtitleTokenLanguageCode(word);
-    if (code != null) return code;
-  }
-  if (chineseScriptOfLabel(text) != null || text.contains('中文')) return 'zh';
-  return null;
+  return <String>{
+    ...subtitleLabelLanguageCodes(
+      text,
+      extraTokenCode: (String word) =>
+          chineseScriptOfLanguageTag(word) != null ? 'zh' : null,
+    ),
+    if (chineseScriptOfLabel(text) != null) 'zh',
+  };
 }
 
 /// 一条候选字幕相对目标语言的匹配档次，按枚举顺序从好到差。
@@ -184,14 +187,19 @@ enum SubtitleTargetMatch {
   /// 中文，书写系统与目标相反。
   otherScript,
 
-  /// 不是目标语言（或认不出语言）。
+  /// 主语言是别的，但标题里也写着目标语言：双语字幕（轨标「中文」、标题「简日双语」
+  /// 之于日语片）。排在只写目标语言的轨后面，但仍算命中。
+  mentioned,
+
+  /// 不是目标语言（或认不出语言，两者用 [isSubtitleLanguageUnknown] 区分）。
   none,
 }
 
 /// [target] 下一条候选的匹配档次。
 ///
 /// [languageTag] 是候选声明的语言（外挂的文件名语言标记、内封轨的语言 tag），
-/// [label] 是附带的可读标签（内封轨标题）；语言先看 [languageTag]，没有才看 [label]。
+/// [label] 是附带的可读标签（内封轨标题）。**任一处**含目标语言都算命中；主语言先看
+/// [languageTag]，没有才取 [label] 里最先写的那种。
 /// [contentScript] 是读正文判出的繁 / 简（只在标记没表明时作数）。
 SubtitleTargetMatch matchSubtitleTarget(
   SubtitleLanguageTarget target, {
@@ -199,9 +207,14 @@ SubtitleTargetMatch matchSubtitleTarget(
   String? label,
   ChineseScript? contentScript,
 }) {
+  final Set<String> labelCodes = _labelLanguageCodes(label);
   final String? code =
-      subtitleTokenLanguageCode(languageTag) ?? _labelLanguageCode(label);
-  if (code == null || code != target.code) return SubtitleTargetMatch.none;
+      subtitleTokenLanguageCode(languageTag) ?? labelCodes.firstOrNull;
+  if (code != target.code) {
+    return labelCodes.contains(target.code)
+        ? SubtitleTargetMatch.mentioned
+        : SubtitleTargetMatch.none;
+  }
   final ChineseScript? want = target.script;
   if (want == null || code != 'zh') return SubtitleTargetMatch.exact;
   final ChineseScript? script =
@@ -250,9 +263,53 @@ SubtitleLanguageTarget? resolveSubtitleLanguageTarget({
   return stated;
 }
 
-/// 从 [sources] 里挑最符合 [target] 的一条（[matchSubtitleTarget] 档次最好、同档取
-/// 原序第一条）；[accept] 过滤不可用的源。[target] 为 null 或没有任何一条是目标语言
-/// 时返回 null（调用方保持原有兜底）。
+/// 这条轨的主语言码（认不出返回 null）：内封字幕自动挑轨判别「是不是多语种混杂」用。
+String? subtitleSourceLanguageCode(SubtitleSource source) =>
+    subtitleTokenLanguageCode(source.language) ??
+    _labelLanguageCodes(source.label).firstOrNull;
+
+/// 等于「没写语言」的语言标记：ISO 639-2 的未确定 / 未编码 / 多语 / 无语言内容，以及
+/// 媒体服务器给的占位词。
+const Set<String> _undeclaredLanguageTags = <String>{
+  '', 'und', 'mis', 'mul', 'zxx', 'unk', 'unknown', 'undetermined', 'none', //
+};
+
+/// 这条轨的语言**认不出**：语言标记没写（或等于没写）、标题里也看不出。
+///
+/// 与「明确是别的语言」是两回事：没标语言的很可能就是本片语言（老字幕组 MKV 常见），
+/// 外挂字幕早就把它当可用（`rankSidecarSubtitles` 第 2 档）；写了语言码的
+/// （哪怕本表不认识）则是明确的别的语言。
+bool isSubtitleLanguageUnknown(SubtitleSource source) {
+  final String tag = (source.language ?? '').trim().toLowerCase();
+  if (!_undeclaredLanguageTags.contains(tag.split(RegExp('[-_]')).first)) {
+    return false;
+  }
+  return _labelLanguageCodes(source.label).isEmpty;
+}
+
+final RegExp _forcedOrSignsWordPattern = RegExp(
+  r'\b(forced|signs|songs)\b',
+  caseSensitive: false,
+);
+
+final RegExp _fullDialogueWordPattern = RegExp(
+  r'\b(full|dialogue)\b',
+  caseSensitive: false,
+);
+
+/// 这条内封字幕轨是不是强制字幕 / 看板歌词轨（而非完整对白轨）。同语言有多条轨时
+/// 优先选完整对白轨。
+bool isForcedOrSignsSubtitleSource(SubtitleSource source) {
+  if (source.isForced) return true;
+  final String label = source.label;
+  if (_fullDialogueWordPattern.hasMatch(label)) return false;
+  if (_forcedOrSignsWordPattern.hasMatch(label)) return true;
+  return label.contains('屏幕字') || label.contains('看板');
+}
+
+/// 从 [sources] 里挑最符合 [target] 的一条（[matchSubtitleTarget] 档次最好；同档内
+/// 非强制 / 非看板轨优先，再取原序第一条）；[accept] 过滤不可用的源。[target] 为
+/// null 或没有任何一条是目标语言时返回 null。
 SubtitleSource? pickSubtitleSourceForTarget(
   Iterable<SubtitleSource> sources,
   SubtitleLanguageTarget? target, {
@@ -261,6 +318,7 @@ SubtitleSource? pickSubtitleSourceForTarget(
   if (target == null) return null;
   SubtitleSource? best;
   SubtitleTargetMatch bestMatch = SubtitleTargetMatch.none;
+  bool bestForced = true;
   for (final SubtitleSource s in sources) {
     if (accept != null && !accept(s)) continue;
     final SubtitleTargetMatch match = matchSubtitleTarget(
@@ -268,10 +326,16 @@ SubtitleSource? pickSubtitleSourceForTarget(
       languageTag: s.language,
       label: s.label,
     );
-    if (match.index < bestMatch.index) {
+    if (match == SubtitleTargetMatch.none) continue;
+    final bool forced = isForcedOrSignsSubtitleSource(s);
+    final bool better =
+        match.index < bestMatch.index ||
+        (match == bestMatch && bestForced && !forced);
+    if (better) {
       best = s;
       bestMatch = match;
-      if (match == SubtitleTargetMatch.exact) break;
+      bestForced = forced;
+      if (match == SubtitleTargetMatch.exact && !forced) break;
     }
   }
   return best;

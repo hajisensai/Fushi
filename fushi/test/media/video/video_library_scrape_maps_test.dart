@@ -59,6 +59,7 @@ void main() {
               seasonId: seasonId,
               bookUid: Value<String?>(uid),
               episodeNumber: number,
+              title: Value<String?>('$uid 第 $number 集'),
               runtimeMinutes: Value<int?>(minutes),
               updatedAt: 1,
             ),
@@ -142,6 +143,7 @@ void main() {
         .videoScrapePresentationJournalCursor();
     VideoLibraryScrapeMaps maps = await VideoLibraryScrapeMaps.load(db);
     expect(maps.fileEpisodesByBook.keys, <String>['a1']);
+    expect(maps.fileEpisodesByBook['a1']!.single.title, 'a1 第 1 集');
 
     // 1. 新作品整套落库（批次里最常见的一步）。
     final int workB = await collectionWork(cidB);
@@ -333,6 +335,7 @@ Map<String, Object?> _normalize(VideoLibraryScrapeMaps maps) =>
                 ep.seasonNumber,
                 ep.episodeNumber,
                 ep.runtimeMinutes,
+                ep.title,
                 ep.stills,
               ],
           ],

@@ -6,7 +6,7 @@
 /// - 写：发起 / 取消标注（进程级 `MangaAnnotateTasks`，复核页同一张表）、改某句、改某
 ///   角色、单句换种子重生成（并保留）、按角色批量重生成（排进制作队列）、按句换上本地
 ///   音频（可只预检）、发起 / 取消整卷生成（全应用唯一的制作队列）、导入外部做好的成品
-///   清单（`manifest.json`，与漫画卡「导入漫画有声」同一套校验与登记）。批量两项的本体
+///   清单（`manifest.json`，与漫画卡「导入有声漫画」同一套校验与登记）。批量两项的本体
 ///   与撤销在 `ctl_tts_batch.dart`；有声漫画导出包的导出 / 导入在
 ///   `ctl_tts_package_routes.dart`。
 ///
@@ -113,6 +113,22 @@ List<CtlRoute> buildTtsCtlRoutesFor(TtsCtlDeps deps) {
     ),
     ...buildTtsPackageCtlRoutes(deps),
   ];
+}
+
+/// 标注这一卷至少要发几次请求：每页一次（点名的页，或还没标过的页）。
+Future<int?> estimateMangaAnnotateRequests(
+  TtsCtlDeps deps,
+  CtlCall call,
+) async {
+  final Object? raw = call.body['pages'];
+  if (raw is List && raw.isNotEmpty) return raw.length;
+  final MangaAudioVolume volume = await loadTtsMangaVolume(
+    deps,
+    await ttsMangaBookKey(deps, call.params['key'] ?? ''),
+  );
+  final int left =
+      volume.payload.images.length - volume.script.annotatedPages.length;
+  return left > 0 ? left : volume.payload.images.length;
 }
 
 class _TtsHandlers {

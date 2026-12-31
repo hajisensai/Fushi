@@ -278,8 +278,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         if (track.sourceId.present) ?track.sourceId.value,
     }) {
       final MediaSourceRow? source = await getMediaSourceById(id);
-      if (source != null && source.isMusicLocked)
+      if (source != null && source.isMusicLocked) {
         await _lockSourceAlbums(source);
+      }
     }
     return remap.tracks;
   });
@@ -1333,6 +1334,77 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         ),
       );
 
+  /// 一批曲目累计的收听（详情页「收听记录」）：总时长、播放次数、听完次数、最近一次开始的
+  /// 时刻。没真放出声的事件（刚点开就切走，`listened_ms` = 0）不算一次播放。
+  Future<({int listenedMs, int plays, int completed, int? lastStartedAt})>
+  musicListeningTotals(Iterable<String> trackUids) async {
+    final Expression<int> listened = musicPlayEvents.listenedMs.sum();
+    final Expression<int> plays = musicPlayEvents.id.count();
+    final Expression<int> completed = musicPlayEvents.id.count(
+      filter: musicPlayEvents.completed,
+    );
+    final Expression<int> last = musicPlayEvents.startedAt.max();
+    final TypedResult row =
+        await (selectOnly(musicPlayEvents)
+              ..addColumns(<Expression<Object>>[
+                listened,
+                plays,
+                completed,
+                last,
+              ])
+              ..where(
+                musicPlayEvents.trackUid.isInKeys(trackUids) &
+                    musicPlayEvents.listenedMs.isBiggerThanValue(0),
+              ))
+            .getSingle();
+    return (
+      listenedMs: row.read(listened) ?? 0,
+      plays: row.read(plays) ?? 0,
+      completed: row.read(completed) ?? 0,
+      lastStartedAt: row.read(last),
+    );
+  }
+
+  /// [sinceMs] 起这批曲目每次播放的开始时刻与收听时长（按统计日分桶由调用方做，日界在
+  /// 统计历法里）。
+  Future<List<({int startedAt, int listenedMs})>> listMusicListeningSince(
+    Iterable<String> trackUids, {
+    required int sinceMs,
+  }) async => <({int startedAt, int listenedMs})>[
+    for (final TypedResult r
+        in await (selectOnly(musicPlayEvents)
+              ..addColumns(<Expression<Object>>[
+                musicPlayEvents.startedAt,
+                musicPlayEvents.listenedMs,
+              ])
+              ..where(
+                musicPlayEvents.trackUid.isInKeys(trackUids) &
+                    musicPlayEvents.startedAt.isBiggerOrEqualValue(sinceMs) &
+                    musicPlayEvents.listenedMs.isBiggerThanValue(0),
+              ))
+            .get())
+      (
+        startedAt: r.read(musicPlayEvents.startedAt)!,
+        listenedMs: r.read(musicPlayEvents.listenedMs)!,
+      ),
+  ];
+
+  /// [trackUids] 里已经有歌词的曲目；[noneFormat] 是「查过、没有」的负缓存行，不算。
+  Future<Set<String>> musicTracksWithLyrics(
+    Iterable<String> trackUids, {
+    required String noneFormat,
+  }) async => <String>{
+    for (final TypedResult r
+        in await (selectOnly(musicLyrics, distinct: true)
+              ..addColumns(<Expression<Object>>[musicLyrics.trackUid])
+              ..where(
+                musicLyrics.trackUid.isInKeys(trackUids) &
+                    musicLyrics.format.equals(noneFormat).not(),
+              ))
+            .get())
+      r.read(musicLyrics.trackUid)!,
+  };
+
   /// 一首曲目的断点（v146）；没有为 null。
   Future<MusicResumePointRow?> getMusicResumePoint(String trackUid) =>
       (select(musicResumePoints)
@@ -1800,6 +1872,94 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       await _touchMusicPlaylist(playlistUid, at);
     });
   }
+
+  /// 一张歌单此刻的用户内容（名字、软删时刻、按位置排的条目），**含软删墓碑**；没有这一行为
+  /// null。撤销凭据用它记前态与核对现状。
+  Future<MusicPlaylistContent?> getMusicPlaylistContent(
+    String playlistUid,
+  ) async {
+    final MusicPlaylistRow? row =
+        await (select(musicPlaylists)..where(
+              ($MusicPlaylistsTable t) => t.playlistUid.equals(playlistUid),
+            ))
+            .getSingleOrNull();
+    if (row == null) return null;
+    return MusicPlaylistContent(
+      name: row.name,
+      deletedAt: row.deletedAt,
+      entries: await listMusicPlaylistEntries(playlistUid),
+    );
+  }
+
+  /// 按撤销凭据把一张歌单放回去：现状经 [unchanged] 核对（与写入同一事务）仍是那次操作写下的
+  /// 样子才写，否则什么都不动、回 false。只写给了的部分：[name] 改名、[undelete] 去掉软删
+  /// 墓碑、[entries] 整组换回条目（按给的先后，原 id 没被别的条目占用就沿用）。
+  ///
+  /// `updated_at` 恒推进到比现有的戳大：备份合并按它 LWW，去掉墓碑时要是与墓碑同刻（或本机
+  /// 时钟落后），别的设备上的墓碑就会在下次合并时把歌单再删一遍。
+  Future<bool> restoreMusicPlaylistContent(
+    String playlistUid, {
+    required bool Function(MusicPlaylistContent current) unchanged,
+    required int at,
+    String? name,
+    bool undelete = false,
+    List<MusicPlaylistEntryRow>? entries,
+  }) => transaction(() async {
+    final MusicPlaylistContent? current = await getMusicPlaylistContent(
+      playlistUid,
+    );
+    if (current == null || !unchanged(current)) return false;
+    final MusicPlaylistRow row =
+        await (select(musicPlaylists)..where(
+              ($MusicPlaylistsTable t) => t.playlistUid.equals(playlistUid),
+            ))
+            .getSingle();
+    if (entries != null) {
+      await (delete(musicPlaylistEntries)..where(
+            ($MusicPlaylistEntriesTable t) => t.playlistUid.equals(playlistUid),
+          ))
+          .go();
+      final Set<int> taken = <int>{
+        for (final MusicPlaylistEntryRow r
+            in await (select(musicPlaylistEntries)..where(
+                  ($MusicPlaylistEntriesTable t) => t.id.isInKeys(<int>[
+                    for (final MusicPlaylistEntryRow e in entries) e.id,
+                  ]),
+                ))
+                .get())
+          r.id,
+      };
+      int position = 0;
+      for (final MusicPlaylistEntryRow e in entries) {
+        await into(musicPlaylistEntries).insert(
+          MusicPlaylistEntriesCompanion(
+            id: taken.contains(e.id)
+                ? const Value<int>.absent()
+                : Value<int>(e.id),
+            playlistUid: Value<String>(playlistUid),
+            trackUid: Value<String>(e.trackUid),
+            position: Value<int>(position++),
+            addedAt: Value<int>(e.addedAt),
+          ),
+        );
+      }
+    }
+    await (update(
+          musicPlaylists,
+        )..where(($MusicPlaylistsTable t) => t.playlistUid.equals(playlistUid)))
+        .write(
+          MusicPlaylistsCompanion(
+            name: name == null
+                ? const Value<String>.absent()
+                : Value<String>(name),
+            deletedAt: undelete
+                ? const Value<int?>(null)
+                : const Value<int?>.absent(),
+            updatedAt: Value<int>(at > row.updatedAt ? at : row.updatedAt + 1),
+          ),
+        );
+    return true;
+  });
 
   /// 把 [ordered] 的位置写成 0..n-1（已经对的不写）。
   Future<void> _renumberMusicPlaylistEntries(
@@ -2411,6 +2571,23 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     }
     return out;
   }
+}
+
+/// 一张歌单的用户内容（[_FushiDbMusic.getMusicPlaylistContent]）。
+class MusicPlaylistContent {
+  const MusicPlaylistContent({
+    required this.name,
+    required this.deletedAt,
+    required this.entries,
+  });
+
+  final String name;
+
+  /// 软删时刻；没删为 null。
+  final int? deletedAt;
+
+  /// 按位置排。
+  final List<MusicPlaylistEntryRow> entries;
 }
 
 /// 写播放事件时随行落库的播放项快照与播放来源（v139）。来源 [sourceKind] 为 null 时

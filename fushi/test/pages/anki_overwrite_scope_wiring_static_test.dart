@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-614 静态守卫：把「覆写范围（latest/all）」两点改动的关键接线锁住，防止
 /// 静默回退。覆盖：
@@ -15,7 +18,7 @@ void main() {
   test('point1: tags input lives in the default-tags section, not the '
       'allow-duplicates group', () {
     // 2026-10-31 起分组由 schema 组装（settings_schema_card_creation.dart 的
-    // _rowsSection），页面只按 AnkiSectionRow 渲染单行。
+    // SettingsSection），页面只按 AnkiSectionRow 渲染单行。
     final src = read('lib/src/pages/implementations/anki_settings_page.dart');
     expect(
       src.contains('title: t.anki_allow_duplicates,'),
@@ -30,31 +33,32 @@ void main() {
       isTrue,
       reason: 'the tags row must render the tags input',
     );
-    final schema = read('lib/src/settings/settings_schema_card_creation.dart');
-    String sectionBlock(String id) {
-      final int start = schema.indexOf("id: '$id',");
-      expect(start, greaterThanOrEqualTo(0), reason: 'section $id missing');
-      final int end = schema.indexOf('_rowsSection(', start);
-      return schema.substring(start, end < 0 ? schema.length : end);
-    }
-
-    final String tagsSection = sectionBlock('card_creation.tags');
-    expect(tagsSection, contains('title: t.anki_tag_default_section,'));
-    expect(
-      tagsSection,
-      contains('AnkiSectionRow.tags,'),
-      reason: 'tags input must be inside the default-tags section',
+    final DartSource schema = DartSource.file(
+      'lib/src/settings/settings_schema_card_creation.dart',
     );
-    final String contentSection = sectionBlock('card_creation.content');
-    expect(contentSection, contains('AnkiSectionRow.allowDuplicates,'));
+    Map<String, Expression> section(String id) =>
+        schema.namedArgumentsOfCallWith(schema.unit, 'id', "'$id'");
+
+    final Map<String, Expression> tags = section('card_creation.tags');
+    expect(tags['title']!.toSource(), 't.anki_tag_default_section');
+    final Expression tagItems = tags['items']!;
+    final Expression contentItems = section('card_creation.content')['items']!;
+    expect(countExpressions(tagItems, 'AnkiSectionRow.tags'), greaterThan(0));
     expect(
-      contentSection,
-      isNot(contains('AnkiSectionRow.tags,')),
-      reason: 'tags input must not sit in the allow-duplicates group',
+      countExpressions(contentItems, 'AnkiSectionRow.allowDuplicates'),
+      greaterThan(0),
+    );
+    expect(
+      countExpressions(contentItems, 'AnkiSectionRow.tags'),
+      0,
+      reason: '标签输入不能放在允许重复组',
     );
     // 反馈 MhQHXQI-sB：制卡位置写进 MiscInfo（卡片内容），不再是标签。
-    expect(contentSection, contains('AnkiSectionRow.tagCharPosition,'));
-    expect(tagsSection, isNot(contains('AnkiSectionRow.tagCharPosition,')));
+    expect(
+      countExpressions(contentItems, 'AnkiSectionRow.tagCharPosition'),
+      greaterThan(0),
+    );
+    expect(countExpressions(tagItems, 'AnkiSectionRow.tagCharPosition'), 0);
   });
 
   test(
@@ -96,7 +100,7 @@ void main() {
     );
     expect(js, contains(': { expression, reading };'));
     final int duplicateBridgeIdx = js.indexOf(
-      "'duplicateCheck', dupArgs",
+      'checkMinedCard(dupArgs)',
       scheduledCheckIdx,
     );
     expect(

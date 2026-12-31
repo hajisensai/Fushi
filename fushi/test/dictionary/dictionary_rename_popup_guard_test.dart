@@ -26,12 +26,12 @@ String _readPopupJs() {
 
 /// 取 [source] 中 [needle] 所在那一行（已掩码的源码上定位）。
 String _lineContaining(String source, String needle) {
-  final int at = source.indexOf(needle);
-  expect(at, isNot(-1), reason: '锚点消失了，需要重新确认渲染点：$needle');
-  final int start = source.lastIndexOf('\n', at) + 1;
-  int end = source.indexOf('\n', at);
-  if (end < 0) end = source.length;
-  return source.substring(start, end);
+  return source
+      .split('\n')
+      .firstWhere(
+        (String line) => line.contains(needle),
+        orElse: () => fail('锚点消失了，需要重新确认渲染点：$needle'),
+      );
 }
 
 void main() {
@@ -201,9 +201,9 @@ void main() {
       // memo，表现就是「改了没反应」——与 languageFingerprint 当年同一个坑。
       expect(
         RegExp(
-              r'memoKey\s*=\s*<Object>\[[^\]]*\bdictionaryDisplayNames,',
+              r'contentKey\s*=\s*<Object>\[[^\]]*\bdictionaryDisplayNames,',
             ).hasMatch(dart) &&
-            dart.contains('listEquals(cached.key, memoKey)'),
+            dart.contains('listEquals(cached.contentKey, contentKey)'),
         isTrue,
         reason: '映射表必须进 memo 判定，否则改名不生效',
       );

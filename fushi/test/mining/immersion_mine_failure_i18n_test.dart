@@ -15,6 +15,12 @@ import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
 class _NoRepo implements BaseAnkiRepository {
   @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

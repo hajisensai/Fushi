@@ -17,25 +17,12 @@ void main() {
   test(
     'image lightbox closes on any tap (no stopPropagation on the image)',
     () {
-      // Mask JS comments at read time so neither the function-body window nor
-      // the assertions below can be fooled by a comment. maskJsComments keeps
-      // string / template / regex literal *content* intact and is
-      // length-preserving, so the indexOf/substring offsets below still line up
-      // with the real file.
-      final String source = maskJsComments(
-        File('assets/popup/popup.js').readAsStringSync(),
+      final String js = File('assets/popup/popup.js').readAsStringSync();
+      final String body = methodBody(
+        js,
+        'function openImageLightbox(',
+        lexicon: SourceLexicon.js,
       );
-
-      final int openIdx = source.indexOf('function openImageLightbox(');
-      expect(
-        openIdx,
-        greaterThanOrEqualTo(0),
-        reason: 'openImageLightbox not found in popup.js',
-      );
-      final int endIdx = source.indexOf('\n}', openIdx);
-      expect(endIdx, greaterThan(openIdx));
-      final String body = source.substring(openIdx, endIdx);
-
       // The overlay (whole lightbox) must close on click.
       expect(
         body,
@@ -44,7 +31,9 @@ void main() {
       );
       expect(
         body,
-        contains('closeImageLightbox()'),
+        contains(
+          "overlay.addEventListener('click', () => closeImageLightbox());",
+        ),
         reason: 'lightbox tap must call closeImageLightbox',
       );
 

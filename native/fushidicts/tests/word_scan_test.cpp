@@ -82,6 +82,51 @@ int main() {
   expect_eq("soft-hyphen-word-internal", scan_candidates(shy_word + " it", 16),
             {shy_word + " it", shy_word});
 
+  // 天城文（印地语）：辅音 + matra（Mc/Mn）/ halant / nukta / anusvara / chandrabindu
+  // 同属词内字母，不在词中切；। (U+0964) / ॥ (U+0965) / ॰ (U+0970) 排除在外，是合法切点。
+  const std::string hi_phrase = "किताबें पढ़ता";
+  expect_eq("hi-phrase", scan_candidates(hi_phrase, 32), {hi_phrase, "किताबें"});
+  expect_eq("hi-single-word-conjunct", scan_candidates("हिन्दी", 32), {"हिन्दी"});
+  expect_eq("hi-conjunct-verb-multiword", scan_candidates("शुरू कर रहा है", 32),
+            {"शुरू कर रहा है", "शुरू कर रहा", "शुरू कर", "शुरू"});
+  // ZWJ / ZWNJ 属于词内字符（is_word_internal），不在合字控制符处切断单词。
+  const std::string hi_zwj = "क\xE0\xA5\x8D\xE2\x80\x8Dष";        // क्‍ष (ZWJ)
+  const std::string hi_zwnj = "श्रीमान\xE0\xA5\x8D\xE2\x80\x8C";  // श्रीमान्‌ (ZWNJ)
+  expect_eq("hi-zwj-word-internal", scan_candidates(hi_zwj + " है", 32), {hi_zwj + " है", hi_zwj});
+  expect_eq("hi-zwnj-word-internal", scan_candidates(hi_zwnj + " जी", 32),
+            {hi_zwnj + " जी", hi_zwnj});
+  // 其他文字的 ZWNJ / ZWJ 不是词内字符：波斯语半空格后面是词缀，词典只收词干时必须能在那里
+  // 切出词干（کتاب‌ها -> کتاب）；字母之间照旧不切。
+  const std::string fa_stem = "\xDA\xA9\xD8\xAA\xD8\xA7\xD8\xA8";  // کتاب
+  const std::string zwnj = "\xE2\x80\x8C";
+  const std::string zwj = "\xE2\x80\x8D";
+  const std::string fa_word = fa_stem + zwnj + "\xD9\x87\xD8\xA7";  // کتاب‌ها
+  expect_eq("fa-zwnj-keeps-stem", scan_candidates(fa_word, 32), {fa_word, fa_stem + zwnj, fa_stem});
+  expect_eq("fa-zwj-keeps-stem", scan_candidates(fa_stem + zwj + "\xD9\x87", 32),
+            {fa_stem + zwj + "\xD9\x87", fa_stem + zwj, fa_stem});
+  expect_eq("latin-zwnj-keeps-stem", scan_candidates("auf" + zwnj + "lage", 32),
+            {"auf" + zwnj + "lage", "auf" + zwnj, "auf"});
+  // 只看紧邻的字母：同一段里有天城文，不影响波斯语那个 ZWNJ。
+  expect_eq("fa-zwnj-with-hindi-nearby", scan_candidates(fa_word + " है", 32),
+            {fa_word + " है", fa_word, fa_stem + zwnj, fa_stem});
+  // 窗口正好截在连接符上 / 连接符在串首尾：不越界，仍按紧邻字母判断。
+  expect_eq("hi-zwj-window-cut", scan_candidates(hi_zwj, 3), {});
+  expect_eq("joiner-only", scan_candidates(zwnj, 16), {zwnj});
+
+  // 天城文标点 । / ॥ / ॰ 不是字母，切点合法（单词 + 标点 与 纯单词 均合法）。
+  expect_eq("hi-danda-boundary", scan_candidates("किताबें।", 32), {"किताबें।", "किताबें"});
+  expect_eq("hi-double-danda-boundary", scan_candidates("शांति॥", 32), {"शांति॥", "शांति"});
+  expect_eq("hi-abbrev-sign-boundary", scan_candidates("डॉ॰", 32), {"डॉ॰", "डॉ"});
+  if (is_space_delimited_letter(0x0964) || is_space_delimited_letter(0x0965) ||
+      is_space_delimited_letter(0x0970) || is_space_delimited_letter(0x0966)) {
+    std::fprintf(stderr, "FAIL hi-punct-digit-excluded: danda/abbrev/digit must not be letters\n");
+    ++g_fail;
+  }
+  if (is_space_delimited_letter(0x200C) || is_space_delimited_letter(0x200D)) {
+    std::fprintf(stderr, "FAIL joiners-not-letters: ZWJ/ZWNJ belong only in is_word_internal\n");
+    ++g_fail;
+  }
+
   // 空串与全空白：无候选。
   expect_eq("empty", scan_candidates("", 16), {});
   expect_eq("spaces-only", scan_candidates("   ", 16), {});

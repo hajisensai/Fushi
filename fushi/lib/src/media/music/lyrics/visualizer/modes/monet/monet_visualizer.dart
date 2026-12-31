@@ -301,6 +301,12 @@ class _MonetStageState extends State<_MonetStage>
     final double aAudio = intro(0.8, 1.2);
     final double aPortrait = intro(0.25, 1.6, _mountStart);
 
+    TextStyle trackStyle(FontWeight fallback) => v.subtitle.applyFont(
+      v.hostFont.style.copyWith(fontWeight: v.fontWeightOr(fallback)),
+      v.theme,
+      v.hostFont,
+    );
+
     final Widget header = ConstrainedBox(
       constraints: BoxConstraints(maxWidth: headerMaxW),
       child: Column(
@@ -428,16 +434,12 @@ class _MonetStageState extends State<_MonetStage>
                   keywordColoring: cfg.keywordColoring,
                   // folia `resolveThemeFontWeight(theme, 600 / 500)` + 主题字体。
                   textStyle: v.applyThemeFont(
-                    TextStyle(
-                      fontWeight: v.theme?.fontWeight ?? FontWeight.w600,
-                    ),
+                    const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   // 副字幕字体按全局字幕偏好（跟随歌词 = 主题字体）。
-                  trackStyle: v.subtitle.applyFont(
-                    TextStyle(
-                      fontWeight: v.theme?.fontWeight ?? FontWeight.w500,
-                    ),
-                    v.theme,
+                  trackStyle: trackStyle(FontWeight.w500),
+                  secondaryTrackStyle: trackStyle(
+                    kLyricVisualizerSecondarySubtitleWeight,
                   ),
                   subtitle: v.subtitle,
                 ),

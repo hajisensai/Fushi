@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
@@ -242,7 +243,7 @@ void main() {
     if (popup.evaluate().isNotEmpty) {
       final Finder close = find.descendant(
         of: popup,
-        matching: find.byIcon(Icons.close),
+        matching: find.byIcon(FushiIcons.close),
       );
       final Finder empty = find.descendant(
         of: popup,

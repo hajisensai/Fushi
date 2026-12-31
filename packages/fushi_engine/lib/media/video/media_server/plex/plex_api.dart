@@ -179,6 +179,7 @@ class PlexStream {
     this.displayTitle,
     this.key,
     this.selected = false,
+    this.isDefault = false,
   });
 
   final int id;
@@ -196,7 +197,12 @@ class PlexStream {
 
   /// 外挂（sidecar）字幕的下载路径 `/library/streams/{id}`；容器内的轨没有。
   final String? key;
+
+  /// 服务器替当前账号选中的轨（账号字幕设置 / 在 Plex 里选过的那条）。
   final bool selected;
+
+  /// 文件自带的默认标记（`default`）。
+  final bool isDefault;
 
   bool get isSubtitle => streamType == 3;
 
@@ -1013,6 +1019,7 @@ class PlexApi {
                     displayTitle: _str(s['displayTitle']),
                     key: _nonEmpty(_str(s['key'])),
                     selected: s['selected'] == true || s['selected'] == 1,
+                    isDefault: s['default'] == true || s['default'] == 1,
                   ),
             ],
           ),

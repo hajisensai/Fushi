@@ -1,17 +1,21 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui' show Color, VoidCallback;
 
-import 'package:drift/drift.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, MethodInvocation, SimpleIdentifier;
+import 'package:drift/drift.dart' hide Expression;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/media_source.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
+import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2972：歌词模式高亮颜色无法修改。
 ///
@@ -164,34 +168,29 @@ void main() {
   test(
     'every lyrics theme emit site in lyrics.part.dart passes the override',
     () {
-      final String src = File(
+      final DartSource lyricsSource = DartSource.file(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
-      ).readAsStringSync();
-      final RegExp call = RegExp(
-        r'LyricsModeHtml\.(applyThemeInvocation|generate)\(',
       );
-      final List<RegExpMatch> sites = call.allMatches(src).toList();
+      final List<MethodInvocation> sites = <MethodInvocation>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          lyricsSource.unit,
+        ))
+          if ((call.methodName.name == 'applyThemeInvocation' ||
+                  call.methodName.name == 'generate') &&
+              receiverOf(call) is SimpleIdentifier &&
+              (receiverOf(call)! as SimpleIdentifier).name == 'LyricsModeHtml')
+            call,
+      ];
       expect(sites, isNotEmpty);
-      for (final RegExpMatch m in sites) {
-        // 取到配对的右括号为止的实参文本。
-        int depth = 0;
-        int end = m.end - 1;
-        for (int i = m.end - 1; i < src.length; i++) {
-          final String ch = src[i];
-          if (ch == '(') depth++;
-          if (ch == ')') {
-            depth--;
-            if (depth == 0) {
-              end = i;
-              break;
-            }
-          }
-        }
-        final String args = src.substring(m.end, end);
+      for (final MethodInvocation call in sites) {
+        final Expression? arg = namedArgumentOf(call, 'currentColorOverride');
         expect(
-          args,
-          contains('currentColorOverride: _lyricsCustomHighlightColor()'),
-          reason: '${m.group(0)} at offset ${m.start} drops the user highlight',
+          arg != null &&
+              sameCode(arg.toSource(), '_lyricsCustomHighlightColor()'),
+          isTrue,
+          reason:
+              'LyricsModeHtml.${call.methodName.name} at offset ${call.offset} '
+              'drops the user highlight',
         );
       }
     },

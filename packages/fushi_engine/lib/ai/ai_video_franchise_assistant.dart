@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:collection/collection.dart' show mergeSort;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
@@ -363,7 +364,8 @@ createPreferencesVideoFranchiseLoader(
   final VideoFranchise? known = await base(item);
   final AiProviderConfig? provider = resolveVideoAcquireAiProvider(prefs);
   if (provider == null) return known;
-  final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+  final AiChatClient client =
+      clientFactory?.call() ?? AiChatClient(feature: AiFeature.acquire);
   final WebKnowledgeClient web =
       webFactory?.call() ??
       WebKnowledgeClient(sites: prefs.aiWebKnowledgeSites);

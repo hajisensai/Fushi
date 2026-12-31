@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 
 void main() {
@@ -23,24 +24,23 @@ void main() {
 
   test('log and editor panels use token typography for monospace text', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
-    final String logPanel = source.substring(
-      source.indexOf('class FushiLogPanel'),
-      source.indexOf('class FushiEditorPanel'),
-    );
-    final String editorPanel = source.substring(
-      source.indexOf('class FushiEditorPanel'),
-      source.indexOf('class FushiPopupSurface'),
-    );
-
+    final DartSource panels = DartSource(source);
+    final String logPanel = [
+      panels.typeCode('FushiLogPanel'),
+      panels.typeCode('_FushiLogPanelState'),
+      panels.typeCode('_LogSelectionScrollController'),
+      panels.typeCode('_LogSelectionScrollPosition'),
+    ].join('\n');
+    final String editorPanel = panels.typeCode('FushiEditorPanel');
     expect(logPanel, contains('tokens.type.metadata.copyWith'));
     expect(editorPanel, contains('tokens.type.listSubtitle.copyWith'));
     expect(logPanel, isNot(contains('fontSize: 12')));
     expect(editorPanel, isNot(contains('fontSize: 12')));
   });
 
-  testWidgets('FushiSelectableChip uses MD3 pill, tonal fill and checkmark', (
+  testWidgets('FushiSelectableChip uses MD3 pill, primary fill and checkmark', (
     WidgetTester tester,
   ) async {
     bool selected = true;
@@ -66,7 +66,9 @@ void main() {
     expect(chip.shape, isA<StadiumBorder>());
     expect(chip.side, BorderSide.none);
     expect(chip.backgroundColor, scheme.surfaceContainerHigh);
-    expect(chip.selectedColor, scheme.secondaryContainer);
+    // 组件重设计 2026-12-30：选中是主题色实底 + 反色字与对勾。
+    expect(chip.selectedColor, scheme.primary);
+    expect(chip.checkmarkColor, scheme.onPrimary);
 
     await tester.tap(find.byType(ChoiceChip));
     expect(selected, isFalse);

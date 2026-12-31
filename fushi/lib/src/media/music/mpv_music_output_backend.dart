@@ -55,6 +55,7 @@ import 'package:fushi_engine/media/music/server/subsonic_music_client.dart'
     show redactSubsonicCredentials;
 import 'package:media_kit/media_kit.dart';
 
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/disc/music_audio_cd.dart';
 import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_audio_effects.dart';
@@ -176,9 +177,19 @@ Future<MusicResolvedMedia> resolveMusicMedia(
     final MusicFushiHostTrackOpener? open =
         fushiHostOpener ?? musicFushiHostTrackOpener;
     if (open == null) {
-      throw StateError('interconnect music library is not installed');
+      throw MusicPluginStreamUnavailable(t.music_server_load_failed);
     }
-    final ({String url, int? startMs, int? endMs}) s = await open(item.path);
+    final ({String url, int? startMs, int? endMs}) s;
+    try {
+      s = await open(item.path);
+    } on Exception catch (_, stack) {
+      // 与其它网络来源统一：当前曲、已作废的切歌和预排各由后端按代次处理。
+      // 服务器错误可能含流票或路径，不把原文传给播放界面。
+      Error.throwWithStackTrace(
+        MusicPluginStreamUnavailable(t.music_server_load_failed),
+        stack,
+      );
+    }
     final int start = item.startMs ?? s.startMs ?? 0;
     final int? end = (playThrough ?? item).endMs ?? s.endMs;
     return (

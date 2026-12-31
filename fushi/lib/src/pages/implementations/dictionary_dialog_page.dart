@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_platform/fushi_channels.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart'
+    show compareDictionaryRevisions;
 import 'package:fushi/src/models/app_model.dart'
     show
         dictionaryLookupProvider,
@@ -65,7 +67,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -1750,7 +1751,9 @@ class _DictionaryDialogPageState extends BasePageState {
     if (!DictionaryDownloader.availableLanguages.containsKey(selectedLang)) {
       selectedLang = 'en';
     }
-    var selectedLearningLang = 'ja';
+    var selectedLearningLang = DictionaryDownloader.initialLearningLanguage(
+      appModel.defaultContentLanguage,
+    );
     var workingCatalog = DictionaryDownloader.catalogForLearningLang(
       learningLang: selectedLearningLang,
       glossLang: selectedLang,
@@ -2977,6 +2980,7 @@ class _DictionaryDialogPageState extends BasePageState {
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     if (_detailName == row.key) _detailName = null;
@@ -3428,15 +3432,21 @@ class _DictionaryDialogPageState extends BasePageState {
     );
   }
 
-  /// 本机词典可以推去的 host：候选 host 里目录上还没有同名词典（没缺席）的那些，
-  /// 按配对列表顺序。已有的就是「两者」行，不给推送。
+  /// 本机词典可以推去的 host：候选 host 里目录上还没有同名词典（没缺席）的、和那份的版本号
+  /// 明确比本机旧的那些，按配对列表顺序。其余的就是「两者」行，不给推送。
   Map<String, String> _pushTargetsFor(Dictionary dictionary) {
     if (appModel.dictionaryTransferService == null) {
       return const <String, String>{};
     }
     final Set<String> hasIt = <String>{
       for (final RemoteDictionary r in _serverCopiesOf(dictionary.name))
-        r.hostId,
+        if ((compareDictionaryRevisions(
+                  dictionary.metadata['revision'],
+                  r.revision,
+                ) ??
+                0) <=
+            0)
+          r.hostId,
     };
     return <String, String>{
       for (final String id in _hostNames.keys)
@@ -4028,26 +4038,8 @@ class _DictionaryDialogPageState extends BasePageState {
     if (!_selecting) return null;
     final List<Dictionary> visible = _dictionariesForType(_selectedType);
     final bool any = _selectedNames.isNotEmpty;
-    final bool compact = MediaQuery.sizeOf(context).width < 480;
     // 只选了一本时可「移到第几位」（多本没有单一目标位置，置灰）。
     final List<Dictionary> picked = _selectedDictionaries;
-    final Widget moveTo = FushiIconButton(
-      key: const ValueKey<String>('dict-batch-move-to'),
-      icon: Icons.format_list_numbered,
-      tooltip: t.dict_order_position_move,
-      enabled:
-          picked.length == 1 &&
-          _sectionRowsOf(DictionaryManagerRow.local(picked.single)).length > 1,
-      onTap: () => _promptMoveRow(DictionaryManagerRow.local(picked.single)),
-    );
-    final Widget delete = FushiIconButton(
-      key: const ValueKey<String>('dict-batch-delete'),
-      icon: Icons.delete_outline,
-      tooltip: t.options_delete,
-      enabled: any,
-      enabledColor: fushiStatusColor(context, FushiStatusTone.error),
-      onTap: _batchDelete,
-    );
     return BatchActionBar(
       key: const ValueKey<String>('dict-batch-bar'),
       selectedCount: _selectedNames.length,
@@ -4063,42 +4055,42 @@ class _DictionaryDialogPageState extends BasePageState {
           ..clear()
           ..addAll(next);
       }),
-      // 窄屏只放图标（带 tooltip），宽屏图标 + 文字；退出多选在页头的多选开关。
-      actions: compact
-          ? <Widget>[
-              FushiIconButton(
-                key: const ValueKey<String>('dict-batch-enable'),
-                icon: Icons.visibility_outlined,
-                tooltip: t.dict_batch_enable,
-                enabled: any,
-                onTap: () => _batchSetEnabled(true),
-              ),
-              FushiIconButton(
-                key: const ValueKey<String>('dict-batch-disable'),
-                icon: Icons.visibility_off_outlined,
-                tooltip: t.dict_batch_disable,
-                enabled: any,
-                onTap: () => _batchSetEnabled(false),
-              ),
-              moveTo,
-              delete,
-            ]
-          : <Widget>[
-              FushiTextButton.icon(
-                key: const ValueKey<String>('dict-batch-enable'),
-                onPressed: any ? () => _batchSetEnabled(true) : null,
-                icon: const FushiIcon(Icons.visibility_outlined, size: 18),
-                label: Text(t.dict_batch_enable),
-              ),
-              FushiTextButton.icon(
-                key: const ValueKey<String>('dict-batch-disable'),
-                onPressed: any ? () => _batchSetEnabled(false) : null,
-                icon: const FushiIcon(Icons.visibility_off_outlined, size: 18),
-                label: Text(t.dict_batch_disable),
-              ),
-              moveTo,
-              delete,
-            ],
+      onExit: _toggleSelecting,
+      actions: <BatchAction>[
+        BatchAction(
+          key: 'dict-batch-enable',
+          icon: Icons.visibility_outlined,
+          label: t.dict_batch_enable,
+          enabled: any,
+          onPressed: () => _batchSetEnabled(true),
+        ),
+        BatchAction(
+          key: 'dict-batch-disable',
+          icon: Icons.visibility_off_outlined,
+          label: t.dict_batch_disable,
+          enabled: any,
+          onPressed: () => _batchSetEnabled(false),
+        ),
+        BatchAction(
+          key: 'dict-batch-move-to',
+          icon: Icons.format_list_numbered,
+          label: t.dict_order_position_move,
+          enabled:
+              picked.length == 1 &&
+              _sectionRowsOf(DictionaryManagerRow.local(picked.single)).length >
+                  1,
+          onPressed: () =>
+              _promptMoveRow(DictionaryManagerRow.local(picked.single)),
+        ),
+        BatchAction(
+          key: 'dict-batch-delete',
+          icon: Icons.delete_outline,
+          label: t.options_delete,
+          enabled: any,
+          destructive: true,
+          onPressed: _batchDelete,
+        ),
+      ],
     );
   }
 

@@ -45,6 +45,10 @@ English · 简体中文 · 繁體中文 · 日本語 · 한국어 · Español ·
 
 > 最低 Android 8.0（API 26）。
 
+## 让 AI 操作 Fushi
+
+AI 代理可以用命令行或 MCP 操作桌面版 Fushi。让它先读 [docs/ai/README.md](docs/ai/README.md)，里面有制作有声书、有声漫画和字幕的分步流程。
+
 ## 构建
 
 一键准备（`flutter pub get` + 打补丁），然后构建：

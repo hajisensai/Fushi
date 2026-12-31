@@ -14,6 +14,9 @@ import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+
+import '../helpers/download_task_browser_actions.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/shortcut_scope.dart';
 
@@ -54,12 +57,15 @@ Widget _host(
   List<DownloadTaskEntry> tasks, {
   double scale = 1,
   String? fontFamily,
+  ThemeData? theme,
 }) => TranslationProvider(
   child: withShortcutScope(
     MaterialApp(
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        textTheme: ThemeData.dark().textTheme.apply(fontFamily: fontFamily),
-      ),
+      theme:
+          theme ??
+          ThemeData.dark(useMaterial3: true).copyWith(
+            textTheme: ThemeData.dark().textTheme.apply(fontFamily: fontFamily),
+          ),
       home: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(scale)),
         child: Scaffold(
@@ -86,6 +92,10 @@ final Finder _batchSelectAll = find.descendant(
   of: find.byType(BatchActionBar),
   matching: find.text(t.batch_select_all),
 );
+
+/// 批量用例要点到每一个动作：窗口取到操作栏能全部平铺的宽度（下载页左栏占掉约 290，
+/// 窄了后面的动作会收进「⋯」；收纳本身由 batch_action_bar_test 与 360 宽用例管）。
+const Size _batchViewport = Size(1600, 900);
 
 void _viewport(WidgetTester tester, Size size) {
   tester.view.physicalSize = size;
@@ -116,6 +126,228 @@ void main() {
       <String>['http-game', 'torrent-game'],
     );
     expect(selectDownloadTasks(tasks, kind: DownloadTaskKind.novel), isEmpty);
+  });
+
+  testWidgets('左栏：状态与类型组合筛选，计数互相跟随，类型再点一次取消', (WidgetTester tester) async {
+    _viewport(tester, const Size(1280, 1000));
+    await tester.pumpWidget(
+      _host(<DownloadTaskEntry>[
+        _task('v1', kind: DownloadTaskKind.video),
+        _task(
+          'v2',
+          kind: DownloadTaskKind.video,
+          status: DownloadTaskStatus.queued,
+        ),
+        _task('n1', kind: DownloadTaskKind.novel),
+        _task('b1', kind: DownloadTaskKind.audiobook),
+      ]),
+    );
+    await _pumpPastTransitions(tester);
+    Finder rail(String id) => find.byKey(ValueKey<String>('download-task-$id'));
+    Finder countIn(String id, String count) =>
+        find.descendant(of: rail(id), matching: find.text(count));
+    Finder entry(String id) =>
+        find.byKey(ValueKey<String>('download-entry-$id'));
+
+    expect(rail('column'), findsOneWidget);
+    expect(countIn('status-all', '4'), findsOneWidget);
+    expect(countIn('kind-books', '2'), findsOneWidget, reason: '书与有声书合一项');
+    expect(rail('kind-manga'), findsNothing, reason: '没有任务的类型不列');
+
+    await tester.tap(rail('kind-video'));
+    await _pumpPastTransitions(tester);
+    expect(countIn('status-all', '2'), findsOneWidget);
+    await tester.tap(rail('status-queued'));
+    await _pumpPastTransitions(tester);
+    expect(entry('v2'), findsOneWidget);
+    expect(entry('v1'), findsNothing);
+    expect(countIn('kind-books', '0'), findsOneWidget);
+
+    await tester.tap(rail('kind-video'));
+    await tester.pump();
+    await tester.tap(rail('status-all'));
+    await _pumpPastTransitions(tester);
+    for (final String id in <String>['v1', 'v2', 'n1', 'b1']) {
+      expect(entry(id), findsOneWidget, reason: id);
+    }
+  });
+
+  // 直链、转录这类来源不能暂停，只能取消；取消归「管理」动作，来源占没占主操作位
+  // 都得在菜单与详情里够得着。
+  group('通用取消与来源自带主操作', () {
+    DownloadTaskEntry cancellable({
+      required VoidCallback onCancel,
+      DownloadTaskQuickAction? quick,
+      List<DownloadTaskMenuAction> menu = const <DownloadTaskMenuAction>[],
+      Future<void> Function()? pause,
+    }) => DownloadTaskEntry(
+      id: 'a',
+      title: 'Task a',
+      kind: DownloadTaskKind.transcribe,
+      status: DownloadTaskStatus.active,
+      progress: 0.4,
+      actions: DownloadTaskActions(
+        pause: pause,
+        cancel: () async => onCancel(),
+      ),
+      builder: (BuildContext context) => DownloadTaskCard(
+        taskId: 'a',
+        title: 'Task a',
+        status: 'Running',
+        progress: 0.4,
+        quickAction: quick,
+        menuActions: menu,
+      ),
+    );
+    final Finder derivedPrimary = find.byKey(
+      const ValueKey<String>('download-task-quick-cancel-a'),
+    );
+    final Finder detailPrimary = find.byKey(
+      const ValueKey<String>('download-task-detail-quick-a'),
+    );
+
+    testWidgets('来源自带无关主操作：行菜单与详情里都能取消', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      int cancelled = 0;
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[
+          cancellable(
+            onCancel: () => cancelled++,
+            quick: DownloadTaskQuickAction(
+              key: const ValueKey<String>('own-read'),
+              icon: Icons.book,
+              tooltip: 'Read along',
+              onPressed: () {},
+            ),
+          ),
+        ]),
+      );
+      await _pumpPastTransitions(tester);
+      expect(find.byKey(const ValueKey<String>('own-read')), findsOneWidget);
+      expect(derivedPrimary, findsNothing);
+
+      await openDownloadDetail(tester, 'a');
+      expect(
+        find.descendant(of: detailPrimary, matching: find.text('Read along')),
+        findsOneWidget,
+      );
+      expect(downloadDetailAction('a', 'cancel'), findsOneWidget);
+      await tester.tap(downloadDetailAction('a', 'cancel'));
+      await _pumpPastTransitions(tester);
+      expect(cancelled, 1);
+
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+      await tester.tap(downloadRowMenuItem('a', 'cancel'));
+      await _pumpPastTransitions(tester);
+      expect(cancelled, 2);
+    });
+
+    testWidgets('来源没给主操作：取消就是行尾主操作，详情不画第二颗', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      int cancelled = 0;
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[cancellable(onCancel: () => cancelled++)]),
+      );
+      await _pumpPastTransitions(tester);
+      await tester.tap(derivedPrimary);
+      await _pumpPastTransitions(tester);
+      expect(cancelled, 1);
+
+      await openDownloadDetail(tester, 'a');
+      expect(
+        find.descendant(
+          of: detailPrimary,
+          matching: find.text(t.dialog_cancel),
+        ),
+        findsOneWidget,
+      );
+      expect(downloadDetailAction('a', 'cancel'), findsNothing);
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+    });
+
+    testWidgets('能暂停的来源：主操作是暂停，取消在菜单', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[
+          cancellable(onCancel: () {}, pause: () async {}),
+        ]),
+      );
+      await _pumpPastTransitions(tester);
+      expect(
+        find.byKey(const ValueKey<String>('download-task-quick-pause-a')),
+        findsOneWidget,
+      );
+      expect(derivedPrimary, findsNothing);
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+    });
+
+    testWidgets('来源自己把取消当主操作并放进菜单（漫画）：不重复', (WidgetTester tester) async {
+      _viewport(tester, const Size(1280, 900));
+      int own = 0;
+      int derived = 0;
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[
+          cancellable(
+            onCancel: () => derived++,
+            pause: () async {},
+            quick: DownloadTaskQuickAction(
+              icon: Icons.close,
+              tooltip: t.dialog_cancel,
+              onPressed: () => own++,
+            ),
+            menu: <DownloadTaskMenuAction>[
+              DownloadTaskMenuAction(
+                id: 'cancel',
+                icon: Icons.close,
+                label: t.dialog_cancel,
+                onSelected: () => own++,
+              ),
+            ],
+          ),
+        ]),
+      );
+      await _pumpPastTransitions(tester);
+      await openDownloadDetail(tester, 'a');
+      expect(detailPrimary, findsOneWidget);
+      expect(downloadDetailAction('a', 'cancel'), findsNothing);
+      await openDownloadRowMenu(tester, 'a');
+      expect(downloadRowMenuItem('a', 'cancel'), findsOneWidget);
+      await tester.tap(downloadRowMenuItem('a', 'cancel'));
+      await _pumpPastTransitions(tester);
+      expect(own, 1);
+      expect(derived, 0);
+    });
+  });
+
+  testWidgets('「需要处理」的重试只重试那些任务', (WidgetTester tester) async {
+    _viewport(tester, const Size(1280, 1000));
+    final List<String> retried = <String>[];
+    DownloadTaskEntry retryable(String id, DownloadTaskStatus status) =>
+        DownloadTaskEntry(
+          id: id,
+          title: id,
+          kind: DownloadTaskKind.video,
+          status: status,
+          actions: DownloadTaskActions(retry: () async => retried.add(id)),
+          builder: (_) => Text(id),
+        );
+    await tester.pumpWidget(
+      _host(<DownloadTaskEntry>[
+        retryable('bad', DownloadTaskStatus.attention),
+        retryable('gone', DownloadTaskStatus.cancelled),
+      ]),
+    );
+    await _pumpPastTransitions(tester);
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('download-task-status-attention-action'),
+      ),
+    );
+    await _pumpPastTransitions(tester);
+    expect(retried, <String>['bad']);
   });
 
   for (final DownloadTaskSort sort in <DownloadTaskSort>[
@@ -202,6 +434,56 @@ void main() {
     ]);
   });
 
+  for (final bool eink in <bool>[false, true]) {
+    testWidgets('选中的状态标签里，条数与标签文字同色（墨水屏 $eink）', (WidgetTester tester) async {
+      _viewport(tester, const Size(480, 900));
+      final ThemeData theme = buildFushiThemeData(
+        scheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+        textTheme: const TextTheme(),
+        eink: eink,
+      );
+      await tester.pumpWidget(
+        _host(<DownloadTaskEntry>[_task('a')], theme: theme),
+      );
+      await _pumpPastTransitions(tester);
+
+      Finder chip(DownloadTaskStatusFilter filter) =>
+          find.byKey(ValueKey<String>('download-task-status-${filter.name}'));
+      // 标签里依次是文字、条数。
+      List<Color?> colors(DownloadTaskStatusFilter filter) => tester
+          .renderObjectList<RenderParagraph>(
+            find.descendant(of: chip(filter), matching: find.byType(RichText)),
+          )
+          .map((RenderParagraph p) => p.text.style?.color)
+          .toList();
+      final Color onSelected = eink
+          ? theme.colorScheme.surface
+          : theme.colorScheme.onPrimary;
+
+      void expectSelected(
+        DownloadTaskStatusFilter selected,
+        DownloadTaskStatusFilter other,
+      ) {
+        expect(colors(selected), hasLength(2));
+        for (final Color? color in colors(selected)) {
+          expect(color, isSameColorAs(onSelected));
+        }
+        expect(colors(other).last, isNot(isSameColorAs(onSelected)));
+      }
+
+      expectSelected(
+        DownloadTaskStatusFilter.values[0],
+        DownloadTaskStatusFilter.values[1],
+      );
+      await tester.tap(chip(DownloadTaskStatusFilter.values[1]));
+      await _pumpPastTransitions(tester);
+      expectSelected(
+        DownloadTaskStatusFilter.values[1],
+        DownloadTaskStatusFilter.values[0],
+      );
+    });
+  }
+
   testWidgets('collection collapse and search survive queue refresh', (
     WidgetTester tester,
   ) async {
@@ -213,6 +495,8 @@ void main() {
     ];
     await tester.pumpWidget(_host(tasks));
     await tester.pumpAndSettle();
+    await groupDownloadTasksBy(tester, 'collection');
+
     final Finder group = find.byKey(
       const ValueKey<String>('download-group-collection:key'),
     );
@@ -221,11 +505,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('first'), findsNothing);
     expect(find.text('other'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey<String>('download-task-search')),
-      'Key Collection',
-    );
-    await tester.pumpAndSettle();
+    await searchDownloadTasks(tester, 'Key Collection');
     await tester.pumpWidget(
       _host(<DownloadTaskEntry>[
         ...tasks,
@@ -261,11 +541,7 @@ void main() {
     );
     await tester.pumpWidget(_host(<DownloadTaskEntry>[focusable]));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey<String>('download-task-search')),
-      'alp',
-    );
-    await tester.pumpAndSettle();
+    await searchDownloadTasks(tester, 'alp');
     cardFocus.requestFocus();
     await tester.pump();
     final EditableText field = tester.widget<EditableText>(
@@ -319,6 +595,8 @@ void main() {
     ];
     await tester.pumpWidget(_host(tasks));
     await _pumpPastTransitions(tester);
+    await groupDownloadTasksBy(tester, 'collection');
+
     final Finder progressBar = find.byKey(
       const ValueKey<String>('download-group-progress-collection:key'),
     );
@@ -363,6 +641,8 @@ void main() {
     ];
     await tester.pumpWidget(_host(tasks));
     await tester.pumpAndSettle();
+    await groupDownloadTasksBy(tester, 'collection');
+
     await tester.tap(
       find.byKey(const ValueKey<String>('download-group-collection:key')),
     );
@@ -424,14 +704,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('details-first'), findsNothing);
-      final Finder collapse = find.byKey(
-        const ValueKey<String>('download-task-collapse-all'),
-      );
-      await tester.tap(collapse);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'collapse');
       expect(find.byType(DownloadTaskCard), findsNothing);
-      await tester.tap(collapse);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'collapse');
       expect(find.byType(DownloadTaskCard), findsNWidgets(2));
     },
   );
@@ -455,8 +730,7 @@ void main() {
       );
       await _pumpPastTransitions(tester);
       expect(tester.takeException(), isNull);
-      // M3E 任务中心（468ceed6a93）在列表头加了汇总卡 + 状态分段，2.0 字号下
-      // 360 宽一屏放不下卡片：先滚到卡片再展开，溢出断言照旧覆盖整条路径。
+      // 2.0 字号下 360 宽一屏未必放得下第一行：先滚到那一行再打开详情，溢出断言照旧覆盖整条路径。
       final Finder toggle = find.byKey(
         const ValueKey<String>('download-task-toggle-long'),
       );
@@ -568,14 +842,11 @@ void main() {
     );
 
     Future<void> enterSelection(WidgetTester tester) async {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('download-task-select-mode')),
-      );
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'select');
     }
 
     testWidgets('默认不在选择态；点「选择」才出现勾选框与操作栏', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[_task('a'), _task('b')]),
       );
@@ -589,7 +860,7 @@ void main() {
     });
 
     testWidgets('选择态下点整行只切换选中，不触发卡片自身的按钮', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int cardTaps = 0;
       final DownloadTaskEntry trap = DownloadTaskEntry(
         id: 'trap',
@@ -624,7 +895,7 @@ void main() {
     });
 
     testWidgets('批量重试只作用于支持重试的条目，不支持的单独计数', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> retried = <String>[];
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
@@ -657,7 +928,7 @@ void main() {
     });
 
     testWidgets('批量有失败时提示条可点开逐条看任务名与原因（BUG-5212）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           actionable('fine', actions: DownloadTaskActions(retry: () async {})),
@@ -707,7 +978,7 @@ void main() {
     });
 
     testWidgets('批量全部成功时提示条不带「查看原因」', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           actionable('fine', actions: DownloadTaskActions(retry: () async {})),
@@ -727,7 +998,7 @@ void main() {
     });
 
     testWidgets('选中集里没有条目支持某动作时按钮禁用', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           actionable(
@@ -761,7 +1032,7 @@ void main() {
     });
 
     testWidgets('全选 / 反选以当前可见集合为域（被搜索筛掉的不算）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> cleared = <String>[];
       DownloadTaskEntry clearable(String id) => DownloadTaskEntry(
         id: id,
@@ -781,11 +1052,7 @@ void main() {
         _host(<DownloadTaskEntry>[clearable('alpha'), clearable('beta')]),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey<String>('download-task-search')),
-        'alpha',
-      );
-      await tester.pumpAndSettle();
+      await searchDownloadTasks(tester, 'alpha');
       await enterSelection(tester);
       await tester.tap(_batchSelectAll);
       await tester.pumpAndSettle();
@@ -812,7 +1079,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterSelection(tester);
-      await tester.tap(_batchSelectAll);
+      // 窄屏「全选」只剩图标。
+      await tester.tap(find.byKey(const ValueKey<String>('batch_select_all')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -841,14 +1109,11 @@ void main() {
     );
 
     Future<void> enterSelection(WidgetTester tester) async {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('download-task-select-mode')),
-      );
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'select');
     }
 
     testWidgets('折叠分组里的成员不被「全选」卷进来', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> cleared = <String>[];
       DownloadTaskEntry member(String id, String group) => entry(
         id,
@@ -863,6 +1128,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
 
       // 折叠 group-b：它的两个成员不再渲染。
       await tester.tap(
@@ -883,7 +1149,7 @@ void main() {
     });
 
     testWidgets('没有条目真能删文件时不摆出「同时删除文件」勾选框', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry(
@@ -916,7 +1182,7 @@ void main() {
     });
 
     testWidgets('确认框取消 → 一条都不删', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int deleted = 0;
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
@@ -944,7 +1210,7 @@ void main() {
     });
 
     testWidgets('勾了「同时删除文件」→ 每条 delete 都收到 true', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<bool> seen = <bool>[];
       DownloadTaskEntry deletable(String id) => entry(
         id,
@@ -973,7 +1239,7 @@ void main() {
     });
 
     testWidgets('批量执行期间按钮禁用（连点不会跑两遍）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int runs = 0;
       final Completer<void> hold = Completer<void>();
       await tester.pumpWidget(
@@ -1018,7 +1284,7 @@ void main() {
     });
 
     testWidgets('选择态下卡片按钮连焦点都拿不到（手柄/键盘路径）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int cardTaps = 0;
       final FocusNode cardButtonFocus = FocusNode();
       addTearDown(cardButtonFocus.dispose);
@@ -1062,10 +1328,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterSelection(tester);
-      await tester.tap(_batchSelectAll);
+      await tester.tap(find.byKey(const ValueKey<String>('batch_select_all')));
       await tester.pumpAndSettle();
 
       expect(find.byType(BatchActionBar), findsOneWidget);
+      // 放不下的动作收在「⋯」里。
+      await tester.tap(find.byKey(const ValueKey<String>('batch_more')));
+      await tester.pumpAndSettle();
       for (final String id in <String>[
         'resume',
         'pause',
@@ -1106,7 +1375,7 @@ void main() {
     );
 
     testWidgets('组头删除作用于整组（含折叠成员），不碰别的组', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> deleted = <String>[];
       DownloadTaskActions deletable(String id) => DownloadTaskActions(
         delete: ({required bool deleteFiles}) async => deleted.add(id),
@@ -1120,6 +1389,8 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       // 先折叠 group-b：组头删除说的是「这一组」，折叠不该改变范围。
       await tester.tap(
         find.byKey(const ValueKey<String>('download-group-collection:group-b')),
@@ -1145,7 +1416,7 @@ void main() {
     });
 
     testWidgets('组里混着不可删条目时确认框的 N 只算可删的', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> deleted = <String>[];
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
@@ -1160,6 +1431,8 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       await tester.tap(
         find.byKey(
           const ValueKey<String>('download-group-delete-collection:g'),
@@ -1176,7 +1449,7 @@ void main() {
     });
 
     testWidgets('组里没有可删条目时不摆删除按钮；选择态下也不摆', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           member('plain', 'group-plain'),
@@ -1190,6 +1463,8 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       expect(
         find.byKey(
           const ValueKey<String>(
@@ -1203,10 +1478,7 @@ void main() {
       );
       expect(groupDelete, findsOneWidget);
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('download-task-select-mode')),
-      );
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'select');
       expect(groupDelete, findsNothing, reason: '选择态里删除走批量栏');
     });
 
@@ -1225,6 +1497,10 @@ void main() {
               ),
           ], scale: scale),
         );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        // 窄屏的分组在「⋯」里，点开第二层再选。
+        await groupDownloadTasksBy(tester, 'collection');
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       });
@@ -1294,9 +1570,6 @@ void main() {
       entry('failed', status: DownloadTaskStatus.attention, clear: true),
     ];
 
-    final Finder clearButton = find.byKey(
-      const ValueKey<String>('download-task-clear-visible'),
-    );
     final Finder deleteFilesRow = find.byKey(
       const ValueKey<String>('download-clear-completed-delete-files'),
     );
@@ -1307,11 +1580,10 @@ void main() {
     setUp(() => calls = <String>[]);
 
     testWidgets('确认框写明数量与各类例外，且「同时删除文件」默认不勾', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
 
       expect(
         find.textContaining(t.download_clear_completed_confirm(n: 4)),
@@ -1360,11 +1632,10 @@ void main() {
     });
 
     testWidgets('不勾：有清记录能力的只清记录，只能连文件删的保持不动', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       await tester.tap(confirm);
       await tester.pumpAndSettle();
 
@@ -1382,11 +1653,10 @@ void main() {
     });
 
     testWidgets('勾选：能删文件的连文件删，删不了的只清记录，两样都不行的不动', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       await tester.tap(deleteFilesRow);
       await tester.pumpAndSettle();
       await tester.tap(confirm);
@@ -1418,14 +1688,13 @@ void main() {
     });
 
     testWidgets('勾选且含 video job 时才说明视频会从媒体库移除', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final Finder note = find.text(
         t.download_clear_completed_confirm_removes_library,
       );
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       expect(note, findsNothing, reason: '不勾不会删库条目，不该提前说');
       await tester.tap(deleteFilesRow);
       await tester.pumpAndSettle();
@@ -1443,8 +1712,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       await tester.tap(deleteFilesRow);
       await tester.pumpAndSettle();
       expect(note, findsNothing);
@@ -1452,7 +1720,7 @@ void main() {
     });
 
     testWidgets('没有一条能删文件时不摆勾选框', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry('direct-a', clear: true),
@@ -1460,8 +1728,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       expect(deleteFilesRow, findsNothing);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
@@ -1472,7 +1739,7 @@ void main() {
     });
 
     testWidgets('没有已完成任务时不显示入口', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry('failed', status: DownloadTaskStatus.attention, clear: true),
@@ -1480,11 +1747,13 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      expect(clearButton, findsNothing);
+      await openDownloadMoreMenu(tester);
+      expect(downloadMoreItem('select'), findsOneWidget);
+      expect(downloadMoreItem('clearCompleted'), findsNothing);
     });
 
     testWidgets('折叠分组里的已完成任务不被卷进来', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry('shown', clear: true, collectionKey: 'group-a'),
@@ -1492,14 +1761,15 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       await tester.tap(
         find.byKey(const ValueKey<String>('download-group-collection:group-b')),
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey<String>('hidden')), findsNothing);
 
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       expect(
         find.textContaining(t.download_clear_completed_confirm(n: 1)),
         findsOneWidget,

@@ -14,6 +14,7 @@ abstract final class PlaybackPlaySites {
   static const String ruleName = 'fushi_playback_play_sites';
 
   static const String _video = 'VideoPlayerController';
+  static const String _discMenuExt = 'VideoDiscMenuController';
   static const String _audiobook = 'AudiobookPlayerController';
   static const String _music = 'MusicPlayerEngine';
   static const String _manga = 'MangaAudioPlaybackDriver';
@@ -30,6 +31,10 @@ abstract final class PlaybackPlaySites {
   static const String videoPlayRange = '$_video.playRangeMs';
   static const String videoPreviewRange = '$_video.previewRangeMs';
   static const String videoPlayFromCue = '$_video.playFromCue';
+  static const String videoDiscNavigation = '$_discMenuExt.discNavigation';
+  static const String videoDiscMenuKey = '$_discMenuExt.discMenuKey';
+  static const String videoDiscClick = '$_discMenuExt.clickDiscMenu';
+  static const String discRemoteMenuKey = 'VideoDiscRemoteControl.discMenuKey';
   static const String videoPlayFromPreviousCue = '$_video.playFromPreviousCue';
   static const String audiobookPlay = '$_audiobook.play';
   static const String audiobookToggle = '$_audiobook.togglePlayPause';
@@ -58,6 +63,8 @@ abstract final class PlaybackPlaySites {
   static const String mediaKitPlayOrPause = 'Player.playOrPause';
   static const String mediaKitOpen = 'Player.open';
   static const String justAudioPlay = 'AudioPlayer.play';
+  static const String clipPlay = 'ClipAudioPlayer.play';
+  static const String clipToggle = 'ClipAudioPlayer.toggle';
   static const String musicBackendPlay = 'MusicOutputBackend.play';
   static const String holdTargetResume = 'PlaybackHoldTarget.resume';
 
@@ -155,6 +162,12 @@ abstract final class PlaybackPlaySites {
     mediaKitPlayOrPause,
     mediaKitOpen,
     justAudioPlay,
+    clipPlay,
+    clipToggle,
+    videoDiscNavigation,
+    videoDiscMenuKey,
+    videoDiscClick,
+    discRemoteMenuKey,
     musicBackendPlay,
     holdTargetResume,
     videoLoadWeb,
@@ -197,8 +210,12 @@ abstract final class PlaybackPlaySites {
   static const String _mangaImpl =
       'fushi/lib/src/media/manga/audio/manga_audio_playback_driver.dart';
 
+  static const String _clipImpl =
+      'fushi/lib/src/media/playback/clip_audio_player.dart';
+
   static const String _user = '用户在界面上的显式播放（点曲目 / 点句 / 播放按钮）';
   static const String _toggle = '播放键 / 快捷键：用户显式切换播放暂停';
+  static const String _discMenu = '原盘菜单键 / 点按钮：暂停的蓝光主菜单上确认即放起来（用户按）';
   static const String _remote = '遥控 / CLI / AI 操作目录的显式播放命令';
 
   static const RuleLedger ledger = RuleLedger(
@@ -222,6 +239,8 @@ abstract final class PlaybackPlaySites {
       mediaKitPlayOrPause: <String>[_videoImpl],
       mediaKitOpen: <String>[_videoImpl],
       justAudioPlay: <String>[_audiobookImpl],
+      clipPlay: <String>[_clipImpl],
+      clipToggle: <String>[_clipImpl],
       // 音乐引擎经输出后端端口出声（引擎的内部互调）。交叉淡入淡出与输出路由自己也是
       // 后端，转发给子后端的调用点登记在账上。
       musicBackendPlay: <String>[_musicImpl],
@@ -253,14 +272,14 @@ abstract final class PlaybackPlaySites {
       // ALLOWANCES-BEGIN
       Allowance(
         'fushi/lib/src/creator/actions/play_audio_action.dart',
-        justAudioPlay,
+        clipPlay,
         1,
         '制卡快捷动作「播放音频」（用户点）',
       ),
       Allowance(
         'fushi/lib/src/creator/fields/base_audio_field.dart',
-        justAudioPlay,
-        2,
+        clipToggle,
+        1,
         '制卡字段的音频试听（用户点）',
       ),
       Allowance(
@@ -300,8 +319,20 @@ abstract final class PlaybackPlaySites {
         _toggle,
       ),
       Allowance(
+        'fushi/lib/src/media/audiobook/live_transcript_reader.dart',
+        clipPlay,
+        1,
+        '边听边读：用户点句跳播',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/live_transcript_reader.dart',
+        clipToggle,
+        1,
+        '边听边读：播放键',
+      ),
+      Allowance(
         'fushi/lib/src/media/audiobook/tts/studio/tts_studio_page.dart',
-        justAudioPlay,
+        clipPlay,
         1,
         'TTS 工作室试听（用户点）',
       ),
@@ -325,13 +356,13 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/media/audiobook/tts/tts_voice_preview.dart',
-        justAudioPlay,
+        clipPlay,
         1,
         '用户明确点击试听，声音设置及选择列表共用一个播放入口',
       ),
       Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_line_editor.dart',
-        justAudioPlay,
+        clipPlay,
         1,
         '漫画配音编辑器试听（用户点）',
       ),
@@ -343,7 +374,7 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_studio_page.dart',
-        justAudioPlay,
+        clipPlay,
         1,
         '漫画配音工作室试听（用户点）',
       ),
@@ -462,6 +493,12 @@ abstract final class PlaybackPlaySites {
         'PlaybackHoldSet 适配续播、系统媒体会话播放键',
       ),
       Allowance(
+        'fushi/lib/src/media/playback/clip_audio_player.dart',
+        justAudioPlay,
+        1,
+        '短音频试听的出声出口：各试听界面都经它',
+      ),
+      Allowance(
         'fushi/lib/src/media/playback/playback_hold_set.dart',
         holdTargetResume,
         1,
@@ -514,6 +551,12 @@ abstract final class PlaybackPlaySites {
         musicToggle,
         1,
         '桌面歌词 / 托盘的播放键',
+      ),
+      Allowance(
+        'fushi/lib/src/ops/ctl_disc_routes.dart',
+        discRemoteMenuKey,
+        1,
+        _remote,
       ),
       Allowance(
         'fushi/lib/src/ops/ctl_music_routes.dart',
@@ -601,8 +644,8 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/audio_recorder_page.dart',
-        justAudioPlay,
-        2,
+        clipToggle,
+        1,
         '录音页回放（用户点）',
       ),
       Allowance(
@@ -954,6 +997,24 @@ abstract final class PlaybackPlaySites {
         _toggle,
       ),
       Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/disc_menu.part.dart',
+        videoDiscNavigation,
+        1,
+        _discMenu,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/disc_menu.part.dart',
+        videoDiscMenuKey,
+        2,
+        _discMenu,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/disc_menu.part.dart',
+        videoDiscClick,
+        1,
+        _discMenu,
+      ),
+      Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/layout.part.dart',
         videoPlayOrPause,
         1,
@@ -982,6 +1043,12 @@ abstract final class PlaybackPlaySites {
         videoPlayOrPause,
         2,
         _toggle,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/playback_remote.part.dart',
+        videoDiscMenuKey,
+        1,
+        _remote,
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/playback_remote.part.dart',

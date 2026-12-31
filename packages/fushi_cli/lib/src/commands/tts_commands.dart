@@ -1,5 +1,8 @@
 import 'package:args/args.dart';
 
+import 'package:fushi_cli/src/commands/audiobook_export_commands.dart'
+    show mangaClipCommand;
+import 'package:fushi_cli/src/commands/manga_annotation_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli tts …`：漫画有声——演出稿、AI 看图标注、整卷生成、导入外部做好的成品（app 侧路由见
@@ -10,7 +13,7 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
     name: 'tts',
     summary:
         '漫画有声：演出稿 / AI 标注 / 改句改角色 / 单句或按角色重生成 / 按句换本地音频 / 导出导入有声漫画包 / '
-        '整卷生成 / 导入成品',
+        '整卷生成 / 导入成品 / 导出片段视频',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'voices',
@@ -45,6 +48,7 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         configure: _configureAnnotate,
         build: _buildAnnotate,
+        aiEndpoints: <String>['POST /api/admin/tts/manga/:key/annotate'],
         render: _renderStatusPart,
       ),
       CtlCommandSpec(
@@ -53,6 +57,7 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         build: _buildAnnotateCancel,
       ),
+      ...mangaAnnotationCommands,
       CtlCommandSpec(
         name: 'line',
         summary: '改一句：说话人 / 类型 / 一拍 / 语气与强度 / 页内位置 / 手填文字 / 错字修正',
@@ -104,6 +109,7 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         build: _buildRenderCancel,
       ),
+      mangaClipCommand,
       CtlCommandSpec(
         name: 'import',
         summary: '导入做好的成品清单 manifest.json（与漫画卡「导入漫画有声」同一套校验；已有成品要 --yes 才替换）',

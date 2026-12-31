@@ -969,4 +969,36 @@ void main() {
       expect(r.next.single.audioRange, isNull);
     });
   });
+
+  test('contextCounts 跟着草稿的实际句数走：整体设置、清空各通知一次，没变不通知', () {
+    final MiningSentenceDraft draft = MiningSentenceDraft();
+    final List<SentenceContextCounts> seen = <SentenceContextCounts>[];
+    draft.contextCounts.addListener(() => seen.add(draft.contextCounts.value));
+    expect(draft.contextCounts.value, kNoSentenceContext);
+
+    void set(List<String> prev, List<String> next) => draft.setContext(
+      prev: <MiningDraftSentence>[
+        for (final String s in prev) MiningDraftSentence(sentence: s),
+      ],
+      next: <MiningDraftSentence>[
+        for (final String s in next) MiningDraftSentence(sentence: s),
+      ],
+    );
+    set(<String>['前'], <String>[]);
+    // 到了段落边界：再加一句解析出来的还是这一句。
+    set(<String>['前'], <String>[]);
+    set(<String>['前二', '前'], <String>['后']);
+    draft.setSentenceRemoved(
+      slot: SentenceContextSlot.prev,
+      index: 0,
+      removed: true,
+    );
+    draft.clear();
+    draft.clear();
+    expect(seen, <SentenceContextCounts>[
+      (prev: 1, next: 0),
+      (prev: 2, next: 1),
+      kNoSentenceContext,
+    ]);
+  });
 }

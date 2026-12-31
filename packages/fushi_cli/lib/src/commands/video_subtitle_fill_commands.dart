@@ -5,14 +5,15 @@ import 'package:fushi_cli/src/ctl_commands.dart';
 /// `fushi_cli video sub-fill`：整库补字幕（app 侧路由见
 /// `fushi/lib/src/ops/ctl_video_subtitle_fill_routes.dart`）。
 ///
-/// 每集按目标语言判缺：已有 / 关了的不动；内封文本轨选上；内封图形轨 OCR；再不行在线
-/// 下载（原盘按 ASR 逐句重定时，版本对不上改用 ASR 稿）；还没有就本地 ASR 生成。
-/// 不发任何 AI 请求。任务在 app 里后台跑，`video job <id>` 看进度，`--status` 看报告。
+/// 每集按目标语言判缺：已有 / 关了的不动；内封文本轨选上；再在线下载（原盘按 ASR
+/// 逐句重定时）；下不到或版本对不上就 OCR 内封图形轨；还没有就本地 ASR 生成。
+/// 指派了「视频搜索」的 AI 时由它给下载候选排序，识别与 OCR 不发 AI 请求。任务在 app 里后台跑，`video job <id>` 看进度，`--status` 看报告。
 const List<CtlCommandSpec> videoSubtitleFillCommands = <CtlCommandSpec>[
   CtlCommandSpec(
     name: 'sub-fill',
-    summary: '整库补字幕：缺目标语言字幕的集按 内封 → OCR → 下载（原盘重定时）→ 生成 补上',
+    summary: '整库补字幕：缺目标语言字幕的集按 内封文字 → 下载（原盘重定时）→ 图形字幕 OCR → 生成 补上',
     usage: '--lang <ja> [--collection <id> | --books <uid,uid>] [--dry-run]',
+    aiEndpoints: <String>['POST /api/admin/video/subtitle-fill'],
     configure: _configure,
     build: _build,
     render: _render,

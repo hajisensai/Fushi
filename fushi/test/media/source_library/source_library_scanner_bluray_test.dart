@@ -17,6 +17,7 @@ import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
@@ -189,6 +190,47 @@ void main() {
     }
     return result;
   }
+
+  test('用户移除过的标题重扫不回来；整张盘都移除时盘也不再导入（反馈 XuYRmdvJOi）', () async {
+    final FushiDatabase db = _memDb();
+    addTearDown(db.close);
+    final String disc = p.join(tmp.path, 'S1', 'DISC1');
+    _writeDisc(disc, <String>['00011', '00012', '00013']);
+    final SourceLibraryRow source = await _videoSource(db, tmp.path);
+    Future<Set<String>> rescan() async {
+      final SourceScanSummary r = await SourceLibraryScanner(
+        db,
+        transcribeAudiobook: null,
+      ).scan(source);
+      expect(r.succeeded, isTrue, reason: r.error ?? '');
+      return <String>{
+        for (final VideoBookRow v in await db.allVideoBooks())
+          p.basename(rootRegistry.localPathOrEmpty(v.videoPath)),
+      };
+    }
+
+    expect(await rescan(), hasLength(3));
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final VideoBookRow second = (await db.allVideoBooks()).firstWhere(
+      (VideoBookRow v) =>
+          rootRegistry.localPathOrEmpty(v.videoPath).endsWith('00002.mpls'),
+    );
+    await repo.deleteVideoBooks(<String>[
+      second.bookUid,
+    ], dismissFromSources: true);
+    expect(await rescan(), <String>{'00001.mpls', '00003.mpls'});
+
+    await repo.deleteVideoBooks(<String>[
+      for (final VideoBookRow v in await db.allVideoBooks()) v.bookUid,
+    ], dismissFromSources: true);
+    expect(await rescan(), isEmpty);
+    expect(await rescan(), isEmpty, reason: '第二轮也不回来');
+
+    for (final RemovedSourceItem i in await removedSourceItems(db, source.id)) {
+      await db.restoreDismissedSourceEntries(source.id, i.relPaths);
+    }
+    expect(await rescan(), hasLength(3));
+  });
 
   test('两张目录同名的盘各自一条合集，重扫成员不互相吞', () async {
     final FushiDatabase db = _memDb();

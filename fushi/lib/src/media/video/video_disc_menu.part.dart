@@ -417,6 +417,7 @@ extension VideoDiscMenuController on VideoPlayerController {
     _setDiscLoadStage('disc-prepared');
   }
 
+  @startsPlayback
   Future<void> discNavigation(String action) async {
     final List<String> command = videoDiscNavigationCommand(action);
     await _sendDiscCommand(command);
@@ -424,6 +425,7 @@ extension VideoDiscMenuController on VideoPlayerController {
 
   /// Sends a remote-control [key] through the command table of the session's
   /// disc type ([videoDiscMenuKeyActions]).
+  @startsPlayback
   Future<void> discMenuKey(VideoDiscMenuKey key) =>
       _sendDiscCommand(videoDiscMenuKeyCommand(discType, key));
 
@@ -436,6 +438,7 @@ extension VideoDiscMenuController on VideoPlayerController {
   /// a click on blank space is not (libbluray `_mouse_move` reports no valid
   /// button, so `BD_VK_MOUSE_ACTIVATE` is refused). The page uses this as the
   /// "clicked blank space" signal for its session bar.
+  @startsPlayback
   Future<bool> clickDiscMenu(double x, double y) =>
       _sendDiscCommand(videoDiscNavigationCommand('mouse-click', x: x, y: y));
 
@@ -465,7 +468,18 @@ extension VideoDiscMenuController on VideoPlayerController {
       // diagnostic log, and let the post-command sample below decide the menu
       // state — an inactive navigation is surfaced there as
       // 'navigation-open-failed', never inferred from this result.
+      final bool pausedMenuActivation =
+          !player.state.playing && isBlurayMenuActivation(_discState, command);
+      final int revision = remoteControlRevision;
       consumed = await runVideoDiscInputCommand(native, command);
+      if (!_isCurrentLoad(player, token)) return consumed;
+      if (consumed &&
+          pausedMenuActivation &&
+          revision == remoteControlRevision &&
+          !player.state.playing) {
+        await _startPlaybackForDiscActivation();
+        if (!_isCurrentLoad(player, token)) return consumed;
+      }
       if (!consumed) {
         ErrorLogService.instance.logDiagnostic(
           'VideoDiscMenu.input',

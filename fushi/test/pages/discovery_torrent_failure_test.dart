@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:fushi/src/media/downloads/torrent_download_actions.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,7 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/discovery_host.dart';
@@ -21,6 +19,7 @@ import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
@@ -60,7 +59,7 @@ void main() {
         ),
       );
       final String selection = discoveryTorrentResolveFailureMessage(
-        const CoreAudioFileMatchException(
+        const DiscoveryTorrentSelectionException(
           'Multiple torrent files match volume',
         ),
       );
@@ -212,28 +211,16 @@ void main() {
   });
 
   test('discovery page delegates downloads to the shared staged path', () {
-    final String page = File(
+    final String download = DartSource.file(
       'lib/src/pages/implementations/media_discovery_page.dart',
-    ).readAsStringSync();
-    final int downloadStart = page.indexOf('Future<void> _download(');
-    expect(downloadStart, isNonNegative);
-    final String download = page.substring(
-      downloadStart,
-      page.indexOf('\n  }\n', downloadStart),
-    );
+    ).bodyCode('_download');
     // 页面只管「解析中」状态；不得再自带一份会吞掉阶段信息的 catch。
     expect(download, contains('startDiscoveryItemDownload('));
     expect(download, isNot(contains('catch')));
 
-    final String actions = File(
+    final String enqueue = DartSource.file(
       'lib/src/media/downloads/torrent_download_actions.dart',
-    ).readAsStringSync();
-    final String enqueue = actions.substring(
-      actions.indexOf(
-        'Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent',
-      ),
-      actions.indexOf('String genericPushMessage'),
-    );
+    ).bodyCode('enqueueSelectedDiscoveryTorrent');
     expect(enqueue, contains('on Exception catch (error, stack)'));
     expect(
       enqueue,

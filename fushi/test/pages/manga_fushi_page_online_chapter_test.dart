@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -39,6 +41,8 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/kavita_progress_dto.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
@@ -385,11 +389,11 @@ class _KavitaServer {
         case '/api/Plugin/authenticate':
           reply = <String, Object?>{'token': 'jwt'};
         case '/api/Reader/get-progress':
-          reply = <String, Object?>{
-            'chapterId': 201,
-            'pageNum': page,
-            'lastModifiedUtc': DateTime.now().toUtc().toIso8601String(),
-          };
+          reply = kavitaProgressDto(
+            chapterId: 201,
+            pageNum: page,
+            modifiedAt: DateTime.now(),
+          );
         case '/api/Reader/progress':
           page = (jsonDecode(body) as Map<String, Object?>)['pageNum']! as int;
           pushedPages.add(page);
@@ -736,7 +740,15 @@ void main() {
           }
 
           void dismiss(BuildContext context) => Navigator.of(context).pop();
+          final List<String> notices = <String>[];
+          final MineNoticeHost host = MineNoticeHost.claim(
+            isForeground: () => true,
+            showMine: (_) {},
+            show: (HostedNotice notice) => notices.add(notice.message),
+          );
+          addTearDown(host.release);
           await openAnd(dismiss);
+          expect(notices, contains(t.kavita_progress_conflict_paused));
           expect(tester.widget<Text>(currentPage).data, startsWith(c.landing));
           await closeBook();
 
@@ -1164,22 +1176,33 @@ void main() {
     }
     // 装载尾部的缓存恢复 / 任务接回 / 进入即识别在直读时整段跳过，改起页级识别
     // （BUG-2822）。
-    final int tail = source.indexOf('    if (streaming) {');
-    expect(tail, isNonNegative);
-    final String rest = source.substring(tail, tail + 1200);
-    final int streamingReturn = rest.indexOf('return;');
-    expect(streamingReturn, isNonNegative);
+    final DartSource ocrSrc = DartSource(source);
+    final FunctionBody onPresented = ocrSrc.body('onChapterPresented');
+    final IfStatement streamingIf = nodesOf<IfStatement>(onPresented)
+        .singleWhere(
+          (IfStatement stmt) => stmt.expression.toSource() == 'streaming',
+        );
+    final String streamingBranch = ocrSrc.code(streamingIf.thenStatement);
     expect(
-      rest.substring(0, streamingReturn),
+      streamingBranch,
       contains('maybeStartStreaming()'),
       reason: '直读章就绪时要起边看边识别',
     );
     expect(
-      rest.indexOf('_recoverIncrementalCache('),
-      greaterThan(streamingReturn),
+      nodesOf<ReturnStatement>(streamingIf.thenStatement),
+      isNotEmpty,
+      reason: '直读分支必须早退，跳过整卷缓存恢复与整卷识别',
+    );
+    final int streamingEnd = streamingIf.end;
+    expect(
+      callsNamed(onPresented, '_recoverIncrementalCache').single.offset,
+      greaterThan(streamingEnd),
       reason: '整卷缓存恢复必须在直读分支 return 之后',
     );
-    expect(rest.indexOf('maybeStartVolume()'), greaterThan(streamingReturn));
+    expect(
+      callsNamed(onPresented, 'maybeStartVolume').single.offset,
+      greaterThan(streamingEnd),
+    );
     // 页面换上装好的一章（loaderHostAdoptChapter）尾部把这一段整体交给 OCR controller。
     expect(
       File(

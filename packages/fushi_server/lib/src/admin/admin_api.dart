@@ -15,6 +15,7 @@ import 'package:fushi_engine/anki_sync/anki_box_landing.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
     show parseAsrAudioProfile;
+import 'package:fushi_engine/media/source_library/source_dismissal_ops.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
@@ -40,6 +41,8 @@ import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_device_backups.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_extension_tokens.dart';
+import 'package:fushi_server/src/admin/admin_host_proxy.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/admin/pair_link_qr.dart';
 import 'package:fushi_server/src/self_update/server_release.dart';
@@ -74,6 +77,9 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/host_ai_endpoints.dart'
+    show kAdminHostProxyRoot;
+import 'package:fushi_server/src/server_ai_route.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
@@ -114,9 +120,24 @@ class AdminApi {
   /// 词典导入的原生导入器（null = 真原生库）；测试注入假的。
   final DictArchiveImporter? _dictionaryImporter;
 
-  /// HTTP 入口（WebUI、`fushi_server ctl`）：按路由表分发，见 admin_wire.dart。
-  Future<shelf.Response> handle(shelf.Request request) =>
-      _table.handle(request);
+  /// HTTP 入口（WebUI、`fushi_server ctl`）：按路由表分发，见 admin_wire.dart。[origin] 由
+  /// [AdminServer] 按凭据判；整次请求在它的 AI 调用上下文里跑，各路由（含代调）从那里继承。
+  Future<shelf.Response> handle(
+    shelf.Request request, {
+    CtlCallOrigin origin = CtlCallOrigin.app,
+  }) => AiCallContext(origin: origin).run(() => _table.handle(request));
+
+  /// 外部 AI 操作时由谁做：决定的存取与核对。
+  late final ServerAiRoute aiRoute = ServerAiRoute(
+    prefs: ctx.host.prefs,
+    db: ctx.db,
+    provider: () => ctx.config.ai?.provider(),
+  );
+
+  late final AdminHostAiGate _hostAi = AdminHostAiGate(
+    route: aiRoute,
+    jobs: () => ctx.host.jobs,
+  );
 
   /// 进程内入口（远端 AI 助手的 `server.*` 操作、撤销、任务状态读数）：按端点声明
   /// 直接调同一个处理器。见 [AdminInvoke]。
@@ -185,6 +206,9 @@ class AdminApi {
     uploads: uploads,
   );
 
+  /// 「连接浏览器扩展」端点（`/api/admin/pairing/extensions*`，见 admin_extension_tokens.dart）。
+  late final AdminExtensionTokens extensionTokens = AdminExtensionTokens(ctx);
+
   /// progress-only 记录端点（`/api/admin/progress-only*`，见 admin_progress_only.dart）：
   /// 与互联推送同一个库服务实例的同一个模块槽位。
   late final AdminProgressOnly progressOnly = AdminProgressOnly(
@@ -221,8 +245,18 @@ class AdminApi {
     dictionaries.register(t);
     // 词典翻阅：与 app 控制通道同一份 engine 实现（dictionary_browse_ops.dart）。
     t.engineOps(buildServerDictionaryBrowseOps(() => ctx.host.dictionaries));
+    // 外部 AI 操作时由谁做：与 app 控制通道同一份 engine 实现（ai_route_ops.dart）。
+    t.engineOps(aiRoute.ops());
     libraryContents.register(t);
+    // 库根里移除过的条目：与 app 同一份 engine 实现（source_dismissal_ops.dart）。
+    t.engineOps(
+      buildLibraryRemovedOps(
+        LibraryRemovedOpMount.server,
+        database: () => ctx.db,
+      ),
+    );
     progressOnly.register(t);
+    extensionTokens.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
     String id(CtlCall c) => c.params['id']!;
@@ -532,18 +566,23 @@ class AdminApi {
       path: '/api/$rest',
       query: request.requestedUri.hasQuery ? request.requestedUri.query : null,
     );
-    final Map<String, String> headers = <String, String>{
-      for (final MapEntry<String, String> e in request.headers.entries)
-        if (e.key.toLowerCase() != 'authorization' &&
-            e.key.toLowerCase() != 'cookie')
-          e.key: e.value,
-    };
-    return server.handleInProcess(
-      shelf.Request(
-        request.method,
-        target,
-        headers: headers,
-        body: request.read(),
+    return _hostAi.handle(
+      request,
+      // 点段归一之后的路径，与真正转发的是同一条。
+      admin: target.path.replaceFirst('/api', kAdminHostProxyRoot),
+      origin: AiCallContext.current?.origin ?? CtlCallOrigin.app,
+      forward: (shelf.Request checked) => server.handleInProcess(
+        shelf.Request(
+          checked.method,
+          target,
+          headers: <String, String>{
+            for (final MapEntry<String, String> e in checked.headers.entries)
+              if (e.key.toLowerCase() != 'authorization' &&
+                  e.key.toLowerCase() != 'cookie')
+                e.key: e.value,
+          },
+          body: checked.read(),
+        ),
       ),
     );
   }
@@ -551,7 +590,9 @@ class AdminApi {
   // ── 状态 ─────────────────────────────────────────────────────────────
 
   Future<CtlReply> _status() async {
-    final List<FushiPairedPeerRow> peers = await ctx.db.getPairedPeers();
+    final List<FushiPairedPeerRow> peers = await pairedInterconnectDevices(
+      ctx.db,
+    );
     final int videos = (await ctx.db.allVideoBooks()).length;
     final int books = (await ctx.db.getAllEpubBooks()).length;
     final MangaOcrModelStatus? ocr = await ctx.host.ocrService?.modelStatus();
@@ -595,7 +636,9 @@ class AdminApi {
   // 谁在什么时候让 AI 做了什么；撤销 / 续接在发起的那台设备上做。
 
   Future<Map<String, String>> _peerNames() async => <String, String>{
-    for (final FushiPairedPeerRow peer in await ctx.db.getPairedPeers())
+    for (final FushiPairedPeerRow peer in await pairedInterconnectDevices(
+      ctx.db,
+    ))
       peer.peerId: peer.deviceName ?? '',
   };
 
@@ -707,7 +750,10 @@ class AdminApi {
         : pendingList.last;
     final Map<FushiPairOriginClass, DateTime> lockouts =
         ctx.host.pairingLockouts;
-    final List<FushiPairedPeerRow> peers = await ctx.db.getPairedPeers();
+    // 签给浏览器扩展的凭据不是设备，单独列在 pairing/extensions。
+    final List<FushiPairedPeerRow> peers = await pairedInterconnectDevices(
+      ctx.db,
+    );
     final Set<String> owners = await _ownerDevices.ownerDevicePeerIds();
     final Map<String, String> deviceKeys = await _ownerDevices
         .deviceKeyFingerprints();
@@ -767,9 +813,9 @@ class AdminApi {
   ) async {
     final Object? owner = body['owner'];
     if (owner is! bool) throw const FormatException('owner must be a boolean');
-    final bool paired = (await ctx.db.getPairedPeers()).any(
-      (FushiPairedPeerRow r) => r.peerId == peerId,
-    );
+    final bool paired = (await pairedInterconnectDevices(
+      ctx.db,
+    )).any((FushiPairedPeerRow r) => r.peerId == peerId);
     if (!paired) return _err(404, 'peer $peerId not found');
     final bool result = await _ownerDevices.setOwnerDevicePeer(peerId, owner);
     if (owner && !result) {

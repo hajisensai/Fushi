@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 操作的风险级，决定 AI 前端怎么执行（spec §5.2）。
@@ -512,13 +513,18 @@ class OpUndoOutcome {
 /// 一次执行留下的撤销载荷：可 JSON 编码，持久化进本机 `ai_agent_actions`，
 /// 过了会话、重启 app 也能按 [FushiOp.undo] 的 [OpUndo.revert] 撤销。
 class OpUndoRecord {
-  const OpUndoRecord({required this.payload, this.before, this.after})
-    : _fields = null;
+  const OpUndoRecord({
+    required this.payload,
+    this.before,
+    this.after,
+    this.userConfirmed = false,
+  }) : _fields = null;
 
   OpUndoRecord._scoped(OpUndoRecord source, Set<String> fields)
     : payload = source.payload,
       before = source.before,
       after = source.after,
+      userConfirmed = source.userConfirmed,
       _fields = fields;
 
   static const String _fieldKey = '_fushiUndoFields';
@@ -537,6 +543,9 @@ class OpUndoRecord {
   /// 给人看的「改前 → 改后」（对话里与操作记录页显示）。可空。
   final String? before;
   final String? after;
+
+  /// 执行途中 app 弹过确认、用户点了同意：操作记录据此记「经你确认」。
+  final bool userConfirmed;
 }
 
 /// 由持有数据的后端实现的条件还原。必须在同一事务、领域写锁内或通过版本化命令
@@ -630,7 +639,11 @@ final class OpUndo {
     return OpUndoRecord._scoped(receipt, Set<String>.unmodifiable(fields));
   }
 
-  Future<OpUndoOutcome> revert(Map<String, Object?> payload) async {
+  /// 撤销是用户对既有改动的反悔，不是新的一次外部 AI 操作：不受 AI 选择约束。
+  Future<OpUndoOutcome> revert(Map<String, Object?> payload) =>
+      AiCallContext.reverting(() => _revert(payload));
+
+  Future<OpUndoOutcome> _revert(Map<String, Object?> payload) async {
     try {
       final Map<String, Object?> data = Map<String, Object?>.of(payload);
       final bool scoped = data.containsKey(OpUndoRecord._fieldKey);
@@ -722,6 +735,7 @@ class FushiOpSpec {
     this.undoable = false,
     this.inProcessOnly = false,
     this.sensitiveResult = false,
+    this.aiFeatures = const <String, OpAiRole>{},
   });
 
   /// 点分域名（`video.subtitle.search`），稳定，可做持久化 key。
@@ -752,6 +766,9 @@ class FushiOpSpec {
   /// 结果含一次性凭据（配对票据等）：AI 前端只给用户看，不交给模型。
   final bool sensitiveResult;
 
+  /// 用到的 AI 功能（键 → 角色，见 [OpAiUse]）。
+  final Map<String, OpAiRole> aiFeatures;
+
   /// AI 执行前要不要用户点确认：不可逆，或声明了强制确认。
   bool get needsConfirmation => risk == OpRisk.irreversible || confirm;
 
@@ -760,16 +777,27 @@ class FushiOpSpec {
   Iterable<OpParam> get gateParams => params.where((OpParam p) => p.userGate);
 
   /// 给模型看的 JSON Schema：**不含** [OpParam.userGate] 参数。
-  Map<String, Object?> modelSchema() => <String, Object?>{
-    'type': 'object',
-    'properties': <String, Object?>{
-      for (final OpParam p in modelParams) p.name: p.toJsonSchema(),
-    },
-    'required': <String>[
+  ///
+  /// [aiRoute] 为 false 时去掉「AI 由谁做」两个参数：内置助手不受选择约束，填了也没用。
+  Map<String, Object?> modelSchema({bool aiRoute = true}) {
+    final List<OpParam> shown = <OpParam>[
       for (final OpParam p in modelParams)
-        if (p.required) p.name,
-    ],
-  };
+        if (aiRoute || aiFeatures.isEmpty || !_isAiRouteParam(p)) p,
+    ];
+    return <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{
+        for (final OpParam p in shown) p.name: p.toJsonSchema(),
+      },
+      'required': <String>[
+        for (final OpParam p in shown)
+          if (p.required) p.name,
+      ],
+    };
+  }
+
+  static bool _isAiRouteParam(OpParam param) =>
+      kAiRouteParams.any((OpParam p) => p.name == param.name);
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
@@ -783,6 +811,11 @@ class FushiOpSpec {
     if (undoable) 'undoable': true,
     if (inProcessOnly) 'inProcessOnly': true,
     if (sensitiveResult) 'sensitiveResult': true,
+    if (aiFeatures.isNotEmpty)
+      'ai': <Map<String, Object?>>[
+        for (final MapEntry<String, OpAiRole> e in aiFeatures.entries)
+          <String, Object?>{'feature': e.key, 'role': e.value.name},
+      ],
     'params': <Map<String, Object?>>[
       for (final OpParam p in params) p.toJson(),
     ],
@@ -800,6 +833,12 @@ class FushiOpSpec {
     undoable: json['undoable'] == true,
     inProcessOnly: json['inProcessOnly'] == true,
     sensitiveResult: json['sensitiveResult'] == true,
+    aiFeatures: <String, OpAiRole>{
+      for (final Object? use in (json['ai'] as List<Object?>? ?? const []))
+        if (use is Map && use['feature'] is String)
+          use['feature']! as String:
+              OpAiRole.values.asNameMap()[use['role']] ?? OpAiRole.assist,
+    },
     params: <OpParam>[
       for (final Object? p in (json['params'] as List<Object?>? ?? const []))
         if (p is Map<String, Object?>) OpParam.fromJson(p),
@@ -842,6 +881,8 @@ class FushiOp {
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
     String? Function(Object? result)? taskIdOf,
     bool Function()? consentGranted,
+    List<OpAiUse> aiUses = const <OpAiUse>[],
+    OpAiRuntime? ai,
   }) : this._(
          OpSpec(
            id: id,
@@ -849,6 +890,7 @@ class FushiOp {
            pattern: route.pattern,
            summary: summary,
            params: params,
+           aiUses: aiUses,
            risk: risk,
            longRunning: longRunning,
            needsUi: needsUi,
@@ -865,6 +907,7 @@ class FushiOp {
          taskStatus: taskStatus,
          taskIdOf: taskIdOf,
          consentGranted: consentGranted,
+         ai: ai,
        );
 
   /// 声明 + 实现（[OpSpec.bind]）。
@@ -879,6 +922,7 @@ class FushiOp {
     String? Function(Object? result)? taskIdOf,
     bool Function()? consentGranted,
     Map<OpParam, OpGateRule> gates = const <OpParam, OpGateRule>{},
+    OpAiRuntime? ai,
   }) : this._(
          decl,
          run: handler,
@@ -890,6 +934,7 @@ class FushiOp {
          taskIdOf: taskIdOf,
          consentGranted: consentGranted,
          gates: gates,
+         ai: ai,
        );
 
   FushiOp._(
@@ -904,6 +949,7 @@ class FushiOp {
     this.taskIdOf,
     this.consentGranted,
     this.gates = const <OpParam, OpGateRule>{},
+    OpAiRuntime? ai,
   }) : _run = run,
        declared = legacyRoute == null {
     _validate();
@@ -921,6 +967,7 @@ class FushiOp {
           prepare: (CtlCall call) =>
               call is OpArgs && identical(call.spec, decl) ? call : parse(call),
         );
+    if (legacyRoute != null) legacyRoute.bindDecl(decl);
     // 可用性门只声明这一次：接到路由上，由路由的唯一入口（[CtlRoute.invokeWith]）在
     // 调处理器之前执行——HTTP 直连、进程内调用器、撤销 / 组合全走那一个入口。
     if (availability != null ||
@@ -931,6 +978,11 @@ class FushiOp {
         listing: listingAvailability,
         forCall: availabilityFor,
       );
+    }
+    if (decl.aiUses.isNotEmpty) {
+      route.bindAiUses(OpAiGate(op: id, uses: decl.aiUses, runtime: ai));
+    } else if (ai != null) {
+      throw ArgumentError('$id：没有声明 aiUses，却给了 OpAiRuntime');
     }
   }
 
@@ -1048,6 +1100,9 @@ class FushiOp {
     undoable: undo != null,
     inProcessOnly: inProcessOnly,
     sensitiveResult: sensitiveResult,
+    aiFeatures: <String, OpAiRole>{
+      for (final OpAiUse use in decl.aiUses) use.feature: use.role,
+    },
   );
 
   /// id 进 AI 线上名时把点换成 `__`：形状只许点分小写段（不含下划线）。
@@ -1127,6 +1182,8 @@ class OpDescription {
     this.taskStatus,
     this.taskIdOf,
     this.consentGranted,
+    this.aiUses = const <OpAiUse>[],
+    this.ai,
   });
 
   final String id;
@@ -1159,6 +1216,12 @@ class OpDescription {
   /// 见 [FushiOp.consentGranted]。
   final bool Function()? consentGranted;
 
+  /// 见 [OpSpec.aiUses]。
+  final List<OpAiUse> aiUses;
+
+  /// 见 [OpAiRuntime]。
+  final OpAiRuntime? ai;
+
   String get routeKey => '$method $pattern';
 
   FushiOp bind(CtlRoute route) => FushiOp(
@@ -1178,6 +1241,8 @@ class OpDescription {
     taskStatus: taskStatus,
     taskIdOf: taskIdOf,
     consentGranted: consentGranted,
+    aiUses: aiUses,
+    ai: ai,
   );
 }
 

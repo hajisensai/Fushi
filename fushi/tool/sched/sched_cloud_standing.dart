@@ -14,6 +14,7 @@
 // is asked for, as often as [schedCloudProbeDue] says (sched_daemon.dart
 // _wantNodes).
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'sched_machine_record.dart';
 import 'sched_model.dart' show SchedCloudProvider;
@@ -72,6 +73,8 @@ enum SchedCloudMiss {
 }
 
 /// [SchedCloudMiss], when (of an ask: when it was asked for) and in words.
+/// The words stay the same for as long as the failure does: a later failure in
+/// other words is news ([SchedCloudStanding.next]).
 typedef SchedCloudMissed = ({int atMs, String why, SchedCloudMiss kind});
 
 /// Whether a provider whose machines [missed] is due for another try at
@@ -123,6 +126,20 @@ typedef SchedCloudShort = ({int sinceMs, String why});
 const Duration kSchedCloudShortAfter = Duration(minutes: 1);
 const Duration kSchedCloudShortFor = Duration(minutes: 10);
 
+/// So many asked for that did not come, and the next ones are not asked for all
+/// at once any more: what lets one come is the account's, and may be used up
+/// (tasks at the same time, which every pool of that account shares).
+/// 2026-12-31 four in a row did not come, and four minutes after the last of
+/// them the other eight were asked for together: none came either (BUG-7014).
+const int kSchedCloudNoShows = 2;
+
+/// For how long one that did not come is news (the log, the health report).
+const Duration kSchedCloudNoShowKept = Duration(hours: 1);
+
+/// How many were there when machines last did not come: [most], since
+/// [askedMs], when the newest of them had been asked for.
+typedef SchedCloudCeiling = ({int most, int askedMs});
+
 /// How a provider stands: when a machine of it last was fit for work, when
 /// that last ended an outage, the outage it is in, and whether its machines
 /// are too few.
@@ -134,6 +151,7 @@ class SchedCloudStanding {
     this.short,
     this.lackMs,
     this.lackedMs,
+    this.ceiling,
   });
 
   final int answeredMs;
@@ -146,6 +164,40 @@ class SchedCloudStanding {
   final int? lackMs;
   final int? lackedMs;
 
+  /// As many as seem to be let in; null: nothing says there is such a limit.
+  /// Up to it they are asked for as the work needs them, past it one at a
+  /// time ([schedCloudProbeDue]): each that comes moves it up.
+  final SchedCloudCeiling? ceiling;
+
+  /// [ceiling] with [there] machines there and [missed] not come.
+  SchedCloudStanding letIn({
+    required int there,
+    required Iterable<SchedCloudMissed> missed,
+  }) {
+    final List<int> asked = <int>[
+      for (final SchedCloudMissed m in missed)
+        if (m.kind == SchedCloudMiss.passes) m.atMs,
+    ];
+    SchedCloudCeiling? now;
+    if (asked.length >= kSchedCloudNoShows) {
+      final int newest = asked.reduce(math.max);
+      final SchedCloudCeiling? was = ceiling;
+      // One more that did not come: what was reached before counts no more.
+      now = was == null || newest > was.askedMs
+          ? (most: there, askedMs: newest)
+          : (most: math.max(was.most, there), askedMs: was.askedMs);
+    }
+    return SchedCloudStanding(
+      answeredMs: answeredMs,
+      backMs: backMs,
+      outage: outage,
+      short: short,
+      lackMs: lackMs,
+      lackedMs: lackedMs,
+      ceiling: now,
+    );
+  }
+
   /// How it stands with its machines too few for the work at [nowMs] as [why]
   /// says, or enough (null).
   SchedCloudStanding lacking(String? why, {required int nowMs}) {
@@ -157,6 +209,7 @@ class SchedCloudStanding {
           short: short,
           lackMs: from,
           lackedMs: last,
+          ceiling: ceiling,
         );
     if (why == null) {
       final int last = lackedMs ?? nowMs;
@@ -201,9 +254,10 @@ class SchedCloudStanding {
         short: short,
         lackMs: lackMs,
         lackedMs: lackedMs,
+        ceiling: ceiling,
       );
     }
-    if (outage != null || seen.isEmpty) return this;
+    if (seen.isEmpty) return this;
     // Healthy by the machine's record, but not looked for here yet.
     if (seen.any((SchedCloudSight s) => s.healthy || s.arriving)) return this;
     ({int atMs, String why})? last;
@@ -214,6 +268,15 @@ class SchedCloudStanding {
       }
       last = (atMs: m.atMs, why: '${s.node}: ${m.why}');
     }
+    // A later probe can have a different, actionable failure. Retain
+    // when the provider went out, and keep it out until it actually answers.
+    final SchedCloudOutage? previous = outage;
+    if (previous != null &&
+        (last == null ||
+            last.atMs <= previous.sinceMs ||
+            last.why == previous.why)) {
+      return this;
+    }
     if (last == null) {
       if (seen.any((SchedCloudSight s) => s.askable)) return this;
       last = (atMs: nowMs, why: 'none takes work, and none can be asked for');
@@ -221,10 +284,11 @@ class SchedCloudStanding {
     return SchedCloudStanding(
       answeredMs: answeredMs,
       backMs: backMs,
-      outage: (sinceMs: nowMs, why: last.why),
+      outage: (sinceMs: previous?.sinceMs ?? nowMs, why: last.why),
       short: short,
       lackMs: lackMs,
       lackedMs: lackedMs,
+      ceiling: ceiling,
     );
   }
 
@@ -235,6 +299,8 @@ class SchedCloudStanding {
     'why': outage?.why,
     'shortMs': short?.sinceMs,
     'shortWhy': short?.why,
+    'most': ceiling?.most,
+    'mostAskedMs': ceiling?.askedMs,
   };
 
   static SchedCloudStanding fromJson(Object? json) {
@@ -245,12 +311,17 @@ class SchedCloudStanding {
     final Object? why = json['why'];
     final Object? shortMs = json['shortMs'];
     final Object? shortWhy = json['shortWhy'];
+    final Object? most = json['most'];
+    final Object? mostAsked = json['mostAskedMs'];
     return SchedCloudStanding(
       answeredMs: answered is int ? answered : 0,
       backMs: back is int ? back : 0,
       outage: since is int && why is String ? (sinceMs: since, why: why) : null,
       short: shortMs is int && shortWhy is String
           ? (sinceMs: shortMs, why: shortWhy)
+          : null,
+      ceiling: most is int && mostAsked is int
+          ? (most: most, askedMs: mostAsked)
           : null,
     );
   }
@@ -301,7 +372,7 @@ class SchedCloudStandings {
   }
 
   /// Takes what is seen of [p]'s machines now; true when that began or ended
-  /// an outage.
+  /// an outage or changed the reason for it.
   bool see(
     SchedCloudProvider p,
     List<SchedCloudSight> seen, {
@@ -311,11 +382,20 @@ class SchedCloudStandings {
     return (_of[p] = was.next(seen, nowMs: nowMs)).outage != was.outage;
   }
 
+  /// Takes in how many of [p]'s machines are [there] and which did not come;
+  /// what [SchedCloudStanding.ceiling] is then.
+  SchedCloudCeiling? letIn(
+    SchedCloudProvider p, {
+    required int there,
+    required Iterable<SchedCloudMissed> missed,
+  }) => (_of[p] = _of[p]!.letIn(there: there, missed: missed)).ceiling;
+
   /// Puts what changed on record. Throws [FileSystemException].
   void save() {
     bool stale(SchedCloudProvider p) =>
         _of[p]!.outage != _written[p]!.outage ||
         _of[p]!.short != _written[p]!.short ||
+        _of[p]!.ceiling != _written[p]!.ceiling ||
         _of[p]!.answeredMs - _written[p]!.answeredMs >= _coarseMs;
     if (!SchedCloudProvider.values.any(stale)) return;
     _record.write(

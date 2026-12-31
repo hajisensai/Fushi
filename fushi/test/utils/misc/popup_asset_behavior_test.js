@@ -69,6 +69,17 @@ class FakeStyle {
     this.priorities.set(name, String(priority));
   }
 
+  getPropertyValue(name) {
+    return typeof this[name] === 'string' ? this[name] : '';
+  }
+
+  removeProperty(name) {
+    const old = this.getPropertyValue(name);
+    delete this[name];
+    this.priorities.delete(name);
+    return old;
+  }
+
   getPropertyPriority(name) {
     return this.priorities.get(name) ?? '';
   }
@@ -353,14 +364,24 @@ class FakeElement {
   }
 
   closest(selector) {
-    // Supports a comma-separated list of simple class selectors only.
-    const classNames = selector.split(',').map((s) => s.trim());
-    if (classNames.some((s) => !s.startsWith('.'))) {
+    // 逗号列表；每段是「祖先 后代」的简单 `tag.class.class` 序列。
+    const parts = selector.split(',').map((s) => s.trim().split(/\s+/));
+    if (parts.some((p) => p.some((s) => !/^[a-z]*(\.[\w-]+)*$/.test(s)))) {
       return null;
     }
+    const hit = (el, s) => {
+      const [tag, ...classes] = s.split('.');
+      return (!tag || el.tagName === tag.toUpperCase()) && classes.every((c) => el.classList?.contains(c));
+    };
+    const matches = (el, p) => {
+      if (!hit(el, p[p.length - 1])) return false;
+      let i = p.length - 2;
+      for (let up = el.parentElement; up && i >= 0; up = up.parentElement) if (hit(up, p[i])) i--;
+      return i < 0;
+    };
     let element = this;
     while (element) {
-      if (classNames.some((s) => element.classList?.contains(s.slice(1)))) {
+      if (parts.some((p) => matches(element, p))) {
         return element;
       }
       element = element.parentElement;
@@ -1199,21 +1220,24 @@ function testBackgroundFiresTapOutsideRegardlessOfChild() {
   }
 }
 
-// ── TODO-1189：点收藏 ☆ 永不触发文档 dismiss（守卫加 .favorite-button）─────────
+// ── TODO-1189：点收藏 ☆ 永不触发文档 dismiss（词条头那一行的按钮一律早退）─────────
 // .audio-button / .mine-button 早退守卫一直有，但 .favorite-button 漏了：父卡片
 // （hasChild=true）点收藏 ☆ 会落到 .entry 卡片分支 → 发 tapOutside →
 // dismissDescendantsOf(parent) 误关子弹窗（app 内 bug）；app 外覆盖窗里同理会连累
 // 整栈。守卫把 .favorite-button 与 audio/mine 同列，点收藏永远 return（不发
-// tapOutside、不选词），无论本层是否有子弹窗。
+// tapOutside、不选词），无论本层是否有子弹窗。现在守卫按「词条头里的按钮」一条覆盖整行。
 
 // 把 target 放进一个 .entry 卡片根内（父层有子弹窗的最坏情形），点收藏按钮本身。
 function buildFavoriteButtonInEntry(context) {
   const entry = new FakeElement('div');
   entry.classList.add('entry');
-  const favBtn = new FakeElement('div');
+  const header = new FakeElement('div');
+  header.classList.add('entry-header');
+  const favBtn = new FakeElement('button');
   favBtn.classList.add('favorite-button');
   context.document.body.appendChild(entry);
-  entry.appendChild(favBtn);
+  entry.appendChild(header);
+  header.appendChild(favBtn);
   return {entry, favBtn};
 }
 
@@ -1247,10 +1271,13 @@ function testAudioAndMineButtonsStillGuarded() {
     const context = loadPopup();
     const entry = new FakeElement('div');
     entry.classList.add('entry');
-    const btn = new FakeElement('div');
+    const header = new FakeElement('div');
+    header.classList.add('entry-header');
+    const btn = new FakeElement('button');
     btn.classList.add(cls);
     context.document.body.appendChild(entry);
-    entry.appendChild(btn);
+    entry.appendChild(header);
+    header.appendChild(btn);
     const result = fireDocumentClick(context, btn, 50, 50, {hasChild: true});
     assert.equal(result.tapOutsideCalls, 0,
       `clicking .${cls} must NOT fire tapOutside (guard intact)`);
@@ -3086,6 +3113,61 @@ testAppExternalPanelSwapsMainDefinition().catch((error) => {
   process.exitCode = 1;
 });
 
+// 反馈 NRFGJuBBVY：✓ 上的提示只写宿主做得到的事；刚覆写过的卡在面板里能撤销。
+async function testMinedHintFollowsHostAndOverwriteCanBeUndone() {
+  for (const [reply, hint] of [
+    [true, '右键或长按：覆写 / 查看已有卡片'],
+    [{ duplicate: true, manageable: true }, '右键或长按：覆写 / 查看已有卡片'],
+    [{ duplicate: true, manageable: false }, '右键或长按：新增为重复卡'],
+  ]) {
+    const context = loadPopup();
+    const calls = newCalls();
+    stubAppExternalHost(context, {
+      matches: [
+        { noteId: 9002, noteCollection: 'c', preview: '旧', canUndoOverwrite: true },
+        { noteId: 9003, noteCollection: 'c', preview: '別' },
+      ],
+      calls,
+    });
+    const undone = [];
+    const base = context.window.flutter_inappwebview.callHandler;
+    context.window.flutter_inappwebview.callHandler = (name, payload) => {
+      if (name === 'duplicateCheck') return Promise.resolve(reply);
+      if (name !== 'undoUpdateEntry') return base(name, payload);
+      undone.push(payload);
+      return Promise.resolve({ ok: true, message: '已恢复', canUndo: false });
+    };
+    const mineButton = buildMineHeader(context);
+    await flush();
+    assert.equal(mineButton.dataset.mined, '1');
+    assert.equal(context.minedManageHint(), hint);
+
+    const click = mineButton.onclick();
+    await flush();
+    const panel = context.document.querySelector('.mined-action-panel');
+    const all = (node, cls, out = []) => {
+      if (node.classList?.contains(cls)) out.push(node);
+      for (const child of node.children ?? []) all(child, cls, out);
+      return out;
+    };
+    const buttons = all(panel, 'mined-overwrite-undo');
+    assert.equal(buttons.length, 1, 'only the card that was just overwritten offers the undo');
+    await buttons[0].onclick();
+    await flush();
+    assert.deepStrictEqual({ ...undone[0] }, { noteId: 9002, noteCollection: 'c' });
+    assert.equal(all(panel, 'mined-definition-status')[0].textContent, '已恢复');
+    assert.equal(buttons[0].style.display, 'none');
+    findPanelButton(context, '取消').onclick();
+    await click;
+    assert.equal(calls.updateEntry.length + calls.mineEntry.length, 0);
+  }
+}
+
+testMinedHintFollowsHostAndOverwriteCanBeUndone().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
 async function testAppExternalPanelCancelWritesNothing() {
   const context = loadPopup();
   context.window.allowDupes = false;
@@ -3340,7 +3422,8 @@ async function testManageGestureIgnoredOnUnminedButton() {
     stopPropagation() {},
   });
   await flush();
-  assert.equal(prevented, false, 'a "+" keeps the native context menu');
+  // 没制过卡的「＋」次级手势归长按菜单（牌组 / 方案 / 高级制卡）；覆写 / 新增菜单不出来。
+  assert.equal(prevented, true, 'the "+" menu owns the secondary gesture');
   assert.equal(calls.findMinedMatches.length, 0);
 }
 
@@ -3424,7 +3507,7 @@ async function testMouseLongPressOnMinedButtonOpensChooser() {
 
   // 松手后内核补发的 click 不能再当单击制一张。
   mineButton.dispatchEvent(pointerEvent('pointerup'));
-  await mineButton.onclick();
+  await mineButton.onclick({ type: 'click', detail: 1 });
   await flush();
   assert.equal(calls.findMinedMatches.length, 1, 'the follow-up click is swallowed');
   assert.equal(calls.mineEntry.length, 0, 'nothing is mined by the release');
@@ -3455,18 +3538,31 @@ async function testMouseLongPressArmingRules() {
   assert.equal(calls.findMinedMatches.length, 0, 'no manage gesture fired');
 }
 
-async function testMouseLongPressIgnoredOnUnminedButton() {
+async function testMouseLongPressOnUnminedButtonOwnsMineMenu() {
   const context = loadPopup();
+  const asked = [];
   context.window.flutter_inappwebview.callHandler = (name) => {
+    asked.push(name);
     if (name === 'duplicateCheck') return Promise.resolve(false);
+    if (name === 'miningDecks') return Promise.resolve({ decks: [], current: null });
     return Promise.resolve(null);
   };
   const mineButton = buildMineHeader(context);
   await flush();
   assert.equal(mineButton.dataset.mined, '');
   mineButton.dispatchEvent(pointerEvent('pointerdown'));
+  assert.equal(pendingLongPressTimers(context).length, 1,
+    'a "+" offers its own menu (deck / scheme / advanced)');
+  fireLongPressTimer(context);
+  await flush();
+  assert.ok(asked.includes('miningDecks'), 'the "+" menu asks for decks');
+  assert.ok(!asked.includes('findMinedMatches'), 'and never the overwrite chooser');
+  mineButton.dispatchEvent(pointerEvent('pointerup'));
+
+  // 问回来什么都没有：次级手势不再拦，长按不武装。
+  mineButton.dispatchEvent(pointerEvent('pointerdown'));
   assert.equal(pendingLongPressTimers(context).length, 0,
-    'a "+" offers no secondary menu, so a long-press never arms');
+    'nothing to offer, so a long-press never arms');
 }
 
 async function testMouseLongPressOnAudioButtonOpensSourceMenu() {
@@ -3484,7 +3580,7 @@ async function testMouseLongPressOnAudioButtonOpensSourceMenu() {
     'a mouse long-press on ♪ opens the source menu');
   assert.equal(button.dataset.fushiSuppressClick, '1',
     'the follow-up click must not also play the default source');
-  await button.onclick();
+  await button.onclick({ type: 'click', detail: 1 });
   assert.equal(button.dataset.fushiSuppressClick, undefined, 'the swallow is one-shot');
 
   // 右键与菜单键仍走同一入口。
@@ -3512,7 +3608,7 @@ for (const t of [
   testNativeLanePassesOpenChooserIntent,
   testMouseLongPressOnMinedButtonOpensChooser,
   testMouseLongPressArmingRules,
-  testMouseLongPressIgnoredOnUnminedButton,
+  testMouseLongPressOnUnminedButtonOwnsMineMenu,
   testMouseLongPressOnAudioButtonOpensSourceMenu,
 ]) {
   pendingAllowDupesTests.add(t.name);
@@ -6199,10 +6295,9 @@ function headerButtonsOf(header) {
 function slotClassesOf(header) {
   const known = ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button',
     'mine-scheme-button', 'ctx-adjust-button'];
-  // 「目录」钮（toc-button，也带 ctx-adjust-button 样式类）每个词条头都有、排布里没写时
-  // 落在末尾，单独在 testHeaderButtonsDefaultOrderUnchangedWithoutConfig 里验，这里不计。
+  // 「目录」/「搜索」钮每个词条头都有、⋯ / 关闭是宿主控件，都不是这里要验的槽位。
   return Array.from(headerButtonsOf(header)).filter((node) =>
-    !(node.classList && node.classList.contains('toc-button'))).map((node) =>
+    !['toc-button', 'head-control'].some((c) => node.classList && node.classList.contains(c))).map((node) =>
     known.find((name) => (node.className || '').split(/\s+/).includes(name) ||
       (node.classList && node.classList.contains(name))) || '?');
 }
@@ -6214,11 +6309,13 @@ async function testHeaderButtonsDefaultOrderUnchangedWithoutConfig() {
   const header = context.createEntryHeader(srsEntry(), 0);
   await flush();
   assert.deepStrictEqual(slotClassesOf(header),
-    ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button'],
-    'no injected config -> the pre-customisation order');
+    ['favorite-button', 'srs-status-badge', 'open-anki-button', 'mine-button'],
+    'no injected config -> registration order, with the mine button always last');
   const buttons = Array.from(headerButtonsOf(header));
-  assert.ok(!buttons.some((b) => b.classList && b.classList.contains('toc-button')),
-    'the contents (toc) slot is hidden by default (BUG-6244)');
+  const shown = buttons.filter((b) => b.classList.contains('favorite-button') ||
+    b.classList.contains('mine-button') || b.classList.contains('head-control'));
+  assert.deepStrictEqual(buttons.filter((b) => !b.classList.contains('is-in-more')), shown,
+    'without config only favorite, mine and the ⋯ control sit in the row; the rest wait in ⋯');
 }
 
 async function testHeaderButtonsFollowUserOrderAndHidden() {
@@ -6234,8 +6331,8 @@ async function testHeaderButtonsFollowUserOrderAndHidden() {
   const header = context.createEntryHeader(srsEntry(), 0);
   await flush();
   assert.deepStrictEqual(slotClassesOf(header),
-    ['ctx-adjust-button', 'open-anki-button', 'mine-button', 'favorite-button', 'srs-status-badge'],
-    'slots follow the configured order; unknown slots are ignored');
+    ['ctx-adjust-button', 'open-anki-button', 'favorite-button', 'srs-status-badge', 'mine-button'],
+    'slots follow the configured order with mine fixed last; unknown slots are ignored');
   const favorite = findByClassDeep(header, 'favorite-button');
   assert.ok(favorite.classList.contains('fushi-user-hidden'),
     'a hidden slot stays in the DOM, only marked hidden');
@@ -6278,8 +6375,8 @@ async function testMiningSchemeButtonIsItsOwnMineButton() {
     {expression: '猫', reading: 'ねこ', matched: '猫', frequencies: [], pitches: [], rules: []}, 0);
   await flush();
   assert.deepStrictEqual(slotClassesOf(header),
-    ['favorite-button', 'mine-button', 'mine-scheme-button', 'open-anki-button',
-      'srs-status-badge']);
+    ['favorite-button', 'mine-scheme-button', 'open-anki-button', 'srs-status-badge',
+      'mine-button']);
   const scheme = findByClassDeep(header, 'mine-scheme-button');
   const mine = findByClassDeep(header, 'mine-button');
   assert.equal(scheme.textContent, '+假名', 'the scheme button shows its label');
@@ -6376,7 +6473,7 @@ async function testMiningSchemeButtonTipShowsWhatItDoes() {
   assert.equal(audio.__fushiTipDetails().rows[0].value, 'C');
   fire(audio, 'pointerleave', 'touch');
   assert.equal(pinned(), true, 'lifting the finger keeps the tip');
-  await audio.onclick();
+  await audio.onclick({ type: 'click', detail: 1 });
   assert.equal(mined, 0, 'the press that opened the tip does not mine');
   // 再点一下按钮：收起提示并制卡。
   fire(audio, 'pointerdown', 'touch');
@@ -6421,35 +6518,24 @@ async function testMiningSchemeButtonNotBlockedByQueuedPlainCard() {
   assert.deepStrictEqual(JSON.parse(mined[1].miningOverrides), {deck: 'Sentences'});
 }
 
-async function testMiningButtonsFoldIntoOverflowAfterThree() {
+async function testMiningSchemeButtonsFollowTheirTier() {
   const context = loadPopup();
   const schemes = {};
-  for (const id of ['a', 'b', 'c', 'd']) {
+  for (const id of ['a', 'b', 'c']) {
     schemes[`scheme:${id}`] = {label: id.toUpperCase(), overrides: {deck: id}};
   }
   context.window.__fushiHeaderButtons = {
-    order: ['mine', 'scheme:a', 'scheme:b', 'scheme:c', 'scheme:d'],
-    hidden: ['scheme:b'],
-    schemes,
+    order: ['scheme:a', 'scheme:b', 'scheme:c'], pinned: ['scheme:a'], hidden: ['scheme:b'], schemes,
   };
   context.window.flutter_inappwebview.callHandler = (name) =>
     Promise.resolve(name === 'duplicateCheck' ? false : null);
   const header = context.createEntryHeader(srsEntry(), 0);
   await flush();
-  const container = findByClassDeep(header, 'header-buttons');
-  const toggle = findByClassDeep(header, 'mine-overflow-toggle');
-  assert.ok(toggle, 'more than three visible mining buttons -> a ⋯ toggle');
-  const folded = Array.from(container.children)
-    .filter((n) => n.classList && n.classList.contains('mine-overflow-item'))
-    .map((n) => n.textContent);
-  assert.deepStrictEqual(folded, ['+D'],
-    '+ / +A / +C stay inline (hidden +B does not count), +D folds behind ⋯');
-  const children = Array.from(container.children);
-  assert.equal(children.indexOf(toggle) + 1,
-    children.findIndex((n) => n.textContent === '+D'), '⋯ sits where the folded buttons start');
-  toggle.onclick({stopPropagation() {}});
-  assert.ok(container.classList.contains('mine-overflow-open'), '⋯ expands in place');
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  const tier = (n) => n.classList.contains('fushi-user-hidden') ? 'hidden'
+    : n.classList.contains('is-in-more') ? 'more' : 'pinned';
+  assert.deepStrictEqual(Array.from(headerButtonsOf(header))
+    .filter((n) => n.classList.contains('mine-scheme-button')).map((n) => [n.textContent, tier(n)]),
+    [['+A', 'pinned'], ['+B', 'hidden'], ['+C', 'more']]);
 }
 
 async function testMiningSchemeButtonsAbsentWhenMiningModuleOff() {
@@ -6480,7 +6566,7 @@ async function testBridgeCapsSwitchWithinOneRealm() {
 
   // 清单缺省时只保留原本的功能开关。
   assert.deepStrictEqual(slotClassesOf(build()),
-    ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button']);
+    ['favorite-button', 'srs-status-badge', 'open-anki-button', 'mine-button']);
   await flush();
   assert.ok(calls.includes('duplicateCheck') && calls.includes('favoriteCheck'));
   calls.length = 0;
@@ -6518,7 +6604,7 @@ async function testBridgeCapsSwitchWithinOneRealm() {
     openSentenceContextModal: true, crossAppAudioAvailable: true};
   win.sentenceContextPreviewEnabled = true;
   const mineOnly = build();
-  assert.deepStrictEqual(slotClassesOf(mineOnly), ['mine-button', 'ctx-adjust-button']);
+  assert.deepStrictEqual(slotClassesOf(mineOnly), ['ctx-adjust-button', 'mine-button']);
   await flush();
   // 「目录」钮也带 ctx-adjust-button 样式类，点的是句子上下文调整钮。
   Array.from(headerButtonsOf(mineOnly)).find((node) =>
@@ -6616,7 +6702,7 @@ testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
   .then(testMiningSchemeButtonIsItsOwnMineButton)
   .then(testMiningSchemeButtonTipShowsWhatItDoes)
   .then(testMiningSchemeButtonNotBlockedByQueuedPlainCard)
-  .then(testMiningButtonsFoldIntoOverflowAfterThree)
+  .then(testMiningSchemeButtonsFollowTheirTier)
   .then(testMiningSchemeButtonsAbsentWhenMiningModuleOff)
   .then(
   () => console.log('header button arrangement tests passed'),

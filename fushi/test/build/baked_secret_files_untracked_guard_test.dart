@@ -50,6 +50,7 @@ Directory _scratchRepo() {
   for (final String name in <String>[
     'secret_guard.sh',
     'secret_guard.py',
+    'git_objects.py',
     'install.sh',
   ]) {
     File(
@@ -171,12 +172,7 @@ void main() {
         wf,
         contains(r'run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"'),
       );
-      expect(
-        wf,
-        contains(
-          r'BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}',
-        ),
-      );
+      expect(wf, contains(r'BASE_SHA: ${{ steps.range.outputs.base }}'));
     });
 
     test('install.sh 把 staged 模式装进 pre-commit 与 pre-merge-commit', () {

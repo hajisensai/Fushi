@@ -304,6 +304,7 @@ class LyricsPlayerCallbacks {
     this.onCompactControlsExpandedChanged,
     this.onPositionJump,
     this.onOpenJumpHistory,
+    this.onVolumePanel,
     this.onAvSyncPanel,
     this.onExportSubtitle,
     this.onOpenVisualizer,
@@ -315,6 +316,9 @@ class LyricsPlayerCallbacks {
 
   /// 进全屏歌词动画（[ReaderLyricsPlayerOverlay.visualizer]）。null = 不显示该键。
   final VoidCallback? onOpenVisualizer;
+
+  /// 从音量键打开按书保存的音量面板。
+  final ValueChanged<LyricsMenuAnchor>? onVolumePanel;
 
   /// 打开音画同步面板（锚定在按钮上；整本偏移，与设置 › 有声书「音画同步」同一个
   /// 偏好）。由页面弹，面板开着期间页面停表。null = 不显示该键。

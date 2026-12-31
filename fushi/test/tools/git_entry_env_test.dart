@@ -111,13 +111,25 @@ void main() {
 
   /// tool/git_hooks/ 下不是 git 入口的脚本：安装器与入口共用的库 / 起 Dart 的
   /// 公共跑法（入口经它们起 Dart，实跑场景随入口一起覆盖到）。
+  /// sched_generation_guard.sh 由入口 secret_guard.sh 调，实跑 ⑥ 覆盖到。
   const Set<String> helpers = <String>{
+    'sched_generation_guard.sh',
     'install.sh',
     'git_env.sh',
     'run_repo_dart.sh',
   };
 
   group('登记面解析器', () {
+    test('带类型的形参只在顶层冒号处分隔名称和类型', () {
+      expect(_signature('repo: str, data: crate::Options').positional, [
+        'repo',
+        'data',
+      ]);
+      expect(_signature('std::string arg, Map<String, int> flags').positional, [
+        'arg',
+        'flags',
+      ]);
+    });
     Map<String, String> commandsOf(
       String src, {
       Set<String> registered = const <String>{},
@@ -2562,6 +2574,20 @@ exit 0
         isEmpty,
         reason: 'pre-commit 的密钥守卫起了 Dart / Flutter（会带着 GIT_DIR 碰共用 SDK）',
       );
+
+      // ⑥ 提交动了 fushi/tool：同一个钩子再起 SDK 自带的 dart 核对调度代数，
+      // 不带 git 的变量。
+      File('$wt/fushi/tool/new.dart').writeAsStringSync('void main() {}\n');
+      ok(wt, <String>['add', 'fushi/tool/new.dart']);
+      ok(wt, <String>['commit', '-q', '-m', 'tool']);
+      final List<List<String>> checked = <List<String>>[
+        if (record.existsSync())
+          for (final String l in record.readAsLinesSync())
+            if (l.trim().isNotEmpty) l.split(' '),
+      ];
+      expect(checked, <List<String>>[
+        <String>[bundledDart, 'sched_generation.dart', '<unset>'],
+      ], reason: '调度代数的核对没起，或带着 git 的变量、经启动脚本起了 Dart');
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
@@ -2743,6 +2769,13 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
           <String, RegExp>{
             'core.hookspath': RegExp(r'^\$\{repo\.path\}/no-hooks$'),
           },
+      // 临时仓库里的过滤器：测试自己写的 smudge.sh 只 echo / wc / cat，写到第三个文件后
+      // 失败，用来造「git 写到一半」；不碰 Dart。
+      'fushi/test/tools/git_transfer_test.dart': <String, RegExp>{
+        'filter.f.smudge': RegExp(r'^sh \$\{smudge\.path\}$'),
+        'filter.f.clean': RegExp(r'^cat$'),
+        'filter.f.required': RegExp(r'^true$'),
+      },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
       // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。
@@ -2913,8 +2946,8 @@ int _matchingClose(String src, int open) {
   return -1;
 }
 
-/// 按顶层逗号拆（括号、方括号、花括号、尖括号里的逗号不算）。
-List<String> _splitTopLevel(String text) {
+/// 按顶层分隔符拆，忽略括号内的分隔符和 Rust / C++ 的命名空间限定符。
+List<String> _splitTopLevel(String text, {String separator = ','}) {
   final List<String> out = <String>[];
   int depth = 0;
   int s = 0;
@@ -2922,7 +2955,11 @@ List<String> _splitTopLevel(String text) {
     final String c = text[i];
     if ('([{<'.contains(c)) depth++;
     if (')]}>'.contains(c) && depth > 0) depth--;
-    if (c == ',' && depth == 0) {
+    if (c == ':' &&
+        (text.startsWith('::', i) || (i > 0 && text[i - 1] == ':'))) {
+      continue;
+    }
+    if (c == separator && depth == 0) {
       out.add(text.substring(s, i));
       s = i + 1;
     }
@@ -3016,8 +3053,7 @@ _Sig _signature(String text) {
     // 先切掉默认值（`= const Duration(seconds: 30)` 里的冒号不是类型标注），
     // 再按 Python / Rust 的 `name: Type` 取名字。
     final String left = s.split(_defaultEquals).first;
-    final int colon = left.indexOf(RegExp(r':(?!:)'));
-    final String head = colon >= 0 ? left.substring(0, colon) : left;
+    final String head = _splitTopLevel(left, separator: ':').first;
     final String? name = ident.firstMatch(head.trim())?.group(1);
     if (name == null) continue;
     if (dartNamed || pyKeywordOnly) {
@@ -4679,6 +4715,8 @@ final RegExp _inertKey = RegExp(
   // 改名检测开关（true / false / copies），只影响 diff 列路径的方式。
   r'|diff\.renames'
   r'|http\.(?:lowspeedlimit|lowspeedtime)|receive\.autogc'
+  // 收到多少个对象以内就地解开而不存成包，只是个数目。
+  r'|fetch\.unpacklimit'
   // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
   // （只认关掉，见 [_inertOnlyAs]）。
   r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'
@@ -4700,11 +4738,13 @@ final RegExp _inertKey = RegExp(
 ///  - `credential.helper` 的值是要执行的助手；空值清空助手列表，什么也不执行。
 ///  - `maintenance.auto`：关掉提交 / 合并后自动起的 `git maintenance run --auto`
 ///    （测试 fixture 用来少起进程）；关掉只会少执行东西，只认 `false`。
+///  - `gc.auto`：松散对象攒到几个就自动整理；`0` 关掉，理由同上，只认 `0`。
 final Map<String, RegExp> _inertOnlyAs = <String, RegExp>{
   'protocol.allow': RegExp(r'^never$'),
   'protocol.ext.allow': RegExp(r'^never$'),
   'credential.helper': RegExp(r'^$'),
   'maintenance.auto': RegExp(r'^false$'),
+  'gc.auto': RegExp(r'^0$'),
 };
 
 /// 引入别的配置文件的键：被引入的文件里能定义驱动 / 别名，扫描看不到。
@@ -7067,6 +7107,17 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
         r"final String hook = '${mailbox()}/hooks"
                 r"/pre-receive';":
             '临时裸仓库的夹具钩子',
+      },
+      // Claude Code 的用户级钩子目录 ~/.claude/hooks，不是 git 的钩子目录。
+      'tool/claude_hooks/ci_red_watch.mjs': <String, String>{
+        'const installedIn = (claudeDir) => path.join(claudeDir, '
+                "'hooks', HOOK_FILE);":
+            'Claude Code 的钩子目录',
+      },
+      'tool/claude_hooks/install_ci_red_sweep.ps1': <String, String>{
+        r'$script = Join-Path $env:USERPROFILE '
+                r"'.claude\hooks\ci_red_watch.mjs'":
+            'Claude Code 的钩子目录',
       },
       // 种子脚本 worktree_seed.dart 的子命令名（把 Dart 构建钩子要下载的东西先拷好），
       // 不是 git 的钩子目录。

@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/focus_geometry.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 视频查词浮层「调整界面大小后字糊」修复（BUG-051）的守卫，不依赖 media_kit/libmpv。
 ///
@@ -431,29 +434,27 @@ void main() {
 
   test('BUG-2092: mixin 的定位收口 _calcMixinPopupPosition 必须先减去根 Overlay 屏幕原点 '
       '（四个根 Overlay 宿主唯一换算点）', () {
-    final String mixin = File(
+    final DartSource mixin = DartSource.file(
       'lib/src/pages/implementations/dictionary_page_mixin.dart',
-    ).readAsStringSync();
-    final int fn = mixin.indexOf('Rect _calcMixinPopupPosition(');
-    expect(fn, greaterThan(0));
-    final int body = mixin.indexOf(') {', fn);
-    final int end = mixin.indexOf('\n  }\n', body);
-    final String src = mixin.substring(body, end);
-    expect(
-      RegExp(
-        r'selectionRect\.shift\(\s*-rootOverlayScreenOrigin\(context\),?\s*\)',
-      ).hasMatch(src),
-      isTrue,
-      reason:
-          '屏幕 rect 必须减去根 Overlay 原点再交给 resolvePopupRect，'
-          '否则 Windows 自绘标题栏下整栈弹窗下移 32px 压住被查词',
+    );
+    final FunctionBody position = mixin.body(
+      '_calcMixinPopupPosition',
+      owner: 'DictionaryPageMixin',
     );
     expect(
-      RegExp(
-        r'resolvePopupRect\(\s*selectionRect:\s*layerSelection',
-      ).hasMatch(src),
+      sameCode(
+        variableInitializerIn(position, 'layerSelection').toSource(),
+        'selectionRect.shift(-rootOverlayScreenOrigin(context))',
+      ),
       isTrue,
-      reason: 'resolvePopupRect 吃的必须是换算后的 layerSelection，不是原始 selectionRect',
+      reason: '先减去根 Overlay 的屏幕原点，避免 Windows 标题栏导致偏移',
+    );
+    expect(
+      namedArgumentsOf(
+        callsNamed(position, 'resolvePopupRect').single,
+      )['selectionRect']?.toSource(),
+      'layerSelection',
+      reason: '定位必须使用换算后的选区',
     );
   });
 

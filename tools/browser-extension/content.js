@@ -768,7 +768,7 @@ let fushiPendingPageSentence = null; // 惰性缓存：null = 还没算过；字
 // 不能按同一条线丢掉（BUG-6393），只留一条防失控的上限。
 const FUSHI_PAGE_SENTENCE_MAX = 200;
 const FUSHI_PAGE_SENTENCE_PUNCTUATED_MAX = 1000;
-const FUSHI_PAGE_SENTENCE_END = /[。！？.!?][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›]*$/;
+const FUSHI_PAGE_SENTENCE_END = /[。！？.!?।॥][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›।॥]*$/;
 // YouTube 聊天栏里命中点所在的那一条消息（不含时间、用户名、徽章），不在消息正文里回 ''。
 // 一行聊天里时间 / 用户名 / 正文全是行内元素，按渲染块取句会把三者拼成一句；而一条消息本身就是
 // 完整的上下文，直接取整条。表情是 <img>：普通 emoji 用 alt 还原，频道自定义表情没有文字，略过。
@@ -958,7 +958,8 @@ function fushiQueueKey(q) {
   const site = (q && q.site) || '';
   const vid = (q && (q.youtubeId || q.netflixId)) || '';
   return String(word) + '\0' + String(sent) + '\0' + String(site) + '\0' + String(vid)
-    + '\0' + (q && q.fields && q.fields.miningOverrides || '') + '\0' + (q && q.secondarySubtitle || '');
+    + '\0' + (q && q.fields && q.fields.miningOverrides || '') + '\0' + (q && q.secondarySubtitle || '')
+    + '\0' + (q && q.overwriteNote ? q.overwriteNote.noteId : '');
 }
 // ── 多句合一制卡（与 app 内 MiningSentenceDraft 同一模型：上 N 句 / 下 N 句整体替换）──
 // 状态只有两个标量；句子文本、时间窗并集每次按整轨现算（fushiComposeCueContext，纯函数，
@@ -1403,13 +1404,15 @@ window.fushiMineContext = function () {
   // BUG-676（TODO-1361 ③）：入队即抓当前网飞剧名（此刻在正确剧集页），随卡持久化 → 生成时发给
   // 服务端当 documentTitle（Anki 视频名字段）。YouTube 走服务端解析标题，无需在此抓。
   const documentTitle =
-      site === 'netflix' && typeof netflixDocumentTitle === 'function'
-          ? netflixDocumentTitle()
+      site === 'netflix' && typeof fushiCardSourceTitle === 'function'
+          ? fushiCardSourceTitle()
           : '';
   // 多句合一：草稿选了上下文且整轨能定位当前句 → 合成句（'\n' 连接）+ 时间窗并集。
   // `window`（当前句）保持不变：cueStartMs / mineAtMs / {clip-timestamp} 仍指当前句。
   const composed = fushiComposedContext();
   return {
+    // 卡片来源网址：点击那一刻的地址，随队列项冻结（批量生成时早已离开这页）。
+    sourceUrl: typeof fushiCardSourceUrl === 'function' ? fushiCardSourceUrl() : '',
     window: w,
     // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：这里保留主
     // 字幕流，它就是主字幕；取制卡句时间窗内这条流的原文——多句合一时是合成句，否则是当前
@@ -1452,7 +1455,8 @@ window.fushiIsEntryQueued = function (fields) {
 // 返回 Promise：只有队列真的写进 chrome.storage.local 才兑现 ok:true（count = 落盘后的长度）；
 // 写不进去兑现 { ok:false, reason:'persist-failed' | 'context-invalidated' }。上下文在 await 之前
 // 同步取，保证记下的是点击那一刻的句子与时间。
-window.fushiEnqueue = async function (fields, sentence) {
+// overwriteNote 非空 = 生成时覆写那张已有的卡，而不是新建。
+window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
   const ctx = window.fushiMineContext();
   const w = ctx.window;
   if (!w) return { ok: false, reason: 'no-cue' };
@@ -1461,10 +1465,13 @@ window.fushiEnqueue = async function (fields, sentence) {
   const youtubeId = ctx.youtubeId;
   const netflixId = ctx.netflixId;
   const documentTitle = ctx.documentTitle;
+  // 隐身窗口：队列写在磁盘上、之后可能在别的窗口生成，记下来源是隐身的，生成时照样不带标题 /
+  // 网址 / 统计身份，也不让 app 按视频 id 查回标题。
+  const privateSource = typeof fushiIsPrivateWindow === 'function' && fushiIsPrivateWindow();
   // 统计身份在点击那一刻冻结：批量生成时早已离开这页（反馈 PtsjrnVmH9）。
   let study = null;
   try {
-    const tracker = window.fushiStudyTracker;
+    const tracker = privateSource ? null : window.fushiStudyTracker;
     study = tracker && typeof tracker.identity === 'function' ? tracker.identity() : null;
   } catch (_) { study = null; }
   // 边距与「立即出卡」那条路同源（`fushiClipWindowWithMargin`）——两条路裁的是同一句话，
@@ -1487,11 +1494,14 @@ window.fushiEnqueue = async function (fields, sentence) {
     youtubeId: youtubeId,
     netflixId: netflixId,
     documentTitle: documentTitle,
+    ...(ctx.sourceUrl ? { sourceUrl: ctx.sourceUrl } : {}),
+    ...(privateSource ? { privateSource: true } : {}),
     // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
     secondarySubtitle: ctx.secondarySubtitle || '',
     primarySubtitle: ctx.primarySubtitle || '',
     subtitleCues: ctx.subtitleCues || [],
     ...(study ? { study: study } : {}),
+    ...(overwriteNote ? { overwriteNote: overwriteNote } : {}),
   };
   // TODO-1222：已在队列（同词同句同片）→ 不重复入队，返回 duplicate 让弹窗提示「已在队列中」。
   // 判重同样以 storage 现值为准（镜像可能落后）。
@@ -1611,6 +1621,7 @@ async function fushiRunNetflixBatch(introGate) {
   document.body.style.cursor = 'none';
   // 放弃的句按失败计入总账（BUG-675 的教训：跳过必须可见可清点，不能静默消失）。
   let done = 0, fail = introSkipped, unconfigured = 0;
+  let unconfiguredNotice = null;
   const okIds = [];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const seekTo = (sec) => new Promise((resolve) => {
@@ -1730,7 +1741,10 @@ async function fushiRunNetflixBatch(introGate) {
                 subtitleCues: q.subtitleCues || [],
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
-                documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },
+                ...(q.overwriteNote ? { overwriteNote: q.overwriteNote } : {}),
+                ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
+                privateSource: q.privateSource === true,
+                documentTitle: q.documentTitle || (typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '') },
               (resp) => {
                 try { if (chrome.runtime.lastError) return resolve(null); } catch (_) { return resolve(null); }
                 resolve(fushiClassifyMineResp(resp));
@@ -1751,7 +1765,9 @@ async function fushiRunNetflixBatch(introGate) {
       if (cls === 'done') { done++; okIds.push(q.id); }
       else {
         fail++;
-        if (cls === 'unconfigured') unconfigured++;
+        // 自带说明的（fushi_server）收尾时按它的说明报，不套「去 Fushi 里配 Anki」。
+        if (cls === 'unconfigured' && outcome.notice) unconfiguredNotice = outcome.notice;
+        else if (cls === 'unconfigured') unconfigured++;
         else if (outcome) await fushiRecordQueuedFailure(q.id, outcome);
       }
       window.fushiToast(fushiTr('gen_progress', { done: done + fail, total: items.length }), true);
@@ -1774,6 +1790,8 @@ async function fushiRunNetflixBatch(introGate) {
   fushiToastNetflixIntroSkipped(introSkipped);
   if (unconfigured > 0 && typeof window.fushiToast === 'function') {
     window.fushiToast(fushiTr('gen_partial_anki_unconfigured_kept', { kept: fail }));
+  } else if (unconfiguredNotice && typeof window.fushiToast === 'function') {
+    window.fushiToast(unconfiguredNotice);
   }
 }
 
@@ -3062,24 +3080,11 @@ function fushiShowConnectionFailure(resp) {
   const now = Date.now();
   if (now - fushiLastConnectionHintAt < 8000) return; // hover 连发时只提醒一次，避免刷屏
   fushiLastConnectionHintAt = now;
-  const c = resp && resp.connection;
-  let message = fushiTr('conn_api_off');
-  if (c && c.state === 'yomitan-conflict') {
-    message = fushiTr('conn_yomitan_conflict', { port: c.port || 19633 });
-  } else if (c && c.state === 'unauthorized') {
-    message = fushiTr('conn_unauthorized');
-  } else if (c && c.state === 'forbidden') {
-    message = fushiTr('conn_forbidden');
-  } else if (c && c.state === 'wrong-service') {
-    message = fushiTr('conn_wrong_service');
-  } else if (c && c.state === 'no-response') {
-    message = fushiTr('conn_no_response');
-  }
-  // unauthorized / wrong-service 两态的解法就在扩展设置页（核对 token / 恢复自动配置），
-  // 故把 toast 做成可点直达；其余两态（app 侧没开 API、Yomitan 抢端口）要去 Fushi app 或
-  // Yomitan 里改，开扩展设置页帮不上忙，保持不可点。
-  const settingsFixable =
-      !!c && (c.state === 'unauthorized' || c.state === 'wrong-service');
+  // 哪种失败说哪句、解法在不在扩展设置页（可点直达），判据全在 connection-diagnostics.js。诊断说服务
+  // 明明在时（超时后又恢复之类）如实说「请求失败」，不冤枉成「API 未开启」。
+  const f = window.FUSHI_CONNECTION.failure(resp);
+  const message = f ? f.text : fushiTr(resp && resp.connection ? 'conn_request_failed' : 'conn_api_off');
+  const settingsFixable = !!f && f.settings;
   try { window.fushiToast('⚠ ' + message, false, settingsFixable); } catch (_) {}
 }
 
@@ -3207,6 +3212,8 @@ function fushiSendLookup(term, anchorRect, cueWindow, fromSidePanel, lookupAncho
   try {
     // 原文振假名只在非空时带（空 / 无 = 旧消息形态逐字不变）。
     const hasRuby = Array.isArray(ruby) && ruby.length > 0;
+    // 词典图片 / 字体的配置还没拿到（页面加载时 Fushi 没开）：与查词并行再问一次，赶在渲染之前。
+    if (typeof window.__fushiEnsureDictMedia === 'function') window.__fushiEnsureDictMedia();
     chrome.runtime.sendMessage({ type: 'lookup', term, clientSentEpochMs, ...(hasRuby ? { ruby } : {}) }, (resp) => {
       fushiPending = false;
       const responseAt = performance.now();
@@ -3426,11 +3433,11 @@ window.fushiLookupClosedFromSidePanel = function () {
   fushiResumePausedForLookup();
   return true;
 };
-window.fushiMineFromSidePanel = function (fields, cueWindow) {
+window.fushiMineFromSidePanel = function (fields, cueWindow, overwriteNote) {
   fushiSetLookupSource(cueWindow && typeof cueWindow === 'object' ? cueWindow : null, null);
   const sentence = fushiPendingCueWindow ? String(fushiPendingCueWindow.text || '') : '';
   return typeof window.fushiEnqueue === 'function'
-    ? window.fushiEnqueue(fields || {}, sentence)
+    ? window.fushiEnqueue(fields || {}, sentence, overwriteNote || null)
     : { ok: false, reason: 'no-queue' };
 };
 window.fushiResetAutoLookupDedupe = function () {
@@ -3735,7 +3742,9 @@ function fushiRenderEntries(popupJson) {
   // 多句合一制卡：换词即新草稿（宿主计数 + popup.js 镜像同时归零，与 app 内换词注入同步）；
   // 「调整上下文」按钮只在整轨能定位当前句时渲染（DOM 采样伪轨没有上一句/下一句）。
   fushiSentenceCtx = { prev: 0, next: 0 };
-  if (typeof window.resetSentenceContextMirror === 'function') window.resetSentenceContextMirror();
+  if (typeof window.setSentenceContextMirror === 'function') {
+    window.setSentenceContextMirror(fushiSentenceCtx.prev, fushiSentenceCtx.next);
+  }
   window.sentenceContextPreviewEnabled = fushiLookupIsPageOrigin() || !!fushiCurrentCueLocation();
   window.i18nCtx = fushiCtxI18n();
   fushiBindPopupPerfContext(fushiLookupPerfContext);
@@ -3800,6 +3809,18 @@ if (typeof fushiOnPopupFontSizeChange === 'function') {
   });
 }
 
+// 弹窗里改了设置（bridge-shim.js popupSettings）：换上新主题变量，尺寸盒重算落点；动到词条本身的才重画。
+window.__fushiOnPopupSettings = function (data) {
+  if (!fushiHost || !fushiContainer) return;
+  const contentChanged = fushiPopupContentChanged(
+    fushiLastBoxTheme && { headerButtons: window.__fushiHeaderButtons, theme: fushiLastBoxTheme }, data);
+  window.__fushiHeaderButtons = data.headerButtons || null;
+  fushiApplyTheme(fushiContainer, data.theme, true);
+  try { fushiApplyPlacement(); } catch (_) { /* 弹窗已销毁 */ }
+  fushiPositionResizeGrip();
+  if (typeof window.fushiSettingsChanged === 'function') window.fushiSettingsChanged(contentChanged);
+};
+
 function fushiApplyTheme(c, theme, applyBox) {
   if (!theme || typeof theme !== 'object') return;
   for (const k in theme) {
@@ -3856,6 +3877,8 @@ function fushiApplyTheme(c, theme, applyBox) {
   // 折叠 / 展开名单……）随 theme 下发 → 落到 popup.js 读的同名全局（content/popup 同隔离世界
   // 共享 window）。解码收口在 vendor/dict-media.js，侧边栏 / 嵌套层走同一个函数。
   applyFushiPopupDisplayPrefs(theme);
+  // 「⋯」里的「弹窗设置」与拖侧边把手：app 说得出设置才给（旧 app / 无头服务端不下发这个键）。
+  window.__fushiPopupSettingsHost = theme['--fushi-popup-settings'] === '1' ? 'embed' : null;
   // 玻璃只在扩展风格 = 液态玻璃时上（与 app 设计系统选什么无关）；app 开墨水屏时随 theme 下发
   // --fushi-glass: '0'，两种风格都保持不透明；缺该 key（旧 app）按风格走。减少透明度 /
   // 不支持 backdrop-filter 的回落由 content.css 自己的 @media / @supports 负责。
@@ -3907,6 +3930,8 @@ function fushiPaintHostGutter(host, c) {
 
 function fushiRender(popupJson, termLen, theme, anchorRect) {
   const c = fushiEnsureContainer();
+  // 换了词：上一个词开着的「弹窗设置」不留到这个词上。
+  if (window.__fushiCloseSettings) window.__fushiCloseSettings();
   // BUG-530：查词响应带回当前 app 主题色（--md-*），套到弹窗容器上，弹窗实时跟随用户主题
   // （改主题下次查词即变）。无 theme 时用 popup.css 里的深色兜底。首次查词要建立弹窗几何，
   // 故连尺寸盒一并套上（applyBox=true）；嵌套查词走 fushiRenderNested，不碰尺寸盒。

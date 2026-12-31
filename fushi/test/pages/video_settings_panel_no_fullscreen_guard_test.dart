@@ -1,6 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：侧栏打开时点面板不触发全屏/暂停（BUG-246 / TODO-275）。
 ///
@@ -13,81 +14,52 @@ import 'package:test/test.dart';
 ///
 /// media_kit controls + 全屏路由跑不了 headless，故锁源码结构不变量。
 void main() {
-  final File page = File('lib/src/pages/implementations/video_fushi_page.dart');
-
-  late String src;
-  setUpAll(() {
-    expect(page.existsSync(), isTrue, reason: '视频页源文件应存在');
-    src = page.readAsStringSync();
-  });
-
-  String handlerBody() {
-    final int start = src.indexOf('void _handleVideoPointerUp(PointerUpEvent');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '需有 _handleVideoPointerUp 方法',
-    );
-    // 到下一个方法（双击 seek helper）为止。
-    final int end = src.indexOf('bool _handleDoubleTapSeek(', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: '需有 _handleDoubleTapSeek 作为 handler 段终点',
-    );
-    return src.substring(start, end);
-  }
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+  final MethodDeclaration handler =
+      page.declaration('_handleVideoPointerUp', owner: '_VideoFushiPageState')
+          as MethodDeclaration;
+  final Block block = (handler.body as BlockFunctionBody).block;
+  final IfStatement gate = block.statements
+      .whereType<IfStatement>()
+      .singleWhere(
+        (IfStatement s) =>
+            s.expression.toSource() == '_videoSidePanel.value != null',
+      );
 
   test('侧栏打开时早返回门控存在且清双击追踪', () {
-    final String body = handlerBody();
-    final int gateIdx = body.indexOf('if (_videoSidePanel.value != null) {');
+    expect(handler.returnType?.toSource(), 'void');
     expect(
-      gateIdx,
-      greaterThanOrEqualTo(0),
-      reason: '侧栏开着时必须早返回，不参与双击/暂停/全屏判定',
+      handler.parameters?.parameters.single.toSource(),
+      'PointerUpEvent event',
     );
-    // 门控块内必须清掉双击追踪（避免关闭面板后残留时间戳误配成双击）+ return。
-    final int blockEnd = body.indexOf('}', gateIdx);
-    expect(blockEnd, greaterThan(gateIdx), reason: '门控块应正常闭合');
-    final String block = body.substring(gateIdx, blockEnd);
+    final List<Statement> branch = (gate.thenStatement as Block).statements;
     expect(
-      block.contains('_lastVideoPointerUpAt = null'),
-      isTrue,
-      reason: '门控应清掉 _lastVideoPointerUpAt',
+      branch.map((Statement s) => s.toSource()),
+      containsAllInOrder(<String>[
+        '_lastVideoPointerUpAt = null;',
+        '_lastVideoPointerUpPosition = null;',
+        'return;',
+      ]),
     );
-    expect(
-      block.contains('_lastVideoPointerUpPosition = null'),
-      isTrue,
-      reason: '门控应清掉 _lastVideoPointerUpPosition',
-    );
-    expect(block.contains('return'), isTrue, reason: '门控应早返回');
   });
 
   test('门控排在 _pokeLockButton 之后、双击/全屏判定之前', () {
-    final String body = handlerBody();
-    final int pokeIdx = body.indexOf('_pokeLockButton();');
-    final int gateIdx = body.indexOf('if (_videoSidePanel.value != null) {');
-    // 用真实「比较/调用」形态锚定，避开注释里对符号的提及：
-    // 双击判据比较 `> _videoDoubleClickInterval`、全屏调用 `_toggleVideoFullscreen(controlsContext)`。
-    final int doubleClickIdx = body.indexOf('> _videoDoubleClickInterval');
-    final int fullscreenIdx = body.indexOf(
-      '_toggleVideoFullscreen(controlsContext)',
-    );
-    expect(pokeIdx, greaterThanOrEqualTo(0), reason: '需有 _pokeLockButton 调用');
-    expect(
-      gateIdx,
-      greaterThan(pokeIdx),
-      reason: '门控应在 _pokeLockButton 之后（焦点/锁按钮恢复无害）',
-    );
-    expect(
-      doubleClickIdx,
-      greaterThan(gateIdx),
-      reason: '门控应在双击判定（> _videoDoubleClickInterval）之前',
-    );
-    expect(
-      fullscreenIdx,
-      greaterThan(gateIdx),
-      reason: '门控应在全屏调用 _toggleVideoFullscreen(controlsContext) 之前',
-    );
+    final Statement poke = singleStatement(block, '_pokeLockButton();');
+    final BinaryExpression interval = nodesOf<BinaryExpression>(block)
+        .singleWhere(
+          (BinaryExpression e) =>
+              e.operator.lexeme == '>' &&
+              e.rightOperand.toSource() == '_videoDoubleClickInterval',
+        );
+    final Expression fullscreen = callsNamed(
+      block,
+      '_toggleVideoFullscreen',
+    ).single;
+    expect(fullscreen.toSource(), '_toggleVideoFullscreen(controlsContext)');
+    expect(poke.end, lessThan(gate.offset));
+    expect(interval.offset, greaterThan(gate.end));
+    expect(fullscreen.offset, greaterThan(gate.end));
   });
 }

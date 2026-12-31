@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -84,6 +85,7 @@ class MangaOcrSettingsSection extends ConsumerStatefulWidget {
     this.localModelGetter,
     this.localModelSetter,
     this.lensLanguageGetter,
+    this.effectiveLensLanguageGetter,
     this.lensLanguageSetter,
     this.modelsDirProvider,
     this.modelImporter,
@@ -134,8 +136,12 @@ class MangaOcrSettingsSection extends ConsumerStatefulWidget {
   final String Function()? localModelGetter;
   final Future<void> Function(String value)? localModelSetter;
 
-  /// Google Lens 识别语言偏好读写（可选：省略时下拉不出现）。
+  /// 漫画 OCR（Google Lens / 系统 OCR）显式识别语言偏好读写（`''` = 自动：跟随书籍，
+  /// 未标明时按日语；省略时选项不出现）。
   final String Function()? lensLanguageGetter;
+
+  /// 当 [lensLanguageGetter] 为空（自动）时用于本机模型探测 / 引导弹窗的实际解析语言。
+  final String Function()? effectiveLensLanguageGetter;
   final Future<void> Function(String value)? lensLanguageSetter;
 
   /// 手动导入的落地目录；null = 真实模型目录。
@@ -262,7 +268,11 @@ class _MangaOcrSettingsSectionState
     _enginePreference = MangaOcrEnginePreferenceKey.fromKey(
       _readEnginePreference(),
     );
-    _lensLanguage = normalizeLensLanguage(widget.lensLanguageGetter?.call());
+    final String rawLensLanguage =
+        widget.lensLanguageGetter?.call().trim() ?? '';
+    _lensLanguage = rawLensLanguage.isEmpty
+        ? ''
+        : normalizeLensLanguage(rawLensLanguage);
     final String? storedAiMode = widget.aiModeGetter?.call();
     // 没选过 = 默认意图「低置信度」（首次使用前确认一次）；显示默认意图，但不因
     // 「还没配提供商」去提示——那时根本不会问也不会发。
@@ -443,6 +453,7 @@ class _MangaOcrSettingsSectionState
           ? t.manga_ocr_custom_model_delete_button
           : t.manga_ocr_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     setState(() => _deleting = true);
@@ -956,11 +967,17 @@ class _MangaOcrSettingsSectionState
   /// 选中系统 OCR 时设备根本没有 Play 服务（BUG-4705）：选项保留、偏好照写，但
   /// 立刻弹引导说明它在这台设备上跑不了、并指向本机模型——否则用户要等到开书
   /// 识别失败才知道。查不出来按「不确定」处理，不弹。
+  String get _effectiveLensLanguage => _lensLanguage.isNotEmpty
+      ? _lensLanguage
+      : (widget.effectiveLensLanguageGetter?.call() ??
+            normalizeLensLanguage(null));
+
   Future<void> _guideSystemOcrIfPlayServicesAbsent() async {
+    final String language = _effectiveLensLanguage;
     SystemOcrModelStatus status = SystemOcrModelStatus.ready;
     try {
       status = await (widget.systemOcrRunner ?? SystemOcrMangaService())
-          .modelStatus(language: _lensLanguage)
+          .modelStatus(language: language)
           .timeout(kSystemOcrProbeTimeout);
     } on Object {
       status = SystemOcrModelStatus.ready;
@@ -968,7 +985,7 @@ class _MangaOcrSettingsSectionState
     if (!mounted || !status.playServicesAbsent) return;
     await showSystemOcrSetupDialog(
       context,
-      language: _lensLanguage,
+      language: language,
       setup: widget.systemOcrSetup ?? const MethodChannelSystemOcr(),
     );
   }
@@ -1207,13 +1224,8 @@ class _MangaOcrSettingsSectionState
       onPressed: (_deleting || _downloading || _importing)
           ? null
           : _confirmDelete,
-      icon: _deleting
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: FushiCircularProgressIndicator(strokeWidth: 2),
-            )
-          : const FushiIcon(FushiIcons.delete, size: 18),
+      busy: _deleting,
+      icon: const FushiIcon(FushiIcons.delete, size: 18),
       label: Text(t.manga_ocr_delete),
     );
   }
@@ -1361,11 +1373,16 @@ class _MangaOcrSettingsSectionState
       title: t.manga_ocr_lens_language_label,
       icon: FushiIcons.language,
       options: <MangaPanelOption<String>>[
+        MangaPanelOption<String>(
+          value: '',
+          label: t.manga_ocr_lens_language_auto,
+        ),
         for (final (String tag, String label) in kGoogleLensLanguageOptions)
           MangaPanelOption<String>(value: tag, label: label),
-        if (!kGoogleLensLanguageOptions.any(
-          ((String, String) option) => option.$1 == _lensLanguage,
-        ))
+        if (_lensLanguage.isNotEmpty &&
+            !kGoogleLensLanguageOptions.any(
+              ((String, String) option) => option.$1 == _lensLanguage,
+            ))
           MangaPanelOption<String>(value: _lensLanguage, label: _lensLanguage),
       ],
       selected: _lensLanguage,
@@ -1752,12 +1769,8 @@ class _MangaOcrSettingsSectionState
   Widget _customDeleteButton(bool busy) => FushiOutlinedButton.icon(
     key: const ValueKey<String>('manga_ocr_custom_model_delete'),
     onPressed: busy ? null : _confirmDelete,
-    icon: _deleting
-        ? const SizedBox.square(
-            dimension: 16,
-            child: FushiCircularProgressIndicator(strokeWidth: 2),
-          )
-        : const FushiIcon(FushiIcons.delete, size: 18),
+    busy: _deleting,
+    icon: const FushiIcon(FushiIcons.delete, size: 18),
     label: Text(t.manga_ocr_custom_model_delete_button),
   );
 
@@ -1932,13 +1945,8 @@ class _MangaOcrSettingsSectionState
           child: FushiFilledButton.tonalIcon(
             key: const ValueKey<String>('manga_ocr_external_detect'),
             onPressed: _probing ? null : _detectExternal,
-            icon: _probing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const FushiIcon(FushiIcons.search, size: 18),
+            busy: _probing,
+            icon: const FushiIcon(FushiIcons.search, size: 18),
             label: Text(t.manga_ocr_external_detect),
           ),
         ),
@@ -2039,7 +2047,7 @@ class _MotionSize extends StatelessWidget {
   Widget build(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: duration,
       curve: curve,
       alignment: alignment,

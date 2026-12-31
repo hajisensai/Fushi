@@ -50,6 +50,17 @@ abstract final class FushiActionOrigin {
     }
     await result;
   }
+
+  /// [dispatch] 的同步版：回调没有返回值，抛的异常也照常同步抛出。
+  static void run(BuildContext origin, VoidCallback action) {
+    final BuildContext? previous = _current;
+    _current = origin;
+    try {
+      action();
+    } finally {
+      _current = previous;
+    }
+  }
 }
 
 /// 页头动作按钮「展开文字标签」的作用域开关。
@@ -159,6 +170,7 @@ class FushiIconButton extends StatefulWidget {
     this.selected,
     this.overflowPriority = 0,
     this.alwaysVisible = false,
+    this.keepOnNarrowMasthead = false,
     this.badge = false,
     this.badgeCount = 0,
     this.padTouchTarget = false,
@@ -203,6 +215,11 @@ class FushiIconButton extends StatefulWidget {
   /// 永不收进「⋯」（如搜索入口）。[selected] 为 true 的切换按钮（激活中的
   /// 多选等）同样恒外露：收进菜单就看不出它开着。
   final bool alwaysVisible;
+
+  /// 页头大字顶栏的窄窗档也外露。那一档连 [alwaysVisible] 的动作都收进「⋯」
+  /// （2026-12-15 用户「窄屏留账号、配置、更多操作就够了」），标了它的动作是例外：
+  /// 恒在动作行里，页头按它的宽给标题让位（`fushiMastheadMinActionsExtent`）。
+  final bool keepOnNarrowMasthead;
 
   /// 切换型按钮的选中态（例如工具栏里「多选模式」开着）。MD3 = 官方 M3 Expressive
   /// toggle 图标按钮的方圆角 + 补上的 secondaryContainer 浅色底；
@@ -661,7 +678,6 @@ class _FushiIconButtonState extends State<FushiIconButton> {
             enableFeedback: enabled,
             customBorder: shape.copyWith(side: BorderSide.none),
             hoverColor: stateLayer.withValues(alpha: 0.08),
-            highlightColor: stateLayer.withValues(alpha: 0.10),
             focusColor: stateLayer.withValues(alpha: 0.10),
             onTap: _tapHandler,
             onTapDown: widget.onTapDown,

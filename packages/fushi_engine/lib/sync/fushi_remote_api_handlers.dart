@@ -7,6 +7,7 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/sync/public_word_audio_fetch.dart';
@@ -410,6 +411,37 @@ class RemoteMiningButton {
   final Future<bool> Function(String expression, String reading) isDuplicate;
 }
 
+/// `/api/mine` 请求体 → 制卡载荷：单词音频落成自包含引用，方案按钮换成本机的覆盖项。新建
+/// （[buildRemoteMineResponse]）与覆写（[buildRemoteOverwriteResponse]）共用。
+Future<({ImmersionMinePayload payload, String? dropped})> _landMinePayload(
+  Map<String, dynamic> body, {
+  required RemoteMineWordAudioResolver? wordAudio,
+  required RemoteMiningButton? button,
+  required PeerWordAudioFetcher fetch,
+}) async {
+  final ImmersionMinePayload payload = ImmersionMinePayload.fromJson(body);
+  // 在解析之后判：解析会还原 %xx，判过的值不能再变成别的东西。
+  String? audioDropped;
+  if (payload.fields.containsKey('audio')) {
+    final ({String ref, String? dropped}) landed = await landPeerWordAudio(
+      // JSON null 会被解析成字符串 'null'，那是「没有音频」。
+      (body['fields'] as Map)['audio'] == null ? '' : payload.fields['audio']!,
+      payload.fields,
+      wordAudio: wordAudio,
+      fetch: fetch,
+    );
+    payload.fields['audio'] = landed.ref;
+    audioDropped = landed.dropped;
+  }
+  // 本机模板不是表单文本，在字段解码后才写入，保留模板里的 +、%xx 等原文。
+  if (button != null) {
+    payload.fields[MiningRequestOverrides.wireKey] = jsonEncode(
+      button.overrides.toJson(),
+    );
+  }
+  return (payload: payload, dropped: audioDropped);
+}
+
 /// `POST /api/mine` 的响应体。[body] 是已解析的 JSON Map，必须含 `fields`（Map）。
 /// 带截图/时间戳/clip 的沉浸挖词走 [FushiRemoteMiningService.mineImmersion]（引擎在实现方，
 /// 这里只转发解析好的 payload）；纯 `{fields,sentence}` 走 [FushiRemoteMiningService.mineEntry]
@@ -424,26 +456,15 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
   RemoteMiningButton? button,
   PeerWordAudioFetcher fetchAudio = fetchPublicWordAudio,
 }) async {
-  final ImmersionMinePayload payload = ImmersionMinePayload.fromJson(body);
-  // 在解析之后判：解析会还原 %xx，判过的值不能再变成别的东西。
-  String? audioDropped;
-  if (payload.fields.containsKey('audio')) {
-    final ({String ref, String? dropped}) landed = await landPeerWordAudio(
-      // JSON null 会被解析成字符串 'null'，那是「没有音频」。
-      (body['fields'] as Map)['audio'] == null ? '' : payload.fields['audio']!,
-      payload.fields,
-      wordAudio: wordAudio,
-      fetch: fetchAudio,
-    );
-    payload.fields['audio'] = landed.ref;
-    audioDropped = landed.dropped;
-  }
-  // 本机模板不是表单文本，在字段解码后才写入，保留模板里的 +、%xx 等原文。
-  if (button != null) {
-    payload.fields[MiningRequestOverrides.wireKey] = jsonEncode(
-      button.overrides.toJson(),
-    );
-  }
+  final (
+    payload: ImmersionMinePayload payload,
+    dropped: String? audioDropped,
+  ) = await _landMinePayload(
+    body,
+    wordAudio: wordAudio,
+    button: button,
+    fetch: fetchAudio,
+  );
   // TODO-1303：结果不再是裸字符串——摊开诊断（失败原因 / 音频落空警告）到响应体，
   // 让扩展 content.js 能 toast 显因、区分「真成功」与「卡建了但没音频」。返回类型仍是
   // Map（未改契约），只是多了可选 message/detail 字段（向后兼容：旧扩展忽略即可）。
@@ -460,6 +481,7 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
     final RemoteMineLanding l = await targeted.mineEntryTo(
       fields: payload.fields,
       sentence: payload.sentence,
+      context: payload.textContext,
       target: target,
     );
     r = l.result;
@@ -469,6 +491,7 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
     r = await mining.mineEntry(
       fields: payload.fields,
       sentence: payload.sentence,
+      context: payload.textContext,
     );
   }
   return <String, dynamic>{
@@ -601,8 +624,86 @@ Future<Map<String, dynamic>> buildRemoteDuplicateResponse(
     'duplicate': duplicate,
     if (mining case final FushiRemoteDuplicatePolicyService policy)
       'allowDuplicates': await policy.allowsDuplicates(),
+    // 反馈 NRFGJuBBVY：命中的卡能不能覆写 / 查看，扩展据此写 ✓ 上的提示。
+    if (duplicate)
+      if (mining case final FushiRemoteExistingCardService cards)
+        'manageable': await cards.canManageExistingCards(),
   };
 }
+
+/// `POST /api/anki/matches` 的响应体（见 [FushiRemoteExistingCardService]）。空 expression →
+/// 空列表。单击（没带 `openChooser: true`）且主机开着「允许重复」时回 `{mineNew: true}`，与
+/// app 内点 ✓ 同一判据。
+Future<Map<String, dynamic>> buildRemoteCardMatchesResponse(
+  Map<String, dynamic> body, {
+  required FushiRemoteExistingCardService cards,
+  RemoteMiningButton? button,
+}) async {
+  final String expression = body['expression']?.toString() ?? '';
+  if (expression.trim().isEmpty) {
+    return <String, dynamic>{'matches': const <Object?>[]};
+  }
+  if (body['openChooser'] != true) {
+    if (cards case final FushiRemoteDuplicatePolicyService policy
+        when await policy.allowsDuplicates()) {
+      return <String, dynamic>{'mineNew': true};
+    }
+  }
+  return <String, dynamic>{
+    'matches': <Map<String, Object?>>[
+      for (final RemoteExistingCard card in await cards.findExistingCards(
+        expression: expression,
+        reading: body['reading']?.toString() ?? '',
+        overrides: button?.overrides,
+      ))
+        card.toJson(),
+    ],
+  };
+}
+
+/// 请求体里的笔记句柄；缺 id 抛 [FormatException]（调用方转 400）。
+AnkiNoteHandle _requiredNote(Map<String, dynamic> body) =>
+    AnkiNoteHandle.fromMap(body) ??
+    (throw const FormatException('Missing note'));
+
+/// `POST /api/anki/note/open` 的响应体。
+Future<Map<String, dynamic>> buildRemoteCardOpenResponse(
+  Map<String, dynamic> body, {
+  required FushiRemoteExistingCardService cards,
+}) async => <String, dynamic>{
+  'opened': await cards.openExistingCard(_requiredNote(body)),
+};
+
+/// `POST /api/anki/overwrite` 的响应体：请求体同 `/api/mine`，写进点名的那张卡。
+Future<Map<String, dynamic>> buildRemoteOverwriteResponse(
+  Map<String, dynamic> body, {
+  required FushiRemoteExistingCardService cards,
+  RemoteMineWordAudioResolver? wordAudio,
+  RemoteMiningButton? button,
+  PeerWordAudioFetcher fetchAudio = fetchPublicWordAudio,
+}) async {
+  final AnkiNoteHandle note = _requiredNote(body);
+  final (
+    payload: ImmersionMinePayload payload,
+    dropped: String? audioDropped,
+  ) = await _landMinePayload(
+    body,
+    wordAudio: wordAudio,
+    button: button,
+    fetch: fetchAudio,
+  );
+  final RemoteMineResult r = await cards.overwriteExistingCard(note, payload);
+  return <String, dynamic>{
+    ..._mineResultJson(r, audioDropped),
+    'canUndo': cards.canUndoOverwrite(note),
+  };
+}
+
+/// `POST /api/anki/overwrite/undo` 的响应体。
+Future<Map<String, dynamic>> buildRemoteOverwriteUndoResponse(
+  Map<String, dynamic> body, {
+  required FushiRemoteExistingCardService cards,
+}) async => (await cards.undoOverwrite(_requiredNote(body))).toJson();
 
 /// Issue #1409：`POST /api/anki/open` 的响应体。[body] 需含非空 `expression`
 /// （+可选 `reading`），缺失抛 [FormatException]（调用方转 400）。回

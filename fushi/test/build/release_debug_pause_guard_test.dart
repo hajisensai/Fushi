@@ -89,7 +89,9 @@ void main() {
             as String;
     final int at = yaml.indexOf(RegExp(r'^\s*push\)$', multiLine: true));
     expect(at, greaterThan(0), reason: 'channel 解析里找不到 push) 分支');
-    final String branch = yaml.substring(at, yaml.indexOf(';;', at));
+    final List<String> parts = yaml.substring(at).split(';;');
+    expect(parts.length, greaterThan(1));
+    final String branch = parts.first;
     expect(
       branch,
       contains('CHANNEL=debug'),
@@ -169,7 +171,7 @@ void main() {
     ).readAsStringSync();
     final int pauseAt = plan.indexOf('    if pause_debug:');
     final int betaAt = plan.indexOf('beta = _newest_beta(');
-    final int developAt = plan.indexOf('commits/develop');
+    final int developAt = plan.indexOf('head = newest_publishable(');
     expect(pauseAt, greaterThan(0), reason: 'plan_auto 不看 pause_debug');
     expect(
       pauseAt,

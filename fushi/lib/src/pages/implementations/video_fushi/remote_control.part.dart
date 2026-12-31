@@ -270,17 +270,21 @@ extension _VideoRemoteControl on _VideoFushiPageState {
 
   /// 手机触控板的一步（`videoRemoteCaretActions`）→ 字幕选词光标动作。与手柄
   /// 同一个执行体（[_enterSubtitleCaret] / [_runVideoCaretAction]）：主面上左右
-  /// 按阅读顺序逐字挪、确认即查词（查词卡弹出后光标转进卡里），卡里确认按下
-  /// 光标所在的按钮（＋ = 制卡），后退逐层关卡、最后退出光标并恢复它暂停的播放。
+  /// 按阅读顺序逐字挪、确认即查词（查词卡弹出后光标转进卡里，直接停在制卡按钮
+  /// ＋ / ✓ 上，卡里没有制卡按钮时停在正文首字），卡里确认按下光标所在的按钮
+  /// （＋ = 制卡），后退逐层关卡、最后退出光标并恢复它暂停的播放。
   /// 光标没开时只认 `enter`，其余步是空操作（手机据回报的 `none` 退回空闲手势）。
   Future<String> _runRemoteCaretStep(
     VideoPlayerController controller,
     String step,
   ) async {
     if (!mounted) throw const VideoRemoteException(409, 'no_video');
+    const PopupCaretLanding landing = PopupCaretLanding.mineButton;
     if (step == 'enter') {
       // 等光标真正落到字上再回报；没有可选字幕时回 `none`。
-      if (!_videoCaretActive) await _enterSubtitleCaret(controller);
+      if (!_videoCaretActive) {
+        await _enterSubtitleCaret(controller, landing: landing);
+      }
       return _remoteCaretSurface;
     }
     if (!_videoCaretActive) return _remoteCaretSurface;
@@ -292,7 +296,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       'activate' => CaretAction.activate,
       'longPress' => CaretAction.longPress,
       _ => CaretAction.dismissOrExit,
-    });
+    }, landing: landing);
     return _remoteCaretSurface;
   }
 
@@ -303,16 +307,17 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     int? episode,
   ) async {
     final String series = _jimakuQuery() ?? '';
+    final VideoSubtitleTerms? terms = await _driver.subtitleRoute.searchTerms();
     final SubtitleSearchSeed seed = series.isEmpty
         ? const SubtitleSearchSeed()
-        : await _buildJimakuSeed(series);
+        : await _buildJimakuSeed(terms?.series ?? series);
     if (!mounted) throw const VideoRemoteException(409, 'no_video');
     return _remoteOnlineSubtitles.search(
       RemoteOnlineSubtitleContext(
         seriesQuery: series,
         seed: seed,
         episode: _jimakuEpisodeNumber(),
-        season: _jimakuSeasonNumber(),
+        season: terms?.season,
         videoPath: _driver.onlineSubtitleVideoPath,
       ),
       query: query,

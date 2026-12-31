@@ -1,8 +1,7 @@
 // Xt3RCTPKhX：远端视频字幕的状态模型——后端默认字幕（`_remoteSubtitlePath`）与本机
 // 落盘字幕档（按集持久化）是两份互不覆盖的真相；主 / 副字幕菜单与手机遥控字幕列表
 // 统一经 remoteSubtitleFileEntries 拼行。
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' as ast;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,9 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoSidecarSubtitle;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 SubtitleSource _local(String path) =>
     SubtitleSource.external(externalPath: path, label: path.split('/').last);
@@ -257,103 +259,129 @@ void main() {
   });
 
   group('播放页接线（源码守卫）', () {
-    final String page = File(
+    final DartSource page = DartSource.library(
       'lib/src/pages/implementations/video_fushi_page.dart',
-    ).readAsStringSync();
-    final String subtitle = File(
-      'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    ).readAsStringSync();
-    final String remote = File(
-      'lib/src/pages/implementations/video_fushi/playback_remote.part.dart',
-    ).readAsStringSync();
+    );
 
-    String loadRemoteEpisodeBody() {
-      final int start = page.indexOf('Future<void> _loadRemoteStream(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('_separatedAudio.runLoad', start);
-      expect(end, greaterThan(start));
-      return page.substring(start, end);
-    }
+    final ast.FunctionBody load = page.body('_loadRemoteStream');
+    final ast.Expression run = callsNamed(load, 'runLoad').single;
+    final List<ast.AssignmentExpression> writes =
+        nodesOf<ast.AssignmentExpression>(
+          load,
+        ).where((ast.AssignmentExpression a) => a.offset < run.offset).toList();
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
-      final String body = loadRemoteEpisodeBody();
-      // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空：换集
-      // 由 [_openRemoteEpisode] 开新一程再交给 [_loadRemoteStream]。
-      final int openAt = page.indexOf('Future<void> _openRemoteEpisode(');
-      expect(openAt, greaterThanOrEqualTo(0));
-      final int openEnd = page.indexOf('await _loadRemoteStream(', openAt);
-      expect(openEnd, greaterThan(openAt));
       expect(
-        page.substring(openAt, openEnd),
-        contains('_episodeSlot.open(identity, exit: exit);'),
+        receiverOf(run as ast.MethodInvocation)?.toSource(),
+        '_separatedAudio',
       );
-      expect(body.contains('remoteSubtitlePath = null;'), isFalse);
-      final String compact = body.replaceAll(RegExp(r'\s+'), '');
-      const String restore =
-          'finalList<SubtitleSource>restoredLocalSubtitles=await_subtitleStore.restoreLocalFiles(identity.progressKey);';
-      const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
-      const String assign = '.importedSubtitleSources=restoredLocalSubtitles;';
-      final int restoreAt = compact.indexOf(restore);
-      expect(restoreAt, greaterThanOrEqualTo(0), reason: '按本集持久化重建');
-      // 作废门必须夹在 await 与落列表之间：快速连切时较早那集的 `File.exists` 可能晚回，
-      // 先落再判会把它那集的档覆盖到当前集列表上。
-      final int gateAt = compact.indexOf(staleGate, restoreAt);
-      expect(gateAt, greaterThan(restoreAt));
-      expect(compact.indexOf(assign, gateAt), greaterThan(gateAt));
+      final ast.FunctionBody open = page.body('_openRemoteEpisode');
+      final ast.Expression begin = variableInitializerIn(open, 'session');
       expect(
-        compact.contains('.importedSubtitleSources=await'),
-        isFalse,
-        reason: '不得在集序号校验之前直接落列表',
+        sameCode(
+          begin.toSource(),
+          '_episodeSlot.open(identity, exit: exit, sameEpisode: sameEpisode)',
+        ),
+        isTrue,
       );
-      expect(
-        body.contains('.importedSubtitleSources = const <SubtitleSource>[];'),
-        isFalse,
+      final ast.Expression play = callsNamed(open, '_loadRemoteStream').single;
+      expect(play.parent, isA<ast.AwaitExpression>());
+      expect(play.offset, greaterThan(begin.end));
+      // 作废门必须夹在 await 与落列表之间，避免快速连切时较早那集的列表晚回。
+      final ast.Statement restore = statementsMatching(
+        load,
+        'final List<SubtitleSource> restoredLocalSubtitles = await _subtitleStore.restoreLocalFiles(identity.progressKey);',
+      ).single;
+      final ast.Statement gate = statementsAfter(restore).firstWhere(
+        (ast.Statement s) =>
+            sameCode(s.toSource(), 'if (!seq.isCurrent || !mounted) return;'),
       );
+      final ast.Statement write = singleStatement(
+        load,
+        'seq.state.importedSubtitleSources = restoredLocalSubtitles;',
+      );
+      expect(write.offset, greaterThan(gate.end));
+      expect(write.end, lessThan(run.offset));
+      for (final ast.AssignmentExpression a in writes) {
+        if (a.leftHandSide.toSource().endsWith('.importedSubtitleSources')) {
+          expect(a.rightHandSide, isNot(isA<ast.AwaitExpression>()));
+          expect(
+            sameCode(a.rightHandSide.toSource(), 'const <SubtitleSource>[]'),
+            isFalse,
+          );
+        }
+      }
     });
 
     test('重放上次选的本机档不写进后端默认槽（不再变成删不掉的「服务端字幕」行）', () {
-      final String body = loadRemoteEpisodeBody();
-      expect(body.contains('remoteSubtitlePath = persistedSub;'), isFalse);
-      // 唯一保留的写入点是后端默认字幕下载分支。
-      expect(
-        'remoteSubtitlePath = '.allMatches(body).length,
-        1,
-        reason: '只有后端默认字幕下载这一处写入',
+      final ast.AssignmentExpression host = writes.singleWhere(
+        (ast.AssignmentExpression a) =>
+            a.leftHandSide.toSource().endsWith('.remoteSubtitlePath'),
       );
-      expect(body, contains('t.video_subtitle_restore_failed('));
+      expect(
+        host.rightHandSide.toSource(),
+        'subtitle.path',
+        reason: '只有后端默认字幕下载这一处写入，不得清空或写入 persistedSub',
+      );
+      final ast.MethodInvocation warning =
+          callsNamed(load, 'video_subtitle_restore_failed').single
+              as ast.MethodInvocation;
+      expect(receiverOf(warning)?.toSource(), 't');
+      expect(warning.offset, lessThan(run.offset));
     });
 
     test('主 / 副字幕菜单与手机遥控列表都走同一份行模型，不再各自按路径去重', () {
       expect(
-        '_remoteSubtitleFileRows'.allMatches(subtitle).length,
-        greaterThanOrEqualTo(3),
+        callsNamed(
+          page.body('_remoteSubtitleFileRows'),
+          'remoteSubtitleFileEntries',
+        ),
+        isNotEmpty,
       );
-      expect(remote, contains('_state._remoteSubtitleFileRows'));
+      for (final String method in <String>[
+        '_remotePrimarySubtitleRows',
+        '_buildRemoteSecondarySubtitleRows',
+      ]) {
+        expect(
+          identifiersIn(page.body(method)),
+          contains('_remoteSubtitleFileRows'),
+        );
+      }
       expect(
-        subtitle.contains('!sameExternalSubtitlePathForMenu(source, hostSub)'),
-        isFalse,
+        countExpressions(
+          page.body('_remoteRows'),
+          '_state._remoteSubtitleFileRows',
+        ),
+        greaterThan(0),
       );
-      expect(
-        remote.contains('sameExternalSubtitlePathForMenu(source, hostSub)'),
-        isFalse,
-      );
+      for (final String owner in <String>[
+        '_VideoSubtitle',
+        '_VideoPagePlaybackRemote',
+      ]) {
+        expect(
+          countExpressions(
+            page.typeDeclaration(owner),
+            'sameExternalSubtitlePathForMenu(source, hostSub)',
+          ),
+          0,
+        );
+      }
     });
 
     test('登记 / 删除本机档同步写按集持久化列表', () {
-      final String compact = subtitle.replaceAll(RegExp(r'\s+'), '');
-      // 落点（远端写偏好、本机库书不记）由后端的字幕存取策略定，见
-      // video_subtitle_store_test。
       expect(
-        compact,
-        contains(
-          '_rememberLocalSubtitleFile(_currentProgressKey,path,add:true)',
+        countExpressions(
+          page.body('_registerImportedSubtitleSource'),
+          '_rememberLocalSubtitleFile(_currentProgressKey, path, add: true)',
         ),
+        1,
       );
       expect(
-        compact,
-        contains(
-          '_rememberLocalSubtitleFile(_progressKeyOf(session),path,add:false)',
+        countExpressions(
+          page.body('_deleteSubtitleFile'),
+          '_rememberLocalSubtitleFile(_progressKeyOf(session), path, add: false)',
         ),
+        1,
       );
     });
   });

@@ -4,11 +4,23 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_launch.dart' show kSchedScopeEnv;
+import '../../tool/sched/sched_model.dart'
+    show
+        kSchedAssistCloudEnv,
+        kSchedGateCodexEnv,
+        kSchedNoCloudEnv,
+        kSchedPriorityEnv;
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart';
 import '../../tool/test_flow/heavy_result_cache.dart';
+import '../../tool/test_flow/heavy_urgent.dart' show kSchedUrgentEnv;
+import '../helpers/ast_receiver.dart' show receiverOf;
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 
 bool _cacheable(
   List<String> argv, {
@@ -203,6 +215,15 @@ void main() {
             'FUSHI_HEAVY_SLOTS': '3',
             'FUSHI_DIST_CONFIG': 'x.json',
             'FUSHI_BUG_BASE': 'origin/develop',
+            for (final String name in <String>[
+              kSchedUrgentEnv,
+              kSchedPriorityEnv,
+              kSchedNoCloudEnv,
+              kSchedAssistCloudEnv,
+              kSchedGateCodexEnv,
+              kSchedScopeEnv,
+            ])
+              name: 'set',
             'PATH': '/bin',
             'TEMP': 'C:/t',
           }),
@@ -216,6 +237,109 @@ void main() {
       },
     );
   });
+
+  test(
+    'no test and no code under test reads a variable that is left out of the '
+    'key',
+    () {
+      final ProcessResult r = Process.runSync('git', <String>[
+        'grep',
+        '-nI',
+        '--untracked',
+        for (final String p in kHeavyKeyIgnoredEnvPrefixes) ...<String>[
+          '-e',
+          '[\'"]$p',
+        ],
+        '--',
+        'fushi/test',
+        'fushi/lib',
+        'packages',
+        'native',
+        ':(exclude)fushi/test/tools',
+        // Theirs: it runs heavy.dart in a checkout of its own.
+        ':(exclude)fushi/test/helpers/heavy_entry_fixture.dart',
+        ':(exclude)*.md',
+      ], workingDirectory: '..');
+      expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
+    },
+  );
+
+  // A variable that points a test at a library or gates it decides what a green
+  // is of; one that says where the machine keeps things does not.
+  test(
+    'every variable our Dart code reads is in the key, or the machine\'s',
+    () {
+      const Set<String> machine = <String>{
+        'APPDATA', 'AT_SPI_BUS_ADDRESS', 'CARGO_TARGET_DIR', //
+        'CLAUDE_CODE_REMOTE',
+        'DISPLAY',
+        'FLATPAK_ID',
+        'FLUTTER_ROOT',
+        'FLUTTER_TEST',
+        'GDK_BACKEND', 'GH_TOKEN', 'GIT_CEILING_DIRECTORIES', 'GITHUB_ENV',
+        'GITHUB_OUTPUT', 'GITHUB_PATH', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY',
+        'JAVA_HOME', 'LOCALAPPDATA', 'NO_PROXY', 'NODE_OPTIONS', 'PATH',
+        'PATHEXT', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432',
+        'PROCESSOR_IDENTIFIER', 'PYTHONPATH', 'PYTHONUTF8', 'PROGRAMFILES',
+        'PROGRAMW6432', 'SIMULATOR_MODEL_IDENTIFIER', 'SYSTEMROOT', 'TEMP',
+        'TMP', 'TMPDIR', 'USER', 'USERNAME', 'USERPROFILE', 'UV_CACHE_DIR',
+        'UV_PYTHON_INSTALL_DIR', 'WAYLAND_DISPLAY', 'WINDIR', 'XDG_CACHE_HOME',
+        'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_DOCUMENTS_DIR',
+        'XDG_DOWNLOAD_DIR', 'XDG_SESSION_TYPE', 'XDG_STATE_HOME',
+      };
+      final ProcessResult r = Process.runSync('git', <String>[
+        'grep',
+        '-lzF',
+        'Platform.environment',
+        '--',
+        'fushi/test/*.dart',
+        'fushi/lib/*.dart',
+        'packages/*.dart',
+        ':(exclude)*_windows_test.dart',
+      ], workingDirectory: '..');
+      // Platform.environment['X'], Platform.environment.containsKey('X').
+      final Set<String> read = <String>{};
+      for (final String f in '${r.stdout}'.split('\x00')) {
+        if (f.isEmpty) continue;
+        final CompilationUnit unit = parseString(
+          content: File('../$f').readAsStringSync(),
+          throwIfDiagnostics: false,
+        ).unit;
+        for (final Expression e in nodesOf<Expression>(unit)) {
+          if ('${receiverOf(e)}' != 'Platform.environment') continue;
+          final Object? name = switch (e) {
+            IndexExpression(:final Expression index) => index,
+            MethodInvocation(
+              :final SimpleIdentifier methodName,
+              :final ArgumentList argumentList,
+            )
+                when methodName.name == 'containsKey' =>
+              argumentList.arguments.single,
+            _ => null,
+          };
+          if (name case SimpleStringLiteral(:final String value)) {
+            read.add(value);
+          }
+        }
+      }
+      expect(read, contains('CHROME_EXECUTABLE'));
+      final Set<String> keyed = heavyResultKeyEnvironment(<String, String>{
+        for (final String n in read) n: '1',
+      }).keys.toSet();
+      expect(
+        read
+            .where(
+              (String n) =>
+                  !keyed.contains(n) &&
+                  !machine.contains(n.toUpperCase()) &&
+                  !kHeavyKeyIgnoredEnvPrefixes.any(n.startsWith),
+            )
+            .toList(),
+        isEmpty,
+      );
+      expect(keyed, isNot(contains('PATH')));
+    },
+  );
 
   group('heavyCwdInCheckout', () {
     test('relative path inside, null outside', () {

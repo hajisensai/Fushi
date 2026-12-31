@@ -17,16 +17,18 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show mapEquals;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/ai/ai_feature_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi/src/pages/implementations/ai_agent_route_section.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -58,6 +60,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show isDesktopPlatform;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -257,9 +261,10 @@ class _AiProviderSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
-    if (!identical(_listenedPrefs, appModel.prefsRepo)) {
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    if (!identical(_listenedPrefs, prefs)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);
-      _listenedPrefs = appModel.prefsRepo..addListener(_onPrefsChanged);
+      _listenedPrefs = prefs..addListener(_onPrefsChanged);
     }
     if (!_loaded) {
       _loaded = true;
@@ -325,6 +330,18 @@ class _AiProviderSettingsSectionState
           ],
         ),
         SettingsSectionFooter(t.ai_features_section_summary),
+        // 外部 AI 只经本机控制通道（命令行 / MCP）进来，那条通道只在桌面启动：手机、
+        // 平板上没有东西会读这份选择。与「外部访问」一组同一个判据。
+        if (isDesktopPlatform)
+          AiAgentRouteSection(
+            routes: readWithoutSubscribing(
+              '_onPrefsChanged 随每一次偏好变化重建本页',
+              () => prefs.aiAgentRoutes,
+            ),
+            featureTitle: aiFeatureTitle,
+            onChanged: (AiAgentRoutes routes) =>
+                unawaited(prefs.setAiAgentRoutes(routes)),
+          ),
       ],
     );
   }
@@ -708,28 +725,7 @@ class _AiProviderSettingsSectionState
                 )
                 case final List<AiReasoningEffort> choices
                 when choices.length > 1)
-              KeyedSubtree(
-                key: ValueKey<String>('ai-provider-$index-reasoning'),
-                child: AdaptiveSettingsRow(
-                  title: t.ai_provider_reasoning,
-                  trailing: _AiChoiceButton(
-                    semanticLabel: t.ai_provider_reasoning,
-                    labels: <String>[
-                      for (final AiReasoningEffort effort in choices)
-                        _reasoningLabel(effort),
-                    ],
-                    // 存着的档位这家不生效时显示「默认」（实际就是不发）。
-                    selectedIndex: math.max(
-                      0,
-                      choices.indexOf(draft.reasoningEffort),
-                    ),
-                    onChanged: (int value) => _update(
-                      index,
-                      draft.copyWith(reasoningEffort: choices[value]),
-                    ),
-                  ),
-                ),
-              ),
+              ..._reasoningRows(index, draft, choices),
             KeyedSubtree(
               key: ValueKey<String>('ai-provider-$index-tool-calling'),
               child: AdaptiveSettingsRow(
@@ -1525,7 +1521,7 @@ class _AiProviderSettingsSectionState
       key: ValueKey<String>('ai-feature-${feature.storageKey}'),
       menuKey: ValueKey<String>('ai-feature-${feature.storageKey}-provider'),
       icon: _featureIcon(feature),
-      title: _featureTitle(feature),
+      title: aiFeatureTitle(feature),
       summary: _featureSummary(feature),
       current: current,
       // 不跟随默认的功能（云端语音转录）：「未指定」就是不用，不再列「跟随默认」
@@ -1833,7 +1829,7 @@ class _AiProviderSettingsSectionState
     // `test/tools/outbound_http_discipline_guard_test.dart` 判红。
     final AiChatClient client =
         widget.clientFactory?.call() ??
-        AiChatClient(relayTransport: widget.relayTransport);
+        AiChatClient.unbound(relayTransport: widget.relayTransport);
     _ProbeState result;
     List<AiUpstreamModel>? models;
     try {
@@ -1875,28 +1871,6 @@ class _AiProviderSettingsSectionState
   // 文案
   // ---------------------------------------------------------------------------
 
-  String _featureTitle(AiFeature feature) => switch (feature) {
-    AiFeature.galgameTextProcess => t.ai_feature_galgame_text_process,
-    AiFeature.dictStyle => t.ai_feature_dict_style,
-    AiFeature.lapisStyle => t.ai_feature_lapis_style,
-    AiFeature.srsTemplate => t.ai_feature_srs_template,
-    AiFeature.srsNoteField => t.ai_feature_srs_note_field,
-    AiFeature.videoIdentify => t.ai_feature_video_identify,
-    AiFeature.videoSearch => t.ai_feature_video_search,
-    AiFeature.customTheme => t.ai_feature_custom_theme,
-    AiFeature.acquire => t.ai_feature_acquire,
-    AiFeature.mangaOcr => t.ai_feature_manga_ocr,
-    AiFeature.audiobookCast => t.ai_feature_audiobook_cast,
-    AiFeature.mangaAudio => t.ai_feature_manga_audio,
-    AiFeature.collectionOrder => t.ai_feature_collection_order,
-    AiFeature.libraryOrganize => t.ai_feature_library_organize,
-    AiFeature.subtitleProofread => t.ai_feature_subtitle_proofread,
-    AiFeature.cloudTranscription => t.ai_feature_cloud_transcription,
-    AiFeature.mediaLinks => t.ai_feature_media_links,
-    AiFeature.musicVisualizerTheme => t.ai_feature_music_visualizer_theme,
-    AiFeature.agent => t.ai_feature_agent,
-  };
-
   String _featureSummary(AiFeature feature) => switch (feature) {
     AiFeature.galgameTextProcess => t.ai_feature_galgame_text_process_summary,
     AiFeature.dictStyle => t.ai_feature_dict_style_summary,
@@ -1919,6 +1893,89 @@ class _AiProviderSettingsSectionState
       t.ai_feature_music_visualizer_theme_summary,
     AiFeature.agent => t.ai_feature_agent_summary,
   };
+
+  /// 推理：先选「默认」（不发字段）还是「自定义」，自定义时下面多一条强度滑条。
+  /// 「默认」不是强弱里的一档，不放进滑条。能选的强弱不足两档时没有滑条可调，
+  /// 整行是普通选项。
+  List<Widget> _reasoningRows(
+    int index,
+    _AiProviderDraft draft,
+    List<AiReasoningEffort> choices,
+  ) {
+    // 存着的档位这家不生效时按「默认」显示（实际就是不发）。
+    final AiReasoningEffort current = choices.contains(draft.reasoningEffort)
+        ? draft.reasoningEffort
+        : AiReasoningEffort.none;
+    void choose(AiReasoningEffort effort) {
+      if (effort != current) {
+        _update(index, draft.copyWith(reasoningEffort: effort));
+      }
+    }
+
+    // 从弱到强（枚举声明顺序）。
+    final List<AiReasoningEffort> levels = <AiReasoningEffort>[
+      for (final AiReasoningEffort effort in choices)
+        if (effort != AiReasoningEffort.none) effort,
+    ];
+    final Key key = ValueKey<String>('ai-provider-$index-reasoning');
+    if (levels.length < 2) {
+      return <Widget>[
+        KeyedSubtree(
+          key: key,
+          child: AdaptiveSettingsRow(
+            title: t.ai_provider_reasoning,
+            trailing: _AiChoiceButton(
+              semanticLabel: t.ai_provider_reasoning,
+              labels: choices.map(_reasoningLabel).toList(),
+              selectedIndex: choices.indexOf(current),
+              onChanged: (int value) => choose(choices[value]),
+            ),
+          ),
+        ),
+      ];
+    }
+    final int last = levels.length - 1;
+    final int at = levels.indexOf(current);
+    return <Widget>[
+      KeyedSubtree(
+        key: key,
+        child: AdaptiveSettingsSegmentedRow<bool>(
+          title: t.ai_provider_reasoning,
+          segments: <ButtonSegment<bool>>[
+            ButtonSegment<bool>(
+              value: false,
+              label: Text(t.ai_provider_reasoning_default),
+            ),
+            ButtonSegment<bool>(
+              value: true,
+              label: Text(t.ai_provider_reasoning_custom),
+            ),
+          ],
+          selected: at >= 0,
+          onChanged: (bool custom) => choose(
+            custom
+                ? (levels.contains(AiReasoningEffort.medium)
+                      ? AiReasoningEffort.medium
+                      : levels.last)
+                : AiReasoningEffort.none,
+          ),
+        ),
+      ),
+      if (at >= 0)
+        KeyedSubtree(
+          key: ValueKey<String>('ai-provider-$index-reasoning-level'),
+          child: AdaptiveSettingsSliderRow(
+            title: t.ai_provider_reasoning_level,
+            intensity: true,
+            value: at.toDouble(),
+            max: last.toDouble(),
+            divisions: last,
+            readout: _reasoningLabel(current),
+            onChanged: (double value) => choose(levels[value.round()]),
+          ),
+        ),
+    ];
+  }
 
   /// 三档显示的就是**发到 wire 上的那个值**（`reasoning_effort`），翻译它反而会让
   /// 用户对不上厂商文档；「默认」与「关闭」不是发出去的档位名，走翻译。

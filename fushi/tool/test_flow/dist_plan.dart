@@ -185,6 +185,29 @@ class DistHostExecutable {
 /// SchedNativeWork).
 const String kDistCargo = 'cargo';
 
+/// Toolchains used to reproduce guest operations on a cloud worker. Keep
+/// these separate from [kDistHostExecutables]: they are neither requirements
+/// of a Dart test that mentions a program nor promises about a local build
+/// directory. For example, ctest here can consume an existing build made
+/// with Visual Studio. The worker must build from scratch with Unix Makefiles.
+const Map<String, Set<String>> kDistGuestToolchains = <String, Set<String>>{
+  'go': <String>{'go'},
+  'dotnet': <String>{'dotnet-sdk'},
+  'cmake': <String>{'cmake', 'c-cpp'},
+  'cmake-test': <String>{'cmake', 'c-cpp', 'ctest'},
+  'gradle': <String>{'gradle', 'jdk'},
+  'gradlew': <String>{'jdk'},
+};
+
+/// Distinct probe results in the existing exes line. In particular a
+/// pre-83 worker's jdk (javac) is no proof it can launch the wrapper.
+String distGuestToolTag(String tool) => 'guest-$tool';
+
+final Set<String> kDistGuestToolTags = <String>{
+  for (final Set<String> tools in kDistGuestToolchains.values)
+    for (final String tool in tools) distGuestToolTag(tool),
+};
+
 /// Every host executable a test may need. The class of tests this keeps
 /// right: a suite that starts one is sent only to nodes whose probe found
 /// it (2026-11-30: a node script test started node on wight-mac, which has
@@ -230,6 +253,22 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     since: 72,
     // A Mac's stand-in for the compiler it lacks.
     faults: <String>[r'Unable to locate a Java Runtime'],
+  ),
+  // The suite of the recorder of reads (suite_reads.sh) builds programs of its
+  // own and lists what a library exports.
+  DistHostExecutable(
+    capability: 'cc',
+    programs: <String>{'cc'},
+    directOnly: true,
+    viaScripts: false,
+    since: 94,
+  ),
+  DistHostExecutable(
+    capability: 'nm',
+    programs: <String>{'nm'},
+    directOnly: true,
+    viaScripts: false,
+    since: 94,
   ),
   DistHostExecutable(
     capability: 'dbus-daemon',
@@ -379,6 +418,7 @@ const int kDistTestBatchBaseMb = 4096;
 class SuiteRequirement {
   const SuiteRequirement({
     this.platforms = const <DistPlatform>{},
+    this.linuxForMac = false,
     this.capabilities = const <String>{},
     this.memHeavy = false,
   });
@@ -386,6 +426,12 @@ class SuiteRequirement {
   /// Empty: once, on any worker. Otherwise once on *each* listed platform
   /// (a suite gated on both Windows and macOS is run on both).
   final Set<DistPlatform> platforms;
+
+  /// macOS is in [platforms] only for tests that Linux runs just as well
+  /// (`skip: Platform.isWindows`): one run on either will do. Kept to macOS,
+  /// such a suite waited for the one Mac beside idle Linux machines, and a
+  /// shard run in GitHub's place, which is Linux, was lost for it (BUG-6901).
+  final bool linuxForMac;
 
   /// Every one of these must be among the worker's capabilities.
   final Set<String> capabilities;
@@ -408,7 +454,8 @@ class SuiteRequirement {
 /// / macOS memory sampler had no run anywhere but CI's Linux): `testOn:` by
 /// its selector, `skip:` by where its value is falsy, evaluated for each
 /// host platform ([distTestGates]). Either pins to the Windows / macOS the
-/// test runs on when it does not run on every platform. A `skip:` this
+/// test runs on when it does not run on every platform; where only Windows is
+/// left out, Linux does for macOS ([SuiteRequirement.linuxForMac]). A `skip:` this
 /// cannot evaluate keeps the old rule for the platform checks in it
 /// (dist_platform_gate_guard_test.dart keeps those from appearing).
 ///
@@ -470,9 +517,12 @@ SuiteRequirement scanSuiteRequirement(
       if (p != null && kDistPinnablePlatforms.contains(p)) platforms.add(p);
     }
   }
+  bool macItself = platforms.contains(DistPlatform.macos);
   for (final _Gate g in gates) {
     final Set<DistPlatform>? one = g.admits;
     if (one != null && one.length < DistPlatform.values.length) {
+      macItself |=
+          one.contains(DistPlatform.macos) && !one.contains(DistPlatform.linux);
       platforms.addAll(one.where(kDistPinnablePlatforms.contains));
     }
   }
@@ -536,6 +586,11 @@ SuiteRequirement scanSuiteRequirement(
     ..addAll(_needsOfNames(toks, entries));
   return SuiteRequirement(
     platforms: platforms,
+    linuxForMac:
+        !macItself &&
+        platforms.contains(DistPlatform.macos) &&
+        !platforms.contains(DistPlatform.linux) &&
+        (admitted == null || admitted.contains(DistPlatform.linux)),
     capabilities: capabilities,
     memHeavy: memHeavy,
   );
@@ -1407,6 +1462,63 @@ bool _isLookupKey(List<_Tok> toks, int i) {
   return false;
 }
 
+/// Plain expected values cannot be launch arguments (BUG-6883).
+/// Keep the actual value and any computed matcher input: either can
+/// invoke a program, including via a helper accepting a name.
+Set<int> _literalExpectations(List<_Tok> toks) {
+  const Set<String> matchers = <String>{
+    'contains',
+    'containsAll',
+    'containsAllInOrder',
+    'equals',
+    'orderedEquals',
+    'unorderedEquals',
+  };
+  final Set<int> out = <int>{};
+  for (int i = 0; i + 2 < toks.length; i++) {
+    if (!(toks[i].isWord('expect') || toks[i].isWord('expectLater')) ||
+        !toks[i + 1].isPunct('(')) {
+      continue;
+    }
+    final int comma = _valueEnd(toks, i + 2);
+    if (comma >= toks.length || !toks[comma].isPunct(',')) continue;
+    int from = comma + 1;
+    int end = _valueEnd(toks, from);
+    if (from + 2 < end &&
+        matchers.contains(toks[from].text) &&
+        toks[from + 1].isPunct('(') &&
+        _closing(toks, from + 1) == end - 1) {
+      from += 2;
+      end--;
+    }
+    if (from >= end) continue;
+    if (from + 1 == end && toks[from].string != null) {
+      out.add(from);
+      continue;
+    }
+    if (toks[from].isWord('const')) from++;
+    if (from + 2 < end &&
+        toks[from].isPunct('<') &&
+        toks[from + 1].isWord('String') &&
+        toks[from + 2].isPunct('>')) {
+      from += 3;
+    }
+    if (from + 1 >= end ||
+        !(toks[from].isPunct('[') || toks[from].isPunct('{')) ||
+        _closing(toks, from) != end - 1) {
+      continue;
+    }
+    if (toks
+        .getRange(from + 1, end - 1)
+        .every((_Tok t) => t.string != null || t.isPunct(','))) {
+      for (int k = from + 1; k < end - 1; k++) {
+        if (toks[k].string != null) out.add(k);
+      }
+    }
+  }
+  return out;
+}
+
 /// The command words of a shell script line: after its start, a separator or
 /// a word that takes a command, past variable assignments.
 final RegExp _shellCommand = RegExp(
@@ -1729,6 +1841,7 @@ Set<String> _hostExecutablesStarted(
   bool shell = false;
   final Set<String> started = <String>{};
   final Set<String> strings = <String>{};
+  final Set<int> expected = _literalExpectations(toks);
   final List<String> imports = <String>[];
   for (int i = 0; i < toks.length; i++) {
     final _Tok t = toks[i];
@@ -1742,7 +1855,9 @@ Set<String> _hostExecutablesStarted(
         (s == null && !t.punct && t.text.toLowerCase().contains('bash'))) {
       shell = true;
     }
-    if (s != null && !_isLookupKey(toks, i)) strings.add(s);
+    if (s != null && !expected.contains(i) && !_isLookupKey(toks, i)) {
+      strings.add(s);
+    }
     if ((t.isWord('import') || t.isWord('export')) &&
         i + 1 < toks.length &&
         toks[i + 1].string != null) {
@@ -2159,7 +2274,9 @@ class DistNoWorker {
     required bool noConfiguredNode,
   }) => DistNoWorker(
     unit,
-    leftToCi: noConfiguredNode && unit.platform == DistPlatform.linux,
+    leftToCi:
+        noConfiguredNode &&
+        (unit.platforms?.contains(DistPlatform.linux) ?? false),
   );
 
   final DistUnit unit;
@@ -2188,7 +2305,8 @@ List<DistNoWorker> distNoWorker(
       DistNoWorker.forUnit(
         u,
         noConfiguredNode:
-            u.platform != null && !configPlatforms.contains(u.platform),
+            u.platforms != null &&
+            u.platforms!.intersection(configPlatforms).isEmpty,
       ),
 ];
 
@@ -2242,12 +2360,19 @@ SuiteRequirement applyDistPin(
       );
 
 /// Cost model of one suite inside a `flutter test` process, in "weight"
-/// milliseconds: its CI-measured run time plus the compile + tester start-up
-/// every suite pays one after another (the CI table leaves that out: 0.1-0.3 s
-/// there, ~1.5 s per suite measured on the M4 Mac). Only the *shape* of the
-/// cost matters; each worker's measured speed factor (wall ms per weight ms,
-/// [DistSpeed]) scales it to that machine.
-const int kDistSuiteOverheadMs = 1500;
+/// milliseconds: its CI-measured run time plus what every suite costs besides
+/// (compile, loading, starting the tester), which the CI table leaves out. Only
+/// the *shape* of the cost matters; each worker's measured speed factor (wall ms
+/// per weight ms, [DistSpeed]) scales it to that machine.
+///
+/// The shape is right when a batch of a hundred small suites and one of three
+/// large ones come out at the same factor. 216 batches of the cloud machines of
+/// 2026-12-30 and 31 (tests of the app and its tools): by 1.5 s, once measured on
+/// an M4 Mac, the factor went from 0.36 for few suites to 0.77 for many, so the
+/// last batches, many small suites, took twice what they were cut for and the
+/// whole round waited for one of them. By 4 s every size came out at 0.27 to
+/// 0.38, with the smallest error (3 to 5 s fit about as well).
+const int kDistSuiteOverheadMs = 4000;
 
 /// One suite placed once: a suite pinned to two platforms is two units.
 class DistUnit {
@@ -2255,6 +2380,7 @@ class DistUnit {
     required this.path,
     required this.weightMs,
     this.platform,
+    this.linuxToo = false,
     this.capabilities = const <String>{},
     this.memHeavy = false,
     this.guessed = false,
@@ -2266,6 +2392,15 @@ class DistUnit {
 
   /// Null: any platform.
   final DistPlatform? platform;
+
+  /// A Linux machine may take it in [platform]'s place
+  /// ([SuiteRequirement.linuxForMac]).
+  final bool linuxToo;
+
+  /// Where it may run; null: anywhere.
+  Set<DistPlatform>? get platforms => platform == null
+      ? null
+      : <DistPlatform>{platform!, if (linuxToo) DistPlatform.linux};
   final Set<String> capabilities;
 
   /// [SuiteRequirement.memHeavy].
@@ -2277,11 +2412,11 @@ class DistUnit {
   bool get pinned => platform != null || capabilities.isNotEmpty;
 
   bool eligibleFor(DistPlatform workerPlatform, Set<String> workerCaps) =>
-      (platform == null || platform == workerPlatform) &&
+      (platforms?.contains(workerPlatform) ?? true) &&
       workerCaps.containsAll(capabilities);
 
   String get label => <String>[
-    platform?.name ?? 'any',
+    linuxToo ? 'posix' : platform?.name ?? 'any',
     ...(capabilities.toList()..sort()),
   ].join('+');
 }
@@ -2303,6 +2438,9 @@ List<DistUnit> distUnits({
         path: path,
         weightMs: weights[path]! + kDistSuiteOverheadMs,
         platform: platform,
+        linuxToo:
+            platform == DistPlatform.macos &&
+            (requirements[path]?.linuxForMac ?? false),
         capabilities: requirements[path]?.capabilities ?? const <String>{},
         memHeavy: requirements[path]?.memHeavy ?? false,
         guessed: guessed.contains(path),

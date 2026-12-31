@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
+import 'package:fushi/src/media/audiobook/live_transcript.dart';
+import 'package:fushi/src/media/audiobook/live_transcript_reader.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
@@ -104,6 +106,7 @@ Future<String?> showAsrTranscribeSheet({
   Future<String?> Function()? directoryPicker,
   AsrTranscriptionService Function()? cloudService,
   AsrProofreadHost? proofreadHost,
+  bool readAlong = true,
   bool autoProofread = false,
   ImportTone tone = ImportTone.coral,
 }) {
@@ -152,6 +155,7 @@ Future<String?> showAsrTranscribeSheet({
       (model == null ? null : appAsrProofreadHost(model.prefsRepo));
   Widget build(BuildContext ctx) => AsrTranscribeSheet(
     audioPaths: audioPaths,
+    readAlong: readAlong,
     service: effective,
     saveFilePicker: saveFilePicker,
     languageHint: languageHint,
@@ -439,12 +443,14 @@ class AsrTranscribeSheet extends StatefulWidget {
     this.systemSpeechService,
     this.cloudService,
     this.proofreadHost,
+    this.readAlong = true,
     this.autoProofread = false,
     this.tone = ImportTone.coral,
     super.key,
   }) : catalogGetter = catalogGetter ?? _readAsrModelCatalog,
        catalogSetter = catalogSetter ?? saveAsrModelCatalog;
 
+  final bool readAlong;
   final List<String> audioPaths;
 
   /// 测试注入：替换桌面端的存盘对话框。null = 真的 `FilePicker.saveFile`。
@@ -566,6 +572,27 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
   bool _gpuRestartRequired = false;
 
   // 转录进度。
+  LiveTranscript? _live;
+
+  LiveTranscript _transcriptFor(
+    AsrRunningTranscription running,
+    AsrLanguage language,
+  ) {
+    if (running is CloudWhisperRunningTranscription) {
+      return LiveTranscript(widget.audioPaths, (int offset) async {
+        final List<AsrTranscribedSegment> part = running.segmentsSince(offset);
+        return (offset: offset + part.length, cues: localTranscriptCues(part));
+      });
+    }
+    if (running is AppleSpeechRunningTranscription) {
+      return LiveTranscript(widget.audioPaths, (int offset) async {
+        final List<AsrCue> cues = running.cuesSince(offset);
+        return (offset: offset + cues.length, cues: cues);
+      });
+    }
+    return LiveTranscript.local(widget.audioPaths, _service, language);
+  }
+
   AsrRunningTranscription? _running;
   StreamSubscription<AsrTranscribeEvent>? _runSub;
   AsrTranscribeProgress? _progress;
@@ -733,6 +760,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
         widget.audioPaths,
         language,
       );
+      if (finished != null) await settleAsrTranscript(finished);
       final AsrJobState? existing = await _service.existingState(
         widget.audioPaths,
         language,
@@ -1002,6 +1030,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
         await running.dispose();
         return;
       }
+      _live = widget.readAlong ? _transcriptFor(running, plan.language) : null;
       _running = running;
       setState(() {
         _resolution = running.encoderResolution;
@@ -1014,6 +1043,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
             case AsrTranscribeProgressEvent(
               progress: final AsrTranscribeProgress p,
             ):
+              _live?.update(p.segmentsDone);
               setState(() => _progress = p);
             case AsrTranscribePausedEvent(
               progress: final AsrTranscribeProgress p,
@@ -1026,6 +1056,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
               result: final AsrTranscribeResult r,
             ):
               setState(() {
+                _live?.finish(r);
                 _result = r;
                 _finishedSrt = r.srtPath;
                 _lastCoverage = null;
@@ -1056,6 +1087,8 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
 
   Future<void> _releaseRunning() async {
     final AsrRunningTranscription? running = _running;
+    _live?.stop();
+    _live = null;
     _running = null;
     _runSub = null;
     await running?.dispose();
@@ -2069,7 +2102,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
                 )
               : const SizedBox(width: double.infinity),
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: motion.spatialDefault.duration,
           curve: motion.spatialDefault.curve,
           alignment: Alignment.topCenter,
@@ -2296,6 +2329,14 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
           ),
         );
       case _Phase.running:
+        if (_live case final LiveTranscript live when live.count > 0) {
+          add(
+            FushiTextButton(
+              onPressed: () => showLiveTranscript(context, live),
+              child: Text(t.audiobook_transcribe_read),
+            ),
+          );
+        }
         add(
           FushiFilledButton.icon(
             icon: const FushiIcon(FushiIcons.pause, size: 18),

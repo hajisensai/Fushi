@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:audio_session/audio_session.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -9,6 +8,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:multi_value_listenable_builder/multi_value_listenable_builder.dart';
 import 'package:fushi/src/creator/audio_export_field.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -16,7 +16,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// Base class for audio creator fields (term audio and sentence audio).
@@ -31,7 +30,7 @@ abstract class BaseAudioField extends AudioExportField {
     required super.icon,
   });
 
-  AudioPlayer _audioPlayer = AudioPlayer();
+  ClipAudioPlayer _audioPlayer = ClipAudioPlayer(duckOthers: true);
 
   final ValueNotifier<Duration> _positionNotifier = ValueNotifier<Duration>(
     Duration.zero,
@@ -45,7 +44,6 @@ abstract class BaseAudioField extends AudioExportField {
   int _audioLoadGeneration = 0;
   Future<void> _audioLoadQueue = Future<void>.value();
   final List<StreamSubscription<dynamic>> _audioSubscriptions = [];
-  StreamSubscription<void>? _noisySub;
 
   /// Build the audio player.
   Widget buildAudioPlayer() {
@@ -131,11 +129,11 @@ abstract class BaseAudioField extends AudioExportField {
     }
     _audioSubscriptions.clear();
 
-    final AudioPlayer oldPlayer = _audioPlayer;
+    final ClipAudioPlayer oldPlayer = _audioPlayer;
     await oldPlayer.stop();
     await oldPlayer.dispose();
 
-    final AudioPlayer newPlayer = AudioPlayer();
+    final ClipAudioPlayer newPlayer = ClipAudioPlayer(duckOthers: true);
     if (generation != _audioLoadGeneration) {
       await newPlayer.dispose();
       return;
@@ -145,7 +143,7 @@ abstract class BaseAudioField extends AudioExportField {
     await newPlayer.setFilePath(file.path);
     if (generation != _audioLoadGeneration) {
       if (identical(_audioPlayer, newPlayer)) {
-        _audioPlayer = AudioPlayer();
+        _audioPlayer = ClipAudioPlayer(duckOthers: true);
       }
       await newPlayer.dispose();
       return;
@@ -168,15 +166,13 @@ abstract class BaseAudioField extends AudioExportField {
   }
 
   Future<void> _disposeAudioPlayer() async {
-    _noisySub?.cancel();
-    _noisySub = null;
     for (final subscription in _audioSubscriptions) {
       await subscription.cancel();
     }
     _audioSubscriptions.clear();
 
-    final AudioPlayer oldPlayer = _audioPlayer;
-    _audioPlayer = AudioPlayer();
+    final ClipAudioPlayer oldPlayer = _audioPlayer;
+    _audioPlayer = ClipAudioPlayer(duckOthers: true);
     await oldPlayer.stop();
     await oldPlayer.dispose();
   }
@@ -211,55 +207,7 @@ abstract class BaseAudioField extends AudioExportField {
         return FushiIconButtonControl.filledTonal(
           icon: FushiIcon(iconData, size: 24),
           tooltip: playerState?.playing == true ? t.pause : t.play,
-          onPressed: () async {
-            AudioSession? session;
-            if (supportsNativeAudio) {
-              session = await AudioSession.instance;
-              await session.configure(
-                const AudioSessionConfiguration(
-                  avAudioSessionCategory: AVAudioSessionCategory.playback,
-                  avAudioSessionCategoryOptions:
-                      AVAudioSessionCategoryOptions.duckOthers,
-                  avAudioSessionMode: AVAudioSessionMode.defaultMode,
-                  avAudioSessionRouteSharingPolicy:
-                      AVAudioSessionRouteSharingPolicy.defaultPolicy,
-                  avAudioSessionSetActiveOptions:
-                      AVAudioSessionSetActiveOptions.none,
-                  androidAudioAttributes: AndroidAudioAttributes(
-                    contentType: AndroidAudioContentType.music,
-                    usage: AndroidAudioUsage.media,
-                  ),
-                  androidAudioFocusGainType:
-                      AndroidAudioFocusGainType.gainTransientMayDuck,
-                  androidWillPauseWhenDucked: true,
-                ),
-              );
-
-              _noisySub?.cancel();
-              _noisySub = session.becomingNoisyEventStream.listen((
-                event,
-              ) async {
-                await _audioPlayer.pause();
-                session?.setActive(false);
-              });
-            }
-
-            if (playerState == null ||
-                playerState.processingState == ProcessingState.completed) {
-              await _audioPlayer.seek(Duration.zero);
-
-              session?.setActive(true);
-              await _audioPlayer.play();
-              session?.setActive(false);
-            } else if (playerState.playing) {
-              await _audioPlayer.pause();
-              session?.setActive(false);
-            } else {
-              session?.setActive(true);
-              await _audioPlayer.play();
-              session?.setActive(false);
-            }
-          },
+          onPressed: () => unawaited(_audioPlayer.toggle()),
         );
       },
     );

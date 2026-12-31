@@ -24,6 +24,7 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/dictionary/dictionary_browse_ops.dart'
     show DictionaryBrowseTarget;
 import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/dictionary/dictionary_startup_backfill.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -96,6 +97,7 @@ class ServerDictionaryHost {
     // 下面的 refresh 排期装载。
     await ensureServerDictionaryEngine(libraryPath: _libraryPath);
     await _preloadTransforms();
+    await _recoverInstall();
     await upgradeDictionaryFormats();
     await refresh();
     _backfills = _runStartupBackfills();
@@ -160,6 +162,24 @@ class ServerDictionaryHost {
               !isServerDictionaryHiddenByDefault(r),
         ),
     ];
+  }
+
+  /// 上一个进程装词典装到一半退出时，按安装日志恢复旧本或清掉旧本；此刻引擎还没装载。
+  /// 恢复不了只记日志：现有词典照常可用，日志留着，下次启动再试。
+  Future<void> _recoverInstall() async {
+    try {
+      final Map<String, DictionaryMetaRow> rows = <String, DictionaryMetaRow>{
+        for (final DictionaryMetaRow r in await db.getAllDictionaryMetadata())
+          r.name: r,
+      };
+      await DictionaryInstall.recover(dictionaryResourceRoot, (String name) {
+        final DictionaryMetaRow? row = rows[name];
+        return row == null ? null : DictionaryInstall.stampOf(row.metadataJson);
+      }, flushCommits: db.flushCommitsToDisk);
+      await DictionaryInstall.purgeStages(dictionaryResourceRoot);
+    } on Exception catch (e, st) {
+      engineLog.log('ServerDictionaryHost.recoverInstall', e, st);
+    }
   }
 
   /// 把 DB 里全部词典目录原地升级到当前磁盘格式（[FushiDicts.upgradeDictionaryFormats]），

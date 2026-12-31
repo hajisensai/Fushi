@@ -233,6 +233,7 @@ void main() {
       bool running = mayRunInForeground(gate);
       int credited = 0;
       final ReadUnitLedger ledger = ReadUnitLedger(
+        isRunning: () => running,
         onCredit: (List<(int, int)> fresh) {
           if (running) credited += readUnitsLength(fresh);
         },

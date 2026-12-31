@@ -1699,6 +1699,11 @@ Future<bool> _undoRemoveMembers(
   return true;
 }
 
+/// 一条整理改动记下的内容（合集、成员键……）；读不出来是 null。
+Map<String, Object?>? libraryOrganizeChangePayload(
+  LibraryOrganizeChangeRow row,
+) => _decode(row.payloadJson);
+
 Map<String, Object?>? _decode(String raw) {
   try {
     final Object? v = jsonDecode(raw);

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_manual_mark.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
@@ -11,15 +12,22 @@ import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/media/manga/audio/manga_audiobook_source_page.dart';
-import 'package:fushi/src/media/manga/audio/manga_drama_track_page.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/download/online_manga_download_gate.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_studio_page.dart';
+import 'package:fushi/src/media/detail/book_detail_actions.dart';
+import 'package:fushi/src/media/detail/book_detail_data.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/book_detail_sections.dart';
+import 'package:fushi/src/media/detail/book_detail_source.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_import_flow.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
+import 'package:fushi/src/pages/implementations/collections_page.dart'
+    show FavoriteOriginNavigator;
+import 'package:fushi/src/stats/study_goals.dart' show formatStudyGoalDuration;
 import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_download_verdicts.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
@@ -38,23 +46,23 @@ import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
 import 'package:fushi/src/media/online/online_shelf_removal.dart';
-import 'package:fushi/src/media/online/online_work_detail.dart';
 import 'package:fushi/src/media/banner/banner_picker_sheet.dart'
     show BannerPickerTarget, showBannerPickerSheet;
 import 'package:fushi/src/media/banner/book_banner_sources.dart'
     show loadBookBannerPickerTarget;
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show readingRestartsOnOpen;
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show kavitaPageIndex;
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
-    show fushiPageBackgroundColor;
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive;
+import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart'
+    show onlineSourceLanguageLabel;
 import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
@@ -71,8 +79,14 @@ import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_auto_ocr.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderProgressStore;
+    show
+        FavoriteSentence,
+        FavoriteSentenceRepository,
+        ReaderPosition,
+        ReaderProgressStore;
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
+import 'package:fushi/src/media/source_library/source_scan_activity.dart';
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -84,7 +98,6 @@ import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -99,6 +112,8 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path/path.dart' show PathMap;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart'
+    show extensionJsonInt;
 import 'package:fushi/src/media/links/media_link_entries.dart'
     show MediaLinkEntry;
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
@@ -128,6 +143,7 @@ class ShelfMangaSeriesTarget extends MangaSeriesTarget {
     this.item,
     this.showShelfMenu,
     this.scrape,
+    this.siblingTarget,
   });
 
   final String bookKey;
@@ -149,6 +165,11 @@ class ShelfMangaSeriesTarget extends MangaSeriesTarget {
   /// 封面 + 资料 + 背景），与书详情页的刮削按钮同源。null = 刮削不可用（「在线
   /// 服务」模块关着 / 书架以外的入口），作品页不出这个按钮。
   final Future<void> Function()? scrape;
+
+  /// 「同系列」点另一卷时那一卷的目标：书架给，带齐那一卷自己的 [item] /
+  /// [showShelfMenu] / [scrape]，与从书架直接打开它一样。书架以外的入口为 null，那一卷
+  /// 只带 bookKey 打开。
+  final ShelfMangaSeriesTarget? Function(String bookKey)? siblingTarget;
 }
 
 /// 还没入库的在线作品，来自一次源浏览。
@@ -246,6 +267,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 没有」。
   bool _refreshSucceeded = false;
   bool _busy = false;
+
+  /// 正在进行的入库（[_busy] 同时为 true）；这期间到的下载等同一次，见
+  /// [_ensureInLibrary]。
+  Future<void>? _addingToLibrary;
   Object? _fatalError;
   OnlineMangaUnavailable? _refreshError;
   Future<void> Function()? _challengeRetry;
@@ -259,13 +284,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 正文滚动（窄屏整页 / 宽屏右栏）：快速滚动条与「跳到当前章节」都挂在它上。
   final ScrollController _scroll = ScrollController();
 
-  /// 章节行懒列表（[MangaChapterList.sliver]）的 key：「跳到当前章节」估位用。
-  final GlobalKey _chapterRowsKey = GlobalKey(
-    debugLabel: 'manga_series_chapter_rows',
-  );
-  final GlobalKey _currentChapterAnchor = GlobalKey(
-    debugLabel: 'manga_series_current_chapter',
-  );
+  /// 章节列表：「跳到上次的位置」用。
+  final GlobalKey<WorkItemListState> _chapterRows =
+      GlobalKey<WorkItemListState>(debugLabel: 'manga_series_chapter_rows');
 
   /// 下载状态位（设计稿 2026-09-12 §5）：任务行 + 磁盘判据，两份合成章节行上
   /// 的一个状态。本书的任务行一变就重算（别的书的任务变化不叫醒本页）；磁盘判据按章缓存，只重判任务行状态变了的章
@@ -311,6 +332,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
 
   /// 本地卷的阅读位置（`sectionIndex` = 页号，阅读器 `_persistPosition` 写）。
   ReaderPosition? _localPosition;
+
+  /// 阅读记录、收藏句、同系列、读过的页（[loadBookDetailExtras]）。
+  BookDetailExtras _extras = BookDetailExtras.empty;
+  bool _extrasLoading = false;
+  bool _extrasStale = false;
 
   /// 本地卷的库写入通知（[_watchLocalVolume]）；读取按代次只认最后一次。
   List<StreamSubscription<void>>? _localVolumeChanges;
@@ -660,10 +686,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     setState(() => _ocrDone = done);
   }
 
+  /// 下载任务按 bookKey 记：未入库的作品先入库（与点章开读同一条规则）。返回能不能
+  /// 接着排任务。入库要走网络取封面，途中再点别的章就等同一次入库。
+  Future<bool> _ensureInLibrary() async {
+    if (_bookKey == null) await _addToLibrary();
+    return mounted && _bookKey != null;
+  }
+
   Future<void> _enqueueChapter(OnlineMangaChapter chapter) async {
-    final OnlineMangaLibraryEntry? entry = _entry;
     final AppModel? appModel = _appModelOrNull;
-    if (entry == null || appModel == null) return;
+    if (appModel == null || !await _ensureInLibrary()) return;
+    final OnlineMangaLibraryEntry? entry = _entry;
+    if (entry == null) return;
     try {
       await appModel.mangaDownloadService.enqueueChapter(
         entry: entry,
@@ -816,6 +850,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     try {
@@ -872,9 +907,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     Iterable<OnlineMangaChapter> candidates, {
     required String noneMessage,
   }) async {
-    final OnlineMangaLibraryEntry? entry = _entry;
     final AppModel? appModel = _appModelOrNull;
-    if (entry == null || appModel == null || _bookKey == null) return false;
+    if (appModel == null || !await _ensureInLibrary()) return false;
+    final OnlineMangaLibraryEntry? entry = _entry;
+    if (entry == null) return false;
     // 锁定章（未登录 / 未购买）入队必败，整批跳过并说清楚跳了几个；用户登录并
     // 刷新后它们会脱锁，再点一次即可（BUG-2479）。
     int lockedSkipped = 0;
@@ -1156,6 +1192,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
           entry: entry,
           chapter: chapter,
           onlyMissing: onlyMissing,
+          language: row.language,
         ),
       );
     }
@@ -1181,6 +1218,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         bookDir: bookDir,
         entry: entry,
         chapter: chapter,
+        language: row.language,
       );
       if (await readMangaOcrResultState(File(target.mangaJsonPath)) ==
           MangaOcrResultState.empty) {
@@ -1303,6 +1341,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       _localPosition = position;
     });
     _watchScrapeDetail(row);
+    _watchExtras();
     if (entry != null && service != null) {
       unawaited(_resolveSourceLabel(service.adapter, entry));
       unawaited(_refreshFromSource(silent: true));
@@ -1421,6 +1460,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         });
         return;
       }
+      // 有 [_service] 就有 AppModel。刷新途中页面可能关掉，之后不能再碰 `ref`。
+      final AppModel appModel = _appModel;
+      final PrefKavitaMangaSyncStampStore stamps = _kavitaStamps(
+        appModel.prefsRepo,
+      );
       final int fetchedAt = DateTime.now().millisecondsSinceEpoch;
       final OnlineMangaLibraryEntry updated = await service.refreshFromSource(
         bookKey: bookKey,
@@ -1435,13 +1479,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
                 db: service.database,
                 bookUid: row.uid,
                 chapters: updated.chapters,
-                stamps: _kavitaStamps(),
+                stamps: stamps,
                 fetchedAt: fetchedAt,
               ) >
               0) {
-        reconciled = await _readChapterStates(row);
         // A bulk import of server read marks: one report, highest chapter.
-        _appModel.reportPagedBookTrackingProgress(bookKey);
+        appModel.reportPagedBookTrackingProgress(bookKey);
+        reconciled = await service.database.getMangaChapterStates(row.uid);
       }
       // Kavita 对账隔着几次 await：期间订阅开关可能已落库并 setState，拿对账前读的
       // 行去 setState 会把页面上的订阅位显示回旧值。重读一次，与下面的 setState 之间
@@ -1499,11 +1543,22 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     }
   }
 
-  Future<void> _addToLibrary() async {
+  Future<void> _addToLibrary() {
+    final Future<void>? adding = _addingToLibrary;
+    if (adding != null) return adding;
     final OnlineMangaLibraryService? service = _service;
     final OnlineMangaLibraryEntry? entry = _entry;
-    if (service == null || entry == null || _busy || _row != null) return;
+    if (service == null || entry == null || _busy || _row != null) {
+      return Future<void>.value();
+    }
     setState(() => _busy = true);
+    return _addingToLibrary = _runAddToLibrary(service, entry);
+  }
+
+  Future<void> _runAddToLibrary(
+    OnlineMangaLibraryService service,
+    OnlineMangaLibraryEntry entry,
+  ) async {
     try {
       final EpubBookRow row = await service.add(entry);
       if (!mounted) return;
@@ -1521,6 +1576,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         );
       }
     } finally {
+      _addingToLibrary = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -1702,10 +1758,28 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     }
   }
 
-  Future<void> _openLocalBook() async {
+  /// 主按钮该不该是「重读」、从头开：读完了，且保存位置还停在末尾（重读到一半的卷接着
+  /// 读，见 [readingRestartsOnOpen]）。漫画按双页展开的一屏算末尾。
+  bool get _localRestarts {
+    final EpubBookRow? row = _row;
+    if (row == null) return false;
+    final ReaderPosition? position = _localPosition;
+    return readingRestartsOnOpen(
+      completed: row.completedAt != null,
+      position: position == null ? 0 : position.sectionIndex + 1,
+      duration: row.chapterCount,
+      lastScreenUnits: 2,
+    );
+  }
+
+  /// [page]：点名的起始页（0 起）；没点名时「重读」（[_localRestarts]）从第一页开。
+  Future<void> _openLocalBook({int? page}) async {
     final String? bookKey = _bookKey;
     if (bookKey == null) return;
-    await _openReader(bookKey);
+    await _openReader(
+      bookKey,
+      initialPage: page ?? (_localRestarts ? 0 : null),
+    );
     await _reloadAfterReading();
   }
 
@@ -1720,7 +1794,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 不会自我递归。
   /// [chapterIndex]：在线漫画点名要开的章，显式交给阅读器（不点名时阅读器按「重新
   /// 打开位置」偏好自己选章，那是首页「继续」等直接开书的语义）。
-  Future<void> _openReader(String bookKey, {int? chapterIndex}) async {
+  Future<void> _openReader(
+    String bookKey, {
+    int? chapterIndex,
+    int? initialPage,
+  }) async {
     MediaItem? item = switch (widget.target) {
       ShelfMangaSeriesTarget(:final MediaItem? item) => item,
       SourceMangaSeriesTarget() => null,
@@ -1738,6 +1816,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
               item: null,
               bookKey: bookKey,
               initialChapterIndex: chapterIndex,
+              initialPage: initialPage,
             ),
           ),
         ),
@@ -1752,6 +1831,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       launchPageBuilder: () => MangaFushiSource.instance.buildChapterLaunchPage(
         item: launchItem,
         chapterIndex: chapterIndex,
+        initialPage: initialPage,
       ),
     );
   }
@@ -1774,18 +1854,24 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       _states = states;
       _localPosition = position;
     });
+    unawaited(_reloadExtras());
     // 读的过程里章目录可能被别处动过（阅读器预下载走任务表，但互联 / 外部删除
     // 不一定）：回来时做一次全量复核。
     unawaited(_refreshDownloadState(full: true));
   }
 
-  PrefKavitaMangaSyncStampStore _kavitaStamps() =>
-      PrefKavitaMangaSyncStampStore(
-        read: () =>
-            _appModel.prefsRepo.prefOf<String>(kKavitaMangaSyncStatePref, ''),
-        write: (String value) =>
-            _appModel.prefsRepo.setPref(kKavitaMangaSyncStatePref, value),
-      );
+  /// 同步基线的存取，直接握着偏好仓：等服务器答复期间页面可能已经关了，那之后不能再碰 `ref`，
+  /// 所以在发请求之前就建好。
+  static PrefKavitaMangaSyncStampStore _kavitaStamps(
+    PreferencesRepository prefs,
+  ) => PrefKavitaMangaSyncStampStore(
+    read: () => prefs.prefOf<String>(kKavitaMangaSyncStatePref, ''),
+    write: (String value) => prefs.setPref(kKavitaMangaSyncStatePref, value),
+    readUnanswered: () =>
+        prefs.prefOf<String>(kKavitaMangaUnansweredPagesPref, ''),
+    writeUnanswered: (String value) =>
+        prefs.setPref(kKavitaMangaUnansweredPagesPref, value),
+  );
 
   /// Kavita 条目：标一批章已读 / 未读。**本机先生效**，再尽力写回服务器。
   ///
@@ -1795,6 +1881,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   ///
   /// 返回 true = 已按 Kavita 规则处理完本地状态（调用方只需重载）；false = 不是
   /// Kavita 条目（或没有可同步的章），调用方走普通的本地标记。
+  ///
+  /// 服务器答复之前用户可能就离开了作品页：对齐本地要用的库与基线存储在这里先取好。
   Future<bool> _markKavitaChapters(
     List<OnlineMangaChapter> chapters, {
     required bool read,
@@ -1806,9 +1894,14 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         !KavitaMangaSyncSession.appliesTo(entry)) {
       return false;
     }
+    final AppModel appModel = _appModel;
+    final FushiDatabase database = appModel.database;
+    final PrefKavitaMangaSyncStampStore stamps = _kavitaStamps(
+      appModel.prefsRepo,
+    );
     final int? seriesId = int.tryParse(entry.series.key);
     KavitaServerConfig? server;
-    for (final KavitaServerConfig s in _appModel.prefsRepo.kavitaServers) {
+    for (final KavitaServerConfig s in appModel.prefsRepo.kavitaServers) {
       if (s.id == entry.sourceId) server = s;
     }
     final List<OnlineMangaChapter> targets = <OnlineMangaChapter>[
@@ -1816,44 +1909,49 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         if (int.tryParse(c.key) != null) c,
     ];
     if (targets.isEmpty) return false;
-    Object? failure;
+    // 整批一次对齐（一个事务、同一时间戳，gap-mangamisc-2）。
+    Future<Map<int, int>> align({required bool confirmed}) async {
+      final Map<String, int> agreed = await alignKavitaMangaChapterMarks(
+        db: database,
+        stamps: stamps,
+        bookUid: bookUid,
+        chapters: <KavitaChapterMarkTarget>[
+          for (final OnlineMangaChapter c in targets)
+            (
+              chapterKey: c.key,
+              totalPages: _asPages(c.raw['pages']),
+              knownServerPage: _knownServerPage(c),
+            ),
+        ],
+        read: read,
+        serverConfirmed: confirmed,
+      );
+      return agreed.map(
+        (String key, int page) => MapEntry<int, int>(int.parse(key), page),
+      );
+    }
+
+    bool confirmed = false;
     if (seriesId == null || server == null || !server.isUsable) {
-      failure = StateError('Kavita server unavailable');
+      await align(confirmed: false);
     } else {
-      final List<int> ids = <int>[for (final c in targets) int.parse(c.key)];
-      try {
-        final api = KavitaApiRegistry.instance.apiFor(server);
-        if (read) {
-          await api.markChaptersRead(seriesId: seriesId, chapterIds: ids);
-        } else {
-          await api.markChaptersUnread(seriesId: seriesId, chapterIds: ids);
-        }
-      } on Object catch (error, stack) {
+      final KavitaMarkFailure? failure = await markKavitaChapters(
+        api: KavitaApiRegistry.instance.apiFor(server),
+        seriesId: seriesId,
+        chapterIds: <int>[for (final c in targets) int.parse(c.key)],
+        read: read,
+        align: align,
+      );
+      if (failure != null) {
         ErrorLogService.instance.log(
           'MangaSeriesPage.kavitaMark',
-          error,
-          stack,
+          failure.error,
+          failure.stack,
         );
-        failure = error;
       }
+      confirmed = failure == null;
     }
-    // 整批一次对齐（一个事务、同一时间戳，gap-mangamisc-2）。
-    await alignKavitaMangaChapterMarks(
-      db: _appModel.database,
-      stamps: _kavitaStamps(),
-      bookUid: bookUid,
-      chapters: <KavitaChapterMarkTarget>[
-        for (final OnlineMangaChapter c in targets)
-          (
-            chapterKey: c.key,
-            totalPages: _asPages(c.raw['pages']),
-            knownServerPage: _knownServerPage(c),
-          ),
-      ],
-      read: read,
-      serverConfirmed: failure == null,
-    );
-    if (failure != null && mounted) {
+    if (!confirmed && mounted) {
       FushiToast.show(
         msg: t.kavita_manga_mark_saved_locally,
         severity: ToastSeverity.warning,
@@ -1893,10 +1991,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }) async {
     final String? bookUid = _bookUid;
     if (bookUid == null || chapters.isEmpty) return;
+    final AppModel appModel = _appModel; // 标记途中页面可能关掉。
     if (await _markKavitaChapters(chapters, read: read)) {
       // Kavita：本地状态已由 alignKavitaMangaChapterMarks 写好（含页与基线）。
+      _reportTracking(appModel);
       await _reloadChapterStates();
-      _reportTracking();
       return;
     }
     final List<String> keys = <String>[
@@ -1905,19 +2004,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     // 每种书一条写路径：章节式作品写章状态，单章作品（互联单卷）那一章是书级进度，
     // 由章状态仓按形态转交书级进度仓（开着的阅读器都收得到落地）。
     final MangaChapterWriteResult marked = await MangaProgressStore(
-      _appModel.database,
+      appModel.database,
     ).markChaptersRead(bookUid: bookUid, chapterKeys: keys, read: read);
     // 书在标记期间被删了：什么都没写，也没有进度可报。
     if (marked is MangaBookGone) return;
+    _reportTracking(appModel);
     await _reloadChapterStates();
-    _reportTracking();
   }
 
   /// Chapters were marked read / unread here (or by a Kavita refresh). Unread
   /// never lowers tracker progress; tracking works that out itself.
-  void _reportTracking() {
+  ///
+  /// [appModel] 由调用方在标记之前取好。
+  void _reportTracking(AppModel appModel) {
     final String? bookKey = _bookKey;
-    if (bookKey != null) _appModel.reportPagedBookTrackingProgress(bookKey);
+    if (bookKey != null) appModel.reportPagedBookTrackingProgress(bookKey);
   }
 
   // ── 章节多选 ────────────────────────────────────────────────────────
@@ -2076,20 +2177,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     final int index = entry.indexOfChapterKey(chapter.key);
     if (index < 0) return;
     final List<OnlineMangaChapter> targets = entry.chapters.sublist(index);
+    final AppModel appModel = _appModel; // 标记途中页面可能关掉。
     if (await _markKavitaChapters(targets, read: true)) {
+      _reportTracking(appModel);
       await _reloadChapterStates();
-      _reportTracking();
       return;
     }
     final MangaChapterWriteResult marked =
-        await MangaProgressStore(_appModel.database).markChaptersRead(
+        await MangaProgressStore(appModel.database).markChaptersRead(
           bookUid: bookUid,
           chapterKeys: <String>[for (final c in targets) c.key],
           read: true,
         );
     if (marked is MangaBookGone) return;
+    _reportTracking(appModel);
     await _reloadChapterStates();
-    _reportTracking();
   }
 
   Future<void> _reloadChapterStates() async {
@@ -2119,29 +2221,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       onPopInvokedWithResult: (bool didPop, Object? _) {
         if (!didPop && _selecting) _exitSelection();
       },
-      // 重设计外壳：不用悬浮胶囊页头，返回键是 [MediaPosterDetailChrome] 的裸图标
-      // 页头（桌面画进窗口标题行）；整页套面板配色（骨架 / 错误态同一套）。
-      child: shellRedesignActive(context)
-          ? Scaffold(
-              backgroundColor: fushiPageBackgroundColor(context),
-              bottomNavigationBar: _buildSelectionBar(context),
-              body: MediaPosterDetailTheme(
-                image: _coverImageProvider(),
-                fallbackKey: title,
-                child: MediaPosterDetailChrome(
-                  title: title,
-                  ownPrimaryScroll: true,
-                  child: _buildBody(context),
-                ),
-              ),
-            )
-          : FushiPageScaffold(
-              // hero 里已有大标题：顶栏标题等它滚出视口再淡入（不同屏重复）。
-              revealTitleAfterScroll: kMediaDetailTitleRevealOffset,
-              title: title,
-              bottomNavigationBar: _buildSelectionBar(context),
-              body: _buildBody(context),
-            ),
+      // 未入库的作品没有落盘封面：源封面由取图组件报上来取色（[WorkCoverLoaded]）。
+      child: WorkCoverImageBuilder(
+        builder: (BuildContext context, ImageProvider? remote) {
+          final ImageProvider? cover = _coverImageProvider() ?? remote;
+          return WorkDetailScaffold(
+            title: title,
+            coverImage: cover,
+            bottomNavigationBar: _buildSelectionBar(context),
+            child: _buildBody(context, cover),
+          );
+        },
+      ),
     );
   }
 
@@ -2162,7 +2253,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   bool get _hasNothingToShow =>
       _row == null && (_entry?.chapters.isEmpty ?? true);
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(BuildContext context, ImageProvider? cover) {
     if (_loading) return const MediaDetailSkeleton();
     final Object? fatal = _fatalError;
     // 页头浮在正文上（extendBodyBehindHeader）：错误态自己让开页头。
@@ -2176,126 +2267,125 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         child: _buildLoadError(context, loadError),
       );
     }
-    if (shellRedesignActive(context)) {
-      // 重设计外壳：海报面板版式（封面取色的大面板 + 斜放封面 + 信息胶囊 + 动作
-      // 按钮，章节列表接在面板里、跟着面板配色）。仍是本路由的正文；面板配色与
-      // 裸图标页头由 [build] 装在整页外层。墨水屏走下面的原版式。
-      return FushiEntranceScope(
-        child: MangaChapterFastScrollbar(
-          controller: _scroll,
-          notificationPredicate: _isBodyScroll,
-          child: MediaPosterDetailLayout(
-            controller: _scroll,
-            fab: _buildResumeFab(),
-            header: _buildPosterHeader(context),
-            slivers: _bodySlivers(context),
-          ),
-        ),
-      );
-    }
-    // 宽屏两栏：左 hero（封面 / 标题 / 操作 / 简介）独立滚动，右章节列表；窄屏
-    // 单列。BUG-2440 的底部安全区由 MediaDetailLayout 的尾部 SliverSafeArea 补。
+    // 与小说详情页同一套版式（[BookDetailLayout]）；墨水屏也走它，只是不按封面换色。
     return FushiEntranceScope(
       child: MangaChapterFastScrollbar(
         controller: _scroll,
         notificationPredicate: _isBodyScroll,
-        child: MediaDetailLayout(
-          controller: _scroll,
-          fab: _buildResumeFab(),
-          backdrop: _scrapeDetail.backdrop ?? _coverImageProvider(),
-          header: _buildHeader(context),
-          slivers: _bodySlivers(context),
+        child: Builder(
+          builder: (BuildContext context) => _buildDetail(context, cover),
         ),
       ),
     );
   }
 
-  /// hero 以下的区块（两种版式共用）：识别横幅 + 章节列表 / 本地卷信息 + 同一作品。
-  List<Widget> _bodySlivers(BuildContext context) {
-    final double page = FushiDesignTokens.of(context).spacing.page;
+  Widget _buildDetail(BuildContext context, ImageProvider? cover) {
+    final OnlineMangaSeries? series = _entry?.series;
+    final OnlineMangaUnavailable? refreshError = _refreshError;
+    final ItemScrapeDetailView view = _scrapeView;
+    final EpubBookRow? row = _row;
+    final BookDetailExtras extras = _extras;
+    final BookReadingStats? stats = extras.stats;
     final Widget? ocrBanner = _buildOcrBanner(context);
-    // 「资料」区块：刮削资料（作者 / 发行日期 / 评分人数 / 来源，与书详情页同一份）
-    // + 本地卷的页数（原「卷信息」卡里孤零零的一行并进这里）。在线作品没刮削时
-    // 不出（书架侧事实不单独撑起一个区块）。
-    final ItemScrapeDetailView scrapeView = _scrapeView;
-    final EpubBookRow? localRow = _isLocal ? _row : null;
-    final Widget? facts = scrapeView.scraped || localRow != null
-        ? scrapeView.factsSection(
-            context,
-            extra: <(String, String)>[
-              if (localRow != null)
-                (t.manga_series_page_count, '${localRow.chapterCount}'),
-            ],
-          )
-        : null;
-    final Widget? downloadBanner = _isLocal ? null : _buildDownloadBanner();
-    return <Widget>[
-      SliverPadding(
-        padding: EdgeInsets.symmetric(horizontal: page),
-        sliver: SliverMainAxisGroup(
-          slivers: <Widget>[
-            // 本作下载队列：出现 / 消失带尺寸 + 淡入淡出（与多选底栏同一套动效）。
-            if (!_isLocal)
-              SliverToBoxAdapter(
-                child: AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.medium),
-                  switchInCurve: FushiMotion.enter,
-                  switchOutCurve: FushiMotion.exit,
-                  transitionBuilder:
-                      (Widget child, Animation<double> animation) =>
-                          SizeTransition(
-                            sizeFactor: animation,
-                            axisAlignment: -1,
-                            child: FadeTransition(
-                              opacity: animation,
-                              child: child,
-                            ),
-                          ),
-                  child: downloadBanner == null
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          key: const ValueKey<String>(
-                            'manga_series_download_banner_slot',
-                          ),
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: FushiStaggeredEntrance(
-                            index: 0,
-                            child: downloadBanner,
-                          ),
-                        ),
+    final ({String title, num? volume, List<String> editions}) name = _isLocal
+        ? splitBookDetailTitle(_displayTitle)
+        : (title: _displayTitle, volume: null, editions: const <String>[]);
+    final num? volume = name.volume;
+    final Future<void> Function()? scrape = _scrapeCallback;
+    final String? origin = _subtitle();
+    final String? author = view.author;
+    final String? workStatus = _workStatus;
+    final String? language = _sourceLanguage;
+    final Widget? facts = view.factsSection(
+      origin: _isLocal || origin == null || origin.isEmpty ? null : origin,
+      extra: <(String, String)>[
+        if (_isLocal && row != null)
+          (t.book_detail_length, t.book_detail_page_count(n: row.chapterCount)),
+        ?extras.librarySource?.fact,
+        if (!_isLocal) ...<(String, String)>[
+          if (author != null) (t.book_edit_author, author),
+          if (workStatus != null) (t.browse_rail_status, workStatus),
+          if (language != null) (t.mihon_extension_language_filter, language),
+        ],
+      ],
+    );
+    final BookReadPages? readPages = _isLocal ? extras.readPages : null;
+    final String? bookKey = _bookKey;
+    return BookDetailLayout(
+      controller: _scroll,
+      title: name.title,
+      originalTitle: view.originalTitle,
+      subtitle: <String>[
+        if (volume != null) t.book_detail_volume_number(n: volume),
+        if (_isLocal) ?view.author,
+      ].join(' · '),
+      meta: <BookDetailMeta>[
+        if (!_isLocal && author != null) BookDetailMeta(author),
+        if (workStatus != null) BookDetailMeta(workStatus),
+        ...view.metaFacts(genreLimit: 0),
+        for (final String edition in name.editions) BookDetailMeta(edition),
+        // 在线作品的来源在右栏资料里。
+        if (_isLocal && origin != null && origin.isNotEmpty)
+          BookDetailMeta(origin),
+        for (final MediaDetailChip chip in _statusChips())
+          BookDetailMeta(chip.label, icon: chip.icon, key: chip.key),
+        for (final String genre in _genreLabels(view)) BookDetailMeta(genre),
+      ],
+      backdrop: view.backdrop,
+      coverImage: cover,
+      cover: _buildCover(context),
+      primaryAction: _buildPrimaryAction(),
+      progress: _isLocal ? _localProgress(context) : null,
+      actions: _buildActions(view),
+      actionsKey: const ValueKey<String>('online_work_actions'),
+      synopsis: view.summary ?? series?.description,
+      synopsisKey: const ValueKey<String>('online_work_description'),
+      notices: <Widget>[
+        if (refreshError != null) _buildRefreshBanner(context, refreshError),
+        if (!_isLocal) _buildDownloadBannerSlot(context),
+        ?ocrBanner,
+        if (_isLocal && !view.scraped && scrape != null)
+          BookDetailUnscrapedNotice(
+            onScrape: _scraping || _busy
+                ? null
+                : () => unawaited(_scrape(scrape)),
+          ),
+      ],
+      stats: stats == null ? null : BookDetailReadingCard(stats: stats),
+      sections: <Widget>[
+        if (readPages != null)
+          BookDetailRecentPagesSection(
+            pages: readPages,
+            onOpenPage: (int page) => unawaited(_openLocalBook(page: page)),
+          ),
+        if (extras.series.isNotEmpty)
+          BookDetailSeriesSection(
+            volumes: extras.series,
+            coverOf: _volumeCover,
+            onOpen: _openVolume,
+          ),
+        if (!_isLocal) _buildChapterList(context),
+        if (extras.favorites.isNotEmpty)
+          BookDetailFavoritesSection(
+            favorites: extras.favorites,
+            onOpen: (FavoriteSentence f) =>
+                FavoriteOriginNavigator.openFavoriteSentence(
+                  context: context,
+                  ref: ref,
+                  appModel: _appModel,
+                  favorite: f,
+                  displayTitle: _displayTitle,
                 ),
-              ),
-            if (ocrBanner != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: FushiStaggeredEntrance(index: 0, child: ocrBanner),
-                ),
-              ),
-            // 刮削资料（作者 / 发行日期 / 评分 / 来源），与书详情页同一个区块。
-            if (facts != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: FushiStaggeredEntrance(index: 1, child: facts),
-                ),
-              ),
-            if (_isLocal)
-              SliverToBoxAdapter(
-                child: FushiStaggeredEntrance(
-                  index: 1,
-                  child: _buildLocalDetails(context),
-                ),
-              )
-            else
-              _buildChapterList(context),
-          ],
-        ),
-      ),
-      // 跨模块「同一作品」（作品图谱 media_links）：只对已入库的漫画（有 bookKey）。
-      if (_bookKey case final String bookKey)
-        SliverToBoxAdapter(
-          child: MediaLinksSection(
+          ),
+      ],
+      aside: <Widget>[
+        ?facts,
+        ?_buildDownloadRange(),
+        ?_buildUpdateSwitches(),
+        // 跨模块「同一作品」（作品图谱 media_links）：只对已入库的漫画（有 bookKey）。
+        if (bookKey != null)
+          MediaLinksSection(
+            embedded: true,
             remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
             database: _appModel.database,
             self: (kind: MediaLinkKind.book, key: bookKey),
@@ -2308,12 +2398,252 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
               self: (kind: MediaLinkKind.book, key: bookKey),
             ),
           ),
-        ),
+      ],
+      fab: _buildResumeFab(),
+    );
+  }
+
+  /// 本作下载队列：出现 / 消失带尺寸 + 淡入淡出（与多选底栏同一套动效）。
+  Widget _buildDownloadBannerSlot(BuildContext context) {
+    final Widget? banner = _buildDownloadBanner();
+    return AnimatedSwitcher(
+      duration: fushiMotionDuration(context, FushiMotion.medium),
+      switchInCurve: FushiMotion.enter,
+      switchOutCurve: FushiMotion.exit,
+      transitionBuilder: (Widget child, Animation<double> animation) =>
+          SizeTransition(
+            sizeFactor: animation,
+            axisAlignment: -1,
+            child: FadeTransition(opacity: animation, child: child),
+          ),
+      child: banner == null
+          ? const SizedBox.shrink()
+          : KeyedSubtree(
+              key: const ValueKey<String>('manga_series_download_banner_slot'),
+              child: banner,
+            ),
+    );
+  }
+
+  /// 本地卷的进度：读到哪一页、还要多久。
+  BookDetailProgress _localProgress(BuildContext context) {
+    final EpubBookRow? row = _row;
+    final ReaderPosition? position = _localPosition;
+    final int total = row?.chapterCount ?? 0;
+    final Duration? remaining = _extras.remaining;
+    final String? time = remaining == null
+        ? null
+        : formatStudyGoalDuration(remaining.inMilliseconds, roundUp: true);
+    final DateTime? completedAt = row?.completedAt;
+    if (completedAt != null && _localRestarts) {
+      return BookDetailProgress(
+        value: 1,
+        label: t.media_detail_status_completed,
+        trailing: MaterialLocalizations.of(
+          context,
+        ).formatShortMonthDay(completedAt),
+      );
+    }
+    if (position == null) {
+      return BookDetailProgress(
+        value: 0,
+        label: t.book_detail_not_started,
+        trailing: time == null ? null : t.book_detail_time_needed(time: time),
+      );
+    }
+    final int page = position.sectionIndex + 1;
+    return BookDetailProgress(
+      value: total > 0 ? page / total : 0,
+      label: total > 0
+          ? t.book_detail_progress_page(page: page, total: total)
+          : t.book_detail_page_number(n: page),
+      trailing: time == null ? null : t.book_detail_time_left(time: time),
+    );
+  }
+
+  /// 源给的连载状态；只有 Mihon 描述符带。
+  String? get _workStatus {
+    final OnlineMangaLibraryEntry? entry = _entry;
+    if (entry == null || entry.runtime != OnlineMangaRuntimeKind.mihon) {
+      return null;
+    }
+    return extensionWorkStatusLabel(
+      extensionJsonInt(entry.series.raw['status']),
+    );
+  }
+
+  /// 源的内容语言；源不分语言（`all`）时为 null。
+  String? get _sourceLanguage {
+    final OnlineMangaLibraryEntry? entry = _entry;
+    final String? language = switch (_adapter) {
+      OnlineMangaLanguageScoped(:final languageScope) when entry != null =>
+        languageScope(entry)?.language,
+      _ => null,
+    };
+    return language == null || language.isEmpty
+        ? null
+        : onlineSourceLanguageLabel(language);
+  }
+
+  /// 右栏「下载范围」：已下载、在队列里、锁定的章不算进数量（反正不会下）。
+  Widget? _buildDownloadRange() {
+    final OnlineMangaLibraryEntry? entry = _entry;
+    if (_isLocal || entry == null || _service == null || !_downloadsAllowed) {
+      return null;
+    }
+    List<OnlineMangaChapter> pick(
+      Iterable<OnlineMangaChapter> chapters, {
+      bool unread = true,
+    }) => <OnlineMangaChapter>[
+      for (final OnlineMangaChapter c in chapters)
+        if (!c.locked &&
+            !_downloaded.contains(c.key) &&
+            !_isChapterPending(c) &&
+            !(unread && _states[c.key]?.readAt != null))
+          c,
     ];
+    // 源按新 → 旧给；下载从旧到新排。
+    final List<OnlineMangaChapter> ordered = entry.chapters.reversed.toList(
+      growable: false,
+    );
+    final int resume = _resumeIndex;
+    final List<WorkDownloadRange<OnlineMangaChapter>> ranges =
+        <WorkDownloadRange<OnlineMangaChapter>>[
+          WorkDownloadRange<OnlineMangaChapter>(
+            id: 'all',
+            label: t.online_work_range_all,
+            items: pick(ordered, unread: false),
+          ),
+          WorkDownloadRange<OnlineMangaChapter>(
+            id: 'unread',
+            label: t.online_work_range_unread_manga,
+            items: pick(ordered),
+          ),
+          WorkDownloadRange<OnlineMangaChapter>(
+            id: 'next',
+            label: t.online_work_range_next_manga(n: _kNextChapters),
+            items: pick(
+              resume < 0
+                  ? ordered
+                  : ordered.skip(entry.chapters.length - 1 - resume),
+            ).take(_kNextChapters).toList(growable: false),
+          ),
+        ];
+    if (!WorkDownloadRangeSection.available(ranges)) return null;
+    return WorkDownloadRangeSection<OnlineMangaChapter>(
+      kind: WorkItemKind.manga,
+      ranges: ranges,
+      initialId: 'next',
+      onDownload: _busy
+          ? null
+          : (List<OnlineMangaChapter> chapters) => unawaited(
+              _enqueueChapterBatch(
+                chapters,
+                noneMessage: t.manga_series_download_all_none,
+              ),
+            ),
+    );
+  }
+
+  /// 在线作品的两个自动开关（在库才有）。
+  Widget? _buildUpdateSwitches() {
+    final OnlineMangaLibraryEntry? entry = _entry;
+    if (_isLocal || entry == null || _row == null) return null;
+    return BookDetailSwitches(
+      items:
+          <
+            ({Key key, String label, bool value, ValueChanged<bool>? onChanged})
+          >[
+            if (_service != null && entry.subscribed && _downloadsAllowed)
+              (
+                key: const ValueKey<String>('manga_series_auto_download'),
+                label: t.manga_series_auto_download,
+                value: entry.autoDownload,
+                onChanged: _busy
+                    ? null
+                    : (_) => unawaited(_toggleAutoDownload()),
+              ),
+            (
+              key: const ValueKey<String>('manga_series_auto_ocr_chip'),
+              label: t.manga_series_auto_ocr,
+              value: _appModelOrNull?.prefsRepo.mangaDownloadAutoOcr ?? false,
+              onChanged: (bool on) => unawaited(_setAutoOcr(on)),
+            ),
+          ],
+    );
+  }
+
+  File? _volumeCover(BookSeriesVolume v) =>
+      ReaderFushiSource.instance.displayCoverFileForBook(
+        appModel: _appModel,
+        bookKey: v.bookKey,
+        extractDir: v.extractDir,
+        coverPath: v.coverPath,
+      );
+
+  void _openVolume(BookSeriesVolume v) {
+    final ShelfMangaSeriesTarget target = switch (widget.target) {
+      ShelfMangaSeriesTarget(:final siblingTarget?) =>
+        siblingTarget(v.bookKey) ?? ShelfMangaSeriesTarget(v.bookKey),
+      _ => ShelfMangaSeriesTarget(v.bookKey),
+    };
+    unawaited(
+      Navigator.of(context).push(
+        adaptivePageRoute<void>(
+          context: context,
+          builder: (_) => MangaSeriesPage(target: target),
+        ),
+      ),
+    );
+  }
+
+  /// 首读一次，之后收藏句一变就重读（读完回来由 [_reloadAfterReading] 重读）。
+  void _watchExtras() {
+    listenTo(sourceScanActivity, () {
+      if (mounted && _extras.librarySource != null) setState(() {});
+    }, slot: #librarySourceScan);
+    ownSubscription(
+      FavoriteSentenceRepository(
+        _appModel.database,
+      ).watchChanges().listen((_) => unawaited(_reloadExtras())),
+      slot: #extrasChanges,
+    );
+    unawaited(_reloadExtras());
+  }
+
+  /// 重读阅读记录 / 收藏句 / 同系列 / 读过的页。读的时候又来变化就再读一轮，不并发。
+  Future<void> _reloadExtras() async {
+    if (_extrasLoading) {
+      _extrasStale = true;
+      return;
+    }
+    _extrasLoading = true;
+    try {
+      do {
+        _extrasStale = false;
+        final String? bookKey = _bookKey;
+        final AppModel? appModel = _appModelOrNull;
+        if (bookKey == null || appModel == null) return;
+        try {
+          final BookDetailExtras extras = await loadBookDetailExtras(
+            appModel.database,
+            bookKey: bookKey,
+            title: _displayTitle,
+          );
+          if (!mounted) return;
+          setState(() => _extras = extras);
+        } on Exception catch (error, stack) {
+          // 这一轮读失败照旧显示旧数据；期间又来过变化就再读一轮。
+          ErrorLogService.instance.log('MangaSeriesPage.extras', error, stack);
+        }
+      } while (_extrasStale && mounted);
+    } finally {
+      _extrasLoading = false;
+    }
   }
 
   /// 「跳到当前章节」：当前章在懒列表里可能还没建出来，按它在显示顺序里的下标估位。
-  void _jumpToCurrentChapter(BuildContext context) {
+  void _jumpToCurrentChapter() {
     final OnlineMangaLibraryEntry? entry = _entry;
     final String? currentKey = entry?.currentChapter?.key;
     if (entry == null || currentKey == null) return;
@@ -2323,18 +2653,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       newestFirst: _newestFirst,
       unreadOnly: _unreadOnly,
     ).indexWhere((OnlineMangaChapter c) => c.key == currentKey);
-    if (index < 0) return;
-    scrollToMangaChapter(
-      anchor: _currentChapterAnchor,
-      rowsKey: _chapterRowsKey,
-      index: index,
-      duration: fushiMotionDuration(context, FushiMotion.medium),
-    );
+    _chapterRows.currentState?.jumpTo(index);
   }
 
   /// 章节区（sliver）：刷新中顶一条波浪进度（原 AppBar 刷新钮的转圈挪进了「⋯」菜单，
-  /// 进行中的反馈落在被刷新的列表上）+ 共享的 [MangaChapterList]（懒建 sliver 形态，
-  /// 见 [MangaChapterList.sliver]）。
+  /// 进行中的反馈落在被刷新的列表上）+ 共享的 [MangaChapterList]（懒建）。
   Widget _buildChapterList(BuildContext context) {
     // 区间选 / 全选按可见顺序（排序 + 只看未读之后）；顺序变了锚点作废，底栏
     // 计数补一帧（与合集详情页同一做法）。
@@ -2367,18 +2690,16 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
             ),
           ),
         MangaChapterList(
-          sliver: true,
-          rowsKey: _chapterRowsKey,
+          listKey: _chapterRows,
           entry: _entry,
           states: _states,
           newestFirst: _newestFirst,
           unreadOnly: _unreadOnly,
           currentChapterKey: _entry?.currentChapter?.key,
-          currentChapterAnchorKey: _currentChapterAnchor,
           onSortToggled: _toggleSort,
           onJumpToCurrent: _entry?.currentChapter == null
               ? null
-              : () => _jumpToCurrentChapter(context),
+              : _jumpToCurrentChapter,
           onUnreadOnlyToggled: () => setState(() => _unreadOnly = !_unreadOnly),
           onChapterTap: (OnlineMangaChapter chapter) =>
               _onChapterTap(context, chapter),
@@ -2409,10 +2730,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
           languageScope: _languageScope,
           onSiblingSourceTap: (OnlineMangaSiblingSource sibling) =>
               unawaited(_openSiblingSource(sibling)),
-          onDownload: _bookKey == null || !_downloadsAllowed
+          onDownload: _service == null || !_downloadsAllowed
               ? null
               : (OnlineMangaChapter chapter) =>
                     unawaited(_enqueueChapter(chapter)),
+          downloadEnabled: !_busy || _addingToLibrary != null,
           onRetryDownload: _bookKey == null
               ? null
               : (OnlineMangaChapter chapter) =>
@@ -2645,103 +2967,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     );
   }
 
-  /// 作品页头部：三域共用的 [OnlineWorkHeader]（M3E 详情 hero）——封面模糊大
-  /// 背景 + 封面卡 + 来源 overline + 标题 + 作者 / 在书架 chip + 主操作按钮组 +
-  /// 类型标签 + 可展开简介（+ 刷新失败提示条）。
-  /// hero 的信息 chip（两种版式共用）：作者 / 署名、已在书架、外部来源提示。
-  List<MediaDetailChip> _headerChips() {
-    final OnlineMangaSeries? series = _entry?.series;
-    return <MediaDetailChip>[
-      for (final String? line in <String?>[
-        series?.byline,
-        if (_isLocal) _row?.author,
-      ])
-        if (line != null && line.trim().isNotEmpty)
-          MediaDetailChip(line.trim(), icon: FushiIcons.person),
-      if (_row != null && !_isLocal)
-        MediaDetailChip(
-          t.video_discovery_in_library,
-          icon: FushiIcons.check,
-          tone: MediaDetailChipTone.primary,
-          key: const ValueKey<String>('manga_series_in_library_chip'),
-        ),
-      // 扩展源的作品来自第三方站点（10-09 所有者「外部来源」提示）；互联对端
-      // 是用户自己的设备，本地卷没有在线来源，都不标。
-      if (_entry case final OnlineMangaLibraryEntry entry
-          when entry.runtime != OnlineMangaRuntimeKind.interconnect &&
-              entry.runtime != OnlineMangaRuntimeKind.kavita)
-        ...extensionSourceDetailChips(),
-    ];
-  }
-
-  /// 海报面板 hero（重设计外壳）：数据与 [_buildHeader] 同源（同一个封面 / 来源名 /
-  /// chip / 主操作 / 次按钮 / 「⋯」/ 刷新失败提示条），只换视觉。漫画没有横版
-  /// 背景图，顶部背景带拿封面重模糊垫底；类型标签并进信息胶囊。按钮组与简介沿用
-  /// 原 key（`online_work_actions` / `online_work_more` / `online_work_description`）。
-  Widget _buildPosterHeader(BuildContext context) {
-    final OnlineMangaSeries? series = _entry?.series;
-    final OnlineMangaUnavailable? refreshError = _refreshError;
-    final List<MediaDetailMenuItem> moreItems = _buildMoreItems();
-    final ItemScrapeDetailView view = _scrapeView;
-    return MediaPosterDetailHero(
-      title: _displayTitle,
-      kicker: _subtitle(),
-      originalTitle: view.originalTitle,
-      poster: SizedBox.expand(child: _buildCover(context)),
-      posterImage: _coverImageProvider(),
-      // 有刮削的横版背景（AniList banner 等）就用它，否则封面重模糊垫底。
-      backdrop: view.backdrop,
-      backdropFallback: _coverImageProvider(),
-      logo: view.logo,
-      logoSemanticsName: _displayTitle,
-      pills: <MediaDetailChip>[
-        ..._headerChips(),
-        ...view.metaPills(genreLimit: 0),
-        for (final String genre in _genreLabels(view)) MediaDetailChip(genre),
-      ],
-      summary: view.summary ?? series?.description,
-      summaryKey: const ValueKey<String>('online_work_description'),
-      selectableSummary: false,
-      actionsKey: const ValueKey<String>('online_work_actions'),
-      primaryAction: _buildPrimaryAction(),
-      secondaryActions: _buildSecondaryActions(),
-      more: moreItems.isEmpty
-          ? null
-          : MediaDetailMoreButton(
-              buttonKey: const ValueKey<String>('online_work_more'),
-              items: moreItems,
-            ),
-      footer: refreshError == null
-          ? null
-          : _buildRefreshBanner(context, refreshError),
-    );
-  }
-
-  Widget _buildHeader(BuildContext context) {
-    final OnlineMangaSeries? series = _entry?.series;
-    final OnlineMangaUnavailable? refreshError = _refreshError;
-    final ItemScrapeDetailView view = _scrapeView;
-    return OnlineWorkHeader(
-      cover: _buildCover(context),
-      coverMaterial: ShelfCoverMaterial.glossyBook,
-      backdrop: view.backdrop ?? _coverImageProvider(),
-      overline: _subtitle(),
-      title: _displayTitle,
-      lines: <String?>[view.originalTitle],
-      chips: <MediaDetailChip>[
-        ..._headerChips(),
-        ...view.metaPills(genreLimit: 0),
-      ],
-      genres: _genreLabels(view),
-      description: view.summary ?? series?.description,
-      primaryAction: _buildPrimaryAction(),
-      secondaryActions: _buildSecondaryActions(),
-      moreItems: _buildMoreItems(),
-      extra: refreshError == null
-          ? null
-          : _buildRefreshBanner(context, refreshError),
-    );
-  }
+  /// 书名下事实行里的状态：已在书架、外部来源提示。
+  List<MediaDetailChip> _statusChips() => <MediaDetailChip>[
+    if (_row != null && !_isLocal)
+      MediaDetailChip(
+        t.video_discovery_in_library,
+        icon: FushiIcons.check,
+        key: const ValueKey<String>('manga_series_in_library_chip'),
+      ),
+    // 扩展源的作品来自第三方站点（10-09 所有者「外部来源」提示）；互联对端
+    // 是用户自己的设备，本地卷没有在线来源，都不标。
+    if (_entry case final OnlineMangaLibraryEntry entry
+        when entry.runtime != OnlineMangaRuntimeKind.interconnect &&
+            entry.runtime != OnlineMangaRuntimeKind.kavita)
+      ...extensionSourceDetailChips(),
+  ];
 
   /// 本地已落盘封面的路径；未入库 / 无封面为 null。
   String? _localCoverPath() {
@@ -2841,18 +3081,14 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     return (done / total).clamp(0.0, 1.0);
   }
 
-  /// 主按钮：本地卷「继续阅读」；在线作品「继续阅读 · 第 N 话」（未入库点了会
+  /// 主按钮：本地卷「继续阅读」；在线作品「接着看第 N 话」（未入库点了会
   /// 先入库再读，见 [_openChapterAt]）。
   Widget _buildPrimaryAction() {
     if (_isLocal) {
       return MediaDetailPrimaryButton(
         buttonKey: const ValueKey<String>('manga_series_open_local'),
-        icon: FushiIcons.play,
-        label: MediaDetailResumeFab.labelFor(
-          watching: false,
-          started: _localPosition != null,
-          itemLabel: _localProgressLabel,
-        ),
+        icon: _localRestarts ? FushiIcons.replay : FushiIcons.play,
+        label: _localPrimaryLabel,
         onPressed: _busy ? null : () => unawaited(_openLocalBook()),
       );
     }
@@ -2864,12 +3100,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         : null;
     return MediaDetailPrimaryButton(
       buttonKey: const ValueKey<String>('manga_series_continue'),
-      icon: FushiIcons.play,
-      label: MediaDetailResumeFab.labelFor(
-        watching: false,
-        started: _mangaStarted,
-        itemLabel: resumeChapter?.name,
-      ),
+      icon: FushiIcons.readingMode,
+      label: _resumeLabel(resumeChapter),
       progress: _downloadProgress,
       onPressed: resumeChapter == null || _busy
           ? null
@@ -2877,16 +3109,20 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     );
   }
 
-  /// 本地卷读到哪一页（「读到第 12 / 180 页」）；没打开过（无位置行）为 null。
-  String? get _localProgressLabel {
-    final ReaderPosition? position = _localPosition;
-    final EpubBookRow? row = _row;
-    if (position == null || row == null) return null;
-    final String page = '${position.sectionIndex + 1}';
-    return row.chapterCount > 0
-        ? t.manga_series_read_progress(page: page, total: '${row.chapterCount}')
-        : t.manga_series_read_progress_partial(page: page);
-  }
+  String _resumeLabel(OnlineMangaChapter? chapter) => workResumeLabel(
+    WorkItemKind.manga,
+    started: _mangaStarted,
+    itemLabel: chapter?.name ?? '',
+    at: workItemNumber(chapter?.number),
+  );
+
+  /// 本地卷主按钮的文案；读到哪一页写在进度条下面，不在按钮里重复。
+  String get _localPrimaryLabel => _localRestarts
+      ? t.book_detail_read_again
+      : MediaDetailResumeFab.labelFor(
+          watching: false,
+          started: _localPosition != null,
+        );
 
   /// 读过没有：有当前章、或任一章读完 / 真翻过页（与章节列表「读了一半」同一判据）。
   bool get _mangaStarted =>
@@ -2904,7 +3140,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         buttonKey: const ValueKey<String>('manga_series_resume_fab'),
         watching: false,
         started: _localPosition != null,
-        itemLabel: _localProgressLabel,
+        labelOverride: _localPrimaryLabel,
         onPressed: _busy ? null : () => unawaited(_openLocalBook()),
       );
     }
@@ -2919,99 +3155,261 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       buttonKey: const ValueKey<String>('manga_series_resume_fab'),
       watching: false,
       started: _mangaStarted,
-      itemLabel: entry.chapters[resumeIndex].name,
+      labelOverride: _resumeLabel(entry.chapters[resumeIndex]),
       onPressed: _busy ? null : () => unawaited(_openChapterAt(resumeIndex)),
     );
   }
 
-  /// 次按钮（tonal）：加入 ↔ 移出书架（同一位置，在库时 selected）、下载全部；
-  /// 订阅（书签）与登录是图标钮。本地卷只有「OCR 设置」。
-  List<Widget> _buildSecondaryActions() {
-    // 本地卷的次操作全是图标钮，并进「⋯」那一排（[_buildMoreItems]）：主按钮后
-    // 同一行同尺寸平铺，放不下才收起。
-    if (_isLocal) return const <Widget>[];
+  /// 「刮削资料」的实现；null = 不可用（「在线服务」模块关着 / 书架以外的入口）。
+  Future<void> Function()? get _scrapeCallback => switch (widget.target) {
+    ShelfMangaSeriesTarget(:final scrape) when _row != null => scrape,
+    _ => null,
+  };
+
+  /// 带文字的动作：与小说详情页同一张表（[buildBookDetailActions]），在线作品再加上
+  /// 书架 / 下载 / 订阅 / 登录 / 源站这几项。
+  List<MediaDetailMenuItem> _buildActions(ItemScrapeDetailView view) {
+    final Future<void> Function()? scrape = _scrapeCallback;
+    final Future<void> Function()? showShelfMenu = switch (widget.target) {
+      ShelfMangaSeriesTarget(:final showShelfMenu) => showShelfMenu,
+      SourceMangaSeriesTarget() => null,
+    };
+    final EpubBookRow? row = _row;
+    final String? bookKey = _bookKey;
+    final AppModel? appModel = _appModelOrNull;
+    final Uri? source = view.detailUri;
+    final SourceLibraryRow? library = _extras.librarySource?.source;
+    // 有声漫画只给本地卷：演出稿的页下标以整卷 `manga.json` 为坐标，在线作品按章
+    // 各一份，没有统一的页坐标。
+    final bool audio =
+        _isLocal &&
+        bookKey != null &&
+        appModel != null &&
+        appModel.moduleVisibility.isEnabled(ModuleId.manga) &&
+        MangaAudioWorkbenchEntry.isAvailable;
+    // 任务在跑 / 排队时由横幅接管（有取消），按钮置灰不重复排。
+    final bool ocrScheduled = _ocrJob != null || _ocrQueued.isNotEmpty;
+    return buildBookDetailActions(
+      kind: _isLocal ? BookDetailKind.mangaVolume : BookDetailKind.mangaWork,
+      hasAudio: _extras.hasAudio,
+      scraped: view.scraped,
+      sourceLabel: view.sourceLabel,
+      leading: _isLocal ? const <MediaDetailMenuItem>[] : _onlineShelfItems(),
+      importAudio:
+          audio && appModel.moduleVisibility.isEnabled(ModuleId.listening)
+          ? BookDetailActionHandler(
+              () => unawaited(_importAudio(appModel, bookKey)),
+              enabled: !_busy,
+            )
+          : null,
+      makeAudio: audio
+          ? BookDetailActionHandler(
+              () => unawaited(_openAudioWorkbench(bookKey)),
+              enabled: !_busy,
+            )
+          : null,
+      recognizeText: row == null
+          ? null
+          : BookDetailActionHandler(
+              () =>
+                  unawaited(_isLocal ? _ocrLocalVolume() : _ocrAllDownloaded()),
+              enabled: !_busy && !(_isLocal && ocrScheduled),
+            ),
+      ocrSettings: row == null
+          ? null
+          : BookDetailActionHandler(() => unawaited(_openOcrSettings())),
+      scrape: scrape == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_scrape(scrape)),
+              enabled: !_scraping && !_busy,
+            ),
+      banner: row == null || row.uid.isEmpty || appModel == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_openBanner(row)),
+              enabled: !_bannerOpen && !_busy,
+            ),
+      track:
+          bookKey == null ||
+              appModel == null ||
+              !isMediaTrackingEnabled(appModel.moduleVisibility)
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(
+                showBookTrackingDialog(
+                  context,
+                  service: appModel.mediaTrackingService,
+                  bookKey: bookKey,
+                  openSeriesCard: trackingSeriesCardOpener(appModel),
+                ),
+              ),
+            ),
+      openSource: source == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(
+                openItemScrapeLink(source, launch: widget.openExternal),
+              ),
+            ),
+      trailing: _isLocal ? const <MediaDetailMenuItem>[] : _onlineSourceItems(),
+      rescanLibrarySource: library == null || appModel == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_rescanLibrarySource(appModel, library)),
+              busy: sourceScanActivity.isScanning(library.id),
+            ),
+      showLibrarySource: library == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_showLibrarySource(library)),
+            ),
+      manage: showShelfMenu == null || row == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_openShelfMenu(showShelfMenu)),
+              enabled: !_busy,
+            ),
+    );
+  }
+
+  Future<void> _rescanLibrarySource(
+    AppModel appModel,
+    SourceLibraryRow source,
+  ) async {
+    // 扫描期间页面可能已经关了，书架照样要刷新：容器先取好，不在 await 之后碰 `ref`。
+    final ProviderContainer container = ProviderScope.containerOf(
+      context,
+      listen: false,
+    );
+    await rescanBookLibrarySource(
+      context,
+      appModel: appModel,
+      source: source,
+      onLibraryChanged: () => _invalidateShelf(container),
+    );
+    if (mounted) await _reloadExtras();
+  }
+
+  Future<void> _showLibrarySource(SourceLibraryRow source) async {
+    await showBookLibrarySource(context, source);
+    if (!mounted) return;
+    _invalidateShelf(ProviderScope.containerOf(context, listen: false));
+    await _reloadExtras();
+  }
+
+  static void _invalidateShelf(ProviderContainer container) {
+    container.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    container.invalidate(srtBooksProvider);
+  }
+
+  Future<void> _importAudio(AppModel appModel, String bookKey) async {
+    await pickAndImportMangaAudio(appModel.database, bookKey);
+    if (mounted) await _reloadExtras();
+  }
+
+  Future<void> _openAudioWorkbench(String bookKey) async {
+    await MangaAudioWorkbenchEntry.open(context, bookKey: bookKey);
+    if (mounted) await _reloadExtras();
+  }
+
+  /// 在线作品排在最前的几项：加入 / 移出书架、下载全部、订阅、登录源站。
+  List<MediaDetailMenuItem> _onlineShelfItems() {
     final OnlineMangaLibraryEntry? entry = _entry;
     final bool inLibrary = _row != null;
     final OnlineMangaLoginTarget? login = _loginTarget;
-    return <Widget>[
+    return <MediaDetailMenuItem>[
       // 同一个位置、同一个按钮：不在库是「加入」，在库是「移出」（用户诉求：加了
       // 要能取消）。移出走书架同一条 deleteBook 路径，连已下载章节一起删。
       if (inLibrary)
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>(
-            'manga_series_remove_from_bookshelf',
-          ),
-          icon: FushiIcons.libraryAdd,
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_remove_from_bookshelf'),
+          icon: FushiIcons.filled(FushiIcons.libraryAdd),
           label: t.manga_series_remove_from_bookshelf,
-          selected: true,
-          onPressed: _busy ? null : () => unawaited(_removeFromLibrary()),
+          enabled: !_busy,
+          onSelected: () => unawaited(_removeFromLibrary()),
         )
       else
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('manga_series_add_to_bookshelf'),
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_add_to_bookshelf'),
           icon: FushiIcons.libraryAdd,
           label: t.mihon_add_to_bookshelf,
-          onPressed: _busy ? null : () => unawaited(_addToLibrary()),
+          enabled: !_busy,
+          onSelected: () => unawaited(_addToLibrary()),
         ),
-      // 下载动作只对在库条目有意义：任务表按 bookKey 记，没有行就没地方挂任务。
-      if (inLibrary && _downloadsAllowed)
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('manga_series_download_all'),
+      // 未入库时点了先入库再排任务（见 [_ensureInLibrary]）。
+      if (entry != null && _service != null && _downloadsAllowed)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_download_all'),
           icon: FushiIcons.download,
           label: t.manga_series_download_all,
-          onPressed: _busy ? null : () => unawaited(_downloadAll()),
+          enabled: !_busy,
+          onSelected: () => unawaited(_downloadAll()),
         ),
       if (entry != null && inLibrary && _service != null)
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('manga_series_subscribe'),
-          icon: entry.subscribed ? FushiIcons.bookmark : FushiIcons.bookmarkAdd,
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_subscribe'),
+          icon: entry.subscribed
+              ? FushiIcons.filled(FushiIcons.bookmark)
+              : FushiIcons.bookmarkAdd,
           label: entry.subscribed
               ? t.manga_series_unsubscribe
               : t.manga_series_subscribe,
-          selected: entry.subscribed,
-          iconOnly: true,
-          onPressed: _busy ? null : () => unawaited(_toggleSubscription()),
+          enabled: !_busy,
+          onSelected: () => unawaited(_toggleSubscription()),
         ),
       // 源站要登录才给锁章（BUG-2497）：入口放在用户看到「锁」的这一页、常驻
       // 可见，不必先点一条锁章再从弹窗里找。
       if (login != null)
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('manga_series_login'),
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_login'),
           icon: FushiIcons.login,
           label: t.mihon_source_login,
-          iconOnly: true,
-          onPressed: _busy || _refreshing
-              ? null
-              : () => unawaited(_loginToSource(login)),
+          enabled: !_busy && !_refreshing,
+          onSelected: () => unawaited(_loginToSource(login)),
         ),
-      ?_trackButton(),
     ];
   }
 
-  /// 刮削相关的操作项（与书详情页同一套）：「刮削资料 / 重新刮削」+「查看条目」。
-  List<MediaDetailMenuItem> _scrapeItems() {
-    final Future<void> Function()? scrape = switch (widget.target) {
-      ShelfMangaSeriesTarget(:final scrape) => scrape,
-      SourceMangaSeriesTarget() => null,
-    };
-    final ItemScrapeDetailView view = _scrapeView;
-    final EpubBookRow? row = _row;
+  /// 在线作品与源站有关的几项：换个来源、在网站打开、多选、刷新章节。
+  List<MediaDetailMenuItem> _onlineSourceItems() {
+    final OnlineMangaLibraryEntry? entry = _entry;
+    final Object? adapter = _adapter;
     return <MediaDetailMenuItem>[
-      if (scrape != null && row != null)
-        view.scrapeAction(
-          enabled: !_scraping && !_busy,
-          onSelected: () => unawaited(_scrape(scrape)),
-        ),
-      // 本地卷的「横幅…」：与书详情页同一个面板（在线 / 书中跨页 / 文件或链接）。
-      if (_isLocal && row != null && row.uid.isNotEmpty)
+      if (entry != null &&
+          adapter is OnlineMangaSourceSearchCapable &&
+          adapter.hasOtherSources(entry))
         MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_banner'),
-          icon: FushiIcons.image,
-          label: t.media_banner_action,
-          enabled: !_bannerOpen && !_busy,
-          onSelected: () => unawaited(_openBanner(row)),
+          key: const ValueKey<String>('manga_series_change_source'),
+          icon: FushiIcons.swap,
+          label: t.online_work_change_source,
+          onSelected: () => unawaited(
+            adapter.searchOtherSources(context, entry.series.title),
+          ),
         ),
-      ?view.sourceLinkAction(launch: widget.openExternal),
+      // 源站网页入口：只有在线源（Mihon）有网页可去，互联对端没有。
+      if (entry != null && adapter is OnlineMangaWebUrlCapable)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_open_website'),
+          icon: FushiIcons.openInNew,
+          label: t.mihon_source_website_open,
+          onSelected: () => unawaited(_openWebsite(adapter, entry)),
+        ),
+      if (_selectionAvailable && entry!.chapters.isNotEmpty)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_select'),
+          icon: _selecting ? FushiIcons.close : FushiIcons.checklist,
+          label: _selecting ? t.dialog_cancel : t.batch_select,
+          onSelected: () => setState(_selection.toggleMode),
+        ),
+      if (entry != null)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_refresh'),
+          icon: FushiIcons.refresh,
+          label: t.manga_series_refresh,
+          enabled: !_refreshing,
+          onSelected: () => unawaited(_refreshFromSource()),
+        ),
     ];
   }
 
@@ -3037,217 +3435,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     await _reloadScrapeDetail();
   }
 
-  /// 追踪的操作项（本地卷那一排图标钮用；在线作品仍是 [_trackButton]）。
-  MediaDetailMenuItem? _trackItem() {
-    final String? bookKey = _bookKey;
-    final AppModel? appModel = _appModelOrNull;
-    if (bookKey == null ||
-        appModel == null ||
-        !isMediaTrackingEnabled(appModel.moduleVisibility)) {
-      return null;
-    }
-    return MediaDetailMenuItem(
-      key: const ValueKey<String>('manga_series_track'),
-      icon: FushiIcons.tracking,
-      label: t.media_tracking_track_action,
-      onSelected: () => unawaited(
-        showBookTrackingDialog(
-          context,
-          service: appModel.mediaTrackingService,
-          bookKey: bookKey,
-          openSeriesCard: trackingSeriesCardOpener(appModel),
-        ),
-      ),
-    );
-  }
-
-  /// 追踪（MangaBaka / AniList）：只对书架上的条目（有 bookKey）给。
-  Widget? _trackButton() {
-    final String? bookKey = _bookKey;
-    final AppModel? appModel = _appModelOrNull;
-    if (bookKey == null ||
-        appModel == null ||
-        !isMediaTrackingEnabled(appModel.moduleVisibility)) {
-      return null;
-    }
-    return MediaDetailSecondaryButton(
-      buttonKey: const ValueKey<String>('manga_series_track'),
-      icon: FushiIcons.tracking,
-      label: t.media_tracking_track_action,
-      iconOnly: true,
-      onPressed: () => unawaited(
-        showBookTrackingDialog(
-          context,
-          service: appModel.mediaTrackingService,
-          bookKey: bookKey,
-          openSeriesCard: trackingSeriesCardOpener(appModel),
-        ),
-      ),
-    );
-  }
-
-  /// 「⋯」：在网站打开、刷新章节、新章自动下载（订阅中）、下载后自动识别、
-  /// 识别全部已下载、OCR 设置（在库）；本地卷是管理本卷、有声书音源。
-  List<MediaDetailMenuItem> _buildMoreItems() {
-    if (_isLocal) {
-      final Future<void> Function()? showShelfMenu = switch (widget.target) {
-        ShelfMangaSeriesTarget(:final showShelfMenu) => showShelfMenu,
-        SourceMangaSeriesTarget() => null,
-      };
-      // 进阅读器也会自动整卷识别，但那要求先打开书；这里给不打开就能识别的入口，
-      // 与在线作品的「识别全部已下载」同一层级。任务在跑 / 排队时由横幅接管（有
-      // 取消），按钮置灰不重复排。各项图标互不相同（管理本卷不再借 OCR 设置的
-      // 滑杆图标）。
-      final bool ocrScheduled = _ocrJob != null || _ocrQueued.isNotEmpty;
-      final String? bookKey = _bookKey;
-      final AppModel? appModel = _appModelOrNull;
-      return <MediaDetailMenuItem>[
-        if (bookKey != null && appModel != null)
-          MediaDetailMenuItem(
-            key: const ValueKey<String>('manga_series_audio_studio'),
-            icon: FushiIcons.voice,
-            label: t.manga_audio_studio_title,
-            enabled: !_busy,
-            onSelected: () => unawaited(
-              openMangaAudioStudioPage(
-                context,
-                appModel: appModel,
-                bookKey: bookKey,
-              ),
-            ),
-          ),
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_ocr_volume'),
-          icon: FushiIcons.ocr,
-          label: t.manga_reader_ocr_volume,
-          enabled: !_busy && !ocrScheduled,
-          onSelected: () => unawaited(_ocrLocalVolume()),
-        ),
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_ocr_settings'),
-          icon: FushiIcons.settings,
-          label: t.manga_ocr_settings_open,
-          onSelected: () => unawaited(_openOcrSettings()),
-        ),
-        ..._scrapeItems(),
-        ?_trackItem(),
-        if (showShelfMenu != null)
-          MediaDetailMenuItem(
-            key: const ValueKey<String>('manga_series_manage_volume'),
-            icon: FushiIcons.edit,
-            label: t.manga_series_manage_volume,
-            enabled: !_busy,
-            onSelected: () => unawaited(_openShelfMenu(showShelfMenu)),
-          ),
-        // 有声书音源（设计 §9）：只给本地卷——演出稿的页下标以整卷 `manga.json` 为
-        // 坐标，在线作品按章各一份，没有统一的页坐标。
-        if (_bookKey != null && _appModelOrNull != null)
-          MediaDetailMenuItem(
-            key: const ValueKey<String>('manga_series_audiobook_source'),
-            icon: FushiIcons.audiobook,
-            label: t.manga_audio_source_title,
-            enabled: !_busy,
-            onSelected: () => unawaited(_openAudiobookSource()),
-          ),
-        // 广播剧 / 动画音轨（设计 §9 末段）：同上，只给本地卷。
-        if (_bookKey != null && _appModelOrNull != null)
-          MediaDetailMenuItem(
-            key: const ValueKey<String>('manga_series_drama_track'),
-            icon: FushiIcons.mic,
-            label: t.manga_audio_drama_title,
-            enabled: !_busy,
-            onSelected: () => unawaited(_openDramaTrack()),
-          ),
-      ];
-    }
-    final OnlineMangaLibraryEntry? entry = _entry;
-    final Object? adapter = _adapter;
-    final bool inLibrary = _row != null;
-    final bool autoOcr =
-        _appModelOrNull?.prefsRepo.mangaDownloadAutoOcr ?? false;
-    return <MediaDetailMenuItem>[
-      // 源站网页入口：只有在线源（Mihon）有网页可去，本地卷 / 互联对端没有。
-      if (entry != null && adapter is OnlineMangaWebUrlCapable)
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_open_website'),
-          icon: FushiIcons.openInNew,
-          label: t.mihon_source_website_open,
-          onSelected: () => unawaited(_openWebsite(adapter, entry)),
-        ),
-      if (entry != null)
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_refresh'),
-          icon: FushiIcons.refresh,
-          label: t.manga_series_refresh,
-          enabled: !_refreshing,
-          onSelected: () => unawaited(_refreshFromSource()),
-        ),
-      if (entry != null &&
-          inLibrary &&
-          _service != null &&
-          entry.subscribed &&
-          _downloadsAllowed)
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_auto_download'),
-          icon: entry.autoDownload
-              ? FushiIcons.filled(FushiIcons.success)
-              : FushiIcons.cloudDownload,
-          label: t.manga_series_auto_download,
-          enabled: !_busy,
-          onSelected: () => unawaited(_toggleAutoDownload()),
-        ),
-      if (inLibrary) ...<MediaDetailMenuItem>[
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_auto_ocr_chip'),
-          icon: autoOcr
-              ? FushiIcons.filled(FushiIcons.success)
-              : FushiIcons.ocr,
-          label: t.manga_series_auto_ocr,
-          onSelected: () => unawaited(_setAutoOcr(!autoOcr)),
-        ),
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_ocr_all_downloaded'),
-          icon: FushiIcons.ocr,
-          label: t.manga_series_ocr_all_downloaded,
-          enabled: !_busy,
-          onSelected: () => unawaited(_ocrAllDownloaded()),
-        ),
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('manga_series_ocr_settings'),
-          icon: FushiIcons.settings,
-          label: t.manga_ocr_settings_open,
-          onSelected: () => unawaited(_openOcrSettings()),
-        ),
-      ],
-      ..._scrapeItems(),
-    ];
-  }
-
   Future<void> _openOcrSettings() async {
     await MangaOcrSettingsPage.push(context);
     if (mounted) setState(() {});
-  }
-
-  Future<void> _openAudiobookSource() async {
-    final String? bookKey = _bookKey;
-    final AppModel? appModel = _appModelOrNull;
-    if (bookKey == null || appModel == null) return;
-    await MangaAudiobookSourcePage.push(
-      context,
-      appModel: appModel,
-      bookKey: bookKey,
-    );
-  }
-
-  Future<void> _openDramaTrack() async {
-    final String? bookKey = _bookKey;
-    final AppModel? appModel = _appModelOrNull;
-    if (bookKey == null || appModel == null) return;
-    await MangaDramaTrackPage.push(
-      context,
-      appModel: appModel,
-      bookKey: bookKey,
-    );
   }
 
   /// 挂刮削资料：首读一次，之后资料表 / 附加图一变就重读。没有 uid 的旧行没有
@@ -3383,12 +3573,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       startPage: _localPosition?.sectionIndex ?? 0,
       engines:
           widget.ocrEnginesOverride ??
-          resolveMangaOcrWizardEngines(context: context, db: appModel.database),
+          resolveMangaOcrWizardEngines(
+            context: context,
+            db: appModel.database,
+            bookLanguage: row.language,
+          ),
       registry: ref.read(mangaOcrJobRegistryProvider),
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: row.language,
+      ),
       confirmLensUpload: () async {
         if (!mounted) return false;
         return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(
@@ -3411,44 +3607,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         break;
     }
   }
-
-  /// 本地卷没有章节，章节区换成「这一卷有多少页、读到哪」。
-  ///
-  /// 刻意不去猜「同系列的其它卷」：本地导入是一卷一条目、标题由 mokuro 的
-  /// `title`+`volume` 拼出来，按标题前缀猜同系列会把不相干的书归到一起。真正
-  /// 的成组关系有合集（`MediaCollections`）承载，那是显式的。
-  Widget _buildLocalDetails(BuildContext context) {
-    final EpubBookRow? row = _row;
-    final ReaderPosition? position = _localPosition;
-    // 页数在「资料」区块里；卷信息卡只剩阅读进度一行，没打开过（无位置行）就整卡
-    // 不画——不画「读到第 1 页」冒充进度，也不留一张只装页数的大卡。
-    if (row == null || position == null) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        MediaDetailSectionHeader(t.manga_series_volume_info),
-        MediaDetailItemRow(
-          key: const ValueKey<String>('manga_series_local_progress'),
-          index: 0,
-          count: 1,
-          leading: const FushiIcon(FushiIcons.bookmark),
-          title: row.chapterCount > 0
-              ? t.manga_series_read_progress(
-                  page: '${position.sectionIndex + 1}',
-                  total: '${row.chapterCount}',
-                )
-              : t.manga_series_read_progress_partial(
-                  page: '${position.sectionIndex + 1}',
-                ),
-          progress: row.chapterCount > 0
-              ? ((position.sectionIndex + 1) / row.chapterCount).clamp(0.0, 1.0)
-              : null,
-          completed: row.completedAt != null,
-        ),
-      ],
-    );
-  }
 }
+
+/// 「接下来 N 话」一次下几话。
+const int _kNextChapters = 10;
 
 /// 锁定章弹窗的三条路；取消 = null。
 enum _LockedChapterChoice { login, download }

@@ -66,6 +66,21 @@ void main() {
     expect(s.fieldDescriptions, <String, String>{'f2': '中文释义', 'f1': '要记的词'});
   });
 
+  test('图片宽度与上下留白读写往返，不因 AI 改过布局而丢', () {
+    const SrsVisualBlock image = SrsVisualBlock(
+      id: 'b1',
+      kind: SrsVisualBlockKind.field,
+      fieldId: 'f1',
+      spacing: SrsVisualSpacing.loose,
+      imageSize: SrsVisualImageSize.medium,
+    );
+    final SrsVisualBlock back = _parse(<String, Object?>{
+      'front': aiSrsBlocksJson(const <SrsVisualBlock>[image]),
+    }).front!.single;
+    expect(back.spacing, image.spacing);
+    expect(back.imageSize, image.imageSize);
+  });
+
   test('非法内容丢弃：未知字段 / 未知种类 / 正面的「正面内容」/ 空文字；非填空类型降级填空', () {
     final AiSrsTemplateSuggestion s = _parse(<String, Object?>{
       'front': <Object?>[

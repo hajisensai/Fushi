@@ -35,6 +35,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart';
 
@@ -119,13 +120,153 @@ MemorySnapshot? _linuxMemory() {
     final int? total = kb['MemTotal'];
     final int? avail = kb['MemAvailable'];
     if (total == null || avail == null) return null;
+    final CgroupMemory? group = readCgroupMemory();
     return MemorySnapshot(
-      totalPhysMb: total ~/ 1024,
-      availPhysMb: avail ~/ 1024,
+      totalPhysMb: math.min(total ~/ 1024, group?.limitMb ?? total),
+      availPhysMb: math.min(avail ~/ 1024, group?.availMb ?? avail),
     );
   } on FileSystemException {
     return null;
   }
+}
+
+/// What the control groups this process is in leave it: the smallest of their
+/// limits, and what is left of the fullest. The kernel ends whatever it likes
+/// of a group that is over its limit while /proc/meminfo still shows gigabytes
+/// (a coding session's machine: 16 GB, its commands may have 13.4).
+typedef CgroupMemory = ({int limitMb, int availMb});
+
+/// Null: no limit below the machine's, or none that can be read. [root] and
+/// [self] are for tests.
+CgroupMemory? readCgroupMemory({
+  String root = '/sys/fs/cgroup',
+  String self = '/proc/self/cgroup',
+}) {
+  CgroupMemory? out;
+  for (final (String dir, bool v2) in _cgroupDirs(root, self)) {
+    final int? limit = _cgroupInt(
+      '$dir/${v2 ? 'memory.max' : 'memory.limit_in_bytes'}',
+    );
+    final int? used = _cgroupInt(
+      '$dir/${v2 ? 'memory.current' : 'memory.usage_in_bytes'}',
+    );
+    // v1 says "none" with a number no machine has.
+    if (limit == null || used == null || limit > 1 << 50) continue;
+    // Files read and not written to are given up first. The ones in use too,
+    // but then they are read again: half of them.
+    final Map<String, int> stat = _cgroupStat('$dir/memory.stat');
+    final String p = v2 ? '' : 'total_';
+    final int files =
+        (stat['${p}inactive_file'] ?? 0) + (stat['${p}active_file'] ?? 0) ~/ 2;
+    final int limitMb = limit >> 20;
+    final int availMb = math.max(0, (limit - used + files) >> 20);
+    out = (
+      limitMb: math.min(out?.limitMb ?? limitMb, limitMb),
+      availMb: math.min(out?.availMb ?? availMb, availMb),
+    );
+  }
+  return out;
+}
+
+/// How often the kernel ended a process of this one's control groups for
+/// memory; null: it cannot be read.
+int? readCgroupOomKills({
+  String root = '/sys/fs/cgroup',
+  String self = '/proc/self/cgroup',
+}) {
+  int? most;
+  for (final (String dir, bool v2) in _cgroupDirs(root, self)) {
+    final int? n = _cgroupStat(
+      '$dir/${v2 ? 'memory.events' : 'memory.oom_control'}',
+    )['oom_kill'];
+    if (n != null) most = math.max(most ?? 0, n);
+  }
+  return most;
+}
+
+/// The memory control groups of this process, the innermost first.
+List<(String, bool)> _cgroupDirs(String root, String self) {
+  final List<String> lines;
+  try {
+    lines = File(self).readAsLinesSync();
+  } on FileSystemException {
+    return const <(String, bool)>[];
+  }
+  final List<(String, bool)> out = <(String, bool)>[];
+  for (final String line in lines) {
+    final List<String> f = line.split(':');
+    if (f.length < 3) continue;
+    final bool v2 = f[0] == '0' && f[1].isEmpty;
+    if (!v2 && !f[1].split(',').contains('memory')) continue;
+    final String top = v2 ? root : '$root/memory';
+    // Seen from within a container the path may be of another tree: then what
+    // is mounted here is the group.
+    String at = f.sublist(2).join(':');
+    while (true) {
+      final String dir = at == '/' || at.isEmpty ? top : '$top$at';
+      if (Directory(dir).existsSync()) out.add((dir, v2));
+      if (dir == top) break;
+      at = at.substring(0, at.lastIndexOf('/'));
+    }
+  }
+  return out;
+}
+
+int? _cgroupInt(String path) {
+  try {
+    return int.tryParse(File(path).readAsStringSync().trim());
+  } on FileSystemException {
+    return null;
+  }
+}
+
+Map<String, int> _cgroupStat(String path) {
+  try {
+    return <String, int>{
+      for (final String line in File(path).readAsLinesSync())
+        if (line.split(' ') case [final String key, final String value])
+          key: ?int.tryParse(value),
+    };
+  } on FileSystemException {
+    return const <String, int>{};
+  }
+}
+
+/// The memory the processes [roots] and all they started hold now, in MB;
+/// null where it cannot be read (only Linux says it cheaply).
+int? processTreesMb(Set<int> roots) {
+  if (!Platform.isLinux) return null;
+  final Map<int, List<int>> children = <int, List<int>>{};
+  final Map<int, int> pages = <int, int>{};
+  try {
+    for (final FileSystemEntity e in Directory('/proc').listSync()) {
+      final int? pid = int.tryParse(e.path.substring(6));
+      if (pid == null) continue;
+      try {
+        // Its name may have spaces and brackets: what counts is after it.
+        final String stat = File('/proc/$pid/stat').readAsStringSync();
+        final List<String> f = stat
+            .substring(stat.lastIndexOf(')') + 2)
+            .split(' ');
+        (children[int.parse(f[1])] ??= <int>[]).add(pid);
+        pages[pid] = int.parse(f[21]);
+      } on FileSystemException {
+        // Gone.
+      }
+    }
+  } on FileSystemException {
+    return null;
+  }
+  int sum = 0;
+  final List<int> work = roots.toList();
+  final Set<int> seen = <int>{};
+  while (work.isNotEmpty) {
+    final int pid = work.removeLast();
+    if (!seen.add(pid)) continue;
+    sum += pages[pid] ?? 0;
+    work.addAll(children[pid] ?? const <int>[]);
+  }
+  return sum * 4096 >> 20;
 }
 
 /// Why a run counts as lost.
@@ -465,13 +606,7 @@ Future<HeavyWorktreeLock> takeHeavyWorktreeLock(
         : _tryLock(lockFile);
     if (f != null) {
       _heldWorktrees.add(key);
-      info.writeAsStringSync(
-        jsonEncode(<String, Object>{
-          'pid': pid,
-          'label': label,
-          'startedAt': DateTime.now().millisecondsSinceEpoch,
-        }),
-      );
+      _describeHolder(info, label);
       return HeavyWorktreeLock._(f, key, root);
     }
     if (!told) {
@@ -488,6 +623,29 @@ Future<HeavyWorktreeLock> takeHeavyWorktreeLock(
       );
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+}
+
+/// Says in [info] who holds the lock beside it, for whoever waits. The lock is
+/// the OS's, on an empty file: it is held whether or not this can be written
+/// (on a full disk it cannot, and the cleanup that makes room there needs the
+/// lock, disk/room.dart).
+void _describeHolder(File info, String label) {
+  try {
+    info.writeAsStringSync(
+      jsonEncode(<String, Object>{
+        'pid': pid,
+        'label': label,
+        'startedAt': DateTime.now().millisecondsSinceEpoch,
+      }),
+    );
+  } on FileSystemException {
+    try {
+      // Not the one before, nor half of this one.
+      info.deleteSync();
+    } on FileSystemException {
+      // As little to be done.
+    }
   }
 }
 

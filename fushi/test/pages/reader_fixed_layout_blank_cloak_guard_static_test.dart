@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
@@ -35,13 +37,11 @@ void main() {
     final String src = readerEngineFile('core');
 
     // 定位 core 的 `R.bootInitializeOnLoad`（分页 / 连续 / VN 三个 mode 都经它 boot）。
-    final int start = src.indexOf(
-      'R.bootInitializeOnLoad = function(C, afterInitialize) {',
+    final String boot = methodBody(
+      src,
+      'R.bootInitializeOnLoad = function(C, afterInitialize)',
+      lexicon: SourceLexicon.js,
     );
-    expect(start, greaterThan(-1), reason: '找不到 R.bootInitializeOnLoad');
-    final int end = src.indexOf('\n};', start);
-    expect(end, greaterThan(start), reason: 'boot 函数未闭合');
-    final String boot = src.substring(start, end);
 
     // boot 内部的 `boot()`：try 里调 initialize()，catch 里 console.error 并发失败回执。
     expect(boot.contains('function boot() {'), isTrue);
@@ -79,18 +79,11 @@ void main() {
   });
 
   test('reader-setup IIFE 必须无条件兜底摘 fushi-cloak（BUG-1017 ②）', () {
-    final String src = read(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      engine: const <String>['install'],
+    final String iife = methodBody(
+      readerEngineFile('install'),
+      'install: function(C)',
+      lexicon: SourceLexicon.js,
     );
-
-    // 顶部幂等 microtask 兜底摘 cloak：Promise.resolve().then 里 getElementById('fushi-cloak').remove()。
-    // BUG-1140 第二阶段①：整段 setup 由 IIFE 变成 `window.__fushiEngine.install(C)`
-    // 的函数体（外链静态引擎，执行时刻不变）。按 install 签名定位，不绑定外层写法
-    // ——本守卫钉的是函数体内容，与是否包了压缩器 / 是不是 IIFE 无关。
-    final int iifeStart = src.indexOf('install: function(C) {');
-    expect(iifeStart, greaterThan(-1), reason: '找不到 reader-setup install 函数体');
-    final String iife = src.substring(iifeStart);
     expect(
       iife.contains('Promise.resolve().then(function() {'),
       isTrue,

@@ -1,14 +1,19 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_core/fushi_core.dart'
     show
+        FileFlushBatch,
         FushiDatabase,
         RootedPath,
         StorageRootId,
         StoredPath,
         filesHaveSameContent,
+        flushFileToDisk,
+        kFushiDbSchemaVersion,
         rewriteAllStoredPaths,
-        runIsolateWithRoots;
+        runIsolateWithRoots,
+        syncDirectoriesToDisk;
 import 'package:fushi_engine/foundation/storage_area.dart'
     show DataRootPathRebase;
 import 'package:path/path.dart' as p;
@@ -133,6 +138,8 @@ class AndroidStrayLibraryMerge {
     required FushiDatabase db,
     required Directory libraryRoot,
     required Directory strayRoot,
+    @visibleForTesting
+    Future<void> Function(String path) flushFile = flushFileToDisk,
   }) async {
     try {
       final String lib = p.normalize(libraryRoot.absolute.path);
@@ -166,13 +173,19 @@ class AndroidStrayLibraryMerge {
             ),
           );
         }
-        // ③ 暂存。
+        // ③ 暂存，连同内容落盘：⑤ 会删原件。
+        final FileFlushBatch flushes = FileFlushBatch(flush: flushFile);
         for (final String rel in planned.moves) {
           final File part = _stagedPart(libraryRoot, rel);
           await part.parent.create(recursive: true);
           staged.add(part);
           await File(p.join(strayRoot.path, rel)).copy(part.path);
+          await flushes.add(part.path, await part.length());
         }
+        await flushes.drain();
+        await syncDirectoriesToDisk(<String>[
+          for (final File part in staged) part.parent.path,
+        ]);
         // ④ 主库：只改根。
         await reassignStrayRootRows(db);
       } on Object {
@@ -215,8 +228,13 @@ class AndroidStrayLibraryMerge {
 
   /// 主库里归落选根的值（`fushi-root://androidAltDocuments/<rel>`）改成书库根下的同一 rel
   /// （`fushi-root://documents/<rel>`），一个事务。别的值一个不碰；已改过的再跑是空操作。
-  static Future<void> reassignStrayRootRows(FushiDatabase db) =>
-      db.transaction(() => rewriteAllStoredPaths(db, _reassignToLibraryRoot));
+  static Future<void> reassignStrayRootRows(FushiDatabase db) => db.transaction(
+    () => rewriteAllStoredPaths(
+      db,
+      _reassignToLibraryRoot,
+      schemaVersion: kFushiDbSchemaVersion,
+    ),
+  );
 
   static StoredPath _reassignToLibraryRoot(StoredPath stored) =>
       switch (stored) {

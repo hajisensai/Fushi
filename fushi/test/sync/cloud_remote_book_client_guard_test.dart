@@ -8,7 +8,7 @@ import 'package:test/test.dart';
 ///    `resolveSyncBackend(type)`，否则丢掉 ObfuscatingSyncBackend 解混淆装饰层，
 ///    下载下来的 .epub 是混淆字节无法导入。
 /// 2. 云盘 getRemoteBook 只下载不导入——不得调 `importRemoteBookFolder` 或
-///    `EpubImporter`（导入由书架页 `_importRemoteBookFile` 负责，避免双重导入）。
+///    `EpubImporter`（导入由`RemoteBookDownloader` 负责，避免双重导入）。
 void main() {
   group('cloud_remote_book_client source guard', () {
     final File src = File('lib/src/sync/cloud_remote_book_client.dart');

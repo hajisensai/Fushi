@@ -40,6 +40,7 @@ import '../../../storage/managed_area.dart';
 import '../../../storage/storage_root_id.dart';
 import '../../../storage/stored_path.dart';
 import '../../../storage/stored_path_shape.dart';
+import '../../../utils/flush_file.dart';
 import '../../../utils/stable_hash.dart';
 import '../../../utils/ttu_sanitize.dart';
 import '../../database.dart';
@@ -168,12 +169,14 @@ Future<V185PickedCopyReport> adoptCachedPickedVideoCopies(
       () => rewriteAllStoredPaths(
         db,
         (StoredPath path) => moves[path.encode()] ?? path,
+        schemaVersion: 185,
       ),
     );
   }
   await ManagedFileLedger(
     db,
     roots.managedAreas,
+    schemaVersion: 185,
   ).syncOwners(ManagedFileOwnerKind.videoBook);
   return report;
 }
@@ -209,7 +212,7 @@ Future<bool> _moveIntoArea({
   } on FileSystemException {
     // 跨卷（EXDEV）rename 失败：拷过去再删源。源删不掉（缓存目录归系统管）不影响结果——
     // 库将指着这份副本，残留的临时文件由系统清。
-    await from.copy(to.path);
+    await copyFileToDisk(from, to.path);
     try {
       await from.delete();
     } on FileSystemException {

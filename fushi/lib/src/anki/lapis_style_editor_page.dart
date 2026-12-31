@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -13,6 +14,7 @@ import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi/src/ai/ai_lapis_style_assistant.dart';
 import 'package:fushi/src/anki/anki_view_model.dart' show AnkiViewModel;
@@ -276,7 +278,8 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.lapisStyle);
     try {
       final AiLapisStyleSuggestion suggestion = await requestAiLapisStyle(
         client: client,
@@ -364,13 +367,8 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
               FushiFilledButton.icon(
                 key: const ValueKey<String>('lapis-ai-generate'),
                 onPressed: _aiBusy ? null : () => unawaited(_runAi()),
-                icon: _aiBusy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(FushiIcons.ai),
+                busy: _aiBusy,
+                icon: const FushiIcon(FushiIcons.ai),
                 label: Text(
                   _aiBusy ? t.ai_assist_working : t.ai_assist_generate,
                 ),
@@ -681,7 +679,7 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      AnimatedSize(
+                      FushiAnimatedSize(
                         duration: spring.duration,
                         curve: spring.curve,
                         alignment: Alignment.topCenter,

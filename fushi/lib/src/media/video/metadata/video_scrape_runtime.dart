@@ -12,17 +12,21 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/tmdb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataProviderKind;
 import 'package:fushi_engine/media/video/metadata/video_scrape_sweep_ledger.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -205,6 +209,79 @@ class VideoScrapeRuntime {
       ),
     );
     return task;
+  }
+
+  /// 季号依据变了（用户给目录指定、改、取消季号）的 [bookUids] 所在的作品重刮一遍，已绑定的分集
+  /// 跟着更新。认出过的按原来的身份重刮；没认出过的先按新季号重建本地资料，再试认一次。
+  ///
+  /// 全部成功返回 true；失败的已记日志，用户取消的不算失败。
+  Future<bool> rescrapeForSeasonChange(Set<String> bookUids) async {
+    final FushiDatabase database = _database();
+    final VideoMetadataDatabaseStore store = VideoMetadataDatabaseStore(
+      database,
+    );
+    final List<(VideoPendingScrapeWork, VideoMetadataLookup)> identified =
+        <(VideoPendingScrapeWork, VideoMetadataLookup)>[];
+    final Map<SourceLibraryRow, List<VideoSourceScrapeWork>> unidentified =
+        <SourceLibraryRow, List<VideoSourceScrapeWork>>{};
+    for (final VideoPendingScrapeWork planned
+        in await planScrapeWorksForVideoBooks(database, bookUids)) {
+      final VideoMetadataLookup? lookup = await store.reusableLookup(
+        planned.work,
+      );
+      if (lookup != null) {
+        identified.add((planned, lookup));
+      } else {
+        (unidentified[planned.source] ??= <VideoSourceScrapeWork>[]).add(
+          planned.work,
+        );
+      }
+    }
+    for (final MapEntry<SourceLibraryRow, List<VideoSourceScrapeWork>> entry
+        in unidentified.entries) {
+      await VideoSourceMetadataIndexer(
+        database,
+      ).rebuildUnidentified(entry.key, entry.value, changedBooks: bookUids);
+    }
+    if (unidentified.isNotEmpty) _onLibraryChanged?.call();
+
+    final VideoSourceScrapeTaskController controller = this.controller;
+    final List<bool> updated = await Future.wait(<Future<bool>>[
+      for (final (VideoPendingScrapeWork planned, VideoMetadataLookup lookup)
+          in identified)
+        _updated(
+          controller.rescrapeWorkWithLookup(
+            source: planned.source,
+            workTitle: planned.work.title,
+            workStableKey: planned.work.stableKey,
+            lookup: lookup,
+          ),
+          (SourceScrapeReport report) =>
+              report.failedWorks == 0 && report.pendingConfirmations == 0,
+        ),
+      if (unidentified.isNotEmpty)
+        // 本地资料已经按新季号重建，再试一次仍没认出来不算失败，出了错才算。
+        _updated(
+          controller.enqueueWorkSubsets(unidentified),
+          (SourceScrapeReport report) => report.faultedWorks == 0,
+        ),
+    ]);
+    return updated.every((bool ok) => ok);
+  }
+
+  /// 单部作品的失败记在报告里、不抛出，所以结果要按 [succeeded] 看报告。用户取消的不算失败。
+  Future<bool> _updated(
+    Future<SourceScrapeReport> task,
+    bool Function(SourceScrapeReport report) succeeded,
+  ) async {
+    try {
+      final SourceScrapeReport report = await observe(task);
+      return report.cancelled || succeeded(report);
+    } on VideoSourceScrapeCancelled {
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   /// Widget dispose 不能 await；先标记中断并让在途 Future 到下一取消边界，再关闭

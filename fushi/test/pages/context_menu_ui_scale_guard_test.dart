@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1438（与 BUG-129/261/381/781 同族）守卫：**右键 / 上下文菜单在界面大小≠100%
@@ -248,29 +249,14 @@ void main() {
     /// 这段历史的注释本身会让守卫红——那是假失败，比假绿更容易被人删掉守卫。
     String stripComments(String s) => maskComments(s);
 
-    String slice(String source, String start, String end) {
-      final int s = source.indexOf(start);
-      expect(s, isNonNegative, reason: '找不到起始标记：$start');
-      final int e = source.indexOf(end, s + start.length);
-      expect(e, isNonNegative, reason: '找不到结束标记：$end');
-      return source.substring(s, e);
-    }
-
     test('漫画阅读器右键菜单：窗口坐标交统一右键菜单，在菜单路由的 Overlay 里换算', () {
       // 右键菜单归 MangaPageActionsController（L4 第三轮拆漫画页 State）。锚点换算
       // （含贴边翻转用的边界）收进 showFushiContextMenu：菜单路由在它自己所在的
       // Overlay 上 globalToLocal，调用点不再自己取 Overlay、算 RelativeRect——那样
       // 取到的 Overlay 与菜单实际压进去的不是同一个时就会偏（反馈 LfgX1EKRTa）。
-      final String source = read(
+      final String fn = DartSource.file(
         'lib/src/media/manga/reader/page/manga_page_actions_controller.dart',
-      );
-      final String fn = stripComments(
-        slice(
-          source,
-          'Future<void> showContextMenu(String payloadJson)',
-          'if (!_host.pageActionsHostAlive || action == null) return;',
-        ),
-      );
+      ).bodyCode('showContextMenu');
       // 旋转整个阅读视口后（rev-pr5222-rotate），JS 报的 clientX/clientY 是正文视口
       // （含固定栏让位与旋转）里的本地坐标：沿真实渲染变换链 localToGlobal 成窗口坐标，
       // 再原样交给统一入口；不手加顶栏偏移、不手算旋转。
@@ -324,26 +310,18 @@ void main() {
       // BUG-1438 → 反馈 LfgX1EKRTa：选区菜单锚点（窗口坐标）换算到菜单所在 Overlay
       // 收进 FushiTextContextMenu（textContextMenuAnchorsInOverlay），所有文本选区
       // 菜单共用；调用点再换算一遍就成了双重换算。
-      final String fn = stripComments(
-        slice(
-          read('lib/src/utils/components/fushi_material_components.dart'),
-          'Widget _buildContextMenu(',
-          'buttonItems: items,',
-        ),
-      );
+      final String fn = DartSource.file(
+        'lib/src/utils/components/fushi_log_and_editor_panels.dart',
+      ).bodyCode('_buildContextMenu');
       expect(fn, contains('return FushiTextContextMenu('));
       expect(
         fn,
         isNot(contains('globalToLocal')),
         reason: '换算只在 FushiTextContextMenu 里做一次',
       );
-      final String selection = stripComments(
-        slice(
-          read('lib/src/utils/components/fushi_text_selection.dart'),
-          'TextSelectionToolbarAnchors textContextMenuAnchorsInOverlay(',
-          'secondaryAnchor: secondary == null',
-        ),
-      );
+      final String selection = DartSource.file(
+        'lib/src/utils/components/fushi_text_selection.dart',
+      ).bodyCode('textContextMenuAnchorsInOverlay');
       expect(
         selection,
         matches(

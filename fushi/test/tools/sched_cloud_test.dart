@@ -4,8 +4,8 @@
 // comes back like an ssh session's; a machine is asked for no more often
 // than it is worth; and nothing a commit status may come of goes there.
 //
-// The mailbox is a real bare repository, the machine a real CloudWorker in
-// this process with a home of its own.
+// The mailbox is a real bare repository. The machine's end of it, which needs
+// Linux, is in sched_cloud_worker_test.dart.
 @TestOn('vm')
 library;
 
@@ -13,9 +13,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
-import '../../tool/cloud_worker.dart';
+import '../../tool/cloud_worker.dart'
+    show cloudNativeDrop, kCloudNativePerCrate;
 import '../../tool/local_gate.dart' show gateAssistWidth, gateChildEnvironment;
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_cloud_standing.dart';
@@ -41,7 +43,7 @@ void main() {
     }
   });
 
-  String git(List<String> args, {String? at}) {
+  String gitAt(List<String> args, {String? at}) {
     final ProcessResult r = Process.runSync(
       'git',
       args,
@@ -54,7 +56,7 @@ void main() {
   String mailbox() {
     final String path = '${tmp.path}/mailbox.git';
     if (!Directory(path).existsSync()) {
-      git(<String>['init', '--quiet', '--bare', path]);
+      gitAt(<String>['init', '--quiet', '--bare', path]);
     }
     return path;
   }
@@ -81,41 +83,7 @@ void main() {
   }
 
   final List<String> said = <String>[];
-  CloudWorker worker(
-    String name, {
-    Duration idle = const Duration(seconds: 5),
-    bool failRead = false,
-    Map<String, String> environment = const <String, String>{},
-  }) {
-    final String home = '${tmp.path}/home-$name';
-    Directory(home).createSync();
-    final String checkout = '${tmp.path}/box-$name';
-    git(<String>['clone', '--quiet', mailbox(), checkout]);
-    return CloudWorker(
-      box: failRead
-          ? _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp)
-          : CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
-      home: home,
-      scripts: '${Directory.current.path}/tool/dist_test',
-      idleFor: idle,
-      tick: const Duration(milliseconds: 100),
-      beat: const Duration(milliseconds: 300),
-      idleTick: const Duration(milliseconds: 100),
-      idleBeat: const Duration(milliseconds: 300),
-      environment: environment,
-      log: said.add,
-    );
-  }
-
-  Future<void> up(CloudLink l) async {
-    for (int i = 0; i < 300; i++) {
-      await l.look();
-      if (l.up?.hello.isNotEmpty ?? false) return;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    fail('the machine never said it was ready:\n${said.join('\n')}');
-  }
-
+  setUp(said.clear);
   Future<({int code, String out, String err})> call(
     CloudLink l,
     String command, {
@@ -129,307 +97,8 @@ void main() {
     return (code: await p.exitCode, out: await out, err: await err);
   }
 
-  group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
-    test(
-      'a failed poll does not suppress the pending ready heartbeat',
-      () async {
-        final CloudLink l = link();
-        await l.offer();
-        final CloudWorker w = worker(
-          'failed-read',
-          failRead: true,
-          idle: const Duration(seconds: 1),
-        );
-        final Future<bool> served = w.serve();
-        expect(await served, isTrue);
-        final _ReadFailureBox box = w.box as _ReadFailureBox;
-        expect(box.sentWhileOffline, isTrue);
-      },
-    );
-
-    test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
-      final CloudLink l = link();
-      await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
-      final Future<bool> served = w.serve();
-      await up(l);
-      final String disk = l.up!.boot;
-
-      final a = await call(l, r'cat; echo 错 >&2; exit 7', input: '一\n二\n');
-      expect((a.code, a.out, a.err), (7, '一\n二\n', '错\n'));
-      final b = await call(l, r'printf half; echo "$HOME"');
-      expect((b.code, b.out), (0, 'half${w.home}\n'));
-      expect(l.up!.boot, disk, reason: '第二件活应在同一台机器上');
-
-      // Given up here: what runs there ends.
-      final String mark = '${tmp.path}/alive';
-      final Process p = await l.start('ssh', <String>[
-        'x',
-        'while true; do date +%N > $mark; sleep 0.1; done',
-      ]);
-      await p.stdin.close();
-      while (!File(mark).existsSync()) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      await l.end(p);
-      expect(await p.exitCode, lessThan(0));
-      await call(l, 'true');
-      final String then = File(mark).readAsStringSync();
-      await Future<void>.delayed(const Duration(seconds: 1));
-      expect(File(mark).readAsStringSync(), then);
-      unawaited(served);
-      await call(l, 'true');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('快照按原提交号到达，父提交留在本机', () async {
-      final String repo = '${tmp.path}/repo';
-      git(<String>['init', '--quiet', repo]);
-      git(<String>['config', 'user.name', 't'], at: repo);
-      git(<String>['config', 'user.email', 't@localhost'], at: repo);
-      File('$repo/a.txt').writeAsStringSync('一');
-      git(<String>['add', '.'], at: repo);
-      git(<String>['commit', '--quiet', '-m', '甲'], at: repo);
-      File('$repo/a.txt').writeAsStringSync('二');
-      git(<String>['commit', '--quiet', '-am', '乙'], at: repo);
-      final String head = git(<String>['rev-parse', 'HEAD'], at: repo);
-
-      final CloudLink l = link();
-      await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
-      unawaited(w.serve());
-      await up(l);
-      final made = await call(l, r'git init -q "$HOME/co/1"');
-      expect(made.code, 0, reason: made.err);
-      final Process p = await l.start('git', <String>[
-        'push',
-        '--progress',
-        'cloud@cloud-1:co/1',
-        '+$head:refs/dist/run',
-        '+$head:refs/dist/base',
-      ], workingDirectory: repo);
-      await p.stdin.close();
-      final Future<String> err = p.stderr.transform(utf8.decoder).join();
-      expect(await p.exitCode, 0, reason: await err);
-      final got = await call(
-        l,
-        r'cd "$HOME/co/1" && git checkout -q refs/dist/run && '
-        'git rev-parse HEAD && cat a.txt && git status --short && '
-        'git gc --quiet && git log --oneline | wc -l',
-      );
-      expect(got.code, 0, reason: got.err);
-      expect(got.out.split('\n').take(3), <String>[head, '二1', '']);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('叫了一台、来了两台：只有一台占到位置，另一台直接结束', () async {
-      final CloudLink l = link();
-      await l.offer();
-      final List<bool> got = await Future.wait(<Future<bool>>[
-        worker('a').serve(),
-        worker('b').serve(),
-      ]);
-      expect(got..sort((bool a, bool b) => a ? -1 : 1), <bool>[true, false]);
-      // Idle, it ended by itself and said so: a call now fails at once.
-      await l.look();
-      expect(l.up, isNull);
-      final late = await call(l, 'true');
-      expect(late.code, 255);
-      expect(late.err, contains('ended'));
-      expect(await worker('c').serve(), isFalse, reason: '没有新的召唤');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('各台编好的原生库合在一起：不盖掉别人的，后编好的也传到已经开着的机器', () async {
-      void lib(CloudWorker w, String set) {
-        final String disk = File(
-          '${w.home}/.fushi-cloud-boot',
-        ).readAsStringSync().trim();
-        File('${w.home}/fushi-dist/$disk/.git/fushi-dist/native/$set/lib.so')
-          ..createSync(recursive: true)
-          ..writeAsStringSync(set);
-      }
-
-      late final CloudWorker a;
-      Set<String> there() => git(<String>[
-        'ls-tree',
-        '-r',
-        '--name-only',
-        a.nativeBranch,
-      ], at: mailbox()).split('\n').toSet();
-
-      Future<void> until(String what, bool Function() ok) =>
-          untilReal(ok, what: what);
-
-      final CloudLink one = link();
-      await one.offer();
-      a = worker('a', idle: const Duration(minutes: 1));
-      unawaited(a.serve());
-      await up(one);
-      lib(a, 'dict/k1');
-      await until(
-        '第一台的没交上去',
-        () => said.any((String s) => s.startsWith('left 1 native')),
-      );
-
-      final CloudLink two = CloudLink(
-        machine: 2,
-        box: end('pc2'),
-        poll: const Duration(milliseconds: 100),
-      );
-      addTearDown(two.close);
-      await two.offer();
-      final CloudWorker b = worker('b', idle: const Duration(minutes: 1));
-      unawaited(b.serve());
-      await up(two);
-      lib(b, 'dict/k2');
-      final File reached = File(
-        '${a.home}/fushi-native/.git/fushi-dist/native/dict/k2/lib.so',
-      );
-      await until(
-        '第二台编的没传到第一台',
-        () =>
-            there().length == 2 &&
-            reached.existsSync() &&
-            reached.readAsStringSync().isNotEmpty,
-      );
-      expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
-      expect(reached.readAsStringSync(), 'dict/k2');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('还在干活就把编好的库交上去，也在干活的另一台马上拿到；'
-        '没拷完的不交，工具链不同的看不到（BUG-6448）', () async {
-      Future<(CloudWorker, CloudLink)> start(
-        int k, {
-        Map<String, String> environment = const <String, String>{},
-      }) async {
-        final CloudLink l = CloudLink(
-          machine: k,
-          box: end('pc$k'),
-          poll: const Duration(milliseconds: 100),
-        );
-        addTearDown(l.close);
-        await l.offer();
-        final CloudWorker w = worker(
-          'm$k',
-          idle: const Duration(minutes: 1),
-          environment: environment,
-        );
-        unawaited(w.serve());
-        await up(l);
-        return (w, l);
-      }
-
-      File at(CloudWorker w, String set) =>
-          File('${w.home}/fushi-native/.git/fushi-dist/native/$set/lib.so');
-      final Directory tools = Directory('${tmp.path}/tools')..createSync();
-      final File cmake = File('${tools.path}/cmake')
-        ..writeAsStringSync('#!/bin/sh\necho cmake version 0\n');
-      expect(Process.runSync('chmod', <String>['+x', cmake.path]).exitCode, 0);
-      final (CloudWorker a, CloudLink la) = await start(1);
-      final (CloudWorker b, CloudLink lb) = await start(2);
-      final (CloudWorker other, CloudLink _) = await start(
-        3,
-        environment: <String, String>{
-          'PATH': '${tools.path}:${Platform.environment['PATH']}',
-        },
-      );
-      expect(b.nativeBranch, a.nativeBranch);
-      expect(other.nativeBranch, isNot(a.nativeBranch));
-
-      // The prepare that builds, and one still at an earlier crate.
-      final String disk = la.up!.boot;
-      final String native = 'fushi-dist/$disk/.git/fushi-dist/native/dict';
-      final Future<Object?> building = call(
-        la,
-        'mkdir -p $native/k1 $native/.tmp-k2 && echo one > $native/k1/lib.so '
-        '&& echo half > $native/.tmp-k2/lib.so && sleep 100',
-      );
-      final String peer = at(b, 'dict/k1').path;
-      final got = await call(
-        lb,
-        'for i in \$(seq 60); do [ ! -s $peer ] || { cat $peer; exit 0; }; '
-        'sleep 1; done; exit 1',
-      );
-      expect((got.code, got.out), (0, 'one\n'), reason: said.join('\n'));
-      expect(
-        git(<String>[
-          'ls-tree',
-          '-r',
-          '--name-only',
-          a.nativeBranch,
-        ], at: mailbox()),
-        'dict/k1/lib.so',
-      );
-      expect(at(other, 'dict/k1').existsSync(), isFalse);
-      unawaited(building.then((_) {}, onError: (Object _) {}));
-    }, timeout: const Timeout(Duration(minutes: 3)));
-
-    test('闲够了也不走：有活要来；那之后没活来才走（BUG-6491）', () async {
-      final CloudLink l = link();
-      await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(seconds: 6));
-      bool gone = false;
-      final Future<bool> served = w.serve().whenComplete(() => gone = true);
-      await up(l);
-      final Stopwatch since = Stopwatch()..start();
-      l.expect();
-      await l.settled();
-      while (since.elapsed < const Duration(seconds: 10)) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        await l.look();
-      }
-      expect(gone, isFalse, reason: said.join('\n'));
-      expect((await call(l, 'echo ok')).out, 'ok\n');
-      unawaited(served);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-  }, testOn: 'linux');
-
-  group('几台调度器共用一个信箱', () {
-    const String desk = 'd20261225x0123abcd';
-
-    test('各叫各的机器，各干各的活，互不覆盖', () async {
-      final CloudLink pc = link();
-      final CloudLink session = link(name: 'session', desk: desk);
-      await pc.offer();
-      await session.offer();
-      final List<Future<bool>> served = <Future<bool>>[
-        worker('a', idle: const Duration(minutes: 1)).serve(),
-        worker('b', idle: const Duration(minutes: 1)).serve(),
-      ];
-      await Future.wait(<Future<void>>[up(pc), up(session)]);
-      expect(pc.up!.boot, isNot(session.up!.boot));
-      final List<({int code, String out, String err})> got = await Future.wait(
-        <Future<({int code, String out, String err})>>[
-          call(pc, 'echo pc; exit 3'),
-          call(session, 'echo session; exit 4'),
-        ],
-      );
-      expect(got.map((r) => (r.code, r.out)), <(int, String)>[
-        (3, 'pc\n'),
-        (4, 'session\n'),
-      ]);
-      // Given work, a machine stays for more ([kCloudStay]).
-      served.forEach(unawaited);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('等得最久的先有机器', () async {
-      final DateTime now = DateTime.now();
-      final CloudLink pc = link();
-      final CloudLink session = link(
-        name: 'session',
-        desk: desk,
-        clock: () => now.subtract(const Duration(minutes: 2)),
-      );
-      await pc.offer();
-      await session.offer();
-      final Future<bool> served = worker('a').serve();
-      await up(session);
-      await pc.look();
-      expect(pc.up, isNull);
-      expect(await served, isTrue);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-  }, skip: Platform.isLinux ? false : '机器端要 Linux');
-
-  test('没人等了的召唤不占机器；没写时间的（旧调度器）照旧算数', () async {
-    final DateTime now = DateTime.now();
+  test('过期的召唤不占机器，旧版无时间的请求排在有效请求之后（BUG-6882）', () async {
+    DateTime now = DateTime.now();
     final CloudBox box = end('reader');
     Future<List<CloudPlace>> open() async => <CloudPlace>[
       for (final o in await box.open(nowMs: now.millisecondsSinceEpoch))
@@ -444,9 +113,24 @@ void main() {
       kCloudStateFile: await box.store(CloudIn(wake: schedCloudId()).encode()),
     });
     expect(await open(), <CloudPlace>[
-      (desk: null, machine: 2),
       (desk: 'd20261225x0123abcd', machine: 1),
+      (desk: null, machine: 2),
     ]);
+    now = now.add(kCloudWakeKept + const Duration(seconds: 30));
+    expect(await open(), <CloudPlace>[(desk: null, machine: 2)]);
+  });
+
+  test('所有账户明确拒绝后撤销原信箱请求，新请求仍可被认领', () async {
+    final CloudLink l = link();
+    final CloudBox box = end('reader');
+    Future<int> waiting() async =>
+        (await box.open(nowMs: DateTime.now().millisecondsSinceEpoch)).length;
+    await l.offer();
+    expect(await waiting(), 1);
+    await l.withdraw();
+    expect(await waiting(), 0);
+    await l.offer();
+    expect(await waiting(), 1);
   });
 
   test('过去的云端会话留下的分支，本机一周后删掉；别的不动', () async {
@@ -463,13 +147,171 @@ void main() {
       cloudDidBranch('d20261210x0123abcd'),
     ];
     for (final String b in <String>[...kept, ...old]) {
-      await box.publish(b, <String, String>{'f': await box.store('x')});
+      if (b.endsWith('-guest')) {
+        // Seed an earlier desk's authorized guest snapshot.
+        await box.publishTree(
+          b,
+          (await box.git(<String>['mktree'], input: '')).trim(),
+          mayUploadGuest: () => true,
+        );
+      } else {
+        await box.publish(b, <String, String>{'f': await box.store('x')});
+      }
     }
     expect(await box.sweepDesks(DateTime.utc(2026, 12, 25)), old.length);
     expect((await box.tips()).keys, unorderedEquals(kept));
   });
 
   group('本机这一端', () {
+    test('Claude 编的原生库抄给 Codex，变了才再抄；'
+        'Codex 编的从不进 Claude 的信箱（BUG-6902）', () async {
+      const SchedCloudProvider a = SchedCloudProvider.claude;
+      const SchedCloudProvider b = SchedCloudProvider.codex;
+      final Map<SchedCloudProvider, String> boxes =
+          <SchedCloudProvider, String>{
+            for (final SchedCloudProvider p in SchedCloudProvider.values)
+              p: '${tmp.path}/${p.name}-mailbox.git',
+          };
+      for (final String path in boxes.values) {
+        gitAt(<String>['init', '--quiet', '--bare', path]);
+      }
+      final List<String> log = <String>[];
+      final SchedCloudNativeMirror mirror = SchedCloudNativeMirror(
+        pools: () => <({SchedCloudProvider provider, String box})>[
+          for (final MapEntry<SchedCloudProvider, String> e in boxes.entries)
+            (provider: e.key, box: e.value),
+        ],
+        scratch: tmp,
+        log: log.add,
+        every: Duration.zero,
+      );
+      CloudBox of(SchedCloudProvider p) => CloudBox(
+        repo: '${tmp.path}/${p.name}-end.git',
+        remote: boxes[p]!,
+        scratch: tmp,
+      );
+      final CloudBox claude = of(a);
+      final CloudBox codex = of(b);
+      final String kind = cloudNativeBranch('0123456789abcdef');
+      final String there = cloudNativeMirror('claude', kind);
+      Future<void> compiled(CloudBox box, String set) async => box.publish(
+        kind,
+        <String, String>{'$set/lib.so': await box.store(set)},
+      );
+      Future<void> look() async {
+        mirror
+          ..see(a, await claude.tips())
+          ..see(b, await codex.tips());
+        await mirror.settled;
+      }
+
+      await compiled(claude, 'dict/k1');
+      await claude.publish(cloudBranch(1, CloudLeg.inbox), <String, String>{
+        kCloudStateFile: await claude.store('{}'),
+      });
+      await look();
+      expect(await codex.tips(), <String, String>{
+        there: (await claude.tips())[kind]!,
+      }, reason: log.join('\n'));
+      expect((await codex.fetch(there)).keys, <String>['dict/k1/lib.so']);
+
+      // Nothing new, and what came from there does not go back.
+      final int copies = log.length;
+      await look();
+      expect(log, hasLength(copies));
+
+      await compiled(claude, 'dict/k2');
+      await compiled(codex, 'dict/k3');
+      await look();
+      expect((await codex.fetch(there)).keys, <String>['dict/k2/lib.so']);
+      expect((await codex.fetch(kind)).keys, <String>['dict/k3/lib.so']);
+      expect((await claude.tips()).keys, <String>{
+        kind,
+        cloudBranch(1, CloudLeg.inbox),
+      }, reason: '反向不发生');
+    });
+
+    test('两台调度器同时抄同一条分支：晚到的旧的盖不掉新的，'
+        '两边都看得到最新的（BUG-6902）', () async {
+      final Map<SchedCloudProvider, String> boxes =
+          <SchedCloudProvider, String>{
+            for (final SchedCloudProvider p in SchedCloudProvider.values)
+              p: '${tmp.path}/${p.name}-mailbox.git',
+          };
+      for (final String path in boxes.values) {
+        gitAt(<String>['init', '--quiet', '--bare', path]);
+      }
+      final String from = boxes[SchedCloudProvider.claude]!;
+      final String to = boxes[SchedCloudProvider.codex]!;
+      CloudBox at(String name, String remote) =>
+          CloudBox(repo: '${tmp.path}/$name.git', remote: remote, scratch: tmp);
+      final CloudBox claude = at('claude-end', from);
+      final CloudBox codex = at('codex-end', to);
+      final String kind = cloudNativeBranch('0123456789abcdef');
+      final String there = cloudNativeMirror('claude', kind);
+      Future<String> compiled(String set) async {
+        await claude.publish(kind, <String, String>{
+          '$set/lib.so': await claude.store(set),
+        });
+        return (await claude.tips())[kind]!;
+      }
+
+      Future<void> copy(CloudBox target, CloudBox origin, String has) =>
+          target.copyFrom(
+            origin,
+            kind,
+            as: there,
+            expect: has,
+            within: const Duration(minutes: 1),
+          );
+
+      // The slow one looked while nothing was there and has the old libraries;
+      // the other took the next ones there before it pushed.
+      await compiled('dict/k1');
+      final String newest = await compiled('dict/k2');
+      await copy(at('fast', to), at('fast', from), '');
+      await compiled('dict/k1');
+      await expectLater(
+        copy(at('slow', to), at('slow', from), ''),
+        throwsA(isA<CloudBoxError>()),
+      );
+      expect(await codex.tips(), <String, String>{there: newest});
+      // What is there already is no failure, whoever put it there.
+      expect(await compiled('dict/k2'), newest);
+      await copy(at('slow', to), at('slow', from), '');
+      expect(await codex.tips(), <String, String>{there: newest});
+
+      // Two at once, on one machine and on two.
+      final List<String> log = <String>[];
+      SchedCloudNativeMirror mirror(String scratch) => SchedCloudNativeMirror(
+        pools: () => <({SchedCloudProvider provider, String box})>[
+          for (final MapEntry<SchedCloudProvider, String> e in boxes.entries)
+            (provider: e.key, box: e.value),
+        ],
+        scratch: Directory('${tmp.path}/$scratch')..createSync(),
+        log: log.add,
+        every: Duration.zero,
+      );
+      final List<SchedCloudNativeMirror> all = <SchedCloudNativeMirror>[
+        mirror('one'),
+        mirror('one'),
+        mirror('two'),
+      ];
+      for (int i = 3; i < 8; i++) {
+        final String tip = await compiled('dict/k$i');
+        for (final SchedCloudNativeMirror m in all) {
+          m.see(SchedCloudProvider.claude, <String, String>{kind: tip});
+        }
+        await Future.wait(<Future<void>>[
+          for (final SchedCloudNativeMirror m in all) m.settled,
+        ]);
+        expect(await codex.tips(), <String, String>{
+          there: tip,
+        }, reason: log.join('\n'));
+      }
+      expect((await codex.fetch(there)).keys, <String>['dict/k7/lib.so']);
+    });
+
     Future<void> say(CloudBox box, CloudOut out) async => box.publish(
       cloudBranch(1, CloudLeg.outbox),
       <String, String>{kCloudStateFile: await box.store(out.encode())},
@@ -488,6 +330,23 @@ void main() {
       atMs: (at ?? DateTime.now()).millisecondsSinceEpoch,
     );
 
+    test('写不进信箱的普通步骤仍按断线交还（BUG-6878）', () async {
+      final CloudLink l = CloudLink(
+        machine: 1,
+        box: _RejectRequestsBox(
+          repo: '${tmp.path}/pc.git',
+          remote: mailbox(),
+          scratch: tmp,
+        ),
+      );
+      addTearDown(l.close);
+      await say(end('cloud'), machine());
+      await l.look();
+      final result = await call(l, 'true');
+      expect(result.code, 255);
+      expect(result.err, contains('inbox refused'));
+    });
+
     test('机器没了音讯，进行中的步骤按断线（255）结束', () async {
       final CloudLink l = link(gone: const Duration(seconds: 10));
       await say(end('cloud'), machine());
@@ -504,6 +363,7 @@ void main() {
       forget: (DistWorkerConfig _) {},
       wake: () async => null,
       record: File('${tmp.path}/asked.json'),
+      arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
       changed: () => DateTime(2026),
     );
     const SchedSnapshot snapshot = SchedSnapshot(
@@ -513,11 +373,47 @@ void main() {
       tree: 't',
     );
 
+    test('没了音讯的原因不随秒数变：同一次失联只算一次掉线变化', () async {
+      // Its first word is fresh however long the mailbox takes here.
+      final DateTime at = DateTime.now();
+      final CloudLink l = link(
+        gone: const Duration(milliseconds: 200),
+        clock: () => at,
+      );
+      final CloudSchedRemote n = over(l, _Machine());
+      await say(end('cloud'), machine(at: at));
+      await l.look();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final SchedCloudMissed first = n.missed!;
+      final String told = l.downWhy;
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(l.downWhy, isNot(told), reason: '给人看的那句照报多久了');
+      expect(n.missed!.why, first.why);
+    });
+
     test('刚启动、还没读过信箱：先看一眼再说机器在不在', () async {
       await say(end('cloud'), machine());
       final _Machine m = _Machine();
       await over(link(), m).ready(0, snapshot, log: said.add);
       expect(m.readied, 1);
+    });
+
+    test('推没推到，换成云机也照样说得出来；机器走了之后的不算', () async {
+      final CloudBox cloud = end('cloud');
+      await say(cloud, machine());
+      final _PushMachine m = _PushMachine();
+      final CloudLink l = link();
+      final CloudSchedRemote node = over(l, m);
+      final List<bool> heard = <bool>[];
+      node.onPushed = ({required bool stalled}) => heard.add(stalled);
+      await node.ready(0, snapshot, log: said.add);
+      m.onPushed!(stalled: true);
+      m.onPushed!(stalled: false);
+      expect(heard, <bool>[true, false]);
+      await say(cloud, machine(beat: 2, boot: 'f' * 16));
+      await l.look();
+      m.onPushed!(stalled: true);
+      expect(heard, hasLength(2));
     });
 
     Future<CloudIn?> inbox() async {
@@ -528,6 +424,72 @@ void main() {
         await box.read((await box.fetch(branch))[kCloudStateFile]!),
       );
     }
+
+    test(
+      'a tool request contains only fixed identifiers and belongs to one worker session',
+      () async {
+        final CloudLink l = link();
+        const String session = '0223456789abcdef';
+        await say(end('cloud'), machine());
+        await l.look();
+        expect(l.prepareGuestTools(<String>{'go'}), isFalse);
+        expect(await inbox(), isNull);
+        await say(
+          end('cloud'),
+          machine(
+            beat: 2,
+            hello: const <String, String>{'guestSession': session},
+          ),
+        );
+        await l.look();
+        expect(l.prepareGuestTools(<String>{'exec', '/unsafe'}), isFalse);
+        expect(
+          l.prepareGuestTools(<String>{
+            'dotnet-sdk',
+            'go',
+            'c-cpp',
+            'upload',
+            '../tool',
+          }),
+          isTrue,
+        );
+        expect(l.prepareGuestTools(<String>{'go'}), isFalse);
+        await l.settled();
+        final CloudIn request = (await inbox())!;
+        expect(request.wake, isNull);
+        expect(request.calls, isEmpty);
+        expect(request.guestTools, <String>{'dotnet-sdk', 'go', 'c-cpp'});
+        expect(request.guestPackages(session, <String>{'guest-go'}), <String>{
+          'dotnet-sdk',
+          'make',
+        });
+        expect(request.guestPackages('0123456789abcdef', <String>{}), isEmpty);
+        final Map<String, Object?> raw =
+            jsonDecode(request.encode()) as Map<String, Object?>;
+        raw['guestTools'] = <Object?>[
+          'go',
+          null,
+          1,
+          'https://example.invalid/',
+          r'$(anything)',
+        ];
+        expect(
+          CloudIn.decode(jsonEncode(raw))!.guestPackages(session, <String>{}),
+          <String>{'go'},
+        );
+        await say(
+          end('cloud'),
+          machine(
+            beat: 3,
+            hello: const <String, String>{'guestSession': '1123456789abcdef'},
+          ),
+        );
+        await l.look();
+        expect(l.prepareGuestTools(<String>{'go'}), isTrue);
+        await l.settled();
+        expect((await inbox())!.guestSession, '1123456789abcdef');
+      },
+    );
 
     test('有活要来：快走的机器被告知先别走，还早的、在干活的不去说（BUG-6491）', () async {
       final CloudLink l = link();
@@ -664,6 +626,7 @@ void main() {
         forget: (DistWorkerConfig _) {},
         wake: () async => null,
         record: File('${tmp.path}/asked.json'),
+        arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
         changed: () => DateTime(2026),
       );
       expect(node.capabilities, containsAll(<String>['node', 'chrome']));
@@ -694,7 +657,7 @@ void main() {
       File at() => File('${tmp.path}/at');
       File open() => File('${tmp.path}/open');
       Future<Process> send() async {
-        final String commit = git(<String>['rev-parse', 'HEAD'], at: repo);
+        final String commit = gitAt(<String>['rev-parse', 'HEAD'], at: repo);
         final Process p = await l.start('git', <String>[
           'push',
           '--progress',
@@ -707,12 +670,12 @@ void main() {
 
       setUp(() async {
         repo = '${tmp.path}/repo';
-        git(<String>['init', '--quiet', repo]);
-        git(<String>['config', 'user.name', 't'], at: repo);
-        git(<String>['config', 'user.email', 't@localhost'], at: repo);
+        gitAt(<String>['init', '--quiet', repo]);
+        gitAt(<String>['config', 'user.name', 't'], at: repo);
+        gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
         File('$repo/a.txt').writeAsStringSync('一');
-        git(<String>['add', '.'], at: repo);
-        git(<String>['commit', '--quiet', '-m', '一'], at: repo);
+        gitAt(<String>['add', '.'], at: repo);
+        gitAt(<String>['commit', '--quiet', '-m', '一'], at: repo);
         l = link(gone: const Duration(seconds: 20));
         await say(end('cloud'), machine());
         await l.look();
@@ -775,16 +738,112 @@ void main() {
       });
     });
 
+    test(
+      'guest snapshots require a live grant right before every git push',
+      () async {
+        final CloudBox box = end('sender');
+        final String branch = cloudBranch(1, CloudLeg.guest);
+        final String tree = (await box.git(<String>[
+          'mktree',
+        ], input: '')).trim();
+        Future<void> send([bool Function()? allowed]) => box.publishSnapshot(
+          branch,
+          tree,
+          at: box.repo,
+          within: const Duration(minutes: 1),
+          mayUploadGuest: allowed,
+        );
+        await expectLater(send(), throwsA(isA<CloudBoxError>()));
+        await expectLater(send(() => false), throwsA(isA<CloudBoxError>()));
+        expect(await box.tips(), isNot(contains(branch)));
+        await send(() => true);
+        final String first = (await box.tips())[branch]!;
+        await expectLater(send(() => false), throwsA(isA<CloudBoxError>()));
+        expect((await box.tips())[branch], first);
+      },
+    );
+
+    test(
+      'the guest grant is scoped to ready and checked after commit-tree',
+      () async {
+        await say(end('cloud'), machine());
+        bool allowed = true;
+        final _RevokeAtCommit box = _RevokeAtCommit(
+          repo: '${tmp.path}/sender.git',
+          remote: mailbox(),
+          scratch: tmp,
+          revoke: () => allowed = false,
+        );
+        final CloudLink transport = CloudLink(machine: 1, box: box);
+        addTearDown(transport.close);
+        final String tree = (await box.git(<String>[
+          'mktree',
+        ], input: '')).trim();
+        final String commit = (await box.git(<String>[
+          'commit-tree',
+          tree,
+        ], input: 'fixture\n')).trim();
+        final SchedSnapshot guest = SchedSnapshot(
+          repoRoot: box.repo,
+          commit: commit,
+          tree: tree,
+          base: commit,
+          guest: true,
+        );
+        Future<void> send() async {
+          final Process process = await transport.start('git', <String>[
+            'push',
+            '--progress',
+            'cloud@cloud-1:co/1',
+            '+$commit:refs/dist-guest/example',
+          ], workingDirectory: box.repo);
+          final Future<String> err = process.stderr
+              .transform(utf8.decoder)
+              .join();
+          unawaited(process.stdout.drain<void>());
+          await process.stdin.close();
+          expect(
+            await process.exitCode.timeout(const Duration(seconds: 10)),
+            1,
+          );
+          expect(await err, contains('not authorized'));
+        }
+
+        final _Machine node = _Machine()..prepare = send;
+        final CloudSchedRemote cloud = over(transport, node);
+        await cloud.ready(
+          0,
+          guest,
+          log: said.add,
+          mayUploadGuest: () => allowed,
+        );
+        expect(allowed, isFalse, reason: 'reached the final local commit');
+        expect(
+          await box.tips(),
+          isNot(contains(cloudBranch(1, CloudLeg.guest))),
+        );
+        // The previous ready call must not authorize a replay, even when
+        // its callback would now answer true again.
+        allowed = true;
+        await send();
+        expect(allowed, isTrue, reason: 'refused before preparing the replay');
+        expect(
+          await box.tips(),
+          isNot(contains(cloudBranch(1, CloudLeg.guest))),
+        );
+      },
+    );
+
     test('快照挂在信箱里已有的那份上，只传差异，历史不变长（BUG-6439）', () async {
       final String repo = '${tmp.path}/repo';
-      git(<String>['init', '--quiet', repo]);
-      git(<String>['config', 'user.name', 't'], at: repo);
-      git(<String>['config', 'user.email', 't@localhost'], at: repo);
+      gitAt(<String>['init', '--quiet', repo]);
+      gitAt(<String>['config', 'user.name', 't'], at: repo);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
       String snapshot(String text) {
         File('$repo/a.txt').writeAsStringSync(text);
-        git(<String>['add', '.'], at: repo);
-        git(<String>['commit', '--quiet', '-m', text], at: repo);
-        return git(<String>['rev-parse', 'HEAD^{tree}'], at: repo);
+        gitAt(<String>['add', '.'], at: repo);
+        gitAt(<String>['commit', '--quiet', '-m', text], at: repo);
+        return gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: repo);
       }
 
       final CloudBox box = end('here');
@@ -797,8 +856,8 @@ void main() {
           within: const Duration(minutes: 1),
         );
         final String tip = (await box.tips())[branch]!;
-        expect(git(<String>['rev-parse', '$tip^{tree}'], at: repo), tree);
-        return git(<String>['rev-list', tip], at: repo).split('\n');
+        expect(gitAt(<String>['rev-parse', '$tip^{tree}'], at: repo), tree);
+        return gitAt(<String>['rev-list', tip], at: repo).split('\n');
       }
 
       final List<String> first = await send(1, snapshot('一'));
@@ -815,33 +874,142 @@ void main() {
       await box.publishSnapshot(
         guest,
         snapshot('别的仓库'),
+        mayUploadGuest: () => true,
         at: repo,
         within: const Duration(minutes: 1),
       );
       expect(
-        git(<String>[
+        gitAt(<String>[
           'rev-list',
           (await box.tips())[guest]!,
         ], at: repo).split('\n'),
         hasLength(1),
       );
 
-      // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
+      // 本机没有信箱里那份（别处推的，或已被清掉）：只把它的目录取来垫底。
       final String other = '${tmp.path}/other';
-      git(<String>['init', '--quiet', other]);
-      git(<String>['config', 'user.name', 't'], at: other);
-      git(<String>['config', 'user.email', 't@localhost'], at: other);
+      gitAt(<String>['init', '--quiet', other]);
+      gitAt(<String>['config', 'user.name', 't'], at: other);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: other);
       File('$other/b.txt').writeAsStringSync('五');
-      git(<String>['add', '.'], at: other);
-      git(<String>['commit', '--quiet', '-m', '五'], at: other);
+      gitAt(<String>['add', '.'], at: other);
+      gitAt(<String>['commit', '--quiet', '-m', '五'], at: other);
       await box.publishSnapshot(
         cloudBranch(1, CloudLeg.code),
-        git(<String>['rev-parse', 'HEAD^{tree}'], at: other),
+        gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: other),
         at: other,
         within: const Duration(minutes: 1),
       );
       final String tip = (await box.tips())[cloudBranch(1, CloudLeg.code)]!;
-      expect(git(<String>['rev-list', tip], at: other), tip);
+      expect(
+        gitAt(<String>['rev-list', tip], at: mailbox()).split('\n'),
+        hasLength(2),
+      );
+    });
+
+    // 2026-12-31：共用调度器上每个会话作业的快照都在一个只有它自己的仓库里，
+    // 找不到共同基底，193 MB 整份推给每一台机器，14 台同时推，全都超时。
+    test('刚取来的仓库里没有基底：先要基底的目录，只传变了的；同一份快照发给'
+        '第二台机器时一个文件都不再传', () async {
+      final String repo = '${tmp.path}/repo';
+      gitAt(<String>['init', '--quiet', repo]);
+      gitAt(<String>['config', 'user.name', 't'], at: repo);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
+      for (int i = 0; i < 40; i++) {
+        File('$repo/$i.txt').writeAsStringSync('file $i');
+      }
+      gitAt(<String>['add', '.'], at: repo);
+      gitAt(<String>['commit', '--quiet', '-m', '1'], at: repo);
+      await end('here').publishSnapshot(
+        cloudBranch(1, CloudLeg.code),
+        gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: repo),
+        at: repo,
+        within: const Duration(minutes: 1),
+      );
+      File('$repo/7.txt').writeAsStringSync('changed');
+      gitAt(<String>['commit', '--quiet', '-am', '2'], at: repo);
+      final String fresh = '${tmp.path}/fresh.git';
+      gitAt(<String>['init', '--quiet', '--bare', fresh]);
+      gitAt(<String>[
+        'fetch',
+        '--quiet',
+        '--depth=1',
+        Uri.directory(repo).toString(),
+        'HEAD',
+      ], at: fresh);
+      final String tree = gitAt(<String>[
+        'rev-parse',
+        'FETCH_HEAD^{tree}',
+      ], at: fresh);
+      int objects() {
+        int n = 0;
+        for (final String l in gitAt(<String>[
+          'count-objects',
+          '-v',
+        ], at: mailbox()).split('\n')) {
+          if (RegExp(r'^(?:count|in-pack): (\d+)$').firstMatch(l)
+              case final RegExpMatch m) {
+            n += int.parse(m[1]!);
+          }
+        }
+        return n;
+      }
+
+      Future<int> send(int machine) async {
+        final int before = objects();
+        await end('session').publishSnapshot(
+          cloudBranch(machine, CloudLeg.code),
+          tree,
+          at: fresh,
+          within: const Duration(minutes: 1),
+        );
+        final String tip = (await end(
+          'here',
+        ).tips())[cloudBranch(machine, CloudLeg.code)]!;
+        expect(
+          gitAt(<String>['rev-parse', '$tip^{tree}'], at: mailbox()),
+          tree,
+        );
+        return objects() - before;
+      }
+
+      expect(await send(2), 3, reason: '一个文件、它的目录、一个提交');
+      expect(await send(3), 0);
+      expect(await send(1), 0);
+    });
+
+    test('一次只发一份，按来的先后；不等了的让开，失败的不挡后面', () async {
+      final CloudUplink line = CloudUplink();
+      final List<String> order = <String>[];
+      int now = 0;
+      Future<void> send(String name, {Object? fails}) => line.turn(() async {
+        expect(++now, 1);
+        order.add(name);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        now--;
+        if (fails != null) throw fails;
+      });
+      final Completer<void> stop = Completer<void>();
+      final List<int> before = <int>[];
+      final Future<void> a = send('a');
+      final Future<void> b = send('b', fails: CloudNotSent('408'));
+      final Future<void> gone = line.turn(
+        () async => order.add('gone'),
+        stop: stop.future,
+        waits: before.add,
+      );
+      final Future<void> c = send('c');
+      final Future<void> left = expectLater(
+        gone,
+        throwsA(isA<CloudBoxGaveUp>()),
+      );
+      stop.complete();
+      await expectLater(b, throwsA(isA<CloudNotSent>()));
+      await Future.wait(<Future<void>>[a, c, left]);
+      expect(order, <String>['a', 'b', 'c']);
+      expect(before, <int>[2]);
+      await send('d');
+      expect(order.last, 'd');
     });
 
     test('刚启动时看到的旧状态不算机器在', () async {
@@ -867,12 +1035,19 @@ void main() {
       answer = null;
     });
 
+    SchedCloudArrivals arrivals(SchedCloudProvider p) =>
+        SchedCloudArrivals(File('${tmp.path}/arrivals-${p.name}.json'));
+
     CloudSchedRemote node(
       int k, {
+      CloudLink? link,
       SchedCloudProvider provider = SchedCloudProvider.claude,
+      CloudBox? box,
     }) => CloudSchedRemote(
       provider: provider,
-      link: CloudLink(machine: k, box: end('pc-$k'), clock: () => now),
+      link:
+          link ??
+          CloudLink(machine: k, box: box ?? end('pc-$k'), clock: () => now),
       make: (DistWorkerConfig _) => throw StateError('no machine'),
       forget: (DistWorkerConfig _) {},
       wake: () async {
@@ -880,15 +1055,67 @@ void main() {
         return answer;
       },
       record: File('${tmp.path}/asked-$k.json'),
+      arrivals: arrivals(provider),
       changed: () => changed,
       clock: () => now,
     );
 
-    Future<void> want(CloudSchedRemote n, Duration waiting) async {
+    // 只用于会尝试唤醒的离线节点。成功、被拒和信箱错误都在记录结果后发日志。
+    Future<void> want(CloudSchedRemote n, Duration waiting) {
+      expect(n.askable, isTrue);
       final Completer<void> logged = Completer<void>();
       n.wanted(waiting, log: (String _) => logged.complete());
-      await logged.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+      return logged.future;
     }
+
+    test('两家都要先写成召唤，读得到却写不进时不触发、不等机器（BUG-6878）', () async {
+      Future<void> check(SchedCloudProvider provider) async {
+        final int k = provider.index + 1;
+        final CloudSchedRemote n = node(
+          k,
+          provider: provider,
+          box: _RejectRequestsBox(
+            repo: '${tmp.path}/pc-$k.git',
+            remote: mailbox(),
+            scratch: tmp,
+          ),
+        );
+        addTearDown(n.close);
+        final Completer<String> logged = Completer<String>();
+        n.wanted(const Duration(minutes: 10), log: logged.complete);
+        expect(await logged.future, contains('inbox refused'));
+        expect(n.coming, isFalse);
+        expect(n.arriving, isNull);
+        expect(n.missed?.why, contains('inbox refused'));
+      }
+
+      await Future.wait<void>(SchedCloudProvider.values.map(check));
+      expect(fired, 0);
+    });
+
+    test('BUG-6442 信箱还没读完时不提前结束，触发器答复后才返回', () {
+      final CloudBox box = end('slow');
+      fakeAsync((FakeAsync time) {
+        final _WakeLink link = _WakeLink(machine: 1, box: box);
+        final CloudSchedRemote remote = node(1, link: link);
+        bool done = false;
+        unawaited(
+          want(remote, const Duration(minutes: 1)).then<void>((_) {
+            done = true;
+          }),
+        );
+        time.elapse(const Duration(minutes: 1));
+        expect(done, isFalse);
+        expect(link.reads, 1);
+        expect(fired, 0);
+
+        link.ready.complete();
+        time.flushMicrotasks();
+        expect(done, isTrue);
+        expect(fired, 1);
+        expect(remote.askable, isFalse);
+      });
+    });
 
     test('叫过的这一台 15 分钟内不再叫，两家一样，换个调度器也认；没来几次都不长歇', () async {
       const Duration work = Duration(minutes: 1);
@@ -899,10 +1126,13 @@ void main() {
         for (int i = 1; i <= 5; i++) {
           await want(again(), work);
           expect(fired, i);
-          now = now.add(kSchedCloudWakePatience ~/ 2);
-          expect(again().askable, isFalse);
-          again().wanted(work, log: (String l) => fail(l));
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          now = now.add(kSchedCloudArrival);
+          // 冷却期同步返回，没有完成日志可等。断言连第一步读取信箱都没开始。
+          final _WakeLink link = _WakeLink(machine: k, box: end('resting'));
+          final CloudSchedRemote resting = node(k, provider: p, link: link);
+          expect(resting.askable, isFalse);
+          resting.wanted(work, log: (String l) => fail(l));
+          expect(link.reads, 0);
           expect(fired, i);
           expect(again().missed?.kind, SchedCloudMiss.passes);
           now = now.add(kSchedCloudWakePatience);
@@ -941,6 +1171,75 @@ void main() {
       expect(node(3).coming, isFalse);
     });
 
+    test('到场时间按每家实测：从叫到第一声算，来晚的也记；'
+        '别家的不受影响，叫了几次、被拒的不算（BUG-6874）', () async {
+      const Duration work = Duration(minutes: 1);
+      final CloudBox cloud = end('arrivals-cloud');
+      Future<void> comes(CloudSchedRemote n, int k, Duration after) async {
+        await want(n, work);
+        now = now.add(after);
+        await cloud.publish(cloudBranch(k, CloudLeg.outbox), <String, String>{
+          kCloudStateFile: await cloud.store(
+            CloudOut(
+              boot: '0123456789abcde$k',
+              beat: 1,
+              atMs: now.millisecondsSinceEpoch,
+            ).encode(),
+          ),
+        });
+        // The node itself is not driven here.
+        await n.probe().then((_) {}, onError: (Object _) {});
+      }
+
+      CloudSchedRemote codex(int k) =>
+          node(k, provider: SchedCloudProvider.codex);
+      final SchedCloudArrivals of = arrivals(SchedCloudProvider.codex);
+      expect((of.usual, of.late), (kSchedCloudStart, kSchedCloudArrival));
+
+      // 2026-12-25: 6 to 8 minutes, and none is given up meanwhile.
+      await comes(codex(1), 1, const Duration(minutes: 6));
+      await comes(codex(2), 2, const Duration(minutes: 8));
+      await comes(codex(3), 3, const Duration(minutes: 7));
+      expect(of.usual, const Duration(minutes: 7));
+      expect(of.late, const Duration(minutes: 12));
+      final CloudSchedRemote next = codex(4);
+      await want(next, work);
+      expect(next.start, const Duration(minutes: 7));
+      now = now.add(const Duration(minutes: 9));
+      expect((next.coming, next.missed), (true, null));
+      expect(next.arriving, Duration.zero);
+      now = now.add(const Duration(minutes: 3));
+      expect((next.coming, next.arriving), (false, null));
+      expect(next.missed!.why, contains('did not come'));
+
+      // Late, and there after all: the next is waited for longer.
+      now = now.subtract(const Duration(minutes: 12));
+      await comes(codex(5), 5, const Duration(minutes: 13));
+      expect(of.late, kSchedCloudWakePatience);
+
+      // One that once took long does not hold up what is late by a machine that
+      // never comes: twice the usual is enough (2026-12-31).
+      final SchedCloudArrivals others = SchedCloudArrivals(
+        File('${tmp.path}/outlier.json'),
+      );
+      for (final int s in <int>[274, 242, 542, 238, 277, 240]) {
+        others.came(Duration(seconds: s));
+      }
+      expect(others.late, const Duration(seconds: 548));
+
+      // Asked for twice, refused, or the other provider's: nothing learned.
+      final List<int> before = <int>[of.usual.inSeconds, of.late.inSeconds];
+      final CloudSchedRemote twice = codex(6);
+      await want(twice, work);
+      now = now.add(kSchedCloudWakePatience);
+      await comes(twice, 6, const Duration(minutes: 1));
+      await comes(node(7), 7, const Duration(minutes: 3));
+      expect(<int>[of.usual.inSeconds, of.late.inSeconds], before);
+      final SchedCloudArrivals claude = arrivals(SchedCloudProvider.claude);
+      expect(claude.usual, const Duration(minutes: 3));
+      expect(claude.late, const Duration(minutes: 6));
+    });
+
     test('掉线的依据：被拒、到期没来、信箱读不到；叫了还在路上的不算，主人改过配置重新来', () async {
       const Duration work = Duration(minutes: 1);
       final CloudSchedRemote n = node(1);
@@ -968,7 +1267,7 @@ void main() {
       final CloudSchedRemote cut = CloudSchedRemote(
         link: CloudLink(
           machine: 3,
-          box: CloudBox(
+          box: _UnavailableBox(
             repo: '${tmp.path}/cut.git',
             remote: '${tmp.path}/no-such-box.git',
             scratch: tmp,
@@ -979,6 +1278,7 @@ void main() {
         forget: (DistWorkerConfig _) {},
         wake: () async => fail('asked for without a mailbox'),
         record: File('${tmp.path}/asked-3.json'),
+        arrivals: arrivals(SchedCloudProvider.claude),
         changed: () => changed,
         clock: () => now,
       );
@@ -1035,6 +1335,7 @@ void main() {
         forget: (DistWorkerConfig _) {},
         wake: () async => null,
         record: File('${tmp.path}/codex/asked-1.json'),
+        arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
         changed: () => changed,
         clock: () => now,
       );
@@ -1094,7 +1395,6 @@ void main() {
           schedWorthAsking(
             world,
             codexNode,
-            arrivingMs: const <String, int>{},
             startMs: kSchedCloudStart.inMilliseconds,
           ),
           schedPlace(
@@ -1139,9 +1439,9 @@ void main() {
     test('叫的那一刻起就算在路上，按时间倒数；没叫过、迟到、被拒的不算（BUG-6451）', () async {
       final CloudSchedRemote n = node(9);
       expect(n.arriving, isNull);
-      n.wanted(const Duration(minutes: 1), log: (String _) {});
+      final Future<void> asked = want(n, const Duration(minutes: 1));
       expect(n.arriving, kSchedCloudStart, reason: '同一轮里不能再多叫一台');
-      await untilReal(() => fired > 0, what: '触发器被叫了一次');
+      await asked;
       expect(fired, 1);
       now = now.add(const Duration(minutes: 1));
       expect(
@@ -1149,7 +1449,7 @@ void main() {
         kSchedCloudStart - const Duration(minutes: 1),
         reason: '换个调度器也认',
       );
-      now = now.add(const Duration(minutes: 4));
+      now = now.add(kSchedCloudStart);
       expect(node(9).arriving, Duration.zero);
       now = now.add(kSchedCloudArrival);
       expect(node(9).arriving, isNull);
@@ -1233,6 +1533,20 @@ void main() {
         isNotNull,
         reason: '再试一次不算恢复',
       );
+      expect(
+        see(140, <SchedCloudSight>[
+          failed,
+          sight(
+            'cloud-2',
+            missed: (atMs: 135, why: '403', kind: SchedCloudMiss.owner),
+          ),
+        ]).outage,
+        (sinceMs: 120, why: 'cloud-2: 403'),
+      );
+      expect(see(150, <SchedCloudSight>[failed]).outage, (
+        sinceMs: 120,
+        why: 'cloud-2: 403',
+      ));
       final SchedCloudSight busy = sight('cloud-2', healthy: true);
       expect(see(200, <SchedCloudSight>[failed, busy]).outage, isNull);
       expect(
@@ -1299,7 +1613,7 @@ void main() {
           500,
           529,
         ].where(schedCloudOwnersToFix),
-        <int>[401, 403],
+        <int>[401],
       );
     });
 
@@ -1622,6 +1936,64 @@ void main() {
     },
   );
 
+  test(
+    'coding sessions of either provider ask for the first machine and never publish CI',
+    () {
+      final String workers = '${tmp.path}/workers.local.json';
+      const String desk = 'd20261226x0123abcd';
+      final Map<String, Object?> base = <String, Object?>{
+        'machines': 3,
+        'desk': desk,
+        'sparing': false,
+        // Even an inconsistent config cannot give the session owner powers.
+        'countForCi': true,
+      };
+      final File claude = File(schedCloudConfigPath(workers));
+      claude.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          ...base,
+          'box': 'https://github.com/me/sessions.git',
+          'fireUrl': 'https://api.anthropic.com/v1/routines/a/fire',
+          'tokenFile': File('${tmp.path}/token').absolute.path,
+        }),
+      );
+      final File codex = File(schedCodexConfigPath(workers));
+      final Map<String, Object?> config = <String, Object?>{
+        ...base,
+        'box': 'https://github.com/me/other.git',
+        'env': 'WORKSPACE~asenvcfg_EXAMPLE',
+      };
+      codex.writeAsStringSync(jsonEncode(config));
+      expect(
+        schedCloudPools(
+          workers,
+        ).map((CloudPool p) => (p.desk, p.sparing, p.countForCi)),
+        <(String, bool, bool)>[(desk, false, false), (desk, false, false)],
+      );
+      expect(schedCloudAssistNodeNames(workers), isEmpty);
+      for (final Map<String, Object?> bad in <Map<String, Object?>>[
+        <String, Object?>{'desk': '../desk'},
+        <String, Object?>{'sparing': '1'},
+        <String, Object?>{'countForCi': 1},
+        <String, Object?>{'box': 'https://github.com/me/sessions.git'},
+      ]) {
+        codex.writeAsStringSync(
+          jsonEncode(<String, Object?>{...config, ...bad}),
+        );
+        final List<String> errors = <String>[];
+        expect(
+          schedCloudPools(workers, bad: errors.add).single.provider,
+          SchedCloudProvider.claude,
+        );
+        expect(errors, hasLength(1));
+      }
+      claude.deleteSync();
+      codex.writeAsStringSync(jsonEncode(config));
+      expect(schedCloudPools(workers).single.desk, desk);
+      expect(schedCloudAssistNodeNames(workers), isEmpty);
+    },
+  );
+
   test('Codex: what npm puts on the PATH of Windows is resolved to its '
       'binary; an .exe there comes first', () {
     final Directory npm = Directory('${tmp.path}/npm')..createSync();
@@ -1755,7 +2127,13 @@ void main() {
         jsonEncode(<String, Object?>{...good, other.key: other.value}),
       );
       expect(specs().first, before.first, reason: other.key);
-      expect(specs().last, isNot(before.last), reason: other.key);
+      // The mailbox owns a worker. Updating the routine used for its
+      // successor must not stop the working machine.
+      expect(
+        specs().last,
+        other.key == 'box' ? isNot(before.last) : before.last,
+        reason: other.key,
+      );
     }
     cloud.writeAsStringSync(jsonEncode(good));
     for (final List<int> bad in <List<int>>[
@@ -2061,37 +2439,76 @@ void main() {
 /// The node behind a cloud machine that is there.
 class _Machine implements SchedRemote {
   int readied = 0;
+  Future<void> Function()? prepare;
 
   @override
   Future<void> ready(
     int slot,
     SchedSnapshot snapshot, {
     required void Function(String line) log,
-  }) async => readied++;
+  }) async {
+    readied++;
+    await prepare?.call();
+  }
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// The first read claims the slot. Every poll after that fails, while
-/// publishing still works, until a heartbeat went out all the same; then the
-/// mailbox can be read again, as the machine leaves only once it could. The
-/// final closed message is not a heartbeat.
-class _ReadFailureBox extends CloudBox {
-  _ReadFailureBox({
+class _PushMachine extends _Machine implements SchedPushes {
+  @override
+  void Function({required bool stalled})? onPushed;
+}
+
+/// Simulates a user revoking consent after a local commit is ready,
+/// before the Git process for the guest push has even started.
+class _RevokeAtCommit extends CloudBox {
+  _RevokeAtCommit({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+    required this.revoke,
+  });
+  final void Function() revoke;
+
+  @override
+  Future<String> git(
+    List<String> args, {
+    String? input,
+    String? index,
+    String? at,
+    Duration? within,
+    String? objects,
+    String? lent,
+    Future<void>? stop,
+    void Function()? heard,
+  }) async {
+    final String result = await super.git(
+      args,
+      input: input,
+      index: index,
+      at: at,
+      within: within,
+      objects: objects,
+      lent: lent,
+      stop: stop,
+      heard: heard,
+    );
+    if (args.first == 'commit-tree' &&
+        input?.trim() == cloudBranch(1, CloudLeg.guest)) {
+      revoke();
+    }
+    return result;
+  }
+}
+
+/// The scheduler can read the mailbox, but cannot post work or an offer.
+class _RejectRequestsBox extends CloudBox {
+  _RejectRequestsBox({
     required super.repo,
     required super.remote,
     required super.scratch,
   });
-  bool claimed = false;
-  bool sentWhileOffline = false;
-  @override
-  Future<Map<String, String>> tips() async {
-    if (claimed && !sentWhileOffline) {
-      throw CloudBoxError('ls-remote timed out');
-    }
-    return super.tips();
-  }
 
   @override
   Future<void> publish(
@@ -2099,11 +2516,45 @@ class _ReadFailureBox extends CloudBox {
     Map<String, String> files, {
     String? expect,
   }) async {
-    await super.publish(branch, files, expect: expect);
-    final CloudOut? out = CloudOut.decode(await read(files[kCloudStateFile]!));
-    if (claimed && out != null && !out.closed && out.hello.isNotEmpty) {
-      sentWhileOffline = true;
+    final CloudIn? request = CloudIn.decode(
+      await read(files[kCloudStateFile]!),
+    );
+    if (request != null && (request.wake != null || request.calls.isNotEmpty)) {
+      throw CloudBoxError('inbox refused');
     }
-    claimed = true;
+    await super.publish(branch, files, expect: expect);
   }
+}
+
+/// A missing mailbox should not depend on how a host git wrapper retries.
+class _UnavailableBox extends CloudBox {
+  _UnavailableBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+  @override
+  Future<Map<String, String>> tips() async =>
+      throw CloudBoxError('unreachable');
+}
+
+/// The first read claims the slot. Every poll after that fails, while
+/// publishing still works, until a heartbeat went out all the same; then the
+/// mailbox can be read again, as the machine leaves only once it could. The
+/// final closed message is not a heartbeat.
+/// 用可控的信箱读取完成信号走真实的 wanted 流程，不在虚拟时钟内跑 Git。
+class _WakeLink extends CloudLink {
+  _WakeLink({required super.machine, required super.box});
+
+  final Completer<void> ready = Completer<void>();
+  int reads = 0;
+
+  @override
+  Future<void> look() {
+    reads++;
+    return ready.future;
+  }
+
+  @override
+  Future<void> offer() async {}
 }

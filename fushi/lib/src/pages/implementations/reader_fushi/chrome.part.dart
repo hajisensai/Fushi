@@ -21,7 +21,7 @@ part of '../reader_fushi_page.dart';
 /// (`_themeMap`, used by `_readerThemeColors`; `_didScroll`, used by
 /// `_paginate`) move here as extension statics and are referenced by bare name
 /// (no qualification needed). The `@override` host member
-/// `buildPopupAudioControls` (and the related `_readerChromeHeight` getter /
+/// `_readerPopupHostActions` (and the related `_readerChromeHeight` getter /
 /// `_readerChromeBaseHeight` constant) cannot
 /// live on an extension and stay in the shell, reachable via the shared private
 /// class scope.
@@ -244,10 +244,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
       // Capture before the Flutter menu takes focus. Favorite must consume
       // this immutable selection, never a later WebView selection or lookup cache.
-      final int favoriteSection = _lookupSectionIndex;
-      final ReaderSelectionData? favoriteSelection =
+      final int bodySection = _currentChapter;
+      final ReaderSelectionData? nativeSelection =
           await _fillLookupStateFromNativeSelection();
       if (!mounted) return;
+      final ReaderMenuSelection? favoriteSelection = nativeSelection == null
+          ? null
+          : _menuSelectionFor(nativeSelection, bodySection);
 
       // A native WebView2 popup surface is above Flutter routes on Windows. Move
       // it back to the warm slot before opening the Flutter context menu; pruning
@@ -281,8 +284,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             icon: FushiIcons.star,
             label: t.action_favorite,
           ),
-          if (_session.uid != null &&
-              favoriteSelection?.normalizedOffset != null)
+          if (_session.uid != null && favoriteSelection?.offset != null)
             FushiPopupMenuItem<String>(
               value: 'annotate',
               icon: FushiIcons.edit,
@@ -343,7 +345,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           return;
         case 'annotate':
           if (favoriteSelection != null) {
-            await _annotateSelection(favoriteSelection, favoriteSection);
+            await _annotateSelection(favoriteSelection);
           }
           return;
         case 'favorite':
@@ -354,10 +356,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             );
             return;
           }
-          await _toggleFavoriteSentence(
-            selection: favoriteSelection,
-            selectionSection: favoriteSection,
-          );
+          await _toggleFavoriteSentence(selection: favoriteSelection);
           await _clearReaderAppSelection();
           return;
         case 'export':
@@ -398,16 +397,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // BUG-1236：这里必须是非模态 OverlayEntry。showMenu 会 push 带全屏
     // ModalBarrier 的 PopupRoute，菜单在场时 WebView 里的选区手柄收不到触摸。
     _selection.showActionBar(
-      data,
-      sectionIndex: _lookupSectionIndex,
+      _menuSelectionFor(data, _currentChapter),
       overlay: () => Overlay.maybeOf(context),
       builder: _buildSelectionActionBar,
     );
   }
 
   Widget _buildSelectionActionBar(BuildContext overlayContext) {
-    final ReaderSelectionData? data = _selection.actionBarData;
-    if (data == null) return const SizedBox.shrink();
+    final ReaderMenuSelection? selection = _selection.actionBarSelection;
+    if (selection == null) return const SizedBox.shrink();
+    final ReaderSelectionData data = selection.data;
 
     final RenderBox? overlayBox =
         Overlay.of(overlayContext).context.findRenderObject() as RenderBox?;
@@ -485,7 +484,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       if (isAndroidPlatform)
         item(FushiIcons.travelExplore, t.selection_web_search, 'webSearch'),
       item(FushiIcons.star, t.action_favorite, 'favorite'),
-      if (_session.uid != null)
+      if (_session.uid != null && selection.canAnnotateInActionBar)
         item(FushiIcons.edit, t.reader_annotation_add, 'annotate'),
       // 反馈 C9wcnKaPq_：触屏的「跳到这句播放」入口（鼠标走中键）。排在「收藏」后、
       // 「导出片段」前；操作条按宽度降级时前 3 颗常驻不受影响。
@@ -547,11 +546,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _runSelectionAction(String action) async {
-    final ({ReaderSelectionData data, int? sectionIndex})? taken = _selection
-        .takeActionBar();
+    final ReaderMenuSelection? taken = _selection.takeActionBar();
     if (taken == null) return;
     final ReaderSelectionData data = taken.data;
-    final int? selectionSection = taken.sectionIndex;
     if (!mounted) return;
     switch (action) {
       case 'search':
@@ -597,16 +594,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
         await _clearReaderAppSelection();
         return;
       case 'annotate':
-        await _annotateSelection(
-          data,
-          selectionSection ?? _favoriteSectionIndex,
-        );
+        await _annotateSelection(taken);
         return;
       case 'favorite':
-        await _toggleFavoriteSentence(
-          selection: data,
-          selectionSection: selectionSection,
-        );
+        await _toggleFavoriteSentence(selection: taken);
         await _clearReaderAppSelection();
         return;
       case 'playFromSentence':
@@ -723,6 +714,35 @@ extension _ReaderChrome on _ReaderFushiPageState {
         : null;
     cue ??= _audioCues.srtCueForSentence(data.sentence, _currentChapter);
     return cue;
+  }
+
+  /// BUG-6394：在菜单接管选区前确定位置。歌词文档与正文可以不在同一章。
+  ReaderMenuSelection _menuSelectionFor(
+    ReaderSelectionData data,
+    int bodySection,
+  ) {
+    final LyricsSelectionRows? rows = data.lyricsRows;
+    if (!_lyrics.mode && rows == null) {
+      return ReaderMenuSelection.body(data, bodySection);
+    }
+    final EpubBook? book = _session.book;
+    if (rows == null || book == null || !_lyrics.mode) {
+      return ReaderMenuSelection.lyrics(data, null);
+    }
+    return ReaderMenuSelection.lyrics(
+      data,
+      resolveLyricsStudySelection(
+        rows: rows,
+        window: _lyrics.cueList,
+        text: data.text,
+        mapFor: (int section) => section >= 0 && section < book.chapters.length
+            ? _chapterTextMapFor(section)
+            : null,
+        chapterOf: (AudioCue cue) =>
+            _audioCues.srtChapterOf(cue.sentenceIndex) ??
+            _chapterIndexForCue(cue),
+      ),
+    );
   }
 
   /// 歌词页选区盖住的 cue；不在歌词模式 / payload 不带行信息时为 null。
@@ -1806,8 +1826,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       appModel.readerControlLayoutFor(compact: _readerCompactWidth);
 
   /// 工具栏样式：悬浮（默认，M3E floating toolbar）/ 贴边（整宽实体条）。
-  bool get _floatingToolbars =>
-      readerToolbarsFloating(appModel.prefsRepo.readerToolbarStyle);
+  String get _toolbarStyle => appModel.prefsRepo.readerToolbarStyle;
+  bool get _floatingToolbars => readerToolbarsFloating(_toolbarStyle);
 
   /// 底部 chrome 的内容高（不含系统底 inset / 状态行带），挤压态据此预留。
   ///
@@ -1906,14 +1926,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ),
       ];
 
-  FushiToolbarItem _toolbarItem(ReaderHeaderAction a) => FushiToolbarItem(
-    icon: a.icon,
-    label: a.label,
-    tooltip: a.tooltipText,
-    onPressed: a.onPressed,
-    key: a.key,
-    semanticsId: a.semanticsId,
-  );
+  FushiToolbarItem _toolbarItem(ReaderHeaderAction a) => a.toToolbarItem();
 
   /// 把一串按钮按 [_readerControlGroup] 切成相邻同组的若干组。
   List<List<FushiToolbarItem>> _groupedToolbarItems(
@@ -2259,14 +2272,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 底栏槽位里的一颗按钮（与顶栏同款图标按钮）。
   Widget _readerControlButton(ReaderHeaderAction a) =>
-      ReaderDesktopHeaderButton(
-        key: a.key,
-        icon: a.icon,
-        tooltip: a.tooltipText,
-        color: _themeTextColor(),
-        semanticsId: a.semanticsId,
-        onPressed: a.onPressed,
-      );
+      a.toButton(color: _themeTextColor());
 
   /// 底栏三槽（左 / 中 / 右）排成一行：`[左…] Spacer [中…] Spacer [右…]`；
   /// 中槽为空时只剩左右两端。
@@ -2320,7 +2326,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             // 底栏槽位里的按钮并进播放条右端（播放条在场时底栏只有这一条），
             // 状态读数仍在最右——它单独走 trailingStatus，拿到条尾真实剩余宽度
             // 按实测宽度降级 / 缩放，不进按钮那段横向滚动容器（那里宽度无界）。
-            trailing: _buildAudiobookBarTrailing(),
+            trailing: _buildAudiobookBarTrailing(ctrl),
             trailingStatus: _playbackStatusInline
                 ? _buildBarStatusText()
                 : null,
@@ -2353,7 +2359,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 播放条右端：右槽的全部按钮，以及左 / 中槽里除传输键之外的（传输键在条上有自己的
   /// 位置，见 [AudiobookPlayBar.leading]；其余的放不下时在这里横滚）。
-  Widget? _buildAudiobookBarTrailing() {
+  Widget _buildAudiobookBarTrailing(AudiobookPlayerController ctrl) {
     final List<Widget> buttons = <Widget>[
       for (final ReaderControlSlot slot in ReaderControlSlot.values)
         if (slot.isBottom)
@@ -2376,9 +2382,44 @@ extension _ReaderChrome on _ReaderFushiPageState {
             onPressed: () => unawaited(_openTtsVoiceQuickSwitch()),
           ),
         ),
+      Builder(
+        builder: (BuildContext anchor) =>
+            _readerControlButton(_volumeAction(ctrl, anchor)),
+      ),
     ];
-    if (buttons.isEmpty) return null;
     return Row(mainAxisSize: MainAxisSize.min, children: buttons);
+  }
+
+  ReaderHeaderAction _volumeAction(
+    AudiobookPlayerController ctrl,
+    BuildContext anchor,
+  ) => ReaderHeaderAction(
+    key: const ValueKey<String>('fushi_play_bar_volume'),
+    icon: ctrl.volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
+    label: t.audio_volume,
+    tooltip: '${t.audio_volume} ${AudiobookVolumeSlider.format(ctrl.volume)}',
+    opensMenu: true,
+    onPressed: () => unawaited(_showAudiobookVolume(ctrl, anchor)),
+  );
+
+  Future<void> _showAudiobookVolume(
+    AudiobookPlayerController ctrl,
+    BuildContext anchor,
+  ) async {
+    if (!mounted || !anchor.mounted) return;
+    await _studyClock.whilePaused(
+      () => showLyricsAnchoredPanel(
+        anchorContext: anchor,
+        builder: (BuildContext context) => ListenableBuilder(
+          listenable: ctrl,
+          builder: (BuildContext context, Widget? child) =>
+              AudiobookVolumePanel(
+                volume: ctrl.volume,
+                onChanged: (double value) => unawaited(ctrl.setVolume(value)),
+              ),
+        ),
+      ),
+    );
   }
 
   /// 悬浮球的阅读器场景按钮（docs/specs/2026-09-28-floating-ball.md）：按钮布局
@@ -3221,8 +3262,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `_currentMediaItem` 仍指旧书。链的三段按各自性质分开等：
   /// - 位置 / 统计 flush（[onSourcePagePop]）是 drift 写，**不等**（BUG-2119 口径：
   ///   一条毒化连接能让它永远挂住，等它 = 切卷按钮静默失灵）；
-  /// - [AppModel.closeMedia] 是平台态复位（wakelock / 系统栏 / 会话指针），**必须等
-  ///   完再 open**：它在后台跑会把新书刚设好的 `mediaOpenNotifier` / wakelock 复位；
+  /// - [AppModel.closeMedia] 是平台态复位（系统栏 / 会话指针），**必须等
+  ///   完再 open**：它在后台跑会把新书刚设好的 `mediaOpenNotifier` 复位；
   /// - 关书自动同步照旧触发。
   ///
   /// [chapterIndex] null = 按该卷保存位置打开；非 null = 落到该章章首（Bookmark
@@ -3636,19 +3677,26 @@ extension _ReaderChrome on _ReaderFushiPageState {
             onOpenPanel: () =>
                 unawaited(_showAppearanceSheet(initialSubPage: 'audiobook')),
           );
-    final Widget? toolbar = hasDock
-        ? FushiFloatingToolbar(
-            key: const ValueKey<String>('fushi_reader_floating_dock'),
-            // 纯图标的 M3E 悬浮工具栏：按钮等距排开，不画组间竖分隔线（几颗
-            // 各自成组的单按钮之间插分隔只会把一条短胶囊切碎）。
-            groups: <List<FushiToolbarItem>>[
-              <FushiToolbarItem>[
-                for (final List<FushiToolbarItem> g in dock) ...g,
-              ],
-            ],
-            colors: colors,
-          )
-        : null;
+    Widget buildDock(BuildContext anchor) => FushiFloatingToolbar(
+      key: const ValueKey<String>('fushi_reader_floating_dock'),
+      // 纯图标的 M3E 悬浮工具栏：按钮等距排开，不画组间竖分隔线（几颗
+      // 各自成组的单按钮之间插分隔只会把一条短胶囊切碎）。
+      groups: <List<FushiToolbarItem>>[
+        <FushiToolbarItem>[
+          for (final List<FushiToolbarItem> g in dock) ...g,
+          if (ctrl != null) _toolbarItem(_volumeAction(ctrl, anchor)),
+        ],
+      ],
+      colors: colors,
+    );
+    final Widget? toolbar = !hasDock
+        ? null
+        : ctrl == null
+        ? buildDock(context)
+        : ListenableBuilder(
+            listenable: ctrl,
+            builder: (BuildContext anchor, Widget? child) => buildDock(anchor),
+          );
     final Widget body;
     if (mini != null && toolbar != null) {
       body = Column(
@@ -4264,49 +4312,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // 手调纸色预设的单一真源在 [kReaderPaperPresets]（设置页纸色色卡共用）。
   static const Map<String, ReaderThemeColors> _themeMap = kReaderPaperPresets;
 
-  /// 自定义主题在阅读器四角色上的显式覆盖（BUG-2187）：全部经 AppModel 的
-  /// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
-  /// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
-  ReaderThemeOverrides get _customReaderThemeOverrides => (
-    bg: appModel.themeNotifier.activeCustomThemeBackgroundColor,
-    fg: appModel.themeNotifier.activeCustomThemeFontColor,
-    selection: appModel.themeNotifier.activeCustomThemeSelectionColor,
-    selectionText: appModel.themeNotifier.activeCustomThemeSelectionTextColor,
-    link: appModel.themeNotifier.activeCustomThemeLinkColor,
-  );
+  /// 见 [readerThemeOverridesOf]。
+  ReaderThemeOverrides get _customReaderThemeOverrides =>
+      readerThemeOverridesOf(appModel.themeNotifier);
 
-  /// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
-  /// preset 命中用手调底色，未命中（light/system/自定义/未来 key）跟随真实
-  /// ColorScheme，自定义主题再盖上用户显式指定的角色。
-  ReaderThemeColors get _readerThemeColors {
-    // 墨水屏：正文 CSS 无视主题 key 一律纯黑白（[ReaderContentStyles.css] 的
-    // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
-    // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
-    // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
-    if (appModel.themeNotifier.einkMode) {
-      final bool dark = appModel.themeNotifier.isDarkMode;
-      final ReaderThemeColors themed = resolveReaderThemeColors(
-        themeKey: appModel.themeNotifier.readerThemeKey,
-        presetMap: _themeMap,
-        scheme: appModel.themeNotifier.buildColorScheme(
-          dark ? Brightness.dark : Brightness.light,
-        ),
-        customOverrides: _customReaderThemeOverrides,
-        audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
-      );
-      return einkReaderThemeColors(themed, dark: dark);
-    }
-    return resolveReaderThemeColors(
-      themeKey: appModel.themeNotifier.readerThemeKey,
-      presetMap: _themeMap,
-      scheme: appModel.themeNotifier.buildColorScheme(
-        appModel.themeNotifier.isDarkMode ? Brightness.dark : Brightness.light,
-      ),
-      customOverrides: _customReaderThemeOverrides,
-      // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
-      audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
-    );
-  }
+  /// 当前主题的阅读器角色色，见 [readerThemeColorsOf]。
+  ReaderThemeColors get _readerThemeColors =>
+      readerThemeColorsOf(appModel.themeNotifier);
 
   /// 「跟随主题」时的 M3E 阅读配色（[readerFollowThemePalette]）：注音色、原生
   /// 选区、工具栏底色这些五角色之外的槽位从这里取。预设纸色 / 自定义钉了纸色 /
@@ -4458,13 +4470,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // ── Popup Audio Controls ───────────────────────────────────────────
 
+  /// 第 [section] 章的收藏变了，重画歌词页与正文上的标记。正文只画给 [_controller]
+  /// 装着的那一章（[_currentChapter]，读完库再核对）：歌词模式下收藏的句子、查词的 cue
+  /// 都可以在别的章，把那一章的收藏下发过去会清掉正文原有的高亮。
+  ///
   /// [freshId]：刚收藏的那条，笔触样式下给它放一次落笔动画（只有收藏动作传）。
   Future<void> _refreshSectionHighlights(int section, {String? freshId}) async {
     if (_controller == null) return;
     if (_lyrics.mode) await _applyLyricsFavorites();
     final List<FavoriteSentence> chapterFavs = await _mining
         .favoritesForSection(section);
-    if (!mounted || _controller == null || section != _lookupSectionIndex) {
+    if (!mounted || _controller == null || section != _currentChapter) {
       return;
     }
     await HighlightBridge.applyHighlights(
@@ -4479,14 +4495,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  Future<void> _annotateSelection(
-    ReaderSelectionData selection,
-    int section,
-  ) async {
+  Future<void> _annotateSelection(ReaderMenuSelection selection) async {
     final String? uid = _session.uid;
-    final int? offset = selection.normalizedOffset;
-    final String excerpt = selection.text.trim();
-    if (uid == null || offset == null || offset < 0 || excerpt.isEmpty) {
+    final int? section = selection.sectionIndex;
+    final int? offset = selection.offset;
+    final String excerpt = selection.data.text.trim();
+    if (uid == null ||
+        section == null ||
+        offset == null ||
+        offset < 0 ||
+        excerpt.isEmpty) {
       FushiToast.show(
         msg: t.no_sentence_selected,
         severity: ToastSeverity.error,
@@ -4521,13 +4539,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  Future<void> _toggleFavoriteSentence({
-    ReaderSelectionData? selection,
-    int? selectionSection,
-  }) async {
+  Future<void> _toggleFavoriteSentence({ReaderMenuSelection? selection}) async {
     if (_controller == null || _session.book == null) return;
     final String sentence =
-        selection?.text ??
+        selection?.data.text ??
         appModel.currentMediaSource?.currentSentence.text ??
         '';
     if (sentence.isEmpty) {
@@ -4538,19 +4553,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
       return;
     }
 
-    final int section = selectionSection ?? _favoriteSectionIndex;
+    final int? section = selection == null
+        ? _favoriteSectionIndex
+        : selection.sectionIndex;
     final sentenceRange = selection != null
-        ? (selection.normalizedOffset != null &&
-                  selection.normalizedLength != null
-              ? (
-                  offset: selection.normalizedOffset!,
-                  length: selection.normalizedLength!,
-                )
+        ? (selection.offset != null && selection.length != null
+              ? (offset: selection.offset!, length: selection.length!)
               : null)
         : _selection.studySpan;
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(
       appModel.database,
     );
+    Future<void> refreshHighlights({String? freshId}) async {
+      if (!mounted) return;
+      if (section != null) {
+        await _refreshSectionHighlights(section, freshId: freshId);
+      } else if (_lyrics.mode) {
+        await _applyLyricsFavorites();
+      }
+    }
 
     // Resolve identity for this action; cached lookup favorite state can belong
     // to another sentence, including when a right-click selection is used.
@@ -4564,9 +4585,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       await repo.removeById(matchedId);
       _mining.invalidateFavorites();
       _rebuild(() => _mining.currentSentenceFavorited = false);
-      if (mounted) {
-        await _refreshSectionHighlights(section);
-      }
+      await refreshHighlights();
       FushiToast.show(msg: t.favorite_removed, severity: ToastSeverity.success);
       return;
     }
@@ -4579,10 +4598,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final FavoriteSentence fav = FavoriteSentence(
       text: sentence,
       bookTitle: _session.book!.title,
-      chapterLabel: _currentChapterLabelFor(
-        section,
-        charOffset: sentenceRange?.offset,
-      ),
+      chapterLabel: section == null
+          ? null
+          : _currentChapterLabelFor(section, charOffset: sentenceRange?.offset),
       createdAt: DateTime.now(),
       bookKey: widget.bookKey,
       sectionIndex: section,
@@ -4599,9 +4617,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     await repo.add(fav);
     _mining.invalidateFavorites();
     _rebuild(() => _mining.currentSentenceFavorited = true);
-    if (mounted) {
-      await _refreshSectionHighlights(section, freshId: fav.id);
-    }
+    await refreshHighlights(freshId: fav.id);
     FushiToast.show(msg: t.favorite_added, severity: ToastSeverity.success);
   }
 

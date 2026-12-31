@@ -27,6 +27,7 @@ class _Mining
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    AnkiMiningContext? context,
   }) async {
     audio = fields['audio'];
     return const RemoteMineResult(result: 'success');

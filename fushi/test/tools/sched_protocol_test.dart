@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform, DistToolchain;
+import '../../tool/test_flow/heavy_budget.dart' show HeavyKind;
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart';
@@ -17,7 +18,7 @@ import '../../tool/sched/sched_work.dart';
 /// change to [kSchedMessageFields] must come with a new kSchedGeneration
 /// (and kSchedProtocol when an older peer could no longer parse it) and a
 /// new entry here; editing an existing entry is the mistake this catches.
-const Map<String, String> _released = <String, String>{
+final Map<String, String> _released = <String, String>{
   '1/1':
       'cancel:id;'
       'cancelLocal:id,task;'
@@ -1383,7 +1384,49 @@ const Map<String, String> _released = <String, String>{
   '1/77': _fields44,
   '1/78': _fields44,
   '1/79': _fields44,
+  '1/80': _fields44,
+  '1/81': _fields44,
+  '1/82': _fields44,
+  '1/83': _fields44,
+  '1/84': _fields44,
+  '1/85': _fields44,
+  '1/86': _fields44,
+  '1/87': _fields44,
+  '1/88': _fields44,
+  '1/89': _fields44,
+  '1/90': _fields90,
+  '1/92': _fields90,
+  '1/93': _fields90,
+  '1/94': _fields90,
+  '1/96': _fields96,
+  '1/97': _fields96,
+  '1/98': _fields96,
+  '1/99': _fields99,
+  '1/100': _fields99,
+  '1/101': _fields99,
+  '1/102': _fields99,
+  '1/103': _fields99,
 };
+
+/// `cancel` says which local tasks go on.
+final String _fields99 = _fields96.replaceFirst(
+  'cancel:id;',
+  'cancel:begun,id;',
+);
+
+/// A `lease` may say how it compiles, with how many threads of its own, and what
+/// it is a step of.
+final String _fields96 = _fields90
+    .replaceFirst('capMb,cwd,id,kind', 'capMb,compile,cwd,id,kind')
+    .replaceFirst(
+      'light,runKey,urgent,via,',
+      'light,parent,runKey,threads,urgent,via,',
+    );
+
+/// `lease` and `submit` may say why they are `urgent`.
+final String _fields90 = _fields44
+    .replaceFirst(',runKey,via,', ',runKey,urgent,via,')
+    .replaceFirst('units,waitMaxMs,', 'units,urgent,waitMaxMs,');
 
 const String _fields44 =
     'cancel:id;'
@@ -1506,7 +1549,11 @@ String _delegateSurface() {
   final String r = Directory.systemTemp.absolute.path;
   return <String>[
     _canonical(<String, List<String>>{
-      for (final String t in kSchedDelegateMessages) t: kSchedMessageFields[t]!,
+      for (final String t in kSchedDelegateMessages)
+        t: <String>[
+          for (final String f in kSchedMessageFields[t]!)
+            if (!(kSchedDelegateOptional[t]?.contains(f) ?? false)) f,
+        ],
     }),
     for (final String t in <String>['hello', 'refuse', 'welcome'])
       '~$t:${(List<String>.of(kSchedMessageFields[t]!)..sort()).join(',')}',
@@ -1592,6 +1639,12 @@ void main() {
     for (final String t in kSchedDelegateMessages) {
       expect(kSchedMessageFields, contains(t));
     }
+    // What a daemon of the same number may not know. Each is one more thing
+    // that has to be right when it is dropped (the test below).
+    expect(kSchedDelegateOptional, <String, Set<String>>{
+      'submit': <String>{'urgent'},
+      'cancel': <String>{'begun'},
+    });
     expect(
       kSchedDelegateMessages.intersection(<String>{'lease', 'release'}),
       isEmpty,
@@ -1656,6 +1709,7 @@ void main() {
       waitMax: Duration(minutes: 10),
       maxRun: Duration(minutes: 30),
       priority: SchedPriority.gate,
+      urgent: 'why',
     );
     final Map<String, Object?> j = w.toJson();
     expect(
@@ -1714,8 +1768,9 @@ void main() {
     );
   });
 
-  test('a submit without priority (an older client) is normal; a priority '
-      'that names no class fails the request', () {
+  test('a submit without priority (an older client) is normal, and so is one '
+      'whose class has no name here; a reason for being urgent is a field an '
+      'older daemon drops', () {
     final String r = Directory.systemTemp.absolute.path.replaceAll(r'\', '/');
     final Map<String, Object?> j = SchedSubmitWire(
       id: 'j1',
@@ -1749,13 +1804,66 @@ void main() {
       }).priority,
       SchedPriority.gate,
     );
+    for (final String name in <String>['urgent', 'of a newer client']) {
+      expect(
+        SchedSubmitWire.fromJson(<String, Object?>{
+          ...j,
+          'priority': name,
+        }).priority,
+        SchedPriority.normal,
+        reason: name,
+      );
+    }
     expect(
-      () => SchedSubmitWire.fromJson(<String, Object?>{
-        ...j,
-        'priority': 'urgent',
-      }),
+      () => SchedSubmitWire.fromJson(<String, Object?>{...j, 'priority': 1}),
       throwsFormatException,
     );
+    // An older daemon fails a request whose `priority` it does not know:
+    // being urgent is never said there, and without its field the request is
+    // an ordinary one.
+    final Map<String, Object?> urgent = <String, Object?>{
+      ...j,
+      'urgent': 'every run hangs',
+    };
+    final SchedSubmitWire back = SchedSubmitWire.fromJson(urgent);
+    expect(back.urgent, 'every run hangs');
+    expect(back.toJson(), urgent);
+    expect(back.toJson().containsKey('priority'), isFalse);
+    expect(SchedSubmitWire.fromJson(j).urgent, isNull);
+    expect(
+      SchedSubmitWire.fromJson(<String, Object?>{...j, 'urgent': ' '}).urgent,
+      isNull,
+    );
+    expect(
+      <SchedPriority>[
+        for (final SchedPriority asked in SchedPriority.named)
+          SchedPriority.of(asked, 'why'),
+      ],
+      <SchedPriority>[SchedPriority.urgent, SchedPriority.gate],
+    );
+  });
+
+  test('a lease says why it is urgent, or nothing', () {
+    final String r = Directory.systemTemp.absolute.path.replaceAll(r'\', '/');
+    Map<String, Object?> lease(String? urgent) => schedLeaseMessage(
+      id: 'l1',
+      kind: HeavyKind.other,
+      label: 'x',
+      cwd: r,
+      worktreeRoot: null,
+      bookMb: 1,
+      bookMeasured: false,
+      capMb: 1,
+      light: false,
+      worktreeExclusive: false,
+      runKey: null,
+      waitMax: null,
+      via: null,
+      urgent: urgent,
+    );
+    expect(lease(null).containsKey('urgent'), isFalse);
+    expect(SchedLeaseWire.fromJson(lease(null)).urgent, isNull);
+    expect(SchedLeaseWire.fromJson(lease('why')).urgent, 'why');
   });
 
   test('a lease and a job of one checkout, spelled differently, are one '

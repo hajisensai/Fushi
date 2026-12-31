@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-209 / TODO-398 source guard: Windows WGC structured native logging +
 /// minidump install contract. Host cannot run WGC (Windows-only API), so we use
 /// source-scan guards to pin invariants that cannot be behavior-tested on host:
@@ -243,15 +245,10 @@ void main() {
         reason: 'default WGC path must not remove an event it never registered',
       );
 
-      final int retireStart = src.indexOf(
+      final String retireBody = methodBody(
+        src,
         'void TextureBridge::RetireFramePoolLocked(',
       );
-      expect(retireStart, greaterThanOrEqualTo(0));
-      final int retireEnd = src.indexOf(
-        'void TextureBridge::',
-        retireStart + 1,
-      );
-      final String retireBody = src.substring(retireStart, retireEnd);
       expect(
         retireBody.contains('WgcLog::Write("retire"'),
         isTrue,
@@ -294,11 +291,7 @@ void main() {
         reason: 'pool close must be logged after session close starts',
       );
 
-      final int workerStart = src.indexOf('void RunFrameWorker(');
-      expect(workerStart, greaterThanOrEqualTo(0));
-      final int workerEnd = src.indexOf('}  // namespace', workerStart);
-      expect(workerEnd, greaterThan(workerStart));
-      final String workerBody = src.substring(workerStart, workerEnd);
+      final String workerBody = methodBody(src, 'void RunFrameWorker(');
       expect(
         workerBody.contains('WgcLog::Write("frame-getfail"'),
         isTrue,
@@ -310,13 +303,10 @@ void main() {
         reason: 'the worker logs a failing TryGetNextFrame once, not per frame',
       );
 
-      final int pumpStart = src.indexOf(
+      final String pumpBody = methodBody(
+        src,
         'void TextureBridge::DeliverFrameLocked(',
       );
-      expect(pumpStart, greaterThanOrEqualTo(0));
-      final int pumpEnd = src.indexOf('bool TextureBridge::ShouldDropFrame()');
-      expect(pumpEnd, greaterThan(pumpStart));
-      final String pumpBody = src.substring(pumpStart, pumpEnd);
       final int needsUpdateIdx = pumpBody.indexOf('if (needs_update_)');
       final int seqIdx = pumpBody.indexOf('seq == delivered_seq_');
       expect(needsUpdateIdx, greaterThanOrEqualTo(0));
@@ -327,9 +317,9 @@ void main() {
       );
       final int frameAvailIdx = pumpBody.indexOf('frame_available_()');
       expect(frameAvailIdx, greaterThanOrEqualTo(0));
-      final String afterDeliver = pumpBody.substring(frameAvailIdx);
+
       expect(
-        afterDeliver.contains('WgcLog::Write'),
+        pumpBody.indexOf('WgcLog::Write', frameAvailIdx) >= 0,
         isFalse,
         reason:
             'No WgcLog after successful frame delivery (per-frame fire would flood disk)',
@@ -367,6 +357,55 @@ void main() {
         crashCpp.contains('MiniDumpWriteDump'),
         isTrue,
         reason: 'crash_dump.cpp must use MiniDumpWriteDump',
+      );
+      // 对活着的自己写 dump 会先挂起其余线程再等它们握着的堆锁，整个进程冻死。
+      // 真行为由 windows/runner/tests/crash_dump_live_threads_test.cpp 在构建期验。
+      expect(
+        crashCpp,
+        contains('write_dump(snapshot,'),
+        reason: 'dumps must be taken from a process snapshot',
+      );
+      expect(
+        crashCpp,
+        isNot(contains('write_dump(GetCurrentProcess()')),
+        reason: 'never write a dump of the live process from inside itself',
+      );
+      // 对快照写时其余线程照常跑，dbghelp 又只许一个线程进：唯一的写出口必须先拿锁，
+      // 崩溃 filter 必须先占住崩溃锁再碰共用的静态缓冲。真行为同样在上面那个 C++ 测试里验。
+      final int writerIdx = crashCpp.indexOf(
+        'bool WriteProcessMinidump(const wchar_t* prefix',
+      );
+      final int dumpLockIdx = crashCpp.indexOf(
+        'DumpLockHold hold(g_dump_lock,',
+        writerIdx < 0 ? 0 : writerIdx,
+      );
+      final int snapshotIdx = crashCpp.indexOf('PssCaptureSnapshot(');
+      expect(writerIdx, greaterThanOrEqualTo(0));
+      expect(
+        dumpLockIdx,
+        greaterThan(writerIdx),
+        reason: 'WriteProcessMinidump must hold g_dump_lock',
+      );
+      expect(
+        snapshotIdx,
+        greaterThan(dumpLockIdx),
+        reason: 'the lock must be taken before the snapshot and the dump',
+      );
+      expect(
+        RegExp(r'\bwrite_dump\(').allMatches(crashCpp),
+        hasLength(1),
+        reason: 'dbghelp must be entered from the one locked place only',
+      );
+      final int crashLockIdx = crashCpp.indexOf('g_crash_lock.Acquire(');
+      expect(
+        crashLockIdx,
+        greaterThanOrEqualTo(0),
+        reason: 'the crash filter must serialize crashing threads',
+      );
+      expect(
+        crashCpp.indexOf('WriteProcessMinidump(L"hibiki"'),
+        greaterThan(crashLockIdx),
+        reason: 'the crash filter must own g_crash_lock before writing',
       );
       expect(
         crashCpp.contains('SetUnhandledExceptionFilter'),

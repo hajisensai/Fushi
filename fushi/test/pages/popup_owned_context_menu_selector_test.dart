@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('让位选择器覆盖 ♪、音频源菜单与已制卡 ✓', () {
     final List<String> parts = kPopupOwnedContextMenuSelector
@@ -31,33 +33,61 @@ void main() {
       reason: '制卡方案按钮与一键「+」同一个 buildMineButton，已制卡 ✓ 的右键同样自管',
     );
     expect(
+      parts,
+      contains('.mine-button[data-mine-menu="1"]:not([data-mining="1"])'),
+      reason: '没制过卡的「＋」有菜单可列时右键归它',
+    );
+    expect(
       parts.where(
         (String s) => s == '.mine-button' || s == '.mine-scheme-button',
       ),
       isEmpty,
-      reason: '未制卡 + 的右键 popup.js 不拦，宿主搜索 / 复制菜单照常',
+      reason: '未制卡 + 没有菜单可列时 popup.js 不拦，宿主搜索 / 复制菜单照常',
     );
   });
 
   test('选择器的 ✓ 判据与 popup.js bindMinedCardManageTriggers 一致', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
-    final int start = js.indexOf('function bindMinedCardManageTriggers(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = js.indexOf('\nfunction ', start + 1);
-    final String body = js.substring(start, end);
+    final String body = methodBody(
+      js,
+      'function bindMinedCardManageTriggers(',
+      lexicon: SourceLexicon.js,
+    );
+    const String why = 'popup.js 改了拦截判据时，宿主选择器要一起改';
+    expect(body, contains("mined = () => button.dataset.mined === '1'"));
     expect(
       body,
-      contains("button.dataset.mined === '1' && button.dataset.mining !== '1'"),
-      reason: 'popup.js 改了拦截判据时，宿主选择器要一起改',
+      contains(
+        "button.classList.contains('mine-button') && "
+        '__fushiMineMenuAvailable(button)',
+      ),
+      reason: '没制过卡的「＋」有自己的菜单；制卡方案按钮没有。$why',
+    );
+    expect(
+      body,
+      matches(
+        RegExp(
+          r"isActive: \(e\) => button\.dataset\.mining !== '1' &&\s*"
+          r'\(mined\(\) \|\| hasMenu\(\) \|\|',
+        ),
+      ),
+      reason: why,
+    );
+    // 宿主只看得到 DOM：有没有菜单由同一个判据写进 data-mine-menu。
+    expect(
+      js,
+      contains(
+        "button.dataset.mineMenu = __fushiMineMenuAvailable(button) ? '1' : ''",
+      ),
+      reason: why,
     );
     // 手势本身（含 contextmenu）在共享的 bindPopupSecondaryActionTriggers 里，
     // ✓ 只给出判据；判据经 isActive 也管右键拦不拦。
     expect(body, contains('bindPopupSecondaryActionTriggers(button'));
-    final int helper = js.indexOf('function bindPopupSecondaryActionTriggers(');
-    expect(helper, greaterThanOrEqualTo(0));
-    final String helperBody = js.substring(
-      helper,
-      js.indexOf('\nfunction ', helper + 1),
+    final String helperBody = methodBody(
+      js,
+      'function bindPopupSecondaryActionTriggers(',
+      lexicon: SourceLexicon.js,
     );
     expect(helperBody, contains("addEventListener('contextmenu'"));
     expect(helperBody, contains('if (!active(e)) return;'));

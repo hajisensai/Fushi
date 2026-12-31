@@ -12,7 +12,8 @@
 #                                         3) otherwise build with the registry's build.<platform> script
 #                                            (with `build-env`: test features, id_audit variant), stamp, and
 #                                            store. What has to be built is built at the same time, through
-#                                            this machine's scheduler (tool/heavy_enter.sh); a key is built by
+#                                            this machine's scheduler (tool/heavy_enter.sh), each with compiler
+#                                            threads of its own (tool/compile_slot.py); a key is built by
 #                                            one worktree at a time, the others wait for it and copy.
 #                                         A crate with uncommitted changes is built from the work tree and
 #                                         left unstamped (no stamp can name that source). Outside a git work
@@ -43,6 +44,9 @@ case "$(uname -s)" in
   Darwin) platform=macos ;;
   *) platform=linux ;;
 esac
+
+# shellcheck source=tool/heavy_enter.sh
+. "$SCRIPT_DIR/heavy_enter.sh"
 
 mode="${1:-prepare}"
 case "$mode" in
@@ -75,8 +79,17 @@ build_crate() {
     build_env="$(nc build-env "$crate" --with-id-audit-variant)"
   fi
   echo "==> building native/$crate ($script${build_env:+ $(echo $build_env)})"
+  # Asked for last, holding this key's lock: whoever has threads compiles and waits for nobody.
+  local -a slot=()
+  if [ -n "${FUSHI_COMPILE_SCHED:-}" ]; then
+    local how=fixed cargos=1
+    [ "$(nc get "$crate" language)" != rust ] || how=jobserver
+    # Its script builds the audited library beside the plain one, with a cargo of its own.
+    case "$build_env" in *_ID_AUDIT_VARIANT=1*) cargos=2 ;; esac
+    slot=("$py" "$SCRIPT_DIR/compile_slot.py" --label "native/$crate" --how "$how" --cargos "$cargos" --)
+  fi
   # shellcheck disable=SC2086
-  env $build_env bash "native/$crate/$script"
+  env $build_env ${slot[@]+"${slot[@]}"} "$(heavy_native_path "$BASH")" "native/$crate/$script"
 }
 
 # The libraries of one crate (repo-relative), one per line.
@@ -240,14 +253,33 @@ done
 [ "${#todo[@]}" -gt 0 ] || exit 0
 
 # Compiling goes through this machine's scheduler, once, for all of them.
-. "$SCRIPT_DIR/heavy_enter.sh"
 heavy_enter "$SCRIPT_DIR/native_libs.sh"
 
-# Independent of each other, a target directory each: at the same time. One process per source key on this machine
+# rustup installs a missing pinned toolchain on first use, and several builds doing that at once corrupt it
+# ("detected conflict: 'bin/cargo'"). Resolve each crate's pin once, one after another, before they start.
+if command -v rustc > /dev/null 2>&1; then
+  for crate in "${todo[@]}"; do (cd "native/$crate" && rustc --version > /dev/null); done
+fi
+
+# Independent of each other, a target directory each: at the same time, as far as this machine's compiler threads go
+# (compile_slot.py), which all of them and every other checkout's share. One process per source key on this machine
 # compiles; another worktree that wants the same key waits for it and copies (`lock`).
 logs="$(mktemp -d)"
 pids=()
+building=()
 trap 'for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2> /dev/null || true; done; rm -rf "$logs"' EXIT
+# Their output comes at the end. Until then, once a minute, that they say something: a caller takes long silence for
+# a hang (sched_proc.dart kDistLocalNativeStall), and one that waits for threads says so in its own log.
+(
+  said=0
+  # Its own output: a sleep that outlives this must not keep the caller's pipe open.
+  while sleep 60 > /dev/null 2>&1 && [ -d "$logs" ]; do
+    now="$(cat "$logs"/* 2> /dev/null | wc -c)"
+    [ "$now" = "$said" ] || echo "still at it: $(tail -qn 1 "$logs"/* 2> /dev/null | tail -n 1 | cut -c1-160)"
+    said="$now"
+  done
+) &
+pids+=("$!")
 [ "${#todo[@]}" -eq 1 ] || echo "==> building ${#todo[@]} at the same time: ${todo[*]}"
 for crate in "${todo[@]}"; do
   tree="$(crate_key "$crate")"
@@ -255,12 +287,13 @@ for crate in "${todo[@]}"; do
   # This very bash: python on Windows starts a bare `bash` from System32 before PATH, which is WSL's.
   "$py" tool/native_crates.py lock "$store/building/$platform-$crate-${tree:-$$}.lock" \
     "$(heavy_native_path "$BASH")" "$SCRIPT_DIR/native_libs.sh" --compile "$crate" > "$logs/$crate" 2>&1 &
+  building+=("$!")
   pids+=("$!")
 done
 failed=()
 for i in "${!todo[@]}"; do
   rc=0
-  wait "${pids[$i]}" || rc=$?
+  wait "${building[$i]}" || rc=$?
   echo "---- native/${todo[$i]}: exit $rc"
   cat "$logs/${todo[$i]}"
   [ "$rc" -eq 0 ] || failed+=("native/${todo[$i]}")

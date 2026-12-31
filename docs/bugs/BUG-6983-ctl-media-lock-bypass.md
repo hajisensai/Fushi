@@ -1,0 +1,21 @@
+## BUG-6983 · 控制通道与AI按条目键取书、字幕书、视频时不查媒体锁
+- **报告**：2026-12-31（PR #6031 自动安全审查的后续：该 PR 修了自己新增的三处，存量路由是同一写法）
+- **真实性**：✅ 真 bug。上锁（未解锁）的作品在列库里看不见，但知道键就照样读得出、改得动。根因是「键 → 行」没有共用入口，每个路由各自直接调库里的按键读口，要自己记得查锁，漏了也没有东西拦。行号以 50e36ab96507 为准：
+  - 有声书：`fushi/lib/src/ops/ctl_audiobook_routes.dart:256`、`:325`、`:442`、`:456`；
+  - 书签 / 收藏句 / 合集：`ctl_library_shelf.dart:116`、`:287`；改名 / 封面 / 归档：`ctl_library_manage_routes.dart:384`、`:548`、`:773`；
+  - 朗读：`ctl_tts_studio_routes.dart:70`、`ctl_tts_package_routes.dart:209`；漫画 OCR：`ctl_manga_ocr_routes.dart:114`；书的元数据与刮削：`ctl_book_metadata_routes.dart:495`、`ctl_library_scrape_routes.dart:145`；
+  - 视频：`ctl_disc_routes.dart:198`、`ctl_video_subtitle_fetch_routes.dart:113`，以及整理、播放队列、补字幕；作品组合设置：`ctl_profile_combo_routes.dart:34`；点名备份：`ctl_data_routes.dart` 的 `books` / `videos`；内容语言：`settings_flow_ops_content_language.dart`。
+  - 另一种漏法：查了锁但回答与「不存在」不同（409 对 404、同名合集冲突报出上锁合集的 id、占着某一集的上锁视频报出 uid），等于告诉对方「有这部，只是锁着」。
+- **[x] ① 已修复** — 新增唯一入口 `fushi/lib/src/ops/ctl_library_lookup.dart`（`CtlLibraryLookup`）：按键取书 / 字幕书 / 视频 / 合集，上锁与不存在回同一句 404；正文书与配对字幕书任一上锁都算，合集上锁带到成员。上面各处都改走它，作品图谱、合集成员、文件清单等同时过滤掉上锁的条目。音乐当时另有一套不继承前台解锁会话的口径，后按拍板并进同一份（见备注）。
+- **[x] ② 已加自动化测试** —
+  - `fushi/test/ops/ctl_media_lock_ops_test.dart`：从操作目录认出每个收作品键的操作，逐操作、逐作品种类断言「上锁的回答 = 不存在的回答」「解锁后不同」；没有样例也没有豁免理由的新操作直接红。另测清单过滤、书签 / 收藏句按 id 删、同名合集、撤销。
+  - `fushi/test/ops/ctl_library_lookup_guard_test.dart`：`lib/src/ops` 里直接调按键读口、或用不判锁的口径，只许在写明理由与处数的允许表里。
+  - 合入 develop 后补上期间新增的操作：漫画识别文字、字幕稿（按条目 / 稿 id / 任务）、选角台的系列各卷、合集生成字幕、否决关联、只按书名对上的远端书；各操作测试里有对应用例。
+  - 实测把 `video.subtitle.fetch` 改回直接读库，两道守卫都红。
+- **备注**：
+  - 本来就不该查锁的（理由也写在守卫的允许表里）：撤销还原（改名、封面、合集写入与排序、归档、刮削资料、导入）——改完再上锁也要能撤回；导入完成后回报自己刚写进去的键；对端书库清单标「本机已有」（清单另按锁过滤）。
+  - 当时口径不清、上拍板台的两件，2026-12-31 拍板后已做：
+    - `design-ctl-lock-session` 选「解锁后音乐也能看」：音乐域删掉自己那套判据，来源、曲目、专辑、队列、插件、库地图都问同一个 `MediaVisibility`。
+    - `design-ctl-lock-tasks` 选「任务照列、照样能取消，只隐去是哪部」：`fushi/lib/src/ops/ctl_locked_works.dart`（`CtlLockedWorks`）按白名单只留状态字段，标题换成「已上锁的作品」，键换成进程内代号（没有任务号的漫画 OCR 用它取消）。转录、附着、OCR、章节 / 剧集 / 整本下载、下载中心、导入导出包、整理与库管家记录、刮削、补字幕、待交给外部 AI 的题目、正在播放 / 阅读 / 光盘 / 游戏会话都走它。守卫：`ctl_media_lock_ops_test.dart` 把目录里每个不点名就能读的操作都跑一遍，带出上锁作品就红，新操作没播种也没登记理由同样红。
+    - 安全复查补的三处：游戏会话按「缓冲里的台词 / 事件是哪个游戏产生的」判锁（`GalHookCaptureOrigin`，停止、换游戏之后仍认得出），附着 / 开 OCR / 启动与状态共用一个回答函数；长任务读数的说明文字只从遮过的数据里取（`CtlLockedWorks.taskStatus`，守卫在 `ctl_locked_works_test.dart`）；通用任务清单 `/api/admin/tasks` 也遮。
+  - 不点名的整库备份照旧包含上锁作品，与设置页导出一致，锁标记随备份走。

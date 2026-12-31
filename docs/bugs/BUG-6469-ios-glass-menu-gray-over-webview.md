@@ -8,5 +8,5 @@
   画在正文之上的 Flutter 内容（顶栏标题）也会透出一层清晰的字影：叠层底是透明的，模糊结果半透明，`srcOver` 盖不住原字。补丁把 `adaptive_glass.dart` 里压在平台视图上的那次模糊改成 `BlendMode.src`，直接换掉裁剪范围内的像素。
   标准 / 高级档的对话框（不必在阅读器里）还有同样的叠字：`fushiDialogGlassSettings` 用的是控件的薄玻璃，几乎不模糊，底下的标题和按钮文字和对话框正文叠成一团。改为与精简档同一个强模糊半径（`kFushiThickMaterialBlur`），边缘折射保留。
   菜单右上圆角外还露出一条灰边：「⋯」是一枚独立圆胶囊，菜单打开时只有图标交给形变（`FushiMenuTriggerHost`），圆底留在菜单底下。悬浮面（`FushiAppleFloatingSurface`、`FushiFloatingToolbar` 的实色胶囊、`VideoGlassSurface`、`VideoGlassCircleButton`、`MangaChromeSurface`）改为自带宿主，胶囊里只有这一枚按钮时整枚胶囊一起变形成菜单。
-- **[x] ② 已加自动化测试** — `fushi/test/widgets/glass/fushi_platform_view_on_screen_test.dart`、`fushi/test/widgets/glass/fushi_thick_material_test.dart`（三档对话框的模糊半径）、`fushi/test/widgets/glass/fushi_capsule_menu_morph_test.dart`（整枚胶囊交给菜单）；真机像素看 `fushi/integration_test/ios_reader_blank_tap_itest.dart`（在正文上按三个画质档各开一次菜单，编排脚本留整屏截图）。
+- **[x] ② 已加自动化测试** — `fushi/test/widgets/glass/fushi_platform_view_on_screen_test.dart`、`fushi/test/widgets/glass/fushi_thick_material_test.dart`（三档对话框的模糊半径）、`fushi/test/widgets/glass/fushi_capsule_menu_clear_test.dart`（菜单让开整枚胶囊）；真机像素看 `fushi/integration_test/ios_reader_blank_tap_itest.dart`（在正文上按三个画质档各开一次菜单，编排脚本留整屏截图）。
 - **备注**：着色器输出只能在 iOS 引擎上看，widget 测试覆盖不到，靠上面的截图。

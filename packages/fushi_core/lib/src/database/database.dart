@@ -70,16 +70,8 @@ import 'migrations/v189/runner.dart';
 import 'migrations/v190/runner.dart';
 import 'migrations/v191/runner.dart';
 import 'migrations/v192/runner.dart';
+import 'migrations/v193/runner.dart';
 import 'stat_calendar.dart';
-import 'media_source_util.dart'
-    show
-        decodeSourceConfig,
-        encodeSourceConfig,
-        kRemoteMangaIndexMetadata,
-        kSourceConfigMusicLockedKey,
-        musicAlbumNameKey,
-        musicTrackDirPrefix,
-        musicTrackPathKey;
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
@@ -102,6 +94,9 @@ import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
 import 'music_plugin_lock.dart';
+import 'media_source_util.dart';
+import 'source_content_fingerprint.dart';
+import 'source_entry_rel.dart';
 import 'source_library_kind.dart';
 import 'state_sync.dart';
 import 'sync_stamp.dart';
@@ -119,6 +114,7 @@ part 'database_infra.part.dart';
 part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
 part 'database_row_journal.part.dart';
+part 'database_row_undo.part.dart';
 part 'database_video_metadata_batch.part.dart';
 part 'database_table_revisions.part.dart';
 part 'database_video_scrape_journal.part.dart';
@@ -147,6 +143,7 @@ part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
 part 'database_progress_only.part.dart';
+part 'database_source_dismissals.part.dart';
 part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
@@ -1371,6 +1368,7 @@ void _requireOneVideoMetadataOwner({
     MangaDownloadJobs,
     AnidbFileIdentities,
     VideoEpisodeBindingOverrides,
+    VideoDirectorySeasons,
     VideoCollectionSectionOverrides,
     PendingMineQueue,
     VideoSubtitleGlossaries,
@@ -1474,6 +1472,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbWebBrowser,
         _FushiDbMusic,
         _FushiDbMusicLibraryJournal,
+        _FushiDbRowUndo,
         _FushiDbMusicIdentity,
         _FushiDbMusicScrape,
         _FushiDbThemeSongSpans,
@@ -4426,6 +4425,11 @@ base class FushiDatabase extends _$FushiDatabase
           migrator: m,
           columnExists: _columnExists,
         );
+      }
+      if (due(193)) {
+        // v193：按目录指定季号的表 `video_directory_seasons`。见 migrations/v193/runner.dart；
+        // 可重跑。
+        await runV193Upgrade(db: this, migrator: m, tableExists: _tableExists);
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

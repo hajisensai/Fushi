@@ -25,9 +25,11 @@ import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_stall_recovery.dart';
 import '../test_flow/dist_snapshot.dart';
+import '../test_flow/heavy_aside.dart' show planTestAside;
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
+import '../test_flow/heavy_project_ops.dart' show kHeavyProjectTestOps;
 import '../test_flow/heavy_job.dart'
     show
         HeavyWaitTimeout,
@@ -48,15 +50,19 @@ import '../test_flow/hosted_queue.dart'
         kGreenUnitReason,
         kMovedUnitFile,
         kMovedUnitReason;
+import '../test_flow/suite_reads.dart';
+import '../test_flow/suite_results.dart';
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
+import 'sched_session_queue.dart';
 import 'sched_local_checkouts.dart';
 import 'sched_local_runner.dart';
 import 'sched_policy.dart' show kSchedColdPrepareMs;
 import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
+import 'sched_stats.dart' show schedBatchTested;
 import 'sched_suites.dart';
 import 'sched_work.dart';
 import 'sched_worker_config.dart'
@@ -135,6 +141,7 @@ class SchedTestJobSpec {
     this.memScope,
     this.worktreeOnly = false,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   /// The checkout root (forward slashes).
@@ -198,6 +205,9 @@ class SchedTestJobSpec {
   /// Its class (SchedJobRequest.priority).
   final SchedPriority priority;
 
+  /// Why it goes before all others (SchedJobRequest.urgent).
+  final String? urgent;
+
   /// The shape its batches' memory is classed by (heavy_budget.dart
   /// testMemScope; heavy.dart knows the import closure); null: a whole
   /// directory run of [concurrency] processes.
@@ -225,6 +235,7 @@ class SchedSingleJobSpec {
     this.weightMs = 60000,
     this.outputDir,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   /// [SchedJobKind.analyze], [SchedJobKind.build], [SchedJobKind.native] or
@@ -258,6 +269,9 @@ class SchedSingleJobSpec {
 
   /// Its class (SchedJobRequest.priority).
   final SchedPriority priority;
+
+  /// Why it goes before all others (SchedJobRequest.urgent).
+  final String? urgent;
 }
 
 /// What remote batches of a job run: the snapshot, the Flutter version it
@@ -484,6 +498,17 @@ class SchedTestPlan {
 
   /// Suite path -> weight (also the set of known suites for timings).
   final Map<String, int> weights;
+
+  /// This plan without the suites [paths].
+  SchedTestPlan without(Set<String> paths) => SchedTestPlan(
+    units: <DistUnit>[
+      for (final DistUnit u in units)
+        if (!paths.contains(u.path)) u,
+    ],
+    weights: weights,
+    excluded: excluded,
+    spawning: spawning,
+  );
 }
 
 /// Plans [spec]'s placements (dist_test's planning: discovery, measured
@@ -837,7 +862,9 @@ const SchedFailed kSchedJobStreamClosed = SchedFailed(
 /// [copies] has the checkouts for the ones that find the worktree taken
 /// (default, without a [local]: [_localCopies]);
 /// [source] makes the snapshot remote batches run (default
-/// [schedJobSource]).
+/// [schedJobSource]). [memory]: the suites it has a green of that holds for
+/// this tree are not run and counted as passed (the verdict says how many),
+/// and it is given what passes here.
 Future<int> runSchedTestJob(
   SchedClient client,
   SchedTestJobSpec spec, {
@@ -848,6 +875,7 @@ Future<int> runSchedTestJob(
   SchedSourceMaker source = schedJobSource,
   Map<String, DistPlatform> platforms = const <String, DistPlatform>{},
   File? faults,
+  SuiteMemory? memory,
 }) async {
   final String runId = schedRunId();
   final Directory dir = Directory(
@@ -859,12 +887,33 @@ Future<int> runSchedTestJob(
     err ?? stderr.writeln,
   );
   try {
-    final SchedTestPlan plan;
+    SchedTestPlan plan;
     try {
-      plan = planSchedTest(spec);
+      plan = await planTestAside(spec);
     } on SchedPlanError catch (e) {
       log.err(e.message);
       return kSchedUsageExit;
+    }
+    final Map<String, SuiteGreen> remembered =
+        memory?.lookUp(plan.units) ?? const <String, SuiteGreen>{};
+    if (remembered.isNotEmpty) {
+      log.say(
+        '${remembered.length} of ${plan.units.length} suite(s) not run again: '
+        'none of their inputs changed since they passed '
+        '(fushi/tool/test_flow/suite_results.dart; --no-cache runs them all)',
+      );
+      File('${dir.path}/from-cache.txt').writeAsStringSync(
+        <String>[
+          for (final MapEntry<String, SuiteGreen> e in remembered.entries)
+            '${e.key}\t${e.value.tests}\t${e.value.at.toIso8601String()}\t'
+                '${e.value.node}\n',
+        ].join(),
+      );
+      if (remembered.length == plan.units.length) {
+        log.say(rememberedVerdict(remembered));
+        return kHeavyOkExit;
+      }
+      plan = plan.without(remembered.keys.toSet());
     }
     _printPlan(log, plan.units);
     if (plan.excluded.isNotEmpty) {
@@ -884,6 +933,11 @@ Future<int> runSchedTestJob(
         'may run it and this one is left out (no snapshot / not offloadable)',
       );
       return kSchedUnplaceableExit;
+    }
+    if (memory != null && src != null && src.snapshot.tree != memory.tree) {
+      // Edited since the run began, or a file the snapshot holds at HEAD:
+      // what the other machines run is not what the keys are of.
+      memory.drop('the snapshot is of another tree');
     }
     final SchedTestWork work = SchedTestWork(
       package: spec.package,
@@ -945,10 +999,30 @@ Future<int> runSchedTestJob(
       log: log,
       platforms: platforms,
       faults: faults,
+      memory: memory,
+      remembered: <String, int>{
+        for (final MapEntry<String, SuiteGreen> e in remembered.entries)
+          e.key: e.value.tests,
+      },
     ).run();
   } finally {
     log.close();
   }
+}
+
+/// The verdict of a run every suite of which has a green that holds.
+String rememberedVerdict(Map<String, SuiteGreen> greens) {
+  final DistRunVerdict v = DistRunVerdict(
+    results: const <DistBatchResult>[],
+    requested: greens.keys.toList(),
+    remembered: <String, int>{
+      for (final MapEntry<String, SuiteGreen> e in greens.entries)
+        e.key: e.value.tests,
+    },
+  );
+  return 'DIST TEST VERDICT: PASSED - ${v.suitesRan} of ${v.requested.length} '
+      'suites, ${v.testsCompleted} tests ran on 0 worker(s) in 0s'
+      '${v.rememberedNote}';
 }
 
 /// The checkouts of [repoRoot]'s repository on this machine for local batches
@@ -1078,7 +1152,7 @@ class _Unit {
     id: id,
     path: unit.path,
     weightMs: unit.weightMs,
-    platforms: unit.platform == null ? null : <DistPlatform>{unit.platform!},
+    platforms: unit.platforms,
     capabilities: unit.capabilities,
     memHeavy: unit.memHeavy,
     guessed: unit.guessed,
@@ -1120,6 +1194,8 @@ class _TestJob {
     required this.log,
     required this.platforms,
     required this.faults,
+    this.memory,
+    this.remembered = const <String, int>{},
   }) : filtered = distTestFilterActive(spec.flutterArgs);
 
   final SchedClient client;
@@ -1139,6 +1215,13 @@ class _TestJob {
 
   /// The ledger of reds that were a machine's own; null: none is kept.
   final File? faults;
+
+  /// Who is told which suites passed; null: nobody.
+  final SuiteMemory? memory;
+
+  /// The suites not in [plan] because [memory] has a green of them, and their
+  /// tests.
+  final Map<String, int> remembered;
 
   late final SchedJobHandle _handle;
   final Map<int, _Unit> _units = <int, _Unit>{};
@@ -1199,7 +1282,8 @@ class _TestJob {
       for (final DistUnit u in plan.units) _add(u, _Purpose.first).sched,
     ];
     _wall.start();
-    _handle = client.submit(
+    _handle = submitSessionJob(
+      client,
       SchedJobRequest(
         kind: _kind,
         label: spec.label,
@@ -1221,6 +1305,7 @@ class _TestJob {
         waitMax: spec.waitMax,
         maxRun: spec.maxRun,
         priority: spec.priority,
+        urgent: spec.urgent,
       ),
     );
     final StreamSubscription<SchedJobEvent> sub = _handle.events.listen(
@@ -1287,8 +1372,7 @@ class _TestJob {
 
   void _on(SchedJobEvent e) {
     if (_over) {
-      // A local task the daemon still hands out after the end gets none.
-      if (e is SchedRunLocal) _handle.localDone(e.task);
+      // A local task handed out after the end is not begun, and so goes back.
       return;
     }
     switch (e) {
@@ -1299,6 +1383,7 @@ class _TestJob {
       case SchedRunLocal():
         // Registered now, before anything is awaited: a stop that comes
         // while it prepares or waits for the worktree lock reaches it.
+        if (!_handle.localBegan(e.task)) return;
         final SchedLocalTask task = SchedLocalTask(e.task);
         _localTasks[e.task] = task;
         late final Future<void> flow;
@@ -1385,6 +1470,27 @@ class _TestJob {
       platform: _platformOf(e.node),
     );
     _owe(t.units);
+  }
+
+  /// The suites batch [r] shows to have passed; a red whose suite is not known
+  /// is everyone's.
+  static List<String> _passedIn(DistBatchResult r) {
+    if (r.infraError != null) return const <String>[];
+    final Set<String> red = failedSuitesOf(r).toSet();
+    final Set<String> files = r.files.toSet();
+    if (r.failure != null &&
+        (red.isEmpty ||
+            r.summary.errors.any(
+              (FlutterTestErrorEvent e) =>
+                  matchKnownSuite(e.suitePath, files) == null,
+            ))) {
+      return const <String>[];
+    }
+    final Set<String> missing = r.missingSuites.toSet();
+    return <String>[
+      for (final String f in r.files)
+        if (!red.contains(f) && !missing.contains(f)) f,
+    ];
   }
 
   /// Batch [r] is no result (it broke off, or is a second copy), but a test
@@ -1619,7 +1725,9 @@ class _TestJob {
     _handle.localDone(
       g.task,
       exitCode: run.cancelled ? null : run.exitCode,
-      ran: ran.elapsed,
+      ran: _kind == SchedJobKind.test
+          ? schedBatchTested(ran.elapsed, run.lines)
+          : ran.elapsed,
       peakMb: run.peakMb,
       infra: run.cancelled ? null : run.infraError,
     );
@@ -1740,6 +1848,9 @@ class _TestJob {
     String? infraError,
     int? peakMb,
   }) {
+    final ({List<String> lines, List<SuiteReads> reads}) split =
+        splitSuiteReads(lines);
+    lines = split.lines;
     final List<String> files = <String>[for (final int id in ids) _path(id)];
     final bool rerun = _isRerun(ids);
     final DistBatchResult r = DistBatchResult(
@@ -1760,6 +1871,10 @@ class _TestJob {
     final bool live = ids.any(_pending.contains);
     if (!live || r.infraError != null) _speaksAgainst(ids, r);
     final String? failure = r.failure;
+    final List<String> passed = _passedIn(r);
+    for (final String path in failedSuitesOf(r)) {
+      memory?.red(path);
+    }
     log.batch(
       batch: batch,
       task: task,
@@ -1790,21 +1905,12 @@ class _TestJob {
         _owe(ids);
       } else {
         if (!ids.any(_isFirst)) _credit(ids);
-        // Only what this batch shows to have passed; a red whose suite is not
-        // known is everyone's.
-        final Set<String> red = failedSuitesOf(r).toSet();
-        if (failure == null ||
-            (red.isNotEmpty &&
-                r.summary.errors.every(
-                  (FlutterTestErrorEvent e) =>
-                      matchKnownSuite(e.suitePath, files.toSet()) != null,
-                ))) {
+        if (passed.isNotEmpty) {
           _settle(batch, task, node, <int>[
             for (final int id in ids)
-              if (!red.contains(_path(id)) &&
-                  !r.missingSuites.contains(_path(id)))
-                id,
+              if (passed.contains(_path(id))) id,
           ]);
+          memory?.passedIn(r, passed, split.reads);
         }
       }
     }
@@ -2278,9 +2384,12 @@ class _TestJob {
                 (DistNoWorker n) => n.leftToCi && n.unit == u.unit,
               ))
             u.unit.path,
+        ...remembered.keys,
       ],
       noWorker: _noWorker,
+      remembered: remembered,
     );
+    memory?.complete = true;
     _writeTimings(out, _results, plan.weights.keys.toSet());
     if (spec.coverage) {
       _writeCoverage(
@@ -2347,10 +2456,12 @@ class _TestJob {
                 '${verdict.testsCompleted} tests ran on '
                 '${<String>{for (final DistBatchResult r in _results) r.worker, for (final RecoveredSuites p in _recovered) p.worker}.length} '
                 'worker(s) in ${_wall.elapsed.inSeconds}s'
+                '${verdict.rememberedNote}'
                 '${verdict.leftToCi.isEmpty ? '' : '; ${verdict.leftToCi.length} suite(s) not run here, no worker can run them (left to CI): '
                           '${verdict.leftToCi.take(5).map((DistNoWorker n) => '${n.unit.path} needs ${n.unit.label}').join(', ')}'}'
           : 'DIST TEST VERDICT: FAILED - $failure '
-                '(tests completed: ${verdict.testsCompleted})'
+                '(tests completed: ${verdict.testsCompleted}'
+                '${verdict.rememberedNote})'
                 '${machineOnly ? '; every red is its machine\'s own, see "Red suites re-run on another machine"' : ''}',
     );
     _end.complete(code);
@@ -2510,7 +2621,9 @@ Future<int> runSchedSingleJob(
         first.node != kSchedLocalNode &&
         !first.ended) {
       final bool none =
-          first.code == 0 && work.runsTests && (first.tests ?? 0) == 0;
+          first.code == 0 &&
+          (work.runsTests || work.verb.endsWith('-analyze')) &&
+          (first.tests ?? 0) <= 0;
       if (first.code == 0 && !none) {
         log.say(
           'green on Linux (${first.node}): nothing about code for Windows only, '
@@ -2520,7 +2633,7 @@ Future<int> runSchedSingleJob(
       }
       if (!spec.localAllowed) return first.code == 0 ? 1 : first.code;
       log.say(
-        '${none ? 'no test ran' : 'red'} on ${first.node} (Linux); running it '
+        '${none ? (work.runsTests ? 'no test ran' : 'no analyzer summary') : 'red'} on ${first.node} (Linux); running it '
         'here once more, and this machine\'s result counts',
       );
       return (await _singleRound(
@@ -2572,10 +2685,57 @@ int cargoTestsRan(String line) {
   return m == null ? 0 : int.parse(m[1]!) + int.parse(m[2]!);
 }
 
+/// Evidence belongs to one operation and one attempt. An unrelated Cargo
+/// summary or a successful process with no tests is not a Dart/Node verdict.
+int guestEvidence(String verb, String line) {
+  if (kHeavyProjectTestOps.contains(verb)) {
+    final RegExpMatch? m = RegExp(
+      r'^::fushi-guest tests:: ([a-z]+-test) ([1-9][0-9]{0,8})$',
+    ).firstMatch(line.trimRight());
+    return m != null && m[1] == verb ? int.parse(m[2]!) : 0;
+  }
+  final String text = line
+      .replaceAll(RegExp(r'\x1b\[[0-9;]*[a-zA-Z]'), '')
+      .trim();
+  switch (verb) {
+    case 'dart-test' || 'flutter-test':
+      final RegExpMatch? m = RegExp(
+        r'(?:^|\s)\+(\d+)(?: ~\d+)?: All tests passed!$',
+      ).firstMatch(text);
+      return m == null ? 0 : int.parse(m[1]!);
+    case 'dart-analyze':
+      return text == 'No issues found!' ? 1 : 0;
+    case 'flutter-analyze':
+      return RegExp(
+            r'^No issues found!(?:\s+\(ran in [\d.]+s\))?$',
+          ).hasMatch(text)
+          ? 1
+          : 0;
+    case 'python-unittest':
+      // unittest includes skipped cases in "Ran N tests" and prints their
+      // number separately. An entirely skipped suite has no evidence.
+      final RegExpMatch? ran = RegExp(
+        r'^Ran (\d+) tests? in [\d.]+s$',
+      ).firstMatch(text);
+      if (ran != null) return int.tryParse(ran[1]!) ?? 0;
+      final RegExpMatch? skipped = RegExp(
+        r'^OK \(skipped=(\d+)(?:, .*)?\)$',
+      ).firstMatch(text);
+      return skipped == null ? 0 : -(int.tryParse(skipped[1]!) ?? 0);
+    case 'npm-verify' || 'npm-test' || 'node-test':
+      final RegExpMatch? m = RegExp(
+        r'^(?:#|ℹ)\s+pass\s+(\d+)$',
+      ).firstMatch(text);
+      return m == null ? 0 : int.parse(m[1]!);
+    default:
+      return cargoTestsRan(text);
+  }
+}
+
 class _SingleOutcome {
   const _SingleOutcome(this.code, {this.node, this.ended = false, this.tests});
 
-  /// How many tests cargo said it ran, on another machine.
+  /// Number of tests or analyzer summaries seen on the remote attempt.
   final int? tests;
   final int code;
 
@@ -2602,7 +2762,8 @@ Future<_SingleOutcome> _singleRound(
   final SchedWork work =
       spec.work ??
       const SchedAnalyzeWork(options: <String>[], paths: <String>[]);
-  final SchedJobHandle handle = client.submit(
+  final SchedJobHandle handle = submitSessionJob(
+    client,
     SchedJobRequest(
       kind: spec.kind,
       label: spec.label,
@@ -2639,12 +2800,13 @@ Future<_SingleOutcome> _singleRound(
       waitMax: spec.waitMax,
       maxRun: spec.maxRun,
       priority: spec.priority,
+      urgent: spec.urgent,
     ),
   );
   final Completer<_SingleOutcome> done = Completer<_SingleOutcome>();
   final String what = tag.toLowerCase();
   String? lastQueued;
-  int tests = 0;
+  final Map<String, int> evidence = <String, int>{};
   final Map<String, ({String node, DateTime start, File file})> remote =
       <String, ({String node, DateTime start, File file})>{};
   // The local task from its grant until it is done (sched_local_task.dart).
@@ -2736,10 +2898,8 @@ Future<_SingleOutcome> _singleRound(
 
   final StreamSubscription<SchedJobEvent> sub = handle.events.listen(
     (SchedJobEvent e) {
-      if (done.isCompleted) {
-        if (e is SchedRunLocal) handle.localDone(e.task);
-        return;
-      }
+      // A local task handed out after the end is not begun: it goes back.
+      if (done.isCompleted) return;
       switch (e) {
         case SchedQueued():
           final String line = _queuedLine(e);
@@ -2748,6 +2908,7 @@ Future<_SingleOutcome> _singleRound(
         case SchedRunLocal():
           // Registered now: a stop that comes while it prepares or waits
           // for the worktree lock reaches it.
+          if (!handle.localBegan(e.task)) return;
           final SchedLocalTask task = SchedLocalTask(e.task);
           localTask = task;
           localFlow = runLocal(e, task);
@@ -2763,7 +2924,7 @@ Future<_SingleOutcome> _singleRound(
             start: DateTime.now(),
             file: File('${log.dir.path}/$what.${e.node}.log'),
           );
-          tests = 0;
+          evidence[e.task] = 0;
           final String? analyze = switch (work) {
             final SchedAnalyzeWork w => w.label,
             final SchedGuestWork w => w.label,
@@ -2771,7 +2932,10 @@ Future<_SingleOutcome> _singleRound(
           };
           log.say('[${e.node}] ${build?.label ?? analyze ?? 'analyze'}');
         case SchedRemoteLine():
-          tests += cargoTestsRan(e.line);
+          if (work is SchedGuestWork && remote.containsKey(e.task)) {
+            evidence[e.task] =
+                (evidence[e.task] ?? 0) + guestEvidence(work.verb, e.line);
+          }
           remote[e.task]?.file.writeAsStringSync(
             '${e.line}\n',
             mode: FileMode.append,
@@ -2799,8 +2963,15 @@ Future<_SingleOutcome> _singleRound(
             '${build == null ? '' : ' '}ran on ${e.node} in '
             '${e.ran.inSeconds}s -> exit ${e.exitCode}',
           );
-          finish(_SingleOutcome(e.exitCode, node: e.node, tests: tests));
+          finish(
+            _SingleOutcome(
+              e.exitCode,
+              node: e.node,
+              tests: evidence.remove(e.task),
+            ),
+          );
         case SchedRemoteLost():
+          evidence.remove(e.task);
           final ({String node, DateTime start, File file})? t = remote.remove(
             e.task,
           );

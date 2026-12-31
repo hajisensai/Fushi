@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchStatement;
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-387: the popup-surface caret state machine (transfer to top popup,
@@ -55,13 +57,23 @@ void main() {
   test(
     'TODO-070: jump-to-dictionary fires once per press (not on auto-repeat)',
     () {
-      final String source = reader;
-      // Both jump actions sit in the non-repeatable arm of _isRepeatableCaretMove
-      // (returns false), so holding the key/trigger does not blow past every
-      // section.
-      final int falseArm = source.indexOf('case CaretAction.activate:');
-      final int retFalse = source.indexOf('return false;', falseArm);
-      final String falseBlock = source.substring(falseArm, retFalse);
+      final DartSource caret = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi/caret.part.dart',
+      );
+      final members = nodesOf<SwitchStatement>(
+        caret.body('_isRepeatableCaretMove'),
+      ).single.members;
+      final int start = members.indexWhere(
+        (m) => m.toSource().startsWith('case CaretAction.activate:'),
+      );
+      expect(start, isNonNegative);
+      final int end = members.indexWhere((m) => m.statements.isNotEmpty, start);
+      expect(end, greaterThan(start));
+      expect(members[end].statements.single.toSource(), 'return false;');
+      final String falseBlock = members
+          .getRange(start, end + 1)
+          .map(caret.code)
+          .join();
       expect(falseBlock, contains('case CaretAction.jumpDictNext:'));
       expect(falseBlock, contains('case CaretAction.jumpDictPrev:'));
     },

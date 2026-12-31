@@ -37,6 +37,7 @@ bool videoWebBackendSupportsControlItem(
 @visibleForTesting
 bool videoWebBackendSupportsShortcutAction(ShortcutAction action) {
   switch (action) {
+    case ShortcutAction.videoMediaInfo:
     case ShortcutAction.videoToggleShaderCompare:
     case ShortcutAction.videoPreviousFrame:
     case ShortcutAction.videoNextFrame:

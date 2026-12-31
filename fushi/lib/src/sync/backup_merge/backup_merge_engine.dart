@@ -606,7 +606,6 @@ class BackupMergeEngine extends BackupMergePreviewer {
         );
         await _mergeMiningStatistics();
         await _mergeLookupMiningCounters();
-        await _mergeFavoriteWords();
         await _mergeMinedSentences();
         await _mergeActivityEvents();
         // v92：学习事实段按 uid LWW + 按身份墓碑（与 legacy 统计家族并行、互不触碰）。
@@ -615,6 +614,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
         // 目标库对应的游戏行上（2026-09 用户推翻旧的「游戏不参与合并」决策）。
         await _mergeGalgameSessions();
       }
+      // 收藏词与收藏句同属用户收藏内容（BUG-2421），不受「统计」勾选开关控制。
+      await _mergeFavoriteWords();
       await _mergeFavoriteSentences();
       // 清单类同步种类（合集 / 标签 / 作品图谱）没有对话框开关、总是合并，与在线同步
       // 同一个内核落地：内容行、游戏映射都已就位，宿主解析得到（[_applyKernelKinds]）。
@@ -1820,6 +1821,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// FavoriteWords dedupe-UNION by {expression, reading, sourceType} (declared
   /// unique key -> the duplicate is dropped, the earlier createdAt kept).
   Future<void> _mergeFavoriteWords() async {
+    if (!await _srcTableExists('favorite_words')) return;
     final List<String> cols = await _columnsExceptId('favorite_words');
     final String colList = cols.join(', ');
     await _target.write(

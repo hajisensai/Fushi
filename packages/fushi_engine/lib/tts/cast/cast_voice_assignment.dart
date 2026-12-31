@@ -60,23 +60,37 @@ class CastVoiceAssignment {
       resolveOver(speaker, kind, null);
 
   /// 叠在 [base]（系列档案）上解析：每一级先看本表、再看 [base]，都没有才往粗一级走。
+  /// [members] 是合声里的每个人（`castJointMembers`）：合声自己没配时依次看他们的，再到默认。
   String? resolveOver(
     String speaker,
     CastLineKind kind,
-    CastVoiceAssignment? base,
-  ) {
-    if (kind == CastLineKind.narration) {
-      return narrationVoice ??
-          base?.narrationVoice ??
-          defaultVoice ??
-          base?.defaultVoice;
+    CastVoiceAssignment? base, {
+    List<String> members = const <String>[],
+  }) => locateOver(speaker, kind, base, members: members)?.voice;
+
+  /// 同 [resolveOver]，并说明这份声音是本表的还是 [base] 的（`fromBase`）。
+  ({String voice, bool fromBase})? locateOver(
+    String speaker,
+    CastLineKind kind,
+    CastVoiceAssignment? base, {
+    List<String> members = const <String>[],
+  }) {
+    // 从细到粗，每一级是（本表的，[base] 的）。
+    final List<(String?, String?)> levels = <(String?, String?)>[
+      if (kind == CastLineKind.narration)
+        (narrationVoice, base?.narrationVoice)
+      else
+        for (final String who in <String>[speaker, ...members]) ...[
+          (byCharacterKind[who]?[kind], base?.byCharacterKind[who]?[kind]),
+          (byCharacter[who], base?.byCharacter[who]),
+        ],
+      (defaultVoice, base?.defaultVoice),
+    ];
+    for (final (String? own, String? inherited) in levels) {
+      if (own != null) return (voice: own, fromBase: false);
+      if (inherited != null) return (voice: inherited, fromBase: true);
     }
-    return byCharacterKind[speaker]?[kind] ??
-        base?.byCharacterKind[speaker]?[kind] ??
-        byCharacter[speaker] ??
-        base?.byCharacter[speaker] ??
-        defaultVoice ??
-        base?.defaultVoice;
+    return null;
   }
 
   /// 本表与 [base] 合起来的重试候选（本表在前，去重）。

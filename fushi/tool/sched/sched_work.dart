@@ -3,7 +3,8 @@
 // (sched_remote.dart). Plain data with a JSON form (it crosses the
 // client <-> daemon connection).
 
-import '../test_flow/heavy_commands.dart' show HeavyGuestRepo, heavyGuestRepo;
+import '../test_flow/heavy_commands.dart'
+    show HeavyGuestRepo, heavyGuestRepo, heavyGuestRunsTests, heavyGuestDisplay;
 import '../test_flow/dist_plan.dart'
     show
         DistAnalyze,
@@ -12,9 +13,16 @@ import '../test_flow/dist_plan.dart'
         distAnalyzeScope,
         kDistAppPackage,
         kDistCargo,
+        kDistGuestToolchains,
         distTestFilterActive,
+        isDistItestPath,
+        isDistPackageDir,
+        isSafeDistAnalyzeRepoPath,
+        isSafeDistTestPath,
+        kDistAnalyzeOptions,
+        kDistAnalyzeTools,
         kDistMinBatchWall;
-import 'sched_model.dart' show SchedJobKind, SchedUnit;
+import 'sched_model.dart' show SchedJobKind, SchedNode, SchedUnit;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -132,6 +140,48 @@ class SchedTestWork extends SchedWork {
   };
 }
 
+/// Why no worker takes [units] of [work], or null: what goes on a worker's
+/// command line or stdin is checked before it is sent (sched_remote_ssh.dart),
+/// and before a request from a mailbox gets a machine at all
+/// (sched_session_queue.dart), where a refusal would count against the machine.
+String? schedWorkRefusal(SchedWork work, List<String> units) {
+  switch (work) {
+    case SchedTestWork():
+      for (final String f in units) {
+        if (!isSafeDistTestPath(f)) {
+          return 'refusing to send unsafe test path "$f"';
+        }
+      }
+      if (!isDistPackageDir(work.package)) {
+        return 'refusing to send package "${work.package}"';
+      }
+      return (work.itest || units.any(isDistItestPath)) &&
+              !units.every(isDistItestPath)
+          ? 'integration tests run alone and never through the shim'
+          : null;
+    case SchedAnalyzeWork():
+      for (final String o in work.options) {
+        if (!kDistAnalyzeOptions.contains(o)) {
+          return 'refusing to send analyze option "$o"';
+        }
+      }
+      if (!kDistAnalyzeTools.contains(work.tool) ||
+          !isDistPackageDir(work.dir)) {
+        return 'refusing to send analyze "${work.tool}" in "${work.dir}"';
+      }
+      for (final String p in work.paths) {
+        if (!isSafeDistAnalyzeRepoPath(p)) {
+          return 'refusing to send unsafe analyze path "$p"';
+        }
+      }
+      return null;
+    // These say it themselves: DistBuild is only what distBuildOf made,
+    // `request` throws.
+    case SchedBuildWork() || SchedNativeWork() || SchedGuestWork():
+      return null;
+  }
+}
+
 /// The weight a batch of [units] times its node by, or null when its time says
 /// nothing about how fast the node is next to others (dist_plan.dart
 /// DistSpeed): what a node takes per weight compares only where the weights
@@ -151,6 +201,7 @@ int? schedSpeedWeightMs(
   SchedWork? work,
   Iterable<SchedUnit> units,
 ) {
+  if (!_timesNodes(kind, work)) return null;
   int all = 0;
   int guessed = 0;
   for (final SchedUnit u in units) {
@@ -158,27 +209,53 @@ int? schedSpeedWeightMs(
     if (u.guessed) guessed += u.weightMs;
   }
   if (all <= 0) return null;
-  switch (kind) {
-    case SchedJobKind.itest:
-      return all;
-    case SchedJobKind.test:
-      if (work is! SchedTestWork ||
-          work.package != kDistAppPackage ||
-          work.coverage ||
-          work.concurrency != null ||
-          _picksTests(work.flutterArgs) ||
-          guessed * 4 > all) {
-        return null;
-      }
-      return all;
-    case SchedJobKind.analyze:
-    case SchedJobKind.build:
-    case SchedJobKind.native:
-    case SchedJobKind.guest:
-    case SchedJobKind.other:
-      return null;
-  }
+  return kind == SchedJobKind.test && guessed * 4 > all ? null : all;
 }
+
+/// More than all but one in a hundred of the app's suites take
+/// (suite_timings.json of 2026-12-30: 6547 of them, 1.4 s on average, 21.9 s
+/// at the 99th percentile).
+const int kSchedGuessMostMs = 22 * 1000;
+
+/// The most a batch of [units] should weigh, each guess of it put at
+/// [kSchedGuessMostMs] or more; [schedSpeedWeightMs] where that is known. A
+/// batch that takes longer than this says that its node is slow; one that
+/// does not says nothing. 2026-12-30: six suites, two of them new, estimated
+/// at 3 s, had run for 8 minutes on an overloaded machine, which went on
+/// counting as speed 1.0, because more than a quarter of the batch was a guess
+/// (BUG-6921). Null as [schedSpeedWeightMs] for all other reasons.
+int? schedSpeedMostWeightMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  List<SchedUnit> units,
+) {
+  if (schedSpeedWeightMs(kind, work, units) case final int ms) return ms;
+  if (!_timesNodes(kind, work) || units.isEmpty) return null;
+  return units.fold<int>(
+    0,
+    (int ms, SchedUnit u) =>
+        ms +
+        (u.guessed && u.weightMs < kSchedGuessMostMs
+            ? kSchedGuessMostMs
+            : u.weightMs),
+  );
+}
+
+/// Whether what a batch of [work] runs is what its weights were taken from.
+bool _timesNodes(SchedJobKind kind, SchedWork? work) => switch (kind) {
+  SchedJobKind.itest => true,
+  SchedJobKind.test =>
+    work is SchedTestWork &&
+        work.package == kDistAppPackage &&
+        !work.coverage &&
+        work.concurrency == null &&
+        !_picksTests(work.flutterArgs),
+  SchedJobKind.analyze ||
+  SchedJobKind.build ||
+  SchedJobKind.native ||
+  SchedJobKind.guest ||
+  SchedJobKind.other => false,
+};
 
 /// Whether [args] leave out tests by more than `--exclude-tags`.
 bool _picksTests(List<String> args) {
@@ -198,6 +275,17 @@ bool _picksTests(List<String> args) {
 /// not make the next full batch look 42x slower -- on this machine no less
 /// than on another.
 final int kSchedSpeedLeastMs = kDistMinBatchWall.inMilliseconds;
+
+/// What a test batch is at before its first test, starting its process and
+/// compiling, where that was not measured ([SchedNode.loadMs]). 2026-12-30, on
+/// a 4-core machine with other work going: 40 to 74 s in five of eight batches
+/// of one to four suites.
+const int kSchedLoadUsualMs = 60 * 1000;
+
+/// How long this machine must have had nothing to run for what it was measured
+/// at to count no more (sched_daemon.dart _restedHere): batches of a queue
+/// follow each other within seconds.
+const Duration kSchedRested = Duration(minutes: 1);
 
 /// [schedSpeedWeightMs] of a finished batch, null also for a test batch under
 /// [kSchedSpeedLeastMs].
@@ -355,10 +443,7 @@ class SchedNativeWork extends SchedWork {
   };
 }
 
-/// cargo in a checkout of another registered repository (heavy_commands.dart
-/// kHeavyGuestRepos), run on a Linux machine: only the log and the exit code
-/// come back. What of a command may go there: heavy_guest.dart
-/// heavyGuestCargo.
+/// A registered guest operation on Linux. Only the result comes back.
 class SchedGuestWork extends SchedWork {
   const SchedGuestWork({
     required this.repo,
@@ -370,15 +455,20 @@ class SchedGuestWork extends SchedWork {
   /// [HeavyGuestRepo.id].
   final String repo;
 
-  /// Where cargo works, from the root; empty: the root.
+  /// Where the guest command works, from the root; empty: the root.
   final String dir;
 
-  /// `test`, `clippy`, `check` or `build`.
+  /// One of the operations declared for this repository.
   final String verb;
   final List<String> args;
 
-  bool get runsTests =>
-      verb == 'test' && !args.contains('--no-run') && !args.contains('--list');
+  bool get runsTests => heavyGuestRunsTests(verb, args);
+
+  /// Unknown repositories must never be delegated.
+  bool knownTo(int generation) {
+    final HeavyGuestRepo? r = heavyGuestRepo(repo);
+    return r != null && generation >= r.since && r.allows(dir, verb, args);
+  }
 
   /// What its memory is measured and booked under.
   String get memScope => '$repo-$verb';
@@ -388,11 +478,9 @@ class SchedGuestWork extends SchedWork {
   List<String> request(String commit) {
     final HeavyGuestRepo? r = heavyGuestRepo(repo);
     if (r == null ||
-        !RegExp(r'^[0-9a-f]{40,64}$').hasMatch(commit) ||
-        !RegExp(r'^([A-Za-z0-9_][A-Za-z0-9_.-]*/?)*$').hasMatch(dir) ||
-        !const <String>{'test', 'clippy', 'check', 'build'}.contains(verb) ||
-        args.any((String a) => a.contains(RegExp(r'[\r\n]')))) {
-      throw FormatException('no work for another machine: $label');
+        !RegExp(r'^[0-9a-f]{40}(?:[0-9a-f]{24})?$').hasMatch(commit) ||
+        !r.allows(dir, verb, args)) {
+      throw const FormatException('invalid guest request');
     }
     return <String>[
       repo,
@@ -404,8 +492,9 @@ class SchedGuestWork extends SchedWork {
     ];
   }
 
-  String get label =>
-      'cargo $verb ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})';
+  String get label => heavyGuestRepo(repo)?.profile == null
+      ? '${heavyGuestDisplay(verb)} ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})'
+      : '${heavyGuestDisplay(verb)} ($repo)';
 
   @override
   Map<String, Object?> toJson() => <String, Object?>{
@@ -417,11 +506,33 @@ class SchedGuestWork extends SchedWork {
   };
 }
 
-/// The capabilities a node needs for [work] (dist_plan.dart).
+/// What this operation needs only to reproduce a guest command on Linux.
+/// Derive it from the work even if a submitting client omitted its unit's
+/// capabilities. The original command here uses the caller's own environment.
+Set<String> schedGuestCloudTools(SchedWork? work) {
+  if (work is! SchedGuestWork) return const <String>{};
+  final String verb = work.verb;
+  return kDistGuestToolchains[verb] ??
+      kDistGuestToolchains[verb.split('-').first] ??
+      const <String>{};
+}
+
+/// The capabilities a node needs for [work] (dist_plan.dart). Those of a guest
+/// command are its reproduction's, and bind other machines only
+/// (sched_policy.dart _unitNeedsBar).
 Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
   // Not the node of a guest's prepare scripts: only a cloud machine runs
   // those (worker_guest.sh, no verdict without it), and this machine must
   // take the run without it.
+  SchedGuestWork(:final verb)
+      when verb.startsWith('dart-') || verb.startsWith('flutter-') =>
+    const <String>{},
+  SchedGuestWork(:final verb)
+      when verb.startsWith('npm-') || verb == 'node-test' =>
+    const <String>{'node'},
+  SchedGuestWork(verb: 'python-unittest') => const <String>{'python3'},
+  SchedGuestWork() when schedGuestCloudTools(work).isNotEmpty =>
+    schedGuestCloudTools(work),
   SchedNativeWork() || SchedGuestWork() => const <String>{kDistCargo},
   _ => const <String>{},
 };

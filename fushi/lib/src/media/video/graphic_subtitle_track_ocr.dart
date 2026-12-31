@@ -294,19 +294,15 @@ List<AudioCue> graphicSubtitleAudioCues(List<GraphicSubtitleTextCue> cues) {
   ];
 }
 
-/// 生成 SRT（相邻同文合并见 [mergeGraphicSubtitleTextCues]）。
-String buildGraphicSubtitleSrt(
+/// 识别结果写成字幕文件的那些条目（相邻同文合并见 [mergeGraphicSubtitleTextCues]），落盘经
+/// `ImageSubtitleTranscript.create`。
+List<SrtBlock> graphicSubtitleSrtBlocks(
   List<GraphicSubtitleTextCue> cues, {
   int joinGapMs = 50,
-}) {
-  final List<GraphicSubtitleTextCue> merged = mergeGraphicSubtitleTextCues(
+}) => <SrtBlock>[
+  for (final GraphicSubtitleTextCue c in mergeGraphicSubtitleTextCues(
     cues,
     joinGapMs: joinGapMs,
-  );
-  return writeSrtBlocks(
-    merged.map(
-      (GraphicSubtitleTextCue c) =>
-          (startMs: c.startMs, endMs: c.endMs, text: c.text),
-    ),
-  );
-}
+  ))
+    (startMs: c.startMs, endMs: c.endMs, text: c.text),
+];

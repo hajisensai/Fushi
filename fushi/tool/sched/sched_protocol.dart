@@ -29,7 +29,7 @@ import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
     show DistHostExecutable, DistPlatform, kDistHostExecutables;
-import '../test_flow/heavy_budget.dart' show HeavyKind;
+import '../test_flow/heavy_budget.dart' show HeavyCompile, HeavyKind;
 import 'sched_model.dart';
 import 'sched_work.dart';
 
@@ -619,7 +619,130 @@ const int kSchedProtocol = 1;
 /// waits for any more takes no machine. cloud.local.json may say `desk` and
 /// `sparing`: not even the first machine comes for a little work. Message
 /// fields unchanged.
-const int kSchedGeneration = 79;
+///
+/// 80: coding sessions share one cloud policy. Released schedulers take a
+/// private checkout's compatible native and guest jobs. Non-Cargo guests
+/// use distinct verbs on the same wire. Message fields unchanged.
+///
+/// 81: optional additional Claude routines share a mailbox, a total machine
+/// cap and independent cooldowns. Subscription 403 can recover without a
+/// configuration change. Message fields unchanged.
+///
+/// 82: project-scoped, opt-in guest work. Recheck local permission before
+/// dispatch and immediately before upload. Older shared schedulers never
+/// receive these jobs. Message fields unchanged.
+///
+/// 83: discover portable Go, .NET, CMake and Gradle project tasks and
+/// require the corresponding live cloud tools. Existing job shape.
+/// The mailbox optionally requests pinned tools for a fresh worker nonce.
+///
+/// 84: the native libraries that Claude's machines compile are copied to the
+/// mailbox of its reserve, Codex's (BUG-6902), by this daemon alone.
+/// How long a machine takes to come is measured for each provider (BUG-6874).
+/// Message fields unchanged.
+///
+/// 85: a suite that only Windows skips goes to a Linux machine as well as to
+/// a Mac (BUG-6901). Message fields unchanged: a unit always named a set of
+/// platforms.
+///
+/// 86: a shim worker whose owner set `OWN_PLATFORM_ONLY=1` (hello
+/// `own_platform_only`) takes only units pinned to its platform
+/// (sched_model.dart SchedNode.ownPlatformOnly, BUG-6915). Message fields
+/// unchanged.
+///
+/// 87: a cloud machine is asked for by the time it saves the machines that are
+/// there, not by how long it works itself, and a batch with new suites shows an
+/// overloaded machine too; how long a job waits and what is asked for go by one
+/// prediction, with the machines on their way in it, and jobs that give up when
+/// they wait too long are counted for as many machines as can be asked for, not
+/// for the next one alone; compiling is no part of a machine's speed, and
+/// `localDone` of a test batch says in `ranMs` what its tests took alone
+/// (BUG-6921). Message fields unchanged.
+/// 88: a trial batch is let go once the scheduler that sent it is gone
+/// (BUG-6929); what a snapshot for a cloud machine needs is asked of the
+/// mailbox repository, each step with its own time (BUG-6923).
+///
+/// 89: jobs of coding sessions, taken from their mailbox
+/// (sched_session_queue.dart).
+///
+/// 90: a `lease`, a `submit` or a session's job may say why it is `urgent`: it
+/// goes before every other job for up to half of each machine's time
+/// (sched_urgent.dart). A daemon that does not know the field takes it for an
+/// ordinary one, over the delegate wire too ([kSchedDelegateOptional]).
+///
+/// 92 (91 was taken by an unpublished branch): a machine made for a session does its share of the tests, a slot whose
+/// job is over gets ready all the same, idle cloud machines are kept as long as
+/// lulls have been of late (BUG-6949). Message fields unchanged.
+///
+/// 93: only released code starts or replaces the machine's shared daemon, and
+/// says so (sched_launch.dart SchedScope.leads, [kSchedRetireReleased],
+/// BUG-6971). A small job is told by its weights at the speed measured, which
+/// tasks.jsonl keeps (BUG-6969). Message fields unchanged.
+///
+/// 94: a batch's event stream ends with a `fushiReads` line, what each of its
+/// suites looked at (BUG-6950, test_flow/suite_reads.dart). It is a line like
+/// any other to the daemon. The probes `cc` and `nm`. Message fields
+/// unchanged.
+///
+/// 96: compiling takes threads of this machine, one number for all of it
+/// (sched_compile.dart, BUG-6993): native work waits for one instead of starting
+/// whatever runs, and books its memory next to other compiles. A `lease` says
+/// how it compiles (`compile`), with how many cargos at once (`threads`), and
+/// whose step it is (`parent`); a grant's environment names the scheduler
+/// ([kSchedCompileEnv], [kSchedCompileStateEnv]), which serves such a step
+/// while it retires, too. A native lease without `compile` is an older
+/// client's: nothing says that it will not wait inside for another compile, so
+/// it does not wait for a thread and nothing waits for it to end
+/// (heavy_budget.dart heavyCompileUnsaid). Older daemons on the machine start
+/// native work as they did: what it books is seen, its threads are not.
+///
+/// 97: a coding session's own pool may ask for its first machine for any work
+/// (sched_remote_cloud.dart _cloudMode, BUG-6992): `sparing` is what its config
+/// says, no longer always on. Message fields unchanged.
+///
+/// 98: a guest command's own machine is not held to what its reproduction
+/// elsewhere needs (sched_policy.dart _unitNeedsBar). A copy of the native
+/// libraries to another mailbox never puts back older ones
+/// (CloudBox.copyFrom), and an outage of the cloud keeps one reason for as
+/// long as it lasts (SchedCloudMissed). More names of credential files stay
+/// out of a guest's snapshot. Message fields unchanged.
+///
+/// 99: `cancel` says in `begun` which local tasks go on until their localDone:
+/// a slot handed out that nobody took on is free again at once, and after
+/// [kSchedGrantTaken] also when its client says nothing
+/// (SchedJobHandle.localBegan). An older client's local tasks all go on, as
+/// they did.
+///
+/// 100: the released scheduler keeps `health.json`, what it finds wrong with
+/// itself (sched_health.dart), and on a session's machine has it sent. Message
+/// fields unchanged.
+///
+/// 101: this machine's room is what is left of it now, by its control groups
+/// too, and what others hold is booked (BUG-7006); a run whose frontend_server was
+/// ended comes back without a verdict at once. No field changed.
+///
+/// 102: a cloud machine is asked for by how long the work has waited, and a
+/// session's first one for any (BUG-7008). No field changed.
+///
+/// 103: a batch that never began its tests says nothing of the machines it did
+/// not begin on, and what keeps a unit off a node is said as it was (BUG-7012).
+/// Snapshots for cloud machines leave one at a time, each once, on top of one
+/// the mailbox has; what does not get out counts against no machine (BUG-7013).
+/// Message fields unchanged.
+const int kSchedGeneration = 103;
+
+/// Where a step of granted work asks for its compiler threads
+/// (tool/compile_slot.py), in the environment of everything granted here:
+/// `<port>:<protocol>:<generation>:<token>` of the scheduler that granted it.
+/// Not endpoint.json: a retiring scheduler has none any more.
+const String kSchedCompileEnv = 'FUSHI_COMPILE_SCHED';
+
+/// That scheduler's state directory: where one that comes after it is found
+/// (endpoint.json), and what those without any take turns by.
+const String kSchedCompileStateEnv = 'FUSHI_COMPILE_STATE';
+
+/// The hello purpose of such a step.
+const String kSchedCompilePurpose = 'compile';
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;
@@ -640,6 +763,15 @@ const int kSchedLocalCopiesGeneration = 75;
 /// 2: `submit` carries `priority` (generation 44); a shared daemon of
 /// delegate 1 would queue a delegated gate job as normal.
 const int kSchedDelegateProtocol = 2;
+
+/// The hello purpose that asks a daemon to retire.
+const String kSchedRetire = 'retire';
+
+/// The same from released code (sched_launch.dart SchedScope.leads): what a
+/// released daemon goes by before it makes room for a newer generation. Only
+/// said to one that says it is released itself (SchedEndpoint.released): any
+/// older one knows [kSchedRetire] alone.
+const String kSchedRetireReleased = 'retire +released';
 
 /// The hello purpose of a delegating client ([kSchedDelegateProtocol]). The
 /// cloud machines its jobs may go to are named behind it like any other
@@ -679,6 +811,16 @@ const Set<String> kSchedDelegateMessages = <String>{
   'retiring',
 };
 
+/// Fields of the delegate wire that a daemon of the same
+/// [kSchedDelegateProtocol] may not know: it drops them, and the job is right
+/// without. A request that says why it is urgent is an ordinary one there,
+/// where another protocol number would keep every private checkout's jobs on
+/// this machine until all of them and the shared daemon agree again.
+const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
+  'submit': <String>{'urgent'},
+  'cancel': <String>{'begun'},
+};
+
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
 /// stops understanding what older clients send, and delete their form
@@ -689,6 +831,10 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// 12: the analyze job with `tool` / `dir` (generation 12); a
 /// generation-11 client sent paths relative to fushi/ without them.
 const int kSchedOldestClientGeneration = 12;
+
+/// How long a local grant may lie untaken (SchedGrantHold): its client reads
+/// what it is sent at once, so past this nobody ever will.
+const Duration kSchedGrantTaken = Duration(minutes: 1);
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
@@ -722,6 +868,10 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'runKey',
     'waitMaxMs',
     'via',
+    'urgent',
+    'compile',
+    'threads',
+    'parent',
   ],
   'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
   'submit': <String>[
@@ -746,10 +896,11 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'waitMaxMs',
     'maxRunMs',
     'priority',
+    'urgent',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
-  'cancel': <String>['id'],
+  'cancel': <String>['id', 'begun'],
   'status': <String>['id'],
   'placeable': <String>[
     'id',
@@ -887,6 +1038,10 @@ Map<String, Object?> schedLeaseMessage({
   required String? runKey,
   required Duration? waitMax,
   required String? via,
+  String? urgent,
+  HeavyCompile? compile,
+  int? threads,
+  String? parent,
 }) => schedMessage('lease', <String, Object?>{
   'id': id,
   'kind': kind.name,
@@ -901,6 +1056,10 @@ Map<String, Object?> schedLeaseMessage({
   'runKey': runKey,
   'waitMaxMs': waitMax?.inMilliseconds,
   'via': via,
+  'urgent': urgent,
+  'compile': compile?.name,
+  'threads': threads,
+  'parent': parent,
 });
 
 /// A decoded `lease` message.
@@ -919,6 +1078,10 @@ class SchedLeaseWire {
     required this.runKey,
     required this.waitMax,
     required this.via,
+    this.urgent,
+    this.compile,
+    this.threads = 1,
+    this.parent,
   });
 
   final String id;
@@ -940,6 +1103,21 @@ class SchedLeaseWire {
   final Duration? waitMax;
   final String? via;
 
+  /// Why it goes first (sched_urgent.dart); null: it does not.
+  final String? urgent;
+
+  /// How it compiles; null: not at all, or the client does not say
+  /// (heavy_budget.dart heavyCompileUnsaid).
+  final HeavyCompile? compile;
+
+  /// How many threads a [HeavyCompile.jobserver] one keeps while it runs: one
+  /// for each cargo it starts at the same time.
+  final int threads;
+
+  /// The grant (kHeavyLeaseEnv) it is a step of (tool/compile_slot.py): that
+  /// one waits for it meanwhile, and what it booked is this one's to use.
+  final String? parent;
+
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
   /// what the daemon compares, never the string as the client spelled it.
   SchedWorktree? get worktree =>
@@ -959,6 +1137,16 @@ class SchedLeaseWire {
     runKey: j['runKey'] as String?,
     waitMax: _ms(j['waitMaxMs']),
     via: j['via'] as String?,
+    urgent: _reason(j['urgent']),
+    compile: switch (j['compile']) {
+      final String name => HeavyCompile.values.asNameMap()[name],
+      _ => null,
+    },
+    threads: switch (j['threads']) {
+      final int n when n > 1 => n,
+      _ => 1,
+    },
+    parent: j['parent'] as String?,
   );
 }
 
@@ -987,6 +1175,7 @@ class SchedSubmitWire {
     required this.waitMax,
     required this.maxRun,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   final String id;
@@ -1013,9 +1202,13 @@ class SchedSubmitWire {
   final Duration? waitMax;
   final Duration? maxRun;
 
-  /// Its class (sched_model.dart SchedPriority); on the wire only when not
-  /// `normal`, which is also what a submit without the field is.
+  /// Its class (sched_model.dart SchedPriority.named); on the wire only when
+  /// not `normal`, which is also what a submit without the field is.
   final SchedPriority priority;
+
+  /// As [SchedLeaseWire.urgent]. Its own field and no value of [priority]: a
+  /// daemon that does not know it would refuse the request.
+  final String? urgent;
 
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
   SchedWorktree? get worktree =>
@@ -1045,6 +1238,7 @@ class SchedSubmitWire {
     'waitMaxMs': waitMax?.inMilliseconds,
     'maxRunMs': maxRun?.inMilliseconds,
     'priority': priority == SchedPriority.normal ? null : priority.name,
+    'urgent': urgent,
   });
 
   static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
@@ -1084,18 +1278,22 @@ class SchedSubmitWire {
     waitMax: _ms(j['waitMaxMs']),
     maxRun: _ms(j['maxRunMs']),
     priority: schedPriorityFromWire(j['priority']),
+    urgent: _reason(j['urgent']),
   );
 }
 
 /// A `priority` field as sent ([SchedSubmitWire.toJson]): absent is
-/// [SchedPriority.normal]; anything that names no class fails the request
-/// (FormatException) rather than running it as some other class.
-SchedPriority schedPriorityFromWire(Object? v) {
-  if (v == null) return SchedPriority.normal;
-  final SchedPriority? p = v is String ? SchedPriority.parse(v) : null;
-  if (p == null) throw FormatException('unknown priority $v');
-  return p;
-}
+/// [SchedPriority.normal], and so is a name of no class here: one a newer
+/// client knows is a matter of order, no reason to fail its request. What is
+/// no name at all fails it (FormatException).
+SchedPriority schedPriorityFromWire(Object? v) => switch (v) {
+  null => SchedPriority.normal,
+  final String name => SchedPriority.parse(name) ?? SchedPriority.normal,
+  _ => throw FormatException('unknown priority $v'),
+};
+
+/// An `urgent` field: the reason, or null for one that says nothing.
+String? _reason(Object? v) => v is String && v.trim().isNotEmpty ? v : null;
 
 /// An optional millisecond field as a duration.
 Duration? schedMs(Object? v) => _ms(v);

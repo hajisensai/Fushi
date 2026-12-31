@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show isEinkTheme, isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_status_bar_color_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:fushi/src/utils/opaque_window_content_claim.dart';
@@ -1776,16 +1777,21 @@ FushiTitleBarColors fushiTitleBarColorsOn(Color background) => (
       : Colors.black54,
 );
 
-/// 让桌面顶栏跟随本页底色（[FushiDesktopTitleBar.setPageColors] 的唯一推荐入口）。
+/// 沉浸页声明「我最顶上一排像素是什么颜色」：桌面自绘顶栏
+/// （[FushiDesktopTitleBar.setPageColors] 的唯一推荐入口）与移动端状态栏图标的深浅
+/// （[FushiStatusBarColorScope]）都从它派生。
+///
+/// 在桌面上声明就等于登记成沉浸页（标题行收起、浮在页面上）。只是底色与主题不同、
+/// 桌面仍要普通标题行的页面，直接用 [FushiStatusBarColorScope]。
 ///
 /// 只在本页是「最上面那一整页」时生效：本页路由被另一个整页（PageRoute）盖住
 /// 时，它的 `secondaryAnimation` 离开 dismissed——此刻撤回，顶栏回落到根主题，
 /// 盖上来的页面自己决定颜色；弹窗 / 底部面板不是 PageRoute，不推动这条动画，
 /// 所以打开它们顶栏不会闪色。离开树时撤回。
 ///
-/// 没有挂自绘顶栏（移动端、Linux）时上报无人消费，零副作用。
+/// 没有挂自绘顶栏（移动端、Linux）时对顶栏的上报无人消费，零副作用。
 ///
-/// [colors] 为 null = 本页此刻不表态（撤回，顶栏回落到根主题或其它上报方）：
+/// [colors] 为 null = 本页此刻不表态（撤回，顶栏与状态栏回落到根主题或其它上报方）：
 /// 页面顶部颜色随状态变化（MD3 顶栏滚动后换色、视频加载完才变黑）时，用它
 /// 表达「这一刻页面顶部就是根主题 surface」，而不必按状态增删这一层包装。
 class FushiTitleBarColorScope extends StatefulWidget {
@@ -1846,7 +1852,10 @@ class _FushiTitleBarColorScopeState extends State<FushiTitleBarColorScope>
   @override
   Widget build(BuildContext context) {
     _publish();
-    return widget.child;
+    return FushiStatusBarColorScope(
+      background: widget.colors?.background,
+      child: widget.child,
+    );
   }
 }
 

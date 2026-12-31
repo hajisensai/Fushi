@@ -2,7 +2,7 @@
   "backup_category_audiobooks": "Аудио аудиокниг",
   "backup_category_audiobooks_desc": "Аудио и привязки аудиокниг",
   "backup_category_books": "Книги",
-  "backup_category_books_desc": "Файлы книг (EPUB и извлечённое содержимое)",
+  "backup_category_books_desc": "Файлы книг (EPUB и извлечённое содержимое), избранные слова и предложения",
   "backup_category_dictionary": "Словари",
   "backup_category_dictionary_desc": "Импортированные словари и их файлы",
   "backup_category_fonts": "Свои шрифты",

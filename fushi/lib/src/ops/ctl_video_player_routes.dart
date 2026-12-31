@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show WebMineQueueRow;
@@ -13,6 +15,9 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/mining/video_mine_queue.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
+import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -113,6 +118,47 @@ List<CtlRoute> buildVideoPlayerCtlRoutes(OpContext context) {
   ];
 }
 
+/// 图形字幕的大模型重读交给外部 AI 时的那一条：等任务出识别稿，逐条读、改、写回，再让正在
+/// 放的视频重新加载这份字幕。
+AiPendingItem graphicSubtitleOcrAiPendingItem({
+  required String jobId,
+  required String source,
+}) => AiPendingItem(
+  feature: AiFeature.mangaOcr.storageKey,
+  question:
+      'Wait for this job to finish, then re-read the recognized subtitle '
+      'lines and fix misread characters.',
+  input: <String, Object?>{
+    'subject': <String, Object?>{'jobId': jobId, 'source': source},
+  },
+  writeBack: <Map<String, Object?>>[
+    <String, Object?>{
+      'op': 'video.job.get',
+      'args': <String, Object?>{'id': jobId, 'wait': true},
+    },
+    <String, Object?>{
+      'op': VideoSubtitleTranscriptOps.read.id,
+      'args': <String, Object?>{
+        VideoSubtitleTranscriptOps.transcriptId.name:
+            '<result.transcriptId of the job>',
+      },
+    },
+    <String, Object?>{
+      'op': VideoSubtitleTranscriptOps.write.id,
+      'args': <String, Object?>{
+        VideoSubtitleTranscriptOps.transcriptId.name:
+            '<result.transcriptId of the job>',
+        VideoSubtitleTranscriptOps.revision.name: '<revision as read>',
+        VideoSubtitleTranscriptOps.lines.name: '<list of {id, text, rev}>',
+      },
+    },
+    <String, Object?>{
+      'op': 'video.player.subtitle.select',
+      'args': <String, Object?>{'source': '<result.subtitle of the job>'},
+    },
+  ],
+);
+
 class _VideoPlayerCtl {
   _VideoPlayerCtl(this.context);
 
@@ -133,6 +179,25 @@ class _VideoPlayerCtl {
     return remote as VideoPlayerRemoteControl;
   }
 
+  Future<CtlLockedWorks> get _locked => CtlLockedWorks.load(appModel.database);
+
+  /// 要读出或改动这部视频内容的操作（音轨、字幕、制卡、截片段）：正在放的上了锁（未解锁）时
+  /// 不给；暂停、音量这些不看内容的照常。
+  Future<VideoPlayerRemoteControl> _contentControl() async {
+    final String bookUid = _control().activeBookUid;
+    if (await CtlLibraryLookup(
+      appModel.database,
+    ).hides(LibraryCtlKey(LibraryCtlStore.video, bookUid))) {
+      throw const CtlFailure.conflict('正在播放的视频已上锁，先在 app 里解锁');
+    }
+    // 判锁期间页面可能换了一部。
+    final VideoPlayerRemoteControl now = _control();
+    if (now.activeBookUid != bookUid) {
+      throw const CtlFailure.conflict('正在播放的视频刚换了，重试一次');
+    }
+    return now;
+  }
+
   /// 执行一个遥控动作，[VideoRemoteFailure] 映射成控制通道失败。
   Future<T> _run<T>(FutureOr<T> Function() action) async {
     try {
@@ -150,19 +215,21 @@ class _VideoPlayerCtl {
 
   /// 新任务：`wait=true` 等结束再回（失败按任务结论报错），否则立刻回任务 id。
   Future<Object?> _jobResponse(CtlCall call, VideoRemoteJob job) async {
-    if (call.optBool('wait') != true) return ctlVideoJobJson(job);
+    if (call.optBool('wait') != true) return _jobJson(job);
     await job.done;
     return _finishedJob(job);
   }
 
-  Object? _finishedJob(VideoRemoteJob job) {
-    if (job.status == VideoRemoteJobStatus.succeeded) {
-      return ctlVideoJobJson(job);
-    }
+  Future<Map<String, Object?>> _jobJson(VideoRemoteJob job) async =>
+      (await _locked).row(ctlVideoJobJson(job));
+
+  Future<Object?> _finishedJob(VideoRemoteJob job) async {
+    final Map<String, Object?> json = await _jobJson(job);
+    if (job.status == VideoRemoteJobStatus.succeeded) return json;
     throw CtlFailure(
       job.status == VideoRemoteJobStatus.cancelled ? 409 : 422,
       job.errorCode ?? job.status.name,
-      '${job.id} ${job.error ?? job.status.name}',
+      '${job.id} ${json['error'] ?? job.status.name}',
     );
   }
 
@@ -172,7 +239,8 @@ class _VideoPlayerCtl {
   Future<Object?> status(CtlCall call) async {
     final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
     if (remote == null) return <String, Object?>{'active': false};
-    return ctlVideoPlayerStatusJson(remote.snapshot());
+    final CtlLockedWorks locked = await _locked;
+    return locked.row(ctlVideoPlayerStatusJson(remote.snapshot()));
   }
 
   /// `video volume <0-100> | --mute`。
@@ -192,7 +260,7 @@ class _VideoPlayerCtl {
   }
 
   Future<Object?> audioTracks(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     return <String, Object?>{
       'tracks': ctlVideoAudioTracksJson(await _run(control.audioTracks)),
     };
@@ -200,7 +268,7 @@ class _VideoPlayerCtl {
 
   /// `video audio <id>`。
   Future<Object?> selectAudioTrack(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final String id = call.requireString('id');
     await _run(() => control.selectAudioTrack(id));
     return <String, Object?>{
@@ -209,13 +277,13 @@ class _VideoPlayerCtl {
   }
 
   Future<Object?> subtitles(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     return ctlVideoSubtitleStateJson(await _run(control.subtitleState));
   }
 
   /// `video sub <轨|off>` / `video sub2 <轨|off>`。
   Future<Object?> selectSubtitle(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final bool secondary = call.optBool('secondary') ?? false;
     final bool off = call.optBool('off') ?? false;
     final String? source = call.optString('source');
@@ -234,7 +302,7 @@ class _VideoPlayerCtl {
 
   /// `video sub-import <文件>`：导入并选为主字幕。
   Future<Object?> importSubtitle(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final String path = call.requireString('path');
     if (!p.isAbsolute(path)) {
       throw CtlFailure.badRequest('path 必须是绝对路径：$path');
@@ -248,7 +316,7 @@ class _VideoPlayerCtl {
 
   /// `video sub-ocr <图形轨> --yes`：图形字幕整轨 OCR（长任务）。
   Future<Object?> subtitleOcr(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final String raw = call.requireString('source');
     _requireConfirm(call, '整轨 OCR（耗时较长，可能调用 OCR 服务 / AI）');
     // 先枚举（与打开字幕分类同一条），再按序号 / 持久化值定位。
@@ -262,12 +330,17 @@ class _VideoPlayerCtl {
         consentUpload: call.optBool('consentUpload') ?? false,
       ),
     );
+    if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
+      AiCallContext.current!.handOver(
+        graphicSubtitleOcrAiPendingItem(jobId: job.id.value, source: source),
+      );
+    }
     return _jobResponse(call, job);
   }
 
   /// `video sub-asr [--language ja] [--retime]`：语音转录生成 / 重定时字幕（长任务）。
   Future<Object?> transcribe(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final VideoRemoteJob job = await _run(
       () => control.startTranscribe(
         language: call.optString('language'),
@@ -279,7 +352,7 @@ class _VideoPlayerCtl {
 
   /// `video sub-align [--yes]`：按内封文本轨给当前外挂字幕对轴（长任务）。
   Future<Object?> align(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final VideoRemoteJob job = await _run(
       () =>
           control.startSubtitleAlign(confirm: call.optBool('confirm') ?? false),
@@ -289,7 +362,7 @@ class _VideoPlayerCtl {
 
   /// `video clip <起> <止> [--output]`：片段导出（长任务）。
   Future<Object?> clip(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final ({int startMs, int endMs}) range = parseCtlVideoClipRange(call);
     final String? output = call.optString('output');
     if (output != null && !p.isAbsolute(output)) {
@@ -311,7 +384,7 @@ class _VideoPlayerCtl {
   /// [buildCtlMineFields]（显式给的优先，读音 / 释义缺省从查词结果补），落卡走视频页
   /// 弹窗「+」同一条链路（截图、句子音频、统计、制卡历史）。
   Future<Object?> mine(CtlCall call) async {
-    final VideoPlayerRemoteControl control = _control();
+    final VideoPlayerRemoteControl control = await _contentControl();
     final String word = call.requireString('word');
     final String? reading = call.optString('reading');
     final String? glossary = call.optString('glossary');
@@ -354,12 +427,15 @@ class _VideoPlayerCtl {
 
   // ── 长任务 ────────────────────────────────────────────────────────────
 
-  Future<Object?> listJobs(CtlCall call) async => <String, Object?>{
-    'jobs': <Map<String, Object?>>[
-      for (final VideoRemoteJob job in videoRemoteJobs.recent)
-        ctlVideoJobJson(job),
-    ],
-  };
+  Future<Object?> listJobs(CtlCall call) async {
+    final CtlLockedWorks locked = await _locked;
+    return <String, Object?>{
+      'jobs': <Map<String, Object?>>[
+        for (final VideoRemoteJob job in videoRemoteJobs.recent)
+          locked.row(ctlVideoJobJson(job)),
+      ],
+    };
+  }
 
   VideoRemoteJob _job(CtlCall call) {
     final String id = call.params['id']!;
@@ -374,7 +450,7 @@ class _VideoPlayerCtl {
       await job.done;
       return _finishedJob(job);
     }
-    return ctlVideoJobJson(job);
+    return _jobJson(job);
   }
 
   /// `video job-cancel <id>`：转调页内对应任务的取消入口。
@@ -386,7 +462,7 @@ class _VideoPlayerCtl {
     if (!job.cancel()) {
       throw CtlFailure.conflict('${job.id} 当前阶段不能取消');
     }
-    return ctlVideoJobJson(job);
+    return _jobJson(job);
   }
 
   // ── 暂存制卡队列（看完再制卡） ────────────────────────────────────────
@@ -401,17 +477,28 @@ class _VideoPlayerCtl {
   }
 
   /// `bookUid` 缺省取当前视频页正在播的条目。
-  String _queueBook(CtlCall call) {
+  ///
+  /// 点名一个库里没有、也没有留下暂存卡的视频回 404；上锁（未解锁）的同样回答。
+  Future<String> _queueBook(CtlCall call, VideoMineQueue queue) async {
     final String? explicit = call.optString('bookUid');
     final String bookUid;
     if (explicit != null) {
       bookUid = explicit;
+      final CtlLibraryLookup lookup = CtlLibraryLookup(appModel.database);
+      final LibraryCtlKey key = LibraryCtlKey(LibraryCtlStore.video, explicit);
+      if (await lookup.hides(key) ||
+          await lookup.video(explicit) == null &&
+              isCtlVideoMineQueueBook(explicit) &&
+              (await queue.pending(explicit)).isEmpty &&
+              (await queue.failed(explicit)).isEmpty) {
+        throw CtlLibraryLookup.notFound(key);
+      }
     } else {
       final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
       if (remote is! VideoPlayerRemoteControl) {
         throw const CtlFailure.badRequest('没有打开的视频播放页，请用 bookUid 指定视频');
       }
-      bookUid = (remote as VideoPlayerRemoteControl).activeBookUid;
+      bookUid = (await _contentControl()).activeBookUid;
     }
     if (!isCtlVideoMineQueueBook(bookUid)) {
       throw CtlFailure.rejected('$bookUid 不是视频页暂存的制卡（网页播放器的队列在网页里处理）');
@@ -430,8 +517,8 @@ class _VideoPlayerCtl {
 
   /// `video mine-queue [--book]`：待写入与写入失败的暂存卡。
   Future<Object?> mineQueue(CtlCall call) async {
-    final String bookUid = _queueBook(call);
     final VideoMineQueue queue = await _queue();
+    final String bookUid = await _queueBook(call, queue);
     final List<WebMineQueueRow> rows = <WebMineQueueRow>[
       ...await queue.pending(bookUid),
       ...await queue.failed(bookUid),
@@ -445,8 +532,8 @@ class _VideoPlayerCtl {
   /// `video mine-send`：全部写入 Anki（待制卡列表「全部写入」同一个 commitAll，
   /// 同一 bookUid 进程内串行）。
   Future<Object?> commitMineQueue(CtlCall call) async {
-    final String bookUid = _queueBook(call);
     final VideoMineQueue queue = await _queue();
+    final String bookUid = await _queueBook(call, queue);
     final BaseAnkiRepository repo = context.ref.read(ankiRepositoryProvider);
     final VideoMineCommitSummary summary = await queue.commitAll(
       bookUid: bookUid,
@@ -477,8 +564,8 @@ class _VideoPlayerCtl {
       throw CtlFailure.badRequest('暂存卡 id 必须是正整数：${call.params['id']}');
     }
     _requireConfirm(call, '丢弃暂存卡');
-    final String bookUid = _queueBook(call);
     final VideoMineQueue queue = await _queue();
+    final String bookUid = await _queueBook(call, queue);
     final List<WebMineQueueRow> rows = <WebMineQueueRow>[
       ...await queue.pending(bookUid),
       ...await queue.failed(bookUid),

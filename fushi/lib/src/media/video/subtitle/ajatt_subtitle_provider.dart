@@ -36,6 +36,9 @@ class AjattVideoSubtitleProvider implements VideoSubtitleProvider {
   /// 文本匹配最多带几部作品进入身份确认 / 文件列举（每部各一次请求）。
   final int maxEntryMatches;
 
+  /// 同名的不是要找的那部时，最多再核对几部子串命中的（续作 / 剧场版，各一次小请求）。
+  static const int maxSequelChecks = 12;
+
   @override
   final int priority;
 
@@ -52,17 +55,18 @@ class AjattVideoSubtitleProvider implements VideoSubtitleProvider {
   ) async {
     try {
       final List<AjattCatalogEntry> catalog = await _client.loadCatalog();
-      final List<AjattCatalogEntry> ranked = rankAjattEntries(
+      final AjattTitleMatches titles = matchAjattEntries(
         catalog,
         queries: _queriesFor(request),
         category: request.media?.discoveryCategory,
-        limit: maxEntryMatches,
       );
       final int? anilistId = request.media?.anilistId;
-      final List<_AjattMatch> matches = anilistId != null && ranked.isNotEmpty
-          ? await _confirmByAnilistId(ranked, anilistId)
+      final List<_AjattMatch> matches = anilistId != null
+          ? await _confirmByAnilistId(titles, anilistId)
           : <_AjattMatch>[
-              for (final AjattCatalogEntry entry in ranked)
+              for (final AjattCatalogEntry entry in titles.best.take(
+                maxEntryMatches,
+              ))
                 (entry: entry, anilistId: null),
             ];
       final List<VideoSubtitleCandidate> candidates =
@@ -124,24 +128,45 @@ class AjattVideoSubtitleProvider implements VideoSubtitleProvider {
   /// 文本几乎同名但季不同的，正是要靠这一步分开）；目录没标 id / 没有
   /// `.kitsuinfo.json` → 不确认也不排除，只在一部都确认不了时才保留。
   ///
+  /// 同名命中里没有这部时**接着核对子串命中**：检索词常常不带季度记号，「薬屋の
+  /// ひとりごと」只与第一季同名，第三季的目录叫「… 第3期」。只核对同名的那部，会把
+  /// 它按 id 排除后一部不剩，续作永远搜不到。子串命中的只认 id 确认，不因为没标 id
+  /// 就放进来（除非根本没有同名的）。
+  ///
   /// 确认下来的条目带上它的 AniList id：候选的作品身份自述（BUG-3068）据此判
   /// 「来源已确认是这部作品」。
   Future<List<_AjattMatch>> _confirmByAnilistId(
-    List<AjattCatalogEntry> matches,
+    AjattTitleMatches titles,
     int anilistId,
   ) async {
+    final ({List<_AjattMatch> confirmed, List<_AjattMatch> unknown}) exact =
+        await _checkAnilistId(titles.exact.take(maxEntryMatches), anilistId);
+    if (exact.confirmed.isNotEmpty) return exact.confirmed;
+    final ({List<_AjattMatch> confirmed, List<_AjattMatch> unknown}) partial =
+        await _checkAnilistId(titles.partial.take(maxSequelChecks), anilistId);
+    if (partial.confirmed.isNotEmpty) return partial.confirmed;
+    return titles.exact.isNotEmpty
+        ? exact.unknown
+        : partial.unknown.take(maxEntryMatches).toList();
+  }
+
+  Future<({List<_AjattMatch> confirmed, List<_AjattMatch> unknown})>
+  _checkAnilistId(Iterable<AjattCatalogEntry> entries, int anilistId) async {
+    final List<AjattCatalogEntry> list = entries.toList();
+    final List<AjattEntryInfo?> infos = await Future.wait(
+      list.map(_client.fetchEntryInfo),
+    );
     final List<_AjattMatch> confirmed = <_AjattMatch>[];
     final List<_AjattMatch> unknown = <_AjattMatch>[];
-    for (final AjattCatalogEntry entry in matches) {
-      final AjattEntryInfo? info = await _client.fetchEntryInfo(entry);
-      final int? remoteId = info?.anilistId;
+    for (final (int i, AjattCatalogEntry entry) in list.indexed) {
+      final int? remoteId = infos[i]?.anilistId;
       if (remoteId == null) {
         unknown.add((entry: entry, anilistId: null));
       } else if (remoteId == anilistId) {
         confirmed.add((entry: entry, anilistId: remoteId));
       }
     }
-    return confirmed.isNotEmpty ? confirmed : unknown;
+    return (confirmed: confirmed, unknown: unknown);
   }
 
   static List<String> _queriesFor(VideoSubtitleSearchRequest request) {
@@ -208,13 +233,45 @@ List<AjattCatalogEntry> rankAjattEntries(
   required List<String> queries,
   VideoDiscoveryCategory? category,
   int limit = 5,
+}) => limit <= 0
+    ? const <AjattCatalogEntry>[]
+    : matchAjattEntries(
+        catalog,
+        queries: queries,
+        category: category,
+      ).best.take(limit).toList();
+
+/// [rankAjattEntries] 的两档命中，各自按最后修改时间降序。
+class AjattTitleMatches {
+  const AjattTitleMatches({required this.exact, required this.partial});
+
+  /// 归一后同名。
+  final List<AjattCatalogEntry> exact;
+
+  /// 只是互相包含（续作、剧场版、带篇名的）。
+  final List<AjattCatalogEntry> partial;
+
+  /// 没有别的身份可核对时用的一档：有同名的就只要同名的。
+  List<AjattCatalogEntry> get best => exact.isNotEmpty ? exact : partial;
+}
+
+/// 按标题把目录分成同名 / 互相包含两档，规则见 [rankAjattEntries]。
+AjattTitleMatches matchAjattEntries(
+  List<AjattCatalogEntry> catalog, {
+  required List<String> queries,
+  VideoDiscoveryCategory? category,
 }) {
   final List<String> needles = queries
       .map(normalizeMediaSearchText)
       .where((String value) => value.isNotEmpty)
       .toSet()
       .toList();
-  if (needles.isEmpty || limit <= 0) return const <AjattCatalogEntry>[];
+  if (needles.isEmpty) {
+    return const AjattTitleMatches(
+      exact: <AjattCatalogEntry>[],
+      partial: <AjattCatalogEntry>[],
+    );
+  }
   final List<AjattCatalogEntry> exact = <AjattCatalogEntry>[];
   final List<AjattCatalogEntry> partial = <AjattCatalogEntry>[];
   for (final AjattCatalogEntry entry in catalog) {
@@ -244,9 +301,10 @@ List<AjattCatalogEntry> rankAjattEntries(
   }
   int newestFirst(AjattCatalogEntry a, AjattCatalogEntry b) =>
       b.lastModifiedMs.compareTo(a.lastModifiedMs);
-  final List<AjattCatalogEntry> picked = (exact.isNotEmpty ? exact : partial)
-    ..sort(newestFirst);
-  return picked.length <= limit ? picked : picked.sublist(0, limit);
+  return AjattTitleMatches(
+    exact: exact..sort(newestFirst),
+    partial: partial..sort(newestFirst),
+  );
 }
 
 bool _categoryAllows(VideoDiscoveryCategory? category, AjattEntryType type) {

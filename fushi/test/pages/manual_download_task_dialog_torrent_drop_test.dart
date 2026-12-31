@@ -12,6 +12,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         SwitchPatternCase;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
@@ -19,6 +20,7 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:path/path.dart' as p;
+
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
 import '../helpers/glass_unwrap.dart';
 import '../helpers/real_until.dart';
@@ -128,14 +130,12 @@ void main() {
     );
   }
 
+  /// 标题平时是预览里的一行字，点「改标题」才变成输入框。
   String titleText(WidgetTester tester) => tester
-      .widget<TextField>(
-        glassUnwrap<TextField>(
-          find.byKey(const ValueKey<String>('manual-task-title')),
-        ),
+      .widget<Text>(
+        find.byKey(const ValueKey<String>('manual-task-title-text')),
       )
-      .controller!
-      .text;
+      .data!;
 
   /// 对话框读种子是**真实文件 IO**：FakeAsync 下永远不回来，必须 runAsync 包住。
   /// 首次读临时文件在 Windows 上实测可能超过 50ms（杀软扫描），固定短睡会假红、
@@ -193,7 +193,7 @@ void main() {
         );
         expect(magnet, findsOneWidget);
         expect(
-          find.ancestor(of: magnet, matching: find.byType(AnimatedSize)),
+          find.ancestor(of: magnet, matching: find.byType(FushiAnimatedSize)),
           reduceMotion ? findsNothing : findsOneWidget,
         );
         await tester.tap(
@@ -292,7 +292,11 @@ void main() {
 
     expect(find.text(t.download_task_add_invalid), findsOneWidget);
     expect(find.text('broken.torrent'), findsNothing);
-    expect(titleText(tester), isEmpty);
+    // 读不出种子就没有预览，也就没有标题。
+    expect(
+      find.byKey(const ValueKey<String>('manual-task-preview')),
+      findsNothing,
+    );
   });
 
   group('multi-file torrent file selection (feedback pR-icPGMJD)', () {

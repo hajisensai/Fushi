@@ -7,7 +7,8 @@
 // 用 Node 真执行 popup.js（vm + 极简假 DOM，见 _popup_dom_host.js），直接驱动这个函数：
 //   1. pending = 0 / 负数 → 什么都不动。
 //   2. 非 final 且文档还不够高 → 不滚、pending 保留（等下一片）。
-//   3. 非 final 且够高 → 滚到位、pending 清零（同一份 pending 不会影响下一次渲染）。
+//   3. 非 final 且够高 → 滚到位、pending 保留；内容随后瞬时变矮把位置夹低，final 再落回原处并清零
+//      （同一份 pending 不会影响下一次渲染）。用户自己滚了则作废。
 //   4. final 且不够高 → 照样写 scrollTop（浏览器夹紧）、pending 清零。
 //
 // Run: node fushi/test/pages/popup_pending_scroll_restore_test.js
@@ -45,11 +46,59 @@ function run(pending, scroller, isFinal) {
   assert.strictEqual(r.pending, 1200, 'pending 必须保留，等下一个切片再试');
 }
 
-// 3. 非 final、够高：滚到位并清零。
+// 3. 非 final、够高：滚到位，pending 留到 final。
 {
-  const r = run(1200, makeScroller(2000, 400), false);
-  assert.strictEqual(r.scrollTop, 1200);
-  assert.strictEqual(r.pending, 0, '应用后清零：下一次渲染不得再被这份 pending 影响');
+  const sandbox = loadPopup();
+  const scroller = makeScroller(2000, 400);
+  sandbox.document.scrollingElement = scroller;
+  sandbox.window.__fushiPendingScrollTop = 1200;
+  vm.runInContext('__fushiApplyPendingScrollTop(false)', sandbox);
+  assert.strictEqual(scroller.scrollTop, 1200);
+  assert.strictEqual(sandbox.window.__fushiPendingScrollTop, 1200, '尾批还在改内容高度，不能就此作数');
+  scroller.scrollTop = 1186; // 瀑布流重排瞬时变矮，浏览器把位置夹低
+  vm.runInContext('__fushiApplyPendingScrollTop(true)', sandbox);
+  assert.strictEqual(scroller.scrollTop, 1200, 'final 落回原处');
+  assert.strictEqual(sandbox.window.__fushiPendingScrollTop, 0, 'final 清零：下一次渲染不得再被这份 pending 影响');
+}
+
+// 3b. 尾批期间用户自己滚 / 主动跳转：待恢复位作废，final 不拽回去；普通点击不作废。
+{
+  const sandbox = loadPopup();
+  const scroller = makeScroller(2000, 400);
+  sandbox.document.scrollingElement = scroller;
+  sandbox.window.__fushiPendingScrollTop = 1200;
+  vm.runInContext('__fushiApplyPendingScrollTop(false); __fushiYieldReadingAnchor()', sandbox);
+  scroller.scrollTop = 300;
+  vm.runInContext('__fushiApplyPendingScrollTop(true)', sandbox);
+  assert.strictEqual(scroller.scrollTop, 300, '主动跳转 / 手柄滚动作废待恢复位');
+
+  // 监听只在「有待恢复位、尾批还在途」时挂着（BUG-1078：扩展与网页共用 window）。
+  const attached = new Map();
+  sandbox.window.addEventListener = (type, fn) => attached.set(type, fn);
+  sandbox.window.removeEventListener = (type) => attached.delete(type);
+  const arm = () => {
+    sandbox.window.__fushiPendingScrollTop = 1200;
+    vm.runInContext('__fushiApplyPendingScrollTop(false)', sandbox);
+  };
+  arm();
+  assert.deepStrictEqual([...attached.keys()].sort(), ['keydown', 'pointerdown', 'touchmove', 'wheel']);
+  attached.get('wheel')({ type: 'wheel' });
+  assert.strictEqual(sandbox.window.__fushiPendingScrollTop, 0, '用户滚轮作废待恢复位');
+  assert.strictEqual(attached.size, 0, '作废后不留监听');
+  arm();
+  vm.runInContext('__fushiApplyPendingScrollTop(true)', sandbox);
+  assert.strictEqual(attached.size, 0, 'final 后不留监听');
+
+  const isScroll = (event) => {
+    sandbox.__event = event;
+    return vm.runInContext('__fushiIsUserScrollInput(__event)', sandbox);
+  };
+  assert.strictEqual(isScroll({ type: 'wheel' }), true);
+  assert.strictEqual(isScroll({ type: 'touchmove' }), true);
+  assert.strictEqual(isScroll({ type: 'keydown', key: 'PageDown' }), true);
+  assert.strictEqual(isScroll({ type: 'keydown', key: 'Escape' }), false);
+  assert.strictEqual(isScroll({ type: 'pointerdown', button: 0, target: {} }), false, '点按钮不是滚动');
+  assert.strictEqual(isScroll({ type: 'pointerdown', button: 0, target: scroller }), true, '拖滚动条');
 }
 
 // 4. final 兜底：不够高也写（浏览器夹紧），并清零。
@@ -66,24 +115,43 @@ function run(pending, scroller, isFinal) {
 }
 
 // 6. 新查词会话的归零 `__fushiResetPopupScroll`（popup.js 唯一实现，in-app 热槽与 app 外
-//    根 iframe 共用）：文档滚动面、body 归零，残留的待恢复位一并清掉。in-app 全量推送随后
-//    再写本页的 pending（历史页恢复），所以清 pending 不影响后退 / 前进。
+//    根 iframe 共用）：归零的是弹窗此刻真正的滚动容器，残留的待恢复位一并清掉。in-app 全量推送
+//    随后再写本页的 pending（历史页恢复），所以清 pending 不影响后退 / 前进。
 {
   const sandbox = loadPopup();
   const scroller = makeScroller(2000, 400);
   scroller.scrollTop = 900;
   sandbox.document.scrollingElement = scroller;
-  if (!sandbox.document.body) sandbox.document.body = {};
-  sandbox.document.body.scrollTop = 900;
-  const scrolledTo = [];
-  sandbox.window.scrollTo = (x, y) => scrolledTo.push([x, y]);
   sandbox.window.__fushiPendingScrollTop = 300;
   assert.strictEqual(typeof sandbox.window.__fushiResetPopupScroll, 'function');
   vm.runInContext('window.__fushiResetPopupScroll()', sandbox);
   assert.strictEqual(scroller.scrollTop, 0);
-  assert.strictEqual(sandbox.document.body.scrollTop, 0);
-  assert.deepStrictEqual(scrolledTo, [[0, 0]]);
   assert.strictEqual(sandbox.window.__fushiPendingScrollTop, 0);
+}
+
+// 7. 滚动容器是词条的 overflow 祖先时（浏览器扩展的弹窗宿主）：归零的是它，所在网页一动不动。
+{
+  const host = {};
+  const sandbox = loadPopup({
+    globals: {
+      getComputedStyle: (n) => ({ overflowY: n === host.el ? 'auto' : 'visible', getPropertyValue: () => '' }),
+    },
+  });
+  const doc = sandbox.document;
+  host.el = doc.createElement('div');
+  const container = doc.createElement('div');
+  container.id = 'entries-container';
+  host.el.appendChild(container);
+  doc.body.appendChild(host.el);
+  host.el.scrollTop = 900;
+  doc.scrollingElement = makeScroller(5000, 400);
+  doc.scrollingElement.scrollTop = 700;
+  const scrolledTo = [];
+  sandbox.window.scrollTo = (x, y) => scrolledTo.push([x, y]);
+  vm.runInContext('window.__fushiResetPopupScroll()', sandbox);
+  assert.strictEqual(host.el.scrollTop, 0);
+  assert.strictEqual(doc.scrollingElement.scrollTop, 700, '所在网页不能跟着滚');
+  assert.deepStrictEqual(scrolledTo, []);
 }
 
 console.log('popup_pending_scroll_restore: all assertions passed');

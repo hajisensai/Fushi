@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +11,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression, FfmpegFailureReporter;
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 手机遥控制卡：词典媒体缓存在冻结播放器输入**之后**才开写。
 ///
@@ -21,6 +22,12 @@ import '../helpers/source_guard.dart';
 /// 才抽媒体、落卡。本文件钉引擎这一侧的等待语义与页面这一侧「宿主调用到冻结之间
 /// 没有 await」的接线。
 class _CountingRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   int mines = 0;
 
   @override
@@ -189,51 +196,44 @@ void main() {
   group('源码扫描守卫：遥控制卡在冻结之后才写缓存', () {
     // `_mineRemoteVideoCue` / `_mineVideoCard` 是页面 State 的私有方法，没有可注入的
     // 缝；与 `remote_mining_relay_route_test.dart` 的接线守卫同形。
-    late String remote;
-    late String mining;
-    setUpAll(() {
-      remote = maskComments(
-        File(
-          'lib/src/pages/implementations/video_fushi/remote_control.part.dart',
-        ).readAsStringSync(),
-      );
-      mining = maskComments(
-        File(
-          'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-        ).readAsStringSync(),
-      );
-    });
+    final FunctionBody remote = DartSource.file(
+      'lib/src/pages/implementations/video_fushi/remote_control.part.dart',
+    ).body('_mineRemoteVideoCue', owner: '_VideoRemoteControl');
+    final Expression call = callsNamed(remote, '_mineVideoCard').single;
 
     test('宿主调用到 _mineVideoCard 冻结之间没有任何 await', () {
-      final String body = methodBody(
-        remote,
-        'Future<Map<String, Object?>> _mineRemoteVideoCue(',
-      );
-      final int call = body.indexOf('await _mineVideoCard(');
-      expect(call, greaterThanOrEqualTo(0));
+      final List<AwaitExpression> waits = nodesOf<AwaitExpression>(remote);
       expect(
-        RegExp(r'\bawait\b').allMatches(body.substring(0, call)),
-        isEmpty,
-        reason: '这段 await 里换集，卡片会裁到新一集',
+        waits.first.expression,
+        same(call),
+        reason: '先 await 别的操作时换集，卡片会裁到新一集',
       );
+      expect(nodesOf<AwaitExpression>(call), isEmpty, reason: '求值参数也不能先等待');
     });
 
     test('写缓存只作为 writeFieldsMedia 交给 _mineVideoCard', () {
-      final String body = methodBody(
+      final Expression write = callsNamed(
         remote,
-        'Future<Map<String, Object?>> _mineRemoteVideoCue(',
-      );
-      expect(
-        compactCode(body),
-        contains('writeFieldsMedia:()=>writeDictionaryMediaCache('),
-      );
-      expect(body, isNot(contains('await writeDictionaryMediaCache(')));
+        'writeDictionaryMediaCache',
+      ).single;
+      final Expression? callback = namedArgumentOf(call, 'writeFieldsMedia');
+      expect(callback, isA<FunctionExpression>());
+      final FunctionBody body = (callback! as FunctionExpression).body;
+      expect(body, isA<ExpressionFunctionBody>());
+      expect((body as ExpressionFunctionBody).expression, same(write));
     });
 
     test('_mineVideoCard 把写缓存挂进已冻结的请求', () {
+      final FunctionBody mine = DartSource.file(
+        'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
+      ).body('_mineVideoCard', owner: '_VideoLookupMining');
+      final Expression request = callsNamed(
+        mine,
+        'ImmersionMiningRequest',
+      ).single;
       expect(
-        compactCode(methodBody(mining, 'ImmersionMiningRequest(')),
-        contains('fieldsMediaReady:writeFieldsMedia?.call()'),
+        namedArgumentOf(request, 'fieldsMediaReady')?.toSource(),
+        'writeFieldsMedia?.call()',
       );
     });
   });

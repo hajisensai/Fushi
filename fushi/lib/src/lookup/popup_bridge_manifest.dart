@@ -47,6 +47,11 @@ enum PopupExtensionRoute {
 /// 只登记有消费方的属性：线上名（Dart 分发 / 扩展路由）、分组、扩展路由。实参与回包的
 /// 形态由各宿主的处理器与 popup.js 调用点自己约定，这里不另写一份无人校验的说明。
 /// 扩展脚本由 tools/browser-extension/scripts/sync-mirrors.mjs 派生。
+/// popupHostAction = 词条头一行里宿主声明的按钮（关闭 / 后退 / 弹窗设置 / 重播……）被点了，
+/// 实参 `{action, x, y, width, height}`：槽位名与按钮的屏幕矩形。
+/// popupSettings = 弹窗内改设置：拖侧边把手存位置；应用外查词窗与扩展另用它画整页「弹窗设置」面板
+/// （请求形状见 `lookup_popup_settings_port.dart`）。扩展只在网页里的第一层给，嵌套卡片与侧栏没有自己的
+/// 尺寸盒。
 /// 原生插件的 _fushiLockBridge 握手独立于业务协议，绝不注册为业务 handler。
 enum PopupBridge {
   dictStorage(
@@ -94,8 +99,8 @@ enum PopupBridge {
     PopupBridgeGroup.layout,
     PopupExtensionRoute.none,
   ),
-  popupScrolledUnder(
-    'popupScrolledUnder',
+  popupHostAction(
+    'popupHostAction',
     PopupBridgeGroup.layout,
     PopupExtensionRoute.none,
   ),
@@ -140,6 +145,12 @@ enum PopupBridge {
     PopupBridgeGroup.mining,
     PopupExtensionRoute.none,
   ),
+  miningDecks('miningDecks', PopupBridgeGroup.mining, PopupExtensionRoute.none),
+  popupSettings(
+    'popupSettings',
+    PopupBridgeGroup.layout,
+    PopupExtensionRoute.content,
+  ),
   minedCardAction(
     'minedCardAction',
     PopupBridgeGroup.mining,
@@ -151,7 +162,12 @@ enum PopupBridge {
     PopupExtensionRoute.none,
   ),
   openInAnki('openInAnki', PopupBridgeGroup.mining, PopupExtensionRoute.all),
-  updateEntry('updateEntry', PopupBridgeGroup.mining, PopupExtensionRoute.none),
+  updateEntry('updateEntry', PopupBridgeGroup.mining, PopupExtensionRoute.all),
+  undoUpdateEntry(
+    'undoUpdateEntry',
+    PopupBridgeGroup.mining,
+    PopupExtensionRoute.all,
+  ),
   duplicateCheck(
     'duplicateCheck',
     PopupBridgeGroup.mining,
@@ -260,12 +276,12 @@ enum PopupBridge {
   findMinedMatches(
     'findMinedMatches',
     PopupBridgeGroup.mining,
-    PopupExtensionRoute.relay,
+    PopupExtensionRoute.all,
   ),
   openMinedNote(
     'openMinedNote',
     PopupBridgeGroup.mining,
-    PopupExtensionRoute.none,
+    PopupExtensionRoute.all,
   ),
   swapMainDefinition(
     'swapMainDefinition',

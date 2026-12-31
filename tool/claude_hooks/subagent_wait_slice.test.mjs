@@ -6,13 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { FULL_HOLD_FLAG, HOLD_MS, STALL_ENV } from './subagent_hold_stop.mjs';
 import {
   INSTALLED_FILES,
   SUBAGENT_FOREGROUND_TIMEOUT_MS,
   WAIT_REFUSED,
   install,
   slicedToolInput,
-  withHeavyWaitLimit,
 } from './subagent_wait_slice.mjs';
 
 const sub = (toolInput, toolName = 'Bash') => ({
@@ -55,93 +55,14 @@ test('main conversation, background, short and default timeouts are left alone',
   }
 });
 
-test('a subagent heavy.dart run gets the wait limit, background ones too', () => {
-  const cmd = 'cd fushi && dart tool/heavy.dart -- flutter test a_test.dart --no-pub > x.log 2>&1';
-  const want = 'cd fushi && dart tool/heavy.dart --wait-max-min=10 -- flutter test a_test.dart --no-pub > x.log 2>&1';
-  assert.deepEqual(slicedToolInput(sub({ command: cmd, timeout: 270000 })), { command: want, timeout: 270000 });
-  assert.deepEqual(slicedToolInput(sub({ command: cmd, run_in_background: true })), {
-    command: want,
-    run_in_background: true,
-  });
-  assert.deepEqual(slicedToolInput(sub({ command: cmd, timeout: 600000 }, 'PowerShell')), {
-    command: want,
+test('a subagent heavy.dart run stays in the queue: only the timeout is cut (BUG-6994)', () => {
+  const command = 'cd fushi && dart tool/heavy.dart -- flutter test a_test.dart --no-pub > x.log 2>&1';
+  assert.equal(slicedToolInput(sub({ command, timeout: 270000 })), null);
+  assert.equal(slicedToolInput(sub({ command, run_in_background: true })), null);
+  assert.deepEqual(slicedToolInput(sub({ command, timeout: 600000 }, 'PowerShell')), {
+    command,
     timeout: SUBAGENT_FOREGROUND_TIMEOUT_MS,
   });
-  // Main conversation: no limit.
-  assert.equal(slicedToolInput({ tool_name: 'Bash', tool_input: { command: cmd } }), null);
-});
-
-test('withHeavyWaitLimit leaves set limits, reports and other commands alone', () => {
-  for (const c of [
-    'dart tool/heavy.dart --wait-max-min=3 -- flutter analyze',
-    'dart tool/heavy.dart --status',
-    'dart tool/heavy.dart --stats=3',
-    'dart tool/heavy.dart --replay',
-    'flutter test a_test.dart',
-    'cat tool/heavy.dart.bak x',
-    'grep -n heavy.dart docs/agent/heavy-lease.md',
-    'git diff origin/develop -- fushi/tool/heavy.dart fushi/tool/test_flow',
-    'cat fushi/tool/heavy.dart | head',
-    // A .dart file followed by heavy.dart is an argument list, not a run
-    // (2026-11-30: the old whole-line regex rewrote these).
-    'wc -l tool/sched/a.dart tool/heavy.dart tool/dist_test.dart',
-    'wc -l a.dart heavy.dart',
-    "sed -n '1,40p' tool/x.dart tool/heavy.dart",
-    'git diff -- fushi/tool/a.dart fushi/tool/heavy.dart b',
-    "cat > x.py <<'EOF'\nrun('dart tool/heavy.dart -- flutter test a.dart')\nEOF\npython -I x.py",
-    'grep -n "dart tool/heavy.dart -- flutter" docs/agent/heavy-lease.md',
-    'echo dart tool/heavy.dart -- flutter test',
-    'dart format tool/heavy.dart tool/dist_test.dart',
-  ]) {
-    assert.equal(withHeavyWaitLimit(c), null, c);
-  }
-  assert.equal(
-    withHeavyWaitLimit('dart ../tool/heavy.dart --check-only -- .\\gradlew.bat x'),
-    'dart ../tool/heavy.dart --wait-max-min=10 --check-only -- .\\gradlew.bat x',
-  );
-  assert.equal(
-    withHeavyWaitLimit('cd fushi; dart run tool/heavy.dart -- flutter test a.dart'),
-    'cd fushi; dart run tool/heavy.dart --wait-max-min=10 -- flutter test a.dart',
-  );
-  assert.equal(
-    withHeavyWaitLimit("cat > x <<'EOF'\ndart tool/heavy.dart -- a\nEOF\ndart tool/heavy.dart -- flutter analyze"),
-    "cat > x <<'EOF'\ndart tool/heavy.dart -- a\nEOF\ndart tool/heavy.dart --wait-max-min=10 -- flutter analyze",
-  );
-  assert.equal(
-    withHeavyWaitLimit('& "D:/flutter/bin/dart.bat" "tool/heavy.dart" -- flutter analyze 2>&1 | tail'),
-    '& "D:/flutter/bin/dart.bat" "tool/heavy.dart" --wait-max-min=10 -- flutter analyze 2>&1 | tail',
-  );
-  assert.equal(
-    withHeavyWaitLimit('dart.exe D:/r/fushi/tool/heavy.dart -- flutter analyze'),
-    'dart.exe D:/r/fushi/tool/heavy.dart --wait-max-min=10 -- flutter analyze',
-  );
-});
-
-test('withHeavyWaitLimit judges each heavy.dart run of a chain by its own flags', () => {
-  // HBK-AUDIT-234: a limit on the first run used to exempt the whole chain.
-  assert.equal(
-    withHeavyWaitLimit(
-      'dart tool/heavy.dart --wait-max-min=3 -- flutter analyze; dart tool/heavy.dart -- flutter test a.dart',
-    ),
-    'dart tool/heavy.dart --wait-max-min=3 -- flutter analyze; dart tool/heavy.dart --wait-max-min=10 -- flutter test a.dart',
-  );
-  assert.equal(
-    withHeavyWaitLimit(
-      'dart tool/heavy.dart -- flutter analyze && dart tool/heavy.dart --wait-max-min=0 -- flutter test',
-    ),
-    'dart tool/heavy.dart --wait-max-min=10 -- flutter analyze && dart tool/heavy.dart --wait-max-min=0 -- flutter test',
-  );
-  // A `--wait-max-min` after `--` belongs to the wrapped command, not heavy.dart.
-  assert.equal(
-    withHeavyWaitLimit('dart tool/heavy.dart -- tool --wait-max-min=3'),
-    'dart tool/heavy.dart --wait-max-min=10 -- tool --wait-max-min=3',
-  );
-  assert.equal(
-    withHeavyWaitLimit(
-      'dart tool/heavy.dart --wait-max-min=1 -- a; dart tool/heavy.dart --check-only --wait-max-min=2 -- b',
-    ),
-    null,
-  );
 });
 
 test('the hook answers updatedInput JSON on stdin input, nothing otherwise', () => {
@@ -196,7 +117,9 @@ test('--install copies the hook, registers it once and keeps the old settings', 
     assert.equal(entry.hooks[0].command, `node "${target.replace(/\\/g, '/')}"`);
 
     const stop = settings.hooks.SubagentStop[0].hooks[0];
-    assert.ok(stop.command.includes('/hooks/subagent_hold_stop.mjs"') && stop.timeout > 270);
+    assert.ok(stop.command.endsWith(`/hooks/subagent_hold_stop.mjs" ${FULL_HOLD_FLAG}`));
+    // The wait ends before the hook's own timeout, and that before the agent counts as stalled.
+    assert.ok(HOLD_MS < stop.timeout * 1000 && stop.timeout * 1000 < Number(settings.env[STALL_ENV]));
     for (const name of INSTALLED_FILES) assert.ok(existsSync(path.join(claudeDir, 'hooks', name)), name);
 
     // The installed copy answers like the original, and a second run adds nothing.
@@ -207,6 +130,17 @@ test('--install copies the hook, registers it once and keeps the old settings', 
     assert.equal(JSON.parse(out.stdout).hookSpecificOutput.updatedInput.timeout, SUBAGENT_FOREGROUND_TIMEOUT_MS);
     assert.ok(install(home).includes('already registered in settings.json'));
     assert.equal(JSON.parse(readFileSync(settingsPath, 'utf8')).hooks.PreToolUse.length, 2);
+
+    // An older registration is brought up to date in place; a larger limit of the user's stays.
+    const older = structuredClone(settings);
+    older.hooks.SubagentStop[0].hooks[0] = { type: 'command', command: 'node C:/x/subagent_hold_stop.mjs', timeout: 330, statusMessage: 's' };
+    delete older.env[STALL_ENV];
+    older.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP = '5000';
+    writeFileSync(settingsPath, JSON.stringify(older));
+    install(home);
+    const updated = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    assert.deepEqual(updated.hooks.SubagentStop, [{ hooks: [{ ...stop, statusMessage: 's' }] }]);
+    assert.deepEqual(updated.env, { ...settings.env, CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: '5000' });
 
     // No settings file yet: one is created.
     const fresh = mkdtempSync(path.join(os.tmpdir(), 'wait-slice-'));

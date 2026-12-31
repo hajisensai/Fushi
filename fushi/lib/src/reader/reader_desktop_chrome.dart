@@ -38,6 +38,8 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart'
+    show FushiMenuPressHold;
 
 /// 顶部工具栏视觉高度 == 挤压态预留高（chrome 铁律：同一真相源，见
 /// reader_chrome_floating.dart 文件头）。
@@ -198,7 +200,8 @@ class ReaderHeaderAction {
     this.semanticsId,
     this.tooltip,
     this.onLongPress,
-  });
+    this.opensMenu = false,
+  }) : assert(!opensMenu || onLongPress == null, '按住已经用来打开菜单 / 面板，不能再有另一个长按动作');
 
   final IconData icon;
 
@@ -220,6 +223,36 @@ class ReaderHeaderAction {
   final bool pinned;
   final Key? key;
   final String? semanticsId;
+
+  /// 点按打开一张菜单 / 锚定面板：画成按钮时触摸按住也立刻打开。收进 ⋮ 菜单后
+  /// 是普通的一项，选中才打开。
+  final bool opensMenu;
+
+  /// 画成顶栏 / 播放条的图标按钮。动作转按钮只有这一处与 [toToolbarItem]，
+  /// 新增字段在这里接一次，各条栏都生效。
+  Widget toButton({required Color color}) => ReaderDesktopHeaderButton(
+    key: key,
+    icon: icon,
+    label: label,
+    tooltip: tooltipText,
+    color: color,
+    semanticsId: semanticsId,
+    onPressed: onPressed,
+    onLongPress: onLongPress,
+    opensMenu: opensMenu,
+  );
+
+  /// 画进悬浮工具栏 / 悬浮顶栏的一项。
+  FushiToolbarItem toToolbarItem() => FushiToolbarItem(
+    key: key,
+    icon: icon,
+    label: label,
+    tooltip: tooltipText,
+    semanticsId: semanticsId,
+    onPressed: onPressed,
+    onLongPress: onLongPress,
+    opensMenu: opensMenu,
+  );
 }
 
 /// 紧凑形态下收进溢出菜单的动作（保持 leading → trailing 顺序）。纯函数供测试。
@@ -268,16 +301,7 @@ class ReaderDesktopHeader extends StatelessWidget {
   final Color backgroundColor;
   final double height;
 
-  Widget _button(ReaderHeaderAction a) => ReaderDesktopHeaderButton(
-    key: a.key,
-    icon: a.icon,
-    label: a.label,
-    tooltip: a.tooltipText,
-    color: textColor,
-    semanticsId: a.semanticsId,
-    onPressed: a.onPressed,
-    onLongPress: a.onLongPress,
-  );
+  Widget _button(ReaderHeaderAction a) => a.toButton(color: textColor);
 
   /// 标题槽：`书名 · 章名`。章名与书名重复（单章书的 TOC 常把章名写成书名）时只画书名。
   ///
@@ -442,7 +466,8 @@ class ReaderDesktopHeaderButton extends StatelessWidget {
     this.semanticsId,
     this.onLongPress,
     this.label,
-  });
+    this.opensMenu = false,
+  }) : assert(!opensMenu || onLongPress == null, '按住已经用来打开菜单 / 面板，不能再有另一个长按动作');
 
   final IconData icon;
   final String tooltip;
@@ -456,6 +481,9 @@ class ReaderDesktopHeaderButton extends StatelessWidget {
 
   /// 长按 / 右键。
   final VoidCallback? onLongPress;
+
+  /// 点按打开一张菜单 / 锚定面板：触摸按住也立刻打开（[FushiMenuPressHold]）。
+  final bool opensMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -477,6 +505,10 @@ class ReaderDesktopHeaderButton extends StatelessWidget {
         child: button,
       );
     }
+    button = FushiMenuPressHold(
+      onOpen: opensMenu ? onPressed : null,
+      child: button,
+    );
     if (semanticsId == null) return button;
     return Semantics(identifier: semanticsId, child: button);
   }

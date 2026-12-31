@@ -17,6 +17,8 @@ import 'package:fushi_engine/media/music/music_cover_source.dart'
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
@@ -28,6 +30,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.d
 // （`LyricVisualizerTheme` / `LyricVisualizerIntensity`）各在自己的文件里，这里一并导出：
 // 样式与实现方只 import 本文件即可。
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.dart';
+export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_asset_placement.dart';
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_subtitle_settings.dart';
@@ -604,6 +607,24 @@ class LyricVisualizerTextHit {
   final Rect globalRect;
 }
 
+/// 宿主按全局坐标请样式查词的通道：查词弹窗开着时整屏盖着一层遮罩，点按到不了样式，宿主把
+/// 落点经这里转过来。能逐字点的样式在场时 [attach]；没有样式接着时一律当作没点中字。
+class LyricVisualizerLookupLink {
+  bool Function(Offset globalPosition)? _lookupAt;
+
+  void attach(bool Function(Offset globalPosition) lookupAt) =>
+      _lookupAt = lookupAt;
+
+  /// 只撤自己那份：换样式的过渡期里新样式可能已经接上了。
+  void detach(bool Function(Offset globalPosition) lookupAt) {
+    if (_lookupAt == lookupAt) _lookupAt = null;
+  }
+
+  /// [globalPosition] 处有字就发起查词（经 [LyricVisualizerContext.onLookup]）并返回 true。
+  bool lookupAt(Offset globalPosition) =>
+      _lookupAt?.call(globalPosition) ?? false;
+}
+
 /// 宿主交给样式的全部输入（folia 的 `VisualizerSharedProps`）。时间不在这里：样式用
 /// [LyricVisualizerFrame]（`lyric_visualizer_frame.dart`）逐帧读 [clock]。
 @immutable
@@ -632,9 +653,13 @@ class LyricVisualizerContext {
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
+    this.agentMembers = const <int, List<int>>{},
+    this.lineMoods = const <int, BookMood?>{},
+    this.hostFont = LyricVisualizerFont.none,
     this.onOpenIllustration,
     this.onOpenPicture,
     this.onLookup,
+    this.lookupLink,
   });
 
   final LyricTimeline timeline;
@@ -699,6 +724,17 @@ class LyricVisualizerContext {
   /// 同一段时间轴始终是同一个对象。
   final Map<int, ImageProvider> agentImages;
 
+  /// 几个人一起说的说话人 → 里面的每个人（都是 [LyricTimeline.agents] 下标）：头像画这几个人的。
+  /// 同一段时间轴始终是同一个对象。
+  final Map<int, List<int>> agentMembers;
+
+  /// 有声书里标注过情绪的句子：[LyricTimeline.lines] 下标 → 用哪张表情；值为 null = 标注过、
+  /// 但没有对应的表情。不在表里的句子没有标注。同一段时间轴始终是同一个对象。
+  final Map<int, BookMood?> lineMoods;
+
+  /// 宿主处的字体（音乐 = 界面字体，有声书 = 正文字体）；样式取 [font]，不直接用它。
+  final LyricVisualizerFont hostFont;
+
   /// 点插画看大图（参数是插画 id）；null = 不可点。
   final ValueChanged<int>? onOpenIllustration;
 
@@ -707,6 +743,9 @@ class LyricVisualizerContext {
 
   /// 点字查词；null = 不可点。目前只有「群唱」把文字排成能逐字点的样子。
   final ValueChanged<LyricVisualizerTextHit>? onLookup;
+
+  /// 宿主转交落点的通道（见 [LyricVisualizerLookupLink]）；null = 宿主不转交。
+  final LyricVisualizerLookupLink? lookupLink;
 
   /// 当前帧的歌词显示时间（毫秒）。
   int displayTimeMs() => clock.position.inMilliseconds + offsetMs;
@@ -717,13 +756,37 @@ class LyricVisualizerContext {
   /// 音频时间 → 歌词显示时间。
   int displayTimeOfAudio(int audioMs) => audioMs + offsetMs;
 
-  /// 主题字重 / 字体提示套到 [base] 上（没有主题时原样返回）。
+  /// 画歌词用的字体：主题指定的字族在前，宿主的字体（[hostFont]）接在后面。自己画字的样式
+  /// 一律用它。
+  LyricVisualizerFont get font => hostFont.withFamily(theme?.fontFamily);
+
+  /// 主题指定的字重，已按 [font] 换算；null = 主题没指定，样式用自己的默认字重。
+  FontWeight? get themeFontWeight {
+    final FontWeight? w = theme?.fontWeight;
+    return w == null ? null : font.weight(w);
+  }
+
+  /// 画歌词用的字重：主题指定的，没有就是样式自己的 [fallback]，都按 [font] 换算。
+  FontWeight fontWeightOr(FontWeight fallback) =>
+      themeFontWeight ?? font.weight(fallback);
+
+  /// 主题字重 / 字体套到 [base] 上；[base] 没带字体、主题也没指定时用宿主的字体。字重按
+  /// [font] 换算。
   TextStyle applyThemeFont(TextStyle base) {
+    final TextStyle own = base.fontFamily == null
+        ? base.merge(hostFont.style)
+        : base;
     final LyricVisualizerTheme? t = theme;
     if (t == null || (t.fontWeight == null && t.fontFamily == null)) {
-      return base;
+      return hostFont.applyWeight(own);
     }
-    return base.copyWith(fontWeight: t.fontWeight, fontFamily: t.fontFamily);
+    return font.applyWeight(
+      own
+          .copyWith(fontWeight: t.fontWeight)
+          .merge(
+            LyricVisualizerFont.ofStyle(own).withFamily(t.fontFamily).style,
+          ),
+    );
   }
 
   /// 歌词显示时间 [displayMs] 这一帧的音频信号：[audio] 包络就绪时是真音频；否则用歌词起字包络
@@ -782,9 +845,13 @@ class LyricVisualizerContext {
     List<LyricVisualizerIllustration>? illustrations,
     Set<int>? lockedIllustrations,
     Map<int, ImageProvider>? agentImages,
+    Map<int, List<int>>? agentMembers,
+    Map<int, BookMood?>? lineMoods,
+    LyricVisualizerFont? hostFont,
     ValueChanged<int>? onOpenIllustration,
     ValueChanged<Widget>? onOpenPicture,
     ValueChanged<LyricVisualizerTextHit>? onLookup,
+    LyricVisualizerLookupLink? lookupLink,
     bool clearTheme = false,
     bool clearAudio = false,
   }) => LyricVisualizerContext(
@@ -811,9 +878,13 @@ class LyricVisualizerContext {
     illustrations: illustrations ?? this.illustrations,
     lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
     agentImages: agentImages ?? this.agentImages,
+    agentMembers: agentMembers ?? this.agentMembers,
+    lineMoods: lineMoods ?? this.lineMoods,
+    hostFont: hostFont ?? this.hostFont,
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
     onOpenPicture: onOpenPicture ?? this.onOpenPicture,
     onLookup: onLookup ?? this.onLookup,
+    lookupLink: lookupLink ?? this.lookupLink,
   );
 
   /// 值相等：时间线 / 运行时 / 时钟 / 音频按同一对象比（它们本身就是按首缓存的），其余按值。
@@ -844,9 +915,13 @@ class LyricVisualizerContext {
       identical(other.illustrations, illustrations) &&
       setEquals(other.lockedIllustrations, lockedIllustrations) &&
       identical(other.agentImages, agentImages) &&
+      identical(other.agentMembers, agentMembers) &&
+      identical(other.lineMoods, lineMoods) &&
+      other.hostFont == hostFont &&
       other.onOpenIllustration == onOpenIllustration &&
       other.onOpenPicture == onOpenPicture &&
-      other.onLookup == onLookup;
+      other.onLookup == onLookup &&
+      identical(other.lookupLink, lookupLink);
 
   @override
   int get hashCode => Object.hash(

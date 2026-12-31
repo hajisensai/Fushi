@@ -273,7 +273,37 @@ mixin AnkiNoteComposer {
   /// Installed with the profile database. Never consulted by overwrite paths.
   static Future<List<String>> Function(CardSourceLink)? workTagNames;
 
-  Future<String> newNoteUserTags(
+  /// 新建一张卡要写入的全部标签。所有制卡目标（各 Anki 后端、Anki 同步、Fushi 复习）新建时
+  /// 都只调这一处：「附加作品的自定义标签」在这里并进来，目标自己拼标签就会漏（BUG-6976，Fushi 复习漏过）。
+  /// 覆写 / 追加已有的卡走 [buildNoteTagsForContext]，不带作品标签。
+  @protected
+  Future<List<String>> newNoteTags(
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) async => buildNoteTagsForContext(
+    await _newNoteUserTags(settings, context),
+    settings,
+    context,
+  );
+
+  /// 用户标签 [userTags] 加上按设置附带的 `fushi` / 分类 / 书名 / 合集标签。
+  @protected
+  List<String> buildNoteTagsForContext(
+    String userTags,
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) => buildNoteTags(
+    userTags,
+    source: context.source,
+    includeHibiki: settings.tagIncludeHibiki,
+    includeCategory: settings.tagIncludeCategory,
+    nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
+    titleTag: context.bookTitleTag,
+    collectionTag: context.collectionTag,
+    nsfwCover: context.nsfwCover,
+  );
+
+  Future<String> _newNoteUserTags(
     AnkiSettings settings,
     AnkiMiningContext context,
   ) async {
@@ -302,8 +332,8 @@ mixin AnkiNoteComposer {
   /// 此前这段两级 firstWhereOrNull 在 AnkiConnect / AnkiDroid / AnkiMobile 三个
   /// mine 路径各复制一份；解析结果的 `name` 现在还要随 [MineOutcome.success] 带回
   /// 成功 toast（toast 不再从 `selectedDeckName` 字段猜——旧存档只有 id 时它是
-  /// null，但按 id 照样落卡成功，表现为「已添加到『』」空引号）。
-  @protected
+  /// null，但按 id 照样落卡成功，表现为「已添加到『』」空引号）。服务端也用它说明「此刻落不落得下
+  /// 卡」，所以是公开的。
   AnkiDeck? resolveSelectedDeck(AnkiSettings settings) =>
       settings.availableDecks.firstWhereOrNull(
         (AnkiDeck d) => d.id == settings.selectedDeckId,
@@ -895,6 +925,8 @@ mixin AnkiNoteComposer {
     '{video-clip}',
     '{sentence-audio}',
     '{source-link}',
+    '{url}',
+    '{url-plain}',
     '{clip-timestamp}',
     '{subtitle-timings}',
     '{document-title}',

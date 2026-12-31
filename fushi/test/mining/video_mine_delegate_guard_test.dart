@@ -1,63 +1,70 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
-/// 源码扫描守卫（TODO-1000 Phase 0）：`_mineVideoCard` 委托 ImmersionMiningEngine 后，
-/// 必须保住三条现有行为，给「零行为变更」立证据（防 documentTitle/记账/失败反馈回归）。
-///
-/// 扫描前先剥掉行注释：否则把 `final String? documentTitle = ...` 降级成注释、生产改回
-/// 裸 `_title`，守卫仍会命中注释里的字面量而变绿（假绿）。
+/// TODO-1000：视频制卡委托给 ImmersionMiningEngine 后的标题、记账和失败反馈。
 void main() {
-  final String src = maskComments(
-    File(
-      'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-    ).readAsStringSync(),
+  final DartSource source = DartSource.file(
+    'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
   );
+  const String owner = '_VideoLookupMining';
+  final FunctionBody land = source.body('_landVideoMine', owner: owner);
 
   test('delegate passes playlist documentTitle (TODO-761 guard)', () {
-    final int mineStart = src.indexOf(
-      'Future<MinePopupResult> _mineVideoCard({',
+    final FunctionBody mine = source.body('_mineVideoCard', owner: owner);
+    final Statement snapshot = singleStatement(
+      mine,
+      'final String? documentTitle = _videoMiningDocumentTitle();',
     );
-    final int mineEnd = src.indexOf(
-      'Future<void> _recordMinedSentenceForVideo(',
-      mineStart,
-    );
-    expect(mineStart, greaterThanOrEqualTo(0));
-    expect(mineEnd, greaterThan(mineStart));
-    final String mineBody = src.substring(mineStart, mineEnd);
+    final Expression request = callsNamed(
+      mine,
+      'ImmersionMiningRequest',
+    ).single;
     expect(
-      mineBody,
-      contains('final String? documentTitle = _videoMiningDocumentTitle();'),
+      snapshot.end,
+      lessThan(request.offset),
       reason:
           'queued mining must snapshot the playlist-aware title at tap time',
     );
-    final int requestStart = mineBody.indexOf('ImmersionMiningRequest(');
-    final int requestEnd = mineBody.indexOf(
-      'source: AnkiMiningSource.video',
-      requestStart,
+    expect(
+      namedArgumentOf(request, 'source')?.toSource(),
+      'AnkiMiningSource.video',
     );
-    expect(requestStart, greaterThanOrEqualTo(0));
-    expect(requestEnd, greaterThan(requestStart));
-    final String request = mineBody.substring(requestStart, requestEnd);
-    expect(request, contains('documentTitle: documentTitle,'));
-    expect(request, isNot(contains('documentTitle: _title,')));
+    expect(
+      namedArgumentOf(request, 'documentTitle')?.toSource(),
+      'documentTitle',
+    );
   });
 
   test('accounting stays on describeMineOutcome().record, not hand-rolled', () {
-    expect(src.contains('described.record'), isTrue);
-    expect(src.contains('success && updateNote == null'), isFalse);
+    expect(countExpressions(land, 'described.record'), isPositive);
+    expect(
+      countExpressions(source.units.single, 'success && updateNote == null'),
+      0,
+    );
   });
 
   test('aborted branch still surfaces an OSD (no silent failure)', () {
-    // 不陪等的制卡（带 retry）走结果卡 _showMineOsd，其余走 _showOsd：两条都是可见提示。
-    final int at = src.indexOf('if (res.aborted) {');
-    expect(at, isNonNegative);
-    final int end = src.indexOf('return const MinePopupResult();', at);
-    expect(end, greaterThan(at));
-    final String branch = src.substring(at, end);
-    expect(branch, contains('_showOsd('));
-    expect(branch, contains('_showMineOsd('));
+    final Statement branch = nodesOf<IfStatement>(land)
+        .singleWhere(
+          (IfStatement s) => s.expression.toSource() == 'res.aborted',
+        )
+        .thenStatement;
+    final Statement abort = singleStatement(
+      branch,
+      'return const MinePopupResult();',
+    );
+    // 带 retry 的结果卡和普通提示都必须在中止返回之前发出。
+    for (final String name in const <String>['_showOsd', '_showMineOsd']) {
+      expect(
+        callsNamed(
+          branch,
+          name,
+        ).any((Expression call) => call.end < abort.offset),
+        isTrue,
+        reason: name,
+      );
+    }
   });
 }

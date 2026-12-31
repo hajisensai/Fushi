@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 /// 源码守卫（TODO-1280）：**YouTube 分离流的 audio-only 音轨必须在恢复 seek + play() 之前外挂**。
 ///
 /// 背景（用户原报）：YouTube 视频「一开始没声音、点暂停也没反应，手动跳转（seek）之后才有声」。
@@ -36,10 +38,13 @@ void main() {
   }
 
   group('YouTube 外挂音轨早于 seek/play 不变量 (TODO-1280)', () {
-    final String ctrl = read(
+    final String complete = read(
       'lib/src/media/video/video_player_controller.dart',
     );
 
+    final String ctrl = DartSource(
+      complete,
+    ).declarationCode('load', owner: 'VideoPlayerController');
     test('load() 有 externalAudioTrackUrl 参数（音轨 URL 下沉进 load）', () {
       expect(
         ctrl.contains('String? externalAudioTrackUrl'),
@@ -65,13 +70,15 @@ void main() {
       expect(bindAt, lessThan(attachAt), reason: '收口绑定必须在 audio-add 之前');
       // 收口绑定与 audio-add 之间不得把 audioNativeUri 改成别的值。
       expect(
-        ctrl.substring(bindAt + _kAudioBinding.length, attachAt),
-        isNot(contains('audioNativeUri =')),
+        'audioNativeUri ='
+            .allMatches(ctrl, bindAt + _kAudioBinding.length)
+            .where((Match m) => m.start < attachAt),
+        isEmpty,
         reason: 'audio-add 用的必须就是 nativePlaybackUri 的产出',
       );
       // 整个控制器只有这一处外挂音轨入口，没有绕开收口的第二条 AudioTrack.uri。
       expect(
-        RegExp(r'AudioTrack\.uri\(').allMatches(ctrl).length,
+        RegExp(r'AudioTrack\.uri\(').allMatches(complete).length,
         1,
         reason: '外挂音轨只能经 $_kAttachCall 一处挂入',
       );
@@ -125,7 +132,7 @@ void main() {
 
     test('旧的 play 之后外挂路径已移除（不得再暴露 setExternalAudioTrack）', () {
       expect(
-        ctrl.contains('Future<void> setExternalAudioTrack('),
+        complete.contains('Future<void> setExternalAudioTrack('),
         isFalse,
         reason:
             'setExternalAudioTrack 是 load 返回后（play 已开始）才外挂的错误路径，'
@@ -141,7 +148,10 @@ void main() {
 
     test('远端 YouTube load 把 audioStreamUrl 透传给 externalAudioTrackUrl', () {
       expect(
-        page.contains('externalAudioTrackUrl: urls.audioStreamUrl'),
+        // 锁了画质档时用那一档配的音轨（BUG-6968），否则就是来源给的那条。
+        page.contains(
+          'externalAudioTrackUrl: quality.audioTrackUrl ?? urls.audioStreamUrl',
+        ),
         isTrue,
         reason: '页面必须把 audio-only 流 URL 透传进 _applyLoad→load 在 seek/play 前外挂',
       );

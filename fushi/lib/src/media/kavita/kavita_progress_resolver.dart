@@ -38,11 +38,15 @@ enum KavitaSyncAction {
 ///
 /// [unansweredPages] 是本机发出去、没得到答复的页：服务器停在其中一页时，本机翻过页又翻回
 /// 一致的页，不能当作没动过、把自己发的旧页采用回来。
+///
+/// [ledByAudio]：本地这一页不是用户翻到的，是没跟着采用过来的有声书把正文带回来的。它盖掉
+/// 服务器之前要先问，哪怕服务器还停在一致的页。
 KavitaSyncAction resolveKavitaProgress({
   required int? serverPage,
   required int? localPage,
   required int? agreedPage,
   Set<int> unansweredPages = const <int>{},
+  bool ledByAudio = false,
 }) {
   if (serverPage == null) {
     return (localPage ?? 0) > 0
@@ -56,7 +60,9 @@ KavitaSyncAction resolveKavitaProgress({
         : KavitaSyncAction.none;
   }
   if (serverPage == localPage) return KavitaSyncAction.inSync;
-  if (serverPage == agreedPage) return KavitaSyncAction.pushLocal;
+  if (serverPage == agreedPage) {
+    return ledByAudio ? KavitaSyncAction.conflict : KavitaSyncAction.pushLocal;
+  }
   // 服务器被重置回第 0 页（网页端「标为未读」）：不静默丢本机进度，也问用户。
   if (localPage == (agreedPage ?? 0) &&
       serverPage > 0 &&
@@ -76,6 +82,7 @@ Future<KavitaRuling> ruleKavitaProgress({
   required int? localPage,
   required int? agreedPage,
   required Set<int> unansweredPages,
+  bool ledByAudio = false,
   required Future<KavitaSyncAction> Function()? ask,
 }) async {
   final KavitaSyncAction action = resolveKavitaProgress(
@@ -83,6 +90,7 @@ Future<KavitaRuling> ruleKavitaProgress({
     localPage: localPage,
     agreedPage: agreedPage,
     unansweredPages: unansweredPages,
+    ledByAudio: ledByAudio,
   );
   if (action != KavitaSyncAction.conflict || ask == null) {
     return (action: action, asked: false);

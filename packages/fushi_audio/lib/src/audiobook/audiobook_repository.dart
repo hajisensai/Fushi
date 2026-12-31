@@ -196,6 +196,15 @@ class AudiobookRepository {
     return rows == null ? null : resolveSession(rows.identity.audiobookId);
   }
 
+  /// [record] 的全部 cue：独立字幕书取它扁平章节下的，正文书绑定取正文 bookKey 下的。
+  Future<List<AudioCue>> cuesOf(AudiobookSessionRecord record) =>
+      switch (record.identity.binding) {
+        StandaloneSrtTextBinding() => SrtBookRepository(
+          _db,
+        ).cuesFor(record.stateKey),
+        BookTextBinding() => cuesForBook(record.stateKey),
+      };
+
   /// [record] 当前可播放的 cue（命名空间 [AudiobookSessionRecord.stateKey]）与音频槽位；
   /// 没有 cue、或本机一个登记文件都没有时 null。部分文件缺失时照常给出：缺的那几格
   /// [AudiobookPlaybackFiles.fileAt] 是 null，其余句子的下标不挪（BUG-6019）。收藏夹 / 合集的句子回放、批量制卡与会话启动器同一条口径：独立字幕书
@@ -205,12 +214,7 @@ class AudiobookRepository {
   ) async {
     final Audiobook? playback = record.playbackAudiobook;
     if (playback == null) return null;
-    final List<AudioCue> cues = switch (record.identity.binding) {
-      StandaloneSrtTextBinding() => await SrtBookRepository(
-        _db,
-      ).cuesFor(record.stateKey),
-      BookTextBinding() => await cuesForBook(record.stateKey),
-    };
+    final List<AudioCue> cues = await cuesOf(record);
     if (cues.isEmpty) return null;
     final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: playback.audioPaths,

@@ -13,7 +13,8 @@ import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 /// 假下载器：`run` 回传测试受控的事件流并记录 `(系列, 卷)`；`cancel` 只计数；
 /// `discardStaging` 只记录 `(系列, 卷)`，不碰真实临时目录。
 class _FakeDownloader extends MokuroMoeVolumeDownloader {
-  _FakeDownloader(this.calls, this.discards) : super(client: MokuroMoeClient());
+  _FakeDownloader(this.calls, this.discards)
+    : super(client: MokuroMoeClient(baseUrl: 'https://mokuro.example'));
 
   final List<(String, String)> calls;
   final List<(String, String)> discards;
@@ -381,7 +382,7 @@ void main() {
       if (await root.exists()) await root.delete(recursive: true);
     });
     final MokuroMoeVolumeDownloader downloader = MokuroMoeVolumeDownloader(
-      client: MokuroMoeClient(),
+      client: MokuroMoeClient(baseUrl: 'https://mokuro.example'),
       stagingRoot: root,
     );
     final Directory v1 = downloader.stagingDirectoryFor(

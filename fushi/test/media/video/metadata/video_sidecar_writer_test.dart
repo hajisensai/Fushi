@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:transparent_image/transparent_image.dart';
 
 import '../../../helpers/cover_cache_test_helpers.dart';
+import '../../../helpers/unresolvable_directory.dart';
 
 class _MemoryArtifactStore implements SidecarArtifactHashStore {
   final Map<String, SidecarArtifactRecord> records =
@@ -233,6 +234,136 @@ void main() {
       ),
     );
     expect(missingParent.status, SidecarWriteStatus.rejectedInvalidTarget);
+  });
+
+  group('虚拟卷目录预检与最终校验（BUG-6951）', () {
+    test('只有 Windows 1005 可切换真实路径解析，其他错误保留诊断', () async {
+      for (final int code in <int>[5, 53, if (!Platform.isWindows) 1005]) {
+        await withDirectoryResolutionError(source.path, code, () async {
+          final SidecarWriteResult? failure = await writer.preflightDirectory(
+            source.path,
+          );
+          expect(failure?.status, SidecarWriteStatus.failed);
+          expect(
+            (failure!.error as FileSystemException).osError?.errorCode,
+            code,
+          );
+          final SidecarWriteResult result = await writer.write(
+            SidecarWriteRequest(
+              targetPath: p.join(source.path, 'movie.nfo'),
+              bytes: bytes('nfo'),
+            ),
+          );
+          expect(result.status, SidecarWriteStatus.failed);
+        });
+      }
+      expect(await source.list().toList(), isEmpty);
+      expect(store.records, isEmpty);
+    });
+
+    test('目录通过预检后失效仍拒写，不复用下载前的结果', () async {
+      final Directory parent = await source.createTemp('season');
+      expect(await writer.preflightDirectory(parent.path), isNull);
+      await parent.delete();
+      final SidecarWriteResult result = await writer.write(
+        SidecarWriteRequest(
+          targetPath: p.join(parent.path, 'poster.jpg'),
+          bytes: bytes('jpg'),
+        ),
+      );
+      expect(result.status, SidecarWriteStatus.rejectedInvalidTarget);
+      expect(await parent.exists(), isFalse);
+      expect(store.records, isEmpty);
+    });
+
+    test('根或子目录报 1005 时用同一 NT 命名空间，保留原件保护和原子写入', () async {
+      final Directory child = await source.createTemp('劇集');
+      final String nfo = p.join(source.path, 'movie.nfo');
+      final String jpg = p.join(child.path, 'poster.jpg');
+      await withDirectoryResolutionError(source.path, 1005, () async {
+        expect(await writer.preflightDirectory(source.path), isNull);
+        expect(await writer.preflightDirectory(child.path), isNull);
+        final SidecarWriteSummary results = await writer
+            .writeAll(<SidecarWriteRequest>[
+              SidecarWriteRequest(targetPath: nfo, bytes: bytes('nfo')),
+              SidecarWriteRequest(targetPath: jpg, bytes: bytes('jpg')),
+            ]);
+        expect(results.writtenCount, 2);
+      });
+      expect(await File(nfo).readAsString(), 'nfo');
+      expect(await File(jpg).readAsString(), 'jpg');
+      await File(jpg).writeAsString('edited');
+      await withDirectoryResolutionError(child.path, 1005, () async {
+        expect(await writer.preflightDirectory(child.path), isNull);
+        final SidecarWriteResult protected = await writer.write(
+          SidecarWriteRequest(
+            targetPath: jpg,
+            bytes: bytes('replacement'),
+            policy: SidecarWritePolicy.overwrite,
+          ),
+        );
+        expect(protected.status, SidecarWriteStatus.protectedModified);
+      });
+      expect(await File(jpg).readAsString(), 'edited');
+      expect(
+        await child.list().map((FileSystemEntity e) => e.path).toList(),
+        <String>[jpg],
+      );
+    }, skip: !Platform.isWindows);
+
+    test('1005 后目录句柄也打不开，拒绝以字符串边界放行', () async {
+      final String missing = p.join(source.path, 'gone');
+      final SidecarWriteResult? failure = await withDirectoryResolutionError(
+        missing,
+        1005,
+        () => writer.preflightDirectory(missing),
+      );
+      expect(failure?.status, SidecarWriteStatus.failed);
+      expect(failure?.error.toString(), contains('CreateFileW'));
+    }, skip: !Platform.isWindows);
+
+    test('1005 时预检后换成越界联接，拒绝前缀碰撞与直接覆盖目标链接', () async {
+      final Directory outside = await Directory(
+        '${source.path}-other',
+      ).create();
+      final String junction = p.join(source.path, 'linked');
+      await Directory(junction).create();
+      await withDirectoryResolutionError(source.path, 1005, () async {
+        expect(await writer.preflightDirectory(junction), isNull);
+      });
+      await Directory(junction).delete();
+      final ProcessResult created = await Process.run('cmd', <String>[
+        '/d',
+        '/c',
+        'mklink',
+        '/J',
+        junction,
+        outside.path,
+      ]);
+      expect(created.exitCode, 0, reason: '${created.stdout}${created.stderr}');
+      await withDirectoryResolutionError(source.path, 1005, () async {
+        for (final String target in <String>[
+          p.join(junction, 'movie.nfo'),
+          junction,
+        ]) {
+          final SidecarWriteResult result = await writer.write(
+            SidecarWriteRequest(
+              targetPath: target,
+              bytes: bytes('x'),
+              policy: SidecarWritePolicy.overwrite,
+              allowProtectedOverwrite: true,
+            ),
+          );
+          expect(result.status, SidecarWriteStatus.rejectedSymbolicLink);
+        }
+        expect(
+          (await writer.preflightDirectory(junction))?.status,
+          SidecarWriteStatus.rejectedSymbolicLink,
+        );
+      });
+      expect(await outside.list().toList(), isEmpty);
+      expect(store.records, isEmpty);
+    }, skip: !Platform.isWindows);
   });
 
   test('符号链接父目录若解析到来源外则拒绝写入', () async {

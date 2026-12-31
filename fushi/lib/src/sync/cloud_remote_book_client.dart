@@ -31,6 +31,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart'
     show deleteCloudBookFolder, isReservedSyncFolderName;
 import 'package:fushi/src/sync/sync_file_ref.dart' show SyncFileRef;
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 
 /// 把任意云盘备份后端（Google Drive / WebDAV / OneDrive / Dropbox / FTP / SFTP）
@@ -41,7 +42,7 @@ import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 /// （由同步上传产生）。本适配器把「根文件夹列子项 → 过滤保留区 → 探测每本是否含
 /// .epub 内容 → 组装 [RemoteBookInfo]」收敛成 [listRemoteBooks]，把「按 folderId
 /// 取首个 .epub 资产并下载到本地」收敛成 [getRemoteBook]（**只下载不导入**，导入由
-/// 书架页 `_importRemoteBookFile` 负责，避免双重导入）。
+/// `RemoteBookDownloader` 负责，避免双重导入）。
 ///
 /// [backend] **必须**是 `resolveSyncBackend` 的产物（含 `ObfuscatingSyncBackend`
 /// 解混淆装饰层），否则下载下来的 .epub 是混淆字节、无法导入。
@@ -131,7 +132,15 @@ class CloudRemoteBookClient implements RemoteBookClient {
 
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async {
-    final List<SyncFileRef> folders = await backend.listBooks(rootFolderId);
+    final List<SyncFileRef> folders;
+    try {
+      folders = await backend.listBooks(rootFolderId);
+    } on SyncNotFoundError {
+      // 根在别处被删 / 被换掉：作废缓存，下一次建书架来源时按名重新找。
+      final FushiDatabase? db = database;
+      if (db != null) await forgetSyncRoot(backend, SyncRepository(db));
+      rethrow;
+    }
     final List<SyncFileRef> bookFolders = <SyncFileRef>[
       for (final SyncFileRef f in folders)
         if (!isReservedSyncFolderName(f.name)) f,
@@ -294,13 +303,14 @@ class CloudRemoteBookClient implements RemoteBookClient {
   /// 把 [folderId]（= [RemoteBookInfo.downloadId] = 书文件夹定位符）里的首个 `.epub`
   /// 内容资产下载到 [destination]。
   ///
-  /// **只下载不导入**：导入由书架页 `_importRemoteBookFile` 负责，不在此调
+  /// **只下载不导入**：导入由 `RemoteBookDownloader` 负责，不在此调
   /// orchestrator 的合并下载+导入函数（它内含 EPUB 导入器，会双重导入）。
   @override
   Future<void> getRemoteBook(
     String folderId,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     final List<AssetEntry> children = await backend.listChildren(folderId);
     // 漫画包新名 `.manga.zip` 优先，其次 `.epub`（EPUB / 旧版漫画包）。

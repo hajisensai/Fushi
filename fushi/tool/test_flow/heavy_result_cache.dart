@@ -15,8 +15,8 @@
 // throw-away copy of the index so the real one is never touched), the command
 // as resolved (SDK path included), the directory it ran from relative to
 // the checkout, and the project variables that gate or point tests at real
-// libraries / data (FUSHI_* / SRS_* minus the heavy / dist / bug tooling
-// knobs). So two worktrees on the same content share a result.
+// libraries / data (FUSHI_* / SRS_* minus the heavy / dist / sched / bug
+// tooling knobs). So two worktrees on the same content share a result.
 //
 // Only exit 0 is kept (a red run always runs again), only for test / analyze
 // kinds and never for a command whose files or machine output the caller
@@ -61,16 +61,43 @@ const List<String> kHeavyUncacheableArgs = <String>[
 ];
 
 /// Environment-variable name prefixes whose variables steer only how heavy /
-/// dist / bug tooling runs, never what a test or analyze run concludes: left
-/// out of the key so they do not split it.
+/// dist / bug tooling and the scheduler run, never what a test or analyze run concludes: left
+/// out of the key so they do not split it. A variable that a test or the code
+/// under test reads has no name of these (the test of this list looks).
 const List<String> kHeavyKeyIgnoredEnvPrefixes = <String>[
   'FUSHI_HEAVY',
   'FUSHI_DIST_',
+  'FUSHI_SCHED_',
+  'FUSHI_COMPILE_',
   'FUSHI_BUG_',
+  'FUSHI_READS_',
 ];
 
 bool _projectEnvName(String name) =>
     name.startsWith('FUSHI_') || name.startsWith('SRS_');
+
+/// Variables without the project's name that point tests or the code under test
+/// at libraries, data and services, by the start of their names, or gate them:
+/// in the key like the project's own. The test of this list finds the names our
+/// Dart code reads and has each here or in its list of what is the machine's.
+const List<String> kHeavyKeyEnvPrefixes = <String>[
+  'ASR_',
+  'CHROME_',
+  'CI',
+  'DUMP_OUT',
+  'GALDRIVER_',
+  'GALTEST_',
+  'GALV_',
+  'GITHUB_ACTIONS',
+  'HANABI_',
+  'HF_',
+  'HIBIKI_',
+  'IRODORI_',
+  'KAVITA_',
+  'MPV_HOME',
+  'RELEASE_MATRIX_',
+  'SEASON_MATRIX_',
+];
 
 bool _envSet(String? v) {
   if (v == null) return false;
@@ -92,12 +119,27 @@ bool heavyEnvWritesFiles(String name) =>
 
 /// The project variables that can change what a run concludes (they gate or
 /// point tests at real libraries / data: FUSHI_TEST_FFMPEG, FUSHI_SRS_REAL_DB,
-/// FUSHI_FSRS_ID_AUDIT, FUSHI_FLUTTER ...), sorted by name, for the key. A
-/// green run without such a switch says nothing about a run with it.
-Map<String, String> heavyResultKeyEnvironment(Map<String, String> env) {
+/// FUSHI_FSRS_ID_AUDIT, FUSHI_FLUTTER ...), sorted by name. Whoever sets one
+/// means this run by it (heavy_offload.dart heavyEnvReadHere).
+Map<String, String> heavyProjectEnvironment(Map<String, String> env) =>
+    _envOf(env, _projectEnvName);
+
+/// Those and [kHeavyKeyEnvPrefixes], which a machine may have set for good, for
+/// the key. A green run without such a switch says nothing about a run with it.
+Map<String, String> heavyResultKeyEnvironment(Map<String, String> env) =>
+    _envOf(
+      env,
+      (String n) =>
+          _projectEnvName(n) || kHeavyKeyEnvPrefixes.any(n.startsWith),
+    );
+
+Map<String, String> _envOf(
+  Map<String, String> env,
+  bool Function(String name) counts,
+) {
   final List<String> names =
       env.keys
-          .where(_projectEnvName)
+          .where(counts)
           .where((String n) => !kHeavyKeyIgnoredEnvPrefixes.any(n.startsWith))
           .toList()
         ..sort();

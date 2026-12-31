@@ -785,12 +785,20 @@ class _VideoPagePlaybackRemote
               '（与 app 内上传披露框的「同意」写同一份记录），或在 OCR 设置里换本机引擎',
         );
       }
-      return _subtitleOutcome(
+      final Map<String, Object?> outcome = _subtitleOutcome(
         job,
         osd,
         before: before,
         fallback: '「$label」整轨 OCR 没有产出字幕',
       );
+      // 识别稿的 id：外部 AI 凭它逐条读、改识别出来的文字。
+      return <String, Object?>{
+        ...outcome,
+        'transcriptId': ?(await ImageSubtitleTranscript.openSelected(
+          await AppPaths.videoSubtitlesDirectory(),
+          '${outcome['subtitle']}',
+        ))?.id,
+      };
     });
   }
 
@@ -1080,6 +1088,7 @@ class _VideoPagePlaybackRemote
   /// 与盘菜单键位 / 遥控器同一条路径（[_VideoFushiPageState._runDiscNavigation] 里的
   /// `controller.discMenuKey`），只是失败不弹 OSD、带回给调用方；同样不唤起控制栏。
   @override
+  @startsPlayback
   Future<void> discMenuKey(VideoDiscMenuKey key) async {
     final VideoPlayerController controller = _requireController();
     if (!controller.isBlurayNavigationSession) {

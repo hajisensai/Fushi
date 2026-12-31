@@ -1,27 +1,21 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:test/test.dart';
 
-import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  late String readerSource;
-  late String controllerSource;
-
-  setUpAll(() {
-    readerSource = readReaderPageSource();
-    controllerSource = File(
-      '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
-    ).readAsStringSync();
-  });
+  final DartSource reader = DartSource.file(
+    'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+  );
+  final DartSource controller = DartSource.file(
+    '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
+  );
 
   test(
     'section restore completion replays unchanged current cue highlight',
     () {
-      final String restore = _functionSource(
-        controllerSource,
-        'void notifySectionRestoreCompleted({',
-        'void cancelChapterTransition()',
+      final String restore = controller.bodyCode(
+        'notifySectionRestoreCompleted',
       );
       expect(
         restore,
@@ -31,11 +25,7 @@ void main() {
             'the WebView can replay highlight after cue maps are rebuilt',
       );
 
-      final String update = _functionSource(
-        controllerSource,
-        'void tick(int posMs, {bool forceNotify = false})',
-        'bool _trackPlaybackCue(',
-      );
+      final String update = controller.bodyCode('tick');
       final int sameCueIndex = update.indexOf(
         'if (chapterIdx == _currentCueIndex)',
       );
@@ -53,19 +43,17 @@ void main() {
             'same-cue restore replay must happen before the unchanged-cue '
             'early return',
       );
-      expect(
-        update.substring(forceNotifyIndex, returnIndex),
-        contains('_notifyCueListeners()'),
+      final int notify = update.indexOf(
+        '_notifyCueListeners()',
+        forceNotifyIndex,
       );
+      expect(notify, greaterThan(forceNotifyIndex));
+      expect(notify, lessThan(returnIndex));
     },
   );
 
   test('follow audio controls reveal only, not whether cue is highlighted', () {
-    final String onCueChanged = _functionSource(
-      readerSource,
-      'void _onCueChanged() {',
-      'Future<void> _handleCueCrossChapter',
-    );
+    final String onCueChanged = reader.bodyCode('_onCueChanged');
 
     expect(onCueChanged, contains('controller.revealDecision'));
     // TODO-724：highlight 调用从单行扩成多行并新增 pauseEnabled(imagePauseSec>0) 形参，
@@ -82,8 +70,12 @@ void main() {
           'highlight must be called even when follow audio makes reveal '
           'false',
     );
-    final int hlEnd = (hlIndex + 200).clamp(0, onCueChanged.length);
-    final String hlCall = onCueChanged.substring(hlIndex, hlEnd);
+    final String hlCall = reader.code(
+      callsNamed(
+        reader.body('_onCueChanged'),
+        'highlight',
+      ).lastWhere((c) => c.toSource().startsWith('AudiobookBridge.highlight(')),
+    );
     expect(hlCall, contains('cue: cue'), reason: 'highlight 仍须传当前 cue');
     expect(
       hlCall,
@@ -106,44 +98,23 @@ void main() {
     // 真因：_onCueChanged 结尾**无条件** _syncPositionFromCurrentCue()，重开 / 暂停态把当前
     // cue 高亮上去（reveal=false）也会把恢复好的滚动位置覆盖成暂停中的音频 cue 位置（真机：
     // restore=244 被 cue ns=995 覆盖成 440、charOffset 退化成 -1）→ 每次重开回到那条固定 cue。
-    final String onCueChanged = _functionSource(
-      readerSource,
-      'void _onCueChanged() {',
-      'Future<void> _handleCueCrossChapter',
-    );
-    // 末尾的逐句 highlight 调用之后，位置同步必须被 `if (reveal)` 包住——而不是裸调用。
-    final int hlIndex = onCueChanged.lastIndexOf('AudiobookBridge.highlight(');
-    final String tail = onCueChanged.substring(hlIndex);
-    final int syncIndex = tail.indexOf('_syncPositionFromCurrentCue()');
+    final scope = reader.body('_onCueChanged');
+    final highlight = callsNamed(
+      scope,
+      'highlight',
+    ).lastWhere((c) => c.toSource().startsWith('AudiobookBridge.highlight('));
+    final sync = callsNamed(scope, '_syncPositionFromCurrentCue').single;
+    expect(sync.offset, greaterThan(highlight.end));
     expect(
-      syncIndex,
-      isNonNegative,
-      reason: '末尾仍须有位置同步（reveal 为真时用 cue 落库，不回归 724）',
-    );
-    final int guardIndex = tail.indexOf('if (reveal)');
-    expect(
-      guardIndex,
-      isNonNegative,
-      reason: 'cue 位置覆盖必须门控在 reveal 内（被动高亮不得覆盖用户滚动位置）',
-    );
-    expect(
-      guardIndex,
-      lessThan(syncIndex),
-      reason: 'if (reveal) 必须在 _syncPositionFromCurrentCue() 之前包住它',
-    );
-    // 末尾的位置同步不得是脱离 reveal 门的裸调用。
-    expect(
-      tail,
-      isNot(contains('    );\n    _syncPositionFromCurrentCue();')),
-      reason: '位置同步不得在 highlight 之后裸调用（必须在 if (reveal) 块内）',
+      nodesOf<IfStatement>(scope).any(
+        (guard) =>
+            guard.offset > highlight.end &&
+            guard.expression.toSource() == 'reveal' &&
+            guard.thenStatement.offset <= sync.offset &&
+            guard.thenStatement.end >= sync.end,
+      ),
+      isTrue,
+      reason: '仅 reveal 时允许同步阅读位置',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

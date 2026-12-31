@@ -14,7 +14,6 @@ const Map<String, String> kWebComicSiteNames = <String, String>{
   'www.mangacopy.com': '拷贝漫画',
   '*.copymanga.tv': '拷贝漫画',
   '*.copymanga.site': '拷贝漫画',
-  'hitomi.la': 'Hitomi',
 };
 
 /// [host] 对应的站点显示名；不认识时为 null。

@@ -387,16 +387,10 @@ void main() {
         final String control = File(
           'windows/installer/process_control.iss',
         ).readAsStringSync();
-        final int at = control.indexOf(
-          'procedure FushiTerminateAppProcessTree();',
-        );
-        expect(at, greaterThan(0));
-        final int end = control.indexOf('\nend;', at);
-        expect(end, greaterThan(at));
-        final String body = control.substring(at, end);
-
+        final String body = _processTreeBody(control);
+        // 限定到同一条 if 条件，不能借别的分支里的镜像名蒙混过关。
         final List<RegExpMatch> expansions = RegExp(
-          r'if\s+([\s\S]*?)\s+then\s+begin\s+FushiAppendPid\(Targets, Pids\[I\]\);\s+Grew := True;',
+          r'\bif\s+([^;]+?)\s+then\s+begin\s+FushiAppendPid\(Targets, Pids\[I\]\);\s+Grew := True;',
         ).allMatches(body).toList(growable: false);
         expect(
           expansions,
@@ -413,44 +407,60 @@ void main() {
       },
     );
 
-    test('update launcher is not the Flutter runner and does not take mutex', () {
-      final String main = File('windows/runner/main.cpp').readAsStringSync();
-      final String launcher = File(
-        'windows/runner/update_launcher.cpp',
-      ).readAsStringSync();
-      // BUG-5529：launcher 挪到独立目录（目录作用域改 /MT 静态 CRT），源码仍在 runner/。
-      final String cmake = File(
-        'windows/update_launcher/CMakeLists.txt',
-      ).readAsStringSync();
-      final String rootCmake = File(
-        'windows/CMakeLists.txt',
-      ).readAsStringSync();
+    test(
+      'update launcher is not the Flutter runner and does not take mutex',
+      () {
+        final String main = File('windows/runner/main.cpp').readAsStringSync();
+        final String launcher = File(
+          'windows/runner/update_launcher.cpp',
+        ).readAsStringSync();
+        // BUG-5529：launcher 挪到独立目录（目录作用域改 /MT 静态 CRT），源码仍在 runner/。
+        final String cmake = File(
+          'windows/update_launcher/CMakeLists.txt',
+        ).readAsStringSync();
+        final String rootCmake = File(
+          'windows/CMakeLists.txt',
+        ).readAsStringSync();
 
-      expect(main, contains('FushiSingleInstanceMutex'));
-      expect(main, contains('CreateMutexW'));
-      // The launcher never CREATES or holds the single-instance mutex (that is
-      // the Flutter runner's job). It MAY probe it read-only via OpenMutexW to
-      // wait (bounded) for the mutex to be released after the parent PID exits,
-      // closing the "only waited on the parent PID" blind spot (TODO-549).
-      expect(launcher, isNot(contains('CreateMutex')));
-      expect(launcher, contains('OpenMutexW'));
-      expect(launcher, contains('FushiSingleInstanceMutex'));
-      expect(launcher, contains('WaitForMutexReleased'));
-      expect(cmake, contains('add_executable(fushi_update_launcher WIN32'));
-      expect(cmake, contains('/../runner/update_launcher.cpp"'));
-      expect(
-        cmake,
-        isNot(contains('fushi_update_launcher WIN32\n  "main.cpp"')),
-      );
-      expect(
-        cmake,
-        contains(
-          'target_link_libraries(fushi_update_launcher '
-          'PRIVATE shell32 bcrypt)',
-        ),
-      );
-      expect(rootCmake, contains('fushi_update_launcher'));
-    });
+        expect(main, contains('FushiSingleInstanceMutex'));
+        expect(main, contains('CreateMutexW'));
+        // The launcher never CREATES or holds the app's single-instance mutex
+        // (that is the Flutter runner's job). It MAY create its own separate
+        // kUpdateLauncherMutex (BUG-6965) to prevent concurrent launchers, and
+        // probe FushiSingleInstanceMutex read-only via OpenMutexW to wait
+        // (bounded) for the app mutex to be released after the parent PID exits
+        // (TODO-549).
+        final List<String> createMutexCalls = RegExp(
+          r'CreateMutexW?\s*\([^;]*\)',
+        ).allMatches(launcher).map((RegExpMatch m) => m.group(0)!).toList();
+        expect(createMutexCalls, isNotEmpty);
+        for (final String call in createMutexCalls) {
+          expect(
+            call,
+            contains('kUpdateLauncherMutex'),
+            reason: 'launcher 只能创建自己的 kUpdateLauncherMutex，绝不能创建应用单实例互斥量',
+          );
+          expect(call, isNot(contains('FushiSingleInstanceMutex')));
+        }
+        expect(launcher, contains('OpenMutexW'));
+        expect(launcher, contains('FushiSingleInstanceMutex'));
+        expect(launcher, contains('WaitForMutexReleased'));
+        expect(cmake, contains('add_executable(fushi_update_launcher WIN32'));
+        expect(cmake, contains('/../runner/update_launcher.cpp"'));
+        expect(
+          cmake,
+          isNot(contains('fushi_update_launcher WIN32\n  "main.cpp"')),
+        );
+        expect(
+          cmake,
+          contains(
+            'target_link_libraries(fushi_update_launcher '
+            'PRIVATE shell32 bcrypt)',
+          ),
+        );
+        expect(rootCmake, contains('fushi_update_launcher'));
+      },
+    );
 
     test('update launcher never abandons the install on an OpenProcess(parent) '
         'failure (TODO-600)', () {
@@ -858,4 +868,37 @@ void main() {
       expect(withSpace, contains("TARGET_APP='/Applications/My App.app'"));
     });
   });
+}
+
+// Inno Pascal：跳过注释与串内关键字，按嵌套 begin / end 配对。
+// 这里只解析进程树过程用到的复合语句，不把后一个过程的条件算进来。
+String _processTreeBody(String source) {
+  final RegExp tokens = RegExp(
+    r"'(?:''|[^'])*'|//[^\r\n]*|\{[^}]*\}|\(\*[\s\S]*?\*\)|\w+|\s+|.",
+  );
+  final RegExp comment = RegExp(r'^(?://|\{|\(\*)');
+  final StringBuffer body = StringBuffer();
+  String previous = '';
+  bool selected = false;
+  int depth = 0;
+  for (final RegExpMatch match in tokens.allMatches(source)) {
+    final String token = match[0]!;
+    if (comment.hasMatch(token)) {
+      if (depth > 0) body.write(' ');
+      continue;
+    }
+    if (!selected) {
+      if (token.trim().isEmpty) continue;
+      selected =
+          previous == 'procedure' && token == 'FushiTerminateAppProcessTree';
+      previous = token;
+      continue;
+    }
+    if (token == 'procedure' || token == 'function') break;
+    if (token == 'begin') depth++;
+    if (depth == 0) continue;
+    body.write(token);
+    if (token == 'end' && --depth == 0) return body.toString();
+  }
+  fail('找不到完整的 FushiTerminateAppProcessTree 过程');
 }

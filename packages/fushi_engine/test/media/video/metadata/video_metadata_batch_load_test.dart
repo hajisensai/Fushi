@@ -10,6 +10,8 @@ import 'package:test/test.dart';
 
 import '../../../support/query_counter.dart';
 
+typedef _Identity = ({String provider, String externalId});
+
 void main() {
   late QueryCounter counter;
   late FushiDatabase db;
@@ -396,6 +398,87 @@ void main() {
     );
   });
 
+  test('按 provider 身份整批取作品、整批取季集：同单条读口，语句数固定', () async {
+    final List<int> ids = <int>[for (int i = 0; i < 4; i++) await work('w$i')];
+    // 同一身份挂在两部作品上：主身份那部赢，与 identityKey 的先后无关。
+    await identity('tmdb', 'shared', workId: ids[0]);
+    await identity('tmdb', 'shared', workId: ids[1], primary: true);
+    // 交叉组合 (anilist, shared) 不存在；别的归属用同一 id 也不算作品。
+    await identity('anilist', '7', workId: ids[2]);
+    final int s1 = await season(ids[0], 1);
+    final int s0 = await season(ids[0], 0);
+    await identity('anilist', 'season-only', seasonId: s1);
+    await episode(s1, 2);
+    await episode(s1, 1);
+    await season(ids[1], 1);
+
+    const List<_Identity> keys = <_Identity>[
+      (provider: 'tmdb', externalId: 'shared'),
+      (provider: 'anilist', externalId: '7'),
+      (provider: 'tmdb', externalId: '7'),
+      (provider: 'anilist', externalId: 'shared'),
+      (provider: 'anilist', externalId: 'season-only'),
+    ];
+    counter.reset();
+    final Map<_Identity, VideoMetadataWorkRow> works = await db
+        .getVideoMetadataWorksByProviderIdentities(keys);
+    expect(counter.selects, hasLength(2));
+    expect(
+      works.map(
+        (_Identity key, VideoMetadataWorkRow row) =>
+            MapEntry<_Identity, int>(key, row.id),
+      ),
+      <_Identity, int>{
+        (provider: 'tmdb', externalId: 'shared'): ids[1],
+        (provider: 'anilist', externalId: '7'): ids[2],
+      },
+    );
+    for (final (:String provider, :String externalId) in keys) {
+      expect(
+        works[(provider: provider, externalId: externalId)],
+        await db.getVideoMetadataWorkByProviderIdentity(
+          provider: provider,
+          externalId: externalId,
+        ),
+        reason: '$provider/$externalId',
+      );
+    }
+
+    counter.reset();
+    final Map<int, List<VideoMetadataSeasonEpisodes>> seasons = await db
+        .getVideoMetadataSeasonsWithEpisodesOfWorks(ids);
+    expect(counter.selects, hasLength(2));
+    expect(seasons.keys, unorderedEquals(<int>[ids[0], ids[1]]));
+    expect(
+      seasons[ids[0]]!.map((VideoMetadataSeasonEpisodes s) => s.season.id),
+      <int>[s0, s1],
+    );
+    for (final int id in ids) {
+      final List<VideoMetadataSeasonEpisodes> single = await db
+          .getVideoMetadataSeasonsWithEpisodes(id);
+      final List<VideoMetadataSeasonEpisodes> batch =
+          seasons[id] ?? const <VideoMetadataSeasonEpisodes>[];
+      expect(
+        batch.map((VideoMetadataSeasonEpisodes s) => s.season),
+        single.map((VideoMetadataSeasonEpisodes s) => s.season),
+      );
+      for (int i = 0; i < batch.length; i++) {
+        expect(batch[i].episodes, single[i].episodes);
+      }
+    }
+
+    counter.reset();
+    expect(
+      await db.getVideoMetadataWorksByProviderIdentities(const <_Identity>[]),
+      isEmpty,
+    );
+    expect(
+      await db.getVideoMetadataSeasonsWithEpisodesOfWorks(const <int>[]),
+      isEmpty,
+    );
+    expect(counter.selects, isEmpty);
+  });
+
   test('批量读口与单条读口逐项相同，语句数固定', () async {
     final int collectionId = await db.createMediaCollection(
       'C',
@@ -527,6 +610,74 @@ void main() {
     expect(await db.getEpubBooksByUids(const <String>[]), isEmpty);
     expect(await db.getSrtBooksByUids(const <String>[]), isEmpty);
     expect(await db.getMediaCollectionsByIds(const <int>[]), isEmpty);
+    expect(counter.selects, isEmpty);
+  });
+
+  test('多部作品的季与分集、按资料源身份找作品：语句数与作品数无关', () async {
+    final List<int> works = <int>[
+      for (int i = 0; i < 5; i++) await work('w$i'),
+    ];
+    for (final int id in works) {
+      await identity('anilist', 'a$id', workId: id);
+      for (final int number in <int>[2, 1]) {
+        final int s = await season(id, number);
+        await episode(s, 2);
+        await episode(s, 1);
+      }
+    }
+    // 两部作品都认同一个身份：主身份优先，与单条读口一致。
+    await identity('tmdb', 'shared', workId: works[0]);
+    await identity('tmdb', 'shared', workId: works[1], primary: true);
+
+    counter.reset();
+    final Map<int, List<VideoMetadataSeasonEpisodes>> seasons = await db
+        .getVideoMetadataSeasonsWithEpisodesOfWorks(works);
+    final Map<({String provider, String externalId}), VideoMetadataWorkRow>
+    found = await db.getVideoMetadataWorksByProviderIdentities(
+      <({String provider, String externalId})>[
+        for (final int id in works) (provider: 'anilist', externalId: 'a$id'),
+        (provider: 'tmdb', externalId: 'shared'),
+        // 同一个外部 id、别的资料源：不认。
+        (provider: 'mal', externalId: 'shared'),
+      ],
+    );
+    expect(counter.selects, hasLength(4));
+
+    expect(seasons.keys, unorderedEquals(works));
+    expect(
+      seasons[works[3]]!.map(
+        (VideoMetadataSeasonEpisodes s) => (
+          s.season.seasonNumber,
+          s.episodes
+              .map((VideoMetadataEpisodeRow e) => e.episodeNumber)
+              .join(','),
+        ),
+      ),
+      <(int, String)>[(1, '1,2'), (2, '1,2')],
+    );
+    expect(found, hasLength(6));
+    for (final int id in works) {
+      expect(found[(provider: 'anilist', externalId: 'a$id')]!.id, id);
+    }
+    expect(
+      found[(provider: 'tmdb', externalId: 'shared')]!.id,
+      (await db.getVideoMetadataWorkByProviderIdentity(
+        provider: 'tmdb',
+        externalId: 'shared',
+      ))!.id,
+    );
+
+    counter.reset();
+    expect(
+      await db.getVideoMetadataSeasonsWithEpisodesOfWorks(const <int>[]),
+      isEmpty,
+    );
+    expect(
+      await db.getVideoMetadataWorksByProviderIdentities(
+        const <({String provider, String externalId})>[],
+      ),
+      isEmpty,
+    );
     expect(counter.selects, isEmpty);
   });
 }

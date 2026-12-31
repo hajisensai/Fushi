@@ -4,6 +4,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -405,6 +406,7 @@ void main() {
   test('一次 complete 往返：回复经校验落成主题', () async {
     late Map<String, Object?> sent;
     final AiChatClient client = AiChatClient(
+      feature: AiFeature.musicVisualizerTheme,
       rateLimiter: AiRateLimiter(),
       client: MockClient((http.Request request) async {
         sent = jsonDecode(request.body) as Map<String, Object?>;

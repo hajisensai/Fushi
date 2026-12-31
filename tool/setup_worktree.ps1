@@ -70,6 +70,13 @@ $here = (& git rev-parse --show-toplevel 2>$null | Out-String).Trim()
 if (-not $here) {
     throw "不在 git 仓库内，无法定位 worktree。先 cd 到目标 worktree 再运行。"
 }
+# 就绪的是当前目录所在的检出。用别的检出里的那份脚本启动时，意图多半是脚本所在的检出：
+# 不猜，直接报错——以前照当前目录初始化完还打印「就绪」，要用的那个其实什么都没有(BUG-6897)。
+# 两边都取 git 报的根目录，写法一致，可以直接比。
+$own = (& git -C $PSScriptRoot rev-parse --show-toplevel 2>$null | Out-String).Trim()
+if ($own -ine $here) {
+    throw "当前目录在 $here，脚本却是 $own 的。先 cd 到要初始化的 worktree，再跑它自己的 tool/setup_worktree.ps1。"
+}
 
 $mainLine = (& git worktree list --porcelain | Select-String '^worktree ' | Select-Object -First 1)
 if (-not $mainLine) { throw "无法解析 git worktree list 输出。" }
@@ -263,6 +270,14 @@ finally {
     Pop-Location
 }
 if ($hookExit -ne 0) { throw "tool/git_hooks/install.sh failed (exit $hookExit)." }
+
+# --- CI 红了自动转回 Claude Code 会话 -----------------------------------------------
+# 用户级钩子，只给对仓库有写权限的人装，每个版本只装一次；装不上不影响初始化。
+# 说明见 docs/agent/rules-detail.md「CI 红了自动转交」。
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    & node (Join-Path $here 'tool/claude_hooks/ci_red_watch.mjs') --install --if-maintainer
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'tool/claude_hooks/ci_red_watch.mjs 没装上，CI 红了不会自动转回会话。' }
+}
 
 # --- bootstrap(pub get + 打补丁) ------------------------------------------
 if ($SkipBootstrap) {

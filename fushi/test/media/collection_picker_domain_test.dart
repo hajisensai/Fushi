@@ -185,8 +185,9 @@ void main() {
                 onPressed: () => showAddToCollectionDialog(
                   context: context,
                   database: db,
-                  mediaType: MediaKind.epub,
-                  entryKey: entryKey,
+                  members: <CollectionMemberAddition>[
+                    CollectionMemberAddition.of(MediaKind.epub, entryKey),
+                  ],
                 ),
                 child: const Text('open'),
               ),
@@ -219,11 +220,107 @@ void main() {
     expect(find.text('游戏合集'), findsNothing);
   });
 
+  // ── 批量（多选栏「加入合集」，反馈 HWqknkaR8P） ─────────────────────────
+
+  Future<void> openBatch(
+    WidgetTester tester,
+    FushiDatabase db,
+    List<CollectionMemberAddition> members,
+  ) async {
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) => TextButton(
+                onPressed: () => showAddToCollectionDialog(
+                  context: context,
+                  database: db,
+                  members: members,
+                  defaultNewName: '新系列',
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('批量：已在的跳过，其余按给定顺序追加；全在里面的合集置灰', (WidgetTester tester) async {
+    final FushiDatabase db = await openDb();
+    final int partly = await db.createMediaCollection('部分');
+    await db.addToCollection(partly, MediaKind.video, 'video/2');
+    final int full = await db.createMediaCollection('全在');
+    for (final String key in <String>['video/1', 'video/2', 'video/3']) {
+      await db.addToCollection(full, MediaKind.video, key);
+    }
+    await openBatch(tester, db, <CollectionMemberAddition>[
+      for (final String key in <String>['video/1', 'video/2', 'video/3'])
+        CollectionMemberAddition.of(MediaKind.video, key),
+    ]);
+    expect(
+      find.textContaining(t.add_to_collection_partly_in(n: 1, total: 3)),
+      findsOneWidget,
+    );
+    // 置灰的那条点了不关弹窗。
+    await tester.tap(find.byKey(ValueKey<String>('add_to_collection_$full')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(ValueKey<String>('add_to_collection_$partly')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(ValueKey<String>('add_to_collection_$partly')));
+    await tester.pumpAndSettle();
+    expect(
+      (await db.getCollectionItems(
+        partly,
+      )).map((MediaCollectionItemRow m) => m.entryKey),
+      <String>['video/2', 'video/1', 'video/3'],
+    );
+  });
+
+  testWidgets('批量：新建合集一次装进全部所选', (WidgetTester tester) async {
+    final FushiDatabase db = await openDb();
+    await openBatch(tester, db, <CollectionMemberAddition>[
+      CollectionMemberAddition.of(MediaKind.video, 'video/1'),
+      CollectionMemberAddition.of(MediaKind.video, 'video/2'),
+    ]);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('add_to_collection_create_new')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.dialog_ok));
+    await tester.pumpAndSettle();
+    final MediaCollectionRow created =
+        (await db.getAllMediaCollections()).single;
+    expect(created.name, '新系列');
+    expect(await db.getCollectionItems(created.id), hasLength(2));
+  });
+
+  testWidgets('批量：跨库页域不弹选择、什么都不写', (WidgetTester tester) async {
+    final FushiDatabase db = await openDb();
+    await openBatch(tester, db, <CollectionMemberAddition>[
+      CollectionMemberAddition.of(MediaKind.video, 'video/1'),
+      CollectionMemberAddition.of(MediaKind.srt, 'srt-1'),
+    ]);
+    expect(
+      find.byKey(const ValueKey<String>('add_to_collection_create_new')),
+      findsNothing,
+    );
+    expect(await db.getAllMediaCollections(), isEmpty);
+    // toast 的定时器收尾。
+    await tester.pump(const Duration(seconds: 10));
+  });
+
   test('弹窗候选只走数据层的域过滤来源（源码守卫）', () {
     final String src = File(
       'lib/src/media/collections/add_to_collection_dialog.dart',
     ).readAsStringSync();
-    expect(src.contains('getMediaCollectionsForEntryDomain('), isTrue);
+    expect(src.contains('getMediaCollectionsInDomain('), isTrue);
     expect(
       src.contains('getAllMediaCollections('),
       isFalse,

@@ -649,8 +649,7 @@ class _VideoExternalProviderSettingsSectionState
 /// 的 `Row` 又是全宽再各占一半。宽窗下看起来就是「输入框只占左半边、开关孤零
 /// 零在最右、中间一大片空白」。
 ///
-/// 左右基线由本组件自己承接（`rowHorizontal`，与 `DiscoverySourceSettingsSection`
-/// / 普通设置行同一条）：设置 schema 的 `SettingsCustomItem` 是裸渲染、不给
+/// 左右基线由本组件自己承接（`rowHorizontal`，与普通设置行同一条）：设置 schema 的 `SettingsCustomItem` 是裸渲染、不给
 /// 内边距，此前本段被宿主 [TorrentSettingsSection] 包着才有边距，一旦单独挂进
 /// 设置分区就整块贴到卡片左沿，标题/输入框比上一行的图标还靠左（用户截图）。
 ///

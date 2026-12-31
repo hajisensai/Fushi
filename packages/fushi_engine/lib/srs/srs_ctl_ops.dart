@@ -17,7 +17,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 /// `docs/specs/2026-10-26-ai-operations-agent-design.md` §4），与 `srs_ctl_routes.dart` 的路由一一对应。
 /// app（`fushi/lib/src/ops/op_descriptions_srs.dart`）与无头服务端（`admin_srs_ctl.dart`）共用这一份。
 ///
-/// 撤销统一按撤销凭据走（`package:fushi_engine/srs/srs_edit_undo.dart`，[_editUndo]）：路由在
+/// 撤销统一按撤销凭据走（`package:fushi_engine/srs/srs_edit_undo.dart`，[srsCtlEditUndo]）：路由在
 /// [SrsDbStore.undoable] 里写入、记下每个被改字段键的改前 / 改后值与修改记录的 dot；撤销时内核按库里的修改记录
 /// 裁决，只还原之后没被别人动过的键（同步拉进来的别的设备的修改、AI / 别处又改过的保留现值），撤销结果按
 /// 全部 / 部分 / 一处都没撤成报 done / partial / superseded，没撤成的键列在 message 里（[srsUndoOutcome]）：
@@ -439,7 +439,7 @@ OpUndoOutcome srsUndoOutcome(SrsEditUndoResult r) {
 /// dot）+ [show] 给人看的字段；撤销 = [SrsDbStore.revertEdits]，只还原之后没被别人动过的键。
 ///
 /// [legacy]：这一版之前记下的载荷（没有 `undo` 键）换成没有 dot 的凭据，内核只能按值核对。
-OpUndo _editUndo(
+OpUndo srsCtlEditUndo(
   SrsCtlHost host, {
   required Set<String> ownedFields,
   required Map<String, Object?> Function(CtlCall call, Object? result) show,
@@ -534,7 +534,7 @@ SrsEntityKind _kindOf(Map<String, Object?> payload, String key) =>
     srsCtlEntityKind('${payload[key]}');
 
 /// 批量改笔记：撤销 = 实际写下的字段写回原值（之后又被改过的保留现值）。
-OpUndo _noteBatchUndo(SrsCtlHost host, SrsCtlNoteBatch op) => _editUndo(
+OpUndo _noteBatchUndo(SrsCtlHost host, SrsCtlNoteBatch op) => srsCtlEditUndo(
   host,
   ownedFields: const <String>{'note.f/*'},
   show: (CtlCall call, Object? result) => <String, Object?>{
@@ -549,7 +549,7 @@ OpUndo _noteBatchUndo(SrsCtlHost host, SrsCtlNoteBatch op) => _editUndo(
 );
 
 /// 被扣住的删除选「删除」→ 撤销 = 写回 `deleted = null`（复活）；之后已被恢复 / 重新删除的不动。
-OpUndo _heldDeleteUndo(SrsCtlHost host) => _editUndo(
+OpUndo _heldDeleteUndo(SrsCtlHost host) => srsCtlEditUndo(
   host,
   ownedFields: const <String>{'entity.deleted'},
   show: (CtlCall call, Object? result) => <String, Object?>{
@@ -569,7 +569,7 @@ OpUndo _heldDeleteUndo(SrsCtlHost host) => _editUndo(
 );
 
 /// 标志 / 设置类冲突 → 撤销 = 写回裁决前生效的值。
-OpUndo _fieldResolveUndo(SrsCtlHost host) => _editUndo(
+OpUndo _fieldResolveUndo(SrsCtlHost host) => srsCtlEditUndo(
   host,
   ownedFields: const <String>{'conflict.flag', 'conflict.setting'},
   show: (CtlCall call, Object? result) => _map(result),
@@ -588,7 +588,7 @@ OpUndo _fieldResolveUndo(SrsCtlHost host) => _editUndo(
 
 /// 重复笔记合并 → 撤销 = 拆开：保留笔记被补上的字段写回原值、标签按差量撤、保留卡上新挂的前身链接
 /// （`historyFrom/<被吸收卡>`）写回原值（血统只认 true）、被吸收的笔记恢复；之后被别处改过的键保留现值。
-OpUndo _mergeUndo(SrsCtlHost host) => _editUndo(
+OpUndo _mergeUndo(SrsCtlHost host) => srsCtlEditUndo(
   host,
   ownedFields: const <String>{
     'note.f/*',
@@ -605,7 +605,7 @@ OpUndo _mergeUndo(SrsCtlHost host) => _editUndo(
 );
 
 /// 「不是重复」→ 撤销 = notDup 记录写回原值（之后被改过的保留现值）。
-OpUndo _dismissUndo(SrsCtlHost host) => _editUndo(
+OpUndo _dismissUndo(SrsCtlHost host) => srsCtlEditUndo(
   host,
   ownedFields: const <String>{'note.notDup/*'},
   show: (CtlCall call, Object? result) => <String, Object?>{
@@ -686,7 +686,7 @@ FushiOp srsPendingResolveOp(
       if (!all) 'skipped': notes.length - undo.entityCount,
     };
   },
-  undo: _editUndo(
+  undo: srsCtlEditUndo(
     host,
     // 只写待裁决笔记的删除态：确认删除写删除时刻，保留写 null。
     ownedFields: const <String>{'note.${SrsFieldKeys.deleted}'},
@@ -771,7 +771,7 @@ Iterable<FushiOp> srsDeckOrderOps(
         return json(await store.deckTree(), deck);
       });
     },
-    undo: _editUndo(
+    undo: srsCtlEditUndo(
       host,
       ownedFields: <String>{
         for (final String key in kSrsDeckOrderFields.keys) 'deck.$key',
@@ -890,7 +890,7 @@ Iterable<FushiOp> srsModelOps(
         }
       },
       undo: write
-          ? _editUndo(
+          ? srsCtlEditUndo(
               host,
               // 样式只写 notetype 的 css；模板按模板 id 写 tmplDef/<id>。
               ownedFields: styling

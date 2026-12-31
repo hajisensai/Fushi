@@ -8,6 +8,7 @@
 library;
 
 import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/sync/audiobook_partial_package.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
@@ -44,6 +45,7 @@ final class LibraryHostModules {
     required this.audiobookDelay,
     required this.audiobookSubtitles,
     required this.audiobookContentRevision,
+    required this.audiobookPartialPackage,
     required this.videoSubtitleDefault,
     required this.videoSubtitleClear,
     required this.videoSidecarSubtitles,
@@ -127,6 +129,9 @@ final class LibraryHostModules {
   /// 有声书字幕。
   final HostSlot<AudiobookSubtitleHost> audiobookSubtitles;
 
+  /// 有声书增量包（只传对方没有的文件）。
+  final HostSlot<AudiobookPartialPackageHost> audiobookPartialPackage;
+
   /// 有声书内容版本。
   final HostSlot<AudiobookContentRevisionHost> audiobookContentRevision;
 
@@ -203,6 +208,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.audiobookDelay', audiobookDelay),
     HostSlotEntry('library.audiobookSubtitles', audiobookSubtitles),
     HostSlotEntry('library.audiobookContentRevision', audiobookContentRevision),
+    HostSlotEntry('library.audiobookPartialPackage', audiobookPartialPackage),
     HostSlotEntry('library.videoSubtitleDefault', videoSubtitleDefault),
     HostSlotEntry('library.videoSubtitleClear', videoSubtitleClear),
     HostSlotEntry('library.videoSidecarSubtitles', videoSidecarSubtitles),

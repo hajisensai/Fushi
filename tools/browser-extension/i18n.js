@@ -257,22 +257,73 @@
     NavBottom: 'popup_nav_bottom',
     NavMore: 'popup_nav_more',
   };
-  if (typeof window !== 'undefined' && g === window) {
-    Object.keys(POPUP_TOC_KEYS).forEach(function (name) {
-      var key = POPUP_TOC_KEYS[name];
+  // 已制卡 ✓ 的提示与操作面板：popup.js 读 window.i18n<名字>，app 内由 popup_settings_injection.dart
+  // 按 app 语言注入。扩展此前没有注入，面板在所有语言下都是 popup.js 里的中文回落。派生方式同上。
+  var POPUP_MINED_KEYS = {
+    MineFailed: 'card_export_failed',
+    MinedCardTitle: 'anki_mined_card_title',
+    MinedCardSubtitle: 'anki_mined_card_subtitle',
+    MinedMultipleMatches: 'anki_mined_multiple_matches',
+    MinedActionOverwrite: 'anki_mined_action_overwrite',
+    MinedActionView: 'anki_mined_action_view',
+    MinedActionAddDuplicate: 'anki_mined_action_add_duplicate',
+    MinedManageHint: 'anki_mined_manage_hint',
+    MinedDuplicateHint: 'anki_mined_duplicate_hint',
+    MinedUndoOverwrite: 'anki_overwrite_undo',
+    MinedActionCancel: 'dialog_cancel',
+    MinedOpenFailed: 'anki_note_open_failed',
+    MinedOpenNoCard: 'anki_open_no_card',
+    MinedActionFailed: 'anki_card_action_failed',
+  };
+  function installPopupStrings(prefix, table) {
+    Object.keys(table).forEach(function (name) {
       try {
-        Object.defineProperty(g, 'i18nToc' + name, {
+        Object.defineProperty(g, prefix + name, {
           configurable: true,
           enumerable: true,
-          get: function () { return t(key); },
+          get: function () { return t(table[name]); },
         });
       } catch (_) {}
     });
+  }
+  if (typeof window !== 'undefined' && g === window) {
+    installPopupStrings('i18nToc', POPUP_TOC_KEYS);
+    installPopupStrings('i18n', POPUP_MINED_KEYS);
+  }
+
+  // 词条头那一行与「⋯」菜单的按钮文案：popup.js 经 __fushiHeadLabel 读 window.__fushiHeaderLabels。
+  // app 内由 popup_settings_injection.dart 的 popupHeadLabels() 注入；扩展没有的宿主控件（关闭 /
+  // 前进后退 / 字号）不列。派生方式同上。
+  var POPUP_HEAD_KEYS = {
+    favorite: 'popup_header_button_favorite',
+    srs: 'popup_header_button_srs',
+    openAnki: 'popup_header_button_open_anki',
+    copySentence: 'popup_header_button_copy_sentence',
+    crossAppAudio: 'popup_header_button_cross_app_audio',
+    sentenceEdit: 'popup_header_button_sentence_edit',
+    advanced: 'popup_header_button_advanced',
+    toc: 'popup_header_button_toc',
+    find: 'popup_header_button_find',
+    more: 'popup_header_button_more',
+    settings: 'popup_header_button_settings',
+    mineTo: 'popup_mine_to_deck',
+  };
+  if (typeof window !== 'undefined' && g === window) {
+    var headLabels = {};
+    Object.keys(POPUP_HEAD_KEYS).forEach(function (name) {
+      Object.defineProperty(headLabels, name, {
+        enumerable: true,
+        get: function () { return t(POPUP_HEAD_KEYS[name]); },
+      });
+    });
+    g.__fushiHeaderLabels = headLabels;
   }
 
   g.fushiI18n = {
     SUPPORTED: SUPPORTED.slice(),
     POPUP_TOC_KEYS: POPUP_TOC_KEYS,
+    POPUP_MINED_KEYS: POPUP_MINED_KEYS,
+    POPUP_HEAD_KEYS: POPUP_HEAD_KEYS,
     t: t,
     get locale() { return current; },
     get setting() { return setting; },

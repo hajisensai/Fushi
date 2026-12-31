@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:audio_session/audio_session.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -52,14 +52,12 @@ class _AudioRecorderDialogPageState
 
   bool _isRecording = false;
   bool _initialised = false;
-  StreamSubscription<void>? _noisySub;
   StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<PlayerState>? _playerStateSub;
 
   @override
   void dispose() {
-    _noisySub?.cancel();
     _durationSub?.cancel();
     _positionSub?.cancel();
     _playerStateSub?.cancel();
@@ -134,7 +132,7 @@ class _AudioRecorderDialogPageState
     );
   }
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  final ClipAudioPlayer _audioPlayer = ClipAudioPlayer(duckOthers: true);
 
   final ValueNotifier<Duration> _positionNotifier = ValueNotifier<Duration>(
     Duration.zero,
@@ -194,55 +192,7 @@ class _AudioRecorderDialogPageState
           icon: FushiIcon(iconData),
           shape: playing ? ButtonShapeVariant.square : ButtonShapeVariant.round,
           tooltip: playerState?.playing == true ? t.pause : t.play,
-          onPressed: () async {
-            AudioSession? session;
-            if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
-              session = await AudioSession.instance;
-              await session.configure(
-                const AudioSessionConfiguration(
-                  avAudioSessionCategory: AVAudioSessionCategory.playback,
-                  avAudioSessionCategoryOptions:
-                      AVAudioSessionCategoryOptions.duckOthers,
-                  avAudioSessionMode: AVAudioSessionMode.defaultMode,
-                  avAudioSessionRouteSharingPolicy:
-                      AVAudioSessionRouteSharingPolicy.defaultPolicy,
-                  avAudioSessionSetActiveOptions:
-                      AVAudioSessionSetActiveOptions.none,
-                  androidAudioAttributes: AndroidAudioAttributes(
-                    contentType: AndroidAudioContentType.music,
-                    usage: AndroidAudioUsage.media,
-                  ),
-                  androidAudioFocusGainType:
-                      AndroidAudioFocusGainType.gainTransientMayDuck,
-                  androidWillPauseWhenDucked: true,
-                ),
-              );
-
-              _noisySub?.cancel();
-              _noisySub = session.becomingNoisyEventStream.listen((
-                event,
-              ) async {
-                await _audioPlayer.pause();
-                session?.setActive(false);
-              });
-            }
-
-            if (playerState == null ||
-                playerState.processingState == ProcessingState.completed) {
-              await _audioPlayer.seek(Duration.zero);
-
-              session?.setActive(true);
-              await _audioPlayer.play();
-              session?.setActive(false);
-            } else if (playerState.playing) {
-              await _audioPlayer.pause();
-              session?.setActive(false);
-            } else {
-              session?.setActive(true);
-              await _audioPlayer.play();
-              session?.setActive(false);
-            }
-          },
+          onPressed: () => unawaited(_audioPlayer.toggle()),
         );
       },
     );

@@ -13,17 +13,32 @@
 // Which daemon a checkout's tools use ([schedScope]): the machine's shared
 // one (<heavyStateDir>/sched) only when the checkout's scheduler is the
 // released one -- its behaviour hash and generation are what origin/develop's
-// sched/sched_generation.json records. Any other checkout (a branch under
-// development, local changes, a branch behind develop) gets a private daemon
-// of its own: <heavyStateDir>/sched-dev/<key of its tool/>, its own
-// endpoint, queue and journal, exiting after kSchedPrivateIdleExit idle. It
-// still shares this machine's capacity with every other daemon: the grant
-// and slot files live in <heavyStateDir> itself, which every daemon reads
-// as what others hold (sched_daemon.dart _readForeign), so no daemon admits
-// past the budget because another runs beside it. 2026-12-02: any branch
-// whose generation was higher took over the shared daemon, so the machine
-// kept switching to unreviewed code and two pull requests raced for
+// sched/sched_generation.json records, as seen by the checkout or by this
+// machine's deployed copy ([schedReleasedSources]). Any other checkout (a
+// branch under development, local changes, a branch behind develop) gets a
+// private daemon of its own: <heavyStateDir>/sched-dev/<key of its tool/>,
+// its own endpoint, queue and journal, exiting after kSchedPrivateIdleExit
+// idle. It still shares this machine's capacity with every other daemon: the
+// grant and slot files live in <heavyStateDir> itself, which every daemon
+// reads as what others hold (sched_daemon.dart _readForeign), so no daemon
+// admits past the budget because another runs beside it. 2026-12-02: any
+// branch whose generation was higher took over the shared daemon, so the
+// machine kept switching to unreviewed code and two pull requests raced for
 // generation numbers.
+//
+// Nothing a caller says makes a scheduler released: [kSchedScopeEnv]=shared
+// asks for the shared daemon, it does not vouch for the code. 2026-12-31: the
+// cloud sessions set it for every command, so each branch there that had a new
+// generation retired the daemon that was serving everybody and put its own
+// code in its place, twice in a quarter of an hour (BUG-6971). So:
+//
+//  - Only the released code starts or replaces the shared daemon
+//    ([SchedScope.leads]), and its daemon says so in endpoint.json
+//    ([SchedEndpoint.released]).
+//  - A daemon that says so retires for a newer generation only when that one
+//    says it is released too (kSchedRetireReleased).
+//  - One that does not say so is older than this rule or not released. The
+//    released code replaces it, whatever its generation.
 //
 // The daemon runs from a kernel file under bin/, with <state>/sched as its
 // working directory: never from a worktree, which may be deleted while the
@@ -41,16 +56,24 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
 
+import '../test_flow/self_program.dart' show selfDart;
+import '../test_flow/heavy_budget.dart'
+    show heavyLeaseSkipReason, kHeavyLeaseEnv;
 import '../test_flow/heavy_job.dart' show heavyStateDir;
+import 'sched_compile.dart' show kSchedCompileThreadsEnv;
 import 'sched_protocol.dart';
+import 'sched_source.dart';
+
+export 'sched_source.dart';
 
 /// The shared scheduler's state directory (the machine's daemon; see
 /// [schedScope] for the one a checkout uses).
 Directory schedStateDir([Map<String, String>? environment]) =>
     Directory('${heavyStateDir(environment).path}/sched');
 
-/// Forces a checkout's scope: `shared` (operations, a machine without the
-/// released ref) or `private`.
+/// Asks for a checkout's scope: `private`, or `shared`. The latter lets a
+/// checkout behind develop use the shared daemon as a client of its own
+/// generation; it lets no unreleased code start or replace it ([schedScope]).
 const String kSchedScopeEnv = 'FUSHI_SCHED_SCOPE';
 
 /// The ref whose sched/sched_generation.json names the released scheduler.
@@ -61,6 +84,15 @@ const Duration kSchedPrivateIdleExit = Duration(minutes: 5);
 
 /// What a sched_generation.json records.
 typedef SchedReleased = ({int generation, String behaviourHash});
+
+/// Where this machine keeps its deployed copy of develop (a cloud session's
+/// seed, tool/cloud_units/env.sh), if it has one.
+const String kSchedDeployedBaseEnv = 'FUSHI_CLOUD_BASE';
+
+/// Something that shows what the released scheduler is: the record, and the
+/// tool/ directory whose repository has it at [kSchedReleasedRef] (null: an
+/// export of it, which is no repository).
+typedef SchedReleasedSource = ({SchedReleased record, String? toolDir});
 
 /// Where the released scheduler's tool/ is exported to start it
 /// ([schedEnsureReleased]): `<heavy>/sched/released/<tree>/`, one per
@@ -157,15 +189,16 @@ bool schedReleaseExported(Directory root) =>
 }
 
 /// Starts the machine's shared daemon from the released scheduler --
-/// [kSchedReleasedRef]'s tool/, as seen from [toolDir]'s repository --
+/// [kSchedReleasedRef]'s tool/, as seen from [toolDir]'s repository or from
+/// the deployed copy, whichever has the newer one --
 /// unless a current one already runs: the tree is exported under
 /// `<heavyDir>/sched/released/<tree id>/tool` (git read-tree +
 /// checkout-index into a private index, so the checkout's own index and
 /// files are untouched), given a package config that names this checkout's
 /// packages by absolute path, and its own `sched.dart ensure` is run there
 /// with FUSHI_SCHED_SCOPE=shared: the released code compiles, starts (and,
-/// for an older generation, first retires) the shared daemon exactly as a
-/// released checkout's tools would. A private checkout never starts the
+/// for one of an older generation or an unreleased one, first retires) the
+/// shared daemon exactly as a released checkout's tools would. A private checkout never starts the
 /// shared daemon from its own code (schedScope); it needs one running to
 /// hand its jobs for other machines to (sched_client.dart
 /// SchedDelegateLink), and the shared daemon exits after 30 idle minutes.
@@ -177,8 +210,18 @@ Future<void> schedEnsureReleased({
   required String? distConfig,
   void Function(String line)? log,
 }) async {
-  final (:Directory root, :Directory releasedDir, :String tree) =
-      schedExportReleased(toolDir: toolDir, heavyDir: heavyDir);
+  final (
+    :Directory root,
+    :Directory releasedDir,
+    :String tree,
+  ) = schedExportReleased(
+    toolDir:
+        schedNewestReleased(
+          schedReleasedSources(toolDir, environment: environment),
+        )?.toolDir ??
+        toolDir,
+    heavyDir: heavyDir,
+  );
   schedSweepBin(
     releasedDir,
     keep: <FileSystemEntity>[root],
@@ -234,9 +277,89 @@ String schedAbsolutePackageConfig(File config) {
   return const JsonEncoder.withIndent('  ').convert(j);
 }
 
+/// The released scheduler as this machine knows it: the newest of
+/// [schedReleasedSources]. Null when nothing here shows one.
+SchedReleased? schedReadReleased(String toolDir) =>
+    schedNewestReleased(schedReleasedSources(toolDir))?.record;
+
+/// What shows the released scheduler to the checkout whose tool/ is [toolDir]:
+///
+///  - [kSchedReleasedRef] of its own repository;
+///  - that of this machine's deployed copy ([kSchedDeployedBaseEnv]): a
+///    checkout cloned with one branch only has no such ref, and one that was
+///    not fetched lately has an old one;
+///  - an export that [schedExportReleased] made is the released one itself,
+///    outside every repository.
+List<SchedReleasedSource> schedReleasedSources(
+  String toolDir, {
+  Map<String, String>? environment,
+}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  if (_isReleaseExport(toolDir, heavyStateDir(env))) {
+    final SchedReleased? own = _readGenerationFile(toolDir);
+    return <SchedReleasedSource>[if (own != null) (record: own, toolDir: null)];
+  }
+  final String base = env[kSchedDeployedBaseEnv] ?? '';
+  final String deployed = '$base/seed/fushi/tool';
+  return <SchedReleasedSource>[
+    for (final String dir in <String>{
+      toolDir,
+      if (base.isNotEmpty && Directory(deployed).existsSync()) deployed,
+    })
+      if (_readReleasedRef(dir) case final SchedReleased r)
+        (record: r, toolDir: dir),
+  ];
+}
+
+/// The one of [sources] with the highest generation (the first of equals).
+SchedReleasedSource? schedNewestReleased(
+  Iterable<SchedReleasedSource> sources,
+) {
+  SchedReleasedSource? newest;
+  for (final SchedReleasedSource s in sources) {
+    if (newest == null || s.record.generation > newest.record.generation) {
+      newest = s;
+    }
+  }
+  return newest;
+}
+
+/// Whether [toolDir] is the tool/ of a finished [schedExportReleased] export
+/// under [heavyDir].
+bool _isReleaseExport(String toolDir, Directory heavyDir) {
+  final Directory root = Directory(toolDir).absolute.parent;
+  return _samePath(
+        root.parent.path,
+        '${heavyDir.path}/sched/$kSchedReleasedDir',
+      ) &&
+      schedReleaseExported(root);
+}
+
+bool _samePath(String a, String b) {
+  String plain(String p) {
+    final String s = schedNormalPath(
+      Directory(p).absolute.path.replaceAll(r'\', '/'),
+    ).replaceFirst(RegExp(r'/+$'), '');
+    return Platform.isWindows ? s.toLowerCase() : s;
+  }
+
+  return plain(a) == plain(b);
+}
+
+/// The sched_generation.json in [toolDir].
+SchedReleased? _readGenerationFile(String toolDir) {
+  try {
+    return schedParseGenerationRecord(
+      File('$toolDir/$kSchedGenerationFile').readAsStringSync(),
+    );
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// [kSchedReleasedRef]'s sched_generation.json as seen from [toolDir]'s
 /// repository, or null when it cannot be read (no such ref, no git).
-SchedReleased? schedReadReleased(String toolDir) {
+SchedReleased? _readReleasedRef(String toolDir) {
   try {
     final ProcessResult r = Process.runSync('git', <String>[
       'show',
@@ -271,6 +394,7 @@ class SchedScope {
     required this.heavyDir,
     required this.shared,
     required this.why,
+    this.leads = false,
   });
 
   /// The daemon's state (endpoint.json, daemon.lock, tasks.jsonl ...).
@@ -282,56 +406,97 @@ class SchedScope {
 
   /// The machine's shared daemon; false: this checkout's private one.
   final bool shared;
+
+  /// The shared daemon may be started from this checkout's code and replaced
+  /// by it. Where [shared] and not this, the checkout is only a client, and
+  /// the released code starts what is missing ([schedEnsureReleased]).
+  final bool leads;
   final String why;
 }
 
 /// The scope of the checkout whose tool/ is [toolDir] (see the top of this
 /// file). [released] and [behaviourHash] are for tests.
 ///
-/// Shared: [kSchedScopeEnv]=shared; a FUSHI_HEAVY_DIR of its own (a test's
-/// state, already isolated); no tool/ (nothing to build a private daemon
-/// from); or the checkout's [kSchedGeneration] and [schedBehaviourHash]
-/// equal to what [kSchedReleasedRef] records. Private otherwise, and with
-/// [kSchedScopeEnv]=private.
+/// Shared, and [SchedScope.leads]:
+///  - the checkout's [kSchedGeneration] and [schedBehaviourHash] are what the
+///    newest of [released] records, or it is the export of that;
+///  - its FUSHI_HEAVY_DIR is another one than the machine's (a test's state,
+///    isolated already: its daemon serves nobody else).
+///
+/// Shared, as a client only:
+///  - it was released, and there is a newer one by now;
+///  - [kSchedScopeEnv]=shared and an older generation than the released one,
+///    which serves it as it is (local_gate.dart gateHeadUsesShared);
+///  - no tool/ (nothing to build a daemon from).
+///
+/// Private otherwise, [kSchedScopeEnv]=shared or not: a newer generation, the
+/// released one with other behaviour (two branches took the same number), or
+/// nothing here that shows what is released. And with [kSchedScopeEnv]=private.
 SchedScope schedScope({
   Map<String, String>? environment,
   required String? toolDir,
-  SchedReleased? Function(String toolDir) released = schedReadReleased,
+  List<SchedReleasedSource> Function(String toolDir)? released,
   String Function(String toolDir) behaviourHash = schedBehaviourHash,
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
   final Directory heavy = heavyStateDir(env);
-  SchedScope shared(String why) => SchedScope(
+  SchedScope shared(String why, {bool leads = false}) => SchedScope(
     stateDir: Directory('${heavy.path}/sched'),
     heavyDir: heavy,
     shared: true,
+    leads: leads,
     why: why,
   );
-  final String forced = env[kSchedScopeEnv] ?? '';
-  if (forced == 'shared') return shared('$kSchedScopeEnv=shared');
-  final bool private = forced == 'private';
-  if (!private && (env['FUSHI_HEAVY_DIR'] ?? '').isNotEmpty) {
-    return shared('FUSHI_HEAVY_DIR names a state of its own');
+  final String asked = env[kSchedScopeEnv] ?? '';
+  final bool private = asked == 'private';
+  if (!private && _ownHeavyDir(env)) {
+    return shared('FUSHI_HEAVY_DIR names a state of its own', leads: true);
   }
   if (toolDir == null) return shared('no tool/sched.dart to build from');
   String whyPrivate = '$kSchedScopeEnv=private';
   if (!private) {
-    final SchedReleased? rel = released(toolDir);
-    final String mine = behaviourHash(toolDir);
-    if (rel == null) {
-      whyPrivate = '$kSchedReleasedRef:$kSchedGenerationFile cannot be read';
-    } else if (rel.generation == kSchedGeneration &&
-        rel.behaviourHash == mine) {
-      return shared(
-        'the released scheduler (generation $kSchedGeneration, behaviour '
-        '$mine, as $kSchedReleasedRef records)',
-      );
+    final List<SchedReleasedSource> sources =
+        (released ??
+        (String dir) => schedReleasedSources(dir, environment: env))(toolDir);
+    final SchedReleased? newest = schedNewestReleased(sources)?.record;
+    if (newest == null) {
+      whyPrivate =
+          '$kSchedReleasedRef:$kSchedGenerationFile cannot be read, so nothing '
+          'shows whether this checkout\'s scheduler is released (git fetch '
+          'origin develop)';
     } else {
+      final String mine = behaviourHash(toolDir);
+      final bool was = sources.any(
+        (SchedReleasedSource s) =>
+            s.record.generation == kSchedGeneration &&
+            (s.toolDir == null || s.record.behaviourHash == mine),
+      );
+      if (was) {
+        final bool leads = newest.generation == kSchedGeneration;
+        return shared(
+          'the released scheduler (generation $kSchedGeneration, behaviour '
+          '$mine, as $kSchedReleasedRef records)'
+          '${leads ? '' : ', since then followed by generation '
+                    '${newest.generation}'}',
+          leads: leads,
+        );
+      }
+      if (asked == 'shared' && kSchedGeneration < newest.generation) {
+        return shared(
+          '$kSchedScopeEnv=shared: a client of generation $kSchedGeneration of '
+          'the released scheduler (generation ${newest.generation})',
+        );
+      }
       whyPrivate =
           'this checkout\'s scheduler (generation $kSchedGeneration, '
           'behaviour $mine) is not the released one (generation '
-          '${rel.generation}, behaviour ${rel.behaviourHash} on '
+          '${newest.generation}, behaviour ${newest.behaviourHash} on '
           '$kSchedReleasedRef)';
+    }
+    if (asked == 'shared') {
+      whyPrivate =
+          '$whyPrivate, and $kSchedScopeEnv=shared lets only that one be the '
+          'machine\'s';
     }
   }
   final String key = sha256
@@ -350,6 +515,14 @@ SchedScope schedScope({
   );
 }
 
+/// Whether FUSHI_HEAVY_DIR names another state than the machine's own.
+bool _ownHeavyDir(Map<String, String> env) =>
+    (env['FUSHI_HEAVY_DIR'] ?? '').isNotEmpty &&
+    !_samePath(
+      heavyStateDir(env).path,
+      heavyStateDir(<String, String>{...env}..remove('FUSHI_HEAVY_DIR')).path,
+    );
+
 /// What endpoint.json says about the daemon that admits work.
 class SchedEndpoint {
   const SchedEndpoint({
@@ -359,6 +532,7 @@ class SchedEndpoint {
     required this.generation,
     required this.token,
     required this.hash,
+    this.released = false,
   });
 
   final int port;
@@ -368,6 +542,11 @@ class SchedEndpoint {
   final String token;
   final String hash;
 
+  /// Its launcher showed that it runs the released code ([SchedScope.leads]).
+  /// Absent, so false, from one before BUG-6971: older than whoever asks, or a
+  /// branch's that took the place of the released one.
+  final bool released;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'port': port,
     'pid': pid,
@@ -375,26 +554,49 @@ class SchedEndpoint {
     'generation': generation,
     'token': token,
     'hash': hash,
+    if (released) 'released': true,
   };
 
   /// The endpoint in [stateDir], or null when there is none (or it cannot
   /// be read: being replaced, or garbage).
   static SchedEndpoint? read(Directory stateDir) {
-    final File f = File('${stateDir.path}/endpoint.json');
     try {
-      final Object? j = jsonDecode(f.readAsStringSync());
-      if (j is! Map) return null;
-      return SchedEndpoint(
-        port: j['port']! as int,
-        pid: j['pid']! as int,
-        proto: j['proto']! as int,
-        generation: j['generation']! as int,
-        token: j['token']! as String,
-        hash: '${j['hash'] ?? ''}',
-      );
-    } on Object {
+      return readRequired(stateDir);
+    } on FileSystemException {
+      return null;
+    } on FormatException {
       return null;
     }
+  }
+
+  /// Like [read], but preserves the reason when a caller requires a daemon.
+  /// Never include the JSON in a parse error: it contains the daemon token.
+  static SchedEndpoint readRequired(Directory stateDir) {
+    final File f = File('${stateDir.path}/endpoint.json');
+    final Object? j;
+    try {
+      j = jsonDecode(f.readAsStringSync());
+    } on FormatException {
+      throw const FormatException('invalid JSON in endpoint.json');
+    }
+    if (j case {
+      'port': final int port,
+      'pid': final int pid,
+      'proto': final int proto,
+      'generation': final int generation,
+      'token': final String token,
+    }) {
+      return SchedEndpoint(
+        port: port,
+        pid: pid,
+        proto: proto,
+        generation: generation,
+        token: token,
+        hash: '${j['hash'] ?? ''}',
+        released: j['released'] == true,
+      );
+    }
+    throw const FormatException('invalid fields in endpoint.json');
   }
 
   /// Writes it to [stateDir] (temp file + rename: readers never see half).
@@ -414,6 +616,32 @@ class SchedEndpoint {
       // Gone already, or being replaced by a newer daemon: either is fine.
     }
   }
+}
+
+/// Where a compile inside granted work asks for its threads
+/// ([kSchedCompileEnv]); null: it is in none, in one that has them, or nothing
+/// here asks a scheduler (CI, FUSHI_HEAVY=off).
+SchedEndpoint? schedCompileStepOf(Map<String, String> env) {
+  if ((env[kSchedCompileThreadsEnv] ?? '').isNotEmpty) return null;
+  // A parent's grant is the one reason that leaves something to ask for.
+  if (heavyLeaseSkipReason(<String, String>{...env}..remove(kHeavyLeaseEnv)) !=
+      null) {
+    return null;
+  }
+  final List<String> parts = (env[kSchedCompileEnv] ?? '').split(':');
+  if (parts.length != 4) return null;
+  final int? port = int.tryParse(parts[0]);
+  final int? proto = int.tryParse(parts[1]);
+  final int? generation = int.tryParse(parts[2]);
+  if (port == null || proto == null || generation == null) return null;
+  return SchedEndpoint(
+    port: port,
+    pid: 0,
+    proto: proto,
+    generation: generation,
+    token: parts[3],
+    hash: '',
+  );
 }
 
 /// A random token for endpoint.json.
@@ -491,17 +719,38 @@ class SchedGrantHold {
     // Its record is gone: its issuer dropped it (the grant is over), and
     // locking would only create an empty file in its name.
     if (!schedGrantJson(f).existsSync()) return null;
-    final RandomAccessFile? raf;
+    RandomAccessFile? raf;
     try {
-      raf = schedTryLock(f);
+      // The scheduler that looks whether it is taken has it for that moment.
+      for (int i = 0; i < 20 && raf == null; i++) {
+        if (i > 0) sleep(const Duration(milliseconds: 5));
+        raf = schedTryLock(f);
+      }
     } on FileSystemException {
       return null;
     }
     if (raf == null) return null;
+    if (!schedGrantJson(f).existsSync()) {
+      // Taken back between the two: what the lock is on was made by it.
+      raf.closeSync();
+      try {
+        f.deleteSync();
+      } on FileSystemException {
+        // A scan has it open, and deletes it.
+      }
+      return null;
+    }
     final SchedGrantHold h = SchedGrantHold._(f, raf);
     schedProcessLocks[schedLockKey(f)] = h;
     return h;
   }
+
+  /// Whether the grant at [path] is over before anybody took it: its record is
+  /// gone. False without a path (an older scheduler).
+  static bool takenBack(String? path) =>
+      path != null &&
+      path.isNotEmpty &&
+      !schedGrantJson(File(path)).existsSync();
 
   /// Lets go and deletes the grant's files; idempotent. Called before the
   /// daemon is told the work is over.
@@ -564,61 +813,6 @@ String? schedToolDir({String? hint}) {
   return null;
 }
 
-/// The files the daemon is built from: tool/sched.dart, everything under
-/// tool/sched/, and every file under tool/ those import (relative imports,
-/// transitively). Sorted, absolute.
-List<String> schedSourceFiles(String toolDir) {
-  final String root = Directory(toolDir).absolute.path.replaceAll(r'\', '/');
-  final Set<String> seen = <String>{};
-  final List<String> todo = <String>['$root/sched.dart'];
-  final Directory schedDir = Directory('$root/sched');
-  if (schedDir.existsSync()) {
-    for (final FileSystemEntity e in schedDir.listSync(recursive: true)) {
-      if (e is File && e.path.endsWith('.dart')) {
-        todo.add(e.absolute.path.replaceAll(r'\', '/'));
-      }
-    }
-  }
-  final RegExp directive = RegExp(
-    r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
-    multiLine: true,
-  );
-  while (todo.isNotEmpty) {
-    final String path = _normalize(todo.removeLast());
-    if (!seen.add(path)) continue;
-    final File f = File(path);
-    if (!f.existsSync()) continue;
-    for (final RegExpMatch m in directive.allMatches(f.readAsStringSync())) {
-      final String uri = m.group(1)!;
-      if (uri.contains(':')) continue; // dart: / package:
-      todo.add('${f.parent.path.replaceAll(r'\', '/')}/$uri');
-    }
-  }
-  return seen.toList()..sort();
-}
-
-String _normalize(String path) {
-  final List<String> out = <String>[];
-  for (final String part in path.split('/')) {
-    if (part == '..' && out.isNotEmpty && out.last != '..') {
-      out.removeLast();
-    } else if (part != '.') {
-      out.add(part);
-    }
-  }
-  return out.join('/');
-}
-
-/// Files under tool/ (relative to it) the daemon needs at run time besides
-/// its code. The daemon runs from bin/ with <state>/sched as its working
-/// directory, outside every checkout, so it must never read a checkout's
-/// file by a relative path or by where its script is: the launcher copies
-/// these next to the kernel ([schedCompileKernel], `<hash>.res/`), they
-/// count in the source and behaviour hashes like code, and the daemon loads
-/// them once at start ([SchedResources.load]) and fails right there when
-/// one is missing.
-const List<String> kSchedResourceFiles = <String>['dist_test/worker_slot.sh'];
-
 /// What the daemon reads of [kSchedResourceFiles], loaded once at start.
 class SchedResources {
   const SchedResources({required this.slotScript});
@@ -670,61 +864,13 @@ String schedSourceHash(String toolDir, {String? sdkVersion}) {
   return sha256.convert(b.takeBytes()).toString().substring(0, 20);
 }
 
-/// Where the behaviour hash of the current [kSchedGeneration] is recorded
-/// (relative to tool/): `{"generation": N, "behaviourHash": "..."}`.
-const String kSchedGenerationFile = 'sched/sched_generation.json';
-
-/// The daemon's behaviour as text: the code of [schedSourceFiles] and of
-/// [kSchedResourceFiles] with full-line comments (`//`, `#` in the
-/// resources) and all whitespace taken out, so a comment, a
-/// reformat or a doc edit leaves it alone and any code change does not.
-///
-/// Whether the machine's shared daemon may serve a checkout is decided by
-/// [kSchedGeneration] and this hash together ([schedScope]: both must equal
-/// what [kSchedReleasedRef] records), and a shared daemon is replaced by
-/// generation alone, never by its source hash (released checkouts of
-/// different source would replace each other's daemon back and forth). A
-/// private daemon serves one checkout and is replaced whenever its source
-/// hash differs from the checkout's (sched_client.dart _connect: the branch
-/// moved on). So a change of behaviour must bump the
-/// generation, and test/tools/sched_protocol_test.dart makes forgetting it
-/// impossible: it compares this hash with the one [kSchedGenerationFile]
-/// records for the current generation. Behaviour changed: bump
-/// kSchedGeneration and record the new hash; a pure refactor: record the
-/// new hash only.
-String schedBehaviourHash(String toolDir) {
-  final String root = Directory(toolDir).absolute.path.replaceAll(r'\', '/');
-  final BytesBuilder b = BytesBuilder(copy: false);
-  final RegExp space = RegExp(r'\s+');
-  for (final String path in schedSourceFiles(toolDir)) {
-    final String rel = path.startsWith(root)
-        ? path.substring(root.length)
-        : path;
-    final String code = File(path)
-        .readAsLinesSync()
-        .where((String l) => !l.trimLeft().startsWith('//'))
-        .join('\n')
-        .replaceAll(space, '');
-    b.add(utf8.encode('file $rel\n$code\n'));
-  }
-  for (final String rel in kSchedResourceFiles) {
-    final String code = File('$root/$rel')
-        .readAsLinesSync()
-        .where((String l) => !l.trimLeft().startsWith('#'))
-        .join('\n')
-        .replaceAll(space, '');
-    b.add(utf8.encode('resource $rel\n$code\n'));
-  }
-  return sha256.convert(b.takeBytes()).toString().substring(0, 20);
-}
-
 /// The `dart` of the SDK this process runs on: this executable when it is
 /// dart itself, else the Flutter SDK's dart above it (a flutter_tester under
 /// bin/cache/artifacts), else FLUTTER_ROOT's, else `dart` on the PATH.
 String schedDartExecutable([Map<String, String>? environment]) {
   final Map<String, String> env = environment ?? Platform.environment;
   final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
-  final String self = Platform.resolvedExecutable;
+  final String self = selfDart;
   final String base = self.replaceAll(r'\', '/').split('/').last.toLowerCase();
   if (base == exe) return self;
   Directory d = File(self).parent;
@@ -1033,12 +1179,14 @@ List<String> schedServeArgs({
   Directory? heavyDir,
   Duration? idleExit,
   bool private = false,
+  bool released = false,
 }) => <String>[
   'serve',
   '--state=${_slashed(stateDir.absolute.path)}',
   if (heavyDir != null) '--heavy=${_slashed(heavyDir.absolute.path)}',
   if (idleExit != null) '--idle-exit-s=${idleExit.inSeconds}',
   if (private) '--private',
+  if (released) '--released',
   '--hash=$hash',
   '--resources=${_slashed(resources.absolute.path)}',
   for (final String key in kSchedPassedEnv)
@@ -1064,6 +1212,8 @@ const List<String> kSchedPassedEnv = <String>[
 /// detached and waits until an endpoint of at least [kSchedGeneration]
 /// answers. Returns that endpoint. [isCurrent] says whether an endpoint is
 /// one the caller can use (a newer client passes "generation >= mine").
+/// [released]: the caller showed that [toolDir] is the released code
+/// ([SchedScope.leads]).
 Future<SchedEndpoint> schedLaunchDaemon({
   required Directory stateDir,
   required String toolDir,
@@ -1074,6 +1224,7 @@ Future<SchedEndpoint> schedLaunchDaemon({
   Directory? heavyDir,
   Duration? idleExit,
   bool private = false,
+  bool released = false,
 }) async {
   stateDir.createSync(recursive: true);
   final Stopwatch sw = Stopwatch()..start();
@@ -1114,6 +1265,7 @@ Future<SchedEndpoint> schedLaunchDaemon({
         heavyDir: heavyDir,
         idleExit: idleExit,
         private: private,
+        released: released,
       ),
     ], workingDirectory: stateDir.absolute.path);
     log?.call('sched: started the scheduler (pid $child, ${way.name})');

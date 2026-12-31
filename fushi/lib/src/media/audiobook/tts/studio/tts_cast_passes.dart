@@ -6,6 +6,8 @@
 library;
 
 import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_line_direction.dart'
+    show kCastReplyMaxChars;
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
@@ -123,6 +125,7 @@ Future<TtsCast> runTtsCastPasses({
         items,
         maskedSource: user,
         original: true,
+        maxChars: kCastReplyMaxChars,
       );
       if (restored is List<Object?>) return restored;
       throw const FormatException('Expected annotation list');

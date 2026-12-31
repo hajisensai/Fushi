@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -327,6 +328,59 @@ void main() {
     expect(result.single.sentence, 'Hello world');
   });
 
+  // 反馈 q1aeUzHshm：识别语言是日语（默认）时，画面里的英文也要留词间空格；日文行里
+  // 识别器切词留下的空格照旧去掉。
+  test('Japanese decode keeps spaces between Latin words only', () {
+    String decode(String text, {String language = 'ja'}) =>
+        GoogleLensProtocol.decodeResponse(
+          makeGoogleLensFixture(firstWord: text, secondWord: ''),
+          language: language,
+          imageWidth: 1000,
+          imageHeight: 1000,
+        ).single.sentence;
+    for (final String language in <String>['ja', 'zh']) {
+      expect(
+        decode('Did  you say "Hello, world" - or not?', language: language),
+        'Did you say "Hello, world" - or not?',
+      );
+      expect(
+        decode('Chapter 3 begins', language: language),
+        'Chapter 3 begins',
+      );
+      expect(decode('日 本 語 を 話 す', language: language), '日本語を話す');
+      expect(
+        decode('彼 は Good morning と 言 っ た 。', language: language),
+        '彼はGood morningと言った。',
+      );
+      expect(decode('すごい ! OK だ', language: language), 'すごい!OKだ');
+      expect(decode('1 0 月 3 日', language: language), '10月3日');
+    }
+  });
+
+  test('kept Latin spaces do not shift the per-character regions', () {
+    final GoogleLensParagraph paragraph = GoogleLensProtocol.decodeResponse(
+      makeGoogleLensFixture(
+        words: <({String text, Rect? box})>[
+          (text: '彼 ', box: const Rect.fromLTRB(0.1, 0.4, 0.2, 0.5)),
+          (text: 'So ', box: const Rect.fromLTRB(0.2, 0.4, 0.4, 0.5)),
+          (text: 'long', box: const Rect.fromLTRB(0.5, 0.4, 0.9, 0.5)),
+        ],
+      ),
+      language: 'ja',
+      imageWidth: 1000,
+      imageHeight: 1000,
+    ).single;
+    expect(paragraph.sentence, '彼So long');
+    expect(
+      <String>[
+        for (final GoogleLensTextRegion r in paragraph.regions)
+          paragraph.sentence.substring(r.utf16Start, r.utf16End),
+      ],
+      <String>['彼', 'S', 'o', 'l', 'o', 'n', 'g'],
+    );
+    expect(paragraph.regions[3].normalizedBounds.left, closeTo(0.5, 1e-4));
+  });
+
   // BUG-4179（反馈 vXYKPudf7U）：段落只有一行 sentence，拉丁文行界必须补空格，
   // 否则「SO / LONG」粘成 SOLONG，下游取词与查词都认不出词界。
   test('English multi-line paragraph joins lines with a word space', () {
@@ -380,6 +434,9 @@ void main() {
     'normalizeLensLanguage keeps primary subtags and falls back otherwise',
     () {
       expect(normalizeLensLanguage('en'), 'en');
+      expect(normalizeLensLanguage('hi'), 'hi');
+      expect(normalizeLensLanguage('hi-IN'), 'hi');
+      expect(normalizeLensLanguage('HI_Deva'), 'hi');
       expect(normalizeLensLanguage('pt-BR'), 'pt');
       expect(normalizeLensLanguage('zh_Hans'), 'zh');
       expect(normalizeLensLanguage('EN'), 'en');
@@ -389,6 +446,112 @@ void main() {
       expect(normalizeLensLanguage('multi'), 'ja');
       expect(normalizeLensLanguage('42'), 'ja');
       expect(normalizeLensLanguage(null, fallback: 'en'), 'en');
+    },
+  );
+
+  test('Hindi is selectable in OCR recognition language options', () {
+    expect(kGoogleLensLanguageOptions, contains(('hi', 'हिन्दी')));
+  });
+
+  test('Hindi multi-line paragraph joins lines with a word space', () {
+    final List<GoogleLensParagraph> result = GoogleLensProtocol.decodeResponse(
+      makeGoogleLensFixture(
+        firstWord: 'मैं ',
+        secondWord: 'कल',
+        centerY: 0.3,
+        secondLineText: 'बाज़ार गया।',
+        secondLineCenterY: 0.7,
+      ),
+      language: 'hi',
+      imageWidth: 1000,
+      imageHeight: 1000,
+    );
+    expect(result.single.sentence, 'मैं कल बाज़ार गया।');
+  });
+
+  test(
+    'full BCP-47 tags normalize for CJK space stripping and wire LocaleContext',
+    () {
+      // zh-Hans, zh-Hant, ja-JP must strip bogus Lens inter-word spaces just like zh/ja.
+      for (final String tag in const <String>['zh-Hans', 'zh-Hant', 'zh_TW']) {
+        final List<GoogleLensParagraph> zh = GoogleLensProtocol.decodeResponse(
+          makeGoogleLensFixture(firstWord: '你好 ', secondWord: '世界'),
+          language: tag,
+          imageWidth: 1000,
+          imageHeight: 1000,
+        );
+        expect(zh.single.sentence, '你好世界', reason: 'tag=$tag');
+      }
+      final List<GoogleLensParagraph> ja = GoogleLensProtocol.decodeResponse(
+        makeGoogleLensFixture(firstWord: '今日 ', secondWord: 'は'),
+        language: 'ja-JP',
+        imageWidth: 1000,
+        imageHeight: 1000,
+      );
+      expect(ja.single.sentence, '今日は');
+
+      // hi-IN preserves inter-word spaces.
+      final List<GoogleLensParagraph> hi = GoogleLensProtocol.decodeResponse(
+        makeGoogleLensFixture(firstWord: 'मैं ', secondWord: 'कल'),
+        language: 'hi-IN',
+        imageWidth: 1000,
+        imageHeight: 1000,
+      );
+      expect(hi.single.sentence, 'मैं कल');
+
+      // makeRequest writes the primary subtag (not raw 'zh-Hans'/'hi-IN') to LocaleContext.
+      final Uint8List zhReq = GoogleLensProtocol.makeRequest(
+        imageData: Uint8List.fromList(<int>[1, 2, 3]),
+        width: 100,
+        height: 100,
+        language: 'zh-Hans',
+        requestId: 7,
+      );
+      expect(_containsBytes(zhReq, utf8.encode('zh-Hans')), isFalse);
+      expect(
+        _containsBytes(zhReq, <int>[0x0a, 0x02, ...utf8.encode('zh')]),
+        isTrue,
+      );
+
+      final Uint8List hiReq = GoogleLensProtocol.makeRequest(
+        imageData: Uint8List.fromList(<int>[1, 2, 3]),
+        width: 100,
+        height: 100,
+        language: 'hi-IN',
+        requestId: 8,
+      );
+      expect(_containsBytes(hiReq, utf8.encode('hi-IN')), isFalse);
+      expect(
+        _containsBytes(hiReq, <int>[0x0a, 0x02, ...utf8.encode('hi')]),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'cache signatures stay identical across wizard, reader, library, and job stream',
+    () {
+      for (final MangaOcrEngineId engine in const <MangaOcrEngineId>[
+        MangaOcrEngineId.systemOcr,
+        MangaOcrEngineId.googleLens,
+      ]) {
+        final String hiBase = engine.languageSignature('hi');
+        for (final String variant in const <String>[
+          'hi-IN',
+          'hi-in',
+          'HI_Deva',
+        ]) {
+          expect(engine.languageSignature(variant), hiBase);
+        }
+        expect(
+          engine.languageSignature('zh-Hans'),
+          engine.languageSignature('zh'),
+        );
+        expect(
+          engine.languageSignature('ja-JP'),
+          engine.languageSignature('ja'),
+        );
+      }
     },
   );
 }

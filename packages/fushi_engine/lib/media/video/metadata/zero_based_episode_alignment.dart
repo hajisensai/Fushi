@@ -13,6 +13,7 @@ library;
 import 'package:fushi_compute/fushi_compute.dart'
     show fullwidthAsciiToHalfwidth;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -73,6 +74,7 @@ Map<String, (int, int)> resolveZeroBasedEpisodeOverrides({
   Map<String, (int, int)> existingOverrides = const <String, (int, int)>{},
   Set<String> lockedMembers = const <String>{},
   Set<(int, int)> reservedKeys = const <(int, int)>{},
+  AssignedDirectorySeasons directorySeasons = AssignedDirectorySeasons.none,
 }) {
   if (metadata.kind != VideoMetadataMediaKind.tv ||
       members.isEmpty ||
@@ -96,7 +98,11 @@ Map<String, (int, int)> resolveZeroBasedEpisodeOverrides({
       <int, List<({String bookUid, int episode})>>{};
   for (final VideoBookRow member in members) {
     if (lockedMembers.contains(member.bookUid)) continue;
-    final (int, int)? key = localEpisodeKeyFor(member, existingOverrides)?.key;
+    final (int, int)? key = localEpisodeKeyFor(
+      member,
+      existingOverrides,
+      directorySeasons,
+    )?.key;
     if (key == null) continue;
     (candidatesBySeason[key.$1] ??= <({String bookUid, int episode})>[]).add((
       bookUid: member.bookUid,

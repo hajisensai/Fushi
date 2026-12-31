@@ -1,6 +1,7 @@
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -9,6 +10,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
+import 'package:fushi/src/sync/cloud_dictionaries.dart'
+    show cloudDictionaryNameOf;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
     show kRestorePointReasonSyncDownload, takePreOperationRestorePoint;
 import 'package:fushi/src/sync/book_change_gate.dart'
@@ -17,6 +20,7 @@ import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_audiobook_fetch.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show remoteAudiobookRevisionKeyForBook;
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
@@ -46,6 +50,7 @@ import 'package:fushi/src/sync/sync_progress_resolver.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
+import 'package:fushi/src/sync/sync_folder_recovery.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -323,12 +328,14 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   if (store == null) {
     remoteBooks = const <SyncFileRef>[];
   } else {
-    final rootId = await _ensureRoot(store, repo);
+    await _restoreFolderCache(store, repo);
     // Reserved asset namespaces (e.g. __dictionaries__) live alongside book
     // folders under the root; they are not books and must not appear as
     // phantom compare entries.
-    remoteBooks = (await store.listBooks(
-      rootId,
+    remoteBooks = (await withSyncRoot(
+      store,
+      repo,
+      store.listBooks,
     )).where((SyncFileRef f) => !isReservedSyncFolderName(f.name)).toList();
     store.cacheBookFolderIds(remoteBooks);
   }
@@ -762,22 +769,10 @@ Future<List<SyncDictEntry>> _fetchDictEntries(
 ) async {
   final String ns = await backend.ensureNamespace(kSyncDictionaryNamespace);
   final List<AssetEntry> remote = await backend.listChildren(ns);
-  // 写侧只产新后缀；读侧必须同时认 Hibiki 时代的旧后缀 —— 云根迁移只改根文件夹
-  // 名、内容原样保留，只认新后缀会让远端已有词典在对比里整片消失（表现为「远端
-  // 没有、需要全量上传」）。与 sync_orchestrator 的 _isDictionaryAsset 同源口径。
-  const String suffix = '.fushidict';
-  const String legacySuffix = '.hibikidict';
-
-  final Map<String, String> remoteByName = <String, String>{};
-  for (final AssetEntry e in remote) {
-    if (e.isFolder) continue;
-    if (e.name.endsWith(suffix)) {
-      remoteByName[e.name.substring(0, e.name.length - suffix.length)] = e.id;
-    } else if (e.name.endsWith(legacySuffix)) {
-      remoteByName[e.name.substring(0, e.name.length - legacySuffix.length)] =
-          e.id;
-    }
-  }
+  final Map<String, String> remoteByName = <String, String>{
+    for (final AssetEntry e in remote)
+      if (!e.isFolder) ?cloudDictionaryNameOf(e.name): e.id,
+  };
   final List<DictionaryMetaRow> localRows = await db.getAllDictionaryMetadata();
   final Set<String> localNames = <String>{
     for (final DictionaryMetaRow d in localRows) d.name,
@@ -948,15 +943,17 @@ Future<_RemoteBookData> _fetchRemoteBookData(
   }
 }
 
-Future<String> _ensureRoot(SyncBackend backend, SyncRepository repo) async {
-  if (backend.cachedRootFolderId != null) return backend.cachedRootFolderId!;
+Future<void> _restoreFolderCache(
+  SyncBackend backend,
+  SyncRepository repo,
+) async {
+  if (backend.cachedRootFolderId != null) return;
   // BUG-1576：只读**本通道**那格。读全局键时，互联通道上一轮写下的绝对 URL 会被
   // 云后端当成 fileId / 被 WebDAV 当成自己的路径直接请求出去。
   final SyncChannelScope scope = syncChannelScopeOf(backend);
   final savedRoot = await repo.getRootFolderId(scope);
   final savedCache = await repo.getFolderCache(scope);
   backend.restoreCache(rootFolderId: savedRoot, titleToFolderId: savedCache);
-  return backend.findOrCreateRootFolder();
 }
 
 /// 比较用的后端：同步真正会跑的通道里第一条认证通过的（云通道在前、互联在后）；
@@ -1519,13 +1516,20 @@ Future<void> _downloadLiveAudiobookFor(
     ),
   );
   try {
-    await backend.getRemoteAudiobook(remoteBookKey, audioTmp);
-    await SyncAssetPackageService(db: db).importAudioDatabasePackage(
-      packageFile: audioTmp,
-      audioDatabaseRoot: audioRoot,
-      bookKeyOverride: localBookKey,
-      // 用户自己点的下载：本机这本正在播的话，新文件就绪后停下再换（BUG-6374）。
-      stopPlayback: true,
+    final SyncAssetPackageService packages = SyncAssetPackageService(db: db);
+    await fetchRemoteAudiobook(
+      client: backend,
+      packages: packages,
+      remoteIdentity: remoteBookKey,
+      localIdentity: localBookKey,
+      dest: audioTmp,
+      install: () => packages.importAudioDatabasePackage(
+        packageFile: audioTmp,
+        audioDatabaseRoot: audioRoot,
+        bookKeyOverride: localBookKey,
+        // 用户自己点的下载：本机这本正在播的话，新文件就绪后停下再换（BUG-6374）。
+        stopPlayback: true,
+      ),
     );
     await recordRemoteAudiobookPackageDownload(
       db: db,
@@ -2200,7 +2204,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           ),
           SizedBox(height: tokens.spacing.card),
           // 应用进度：M3E 波浪进度条 + 当前步骤，弹簧展开 / 收起。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: motion.spatialDefault.duration,
             curve: motion.spatialDefault.curve,
             alignment: AlignmentDirectional.topStart,
@@ -2248,13 +2252,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
               if (_entries != null && _entries!.isNotEmpty)
                 FushiFilledButton(
                   onPressed: canApply ? _applyChoices : null,
-                  child: _applying
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(t.sync_compare_apply(count: applyCount)),
+                  busy: _applying,
+                  child: Text(t.sync_compare_apply(count: applyCount)),
                 ),
             ],
           ),
@@ -2359,31 +2358,36 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           alignment: AlignmentDirectional.centerStart,
           child: Row(
             children: <Widget>[
-              if (isConflict) ...<Widget>[
-                FushiIcon(FushiIcons.warning, size: 18, color: accent),
-                const SizedBox(width: 6),
-              ],
-              Flexible(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.fushiType.titleSmallEmphasized.copyWith(
-                    color: accent,
-                  ),
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    if (isConflict) ...<Widget>[
+                      FushiIcon(FushiIcons.warning, size: 18, color: accent),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.fushiType.titleSmallEmphasized.copyWith(
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FushiTag(
+                      text: '$count',
+                      backgroundColor: isConflict
+                          ? cs.errorContainer
+                          : cs.secondaryContainer,
+                      foregroundColor: isConflict
+                          ? cs.onErrorContainer
+                          : cs.onSecondaryContainer,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              FushiTag(
-                text: '$count',
-                backgroundColor: isConflict
-                    ? cs.errorContainer
-                    : cs.secondaryContainer,
-                foregroundColor: isConflict
-                    ? cs.onErrorContainer
-                    : cs.onSecondaryContainer,
-              ),
-              const Spacer(),
               if (trailing != null) trailing,
             ],
           ),

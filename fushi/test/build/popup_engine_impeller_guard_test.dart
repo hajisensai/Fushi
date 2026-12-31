@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2790：app 外查词窗（`:popup` 热引擎）第二次打开起只剩冻住的旧 WebView、
 /// 释义滑不动。根因：热引擎关窗只 detach，查词 WebView 若是老式 Hybrid Composition，
 /// raster 线程并进 platform 线程，`~GPUSurfaceGLImpeller` 析构时不清当前上下文
@@ -25,7 +27,12 @@ void main() {
     final String src = read(holder);
     final int at = src.indexOf('val engine = FlutterEngine(');
     expect(at, isNot(-1), reason: '找不到 :popup 引擎的创建点');
-    final String call = src.substring(at, src.indexOf(')\n', at) + 1);
+    final EnclosingCall constructor = enclosingCall(
+      src,
+      at + 'val engine = FlutterEngine('.length,
+    );
+    expect(constructor.name, 'FlutterEngine');
+    final String call = constructor.text;
     expect(call, isNot(contains('enable-impeller')));
     expect(src, isNot(contains('--enable-impeller=false')));
     expect(src, contains('BUG-2790'), reason: '创建点要带着根因说明');
