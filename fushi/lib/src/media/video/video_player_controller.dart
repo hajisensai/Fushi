@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_diag_stats.dart';
+import 'package:fushi/src/media/video/video_playback_info.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
@@ -6520,6 +6521,23 @@ class VideoPlayerController extends ChangeNotifier
   /// 在线源的播放列表常不带 `.m3u8` 后缀，看 URL 猜不准，播放器已经打开过它了。
   Future<bool> isHlsStream() async =>
       (await _getMpvProperty('file-format')).split(',').contains('hls');
+
+  /// 只在用户查看媒体信息时采样，切源期间失效的结果不可带到下一集。
+  Future<VideoPlaybackInfo?> readPlaybackInfo() async {
+    final Player? player = _player;
+    if (player == null) return null;
+    final int token = _loadToken;
+    final dynamic native = player.platform;
+    if (native == null) return null;
+    const List<String> names = VideoPlaybackInfo.properties;
+    final List<Object?> values = await Future.wait<Object?>(
+      names.map((String name) => _readMpvPropertyAsync(native, name)),
+    );
+    if (!_isCurrentLoad(player, token)) return null;
+    return VideoPlaybackInfo.fromProperties(
+      Map<String, Object?>.fromIterables(names, values),
+    );
+  }
 
   Future<String> _getMpvProperty(String property) async {
     final dynamic native = _player?.platform;

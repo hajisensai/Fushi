@@ -471,6 +471,7 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart'
         GraphicSubtitleTrackLease,
         GraphicSubtitleTrackExtractOutcome;
 import 'package:fushi/src/media/video/video_background_media_session.dart';
+import 'package:fushi/src/media/video/cover_ui/video_specs_panel.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_screenshot_compose.dart';
@@ -11110,6 +11111,31 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _keepControlsAliveIfVisible();
         unawaited(_seekFromShortcut(controller, _asbLongSeekMs));
       }),
+      showMediaInfo: sourceGated(
+        ShortcutAction.videoMediaInfo,
+        () => _runWhenImmersiveAllowsShortcuts(() {
+          unawaited(
+            showAppDialog<void>(
+              context: context,
+              builder: (BuildContext ctx) => FushiAlertDialog(
+                title: Text(t.video_specs_title),
+                content: VideoPlaybackSpecs(
+                  read: () async =>
+                      mounted && identical(controller, _controller)
+                      ? controller.readPlaybackInfo()
+                      : null,
+                ),
+                actions: <Widget>[
+                  FushiTextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(t.dialog_close),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ),
       toggleShaderCompare: sourceGated(
         ShortcutAction.videoToggleShaderCompare,
         () => _runWhenImmersiveAllowsShortcuts(

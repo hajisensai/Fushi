@@ -2657,6 +2657,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       alignSubtitleToNext: noop,
       enterCaret: noop,
       // 网页档没有统计侧栏；停续计时与顶栏计时键同一入口。
+      showMediaInfo: noop,
       openStudyStatistics: noop,
       toggleStudyClock: _toggleStudyClockManualPause,
       escape: _onEscape,

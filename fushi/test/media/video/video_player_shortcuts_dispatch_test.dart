@@ -61,6 +61,7 @@ VideoPlayerShortcutActions _recordingVideoActions(List<String> log) {
     alignSubtitleToPrev: () => record('alignSubtitleToPrev'),
     alignSubtitleToNext: () => record('alignSubtitleToNext'),
     enterCaret: () => record('enterCaret'),
+    showMediaInfo: () => record('showMediaInfo'),
     openStudyStatistics: () => record('openStudyStatistics'),
     toggleStudyClock: () => record('toggleStudyClock'),
     escape: () => record('escape'),
@@ -100,6 +101,14 @@ Future<void> _sendWithModifiers(
 }
 
 void main() {
+  testWidgets('Shift+I 只调用媒体信息，裸 I 继续快进', (WidgetTester tester) async {
+    final List<String> log = <String>[];
+    await _pumpShortcutHarness(tester, log);
+    await _sendWithModifiers(tester, LogicalKeyboardKey.keyI, shift: true);
+    await _sendWithModifiers(tester, LogicalKeyboardKey.keyI);
+    expect(log, <String>['showMediaInfo', 'seekForward']);
+  });
+
   testWidgets(
     'video shortcuts dispatch to favorite, replay, and list actions',
     (WidgetTester tester) async {

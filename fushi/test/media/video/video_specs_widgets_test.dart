@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart' show NativeDatabase;
@@ -10,6 +11,7 @@ import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/video_specs_panel.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
+import 'package:fushi/src/media/video/video_playback_info.dart';
 
 /// 规格 UI：角标条、紧凑摘要行、完整规格面板。
 ///
@@ -108,6 +110,74 @@ void main() {
     );
     await tester.pump();
   }
+
+  group('播放中的媒体信息', () {
+    Future<void> showSpecs(
+      WidgetTester tester,
+      Future<VideoPlaybackInfo?> Function() read,
+    ) async {
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(body: VideoPlaybackSpecs(read: read)),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('解析播放器的原始单位，切源不遗留旧值，关闭停止采样', (WidgetTester tester) async {
+      int calls = 0;
+      await showSpecs(tester, () async {
+        if (++calls > 1) return null;
+        return VideoPlaybackInfo.fromProperties(<String, Object?>{
+          'width': '1920',
+          'height': 1080,
+          'video-format': 'h264',
+          'container-fps': '23.976024',
+          'video-bitrate': '3450000',
+          'demuxer-cache-duration': 0,
+          'file-size': '1572864',
+        });
+      });
+      for (final String value in <String>[
+        '1920×1080',
+        'h264',
+        '23.976 fps',
+        '3.5 Mbps',
+        '0.0 s',
+        '1.5 MiB',
+      ]) {
+        expect(find.text(value, findRichText: true), findsOneWidget);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(calls, 2);
+      expect(find.text('h264', findRichText: true), findsNothing);
+      expect(find.text('—', findRichText: true), findsNWidgets(6));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 3));
+      expect(calls, 2);
+    });
+
+    testWidgets('读数异步返回时弹窗已关闭，不重复请求或更新已释放的组件', (WidgetTester tester) async {
+      final Completer<VideoPlaybackInfo?> pending =
+          Completer<VideoPlaybackInfo?>();
+      int calls = 0;
+      await showSpecs(tester, () {
+        calls++;
+        return pending.future;
+      });
+      await tester.pump(const Duration(seconds: 3));
+      expect(calls, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      pending.complete(null);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(calls, 1);
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   group('封面角标条', () {
     testWidgets('4K HDR10 5.1 渲染成三个胶囊', (WidgetTester tester) async {
