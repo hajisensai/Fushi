@@ -685,7 +685,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   bool _holdAtTrackEnd = false;
 
   /// 交给后端预排的「下一首」：播完本曲停 / 区间试听按住 / A-B 循环中为 null。循环中当前曲
-  /// 不会放完，预排了的话循环区间一跨过淡出起点，交叉淡入就会切走它（BUG-7029）。
+  /// 不会放完，预排了的话循环区间一跨过淡出起点，交叉淡入就会切走它（BUG-7033）。
   MusicPlayItem? get _upcomingForBackend =>
       _stopAfterCurrent || _holdAtTrackEnd || _abLoop != null ? null : next;
 

@@ -46,10 +46,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5997 条。点号进各自文件。
+> 共 6001 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7033](bugs/BUG-7033-music-ab-loop-crossfades-away.md) | ✅ | ✅ | 音乐 A-B 循环的区间靠近曲尾时，交叉淡入会切走下一首 |
+| [BUG-7032](bugs/BUG-7032-music-crossfade-completed-count.md) | ✅ | ✅ | 开了交叉淡入，音乐的「听完次数」漏记 |
+| [BUG-7031](bugs/BUG-7031-masthead-buttons-touch-target-40.md) | ✅ | ✅ | 手机页头的图标按钮只有 40 宽可点 |
+| [BUG-7030](bugs/BUG-7030-music-analysis-cancel-other-consumer.md) | ✅ | ✅ | 音乐分析：一处退出会取消别处正在等的分析 |
 | [BUG-7029](bugs/BUG-7029-advanced-mining-manual-dismiss.md) | ✅ | ✅ | 高级制卡提交后无法手动关闭 |
 | [BUG-7028](bugs/BUG-7028-ext-youtube-mine-bot-check.md) | ✅ | ✅ | 浏览器扩展 YouTube 制卡：YouTube 判 bot 时整张卡失败 |
 | [BUG-7027](bugs/BUG-7027-flutter-test-kernel-per-file.md) | ✅ | ✅ | flutter-test-kernel-per-file |

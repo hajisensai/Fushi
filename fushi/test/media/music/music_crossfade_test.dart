@@ -671,7 +671,7 @@ void main() {
     });
   });
 
-  group('BUG-7029 A-B 循环与衔接（真引擎 + 真编排 + 替身实例）', () {
+  group('BUG-7033 A-B 循环与衔接（真引擎 + 真编排 + 替身实例）', () {
     late List<_FakeInstance> made;
     late MusicPlayerEngine engine;
 

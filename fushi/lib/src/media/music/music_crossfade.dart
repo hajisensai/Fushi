@@ -299,7 +299,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   _Plan? _plan;
 
   /// 计划丢掉了、但淡出已锁定没撤的那一首的淡出起点。它没放完、又回到锁定线之前（A-B 循环
-  /// 绕回、往回拖）时要撤掉，否则每次经过都会再淡出一遍（BUG-7029）。
+  /// 绕回、往回拖）时要撤掉，否则每次经过都会再淡出一遍（BUG-7033）。
   Duration? _leftoverFadeStart;
   Timer? _startTimer;
   double? _lastPts;

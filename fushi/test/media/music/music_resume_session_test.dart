@@ -241,7 +241,7 @@ void main() {
     return db.musicListeningTotals(<String>[uid]);
   }
 
-  test('BUG-7028 交叉淡入推进换下的一首记「听完」，时长按整首；手动切走的不算', () async {
+  test('BUG-7032 交叉淡入推进换下的一首记「听完」，时长按整首；手动切走的不算', () async {
     await session.engine.playQueue(<MusicPlayItem>[
       _item('a', minutes: 4),
       _item('b', minutes: 4),
@@ -265,7 +265,7 @@ void main() {
     expect(b.listenedMs, 228000);
   });
 
-  test('BUG-7028 试听片段放完推进：没听完整首，不记「听完」', () async {
+  test('BUG-7032 试听片段放完推进：没听完整首，不记「听完」', () async {
     await session.engine.playQueue(<MusicPlayItem>[
       const MusicPlayItem(
         trackUid: 'p',
@@ -284,7 +284,7 @@ void main() {
     expect((await totals('p')).listenedMs, 30000);
   });
 
-  test('BUG-7028 停止时就结算：之后没再放别的，这一次也不会记成没听', () async {
+  test('BUG-7032 停止时就结算：之后没再放别的，这一次也不会记成没听', () async {
     await session.engine.playQueue(<MusicPlayItem>[_item('a', minutes: 4)]);
     backend.position(100);
     await session.engine.stop();

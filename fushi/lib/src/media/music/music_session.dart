@@ -495,7 +495,7 @@ class MusicSession extends ChangeNotifier {
 
   /// 结算当前播放事件。听没听完以 [leave] 为准：后端自然推进换下的就是听完，位置只用来判
   /// 停在曲尾的那几种（交叉淡入在淡出**起点**就推进，按位置判会把淡入长过
-  /// [kMusicCompletionSlack] 的每一首都记成没听完，BUG-7028）。试听片段放完不算听完整首。
+  /// [kMusicCompletionSlack] 的每一首都记成没听完，BUG-7032）。试听片段放完不算听完整首。
   Future<void> _finishPlayEvent(MusicTrackLeave leave) async {
     final int? id = _playEventId;
     final MusicPlayItem? item = _playEventItem;
