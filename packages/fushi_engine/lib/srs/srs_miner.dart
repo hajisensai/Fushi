@@ -632,18 +632,6 @@ class SrsMiner with AnkiNoteComposer {
     fieldNames: _fieldNamesFor(noteType),
   );
 
-  List<String> _buildTags(AnkiSettings settings, AnkiMiningContext context) =>
-      buildNoteTags(
-        settings.noteTags,
-        source: context.source,
-        includeHibiki: settings.tagIncludeHibiki,
-        includeCategory: settings.tagIncludeCategory,
-        nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
-        titleTag: context.bookTitleTag,
-        collectionTag: context.collectionTag,
-        nsfwCover: context.nsfwCover,
-      );
-
   static MineOutcome? _parse(
     String rawPayloadJson,
     void Function(AnkiMiningPayload) onPayload,
@@ -803,7 +791,7 @@ class SrsMiner with AnkiNoteComposer {
       noteTypeId: noteType?.id ?? store.lapisNoteTypeId,
       fieldsById: fieldsById,
       deckId: target.deckId,
-      tags: _buildTags(settings, context),
+      tags: await newNoteTags(settings, context),
       source: srsSourceRefFromMiningContext(
         context,
         sourceLanguage: payload.sourceLanguage,
@@ -917,7 +905,10 @@ class SrsMiner with AnkiNoteComposer {
       await store.updateNote(
         noteId,
         fieldsById: fields,
-        tags: <String>{...note.tags, ..._buildTags(settings, context)}.toList(),
+        tags: <String>{
+          ...note.tags,
+          ...buildNoteTagsForContext(settings.noteTags, settings, context),
+        }.toList(),
       );
       // 追加语境不换笔记的出处：笔记级出处只有一个，仍是原来那份语境的。
       if (!append &&

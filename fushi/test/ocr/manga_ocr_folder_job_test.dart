@@ -82,21 +82,6 @@ void _writeBmp(String path, int width, int height) {
 }
 
 void main() {
-  group('naturalCompare', () {
-    test('数字段按数值比较', () {
-      expect(naturalCompare('p2.jpg', 'p10.jpg'), lessThan(0));
-      expect(naturalCompare('p10.jpg', 'p2.jpg'), greaterThan(0));
-      expect(
-        naturalCompare('p002.jpg', 'p2.jpg'),
-        greaterThan(0),
-        reason: '数值相等时位数少的在前（全序稳定）',
-      );
-      expect(naturalCompare('a.jpg', 'a.jpg'), 0);
-      expect(naturalCompare('ch1/p1.jpg', 'ch2/p1.jpg'), lessThan(0));
-      expect(naturalCompare('A1.jpg', 'a2.jpg'), lessThan(0), reason: '大小写不敏感');
-    });
-  });
-
   group('estimateMangaFontSize', () {
     test('sqrt(面积/字符数) 估计', () {
       const OcrBlock block = OcrBlock(
@@ -189,6 +174,39 @@ void main() {
           'p10.png',
         ],
         reason: '正斜杠相对 url + 自然序（p2 < p3 < p10）',
+      );
+    });
+
+    // 反馈 R5-5ZYeLCR 的文件夹：补零位数前后不一（09 → 010 → 099 → 0100）。
+    test('补零位数不一致的页名按页号排', () {
+      final Directory root = Directory.systemTemp.createTempSync('manga_enum_');
+      addTearDown(() => cleanupTempDir(root));
+      final List<String> expected = <String>[
+        '00.jpeg',
+        for (int i = 1; i <= 185; i++) '0$i.jpg',
+      ];
+      for (final String name in expected.reversed) {
+        File(p.join(root.path, name)).writeAsBytesSync(const <int>[]);
+      }
+      expect(
+        enumerateMangaPages(
+          root,
+        ).map((MangaOcrPageFile page) => page.relativeUrl),
+        expected,
+      );
+    });
+
+    test('全角数字的页名同样按页号排', () {
+      final Directory root = Directory.systemTemp.createTempSync('manga_enum_');
+      addTearDown(() => cleanupTempDir(root));
+      for (final String name in <String>['１０.jpg', '２.jpg', '１.jpg']) {
+        File(p.join(root.path, name)).writeAsBytesSync(const <int>[]);
+      }
+      expect(
+        enumerateMangaPages(
+          root,
+        ).map((MangaOcrPageFile page) => page.relativeUrl),
+        <String>['１.jpg', '２.jpg', '１０.jpg'],
       );
     });
 
