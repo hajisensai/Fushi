@@ -52,6 +52,9 @@ HOOK_ROOT = Path(__file__).resolve().parent.parent
 DLL_MAIN = HOOK_ROOT / "hook" / "dll_main.cpp"
 OVERLAY_INC = HOOK_ROOT / "hook" / "lookup_overlay_window.inc"
 KIRIKIRI_INC = HOOK_ROOT / "hook" / "adapters" / "kirikiri_adapter.inc"
+HOST_READER = (
+    HOOK_ROOT.parent.parent / "fushi" / "windows" / "runner" / "voice_hook_reader.cpp"
+)
 
 OVERLAY_INCLUDE = '#include "lookup_overlay_window.inc"'
 ADAPTER_INCLUDE_RE = re.compile(
@@ -66,6 +69,7 @@ CLAIM_FLAG = "g_lookup_presenter_claimed"
 FRAME_COUNTER = "lookup_frame_count_written"
 FRAME_ACCESS = "LookupFrameAt("
 SUPPRESS_FLAG = "kLookupFrameCaptureSuppress"
+DIRECT_FLAG = "kLookupFrameDirectSurface"
 APPLIED_SEQ = "lookup_frame_applied_seq"
 
 
@@ -260,6 +264,29 @@ def find_missing_capture_suppress_ack(overlay_text: str) -> list[str]:
     return faults
 
 
+def find_direct_surface_faults(
+    host_text: str, overlay_text: str, kirikiri_text: str
+) -> list[str]:
+    """规则 10：卡片改由直连窗口呈现 ≠ 收卡。
+
+    host 直连成功后曾投 dismiss 来撤旧位图，注入侧据此清掉命中，整词高亮随后没有字形
+    可画，只剩点中的那一个字。host 必须投 direct-surface，两个呈现器都必须认它。
+    """
+    faults = []
+    present = _function_body(strip_comments(host_text), "void HandleLookupPresent(")
+    if "WriteLookupDirectSurface(" not in present:
+        faults.append("HandleLookupPresent 直连成功后没有投 direct-surface 帧")
+    if "WriteLookupDismiss(" in present:
+        faults.append("HandleLookupPresent 把收卡帧当成撤旧位图用")
+    for name, text, signature in (
+        ("通用呈现器", overlay_text, "void PollOverlayFrame()"),
+        ("KiriKiri", kirikiri_text, "void PresentKirikiriLookupFrame()"),
+    ):
+        if DIRECT_FLAG not in _function_body(strip_comments(text), signature):
+            faults.append(f"{name}没有处理 {DIRECT_FLAG}")
+    return faults
+
+
 def find_includes_in_overlay_inc(overlay_text: str) -> list[str]:
     """规则 6：该 .inc 在匿名命名空间内被展开，一条 #include 都不能有。"""
     stripped = strip_comments(overlay_text)
@@ -281,6 +308,12 @@ class RealSourceTest(unittest.TestCase):
         cls.dll_main = DLL_MAIN.read_text(encoding="utf-8")
         cls.overlay = OVERLAY_INC.read_text(encoding="utf-8")
         cls.kirikiri = KIRIKIRI_INC.read_text(encoding="utf-8")
+        cls.host = HOST_READER.read_text(encoding="utf-8")
+
+    def test_direct_surface_is_not_a_dismiss(self) -> None:
+        self.assertEqual(
+            [], find_direct_surface_faults(self.host, self.overlay, self.kirikiri)
+        )
 
     def test_overlay_is_included(self) -> None:
         self.assertEqual([], find_missing_overlay_include(self.dll_main))
@@ -496,6 +529,22 @@ void PollOverlayFrame() {
 
 class MutationSelfTest(unittest.TestCase):
     """扫合成脏输入，全部必须非空——否则守卫是空的。"""
+
+    def test_direct_surface_sent_as_dismiss_is_red(self) -> None:
+        host = "void HandleLookupPresent(int a) { reader.WriteLookupDirectSurface(m); }"
+        poll = "void PollOverlayFrame() { if (flags & kLookupFrameDirectSurface) {} }"
+        kiri = (
+            "void PresentKirikiriLookupFrame() "
+            "{ if (flags == kLookupFrameDirectSurface) {} }"
+        )
+        self.assertEqual([], find_direct_surface_faults(host, poll, kiri))
+        dirty = host.replace("WriteLookupDirectSurface(m)", "WriteLookupDismiss(s)")
+        self.assertEqual(2, len(find_direct_surface_faults(dirty, poll, kiri)))
+        for blind in (
+            (host, poll.replace(DIRECT_FLAG, "x"), kiri),
+            (host, poll, kiri.replace(DIRECT_FLAG, "x")),
+        ):
+            self.assertNotEqual([], find_direct_surface_faults(*blind))
 
     def test_missing_include_is_red(self) -> None:
         self.assertNotEqual([], find_missing_overlay_include(DIRTY_NO_INCLUDE))
