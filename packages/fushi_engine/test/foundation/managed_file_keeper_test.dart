@@ -806,6 +806,7 @@ void main() {
       final ManagedFileLedger ledger = ManagedFileLedger(
         hooked,
         _areas,
+        schemaVersion: kFushiDbSchemaVersion,
         now: () => now,
       );
       await ledger.drainIntake();
