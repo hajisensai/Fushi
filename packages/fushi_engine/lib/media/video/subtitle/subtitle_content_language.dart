@@ -3,13 +3,16 @@
 /// 文件名标签（`[JPN]` / `[CHS]`）经常是错的——上传者复制模板、打包改名都会
 /// 留下错标签；正文才是权威（参照 RSS-Subtitle-Manager 的同名判据）。本模块
 /// 只看对白文本：ASS 取 `Dialogue:` 行第 10 字段起，SRT/VTT 去序号与时间轴，
-/// 再剥 `{...}` / `<...>` 标签后统计假名 / 汉字 / 拉丁字母。
+/// 再剥 `{...}` / `<...>` 标签后统计假名 / 汉字 / 天城文基础字母 / 拉丁字母。
 ///
 /// 判定规则（阈值与 RSS-Subtitle-Manager 对齐，全部有单测）：
-/// - 假名 ≥ 8 → 日语；其中「无假名且汉字 ≥ 2 的行」≥ 3 行、且这些行的汉字量
-///   ≥ max(12, 总汉字/5) → 中日双语（`日文行\N中文行` 的典型形态）。
-/// - 否则汉字 ≥ 8 → 按简/繁判别字符集计数分简体/繁体。
-/// - 否则拉丁字母 ≥ 30 → 英语。
+/// - 天城文基础字母 ≥ 8（不含标点 `।॥॰`、数字 `०–९` 与组合元音/halant，避免
+///   纯标点/数字行或英文里的短印地语引用误劫持）且多于假名、汉字与拉丁字母的
+///   1/3 → 印地语；
+/// - 否则假名 ≥ 8 → 日语；其中「无假名且汉字 ≥ 2 的行」与含假名行各自 ≥ 3 行且
+///   占对白行 ≥ 20% → 中日双语（`日文行\N中文行` 的典型形态）；
+/// - 否则汉字 ≥ 8 → 按简/繁判别字符集计数分简体/繁体；
+/// - 否则拉丁字母 ≥ 30 → 英语；
 /// - 都不够 → 未知（**不猜**）。
 library;
 
@@ -22,12 +25,12 @@ enum SubtitleContentLanguage {
   /// 中日双语（同屏两行，学日语用户的高价值版本，单列一类不并入 zh）。
   bilingualJaZh,
   english,
+  hindi,
   unknown,
 }
 
-/// 投影到既有 `ja/zh/en/ko` 粗码（`kJimakuLanguageCodes` 同一值域）；
-/// unknown → null。双语归 zh（含中文即可被「中文」筛选命中；细分标签由
-/// [subtitleContentLanguageNativeLabel] 展示）。
+/// 投影到既有 `ja/zh/en/ko/hi` 粗码；unknown → null。双语归 zh（含中文即可被「中文」筛选
+/// 命中；细分标签由 [subtitleContentLanguageNativeLabel] 展示）。
 String? coarseLanguageCode(SubtitleContentLanguage language) =>
     switch (language) {
       SubtitleContentLanguage.japanese => 'ja',
@@ -35,6 +38,7 @@ String? coarseLanguageCode(SubtitleContentLanguage language) =>
       SubtitleContentLanguage.traditionalChinese ||
       SubtitleContentLanguage.bilingualJaZh => 'zh',
       SubtitleContentLanguage.english => 'en',
+      SubtitleContentLanguage.hindi => 'hi',
       SubtitleContentLanguage.unknown => null,
     };
 
@@ -46,6 +50,7 @@ String? subtitleContentLanguageNativeLabel(SubtitleContentLanguage language) =>
       SubtitleContentLanguage.traditionalChinese => '繁體中文',
       SubtitleContentLanguage.bilingualJaZh => '中日双语',
       SubtitleContentLanguage.english => 'English',
+      SubtitleContentLanguage.hindi => 'हिन्दी',
       SubtitleContentLanguage.unknown => null,
     };
 
@@ -86,6 +91,21 @@ bool isSubtitleHanRune(int rune) => _isHan(rune);
 bool _isLatinLetter(int rune) =>
     (rune >= 0x41 && rune <= 0x5A) || (rune >= 0x61 && rune <= 0x7A);
 
+/// 天城文**基础字母**判据：只计独立元音、辅音（含预组合 Nukta 辅音与扩展字母
+/// 如 `ॲ`）、Avagraha `ऽ` 与 Om `ॐ`；显式排除天城文标点（`।` `॥` `॰`，`0x0964..0x0965` /
+/// `0x0970`）、数字（`०–९`，`0x0966..0x096F`）以及组合元音/halant 等附加记号
+/// （避免 `"।।।।।।।。”`、纯数字行或英文里夹少量天城文短语把整条轨劫持成印地语）。
+bool _isDevanagariLetter(int rune) =>
+    (rune >= 0x0904 && rune <= 0x0939) ||
+    rune == 0x093D ||
+    rune == 0x0950 ||
+    (rune >= 0x0958 && rune <= 0x0961) ||
+    (rune >= 0x0972 && rune <= 0x097F);
+
+/// 天城文基础字母判据的公开出口，供证据语言判定（`subtitle_evidence.dart`）与
+/// 双语行版式识别（`bilingual_line_layout.dart`）共用同一口径。
+bool isSubtitleDevanagariRune(int rune) => _isDevanagariLetter(rune);
+
 /// 从字幕全文提取「对白行」列表（纯函数，便于单测）。
 ///
 /// - ASS/SSA：只取 `Dialogue:` 行的第 10 个逗号字段起（Text 字段本身可含逗号），
@@ -125,6 +145,7 @@ SubtitleContentLanguage detectSubtitleContentLanguage(String text) {
   final List<String> lines = extractSubtitleDialogueLines(text);
   int totalKana = 0;
   int totalHan = 0;
+  int totalDevanagari = 0;
   int totalLatin = 0;
   int hanOnlyLines = 0;
   int hanOnlyHan = 0;
@@ -142,6 +163,8 @@ SubtitleContentLanguage detectSubtitleContentLanguage(String text) {
         lineHan++;
         if (_simplifiedOnly.contains(rune)) simplifiedHits++;
         if (_traditionalOnly.contains(rune)) traditionalHits++;
+      } else if (_isDevanagariLetter(rune)) {
+        totalDevanagari++;
       } else if (_isLatinLetter(rune)) {
         totalLatin++;
       }
@@ -154,6 +177,12 @@ SubtitleContentLanguage detectSubtitleContentLanguage(String text) {
       hanOnlyLines++;
       hanOnlyHan += lineHan;
     }
+  }
+  if (totalDevanagari >= 8 &&
+      totalDevanagari > totalKana &&
+      totalDevanagari > totalHan &&
+      totalDevanagari > totalLatin ~/ 3) {
+    return SubtitleContentLanguage.hindi;
   }
   if (totalKana >= 8) {
     // 双语的判据必须**对称**：两条轨都要占到实质的对白行比例。
@@ -215,6 +244,13 @@ bool subtitleContentContradictsLanguage(
     'ja',
     'zh',
     'ko',
+    'hi',
+  }.contains(wanted),
+  SubtitleContentLanguage.hindi => !const <String>{
+    'hi',
+    'mr',
+    'ne',
+    'sa',
   }.contains(wanted),
   SubtitleContentLanguage.unknown => false,
 };

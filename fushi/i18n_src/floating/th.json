@@ -27,6 +27,7 @@
   "floating_ball_ocr_empty": "ไม่พบข้อความ",
   "floating_ball_ocr_failed": "OCR หน้าจอไม่สำเร็จ",
   "floating_ball_ocr_language_pack_missing": "Windows ไม่มีตัวรู้จำข้อความสำหรับ $language เพิ่มภาษานั้น (พร้อมการรู้จำอักขระด้วยแสง) ได้ที่ การตั้งค่า → เวลาและภาษา → ภาษาและภูมิภาค",
+  "floating_ball_ocr_language_unsupported": "การรู้จำข้อความของระบบเวอร์ชันนี้ไม่รองรับ $language โปรดเปลี่ยนเอนจิน OCR หรืออัปเดตระบบ",
   "floating_ball_ocr_launch_blocked": "Fushi เปิดหน้าต่างขออนุญาตจับภาพหน้าจอไม่ได้ อนุญาตให้ Fushi แสดงหน้าต่างป๊อปอัปขณะทำงานในเบื้องหลังในการตั้งค่าระบบ แล้วลองอีกครั้ง",
   "floating_ball_ocr_lens_consent_needed": "อนุญาต Google Lens ใน Fushi ก่อน แล้วลอง OCR หน้าจออีกครั้ง",
   "floating_ball_ocr_model_missing": "ดาวน์โหลดโมเดล OCR ก่อน: ตั้งค่า → โมเดล → OCR",

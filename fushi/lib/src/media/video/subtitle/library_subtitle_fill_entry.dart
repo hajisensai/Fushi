@@ -8,6 +8,8 @@
 library;
 
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
+    show normalizeSubtitleLanguageCode;
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart'
     show MangaAiOcrContext;
 import 'package:material_ui/material_ui.dart' show BuildContext;
@@ -55,9 +57,13 @@ GraphicSubtitleOcrPrepare? _prepareGraphicOcr(
 ) {
   final BuildContext? ctx = appModel.navigatorKey.currentContext;
   if (ctx == null || !ctx.mounted) return null;
+  final String? trackLanguage = normalizeSubtitleLanguageCode(
+    aiContext.language,
+  );
   final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
     context: ctx,
     db: appModel.database,
+    bookLanguage: trackLanguage,
   ).withoutAiRefinement();
   return (String dir) => prepareMangaStreamOcr(
     imageDirPath: dir,
@@ -65,7 +71,9 @@ GraphicSubtitleOcrPrepare? _prepareGraphicOcr(
     preference: MangaOcrEnginePreferenceKey.fromKey(
       appModel.prefsRepo.mangaOcrEnginePreference,
     ),
-    lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+    lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+      bookLanguage: trackLanguage,
+    ),
     // 无人值守：不上传任何画面。
     confirmLensUpload: () async => false,
     aiContext: aiContext,

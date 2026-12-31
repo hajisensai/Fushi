@@ -84,8 +84,8 @@ class CueSentenceResegmenter {
   /// 片首 token 离所属原 cue 起点超过此值，视为那条原 cue 开头有被漏听的语音。
   final int unheardLeadMs;
 
-  /// 正文里的句末标点（与 `AsrCueBuilder.sentenceTerminators` 同源同义）。
-  static const String sentenceTerminators = '。！？!?…‥．.';
+  /// 正文里的句末标点（在 `AsrCueBuilder.sentenceTerminators` 常用句末标点之外含天城文 `।` `॥`）。
+  static const String sentenceTerminators = '。！？!?…‥．.।॥';
 
   CueResegmentResult resegment({
     required List<EpubSection> sections,

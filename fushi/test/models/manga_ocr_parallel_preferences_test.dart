@@ -1,6 +1,8 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart'
+    show MangaOcrEngineId;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart'
     show kMangaOcrMaxSelectableTasks;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -82,5 +84,54 @@ void main() {
       );
       reopened.dispose();
     }
+  });
+
+  test('漫画 OCR 语言：显式设置 → 书语言 → 日语，不跟随默认内容语言', () async {
+    // 1. Fresh prefs: non-breaking 'ja' default for existing Japanese users.
+    expect(preferences.explicitMangaOcrLensLanguage, isEmpty);
+    expect(preferences.mangaOcrLensLanguage, 'ja');
+    // No evidence: null, so nobody mistakes the recognizer fallback for the book's language.
+    expect(preferences.mangaOcrLanguageFor(), isNull);
+    expect(
+      MangaOcrEngineId.systemOcr.languageSignature(
+        preferences.mangaOcrLensLanguage,
+      ),
+      'system_ocr_v2_ja',
+    );
+
+    // 2. Per-book language is used when no explicit language is set.
+    expect(preferences.mangaOcrLanguageFor(bookLanguage: 'hi'), 'hi');
+    expect(preferences.mangaOcrLanguageFor(bookLanguage: 'und'), isNull);
+
+    // 3. defaultContentLanguage never decides manga OCR: a reader whose default is
+    //    Chinese / English keeps Japanese OCR on books without a language tag, and
+    //    already recognized pages keep their cache signature.
+    for (final String language in <String>['zh', 'en', 'hi']) {
+      await preferences.setDefaultContentLanguage(language);
+      expect(preferences.mangaOcrLensLanguage, 'ja', reason: language);
+      expect(
+        preferences.mangaOcrLanguageFor(bookLanguage: ''),
+        isNull,
+        reason: language,
+      );
+      expect(
+        preferences.mangaOcrLanguageFor(bookLanguage: 'ko'),
+        'ko',
+        reason: language,
+      );
+    }
+
+    // 4. Explicit manga_ocr_lens_language overrides the book language.
+    await preferences.setMangaOcrLensLanguage('en');
+    expect(preferences.explicitMangaOcrLensLanguage, 'en');
+    expect(preferences.mangaOcrLensLanguage, 'en');
+    expect(preferences.mangaOcrLanguageFor(bookLanguage: 'hi'), 'en');
+
+    final PreferencesRepository reopened = PreferencesRepository(database);
+    await reopened.loadFromDb();
+    expect(reopened.explicitMangaOcrLensLanguage, 'en');
+    expect(reopened.mangaOcrLensLanguage, 'en');
+    expect(reopened.mangaOcrLanguageFor(bookLanguage: 'hi'), 'en');
+    reopened.dispose();
   });
 }

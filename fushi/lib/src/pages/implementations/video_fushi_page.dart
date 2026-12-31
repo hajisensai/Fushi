@@ -10384,6 +10384,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     String? language,
     _GraphicOcrConsentGates? consent,
   }) {
+    final String? trackLanguage = normalizeSubtitleLanguageCode(language);
     // 两个询问框（「默认交给 LLM」与 Lens 上传披露）都会夺走视频键盘焦点：
     // 套 guardOverlay，任何退出路径都把快捷键还给播放器。
     return prepareMangaStreamOcr(
@@ -10392,6 +10393,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           resolveMangaOcrWizardEngines(
             context: context,
             db: appModel.database,
+            bookLanguage: trackLanguage,
           ).wrapDecideAiDefault(
             consent == null
                 ? _focusOwnership.guardOverlay
@@ -10400,7 +10402,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: trackLanguage,
+      ),
       confirmLensUpload: consent != null
           ? consent.confirmLensUpload
           : () async =>
@@ -10414,7 +10418,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       aiContext: MangaAiOcrContext(
         source: MangaAiOcrSource.subtitle,
         title: _title,
-        language: normalizeSubtitleLanguageCode(language),
+        language: trackLanguage,
       ),
     );
   }

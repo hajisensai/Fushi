@@ -150,6 +150,9 @@ int main(int argc, char** argv) {
     expect_tag("en_GB", "en");
     expect_tag(" ja-JP ", "ja");
     expect_tag("eng", "en");
+    expect_tag("hin", "hi");
+    expect_tag("hi-IN", "hi");
+    expect_tag("HI_in", "hi");
     expect_tag("kat", "ka");
     expect_tag("grc", "grc");
     expect_tag("zh-Hant", "zh");

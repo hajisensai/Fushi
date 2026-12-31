@@ -236,6 +236,20 @@ body {
         "Microsoft JhengHei", "Microsoft JhengHei UI", sans-serif !important;
 }
 
+:lang(hi) {
+    font-family: "Kohinoor Devanagari", "Devanagari Sangam MN", "Devanagari MT",
+        "Nirmala UI", "Kokila", "Aparajita", "Noto Sans Devanagari",
+        "Noto Serif Devanagari", sans-serif !important;
+    letter-spacing: normal !important;
+}
+
+/* Scoped under `html` so generate-content-css.mjs re-roots it to
+   `:where(#entries-container) .expression:lang(hi)` in content.css instead of
+   leaking a global `!important` rule onto <all_urls> host pages. */
+html .expression:lang(hi) {
+    line-height: 1.6 !important;
+}
+
 /* TODO-893 v2 (symptom 2) — app-external global lookup ONLY: the visible card
    body is `body` (it draws the 1px border + 10px radius + padding). The `<html>`
    documentElement otherwise fills the square iframe with the opaque

@@ -27,6 +27,7 @@
   "floating_ball_ocr_empty": "Aucun texte reconnu",
   "floating_ball_ocr_failed": "Échec de l'OCR de l'écran",
   "floating_ball_ocr_language_pack_missing": "Windows n'a pas de reconnaissance de texte pour $language. Ajoutez cette langue (avec la reconnaissance optique de caractères) dans Paramètres → Heure et langue → Langue et région",
+  "floating_ball_ocr_language_unsupported": "La reconnaissance de texte de cette version du système ne prend pas en charge $language. Changez de moteur OCR ou mettez le système à jour",
   "floating_ball_ocr_launch_blocked": "Fushi n'a pas pu ouvrir la demande de capture d'écran. Autorisez Fushi à afficher des fenêtres pop-up en arrière-plan dans les réglages du système, puis réessayez.",
   "floating_ball_ocr_lens_consent_needed": "Autorisez d'abord Google Lens dans Fushi, puis réessayez l'OCR d'écran",
   "floating_ball_ocr_model_missing": "Téléchargez d'abord le modèle OCR : Réglages → Modèles → OCR",

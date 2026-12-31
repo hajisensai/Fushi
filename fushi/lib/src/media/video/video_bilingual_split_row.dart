@@ -3,6 +3,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/bilingual_cue_split.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_engine/media/video/subtitle/bilingual_line_layout.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
+    show subtitleLanguageNativeName;
 import 'package:material_ui/material_ui.dart' show ButtonSegment;
 
 /// 字幕面板的「双语字幕拆成主副」行（拍板 3g6YdW5W91-rest 第 3 项）：只在当前主字幕是
@@ -25,6 +27,8 @@ class VideoBilingualSplitRow extends StatelessWidget {
     SubtitleLineScript.japanese => t.video_subtitle_split_script_japanese,
     SubtitleLineScript.chinese => t.video_subtitle_split_script_chinese,
     SubtitleLineScript.korean => t.video_subtitle_split_script_korean,
+    // 印地语 / 天城文按母语名展示（与字幕语言标签同口径）。
+    SubtitleLineScript.devanagari => subtitleLanguageNativeName('hi'),
     // 只按字母认，说不准是英语还是别的语言。
     SubtitleLineScript.latin ||
     SubtitleLineScript.neutral => t.video_subtitle_split_script_latin,

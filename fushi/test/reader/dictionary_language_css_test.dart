@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/cjk_font_families.dart'
     show kWindowsJaContentFontAlias;
 import 'package:fushi/src/reader/dictionary_language_css.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 
 /// 生成的 CSS 里 [first] 规则必须出现在 [second] 之前。
 ///
@@ -232,6 +233,85 @@ void main() {
           );
         }
       }
+    });
+
+    test('印地语（hi）：五平台 :lang(hi)、词典级规则与零正字距（不重复发射 .expression 行高）', () {
+      const Map<TargetPlatform, String> expectedHead = <TargetPlatform, String>{
+        TargetPlatform.windows: '"Nirmala UI"',
+        TargetPlatform.macOS: '"Kohinoor Devanagari"',
+        TargetPlatform.iOS: '"Kohinoor Devanagari"',
+        TargetPlatform.android: '"Noto Sans Devanagari"',
+        TargetPlatform.linux: '"Noto Sans Devanagari"',
+      };
+
+      for (final MapEntry<TargetPlatform, String> entry
+          in expectedHead.entries) {
+        final String css = dictionaryLanguageFontCss(
+          customFamilies: const <String>[],
+          dictionaries: const <DictionaryLanguageEntry>[
+            DictionaryLanguageEntry(
+              name: 'wty-ja-hi-gloss',
+              glossaryLanguage: 'hi',
+            ),
+          ],
+          platform: entry.key,
+          defaultLanguage: 'hi',
+        );
+        final String root = css
+            .split('\n')
+            .firstWhere((String l) => l.startsWith('html, body'));
+        expect(root, contains(entry.value), reason: '${entry.key} root');
+
+        final String dictRule = css
+            .split('\n')
+            .firstWhere(
+              (String l) => l.startsWith('[data-dictionary="wty-ja-hi-gloss"]'),
+            );
+        expect(dictRule, contains(entry.value), reason: '${entry.key} dict');
+        expect(
+          dictRule,
+          contains('letter-spacing: normal !important;'),
+          reason: '${entry.key} dict must keep shirorekha unbroken',
+        );
+
+        final String langRule = css
+            .split('\n')
+            .firstWhere((String l) => l.startsWith(':lang(hi)'));
+        expect(langRule, contains(entry.value), reason: '${entry.key} :lang');
+        expect(
+          langRule,
+          contains('letter-spacing: normal !important;'),
+          reason: '${entry.key} :lang(hi) must keep shirorekha unbroken',
+        );
+        // `.expression:lang(hi)` 行高防裁切由 popup.css 独占（并经 generate-content-css
+        // 重根进扩展），dictionaryLanguageFontCss 不再重复输出。
+        expect(css, isNot(contains('.expression:lang(hi)')));
+        expectRuleOrder(
+          css,
+          '[data-dictionary="wty-ja-hi-gloss"]',
+          ':lang(hi)',
+        );
+      }
+
+      // 字体语言范围限定给 hi 时，该字体只进入 hi 规则，不污染日文规则。
+      final String scoped = dictionaryLanguageFontCss(
+        customFamilies: const <String>['Tiro Devanagari Hindi'],
+        familyLanguages: <String, FontLanguageScope>{
+          'Tiro Devanagari Hindi': FontLanguageScope.of(const <String>['hi']),
+        },
+        dictionaries: const <DictionaryLanguageEntry>[
+          DictionaryLanguageEntry(name: 'HiDict', glossaryLanguage: 'hi'),
+        ],
+        platform: TargetPlatform.windows,
+      );
+      final String hiRule = scoped
+          .split('\n')
+          .firstWhere((String l) => l.startsWith(':lang(hi)'));
+      final String jaRule = scoped
+          .split('\n')
+          .firstWhere((String l) => l.startsWith(':lang(ja)'));
+      expect(hiRule, contains('"Tiro Devanagari Hindi"'));
+      expect(jaRule, isNot(contains('Tiro Devanagari Hindi')));
     });
   });
 

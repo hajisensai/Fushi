@@ -190,6 +190,38 @@ void main() {
         (0, 1),
       );
     });
+
+    test(
+      'Hindi EPUB splits on danda and maps normalized & study coordinates',
+      () {
+        final EpubBook book = EpubBook(
+          title: 'hi',
+          chapters: <EpubChapter>[
+            _chapter('c0', '<p>नमस्ते दुनिया। यह पहला वाक्य है॥</p>'),
+          ],
+        );
+        final TtsBookPlan plan = buildTtsBookPlanSync(book, maxLength: 120);
+        expect(plan.sentences.map((TtsPlanSentence s) => s.text), <String>[
+          'नमस्ते दुनिया।',
+          'यह पहला वाक्य है॥',
+        ]);
+        final String normalized = AudioTextNormalizer.normalize(
+          book.chapterPlainText(0),
+        );
+        for (final TtsPlanSentence s in plan.sentences) {
+          expect(
+            normalized.substring(s.matchStart, s.matchEnd),
+            AudioTextNormalizer.normalize(s.text),
+          );
+          expect(s.studyStart, isNotNull);
+          expect(s.studyEnd, greaterThan(s.studyStart!));
+        }
+        expect(plan.sentences[0].studyStart, 0);
+        expect(plan.sentences[0].studyEnd, 2);
+        expect(plan.sentences[1].studyStart, 2);
+        expect(plan.sentences[1].studyEnd, 6);
+      },
+    );
   });
 
   group('mergeShortTtsSentences', () {

@@ -32,7 +32,8 @@ Future<int> runAutoMangaOcrForImportedBook({
   required MangaOcrWizardEngines engines,
   required MangaOcrJobRegistry registry,
   required MangaOcrEnginePreference preference,
-  required String lensLanguage,
+  required String? lensLanguage,
+  String? Function(String? bookLanguage)? resolveLanguage,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
 }) async {
   if (imported.ocrOwner != MangaImportOcrOwner.subscribers) return 0;
@@ -48,6 +49,7 @@ Future<int> runAutoMangaOcrForImportedBook({
         registry: registry,
         preference: preference,
         lensLanguage: lensLanguage,
+        resolveLanguage: resolveLanguage,
         logTag: 'MangaImportAutoOcr.skip $bookKey',
         buildEvents: buildEvents,
       );

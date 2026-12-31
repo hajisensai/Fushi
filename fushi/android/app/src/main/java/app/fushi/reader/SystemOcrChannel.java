@@ -36,11 +36,13 @@ import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.TextRecognizerOptionsInterface;
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions;
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions;
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,9 +58,9 @@ import io.flutter.plugin.common.MethodChannel;
  *
  * <p>存在的理由是用户那句「安装后不用下载模型也能用」。这件事由
  * {@code AndroidManifest.xml} 里的 {@code com.google.mlkit.vision.DEPENDENCIES}
- * meta-data 兑现：Play 服务在**安装时**就把声明的四套文字模型取下来，而不是拖到第一次
+ * meta-data 兑现：Play 服务在**安装时**就把声明的五套文字模型取下来，而不是拖到第一次
  * 识别才现下。模型住在系统侧、多个 app 共享，所以 APK 只带 API 壳，不像 bundled 版
- * 那样每种文字往包里塞约 4 MB（四种合计约 16 MB，而用户实际只会用到其中一两套）。
+ * 那样每种文字往包里塞约 4 MB（五种合计约 20 MB，而用户实际只会用到其中一两套）。
  *
  * <p>代价是它依赖 Google Play 服务。**这条依赖不允许静默**：模型没就绪时 ML Kit 抛
  * {@link MlKitException#UNAVAILABLE}，这里单独映射成 {@code MODEL_UNAVAILABLE}，与
@@ -112,7 +114,8 @@ public final class SystemOcrChannel {
      *
      * <p>不主动 close：进程存活期间它就是要被反复用的；进程结束时随之释放。
      */
-    private static final Map<String, TextRecognizer> RECOGNIZERS = new HashMap<>();
+    private static final Map<SystemOcrScript, TextRecognizer> RECOGNIZERS =
+            new EnumMap<>(SystemOcrScript.class);
 
     /**
      * 识别专用的单线程执行器：解码与等待识别结果都在这里，平台主线程不再碰页图像素；
@@ -527,46 +530,34 @@ public final class SystemOcrChannel {
      * <p>包内可见：截屏 OCR（ScreenOcrService）复用同一份缓存，不再各加载一套模型。
      */
     static TextRecognizer recognizerFor(@Nullable String language) {
-        final String key = scriptKeyFor(language);
-        TextRecognizer cached = RECOGNIZERS.get(key);
+        final SystemOcrScript script = SystemOcrScript.forLanguage(language);
+        TextRecognizer cached = RECOGNIZERS.get(script);
         if (cached == null) {
-            cached = TextRecognition.getClient(optionsFor(language));
-            RECOGNIZERS.put(key, cached);
+            cached = TextRecognition.getClient(optionsForScript(script));
+            RECOGNIZERS.put(script, cached);
         }
         return cached;
     }
 
-    /** 缓存键取「用哪套文字模型」而不是原始语言标签：ja-JP 与 ja 共用一个。 */
-    private static String scriptKeyFor(@Nullable String language) {
-        final String tag = language == null ? "" : language.toLowerCase();
-        if (tag.startsWith("ja")) {
-            return "ja";
-        }
-        if (tag.startsWith("zh")) {
-            return "zh";
-        }
-        if (tag.startsWith("ko")) {
-            return "ko";
-        }
-        return "latn";
-    }
-
     /**
-     * 按内容语言挑识别器。
+     * 按内容语言对应的脚本挑识别器（映射唯一真相源在 {@link SystemOcrScript}）。
      *
      * <p>不假设日语：Fushi 没有全局学习语言，漫画的内容语言由调用方传进来。认不出
      * 的语言回退拉丁识别器（它同时覆盖英语等大多数拉丁字母语言）。
      */
-    private static TextRecognizerOptionsInterface optionsFor(@Nullable String language) {
-        final String tag = language == null ? "" : language.toLowerCase();
-        if (tag.startsWith("ja")) {
-            return new JapaneseTextRecognizerOptions.Builder().build();
-        }
-        if (tag.startsWith("zh")) {
-            return new ChineseTextRecognizerOptions.Builder().build();
-        }
-        if (tag.startsWith("ko")) {
-            return new KoreanTextRecognizerOptions.Builder().build();
+    private static TextRecognizerOptionsInterface optionsForScript(
+            @NonNull SystemOcrScript script) {
+        switch (script) {
+            case JA:
+                return new JapaneseTextRecognizerOptions.Builder().build();
+            case ZH:
+                return new ChineseTextRecognizerOptions.Builder().build();
+            case KO:
+                return new KoreanTextRecognizerOptions.Builder().build();
+            case DEVA:
+                return new DevanagariTextRecognizerOptions.Builder().build();
+            case LATN:
+                return TextRecognizerOptions.DEFAULT_OPTIONS;
         }
         return TextRecognizerOptions.DEFAULT_OPTIONS;
     }
