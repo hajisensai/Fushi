@@ -496,7 +496,13 @@ void main() {
       'FUSHI_DIST_CONFIG': '${tmp.path}/none.json',
     };
 
-    Future<SchedDaemon> start(String state, {int? budgetMb = 60000}) async {
+    /// [released]: as the machine's own, which a client takes as it is. It
+    /// would have any other retire and start a real one in its place.
+    Future<SchedDaemon> start(
+      String state, {
+      int? budgetMb = 60000,
+      bool released = false,
+    }) async {
       final SchedDaemon d = SchedDaemon(
         stateDir: Directory('${tmp.path}/$state'),
         heavyDir: tmp,
@@ -512,7 +518,8 @@ void main() {
         scanEvery: const Duration(milliseconds: 100),
         probeEvery: const Duration(hours: 1),
         stepProcessesWhy: () => null,
-        drivesRemotes: false,
+        // Only one that does is a released one (SchedDaemon.released).
+        drivesRemotes: released,
       );
       await d.start();
       return d;
@@ -855,16 +862,19 @@ void main() {
         'now', () async {
       final SchedLease gate = await lease(HeavyKind.other);
       await daemon.stop();
-      daemon = await start('sched');
+      daemon = await start('sched', released: true);
+      final List<String> said = <String>[];
       final SchedClient step = await SchedClient.connect(
         purpose: 'heavy cargo',
         environment: <String, String>{...env(), ...gate.childEnvironment},
+        log: said.add,
         compiles: true,
       );
       clients.add(step);
       expect(step.off, isNull);
       final SchedLease l = await lease(HeavyKind.native, on: step);
       expect(l.childEnvironment[kSchedCompileThreadsEnv], '1');
+      expect(said, <Matcher>[contains('is gone')], reason: 'and none started');
       expect(running(), 1);
     });
 
