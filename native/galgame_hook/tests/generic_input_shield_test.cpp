@@ -317,6 +317,130 @@ void TestWriterHeldGenericRequestCannotBeReportedVerified() {
          fushi_voice_hook::GenericShieldCoverageConclusion::kPartial);
 }
 
+void TestCompletedPopupTransactionConsumesFastClickAsyncKeyEdgeOnce() {
+  // Fast click on overlay finished before the game next polled GetAsyncKeyState:
+  // active_buttons is already 0, but bit 0 (0x0001) still carries the click edge.
+  {
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    int16_t state = static_cast<int16_t>(0x0001u);
+    auto filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 101u);
+    assert(filtered.supported && filtered.changed && !filtered.pending);
+    assert(state == 0);
+
+    // Same transaction id must never suppress a later genuine click.
+    state = static_cast<int16_t>(0x0001u);
+    filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 101u);
+    assert(filtered.supported && !filtered.changed && !filtered.pending);
+    assert(static_cast<uint16_t>(state) == 0x0001u);
+  }
+
+  // If the button is currently held down (0x8000) while request_active is false,
+  // it is a real game press — retire the old Popup id without suppressing down.
+  {
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    int16_t state = static_cast<int16_t>(0x8001u);
+    auto filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 102u);
+    assert(filtered.supported && !filtered.changed && !filtered.pending);
+    assert(static_cast<uint16_t>(state) == 0x8001u);
+
+    state = static_cast<int16_t>(0x0001u);
+    filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 102u);
+    assert(!filtered.changed && static_cast<uint16_t>(state) == 0x0001u);
+  }
+
+  // A click already observed while active must not be re-consumed after release.
+  {
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    int16_t state = static_cast<int16_t>(0x8001u);
+    auto filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        true, true, &state, &latch, 103u, 0u);
+    assert(filtered.changed && filtered.pending && state == 0);
+    state = 0;
+    filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 103u);
+    assert(filtered.pending);
+    state = 0;
+    filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 103u);
+    assert(!filtered.pending);
+
+    state = static_cast<int16_t>(0x0001u);
+    filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, true, &state, &latch, 0u, 103u);
+    assert(!filtered.changed && static_cast<uint16_t>(state) == 0x0001u);
+  }
+
+  // GetKeyState (has_press_edge=false) bit 0 is toggle state, never press edge.
+  {
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    int16_t state = static_cast<int16_t>(0x0001u);
+    const auto filtered = fushi_voice_hook::FilterSampledLeftButtonState(
+        false, false, &state, &latch, 0u, 104u);
+    assert(!filtered.changed && static_cast<uint16_t>(state) == 0x0001u);
+  }
+}
+
+void TestCompletedPopupTransactionConsumesFastClickBufferedEvents() {
+  // Raw Input: queued move before the click does not burn the Popup id; queued
+  // down + up after WM_LBUTTONUP are both suppressed, and a later real down passes.
+  {
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    uint16_t flags = 0;
+    auto filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 201u);
+    assert(!filtered.changed && !filtered.pending);
+
+    flags = fushi_voice_hook::kRawMouseLeftButtonDown;
+    filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 201u);
+    assert(filtered.changed && filtered.pending && flags == 0);
+
+    flags = fushi_voice_hook::kRawMouseLeftButtonUp;
+    filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 201u);
+    assert(filtered.changed && filtered.pending && flags == 0);
+
+    flags = 0;
+    filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 201u);
+    assert(!filtered.pending);
+
+    flags = fushi_voice_hook::kRawMouseLeftButtonDown;
+    filtered = fushi_voice_hook::FilterRawInputLeftButtonFlags(
+        false, &flags, &latch, 0u, 201u);
+    assert(!filtered.changed &&
+           flags == fushi_voice_hook::kRawMouseLeftButtonDown);
+  }
+
+  // Buffered DirectInput: queued down+up in one batch after release is stripped
+  // while unrelated motion survives; same Popup id never strips a second click.
+  {
+    constexpr uint32_t kButton0 = 12;
+    fushi_voice_hook::LeftButtonShieldLatch latch;
+    std::array<BufferedEvent, 4> batch{{
+        {0, 2, 1},
+        {kButton0, 0x80u, 2},
+        {kButton0, 0u, 3},
+        {4, 5, 4},
+    }};
+    size_t count = batch.size();
+    auto filtered = fushi_voice_hook::FilterDirectInputBufferedLeftButton(
+        false, batch.data(), &count, kButton0, &latch, 0u, 202u);
+    assert(filtered.changed && !filtered.pending && count == 2);
+    assert(batch[0].timestamp == 1 && batch[1].timestamp == 4);
+
+    std::array<BufferedEvent, 1> real_click{{{kButton0, 0x80u, 5}}};
+    size_t real_count = real_click.size();
+    filtered = fushi_voice_hook::FilterDirectInputBufferedLeftButton(
+        false, real_click.data(), &real_count, kButton0, &latch, 0u, 202u);
+    assert(!filtered.changed && real_count == 1);
+  }
+}
+
 } // namespace
 
 int main() {
@@ -332,5 +456,7 @@ int main() {
   TestObservationOnlyKeyDetourIsKnownUncovered();
   TestDestroyedTargetFaultDoesNotPolluteReplacementWindow();
   TestWriterHeldGenericRequestCannotBeReportedVerified();
+  TestCompletedPopupTransactionConsumesFastClickAsyncKeyEdgeOnce();
+  TestCompletedPopupTransactionConsumesFastClickBufferedEvents();
   return 0;
 }

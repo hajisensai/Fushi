@@ -2422,6 +2422,29 @@ uint32_t VoiceHookReader::TryPublishOverlayClickShieldTransaction(
       down ? fushi_voice_hook::kLookupShieldButtonLeft : 0u, false);
 }
 
+uint32_t VoiceHookReader::TryClearCompletedOverlayClickShieldTransaction(
+    HWND game, uint64_t completed_transaction_id) {
+  if (game == nullptr || completed_transaction_id == 0) return 0;
+  ReaderState& st = State();
+  MappingLifetimeShared mapping(st);
+  if (!mapping.owned() ||
+      LookupGateLocked(st.header, false) != VoiceHookLookupError::kNone) {
+    return 0;
+  }
+  const fushi_voice_hook::LookupShieldRequestSnapshot stable =
+      fushi_voice_hook::ReadLookupShieldRequest(st.header);
+  if (!stable.valid ||
+      stable.owner_kind != fushi_voice_hook::kLookupShieldOwnerPopup ||
+      stable.transaction_id != completed_transaction_id ||
+      stable.active_buttons != 0) {
+    return 0;
+  }
+  return TryPublishLookupShieldRequestOnce(
+      st.header, fushi_voice_hook::kLookupShieldOwnerPopup,
+      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(game)),
+      /*transaction_id=*/0, /*active_buttons=*/0u, false);
+}
+
 bool VoiceHookReader::OverlayClickShieldTransactionOrphaned(
     HWND game, uint64_t transaction_id) {
   if (game == nullptr || transaction_id == 0) return true;
