@@ -1,29 +1,25 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'video_fushi_page_source_corpus.dart';
 
-/// 源码守卫（TODO-388 / TODO-604 / TODO-635）：屏幕左 / 右浮动 rail 按钮吃「界面大小」+「主题」，
-/// 与其它控件一致。
+/// 源码守卫（TODO-388 / TODO-604 / M3E 46% 暗圆底）：屏幕左 / 右浮动 rail 按钮吃
+/// 「界面大小」+「固定亮前景」，并按设计系统走 [_VideoChromeSkin.sideRailButton]。
 ///
-/// 历史回归：rail 按钮硬编码 `Colors.black` 背景 + `Colors.white` 图标，且 [IconButton]
-/// 不传 `iconSize` → 永远默认 24px、既不随 appUiScale 缩放也不随主题色变（与底栏 / 顶栏 /
-/// 侧边锁按钮不一致）。修复后图标尺寸走 [_videoControlIconSize]（base × _videoUiScale），
-/// 图标色走 [_videoChromeColorScheme] 的 `cs.primary`。
-///
-/// TODO-635：用户要求去掉 rail 按钮外层圆形半透明背景（`Material(surface@0.55)`），
-/// 只留裸图标浮在画面上（IconButton 自带 InkWell 涟漪，不丢点击反馈）。守卫断言 rail
-/// 体内不再有 surface@0.55 的 Material 圆底 / CircleBorder。
-///
-/// TODO-604：图标色从 `cs.onSurface`（中性前景）改为 `cs.primary`（主题强调色），与底栏 /
-/// 顶栏按钮的 `buttonBarButtonColor: cs.primary` 同源——此前侧浮条按钮看上去「没吃到主题
-/// 配色」、与底 / 顶栏不一致。
+/// - M3E 浮动工具栏撤掉整屏黑幕后，裸白图标在纯白画面下会隐身；改为低调的 46%
+///   中性半透明暗圆底（[videoM3eSideRailBackdropColor]）+ 固定纯白字形，尺寸走
+///   [_m3eButtonExtent]（吃 `_videoUiScale * _controlsDensityScale`），不切彩色选中态；
+/// - Cupertino（Apple）保留 [VideoGlassSurface] 透明液态玻璃圆钮 + [_videoControlIconSize]
+///   + 固定白字形。
 void main() {
-  // TODO-590 batch16: _buildVideoSideRailFor / _videoWithSubtitlePanel 都已搬到
-  // video_fushi/layout.part.dart，故读「主壳 + 全部 part」合并语料；两锚点在 part 内相邻
-  // （中间仅夹 _mergeRailSafeAreaPadding），合并语料保持原顺序，rail 体切片范围不变。
   late String src;
+  late String skinSrc;
   setUpAll(() {
     src = readVideoFushiSource();
+    skinSrc = File(
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
   });
 
   String railForBody() {
@@ -34,52 +30,91 @@ void main() {
     return src.substring(start, end);
   }
 
-  test('rail 图标尺寸走 _videoControlIconSize（吃 appUiScale，不再默认 24px）', () {
-    final String body = railForBody();
-    expect(
-      body.contains('iconSize: _videoControlIconSize'),
-      isTrue,
-      reason:
-          'rail IconButton 必须显式传 iconSize: _videoControlIconSize（吃缩放，TODO-388）',
-    );
-  });
+  String skinSection(String classHeader, String methodHeader) {
+    final int cls = skinSrc.indexOf(classHeader);
+    expect(cls, greaterThan(0), reason: '应有 $classHeader');
+    final int start = skinSrc.indexOf(methodHeader, cls);
+    expect(start, greaterThan(cls), reason: '$classHeader 应实现 $methodHeader');
+    final int nextOverride = skinSrc.indexOf('@override', start);
+    final int end = nextOverride > start ? nextOverride : skinSrc.length;
+    return skinSrc.substring(start, end);
+  }
 
-  test('rail 图标走 chrome 固定亮色强调色（不再硬编码黑白）', () {
+  test('_buildVideoSideRailFor 经 _chromeSkin.sideRailButton 分派两套设计系统', () {
     final String body = railForBody();
-    // UI 巡检 PR-4：cs.primary 在浅色 / eink 主题下是深色，裸图标压画面不可读。
-    // BUG-3413（2026-10-14）：胶囊里的按钮前景改为跟随 app 日间 / 深色模式，而 rail
-    // 是**裸压画面**的单钮、没有胶囊垫底，所以固定取 chrome 中性亮前景常量。
     expect(
-      body.contains('color: videoChromeNeutralForeground'),
+      body.contains('_chromeSkin.sideRailButton('),
       isTrue,
-      reason: 'rail 裸压画面的图标应恒用 videoChromeNeutralForeground（不随日间模式变暗）',
+      reason: 'rail 按钮应走 _chromeSkin.sideRailButton，避免在页面里按设计系统分支',
     );
-    expect(
-      body.contains('Colors.black.withValues(alpha: 0.42)'),
-      isFalse,
-      reason: 'rail 不应再硬编码黑色背景（TODO-388）',
-    );
-    expect(
-      body.contains('color: Colors.white'),
-      isFalse,
-      reason: 'rail 不应再硬编码白色图标（TODO-388）',
-    );
-  });
-
-  // TODO-635：去掉 rail 按钮外层圆形半透明 `Material(surface@0.55)` 背景，只留裸
-  // 图标浮在画面上（IconButton 自带 InkWell 涟漪，不丢点击反馈）。防回潮守卫：rail
-  // 体内不得再出现 surface@0.55 的 Material 圆底，也不得用 CircleBorder 圆形容器。
-  test('TODO-635：rail 按钮无 surface@0.55 圆形 Material 背景', () {
-    final String body = railForBody();
     expect(
       body.contains('cs.surface.withValues(alpha: 0.55)'),
       isFalse,
-      reason: 'TODO-635：rail 按钮不应再包 surface@0.55 的 Material 圆底（用户要求去背景）',
+      reason: 'rail 不得退回旧的 surface@0.55 Material 圆底',
     );
     expect(
       body.contains('shape: const CircleBorder()'),
       isFalse,
-      reason: 'TODO-635：rail 按钮不应再用 CircleBorder 圆形背景容器',
+      reason: 'rail 不应再用 CircleBorder 圆形背景容器',
     );
   });
+
+  test('M3E sideRailButton 走 _m3eButtonExtent + 46% 暗圆底 + 固定白前景（无彩色选中态）', () {
+    final String m3e = skinSection(
+      'final class _VideoM3eChromeSkin',
+      'Widget sideRailButton(',
+    );
+    expect(
+      m3e.contains('s._m3eButtonExtent'),
+      isTrue,
+      reason: 'M3E 侧栏按钮必须吃界面缩放与密度档（_m3eButtonExtent）',
+    );
+    expect(
+      m3e.contains('foreground: videoChromeNeutralForeground'),
+      isTrue,
+      reason: 'M3E 侧栏按钮字形恒用固定纯白（不随日间模式变暗）',
+    );
+    expect(
+      m3e.contains('background: videoM3eSideRailBackdropColor(s.context)'),
+      isTrue,
+      reason: 'M3E 侧栏按钮必须走 videoM3eSideRailBackdropColor（46% 中性暗圆底）',
+    );
+    expect(m3e.contains('selected:'), isFalse, reason: 'M3E 侧栏按钮保持低调，不切彩色选中态');
+    expect(m3e.contains('tone:'), isFalse, reason: 'M3E 侧栏按钮保持低调，不上 tonal 彩色块');
+  });
+
+  test(
+    'Cupertino sideRailButton 保持 VideoGlassSurface + _videoControlIconSize + 白前景',
+    () {
+      final String apple = skinSection(
+        'final class _VideoAppleChromeSkin',
+        'Widget sideRailButton(',
+      );
+      expect(
+        apple.contains('VideoGlassSurface('),
+        isTrue,
+        reason: 'Cupertino 侧栏按钮应保持 VideoGlassSurface 玻璃圆钮',
+      );
+      expect(
+        apple.contains('iconSize: s._videoControlIconSize'),
+        isTrue,
+        reason: 'Cupertino 侧栏按钮必须显式传 iconSize: s._videoControlIconSize（吃缩放）',
+      );
+      expect(
+        apple.contains('color: videoChromeNeutralForeground'),
+        isTrue,
+        reason: 'Cupertino 侧栏按钮图标应恒用 videoChromeNeutralForeground',
+      );
+      expect(
+        apple.contains('Colors.black.withValues(alpha: 0.42)'),
+        isFalse,
+        reason: 'rail 不应再硬编码黑色背景（TODO-388）',
+      );
+      expect(
+        apple.contains('color: Colors.white'),
+        isFalse,
+        reason: 'rail 不应再硬编码白色图标（TODO-388）',
+      );
+    },
+  );
 }

@@ -120,6 +120,18 @@ Color videoM3eTonalContainer(ColorScheme cs) => _videoM3eLight(cs)
     ? videoM3eForeground(cs).withValues(alpha: 0.08)
     : Colors.white.withValues(alpha: 0.12);
 
+/// 屏幕左 / 右浮动侧栏单钮的半透明暗圆不透明度：深色画面下几乎隐身，纯白画面
+/// 上合成温和中灰以保证白色图标清晰可读；无投影、无硬边、不切彩色选中态。
+const double kVideoM3eSideRailBackdropAlpha = 0.46;
+
+/// 屏幕左 / 右浮动侧栏单钮的圆底色：常规主题恒用中性半透明黑
+/// （[kVideoM3eSideRailBackdropAlpha]），墨水屏用纯黑实底（由
+/// [VideoM3eIconButton] 补白描边）。
+Color videoM3eSideRailBackdropColor(BuildContext context) =>
+    isEinkTheme(context)
+    ? Colors.black
+    : Colors.black.withValues(alpha: kVideoM3eSideRailBackdropAlpha);
+
 /// 画面中央自带半透明圆底的控件（大播放键 / ±N 秒键）的底色：深色按 [alpha]；
 /// 日间的浅底被暗画面透上来会发灰、深字看不清，统一抬到至少 0.8。
 Color videoM3eTranslucentSurface(ColorScheme cs, double alpha) =>
@@ -371,6 +383,7 @@ class VideoM3eIconButton extends StatelessWidget {
     this.tonal = false,
     this.selected = false,
     this.foreground,
+    this.background,
     this.tone = VideoM3eButtonTone.neutral,
   });
 
@@ -394,6 +407,10 @@ class VideoM3eIconButton extends StatelessWidget {
   /// 字形颜色；null = 胶囊前景（[videoM3eChromeForegroundOf]：深色近白、日间
   /// 近黑、墨水屏白）。
   final Color? foreground;
+
+  /// 显式圆底色（非激活态生效，例如侧栏单钮的 46% 半透明暗圆）；null 时按
+  /// [tonal] 走 tonal 容器或透明底。墨水屏下同时补白描边。
+  final Color? background;
 
   @override
   Widget build(BuildContext context) {
@@ -421,9 +438,10 @@ class VideoM3eIconButton extends StatelessWidget {
             VideoM3eButtonTone.error => chrome.errorContainer,
             VideoM3eButtonTone.neutral => Colors.transparent,
           }
-        : tonal || (eink && selected)
-        ? (eink ? Colors.black : videoM3eTonalContainer(cs))
-        : Colors.transparent;
+        : background ??
+              (tonal || (eink && selected)
+                  ? (eink ? Colors.black : videoM3eTonalContainer(cs))
+                  : Colors.transparent);
     final ButtonStyle style = IconButton.styleFrom(
       foregroundColor: fg,
       backgroundColor: bg,
@@ -436,7 +454,7 @@ class VideoM3eIconButton extends StatelessWidget {
       maximumSize: Size.square(extent),
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      side: eink && (tonal || selected)
+      side: eink && (tonal || selected || background != null)
           ? const BorderSide(color: Colors.white, width: 1.5)
           : null,
     );
