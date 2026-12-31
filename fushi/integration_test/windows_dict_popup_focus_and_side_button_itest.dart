@@ -527,8 +527,8 @@ void main() {
       final int px = (logicalPos.dx * dpr()).round();
       final int py = (logicalPos.dy * dpr()).round();
       final int lp = _packClientPoint(px, py);
-      final int downWParam = (_xButton1 << 16) | _mkXButton1;
-      final int upWParam = _xButton1 << 16;
+      const int downWParam = (_xButton1 << 16) | _mkXButton1;
+      const int upWParam = _xButton1 << 16;
       _log(
         '[dict-win-itest] Win32 XBUTTON1 logical=$logicalPos phys=($px,$py) dpr=${dpr()}',
       );
