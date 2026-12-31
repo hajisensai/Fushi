@@ -1,5 +1,7 @@
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi_audio/fushi_audio_core.dart' show SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -75,19 +77,23 @@ Future<Object?> _itemLanguage(
     );
   }
   final FushiDatabase db = c.appModel.database;
-  Future<String?> current() async => switch (key.store) {
-    LibraryCtlStore.book => (await db.getEpubBook(key.id))?.language,
-    LibraryCtlStore.srt => (await db.getSrtBookByUid(key.id))?.language,
-    LibraryCtlStore.video => (await db.getVideoBookByBookUid(key.id))?.language,
-    LibraryCtlStore.game => throw StateError('unreachable'),
+  final CtlLibraryLookup lookup = CtlLibraryLookup(db);
+  Future<({String? language})?> read() async => switch (key.store) {
+    LibraryCtlStore.book => switch (await lookup.book(key.id)) {
+      final EpubBookRow row => (language: row.language),
+      null => null,
+    },
+    LibraryCtlStore.srt => switch (await lookup.srt(key.id)) {
+      final SrtBook row => (language: row.language),
+      null => null,
+    },
+    LibraryCtlStore.video => switch (await lookup.video(key.id)) {
+      final VideoBookRow row => (language: row.language),
+      null => null,
+    },
+    LibraryCtlStore.game => null,
   };
-  final bool exists = switch (key.store) {
-    LibraryCtlStore.book => await db.getEpubBook(key.id) != null,
-    LibraryCtlStore.srt => await db.getSrtBookByUid(key.id) != null,
-    LibraryCtlStore.video => await db.getVideoBookByBookUid(key.id) != null,
-    LibraryCtlStore.game => false,
-  };
-  if (!exists) throw ArgumentError('没有条目「${key.wire}」');
+  if (await read() == null) throw ArgumentError('没有条目「${key.wire}」');
   final String? raw = args['language']?.trim();
   if (raw != null && raw.isNotEmpty) {
     final String? tag = raw.toLowerCase() == kCtlItemLanguageAuto
@@ -106,7 +112,7 @@ Future<Object?> _itemLanguage(
   }
   return <String, Object?>{
     'key': key.wire,
-    'language': await current() ?? kCtlItemLanguageAuto,
+    'language': (await read())?.language ?? kCtlItemLanguageAuto,
     // 「自动」时从所在作品继承到的语言（没有则不出这个键）。
     'inherited': ?await declaredContentLanguage(
       db,
@@ -132,7 +138,7 @@ Future<Object?> _collectionLanguage(
   final int? id = int.tryParse(
     rawKey.substring(kCtlItemLanguageCollectionPrefix.length),
   );
-  if (id == null || await db.getMediaCollectionById(id) == null) {
+  if (id == null || await CtlLibraryLookup(db).collection(id) == null) {
     throw ArgumentError('没有合集「$rawKey」');
   }
   final String? raw = rawLanguage?.trim();

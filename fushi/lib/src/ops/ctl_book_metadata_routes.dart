@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart'
     show findIsbnIn;
@@ -19,6 +20,8 @@ import 'package:fushi/src/media/metadata/book_metadata_scraper.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -282,8 +285,10 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
         final int collectionId = _collectionId(call);
         final BookArtScrapeService service = bookArtServiceFactory(app());
         try {
-          final List<String> keys = await service.collectionBookKeys(
+          final List<String> keys = await _visibleMembers(
+            app().database,
             collectionId,
+            await service.collectionBookKeys(collectionId),
           );
           if (keys.isEmpty) {
             throw CtlFailure.notFound('合集 $collectionId 里没有本地书');
@@ -317,9 +322,10 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
       CtlCall call,
     ) async {
       final int collectionId = _collectionId(call);
-      final List<String> keys = await collectionMemberBookKeys(
+      final List<String> keys = await _visibleMembers(
         app().database,
         collectionId,
+        await collectionMemberBookKeys(app().database, collectionId),
       );
       return _removeArt(app(), keys, invalidateBooks, reject: false);
     }, availabilityFor: gates.writes),
@@ -332,6 +338,7 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
       if (key == null || key.store != LibraryCtlStore.book) {
         throw CtlFailure.badRequest('只有本地书（book:<bookKey>）有已获取的封面');
       }
+      await CtlLibraryLookup(app().database).requireBook(key.id);
       return _removeArt(app(), <String>[key.id], invalidateBooks, reject: true);
     }, availabilityFor: gates.writes),
   ];
@@ -402,6 +409,20 @@ BookArtScrapeService Function(AppModel app) bookArtServiceFactory =
 
 /// 合集每卷封面路由根（`/:id/scrape-art`）。
 const String kBookArtCtlCollections = '/api/admin/book/collections';
+
+/// 合集里看得见的本地书；合集自己上锁（未解锁）时一本都没有。
+Future<List<String>> _visibleMembers(
+  FushiDatabase db,
+  int collectionId,
+  List<String> bookKeys,
+) async {
+  final MediaVisibility visibility = await MediaVisibility.load(db);
+  if (visibility.hidesCollection(collectionId)) return const <String>[];
+  return <String>[
+    for (final String key in bookKeys)
+      if (!visibility.hidesReading(bookKey: key)) key,
+  ];
+}
 
 int _collectionId(CtlCall call) {
   final int? id = int.tryParse(call.params['id'] ?? '');
@@ -478,25 +499,27 @@ Map<String, Object?> bookScrapeCandidateJson(BookScrapeCandidate c) =>
 
 /// `book:<bookKey>` / `srt:<uid>` → 书架上的 [MediaItem]（与 `library` 路由同一
 /// 换算：字幕书配了 EPUB 就落到那本 EPUB 上，否则是字幕书自己的身份）。
-Future<MediaItem> resolveBookMetadataItem(AppModel app, String raw) async {
+///
+/// [lookup] 缺省判锁；撤销还原给 [CtlLibraryLookup.ignoringLock]。
+Future<MediaItem> resolveBookMetadataItem(
+  AppModel app,
+  String raw, {
+  CtlLibraryLookup? lookup,
+}) async {
+  lookup ??= CtlLibraryLookup(app.database);
   final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
   if (key == null) {
     throw CtlFailure.badRequest('条目键「$raw」格式不对（见 library ls）');
   }
   switch (key.store) {
     case LibraryCtlStore.book:
-      final MediaItem? item = await ReaderFushiSource.instance
-          .mediaItemForBookKey(key.id);
+      final MediaItem? item = await lookup.bookItem(key.id);
       if (item == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
       return item;
     case LibraryCtlStore.srt:
-      final SrtBook? srt = await SrtBookRepository(
-        app.database,
-      ).findByUid(key.id);
-      if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+      final SrtBook srt = await lookup.requireSrt(key.id);
       if (srt.bookKey.isNotEmpty) {
-        final MediaItem? item = await ReaderFushiSource.instance
-            .mediaItemForBookKey(srt.bookKey);
+        final MediaItem? item = await lookup.bookItem(srt.bookKey);
         if (item != null) return item;
       }
       return MediaItem(

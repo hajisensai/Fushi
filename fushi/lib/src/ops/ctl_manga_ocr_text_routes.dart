@@ -38,6 +38,7 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_manga_annotation_routes.dart'
     show mangaBlockBoxJson, requireMangaPageRevision;
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart' show parseCtlIndexRanges;
 import 'package:fushi/src/ops/ctl_tts_support.dart'
     show TtsMutationResult, ttsMangaLineJson, ttsMangaPageIndex;
@@ -94,8 +95,7 @@ class _MangaOcrTextHandlers {
     if (key == null || key.store != LibraryCtlStore.book) {
       throw CtlFailure.badRequest('漫画条目键应为 book:<bookKey>，收到「$raw」');
     }
-    final EpubBookRow? row = await _db.getEpubBook(key.id);
-    if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+    final EpubBookRow row = await CtlLibraryLookup(_db).requireBook(key.id);
     if (row.format != BookFormat.manga.dbValue) {
       throw CtlFailure.rejected('${key.wire} 不是漫画');
     }
@@ -431,7 +431,9 @@ class _MangaOcrTextHandlers {
     Set<String> fields,
   ) async {
     if (!fields.contains('pages')) return const OpUndoOutcome.done();
-    final EpubBookRow? row = await _db.getEpubBook('${payload['bookKey']}');
+    final EpubBookRow? row = await CtlLibraryLookup.ignoringLock(
+      _db,
+    ).book('${payload['bookKey']}');
     final MangaOcrTarget? target = row == null
         ? null
         : mangaOcrUnitTargets(row)

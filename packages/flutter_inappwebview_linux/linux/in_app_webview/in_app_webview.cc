@@ -5759,29 +5759,21 @@ void InAppWebView::ResolveInternalHandlerWithReply(WebKitScriptMessageReply* rep
     webkit_script_message_reply_unref(reply);
     return;
   }
-  
-  // Parse the JSON result and create a JSCValue
-  JSCValue* replyValue = nullptr;
-  
-  if (jsonResult == "null" || jsonResult.empty()) {
-    replyValue = jsc_value_new_null(context);
-  } else if (jsonResult[0] == '"') {
-    // It's a quoted string - evaluate it to get the actual string value
-    replyValue = jsc_context_evaluate(context, jsonResult.c_str(), -1);
-  } else {
-    // Parse as JSON
-    std::string parseScript = "(" + jsonResult + ")";
-    replyValue = jsc_context_evaluate(context, parseScript.c_str(), -1);
+
+  // Fushi: reply with the JSON text itself; the bridge script parses it
+  // (javascript_bridge_js.h, _fushiReply). Do NOT build a JS object here:
+  // WebKit 2.52 delivers an object reply to the page with all its keys but
+  // every value undefined, so {ankiConnect: true} read as a failure.
+  std::string replyJson = jsonResult.empty() ? "null" : jsonResult;
+  if (!json::accept(replyJson)) {
+    // Not JSON: hand the raw text over as a string, never a parse error.
+    replyJson = json(jsonResult).dump(-1, ' ', false, json::error_handler_t::replace);
   }
-  
-  if (replyValue == nullptr) {
-    // Fallback: return the raw string
-    replyValue = jsc_value_new_string(context, jsonResult.c_str());
-  }
-  
+  JSCValue* replyValue = jsc_value_new_string(context, replyJson.c_str());
+
   // Send the reply back to JavaScript
   webkit_script_message_reply_return_value(reply, replyValue);
-  
+
   // Cleanup
   g_object_unref(replyValue);
   g_object_unref(context);
