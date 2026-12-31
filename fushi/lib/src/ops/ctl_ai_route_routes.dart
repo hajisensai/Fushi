@@ -14,6 +14,7 @@ import 'package:fushi/src/ai/mcp/ai_mcp_tool_host.dart'
     show kAiMcpSessionPrefix;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart' show kCliOpSessionId;
 
@@ -60,5 +61,11 @@ AiAgentRouteHost aiAgentRouteHostFor({
       ),
 );
 
-List<FushiOp> buildAiRouteOps(AiAgentRouteHost host) =>
-    buildAiRouteOpsFor(host: host);
+List<FushiOp> buildAiRouteOps(
+  AiAgentRouteHost host, {
+  required FushiDatabase Function() database,
+}) => buildAiRouteOpsFor(
+  host: host,
+  pendingView: (Map<String, Object?> page) async =>
+      (await CtlLockedWorks.load(database())).aiPending(page),
+);

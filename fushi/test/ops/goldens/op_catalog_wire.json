@@ -10358,7 +10358,7 @@
           {
             "name": "key",
             "type": "string",
-            "description": "Manga item key (book:...).",
+            "description": "Manga item key (book:...), or the key of a locked row in library.ocr.status.",
             "required": true
           }
         ]
@@ -10368,7 +10368,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "Manga item key (book:...)."
+            "description": "Manga item key (book:...), or the key of a locked row in library.ocr.status."
           }
         },
         "required": [
@@ -10476,7 +10476,7 @@
     "library.ocr.status": {
       "describe": {
         "id": "library.ocr.status",
-        "summary": "Manga OCR jobs: all running / queued, or one manga (key) with its pending part count.",
+        "summary": "Manga OCR jobs: all running / queued, or one manga (key) with its pending part count. A work locked in the app is listed as locked: true without its name; its key is a handle for library.ocr.cancel.",
         "method": "GET",
         "path": "/api/admin/library/ocr",
         "risk": "read",

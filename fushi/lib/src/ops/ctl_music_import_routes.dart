@@ -12,6 +12,7 @@ import 'package:fushi/src/media/audio_cd/audio_cd_import.dart';
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart'
@@ -250,10 +251,10 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
   Future<Set<String>> hiddenDiscs(FushiDatabase db) async {
     final List<MusicAlbumRow> albums = await db.listMusicAlbums();
-    final Set<String> hidden = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    final MediaVisibility visibility = await MediaVisibility.load(db);
     return <String>{
       for (final MusicAlbumRow album in albums)
-        if (hidden.contains(album.albumUid)) ?album.discUid,
+        if (visibility.hidesMusicAlbum(album.albumUid)) ?album.discUid,
     };
   }
 

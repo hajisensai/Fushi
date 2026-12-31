@@ -14,10 +14,10 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
-import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/storage/storage_entity_identity.dart';
 
-/// 控制通道 / AI 按键取作品的**唯一入口**：键 → 行，顺带判「上锁」。
+/// 控制通道 / AI 按键取作品（书、字幕书、视频、合集、曲目）的**唯一入口**：键 → 行，顺带判
+/// 「上锁」。
 ///
 /// 上锁且本次会话没解锁的作品（[MediaVisibility]）在这里就是「没有这一行」：返回 null，
 /// `require*` 回与真不存在一字不差的 404——回别的话就等于说出它在库里。正文书与配对的字幕书
@@ -28,9 +28,9 @@ import 'package:fushi/src/storage/storage_entity_identity.dart';
 ///
 /// 口径每次调用现读，实例可以长期持有；要对一批作品用同一份口径时先 [pinned]。
 final class CtlLibraryLookup {
-  const CtlLibraryLookup(this._db) : _fixed = null;
+  const CtlLibraryLookup(this._db) : _fixed = null, _lockedFiles = null;
 
-  const CtlLibraryLookup._(this._db, this._fixed);
+  const CtlLibraryLookup._(this._db, this._fixed, [this._lockedFiles]);
 
   /// 撤销还原专用：退回用户自己这边已经发生过的写入，不把作品内容给出去；动手之后又上了锁的
   /// 作品也要能还原。读取与新的写入一律不许用。
@@ -48,12 +48,15 @@ final class CtlLibraryLookup {
   final FushiDatabase _db;
   final MediaVisibility? _fixed;
 
+  /// 口径固定时，上锁作品的文件只读一次（逐个问一批任务）。
+  final _LockedFiles? _lockedFiles;
+
   Future<MediaVisibility> visibility() async =>
       _fixed ?? await MediaVisibility.load(_db);
 
   /// 口径固定在此刻的同一个入口（逐个查一批作品时不必每个都重读标记）。
   Future<CtlLibraryLookup> pinned() async =>
-      CtlLibraryLookup._(_db, await visibility());
+      CtlLibraryLookup._(_db, await visibility(), _LockedFiles());
 
   // ── 键 → 行（没有 / 上锁 = null）────────────────────────────────────────
 
@@ -98,6 +101,17 @@ final class CtlLibraryLookup {
     return row == null || (await visibility()).hidesCollection(id) ? null : row;
   }
 
+  Future<MusicTrackRow?> musicTrack(String uid) async {
+    final MusicTrackRow? row = await _db.getMusicTrack(uid);
+    if (row == null || row.deletedAt != null) return null;
+    final MediaVisibility v = await visibility();
+    if (v.hidesMusicTrack(uid)) return null;
+    final MediaSourceRow? source = row.sourceId == null
+        ? null
+        : await _db.getMediaSourceById(row.sourceId!);
+    return source != null && v.hidesMusicSource(source) ? null : row;
+  }
+
   // ── 必须有（没有 / 上锁 = 404）─────────────────────────────────────────
 
   Future<EpubBookRow> requireBook(String bookKey) async =>
@@ -111,6 +125,10 @@ final class CtlLibraryLookup {
   Future<VideoBookRow> requireVideo(String bookUid) async =>
       await video(bookUid) ??
       (throw notFound(LibraryCtlKey(LibraryCtlStore.video, bookUid)));
+
+  Future<MusicTrackRow> requireMusicTrack(String uid) async =>
+      await musicTrack(uid) ??
+      (throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）'));
 
   /// 不要行、只把键交给下游服务的操作在动手前问这一句。
   Future<void> rejectHidden(LibraryCtlKey key) async {
@@ -163,20 +181,8 @@ final class CtlLibraryLookup {
   Future<bool> hidesFiles(Iterable<String> paths) async {
     final MediaVisibility v = await visibility();
     if (!v.hidesAnything || paths.isEmpty) return false;
-    final Set<String> locked = <String>{
-      for (final MapEntry<String, Audiobook> e in (await AudiobookRepository(
-        _db,
-      ).buildBookKeyMap()).entries)
-        if (v.hidesReading(bookKey: e.key)) ...?e.value.audioPaths,
-      for (final SrtBook s in await SrtBookRepository(_db).listAll())
-        if (v.hidesReading(bookKey: s.bookKey, srtUid: s.uid)) ...?s.audioPaths,
-      for (final VideoBookRow row in await VideoBookRepository(_db).listAll())
-        if (v.hidesVideo(row.bookUid))
-          ...localVideoFileCandidates(
-            videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-            playlistJson: row.playlistJson,
-          ),
-    };
+    final Set<String> locked =
+        await (_lockedFiles?.load(() => _filesOf(v)) ?? _filesOf(v));
     for (final String path in paths) {
       for (final String other in locked) {
         if (p.equals(other, path) || await isSameExistingEntity(other, path)) {
@@ -187,6 +193,22 @@ final class CtlLibraryLookup {
     return false;
   }
 
+  /// [v] 藏掉的有声书 / 字幕书 / 视频的本机文件。
+  Future<Set<String>> _filesOf(MediaVisibility v) async => <String>{
+    for (final MapEntry<String, Audiobook> e in (await AudiobookRepository(
+      _db,
+    ).buildBookKeyMap()).entries)
+      if (v.hidesReading(bookKey: e.key)) ...?e.value.audioPaths,
+    for (final SrtBook s in await SrtBookRepository(_db).listAll())
+      if (v.hidesReading(bookKey: s.bookKey, srtUid: s.uid)) ...?s.audioPaths,
+    for (final VideoBookRow row in await VideoBookRepository(_db).listAll())
+      if (v.hidesVideo(row.bookUid))
+        ...localVideoFileCandidates(
+          videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+          playlistJson: row.playlistJson,
+        ),
+  };
+
   /// 不带前缀的作品键（作品配置的 `book`：正文书 bookKey / 字幕书 uid / 视频 uid）的标题；
   /// 三种都没有或上锁 = null。
   Future<String?> workTitle(String id) async =>
@@ -194,8 +216,7 @@ final class CtlLibraryLookup {
       (await book(id))?.title ??
       (await srt(id))?.title;
 
-  /// 作品图谱的端点（`<kind>:<key>`）是不是上锁的作品。音乐不继承前台解锁会话（与
-  /// 其余音乐操作同一口径），由 `music_ctl_privacy.dart` 判、不经 [visibility]。
+  /// 作品图谱的端点（`<kind>:<key>`）是不是上锁的作品。
   Future<bool> hidesEndpoint(MediaLinkKind kind, String key) async {
     final MediaVisibility v = await visibility();
     return switch (kind) {
@@ -207,8 +228,16 @@ final class CtlLibraryLookup {
         null => false,
       },
       MediaLinkKind.game => v.hidesGame(key),
-      MediaLinkKind.musicTrack => ctlMusicWorkLocked(_db, trackUid: key),
-      MediaLinkKind.musicAlbum => ctlMusicWorkLocked(_db, albumUid: key),
+      MediaLinkKind.musicTrack => v.hidesMusicTrack(key),
+      MediaLinkKind.musicAlbum => v.hidesMusicAlbum(key),
     };
   }
+}
+
+/// [CtlLibraryLookup.hidesFiles] 的一次性缓存，只随口径固定的实例存在。
+final class _LockedFiles {
+  Future<Set<String>>? _files;
+
+  Future<Set<String>> load(Future<Set<String>> Function() read) =>
+      _files ??= read();
 }
