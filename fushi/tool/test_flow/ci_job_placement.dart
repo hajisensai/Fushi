@@ -65,7 +65,7 @@ const Set<CiMachine> _windows = <CiMachine>{CiMachine.windows};
 const Set<CiMachine> _macos = <CiMachine>{CiMachine.macos};
 
 /// The stages of docs/agent/ci.md.
-const String _full = '二期：develop 全量';
+const String _full = '二期：develop 全量。GitHub 侧已会验签，主人电脑领活、签名还没接';
 const String _checks = '三期：独立检查';
 const String _desktop = '四期：主人的 Windows / Mac';
 

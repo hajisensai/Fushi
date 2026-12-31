@@ -45,7 +45,8 @@ enum LocalGate {
   /// `bash tool/dart_format.sh check`.
   dartFormat,
 
-  /// `node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs`.
+  /// `node --test tool/claude_hooks/*.test.mjs tool/ci_queue.test.mjs
+  /// tool/release_shard_sign.test.mjs`.
   claudeHookTests,
 
   /// tool/check_release_policy.ps1.
