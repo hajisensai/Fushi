@@ -8,7 +8,7 @@
 // again with a new one. Only `git prune` removes them, after two weeks, and
 // only `git gc` runs that (off in a cloud checkout: gc.auto = 0). 2026-12-30: a
 // cloud session's seed was pulled with a 90 s limit at every start, each try
-// was killed 2 GB in, and six of them left 11.4 GB (BUG-6922).
+// was killed 2 GB in, and six of them left 11.4 GB (BUG-6948).
 //
 // So every transfer with a time limit goes through this after it was ended
 // (fushi/tool/git_transfer.dart; git_transfer_guard_test.dart holds that), and

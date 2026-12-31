@@ -4,7 +4,7 @@
 // tests-for-changes: tool/**
 // 守卫：我们的工具新写出一个大目录，就必须在 tool/disk/products.dart 里登记（能删的进
 // kDiskProducts，不能删的进 kDiskKept / kDiskKeptNames 并写理由），否则没有任何东西会清它，
-// 磁盘迟早被写满（BUG-6922）。
+// 磁盘迟早被写满（BUG-6948）。
 //
 // 三个来源：我们自己的 .gitignore 里以 `/` 结尾的目录、每个 Cargo 工作区的 target、
 // tool/ 与 fushi/tool/ 建的临时目录前缀。看不到的：没写进 .gitignore 的目录（git status 会

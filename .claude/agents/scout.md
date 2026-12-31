@@ -104,6 +104,7 @@ tools: Read, Grep, Glob, Bash, PowerShell
 - 报 `unrelated histories` 是 2026-11-01 filter-repo 重写前的旧分支：禁止 `--allow-unrelated-histories`，用 `git rebase --onto origin/develop <旧分叉点> <分支>` 只搬自己的提交（`history-guard.yml` 会判红旧历史）。
 - 提交前 `git status --short`，只 stage 本轮相关文件（禁止 `git add -A`），再 `git diff --cached --check`；提交信息简洁写真实改动；提交后回复里给出哈希和仍存在的无关未提交改动。
 - 改完（`dart format` + 定向测试）就直接 push + 开 PR，不问；只有方案取舍、范围扩大、风险判断才问。
+- 一项改动一条分支、一个 PR：互不相关的改动各自从最新 `origin/develop` 另开 `claude/<主题>` 分支（云端会话被指定了一条分支也一样，这一条就是用户对多开分支的长期许可，不用再问），修好一项合一项，不攒成一串、不让做完的等没做完的。谁的 PR 能直接合仍按下面「看作者」，不直推 `develop`、不推别人的分支。（[细则](docs/agent/rules-detail.md#一项改动一条分支)）
 - 合并 PR 看作者：只有 `hajisensai` 与 `W1ght` 的 PR 可审查后直接合，其他人一律先问用户（许可形态是 `merge-approved` 标签）。两人的 PR 合并不要求 CI 绿（2026-12-30）：合并前读一次现成结论（`gh pr checks <N>`，不 `--watch`），已经红的按根因修好再合，还没跑完的不等、直接合；合完红了自动转回来修，不回滚、不跳过。（[细则](docs/agent/rules-detail.md#合并-pr-看作者)）
 - 合并任务先把 PR 合进去，不顺手修流程：合并 / 集成任务的第一目标是把手上的 PR 合进 `develop`。途中发现的门、调度器、节点、守卫写法、CI 基础设施等流程 / 工具问题，只有直接挡住手上 PR 合并的才当场修；不挡的只登记（BUG 文件或拍板台）并在汇报里列出，等手上的 PR 合完再开单，不另起新的修复单、不让 PR 排在流程改进后面等。
 - 本机门 `local_gate` 不再是合并前的必经步骤（2026-12-30）：两人的 PR 不为合并起它；只有外部 PR 拿到许可后要合（对它的头提交跑一次），或大改动想提前看有没有新红时才手动跑。同一时刻本机最多一两轮，起之前先 `dart tool/heavy.dart --status` 看队列。

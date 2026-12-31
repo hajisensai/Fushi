@@ -6,7 +6,6 @@
 // 自己重新导入清掉标记；重叠来源一起记；连文件一起删不记。来源没有认领权的（手动导入的、
 // 同来源的另一份、别的来源的那本）删了同样不回来。
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
@@ -21,7 +20,6 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
