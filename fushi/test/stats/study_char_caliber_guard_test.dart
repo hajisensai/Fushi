@@ -139,6 +139,10 @@ void main() {
         // AI 整理库：新合集名的长度上限（80 个码点），是校验判据不是学习计数。
         'packages/fushi_engine/lib/media/collections/library_organize/library_organize_plan.dart':
             1,
+        // TXT 分章：自动识别的标题长度上限、用户正则认的标题长度上限（按码点，两处），
+        // 是「这行像不像标题」的判据不是学习计数。
+        'packages/fushi_engine/lib/media/audiobook/text_chapter_detector.dart':
+            2,
         // PDF 文字层：一页文字层字素数是否达到「整页正文就是文字层」门槛
         // （kPdfTextLayerCompletePageMinChars），是覆盖判据不是学习计数。
         'packages/fushi_engine/lib/media/manga/manga_pdf_text_layer.dart': 1,

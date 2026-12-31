@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/pump_real_until.dart';
+
 ThemeData _appleTheme() => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
   textTheme: Typography.material2021().black,
@@ -43,13 +45,15 @@ void main() {
   }
 
   Future<void> settle(WidgetTester tester) async {
-    // 读文件是真 IO，每一步 await 的续体要 pump 才跑：来回几轮直到读完。
-    for (int i = 0; i < 12; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump();
-    }
+    // 先出一帧：刚换的写法 / 文件要重建后才显示「正在识别」。
+    await tester.pump();
+    await pumpRealUntil(
+      tester,
+      () =>
+          find.byType(TextChapterSection).evaluate().isNotEmpty &&
+          find.text(t.book_import_chapters_loading).evaluate().isEmpty,
+      what: 'the chapter count or an error replaces the loading text',
+    );
     await tester.pumpAndSettle();
   }
 

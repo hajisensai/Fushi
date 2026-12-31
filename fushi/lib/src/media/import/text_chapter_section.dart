@@ -159,7 +159,8 @@ class _TextChapterSectionState extends State<TextChapterSection> {
       problem = rule.format == TextChapterFormat.custom
           ? _PreviewProblem.slowPattern
           : _PreviewProblem.unreadable;
-    } catch (e, stack) {
+    } on FileSystemException catch (e, stack) {
+      // 只接读文件自己的失败：解码要用的原生库加载不了时照常抛出，不当成「文件读不了」。
       ErrorLogService.instance.log('TextChapterSection.detect', e, stack);
       problem = _PreviewProblem.unreadable;
     }
@@ -197,8 +198,8 @@ class _TextChapterSectionState extends State<TextChapterSection> {
       _ when headings == null => t.book_import_chapters_loading,
       _ when custom && _pattern.text.isEmpty =>
         t.book_import_chapters_pattern_needed,
-      _ when headings!.isEmpty => t.book_import_chapters_none,
-      _ => t.book_import_chapters_count(count: headings!.length),
+      _ when headings.isEmpty => t.book_import_chapters_none,
+      _ => t.book_import_chapters_count(count: headings.length),
     };
     return ImportSectionBlock(
       key: const ValueKey<String>('text-chapter-section'),

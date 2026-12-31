@@ -99,6 +99,135 @@ void main() {
       ]);
     });
 
+    group('「第N部 / 集 / 篇」后面直接接字的正文行不是卷', () {
+      const List<String> chapters = <String>['第1章 起', '第2章 承', '第3章 转'];
+
+      List<String> withProse(List<String> prose) => <String>[
+        ..._book(<String>[chapters[0]]),
+        ...prose,
+        ..._body(),
+        ..._book(chapters.sublist(1)),
+      ];
+
+      for (final String line in <String>[
+        '第一部手机是他送的',
+        '第二部手机响了',
+        '第三集他就死了',
+        '第三集，他就死了',
+        '下集，他就死了',
+        '第一集里他还是个孩子',
+        '第一篇写得很好',
+        '第二篇他没有看完',
+        '第一卷胶片用完了',
+        '第五编的学生都到了',
+      ]) {
+        test(line, () => expect(_titles(withProse(<String>[line])), chapters));
+      }
+
+      test('几处一起出现，或在同一章里接着数', () {
+        expect(
+          _titles(withProse(<String>['第二部手机响了', '第三集他就死了', '第一篇写得很好'])),
+          chapters,
+        );
+        expect(
+          _titles(withProse(<String>['第一部手机响了', '他没有接', '第二部手机也响了'])),
+          chapters,
+        );
+      });
+
+      test('不拿来凑够「两处标题」', () {
+        expect(_titles(_book(<String>['第一章 起', '第一部手机响了'])), isEmpty);
+        expect(_titles(_book(<String>['第二部手机响了', '第三集他就死了'])), isEmpty);
+      });
+
+      test('分卷书里照样不认，真卷名不受影响', () {
+        const List<String> headings = <String>[
+          '第一卷 风云',
+          '第一章 起',
+          '第二章 承',
+          '第二卷 雷雨',
+          '第三章 转',
+        ];
+        final List<String> lines = <String>[
+          ..._book(headings.sublist(0, 2)),
+          '第二卷书他没有看完',
+          '第五卷胶片用完了',
+          '第一部手机响了',
+          '第一卷胶片也没了',
+          ..._body(),
+          ..._book(headings.sublist(2)),
+          '第一卷胶片也没了',
+        ];
+        expect(_titles(lines), <String>[
+          'V:第一卷 风云',
+          '第一章 起',
+          '第二章 承',
+          'V:第二卷 雷雨',
+          '第三章 转',
+        ]);
+      });
+    });
+
+    test('卷名紧跟计数词、编号接得上时照认', () {
+      expect(
+        _titles(_book(<String>['第一卷风云', '第一章 起', '第二卷雷雨', '第二章 承'])),
+        <String>['V:第一卷风云', '第一章 起', 'V:第二卷雷雨', '第二章 承'],
+      );
+      expect(
+        _titles(_book(<String>['第一卷 风云', '第一章 起', '第二卷雷雨', '第二章 承'])),
+        <String>['V:第一卷 风云', '第一章 起', 'V:第二卷雷雨', '第二章 承'],
+      );
+      expect(_titles(_book(<String>['第一部风云', '第二部雷雨'])), <String>[
+        'V:第一部风云',
+        'V:第二部雷雨',
+      ]);
+    });
+
+    test('部下面的卷重新从一编号', () {
+      const List<String> headings = <String>[
+        '第一部 天',
+        '第一卷风',
+        '第一章 甲',
+        '第二卷云',
+        '第二章 乙',
+        '第二部 地',
+        '第一卷雷',
+        '第三章 丙',
+      ];
+      final List<String> lines = <String>[
+        // 部与卷的标题紧挨着、编号相同，也是两个标题。
+        '第一部 天',
+        ..._book(headings.sublist(1)),
+      ];
+      expect(_titles(lines), <String>[
+        for (final String h in headings) h.contains('章') ? h : 'V:$h',
+      ]);
+    });
+
+    test('括号里的卷名算隔开了', () {
+      expect(_titles(_book(<String>['【第一卷】风云', '第一章 起', '第二章 承'])), <String>[
+        'V:【第一卷】风云',
+        '第一章 起',
+        '第二章 承',
+      ]);
+    });
+
+    test('自带目录页的书，紧跟计数词的卷名照认', () {
+      const List<String> headings = <String>[
+        '第一卷风云',
+        '第一章 起',
+        '第二卷雷雨',
+        '第二章 承',
+      ];
+      final List<String> lines = _book(
+        headings,
+        preamble: <String>['目录', ...headings],
+      );
+      final List<TextHeading> found = detectTextHeadings(lines);
+      expect(found.map((TextHeading h) => h.title), headings);
+      expect(found.first.line, greaterThan(headings.length));
+    });
+
     test('一行很长的正文', () {
       expect(
         _titles(_book(<String>['第一章${'很长' * 30}', '第二章${'很长' * 30}'])),
