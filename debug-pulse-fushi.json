@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T03:00:32Z",
+ "generatedAt": "2026-12-31T03:47:33Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "ef5be07d5a944a474f11ffedaba562a25bdeeee7",
-  "seq": 41150
+  "sha": "f580161e757c59548ea31b1ba8d6b2caaa7ea419",
+  "seq": 41154
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "ef5be07d5a944a474f11ffedaba562a25bdeeee7",
-  "headSeq": 41150,
+  "headSha": "f580161e757c59548ea31b1ba8d6b2caaa7ea419",
+  "headSeq": 41154,
   "prs": [
+   6055,
    6054,
    6053,
    6052,
@@ -264,6 +265,14 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "f580161e757c59548ea31b1ba8d6b2caaa7ea419",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "2cfee8eb5f2f439ee30a54e9219960eb66e2e050",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on ef5be07d5 [skip ci]"
+   },
    {
     "sha": "491f4b4fb20eecbf706b20864e979678f6681411",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 2ad054ad4 [skip ci]"
@@ -328,19 +337,19 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
+    "state": "failed",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994580"
    },
    "windows": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
    }
   }
@@ -724,6 +733,15 @@
    "mergedAt": "2026-12-31T02:56:05Z",
    "additions": 5439,
    "deletions": 617,
+   "labels": []
+  },
+  "6055": {
+   "number": 6055,
+   "title": "规则：剩下的问题丢反馈，不挂在汇报里",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T03:05:59Z",
+   "additions": 12,
+   "deletions": 6,
    "labels": []
   }
  }
