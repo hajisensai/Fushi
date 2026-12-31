@@ -152,6 +152,7 @@ void main() {
       'decision-add': <String>['words'],
       'decision-note': <String>['pr5045a', 'words'],
       'decision-close': <String>['pr5045a', 'words'],
+      'sched-health': <String>['words'],
     };
     expect(args.keys, unorderedEquals(kHandoffDesk.keys));
     for (final MapEntry<String, List<String>> e in args.entries) {

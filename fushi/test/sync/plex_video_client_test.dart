@@ -89,6 +89,7 @@ Map<String, Object?> _detailEpisode() => <String, Object?>{
               'index': 3,
               'codec': 'ass',
               'languageCode': 'jpn',
+              'default': true,
             },
             // 外挂 sidecar：有 key、无 index。
             <String, Object?>{
@@ -612,6 +613,12 @@ void main() {
       expect(embedded.url, isNull);
       expect(embedded.isExternalFile, isFalse);
       expect(embedded.containerTrackOrdinal, 1, reason: 'pgs 占第 0 号');
+      expect(embedded.isDefault, isTrue, reason: '服务器默认标记要带到播放页');
+      expect(
+        urls.fallbackSubtitleTrack?.streamIndex,
+        9,
+        reason: '第一条外挂只是兜底，播放页要能按它的语言决定显不显示',
+      );
       expect(c.debugDurationOf('ep-9'), 1440000);
     });
 

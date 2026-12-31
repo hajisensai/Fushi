@@ -21,7 +21,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/a: b',
         title: '秘密の一話',
-        videoPath: '/v/a.mkv',
+        videoPath: StoredPath.external('/v/a.mkv'),
       ),
     );
     await db.setMediaLocked(TagHostKind.video, 'video/a: b', true);

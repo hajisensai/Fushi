@@ -548,7 +548,7 @@ class VoiceHookReader {
   uint32_t TryPublishOverlayClickShieldTransaction(HWND game,
                                                    uint64_t transaction_id,
                                                    bool down);
-  // BUG-6972 — 非覆盖窗口的新一次左键 down 到来时，撤销上一笔已结束 Popup 事务
+  // BUG-7004 — 非覆盖窗口的新一次左键 down 到来时，撤销上一笔已结束 Popup 事务
   // 的 transaction_id（写 transaction_id=0、active_buttons=0），避免游戏还没来得
   // 及采样时把随后的真实游戏点击误判成上一次覆盖窗口快击的余波。仅在槽位仍持有
   // 该笔已结束的 Popup 事务时写入；回调安全（映射寿命共享锁 + 单次 CAS）。

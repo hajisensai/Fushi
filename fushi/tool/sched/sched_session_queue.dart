@@ -285,6 +285,10 @@ class SessionJob implements SchedJobHandle {
     since: DateTime.now().subtract(kSchedMeasuredWindow),
   );
   SchedJobHandle? _here;
+
+  /// The units this machine cannot run, on their way elsewhere while it runs
+  /// the others ([_runNow]).
+  Future<List<SchedUnit>>? _aside;
   @override
   final String id = schedCloudId();
   final StreamController<SchedJobEvent> _events =
@@ -331,42 +335,14 @@ class SessionJob implements SchedJobHandle {
     final Future<void> swept = _callOffOrphans(box);
     try {
       while (!_stop.isCompleted && _pending.isNotEmpty) {
-        final List<SchedUnit> units = _pending.toList();
+        List<SchedUnit> units = _pending.toList();
         _pending.clear();
         // Minutes of work that can start here now are over before a machine
         // elsewhere has the source.
-        if (_quick(units) && await _runHere(units, now: true)) continue;
-        final Set<String> allowed = nodes.difference(<String>{
-          for (final SchedUnit u in units) ...?_avoid[u.id],
-        });
-        final List<SchedUnplaceable> back = allowed.isEmpty
-            ? <SchedUnplaceable>[
-                _all(units, 'no other shared node', stalled: false),
-              ]
-            : await _round(box, units, allowed);
-        final Set<int> here = <int>{};
-        for (final SchedUnplaceable e in back) {
-          final List<int> mine = e.units.where(_mayRunHere).toList();
-          here.addAll(mine);
-          if (mine.isNotEmpty) {
-            _say(SchedNote('Shared scheduler: ${e.why}; running it here'));
-          }
-          if (mine.length == e.units.length) continue;
-          _say(
-            SchedUnplaceable(
-              units: e.units.where((int u) => !mine.contains(u)).toList(),
-              why: e.why,
-              noNode: e.noNode,
-              stalled: e.stalled,
-            ),
-          );
-        }
-        if (here.isNotEmpty) {
-          await _runHere(<SchedUnit>[
-            for (final SchedUnit u in units)
-              if (here.contains(u.id)) u,
-          ]);
-        }
+        if (_quick(units)) units = await _runNow(box, units);
+        if (units.isEmpty) continue;
+        final List<SchedUnit> here = await _elsewhere(box, units);
+        if (here.isNotEmpty) await _runHere(here);
       }
       if (!_stop.isCompleted) _say(const SchedJobDone());
     } on Object catch (e) {
@@ -382,12 +358,52 @@ class SessionJob implements SchedJobHandle {
           }),
         );
       }
+      // What of it is in the mailbox ends with it.
+      if (_aside != null && !_stop.isCompleted) _stop.complete();
     } finally {
       _busy = false;
+      await _aside?.then<void>((_) {}, onError: (_) {});
       await swept;
       await box.close();
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     }
+  }
+
+  /// Has the owner's machine run [units], and says which nobody can; the units
+  /// it did not take that may run here.
+  Future<List<SchedUnit>> _elsewhere(
+    CloudBox box,
+    List<SchedUnit> units,
+  ) async {
+    final Set<String> allowed = nodes.difference(<String>{
+      for (final SchedUnit u in units) ...?_avoid[u.id],
+    });
+    final List<SchedUnplaceable> back = allowed.isEmpty
+        ? <SchedUnplaceable>[
+            _all(units, 'no other shared node', stalled: false),
+          ]
+        : await _round(box, units, allowed);
+    final Set<int> here = <int>{};
+    for (final SchedUnplaceable e in back) {
+      final List<int> mine = e.units.where(_mayRunHere).toList();
+      here.addAll(mine);
+      if (mine.isNotEmpty) {
+        _say(SchedNote('Shared scheduler: ${e.why}; running it here'));
+      }
+      if (mine.length == e.units.length) continue;
+      _say(
+        SchedUnplaceable(
+          units: e.units.where((int u) => !mine.contains(u)).toList(),
+          why: e.why,
+          noNode: e.noNode,
+          stalled: e.stalled,
+        ),
+      );
+    }
+    return <SchedUnit>[
+      for (final SchedUnit u in units)
+        if (here.contains(u.id)) u,
+    ];
   }
 
   /// [stalled]: it may be otherwise later.
@@ -749,37 +765,104 @@ class SessionJob implements SchedJobHandle {
     infra: infra,
   );
 
-  /// Has this machine's scheduler run [units], which nobody else will. [now]:
-  /// only if they can start at once; false when they cannot.
-  Future<bool> _runHere(List<SchedUnit> units, {bool now = false}) async {
-    if (_stop.isCompleted) return true;
-    const Duration soon = Duration(seconds: 3);
-    final SchedJobHandle here = _here = local!.submit(
-      _part(units, <String, Object?>{
-        'snapshot': null,
-        'nodes': const <String>[kSchedLocalNode],
-        if (now) 'waitMaxMs': soon.inMilliseconds,
-      }),
-    );
-    bool began = !now;
+  @override
+  bool localBegan(String task) => _here?.localBegan(task) ?? false;
+
+  SchedJobHandle _hereWith(
+    List<SchedUnit> units, [
+    Map<String, Object?> changes = const <String, Object?>{},
+  ]) => _here = local!.submit(
+    _part(units, <String, Object?>{
+      'snapshot': null,
+      'nodes': const <String>[kSchedLocalNode],
+      ...changes,
+    }),
+  );
+
+  /// Has this machine's scheduler run [units], which nobody else will.
+  Future<void> _runHere(List<SchedUnit> units) async {
+    if (_stop.isCompleted) return;
+    final SchedJobHandle here = _hereWith(units);
     try {
       await for (final SchedJobEvent e in here.events) {
-        if (_stop.isCompleted || e is SchedJobDone) return true;
-        if (!began) {
-          if (e is SchedQueued) continue;
-          if (e is SchedUnplaceable) return false;
-          if (e is SchedJobEnded && e.reason is SchedHopeless) return false;
-        }
+        if (_stop.isCompleted || e is SchedJobDone) return;
         if (e is SchedJobEnded) throw e.reason;
-        if (e is SchedRunLocal) began = _started = true;
+        if (e is SchedRunLocal) _started = true;
         _say(e);
       }
-      if (_stop.isCompleted) return true;
+      if (_stop.isCompleted) return;
       throw const SchedFailed('session scheduler disconnected');
     } finally {
       here.cancel();
       _here = null;
     }
+  }
+
+  /// Has this machine run what of [units] it can start at once; what it cannot
+  /// is returned, or already on its way elsewhere when the rest starts here.
+  /// One suite of another platform must not take the whole batch along.
+  Future<List<SchedUnit>> _runNow(CloudBox box, List<SchedUnit> units) async {
+    if (_stop.isCompleted) return const <SchedUnit>[];
+    const Duration soon = Duration(seconds: 3);
+    final SchedJobHandle here = _hereWith(units, <String, Object?>{
+      'waitMaxMs': soon.inMilliseconds,
+    });
+    final Set<int> not = <int>{};
+    bool began = false;
+    bool done = false;
+    List<SchedUnit> takeNot() {
+      final List<SchedUnit> out = <SchedUnit>[
+        for (final SchedUnit u in units)
+          if (not.contains(u.id)) u,
+      ];
+      not.clear();
+      return out;
+    }
+
+    try {
+      await for (final SchedJobEvent e in here.events) {
+        if (_stop.isCompleted) return const <SchedUnit>[];
+        if (e is SchedJobDone) {
+          done = true;
+          break;
+        }
+        if (e is SchedUnplaceable) {
+          not.addAll(e.units);
+          // Not this machine's to run, whatever comes of it elsewhere.
+          if (!e.stalled) {
+            for (final int u in e.units) {
+              (_avoid[u] ??= <String>{}).add(kSchedLocalNode);
+            }
+          }
+          if (!began && not.length == units.length) return units;
+          continue;
+        }
+        if (!began) {
+          if (e is SchedQueued) continue;
+          if (e is SchedJobEnded && e.reason is SchedHopeless) return units;
+        }
+        if (e is SchedJobEnded) throw e.reason;
+        if (e is SchedRunLocal) {
+          began = _started = true;
+          if (not.isNotEmpty) {
+            _aside ??= _elsewhere(box, takeNot())..ignore();
+          }
+        }
+        _say(e);
+      }
+      if (_stop.isCompleted) return const <SchedUnit>[];
+      if (!done) throw const SchedFailed('session scheduler disconnected');
+    } finally {
+      here.cancel();
+      _here = null;
+    }
+    final Future<List<SchedUnit>>? aside = _aside;
+    if (aside != null) {
+      final List<SchedUnit> back = await aside;
+      _aside = null;
+      if (back.isNotEmpty) await _runHere(back);
+    }
+    return takeNot();
   }
 }
 

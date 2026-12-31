@@ -281,6 +281,11 @@ const HeavyNeed _guest = HeavyNeed(
   bookMb: 8192,
   worktreeExclusive: false,
 );
+
+/// What tests of scripts book until runs of theirs are measured
+/// (heavy_workspace_run.dart): one interpreter per test file and core. Those
+/// of tool/claude_hooks took 0.1 GB together on 4 cores (2026-12-31).
+const int kHeavyScriptTestMb = 2048;
 const HeavyNeed _other = HeavyNeed(
   kind: HeavyKind.other,
   capMb: 16384,

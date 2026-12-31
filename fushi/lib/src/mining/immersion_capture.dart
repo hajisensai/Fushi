@@ -17,7 +17,7 @@ import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiMiningSource, MiningMosaicRegion;
+    show AnkiMiningSource, AnkiNoteHandle, MiningMosaicRegion;
 
 /// BUG-1416：静态帧模式下「取片段里的哪一刻」。[offsetMs] 是**片段内偏移**（毫秒，t=0 起）。
 ///

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
@@ -205,6 +206,14 @@ void _assertSafeName(String name) {
       name.contains('\\') ||
       hasParentSegment(name)) {
     throw ArgumentError.value(name, 'name', 'unsafe dictionary name');
+  }
+}
+
+/// 校验书名。书名是用户数据，可以含 `/` 与 `\`（`12/12 第一卷`）：它只用来查库，磁盘目录
+/// 取自行里的 `extractDir`。仍拒空名与 `..` 段。
+void _assertBookTitle(String title) {
+  if (title.isEmpty || hasParentSegment(title)) {
+    throw ArgumentError.value(title, 'title', 'unsafe book title');
   }
 }
 

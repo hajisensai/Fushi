@@ -321,6 +321,9 @@ void main() {
     test('same-name local dictionary means already installed', () async {
       await _seedDictionary(hostA.db, hostA.dictRoot, 'JMdict');
       await _seedDictionary(local, localDictRoot, 'JMdict');
+      final DateTime installedAt = File(
+        p.join(localDictRoot.path, 'JMdict', 'blobs.bin'),
+      ).lastModifiedSync();
 
       final DictionaryTransferResult result = await service().downloadFromHost(
         'host-a',
@@ -328,8 +331,15 @@ void main() {
       );
 
       expect(result, isA<DictionaryTransferAlreadyPresent>());
-      expect(probed, isEmpty, reason: 'no network for an installed dictionary');
-      expect(postRuns, isEmpty);
+      // 要问过那台 host 才知道它的是不是新版；一样就什么也不下、不导入。
+      expect(touched(hostB), isFalse);
+      expect(postRuns.single.dictionariesImported, 0);
+      expect(
+        File(
+          p.join(localDictRoot.path, 'JMdict', 'blobs.bin'),
+        ).lastModifiedSync(),
+        installedAt,
+      );
     });
 
     // 反馈 ujt4V8GdT8：本机登记着、文件被删了（外部书库整树被删）——以前按元数据判「已装」，

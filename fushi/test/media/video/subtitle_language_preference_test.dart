@@ -396,7 +396,7 @@ void main() {
       expect(
         pickSubtitleSourceByPreference(tracks, <String>['xx']),
         isNull,
-        reason: '都不命中返回 null，调用方回退第一条文本轨',
+        reason: '都不命中返回 null，由调用方决定下一步',
       );
       expect(pickSubtitleSourceByPreference(tracks, const <String>[]), isNull);
     });
