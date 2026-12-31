@@ -782,6 +782,9 @@ void main() {
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
           'server.srs.conflict.pending.resolve',
+          'server.srs.trash.list',
+          'server.srs.trash.restore',
+          'server.srs.trash.purge',
           'server.srs.lookup.exposures',
           'server.srs.deck.order',
           'server.srs.deck.order.update',
@@ -829,6 +832,7 @@ void main() {
           case OpRisk.irreversible:
             expect(<String>{
               'server.srs.conflict.held.keep',
+              'server.srs.trash.purge',
               'server.srs.retained.delete',
               'server.srs.rebuild.start',
               'server.srs.rebuild.follow',
@@ -874,6 +878,60 @@ void main() {
         isFalse,
       );
       expect(plain['srs.note.get']!.currentAvailability().isAvailable, isTrue);
+    });
+
+    test('已删除的笔记：清单 → 恢复（撤销 = 重新删除）→ 永久删除要表态、做完不在清单里', () async {
+      final OpInvoker invoker = OpInvoker(catalogOf(env.host));
+      final String gone = await _addNote(env.ja, '魚');
+      final String alive = await _addNote(env.ja, '犬');
+      await env.ja.deleteNote(gone);
+      Future<OpInvocation> run(String op, Map<String, Object?> args) =>
+          invoker.invoke(
+            'server.srs.trash.$op',
+            <String, Object?>{'profile': kJa, ...args},
+            caller: OpCaller.model,
+            captureUndo: true,
+          );
+      Future<List<String>> listed() async => <String>[
+        for (final Object? n
+            in _map(
+                  (await run('list', const <String, Object?>{})).result,
+                )['notes']!
+                as List<Object?>)
+          _map(n)['id']! as String,
+      ];
+      expect(await listed(), <String>[gone]);
+
+      final OpInvocation restored = await run('restore', <String, Object?>{
+        'notes': <String>[gone, alive],
+      });
+      expect(_map(restored.result)['restored'], 1);
+      expect(_map(restored.result)['skipped'], 1);
+      expect(await listed(), isEmpty);
+      expect((await env.ja.note(gone))!.deletedAt, isNull);
+      final OpUndoOutcome undone = await catalogOf(
+        env.host,
+      )['server.srs.trash.restore']!.undo!.revert(roundTrip(restored.undo!));
+      expect(undone.status, OpUndoStatus.done);
+      expect(await listed(), <String>[gone]);
+
+      await expectLater(
+        run('restore', const <String, Object?>{}),
+        throwsA(isA<CtlFailure>()),
+      );
+      await expectLater(
+        run('purge', <String, Object?>{'all': true}),
+        throwsA(isA<CtlFailure>()),
+        reason: '没有用户确认不能永久删除',
+      );
+      expect(await listed(), <String>[gone]);
+      final OpInvocation purged = await run('purge', <String, Object?>{
+        'notes': <String>[gone, alive],
+        'confirm': true,
+      });
+      expect(_map(purged.result)['purged'], 1, reason: '没删除的不能清');
+      expect(await listed(), isEmpty);
+      expect((await env.ja.note(alive))!.deletedAt, isNull);
     });
 
     test('批量改笔记：撤销载荷带 profile，撤销回到同一份——哪怕「没点名」之后解析到了别的', () async {

@@ -52,6 +52,7 @@ const Map<String, bool> _frozen = <String, bool>{
   'noteIdsOfType': false,
   'sourceTypeOf': false,
   'noteStates': false,
+  'trash': false,
   'browseCommand': false,
   'answerAndStudy': true,
   'undo': true,
@@ -265,6 +266,14 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.noteStates.encodeRequest(<String>['n1', 'n2']),
     '{"ids":["n1","n2"]}',
   ),
+  SrsCollectionOp.trash => (
+    SrsCollectionOp.trash.encodeRequest((
+      ids: <String>['n1'],
+      limit: 5,
+      offset: 2,
+    )),
+    '{"ids":["n1"],"limit":5,"offset":2}',
+  ),
   SrsCollectionOp.browseCommand => (
     SrsCollectionOp.browseCommand.encodeRequest((
       op: SrsKernelOp.browseClose,
@@ -471,6 +480,12 @@ List<String>? _resultGoldens(
     '{"n":{"type":"t","tags":["a"],"deletedAt":null,"createdAt":5}}',
     '{"n":{"type":"t","tags":[],"deletedAt":7,"createdAt":5}}',
     '{}',
+  ],
+  SrsCollectionOp.trash => <String>[
+    '{"n":7,"notes":[{"id":"n","type":"t","deck":"d","deletedAt":5,'
+        '"label":"猫","media":true,"pending":false},{"id":"m","type":"t",'
+        '"deck":null,"deletedAt":4,"label":"","media":false,"pending":true}]}',
+    '{"n":0,"notes":[]}',
   ],
   SrsCollectionOp.limitUnitLegacyDecks ||
   SrsCollectionOp.canonicalIds ||
@@ -779,6 +794,18 @@ void main() {
       }),
       hasLength(kSrsNoteViewsMax + 1),
     );
+    for (final Map<String, Object?> page in <Map<String, Object?>>[
+      <String, Object?>{'limit': 0},
+      <String, Object?>{'limit': kSrsNoteViewsMax + 1},
+      <String, Object?>{'offset': -1},
+      <String, Object?>{'ids': views},
+    ]) {
+      expect(
+        () => SrsCollectionOp.trash.decodeRequest(page),
+        badRequest(),
+        reason: '$page',
+      );
+    }
   });
 
   test('解码要用牌组树的操作：不给树直接报错，不悄悄解成别的', () {

@@ -846,6 +846,14 @@ class SrsRemoteStore implements SrsCollection {
   }
 
   @override
+  Future<SrsTrashPage> trash({List<String>? ids, int? limit, int offset = 0}) =>
+      _invoke(SrsCollectionOp.trash, (
+        ids: ids,
+        limit: limit ?? kSrsNoteViewsMax,
+        offset: offset,
+      ));
+
+  @override
   Future<SrsNoteTypeView?> noteType(String id) async =>
       (await noteTypesById(<String>[id]))[id];
 
