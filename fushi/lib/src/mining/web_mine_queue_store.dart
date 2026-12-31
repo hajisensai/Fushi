@@ -24,6 +24,7 @@ class WebMineQueueStore {
   /// `{secondary-subtitle}`，v187 列），与 [fields] 一样在点下那一刻冻结——重放 / 落卡时
   /// 字幕轨可能已经换了。必填（可为 null = 这次确实没有字幕流）：每个入队口都得表态，
   /// 不会因为漏传而在网页档上悄悄出空字段（拍板台 `design-di6Ket2Np7-web-queue`）。
+  /// [speechSubtitle] = 句子来自语音识别字幕，同样在入队时定下。
   Future<int> enqueue({
     required String bookUid,
     required String videoKey,
@@ -33,6 +34,7 @@ class WebMineQueueStore {
     required String sentence,
     required Map<String, String> fields,
     required SubtitleTrackTexts? subtitleTracks,
+    required bool speechSubtitle,
     String? cueSentence,
     DateTime? now,
   }) {
@@ -55,6 +57,7 @@ class WebMineQueueStore {
               ...fields,
               if (subtitleTracks != null && subtitleTracks.cues.isNotEmpty)
                 kWebMineSubtitleCuesKey: subtitleTracks.toJson()['cues']!,
+              if (speechSubtitle) kWebMineSpeechSubtitleKey: true,
             }),
             createdAt: (now ?? DateTime.now()).millisecondsSinceEpoch,
           ),
@@ -308,11 +311,18 @@ extension WebMineQueueRowSubtitleTracks on WebMineQueueRow {
       _decodeFieldsObject(fieldsJson)[kWebMineSubtitleCuesKey],
     ),
   );
+
+  /// 入队时那条字幕是不是语音识别生成的；旧行没有这个键 = false。
+  bool get speechSubtitle =>
+      _decodeFieldsObject(fieldsJson)[kWebMineSpeechSubtitleKey] == true;
 }
 
 /// 入队时冻结的逐句字幕时间（[SubtitleTrackTexts.cues]）在行的 `fields_json` 里的键。它不是
 /// 制卡字段，[decodeWebMineFields] 不返回它。
 const String kWebMineSubtitleCuesKey = r'$subtitleCues';
+
+/// 句子来自语音识别字幕的标记，与 [kWebMineSubtitleCuesKey] 同住 `fields_json`。
+const String kWebMineSpeechSubtitleKey = r'$speechSubtitle';
 
 Map<Object?, Object?> _decodeFieldsObject(String fieldsJson) {
   try {
@@ -329,6 +339,6 @@ Map<String, String> decodeWebMineFields(String fieldsJson) => <String, String>{
   for (final MapEntry<Object?, Object?> e in _decodeFieldsObject(
     fieldsJson,
   ).entries)
-    if (e.key != kWebMineSubtitleCuesKey)
+    if (e.key != kWebMineSubtitleCuesKey && e.key != kWebMineSpeechSubtitleKey)
       e.key.toString(): e.value?.toString() ?? '',
 };

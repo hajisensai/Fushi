@@ -167,9 +167,11 @@ SettingsDestination buildCardCreationDestination() {
               AnkiSectionRow.tagIncludeCategory,
               AnkiSectionRow.tagBookName,
               AnkiSectionRow.tagNestTitleUnderCategory,
+              AnkiSectionRow.tagSpeechSubtitle,
+              AnkiSectionRow.speechSubtitleTag,
             ],
             cliHint:
-                '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
+                '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name` / `tag_speech_subtitle` / `speech_subtitle_tag`',
           ),
           SettingsSwitchItem(
             id: 'card_creation.anki.include_work_tags',
@@ -412,6 +414,18 @@ SettingsDestination buildCardCreationDestination() {
         id: 'card_creation.anki.tag_nest_title_under_category',
         hasRevealTarget: true,
         title: t.anki_tag_nest_title_under_category,
+        subtitle: t.anki_tag_default_section,
+      ),
+      SettingsBodySearchEntry(
+        id: 'card_creation.anki.tag_speech_subtitle',
+        hasRevealTarget: true,
+        title: t.anki_tag_speech_subtitle,
+        subtitle: t.anki_tag_default_section,
+      ),
+      SettingsBodySearchEntry(
+        id: 'card_creation.anki.speech_subtitle_tag',
+        hasRevealTarget: true,
+        title: t.anki_speech_subtitle_tag_name,
         subtitle: t.anki_tag_default_section,
       ),
       SettingsBodySearchEntry(

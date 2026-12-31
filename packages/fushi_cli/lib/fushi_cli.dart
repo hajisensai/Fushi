@@ -68,6 +68,7 @@ export 'src/ops/specs/manga_ocr_text_ops.dart';
 export 'src/ops/specs/music_lyrics_theme_ops.dart';
 export 'src/ops/specs/music_playlist_ops.dart';
 export 'src/ops/specs/music_visualizer_ops.dart';
+export 'src/ops/specs/anki_card_ops.dart';
 export 'src/ops/specs/profile_combo_ops.dart';
 export 'src/ops/specs/remote_book_ops.dart';
 export 'src/ops/specs/remote_debug_ops.dart';

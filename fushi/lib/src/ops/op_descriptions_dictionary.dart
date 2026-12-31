@@ -294,42 +294,6 @@ List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
       ),
     ],
   ),
-  // 不可逆：卡片写进外部的 Anki（或进待发队列），没有删卡路由。
-  const OpDescription(
-    id: 'anki.mine',
-    method: 'POST',
-    pattern: '/api/admin/anki/mine',
-    summary:
-        'Create an Anki card for a word; missing reading / glossary is filled '
-        'from the dictionaries.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[
-      OpParam.string(
-        'word',
-        description: 'Word (expression) for the card.',
-        required: true,
-      ),
-      OpParam.string('reading', description: 'Reading override.'),
-      OpParam.string('glossary', description: 'Glossary override (HTML).'),
-      OpParam.string('sentence', description: 'Example sentence.'),
-      OpParam.string('source', description: 'Source title (document name).'),
-      OpParam.object('fields', description: 'Extra card fields {name: value}.'),
-      OpParam.boolean(
-        'lookup',
-        description: 'Fill missing fields from the dictionaries; default true.',
-      ),
-      OpParam.string(
-        'language',
-        description:
-            'Lookup language (BCP-47, e.g. zh-CN); Chinese also tries '
-            'traditional spellings. Default: the current lookup language.',
-      ),
-      OpParam.boolean(
-        'allowDuplicate',
-        description: 'Add even if Anki already has this word.',
-      ),
-    ],
-  ),
   const OpDescription(
     id: 'anki.duplicate.check',
     method: 'GET',

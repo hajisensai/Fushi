@@ -4136,17 +4136,23 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? base = source ?? _currentVideoPath;
     final String? local = base != null && p.isAbsolute(base) ? base : null;
     final int delayMs = controller.delayMs;
+    final Future<bool> speechSource = _driver.isSpeechSubtitleTrack(
+      secondary: false,
+    );
     final String stem = local == null
         ? safeWindowsFileName(_title ?? '').trim()
         : p.basenameWithoutExtension(local);
     final String name = stem.isEmpty ? 'subtitles' : stem;
     try {
+      final String srt = subtitleTimelineToSrt(
+        controller.wholePrimaryCues,
+        shiftMs: delayMs,
+      );
+      if (await speechSource) await recordSpeechSubtitleText(srt);
+      if (!context.mounted) return;
       await saveSubtitleSrt(
         context: context,
-        srt: subtitleTimelineToSrt(
-          controller.wholePrimaryCues,
-          shiftMs: delayMs,
-        ),
+        srt: srt,
         fileName: delayMs == 0 ? '$name.srt' : '$name.synced.srt',
         initialDirectory: local == null ? null : p.dirname(local),
         refuseTarget: (String path) =>
@@ -4322,6 +4328,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
+    final Future<bool> speechSource = _driver.isSpeechSubtitleTrack(
+      secondary: false,
+    );
     final BilingualSplitResult split = extractJapaneseFromBilingual(input);
     if (split.cues.isEmpty) {
       _showOsd(
@@ -4358,9 +4367,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         directory.path,
         '$baseName.ja-split-$videoKey.srt',
       );
-      await File(
-        target,
-      ).writeAsString(subtitleTextCuesToSrt(split.cues), flush: true);
+      final String splitText = subtitleTextCuesToSrt(split.cues);
+      // 只删行不改字：识别出来的字幕拆出来的这份也还是识别出来的。
+      if (await speechSource) await recordSpeechSubtitleText(splitText);
+      await File(target).writeAsString(splitText, flush: true);
       if (!isCurrent()) return;
       // 网页档：与手机下载的字幕同一条路，作为一条本机轨并进站点轨并选中。
       await _driver.adoptSplitSubtitle(
@@ -4514,6 +4524,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       await directory.create(recursive: true);
       await File(transcriptSrt).copy(target);
+      await recordSpeechSubtitleFile(target);
       if (!isCurrent()) return;
       if (_backend.subtitleAppliesInMemory) {
         _registerImportedSubtitleSource(target);
@@ -5344,6 +5355,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         identical(_controller, controller) &&
         loadSeq.isEpisodeCurrent;
     final String baseName = _driver.subtitleRoute.retimedSubtitleBaseName();
+    // 重定时只改时间：原字幕是识别出来的，新档也是。
+    final Future<bool> speechSource = _driver.isSpeechSubtitleTrack(
+      secondary: false,
+    );
     final String? transcriptSrt = await _transcribeVideoSpeech(
       controller,
       transcribe: transcribe,
@@ -5367,6 +5382,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       retimed = null;
     }
     if (!isCurrent()) return;
+    if (retimed != null && await speechSource) {
+      await recordSpeechSubtitleFile(retimed.path);
+      if (!isCurrent()) return;
+    }
     if (retimed == null) {
       _showOsd(t.video_subtitle_retime_failed, severity: ToastSeverity.error);
       return;
@@ -5524,6 +5543,65 @@ extension _VideoSubtitle on _VideoFushiPageState {
       icon: Icons.sync_alt_outlined,
       severity: ToastSeverity.success,
     );
+  }
+
+  /// 制卡句是不是出自语音识别生成的字幕：查的是聊天文字时不是，其余看 [cue] 所在的那条。
+  Future<bool> _lookupTextSpeechSubtitle(
+    VideoPlayerController controller,
+    AudioCue? cue,
+  ) => _lastLookupOrigin == VideoLookupTextOrigin.chat
+      ? Future<bool>.value(false)
+      : _cueSpeechSubtitle(controller, cue);
+
+  /// [cue] 所在的那条字幕（null = 当前有效的字幕流）是不是语音识别生成的。选中的是哪条
+  /// 同步读完再去查文件，之后换字幕、换集都不影响这次结果。
+  Future<bool> _cueSpeechSubtitle(
+    VideoPlayerController controller,
+    AudioCue? cue,
+  ) {
+    final List<AudioCue> stream = cue == null
+        ? controller.miningCues
+        : controller.cueStreamOwning(cue);
+    final bool secondary =
+        stream.isNotEmpty && identical(stream, controller.secondaryCues);
+    // 图形字幕的句子不在两条文字流里，它的字是 OCR 出来的，不是听出来的。
+    if (!secondary && !identical(stream, controller.cues)) {
+      return Future<bool>.value(false);
+    }
+    return _driver.isSpeechSubtitleTrack(secondary: secondary);
+  }
+
+  /// [source]（持久化的字幕选择）是不是语音识别生成的字幕。
+  Future<bool> _isSpeechSubtitleSource(String? source) async {
+    final String? path = switch (SubtitleTrackRef.parse(source)) {
+      SubtitleTrackFile(:final String path) => path,
+      // 主机上的外挂字幕：按已经下到本机的那份内容认（下载时按主机报的来源登记过）。
+      SubtitleTrackHostSidecar(:final String fileName) =>
+        _episode.remoteSidecarSubtitlePaths[fileName],
+      SubtitleTrackOff() ||
+      SubtitleTrackEmbedded() ||
+      SubtitleTrackUnrecognized() ||
+      null => null,
+    };
+    return path != null && await _isSpeechSubtitlePath(path);
+  }
+
+  /// [path] 这份字幕文件是不是语音识别生成的。读不到时按不是处理并留痕：标签只是提示，
+  /// 不能让整张卡制不出来。
+  Future<bool> _isSpeechSubtitlePath(String path) async {
+    final String? mediaPath = _localPipelineMediaPath;
+    try {
+      return await isSpeechSubtitleFile(
+        path,
+        mediaPath: mediaPath,
+        jobsRoot: mediaPath == null
+            ? null
+            : await defaultVideoSubtitleJobsRoot(),
+      );
+    } on FileSystemException catch (error, stack) {
+      ErrorLogService.instance.log('video.speechSubtitleOrigin', error, stack);
+      return false;
+    }
   }
 
   /// 当前选中的外挂字幕源（只看选择、零 IO）；内嵌轨 / 关闭 / 未选时为 null。
