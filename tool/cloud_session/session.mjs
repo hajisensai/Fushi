@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // A cloud environment's writing session (docs/agent/cloud-units.md).
-// Shared sessions submit through the handoff mailbox. Only standalone pools
-// launch machines here. Owner credentials stay on the owner machine.
+// A session that can launch machines schedules them itself (standalone). Shared
+// ones submit through the handoff mailbox. Owner credentials stay on the owner machine.
 //
 //   session.mjs --install [claude|codex]      setup.sh, once per environment
-//   session.mjs --configure [claude|codex]    start.sh, on every SessionStart
+//   session.mjs --configure [claude|codex]    start.sh, on every SessionStart; again once a mailbox is attached
 //   session.mjs --activate <checkout>          once the dependencies are ready
 
 import { execFileSync } from 'node:child_process';
@@ -53,6 +53,11 @@ export function withSession(settings, here = HERE, host = 'claude') {
   const start = quoted(path.join(here, 'start.sh'));
   replace('SessionStart', /^bash ".*\/tool\/cloud_session\/start\.sh"(?: claude| codex)?$/,
     `bash ${start} ${host}`, 600);
+  // Red CI finds its way back here, too (ci_red_watch.mjs, 3.). It reads no network: 20 s are plenty.
+  if (!codex) {
+    replace('PostToolUse', /ci_red_watch\.mjs"$/,
+      `node ${quoted(path.resolve(here, '..', 'claude_hooks', 'ci_red_watch.mjs'))}`, 20, 'Bash');
+  }
   return withHeavyHook(out, host, path.join(here, '..', 'claude_hooks'));
 }
 
@@ -235,7 +240,33 @@ function hasCodex(env) {
   });
 }
 
-function usable(provider, result, env) {
+/** Why git could not read the mailbox, as one line without the address or anything secret in it. */
+export function mailboxFailure(error) {
+  if (error?.code === 'ETIMEDOUT' || error?.signal) return 'no answer within 30 s';
+  const said = String(error?.stderr ?? '');
+  if (/could not read Username|Authentication failed|Repository not found|Permission denied|\b(?:401|403|404)\b/i.test(said)) {
+    return 'no access';
+  }
+  return `git exited with ${error?.status ?? error?.code ?? 'an error'}`;
+}
+
+/**
+ * What the session has to do about a mailbox it cannot read. A Claude cloud session reaches only the repositories
+ * attached to it, and the agent can attach one itself. Left in the log alone, every job silently stayed on this
+ * machine (BUG-NNNN).
+ */
+export function mailboxNote(provider, box, failure, env, seed = SEED) {
+  const repo = slug(box);
+  const what = `The ${provider} mailbox ${repo} cannot be read (${failure}), so jobs stay on this machine.`;
+  if (env.CLAUDE_CODE_REMOTE !== 'true' || failure !== 'no access') return what;
+  const [owner, name] = repo.split('/');
+  return `${what} The user configured it for this environment: attach it now with the add_repo tool ` +
+    `(owner ${owner}, repo ${name}, access push; no clone is needed), then run in the working repository: ` +
+    `FUSHI_SESSION_FRESH=1 bash ${quoted(path.join(seed, 'tool', 'cloud_session', 'start.sh'))} claude < /dev/null. ` +
+    'If it cannot be attached, tell the user.';
+}
+
+function usable(provider, result, env, notes) {
   if (result.why) {
     console.error(`${provider}: ${result.why}`);
     return null;
@@ -252,21 +283,35 @@ function usable(provider, result, env) {
       timeout: 30000,
     });
     return result.config;
-  } catch {
-    console.error(`${provider}: cannot read its session mailbox, check repository access`);
+  } catch (e) {
+    const failure = mailboxFailure(e);
+    console.error(`${provider}: cannot read its session mailbox (${failure}), check repository access`);
+    notes.push(mailboxNote(provider, result.config.box, failure, env));
     return null;
   }
 }
 
-/** Who assigns this session's cloud jobs, and what the user should hear about it (never a value of a token). */
+/** True when the environment holds all it takes to launch machines from here. */
+function canLaunch(env) {
+  const at = { desk: '', box: env.FUSHI_CLOUD_BOX, tokenFile: '' };
+  if (!cloudConfig(env, at).why) return true;
+  return hasCodex(env) && !codexConfig(env, { desk: '', box: env.FUSHI_CODEX_BOX?.trim() }).why;
+}
+
+/**
+ * Who assigns this session's cloud jobs, and what the user should hear about it (never a value of a token).
+ * A cloud session uses its own scheduler. The one on the owner's machine is for that machine, and takes
+ * a session's jobs only when asked to, or when the environment cannot launch machines itself.
+ */
 export function schedulerMode(env, checkout) {
   const notes = [];
   if (!env.FUSHI_CLOUD_BOX?.trim()) return { shared: false, notes };
-  const asked = env.FUSHI_SESSION_SCHEDULER?.trim() || 'shared';
-  if (!['shared', 'standalone'].includes(asked)) {
-    notes.push('FUSHI_SESSION_SCHEDULER must be shared or standalone. Its value is ignored, the default is shared.');
+  const set = env.FUSHI_SESSION_SCHEDULER?.trim() || '';
+  if (set && !['shared', 'standalone'].includes(set)) {
+    notes.push('FUSHI_SESSION_SCHEDULER must be shared or standalone. Its value is ignored.');
   }
-  if (asked === 'standalone') return { shared: false, notes };
+  const own = set === 'standalone' || (set !== 'shared' && canLaunch(env));
+  if (own) return { shared: false, notes };
   // The commands run the checkout's own scheduler, not the seed's.
   if (!existsSync(path.join(checkout, 'fushi', 'tool', 'sched', 'sched_session_queue.dart'))) {
     notes.push(`${checkout} is too old for the owner's shared scheduler: merge develop and restart the session. ` +
@@ -318,12 +363,12 @@ function configure(env, home, from) {
   const at = { desk, box: attached || wanted, tokenFile };
   // A shared session only submits jobs. It must never retain launcher
   // credentials or start a competing pool, even when the mailbox is down.
-  const relay = shared && usable('shared', cloudConfig(env, at, true), gitEnv);
+  const relay = shared && usable('shared', cloudConfig(env, at, true), gitEnv, notes);
   writeConfig(relayFile, relay && { desk, box: relay.box });
   const triggers = shared ? {} : cloudConfig(env, at);
   for (const why of triggers.warnings ?? []) console.error(`claude: ${why}`);
-  const claude = !shared && usable('claude', triggers, gitEnv);
-  const codex = !shared && usable('codex', codexConfig(env, { desk, box: env.FUSHI_CODEX_BOX?.trim() }), gitEnv);
+  const claude = !shared && usable('claude', triggers, gitEnv, notes);
+  const codex = !shared && usable('codex', codexConfig(env, { desk, box: env.FUSHI_CODEX_BOX?.trim() }), gitEnv, notes);
   saveClaude(cloud, claude, triggers.tokenSources, env);
   writeConfig(other, codex);
   writeConfig(sessionWorkers(home), { workers: [] });

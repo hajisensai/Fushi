@@ -9,7 +9,7 @@ import 'package:fushi/src/media/collections/collection_one_key_sort.dart'
         kCollectionDetailManualSortValue,
         loadCollectionMemberMeta,
         sortedCollectionRows;
-import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_shelf.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -110,6 +110,11 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
               for (final (int i, CollectionMemberKey m) in ordered.indexed)
                 _rawKey(m.mediaType, m.entryKey): wireKeys[i],
             },
+            hidden: <String>{
+              for (final (int i, CollectionMemberKey m) in ordered.indexed)
+                if (await s.hidesKey(wireKeys[i]))
+                  _rawKey(m.mediaType, m.entryKey),
+            },
           );
       }
       throw CtlFailure.badRequest('by 只能是 title / imported / ai：$by');
@@ -123,12 +128,8 @@ const String kCollectionCtlRoot = '/api/admin/library/collections';
 
 Future<MediaCollectionRow> _collection(FushiDatabase db, CtlCall call) async {
   final int id = persistedCollectionCtlId(call.params['id']);
-  final MediaCollectionRow? row = await db.getMediaCollectionById(id);
-  // 上锁（未解锁）的合集控制通道 / AI 排不了（[MediaVisibility] 唯一入口）。
-  if (row == null || (await MediaVisibility.load(db)).hidesCollection(id)) {
-    throw CtlFailure.notFound('没有 id=$id 的合集');
-  }
-  return row;
+  return await CtlLibraryLookup(db).collection(id) ??
+      (throw CtlFailure.notFound('没有 id=$id 的合集'));
 }
 
 String _rawKey(String mediaType, String entryKey) => '$mediaType|$entryKey';
@@ -142,7 +143,8 @@ Future<List<({MediaCollectionItemRow row, String key})>> _keyedRows(
   );
   return <({MediaCollectionItemRow row, String key})>[
     for (final (int i, MediaCollectionItemRow r) in rows.indexed)
-      (row: r, key: keys[i]),
+      // 上锁（未解锁）的成员点不到名，与不在合集里同一句回答。
+      if (!await shelf.hidesKey(keys[i])) (row: r, key: keys[i]),
   ];
 }
 
@@ -236,11 +238,13 @@ Future<Map<String, Object?>> _sortByRule(
 
 /// AI 排序结论 → 线上 JSON（状态名即 [CollectionAiOrderStatus] 的枚举名）。
 /// [keys] 把成员原值（`<mediaType>|<entryKey>`）换成 CLI 条目键；缺项退回原值。
+/// [hidden] 里的成员（上锁未解锁）不出现在结论里。
 Map<String, Object?> collectionAiOutcomeJson(
   int collectionId,
   CollectionAiOrderOutcome outcome, {
   required bool dryRun,
   Map<String, String> keys = const <String, String>{},
+  Set<String> hidden = const <String>{},
 }) => ctlWriteOutcome(
   <String, Object?>{
     'id': collectionId,
@@ -251,13 +255,14 @@ Map<String, Object?> collectionAiOutcomeJson(
     if (outcome.failure != null) 'failure': outcome.failure,
     'order': <Map<String, Object?>>[
       for (final CollectionAiOrderEntry e in outcome.order)
-        <String, Object?>{
-          'key':
-              keys[_rawKey(e.mediaType, e.entryKey)] ??
-              _rawKey(e.mediaType, e.entryKey),
-          'title': e.title,
-          'ambiguous': e.ambiguous,
-        },
+        if (!hidden.contains(_rawKey(e.mediaType, e.entryKey)))
+          <String, Object?>{
+            'key':
+                keys[_rawKey(e.mediaType, e.entryKey)] ??
+                _rawKey(e.mediaType, e.entryKey),
+            'title': e.title,
+            'ambiguous': e.ambiguous,
+          },
     ],
   },
   failed:

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, newOnDevelop, onRed, OWNERS, redNow, resolveTarget, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
+import { checksOf, describe, IDLE_LIMIT_MS, isOurs, isTrusted, lookAtNotes, newOnDevelop, noteForWaiter, onRed, OWNERS, redNow, resolveTarget, sweepPlan, targetsOf, turnEnded, wanted, withHook } from './ci_red_watch.mjs';
 
 const CWD = path.resolve('/work');
 const pull = 'https://github.com/hajisensai/Fushi/pull/42';
@@ -195,6 +195,69 @@ test('a PR from a maintainer\'s fork is found by where the branch was pushed', a
   assert.equal(await pushed('git push origin HEAD'), null, 'the main repository has no such PR');
   execFileSync('git', ['-C', dir, 'remote', 'set-url', '--push', 'origin', 'https://github.com/W1ght/hibiki']);
   assert.deepEqual(await pushed('git push'), found, 'fetches from the main repository, pushes to the fork');
+});
+
+test('cloud: what is sent is noted, the session is asked for one waiter, and that says only what needs doing', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const notes = () => readdirSync(path.join(dir, 'watch')).sort();
+  const say = (target) => noteForWaiter([{ dir, ...target }], dir);
+  assert.equal(say({ kind: 'push', branch: 'develop' }), null, 'nothing of it is a PR');
+  assert.match(say({ kind: 'pr', pr: 7 }), /background command.*ci_red_watch\.mjs" --wait/s);
+  writeFileSync(path.join(dir, 'waiter.json'), JSON.stringify({ pid: process.ppid, at: Date.now() }));
+  assert.equal(say({ kind: 'push', branch: 'claude/x' }), null, 'one runs');
+  writeFileSync(path.join(dir, 'waiter.json'), JSON.stringify({ pid: process.ppid, at: Date.now() - 3600_000 }));
+  assert.notEqual(say({ kind: 'push', branch: 'claude/x' }), null, 'its number belongs to another process now');
+  assert.deepEqual(notes(), ['pr-7.json', 'pr-claude_x.json']);
+
+  let head = 'A';
+  const runs = { A: [run(1, null)], B: [run(1, 'success')], C: [run(1, 'failure')] };
+  const api = async (route) => {
+    if (route === 'pulls/7') return { number: 7, state: 'open', user: { login: 'hajisensai' }, head: { sha: head, repo: { full_name: 'hajisensai/fushi' } } };
+    if (route.startsWith('pulls?')) return [];
+    if (route.endsWith('/jobs?per_page=100')) return { jobs: head === 'A' ? [] : [job('unit', 'failure')] };
+    if (route.startsWith('commits/')) return { statuses: [] };
+    return { workflow_runs: runs[/head_sha=(\w+)/.exec(route)[1]] };
+  };
+  const later = Date.now() + 120_000;
+  assert.deepEqual(await lookAtNotes(api, dir, later), { reports: [], left: 2 }, 'running; the other PR may still be opened');
+  assert.deepEqual(await lookAtNotes(api, dir, later + 3600_000), { reports: [], left: 1 }, 'a branch without a PR is let go');
+  head = 'C';
+  const red = await lookAtNotes(api, dir, later);
+  assert.match(red.reports.join(), /PR #7（C） CI 红：\n- w1：unit/);
+  assert.deepEqual(await lookAtNotes(api, dir, later), { reports: [], left: 1 }, 'one commit is said once');
+  head = 'D';
+  runs.D = runs.C;
+  assert.deepEqual(await lookAtNotes(api, dir, later), { reports: [], left: 0 }, 'red again after a fix: for the sweep');
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'pr-7.json'), 'utf8')).feedback, true);
+
+  // Green is news only to who waits for it by number, and that one sees a PR through every red.
+  head = 'B';
+  say({ kind: 'pr', pr: 7 });
+  assert.deepEqual(await lookAtNotes(api, dir, later), { reports: [], left: 0 });
+  assert.ok(!existsSync(path.join(dir, 'pr-7.json')), 'green: counted anew');
+  for (const [sha, said] of [['C', /红/], ['D', /红/], ['B', /全绿/]]) {
+    head = sha;
+    writeFileSync(path.join(dir, 'watch', 'pr-7.json'), JSON.stringify({ kind: 'pr', dir, pr: 7, green: true, added: Date.now() }));
+    assert.match((await lookAtNotes(api, dir, later)).reports.join(), said, sha);
+  }
+  assert.deepEqual(notes(), []);
+});
+
+test('cloud: the hook answers at once and leaves the polling to the session', (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'ci-red-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', '-b', 'claude/x', home]);
+  execFileSync('git', ['-C', home, 'remote', 'add', 'origin', 'https://github.com/hajisensai/Fushi']);
+  const hook = (more = {}) => spawnSync(process.execPath, [fileURLToPath(new URL('./ci_red_watch.mjs', import.meta.url))], {
+    input: JSON.stringify({ tool_input: { command: 'git push -u origin HEAD' }, cwd: home, ...more }), encoding: 'utf8', timeout: 20_000,
+    env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CODE_REMOTE: 'true' },
+  });
+  assert.equal(hook({ agent_id: 'a' }).stdout, '', 'a subagent');
+  const said = hook();
+  assert.equal(said.status, 0, said.stderr);
+  assert.match(JSON.parse(said.stdout).hookSpecificOutput.additionalContext, /--wait/);
+  assert.equal(hook({ tool_input: { command: 'git status # push' } }).stdout, '');
 });
 
 test('installing keeps other hooks and is idempotent', () => {

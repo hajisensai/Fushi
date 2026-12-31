@@ -11,6 +11,12 @@ import 'package:http/testing.dart';
 
 /// TODO-1314（B5）：audio-only DASH 流「range 分片下载物化 -> 本地裁」的守卫。
 class _FakeRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? minedContext;
 
   @override

@@ -273,7 +273,37 @@ mixin AnkiNoteComposer {
   /// Installed with the profile database. Never consulted by overwrite paths.
   static Future<List<String>> Function(CardSourceLink)? workTagNames;
 
-  Future<String> newNoteUserTags(
+  /// 新建一张卡要写入的全部标签。所有制卡目标（各 Anki 后端、Anki 同步、Fushi 复习）新建时
+  /// 都只调这一处：「附加作品的自定义标签」在这里并进来，目标自己拼标签就会漏（BUG-6976，Fushi 复习漏过）。
+  /// 覆写 / 追加已有的卡走 [buildNoteTagsForContext]，不带作品标签。
+  @protected
+  Future<List<String>> newNoteTags(
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) async => buildNoteTagsForContext(
+    await _newNoteUserTags(settings, context),
+    settings,
+    context,
+  );
+
+  /// 用户标签 [userTags] 加上按设置附带的 `fushi` / 分类 / 书名 / 合集标签。
+  @protected
+  List<String> buildNoteTagsForContext(
+    String userTags,
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) => buildNoteTags(
+    userTags,
+    source: context.source,
+    includeHibiki: settings.tagIncludeHibiki,
+    includeCategory: settings.tagIncludeCategory,
+    nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
+    titleTag: context.bookTitleTag,
+    collectionTag: context.collectionTag,
+    nsfwCover: context.nsfwCover,
+  );
+
+  Future<String> _newNoteUserTags(
     AnkiSettings settings,
     AnkiMiningContext context,
   ) async {

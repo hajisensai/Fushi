@@ -241,11 +241,8 @@ void main() {
     expect(Directory(lockDir).existsSync(), isFalse);
     final String hung = File(pidFile).readAsStringSync().trim();
     expect(
-      Process.runSync(bash, <String>[
-        '-c',
-        'kill -0 $hung',
-      ], environment: workerScriptEnv()).exitCode,
-      isNot(0),
+      workerProcessRuns(bash, hung),
+      isFalse,
       reason: 'the hung checkout (pid $hung) outlived the step',
     );
   }, timeout: const Timeout(Duration(minutes: 2)));
@@ -1083,8 +1080,8 @@ wait "\$pid"
       await runner.exitCode.timeout(const Duration(seconds: 5));
       for (final String pid in <String>[leaf, sleeper]) {
         expect(
-          Process.runSync('kill', <String>['-0', pid]).exitCode,
-          isNot(0),
+          workerProcessRuns(bash, pid),
+          isFalse,
           reason: 'pid $pid outlived worker_kill.sh',
         );
       }

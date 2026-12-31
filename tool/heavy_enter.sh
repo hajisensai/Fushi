@@ -59,9 +59,13 @@ heavy_native_path() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
 }
 
-# The script runs from $heavy_cwd (default: here).
+# The script runs from $heavy_cwd (default: here). One that is a compile from start to end says heavy_compiles=1:
+# inside a run that is none it still takes compiler threads of its own (docs/agent/heavy-lease.md「编译线程」).
 heavy_enter() {
-  [ -z "$(heavy_skip_reason)" ] || return 0
+  if [ -n "$(heavy_skip_reason)" ]; then
+    [ -n "${heavy_compiles:-}" ] && [ -n "${FUSHI_HEAVY_LEASE:-}" ] && [ -n "${FUSHI_COMPILE_SCHED:-}" ] \
+      && [ -z "${FUSHI_COMPILE_THREADS:-}" ] && [ -z "$(FUSHI_HEAVY_LEASE='' && heavy_skip_reason)" ] || return 0
+  fi
   local script="$1" rc=0
   shift
   # This very bash: on Windows a bare `bash` may be WSL's.
