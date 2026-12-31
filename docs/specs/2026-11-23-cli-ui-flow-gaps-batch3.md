@@ -8,7 +8,7 @@
 
 | 流程 | 现入口 | 路由草案 | CLI 草案 | 风险 / 撤销 |
 |---|---|---|---|---|
-| `importIptvChannels` | 视频 · IPTV 播放列表导入 | `POST /api/admin/video/iptv/import`（`path` 或 `url`） | `video iptv-import <路径\|URL>` | write；撤销 = 删本次新增频道 |
+| `importIptvChannels` | 视频 · IPTV 播放列表导入 | `POST /api/admin/video/iptv/import`（`path` 或 `url`） | `video iptv-import <路径\|URL>` | write；列表里已没有的频道先确认（`--yes`）再删；撤销 = 放回删掉的、删本次新增的 |
 | `pickAndApplyVideoFrameCover` | 视频详情 · 取当前帧当封面 | `POST /api/admin/video/:uid/cover/frame`（`atMs`） | `video cover-frame <uid> --at <时间>` | write；撤销 = 恢复原封面引用。取帧逻辑从 pick 流程里抽成无 UI 函数共用 |
 | `exportTranscribedSrt` | 有声书 · 转录结果导出 SRT | `POST /api/admin/audiobook/:key/export-srt`（`path`、`overwrite`） | `audiobook export-srt <key> <路径> [--overwrite]` | irreversible（写盘），已存在要 overwrite |
 | `exportTtsAudiobookM4b` | TTS 有声书 · 导出 M4B | `POST /api/admin/tts/audiobook/:key/export-m4b`，长任务 | `tts export-m4b <key> <路径> [--overwrite]` + `task get --wait` | irreversible + longRunning |
