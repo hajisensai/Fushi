@@ -15,11 +15,7 @@
 
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../tool/tests_for_changes.dart' show relativeImportClosure;
 
 /// 从当前 cwd 向上找仓库根（含 .github/workflows/golden-tests.yml）。
 Directory _repoRoot() {
@@ -51,121 +47,11 @@ void main() {
   final String workflow = File(
     '${root.path}/.github/workflows/golden-tests.yml',
   ).readAsStringSync();
-  test('普通 PR 提前验证金图、共享控件和同步页，保留显式全量与合并后全量', () {
-    final RegExp inputs = RegExp(
-      RegExp("GOLDEN_INPUTS: '(.+)'").firstMatch(workflow)!.group(1)!,
-    );
-    for (final String path in <String>[
-      'fushi/test/goldens/golden_files/example.png',
-      'fushi/test/goldens/example_test.dart',
-      'fushi/test/flutter_test_config.dart',
-      'fushi/test/helpers/fake_video_specs_probe.dart',
-      'fushi/test/helpers/theme_fixture.dart',
-      '.github/actions/host-test-libs/action.yml',
-      '.github/actions/native-store-names/names.sh',
-      'fushi/test/sync/helpers/sync_compare_fixture.dart',
-      'fushi/lib/src/utils/components/fushi_tag.dart',
-      'fushi/lib/src/sync/sync_compare_dialog.dart',
-      'fushi/lib/src/settings/material_settings_renderer.dart',
-      'fushi/i18n_src/sync/en.json',
-      'fushi/assets/fonts/example.ttf',
-      'fushi/assets/icon_fonts/example.ttf',
-      'packages/fushi_core/lib/fushi_core.dart',
-      'packages/fushi_engine/lib/sync/ttu_filename.dart',
-      'packages/fushi_core/pubspec.yaml',
-      'pubspec.lock',
-      '.github/workflows/golden-tests.yml',
-    ]) {
-      expect(inputs.hasMatch(path), isTrue, reason: path);
-    }
-    for (final String path in <String>[
-      'fushi/test/helpers/scan_scope_scan.dart',
-      'fushi/test/helpers/git_https_server.dart',
-      '.github/actions/android-native-libs/action.yml',
-      '.github/actions/jammy-gcc14/action.yml',
-    ]) {
-      expect(inputs.hasMatch(path), isFalse, reason: path);
-    }
-    for (final RegExpMatch use in RegExp(
-      r'uses: \./(\.github/actions/[a-z0-9-]+)',
-    ).allMatches(workflow)) {
-      expect(inputs.hasMatch('${use[1]}/action.yml'), isTrue, reason: use[1]);
-    }
-    expect(inputs.hasMatch('native/fushidicts/src/lib.rs'), isFalse);
-    expect(inputs.hasMatch('fushi/assets/transforms/en.json'), isFalse);
-    expect(workflow, contains("github.event_name == 'pull_request'"));
-    expect(workflow, contains("github.base_ref == 'develop'"));
-    expect(
-      workflow,
-      contains("!contains(github.event.pull_request.labels.*.name, 'full-ci')"),
-    );
-    expect(workflow, contains("needs.plan.outputs.skip != 'true'"));
+  test('进 develop 的 PR 默认不跑，合并后的 push 全量跑', () {
+    // 哪些 PR 跑由 workflow_queue_policy_guard_test.dart 按事件求值。
     expect(workflow, contains('workflow_dispatch:'));
     expect(workflow, contains("push:\n    branches: ['develop']"));
   });
-
-  test(
-    'golden routing includes workspace imports of suites and their fixtures',
-    () {
-      final RegExp inputs = RegExp(
-        RegExp("GOLDEN_INPUTS: '(.+)'").firstMatch(workflow)!.group(1)!,
-      );
-      final Directory goldens = Directory('${root.path}/fushi/test/goldens');
-      String? read(String rel) {
-        final File file = File('${root.path}/$rel');
-        return file.existsSync() ? file.readAsStringSync() : null;
-      }
-
-      final Set<String> files = relativeImportClosure(
-        'fushi/test/flutter_test_config.dart',
-        read,
-      ).toSet();
-      expect(
-        files,
-        contains('fushi/test/helpers/fake_audiobook_duration_probe.dart'),
-      );
-      for (final File file
-          in goldens.listSync(recursive: true).whereType<File>()) {
-        if (!file.path.endsWith('_test.dart')) continue;
-        final String rel = file.path
-            .substring(root.path.length + 1)
-            .replaceAll(Platform.pathSeparator, '/');
-        files.addAll(relativeImportClosure(rel, read));
-      }
-      expect(
-        files,
-        contains('fushi/test/sync/helpers/sync_compare_fixture.dart'),
-      );
-      final Set<String> packages = <String>{};
-      for (final String file in files) {
-        expect(inputs.hasMatch(file), isTrue, reason: file);
-        final CompilationUnit unit = parseString(content: read(file)!).unit;
-        for (final UriBasedDirective directive
-            in unit.directives.whereType<UriBasedDirective>()) {
-          final String? uri = directive.uri.stringValue;
-          if (uri == null || !uri.startsWith('package:')) continue;
-          final List<String> segments = uri
-              .substring('package:'.length)
-              .split('/');
-          final String name = segments.first;
-          final String member = name == 'fushi' ? name : 'packages/$name';
-          if (!File('${root.path}/$member/pubspec.yaml').existsSync()) continue;
-          packages.add(name);
-          final String source = '$member/lib/${segments.skip(1).join('/')}';
-          expect(inputs.hasMatch(source), isTrue, reason: '$file imports $uri');
-          expect(
-            inputs.hasMatch('$member/pubspec.yaml'),
-            isTrue,
-            reason: member,
-          );
-        }
-      }
-      expect(
-        packages,
-        containsAll(<String>['fushi', 'fushi_core', 'fushi_engine']),
-      );
-    },
-  );
 
   final RegExpMatch? grep = _grepLine.firstMatch(workflow);
 

@@ -31,7 +31,7 @@ void main() {
     expect(
       source,
       contains(
-        r'group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}',
+        r'group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
       ),
     );
     expect(
@@ -39,6 +39,13 @@ void main() {
       contains(
         r"cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
       ),
+    );
+    // A replaced push loses no range: every check compares against the head of
+    // the last run that finished.
+    expect(source, contains('run: python3 tool/push_range_base.py'));
+    expect(
+      'BASE_SHA: \${{ steps.range.outputs.base }}'.allMatches(source),
+      hasLength(3),
     );
   });
   // 测试语料里的参数同样拆开拼。
@@ -691,7 +698,6 @@ for cmd in (
           'paths',
           'paths-ignore',
           'branches-ignore',
-          'types',
         ]) {
           expect(
             trigger.containsKey(filter),
@@ -702,6 +708,14 @@ for cmd in (
           );
         }
       }
+
+      // 默认三种事件都在；closed 只为撤掉旧 run，不跑 job。
+      expect(triggers['pull_request']['types'], <String>[
+        'opened',
+        'synchronize',
+        'reopened',
+        'closed',
+      ]);
 
       // 跑守卫的那个 job：无条件、失败即红、跑的就是那份实现。
       final YamlMap job = workflow['jobs']['no-old-history'] as YamlMap;
@@ -718,7 +732,7 @@ for cmd in (
         yml,
       ).jobs.single;
       expect(parsed.id, 'no-old-history');
-      expect(parsed.condition, isNull);
+      expect(parsed.condition, r"${{ github.event.action != 'closed' }}");
       final YamlMap checkout = steps.singleWhere(
         (YamlMap step) =>
             (step['uses'] as String?)?.startsWith('actions/checkout@') ?? false,

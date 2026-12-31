@@ -9,8 +9,14 @@ name: Build and Test Android / macOS / Linux / Windows
 # zero exit code.
 # Linux: only the headless server's native bundle (linux-server job). The Linux
 # app is a separate Flatpak build in the desktop release workflow.
-# On pull_request every platform job is path-gated by the `changes` job (only
-# PRs that touch that platform's native / packaging inputs build it); push (main),
+# On pull requests into develop nothing here runs by default (2026-12-31: merging
+# does not wait for CI, so a PR only gets checks that answer fast). The `full-ci`
+# label turns it on, and the `changes` job then opens only the platforms whose
+# native / packaging inputs changed. What it checks is covered after the merge:
+# release-desktop.yml builds Windows / macOS / iOS on every push to develop, and
+# the nightly run below does the rest (appSmoke, debug builds, FFI calls). One
+# platform on demand: `gh workflow run build-multiplatform.yml --ref <branch> -f
+# platform=<name>`. push (main),
 # workflow_dispatch and the nightly schedule (which runs on the default branch,
 # develop) run everything. See the comments on the `changes` job.
 on:
@@ -30,9 +36,7 @@ on:
     # develop push 上只保留 release.yml（Build Release APK，本仓唯一带 app 全量单测门的
     # workflow）。此前每次合并会同时点燃三条长 workflow，runner 排队到互相 cancel，
     # 「Build and Test」实测常年被后续 push 的 concurrency 取消、等于没跑。
-    # **日常覆盖没有减少**：下面的 pull_request 仍是 ['main','develop']，develop 的每条
-    # PR 照跑四平台编译门；手动 workflow_dispatch 也在。去掉的只是「合进 develop 之后
-    # 再重跑一遍」这份纯冗余。
+    # develop 上的平台编译由 release-desktop.yml 每次 push 覆盖，其余由夜间整轮覆盖。
     branches: ['main']
     paths: &multiplatform_paths
       - 'fushi/**'
@@ -94,12 +98,13 @@ on:
       - '!**/*.md'
   pull_request:
     branches: ['main', 'develop']
+    types: [opened, synchronize, reopened, closed]
     paths: *multiplatform_paths
 
 # Cancel a superseded PR run (4 build jobs incl. 2 expensive macOS runners) when
 # the PR is force-pushed; keep pushes and manual-dispatch runs to completion.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -153,6 +158,8 @@ jobs:
   # 与平台 job 实际构建的是同一个提交；只要两层提交 + 树，blob:none + sparse 让它几秒完成。
   # --no-renames：改名同时列出旧路径和新路径，两边都要算。
   changes:
+    # PR 上默认不跑（见文件头）：打了 full-ci 标签或进 main 才按路径开平台。
+    if: ${{ github.event.action != 'closed' && (github.event_name != 'pull_request' || github.base_ref != 'develop' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -6,7 +6,7 @@
 #
 # Rust counterpart of tool/dart_format.sh. Style comes from the repo-root
 # rustfmt.toml (style_edition pinned); CI runs this in
-# .github/workflows/rust-format.yml.
+# .github/workflows/history-guard.yml.
 #
 # Crate discovery: every tracked native/**/Cargo.toml.
 #   * A crate that sits under a Cargo.toml declaring [workspace] is skipped:
@@ -19,7 +19,7 @@
 # Every crate runs from the repo root (--manifest-path), so rustup resolves ONE
 # toolchain for all of them: a crate-local rust-toolchain.toml (e.g.
 # native/fushi_anki_sync pins Anki's compiler, profile minimal, no rustfmt) is
-# not consulted, and local runs match the CI pin in rust-format.yml.
+# not consulted, and local runs match the CI pin in history-guard.yml.
 #
 # Out of scope (never handed to rustfmt):
 #   native/fushidicts, native/fushi_torrent, native/galgame_hook, native/fushi_aacs
