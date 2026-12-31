@@ -270,6 +270,10 @@
 < 400 content-type: application/json; charset=utf-8
 {"error":"the interconnect host is not running"}
 
+> PUT /api/admin/anki/external {}
+< 400 content-type: application/json; charset=utf-8
+{"error":"the interconnect host is not running"}
+
 > POST /api/admin/anki/landing {"enabled":true}
 < 400 content-type: application/json; charset=utf-8
 {"error":"the interconnect host is not running"}

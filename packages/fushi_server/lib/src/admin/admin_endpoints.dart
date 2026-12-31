@@ -781,7 +781,8 @@ abstract final class AdminEndpoints {
     exposeToAgent: false,
   );
 
-  /// 用户电脑上的 Anki（AnkiConnect）。带密钥，不给 AI 助手。
+  /// 用户电脑上的 Anki（AnkiConnect）。带密钥，不给 AI 助手；填的地址之后会被请求，
+  /// 所以是 remoteUrl + confirm（用户在 WebUI / 命令行亲手填地址就是确认）。
   static const OpSpec ankiExternalPut = OpSpec(
     id: 'server.admin.anki.external.set',
     method: 'PUT',
@@ -789,9 +790,10 @@ abstract final class AdminEndpoints {
     paths: CtlPathStyle.span,
     summary:
         'Send cards to Anki running on the user computer through AnkiConnect: address, key, on / off.',
+    confirm: true,
     params: <OpParam>[
       OpParam.boolean('enabled', description: 'Send cards there.'),
-      OpParam.string(
+      OpParam.remoteUrl(
         'url',
         description: 'AnkiConnect address, e.g. http://192.168.1.5:8765.',
       ),
