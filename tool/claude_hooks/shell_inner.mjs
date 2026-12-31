@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 
 import {
-  baseName, closing, commandWords, exeName, heavyRunIn, isRedirect, redirectLength, segmentSpans, wordSpans,
+  baseName, closing, commandWords, exeName, isRedirect, redirectLength, segmentSpans, wordSpans,
 } from './shell_segments.mjs';
 
 /** The one list (gen_heavy_commands.dart). */
