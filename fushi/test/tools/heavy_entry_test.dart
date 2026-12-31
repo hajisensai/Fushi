@@ -45,6 +45,29 @@ void main() {
     timeout: const Timeout(Duration(minutes: 3)),
   );
 
+  test('a run that says why it is urgent tells the scheduler; without a reason '
+      'it does not run', () async {
+    await fx.startDaemon();
+    final String cwd = '${fx.tmp.path}/plain';
+    final File log = File('${fx.tmp.path}/heavy/sched/daemon.log');
+    Future<ProcessResult> version(List<String> own) =>
+        fx.run(<String>[...own, '--', 'dart', '--version'], cwd);
+    final ProcessResult flag = await version(<String>[
+      '--urgent=every run hangs',
+    ]);
+    expect(flag.exitCode, 0, reason: '${flag.stderr}');
+    expect('${flag.stderr}', contains('heavy: urgent: every run hangs'));
+    expect(log.readAsStringSync(), contains(', urgent: every run hangs'));
+    fx.env['FUSHI_SCHED_URGENT'] = 'said by the shell';
+    expect((await version(const <String>[])).exitCode, 0);
+    expect(log.readAsStringSync(), contains(', urgent: said by the shell'));
+    final int before = log.lengthSync();
+    final ProcessResult none = await version(<String>['--urgent']);
+    expect(none.exitCode, kHeavyUsageExit, reason: '${none.stderr}');
+    expect('${none.stderr}', contains('needs a reason'));
+    expect(log.lengthSync(), before);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
   test(
     'workspace labels never retain arbitrary options, task suffixes or paths',
     () {

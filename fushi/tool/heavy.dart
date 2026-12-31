@@ -46,6 +46,10 @@
 //     --concurrency gets a default of 4; a worktree-exclusive run (a test, a
 //     build) also holds this checkout's worktree lock while it runs.
 //
+// --urgent="<reason>" (or FUSHI_SCHED_URGENT): a repair or a speed-up others
+// wait for goes before every other job, within a share of the machine's time
+// (test_flow/heavy_urgent.dart; a change to these tools says so by itself).
+//
 // `dart run test:test ...`, `dart pub run test ...` and the like become the
 // `dart test ...` they are; a test file run by dart itself (`dart
 // test/a_test.dart`) is booked as a test and run as typed
@@ -144,6 +148,7 @@ import 'test_flow/heavy_replay.dart';
 import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
+import 'test_flow/heavy_urgent.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
@@ -318,6 +323,22 @@ Future<void> _main(List<String> args) async {
     stderr.writeln('heavy: --cap-mb must be a positive integer');
     exit(kHeavyUsageExit);
   }
+  // Why it goes before all others, if it does (test_flow/heavy_urgent.dart).
+  // The checkout is asked last, once it is known that something will queue.
+  final String? Function({required bool automatic}) urgentWhy;
+  try {
+    final String? option = heavyUrgentOption(own);
+    urgentWhy = ({required bool automatic}) => heavyUrgentWhy(
+      option: option,
+      environment: Platform.environment,
+      checkout: checkout,
+      automatic: automatic,
+    );
+    urgentWhy(automatic: false);
+  } on FormatException catch (e) {
+    stderr.writeln('heavy: ${e.message}');
+    exit(kHeavyUsageExit);
+  }
   // What the kind (a test: what it compiles, heavy_budget.dart testBookMb)
   // books by itself, and what runs of that class peaked at on this machine
   // when enough of them are on record (heavy_history.dart
@@ -436,7 +457,16 @@ Future<void> _main(List<String> args) async {
     exit(kHeavyHopelessExit);
   }
 
+  final String? urgent = heavyLeaseSkipReason(Platform.environment) != null
+      ? null
+      : urgentWhy(
+          automatic:
+              classified.kind != HeavyKind.test ||
+              testTargetsOf(asTyped) != null,
+        );
+  if (urgent != null) stderr.writeln('heavy: urgent: $urgent');
   final _Heavy run = _Heavy(
+    urgent: urgent,
     total: total,
     caller: caller,
     own: own,
@@ -489,6 +519,7 @@ Future<void> _main(List<String> args) async {
 /// One heavy.dart run.
 class _Heavy {
   _Heavy({
+    required this.urgent,
     required this.total,
     required this.caller,
     required this.own,
@@ -517,6 +548,8 @@ class _Heavy {
          argv: sdkCommand,
        );
 
+  /// Why it goes before all others (heavyUrgentWhy); null: it does not.
+  final String? urgent;
   final Stopwatch total;
   final HeavyCallerWatch caller;
   final List<String> own;
@@ -1009,6 +1042,7 @@ class _Heavy {
           maxRun: _maxRun,
           outputDir: out.path,
           memScope: remoteTestMemScope,
+          urgent: urgent,
         ),
         platforms: distWorkerPlatforms(
           heavyOffloadConfig(Platform.environment, '$_repoRoot/fushi'),
@@ -1121,6 +1155,7 @@ class _Heavy {
               (typical[classified.kind.name] ?? const Duration(minutes: 1))
                   .inMilliseconds,
           outputDir: out.path,
+          urgent: urgent,
         ),
         runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           // Its own watch: the command is killed here, the history written
@@ -1245,6 +1280,7 @@ class _Heavy {
           maxRun: _maxRun,
           weightMs: est.ms,
           outputDir: out.path,
+          urgent: urgent,
         ),
         source: (String root, void Function(String line) log) =>
             heavyGuestSource(root, t.repo, state, log, workersConfig: config),
@@ -1308,6 +1344,7 @@ class _Heavy {
           worktreeExclusive: need.worktreeExclusive,
           runKey: runKey,
           waitMax: heavyRemainingWait(waitMax, _nativeLockWaited),
+          urgent: urgent,
         ),
         onQueue: (SchedQueued q) {
           final String line =

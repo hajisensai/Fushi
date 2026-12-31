@@ -32,6 +32,7 @@ import '../test_flow/dist_plan.dart' show distBuildOf;
 import '../test_flow/heavy_job.dart' show heavyStateDir;
 import '../test_flow/heavy_offload.dart'
     show DistTestArgs, DistTestArgsParse, parseDistTestArgs;
+import '../test_flow/heavy_urgent.dart' show heavyUrgentReason;
 import '../test_flow/step_processes.dart'
     show doneElsewhere, kCallOffWithin, runsElsewhere;
 import 'sched_client.dart';
@@ -132,6 +133,12 @@ const Set<String> kSessionOwnerFields = <String>{
   'worktreeExclusive',
   'priority',
 };
+
+/// The fields of `submit` that an owner of the same [kSessionProtocol] may not
+/// know. It refuses what it does not know, so its beat says which of these it
+/// takes, and another goes without: the job is right without them. Why it is
+/// urgent is one; where that is not understood it is an ordinary one.
+const Set<String> kSessionOptionalFields = <String>{'urgent'};
 
 class SessionTiming {
   const SessionTiming({
@@ -393,8 +400,9 @@ class SessionJob implements SchedJobHandle {
       });
 
   /// Nobody's answer to a request yet, or one that cannot be asked for: why,
-  /// or null when the owner's machine is there.
-  Future<String?> _ownerAway(CloudBox box) async {
+  /// or null when the owner's machine is there. Adds to [takes] which of
+  /// [kSessionOptionalFields] it knows.
+  Future<String?> _ownerAway(CloudBox box, Set<String> takes) async {
     for (int attempt = 1; ; attempt++) {
       try {
         if ((await box.tips())[kSessionBeatBranch] == null) {
@@ -407,6 +415,9 @@ class SessionJob implements SchedJobHandle {
             ? null
             : jsonDecode(await box.read(oid));
         if (said case {'protocol': kSessionProtocol, 'atMs': final int at}) {
+          if (said['takes'] case final List<Object?> known) {
+            takes.addAll(kSessionOptionalFields.where(known.contains));
+          }
           final Duration age = Duration(
             milliseconds: DateTime.now().millisecondsSinceEpoch - at,
           );
@@ -438,7 +449,8 @@ class SessionJob implements SchedJobHandle {
     List<SchedUnit> units,
     Set<String> allowed,
   ) async {
-    final String? away = await _ownerAway(box);
+    final Set<String> takes = <String>{};
+    final String? away = await _ownerAway(box, takes);
     if (_stop.isCompleted) return const <SchedUnplaceable>[];
     if (away != null) return <SchedUnplaceable>[_all(units, away)];
     final SchedSnapshot source = request.snapshot!;
@@ -459,7 +471,10 @@ class SessionJob implements SchedJobHandle {
           'tree': source.tree,
           'job': <String, Object?>{
             for (final MapEntry<String, Object?> e in job.entries)
-              if (e.key != 't' && !kSessionOwnerFields.contains(e.key))
+              if (e.key != 't' &&
+                  !kSessionOwnerFields.contains(e.key) &&
+                  (!kSessionOptionalFields.contains(e.key) ||
+                      takes.contains(e.key)))
                 e.key: e.value,
           },
         }),
@@ -1007,6 +1022,7 @@ class SessionQueue {
           jsonEncode(<String, Object?>{
             'protocol': kSessionProtocol,
             'atMs': DateTime.now().millisecondsSinceEpoch,
+            'takes': kSessionOptionalFields.toList(),
           }),
         ),
       });
@@ -1304,6 +1320,7 @@ SchedJobRequest sessionRequest(
       .inMilliseconds
       .clamp(1, kSessionJobMost.inMilliseconds);
   final Object? runKey = j['runKey'];
+  final Object? urgent = j['urgent'];
   final SchedJobRequest r = schedRequestOf(
     SchedSubmitWire.fromJson(<String, Object?>{
       ...j,
@@ -1320,6 +1337,7 @@ SchedJobRequest sessionRequest(
       'maxRunMs': bounded('maxRunMs'),
       // Of that session only: it says which checkout of it, and what.
       if (runKey != null) 'runKey': '$desk $runKey',
+      if (urgent != null) 'urgent': _sessionUrgent(urgent),
     }),
   );
   final List<SchedUnit> units = r.units;
@@ -1337,6 +1355,20 @@ SchedJobRequest sessionRequest(
   final String? refused = _refusal(work, units);
   if (refused != null) throw FormatException(refused);
   return r;
+}
+
+/// Why a session says its job is [urgent], as others here read it in --status
+/// and the log: of the length [heavyUrgentReason] leaves, with nothing in it
+/// that a terminal obeys. It gets what an urgent job of this machine gets, a
+/// share that starves nobody (sched_urgent.dart), and no other class.
+String _sessionUrgent(Object urgent) {
+  if (urgent is! String || urgent.length > 1000) {
+    throw const FormatException('no reason to be urgent');
+  }
+  return heavyUrgentReason(
+    urgent.replaceAll(RegExp(r'\p{C}', unicode: true), ' '),
+    'the session\'s job',
+  );
 }
 
 String? _refusal(SchedWork work, List<SchedUnit> units) {

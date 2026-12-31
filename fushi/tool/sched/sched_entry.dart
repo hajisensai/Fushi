@@ -127,21 +127,8 @@ class SchedEntry {
       final Duration? limit = request.waitMax;
       final SchedLeaseRequest r = attempt == 0 || limit == null
           ? request
-          : SchedLeaseRequest(
-              kind: request.kind,
-              label: request.label,
-              cwd: request.cwd,
-              worktreeRoot: request.worktreeRoot,
-              bookMb: request.bookMb,
-              bookMeasured: request.bookMeasured,
-              capMb: request.capMb,
-              light: request.light,
-              worktreeExclusive: request.worktreeExclusive,
-              runKey: request.runKey,
-              waitMax: waited.elapsed >= limit
-                  ? Duration.zero
-                  : limit - waited.elapsed,
-              via: request.via,
+          : request.waiting(
+              waited.elapsed >= limit ? Duration.zero : limit - waited.elapsed,
             );
       try {
         return await _leaseWatched(r, onQueue, callerGone, every);
