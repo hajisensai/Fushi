@@ -165,6 +165,7 @@ ImmersionMiningRequest buildImmersionRequest(
   bool omitAudio = false,
   bool omitCover = false,
   List<MiningMosaicRegion> coverMosaic = const <MiningMosaicRegion>[],
+  AnkiNoteHandle? updateNote,
 }) {
   final bool useCapture = cap.ok;
   // 同步片段只在捕获**真的**给出了音画片段时成立。片段模式是默认值：没录到片段的来源
@@ -208,6 +209,7 @@ ImmersionMiningRequest buildImmersionRequest(
       : '${origin}_shot.jpg';
   return ImmersionMiningRequest(
     fields: p.fields,
+    updateNote: updateNote,
     mediaSource: null,
     // BUG-2127：卡面时间窗原样透传（扩展上报的播放器时间轴）。这里曾硬编码 0，因为
     // 当时 `hasRange` 就是「窗非空」，填真值会连带打开区间抽取——而 Netflix 前台

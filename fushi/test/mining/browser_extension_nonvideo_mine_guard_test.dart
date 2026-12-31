@@ -56,7 +56,7 @@ void main() {
         final String mineEntry = switchCaseBody(
           maskJsComments(src),
           "case 'mineEntry':",
-          nextLabels: <String>["case 'duplicateCheck':"],
+          nextLabels: <String>["case 'updateEntry':"],
         );
 
         // 1. 拼装口先取制卡上下文；mineEntry 经它拼请求，不再无条件入队视频剪辑队列。

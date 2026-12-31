@@ -958,7 +958,8 @@ function fushiQueueKey(q) {
   const site = (q && q.site) || '';
   const vid = (q && (q.youtubeId || q.netflixId)) || '';
   return String(word) + '\0' + String(sent) + '\0' + String(site) + '\0' + String(vid)
-    + '\0' + (q && q.fields && q.fields.miningOverrides || '') + '\0' + (q && q.secondarySubtitle || '');
+    + '\0' + (q && q.fields && q.fields.miningOverrides || '') + '\0' + (q && q.secondarySubtitle || '')
+    + '\0' + (q && q.overwriteNote ? q.overwriteNote.noteId : '');
 }
 // ── 多句合一制卡（与 app 内 MiningSentenceDraft 同一模型：上 N 句 / 下 N 句整体替换）──
 // 状态只有两个标量；句子文本、时间窗并集每次按整轨现算（fushiComposeCueContext，纯函数，
@@ -1454,7 +1455,8 @@ window.fushiIsEntryQueued = function (fields) {
 // 返回 Promise：只有队列真的写进 chrome.storage.local 才兑现 ok:true（count = 落盘后的长度）；
 // 写不进去兑现 { ok:false, reason:'persist-failed' | 'context-invalidated' }。上下文在 await 之前
 // 同步取，保证记下的是点击那一刻的句子与时间。
-window.fushiEnqueue = async function (fields, sentence) {
+// overwriteNote 非空 = 生成时覆写那张已有的卡，而不是新建。
+window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
   const ctx = window.fushiMineContext();
   const w = ctx.window;
   if (!w) return { ok: false, reason: 'no-cue' };
@@ -1499,6 +1501,7 @@ window.fushiEnqueue = async function (fields, sentence) {
     primarySubtitle: ctx.primarySubtitle || '',
     subtitleCues: ctx.subtitleCues || [],
     ...(study ? { study: study } : {}),
+    ...(overwriteNote ? { overwriteNote: overwriteNote } : {}),
   };
   // TODO-1222：已在队列（同词同句同片）→ 不重复入队，返回 duplicate 让弹窗提示「已在队列中」。
   // 判重同样以 storage 现值为准（镜像可能落后）。
@@ -1738,6 +1741,7 @@ async function fushiRunNetflixBatch(introGate) {
                 subtitleCues: q.subtitleCues || [],
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
+                ...(q.overwriteNote ? { overwriteNote: q.overwriteNote } : {}),
                 ...(q.sourceUrl ? { sourceUrl: q.sourceUrl } : {}),
                 privateSource: q.privateSource === true,
                 documentTitle: q.documentTitle || (typeof fushiCardSourceTitle === 'function' ? fushiCardSourceTitle() : '') },
@@ -3429,11 +3433,11 @@ window.fushiLookupClosedFromSidePanel = function () {
   fushiResumePausedForLookup();
   return true;
 };
-window.fushiMineFromSidePanel = function (fields, cueWindow) {
+window.fushiMineFromSidePanel = function (fields, cueWindow, overwriteNote) {
   fushiSetLookupSource(cueWindow && typeof cueWindow === 'object' ? cueWindow : null, null);
   const sentence = fushiPendingCueWindow ? String(fushiPendingCueWindow.text || '') : '';
   return typeof window.fushiEnqueue === 'function'
-    ? window.fushiEnqueue(fields || {}, sentence)
+    ? window.fushiEnqueue(fields || {}, sentence, overwriteNote || null)
     : { ok: false, reason: 'no-queue' };
 };
 window.fushiResetAutoLookupDedupe = function () {

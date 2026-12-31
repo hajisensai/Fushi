@@ -9,6 +9,7 @@ class _HostRemoteLookupService
         ExtensionMiningButtons,
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
+        FushiRemoteExistingCardService,
         FushiRemoteSourceNoteService,
         FushiRemoteHistoryService {
   const _HostRemoteLookupService(this._assembly, [this._view]);
@@ -324,24 +325,109 @@ class _HostRemoteLookupService
     }
   }
 
+  // ── 反馈 NRFGJuBBVY：浏览器扩展对已有卡片的查看 / 覆写 / 撤销，与 app 内已制卡对话框同一组
+  // 仓库方法。
+
   @override
-  Future<RemoteMineResult> mineImmersion(ImmersionMinePayload payload) async {
-    final ProfileSettingsView? view = _view;
-    if (view == null) return _mineImmersion(payload);
-    // 动图「只播一次」由引擎 IO 层经进程级读取器取偏好；按视图制卡时用 zone 值把视图里的
-    // 那一项带下去（[kMiningAnimatedPlayOnceZoneKey]），不改进程级读取器。
-    return runZoned(
-      () => _mineImmersion(payload),
-      zoneValues: <Object, Object>{
-        kMiningAnimatedPlayOnceZoneKey: view.prefs.miningAnimatedPlayOnce,
-      },
+  Future<bool> canManageExistingCards() async {
+    final BaseAnkiRepository repo = _miningRepository;
+    return repo.canVerifyExistingCards && repo.canUndoOverwrite;
+  }
+
+  @override
+  Future<List<RemoteExistingCard>> findExistingCards({
+    required String expression,
+    required String reading,
+    MiningRequestOverrides? overrides,
+  }) async => <RemoteExistingCard>[
+    for (final MinedNoteRef ref in await _miningRepository.findMatchingNotesFor(
+      expression,
+      reading,
+      overrides,
+    ))
+      RemoteExistingCard(ref, canUndoOverwrite: canUndoOverwrite(ref.note)),
+  ];
+
+  @override
+  Future<bool> openExistingCard(AnkiNoteHandle note) async {
+    try {
+      return await _miningRepository.openNoteInAnki(note);
+    } on Exception catch (e, st) {
+      ErrorLogService.instance.log('Anki.openExistingCard.extension', e, st);
+      return false;
+    }
+  }
+
+  @override
+  Future<RemoteMineResult> overwriteExistingCard(
+    AnkiNoteHandle note,
+    ImmersionMinePayload payload,
+  ) async {
+    final BaseAnkiRepository repo = MinedNoteOverwriteUndo.instance.recording(
+      _miningRepository,
+    );
+    if (payload.isImmersion) {
+      return _withViewMiningZone(
+        () => _mineImmersion(payload, repo: repo, updateNote: note),
+      );
+    }
+    // 外字字节先落缓存（同 [mineEntry]）。
+    await writeDictionaryMediaCache(payload.fields['dictionaryMedia'] ?? '');
+    return remoteMineResultFromOutcome(
+      await repo.updateMinedNote(
+        note: note,
+        rawPayloadJson: jsonEncode(payload.fields),
+        context: payload.textContext,
+      ),
     );
   }
 
-  Future<RemoteMineResult> _mineImmersion(ImmersionMinePayload payload) async {
+  @override
+  bool canUndoOverwrite(AnkiNoteHandle note) =>
+      MinedNoteOverwriteUndo.instance.canUndo(note);
+
+  @override
+  Future<RemoteOverwriteUndo> undoOverwrite(AnkiNoteHandle note) async {
+    final MinedNoteUndoReply reply = await MinedNoteOverwriteUndo.instance.undo(
+      repo: _miningRepository,
+      note: note,
+    );
+    return RemoteOverwriteUndo(
+      ok: reply.ok,
+      message: reply.message,
+      canUndo: canUndoOverwrite(note),
+    );
+  }
+
+  @override
+  Future<RemoteMineResult> mineImmersion(ImmersionMinePayload payload) =>
+      _withViewMiningZone(
+        () => _mineImmersion(payload, repo: _miningRepository),
+      );
+
+  /// 动图「只播一次」由引擎 IO 层经进程级读取器取偏好；按视图制卡时用 zone 值把视图里的
+  /// 那一项带下去（[kMiningAnimatedPlayOnceZoneKey]），不改进程级读取器。
+  Future<T> _withViewMiningZone<T>(Future<T> Function() body) {
+    final ProfileSettingsView? view = _view;
+    return view == null
+        ? body()
+        : runZoned(
+            body,
+            zoneValues: <Object, Object>{
+              kMiningAnimatedPlayOnceZoneKey: view.prefs.miningAnimatedPlayOnce,
+            },
+          );
+  }
+
+  Future<RemoteMineResult> _mineImmersion(
+    ImmersionMinePayload payload, {
+    required BaseAnkiRepository repo,
+    AnkiNoteHandle? updateNote,
+  }) async {
     final ImmersionMineAttempt attempt = await mineImmersionPayload(
       payload,
-      repo: _miningRepository,
+      repo: repo,
+      updateNote: updateNote,
       settings: immersionMiningMediaSettingsOf(
         _view?.prefs ?? _assembly._prefs,
       ),
