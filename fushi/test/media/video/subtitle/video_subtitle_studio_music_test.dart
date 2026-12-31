@@ -23,8 +23,8 @@ void main() {
 
   Future<List<String>> pump(
     WidgetTester tester, {
-    Future<void> Function()? syncPlainText,
-    bool Function()? canSyncPlainText,
+    Future<void> Function()? syncLyrics,
+    bool Function()? canSyncLyrics,
     bool fineTune = true,
     bool Function()? canSetCueStart,
     VideoSubtitleStudioTask? task,
@@ -62,8 +62,8 @@ void main() {
                   actions: VideoSubtitleStudioActions(
                     toolset: VideoSubtitleStudioToolset.music,
                     generate: () async => calls.add('generate'),
-                    syncPlainText: syncPlainText,
-                    canSyncPlainText: canSyncPlainText,
+                    syncLyrics: syncLyrics,
+                    canSyncLyrics: canSyncLyrics,
                     setCueStart: fineTune
                         ? (AudioCue c, int ms) async =>
                               calls.add('start ${c.sentenceIndex} $ms')
@@ -84,10 +84,10 @@ void main() {
   }
 
   testWidgets(
-    'music toolset offers the common editor, generation and plain-text sync',
+    'music toolset offers the common editor, generation and lyrics sync',
     (WidgetTester tester) async {
-      final List<String> calls = await pump(tester, syncPlainText: () async {});
-      expect(byKey('video-subtitle-studio-sync-plain'), findsOneWidget);
+      final List<String> calls = await pump(tester, syncLyrics: () async {});
+      expect(byKey('video-subtitle-studio-sync-lyrics'), findsOneWidget);
       await tester.tap(find.text(t.video_subtitle_studio_task_source));
       await tester.pumpAndSettle();
       expect(byKey('video-subtitle-studio-generate'), findsOneWidget);
@@ -148,39 +148,39 @@ void main() {
     },
   );
 
-  testWidgets('plain-text sync runs its action', (WidgetTester tester) async {
+  testWidgets('lyrics sync runs its action', (WidgetTester tester) async {
     int runs = 0;
-    await pump(tester, syncPlainText: () async => runs++);
-    await tester.tap(byKey('video-subtitle-studio-sync-plain'));
+    await pump(tester, syncLyrics: () async => runs++);
+    await tester.tap(byKey('video-subtitle-studio-sync-lyrics'));
     await tester.pumpAndSettle();
     expect(runs, 1);
   });
 
-  testWidgets('without plain lyrics the sync tool is disabled', (
+  testWidgets('without lyrics the sync tool is disabled', (
     WidgetTester tester,
   ) async {
     await pump(tester);
-    await tester.tap(byKey('video-subtitle-studio-sync-plain'));
+    await tester.tap(byKey('video-subtitle-studio-sync-lyrics'));
     await tester.pumpAndSettle();
     // 没崩、也没别的动作：工具置灰。
-    expect(byKey('video-subtitle-studio-sync-plain'), findsOneWidget);
+    expect(byKey('video-subtitle-studio-sync-lyrics'), findsOneWidget);
   });
 
-  testWidgets('plain-text sync follows the current lyrics, not the ones at '
+  testWidgets('lyrics sync follows the current lyrics, not the ones at '
       'open time', (WidgetTester tester) async {
     int runs = 0;
-    bool plain = true;
+    bool syncable = true;
     await pump(
       tester,
-      syncPlainText: () async {
+      syncLyrics: () async {
         runs++;
-        plain = false; // 对完：当前歌词已有时间轴。
+        syncable = false; // 换到没有歌词的一首。
       },
-      canSyncPlainText: () => plain,
+      canSyncLyrics: () => syncable,
     );
-    await tester.tap(byKey('video-subtitle-studio-sync-plain'));
+    await tester.tap(byKey('video-subtitle-studio-sync-lyrics'));
     await tester.pumpAndSettle();
-    await tester.tap(byKey('video-subtitle-studio-sync-plain'));
+    await tester.tap(byKey('video-subtitle-studio-sync-lyrics'));
     await tester.pumpAndSettle();
     expect(runs, 1);
   });
@@ -238,7 +238,7 @@ void main() {
     await tester.tap(byKey('open'));
     await tester.pumpAndSettle();
     expect(byKey('video-subtitle-studio-retime'), findsOneWidget);
-    expect(byKey('video-subtitle-studio-sync-plain'), findsNothing);
+    expect(byKey('video-subtitle-studio-sync-lyrics'), findsNothing);
     expect(byKey('video-subtitle-studio-set-start'), findsNothing);
   });
 }

@@ -17,11 +17,11 @@ test('锁定状态换图标、高亮与提示，且对已渲染的每颗按钮�
     return { classes, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
   };
   const buttons = [button(), button()];
-  const window = { i18nCtx: { advancedMining: '高级制卡', advancedMiningLocked: '高级制卡（已锁定）' } };
+  const window = { advancedMiningEnabled: true, i18nCtx: { advancedMining: '高级制卡', advancedMiningLocked: '高级制卡（已锁定）' } };
   vm.runInContext(source.slice(start, end), vm.createContext({
     window,
     document: { querySelectorAll: () => buttons },
-    advancedMiningAvailable: () => true,
+    fushiHasBridge: (name) => name === 'openAdvancedMining',
     setButtonIcon: (b, name) => { b.icon = name; },
     setInlineButtonTip: (b, tip) => { b.tip = tip; },
   }));

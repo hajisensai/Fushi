@@ -193,8 +193,7 @@ void event_loop_listen() {
           std::shared_ptr<gamepad::GamepadInfo> info =
               gamepad::open_gamepad(key);
           if (!info) {
-            std::cerr << "Unable to open joystick for reading " << key
-                      << std::endl;
+            // open_gamepad said why.
             return;
           }
 

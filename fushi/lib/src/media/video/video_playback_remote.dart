@@ -326,6 +326,11 @@ class VideoRemoteJob extends ChangeNotifier {
 
   final VideoRemoteJobKind kind;
   final String bookUid;
+
+  /// 除 [bookUid] 外这个任务点得出名的视频（整部作品的任务：各集）；有一部上锁，整行就遮。
+  /// 跨作品的批量任务不填，按 [detailWork] 逐部判。
+  Set<String> works = const <String>{};
+
   final DateTime startedAt;
   final DateTime Function() _now;
 
@@ -336,6 +341,7 @@ class VideoRemoteJob extends ChangeNotifier {
   String _phase = 'starting';
   double? _fraction;
   String? _detail;
+  String? _detailWork;
   String? _error;
   String? _errorCode;
   DateTime? _finishedAt;
@@ -350,6 +356,9 @@ class VideoRemoteJob extends ChangeNotifier {
   String get phase => _phase;
   double? get fraction => _fraction;
   String? get detail => _detail;
+
+  /// [detail] 此刻说的那一部的视频键；null = 就是 [bookUid]，或没说哪部。
+  String? get detailWork => _detailWork;
   String? get error => _error;
   String? get errorCode => _errorCode;
   DateTime? get finishedAt => _finishedAt;
@@ -368,11 +377,20 @@ class VideoRemoteJob extends ChangeNotifier {
   /// 是否支持取消（已登记取消执行体）。
   bool get cancellable => _onCancel != null;
 
-  void update({String? phase, double? fraction, String? detail}) {
+  /// [detail] 说的是哪一部（[detailWork]，视频键）；一个任务跑好几部时逐部换。
+  void update({
+    String? phase,
+    double? fraction,
+    String? detail,
+    String? detailWork,
+  }) {
     if (!isRunning) return;
     if (phase != null) _phase = phase;
     _fraction = fraction?.clamp(0.0, 1.0).toDouble();
-    if (detail != null) _detail = detail;
+    if (detail != null) {
+      _detail = detail;
+      _detailWork = detailWork;
+    }
     notifyListeners();
   }
 

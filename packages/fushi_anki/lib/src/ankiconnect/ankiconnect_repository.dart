@@ -20,6 +20,7 @@ import '../main_definition_swap.dart';
 import '../mining_request_overrides.dart';
 import '../card_source_link.dart' show AnkiSourceNote;
 import '../lapis_note_type.dart';
+import '../mined_note_meta.dart';
 import '../lapis_styling.dart';
 import 'anki_desktop_foreground.dart';
 import 'ankiconnect_service.dart';
@@ -1018,6 +1019,13 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     final AnkiConnectService service = await _getService();
     await _requireCollection(service, note);
     return service.notesInfo(note.noteId);
+  }
+
+  @override
+  Future<MinedNoteMeta?> minedNoteMeta(AnkiNoteHandle note) async {
+    final AnkiConnectService service = await _getService();
+    await _requireCollection(service, note);
+    return service.noteMeta(note.noteId);
   }
 
   @override

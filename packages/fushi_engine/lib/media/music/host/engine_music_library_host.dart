@@ -851,7 +851,7 @@ class EngineMusicLibraryHost {
 
   /// 写回「换歌词来源」（design-imusic-q3）：客户端选定的一份写成 host 上的手动指定（`user` 行，
   /// `is_user_edited`）。原文由客户端按本机同一写法备好（TTML；ASS / SSA 原样），时间轴缓存留空，
-  /// host 用到时现解析。曲目不在库回 false。
+  /// host 用到时现解析；换掉的那份留着可换回（[keepReplacedMusicLyrics]）。曲目不在库回 false。
   Future<bool> chooseLyrics(
     String trackUid, {
     required String format,
@@ -861,21 +861,31 @@ class EngineMusicLibraryHost {
     final FushiDatabase db = _db;
     final MusicTrackRow? track = await _publicTrack(db, trackUid);
     if (track == null || track.deletedAt != null) return false;
-    await db
-        .into(db.musicLyrics)
-        .insertOnConflictUpdate(
-          MusicLyricsCompanion(
-            trackUid: Value<String>(trackUid),
-            source: const Value<String>(MusicLyricsSource.user),
-            format: Value<String>(format),
-            raw: Value<Uint8List>(raw),
-            timelineCache: const Value<Uint8List?>(null),
-            timelineVersion: const Value<int>(0),
-            isUserEdited: const Value<bool>(true),
-            offsetMs: Value<int>(offsetMs),
-            updatedAt: Value<int>(_nowMs),
-          ),
-        );
+    final int now = _nowMs;
+    await db.transaction(() async {
+      await keepReplacedMusicLyrics(
+        db,
+        trackUid,
+        format: format,
+        raw: raw,
+        nowMs: now,
+      );
+      await db
+          .into(db.musicLyrics)
+          .insertOnConflictUpdate(
+            MusicLyricsCompanion(
+              trackUid: Value<String>(trackUid),
+              source: const Value<String>(MusicLyricsSource.user),
+              format: Value<String>(format),
+              raw: Value<Uint8List>(raw),
+              timelineCache: const Value<Uint8List?>(null),
+              timelineVersion: const Value<int>(0),
+              isUserEdited: const Value<bool>(true),
+              offsetMs: Value<int>(offsetMs),
+              updatedAt: Value<int>(now),
+            ),
+          );
+    });
     return true;
   }
 

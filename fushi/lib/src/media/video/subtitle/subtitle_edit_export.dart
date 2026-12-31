@@ -11,7 +11,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart'
+    show inheritSpeechSubtitleFileOrigin;
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
+import 'package:fushi_engine/media/video/video_subtitle_source.dart'
+    show subtitleFormatForPath;
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart' show XFile;
 
@@ -162,12 +166,23 @@ Future<bool> openSubtitleExportEditor({
           fullscreenDialog: true,
           builder: (_) => SubtitleExportEditor(
             lines: lines,
-            save: (BuildContext context, String text) => saveSubtitleSrt(
-              context: context,
-              srt: text,
-              fileName: name,
-              initialDirectory: local == null ? null : p.dirname(local),
-            ),
+            save: (BuildContext context, String text) async {
+              // 校对过的识别稿仍算识别来源；视频自己的路径不是字幕，没有来源可继承。
+              await inheritSpeechSubtitleFileOrigin(
+                sourcePath:
+                    local != null && subtitleFormatForPath(local) != null
+                    ? local
+                    : null,
+                derivedText: text,
+              );
+              if (!context.mounted) return false;
+              return saveSubtitleSrt(
+                context: context,
+                srt: text,
+                fileName: name,
+                initialDirectory: local == null ? null : p.dirname(local),
+              );
+            },
           ),
         ),
       ) ??

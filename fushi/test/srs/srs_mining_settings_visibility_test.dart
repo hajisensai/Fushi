@@ -98,6 +98,8 @@ const List<String> _sharedEntries = <String>[
   'card_creation.anki.tag_include_hibiki',
   'card_creation.anki.tag_include_category',
   'card_creation.anki.tag_book_name',
+  'card_creation.anki.tag_speech_subtitle',
+  'card_creation.anki.speech_subtitle_tag',
 ];
 
 const List<String> _srsEntries = <String>[

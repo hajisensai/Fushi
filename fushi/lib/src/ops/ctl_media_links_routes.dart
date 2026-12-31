@@ -409,7 +409,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       final String node = call.params['node'] ?? '';
       final PersonPageData? page = await loadPersonPage(db(), node);
       if (page == null) throw CtlFailure.notFound('没有人物 $node（见 people ls）');
-      return personPageJson(page);
+      return personPageJson(page.visibleTo(await lookup().visibility()));
     }),
     CtlRoute.post('$kPeopleCtlRoot/:node/same', (CtlCall call) async {
       final String node = call.params['node'] ?? '';

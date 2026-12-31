@@ -19,6 +19,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart'
+    show recordSpeechSubtitleFile;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show subtitleFormatForPath;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -108,6 +110,7 @@ final class VideoSubtitleSourceProvider {
   Future<File> downloadDefaultSubtitle(
     EpisodeIdentity identity, {
     required String? fileName,
+    required List<RemoteVideoSidecarSubtitle> sidecars,
     void Function(double progress)? onProgress,
   }) async {
     final RemoteVideoInfo item = itemOf(identity);
@@ -121,6 +124,12 @@ final class VideoSubtitleSourceProvider {
       episodeIndex: _episodeOf(identity),
       onProgress: onProgress,
     );
+    // 默认字幕也列在 [sidecars] 里：主机说它是识别出来的就按内容登记。
+    if (sidecars.any(
+      (RemoteVideoSidecarSubtitle s) => s.isDefault && s.speechRecognized,
+    )) {
+      await recordSpeechSubtitleFile(subtitle.path);
+    }
     return subtitle;
   }
 
@@ -152,6 +161,7 @@ final class VideoSubtitleSourceProvider {
           fileName: sidecar.fileName,
           episodeIndex: _episodeOf(identity),
         );
+    if (sidecar.speechRecognized) await recordSpeechSubtitleFile(subtitle.path);
     session.state.remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
     return subtitle;
   }

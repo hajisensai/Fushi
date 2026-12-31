@@ -78,6 +78,8 @@ void main() {
       )['main.yml']!.jobs.singleWhere((CiJob j) => j.id == 'browser-extension');
       final List<String> hosted = <String>[];
       for (final CiStep step in job.steps) {
+        // Asks whether this very run already did it (test_flow/shared_jobs.dart).
+        if (step.id == 'reuse') continue;
         final String dir = step.workingDirectory ?? '.';
         for (String command in step.commands) {
           if (command == 'npm test') {

@@ -277,6 +277,72 @@ void main() {
     expect(back.timeline.offsetMs, 250);
   });
 
+  group('手动选歌词文件（反馈 wSIjnVmhGJ）与换下来的那份', () {
+    String elsewhere(String name, String content) {
+      final Directory other = Directory(
+        '${dir.path}${Platform.pathSeparator}other',
+      )..createSync();
+      final File f = File('${other.path}${Platform.pathSeparator}$name')
+        ..writeAsStringSync(content);
+      return f.path;
+    }
+
+    Future<List<String>> shown(MusicLyricsService s) async => <String>[
+      for (final LyricLine l in (await s.resolve(track()))!.timeline.lines)
+        l.text,
+    ];
+
+    test('名字对不上、放在别处的 SRT：选用后原文件删掉也还在，且压过同名歌词', () async {
+      writeSide('夜に駆ける.lrc', '[00:01.00]sidecar');
+      final MusicLyricsService s = service();
+      final String srt = elsewhere(
+        'whatever.srt',
+        '1\n00:00:01,000 --> 00:00:02,000\n沈むように\n',
+      );
+      final MusicLyricsCandidate? c = await s.fileCandidate(track(), srt);
+      expect(c!.label, 'whatever.srt');
+      await s.choose('uid-1', c);
+      File(srt).deleteSync();
+      expect(await shown(s), <String>['沈むように']);
+      expect(lrclib.calls, isEmpty);
+    });
+
+    test('解析不出一行歌词的文件不成候选', () async {
+      final MusicLyricsService s = service();
+      expect(await s.fileCandidate(track(), elsewhere('a.srt', '')), isNull);
+      expect(await s.fileCandidate(track(), '${dir.path}/none.srt'), isNull);
+    });
+
+    test('另选来源 / 重置来源后，选过的文件仍列在来源里可换回，但不自动生效', () async {
+      online = false;
+      final MusicLyricsService s = service();
+      Future<MusicLyricsCandidate> file(String text) async => (await s
+          .fileCandidate(track(), elsewhere('$text.lrc', '[00:01.00]$text')))!;
+      await s.choose('uid-1', await file('first'));
+      await s.setOffset('uid-1', MusicLyricsSource.user, 300);
+      await s.choose('uid-1', await file('second'));
+      List<MusicLyricsCandidate> kept = await s.localCandidates(track());
+      expect(kept.single.source, MusicLyricsSource.userPrevious);
+      expect(kept.single.timeline.lines.single.text, 'first');
+
+      // 换回：偏移一起回来，两份互换。
+      await s.choose('uid-1', kept.single);
+      expect(await shown(s), <String>['first']);
+      expect((await s.resolve(track()))!.timeline.offsetMs, 300);
+      kept = await s.localCandidates(track());
+      expect(kept.single.timeline.lines.single.text, 'second');
+
+      await s.clearUserEdit('uid-1');
+      expect(await s.resolve(track()), isNull, reason: '换下来的不自动生效');
+      expect(
+        preferredMusicLyricRow(await db.select(db.musicLyrics).get()),
+        isNull,
+      );
+      kept = await s.localCandidates(track());
+      expect(kept.single.timeline.lines.single.text, 'first');
+    });
+  });
+
   test('chooseFileForTracks：视频行搬来的 SRT（ASR 转写）定为手动指定；已有手动指定不覆盖；'
       '解析不出返回 null（BUG-4175）', () async {
     final File srt = File('${dir.path}${Platform.pathSeparator}speech-a.srt')

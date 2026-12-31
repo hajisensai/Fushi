@@ -17,6 +17,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/engine_storage_sandbox.dart';
+
 HostJobTarget hostTarget(
   List<String> kinds, {
   Map<String, Object?> capability = const <String, Object?>{},
@@ -108,6 +110,7 @@ Future<void> exportEpisode(
 }
 
 void main() {
+  useEngineStorageSandbox();
   late Directory tmp;
 
   setUp(() => tmp = Directory.systemTemp.createTempSync('remote_vsub_'));

@@ -34,11 +34,13 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/engine_storage_sandbox.dart';
 import '../../../helpers/fake_ai_text_completer.dart';
 import '../../../helpers/fake_video_subtitle.dart';
 import '../../../helpers/stored_playlist_fixture.dart';
 
 void main() {
+  useEngineStorageSandbox();
   late FushiDatabase db;
   late Directory tmp;
   late Directory jobs;
