@@ -12,13 +12,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart' show srsIsVideoName;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart'
-    show
-        HorizontalDragGestureRecognizer,
-        LongPressGestureRecognizer,
-        OneSequenceGestureRecognizer,
-        PointerHoverEvent,
-        VerticalDragGestureRecognizer;
+import 'package:flutter/gestures.dart' show PointerHoverEvent;
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
@@ -32,6 +26,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         kAnkiTypeAnswerInputId;
 
 import 'package:fushi/src/srs/srs_web_inspector.dart';
+import 'package:fushi/src/webview/webview_content_gestures.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -454,27 +449,6 @@ const String kSrsVisualViewportPinScript = r'''
   document.addEventListener('selectionchange', pin);
 })();
 ''';
-
-/// 卡面 WebView 平台视图自己认领的手势（eo2pH56Ont / Z9APuG_imH）：谁渲染谁吃手势，与查词弹窗
-/// （dictionary_popup_webview.dart）同一做法。
-///
-/// 不声明时 Android 上退化成空集合：平台视图不主动认领，长按被祖先上的 Flutter 识别器赢走、
-/// 拖动要等祖先识别器越过触摸阈值放弃后才补发给 WebView（滚动一顿一跳）。
-/// - 长按、横向拖：页内选区 / 页内手势脚本自己处理。
-/// - 纵向拖只在页面**自己滚动**时认领（[scrollsInPage]：整面卡、宽版式释义栏）；窄版式释义
-///   跟内容等高、由外层 Flutter 滚动时不认领，否则外层滚不动。
-Set<Factory<OneSequenceGestureRecognizer>> srsCardFaceGestureRecognizers({
-  required bool scrollsInPage,
-}) => <Factory<OneSequenceGestureRecognizer>>{
-  Factory<LongPressGestureRecognizer>(() => LongPressGestureRecognizer()),
-  Factory<HorizontalDragGestureRecognizer>(
-    () => HorizontalDragGestureRecognizer(),
-  ),
-  if (scrollsInPage)
-    Factory<VerticalDragGestureRecognizer>(
-      () => VerticalDragGestureRecognizer(),
-    ),
-};
 
 /// 页面 → 宿主的内容高度 / 滚轮转交（见 [SrsCardFace.onContentHeight] / [SrsCardFace.onWheel]）。
 const String kSrsContentHeightHandler = 'onSrsContentHeight';
@@ -3341,10 +3315,10 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     final Widget webView = KeyedSubtree(
       key: ValueKey<(Key, int)>((_deathGuard.rebuildKey, _creationAttempt)),
       child: InAppWebView(
-        // 平台视图自己认领长按 / 拖动（见 [srsCardFaceGestureRecognizers]）；页面跟内容等高、
-        // 由外层 Flutter 滚动（[SrsCardFace.onContentHeight]）时不认领纵向拖。
-        gestureRecognizers: srsCardFaceGestureRecognizers(
-          scrollsInPage: widget.face.onContentHeight == null,
+        // 平台视图自己认领长按 / 拖动（eo2pH56Ont / Z9APuG_imH）；页面跟内容等高、由外层
+        // Flutter 滚动（[SrsCardFace.onContentHeight]）时不认领纵向拖。
+        gestureRecognizers: webViewContentGestureRecognizers(
+          claimsVerticalDrag: widget.face.onContentHeight == null,
         ),
         // 只在平台视图创建时读一次：外壳页（拦截器在这个地址上供给 [_shellHtml]），
         // 内容由 _sync 在 onLoadStop 后下发。
