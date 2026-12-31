@@ -712,7 +712,11 @@ const int kSchedProtocol = 1;
 /// [kSchedGrantTaken] also when its client says nothing
 /// (SchedJobHandle.localBegan). An older client's local tasks all go on, as
 /// they did.
-const int kSchedGeneration = 99;
+///
+/// 100: the released scheduler keeps `health.json`, what it finds wrong with
+/// itself (sched_health.dart), and on a session's machine has it sent. Message
+/// fields unchanged.
+const int kSchedGeneration = 100;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

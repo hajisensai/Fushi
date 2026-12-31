@@ -9,7 +9,8 @@ import 'package:path/path.dart' as path;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/models/dictionary_install.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -696,6 +697,7 @@ class DictionaryImportManager {
         cssFiles: cssFiles,
         fontDirs: fontDirs,
         sourceOverride: sourceOverride,
+        contentDigest: await dictionaryArchiveDigest(file),
       );
       if (!installed) return;
       progressNotifier.value = t.import_complete;
@@ -1024,6 +1026,7 @@ class DictionaryImportManager {
     List<File> cssFiles = const <File>[],
     List<Directory> fontDirs = const <Directory>[],
     Map<String, String>? sourceOverride,
+    String? contentDigest,
   }) async {
     final String name = result.title;
     progressNotifier.value = t.import_name(name: name);
@@ -1083,6 +1086,7 @@ class DictionaryImportManager {
         if (result.kanjiCount > 0) 'hasKanji': 'true',
         if (result.kanjiCount > 0) ...kanjiPartSettingsOf(preservedSettings),
         kDictTypeProbeKey: kDictTypeProbeVersion,
+        kDictContentDigestKey: ?contentDigest,
       },
       hiddenLanguages: placement.hiddenLanguages,
       collapsedLanguages: preservedSettings?.collapsedLanguages ?? const [],

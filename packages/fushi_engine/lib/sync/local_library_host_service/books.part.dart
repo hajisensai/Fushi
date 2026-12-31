@@ -305,7 +305,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 书不存在或 extractDir 为空/不存在时抛 [StateError]。
   @override
   Future<File> exportBook(String title) async {
-    _assertSafeName(title);
+    _assertBookTitle(title);
     final List<EpubBookRow> rows = await _db.getAllEpubBooks();
     final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
     if (row == null) {
@@ -441,7 +441,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     String title, {
     bool dismissFromSources = true,
   }) async {
-    _assertSafeName(title);
+    _assertBookTitle(title);
     EpubBookRow? removed;
     Future<void> remove() => _runDeletion(
       (PeerDeleteOperation? operation) async {

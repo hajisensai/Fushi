@@ -16,7 +16,8 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show ankiStripHtml;
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/fushi_core.dart'
+    show SrsCardCacheRow, createScratchTemp;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';

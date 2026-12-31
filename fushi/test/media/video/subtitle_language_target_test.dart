@@ -610,6 +610,92 @@ void main() {
         isNull,
       );
       expect(pickSubtitleSourceForTarget(embedded, null), isNull);
+
+      // 同语言多条轨：优先完整对白轨，避开 forced / Signs & Songs。
+      final List<SubtitleSource> jpnMulti = <SubtitleSource>[
+        const SubtitleSource.embedded(
+          streamIndex: 0,
+          label: '内封 0: jpn / Signs & Songs / ass',
+          language: 'jpn',
+          codec: 'ass',
+          isForced: true,
+        ),
+        const SubtitleSource.embedded(
+          streamIndex: 1,
+          label: '内封 1: jpn / Full Subtitles / ass',
+          language: 'jpn',
+          codec: 'ass',
+        ),
+      ];
+      expect(
+        pickSubtitleSourceForTarget(
+          jpnMulti,
+          const SubtitleLanguageTarget('ja'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        1,
+      );
+    });
+
+    test('标记与标题任一处含目标语言都算命中：双语轨排在单语轨后面', () {
+      const SubtitleLanguageTarget ja = SubtitleLanguageTarget('ja');
+      for (final String title in <String>[
+        '简日双语',
+        '繁日雙語字幕',
+        '中日',
+        'CHS&JPN',
+        '日语字幕（简体）',
+        '简体日语',
+      ]) {
+        expect(
+          matchSubtitleTarget(ja, languageTag: 'chi', label: title),
+          SubtitleTargetMatch.mentioned,
+          reason: title,
+        );
+      }
+      // 日期、单个简称不是语言写法。
+      for (final String title in <String>['3月2日', '中', '简体中文', '日常']) {
+        expect(
+          matchSubtitleTarget(ja, languageTag: 'chi', label: title),
+          SubtitleTargetMatch.none,
+          reason: title,
+        );
+      }
+      expect(
+        pickSubtitleSourceForTarget(const <SubtitleSource>[
+          SubtitleSource.embedded(
+            streamIndex: 0,
+            label: '内封 0: chi / 简日双语 / ass',
+            language: 'chi',
+            codec: 'ass',
+          ),
+          SubtitleSource.embedded(
+            streamIndex: 1,
+            label: '内封 1: jpn / ass',
+            language: 'jpn',
+            codec: 'ass',
+          ),
+        ], ja)?.streamIndex,
+        1,
+      );
+    });
+
+    test('认不出语言 ≠ 明确是别的语言', () {
+      SubtitleSource track(String? language, String label) =>
+          SubtitleSource.embedded(
+            streamIndex: 0,
+            label: label,
+            language: language,
+            codec: 'ass',
+          );
+      for (final String? tag in <String?>[null, '', 'und', 'mul', 'Unknown']) {
+        expect(isSubtitleLanguageUnknown(track(tag, 'Track')), isTrue);
+      }
+      // 认不出的语言码也是明确声明；标题写了语言同样算表明。
+      expect(isSubtitleLanguageUnknown(track('heb', 'Track')), isFalse);
+      expect(isSubtitleLanguageUnknown(track('eng', 'Track')), isFalse);
+      expect(isSubtitleLanguageUnknown(track(null, 'English')), isFalse);
+      expect(isSubtitleLanguageUnknown(track('und', '简体中文')), isFalse);
     });
 
     test('ffmpeg 日志里的音轨语言成为最后一条证据', () {
@@ -665,6 +751,27 @@ void main() {
           preferences: const <String>[],
         )?.streamIndex,
         3,
+      );
+      // 目标语言 / 音频语言是日语、容器内没有日语轨 → 仍用服务器标的默认轨
+      // （BUG-4383，拍板卡 pr6061 选 b）。
+      final int serverDefault = tracks
+          .firstWhere((RemoteVideoEmbeddedSubtitleTrack t) => t.isDefault)
+          .streamIndex;
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          languageTag: 'ja',
+        )?.streamIndex,
+        serverDefault,
+      );
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        )?.streamIndex,
+        serverDefault,
       );
     });
 

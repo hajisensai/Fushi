@@ -31,7 +31,13 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
     final List<DictionaryMetaRow> rows = await _db.getAllDictionaryMetadata();
     return <RemoteDictionaryInfo>[
       for (final DictionaryMetaRow r in rows)
-        RemoteDictionaryInfo.fromMetadataRow(r),
+        RemoteDictionaryInfo.fromMetadataRow(
+          r,
+          edition: await DictionaryEdition.readInstalled(
+            r,
+            _dictionaryResourceRoot,
+          ),
+        ),
     ];
   }
 
@@ -58,24 +64,18 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
     return out;
   }
 
-  /// 把 [packageFile]（.fushidict）导入 host 实时库（幂等：同名覆盖资源 + upsert 元数据）。
+  /// 把 [packageFile]（.fushidict）导入 host 实时库：同名的换掉，改名更新的换掉它替代的旧版
+  /// （[SyncAssetPackageService.importDictionaryPackage]），host 自己的位置 / 开关留着。
   @override
   Future<void> importDictionary(File packageFile) async {
     await _runExclusive(() async {
-      // 同名覆盖会往既有词典目录里写记录文件与索引（blobs.bin / key.index 等），
-      // 而这些文件正被引擎
-      // MapViewOfFile 映射着 —— Windows 拒绝以写方式打开，覆盖导入直接失败
-      // （BUG-1756）。收尾的 _refreshDictionaryCache 会把引擎重新加载回来。
-      //
-      // 装回必须走 finally：释放映射之后引擎是空的，而
-      // importDictionaryPackage 会因包损坏 / 磁盘满 / 权限抛出。写在 try 之后就被
-      // 跳过 —— host 引擎永久空转，所有互联对端查词返回空，直到 host 重启。
+      // 换掉旧本时引擎要先放开映射（BUG-1756），由包服务在切换那一步做；装回必须走
+      // finally：包损坏 / 磁盘满抛出时引擎也已经空了，不装回所有互联对端查词都返回空，
+      // 直到 host 重启。
       try {
-        await withDictionaryMappingsReleased(
-          () => _packages.importDictionaryPackage(
-            packageFile: packageFile,
-            dictionaryResourceRoot: _dictionaryResourceRoot,
-          ),
+        await _packages.importDictionaryPackage(
+          packageFile: packageFile,
+          dictionaryResourceRoot: _dictionaryResourceRoot,
         );
       } finally {
         await _refreshDictionaryCache();

@@ -1011,7 +1011,7 @@
   "video_setting_subtitle_position": "세로 위치",
   "video_setting_subtitle_position_secondary": "보조 자막 위치",
   "video_setting_subtitle_preferred_languages": "기본 자막 언어",
-  "video_setting_subtitle_preferred_languages_hint": "When a video has several subtitle tracks, pick the first one matching these entries in order (comma-separated: language codes, names, or words in the track title; join with & to require all, e.g. forced&eng). Empty = first text track.",
+  "video_setting_subtitle_preferred_languages_hint": "자막 트랙이 여러 개면 순서대로 처음 일치하는 것을 고릅니다(쉼표로 구분, &는 모두 일치). 비워 두면 동영상 언어를 따릅니다. 로컬 동영상에 다른 언어 자막만 있으면 자동으로 표시하지 않습니다. 미디어 서버에서 기본으로 표시된 자막은 그대로 표시합니다.",
   "video_setting_subtitle_reference_sync": "다운로드한 자막 자동 정렬",
   "video_setting_subtitle_reference_sync_hint": "다운로드한 자막의 싱크를 비디오에 내장된 자막 트랙에 맞춥니다. 근거가 충분히 강할 때만 적용되며, 그렇지 않으면 파일은 그대로 둡니다.",
   "video_setting_subtitle_reset": "기본값으로 되돌리기",

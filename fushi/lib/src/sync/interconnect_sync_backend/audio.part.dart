@@ -20,9 +20,10 @@ mixin _AudioEndpoints on _InterconnectSession {
     File dest, {
     SyncTransferProgress? onProgress,
   }) async {
+    final String segment = await _titleSegment(key);
     await _ensureResolved();
     await downloadContentFile(
-      fileId: '$_apiBase/api/library/localaudio/${Uri.encodeComponent(key)}',
+      fileId: '$_apiBase/api/library/localaudio/$segment',
       destination: dest,
       onProgress: onProgress,
     );
@@ -34,10 +35,11 @@ mixin _AudioEndpoints on _InterconnectSession {
     File file, {
     SyncTransferProgress? onProgress,
   }) async {
+    final String segment = await _titleSegment(displayName);
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/localaudio/${Uri.encodeComponent(displayName)}',
+      '$_apiBase/api/library/localaudio/$segment',
     );
     final int length = await file.length();
     req.setHeader('Content-Type', 'application/octet-stream');
@@ -57,10 +59,11 @@ mixin _AudioEndpoints on _InterconnectSession {
   /// 通知对端 host 删除内容身份为 [contentId] 的本地音频来源（HBK-AUDIT-022：
   /// 删除只认内容身份，host 不按显示名删）。
   Future<void> deleteRemoteLocalAudio(String contentId) async {
+    final String segment = await _titleSegment(contentId);
     await _ensureResolved();
     final _HostRequest req = _request(
       'DELETE',
-      '$_apiBase/api/library/localaudio/${Uri.encodeComponent(contentId)}',
+      '$_apiBase/api/library/localaudio/$segment',
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'DELETE /api/library/localaudio/$contentId');
@@ -89,7 +92,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _ensureResolved();
     await downloadContentFile(
       fileId:
-          '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}'
+          '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(bookKey)}'
           '${fresh ? '?fresh=1' : ''}',
       destination: dest,
       onProgress: onProgress,
@@ -135,8 +138,8 @@ mixin _AudioEndpoints on _InterconnectSession {
     if (id == null) return false;
     await downloadContentFile(
       fileId:
-          '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}'
-          '/$kAudiobookPartialPackageSegment/${Uri.encodeComponent(id)}',
+          '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(identity)}'
+          '/$kAudiobookPartialPackageSegment/${LibraryItemAddress.plainSegment(id)}',
       destination: dest,
       onProgress: onProgress,
       cancelSignal: cancelSignal,
@@ -154,7 +157,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _ensureResolved();
     final _HostRequest req = _request(
       'POST',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}'
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(identity)}'
           '/$segment',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -186,7 +189,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await downloadContentFile(
       fileId:
           '$_apiBase/api/library/audiobooks/'
-          '${Uri.encodeComponent(identity)}/subtitles',
+          '${LibraryItemAddress.plainSegment(identity)}/subtitles',
       destination: dest,
       onProgress: onProgress,
     );
@@ -209,7 +212,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}',
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(bookKey)}',
     );
     final int length = await file.length();
     req.setHeader('Content-Type', 'application/octet-stream');
@@ -252,7 +255,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _ensureResolved();
     final _HostRequest req = _request(
       'DELETE',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}',
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(bookKey)}',
     );
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'DELETE /api/library/audiobooks/$bookKey');
@@ -267,7 +270,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _resolvedForLive();
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}/position',
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(bookKey)}/position',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) {
@@ -296,7 +299,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _resolvedForLive();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(bookKey)}/position',
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(bookKey)}/position',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(
@@ -322,7 +325,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _ensureResolved();
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}/delay',
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(identity)}/delay',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) {
@@ -347,7 +350,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/audiobooks/${Uri.encodeComponent(identity)}/delay',
+      '$_apiBase/api/library/audiobooks/${LibraryItemAddress.plainSegment(identity)}/delay',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(

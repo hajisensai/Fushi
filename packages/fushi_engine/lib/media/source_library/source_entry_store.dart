@@ -103,6 +103,23 @@ final class SourceEntryStore {
           ))
           .get();
 
+  /// 来源 [sourceId] 里认领了条目 [mediaUid] 的那一行；没有时 null。一个条目在同一来源里
+  /// 有多行认领（换位置后旧行还没回收）时取还见得到的那一行。
+  Future<SourceEntryRow?> primaryOf(int sourceId, String mediaUid) async {
+    final List<SourceEntryRow> rows =
+        await (_db.select(_db.sourceEntries)..where(
+              ($SourceEntriesTable t) =>
+                  t.sourceId.equals(sourceId) &
+                  t.mediaUid.equals(mediaUid) &
+                  t.entryRole.equals(SourceEntryRole.primary.dbValue),
+            ))
+            .get();
+    for (final SourceEntryRow row in rows) {
+      if (row.state != SourceEntryState.missing.dbValue) return row;
+    }
+    return rows.firstOrNull;
+  }
+
   /// 来源 [sourceId] 里 rel 为 [relPath] 的那一行（主键查）；没有时 null。
   Future<SourceEntryRow?> entryAt(int sourceId, String relPath) =>
       (_db.select(_db.sourceEntries)..where(

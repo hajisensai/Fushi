@@ -15,6 +15,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/cloud_dictionaries.dart';
 import 'package:fushi/src/sync/ftp_connection.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
@@ -952,7 +953,11 @@ void main() {
         ];
         final List<String> published = await round();
         expect(remote.files[dictPath]!.every((int b) => b == 0x50), isFalse);
-        expect(published, repaired);
+        // 重传的词典包旁边跟一份它的版次旁注（ZHr8nhs8vF），其余只有那三个包。
+        bool isMarker(String path) =>
+            path.endsWith(kDictionaryEditionMarkerSuffix);
+        expect(published.where(isMarker), hasLength(1));
+        expect(published.where((String path) => !isMarker(path)), repaired);
         if (ftp != null) {
           expect(ftp!.rest, contains(3000 - kSyncAssetTailProbeBytes));
           expect(ftp!.sent, contains((dictPath, kSyncAssetTailProbeBytes)));

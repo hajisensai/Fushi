@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart'
@@ -25,9 +29,14 @@ import 'package:fushi_engine/sync/audiobook_content_revision.dart'
     show audiobookContentState;
 import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
+import 'package:fushi_engine/utils/archive/zip_range_archive.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/storage/directory_move.dart'
+    show moveDirectoryMerging;
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show kDictKanjiPartSettingKeys, kanjiPartSettingsIn;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
@@ -188,9 +197,20 @@ class SyncAssetPackageService {
     return outputFile;
   }
 
-  Future<void> importDictionaryPackage({
+  /// 把同步包 [packageFile] 装进本机词典库，返回被它换掉的那本的真名（全新的一本为 null）。
+  ///
+  /// 换掉哪一本由版次定（[DictionaryEdition]），两种：同名的，和这个包的替代记录点名、且
+  /// 本机那份的 `index.json` 摘要也对得上的旧版（[DictionaryEdition.mayRemove]，改名更新）。
+  /// 名字像、版本号像都不算。换掉的那本的位置、开关、折叠、内容语言、显示名由新的一本继承：
+  /// 包里带的是对端自己的设置。
+  ///
+  /// 先解到暂存目录，再经 [DictionaryInstall.run] 一次切换：旧本在新本完整落地、元数据提交
+  /// 之后才删，失败或中途退出都回到旧本。只有切换那一小步释放引擎映射；换掉了旧本（包括
+  /// 失败回滚）时引擎是空的，由 [reloadEngine] 装回。
+  Future<String?> importDictionaryPackage({
     required File packageFile,
     required Directory dictionaryResourceRoot,
+    Future<void> Function()? reloadEngine,
   }) async {
     final String manifestJson = await _readManifestInIsolate(packageFile.path);
     final Map<String, Object?> manifest = _typedMap(jsonDecode(manifestJson));
@@ -202,48 +222,200 @@ class SyncAssetPackageService {
       _stringValue(dictionary, 'name'),
       'name',
     );
+    DictionaryInstall.checkName(name);
+    final String metadataJson = _stringValue(dictionary, 'metadataJson');
 
-    // 这里**只列 manifest 带的列**，用户设置列（改名 display_name、手动指定的
-    // 内容语言 language_override）刻意留 absent：`upsertDictionaryMeta` 走的是
-    // drift 的 `insertOnConflictUpdate`，companion 里 absent 的列在冲突更新时
-    // **保持原值不变**，于是重新导入一本已有的同名词典不会动本机的这两项。
-    //
-    // 危险的从来不是 absent，而是显式 `Value(null)`——那才是真的写 NULL。本仓
-    // 踩过的丢数据路径长这样：new 一个模型对象漏填字段 → 每列都 Value(...) 的
-    // companion → 静默抹掉用户设置（见 `Dictionary.copyWith` 的注释）。
-    await _db.upsertDictionaryMeta(
-      DictionaryMetadataCompanion.insert(
+    final Directory stage = await DictionaryInstall.createStage(
+      dictionaryResourceRoot,
+    );
+    try {
+      final Directory staged = Directory(p.join(stage.path, 'dictionary'));
+      await staged.create();
+      await _extractResourcesInIsolate(
+        packagePath: packageFile.path,
+        targetDirPath: staged.path,
+        prefix: 'resources',
+      );
+      final DictionaryEdition incoming = DictionaryEdition.fromMetadata(
+        name,
+        metadataJson,
+        indexDigest: await readDictionaryIndexDigest(staged),
+      );
+      final ({DictionaryMetaRow row, DictionaryEdition edition})? replaced =
+          await _dictionaryReplacedBy(incoming, dictionaryResourceRoot);
+      if (replaced != null && await staged.list().isEmpty) {
+        // 空包（对端丢了词典文件还照样打的包）不能换掉一本好的。
+        throw FormatException('Dictionary package carries no files: $name');
+      }
+
+      Future<void> install() => DictionaryInstall.run(
+        root: dictionaryResourceRoot,
         name: name,
-        formatKey: _stringValue(dictionary, 'formatKey'),
-        order: _intValue(dictionary, 'order'),
-        type: Value(_stringValue(dictionary, 'type')),
-        metadataJson: Value(_stringValue(dictionary, 'metadataJson')),
-        hiddenLanguagesJson: Value(
-          _stringValue(dictionary, 'hiddenLanguagesJson'),
-        ),
-        collapsedLanguagesJson: Value(
-          _stringValue(dictionary, 'collapsedLanguagesJson'),
-        ),
-        // BUG-2158 新增列。**不能用 _stringValue**：它缺键就抛 FormatException，
-        // 而本次改动之前生成的同步包里根本没有这个键——那样等于让所有存量同步包
-        // 一导入就炸。缺键 → '[]' = 全部「继承」= 与新增此列前的行为一致。
-        expandedLanguagesJson: Value(
-          dictionary['expandedLanguagesJson'] is String
-              ? dictionary['expandedLanguagesJson']! as String
-              : '[]',
-        ),
-      ),
-    );
+        previous: replaced?.row.name,
+        publish: (Directory destination) =>
+            moveDirectoryMerging(staged, destination),
+        commit: (String stamp, void Function() committed) async {
+          await _db.transaction(() async {
+            if (replaced != null && replaced.row.name != name) {
+              await _db.deleteDictionaryMeta(replaced.row.name);
+            }
+            await _db.upsertDictionaryMeta(
+              _importedDictionaryRow(
+                dictionary,
+                name: name,
+                metadataJson: _installedMetadata(
+                  metadataJson,
+                  stamp: stamp,
+                  lineage: incoming.replacing(<DictionaryEdition>[
+                    ?replaced?.edition,
+                  ]).supersedesMetadata,
+                  settingsFrom: replaced?.row.metadataJson,
+                ),
+                settings: replaced?.row,
+              ),
+            );
+          });
+          committed();
+        },
+        flushCommits: _db.flushCommitsToDisk,
+      );
 
-    final Directory targetDir = Directory(
-      p.join(dictionaryResourceRoot.path, name),
-    );
-    await _extractResourcesInIsolate(
-      packagePath: packageFile.path,
-      targetDirPath: targetDir.path,
-      prefix: 'resources',
+      if (replaced == null) {
+        // 全新的一本：没有被映射的旧文件，引擎不必停。
+        await install();
+        return null;
+      }
+      try {
+        await withDictionaryMappingsReleased<void>(install);
+      } finally {
+        await reloadEngine?.call();
+      }
+      return replaced.row.name;
+    } finally {
+      try {
+        if (await stage.exists()) await stage.delete(recursive: true);
+      } on FileSystemException catch (error, stack) {
+        engineLog.log('SyncAssetPackage.dictionaryStage', error, stack);
+      }
+    }
+  }
+
+  /// 词典同步包 [archive] 自己声明的版次（清单里的元数据 + 包内 `index.json` 的摘要）；不是
+  /// 词典包为 null。只读目录与这两个小条目，云端的包不用整份下载。
+  static Future<DictionaryEdition?> readDictionaryPackageEdition(
+    ZipRangeArchive archive,
+  ) async {
+    final Uint8List? manifestBytes = await archive.readEntry('manifest.json');
+    if (manifestBytes == null) return null;
+    final Object? manifest = jsonDecode(utf8.decode(manifestBytes));
+    if (manifest is! Map || manifest['kind'] != 'dictionary') return null;
+    final Map<String, Object?> dictionary = _typedMap(manifest['dictionary']);
+    final Uint8List? index = await archive.readEntry('resources/index.json');
+    return DictionaryEdition.fromMetadata(
+      _stringValue(dictionary, 'name'),
+      _stringValue(dictionary, 'metadataJson'),
+      indexDigest: index == null
+          ? null
+          : dictionaryIndexDigest(utf8.decode(index, allowMalformed: true)),
     );
   }
+
+  /// [incoming] 装进来要换掉本机的哪一本；没有为 null。改名更新只认替代记录里最近的那一份：
+  /// 更早的还在，说明是用户自己留着的。
+  Future<({DictionaryMetaRow row, DictionaryEdition edition})?>
+  _dictionaryReplacedBy(DictionaryEdition incoming, Directory root) async {
+    final Map<String, DictionaryMetaRow> rows = <String, DictionaryMetaRow>{
+      for (final DictionaryMetaRow r in await _db.getAllDictionaryMetadata())
+        r.name: r,
+    };
+    for (final String name in <String>{
+      incoming.name,
+      for (final DictionaryEdition e in incoming.supersedes) e.name,
+    }) {
+      final DictionaryMetaRow? row = rows[name];
+      if (row == null) continue;
+      final DictionaryEdition edition = await DictionaryEdition.readInstalled(
+        row,
+        root,
+      );
+      if (name == incoming.name || incoming.mayRemove(edition)) {
+        return (row: row, edition: edition);
+      }
+    }
+    return null;
+  }
+
+  /// 同步包装进来后的元数据：包里的安装事实 + 本机印记 + 替代记录，混合词典汉字部分的开关 /
+  /// 位置属于用户设置，取被换掉的那本的（[settingsFrom]）。
+  static String _installedMetadata(
+    String packaged, {
+    required String stamp,
+    required String? lineage,
+    required String? settingsFrom,
+  }) {
+    final Map<String, String> settings = <String, String>{};
+    if (settingsFrom != null) {
+      settings.addAll(kanjiPartSettingsIn(_metadataMap(settingsFrom)));
+    }
+    return jsonEncode(<String, String>{
+      for (final MapEntry<String, String> e in _metadataMap(packaged).entries)
+        if (settingsFrom == null || !kDictKanjiPartSettingKeys.contains(e.key))
+          e.key: e.value,
+      ...settings,
+      kDictSupersedesKey: ?lineage,
+      DictionaryInstall.stampKey: stamp,
+    });
+  }
+
+  static Map<String, String> _metadataMap(String json) {
+    try {
+      final Object? decoded = jsonDecode(json);
+      return <String, String>{
+        if (decoded is Map)
+          for (final MapEntry<Object?, Object?> e in decoded.entries)
+            if (e.value is String) '${e.key}': e.value! as String,
+      };
+    } on FormatException {
+      return const <String, String>{};
+    }
+  }
+
+  /// [settings]：继承设置的那一行（被换掉的旧本）；null 时用包里的。
+  static DictionaryMetadataCompanion _importedDictionaryRow(
+    Map<String, Object?> dictionary, {
+    required String name,
+    required String metadataJson,
+    required DictionaryMetaRow? settings,
+  }) => DictionaryMetadataCompanion.insert(
+    name: name,
+    formatKey: _stringValue(dictionary, 'formatKey'),
+    order: settings?.order ?? _intValue(dictionary, 'order'),
+    type: Value(_stringValue(dictionary, 'type')),
+    metadataJson: Value(metadataJson),
+    hiddenLanguagesJson: Value(
+      settings?.hiddenLanguagesJson ??
+          _stringValue(dictionary, 'hiddenLanguagesJson'),
+    ),
+    collapsedLanguagesJson: Value(
+      settings?.collapsedLanguagesJson ??
+          _stringValue(dictionary, 'collapsedLanguagesJson'),
+    ),
+    // BUG-2158 新增列。**不能用 _stringValue**：它缺键就抛 FormatException，
+    // 而那之前生成的同步包里根本没有这个键。缺键 → '[]' = 全部「继承」。
+    expandedLanguagesJson: Value(
+      settings?.expandedLanguagesJson ??
+          (dictionary['expandedLanguagesJson'] is String
+              ? dictionary['expandedLanguagesJson']! as String
+              : '[]'),
+    ),
+    // 包里没有这两项（它们是各设备自己的设置）：有旧本就继承，没有就不写。
+    languageOverride: settings == null
+        ? const Value<String?>.absent()
+        : Value<String?>(settings.languageOverride),
+    displayName: settings == null
+        ? const Value<String?>.absent()
+        : Value<String?>(settings.displayName),
+  );
 
   /// 读 `.fushiaudio` 包 manifest 里的 `contentRevision`（打包时 host 的内容版本，
   /// 见 [exportAudioDatabasePackage]）。旧 host 打的包没有这个键 → null。只读中央

@@ -339,6 +339,13 @@ class SchedRemoteEntry {
   final SchedRemote Function() make;
 }
 
+/// A node that snapshots are pushed to, which says how that went: every push,
+/// also one ahead of its batch, whose failure nobody else hears of.
+abstract interface class SchedPushes {
+  /// Got there, or [stalled]: it was ended for want of progress.
+  set onPushed(void Function({required bool stalled})? heard);
+}
+
 abstract class SchedRemote {
   String get name;
 
