@@ -200,7 +200,7 @@ test('study-tracker：隐身窗口里不追踪，没有样本也没有身份', (
   for (const incognito of [false, true]) {
     const sent = [];
     const video = {
-      tagName: 'VIDEO', paused: false, ended: false, isConnected: true, duration: 600, currentTime: 5, playbackRate: 1,
+      tagName: 'VIDEO', addEventListener() {}, removeEventListener() {}, paused: false, ended: false, isConnected: true, duration: 600, currentTime: 5, playbackRate: 1,
       getBoundingClientRect: () => ({ width: 800, height: 450 }),
     };
     const store = { studyTrackVideoCondition: 'always' };
