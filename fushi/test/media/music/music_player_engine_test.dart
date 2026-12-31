@@ -271,7 +271,7 @@ void main() {
       const MusicAbLoop(Duration(seconds: 5), Duration(seconds: 5)),
     );
     expect(engine.abLoop, isNull, reason: '空区间等于关');
-    expect(backend.log.last, 'ab:null-null');
+    expect(backend.log.where((String l) => l == 'ab:null-null').length, 1);
 
     await engine.setAbLoop(
       const MusicAbLoop(Duration(seconds: 1), Duration(seconds: 2)),

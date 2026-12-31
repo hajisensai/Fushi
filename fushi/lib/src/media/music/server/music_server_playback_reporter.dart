@@ -200,7 +200,7 @@ class MusicServerPlaybackReporter {
     final Duration? duration = leave.duration;
     _finish(
       play,
-      leave.completed && duration != null ? duration : leave.position,
+      leave.heard,
       duration?.inMilliseconds ?? play.item.durationMs,
     );
   }

@@ -416,7 +416,6 @@ class _Request {
   String? outPath;
   String? pcmPath;
   bool cancelRequested = false;
-  bool requeueOnCancel = false;
 }
 
 /// 配给引擎的两个模型文件（没装为 null）与跑它们的运行时。
@@ -570,37 +569,54 @@ class MusicAudioAnalysisService {
   // 分析
   // ---------------------------------------------------------------------------
 
-  /// 要这首的分析：已有完整结果直接 ready；否则排队（[urgent] 插队，正在跑的预取让路）。
-  /// 返回这首的快照 listenable（同一首多次调用返回同一个）。
+  /// 每个使用者（页面 / 播放器等，按对象身份认）此刻还要哪几首（[MusicAudioAnalysisTarget
+  /// .identity]）。引擎与队列是全应用一份，取消只能按「没有任何使用者还要」判，不能按其中
+  /// 一个使用者的名单判（BUG-7030）。
+  final Map<Object, Set<String>> _wants = Map<Object, Set<String>>.identity();
+
+  bool _isWanted(MusicAudioAnalysisTarget target) =>
+      _wants.values.any((Set<String> ids) => ids.contains(target.identity));
+
+  /// [owner] 要这首的分析：已有完整结果直接 ready；否则排队（[urgent] 插队，正在跑的预取让路）。
+  /// 返回这首的快照 listenable（同一首多次调用返回同一个）。不再要时用 [retainOnly]。
   ValueListenable<MusicAudioAnalysisSnapshot> analyze(
     MusicAudioAnalysisTarget target, {
+    required Object owner,
     bool urgent = true,
   }) {
+    (_wants[owner] ??= <String>{}).add(target.identity);
     final ValueNotifier<MusicAudioAnalysisSnapshot> n = _notifierFor(target);
     unawaited(_request(target, n, urgent: urgent));
     return n;
   }
 
   /// 预取（队列里接下来的几首）：不插队。
-  void prefetch(Iterable<MusicAudioAnalysisTarget> targets) {
+  void prefetch(
+    Iterable<MusicAudioAnalysisTarget> targets, {
+    required Object owner,
+  }) {
     for (final MusicAudioAnalysisTarget t in targets) {
-      analyze(t, urgent: false);
+      analyze(t, owner: owner, urgent: false);
     }
   }
 
-  /// 不再需要的排队任务取消（[keep] 之外的；正在跑的那首若不在 [keep] 里也取消）。
-  void cancelExcept(Set<MusicAudioAnalysisTarget> keep) {
-    final Set<String> ids = keep.map((t) => t.identity).toSet();
+  /// [owner] 从此只要 [keep] 里的（空 = 什么都不要了，离开时必须调一次）。没有任何使用者还要的
+  /// 排队任务拿掉、正在跑的取消；别的使用者还要的不受影响。
+  void retainOnly(Object owner, Set<MusicAudioAnalysisTarget> keep) {
+    if (keep.isEmpty) {
+      _wants.remove(owner);
+    } else {
+      _wants[owner] = <String>{
+        for (final MusicAudioAnalysisTarget t in keep) t.identity,
+      };
+    }
     _pending.removeWhere((_Request r) {
-      if (ids.contains(r.target.identity)) return false;
+      if (_isWanted(r.target)) return false;
       _setIdleUnlessDone(r);
       return true;
     });
     final _Request? a = _active;
-    if (a != null && !ids.contains(a.target.identity)) {
-      a.requeueOnCancel = false;
-      _cancelActive(a);
-    }
+    if (a != null && !_isWanted(a.target)) _cancelActive(a);
   }
 
   /// 当前快照（没请求过为 idle）。
@@ -690,6 +706,8 @@ class MusicAudioAnalysisService {
       );
       if (complete) return;
     }
+    // 起引擎 / 读盘期间要它的人都走了：不再排。
+    if (!_isWanted(target)) return;
     // 读盘期间可能已被别的调用排上。
     if (_active?.target == target || _pending.any((r) => r.target == target)) {
       return;
@@ -711,7 +729,6 @@ class MusicAudioAnalysisService {
     if (a == null || a.urgent || _pending.isEmpty || !_pending.first.urgent) {
       return;
     }
-    a.requeueOnCancel = true;
     _cancelActive(a);
   }
 
@@ -978,18 +995,21 @@ class MusicAudioAnalysisService {
   void _finishActive(_Request req, {required bool cancelled}) {
     if (_active == req) _active = null;
     if (cancelled) {
-      if (req.requeueOnCancel) {
+      // 到取消真正落地这一刻还有人要（给加急的让路，或取消途中又有人要了）：排回去再跑。
+      if (_isWanted(req.target)) {
         req
           ..token = null
-          ..cancelRequested = false
-          ..requeueOnCancel = false
-          ..urgent = false;
+          ..cancelRequested = false;
         req.notifier.value = req.notifier.value.copyWith(
           phase: MusicAudioAnalysisPhase.queued,
           clearStage: true,
           progress: 0,
         );
-        _pending.addLast(req);
+        if (req.urgent) {
+          _pending.addFirst(req);
+        } else {
+          _pending.addLast(req);
+        }
       } else {
         _setIdleUnlessDone(req);
       }

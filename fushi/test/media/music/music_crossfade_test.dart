@@ -671,6 +671,81 @@ void main() {
     });
   });
 
+  group('BUG-7029 A-B 循环与衔接（真引擎 + 真编排 + 替身实例）', () {
+    late List<_FakeInstance> made;
+    late MusicPlayerEngine engine;
+
+    setUp(() async {
+      made = <_FakeInstance>[];
+      engine = MusicPlayerEngine(
+        backendFactory: () => MusicCrossfadeBackend(
+          instanceFactory: () {
+            final _FakeInstance i = _FakeInstance(made.length);
+            made.add(i);
+            return i;
+          },
+          platform: MusicOutputPlatform.windows,
+        ),
+        replayGainEnabled: () => false,
+        baseSettings: () => _on,
+      );
+      await engine.playQueue(<MusicPlayItem>[_item('a'), _item('b')]);
+      made.single.controller.add(const MusicBackendPlaying(true));
+    });
+    tearDown(() => engine.dispose());
+
+    test('循环区间跨过淡出起点：不预加载、不切歌；关掉循环后照常衔接', () async {
+      final _FakeInstance a = made.single;
+      a.pts(185);
+      await _settle();
+      expect(a.log.last, 'arm:195950:4000');
+      await engine.setAbLoop(
+        const MusicAbLoop(Duration(seconds: 190), Duration(seconds: 198)),
+      );
+      // 放过淡出起点，绕回 A，再来一遍。
+      for (final double p in <double>[191, 194, 196, 197.9, 190.2, 196]) {
+        a.pts(p);
+        await _settle();
+      }
+      expect(engine.current?.trackUid, 'a', reason: '循环中不切下一首');
+      expect(engine.abLoop, isNotNull);
+      expect(made.length, 1, reason: '循环中不预加载下一首');
+      expect(a.log, contains('disarm'), reason: '循环段里不能淡出');
+
+      a.pts(190.5);
+      await engine.setAbLoop(null);
+      await _settle();
+      a.pts(191.5);
+      await _settle();
+      expect(made.length, 2, reason: '关掉循环后下一首照常预排');
+      a.pts(195.96);
+      await _settle();
+      await _settle();
+      expect(engine.current?.trackUid, 'b');
+    });
+
+    test('淡出已锁定（起点前 1 s 内）才开循环：绕回后撤掉淡出，不会每圈都淡一次', () async {
+      final _FakeInstance a = made.single;
+      a.pts(185);
+      await _settle();
+      a.pts(195.5);
+      await _settle();
+      await engine.setAbLoop(
+        const MusicAbLoop(Duration(seconds: 190), Duration(seconds: 198)),
+      );
+      expect(a.log, isNot(contains('disarm')), reason: '已被解码的不能改');
+      a.pts(195.8);
+      await _settle();
+      expect(a.log, isNot(contains('disarm')));
+      a.pts(190.1);
+      await _settle();
+      expect(a.log.where((String l) => l == 'disarm'), hasLength(1));
+      a.pts(196);
+      await _settle();
+      expect(engine.current?.trackUid, 'a');
+    });
+  });
+
   group('引擎判衔接', () {
     late List<bool> flags;
     late MusicOutputSettings settings;
