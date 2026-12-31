@@ -4,14 +4,27 @@
 # 为什么是独立 workflow：release.yml / release-desktop.yml 自 #1798 起把 push run
 # 按分支分组（cancel-in-progress: false），新 run 连同它里面的任何 job 都会 pending
 # 到旧 run 跑完——放在里面的取消 job 永远等不到该出手的时刻（2026-09-30 实测失效）。
-# 本 workflow 不在那个组里，push 一来就跑。
+# 本 workflow 不在那个组里，push 一来就跑；它自己按分支成组，排队中的旧一次被新一次取代
+# （判据只看现状：哪条 push run 最新、哪条在跑，旧的那次没有别的要做）。
 #
 # 判据（2026-09 全月 542 次触发发布的 develop push + 分片后实测耗时模拟出的最优）：
 # 旧 run 第一个 job 开始得比新 run 创建早不足 8 分钟、且此刻不足 10 分钟就取消；
+# 不饿死：距上一次真正跑完（成功或失败）的 push run 已超过 30 分钟就一条都不取消，所以再密的
+# 连续合入，发布 run 最多被打断 30 分钟，之后占着组的那条必定跑到底。
 # 普通 cancel 停不下 always() job 的，等 90 秒后 force-cancel。原理、数值与推导见
 # tool/cancel_superseded_runs.sh。守卫：fushi/test/build/release_workflow_supersede_guard_test.dart。
 #
-# 本 workflow 不发布任何东西，只调 Actions API 取消 run。
+# 同一个 job 再收「PR 已经关了」的残留（原 merged-pr-cleanup.yml，2026-12-31 并进来，不再各占一台）：
+# 取消不属于任何开着的 PR 的 pull_request run，删掉它们 PR ref 下的缓存。
+# * 主力不是这里：各 PR workflow 自己监听 closed，GitHub 建 run 时就按并发组撤掉旧的，不用等机器
+#   （docs/agent/ci.md「过期 run」）。这里兜它撤不到的：忽略普通 cancel 的 always() job、有冲突时
+#   关掉的 PR（GitHub 不发事件）、fork PR 的缓存。
+# * 按现状扫（不是「这次 push 合了谁」），所以排队的那次被取代也不漏：最新一次扫的是全部。
+# * 为什么挂在 push 上（2026-09-30）：fork PR 的 `pull_request` token 只读，取消 / 删缓存全是 403；
+#   `pull_request_target` GitHub 对公开仓库默认拦。合并就是一次 push，跑 develop 自己的定义、token 可写。
+# fork 可控的分支名只经 API 响应进 bash 做字符串比较，不检出 / 执行 PR 代码。
+#
+# 本 workflow 不发布任何东西，只调 Actions API 取消 run 与删缓存。
 name: Supersede develop releases
 
 on:
@@ -21,6 +34,11 @@ on:
 permissions:
   actions: write
   contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   supersede:
@@ -33,7 +51,9 @@ jobs:
         with:
           # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
           persist-credentials: false
-          sparse-checkout: tool/cancel_superseded_runs.sh
+          sparse-checkout: |
+            tool/cancel_superseded_runs.sh
+            tool/cleanup_pr_ci.sh
           sparse-checkout-cone-mode: false
       - name: Cancel young release runs superseded by this push
         if: ${{ success() }}
@@ -46,4 +66,14 @@ jobs:
           WORKFLOWS: release.yml release-desktop.yml
           SUPERSEDE_WINDOW_MINUTES: '8'
           SUPERSEDE_MAX_ELAPSED_MINUTES: '10'
+          SUPERSEDE_MAX_GAP_MINUTES: '30'
         run: bash tool/cancel_superseded_runs.sh
+      - name: Cancel CI and delete caches of every PR that is no longer open
+        if: ${{ success() && github.ref_name == 'develop' }}
+        env:
+          FUSHI_CI_EFFECT: store
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CLEANUP_ALL_CLOSED: '1'
+          SKIP_WORKFLOW_PATHS: .github/workflows/cache-cleanup.yml
+        run: bash tool/cleanup_pr_ci.sh

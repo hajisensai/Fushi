@@ -22,8 +22,17 @@
 #     at ~10.7 min into the Android build job; desktop publish waits for all legs.
 #   Runs are judged by their JOBS' start (run_started_at is only the creation time
 #   and keeps ticking while jobs wait for runners).
-# If the push did not trigger a release run (path filters), nothing supersedes the
-# running one: it is still the newest release-relevant commit, so it is kept.
+# If the push did not trigger a release run (path filters), the newest active push run
+# is the one to judge by: a run of an earlier push may still wait behind the running
+# one. When there is no such run, the running one is the newest release-relevant commit
+# and is kept.
+#
+# No starvation. A release run takes longer than the time between two merges, so
+# "young runs are cancelled" alone could cancel every one of them for as long as the
+# merges keep coming. Hence: nothing is cancelled once the last push run that finished
+# (success or failure) is more than SUPERSEDE_MAX_GAP_MINUTES (30) old. From then on the
+# run that holds the group keeps it to the end, whatever is pushed, and the one waiting
+# behind it is always the newest push. An unknown last finish counts as too long ago.
 #
 # Queries filter only by status and compare branch / event / sha in bash: with
 # `branch=` the runs API has served stale result sets (09-07 data on 09-30).
@@ -34,6 +43,7 @@
 # Env: GH_TOKEN (actions: write), REPO (owner/name), HEAD_SHA (this push),
 #      BRANCH (develop/main), WORKFLOWS (space-separated workflow file names),
 #      SUPERSEDE_WINDOW_MINUTES (8), SUPERSEDE_MAX_ELAPSED_MINUTES (10),
+#      SUPERSEDE_MAX_GAP_MINUTES (30),
 #      SUPERSEDE_FORCE_AFTER_SECONDS (90), SUPERSEDE_WAIT_FOR_RUN_SECONDS (90).
 #      Testing: SUPERSEDE_DRY_RUN=1, SUPERSEDE_NOW=<iso time>.
 set -euo pipefail
@@ -44,6 +54,7 @@ set -euo pipefail
 : "${WORKFLOWS:?WORKFLOWS is required}"
 window="${SUPERSEDE_WINDOW_MINUTES:-8}"
 max_elapsed="${SUPERSEDE_MAX_ELAPSED_MINUTES:-10}"
+max_gap="${SUPERSEDE_MAX_GAP_MINUTES:-30}"
 force_after="${SUPERSEDE_FORCE_AFTER_SECONDS:-90}"
 wait_for_run="${SUPERSEDE_WAIT_FOR_RUN_SECONDS:-90}"
 statuses="requested pending waiting queued in_progress"
@@ -73,7 +84,22 @@ for wf in $WORKFLOWS; do
     sleep 10
   done
   if [ -z "$new_id" ]; then
-    echo "$wf: this push ($HEAD_SHA) created no active run -> the running one is still the newest; nothing to do."
+    echo "$wf: this push ($HEAD_SHA) created no active run; judging by the newest active push run."
+    while IFS=$'\t' read -r id sha br ev st created; do
+      if [ "$br" = "$BRANCH" ] && [ "$ev" = "push" ] && [ "$id" -gt "${new_id:-0}" ]; then
+        new_id="$id"; new_created="$created"
+      fi
+    done < <(active_runs "$wf")
+    [ -n "$new_id" ] || continue
+  fi
+
+  # The last push run on this branch that ran to its end.
+  finished="$(gh api -X GET "repos/$REPO/actions/workflows/$wf/runs" -f status=completed -f per_page=100 \
+    --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | [.head_branch, .event, .updated_at] | @tsv' \
+    | awk -F'\t' -v b="$BRANCH" '$1 == b && $2 == "push" && $3 > last { last = $3 } END { print last }')"
+  gap_cutoff="$(date -u -d "${SUPERSEDE_NOW:-now} - ${max_gap} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+  if [[ ! "$finished" > "$gap_cutoff" ]]; then
+    echo "$wf: the last push run finished ${finished:-(unknown)}, more than ${max_gap} min ago -> the running one runs to its end."
     continue
   fi
 

@@ -27,7 +27,7 @@ name: PR merge gate
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize, labeled, unlabeled, closed]
     branches: ['main', 'develop']
 
 permissions:
@@ -39,6 +39,9 @@ concurrency:
 
 jobs:
   author-allowlist:
+    # 名单内作者直接跳过，不为一句「允许」占一台机器（contains 对数组逐项比、不分大小写）。
+    # 名单与下面的 ALLOWED_AUTHORS 必须一致（pr_merge_gate_allowlist_guard_test.dart）。
+    if: ${{ github.event.action != 'closed' && !contains(fromJSON('["hajisensai","W1ght"]'), github.event.pull_request.user.login) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

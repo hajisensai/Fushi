@@ -14,7 +14,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
+  chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
   utimesSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -142,6 +142,18 @@ function build(script, dart, to, cwd, say, current) {
   }
 }
 
+/** Puts [temp] at [to], unless what is there is good: another command of this checkout may have put it there this
+ * moment and run it, and a program whose file was replaced cannot start itself again. */
+export function place(temp, to, sum) {
+  try {
+    linkSync(temp, to);
+    return;
+  } catch (e) {
+    if (e.code === 'EEXIST' && intact(to, sum)) return;
+  }
+  renameSync(temp, to);
+}
+
 /** Deletes in [dir] what [mine] matches and nobody used for a week, but [keep]. What runs stays (Windows). */
 function sweep(dir, mine, keep) {
   for (const name of readdirSync(dir)) {
@@ -175,7 +187,7 @@ export function clientOf(name, checkout, dart, env = process.env, say = (l) => p
       try {
         copyFileSync(built, temp);
         chmodSync(temp, 0o555);
-        renameSync(temp, here);
+        place(temp, here, built + '.sha256');
       } finally {
         rmSync(temp, { force: true });
       }

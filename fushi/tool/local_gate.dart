@@ -70,12 +70,12 @@
 //
 // Items (each one status; the hosted main.yml still runs everything as a
 // reference, it no longer blocks the merge):
-//   format             bash tool/dart_format.sh check (dart-format.yml)
+//   format             bash tool/dart_format.sh check (history-guard.yml)
 //   browser-extension  mirror check + node:test suites (main.yml browser-extension)
 //   analyze            full `flutter analyze` of fushi/ (dist_test --analyze;
 //                      with cloud machines first by top-level directory)
-//   tests              when the hosted run of the commit is a full run (the
-//                      same rule as main.yml plan, [hostedFullReason]): the
+//   tests              when the fast selection cannot judge the commit
+//                      ([hostedFullReason], main.yml plan's pattern): the
 //                      full suite's work units, shared with the hosted
 //                      shards (see "Units" below). Otherwise the fast gate's
 //                      test selection (pre_push_check --list
@@ -1241,12 +1241,13 @@ RegExp? _planPattern(String mainWorkflow, String variable) {
   }
 }
 
-/// Why main.yml's plan runs the full suite on this commit, or null when it
-/// runs the fast gate. The same rule, in the same order, as plan's "Decide
-/// fast gate vs full suite" step: not a pull request (`--ref`: the hosted
-/// equivalent is a workflow_dispatch), a base other than develop, a fork PR
-/// (here only: its hosted run may take the fast gate, because it cannot set
-/// `gate`; this run can), the `full-ci` label, an empty or possibly truncated
+/// Why this gate runs the full suite on this commit, or null when the fast
+/// selection is enough. The rule of plan's "Decide fast gate vs full suite"
+/// step (main.yml), with two cases the hosted run leaves to develop because a
+/// merge does not wait for it (2026-12-31), and this one does not: a fork PR,
+/// and a changed file matching [pattern], which the selection cannot judge. In
+/// order: not a pull request (`--ref`: the hosted
+/// equivalent is a workflow_dispatch), a base other than develop, a fork PR, the `full-ci` label, an empty or possibly truncated
 /// change list, or a changed file matching [pattern] (null: the pattern could
 /// not be read -- fail safe, full).
 String? hostedFullReason({

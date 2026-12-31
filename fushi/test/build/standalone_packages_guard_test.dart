@@ -37,7 +37,7 @@ const Map<String, String> _resolvers = <String, String>{
   // 格式化器按「文件属于哪个包」取语言版本：各自求解的包没解析时，它只找得到根
   // package_config，把文件算给根包 fushi_workspace、按根包的语言版本排版，和本机
   // （bootstrap 解析过）排出来的不是同一种风格。
-  '.github/workflows/dart-format.yml':
+  '.github/workflows/history-guard.yml':
       'CI 的 dart format 门（tool/dart_format.sh）',
   'tool/analyze_standalone.sh': 'CI 上各自求解的包的 analyze（main.yml 快门等）',
 };

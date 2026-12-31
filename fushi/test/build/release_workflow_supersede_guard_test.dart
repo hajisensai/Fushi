@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/workflow_yaml.dart';
 
 /// 守卫：develop / main 的新 push 把「正在跑、但还很年轻」的旧发布 run 取消掉。
@@ -49,12 +50,12 @@ void main() {
   test('独立 workflow：push 触发、不进发布的 concurrency 组、参数 8 / 10', () {
     expect(workflow, contains("branches: ['main', 'develop']"));
     expect(workflow, contains('actions: write'));
-    // 进了任何 concurrency 组都可能被 pending 住；发布组更是必然。
-    expect(workflow, isNot(contains('\nconcurrency:')));
+    // 进了发布组必然被 pending 住。自己的组只让排队中的旧一次被新一次取代。
     expect(workflow, isNot(contains('fushi-release-')));
     expect(workflow, contains('WORKFLOWS: release.yml release-desktop.yml'));
     expect(workflow, contains("SUPERSEDE_WINDOW_MINUTES: '8'"));
     expect(workflow, contains("SUPERSEDE_MAX_ELAPSED_MINUTES: '10'"));
+    expect(workflow, contains("SUPERSEDE_MAX_GAP_MINUTES: '30'"));
     expect(workflow, contains(r'HEAD_SHA: ${{ github.sha }}'));
     expect(workflow, contains('run: bash tool/cancel_superseded_runs.sh'));
     expect(workflow, isNot(contains('SUPERSEDE_DRY_RUN')));
@@ -115,4 +116,75 @@ void main() {
       lessThan(script.indexOf(r'/actions/runs/$id/force-cancel')),
     );
   });
+
+  // 用户 2026-12-31：正在跑的别因为新 push 一直被打断而永远跑不完。
+  group('不饿死（假 gh 跑真脚本）', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_supersede_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    /// 现在 12:00。run 1 占着组、11:58 起第一个 job；run 2 是最新 push。返回是否取消了 run 1。
+    bool cancels({required String finished, String newSha = 'new'}) {
+      File('${tmp.path}/log').writeAsStringSync('');
+      File('${tmp.path}/gh').writeAsStringSync('''
+#!/usr/bin/env bash
+case "\$*" in
+  *"-X POST"*) echo "\$*" >> "\$(dirname "\$0")/log" ;;
+  *"status=completed"*) printf '%b' '$finished' ;;
+  *"status=pending"*) printf '2\\tnew\\tdevelop\\tpush\\tpending\\t2026-12-31T11:59:00Z\\n' ;;
+  *"status=in_progress"*) printf '1\\told\\tdevelop\\tpush\\tin_progress\\t2026-12-31T11:50:00Z\\n' ;;
+  *"status="*) ;;
+  *"/jobs?"*) echo 2026-12-31T11:58:00Z ;;
+  *"--jq .status") echo completed ;;
+  *) echo "unexpected: \$*" >&2; exit 9 ;;
+esac
+''');
+      final ProcessResult r = Process.runSync(
+        resolveBash(),
+        <String>[
+          '-c',
+          r'chmod +x "$1/gh"; PATH="$1:$PATH" exec bash "$2"',
+          'supersede',
+          tmp.path,
+          File('../tool/cancel_superseded_runs.sh').absolute.path,
+        ],
+        environment: <String, String>{
+          'REPO': 'o/r',
+          'HEAD_SHA': newSha,
+          'BRANCH': 'develop',
+          'WORKFLOWS': 'release.yml',
+          'SUPERSEDE_NOW': '2026-12-31T12:00:00Z',
+          'SUPERSEDE_WAIT_FOR_RUN_SECONDS': '0',
+          'SUPERSEDE_FORCE_AFTER_SECONDS': '0',
+        },
+      );
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      return File(
+        '${tmp.path}/log',
+      ).readAsStringSync().contains('actions/runs/1/cancel');
+    }
+
+    String done(String at, {String branch = 'develop'}) =>
+        '$branch\\tpush\\t$at\\n';
+
+    test('刚有一轮跑完：年轻的旧 run 让位给最新提交', () {
+      expect(cancels(finished: done('2026-12-31T11:45:00Z')), isTrue);
+    });
+    test('超过 30 分钟没有一轮跑完：谁占着组谁跑到底', () {
+      expect(cancels(finished: done('2026-12-31T11:29:00Z')), isFalse);
+    });
+    test('查不到上一次跑完的（含只有 main 的）：按太久处理，不取消', () {
+      expect(cancels(finished: ''), isFalse);
+      expect(
+        cancels(finished: done('2026-12-31T11:59:00Z', branch: 'main')),
+        isFalse,
+      );
+    });
+    test('最新 push 没触发发布时，按还在等的那条最新 push run 判', () {
+      expect(
+        cancels(finished: done('2026-12-31T11:45:00Z'), newSha: 'docs-only'),
+        isTrue,
+      );
+    });
+  }, testOn: '!windows');
 }
