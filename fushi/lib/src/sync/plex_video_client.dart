@@ -970,7 +970,32 @@ class PlexVideoClient
           : _subtitleFileName(item, external),
       miningVideoHasAudio: true,
       embeddedSubtitleTracks: tracks,
+      defaultAudioLanguage: defaultAudioLanguageForPart(part),
     );
+  }
+
+  /// **纯函数**：提取分片里当前选中 / 首条有语言标签的音轨语言（`streamType == 2`）。
+  @visibleForTesting
+  static String? defaultAudioLanguageForPart(PlexPart part) {
+    String? validLang(PlexStream s) {
+      for (final String? raw in <String?>[s.languageCode, s.language]) {
+        final String lang = (raw ?? '').trim();
+        if (lang.isNotEmpty && lang.toLowerCase() != 'und') return lang;
+      }
+      return null;
+    }
+
+    for (final PlexStream s in part.streams) {
+      if (s.streamType != 2 || !s.selected) continue;
+      final String? lang = validLang(s);
+      if (lang != null) return lang;
+    }
+    for (final PlexStream s in part.streams) {
+      if (s.streamType != 2) continue;
+      final String? lang = validLang(s);
+      if (lang != null) return lang;
+    }
+    return null;
   }
 
   @override

@@ -86,13 +86,74 @@ void main() {
       );
     });
 
-    test('偏好全不命中 → 回到服务器默认标记', () {
+    test('偏好全不命中 → 不跨语言回退服务器默认轨（保持关闭）', () {
       expect(
         pickRemoteStartupSubtitleTrack(
           tracks,
           preferences: const <String>['kor'],
+        ),
+        isNull,
+      );
+    });
+
+    test('音频语言是日语、容器内无日语轨 → 不回退英语默认轨', () {
+      final List<RemoteVideoEmbeddedSubtitleTrack> nonJapanese =
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            _track(2, language: 'eng', title: 'English', isDefault: true),
+            _track(3, language: 'spa', title: 'Spanish'),
+            _track(4, language: 'chi', title: '简体中文'),
+          ];
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          nonJapanese,
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        ),
+        isNull,
+      );
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          tracks,
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
         )?.streamIndex,
         3,
+      );
+    });
+
+    test('后端默认外挂字幕标了异语时降级为仅列表展示，不自动弹出', () {
+      expect(
+        remoteBackendDefaultSubtitleAllowedByLanguage(
+          fileName: 'Episode01.eng.srt',
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        ),
+        isFalse,
+      );
+      expect(
+        remoteBackendDefaultSubtitleAllowedByLanguage(
+          fileName: 'Episode01.jpn.srt',
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        ),
+        isTrue,
+      );
+      expect(
+        remoteBackendDefaultSubtitleAllowedByLanguage(
+          fileName: 'Episode01.srt',
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        ),
+        isTrue,
+      );
+      expect(
+        planRemoteBackendDefaultSubtitle(
+          backendOffersDefault: true,
+          selectionRestored: false,
+          hasPreresolvedCues: false,
+          backendDefaultRejectedByLanguage: true,
+        ),
+        RemoteBackendDefaultSubtitlePlan.listOnly,
       );
     });
 
@@ -193,6 +254,38 @@ void main() {
         source.subtitleStreams.map((JellyfinSubtitleStream s) => s.isDefault),
         <bool>[false, true],
       );
+    });
+
+    test('Jellyfin defaultAudioLanguageForItem 优先 IsDefault 音轨', () {
+      final JellyfinMediaSource mediaSource = JellyfinApi.parseMediaSource(
+        <String, Object?>{
+          'Id': 'src1',
+          'MediaStreams': <Object?>[
+            <String, Object?>{
+              'Type': 'Audio',
+              'Index': 1,
+              'Codec': 'aac',
+              'Language': 'eng',
+              'IsDefault': false,
+            },
+            <String, Object?>{
+              'Type': 'Audio',
+              'Index': 2,
+              'Codec': 'flac',
+              'Language': 'jpn',
+              'IsDefault': true,
+            },
+          ],
+        },
+      );
+      final JellyfinItem item = JellyfinItem(
+        id: 'ep1',
+        name: 'Ep 1',
+        type: 'Episode',
+        mediaSourceId: 'src1',
+        mediaSources: <JellyfinMediaSource>[mediaSource],
+      );
+      expect(JellyfinVideoClient.defaultAudioLanguageForItem(item), 'jpn');
     });
 
     test('isDefault 过 JSON 往返与 copyWith 不丢（互联 wire）', () {

@@ -48,6 +48,8 @@ class EmbeddedSubtitleTrack {
     required this.codec,
     this.language,
     this.title,
+    this.isDefault = false,
+    this.isForced = false,
   });
 
   /// 字幕流相对序号（0,1,2…），用于 `-map 0:s:N`。
@@ -62,6 +64,30 @@ class EmbeddedSubtitleTrack {
   /// 轨标题（ffmpeg 日志 metadata 块里的 `title` / mp4 回退 `handler_name`；
   /// 无则为 null）。例如龙女仆 ass 轨的 `Full Subtitles` / `Signs & Songs`。
   final String? title;
+
+  /// 容器是否标记为 `(default)` 字幕轨。
+  final bool isDefault;
+
+  /// 容器是否标记为 `(forced)` 字幕轨（屏幕字 / 异语台词）。
+  final bool isForced;
+}
+
+/// 一条内嵌音轨的轻量元数据（来自同一次 `ffmpeg -i`）。
+class EmbeddedAudioTrack {
+  const EmbeddedAudioTrack({
+    required this.streamIndex,
+    this.language,
+    this.isDefault = false,
+  });
+
+  /// 音轨相对序号（0,1,2…），对应 libmpv 音轨 id `'1'`, `'2'`, …。
+  final int streamIndex;
+
+  /// 语言（ISO code，如 `jpn` / `eng`）；没标或 `und` 时保留原值或 null。
+  final String? language;
+
+  /// 容器是否标记为 `(default)` 音轨。
+  final bool isDefault;
 }
 
 enum EmbeddedSubtitleTrackProbeStatus {
@@ -79,6 +105,7 @@ class EmbeddedSubtitleTrackProbeResult {
     required this.timeout,
     required this.sizeBytes,
     this.audioLanguages = const <String>[],
+    this.audioTracks = const <EmbeddedAudioTrack>[],
   });
 
   final List<EmbeddedSubtitleTrack> tracks;
@@ -86,6 +113,10 @@ class EmbeddedSubtitleTrackProbeResult {
   /// 同一次 `ffmpeg -i` 里各音轨声明的语言（按出现顺序，去掉没写 / `und`）。挑字幕
   /// 时语言链全空的最后一条证据（[audioSubtitleLanguageTarget]），不另起进程。
   final List<String> audioLanguages;
+
+  /// 同一次 `ffmpeg -i` 里全部音轨（保留相对序号与 `(default)` 标记），用于按实际
+  /// 播放音轨解析音频语言（[resolveEmbeddedAudioLanguageTarget]）。
+  final List<EmbeddedAudioTrack> audioTracks;
   final EmbeddedSubtitleTrackProbeStatus status;
   final Duration timeout;
   final int sizeBytes;
@@ -137,20 +168,53 @@ const Set<String> _handlerNameNoise = <String>{
   'core media video',
 };
 
-/// 匹配 `Stream #0:N(lang): Audio:` 行，取括号里的语言。
-final RegExp _audioStreamPattern = RegExp(
-  r'Stream #\d+:\d+(?:\[0x[0-9a-fA-F]+\])?\(([^)]+)\): Audio:',
+/// 匹配 `Stream #0:N(lang)?: Audio:` 行，括号语言可选（保留完整序号以对齐 mpv id）。
+final RegExp _audioStreamLinePattern = RegExp(
+  r'Stream #\d+:\d+(?:\[0x[0-9a-fA-F]+\])?(?:\(([^)]+)\))?: Audio:',
 );
+
+final RegExp _defaultDispositionPattern = RegExp(
+  r'\(default\)',
+  caseSensitive: false,
+);
+
+final RegExp _forcedDispositionPattern = RegExp(
+  r'\(forced\)',
+  caseSensitive: false,
+);
+
+/// **纯函数**：解析 `ffmpeg -i` stderr 里的全部音轨（保留相对序号、语言与 `(default)`）。
+List<EmbeddedAudioTrack> parseAudioStreamsFromFfmpegLog(String ffmpegStderr) {
+  final List<EmbeddedAudioTrack> tracks = <EmbeddedAudioTrack>[];
+  int relativeIndex = 0;
+  for (final String line in const LineSplitter().convert(ffmpegStderr)) {
+    final RegExpMatch? m = _audioStreamLinePattern.firstMatch(line);
+    if (m == null) continue;
+    final String? rawLang = m.group(1)?.trim();
+    final String? language =
+        (rawLang == null || rawLang.isEmpty || rawLang.toLowerCase() == 'und')
+        ? null
+        : rawLang;
+    tracks.add(
+      EmbeddedAudioTrack(
+        streamIndex: relativeIndex,
+        language: language,
+        isDefault: _defaultDispositionPattern.hasMatch(line),
+      ),
+    );
+    relativeIndex++;
+  }
+  return tracks;
+}
 
 /// **纯函数**：`ffmpeg -i` stderr 里各音轨声明的语言（按出现顺序；没写语言的轨、
 /// `und` 跳过）。
 List<String> parseAudioStreamLanguagesFromFfmpegLog(String ffmpegStderr) =>
     <String>[
-      for (final String line in const LineSplitter().convert(ffmpegStderr))
-        if (_audioStreamPattern.firstMatch(line)?.group(1)?.trim()
-            case final String lang
-            when lang.isNotEmpty && lang.toLowerCase() != 'und')
-          lang,
+      for (final EmbeddedAudioTrack t in parseAudioStreamsFromFfmpegLog(
+        ffmpegStderr,
+      ))
+        if (t.language case final String lang) lang,
     ];
 
 /// 语言链全空时，从音轨语言推挑字幕的目标：第一条认得出语言的音轨。认不出 / 没有
@@ -163,6 +227,46 @@ SubtitleLanguageTarget? audioSubtitleLanguageTarget(
     if (target != null) return target;
   }
   return null;
+}
+
+/// 从探测到的音轨列表解析**当前实际播放音轨**的语言目标：
+/// 1. 有持久化音轨 id（[preferredAudioTrackId]，libmpv 1-based 如 `'2'`）且命中
+///    容器音轨时，严格取那条音轨的语言（若它本身无语言标签则返回 null，不借用别的音轨）；
+/// 2. 否则优先取容器标记 `(default)` 的音轨语言；
+/// 3. 再否则取第一条认得出语言的音轨；
+/// 4. [audioTracks] 为空时回退 [fallbackLanguages]（兼容只填 `audioLanguages` 的调用方）。
+SubtitleLanguageTarget? resolveEmbeddedAudioLanguageTarget({
+  List<EmbeddedAudioTrack> audioTracks = const <EmbeddedAudioTrack>[],
+  List<String> fallbackLanguages = const <String>[],
+  String? preferredAudioTrackId,
+}) {
+  if (audioTracks.isNotEmpty) {
+    final int? preferredOneBased = int.tryParse(
+      (preferredAudioTrackId ?? '').trim(),
+    );
+    if (preferredOneBased != null &&
+        preferredOneBased >= 1 &&
+        preferredOneBased <= audioTracks.length) {
+      return SubtitleLanguageTarget.parse(
+        audioTracks[preferredOneBased - 1].language,
+      );
+    }
+    for (final EmbeddedAudioTrack track in audioTracks) {
+      if (!track.isDefault) continue;
+      final SubtitleLanguageTarget? parsed = SubtitleLanguageTarget.parse(
+        track.language,
+      );
+      if (parsed != null) return parsed;
+    }
+    for (final EmbeddedAudioTrack track in audioTracks) {
+      final SubtitleLanguageTarget? parsed = SubtitleLanguageTarget.parse(
+        track.language,
+      );
+      if (parsed != null) return parsed;
+    }
+    return null;
+  }
+  return audioSubtitleLanguageTarget(fallbackLanguages);
 }
 
 /// **纯函数**：解析 `ffmpeg -i <video>` 的 stderr，提取所有内嵌字幕轨。
@@ -193,6 +297,8 @@ List<EmbeddedSubtitleTrack> parseSubtitleStreamsFromFfmpegLog(
         codec: codec,
         language: language,
         title: title,
+        isDefault: _defaultDispositionPattern.hasMatch(lines[i]),
+        isForced: _forcedDispositionPattern.hasMatch(lines[i]),
       ),
     );
     relativeIndex++;
@@ -431,6 +537,8 @@ class SubtitleSource {
     required this.label,
     this.language,
     this.codec,
+    this.isDefault = false,
+    this.isForced = false,
   }) : isEmbedded = true,
        externalPath = null;
 
@@ -440,7 +548,9 @@ class SubtitleSource {
   }) : isEmbedded = false,
        streamIndex = null,
        language = null,
-       codec = null;
+       codec = null,
+       isDefault = false,
+       isForced = false;
 
   /// 是否内嵌轨（true=内嵌，false=外挂文件）。
   final bool isEmbedded;
@@ -456,6 +566,12 @@ class SubtitleSource {
 
   /// 内嵌轨 codec（如 `ass`）；外挂源为 null。
   final String? codec;
+
+  /// 内嵌轨是否标了容器 `(default)`；外挂源恒 false。
+  final bool isDefault;
+
+  /// 内嵌轨是否标了容器 `(forced)`；外挂源恒 false。
+  final bool isForced;
 
   /// 菜单显示标签。
   final String label;
@@ -502,6 +618,10 @@ enum DefaultEmbeddedSubtitleLoadStatus {
   enumerationFailed,
   noEmbeddedTracks,
   noTextTrack,
+
+  /// 容器里有可转文本的内封轨，但没有一条匹配用户的语言偏好 / 目标语言 / 音轨语言
+  /// （或目标未知且多国语言混杂，按「不跨语言兜底」规则保持无字幕，不抽轨、不报错）。
+  noMatchingTrack,
   emptyCues,
 }
 
@@ -533,6 +653,7 @@ class DefaultEmbeddedSubtitleLoadResult {
       case DefaultEmbeddedSubtitleLoadStatus.missingFile:
       case DefaultEmbeddedSubtitleLoadStatus.noEmbeddedTracks:
       case DefaultEmbeddedSubtitleLoadStatus.noTextTrack:
+      case DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack:
         return false;
     }
   }
@@ -564,6 +685,7 @@ bool isTransientDefaultEmbeddedSubtitleLoad(
     case DefaultEmbeddedSubtitleLoadStatus.loaded:
     case DefaultEmbeddedSubtitleLoadStatus.noEmbeddedTracks:
     case DefaultEmbeddedSubtitleLoadStatus.noTextTrack:
+    case DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack:
     case DefaultEmbeddedSubtitleLoadStatus.missingFile:
       return false;
   }
@@ -593,6 +715,7 @@ loadDefaultTextEmbeddedSubtitleCuesWithReadinessRetry({
   required bool Function() isStillCurrent,
   String langCode = '',
   List<String> preferredLanguages = const <String>[],
+  String? preferredAudioTrackId,
   Future<void>? cancel,
   void Function(SubtitleSource chosen)? onExtractionStarted,
   Future<DefaultEmbeddedSubtitleLoadResult> Function({
@@ -621,6 +744,7 @@ loadDefaultTextEmbeddedSubtitleCuesWithReadinessRetry({
         bookUid: bookUid,
         langCode: langCode,
         preferredLanguages: preferredLanguages,
+        preferredAudioTrackId: preferredAudioTrackId,
         cancel: cancel,
         onExtractionStarted: onExtractionStarted,
       );
@@ -692,9 +816,13 @@ Future<EmbeddedSubtitleTrackProbeResult> probeEmbeddedSubtitleTracks(
     ], timeout);
     final List<EmbeddedSubtitleTrack> tracks =
         parseSubtitleStreamsFromFfmpegLog(result.output);
-    final List<String> audioLanguages = parseAudioStreamLanguagesFromFfmpegLog(
+    final List<EmbeddedAudioTrack> audioTracks = parseAudioStreamsFromFfmpegLog(
       result.output,
     );
+    final List<String> audioLanguages = <String>[
+      for (final EmbeddedAudioTrack t in audioTracks)
+        if (t.language case final String lang) lang,
+    ];
     // 真正失败（超时 SIGKILL → returnCode:null）必须留痕，否则「0 条字幕」与
     // 「真无字幕」无从区分，整类静默失败不可调试。不抛，保持优雅降级契约。
     if (result.returnCode == null) {
@@ -709,6 +837,7 @@ Future<EmbeddedSubtitleTrackProbeResult> probeEmbeddedSubtitleTracks(
         timeout: timeout,
         sizeBytes: sizeBytes,
         audioLanguages: audioLanguages,
+        audioTracks: audioTracks,
       );
     }
     if (result.returnCode != 0 && result.output.trim().isEmpty) {
@@ -730,6 +859,7 @@ Future<EmbeddedSubtitleTrackProbeResult> probeEmbeddedSubtitleTracks(
       timeout: timeout,
       sizeBytes: sizeBytes,
       audioLanguages: audioLanguages,
+      audioTracks: audioTracks,
     );
   } on ProcessException catch (e) {
     // ffmpeg 未安装：优雅降级为无内嵌字幕。
@@ -827,6 +957,8 @@ Future<SubtitleSourceListing> listAllSubtitleSourcesWithDiagnostics(
         language: track.language,
         codec: track.codec,
         label: embeddedSubtitleTrackLabel(track),
+        isDefault: track.isDefault,
+        isForced: track.isForced,
       ),
     );
   }
@@ -1145,15 +1277,73 @@ Future<SubtitleCueLoadResult> loadSubtitleCueResult(
   return loadExternalSubtitleCueResult(source.externalPath!, bookUid);
 }
 
-/// 自动挑一条能转文本的内封轨抽成 cue。挑轨顺序：
-/// 1. [preferredLanguages]（用户的主字幕默认语言，见 [parseSubtitleLanguagePreferences]，
-///    反馈 Fz9HXThdSW）按其顺序第一条命中的文本轨；
-/// 2. 本视频的目标语言 [langCode]（语言标签，`ja` / `zh-Hant` …，见
-///    `subtitle_language_target.dart`）最匹配的文本轨——中文先挑繁 / 简对上的；
-///    [langCode] 为空（语言链全空）时退用同一次探测里的音轨语言
-///    （[audioSubtitleLanguageTarget]）；
-/// 3. 都不命中才回退「第一条文本轨」（旧行为）。
+/// **纯函数**：按「不跨语言兜底」原则自动挑一条要加载的内封文本轨（返回 null =
+/// 不自动加载，保持无字幕）。与外挂 sidecar（`rankSidecarSubtitles`）保持同一哲学：
 ///
+/// 1. [preferredLanguages]（用户的主字幕默认语言，按条目顺序）第一条命中的文本轨；
+/// 2. [target]（本视频目标语言 > 当前播放音轨语言）最匹配的文本轨（同档优先非强制 /
+///    非看板轨）；
+/// 3. 只要 [preferredLanguages] 非空或 [target] 非 null，前两步都没命中就**返回 null**，
+///    绝不回退其他语言的字幕轨（例如日语番只内封了英/法/中字幕时保持关闭）；
+/// 4. 仅当偏好与目标语言都未知（空偏好且 `target == null`）时：
+///    - 若容器标记了 `(default)` 文本轨，选它（优先非强制默认轨）；
+///    - 否则若所有带语言标记的文本轨混着多种语言，不猜、返回 null；
+///    - 否则（无标记或单一语言）取第一条非强制文本轨（或第一条文本轨）。
+SubtitleSource? pickDefaultTextEmbeddedSubtitleSource(
+  Iterable<SubtitleSource> sources, {
+  List<String> preferredLanguages = const <String>[],
+  SubtitleLanguageTarget? target,
+}) {
+  final List<SubtitleSource> textTracks = <SubtitleSource>[
+    for (final SubtitleSource source in sources)
+      if (isTextEmbeddedSubtitleSource(source)) source,
+  ];
+  if (textTracks.isEmpty) return null;
+
+  final SubtitleSource? preferred = pickSubtitleSourceByPreference(
+    textTracks,
+    preferredLanguages,
+  );
+  if (preferred != null) return preferred;
+
+  final SubtitleSource? targeted = pickSubtitleSourceForTarget(
+    textTracks,
+    target,
+  );
+  if (targeted != null) return targeted;
+
+  if (preferredLanguages.isNotEmpty || target != null) {
+    return null;
+  }
+
+  // 语言意图完全未知：优先尊重容器 `(default)` 标记。
+  SubtitleSource? forcedDefault;
+  for (final SubtitleSource track in textTracks) {
+    if (!track.isDefault) continue;
+    if (!isForcedOrSignsSubtitleSource(track)) return track;
+    forcedDefault ??= track;
+  }
+  if (forcedDefault != null) return forcedDefault;
+
+  // 没有默认标记：多国语言混杂时不猜；单一语言或全无标记才取第一条文本轨。
+  final Set<String> taggedLanguages = <String>{
+    for (final SubtitleSource track in textTracks)
+      if (subtitleSourceLanguageCode(track) case final String code) code,
+  };
+  if (taggedLanguages.length > 1) return null;
+  for (final SubtitleSource track in textTracks) {
+    if (!isForcedOrSignsSubtitleSource(track)) return track;
+  }
+  return textTracks.first;
+}
+
+/// 自动挑一条能转文本的内封轨抽成 cue。挑轨规则见
+/// [pickDefaultTextEmbeddedSubtitleSource]：有偏好 / 目标语言 / 当前音轨语言时绝不
+/// 跨语言兜底，未命中返回 [DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack]（不抽轨、
+/// 不报错，保持无字幕）。
+///
+/// [preferredAudioTrackId]：用户/合集记忆的音轨 id（libmpv 1-based 如 `'2'`），用于
+/// 双语容器里解析实际播放音轨的语言。
 /// [onExtractionStarted]：挑中的轨缓存未命中、要整轨抽取时回调挑中的源（语义同
 /// [loadSubtitleCueResult]）。
 Future<DefaultEmbeddedSubtitleLoadResult> loadDefaultTextEmbeddedSubtitleCues({
@@ -1161,6 +1351,7 @@ Future<DefaultEmbeddedSubtitleLoadResult> loadDefaultTextEmbeddedSubtitleCues({
   required String bookUid,
   String langCode = '',
   List<String> preferredLanguages = const <String>[],
+  String? preferredAudioTrackId,
   Future<void>? cancel,
   void Function(SubtitleSource chosen)? onExtractionStarted,
 }) => _asForegroundDiskRead(
@@ -1170,6 +1361,7 @@ Future<DefaultEmbeddedSubtitleLoadResult> loadDefaultTextEmbeddedSubtitleCues({
     bookUid: bookUid,
     langCode: langCode,
     preferredLanguages: preferredLanguages,
+    preferredAudioTrackId: preferredAudioTrackId,
     cancel: cancel,
     onExtractionStarted: onExtractionStarted,
   ),
@@ -1180,6 +1372,7 @@ Future<DefaultEmbeddedSubtitleLoadResult> _loadDefaultTextEmbeddedSubtitleCues({
   required String bookUid,
   required String langCode,
   required List<String> preferredLanguages,
+  required String? preferredAudioTrackId,
   required Future<void>? cancel,
   required void Function(SubtitleSource chosen)? onExtractionStarted,
 }) async {
@@ -1225,22 +1418,30 @@ Future<DefaultEmbeddedSubtitleLoadResult> _loadDefaultTextEmbeddedSubtitleCues({
     );
   }
 
-  final SubtitleSource? chosen =
-      pickSubtitleSourceByPreference(
-        listing.sources,
-        preferredLanguages,
-        accept: isTextEmbeddedSubtitleSource,
-      ) ??
-      pickSubtitleSourceForTarget(
-        listing.sources,
-        SubtitleLanguageTarget.parse(langCode) ??
-            audioSubtitleLanguageTarget(probe.audioLanguages),
-        accept: isTextEmbeddedSubtitleSource,
-      ) ??
-      firstTextEmbeddedSubtitleSource(listing.sources);
-  if (chosen == null) {
+  final bool hasTextTrack = listing.sources.any(isTextEmbeddedSubtitleSource);
+  if (!hasTextTrack) {
     return DefaultEmbeddedSubtitleLoadResult(
       status: DefaultEmbeddedSubtitleLoadStatus.noTextTrack,
+      cues: const <AudioCue>[],
+      embeddedProbe: probe,
+    );
+  }
+
+  final SubtitleLanguageTarget? target =
+      SubtitleLanguageTarget.parse(langCode) ??
+      resolveEmbeddedAudioLanguageTarget(
+        audioTracks: probe.audioTracks,
+        fallbackLanguages: probe.audioLanguages,
+        preferredAudioTrackId: preferredAudioTrackId,
+      );
+  final SubtitleSource? chosen = pickDefaultTextEmbeddedSubtitleSource(
+    listing.sources,
+    preferredLanguages: preferredLanguages,
+    target: target,
+  );
+  if (chosen == null) {
+    return DefaultEmbeddedSubtitleLoadResult(
+      status: DefaultEmbeddedSubtitleLoadStatus.noMatchingTrack,
       cues: const <AudioCue>[],
       embeddedProbe: probe,
     );

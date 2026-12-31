@@ -3449,6 +3449,7 @@ class RemoteVideoStreamUrls {
     this.streamIsOriginalContainer = true,
     this.sourceRequiresDolbyVisionReshape = false,
     this.discTitle,
+    this.defaultAudioLanguage,
   });
 
   final String streamUrl;
@@ -3496,6 +3497,10 @@ class RemoteVideoStreamUrls {
   /// 退回只用 [subtitleUrl] / [subtitleFileName] 这一条的旧行为。
   final List<RemoteVideoSidecarSubtitle> sidecarSubtitles;
 
+  /// 流媒体默认 / 主音轨的语言标签（如 `jpn` / `en`），供起播挑字幕在不跨语言
+  /// 兜底时作音频语言证据；未知或老 host 未发时为 null。
+  final String? defaultAudioLanguage;
+
   @remoteJsonParser
   static RemoteVideoStreamUrls fromJson(Map<String, Object?> json) {
     final String streamUrl = json['url']?.toString() ?? '';
@@ -3526,6 +3531,7 @@ class RemoteVideoStreamUrls {
       sidecarSubtitles: _jsonSidecarSubtitles(json['sidecarSubtitles']),
       streamIsOriginalContainer: streamIsOriginalContainer,
       discTitle: BlurayRemoteTitle.fromJson(json['discTitle']),
+      defaultAudioLanguage: _jsonString(json['defaultAudioLanguage']),
     );
   }
 }
