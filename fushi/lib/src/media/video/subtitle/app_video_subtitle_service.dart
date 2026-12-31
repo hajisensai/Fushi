@@ -1029,8 +1029,11 @@ class AppVideoSubtitleService {
     }
   }
 
-  /// 一个合集的全部视频成员（按合集顺序）。
-  Future<AppVideoSubtitleTarget> resolveCollection(int collectionId) async {
+  /// 一个合集的全部视频成员（按合集顺序），[hides] 认下的（控制通道看不见的）除外。
+  Future<AppVideoSubtitleTarget> resolveCollection(
+    int collectionId, {
+    bool Function(String bookUid)? hides,
+  }) async {
     final MediaCollectionRow? collection = await database
         .getMediaCollectionById(collectionId);
     if (collection == null) {
@@ -1042,6 +1045,7 @@ class AppVideoSubtitleService {
     for (final VideoBookRow row in await database.getCollectionVideoBooks(
       collectionId,
     )) {
+      if (hides?.call(row.bookUid) ?? false) continue;
       await _collectEpisodes(row, episodes, unavailable);
     }
     final SubtitleWorkContext work =

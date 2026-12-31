@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/settings_flow_ops_content_language.dart';
@@ -192,6 +193,42 @@ void main() {
       run(<String, String>{'key': 'game:g', 'language': 'ja'}),
       throwsArgumentError,
     );
+
+    // 上锁 = 不存在：读写都是同一句话，也没写进去；解锁后照常。
+    addTearDown(MediaLockSession.instance.resetForTest);
+    await db.setMediaLocked(TagHostKind.epub, 'Bk', true);
+    await db.setMediaLocked(TagHostKind.video, 'v1', true);
+    await db.setMediaLocked(
+      TagHostKind.collection,
+      collectionTagEntryKey(cid),
+      true,
+    );
+    final List<String> keys = <String>[
+      'book:Bk',
+      'video:v1',
+      'collection:$cid',
+    ];
+    for (final String key in keys) {
+      for (final String? language in <String?>[null, 'en']) {
+        await expectLater(
+          run(<String, String>{'key': key, 'language': ?language}),
+          throwsA(
+            isA<ArgumentError>().having(
+              (ArgumentError e) => '${e.message}',
+              'message',
+              startsWith('没有'),
+            ),
+          ),
+          reason: key,
+        );
+      }
+    }
+    expect((await db.getEpubBook('Bk'))!.language, isNull);
+    MediaLockSession.instance.unlock();
+    for (final String key in keys) {
+      await run(<String, String>{'key': key, 'language': 'en'});
+    }
+    expect((await db.getEpubBook('Bk'))!.language, 'en');
   });
 
   testWidgets('lookup IME language writes through', (

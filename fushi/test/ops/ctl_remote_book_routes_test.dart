@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_remote_book_routes.dart';
 import 'package:fushi/src/ops/op_gates.dart';
@@ -330,6 +331,32 @@ void main() {
     ];
     await expectFails(fails(409, 'remote_book_source_unreachable'));
     expect(tasks.tasks, isEmpty);
+  });
+
+  test('只按书名对上的本机书上锁：清单与下载都当作对端没有这本', () async {
+    addTearDown(MediaLockSession.instance.resetForTest);
+    await insertBook('Secret');
+    client.books = <RemoteBookInfo>[
+      const RemoteBookInfo(
+        title: 'Secret',
+        bookKey: 'other-key',
+        hasContent: true,
+      ),
+    ];
+    await db.setMediaLocked(TagHostKind.epub, 'Secret', true);
+    final Map<String, Object?> listed = await call(RemoteBookOps.list);
+    expect(listed['books'], isEmpty);
+    expect(
+      (listed['sources']! as List<Object?>).single,
+      containsPair('books', 0),
+    );
+    final Map<String, Object?> args = <String, Object?>{'id': 'other-key'};
+    await expectLater(call(RemoteBookOps.download, args), fails(404));
+    MediaLockSession.instance.unlock();
+    await expectLater(
+      call(RemoteBookOps.download, args),
+      fails(409, 'remote_book_already_local'),
+    );
   });
 
   test('已在下载：再起拒绝；没结束不能撤销；取消后没有入库，撤销无事可做', () async {

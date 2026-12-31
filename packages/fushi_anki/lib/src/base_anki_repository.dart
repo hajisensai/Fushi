@@ -1055,21 +1055,4 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
       failure: null,
     );
   }
-
-  /// 组装某次制卡或覆写要写入的最终标签（含 `fushi` / 分类 / 书名 / 合集标签）。
-  @protected
-  List<String> buildNoteTagsForContext(
-    String userTags,
-    AnkiSettings settings,
-    AnkiMiningContext context,
-  ) => buildNoteTags(
-    userTags,
-    source: context.source,
-    includeHibiki: settings.tagIncludeHibiki,
-    includeCategory: settings.tagIncludeCategory,
-    nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
-    titleTag: context.bookTitleTag,
-    collectionTag: context.collectionTag,
-    nsfwCover: context.nsfwCover,
-  );
 }
