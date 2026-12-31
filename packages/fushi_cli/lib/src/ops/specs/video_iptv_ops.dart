@@ -21,7 +21,16 @@ abstract final class VideoIptvOps {
     httpOnly: true,
   );
 
-  /// 与视频页「导入播放列表」对话框同一条，只加不减。
+  /// 不是表态门（`userGate`）：要不要删得读完列表、对过库才知道，由实现先不写库地回拒绝。
+  static const OpParam removeMissing = OpParam.boolean(
+    'removeMissing',
+    description:
+        'Set to true only after the user agreed to delete the channels / '
+        'collections named in the `confirm_required` error of the same call '
+        'without it.',
+  );
+
+  /// 与视频页「导入播放列表」对话框同一条；清单里已没有的旧频道要先表态才删。
   static const OpSpec importList = OpSpec(
     id: 'video.iptv.import',
     method: 'POST',
@@ -30,13 +39,17 @@ abstract final class VideoIptvOps {
         'Import an IPTV / M3U channel list from a local file or an http(s) '
         'URL into the video library: one item per channel (streamed on open, '
         'nothing is downloaded) and one collection per group-title. '
-        'Re-importing the same list only adds what is missing; channels no '
-        'longer listed are kept and counted in `missing`. Channel logos are '
-        'fetched in the background. A single HLS stream is not a channel list '
-        '(`hls_stream`): use url.import. Undo removes only the channels and '
-        'collections this import added and nobody has used since.',
+        'Re-importing the same list also deletes the channels it no longer '
+        'contains, with their tags (channels the user put in another '
+        'collection stay): such a call first fails with `confirm_required`, '
+        'naming them and changing nothing, until `removeMissing` is true. '
+        'Channel logos are fetched in the background. A single HLS stream is '
+        'not a channel list (`hls_stream`): use url.import. Undo puts deleted '
+        'channels back with their tags and collections (within 30 days) and '
+        'removes the channels and collections this import added and nobody '
+        'has used since.',
     risk: OpRisk.write,
     confirm: true,
-    params: <OpParam>[path, url],
+    params: <OpParam>[path, url, removeMissing],
   );
 }

@@ -24056,7 +24056,7 @@
     "video.iptv.import": {
       "describe": {
         "id": "video.iptv.import",
-        "summary": "Import an IPTV / M3U channel list from a local file or an http(s) URL into the video library: one item per channel (streamed on open, nothing is downloaded) and one collection per group-title. Re-importing the same list only adds what is missing; channels no longer listed are kept and counted in `missing`. Channel logos are fetched in the background. A single HLS stream is not a channel list (`hls_stream`): use url.import. Undo removes only the channels and collections this import added and nobody has used since.",
+        "summary": "Import an IPTV / M3U channel list from a local file or an http(s) URL into the video library: one item per channel (streamed on open, nothing is downloaded) and one collection per group-title. Re-importing the same list also deletes the channels it no longer contains, with their tags (channels the user put in another collection stay): such a call first fails with `confirm_required`, naming them and changing nothing, until `removeMissing` is true. Channel logos are fetched in the background. A single HLS stream is not a channel list (`hls_stream`): use url.import. Undo puts deleted channels back with their tags and collections (within 30 days) and removes the channels and collections this import added and nobody has used since.",
         "method": "POST",
         "path": "/api/admin/video/iptv-import",
         "risk": "write",
@@ -24072,6 +24072,11 @@
             "name": "url",
             "type": "string",
             "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          },
+          {
+            "name": "removeMissing",
+            "type": "boolean",
+            "description": "Set to true only after the user agreed to delete the channels / collections named in the `confirm_required` error of the same call without it."
           }
         ]
       },
@@ -24085,6 +24090,10 @@
           "url": {
             "type": "string",
             "description": "http(s) URL of a channel list. Give exactly one of `path` / `url`."
+          },
+          "removeMissing": {
+            "type": "boolean",
+            "description": "Set to true only after the user agreed to delete the channels / collections named in the `confirm_required` error of the same call without it."
           }
         },
         "required": []
