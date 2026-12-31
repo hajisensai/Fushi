@@ -3918,15 +3918,17 @@ void main() {
       test('as before where somebody works on the machine or its use is '
           'spared', () {
         expect(asks(session(came, sparing: true)), 0);
-        expect(asks(session(came, attended: true)), 0);
+        expect(asks(session(came, sparing: true, attended: true)), 0);
       });
 
-      // The owner's own machine: jobs of a minute or two each, all of which
-      // give up after 10 minutes, long before a machine is there.
+      // The owner's own machine, where the use of one is spared: jobs of a
+      // minute or two each, all of which give up after 10 minutes, long before a machine is there.
       test('many small jobs together earn one where a few do not', () {
-        SchedWorld small(int n) => session(<(int, int)>[
-          for (int i = 0; i < n; i++) (5, 20000),
-        ], attended: true);
+        SchedWorld small(int n) => session(
+          <(int, int)>[for (int i = 0; i < n; i++) (5, 20000)],
+          attended: true,
+          sparing: true,
+        );
         expect(asks(small(4)), 0);
         expect(asks(small(60)), greaterThanOrEqualTo(1));
       });
@@ -4166,8 +4168,14 @@ void main() {
           // 200 s are left and one is there in 210.
           expect(at(1, const <int?>[600, 200]), '1 (J1) (J1)');
           expect(
-            at(1, const <int?>[600, 200], jobsMs: const <int>[20000, 281000]),
+            at(0, const <int?>[600, 200], jobsMs: const <int>[20000, 281000]),
             '0 (J1) (J1)',
+          );
+          // The first comes for all that waits, 15 min here and more: J1 goes,
+          // its kind comes again (BUG-7008).
+          expect(
+            at(1, const <int?>[600, 200], jobsMs: const <int>[20000, 281000]),
+            '1 (J1) (J1)',
           );
         },
       );
@@ -4200,10 +4208,12 @@ void main() {
         expect(limited(0, 20, 200000, local: 2.96), (5, 19, 14));
         expect(limited(1, 20, 200000, local: 1), (8, 19, 9));
         expect(limited(1, 8, 200000, local: 1), (3, 7, 2));
-        // Not at any price. 48 min of work here and 21 to start one: it would
-        // keep one job, 12 min here; all three that the others need, 36 min for
-        // 63 of starting.
-        expect(limited(0, 4, 200000, local: 2.96), (0, 3, 3));
+        // 48 min of work here, a little more than twice the 21 to start one: the
+        // first is worth that together, though it keeps a single job (BUG-7008).
+        expect(limited(0, 4, 200000, local: 2.96), (1, 3, 2));
+        // Not at any price.
+        expect(limited(0, 3, 200000, local: 2.96), (0, 2, 2));
+        expect(limited(0, 4, 60000, local: 2.96), (0, 3, 3));
       });
 
       test('more jobs of the same kind never get fewer machines, nor more than '
