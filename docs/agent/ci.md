@@ -215,7 +215,7 @@ Linux 静态 torrent bridge。规则：
 
 1. PR 的全量单测分片：已有。2026-12-31 起 PR 默认不跑全量，所以它现在只对带 `full-ci` 的 PR 起作用。
 2. develop 全量（`release.yml` 的 `tests`）：现在最占机器的一项，也是发包门在等的。调度器盯 develop 最新提交，优先于 PR 的活；先跑绿的分片在 `suite-timings-pick` 定矩阵时就去掉，一台托管机都不占；定完矩阵才跑绿的不算，托管照跑。只追最新提交，换了提交不打断手上那轮（同「不饿死」）。
-   信任根见下面「发包全量的签名分片」。两侧都已接好，公钥还没有，所以现在仍全部在 GitHub 跑。
+   信任根见下面「发包全量的签名分片」。两侧都已接好，公钥 2027-01-01 起在 `tool/release_shard_key.pub`，已启用。
 3. PR 上的其余 Linux 检查，按 job 逐个接，不碰发包门。共用的东西只在被测提交的 workflow 里写一次，托管的 job 与主人电脑都读那一处。
    - 已接 `affected-tests`（6 片）、`package-tests`（3 组）、`browser-extension`（一份），三个 job 用同一份实现：主人这边 `fushi/tool/test_flow/shared_jobs.dart`（登记、摘要、哪些值得领）加 `local_gate.dart --assist-hosted` 里的一个领取循环，托管那边 `tool/ci_shard_reuse.py`。再接一个 job 只加登记和「怎么跑这一份」，不另抄协议。
    - 分成几份、按什么选测试写在 `main.yml` 顶上的 `env`。主人电脑领还在等机器的份，核对日志后写 `<job>/<i>-of-<n>`，描述里带摘要。托管那边查两次：`plan` 定矩阵时去掉已绿的份；等到机器后先查一次，绿了就此结束。`browser-extension` 不等 `plan`，只有后一次。
