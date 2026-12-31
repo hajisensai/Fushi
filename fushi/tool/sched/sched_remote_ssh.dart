@@ -527,7 +527,7 @@ class _Slot {
   );
 }
 
-class SshSchedRemote implements SchedRemote {
+class SshSchedRemote implements SchedRemote, SchedPushes {
   SshSchedRemote(
     this.config, {
     required String slotScript,
@@ -560,6 +560,11 @@ class SshSchedRemote implements SchedRemote {
        ];
 
   final DistWorkerConfig config;
+
+  void Function({required bool stalled})? _onPushed;
+  @override
+  set onPushed(void Function({required bool stalled})? heard) =>
+      _onPushed = heard;
 
   /// Where each batch's ssh log and streams go (sched_batch_logs.dart),
   /// kept when it does not end clean; null: none are written.
@@ -1389,6 +1394,7 @@ class SshSchedRemote implements SchedRemote {
     );
     if (r.exitCode != 0 && (s.work?.stopped ?? false)) throw const _Stopped();
     if (done.stalled || done.overran) {
+      _onPushed?.call(stalled: true);
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.unreachable,
         'git push to ${_label(s)} stalled and was killed '
@@ -1396,6 +1402,7 @@ class SshSchedRemote implements SchedRemote {
       );
     }
     if (r.exitCode == 0) {
+      _onPushed?.call(stalled: false);
       s
         ..have.add(snapshot.commit)
         ..confirmed = _clock();

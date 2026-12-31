@@ -70,7 +70,9 @@ function feedbackPage(after, last) {
     coalesce((SELECT max(created_at) FROM feedback_messages WHERE feedback_id=f.id AND author='dev'
       AND length(trim(body)) > 0), 0) AS reply_at,
     coalesce((SELECT author FROM feedback_messages WHERE feedback_id=f.id AND status=f.status
-      ORDER BY id DESC LIMIT 1), '') AS status_author
+      ORDER BY id DESC LIMIT 1), '') AS status_author,
+    CASE WHEN f.status='closed' AND json_valid(f.meta) THEN
+      coalesce(json_extract(f.meta, '$.schedHealth.over'), 0) ELSE 0 END AS healed
     FROM feedback f WHERE f.rowid > ${after} AND f.rowid <= ${last}
     ORDER BY f.rowid LIMIT 1000`;
 }
@@ -99,7 +101,8 @@ export function scanQueue(query, merged) {
       && ['skip', 'never'].includes(d.verdict));
     if (!active && !pending.length && !newReply) {
       if (confirmed) { counts.merged++; continue; }
-      if ((row.status === 'closed' && row.status_author === 'user')
+      // healed：调度体检自己登记、恢复后自己结的（sched_health.mjs），没有代码要合入；再犯会重开。
+      if ((row.status === 'closed' && row.status_author === 'user') || (row.healed && row.insider)
         || (declined && ['wont_fix', 'closed'].includes(row.status))) {
         counts.dismissed++;
         continue;

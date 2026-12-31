@@ -9,6 +9,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
+
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_batch_logs.dart';
@@ -389,6 +391,21 @@ void main() {
         () => t.pushes.length == n,
         what: '${t.pushes.length} push(es), not $n',
       );
+
+      test('a push that makes no progress is told of as stalled, one that '
+          'gets there as there', () {
+        final List<bool> heard = <bool>[];
+        node.onPushed = ({required bool stalled}) => heard.add(stalled);
+        hang(_a);
+        fakeAsync((FakeAsync a) {
+          unawaited(node.prefetch(_snapA, log: log));
+          a.elapse(const Duration(minutes: 5));
+          expect(heard, <bool>[true]);
+          unawaited(node.prefetch(_snapB, log: log));
+          a.elapse(const Duration(minutes: 1));
+          expect(heard, <bool>[true, false]);
+        });
+      });
 
       test('a kill while the snapshot is being pushed ends the push', () async {
         hang(_a);

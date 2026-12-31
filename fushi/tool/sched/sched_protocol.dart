@@ -695,7 +695,11 @@ const int kSchedProtocol = 1;
 /// it does not wait for a thread and nothing waits for it to end
 /// (heavy_budget.dart heavyCompileUnsaid). Older daemons on the machine start
 /// native work as they did: what it books is seen, its threads are not.
-const int kSchedGeneration = 96;
+///
+/// 97: the released scheduler keeps `health.json`, what it finds wrong with
+/// itself (sched_health.dart), and on a session's machine has it sent. Nothing
+/// on the wire changed.
+const int kSchedGeneration = 97;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
