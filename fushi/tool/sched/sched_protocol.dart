@@ -684,9 +684,12 @@ const int kSchedProtocol = 1;
 /// any other to the daemon. The probes `cc` and `nm`. Message fields
 /// unchanged.
 ///
-/// 95: a node that takes only this checkout's own work is no guest's, a guest
-/// snapshot never carries credential files, and a Claude account's copy is
-/// taken back only when nobody wrote it since. Message fields unchanged.
+/// 95: a guest command's own machine is not held to what its reproduction
+/// elsewhere needs (sched_policy.dart _unitNeedsBar). A copy of the native
+/// libraries to another mailbox never puts back older ones
+/// (CloudBox.copyFrom), and an outage of the cloud keeps one reason for as
+/// long as it lasts (SchedCloudMissed). More names of credential files stay
+/// out of a guest's snapshot. Message fields unchanged.
 const int kSchedGeneration = 95;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
