@@ -215,6 +215,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(TtsStudioOps.setVoice, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.setLine, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.setLines, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.cueLines, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.setCueLines, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.illustrations, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.setAvatar, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.removeAvatar, _ttsStudioTracking),

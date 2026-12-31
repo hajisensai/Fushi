@@ -123,7 +123,7 @@ abstract final class ServerOps {
     pattern: '/api/admin/anki',
     paths: CtlPathStyle.span,
     summary:
-        'Anki landing status: account, sync state, pending / failed mined cards, deck and note type settings.',
+        'Anki landing status: whether cards go to the bundled sync collection or to Anki on the user computer, account, sync state, pending / failed mined cards, deck and note type settings.',
   );
 
   static const OpSpec srsStatus = OpSpec(
@@ -797,6 +797,30 @@ abstract final class AdminEndpoints {
     pattern: '/api/admin/anki/settings',
     paths: CtlPathStyle.span,
     summary: 'Set the landing deck and note type.',
+    exposeToAgent: false,
+  );
+
+  /// 用户电脑上的 Anki（AnkiConnect）。带密钥，不给 AI 助手；填的地址之后会被请求，
+  /// 所以是 remoteUrl + confirm（用户在 WebUI / 命令行亲手填地址就是确认）。
+  static const OpSpec ankiExternalPut = OpSpec(
+    id: 'server.admin.anki.external.set',
+    method: 'PUT',
+    pattern: '/api/admin/anki/external',
+    paths: CtlPathStyle.span,
+    summary:
+        'Send cards to Anki running on the user computer through AnkiConnect: address, key, on / off.',
+    confirm: true,
+    params: <OpParam>[
+      OpParam.boolean('enabled', description: 'Send cards there.'),
+      OpParam.remoteUrl(
+        'url',
+        description: 'AnkiConnect address, e.g. http://192.168.1.5:8765.',
+      ),
+      OpParam.string(
+        'apiKey',
+        description: 'AnkiConnect key; empty = clear, absent = keep.',
+      ),
+    ],
     exposeToAgent: false,
   );
   static const OpSpec ankiRun = OpSpec(

@@ -504,6 +504,8 @@
     "PUT /api/admin/tts/studio/books/:key/cast/voices/:name",
     "PUT /api/admin/tts/studio/books/:key/cast/lines/:line",
     "PUT /api/admin/tts/studio/books/:key/cast/lines",
+    "GET /api/admin/tts/studio/books/:key/cast/cues",
+    "PUT /api/admin/tts/studio/books/:key/cast/cues",
     "GET /api/admin/tts/studio/books/:key/cast/illustrations",
     "POST /api/admin/tts/studio/books/:key/cast/avatars/:name",
     "DELETE /api/admin/tts/studio/books/:key/cast/avatars/:name",
@@ -22644,6 +22646,140 @@
         "required": [
           "key",
           "name"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.cues": {
+      "describe": {
+        "id": "tts.studio.cast.cues",
+        "summary": "Subtitle lines of the audiobook that match no text of the book (announcements, added words, dialogue the matching missed), in playing order: cue id, rev (needed by tts.studio.cast.cues.set), time in the audio file, chapter, text, aligned, speaker (null = not set: playback guesses narration or dialogue from quotation marks) and emotion. Words the user masked appear as [[SETTING_...]] markers: keep them as they are.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/cues",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "section",
+            "type": "integer",
+            "description": "Only lines played in this chapter (section number from tts.studio.book)."
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Also list the subtitle lines that match the book text, for context (their speaker comes from tts.studio.cast.lines)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "section": {
+            "type": "integer",
+            "description": "Only lines played in this chapter (section number from tts.studio.book)."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Also list the subtitle lines that match the book text, for context (their speaker comes from tts.studio.cast.lines)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.cues.set": {
+      "describe": {
+        "id": "tts.studio.cast.cues.set",
+        "summary": "Set who speaks subtitle lines that match no text of the book, after reading them with tts.studio.cast.cues. Only changes who is shown while the audiobook plays (name, bubble, portrait); renders do not use it. An unknown cue or speaker refuses the whole batch; lines changed since they were read, and lines that match the book by now (aligned: use tts.studio.cast.lines.set), are returned in rejected and the rest is written.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/cues",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "cues",
+            "type": "objectList",
+            "description": "Subtitle lines to set: [{\"cue\": \"<id>\", \"rev\": \"<rev>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. cue and rev come from tts.studio.cast.cues. speaker is a character name or alias, narrator (announcements) or unknown; null clears it. emotion is optional: omit it to keep the current one, none (or null) clears it; it picks the expression picture during playback.",
+            "required": true
+          },
+          {
+            "name": "newCharacters",
+            "type": "stringList",
+            "description": "Speakers in cues that are new characters, not in the cast yet."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "cues": {
+            "type": "array",
+            "description": "Subtitle lines to set: [{\"cue\": \"<id>\", \"rev\": \"<rev>\", \"speaker\": \"<name>\", \"emotion\": \"joy\"}]. cue and rev come from tts.studio.cast.cues. speaker is a character name or alias, narrator (announcements) or unknown; null clears it. emotion is optional: omit it to keep the current one, none (or null) clears it; it picks the expression picture during playback.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "newCharacters": {
+            "type": "array",
+            "description": "Speakers in cues that are new characters, not in the cast yet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key",
+          "cues"
         ]
       },
       "needsConfirmation": false

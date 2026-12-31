@@ -3120,3 +3120,19 @@ class AnkiRepositionUnsupportedException implements Exception {
       'AnkiRepositionUnsupportedException: this AnkiConnect version cannot '
       'reposition new cards (no native scheduling.repositionNewCards)';
 }
+
+/// 这次失败是不是「确定没送到」——只有这种才能放心入队、之后原样重发。
+///
+/// * `connectionRefused`：建连就没成（Anki 没开 / 地址不通）。
+/// * `pairedDeviceUnreachable`：互联远端制卡时一个已配对设备都连不上。
+/// * `pairedDeviceMiningUnavailable`：连上了主机、但它的制卡端点回 404 / 405（此刻不收卡，例如复习库要升级），
+///   请求没被执行。
+///
+/// 刻意**不**包括：`connectionTimeout`（连上了、请求可能已发出）、
+/// `connectionUnknown`（含 AnkiConnect「提交结果未知」与远端兜底异常）——卡可能
+/// 已经建好，自动重发会造出重复卡，这类仍按原样报失败给用户。
+bool isUndeliveredMineFailure(MineOutcome outcome) =>
+    outcome.result == MineResult.error &&
+    (outcome.errorCode == AnkiErrorCode.connectionRefused ||
+        outcome.errorCode == AnkiErrorCode.pairedDeviceUnreachable ||
+        outcome.errorCode == AnkiErrorCode.pairedDeviceMiningUnavailable);

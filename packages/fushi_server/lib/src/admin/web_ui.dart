@@ -382,12 +382,14 @@ main{grid-column:1;padding:4px 16px 48px}
 
 <section id="s-anki">
 <div class="card"><h2 class="kit-title-medium">Anki 落地</h2>
-<p class="kit-supporting">打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。</p>
-<p class="kit-supporting">想让卡片进你电脑上的桌面 Anki，走的就是这一页：在下面登录桌面 Anki 用的同一个同步账号，桌面 Anki 同步后就能看到。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。</p>
+<p class="kit-supporting">打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki。</p>
+<p class="kit-supporting">想让卡片进你电脑上的 Anki，有两种办法：登录同步账号，桌面 Anki 同步后就能看到，电脑可以关着；或让服务端直接连那台电脑上正在运行的 Anki。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。</p>
 <div class="kv-grid" id="anki-status"></div>
 <div class="action-row"><label class="switch-row"><span class="switch"><input type="checkbox" id="anki-landing"><span></span></span><span>接收其他设备的卡片</span></label><span class="kit-spacer"></span>
 <button class="text-button" id="btn-anki-run">立即落地</button><button class="text-button" id="btn-anki-retry">重试失败的卡</button></div>
 </div>
+<h3 class="kit-section-title">直接连你电脑上的 Anki</h3>
+<div class="card" id="anki-external"></div>
 <h3 class="kit-section-title">Anki 同步账号</h3>
 <div class="card" id="anki-account"></div>
 <h3 class="kit-section-title">牌组 / 笔记类型 / 字段</h3>
@@ -845,11 +847,12 @@ function extMiningHtml(m){
   const to = (page, label) => `<button class="text-button" type="button" data-ext-go="${page}">${esc(label)}</button>`;
   const anki = to('anki', T('打开 Anki 页')), srs = to('srs', T('打开复习页'));
   const media = extNote(T('带截图、动图或句子音频的卡服务端还做不了，扩展会报失败；这类卡请连接电脑上的 Fushi。'));
+  if (m.destination==='anki' && m.ready && m.external) return extNote(T('用扩展制的卡直接写进你电脑上正在运行的 Anki。那台电脑或 Anki 没开时会报失败，打开后再制一次。')) + media + `<div class="action-row">${anki}</div>`;
   if (m.destination==='anki' && m.ready) return extNote(T('用扩展制的卡写进这台服务端的 Anki 牌组集合，再随「Anki」页的账号同步到你的桌面 Anki。')) + media + `<div class="action-row">${anki}</div>`;
-  if (m.destination==='review' && m.ready) return extNote(T('用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。')) + media + `<div class="action-row">${srs}${anki}</div>`;
-  if (m.destination==='anki') return extNote(T('扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号，或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。'), true) + `<div class="action-row">${anki}${srs}</div>`;
+  if (m.destination==='review' && m.ready) return extNote(T('用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号或连上你的电脑，并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。')) + media + `<div class="action-row">${srs}${anki}</div>`;
+  if (m.destination==='anki') return extNote(T('扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号（或连上你的电脑），或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。'), true) + `<div class="action-row">${anki}${srs}</div>`;
   if (m.destination==='review') return extNote(T('Fushi 复习的数据正在升级或升级没成功，处理好之前用扩展制不了卡，请到「复习」页查看。'), true) + `<div class="action-row">${srs}</div>`;
-  return extNote(T('扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。'), true) + `<div class="action-row">${anki}${srs}</div>`;
+  return extNote(T('扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号或连上你的电脑，并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。'), true) + `<div class="action-row">${anki}${srs}</div>`;
 }
 // 刚签的 token 只在这块里出现一次：只有用户点「我已保存」或吊销这一枚才收起，不按轮询回来的列表收
 // （签发前就发出的那次轮询，回包里还没有这一枚）。
@@ -1297,13 +1300,50 @@ async function loadAnki(){
   if (L.lastError) kv.push([T('落地错误'), L.lastError]);
   $('#anki-status').innerHTML = kvHtml(kv);
   $('#anki-landing').checked = !!L.enabled;
-  $('#anki-landing').disabled = !a.available;
+  $('#anki-landing').disabled = !a.acceptsCards;
+  loadExternalAnki(a.external);
 
   // 2.5 秒一次的轮询不能冲掉没保存的编辑；账号变了、或这页自己触发的刷新（ankiFormKey 置 null）照常重画。
-  const key = JSON.stringify([a.available, a.account, ankiRelogin]), configKey = JSON.stringify(a.settings);
+  const key = JSON.stringify([a.available, a.account, ankiRelogin, a.external.enabled]), configKey = JSON.stringify(a.settings);
   if (key === ankiFormKey && (configKey === ankiConfigKey || anyEdited('#anki-account input, #anki-config input, #anki-config select'))) return;
   ankiFormKey = key; ankiConfigKey = configKey;
-  if (!a.available) { $('#anki-account').innerHTML = empty(T('此服务端包没有 fushi-anki-sync。'), 'anki'); $('#anki-config').innerHTML = empty(T('登录后显示。'), 'anki'); return; }
+  if (!a.available) $('#anki-account').innerHTML = empty(T('此服务端包没有 fushi-anki-sync。'), 'anki');
+  else renderAnkiAccount(a);
+  renderAnkiConfig(a);
+}
+// 用户电脑上的 Anki：地址 / 密钥 / 开关。密钥不回显，留空不改。
+let ankiExternalKey = null;
+function loadExternalAnki(x){
+  const key = JSON.stringify(x);
+  if (key === ankiExternalKey || (ankiExternalKey && anyEdited('#anki-external input'))) return;
+  ankiExternalKey = key;
+  $('#anki-external').innerHTML = `<p class="kit-supporting">${esc(T('填那台电脑的地址，服务端就把卡直接写进上面正在运行的 Anki，不经过同步账号。那台电脑要装 AnkiConnect 插件，并在插件设置里把 webBindAddress 改成服务端连得到的地址。电脑关着时，手机同步过来的卡会等它开机；用扩展现制的卡会报失败，留在扩展的列表里可以再试。'))}</p>
+    <div class="form-grid">
+    <label class="field">${esc(T('地址（如 http://192.168.1.5:8765）'))}<input id="anki-ext-url" value="${esc(x.url||'')}" placeholder="http://192.168.1.5:8765" autocomplete="off"></label>
+    <label class="field">${esc(T('密钥（AnkiConnect 设了 apiKey 才要填）'))}${x.apiKeySet ? ` <span class="muted">${esc(T('(已设置，留空不改)'))}</span>` : ''}<input type="password" id="anki-ext-key" value="" autocomplete="off"></label></div>
+    <div class="action-row"><label class="switch-row"><span class="switch"><input type="checkbox" id="anki-ext-on" ${x.enabled?'checked':''}><span></span></span><span>${esc(T('把卡发到这台电脑的 Anki'))}</span></label><span class="kit-spacer"></span>
+    ${x.apiKeySet?`<button class="plain-button" id="btn-anki-ext-clear">${esc(T('清除密钥'))}</button>`:''}${x.enabled?`<button class="text-button" id="btn-anki-ext-refresh">${esc(T('刷新牌组 / 笔记类型'))}</button>`:''}<button class="primary-button" id="btn-anki-ext-save">${esc(T('保存并连接'))}</button></div>
+    <p class="kit-supporting">${esc(T('地址以 http 开头时不加密，密钥和卡片内容在网络上看得见：只在家里的网络或 VPN / SSH 隧道里用，不要把 AnkiConnect 直接开到公网。换到另一台电脑时要重新填密钥。'))}</p>`;
+  const send = async (body) => {
+    const r = await put('anki/external', body);
+    ankiExternalKey=null; ankiFormKey=null; ankiConfigKey=null;
+    if (r.connected===false) toast(T('已保存，但还连不上：{0}', r.error||''), true);
+    else toast(r.connected ? T('已连上') : T('已保存'));
+    loadAnki();
+  };
+  $('#btn-anki-ext-save').onclick = guard(async()=>{
+    const body = {enabled: $('#anki-ext-on').checked};
+    const url = $('#anki-ext-url').value.trim(), secret = $('#anki-ext-key').value;
+    if (url) body.url = url;
+    if (secret) body.apiKey = secret;
+    await send(body);
+  });
+  const clear = $('#btn-anki-ext-clear');
+  if (clear) clear.onclick = guard(()=>send({apiKey: ''}));
+  const refresh = $('#btn-anki-ext-refresh');
+  if (refresh) refresh.onclick = guard(()=>send({enabled: true}));
+}
+function renderAnkiAccount(a){
   const showLogin = !a.account || ankiRelogin;
   $('#anki-account').innerHTML = !showLogin
     ? `<div class="card-head"><div class="card-head-copy"><h2 class="kit-title-medium">${esc(T('已登录：{0}', a.account.username))}</h2><p class="kit-supporting">${esc(a.account.server || 'AnkiWeb')}</p></div></div>
@@ -1344,8 +1384,10 @@ async function loadAnki(){
     });
   }
 
-  const st = a.settings;
-  if (!a.account || !st.decks.length) { $('#anki-config').innerHTML = empty(T('登录后显示。'), 'anki'); return; }
+}
+function renderAnkiConfig(a){
+  const st = a.settings, ext = a.external.enabled;
+  if (ext ? !st.decks.length : (!a.available || !a.account || !st.decks.length)) { $('#anki-config').innerHTML = empty(ext ? T('连上你电脑上的 Anki 后显示。') : T('登录后显示。'), 'anki'); return; }
   const opt = (list, sel) => list.map(x=>`<option ${x===sel?'selected':''}>${esc(x)}</option>`).join('');
   const ph = `<datalist id="anki-ph">${a.placeholders.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`;
   $('#anki-config').innerHTML = `${ph}<div class="form-grid">

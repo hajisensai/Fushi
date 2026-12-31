@@ -568,6 +568,16 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         call: _ankiConfig,
       ),
       CtlCommandSpec(
+        name: 'external',
+        summary:
+            '把卡发到你电脑上的 Anki（AnkiConnect）；--with-key 从 stdin 或 FUSHI_ANKI_CONNECT_KEY 读密钥',
+        summaryEn:
+            'Send cards to Anki on your computer (AnkiConnect); --with-key reads the key from stdin or FUSHI_ANKI_CONNECT_KEY',
+        usage: 'on|off [--address http://192.168.1.5:8765] [--with-key]',
+        op: AdminEndpoints.ankiExternalPut,
+        call: _ankiExternal,
+      ),
+      CtlCommandSpec(
         name: 'login',
         summary: '登录，密码从 stdin 或 FUSHI_ANKI_PASSWORD 读取',
         summaryEn:
@@ -1082,6 +1092,28 @@ CtlOpCall _subtitleChange(String id, Map<String, Object?> change) => CtlOpCall(
 
 CtlOpCall _ankiLanding(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'enabled': _onOff(ctx)});
+CtlOpCall _ankiExternal(CtlCommandContext ctx) {
+  final String? address = ctx.option('address');
+  final String? key = ctx.flag('with-key')
+      ? ctx.readSecret!('FUSHI_ANKI_CONNECT_KEY')
+      : null;
+  if (ctx.flag('with-key') && key == null) {
+    throw CtlUsageError(
+      tr(
+        '没有读到密钥：经 stdin 传入，或设置 FUSHI_ANKI_CONNECT_KEY',
+        'Could not read the key: pass it via stdin, or set FUSHI_ANKI_CONNECT_KEY',
+      ),
+    );
+  }
+  return CtlOpCall(
+    args: <String, Object?>{
+      'enabled': _onOff(ctx),
+      'url': ?address,
+      'apiKey': ?key,
+    },
+  );
+}
+
 CtlOpCall _ankiConfig(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 CtlOpCall _ankiLogout(CtlCommandContext ctx) {
   final bool discard = ctx.flag('discard-unsynced');
