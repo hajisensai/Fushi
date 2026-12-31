@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_net_trust/testing.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -519,10 +520,12 @@ class _HungJimaku {
   /// 生产用的那种 client（带关库中止），所有连接都接到本机这台假站上。
   http.Client client() => createAppHttpIoClient(
     connectionTimeout: null,
-    configure: (HttpClient inner) => inner.connectionFactory =
-        (Uri _, String? _, int? _) => stage == 'connect'
-        ? SecureSocket.startConnect(InternetAddress.loopbackIPv4, _mute.port)
-        : Socket.startConnect(InternetAddress.loopbackIPv4, _server.port),
+    configure: (HttpClient inner) => connectOnlyTo(
+      inner,
+      () => stage == 'connect'
+          ? SecureSocket.startConnect(InternetAddress.loopbackIPv4, _mute.port)
+          : Socket.startConnect(InternetAddress.loopbackIPv4, _server.port),
+    ),
   );
 
   Future<void> close() async {
