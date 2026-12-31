@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/source_corpus.dart';
 
 /// 源码守卫（TODO-115）：制卡默认标签接线。
 ///
@@ -74,17 +79,10 @@ void main() {
       '../packages/fushi_engine/lib',
       'lib',
     ]) {
-      for (final File file in Directory(
-        root,
-      ).listSync(recursive: true).whereType<File>()) {
-        if (!file.path.endsWith('.dart')) continue;
-        final String path = file.path.replaceAll(r'\', '/');
+      for (final SourceFile file in dartSourcesUnder(root)) {
+        final String path = file.path;
         if (path.endsWith('/anki_note_composer.dart')) continue;
-        final String src = file.readAsStringSync();
-        final String code = src
-            .split('\n')
-            .where((String l) => !l.trimLeft().startsWith('//'))
-            .join('\n');
+        final String code = file.maskedCode;
         expect(
           code,
           isNot(contains(RegExp(r'\bbuildNoteTags\('))),
