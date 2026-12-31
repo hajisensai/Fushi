@@ -1284,7 +1284,15 @@ class _Collect implements StreamConsumer<List<int>> {
 /// A machine's record of being asked for: when last, how many times in a row
 /// without an answer, why it was refused, and whether only its owner can
 /// change that.
-typedef _Asked = ({int askedMs, int tries, String? why, bool owner});
+typedef _Asked = ({
+  int askedMs,
+  int tries,
+  String? why,
+  bool owner,
+
+  /// The session it was said to begin (schedClaudeSession).
+  String? session,
+});
 
 /// Machine [CloudLink.machine] as a node: SshSchedRemote over [link], made
 /// anew for every machine that takes the place ([CloudOut.boot]), since the
@@ -1610,12 +1618,13 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
           // Generation 79/80 persisted subscription 403s as six-hour
           // owner failures. Reclassify them even before a token rotates.
           owner: m['owner'] == true && m['why'] != 'the trigger answered 403',
+          session: m['session'] is String ? m['session'] as String : null,
         );
       }
     } on Object {
       // None yet.
     }
-    return (askedMs: 0, tries: 0, why: null, owner: false);
+    return (askedMs: 0, tries: 0, why: null, owner: false, session: null);
   }
 
   void _write({
@@ -1623,6 +1632,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     required int tries,
     String? why,
     bool owner = false,
+    String? session,
   }) {
     try {
       record.parent.createSync(recursive: true);
@@ -1632,6 +1642,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
           'tries': tries,
           'why': why,
           if (owner) 'owner': true,
+          'session': ?session,
         }),
       );
     } on FileSystemException {
@@ -1646,7 +1657,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     final DateTime at = DateTime.fromMillisecondsSinceEpoch(r.askedMs);
     String two(int n) => '$n'.padLeft(2, '0');
     return '; asked for at ${two(at.hour)}:${two(at.minute)}'
-        '${r.why == null ? '' : ': ${r.why}'}';
+        '${r.why == null ? '' : ': ${r.why}'}'
+        '${r.session == null ? '' : ', its session: ${r.session}'}';
   }
 
   @override
@@ -1812,7 +1824,15 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
         if (!current()) return;
         final SchedClaudeAccounts? pool = accounts;
         if (pool != null) {
-          final bool sent = await pool.fire(current: current, log: log);
+          final bool sent = await pool.fire(
+            current: current,
+            log: log,
+            began: (String session) {
+              if (current()) {
+                _write(askedMs: now, tries: tries, session: session);
+              }
+            },
+          );
           if (!current()) return;
           if (!sent) {
             // A definite refusal spends no slot. Credential replacement or
