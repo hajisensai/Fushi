@@ -262,7 +262,7 @@ final RegExp _digits = RegExp('[0-9]+');
 /// 数字之间只许是这些分隔符：夹着字母的（提交哈希、`1a2b`）数字没有先后含义。
 final RegExp _revisionSeparator = RegExp(r'^[\s._:/+TZ-]+$');
 
-/// 两个版本号的先后（`a > b` 为正）；写法不同、没有数字或数字不表示先后时为 null。
+/// 两个版本号的先后（-1 / 0 / 1，`a > b` 为 1）；写法不同、没有数字或数字不表示先后时为 null。
 ///
 /// 只比「去掉数字后一模一样」的两个：`2026-05-17` 与 `2026-06-01`、`JMdict.3.1` 与
 /// `JMdict.3.12`。`20260517` 与 `2026-05-17` 这种不同写法不比，免得比出反的。
@@ -280,7 +280,7 @@ int? compareDictionaryRevisions(String? a, String? b) {
   final List<BigInt> numbersB = _numbersOf(b);
   for (int i = 0; i < numbersA.length; i++) {
     final int order = numbersA[i].compareTo(numbersB[i]);
-    if (order != 0) return order;
+    if (order != 0) return order.sign;
   }
   return 0;
 }
