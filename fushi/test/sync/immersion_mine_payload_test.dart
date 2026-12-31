@@ -173,6 +173,48 @@ void main() {
     expect(region.isImmersion, isTrue);
   });
 
+  group('fromVideoCue：这句出自视频字幕行', () {
+    ImmersionMinePayload parse(Map<String, dynamic> extra) =>
+        ImmersionMinePayload.fromJson(<String, dynamic>{
+          'fields': <String, dynamic>{'expression': '走る'},
+          'sentence': '彼は走る。',
+          ...extra,
+        });
+
+    test('只带字幕时间、没有任何媒体也算，且不因此进沉浸路径', () {
+      final ImmersionMinePayload full = parse(<String, dynamic>{
+        'cueStartMs': 61000,
+        'clipStartMs': 60800,
+        'clipEndMs': 64700,
+      });
+      expect(full.fromVideoCue, isTrue);
+      expect(full.isImmersion, isFalse);
+      expect(parse(<String, dynamic>{'cueStartMs': 0}).fromVideoCue, isTrue);
+      expect(
+        parse(<String, dynamic>{
+          'clipStartMs': 0,
+          'clipEndMs': 900,
+        }).fromVideoCue,
+        isTrue,
+      );
+    });
+
+    test('纯文本、残缺的窗、网页正文都不算', () {
+      expect(parse(<String, dynamic>{}).fromVideoCue, isFalse);
+      expect(
+        parse(<String, dynamic>{'clipStartMs': 60800}).fromVideoCue,
+        isFalse,
+      );
+      expect(
+        parse(<String, dynamic>{
+          'cueStartMs': 61000,
+          'pageOrigin': true,
+        }).fromVideoCue,
+        isFalse,
+      );
+    });
+  });
+
   test('valid clipBase64 decodes to clipBytes', () {
     final String clip = base64Encode(<int>[10, 20, 30, 40]);
     final ImmersionMinePayload p = ImmersionMinePayload.fromJson(

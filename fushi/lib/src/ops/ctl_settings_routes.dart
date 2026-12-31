@@ -16,6 +16,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_settings_ai_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
 import 'package:fushi/src/ops/ctl_settings_model_routes.dart';
@@ -177,7 +178,9 @@ List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
   ),
   ...buildSettingsAiCtlRoutes(context),
   ...buildSettingsModelCtlRoutes(context),
-  ...buildSettingsTaskCtlRoutes(),
+  ...buildSettingsTaskCtlRoutes(
+    lockedWorks: () => CtlLockedWorks.load(context.appModel.database),
+  ),
 ];
 
 // ── 设置项 ──────────────────────────────────────────────────────────────────

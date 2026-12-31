@@ -29,6 +29,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+
+import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 
 void main() {
@@ -150,17 +152,11 @@ void main() {
       engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
 
-    String functionBody(String startMarker, String endMarker) {
-      final int start = scripts.indexOf(startMarker);
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-      final int end = scripts.indexOf(endMarker, start);
-      return scripts.substring(start, end >= 0 ? end : scripts.length);
-    }
-
     test('getScrollContext 把 column-gap 挂进 context', () {
-      final String body = functionBody(
+      final String body = methodBody(
+        scripts,
         'getScrollContext: function()',
-        'getPagePosition: function(context)',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(r'columnGap\s*:\s*gap').hasMatch(body),
@@ -170,9 +166,10 @@ void main() {
     });
 
     test('alignToPage 用 context.columnGap 做下侧容差', () {
-      final String body = functionBody(
+      final String body = methodBody(
+        scripts,
         'alignToPage: function(context, offset)',
-        'alignContentStartToPage: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(r'gapTolerance\s*=\s*context\.columnGap').hasMatch(body),
@@ -187,9 +184,10 @@ void main() {
     });
 
     test('alignContentStartToPage 不吃容差（章首落点绝不跳过首行）', () {
-      final String body = functionBody(
+      final String body = methodBody(
+        scripts,
         'alignContentStartToPage: function',
-        'pageStepPosition: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         body.contains('gapTolerance'),
@@ -204,9 +202,10 @@ void main() {
     });
 
     test('scrollToCharOffset 的 charPage 走同一个列号函数', () {
-      final String body = functionBody(
+      final String body = methodBody(
+        scripts,
         'scrollToCharOffset: function(charOffset, hintScroll)',
-        'notifyRestoreComplete: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         RegExp(

@@ -9,8 +9,13 @@ library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/declaration_name.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
@@ -38,7 +43,7 @@ import 'process_local_id_guard_registry.dart';
 ///    逐个守函数体：私有构造器只被叫一次（含 tear-off、静态工厂），`_byId` 的每一处
 ///    引用都是认得的读 / 删 / 唯一的那次写（`putIfAbsent` / `addAll` / `update` /
 ///    起别名都算开第二个口）。
-/// 2. **发号动作**（按写法认，[_counterHits] / [_flowHits] / [_lengthIdHits]）：
+/// 2. **发号动作**（按语法树认，[_counterHits] / [_flowHits] / [_lengthIdHits]）：
 ///    - 操作层：私有计数器的自增 / 自加（`++_x`、`_x++`、`_x += 1`、`_x = _x + 1`），
 ///      以及任何自增的值被拿去用；
 ///    - 整个扫描面：私有计数器的值流进身份（拼进字符串、赋给名叫 `id` / `…Id` 的
@@ -65,7 +70,7 @@ import 'process_local_id_guard_registry.dart';
 /// 可达性，不是放大——id 经任何一跳出进程都算。面外只剩没有任何操作层文件能 import
 /// 到的文件（[_surface] 的单测钉着），以及 `dart:` / 第三方包。
 ///
-/// 词法判不了的部分：操作层里 id 只放在局部变量、对象存进 `List` 且字段不叫
+/// 语法树判不了的部分：操作层里 id 只放在局部变量、对象存进 `List` 且字段不叫
 /// `id` / `…Id`、号又不是靠自增 / 自加 / 集合长度算出来的写法。
 const List<String> _opsRoots = <String>[
   'lib/src/ops/',
@@ -80,13 +85,73 @@ const String _restrictedInstallRoot = 'lib/src/restricted/full/';
 const String _definingFile =
     '../packages/fushi_cli/lib/src/process_local_id.dart';
 
-const int _maxCodeLine = 200;
+const String _syntheticSnippet = '__processLocalIdGuardSnippet__';
 
-final RegExp _lineComment = RegExp(r'(^|\s)//.*$');
-final RegExp _directive = RegExp(
-  r"^(import|export|part)\s+'([^']+)'",
-  multiLine: true,
-);
+// ── AST 原语 ─────────────────────────────────────────────────────────────
+
+class _NodeCollector<T extends AstNode> extends GeneralizingAstVisitor<void> {
+  final List<T> found = <T>[];
+
+  @override
+  void visitNode(AstNode node) {
+    if (node is T) found.add(node);
+    super.visitNode(node);
+  }
+}
+
+List<T> _nodesOf<T extends AstNode>(AstNode scope) {
+  final _NodeCollector<T> collector = _NodeCollector<T>();
+  scope.accept(collector);
+  return collector.found;
+}
+
+/// 解析 Dart 源码；整文件无错解析时直接返回，单测里传进来的裸语句 / 裸表达式 /
+/// 未闭合块头按需包进合成函数体再解析。
+CompilationUnit _parseUnit(String source) {
+  final ParseStringResult direct = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  if (direct.errors.isEmpty) return direct.unit;
+  for (final String wrapped in <String>[
+    'void $_syntheticSnippet() {\n$source\n}',
+    'void $_syntheticSnippet() {\n$source;\n}',
+    'void $_syntheticSnippet() {\n$source\n}\n}',
+  ]) {
+    final ParseStringResult attempt = parseString(
+      content: wrapped,
+      throwIfDiagnostics: false,
+    );
+    if (attempt.errors.isEmpty) return attempt.unit;
+  }
+  return direct.unit;
+}
+
+String _normalizeCode(String code) =>
+    code.replaceAll(RegExp(r'\s+'), '').replaceAll(RegExp(r',(?=[)\]}])'), '');
+
+bool _sameCode(String a, String b) => _normalizeCode(a) == _normalizeCode(b);
+
+int _lineOf(CompilationUnit unit, AstNode node) =>
+    unit.lineInfo.getLocation(node.offset).lineNumber;
+
+String? _typeNameOf(AstNode node) => switch (node) {
+  ClassDeclaration() => node.namePart.typeName.lexeme,
+  MixinDeclaration() => node.name.lexeme,
+  EnumDeclaration() => node.namePart.typeName.lexeme,
+  ExtensionTypeDeclaration() => node.namePart.typeName.lexeme,
+  ExtensionDeclaration() => node.name?.lexeme,
+  _ => null,
+};
+
+List<ClassMember> _membersOfType(AstNode type) => switch (type) {
+  ClassDeclaration() => type.body.members,
+  MixinDeclaration() => type.body.members,
+  EnumDeclaration() => type.body.members,
+  ExtensionDeclaration() => type.body.members,
+  ExtensionTypeDeclaration() => type.body.members,
+  _ => const <ClassMember>[],
+};
 
 // ── 源码与扫描面 ─────────────────────────────────────────────────────────
 
@@ -132,6 +197,26 @@ String? _resolve(String from, String uri) {
 
 bool _isOpsLayer(String path) => _opsRoots.any(path.startsWith);
 
+final Map<String, (String, List<String>)> _directiveCache =
+    <String, (String, List<String>)>{};
+
+/// [source] 里 import / export / part 指令的 URI（不保留 AST，省内存）。
+List<String> _directiveUris(String path, String source) {
+  final (String, List<String>)? cached = _directiveCache[path];
+  if (cached != null && identical(cached.$1, source)) return cached.$2;
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> uris = <String>[
+    for (final Directive d in unit.directives)
+      if (d is ImportDirective || d is ExportDirective || d is PartDirective)
+        if ((d as UriBasedDirective).uri.stringValue case final String uri) uri,
+  ];
+  _directiveCache[path] = (source, uris);
+  return uris;
+}
+
 /// 扫描面：操作层文件与受限能力的装配文件，加上沿 import / export / part 传递可达的全部仓内文件
 /// （[sources] 只含 `lib/` 与 `packages/*/lib/`，`dart:` 与第三方包解析不到、不进面）。
 Set<String> _surface(Map<String, String> sources) {
@@ -144,8 +229,8 @@ Set<String> _surface(Map<String, String> sources) {
   }
   while (pending.isNotEmpty) {
     final String path = pending.removeLast();
-    for (final RegExpMatch m in _directive.allMatches(sources[path]!)) {
-      final String? target = _resolve(path, m[2]!);
+    for (final String uri in _directiveUris(path, sources[path]!)) {
+      final String? target = _resolve(path, uri);
       if (target != null &&
           sources.containsKey(target) &&
           surface.add(target)) {
@@ -182,7 +267,7 @@ class _Hit {
   final String rule;
   final String text;
 
-  /// 计数器命中所在的声明（[_declarationAt]）：计数器按「声明 + 计数器名」登记，同一个
+  /// 计数器命中所在的声明（[_declarationOf]）：计数器按「声明 + 计数器名」登记，同一个
   /// 计数器在别的声明里再被拿去拼串 / 当 id 是新的一处，不被已有登记顺带放行。
   final String? site;
 
@@ -208,168 +293,303 @@ Map<String, String> _registry(_Kind kind) => switch (kind) {
   _Kind.lengthId => processLocalIdGuardLengthIds,
 };
 
-List<String> _codeLines(String source) => <String>[
-  for (final String raw in source.split('\n'))
-    raw.replaceFirst('\r', '').replaceFirst(_lineComment, ''),
-];
-
 // ── 2. 发号动作 ──────────────────────────────────────────────────────────
 
-final RegExp _increment = RegExp(
-  r'\+\+\s*((?:\w+\.)*\w+)|((?:\w+\.)*\w+)\s*\+\+|((?:\w+\.)*\w+)\s*\+=\s*1\b',
-);
+/// 自增 / 赋值左值的末段标识符名（`a.b._c` → `_c`；下标访问等返回 null）。
+String? _targetIdentifier(Expression expr) => switch (expr) {
+  SimpleIdentifier() => expr.name,
+  PrefixedIdentifier() => expr.identifier.name,
+  PropertyAccess() => expr.propertyName.name,
+  ParenthesizedExpression() => _targetIdentifier(expr.expression),
+  _ => null,
+};
 
-/// [_increment] 每条分支都含其一的字面量（`++` 前置 / 后置、`+= 1`）：逐行先用它闸住
-/// （[mentionsAny]），几乎所有行都没有，不必跑带嵌套量词的正则。
-const List<String> _incrementLiterals = <String>['++', '+='];
+/// 自增表达式 [expr] 的值未被使用（单独语句、for 更新子句、或作为语句的三目分支）。
+bool _isVoidIncrement(Expression expr) {
+  Expression cur = expr;
+  while (cur.parent is ParenthesizedExpression) {
+    cur = cur.parent! as ParenthesizedExpression;
+  }
+  final AstNode? parent = cur.parent;
+  if (parent is ExpressionStatement) return true;
+  if (parent is ForParts &&
+      parent.updaters.any((Expression u) => identical(u, cur))) {
+    return true;
+  }
+  if (parent is ConditionalExpression &&
+      (identical(parent.thenExpression, cur) ||
+          identical(parent.elseExpression, cur)) &&
+      parent.parent is ExpressionStatement) {
+    return true;
+  }
+  return false;
+}
 
-/// [_selfAdd] 两条分支都含的字面量。
-const List<String> _selfAddLiterals = <String>['+'];
+/// 赋值节点 [node] 是否是私有标识符的自加（`_x = _x + …` 或 `_x = … + _x`）。
+String? _selfAddIdentifier(AssignmentExpression node) {
+  if (node.operator.lexeme != '=') return null;
+  final String? name = _targetIdentifier(node.leftHandSide);
+  if (name == null || !name.startsWith('_')) return null;
+  final Expression rhs = node.rightHandSide.unParenthesized;
+  if (rhs is! BinaryExpression || rhs.operator.lexeme != '+') return null;
+  final String lhsCode = node.leftHandSide.toSource();
+  if (_sameCode(rhs.leftOperand.toSource(), lhsCode) ||
+      _sameCode(rhs.rightOperand.toSource(), lhsCode)) {
+    return name;
+  }
+  return null;
+}
 
-/// `_x = _x + 1` / `_x = 1 + _x`（私有标识符的自加）。
-final RegExp _selfAdd = RegExp(
-  r'(?<![\w.])((?:\w+\.)*_\w+)\s*=\s*(?:\1\s*\+\s|[\w.]+\s*\+\s*\1\b)',
-);
+/// [unit] 里一处自增 / 自加命中的结构化描述。
+typedef _IncrementSite = ({
+  AstNode node,
+  String name,
+  String rule,
+  String tag,
+  bool inForHeader,
+});
 
-/// 自增是不是「单独一条语句」（值没被用）：前面是语句边界 / 三目分支，后面是
-/// 语句结束、for 头的右括号或三目的冒号。
-bool _isStatement(String code, RegExpMatch match) {
-  final String before = code.substring(0, match.start).trimRight();
-  final String after = code.substring(match.end).trimLeft();
-  final bool ternary = code.contains('?');
-  final bool startsStatement =
-      before.isEmpty ||
-      before.endsWith(';') ||
-      before.endsWith('{') ||
-      before.endsWith('}') ||
-      before.endsWith(')') ||
-      before.endsWith('else') ||
-      (ternary && (before.endsWith('?') || before.endsWith(':')));
-  final bool endsStatement =
-      after.startsWith(';') ||
-      // 折行的 for 头：更新子句独占一行。
-      (before.isEmpty && after.isEmpty) ||
-      (after.startsWith(')') && before.contains('for (')) ||
-      (ternary && after.startsWith(':'));
-  return startsStatement && endsStatement;
+List<_IncrementSite> _incrementSitesIn(CompilationUnit unit) {
+  final List<_IncrementSite> out = <_IncrementSite>[];
+  for (final Expression expr in _nodesOf<Expression>(unit)) {
+    switch (expr) {
+      case PrefixExpression() when expr.operator.lexeme == '++':
+        final String? name = _targetIdentifier(expr.operand);
+        if (name == null) continue;
+        final bool inFor = expr.thisOrAncestorOfType<ForParts>() != null;
+        if (name.startsWith('_')) {
+          out.add((
+            node: expr,
+            name: name,
+            rule: 'private counter',
+            tag: 'counter',
+            inForHeader: inFor,
+          ));
+        } else if (!_isVoidIncrement(expr)) {
+          out.add((
+            node: expr,
+            name: name,
+            rule: 'increment used as a value',
+            tag: 'value',
+            inForHeader: inFor,
+          ));
+        }
+      case PostfixExpression() when expr.operator.lexeme == '++':
+        final String? name = _targetIdentifier(expr.operand);
+        if (name == null) continue;
+        final bool inFor = expr.thisOrAncestorOfType<ForParts>() != null;
+        if (name.startsWith('_')) {
+          out.add((
+            node: expr,
+            name: name,
+            rule: 'private counter',
+            tag: 'counter',
+            inForHeader: inFor,
+          ));
+        } else if (!_isVoidIncrement(expr)) {
+          out.add((
+            node: expr,
+            name: name,
+            rule: 'increment used as a value',
+            tag: 'value',
+            inForHeader: inFor,
+          ));
+        }
+      case AssignmentExpression() when expr.operator.lexeme == '+=':
+        final Expression rhs = expr.rightHandSide.unParenthesized;
+        if (rhs is! IntegerLiteral || rhs.value != 1) continue;
+        final String? name = _targetIdentifier(expr.leftHandSide);
+        if (name == null || !name.startsWith('_')) continue;
+        out.add((
+          node: expr,
+          name: name,
+          rule: 'private counter',
+          tag: 'counter',
+          inForHeader: expr.thisOrAncestorOfType<ForParts>() != null,
+        ));
+      case AssignmentExpression() when expr.operator.lexeme == '=':
+        final String? name = _selfAddIdentifier(expr);
+        if (name == null) continue;
+        out.add((
+          node: expr,
+          name: name,
+          rule: 'private counter (self-add)',
+          tag: 'self-add',
+          inForHeader: expr.thisOrAncestorOfType<ForParts>() != null,
+        ));
+      default:
+        break;
+    }
+  }
+  return out;
 }
 
 /// 操作层：私有计数器的自增 / 自加（不管值用没用），和任何自增的值被拿去用。
-List<_Hit> _counterHits(String file, String source) {
+List<_Hit> _counterHits(String file, String source, {CompilationUnit? unit}) {
+  if (!source.contains('++') &&
+      !source.contains('+=') &&
+      !source.contains('+')) {
+    return const <_Hit>[];
+  }
+  final CompilationUnit parsed = unit ?? _parseUnit(source);
   final List<_Hit> hits = <_Hit>[];
-  final List<String> lines = _codeLines(source);
   final Map<String, int> ordinals = <String, int>{};
-  for (int i = 0; i < lines.length; i++) {
-    final String code = lines[i];
-    if (code.length > _maxCodeLine) continue;
-    if (code.contains('++') || code.contains('+=')) {
-      for (final RegExpMatch match
-          in (mentionsAny(code, _incrementLiterals)
-              ? _increment.allMatches(code)
-              : const <RegExpMatch>[])) {
-        final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
-        final (String, String)? rule = name.startsWith('_')
-            ? ('private counter', 'counter')
-            : match[3] == null && !_isStatement(code, match)
-            ? ('increment used as a value', 'value')
-            : null;
-        if (rule != null) {
-          final String site = _declarationAt(lines, i);
-          hits.add(
-            _Hit(
-              file,
-              i + 1,
-              name,
-              _Kind.counter,
-              rule.$1,
-              code.trim(),
-              site: site,
-              slot: _counterSlot(ordinals, site, name, rule.$2),
-            ),
-          );
-        }
-      }
-    }
-    for (final RegExpMatch match
-        in (mentionsAny(code, _selfAddLiterals)
-            ? _selfAdd.allMatches(code)
-            : const <RegExpMatch>[])) {
-      final String name = match[1]!.split('.').last;
-      final String site = _declarationAt(lines, i);
-      hits.add(
-        _Hit(
-          file,
-          i + 1,
-          name,
-          _Kind.counter,
-          'private counter (self-add)',
-          code.trim(),
-          site: site,
-          slot: _counterSlot(ordinals, site, name, 'self-add'),
-        ),
-      );
-    }
+  for (final _IncrementSite inc in _incrementSitesIn(parsed)) {
+    final String site = _declarationOf(inc.node);
+    hits.add(
+      _Hit(
+        file,
+        _lineOf(parsed, inc.node),
+        inc.name,
+        _Kind.counter,
+        inc.rule,
+        inc.node.toSource(),
+        site: site,
+        slot: _counterSlot(ordinals, site, inc.name, inc.tag),
+      ),
+    );
   }
   return hits;
 }
 
+bool _isDartIdName(String name) =>
+    name == 'id' || (name.length >= 3 && name.endsWith('Id'));
+
+bool _isMapIdKey(String key) =>
+    key == 'id' ||
+    (key.length >= 3 && key.endsWith('Id')) ||
+    (key.length >= 4 && key.endsWith('_id'));
+
+Set<String> _referencedCounters(AstNode scope, Set<String> counters) {
+  final Set<String> found = <String>{};
+  for (final SimpleIdentifier id in _nodesOf<SimpleIdentifier>(scope)) {
+    if (id.thisOrAncestorOfType<Comment>() != null) continue;
+    if (counters.contains(id.name)) found.add(id.name);
+  }
+  return found;
+}
+
 /// 扫描面：私有计数器（本文件里被自增 / 自加过的私有标识符）的值流进身份——拼进
 /// 字符串，或赋给名叫 `id` / `…Id` 的变量 / 具名参数 / 回包键。
-List<_Hit> _flowHits(String file, String source) {
-  final List<String> lines = _codeLines(source);
-  final Set<String> counters = <String>{};
-  for (final String code in lines) {
-    if (code.length > _maxCodeLine || code.contains('for (')) continue;
-    for (final RegExpMatch match
-        in (mentionsAny(code, _incrementLiterals)
-            ? _increment.allMatches(code)
-            : const <RegExpMatch>[])) {
-      final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
-      if (name.startsWith('_')) counters.add(name);
+List<_Hit> _flowHits(String file, String source, {CompilationUnit? unit}) {
+  if (!source.contains('++') &&
+      !source.contains('+=') &&
+      !source.contains('+')) {
+    return const <_Hit>[];
+  }
+  final CompilationUnit parsed = unit ?? _parseUnit(source);
+  final Set<String> counters = <String>{
+    for (final _IncrementSite inc in _incrementSitesIn(parsed))
+      if (!inc.inForHeader && inc.name.startsWith('_')) inc.name,
+  };
+  if (counters.isEmpty) return const <_Hit>[];
+
+  // 先收每行的插值与 id 赋值用途；同一行同一个计数器同时触发时插值优先，与旧判据一致。
+  final List<({int line, String name, String site, bool isText, String text})>
+  events = <({int line, String name, String site, bool isText, String text})>[];
+  final Set<(int, String)> textSeen = <(int, String)>{};
+  final Set<(int, String)> idSeen = <(int, String)>{};
+
+  for (final StringInterpolation interp in _nodesOf<StringInterpolation>(
+    parsed,
+  )) {
+    final Set<String> used = <String>{};
+    for (final InterpolationElement elem in interp.elements) {
+      if (elem is InterpolationExpression) {
+        used.addAll(_referencedCounters(elem.expression, counters));
+      }
     }
-    for (final RegExpMatch match
-        in (mentionsAny(code, _selfAddLiterals)
-            ? _selfAdd.allMatches(code)
-            : const <RegExpMatch>[])) {
-      counters.add(match[1]!.split('.').last);
+    if (used.isEmpty) continue;
+    final int line = _lineOf(parsed, interp);
+    final String site = _declarationOf(interp);
+    final String text = interp.toSource();
+    for (final String name in used) {
+      if (textSeen.add((line, name))) {
+        events.add((
+          line: line,
+          name: name,
+          site: site,
+          isText: true,
+          text: text,
+        ));
+      }
     }
   }
-  if (counters.isEmpty) return const <_Hit>[];
-  final String any = counters.map(RegExp.escape).join('|');
-  final RegExp interpolated = RegExp(
-    '\\\$(?:$any)\\b|\\\$\\{[^}]*\\b(?:$any)\\b[^}]*\\}',
-  );
-  final RegExp intoId = RegExp(
-    "(?:\\b(?:id|\\w+Id)\\b|'(?:id|\\w+Id|\\w+_id)')\\s*[:=](?!=).*\\b(?:$any)\\b",
-  );
+
+  void noteIntoId(AstNode anchor, AstNode valueScope) {
+    final Set<String> used = _referencedCounters(valueScope, counters);
+    if (used.isEmpty) return;
+    final int line = _lineOf(parsed, anchor);
+    final String site = _declarationOf(anchor);
+    final String text = anchor.toSource();
+    for (final String name in used) {
+      if (textSeen.contains((line, name))) continue;
+      if (idSeen.add((line, name))) {
+        events.add((
+          line: line,
+          name: name,
+          site: site,
+          isText: false,
+          text: text,
+        ));
+      }
+    }
+  }
+
+  for (final AstNode node in _nodesOf<AstNode>(parsed)) {
+    switch (node) {
+      case VariableDeclaration(:final Expression? initializer)
+          when initializer != null && _isDartIdName(node.name.lexeme):
+        noteIntoId(node, initializer);
+      case AssignmentExpression() when node.operator.lexeme == '=':
+        final String? target = _targetIdentifier(node.leftHandSide);
+        if (target != null && _isDartIdName(target)) {
+          noteIntoId(node, node.rightHandSide);
+        }
+      case NamedArgument() when _isDartIdName(node.name.lexeme):
+        noteIntoId(node, node.argumentExpression);
+      case MapLiteralEntry():
+        final Expression key = node.key;
+        if (key is SimpleStringLiteral && _isMapIdKey(key.value)) {
+          noteIntoId(node, node.value);
+        }
+      default:
+        break;
+    }
+  }
+
+  events.sort((
+    ({int line, String name, String site, bool isText, String text}) a,
+    ({int line, String name, String site, bool isText, String text}) b,
+  ) {
+    final int byLine = a.line.compareTo(b.line);
+    if (byLine != 0) return byLine;
+    return a.name.compareTo(b.name);
+  });
+
   final List<_Hit> hits = <_Hit>[];
   final Map<String, int> ordinals = <String, int>{};
-  for (int i = 0; i < lines.length; i++) {
-    final String code = lines[i];
-    if (code.length > _maxCodeLine) continue;
-    final bool text = interpolated.hasMatch(code);
-    if (!text && !intoId.hasMatch(code)) continue;
-    for (final String name in counters) {
-      if (!RegExp('\\b${RegExp.escape(name)}\\b').hasMatch(code)) continue;
-      final String site = _declarationAt(lines, i);
-      hits.add(
-        _Hit(
-          file,
-          i + 1,
-          name,
-          _Kind.counterFlow,
-          text ? 'counter interpolated into a string' : 'counter used as an id',
-          code.trim(),
-          site: site,
-          slot: _counterSlot(
-            ordinals,
-            site,
-            name,
-            text ? 'interpolated' : 'id',
-          ),
+  for (final ({int line, String name, String site, bool isText, String text}) e
+      in events) {
+    hits.add(
+      _Hit(
+        file,
+        e.line,
+        e.name,
+        _Kind.counterFlow,
+        e.isText
+            ? 'counter interpolated into a string'
+            : 'counter used as an id',
+        e.text,
+        site: e.site,
+        slot: _counterSlot(
+          ordinals,
+          e.site,
+          e.name,
+          e.isText ? 'interpolated' : 'id',
         ),
-      );
-    }
+      ),
+    );
   }
   return hits;
 }
@@ -387,226 +607,511 @@ String _counterSlot(
   return ordinal == 1 ? tag : '$tag #$ordinal';
 }
 
+bool _isIdPrefixText(String prefix) {
+  if (prefix.isEmpty) return false;
+  final int first = prefix.codeUnitAt(0);
+  final bool startsLetter =
+      (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A);
+  if (!startsLetter) return false;
+  for (int i = 1; i < prefix.length; i++) {
+    final int c = prefix.codeUnitAt(i);
+    final bool ok =
+        (c >= 0x41 && c <= 0x5A) ||
+        (c >= 0x61 && c <= 0x7A) ||
+        (c >= 0x30 && c <= 0x39) ||
+        c == 0x5F ||
+        c == 0x2D;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+const Set<String> _comparisonOperators = <String>{
+  '<',
+  '<=',
+  '>',
+  '>=',
+  '==',
+  '!=',
+};
+
+bool _isLengthIdInterpolation(StringInterpolation interp) {
+  if (interp.isMultiline) return false;
+  if (interp.elements.length != 3) return false;
+  final InterpolationElement first = interp.elements[0];
+  final InterpolationElement middle = interp.elements[1];
+  final InterpolationElement last = interp.elements[2];
+  if (first is! InterpolationString ||
+      middle is! InterpolationExpression ||
+      last is! InterpolationString) {
+    return false;
+  }
+  if (last.value.isNotEmpty || !_isIdPrefixText(first.value)) return false;
+  for (final Expression expr in _nodesOf<Expression>(middle.expression)) {
+    final bool isLength =
+        (expr is PrefixedIdentifier && expr.identifier.name == 'length') ||
+        (expr is PropertyAccess && expr.propertyName.name == 'length');
+    if (!isLength) continue;
+    final AstNode? parent = expr.parent;
+    if (parent is BinaryExpression &&
+        _comparisonOperators.contains(parent.operator.lexeme)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 /// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。
 /// 长度拿去**比较**的（`'x-${s.length > 8 ? s.substring(0, 8) : s}'`，按长度
 /// 截断）不是拿长度当号，不算。
-/// [_lengthId] 必含的字面量（`.length`）。
-const List<String> _lengthIdLiterals = <String>['.length'];
-
-final RegExp _lengthId = RegExp(
-  r"'[A-Za-z][\w-]*\$\{[^}']*?([\w?!]+(?:\.[\w?!]+)*)\.length\b"
-  r"(?!\s*(?:[<>]=?|[!=]=))[^}']*\}'",
-);
-
-List<_Hit> _lengthIdHits(String file, String source) {
+List<_Hit> _lengthIdHits(String file, String source, {CompilationUnit? unit}) {
+  if (!source.contains('.length')) return const <_Hit>[];
+  final CompilationUnit parsed = unit ?? _parseUnit(source);
   final List<_Hit> hits = <_Hit>[];
-  final List<String> lines = _codeLines(source);
   final Map<String, int> perDeclaration = <String, int>{};
-  for (int i = 0; i < lines.length; i++) {
-    final String code = lines[i];
-    if (code.length > _maxCodeLine) continue;
-    for (final RegExpMatch _
-        in (mentionsAny(code, _lengthIdLiterals)
-            ? _lengthId.allMatches(code)
-            : const <RegExpMatch>[])) {
-      // 登记键按结构认：所在声明 + 它里面第几处按长度发号，不按字面量原文、也不带
-      // 被量长度的集合名——前缀改名、`+ 1` 换成 `1 +`、换行重排、集合变量改名都不让
-      // 登记过期；挪进别的声明、同一个声明里再多一处才算新的一处。
-      final String declaration = _declarationAt(lines, i);
-      final int ordinal = perDeclaration[declaration] =
-          (perDeclaration[declaration] ?? 0) + 1;
-      hits.add(
-        _Hit(
-          file,
-          i + 1,
-          ordinal == 1
-              ? '$declaration(length id)'
-              : '$declaration(length id #$ordinal)',
-          _Kind.lengthId,
-          'id-shaped string built from a collection length',
-          code.trim(),
-        ),
-      );
-    }
+  for (final StringInterpolation interp in _nodesOf<StringInterpolation>(
+    parsed,
+  )) {
+    if (!_isLengthIdInterpolation(interp)) continue;
+    // 登记键按结构认：所在声明 + 它里面第几处按长度发号，不按字面量原文、也不带
+    // 被量长度的集合名——前缀改名、`+ 1` 换成 `1 +`、换行重排、集合变量改名都不让
+    // 登记过期；挪进别的声明、同一个声明里再多一处才算新的一处。
+    final String declaration = _declarationOf(interp);
+    final int ordinal = perDeclaration[declaration] =
+        (perDeclaration[declaration] ?? 0) + 1;
+    hits.add(
+      _Hit(
+        file,
+        _lineOf(parsed, interp),
+        ordinal == 1
+            ? '$declaration(length id)'
+            : '$declaration(length id #$ordinal)',
+        _Kind.lengthId,
+        'id-shaped string built from a collection length',
+        interp.toSource(),
+      ),
+    );
   }
   return hits;
 }
 
-/// 第 [index] 行所在的声明：类型里的成员记 `类型名.成员名`，顶层的只有名字。靠
-/// `dart format` 的缩进认层级（与 [_shapeHits] 同一套：顶层 0 列、成员 2 列）。
-String _declarationAt(List<String> lines, int index) {
-  String? owner;
-  int ownerLine = -1;
-  for (int i = index; i >= 0; i--) {
-    final String code = lines[i];
-    final String text = code.trim();
-    if (text.isEmpty || code.startsWith(' ')) continue;
-    if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
-      continue;
+/// [node] 所在的声明：类型里的成员记 `类型名.成员名`，顶层的只有名字。
+String _declarationOf(AstNode node) {
+  ClassMember? enclosingMember;
+  VariableDeclaration? enclosingVar;
+  for (AstNode? p = node; p != null; p = p.parent) {
+    if (enclosingVar == null && p is VariableDeclaration) {
+      enclosingVar = p;
     }
-    ownerLine = i;
-    if (_classStart.firstMatch(text) case final RegExpMatch type) {
-      owner = type[1]!;
-    } else {
-      return declaredNameIn(text) ?? '(anonymous)';
+    if (enclosingMember == null && p is ClassMember) {
+      enclosingMember = p;
     }
-    break;
+    final String? owner = _typeNameOf(p);
+    if (owner != null) {
+      final ClassMember? m = enclosingMember;
+      if (m == null) return owner;
+      return switch (m) {
+        MethodDeclaration() =>
+          '$owner.${m.isOperator ? 'operator${m.name.lexeme}' : m.name.lexeme}',
+        ConstructorDeclaration() =>
+          m.name == null ? '$owner.$owner' : '$owner.$owner.${m.name!.lexeme}',
+        FieldDeclaration() =>
+          '$owner.${enclosingVar?.name.lexeme ?? m.fields.variables.first.name.lexeme}',
+        PrimaryConstructorBody() => '$owner.$owner',
+      };
+    }
+    if (p is FunctionDeclaration && p.parent is CompilationUnit) {
+      final String name = p.name.lexeme;
+      return name == _syntheticSnippet ? '(anonymous)' : name;
+    }
+    if (p is TopLevelVariableDeclaration) {
+      return enclosingVar?.name.lexeme ??
+          p.variables.variables.first.name.lexeme;
+    }
   }
-  if (owner == null) return '(anonymous)';
-  for (int i = index; i > ownerLine; i--) {
-    final String code = lines[i];
-    final String text = code.trim();
-    if (text.isEmpty || code.length - code.trimLeft().length != 2) continue;
-    if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
-      continue;
-    }
-    final String? member = declaredNameIn(text);
-    if (member != null) return '$owner.$member';
-  }
-  return owner;
+  return '(anonymous)';
 }
 
 // ── 3. 承载形态 ──────────────────────────────────────────────────────────
 
-final RegExp _classStart = RegExp(
-  r'^(?:abstract |final |sealed |base |interface |mixin )*'
-  r'(?:class|mixin|extension type|extension|enum)\s+(?:const\s+)?(\w+)',
-);
+const Set<String> _mapTypeNames = <String>{
+  'Map',
+  'LinkedHashMap',
+  'HashMap',
+  'SplayTreeMap',
+};
 
-/// 组路由 / 操作的函数或方法（返回类型里有 CtlRoute / FushiOp / OpDescription）：
-/// 它的第一层局部变量被路由闭包捕获，等同于字段。
-final RegExp _builderStart = RegExp(
-  r'^(?:static )?(?:Future<)?(?:List<|Iterable<)?'
-  r'(?:CtlRoute|FushiOp|OpDescription)>*\s+(\w+)\(',
-);
-final RegExp _idField = RegExp(
-  r'^(?:static |late |final |external )*'
-  r'(?:([A-Za-z_][\w<>?,. ]*?)\s+(?:get\s+)?|(?<=final )|var\s+)'
-  r'(_?(?:id|\w+Id))\s*(?:=>|=(?!=)|;|\{)',
-);
-const String _keyType = r'(?:String|int|num|Object\??|dynamic|\w+Id)';
-final RegExp _table = RegExp(
-  '^(?:static |late |final )*'
-  '(?:(?:Map|LinkedHashMap|HashMap|SplayTreeMap)<$_keyType, ([^=;{]+)>'
-  '|Expando<([^=;{]+)>)\\??\\s+(\\w+)\\s*(?:=|;)',
-);
+const Set<String> _freshMapNames = <String>{
+  'Map',
+  'HashMap',
+  'TreeMap',
+  'LinkedMap',
+  'LinkedHashMap',
+  'LinkedTreeMap',
+  'SplayMap',
+  'SplayHashMap',
+  'SplayTreeMap',
+};
 
-/// 同一种表，但变量没写类型（`final _byId = <String, Item>{};`）。
-final RegExp _untypedTable = RegExp(
-  '^(?:static |late )*(?:final|var)\\s+(\\w+)\\s*=\\s*'
-  '(?:<$_keyType, ([^=;{]+)>\\{'
-  '|(?:Map|LinkedHashMap|HashMap|SplayTreeMap)<$_keyType, ([^=;{]+)>\\('
-  '|Expando<([^=;{]+)>\\()',
-);
+const Set<String> _plainLeafTypes = <String>{
+  'String',
+  'int',
+  'num',
+  'double',
+  'bool',
+  'Object',
+  'dynamic',
+  'DateTime',
+  'Duration',
+  'Uri',
+  'Uint8List',
+  'void',
+  'Null',
+  'Timer',
+};
+
+const Set<String> _plainGenericAnyArgTypes = <String>{
+  'Future',
+  'Completer',
+  'StreamSubscription',
+};
+
+const Set<String> _plainMapValueTypes = <String>{
+  'String',
+  'int',
+  'num',
+  'double',
+  'bool',
+  'Object',
+  'dynamic',
+};
+
+const Set<String> _expandoIdValueTypes = <String>{
+  'String',
+  'int',
+  'num',
+  'Object',
+  'dynamic',
+};
+
+bool _isBuilderReturnType(TypeAnnotation? type) {
+  if (type is! NamedType) return false;
+  final String name = type.name.lexeme;
+  if (name == 'CtlRoute' || name == 'FushiOp' || name == 'OpDescription') {
+    return true;
+  }
+  if (name == 'Future' || name == 'List' || name == 'Iterable') {
+    final List<TypeAnnotation>? args = type.typeArguments?.arguments;
+    if (args != null && args.length == 1) {
+      return _isBuilderReturnType(args.single);
+    }
+  }
+  return false;
+}
+
+bool _isIdFieldName(String name) =>
+    name == 'id' || name == '_id' || (name.length >= 3 && name.endsWith('Id'));
+
+bool _containsProcessLocalId(TypeAnnotation? type) {
+  if (type == null) return false;
+  for (final NamedType t in _nodesOf<NamedType>(type)) {
+    if (t.thisOrAncestorOfType<Comment>() != null) continue;
+    if (t.name.lexeme == 'ProcessLocalId') return true;
+  }
+  return false;
+}
+
+bool _isKeyType(TypeAnnotation type) {
+  if (type is! NamedType) return false;
+  final String name = type.name.lexeme;
+  if (name == 'String' ||
+      name == 'int' ||
+      name == 'num' ||
+      name == 'Object' ||
+      name == 'dynamic') {
+    if (type.question != null && name != 'Object') return false;
+    return true;
+  }
+  return type.question == null && name.length >= 3 && name.endsWith('Id');
+}
 
 /// 值不是对象的表（计数、标志、文本、按键串行 / 去重的在途操作）：扫描面里操作层
 /// 之外的文件不问这些——它们存的不是会被发 id 的任务 / 结果对象。
-final RegExp _plainValue = RegExp(
-  r'^(?:(?:List|Set|Iterable|Map)<)*'
-  r'(?:String|int|num|double|bool|Object|dynamic|DateTime|Duration|Uri|'
-  r'Uint8List|void|Null|Future<.*|Completer<.*|Timer|StreamSubscription<.*)\??'
-  r'(?:, (?:String|int|num|double|bool|Object|dynamic)\??)?>*\??$',
-);
+bool _isPlainValueType(TypeAnnotation type) {
+  if (type is! NamedType) return false;
+  final String name = type.name.lexeme;
+  if (_plainLeafTypes.contains(name) && type.typeArguments == null) {
+    return true;
+  }
+  if (_plainGenericAnyArgTypes.contains(name)) return true;
+  final List<TypeAnnotation>? args = type.typeArguments?.arguments;
+  if (args == null) return false;
+  if ((name == 'List' || name == 'Set' || name == 'Iterable') &&
+      args.length == 1) {
+    return _isPlainValueType(args.single);
+  }
+  if (name == 'Map' && args.length == 2) {
+    final TypeAnnotation val = args[1];
+    return _isPlainValueType(args[0]) &&
+        val is NamedType &&
+        val.typeArguments == null &&
+        _plainMapValueTypes.contains(val.name.lexeme);
+  }
+  return false;
+}
+
+bool _isConstInit(Expression? init) {
+  if (init is SetOrMapLiteral && init.constKeyword != null) return true;
+  if (init is InstanceCreationExpression && init.keyword?.lexeme == 'const') {
+    return true;
+  }
+  return false;
+}
+
+bool _isEmptyMapLiteral(Expression? init) =>
+    init is SetOrMapLiteral && init.elements.isEmpty;
 
 /// 就地建一张空表：`= <K, V>{};` / `= {};` / `= HashMap<K, V>();`。
-final RegExp _freshMap = RegExp(
-  r'=\s*(?:(?:<[^;]*>)?\{\}|(?:Linked|Splay)?(?:Hash|Tree)?Map(?:<[^;]*>)?\(\));',
-);
+bool _isFreshMap(Expression? init) {
+  if (_isEmptyMapLiteral(init)) return true;
+  if (init is MethodInvocation &&
+      isBareCall(init) &&
+      init.argumentList.arguments.isEmpty &&
+      _freshMapNames.contains(init.methodName.name)) {
+    return true;
+  }
+  if (init is InstanceCreationExpression &&
+      init.argumentList.arguments.isEmpty &&
+      _freshMapNames.contains(constructedNameOf(init).type)) {
+    return true;
+  }
+  return false;
+}
 
-enum _Scope { other, type, builder }
+/// 从变量声明类型或无类型初始化式里抽出「表的值类型 + 是否 Expando」。
+(TypeAnnotation, bool)? _extractTableShape(
+  TypeAnnotation? declaredType,
+  Expression? initializer,
+) {
+  if (declaredType is NamedType) {
+    final String name = declaredType.name.lexeme;
+    final List<TypeAnnotation>? args = declaredType.typeArguments?.arguments;
+    if (_mapTypeNames.contains(name) &&
+        args != null &&
+        args.length == 2 &&
+        _isKeyType(args[0])) {
+      return (args[1], false);
+    }
+    if (name == 'Expando' && args != null && args.length == 1) {
+      return (args.single, true);
+    }
+    return null;
+  }
+  if (declaredType != null || initializer == null) return null;
+  if (initializer is SetOrMapLiteral) {
+    final List<TypeAnnotation>? args = initializer.typeArguments?.arguments;
+    if (args != null && args.length == 2 && _isKeyType(args[0])) {
+      return (args[1], false);
+    }
+  } else if (initializer is MethodInvocation && isBareCall(initializer)) {
+    final String name = initializer.methodName.name;
+    final List<TypeAnnotation>? args = initializer.typeArguments?.arguments;
+    if (_mapTypeNames.contains(name) &&
+        args != null &&
+        args.length == 2 &&
+        _isKeyType(args[0])) {
+      return (args[1], false);
+    }
+    if (name == 'Expando' && args != null && args.length == 1) {
+      return (args.single, true);
+    }
+  } else if (initializer is InstanceCreationExpression) {
+    final NamedType type = initializer.constructorName.type;
+    final String name = type.name.lexeme;
+    final List<TypeAnnotation>? args = type.typeArguments?.arguments;
+    if (_mapTypeNames.contains(name) &&
+        args != null &&
+        args.length == 2 &&
+        _isKeyType(args[0])) {
+      return (args[1], false);
+    }
+    if (name == 'Expando' && args != null && args.length == 1) {
+      return (args.single, true);
+    }
+  }
+  return null;
+}
 
-/// 扫一个文件的 id 字段与表。靠 `dart format` 的缩进认层级（顶层 0 列、成员 2 列、
-/// 方法里第一层局部 4 列）。[opsLayer] = 操作层文件：问全部 id 字段、全部表（含组
-/// 路由的函数 / 方法里的局部表）；否则只问成员 / 顶层的、值是对象的表。
-List<_Hit> _shapeHits(String file, String source, {required bool opsLayer}) {
+/// 扫一个文件的 id 字段与表（按语法树认顶层声明、类型成员与组路由函数 / 方法里的第一层
+/// 局部变量）。[opsLayer] = 操作层文件：问全部 id 字段、全部表（含组路由的函数 /
+/// 方法里的局部表）；否则只问成员 / 顶层的、值是对象的表。
+List<_Hit> _shapeHits(
+  String file,
+  String source, {
+  required bool opsLayer,
+  CompilationUnit? unit,
+}) {
+  final CompilationUnit parsed = unit ?? _parseUnit(source);
   final List<_Hit> hits = <_Hit>[];
-  final List<String> lines = _codeLines(source);
-  _Scope scope = _Scope.other;
-  String owner = '';
-  String? method;
-  for (int i = 0; i < lines.length; i++) {
-    final String code = lines[i];
-    final String text = code.trim();
-    if (text.isEmpty) continue;
-    final int indent = code.length - code.trimLeft().length;
-    final bool closing =
-        text.startsWith('}') || text.startsWith(')') || text.startsWith('@');
-    String scopedOwner = owner;
-    if (indent == 0) {
-      method = null;
-      if (_classStart.firstMatch(text) case final RegExpMatch type) {
-        scope = _Scope.type;
-        owner = type[1]!;
-      } else if (_builderStart.firstMatch(text) case final RegExpMatch fn) {
-        scope = _Scope.builder;
-        owner = fn[1]!;
-      } else if (!closing) {
-        scope = _Scope.other;
+
+  void checkVariables(
+    VariableDeclarationList list,
+    AstNode declNode, {
+    required String? scopePrefix,
+    required bool isMember,
+  }) {
+    if (list.isConst) return;
+    for (final VariableDeclaration v in list.variables) {
+      final String varName = v.name.lexeme;
+      final String fullName = scopePrefix == null
+          ? varName
+          : '$scopePrefix.$varName';
+      if (opsLayer &&
+          isMember &&
+          _isIdFieldName(varName) &&
+          !_containsProcessLocalId(list.type)) {
+        hits.add(
+          _Hit(
+            file,
+            _lineOf(parsed, v),
+            fullName,
+            _Kind.idField,
+            'id field',
+            declNode.toSource(),
+          ),
+        );
       }
-      scopedOwner = owner;
-    } else if (indent == 2) {
-      if (scope == _Scope.other) continue;
-      if (scope == _Scope.type) {
-        if (_builderStart.firstMatch(text) case final RegExpMatch fn) {
-          method = fn[1]!;
+      if (!opsLayer && !isMember) continue;
+      final (TypeAnnotation, bool)? table = _extractTableShape(
+        list.type,
+        v.initializer,
+      );
+      if (table == null) continue;
+      final TypeAnnotation valueType = table.$1;
+      final bool isExpando = table.$2;
+      // Expando 没有键：只有「给对象配一个字符串 / 整数」的那种才是在发 id。
+      if (isExpando) {
+        if (valueType is! NamedType ||
+            valueType.typeArguments != null ||
+            !_expandoIdValueTypes.contains(valueType.name.lexeme)) {
           continue;
         }
-        if (!closing) method = null;
       }
-    } else if (indent == 4 && scope == _Scope.type && method != null) {
-      // 类里组路由的方法的第一层局部变量。
-      if (!opsLayer) continue;
-      scopedOwner = '$owner.$method';
-    } else {
-      continue;
+      // 不可变的静态目录：初始化式是 const。
+      if (_isConstInit(v.initializer)) continue;
+      final bool isDynamicOrNullableObject =
+          valueType is NamedType &&
+          valueType.typeArguments == null &&
+          ((valueType.name.lexeme == 'Object' && valueType.question != null) ||
+              valueType.name.lexeme == 'dynamic');
+      if (isDynamicOrNullableObject) {
+        // JSON 载荷不是按 id 存对象的表；操作层里初始化成空表的那种是（往里攒东西）。
+        if (!opsLayer || !_isEmptyMapLiteral(v.initializer)) continue;
+      } else if (!opsLayer) {
+        if (_isPlainValueType(valueType)) continue;
+        // 公开、由构造器传进来的 Map 字段是数据类的载荷 / 快照；私有的、或者就地建成
+        // 空表往里攒的才是「这个类自己管的表」。
+        if (!varName.startsWith('_') && !_isFreshMap(v.initializer)) continue;
+      }
+      hits.add(
+        _Hit(
+          file,
+          _lineOf(parsed, v),
+          fullName,
+          _Kind.table,
+          'keyed table',
+          declNode.toSource(),
+        ),
+      );
     }
-    if (text.startsWith('const ') || text.startsWith('static const ')) continue;
-    String named(String name) => indent == 0 ? name : '$scopedOwner.$name';
-    final bool member = indent == 0 || (indent == 2 && scope == _Scope.type);
-    if (opsLayer && member && !_classStart.hasMatch(text)) {
-      final RegExpMatch? id = _idField.firstMatch(text);
-      if (id != null && !(id[1] ?? '').contains('ProcessLocalId')) {
-        hits.add(
-          _Hit(file, i + 1, named(id[2]!), _Kind.idField, 'id field', text),
+  }
+
+  void checkBuilderLocals(FunctionBody body, String scopePrefix) {
+    if (!opsLayer || body is! BlockFunctionBody) return;
+    for (final Statement stmt in body.block.statements) {
+      if (stmt is VariableDeclarationStatement) {
+        checkVariables(
+          stmt.variables,
+          stmt,
+          scopePrefix: scopePrefix,
+          isMember: false,
         );
       }
     }
-    if (!opsLayer && !member) continue;
-    final RegExpMatch? typed = _table.firstMatch(text);
-    final RegExpMatch? untyped = typed == null
-        ? _untypedTable.firstMatch(text)
-        : null;
-    if (typed == null && untyped == null) continue;
-    final String valueType =
-        (typed?[1] ?? typed?[2] ?? untyped?[2] ?? untyped?[3] ?? untyped?[4])!;
-    final String name = typed?[3] ?? untyped![1]!;
-    // Expando 没有键：只有「给对象配一个字符串 / 整数」的那种才是在发 id。
-    if (text.contains('Expando<') &&
-        !RegExp(
-          r'^(?:String|int|num|Object|dynamic)\??$',
-        ).hasMatch(valueType)) {
-      continue;
+  }
+
+  for (final CompilationUnitMember decl in parsed.declarations) {
+    switch (decl) {
+      case TopLevelVariableDeclaration():
+        checkVariables(decl.variables, decl, scopePrefix: null, isMember: true);
+      case FunctionDeclaration():
+        if (opsLayer &&
+            decl.isGetter &&
+            _isIdFieldName(decl.name.lexeme) &&
+            !_containsProcessLocalId(decl.returnType)) {
+          hits.add(
+            _Hit(
+              file,
+              _lineOf(parsed, decl),
+              decl.name.lexeme,
+              _Kind.idField,
+              'id field',
+              decl.toSource(),
+            ),
+          );
+        }
+        if (opsLayer &&
+            !decl.isGetter &&
+            !decl.isSetter &&
+            _isBuilderReturnType(decl.returnType)) {
+          checkBuilderLocals(decl.functionExpression.body, decl.name.lexeme);
+        }
+      case ClassDeclaration() ||
+          MixinDeclaration() ||
+          EnumDeclaration() ||
+          ExtensionDeclaration() ||
+          ExtensionTypeDeclaration():
+        final String? owner = _typeNameOf(decl);
+        if (owner == null) continue;
+        for (final ClassMember member in _membersOfType(decl)) {
+          switch (member) {
+            case FieldDeclaration():
+              checkVariables(
+                member.fields,
+                member,
+                scopePrefix: owner,
+                isMember: true,
+              );
+            case MethodDeclaration():
+              if (opsLayer &&
+                  member.isGetter &&
+                  _isIdFieldName(member.name.lexeme) &&
+                  !_containsProcessLocalId(member.returnType)) {
+                hits.add(
+                  _Hit(
+                    file,
+                    _lineOf(parsed, member),
+                    '$owner.${member.name.lexeme}',
+                    _Kind.idField,
+                    'id field',
+                    member.toSource(),
+                  ),
+                );
+              } else if (opsLayer &&
+                  !member.isGetter &&
+                  !member.isSetter &&
+                  _isBuilderReturnType(member.returnType)) {
+                checkBuilderLocals(member.body, '$owner.${member.name.lexeme}');
+              }
+            case ConstructorDeclaration():
+            case PrimaryConstructorBody():
+              break;
+          }
+        }
+      default:
+        break;
     }
-    // 不可变的静态目录：初始化式是 const（可能折到下一行）。
-    final String next = i + 1 < lines.length ? lines[i + 1].trim() : '';
-    if (text.contains('= const ') ||
-        (text.endsWith('=') && next.startsWith('const '))) {
-      continue;
-    }
-    if (valueType == 'Object?' || valueType == 'dynamic') {
-      // JSON 载荷不是按 id 存对象的表；操作层里初始化成空表的那种是（往里攒东西）。
-      final bool emptyInit = RegExp(r'=\s*(?:<[^>]+>)?\{\};').hasMatch(text);
-      if (!opsLayer || !emptyInit) continue;
-    } else if (!opsLayer) {
-      if (_plainValue.hasMatch(valueType)) continue;
-      // 公开、由构造器传进来的 Map 字段是数据类的载荷 / 快照；私有的、或者就地建成
-      // 空表往里攒的才是「这个类自己管的表」。
-      final bool created =
-          _freshMap.hasMatch(text) ||
-          (text.endsWith('=') && _freshMap.hasMatch('= $next'));
-      if (!name.startsWith('_') && !created) continue;
-    }
-    hits.add(_Hit(file, i + 1, named(name), _Kind.table, 'keyed table', text));
   }
   return hits;
 }
@@ -620,11 +1125,13 @@ List<_Hit> _hitsOf(String file, String source) {
   final (String, List<_Hit>)? cached = _hitCache[file];
   if (cached != null && identical(cached.$1, source)) return cached.$2;
   final bool ops = _isOpsLayer(file);
+  final CompilationUnit unit = _parseUnit(source);
   final List<_Hit> hits = <_Hit>[
-    if (ops) ..._counterHits(file, source),
-    if (file != _definingFile) ..._flowHits(file, source),
-    ..._lengthIdHits(file, source),
-    if (file != _definingFile) ..._shapeHits(file, source, opsLayer: ops),
+    if (ops) ..._counterHits(file, source, unit: unit),
+    if (file != _definingFile) ..._flowHits(file, source, unit: unit),
+    ..._lengthIdHits(file, source, unit: unit),
+    if (file != _definingFile)
+      ..._shapeHits(file, source, opsLayer: ops, unit: unit),
   ];
   _hitCache[file] = (source, hits);
   return hits;
@@ -659,8 +1166,6 @@ List<String> _problems(Map<String, String> sources) {
 }
 
 // ── 1. 类型收口 ──────────────────────────────────────────────────────────
-
-String _stripComments(String source) => _codeLines(source).join('\n');
 
 /// 把源码扫成两份等长的文本：[code] 里注释换成了空白，[mask] 里字符串的内容（含
 /// 插值里的代码）也换成了空白——括号 / 分号只在 [mask] 上数，字符串和注释里的不算。
@@ -889,10 +1394,37 @@ const String _mint =
     r"ProcessLocalId._( '${kind ?? this.kind}-$processLocalEpoch-' "
     r"'${(++_sequence).toRadixString(36)}', )";
 
+/// 定义文件里按语法树返回 `ProcessLocalId` / `ProcessLocalId?` 的声明名。
+Set<String> _processLocalIdProducers(CompilationUnit unit) {
+  bool isProcessLocalIdType(TypeAnnotation? type) =>
+      type is NamedType && type.name.lexeme == 'ProcessLocalId';
+
+  final Set<String> producers = <String>{};
+  for (final AstNode node in _nodesOf<AstNode>(unit)) {
+    switch (node) {
+      case FunctionDeclaration() when isProcessLocalIdType(node.returnType):
+        producers.add(node.name.lexeme);
+      case MethodDeclaration() when isProcessLocalIdType(node.returnType):
+        producers.add(node.name.lexeme);
+      case VariableDeclarationList() when isProcessLocalIdType(node.type):
+        for (final VariableDeclaration v in node.variables) {
+          if (v.initializer != null) producers.add(v.name.lexeme);
+        }
+      default:
+        break;
+    }
+  }
+  return producers;
+}
+
 /// 定义文件里除唯一构造点 / 唯一写入口之外的问题（空 = 类型收口成立）。
 List<String> _definitionProblems(String source) {
-  final String code = _stripComments(source);
+  final String code = _Scanner(source).codeText;
   final String flat = code.replaceAll(RegExp(r'\s+'), ' ');
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
   final List<String> problems = <String>[];
   // 库内的第二个构造口 / 写入口（子类的 super._、implements、typedef 别名、扩展、
   // 顶层函数……）都得先多一个声明或改一个声明头：整份清单逐条对登记。
@@ -945,13 +1477,9 @@ List<String> _definitionProblems(String source) {
     );
   }
   // 能交出一个 ProcessLocalId 的声明只有：登记口 put / idOf，和 _store 里的局部 id。
-  final Set<String> producers = <String>{
-    for (final RegExpMatch m in RegExp(
-      r'\bProcessLocalId\??\s+(?:get\s+)?(\w+)\s*(?:\(|=>|=(?!=)|\{)',
-    ).allMatches(code))
-      m[1]!,
-  };
-  final Set<String> extra = producers.difference(<String>{'put', 'idOf', 'id'});
+  final Set<String> extra = _processLocalIdProducers(
+    unit,
+  ).difference(<String>{'put', 'idOf', 'id'});
   if (extra.isNotEmpty) {
     problems.add('定义文件里多了能交出 ProcessLocalId 的声明：${extra.join(' ')}');
   }

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-868 源码守卫：打开 EPUB 偶发「看似打开、翻页永久失效、进度不保存」。
 ///
 /// 根因 = 内容就绪兜底看门狗的超时回调只摘遮罩，却漏了复位导航态（恢复在飞 / 文档
@@ -24,13 +26,6 @@ void main() {
     return f.readAsStringSync().replaceAll('\r\n', '\n');
   }
 
-  String body(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThan(-1), reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    return src.substring(start, end);
-  }
-
   late final String nav;
   setUpAll(() {
     nav = read(
@@ -49,12 +44,10 @@ void main() {
       isTrue,
       reason: '驱动器把 RestoreFailed 交给宿主，宿主转到 _onRestoreFailed',
     );
-    final String failed = body(
-      nav,
-      'void _onRestoreFailed(RestoreFailed failure) {',
-    );
+    final DartSource navigation = DartSource(nav);
+    final String failed = navigation.bodyCode('_onRestoreFailed');
     expect(failed.contains('_unwindNavigation();'), isTrue);
-    final String unwind = body(nav, 'void _unwindNavigation() {');
+    final String unwind = navigation.bodyCode('_unwindNavigation');
     expect(
       unwind.contains('completer.complete(false);'),
       isTrue,

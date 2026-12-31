@@ -390,7 +390,7 @@ class _Walker extends RecursiveAstVisitor<void> {
     if (_pastCutoff(node)) return;
     super.visitInstanceCreationExpression(node);
     if (_wrapped > 0) return;
-    final String type = node.constructorName.type.name.lexeme;
+    final String type = constructedNameOf(node).type;
     if (type == 'Timer' || type == 'AppLifecycleListener') {
       events.add(_Attach(node, _holderMatchers(node, '')));
     }

@@ -45,6 +45,7 @@
   "home_onboarding_card_start": "Einrichtung fortsetzen",
   "home_panel_panorama_hint": "Alle Cover und gesammelten Wörter als erkundbarer 3D-Himmel",
   "home_panel_panorama_title": "Bibliothekspanorama",
+  "home_pending_cards_notice": "Noch nicht an Anki gesendet. Öffnen, um sie zu prüfen oder zu senden.",
   "home_profile_chip_tooltip": "Standardprofil: $name",
   "home_profile_menu_binding_note": "Werke mit zugewiesenem Profil nutzen weiter ihr eigenes",
   "home_profile_menu_header": "Standardprofil (wenn nichts zugewiesen ist)",

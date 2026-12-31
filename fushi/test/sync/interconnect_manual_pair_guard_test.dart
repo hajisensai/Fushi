@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import 'sync_settings_schema_source_corpus.dart';
 
 /// TODO-963: 手动输入 IP 的「先探测再配对」闭环源码守卫。
@@ -12,7 +13,7 @@ import 'sync_settings_schema_source_corpus.dart';
 ///
 /// 这些是**纯客户端 UI 接线**，没有对应的 widget/unit 测试守着——一旦有人把
 /// `_addOrEditUrl` 回退成「只存地址不探测」，或把配对重新耦合回 mDNS 设备行，
-/// analyze / 现有 sync 单测都不会红。此守卫在最强可落地层（源码切片）钉住闭环：
+/// analyze / 现有 sync 单测都不会红。此守卫在最强可落地层（源码）钉住闭环：
 /// 手动 add → 探测 → 配对入口存在，且配对编排不吃 mDNS 的 `FushiDevice`。
 void main() {
   late String source;
@@ -88,16 +89,11 @@ void main() {
       reason: '配对成功后未自动落 token（_onPairSuccess）',
     );
 
-    // _runPairingV2 的签名区间内不得出现 FushiDevice —— 保证它 host-agnostic，
+    // _runPairingV2 的声明内不得出现 FushiDevice —— 保证它 host-agnostic，
     // 手动 IP 与 mDNS 发现走同一条编排而非各写一份 / 只对发现设备开放。
-    final int orchestrateStart = source.indexOf('Future<void> _runPairingV2({');
-    final int orchestrateEnd = source.indexOf('Future<String> _onPairSuccess(');
-    expect(orchestrateStart, greaterThanOrEqualTo(0));
-    expect(orchestrateEnd, greaterThan(orchestrateStart));
-    final String orchestrate = source.substring(
-      orchestrateStart,
-      orchestrateEnd,
-    );
+    final String orchestrate = DartSource.files(
+      syncSettingsSchemaFiles(),
+    ).declarationCode('_runPairingV2');
     expect(
       orchestrate.contains('FushiDevice'),
       isFalse,

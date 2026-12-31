@@ -809,7 +809,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   nodeStartRawOffsets: new WeakMap(),
   contentStream: null,
   rangeMap: null,
-  sentenceDelimiters: '。！？.!?',
+  sentenceDelimiters: '。！？.!?।॥',
   totalChapterChars: 0,
   currentScreenIndex: 0,
   revealComplete: true,

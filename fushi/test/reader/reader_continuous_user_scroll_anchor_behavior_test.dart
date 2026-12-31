@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
 
@@ -72,12 +73,7 @@ void main() {
       final String source = File(
         'lib/src/pages/implementations/reader_fushi_page.dart',
       ).readAsStringSync();
-      final int start = source.indexOf(
-        'Future<void> _evaluateScrollForward(String js) async {',
-      );
-      expect(start, isNonNegative, reason: '_evaluateScrollForward must exist');
-      final int end = source.indexOf('\n  }\n', start);
-      final String body = source.substring(start, end);
+      final String body = DartSource(source).bodyCode('_evaluateScrollForward');
       final int note = body.indexOf('r.noteUserScroll()');
       final int forwarded = body.indexOf(r'$js');
       expect(note, isNonNegative, reason: 'forward must call noteUserScroll');

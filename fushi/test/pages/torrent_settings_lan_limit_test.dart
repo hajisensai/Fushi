@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
@@ -229,29 +230,20 @@ void main() {
       contains('_applyConfig(config,'),
       reason: 'postConfig 必须把整套配置作为一条命令投给工作 isolate',
     );
-    final int command = client.indexOf(
-      'EmbeddedTorrentCommand<void> _applyConfig(',
-    );
-    expect(command, greaterThanOrEqualTo(0), reason: '缺 _applyConfig 命令');
+    final DartSource commands = DartSource(client);
     expect(
-      client.substring(command, client.indexOf(';', command)),
+      commands.bodyCode('_applyConfig'),
       contains('s.host.applyConfig(config,'),
       reason: '工作 isolate 里必须调 EmbeddedTorrentHost.applyConfig',
     );
-    final String host = maskComments(
-      File(
-        '../packages/fushi_engine/lib/media/torrent/'
-        'embedded_torrent_host.dart',
-      ).readAsStringSync(),
+    final DartSource host = DartSource.file(
+      '../packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart',
     );
-    final String apply = methodBody(
-      host,
-      'void applyConfig(QbConnectionConfig config',
+    final String call = host.code(
+      callsNamed(host.body('applyConfig'), 'applyLimits').single,
     );
-    final int call = apply.indexOf('applyLimits(');
-    expect(call, greaterThanOrEqualTo(0), reason: 'applyConfig 必须下发限速');
     expect(
-      apply.substring(call, apply.indexOf(');', call)),
+      call,
       contains('limitLocalPeers: config.limitLocalPeers'),
       reason: 'the LAN toggle must reach native, or it silently does nothing',
     );

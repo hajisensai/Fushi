@@ -504,10 +504,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // （[_remoteSrtRefetchFor]）——BUG-4197：收下来的字幕书 bookKey 指向收端再生成
         // 的正文，不再为空，按 bookKey 为空判会把入口藏掉。
         if (book != null && _remoteSrtRefetchFor(book.uid) != null) {
+          final bool updateAvailable = _remoteAudiobookHasUpdate(
+            remoteAudiobookRevisionKeyForSrt(book.uid),
+          );
           return _remoteRefetchActions(
-            updateAvailable: _remoteAudiobookHasUpdate(
-              remoteAudiobookRevisionKeyForSrt(book.uid),
-            ),
+            updateAvailable: updateAvailable,
             refreshSubtitles: () async {
               final RemoteAudiobookInfo remote = _remoteSrtRefetchFor(
                 book.uid,
@@ -520,7 +521,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                 book.uid,
               )!;
               Navigator.pop(menu);
-              await _refetchRemoteSrtAudiobook(remote, subtitlesOnly: false);
+              await _refetchRemoteSrtAudiobook(
+                remote,
+                subtitlesOnly: false,
+                updateOnly: updateAvailable,
+              );
             },
           );
         }
@@ -529,10 +534,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         if (bookKey.isEmpty || _remoteAudiobookRefetchFor(bookKey) == null) {
           return const <DialogAction>[];
         }
+        final bool updateAvailable = _remoteAudiobookHasUpdate(
+          remoteAudiobookRevisionKeyForBook(bookKey),
+        );
         return _remoteRefetchActions(
-          updateAvailable: _remoteAudiobookHasUpdate(
-            remoteAudiobookRevisionKeyForBook(bookKey),
-          ),
+          updateAvailable: updateAvailable,
           refreshSubtitles: () => _refetchRemoteAudiobook(
             _remoteAudiobookRefetchFor(bookKey)!,
             bookKey,
@@ -542,6 +548,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             _remoteAudiobookRefetchFor(bookKey)!,
             bookKey,
             subtitlesOnly: false,
+            updateOnly: updateAvailable,
           ),
           keepLocal: _remoteAudiobookInConflict(bookKey)
               ? () => _keepLocalAudiobookVersion(bookKey)

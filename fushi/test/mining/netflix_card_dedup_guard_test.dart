@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1270 guard：Netflix 沉浸制卡的三个用户报障，锁在两份扩展镜像里防回归。
 ///
 /// - Bug A：卡里字幕重复两次。根因 = `extractNetflixCueText` 把 Netflix「外层定位 span >
@@ -58,6 +60,11 @@ void main() {
 
       test('[$root] Bug C：确认在播即刻 beginClip，不用固定 warmup 吃掉头部提前量', () {
         final String src = File('$root/content.js').readAsStringSync();
+        final String batch = methodBody(
+          src,
+          'async function fushiRunNetflixBatch(',
+          lexicon: SourceLexicon.js,
+        );
         // TODO-1361（BUG-685）后「确认在播」由 fushiWaitForPlaying 承担：以 currentTime
         // 真正前进为唯一判据，条件满足即返回 → 即刻 beginClip，仍无固定 warmup。
         expect(
@@ -65,18 +72,18 @@ void main() {
           isTrue,
           reason: '$root content.js 缺确认在播（currentTime 前进）门（Bug C）',
         );
-        final int playIdx = src.indexOf(
+        final int playIdx = batch.indexOf(
           'const advancing = await fushiWaitForPlaying',
         );
-        final int beginIdx = src.indexOf("type: 'beginClip'");
+        final int beginIdx = batch.indexOf("type: 'beginClip'");
         expect(
           playIdx >= 0 && beginIdx > playIdx,
           isTrue,
           reason: '$root content.js beginClip 顺序异常',
         );
         expect(
-          src.substring(playIdx, beginIdx).contains('await sleep(200)'),
-          isFalse,
+          batch.indexOf('await sleep(200)', playIdx),
+          anyOf(-1, greaterThan(beginIdx)),
           reason: '$root content.js beginClip 前仍残留固定 200ms warmup（Bug C 未修）',
         );
         // 锚点里**不带声明关键字**：不变式是「默认边距仍是 200ms」，var/let/const 是格式

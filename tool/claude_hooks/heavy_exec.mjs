@@ -52,7 +52,7 @@ export function routeFor(command, cwd, own = checkoutOf(path.dirname(fileURLToPa
   const local = checkoutOf(cwd);
   const fvm = exeName(command[0]) === 'fvm';
   const entry = heavyEntry(fvm ? command.slice(1) : command);
-  if (workspaceRun(command) || workspaceScript(command, cwd) || externalCargo(command, cwd) || externalCTest(command, cwd) || (entry && !entry.path && (!local || fvm))) {
+  if (workspaceRun(command) || workspaceScript(command, cwd) || externalCargo(command, cwd) || externalCTest(command, cwd) || (entry && !entry.path && !local)) {
     return { checkout: hasGuest ? own : null, workspace: true };
   }
   return { checkout: entry ? local : null, workspace: false };

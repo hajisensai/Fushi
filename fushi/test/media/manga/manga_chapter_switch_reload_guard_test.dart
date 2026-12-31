@@ -1,8 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-2884：换章时 WebView 一直挂在树上（onWebViewCreated 不会再来），
 /// 只有页面换上装好的一章（`loaderHostAdoptChapter`，装载链见
@@ -23,21 +24,12 @@ void main() {
     'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
   ).readAsStringSync();
 
-  String body(String src, String signature, String nextSignature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: signature);
-    final int end = src.indexOf(nextSignature, start);
-    expect(end, greaterThan(start), reason: nextSignature);
-    return src.substring(start, end);
-  }
-
   test(
     'presenting a payload on a live WebView reloads the window document',
     () {
-      final String present = methodBody(
+      final String present = DartSource(
         source,
-        'Future<void> loaderHostAdoptChapter(MangaLoadedChapter chapter)',
-      );
+      ).bodyCode('loaderHostAdoptChapter');
       final int installed = present.indexOf('_payload = payload;');
       final int reload = present.indexOf(
         'if (_controller != null) await _nav.window.load();',
@@ -54,7 +46,7 @@ void main() {
   test(
     'a reload requested while a window load is in flight is not dropped',
     () {
-      final String load = methodBody(window, 'Future<void> load() async {');
+      final String load = DartSource(window).bodyCode('load');
       expect(load, isNot(contains('|| _navigating) return;')));
       expect(load, contains('while (_navigating) {'));
       expect(load, contains('await inFlight.future;'));
@@ -62,40 +54,51 @@ void main() {
     },
   );
 
-  test('every state that unmounts the WebView releases its controller first', () {
-    // 「本章未下载」/ 加载失败分支把 WebView 移出树；controller 不交还，之后
-    // 换回正文时 _presentPayload 会拿已销毁的 controller 去 loadData。
-    final RegExp unmount = RegExp(
-      r'_loadFailed = true|_chapterNotDownloaded = true',
-    );
-    final List<RegExpMatch> sites = unmount.allMatches(source).toList();
-    expect(sites, isNotEmpty);
-    for (final RegExpMatch site in sites) {
-      final int setStateAt = source.lastIndexOf('setState(', site.start);
-      final String before = source.substring(
-        source.lastIndexOf('\n', source.lastIndexOf('\n', setStateAt) - 1),
-        setStateAt,
-      );
-      expect(
-        before,
-        contains('_releaseWebView();'),
-        reason:
-            'line ${'\n'.allMatches(source.substring(0, site.start)).length + 1}',
-      );
-    }
-  });
+  test(
+    'every state that unmounts the WebView releases its controller first',
+    () {
+      // 「本章未下载」/ 加载失败分支把 WebView 移出树；controller 不交还，之后
+      // 换回正文时 _presentPayload 会拿已销毁的 controller 去 loadData。
+      final DartSource page = DartSource(source);
+      final List<AssignmentExpression> sites =
+          nodesOf<AssignmentExpression>(page.unit)
+              .where(
+                (AssignmentExpression a) => const <String>{
+                  '_loadFailed = true',
+                  '_chapterNotDownloaded = true',
+                }.contains(a.toSource()),
+              )
+              .toList();
+      expect(sites, isNotEmpty);
+      for (final AssignmentExpression site in sites) {
+        final MethodInvocation call = site
+            .thisOrAncestorOfType<MethodInvocation>()!;
+        expect(call.methodName.name, 'setState');
+        final ExpressionStatement statement =
+            call.parent! as ExpressionStatement;
+        final Block block = statement.parent! as Block;
+        final int at = block.statements.indexOf(statement);
+        expect(at, greaterThan(0));
+        expect(
+          block.statements[at - 1].toSource(),
+          '_releaseWebView();',
+          reason: site.toSource(),
+        );
+      }
+    },
+  );
 
   test(
     'the turn drain after a window load drops steps during a chapter switch',
     () {
-      final String load = methodBody(window, 'Future<void> load() async {');
+      final String load = DartSource(window).bodyCode('load');
       expect(load, contains('if (_loadWaiters == 0) _navigator.drainTurns();'));
       expect(
-        methodBody(navigator, 'void drainTurns() {'),
+        DartSource(navigator).bodyCode('drainTurns'),
         contains('canApply: _canApplyTurn,'),
       );
       expect(
-        body(navigator, 'bool _canApplyTurn() =>', ';'),
+        DartSource(navigator).bodyCode('_canApplyTurn'),
         contains(
           '_host.navHostAlive && !window.navigating && !_switchingChapter',
         ),
@@ -104,11 +107,7 @@ void main() {
   );
 
   test('page image URLs carry the page session generation', () {
-    final String build = body(
-      window,
-      '}) _buildDocument(',
-      'MangaWindowNavigation _currentNavigation(',
-    );
+    final String build = DartSource(window).bodyCode('_buildDocument');
     expect(build, contains('version: _host.navHostPageSessionGeneration,'));
     expect(build, contains('scope: _host.navHostPageScope,'));
     expect(

@@ -23,6 +23,7 @@ class _DiagMining implements FushiRemoteMiningService {
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    bool originalSentenceAudioMissed = false,
   }) async => entryResult;
 
   @override

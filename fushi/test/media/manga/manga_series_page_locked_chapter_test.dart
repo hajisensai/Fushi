@@ -71,11 +71,19 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
   Future<Uint8List> fetchChapterPage(OnlineMangaPageRef page) =>
       throw StateError('the series page must not fetch pages');
 
+  /// 非 null 时入库取封面等它放行：把「正在入库」这段窗口钉住。
+  Completer<void>? coverGate;
+  int coverFetches = 0;
+
   @override
   Future<List<int>> fetchCover(
     OnlineMangaLibraryEntry entry,
     String url,
-  ) async => <int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  ) async {
+    coverFetches++;
+    await coverGate?.future;
+    return <int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  }
 }
 
 /// 能登录的适配器：登录目标指向一个「浏览器持有 cookie」的运行时。
@@ -466,48 +474,108 @@ void main() {
     expect(await jobFor(bookKey, '/chapter/2'), isNull);
   });
 
-  testWidgets('未入库的作品点下载：先入库再入队', (WidgetTester tester) async {
-    await tester.runAsync(() async {
-      tester.view.physicalSize = const Size(1440, 1000);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-      final _FakeAdapter adapter = _FakeAdapter();
-      final OnlineMangaLibraryService service = library(adapter);
-      final _TestAppModel appModel = _TestAppModel(db, service, root);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: <Override>[
-            platformServicesProvider.overrideWithValue(testPlatformServices()),
-            appProvider.overrideWith((ref) => appModel),
-          ],
-          child: TranslationProvider(
-            child: withShortcutScope(
-              MaterialApp(
-                home: MangaSeriesPage(
-                  target: SourceMangaSeriesTarget(
-                    adapter: adapter,
-                    seed: _entry(),
-                    service: service,
-                    sourceLabel: 'Fake',
-                  ),
+  /// 从源浏览页打开一部还没入库的作品。
+  Future<void> openFromSource(
+    WidgetTester tester,
+    OnlineMangaRuntimeAdapter adapter, {
+    OnlineMangaLibraryEntry? seed,
+  }) async {
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final OnlineMangaLibraryService service = library(adapter);
+    final _TestAppModel appModel = _TestAppModel(db, service, root);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((ref) => appModel),
+        ],
+        child: TranslationProvider(
+          child: withShortcutScope(
+            MaterialApp(
+              home: MangaSeriesPage(
+                target: SourceMangaSeriesTarget(
+                  adapter: adapter,
+                  seed: seed ?? _entry(),
+                  service: service,
+                  sourceLabel: 'Fake',
                 ),
               ),
             ),
           ),
         ),
-      );
-      await pumpUntilFound(tester, find.text('Chapter 1'));
-      expect(await db.select(db.epubBooks).get(), isEmpty);
-      await tester.tap(
-        find.byKey(
-          const ValueKey<String>('manga_chapter_download_button_/chapter/1'),
-        ),
-      );
+      ),
+    );
+    await pumpUntilFound(tester, find.text('Chapter 1'));
+    expect(await db.select(db.epubBooks).get(), isEmpty);
+  }
+
+  Finder downloadButton(String chapterKey) =>
+      find.byKey(ValueKey<String>('manga_chapter_download_button_$chapterKey'));
+
+  testWidgets('未入库的作品点下载：先入库再入队', (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await openFromSource(tester, _FakeAdapter());
+      await tester.tap(downloadButton('/chapter/1'));
       await pumpUntilState(tester, () async {
         final List<EpubBookRow> books = await db.select(db.epubBooks).get();
         return books.isNotEmpty &&
             await jobFor(books.single.bookKey, '/chapter/1') != null;
       }, what: '入库并入队');
+    });
+  });
+
+  testWidgets('入库还没完就点第二章的下载：等同一次入库，两章都入队', (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      final _FakeAdapter adapter = _FakeAdapter()
+        ..coverGate = Completer<void>();
+      final OnlineMangaLibraryEntry base = _entry();
+      await openFromSource(
+        tester,
+        adapter,
+        seed: base.copyWith(
+          series: const OnlineMangaSeries(
+            key: '/series/fixture',
+            title: 'Fixture series',
+            coverUrl: 'https://example.org/cover.png',
+            raw: <String, Object?>{'url': '/series/fixture'},
+          ),
+          chapters: const <OnlineMangaChapter>[
+            OnlineMangaChapter(
+              key: '/chapter/2',
+              name: 'Chapter 2',
+              number: 2,
+              raw: <String, Object?>{'url': '/chapter/2'},
+            ),
+            OnlineMangaChapter(
+              key: '/chapter/1',
+              name: 'Chapter 1',
+              number: 1,
+              raw: <String, Object?>{'url': '/chapter/1'},
+            ),
+          ],
+        ),
+      );
+      // 页面自己也会取封面来画：只看点下载之后新起的那次。
+      final int shown = adapter.coverFetches;
+      await tester.tap(downloadButton('/chapter/1'));
+      await pumpUntilState(
+        tester,
+        () async => adapter.coverFetches > shown,
+        what: '入库在取封面',
+      );
+      expect(await db.select(db.epubBooks).get(), isEmpty);
+      await tester.tap(downloadButton('/chapter/2'));
+      await tester.pump();
+      adapter.coverGate!.complete();
+      await pumpUntilState(tester, () async {
+        final List<EpubBookRow> books = await db.select(db.epubBooks).get();
+        return books.isNotEmpty &&
+            await jobFor(books.single.bookKey, '/chapter/1') != null &&
+            await jobFor(books.single.bookKey, '/chapter/2') != null;
+      }, what: '两章都入队');
+      expect(await db.select(db.epubBooks).get(), hasLength(1));
     });
   });
 

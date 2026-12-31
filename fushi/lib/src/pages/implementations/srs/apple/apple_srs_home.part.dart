@@ -180,7 +180,7 @@ extension _AppleSrsHome on _SrsDeckListPageState {
       FushiHeaderMoreEntry(
         key: const ValueKey<String>('srs_export_apkg'),
         icon: FushiIcons.upload,
-        label: t.srs_export_apkg,
+        label: t.srs_export_action,
         section: data,
         onSelected: () => srsRunLogged(
           'SrsDeckList.export',

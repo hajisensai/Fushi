@@ -184,6 +184,7 @@ VideoPlayerShortcutActions _actions(List<String> log) {
     alignSubtitleToPrev: () => record('alignSubtitleToPrev'),
     alignSubtitleToNext: () => record('alignSubtitleToNext'),
     enterCaret: () => record('enterCaret'),
+    showMediaInfo: () => record('showMediaInfo'),
     openStudyStatistics: () => record('openStudyStatistics'),
     toggleStudyClock: () => record('toggleStudyClock'),
     escape: () => record('escape'),

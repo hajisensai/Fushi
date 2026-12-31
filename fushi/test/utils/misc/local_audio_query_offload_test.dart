@@ -7,6 +7,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 /// 查词发音性能/并发根因修复的守卫（BUG：慢库无上限阻塞 UI isolate +
 /// readWrite 抢锁 fail-open 成「暂无发音」）：
 ///
@@ -19,199 +21,175 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 /// 3. `TtsChannel.speak` 已删（全仓零调用者的死代码），不得复活。
 String _read(String path) => File(path).readAsStringSync();
 
-/// 取 [source] 中从 [startMarker] 到 [endMarker]（不含）之间的方法体切片。
-String _slice(String source, String startMarker, String endMarker) {
-  final int start = source.indexOf(startMarker);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-  final int end = source.indexOf(endMarker, start);
-  expect(end, greaterThan(start), reason: '找不到 $endMarker');
-  return source.substring(start, end);
-}
-
 void main() {
-  group('source guards: read-only query path + runIsolateWithRoots offload', () {
-    final String dbSrc = _read('lib/src/utils/misc/local_audio_db.dart');
-    final String ttsSrc = _read('lib/src/utils/misc/tts_channel.dart');
+  group(
+    'source guards: read-only query path + runIsolateWithRoots offload',
+    () {
+      final String dbSrc = _read('lib/src/utils/misc/local_audio_db.dart');
+      final String ttsSrc = _read('lib/src/utils/misc/tts_channel.dart');
 
-    test('LocalAudioDb.ensureIndexes exists with the exact signature', () {
-      expect(
-        dbSrc,
-        contains('static Future<void> ensureIndexes(String dbPath)'),
-      );
-    });
+      final DartSource db = DartSource(dbSrc);
+      final DartSource tts = DartSource(ttsSrc);
 
-    test('CREATE INDEX DDL only lives in the index-building region, nowhere '
-        'else', () {
-      // BUG-1667：索引真相源从裸 DDL 串常量（`_indexDdls`）改成「表 + 列」spec
-      // （`_indexSpecs`），DDL 现在由 `_ensureIndexesImpl` 按缺失项拼出来——因为
-      // `CREATE INDEX IF NOT EXISTS` 只按**索引名**判存在，判不了「真库已有同列
-      // 异名索引」。本断言的意图不变：DDL 只许出现在建索引区段里，查询路径
-      // （queryMeta / extractBlob）一律只读、零 DDL。
-      final int specConst = dbSrc.indexOf('_indexSpecs = <(');
-      final int queryStart = dbSrc.indexOf(
-        'static ({String file, String source})? queryMeta(',
-      );
-      expect(
-        specConst,
-        greaterThanOrEqualTo(0),
-        reason: '索引真相源必须是单一常量 _indexSpecs',
-      );
-      expect(queryStart, greaterThan(specConst));
-      final Iterable<Match> hits = 'CREATE INDEX'.allMatches(dbSrc);
-      expect(hits.isNotEmpty, isTrue);
-      for (final Match m in hits) {
+      test('LocalAudioDb.ensureIndexes exists with the exact signature', () {
         expect(
-          m.start,
-          inInclusiveRange(specConst, queryStart),
-          reason: '查询路径（queryMeta/extractBlob）不得再有任何 DDL',
-        );
-      }
-      // 仍然恰好两条索引（entries + android），别悄悄多塞。
-      expect(
-        'name:'.allMatches(_slice(dbSrc, '_indexSpecs = <(', ';')).length,
-        2,
-        reason: '恰好两条索引 spec（entries + android）',
-      );
-    });
-
-    test('queryMeta opens readOnly and has no DDL / no readWrite', () {
-      final String body = _slice(
-        dbSrc,
-        'static ({String file, String source})? queryMeta(',
-        'static String? extractBlob({',
-      );
-      expect(body, contains('OpenMode.readOnly'));
-      expect(body.contains('OpenMode.readWrite'), isFalse);
-      expect(body.contains('CREATE INDEX'), isFalse);
-    });
-
-    test('extractBlob opens readOnly and has no DDL / no readWrite', () {
-      final String body = _slice(
-        dbSrc,
-        'static String? extractBlob({',
-        'static String? queryAndExtract({',
-      );
-      expect(body, contains('OpenMode.readOnly'));
-      expect(body.contains('OpenMode.readWrite'), isFalse);
-      expect(body.contains('CREATE INDEX'), isFalse);
-    });
-
-    test('readWrite is used exactly once, inside ensureIndexes', () {
-      final Iterable<Match> hits = 'OpenMode.readWrite'.allMatches(dbSrc);
-      expect(hits.length, 1, reason: '唯一的读写打开点只能是 ensureIndexes 的建索引连接');
-      final int ensureStart = dbSrc.indexOf(
-        'static Future<void> ensureIndexes',
-      );
-      final int queryStart = dbSrc.indexOf('queryMeta(');
-      expect(hits.first.start, greaterThan(ensureStart));
-      expect(hits.first.start, lessThan(queryStart));
-    });
-
-    test('desktop setLocalAudioDbs kicks ensureIndexes per db (unawaited)', () {
-      final String body = _slice(
-        ttsSrc,
-        'Future<bool> setLocalAudioDbs(List<LocalAudioDbConfig> dbs) async {',
-        'Future<bool> setLocalAudioDb(String path)',
-      );
-      expect(
-        body,
-        contains('unawaited(LocalAudioDb.ensureIndexes('),
-        reason: '绑定期后台补索引，对齐 Android 的做法',
-      );
-    });
-
-    test(
-      'desktop queryLocalAudio runs its SQLite body in runIsolateWithRoots',
-      () {
-        final String body = _slice(
-          ttsSrc,
-          'Future<Map<String, dynamic>?> queryLocalAudio(',
-          'Future<String?> extractLocalAudio(',
-        );
-        expect(
-          body,
-          contains('runIsolateWithRoots('),
-          reason: '同步 SQLite 不下放 isolate，调用方 .timeout(500ms) 就是死代码',
-        );
-        expect(body, contains('LocalAudioDb.queryMeta('));
-      },
-    );
-
-    test(
-      'desktop extractLocalAudio runs its SQLite body in runIsolateWithRoots',
-      () {
-        final String body = _slice(
-          ttsSrc,
-          'Future<String?> extractLocalAudio(',
-          'Future<bool> playFile(',
-        );
-        expect(body, contains('runIsolateWithRoots('));
-        expect(body, contains('LocalAudioDb.extractBlob('));
-      },
-    );
-
-    test('listSources scans the whole table in runIsolateWithRoots only', () {
-      // 整表 DISTINCT 扫描：唯一入口自己下放，桌面分支与导入命名都直接用它。
-      expect(
-        _slice(
           dbSrc,
-          'static Future<List<String>> listSources(String dbPath) async {',
-          '_indexSpecs',
-        ),
-        contains('runIsolateWithRoots<List<String>>('),
-      );
-      expect('SELECT DISTINCT source'.allMatches(dbSrc).length, 2);
-    });
+          contains('static Future<void> ensureIndexes(String dbPath)'),
+        );
+      });
 
-    test('desktop queryLocalAudio waits out the binding-time index build', () {
-      final String body = _slice(
-        ttsSrc,
-        'Future<Map<String, dynamic>?> queryLocalAudio(',
-        'Future<String?> extractLocalAudio(',
-      );
-      expect(
-        body,
-        contains('LocalAudioDb.waitForPendingIndexing('),
-        reason:
-            'BUG-1365：查询不排在自家 ensureIndexes 写连接之后，'
-            '就会撞 CREATE INDEX 的独占锁 → busy 超时 → 吞成 null＝「暂无发音」',
-      );
-      expect(
-        body.indexOf('LocalAudioDb.waitForPendingIndexing('),
-        lessThan(body.indexOf('runIsolateWithRoots(')),
-        reason: '等必须发生在把查询交给 runIsolateWithRoots 之前，等在后面等于没等',
-      );
-    });
-
-    test(
-      'desktop extractLocalAudio waits out the binding-time index build',
-      () {
-        final String body = _slice(
-          ttsSrc,
-          'Future<String?> extractLocalAudio(',
-          'Future<bool> playFile(',
+      test('CREATE INDEX DDL only lives in the index-building region, nowhere '
+          'else', () {
+        // BUG-1667：索引真相源从裸 DDL 串常量（`_indexDdls`）改成「表 + 列」spec
+        // （`_indexSpecs`），DDL 现在由 `_ensureIndexesImpl` 按缺失项拼出来——因为
+        // `CREATE INDEX IF NOT EXISTS` 只按**索引名**判存在，判不了「真库已有同列
+        // 异名索引」。本断言的意图不变：DDL 只许出现在建索引区段里，查询路径
+        // （queryMeta / extractBlob）一律只读、零 DDL。
+        final int specConst = dbSrc.indexOf('_indexSpecs = <(');
+        final int queryStart = dbSrc.indexOf(
+          'static ({String file, String source})? queryMeta(',
         );
         expect(
-          body,
-          contains('LocalAudioDb.waitForPendingIndexing('),
-          reason: 'BUG-1365：blob 提取同样会撞建索引的写锁',
+          specConst,
+          greaterThanOrEqualTo(0),
+          reason: '索引真相源必须是单一常量 _indexSpecs',
         );
+        expect(queryStart, greaterThan(specConst));
+        final Iterable<Match> hits = 'CREATE INDEX'.allMatches(dbSrc);
+        expect(hits.isNotEmpty, isTrue);
+        for (final Match m in hits) {
+          expect(
+            m.start,
+            inInclusiveRange(specConst, queryStart),
+            reason: '查询路径（queryMeta/extractBlob）不得再有任何 DDL',
+          );
+        }
+        // 仍然恰好两条索引（entries + android），别悄悄多塞。
         expect(
-          body.indexOf('LocalAudioDb.waitForPendingIndexing('),
-          lessThan(body.indexOf('runIsolateWithRoots(')),
+          'name:'.allMatches(db.initializer('_indexSpecs').toSource()).length,
+          2,
+          reason: '恰好两条索引 spec（entries + android）',
         );
-      },
-    );
+      });
 
-    test('dead code speak stays deleted (zero callers repo-wide)', () {
-      expect(
-        ttsSrc.contains('Future<void> speak('),
-        isFalse,
-        reason: 'TtsChannel.speak 全仓零调用者，已删除，不得复活',
+      test('queryMeta opens readOnly and has no DDL / no readWrite', () {
+        for (final String name in <String>['queryMeta', 'queryMetaAll']) {
+          expect(callsNamed(db.body(name), '_queryMetas'), hasLength(1));
+          expect(db.bodyCode(name), isNot(contains('OpenMode.readWrite')));
+          expect(db.bodyCode(name), isNot(contains('CREATE INDEX')));
+        }
+        final String body = db.bodyCode('_queryMetas');
+        expect(body, contains('OpenMode.readOnly'));
+        expect(body.contains('OpenMode.readWrite'), isFalse);
+        expect(body.contains('CREATE INDEX'), isFalse);
+      });
+
+      test('extractBlob opens readOnly and has no DDL / no readWrite', () {
+        final String body = db.declarationCode('extractBlob');
+        expect(body, contains('OpenMode.readOnly'));
+        expect(body.contains('OpenMode.readWrite'), isFalse);
+        expect(body.contains('CREATE INDEX'), isFalse);
+      });
+
+      test('readWrite is used exactly once, inside ensureIndexes', () {
+        final Iterable<Match> hits = 'OpenMode.readWrite'.allMatches(dbSrc);
+        expect(hits.length, 1, reason: '唯一的读写打开点只能是 ensureIndexes 的建索引连接');
+        final int ensureStart = dbSrc.indexOf(
+          'static Future<void> ensureIndexes',
+        );
+        final int queryStart = dbSrc.indexOf('queryMeta(');
+        expect(hits.first.start, greaterThan(ensureStart));
+        expect(hits.first.start, lessThan(queryStart));
+      });
+
+      test(
+        'desktop setLocalAudioDbs kicks ensureIndexes per db (unawaited)',
+        () {
+          final String body = tts.declarationCode('setLocalAudioDbs');
+          expect(
+            body,
+            contains('unawaited(LocalAudioDb.ensureIndexes('),
+            reason: '绑定期后台补索引，对齐 Android 的做法',
+          );
+        },
       );
-      expect(ttsSrc.contains("invokeMethod('speak'"), isFalse);
-    });
-  });
+
+      test(
+        'desktop queryLocalAudio runs its SQLite body in runIsolateWithRoots',
+        () {
+          final String body = tts.declarationCode('queryLocalAudio');
+          expect(
+            body,
+            contains('runIsolateWithRoots('),
+            reason: '同步 SQLite 不下放 isolate，调用方 .timeout(500ms) 就是死代码',
+          );
+          expect(body, contains('LocalAudioDb.queryMeta('));
+        },
+      );
+
+      test(
+        'desktop extractLocalAudio runs its SQLite body in runIsolateWithRoots',
+        () {
+          final String body = tts.declarationCode('extractLocalAudio');
+          expect(body, contains('runIsolateWithRoots('));
+          expect(body, contains('LocalAudioDb.extractBlob('));
+        },
+      );
+
+      test('listSources scans the whole table in runIsolateWithRoots only', () {
+        // 整表 DISTINCT 扫描：唯一入口自己下放，桌面分支与导入命名都直接用它。
+        expect(
+          db.declarationCode('listSources'),
+          contains('runIsolateWithRoots<List<String>>('),
+        );
+        expect('SELECT DISTINCT source'.allMatches(dbSrc).length, 2);
+      });
+
+      test(
+        'desktop queryLocalAudio waits out the binding-time index build',
+        () {
+          final String body = tts.declarationCode('queryLocalAudio');
+          expect(
+            body,
+            contains('LocalAudioDb.waitForPendingIndexing('),
+            reason:
+                'BUG-1365：查询不排在自家 ensureIndexes 写连接之后，'
+                '就会撞 CREATE INDEX 的独占锁 → busy 超时 → 吞成 null＝「暂无发音」',
+          );
+          expect(
+            body.indexOf('LocalAudioDb.waitForPendingIndexing('),
+            lessThan(body.indexOf('runIsolateWithRoots(')),
+            reason: '等必须发生在把查询交给 runIsolateWithRoots 之前，等在后面等于没等',
+          );
+        },
+      );
+
+      test(
+        'desktop extractLocalAudio waits out the binding-time index build',
+        () {
+          final String body = tts.declarationCode('extractLocalAudio');
+          expect(
+            body,
+            contains('LocalAudioDb.waitForPendingIndexing('),
+            reason: 'BUG-1365：blob 提取同样会撞建索引的写锁',
+          );
+          expect(
+            body.indexOf('LocalAudioDb.waitForPendingIndexing('),
+            lessThan(body.indexOf('runIsolateWithRoots(')),
+          );
+        },
+      );
+
+      test('dead code speak stays deleted (zero callers repo-wide)', () {
+        expect(
+          ttsSrc.contains('Future<void> speak('),
+          isFalse,
+          reason: 'TtsChannel.speak 全仓零调用者，已删除，不得复活',
+        );
+        expect(ttsSrc.contains("invokeMethod('speak'"), isFalse);
+      });
+    },
+  );
 
   group(
     'desktop TtsChannel local-audio behavior (real sqlite via runIsolateWithRoots)',

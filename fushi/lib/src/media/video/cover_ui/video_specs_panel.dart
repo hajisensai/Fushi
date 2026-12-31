@@ -11,10 +11,14 @@
 /// widget 都在自己的 `build` 里取一次 t，而不是层层传递。
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/media/discovery/discovery_format.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
+import 'package:fushi/src/media/video/video_playback_info.dart';
 import 'package:fushi/src/media/video/video_specs_display.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -136,6 +140,90 @@ class _VideoSpecsPanelState extends State<VideoSpecsPanel> {
           _TrackRow(label: t.video_specs_audio_tracks, tracks: audio),
         if (subtitles.isNotEmpty)
           _TrackRow(label: t.video_specs_subtitle_tracks, tracks: subtitles),
+      ],
+    );
+  }
+}
+
+/// 媒体信息弹窗。只在挂载期间采样，上一轮完成后才安排下一轮。
+/// 节目切换时不复用旧值，未知值与实测的零秒缓冲分开显示。
+class VideoPlaybackSpecs extends StatefulWidget {
+  const VideoPlaybackSpecs({required this.read, super.key});
+
+  final Future<VideoPlaybackInfo?> Function() read;
+
+  @override
+  State<VideoPlaybackSpecs> createState() => _VideoPlaybackSpecsState();
+}
+
+class _VideoPlaybackSpecsState extends State<VideoPlaybackSpecs> {
+  Timer? _next;
+  VideoPlaybackInfo? _info;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_sample());
+  }
+
+  Future<void> _sample() async {
+    final VideoPlaybackInfo? info = await widget.read();
+    if (!mounted) return;
+    setState(() => _info = info);
+    _next = Timer(const Duration(seconds: 1), _sample);
+  }
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Translations.of(context);
+    final int? width = _info?.stats.videoWidth;
+    final int? height = _info?.stats.videoHeight;
+    final int? bytes = _info?.fileBytes;
+    final double? fps = _info?.stats.containerFps;
+    final double? buffer = _info?.stats.demuxerCacheSeconds;
+    const String unknown = '—';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _SpecRow(
+          label: t.video_specs_resolution,
+          value: width != null && width > 0 && height != null && height > 0
+              ? '$width×$height'
+              : unknown,
+        ),
+        _SpecRow(
+          label: t.video_specs_video_codec,
+          value: _info?.codec ?? unknown,
+        ),
+        _SpecRow(
+          label: t.video_specs_frame_rate,
+          value:
+              formatFrameRate(fps == null ? null : (fps * 1000).round()) ??
+              unknown,
+        ),
+        _SpecRow(
+          label: t.video_specs_bitrate,
+          value: formatBitrate(_info?.stats.videoBitrate) ?? unknown,
+        ),
+        _SpecRow(
+          label: t.video_specs_buffer,
+          value: buffer != null && buffer >= 0
+              ? '${buffer.toStringAsFixed(1)} s'
+              : unknown,
+        ),
+        _SpecRow(
+          label: t.video_specs_file_size,
+          value: bytes != null && bytes > 0
+              ? formatDiscoveryBytes(bytes)
+              : unknown,
+        ),
       ],
     );
   }

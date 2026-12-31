@@ -73,7 +73,7 @@ Future<void> runS01Ddl(V183SegmentContext ctx) async {
   for (final Index index in batch3NewIndexes(db)) {
     await m.createIndex(index);
   }
-  await createManagedFileTriggers(db, m);
+  await createManagedFileTriggers(db, m, schemaVersion: 183);
   await createAudiobookIdentityTriggers(m);
 }
 

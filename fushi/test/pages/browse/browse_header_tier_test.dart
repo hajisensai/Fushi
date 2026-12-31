@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
+import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
 import 'package:fushi/src/utils/components/fushi_tier_tabs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellActionsSlot, FushiShellTitleScope;
@@ -154,6 +156,22 @@ void main() {
       );
     });
 
+    testWidgets('$skin 宽屏变窄屏：标题字号当帧到位，补间途中不越出', (WidgetTester tester) async {
+      // 窄屏字号恰好放得下、宽屏字号放不下的一组：字号若跟着颜色一起补间，头几帧会溢出。
+      const List<String> long = <String>['视频片', '漫画书', '小说书', '游戏'];
+      await pumpPage(tester, skin: skin, size: kBrowseWide, visible: long);
+      tester.view.physicalSize = kBrowseNarrow * tester.view.devicePixelRatio;
+      for (int i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull, reason: '第 $i 帧');
+        expect(
+          tester.getRect(find.text(long.last)).right,
+          lessThanOrEqualTo(kBrowseNarrow.width),
+          reason: '第 $i 帧',
+        );
+      }
+    });
+
     testWidgets('$skin 窄屏：第一行分段 + 动作，大标题换到第二行', (WidgetTester tester) async {
       await pumpPage(tester, skin: skin, size: kBrowseNarrow, badge: 4);
       final Rect tierRect = tester.getRect(tier);
@@ -171,6 +189,50 @@ void main() {
         greaterThanOrEqualTo(title.bottom - 1),
         reason: '正文按两行页头让位',
       );
+    });
+
+    testWidgets('$skin 窄屏长词：缩到 85% 仍放不下就折行，正文按折后高度让位', (
+      WidgetTester tester,
+    ) async {
+      // 德语的内容域名（测试字体每字 1em 宽，一行放不下）。
+      const List<String> long = <String>['Videos', 'Manga', 'Bücher', 'Spiele'];
+      String? picked;
+      await pumpPage(
+        tester,
+        skin: skin,
+        size: kBrowseNarrow,
+        visible: long,
+        onDomain: (String d) => picked = d,
+      );
+      final double spec = FushiPageTitleMetrics.phone.peersFontSize;
+      for (final String label in long) {
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(label),
+            matching: find.byType(RichText),
+          ),
+        );
+        final double scale =
+            text.textScaler.scale(text.text.style!.fontSize!) / spec;
+        expect(
+          scale,
+          moreOrLessEquals(FushiPageTitleMetrics.minTitleScale, epsilon: 0.001),
+          reason: '$label：各项同字号，停在 85%',
+        );
+        final Rect box = tester.getRect(find.text(label));
+        expect(box.left, greaterThanOrEqualTo(0));
+        expect(box.right, lessThanOrEqualTo(kBrowseNarrow.width));
+      }
+      final Rect first = tester.getRect(find.text(long.first));
+      final Rect last = tester.getRect(find.text(long.last));
+      expect(last.top, greaterThanOrEqualTo(first.bottom - 1));
+      expect(
+        tester.getTopLeft(find.text('正文')).dy,
+        greaterThanOrEqualTo(last.bottom - 1),
+      );
+      await tester.tap(find.text(long.last));
+      await tester.pump(const Duration(seconds: 1));
+      expect(picked, long.last, reason: '折到第二行的项照样能点');
     });
 
     testWidgets('$skin 点大标题里的另一项切内容域', (WidgetTester tester) async {

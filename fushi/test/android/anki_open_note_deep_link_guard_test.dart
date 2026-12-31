@@ -26,13 +26,10 @@ void main() {
         'android/app/src/main/java/app/fushi/reader/AnkiChannelHandler.java',
       ).readAsStringSync(),
     );
-    final int start = src.indexOf(
+    final String body = methodBody(
+      src,
       'private boolean openNote(@NonNull AnkiDroidTarget target, long noteId)',
     );
-    expect(start, greaterThan(0), reason: 'openNote 改名了？守卫锚点失效');
-    final int end = src.indexOf('\n    }\n', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
     expect(body, contains('x-callback-url/browser'), reason: '切错了方法体');
     return body;
   }

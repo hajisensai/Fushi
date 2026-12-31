@@ -13,15 +13,86 @@
 //      没有 layer-shell 时拒绝穿透并回报 Dart。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AdjacentStrings,
+        Argument,
+        BinaryExpression,
+        Comment,
+        CompilationUnit,
+        ConstantPattern,
+        DartPattern,
+        Expression,
+        IndexExpression,
+        LogicalOrPattern,
+        MethodInvocation,
+        NamedArgument,
+        ParenthesizedPattern,
+        SimpleIdentifier,
+        SimpleStringLiteral,
+        SwitchCase,
+        SwitchExpressionCase,
+        SwitchPatternCase;
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
+
+String? _literalString(Expression expr) {
+  if (expr is SimpleStringLiteral) return expr.value;
+  if (expr is AdjacentStrings) return expr.stringValue;
+  return null;
+}
+
+Set<String> _firstStringArgsOfCalls(CompilationUnit unit, String methodName) {
+  final Set<String> out = <String>{};
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    if (call.methodName.name != methodName) continue;
+    final List<Argument> args = call.argumentList.arguments;
+    if (args.isEmpty || args.first is NamedArgument) continue;
+    final String? value = _literalString(args.first.argumentExpression);
+    if (value != null) out.add(value);
+  }
+  return out;
+}
+
+void _collectPatternStrings(DartPattern pattern, Set<String> out) {
+  switch (pattern) {
+    case ConstantPattern(:final Expression expression):
+      final String? value = _literalString(expression);
+      if (value != null) out.add(value);
+    case LogicalOrPattern(
+      :final DartPattern leftOperand,
+      :final DartPattern rightOperand,
+    ):
+      _collectPatternStrings(leftOperand, out);
+      _collectPatternStrings(rightOperand, out);
+    case ParenthesizedPattern(:final DartPattern pattern):
+      _collectPatternStrings(pattern, out);
+    default:
+      break;
+  }
+}
+
+Set<String> _switchCaseStringLiterals(CompilationUnit unit) {
+  final Set<String> out = <String>{};
+  for (final SwitchPatternCase branch in nodesOf<SwitchPatternCase>(unit)) {
+    _collectPatternStrings(branch.guardedPattern.pattern, out);
+  }
+  for (final SwitchCase branch in nodesOf<SwitchCase>(unit)) {
+    final String? value = _literalString(branch.expression);
+    if (value != null) out.add(value);
+  }
+  return out;
+}
+
 void main() {
-  final String dart = File(
+  final DartSource dartSource = DartSource.file(
     'lib/src/media/audiobook/floating_lyric_channel.dart',
-  ).readAsStringSync();
-  final String overlayBase = File(
+  );
+  final DartSource overlayBaseSource = DartSource.file(
     'lib/src/platform/floating_overlay_channel.dart',
-  ).readAsStringSync();
+  );
   final String channelCc = File(
     'linux/runner/floating_lyric_channel.cc',
   ).readAsStringSync();
@@ -35,23 +106,45 @@ void main() {
   ).readAsStringSync();
 
   test('① 判据放开 Linux，且 runner 注册了通道', () {
-    expect(
-      RegExp(
-        r'floatingLyricBackendAvailableOn\(String operatingSystem\) =>[\s\S]*?'
-        r"operatingSystem == 'linux';",
-      ).hasMatch(dart),
-      isTrue,
-      reason: 'Linux 有原生后端，判据必须认它',
+    final Expression availableExpr = dartSource.arrowExpression(
+      'floatingLyricBackendAvailableOn',
     );
+    final bool acceptsLinux = nodesOf<BinaryExpression>(availableExpr).any((
+      BinaryExpression b,
+    ) {
+      if (b.operator.lexeme != '==') return false;
+      bool matches(Expression id, Expression lit) =>
+          id is SimpleIdentifier &&
+          id.name == 'operatingSystem' &&
+          _literalString(lit) == 'linux';
+      return matches(b.leftOperand, b.rightOperand) ||
+          matches(b.rightOperand, b.leftOperand);
+    });
+    expect(acceptsLinux, isTrue, reason: 'Linux 有原生后端，判据必须认它');
+
     // 只匹配 `isLinux`，不写完整的 Platform 判据字面量：dist_test 按源码里的
     // 平台判据把整个套件钉到对应平台跑。
-    expect(
-      RegExp(r'FontTarget\.floatingLyric =>[^,]*\bisLinux\b').hasMatch(
-        File('lib/src/reader/reader_settings.dart').readAsStringSync(),
-      ),
-      isTrue,
-      reason: '悬浮字幕字体用途必须随后端同拍在 Linux 显示',
+    final DartSource readerSettings = DartSource.file(
+      'lib/src/reader/reader_settings.dart',
     );
+    final Expression fontTargetExpr = readerSettings.arrowExpression(
+      'isFontTargetAvailableOnPlatform',
+    );
+    final bool fontAllowsLinux = nodesOf<SwitchExpressionCase>(fontTargetExpr)
+        .any((SwitchExpressionCase branch) {
+          if (!sameCode(
+            branch.guardedPattern.pattern.toSource(),
+            'FontTarget.floatingLyric',
+          )) {
+            return false;
+          }
+          return nodesOf<SimpleIdentifier>(branch.expression).any(
+            (SimpleIdentifier id) =>
+                id.thisOrAncestorOfType<Comment>() == null &&
+                id.name == 'isLinux',
+          );
+        });
+    expect(fontAllowsLinux, isTrue, reason: '悬浮字幕字体用途必须随后端同拍在 Linux 显示');
     expect(channelCc, contains('fushi_channels::kFloatingLyric'));
     expect(app, contains('fushi_floating_lyric_new(messenger, window)'));
     expect(app, contains('fushi_floating_lyric_free'));
@@ -61,13 +154,9 @@ void main() {
 
   test('② Dart → native 方法 Linux 全接，native → Dart 事件 Dart 全认', () {
     final Set<String> outgoing = <String>{
-      ...RegExp(
-        r"invokeMethod<\w+>\(\s*'(\w+)'",
-      ).allMatches(dart).map((RegExpMatch m) => m.group(1)!),
+      ..._firstStringArgsOfCalls(dartSource.unit, 'invokeMethod'),
       // FloatingOverlayChannel 的四个公共操作。
-      ...RegExp(
-        r"_safeInvoke<\w+>\('(\w+)'",
-      ).allMatches(overlayBase).map((RegExpMatch m) => m.group(1)!),
+      ..._firstStringArgsOfCalls(overlayBaseSource.unit, '_safeInvoke'),
     };
     expect(outgoing, containsAll(<String>['show', 'updateText', 'setLocked']));
     for (final String method in outgoing) {
@@ -78,9 +167,7 @@ void main() {
       );
     }
 
-    final Set<String> handled = RegExp(
-      r"case '(\w+)':",
-    ).allMatches(dart).map((RegExpMatch m) => m.group(1)!).toSet();
+    final Set<String> handled = _switchCaseStringLiterals(dartSource.unit);
     final Set<String> emitted = <String>{
       ...RegExp(
         r'Invoke\(self, "(\w+)"',
@@ -99,6 +186,14 @@ void main() {
       expect(handled, contains(event), reason: 'Dart 不认 Linux 回传的 $event');
     }
     // 点词回传的字矩形四个字段名与 Dart _wordRect 读的一致。
+    final Set<String> argsKeys = <String>{
+      for (final IndexExpression idx in nodesOf<IndexExpression>(
+        dartSource.unit,
+      ))
+        if (receiverOf(idx) is SimpleIdentifier &&
+            (receiverOf(idx)! as SimpleIdentifier).name == 'args')
+          if (_literalString(idx.index) case final String k) k,
+    };
     for (final String key in <String>[
       'wordLeft',
       'wordTop',
@@ -106,7 +201,7 @@ void main() {
       'wordHeight',
     ]) {
       expect(channelCc, contains('"$key"'));
-      expect(dart, contains("args['$key']"));
+      expect(argsKeys, contains(key));
     }
   });
 

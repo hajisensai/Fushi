@@ -8,6 +8,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('mangaContainingPanel', () {
@@ -294,22 +295,12 @@ void main() {
 
   group('漫画页制卡接线（源码守卫）', () {
     // 注释掩掉再折叠空白（注释里会写「await」之类的字眼），走共享词法掩码。
-    final String flat = compactCode(
-      File(
-        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
-      ).readAsStringSync(),
-    );
-
-    String onMineBody() {
-      final int start = flat.indexOf(
-        'Future<MinePopupResult>mine(Map<String,String>fields,{AnkiNoteHandle?overwriteNote,})async{',
-      );
-      expect(start, isNonNegative);
-      return flat.substring(
-        start,
-        flat.indexOf('Future<void>_recordMinedCount'),
-      );
-    }
+    final String source = File(
+      'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
+    ).readAsStringSync();
+    final DartSource controller = DartSource(source);
+    final String flat = compactCode(source);
+    String onMineBody() => compactCode(controller.bodyCode('mine'));
 
     test('覆盖项与制卡页在第一个 await 之前同步读出', () {
       final String body = onMineBody();
@@ -336,14 +327,7 @@ void main() {
         ),
         isTrue,
       );
-      final int start = flat.indexOf(
-        'Future<List<Rect>>_miningPanels(intpageIndex)async{',
-      );
-      expect(start, isNonNegative);
-      final String panels = flat.substring(
-        start,
-        flat.indexOf('Future<Rect?>_autoPanelCropRect', start),
-      );
+      final String panels = compactCode(controller.bodyCode('_miningPanels'));
       expect(panels.contains('_isStripPage(pageIndex)'), isTrue);
       expect(panels.contains('_mode.'), isFalse);
       expect(body.contains('_mode.isWebtoon'), isFalse);
@@ -393,13 +377,8 @@ void main() {
     });
 
     test('漫画页覆写高级制卡分区，只提供图片分区', () {
-      final int start = flat.indexOf(
-        'Future<AdvancedMiningSections>buildAdvancedMiningSections(',
-      );
-      expect(start, isNonNegative);
-      final String body = flat.substring(
-        start,
-        flat.indexOf('bool_isStripPage(intpageIndex)'),
+      final String body = compactCode(
+        controller.bodyCode('buildAdvancedMiningSections'),
       );
       expect(
         body.contains('mangaImage:AdvancedMiningMangaImageSection('),

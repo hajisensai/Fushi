@@ -16,6 +16,8 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
 
@@ -189,9 +191,12 @@ void main() {
 
     test('HBK-AUDIT-221：非左键按下在行外也回传（行号 -1），不只在行上', () {
       final String doc = html();
-      final int at = doc.indexOf("_lc.addEventListener('mousedown'");
-      expect(at, greaterThanOrEqualTo(0));
-      final String block = doc.substring(at, doc.indexOf('});', at));
+      final String js = maskJsComments(doc);
+      final String block = balancedBlockFrom(
+        js,
+        js.indexOf("_lc.addEventListener('mousedown'"),
+        lexicon: SourceLexicon.js,
+      );
       expect(
         block,
         contains("fushiBridge.emit('onLyricsPointerSeek', e.button, idx)"),
@@ -206,9 +211,15 @@ void main() {
 
     test('「跟随音频」胶囊回 Dart（收回焦点），不只做纯 JS 恢复', () {
       final String doc = html();
-      final int pill = doc.indexOf("document.getElementById('ly-follow')");
-      expect(pill, greaterThanOrEqualTo(0));
-      final String block = doc.substring(pill, doc.indexOf('})();', pill));
+      final String js = maskJsComments(doc);
+      final int pill = js.indexOf("document.getElementById('ly-follow')");
+      expect(pill, isNonNegative);
+      final String block = balancedBlockFrom(
+        js,
+        js.lastIndexOf('(function() {', pill),
+        lexicon: SourceLexicon.js,
+      );
+      expect(block, contains("document.getElementById('ly-follow')"));
       expect(block, contains("fushiBridge.emit('onLyricsFollowResume')"));
       expect(block, contains('_lyResume()'));
     });
@@ -275,18 +286,15 @@ void main() {
       expect(resolve, lessThan(exec));
       // controller 门控只属于 seek 分支：无有声书控制器时也要能派发关词典等动作。
       expect(
-        body.substring(0, seek),
-        isNot(contains('_audiobook.controller')),
+        body.indexOf('_audiobook.controller'),
+        anyOf(-1, greaterThan(seek)),
         reason: '入口不得因 controller 为 null 早退',
       );
     });
 
     test('整页焦点判据委托给纯函数（不再在页面里另写一份歌词让位）', () {
-      final int start = src.indexOf(
-        'bool _canOwnReaderFocus(FocusReclaimCause cause) {',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final String body = src.substring(start, src.indexOf('\n  }', start));
+      final DartSource reader = DartSource.files(readerFushiPageFiles());
+      final String body = reader.bodyCode('_canOwnReaderFocus');
       expect(body, contains('readerCanOwnFocus('));
       expect(body, contains('lyricsMode: _lyrics.mode'));
       expect(src, isNot(contains('_lyrics.mode ? false : isDictionaryShown')));

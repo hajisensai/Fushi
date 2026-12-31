@@ -2832,3 +2832,23 @@ class HomePendingCardsCard extends ConsumerWidget {
     );
   }
 }
+
+/// 首页顶部「有卡还没发到 Anki」提醒的 Riverpod 装配：订阅待发队列张数，画 [HomePendingCardsNotice]。
+class HomePendingCardsNoticeSlot extends ConsumerWidget {
+  const HomePendingCardsNoticeSlot({
+    super.key,
+    required this.widgetPlaced,
+    required this.onOpen,
+  });
+
+  /// 首页这份布局里已经有「待发卡片」小组件：不再提醒第二遍。
+  final bool widgetPlaced;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => HomePendingCardsNotice(
+    count: ref.watch(pendingMineCountProvider).valueOrNull,
+    widgetPlaced: widgetPlaced,
+    onOpen: onOpen,
+  );
+}

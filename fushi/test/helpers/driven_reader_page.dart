@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fake_anki_repository.dart';
 import 'fake_inappwebview_platform.dart';
+import 'pump_real_until.dart';
 import 'test_platform_services.dart';
 
 /// 真的挂起 [ReaderFushiPage]、正文 WebView 由测试扮演的装置：测试替 JS 引擎发恢复
@@ -34,6 +35,7 @@ class DrivenReaderPage {
   final WidgetTester tester;
   late final FushiDatabase db;
   late final AppModel appModel;
+  late final PlatformServices _platformServices;
 
   /// 正文 WebView 的事件口（[InAppWebViewPlatform] 上注册过 `onReaderScroll` 的那个）。
   _DrivenController? _body;
@@ -104,7 +106,8 @@ class DrivenReaderPage {
     // 已关库的旧设置。
     ReaderFushiSource.readerSettings = null;
     addTearDown(() => ReaderFushiSource.readerSettings = null);
-    final PlatformServices platformServices = testPlatformServices();
+    final PlatformServices platformServices = driver._platformServices =
+        testPlatformServices();
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
     final Directory book = Directory('${tmp.path}/book');
     _writeBook(
@@ -141,30 +144,38 @@ class DrivenReaderPage {
     };
     appModel.themeNotifier = ThemeNotifier(db, () => appModel.textTheme);
     if (beforeOpen != null) await tester.runAsync(() => beforeOpen(appModel));
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          platformServicesProvider.overrideWithValue(platformServices),
-          ankiRepositoryProvider.overrideWithValue(FakeAnkiRepository()),
-          appProvider.overrideWith((Ref ref) => appModel),
-        ],
-        child: TranslationProvider(
-          child: const MaterialApp(home: ReaderFushiPage(bookKey: 'k')),
-        ),
-      ),
-    );
+    await driver.open(viewMode: viewMode);
+    return driver;
+  }
+
+  /// 打开阅读页。[closePage] 之后再调就是关书重开：同一个库、同一个进程级有声书会话。
+  Future<void> open({
+    ReaderViewMode viewMode = ReaderViewMode.paginated,
+  }) async {
+    _body = null;
+    await tester.pumpWidget(_app(const ReaderFushiPage(bookKey: 'k')));
     // 开书链的读盘 / isolate / 数据库都在真时间里跑：等到正文 WebView 装好为止。
-    for (int i = 0; i < 200 && driver._body == null; i++) {
-      await driver.settle(rounds: 1);
-    }
-    expect(driver._body, isNotNull, reason: '正文 WebView 没有创建');
+    await pumpRealUntil(
+      tester,
+      () => _body != null,
+      what: '正文 WebView 创建',
+      pumpStep: const Duration(milliseconds: 100),
+    );
     await tester.runAsync(
       () => ReaderFushiSource.readerSettings!.setViewMode(viewMode),
     );
     // 字数重算、目录锚点等开书后台任务落定。
-    await driver.settle(rounds: 10);
-    return driver;
+    await settle(rounds: 10);
   }
+
+  Widget _app(Widget home) => ProviderScope(
+    overrides: <Override>[
+      platformServicesProvider.overrideWithValue(_platformServices),
+      ankiRepositoryProvider.overrideWithValue(FakeAnkiRepository()),
+      appProvider.overrideWith((Ref ref) => appModel),
+    ],
+    child: TranslationProvider(child: MaterialApp(home: home)),
+  );
 
   static void _writeBook(
     Directory book, {
@@ -283,9 +294,14 @@ class DrivenReaderPage {
     return null;
   }
 
-  /// 卸载页面并放掉它留下的定时器。
-  Future<void> close() async {
-    await tester.pumpWidget(const SizedBox.shrink());
+  /// 关书：页面没了，app 还在，可以再 [open]。
+  Future<void> closePage() => _unmountTo(_app(const SizedBox.shrink()));
+
+  /// 连 app 一起卸载，并放掉页面留下的定时器。
+  Future<void> close() => _unmountTo(const SizedBox.shrink());
+
+  Future<void> _unmountTo(Widget rest) async {
+    await tester.pumpWidget(rest);
     await settle();
     await tester.pump(const Duration(seconds: 30));
   }

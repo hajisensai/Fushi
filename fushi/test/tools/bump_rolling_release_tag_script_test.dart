@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/git_bash.dart' show resolveBash;
 
@@ -201,8 +202,8 @@ esac
 
   group('两条发布 workflow 都在 softprops 发布之后挪 rolling tag', () {
     const Map<String, String> publishStep = <String, String>{
-      'release.yml': 'name: Publish Android channel release',
-      'release-desktop.yml': 'name: Publish desktop channel release',
+      'release.yml': 'Publish Android channel release',
+      'release-desktop.yml': 'Publish desktop channel release',
     };
     for (final MapEntry<String, String> e in publishStep.entries) {
       test(e.key, () {
@@ -210,43 +211,48 @@ esac
           '../.github/workflows/${e.key}',
         ).readAsStringSync().replaceAll('\r\n', '\n');
         const String stepName =
-            'name: Bump rolling debug tag to keep it near the top of Releases';
-        expect(stepName.allMatches(yaml), hasLength(1));
-        final int publish = yaml.indexOf(e.value);
-        final int bump = yaml.indexOf(stepName);
-        expect(publish, greaterThan(0));
+            'Bump rolling debug tag to keep it near the top of Releases';
+        final YamlMap document = loadYaml(yaml) as YamlMap;
+        final YamlMap jobs = document['jobs'] as YamlMap;
+        final List<YamlMap> steps =
+            (jobs[e.key == 'release.yml'
+                        ? 'publish-android'
+                        : 'publish']['steps']
+                    as YamlList)
+                .cast<YamlMap>();
+        final YamlMap step = steps.namedStep(stepName);
+        expect([
+          for (final YamlMap job in jobs.values.cast<YamlMap>())
+            if (job['steps'] is YamlList)
+              for (final YamlMap item
+                  in (job['steps'] as YamlList).cast<YamlMap>())
+                if (item['name'] == stepName) item,
+        ], hasLength(1));
+        final int publish = steps.indexOf(steps.namedStep(e.value));
+        final int bump = steps.indexOf(step);
         expect(
           bump,
           greaterThan(publish),
           reason: '首次发布时 tag 由 softprops 建出来，挪 tag 必须排在它之后',
         );
-        final int next = yaml.indexOf('- name:', bump + stepName.length);
-        final String step = yaml.substring(bump, next < 0 ? yaml.length : next);
         expect(
-          ciConditionSelection(
-            RegExp(
-              r'^\s+if: (.*)$',
-              multiLine: true,
-            ).firstMatch(step)?.group(1),
-          ),
+          ciConditionSelection(step['if'] as String?),
           contains(
             "steps.channel.outputs.publish_managed_release == 'true' "
             "&& steps.channel.outputs.rolling_debug == 'true'",
           ),
           reason: '只挪 rolling debug 的 tag，beta / 正式版 tag 不动',
         );
-        expect(step, contains('continue-on-error: true'));
+        expect(step['continue-on-error'], isTrue);
         expect(
-          step,
-          contains(
-            r'DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}',
-          ),
+          step['env']['DEFAULT_BRANCH'],
+          r'${{ github.event.repository.default_branch }}',
         );
         expect(
-          step,
-          contains(r'PUBLISH_TAG: ${{ steps.channel.outputs.publish_tag }}'),
+          step['env']['PUBLISH_TAG'],
+          r'${{ steps.channel.outputs.publish_tag }}',
         );
-        expect(step, contains('run: bash tool/bump_rolling_release_tag.sh'));
+        expect(step['run'], 'bash tool/bump_rolling_release_tag.sh');
         // 方案 a 的落地方式是挪 tag，不是删 release 重建：删了会连带另一条
         // workflow 并行传上来的资产，还会留出下载 404 的窗口期。
         expect(yaml, isNot(contains(r'gh release delete "$PUBLISH_TAG"')));

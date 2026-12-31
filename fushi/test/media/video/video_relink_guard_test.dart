@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-1133 / BUG-805 源码守卫：缺失的本地视频除「删除」外必须提供真实的重链/重导入
 /// 路径。
@@ -24,14 +25,7 @@ void main() {
   });
 
   test('_relinkMissingResource 复用统一拾取并持久化重链 videoPath', () {
-    final int start = source.indexOf('Future<void> _relinkMissingResource(');
-    expect(start, greaterThanOrEqualTo(0), reason: '缺失视频必须提供「重新选择文件」重链动作');
-    // 取到下一个同级方法签名前，圈定方法体（_confirmMissingResourceDelete 紧随其后）。
-    final int end = source.indexOf(
-      'Future<void> _confirmMissingResourceDelete(',
-    );
-    expect(end, greaterThan(start), reason: '_relinkMissingResource 方法体边界解析失败');
-    final String body = source.substring(start, end);
+    final String body = DartSource(source).bodyCode('_relinkMissingResource');
 
     // BUG-4243 起用带出处的同一统一入口 pickRealFilePathDetailed（pickRealFilePath
     // 只是丢出处的薄封装），临时副本经 adoptPickedVideoCopy 挪进持久目录后才落库。

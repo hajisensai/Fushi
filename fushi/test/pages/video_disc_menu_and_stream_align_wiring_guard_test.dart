@@ -4,29 +4,22 @@
 // - 5m4b74SHhv：媒体服务器流的自动对轴走只裁前 N 分钟的对轴音源，ASR 仍只认整集音源；
 // - EUvw-RjUE4：波形视图不再沿用自动对轴的探测上界（片长全程、按段抽，流只拉被请求的段）。
 // 这三处都在超大页面 / 控制器里，行为测试要起真播放器，故钉源码接线。
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
-
-String _read(String path) => File(path).readAsStringSync();
-
-/// [source] 里从 [start] 开始的那个成员（到下一个两空格缩进的成员声明为止）。
-String _member(String source, String start) {
-  final int at = source.indexOf(start);
-  expect(at, isNonNegative, reason: 'missing: $start');
-  final RegExp next = RegExp(r'\n  (?:[A-Za-z_<]|///)');
-  final Match? end = next.firstMatch(source.substring(at + start.length));
-  return end == null
-      ? source.substring(at)
-      : source.substring(at, at + start.length + end.start);
-}
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+  final DartSource subtitleSource = DartSource.file(
+    'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
+  );
+  final String subtitle = subtitleSource.code(subtitleSource.unit);
   test('disc input commands report consumption instead of throwing', () {
-    final String body = _member(
-      _read('lib/src/media/video/video_disc_menu.part.dart'),
-      'Future<bool> _sendDiscCommand(',
-    );
+    final String body = DartSource.file(
+      'lib/src/media/video/video_disc_menu.part.dart',
+    ).bodyCode('_sendDiscCommand');
     expect(body, contains('isVideoDiscInputCommand(command)'));
     expect(body, contains('runVideoDiscInputCommand(native, command)'));
     expect(body, contains('runCheckedVideoDiscCommand(native, command)'));
@@ -40,10 +33,7 @@ void main() {
   });
 
   test('the authored-menu chrome carries its own fullscreen button', () {
-    final String body = _member(
-      _read('lib/src/pages/implementations/video_fushi/disc_menu.part.dart'),
-      'Widget _buildDiscMenuChrome(',
-    );
+    final String body = page.bodyCode('_buildDiscMenuChrome');
     expect(body, contains('VideoControlItem.fullscreen'));
     expect(body, contains("'bluray-menu-fullscreen'"));
     expect(body, contains('_toggleVideoFullscreen(ctx)'));
@@ -55,17 +45,12 @@ void main() {
   });
 
   test('waveform and auto-align accept stream audio; ASR does not', () {
-    final String subtitle = _read(
-      'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    );
-    final String page = _read(
-      'lib/src/pages/implementations/video_fushi_page.dart',
-    );
+    final String shell = page.units.map(page.code).join('\n');
     for (final String start in <String>[
-      'Future<void> _openSubtitleWaveformAlign(',
-      'Future<int?> _autoAlignSubtitle(',
+      '_openSubtitleWaveformAlign',
+      '_autoAlignSubtitle',
     ]) {
-      final String body = _member(subtitle, start);
+      final String body = page.bodyCode(start);
       expect(
         body,
         isNot(contains('_resolveSubtitleTimingAudio()')),
@@ -78,10 +63,7 @@ void main() {
       );
     }
     // 波形分段：整集音源走整集音源解析（按段 -ss 切），只能读流时走流对轴音源、只拉该段。
-    final String waveform = _member(
-      subtitle,
-      'Future<List<double>> _loadSubtitleWaveformSegment(',
-    );
+    final String waveform = page.bodyCode('_loadSubtitleWaveformSegment');
     // 判据是「本机 / host 现成的整集音源」：`_canResolveSubtitleTimingAudio` 自字幕工作台
     // 起还包含「在线流能把整集音频拉到本机」（转录用），波形若沿用它就会为看一段波形
     // 去拉整集流音频。
@@ -89,23 +71,20 @@ void main() {
     expect(waveform, isNot(contains('_canResolveSubtitleTimingAudio')));
     expect(waveform, contains('_streamAlignAudio'));
     expect(
-      _member(subtitle, 'Future<List<double>> _extractStreamWaveformSegment('),
+      page.bodyCode('_extractStreamWaveformSegment'),
       contains('startMs: startMs'),
     );
     expect(
-      _member(subtitle, 'Future<String?> _transcribeVideoSpeech('),
+      page.bodyCode('_transcribeVideoSpeech'),
       contains('_resolveSubtitleTimingAudio()'),
     );
     // 流对轴音源与制卡同一判据、同一中继。
-    final String fetch = _member(
-      subtitle,
-      'Future<String?> _fetchStreamAlignAudio(',
-    );
+    final String fetch = page.bodyCode('_fetchStreamAlignAudio');
     expect(fetch, contains('relayFfmpegRemoteInput('));
     expect(fetch, contains('ffmpegRemoteInputFor(relayed.url)'));
     expect(fetch, contains('httpHeaders: headers'));
     expect(
-      _member(subtitle, 'StreamAlignAudioInput? get _streamAlignAudio'),
+      page.bodyCode('_streamAlignAudio'),
       allOf(
         contains('videoMiningInputUsesPlaybackRelay('),
         // BUG-6009：与整集音频同一个选源函数，认外挂音轨（miningAudioSource）。
@@ -118,13 +97,13 @@ void main() {
     expect(
       RegExp(
         r'_canResolveSubtitleAlignAudio\s*\n?\s*\? _loadSubtitleWaveformSegment',
-      ).hasMatch(page),
+      ).hasMatch(shell),
       isTrue,
     );
     expect(
       RegExp(
         r'_canResolveSubtitleAlignAudio\s*\n?\s*\? _autoAlignSubtitle',
-      ).hasMatch(page),
+      ).hasMatch(shell),
       isTrue,
     );
   });
@@ -133,18 +112,7 @@ void main() {
   // （图形轨 → 文本）算换源；之后的补发走 updateCuesInSameSource，不推进
   // cueSourceEpoch，否则期间跑着的自动对轴会把同一源的结果当过期丢掉。
   test('graphic OCR live re-publish keeps the cue source epoch', () {
-    final String subtitle = _read(
-      'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    );
-    const String start = 'Future<void> publishLive() async {';
-    final int at = subtitle.indexOf(start);
-    expect(at, isNonNegative);
-    final int end = subtitle.indexOf(
-      'final List<GraphicSubtitleTextCue>? texts',
-      at,
-    );
-    expect(end, greaterThan(at));
-    final String body = subtitle.substring(at, end);
+    final String body = page.bodyCode('publishLive');
     final int firstPublish = body.indexOf('if (!livePublished) {');
     final int sameSource = body.indexOf(
       'controller.updateCuesInSameSource(live);',
@@ -164,13 +132,8 @@ void main() {
   });
 
   test('auto-align audio, envelope and cue raster share one probe limit', () {
-    final String subtitle = _read(
-      'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    );
-    // 流只拉前 3 分钟：自动对轴的抽音 / -t / cue 栅格化都取同一个 getter，
-    // 页面里不许再直接用 20 分钟常量（否则两侧栅格长度不一致、互相关错位）。
     expect(
-      _member(subtitle, 'int get _subtitleAlignProbeLimitMs'),
+      page.bodyCode('_subtitleAlignProbeLimitMs'),
       contains('subtitleAlignProbeLimitMs('),
     );
     expect(
@@ -178,40 +141,37 @@ void main() {
       isFalse,
     );
     expect(
-      _member(subtitle, 'Future<String?> _fetchStreamAlignAudio('),
+      page.bodyCode('_fetchStreamAlignAudio'),
       isNot(contains('kSubtitleAutoAlignProbeLimitMs')),
     );
     expect(
-      _member(
-        subtitle,
-        'Future<_SubtitleTimingAudio?> _resolveSubtitleAlignAudio(',
-      ),
+      page.bodyCode('_resolveSubtitleAlignAudio'),
       contains('_subtitleAlignProbeLimitMs'),
     );
     // EUvw-RjUE4：波形视图时间窗是片长全程，探测上界只属于自动对轴——波形抽取、
     // 键盘直达弹窗与快速设置面板都不许再拿它截时间窗 / 截包络。
     for (final String start in <String>[
-      'Future<List<double>> _loadSubtitleWaveformSegment(',
-      'Future<List<double>> _extractStreamWaveformSegment(',
-      'Future<void> _openSubtitleWaveformAlign(',
+      '_loadSubtitleWaveformSegment',
+      '_extractStreamWaveformSegment',
+      '_openSubtitleWaveformAlign',
     ]) {
       expect(
-        _member(subtitle, start),
+        page.bodyCode(start),
         isNot(contains('_subtitleAlignProbeLimitMs')),
         reason: start,
       );
     }
     expect(
-      _member(subtitle, 'Future<void> _openSubtitleWaveformAlign('),
+      page.bodyCode('_openSubtitleWaveformAlign'),
       contains('subtitleWaveformWindowEndMs('),
     );
-    final String page = _read(
-      'lib/src/pages/implementations/video_fushi_page.dart',
-    );
-    expect(page, isNot(contains('subtitleProbeLimitMs')));
     expect(
-      _read('lib/src/media/video/subtitle_waveform_align_panel.dart'),
-      isNot(contains('probeLimitMs')),
+      page.units.map(page.code).join('\n'),
+      isNot(contains('subtitleProbeLimitMs')),
     );
+    final DartSource panel = DartSource.file(
+      'lib/src/media/video/subtitle_waveform_align_panel.dart',
+    );
+    expect(panel.code(panel.unit), isNot(contains('probeLimitMs')));
   });
 }

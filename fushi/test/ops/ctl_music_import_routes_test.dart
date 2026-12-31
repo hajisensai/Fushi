@@ -111,6 +111,9 @@ class _FakePlugins implements LocalMusicPluginManager {
   bool isLocked(String id) => locked.contains(id);
 
   @override
+  bool isHidden(String id) => locked.contains(id);
+
+  @override
   Future<List<InstalledMusicPlugin>> listInstalled() async =>
       <InstalledMusicPlugin>[
         for (final MapEntry<String, bool> e in enabled.entries)

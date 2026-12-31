@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// V16 审查标的：Netflix/YouTube 批量制卡录制健壮性 4 修守卫。源码扫描（不依赖真机/真浏览器），
 /// 守住修复不被回退。两份扩展镜像（随 app 打包的 `assets/` 与真源 `tools/`）都守。
 ///
@@ -115,27 +117,23 @@ void main() {
         });
 
         test('#6 批量外层 finally 兜底 nfStopCapture（异常路径也释放 tabCapture 流）', () {
-          final String src = content.readAsStringSync();
-          // 外层 finally（复位 fushiNfBatchRunning 处）内必须发 nfStopCapture：
-          // fushiRunNetflixBatch 抛错时也释放 tabCapture 流，避开 M7375 + 流泄漏。
-          final int finallyIdx = src.lastIndexOf('} finally {');
-          final int resetIdx = src.indexOf(
-            'fushiNfBatchRunning = false;',
-            finallyIdx,
+          final String batch = methodBody(
+            content.readAsStringSync(),
+            'async function fushiMaybeResumeNetflixBatch(',
+            lexicon: SourceLexicon.js,
           );
-          expect(
-            finallyIdx,
-            greaterThanOrEqualTo(0),
-            reason: '${content.path} 缺外层 finally',
+          final String cleanup = balancedBlockFrom(
+            batch,
+            batch.lastIndexOf('} finally {'),
+            lexicon: SourceLexicon.js,
           );
-          expect(resetIdx, greaterThan(finallyIdx));
+          final int resetIdx = cleanup.indexOf('fushiNfBatchRunning = false;');
+          expect(resetIdx, greaterThan(0));
           expect(
-            src
-                .substring(finallyIdx, resetIdx)
-                .contains(
-                  "chrome.runtime.sendMessage({ type: 'nfStopCapture' })",
-                ),
-            isTrue,
+            cleanup.indexOf(
+              "chrome.runtime.sendMessage({ type: 'nfStopCapture' })",
+            ),
+            inInclusiveRange(0, resetIdx - 1),
             reason: '${content.path} 外层 finally 未兜底 nfStopCapture',
           );
         });
@@ -156,7 +154,7 @@ void main() {
       });
 
       test('#5 offscreen ${offscreen.path} endClip 异常路径清理 recorder/chunks', () {
-        final String src = offscreen.readAsStringSync();
+        final String src = maskJsComments(offscreen.readAsStringSync());
         // recorder.stop() 抛异常时的 catch 块须清理 recorder/chunks（并解绑回调），
         // 否则孤儿 recorder + 陈旧 chunks 滞留在流上。定位到该 catch 块内断言。
         final int stopFailedIdx = src.indexOf("error: 'stop failed'");
@@ -167,20 +165,26 @@ void main() {
         );
         final int catchIdx = src.lastIndexOf('} catch (_) {', stopFailedIdx);
         expect(catchIdx, greaterThanOrEqualTo(0));
-        final String catchBlock = src.substring(catchIdx, stopFailedIdx);
+        final String catchBlock = balancedBlockFrom(
+          src,
+          catchIdx,
+          lexicon: SourceLexicon.js,
+        );
+        final int failure = catchBlock.indexOf("error: 'stop failed'");
+        expect(failure, greaterThan(0));
         expect(
-          catchBlock.contains('recorder = null;'),
-          isTrue,
+          catchBlock.indexOf('recorder = null;'),
+          inInclusiveRange(0, failure - 1),
           reason: '${offscreen.path} endClip 错误路径未清 recorder',
         );
         expect(
-          catchBlock.contains('chunks = [];'),
-          isTrue,
+          catchBlock.indexOf('chunks = [];'),
+          inInclusiveRange(0, failure - 1),
           reason: '${offscreen.path} endClip 错误路径未清 chunks',
         );
         expect(
-          catchBlock.contains('recorder.ondataavailable = null;'),
-          isTrue,
+          catchBlock.indexOf('recorder.ondataavailable = null;'),
+          inInclusiveRange(0, failure - 1),
           reason: '${offscreen.path} endClip 错误路径未解绑 ondataavailable',
         );
       });

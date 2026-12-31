@@ -277,8 +277,7 @@ void main() {
       c.showActionBar(
         ReaderMenuSelection.lyrics(lyrics, (
           sectionIndex: 5,
-          offset: 14,
-          length: 1,
+          span: (offset: 14, length: 1),
         )),
         overlay: () {
           overlayLookups++;

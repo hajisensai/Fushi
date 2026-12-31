@@ -2,8 +2,7 @@ import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart';
-import '../helpers/reader_engine_sources.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 路线图 m1 / novel-17e：拦截器的「路径 → 章号」反查走按书建一次的表，结果与旧的
 /// 「从第 0 章起逐章算路径、命中即返回」逐个一致；章节表换了（网文追加章节）或解包目录
@@ -67,32 +66,16 @@ void main() {
   });
 
   test('the interceptor looks chapters up through the table, not a scan', () {
-    final String source = maskComments(
-      readReaderSources(
-        dart: const <String>[
-          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-          'lib/src/pages/implementations/reader_fushi/controllers/'
-              'reader_chapter_content_cache.dart',
-        ],
-        engine: const <String>['install', 'wheel_paged'],
-      ),
-    );
-    String body(String signature) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: signature);
-      // 方法体到行首两格的 `}` 加换行为止（命名参数表的 `}) {` 不算）。
-      return source.substring(start, source.indexOf('\n  }\n', start));
-    }
-
-    // 页面只把当前书的章节列表 / 章数 / 解包目录交给内容缓存（G6），表由它持有。
-    final String page = body(
-      'int _chapterIndexForFilePath(EpubResolvedPath filePath) {',
-    );
+    final DartSource source = DartSource.files([
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart',
+    ]);
+    final String page = source.bodyCode('_chapterIndexForFilePath');
     expect(page, contains('_chapterContent.chapterIndexOf('));
     expect(page, contains('chapters: chapters,'));
     expect(page, contains('count: chapters.length,'));
     expect(page, isNot(contains('_chapterFilePath(i) ==')));
-    final String cache = body('  int chapterIndexOf(');
+    final String cache = source.bodyCode('chapterIndexOf');
     expect(cache, contains('ReaderChapterPathIndex.build('));
     expect(cache, contains('index.indexOf(path)'));
     // 缓存的表必须先按当前章节列表 / 章数 / 解包目录校验再复用：网文追加章节后

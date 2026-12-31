@@ -43,6 +43,7 @@ import 'package:fushi/src/models/app_model.dart'
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart'
     show TtsMutationResult, restoreCancelledTtsJob, ttsRenderJobJson;
 import 'package:fushi/src/ops/op_context.dart';
@@ -97,6 +98,7 @@ class TtsStudioOpsDeps {
     required this.avatarDir,
     required this.volumes,
     required this.illustrations,
+    required this.lockedWorks,
   });
 
   factory TtsStudioOpsDeps.of(OpContext context) {
@@ -128,6 +130,7 @@ class TtsStudioOpsDeps {
           loadTtsCastVolumes(context.appModel, bookKey, series),
       illustrations: (String bookKey) =>
           loadTtsCastAvatarSources(context.appModel.database, bookKey),
+      lockedWorks: () => CtlLockedWorks.load(context.appModel.database),
     );
   }
 
@@ -181,6 +184,9 @@ class TtsStudioOpsDeps {
 
   /// 一本书里能拿来框头像的插画（[loadTtsCastAvatarSources]）。
   final Future<List<TtsCastBookImage>> Function(String bookKey) illustrations;
+
+  /// 遮任务读数用（起了任务之后书才上锁）。
+  final Future<CtlLockedWorks> Function() lockedWorks;
 }
 
 /// 操作本体。参数在进实现之前由 [OpArgs.parse] 按 [TtsStudioOps] 的声明校验完
@@ -783,15 +789,15 @@ class _TtsStudioCtl {
             'replaced by a newer job)',
       );
     }
-    final String? error = job.error;
-    return OpTaskStatus(
+    final CtlLockedWorks locked = await deps.lockedWorks();
+    return locked.taskStatus(
+      ttsStudioJobJson(job),
       terminal: job.isTerminal,
       succeeded: job.status == TtsRenderJobStatus.done,
-      summary:
-          'render ${job.status.name} ${job.done}/${job.total}'
-          '${error == null ? '' : ': $error'}'
-          '${job.unvoiced > 0 ? ', ${job.unvoiced} lines unvoiced' : ''}',
-      data: ttsStudioJobJson(job),
+      hidden: locked.names(key.wire),
+      describe: (Map<String, Object?> shown) =>
+          'render ${shown['status']} ${shown['done']}/${shown['total']}'
+          '${shown['unvoiced'] == null ? '' : ', ${shown['unvoiced']} lines unvoiced'}',
     );
   }
 
@@ -1081,14 +1087,15 @@ class _TtsStudioCtl {
             'or the app restarted)',
       );
     }
-    return OpTaskStatus(
+    final CtlLockedWorks locked = await deps.lockedWorks();
+    return locked.taskStatus(
+      ttsCastAnnotateTaskJson(task),
       terminal: !task.isRunning,
       succeeded: task.status == TtsCastAnnotateStatus.completed,
-      summary:
-          'annotation ${task.status.name} ${task.phase ?? ''} '
-          '${task.done}/${task.total}'
-          '${task.failure == null ? '' : ': ${task.failure!.code}'}',
-      data: ttsCastAnnotateTaskJson(task),
+      hidden: locked.names(_wire(task.bookKey)),
+      describe: (Map<String, Object?> shown) =>
+          'annotation ${shown['status']} ${shown['phase'] ?? ''} '
+          '${shown['done']}/${shown['total']}',
     );
   }
 

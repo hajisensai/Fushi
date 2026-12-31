@@ -1,11 +1,41 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        BooleanLiteral,
+        ClassDeclaration,
+        ClassTypeAlias,
+        CollectionElement,
+        Comment,
+        CompilationUnit,
+        EmptyFunctionBody,
+        Expression,
+        ForElement,
+        ForLoop,
+        ForParts,
+        FunctionBody,
+        FunctionDeclaration,
+        IfElement,
+        InstanceCreationExpression,
+        ListLiteral,
+        MethodDeclaration,
+        MethodInvocation,
+        NamedArgument,
+        NamedType,
+        NodeList,
+        PostfixExpression,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier,
+        SpreadElement,
+        TypeAnnotation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// TODO-2584：「查词浮层子项必须接对话框隐藏计数」这条缝的**收口守卫**。
 ///
@@ -21,13 +51,13 @@ import '../helpers/source_guard.dart';
 ///   查词浮层 `Stack` 的**每一个直接子项**，都必须能顺着调用链走到对话框隐藏计数
 ///   （`_popupHidingDialogDepth` / `lookupPopupHiddenByDialog`）。
 ///
-/// 「能走到」是真的顺着源码求出来的（下面的不动点），不是白名单：
+/// 「能走到」是真的顺着源码语法树求出来的（下面的不动点），不是白名单：
 /// 1. 宿主集合由**正向规则**发现——`lib/` 下所有 `with DictionaryPageMixin` 的文件。
 ///    新加宿主自动进范围，且与「被守的子项集合」无关（不是取反算出来的，不会因为被测
 ///    范围放宽就缩成空集）。
 /// 2. 每个宿主里，浮层 children 列表用**结构锚点**定位：包含 `…entries.length; i++)`
-///    这个弹窗层循环的那个列表字面量（每个浮层的存在理由就是画弹窗层）。
-/// 3. 列表按括号配对切成顶层元素，逐个判定：要么它的 `if` 条件引用了计数，要么它调用的
+///    这个弹窗层循环的那个 `<Widget>[...]` 列表字面量（每个浮层的存在理由就是画弹窗层）。
+/// 3. 按 AST 遍历列表顶层元素，逐个判定：要么它的 `if` 条件引用了计数，要么它调用的
 ///    构造/方法在不动点里被判为「可达计数」。都不是就红。
 ///
 /// 不用编译期约束（例如让子项走一个必须传入计数的公共基类）的理由：这些子项**必须**用
@@ -46,10 +76,10 @@ import '../helpers/source_guard.dart';
 
 /// 计数的私有字段名（`DictionaryPageMixin` 内部）与它的 `@protected` 读取器。
 /// 子项的让位条件必须最终引用其中之一。
-const List<String> _kGateTokens = <String>[
+const Set<String> _kGateTokens = <String>{
   '_popupHidingDialogDepth',
   'lookupPopupHiddenByDialog',
-];
+};
 
 /// 必须被发现到的已知宿主（防守卫塌成空集 / 静默漏扫）。
 /// 只作**下界**：新宿主自动进范围，不需要往这里加。
@@ -66,113 +96,88 @@ const String _kMixinPath =
 const String _kPopupLayerPath =
     'lib/src/pages/implementations/dictionary_popup_layer.dart';
 
-/// `with … DictionaryPageMixin …`（注释里的同名文本不算数——先掩码再匹配）。
-final RegExp _kWithMixin = RegExp(
-  r'(?<![A-Za-z0-9_$])with(?![A-Za-z0-9_$])[^{;]*(?<![A-Za-z0-9_$])'
-  r'DictionaryPageMixin(?![A-Za-z0-9_$])',
-);
-
-/// 弹窗层循环 `for (int i = 0; i < <ctrl>.entries.length; i++)` 的结构锚点。
-final RegExp _kEntriesLoop = RegExp(r'\.entries\.length\s*;\s*i\s*\+\+\s*\)');
-
-/// `Widget foo(` / `List<Widget> foo(` 声明。
-final RegExp _kWidgetMethodDecl = RegExp(
-  r'(?<![A-Za-z0-9_$])(?:Widget|List<Widget>)\s+(_?[A-Za-z][A-Za-z0-9_]*)\s*\(',
-);
-
-/// 直接调用（排除 `x.foo(`，那是别的对象的方法，不在本文件的方法表里）。
-final RegExp _kDirectCall = RegExp(
-  r'(?<![A-Za-z0-9_$.])(_?[A-Za-z][A-Za-z0-9_]*)\s*\(',
-);
-
-String _read(String path) => File(path).readAsStringSync();
+bool _mixesInDictionaryPageMixin(CompilationUnit unit) {
+  bool hasMixin(NodeList<NamedType>? types) =>
+      types?.any((NamedType t) => t.name.lexeme == 'DictionaryPageMixin') ??
+      false;
+  for (final ClassDeclaration cls in nodesOf<ClassDeclaration>(unit)) {
+    if (hasMixin(cls.withClause?.mixinTypes)) return true;
+  }
+  for (final ClassTypeAlias alias in nodesOf<ClassTypeAlias>(unit)) {
+    if (hasMixin(alias.withClause.mixinTypes)) return true;
+  }
+  return false;
+}
 
 /// `lib/` 下所有 `with DictionaryPageMixin` 的文件（正斜杠相对路径，已排序）。
 List<String> _discoverHosts() {
   final List<String> hits = <String>[];
   for (final SourceFile e in dartSourcesUnder('lib')) {
-    // 先做廉价子串预筛（lib/ 上千个文件，逐个词法掩码太慢），命中再掩码复核。
     if (!e.text.contains('DictionaryPageMixin')) continue;
-    if (!_kWithMixin.hasMatch(e.masked)) continue;
+    if (!_mixesInDictionaryPageMixin(e.unit)) continue;
     hits.add(e.path);
   }
   hits.sort();
   return hits;
 }
 
-/// 名字 → 方法体（原文切片）。同名取首个声明。
-///
-/// 不用 `methodBody`：那个 helper 每次调用都要把整份源码重新词法掩码一遍，而
-/// `video_fushi_page.dart` 一个文件就有几十个 `Widget` 方法（250KB × 几十次）。
-/// 这里把掩码结果复用，配对逻辑与 `methodBody` 一致（先配平参数表圆括号，再配花括号），
-/// 另外多认一种 `methodBody` 不支持的形态：箭头体 `=> …;`。
-Map<String, String> _widgetMethodBodies(String src, String structural) {
-  final Map<String, String> bodies = <String, String>{};
-  for (final RegExpMatch m in _kWidgetMethodDecl.allMatches(structural)) {
-    final String name = m.group(1)!;
-    if (bodies.containsKey(name)) continue;
-    // m.end 落在参数表左括号之后，深度已为 1。
-    int depth = 1;
-    int afterParams = -1;
-    for (int i = m.end; i < structural.length; i++) {
-      if (structural[i] == '(') depth++;
-      if (structural[i] == ')') {
-        depth--;
-        if (depth == 0) {
-          afterParams = i + 1;
-          break;
-        }
-      }
-    }
-    if (afterParams < 0) continue;
-    int j = afterParams;
-    while (j < structural.length && structural[j].trim().isEmpty) {
-      j++;
-    }
-    if (j >= structural.length) continue;
-    if (structural.startsWith('=>', j)) {
-      final int semi = structural.indexOf(';', j);
-      if (semi < 0) continue;
-      bodies[name] = src.substring(m.start, semi + 1);
-      continue;
-    }
-    if (structural[j] != '{') continue; // 抽象声明 `Widget foo();` 等，无体。
-    int braces = 0;
-    for (int i = j; i < structural.length; i++) {
-      if (structural[i] == '{') braces++;
-      if (structural[i] == '}') {
-        braces--;
-        if (braces == 0) {
-          bodies[name] = src.substring(m.start, i + 1);
-          break;
-        }
-      }
-    }
+bool _isWidgetOrWidgetListType(TypeAnnotation? type) {
+  if (type is! NamedType) return false;
+  final String name = type.name.lexeme;
+  if (name == 'Widget') return true;
+  if (name != 'List') return false;
+  final NodeList<TypeAnnotation>? args = type.typeArguments?.arguments;
+  if (args == null || args.length != 1) return false;
+  final TypeAnnotation inner = args.single;
+  return inner is NamedType && inner.name.lexeme == 'Widget';
+}
+
+/// 名字 → `Widget` / `List<Widget>` 方法 / 函数体的 AST 节点。同名取首个声明。
+Map<String, FunctionBody> _widgetMethodBodies(CompilationUnit unit) {
+  final Map<String, FunctionBody> bodies = <String, FunctionBody>{};
+  for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit)) {
+    if (!_isWidgetOrWidgetListType(m.returnType)) continue;
+    if (m.body is EmptyFunctionBody) continue;
+    bodies.putIfAbsent(m.name.lexeme, () => m.body);
+  }
+  for (final FunctionDeclaration f in nodesOf<FunctionDeclaration>(unit)) {
+    if (!_isWidgetOrWidgetListType(f.returnType)) continue;
+    final FunctionBody body = f.functionExpression.body;
+    if (body is EmptyFunctionBody) continue;
+    bodies.putIfAbsent(f.name.lexeme, () => body);
   }
   return bodies;
+}
+
+bool _containsGateToken(AstNode scope) => nodesOf<SimpleIdentifier>(scope).any(
+  (SimpleIdentifier id) =>
+      id.thisOrAncestorOfType<Comment>() == null &&
+      _kGateTokens.contains(id.name),
+);
+
+Iterable<String> _directCalleeNames(AstNode scope) sync* {
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(scope)) {
+    if (isBareCall(call)) {
+      yield call.methodName.name;
+    }
+  }
 }
 
 /// 不动点：方法体里直接出现计数 ⇒ 可达；调用了另一个可达的方法 ⇒ 也可达。
 ///
 /// 这一步是本守卫**不是白名单**的关键：`_buildNestedPopupLayer` 这类宿主薄转发器之所以
 /// 算过，是因为它真的调到了带计数的 `buildNestedPopupLayer`，而不是因为名字被登记过。
-Set<String> _gateReachable(Map<String, String> bodies) {
-  // 注释里写着 `_popupHidingDialogDepth` 不算数（本仓守卫的老坑）：先掩码再判。
-  final Map<String, String> masked = <String, String>{
-    for (final MapEntry<String, String> e in bodies.entries)
-      e.key: maskComments(e.value),
+Set<String> _gateReachable(Map<String, FunctionBody> bodies) {
+  final Set<String> reachable = <String>{
+    for (final MapEntry<String, FunctionBody> e in bodies.entries)
+      if (_containsGateToken(e.value)) e.key,
   };
-  final Set<String> reachable = <String>{};
-  for (final MapEntry<String, String> e in masked.entries) {
-    if (_kGateTokens.any(e.value.contains)) reachable.add(e.key);
-  }
   bool changed = true;
   while (changed) {
     changed = false;
-    for (final MapEntry<String, String> e in masked.entries) {
+    for (final MapEntry<String, FunctionBody> e in bodies.entries) {
       if (reachable.contains(e.key)) continue;
-      for (final RegExpMatch m in _kDirectCall.allMatches(e.value)) {
-        final String callee = m.group(1)!;
+      for (final String callee in _directCalleeNames(e.value)) {
         if (callee == e.key || !reachable.contains(callee)) continue;
         reachable.add(e.key);
         changed = true;
@@ -182,6 +187,14 @@ Set<String> _gateReachable(Map<String, String> bodies) {
   }
   return reachable;
 }
+
+bool _hasVisibleBoolArg(AstNode scope, bool expected) =>
+    nodesOf<NamedArgument>(scope).any(
+      (NamedArgument a) =>
+          a.name.lexeme == 'visible' &&
+          a.argumentExpression is BooleanLiteral &&
+          (a.argumentExpression as BooleanLiteral).value == expected,
+    );
 
 /// 第二个不动点：**恒不可见**的层构建方法。
 ///
@@ -194,26 +207,21 @@ Set<String> _gateReachable(Map<String, String> bodies) {
 /// 不变式对它天然成立。
 ///
 /// 判据仍然是**求出来的**而不是白名单：方法体里出现 `visible: false` 才算种子，
-/// 出现任何 `visible: true` 一律出局；调用链沿 [_kDirectCall] 传播，同样要求沿途
+/// 出现任何 `visible: true` 一律出局；调用链沿裸调用传播，同样要求沿途
 /// 没有 `visible: true`。把 `parkedRealmPopupLayer` 的 `visible: false` 改成 `true`，
 /// 或者让它多铺一个可见层，这条路径当场断掉、宿主重新变红。
-Set<String> _alwaysHiddenLayers(Map<String, String> bodies) {
-  final Map<String, String> masked = <String, String>{
-    for (final MapEntry<String, String> e in bodies.entries)
-      e.key: maskComments(e.value),
-  };
-  bool clean(String body) => !body.contains('visible: true');
+Set<String> _alwaysHiddenLayers(Map<String, FunctionBody> bodies) {
+  bool clean(FunctionBody body) => !_hasVisibleBoolArg(body, true);
   final Set<String> hidden = <String>{
-    for (final MapEntry<String, String> e in masked.entries)
-      if (e.value.contains('visible: false') && clean(e.value)) e.key,
+    for (final MapEntry<String, FunctionBody> e in bodies.entries)
+      if (_hasVisibleBoolArg(e.value, false) && clean(e.value)) e.key,
   };
   bool changed = true;
   while (changed) {
     changed = false;
-    for (final MapEntry<String, String> e in masked.entries) {
+    for (final MapEntry<String, FunctionBody> e in bodies.entries) {
       if (hidden.contains(e.key) || !clean(e.value)) continue;
-      for (final RegExpMatch m in _kDirectCall.allMatches(e.value)) {
-        final String callee = m.group(1)!;
+      for (final String callee in _directCalleeNames(e.value)) {
         if (callee == e.key || !hidden.contains(callee)) continue;
         hidden.add(e.key);
         changed = true;
@@ -224,31 +232,41 @@ Set<String> _alwaysHiddenLayers(Map<String, String> bodies) {
   return hidden;
 }
 
-/// 从 [index] 往回找**未配对的左方括号**（即包住它的那个列表字面量的开头）。
-int _enclosingListOpen(String structural, int index, String label) {
-  int depth = 0;
-  for (int i = index - 1; i >= 0; i--) {
-    final String c = structural[i];
-    if (c == ']') {
-      depth++;
-    } else if (c == '[') {
-      if (depth == 0) return i;
-      depth--;
-    }
+bool _hasEntriesLengthAccess(AstNode scope) {
+  for (final PropertyAccess p in nodesOf<PropertyAccess>(scope)) {
+    if (p.propertyName.name != 'length') continue;
+    final Expression? recv = receiverOf(p);
+    final bool isEntries = switch (recv) {
+      PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+        identifier.name == 'entries',
+      PropertyAccess(:final SimpleIdentifier propertyName) =>
+        propertyName.name == 'entries',
+      _ => false,
+    };
+    if (isEntries) return true;
   }
-  fail('$label：弹窗层循环不在任何列表字面量里（找不到未配对的 `[`）');
+  return false;
 }
 
-int _matchingListClose(String structural, int open, String label) {
-  int depth = 0;
-  for (int i = open; i < structural.length; i++) {
-    if (structural[i] == '[') depth++;
-    if (structural[i] == ']') {
-      depth--;
-      if (depth == 0) return i;
-    }
-  }
-  fail('$label：浮层 children 列表的方括号不配对');
+bool _isEntriesLengthLoop(ForLoop<AstNode> loop) {
+  final Object parts = loop.forLoopParts;
+  if (parts is! ForParts) return false;
+  final Expression? cond = parts.condition;
+  if (cond == null || !_hasEntriesLengthAccess(cond)) return false;
+  return parts.updaters.any(
+    (Expression u) =>
+        u is PostfixExpression &&
+        u.operator.lexeme == '++' &&
+        u.operand is SimpleIdentifier &&
+        (u.operand as SimpleIdentifier).name == 'i',
+  );
+}
+
+bool _isWidgetListLiteral(ListLiteral list) {
+  final NodeList<TypeAnnotation>? args = list.typeArguments?.arguments;
+  if (args == null || args.length != 1) return false;
+  final TypeAnnotation inner = args.single;
+  return inner is NamedType && inner.name.lexeme == 'Widget';
 }
 
 /// 定位宿主的浮层 children 列表：包含弹窗层循环、且写成 `<Widget>[` 的列表字面量。
@@ -256,21 +274,24 @@ int _matchingListClose(String structural, int open, String label) {
 /// 只认显式 `<Widget>[`（五个宿主今天全是这个写法）。这既排掉了非 widget 列表里同名的
 /// `.entries.length` 循环，也让"漏认"变成**红**而不是静默跳过：宿主一个都没匹配上会
 /// 直接 fail，不会悄悄扫了 0 个子项还全绿。
-List<int> _overlayListOpens(String structural, String label) {
-  final Set<int> opens = <int>{};
+List<ListLiteral> _overlayLists(CompilationUnit unit, String label) {
+  final List<ListLiteral> lists = <ListLiteral>[];
+  final Set<int> seenOffsets = <int>{};
   bool sawLoop = false;
-  for (final RegExpMatch loop in _kEntriesLoop.allMatches(structural)) {
+  // 语句形态的循环（`children.add(...)` 逐层加）也算：它不在列表字面量里，
+  // 直接 fail，不能静默漏掉那个浮层。
+  for (final ForLoop<AstNode> loop in nodesOf<ForLoop<AstNode>>(unit)) {
+    if (!_isEntriesLengthLoop(loop)) continue;
     sawLoop = true;
-    final int open = _enclosingListOpen(structural, loop.start, label);
-    int i = open - 1;
-    while (i >= 0 && structural[i].trim().isEmpty) {
-      i--;
+    final ListLiteral? list = loop.thisOrAncestorOfType<ListLiteral>();
+    if (list == null) {
+      fail('$label：弹窗层循环不在任何列表字面量里');
     }
-    if (i >= 7 && structural.substring(i - 7, i + 1) == '<Widget>') {
-      opens.add(open);
+    if (_isWidgetListLiteral(list) && seenOffsets.add(list.offset)) {
+      lists.add(list);
     }
   }
-  if (opens.isEmpty) {
+  if (lists.isEmpty) {
     fail(
       '$label：找不到浮层 children 列表（包含 `…entries.length; i++)` 的 '
       '`<Widget>[` 字面量${sawLoop ? "；有循环但外层列表不是 `<Widget>[`" : ""}）。'
@@ -278,36 +299,7 @@ List<int> _overlayListOpens(String structural, String label) {
       '而不是让它静默跳过这个宿主',
     );
   }
-  return opens.toList()..sort();
-}
-
-/// 按括号配对把列表字面量切成**顶层元素**（原文切片）。
-List<String> _topLevelElements(
-  String src,
-  String structural,
-  int open,
-  String label,
-) {
-  final int close = _matchingListClose(structural, open, label);
-  final List<String> parts = <String>[];
-  int depth = 0;
-  int start = open + 1;
-  for (int i = start; i < close; i++) {
-    final String c = structural[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      depth--;
-    } else if (c == ',' && depth == 0) {
-      parts.add(src.substring(start, i));
-      start = i + 1;
-    }
-  }
-  parts.add(src.substring(start, close));
-  return parts
-      .map((String p) => p.trim())
-      .where((String p) => maskComments(p).trim().isNotEmpty)
-      .toList();
+  return lists;
 }
 
 /// 一个顶层元素的判定结果。
@@ -318,54 +310,53 @@ class _ChildVerdict {
   final String why;
 }
 
-/// 剥掉 `if (...)` / `for (...)` 头部，收集 `if` 条件，返回剩下的 widget 表达式。
+String _leadingIdentifierName(Expression expr) => switch (expr) {
+  MethodInvocation() =>
+    isBareCall(expr)
+        ? expr.methodName.name
+        : switch (receiverOf(expr)) {
+            SimpleIdentifier(:final String name) => name,
+            _ => '<非标识符表达式>',
+          },
+  InstanceCreationExpression() => constructedNameOf(expr).type,
+  SimpleIdentifier(:final String name) => name,
+  PrefixedIdentifier(:final SimpleIdentifier prefix) => prefix.name,
+  _ => '<非标识符表达式>',
+};
+
+/// 剥掉 `if (...)` / `for (...)` 头部，收集 `if` 条件，判定剩下的 widget 表达式。
 _ChildVerdict _judgeChild(
-  String element,
+  CollectionElement element,
   Set<String> reachable,
   Set<String> alwaysHidden,
 ) {
-  String rest = maskComments(element).trim();
-  final List<String> conditions = <String>[];
+  final List<Expression> conditions = <Expression>[];
+  CollectionElement current = element;
   while (true) {
-    final RegExpMatch? head = RegExp(r'^(if|for)\s*\(').firstMatch(rest);
-    if (head == null) break;
-    final int openP = rest.indexOf('(');
-    int depth = 0;
-    int closeP = -1;
-    for (int i = openP; i < rest.length; i++) {
-      if (rest[i] == '(') depth++;
-      if (rest[i] == ')') {
-        depth--;
-        if (depth == 0) {
-          closeP = i;
-          break;
-        }
-      }
+    if (current is IfElement) {
+      conditions.add(current.expression);
+      current = current.thenElement;
+      continue;
     }
-    if (closeP < 0) {
-      return const _ChildVerdict(ok: false, why: '`if`/`for` 头部圆括号不配对');
+    if (current is ForElement) {
+      current = current.body;
+      continue;
     }
-    if (head.group(1) == 'if') {
-      conditions.add(rest.substring(openP + 1, closeP));
-    }
-    rest = rest.substring(closeP + 1).trim();
+    break;
   }
-  for (final String cond in conditions) {
-    if (_kGateTokens.any(cond.contains)) {
+  for (final Expression cond in conditions) {
+    if (_containsGateToken(cond)) {
       return const _ChildVerdict(ok: true, why: '显示条件引用了对话框隐藏计数');
     }
   }
   // 展开运算符是普通子项的写法之一，不是"非标识符表达式"：不剥掉它，任何
   // `...builderReturningLayers()` 都会被判成不可解析而恒红（实测踩到过）。
-  if (rest.startsWith('...?')) {
-    rest = rest.substring(4).trim();
-  } else if (rest.startsWith('...')) {
-    rest = rest.substring(3).trim();
-  }
-  final RegExpMatch? callee = RegExp(
-    r'^(_?[A-Za-z][A-Za-z0-9_]*)',
-  ).firstMatch(rest);
-  final String name = callee?.group(1) ?? '<非标识符表达式>';
+  final Expression? expr = switch (current) {
+    SpreadElement(:final Expression expression) => expression,
+    Expression() => current,
+    _ => null,
+  };
+  final String name = expr == null ? '<非标识符表达式>' : _leadingIdentifierName(expr);
   if (reachable.contains(name)) {
     return _ChildVerdict(ok: true, why: '`$name` 顺调用链接到对话框隐藏计数');
   }
@@ -386,17 +377,15 @@ _ChildVerdict _judgeChild(
 }
 
 void main() {
-  final String mixinSrc = _read(_kMixinPath);
-  final Map<String, String> mixinBodies = _widgetMethodBodies(
-    mixinSrc,
-    maskCommentsAndStrings(mixinSrc),
+  final DartSource mixinSource = DartSource.file(_kMixinPath);
+  final Map<String, FunctionBody> mixinBodies = _widgetMethodBodies(
+    mixinSource.unit,
   );
   // 共享层原语（`parkedRealmPopupLayer(s)` / `parkedPopupLayer` …）是顶层函数，
   // 住在 layer 文件里；不把它们并进方法表，恒不可见的判定就只能靠猜名字。
-  final String layerSrc = _read(_kPopupLayerPath);
-  final Map<String, String> layerBodies = _widgetMethodBodies(
-    layerSrc,
-    maskCommentsAndStrings(layerSrc),
+  final DartSource layerSource = DartSource.file(_kPopupLayerPath);
+  final Map<String, FunctionBody> layerBodies = _widgetMethodBodies(
+    layerSource.unit,
   );
 
   group('查词浮层子项 × 对话框隐藏计数（TODO-2584 收口守卫）', () {
@@ -418,36 +407,35 @@ void main() {
       int totalChildren = 0;
       final List<String> failures = <String>[];
       for (final String host in hosts) {
-        final String src = _read(host);
-        final String structural = maskCommentsAndStrings(src);
-        final Map<String, String> bodies = <String, String>{
+        final DartSource hostSource = DartSource.file(host);
+        final CompilationUnit unit = hostSource.unit;
+        final Map<String, FunctionBody> bodies = <String, FunctionBody>{
           ...layerBodies,
           ...mixinBodies,
           // 宿主自身的方法优先（薄转发器 `_buildNestedPopupLayer` 等同名覆盖）。
-          ..._widgetMethodBodies(src, structural),
+          ..._widgetMethodBodies(unit),
         };
         final Set<String> reachable = _gateReachable(bodies);
         final Set<String> alwaysHidden = _alwaysHiddenLayers(bodies);
-        for (final int open in _overlayListOpens(structural, host)) {
-          final List<String> children = _topLevelElements(
-            src,
-            structural,
-            open,
-            host,
-          );
+        for (final ListLiteral list in _overlayLists(unit, host)) {
+          final List<CollectionElement> children = list.elements;
           expect(children, isNotEmpty, reason: '$host：浮层 children 列表被切成空');
           totalChildren += children.length;
-          for (final String child in children) {
+          for (final CollectionElement child in children) {
             final _ChildVerdict verdict = _judgeChild(
               child,
               reachable,
               alwaysHidden,
             );
             if (verdict.ok) continue;
-            final String head = maskComments(child)
+            final String head = hostSource
+                .code(child)
                 .split('\n')
                 .map((String l) => l.trim())
-                .firstWhere((String l) => l.isNotEmpty, orElse: () => child);
+                .firstWhere(
+                  (String l) => l.isNotEmpty,
+                  orElse: () => child.toSource(),
+                );
             failures.add('$host\n    子项: $head\n    原因: ${verdict.why}');
           }
         }
@@ -490,7 +478,7 @@ void main() {
     });
 
     test('恒不可见不动点真的解析出了停驻层（否则那条豁免是假的）', () {
-      final Set<String> hidden = _alwaysHiddenLayers(<String, String>{
+      final Set<String> hidden = _alwaysHiddenLayers(<String, FunctionBody>{
         ...layerBodies,
         ...mixinBodies,
       });
@@ -521,19 +509,12 @@ void main() {
     test('barrier 判据函数真的用了传进去的 hiddenByDialog', () {
       // 宿主侧只证明"计数被传进去了"，用没用得看被调函数自己——不补这条，
       // 把 `shouldShowLookupDismissBarrier` 的实现改成忽略该参数，上面全绿。
-      final String src = _read(_kPopupLayerPath);
-      final String masked = maskComments(src);
-      final int start = masked.indexOf('bool shouldShowLookupDismissBarrier(');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '找不到 barrier 判据函数（注释里的同名文本不算）',
+      final FunctionBody body = layerSource.body(
+        'shouldShowLookupDismissBarrier',
       );
-      final int end = masked.indexOf(';', start);
-      expect(end, greaterThan(start));
       expect(
-        src.substring(start, end),
-        contains('!hiddenByDialog'),
+        countExpressions(body, '!hiddenByDialog'),
+        greaterThan(0),
         reason: 'BUG-1327：对话框打开时一律不挂 barrier',
       );
     });

@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show BlockFunctionBody, Statement;
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioTextNormalizer;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 还没下发过的章节的映射表（与下发路径同一条清洗链，见
 /// [ReaderResourceSanitizer.chapterTextMap]）。
@@ -113,9 +116,16 @@ void main() {
     final String audio = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
     ).readAsStringSync();
-    final int start = audio.indexOf('final int fallbackChapter =');
-    final int end = audio.indexOf('int _chapterIndexForCue(', start);
-    final String fallback = audio.substring(start, end);
+    final DartSource page = DartSource(audio);
+    final BlockFunctionBody restore =
+        page.body('_restoreFromCurrentAudioCue') as BlockFunctionBody;
+    final String fallback = restore.block.statements
+        .skipWhile(
+          (Statement s) =>
+              !page.code(s).startsWith('final int fallbackChapter ='),
+        )
+        .map(page.code)
+        .join('\n');
     expect(
       fallback,
       contains(

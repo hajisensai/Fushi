@@ -405,10 +405,11 @@ class KavitaEpubSyncSession {
   }
 
   /// 用户明确挑了第 [section] 章去（跳章、点「下一句」跨章）：之后的位置是他要的，不算音频
-  /// 带走的。[withAudio] = 挪的是音频；只挪正文、又落在采用的那一章的，有声书仍没跟过来。
-  void onUserJumped(int section, {bool withAudio = false}) {
+  /// 带走的。[recordingSettled] = 录音有声书也跟到了那里（或本书确实没有）；没跟到、又落在采用的
+  /// 那一章的（只挪了正文，或挪的是朗读），有声书仍没跟过来。
+  void onUserJumped(int section, {bool recordingSettled = false}) {
     if (!_audioBehind || _asking) return;
-    if (!withAudio && _pageAt(section) == _sync.agreedPage) return;
+    if (!recordingSettled && _pageAt(section) == _sync.agreedPage) return;
     unawaited(settleLanding());
   }
 

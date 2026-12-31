@@ -18,7 +18,8 @@ import '../helpers/dart_decl_ast.dart';
 ///    用有界轮询在几秒后静默放弃（大 REMUX / 慢盘音轨晚出，c32 video-12）。等待本身是
 ///    控制器的事件驱动方法，行为测试在 `video_player_controller_handles_test.dart`。
 void main() {
-  final String src = readVideoFushiSource();
+  final DartSource page = DartSource.files(videoFushiPageFiles());
+  final String src = page.units.map(page.code).join('\n');
 
   group('菜单重入守卫（双开）', () {
     // TODO-438 / TODO-638 互斥守卫：音轨 / 字幕源 / 设置三菜单走右侧 push-aside side
@@ -163,10 +164,8 @@ void main() {
     test('剧集列表 push-aside 关闭归还焦点（_closeEpisodeList → _focusOwnership）', () {
       // TODO-638：剧集列表改 push-aside 后，关闭走单一真相源 [_closeEpisodeList]，它必须
       // 隐藏列表 + 唤回控制条 + 归还键盘焦点（与字幕列表 _closeSubtitleJumpList 同纪律）。
-      final int start = src.indexOf('void _closeEpisodeList() {');
-      expect(start, greaterThan(-1), reason: '应有 _closeEpisodeList 单一真相源');
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+      final String body = page.declarationCode('_closeEpisodeList');
+      expect(body, contains('void _closeEpisodeList()'));
       expect(body.contains('_episodeListVisible.value = false'), isTrue);
       expect(body.contains('_pokeControlsVisible()'), isTrue);
       expect(
@@ -181,9 +180,7 @@ void main() {
 
   group('音轨恢复等待（退出重进保留音轨）', () {
     test('_restoreAudioTrack 走控制器的事件驱动等待，不轮询、不固定延时', () {
-      final String b = DartSource.files(
-        videoFushiPageFiles(),
-      ).bodyCode('_restoreAudioTrack');
+      final String b = page.bodyCode('_restoreAudioTrack');
       expect(
         b.contains('controller.waitForAudioTrack('),
         isTrue,

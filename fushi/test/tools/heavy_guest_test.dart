@@ -836,6 +836,11 @@ void main() {
           'local.properties',
           'signing.keystore',
           'id_rsa',
+          'id_dsa',
+          'id_ed25519_sk',
+          'ios/AuthKey_ABC123.p8',
+          'deploy.ppk',
+          'release.pkcs12',
           'secrets.local.json',
         ]) {
           expect(heavyGuestPrivatePath(name), isTrue, reason: name);

@@ -1035,7 +1035,7 @@ class SyncRepository implements InterconnectPairingSource {
 
   /// 有没有已配对到本机主机的设备（它们会来读本机的墓碑等）。零网络，库表读。
   Future<bool> hasPairedClientDevices() async =>
-      (await _db.getPairedPeers()).isNotEmpty;
+      (await pairedInterconnectDevices(_db)).isNotEmpty;
 
   /// 一次性迁移：把已废弃的 "SMB"(实为 WebDAV 网关) 配置并入 WebDAV，并删除全部
   /// `sync_smb_*` 死键。仅当对应 WebDAV 字段为空时才搬运，绝不覆盖用户已有的

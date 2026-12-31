@@ -109,6 +109,9 @@ struct HunexGgeLookupRuntime {
   // same physical left-button bits. Once a lookup/popup press is owned, keep
   // those callers filtered until a neutral sample drains the transaction.
   std::atomic<uint8_t> sampled_input_latched_buttons{0u};
+  // BUG-6972：已消费过的覆盖窗口 Popup 事务 id，防止快击低位 0x0001 在 up 后
+  // 漏给游戏、也防止同一笔事务被重复消费。
+  std::atomic<uint64_t> seen_popup_shield_transaction_id{0u};
   fushi_voice_hook::hunex_lookup_core::ClickSampleState click_state;
   fushi_voice_hook::hunex_lookup_core::ShiftSampleState shift_state;
 
@@ -427,11 +430,12 @@ uint32_t HunexGgeShieldButtonBit(int virtual_key) {
 
 bool HunexGgeLookupShieldRequestActiveForLeft() {
   const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
+  // BUG-6972：同 generic_input_shield.inc，不以 g_header->lookup_enabled 门控，
+  // 否则关着游戏内查词、只用悬浮窗 + 桌面查词卡时左键护盾整条失效。
   if (!request.valid ||
       (request.active_buttons & fushi_voice_hook::kLookupShieldButtonLeft) ==
           0u ||
-      g_header == nullptr || g_header->lookup_enabled == 0u ||
-      request.target_hwnd == 0u) {
+      g_header == nullptr || request.target_hwnd == 0u) {
     return false;
   }
   const HWND target = reinterpret_cast<HWND>(
@@ -441,6 +445,43 @@ bool HunexGgeLookupShieldRequestActiveForLeft() {
   DWORD target_process_id = 0u;
   return GetWindowThreadProcessId(target, &target_process_id) != 0u &&
          target_process_id == GetCurrentProcessId();
+}
+
+bool HunexGgeConsumeCompletedPopupShieldForLeft(
+    HunexGgeLookupRuntime *runtime, uint16_t raw) {
+  if (runtime == nullptr || g_header == nullptr)
+    return false;
+  const auto request = fushi_voice_hook::ReadLookupShieldRequest(g_header);
+  if (!request.valid || request.target_hwnd == 0u ||
+      request.transaction_id == 0u) {
+    return false;
+  }
+  const HWND target = reinterpret_cast<HWND>(
+      static_cast<uintptr_t>(request.target_hwnd));
+  if (!IsWindow(target))
+    return false;
+  DWORD target_process_id = 0u;
+  if (GetWindowThreadProcessId(target, &target_process_id) == 0u ||
+      target_process_id != GetCurrentProcessId()) {
+    return false;
+  }
+  if ((request.active_buttons & fushi_voice_hook::kLookupShieldButtonLeft) !=
+      0u) {
+    runtime->seen_popup_shield_transaction_id.store(request.transaction_id,
+                                                    std::memory_order_release);
+    return true;
+  }
+  if (request.owner_kind != fushi_voice_hook::kLookupShieldOwnerPopup) {
+    return false;
+  }
+  const uint64_t previous =
+      runtime->seen_popup_shield_transaction_id.exchange(
+          request.transaction_id, std::memory_order_acq_rel);
+  if (previous == request.transaction_id) {
+    return false;
+  }
+  // 只吞「当前未按住、仅有低位 0x0001 边沿」的快击余波。
+  return (raw & 0x8000u) == 0u && (raw & 0x0001u) != 0u;
 }
 
 bool HunexGgeUnknownLeftButtonMustConsume(
@@ -467,6 +508,7 @@ bool HunexGgeUnknownLeftButtonMustConsume(
        0x1u) != 0u;
   const bool raw_active = (raw & core::kAsyncPressedMask) != 0u;
   return latched || tail_shield ||
+         HunexGgeConsumeCompletedPopupShieldForLeft(runtime, raw) ||
          HunexGgeLookupShieldRequestActiveForLeft() ||
          (popup_shield && raw_active);
 }

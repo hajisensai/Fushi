@@ -328,6 +328,7 @@ void main() {
       required String name,
       String? rival,
       int? season,
+      String metadataProvider = 'anilist',
       Future<void> Function(FushiDatabase database, int sourceId)? arrange,
     }) async {
       const String id = 'numbered';
@@ -351,7 +352,10 @@ void main() {
       await (database.update(
         database.videoDownloadSubscriptions,
       )..where((tbl) => tbl.subscriptionId.equals(id))).write(
-        VideoDownloadSubscriptionsCompanion(title: Value<String>(title)),
+        VideoDownloadSubscriptionsCompanion(
+          title: Value<String>(title),
+          metadataProvider: Value<String?>(metadataProvider),
+        ),
       );
       await arrange?.call(database, sourceId);
       final List<VideoDownloadEnqueueRequest> enqueued =
@@ -409,6 +413,8 @@ void main() {
       required String title,
       required String name,
       required int number,
+      String metadataProvider = 'anilist',
+      String externalId = 'media-numbered',
     }) async {
       for (int e = 1; e <= 2; e++) {
         await database.upsertVideoDownloadJob(
@@ -416,8 +422,8 @@ void main() {
             jobId: 'legacy-$e',
             resourceProvider: 'other-indexer',
             selectedResourceId: 'legacy-$e',
-            metadataProvider: const Value<String?>('anilist'),
-            externalId: const Value<String?>('media-numbered'),
+            metadataProvider: Value<String?>(metadataProvider),
+            externalId: Value<String?>(externalId),
             mediaKind: 'tv',
             title: title,
             season: Value<int?>(number),
@@ -491,7 +497,7 @@ void main() {
     }
 
     /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。默认主源是 AniList（一季一个条目，
-    /// 季行没记条目 id，[entrySeason] 除外）；[standalone] 时只有一个文件、没建合集；[seriesCard] 时主源是 TMDB，一张卡片装下各季。
+    /// 季行没记条目 id，[entrySeason] 除外），[supplementId] 是补充资料带来的整部剧 TMDB id；[standalone] 时只有一个文件、没建合集；[seriesCard] 时主源是 TMDB，一张卡片装下各季。
     Future<void> scrapedWork(
       FushiDatabase database,
       int sourceId, {
@@ -499,6 +505,7 @@ void main() {
       required Map<String, (int, int)> files,
       bool seriesCard = false,
       int? entrySeason,
+      String? supplementId,
       bool standalone = false,
     }) async {
       for (final String file in files.keys) {
@@ -538,12 +545,12 @@ void main() {
             isPrimary: Value<bool>(!seriesCard),
             updatedAt: _nowAt,
           ),
-          if (seriesCard)
+          if (seriesCard || supplementId != null)
             VideoMetadataProviderIdentitiesCompanion.insert(
               identityKey: 'work:$workId:tmdb',
               provider: 'tmdb',
-              externalId: 'series-numbered',
-              isPrimary: const Value<bool>(true),
+              externalId: supplementId ?? 'series-numbered',
+              isPrimary: Value<bool>(seriesCard),
               updatedAt: _nowAt,
             ),
         ],
@@ -894,6 +901,59 @@ void main() {
         },
       );
     }
+
+    for (final int? season in <int?>[null, 1]) {
+      test('整部剧下过第 3 季、文件名没写季号：再订第 1 季（订阅季 $season）照下，不判成已有', () async {
+        final result = await check(
+          title: 'Show',
+          name: 'Show',
+          season: season,
+          metadataProvider: 'tmdb',
+          arrange: (FushiDatabase database, int sourceId) => legacyJobs(
+            database,
+            sourceId,
+            title: 'Show',
+            name: 'Show Third Arc',
+            number: 3,
+            metadataProvider: 'tmdb',
+          ),
+        );
+        expect(result.enqueued, <String>[
+          'release-1',
+          'release-2',
+          'release-3',
+        ]);
+        expect(result.seasons, <int?>[1, 1, 1]);
+      });
+    }
+
+    test('续作条目入库后带上整部剧的 id：整部剧第 1 季的下载不算续作的集', () async {
+      final result = await check(
+        title: 'Show Second Arc',
+        name: 'Show Second Arc',
+        arrange: (FushiDatabase database, int sourceId) async {
+          await scrapedWork(
+            database,
+            sourceId,
+            title: 'Show Second Arc',
+            supplementId: 'series-numbered',
+            files: <String, (int, int)>{
+              '${releaseTitle('Show Second Arc', 1)}.mkv': (1, 1),
+            },
+          );
+          await legacyJobs(
+            database,
+            sourceId,
+            title: 'Show',
+            name: 'Show',
+            number: 1,
+            metadataProvider: 'tmdb',
+            externalId: 'series-numbered',
+          );
+        },
+      );
+      expect(result.enqueued, <String>['release-2', 'release-3']);
+    });
 
     test('整部剧叫 Show、要第 2 季：Show - 03 仍输给 Show S2 - 03', () async {
       final result = await check(

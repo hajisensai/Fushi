@@ -7,6 +7,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-764 守卫：制卡「上 N 句 / 下 N 句」的相邻句种子游走（charAt / charBefore）必须能
 /// 跨 `<p>`/块级边界——即用 document.body 级 walker，而**不**困在 `findParagraph` 的当前块内。
 ///
@@ -16,22 +18,15 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 /// 这里只放宽「找相邻句起点」到跨段（与 collectRangeBetween 同一套 document 级 walker）。
 ///
 /// 触屏真机才能跑真 DOM 遍历，故用生成 JS 源码扫描钉死契约。
-String _between(String src, String start, String end) {
-  final int s = src.indexOf(start);
-  final int e = src.indexOf(end, s + start.length);
-  expect(s, greaterThanOrEqualTo(0), reason: '找不到 $start');
-  expect(e, greaterThan(s), reason: '找不到 $end（在 $start 之后）');
-  return src.substring(s, e);
-}
 
 void main() {
   final String js = ReaderSelectionScripts.source();
 
   test('charBefore 用 document.body 级 walker（跨段回退上一句）', () {
-    final String body = _between(
+    final String body = methodBody(
       js,
       'charBefore: function',
-      'charAt: function',
+      lexicon: SourceLexicon.js,
     );
     expect(
       body,
@@ -46,10 +41,10 @@ void main() {
   });
 
   test('charAt 用 document.body 级 walker（跨段取下一句）', () {
-    final String body = _between(
+    final String body = methodBody(
       js,
       'charAt: function',
-      'selectText: function',
+      lexicon: SourceLexicon.js,
     );
     expect(
       body,

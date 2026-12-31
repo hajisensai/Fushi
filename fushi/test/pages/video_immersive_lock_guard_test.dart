@@ -1,20 +1,14 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
-
-String _section(String src, String startToken, String endToken) {
-  final int start = src.indexOf(startToken);
-  expect(start, greaterThanOrEqualTo(0), reason: '缺少 $startToken');
-  final int end = src.indexOf(endToken, start);
-  expect(end, greaterThan(start), reason: '$startToken 后缺少 $endToken');
-  return src.substring(start, end);
-}
 
 /// TODO-101 锁定 / 沉浸模式的源码守卫。
 ///
@@ -26,11 +20,12 @@ String _section(String src, String startToken, String endToken) {
 /// ③ 锁定态查词 / 快捷键链路未被禁用（IgnorePointer 只过滤指针、字幕 overlay 在其上）；
 /// ④ 锁屏入口 + 常驻解锁出口都可达（桌面 + 移动入口按钮 + 常驻解锁层 + Shift+L）。
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   late String src;
   late String shortcuts;
 
   setUpAll(() {
-    src = readVideoFushiSource();
+    src = video.units.map(video.code).join('\n');
     shortcuts = File(
       'lib/src/media/video/video_player_shortcuts.dart',
     ).readAsStringSync();
@@ -43,16 +38,12 @@ void main() {
       reason: '锁定态必须是 ValueNotifier，否则全屏下锁屏按钮 / 快捷键翻不动',
     );
     // 沉浸态侧栏层（解锁口所在）必须监听 _immersiveLocked：它在 Listenable.merge 里。
-    final String rail = _section(
-      src,
-      'Widget _buildVideoSideActionRail(',
-      'Widget _buildVideoSideRailFor(',
-    );
-    final int mergeIdx = rail.indexOf('Listenable.merge(<Listenable>[');
-    expect(mergeIdx, greaterThanOrEqualTo(0));
+    final FunctionBody rail = video.body('_buildVideoSideActionRail');
+    final Expression listenable = namedArgumentIn(rail, 'listenable');
+    expect(listenable.toSource(), startsWith('Listenable.merge(<Listenable>['));
     expect(
-      rail.substring(mergeIdx, rail.indexOf(']),', mergeIdx)),
-      contains('_immersiveLocked,'),
+      countExpressions(listenable, '_immersiveLocked'),
+      1,
       reason: '锁定态层未监听 _immersiveLocked（全屏路由不随页面 setState 重建，BUG-120）',
     );
     expect(
@@ -97,9 +88,7 @@ void main() {
     // BUG-2453 之前「唤醒」是派合成 hover（GestureBinding.handlePointerEvent），旧守卫拿它
     // 当顺序锚点；现在唤醒是 `_restartHideTimerSignal.poke()`（fork 的 wakeSignal），锚点换成
     // 它，不变量不变：门控在出口之前。方法体用花括号配对切出，只在体内比顺序。
-    final String poke = maskComments(
-      methodBody(src, 'void _pokeControlsVisible()'),
-    );
+    final String poke = maskComments(video.bodyCode('_pokeControlsVisible'));
     const String exit = '_restartHideTimerSignal.poke();';
     final int exitIdx = poke.indexOf(exit);
     expect(
@@ -121,9 +110,7 @@ void main() {
   });
 
   test('② poke 在字幕列表等强压制态早返回，不让 hover 与控制条互相拉起', () {
-    final String poke = maskComments(
-      methodBody(src, 'void _pokeControlsVisible()'),
-    );
+    final String poke = maskComments(video.bodyCode('_pokeControlsVisible'));
     const String exit = '_restartHideTimerSignal.poke();';
     final int exitIdx = poke.indexOf(exit);
     expect(
@@ -168,10 +155,10 @@ void main() {
     // `if (_immersiveAllowsShortcuts)` 就能绕过单行否定，而那正是要禁的形态。
     // 两段 = 派发方法体（判决与执行）+ 挂载它的 wrapper（键事件入口）。
     for (final String signature in <String>[
-      'bool _handleVideoKeyboardShortcut(',
-      'Widget _wrapVideoGamepadControls(',
+      '_handleVideoKeyboardShortcut',
+      '_wrapVideoGamepadControls',
     ]) {
-      final String body = maskComments(methodBody(src, signature));
+      final String body = video.bodyCode(signature);
       expect(
         body.contains('_immersiveAllows'),
         isFalse,
@@ -183,13 +170,7 @@ void main() {
     }
     // 活性自证：上面两条是**否定**断言，门控被整个删光时它们也全绿。真相是门控确实
     // 存在、且落在逐个动作上（[_buildVideoShortcutActions] 里几乎每个实参都包了一层）。
-    final String actions = maskComments(
-      methodBody(
-        src,
-        'VideoPlayerShortcutActions '
-        '_buildVideoShortcutActions(',
-      ),
-    );
+    final String actions = video.bodyCode('_buildVideoShortcutActions');
     expect(
       '_runWhenImmersiveAllowsShortcuts('.allMatches(actions).length,
       greaterThan(20),
@@ -244,17 +225,18 @@ void main() {
   });
 
   test('④ 沉浸态解锁口挂在 controls Stack 的沉浸布局侧栏里（2026-10-25 沉浸布局）', () {
-    final String railBody = _section(
-      src,
-      'Widget _buildVideoSideActionRail(',
-      'Widget _buildVideoSideRailFor(',
+    final FunctionBody rail = video.body('_buildVideoSideActionRail');
+    final List<IfStatement> gates = nodesOf<IfStatement>(rail);
+    final IfStatement locked = gates.singleWhere(
+      (IfStatement branch) =>
+          branch.expression.toSource() == '_immersiveLocked.value',
     );
-    final int lockedIdx = railBody.indexOf('if (_immersiveLocked.value)');
-    expect(lockedIdx, greaterThanOrEqualTo(0), reason: 'rail gate 必须单独处理沉浸锁态');
-    final int afterLocked = railBody.indexOf('if (!controlsVisible', lockedIdx);
-    expect(afterLocked, greaterThan(lockedIdx));
-    final String lockedBranch = railBody.substring(lockedIdx, afterLocked);
-    // 沉浸态屏幕上只剩沉浸布局：左右两条侧栏都按沉浸布局渲染，不读普通布局。
+    final IfStatement hidden = gates.singleWhere(
+      (IfStatement branch) =>
+          branch.expression.toSource().startsWith('!controlsVisible'),
+    );
+    expect(locked.end, lessThan(hidden.offset));
+    final String lockedBranch = video.code(locked.thenStatement);
     expect(
       lockedBranch.contains('_immersiveControlLayout'),
       isTrue,
@@ -271,22 +253,14 @@ void main() {
       reason: '沉浸锁定态不得再渲染普通布局的侧栏按钮',
     );
     // 锁按钮在沉浸布局里恒在（模型必选），渲染时不受 _shouldRenderControlItem 影响。
-    final String items = _section(
-      src,
-      'List<VideoControlItem> _immersiveRailItems(',
-      'Widget _buildVideoSideRailFor(',
-    );
+    final String items = video.declarationCode('_immersiveRailItems');
     expect(
       items.contains('item == VideoImmersiveItem.immersiveLock ||'),
       isTrue,
       reason: '锁按钮（唯一退出口）不得被渲染门控过滤掉',
     );
     // 侧栏里的锁按钮在锁定态画成带圆底的解锁钮，点击退出锁定。
-    final String railFor = _section(
-      src,
-      'Widget _buildVideoSideRailFor(',
-      'EdgeInsets _mergeRailSafeAreaPadding(',
-    );
+    final String railFor = video.declarationCode('_buildVideoSideRailFor');
     expect(
       compactCode(railFor),
       contains(
@@ -322,11 +296,7 @@ void main() {
     // ——自动淡出由 _lockButtonVisible 驱动（hover 期间由 _lockButtonHovered 顶住，根除
     // hover 即消失）。沉浸布局（2026-10-25）之后沉浸态整层侧栏（含锁按钮）由
     // _withImmersiveLockAutoHide 统一管显隐。
-    final String sideBody = _section(
-      src,
-      'Widget _withImmersiveLockAutoHide({required Widget child})',
-      'Widget _buildVideoSideActionRail(',
-    );
+    final String sideBody = video.declarationCode('_withImmersiveLockAutoHide');
     expect(
       sideBody.contains('_lockButtonVisible.value'),
       isTrue,
@@ -354,13 +324,7 @@ void main() {
     );
     // 退出仍可达：_pokeLockButton 不被锁 gate（与 _markControlsVisible 区分），故沉浸态
     // 解锁按钮淡出后仍能唤回；Esc / Shift+L 另有专门用例钉死。
-    final int pokeIdx = src.indexOf('void _pokeLockButton()');
-    expect(pokeIdx, greaterThanOrEqualTo(0), reason: '缺侧边锁按钮唤回方法');
-    // _pokeLockButton 抽到 controls_visibility.part 后是该 extension 末个成员，
-    // 用方法自身的 2 空格闭合作段终点（不再依赖紧随的下一个 void 成员）。
-    final int pokeEnd = src.indexOf('\n  }', pokeIdx);
-    expect(pokeEnd, greaterThan(pokeIdx));
-    final String pokeBody = src.substring(pokeIdx, pokeEnd);
+    final String pokeBody = video.bodyCode('_pokeLockButton');
     expect(
       pokeBody.contains('_immersiveLocked.value'),
       isFalse,
@@ -422,7 +386,7 @@ void main() {
     // 方法体本身——比原来「从 `escape: () {` 起在**整份剩余语料**里 indexOf」更严：
     // 那种写法即使执行体搬到别处、闭包里什么都不做，也照样能在后文里撞到这三个 token。
     final String escapeBody = maskComments(
-      methodBody(src, 'void _handleVideoEscapeAction() {'),
+      video.bodyCode('_handleVideoEscapeAction'),
     );
     final int dismissIdx = escapeBody.indexOf('_dismissTopForegroundLayer()');
     final int fullscreenExitIdx = escapeBody.indexOf(

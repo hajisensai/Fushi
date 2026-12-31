@@ -27,7 +27,9 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// 从当前 cwd 向上找含 `third_party/flutter_onnxruntime` 的仓库根。
@@ -47,12 +49,6 @@ Directory _repoRoot() {
   );
 }
 
-/// 平台键是否在 `flutter.plugin.platforms` 段以行首缩进键的形式声明。
-bool _declaresPlatform(String platformsSection, String name) {
-  final pattern = RegExp(r'^\s+' + name + r':\s*$', multiLine: true);
-  return pattern.hasMatch(platformsSection);
-}
-
 /// pbxproj 里一个 XCBuildConfiguration 块是否属于主屏小组件扩展
 /// （FushiWidgets.appex）。扩展的部署目标由 WidgetKit API 决定（iOS 17 /
 /// macOS 14），与 Runner 和 pod 下限无关，不受下面「恰为下限」的约束。
@@ -62,10 +58,10 @@ bool _isWidgetExtensionConfig(String block) =>
 /// 按 XCBuildConfiguration 块拆 pbxproj，返回 (是否小组件扩展, 块文本)。
 List<(bool, String)> _buildConfigurations(String pbxproj) {
   final List<(bool, String)> blocks = <(bool, String)>[];
-  final List<String> parts = pbxproj.split('isa = XCBuildConfiguration;');
-  for (final String part in parts.skip(1)) {
-    final int end = part.indexOf('name = ');
-    final String block = end < 0 ? part : part.substring(0, end);
+  for (final Match start in RegExp(
+    r'\{\s*isa\s*=\s*XCBuildConfiguration\s*;',
+  ).allMatches(maskCommentsAndStrings(pbxproj))) {
+    final String block = balancedBlockFrom(pbxproj, start.start);
     blocks.add((_isWidgetExtensionConfig(block), block));
   }
   return blocks;
@@ -114,14 +110,13 @@ void main() {
   group('flutter_onnxruntime fork 只声明移动端（android / ios）', () {
     test('vendored pubspec 恰好声明 android/ios，没有任何桌面平台', () {
       final text = forkPubspec.readAsStringSync();
-      // 只截取 flutter.plugin.platforms 段，避免注释里出现 "macos" 造成误判。
-      final idx = text.indexOf('platforms:');
-      expect(idx, greaterThan(0), reason: 'pubspec 缺 plugin.platforms 段');
-      final platformsSection = text.substring(idx);
+      final YamlMap pubspec = loadYaml(text) as YamlMap;
+      final YamlMap platformsSection =
+          pubspec['flutter']['plugin']['platforms'] as YamlMap;
 
       for (final name in const <String>['android', 'ios']) {
         expect(
-          _declaresPlatform(platformsSection, name),
+          platformsSection.containsKey(name),
           isTrue,
           reason:
               '$name 平台声明必须保留，否则该端本地 OCR 静默降级为 '
@@ -130,7 +125,7 @@ void main() {
       }
       for (final name in const <String>['linux', 'macos', 'windows']) {
         expect(
-          _declaresPlatform(platformsSection, name),
+          platformsSection.containsKey(name),
           isFalse,
           reason:
               '$name 走 fushi_asr_onnx_ffi（dart:ffi），插件不得再声明桌面平台'

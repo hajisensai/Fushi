@@ -3,6 +3,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_agent/library_changeset.dart';
 import 'package:fushi_engine/media/library_agent/library_map.dart';
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// AI 管库 v3 的两条宿主操作（spec `docs/specs/2026-11-22-ai-library-agent-design.md`
@@ -33,7 +34,12 @@ List<CtlRoute> buildLibraryAgentCtlRoutesFor({
       } on FormatException catch (e) {
         throw CtlFailure.badRequest(e.message);
       }
-      return loadLibraryMap(database(), query);
+      final FushiDatabase db = database();
+      return loadLibraryMap(
+        db,
+        query,
+        lock: (await MediaVisibility.load(db)).locks,
+      );
     }),
     CtlRoute.post('$kLibraryAgentCtlRoot/changes', (CtlCall call) async {
       final bool dryRun = call.optBool('dryRun') ?? false;

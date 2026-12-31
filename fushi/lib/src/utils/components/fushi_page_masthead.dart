@@ -618,11 +618,14 @@ TextStyle fushiMastheadTitleStyle(
 TextStyle fushiMastheadHeadlineStyle(BuildContext context) =>
     fushiMastheadTitleStyle(context, compact: true);
 
-/// 并列标题（[FushiMastheadSwitchHeadline.peers]）的字阶：宽窗 30、窄窗 26，其余
-/// （字重、字距、用户的页面标题样式）同 [fushiMastheadHeadlineStyle]。
+/// 并列标题（[FushiMastheadSwitchHeadline.peers]）的字阶：字号取
+/// [FushiPageTitleMetrics.peersFontSize]，其余（字重、字距、用户的页面标题样式）同
+/// [fushiMastheadHeadlineStyle]。
 TextStyle fushiMastheadPeersStyle(BuildContext context) {
   final TextStyle base = fushiMastheadHeadlineStyle(context);
-  final double target = fushiMastheadCompact(context) ? 26 : 30;
+  final double target = FushiPageTitleMetrics.forCompact(
+    fushiMastheadCompact(context),
+  ).peersFontSize;
   return base.copyWith(
     fontSize:
         (base.fontSize ?? FushiPageTitleMetrics.phone.titleFontSize) *
@@ -1115,31 +1118,45 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
       natural += fushiMastheadTextWidth(context, tab.label, style);
     }
     FushiHeaderCrampScope.maybeOf(context)?.reportTitleNaturalWidth(natural);
-    // 放不下时整排等比缩小：标题就是这几项，不藏、不横滑、不折行。
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.bottomStart,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: gap,
-        children: <Widget>[
-          for (final LibrarySectionTab<T> tab in tabs)
-            _MastheadSwitchItem(
-              label: tab.label,
-              labelKey: tab.labelKey,
-              selected: tab.value == selected,
-              selectedColor: fushiPageTitleColorOf(context),
-              idleColor: Theme.of(context).colorScheme.onSurfaceVariant,
-              underline: isEinkTheme(context),
-              style: style,
-              onTap: () {
-                if (!selectedIsCurrent || tab.value != selected) {
-                  onChanged(tab.value);
-                }
-              },
-            ),
-        ],
-      ),
+    List<Widget> items(FushiTitleFit fit) => <Widget>[
+      for (final LibrarySectionTab<T> tab in tabs)
+        _MastheadSwitchItem(
+          // 宽窄档字号不同（[FushiPageTitleMetrics.peersFontSize]）：换档时字号要当帧
+          // 到位，跟着颜色一起补间会比上面算好的宽更大、越出。
+          key: ValueKey<(T, double?)>((tab.value, style.fontSize)),
+          label: tab.label,
+          labelKey: tab.labelKey,
+          selected: tab.value == selected,
+          selectedColor: fushiPageTitleColorOf(context),
+          idleColor: Theme.of(context).colorScheme.onSurfaceVariant,
+          underline: isEinkTheme(context),
+          wrap: fit.wrap,
+          fitScale: fit.scale,
+          style: style,
+          onTap: () {
+            if (!selectedIsCurrent || tab.value != selected) {
+              onChanged(tab.value);
+            }
+          },
+        ),
+    ];
+    // 与页名同一套让位（[FushiPageTitleMetrics.fitTitle]）：先整排缩字号（≤ 15%），
+    // 还放不下就折到下一行；不藏、不截断、不横滑。
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final FushiTitleFit fit = FushiPageTitleMetrics.fitTitle(
+          natural: natural,
+          room: constraints.maxWidth,
+        );
+        final double spacing = gap * fit.scale;
+        return fit.wrap
+            ? Wrap(spacing: spacing, children: items(fit))
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: spacing,
+                children: items(fit),
+              );
+      },
     );
   }
 
@@ -1303,6 +1320,7 @@ class _MastheadSwitchItem extends StatefulWidget {
     this.fitScale = 1,
     this.idleColor,
     this.underline = false,
+    super.key,
   });
 
   /// 未选中项的颜色；null = 正文色 26%（悬停 60%）。

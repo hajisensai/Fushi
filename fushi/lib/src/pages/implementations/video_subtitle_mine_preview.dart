@@ -69,6 +69,7 @@ class VideoSubtitleMinePreviewState extends State<VideoSubtitleMinePreview> {
             onScrolledToBottom: null,
             forwardScrollToHost: false,
             onTopPullReleased: null,
+            onSideSwipeReleased: null,
             onContentMetrics: null,
           ),
         ),

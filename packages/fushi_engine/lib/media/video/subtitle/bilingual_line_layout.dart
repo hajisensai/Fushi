@@ -8,11 +8,19 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart
 
 /// 一行字幕的文字种类。只有汉字、没有假名的行一律算 [chinese]（纯汉字的日语句由
 /// 版式兜底，见 [bilingualLineBoundary]）。
-enum SubtitleLineScript { japanese, chinese, korean, latin, neutral }
+enum SubtitleLineScript {
+  japanese,
+  chinese,
+  korean,
+  devanagari,
+  latin,
+  neutral,
+}
 
 SubtitleLineScript classifySubtitleLine(String line) {
   bool han = false;
   bool hangul = false;
+  bool devanagari = false;
   bool latin = false;
   for (final int rune in line.runes) {
     if (isSubtitleKanaRune(rune)) return SubtitleLineScript.japanese;
@@ -20,6 +28,8 @@ SubtitleLineScript classifySubtitleLine(String line) {
       han = true;
     } else if (rune >= 0xAC00 && rune <= 0xD7A3) {
       hangul = true;
+    } else if (isSubtitleDevanagariRune(rune)) {
+      devanagari = true;
     } else if ((rune >= 0x41 && rune <= 0x5A) ||
         (rune >= 0x61 && rune <= 0x7A) ||
         (rune >= 0xC0 && rune <= 0x24F && rune != 0xD7 && rune != 0xF7)) {
@@ -27,6 +37,7 @@ SubtitleLineScript classifySubtitleLine(String line) {
     }
   }
   if (hangul) return SubtitleLineScript.korean;
+  if (devanagari) return SubtitleLineScript.devanagari;
   if (han) return SubtitleLineScript.chinese;
   return latin ? SubtitleLineScript.latin : SubtitleLineScript.neutral;
 }

@@ -19,12 +19,9 @@
 // (SubagentStop) waits for its background commands at no token cost and hands
 // it the result. --install sets both up, so one never comes without the other.
 //
-// It also gives a subagent's `tool/heavy.dart` run a wait limit
-// (`--wait-max-min=10`, unless it set one): a queue that already says the
-// run will not get a slot within that leaves at once with exit 75 and a
-// `gives up now` line (the scheduler's ETA, fushi/tool/sched/sched_policy.dart schedEta) -- the subagent
-// reports it not run and its delegator runs it with the batch -- instead of
-// the subagent waiting out a queue it cannot outlast (owner, 2026-11-22).
+// A run in the scheduler's queue is never given up: the subagent waits at no
+// token cost, and a job that leaves the queue takes its demand with it, so no
+// cloud machine is asked for (BUG-6994).
 //
 // These files use Node built-ins only; this one installs itself and the files
 // it needs (INSTALLED_FILES) for the current user, on any machine and for
@@ -41,7 +38,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { foregroundWait } from './foreground_wait.mjs';
-import { withHeavyFlag } from './shell_inner.mjs';
 import { FULL_HOLD_FLAG, HOLD_MS, STALL_ENV } from './subagent_hold_stop.mjs';
 
 const HOOK_FILE = 'subagent_wait_slice.mjs';
@@ -75,35 +71,6 @@ export const WAIT_REFUSED =
 /** 4.5 minutes: margin under the 5-minute TTL for the request round trip. */
 export const SUBAGENT_FOREGROUND_TIMEOUT_MS = 270000;
 
-/** A subagent's heavy.dart wait limit, in minutes. */
-export const SUBAGENT_HEAVY_WAIT_MAX_MIN = 10;
-
-/** heavy.dart's report flags: no queue, so no wait limit to give. */
-const HEAVY_REPORT_FLAGS = /^--(?:status|stats|replay)(?:=|$)/;
-
-/**
- * [command] with every `heavy.dart` run given the subagent wait limit, or
- * null when it has none to give (no such run, every run already sets its
- * own limit, or a `--status` / `--stats` / `--replay` report). A run is a
- * command, however deep in the line, whose command word is `dart` and whose
- * first argument is `.../heavy.dart` (shell_inner.mjs, the same parse
- * require_heavy_lease.mjs uses); a mention such as `wc -l a.dart heavy.dart`,
- * `grep -n heavy.dart x` or a heredoc body is not one, and the inserted flag
- * would break it. Each run is judged by its own flags, so a limit set on one
- * run of a chained command does not exempt the others (HBK-AUDIT-234).
- * @param {string} command
- * @param {{ powershell?: boolean }} [options]
- * @returns {string | null}
- */
-export function withHeavyWaitLimit(command, options) {
-  return withHeavyFlag(
-    command,
-    `--wait-max-min=${SUBAGENT_HEAVY_WAIT_MAX_MIN}`,
-    (own) => !own.some((a) => a.startsWith('--wait-max-min') || HEAVY_REPORT_FLAGS.test(a)),
-    options,
-  );
-}
-
 /**
  * The tool input to run instead, or null when the call is left as it is.
  * @param {unknown} payload PreToolUse hook input.
@@ -120,13 +87,6 @@ export function slicedToolInput(payload) {
   // updatedInput replaces the whole tool input, so every other field rides along.
   const out = { ...input };
   let changed = false;
-  if (typeof input.command === 'string') {
-    const limited = withHeavyWaitLimit(input.command, { powershell: payload.tool_name === 'PowerShell' });
-    if (limited !== null) {
-      out.command = limited;
-      changed = true;
-    }
-  }
   if (
     input.run_in_background !== true &&
     typeof input.timeout === 'number' &&

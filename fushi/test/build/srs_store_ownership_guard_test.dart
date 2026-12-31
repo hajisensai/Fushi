@@ -21,12 +21,14 @@
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// srs.db 的 SRS 表：9 张老表（与 fushi_core `kLegacySrsTableDdl` 的键相同）+ srs.db 自己的有效复习投影。
@@ -43,6 +45,57 @@ const List<String> _kSrsTables = <String>[
   'srs_stat_reviews',
 ];
 
+final Set<String> _kSrsTableSet = _kSrsTables.toSet();
+
+bool _isWordChar(int u) =>
+    (u >= 0x61 && u <= 0x7A) ||
+    (u >= 0x41 && u <= 0x5A) ||
+    (u >= 0x30 && u <= 0x39) ||
+    u == 0x5F;
+
+/// [text] 里是否以整词（`\b...\b`）出现任一 SRS 表名。
+bool _containsSrsTableWord(String text) {
+  int i = 0;
+  final int n = text.length;
+  while (i < n) {
+    if (!_isWordChar(text.codeUnitAt(i))) {
+      i++;
+      continue;
+    }
+    final int start = i;
+    while (i < n && _isWordChar(text.codeUnitAt(i))) {
+      i++;
+    }
+    if (_kSrsTableSet.contains(text.substring(start, i))) return true;
+  }
+  return false;
+}
+
+/// 按语法树找 [unit] 中首次在代码或字符串字面量里出现 SRS 表名的行号（1 起；注释不算）。
+int? _firstSrsTableLine(CompilationUnit unit) {
+  int? minOffset;
+  void note(int offset) {
+    if (minOffset == null || offset < minOffset!) minOffset = offset;
+  }
+
+  for (final SimpleStringLiteral s in nodesOf<SimpleStringLiteral>(unit)) {
+    if (_containsSrsTableWord(s.value)) note(s.offset);
+  }
+  for (final InterpolationString s in nodesOf<InterpolationString>(unit)) {
+    if (_containsSrsTableWord(s.value)) note(s.offset);
+  }
+  for (final AdjacentStrings s in nodesOf<AdjacentStrings>(unit)) {
+    final String? value = s.stringValue;
+    if (value != null && _containsSrsTableWord(value)) note(s.offset);
+  }
+  // 标识符按 token 认：声明名、形参名、类型名都是 Token，不是 SimpleIdentifier 节点。
+  for (Token t = unit.beginToken; !t.isEof; t = t.next!) {
+    if (_kSrsTableSet.contains(t.lexeme)) note(t.offset);
+  }
+  if (minOffset == null) return null;
+  return unit.lineInfo.getLocation(minOffset!).lineNumber;
+}
+
 /// 允许在代码里写 SRS 表名的文件（相对仓库根，`/` 分隔）→ 理由。都只碰 fushi.db 里老形态的旧表。
 const Map<String, String> _kAllowed = <String, String>{
   // 主库迁移阶梯：老库仍按当年的形状建出旧表（kLegacySrsTableDdl），供一次性搬迁。
@@ -58,7 +111,7 @@ const Map<String, String> _kAllowed = <String, String>{
 
 /// srs.db 的 Drift 视图、Dart 侧 SQL 执行器与 Rust 只读会话的名字（已删；出现即回退）。
 final RegExp _kSrsDbSqlHandle = RegExp(
-  r'\b(SrsDatabase|srsIdType|SrsIdType|srsInlineExecutor|srsDatabaseConnection|'
+  r'\b(?:SrsDatabase|srsIdType|SrsIdType|srsInlineExecutor|srsDatabaseConnection|'
   r'SrsInlineExecutor|SrsReadOnlyExecutor|kSrsReadOnlyExecutor|'
   r'kSrsNotSnapshotQuery|execQuery|snapshotQuery|'
   r'beginRead|SrsReadSession|readQuery)\b|srs_database_executor\.dart',
@@ -87,26 +140,20 @@ Iterable<File> _dartFiles(Directory root) => root
 String _maskRustComments(String src) => maskComments(src);
 
 void main() {
-  final RegExp tableName = RegExp('\\b(${_kSrsTables.join('|')})\\b');
-
   test('srs_* 表名只出现在老形态兼容代码里（srs.db 的 SQL 只在内核）', () {
     final List<String> offenders = <String>[];
     final Set<String> seenAllowed = <String>{};
     int scanned = 0;
     for (final SourceFile f in productDartSources()) {
       scanned++;
+      if (!mentionsAny(f.text, _kSrsTables)) continue;
+      final int? line = _firstSrsTableLine(f.unit);
+      if (line == null) continue;
       final String rel = _corpusRel(f);
-      final String src = f.masked;
-      if (!tableName.hasMatch(src)) continue;
       if (_kAllowed.containsKey(rel)) {
         seenAllowed.add(rel);
         continue;
       }
-      final int line =
-          '\n'
-              .allMatches(src.substring(0, tableName.firstMatch(src)!.start))
-              .length +
-          1;
       offenders.add('$rel:$line');
     }
     expect(scanned, greaterThan(1000), reason: '扫描面不对（cwd 应是 fushi/）');
@@ -251,7 +298,9 @@ void main() {
       for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(
         tableLists.single,
       ))
-        if (id.name.startsWith('Srs')) id.name,
+        if (id.thisOrAncestorOfType<Comment>() == null &&
+            id.name.startsWith('Srs'))
+          id.name,
     ];
     expect(
       srsTables,
@@ -280,19 +329,25 @@ void main() {
 
   test('变异自检：守卫的匹配器确实认得出违规写法', () {
     expect(
-      tableName.hasMatch("customSelect('SELECT * FROM srs_entities')"),
-      isTrue,
+      _firstSrsTableLine(
+        DartSource(
+          "void f() { customSelect('SELECT * FROM srs_entities'); }",
+        ).unit,
+      ),
+      1,
     );
     expect(
-      tableName.hasMatch('srs_entities_profile_kind'),
-      isFalse,
+      _firstSrsTableLine(
+        DartSource("const String idx = 'srs_entities_profile_kind';").unit,
+      ),
+      isNull,
       reason: '索引名不是表名',
     );
     expect(
-      tableName.hasMatch(
-        maskComments('/// reads srs_entities\nfinal int x = 1;'),
+      _firstSrsTableLine(
+        DartSource('/// reads srs_entities\nfinal int x = 1;').unit,
       ),
-      isFalse,
+      isNull,
       reason: '注释里提到表名不算',
     );
     expect(_kSrsDbSqlHandle.hasMatch('final SrsDatabase db;'), isTrue);

@@ -100,6 +100,48 @@ void main() {
     expect(latinWordRangeAt('say ’s ok', 5), (start: 5, end: 6));
   });
 
+  test('天城文（印地语）：点词中辅音 / matra / halant 均回退到词首，遇 danda 停止', () async {
+    const String line = 'वह किताबें पढ़ता है।';
+    final int wordStart = line.indexOf('किताबें');
+    final int matraIdx = line.indexOf('े');
+    final fake = fakeScanner(<String>{'किताबें'});
+    expect(
+      await lookupWordAtIndex(line, matraIdx, wordFromIndex: fake.scan),
+      'किताबें',
+    );
+    expect(fake.starts, <int>[wordStart]);
+
+    // 点 halant（्）：回退到 हिन्दी 词首
+    const String conjunct = 'मैं हिन्दी पढ़ता हूँ।';
+    final int hiStart = conjunct.indexOf('हिन्दी');
+    final int halantIdx = conjunct.indexOf('्');
+    expect(latinWordRangeAt(conjunct, halantIdx), (
+      start: hiStart,
+      end: hiStart + 'हिन्दी'.length,
+    ));
+
+    // 多词复合动词命中时取整条短语
+    final fakeConj = fakeScanner(<String>{'शुरू किया', 'शुरू'});
+    expect(
+      await lookupWordAtIndex(
+        'उसने शुरू किया।',
+        'उसने शु'.length,
+        wordFromIndex: fakeConj.scan,
+      ),
+      'शुरू किया',
+    );
+
+    // 词内 ZWJ / ZWNJ 不断词；danda । 不算词内字符
+    const String withZwj = 'यह क\u094D\u200Dष है।';
+    expect(latinWordRangeAt(withZwj, withZwj.indexOf('ष')), (
+      start: withZwj.indexOf('क'),
+      end: withZwj.indexOf('ष') + 1,
+    ));
+    expect(latinWordRangeAt(line, line.indexOf('।')), isNull);
+    expect(isLatinWordGrapheme('।'), isFalse);
+    expect(isLatinWordGrapheme('कि'), isTrue);
+  });
+
   test('越界返回空串', () async {
     final fake = fakeScanner(<String>{});
     expect(await lookupWordAtIndex('abc', -1, wordFromIndex: fake.scan), '');

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_landing.dart';
+import 'package:xml/xml.dart';
 
 /// iOS 更新落地入口（TestFlight / App Store / GitHub 发布页）。
 ///
@@ -159,13 +160,21 @@ void main() {
     test('Info.plist 登记了 itms-beta / itms-apps，否则按钮点了没反应', () {
       expect(infoPlist.existsSync(), isTrue);
       final String plist = infoPlist.readAsStringSync();
-      final int schemesIndex = plist.indexOf('LSApplicationQueriesSchemes');
-      expect(schemesIndex, greaterThanOrEqualTo(0));
-      final int arrayEnd = plist.indexOf('</array>', schemesIndex);
-      expect(arrayEnd, greaterThan(schemesIndex));
-      final String schemes = plist.substring(schemesIndex, arrayEnd);
-      expect(schemes, contains('<string>itms-beta</string>'));
-      expect(schemes, contains('<string>itms-apps</string>'));
+      final List<XmlElement> entries = XmlDocument.parse(
+        plist,
+      ).rootElement.getElement('dict')!.childElements.toList();
+      final int index = entries.indexWhere(
+        (XmlElement e) =>
+            e.name.local == 'key' &&
+            e.innerText == 'LSApplicationQueriesSchemes',
+      );
+      expect(index, isNonNegative);
+      final XmlElement array = entries[index + 1];
+      expect(array.name.local, 'array');
+      expect(
+        array.findElements('string').map((XmlElement e) => e.innerText),
+        containsAll(<String>['itms-beta', 'itms-apps']),
+      );
     });
   });
 }

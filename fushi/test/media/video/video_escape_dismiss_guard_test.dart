@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-1862 源码守卫：视频页的「返回上一级」必须先逐级关前台浮层，再退全屏 / 退页，
 /// 且四条输入通道（键盘 Escape / [PopScope] 系统返回键 / 手柄 B / 屏幕上的返回箭头
@@ -22,18 +23,6 @@ void main() {
   /// 整套守卫静默空转，比没有守卫更糟。
   String read(File f) => f.readAsStringSync().replaceAll('\r\n', '\n');
 
-  /// 从方法签名切到方法体闭合的 `\n  }\n`（2 空格缩进的成员收尾）。
-  ///
-  /// 不用「起点 + 魔法长度」窗口：那种窗口一旦长过方法体，负向（`isNot`）断言就会
-  /// 悄悄扩到隔壁方法上——既可能被隔壁的合法代码误伤，也可能把本该覆盖的尾部漏掉。
-  String methodBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThan(0), reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    expect(end, greaterThan(start), reason: '$signature 的方法体没有闭合');
-    return src.substring(start, end);
-  }
-
   test('视频页与 layout part 都在（守卫不能因为文件改名而静默空转）', () {
     expect(page.existsSync(), isTrue, reason: '${page.path} 不存在');
     expect(layout.existsSync(), isTrue, reason: '${layout.path} 不存在');
@@ -41,10 +30,7 @@ void main() {
 
   test('退出汇聚点 _handleBackOrExit 第一件事是逐级关前台层', () {
     final String src = read(page);
-    final String body = methodBody(
-      src,
-      'Future<void> _handleBackOrExit() async {',
-    );
+    final String body = DartSource(src).declarationCode('_handleBackOrExit');
     expect(
       body.contains('if (_dismissTopForegroundLayer()) return;'),
       isTrue,
@@ -58,7 +44,9 @@ void main() {
     final int popAt = body.indexOf('_exitVideoPage();');
     expect(popAt, greaterThan(dismissAt), reason: '真正 pop 路由必须排在逐级关层之后');
     expect(
-      methodBody(src, 'void _exitVideoPage() {').contains('exit: nav.pop'),
+      DartSource(
+        src,
+      ).declarationCode('_exitVideoPage').contains('exit: nav.pop'),
       isTrue,
       reason: '_exitVideoPage 经 exitAfterPersist 无条件 pop',
     );
@@ -74,7 +62,9 @@ void main() {
       isTrue,
       reason: 'globalBack 的执行体必须仍接在 VideoPlayerShortcutActions.escape 上',
     );
-    final String body = methodBody(src, 'void _handleVideoEscapeAction() {');
+    final String body = DartSource(
+      src,
+    ).declarationCode('_handleVideoEscapeAction');
     expect(
       body.contains('if (_dismissTopForegroundLayer()) return;'),
       isTrue,
@@ -96,10 +86,9 @@ void main() {
   });
 
   test('层级表覆盖 controls Stack 里可关的兄弟层，pinned popover 不许漏', () {
-    final String body = methodBody(
+    final String body = DartSource(
       read(page),
-      'bool _dismissTopForegroundLayer() {',
-    );
+    ).declarationCode('_dismissTopForegroundLayer');
     expect(
       body.contains('controlPopoverOpen: _videoControlPopover.value != null'),
       isTrue,
@@ -120,15 +109,15 @@ void main() {
 
   test('层级表只有一处：关闭动作只在表体内，两个退出口都不许自己关层', () {
     final String src = read(page);
-    final String table = methodBody(src, 'bool _dismissTopForegroundLayer() {');
-    final String exitPoint = methodBody(
+    final String table = DartSource(
       src,
-      'Future<void> _handleBackOrExit() async {',
-    );
-    final String escapeBody = methodBody(
+    ).declarationCode('_dismissTopForegroundLayer');
+    final String exitPoint = DartSource(
       src,
-      'void _handleVideoEscapeAction() {',
-    );
+    ).declarationCode('_handleBackOrExit');
+    final String escapeBody = DartSource(
+      src,
+    ).declarationCode('_handleVideoEscapeAction');
 
     // 判据是**作用域**不是出现次数：数次数会被任何一处合法的新调用点误伤，报错
     // 文案还会误导成「层级表被抄了一份」。真正的不变式是「关闭动作只在层级表里
@@ -159,13 +148,8 @@ void main() {
 
   test('controls builder 外层包着 back 键兜底层', () {
     final String src = read(layout);
-    final int at = src.indexOf('return VideoControlsFocusGate(');
-    expect(at, greaterThan(0), reason: '找不到 VideoControlsFocusGate 挂载点');
-    // 截到方法结尾而不是固定字符数：PR #1596 在兜底层里又包了一层密度 LayoutBuilder
-    // 并带了几行注释，固定 300 字符窗会把 _buildVideoControlsInner 挤出去（假红）。
-    final int end = src.indexOf('\n  }', at);
-    expect(end, greaterThan(at), reason: '找不到 controls builder 的方法结尾');
-    final String body = src.substring(at, end);
+    final String body = DartSource(src).bodyCode('_buildVideoControls');
+    expect(body, contains('return VideoControlsFocusGate('));
     expect(
       body.contains('_wrapVideoControlsBackKey('),
       isTrue,
@@ -187,10 +171,9 @@ void main() {
   });
 
   test('back 键兜底层只在真关掉了一层时消费按键', () {
-    final String body = methodBody(
+    final String body = DartSource(
       read(layout),
-      'Widget _wrapVideoControlsBackKey(Widget child) {',
-    );
+    ).declarationCode('_wrapVideoControlsBackKey');
     expect(body.contains('canRequestFocus: false'), isTrue, reason: '兜底层不得夺焦');
     expect(
       body.contains('skipTraversal: true'),

@@ -40,13 +40,11 @@ String _read(String relToRepo) => File(
   p.join(_repo.path, relToRepo),
 ).readAsStringSync().replaceAll('\r\n', '\n');
 
-/// [src] 里 `head` 起、到行首 `}` 为止的函数体。
+/// 按 Rust 函数体的花括号配对，保留原文缩进供匹配臂解析。
 String _fnBody(String src, String head) {
   final int from = src.indexOf(head);
   expect(from, isNonNegative, reason: 'missing $head');
-  final int end = src.indexOf('\n}\n', from);
-  expect(end, isNonNegative);
-  return src.substring(from, end);
+  return balancedBlockFrom(src.substring(from), 0, what: head);
 }
 
 /// Rust 匹配臂头里的命令名：缩进正好 [indent] 格、以字符串字面量开头（rustfmt 折行的续行以 `| "` 开头），到 `=>` 为止；
@@ -68,7 +66,7 @@ Map<String, String> _rustArms(String body, int indent) {
       continue;
     }
     final int arrow = line.indexOf('=>');
-    final String head = arrow < 0 ? line : line.substring(0, arrow);
+    final String head = line.split('=>').first;
     for (final RegExpMatch m in RegExp(r'"([a-z0-9_]+)"').allMatches(head)) {
       cur.add(m.group(1)!);
     }
@@ -92,12 +90,15 @@ Map<String, String> _opCatalogWiring() {
   );
   final int from = src.indexOf('pub const OP_CATALOG');
   expect(from, isNonNegative, reason: 'missing OP_CATALOG');
-  final int end = src.indexOf('\n];', from);
-  expect(end, isNonNegative);
+  final String entries = RegExp(
+    r'pub const OP_CATALOG\b[^=]*=\s*&\[(.*?)^\];',
+    multiLine: true,
+    dotAll: true,
+  ).allMatches(src).single.group(1)!;
   return <String, String>{
     for (final RegExpMatch m in RegExp(
       r'\b(op|gone)\(\s*"([a-z0-9_]+)"',
-    ).allMatches(src.substring(from, end)))
+    ).allMatches(entries))
       m.group(2)!: m.group(1) == 'op' ? 'Wired' : 'Removed',
   };
 }

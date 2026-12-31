@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/media/external_provider.dart'
+    show ProviderBatchResult;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
@@ -20,15 +22,21 @@ import '../helpers/glass_unwrap.dart';
 
 /// 全屏字幕工作台：作用域开关只在「本集 + 合集」都有时出现；默认落本集；切换换面板。
 class _Host implements SubtitleWorkbenchHost {
-  _Host(this.database);
+  _Host(
+    this.database, {
+    this.providers = const <VideoSubtitleProvider>[],
+    this.jimakuApiKey = '',
+  });
+
+  final List<VideoSubtitleProvider> providers;
 
   @override
   final FushiDatabase database;
   @override
   Future<VideoSubtitleRegistry?> subtitleRegistry() async =>
-      VideoSubtitleRegistry(const <VideoSubtitleProvider>[]);
+      VideoSubtitleRegistry(providers);
   @override
-  String get jimakuApiKey => '';
+  final String jimakuApiKey;
   @override
   Future<void> setJimakuApiKey(String key) async {}
   @override
@@ -44,6 +52,34 @@ class _Host implements SubtitleWorkbenchHost {
   Future<void> persistRemoteSubtitle(String bookUid, String path) async {}
   @override
   AutomaticSubtitleAligner? get subtitleAligner => null;
+}
+
+/// 只记下检索请求的字幕来源。
+class _RecordingProvider implements VideoSubtitleProvider {
+  final List<VideoSubtitleSearchRequest> requests =
+      <VideoSubtitleSearchRequest>[];
+
+  @override
+  String get id => 'recording';
+  @override
+  int get priority => 1;
+  @override
+  bool get allowsFreeProbeDownload => false;
+  @override
+  void close() {}
+  @override
+  Future<ProviderBatchResult<VideoSubtitleCandidate>> search(
+    VideoSubtitleSearchRequest request,
+  ) async {
+    requests.add(request);
+    return ProviderBatchResult<VideoSubtitleCandidate>.success(
+      const <VideoSubtitleCandidate>[],
+    );
+  }
+
+  @override
+  Future<VideoSubtitleDownload> download(VideoSubtitleCandidate candidate) =>
+      throw UnimplementedError();
 }
 
 void main() {
@@ -63,7 +99,9 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  Future<SubtitleCollectionSpec> seedCollection() async {
+  Future<SubtitleCollectionSpec> seedCollection({
+    Map<String, int> directorySeasons = const <String, int>{},
+  }) async {
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value<String>('video/show-01'),
@@ -83,7 +121,7 @@ void main() {
     return SubtitleCollectionSpec(
       collection: (await db.getMediaCollectionById(id))!,
       members: <VideoBookRow>[member],
-      directorySeasons: const <String, int>{},
+      directorySeasons: directorySeasons,
     );
   }
 
@@ -173,6 +211,40 @@ void main() {
       find.byKey(const ValueKey<String>('subtitle-workbench-collection')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('目录指定过季号的合集：按那一季搜字幕，没指定的不猜', (WidgetTester tester) async {
+    for (final (Map<String, int> assigned, int? season)
+        in <(Map<String, int>, int?)>[
+          (const <String, int>{}, null),
+          (const <String, int>{'video/show-01': 3}, 3),
+        ]) {
+      final _RecordingProvider provider = _RecordingProvider();
+      final SubtitleCollectionSpec collection = await seedCollection(
+        directorySeasons: assigned,
+      );
+      await tester.pumpWidget(
+        wrap(
+          SubtitleWorkbenchPage(
+            key: ValueKey<int?>(season),
+            host: _Host(
+              db,
+              providers: <VideoSubtitleProvider>[provider],
+              jimakuApiKey: 'test-key',
+            ),
+            saveDirectory: tempDir.path,
+            collection: collection,
+            initialScope: SubtitleWorkbenchScope.collection,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(provider.requests, isNotEmpty);
+      expect(
+        provider.requests.map((VideoSubtitleSearchRequest r) => r.season),
+        everyElement(season),
+      );
+    }
   });
 
   testWidgets('作用域开关与标题同一行：不再挂 AppBar.bottom 多占一行', (

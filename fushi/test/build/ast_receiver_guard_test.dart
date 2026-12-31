@@ -16,6 +16,10 @@
 // 解构出 `target` 字段，都算。级联表达式自己的目标也经 [receiverOf] 取，所以不用按
 // 接收者类型（未解析树里拿不到）区分。
 //
+// 构造名同理：`const Radius.circular(8)` 在未解析树里是 `importPrefix: Radius` +
+// `type.name: circular`，直接读 `constructorName.type.name` / `constructorName.name` 就漏掉
+// 带 `const` / `new` 的命名构造。一律经 `constructedNameOf` 取（[rawConstructedNameReads]）。
+//
 // tests-for-changes: fushi/test/**
 // tests-for-changes: packages/*/test/**
 // tests-for-changes: packages/*/*
@@ -27,6 +31,8 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/ast_receiver.dart';
 
 /// 唯一允许读 `.target` 的文件：接收者 helper 本体。
 const String _helperPath = 'test/helpers/ast_receiver.dart';
@@ -82,6 +88,53 @@ final class _TargetReadScan extends RecursiveAstVisitor<void> {
     if (_cascadableNodes.contains(node.type.name.lexeme)) {
       for (final PatternField f in node.fields) {
         if (f.effectiveName == 'target') hits.add(f);
+      }
+    }
+    super.visitObjectPattern(node);
+  }
+}
+
+/// [source] 里绕过 `constructedNameOf` 直接取构造名的行号（空 = 通过）：读
+/// `x.constructorName.type.name` / `x.constructorName.name`，或在
+/// `InstanceCreationExpression` 的对象模式里解构出 `constructorName`。取整段源码
+/// （`.toSource()`）、偏移、类型实参不算。
+List<int> rawConstructedNameReads(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _ConstructedNameReadScan scan = _ConstructedNameReadScan();
+  unit.accept(scan);
+  return <int>{
+    for (final AstNode n in scan.hits)
+      unit.lineInfo.getLocation(n.offset).lineNumber,
+  }.toList()..sort();
+}
+
+final class _ConstructedNameReadScan extends RecursiveAstVisitor<void> {
+  final List<AstNode> hits = <AstNode>[];
+
+  static final RegExp _read = RegExp(
+    r'\bconstructorName[!?]*\.(?:type[!?]*\.name|name)$',
+  );
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    if (_read.hasMatch(node.toSource())) hits.add(node);
+    super.visitPropertyAccess(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    if (_read.hasMatch(node.toSource())) hits.add(node);
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitObjectPattern(ObjectPattern node) {
+    if (node.type.name.lexeme == 'InstanceCreationExpression') {
+      for (final PatternField f in node.fields) {
+        if (f.effectiveName == 'constructorName') hits.add(f);
       }
     }
     super.visitObjectPattern(node);
@@ -211,6 +264,55 @@ final class _AnalyzerReach {
 }
 
 void main() {
+  test('constructedNameOf 分得清 const 命名构造与 import 前缀（未解析树）', () {
+    ({String type, String? constructor}) of(String code) {
+      final CompilationUnit unit = parseString(
+        content: 'final x = $code;',
+        throwIfDiagnostics: false,
+      ).unit;
+      final TopLevelVariableDeclaration d =
+          unit.declarations.single as TopLevelVariableDeclaration;
+      return constructedNameOf(
+        d.variables.variables.single.initializer! as InstanceCreationExpression,
+      );
+    }
+
+    expect(of('const Card()'), (type: 'Card', constructor: null));
+    expect(of('const Radius.circular(8)'), (
+      type: 'Radius',
+      constructor: 'circular',
+    ));
+    expect(of('const _Slot.empty()'), (type: '_Slot', constructor: 'empty'));
+    expect(of('const m.Card()'), (type: 'Card', constructor: null));
+    expect(of('new m.Card.filled()'), (type: 'Card', constructor: 'filled'));
+  });
+
+  test('判定函数认得绕过 constructedNameOf 的几种读法（变异自测）', () {
+    for (final String body in <String>[
+      'e.constructorName.type.name.lexeme',
+      'e.constructorName.name?.name',
+      'e.constructorName.name == null',
+      'switch (e) { InstanceCreationExpression(:final constructorName) => 1, _ => 0 }',
+    ]) {
+      expect(
+        rawConstructedNameReads('final Object? x = $body;'),
+        isNotEmpty,
+        reason: body,
+      );
+    }
+    for (final String body in <String>[
+      'constructedNameOf(e).type',
+      'e.constructorName.toSource()',
+      'e.constructorName.type.typeArguments',
+    ]) {
+      expect(
+        rawConstructedNameReads('final Object? x = $body;'),
+        isEmpty,
+        reason: body,
+      );
+    }
+  });
+
   test('判定函数认得 .target 的几种读法（变异自测）', () {
     expect(
       rawTargetReads('bool f(MethodInvocation n) => n.target == null;'),
@@ -330,6 +432,7 @@ Object c(Object n) => switch (n) {
 
   test('test/ 下的 AST 守卫不直接读 .target（经 receiverOf / isBareCall）', () {
     final Map<String, List<int>> offenders = <String, List<int>>{};
+    final Map<String, List<int>> nameOffenders = <String, List<int>>{};
     int scanned = 0;
     for (final String root in _scanRoots()) {
       for (final File f
@@ -343,6 +446,8 @@ Object c(Object n) => switch (n) {
         scanned++;
         final List<int> lines = rawTargetReads(f.readAsStringSync());
         if (lines.isNotEmpty) offenders[rel] = lines;
+        final List<int> names = rawConstructedNameReads(f.readAsStringSync());
+        if (names.isNotEmpty) nameOffenders[rel] = names;
       }
     }
     // 对照：确实扫到了那几份 AST 守卫（判据没被改成什么都不扫）。
@@ -353,6 +458,13 @@ Object c(Object n) => switch (n) {
       reason:
           '级联段的 .target 是 null：取接收者用 test/helpers/ast_receiver.dart 的 '
           'receiverOf / isBareCall（包内测试用 realTarget）',
+    );
+    expect(
+      nameOffenders,
+      isEmpty,
+      reason:
+          '未解析树里 `const A.b()` 的类名在 importPrefix 上：取构造名用 '
+          'test/helpers/ast_receiver.dart 的 constructedNameOf',
     );
     // helper 本体确实还在用 .target（对照：判据认得它）。
     expect(rawTargetReads(File(_helperPath).readAsStringSync()), isNotEmpty);

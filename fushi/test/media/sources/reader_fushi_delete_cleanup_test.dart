@@ -293,6 +293,7 @@ void main() {
       final ManagedFileLedger ledger = ManagedFileLedger(
         db,
         kAppStorageAreas.managedAreas,
+        schemaVersion: kFushiDbSchemaVersion,
       );
       await ledger.drainIntake();
       for (final String key in <String>['Owned', 'srt/owned']) {

@@ -1,4 +1,4 @@
-// 词头折叠 fold v2（text_processor::headword_fold，spec docs/specs/2026-12-10-mdx-browse-mode.md
+// 词头折叠 fold v3（text_processor::headword_fold，spec docs/specs/2026-12-10-mdx-browse-mode.md
 // §3.2）的规则表：全半角、大小写、片→平、长音、浊点保留、拉丁变音、空白标点、ASCII 符号、
 // 两级纯标点回退、非法 UTF-8；外加与 MDX StripKey 比较形（mdx_strip_key）的不变式：此形
 // 相等且非空 ⇒ fold 相等（BUG-6053：`C` / `C++` / `C#`）。翻阅的前方一致与首字分段都建在这套规则上，规则一变 headwords.index 就要抬
@@ -119,6 +119,46 @@ int main() {
       {"a\x01" "b", "ab"}, {"ΣΟΦΙΑ", "σοφια!"},
   };
   for (const auto& [a, b] : strip_equal) expect_strip_implies_fold(a, b);
+
+  // v3：保留天城文构词必需的 Mn（halant ् / 元音符 ु ू ृ े ै / 鼻化符 ं ँ / nukta ़），
+  // 同时仍剥离拉丁 / 希腊 / 希伯来 / 阿拉伯的可选变音符与元音点。
+  expect_fold("हिन्दी", "हिन्दी");
+  expect_fold("किताबें", "किताबें");
+  expect_fold("मेरा", "मेरा");
+  expect_fold("कृपया", "कृपया");
+  expect_fold("गाँव", "गाँव");
+  expect_fold("ज़रूरत", "ज़रूरत");
+  expect_fold("सज़ा", "सज़ा");
+  expect_fold("सजा", "सजा");
+  if (text_processor::headword_fold("सज़ा") == text_processor::headword_fold("सजा")) {
+    std::fprintf(stderr, "FAIL devanagari nukta minimal pair collapsed\n");
+    ++g_fail;
+  }
+  // 预组合 nukta U+0958 (क़) 经 NFKD→NFC 归一为规范 `क + ़`，与规范输入折叠一致。
+  expect_fold("\xE0\xA5\x98\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC", "क़िताब");
+  // 天城文标点 । / ॥ / ॰ 是 Po 类，第 6 步照常剥离。
+  expect_fold("शांति।", "शांति");
+  expect_fold("शांति॥", "शांति");
+  expect_fold("डॉ॰", "डॉ");
+  // 希伯来 niqqud 与阿拉伯 harakat 仍正常剥离。
+  expect_fold("\xD7\x91\xD6\xB0", "\xD7\x91");
+  expect_fold("\xD9\x83\xD9\x8E\xD8\xAA\xD9\x8E\xD8\xA8\xD9\x8E", "\xD9\x83\xD8\xAA\xD8\xA8");
+
+  // 其他元音附标文字同样保留元音符与声调（泰文、高棉文、缅文）。
+  expect_fold("ที่นี่", "ที่นี่");
+  expect_fold("ភូមិ", "ភូមិ");
+  expect_fold("မြို့", "မြို့");
+  // 元音附标文字以外的 Mn 照 v2 全删：变体选择符（日文 / 中文 IVS、emoji）、蒙古文自由变体
+  // 选择符、西里尔组合符——带不带都是同一个词头。
+  expect_fold("葛\xF3\xA0\x84\x80城", "葛城");      // U+E0100
+  expect_fold("辻\xF3\xA0\x84\x81", "辻");          // U+E0101
+  expect_fold("邊\xF3\xA0\x87\xAF", "邊");          // U+E01EF
+  expect_fold("神\xEF\xB8\x80", "神");              // U+FE00
+  expect_fold("\xE2\x9D\xA4\xEF\xB8\x8F", "\xE2\x9D\xA4");  // U+2764 U+FE0F
+  expect_fold("\xE1\xA0\xA0\xE1\xA0\x8B", "\xE1\xA0\xA0");  // U+1820 U+180B
+  expect_fold("а\xD2\x83", "а");                    // U+0483
+  expect_fold("й", "и");
+  expect_fold("ệ", "e");
 
   // 不需要折叠的保持原样。
   expect_fold("", "");

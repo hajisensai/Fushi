@@ -4,8 +4,10 @@
 
 #include <algorithm>
 
-// 空格分词类字母：用空格分词的脚本的字母（拉丁/西里尔/希腊/阿拉伯/希伯来/亚美尼亚/格鲁吉亚）。
-// 刻意不含 CJK 汉字/假名/谚文，也不含数字/标点/组合记号/无空格脚本(泰/老挝/高棉/缅甸)。
+// 空格分词类字母：用空格分词的脚本的字母（拉丁/西里尔/希腊/阿拉伯/希伯来/亚美尼亚/格鲁吉亚/天城文）。
+// 刻意不含 CJK 汉字/假名/谚文，也不含数字/标点/无空格脚本(泰/老挝/高棉/缅甸)；天城文包含
+// 辅音、独立元音及构词必需的元音附标(matra)/halant/nukta/anusvara/chandrabindu，但显式排除
+// 标点(। U+0964, ॥ U+0965, ॰ U+0970)与数字(०-९ U+0966-096F)。
 // 范围外一律 false → 在那些位置退回逐码点旧行为（不引入回归，可按需扩展脚本）。
 bool is_space_delimited_letter(char32_t c) {
   // Latin
@@ -34,9 +36,30 @@ bool is_space_delimited_letter(char32_t c) {
   if ((c >= 0x06EE && c <= 0x06EF) || (c >= 0x06FA && c <= 0x06FC) || c == 0x06FF) return true;
   if (c >= 0x0750 && c <= 0x077F) return true;  // Arabic Supplement
   if (c >= 0x08A0 && c <= 0x08BD) return true;  // Arabic Extended-A 字母段
+  // Devanagari + Vedic Extensions + Devanagari Extended（排除 । 0x0964 / ॥ 0x0965 / 数字 0x0966-096F / ॰ 0x0970）
+  if ((c >= 0x0900 && c <= 0x0963) || (c >= 0x0971 && c <= 0x097F)) return true;
   // Georgian（0x10A0-0x10C5 Asomtavruli, 0x10D0-0x10FA Mkhedruli）
   if ((c >= 0x10A0 && c <= 0x10C5) || (c >= 0x10D0 && c <= 0x10FA)) return true;
+  // Vedic Extensions（排除 0x1CD3 NIHSHVASA 标点与未分配码位）
+  if ((c >= 0x1CD0 && c <= 0x1CD2) || (c >= 0x1CD4 && c <= 0x1CFA)) return true;
+  // Devanagari Extended（排除 0xA8F8-0xA8FC 标点/顶线）
+  if ((c >= 0xA8E0 && c <= 0xA8F7) || (c >= 0xA8FD && c <= 0xA8FF)) return true;
   return false;
+}
+
+bool is_devanagari_cp(char32_t c) {
+  return (c >= 0x0900 && c <= 0x097F) || (c >= 0x1CD0 && c <= 0x1CFF) || (c >= 0xA8E0 && c <= 0xA8FF);
+}
+
+bool is_devanagari_letter(char32_t c) { return is_devanagari_cp(c) && is_space_delimited_letter(c); }
+
+// 软连字符 U+00AD 是出版社 EPUB 的 &shy; 断词点（un\u00ADder\u00ADstand）。
+// U+200C / U+200D 只在天城文里是合字 / 半形控制（क्‍ष / र्‍य / श्रीमान्‌，text_processor 会剥离
+// 后查表）；在波斯语里 U+200C 是半空格，隔开词干与词缀（کتاب‌ها），切点必须留着，否则
+// 词典只有 کتاب 时整个词查不到；在 Emoji 序列里 U+200D 与单词无关。
+bool is_word_internal(char32_t before, char32_t c, char32_t after) {
+  if (c == 0x200C || c == 0x200D) return is_devanagari_letter(before) || is_devanagari_letter(after);
+  return c == 0x00AD || is_space_delimited_letter(c);
 }
 
 namespace {
@@ -47,11 +70,16 @@ bool is_scan_whitespace(char32_t c) {
          c == 0x205F || c == 0x3000;
 }
 
-// 词内字符：空格分词类字母，外加软连字符 U+00AD——出版社 EPUB 用 &shy; 标的可断词点，
-// 不可见、恒在词中（un\u00ADder\u00ADstand）。不算进来的话 "un" | "\u00AD" 是合法切点，
-// 整词查不到时会退到词中片段 "un"（命中 UN）。软连字符本身由 text_processor 的
-// reflow_spaced_text 删掉后再查表。
-bool is_word_internal(char32_t c) { return c == 0x00AD || is_space_delimited_letter(c); }
+// 切点 [cut]（不在串首也不在串尾）是否落在单词中间：两侧都是词内字符。
+bool cuts_inside_word(const std::string& text, std::string::const_iterator cut) {
+  auto it = cut;
+  const char32_t prev = utf8::prior(it, text.begin());
+  const char32_t before_prev = it == text.begin() ? 0 : utf8::prior(it, text.begin());
+  it = cut;
+  const char32_t cur = utf8::next(it, text.end());
+  const char32_t after_cur = it == text.end() ? 0 : utf8::peek_next(it, text.end());
+  return is_word_internal(before_prev, prev, cur) && is_word_internal(prev, cur, after_cur);
+}
 
 }  // namespace
 
@@ -67,12 +95,11 @@ std::vector<std::string> scan_candidates(const std::string& text, std::size_t sc
   utf8::advance(cut, start, text.end());  // cut 指向最长窗口末尾（第 start 个码点之后）
 
   for (std::size_t i = start; i > 0; i--) {
-    // 当前前缀 = [text.begin(), cut)。prev = 前缀最后一个码点；cur = 余下第一个码点。
+    // 当前前缀 = [text.begin(), cut)。prev = 前缀最后一个码点。
     auto prev_it = cut;
     char32_t prev = utf8::prior(prev_it, text.begin());
-    // 切点合法：在串尾，或 prev/cur 不是「两个空格分词类字母」（不在单词中间切断）。
-    bool boundary_ok = (cut == text.end()) ||
-                       !(is_word_internal(prev) && is_word_internal(utf8::peek_next(cut, text.end())));
+    // 切点合法：在串尾，或不在单词中间切断。
+    bool boundary_ok = (cut == text.end()) || !cuts_inside_word(text, cut);
     // 以空白结尾的前缀冗余（更短的去空白前缀已覆盖），丢弃。
     if (boundary_ok && !is_scan_whitespace(prev)) {
       candidates.emplace_back(text.begin(), cut);

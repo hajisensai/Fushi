@@ -187,8 +187,8 @@ String libraryEndpointRef(MediaLinkEndpoint e) => '${e.kind.dbValue}:${e.key}';
 /// 读整库地图（§3.2）。
 ///
 /// [lock]：上锁快照。省略时现读一份 [MediaLockSnapshot.load]，上锁的作品（及上锁
-/// 合集与其成员）一律不进结果——即使用户本次会话在界面上解锁了，也不交给模型。
-/// 调用方确实要把已解锁的作品给模型看时显式传 [MediaLockSnapshot.none]。
+/// 合集与其成员）一律不进结果。界面上解锁过、本次会话都能看的调用方（app 的控制通道）传自己
+/// 那份口径。
 Future<Map<String, Object?>> loadLibraryMap(
   FushiDatabase db,
   LibraryMapQuery query, {

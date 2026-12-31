@@ -84,18 +84,24 @@ void main() {
   });
 
   test('老 SDK 分支把每个方法都兜住了，不留未定义符号', () {
-    final int elseAt = swift.lastIndexOf('#else');
-    final int endAt = swift.lastIndexOf('#endif');
-    expect(elseAt, greaterThan(-1));
-    expect(endAt, greaterThan(elseAt));
-    final String fallback = swift.substring(elseAt, endAt);
+    final List<String> directives = swift
+        .split('\n')
+        .map((String line) => line.trim())
+        .toList();
+    final int gate = directives.indexOf('#if compiler(>=6.2)');
+    expect(gate, isNonNegative);
+    final int oldSdk = directives.indexOf('#else', gate);
+    expect(oldSdk, greaterThan(gate));
+    final int end = directives.indexOf('#endif', oldSdk);
+    expect(end, greaterThan(oldSdk));
+    final String fallback = directives.getRange(oldSdk + 1, end).join('\n');
     for (final String fn in <String>[
       'isAvailable',
       'localeList',
       'prepare',
       'transcribe',
     ]) {
-      expect(fallback, contains(fn), reason: '老 Xcode 分支缺 $fn，那边会编不过');
+      expect(fallback, contains('func $fn('), reason: '老 Xcode 分支缺 $fn，那边会编不过');
     }
     // 老分支必须回「不支持」，不能假装能跑。
     expect(fallback, contains('unsupported('));

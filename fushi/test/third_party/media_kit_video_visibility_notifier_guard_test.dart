@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// TODO-364 source-scan guard: the vendored `media_kit_video` controls must keep
@@ -86,9 +88,7 @@ void main() {
           reason: 'control State must have a _publishVisibility() helper',
         );
         // The helper writes the State's real `visible` into the injected notifier.
-        final int fn = source.indexOf('void _publishVisibility()');
-        final int end = source.indexOf('\n  }', fn);
-        final String body = source.substring(fn, end);
+        final String body = DartSource(source).bodyCode('_publishVisibility');
         expect(
           body.contains('visibilityNotifier?.value = visible'),
           isTrue,

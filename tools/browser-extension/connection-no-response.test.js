@@ -55,6 +55,9 @@ function loadBackground(fetchImpl) {
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   };
   sandbox.self = sandbox;
+  // background 顶层 importScripts 装入的两个真实模块（这个壳不实现 importScripts）。
+  sandbox.FUSHI_ADDRESS = require('./connection-address.js');
+  sandbox.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'),
       sandbox, { filename: 'background.js' });
   return {
@@ -93,21 +96,20 @@ test('解析字幕：请求带上限，失败走限时诊断（此前无上限�
   const start = src.indexOf("msg.type === 'parseSubtitle'");
   const block = src.slice(start, src.indexOf('} else if', start + 10));
   assert.match(block, /signal: AbortSignal\.timeout\(\d+\)/);
-  assert.match(block, /diagnoseConnectionCapped\(base\)/);
+  assert.match(block, /await failureDetails\(r\)/);
   assert.doesNotMatch(src, /await diagnoseConnection\(true\)\s*\.catch/, 'catch 分支不再用不限时的诊断');
 });
 
 test('文案：no-response 与 offline 是两条不同的说明', () => {
   globalThis.fushiT = require('./scripts/i18n-fixture.js').makeFushiT();
   try {
-    const off = C.copy(C.states.offline, 19633);
-    const nr = C.copy(C.states.noResponse, 19633);
+    const off = C.copy({ state: C.states.offline, port: 19633 });
+    const nr = C.copy({ state: C.states.noResponse, port: 19633 });
     assert.notStrictEqual(nr.title, off.title);
     assert.notStrictEqual(nr.detail, off.detail);
     assert.strictEqual(C.states.noResponse, 'no-response');
+    // 页面 toast / 字幕面板走同一判据（connection-failure-text.test.js 钉两处都调它）。
+    assert.strictEqual(C.failure({ connection: { state: C.states.noResponse } }).text,
+      globalThis.fushiT('conn_no_response'));
   } finally { delete globalThis.fushiT; }
-  const content = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
-  assert.match(content, /c\.state === 'no-response'[\s\S]{0,80}conn_no_response/);
-  const panel = fs.readFileSync(path.join(__dirname, 'subtitle-panel.js'), 'utf8');
-  assert.match(panel, /'no-response'\) return tr\('conn_no_response'\)/);
 });

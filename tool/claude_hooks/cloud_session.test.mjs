@@ -76,14 +76,14 @@ test('安装：hook 与放行各登记一次，原有设置不动', () => {
   assert.equal(withSession({}, undefined, 'codex').hooks.PostToolUse, undefined);
 });
 
-test('配置：缺一项就说缺什么；分片不归它跑，活值得才叫机器', () => {
+test('配置：缺一项就说缺什么；分片不归它跑，有活就叫第一台', () => {
   const at = { desk: 'd20261225xabcdef01', box: 'b', tokenFile: '/t' };
   assert.match(cloudConfig({ ...ENV, FUSHI_CLOUD_TOKEN: ' ' }, at).why, /FUSHI_CLOUD_TOKEN$/);
   assert.match(cloudConfig({ ...ENV, FUSHI_CLOUD_MACHINES: '17' }, at).why, /1\.\.16/);
   const { config } = cloudConfig(ENV, at);
   assert.deepEqual(
     [config.machines, config.countForCi, config.sparing, config.desk],
-    [4, false, true, at.desk],
+    [4, false, false, at.desk],
   );
   assert.ok(!JSON.stringify(config).includes('secret-token'), '令牌只在它自己的文件里');
 });
@@ -203,7 +203,7 @@ test('多账户共用一个 Claude 池，按编号选取有效触发器，保留
   const at = { desk: 'd20261225xabcdef01', box: ENV.FUSHI_CLOUD_BOX, tokenFile: '/private/token' };
   const { config: single } = cloudConfig(ENV, at);
   assert.deepEqual(single, {
-    machines: 4, box: at.box, desk: at.desk, countForCi: false, sparing: true,
+    machines: 4, box: at.box, desk: at.desk, countForCi: false, sparing: false,
     fireUrl: ENV.FUSHI_CLOUD_FIRE_URL, tokenFile: at.tokenFile,
   });
   const only = cloudConfig({ FUSHI_CLOUD_BOX: at.box, ...SECOND }, at);
@@ -327,7 +327,7 @@ test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同�
   assert.equal(read(b).machines, 2);
   for (const file of [a, b]) {
     assert.equal(read(file).countForCi, false);
-    assert.equal(read(file).sparing, true);
+    assert.equal(read(file).sparing, false);
     if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.ok(!readFileSync(file, 'utf8').includes(ENV.FUSHI_CLOUD_TOKEN));
   }

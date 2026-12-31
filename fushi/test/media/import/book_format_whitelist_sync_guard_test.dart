@@ -5,6 +5,8 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 /// BUG-1789 结构守卫：「哪些文件算一本书」在仓库里被**手抄了四份**，四份必须同时认。
 ///
 /// BUG-1789 的形状不是「PDF 导入器坏了」——`ImportCarrier.pdf` → `PdfImporter` 一直
@@ -67,17 +69,8 @@ void main() {
         reason: '找不到 ${dialog.path}；文件挪位置了就必须同步更新这条守卫。',
       );
       final String source = dialog.readAsStringSync();
-      final int start = source.indexOf('_bookExtensions');
-      expect(
-        start,
-        isNonNegative,
-        reason:
-            '_bookExtensions 改名了；它是书籍框选择器的白名单，'
-            '改名后必须同步更新这条守卫，否则守卫会变成一条永远不看的死断言。',
-      );
-      final int end = source.indexOf('];', start);
-      expect(end, isNonNegative, reason: '_bookExtensions 的列表字面量没有结尾');
-      final String block = source.substring(start, end);
+      final DartSource picker = DartSource(source);
+      final String block = picker.code(picker.initializer('_bookExtensions'));
       for (final String ext in singleFileBookExts) {
         expect(
           block,

@@ -103,7 +103,7 @@ List<CtlRoute> buildMusicPluginCtlRoutesFor(MusicPluginCtlDeps deps) {
   ) async {
     try {
       final MusicPluginPackageInfo info = await manager.inspect(bytes);
-      if (manager.isLocked(info.manifest.id)) {
+      if (manager.isHidden(info.manifest.id)) {
         throw CtlFailure.notFound('插件包不可用');
       }
       return info;
@@ -122,7 +122,7 @@ List<CtlRoute> buildMusicPluginCtlRoutesFor(MusicPluginCtlDeps deps) {
           'plugins': <Object?>[
             for (final InstalledMusicPlugin plugin
                 in await manager.listInstalled())
-              if (!manager.isLocked(plugin.id))
+              if (!manager.isHidden(plugin.id))
                 <String, Object?>{
                   'id': plugin.id,
                   'enabled': plugin.enabled,
@@ -235,7 +235,7 @@ Future<InstalledMusicPlugin?> _installed(
   LocalMusicPluginManager manager,
   String id,
 ) async {
-  if (manager.isLocked(id)) return null;
+  if (manager.isHidden(id)) return null;
   for (final InstalledMusicPlugin plugin in await manager.listInstalled()) {
     if (plugin.id == id) return plugin;
   }

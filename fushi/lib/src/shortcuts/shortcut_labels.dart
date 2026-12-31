@@ -166,6 +166,8 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_video_long_seek_backward;
       case ShortcutAction.videoLongSeekForward:
         return t.shortcut_action_video_long_seek_forward;
+      case ShortcutAction.videoMediaInfo:
+        return t.video_specs_title;
       case ShortcutAction.videoToggleShaderCompare:
         return t.shortcut_action_video_toggle_shader_compare;
       case ShortcutAction.videoVolumeUp:
@@ -685,6 +687,8 @@ extension ShortcutActionIcon on ShortcutAction {
         return FushiIcons.subtitles;
       case ShortcutAction.videoOcrFrame:
         return FushiIcons.ocr;
+      case ShortcutAction.videoMediaInfo:
+        return FushiIcons.info;
       case ShortcutAction.videoToggleShaderCompare:
         return FushiIcons.compare;
       case ShortcutAction.videoToggleImmersiveLock:

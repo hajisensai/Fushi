@@ -732,10 +732,17 @@ class CloudBox {
 
   /// Makes [as] here the same commit as [branch] at [from], which shares this
   /// end's [repo]: only what this mailbox lacks is sent.
+  ///
+  /// [expect]: what [as] was here before this was called, empty for no such
+  /// branch. Another scheduler may be at the same: one that fetched earlier and
+  /// pushes later must not put the older libraries back, for the other one
+  /// takes its own to be there and looks no more. Having them already is no
+  /// failure.
   Future<void> copyFrom(
     CloudBox from,
     String branch, {
     required String as,
+    required String expect,
     required Duration within,
   }) async {
     final String ref = 'refs/cloud/$as';
@@ -750,7 +757,7 @@ class CloudBox {
       'push',
       '--no-verify',
       '--quiet',
-      '--force',
+      '--force-with-lease=refs/heads/$as:$expect',
       remote,
       '$ref:refs/heads/$as',
     ], within: within);

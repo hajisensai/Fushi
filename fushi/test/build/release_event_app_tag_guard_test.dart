@@ -1,6 +1,7 @@
 // tests-for-changes: .github/workflows/*
 import 'dart:io';
 
+import 'package:yaml/yaml.dart';
 import 'package:test/test.dart';
 
 /// 守卫（BUG-2817）：`release: published` 触发的 workflow，每个会在 release 事件上
@@ -60,13 +61,8 @@ Map<String, String?> _jobConditions(String yaml) {
 }
 
 bool _triggeredByRelease(String yaml) {
-  final int onAt = yaml.indexOf('\non:');
-  final int jobsAt = yaml.indexOf('\njobs:');
-  if (onAt == -1 || jobsAt == -1) return false;
-  return RegExp(
-    r'^\s{2}release:',
-    multiLine: true,
-  ).hasMatch(yaml.substring(onAt, jobsAt));
+  final Object? trigger = (loadYaml(yaml) as YamlMap)['on'];
+  return trigger is YamlMap && trigger.containsKey('release');
 }
 
 /// 不满足守卫的 job。

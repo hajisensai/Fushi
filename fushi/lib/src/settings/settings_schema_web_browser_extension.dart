@@ -151,7 +151,10 @@ SettingsSegmentedItem<String> _choice(
   options: options,
   selected: (SettingsContext c) {
     final String fallback = _selectDefault(key);
-    final String v = _readString(c, key, fallback);
+    // 由开关改成多选一的键：存量布尔 true 读成描述表的 legacyTrue（与扩展 select() 同义）。
+    final String v = _read(c, key) == true
+        ? kWebBrowserExtensionSelectLegacyTrue[key] ?? fallback
+        : _readString(c, key, fallback);
     return options.any((SettingsSegmentOption<String> o) => o.value == v)
         ? v
         : fallback;
@@ -272,10 +275,18 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
       id: 'subtitle_more',
       title: _x('opt_more_options'),
       items: <SettingsItem>[
-        _switch(
+        _choice(
           'subtitleOverlayBlur',
           label: 'opt_subtitleOverlayBlur',
           icon: FushiIcons.blur,
+          options: <SettingsSegmentOption<String>>[
+            for (final String v
+                in kWebBrowserExtensionSelectOptions['subtitleOverlayBlur']!)
+              SettingsSegmentOption<String>(
+                value: v,
+                label: _x('opt_subtitleOverlayBlur_option_$v'),
+              ),
+          ],
         ),
         _switch(
           'subtitleOverlayAllTracks',

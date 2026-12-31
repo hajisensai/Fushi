@@ -532,6 +532,152 @@ const Map<String, List<String>> kHeavyWorkspaceCommands =
       'bazel': <String>['build', 'test', 'coverage'],
     };
 
+/// Of the commands above, the ones that do not end by themselves: watchers,
+/// servers, interactive runners. One in the queue holds this machine's only
+/// place for other projects' work until a limit kills it, so they run as
+/// typed. In doubt a name counts as one: a build left alone costs what it
+/// did before there was a queue.
+///
+/// The parts of a task's name (between `:` and `-`) that say so: of any task
+/// under '*', else only of one whose name starts with the key (`build:ui`
+/// builds the ui, `test:ui` opens one). The key can also be a tool with
+/// such a subcommand.
+const Map<String, List<String>> kHeavyEndlessTasks = <String, List<String>>{
+  '*': <String>['watch', 'serve', 'start', 'open'],
+  'test': <String>['ui', 'dev', 'debug'],
+  'run': <String>['server', 'dev'],
+  'dev': <String>['server', 'up'],
+  'vitest': <String>['watch', 'dev'],
+};
+
+/// The options that say so: of any command under '*', else of that tool;
+/// 'script' is a task of a package manager, whose tool is not known. With a
+/// number (`jest -w 4`) or `false` they mean something else.
+const Map<String, List<String>> kHeavyEndlessOptions = <String, List<String>>{
+  '*': <String>['--watch', '--watchAll'],
+  'script': <String>['-w', '--ui'],
+  'tsc': <String>['-w'],
+  'vitest': <String>['-w', '--ui'],
+  'playwright': <String>['--ui', '--debug'],
+  'node': <String>['--watch-path'],
+  'gradle': <String>['-t', '--continuous'],
+};
+
+/// A tool that takes any number of goals, by names each project makes up.
+class HeavyGoalTool {
+  const HeavyGoalTool({
+    this.endless = const <String>[],
+    this.idle = const <String>[],
+    this.idleOptions = const <String>[],
+    this.valueOptions = const <String>[],
+    this.attachedOptions = const <String>[],
+  });
+
+  /// Goals that do not end by themselves, besides [kHeavyEndlessTasks].
+  final List<String> endless;
+
+  /// Goals that build nothing; a run of nothing else is no heavy work.
+  final List<String> idle;
+
+  /// With one of these no goal is built.
+  final List<String> idleOptions;
+
+  /// They take the next word as their value (so it is no goal).
+  final List<String> valueOptions;
+
+  /// What follows them in the same word is their value, not more options.
+  final List<String> attachedOptions;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'endless': endless,
+    'idle': idle,
+    'idleOptions': idleOptions,
+    'valueOptions': valueOptions,
+    'attachedOptions': attachedOptions,
+  };
+}
+
+/// By the tool's name, a wrapper's (`gradlew`, `mvnw`) being its tool's.
+const Map<String, HeavyGoalTool> kHeavyGoalTools = <String, HeavyGoalTool>{
+  'make': HeavyGoalTool(
+    endless: <String>[
+      'run',
+      'dev',
+      'server',
+      'ui',
+      'preview',
+      'up',
+      'logs',
+      'shell',
+      'livehtml',
+    ],
+    idle: <String>[
+      'clean',
+      'distclean',
+      'mostlyclean',
+      'help',
+      'format',
+      'fmt',
+    ],
+    idleOptions: <String>[
+      '-n',
+      '--dry-run',
+      '--just-print',
+      '--recon',
+      '-q',
+      '--question',
+      '-t',
+      '--touch',
+    ],
+    valueOptions: <String>[
+      '-C',
+      '--directory',
+      '-f',
+      '--file',
+      '--makefile',
+      '-I',
+      '--include-dir',
+      '-o',
+      '--old-file',
+      '--assume-old',
+      '-W',
+      '--what-if',
+      '--new-file',
+      '--assume-new',
+    ],
+    attachedOptions: <String>['-j', '-l', '-O'],
+  ),
+  'ninja': HeavyGoalTool(
+    idle: <String>['clean', 'help'],
+    idleOptions: <String>['-n', '-t'],
+    valueOptions: <String>['-C', '-f', '-j', '-k', '-l', '-d', '-w'],
+  ),
+  'gradle': HeavyGoalTool(
+    endless: <String>['run', 'bootRun', 'appRun', 'jettyRun', 'quarkusDev'],
+    valueOptions: <String>[
+      '-x',
+      '--exclude-task',
+      '-p',
+      '--project-dir',
+      '-b',
+      '--build-file',
+      '-c',
+      '--settings-file',
+      '-I',
+      '--init-script',
+      '-g',
+      '--gradle-user-home',
+      '--tests',
+    ],
+    attachedOptions: <String>['-P', '-D'],
+  ),
+  'mvn': HeavyGoalTool(
+    endless: <String>['run', 'dev'],
+    valueOptions: <String>['-f', '-pl', '-P', '-rf', '-s', '-gs', '-t', '-T'],
+    attachedOptions: <String>['-D'],
+  ),
+};
+
 /// Conventional build and check scripts in other checkouts. Treat the
 /// wrapper as a single local job. Actual Fushi scripts use kHeavyScripts.
 const Set<String> kHeavyWorkspaceScripts = <String>{
