@@ -187,6 +187,7 @@ void main() {
       ),
       <String>['models']: ('GET', '/api/admin/models'),
       <String>['settings']: ('GET', '/api/admin/settings'),
+      <String>['word-audio', 'get']: ('GET', '/api/admin/word-audio'),
       <String>['resource-indexers', 'get']: (
         'GET',
         '/api/admin/resource-indexers',

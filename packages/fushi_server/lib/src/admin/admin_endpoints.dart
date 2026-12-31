@@ -645,6 +645,25 @@ abstract final class AdminEndpoints {
     exposeToAgent: false,
   );
 
+  // ── 单词发音（在线来源的地址可能带密钥）──
+  static const String _wordAudio = '/api/admin/word-audio';
+  static const OpSpec wordAudio = OpSpec(
+    id: 'server.admin.word-audio.get',
+    method: 'GET',
+    pattern: _wordAudio,
+    paths: CtlPathStyle.span,
+    summary: 'Word pronunciation sources, in priority order.',
+    exposeToAgent: false,
+  );
+  static const OpSpec wordAudioPut = OpSpec(
+    id: 'server.admin.word-audio.set',
+    method: 'PUT',
+    pattern: _wordAudio,
+    paths: CtlPathStyle.span,
+    summary: 'Replace the word pronunciation sources.',
+    exposeToAgent: false,
+  );
+
   // ── 资源索引器（带凭据的设置）──
   static const String _indexers = '/api/admin/resource-indexers';
   static const OpSpec resourceIndexers = OpSpec(

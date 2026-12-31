@@ -31,13 +31,25 @@ Future<Directory?> _originsDir() async => enginePaths is UninstalledEnginePaths
 
 String _keyOf(List<int> bytes) => sha1.convert(bytes).toString();
 
-/// 记下「内容是 [bytes] 的字幕是识别出来的」。
-Future<void> recordSpeechSubtitleBytes(List<int> bytes) async {
+/// 文件内容的登记名，边读边算：字幕文件多大由外面决定（互联上传、图形字幕），不整份进内存。
+Future<String> _keyOfFile(String path) async =>
+    (await sha1.bind(File(path).openRead()).first).toString();
+
+Future<void> _record(String key) async {
   final Directory? dir = await _originsDir();
   if (dir == null) return;
   await dir.create(recursive: true);
-  await File(p.join(dir.path, _keyOf(bytes))).writeAsBytes(const <int>[]);
+  await File(p.join(dir.path, key)).writeAsBytes(const <int>[]);
 }
+
+Future<bool> _isRecorded(String key) async {
+  final Directory? dir = await _originsDir();
+  return dir != null && await File(p.join(dir.path, key)).exists();
+}
+
+/// 记下「内容是 [bytes] 的字幕是识别出来的」。
+Future<void> recordSpeechSubtitleBytes(List<int> bytes) =>
+    _record(_keyOf(bytes));
 
 /// [recordSpeechSubtitleBytes] 的文本版（UTF-8，与写盘的编码一致）。
 Future<void> recordSpeechSubtitleText(String text) =>
@@ -45,13 +57,15 @@ Future<void> recordSpeechSubtitleText(String text) =>
 
 /// 记下 [path] 现在这份内容是识别出来的。
 Future<void> recordSpeechSubtitleFile(String path) async =>
-    recordSpeechSubtitleBytes(await File(path).readAsBytes());
+    _record(await _keyOfFile(path));
 
 /// 内容是 [bytes] 的字幕登记过没有。
-Future<bool> isSpeechSubtitleBytes(List<int> bytes) async {
-  final Directory? dir = await _originsDir();
-  return dir != null && await File(p.join(dir.path, _keyOf(bytes))).exists();
-}
+Future<bool> isSpeechSubtitleBytes(List<int> bytes) =>
+    _isRecorded(_keyOf(bytes));
+
+/// [path] 现在这份内容登记过没有。
+Future<bool> isRecordedSpeechSubtitleFile(String path) async =>
+    _isRecorded(await _keyOfFile(path));
 
 /// [derived] 是由 [source] 改出来的（只动时间、只删行、换格式）：[source] 是识别出来的，
 /// [derived] 就也是。

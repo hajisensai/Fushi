@@ -159,6 +159,7 @@ class MusicImportView extends StatelessWidget {
     this.onLibraryChanged,
     this.onDrop,
     this.busy = false,
+    this.pendingAdopt,
     super.key,
   });
 
@@ -181,6 +182,9 @@ class MusicImportView extends StatelessWidget {
 
   /// 曲库页正在扫描 / 导入：方式块与「添加来源」暂不可点。
   final bool busy;
+
+  /// 视频来源里发现、还没决定要不要收的音乐（`MusicAdoptPendingRow`；没有时自己不占位）。
+  final Widget? pendingAdopt;
 
   /// 「添加光盘」：先问是光盘文件夹还是镜像文件，再走原菜单里对应的那条流程。
   Future<void> _addDisc(BuildContext context) async {
@@ -228,12 +232,19 @@ class MusicImportView extends StatelessWidget {
     );
     return ImportPageLayout(
       spec: spec,
-      sources: MediaSourcesView(
-        key: sourcesKey,
-        kind: SourceLibraryKind.music,
-        presentation: MediaSourcesPresentation.blocks,
-        entranceIndexOffset: spec.sourceEntranceIndex,
-        onLibraryChanged: onLibraryChanged,
+      sources: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          ?pendingAdopt,
+          MediaSourcesView(
+            key: sourcesKey,
+            kind: SourceLibraryKind.music,
+            presentation: MediaSourcesPresentation.blocks,
+            entranceIndexOffset: spec.sourceEntranceIndex,
+            onLibraryChanged: onLibraryChanged,
+          ),
+        ],
       ),
       onAddSource: () => unawaited(sourcesKey.currentState?.addSource()),
       addSourceEnabled: !busy,

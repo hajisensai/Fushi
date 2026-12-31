@@ -25,4 +25,35 @@ void main() {
     );
     expect(request.body!['audio'], audio);
   });
+
+  test('audiobook attach --append：带上 append；缺新增音频或字幕就报用法错误', () {
+    final CtlCommandSpec spec = readerCommandGroups
+        .singleWhere((CtlCommandGroup g) => g.name == 'audiobook')
+        .find('attach')!;
+    final ArgParser parser = ArgParser();
+    spec.configure!(parser);
+    CtlRequestSpec build(List<String> args) =>
+        spec.build(CtlCommandContext(parser.parse(args)));
+    final String audio = p.absolute('two.mp3');
+    final String subtitle = p.absolute('two.srt');
+    expect(
+      build(<String>[
+        'srt:u',
+        '--append',
+        '--audio',
+        audio,
+        '--subtitle',
+        subtitle,
+      ]).body,
+      <String, Object?>{
+        'audio': <String>[audio],
+        'subtitle': <String>[subtitle],
+        'append': true,
+      },
+    );
+    expect(
+      () => build(<String>['srt:u', '--append', '--audio', audio]),
+      throwsA(isA<CtlUsageError>()),
+    );
+  });
 }

@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
     show MusicAssRenderPreference;
+import 'package:fushi/src/media/music/music_adopt_offers.dart'
+    show MusicAdoptMode;
 import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/models/preference_keys.dart'
@@ -20,7 +22,8 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMusicLyricsInactiveLinesPref,
         kMusicLyricsLineSweepPref,
         kMusicLyricsSyllableHighlightPref,
-        kMusicPlayOpensPlayerPref;
+        kMusicPlayOpensPlayerPref,
+        kMusicAdoptDiscoveredPref;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart'
     show isKnownPreferenceKey, kFushiPrefRegistry;
 import 'package:fushi/src/profile/profile_keys.dart' show ProfileKeys;
@@ -32,10 +35,11 @@ import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 
 import '../helpers/pref_defaults.dart';
 
-/// #5573 契约测试：钉住 `MusicPreferences` 全部 73 个存储键名、默认值、序列化格式、
+/// #5573 契约测试：钉住 `MusicPreferences` 全部存储键名、默认值、序列化格式、
 /// 只读快照拦截、单缓存通知与 Profile / 同步 / 备份通道策略，防止拆分过程中发生任何漂移。
 const Set<String> kExpectedMusicPreferenceKeys = <String>{
   'music_acoustid_api_key',
+  'music_adopt_discovered',
   'music_apple_music_connected',
   'music_apple_music_enabled',
   'music_apple_music_storefront',
@@ -133,6 +137,8 @@ void main() {
       expect(kMusicDeviceLibraryHiddenPref.defaultValue, '');
       expect(kMusicPlayOpensPlayerPref.name, 'music_play_opens_player');
       expect(kMusicPlayOpensPlayerPref.defaultValue, isFalse);
+      expect(kMusicAdoptDiscoveredPref.name, 'music_adopt_discovered');
+      expect(kMusicAdoptDiscoveredPref.defaultValue, 'ask');
       expect(kMusicPlaylistSortPref.name, 'music_playlist_sort');
       expect(kMusicPlaylistSortPref.defaultValue, MusicPlaylistSort.name.wire);
       expect(kMusicLyricsInactiveLinesPref.name, 'music_lyrics_inactive_lines');
@@ -273,6 +279,7 @@ void main() {
         await music.setMusicServerLibraryMix(<String>{'s2', 's1'});
         await music.setMusicDeviceLibraryHidden(<String>{'h2', 'h1'});
         await music.setMusicPlayOpensPlayer(true);
+        await music.setMusicAdoptMode(MusicAdoptMode.always);
         await music.setMusicPlaylistSort(MusicPlaylistSort.manual);
         await music.setMusicSubtitleVocalSeparation('music:track:1', false);
         await music.setMusicServerMaxBitrate(320);
@@ -327,8 +334,8 @@ void main() {
         await music.setMusicCrossfadeMs(3000);
         await music.setMusicCrossfadeContinuous(true);
 
-        // Every written DB row matches the exact expected key set (all 72 writable keys;
-        // the 73rd key `music_lyrics_blur_inactive` is legacy read-only).
+        // Every written DB row matches the exact expected key set (all 73 writable keys;
+        // the 74th key `music_lyrics_blur_inactive` is legacy read-only).
         final Map<String, String> allRows = await db.getAllPrefs();
         final Set<String> writtenMusicKeys = allRows.keys
             .where((String k) => k.startsWith('music_'))
@@ -404,6 +411,7 @@ void main() {
         expect(fresh.musicServerLibraryMix, <String>{'s1', 's2'});
         expect(fresh.musicDeviceLibraryHidden, <String>{'h1', 'h2'});
         expect(fresh.musicPlayOpensPlayer, isTrue);
+        expect(fresh.musicAdoptMode, MusicAdoptMode.always);
         expect(fresh.musicPlaylistSort, MusicPlaylistSort.manual);
         expect(fresh.musicSubtitleVocalSeparation, <String, bool>{
           'music:track:1': false,
@@ -572,7 +580,7 @@ void main() {
     test(
       'every MusicPreferences key is registered and inventory invariants hold',
       () {
-        expect(kExpectedMusicPreferenceKeys, hasLength(73));
+        expect(kExpectedMusicPreferenceKeys, hasLength(74));
         for (final String key in kExpectedMusicPreferenceKeys) {
           expect(
             isKnownPreferenceKey(key),
@@ -623,6 +631,7 @@ void main() {
           'music_crossfade_ms',
           'music_eq_enabled',
           'music_play_opens_player',
+          'music_adopt_discovered',
           'music_playlist_sort',
         };
         for (final String key in expectedPortable) {

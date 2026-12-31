@@ -58,6 +58,7 @@ import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
 import 'package:fushi_server/src/admin/admin_library_contents.dart';
 import 'package:fushi_server/src/admin/admin_progress_only.dart';
+import 'package:fushi_server/src/admin/word_audio_settings.dart';
 import 'package:fushi_server/src/admin/resource_indexer_settings.dart';
 import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
@@ -334,6 +335,13 @@ class AdminApi {
         }
         return _json(task.toJson());
       })
+      // ── 单词发音 ──
+      ..json(AdminEndpoints.wordAudio, none, (CtlCall c) => _wordAudio())
+      ..json(
+        AdminEndpoints.wordAudioPut,
+        object,
+        (CtlCall c) => _putWordAudio(c.body),
+      )
       // ── 资源索引器 ──
       ..json(
         AdminEndpoints.resourceIndexers,
@@ -987,6 +995,22 @@ class AdminApi {
       'scanning': true,
       'taskId': scan.task.id.value,
     });
+  }
+
+  // ── 单词发音 ─────────────────────────────────────────────────────────
+
+  CtlReply _wordAudio() => _json(wordAudioSettingsToJson(ctx.host.wordAudio));
+
+  Future<CtlReply> _putWordAudio(Map<String, dynamic> body) async {
+    // 与客户端推送 / 删除本地音频库串行：两边改的是同一份登记。校验也在锁里，按当时的
+    // 清单认库；非法 → FormatException → 400，什么都不写。
+    await ctx.host.runLibraryExclusive(
+      () => parseWordAudioSettingsUpdate(
+        ctx.host.wordAudio,
+        body,
+      ).apply(ctx.host.prefs, ctx.host.localAudio),
+    );
+    return _wordAudio();
   }
 
   // ── 资源索引器（用户 BT 站 + Torznab）──────────────────────────────

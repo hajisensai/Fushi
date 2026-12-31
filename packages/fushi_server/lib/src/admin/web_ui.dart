@@ -306,6 +306,13 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="setting-list is-surface" id="dicts"><div class="skeleton"></div><div class="skeleton"></div></div>
 <p class="note">顺序决定查词结果里各词典的排列。「默认启用」只对不携带配置词典选择的请求生效（浏览器扩展、旧版 app）；Fushi app 每次查词都带自己配置（Profile）的选择，会覆盖这里的默认值。</p>
 <p class="note">词典语言同 app 里每本词典的语言设置：「自动」用词典包自己声明的词头语言。改动在设备下次刷新服务端词典目录时生效。</p>
+<h3 class="kit-section-title">单词发音</h3>
+<div class="card">
+<p class="kit-supporting">浏览器扩展和已配对设备经服务端查词、制卡时，单词发音从这里取，从上往下用第一个有发音的来源。与 Fushi app 的「管理音频来源」是同一份配置，保存即生效。</p>
+<div id="wa-list"><div class="skeleton"></div></div>
+<div class="action-row"><button class="outlined-button" id="btn-wa-add"><span class="msr-slot" data-fushi-icon="add"></span>添加在线来源</button><span class="kit-spacer"></span><button class="plain-button" id="btn-wa-reset">放弃修改</button><button class="primary-button" id="btn-wa-save">保存</button></div>
+<p class="kit-supporting">本地音频库从 Fushi app 同步过来，这里只排序和开关。在线来源填 Yomitan 用的那种地址，{term} 换成要查的词、{reading} 换成读音。服务端只连公网地址，不能填本机或局域网的。</p>
+</div>
 <h3 class="kit-section-title">试查</h3>
 <div class="card"><div class="action-row"><input type="text" id="dict-q" placeholder="食べた" style="flex:1 1 200px;height:40px"><button class="primary-button" id="btn-dict-q"><span class="msr-slot" data-fushi-icon="search"></span>查词</button></div></div>
 <div id="dict-results"></div>
@@ -1954,6 +1961,42 @@ async function loadAiDetail(){
 // ── 词典 ──
 // 清单要统计每本词典目录的占用（遍历文件），而且行里有就地编辑的输入框：不跟 2.5 秒轮询走，
 // 进页时拉一次；改动类端点回整份 GET 回包，直接拿它重绘。
+// ── 单词发音（整表替换；有未保存的编辑就不重画）──
+let waOrder = '';
+const waRows = () => Array.from(document.querySelectorAll('#wa-list .wa-row'));
+const waDirty = () => anyEdited('#wa-list input') || waRows().map(r=>r.dataset.id).join('\n')!==waOrder;
+function waRow(x){
+  const local = x.kind==='local';
+  const fields = local ? `<span class="tag">${esc(T('本地音频库'))}</span><strong>${esc(x.name)}</strong>`
+    : `<div class="form-grid" style="flex:1 1 100%"><label class="field">${esc(T('名称（可选）'))}<input type="text" data-k="name" value="${esc(x.name||'')}"></label><label class="field">${esc(T('地址（含 {term} 或 {reading}）'))}<input type="text" data-k="url" value="${esc(x.url||'')}" placeholder="https://example.com/audio?term={term}&amp;reading={reading}"></label></div>`;
+  const off = x.usable===false ? `<p class="kit-supporting">${esc(T('这个地址服务端用不了：只连公网地址，且要含 {term} 或 {reading}。'))}</p>` : '';
+  return `<div class="wa-row card-inset" data-id="${esc(x.id||'')}" data-kind="${local?'local':'online'}"><div class="action-row">${fields}</div>${off}
+    <div class="action-row">${swLabel('data-k="enabled"', x.enabled!==false, T('启用'))}<span class="kit-spacer"></span><button class="plain-button" data-wa="up">${esc(T('上移'))}</button><button class="plain-button" data-wa="down">${esc(T('下移'))}</button>${local?'':`<button class="plain-button danger-button" data-wa="rm">${esc(T('移除'))}</button>`}</div></div>`;
+}
+function renderWordAudio(r){
+  const rows = r.sources||[];
+  $('#wa-list').innerHTML = rows.map(waRow).join('') || `<p class="kit-supporting" id="wa-empty">${esc(T('还没有发音来源。从 Fushi app 同步本地音频库，或添加在线来源。'))}</p>`;
+  waOrder = rows.map(x=>x.id).join('\n');
+}
+$('#wa-list').addEventListener('click', (e)=>{
+  const b = e.target.closest('[data-wa]'); if (!b) return;
+  const row = b.closest('.wa-row');
+  if (b.dataset.wa==='rm') row.remove();
+  else if (b.dataset.wa==='up' && row.previousElementSibling) row.previousElementSibling.before(row);
+  else if (b.dataset.wa==='down' && row.nextElementSibling) row.nextElementSibling.after(row);
+});
+async function loadWordAudio(){ if (!waDirty()) renderWordAudio(await api('word-audio')); }
+$('#btn-wa-add').onclick = ()=>{ const e=$('#wa-empty'); if(e) e.remove(); $('#wa-list').insertAdjacentHTML('beforeend', waRow({id:'new-'+Date.now(), kind:'online'})); };
+$('#btn-wa-reset').onclick = guard(async()=>{ renderWordAudio(await api('word-audio')); });
+$('#btn-wa-save').onclick = guard(async()=>{
+  const sources = waRows().map(row=>{
+    const v = (k)=>row.querySelector(`[data-k="${k}"]`), enabled = v('enabled').checked;
+    return row.dataset.kind==='local' ? {kind:'local', id:row.dataset.id, enabled} : {kind:'online', name:v('name').value, url:v('url').value, enabled};
+  });
+  $('#btn-wa-save').disabled = true;
+  try { renderWordAudio(await put('word-audio', {sources})); toast(T('已保存并生效')); }
+  finally { $('#btn-wa-save').disabled = false; }
+});
 let dictsLoaded=false;
 const DICT_TYPE = {term:T('术语'), frequency:T('频率'), pitch:T('音调'), kanji:T('汉字')};
 // 与 app 的内容语言选择器同一组常用标签（content_language_picker.dart 的 kContentLanguageOptions）。
@@ -1982,7 +2025,7 @@ function dictRow(d, i, n){
   const meta = [DICT_TYPE[d.type]||d.type, d.formatKey, d.revision ? T('版本 {0}', d.revision) : '', d.present ? fmtBytes(d.sizeBytes) : ''].filter(Boolean).join(' · ');
   return `<div class="setting-row"><div class="list-lead">${icon('dictionaries')}</div><div class="setting-copy"><strong><span class="dict-label"${label!==d.name?` title="${esc(d.name)}"`:''}>${esc(label)}</span><button class="icon-button is-small" data-dict-rename="${esc(d.name)}" title="${esc(T('修改显示名'))}" aria-label="${esc(T('修改显示名'))}">${icon('edit')}</button><input type="text" class="dict-name-edit" data-dict-name-edit="${esc(d.name)}" data-current="${esc(d.displayName||'')}" maxlength="200" placeholder="${esc(d.name)}" aria-label="${esc(T('显示名'))}" title="${esc(T('回车保存，Esc 取消，留空恢复原名'))}" hidden>${lang}${d.present?'':tag('err', T('文件缺失'))}</strong><small>${esc(meta)}</small>${label!==d.name?`<small class="mono">${esc(d.name)}</small>`:''}</div><div class="setting-trail more">${dictLangSelect(d)}<label class="switch-row"><span>${esc(T('默认启用'))}</span><span class="switch"><input type="checkbox" data-dict-default="${esc(d.name)}"${d.defaultEnabled?' checked':''}><span></span></span></label><button class="icon-button" data-mv="-1" data-i="${i}" ${i===0?'disabled':''} title="${esc(T('上移'))}" aria-label="${esc(T('上移'))}">${icon('up')}</button><button class="icon-button" data-mv="1" data-i="${i}" ${i===n-1?'disabled':''} title="${esc(T('下移'))}" aria-label="${esc(T('下移'))}">${icon('down')}</button><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item danger-button" data-drm="${esc(d.name)}" data-label="${esc(label)}">${esc(T('删除'))}</button></div></div></div>`;
 }
-async function loadDictionaries(){ renderDictionaries(await api('dictionaries')); }
+async function loadDictionaries(){ renderDictionaries(await api('dictionaries')); await loadWordAudio(); }
 function renderDictionaries(r){
   dictsLoaded=true;
   const e = r.engine || {};

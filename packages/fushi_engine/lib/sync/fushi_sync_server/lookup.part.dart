@@ -27,6 +27,12 @@ extension _FushiSyncServerLookup on FushiSyncServer {
         appLocaleProvider: _extensionPopupAppearance == null
             ? null
             : () => _extensionPopupAppearance!.appLocale,
+        // 能发音的宿主才下发：扩展弹窗据此渲染 ♪（见 [FushiRemoteAudioAvailability]）。
+        audioSourcesProvider: switch (service) {
+          final FushiRemoteAudioAvailability audio =>
+            () => audio.wordAudioEntries,
+          _ => null,
+        },
       ),
     );
   }
