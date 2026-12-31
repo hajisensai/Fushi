@@ -59,7 +59,7 @@ void main() {
     expect(r.stderr as String, contains('noise from root isolate print'));
   }, skip: _posix ? false : 'fd 级隔离只在 POSIX 上做');
 
-  // BUG-6969：fd 1 是全进程的。`dart test` 的全部套件与 reporter 同一个进程，进程内跑
+  // BUG-6986：fd 1 是全进程的。`dart test` 的全部套件与 reporter 同一个进程，进程内跑
   // `--json` 命令时改道 fd 1，reporter 的事件就进了 stderr。
   group('同进程里别处写的 stdout', () {
     final CompiledDartScript embedded = compiledDartScript(
