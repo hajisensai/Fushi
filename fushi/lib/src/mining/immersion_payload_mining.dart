@@ -20,6 +20,8 @@ import 'package:fushi_anki/fushi_anki.dart'
         MineOutcome,
         MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
+    show YoutubeManifestException;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
@@ -38,6 +40,7 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart'
     show ImmersionMiningEngine;
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
 import 'package:fushi/src/mining/omitted_mining_media.dart';
+import 'package:fushi/src/mining/page_media_clip.dart';
 import 'package:fushi/src/mining/youtube_clip_miner.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
@@ -175,87 +178,117 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
         errorKind: RemoteMineErrorKind.permanent,
       );
     }
-    final YoutubeClipRequest yt;
+    // 扩展带来了页面里已经缓冲的那几秒：直接裁，不向 YouTube 取流（匿名取流会被判 bot）。
+    final PageClipFile? page = payload.pageClip == null
+        ? null
+        : await muxPageMediaClip(
+            payload.pageClip!,
+            tempDir: scratchSessionDirectory().path,
+            onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
+              'Anki.mineImmersion.youtube.pageClip',
+              s,
+            ),
+          );
     try {
-      yt = await _youtubeClipMiner.buildRequest(
-        videoId: payload.youtubeVideoId!,
-        startMs: payload.clipStartMs!,
-        endMs: payload.clipEndMs!,
-        fields: payload.fields,
-        sentence: payload.sentence,
-        screenshotMaxLongEdge: compression.screenshotMaxLongEdge,
-        cueSentence: payload.cueSentence,
-        documentTitle: payload.documentTitle,
+      final YoutubeClipRequest yt;
+      try {
+        yt = page != null
+            ? YoutubeClipRequest(
+                mediaSource: page.path,
+                audioSource: null,
+                stillSource: null,
+                clipStartMs: payload.clipStartMs!,
+                clipEndMs: payload.clipEndMs!,
+                fields: payload.fields,
+                sentence: payload.sentence,
+                cueSentence: payload.cueSentence,
+                documentTitle: payload.documentTitle,
+              )
+            : await _youtubeClipMiner.buildRequest(
+                videoId: payload.youtubeVideoId!,
+                startMs: payload.clipStartMs!,
+                endMs: payload.clipEndMs!,
+                fields: payload.fields,
+                sentence: payload.sentence,
+                screenshotMaxLongEdge: compression.screenshotMaxLongEdge,
+                cueSentence: payload.cueSentence,
+                documentTitle: payload.documentTitle,
+              );
+      } catch (e, st) {
+        // resolveYoutubeSource 会抛 TimeoutException / 视频不可用等；两个 server 的 /api/mine
+        // 只 catch FormatException，这里不兜住会 500 整张卡。收敛成干净的 MineResult.error。
+        // TODO-1303：不再只 debugPrint 进黑洞——写进错误日志并回带诊断。
+        return ImmersionMineAborted(
+          'Anki.mineImmersion.youtube',
+          e is YoutubeManifestException && e.isBotCheck
+              ? t.mining_immersion_youtube_bot_check
+              : t.mining_immersion_stream_resolve_failed(source: 'YouTube'),
+          detail: 'resolve failed: $e',
+          error: e,
+          stackTrace: st,
+          errorKind: youtubeMineResolveErrorKind(e),
+          mediaUnavailable: true,
+        );
+      }
+      final ImmersionMiningResult ytRes = await ImmersionMiningEngine().mine(
+        ImmersionMiningRequest(
+          fields: yt.fields,
+          updateNote: updateNote,
+          mediaSource: yt.mediaSource,
+          audioSource: yt.audioSource,
+          stillSource: yt.stillSource,
+          mediaTimeOffsetMs: page?.zeroMs ?? 0,
+          clipStartMs: yt.clipStartMs,
+          clipEndMs: yt.clipEndMs,
+          sentence: yt.sentence,
+          cueSentence: yt.cueSentence,
+          subtitleTracks: payload.subtitleTracks,
+          speechSubtitle: Future<bool>.value(payload.speechSubtitle),
+          documentTitle: payload.cardTitle(yt.documentTitle ?? 'YouTube'),
+          sourceUrl: payload.sourceUrl,
+          source: AnkiMiningSource.video,
+          // YouTube 有音频源 → 缺音频即失败（与应用内一致），不出无声卡。
+          requireAudio: true,
+          // 与上面 resolve 的 format 同值：引擎按它选编码器 + 输出扩展名 + 降级链。
+          animatedFormat: animatedFormat,
+          // TODO-2519(2a)：动图 vs 静态帧偏好与格式偏好同源同链路，过去只透传了格式，
+          // 用户选「字幕开头截图 / 制卡时截图」在 YouTube 这条路上恒被吞成动图。
+          // 服务端路径无 stillFallback（拿不到当前解码帧），两种静态模式都落到引擎的
+          // tryStartFrame（immersion_mining_engine.dart:311-318 的排列本就互为兜底）
+          // → 静态模式根本不进 extractAnimatedClipWithFallback，不存在 BUG-1039 那种
+          // 「格式与编码参数不成对」的风险：静态帧压根不吃 gifFps/gifWidth。
+          imageMode: media.imageMode,
+          omitAudio: media.omitAudio,
+          omitCover: media.omitCover,
+          coverMosaic: media.coverMosaic,
+          // 静图编码格式（默认 JPG）：服务端路径的两种静态档都落到引擎
+          // tryStartFrame，抽帧按它选编码器与扩展名，失败退回 JPG。
+          stillFormat: settings.stillFormat,
+          // 音画同步片段格式：远端画面流 + 本地裁好的句子音频合成一个片段。
+          clipFormat: settings.clipFormat,
+        ),
+        compression: compression,
+        tempDir: scratchSessionDirectory().path,
+        repo: repo,
+        // GIF/音频抽取失败摘要写日志，便于排查「没 gif / 只有图片」。
+        // TODO-1303：GIF/音频抽取摘要进诊断日志（可导出、不计入用户错误计数）。
+        onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
+          'Anki.mineImmersion.youtube.extract',
+          s,
+        ),
       );
-    } catch (e, st) {
-      // resolveYoutubeSource 会抛 TimeoutException / 视频不可用等；两个 server 的 /api/mine
-      // 只 catch FormatException，这里不兜住会 500 整张卡。收敛成干净的 MineResult.error。
-      // TODO-1303：不再只 debugPrint 进黑洞——写进错误日志并回带诊断。
-      return ImmersionMineAborted(
-        'Anki.mineImmersion.youtube',
-        t.mining_immersion_stream_resolve_failed(source: 'YouTube'),
-        detail: 'resolve failed: $e',
-        error: e,
-        stackTrace: st,
-        errorKind: youtubeMineResolveErrorKind(e),
-        mediaUnavailable: true,
-      );
+      if (ytRes.aborted) {
+        return ImmersionMineAborted(
+          'Anki.mineImmersion.youtube',
+          youtubeMineAbortMessage(ytRes.abortReason),
+          detail: ytRes.abortReason,
+          mediaUnavailable: true,
+        );
+      }
+      return ImmersionMineLanded(ytRes.outcome! as MineOutcome);
+    } finally {
+      await page?.delete();
     }
-    final ImmersionMiningResult ytRes = await ImmersionMiningEngine().mine(
-      ImmersionMiningRequest(
-        fields: yt.fields,
-        updateNote: updateNote,
-        mediaSource: yt.mediaSource,
-        audioSource: yt.audioSource,
-        stillSource: yt.stillSource,
-        clipStartMs: yt.clipStartMs,
-        clipEndMs: yt.clipEndMs,
-        sentence: yt.sentence,
-        cueSentence: yt.cueSentence,
-        subtitleTracks: payload.subtitleTracks,
-        speechSubtitle: Future<bool>.value(payload.speechSubtitle),
-        documentTitle: payload.cardTitle(yt.documentTitle ?? 'YouTube'),
-        sourceUrl: payload.sourceUrl,
-        source: AnkiMiningSource.video,
-        // YouTube 有音频源 → 缺音频即失败（与应用内一致），不出无声卡。
-        requireAudio: true,
-        // 与上面 resolve 的 format 同值：引擎按它选编码器 + 输出扩展名 + 降级链。
-        animatedFormat: animatedFormat,
-        // TODO-2519(2a)：动图 vs 静态帧偏好与格式偏好同源同链路，过去只透传了格式，
-        // 用户选「字幕开头截图 / 制卡时截图」在 YouTube 这条路上恒被吞成动图。
-        // 服务端路径无 stillFallback（拿不到当前解码帧），两种静态模式都落到引擎的
-        // tryStartFrame（immersion_mining_engine.dart:311-318 的排列本就互为兜底）
-        // → 静态模式根本不进 extractAnimatedClipWithFallback，不存在 BUG-1039 那种
-        // 「格式与编码参数不成对」的风险：静态帧压根不吃 gifFps/gifWidth。
-        imageMode: media.imageMode,
-        omitAudio: media.omitAudio,
-        omitCover: media.omitCover,
-        coverMosaic: media.coverMosaic,
-        // 静图编码格式（默认 JPG）：服务端路径的两种静态档都落到引擎
-        // tryStartFrame，抽帧按它选编码器与扩展名，失败退回 JPG。
-        stillFormat: settings.stillFormat,
-        // 音画同步片段格式：远端画面流 + 本地裁好的句子音频合成一个片段。
-        clipFormat: settings.clipFormat,
-      ),
-      compression: compression,
-      tempDir: scratchSessionDirectory().path,
-      repo: repo,
-      // GIF/音频抽取失败摘要写日志，便于排查「没 gif / 只有图片」。
-      // TODO-1303：GIF/音频抽取摘要进诊断日志（可导出、不计入用户错误计数）。
-      onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
-        'Anki.mineImmersion.youtube.extract',
-        s,
-      ),
-    );
-    if (ytRes.aborted) {
-      return ImmersionMineAborted(
-        'Anki.mineImmersion.youtube',
-        youtubeMineAbortMessage(ytRes.abortReason),
-        detail: ytRes.abortReason,
-        mediaUnavailable: true,
-      );
-    }
-    return ImmersionMineLanded(ytRes.outcome! as MineOutcome);
   }
   // 优先级 0'（通用可裁流，目前 bilibili）：非 DRM 站点，句子音频从**原始音轨**按时间窗裁，
   // 不录屏、不录音、不回放。与上面 YouTube 那条同一范式，两点不同都已实测：

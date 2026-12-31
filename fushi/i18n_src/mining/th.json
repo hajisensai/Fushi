@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "วิดีโอบนเว็บ",
   "mining_immersion_stream_resolve_failed": "ดึงสตรีมวิดีโอของ $source ไม่สำเร็จ ไม่ได้สร้างการ์ด",
   "mining_immersion_sync_video_export_failed": "สร้างการ์ดวิดีโอแบบซิงค์ไม่สำเร็จ: ส่งออกคลิปที่บันทึกให้ภาพและเสียงตรงกันไม่ได้ บันทึกใหม่หรือเปิดวิดีโอในแอปเพื่อสร้างการ์ด",
+  "mining_immersion_youtube_bot_check": "YouTube ขอให้ลงชื่อเข้าใช้เพื่อยืนยันว่า Fushi ไม่ใช่บอต จึงดึงสตรีมวิดีโอไม่ได้และไม่ได้สร้างการ์ด เปิดวิดีโอนี้ในเบราว์เซอร์ เล่นให้ผ่านประโยคนี้ แล้วสร้างใหม่อีกครั้ง",
   "mining_immersion_youtube_network_failed": "สร้างการ์ดจาก YouTube ไม่สำเร็จ: Fushi เชื่อมต่อเซิร์ฟเวอร์วิดีโอของ YouTube เพื่อดึงเสียงประโยคไม่ได้ (ปัญหาเครือข่ายหรือพร็อกซี) ตั้งค่าพร็อกซีที่เข้าถึง YouTube ได้ในการตั้งค่า Fushi แล้วลองใหม่\nเหตุผล: $reason",
   "mining_still_format_jpg": "JPG (เล็กกว่า)",
   "mining_still_format_png": "PNG (ไม่สูญเสียคุณภาพ)",

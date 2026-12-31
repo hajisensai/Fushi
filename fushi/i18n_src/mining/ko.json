@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "웹 동영상",
   "mining_immersion_stream_resolve_failed": "$source 동영상 스트림을 확인하지 못했습니다. 카드를 만들지 않았습니다",
   "mining_immersion_sync_video_export_failed": "동기화 동영상 카드 만들기 실패: 녹화한 클립을 음성과 영상이 맞는 동영상으로 내보내지 못했습니다. 다시 녹화하거나 앱에서 동영상을 열어 카드를 만드세요",
+  "mining_immersion_youtube_bot_check": "YouTube가 봇이 아님을 확인하는 로그인을 요구하여 Fushi가 동영상 스트림을 가져오지 못했고 카드를 만들지 않았습니다. 브라우저에서 이 동영상을 열어 이 자막을 지나 재생한 뒤 다시 생성하세요",
   "mining_immersion_youtube_network_failed": "YouTube 카드 만들기 실패: Fushi가 YouTube 동영상 서버에 연결하지 못해 문장 오디오를 가져올 수 없습니다(네트워크 또는 프록시 문제). Fushi 설정에서 YouTube에 접속할 수 있는 프록시를 구성한 뒤 다시 시도하세요.\n이유: $reason",
   "mining_still_format_jpg": "JPG (작은 용량)",
   "mining_still_format_png": "PNG (무손실)",

@@ -1,0 +1,6 @@
+## BUG-7028 · 浏览器扩展 YouTube 制卡：YouTube 判 bot 时整张卡失败
+- **报告**：2027-01-01（用户：浏览器插件 YouTube 制卡失败）
+- **真实性**：✅ 真 bug。安装版错误日志 01:41–01:42 `Anki.mineImmersion.youtube` 连续 12 次（`YBpnk8Ws5Fg`、`grSut6jvUCU`），五个 client 全部 unplayable。YouTube 的原始回答是 `LOGIN_REQUIRED: Sign in to confirm you're not a bot`：同一出口对这两个视频各换 8 个新访客身份、再加 watch page 的身份与 cookie，全部被拒，而同一出口的另一个视频正常，所以 BUG-6377 的换身份在这里无效。根因是 `fushi/lib/src/mining/immersion_payload_mining.dart` 的 YouTube 分支只有「Fushi 匿名向 YouTube 重新取流」一条路，而用户的浏览器里这段音画早已下载并在播放。另外 `packages/fushi_engine/lib/media/video/youtube_source_resolver.dart` 的 `YoutubeClientFailure.toString` 只取异常首行，日志里看不到 YouTube 给的真实原因。
+- **[x] ① 已修复** — 扩展在页面主世界旁路留存播放器喂给 `SourceBuffer` 的分片（`tools/browser-extension/youtube-media-tap.js`），队列项按时间窗取走那几秒音画随 `/api/mine` 的 `pageClip` 发来；Fushi 用 `muxPageMediaClip` 按原时间戳合成一个文件后照常裁切，不再向 YouTube 取流。还没播到的句子、以前失败留队的项，在浏览器里播放到那里时自动补上素材。没有素材的项照旧走取流；被判 bot 时提示与日志都写明原因和做法。
+- **[x] ② 已加自动化测试** — `tools/browser-extension/youtube-media-tap.test.js`、`youtube-queue-background.test.js`、`fushi/test/mining/page_media_clip_test.dart`、`packages/fushi_engine/test/media/video/youtube_visitor_identity_test.dart`。
+- **备注**：真 Chrome（独立空配置，未登录）加载扩展在真实 YouTube 上走通入队 → 补素材 → 生成 → 清理。被判 bot 的那两个视频需要登录才能播放，未在登录会话里复测。扩展更新后，已打开的 YouTube 页要刷新一次才开始留存。app 内置浏览器 / 网页视频页的 YouTube 制卡没有这条素材，仍走取流。

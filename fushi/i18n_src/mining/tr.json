@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Web videosu",
   "mining_immersion_stream_resolve_failed": "$source video akışı çözümlenemedi; kart oluşturulmadı",
   "mining_immersion_sync_video_export_failed": "Eşzamanlı videolu kart oluşturulamadı: kaydedilen klip ses ve görüntüsü eşzamanlı olarak dışa aktarılamadı; yeniden kaydedin veya kart oluşturmak için videoyu uygulamada açın",
+  "mining_immersion_youtube_bot_check": "YouTube, Fushi'nin bot olmadığını kanıtlamak için oturum açılmasını istedi; video akışı alınamadı, kart oluşturulmadı. Videoyu tarayıcıda açın, bu satırı geçene kadar oynatın ve yeniden oluşturun",
   "mining_immersion_youtube_network_failed": "YouTube kartı oluşturulamadı: Fushi, cümle sesini almak için YouTube video sunucularına ulaşamadı (ağ veya proxy sorunu). Fushi ayarlarında YouTube'a erişebilen bir proxy yapılandırıp yeniden deneyin.\nNeden: $reason",
   "mining_still_format_jpg": "JPG (daha küçük)",
   "mining_still_format_png": "PNG (kayıpsız)",

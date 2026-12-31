@@ -54,9 +54,10 @@ function loadBackground(queue, respond) {
       Object.assign(store, JSON.parse(JSON.stringify(obj))); if (cb) cb(); return Promise.resolve(); },
     remove(keys) { for (const k of [].concat(keys)) delete store[k]; return Promise.resolve(); },
   };
+  const changeListeners = [];
   const chromeMock = new Proxy({}, {
     get(_t, key) {
-      if (key === 'storage') return new Proxy({ local }, { get: (t, k) => t[k] || permissive() });
+      if (key === 'storage') return new Proxy({ local, onChanged: { addListener(fn) { changeListeners.push(fn); } } }, { get: (t, k) => t[k] || permissive() });
       if (key === 'tabs') {
         return new Proxy({}, {
           get(_t2, k2) {
@@ -113,6 +114,7 @@ function loadBackground(queue, respond) {
     store, posts, urls, toasts, broadcasts, tabUpdates, sandbox,
     holdFetch() { releaseFetch = () => {}; },
     holdNth(n) { holdAt = n; },
+    emitChange(changes) { for (const fn of changeListeners) fn(changes, 'local'); },
     failWrites(message) { writeError = message; },
     release() { const r = releaseFetch; releaseFetch = undefined; if (typeof r === 'function') r(); },
     send(msg) {
@@ -358,4 +360,29 @@ test('a non-storage error in the batch loop is not reported as a storage failure
   assert.deepStrictEqual(bg.store.fushiQueue.map((q) => q.id), ['a', 'b'], '队列不动');
   const status = bg.send({ type: 'fushiYtBatchStatus' });
   assert.ok(!status || !status.batch, JSON.stringify(status));
+});
+
+// BUG-7028：YouTube 判 bot 时 Fushi 匿名取不到流，改用入队时从页面取来的那几秒音画。
+test('队列项随身的页面媒体随请求发出；没有的项照旧由 Fushi 取流', async () => {
+  const bg = loadBackground([yt('a', 'vidA', { pageClip: true }), yt('b', 'vidB')], () => ({ result: 'success' }));
+  const clip = { audioBase64: 'QQ==', videoBase64: 'Vg==', mediaStartMs: 1000 };
+  bg.store['fushiPageClip:a'] = clip;
+  bg.send({ type: 'fushiIconAction', tab: { id: 7, url: 'https://example.com/' } });
+  await flush();
+  assert.deepStrictEqual(bg.posts[0].pageClip, clip);
+  assert.strictEqual('pageClip' in bg.posts[1], false);
+});
+
+test('队列项离队（制成 / 删除 / 清空）时它的页面媒体一起删，还在队里的不动', async () => {
+  const bg = loadBackground([], () => ({ result: 'success' }));
+  bg.store['fushiPageClip:a'] = {};
+  bg.store['fushiPageClip:b'] = {};
+  const a = yt('a', 'v', { pageClip: true });
+  const b = yt('b', 'v', { pageClip: true });
+  bg.emitChange({ fushiQueue: { oldValue: [a, b], newValue: [b] } });
+  await flush();
+  assert.deepStrictEqual(Object.keys(bg.store).filter((k) => k.startsWith('fushiPageClip:')), ['fushiPageClip:b']);
+  bg.emitChange({ fushiQueue: { oldValue: [b] } });
+  await flush();
+  assert.strictEqual('fushiPageClip:b' in bg.store, false);
 });

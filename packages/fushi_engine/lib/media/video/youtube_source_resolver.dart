@@ -1120,8 +1120,19 @@ class YoutubeClientFailure {
   String toString() {
     final Object? e = error;
     if (e == null) return '$client: no streams';
-    return '$client: ${e.runtimeType}: ${e.toString().split('\n').first}';
+    final List<String> lines = e.toString().split('\n');
+    // youtube_explode 把 YouTube 给的真实原因放在后面的「Reason: …」行，首行只有 unplayable。
+    final String reason = lines
+        .skip(1)
+        .firstWhere((String l) => l.startsWith('Reason: '), orElse: () => '');
+    return '$client: ${e.runtimeType}: ${lines.first}'
+        '${reason.isEmpty ? '' : ' $reason'}';
   }
+
+  /// YouTube 要求登录验证「不是机器人」：按出口 / 视频判定，匿名请求换 client、换身份都过不去。
+  bool get isBotCheck =>
+      error is yt.VideoUnplayableException &&
+      error.toString().contains('not a bot');
 }
 
 /// 兜底链全部 client 失败。逐 client 保留原始异常（[failures]），toString 逐个列出
@@ -1137,6 +1148,9 @@ class YoutubeManifestException implements Exception {
   bool get isTransportFailure =>
       failures.isNotEmpty &&
       failures.every((YoutubeClientFailure f) => f.isTransport);
+
+  /// 有 client 被要求登录验证（[YoutubeClientFailure.isBotCheck]）。
+  bool get isBotCheck => failures.any((YoutubeClientFailure f) => f.isBotCheck);
 
   /// 每个 client 都明确回答「这个视频放不了」：需购买（付费电影 / 会员专享）或已删除 /
   /// 私享 / 不可用（EMI05fe8RJ）。同一视频再解析多少次结果都一样，调用方应按永久失败处理。

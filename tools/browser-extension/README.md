@@ -32,6 +32,7 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `mobile-drawer.js` | 隔离 | 移动端字幕列表抽屉：安卓无 chrome.sidePanel，触屏视频页挂边缘 ☰ 钮 + 隐形手势带（点=开关、按住=拖宽自由停位）；横屏右挂仅全屏（页面态让位形态太杂已禁用）、竖屏底挂，内容为 iframe 内嵌 `side-panel.html?fushiEmbed=1`（选轨/跳转/偏移/制卡/查词全套复用）；全屏态压播放器让位并以 adopt 跟随其自重排，几何存 `mobileSubtitleDrawerGeom` |
 | `player-controls.js` | 隔离 | 播放器字幕控制：YouTube 优先挂入 `.ytp-right-controls`，Netflix 优先放在全屏按钮左侧，空间不足时浮到进度条上方，其余站点在视频右上角悬浮；菜单是字幕开关（覆盖层 / 替代原生 / 全轨叠加 / 底色 / 隐藏）+ 沉浸统计开关 + 选字幕轨子页 + 字幕列表 + 时轴偏移（±0.1 与手填秒数）+ 字幕外观快捷面板，全部写既有键或调既有执行端，不新增状态（见「播放器内嵌字幕控制」）。在 App 内浏览器里，悬浮按钮旁多一颗全屏按钮、菜单多一行「全屏」，都调页面脚本的 `window.fushiPageFullscreen.toggle`，真浏览器里不出现 |
 | `netflix-bridge.js` | MAIN | Netflix 专用：JSON.parse hook 抓整集字幕 + 官方 player.seek（避开 DRM M7375） |
+| `youtube-media-tap.js` | MAIN | YouTube 专用：旁路留存播放器喂给 `SourceBuffer` 的媒体分片（只留播放点附近，总量封顶），content.js 按队列项的时间窗取走，生成时随 `/api/mine` 的 `pageClip` 发给 Fushi 裁，不必再匿名取流（BUG-7028）；不发请求、不改播放 |
 | `youtube-bridge.js` | MAIN | YouTube 专用：按 asbplayer 顺序读取播放器运行态 captionTracks（含 POT）→ Android Innertube → player response，并一次下载完整 srv3/json3 轨；只读、不改宿主 DOM |
 | `stream-bridge.js` | MAIN | 通用流媒体字幕桥（asb 移植）：TVer / Bilibili（bilibili.com）/ Bilibili.tv / Hulu JP / Prime Video 整集字幕拦截 |
 | `THIRD_PARTY_LICENSES.md` | — | 随扩展分发的第三方版权与许可文本（当前含 asbplayer MIT） |
