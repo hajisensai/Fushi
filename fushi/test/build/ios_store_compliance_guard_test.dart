@@ -2,11 +2,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
 import '../helpers/workflow_yaml.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
@@ -442,17 +444,16 @@ void main() {
         reason: '两类源分别过各自判据，且只在这一处组装。',
       );
       // 内置那半边的实现不进 iOS 二进制（ios_import_graph_guard_test），单独一个文件。
-      final String install = compactCode(
-        read('lib/src/restricted/full/discovery_install.dart'),
+      final String builtIn = compactCode(
+        DartSource.file(
+          'lib/src/restricted/full/discovery_install.dart',
+        ).bodyCode('btSiteSources'),
       );
-      String body(String source, String name) {
-        final int start = source.indexOf('List<MediaDiscoverySource>$name(');
-        expect(start, greaterThanOrEqualTo(0), reason: '找不到 $name');
-        return source.substring(start, source.indexOf('];', start));
-      }
-
-      final String builtIn = body(install, 'btSiteSources');
-      final String userServers = body(appModel, '_userServerDiscoverySources');
+      final String userServers = compactCode(
+        DartSource.file(
+          'lib/src/models/discovery_host.dart',
+        ).bodyCode('_userServerDiscoverySources'),
+      );
       // 内置 / 预置源与 BT 站只在内置那半边。
       for (final String needle in <String>['nyaaDiscoverySourcesForBtSites(']) {
         expect(builtIn, contains(needle));
@@ -626,17 +627,20 @@ void main() {
     });
 
     test('用户自配服务器的设置页住常显的「媒体服务器」节，不在 iOS 隐藏的「资源」节', () {
-      final String schema = compactCode(
-        read('lib/src/settings/settings_schema_services.dart'),
+      final DartSource schemaSrc = DartSource.file(
+        'lib/src/settings/settings_schema_services.dart',
       );
-      final int resources = schema.indexOf("id:'services.resources'");
-      final int metadata = schema.indexOf("id:'services.metadata'");
-      final int media = schema.indexOf("id:'services.media'");
-      expect(resources, greaterThanOrEqualTo(0));
-      expect(metadata, greaterThan(resources));
-      expect(media, greaterThan(metadata));
-      final String resourcesSection = schema.substring(resources, metadata);
-      final String mediaSection = schema.substring(media);
+      String sectionById(String sectionId) {
+        final Expression call = callsNamed(schemaSrc.unit, 'SettingsSection')
+            .singleWhere((Expression c) {
+              final Expression? idArg = namedArgumentOf(c, 'id');
+              return idArg is SimpleStringLiteral && idArg.value == sectionId;
+            });
+        return compactCode(schemaSrc.code(call));
+      }
+
+      final String resourcesSection = sectionById('services.resources');
+      final String mediaSection = sectionById('services.media');
       for (final String id in <String>[
         'services.opds_servers',
         'services.alist_sites',
@@ -939,15 +943,25 @@ void main() {
         1,
         reason: '播放页只许这一处取 animeMihonManager，且它在门后。',
       );
-      final int gateAt = page.indexOf(gate);
-      final int useAt = page.indexOf(use);
-      expect(gateAt, lessThan(useAt), reason: '门必须先于取用。');
+      final DartSource videoPageSrc = DartSource.file(
+        'lib/src/pages/implementations/video_fushi_page.dart',
+      );
+      final TryStatement animeTry = nodesOf<TryStatement>(videoPageSrc.unit)
+          .singleWhere(
+            (TryStatement t) =>
+                videoPageSrc.code(t.body).contains('animeMihonManager'),
+          );
+      final String tryBody = compactCode(videoPageSrc.code(animeTry.body));
+      final int gateAt = tryBody.indexOf(gate);
+      final int useAt = tryBody.indexOf(use);
+      final int reopenAt = tryBody.indexOf(
+        'launch=awaitmihonFeature.required.reopenAnimeBook(',
+      );
+      expect(gateAt, greaterThanOrEqualTo(0), reason: '门必须在同一个 try 块内');
+      expect(useAt, greaterThan(gateAt), reason: '门必须先于取用。');
       expect(
-        page.substring(gateAt, useAt),
-        allOf(
-          contains('launch=awaitmihonFeature.required.reopenAnimeBook('),
-          isNot(contains('}catch(')),
-        ),
+        reopenAt,
+        inInclusiveRange(gateAt, useAt),
         reason: '门与取用在同一个 try 里紧挨着：门不过就不会走到取用。',
       );
       final List<File> parts =
@@ -1602,25 +1616,24 @@ void main() {
 
   group('外部打赏入口由 externalDonation 门控', () {
     test('设置页的 GitHub Sponsors / Ko-fi 两项都委托 externalDonation', () {
-      final String schema = compactCode(
-        read('lib/src/settings/settings_schema_system.dart'),
+      final DartSource sysSchema = DartSource.file(
+        'lib/src/settings/settings_schema_system.dart',
       );
       for (final String id in <String>[
         'system.github_sponsors',
         'system.ko_fi',
       ]) {
-        final int start = schema.indexOf("id:'$id',");
-        expect(start, greaterThanOrEqualTo(0), reason: '找不到 $id');
-        final int end = schema.indexOf('SettingsActionItem(', start);
-        final String item = schema.substring(
-          start,
-          end < 0 ? schema.length : end,
-        );
+        final Expression itemExpr =
+            callsNamed(sysSchema.unit, 'SettingsActionItem').singleWhere((
+              Expression c,
+            ) {
+              final Expression? idArg = namedArgumentOf(c, 'id');
+              return idArg is SimpleStringLiteral && idArg.value == id;
+            });
+        final Expression? visibleArg = namedArgumentOf(itemExpr, 'visible');
         expect(
-          item,
-          contains(
-            'visible:(_)=>StoreRestrictedCapability.externalDonation.isAvailable,',
-          ),
+          visibleArg != null ? compactCode(sysSchema.code(visibleArg)) : '',
+          '(_)=>StoreRestrictedCapability.externalDonation.isAvailable',
           reason: '$id 在 iOS 上会触发 App Store 3.1.1 拒审（外部打赏）。',
         );
       }

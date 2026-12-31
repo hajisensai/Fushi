@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 源码扫描守卫（BUG-912 #2 / #3 / BUG-914）。
 ///
@@ -35,19 +38,33 @@ void main() {
           '（一次瞬时读盘异常会把内联资产永久降级到 file://，无复位路径）',
     );
     // 门控只判 _inlineCss 非空即可防重复读盘；断言不含永久失败闩条件。
-    final Match? gate = RegExp(
-      r'if\s*\(\s*_inlineCss\s*!=\s*null([^)]*)\)\s*return;',
-    ).firstMatch(src);
+    final DartSource webview = DartSource.file(popupWebviewPath);
+    final List<IfStatement> gates =
+        nodesOf<IfStatement>(
+          webview.body('_ensureInlinePopupAssetsLoaded'),
+        ).where((IfStatement stmt) {
+          final Statement thenStmt = stmt.thenStatement;
+          final bool returns =
+              thenStmt is ReturnStatement ||
+              (thenStmt is Block &&
+                  thenStmt.statements.length == 1 &&
+                  thenStmt.statements.single is ReturnStatement);
+          return returns &&
+              stmt.expression.toSource().startsWith('_inlineCss != null');
+        }).toList();
     expect(
-      gate,
-      isNotNull,
+      gates,
+      isNotEmpty,
       reason: '应保留 `if (_inlineCss != null) return;` 防重复读盘守卫',
     );
-    expect(
-      gate!.group(1)!.contains('Failed') || gate.group(1)!.contains('||'),
-      isFalse,
-      reason: '内联资产门控不应再叠加永久失败闩条件（BUG-912 #2）',
-    );
+    for (final IfStatement gate in gates) {
+      final String cond = gate.expression.toSource();
+      expect(
+        cond.contains('Failed') || cond.contains('||'),
+        isFalse,
+        reason: '内联资产门控不应再叠加永久失败闩条件（BUG-912 #2）：$cond',
+      );
+    }
   });
 
   test('BUG-914：弹窗注入热路径不再有 [dict-perf] 计时探针', () {
@@ -65,23 +82,12 @@ void main() {
   });
 
   test('BUG-912 #3：AudiobookRepeatIconButton 长按手势挂 onLongPressCancel', () {
-    final String src = read(repeatButtonPath);
-    final int classIdx = src.indexOf('class _AudiobookRepeatIconButtonState');
-    expect(
-      classIdx,
-      greaterThanOrEqualTo(0),
-      reason: '$repeatButtonPath 应存在 _AudiobookRepeatIconButtonState',
-    );
-    final int buildIdx = src.indexOf('GestureDetector', classIdx);
-    expect(
-      buildIdx,
-      greaterThanOrEqualTo(0),
-      reason: '_AudiobookRepeatIconButtonState.build 应有 GestureDetector',
-    );
-    // 截取该 GestureDetector 到其 child 之间的构造参数块。
-    final String body = src.substring(
-      buildIdx,
-      classIdx + 1600 < src.length ? classIdx + 1600 : src.length,
+    final DartSource stepper = DartSource.file(repeatButtonPath);
+    final String body = stepper.code(
+      callsNamed(
+        stepper.body('build', owner: '_AudiobookRepeatIconButtonState'),
+        'GestureDetector',
+      ).single,
     );
     expect(
       body.contains('onLongPressCancel'),

@@ -311,9 +311,9 @@ void main() {
             'entries payload, not a separate code path.',
       );
 
-      final int pushStart = source.indexOf('void _pushResults(');
-      expect(pushStart, greaterThanOrEqualTo(0));
-      final String pushBody = source.substring(pushStart);
+      final DartSource page = DartSource(source);
+      final push = page.body('_pushResults');
+      final String pushBody = page.code(push);
 
       // BUG-712 ③ / BUG-717 ③：in-app 推送把负载分成「每次必发」与「变了才发」两
       // 类。这里钉的是**契约语义**而不是某一版的模板文本——BUG-717 ③ 已把三元条件
@@ -375,23 +375,27 @@ void main() {
 
       // (b) 注入顺序：只看真正下发的那段模板，避免被声明顺序蒙混。
       // 版式无关：`dart format` 会把 `(source:` 拆到下一行。
-      final int evalAt =
-          RegExp(
-            r'_controller!\s*\.evaluateJavascript\(\s*source:',
-          ).firstMatch(pushBody)?.start ??
-          -1;
-      expect(evalAt, greaterThanOrEqualTo(0));
-      final String evalTemplate = pushBody.substring(evalAt);
+      final evaluation = callsNamed(
+        push,
+        'evaluateJavascript',
+      ).singleWhere((call) => page.code(call).contains(r'${settings.js}'));
+      expect(
+        page.code(evaluation),
+        startsWith('_controller!.evaluateJavascript('),
+      );
+      final String evalTemplate = page.code(
+        namedArgumentOf(evaluation, 'source')!,
+      );
       final int settingsAt = evalTemplate.indexOf(r'${settings.js}');
       final int staticAt = takeBody.indexOf(r'$staticSettingsJs');
       final int extrasAt = takeBody.indexOf(r'$inAppExtrasJs');
       final int entriesJsAt = evalTemplate.indexOf(r'$entriesJs');
       // P1-B：渲染收尾（含 $beforeRenderJs）收进 afterEntriesJs——字面量投递时紧跟
       // 词条段同步执行，拦截取回时由取回回调执行。顺序语义不变：收尾在词条之后。
-      final int afterDefAt = pushBody.indexOf('final String afterEntriesJs =');
-      expect(afterDefAt, greaterThanOrEqualTo(0));
+      final afterEntries = variableInitializerIn(push, 'afterEntriesJs');
+      expect(afterEntries.end, lessThan(evaluation.offset));
       expect(
-        pushBody.substring(afterDefAt, evalAt),
+        page.code(afterEntries),
         contains(r'$beforeRenderJs'),
         reason:
             'beforeRenderJs（renderPopup / updatePopupIncremental）属于'
@@ -930,13 +934,11 @@ void main() {
             '判成滑动关闭（症状①）。',
       );
       // 与 LongPress / VerticalDrag 并列在同一个 gestureRecognizers 集合里。
-      final int setStart = source.indexOf(
-        'gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{',
+      final DartSource page = DartSource(source);
+      final String setBody = page.code(
+        page.namedArgument('gestureRecognizers'),
       );
-      expect(setStart, greaterThanOrEqualTo(0));
-      final int setEnd = source.indexOf('},', setStart);
-      expect(setEnd, greaterThan(setStart));
-      final String setBody = source.substring(setStart, setEnd);
+      expect(setBody, startsWith('<Factory<OneSequenceGestureRecognizer>>{'));
       expect(setBody.contains('LongPressGestureRecognizer'), isTrue);
       expect(setBody.contains('VerticalDragGestureRecognizer'), isTrue);
       expect(

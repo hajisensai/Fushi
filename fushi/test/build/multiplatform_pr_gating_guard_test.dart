@@ -1405,10 +1405,19 @@ Map<String, List<String>> _namesInputsByKey(
 
 /// `names.sh` 里 `  <platform>)` 到下一个 `;;` 之间的文本。
 String? _caseBranch(String script, String platform) {
-  final int start = script.indexOf('\n  $platform)\n');
+  final List<String> lines = script.split('\n');
+  final int start = lines.indexOf('  $platform)');
   if (start == -1) return null;
-  final int end = script.indexOf(';;', start);
-  return end == -1 ? null : script.substring(start, end);
+  final List<String> out = <String>[''];
+  for (int i = start; i < lines.length; i++) {
+    final String line = lines[i];
+    if (line.contains(';;')) {
+      out.add(line.split(';;').first);
+      return out.join('\n');
+    }
+    out.add(line);
+  }
+  return null;
 }
 
 /// job 正文（去掉注释行、反斜杠归一）里引用到的仓库路径，取到能决定路由的前两段：

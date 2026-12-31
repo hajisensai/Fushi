@@ -5,6 +5,8 @@ library;
 
 /// 操作层的 id 字段（键：`<文件>#<类名>.<字段名>`）：id 从哪来。
 const Map<String, String> processLocalIdGuardIdSources = <String, String>{
+  'lib/src/ops/ctl_tts_studio_routes.dart#TtsStudioOpsDeps.activePresetId':
+      'persisted voice preset id (callback into the preset store)',
   'lib/src/ops/tts_cast_submission.dart#TtsCastSentences.byId':
       '<section>:<offset> of the sentence in the book text',
   // AI 下载会话的 id：引擎会话表 HostAssistantSessions 发的随机 id。
@@ -1331,6 +1333,131 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 「要登录 / 要验证」的来源：键是来源身份（扩展包 + 来源 id）。
   'lib/src/media/online/host/online_source_attention.dart#OnlineSourceAttentionBoard._entries':
       'persistent online source key (extension package + source id)',
+  // 值类型是带具名字段的 record、或类型折行写的表：旧的逐行正则看不见，改按语法树后补登。
+  '../packages/fushi_core/lib/src/database/collection_content_language.dart#WorkContentLanguages._byEntry':
+      'persisted collection member key of a library entry',
+  '../packages/fushi_core/lib/src/database/database_state_tables.part.dart#_kVideoPlaybackSyncFields':
+      'static wire field name of a playback setting',
+  '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart#FushiLookupFfiCache._entries':
+      'lookup query text and options of a result cache',
+  '../packages/fushi_engine/lib/media/collections/remote_series_overlay.dart#VirtualCollectionRegistry._materializedSeries':
+      'normalized series name taken over by a real collection',
+  '../packages/fushi_engine/lib/media/links/wikidata_anime_bridge.dart#WikidataAnimeBridge._cache':
+      'external anime id on Wikidata',
+  '../packages/fushi_engine/lib/media/torrent/torrent_observation_hub.dart#TorrentObservationHub._wrappers':
+      'torrent backend binding key from the download config',
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_repository.dart#MediaServerLibraryCoverage._byLibraryKey':
+      'media type plus persisted library key',
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart#MediaTrackingService._lastQueued':
+      'persisted media key of the last queued progress',
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart#MediaTrackingService._autoMappingRetry':
+      'persisted media key waiting for an automatic mapping retry',
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart#MediaTrackingService._bookLinkInFlight':
+      'persisted book key, in-flight dedup',
+  '../packages/fushi_engine/lib/media/video/bluray/bluray_disc_extras.dart#_planCache':
+      'disc root path of a playlist-plan cache',
+  '../packages/fushi_engine/lib/media/video/metadata/mal_video_metadata_provider.dart#MalVideoMetadataRequestGate._cache':
+      'request URL of a response cache',
+  '../packages/fushi_engine/lib/media/video/subtitle/video_subtitle_language_resolver.dart#VideoSubtitleLanguageEvidence._seriesLanguages':
+      'persisted book uid',
+  '../packages/fushi_engine/lib/media/video/subtitle/video_subtitle_language_resolver.dart#VideoSubtitleLanguageEvidence._collectionOriginalLanguages':
+      'persisted book uid',
+  '../packages/fushi_engine/lib/models/local_audio_content_id.dart#_cache':
+      'database file path of a content-id cache',
+  '../packages/fushi_engine/lib/srs/srs_remote_store.dart#SrsRemoteStoreService._treeTags':
+      'persisted profile uid',
+  '../packages/fushi_engine/lib/sync/assistant/agent_assistant_host.dart#AgentAssistantHost._hosted':
+      'agent session id: start time plus secure random suffix, unique across restarts',
+  '../packages/fushi_engine/lib/sync/host_update/host_update_protocol.dart#HostUpdateNonceStore._issued':
+      'secure random one-shot nonce',
+  '../packages/fushi_engine/lib/tts/providers/openai_compatible_tts_provider.dart#OpenAiCompatibleTtsProvider._instructionsSupportCache':
+      'endpoint and model of a capability cache',
+  'lib/src/diagnostics/interaction_trail.dart#InteractionTrail._downs':
+      'framework pointer number of a pressed pointer',
+  'lib/src/media/downloads/video_download_pipeline_runtime.dart#VideoDownloadBackendCache._byKind':
+      'static backend kind name',
+  'lib/src/media/kavita/kavita_api_registry.dart#KavitaApiRegistry._entries':
+      'persisted server config id',
+  'lib/src/media/kavita/kavita_reachability.dart#KavitaReachability._unreachable':
+      'persisted server config id',
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession._dimensions':
+      'page index in the chapter',
+  'lib/src/media/metadata/book_art_store.dart#BookArtStore._bannerDigests':
+      'banner file path of a digest cache',
+  'lib/src/media/music/lyrics/music_lyrics_service.dart#MusicLyricsService._pendingAutoSync':
+      'persisted track uid',
+  'lib/src/media/music/music_disc_art_store.dart#MusicDiscArtStore._faces':
+      'image file path of a classification cache',
+  'lib/src/media/music/music_disc_art_store.dart#MusicDiscArtStore._geometry':
+      'image file path of a geometry cache',
+  'lib/src/media/music/server/music_server_offline_queue.dart#MusicServerOfflineQueue._unconfirmed':
+      'persisted track uid',
+  'lib/src/media/novel/online/lnreader_runtime.dart#LnReaderPluginLedger._sources':
+      'plugin id from the plugin manifest',
+  'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._gates':
+      'plugin id from the plugin manifest',
+  'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._bundled':
+      'reserved site id declared by a bundled plugin',
+  'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._included':
+      'plugin id from the plugin manifest',
+  'lib/src/media/video/remote_series_catalog.dart#RemoteSeriesCatalog._bySource':
+      'persisted source id',
+  'lib/src/media/video/video_specs_service.dart#VideoSpecsService._wakes':
+      'volume root of an offline storage',
+  'lib/src/media/video/video_specs_service.dart#VideoSpecsDemand._deferred':
+      'video file path',
+  'lib/src/media/video/web_mine_return_state.dart#WebMineRestoreTracker._sent':
+      'static command name (text / audio / play)',
+  'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._pendingResourceMatches':
+      'hook line id within one game session, in-flight match only',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._pendingMutations':
+      'normalized dump file path',
+  'lib/src/mining/pending_mine_overwrites.dart#PendingMineOverwrites._queued':
+      'mined-entry key given by the caller',
+  'lib/src/mining/tyrano_dom/tyrano_dom_voice.dart#TyranoDomVoiceReader._archives':
+      'asar archive path',
+  'lib/src/pages/implementations/dictionary_dialog_page.dart#_DictionaryDialogPageState._pendingEnabled':
+      'dictionary kind plus dictionary name',
+  'lib/src/pages/implementations/home_dashboard_page.dart#_HomeDashboardPageState._resumeTargetByCollection':
+      'persisted collection id',
+  'lib/src/pages/implementations/home_dashboard_page.dart#_HomeDashboardPageState._languageImmersionMemos':
+      'language code of a memo',
+  'lib/src/pages/implementations/reading_statistics_page.dart#_ReadingStatisticsPageState._bookCounters':
+      'book title',
+  'lib/src/pages/implementations/srs/srs_card_face.dart#_extractMemo':
+      'card HTML text of a memo',
+  'lib/src/pages/implementations/srs/srs_card_face.dart#_preparedBodyMemo':
+      'card HTML text of a memo',
+  'lib/src/pages/implementations/web_browser/pages/web_browser_site_settings_page.dart#_WebBrowserSiteSettingsPageState._sites':
+      'site origin',
+  'lib/src/reader/dictionary_font_css.dart#DictionaryFontCss._dataUrlCache':
+      'font file path',
+  'lib/src/reader/reader_settings.dart#ReaderCustomFontCss._faceWeightCache':
+      'font file path',
+  'lib/src/srs/srs_fushi_card_items.dart#_memo': 'card content key of a memo',
+  'lib/src/srs/srs_html_card.dart#_cardMemo': 'card content key of a memo',
+  'lib/src/srs/srs_remote_store_client.dart#SrsRemoteStore._types':
+      'persisted note type id',
+  'lib/src/srs/srs_sync_scheduler.dart#SrsSyncScheduler._linkDecided':
+      'sync location plus persisted profile uid',
+  'lib/src/sync/interconnect_download_manager.dart#InterconnectDownloadManager._lastProgressNotify':
+      'download task id derived from the persisted resource key',
+  'lib/src/sync/interconnect_peer_addresses.dart#_raceCache':
+      'persisted peer device id',
+  'lib/src/sync/interconnect_playback_position_sync.dart#LivePositionReporter._pending':
+      'persisted media key',
+  'lib/src/sync/sync_asset_range_reader.dart#PresignedLinkCache._entries':
+      'remote asset id',
+  'lib/src/updates/update_feed_service.dart#UpdateFeedService._shown':
+      'system notification id derived from the feed group',
+  'lib/src/utils/components/glass/fushi_glass_bars.dart#FushiShellActionsSlot._claims':
+      'owner object identity',
+  'lib/src/utils/misc/dashboard_server_continue_feed.dart#ServerContinueFeed._browsers':
+      'server config key',
+  'lib/src/web_browser/data/web_browser_site_settings.dart#WebBrowserSiteSettings._cache':
+      'site origin',
+  'lib/src/web_browser/features/extension_host/web_browser_video_remote.dart#_WebVideoRemoteSession.searchHandles':
+      'option id derived from the subtitle handle, cleared on the next search',
 };
 
 /// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则
@@ -1414,10 +1541,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos(interpolated)':
       'byte offset of a parser, printed in an error message',
-  // 管理页内嵌 JS 的选路径对话框：连点目录时只认最后一次 fs/browse 请求的回包，
-  // 号只在浏览器页面里比较，不发给服务端。
-  '../packages/fushi_server/lib/src/admin/web_ui.dart#pickPath:seq(value)':
-      'stale-reply guard inside the admin page JS, never sent to the server',
   // 只经传递 import 可达的（同上）。
   '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_session.dart#McpClientSession._message:_nextId(id)':
       'JSON-RPC request id within one MCP client connection, pairs replies in process',
@@ -1501,7 +1624,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'CDP message id within one DevTools connection',
   'lib/src/pages/implementations/crop_image_dialog_page.dart#_newCropFile:_cropSerial(interpolated)':
       'temporary crop output file name is <microseconds>_<seq> inside the per-process scratch directory',
-  'lib/src/pages/implementations/dictionary_popup_webview.dart#(anonymous):_renderToken(interpolated)':
+  'lib/src/pages/implementations/dictionary_popup_webview.dart#DictionaryPopupWebViewState._callbackFor:_renderToken(interpolated)':
       'stale-render token, printed in a debug log line',
   'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex(id)':
       'index into the fetched library list; the id sent is the server library id',
@@ -1557,8 +1680,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary file name suffix',
   'lib/src/sync/video_remote_host.dart#VideoRemoteHost._refresh:_serial(interpolated)':
       'remote session id is <microseconds>_<seq>: time-based',
-  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion(id)':
-      'subtitle list version within one remote session (session id is time-based)',
   'lib/src/utils/misc/windows_speech_worker.dart#WindowsSpeechWorker.request:_nextId(id)':
       'request id pairing replies from the speech worker process of this run',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature.request:_requestSeq(interpolated)':

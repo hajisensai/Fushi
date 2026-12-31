@@ -54,11 +54,17 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, InterpolationString, SimpleStringLiteral;
+import 'package:analyzer/dart/ast/token.dart' show Token;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
+import '../helpers/source_guard.dart';
 
 /// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根。
 Directory _repoRoot() {
@@ -89,19 +95,33 @@ const List<String> _libRoots = <String>[
   '../packages/fushi_torrent/lib',
 ];
 
-/// 手写复合键字面量：以**字面种类串紧跟 `|`** 开头的字符串。
+/// 手写复合键字面量前缀：以**字面种类串紧跟 `|`** 开头的字符串。
 /// DB 行值拼出来的 `'${row.mediaType}|${row.entryKey}'` 不以字面种类开头，
 /// 不会误伤（那正是「原样透传未知种类」该走的形态）。
-final RegExp _handwrittenCompositeKey = RegExp(
-  r'''['"](epub|srt|video|game)\|''',
-);
+const List<String> _compositeKeyPrefixes = <String>[
+  'epub|',
+  'srt|',
+  'video|',
+  'game|',
+];
 
-/// `MediaKind.<member>.name`（直接对枚举成员取 `.name`）。
-final RegExp _enumMemberDotName = RegExp(r'\bMediaKind\.[a-zA-Z_]\w*\.name\b');
-
-/// 一个文件里被声明为 `MediaKind` / `MediaKind?` 的标识符（局部变量、字段、
-/// 形参、for-in 变量都是同一形态）。
-final RegExp _mediaKindDecl = RegExp(r'\bMediaKind\??\s+([a-zA-Z_]\w*)\b');
+/// 在 [masked] 的 `[start, end)`（单个 AST 字符串节点区间）内找出所有
+/// `['"](epub|srt|video|game)|` 的偏移。
+List<int> _compositeKeyOffsetsInSpan(String masked, int start, int end) {
+  final int limit = end <= masked.length ? end : masked.length;
+  final List<int> hits = <int>[];
+  for (int i = start; i < limit; i++) {
+    final int u = masked.codeUnitAt(i);
+    if (u != 0x27 && u != 0x22) continue;
+    for (final String prefix in _compositeKeyPrefixes) {
+      if (i + 1 + prefix.length <= limit && masked.startsWith(prefix, i + 1)) {
+        hits.add(i);
+        break;
+      }
+    }
+  }
+  return hits;
+}
 
 // ---------------------------------------------------------------------------
 // 冻结迁移字面量的登记机制
@@ -148,7 +168,7 @@ final RegExp _migrationStepGate = RegExp(r'\bdue\(\s*\d+\s*\)');
 /// `onUpgrade` 之外的迁移回调。从违规行往上找阶梯步时先撞见它，说明这行压根
 /// 不在升级阶梯里（`onCreate` 建的是当前版本的库，没有「历史串」一说）。
 final RegExp _nonUpgradeSection = RegExp(
-  r'\b(onCreate|onCreateAll|beforeOpen|onDowngrade)\s*:',
+  r'\b(?:onCreate|onCreateAll|beforeOpen|onDowngrade)\s*:',
 );
 
 /// 一次扫描的结果：未登记的违规 + 已登记且四把锁全过的豁免。
@@ -270,7 +290,17 @@ bool _frozenMigrationExemptionAt(
 /// 注释换成**等长空白**（共享原语），文档里举例说明该格式的那些行不算违规。
 /// 掩码不改行数，三个列表下标一一对应，`i + 1` 仍是原文真实行号；报错文案里
 /// 要给人看的是**原文**行（掩码行的注释段已变空白）。
-CompositeKeyScan scanCompositeKeyLiterals(String rel, String source) {
+CompositeKeyScan scanCompositeKeyLiterals(
+  String rel,
+  String source, {
+  CompilationUnit? unit,
+}) {
+  if (!mentionsAny(source, _compositeKeyPrefixes)) {
+    return const CompositeKeyScan(
+      violations: <String>[],
+      exemptions: <String>[],
+    );
+  }
   final List<String> raw = source.split('\n');
   final String masked = maskCommentsAndScriptLines(source);
   // 结构侧额外把字符串内容也掩掉：三引号 SQL 的串内容由此全变空白，
@@ -279,12 +309,20 @@ CompositeKeyScan scanCompositeKeyLiterals(String rel, String source) {
   final List<String> code = masked.split('\n');
   final List<String> structuralLines = structural.split('\n');
   final List<int> lineStart = _lineStarts(source);
+  final CompilationUnit parsed =
+      unit ?? parseString(content: source, throwIfDiagnostics: false).unit;
+  final List<int> offsets = <int>[
+    for (final SimpleStringLiteral lit in nodesOf<SimpleStringLiteral>(parsed))
+      ..._compositeKeyOffsetsInSpan(masked, lit.offset, lit.end),
+    for (final InterpolationString part in nodesOf<InterpolationString>(parsed))
+      ..._compositeKeyOffsetsInSpan(masked, part.offset, part.end),
+  ]..sort();
   final List<String> violations = <String>[];
   final List<String> exemptions = <String>[];
-  for (final RegExpMatch m in _handwrittenCompositeKey.allMatches(masked)) {
-    final int line = _lineOf(lineStart, m.start);
+  for (final int offset in offsets) {
+    final int line = _lineOf(lineStart, offset);
     final String at = '$rel:${line + 1}: ${raw[line].trim()}';
-    final int anchor = _anchorLine(structural, lineStart, m.start);
+    final int anchor = _anchorLine(structural, lineStart, offset);
     if (_frozenMigrationExemptionAt(rel, raw, code, structuralLines, anchor)) {
       exemptions.add(at);
     } else {
@@ -361,6 +399,7 @@ void main() {
       final CompositeKeyScan scan = scanCompositeKeyLiterals(
         _relative(f),
         f.text,
+        unit: mentionsAny(f.text, _compositeKeyPrefixes) ? f.unit : null,
       );
       violations.addAll(scan.violations);
       exemptions.addAll(scan.exemptions);
@@ -539,24 +578,32 @@ final String key = '${row.mediaType}|${row.entryKey}';
     final List<String> violations = <String>[];
     for (final SourceFile f in _dartFiles()) {
       final String rel = _relative(f);
-      // 这一条此前压根没剥注释：`media_kind.dart` 文件头一旦把「`MediaKind.epub.name`
-      // 当前恰好等于 dbValue」这句反例写成代码形态，守卫就会对着自己的文档报违规。
-      // 统一走等长掩码，把注释这个洞一次堵死。
-      final String content = maskCommentsAndScriptLines(f.text);
-      if (!content.contains('MediaKind')) continue;
+      if (!f.masked.contains('MediaKind')) continue;
+      final Token begin = f.unit.beginToken;
 
-      for (final RegExpMatch m in _enumMemberDotName.allMatches(content)) {
-        violations.add('$rel: ${m.group(0)}');
+      // 声明为 MediaKind / MediaKind? 的标识符（局部变量、字段、形参、for-in / 模式变量、
+      // 记录类型的字段都是「类型 + 名字」两个相邻 token）。
+      final Set<String> names = <String>{};
+      for (Token t = begin; !t.isEof; t = t.next!) {
+        if (t.lexeme != 'MediaKind') continue;
+        Token next = t.next!;
+        if (next.lexeme == '?') next = next.next!;
+        if (next.isKeywordOrIdentifier) names.add(next.lexeme);
       }
 
-      // 声明为 MediaKind 的标识符，其后不得出现 `<ident>.name`。
-      final Set<String> names = <String>{
-        for (final RegExpMatch m in _mediaKindDecl.allMatches(content))
-          m.group(1)!,
-      };
-      for (final String ident in names) {
-        if (RegExp(r'\b' + ident + r'\.name\b').hasMatch(content)) {
-          violations.add('$rel: $ident.name（$ident 声明为 MediaKind）');
+      // `MediaKind.x.name`，以及上面那些标识符的 `.name`——不管前面还挂着什么接收者
+      // （`kind.name`、`this.kind.name`、`row.kind?.name`）。
+      final Set<String> reported = <String>{};
+      for (Token t = begin; !t.isEof; t = t.next!) {
+        if (!t.isKeywordOrIdentifier) continue;
+        final Token dot = t.next!;
+        if (dot.lexeme != '.' && dot.lexeme != '?.') continue;
+        if (dot.next!.lexeme != 'name') continue;
+        final Token? before = t.previous;
+        if (before?.lexeme == '.' && before?.previous?.lexeme == 'MediaKind') {
+          violations.add('$rel: MediaKind.${t.lexeme}.name');
+        } else if (names.contains(t.lexeme) && reported.add(t.lexeme)) {
+          violations.add('$rel: ${t.lexeme}.name（${t.lexeme} 声明为 MediaKind）');
         }
       }
     }

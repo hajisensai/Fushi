@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Statement;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-4824：点词查词的选区状态（选区 / 句子范围、音频坐标选区、所属章号）原先写在
@@ -214,16 +216,19 @@ void main() {
   });
 
   group('点词查词（_handleTextSelected 正文分支）', () {
-    final String handler = maskComments(
-      methodBody(lookup, 'Future<void> _handleTextSelected('),
+    final DartSource dart = DartSource(lookup);
+    final scope = dart.body('_handleTextSelected');
+    final lyrics = nodesOf<IfStatement>(
+      scope,
+    ).singleWhere((s) => s.expression.toSource() == '_lyrics.mode');
+    final String lyricsBlock = dart.code(lyrics);
+    final statements = nodesOf<Statement>(scope).where(
+      (s) => s.offset >= lyrics.end && (s.parent?.offset ?? 0) < lyrics.end,
     );
-    // 歌词分支以 `return;` 收尾，正文分支是其后的全部。
-    final int lyricsStart = handler.indexOf('if (_lyrics.mode) {');
-    final String lyricsBlock = balancedBlockFrom(handler, lyricsStart);
-    final String body = handler.substring(lyricsStart + lyricsBlock.length);
+    final String body = statements.map(dart.code).join('\n');
 
     test('切得到正文分支', () {
-      expect(lyricsStart, isNonNegative);
+      expect(lyrics.offset, isNonNegative);
       expect(lyricsBlock.trimRight(), endsWith('}'));
       expect(body, contains('await _runLookupAndHighlight('));
     });
@@ -236,7 +241,7 @@ void main() {
       expect(apply, isNonNegative);
       expect(run, greaterThan(apply));
       expect(
-        body.substring(0, apply).contains('await '),
+        body.indexOf('await ') < apply,
         isFalse,
         reason: '写点之前正文分支不得有 await',
       );
@@ -251,9 +256,14 @@ void main() {
     });
 
     test('await 之后没有选区状态的尾段', () {
-      final String tail = body.substring(
-        body.indexOf('await _runLookupAndHighlight('),
-      );
+      final call = callsNamed(
+        scope,
+        '_runLookupAndHighlight',
+      ).singleWhere((c) => c.offset >= lyrics.end);
+      final String tail = statements
+          .where((s) => s.end > call.offset)
+          .map(dart.code)
+          .join('\n');
       expect(
         writesSnapshot(tail),
         isFalse,

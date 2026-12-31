@@ -16,15 +16,6 @@ void main() {
     return file.readAsStringSync();
   }
 
-  /// 取 `func <name>()` 的函数体（到同缩进的下一个 `\n  }\n` 为止）。
-  String functionBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, isNonNegative, reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    expect(end, greaterThan(start), reason: '$signature 没有闭合');
-    return src.substring(start, end);
-  }
-
   test('主窗口启动时不可见，入屏只靠 hideForStartupPresentation', () {
     final String xib = read('macos/Runner/Base.lproj/MainMenu.xib');
     final RegExpMatch? window = RegExp(
@@ -38,14 +29,14 @@ void main() {
       read('macos/Runner/AppDelegate.swift'),
     );
     expect(
-      functionBody(appDelegate, 'func applicationDidFinishLaunching('),
+      methodBody(appDelegate, 'func applicationDidFinishLaunching('),
       contains('hideForStartupPresentation()'),
       reason: '启动时必须调用 hideForStartupPresentation 把主窗口放进屏幕',
     );
   });
 
   test('隐藏测试模式下 hideForStartupPresentation 仍然 orderFront 窗口', () {
-    final String body = functionBody(
+    final String body = methodBody(
       maskComments(read('macos/Runner/MainFlutterWindow.swift')),
       'func hideForStartupPresentation()',
     );
@@ -58,10 +49,7 @@ void main() {
       reason: '隐藏模式整段跳过 = 窗口永不入屏、引擎不启动（BUG-3751）',
     );
 
-    final int hiddenBranch = body.indexOf('if hiddenTestMode {');
-    expect(hiddenBranch, isNonNegative, reason: '隐藏模式需要自己的分支');
-    final int branchEnd = body.indexOf('}', hiddenBranch);
-    final String branch = body.substring(hiddenBranch, branchEnd);
+    final String branch = methodBody(body, 'if hiddenTestMode');
     final int order = branch.indexOf('orderFront(nil)');
     final int ret = branch.indexOf('return');
     expect(
@@ -94,21 +82,21 @@ void main() {
       'override func setFrameOrigin(_ point: NSPoint)',
     ]) {
       expect(
-        functionBody(src, signature),
+        methodBody(src, signature),
         contains('MainFlutterWindow.hiddenTestOrigin'),
         reason: '$signature 在隐藏模式下必须把 origin 钉回屏外',
       );
     }
     // AppKit 还会在 setFrame 之外把窗口约束到「标题栏至少一截在屏内」——实测只剩
     // 左下角 261x110 一条露在屏上。隐藏模式必须跳过这层约束。
-    final String constrain = functionBody(
+    final String constrain = methodBody(
       src,
       'override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?)',
     );
     expect(constrain, contains('guard hiddenTestMode else'));
     expect(
       constrain,
-      matches(RegExp(r'return frameRect\s*$')),
+      matches(RegExp(r'return frameRect\s*\}\s*$')),
       reason: '隐藏模式下原样返回，不做屏幕约束',
     );
     expect(
@@ -116,11 +104,9 @@ void main() {
       contains('NSPoint(x: -32000, y: -32000)'),
       reason: '与 Windows runner 的 kOffscreenOrigin 同一停靠位',
     );
-    final String awake = functionBody(src, 'override func awakeFromNib()');
-    final int hidden = awake.indexOf('if hiddenTestMode {');
-    expect(hidden, isNonNegative);
+    final String awake = methodBody(src, 'override func awakeFromNib()');
     expect(
-      awake.substring(hidden, awake.indexOf('}', hidden)),
+      methodBody(awake, 'if hiddenTestMode'),
       contains('isRestorable = false'),
       reason: '测试进程不得恢复 / 持久化上一次的窗口状态（恢复同样会挪窗）',
     );

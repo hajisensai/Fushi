@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/pubspec_lock.dart';
 
 /// Source guard for the Linux / iOS / macOS bridge lock (BUG-3762, contract in
@@ -33,16 +34,8 @@ String _functionBody(String source, String signature) {
   final int start = source.indexOf(signature);
   expect(start, isNonNegative, reason: 'missing function: $signature');
   final int open = source.indexOf('{', start);
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '{') depth++;
-    if (c == '}') {
-      depth--;
-      if (depth == 0) return source.substring(open, i + 1);
-    }
-  }
-  fail('unbalanced braces in $signature');
+  expect(open, isNonNegative, reason: signature);
+  return balancedBlockFrom(source.substring(open), 0, what: signature);
 }
 
 const String _lockedValue = "'fushi-bridge-locked-v1'";
@@ -141,7 +134,7 @@ void main() {
         reason: 'the gate must run before internal and Dart handlers',
       );
 
-      final String lockBlock = handler.substring(lock, gate);
+      final String lockBlock = balancedBlockFrom(handler, lock);
       expect(
         lockBlock,
         contains('if (!bridge_lock_token_.empty() || !isMainFrame) {'),
@@ -154,7 +147,7 @@ void main() {
       expect(lockBlock, contains('GenerateBridgeLockToken(&newToken)'));
       expect(lockBlock, contains('webkit_script_message_reply_ref(reply)'));
 
-      final String gateBlock = handler.substring(gate, firstInternal);
+      final String gateBlock = balancedBlockFrom(handler, gate);
       expect(
         gateBlock,
         contains(
@@ -264,7 +257,7 @@ void main() {
           isTrue,
           reason: 'lock handling, then the gate, then all dispatch',
         );
-        final String gateBlock = didReceive.substring(gate, firstDispatch);
+        final String gateBlock = balancedBlockFrom(didReceive, gate);
         expect(gateBlock, contains('if !message.frameInfo.isMainFrame {'));
         expect(
           gateBlock,

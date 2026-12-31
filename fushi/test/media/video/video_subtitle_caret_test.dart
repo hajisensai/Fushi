@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// videoEnterCaret：视频页键盘字级选词查词（也是手柄查词模式驱动的可见光标；手柄
@@ -24,14 +25,6 @@ import '../../pages/video_fushi_page_source_corpus.dart';
 ///     视频动作、未激活零变化）；
 ///  ④ 默认键位——videoEnterCaret 桌面默认 Enter，没有手柄通道与手柄默认；
 ///  ⑤ [SubtitleCaretPauseTracker]「暂停→再播放」迁移（外部恢复播放自动退光标）。
-/// 截取 [source] 中 [start] 标记到 [end] 标记之间的源码片段（含 [start]、不含 [end]）。
-String _sliceSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
-}
 
 AudioCue _cue(String text, int startMs, int endMs) => AudioCue()
   ..bookKey = 'b'
@@ -384,13 +377,10 @@ void main() {
   /// 不做全文件模糊 contains）。
   group('⑥ 光标会话收尾 / 扳机放行 源码接线守卫', () {
     final String src = readVideoFushiSource();
+    final DartSource video = DartSource.files(videoFushiPageFiles());
 
     test('进入选词光标：先开会话暂停、等一帧新登记表，再取锚点（BUG-6480）', () {
-      final String open = _sliceSource(
-        src,
-        'Future<bool> _openSubtitleCaretSession(',
-        '/// 把光标放到当前登记表的锚点字符',
-      );
+      final String open = video.bodyCode('_openSubtitleCaretSession');
       final int hold = open.indexOf(
         '_playbackHolds.acquire(PlaybackHoldReason.caret, pause: true)',
       );
@@ -406,8 +396,8 @@ void main() {
       expect(frame, greaterThan(surface));
       expect(anchor, greaterThan(frame), reason: '播放中主字幕遮着时先取锚点，光标会钉在副字幕上');
       expect(
-        open.substring(anchor),
-        contains('_finishSubtitleCaretSession(resume: true)'),
+        open.indexOf('_finishSubtitleCaretSession(resume: true)', anchor),
+        isNonNegative,
         reason: '没有可选字符要放手暂停，不能把视频卡在停住的状态',
       );
       expect(
@@ -418,22 +408,14 @@ void main() {
     });
 
     test('_exitSubtitleCaret 与「surface 被悄悄清空」共用同一个收尾出口', () {
-      final String exit = _sliceSource(
-        src,
-        'void _exitSubtitleCaret({required bool resume}) {',
-        '/// 光标会话收尾的**唯一出口**',
-      );
+      final String exit = video.bodyCode('_exitSubtitleCaret');
       expect(
         exit,
         contains('_finishSubtitleCaretSession(resume: resume)'),
         reason: '退出必须走唯一收尾出口，不得各写一份',
       );
 
-      final String finish = _sliceSource(
-        src,
-        'void _finishSubtitleCaretSession({required bool resume}) {',
-        '/// 光标会话期间监听播放器',
-      );
+      final String finish = video.bodyCode('_finishSubtitleCaretSession');
       // 收尾三件事必须绑在一起，少做任何一件就是僵尸态。
       expect(
         finish,
@@ -451,10 +433,18 @@ void main() {
         reason: '不清锚点 → 字幕上留一圈光标环',
       );
 
-      final String popup = _sliceSource(
-        src,
-        'Future<void> _runPopupSurfaceCaretAction(CaretAction action) async {',
-        '_videoCaret.busy = true;',
+      final String popup = video.bodyCode('_runPopupSurfaceCaretAction');
+      expect(
+        popup.indexOf('_videoCaret.busy = true;'),
+        greaterThan(
+          popup.indexOf('if (!_videoCaretActive) _finishSubtitleCaretSession('),
+        ),
+      );
+      expect(
+        popup.indexOf('_videoCaret.busy = true;'),
+        greaterThan(
+          popup.indexOf('_videoCaret.resumePopupCaretForHardwareNav()'),
+        ),
       );
       expect(popup, contains('_videoCaret.resumePopupCaretForHardwareNav()'));
       expect(
@@ -468,11 +458,7 @@ void main() {
     });
 
     test('手柄只接管弹窗面上的光标；主面输入归手柄查词模式 / 注册表', () {
-      final String gp = _sliceSource(
-        src,
-        'bool _handleCaretGamepadButton(GamepadButton button) {',
-        '/// 键盘光标键执行',
-      );
+      final String gp = video.bodyCode('_handleCaretGamepadButton');
       expect(
         gp,
         contains('if (!_videoCaret.onPopup) return false;'),

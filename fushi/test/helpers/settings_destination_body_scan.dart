@@ -126,7 +126,7 @@ class _BodyArgVisitor extends RecursiveAstVisitor<void> {
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
     // `const SettingsDestination(…)` / `SettingsDestination.x(…)` 带关键字时。
-    if (node.constructorName.type.name.lexeme == kSettingsDestinationClass) {
+    if (constructedNameOf(node).type == kSettingsDestinationClass) {
       _countIn(node.argumentList);
     }
     super.visitInstanceCreationExpression(node);

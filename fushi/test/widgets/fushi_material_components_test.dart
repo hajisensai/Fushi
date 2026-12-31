@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 
 void main() {
@@ -25,14 +26,14 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
-    final String logPanel = source.substring(
-      source.indexOf('class FushiLogPanel'),
-      source.indexOf('class FushiEditorPanel'),
-    );
-    final String editorPanel = source.substring(
-      source.indexOf('class FushiEditorPanel'),
-    );
-
+    final DartSource panels = DartSource(source);
+    final String logPanel = [
+      panels.typeCode('FushiLogPanel'),
+      panels.typeCode('_FushiLogPanelState'),
+      panels.typeCode('_LogSelectionScrollController'),
+      panels.typeCode('_LogSelectionScrollPosition'),
+    ].join('\n');
+    final String editorPanel = panels.typeCode('FushiEditorPanel');
     expect(logPanel, contains('tokens.type.metadata.copyWith'));
     expect(editorPanel, contains('tokens.type.listSubtitle.copyWith'));
     expect(logPanel, isNot(contains('fontSize: 12')));

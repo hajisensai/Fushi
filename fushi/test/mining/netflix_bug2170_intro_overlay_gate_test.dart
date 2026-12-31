@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-2170 守卫：Netflix 批量自动制卡**切集后**必须先把片头年龄分级 overlay 播过去再开录。
 ///
@@ -91,19 +92,7 @@ void main() {
       String gateBody(String src) {
         const String anchor =
             'function fushiWaitPastNetflixIntroOverlay(v, maxMs)';
-        final int at = src.indexOf(anchor);
-        expect(
-          at,
-          greaterThan(-1),
-          reason: '$root content.js 找不到门函数（签名变了，守卫需更新）',
-        );
-        final int end = src.indexOf('\n}', at);
-        expect(
-          end,
-          greaterThan(at),
-          reason: '$root content.js 找不到门函数体结尾，守卫需更新',
-        );
-        return src.substring(at, end);
+        return methodBody(src, anchor, lexicon: SourceLexicon.js);
       }
 
       test('等待是有界的，推不动时放行而不是卡死整批', () {

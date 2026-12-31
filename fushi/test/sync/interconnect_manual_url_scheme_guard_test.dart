@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   final File interconnectSource = File(
     'lib/src/sync/sync_settings_schema/interconnect.part.dart',
@@ -41,13 +43,9 @@ void main() {
         source,
         contains('await _attemptSchemelessManualPair(schemelessCandidates);'),
       );
-      final int start = source.indexOf(
-        'Future<void> _attemptSchemelessManualPair(',
-      );
-      expect(start, isNonNegative);
-      final int end = source.indexOf('Future<void> _attemptManualPair(', start);
-      expect(end, greaterThan(start));
-      final String body = source.substring(start, end);
+      final String body = DartSource(
+        source,
+      ).bodyCode('_attemptSchemelessManualPair');
       final int probe = body.indexOf('probeFushiPairingCandidates(candidates)');
       final int store = body.indexOf('FushiClientUrl(url: saved)');
       final int pair = body.indexOf('await _runPairingV2(');

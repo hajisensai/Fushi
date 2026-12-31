@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-060：高亮坐标改由实时 DOM 权威定位。验证搜索逻辑三不变量：
 /// ① 上游 N 字漂移自愈（用 cue 原文在 DOM 就近重定位，不用死的偏移）；
@@ -28,11 +29,11 @@ List<int> _resolve(
 /// 三种 view mode 共用的重定位算法函数体（`readerEngineFile('sentence_audio_relocation')` 的 resolveSpans）。
 String _relocationBody() {
   final String src = readerEngineFile('sentence_audio_relocation');
-  final int fnStart = src.indexOf('var WINDOW = ');
-  expect(fnStart, greaterThanOrEqualTo(0));
-  final int fnEnd = src.indexOf('return {', fnStart);
-  expect(fnEnd, greaterThan(fnStart));
-  return src.substring(fnStart, fnEnd);
+  final int start = src.indexOf(
+    'window.fushiSentenceAudioRelocation = (function()',
+  );
+  expect(start, greaterThanOrEqualTo(0));
+  return balancedBlockFrom(src, start, lexicon: SourceLexicon.js);
 }
 
 List<(int, int)> _resolveSpans(

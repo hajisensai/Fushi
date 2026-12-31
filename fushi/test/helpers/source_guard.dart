@@ -690,11 +690,29 @@ String switchCaseBody(
 /// 找不到返回 -1，由调用方断言。
 int bodyEngineWheelListenerStart(String source) {
   const String needle = "addEventListener('wheel'";
+  final String structural = maskJsCommentsAndStrings(source);
   int idx = source.indexOf(needle);
   while (idx >= 0) {
-    final int end = source.indexOf('}, {passive:', idx);
-    if (end > idx &&
-        source.substring(idx, end).contains('viewportScrollsNatively()')) {
+    final int open = structural.indexOf('(', idx);
+    int close = -1;
+    if (open >= 0) {
+      int depth = 0;
+      for (int i = open; i < structural.length; i++) {
+        final String c = structural[i];
+        if (c == '(') depth++;
+        if (c == ')') {
+          depth--;
+          if (depth == 0) {
+            close = i;
+            break;
+          }
+        }
+      }
+    }
+    if (close > idx &&
+        source
+            .substring(idx, close + 1)
+            .contains('viewportScrollsNatively()')) {
       return idx;
     }
     idx = source.indexOf(needle, idx + needle.length);

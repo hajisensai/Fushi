@@ -2,62 +2,33 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 守卫：视频播放设置面板已从 bespoke 深色单列 `showModalBottomSheet` 迁移到与阅读器
 /// 同款 master-detail（`VideoQuickSettingsSheet` + 桌面 `FushiDialogFrame(900)` /
 /// 移动 `adaptiveModalSheet`）。防回归退回旧的黑底单列 StatefulBuilder/ChoiceChip。
-String _between(String source, String start, String end) {
-  final int s = source.indexOf(start);
-  expect(s, isNonNegative, reason: 'missing marker: $start');
-  final int e = source.indexOf(end, s);
-  expect(e, isNonNegative, reason: 'missing marker: $end');
-  return source.substring(s, e);
-}
-
-String _member(String source, String start) {
-  final int s = source.indexOf(start);
-  expect(s, isNonNegative, reason: 'missing marker: $start');
-  final List<int> ends = <int>[
-    source.indexOf('\n  Widget ', s + start.length),
-    source.indexOf('\n  Future', s + start.length),
-    source.indexOf('\n  void ', s + start.length),
-    source.indexOf('\n  Alignment ', s + start.length),
-    source.indexOf('\n  String ', s + start.length),
-    source.indexOf('\n  bool ', s + start.length),
-  ].where((int i) => i > s).toList();
-  final int e = ends.isEmpty
-      ? source.length
-      : ends.reduce((int a, int b) => a < b ? a : b);
-  return source.substring(s, e);
-}
-
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   test('video player settings uses the shared master-detail sheet', () {
     // TODO-590 batch10：side-panel 域（_buildVideoSidePanelChild /
     // _buildVideoSidePanelOverlay / VideoTranslucentSidePanel 构造）已抽到
     // video_fushi/side_panel.part.dart，改读合并语料才能命中这些 marker；
     // _showPlayerSettings / _buildVideoQuickSettingsSheet 仍在主壳（合并语料含主壳）。
-    final String source = readVideoFushiSource();
-    final String showMethod = _member(source, 'void _showPlayerSettings(');
+    final String source = video.units.map(video.code).join('\n');
+    final String showMethod = video.declarationCode('_showPlayerSettings');
     // 阶段B：~60 个 initial*/on* 构造参数收敛为单个 VideoQuickSettingsHost 能力槽；
     // 页面接线断言从 _buildVideoQuickSettingsSheet 移到紧随其后的
     // _buildVideoQuickSettingsHost（回调/getter 都在 host 构造里）。
-    final String buildMethod = _between(
-      source,
-      'Widget _buildVideoQuickSettingsSheet({',
-      'VideoQuickSettingsHost _buildVideoQuickSettingsHost() {',
+    final String buildMethod = video.declarationCode(
+      '_buildVideoQuickSettingsSheet',
     );
-    final String hostMethod = _between(
-      source,
-      'VideoQuickSettingsHost _buildVideoQuickSettingsHost() {',
-      'void _showPlayerSettings({',
+    final String hostMethod = video.declarationCode(
+      '_buildVideoQuickSettingsHost',
     );
-    final String panelChildMethod = _between(
-      source,
-      'Widget _buildVideoSidePanelChild(',
-      'Widget _buildVideoSidePanelOverlay(VideoPlayerController controller) {',
+    final String panelChildMethod = video.declarationCode(
+      '_buildVideoSidePanelChild',
     );
 
     // 用统一半透明侧栏承载共享面板；面板内部仍按宽度决定 master-detail / push。
@@ -202,11 +173,9 @@ void main() {
     expect(source, contains('if (widget.groups.length <= 1) return null;'));
     expect(source, contains('if (tabController != null)'));
     // 设置面板的分组：字幕 / 音频已拆成独立面板，不在设置里重复（只放一处）。
-    final String settingsGroups = _between(
+    final String settingsGroups = DartSource(
       source,
-      'static const List<VideoGroup> settingsGroups',
-      '];',
-    );
+    ).initializer('settingsGroups').toSource();
     for (final String id in <String>[
       'playback',
       'shaders',
@@ -333,11 +302,9 @@ void main() {
     final String actionsSource = File(
       'lib/src/media/video/video_settings_actions.dart',
     ).readAsStringSync();
-    final String shaderDetail = _between(
+    final String shaderDetail = DartSource(
       actionsSource,
-      'Widget buildVideoShaderManager(',
-      'Widget buildVideoMpvRawConfField(',
-    );
+    ).declarationCode('buildVideoShaderManager');
 
     expect(
       shaderDetail,
@@ -349,11 +316,9 @@ void main() {
     final String sheetSource = File(
       'lib/src/media/video/video_quick_settings_sheet.dart',
     ).readAsStringSync();
-    final String shadersCase = _between(
+    final String shadersCase = DartSource(
       sheetSource,
-      'SettingsDestination _panelDestination(',
-      'static const String _shaderManagerItemId',
-    );
+    ).declarationCode('_panelDestination');
     expect(shadersCase, contains('shaderBody = item.builder'));
     expect(sheetSource, contains('body: shaderBody,'));
     expect(
@@ -365,16 +330,12 @@ void main() {
       'lib/src/pages/implementations/video_shader_dialog.dart',
     ).readAsStringSync();
     // 锚点不带行尾 `{`：State 类挂 FushiPagePlaceholders mixin 后声明折行。
-    final String managerWidget = _between(
+    final String managerWidget = DartSource(
       shaderSource,
-      'class VideoShaderManagerView extends StatefulWidget {',
-      'class _VideoShaderManagerViewState extends State<VideoShaderManagerView>',
-    );
-    final String buildMethod = _between(
+    ).typeCode('VideoShaderManagerView');
+    final String buildMethod = DartSource(
       shaderSource,
-      '  @override\n  Widget build(BuildContext context) {',
-      'class _MpvShaderPickerDialog extends StatefulWidget {',
-    );
+    ).bodyCode('build', owner: '_VideoShaderManagerViewState');
     final int titledShaderSections = RegExp(
       r'_shaderSection\(\s*title:',
     ).allMatches(buildMethod).length;
@@ -401,22 +362,33 @@ void main() {
           'shader detail is expected to expose quality, advanced, and installed sections',
     );
     expect(shaderSource, isNot(contains('_EmbeddedShaderSection')));
+    final DartSource shader = DartSource(shaderSource);
+    final String section = shader.bodyCode(
+      '_shaderSection',
+      owner: '_VideoShaderManagerViewState',
+    );
     expect(
-      buildMethod,
+      section,
       contains('AdaptiveSettingsSection('),
       reason: 'shader groups use the shared settings section (title outside)',
     );
     expect(
-      buildMethod,
+      section,
       contains('titlePlacement: widget.titlePlacement'),
       reason: 'group cards honor the selected title placement',
     );
     // 同系列着色器一组一张卡（与音轨列表同为一个整体的列表）。
-    expect(buildMethod, contains('_ShaderFamilyBlock('));
+    expect(buildMethod, contains('_installedShaderRows()'));
+    expect(
+      shader.bodyCode(
+        '_installedShaderRows',
+        owner: '_VideoShaderManagerViewState',
+      ),
+      contains('_ShaderFamilyBlock('),
+    );
   });
 
   test('video settings side panel owns UI scale and hover lifetime', () {
-    final String source = readVideoFushiSource();
     // TODO-314：字幕列表改 push-aside 后 overlay 版 _buildSubtitleListSidePanel 已删。
     // TODO-590 batch10：整个 side-panel 域（_buildVideoSidePanelOverlay /
     // _buildVideoSidePanelContent）已抽到 video_fushi/side_panel.part.dart。该 part 在合并
@@ -425,39 +397,26 @@ void main() {
     // 其紧邻后继是 part 顶格 extension 闭合 `\n}`；overlay→content 之间无顶格 `}`，故用
     // `\n}` 作终点恰好涵盖 overlay+content 两个方法（旧的 _handlePlaybackDrop 终点已失效——
     // 它在主壳前段，排在搬出后的 overlay 之前）。
-    final String panelMethod = _between(
-      source,
-      'Widget _buildVideoSidePanelOverlay(VideoPlayerController controller) {',
-      '\n}',
-    );
-    final String visibilityMethod = _between(
-      source,
-      'void _markControlsVisible(bool visible) {',
-      '/// 桌面鼠标移出视频区',
+    final String panelMethod = video.bodyCode('_buildVideoSidePanelContent');
+    final String overlay = video.declarationCode('_buildVideoSidePanelOverlay');
+    final String visibilityMethod = video.declarationCode(
+      '_markControlsVisible',
     );
     // BUG-2453：合成 hover 设备整套删除（`_isSyntheticControlsHover` 不复存在），旧的
     // 「下一个方法签名」文本锚点跟着失效；下面四个方法体改用花括号配对切出，右边界由
     // 结构决定，不再依赖相邻成员的顺序。
-    final String pokeMethod = methodBody(
-      source,
-      'void _pokeControlsVisible() {',
+    final String pokeMethod = video.declarationCode('_pokeControlsVisible');
+    final String hoverExitMethod = video.declarationCode(
+      '_onVideoControlsHoverExit',
     );
-    final String hoverExitMethod = methodBody(
-      source,
-      'void _onVideoControlsHoverExit() {',
+    final String hoverHandlerMethod = video.declarationCode(
+      '_handleVideoControlsHover',
     );
-    final String hoverHandlerMethod = methodBody(
-      source,
-      'void _handleVideoControlsHover(PointerEvent event) {',
+    final String hoverExitHandlerMethod = video.declarationCode(
+      '_handleVideoControlsHoverExit',
     );
-    final String hoverExitHandlerMethod = methodBody(
-      source,
-      'void _handleVideoControlsHoverExit(PointerEvent event) {',
-    );
-    final String hoverWrapMethod = _between(
-      source,
-      'Widget _videoControlsHoverWrap({required Widget child}) {',
-      '/// [_buildVideoControls] 的实体',
+    final String hoverWrapMethod = video.declarationCode(
+      '_videoControlsHoverWrap',
     );
 
     // 面板切换条成员（字幕 / 音频 / 章节 / 画质 / 设置）重新吃 app UI scale，其余
@@ -470,6 +429,11 @@ void main() {
     );
     expect(panelMethod, contains('FushiAppUiScale('));
     expect(panelMethod, contains('scale: _videoUiScale'));
+    expect(
+      overlay,
+      contains('_buildVideoSidePanelContent(panelState, controller)'),
+    );
+    expect(overlay, isNot(contains('valueListenable: _videoControlsVisible')));
     expect(
       panelMethod,
       isNot(contains('valueListenable: _videoControlsVisible')),
@@ -549,11 +513,9 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/video_shader_dialog.dart',
     ).readAsStringSync();
-    final String buildMethod = _between(
+    final String buildMethod = DartSource(
       source,
-      '  @override\n  Widget build(BuildContext context) {',
-      '/// 从本机 mpv 发现的着色器多选导入对话框',
-    );
+    ).bodyCode('build', owner: '_VideoShaderManagerViewState');
 
     expect(
       buildMethod,

@@ -59,8 +59,10 @@ void main() {
 
   /// `<p class="ocr-box">` 内部的子节点序列：字格 span 的文字 / 字格之间的裸文本。
   List<Map<String, String>> itemsOf(String html) {
-    final int open = html.indexOf('>', html.indexOf('<p class="ocr-box"')) + 1;
-    final String inner = html.substring(open, html.indexOf('</p>', open));
+    final String inner = RegExp(
+      r'<p class="ocr-box"[^>]*>(.*?)</p>',
+      dotAll: true,
+    ).firstMatch(html)!.group(1)!;
     return <Map<String, String>>[
       for (final RegExpMatch m in RegExp(
         r'<span class="ocr-char"[^>]*>([^<]*)</span>|([^<]+)',

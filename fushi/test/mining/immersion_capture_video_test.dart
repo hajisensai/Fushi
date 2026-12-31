@@ -1,12 +1,16 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show IfStatement, VariableDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test(
@@ -15,23 +19,26 @@ void main() {
       final String source = File(
         'lib/src/mining/immersion_payload_mining.dart',
       ).readAsStringSync();
-      final int youtubeStart = source.indexOf(
-        'if (payload.youtubeVideoId != null',
+      final ast = DartSource(source);
+      final scope = ast.body('mineImmersionPayload');
+      final branches = nodesOf<IfStatement>(scope);
+      final yt = branches.singleWhere(
+        (node) => node.expression.toSource().startsWith(
+          'payload.youtubeVideoId != null',
+        ),
       );
-      // 番剧（bilibili-pgc）与稿件共用这一段，所以锚点取「bilibili 这个 kind 的判据」而不是
-      // 整个 `if (` 前缀——写法会随判据增减而变，判据本身不会。
-      final int bilibiliStart = source.indexOf(
-        "payload.clipSourceKind == 'bilibili'",
+      final bili = branches.singleWhere(
+        (node) => node.expression.toSource().contains(
+          "payload.clipSourceKind == 'bilibili'",
+        ),
       );
-      final int captureStart = source.indexOf(
-        'ImmersionCaptureResult cap =',
-        bilibiliStart,
-      );
-      expect(youtubeStart, greaterThanOrEqualTo(0));
-      expect(bilibiliStart, greaterThan(youtubeStart));
-      expect(captureStart, greaterThan(bilibiliStart));
-      final String youtube = source.substring(youtubeStart, bilibiliStart);
-      final String bilibili = source.substring(bilibiliStart, captureStart);
+      final cap = nodesOf<VariableDeclaration>(
+        scope,
+      ).singleWhere((node) => node.name.lexeme == 'cap');
+      expect(bili.offset, greaterThan(yt.offset));
+      expect(cap.offset, greaterThan(bili.offset));
+      final String youtube = yt.toSource();
+      final String bilibili = bili.toSource();
       // 偏好经覆盖项解析口（resolveVideoMiningMediaChoice）落成 media，YouTube 下发它。
       expect(source, contains('preferred: settings.imageMode'));
       expect(youtube, contains('imageMode: media.imageMode'));
@@ -60,14 +67,15 @@ void main() {
     final String source = File(
       'lib/src/mining/immersion_payload_mining.dart',
     ).readAsStringSync();
-    final int guard = source.indexOf(
-      't.mining_immersion_sync_video_export_failed',
-    );
-    expect(guard, greaterThan(0));
-    final String condition = source.substring(
-      source.lastIndexOf('if (', guard),
-      guard,
-    );
+    final branch =
+        nodesOf<IfStatement>(
+          DartSource(source).body('mineImmersionPayload'),
+        ).singleWhere(
+          (node) => node.thenStatement.toSource().contains(
+            't.mining_immersion_sync_video_export_failed',
+          ),
+        );
+    final String condition = branch.expression.toSource();
     // 录到了片段（clipBytes）却没导出同步视频 = 真失败，不许悄悄降级成截图卡；
     // 没录到片段的来源（后台软解 / 2A 截图）不进这个错误分支。
     expect(condition, contains('VideoMiningImageMode.videoClip'));

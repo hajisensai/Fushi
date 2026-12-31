@@ -1,6 +1,7 @@
 // tests-for-changes: .github/actions/**
 // tests-for-changes: .github/workflows/**
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -49,25 +50,26 @@ void main() {
       expect(text, isNot(contains('ID_AUDIT')), reason: path);
     }
     final String registry = read('../native/crates.json');
-    final int fsrs = registry.indexOf('"name": "fushi_fsrs"');
-    final String entry = registry.substring(
-      fsrs,
-      registry.indexOf('\n    },', fsrs),
-    );
+    final Map<String, dynamic> root =
+        jsonDecode(registry) as Map<String, dynamic>;
+    final Map<String, dynamic> fsrs = (root['crates'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .singleWhere(
+          (Map<String, dynamic> entry) => entry['name'] == 'fushi_fsrs',
+        );
+    final Map<String, dynamic> platforms =
+        fsrs['platforms'] as Map<String, dynamic>;
     for (final String platform in <String>['windows', 'linux', 'macos']) {
       expect(
-        RegExp('"$platform": \\{[^}]*"bundled_by": "app"').hasMatch(entry),
-        isTrue,
-        reason: 'native/crates.json：fushi_fsrs 在 $platform 上应由登记表随包',
+        platforms[platform],
+        containsPair('bundled_by', 'app'),
+        reason: platform,
       );
     }
+    expect(platforms['android'], containsPair('artifact', 'libfushi_fsrs.so'));
     expect(
-      RegExp(
-        '"android": \\{ "artifact": "libfushi_fsrs\\.so"[^}]*'
-        '"bundled_by": "fushi/android/app/build\\.gradle"',
-      ).hasMatch(entry),
-      isTrue,
-      reason: 'native/crates.json：fushi_fsrs 在 Android 上应有产物并由 build.gradle 随包',
+      platforms['android'],
+      containsPair('bundled_by', 'fushi/android/app/build.gradle'),
     );
     for (final String path in bundlers) {
       final String text = read(path);
@@ -121,10 +123,8 @@ void main() {
     final int at = ids.indexOf('"$marker{}"');
     expect(at, greaterThan(0));
     final int gate = ids.lastIndexOf('#[cfg(', at);
-    expect(
-      ids.substring(gate, ids.indexOf('\n', gate)),
-      contains('#[cfg(feature = "id_audit")]'),
-    );
+    expect(gate, isNonNegative);
+    expect(ids.startsWith('#[cfg(feature = "id_audit")]', gate), isTrue);
     expect(marker.allMatches(ids).length, 1);
   });
 

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 源码守卫：阅读器/有声书（base_source_page）弹窗层与加载占位层必须带稳定 key。
 ///
 /// 与 mixin 侧 BUG-941 同根因：dismiss barrier（`hasVisiblePopup || searching` 时
@@ -14,17 +16,15 @@ import 'package:test/test.dart';
 /// （与 dictionary_popup_eager_mount_guard_test / parked_popup_layer_dedup_test
 /// 同款守卫层）。
 void main() {
-  final String base = File(
+  final DartSource base = DartSource.file(
     'lib/src/pages/base_source_page.dart',
-  ).readAsStringSync();
+  );
   final String mixin = File(
     'lib/src/pages/implementations/dictionary_page_mixin.dart',
   ).readAsStringSync();
 
   test('base _buildPopupLayer 的 parkedPopupLayer 以 entry 身份钉 key', () {
-    final int start = base.indexOf('Widget _buildPopupLayer(');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = base.substring(start);
+    final String body = base.bodyCode('_buildPopupLayer');
     expect(
       body.contains('key: ObjectKey(item)'),
       isTrue,
@@ -35,11 +35,7 @@ void main() {
   });
 
   test('base 加载占位层 Positioned 带稳定 key', () {
-    final int start = base.indexOf('Widget _buildLoadingPlaceholder(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = base.indexOf('Widget _buildPopupLayer(');
-    expect(end, greaterThan(start), reason: '占位方法应在弹窗层方法之前');
-    final String body = base.substring(start, end);
+    final String body = base.bodyCode('_buildLoadingPlaceholder');
     expect(
       body.contains(
         "key: const ValueKey<String>('base-source-popup-loading-placeholder')",
@@ -58,12 +54,12 @@ void main() {
   });
 
   test('Android 独立查词窗（popup_dictionary_page）弹窗层同样以 entry 钉 key', () {
-    final String popupPage = File(
+    final DartSource popup = DartSource.file(
       'lib/src/pages/implementations/popup_dictionary_page.dart',
-    ).readAsStringSync();
-    final int call = popupPage.indexOf('return parkedPopupLayer(');
-    expect(call, greaterThanOrEqualTo(0));
-    final String body = popupPage.substring(call, call + 400);
+    );
+    final String body = popup.code(
+      callsNamed(popup.unit, 'parkedPopupLayer').single,
+    );
     expect(
       body.contains('key: ObjectKey(entry)'),
       isTrue,

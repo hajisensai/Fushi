@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Windows 着色器程序磁盘缓存（`engine-program-binary-cache.patch` + runner）的源码守卫。
 ///
 /// 冷启动时 Impeller 在 ContentContext 构造里把全部管线经 ANGLE → d3dcompiler 重编，
@@ -153,7 +155,9 @@ String _between(String text, String start, String end) {
   expect(from, greaterThanOrEqualTo(0), reason: start);
   final int to = text.indexOf(end, from);
   expect(to, greaterThan(from), reason: end);
-  return text.substring(from, to);
+  final String body = balancedBlockFrom(text.substring(from), 0, what: start);
+  expect(from + body.length, lessThanOrEqualTo(to));
+  return body;
 }
 
 String _fushiDir() {

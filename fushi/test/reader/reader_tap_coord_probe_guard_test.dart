@@ -1,4 +1,7 @@
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-806 守卫：框选 tap 坐标探针 + barrier-hover 真坐标系修复（源码扫描，
@@ -34,10 +37,13 @@ void main() {
         greaterThan(0),
         reason: '[806-TAP] 必须经 console.log 走 onConsoleMessage 管道。',
       );
-      final String window = src.substring(
-        (probeIdx - 400).clamp(0, src.length),
-        probeIdx,
+      final int gate = src.lastIndexOf('if (C.debugLogging)', probeIdx);
+      final String window = balancedBlockFrom(
+        src,
+        gate,
+        lexicon: SourceLexicon.js,
       );
+      expect(window, contains("console.log('[806-TAP]"));
       expect(
         window.contains(r'if (C.debugLogging)'),
         isTrue,
@@ -56,15 +62,9 @@ void main() {
 
     test('B. barrier-hover maps global→WebView-local via globalToLocal', () {
       // 取 onDismissBarrierHover 方法体切片做断言。
-      final int start = src.indexOf('void onDismissBarrierHover(');
-      expect(
-        start,
-        greaterThan(0),
-        reason: '找不到 onDismissBarrierHover——方法被改名或移除。',
-      );
-      final int end = src.indexOf('\n  }', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource.file(
+        'lib/src/pages/implementations/reader_fushi_page.dart',
+      ).bodyCode('onDismissBarrierHover');
 
       // 必须经 WebView 的 RenderBox 把全局指针位置映成局部坐标。
       // 歌词覆盖层在场时可交互文档是歌词 WebView：经 [_surfaceWebViewKey]

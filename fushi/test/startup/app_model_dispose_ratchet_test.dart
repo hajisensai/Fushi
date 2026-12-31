@@ -1,7 +1,27 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AssignmentExpression,
+        AstNode,
+        ClassDeclaration,
+        ClassMember,
+        Comment,
+        CompilationUnit,
+        Expression,
+        FieldDeclaration,
+        Label,
+        MethodInvocation,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier,
+        VariableDeclaration;
+import 'package:analyzer/dart/ast/token.dart' show TokenType;
+import 'package:analyzer/dart/ast/visitor.dart' show GeneralizingAstVisitor;
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/source_guard.dart';
 
 /// F6 棘轮：`AppModel` 里还没迁到 `DatabaseSession` / `ProcessLifetime` 的手写生命周期代码
@@ -182,141 +202,112 @@ const Map<String, int> _lateFinalGenerationReadBaseline = <String, int>{
   'alignDownloadedSubtitle': 1,
 };
 
-/// 成员缩进（两格）上的每个声明，各折成一行（注释与字符串内容已掩成空白）。
-///
-/// 按声明而不是按行：`dart format` 会把类型太长的字段折成两行（`late final OwnedSlot<X>`
-/// 换行 `_slot = …`）、把记录类型摊成多行——按行匹配的正则认不出这些声明。一个声明到
-/// 「括号配平且以 `;` 或 `}` 结尾」的那一行为止；前面的注解行并进同一个声明。
-List<String> _memberDeclarations(String source) {
-  final List<String> out = <String>[];
-  final StringBuffer current = StringBuffer();
-  final RegExp memberStart = RegExp(r'^  \S');
-  bool open = false;
-  int depth = 0;
-  for (final String raw in maskCommentsAndStrings(source).split('\n')) {
-    final String line = raw.trimRight();
-    if (!open) {
-      if (!memberStart.hasMatch(line)) continue;
-      open = true;
-      depth = 0;
-      current
-        ..clear()
-        ..write(line.trim());
-    } else if (line.trim().isNotEmpty) {
-      current
-        ..write(' ')
-        ..write(line.trim());
-    }
-    for (final int c in line.codeUnits) {
-      // ( [ {
-      if (c == 0x28 || c == 0x5B || c == 0x7B) depth++;
-      // ) ] }
-      if (c == 0x29 || c == 0x5D || c == 0x7D) depth--;
-    }
-    if (depth <= 0 && (line.endsWith(';') || line.endsWith('}'))) {
-      out.add(current.toString());
-      open = false;
-    }
+class _AstCollector<T extends AstNode> extends GeneralizingAstVisitor<void> {
+  final List<T> found = <T>[];
+
+  @override
+  void visitNode(AstNode node) {
+    if (node is T) found.add(node);
+    super.visitNode(node);
   }
-  return out;
 }
 
-/// 一个字段声明：修饰符、类型、名字、初始化式（没有则为空串）。
-typedef _Field = ({
-  bool isFinal,
-  bool isLate,
-  String type,
-  String name,
-  String initializer,
-});
+List<T> _astNodesOf<T extends AstNode>(AstNode scope) {
+  final _AstCollector<T> collector = _AstCollector<T>();
+  scope.accept(collector);
+  return collector.found;
+}
 
-final RegExp _leadingAnnotations = RegExp(r'^(?:@\w+(?:\([^)]*\))?\s+)+');
-final RegExp _fieldHeader = RegExp(
-  r'^(static )?(late )?(final |const |var )?(.*?)\s*\b(\w+)$',
-);
+/// 解析整份源码或类成员片段（自检样本只给类成员体时包进合成类里解析）。
+CompilationUnit _parseUnitOrClassSnippet(String source) {
+  final String normalized = source.replaceAll('\r\n', '\n');
+  final CompilationUnit direct = parseString(
+    content: normalized,
+    throwIfDiagnostics: false,
+  ).unit;
+  if (direct.declarations.whereType<ClassDeclaration>().isNotEmpty) {
+    return direct;
+  }
+  return parseString(
+    content: 'class _Snippet {\n$normalized\n}\n',
+    throwIfDiagnostics: false,
+  ).unit;
+}
 
-/// [declaration]（[_memberDeclarations] 的一项）是字段声明就拆开，否则 null（方法、
-/// getter / setter、构造函数、语句）。
-_Field? _fieldOf(String declaration) {
-  final String text = declaration.replaceFirst(_leadingAnnotations, '');
-  // 声明头 = 第一个括号外的 `=`（不是 `==` / `=>` / `<=` 这些）或 `;` 之前。
-  int depth = 0;
-  int headerEnd = -1;
-  bool hasInitializer = false;
-  for (int i = 0; i < text.length; i++) {
-    final String c = text[i];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') depth--;
-    if (depth != 0) continue;
-    if (c == ';') {
-      headerEnd = i;
-      break;
-    }
-    if (c == '=') {
-      final String next = i + 1 < text.length ? text[i + 1] : '';
-      final String previous = i > 0 ? text[i - 1] : '';
-      if (next == '>' ||
-          next == '=' ||
-          (previous.isNotEmpty && '=!<>'.contains(previous))) {
-        return null;
-      }
-      headerEnd = i;
-      hasInitializer = true;
-      break;
+/// [unit] 中所有类的字段声明。
+Iterable<FieldDeclaration> _classFields(CompilationUnit unit) sync* {
+  for (final ClassDeclaration cls
+      in unit.declarations.whereType<ClassDeclaration>()) {
+    for (final ClassMember member in cls.body.members) {
+      if (member is FieldDeclaration) yield member;
     }
   }
-  if (headerEnd < 0) return null;
-  final String header = text.substring(0, headerEnd).trim();
-  // 方法 / 构造函数 / 调用以 `)` 收尾；getter / setter / operator 带关键字。
-  if (header.endsWith(')') ||
-      RegExp(r'\b(?:get|set|operator|return|await|throw)\b').hasMatch(header)) {
-    return null;
-  }
-  final RegExpMatch? m = _fieldHeader.firstMatch(header);
-  if (m == null) return null;
-  final String type = m.group(4)!.trim();
-  final String modifier = (m.group(3) ?? '').trim();
-  // 没有类型也没有 final / var 的是赋值语句（`x = y;`），不是声明。
-  if (type.isEmpty && modifier.isEmpty) return null;
-  return (
-    isFinal: modifier == 'final' || modifier == 'const',
-    isLate: m.group(2) != null,
-    type: type,
-    name: m.group(5)!,
-    initializer: hasInitializer
-        ? text.substring(headerEnd + 1, text.length - 1).trim()
-        : '',
-  );
 }
 
 /// 可变的缓存字段：可空类型的非 final 字段，与 `late` 非 final 的字段。
 List<String> _mutableFields(String source) => <String>[
-  for (final String declaration in _memberDeclarations(source))
-    if (_fieldOf(declaration) case final _Field field)
-      if (!field.isFinal && (field.isLate || field.type.endsWith('?')))
-        field.name,
+  for (final FieldDeclaration field in _classFields(
+    _parseUnitOrClassSnippet(source),
+  ))
+    if (!field.fields.isFinal &&
+        !field.fields.isConst &&
+        (field.fields.isLate || field.fields.type?.question != null))
+      for (final VariableDeclaration v in field.fields.variables) v.name.lexeme,
 ];
 
-/// 读「当前是哪一代 / 当前的库 / 当前的偏好仓库」：裸的 `database`（不是 `x.database`、
-/// 不是命名实参 `database:`）、`prefsRepo`、`_prefsRepo`、`_database`、`_session`、
-/// `_requireSession(`。
-final RegExp _readsCurrentGeneration = RegExp(
-  r'(?<![\w.])database\b(?!\s*:)'
-  r'|(?<![\w.])(?:prefsRepo|_prefsRepo|_database|_session)\b'
-  r'|\b_requireSession\(',
-);
+/// 读「当前是哪一代 / 当前的库 / 当前的偏好仓库」的裸标识符集合。
+const Set<String> _generationIdentifiers = <String>{
+  'database',
+  'prefsRepo',
+  '_prefsRepo',
+  '_database',
+  '_session',
+};
+
+int _countGenerationReads(Expression init) {
+  int count = 0;
+  for (final SimpleIdentifier id in _astNodesOf<SimpleIdentifier>(init)) {
+    if (id.thisOrAncestorOfType<Comment>() != null) continue;
+    if (!_generationIdentifiers.contains(id.name)) continue;
+    final AstNode? parent = id.parent;
+    if (parent is Label) continue;
+    if (parent is PrefixedIdentifier && identical(parent.identifier, id)) {
+      continue;
+    }
+    if (parent is PropertyAccess && identical(parent.propertyName, id)) {
+      continue;
+    }
+    if (parent is MethodInvocation &&
+        identical(parent.methodName, id) &&
+        !isBareCall(parent)) {
+      continue;
+    }
+    count++;
+  }
+  for (final MethodInvocation call in _astNodesOf<MethodInvocation>(init)) {
+    if (call.methodName.name == '_requireSession') {
+      count++;
+    }
+  }
+  return count;
+}
 
 /// 每个 `late final` 字段的初始化式里读了几次「当前的库 / 偏好仓库 / 一代」。
-Map<String, int> _lateFinalGenerationReads(String source) => <String, int>{
-  for (final String declaration in _memberDeclarations(source))
-    if (_fieldOf(declaration) case final _Field field)
-      if (field.isFinal &&
-          field.isLate &&
-          _readsCurrentGeneration.hasMatch(field.initializer))
-        field.name: _readsCurrentGeneration
-            .allMatches(field.initializer)
-            .length,
-};
+Map<String, int> _lateFinalGenerationReads(String source) {
+  final Map<String, int> out = <String, int>{};
+  for (final FieldDeclaration field in _classFields(
+    _parseUnitOrClassSnippet(source),
+  )) {
+    if (!field.fields.isFinal || !field.fields.isLate) continue;
+    for (final VariableDeclaration v in field.fields.variables) {
+      final Expression? init = v.initializer;
+      if (init == null) continue;
+      final int reads = _countGenerationReads(init);
+      if (reads > 0) out[v.name.lexeme] = reads;
+    }
+  }
+  return out;
+}
 
 String _appModelSource() => File(
   'lib/src/models/app_model.dart',
@@ -578,12 +569,13 @@ void main() {
   });
 
   test('AppModel 的 ??= 懒建缓存只减不增：新的缓存字段用 OwnedSlot', () {
+    final CompilationUnit unit = _parseUnitOrClassSnippet(source);
     final Map<String, int> actual = _counts(<String>[
-      for (final String raw in maskComments(source).split('\n'))
-        for (final RegExpMatch m in RegExp(
-          r'([\w.\[\]]+)\s*\?\?=',
-        ).allMatches(raw))
-          m.group(1)!,
+      for (final AssignmentExpression a in _astNodesOf<AssignmentExpression>(
+        unit,
+      ))
+        if (a.operator.type == TokenType.QUESTION_QUESTION_EQ)
+          a.leftHandSide.toSource(),
     ]);
     expect(
       _surplus(actual, _lazyCacheBaseline),

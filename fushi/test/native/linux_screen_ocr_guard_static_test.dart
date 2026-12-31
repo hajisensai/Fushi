@@ -6,6 +6,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   String read(String relativeToFushi) {
@@ -95,10 +96,8 @@ void main() {
     expect(channel, contains('CaptureError("cancelled"'));
     expect(dartChannel, contains("cancelled = 'cancelled'"));
     // As on Windows, stopping the ball closes the freeze layer too.
-    final int stop = channel.indexOf('method == "stopSystemBall"');
-    final int next = channel.indexOf('} else if', stop);
     expect(
-      channel.substring(stop, next),
+      methodBody(channel, 'if (method == "stopSystemBall")'),
       allOf(
         contains('screen_ocr->Close()'),
         contains('++self->capture_generation'),

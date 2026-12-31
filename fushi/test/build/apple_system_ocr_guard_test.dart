@@ -179,11 +179,11 @@ void main() {
 
   test('isAvailable 便宜作答：不做真识别、不触发下载', () {
     // Dart 侧会把这个答案缓存进一次能力探测（system_ocr_channel.dart 的接口文档）。
-    final int start = swift.indexOf('case "isAvailable":');
-    final int end = swift.indexOf('case "recognize":');
-    expect(start, greaterThan(-1));
-    expect(end, greaterThan(start));
-    final String body = swift.substring(start, end);
+    final String body = switchCaseBody(
+      swift,
+      'case "isAvailable":',
+      nextLabels: const ['\n    case ', 'default:'],
+    );
     expect(body, contains('supportedLanguages()'));
     expect(body, isNot(contains('VNImageRequestHandler')));
     expect(body, isNot(contains('perform(')));

@@ -24,6 +24,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
 import '../helpers/workflow_yaml.dart';
 import '../helpers/native_registry.dart';
 
@@ -115,10 +116,11 @@ void main() {
       'const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec(',
     );
     expect(specStart, greaterThanOrEqualTo(0), reason: '找不到 kFushiDictsSpec');
-    final String spec = bindings.substring(
-      specStart,
-      bindings.indexOf(');', specStart),
-    );
+    final String spec = enclosingCall(
+      bindings,
+      specStart +
+          'const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec('.length,
+    ).text;
     expect(
       spec,
       contains("windows: '$dllName',"),

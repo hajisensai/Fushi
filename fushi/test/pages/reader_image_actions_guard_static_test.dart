@@ -2,21 +2,33 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {
   String read(String path) => File(path).readAsStringSync();
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
 
   test(
     'reader JavaScript routes image context menu and long press to Dart',
     () {
-      final String source = readReaderPageSource();
-      final String js = _functionSource(
-        source,
-        'function _fushiBlockImageUrl(target)',
-        'window.fushiProgressDetails',
+      final String code = maskJsComments(readerEngineFile('install'));
+      expect(
+        methodBody(
+          code,
+          'function _fushiBlockImageUrl(target)',
+          lexicon: SourceLexicon.js,
+        ),
+        isNotEmpty,
       );
+      String listener(String event) => balancedBlockFrom(
+        code,
+        code.indexOf("document.addEventListener('$event'"),
+        lexicon: SourceLexicon.js,
+      );
+      final String js = listener('contextmenu') + listener('touchstart');
 
       expect(js, contains("document.addEventListener('contextmenu'"));
       expect(js, contains("'onImageContextMenu'"));
@@ -34,11 +46,7 @@ void main() {
     final String source = readReaderPageSource();
 
     expect(source, contains('File? _readerImageFileForUrl(String imgUrl)'));
-    final String helper = _functionSource(
-      source,
-      'File? _readerImageFileForUrl(String imgUrl)',
-      'Future<void> _openImageViewer(String imgUrl',
-    );
+    final String helper = reader.bodyCode('_readerImageFileForUrl');
     expect(helper, contains('ReaderFushiSource.kHost'));
     // BUG-6169：剥 `/epub/` 与解码只经引擎的单一实现（与资源拦截器同口径）。
     expect(helper, contains('epubPathOfResourceUrlPath(uri.path)'));
@@ -48,11 +56,7 @@ void main() {
     expect(helper, isNot(contains('p.isWithin')));
     expect(helper, contains('file.existsSync()'));
 
-    final String viewer = _functionSource(
-      source,
-      'Future<void> _openImageViewer(String imgUrl',
-      '),',
-    );
+    final String viewer = reader.bodyCode('_openImageViewer');
     expect(viewer, contains('_readerImageFileForUrl(imgUrl)'));
   });
 
@@ -122,18 +126,14 @@ void main() {
     );
 
     // 菜单本体在共享模块（BUG-2589）；阅读器方法只剩 Windows 门 + 委派。
-    final String delegate = _functionSource(
-      source,
-      'Future<void> _showReaderImageContextMenuAtGlobalPosition(',
-      'Future<void> _showReaderTextContextMenu(',
+    final String delegate = reader.bodyCode(
+      '_showReaderImageContextMenuAtGlobalPosition',
     );
     expect(delegate, contains('showImageCopyContextMenu('));
     expect(delegate, isNot(contains('showMenu<String>(')));
-    final String menu = _functionSource(
-      read('lib/src/reader/illustration_zoom_viewer.dart'),
-      'Future<void> showImageCopyContextMenu(',
-      "if (action == 'copy') {",
-    );
+    final String menu = DartSource.file(
+      'lib/src/reader/illustration_zoom_viewer.dart',
+    ).bodyCode('showImageCopyContextMenu');
 
     // 菜单行与尺寸由统一右键菜单（showFushiContextMenu + FushiPopupMenuItem）给，
     // 不再在这里自拼尺寸常量；不得再出现任何 menuScale 乘法。
@@ -158,12 +158,7 @@ void main() {
   test(
     'expanded reader image viewer exposes Windows right-click copy menu',
     () {
-      final String source = readReaderPageSource();
-      final String viewer = _functionSource(
-        source,
-        'Future<void> _openImageViewer(String imgUrl',
-        'void _toggleChrome(',
-      );
+      final String viewer = reader.bodyCode('_openImageViewer');
 
       expect(viewer, contains('_readerImageFileForUrl(imgUrl)'));
       expect(viewer, contains('ContextMenuTrigger('));
@@ -200,12 +195,4 @@ void main() {
     expect(runner, contains('OpenClipboard'));
     expect(runner, contains('SetClipboardData'));
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

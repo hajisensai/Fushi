@@ -10,59 +10,136 @@
 // false，详情页的网络诊断横幅曾因此在下载任务页整片消失。本守卫钉死：lib 里
 // 不得对 TorrentBackend 的具体实现做 is / as / case / whereType 判断。
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AsExpression,
+        AstNode,
+        CaseClause,
+        CastPattern,
+        ClassDeclaration,
+        CompilationUnit,
+        CompilationUnitMember,
+        ConstantPattern,
+        DeclaredVariablePattern,
+        GuardedPattern,
+        IsExpression,
+        MethodInvocation,
+        NamedType,
+        ObjectPattern,
+        SimpleIdentifier,
+        SwitchCase,
+        SwitchExpressionCase,
+        SwitchPatternCase,
+        TypeAnnotation,
+        WildcardPattern;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
 
 /// 语料路径（相对 `fushi/`）→ 仓库相对路径。
 String _repoRel(String corpusPath) => corpusPath.startsWith('../')
     ? corpusPath.substring(3)
     : 'fushi/$corpusPath';
 
-Map<String, String> _libSources() {
-  final Map<String, String> sources = <String, String>{};
-  for (final SourceFile e in <SourceFile>[
-    for (final String corpusRoot in <String>[
-      'lib',
-      '../packages/fushi_engine/lib',
-      '../packages/fushi_server/lib',
-    ])
-      ...dartSourcesUnder(corpusRoot),
-  ]) {
-    sources[_repoRel(e.path)] = e.masked;
-  }
-  return sources;
-}
+List<SourceFile> _libFiles() => <SourceFile>[
+  for (final String corpusRoot in <String>[
+    'lib',
+    '../packages/fushi_engine/lib',
+    '../packages/fushi_server/lib',
+  ])
+    ...dartSourcesUnder(corpusRoot),
+];
 
 /// lib 里 TorrentBackend 的具体实现（直接 implements，以及继承它们的子类）。
-Set<String> _implementations(Map<String, String> sources) {
-  final RegExp direct = RegExp(
-    r'class\s+(\w+)\b[^{;]*?\bimplements\b[^{;]*?\bTorrentBackend\b(?!\w)',
-  );
-  final Set<String> names = <String>{
-    for (final String src in sources.values)
-      for (final RegExpMatch m in direct.allMatches(src)) m.group(1)!,
-  };
+Set<String> _implementations(List<SourceFile> files) {
+  final Set<String> names = <String>{};
+  for (final SourceFile f in files) {
+    if (!f.masked.contains('TorrentBackend')) continue;
+    for (final CompilationUnitMember m in f.unit.declarations) {
+      if (m is! ClassDeclaration) continue;
+      final bool direct =
+          m.implementsClause?.interfaces.any(
+            (NamedType t) => t.name.lexeme == 'TorrentBackend',
+          ) ??
+          false;
+      if (direct) names.add(m.namePart.typeName.lexeme);
+    }
+  }
   bool grew = true;
   while (grew) {
     grew = false;
-    for (final String src in sources.values) {
-      for (final RegExpMatch m in RegExp(
-        r'class\s+(\w+)\b[^{;]*?\bextends\s+(\w+)\b',
-      ).allMatches(src)) {
-        if (names.contains(m.group(2)) && names.add(m.group(1)!)) grew = true;
+    for (final SourceFile f in files) {
+      if (!mentionsAny(f.masked, names)) continue;
+      for (final CompilationUnitMember m in f.unit.declarations) {
+        if (m is! ClassDeclaration) continue;
+        final String? superName = m.extendsClause?.superclass.name.lexeme;
+        if (superName != null &&
+            names.contains(superName) &&
+            names.add(m.namePart.typeName.lexeme)) {
+          grew = true;
+        }
       }
     }
   }
   return names;
 }
 
-void main() {
-  final Map<String, String> sources = _libSources();
-  final Set<String> impls = _implementations(sources);
+bool _inCasePattern(AstNode node) =>
+    node.thisOrAncestorOfType<GuardedPattern>() != null ||
+    node.thisOrAncestorOfType<CaseClause>() != null ||
+    node.thisOrAncestorOfType<SwitchPatternCase>() != null ||
+    node.thisOrAncestorOfType<SwitchCase>() != null ||
+    node.thisOrAncestorOfType<SwitchExpressionCase>() != null;
 
-  test('扫描面与实现集合非空（防路径漂移 / 正则失效导致的假绿）', () {
-    expect(sources, isNotEmpty);
+List<String> _typeProbesIn(
+  String rel,
+  CompilationUnit unit,
+  Set<String> impls,
+) {
+  final List<String> hits = <String>[];
+  bool isImplType(TypeAnnotation? t) =>
+      t is NamedType && impls.contains(t.name.lexeme);
+
+  for (final AstNode node in nodesOf<AstNode>(unit)) {
+    switch (node) {
+      case IsExpression(:final TypeAnnotation type) when isImplType(type):
+        hits.add('$rel: ${node.toSource()}');
+      case AsExpression(:final TypeAnnotation type) when isImplType(type):
+        hits.add('$rel: ${node.toSource()}');
+      case MethodInvocation(:final SimpleIdentifier methodName)
+          when methodName.name == 'whereType' &&
+              (node.typeArguments?.arguments.any(isImplType) ?? false):
+        hits.add('$rel: ${node.toSource()}');
+      case ObjectPattern(:final NamedType type)
+          when _inCasePattern(node) && impls.contains(type.name.lexeme):
+        hits.add('$rel: ${node.toSource()}');
+      case DeclaredVariablePattern(:final TypeAnnotation? type)
+          when _inCasePattern(node) && isImplType(type):
+        hits.add('$rel: ${node.toSource()}');
+      case WildcardPattern(:final TypeAnnotation? type)
+          when _inCasePattern(node) && isImplType(type):
+        hits.add('$rel: ${node.toSource()}');
+      case CastPattern(:final TypeAnnotation type)
+          when _inCasePattern(node) && isImplType(type):
+        hits.add('$rel: ${node.toSource()}');
+      case ConstantPattern(expression: final SimpleIdentifier id)
+          when _inCasePattern(node) && impls.contains(id.name):
+        hits.add('$rel: ${node.toSource()}');
+      default:
+        break;
+    }
+  }
+  return hits;
+}
+
+void main() {
+  final List<SourceFile> files = _libFiles();
+  final Set<String> impls = _implementations(files);
+
+  test('扫描面与实现集合非空（防路径漂移 / AST 失效导致的假绿）', () {
+    expect(files, isNotEmpty);
     expect(
       impls,
       containsAll(<String>[
@@ -75,15 +152,10 @@ void main() {
   });
 
   test('lib 里不对 TorrentBackend 的具体实现做类型判断', () {
-    final String alternation = impls.map(RegExp.escape).join('|');
-    final RegExp typeTest = RegExp(
-      '(?:\\bis!?\\s+|\\bas\\s+|\\bcase\\s+(?:final\\s+)?|whereType<)'
-      '(?:$alternation)\\b',
-    );
     final List<String> offenders = <String>[
-      for (final MapEntry<String, String> e in sources.entries)
-        for (final RegExpMatch m in typeTest.allMatches(e.value))
-          '${e.key}: ${m.group(0)}',
+      for (final SourceFile f in files)
+        if (mentionsAny(f.masked, impls))
+          ..._typeProbesIn(_repoRel(f.path), f.unit, impls),
     ];
     expect(
       offenders,

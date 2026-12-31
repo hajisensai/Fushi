@@ -6,6 +6,8 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// BUG-3634：用户放大看细节时，点左右热区不再翻页；阅读器自己放大的倍率
 /// （默认缩放 / 宽页切半 / 宽页自动放大 / 分镜聚焦）不算「用户放大」。
 ///
@@ -35,37 +37,14 @@ void main() {
     restZoomPercent: restZoomPercent,
   );
 
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
   /// 视口 412×860（竖屏手机）、RTL、默认左右热区布局。`tap(x)` = 一次单击；
   /// `flush()` 跑掉挂起的定时器（空白单击延后上报的 onTapEmpty）。
   String harness(String document, String body) {
-    final String zoom = section(
-      document,
-      '  var ZOOM = Math.min(',
-      '  var SPLIT_WIDE',
-    );
-    final String wide = section(
-      document,
-      '  function _recenterPan(){',
-      '  function _applyPageHalf(){',
-    );
-    final String display = section(
-      document,
-      '  var WIDE_PAGE_RATIO = ',
-      '  // 只排版、不换图',
-    );
-    final String tap = section(
-      document,
-      '  var TAP_ZONE_PAGING',
-      '  function _end(x, y){',
-    );
+    final MangaScript js = MangaScript(document);
+    final String zoom = js.statements('ZOOM', '_userZoomedIn');
+    final String wide = js.widePolicy;
+    final String display = js.wide;
+    final String tap = js.tap;
     return '''
 const assert=require('node:assert/strict');
 var ZOOM_MIN=0.5, ZOOM_MAX=5, PAN_X=0, PAN_Y=0, IS_WEBTOON=false;

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show CatchClause, MethodInvocation;
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, normalizeCode;
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -80,45 +82,38 @@ void main() {
       'source guard: start() failure paths do NOT call setServerEnabled(false)',
       () {
         // 泛 catch 路径（非 PortInUse）在真实测试中难以可靠触发（低端口 Win 可绑）。
-        // 用源码扫描守卫：确认两处失败路径均不含 setServerEnabled(false)。
-        // 修复前：catch 块含 `await repo.setServerEnabled(false);`
-        // 修复后：catch 块只有 `_server = null` / `notifyListeners()` / return。
-        final String src = File(
+        final DartSource controller = DartSource.file(
           'lib/src/sync/fushi_server_controller.dart',
-        ).readAsStringSync();
-
-        // 定位 start() 方法体（从方法签名到下一个顶层方法）
-        final int startIdx = src.indexOf(
-          'Future<FushiServerStartOutcome> start()',
         );
-        final int stopIdx = src.indexOf('Future<void> stop(', startIdx);
-        expect(startIdx, isNot(-1), reason: 'start() 方法必须存在');
-        expect(stopIdx, isNot(-1), reason: 'stop() 方法必须存在');
-
-        final String startBody = src.substring(startIdx, stopIdx);
-
-        // start() 失败路径（on SyncServerPortInUseException + catch(e)）
-        // 不得再调用 setServerEnabled(false)。
-        // 成功路径中有 setServerEnabled(true)，但失败路径不得有 false。
-        final RegExp setFalseInCatch = RegExp(
-          r'on\s+SyncServerPortInUseException.*?setServerEnabled\(false\)',
-          dotAll: true,
-        );
-        final RegExp setFalseInCatchGeneral = RegExp(
-          r'catch\s*\(e\).*?setServerEnabled\(false\)',
-          dotAll: true,
-        );
-
-        expect(
-          setFalseInCatch.hasMatch(startBody),
-          isFalse,
-          reason: 'PortInUse 分支不得调用 setServerEnabled(false)（会抹掉用户意图）',
+        expect(controller.bodyCode('start'), contains('_start()'));
+        final List<CatchClause> failures = nodesOf<CatchClause>(
+          controller.body('_start'),
         );
         expect(
-          setFalseInCatchGeneral.hasMatch(startBody),
-          isFalse,
-          reason: '泛 catch 分支不得调用 setServerEnabled(false)（会抹掉用户意图）',
+          failures.map((CatchClause c) => c.exceptionType?.toSource()),
+          containsAll(<String>['SyncServerPortInUseException', 'Exception']),
         );
+        // 整段启动里写这个偏好的只能是成功路径上的 `(true)`：写在 catch 里、finally 里、
+        // 失败分支之后，或换成变量实参，都会抹掉用户意图。
+        final List<String> writes = <String>[
+          for (final String name in <String>['start', '_start'])
+            for (final MethodInvocation call in nodesOf<MethodInvocation>(
+              controller.body(name),
+            ))
+              if (call.methodName.name == 'setServerEnabled')
+                normalizeCode(call.argumentList.toSource()),
+        ];
+        expect(writes, everyElement('(true)'), reason: '启动失败不得抹掉用户意图');
+        for (final CatchClause failure in failures) {
+          expect(
+            nodesOf<MethodInvocation>(failure.body).where(
+              (MethodInvocation call) =>
+                  call.methodName.name == 'setServerEnabled',
+            ),
+            isEmpty,
+            reason: '启动失败不得改「是否开启」',
+          );
+        }
       },
     );
 

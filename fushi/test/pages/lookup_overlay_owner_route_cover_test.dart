@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
@@ -367,19 +368,16 @@ void main() {
     const String dir = 'lib/src/pages/implementations/video_fushi';
 
     test('浮层跟随的路由：窗口 = 本页路由，全屏 = 全屏路由', () {
-      final String src = read(page);
-      final int at = src.indexOf('get lookupOwnerRoute');
-      expect(at, greaterThan(0));
-      final String body = src.substring(at, src.indexOf('}', at));
+      final DartSource src = DartSource.file(page);
+      final String body = src.bodyCode('lookupOwnerRoute');
       expect(body, contains('_videoFullscreenActive'));
       expect(body, contains('_videoFullscreenRoute'));
       // 本页路由在 didChangeDependencies 缓存（失活帧里不往上找祖先），getter 只读缓存。
       expect(body, contains('_ownerRoute'));
       expect(body, isNot(contains('ModalRoute.of(context)')));
-      final int deps = src.indexOf('void didChangeDependencies()');
-      expect(deps, greaterThan(0));
+
       expect(
-        src.substring(deps, src.indexOf('\n  }\n', deps)),
+        src.bodyCode('didChangeDependencies', owner: '_VideoFushiPageState'),
         contains('_ownerRoute = ModalRoute.of(context);'),
       );
     });
@@ -417,33 +415,27 @@ void main() {
       'lib/src/pages/implementations/texthooker_page.dart',
     ]) {
       test(page, () {
-        final String src = File(page).readAsStringSync();
-        final int at = src.indexOf('get lookupOwnerRoute');
-        expect(at, greaterThan(0), reason: '必须覆写 lookupOwnerRoute');
-        // 本页路由在 didChangeDependencies（element 仍 active）里取进 _ownerRoute：浮层在
-        // 自己的 build 里读 lookupOwnerRoute，那时本页可能已失活，不能再从本页 context 往上找。
+        final DartSource src = DartSource.file(page);
+        final String owner = page.endsWith('texthooker_page.dart')
+            ? '_TexthookerPageState'
+            : '_HomeDictionaryPageState';
+        String method(String name) => src.bodyCode(name, owner: owner);
+        expect(method('lookupOwnerRoute'), contains('_ownerRoute'));
+
         expect(
-          src.substring(at, src.indexOf(';', at)),
-          contains('_ownerRoute'),
-        );
-        final int deps = src.indexOf('void didChangeDependencies() {');
-        expect(deps, greaterThan(0));
-        expect(
-          src.substring(deps, src.indexOf('\n  }', deps)),
+          method('didChangeDependencies'),
           contains('_ownerRoute = ModalRoute.of(context);'),
           reason: '本页路由必须在 didChangeDependencies 里取',
         );
-        final int build = src.indexOf('Widget build(BuildContext context) {');
-        expect(build, greaterThan(0));
+
         expect(
-          src.substring(build, src.indexOf('\n  }', build)),
+          method('build'),
           contains('LookupOwnerRouteProbe('),
           reason: '探针包住整页',
         );
-        final int changed = src.indexOf('void _onLookupOwnerRouteChanged()');
-        expect(changed, greaterThan(0));
+
         expect(
-          src.substring(changed, src.indexOf('\n  }', changed)),
+          method('_onLookupOwnerRouteChanged'),
           contains('_syncPopupOverlay()'),
         );
       });

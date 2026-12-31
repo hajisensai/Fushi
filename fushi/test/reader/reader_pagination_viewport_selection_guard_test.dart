@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-3048：移动端划词后翻页，选择高亮与两端手柄留在新页面上。
 ///
@@ -16,11 +17,10 @@ import '../helpers/reader_engine_sources.dart';
 void main() {
   test('shell 区分强制失效与滚动，完整清理仍委托 selection', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('_clearSelectionOnViewportChange: function');
-    expect(start, greaterThan(0), reason: '换视口收口必须存在');
-    final String body = js.substring(
-      start,
-      js.indexOf('reapplyImageLateAnchor: function', start),
+    final String body = methodBody(
+      js,
+      '_clearSelectionOnViewportChange: function',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('window.fushiSelection'));
     expect(body, contains('s.clearSelectionOnViewportChange();'));
@@ -36,11 +36,10 @@ void main() {
 
   test('capture 输入意图只清恢复锚，不清选区', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('noteUserScroll: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('_clearSelectionOnViewportChange: function', start),
+    final String body = methodBody(
+      js,
+      'noteUserScroll: function',
+      lexicon: SourceLexicon.js,
     );
     expect(
       body,
@@ -51,11 +50,19 @@ void main() {
 
   test('分页所有程序化落点共用 setPagePosition，实际位移后强制清理', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('setPagePosition: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('registerSnapScroll: function', start),
+    final String entry = methodBody(
+      js,
+      'setPagePosition: function',
+      lexicon: SourceLexicon.js,
+    );
+    expect(
+      entry,
+      contains('return this._setPagePositionNow(context, position);'),
+    );
+    final String body = methodBody(
+      js,
+      '_setPagePositionNow: function',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('var before = this.getPagePosition(context);'));
     expect(body, contains('if (this.getPagePosition(context) !== before)'));
@@ -64,8 +71,12 @@ void main() {
       contains('this._clearSelectionOnViewportChange(true);'),
       reason: '程序化翻页也必须结束旧拖选，不能被 dragAnchor / activeHandle 挡住',
     );
+    final int assigned = body.indexOf(
+      'this.assignPagePosition(context, clamped);',
+    );
+    expect(assigned, isNonNegative);
     expect(
-      body.indexOf('this.assignPagePosition(context, clamped);'),
+      assigned,
       lessThan(body.indexOf('if (this.getPagePosition(context) !== before)')),
       reason: '比较实际落点，不把同位置 settle 或 clamp 当作换页',
     );
@@ -73,31 +84,45 @@ void main() {
 
   test('分页 paginate 的两个方向在 limit 后才进入统一落点收口', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('paginate: function(direction)');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('getFirstVisibleCharOffset: function', start),
+    final String paginate = methodBody(
+      js,
+      'paginate: function(direction)',
+      lexicon: SourceLexicon.js,
     );
+    final String step = methodBody(
+      js,
+      'adjacentPageStep: function(direction)',
+      lexicon: SourceLexicon.js,
+    );
+    final String body = <String>[
+      paginate,
+      step,
+      methodBody(
+        js,
+        'curlPreview: function(direction)',
+        lexicon: SourceLexicon.js,
+      ),
+      methodBody(js, 'curlRevert: function()', lexicon: SourceLexicon.js),
+    ].join('\n');
     // 翻页动画：两个方向的落点都由 adjacentPageStep 算出、经 turnPageAnimated 落位
     // （不支持动画时内部退回 setPagePosition，清选区等收口照旧在 setPagePosition 一处）；
     // 到头（step 为 null）先 return "limit"。卷页提交是唯一另一条落位，也走
     // setPagePosition。
     expect('this.turnPageAnimated('.allMatches(body).length, 1);
-    final int call = body.indexOf(
+    final int call = paginate.indexOf(
       'this.turnPageAnimated(step.context, step.target,',
     );
-    final int limit = body.lastIndexOf('if (!step) return "limit";', call);
+    final int limit = paginate.lastIndexOf('if (!step) return "limit";', call);
     expect(call, greaterThan(0));
     expect(limit, greaterThan(0));
     expect(call - limit, lessThan(80));
     expect('this.setPagePosition('.allMatches(body).length, 1);
     expect(body, contains('this.setPagePosition(curl.context, curl.target);'));
     for (final String target in <String>['targetForward', 'targetBack']) {
-      final int ret = body.indexOf(
+      final int ret = step.indexOf(
         'return { context: context, target: $target };',
       );
-      final int edge = body.lastIndexOf('return null;', ret);
+      final int edge = step.lastIndexOf('return null;', ret);
       expect(ret, greaterThan(0));
       expect(edge, greaterThan(0));
       expect(ret - edge, lessThan(80));
@@ -111,11 +136,10 @@ void main() {
 
   test('连续 shell 的 paginate：只在真的滚动了才清选区', () {
     final String js = readerEngineModeJs(ReaderViewMode.continuous);
-    final int start = js.indexOf('paginate: function(direction)');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('getFirstVisibleCharOffset: function', start),
+    final String body = methodBody(
+      js,
+      'paginate: function(direction)',
+      lexicon: SourceLexicon.js,
     );
     expect(
       body,
@@ -126,11 +150,10 @@ void main() {
 
   test('原生连续 scroll 仍走拖选保护，不能强制清理', () {
     final String js = readerEngineModeJs(ReaderViewMode.continuous);
-    final int start = js.indexOf('_onContinuousViewportScroll: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('_writeContinuousScroll: function', start),
+    final String body = methodBody(
+      js,
+      '_onContinuousViewportScroll: function',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('position !== previous'));
     expect(body, contains('this._clearSelectionOnViewportChange();'));
@@ -139,11 +162,10 @@ void main() {
 
   test('VN 所有 renderScreen 在替换旧节点前完整清理，不复用滚动保护', () {
     final String js = readerEngineModeJs(ReaderViewMode.vn);
-    final int start = js.indexOf('renderScreen: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('centerScreenInk: function', start),
+    final String body = methodBody(
+      js,
+      'renderScreen: function',
+      lexicon: SourceLexicon.js,
     );
     final int clear = body.indexOf('selection.clearSelection();');
     expect(clear, greaterThan(0));
@@ -161,10 +183,8 @@ void main() {
       'applySentenceAudioCues: function',
       'resetSentenceAudioCues: function',
     ]) {
-      final int start = js.indexOf(fn);
-      expect(start, greaterThan(0), reason: '$fn 应存在');
       expect(
-        js.substring(start, start + 400),
+        methodBody(js, fn, lexicon: SourceLexicon.js),
         contains('clearSelection'),
         reason: '$fn 的清除是有声书路径专用，不是翻页清除',
       );

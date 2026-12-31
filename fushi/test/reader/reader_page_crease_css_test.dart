@@ -11,6 +11,8 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/source_guard.dart';
+
 Future<ReaderSettings> _settings({
   String writingMode = 'horizontal-tb',
   String viewMode = 'paginated',
@@ -123,7 +125,10 @@ void main() {
       );
       final int block = css.indexOf(_spreadMarker);
       expect(block, isNonNegative);
-      final String rule = css.substring(block);
+      final String rule = balancedBlockFrom(
+        css,
+        css.indexOf('@supports (column-wrap: wrap)', block),
+      );
       expect(rule, contains('@supports (column-wrap: wrap) {'));
       expect(rule, contains('column-count: 1 !important;'));
       expect(rule, contains('column-wrap: wrap !important;'));
@@ -176,7 +181,13 @@ void main() {
         spreadLayout: ReaderSpreadLayout.verticalDouble,
         columnGapOverridePx: 46,
       );
-      final String rule = css.substring(css.indexOf(_spreadMarker));
+      final String rule = balancedBlockFrom(
+        css,
+        css.indexOf(
+          '@supports (column-wrap: wrap)',
+          css.indexOf(_spreadMarker),
+        ),
+      );
       expect(rule, contains('row-gap: 46px !important;'));
       expect(rule, contains(' - 46px) / 2)) !important;'));
     });
@@ -196,12 +207,24 @@ void main() {
       );
       final int crease = css.indexOf(_creaseMarker);
       expect(crease, isNonNegative);
-      final String rule = css.substring(crease);
+      final String rule = balancedBlockFrom(
+        css,
+        css.indexOf('html::after', crease),
+      );
       expect(rule, contains('linear-gradient(to right'));
       expect(rule, contains('width: 22px'));
+      final int supports = css.lastIndexOf(
+        '@supports (column-wrap: wrap) {',
+        crease,
+      );
+      expect(supports, isNonNegative);
+      expect(balancedBlockFrom(css, supports).contains(rule), isTrue);
       expect(
-        css.substring(0, css.indexOf('/* $_creaseMarker')).trimRight(),
-        endsWith('@supports (column-wrap: wrap) {'),
+        css.startsWith(
+          '/* $_creaseMarker',
+          supports + '@supports (column-wrap: wrap) {\n'.length,
+        ),
+        isTrue,
         reason: '不支持 column-wrap 的 WebView 退回竖排单条，不能在正文中间画一道阴影',
       );
     });
@@ -238,7 +261,10 @@ void main() {
       );
       final String css = ReaderContentStyles.css(settings: s);
       expect(css, contains(_creaseMarker));
-      final String rule = css.substring(css.indexOf(_creaseMarker));
+      final String rule = balancedBlockFrom(
+        css,
+        css.indexOf('html::after', css.indexOf(_creaseMarker)),
+      );
       expect(rule, contains('html::after'));
       expect(rule, contains('pointer-events: none'));
       expect(rule, contains('linear-gradient(to right'));
@@ -257,7 +283,10 @@ void main() {
         settings: s,
         columnGapOverridePx: 47,
       );
-      final String rule = css.substring(css.indexOf(_creaseMarker));
+      final String rule = balancedBlockFrom(
+        css,
+        css.indexOf('html::after', css.indexOf(_creaseMarker)),
+      );
       expect(rule, contains('width: 47px'));
       expect(rule, contains(' - 23.5px)'));
     });

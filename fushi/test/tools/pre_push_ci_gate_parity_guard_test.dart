@@ -25,6 +25,19 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AwaitExpression,
+        Comment,
+        Expression,
+        FormalParameter,
+        FunctionExpression,
+        MethodInvocation,
+        NamedType,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier,
+        TypeAnnotation;
 import 'package:test/test.dart';
 
 import '../../tool/ci_config_candidates.dart' show ciConfigCandidates;
@@ -33,12 +46,16 @@ import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
 import '../../tool/test_flow/pre_push_gate_plan.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
-import '../helpers/workflow_yaml.dart';
 import '../../tool/test_flow/regex_ledger_monotonic.dart' as regex_guard;
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_mask.dart';
+import '../helpers/workflow_yaml.dart';
 
 void main() {
   final String repo = Directory.current.parent.path;
   final Map<String, CiWorkflow> workflows = readCiWorkflows(repo);
+  final DartSource prePushAst = DartSource.file('tool/pre_push_check.dart');
   final String prePush = File('tool/pre_push_check.dart').readAsStringSync();
 
   /// `<workflow>/<job>` -> job，只收每推必跑的 workflow。
@@ -474,10 +491,7 @@ jobs:
         'tool/test_flow/pre_push_gate_plan.dart',
         'tool/pre_push_check.dart',
       ]) {
-        final String code = File(file).readAsStringSync().replaceAll(
-          RegExp(r'(^|\s)//.*$', multiLine: true),
-          '',
-        );
+        final String code = maskComments(File(file).readAsStringSync());
         for (final String crate in languageOf.keys) {
           expect(
             RegExp(
@@ -1249,20 +1263,54 @@ jobs:
       // 行为由上面的用例守；这里只钉 main() 没有绕过计划的第二条路（上一版的洞：
       // 步骤是 main() 里各自带 `if (due.contains(...))` 的闭包，删掉调用它们的那一
       // 行，八个便宜门全不跑而守卫照绿）。
-      expect('runGates('.allMatches(prePush), hasLength(1));
-      expect('scheduledGates('.allMatches(prePush), hasLength(1));
+      expect(callsNamed(prePushAst.unit, 'runGates'), hasLength(1));
+      expect(callsNamed(prePushAst.unit, 'scheduledGates'), hasLength(1));
+      final List<MethodInvocation> stepAdds = <MethodInvocation>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          prePushAst.unit,
+        ))
+          if ((call.methodName.name == 'add' ||
+                  call.methodName.name == 'addAll') &&
+              receiverOf(call) is SimpleIdentifier &&
+              (receiverOf(call)! as SimpleIdentifier).name == 'steps')
+            call,
+      ];
       expect(
-        RegExp(r'\bsteps\s*\.\.?add(All)?\(').allMatches(prePush),
+        stepAdds,
         hasLength(3),
         reason:
             'steps 只进三样东西：toolchain 自检、原生库核对（跑测试的门之前，'
             'test_flow/host_native_libs.dart），和 runGates 的结果',
       );
-      expect(prePush, contains('steps.addAll(await runGates('));
-      // 原生库核对不是门，是跑测试前的前提：只看计划里有没有加载 prebuilt 的门。
-      expect(prePush, contains('scheduled.any(loadsHostNativeLibs)'));
       expect(
-        RegExp(r'due\.contains\(').allMatches(prePush),
+        stepAdds.any((MethodInvocation call) {
+          if (call.methodName.name != 'addAll') return false;
+          if (call.argumentList.arguments.length != 1) return false;
+          final Expression arg =
+              call.argumentList.arguments.single.argumentExpression;
+          return arg is AwaitExpression &&
+              arg.expression is MethodInvocation &&
+              (arg.expression as MethodInvocation).methodName.name ==
+                  'runGates';
+        }),
+        isTrue,
+      );
+      // 原生库核对不是门，是跑测试前的前提：只看计划里有没有加载 prebuilt 的门。
+      expect(
+        countExpressions(prePushAst.unit, 'scheduled.any(loadsHostNativeLibs)'),
+        greaterThan(0),
+      );
+      final List<MethodInvocation> dueContains = <MethodInvocation>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          prePushAst.unit,
+        ))
+          if (call.methodName.name == 'contains' &&
+              receiverOf(call) is SimpleIdentifier &&
+              (receiverOf(call)! as SimpleIdentifier).name == 'due')
+            call,
+      ];
+      expect(
+        dueContains,
         hasLength(2),
         reason:
             'main() 里不再按门各写一个 `if (due.contains(...))`：到期与否只在 '
@@ -1311,27 +1359,70 @@ jobs:
   test('pre_push_check 只有一处起进程，带租约的步骤都把自己的进程组交给它', () {
     // 直接 Process.start 在 tool/ 里整体禁止（step_processes_guard_test.dart）；
     // 这里管 pre_push_check 自己：起进程只走 _spawn 里那一处 steps.start。
+    final List<MethodInvocation> startCalls = <MethodInvocation>[
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(
+        prePushAst.unit,
+      ))
+        if (call.methodName.name == 'start' &&
+            receiverOf(call) is SimpleIdentifier &&
+            const <String>{
+              'Process',
+              'step',
+              'steps',
+            }.contains((receiverOf(call)! as SimpleIdentifier).name))
+          call,
+    ];
     expect(
-      RegExp(r'\b(?:Process|steps?)\.start\b').allMatches(prePush).length,
-      1,
+      startCalls,
+      hasLength(1),
       reason:
           '起进程只走 _spawn：别处起的子进程不进步骤的 StepProcesses，'
           '既不受该步骤的内存上限约束，步骤结束时也不会被收掉',
     );
-    final List<String> leased = prePush.split('gate.run(').skip(1).toList();
-    expect(leased.length, greaterThanOrEqualTo(5));
-    for (final String call in leased) {
+    final List<MethodInvocation> gateRuns = <MethodInvocation>[
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(
+        prePushAst.unit,
+      ))
+        if (call.methodName.name == 'run' &&
+            receiverOf(call) is SimpleIdentifier &&
+            (receiverOf(call)! as SimpleIdentifier).name == 'gate')
+          call,
+    ];
+    expect(gateRuns.length, greaterThanOrEqualTo(5));
+    for (final MethodInvocation call in gateRuns) {
       // 步骤体的形参就是它的 StepProcesses；形参之后要真的把它交出去
       // （steps: steps / 传给 _spawn），否则子进程不归这个步骤。
-      final String head = call.substring(0, call.length.clamp(0, 900));
-      const String p = 'StepProcesses steps';
-      final int param = head.indexOf(p);
-      expect(param, isNonNegative, reason: '有带租约的步骤没接自己的进程组：$head');
       expect(
-        RegExp(r'\bsteps\b').hasMatch(head.substring(param + p.length)),
-        isTrue,
-        reason: '步骤拿到了进程组却没交给子进程：$head',
+        call.argumentList.arguments.length,
+        greaterThanOrEqualTo(3),
+        reason: 'gate.run 调用缺少步骤体：${call.toSource()}',
       );
+      final Expression bodyArg =
+          call.argumentList.arguments[2].argumentExpression;
+      expect(
+        bodyArg,
+        isA<FunctionExpression>(),
+        reason: '有带租约的步骤没用闭包接自己的进程组：${call.toSource()}',
+      );
+      final FunctionExpression fn = bodyArg as FunctionExpression;
+      final bool hasStepProcessesParam =
+          fn.parameters?.parameters.any((FormalParameter param) {
+            final TypeAnnotation? type = param.type;
+            return param.name?.lexeme == 'steps' &&
+                type is NamedType &&
+                type.name.lexeme == 'StepProcesses';
+          }) ??
+          false;
+      expect(
+        hasStepProcessesParam,
+        isTrue,
+        reason: '有带租约的步骤没接自己的进程组：${call.toSource()}',
+      );
+      final bool passesSteps = nodesOf<SimpleIdentifier>(fn.body).any(
+        (SimpleIdentifier id) =>
+            id.thisOrAncestorOfType<Comment>() == null && id.name == 'steps',
+      );
+      expect(passesSteps, isTrue, reason: '步骤拿到了进程组却没交给子进程：${call.toSource()}');
     }
     // 整棵树的上限装得下每一种步骤自己的上限（不再让 analyze 跑在测试的上限下）。
     for (final HeavyKind kind in kPrePushStepKinds) {
@@ -1343,14 +1434,29 @@ jobs:
     final Set<String> kinds = <String>{
       for (final HeavyKind k in kPrePushStepKinds) k.name,
     };
-    for (final Match m in RegExp(
-      r'gate\.run\(\s*HeavyKind\.(\w+)',
-    ).allMatches(prePush)) {
-      expect(
-        kinds,
-        contains(m.group(1)),
-        reason: 'pre_push_check 用了 kPrePushStepKinds 之外的步骤种类',
-      );
+    for (final MethodInvocation call in gateRuns) {
+      final Expression kindArg =
+          call.argumentList.arguments.first.argumentExpression;
+      final String? kindName = switch (kindArg) {
+        PrefixedIdentifier(
+          prefix: SimpleIdentifier(name: 'HeavyKind'),
+          :final SimpleIdentifier identifier,
+        ) =>
+          identifier.name,
+        PropertyAccess(:final SimpleIdentifier propertyName)
+            when receiverOf(kindArg) is SimpleIdentifier &&
+                (receiverOf(kindArg)! as SimpleIdentifier).name ==
+                    'HeavyKind' =>
+          propertyName.name,
+        _ => null,
+      };
+      if (kindName != null) {
+        expect(
+          kinds,
+          contains(kindName),
+          reason: 'pre_push_check 用了 kPrePushStepKinds 之外的步骤种类',
+        );
+      }
     }
     // 经 leaseKindOf 定租约的门也只用这些种类。
     for (final LocalGate gate in LocalGate.values) {

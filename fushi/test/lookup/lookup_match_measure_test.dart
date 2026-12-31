@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show IfStatement, Statement, Block, ReturnStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -8,6 +10,8 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 手柄查词模式在查词交给副屏查词页时（页内不弹窗、副屏不回报命中长度）由本机量命中
 /// 长度：四页（阅读器、视频、漫画、歌词）共用 [measureLookupMatchGraphemes]，右摇杆
@@ -103,15 +107,37 @@ void main() {
   });
 
   group('四页查词交给副屏时都用同一个 helper 量命中长度', () {
+    Block companionBranch(String source, String method, String route) {
+      final IfStatement branch =
+          nodesOf<IfStatement>(DartSource(source).body(method)).singleWhere(
+            (IfStatement node) => normalizeCode(
+              node.expression.toSource(),
+            ).contains(normalizeCode(route)),
+          );
+      return branch.thenStatement as Block;
+    }
+
+    void expectMeasuredBeforeReturn(Block branch) {
+      final Statement exit = branch.statements
+          .whereType<ReturnStatement>()
+          .first;
+      expect(
+        callsNamed(branch, 'measureLookupMatchGraphemes').single.end,
+        lessThan(exit.offset),
+      );
+    }
+
     test('阅读器：副屏分支给手柄查词量长度，页内分支换算成字素', () {
       final String src = _read(
         'lib/src/pages/implementations/reader_fushi/lookup.part.dart',
       );
-      final int route = src.indexOf('await _routeLookupToCompanion(data');
-      expect(route, greaterThan(0));
-      final String branch = src.substring(route, src.indexOf('return;', route));
-      expect(branch, contains('controller != null'));
-      expect(branch, contains('measureLookupMatchGraphemes('));
+      final Block branch = companionBranch(
+        src,
+        '_handleTextSelected',
+        'await _routeLookupToCompanion(data,',
+      );
+      expect(branch.toSource(), contains('controller != null'));
+      expectMeasuredBeforeReturn(branch);
       expect(
         'lookupMatchedGraphemes(\n'.allMatches(src).length,
         greaterThanOrEqualTo(2),
@@ -126,15 +152,17 @@ void main() {
       final String src = _read(
         'lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart',
       );
-      final int route = src.indexOf('await routeCompanionLookup(');
-      expect(route, greaterThan(0));
-      final String branch = src.substring(
-        route,
-        src.indexOf('_lastLookupPositionMs', route),
+      final Block branch = companionBranch(
+        src,
+        '_lookupAt',
+        'await routeCompanionLookup(',
       );
-      expect(branch, contains('measureLookupMatchGraphemes('));
-      expect(branch, contains('ref.read(dictionaryLookupProvider)'));
-      expect(branch, isNot(contains('return 0;\n    }')));
+      final ReturnStatement result = branch.statements.last as ReturnStatement;
+      expect(
+        result.expression,
+        same(callsNamed(branch, 'measureLookupMatchGraphemes').single),
+      );
+      expect(countExpressions(result, 'ref.read(dictionaryLookupProvider)'), 1);
     });
 
     test('漫画：认领到手柄请求时副屏分支量长度', () {
@@ -145,14 +173,18 @@ void main() {
       final String src = _read(
         'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       );
-      final int route = src.indexOf(
+      final Block branch = companionBranch(
+        src,
+        'processSelection',
         'await routeCompanionLookup(text: term, sentence: _lastSentence)',
       );
-      expect(route, greaterThan(0));
-      final String branch = src.substring(route, src.indexOf('return;', route));
+      expectMeasuredBeforeReturn(branch);
       expect(
-        branch,
-        contains('measureLookupMatchGraphemes(_matchSearch, term)'),
+        countExpressions(
+          branch,
+          'measureLookupMatchGraphemes(_matchSearch, term)',
+        ),
+        1,
       );
       expect(src, contains('lookupMatchedGraphemes(term, highlightCount)'));
     });

@@ -10,6 +10,7 @@ import 'package:fushi/src/media/video/video_player_shortcuts.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 哑动作实例：每个回调都是 no-op，只用来把 [videoActionCallbacks] 的 **keys** 取出来。
 /// 守卫比对的是「哪些动作接过线」，与回调具体做什么无关。
@@ -326,14 +327,7 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/video_fushi_page.dart',
       ).readAsStringSync();
-      const String marker =
-          'bool _shouldRenderControlItem(VideoControlItem item) {';
-      final int start = src.indexOf(marker);
-      expect(start, greaterThan(-1), reason: '找不到 _shouldRenderControlItem 定义');
-      // 只取函数体到第一个顶格收尾，避免把后面别的方法也扫进来。
-      final int end = src.indexOf('\n  }', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource(src).bodyCode('_shouldRenderControlItem');
       expect(
         body.contains('firstUnboundSlotIndex'),
         isTrue,
