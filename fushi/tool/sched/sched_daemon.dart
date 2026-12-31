@@ -710,6 +710,9 @@ class _Task {
   /// for remote tasks or when it could not be written.
   String? grant;
 
+  /// Local: its holder was seen to have it ([SchedDaemon._endDeaf]).
+  bool taken = false;
+
   /// Remote: the client was told it started (`remoteStarted`); it then
   /// hears how it ended, `remoteDone` or `remoteLost`.
   bool announced = false;
@@ -1037,6 +1040,7 @@ class SchedDaemon {
     this.congestedFor = kSchedCongestedFor,
     this.healthEvery = kSchedHealthEvery,
     SchedHealthSend? healthSend,
+    this.grantTaken = kSchedGrantTaken,
     this.onLog,
     String? Function()? stepProcessesWhy,
     SchedAutoGateFn? autoGate,
@@ -1600,6 +1604,9 @@ class SchedDaemon {
   /// [kSchedHealthEvery]; tests shorten it.
   final Duration healthEvery;
   final SchedHealthSend? _healthSendOf;
+
+  /// [kSchedGrantTaken]; tests shorten it.
+  final Duration grantTaken;
 
   /// The first quarantine's rest of a node whose batches keep failing
   /// (sched_remote_nodes.dart kSchedQuarantineFor; tests shorten it).
@@ -2212,7 +2219,13 @@ class SchedDaemon {
         _onMore(s, m);
       case 'cancel':
         final _Job? j = _jobs['${s.id}/${m['id']}'];
-        if (j != null) _end(j, kSchedEndCancelled);
+        if (j == null) return;
+        // Null: a client older than generation 99, whose
+        // every local task goes on until its localDone.
+        if (m['begun'] case final List<Object?> begun) {
+          _takeBack(j, (_Task t) => !begun.contains(t.id), 'never begun');
+        }
+        _end(j, kSchedEndCancelled);
       case 'placeable':
         _onPlaceable(s, m);
       case 'status':
@@ -3293,6 +3306,50 @@ class SchedDaemon {
     }
   }
 
+  /// Frees the slots of [j]'s local tasks that [untaken] says nobody runs: no
+  /// localDone will ever come for them. 2026-12-31 one such task had the only
+  /// slot of a machine for 21 minutes, until its client went.
+  void _takeBack(_Job j, bool Function(_Task t) untaken, String why) {
+    for (final String id in j.tasks.toList()) {
+      final _Task? t = _tasks[id];
+      if (t == null || !t.local || !untaken(t)) continue;
+      _log('${schedSlotLabel(t.node, t.slot)} ${t.id} taken back: $why');
+      t
+        ..killed = true
+        ..stoppedAs ??= SchedTaskOutcome.cancelled;
+      _finishTask(t, infra: why);
+      _kick();
+    }
+  }
+
+  /// Ends the jobs whose client was handed a local slot and did not take it
+  /// ([SchedGrantHold]) for [grantTaken]: it does not read what it is sent, and
+  /// would keep the slot as long as it lives.
+  void _endDeaf(int now) {
+    for (final _Task t in _tasks.values.toList()) {
+      final String? grant = t.grant;
+      if (!t.local ||
+          grant == null ||
+          t.taken ||
+          now - t.startedUs < grantTaken.inMicroseconds) {
+        continue;
+      }
+      final File lock = File(grant);
+      // Its record goes when the holder lets go, before it says so.
+      if (_heldByAnother(lock) || !schedGrantJson(lock).existsSync()) {
+        t.taken = true;
+        continue;
+      }
+      final _Job? j = _jobs[t.job];
+      if (j == null) continue;
+      final String why =
+          'the slot it was given was not taken for '
+          '${grantTaken.inSeconds} s: its client does not answer';
+      _takeBack(j, (_Task o) => o.id == t.id, why);
+      _end(j, kSchedEndFailed, why: why);
+    }
+  }
+
   void _finishTask(
     _Task t, {
     int? exitCode,
@@ -3419,12 +3476,23 @@ class SchedDaemon {
     if (path == null) return;
     final File lock = File(path);
     if (_heldByAnother(lock)) return;
-    for (final File f in <File>[lock, schedGrantJson(lock)]) {
-      try {
-        if (f.existsSync()) f.deleteSync();
-      } on FileSystemException catch (e) {
-        _log('grant ${f.path}: $e');
-      }
+    RandomAccessFile? mine;
+    try {
+      // Locked while its record goes: a holder that comes for it now finds
+      // either the lock taken or the record gone, never half a grant.
+      mine = schedTryLock(lock);
+      if (mine == null) return;
+      final File record = schedGrantJson(lock);
+      if (record.existsSync()) record.deleteSync();
+    } on FileSystemException catch (e) {
+      _log('grant ${lock.path}: $e');
+    } finally {
+      mine?.closeSync();
+    }
+    try {
+      if (lock.existsSync()) lock.deleteSync();
+    } on FileSystemException catch (e) {
+      _log('grant ${lock.path}: $e');
     }
   }
 
@@ -4683,6 +4751,9 @@ class SchedDaemon {
           'slot': t.slot,
         }),
       );
+      // There from now on, not once its holder has it: the other schedulers
+      // here see by it that the slot is given away ([_readForeign]).
+      lock.createSync();
     } on FileSystemException catch (e) {
       _log('grant record ${lock.path}: $e');
       return null;
@@ -6419,6 +6490,7 @@ class SchedDaemon {
     if (_stopped) return;
     final int now = _nowUs;
     _scanForeign();
+    _endDeaf(now);
     _syncNodes();
     _lookAtHealth();
     final String? path = _configPath;

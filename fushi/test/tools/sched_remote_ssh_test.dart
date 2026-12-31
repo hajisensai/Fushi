@@ -399,7 +399,8 @@ void main() {
         hang(_a);
         fakeAsync((FakeAsync a) {
           unawaited(node.prefetch(_snapA, log: log));
-          a.elapse(const Duration(minutes: 5));
+          // The watch for silence goes by a real clock, the ceiling not.
+          a.elapse(kDistPrepareCeiling + const Duration(minutes: 1));
           expect(heard, <bool>[true]);
           unawaited(node.prefetch(_snapB, log: log));
           a.elapse(const Duration(minutes: 1));

@@ -707,10 +707,16 @@ const int kSchedProtocol = 1;
 /// long as it lasts (SchedCloudMissed). More names of credential files stay
 /// out of a guest's snapshot. Message fields unchanged.
 ///
-/// 99: the released scheduler keeps `health.json`, what it finds wrong with
+/// 99: `cancel` says in `begun` which local tasks go on until their localDone:
+/// a slot handed out that nobody took on is free again at once, and after
+/// [kSchedGrantTaken] also when its client says nothing
+/// (SchedJobHandle.localBegan). An older client's local tasks all go on, as
+/// they did.
+///
+/// 100: the released scheduler keeps `health.json`, what it finds wrong with
 /// itself (sched_health.dart), and on a session's machine has it sent. Message
 /// fields unchanged.
-const int kSchedGeneration = 99;
+const int kSchedGeneration = 100;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
@@ -799,6 +805,7 @@ const Set<String> kSchedDelegateMessages = <String>{
 /// this machine until all of them and the shared daemon agree again.
 const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
   'submit': <String>{'urgent'},
+  'cancel': <String>{'begun'},
 };
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
@@ -811,6 +818,10 @@ const Map<String, Set<String>> kSchedDelegateOptional = <String, Set<String>>{
 /// 12: the analyze job with `tool` / `dir` (generation 12); a
 /// generation-11 client sent paths relative to fushi/ without them.
 const int kSchedOldestClientGeneration = 12;
+
+/// How long a local grant may lie untaken (SchedGrantHold): its client reads
+/// what it is sent at once, so past this nobody ever will.
+const Duration kSchedGrantTaken = Duration(minutes: 1);
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
@@ -876,7 +887,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
-  'cancel': <String>['id'],
+  'cancel': <String>['id', 'begun'],
   'status': <String>['id'],
   'placeable': <String>[
     'id',
