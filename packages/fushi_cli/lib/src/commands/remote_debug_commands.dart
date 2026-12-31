@@ -17,6 +17,7 @@ const List<CtlCommandGroup> remoteDebugCommandGroups = <CtlCommandGroup>[
     name: 'debug',
     summary: '限时远程调试：开关本机窗口 / 看所连主机或已配对设备的日志',
     errorHints: <String, String>{
+      'host_not_paired': '还没有连接任何主机：先 fushi_cli peer pair，或在「设置 › 互联」里配对',
       'host_debug_unavailable': '所连主机没有打开远程调试：在主机的「设置 › 互联」里打开',
     },
     commands: <CtlCommandSpec>[

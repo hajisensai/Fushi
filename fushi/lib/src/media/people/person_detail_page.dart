@@ -20,6 +20,7 @@ import 'package:fushi/src/media/links/media_link_opener.dart';
 import 'package:fushi/src/media/links/media_links_section.dart'
     show mediaLinkCoverMaterial;
 import 'package:fushi/src/media/people/person_directory.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -183,7 +184,9 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage>
     return FutureBuilder<PersonPageData?>(
       future: _data,
       builder: (BuildContext context, AsyncSnapshot<PersonPageData?> snap) {
-        final PersonPageData? data = snap.data;
+        final PersonPageData? data = snap.data?.visibleTo(
+          MediaVisibility.of(context),
+        );
         final String title =
             data?.cluster.displayName ??
             widget.initialName ??
