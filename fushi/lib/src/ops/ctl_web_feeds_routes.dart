@@ -58,9 +58,13 @@ List<FushiOp> buildWebFeedsOpsFor({
         final GReaderListing listing = await s.open(
           _streamOf(args.text(WebFeedsOps.stream)),
         );
+        // 每轮至少多出一篇才接着取：服务器只给编号、不给条目时不会一直翻下去。
+        int before = -1;
         while (listing.failure == null &&
             listing.hasMore &&
+            listing.ids.length > before &&
             listing.ids.length < limit) {
+          before = listing.ids.length;
           await s.more(listing);
         }
         return <String, Object?>{

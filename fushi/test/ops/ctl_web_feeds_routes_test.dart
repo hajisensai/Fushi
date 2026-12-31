@@ -24,6 +24,9 @@ void main() {
   late bool enabled;
   late Set<String> readIds;
 
+  /// 非 null：服务器每页都给新编号和新的续传标记，却从不给条目；值是已给的页数。
+  int? endlessPages;
+
   http.Response json(Object? body) => http.Response(jsonEncode(body), 200);
 
   Future<http.Response> answer(http.Request r) async {
@@ -49,6 +52,15 @@ void main() {
           ],
         });
       case 'stream/items/ids':
+        if (endlessPages case final int page) {
+          endlessPages = page + 1;
+          return json(<String, Object?>{
+            'itemRefs': <Object?>[
+              <String, Object?>{'id': '${100 + page}'},
+            ],
+            'continuation': 'c$page',
+          });
+        }
         return json(<String, Object?>{
           'itemRefs': <Object?>[
             for (final String id in <String>['1', '2'])
@@ -56,6 +68,9 @@ void main() {
           ],
         });
       case 'stream/items/contents':
+        if (endlessPages != null) {
+          return json(<String, Object?>{'items': <Object?>[]});
+        }
         return json(<String, Object?>{
           'items': <Object?>[
             for (final String id in <String>['1', '2'])
@@ -92,6 +107,7 @@ void main() {
     online = true;
     enabled = true;
     readIds = <String>{};
+    endlessPages = null;
     service = GReaderService(
       prefs: MemoryPrefStore(),
       client: MockClient(answer),
@@ -235,6 +251,17 @@ void main() {
     online = true;
     expect((await result('web.feeds.sync'))['pending'], 0);
     expect(readIds, hasLength(1));
+  });
+
+  test('服务器只给编号、不给条目：取到没有新文章就停，不会一直翻', () async {
+    await invoke('web.feeds.sign-in', credentials);
+    endlessPages = 0;
+    final Map<String, Object?> listed = await result(
+      'web.feeds.articles',
+      <String, Object?>{'stream': 'all'},
+    );
+    expect(listed['articles'], isEmpty);
+    expect(endlessPages, lessThan(5));
   });
 
   test('「浏览器」模块关着时都不可用', () async {
