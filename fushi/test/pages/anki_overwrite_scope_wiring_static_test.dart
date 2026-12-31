@@ -100,7 +100,7 @@ void main() {
     );
     expect(js, contains(': { expression, reading };'));
     final int duplicateBridgeIdx = js.indexOf(
-      "'duplicateCheck', dupArgs",
+      'checkMinedCard(dupArgs)',
       scheduledCheckIdx,
     );
     expect(
