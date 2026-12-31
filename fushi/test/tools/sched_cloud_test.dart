@@ -232,7 +232,7 @@ void main() {
     });
 
     test('两台调度器同时抄同一条分支：晚到的旧的盖不掉新的，'
-        '两边都看得到最新的（BUG-6873）', () async {
+        '两边都看得到最新的（BUG-6902）', () async {
       final Map<SchedCloudProvider, String> boxes =
           <SchedCloudProvider, String>{
             for (final SchedCloudProvider p in SchedCloudProvider.values)

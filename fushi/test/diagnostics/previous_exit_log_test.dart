@@ -2081,7 +2081,7 @@ void main() {
     expect(summary.readAsStringSync(), isEmpty);
   });
 
-  group('Windows：几份程序共用诊断目录时各认各的（BUG-6502）', () {
+  group('Windows：几份程序共用诊断目录时各认各的（BUG-6905）', () {
     useWindowsOpenFileSemantics(prefix: 'session_marker');
 
     const String installed = r'D:\Fushi\fushi.exe';

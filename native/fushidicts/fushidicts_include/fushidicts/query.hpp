@@ -50,7 +50,7 @@ struct GlossaryEntry {
   std::string rules;
   // 本条记录在所属词典 blobs 文件里的偏移。导入按词典原始行序顺序写记录，所以同一本
   // 词典内偏移升序就是原始行序，且与从哪个键、哪次查库、同时查了哪些词典无关——
-  // Lookup 合并多条变形路径时靠它还原词典内的先后（BUG-6878）。只供引擎内部，不出 FFI。
+  // Lookup 合并多条变形路径时靠它还原词典内的先后（BUG-6955）。只供引擎内部，不出 FFI。
   uint64_t record_offset = 0;
   const uint8_t* compressed_data = nullptr;
   uint32_t compressed_size = 0;

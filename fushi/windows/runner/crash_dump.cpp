@@ -485,7 +485,7 @@ namespace fushi
       static_cast<unsigned long long>(static_cast<ULONG_PTR>(lparam)), unix_ms);
     if (n <= 0 || n >= static_cast<int>(sizeof(line))) return;
     // 追加、允许别的进程同时写：开发构建与安装版共用这个文件，关机时两边几乎同时收到
-    // WM_ENDSESSION，整份覆写会只剩后写的那条（BUG-6502）。
+    // WM_ENDSESSION，整份覆写会只剩后写的那条（BUG-6905）。
     HANDLE file = CreateFileW(path, FILE_APPEND_DATA,
       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);

@@ -180,7 +180,7 @@ const String kNativeTestRootEnvironment = 'FUSHI_TEST_ROOT';
 /// 非 Windows、或两个根都没有时返回 null。
 ///
 /// 读取端必须跟着写入端走：读完要清空，只看 `%LOCALAPPDATA%` 会让测试实例读走并清掉
-/// 安装版的证据，自己的反而读不到（BUG-6502）。
+/// 安装版的证据，自己的反而读不到（BUG-6905）。
 String? resolveWindowsEvidencePath(
   String relative, {
   required bool isWindows,

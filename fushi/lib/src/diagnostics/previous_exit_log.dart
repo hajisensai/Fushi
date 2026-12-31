@@ -490,7 +490,7 @@ class SessionMarker {
 String _normalizeWindowsExePath(String path) =>
     path.trim().replaceAll('/', r'\').toLowerCase();
 
-/// [exePath] 这份程序自己的会话标记文件名（BUG-6502）。没用测试根隔离的开发构建与安装版
+/// [exePath] 这份程序自己的会话标记文件名（BUG-6905）。没用测试根隔离的开发构建与安装版
 /// 共用同一个诊断目录，标记共用一份时，后启动的那份会把别人的会话当成自己的「上次进程」：
 /// 开发构建崩了，安装版报闪退。「上次怎么没的」其余证据（事件日志、会话结束记录）都按标记里
 /// 的 pid 认领，标记分开了它们也就跟着分开。
