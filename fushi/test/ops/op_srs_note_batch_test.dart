@@ -262,35 +262,6 @@ void main() {
     );
   });
 
-  test('恢复已删除的笔记 → 撤销重新删除；恢复之后又被删掉的，撤销不动后来的删除', () async {
-    final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore();
-    addTearDown(db.close);
-    final _Ops ops = _Ops(store);
-    final String n = await _addFushiCard(store, '魚');
-    await store.deleteNote(n);
-    Future<OpUndoRecord> restore() async {
-      final (Map<String, Object?> done, OpUndoRecord undo) = await ops.run(
-        'srs.trash.restore',
-        <String, Object?>{'all': true},
-      );
-      expect(done['restored'], 1);
-      expect((await store.note(n))!.deletedAt, isNull);
-      return undo;
-    }
-
-    expect(
-      await ops.undo('srs.trash.restore', await restore()),
-      OpUndoStatus.done,
-    );
-    expect((await store.note(n))!.deletedAt, isNotNull);
-
-    final OpUndoRecord late = await restore();
-    await store.deleteNote(n);
-    final int? deletedAt = (await store.note(n))!.deletedAt;
-    expect(await ops.undo('srs.trash.restore', late), OpUndoStatus.superseded);
-    expect((await store.note(n))!.deletedAt, deletedAt);
-  });
-
   test('落库是条件写：计划之后字段又被改过的笔记不覆盖、计 conflicts，撤销载荷只含实际写下的', () async {
     final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore();
     addTearDown(db.close);

@@ -30,7 +30,13 @@ Future<void> _until(
   bool Function() done,
   String what,
 ) async {
-  await pumpRealUntil(tester, done, what: what);
+  // 对话框与行的进出场要推进时钟才走完。
+  await pumpRealUntil(
+    tester,
+    done,
+    what: what,
+    pumpStep: const Duration(milliseconds: 50),
+  );
   await tester.pump(const Duration(seconds: 1));
 }
 
