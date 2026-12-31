@@ -713,6 +713,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）':
       'Add trackers from the subscribed public list to new downloads (fetches the list online while on)',
   'Tracker 订阅地址': 'Tracker subscription URL',
+  '不给共享 IP 名单里的地址上传（开着上传时联网更新名单，仍可从它们下载）':
+      'Do not upload to addresses on a shared IP blocklist (the list is fetched while uploading is on; downloading from them still works)',
+  '共享 IP 名单地址': 'Shared IP blocklist URL',
   'qBittorrent WebUI 地址': 'qBittorrent WebUI address',
   'qBittorrent 用户名': 'qBittorrent username',
   'qBittorrent 密码': 'qBittorrent password',

@@ -242,6 +242,8 @@ torrent:
   #   - "/mnt/pc-video"
   tracker_subscription: true    # 新下载自动追加订阅的公共 Tracker 列表（内置引擎与 qBittorrent 都用；开着时会联网拉取列表，与 app 默认一致）；false = 不拉
   tracker_subscription_url: "https://cf.trackerslist.com/best.txt"   # Tracker 订阅地址（http/https）
+  upload_blocklist: true        # 不给共享 IP 名单里的地址上传，仍可从它们下载（只对内置引擎；upload_enabled 开着才联网，每 4 小时更新）
+  upload_blocklist_url: "https://bcr.pbh-btn.com/combine/all.txt"   # 名单地址（http/https，每行一个 IP / CIDR；默认是 PeerBanHelper 社区的 BTN 名单，CC BY 4.0）
 qbittorrent:                  # engine=qbittorrent 或 auto 无内置库时用
   url: "http://127.0.0.1:8080"
   username: "admin"
