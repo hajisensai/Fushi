@@ -741,7 +741,11 @@ const int kSchedProtocol = 1;
 /// 106: assistance also takes a pull request whose fast gate, package tests or
 /// extension checks queue at once, the test libraries being cached. Message
 /// fields unchanged.
-const int kSchedGeneration = 106;
+///
+/// 107: assistance also runs shards of the full run a develop commit waits
+/// with in release.yml, where this machine may sign them; dist_test
+/// --as-hosted. Message fields unchanged.
+const int kSchedGeneration = 107;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

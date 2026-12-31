@@ -63,6 +63,35 @@ void main() {
       }
     });
 
+    test('release assistance takes no commit, base or items of its own', () {
+      final LocalGateOptions o = LocalGateOptions.parse(<String>[
+        '--assist-release',
+        '--repo=o/n',
+      ]);
+      expect(o.assistRelease, isTrue);
+      expect(o.assistHosted, isTrue);
+      expect(o.cancelHosted, isFalse);
+      expect(
+        o.priority(<String, String>{kLocalGatePriorityEnv: 'gate'}),
+        SchedPriority.normal,
+      );
+      for (final String more in <String>[
+        '--pr=7',
+        '--ref=develop',
+        '--base=main',
+        '--only=tests',
+        '--assist-hosted',
+        '--no-status',
+        '--workdir=/x',
+      ]) {
+        expect(
+          () => LocalGateOptions.parse(<String>['--assist-release', more]),
+          throwsFormatException,
+          reason: more,
+        );
+      }
+    });
+
     test('manual and automatic assistance never claim merge priority', () {
       final assist = LocalGateOptions.parse(['--pr=7', '--assist-hosted']);
       final gate = LocalGateOptions.parse(['--pr=7']);

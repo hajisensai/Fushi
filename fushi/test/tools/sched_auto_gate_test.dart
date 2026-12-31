@@ -135,6 +135,10 @@ class _World {
   final Map<int, Completer<int>> exits = <int, Completer<int>>{};
   final List<int> killed = <int>[];
 
+  /// The develop commit whose full run waits, and how often that was asked.
+  String? release;
+  int releaseAsked = 0;
+
   String get common => '${tmp.path}/common';
 
   AutoGateConfig config({int pollSeconds = 120, int maxRunning = 2}) =>
@@ -154,6 +158,10 @@ class _World {
       return _listJson(open);
     },
     allowlist: (AutoGateConfig _) async => _allow,
+    release: (AutoGateConfig _) async {
+      releaseAsked++;
+      return release;
+    },
     launch: (AutoGateConfig _, AutoGateClaim claim, File _) async {
       started.add(claim);
       final int pid = 5000 + started.length;
@@ -985,6 +993,56 @@ void main() {
       },
     );
 
+    test('the full run develop waits with: after every pull request, one at '
+        'a time, not again once it is settled', () async {
+      final SchedAutoGate g = w.gate()..configure(assist());
+      w.release = _sha(900);
+      w.open = <AutoGatePr>[
+        _pr(1, queued: <String>{unit}),
+      ];
+      await g.debugPoll();
+      // Seen queued once only: nothing of a pull request starts yet.
+      expect(w.started.single.release, isTrue);
+      expect(w.started.single.pr.sha, _sha(900));
+      expect(g.running, isEmpty, reason: 'no pull request to end it by');
+      expect(g.keepsAlive, isTrue);
+      expect(g.statusLines().join(), contains('release.yml of develop'));
+      await g.debugPoll();
+      expect(w.started.map((AutoGateClaim c) => c.release), <bool>[
+        true,
+        false,
+      ]);
+      await g.debugPoll();
+      expect(w.started, hasLength(2));
+      w.exits[5001]!.complete(1);
+      await pumpEventQueue();
+      w.open = <AutoGatePr>[];
+      await g.debugPoll();
+      expect(w.started, hasLength(2), reason: 'one shard of it was red');
+      w.release = _sha(901);
+      w.idle = false;
+      final int asked = w.releaseAsked;
+      await g.debugPoll();
+      expect(w.releaseAsked, asked);
+      w.idle = true;
+      await g.debugPoll();
+      expect(w.started.last.pr.sha, _sha(901));
+      g.configure(const AutoGateConfig.off('test'));
+      expect(w.killed, contains(5003));
+    });
+
+    test('a whole merge gate daemon, or one that retires, runs none', () async {
+      w.release = _sha(900);
+      final SchedAutoGate full = w.gate()..configure(w.config());
+      await full.debugPoll();
+      final SchedAutoGate old = w.gate()
+        ..configure(assist())
+        ..retire();
+      await old.debugPoll();
+      expect(w.releaseAsked, 0);
+      expect(w.started, isEmpty);
+    });
+
     test('off: nothing is listed', () async {
       final SchedAutoGate g = w.gate();
       g.tick();
@@ -1334,6 +1392,20 @@ void main() {
         <String>[
           'tool/local_gate.dart',
           '--pr=5202',
+          '--repo=hajisensai/Fushi',
+        ],
+      );
+    });
+
+    test('the full run of develop is named by nothing but the option', () {
+      expect(
+        autoGateCommand(
+          AutoGateConfig(checkout: '/src/Fushi', assistOnly: true),
+          AutoGateClaim.release(_sha(1)),
+        ),
+        <String>[
+          'tool/local_gate.dart',
+          '--assist-release',
           '--repo=hajisensai/Fushi',
         ],
       );
