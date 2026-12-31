@@ -216,6 +216,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.setVoice': TtsStudioOps.setVoice,
   'TtsStudioOps.setLine': TtsStudioOps.setLine,
   'TtsStudioOps.setLines': TtsStudioOps.setLines,
+  'TtsStudioOps.cueLines': TtsStudioOps.cueLines,
+  'TtsStudioOps.setCueLines': TtsStudioOps.setCueLines,
   'TtsStudioOps.illustrations': TtsStudioOps.illustrations,
   'TtsStudioOps.setAvatar': TtsStudioOps.setAvatar,
   'TtsStudioOps.removeAvatar': TtsStudioOps.removeAvatar,

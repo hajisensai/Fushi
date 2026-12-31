@@ -25,7 +25,8 @@ import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/tts_cast_submission.dart' show kTtsCastLineFields;
-import 'package:fushi_audio/fushi_audio.dart' show Audiobook;
+import 'package:fushi_audio/fushi_audio.dart'
+    show AudioCue, Audiobook, SubtitleRematchCodec;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, FushiDatabase, StoredPath, TagHostKind;
@@ -298,6 +299,9 @@ void main() {
   late Set<String> hiddenBooks;
   late CtlLockedWorks locks;
 
+  /// 有声书的字幕。
+  late List<AudioCue> cues;
+
   /// 一张 [width]×[height] 的图，返回绝对路径。
   String picture(String name, int width, int height) {
     final File file = File(p.join(tmp.path, name));
@@ -334,6 +338,7 @@ void main() {
     series = null;
     hiddenBooks = <String>{};
     locks = CtlLockedWorks.none;
+    cues = <AudioCue>[];
     tasks = TtsCastAnnotateTasks(
       runner: (TtsCastAnnotateTask task) => annotator(task),
       blocker: (String _) => annotateBlocker,
@@ -386,6 +391,7 @@ void main() {
         ),
       ],
       lockedWorks: () async => locks,
+      cues: (String _) async => cues,
     );
     ops = buildTtsStudioOpsFor(
       OpDescribeKit(OpContext(ref: _UnusedRef())),
@@ -1187,6 +1193,131 @@ void main() {
     expect((await undo.revert(dave.receipt)).status, OpUndoStatus.superseded);
     stored = await castStore.load('b1');
     expect(stored.lines['1:10']!.speaker, 'Bob');
+  });
+
+  // 'tts.studio.cast.cues' / 'tts.studio.cast.cues.set'
+  test('没对上正文的字幕：列出、写回、读取后变了的退回、可撤销；改名跟着走', () async {
+    series = '';
+    await seedCast();
+    AudioCue cue(int i, String text, {int? section, int file = 0}) => AudioCue()
+      ..bookKey = 'b1'
+      ..chapterHref = ''
+      ..sentenceIndex = i
+      ..text = text
+      ..startMs = i * 1000
+      ..endMs = i * 1000 + 900
+      ..audioFileIndex = file
+      ..textFragmentId = section == null
+          ? ''
+          : SubtitleRematchCodec.encodeHit(
+              sectionIndex: section,
+              normCharStart: 0,
+              normCharEnd: 2,
+            );
+    cues = <AudioCue>[
+      cue(2, '「おい」'),
+      cue(0, '第一章'),
+      cue(1, 'いち', section: 1),
+      cue(0, 'おわり', file: 1),
+    ];
+    final String path = _path('b1', '/cast/cues');
+    Future<List<Map<Object?, Object?>>> read([
+      Map<String, String> query = const <String, String>{},
+    ]) async {
+      final Map<Object?, Object?> page =
+          (await _call(routes, 'GET', path, query: query))!
+              as Map<Object?, Object?>;
+      expect(page['total'], (page['cues']! as List<Object?>).length);
+      return (page['cues']! as List<Object?>).cast<Map<Object?, Object?>>();
+    }
+
+    List<Map<Object?, Object?>> rows = await read();
+    expect(
+      <Object?>[for (final Map<Object?, Object?> r in rows) r['cue']],
+      <String>['0:0:0', '0:2000:2', '1:0:0'],
+    );
+    expect(
+      <Object?>[for (final Map<Object?, Object?> r in rows) r['section']],
+      <int?>[null, 1, 1],
+    );
+    expect(<Object?>[
+      for (final Map<Object?, Object?> r in rows) r['speaker'],
+    ], everyElement(isNull));
+    expect(await read(<String, String>{'all': 'true'}), hasLength(4));
+    expect(await read(<String, String>{'section': '1'}), hasLength(2));
+
+    Map<String, Object?> item(int i, String? speaker) => <String, Object?>{
+      'cue': rows[i]['cue'],
+      'rev': rows[i]['rev'],
+      'speaker': speaker,
+    };
+    final Map<String, Object?> before = (await castStore.load('b1')).toJson();
+    await expectLater(
+      () => _call(
+        routes,
+        'PUT',
+        path,
+        body: <String, Object?>{
+          'cues': <Object?>[item(0, 'narrator'), item(1, 'Dave')],
+        },
+      ),
+      _failure(400),
+    );
+    expect((await castStore.load('b1')).toJson(), before);
+
+    final Map<String, Object?> batch = <String, Object?>{
+      'cues': <Object?>[item(0, 'narrator'), item(1, 'Dave')],
+      'newCharacters': <String>['Dave'],
+    };
+    ({Map<Object?, Object?> result, Map<String, Object?> receipt}) r =
+        await edit(TtsStudioOps.setCueLines, 'PUT', path, batch);
+    expect(r.result['set'], 2);
+    expect(r.result['changed'], 2);
+    rows = await read();
+    expect(
+      <Object?>[for (final Map<Object?, Object?> r in rows) r['speaker']],
+      <String?>['narrator', 'Dave', null],
+    );
+    expect((await castStore.load('b1')).roster, contains('Dave'));
+
+    // 拿旧 rev 再写：退回，不覆盖。
+    r = await edit(TtsStudioOps.setCueLines, 'PUT', path, batch);
+    expect(r.result['set'], 0);
+    expect(
+      <Object?>[
+        for (final Object? x in r.result['rejected']! as List<Object?>)
+          (x! as Map<Object?, Object?>)['reason'],
+      ],
+      <String>['changed_since_read', 'changed_since_read'],
+    );
+
+    // 清掉一条、撤销、撤销前角色改过名 → 不覆盖。
+    r = await edit(TtsStudioOps.setCueLines, 'PUT', path, <String, Object?>{
+      'cues': <Object?>[item(1, null)],
+    });
+    expect((await castStore.load('b1')).cueLines, hasLength(1));
+    final OpUndo undo = opOf(TtsStudioOps.setCueLines).undo!;
+    expect((await undo.revert(r.receipt)).status, OpUndoStatus.done);
+    expect((await castStore.load('b1')).cueLines, hasLength(2));
+    await castStore.update('b1', (TtsCast c) => c.renameSpeaker('Dave', 'Bob'));
+    expect((await read())[1]['speaker'], 'Bob');
+
+    // 重新匹配后对上了正文：该按正文那一句改。
+    rows = await read();
+    final Map<String, Object?> late = <String, Object?>{
+      'cues': <Object?>[item(1, 'Alice')],
+    };
+    cues[0].textFragmentId = SubtitleRematchCodec.encodeHit(
+      sectionIndex: 2,
+      normCharStart: 0,
+      normCharEnd: 4,
+    );
+    r = await edit(TtsStudioOps.setCueLines, 'PUT', path, late);
+    expect(
+      ((r.result['rejected']! as List<Object?>).single!
+          as Map<Object?, Object?>)['reason'],
+      'aligned',
+    );
   });
 
   // 'tts.studio.cast.lines.set'

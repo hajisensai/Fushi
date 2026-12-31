@@ -38,8 +38,35 @@ const Map<String, String> _kProbeOptions = <String, String>{
   'feature': 'probe',
   'value': 'probe',
   'user': 'probe',
+};
+
+/// 「带」与「不带」各试一遍的选项：有的命令必填（`anki delete --collection`），有的命令
+/// 拿它代替位置参数、两个一起给就是用法错误（服务端 `scrape search --collection`）。
+const Map<String, String> _kProbeEitherOptions = <String, String>{
   'collection': 'probe',
 };
+
+/// 按 [parser] 真有的选项把 [values] 拼成 argv；[_kProbeEitherOptions] 有命中时多给一份
+/// 带上它们的。
+List<List<String>> _probeOptionSets(
+  ArgParser parser,
+  Map<String, String> values,
+) {
+  List<String> argv(Map<String, String> values) => <String>[
+    for (final MapEntry<String, String> e in values.entries)
+      if (parser.options[e.key] case final Option option
+          when !option.isFlag) ...<String>[
+        '--${e.key}',
+        option.allowed?.first ?? e.value,
+      ],
+  ];
+  final List<String> base = argv(values);
+  final List<String> either = argv(_kProbeEitherOptions);
+  return <List<String>>[
+    base,
+    if (either.isNotEmpty) <String>[...base, ...either],
+  ];
+}
 
 const Set<String> _kProbeFlags = <String>{'yes'};
 
@@ -50,29 +77,25 @@ CtlRequestSpec? probeCtlRequest(
   ArgParser parser, {
   CtlSurface surface = CtlSurface.desktop,
 }) {
-  final List<String> options = <String>[
-    for (final MapEntry<String, String> e in _kProbeOptions.entries)
-      if (parser.options[e.key] case final Option option
-          when !option.isFlag) ...<String>[
-        '--${e.key}',
-        option.allowed?.first ?? e.value,
-      ],
+  final List<String> flags = <String>[
     for (final String flag in _kProbeFlags)
       if (parser.options[flag]?.isFlag ?? false) '--$flag',
   ];
-  for (final List<String> positionals in _kProbePositionals) {
-    final ArgResults args = parser.parse(<String>[...options]);
-    final CtlCommandContext context = CtlCommandContext(
-      args,
-      rest: positionals,
-      surface: surface,
-      err: StringBuffer(),
-      readSecret: (String _) => 'probe',
-    );
-    try {
-      return spec.request(context);
-    } on CtlUsageError {
-      continue;
+  for (final List<String> options in _probeOptionSets(parser, _kProbeOptions)) {
+    for (final List<String> positionals in _kProbePositionals) {
+      final ArgResults args = parser.parse(<String>[...options, ...flags]);
+      final CtlCommandContext context = CtlCommandContext(
+        args,
+        rest: positionals,
+        surface: surface,
+        err: StringBuffer(),
+        readSecret: (String _) => 'probe',
+      );
+      try {
+        return spec.request(context);
+      } on CtlUsageError {
+        continue;
+      }
     }
   }
   return null;
@@ -110,26 +133,30 @@ List<CtlRequestSpec> probeAllCtlRequests(
   CtlSurface surface = CtlSurface.desktop,
   List<CtlUsageError>? refusals,
 }) {
-  final List<String> options = <String>[
-    for (final MapEntry<String, String> e in <String, String>{
-      ..._kProbeOptions,
-      'kind': 'probe',
-      'range': 'probe',
-      // 没设的变量：让读密钥的命令回用法错误，不去等标准输入。
-      'from-env': 'FUSHI_PROBE_UNSET',
-    }.entries)
-      if (parser.options[e.key] case final Option option
-          when !option.isFlag) ...<String>[
-        '--${e.key}',
-        option.allowed?.first ?? e.value,
+  final List<List<String>> optionSets = <List<String>>[
+    for (final List<String> options in _probeOptionSets(
+      parser,
+      <String, String>{
+        ..._kProbeOptions,
+        'kind': 'probe',
+        'range': 'probe',
+        // 没设的变量：让读密钥的命令回用法错误，不去等标准输入。
+        'from-env': 'FUSHI_PROBE_UNSET',
+      },
+    ))
+      <String>[
+        ...options,
+        if (confirmed && parser.options.containsKey('yes')) '--yes',
       ],
-    if (confirmed && parser.options.containsKey('yes')) '--yes',
   ];
   final List<CtlRequestSpec> requests = <CtlRequestSpec>[];
   for (final List<String> flags in <List<String>>[
-    const <String>[],
-    for (final String flag in _kDeleteProbeFlags)
-      if (parser.options[flag]?.isFlag ?? false) <String>['--$flag'],
+    for (final List<String> options in optionSets) ...<List<String>>[
+      options,
+      for (final String flag in _kDeleteProbeFlags)
+        if (parser.options[flag]?.isFlag ?? false)
+          <String>[...options, '--$flag'],
+    ],
   ]) {
     for (final List<String> positionals in <List<String>>[
       ..._kProbePositionals,
@@ -139,7 +166,7 @@ List<CtlRequestSpec> probeAllCtlRequests(
         requests.add(
           spec.request(
             CtlCommandContext(
-              parser.parse(<String>[...options, ...flags]),
+              parser.parse(flags),
               rest: positionals,
               surface: surface,
               err: StringBuffer(),

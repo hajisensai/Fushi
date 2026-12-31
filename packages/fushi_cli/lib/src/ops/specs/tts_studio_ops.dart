@@ -24,6 +24,8 @@
 ///   `tts.studio.cast.lines.set`（一次改多句，可顺带写情绪；`annotation` = 整章标注，连角色表
 ///   一起交；都不经 AI 提供商）：write，条件撤销，只退自己改过的那几条。逐句带读取时的
 ///   `rev`，读取之后被改过的句子单独退回，不覆盖。
+/// - `tts.studio.cast.cues` / `tts.studio.cast.cues.set`：有声书里没对上正文的字幕是谁说的（读 / write，条件撤销）。
+///   没有正文坐标，记在选角表的 `cues` 里，只管播放时的名字、气泡与头像。
 /// - `tts.studio.cast.illustrations`：书内插画，只读。
 /// - `tts.studio.cast.avatar.set` / `.remove` / `.mood.set` / `.mood.remove`：角色头像与
 ///   表情图，write，条件撤销；换下来的图片留 30 天供撤销放回。
@@ -556,6 +558,70 @@ abstract final class TtsStudioOps {
       finishedSections,
       castDryRun,
     ],
+  );
+
+  static const OpParam cueAll = OpParam.boolean(
+    'all',
+    description:
+        'Also list the subtitle lines that match the book text, for context '
+        '(their speaker comes from tts.studio.cast.lines).',
+  );
+
+  static const OpParam cueSection = OpParam.integer(
+    'section',
+    description:
+        'Only lines played in this chapter (section number from '
+        'tts.studio.book).',
+    min: 0,
+  );
+
+  static const OpSpec cueLines = OpSpec(
+    id: 'tts.studio.cast.cues',
+    method: 'GET',
+    pattern: '$castRoot/cues',
+    summary:
+        'Subtitle lines of the audiobook that match no text of the book '
+        '(announcements, added words, dialogue the matching missed), in '
+        'playing order: cue id, rev (needed by tts.studio.cast.cues.set), '
+        'time in the audio file, chapter, text, aligned, speaker (null = '
+        'not set: playback guesses narration or dialogue from quotation '
+        'marks) and emotion. Words the user masked appear as '
+        '[[SETTING_...]] markers: keep them as they are.',
+    params: <OpParam>[key, cueSection, cueAll, castOffset, castLimit],
+  );
+
+  static const OpParam cueAssignments = OpParam.objectList(
+    'cues',
+    description:
+        'Subtitle lines to set: [{"cue": "<id>", "rev": "<rev>", "speaker": '
+        '"<name>", "emotion": "joy"}]. cue and rev come from '
+        'tts.studio.cast.cues. speaker is a character name or alias, '
+        'narrator (announcements) or unknown; null clears it. emotion is '
+        'optional: omit it to keep the current one, none (or null) clears '
+        'it; it picks the expression picture during playback.',
+    required: true,
+  );
+
+  static const OpParam newCueCharacters = OpParam.stringList(
+    'newCharacters',
+    description:
+        'Speakers in cues that are new characters, not in the cast yet.',
+  );
+
+  static const OpSpec setCueLines = OpSpec(
+    id: 'tts.studio.cast.cues.set',
+    method: 'PUT',
+    pattern: '$castRoot/cues',
+    summary:
+        'Set who speaks subtitle lines that match no text of the book, after '
+        'reading them with tts.studio.cast.cues. Only changes who is shown '
+        'while the audiobook plays (name, bubble, portrait); renders do not '
+        'use it. An unknown cue or speaker refuses the whole batch; lines '
+        'changed since they were read, and lines that match the book by now '
+        '(aligned: use tts.studio.cast.lines.set), are returned in rejected '
+        'and the rest is written.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, cueAssignments, newCueCharacters, castDryRun],
   );
 
   /// 表情图的四种表情（与 app `BookMood` 的 name 一致，app 测试对齐）。

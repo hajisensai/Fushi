@@ -1,10 +1,16 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:meta/meta.dart';
 import 'anki_media_dedup.dart';
 import 'anki_models.dart';
 import 'anki_note_handle.dart';
 import 'anki_settings_store.dart';
+// 没装配时的默认设置存储按宿主分：Flutter app / 测试走 SharedPreferences，纯 Dart 宿主（无头
+// 服务端）没有 SharedPreferences，落到 stub，由宿主自己传 `settingsStore`。本文件因此零 Flutter，
+// 可进 fushi_anki_core 子 barrel。
+import 'default_anki_settings_store_stub.dart'
+    if (dart.library.ui) 'default_anki_settings_store_flutter.dart';
 import 'anki_note_type_definition.dart';
 import 'anki_synchronized_clip_template.dart';
 import 'card_source_link.dart';
@@ -37,9 +43,10 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
 
   /// 进程级装配点：app 在每个 entry point（主 app / `:popup` / 悬浮词典）打开
   /// Drift 库后换成 Drift 实现；没装配（测试、没有 Drift 库的宿主）时是
-  /// SharedPreferences 实现，行为与迁移前一致。
+  /// SharedPreferences 实现，行为与迁移前一致。纯 Dart 宿主没有默认存储，构造时必须传
+  /// `settingsStore`（见 [createDefaultAnkiSettingsStore]）。
   static AnkiSettingsStore defaultSettingsStore =
-      const SharedPreferencesAnkiSettingsStore();
+      createDefaultAnkiSettingsStore();
 
   final AnkiSettingsStore? _settingsStore;
 
@@ -141,7 +148,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     try {
       return AnkiSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (e, stack) {
-      debugPrint('BaseAnkiRepository.loadSettings: $e\n$stack');
+      fushiDebugPrint('BaseAnkiRepository.loadSettings: $e\n$stack');
       return const AnkiSettings();
     }
   }
