@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../tool/test_flow/flutter_sdk_executables.dart';
 
-/// ci/patches/flutter-sdk 0006 (BUG-7019): `flutter test` compiles the test
+/// ci/patches/flutter-sdk 0006 (BUG-7027): `flutter test` compiles the test
 /// files of one run into ONE kernel, and each file still runs in a process of
 /// its own. Runs the checkout's real `flutter test`, on files under build/
 /// (no flutter_test_config.dart applies there).

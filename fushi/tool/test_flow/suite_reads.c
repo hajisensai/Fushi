@@ -1900,7 +1900,7 @@ static ssize_t slurp(const char *p, char *buf, size_t cap) {
 
 // Which suite a flutter_tester runs: the listener flutter_tools wrote next to
 // the kernel it was given imports the test file by its file:// URL. A kernel
-// of all the run's test files (ci/patches/flutter-sdk 0006, BUG-7019) has one
+// of all the run's test files (ci/patches/flutter-sdk 0006, BUG-7027) has one
 // listener each beside it, listener_<n>.dart, and the process is told its <n>.
 static void name_suite(char *cmdline, ssize_t n) {
   static char src[256 * 1024];
