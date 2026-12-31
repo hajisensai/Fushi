@@ -31,6 +31,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/music/music_adopt_prompt.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/alist/alist_api_client.dart';
@@ -1774,6 +1776,21 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     required String path,
     required String? bookmark,
     required String groupingMode,
+  }) => runScanAskingMusicAdopt(
+    context,
+    _db,
+    MusicPreferences(_appModel.prefsRepo),
+    () => _importOneShotFolder(
+      path: path,
+      bookmark: bookmark,
+      groupingMode: groupingMode,
+    ),
+  );
+
+  Future<SourceScanSummary?> _importOneShotFolder({
+    required String path,
+    required String? bookmark,
+    required String groupingMode,
   }) async {
     final VoidCallback? onLibraryChanged = widget.onLibraryChanged;
     SourceScanSummary? summary;
@@ -2153,9 +2170,21 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 重新扫描一个来源：行级 loading → scanner.scan（内部吞异常写 lastScanError）→
   /// 重读该行刷新统计/时间/错误。
+  ///
+  /// 视频来源里发现的音乐在扫完后合并问一次要不要收（拍板台 GOQq6K6NOE）。
   Future<void> _rescan(
     SourceLibraryRow row, {
     bool restoreDissolvedGroups = false,
+  }) => runScanAskingMusicAdopt(
+    context,
+    _db,
+    MusicPreferences(_appModel.prefsRepo),
+    () => _scanSource(row, restoreDissolvedGroups: restoreDissolvedGroups),
+  );
+
+  Future<void> _scanSource(
+    SourceLibraryRow row, {
+    required bool restoreDissolvedGroups,
   }) async {
     if (isBusy) return;
     final VoidCallback? onLibraryChanged = widget.onLibraryChanged;

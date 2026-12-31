@@ -8,6 +8,7 @@ import 'dart:io' show FileSystemEntity;
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/music/music_adopt_prompt.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/music/music_folder_playlist.dart';
@@ -1393,6 +1394,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   Widget _buildImportView() => MusicImportView(
     key: const ValueKey<String>('music-import-view'),
     sourcesKey: _sourcesKey,
+    pendingAdopt: MusicAdoptPendingRow(
+      db: _app.database,
+      prefs: MusicPreferences(_app.prefsRepo),
+    ),
     onAddFolder: _addFolder,
     onFolderPlaylist: () => _addFolder(playlist: true),
     onAddAudioFiles: _addAudioFiles,

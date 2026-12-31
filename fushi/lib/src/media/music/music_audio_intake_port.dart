@@ -12,10 +12,20 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/sftp_stream_source.dart'
     show sftpSourceUrlOf, sftpSourceUrlRootForConfig;
 
+/// 新发现的音乐目录要不要先问用户（拍板台 GOQq6K6NOE）。
+enum MusicAdoptConsent {
+  /// 用户没指名要收它（视频来源扫描、下载入库）：按「视频来源里发现音乐时」的设置办。
+  byPreference,
+
+  /// 本来就该在音乐库（旧版已经收进视频库的纯音频搬家）：直接收，不问。
+  given,
+}
+
 /// 一次交接的结果。
 class MusicAudioIntakeResult {
   const MusicAudioIntakeResult({
     this.registeredRoots = const <PlannedMusicRoot>[],
+    this.offeredRoots = const <PlannedMusicRoot>[],
     this.retiredSourceIds = const <int, OwnedMusicRootRetireReason>{},
     this.updatedSourceIds = const <int>[],
     this.importedFiles = const <String>[],
@@ -26,6 +36,9 @@ class MusicAudioIntakeResult {
 
   /// 新登记的常驻音乐来源（「仅此一次」交接时是一次性导入的目录）。
   final List<PlannedMusicRoot> registeredRoots;
+
+  /// 还没收、等用户决定的目录（`music_adopt_offers.dart`）。
+  final List<PlannedMusicRoot> offeredRoots;
 
   /// 对账时撤掉的自动来源（id → 原因）。
   final Map<int, OwnedMusicRootRetireReason> retiredSourceIds;
@@ -56,6 +69,7 @@ class MusicAudioIntakeResult {
 abstract interface class MusicAudioIntakePort {
   /// 本地视频来源扫到的纯音频：按目录登记常驻音乐来源（[oneShot] 时一次性导入）。
   Future<MusicAudioIntakeResult> adoptVideoSourceAudio({
+    required MusicAdoptConsent consent,
     required SourceLibraryRow owner,
     required List<String> audioPaths,
     required Iterable<String> videoMediaDirs,
@@ -66,6 +80,7 @@ abstract interface class MusicAudioIntakePort {
 
   /// 网络视频来源扫到的纯音频：在同一台服务器上登记网络音乐来源。
   Future<MusicAudioIntakeResult> adoptRemoteVideoSourceAudio({
+    required MusicAdoptConsent consent,
     required SourceLibraryRow videoSource,
     required String scanRoot,
     required List<String> audioPaths,

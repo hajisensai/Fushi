@@ -2,6 +2,8 @@ import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:convert' show utf8;
 import 'dart:io';
 
+import 'package:fushi/src/media/music/music_adopt_prompt.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
@@ -3556,7 +3558,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 媒体类型取自**当前页面**（视频页恒 `video`），不从目录内容猜——这正是用户要的
   /// 「以打开的页面为准」。走共享的 [addLocalFolderAsSource]，与来源页「添加本地
   /// 文件夹」按钮产出完全相同的来源行。
-  Future<void> _addDroppedFoldersAsSources(List<String> directories) async {
+  Future<void> _addDroppedFoldersAsSources(List<String> directories) =>
+      runScanAskingMusicAdopt(
+        context,
+        appModel.database,
+        MusicPreferences(appModel.prefsRepo),
+        () => _scanDroppedFolders(directories),
+      );
+
+  Future<void> _scanDroppedFolders(List<String> directories) async {
     int added = 0;
     int folders = 0;
     bool audioCdTaken = false;
