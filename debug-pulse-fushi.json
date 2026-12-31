@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T01:33:53Z",
+ "generatedAt": "2026-12-31T02:39:59Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "04877679b65ebf6f7e4f442e3b8651f71e4172f7",
-  "seq": 40882
+  "sha": "77c0bddc0bcc6d2f399ed8e0f60decbe0e1c8732",
+  "seq": 41128
  },
  "builds": [
   {
@@ -232,9 +232,13 @@
   }
  ],
  "pending": {
-  "headSha": "04877679b65ebf6f7e4f442e3b8651f71e4172f7",
-  "headSeq": 40882,
+  "headSha": "77c0bddc0bcc6d2f399ed8e0f60decbe0e1c8732",
+  "headSeq": 41128,
   "prs": [
+   6052,
+   6051,
+   6044,
+   6048,
    6047,
    6045,
    6029,
@@ -258,6 +262,14 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "77c0bddc0bcc6d2f399ed8e0f60decbe0e1c8732",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 2d49e725c [skip ci]"
+   },
+   {
+    "sha": "e0282cf493fb4883e9444f77f27333a521bc7954",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on d0194863e [skip ci]"
+   },
    {
     "sha": "04877679b65ebf6f7e4f442e3b8651f71e4172f7",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 4837ee4e2 [skip ci]"
@@ -310,8 +322,8 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52878623374"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52887761337"
    },
    "windows": {
     "state": "none"
@@ -631,6 +643,17 @@
    "deletions": 72,
    "labels": []
   },
+  "6044": {
+   "number": 6044,
+   "title": "合并 37 个第三方 PR，并补上合并时发现的缺陷",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T02:23:23Z",
+   "additions": 27752,
+   "deletions": 8733,
+   "labels": [
+    "full-ci"
+   ]
+  },
   "6045": {
    "number": 6045,
    "title": "develop 剩余红、磁盘自动清理与调度器「加急」级",
@@ -647,6 +670,33 @@
    "mergedAt": "2026-12-31T01:28:18Z",
    "additions": 12,
    "deletions": 0,
+   "labels": []
+  },
+  "6048": {
+   "number": 6048,
+   "title": "清掉 develop 剩余的静态分析警告",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T01:34:41Z",
+   "additions": 15,
+   "deletions": 24,
+   "labels": []
+  },
+  "6051": {
+   "number": 6051,
+   "title": "合入 #6034 #6031 #6039：宣传片工具、命令行补齐第三批、外部 AI 先选路",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T02:34:29Z",
+   "additions": 45206,
+   "deletions": 4291,
+   "labels": []
+  },
+  "6052": {
+   "number": 6052,
+   "title": "更新器夹具注释写明是哪一份 BUG-6881，让自动改号能收口",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T02:38:04Z",
+   "additions": 2,
+   "deletions": 1,
    "labels": []
   }
  }
