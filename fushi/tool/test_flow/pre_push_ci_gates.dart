@@ -250,6 +250,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/package-tests': <String, GateCoverage>{
+    'Is this group already green on the commit': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
     'Resolve the standalone packages': _setup,
@@ -295,6 +296,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/browser-extension': <String, GateCoverage>{
+    'Is this job already green on the commit': _setup,
     'Run JS behavior tests (jsdom)': GateCoverage.local(
       LocalGate.jsBehaviorTests,
     ),

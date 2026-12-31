@@ -1,5 +1,5 @@
-// PR 快门分片由自己的机器代跑：主人这边写的状态，托管那边认不认（affected_status.dart
-// 与 tool/ci_shard_reuse.py），以及哪些片值得领。
+// PR 快门由自己的机器代跑的 job：主人这边写的状态，托管那边认不认（shared_jobs.dart
+// 与 tool/ci_shard_reuse.py），哪些份值得领，以及 main.yml 里那几步真跑起来漏不漏。
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,15 +7,30 @@ import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
 import '../../tool/local_gate.dart';
-import '../../tool/test_flow/affected_status.dart';
+import '../../tool/test_flow/git_bash.dart';
+import '../../tool/test_flow/shared_jobs.dart';
 import '../../tool/test_flow/unit_status.dart';
 import '../helpers/workflow_yaml.dart';
 
 void main() {
   final String sha = 'a' * 40;
-  final AffectedPlan plan = AffectedPlan.parse(
-    File('../.github/workflows/main.yml').readAsStringSync(),
-  )!;
+  final String mainWorkflow = File(
+    '../.github/workflows/main.yml',
+  ).readAsStringSync();
+  final YamlMap workflow = workflowYaml('main.yml');
+  final SharedJob plan = SharedJob.affected(mainWorkflow)!;
+  final SharedJob packages = SharedJob.packages(mainWorkflow, 'fushi_x')!;
+  final SharedJob extension = SharedJob.extension(mainWorkflow)!;
+  late Directory dir;
+  void git(List<String> args) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: dir.path,
+    );
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+  }
+
   Map<String, dynamic> row(
     String name,
     String status, {
@@ -35,28 +50,79 @@ void main() {
     expect(plan.total, greaterThan(1));
     expect(
       plan.flags,
-      containsAll(<String>['--skip-analyze', '--app-tests-only']),
+      allOf(contains('--skip-analyze'), contains('--app-tests-only')),
     );
-    expect(AffectedPlan.parse('jobs:\n  affected-tests:\n'), isNull);
+    expect(packages.parts, <String>['largest', 'second', 'rest']);
+    expect(packages.checks.first, 'package-tests (largest)');
+    const String old = 'jobs:\n  affected-tests:\n  browser-extension:\n';
+    expect(SharedJob.affected(old), isNull);
+    expect(SharedJob.packages(old, ''), isNull);
+    expect(SharedJob.extension(old), isNull);
+    expect(packageListScript(old), isNull);
   });
 
-  // 真跑 main.yml plan 的那一步。gh 换成假的：答 [statuses]，null 则失败。
-  Map<String, String> planned({
-    required bool gpu,
-    required bool script,
-    List<Object>? statuses,
-  }) {
-    final YamlMap workflow = workflowYaml('main.yml');
-    final YamlMap step =
-        ((workflow['jobs'] as YamlMap)['plan'] as YamlMap)['steps'].firstWhere(
-              (Object? s) => (s! as YamlMap)['id'] == 'affected',
+  test('从 workflow 取出的文字与 YAML 解析的一致', () {
+    YamlMap job(String id) => (workflow['jobs'] as YamlMap)[id] as YamlMap;
+    final YamlMap run =
+        (job(kPackageJob)['steps'] as YamlList).firstWhere(
+              (Object? s) => (s! as YamlMap)['name'] == 'Run package tests',
             )
             as YamlMap;
-    final Directory dir = Directory.systemTemp.createTempSync('affected_plan_');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    File file(String path) =>
-        File('${dir.path}/$path')..createSync(recursive: true);
-    file('pr-paths').writeAsStringSync('fushi/lib/a.dart\n');
+    final String script = workflowText(
+      mainWorkflow,
+      job: kPackageJob,
+      step: 'Run package tests',
+      key: 'run',
+    )!;
+    expect(script.trimRight(), '${run['run']}'.trimRight());
+    expect(packageListScript(mainWorkflow), endsWith(script));
+    final YamlMap checkout =
+        (job(kExtensionJob)['steps'] as YamlList).first as YamlMap;
+    expect(
+      workflowText(mainWorkflow, job: kExtensionJob, key: 'sparse-checkout'),
+      (checkout['with'] as YamlMap)['sparse-checkout'],
+    );
+  });
+
+  setUp(() {
+    // 规范路径：macOS 的临时目录是链接。
+    dir = Directory(
+      Directory.systemTemp
+          .createTempSync('shared_jobs_')
+          .resolveSymbolicLinksSync(),
+    );
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+  File file(String path) =>
+      File('${dir.path}/$path')..createSync(recursive: true);
+
+  Object written(String context, String inputs, {String by = 'owner'}) =>
+      <String, Object>{
+        'state': 'success',
+        'context': context,
+        'description': 'inputs=$inputs x',
+        'creator': <String, String>{'login': by},
+      };
+
+  // 真跑 main.yml 里 [job] 的步骤 [id]。gh 换成假的：答 [statuses]，null 则失败。
+  // [script] 是检出里的 ci_shard_reuse.py：null 用现在这份，'' 没有。
+  Map<String, String> step(
+    String job,
+    String id,
+    Map<String, String> env, {
+    List<Object>? statuses,
+    String? script,
+    String group = '',
+  }) {
+    final YamlMap step =
+        ((workflow['jobs'] as YamlMap)[job] as YamlMap)['steps'].firstWhere(
+              (Object? s) => (s! as YamlMap)['id'] == id,
+            )
+            as YamlMap;
+    final String run = '${step['run']}'
+        .replaceAll(r'${{ matrix.group }}', group)
+        .replaceAll(r'${{ matrix.shard }}', group);
+    expect(run, isNot(contains(r'${{')));
     file('answer.json').writeAsStringSync(jsonEncode(<Object?>[statuses]));
     // PATH 里的 gh。
     file('bin/gh').writeAsStringSync(
@@ -64,68 +130,312 @@ void main() {
           ? '#!/bin/sh\nexit 1\n'
           : '#!/bin/sh\ncat "\$RUNNER_TEMP/answer.json"\n',
     );
-    if (script) {
-      File(
-        '../tool/ci_shard_reuse.py',
-      ).copySync(file('tool/ci_shard_reuse.py').path);
+    final File tool = file('tool/ci_shard_reuse.py');
+    if (script == '') {
+      tool.deleteSync();
+    } else {
+      tool.writeAsStringSync(
+        script ?? File('../tool/ci_shard_reuse.py').readAsStringSync(),
+      );
     }
+    final File out = file('out')..writeAsStringSync('');
     final ProcessResult r = Process.runSync(
-      'bash',
+      resolveBash(),
       <String>[
         '-c',
-        'chmod +x bin/gh; export PATH="\$PWD/bin:\$PATH"\n${step['run']}',
+        'chmod +x bin/gh; export PATH="\$PWD/bin:\$PATH"\nset -e\n$run',
       ],
       workingDirectory: dir.path,
       environment: <String, String>{
-        'AFFECTED_SHARDS': '${(workflow['env'] as YamlMap)['AFFECTED_SHARDS']}',
-        'FLAGS': '${(workflow['env'] as YamlMap)['AFFECTED_FLAGS']}',
-        'GPU': '$gpu',
-        'GITHUB_OUTPUT': file('out').path,
+        for (final MapEntry<Object?, Object?> e
+            in (workflow['env'] as YamlMap).entries)
+          '${e.key}': '${e.value}',
+        'GITHUB_OUTPUT': out.path,
         'GITHUB_REPOSITORY': 'o/r',
         'HEAD_SHA': sha,
         'RUNNER_TEMP': dir.path,
+        ...env,
       },
     );
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
     return <String, String>{
-      for (final String l in file('out').readAsLinesSync())
+      for (final String l in out.readAsLinesSync())
         l.substring(0, l.indexOf('=')): l.substring(l.indexOf('=') + 1),
     };
   }
 
-  test('plan 一片都不漏：没有可认的绿、问不到、旧提交、要跑 GPU 时整批都在', () {
-    final List<int> all = <int>[for (int i = 0; i < plan.total; i++) i];
-    final Object green = <String, Object>{
-      'state': 'success',
-      'context': plan.context(1),
-      'description': 'inputs=${plan.inputs(<String>['fushi/lib/a.dart'])} x',
-      'creator': <String, String>{'login': 'owner'},
-    };
-    for (final Map<String, String> out in <Map<String, String>>[
-      planned(gpu: false, script: true, statuses: <Object>[]),
-      planned(gpu: false, script: true),
-      planned(gpu: false, script: false, statuses: <Object>[green]),
-      planned(gpu: true, script: true, statuses: <Object>[green]),
-    ]) {
-      expect(jsonDecode(out['shards']!), all);
-      expect(out['total'], '${plan.total}');
+  // 上一版脚本：参数不认，退出码 2。
+  const String older = 'import sys\nsys.exit(2)\n';
+
+  group('plan', () {
+    const List<String> changed = <String>['packages/fushi_x/lib/a.dart'];
+    final List<Object> green = <Object>[
+      written(plan.context(1), plan.inputs(changed)),
+      written(packages.context(2), packages.inputs(changed)),
+    ];
+    Map<String, String> planned({
+      List<Object>? statuses,
+      String? script,
+      String full = 'false',
+      String fork = 'false',
+      String gpu = 'false',
+      String named = 'fushi_x',
+    }) {
+      file('pr-paths').writeAsStringSync('${changed.join('\n')}\n');
+      return step(
+        'plan',
+        'shared',
+        <String, String>{
+          'FULL': full,
+          'FORK': fork,
+          'GPU': gpu,
+          'CHANGED_PACKAGES': named,
+        },
+        statuses: statuses,
+        script: script,
+      );
     }
+
+    List<String> left(Map<String, String> out, String job) => <String>[
+      for (final Object? p in jsonDecode(out['${job}_left']!) as List<Object?>)
+        '$p',
+    ];
+
+    test('已绿的份不进矩阵', () {
+      final Map<String, String> out = planned(statuses: green);
+      expect(left(out, 'affected'), <String>[...plan.parts]..removeAt(1));
+      expect(out['affected_inputs'], plan.inputs(changed));
+      expect(out['affected_total'], '${plan.total}');
+      expect(left(out, 'package'), <String>['largest', 'second']);
+      expect(out['package_inputs'], packages.inputs(changed));
+    });
+
+    test('一份都不漏：没有绿、问不到、旧脚本、报错、fork、全量、对不上时整批都在', () {
+      for (final Map<String, String> out in <Map<String, String>>[
+        planned(statuses: <Object>[]),
+        planned(),
+        planned(statuses: green, script: ''),
+        planned(statuses: green, script: older),
+        planned(statuses: green, fork: 'true'),
+        planned(statuses: green, fork: ''),
+        planned(statuses: green, full: 'true'),
+        planned(
+          statuses: <Object>[
+            written(plan.context(1), '0' * 16),
+            written(packages.context(2), '0' * 16),
+            written(
+              packages.context(1),
+              packages.inputs(changed),
+              by: 'github-actions[bot]',
+            ),
+          ],
+        ),
+      ]) {
+        expect(left(out, 'affected'), plan.parts);
+        expect(left(out, 'package'), packages.parts);
+        expect(out['affected_total'], '${plan.total}');
+      }
+    });
+
+    test('要跑 GPU 时只有 affected-tests 不去片；选的包不同，包测试不去组', () {
+      final Map<String, String> gpu = planned(statuses: green, gpu: 'true');
+      expect(left(gpu, 'affected'), plan.parts);
+      expect(left(gpu, 'package'), hasLength(2));
+      final Map<String, String> all = planned(statuses: green, named: '');
+      expect(left(all, 'affected'), hasLength(plan.total - 1));
+      expect(left(all, 'package'), packages.parts);
+    });
+  });
+
+  test('包测试等到机器后再查一次：只有对得上的绿才停', () {
+    final String inputs = packages.inputs(<String>['a']);
+    final List<Object> green = <Object>[written(packages.context(1), inputs)];
+    String? run(
+      List<Object>? statuses, {
+      String part = 'second',
+      String? asked,
+      String? script,
+    }) => step(
+      kPackageJob,
+      'reuse',
+      <String, String>{'INPUTS': asked ?? inputs},
+      statuses: statuses,
+      script: script,
+      group: part,
+    )['run'];
+    expect(run(green), 'false');
+    expect(run(green, part: 'rest'), 'true');
+    expect(run(<Object>[]), 'true');
+    expect(run(null), 'true');
+    expect(run(green, asked: '0' * 16), 'true');
+    // fork 与全量：plan 没给摘要。
+    expect(run(green, asked: ''), 'true');
+    expect(run(green, script: ''), 'true');
+    expect(run(green, script: older), 'true');
+  });
+
+  // 与 actions/checkout 的非 cone 稀疏检出一样写清单。
+  void repo() {
+    file('tools/browser-extension/a.js').writeAsStringSync('a\n');
+    file('tools/popup/é.js').writeAsStringSync('e\n');
+    file('fushi/lib/x.dart').writeAsStringSync('x\n');
+    file('fushi/pubspec.yaml').writeAsStringSync('x\n');
+    git(<String>['init', '-q']);
+    git(<String>['add', '-A']);
+    final String patterns = workflowText(
+      mainWorkflow,
+      job: kExtensionJob,
+      key: 'sparse-checkout',
+    )!;
+    file(
+      '.git/info/sparse-checkout',
+    ).writeAsStringSync('\n${patterns.trimRight()}\n');
+  }
+
+  test('扩展检查：检出的文件与内容都没变才停；fork 根本不查', () {
+    repo();
+    final Directory scratch = Directory('${dir.path}/scratch')..createSync();
+    final String files = extensionFiles(dir.path, mainWorkflow, scratch);
+    expect(const LineSplitter().convert(files), hasLength(3));
+    expect(files, isNot(contains('pubspec')));
+    final String inputs = extension.inputs(const LineSplitter().convert(files));
+    final List<Object> green = <Object>[written(extension.context(0), inputs)];
+    String? run(List<Object>? statuses, {String? script}) => step(
+      kExtensionJob,
+      'reuse',
+      const <String, String>{'FLAGS': ''},
+      statuses: statuses,
+      script: script,
+    )['run'];
+    expect(run(green), 'false');
+    expect(run(<Object>[]), 'true');
+    expect(run(null), 'true');
+    expect(run(green, script: ''), 'true');
+    expect(run(green, script: older), 'true');
+    // 清单外的文件变了不要紧，清单内的变了（base 上动过）就对不上。
+    file('fushi/pubspec.yaml').writeAsStringSync('y\n');
+    git(<String>['add', 'fushi']);
+    expect(run(green), 'false');
+    file('fushi/lib/x.dart').writeAsStringSync('y\n');
+    git(<String>['add', 'fushi']);
+    expect(run(green), 'true');
+
+    final List<YamlMap> steps =
+        (((workflow['jobs'] as YamlMap)[kExtensionJob] as YamlMap)['steps']
+                as YamlList)
+            .cast<YamlMap>();
     expect(
-      jsonDecode(
-        planned(gpu: false, script: true, statuses: <Object>[green])['shards']!,
-      ),
-      <int>[...all]..remove(1),
+      steps.singleWhere((YamlMap s) => s['id'] == 'reuse')['if'],
+      contains('github.event.pull_request.head.repo.fork != true'),
     );
+    // 没查（fork）时没有输出，检查照跑。
+    for (final YamlMap s in steps.where((YamlMap s) => s['run'] != null)) {
+      if (s['id'] == 'reuse') continue;
+      expect(s['if'], contains("steps.reuse.outputs.run != 'false'"));
+    }
+  });
+
+  test('包测试那一步只列不测：三组合起来每个包恰好一次，按读者只列那几份', () {
+    file('fushi/tool/ci_package_selection.py').writeAsStringSync(
+      File('tool/ci_package_selection.py').readAsStringSync(),
+    );
+    file('fushi/tool/ci_package_selection_test.py');
+    file('fushi/tool/update_video/storyboard_test.py');
+    const Map<String, int> sizes = <String, int>{
+      'big': 3,
+      'mid': 2,
+      'one': 1,
+      'two': 1,
+      'vendored': 9,
+    };
+    sizes.forEach((String name, int n) {
+      for (int i = 0; i < n; i++) {
+        file(
+          'packages/$name/test/${i}_test.dart',
+        ).writeAsStringSync(name == 'big' && i == 1 ? "'../one/x'" : '');
+      }
+    });
+    file('.dart_tool/package_graph.json').writeAsStringSync(
+      jsonEncode(<String, Object>{
+        'roots': <String>['big', 'mid', 'one', 'two'],
+        'packages': <Object>[
+          for (final String n in <String>['big', 'mid', 'one', 'two'])
+            <String, Object>{
+              'name': n,
+              'dependencies': n == 'two' ? <String>['one'] : <String>[],
+            },
+        ],
+      }),
+    );
+    // PATH 里的 dart：跳过名单，别的一律不许跑（那就是真测了）。
+    file('bin/dart').writeAsStringSync(
+      '#!/bin/sh\n'
+      'case "\$1" in *ci_skipped_packages.dart) echo vendored;; *) exit 9;; esac\n',
+    );
+    git(<String>['init', '-q']);
+    git(<String>['add', '-A']);
+    git(<String>[
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-q',
+      '-m',
+      'x',
+    ]);
+    List<String> listed(String group, String changed) {
+      final File list = file('list')..writeAsStringSync('');
+      final ProcessResult r = Process.runSync(
+        resolveBash(),
+        <String>[
+          '-c',
+          'chmod +x bin/dart; export PATH="\$PWD/bin:\$PATH"\n'
+              '${packageListScript(mainWorkflow)}',
+        ],
+        workingDirectory: dir.path,
+        environment: <String, String>{
+          'PACKAGE_GROUP': group,
+          'CHANGED_PACKAGES': changed,
+          kPackageListEnv: 'list',
+        },
+      );
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      return list.readAsLinesSync().map((String l) => l.trim()).toList();
+    }
+
+    expect(listed('largest', ''), <String>['big']);
+    expect(listed('second', ''), <String>['mid']);
+    expect(listed('rest', ''), <String>['one', 'two']);
+    expect(listed('rest', 'one'), <String>['one', 'two']);
+    expect(listed('largest', 'one'), <String>['big test/1_test.dart']);
+    expect(listed('second', 'one'), isEmpty);
+  });
+
+  test('改了哪些包与 plan 同判', () {
+    final List<RegExp> every = <RegExp>[RegExp('^native/'), RegExp('^tool/')];
+    String? of(List<String> changed) => hostedChangedPackages(changed, every);
+    expect(of(<String>['fushi/lib/a.dart']), isNull);
+    expect(
+      of(<String>['packages/b/lib/a.dart', 'packages/a/x', 'packages/b/y']),
+      'a b',
+    );
+    expect(of(<String>['packages/a/x', 'tool/x']), '');
+    expect(of(<String>['packages/README.md']), '');
+    expect(of(<String>['packages/A/x']), '');
+    expect(hostedChangedPackages(<String>['a'], <RegExp?>[null]), '');
   });
 
   test('输入摘要与 tool/ci_shard_reuse.py 一致', () {
     // tool/ci_shard_reuse_test.py 里是同一行。
     expect(
-      const AffectedPlan(
-        1,
-        <String>['--gate=0', '--list'],
+      const SharedJob(
+        'x',
+        parts: <String>['x', '1'],
+        checks: <String>[],
+        flags: '--gate=0 --list',
       ).inputs(<String>['fushi/lib/é.dart', 'a b.dart', '\u{1f600}', '\uff21']),
-      'db1041c61af0e2e1',
+      '8bac87cafe0d1872',
     );
   });
 
@@ -157,13 +467,15 @@ void main() {
         '-c',
         'import json, sys\n'
             'import ci_shard_reuse as r\n'
-            'flags, changed, statuses = json.loads(sys.argv[1])\n'
-            'd = r.inputs_digest(flags, changed)\n'
-            'print(json.dumps([d, sorted(r.done(statuses, ${plan.total}, d)), '
-            'sorted(r.done(statuses, ${plan.total + 1}, d)), '
-            'sorted(r.done(statuses, ${plan.total}, "0" * 16))]))\n',
+            'parts, flags, changed, statuses = json.loads(sys.argv[1])\n'
+            'd = r.inputs_digest(parts, flags, changed)\n'
+            'j = "affected-tests"\n'
+            'print(json.dumps([d, sorted(r.done(statuses, j, ${plan.total}, d)), '
+            'sorted(r.done(statuses, j, ${plan.total + 1}, d)), '
+            'sorted(r.done(statuses, j, ${plan.total}, "0" * 16))]))\n',
         jsonEncode(<Object>[
-          plan.flags.join(' '),
+          plan.parts,
+          plan.flags,
           changed,
           <Object>[written],
         ]),
@@ -194,13 +506,32 @@ void main() {
       row('affected-tests (5/99)', 'queued'),
       row('unit-tests (3/${plan.total})', 'queued'),
     ];
-    expect(affectedCandidates(plan, checks, sha), <int>{1});
+    expect(plan.candidates(checks, sha), <int>{1});
     expect(plan.begun(checks, sha), <int>{0, 2});
+  });
+
+  test('扩展检查不等测试库：只看它自己是不是还在等机器', () {
+    final Map<String, dynamic> library = row('host-test-libs', 'queued');
+    expect(extension.candidates(<Map<String, dynamic>>[library], sha), isEmpty);
+    expect(
+      extension.candidates(<Map<String, dynamic>>[
+        library,
+        row('browser-extension', 'queued'),
+      ], sha),
+      <int>{0},
+    );
+    expect(
+      packages.candidates(<Map<String, dynamic>>[
+        row('package-tests (rest)', 'queued'),
+        row('package-tests (second)', 'in_progress'),
+      ], sha),
+      <int>{2},
+    );
   });
 
   test('测试库还在排队时分片还没建，整批都可以先跑；主机库开跑就不猜了', () {
     expect(
-      affectedCandidates(plan, <Map<String, dynamic>>[
+      plan.candidates(<Map<String, dynamic>>[
         row('plan', 'completed', conclusion: 'success'),
         row('host-test-libs (all)', 'queued'),
         row('host-test-libs', 'queued'),
@@ -208,7 +539,7 @@ void main() {
       <int>{for (int i = 0; i < plan.total; i++) i},
     );
     expect(
-      affectedCandidates(plan, <Map<String, dynamic>>[
+      plan.candidates(<Map<String, dynamic>>[
         row('host-test-libs', 'in_progress'),
       ], sha),
       isEmpty,

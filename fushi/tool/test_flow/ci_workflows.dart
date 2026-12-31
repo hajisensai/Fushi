@@ -88,7 +88,8 @@ class CiStep {
   /// The part of [condition] that selects whether the step applies at all
   /// (the event, the plan, the matrix), without the conjuncts that only
   /// order it after other steps of its job (`!cancelled()`, `always()`,
-  /// `steps.<id>.outcome == 'success'`): those say nothing about a local
+  /// `steps.<id>.outcome == 'success'`, `steps.reuse`: [kCiRunOrderConjunct]):
+  /// those say nothing about a local
   /// run of the step's own command. Null when nothing is left.
   String? get selection {
     final String? selector = ciConditionSelection(condition);
@@ -136,8 +137,11 @@ List<String> ciConditionConjuncts(String condition) {
 /// A conjunct that only orders a step after others of its job: it runs
 /// after an earlier failure (`!cancelled()`, `always()`) or only when all of
 /// them succeeded (`success()`), and only once the steps it needs succeeded.
+/// Or that it is not done twice: `steps.reuse.outputs.run` is false once one of
+/// our own machines did the same on this commit (tool/ci_shard_reuse.py).
 final RegExp kCiRunOrderConjunct = RegExp(
-  r"^(!cancelled\(\)|always\(\)|success\(\)|steps\.[A-Za-z0-9_-]+\.(outcome|conclusion) == 'success')$",
+  r"^(!cancelled\(\)|always\(\)|success\(\)|steps\.[A-Za-z0-9_-]+\.(outcome|conclusion) == 'success'"
+  r"|steps\.reuse\.outputs\.run (== 'true'|!= 'false'))$",
 );
 
 /// [condition] without its run-order conjuncts ([kCiRunOrderConjunct]);
