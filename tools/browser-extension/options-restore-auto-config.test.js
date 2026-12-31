@@ -109,7 +109,7 @@ function loadOptions({ saved, disk, statuses }) {
   vm.createContext(sandbox);
   // 装载顺序同 options.html：fushi-defaults.js（页面打开那一刻的旧值）在 auto-config.js 之前。
   vm.runInContext("self.FUSHI_DEFAULTS = { host: '127.0.0.1', port: 19633, token: 'old' };", sandbox);
-  for (const f of ['auto-config.js', 'connection-address.js', 'connection-diagnostics.js', 'self-update.js', 'options.js']) {
+  for (const f of ['auto-config.js', 'connection-address.js', 'connection-diagnostics.js', 'self-update.js', 'word-audio-volume.js', 'options.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), sandbox, { filename: f });
   }
   return { el: getEl, store, sets, statusRequests };

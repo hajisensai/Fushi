@@ -282,6 +282,7 @@ typedef _TestRun = ({
 
   /// The suites the run was cut off on while they loaded; null when not.
   List<String>? stalled,
+  String? lostCompiler,
 });
 
 /// One test process: its stdout lines go to [logSink] (and are returned for
@@ -317,6 +318,7 @@ Future<_TestRun> _runFlutterTest(
     final SuiteLoadGuard guard = SuiteLoadGuard(
       onStall: (List<String> suites) => unawaited(steps.end(process)),
       cpuTime: steps.cpuTime ?? _job?.cpuTime,
+      compiler: compilerWatchOf(process.pid, kills: readCgroupOomKills),
       enabled: loadsSuitesOneByOne(flutterArgs),
     );
     const Duration reportInterval = Duration(minutes: 1);
@@ -379,6 +381,7 @@ Future<_TestRun> _runFlutterTest(
       lines: jsonLines,
       watch: guard.watch,
       stalled: guard.stalledSuites,
+      lostCompiler: guard.lostCompiler,
     );
   });
 }
@@ -417,7 +420,13 @@ Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
       summary: parseFlutterTestJsonEvents(first.lines),
     );
   }
-  stderr.writeln(loadStallMessage(stalled, kSuiteLoadStallLimit));
+  stderr.writeln(
+    loadStallMessage(
+      stalled,
+      kSuiteLoadStallLimit,
+      lostCompiler: first.lostCompiler,
+    ),
+  );
   final List<String>? rerun = rerunAfterLoadStall(files, first.watch.finished);
   final _TestRun retry = await _runFlutterTest(
     <String>[...baseArgs, ...(rerun ?? files)],
@@ -427,7 +436,12 @@ Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   );
   if (retry.stalled != null) {
     stderr.writeln(
-      loadStallMessage(retry.stalled!, kSuiteLoadStallLimit, again: true),
+      loadStallMessage(
+        retry.stalled!,
+        kSuiteLoadStallLimit,
+        again: true,
+        lostCompiler: retry.lostCompiler,
+      ),
     );
     // No `done` event: the verdict reports a run that never finished.
     return (

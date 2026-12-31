@@ -95,6 +95,7 @@ Claude 宿主沿用原有一次性环境策略，在用户级 `~/.claude/setting
 | 命令 | 本机做什么 | 不做的情况 |
 |---|---|---|
 | `fushi-handoff gate <PR>` | 跑那个仓库的 `local_gate`，绿了由它写 `gate` | 没在 `gates` 里点名的（默认）、fork 的、作者不在合并白名单的 |
+| `fushi-handoff itest <PR> <测试文件…>` | 在主人的 Windows 和 Mac 上跑那个 PR 的真 app 测试（只有本仓库，一次最多 20 个文件），见[下面](#真-app-测试-itest) | 没在 `itests` 里点名的（默认）、fork 的、作者不在合并白名单的、文件不在清单里的 |
 | `fushi-handoff delete-branch claude/…` | 删远端分支 | PR 没合并，或合并后分支又动过 |
 | `fushi-handoff feedback <类别> <标题> <正文文件>` | 以开发者名义建一条反馈 | |
 | `fushi-handoff feedback-queue`、`feedback-show <id>` | 读反馈队列、一条的详情与日志 | 附件不传 |
@@ -107,9 +108,26 @@ Claude 宿主沿用原有一次性环境策略，在用户级 `~/.claude/setting
 
 只有这几样，两头各查一遍，信箱里写的命令一律不执行。
 
-**但 `gate` 会在主人的电脑上执行那个 PR 的代码**，用的是主人的账号。会话会读网页和别人写的文字，要是被骗着往自己的 PR 里写了坏东西，跑门时就会执行。所以默认不代跑，要主人在 `cloud.local.json` 里点名才开：`"gates": ["hajisensai/Fushi", "hajisensai/fushi-layout"]`，只写放心的。删分支和反馈不执行 PR 的代码，不受这个开关管。`fushi-layout` 的门从 `origin/main` 的独立 worktree 跑，不碰正在改的检出。
+**但 `gate` 和 `itest` 会在主人的电脑上执行那个 PR 的代码**，用的是主人的账号。会话会读网页和别人写的文字，要是被骗着往自己的 PR 里写了坏东西，跑的时候就会执行。所以默认都不代跑，要主人在 `cloud.local.json` 里点名才开，两样各开各的：门写 `"gates": ["hajisensai/Fushi", "hajisensai/fushi-layout"]`，真 app 测试写 `"itests": ["hajisensai/Fushi"]`，只写放心的。删分支和反馈不执行 PR 的代码，不受这个开关管。`fushi-layout` 的门从 `origin/main` 的独立 worktree 跑，不碰正在改的检出。
 
-合并不在里面，要主人当轮说。一件只做一次；电脑中途关了就记失败，不自动重来；2 天没人接的作废。仍要主人自己做的：弹管理员窗口的（改属主之类）、只能在 Windows 或真机上验证的。
+合并不在里面，要主人当轮说。一件只做一次；电脑中途关了就记失败，不自动重来；2 天没人接的作废。仍要主人自己做的：弹管理员窗口的（改属主之类），以及 `itest` 验不了的，即安卓和 iPhone 真机、要真光盘 / 真游戏 / 登录账号的、要看真实画面或手感的。Windows 和 Mac 上能写成集成测试的，走 `itest`。
+
+#### 真 app 测试 `itest`
+
+> 代码见 `fushi/tool/cloud_itest.dart`。还没在主人的电脑上真跑过。
+
+```
+fushi-handoff itest 6088 integration_test/app_smoke_test.dart
+fushi-handoff status          # 一行结论
+fushi-handoff result <编号>   # 每个文件在每台机器上的绿红、红的原因、日志末尾
+```
+
+- **主人要先做一步**：主检出更新到带这项功能的 `develop`，在 `cloud.local.json` 里加 `"itests": ["hajisensai/Fushi"]`。不用重启什么，下一轮（两分钟内）就生效；去掉这一项就关了。跑测试的机器照旧要在 workers 配置里有 `itest` 能力（[integration-testing.md](integration-testing.md)）。
+- **只跑看过的那个提交**。本机从 GitHub 的同一次回答里读作者、来源和头提交，之后取代码、读清单、建工作树、跑测试都只认这个提交号；中途再推的不算，要验就再叫一次。结论第一行写着是哪个提交。
+- **能跑哪些文件**，以那一刻 `develop` 上的 `fushi/tool/test_flow/dist_itests.json` 为准。PR 自己往清单里加的，只认 `develop` 上没有的新文件：不认的话，PR 带来的新测试合并前永远没法在 Windows / Mac 上验；认了也没有多给权限，因为同一个作者本来就能把同样的代码写进清单里已有的测试，或直接写进 app。`develop` 上已有却没进清单的文件不认，PR 自己加进清单也不行：它们多半是要真光盘、真游戏、登录账号或主人真实用户目录的探针，没进清单是有意的，要先单独开 PR 把它加进清单合掉。路径只收 `integration_test/…_test.dart`，在那个提交里必须是普通文件，不能是链接。
+- **清单和隔离目录都不是防恶意代码的墙**：app 是用 PR 的代码编出来的。防线是「主人点名 + 作者在白名单 + 不收 fork」，和 `gate` 一样。
+- 排队、挑机器、判绿红用的是主检出里的 `dist_test.dart`，不是 PR 带的那份，所以 PR 改了调度器也绕不过本机调度器；优先级是普通。测试照常离屏跑在隔离的数据目录里，不碰装好的 app 和 Anki。工作树建在主检出旁的 `fushi-wt/itest-…`，不带主人的密钥，跑完就删；电脑中途关了，下一次 `itest` 先收掉。
+- 一次只跑一个 `itest`，最多 4 小时，不耽误门、反馈和会话作业。
 
 ## Codex 自动接活
 

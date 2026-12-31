@@ -225,18 +225,70 @@ bool suiteResultsApply(List<String> flutterArgs) =>
     !distTestFilterActive(flutterArgs);
 
 /// What one test run asks of the remembered suites, and gives them.
+/// What a [SuiteMemory] answered, for one in another process.
+class SuiteRecall {
+  const SuiteRecall({required this.greens, required this.keys});
+
+  /// By suite path.
+  final Map<String, SuiteGreen> greens;
+
+  /// The key of every suite that has one.
+  final Map<String, String> keys;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'greens': <String, Object?>{
+      for (final MapEntry<String, SuiteGreen> g in greens.entries)
+        g.key: g.value.toJson(),
+    },
+    'keys': keys,
+  };
+
+  static SuiteRecall fromJson(Map<String, Object?> j) => SuiteRecall(
+    greens: <String, SuiteGreen>{
+      for (final MapEntry<String, Object?> g
+          in (j['greens']! as Map<String, Object?>).entries)
+        g.key: ?SuiteGreen.fromJson(g.value),
+    },
+    keys: (j['keys']! as Map<String, Object?>).cast<String, String>(),
+  );
+}
+
 class SuiteMemory {
   SuiteMemory({
-    required this.inputs,
+    required SuiteInputs this.inputs,
     required this.store,
     required this.package,
     required this.flutterArgs,
     this.environment = const <String, String>{},
     this.log,
-  });
+  }) : tree = inputs.content.tree,
+       _keys = null;
 
-  /// Of the tree the run started on.
-  final SuiteInputs inputs;
+  /// Of [units], asked by another process that ended (heavy_aside.dart): the
+  /// inputs are opened again once there is something to remember.
+  SuiteMemory.recalled(
+    SuiteRecall recall, {
+    required List<DistUnit> units,
+    required this.tree,
+    required this.store,
+    required this.package,
+    required this.flutterArgs,
+    this.environment = const <String, String>{},
+    this.log,
+  }) : inputs = null,
+       _keys = recall.keys,
+       _found = recall.greens {
+    _take(units);
+  }
+
+  /// Of the tree the run started on; null: [SuiteMemory.recalled].
+  final SuiteInputs? inputs;
+
+  /// What the suites were filed under when they were asked for.
+  final Map<String, String>? _keys;
+
+  /// The tree the run started on.
+  final String tree;
   final SuiteResultStore store;
 
   /// `fushi` or `packages/<name>`.
@@ -255,8 +307,6 @@ class SuiteMemory {
   /// Set when the run came to its verdict: one that was ended on the way is
   /// not remembered, not even in part.
   bool complete = false;
-
-  String get tree => inputs.content.tree;
 
   /// The key of [unit]'s suite on the tree of [of]: all it depends on that is
   /// known without running it. Throws [SuiteUnkeyed].
@@ -291,13 +341,32 @@ class SuiteMemory {
   Map<String, SuiteGreen> lookUp(List<DistUnit> units, {DateTime? now}) =>
       _found ??= _lookUp(units, now ?? DateTime.now());
 
-  Map<String, SuiteGreen> _lookUp(List<DistUnit> units, DateTime at) {
+  /// [lookUp] with the keys it asked by.
+  SuiteRecall recall(List<DistUnit> units, {DateTime? now}) {
+    final Map<String, SuiteGreen> greens = lookUp(units, now: now);
+    final Map<String, String> keys = <String, String>{};
+    for (final DistUnit u in _units.values) {
+      try {
+        keys[u.path] = keyOf(u, inputs!);
+      } on SuiteUnkeyed {
+        // It runs, and is not remembered.
+      }
+    }
+    return SuiteRecall(greens: greens, keys: keys);
+  }
+
+  void _take(List<DistUnit> units) {
     final Set<String> twice = <String>{};
     for (final DistUnit u in units) {
       if (_units.containsKey(u.path)) twice.add(u.path);
       _units[u.path] = u;
     }
     twice.forEach(_units.remove);
+  }
+
+  Map<String, SuiteGreen> _lookUp(List<DistUnit> units, DateTime at) {
+    _take(units);
+    final SuiteInputs inputs = this.inputs!;
     final Map<String, SuiteGreen> found = <String, SuiteGreen>{};
     for (final DistUnit u in _units.values) {
       try {
@@ -377,12 +446,18 @@ class SuiteMemory {
 
   /// Remembers what passed. [after]: the inputs as they are now, null when they
   /// are the ones the run started on; a suite with an input that changed in
-  /// between is left out. Never throws: a run's result does not depend on it.
-  void remember({SuiteInputs? after, DateTime? now}) {
+  /// between is left out. [before]: those it started on, opened again, for a
+  /// [SuiteMemory.recalled]. Never throws: a run's result does not depend on it.
+  void remember({SuiteInputs? before, SuiteInputs? after, DateTime? now}) {
     if (!complete || _dropped != null) {
       if (_dropped case final String why when _passed.isNotEmpty) {
         log?.call('no green suite is remembered: $why');
       }
+      return;
+    }
+    final SuiteInputs? inputs = this.inputs ?? before;
+    if (inputs == null) {
+      log?.call('no green suite is remembered: the tree it ran on is gone');
       return;
     }
     final DateTime at = now ?? DateTime.now();
@@ -397,6 +472,10 @@ class SuiteMemory {
       }
       try {
         final String key = keyOf(unit, inputs);
+        // What pub get and the like wrote since is no part of the tree.
+        if (_keys case final Map<String, String> keys when keys[e.key] != key) {
+          throw const SuiteUnkeyed('changed while it ran', '');
+        }
         final SuiteObservation o = inputs.observe(p.reads);
         if (after != null && (keyOf(unit, after) != key || !after.holds(o))) {
           throw const SuiteUnkeyed('changed while it ran', '');

@@ -1,0 +1,13 @@
+## BUG-7006 · 排队的客户端占满内存，内核杀掉编译进程，测试起步就不动
+- **报告**：2026-12-31（云端会话：测试起步就不动，六分钟后才被收走；多次）
+- **真实性**：✅ 真 bug，三处各自成立：
+  - 排队的客户端太重。`dart tool/heavy.dart` 在自己进程里编译自己，编译器一直留在里面，每个等待者 304～409 MB（`tool/claude_hooks/heavy_exec.mjs` `main` 与 `tool/heavy_enter.sh` 都是这样起）。当时有二十多个在排队，占了约 6 GB。
+  - 准入只看账、不看机器。`fushi/tool/test_flow/heavy_job.dart` `_linuxMemory` 只读 `/proc/meminfo`，看不到容器的上限（会话机器 16 GB，命令只能用 13.4 GB）；`fushi/tool/sched/sched_daemon.dart` `_localNode` 的预算是整机内存的四分之三，不管别人占了多少。
+  - 内核随后杀掉 `frontend_server`（最高 4.4 GB，当天 5 次）。`flutter test` 不知道编译进程没了，永远等下去；`suite_load_stall.dart` 只会等满 6 分钟，第一条事件之前没了还根本不判。
+- **[x] ① 已修复**（第 101 代）
+  - 排队的客户端先编成机器码再跑，全机同样的源码只编一次；hook、脚本、手敲三种进法同一条路。只有普通命令时 14～19 MB。测试命令排队前还要读整个仓库（导入闭包、逐份绿结果、规划），这些数据原来留在进程里，编译好的客户端也还有 149 MB；改成在用完即退的子进程里做，等待时 37 MB。起步从约 3.5 秒降到 0.1 秒。
+  - 准入按现在真正剩下的内存：读各级 cgroup 的上限和用量，别人占的记进账里，不够就不放行。
+  - 编译进程从进程树里消失、flutter 又没有别的事可做：二十来秒内判「没有结论：编译进程被杀」，收掉这一批、放槽、重跑，并写出内核杀了几个进程。没有事件的起步阶段同样适用。
+  - 单条测试卡死（4 分钟没有事件也不用 CPU）只结束它的 `flutter_tester`，按名字记失败，不再占满 10 分钟。
+- **[x] ② 已加自动化测试** — `light_client_test.dart`（真起三种进法，量等待时整棵进程树的内存，上限 60 MB）、`heavy_client.test.mjs`（同样的内容只编一次、按内容认、取用前核对摘要、编的时候源码变了就丢掉）、`suite_results_test.dart`（另一个进程答的绿结果）、`cgroup_memory_test.dart`、`sched_daemon_test.dart`「the budget is what this machine really has left」一组、`suite_load_stall_test.dart`（编译进程没了 / 换了一个 / 真进程树，卡死的用例）。
+- **备注**：flutter_tools 自己不察觉编译进程死亡是上游的行为，没有改 SDK。Windows 与 macOS 还不看实际剩余内存；Windows 手敲 `dart tool/heavy.dart` 也还是从源码起（Windows 不能原地换进程），经 hook 或 `heavy_enter.ps1` 进的已经换过。
