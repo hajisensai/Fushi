@@ -55,8 +55,12 @@ class _Jobs implements SchedJobserver {
 const String _fakeCargo = r'''
 import os, re, sys, threading, time
 log, count, seconds = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
-fifo = re.search(r"jobserver-auth=fifo:(\S+)", os.environ["CARGO_MAKEFLAGS"]).group(1)
-jobs = os.open(fifo, os.O_RDWR)
+auth = re.search(r"jobserver-auth=(\S+)", os.environ.get("CARGO_MAKEFLAGS", ""))
+if auth is None: # No jobserver: its own, of CARGO_BUILD_JOBS.
+    jobs, put = os.pipe()
+    os.write(put, b"+" * (int(os.environ["CARGO_BUILD_JOBS"]) - 1))
+elif auth.group(1).startswith("fifo:"): jobs = put = os.open(auth.group(1)[5:], os.O_RDWR)
+else: jobs, put = map(int, auth.group(1).split(","))
 out = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 left = threading.Semaphore(count)
 done = threading.Semaphore(0)
@@ -68,7 +72,7 @@ def worker():
         token = os.read(jobs, 1)
         more = left.acquire(blocking=False)
         if more: compiler()
-        os.write(jobs, token)
+        os.write(put, token)
         if not more: return
 for _ in range(min(count, 16)): threading.Thread(target=worker, daemon=True).start()
 while left.acquire(blocking=False): compiler()
@@ -105,6 +109,21 @@ Future<void> _until(bool Function() yes, {int seconds = 30}) async {
   }
 }
 
+/// What a test run's own surroundings say (CI, a dist worker, the scheduler it
+/// is a run of) is not said of the compiles started here.
+const Map<String, String> _asked = <String, String>{
+  'CI': '',
+  'DIST_CHECKOUT': '',
+  'FUSHI_HEAVY': '',
+  kSchedCompileThreadsEnv: '',
+};
+
+/// The environment of what [lease] lets run.
+Map<String, String> _in(
+  SchedLease lease, [
+  Map<String, String> more = const <String, String>{},
+]) => <String, String>{..._asked, ...lease.childEnvironment, ...more};
+
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('sched_compile'));
@@ -134,7 +153,7 @@ void main() {
       for (int i = 0; i < n; i++) {
         now = now.add(const Duration(milliseconds: 500));
         work();
-        p.tick(waiting: false);
+        p.tick();
         work();
       }
     }
@@ -158,12 +177,12 @@ void main() {
       final SchedCompilePool p = pool();
       p.start('1', HeavyCompile.jobserver);
       jobs['a1']!.use(3);
-      p.tick(waiting: true);
+      p.tick(need: 1);
       expect(p.spare, 0, reason: 'three compilers out: none can be taken');
       jobs['a1']!
         ..out = 2
         ..inside = 1;
-      expect(p.tick(waiting: true), isTrue);
+      expect(p.tick(need: 1), isTrue);
       p.start('2', HeavyCompile.jobserver);
       int most = 0;
       int wants1 = 2;
@@ -213,10 +232,10 @@ void main() {
       expect(b.spare, 0);
       expect(b.others, 4);
       // b has something to compile, a does not use what it was given.
-      b.tick(waiting: true);
+      b.tick(need: 1);
       for (int i = 0; i < 4; i++) {
         now = now.add(const Duration(milliseconds: 500));
-        a.tick(waiting: false);
+        a.tick();
       }
       b.look();
       expect(b.spare, greaterThan(0));
@@ -309,6 +328,21 @@ void main() {
       }
     });
 
+    test('what a cargo built may run for good: nobody waits for its '
+        'thread', () {
+      HeavyCompile? of(List<String> argv) => heavyCompileOf(
+        argv,
+        classifyHeavyCommand(argv).kind,
+        exists: (String _) => false,
+      );
+      expect(of(<String>['cargo', 'run']), HeavyCompile.shared);
+      expect(
+        of(<String>['cargo', '+nightly', 'r', '--release']),
+        HeavyCompile.shared,
+      );
+      expect(of(<String>['cargo', 'build']), HeavyCompile.jobserver);
+    });
+
     test('a number typed is held to the threads there are', () {
       expect(
         heavyCompileArgv(<String>['cmake', '--build', 'b', '-j', '64'], 3),
@@ -339,21 +373,24 @@ void main() {
           compileThreads: threads,
           compileOthers: others,
         );
-    SchedJob compile(String id, {HeavyCompile how = HeavyCompile.jobserver}) =>
-        SchedJob(
-          id: id,
-          session: id,
-          kind: SchedJobKind.native,
-          submittedUs: 0,
-          pending: const <SchedUnit>[
-            SchedUnit(id: 0, path: '', weightMs: 1000),
-          ],
-          localAllowed: true,
-          memMb: how == HeavyCompile.coordinator ? 0 : 3000,
-          capMb: 16384,
-          light: true,
-          compile: how,
-        );
+    SchedJob compile(
+      String id, {
+      HeavyCompile how = HeavyCompile.jobserver,
+      int memMb = 3000,
+      int threads = 1,
+    }) => SchedJob(
+      id: id,
+      session: id,
+      kind: SchedJobKind.native,
+      submittedUs: 0,
+      pending: const <SchedUnit>[SchedUnit(id: 0, path: '', weightMs: 1000)],
+      localAllowed: true,
+      memMb: how == HeavyCompile.coordinator ? 0 : memMb,
+      threads: threads,
+      capMb: 16384,
+      light: true,
+      compile: how,
+    );
     List<String> placed(SchedNode n, List<SchedJob> jobs) => <String>[
       for (final SchedPlacement p in schedPlace(
         SchedWorld(
@@ -384,6 +421,55 @@ void main() {
       expect(placed(local(threads: 2), jobs), hasLength(2));
       expect(placed(local(threads: 16), jobs), hasLength(3), reason: '3x3 GB');
       expect(placed(local(threads: 4, others: 3), jobs), hasLength(1));
+    });
+
+    test('threads are wanted for a compile that only they keep waiting', () {
+      int need(int memMb, {int threads = 1, bool compiles = true}) =>
+          schedCompileNeed(
+            SchedWorld(
+              nowUs: 0,
+              nodes: <SchedNode>[local()],
+              jobs: <SchedJob>[compile('A', memMb: memMb, threads: threads)],
+              running: <SchedRunning>[
+                if (compiles)
+                  SchedRunning(
+                    task: 't',
+                    job: 'R',
+                    node: kSchedLocalNode,
+                    slot: kNativeSlotBase,
+                    units: const <int>[0],
+                    memMb: 8000,
+                    startedUs: 0,
+                    estMs: 1000,
+                    light: true,
+                    threads: 1,
+                  ),
+              ],
+            ),
+          );
+      expect(need(1000), 1);
+      expect(need(1000, threads: 2), 2);
+      expect(need(3000), 0, reason: 'a thread alone does not start it');
+      expect(need(3000, compiles: false), 1, reason: 'the first one does');
+    });
+
+    test('one that runs two cargos needs two threads', () {
+      expect(
+        placed(local(), <SchedJob>[
+          compile('A', threads: 2),
+          compile('B', threads: 2),
+          compile('C'),
+        ]),
+        <String>['A', 'B'],
+      );
+      expect(
+        placed(local(threads: 3), <SchedJob>[
+          compile('A', threads: 2),
+          compile('B', threads: 2),
+          compile('C'),
+        ]),
+        <String>['A', 'C'],
+      );
     });
 
     test('what only starts compiles is never held back', () {
@@ -453,6 +539,7 @@ void main() {
     Future<SchedLease> lease(
       HeavyKind kind, {
       HeavyCompile? compile,
+      bool said = true,
       int bookMb = 0,
       SchedClient? on,
     }) async {
@@ -470,7 +557,7 @@ void main() {
           capMb: 16384,
           light: kind == HeavyKind.native,
           worktreeExclusive: false,
-          compile: compile,
+          compile: said ? compile ?? heavyCompileForKind(kind) : null,
         ),
       );
     }
@@ -482,8 +569,10 @@ void main() {
       String how = 'jobserver',
       int compilers = 12,
       double seconds = 0.15,
+      int cargos = 1,
       File? out,
       List<String> before = const <String>[],
+      Map<String, String> env = const <String, String>{},
     }) async {
       final Process p = await Process.start(
         'python3',
@@ -493,6 +582,8 @@ void main() {
           'native/${children.length}',
           '--how',
           how,
+          '--cargos',
+          '$cargos',
           '--',
           ...before,
           'python3',
@@ -502,7 +593,7 @@ void main() {
           '$seconds',
         ],
         workingDirectory: tmp.path,
-        environment: of.childEnvironment,
+        environment: _in(of, env),
       );
       p.stdout.drain<void>();
       p.stderr.transform(utf8.decoder).listen(printOnFailure);
@@ -616,7 +707,7 @@ void main() {
             '-c', locked, '${tmp.path}/key', //
             'python3', slot, '--label', 'native/k', '--how', 'jobserver',
             '--', 'python3', '${tmp.path}/cargo.py', mine.path, '6', '0.1',
-          ], environment: test.childEnvironment),
+          ], environment: _in(test)),
       ];
       children.addAll(two);
       for (final Process p in two) {
@@ -690,21 +781,310 @@ void main() {
       expect(_read(log).most, lessThanOrEqualTo(5));
     }, timeout: const Timeout(Duration(minutes: 2)));
 
-    test('without a scheduler the command just runs; with one that is gone '
-        'it does not', () async {
-      Future<ProcessResult> plain(Map<String, String> env) => Process.run(
-        'python3',
-        <String>[slot, '--label', 'x', '--how', 'fixed', '--', 'echo', 'ran'],
-        environment: env,
+    test('without a scheduler the command just runs, also where one is named '
+        'that nothing here asks', () async {
+      Future<(int, String)> threads(Map<String, String> env) async {
+        final ProcessResult r = await Process.run(
+          'python3',
+          <String>[
+            slot, '--label', 'x', '--how', 'fixed', '--', //
+            'bash', '-c', r'echo "${FUSHI_COMPILE_THREADS:-all}"',
+          ],
+          environment: <String, String>{..._asked, ...env},
+        );
+        return (r.exitCode, '${r.stdout}'.trim());
+      }
+
+      final Map<String, String> gone = <String, String>{
+        kSchedCompileEnv: '1:1:96:abcdefgh',
+        kSchedCompileStateEnv: '${tmp.path}/none',
+      };
+      expect(await threads(const <String, String>{kSchedCompileEnv: ''}), (
+        0,
+        'all',
+      ));
+      for (final Map<String, String> off in const <Map<String, String>>[
+        <String, String>{'CI': 'true'},
+        <String, String>{'FUSHI_HEAVY': 'off'},
+        <String, String>{'DIST_CHECKOUT': '/x'},
+      ]) {
+        expect(await threads(<String, String>{...gone, ...off}), (0, 'all'));
+        if (off.containsKey('DIST_CHECKOUT')) continue;
+        expect(
+          schedCompileStepOf(<String, String>{...gone, ...off}),
+          isNull,
+          reason: '$off',
+        );
+      }
+      expect(schedCompileStepOf(gone), isNotNull);
+      expect(await threads(gone), (0, '1'), reason: 'it is gone: one thread');
+    });
+
+    test('a scheduler that dies leaves its waiting compiles to the next one, '
+        'or to each other, one at a time', () async {
+      final SchedLease run = await lease(
+        HeavyKind.native,
+        compile: HeavyCompile.coordinator,
       );
-      final ProcessResult free = await plain(const <String, String>{
-        kSchedCompileEnv: '',
-      });
-      expect((free.exitCode, '${free.stdout}'.trim()), (0, 'ran'));
-      final ProcessResult gone = await plain(const <String, String>{
-        kSchedCompileEnv: '1:1:95:abcdefgh',
-      });
-      expect((gone.exitCode, '${gone.stdout}'), (71, ''));
+      final File hog = File('${tmp.path}/hog');
+      await library(run, compilers: 400, seconds: 30, out: hog);
+      await _until(() => _read(hog).most == 4);
+      final List<Process> left = <Process>[
+        for (int i = 0; i < 3; i++) await library(run, compilers: 3),
+        await library(run, how: 'fixed', seconds: 0.3),
+      ];
+      await _until(() => running() == 2 && daemon.debugWorld().jobs.length > 4);
+      // As killed: what it published stays and nothing answers there.
+      final File endpoint = File('${tmp.path}/sched/endpoint.json');
+      final String said = endpoint.readAsStringSync();
+      await daemon.stop();
+      endpoint.writeAsStringSync(said);
+      for (final Process p in left) {
+        expect(await p.exitCode.timeout(const Duration(seconds: 60)), 0);
+      }
+      expect(_read(log), (most: 1, ran: 10));
+      // With a next one there, its threads are what a compile gets.
+      log.deleteSync();
+      daemon = await start('sched');
+      expect(await (await library(run, compilers: 12)).exitCode, 0);
+      expect(_read(log), (most: 4, ran: 12));
+      await Process.run('pkill', <String>['-f', '${tmp.path}/cargo.py']);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a cargo whose run lost its scheduler asks the one there is '
+        'now', () async {
+      final SchedLease gate = await lease(HeavyKind.other);
+      await daemon.stop();
+      daemon = await start('sched');
+      final SchedClient step = await SchedClient.connect(
+        purpose: 'heavy cargo',
+        environment: <String, String>{...env(), ...gate.childEnvironment},
+        compiles: true,
+      );
+      clients.add(step);
+      expect(step.off, isNull);
+      final SchedLease l = await lease(HeavyKind.native, on: step);
+      expect(l.childEnvironment[kSchedCompileThreadsEnv], '1');
+      expect(running(), 1);
+    });
+
+    test('something silent on the port of a scheduler that is gone holds '
+        'nobody up', () async {
+      final ServerSocket silent = await ServerSocket.bind('127.0.0.1', 0);
+      addTearDown(silent.close);
+      silent.listen((_) {});
+      final Process p = await Process.start(
+        'python3',
+        <String>[
+          '-c',
+          'import sys; sys.path.insert(0, "${File(slot).parent.path}"); '
+              'sys.dont_write_bytecode = True; import compile_slot as c; '
+              'c.HELLO_SECONDS = 0.5; sys.exit(c.main(sys.argv[1:]))',
+          '--label', 'x', '--how', 'fixed', '--', 'echo', 'ran', //
+        ],
+        environment: <String, String>{
+          ..._asked,
+          kSchedCompileEnv: '${silent.port}:1:96:abcdefgh',
+          kSchedCompileStateEnv: '${tmp.path}/none',
+        },
+      );
+      children.add(p);
+      expect(await p.exitCode.timeout(const Duration(seconds: 20)), 0);
+      expect(await p.stdout.transform(utf8.decoder).join(), 'ran\n');
+    });
+
+    test('an older client that waits inside for a library another one '
+        'compiles does not keep that one waiting', () async {
+      // tool/native_libs.sh from before generation 96: one lease for all, no
+      // word on how it compiles, and in it a wait for a source key's lock.
+      await daemon.stop();
+      daemon = await start('sched', budgetMb: 6000);
+      final SchedLease old = await lease(
+        HeavyKind.native,
+        said: false,
+        bookMb: 4096,
+      );
+      expect(old.childEnvironment[kSchedCompileThreadsEnv], isNull);
+      expect(
+        old.childEnvironment['CMAKE_BUILD_PARALLEL_LEVEL'],
+        isNull,
+        reason: 'its C++ libraries are not held to one compiler',
+      );
+      final SchedLease run = await lease(
+        HeavyKind.native,
+        compile: HeavyCompile.coordinator,
+      );
+      final String key = '${tmp.path}/key';
+      // The new one has the key's lock before it asks for its thread.
+      final Process mine = await Process.start('bash', <String>[
+        '-c', r'exec 9>"$0"; flock 9; touch "$0.had"; "$@"', key, //
+        'python3', slot, '--label', 'native/k', '--how', 'jobserver', '--',
+        'python3', '${tmp.path}/cargo.py', log.path, '12', '0.1',
+      ], environment: _in(run));
+      children.add(mine);
+      await _until(() => File('$key.had').existsSync());
+      final Process theirs = await Process.start('bash', <String>[
+        '-c', r'exec 9>"$0"; flock 9', key, //
+      ], environment: _in(old));
+      children.add(theirs);
+      expect(await theirs.exitCode.timeout(const Duration(seconds: 30)), 0);
+      expect(await mine.exitCode, 0);
+      expect(_read(log).ran, 12);
+      await old.release();
+      // And one of them starts whatever compiles, as it always did.
+      await library(run, compilers: 400, seconds: 30);
+      await _until(() => _read(log).ran >= 16);
+      await (await lease(
+        HeavyKind.native,
+        said: false,
+        bookMb: 4096,
+      )).release();
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('what a run had built at once is no measure of one cargo', () async {
+      Future<void> ended(SchedLease l, int peakMb) => l.release(
+        exitCode: 0,
+        peakMb: peakMb,
+        ran: const Duration(seconds: 60),
+      );
+      for (int i = 0; i < 6; i++) {
+        await ended(
+          await lease(HeavyKind.native, compile: HeavyCompile.coordinator),
+          14000,
+        );
+        await ended(await lease(HeavyKind.native, said: false), 15000);
+      }
+      final SchedLease cargo = await lease(HeavyKind.native, bookMb: 4096);
+      expect(
+        <int>[
+          for (final SchedRunning r in daemon.debugWorld().running) r.memMb,
+        ],
+        <int>[4096],
+      );
+      await ended(cargo, 1000);
+      for (int i = 0; i < 5; i++) {
+        await ended(await lease(HeavyKind.native, bookMb: 4096), 1000);
+      }
+      await lease(HeavyKind.native, bookMb: 4096);
+      expect(
+        daemon.debugWorld().running.single.memMb,
+        lessThan(2000),
+        reason: 'its own runs are',
+      );
+    });
+
+    test('a library that runs two cargos has a thread and memory for '
+        'each', () async {
+      final SchedLease run = await lease(
+        HeavyKind.native,
+        compile: HeavyCompile.coordinator,
+      );
+      final List<Process> all = <Process>[
+        await library(run, compilers: 400, seconds: 30, cargos: 2),
+      ];
+      await _until(() => _read(log).ran >= 3);
+      final SchedRunning two = daemon.debugWorld().running.singleWhere(
+        (SchedRunning r) => r.threads > 0,
+      );
+      expect((two.threads, two.memMb), (2, 4096));
+      // The cargo here runs one compiler without a token, and the second one
+      // would run one, too: only two tokens are out.
+      expect(_read(log).most, 3);
+      expect(all, hasLength(1));
+    });
+
+    test('a compile that lacks memory takes no threads from the one that '
+        'has it', () async {
+      await daemon.stop();
+      daemon = await start('sched', budgetMb: 3000);
+      final SchedLease run = await lease(
+        HeavyKind.native,
+        compile: HeavyCompile.coordinator,
+      );
+      final Process first = await library(run, compilers: 24, seconds: 0.2);
+      await _until(() => _read(log).most == 4);
+      final File other = File('${tmp.path}/other');
+      final Process second = await library(run, compilers: 1, out: other);
+      expect(await first.exitCode, 0);
+      expect(await second.exitCode, 0);
+      // 24 compilers of 0.2 s, 4 at a time.
+      final List<String> steps = log.readAsLinesSync();
+      int now = 0;
+      int below = 0;
+      for (final String l in steps.take(steps.length - 6)) {
+        now += l == '+' ? 1 : -1;
+        if (now < 3) below++;
+      }
+      expect(below, lessThanOrEqualTo(4), reason: 'only while it starts');
+    });
+
+    test('an old make takes the flags cargo hands on', () async {
+      final SchedLease run = await lease(
+        HeavyKind.native,
+        compile: HeavyCompile.coordinator,
+      );
+      File('${tmp.path}/Makefile').writeAsStringSync(
+        'all: a b\na b:\n\t@echo + >> ${log.path}; echo - >> ${log.path}\n',
+      );
+      const String script = r'MAKEFLAGS="$CARGO_MAKEFLAGS" make -C "$0"';
+      final Process viaSlot = await Process.start('python3', <String>[
+        slot, '--label', 'x', '--how', 'jobserver', '--', //
+        'bash', '-c', script, tmp.path,
+      ], environment: _in(run));
+      viaSlot.stderr.transform(utf8.decoder).listen(printOnFailure);
+      children.add(viaSlot);
+      expect(await viaSlot.exitCode, 0);
+      // The same of a cargo typed by hand, which heavy.dart starts.
+      final SchedLease typed = await lease(HeavyKind.native);
+      final Map<String, String> handed = schedHandOnJobserver(
+        typed.childEnvironment,
+      );
+      expect(handed['CARGO_MAKEFLAGS'], isNot(contains('fifo:')));
+      final Process direct = await Process.start('bash', <String>[
+        '-c',
+        script,
+        tmp.path,
+      ], environment: handed);
+      direct.stderr.transform(utf8.decoder).listen(printOnFailure);
+      expect(await direct.exitCode, 0);
+      expect(_read(log).ran, 4);
+    }, skip: _none('make'));
+
+    test('pipes of a scheduler that was killed go when the next one starts, '
+        'those of one that runs stay', () async {
+      final Directory jobs = Directory('${tmp.path}/sched/jobs')
+        ..createSync(recursive: true);
+      final File dead = File('${jobs.path}/jobs-1x0123abcd-t1.fifo')
+        ..writeAsStringSync('');
+      await lease(HeavyKind.native);
+      final Set<String> mine = <String>{
+        for (final FileSystemEntity e in jobs.listSync())
+          if (e.path != dead.path) e.path,
+      };
+      expect(mine, hasLength(1));
+      // It retires and what it started runs on.
+      expect(await schedRetireExisting(environment: env()), isNotNull);
+      final SchedDaemon before = daemon;
+      daemon = await start('sched');
+      expect(<String>{
+        for (final FileSystemEntity e in jobs.listSync()) e.path,
+      }, mine);
+      await before.stop();
+      expect(jobs.listSync(), isEmpty);
+    });
+
+    test('Windows counts a compile in the structure heavy_job.dart '
+        'reads', () async {
+      final ProcessResult r = await Process.run('python3', <String>[
+        '-c',
+        'import sys, ctypes; sys.dont_write_bytecode = True; '
+            'sys.path.insert(0, "${File(slot).parent.path}"); '
+            'import compile_slot as c; e = c.job_limits(); '
+            'print(ctypes.sizeof(e), e.JobMemoryLimit.offset, '
+            'e.PeakJobMemoryUsed.offset, '
+            'type(e().BasicLimitInformation).LimitFlags.offset)',
+      ]);
+      expect('${r.stdout}'.trim(), '144 120 136 16', reason: '${r.stderr}');
     });
 
     test('a real cargo takes what the jobserver has and no more', () async {
@@ -744,16 +1124,16 @@ void main() {
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(_read(log).ran, 8);
       expect(_read(log).most, inInclusiveRange(2, 4));
-    }, skip: _noCargo());
+    }, skip: _none('cargo'));
   }, skip: Platform.isWindows ? 'fifo, flock and python3' : null);
 }
 
-String? _noCargo() {
+String? _none(String tool) {
   try {
-    return Process.runSync('cargo', <String>['--version']).exitCode == 0
+    return Process.runSync(tool, <String>['--version']).exitCode == 0
         ? null
-        : 'no cargo';
+        : 'no $tool';
   } on ProcessException {
-    return 'no cargo';
+    return 'no $tool';
   }
 }

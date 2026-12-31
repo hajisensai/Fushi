@@ -31,6 +31,12 @@ HeavyCompile? heavyCompileOf(
         : HeavyCompile.fixed;
   }
   if (kind != HeavyKind.native) return byKind;
+  // What it built runs on in it, for as long as it likes: whoever waited for
+  // its thread could wait for good.
+  if (_tool(argv.first) == 'cargo' &&
+      const <String>{'run', 'r'}.contains(heavyVerbOf(argv))) {
+    return HeavyCompile.shared;
+  }
   final ({String path, int args})? script = heavyScriptOperand(argv);
   final HeavyScript? known = script == null ? null : heavyScriptAt(script.path);
   if (known == null) return byKind;

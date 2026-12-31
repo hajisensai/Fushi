@@ -78,7 +78,7 @@ class SchedLeaseRequest {
     this.waitMax,
     this.via,
     this.urgent,
-    this.compile,
+    required this.compile,
   });
 
   final HeavyKind kind;
@@ -114,8 +114,9 @@ class SchedLeaseRequest {
   /// heavyUrgentWhy); null: it does not.
   final String? urgent;
 
-  /// How it compiles (heavy_compile.dart heavyCompileOf); null: as its kind
-  /// does.
+  /// How it compiles (heavy_compile.dart heavyCompileOf); null: not at all.
+  /// To be said by everyone: a native one that leaves it out is taken for an
+  /// older client's (heavy_budget.dart heavyCompileUnsaid).
   final HeavyCompile? compile;
 
   /// This with [waitMax].
@@ -572,11 +573,23 @@ Future<SchedClient> _connect({
       null,
       parent: env[kHeavyLeaseEnv],
     );
-    return h.client ??
-        (throw StateError(
-          'the scheduler this run is of: '
-          '${h.problem ?? h.newer ?? 'an older generation'}',
-        ));
+    if (h.client case final SchedClient client) return client;
+    // Killed: what runs of it runs on, and its compiles are the business of
+    // the one that hands out this machine's threads now. A compile takes no
+    // slot, so asking there does not wait for the run it is a step of.
+    log?.call(
+      'sched: the scheduler this run is of is gone '
+      '(${h.problem ?? h.newer ?? 'an older generation answers'}); asking the '
+      'one there is now',
+    );
+    return _connect(
+      purpose: purpose,
+      log: log,
+      environment: <String, String>{...env}
+        ..remove(kHeavyLeaseEnv)
+        ..remove(kSchedCompileEnv)
+        ..remove(kSchedCompileStateEnv),
+    );
   }
   final String? toolDir = schedToolDir();
   final SchedScope scope = schedScope(environment: env, toolDir: toolDir);

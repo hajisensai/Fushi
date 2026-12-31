@@ -46,6 +46,11 @@ const Duration _kLongestPause = Duration(milliseconds: 1600);
 /// How long another scheduler's word that it lacks threads holds.
 const Duration _kWantedFor = Duration(seconds: 2);
 
+/// How often that word is written again, and how often others look for it: not
+/// at each tick, which would be the disk's work 40 times a second.
+const Duration _kWantedAgain = Duration(milliseconds: 500);
+const Duration _kWantedLook = Duration(milliseconds: 250);
+
 class _Compile {
   _Compile(this.shape, this.own, this.server);
   final HeavyCompile shape;
@@ -160,12 +165,15 @@ class SchedCompilePool {
 
   /// Compile [id] starts; what its processes are told. [amongOthers]: it is
   /// one of several that its caller builds at the same time, so one that
-  /// keeps what it gets leaves half to them. [waiting]: others wait.
+  /// keeps what it gets leaves half to them. [waiting]: others wait. [own]:
+  /// how many a [HeavyCompile.jobserver] one keeps, one for each cargo it runs
+  /// at the same time: every cargo has one compiler that no token says.
   Map<String, String> start(
     String id,
     HeavyCompile shape, {
     bool amongOthers = false,
     bool waiting = false,
+    int own = 1,
   }) {
     if (shape == HeavyCompile.coordinator) return const <String, String>{};
     look();
@@ -177,22 +185,24 @@ class SchedCompilePool {
         log?.call('no jobserver for $id, it gets a fixed number: $e');
       }
     }
-    final int own = server != null
-        ? 1
+    final int has = server != null
+        ? own
         : math.max(
             1,
             math.min(spare, amongOthers ? (threads + 1) ~/ 2 : threads),
           );
-    final _Compile c = _compiles[id] = _Compile(shape, own, server);
+    final _Compile c = _compiles[id] = _Compile(shape, has, server);
     if (server != null && !waiting && !_othersCompile(c)) _lend(c, spare);
     return <String, String>{
       ...?server?.environment,
-      if (server == null) 'CARGO_BUILD_JOBS': '$own',
+      if (server == null) 'CARGO_BUILD_JOBS': '$has',
+      // With a jobserver that is what one build script's cmake may do beside
+      // the tokens it takes.
       if (server == null || shape.waits) ...<String, String>{
-        'CMAKE_BUILD_PARALLEL_LEVEL': '$own',
-        'CTEST_PARALLEL_LEVEL': '$own',
+        'CMAKE_BUILD_PARALLEL_LEVEL': server == null ? '$has' : '1',
+        'CTEST_PARALLEL_LEVEL': server == null ? '$has' : '1',
       },
-      if (shape.waits) kSchedCompileThreadsEnv: '$own',
+      if (shape.waits) kSchedCompileThreadsEnv: '$has',
     };
   }
 
@@ -223,8 +233,11 @@ class SchedCompilePool {
   }
 
   /// Moves threads from who leaves them unused to who has none left.
-  /// [waiting]: a compile waits for its first one. True: there is one.
-  bool tick({required bool waiting}) {
+  /// [need]: a compile waits for so many to start, and for nothing else; 0:
+  /// none does. One that also waits for memory is not meant: nothing is taken
+  /// from others for what could not start with it. True: there are so many.
+  bool tick({int need = 0}) {
+    final bool waiting = need > 0;
     final DateTime now = _clock();
     look();
     final List<_Compile> open = <_Compile>[
@@ -272,7 +285,7 @@ class SchedCompilePool {
       }
       c.wasLeft = c.left > 0;
     }
-    int free = spare - (waiting ? 1 : 0);
+    int free = spare - need;
     final List<_Compile> takers = open.length == 1 && !waiting && !elsewhere
         ? (open.single.left == 0 || open.single.lent == 0
               ? open
@@ -291,32 +304,52 @@ class SchedCompilePool {
       // Whether it wants any is not known: one shows.
       if (c.misses > 0 || elsewhere) takers.remove(c);
     }
-    final bool any = spare > 0;
+    final bool enough = waiting && spare >= need;
     if (!waiting) _letGo();
-    return any;
+    return enough;
   }
 
   // --------------------------------------------------- the other schedulers
 
   File get _wantedFile => File('${_dir.path}/wanted-$_tag');
-  bool _wants = false;
+
+  /// When [_wantedFile] was last written; null: it is not there.
+  DateTime? _wantedAt;
 
   void _want(bool yes) {
-    if (!yes && !_wants) return;
+    final DateTime now = _clock();
+    final DateTime? at = _wantedAt;
+    if (yes ? at != null && now.difference(at) < _kWantedAgain : at == null) {
+      return;
+    }
     try {
       if (yes) {
         _wantedFile.writeAsStringSync('');
       } else if (_wantedFile.existsSync()) {
         _wantedFile.deleteSync();
       }
-      _wants = yes;
+      _wantedAt = yes ? now : null;
     } on FileSystemException catch (e) {
       log?.call('$e');
     }
   }
 
-  /// Whether another scheduler of this machine lacks threads.
+  bool _elsewhere = false;
+  DateTime? _elsewhereAt;
+
+  /// Whether another scheduler of this machine lacks threads, as of the last
+  /// look, which is [_kWantedLook] old at most.
   bool _wantedElsewhere() {
+    final DateTime now = _clock();
+    final DateTime? at = _elsewhereAt;
+    if (at == null || now.difference(at) >= _kWantedLook) {
+      _elsewhereAt = now;
+      _elsewhere = _readWantedElsewhere();
+    }
+    return _elsewhere;
+  }
+
+  bool _readWantedElsewhere() {
     try {
       if (!_dir.existsSync()) return false;
       for (final FileSystemEntity e in _dir.listSync(followLinks: false)) {

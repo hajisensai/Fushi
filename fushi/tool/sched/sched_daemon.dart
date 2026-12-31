@@ -88,7 +88,7 @@ import 'sched_compile.dart';
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
 import 'sched_checkout_records.dart' show schedCheckoutPrepareMs;
-import 'sched_jobserver.dart' show SchedJobserverFn;
+import 'sched_jobserver.dart' show SchedJobserverFn, schedClearJobservers;
 import 'sched_keep.dart';
 import 'sched_launch.dart';
 import 'sched_auto_gate.dart';
@@ -312,6 +312,11 @@ String? _memScopeOf(SchedWork? work) => switch (work) {
   final SchedAnalyzeWork w => w.memScope,
   final SchedTestWork w => w.memScope,
   final SchedGuestWork w => w.memScope,
+  // Not the kind as a whole: under that stand the runs of clients from before
+  // generation 96, a tool/native_libs.* with all it started among them. It is
+  // still what the other machines go by until they measured this
+  // ([schedMemKeyChain]).
+  SchedNativeWork() => 'suite',
   _ => null,
 };
 
@@ -428,6 +433,8 @@ class _Job {
     this.localCopies,
     this.copiesTree,
     this.compile,
+    this.compileSaid = false,
+    this.threads = 1,
     this.parent,
     this.step = false,
     required this.source,
@@ -467,10 +474,22 @@ class _Job {
 
   /// What its memory is measured and booked under (SchedJob.memScope,
   /// [_memScopeOf]).
-  String? get memScope => step ? label : _memScopeOf(work);
+  String? get memScope => step
+      ? label
+      : isLease && kind == SchedJobKind.native && compileSaid
+      ? compile?.name
+      : _memScopeOf(work);
 
   /// How it compiles here (sched_compile.dart); null: not at all.
   final HeavyCompile? compile;
+
+  /// Whether its client said so: what the others were measured to take is a
+  /// mix of everything native, and stays apart ([memScope]).
+  final bool compileSaid;
+
+  /// The compiler threads it needs to start, and keeps
+  /// ([SchedLeaseWire.threads]).
+  final int threads;
 
   /// The task it is a step of, which waits for it
   /// ([SchedLeaseWire.parent]).
@@ -1058,7 +1077,7 @@ class SchedDaemon {
       threads: compileThreads ?? Platform.numberOfProcessors,
       heavyDir: this.heavyDir,
       stateDir: this.stateDir,
-      tag: '${pid}x${token.substring(0, 8)}',
+      tag: _issuer,
       open: jobserver,
       log: _log,
     );
@@ -1069,7 +1088,7 @@ class SchedDaemon {
   Timer? _compileTimer;
   bool _compileFree = false;
 
-  /// Whether a compile waits for its first thread.
+  /// Whether a compile waits to start.
   bool get _compileWaits => _jobs.values.any(
     (_Job j) =>
         !j.ended &&
@@ -1078,26 +1097,28 @@ class SchedDaemon {
         (j.compile?.waits ?? false),
   );
 
-  /// Moves the threads as long as anything compiles or waits to
+  /// [schedCompileNeed] as of the last round: what changes it kicks one.
+  int _compileNeed = 0;
+
+  /// Moves the threads as long as anything compiles or waits for them
   /// ([SchedCompilePool.tick]).
   void _tendCompiles() {
-    final bool waits = _compileWaits;
-    if (_stopped || !waits && !_compile.active) {
+    if (_stopped || _compileNeed == 0 && !_compile.active) {
       _compileTimer?.cancel();
       _compileTimer = null;
       return;
     }
-    final Duration every = waits ? kSchedCompileWaitTick : kSchedCompileTick;
+    final Duration every = _compileNeed > 0
+        ? kSchedCompileWaitTick
+        : kSchedCompileTick;
     _compileTimer?.cancel();
     _compileTimer = Timer(
       every,
       () => _guard('compile threads', () {
         _compileTimer = null;
-        final bool waits = _compileWaits;
-        final bool free = _compile.tick(waiting: waits);
-        // One that is there and stays, because what waits lacks memory, is no
-        // reason to look again: what ends does that.
-        if (free && !_compileFree && waits) _kick();
+        final bool free = _compile.tick(need: _compileNeed);
+        // Enough that stay free are no reason to look again: what ends is.
+        if (free && !_compileFree) _kick();
         _compileFree = free;
         _tendCompiles();
       }),
@@ -1709,6 +1730,11 @@ class SchedDaemon {
     }
     _aliveLock = aliveLock;
     schedProcessLocks[schedLockKey(alive)] = this;
+    schedClearJobservers(
+      Directory('${stateDir.path}/jobs'),
+      (String issuer) =>
+          _issuerAlive('$kSchedGrantFilePrefix$issuer$kSchedGrantAliveSuffix'),
+    );
     // Before any client is served: a unit that needs one of them must not
     // meet a local node that has not looked yet (it would be judged never
     // placeable here).
@@ -2429,7 +2455,9 @@ class SchedDaemon {
       via: r.via,
       source: r.worktree?.key ?? r.cwd,
       urgent: r.urgent,
-      compile: r.compile ?? heavyCompileForKind(r.kind),
+      compile: r.compile ?? heavyCompileUnsaid(r.kind),
+      compileSaid: r.compile != null,
+      threads: math.min(r.threads, _compile.threads),
       parent: r.parent?.split('/').last,
       step: step,
     );
@@ -3247,6 +3275,9 @@ class SchedDaemon {
   }) {
     if (_tasks.remove(t.id) == null) return;
     if (t.local) _compile.end(t.id);
+    // What it starts books and is measured by itself; the tree of all of them
+    // is nobody's need.
+    if (_jobs[t.job]?.compile == HeavyCompile.coordinator) peakMb = null;
     t.endedUs = _nowUs;
     if (t.local) _localEndedUs = _nowUs;
     final int tookMs = (_nowUs - t.startedUs) ~/ 1000;
@@ -3448,6 +3479,7 @@ class SchedDaemon {
     for (final SchedPlacement p in placements) {
       _start(p, now);
     }
+    _compileNeed = _compileWaits ? schedCompileNeed(_world(now)) : 0;
     if (_compileTimer == null) _tendCompiles();
     final List<_Job> waiting = <_Job>[
       for (final _Job j in _jobs.values)
@@ -4002,6 +4034,7 @@ class SchedDaemon {
       memMeasured: j.memMeasured || _parentOf(j) != null,
       memScope: j.memScope,
       compile: j.compile,
+      threads: j.threads,
       analyzesTrees: switch (j.work) {
         SchedAnalyzeWork(:final String dir, :final List<String> paths) =>
           dir == kDistAppPackage &&
@@ -4464,6 +4497,7 @@ class SchedDaemon {
       final Map<String, String> childEnv = <String, String>{
         kHeavyLeaseEnv: '${j.session.pid}/${t.id}',
         kSchedCompileEnv: '$port:$kSchedProtocol:$kSchedGeneration:$token',
+        kSchedCompileStateEnv: stateDir.path,
         if (how != null)
           ..._compile.start(
             t.id,
@@ -4471,6 +4505,7 @@ class SchedDaemon {
             amongOthers:
                 _jobs[_parentOf(j)?.job]?.compile == HeavyCompile.coordinator,
             waiting: _compileWaits,
+            own: j.threads,
           ),
       };
       // The next thread that is free is news to who still waits.
@@ -4578,8 +4613,10 @@ class SchedDaemon {
   };
 
   /// This daemon's grant files: `grant-<pid>x<token>-<task>.lock`.
-  late final String _grantTag =
-      '$kSchedGrantFilePrefix${pid}x${token.substring(0, 8)}-';
+  late final String _grantTag = '$kSchedGrantFilePrefix$_issuer-';
+
+  /// This daemon in the names of its files.
+  late final String _issuer = '${pid}x${token.substring(0, 8)}';
 
   /// Writes local task [t]'s grant record and returns the lock file its
   /// holder takes ([SchedGrantHold]); null when it cannot be written (the
@@ -4645,7 +4682,8 @@ class SchedDaemon {
       if (_jobs[p.job]?.compile?.waits != true || !compiles) return true;
       // One started since the policy looked may have taken all there was.
       _compile.look();
-      if (_compile.spare < 1) return false;
+      final int? threads = _jobs[p.job]?.threads;
+      if (threads == null || _compile.spare < threads) return false;
       if (p.memMb == 0) return true;
     }
     return schedBudgetFits(

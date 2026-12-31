@@ -59,8 +59,8 @@ enum HeavyCompile {
   fixed,
 
   /// A run that also compiles (flutter build, gradle, xcodebuild, another
-  /// repository's checks). It has queued for a slot and its memory, and what
-  /// it does first may be to wait for a compile: it never waits for a
+  /// repository's checks), or that goes on when it has compiled (cargo run).
+  /// It may wait for a compile, or never end: it never waits for a
   /// thread, and no compile waits for it to end.
   shared,
 
@@ -82,6 +82,14 @@ HeavyCompile? heavyCompileForKind(HeavyKind kind) => switch (kind) {
   // A test's libraries are prepared by a coordinator of its own.
   HeavyKind.test || HeavyKind.analyze || HeavyKind.other => null,
 };
+
+/// How a run of [kind] compiles whose client does not say: one from before
+/// generation 96 (sched_protocol.dart). Of a native one nothing is known but
+/// that it may be a tool/native_libs.* that waits inside for a library another
+/// one compiles, so it is no compile that others may wait for: it starts at
+/// once, as it did, and what cargo runs in it takes threads as they are free.
+HeavyCompile? heavyCompileUnsaid(HeavyKind kind) =>
+    kind == HeavyKind.native ? HeavyCompile.shared : heavyCompileForKind(kind);
 
 /// The limits of one heavy run.
 class HeavyNeed {
@@ -313,16 +321,21 @@ String _base(String path) {
   return dot > 0 ? name.substring(0, dot) : name;
 }
 
+/// What [argv]'s tool is asked to do: its first word that is no option and no
+/// toolchain (`cargo +nightly test`).
+String? heavyVerbOf(List<String> argv) => argv
+    .skip(1)
+    .where((String a) => !a.startsWith('-') && !a.startsWith('+'))
+    .firstOrNull
+    ?.toLowerCase();
+
 /// Classifies `argv` (`flutter test ...`, `dart analyze`, `gradlew.bat
 /// assembleRelease`, `powershell -File tool/run_windows_itest.ps1`, ...).
 HeavyNeed classifyHeavyCommand(List<String> argv) {
   if (argv.isEmpty) return _other;
   final String exe = _base(argv.first);
   final List<String> rest = argv.skip(1).toList();
-  final String? verb = rest
-      .where((String a) => !a.startsWith('-') && !a.startsWith('+'))
-      .firstOrNull
-      ?.toLowerCase();
+  final String? verb = heavyVerbOf(argv);
   // `fvm flutter test` / `fvm dart analyze`: classify the inner tool.
   if (exe == 'fvm' && rest.isNotEmpty) return classifyHeavyCommand(rest);
   if (exe == 'dart') {

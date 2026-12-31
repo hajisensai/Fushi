@@ -77,27 +77,34 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 #### 编译线程
 
-代数 95，BUG-6983。以前 `native` 类立即开始、只记账：几个 worktree 同时备库，每边七个库一起编，每个 cargo / ninja 又各按整机核数开并行，总并发 = 作业数 × 库数 × 核数，谁都没超自己的上限，机器却没有上限（4 核 15 GB 上负载 52、单库十分钟以上）。`FUSHI_HEAVY_BUDGET_MB` 也拦不住，因为原生作业的记账只挡别人、不挡自己。
+代数 96，BUG-6983。以前 `native` 类立即开始、只记账：几个 worktree 同时备库，每边七个库一起编，每个 cargo / ninja 又各按整机核数开并行，总并发 = 作业数 × 库数 × 核数，谁都没超自己的上限，机器却没有上限（4 核 15 GB 上负载 52、单库十分钟以上）。`FUSHI_HEAVY_BUDGET_MB` 也拦不住，因为原生作业的记账只挡别人、不挡自己。
 
-**一份线程，调度器持有**（`fushi/tool/sched/sched_compile.dart` `SchedCompilePool`）。线程数 = 逻辑核数。每个编译是一份租约，起步要 1 个线程，且它的内存要放得进预算（与测试、分析同一本账）。形态（`heavy_budget.dart` `HeavyCompile`，由 `heavy_compile.dart` 从命令判）：
+**一份线程，调度器持有**（`fushi/tool/sched/sched_compile.dart` `SchedCompilePool`）。线程数 = 逻辑核数。每个编译是一份租约，起步要 1 个线程（同时跑两个 cargo 的要 2 个，见下），且它的内存要放得进预算（与测试、分析同一本账）。形态（`heavy_budget.dart` `HeavyCompile`，由 `heavy_compile.dart` 从命令判）：
 
 | 形态 | 谁 | 怎么拿线程 |
 |---|---|---|
 | `jobserver` | cargo、Rust 库的构建脚本、`rust_test.sh` | 1 个起步，其余由调度器给它的专用 jobserver 随用随发、随闲随收 |
 | `fixed` | cmake / ninja / make / ctest、C++ 库 | 起步时拿走空着的（同一作业还有别的库在编时最多一半），经 `CMAKE_BUILD_PARALLEL_LEVEL` 等告知；手敲的更大的 `-j` 压到这个数 |
 | `coordinator` | `tool/native_libs.*` | 自己不编，立即开始、记 0 MB；每个库经 `tool/compile_slot.py` 各领各的 |
-| `shared` / `sharedFixed` | `flutter build` / gradle / xcodebuild、别的仓库的任务 | 已经排过槽位和内存，不再等线程：没有空的就欠一个，之后只还不借；备库的那几步各领各的 |
+| `shared` / `sharedFixed` | `flutter build` / gradle / xcodebuild、别的仓库的任务；`cargo run`；没说自己怎么编的旧客户端 | 不等线程，别人也不等它结束：没有空的就欠一个，之后只还不借；备库的那几步各领各的。`cargo run` 编完还会一直跑，它占的 1 个线程要到退出才还 |
 
 - **为什么每个编译一个 jobserver，不是全机一个**：令牌是匿名字节，被杀的 cargo 手里没还的认不出是谁的，全机一个就永久少一个。各用各的，编译一结束（正常、被杀、连接断开都一样），借出去的连同没还的一起作废，全部归还。
-- **两种工具**：cargo 经 `CARGO_MAKEFLAGS` 认（POSIX 是 fifo，Windows 是命名信号量）。不设 `MAKEFLAGS`：make 4.4 以前见到 `fifo:` 直接报错。ninja 1.13、make 4.4 以前不认 jobserver，所以 C++ 一律给固定数。
+- **两种工具**：cargo 经 `CARGO_MAKEFLAGS` 认（POSIX 是 fifo，Windows 是命名信号量）。make 4.4 以前见到 `fifo:` 直接报错退出 2，而有的构建脚本（openssl-src、cmake 这两个 crate）会把 cargo 的这个变量转给 make；所以启动编译的一方（`compile_slot.py` `hand_on`、`heavy.dart` 经 `schedHandOnJobserver`）先打开管道，把它换成 cargo 平时自己给的 `读,写` 两个描述符，新旧 make 都认。`shared` 的仍是 fifo：gradle 的 JVM 不把描述符传给子进程。ninja 1.13、make 4.4 以前不认 jobserver，所以 C++ 一律给固定数。
+- **一份里同时跑两个 cargo**：每个 cargo 有一个不用令牌的编译器，所以要的起步线程数与内存初值都按 cargo 个数算（`compile_slot.py --cargos`、租约的 `threads`）。现在只有 fushi_fsrs（普通与 id_audit 两份同时编）。直接敲它的构建脚本并自己带 `FUSHI_FSRS_ID_AUDIT_VARIANT=1` 的仍只记 1 个。
+- **内存记账**：每个库按自己的标签实测（`native:native/<crate>`；POSIX 每 3 秒看进程树，Windows 问 Job Object 的 `PeakJobMemoryUsed`），够 5 次之前按每个 cargo 2048 MB。手敲的按形态分开实测（`native:jobserver` 等）。`coordinator` 的整树峰值不入样本；旧客户端的混在一起，仍记在 `native` 键下，不影响别人。
+- **等内存的不收线程**：只缺内存的编译拿到线程也起不来，不为它收回正在编的那个的令牌（`schedCompileNeed`）。
 - **不会互相等死**：一个编译只等「别的编译让出线程或内存」；一个都没在编时，第一个无条件开始，不管内存和线程被谁占着。拿到线程的不再等任何人，所以总会结束。各处的持有与等待：
   - 源码键锁（同键只编一次）：先拿键锁、再要线程。拿着线程的从不去等键锁。
   - worktree 锁、测试槽、测试 / 构建 / 分析占的内存：持有者里面要备库的，等的是编译线程；正在编的不要这些。库的内存先从外层作业已记的那份里扣，只有超出的部分才另要。
   - cargo 自己的 target 目录锁与包缓存锁：持有者已经有线程；等锁的那个占着 1 个线程不用，借来的会被收走。
   - 已经在一个编译里的编译（`FUSHI_COMPILE_THREADS` 已设）不再领，否则会等自己的父进程。
-- **嵌套**：每份授权的环境里带 `FUSHI_COMPILE_SCHED`（调度器地址）。在别的作业里起的 `rust_test.sh`、`heavy.dart -- cargo …` 照样各领各的线程。
+  - 说不准会不会在里面等的（没带 `compile` 字段的旧客户端，可能是等键锁的旧 `native_libs.*`）和可能不结束的（`cargo run`）不算编译：它们立即开始，谁也不等它们。
+- **嵌套**：每份授权的环境里带 `FUSHI_COMPILE_SCHED`（调度器地址）与 `FUSHI_COMPILE_STATE`（它的状态目录）。在别的作业里起的 `rust_test.sh`、`heavy.dart -- cargo …` 照样各领各的线程。
 - **多个调度器并存**（分支自己的、正在退休的）：线程是 `<heavyDir>/compile/thread-<i>.lock`，谁发谁锁，进程没了系统自动放。一个调度器缺线程时写 `wanted-*`，别的就把闲着的让出来。每个调度器各自的第一个编译无条件开始，所以 N 个并存最多多 N−1 个编译器。退休中的调度器不收新作业，但继续给自己作业里的库发线程。
-- **与 94 代及以前并存**：旧调度器放行的编译看得见内存记账，看不见线程，它们仍照旧不设限；都退休后消失。
+- **与旧的并存**，两个方向：
+  - **旧调度器**（95 代及以前）放行的编译看得见内存记账，看不见线程，它们仍照旧不设限；都退休后消失。
+  - **旧客户端连新调度器**（没合 develop 的 worktree）：native 租约里没有 `compile`。它可能是旧 `native_libs.*`——一份租约编七个库，还在里面等源码键锁——所以按 `shared` 办：立即开始、不等线程，也不挡别人的第一个编译；记 4096 MB；里面的 cargo 只用它那份 jobserver 发的线程，但每个 cargo 自己那一个和 C++ 库照旧不设限。合了 develop 就好。
+- **调度器没了**（被杀）：在编的编完；在排队的找状态目录里 `endpoint.json` 写的接任者重新领；没有接任者就按 1 个线程编，同一个状态目录留下的一次一个（`compile-alone.lock`），等着的时候接任者来了就去它那里领。`FUSHI_HEAVY=off`、`CI=true`、dist worker 里不找调度器，直接跑。
 - **看现状**：`heavy.dart --status` 的 `compiling: …` 一行。
 - **还拦不到的**：没装 hook 的终端里手敲的 cargo；CI、dist worker、off 模式（没有调度器，机器归它一家）；`flutter build` 里 Runner 自己的 ninja / MSBuild（受槽位和 16 GB 记账约束）；调度器进程死掉的那一刻还在编的，会与接任者发的线程重叠到它结束；单独强杀 `compile_slot.py`（SIGKILL）而它的 cargo 还活着，同样重叠到它结束。
 

@@ -64,7 +64,7 @@ heavy_native_path() {
 heavy_enter() {
   if [ -n "$(heavy_skip_reason)" ]; then
     [ -n "${heavy_compiles:-}" ] && [ -n "${FUSHI_HEAVY_LEASE:-}" ] && [ -n "${FUSHI_COMPILE_SCHED:-}" ] \
-      && [ -z "${FUSHI_COMPILE_THREADS:-}" ] && [ "${CI:-}" != true ] || return 0
+      && [ -z "${FUSHI_COMPILE_THREADS:-}" ] && [ -z "$(FUSHI_HEAVY_LEASE='' && heavy_skip_reason)" ] || return 0
   fi
   local script="$1" rc=0
   shift

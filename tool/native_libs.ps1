@@ -447,12 +447,25 @@ function Invoke-NativeBuildScript {
     $rest = @($line | Select-Object -Skip 1)
     if ($env:FUSHI_COMPILE_SCHED) {
         $slot = @($NativePython | Select-Object -Skip 1) + @((Join-Path $PSScriptRoot 'compile_slot.py'),
-            '--label', "native/$Crate", '--how', $(if ($IsRust) { 'jobserver' } else { 'fixed' }), '--')
+            '--label', "native/$Crate", '--how', $(if ($IsRust) { 'jobserver' } else { 'fixed' }),
+            # -IdAudit：脚本另起一个 cargo 同时编审计那份。
+            '--cargos', $(if ($Tail -eq '-IdAudit') { '2' } else { '1' }), '--')
         $rest = $slot + $line
         $exe = $NativePython[0]
     }
     & $exe @rest
     if ($LASTEXITCODE -ne 0) { throw "$Script failed (exit $LASTEXITCODE)." }
+}
+
+# 别的进程正在写的文件现在多长。目录项里的大小（Get-ChildItem 的 Length）要到写的那个句柄关掉才更新，
+# 看不出日志在长；自己打开一次问到的才是真的。还没有这个文件就是 0。
+function Get-OpenFileLength {
+    [OutputType([long])]
+    param([string]$Path)
+
+    try { $file = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete') }
+    catch [IO.IOException] { return [long]0 }
+    try { return $file.Length } finally { $file.Dispose() }
 }
 
 # 备一个 crate：先走不用编的几条路，都不行且给了 -Compile 才编。返回 $true = 备好了，$false = 要编（没给 -Compile）。
@@ -613,7 +626,8 @@ function Invoke-NativeCratesTogether {
         while ($running.Count -gt 0) {
             if ([DateTime]::UtcNow -ge $sayAt) {
                 $sayAt = [DateTime]::UtcNow.AddMinutes(1)
-                $now = (Get-ChildItem -LiteralPath $logs | Measure-Object -Property Length -Sum).Sum
+                $now = [long]0
+                foreach ($one in $running) { foreach ($log in $one.Logs) { $now += Get-OpenFileLength -Path $log } }
                 if ($now -ne $said) { Write-Host "还在编：$(@($running | ForEach-Object { $_.Crate }) -join '、')" }
                 $said = $now
             }

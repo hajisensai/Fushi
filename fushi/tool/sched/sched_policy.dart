@@ -651,7 +651,9 @@ SchedRunning _projectedRun(
   estMs: p.estMs,
   light: p.light,
   guest: job.kind == SchedJobKind.guest,
-  threads: p.node == kSchedLocalNode && (job.compile?.waits ?? false) ? 1 : 0,
+  threads: p.node == kSchedLocalNode && (job.compile?.waits ?? false)
+      ? job.threads
+      : 0,
   worktreeExclusive: p.node == kSchedLocalNode
       ? schedWorktreeHeld(
           job.worktreeExclusive,
@@ -2250,10 +2252,14 @@ bool _takesNoPlace(SchedJob job, SchedNode node) =>
     own += r.threads;
   }
   if (own == 0) return null;
-  if (own + node.compileOthers >= threads) {
+  final int free = threads - own - node.compileOthers;
+  if (free < math.min(job.threads, threads)) {
     return (
       kind: SchedWaitKind.slots,
-      why: 'all $threads compiler threads of this machine busy',
+      why: free <= 0
+          ? 'all $threads compiler threads of this machine busy'
+          : '$free of $threads compiler threads of this machine free, it '
+                'needs ${job.threads}',
     );
   }
   final int need = job.bookMbOn(node);
@@ -2272,6 +2278,38 @@ bool _takesNoPlace(SchedJob job, SchedNode node) =>
     );
   }
   return null;
+}
+
+/// The fewest compiler threads that, once free on this machine, let a waiting
+/// compile of [world] begin; 0: none waits for threads alone. One that also
+/// lacks its memory is left out: taking threads from what runs would not
+/// start it ([_compileBar]).
+int schedCompileNeed(SchedWorld world) {
+  final SchedNode? node = world.nodes
+      .where((SchedNode n) => n.local)
+      .firstOrNull;
+  if (node == null) return 0;
+  int booked = 0;
+  bool compiles = false;
+  for (final SchedRunning r in world.running) {
+    if (r.node != node.name) continue;
+    booked += r.memMb;
+    compiles = compiles || r.threads > 0;
+  }
+  int least = 0;
+  for (final SchedJob j in world.jobs) {
+    if (!j.localAllowed || j.pending.isEmpty || !(j.compile?.waits ?? false)) {
+      continue;
+    }
+    final int mb = j.bookMbOn(node);
+    if (compiles &&
+        mb > 0 &&
+        !schedBudgetFits(node, bookedMb: booked, needMb: mb)) {
+      continue;
+    }
+    if (least == 0 || j.threads < least) least = j.threads;
+  }
+  return least;
 }
 
 /// A free slot a job may take.
@@ -3805,7 +3843,9 @@ class _Round {
               )
             : null,
         guest: s.job.kind == SchedJobKind.guest,
-        threads: c.node.local && (s.job.compile?.waits ?? false) ? 1 : 0,
+        threads: c.node.local && (s.job.compile?.waits ?? false)
+            ? s.job.threads
+            : 0,
       ),
     );
     return SchedPlacement(

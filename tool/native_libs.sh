@@ -82,9 +82,11 @@ build_crate() {
   # Asked for last, holding this key's lock: whoever has threads compiles and waits for nobody.
   local -a slot=()
   if [ -n "${FUSHI_COMPILE_SCHED:-}" ]; then
-    local how=fixed
+    local how=fixed cargos=1
     [ "$(nc get "$crate" language)" != rust ] || how=jobserver
-    slot=("$py" "$SCRIPT_DIR/compile_slot.py" --label "native/$crate" --how "$how" --)
+    # Its script builds the audited library beside the plain one, with a cargo of its own.
+    case "$build_env" in *_ID_AUDIT_VARIANT=1*) cargos=2 ;; esac
+    slot=("$py" "$SCRIPT_DIR/compile_slot.py" --label "native/$crate" --how "$how" --cargos "$cargos" --)
   fi
   # shellcheck disable=SC2086
   env $build_env ${slot[@]+"${slot[@]}"} "$(heavy_native_path "$BASH")" "native/$crate/$script"

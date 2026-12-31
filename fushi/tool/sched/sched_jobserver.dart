@@ -10,8 +10,12 @@
 //
 // POSIX: a named pipe with one byte for each token (`fifo:<path>`), which
 // cargo reads since jobserver 0.1.27. Windows: a named semaphore. Both are
-// what GNU make 4.4 speaks; an older make takes `fifo:` for an error, so the
-// environment names it for cargo alone ([SchedJobserver.environment]).
+// what GNU make 4.4 speaks. An older make takes `fifo:` for an error and ends
+// (4.3: `invalid --jobserver-auth string`), also when a build script hands
+// cargo's flags on to it (openssl-src, cmake). So the environment names the pipe
+// for cargo alone ([SchedJobserver.environment]), and whoever starts the compile
+// opens it and passes the two numbers that every make and cargo know
+// ([schedHandOnJobserver]; tool/compile_slot.py hand_on).
 import 'dart:ffi';
 import 'dart:io';
 
@@ -47,15 +51,62 @@ Map<String, String> _cargoFlags(String auth) => <String, String>{
 
 const int _kRdWr = 2;
 
+final RegExp _fifoAuth = RegExp(r'--jobserver-auth=fifo:(\S+)');
+
+/// [environment] for a compile that this process starts itself: its jobserver
+/// as two open files, which the child gets from here. They stay open as long as
+/// this process runs. Unchanged where there is no pipe (Windows).
+///
+/// Not for what goes through a program that closes what it does not know before
+/// it starts cargo (gradle's JVM): that one opens the pipe by its name.
+Map<String, String> schedHandOnJobserver(Map<String, String> environment) {
+  final String? path = _fifoAuth
+      .firstMatch(environment['CARGO_MAKEFLAGS'] ?? '')
+      ?.group(1);
+  if (path == null) return environment;
+  final Pointer<Utf8> p = path.toNativeUtf8();
+  try {
+    final int read = _Fifo._open(p, _kRdWr, 0);
+    final int write = _Fifo._open(p, _kRdWr, 0);
+    if (read < 0 || write < 0) {
+      throw FileSystemException('open failed', path);
+    }
+    return <String, String>{...environment, ..._cargoFlags('$read,$write')};
+  } finally {
+    malloc.free(p);
+  }
+}
+
+/// Deletes the pipes in [dir] that a scheduler left behind that was killed.
+/// [alive]: whether the one that wrote [SchedCompilePool]'s tag still runs, one
+/// that retires included.
+void schedClearJobservers(Directory dir, bool Function(String tag) alive) {
+  if (Platform.isWindows) return; // A semaphore goes with its last handle.
+  for (final Directory d in <Directory>{dir, _pipesIn(dir)}) {
+    if (!d.existsSync()) continue;
+    for (final FileSystemEntity e in d.listSync(followLinks: false)) {
+      final String? tag = RegExp(
+        r'^jobs-(\d+x[0-9a-f]+)-.*\.fifo$',
+      ).firstMatch(e.path.split('/').last)?.group(1);
+      if (tag == null || alive(tag)) continue;
+      try {
+        e.deleteSync();
+      } on FileSystemException {
+        // Another scheduler that starts was first.
+      }
+    }
+  }
+}
+
+/// The flags are split at spaces: a state directory with one in its path is no
+/// place for the pipe.
+Directory _pipesIn(Directory dir) =>
+    dir.absolute.path.contains(RegExp(r'\s')) ? Directory.systemTemp : dir;
+
 class _Fifo implements SchedJobserver {
   _Fifo(Directory dir, String id) {
     dir.createSync(recursive: true);
-    // The flags are split at spaces: a state directory with one in its path
-    // is no place for the pipe.
-    final Directory at = dir.absolute.path.contains(RegExp(r'\s'))
-        ? Directory.systemTemp
-        : dir;
-    _path = '${at.absolute.path}/jobs-$id.fifo';
+    _path = '${_pipesIn(dir).absolute.path}/jobs-$id.fifo';
     final File old = File(_path);
     if (FileSystemEntity.typeSync(_path) != FileSystemEntityType.notFound) {
       old.deleteSync();
@@ -163,7 +214,7 @@ class _Fifo implements SchedJobserver {
     try {
       File(_path).deleteSync();
     } on FileSystemException {
-      // The next daemon clears what is left.
+      // The next scheduler clears it (schedClearJobservers).
     }
   }
 }

@@ -56,6 +56,8 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
 
+import '../test_flow/heavy_budget.dart'
+    show heavyLeaseSkipReason, kHeavyLeaseEnv;
 import '../test_flow/heavy_job.dart' show heavyStateDir;
 import 'sched_compile.dart' show kSchedCompileThreadsEnv;
 import 'sched_protocol.dart';
@@ -518,26 +520,6 @@ bool _ownHeavyDir(Map<String, String> env) =>
     );
 
 /// What endpoint.json says about the daemon that admits work.
-/// Where a compile inside granted work asks for its threads
-/// ([kSchedCompileEnv]); null: it is in none, or in one that has them.
-SchedEndpoint? schedCompileStepOf(Map<String, String> env) {
-  if (env[kSchedCompileThreadsEnv] != null) return null;
-  final List<String> parts = (env[kSchedCompileEnv] ?? '').split(':');
-  if (parts.length != 4) return null;
-  final int? port = int.tryParse(parts[0]);
-  final int? proto = int.tryParse(parts[1]);
-  final int? generation = int.tryParse(parts[2]);
-  if (port == null || proto == null || generation == null) return null;
-  return SchedEndpoint(
-    port: port,
-    pid: 0,
-    proto: proto,
-    generation: generation,
-    token: parts[3],
-    hash: '',
-  );
-}
-
 class SchedEndpoint {
   const SchedEndpoint({
     required this.port,
@@ -630,6 +612,32 @@ class SchedEndpoint {
       // Gone already, or being replaced by a newer daemon: either is fine.
     }
   }
+}
+
+/// Where a compile inside granted work asks for its threads
+/// ([kSchedCompileEnv]); null: it is in none, in one that has them, or nothing
+/// here asks a scheduler (CI, FUSHI_HEAVY=off).
+SchedEndpoint? schedCompileStepOf(Map<String, String> env) {
+  if ((env[kSchedCompileThreadsEnv] ?? '').isNotEmpty) return null;
+  // A parent's grant is the one reason that leaves something to ask for.
+  if (heavyLeaseSkipReason(<String, String>{...env}..remove(kHeavyLeaseEnv)) !=
+      null) {
+    return null;
+  }
+  final List<String> parts = (env[kSchedCompileEnv] ?? '').split(':');
+  if (parts.length != 4) return null;
+  final int? port = int.tryParse(parts[0]);
+  final int? proto = int.tryParse(parts[1]);
+  final int? generation = int.tryParse(parts[2]);
+  if (port == null || proto == null || generation == null) return null;
+  return SchedEndpoint(
+    port: port,
+    pid: 0,
+    proto: proto,
+    generation: generation,
+    token: parts[3],
+    hash: '',
+  );
 }
 
 /// A random token for endpoint.json.

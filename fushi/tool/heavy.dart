@@ -119,6 +119,7 @@ import 'sched/sched_compile.dart' show kSchedCompileThreadsEnv;
 import 'sched/sched_session_queue.dart' show sessionMailbox;
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
+import 'sched/sched_jobserver.dart' show schedHandOnJobserver;
 import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
@@ -350,6 +351,11 @@ Future<void> _main(List<String> args) async {
   // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for, held
   // to this machine's whole budget (heavyLocalBook).
   final int staticMb = testPlan?.bookMb ?? classified.bookedMb;
+  final HeavyCompile? compile = heavyCompileOf(
+    command,
+    classified.kind,
+    exists: (String p) => File(p).existsSync(),
+  );
   // An analyze books by what it analyzes (heavy_offload.dart
   // heavyAnalyzeScope): a part of a split whole-app analyze is not the
   // whole run.
@@ -372,6 +378,9 @@ Future<void> _main(List<String> args) async {
           verb: operation.verb,
           args: operation.args,
         ).memScope
+      // A coordinator's peak is that of every library it had built at once.
+      : classified.kind == HeavyKind.native
+      ? compile?.name
       : null;
   final List<HeavyHistoryEntry> recent = readHeavyHistory(
     heavyStateDir(),
@@ -388,11 +397,6 @@ Future<void> _main(List<String> args) async {
     explicitCapMb: capOverride,
   );
   if (book.why case final String why) stderr.writeln('heavy: $why');
-  final HeavyCompile? compile = heavyCompileOf(
-    command,
-    classified.kind,
-    exists: (String p) => File(p).existsSync(),
-  );
   // The kind's ceiling goes to the scheduler (what a batch books and is
   // held to on another machine); here the command's own job holds it to
   // book.capMb, this machine's whole limit (heavy_budget.dart
@@ -1825,6 +1829,12 @@ class _LocalRun {
       log: (String l) => stderr.writeln(l),
     );
 
+    // Of a grant that is a compile itself. A build that shares goes through
+    // gradle, which passes on no open files.
+    final Map<String, String> compileEnv =
+        environment.containsKey(kSchedCompileThreadsEnv)
+        ? schedHandOnJobserver(environment)
+        : environment;
     final Stopwatch ranSw = Stopwatch()..start();
     // A cacheable run whose output goes to a pipe (an agent's tool call) is
     // teed, so a later cache hit can repeat its last lines (test count,
@@ -1920,7 +1930,7 @@ class _LocalRun {
             mode: via == null && tail == null
                 ? ProcessStartMode.inheritStdio
                 : ProcessStartMode.normal,
-            environment: environment,
+            environment: compileEnv,
           );
         } on ProcessException catch (e) {
           stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');

@@ -1029,6 +1029,7 @@ class SchedJob {
     this.analyzesTrees = false,
     this.light = false,
     this.compile,
+    this.threads = 1,
     this.worktreeExclusive,
     this.localCopies,
     this.copyPrepareMs = 0,
@@ -1145,6 +1146,9 @@ class SchedJob {
 
   /// How it compiles on this machine; null: not at all.
   final HeavyCompile? compile;
+
+  /// The compiler threads it needs to start there ([HeavyCompile.waits]).
+  final int threads;
 
   /// Worktree root when its local runs write build/ (HeavyNeed
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
