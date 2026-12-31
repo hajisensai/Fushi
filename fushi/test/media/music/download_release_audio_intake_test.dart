@@ -15,7 +15,10 @@ void main() {
   final String root = p.join(p.rootPrefix(p.current), 'video');
   String at(List<String> parts) => p.joinAll(<String>[root, ...parts]);
 
-  setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));
+  setUp(() async {
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.setPref('music_adopt_discovered', 'always');
+  });
   tearDown(() => db.close());
 
   Future<MediaSourceRow> addVideoSource() async {

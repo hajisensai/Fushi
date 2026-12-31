@@ -32,6 +32,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/word_audio_host.dart';
 
 /// 显式确认 fushidicts 原生库可用（引擎 isolate 加载原生库、绑定全部符号），加载不了抛唯一加载器的
 /// [NativeLibraryUnavailableError]（点名库、逐个候选的原因与修法；引擎 isolate 里抛的原对象经共享
@@ -479,22 +480,28 @@ bool serverLookupUsesChineseScriptVariants({
     language != null &&
     isChineseLanguageTag(language);
 
-/// 互联查词 service：查词走 [ServerDictionaryHost]，单词音频服务端不提供
-/// （服务端不做查词发音，见 README；`/api/lookup/audio` 恒回「未命中」）。
+/// 互联查词 service：查词走 [ServerDictionaryHost]，单词音频走 [ServerWordAudio]
+/// （本地音频库 + 在线来源；没给 = 没有发音，`/api/lookup/audio` 回「未命中」）。
 ///
 /// 简繁互查按 [serverLookupUsesChineseScriptVariants] 判；[scriptVariantsEnabled] 读服务端
 /// 配置 `lookup_chinese_script_variants`（`ServerConfig.lookupChineseScriptVariants`，默认关，
 /// WebUI「设置」页可改），不给 = 恒关。
 class ServerRemoteLookupService
-    implements FushiRemoteLookupService, FushiRemoteLemmaService {
+    implements
+        FushiRemoteLookupService,
+        FushiRemoteLemmaService,
+        FushiRemoteAudioListService,
+        FushiRemoteAudioAvailability {
   ServerRemoteLookupService(
     this.dictionaries, {
+    this.wordAudio,
     bool Function()? scriptVariantsEnabled,
   }) : _scriptVariantsEnabled = scriptVariantsEnabled ?? _alwaysOff;
 
   static bool _alwaysOff() => false;
 
   final ServerDictionaryHost dictionaries;
+  final ServerWordAudio? wordAudio;
   final bool Function() _scriptVariantsEnabled;
 
   @override
@@ -526,7 +533,15 @@ class ServerRemoteLookupService
 
   @override
   Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
-      null;
+      wordAudio?.lookup(request);
+
+  @override
+  Future<List<RemoteAudioChoice>> listAudio(WordAudioRequest request) async =>
+      await wordAudio?.list(request) ?? const <RemoteAudioChoice>[];
+
+  @override
+  List<String> get wordAudioEntries =>
+      wordAudio?.enabledEntries ?? const <String>[];
 
   /// 浏览器扩展弹窗的变形匹配（`/api/lookup/lemmas`）：与 app 当 host 同一份本机引擎实现。
   @override

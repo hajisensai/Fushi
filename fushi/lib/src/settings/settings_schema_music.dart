@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
+import 'package:fushi/src/media/music/music_adopt_offers.dart';
+import 'package:fushi/src/media/music/music_adopt_prompt.dart';
 import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_preferences.dart';
@@ -177,6 +179,40 @@ SettingsDestination buildMusicDestination() {
                 c.appModel.musicHost.musicPluginQuality.wire,
             onChanged: (SettingsContext c, String v) => c.appModel.musicHost
                 .setMusicPluginQuality(MusicPluginQuality.fromWire(v)),
+          ),
+        ],
+      ),
+      // 收进音乐库：视频来源里随发布附带的 CD / OST 要不要收（拍板台 GOQq6K6NOE）。
+      SettingsSection(
+        id: 'music.section.intake',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.music_intake_section,
+        items: <SettingsItem>[
+          SettingsSegmentedItem<MusicAdoptMode>(
+            id: 'music.adopt_discovered',
+            title: t.music_adopt_setting_title,
+            subtitle: t.music_adopt_setting_hint,
+            icon: FushiIcons.storage,
+            defaultValue: MusicAdoptMode.ask,
+            options: <SettingsSegmentOption<MusicAdoptMode>>[
+              SettingsSegmentOption<MusicAdoptMode>(
+                value: MusicAdoptMode.ask,
+                label: t.music_adopt_mode_ask,
+              ),
+              SettingsSegmentOption<MusicAdoptMode>(
+                value: MusicAdoptMode.always,
+                label: t.music_adopt_mode_always,
+              ),
+              SettingsSegmentOption<MusicAdoptMode>(
+                value: MusicAdoptMode.never,
+                label: t.music_adopt_mode_never,
+              ),
+            ],
+            selected: (SettingsContext c) => _musicPrefs(c).musicAdoptMode,
+            onChanged: (SettingsContext c, MusicAdoptMode v) async {
+              await _musicPrefs(c).setMusicAdoptMode(v);
+              unawaited(settlePendingMusicAdoptOffers(c.appModel.database, v));
+            },
           ),
         ],
       ),

@@ -7432,7 +7432,7 @@
     "library.audiobook.attach": {
       "describe": {
         "id": "library.audiobook.attach",
-        "summary": "Attach or replace audiobook audio and / or subtitle on an EPUB / PDF book or subtitle book (replaces the stored audio / cues). Returns a task id.",
+        "summary": "Attach or replace audiobook audio and / or subtitle on an EPUB / PDF book or subtitle book (replaces the stored audio / cues). For a subtitle book, append=true adds the audio after the current audio instead. Returns a task id.",
         "method": "POST",
         "path": "/api/admin/library/items/:key/audiobook",
         "risk": "irreversible",
@@ -7454,6 +7454,11 @@
             "name": "subtitle",
             "type": "stringList",
             "description": "One absolute subtitle file path (srt / vtt / ass / lrc…)."
+          },
+          {
+            "name": "append",
+            "type": "boolean",
+            "description": "Subtitle books only: put audio after the current audio and keep everything already there. subtitle is required and covers only the added audio (times start at 0)."
           },
           {
             "name": "wait",
@@ -7482,6 +7487,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "append": {
+            "type": "boolean",
+            "description": "Subtitle books only: put audio after the current audio and keep everything already there. subtitle is required and covers only the added audio (times start at 0)."
           },
           "wait": {
             "type": "boolean",
