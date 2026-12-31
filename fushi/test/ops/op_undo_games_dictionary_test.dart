@@ -308,10 +308,16 @@ const ExternalWindowInfo _windowB = ExternalWindowInfo(
 );
 
 class _GameHost implements GameCtlHost {
-  bool sessionLocked = false;
+  /// 上锁游戏的 exe。
+  Set<String> lockedExes = <String>{};
+  Map<int, String> exeByPid = <int, String>{};
 
   @override
-  Future<bool> hidesSession(GameCtlSessionSnapshot snap) async => sessionLocked;
+  Future<GameCtlExePredicate?> lockedGameExes() async =>
+      lockedExes.isEmpty ? null : lockedExes.contains;
+
+  @override
+  String? executableOfWindow(ExternalWindowInfo window) => exeByPid[window.pid];
 
   _GameHost(this.repo);
 

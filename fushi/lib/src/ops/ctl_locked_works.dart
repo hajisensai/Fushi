@@ -1,7 +1,7 @@
 import 'package:fushi_audio/fushi_audio_core.dart'
     show SrtBook, SrtBookRepository;
 import 'package:fushi_cli/fushi_cli.dart'
-    show ProcessLocalId, ProcessLocalTable, kAiPendingKey;
+    show OpTaskStatus, ProcessLocalId, ProcessLocalTable, kAiPendingKey;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
@@ -163,6 +163,32 @@ final class CtlLockedWorks {
     };
     if (!_titleFields.any(out.containsKey)) out['title'] = kCtlLockedWorkTitle;
     return out;
+  }
+
+  /// 路由自己拼的长任务读数：[task] 先过 [row]，一句话说明只从遮过的那份里取——报错文字里
+  /// 常带书名和路径，拿任务对象直接拼就绕过了遮盖。`ctl_*_routes.dart` 里不直接构造带 `data`
+  /// 的 [OpTaskStatus]（守卫在 ctl_locked_works_test.dart）。
+  ///
+  /// [describe]：不是「种类 状态：报错」的，自己说。
+  OpTaskStatus taskStatus(
+    Map<String, Object?> task, {
+    required bool terminal,
+    required bool succeeded,
+    bool hidden = false,
+    String Function(Map<String, Object?> shown)? describe,
+  }) {
+    final Map<String, Object?> shown = row(task, hidden: hidden);
+    final String head =
+        describe?.call(shown) ?? '${shown['kind']} ${shown['status']}';
+    return OpTaskStatus(
+      terminal: terminal,
+      succeeded: succeeded,
+      summary: switch (shown['error']) {
+        final Object error => '$head: $error',
+        null => head,
+      },
+      data: shown,
+    );
   }
 
   /// [rows] 逐行 [row]；不是对象的原样留下。

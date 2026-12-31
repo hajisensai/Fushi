@@ -2825,6 +2825,47 @@ void main() {
     endpoints.dispose();
   });
 
+  // 控制通道 / AI 按「这些数据是哪个游戏产生的」判锁：停止清了身份，缓冲还在。
+  test('停止、解绑之后，缓冲里的台词与事件仍认得出来自哪个游戏；换游戏另记一笔', () async {
+    final FushiDatabase db = await _openDbWithLibraryGame();
+    final TexthookerService service = TexthookerService.test();
+    final ChangeNotifier endpoints = ChangeNotifier();
+    final GalHookSessionController controller = _buildAttachedLibraryController(
+      service: service,
+      endpoints: endpoints,
+      engine: _FakeEngineSource(
+        pairedBytes: Uint8List(0),
+        audioFormat: null,
+        textReady: true,
+      ),
+      db: db,
+    );
+    addTearDown(() async {
+      await controller.close();
+      endpoints.dispose();
+    });
+    await controller.startAttachedCapture(
+      const ExternalWindowInfo(hwnd: 8, pid: 909, title: '窗口标题'),
+    );
+    final TexthookerLineEntry line = service.appendLine('台詞')!;
+    await controller.stopCapture(keepBinding: false);
+
+    String? ownerAt(DateTime at) =>
+        GalHookCaptureOrigin.at(controller.captureOrigins, at)?.executable;
+    expect(controller.currentCaptureExecutable, isNull);
+    expect(service.entries, isNotEmpty);
+    expect(controller.captureOrigins, hasLength(1));
+    expect(ownerAt(line.receivedAt), _kLiveGameExe);
+    expect(ownerAt(controller.events.last.timestamp), _kLiveGameExe);
+
+    await controller.bindWindow(
+      const ExternalWindowInfo(hwnd: 9, pid: 910, title: '别的窗口'),
+    );
+    expect(controller.captureOrigins, hasLength(2));
+    expect(controller.captureOrigins.last.executable, isNull);
+    expect(ownerAt(line.receivedAt), _kLiveGameExe);
+  });
+
   // OCR 游戏模式（拍板台 v5GSgDau9u）：打字机停顿先识别到半句、再识别到整句，台词流把续写
   // 折进同一行（行 id 不变）。字数必须按整句计，不能停在第一次识别到的半句上。
   test('OCR 续写折进同一行后字数按整句计（不停在半句）', () async {

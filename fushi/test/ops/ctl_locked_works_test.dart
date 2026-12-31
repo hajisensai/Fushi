@@ -1,5 +1,7 @@
 // tests-for-changes: fushi/lib/src/ops/ctl_locked_works.dart
 
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -97,6 +99,49 @@ void main() {
     expect(CtlLockedWorks.idOf('${row['id']}'), 'video/a: b');
     expect(CtlLockedWorks.idOf('plain'), 'plain');
     expect(row['canPause'], isTrue);
+  });
+
+  test('长任务读数：说明与数据都从遮过的那份里取', () {
+    const Map<String, Object?> task = <String, Object?>{
+      'id': 't1',
+      'kind': 'export',
+      'status': 'failed',
+      'path': '/v/秘密の一話.zip',
+      'error': '写不进 /v/秘密の一話.zip',
+    };
+    OpTaskStatus status({required bool hidden}) => locked.taskStatus(
+      task,
+      terminal: true,
+      succeeded: false,
+      hidden: hidden,
+    );
+    expect(status(hidden: false).summary, 'export failed: 写不进 /v/秘密の一話.zip');
+    final OpTaskStatus shown = status(hidden: true);
+    expect(shown.summary, 'export failed');
+    expect('${shown.data}', isNot(contains('秘密')));
+  });
+
+  test('守卫：路由不自己拼带数据的长任务读数，一律走 CtlLockedWorks.taskStatus', () {
+    // 路由手里是任务对象（没遮过）；`op_descriptions_*` / `op_task_status.dart` 从路由的回答
+    // （已遮）里读，不在此列。
+    final RegExp built = RegExp(r'\bOpTaskStatus\(([^;]*?)\);', dotAll: true);
+    final List<String> offenders = <String>[];
+    int scanned = 0;
+    for (final FileSystemEntity f in Directory('lib/src/ops').listSync()) {
+      final String name = f.uri.pathSegments.last;
+      if (f is! File || !name.startsWith('ctl_') || !name.endsWith('.dart')) {
+        continue;
+      }
+      scanned++;
+      if (name == 'ctl_locked_works.dart') continue;
+      for (final RegExpMatch m in built.allMatches(f.readAsStringSync())) {
+        if (RegExp(r'\bdata:|\b(task|job)\.').hasMatch(m[1]!)) {
+          offenders.add('$name: ${m[0]!.split('\n').first}');
+        }
+      }
+    }
+    expect(scanned, greaterThan(20));
+    expect(offenders, isEmpty);
   });
 
   test('交给外部 AI 判断的那一份：问完之后才上锁的只剩份号', () {

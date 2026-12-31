@@ -34,6 +34,9 @@ import 'package:fushi/src/ops/ctl_audiobook_routes.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/ops/ctl_remote_book_routes.dart';
+import 'package:fushi/src/settings/settings_cli_tasks.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -1166,6 +1169,9 @@ void main() {
     }
   }
 
+  /// 操作 → 它起的、已经失败的任务号。
+  Map<String, String> failedTasks = const <String, String>{};
+
   /// 每一种后台任务 / 运行记录 / 正在播放都有一条属于上锁作品的。
   Future<void> seedActivity() async {
     final Completer<Map<String, Object?>> attached =
@@ -1200,6 +1206,29 @@ void main() {
     final _LockedReader reader = _LockedReader();
     readerSessionRemotes.register(reader);
     addTearDown(() => readerSessionRemotes.unregister(reader));
+
+    // 失败的任务：报错文字与结果里带着书名、路径。
+    final SettingsCliTask peer = SettingsCliTaskRegistry.instance.start(
+      kind: kRemoteBookDownloadTaskKind,
+      run: (SettingsCliTask t) async {
+        t.detail.addAll(<String, Object?>{
+          'title': 'locked-book',
+          'key': 'book:locked-book',
+        });
+        throw StateError('locked-book.epub: bad');
+      },
+    );
+    final MangaAudioPackageTask package = MangaAudioPackageTasks.instance.start(
+      kind: MangaAudioPackageTaskKind.export,
+      path: p.join(temp.path, 'locked-book.fushi'),
+      claims: <String>{mangaPackageBookClaim('locked-book')},
+      run: (_) async => throw StateError('locked-book.m4b: bad'),
+    );
+    await Future.wait(<Future<void>>[peer.whenDone, package.whenDone]);
+    failedTasks = <String, String>{
+      RemoteBookOps.download.id: peer.id.value,
+      AudiobookPackageOps.export.id: package.id.value,
+    };
 
     final StreamController<MangaOcrBackgroundEvent> events =
         StreamController<MangaOcrBackgroundEvent>();
@@ -1402,6 +1431,7 @@ void main() {
       'online.task.list': 'tasks',
       'online.manga-download.list': 'jobs',
       'video.job.list': 'jobs',
+      'task.list': 'tasks',
     };
     final Map<String, Map<String, Object?>> rows =
         <String, Map<String, Object?>>{};
@@ -1463,6 +1493,26 @@ void main() {
             .length;
     expect(await downloads('locked-manga'), 0);
     expect(await downloads(rows['online.manga-download.list']!['bookKey']), 1);
+  });
+
+  test('长任务读数的一句话说明也不带出上锁作品（报错里有书名和路径）', () async {
+    await seedActivity();
+    Future<OpTaskStatus> Function(String) reader(String id) =>
+        catalog.ops.firstWhere((FushiOp op) => op.id == id).taskStatus!;
+    for (final MapEntry<String, String> e in failedTasks.entries) {
+      expect(
+        (await reader(e.key)(e.value)).summary,
+        contains('locked-book'),
+        reason: '${e.key}：没上锁时报错照给，否则下面的断言没有意义',
+      );
+    }
+    await lockAll();
+    for (final MapEntry<String, String> e in failedTasks.entries) {
+      final OpTaskStatus status = await reader(e.key)(e.value);
+      expect(status.terminal, isTrue, reason: e.key);
+      expect(status.summary, isNot(matches(leak)), reason: e.key);
+      expect(jsonEncode(status.data), isNot(matches(leak)), reason: e.key);
+    }
   });
 
   test('正在播放 / 阅读的是上锁作品：只报状态、照样能控制，读内容的不给；中途上锁也撤得回', () async {

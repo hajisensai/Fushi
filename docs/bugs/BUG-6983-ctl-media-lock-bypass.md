@@ -17,4 +17,5 @@
   - 当时口径不清、上拍板台的两件，2026-12-31 拍板后已做：
     - `design-ctl-lock-session` 选「解锁后音乐也能看」：音乐域删掉自己那套判据，来源、曲目、专辑、队列、插件、库地图都问同一个 `MediaVisibility`。
     - `design-ctl-lock-tasks` 选「任务照列、照样能取消，只隐去是哪部」：`fushi/lib/src/ops/ctl_locked_works.dart`（`CtlLockedWorks`）按白名单只留状态字段，标题换成「已上锁的作品」，键换成进程内代号（没有任务号的漫画 OCR 用它取消）。转录、附着、OCR、章节 / 剧集 / 整本下载、下载中心、导入导出包、整理与库管家记录、刮削、补字幕、待交给外部 AI 的题目、正在播放 / 阅读 / 光盘 / 游戏会话都走它。守卫：`ctl_media_lock_ops_test.dart` 把目录里每个不点名就能读的操作都跑一遍，带出上锁作品就红，新操作没播种也没登记理由同样红。
+    - 安全复查补的三处：游戏会话按「缓冲里的台词 / 事件是哪个游戏产生的」判锁（`GalHookCaptureOrigin`，停止、换游戏之后仍认得出），附着 / 开 OCR / 启动与状态共用一个回答函数；长任务读数的说明文字只从遮过的数据里取（`CtlLockedWorks.taskStatus`，守卫在 `ctl_locked_works_test.dart`）；通用任务清单 `/api/admin/tasks` 也遮。
   - 不点名的整库备份照旧包含上锁作品，与设置页导出一致，锁标记随备份走。

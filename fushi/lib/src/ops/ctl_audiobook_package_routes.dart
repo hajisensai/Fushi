@@ -292,13 +292,14 @@ class _AudiobookPackageCtl {
     if (task == null) {
       return const OpTaskStatus(terminal: true, summary: '任务已不在');
     }
-    return OpTaskStatus(
+    final CtlLockedWorks locked = await CtlLockedWorks.load(
+      deps.host().database,
+    );
+    return locked.taskStatus(
+      task.toJson(),
       terminal: task.isTerminal,
       succeeded: task.status == MangaAudioPackageTaskStatus.done,
-      summary:
-          '${task.kind.name} ${task.status.name}'
-          '${task.error == null ? '' : ': ${task.error}'}',
-      data: await _json(task),
+      hidden: locked.names(task.claims),
     );
   }
 
