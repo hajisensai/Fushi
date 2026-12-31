@@ -2183,7 +2183,9 @@ String? _unitBar(
   );
   if (needs != null) return needs;
   if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
-    return 'avoided (failed it there)';
+    final String why =
+        job.avoidWhy[node.name]?[unit.id] ?? 'another one can take it';
+    return 'avoided ($why)';
   }
   return null;
 }
@@ -4225,6 +4227,7 @@ SchedJob _jobWith(
   remoteWhy: j.remoteWhy,
   nodes: j.nodes,
   avoid: j.avoid,
+  avoidWhy: j.avoidWhy,
   memMb: j.memMb,
   capMb: j.capMb,
   memMeasured: j.memMeasured,

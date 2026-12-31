@@ -174,6 +174,16 @@ describe('报告只认得的字段才写', () => {
     expect(plain('token abcdefghijklmnopqrstuvwxyz C:\\Users\\Some One\\x')).toBe('token <...> <path>');
   });
 
+  it('没来的会话号留下，别的写法一律不收', () => {
+    const facts = (sessions) => checkReport(report([
+      episode({ rule: 'cloud-no-show', facts: { up: 4, sessions } }),
+    ]), { now: T0 }).episodes[0].facts;
+    expect(facts('session_1a session_2b')).toEqual({ up: 4, sessions: 'session_1a session_2b' });
+    for (const bad of ['', 'https://claude.ai/code/session_1a', 'session_1a; x', 'session_1 session_2 session_3 session_4', 7]) {
+      expect(facts(bad)).toEqual({ up: 4 });
+    }
+  });
+
   it('来源的编号不写进正文', () => {
     const state = { key: 'dev:cloud-out:cloud', times: 1, sources: { [A]: { since: T0, last: T0, count: 1, facts: { why: 'late' } } } };
     expect(bodyOf(state)).toContain('late');
