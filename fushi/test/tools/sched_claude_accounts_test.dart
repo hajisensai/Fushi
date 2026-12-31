@@ -476,17 +476,36 @@ void main() {
     ]) {
       expect(schedClaudeSession(other), isNull, reason: '$other');
     }
-    // However the link is written, and by its id alone.
-    for (final Map<String, Object?> other in <Map<String, Object?>>[
-      <String, Object?>{'claude_code_session_url': '$session?m=0'},
-      <String, Object?>{'claude_code_session_id': session.split('/').last},
-    ]) {
-      expect(schedClaudeSession(jsonEncode(other)), session);
+    // However the link and the id are written.
+    for (final (Map<String, Object?> said, String link)
+        in <(Map<String, Object?>, String)>[
+          (
+            <String, Object?>{'claude_code_session_url': '$session?m=0'},
+            '$session?m=0',
+          ),
+          (
+            <String, Object?>{
+              'claude_code_session_url': 'https://claude.com/code/cse-1_a',
+            },
+            'https://claude.com/code/cse-1_a',
+          ),
+          (
+            <String, Object?>{
+              'claude_code_session_id': 'cse_0123-4567',
+              'claude_code_session_url': 'https://claude.ai.invalid/cse_1',
+            },
+            'https://claude.ai/code/cse_0123-4567',
+          ),
+        ]) {
+      expect(schedClaudeSession(jsonEncode(said)), link);
     }
     // What it was like is said, not what it said.
     expect(
-      schedClaudeShape('{"type":"routine_fire","session":{"id":"secret"}}'),
-      allOf(startsWith('{type: String, session: '), isNot(contains('secret'))),
+      schedClaudeShape(
+        '{"claude_code_session_id":"cse_secret","url":"https://a.invalid/x/secret?t=1","n":1}',
+      ),
+      '{claude_code_session_id: cse..., 10 long; '
+      'url: link to a.invalid, 2 parts, 30 long, with a query; n: int}',
     );
     reply = 'no json';
     log.clear();

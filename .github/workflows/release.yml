@@ -864,6 +864,15 @@ jobs:
       with:
         seed: ${{ matrix.part == 'checks' }}
 
+    # How many UI strings are still English in each language: a number to read before a release
+    # (docs/agent/release.md, "发包前的翻译"), never a reason to fail.
+    - name: Count untranslated UI strings
+      if: ${{ success() && matrix.part == 'checks' }}
+      continue-on-error: true
+      env:
+        FUSHI_CI_EFFECT: none
+      run: dart fushi/tool/i18n_untranslated.dart --markdown >> "$GITHUB_STEP_SUMMARY"
+
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)

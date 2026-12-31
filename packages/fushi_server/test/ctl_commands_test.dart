@@ -187,6 +187,7 @@ void main() {
       ),
       <String>['models']: ('GET', '/api/admin/models'),
       <String>['settings']: ('GET', '/api/admin/settings'),
+      <String>['word-audio', 'get']: ('GET', '/api/admin/word-audio'),
       <String>['resource-indexers', 'get']: (
         'GET',
         '/api/admin/resource-indexers',
@@ -420,6 +421,34 @@ void main() {
         <String, Object?>{'deck': 'Mining'},
       ]);
       expect(await ctl(<String>['anki', 'landing', 'maybe']), 64);
+    });
+
+    test('anki external：地址走选项，密钥只经 readSecret', () async {
+      secret = null;
+      expect(await ctl(<String>['anki', 'external', 'on', '--with-key']), 64);
+      expect(admin.seen, isEmpty);
+      secret = 'k';
+      await ctl(<String>[
+        'anki',
+        'external',
+        'on',
+        '--address',
+        'http://pc:8765',
+        '--with-key',
+      ]);
+      await ctl(<String>['anki', 'external', 'off']);
+      expect(
+        admin.seen.map((_Seen s) => '${s.method} ${s.path}').toSet(),
+        <String>{'PUT /api/admin/anki/external'},
+      );
+      expect(admin.seen.map((_Seen s) => s.body).toList(), <Object?>[
+        <String, Object?>{
+          'enabled': true,
+          'url': 'http://pc:8765',
+          'apiKey': 'k',
+        },
+        <String, Object?>{'enabled': false},
+      ]);
     });
 
     test('srs：状态 / 选 profile / 同步 / AnkiConnect', () async {

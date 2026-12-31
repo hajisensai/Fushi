@@ -137,7 +137,7 @@ Iterable<String> cloudAskingDesks(Iterable<String> tips) sync* {
 /// A machine's place: number [machine] of the pool.
 ///
 /// [desk]: of the scheduler at that desk alone, which is from before the pool
-/// was shared (generation 104 and older) and looks for its machine's outbox at
+/// was shared (generation 105 and older) and looks for its machine's outbox at
 /// its own desk. To go once no session runs a checkout that old: a desk is kept
 /// for [kCloudDeskKept].
 typedef CloudPlace = ({String? desk, int machine});

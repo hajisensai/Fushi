@@ -121,6 +121,57 @@ void main() {
     });
   });
 
+  group('没对上正文的字幕按字幕自己认', () {
+    final TtsCast cast = TtsCast(
+      annotatedSections: <int>{0},
+      lines: <String, TtsCastLine>{ttsLineKey(0, 0): _by('花子')},
+    );
+    cast.setCueSpeaker(ttsCueKey(0, 1000, '第一章'), kTtsNarrator);
+    cast.setCueSpeaker(
+      ttsCueKey(0, 2000, '「おい」'),
+      '太郎',
+      emotion: CastEmotion.anger,
+    );
+    final AudiobookSpeakerIndex speakers = AudiobookSpeakerIndex.of(cast);
+
+    List<String> who(List<AudioCue> cues) {
+      final AudiobookLyricTimeline t = _build(cues, speakers: speakers);
+      return <String>[
+        for (final LyricLine l in t.timeline.lines)
+          t.timeline.agents[l.agent!].id,
+      ];
+    }
+
+    test('报幕归旁白、加词归角色、带情绪；行号变了照样认得', () {
+      final List<AudioCue> cues = <AudioCue>[
+        _cue(0, '「そうだね」', end: 5),
+        _cue(7, '第一章', startMs: 1000),
+        _cue(8, ' 「おい」 ', startMs: 2000),
+      ];
+      expect(who(cues), <String>['花子', kTtsNarrator, '太郎']);
+      expect(speakers.speakers, unorderedEquals(<String>['花子', '太郎']));
+      expect(_build(cues, speakers: speakers).lineMoods, <int, BookMood?>{
+        2: BookMood.angry,
+      });
+    });
+
+    test('文字或时间对不上的不认，照旧按引号分', () {
+      expect(
+        who(<AudioCue>[
+          _cue(0, '「おい」', startMs: 2100),
+          _cue(1, '「おいおい」', startMs: 2000),
+        ]),
+        everyElement(kTtsUnknown),
+      );
+    });
+
+    test('重新匹配后对上了正文：正文那一句标过就用正文的', () {
+      expect(who(<AudioCue>[_cue(0, '「おい」', end: 3, startMs: 2000)]), <String>[
+        '花子',
+      ]);
+    });
+  });
+
   group('选角表认说话人', () {
     final TtsCast cast = TtsCast(
       annotatedSections: <int>{0},

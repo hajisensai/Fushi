@@ -15,16 +15,18 @@ typedef ExpressionContext = Map<String, Object?>;
 /// [text] with every `${{ }}` replaced; the bare value when [text] is one
 /// expression and nothing else.
 Object? evaluateTemplate(String text, ExpressionContext context) {
-  final RegExp marker = RegExp(r'\$\{\{(.*?)\}\}', dotAll: true);
+  final RegExp marker = RegExp(r'\$\{\{.*?\}\}', dotAll: true);
+  Object? value(Match m) {
+    final String whole = m[0]!;
+    return evaluateExpression(whole.substring(3, whole.length - 2), context);
+  }
+
   final String trimmed = text.trim();
   final RegExpMatch? whole = marker.firstMatch(trimmed);
   if (whole != null && whole.start == 0 && whole.end == trimmed.length) {
-    return evaluateExpression(whole[1]!, context);
+    return value(whole);
   }
-  return text.replaceAllMapped(
-    marker,
-    (Match m) => _text(evaluateExpression(m[1]!, context)),
-  );
+  return text.replaceAllMapped(marker, (Match m) => _text(value(m)));
 }
 
 Object? evaluateExpression(String source, ExpressionContext context) =>

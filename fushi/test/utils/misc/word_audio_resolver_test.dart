@@ -12,8 +12,8 @@ void main() {
   group('WordAudioResolver', () {
     tearDown(() {
       // 冷却表与时钟是静态状态：每个用例后复位，避免用例间串味（TODO-1057）。
-      WordAudioResolver.debugResetRemoteFailureCooldown();
-      WordAudioResolver.debugSetNowProvider(null);
+      WordAudioSourceResolver.debugResetRemoteFailureCooldown();
+      WordAudioSourceResolver.debugSetNowProvider(null);
     });
     test(
       'returns null for a missing local-only source instead of TTS fallback',
@@ -27,7 +27,7 @@ void main() {
         final result = await resolver.resolve(
           expression: '食べる',
           reading: 'たべる',
-          sources: const <String>[WordAudioResolver.localAudioUrl],
+          sources: const <String>[WordAudioSourceResolver.localAudioUrl],
         );
 
         expect(result, isNull);
@@ -58,7 +58,7 @@ void main() {
         expression: '食べる',
         reading: 'たべる',
         sources: const <String>[
-          WordAudioResolver.localAudioUrl,
+          WordAudioSourceResolver.localAudioUrl,
           'https://example.test/audio/list?term={term}&reading={reading}',
         ],
       );
@@ -87,7 +87,7 @@ void main() {
           expression: '食べる',
           reading: 'たべる',
           sources: const <String>[
-            WordAudioResolver.localAudioUrl,
+            WordAudioSourceResolver.localAudioUrl,
             'https://example.test/audio/list?term={term}&reading={reading}',
           ],
         );
@@ -129,7 +129,7 @@ void main() {
 
       test('空读音代词头（与 Yomitan 导入时补读音同一语义）', () {
         expect(
-          WordAudioResolver.expandTemplate(
+          WordAudioSourceResolver.expandTemplate(
             template: template,
             expression: 'run',
             reading: '',
@@ -138,7 +138,7 @@ void main() {
         );
         // 路径型模板以前拼成 `…/.mp3`。
         expect(
-          WordAudioResolver.expandTemplate(
+          WordAudioSourceResolver.expandTemplate(
             template: 'https://audio.test/{reading}.mp3',
             expression: 'する',
             reading: '',
@@ -148,7 +148,7 @@ void main() {
       });
 
       test('IPA 读音整体编码，不拼坏 URL', () {
-        final String url = WordAudioResolver.expandTemplate(
+        final String url = WordAudioSourceResolver.expandTemplate(
           template: template,
           expression: 'run',
           reading: '/ˈrʌn/',
@@ -162,7 +162,7 @@ void main() {
 
       test('多词短语的空格与撇号编码', () {
         final Uri uri = Uri.parse(
-          WordAudioResolver.expandTemplate(
+          WordAudioSourceResolver.expandTemplate(
             template: template,
             expression: "look forward to one's",
             reading: '',
@@ -174,7 +174,7 @@ void main() {
 
       test('有读音时照旧代读音', () {
         expect(
-          WordAudioResolver.expandTemplate(
+          WordAudioSourceResolver.expandTemplate(
             template: template,
             expression: 'a',
             reading: 'b',
@@ -319,7 +319,7 @@ void main() {
         'next resolve, then retried after it expires (TODO-1057)', () async {
       // 用可控时钟隔离，无需真实 sleep。
       DateTime now = DateTime(2026, 1, 1, 12, 0, 0);
-      WordAudioResolver.debugSetNowProvider(() => now);
+      WordAudioSourceResolver.debugSetNowProvider(() => now);
 
       int deadCalls = 0;
       final resolver = WordAudioResolver(
@@ -372,7 +372,7 @@ void main() {
       'a subsequent success clears the cooldown for that host (TODO-1057)',
       () async {
         DateTime now = DateTime(2026, 1, 1, 12, 0, 0);
-        WordAudioResolver.debugSetNowProvider(() => now);
+        WordAudioSourceResolver.debugSetNowProvider(() => now);
 
         bool shouldFail = true;
         int calls = 0;
@@ -431,10 +431,10 @@ void main() {
       'cooldown key normalizes by host across differing paths (TODO-1057)',
       () {
         expect(
-          WordAudioResolver.remoteFailureCooldownKey(
+          WordAudioSourceResolver.remoteFailureCooldownKey(
             'https://host.test/a?term=x',
           ),
-          WordAudioResolver.remoteFailureCooldownKey(
+          WordAudioSourceResolver.remoteFailureCooldownKey(
             'https://host.test/b?reading=y',
           ),
         );
@@ -484,7 +484,7 @@ void main() {
         expect(miss, isNull);
         // 关键断言：host 未进冷却窗——否则该源有音频的下一个词会被短路成静音。
         expect(
-          WordAudioResolver.isRemoteSourceInCooldown(
+          WordAudioSourceResolver.isRemoteSourceInCooldown(
             'https://reachable.test/audio?term=x',
           ),
           isFalse,
@@ -504,7 +504,7 @@ void main() {
       test('an unreachable paired peer enters the cooldown window, is '
           'short-circuited within it, then retried after expiry', () async {
         DateTime now = DateTime(2026, 1, 1, 12, 0, 0);
-        WordAudioResolver.debugSetNowProvider(() => now);
+        WordAudioSourceResolver.debugSetNowProvider(() => now);
 
         int remoteCalls = 0;
         final resolver = WordAudioResolver(
@@ -524,8 +524,8 @@ void main() {
         );
         expect(remoteCalls, 1);
         expect(
-          WordAudioResolver.isRemoteSourceInCooldown(
-            WordAudioResolver.fushiRemoteCooldownKey,
+          WordAudioSourceResolver.isRemoteSourceInCooldown(
+            WordAudioSourceResolver.fushiRemoteCooldownKey,
           ),
           isTrue,
         );
@@ -598,8 +598,8 @@ void main() {
           sources: fushiOnly(),
         );
         expect(
-          WordAudioResolver.isRemoteSourceInCooldown(
-            WordAudioResolver.fushiRemoteCooldownKey,
+          WordAudioSourceResolver.isRemoteSourceInCooldown(
+            WordAudioSourceResolver.fushiRemoteCooldownKey,
           ),
           isFalse,
           reason: '可达但无音频不得冷却，否则设备有音频的下一个词也被短路成静音',
@@ -616,7 +616,7 @@ void main() {
 
       test('a subsequent success clears the cooldown', () async {
         DateTime now = DateTime(2026, 1, 1, 12, 0, 0);
-        WordAudioResolver.debugSetNowProvider(() => now);
+        WordAudioSourceResolver.debugSetNowProvider(() => now);
 
         bool shouldFail = true;
         int remoteCalls = 0;
@@ -673,13 +673,13 @@ void main() {
         final String? result = await resolver.resolve(
           expression: 'a',
           reading: 'a',
-          sources: const <String>[WordAudioResolver.fushiRemoteAudioUrl],
+          sources: const <String>[WordAudioSourceResolver.fushiRemoteAudioUrl],
         );
 
         expect(result, isNull);
         expect(
-          WordAudioResolver.isRemoteSourceInCooldown(
-            WordAudioResolver.fushiRemoteCooldownKey,
+          WordAudioSourceResolver.isRemoteSourceInCooldown(
+            WordAudioSourceResolver.fushiRemoteCooldownKey,
           ),
           isFalse,
           reason: '冷却只由 resolveConfigured 管理，传统 resolve 不记冷却',

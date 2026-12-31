@@ -140,6 +140,11 @@ class AppUpdatesHost {
       : const NoopUpdateNotifier();
   UpdateNotifier? _systemNotifier;
 
+  /// 固定载荷的通知由谁接：发通知的那一方把自己的落点登记进来（载荷 → 打开什么）。
+  final Map<String, Future<void> Function(BuildContext context)>
+  notificationHandlers =
+      <String, Future<void> Function(BuildContext context)>{};
+
   /// 用户点了系统通知。先把窗口唤到前台。连续收听提醒 → 到此为止。反馈回复通知 → 那条
   /// 反馈的详情；其余是更新提醒：本体 / 「打开」→ 那条更新的落点（番剧 = 播放该集）；
   /// 「查看更新」/ 载荷解不出 / 条目已被清 → 更新中心。
@@ -151,6 +156,11 @@ class AppUpdatesHost {
     if (response.payload == kListeningReminderNotificationPayload) return;
     final BuildContext? context = _routes.navigatorContext();
     if (context == null || !context.mounted) return;
+    if (notificationHandlers[response.payload]
+        case final Future<void> Function(BuildContext) handler) {
+      await handler(context);
+      return;
+    }
     final String? feedbackId = decodeFeedbackNotificationPayload(
       response.payload,
     );

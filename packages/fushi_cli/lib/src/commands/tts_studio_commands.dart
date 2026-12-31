@@ -141,6 +141,24 @@ const List<CtlCommandGroup> ttsStudioCommandGroups = <CtlCommandGroup>[
         render: _renderCastLinesSet,
       ),
       CtlCommandSpec(
+        name: 'cue-lines',
+        summary: '有声书里没对上正文的字幕（报幕 / 加词 / 漏配的对白）各是谁说的',
+        usage: '<key>',
+        configure: _configureCueLines,
+        op: TtsStudioOps.cueLines,
+        call: _callCueLines,
+        render: _renderCueLines,
+      ),
+      CtlCommandSpec(
+        name: 'cue-lines-set',
+        summary: '按文件一次给多条没对上正文的字幕定说话人（播放时的名字、气泡与头像跟着它；不影响合成）',
+        usage: '<key> <json 文件>',
+        configure: _configureCueLinesSet,
+        op: TtsStudioOps.setCueLines,
+        call: _callCueLinesSet,
+        render: _renderCueLinesSet,
+      ),
+      CtlCommandSpec(
         name: 'cast-images',
         summary: '书内插画（编号 / 所在章 / 尺寸 / 图片文件），用来给角色框头像',
         usage: '<key>',
@@ -442,6 +460,81 @@ CtlOpCall _callCastLinesSet(CtlCommandContext c) {
       if (c.flag('dry-run')) TtsStudioOps.castDryRun.name: true,
     },
     // 经操作目录执行，留下撤销记录。
+    recordUndo: !c.flag('dry-run'),
+  );
+}
+
+void _configureCueLines(ArgParser parser) => parser
+  ..addOption('section', help: '只看这一章里播到的（编号见 tts-studio book）')
+  ..addFlag('all', negatable: false, help: '连对上正文的字幕也列，看前后文用')
+  ..addOption('offset', help: '跳过前几条（翻页）')
+  ..addOption(
+    'limit',
+    help:
+        '每页几条（默认 ${TtsStudioOps.castLinesDefaultLimit}，'
+        '最多 ${TtsStudioOps.castLinesMaxLimit}）',
+  );
+
+CtlOpCall _callCueLines(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _key(c),
+  args: <String, Object?>{
+    TtsStudioOps.cueSection.name: c.intOptionFor(
+      'section',
+      TtsStudioOps.cueSection,
+    ),
+    if (c.flag('all')) TtsStudioOps.cueAll.name: true,
+    TtsStudioOps.castOffset.name: c.intOptionFor(
+      'offset',
+      TtsStudioOps.castOffset,
+    ),
+    TtsStudioOps.castLimit.name: c.intOptionFor(
+      'limit',
+      TtsStudioOps.castLimit,
+    ),
+  },
+);
+
+void _configureCueLinesSet(ArgParser parser) => parser
+  ..addMultiOption('new-character', help: '文件里的这个说话人是还没有的新角色（可重复）')
+  ..addFlag('dry-run', negatable: false, help: '只检查、不写入');
+
+/// `cue-lines --json` 的输出改完 `speaker` 可以直接用（只取要写的字段）。没写 `speaker` 的不改，写 null 的清掉。
+CtlOpCall _callCueLinesSet(CtlCommandContext c) {
+  final String path = c.positional(1, 'json 文件');
+  final File file = File(ctlAbsolutePath(path));
+  if (!file.existsSync()) throw CtlUsageError('文件不存在：$path');
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(file.readAsStringSync());
+  } on FormatException catch (e) {
+    throw CtlUsageError('不是合法的 JSON：$path（${e.message}）');
+  }
+  final Object? items = decoded is Map ? decoded['cues'] : decoded;
+  if (items is! List || items.any((Object? e) => e is! Map)) {
+    throw CtlUsageError('JSON 必须是对象数组，或带 cues 数组的对象：$path');
+  }
+  final List<String> added = c.multiOption('new-character');
+  return CtlOpCall(
+    pathArgs: _key(c),
+    args: <String, Object?>{
+      TtsStudioOps.cueAssignments.name: <Object?>[
+        for (final Map<Object?, Object?> item
+            in items.cast<Map<Object?, Object?>>())
+          // 对上正文的是 `--all` 列出来看前后文的。
+          if (item['aligned'] != true && item.containsKey('speaker'))
+            <String, Object?>{
+              for (final String field in const <String>[
+                'cue',
+                'rev',
+                'speaker',
+                'emotion',
+              ])
+                if (item.containsKey(field)) field: item[field],
+            },
+      ],
+      if (added.isNotEmpty) TtsStudioOps.newCueCharacters.name: added,
+      if (c.flag('dry-run')) TtsStudioOps.castDryRun.name: true,
+    },
     recordUndo: !c.flag('dry-run'),
   );
 }
@@ -822,6 +915,32 @@ String _renderCastLines(Object? data) {
   return '共 ${data['total']} 句\n'
       '${renderCtlTable(data, _castLineColumns, listKey: 'lines', empty: '没有句子')}'
       '${next == null ? '' : '\n下一页：--offset $next'}';
+}
+
+const List<(String, String)> _cueLineColumns = <(String, String)>[
+  ('cue', 'cue'),
+  ('rev', 'rev'),
+  ('章', 'section'),
+  ('说话人', 'speaker'),
+  ('字幕', 'text'),
+];
+
+String _renderCueLines(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? next = data['nextOffset'];
+  return '共 ${data['total']} 条\n'
+      '${renderCtlTable(data, _cueLineColumns, listKey: 'cues', empty: '没有这样的字幕')}'
+      '${next == null ? '' : '\n下一页：--offset $next'}';
+}
+
+String _renderCueLinesSet(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  return <String>[
+    '${data['dryRun'] == true ? '只检查，没有写入：会写' : '写了'} ${data['set']} 条'
+        '（${data['changed']} 条有变化）',
+    for (final Object? item in data['rejected']! as List<Object?>)
+      if (item is Map) '退回 ${item['cue']}：${item['reason']}',
+  ].join('\n');
 }
 
 String _renderCastVoice(Object? data) {

@@ -14,6 +14,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart';
 
 const String _backupDirName = '.reference_sync_originals';
 
@@ -23,11 +24,12 @@ Future<Directory> _backupDir() async => Directory(
 
 String _keyOf(Uint8List bytes) => sha256.convert(bytes).toString();
 
-/// 记下「[aligned] 是由 [original] 对齐来的」。
+/// 记下「[aligned] 是由 [original] 对齐来的」；[original] 是识别出来的，[aligned] 也是。
 Future<void> saveSubtitleAlignmentOriginal({
   required Uint8List original,
   required Uint8List aligned,
 }) async {
+  await inheritSpeechSubtitleOrigin(source: original, derived: aligned);
   final Directory dir = await _backupDir();
   if (!dir.existsSync()) dir.createSync(recursive: true);
   await File(

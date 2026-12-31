@@ -16,6 +16,7 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_route_routes.dart';
+import 'package:fushi/src/ops/ctl_anki_card_routes.dart';
 import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
 import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
@@ -156,6 +157,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ),
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
+    ..._routesOf(buildAnkiCardOps(context)),
     ...buildSettingsCtlRoutes(context),
     ..._routesOf(
       buildAiRouteOps(aiRoutes, database: () => context.appModel.database),

@@ -26,6 +26,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/engine_storage_sandbox.dart';
 import '../support/app_host_test_assembly.dart';
 
 const String _srtContent =
@@ -207,6 +208,7 @@ void main() {
   });
 
   group('端到端 live push', () {
+    useEngineStorageSandbox();
     late Directory work;
     late FushiSyncServer server;
     late FushiDatabase hostDb;

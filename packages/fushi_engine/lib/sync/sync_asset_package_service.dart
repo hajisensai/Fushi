@@ -1786,7 +1786,8 @@ class SyncAssetPackageService {
           _StagedAudiobook.owns(staged.bookDir, source);
       if (linkable && tryCreateHardLink(source, target)) continue;
       try {
-        await File(source).copy(target);
+        // 原件可能在随后就回收的旧版本目录里：先落盘，断电也留得住一份。
+        await copyFileToDisk(File(source), target);
       } on PathNotFoundException {
         throw AudiobookReuseMissingException(identity);
       }

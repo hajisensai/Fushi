@@ -215,11 +215,7 @@ WebKnowledgeSite buildWebKnowledgeCustomSiteOrThrow({
 SettingsCliList buildWebKnowledgeCustomCliList() {
   return SettingsCliList(
     fields: const <SettingsCliParam>[
-      SettingsCliParam(
-        'label',
-        help: '站点名称（add 可省略，省略时用 host）',
-        required: false,
-      ),
+      SettingsCliParam('label', help: '站点名称（add 可省略，省略时用域名）', required: false),
       SettingsCliParam(
         'endpoint',
         help: 'MediaWiki api.php 地址（add 必填）',

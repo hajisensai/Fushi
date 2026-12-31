@@ -225,7 +225,7 @@ enum VideoSubtitleStudioToolset {
   video,
 
   /// 音乐歌词（拍板台 niQk_Ns4OV：歌词走通用字幕工作台，不另立编辑界面）：生成字幕、
-  /// 纯文本歌词自动对时；视频专属的拆分 / 对轴 / 内嵌对齐不列。
+  /// 歌词自动对时；视频专属的拆分 / 对轴 / 内嵌对齐不列。
   music,
 }
 
@@ -242,8 +242,8 @@ class VideoSubtitleStudioActions {
     this.splitBilingual,
     this.retime,
     this.alignEmbedded,
-    this.syncPlainText,
-    this.canSyncPlainText,
+    this.syncLyrics,
+    this.canSyncLyrics,
     this.setCueStart,
     this.canSetCueStart,
     this.editCue,
@@ -305,17 +305,17 @@ class VideoSubtitleStudioActions {
   /// 按视频内嵌文本字幕轨对齐。
   final Future<void> Function()? alignEmbedded;
 
-  /// 纯文本（没有时间轴）的正文按本机转录逐行对时（[VideoSubtitleStudioToolset.music]
-  /// 才列）。null = 当前正文已有时间轴或没有正文。
-  final Future<void> Function()? syncPlainText;
+  /// 正文按本机转录对时（[VideoSubtitleStudioToolset.music] 才列）：没有时间轴的逐行定时间，已有的
+  /// 重新对。null = 没有正文。
+  final Future<void> Function()? syncLyrics;
 
-  /// [syncPlainText] 此刻可不可用（工作台开着时会换曲、对完时间）；null = 只看
-  /// [syncPlainText] 是否为 null。
-  final bool Function()? canSyncPlainText;
+  /// [syncLyrics] 此刻可不可用（工作台开着时会换曲、对完时间）；null = 只看
+  /// [syncLyrics] 是否为 null。
+  final bool Function()? canSyncLyrics;
 
-  /// 纯文本对时此刻可用。
-  bool get plainTextSyncable =>
-      syncPlainText != null && (canSyncPlainText?.call() ?? true);
+  /// 歌词对时此刻可用。
+  bool get lyricsSyncable =>
+      syncLyrics != null && (canSyncLyrics?.call() ?? true);
 
   /// 选中句的微调：把这一句的起点设成 `startMs`（[VideoSubtitleStudioReference.
   /// primaryPositionMs] 的当前值，即播放头）。null = 这条轨不能逐行改（每行不出按钮）。
@@ -2229,13 +2229,13 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
           ),
         ] else
           (
-            key: 'sync-plain',
+            key: 'sync-lyrics',
             icon: FushiIcons.timer,
             title: t.music_lyrics_auto_sync_action,
-            hint: _actions.plainTextSyncable
+            hint: _actions.lyricsSyncable
                 ? t.music_lyrics_auto_sync_hint
-                : t.music_lyrics_auto_sync_not_plain,
-            action: _actions.plainTextSyncable ? _actions.syncPlainText : null,
+                : t.music_lyrics_auto_sync_no_lines,
+            action: _actions.lyricsSyncable ? _actions.syncLyrics : null,
           ),
       ]),
     ];

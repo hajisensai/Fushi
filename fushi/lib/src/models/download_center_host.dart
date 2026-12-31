@@ -399,7 +399,10 @@ class DownloadCenterHost extends DownloadCenter {
   Future<EmbeddedTorrentHostClient?> _openEmbeddedTorrentHost(
     EmbeddedTorrentHostOpenArgs args,
   ) {
-    return EmbeddedTorrentHostClient.open(args);
+    return EmbeddedTorrentHostClient.open(
+      args,
+      httpClientFactory: _context.createDownloadHttpClient,
+    );
   }
 
   /// 客户端挂进槽位（仍归本 AppModel 所有）后同步调用。

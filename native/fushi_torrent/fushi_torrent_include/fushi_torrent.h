@@ -229,6 +229,11 @@ HT_EXPORT char* ht_torrent_peers(void* session, const char* info_hash);
 // 每次全量重建消除增量同步状态。1 成功 0 失败。
 HT_EXPORT int ht_apply_ip_filter(void* session, const char* cidrs);
 
+// 用 CIDR 列表整体替换「不给上传」名单（格式同 [ht_apply_ip_filter]，空串 =
+// 清空）。命中的 peer 保持 choke、请求被拒绝，但不断开，仍可从它那里下载。
+// 对已有连接在 1 秒内生效；不落盘，宿主每次启动重新下发。1 成功 0 失败。
+HT_EXPORT int ht_set_upload_blocklist(void* session, const char* cidrs);
+
 // 移除种子；[delete_files] 非 0 连已下载数据一起删。1 成功 0 失败。
 HT_EXPORT int ht_remove_torrent(void* session, const char* info_hash,
                                 int delete_files);

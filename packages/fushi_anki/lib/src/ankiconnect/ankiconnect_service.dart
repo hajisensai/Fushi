@@ -10,6 +10,7 @@ import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../anki_note_type_definition.dart';
 import '../lapis_note_type.dart';
+import '../mined_note_meta.dart';
 
 /// 一张 note 的现有字段（`name → value`）与所属笔记类型名（AnkiConnect 没给时为 null）。
 typedef AnkiConnectNoteInfo = ({String? modelName, Map<String, String> fields});
@@ -34,7 +35,17 @@ class AnkiConnectService {
 
   /// Whether this endpoint runs on the same machine and can read a local path
   /// passed to AnkiConnect's `storeMediaFile`.
-  bool get canReadLocalMediaPaths => ankiConnectHostIsLoopback(host);
+  ///
+  /// Defaults to "the host is loopback". A headless server may reach the user's
+  /// computer through a tunnel that ends on its own loopback, where that guess
+  /// is wrong, so it passes `sharesFilesystem: false` and always sends bytes.
+  bool get canReadLocalMediaPaths =>
+      _sharesFilesystem ?? ankiConnectHostIsLoopback(host);
+
+  final bool? _sharesFilesystem;
+
+  /// Proxy choice for the lazily-built default client; null = dart:io default.
+  final String Function(Uri url)? _findProxy;
 
   /// AnkiConnect API key. When the AnkiConnect add-on has `apiKey` configured,
   /// every request must carry a matching `key`; otherwise it replies with
@@ -78,6 +89,7 @@ class AnkiConnectService {
         _connectionTimeout,
         securityContext: _securityContext,
         badCertificateCallback: _badCertificateCallback,
+        findProxy: _findProxy,
       ));
 
   AnkiConnectService({
@@ -88,11 +100,15 @@ class AnkiConnectService {
     http.Client? client,
     Duration timeout = const Duration(seconds: 10),
     Duration connectionTimeout = const Duration(seconds: 5),
+    bool? sharesFilesystem,
+    String Function(Uri url)? findProxy,
     @visibleForTesting SecurityContext? securityContext,
     @visibleForTesting
     bool Function(X509Certificate cert, String host, int port)?
     badCertificateCallback,
   }) : _injectedClient = client,
+       _sharesFilesystem = sharesFilesystem,
+       _findProxy = findProxy,
        _timeout = timeout,
        _connectionTimeout = connectionTimeout,
        _securityContext = securityContext,
@@ -123,6 +139,7 @@ class AnkiConnectService {
     SecurityContext? securityContext,
     bool Function(X509Certificate cert, String host, int port)?
     badCertificateCallback,
+    String Function(Uri url)? findProxy,
   }) {
     final HttpClient ioClient = createTrustedHttpClient(
       context: securityContext,
@@ -130,6 +147,7 @@ class AnkiConnectService {
     if (badCertificateCallback != null) {
       ioClient.badCertificateCallback = badCertificateCallback;
     }
+    if (findProxy != null) ioClient.findProxy = findProxy;
     ioClient.connectionFactory =
         (Uri url, String? proxyHost, int? proxyPort) async {
           final String targetHost = proxyHost ?? url.host;
@@ -1226,6 +1244,39 @@ class AnkiConnectService {
     return (
       modelName: modelName is String && modelName.isNotEmpty ? modelName : null,
       fields: fields,
+    );
+  }
+
+  /// 一条笔记的笔记类型 / 标签 / 所在牌组；笔记不存在为 null。牌组用 `getDecks`（只回
+  /// 牌组名），不用 `cardsInfo`（每张卡都附带渲染好的问答 HTML）。
+  Future<MinedNoteMeta?> noteMeta(int noteId) async {
+    final dynamic result = await _request('notesInfo', <String, dynamic>{
+      'notes': <int>[noteId],
+    });
+    if (result is! List || result.isEmpty) return null;
+    final dynamic first = result.first;
+    if (first is! Map || first['fields'] is! Map) return null;
+    final dynamic modelName = first['modelName'];
+    final dynamic tags = first['tags'];
+    dynamic cards = first['cards'];
+    if (cards is! List) {
+      cards = await _request('findCards', <String, dynamic>{
+        'query': 'nid:$noteId',
+      });
+    }
+    final dynamic decks = cards is List && cards.isNotEmpty
+        ? await _request('getDecks', <String, dynamic>{'cards': cards})
+        : null;
+    return MinedNoteMeta(
+      noteTypeName: modelName is String && modelName.isNotEmpty
+          ? modelName
+          : null,
+      deckNames: decks is Map
+          ? (<String>[for (final Object? name in decks.keys) '$name']..sort())
+          : const <String>[],
+      tags: tags is List
+          ? <String>[for (final Object? tag in tags) '$tag']
+          : const <String>[],
     );
   }
 

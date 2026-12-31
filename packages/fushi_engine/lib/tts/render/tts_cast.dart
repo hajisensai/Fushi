@@ -8,6 +8,8 @@
 ///   （旁白声音）。
 /// - 每句的演出字段（类型 / 一拍 / 情绪 + 强度 / 种子，见 `cast_line_direction.dart`）
 ///   与漫画演出稿同名同口径；句间停顿见 `tts_cast_timing.dart`。
+/// - 有声书里没对上正文的字幕（报幕、加词、漏配的对白）没有正文坐标，按字幕自己认
+///   （[TtsCast.cueLines]），只管播放时显示谁在说，不参与合成。
 /// - 第一人称的书：每章由谁叙述记在 [TtsCast.pov]（章 → 叙述者），自称「我 / 僕 / I」
 ///   跟着这个指针按章解析，不进角色的别名（见 `cast_first_person.dart`）。
 /// - 每本书一个 JSON 文件，原子写。
@@ -36,6 +38,13 @@ const String kTtsNarrator = '__narrator__';
 const String kTtsUnknown = '__unknown__';
 
 String ttsLineKey(int section, int matchStart) => '$section:$matchStart';
+
+/// 没对上正文的一条字幕（[TtsCast.cueLines]）：第几个音频文件、从哪里开始、什么文字。不用字幕的行号：重新匹配会重排
+/// 行号，这三样不变；换了一份字幕、文字或时间对不上时就认不出，不会把旧的说话人安到别的字幕上。
+String ttsCueKey(int audioFileIndex, int startMs, String text) =>
+    '$audioFileIndex:$startMs:${text.replaceAll(_blanks, ' ').trim()}';
+
+final RegExp _blanks = RegExp(r'\s+');
 
 enum TtsCastSource { llm, user }
 
@@ -309,6 +318,7 @@ class TtsCastCharacter {
 class TtsCast {
   TtsCast({
     Map<String, TtsCastLine>? lines,
+    Map<String, TtsCastLine>? cueLines,
     Map<String, String>? voices,
     Map<String, TtsCastCharacter>? roster,
     List<String>? retryVoices,
@@ -318,6 +328,7 @@ class TtsCast {
     this.annotatedSections = const <int>{},
     this.defaultSeed = 0,
   }) : lines = lines ?? <String, TtsCastLine>{},
+       cueLines = cueLines ?? <String, TtsCastLine>{},
        voices = voices ?? <String, String>{},
        roster = roster ?? <String, TtsCastCharacter>{},
        pov = pov ?? <int, List<TtsCastPov>>{},
@@ -327,6 +338,10 @@ class TtsCast {
 
   /// 行键（[ttsLineKey]）→ 角色。
   final Map<String, TtsCastLine> lines;
+
+  /// [ttsCueKey] → 没对上正文的字幕是谁说的（只用说话人与情绪）。重新标注一章不动它；改名 / 合并时跟着改。台词数
+  /// （[speakers]）与待复核（[reviewCount]）只数正文，不含它。
+  final Map<String, TtsCastLine> cueLines;
 
   /// 角色 → 声音预设 id。旁白也可以单独配（否则用任务默认声音）。
   final Map<String, String> voices;
@@ -407,7 +422,8 @@ class TtsCast {
     volumes: volumes,
   );
 
-  bool get isEmpty => lines.isEmpty && voices.isEmpty && avatars.isEmpty;
+  bool get isEmpty =>
+      lines.isEmpty && cueLines.isEmpty && voices.isEmpty && avatars.isEmpty;
 
   String speakerOf(int section, int matchStart) =>
       lines[ttsLineKey(section, matchStart)]?.speaker ?? kTtsNarrator;
@@ -675,15 +691,33 @@ class TtsCast {
         (TtsCastLine line) => line.withEmotion(emotion),
       );
 
+  /// 用户给一条没对上正文的字幕（[ttsCueKey]）定说话人；null = 清掉。[emotion] 为 null 时不标情绪。
+  void setCueSpeaker(String cueKey, String? speaker, {CastEmotion? emotion}) {
+    if (speaker == null) {
+      cueLines.remove(cueKey);
+    } else {
+      cueLines[cueKey] = TtsCastLine(
+        speaker: speaker,
+        source: TtsCastSource.user,
+        emotion: emotion,
+      );
+    }
+  }
+
   /// 把一个角色改名 / 合并进另一个角色（LLM 常把同一人标成两个名字）。
   void renameSpeaker(String from, String to) {
     if (from == to) return;
     // 行上的人名指代记的是系列角色名，不跟着本书的改名改（见
     // `cast_name_referents.dart`）。
-    lines.updateAll(
-      (String _, TtsCastLine line) =>
-          line.speaker == from ? line.copyWith(speaker: to) : line,
-    );
+    for (final Map<String, TtsCastLine> table in <Map<String, TtsCastLine>>[
+      lines,
+      cueLines,
+    ]) {
+      table.updateAll(
+        (String _, TtsCastLine line) =>
+            line.speaker == from ? line.copyWith(speaker: to) : line,
+      );
+    }
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
     renameCastAvatars(avatars, from, to);
@@ -709,6 +743,9 @@ class TtsCast {
     lines
       ..clear()
       ..addAll(source.lines);
+    cueLines
+      ..clear()
+      ..addAll(source.cueLines);
     voices
       ..clear()
       ..addAll(source.voices);
@@ -737,6 +774,11 @@ class TtsCast {
       for (final MapEntry<String, TtsCastLine> e in lines.entries)
         e.key: e.value.toJson(),
     },
+    if (cueLines.isNotEmpty)
+      'cues': <String, Object?>{
+        for (final MapEntry<String, TtsCastLine> e in cueLines.entries)
+          e.key: e.value.toJson(),
+      },
     'voices': voices,
     'roster': <Object?>[
       for (final TtsCastCharacter c in roster.values) c.toJson(),
@@ -757,9 +799,17 @@ class TtsCast {
     if (defaultSeed != 0) 'seed': defaultSeed,
   };
 
+  static Map<String, TtsCastLine> _linesFromJson(Object? raw) =>
+      <String, TtsCastLine>{
+        if (raw is Map)
+          for (final MapEntry<Object?, Object?> e in raw.entries)
+            if (e.key is String)
+              if (TtsCastLine.fromJson(e.value) case final TtsCastLine line)
+                e.key! as String: line,
+      };
+
   static TtsCast fromJson(Object? raw) {
     if (raw is! Map) return TtsCast();
-    final Object? lines = raw['lines'];
     final Object? voices = raw['voices'];
     final Object? annotated = raw['annotated'];
     final Object? roster = raw['roster'];
@@ -805,13 +855,8 @@ class TtsCast {
             if (TtsCastCharacter.fromJson(r) case final TtsCastCharacter c)
               c.name: c,
       },
-      lines: <String, TtsCastLine>{
-        if (lines is Map)
-          for (final MapEntry<Object?, Object?> e in lines.entries)
-            if (e.key is String)
-              if (TtsCastLine.fromJson(e.value) case final TtsCastLine line)
-                e.key! as String: line,
-      },
+      lines: _linesFromJson(raw['lines']),
+      cueLines: _linesFromJson(raw['cues']),
       voices: <String, String>{
         if (voices is Map)
           for (final MapEntry<Object?, Object?> e in voices.entries)

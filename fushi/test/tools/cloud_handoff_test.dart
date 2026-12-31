@@ -31,6 +31,10 @@ class _Shared implements SchedClient, SchedJobHandle {
   int submitted = 0;
   bool cancelled = false;
   @override
+  DateTime? since;
+  @override
+  bool get handedOver => false;
+  @override
   Stream<SchedJobEvent> get events => stream.stream;
   @override
   SchedJobHandle submit(SchedJobRequest r) {

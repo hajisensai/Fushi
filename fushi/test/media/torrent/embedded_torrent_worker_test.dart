@@ -42,6 +42,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/upload_blocklist.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 
 // ── 以下全局状态都活在**工作 isolate**里（每个 isolate 一份）。─────────────
@@ -142,6 +143,11 @@ Pointer<Char> _saveResumeData(
   return '{"ok":true,"saved":1,"failed":0}'.toNativeUtf8().cast<Char>();
 }
 
+int _setUploadBlocklist(Pointer<Void> session, Pointer<Char> cidrs) {
+  _calls.add('blocklist(${cidrs.cast<Utf8>().toDartString()})');
+  return 1;
+}
+
 FushiTorrentBindings _bindings({required bool withUploadControl}) {
   Pointer<T> lookup<T extends NativeType>(String symbol) {
     switch (symbol) {
@@ -160,6 +166,11 @@ FushiTorrentBindings _bindings({required bool withUploadControl}) {
       case 'ht_free_string':
         return Pointer.fromFunction<Void Function(Pointer<Char>)>(
           _freeString,
+        ).cast<T>();
+      case 'ht_set_upload_blocklist':
+        return Pointer.fromFunction<Int Function(Pointer<Void>, Pointer<Char>)>(
+          _setUploadBlocklist,
+          0,
         ).cast<T>();
       case 'ht_set_upload_mode':
         return Pointer.fromFunction<
@@ -574,6 +585,33 @@ void main() {
       isNot(contains('pause($_torrentId,1)')),
       reason: '下载中的种子绝不 pause',
     );
+  });
+
+  test('共享 IP 名单：打开时铺上次存下的名单，关上传就清空', () async {
+    File('${dir.path}/upload_ip_blocklist.txt').writeAsStringSync(
+      '# fushi-source: $kDefaultUploadBlocklistUrl\n1.2.3.4\n5.6.7.0/24\n',
+    );
+    const QbConnectionConfig uploading = QbConnectionConfig(
+      uploadEnabled: true,
+    );
+    final EmbeddedTorrentHostClient client =
+        (await EmbeddedTorrentHostClient.open(
+          _args(dir, config: uploading),
+          httpClientFactory: () async => fail('名单是新的，不该联网'),
+          factory: _plainHostFactory,
+        ))!;
+    addTearDown(client.dispose);
+    Future<List<String>> lists() async => (await client.runForTesting(
+      _readCalls,
+    )).where((String c) => c.startsWith('blocklist(')).toList();
+    final Stopwatch sw = Stopwatch()..start();
+    while ((await lists()).isEmpty && sw.elapsed.inSeconds < 10) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(await lists(), <String>['blocklist(1.2.3.4/32\n5.6.7.0/24)']);
+
+    client.postConfig(uploading.copyWith(uploadEnabled: false));
+    expect((await lists()).last, 'blocklist()');
   });
 
   test('BUG-6236：维护时钟从不按默认配置跑策略', () async {

@@ -29,6 +29,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../../helpers/engine_storage_sandbox.dart';
+
 class _Recognizer implements VideoSubtitleRecognizer {
   int calls = 0;
 
@@ -99,6 +101,7 @@ class _Settings implements AiSettingsSource {
 }
 
 void main() {
+  useEngineStorageSandbox();
   late Directory tmp;
   late _Recognizer recognizer;
   final List<(VideoSubtitleSegmenterMode, MossBackendPreference)> asked =

@@ -190,7 +190,10 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
 
 /// 装本 isolate 的引擎装配（[installEngine]，一个 isolate 只能装一次）与别的包的装配点。
 void installEngineHostBindings() {
-  fushiDebugPrint = debugPrint;
+  // 每次都取此刻的 `debugPrint`：调试日志页开着时 DebugLogService 会把它换成带记录的那个，这里存一份
+  // 当时的值就会绕过去，纯 Dart 包的日志进不了日志页。
+  fushiDebugPrint = (String? message, {int? wrapWidth}) =>
+      debugPrint(message, wrapWidth: wrapWidth);
   installEngine(appEngineHostBindings());
   _installSiblingPackageBindings();
 }

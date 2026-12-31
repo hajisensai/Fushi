@@ -101,7 +101,7 @@ ArgParser buildFushiServerCliParser() {
     )
     ..addOption(
       'device-name',
-      help: tr('广播给对端的设备名', 'Device name shown to peers'),
+      help: tr('广播给其他设备的设备名', 'Device name shown to peers'),
     )
     ..addOption(
       'language',
@@ -782,7 +782,7 @@ Future<ExitCode> _pair(
           ? await revokeBrowserExtensionToken(rt.db, rest[1])
           : await revokeInterconnectPairedPeer(rt.db, rest[1]);
       if (!revoked) {
-        return io.fail(kExitFailure, tr('没有这个对端', 'No such peer'));
+        return io.fail(kExitFailure, tr('没有这台设备', 'No such peer'));
       }
       io.out.writeln(tr('已吊销 ${rest[1]}', 'Revoked ${rest[1]}'));
       return kExitOk;

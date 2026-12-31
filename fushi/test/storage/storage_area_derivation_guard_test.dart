@@ -1414,7 +1414,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   'lib/src/sync/sync_settings_schema/backup.part.dart': <String, int>{
     'runBackupExportFlow（表达式）': 1,
   },
-  'lib/src/utils/misc/local_audio_db.dart': <String, int>{
+  '../packages/fushi_engine/lib/dictionary/local_audio_db.dart': <String, int>{
     'LocalAudioDb.extractBlob（拼名 local_audio_…）': 2,
   },
   'lib/src/utils/misc/word_audio_cache.dart': <String, int>{

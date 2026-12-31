@@ -5,8 +5,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
-import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart'
-    show isUndeliveredMineFailure;
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

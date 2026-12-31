@@ -41,6 +41,7 @@ void main() {
             ..importedAt = 0,
           db: db,
           repo: SrtBookRepository(db),
+          stopPlayback: () async {},
         ),
       };
 

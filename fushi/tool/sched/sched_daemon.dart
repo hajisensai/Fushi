@@ -5299,6 +5299,8 @@ class SchedDaemon {
     final List<String> remoteSlots = <String>[];
     final List<String> remoteMemory = <String>[];
     final List<String> unavailable = <String>[];
+    final List<String> coming = <String>[];
+    int unasked = 0;
     final List<String> cannot = <String>[];
     bool open = false;
     bool remoteMayFree = false;
@@ -5314,7 +5316,13 @@ class SchedDaemon {
         case SchedWaitKind.cannot:
           cannot.add('${n.name}: ${w.why}');
         case SchedWaitKind.unavailable:
-          if (!n.local) unavailable.add(n.name);
+          if (n.arrivingMs case final int ms when !n.healthy) {
+            coming.add('${n.name} (about ${(ms / 60000).ceil()} min)');
+          } else if (n.cloud) {
+            unasked++;
+          } else if (!n.local) {
+            unavailable.add(n.name);
+          }
         case SchedWaitKind.slots:
           if (n.local) {
             // Or as many runs of other repositories as it takes at once.
@@ -5342,6 +5350,8 @@ class SchedDaemon {
       if (remoteMemory.isNotEmpty) 'remote memory: ${remoteMemory.join(', ')}',
       if (remoteSlots.isNotEmpty)
         'remote slots busy: ${remoteSlots.join(', ')}',
+      if (coming.isNotEmpty) 'on the way: ${coming.join(', ')}',
+      if (unasked > 0) '$unasked cloud machine(s) not there',
       if (unavailable.isNotEmpty) 'unavailable now: ${unavailable.join(', ')}',
       if (cannot.isNotEmpty) 'cannot run on ${cannot.join('; ')}',
     ];
