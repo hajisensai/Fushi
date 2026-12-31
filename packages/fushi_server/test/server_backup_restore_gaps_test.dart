@@ -18,6 +18,16 @@ import 'package:test/test.dart';
 
 import 'command_harness.dart';
 
+/// 像普通用户那样列目录：属主没有读权限就拒绝。测试以 root 跑时（容器里）权限位拦不住真的列目录，
+/// 「读不了的目录」按权限位判才在哪儿都成立。
+List<FileSystemEntity> _listAsOwner(Directory dir) {
+  const int ownerRead = 0x100;
+  if (FileStat.statSync(dir.path).mode & ownerRead == 0) {
+    throw FileSystemException('Permission denied', dir.path);
+  }
+  return dir.listSync(followLinks: false);
+}
+
 /// 整机备份 / 还原在几种常见部署下的缺口（BUG-6858）：受管区域是目录链接、`data_dir` 是挂载点、
 /// 大量 0600 文件、还原后装回旧版、下载来的模型。
 void main() {
@@ -373,16 +383,22 @@ void main() {
         if (link) linkOut(at, outside('disk'));
         write(data('$at/f.txt'), 'data');
         osDir(data(at));
-        for (final List<String> args in <List<String>>[
-          <String>[],
-          <String>['--no-documents'],
-        ]) {
-          final File zip = await create(args: args);
+        for (final bool documents in <bool>[true, false]) {
+          final FushiDatabase db = h.openDb();
+          final File zip = await createServerBackup(
+            db: db,
+            dataDir: h.dataDir,
+            configFile: h.configFile,
+            output: File(p.join(h.tmp.path, 'b.zip')),
+            includeDocuments: documents,
+            list: _listAsOwner,
+          );
+          await db.close();
           expect(
             entries(zip).keys.where((String n) => n.contains('lost+found')),
             isEmpty,
           );
-          if (args.isEmpty) {
+          if (documents) {
             expect(entries(zip).keys, contains('data/$at/f.txt'));
             expect(readServerBackupManifest(zip).includesDocuments, isTrue);
           } else {

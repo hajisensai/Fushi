@@ -12,6 +12,7 @@ import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/people/person_directory.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 作品图谱（跨媒体关联建议的接受 / 拒绝）与人物的控制通道路由（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
@@ -80,9 +81,24 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
     selfGate,
   ]);
 
+  CtlLibraryLookup lookup() => CtlLibraryLookup(db());
+
+  /// [self] 的连接，另一端是上锁（未解锁）作品的不给。
+  Future<List<MediaLinkView>> visibleLinks(MediaLinkEndpoint self) async {
+    final CtlLibraryLookup pinned = await lookup().pinned();
+    return <MediaLinkView>[
+      for (final MediaLinkView v in await loadMediaLinkViews(db(), self))
+        if (!await pinned.hidesEndpoint(
+          v.other.endpoint.kind,
+          v.other.endpoint.key,
+        ))
+          v,
+    ];
+  }
+
   Future<MediaLinkEndpoint> requireInLibrary(MediaLinkEndpoint e) async {
     final MediaLinkEntry entry = await resolveMediaLinkEntry(db(), e);
-    if (!entry.inLibrary) {
+    if (!entry.inLibrary || await lookup().hidesEndpoint(e.kind, e.key)) {
       throw CtlFailure.notFound('本机库里没有 ${mediaLinkEndpointWire(e)}');
     }
     return e;
@@ -102,7 +118,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
     );
     relation ??= call.optString('relation');
     final List<MediaLinkView> hits = <MediaLinkView>[
-      for (final MediaLinkView v in await loadMediaLinkViews(db(), self))
+      for (final MediaLinkView v in await visibleLinks(self))
         if (v.other.endpoint.kind == other.kind &&
             v.other.endpoint.key == other.key &&
             (relation == null || v.row.relation == relation))
@@ -128,13 +144,18 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       final String? search = call.optString('search');
       final int limit = call.optInt('limit') ?? 50;
       if (limit <= 0) throw const CtlFailure.badRequest('limit 必须是正整数');
+      final CtlLibraryLookup pinned = await lookup().pinned();
       final List<MediaLinkEntry> matched = <MediaLinkEntry>[
         for (final MediaLinkEntry e in await loadMediaLinkCandidates(
           db(),
           kind,
         ))
-          if (search == null ||
-              matchesMediaSearch(query: search, titles: <String>[e.title]))
+          if ((search == null ||
+                  matchesMediaSearch(
+                    query: search,
+                    titles: <String>[e.title],
+                  )) &&
+              !await pinned.hidesEndpoint(e.endpoint.kind, e.endpoint.key))
             e,
       ];
       return <String, Object?>{
@@ -161,7 +182,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
         'endpoint': mediaLinkEndpointWire(self),
         'title': entry.title,
         'links': <Map<String, Object?>>[
-          for (final MediaLinkView v in await loadMediaLinkViews(db(), self))
+          for (final MediaLinkView v in await visibleLinks(self))
             if (state == 'all' || v.state.name == state) mediaLinkViewJson(v),
         ],
       };
@@ -185,7 +206,9 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkEndpoint other = otherOf(call);
       if (call.optString('relation') == null &&
-          !await db().mediaLinkPairExists(self, other)) {
+          (!await db().mediaLinkPairExists(self, other) ||
+              await lookup().hidesEndpoint(other.kind, other.key))) {
+        // 上锁（未解锁）的另一端在这里与「不在库里」同一句回答，不管两者有没有连着。
         await requireInLibrary(other);
         final int vetoedAt = DateTime.now().millisecondsSinceEpoch;
         final MediaLinkId? id = await db().vetoMediaLinkPair(
@@ -329,7 +352,7 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       // AI 把本来就在的建议升成了生效：不是新行，但同样是这一轮的写入，撤销要退回
       // 那条建议（带上升级前的行）。
       final List<Map<String, Object?>> upgraded = <Map<String, Object?>>[];
-      for (final MediaLinkView v in await loadMediaLinkViews(db(), self)) {
+      for (final MediaLinkView v in await visibleLinks(self)) {
         final MediaLinkRow? prior = before[_rowKey(v.row)];
         if (prior == null) {
           fresh.add(<String, Object?>{

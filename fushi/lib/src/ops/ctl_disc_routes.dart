@@ -15,6 +15,8 @@ import 'package:fushi/src/media/video/video_disc_menu.dart'
     show VideoDiscMenuKey;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoRemoteFailure;
 import 'package:fushi/src/ops/op_context.dart';
@@ -131,9 +133,23 @@ class _DiscCtl {
   final VideoDiscRemoteControl? Function() session;
   final String Function(DiscMenuUnavailableReason reason) reasonText;
 
-  /// 全库的盘（与库页同一归组：一张盘 = 一个盘根，多条标题共用）。
-  Future<List<DiscRef>> _discs() async =>
-      collectDiscRefs(await VideoBookRepository(database()).listAll());
+  /// 全库的盘（与库页同一归组：一张盘 = 一个盘根，多条标题共用）。盘上任一标题上锁（未解锁）
+  /// 整张盘都不列：进了盘菜单就能放到那一条。
+  Future<List<DiscRef>> _discs() async {
+    final List<VideoBookRow> rows = await VideoBookRepository(
+      database(),
+    ).listAll();
+    final MediaVisibility visibility = await MediaVisibility.load(database());
+    final Set<String> hiddenRoots = <String>{
+      for (final VideoBookRow row in rows)
+        if (visibility.hidesVideo(row.bookUid))
+          ?discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+    };
+    return <DiscRef>[
+      for (final DiscRef disc in collectDiscRefs(rows))
+        if (!hiddenRoots.contains(disc.rootPath)) disc,
+    ];
+  }
 
   Future<Map<String, int>> _primaryCollections() =>
       database().getPrimaryCollectionIdByEntry();
@@ -193,9 +209,7 @@ class _DiscCtl {
 
   /// 按任一成员的 uid 找它所在的盘（开盘用这张盘最近看过的成员，与卡片同一选法）。
   Future<DiscRef> _discFor(String uid) async {
-    final VideoBookRow? row = await VideoBookRepository(
-      database(),
-    ).getByBookUid(uid);
+    final VideoBookRow? row = await CtlLibraryLookup(database()).video(uid);
     if (row == null) throw CtlFailure.notFound('视频库里没有 $uid');
     final String? root = discRootForMemberPath(
       rootRegistry.localPathOrEmpty(row.videoPath),
@@ -204,7 +218,7 @@ class _DiscCtl {
     for (final DiscRef disc in await _discs()) {
       if (disc.rootPath == root) return disc;
     }
-    throw CtlFailure.notFound('找不到 $uid 所在的盘');
+    throw CtlFailure.notFound('视频库里没有 $uid');
   }
 
   /// `disc open <uid>`：进原盘菜单（沉浸式会话）。开不了菜单时如实报原因。

@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/video/strm_file.dart'
     show lacksLocalMediaFile;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoMemberPresencePath;
 
 /// 视频/有声书的「逐帧音频能量包络」抽取（TODO-701 阶段1，自动对轴用）。
 ///
@@ -274,7 +276,7 @@ Future<List<double>> extractAudioEnergyEnvelope({
   // 存在性与体积：视频可能在网络盘上，同步 stat 会冻结 UI isolate（BUG-3756）。
   final FileStat? videoStat = lacksLocalMediaFile(videoPath)
       ? null
-      : await File(videoPath).stat();
+      : await File(videoMemberPresencePath(videoPath)).stat();
   if (videoStat == null || videoStat.type == FileSystemEntityType.notFound) {
     debugPrint('[audio-energy] input missing: $videoPath');
     return const <double>[];

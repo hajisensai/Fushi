@@ -34,9 +34,10 @@ const Map<String, String> _allowed = <String, String>{
       'CLI `subs download --to <video>`：用户在命令行给的文件路径，不是库路径',
 };
 
-/// `File(<表达式以 videoPath 结尾>)` 直接接 `.exists(` / `.existsSync(`。
+/// `File(<表达式以 videoPath 结尾>)` 直接接 `.exists(` / `.stat(`（含 Sync）：stat 也是在判
+/// 存在，对虚拟成员路径同样恒为不存在。
 final RegExp _direct = RegExp(
-  r'File\(\s*([\w.!?]*[vV]ideoPath)\s*\)\s*\.\s*exists(?:Sync)?\(',
+  r'File\(\s*([\w.!?]*[vV]ideoPath)\s*\)\s*\.\s*(?:exists|stat)(?:Sync)?\(',
 );
 
 /// `final File x = File(<…videoPath>);` 之后（同一段内）对 `x` 判 exists。
@@ -56,7 +57,7 @@ List<String> findBareVideoPathExistsChecks(String source) {
     final int end = m.end + 600 < code.length ? m.end + 600 : code.length;
     final String window = code.substring(m.end, end);
     if (RegExp(
-      '(?:^|[^\\w])${RegExp.escape(name)}\\s*\\.\\s*exists(?:Sync)?\\(',
+      '(?:^|[^\\w])${RegExp.escape(name)}\\s*\\.\\s*(?:exists|stat)(?:Sync)?\\(',
     ).hasMatch(window)) {
       hits.add(m.group(0)!);
     }
@@ -178,6 +179,11 @@ void main() {
       findBareVideoPathExistsChecks(
         'final File f = File(v.videoPath);\n  if (!await f.exists()) return;',
       ),
+      hasLength(1),
+    );
+    // stat 也是判存在（BUG-6973）。
+    expect(
+      findBareVideoPathExistsChecks('await File(videoPath).stat();'),
       hasLength(1),
     );
     expect(

@@ -210,7 +210,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // 无从服务——整段不碰文件系统，sizeBytes 留 null、hasSubtitle 为 false。
     if (videoPath.isNotEmpty && !lacksLocalMediaFile(videoPath)) {
       // 一次 stat 同时拿存在性与体积（旧实现 existsSync + lengthSync 两次同步调用）。
-      final FileStat? stat = await _statRegularFile(videoPath);
+      // 原盘分集是虚拟路径，按它背后的 `.mpls` 判（与整卷标题同一口径）。
+      final FileStat? stat = await _statRegularFile(
+        videoMemberPresencePath(videoPath),
+      );
       if (stat != null) {
         sizeBytes = stat.size;
         // 只下发文件名（basename），目录结构留在 host（BUG-3613，见
@@ -470,8 +473,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     if (path == null || path.isEmpty) return null;
     if (lacksLocalMediaFile(path)) return null;
     // async stat：视频常在网络盘上，同步 existsSync 会冻结 host 所在 isolate（BUG-3756）。
-    final String? existing = await _existingFilePathAsync(path);
-    return existing == null ? null : File(existing);
+    // 蓝光分集（`00001.p03.mpls`）是虚拟路径：按背后的 `.mpls` 判在不在，返回的仍是成员
+    // 路径——段表、ffmpeg 与指纹都按它认出是哪一集。
+    final String? existing = await _existingFilePathAsync(
+      videoMemberPresencePath(path),
+    );
+    return existing == null ? null : File(path);
   }
 
   /// 远端原盘（[VideoDiscShareHost]）：视频行的成员路径是原盘标题时反推盘根。只认
@@ -526,7 +533,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     int episodeIndex = 0,
   }) async {
     final File? file = await resolveVideoFile(id, episodeIndex: episodeIndex);
-    if (file == null) return null;
+    // 按字节读：原盘标题没有这样一个文件（`.mpls` 只是索引），与本机播放同一判据。
+    if (file == null || !await hasLocalSingleMediaFile(file.path)) return null;
     return dandanplayFileKeyOf(file);
   }
 
