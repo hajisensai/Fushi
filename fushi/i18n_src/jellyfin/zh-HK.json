@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "尚未登入任何伺服器",
   "jellyfin_servers_signed_in_title": "已登入的伺服器",
   "jellyfin_settings_hint": "伺服器上的影片會出現在媒體庫中，點擊直接串流播放。",
+  "jellyfin_settings_hint_books": "伺服器上的書籍庫會出現在書和漫畫的「媒體伺服器」裏，點下載後存到本機並加入書架",
   "jellyfin_settings_title": "媒體伺服器（Jellyfin / Emby）",
   "jellyfin_show_in_library_hint": "把媒體伺服器條目混排進首頁、系列與全部影片。關閉後只在「媒體伺服器」分區瀏覽。",
   "jellyfin_show_in_library_title": "在影片庫中混排顯示",

@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Nog geen server aangemeld",
   "jellyfin_servers_signed_in_title": "Aangemelde servers",
   "jellyfin_settings_hint": "Video's op de server verschijnen in de videobibliotheek en streamen direct.",
+  "jellyfin_settings_hint_books": "Boekbibliotheken op de server staan onder Mediaservers in Boeken en Manga. Downloads worden op dit apparaat bewaard en aan de plank toegevoegd",
   "jellyfin_settings_title": "Mediaserver (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Meng items van mediaservers in Home, Series en Alle video's. Uit: blader er alleen doorheen in de sectie Mediaservers.",
   "jellyfin_show_in_library_title": "Tonen in videobibliotheek",

@@ -59,10 +59,16 @@ class _FakeSource extends MediaDiscoverySource {
     required this.priority,
     required DiscoveryCapabilities capabilities,
     this.searchEntries,
+    this.hint,
   }) : _capabilities = capabilities;
 
   /// 非 null 时 [search] 返回这些条目，而不是默认的单条 `$id-hit`。
   final List<DiscoveryEntry>? searchEntries;
+
+  final String? hint;
+
+  @override
+  String? hintFor(Iterable<DiscoveryMediaKind> kinds) => hint;
 
   @override
   final String id;
@@ -309,6 +315,32 @@ void main() {
     expect(browsable.searchCalls, 0);
     expect(searchOnly.searchCalls, 0);
     expect(find.text('browsable-folder'), findsNothing);
+  });
+
+  testWidgets('点名一个有限制要说的来源：列表上方写出那句话；全部来源时不写', (WidgetTester tester) async {
+    service = MediaDiscoveryService(
+      sources: <MediaDiscoverySource>[
+        _FakeSource(
+          id: 'hinted',
+          displayName: 'Hinted',
+          priority: 1,
+          hint: 'no srt here',
+          capabilities: DiscoveryCapabilities(
+            kinds: <DiscoveryMediaKind>{DiscoveryMediaKind.game},
+            supportsBrowse: true,
+          ),
+        ),
+      ],
+    );
+    appModel = _FakeAppModel(service);
+    await pumpPage(tester);
+    expect(find.text('no srt here'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery-source-game-hinted')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('hinted-folder'), findsOneWidget);
+    expect(find.text('no srt here'), findsOneWidget);
   });
 
   // 2026-12-25 重设计：来源下拉、来源色块、单源页头合并成左栏。

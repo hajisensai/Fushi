@@ -26,6 +26,9 @@ const Set<String> kOriginBoundHeaderNames = <String>{
   'cookie',
   'cookie2',
   'x-api-key',
+  // MediaBrowser 协议（Jellyfin / Emby / 飞牛）的令牌头。
+  'x-emby-authorization',
+  'x-emby-token',
 };
 
 /// 手动跟随时最多跟几跳（与下载队列原先给 `HttpClient.maxRedirects` 的值一致）。

@@ -47,6 +47,10 @@ abstract class MediaDiscoverySource {
   List<DiscoveryQualityFilter> get qualityFilters =>
       const <DiscoveryQualityFilter>[];
 
+  /// 浏览本源的 [kinds] 时，用户需要知道的一句话限制（已本地化，列表上方弱化显示）；
+  /// null = 没有。
+  String? hintFor(Iterable<DiscoveryMediaKind> kinds) => null;
+
   /// 关键词搜索。[DiscoveryCapabilities.supportsSearch] 为 false 的源不会被调到。
   Future<ProviderBatchResult<DiscoveryResultPage>> search(
     DiscoveryRequest request,

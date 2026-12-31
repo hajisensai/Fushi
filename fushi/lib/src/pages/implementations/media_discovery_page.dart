@@ -1181,8 +1181,34 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     String? summary,
   }) => SliverToBoxAdapter(
     key: const ValueKey<String>('discovery_filter_slot'),
-    child: _buildFilterRow(context, wide: wide, summary: summary),
+    child: _sourceHint == null
+        ? _buildFilterRow(context, wide: wide, summary: summary)
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _buildFilterRow(context, wide: wide, summary: summary),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  FushiDesignTokens.of(context).spacing.page,
+                  12,
+                  FushiDesignTokens.of(context).spacing.page,
+                  0,
+                ),
+                child: Text(
+                  _sourceHint!,
+                  key: const ValueKey<String>('discovery_source_hint'),
+                  style: context.fushiType.bodySmall.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
   );
+
+  /// 点名了一个来源时它要先说清楚的限制（[MediaDiscoverySource.hintFor]）。
+  String? get _sourceHint =>
+      _host.mediaDiscoveryService.sourceById(_sourceId)?.hintFor(_activeKinds);
 
   /// 当前状态的 sliver：没有来源 / 空闲 / 只能搜索 / 失败 / 加载 / 空 / 结果。
   List<Widget> _buildStateSlivers(

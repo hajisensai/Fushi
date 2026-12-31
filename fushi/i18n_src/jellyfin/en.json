@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "No server signed in yet",
   "jellyfin_servers_signed_in_title": "Signed-in servers",
   "jellyfin_settings_hint": "Videos on the server show up in the video library and stream directly.",
+  "jellyfin_settings_hint_books": "Book libraries on the server show up under Media servers in Books and Manga. Items download to this device and join the shelf",
   "jellyfin_settings_title": "Media server (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Mix media server items into Home, Series and All videos. Off: browse them only in the Media servers section.",
   "jellyfin_show_in_library_title": "Show in video library",

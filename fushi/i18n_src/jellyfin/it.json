@@ -23,6 +23,7 @@
   "jellyfin_servers_empty_hint": "Nessun server con accesso effettuato",
   "jellyfin_servers_signed_in_title": "Server con accesso effettuato",
   "jellyfin_settings_hint": "I video sul server appaiono nella libreria video e vengono trasmessi direttamente.",
+  "jellyfin_settings_hint_books": "Le librerie di libri del server compaiono in Server multimediali, dentro Libri e Manga. I download vengono salvati su questo dispositivo e aggiunti allo scaffale",
   "jellyfin_settings_title": "Server multimediale (Jellyfin / Emby)",
   "jellyfin_show_in_library_hint": "Mescola gli elementi dei server multimediali in Home, Serie e Tutti i video. Disattivato: sfogliali solo nella sezione Server multimediali.",
   "jellyfin_show_in_library_title": "Mostra nella libreria video",

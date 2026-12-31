@@ -55,6 +55,8 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  'lib/src/media/discovery/user_servers/jellyfin_book_servers.dart#JellyfinBookServers._answers':
+      'media server source id (persisted server address + user id)',
   'lib/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart#AudiobookSpeakerIndex._cueLines':
       'audio file index + cue start + cue text (ttsCueKey)',
   '../packages/fushi_engine/lib/media/torrent/anti_leech.dart#AntiLeechEngine._peers':
