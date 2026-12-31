@@ -54,6 +54,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/test_music_host.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
@@ -1683,7 +1684,11 @@ void main() {
         timeline: FushiLyrics.parse(srt, hint: 'srt'),
       ),
     );
-    await settle(tester);
+    await pumpRealUntil(
+      tester,
+      () => find.bySemanticsLabel('ドラマの台詞').evaluate().isNotEmpty,
+      what: 'the page shows ドラマの台詞',
+    );
     expect(find.bySemanticsLabel('ドラマの台詞'), findsOneWidget);
     await unmountPage(tester);
   });
@@ -1698,9 +1703,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_more')));
     await tester.pumpAndSettle();
     await tester.tap(find.text(t.music_lyrics_choose_source));
-    await settle(tester);
+    await pumpRealUntil(
+      tester,
+      () => find.text(t.music_lyrics_pick_file).evaluate().isNotEmpty,
+      what: 'the lyrics source dialog offers to pick a file',
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text(t.music_lyrics_pick_file));
-    await settle(tester);
+    await pumpRealUntil(
+      tester,
+      () => find.bySemanticsLabel('手で選んだ').evaluate().isNotEmpty,
+      what: 'the page shows 手で選んだ',
+    );
     expect(find.bySemanticsLabel('手で選んだ'), findsOneWidget);
     await unmountPage(tester);
   });
@@ -1785,9 +1799,13 @@ void main() {
       '沈む',
     );
     await tester.pump(const Duration(milliseconds: 250));
-    await settle(tester);
     final Finder hit = find.byKey(
       const ValueKey<String>('music_lyrics_search_result_0'),
+    );
+    await pumpRealUntil(
+      tester,
+      () => hit.evaluate().isNotEmpty,
+      what: 'the search finds the line',
     );
     expect(hit, findsOneWidget);
     expect(
@@ -1796,8 +1814,11 @@ void main() {
     );
     backend.log.clear();
     await tester.tap(hit);
-    await settle(tester, rounds: 3);
-    expect(backend.log, contains('seek:4000'));
+    await pumpRealUntil(
+      tester,
+      () => backend.log.contains('seek:4000'),
+      what: 'the hit seeks to its line',
+    );
     await unmountPage(tester);
   });
 
