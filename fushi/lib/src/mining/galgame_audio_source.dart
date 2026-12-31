@@ -3145,6 +3145,199 @@ enum GalTextEventKind {
   };
 }
 
+const Set<String> _kExactContextHookNames = <String>{
+  'typemoon',
+  // GDI (gdi32.dll / gdi32full.dll)
+  'GetGlyphOutlineA',
+  'GetGlyphOutlineW',
+  'TextOutA',
+  'TextOutW',
+  'ExtTextOutA',
+  'ExtTextOutW',
+  'PolyTextOutA',
+  'PolyTextOutW',
+  'GetTextExtentPoint32A',
+  'GetTextExtentPoint32W',
+  'GetTextExtentPointA',
+  'GetTextExtentPointW',
+  'GetTextExtentExPointA',
+  'GetTextExtentExPointW',
+  'GetCharacterPlacementA',
+  'GetCharacterPlacementW',
+  'GetGlyphIndicesA',
+  'GetGlyphIndicesW',
+  'GetCharABCWidthsA',
+  'GetCharABCWidthsW',
+  'GetCharABCWidthsFloatA',
+  'GetCharABCWidthsFloatW',
+  'GetCharWidth32A',
+  'GetCharWidth32W',
+  'GetCharWidthA',
+  'GetCharWidthW',
+  'GetCharWidthFloatA',
+  'GetCharWidthFloatW',
+  'GetOutlineTextMetricsA',
+  'GetOutlineTextMetricsW',
+  // User32 (user32.dll)
+  'DrawTextA',
+  'DrawTextW',
+  'DrawTextExA',
+  'DrawTextExW',
+  'TabbedTextOutA',
+  'TabbedTextOutW',
+  'GetTabbedTextExtentA',
+  'GetTabbedTextExtentW',
+  'CharNextA',
+  'CharNextW',
+  'CharNextExA',
+  'CharNextExW',
+  'CharPrevA',
+  'CharPrevW',
+  'CharPrevExA',
+  'CharPrevExW',
+  'SetWindowTextA',
+  'SetWindowTextW',
+  'SendMessageA',
+  'SendMessageW',
+  'MessageBoxA',
+  'MessageBoxW',
+  // GDI+ (gdiplus.dll)
+  'GdipDrawString',
+  'GdipMeasureString',
+  'GdipAddPathString',
+  'GdipDrawDriverString',
+  'GdipMeasureDriverString',
+  // DirectX D3DXFont
+  'D3DXFont',
+  'ID3DXFont::DrawTextA',
+  'ID3DXFont::DrawTextW',
+  'ID3DXFont::PreloadTextA',
+  'ID3DXFont::PreloadTextW',
+  // Kernel32 / CRT / OLE / Uniscribe generic string hooks
+  'MultiByteToWideChar',
+  'WideCharToMultiByte',
+  'lstrcpyA',
+  'lstrcpyW',
+  'lstrcpynA',
+  'lstrcpynW',
+  'lstrcatA',
+  'lstrcatW',
+  'lstrlenA',
+  'lstrlenW',
+  'strcpy',
+  'strncpy',
+  'wcscpy',
+  'wcsncpy',
+  'strcpy_s',
+  'wcscpy_s',
+  'strcat',
+  'strncat',
+  'wcscat',
+  'wcsncat',
+  'strlen',
+  'wcslen',
+  'strnlen',
+  'wcsnlen',
+  'strcmp',
+  'strncmp',
+  'wcscmp',
+  'wcsncmp',
+  '_mbscmp',
+  '_mbslen',
+  '_mbscpy',
+  '_mbsncpy',
+  'memcpy',
+  'memmove',
+  'wmemcpy',
+  'wmemmove',
+  'sprintf',
+  'swprintf',
+  'snprintf',
+  '_snprintf',
+  '_snwprintf',
+  'wsprintfA',
+  'wsprintfW',
+  'vsnprintf',
+  '_vsnprintf',
+  '_vsnwprintf',
+  'SysAllocString',
+  'SysAllocStringLen',
+  'SysAllocStringByteLen',
+  'ScriptStringAnalyse',
+  'ScriptItemize',
+  'ScriptShape',
+};
+
+const Set<String> _kWindowsSystemDllNames = <String>{
+  'gdi32.dll',
+  'gdi32full.dll',
+  'user32.dll',
+  'kernel32.dll',
+  'kernelbase.dll',
+  'gdiplus.dll',
+  'usp10.dll',
+  'dwrite.dll',
+  'oleaut32.dll',
+  'shlwapi.dll',
+  'comctl32.dll',
+  'imm32.dll',
+  'ntdll.dll',
+  'win32u.dll',
+  'msvcrt.dll',
+  'ucrtbase.dll',
+  'advapi32.dll',
+  'shell32.dll',
+  'ole32.dll',
+  'comdlg32.dll',
+  'msimg32.dll',
+  'd2d1.dll',
+};
+
+const List<String> _kVersionedSystemDllPrefixes = <String>[
+  'd3dx9',
+  'd3dx10',
+  'd3dx11',
+  'msvcr',
+  'vcruntime',
+  'msvcp',
+  'api-ms-win-',
+];
+
+/// 与 native `LunaTextRequiresExactThreadContext` 同构的消费端兜底判据（BUG-6988）：
+/// `GetGlyphOutlineA` / `TextOutA` 等共享 Windows 系统 DLL API 的 hook 所有调用点
+/// 共用一个 `faceId`，只靠 `ThreadParam.ctx` 区分描边与正文、对话与 UI，不得做跨 ctx
+/// 合并。native 侧会在 IPC `eventFlags` 置 `kTextEventFlagExactThreadContext`，消费端
+/// 同步按 `hookName` / `hookCode` 判定，确保旧版 helper 或未设标志的事件同样安全。
+bool galHookRequiresExactThreadContext({
+  required String hookName,
+  String hookCode = '',
+}) {
+  final String trimmedName = hookName.trim();
+  if (trimmedName.isNotEmpty && _kExactContextHookNames.contains(trimmedName)) {
+    return true;
+  }
+  final int at = hookCode.indexOf('@');
+  if (at < 0) return false;
+  final int colon = hookCode.indexOf(':', at + 1);
+  if (colon < 0) return false;
+  final int end = hookCode.indexOf(':', colon + 1);
+  String module =
+      (end < 0
+              ? hookCode.substring(colon + 1)
+              : hookCode.substring(colon + 1, end))
+          .trim();
+  final int slash = module.lastIndexOf(RegExp(r'[/\\]'));
+  if (slash >= 0) module = module.substring(slash + 1);
+  final String lower = module.toLowerCase();
+  if (lower.isEmpty) return false;
+  if (_kWindowsSystemDllNames.contains(lower)) return true;
+  if (!lower.endsWith('.dll')) return false;
+  for (final String prefix in _kVersionedSystemDllPrefixes) {
+    if (lower.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
 /// 一条文本 hook 事件：台词行携带 [text]；线程发现事件的 [text] 为空，只携带 Luna
 /// ThreadParam/hook 元数据。所有事件共享单调 [seq] 与 [timestampMs]（GetTickCount64）。
 class GalHookedLine {
@@ -3212,7 +3405,8 @@ class GalHookedLine {
       sourceKind == 4 && hookName == 'SiglusEngine message';
 
   bool get requiresExactThreadContext =>
-      (eventFlags & flagExactThreadContext) != 0;
+      (eventFlags & flagExactThreadContext) != 0 ||
+      galHookRequiresExactThreadContext(hookName: hookName, hookCode: hookCode);
 
   bool get hookCodeIsLaneUnique => (eventFlags & flagLaneUniqueHookCode) != 0;
 

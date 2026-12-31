@@ -21,8 +21,31 @@ std::vector<std::string> Split(const std::string& value) {
 int main(int argc, char** argv) {
   {
     if (!fushi_voice_hook::LunaTextRequiresExactThreadContext("typemoon") ||
-        fushi_voice_hook::LunaTextRequiresExactThreadContext("EmbedKrkrZ") ||
-        fushi_voice_hook::LunaTextRequiresExactThreadContext("SiglusEngine") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "GetGlyphOutlineA") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "GetGlyphOutlineW") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext("TextOutA") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext("ExtTextOutW") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext("DrawTextA") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "MultiByteToWideChar") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "GdipDrawString") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "UserHook0", L"HQN@0:GDI32.dll:GetGlyphOutlineA") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "UserHook0", L"HS4@0:gdi32full.dll:TextOutA") ||
+        !fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "UserHook0", L"H@0:d3dx9_43.dll:D3DXCreateFontA") ||
+        fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "EmbedKrkrZ", L"HB0@4A1C30:krkr.exe") ||
+        fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "SiglusEngine", L"HSN4@77A0:SiglusEngine.exe") ||
+        fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "UserHook0", L"HSX0:0@512BF:WA2.exe") ||
+        fushi_voice_hook::LunaTextRequiresExactThreadContext(
+            "CustomDll", L"H@1234:myengine.dll") ||
         fushi_voice_hook::LunaTextRequiresExactThreadContext(nullptr)) {
       return 52;
     }

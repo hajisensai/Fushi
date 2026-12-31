@@ -863,7 +863,7 @@ void WriteLunaTextLine(SharedHeader* header, const wchar_t* hookcode,
                        uint64_t thread_id, uint64_t face_id,
                        const wchar_t* text, int wlen) {
   const uint32_t event_flags =
-      fushi_voice_hook::LunaTextRequiresExactThreadContext(hookname)
+      fushi_voice_hook::LunaTextRequiresExactThreadContext(hookname, hookcode)
           ? fushi_voice_hook::kTextEventFlagExactThreadContext
           : 0u;
   WriteLunaTextEvent(header, hookcode, hookname, tp, thread_id, face_id,
@@ -1129,7 +1129,7 @@ void LunaThreadCreate(const wchar_t* hookcode, const char* hookname,
   const uint64_t thread_id = LunaTextThreadId(hookcode, hookname, tp);
   const uint32_t event_flags =
       (embedable ? 1u : 0u) |
-      (fushi_voice_hook::LunaTextRequiresExactThreadContext(hookname)
+      (fushi_voice_hook::LunaTextRequiresExactThreadContext(hookname, hookcode)
            ? fushi_voice_hook::kTextEventFlagExactThreadContext
            : 0u);
   WriteLunaTextEvent(

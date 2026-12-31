@@ -1,0 +1,14 @@
+## BUG-6988 · 实时台词重复两段台词：Win32/GDI 共享 API 文本 Hook 按 faceId 合并同地址兄弟 ctx 线程
+- **报告**：2026-12-31（用户：截图反馈——《雪影-setsuei-`Adv.exe`》选中 `GetGlyphOutlineA · 0x7630b320 · #6d4a · 17` 时，实时台词显示 `34` 条且每句台词同秒以相邻序号重复两遍；下拉列表确认存在两条同名 `GetGlyphOutlineA · 0x7630b320` 线程）
+- **真实性**：✅ 真 bug。
+  - **根因**：`LunaTextFaceIdFrom`（`native/galgame_hook/include/luna_text_selector.h:428`）为解决 BUG-1159 刻意不含调用点 `ctx`，而 `LunaTextRequiresExactThreadContext`（同文件 `:287` 修复前）只对 `"typemoon"` 返回 `true`。`GetGlyphOutlineA`、`TextOutA`、`DrawTextA`、`MultiByteToWideChar` 等 Windows 系统 DLL 共享 API Hook 的 `addr` 全进程唯一且 `ctx2 = 0`，`ctx` 是区分不同调用点（如描边/测量遍 vs 正文遍、对话 vs 菜单/回看）的唯一边界。未置 `kTextEventFlagExactThreadContext` 时，`GalHookSessionController._acceptsLineFromSelectedThread`（`fushi/lib/src/mining/gal_hook_session_controller.dart:4044`）会按 `faceId` 放行并认领同地址的所有兄弟 `ctx` 线程进 `_selectedThreadClaimedKeys`，导致双遍绘制的 17 + 17 = 34 条全部进入工作台与浮窗，且不同 `textThreadKey` 的相同文本不会被 `TexthookerService.appendLine` 折叠。
+- **[x] ① 已修复** —
+  - `native/galgame_hook/include/luna_text_selector.h`：将 `LunaTextRequiresExactThreadContext(hook_name, hook_code)` 扩展到所有 LunaHook 共享 Windows API Hook 名（GDI / User32 / GDI+ / D3DX / Kernel32 / CRT / OLE / Uniscribe）及 `hook_code` 指向 Windows 系统/运行时 DLL 的 Hook（保留 `"typemoon"`），引擎专用 Hook（如 `EmbedKrkrZ` / `SiglusEngine`）不受影响，BUG-1159 跨分支不断流保持不变。
+  - `native/galgame_hook/injector/injector_main.cpp`：`WriteLunaTextLine` 与 `LunaThreadCreate` 均将 `(hookname, hookcode)` 传入 `LunaTextRequiresExactThreadContext`。
+  - `fushi/lib/src/mining/galgame_audio_source.dart`：新增与 native 同构的 `galHookRequiresExactThreadContext`，`GalHookedLine.requiresExactThreadContext` 在检查 IPC `flagExactThreadContext` 之外也按 `hookName` / `hookCode` 兜底，避免旧版 helper 仍合并兄弟 `ctx`。
+  - `fushi/lib/src/mining/gal_hook_session_controller.dart`：`_acceptsLineFromSelectedThread` 与 `_learnSelectedThreadFace` 对 `requiresExactThreadContext` 线程不再学习 `_selectedTextThreadFaceId`。
+- **[x] ② 已加自动化测试** —
+  - `native/galgame_hook/tests/luna_text_replay_test.cpp`：覆盖 `GetGlyphOutlineA/W`、`TextOutA`、`ExtTextOutW`、`DrawTextA`、`MultiByteToWideChar`、`GdipDrawString`、自定义 hook 名 + Windows 系统 DLL `hook_code`（`GDI32.dll` / `gdi32full.dll` / `d3dx9_43.dll`），以及引擎专用 Hook（`EmbedKrkrZ` / `SiglusEngine` / `WA2.exe` / 自定义引擎 DLL）负向用例；x64 与 x86 Release 均编译通过并 ctest 1/1 绿。
+  - `fushi/test/mining/gal_text_lane_consumer_filter_test.dart`：复现 `GetGlyphOutlineA · 0x7630b320` 双 `ctx` 线程同秒吐相同台词场景（及自定义 hook 名 + `GDI32FULL.DLL` 场景），断言工作台与浮窗每句仅出现一次，且不影响既有 `EmbedKrkrZ` 跨 `ctx` 用例。
+  - `fushi/test/mining/gal_voice_pairing_window_parity_test.dart`：新增源码结构守卫，钉死 `luna_text_selector.h` 覆盖 `GetGlyphOutlineA` 与 `LunaHookCodeTargetsSystemDll`，且 `injector_main.cpp` 两处调用均传入 `hookcode`。
+- **备注**：未触碰既有 `EmbedKrkrZ` 等引擎专用 hook 的 BUG-1159 跨 `ctx` 合并。真机《雪影-setsuei-》重测待随新版 helper + App 复核。

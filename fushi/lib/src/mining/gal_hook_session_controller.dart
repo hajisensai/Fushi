@@ -4015,13 +4015,16 @@ class GalHookSessionController extends ChangeNotifier {
     final int? selected = _selectedNativeTextThreadId;
     if (selected == null || selected == 0) return false;
     if (line.threadId == selected) {
-      if (line.faceId != 0) _selectedTextThreadFaceId = line.faceId;
+      if (line.faceId != 0 && !line.requiresExactThreadContext) {
+        _selectedTextThreadFaceId = line.faceId;
+      }
       _claimThreadKey(line);
       return true;
     }
-    // HUNEX/TYPEMOON 的剧情文本与顶部控制栏共用一个 hook face，却由不同
-    // ThreadParam.ctx 分成两条 Luna 线程。普通 face fallback 会把控制栏说明重新并入
-    // 用户选中的剧情线程；native 的显式标志要求这里保持精确 threadId 语义。
+    // HUNEX/TYPEMOON 的剧情与控制栏、以及 GetGlyphOutlineA / TextOutA 等 Windows
+    // 系统 API Hook（BUG-6988）共用一个 hook face，只靠 ThreadParam.ctx 区分不同
+    // 调用点（例如字形描边/测量与正文绘制双遍、或对话与菜单/回看）。普通 face
+    // fallback 会把同地址的兄弟调用点并进选定线程，导致每句重复出两条或混入 UI 文本。
     if (line.requiresExactThreadContext) return false;
     if (_selectedTextThreadFaceId != 0 &&
         line.faceId == _selectedTextThreadFaceId) {
@@ -6691,7 +6694,9 @@ class GalHookSessionController extends ChangeNotifier {
     if (selected == null) return;
     for (final GalHookedLine line in lines) {
       if (line.eventKind != GalTextEventKind.line) continue;
-      if (line.threadId == selected && line.faceId != 0) {
+      if (line.threadId == selected &&
+          line.faceId != 0 &&
+          !line.requiresExactThreadContext) {
         _selectedTextThreadFaceId = line.faceId;
       }
     }

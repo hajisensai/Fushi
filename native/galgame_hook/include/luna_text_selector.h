@@ -274,18 +274,183 @@ class LunaPairedTailTracker {
   std::map<uint64_t, RecurringTail> recurring_;
 };
 
-// Luna's x64 TYPEMOON hook reports the story renderer and the in-game toolbar
-// through the same hook address/name while keeping them in separate
-// ThreadParam contexts. LunaHook's thread picker preserves that boundary.
-// Fushi normally accepts sibling contexts from the same hook face to survive
-// engines whose story callsite legitimately changes (BUG-1159), but doing so
-// for TYPEMOON merges toolbar descriptions into the selected story lane.
+// Shared OS/GDI/Win32/CRT API hooks (GetGlyphOutlineA, TextOutA, DrawTextA,
+// MultiByteToWideChar, etc.) all sit on one system DLL entry point shared by
+// the entire process. ThreadParam.ctx (the caller return address) is the ONLY
+// boundary separating distinct callers: e.g. glyph shadow/outline pass vs fill
+// pass, metrics pass vs draw pass, or dialogue vs speaker name / backlog / UI.
+// Merging sibling ctx threads via face_id duplicates every dialogue line (2x
+// in live lines, BUG-6988) and leaks UI/backlog text into the dialogue lane.
 //
-// This is deliberately keyed by Luna's engine hook identity, not by an EXE
-// basename, hash, RVA, or Japanese toolbar strings, so patched/renamed HUNEX
-// games retain the same structural policy.
-inline bool LunaTextRequiresExactThreadContext(const char* hook_name) {
-  return hook_name != nullptr && std::strcmp(hook_name, "typemoon") == 0;
+// Engine hooks inside the game's own executable/DLL (EmbedKrkrZ, SiglusEngine,
+// etc.) are NOT listed here, so BUG-1159 cross-branch ctx changes continue to
+// merge by face_id. Only hooks whose address is a shared OS/runtime API — or
+// engine hooks explicitly known to multiplex unrelated UI lanes on one face
+// (HUNEX/TYPEMOON x64) — require exact ThreadParam.ctx matching.
+inline bool LunaAsciiEqualsIgnoreCase(const char* a, const char* b) {
+  if (a == nullptr || b == nullptr) return false;
+  while (*a != '\0' && *b != '\0') {
+    char ca = *a++;
+    char cb = *b++;
+    if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z') cb = static_cast<char>(cb - 'A' + 'a');
+    if (ca != cb) return false;
+  }
+  return *a == '\0' && *b == '\0';
+}
+
+inline bool LunaAsciiStartsWithIgnoreCase(const char* text,
+                                          const char* prefix) {
+  if (text == nullptr || prefix == nullptr) return false;
+  while (*prefix != '\0') {
+    char ct = *text++;
+    char cp = *prefix++;
+    if (ct == '\0') return false;
+    if (ct >= 'A' && ct <= 'Z') ct = static_cast<char>(ct - 'A' + 'a');
+    if (cp >= 'A' && cp <= 'Z') cp = static_cast<char>(cp - 'A' + 'a');
+    if (ct != cp) return false;
+  }
+  return true;
+}
+
+inline bool LunaAsciiEndsWithIgnoreCase(const char* text, const char* suffix) {
+  if (text == nullptr || suffix == nullptr) return false;
+  const size_t tlen = std::strlen(text);
+  const size_t slen = std::strlen(suffix);
+  if (tlen < slen) return false;
+  return LunaAsciiEqualsIgnoreCase(text + (tlen - slen), suffix);
+}
+
+inline bool LunaIsWindowsSystemDllName(const char* module_name) {
+  if (module_name == nullptr || *module_name == '\0') return false;
+  static constexpr const char* kExactSystemDlls[] = {
+      "gdi32.dll",      "gdi32full.dll", "user32.dll",   "kernel32.dll",
+      "kernelbase.dll", "gdiplus.dll",   "usp10.dll",    "dwrite.dll",
+      "oleaut32.dll",   "shlwapi.dll",   "comctl32.dll", "imm32.dll",
+      "ntdll.dll",      "win32u.dll",    "msvcrt.dll",   "ucrtbase.dll",
+      "advapi32.dll",   "shell32.dll",   "ole32.dll",    "comdlg32.dll",
+      "msimg32.dll",    "d2d1.dll",
+  };
+  for (const char* dll : kExactSystemDlls) {
+    if (LunaAsciiEqualsIgnoreCase(module_name, dll)) return true;
+  }
+  if (!LunaAsciiEndsWithIgnoreCase(module_name, ".dll")) return false;
+  static constexpr const char* kVersionedSystemDllPrefixes[] = {
+      "d3dx9", "d3dx10", "d3dx11", "msvcr", "vcruntime", "msvcp", "api-ms-win-",
+  };
+  for (const char* prefix : kVersionedSystemDllPrefixes) {
+    if (LunaAsciiStartsWithIgnoreCase(module_name, prefix)) return true;
+  }
+  return false;
+}
+
+// Parse LunaHook/Textractor hook code (`H...@<offset>:<module>[:<export>]`) and
+// return true when `<module>` is a shared Windows OS/runtime DLL.
+inline bool LunaHookCodeTargetsSystemDll(const wchar_t* hook_code) {
+  if (hook_code == nullptr || *hook_code == L'\0') return false;
+  const wchar_t* at = std::wcschr(hook_code, L'@');
+  if (at == nullptr) return false;
+  const wchar_t* mod_begin = std::wcschr(at + 1, L':');
+  if (mod_begin == nullptr) return false;
+  ++mod_begin;
+  const wchar_t* mod_end = mod_begin;
+  while (*mod_end != L'\0' && *mod_end != L':') ++mod_end;
+  // Strip any directory prefix if a hook code carries a module path.
+  for (const wchar_t* p = mod_begin; p < mod_end; ++p) {
+    if (*p == L'\\' || *p == L'/') mod_begin = p + 1;
+  }
+  const size_t len = static_cast<size_t>(mod_end - mod_begin);
+  char ascii[64];
+  if (len == 0 || len >= sizeof(ascii)) return false;
+  for (size_t i = 0; i < len; ++i) {
+    const wchar_t c = mod_begin[i];
+    if (c < 0x20 || c > 0x7e) return false;
+    ascii[i] = static_cast<char>(c);
+  }
+  ascii[len] = '\0';
+  return LunaIsWindowsSystemDllName(ascii);
+}
+
+inline bool LunaHookNameRequiresExactThreadContext(const char* hook_name) {
+  if (hook_name == nullptr || *hook_name == '\0') return false;
+  static constexpr const char* kExactContextHookNames[] = {
+      // Engine hook multiplexing story and toolbar onto one address via ctx.
+      "typemoon",
+      // GDI (gdi32.dll / gdi32full.dll)
+      "GetGlyphOutlineA",        "GetGlyphOutlineW",
+      "TextOutA",                "TextOutW",
+      "ExtTextOutA",             "ExtTextOutW",
+      "PolyTextOutA",            "PolyTextOutW",
+      "GetTextExtentPoint32A",   "GetTextExtentPoint32W",
+      "GetTextExtentPointA",     "GetTextExtentPointW",
+      "GetTextExtentExPointA",   "GetTextExtentExPointW",
+      "GetCharacterPlacementA",  "GetCharacterPlacementW",
+      "GetGlyphIndicesA",        "GetGlyphIndicesW",
+      "GetCharABCWidthsA",       "GetCharABCWidthsW",
+      "GetCharABCWidthsFloatA",  "GetCharABCWidthsFloatW",
+      "GetCharWidth32A",         "GetCharWidth32W",
+      "GetCharWidthA",           "GetCharWidthW",
+      "GetCharWidthFloatA",      "GetCharWidthFloatW",
+      "GetOutlineTextMetricsA",  "GetOutlineTextMetricsW",
+      // User32 (user32.dll)
+      "DrawTextA",               "DrawTextW",
+      "DrawTextExA",             "DrawTextExW",
+      "TabbedTextOutA",          "TabbedTextOutW",
+      "GetTabbedTextExtentA",    "GetTabbedTextExtentW",
+      "CharNextA",               "CharNextW",
+      "CharNextExA",             "CharNextExW",
+      "CharPrevA",               "CharPrevW",
+      "CharPrevExA",             "CharPrevExW",
+      "SetWindowTextA",          "SetWindowTextW",
+      "SendMessageA",            "SendMessageW",
+      "MessageBoxA",             "MessageBoxW",
+      // GDI+ (gdiplus.dll)
+      "GdipDrawString",          "GdipMeasureString",
+      "GdipAddPathString",       "GdipDrawDriverString",
+      "GdipMeasureDriverString",
+      // DirectX D3DXFont
+      "D3DXFont",
+      "ID3DXFont::DrawTextA",    "ID3DXFont::DrawTextW",
+      "ID3DXFont::PreloadTextA", "ID3DXFont::PreloadTextW",
+      // Kernel32 / CRT / OLE / Uniscribe generic string hooks
+      "MultiByteToWideChar",     "WideCharToMultiByte",
+      "lstrcpyA",                "lstrcpyW",
+      "lstrcpynA",               "lstrcpynW",
+      "lstrcatA",                "lstrcatW",
+      "lstrlenA",                "lstrlenW",
+      "strcpy",                  "strncpy",
+      "wcscpy",                  "wcsncpy",
+      "strcpy_s",                "wcscpy_s",
+      "strcat",                  "strncat",
+      "wcscat",                  "wcsncat",
+      "strlen",                  "wcslen",
+      "strnlen",                 "wcsnlen",
+      "strcmp",                  "strncmp",
+      "wcscmp",                  "wcsncmp",
+      "_mbscmp",                 "_mbslen",
+      "_mbscpy",                 "_mbsncpy",
+      "memcpy",                  "memmove",
+      "wmemcpy",                 "wmemmove",
+      "sprintf",                 "swprintf",
+      "snprintf",                "_snprintf",
+      "_snwprintf",              "wsprintfA",
+      "wsprintfW",               "vsnprintf",
+      "_vsnprintf",              "_vsnwprintf",
+      "SysAllocString",          "SysAllocStringLen",
+      "SysAllocStringByteLen",
+      "ScriptStringAnalyse",     "ScriptItemize",
+      "ScriptShape",
+  };
+  for (const char* name : kExactContextHookNames) {
+    if (std::strcmp(hook_name, name) == 0) return true;
+  }
+  return false;
+}
+
+inline bool LunaTextRequiresExactThreadContext(
+    const char* hook_name, const wchar_t* hook_code = nullptr) {
+  return LunaHookNameRequiresExactThreadContext(hook_name) ||
+         LunaHookCodeTargetsSystemDll(hook_code);
 }
 
 // CatSystem2: LunaHook's EmbedCS2 hook sits on a script string command that

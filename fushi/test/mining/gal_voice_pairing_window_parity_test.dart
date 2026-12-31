@@ -249,5 +249,36 @@ void main() {
         reason: '伪影行先挡掉，其余每一行都要登记 face',
       );
     });
+
+    test('共享 Win32/GDI API Hook 必须置 exact-context 标志并传入 hookcode（BUG-6988）', () {
+      final int exactStart = selectorSource.indexOf(
+        'LunaTextRequiresExactThreadContext(',
+      );
+      expect(
+        exactStart,
+        greaterThanOrEqualTo(0),
+        reason: '找不到 LunaTextRequiresExactThreadContext——exact-context 守卫失去依据',
+      );
+      expect(
+        maskComments(selectorSource),
+        contains('"GetGlyphOutlineA"'),
+        reason: 'GDI 共享 API Hook（如 GetGlyphOutlineA）必须走精确 ctx 匹配',
+      );
+      expect(
+        maskComments(selectorSource),
+        contains('LunaHookCodeTargetsSystemDll(hook_code)'),
+        reason: '指向 Windows 系统 DLL 的 hook code 必须走精确 ctx 匹配',
+      );
+      final String maskedInjector = maskComments(injectorSource);
+      expect(
+        RegExp(
+          r'LunaTextRequiresExactThreadContext\(\s*hookname\s*,\s*hookcode\s*\)',
+        ).allMatches(maskedInjector).length,
+        greaterThanOrEqualTo(2),
+        reason:
+            'WriteLunaTextLine 与 LunaThreadCreate 都必须把 hookcode 传给 '
+            'LunaTextRequiresExactThreadContext',
+      );
+    });
   });
 }

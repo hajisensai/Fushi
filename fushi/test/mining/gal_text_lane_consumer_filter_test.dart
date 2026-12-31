@@ -180,6 +180,140 @@ void main() {
     expect(texts, isNot(contains('劇情の台詞')));
   });
 
+  // BUG-6988：Windows 共享 GDI/Win32 API Hook（如 GetGlyphOutlineA）所有调用点
+  // 共用同一个 addr / faceId，只靠 ThreadParam.ctx 区分（例：描边/测量遍 vs 正文遍）。
+  // 合并同 face 兄弟线程会让实时台词每句重复出现两遍（34 = 2 × 17）。
+  const List<GalHookedLine> kGdiDualPassLines = <GalHookedLine>[
+    GalHookedLine(
+      seq: 311,
+      timestampMs: 900,
+      text: '',
+      threadId: 0x6d4a,
+      faceId: kFace,
+      threadAddress: 0x7630b320,
+      sourceKind: 2,
+      eventKind: GalTextEventKind.threadDiscovered,
+      hookName: 'GetGlyphOutlineA',
+      hookCode: 'HQN@0:gdi32.dll:GetGlyphOutlineA',
+    ),
+    GalHookedLine(
+      seq: 312,
+      timestampMs: 1000,
+      text: 'どうにもやる気が起こらない。',
+      threadId: 0x6d4a,
+      faceId: kFace,
+      threadAddress: 0x7630b320,
+      sourceKind: 2,
+      hookName: 'GetGlyphOutlineA',
+      hookCode: 'HQN@0:gdi32.dll:GetGlyphOutlineA',
+    ),
+    GalHookedLine(
+      seq: 313,
+      timestampMs: 1005,
+      text: 'どうにもやる気が起こらない。',
+      threadId: 0x8e21, // 同 GetGlyphOutlineA 地址、另一 ctx 调用点
+      faceId: kFace,
+      threadAddress: 0x7630b320,
+      sourceKind: 2,
+      hookName: 'GetGlyphOutlineA',
+      hookCode: 'HQN@0:gdi32.dll:GetGlyphOutlineA',
+    ),
+    GalHookedLine(
+      seq: 314,
+      timestampMs: 3000,
+      text: '二つの姿の間に違和感が生じて、どうにも落ち着かなかった。',
+      threadId: 0x6d4a,
+      faceId: kFace,
+      threadAddress: 0x7630b320,
+      sourceKind: 2,
+      hookName: 'GetGlyphOutlineA',
+      hookCode: 'HQN@0:gdi32.dll:GetGlyphOutlineA',
+    ),
+    GalHookedLine(
+      seq: 315,
+      timestampMs: 3005,
+      text: '二つの姿の間に違和感が生じて、どうにも落ち着かなかった。',
+      threadId: 0x8e21,
+      faceId: kFace,
+      threadAddress: 0x7630b320,
+      sourceKind: 2,
+      hookName: 'GetGlyphOutlineA',
+      hookCode: 'HQN@0:gdi32.dll:GetGlyphOutlineA',
+    ),
+  ];
+
+  test(
+    'GetGlyphOutlineA 等共享 Win32 API Hook 按精确线程消费，不合并同 face 兄弟 ctx（BUG-6988）',
+    () async {
+      final TexthookerService service = TexthookerService.test();
+      final ChangeNotifier endpoints = ChangeNotifier();
+      final _LaneEngine engine = _LaneEngine(lines: kGdiDualPassLines);
+      final GalHookSessionController controller = build(
+        service: service,
+        endpoints: endpoints,
+        engine: engine,
+      );
+      await controller.startAttachedCapture(
+        const ExternalWindowInfo(hwnd: 26, pid: 560, title: 'gdi game'),
+      );
+      for (int i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await controller.selectTextThread(0x6d4a, threadKey: 'luna:6d4a');
+      for (int i = 0; i < 60; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(
+        controller.workbenchLines
+            .map((TexthookerLineEntry e) => e.text)
+            .toList(),
+        <String>['どうにもやる気が起こらない。', '二つの姿の間に違和感が生じて、どうにも落ち着かなかった。'],
+        reason: '同 face 的另一个 GetGlyphOutlineA 调用点不得被合并，每句只能出现一次',
+      );
+      expect(
+        controller.selectedSessionLines
+            .map((TexthookerLineEntry e) => e.text)
+            .toList(),
+        <String>['どうにもやる気が起こらない。', '二つの姿の間に違和感が生じて、どうにも落ち着かなかった。'],
+      );
+      await controller.close();
+      endpoints.dispose();
+    },
+  );
+
+  test(
+    '自定义 hook 名但 hookCode 指向 Windows 系统 DLL（gdi32full.dll）也按精确线程消费',
+    () async {
+      const List<GalHookedLine> customSysDllLines = <GalHookedLine>[
+        GalHookedLine(
+          seq: 1,
+          timestampMs: 1000,
+          text: '本文の一行',
+          threadId: 101,
+          faceId: kFace,
+          sourceKind: 2,
+          hookName: 'UserHook0',
+          hookCode: 'HS4@0:GDI32FULL.DLL:TextOutA',
+        ),
+        GalHookedLine(
+          seq: 2,
+          timestampMs: 1005,
+          text: '本文の一行',
+          threadId: 102,
+          faceId: kFace,
+          sourceKind: 2,
+          hookName: 'UserHook0',
+          hookCode: 'HS4@0:GDI32FULL.DLL:TextOutA',
+        ),
+      ];
+      final List<String> texts = await run(
+        lines: customSysDllLines,
+        selectThreadId: 101,
+      );
+      expect(texts, <String>['本文の一行']);
+    },
+  );
+
   test('换线程后把它此前留在自己那条道里的历史行补回来（v13 分道的直接收益）', () async {
     final TexthookerService service = TexthookerService.test();
     final ChangeNotifier endpoints = ChangeNotifier();
