@@ -340,6 +340,11 @@ Future<void> main() async {
   });
 
   test('entries of the C library that go another way', () async {
+    String openat2(int resolve) =>
+        'unsigned long long how[3] = {0, 0, $resolve}; '
+        'int (*o)(int, const char *, const void *, size_t) = '
+        'dlsym(RTLD_DEFAULT, "openat2"); '
+        'int fd = o(AT_FDCWD, "../docs/note.md", how, sizeof how);';
     final Map<String, void Function(SuiteReads)>
     of = <String, void Function(SuiteReads)>{
       'chdir("../docs"); fclose(fopen("note.md", "r"));': (SuiteReads r) {
@@ -362,10 +367,14 @@ Future<void> main() async {
       'int fd = syscall(SYS_openat, AT_FDCWD, "../docs/note.md", 0); '
           'if (fd < 0) return 1;': (SuiteReads r) =>
           expect(r.of(SuiteLook.read), contains('docs/note.md')),
+      // Asked for by name: a C library before 2.43 has none of its own.
+      '${openat2(0)} if (fd < 0) return 1;': (SuiteReads r) =>
+          expect(r.of(SuiteLook.read), contains('docs/note.md')),
       for (final String lost in <String>[
         'wordexp_t w; wordexp("../docs/*", &w, 0);',
         'dlmopen(LM_ID_NEWLM, "libm.so.6", RTLD_NOW);',
         'syscall(SYS_chdir, "../docs");',
+        openat2(0x10), // RESOLVE_IN_ROOT
         'posix_spawn_file_actions_t a; posix_spawn_file_actions_init(&a); '
             'posix_spawn_file_actions_addopen(&a, 0, "../docs/note.md", 0, 0);',
         'posix_spawn_file_actions_t a; posix_spawn_file_actions_init(&a); '

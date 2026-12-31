@@ -595,6 +595,24 @@ int __openat64_2(int d, const char *p, int flags) {
   return openat64(d, p, flags);
 }
 
+#ifdef SYS_openat2
+// glibc has it since 2.43. By its symbol alone: whether a header declares it,
+// and its `struct open_how` (flags, mode, resolve), depends on that version.
+int by_how(int d, const char *p, const void *how, size_t size)
+    __asm__("openat2");
+int by_how(int d, const char *p, const void *how, size_t size) {
+  unsigned long long h[3] = {0, 0, 0};
+  if (g_on && how) memcpy(h, how, size < sizeof h ? size : sizeof h);
+  int flags = (int)h[0];
+  int before = g_on && (flags & O_CREAT) ? there(d, p) : 1;
+  int fd = RAW(SYS_openat2, d, p, how, size);
+  // The name was not walked as [opened] walks it.
+  if (g_on && h[2]) unsure("a file opened by rules of its own", p);
+  else opened(d, p, flags, before, fd);
+  return fd;
+}
+#endif
+
 int __open(const char *p, int flags, ...) {
   MODE_ARG(mode, flags)
   return open(p, flags, mode);
