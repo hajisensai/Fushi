@@ -23,6 +23,7 @@ import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_conflict_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
@@ -140,6 +141,11 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ProfileComboOps.workShow': ProfileComboOps.workShow,
   'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
   'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
+  'SrsConflictOps.heldDelete': SrsConflictOps.heldDelete,
+  'SrsConflictOps.heldKeep': SrsConflictOps.heldKeep,
+  'SrsConflictOps.fieldResolve': SrsConflictOps.fieldResolve,
+  'SrsDuplicateOps.merge': SrsDuplicateOps.merge,
+  'SrsDuplicateOps.dismiss': SrsDuplicateOps.dismiss,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
   'SrsLookupOps.exposures': SrsLookupOps.exposures,
   'SrsRebuildOps.status': SrsRebuildOps.status,

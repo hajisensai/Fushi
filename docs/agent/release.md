@@ -41,6 +41,15 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。
 - 守卫：`fushi/test/build/release_gate_guard_test.dart`、`tool/release_gate_test.py`、`tool/server_release_plan_test.py`。
 
+## 发包前的翻译
+
+新文案除中文外先填英文，合并时不拦。发 beta / 正式版之前看一次还剩多少，剩得多就批量翻一轮：
+
+1. 看条数：`release.yml` 的 `tests (checks)` 运行摘要里有每种语言的表；本地跑 `dart fushi/tool/i18n_untranslated.dart`。
+2. 导出：`dart fushi/tool/i18n_untranslated.dart --export <目录>`，每种语言一份 `<语言>.json`（键 → 英文）。
+3. 原地把值换成译文。占位符（`$name`、`${n}`）一个不能少；本来就该写成英文的（产品名、外来词）留着不动；这轮不翻的删掉那一行。
+4. 导回：`--import <目录>`。留着英文的记进 `fushi/tool/i18n_same_as_english.json`，英文原文没变就不再算未翻译。
+
 ## 发布通道
 
 默认 push 只发 debug 通道；beta/test 和 formal 都必须手动触发。任何 push 触发的 GitHub Release 都必须是 prerelease 且 `make_latest: false`，不得创建或更新 Latest/正式 release。

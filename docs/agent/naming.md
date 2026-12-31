@@ -15,6 +15,7 @@
 | 续播三层 | 选条目 `continue*` / 定起点 `resolve*ResumePoint` / 落地执行 `restoreTo*` | 三层动词混用 |
 | torrent 恢复数据 | `fastResume*`（对齐 qBittorrent） | 裸 resume |
 | 互联对端 | 已配对对端 `peer` / 提供库角色 `host` / 对端数据 DTO `Remote*` / 未配对发现 `device`；子系统名 `Interconnect*` | 混用；`FushiClient*` 作类名前缀 |
+| 互联对端的**中文文案**（界面、CLI / 服务端的提示与帮助） | 提供库、本机连过去的那台一律叫「主机」（繁体「主機」）；连到本机的那台叫「设备」；云盘与主机合称「远端」。命令名、占位符、`host:port`、代码标识与注释照旧 | 文案里的「对端」、裸 `host`（守卫 `fushi/test/i18n/interconnect_host_wording_guard_test.dart`） |
 | 备份操作 | 顶层 `createBackup`/`restoreBackup`；内部子步骤 `reapply*`；export/import 只留给单资产 | 内部子步骤叫 restore* |
 | 时刻列 | `<名>At`（int 毫秒，无 Ms 后缀） | `Ms` 后缀用于时刻（仅时长/偏移可用） |
 | 墓碑删除时刻 | `deletedAt` | removedAt |

@@ -11,6 +11,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.system.ErrnoException;
+import android.system.OsConstants;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -69,6 +71,7 @@ import io.flutter.plugin.common.MethodChannel;
  *   <li>{@code RENAMED}：提供者把新建的文件 / 目录改了名（多半是同名已存在、被加了 " (1)"）。</li>
  *   <li>{@code LOADING}：云端提供者还在加载目录内容，稍后再试（不拿半截列表去做决定）。</li>
  *   <li>{@code INVALID_ARG}：参数缺失或名字非法（空、"."、".."、含 '/' 或 '\'）。</li>
+ *   <li>{@code NO_SPACE}：文件夹所在的卷写满了（{@code ENOSPC}）。</li>
  *   <li>{@code IO_FAILED}：其它 I/O 失败（含删旧元数据失败）。</li>
  *   <li>{@code INTERNAL}：其它意外（含 Error）。</li>
  * </ul>
@@ -86,6 +89,7 @@ final class BackupFolderChannel implements FushiEngineChannels.BackupFolderMetho
     static final String RENAMED = "RENAMED";
     static final String LOADING = "LOADING";
     static final String INVALID_ARG = "INVALID_ARG";
+    static final String NO_SPACE = "NO_SPACE";
     static final String IO_FAILED = "IO_FAILED";
     static final String INTERNAL = "INTERNAL";
 
@@ -686,14 +690,14 @@ final class BackupFolderChannel implements FushiEngineChannels.BackupFolderMetho
                 try {
                     value = task.run();
                 } catch (ChannelException e) {
-                    code = e.code;
+                    code = IO_FAILED.equals(e.code) && isNoSpace(e) ? NO_SPACE : e.code;
                     message = e.getMessage();
                 } catch (SecurityException e) {
                     // 途中授权被收回。
                     code = UNAVAILABLE;
                     message = e.toString();
                 } catch (IOException e) {
-                    code = IO_FAILED;
+                    code = isNoSpace(e) ? NO_SPACE : IO_FAILED;
                     message = e.toString();
                 } catch (Throwable t) {
                     code = INTERNAL;
@@ -705,6 +709,16 @@ final class BackupFolderChannel implements FushiEngineChannels.BackupFolderMetho
         } catch (RejectedExecutionException e) {
             reply(result, replied, null, INTERNAL, "I/O executor rejected the task: " + e);
         }
+    }
+
+    /** {@code error} 或它的起因是不是「卷写满了」。 */
+    private static boolean isNoSpace(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof ErrnoException && ((ErrnoException) t).errno == OsConstants.ENOSPC) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void postReply(MethodChannel.Result result, AtomicBoolean replied, Object value,

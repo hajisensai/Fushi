@@ -50,7 +50,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'link',
-        summary: '生成一次性链接（对端运行 fushi_cli peer pair <链接> --yes）',
+        summary: '生成一次性链接（另一台设备运行 fushi_cli peer pair <链接> --yes）',
         summaryEn:
             'Issue a one-time link (peer runs fushi_cli peer pair <link> --yes)',
         op: AdminEndpoints.pairingLink,

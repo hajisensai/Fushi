@@ -459,7 +459,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="card">
 <div class="form-grid">
 <label class="field is-wide">公网地址（每行一个，http:// 或 https://；反代 / DDNS / 端口映射后的地址，已配对设备会自动学到）<textarea id="rr-public" rows="3" placeholder="https://nas.example.com:38765"></textarea></label>
-<div class="field is-wide"><label class="switch-row"><span class="switch"><input type="checkbox" id="rr-p2p"><span></span></span><span>允许 P2P 隧道连接</span></label><span class="field-hint">没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，对端 / 中继能看到本机 IP。</span></div>
+<div class="field is-wide"><label class="switch-row"><span class="switch"><input type="checkbox" id="rr-p2p"><span></span></span><span>允许 P2P 隧道连接</span></label><span class="field-hint">没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，连上的设备 / 中继能看到本机 IP。</span></div>
 <label class="field is-wide">自建中继（每行一个，空 = iroh 公共中继）<textarea id="rr-relays" rows="2" placeholder="https://relay.example.com"></textarea></label></div>
 <p class="kit-supporting" id="rr-state"></p>
 <div class="action-row"><button class="primary-button" id="btn-rr-save">保存</button><span class="field-hint">这三项保存即生效，无需重启。</span></div>
@@ -1013,7 +1013,7 @@ function renderContents(){
   $('#lc-type').innerHTML = LC_TYPES.map(([k,l])=>`<label><input type="radio" name="lc-type" value="${k}"${k===type?' checked':''}><span>${esc(l)} · ${count(k)}</span></label>`).join('');
   const shown = lcItems.filter(x=>lcMatches(x, type, source, q));
   const box = $('#lib-contents');
-  box.innerHTML = shown.map(lcRow).join('') || empty(lcItems.length ? T('没有符合筛选的条目') : T('服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描'), 'libraries');
+  box.innerHTML = shown.map(lcRow).join('') || empty(lcItems.length ? T('没有符合筛选的条目') : T('服务端还没有内容：在设备上打开「互联 → 上传到主机」，或添加扫描根后扫描'), 'libraries');
   $('#lc-locked').hidden = !lcLockedHidden;
   $('#lc-locked').textContent = lcLockedHidden ? T('已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。', lcLockedHidden) : '';
   bindMoreMenus(box);
@@ -1159,7 +1159,7 @@ function renderRiState(r){
   $('#ri-none').style.display = (bt.length||tz.length) ? 'none' : '';
   const activeBt = bt.filter(x=>x.active===true).length;
   const activeTz = (r.providers||[]).filter(p=>p.startsWith('torznab:')).length;
-  $('#ri-state').textContent = r.applied ? T('当前生效：{0} 个 BT 站、{1} 个 Torznab 索引器', activeBt, activeTz) : T('互联 host 未运行：保存后下次启动 serve 生效。');
+  $('#ri-state').textContent = r.applied ? T('当前生效：{0} 个 BT 站、{1} 个 Torznab 索引器', activeBt, activeTz) : T('互联主机未运行：保存后下次启动 serve 生效。');
 }
 function renderBtSites(r){
   $('#ri-bt').innerHTML = (r.btSites||[]).map(btRow).join('');
@@ -1864,7 +1864,7 @@ $('#btn-subs-save').onclick = guard(async()=>{
 
 // ── 远程访问（公网地址 / P2P / 自建中继：保存即生效）──
 const lines = (s)=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-const P2P_REASON = {disabled:T('未开启'), host_stopped:T('互联 host 未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
+const P2P_REASON = {disabled:T('未开启'), host_stopped:T('互联主机未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
 function p2pSummary(st){ if(!st) return '—'; return st.active ? T('已启用') : (P2P_REASON[st.reason]||st.reason||'—'); }
 function renderP2pState(st){
   if(!st) return;
