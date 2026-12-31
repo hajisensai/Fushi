@@ -194,6 +194,15 @@ class SchedCloudConfig implements CloudPool {
   /// trusted like whoever may push here: it is the owner's alone.
   final String? sessionBox;
 
+  /// Whether what comes through [mailbox] is from no one but its machines: it
+  /// is not where sessions put their work. Whoever can write there can write a
+  /// batch's logs too, green ones for tests that never ran. For a hosted shard
+  /// of a pull request that is the trust above; for a signature of a release
+  /// (test_flow/release_assist.dart) it is not enough. Compared by owner and
+  /// name, however either is spelt: a session's git may go through a proxy.
+  bool sessionsStayOutOf(String mailbox) =>
+      sessionBox == null || _mailboxName(sessionBox!) != _mailboxName(mailbox);
+
   /// Ordered routine triggers sharing one mailbox and a total machine cap.
   final List<SchedClaudeAccount> accounts;
 
@@ -297,6 +306,50 @@ Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
   }
 }
 
+/// Those of [schedCloudAssistNodeNames] whose logs a release may rest on: of
+/// each pool whose mailbox no session writes to
+/// ([SchedCloudConfig.sessionsStayOutOf]). None at all when cloud.local.json
+/// cannot be read: whose mailbox is whose is not known then. `refused` says
+/// which are left out and why, for the log and `--status`; null when none is.
+({Set<String> nodes, String? refused}) schedCloudSigned(String? workersConfig) {
+  const String refused = 'cloud results are not signed for releases';
+  if (workersConfig == null) return (nodes: const <String>{}, refused: null);
+  final SchedCloudConfig? claude;
+  try {
+    claude = SchedCloudConfig.beside(workersConfig);
+  } on FormatException {
+    return (
+      nodes: const <String>{},
+      refused: '$refused: cloud.local.json cannot be read',
+    );
+  } on FileSystemException {
+    return (
+      nodes: const <String>{},
+      refused: '$refused: cloud.local.json cannot be read',
+    );
+  }
+  final Set<String> nodes = <String>{};
+  final List<String> shared = <String>[];
+  for (final CloudPool pool in schedCloudPools(workersConfig)) {
+    if (!pool.countForCi) continue;
+    final Iterable<String> names = <String>[
+      for (int k = 1; k <= pool.machines; k++) pool.provider.nodeName(k),
+    ];
+    if (claude?.sessionsStayOutOf(pool.box) ?? true) {
+      nodes.addAll(names);
+    } else {
+      shared.addAll(names);
+    }
+  }
+  return (
+    nodes: nodes,
+    refused: shared.isEmpty
+        ? null
+        : '$refused: the mailbox of ${shared.join(', ')} is also '
+              'the sessionBox of cloud.local.json (docs/agent/ci.md)',
+  );
+}
+
 /// Those of [schedCloudAssistNodeNames] that there is any capacity on while
 /// the providers of [out] are out and those of [short] have too few machines
 /// (sched_cloud_standing.dart SchedCloudStandings): a reserve counts only
@@ -357,6 +410,13 @@ String _repository(String box) => box
     .toLowerCase()
     .replaceFirst(RegExp(r'^.*github\.com[:/]'), '')
     .replaceFirst(RegExp(r'(\.git)?/*$'), '');
+
+String _mailboxName(String box) {
+  final List<String> parts = _repository(
+    box,
+  ).split(RegExp(r'[/\\:]+')).where((String s) => s.isNotEmpty).toList();
+  return parts.skip(parts.length < 2 ? 0 : parts.length - 2).join('/');
+}
 
 class SchedCodexConfig implements CloudPool {
   const SchedCodexConfig._(

@@ -755,7 +755,11 @@ const int kSchedProtocol = 1;
 /// push onto one branch of the mailbox, a machine is another's while it has the
 /// lock there, and a snapshot is sent ahead only to a machine held here
 /// (BUG-7024). Message fields unchanged.
-const int kSchedGeneration = 108;
+///
+/// 109: assistance also runs shards of the full run a develop commit waits
+/// with in release.yml, where this machine may sign them; dist_test
+/// --as-hosted. Message fields unchanged.
+const int kSchedGeneration = 109;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

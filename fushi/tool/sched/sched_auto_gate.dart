@@ -97,6 +97,11 @@
 // "countForCi": false: their time is what it uses, so it also need not wait
 // for this machine to be idle, only for them to have nothing else to do.
 //
+// With nothing of a pull request to start, assistance also runs shards of the
+// full run a develop commit waits with in release.yml, one such run at a time
+// (test_flow/release_assist.dart) -- only where the public key in develop is
+// that of this machine's own key, so nowhere until its owner has made one.
+//
 // Known gap: a head that moves between the poll and local_gate.dart's own
 // `gh pr view` is gated at its newer commit under the older commit's claim;
 // the next poll sees the mismatch, ends that run and starts one for the new
@@ -115,10 +120,12 @@ import '../test_flow/local_gate_lock.dart'
 import '../test_flow/local_gate_conclusion.dart'
     show gateCodeHash, readGateConclusion;
 import '../test_flow/merge_permission.dart';
+import '../test_flow/release_assist.dart';
 import '../test_flow/shared_jobs.dart' show isSharedCheck;
 import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_launch.dart' show kSchedScopeEnv, schedDartExecutable;
 import 'sched_model.dart' show SchedPriority, kLocalGatePriorityEnv;
+import 'sched_remote_cloud.dart' show schedCloudSigned;
 
 /// The workers config key ([AutoGateConfig.read]).
 const String kAutoGateConfigKey = 'autoGate';
@@ -170,11 +177,13 @@ class AutoGateConfig {
     this.pollEvery = kAutoGatePollEvery,
     this.maxRunning = kAutoGateMaxRunning,
     this.assistOnly = false,
+    this.workersConfig,
   }) : enabled = true,
        why = '';
 
   const AutoGateConfig.off(this.why)
-    : assistOnly = false,
+    : workersConfig = null,
+      assistOnly = false,
       enabled = false,
       checkout = '',
       repo = kLocalGateDefaultRepo,
@@ -288,6 +297,7 @@ class AutoGateConfig {
         : Duration(seconds: poll as int);
     return AutoGateConfig(
       checkout: checkout,
+      workersConfig: configPath,
       assistOnly: assist,
       repo: repo,
       base: base,
@@ -320,6 +330,9 @@ class AutoGateConfig {
 
   /// Why it is off (empty when on).
   final String why;
+
+  /// The workers config it was read from.
+  final String? workersConfig;
 
   /// The repository root, forward slashes, no trailing slash.
   final String checkout;
@@ -526,9 +539,27 @@ String? autoGateSkipReason(
 /// An automatic gate run: going ([AutoGatePlan.cancel]) or to be started
 /// ([AutoGatePlan.start]).
 class AutoGateClaim {
-  const AutoGateClaim(this.pr, this.priority);
+  const AutoGateClaim(this.pr, this.priority) : release = false;
+
+  /// Shards of the full run that develop's commit [sha] waits with
+  /// (test_flow/release_assist.dart), no pull request.
+  AutoGateClaim.release(String sha)
+    : pr = AutoGatePr(
+        number: 0,
+        sha: sha,
+        headRef: 'develop',
+        baseRef: '',
+        author: '',
+      ),
+      priority = SchedPriority.normal,
+      release = true;
+
   final AutoGatePr pr;
   final SchedPriority priority;
+  final bool release;
+
+  String get label =>
+      release ? 'release.yml of develop ${pr.sha.substring(0, 10)}' : pr.label;
 }
 
 /// What one poll decides.
@@ -835,6 +866,10 @@ typedef AutoGateLaunchFn =
       File log,
     );
 
+/// The develop commit whose full run waits for a machine and whose shards this
+/// machine may sign; null: none.
+typedef AutoGateReleaseFn = Future<String?> Function(AutoGateConfig c);
+
 /// The git common directory of the checkout, null when it has none.
 typedef AutoGateCommonDirFn = String? Function(String checkout);
 
@@ -857,12 +892,14 @@ class SchedAutoGate {
     Map<String, String>? environment,
     AutoGateListFn? list,
     AutoGateAllowlistFn? allowlist,
+    AutoGateReleaseFn? release,
     AutoGateLaunchFn? launch,
     void Function(int pid)? kill,
     AutoGateCommonDirFn? commonDir,
     int Function()? nowUs,
   }) : _list = list ?? autoGateListPrs,
        _allowlist = allowlist ?? autoGateReadAllowlist,
+       _release = release ?? autoGateReleaseWaiting,
        _launch =
            launch ??
            ((AutoGateConfig c, AutoGateClaim claim, File log) => autoGateLaunch(
@@ -886,6 +923,7 @@ class SchedAutoGate {
   final void Function(String line) log;
   final AutoGateListFn _list;
   final AutoGateAllowlistFn _allowlist;
+  final AutoGateReleaseFn _release;
   final AutoGateLaunchFn _launch;
   final void Function(int pid) _kill;
   final AutoGateCommonDirFn _commonDir;
@@ -913,6 +951,11 @@ class SchedAutoGate {
   String _lastSummary = '';
   List<AutoGatePr> _waiting = const <AutoGatePr>[];
 
+  /// Why the cloud machines' results sign no release shard
+  /// (sched_remote_cloud.dart schedCloudSigned): without it said, nothing
+  /// being signed looks like there being nothing to sign.
+  String? _refused;
+
   AutoGateConfig get config => _config;
 
   /// On: the daemon that owns this must not exit for being idle. Retired:
@@ -920,10 +963,10 @@ class SchedAutoGate {
   bool get keepsAlive =>
       !_closed && (_retired ? _running.isNotEmpty : _config.enabled);
 
-  /// The automatic runs going now.
+  /// The automatic runs of pull requests going now.
   List<AutoGateClaim> get running => <AutoGateClaim>[
     for (final _Run r in _running.values)
-      if (r.cancelled == null) r.claim,
+      if (r.cancelled == null && !r.claim.release) r.claim,
   ];
 
   /// Takes a (re)read config. Switched off or pointed elsewhere: the runs
@@ -971,6 +1014,18 @@ class SchedAutoGate {
                 'most ${next.maxRunning} run(s)'
           : 'auto-gate: off -- ${next.why}',
     );
+    _noteRefused(next);
+  }
+
+  /// Reads [_refused] again and logs it when it is another: cloud.local.json
+  /// may change under one workers config.
+  void _noteRefused(AutoGateConfig c) {
+    final String? now = c.enabled && c.assistOnly
+        ? schedCloudSigned(c.workersConfig).refused
+        : null;
+    if (now == _refused) return;
+    _refused = now;
+    if (now != null) log('auto-gate: $now');
   }
 
   /// Polls when one is due.
@@ -1018,6 +1073,7 @@ class SchedAutoGate {
     _lastPollUs = now;
     _nextPollUs = now + c.pollEvery.inMicroseconds;
     _gateCode = autoGateCodeOf(c.checkout);
+    _noteRefused(c);
     final AutoGatePlan plan = autoGatePlan(
       open: open,
       running: running,
@@ -1048,6 +1104,20 @@ class SchedAutoGate {
     for (final AutoGateClaim claim in plan.start) {
       await _start(c, claim);
       if (!identical(c, _config) || _closed) return;
+    }
+    // Pull requests first; one release run at a time, which ends by itself
+    // once GitHub has decided what it runs.
+    if (c.assistOnly &&
+        !_retired &&
+        plan.start.isEmpty &&
+        !_running.values.any((_Run r) => r.claim.release) &&
+        idleCapacity()) {
+      final String? sha = await _release(c);
+      if (!identical(c, _config) || _closed || _retired) return;
+      if (sha != null && _settled(sha) == null) {
+        await _start(c, AutoGateClaim.release(sha));
+        if (!identical(c, _config) || _closed) return;
+      }
     }
     _waiting = plan.waiting;
     _lastSummary =
@@ -1100,7 +1170,8 @@ class SchedAutoGate {
     ledger?.sweep(wall);
     _sweepOld(logDir, wall);
     final File logFile = File(
-      '${logDir.path}/pr-${pr.number}-${pr.sha.substring(0, 12)}.log',
+      '${logDir.path}/${claim.release ? 'release' : 'pr-${pr.number}'}-'
+      '${pr.sha.substring(0, 12)}.log',
     );
     ledger?.noteStart(pr.number, pr.sha);
     final AutoGateChild child;
@@ -1108,7 +1179,7 @@ class SchedAutoGate {
       logDir.createSync(recursive: true);
       child = await _launch(c, claim, logFile);
     } on Object catch (e) {
-      log('auto-gate: ${pr.label}: could not start local_gate: $e');
+      log('auto-gate: ${claim.label}: could not start local_gate: $e');
       return;
     }
     final _Run run = _Run(claim, child, logFile, _nowUs());
@@ -1124,7 +1195,7 @@ class SchedAutoGate {
       _cancel(pr.sha, 'configuration changed during launch');
     }
     log(
-      'auto-gate: started ${pr.label} (${claim.priority.name} priority, pid '
+      'auto-gate: started ${claim.label} (${claim.priority.name} priority, pid '
       '${child.pid}, log ${logFile.path})',
     );
     unawaited(
@@ -1133,10 +1204,10 @@ class SchedAutoGate {
         try {
           ledger?.noteEnd(pr.sha, code, cancelled: run.cancelled != null);
         } on FileSystemException catch (e) {
-          log('auto-gate: ${pr.label}: ledger: $e');
+          log('auto-gate: ${claim.label}: ledger: $e');
         }
         log(
-          'auto-gate: ${pr.label} ended, exit $code'
+          'auto-gate: ${claim.label} ended, exit $code'
           '${run.cancelled == null ? '' : ' (ended here: ${run.cancelled})'}',
         );
       }),
@@ -1147,7 +1218,7 @@ class SchedAutoGate {
     final _Run? run = _running[sha];
     if (run == null || run.cancelled != null) return;
     run.cancelled = why;
-    log('auto-gate: ending ${run.claim.pr.label}: $why');
+    log('auto-gate: ending ${run.claim.label}: $why');
     try {
       _kill(run.child.pid);
     } on Object catch (e) {
@@ -1206,8 +1277,9 @@ class SchedAutoGate {
     return <String>[
       'auto-gate: $state ${_config.assistOnly ? "(assist only) " : ""}-- ${_config.repo} into ${_config.base}, every '
           '${_config.pollEvery.inSeconds} s; $poll',
+      if (_refused != null) '  auto-gate: $_refused',
       for (final _Run r in _running.values)
-        '  auto-gate running: ${r.claim.pr.label} '
+        '  auto-gate running: ${r.claim.label} '
             '(${r.claim.priority.name} priority, ${ago(r.startedUs)}'
             '${r.cancelled == null ? '' : ', stopping: ${r.cancelled}'}'
             ', log ${r.log.path})',
@@ -1261,6 +1333,19 @@ Future<List<String>?> autoGateReadAllowlist(AutoGateConfig c) async {
   );
   return r.exitCode == 0 ? parseMergeAllowlist('${r.stdout}') : null;
 }
+
+/// [AutoGateReleaseFn]: asks GitHub only when there are machines a release may
+/// rest on and a signature of this one counts. The run itself fetches develop
+/// and asks all of it again.
+Future<String?> autoGateReleaseWaiting(AutoGateConfig c) async =>
+    releaseNodes(c.workersConfig).isNotEmpty &&
+        await releaseSigningOn(
+          c.checkout,
+          'origin/${c.base}',
+          signer: '${c.checkout}/$kReleaseSigner',
+        )
+    ? (await waitingReleaseRun(c.repo, c.base))?.sha
+    : null;
 
 /// [AutoGateCommonDirFn] over git.
 String? autoGateCommonDir(String checkout) {
@@ -1318,8 +1403,12 @@ List<String> autoGateCommand(AutoGateConfig c, AutoGateClaim claim) {
   }
   return <String>[
     'tool/local_gate.dart',
-    '--pr=${claim.pr.number}',
-    if (c.assistOnly) '--assist-hosted',
+    if (claim.release)
+      '--assist-release'
+    else ...<String>[
+      '--pr=${claim.pr.number}',
+      if (c.assistOnly) '--assist-hosted',
+    ],
     '--repo=${c.repo}',
   ];
 }

@@ -43,6 +43,16 @@ void main() {
     ]);
   });
 
+  test('--as-hosted is a choice of its own, never one of the batches', () {
+    final DistTestOptions o = parse(<String>[
+      '--as-hosted',
+      'test/a_test.dart',
+    ]);
+    expect(o.asHosted, isTrue);
+    expect(o.flutterArgs, isEmpty);
+    expect(parse(<String>['test/a_test.dart']).asHosted, isFalse);
+  });
+
   test('unknown flags are refused, not passed to every batch', () {
     for (final List<String> args in <List<String>>[
       <String>['--no-such-flag', 'test/a'],

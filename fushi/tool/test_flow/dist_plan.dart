@@ -2359,6 +2359,15 @@ SuiteRequirement applyDistPin(
         memHeavy: scanned.memHeavy,
       );
 
+/// [own] as a shard on GitHub runs the suite: once, on Linux, whatever other
+/// platform its tests ask for, and without what only a machine's owner can
+/// vouch for. The tests that need either skip there, and here too.
+SuiteRequirement distAsHosted(SuiteRequirement own) => SuiteRequirement(
+  platforms: const <DistPlatform>{DistPlatform.linux},
+  capabilities: own.capabilities.difference(kDistConfiguredCapabilities),
+  memHeavy: own.memHeavy,
+);
+
 /// Cost model of one suite inside a `flutter test` process, in "weight"
 /// milliseconds: its CI-measured run time plus what every suite costs besides
 /// (compile, loading, starting the tester), which the CI table leaves out. Only
