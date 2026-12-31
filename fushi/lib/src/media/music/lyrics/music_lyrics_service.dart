@@ -506,6 +506,30 @@ class MusicLyricsService {
     );
   });
 
+  /// 借用的上锁插件的曲目：只问插件自己，现取现显示，不入库、不问在线来源。
+  Future<MusicLyricsResolution?> _guestPluginLyrics(
+    MusicLyricsTrackRef track,
+  ) async {
+    final ({String pluginId, String trackId})? plugin =
+        parseMusicPluginTrackPath(track.path);
+    final MusicPluginLyricsFetcher? fetch = _pluginLyrics;
+    if (plugin == null || fetch == null) return null;
+    final MusicPluginLyrics? got;
+    try {
+      got = await fetch(plugin.pluginId, plugin.trackId);
+    } on MusicPluginException {
+      return null;
+    }
+    if (got == null) return null;
+    final ({Uint8List raw, String format, LyricTimeline timeline}) built =
+        await buildMusicPluginLyrics(got, track.durationMs, _parse);
+    final String source = MusicLyricsSource.plugin(plugin.pluginId);
+    return MusicLyricsResolution(
+      timeline: built.timeline.copyWith(source: source),
+      source: source,
+    );
+  }
+
   /// 按优先级解析一首歌的歌词；没有任何来源返回 null。网络错误不吞：在线查询失败时
   /// 已有的本地结果照常返回，没有本地结果时把异常抛给调用方（界面显示「在线查询失败」）。
   Future<MusicLyricsResolution?> resolve(MusicLyricsTrackRef track) async {
@@ -558,7 +582,9 @@ class MusicLyricsService {
       }
     }
 
-    if (!MusicTrackPrivacy.pathMayLeaveTrace(track.path)) return null;
+    if (!MusicTrackPrivacy.pathMayLeaveTrace(track.path)) {
+      return _guestPluginLyrics(track);
+    }
     // ① 用户手动指定。
     for (final MusicLyricRow r in rows) {
       if (r.isUserEdited) {

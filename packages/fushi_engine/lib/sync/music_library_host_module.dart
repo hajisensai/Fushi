@@ -274,6 +274,19 @@ class MusicLibraryHostModule extends InterconnectHostModule {
     return view;
   }
 
+  /// 别的功能借同一张读票（上锁的音乐插件，`interconnect_plugin_relay.dart`）：有效就回「此刻还有没有
+  /// 效」的同步判据，无效回 null。只认读票，正在听的合集那张不算。
+  Future<bool Function()?> openSession(
+    String ticket,
+    InterconnectCaller caller,
+  ) async {
+    if (await _view(ticket, caller) == null) return null;
+    final _ReadSession? s = _sessions[ticket];
+    return s == null
+        ? null
+        : () => s.expires.isAfter(_now()) && identical(_sessions[ticket], s);
+  }
+
   /// 流票只保存服务器构造的解析器。每次 Range 重新核验，客户端 options 不能授予权限。
   ///
   /// 读票到期后，同一台设备正在听的合集里的曲目照样取：起播时凭读票签的流不会断在半首。

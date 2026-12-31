@@ -232,7 +232,7 @@ List<MusicMenuAction> _pluginTrackActions(
         icon: FushiIcons.favorite,
         run: (_) => session.toggleFavorite(item),
       ),
-    if (can(MusicPluginCapability.radio))
+    if (can(MusicPluginCapability.radio) && !isGuestMusicPlugin(manifest.id))
       MusicMenuAction(
         id: 'dislike',
         label: t.music_action_dislike,
@@ -287,7 +287,9 @@ List<MusicMenuAction> _pluginTrackActions(
         playlistLabel: t.music_action_add_to_local_playlist,
       ),
     // 下载成本地曲目（离线可播）；只能试听的曲目点了才知道，届时提示。
-    if (track.playable && app.isDatabaseReady)
+    if (track.playable &&
+        app.isDatabaseReady &&
+        !isGuestMusicPlugin(manifest.id))
       MusicMenuAction(
         id: 'download',
         label: t.music_action_download,
@@ -846,7 +848,10 @@ Widget? _pluginDownloadAllButton(
   MusicPluginAlbum? album,
   MusicPluginPlaylist? playlist,
 }) {
-  if (!ref.read(appProvider).isDatabaseReady) return null;
+  if (!ref.read(appProvider).isDatabaseReady ||
+      isGuestMusicPlugin(manifest.id)) {
+    return null;
+  }
   final List<MusicPluginTrack> playable = <MusicPluginTrack>[
     for (final MusicPluginTrack track in tracks)
       if (track.playable) track,

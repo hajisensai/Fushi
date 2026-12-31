@@ -16,7 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
-    show fushiHostMusicCoverProvider;
+    show InterconnectMusicHosts, fushiHostMusicCoverProvider;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 
 /// 在线封面请求头：部分音乐 CDN 对 `Dart/x (dart:io)` 这个默认 UA 一律回 403，
@@ -32,8 +32,12 @@ const Map<String, String> kMusicCoverRequestHeaders = <String, String>{
 /// 一份，`ResizeImage` 宽度不同 = 内存 ImageCache 的 key 不同；无字节缓存的 provider
 /// 会让每个尺寸各下载一遍原图，切回听过的歌也重新下。磁盘缓存按 URL 存原图字节，
 /// 各尺寸共用一次下载，之后切歌直接读盘。
+///
+/// 借用的上锁插件的封面例外：只留在内存里（拍板台 tDyEtCXue1）。
 ImageProvider musicRemoteCoverProvider(String url) =>
-    AppCachedHttpImage(url, headers: kMusicCoverRequestHeaders);
+    InterconnectMusicHosts.instance?.isGuestCover(url) == true
+    ? AppHttpImage(url, headers: kMusicCoverRequestHeaders)
+    : AppCachedHttpImage(url, headers: kMusicCoverRequestHeaders);
 
 /// 内嵌封面字节的进程内缓存（按音频路径）。取封面要读整个文件头里的图片块，放后台
 /// isolate；同一张专辑的封面在网格 / 专辑页 / 播放条里会被要很多次，缓存最近 64 张。
