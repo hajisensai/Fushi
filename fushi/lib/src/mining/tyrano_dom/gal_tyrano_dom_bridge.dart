@@ -41,6 +41,10 @@ typedef GalRemoteDebuggingPortProbe = int? Function(int pid);
 /// 折叠 / 统计 / 制卡待遇）。
 const String kTyranoDomLineSourceLabel = 'tyrano_dom';
 
+/// 会话停下时这句的 DOM 语音原件还没取到：引擎说这句有语音，但原件已不会再来。
+/// 与「没配音」不同，也不允许改按时间去别处猜（见 [GalTyranoDomBridge.lineVoiceAbandoned]）。
+const String kTyranoDomVoiceAbandonedReason = 'tyrano_dom_voice_abandoned';
+
 /// DOM 桥接事件级别（解耦 `GalHookEventSeverity`，避免对主控制器的循环依赖）。
 enum GalTyranoDomLogLevel { info, success, warning }
 
@@ -178,9 +182,17 @@ class GalTyranoDomBridge {
       SplayTreeMap<int, _TyranoDomVoiceGroup>();
   int _lastVoiceGroupId = 0;
 
-  /// 语音归属由 DOM 语音事件决定的行（页面声明了语音缓冲区时入库的 DOM 行）。制卡取音
-  /// 对它们只认已绑定的资源，不按时间戳去 native dump 里补猜（见 [_appendLine]）。
-  final LinkedHashSet<String> _voiceOwnedLines = LinkedHashSet<String>();
+  /// 语音归属由 DOM 语音事件决定的行（页面声明了语音缓冲区时入库的 DOM 行）→ 它的语音组
+  /// （续行折叠后一行可能对应几句，故是集合）。制卡取音对它们只认已绑定的资源，不按时间戳
+  /// 去 native dump 里补猜（见 [_appendLine]）。
+  ///
+  /// 归属是**行**的事实，不是连接的事实：断线、停源、[dispose] 都不清它。在途取音每轮都来
+  /// 问一次，中途清掉等于把这句放回按时间配对（BUG-7021）。[_voiceGroups] 只是当前页面
+  /// 「句序号 → 组」的查找表，随连接清空。
+  final LinkedHashMap<String, Set<_TyranoDomVoiceGroup>> _voiceOwnedLines =
+      LinkedHashMap<String, Set<_TyranoDomVoiceGroup>>();
+
+  /// 本代次的取原件串行队列；停源时换新的，下一局不排在上一局没取完的原件后面。
   Future<void> _voiceQueue = Future<void>.value();
   bool _disposed = false;
 
@@ -226,7 +238,7 @@ class GalTyranoDomBridge {
       return await _launchPlanner(executablePath, userArgs: launchArguments);
     } on Object catch (error) {
       // 判定读的是游戏目录 / asar 头：读不了就当不是 Tyrano，照常启动。
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.warning,
         category: 'launch',
         code: 'tyrano_dom.plan_failed',
@@ -260,7 +272,7 @@ class GalTyranoDomBridge {
     if (!isTyrano) return;
     final int? port = _remoteDebuggingPortProbe(pid);
     if (port == null) {
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.warning,
         category: 'text',
         code: 'tyrano_dom.attach_no_debug_port',
@@ -279,7 +291,7 @@ class GalTyranoDomBridge {
   void start(int sessionGeneration, {required int port, int? pid}) {
     if (_disposed || !_isSessionGenerationCurrent(sessionGeneration)) return;
     final int domGeneration = _domGeneration;
-    _recordEvent(
+    _log(
       level: GalTyranoDomLogLevel.info,
       category: 'text',
       code: 'tyrano_dom.connecting',
@@ -298,37 +310,91 @@ class GalTyranoDomBridge {
     );
   }
 
-  /// 停源：作废所有在途连接 / 重连，取消订阅与定时器，关闭当前连接。
+  /// 停源：作废所有在途连接 / 重连 / 取原件，取消订阅与定时器，关闭当前连接。
   Future<void> stop({bool notify = true}) async {
     _domGeneration++;
+    _voiceQueue = Future<void>.value();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    await _releaseConnection(notify: notify);
+    final Future<void> released = _releaseConnection(notify: notify);
+    if (!_disposed) _settleAbandonedLines();
+    await released;
   }
 
-  /// 控制器销毁时释放全部订阅、定时器与连接句柄（幂等）。
+  /// 停源作废了还没取到的原件：把还挂着「匹配中」的行收束成 missing。
+  void _settleAbandonedLines() {
+    for (final String lineId in _voiceOwnedLines.keys.toList()) {
+      if (!lineVoiceAbandoned(lineId)) continue;
+      if (_textService.entryById(lineId)?.audioStatus !=
+          TexthookerLineAudioStatus.pending) {
+        continue;
+      }
+      _textService.updateLineAudio(
+        lineId,
+        status: TexthookerLineAudioStatus.missing,
+        fallbackReason: kTyranoDomVoiceAbandonedReason,
+      );
+    }
+  }
+
+  /// 控制器销毁时释放全部订阅、定时器与连接句柄（幂等）。行的语音归属保留：销毁那一刻
+  /// 还在途的取音仍要据此拒绝按时间猜（见 [_voiceOwnedLines]）。
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _voiceOwnedLines.clear();
     unawaited(stop(notify: false));
   }
 
   /// [lineId] 是否由 DOM 语音仲裁管辖（页面声明了语音缓冲区时入库的 DOM 行）。
-  bool isVoiceOwnedLine(String lineId) => _voiceOwnedLines.contains(lineId);
+  bool isVoiceOwnedLine(String lineId) => _voiceOwnedLines.containsKey(lineId);
 
-  /// [lineId] 是 DOM 语音仲裁管辖的行，且它的语音组已经定论无语音：一条语音事件
-  /// 都没收到、没有在取的原件、也没有已落盘的资源。语音组已被淘汰 / 文档已重载
-  /// （找不到组）时不下结论，返回 false，交给原有等待与兜底链。
+  /// [lineId] 是 DOM 语音仲裁管辖的行，且已经定论无语音：它的语音组一条语音事件都没
+  /// 收到、没有在取的原件、也没有已落盘的资源。结论跟着行走，断线 / 页面重载 / 组被
+  /// 淘汰之后不变。
   bool lineHasNoVoice(String lineId) {
-    if (!_voiceOwnedLines.contains(lineId)) return false;
-    for (final _TyranoDomVoiceGroup group in _voiceGroups.values) {
-      if (group.lineId != lineId) continue;
-      return group.events == 0 &&
-          group.inFlight == 0 &&
-          group.resourceIds.isEmpty;
-    }
-    return false;
+    final Set<_TyranoDomVoiceGroup>? groups = _voiceOwnedLines[lineId];
+    if (groups == null) return false;
+    return groups.every(
+      (_TyranoDomVoiceGroup group) =>
+          group.events == 0 && group.inFlight == 0 && group.resourceIds.isEmpty,
+    );
+  }
+
+  /// [lineId] 有语音，但会话停下（[stop] / [dispose]）时原件还没取到，之后也不会再来。
+  /// 取音据此直接以「没拿到」收口，不空等，也不改按时间去猜。
+  bool lineVoiceAbandoned(String lineId) {
+    final Set<_TyranoDomVoiceGroup>? groups = _voiceOwnedLines[lineId];
+    if (groups == null) return false;
+    return groups.every(
+          (_TyranoDomVoiceGroup group) => group.resourceIds.isEmpty,
+        ) &&
+        groups.any(
+          (_TyranoDomVoiceGroup group) =>
+              group.inFlight > 0 && !_isVoiceCurrent(group),
+        );
+  }
+
+  /// 取原件归**会话**（停源代次）而不归连接：对端断线时会话还在，已收到的语音事件照样
+  /// 取完、绑到它自己那句；停源 / 销毁后才作废。
+  bool _isVoiceCurrent(_TyranoDomVoiceGroup group) =>
+      !_disposed && group.domGeneration == _domGeneration;
+
+  /// 诊断事件的唯一出口：[dispose] 之后宿主已不能再通知，晚到的在途回调不再上报。
+  void _log({
+    required GalTyranoDomLogLevel level,
+    required String category,
+    required String code,
+    required String message,
+    Map<String, Object?>? details,
+  }) {
+    if (_disposed) return;
+    _recordEvent(
+      level: level,
+      category: category,
+      code: code,
+      message: message,
+      details: details,
+    );
   }
 
   bool _isCurrent(int sessionGeneration, int domGeneration) =>
@@ -351,7 +417,7 @@ class GalTyranoDomBridge {
       );
     } on Object catch (error) {
       if (!_isCurrent(sessionGeneration, domGeneration)) return;
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.warning,
         category: 'text',
         code: 'tyrano_dom.connect_failed',
@@ -396,7 +462,7 @@ class GalTyranoDomBridge {
     _voiceSubscription = source.voices.listen(
       (TyranoDomVoiceEvent voice) => _onVoice(feed, voice),
     );
-    _recordEvent(
+    _log(
       level: GalTyranoDomLogLevel.success,
       category: 'text',
       code: 'tyrano_dom.connected',
@@ -430,7 +496,7 @@ class GalTyranoDomBridge {
     // 停源路径自己收（feed 已被换掉）；这里只处理对端断开。
     if (!identical(_feed, feed)) return;
     await _releaseConnection(notify: true);
-    _recordEvent(
+    _log(
       level: GalTyranoDomLogLevel.warning,
       category: 'text',
       code: 'tyrano_dom.disconnected',
@@ -458,7 +524,7 @@ class GalTyranoDomBridge {
   }) {
     final int next = failedAttempts + 1;
     if (next > _maxReconnects) {
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.warning,
         category: 'text',
         code: 'tyrano_dom.reconnect_gave_up',
@@ -470,7 +536,7 @@ class GalTyranoDomBridge {
     // 游戏进程已经不在 = 正常退出，不重连（会话本身由退出监视收）。
     final int? gamePid = pid ?? _currentGamePid();
     if (gamePid == null || !_isGameProcessAlive(gamePid)) {
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.info,
         category: 'text',
         code: 'tyrano_dom.game_gone',
@@ -483,7 +549,7 @@ class GalTyranoDomBridge {
     _reconnectTimer = Timer(_reconnectDelay, () {
       _reconnectTimer = null;
       if (!_isCurrent(sessionGeneration, domGeneration)) return;
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.info,
         category: 'text',
         code: 'tyrano_dom.reconnecting',
@@ -593,9 +659,11 @@ class GalTyranoDomBridge {
     _onLineAppended(entry, tick: tick);
     if (voiceGroup != null) {
       voiceGroup.lineId = entry.id;
-      _voiceOwnedLines.add(entry.id);
+      _voiceOwnedLines
+          .putIfAbsent(entry.id, () => <_TyranoDomVoiceGroup>{})
+          .add(voiceGroup);
       while (_voiceOwnedLines.length > _voiceOwnedLineLimit) {
-        _voiceOwnedLines.remove(_voiceOwnedLines.first);
+        _voiceOwnedLines.remove(_voiceOwnedLines.keys.first);
       }
       if (voiceGroup.resourceIds.isNotEmpty) {
         _applyVoice(voiceGroup);
@@ -632,7 +700,10 @@ class GalTyranoDomBridge {
     if (existing != null) return existing;
     final int now = _tickNow();
     _lastVoiceGroupId = now > _lastVoiceGroupId ? now : _lastVoiceGroupId + 1;
-    final _TyranoDomVoiceGroup group = _TyranoDomVoiceGroup(_lastVoiceGroupId);
+    final _TyranoDomVoiceGroup group = _TyranoDomVoiceGroup(
+      _lastVoiceGroupId,
+      _domGeneration,
+    );
     _voiceGroups[lineSeq] = group;
     while (_voiceGroups.length > _voiceGroupLimit) {
       _voiceGroups.remove(_voiceGroups.firstKey());
@@ -661,7 +732,7 @@ class GalTyranoDomBridge {
       );
     }
     _voiceQueue = _voiceQueue.then(
-      (void _) => _materializeVoice(feed, group, voice, tick),
+      (void _) => _materializeVoice(group, voice, tick),
     );
   }
 
@@ -682,17 +753,20 @@ class GalTyranoDomBridge {
   }
 
   Future<void> _materializeVoice(
-    TyranoDomFeed feed,
     _TyranoDomVoiceGroup group,
     TyranoDomVoiceEvent voice,
     int tick,
   ) async {
+    // 作废的组不减 inFlight：「有语音、没取到」就是它的终态（见 [lineVoiceAbandoned]）。
+    if (!_isVoiceCurrent(group)) return;
     String? resourceId;
     String? failure;
     String? member;
     try {
       final ({TyranoDomVoiceBytes? voice, TyranoDomVoiceSkip? skip}) fetched =
           await _fetchVoice(voice);
+      // 取原件期间停了源：宿主的语音目录可能已经属于下一局，不能再往里写。
+      if (!_isVoiceCurrent(group)) return;
       final TyranoDomVoiceBytes? bytes = fetched.voice;
       if (bytes == null) {
         failure = fetched.skip?.name ?? 'unreadable';
@@ -718,11 +792,11 @@ class GalTyranoDomBridge {
     } on Object catch (error) {
       failure = 'error: $error';
     }
+    if (!_isVoiceCurrent(group)) return;
     group.inFlight--;
-    if (_disposed || !identical(feed, _feed)) return;
     if (resourceId != null) {
       group.resourceIds.add(resourceId);
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.info,
         category: 'audio',
         code: 'tyrano_dom.voice_stored',
@@ -738,7 +812,7 @@ class GalTyranoDomBridge {
       );
     } else {
       group.failed++;
-      _recordEvent(
+      _log(
         level: GalTyranoDomLogLevel.warning,
         category: 'audio',
         code: 'tyrano_dom.voice_unpaired',
@@ -787,10 +861,13 @@ class GalTyranoDomBridge {
 
 /// TyranoScript DOM 的一句（脚本句序号）上的语音组。
 class _TyranoDomVoiceGroup {
-  _TyranoDomVoiceGroup(this.id);
+  _TyranoDomVoiceGroup(this.id, this.domGeneration);
 
   /// 组 id（写进文件名的 `fushi_domvoice<id>` 标记）。
   final int id;
+
+  /// 建组时的停源代次；与当前代次不同 = 所属会话已停，在途原件作废。
+  final int domGeneration;
 
   /// 已收到的语音存储路径（去重）。
   final Set<String> storages = <String>{};
@@ -801,7 +878,7 @@ class _TyranoDomVoiceGroup {
   /// 收到的语音事件数。
   int events = 0;
 
-  /// 还在取 / 写的原件数。
+  /// 还在取 / 写的原件数；会话停下时没取完的不再减（见 [GalTyranoDomBridge.lineVoiceAbandoned]）。
   int inFlight = 0;
 
   /// 取不到的原件数。

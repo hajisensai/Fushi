@@ -62,7 +62,8 @@ export 'package:fushi/src/mining/tyrano_dom/gal_tyrano_dom_bridge.dart'
         GalTyranoDomLaunchPlanner,
         GalTyranoDomLogLevel,
         GalTyranoDomVoiceFetcher,
-        kTyranoDomLineSourceLabel;
+        kTyranoDomLineSourceLabel,
+        kTyranoDomVoiceAbandonedReason;
 
 /// 一次捕获会话的库内身份。launch 与 attach 的**唯一**身份表示。
 ///
@@ -4693,7 +4694,7 @@ class GalHookSessionController extends ChangeNotifier {
     }
     // TyranoScript DOM 语音仲裁已经定论「这句没有语音」（声明了语音缓冲区、这句一条
     // 语音事件都没有、也没有在取的原件）：入库时就把它标成 unavailable、不借时间邻近的
-    // native 资源、不录 Loopback（见 [_onTyranoDomFrame]）。制卡取音必须服从同一结论：
+    // native 资源、不录 Loopback（见 [GalTyranoDomBridge]）。制卡取音必须服从同一结论：
     // 以前这里照样空等资源等待窗（默认 1.2s）再走 PCM / Loopback 兜底链，而制卡动图
     // 的采样又要等本句音频有结论才收口——用户看到的就是浮窗「制卡」按钮一直转。
     if (_tyranoDom.lineHasNoVoice(lineId)) {
@@ -4738,6 +4739,12 @@ class GalHookSessionController extends ChangeNotifier {
           },
         );
         return paired;
+      }
+      // DOM 语音归引擎事件管，原件随会话停止作废：到此为止，下面的 PCM / 混音兜底都是
+      // 按时间取，会把别句的声音写进这张卡（BUG-7021）。
+      if (_tyranoDom.lineVoiceAbandoned(lineId)) {
+        _markLineAudioMissing(lineId, kTyranoDomVoiceAbandonedReason);
+        return null;
       }
       if (timestamp > 0) {
         _record(
@@ -4954,8 +4961,14 @@ class GalHookSessionController extends ChangeNotifier {
     final Stopwatch elapsed = Stopwatch()..start();
     final int waitUs = _resourceAudioWait.inMicroseconds;
     final int pollUs = _resourceAudioPollInterval.inMicroseconds;
+    // 本次取音已知的事件身份。停源会清掉会话缓存，折叠会把它换成更新的事件：后者要跟，
+    // 前者不能让等到一半的取音丢掉身份、退回只按时间配对（BUG-7021）。
+    int? textEventId;
+    bool eventOnly = false;
     while (true) {
-      final bool eventOnly =
+      textEventId = _lineTextEventIdCache[lineId] ?? textEventId;
+      eventOnly =
+          eventOnly ||
           _textService.entryById(lineId)?.eventOwnedVoice == true ||
           _pendingResourceMatches[lineId]?.eventOwnedOnly == true;
       String? resourceId = _resourceIdForLine(lineId);
@@ -4968,11 +4981,11 @@ class GalHookSessionController extends ChangeNotifier {
         resourceId ??= eventOnly
             ? engine.findEventOwnedVoiceResourceId(
                 timestamp,
-                textEventId: _lineTextEventIdCache[lineId] ?? 0,
+                textEventId: textEventId ?? 0,
               )
             : engine.findPairedVoiceResourceId(
                 timestamp,
-                textEventId: _lineTextEventIdCache[lineId],
+                textEventId: textEventId,
                 allowLatestSessionFallback: false,
               );
       }
@@ -4989,11 +5002,12 @@ class GalHookSessionController extends ChangeNotifier {
           : await engine.grabPairedVoiceBytes(
               timestamp,
               outputExtension: outputExtension,
-              textEventId: _lineTextEventIdCache[lineId],
+              textEventId: textEventId,
               resourceId: resourceId,
               allowLatestSessionFallback: false,
             );
       if (bytes != null && bytes.isNotEmpty) return bytes;
+      if (_tyranoDom.lineVoiceAbandoned(lineId)) return null;
       // DOM 行的原件可能还在取（语音事件已到、asar 读写未完）：与 native 资源同一个等待窗。
       if ((!engine.rawVoiceReady && !domOwned) ||
           waitUs <= 0 ||
@@ -6099,7 +6113,7 @@ class GalHookSessionController extends ChangeNotifier {
     // 只看泵会把「OCR 模式」留给下一局附着 / 启动。
     final GalOcrLineSource? ocr = _ocrSource;
     _ocrSource = null;
-    // 先把实测数据源换成 null 再通知（同 [_releaseTyranoDomConnection]）：central sync 看到
+    // 先把实测数据源换成 null 再通知（同 [GalTyranoDomBridge.stop]）：central sync 看到
     // 「没有 feed」就撤掉查词几何；泵停下时 feed 关闭，attached 控制器也会自行 detach。
     if (ocr != null) notifyListeners();
     if (ocr != null) await ocr.stop();

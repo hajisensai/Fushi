@@ -476,6 +476,74 @@ void main() {
     },
   );
 
+  test('BUG-7021: a capture in flight keeps its text event identity when the '
+      'session stops', () async {
+    final TexthookerService service = TexthookerService.test();
+    final ChangeNotifier endpoints = ChangeNotifier();
+    final _FakeEngineSource engine = _FakeEngineSource(
+      pairedBytes: Uint8List(0),
+      textReady: true,
+      rawReady: true,
+      polledLines: const <GalHookedLine>[
+        GalHookedLine(
+          seq: 7,
+          timestampMs: 123456,
+          text: 'identity line',
+          threadId: 5,
+        ),
+      ],
+      replayBufferedLines: true,
+    );
+    final GalHookSessionController controller = GalHookSessionController(
+      textService: service,
+      isWindows: true,
+      exe32BitProbe: (_) async => true,
+      injectorResolver: ({required bool is32Bit}) async => 'injector.exe',
+      engineSourceFactory:
+          ({
+            required int targetPid,
+            required String? launchExe,
+            required String injectorPath,
+            required bool lunaPcHooks,
+            int? lunaCodepage,
+            List<String> launchArguments = const <String>[],
+            String launchWorkdir = '',
+            GalJapaneseLocaleMode japaneseLocaleMode =
+                kGalDefaultJapaneseLocaleMode,
+            String? contentLanguage,
+          }) => engine,
+      windowListLoader: () async => const <ExternalWindowInfo>[],
+      windowPollAttempts: 1,
+      textPollInterval: const Duration(milliseconds: 5),
+      resourceAudioWait: const Duration(seconds: 2),
+      // 冻结窗远超制卡的耐心上限：取音直接进资源等待循环，不先等回环冻结。
+      loopbackFreezeDelay: const Duration(minutes: 1),
+      resourceAudioPollInterval: const Duration(milliseconds: 1),
+      loopbackSourceFactory: _FakeLoopbackSource.new,
+      endpointListenable: endpoints,
+      endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
+    );
+    await controller.launchGame(r'D:\games\game.exe');
+    await controller.selectTextThread(5);
+    await _until(() => service.entries.isNotEmpty);
+    final TexthookerLineEntry line = service.entries.single;
+    final Future<Uint8List?> capture = controller.captureAudioBytes(
+      lineId: line.id,
+      sentence: line.text,
+      outputExtension: 'aac',
+    );
+    await _until(() => engine.pairedEventIds.isNotEmpty);
+    await controller.stopCapture();
+    final int callsAtStop = engine.findEventIds.length;
+    await capture;
+
+    expect(engine.findEventIds.length, greaterThan(callsAtStop));
+    expect(engine.findEventIds.toSet(), <int?>{7});
+    expect(engine.pairedEventIds.toSet(), <int?>{7});
+    await controller.close();
+    endpoints.dispose();
+  });
+
   test('capture waits for a late resource file before falling back', () async {
     final TexthookerService service = TexthookerService.test();
     final ChangeNotifier endpoints = ChangeNotifier();
@@ -6627,6 +6695,9 @@ void _tyranoDomVoiceTests() {
     late Set<String> unreadable;
     late int tick;
 
+    /// 非空时取原件卡在这里：制造「语音事件已到、原件还没取完」的在途窗口。
+    Completer<void>? fetchGate;
+
     GalHookSessionController buildController({
       Duration resourceAudioWait = Duration.zero,
     }) {
@@ -6681,6 +6752,7 @@ void _tyranoDomVoiceTests() {
             },
         tyranoDomVoiceFetcher: (TyranoDomVoiceEvent event) async {
           fetched.add(event.storagePath);
+          await fetchGate?.future;
           if (unreadable.contains(event.storagePath)) {
             return (voice: null, skip: TyranoDomVoiceSkip.badSignature);
           }
@@ -6715,6 +6787,7 @@ void _tyranoDomVoiceTests() {
       sources = <_FakeTyranoDomSource>[];
       fetched = <String>[];
       unreadable = <String>{};
+      fetchGate = null;
       tick = 1000;
       dumpDir = await Directory.systemTemp.createTemp('tyrano_dom_voice_');
       index = GalVoiceDumpIndex(directory: dumpDir);
@@ -6982,6 +7055,103 @@ void _tyranoDomVoiceTests() {
       await _until(() => service.entries.isNotEmpty);
       await pumpEventQueue();
       expect(domLine('synthetic reloaded').audioResourceId, isNull);
+      await controller.close();
+    });
+
+    /// 一句「行已入库、语音事件已到、原件卡在取」的台词。
+    Future<TexthookerLineEntry> lineWithVoiceInFlight(
+      String text, {
+      required int lineSeq,
+      required String storage,
+    }) async {
+      final _FakeTyranoDomSource dom = sources.last;
+      dom.emit(_voicedFrame(text, generation: 1, lineSeq: lineSeq));
+      dom.emitVoice(_voiceEvent(storage, lineSeq: lineSeq));
+      await _until(
+        () =>
+            fetched.contains(storage) &&
+            domLine(text).audioStatus == TexthookerLineAudioStatus.pending,
+      );
+      return domLine(text);
+    }
+
+    test('BUG-7021：退出瞬间原件还在取 → 在途制卡取音不改按时间猜，直接以没拿到收口', () async {
+      fetchGate = Completer<void>();
+      final GalHookSessionController controller = await started(
+        resourceAudioWait: const Duration(seconds: 2),
+      );
+      final TexthookerLineEntry line = await lineWithVoiceInFlight(
+        'synthetic exit',
+        lineSeq: 1,
+        storage: './data/sound/vo/exit.ogg',
+      );
+      final int pairingCalls = engine.findEventIds.length;
+      final Future<Uint8List?> capture = controller.captureAudioBytes(
+        lineId: line.id,
+        sentence: line.text,
+        outputExtension: 'aac',
+      );
+      await pumpEventQueue();
+      await controller.close();
+
+      expect(await capture, isNull);
+      expect(engine.findEventIds.length, pairingCalls);
+      expect(engine.pairedResourceIds, isNot(contains(null)));
+      expect(engine.utteranceTimestamps, isEmpty);
+      final TexthookerLineEntry settled = domLine('synthetic exit');
+      expect(settled.audioResourceId, isNull);
+      expect(settled.audioStatus, TexthookerLineAudioStatus.missing);
+      expect(settled.fallbackReason, kTyranoDomVoiceAbandonedReason);
+
+      fetchGate!.complete();
+      await pumpEventQueue();
+      expect(domLine('synthetic exit').audioResourceId, isNull);
+      expect(dumpDir.listSync(), isEmpty, reason: '停源后取到的原件不再落盘');
+    });
+
+    test('BUG-7021：断线时会话还在，在途原件照样取完并绑到它自己那句', () async {
+      fetchGate = Completer<void>();
+      final GalHookSessionController controller = await started();
+      await lineWithVoiceInFlight(
+        'synthetic cut',
+        lineSeq: 1,
+        storage: './data/sound/vo/cut.ogg',
+      );
+      final int pairingCalls = engine.findEventIds.length;
+      sources.single.disconnect();
+      await _until(() => controller.tyranoDomFeed == null);
+
+      fetchGate!.complete();
+      await _until(
+        () =>
+            domLine('synthetic cut').audioStatus ==
+            TexthookerLineAudioStatus.matched,
+      );
+      expect(domLine('synthetic cut').audioResourceId, endsWith('vo-cut.ogg'));
+      expect(engine.findEventIds.length, pairingCalls);
+      await controller.close();
+    });
+
+    test('BUG-7021：断线后「这句无语音」的结论不丢，制卡取音不改走按时间的兜底链', () async {
+      final GalHookSessionController controller = await started();
+      sources.single.emit(
+        _voicedFrame('synthetic mute', generation: 1, lineSeq: 1),
+      );
+      await _until(() => service.entries.isNotEmpty);
+      sources.single.disconnect();
+      await _until(() => controller.tyranoDomFeed == null);
+      final TexthookerLineEntry line = domLine('synthetic mute');
+      final Uint8List? bytes = await controller.captureAudioBytes(
+        lineId: line.id,
+        sentence: line.text,
+        outputExtension: 'aac',
+      );
+      expect(bytes, isNull);
+      expect(
+        controller.events.map((GalHookEvent e) => e.code),
+        contains('audio.dom_no_voice'),
+      );
+      expect(engine.utteranceTimestamps, isEmpty);
       await controller.close();
     });
   });

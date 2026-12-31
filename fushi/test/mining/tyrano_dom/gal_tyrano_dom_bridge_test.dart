@@ -80,6 +80,66 @@ TyranoDomFrame _frame({
   voiceDeclared: voiceDeclared,
 );
 
+/// 语音取件卡在 [gates] 里的桥接（键 = 存储路径）；[stored] 记下真正落盘的文件名。
+GalTyranoDomBridge _gatedVoiceBridge({
+  required TexthookerService textService,
+  required List<_FakeDomSource> sources,
+  required Map<String, Completer<void>> gates,
+  required List<String> fetched,
+  required List<String> stored,
+  required List<String> events,
+}) => GalTyranoDomBridge(
+  textService: textService,
+  tickNow: () => 1000,
+  currentGamePid: () => 1,
+  isGameProcessAlive: (_) => false,
+  isSessionGenerationCurrent: (_) => true,
+  onStateChanged: () {},
+  recordEvent:
+      ({
+        required GalTyranoDomLogLevel level,
+        required String category,
+        required String code,
+        required String message,
+        Map<String, Object?>? details,
+      }) => events.add(code),
+  isEngineResourceReadyForTick: (_) => true,
+  storeDomVoiceResource:
+      ({required String fileName, required Uint8List bytes}) async {
+        stored.add(fileName);
+        return (resourceId: fileName, failureReason: null);
+      },
+  onLineAppended: (_, {required int tick}) {},
+  onPairNonDomVoice: (_, {required int tick, required bool resourceReady}) {},
+  onScheduleLoopbackFreeze: (_) {},
+  onLineFinalized: (_) {},
+  connector: ({required int port, required Duration timeout}) async {
+    final _FakeDomSource source = _FakeDomSource();
+    sources.add(source);
+    return source;
+  },
+  voiceFetcher: (TyranoDomVoiceEvent event) async {
+    fetched.add(event.storagePath);
+    await gates[event.storagePath]?.future;
+    return (
+      voice: TyranoDomVoiceBytes(
+        bytes: Uint8List.fromList(<int>[0x4f, 0x67, 0x67, 0x53]),
+        container: TyranoVoiceContainer.ogg,
+        sourcePath: event.storagePath,
+      ),
+      skip: null,
+    );
+  },
+);
+
+TyranoDomVoiceEvent _voice(String storage, {required int lineSeq}) =>
+    TyranoDomVoiceEvent(
+      documentId: 'doc-1',
+      lineSeq: lineSeq,
+      buffer: '1',
+      storagePath: storage,
+    );
+
 void main() {
   group('GalTyranoDomBridge（#5575 PR 2）', () {
     test('正常启停：逐字续写取首帧时刻、首句翻转 textOnline，stop 撤 feed 再通知并取消订阅', () async {
@@ -540,6 +600,100 @@ void main() {
       bridge.start(1, port: 9222, pid: 77);
       await pumpEventQueue();
       expect(bridge.feed, isNull);
+    });
+
+    test('BUG-7021：停源作废在途原件——行收束、不落盘，也不堵下一局的语音', () async {
+      final TexthookerService textService = TexthookerService.test();
+      final List<_FakeDomSource> sources = <_FakeDomSource>[];
+      final Completer<void> gate = Completer<void>();
+      final List<String> fetched = <String>[];
+      final List<String> stored = <String>[];
+      final GalTyranoDomBridge bridge = _gatedVoiceBridge(
+        textService: textService,
+        sources: sources,
+        gates: <String, Completer<void>>{'./data/sound/old.ogg': gate},
+        fetched: fetched,
+        stored: stored,
+        events: <String>[],
+      );
+      addTearDown(bridge.dispose);
+      bridge.start(1, port: 9222, pid: 1);
+      await pumpEventQueue();
+      sources.last.emitFrame(
+        _frame(text: '旧い台詞', generation: 1, voiceDeclared: true),
+      );
+      await pumpEventQueue();
+      sources.last.emitVoice(_voice('./data/sound/old.ogg', lineSeq: 1));
+      sources.last.emitVoice(_voice('./data/sound/queued.ogg', lineSeq: 1));
+      await pumpEventQueue();
+      final String oldId = textService.entries.single.id;
+      expect(bridge.lineVoiceAbandoned(oldId), isFalse);
+
+      await bridge.stop();
+      expect(bridge.isVoiceOwnedLine(oldId), isTrue);
+      expect(bridge.lineHasNoVoice(oldId), isFalse, reason: '有语音，只是没取到');
+      expect(bridge.lineVoiceAbandoned(oldId), isTrue);
+      expect(
+        textService.entryById(oldId)!.audioStatus,
+        TexthookerLineAudioStatus.missing,
+      );
+
+      // 上一局的原件仍卡着，下一局的语音照样取到。
+      bridge.start(1, port: 9223, pid: 1);
+      await pumpEventQueue();
+      sources.last.emitFrame(
+        _frame(text: '新しい台詞', generation: 1, voiceDeclared: true),
+      );
+      sources.last.emitVoice(_voice('./data/sound/new.ogg', lineSeq: 1));
+      await pumpEventQueue();
+      expect(
+        textService.entries.last.audioStatus,
+        TexthookerLineAudioStatus.matched,
+      );
+      expect(stored, hasLength(1));
+
+      gate.complete();
+      await pumpEventQueue();
+      expect(stored, hasLength(1), reason: '迟到的旧原件不写进下一局的目录');
+      expect(fetched, isNot(contains('./data/sound/queued.ogg')));
+      expect(textService.entryById(oldId)!.audioResourceId, isNull);
+      expect(bridge.lineVoiceAbandoned(oldId), isTrue);
+    });
+
+    test('BUG-7021：dispose 不丢行的语音归属，迟到的在途原件不写行、不报事件', () async {
+      final TexthookerService textService = TexthookerService.test();
+      final List<_FakeDomSource> sources = <_FakeDomSource>[];
+      final Completer<void> gate = Completer<void>();
+      final List<String> stored = <String>[];
+      final List<String> events = <String>[];
+      final GalTyranoDomBridge bridge = _gatedVoiceBridge(
+        textService: textService,
+        sources: sources,
+        gates: <String, Completer<void>>{'./data/sound/a.ogg': gate},
+        fetched: <String>[],
+        stored: stored,
+        events: events,
+      );
+      bridge.start(1, port: 9222, pid: 1);
+      await pumpEventQueue();
+      sources.last.emitFrame(
+        _frame(text: '台詞', generation: 1, voiceDeclared: true),
+      );
+      await pumpEventQueue();
+      sources.last.emitVoice(_voice('./data/sound/a.ogg', lineSeq: 1));
+      await pumpEventQueue();
+      final String lineId = textService.entries.single.id;
+
+      bridge.dispose();
+      final int eventsAtDispose = events.length;
+      expect(bridge.isVoiceOwnedLine(lineId), isTrue);
+      expect(bridge.lineVoiceAbandoned(lineId), isTrue);
+      gate.complete();
+      await pumpEventQueue();
+      expect(stored, isEmpty);
+      expect(events, hasLength(eventsAtDispose));
+      expect(textService.entryById(lineId)!.audioResourceId, isNull);
+      expect(bridge.isVoiceOwnedLine(lineId), isTrue);
     });
   });
 }

@@ -268,6 +268,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'caption track url',
   'lib/src/mining/tyrano_dom/gal_tyrano_dom_bridge.dart#GalTyranoDomBridge._voiceGroups':
       'line sequence number from the hook session',
+  'lib/src/mining/tyrano_dom/gal_tyrano_dom_bridge.dart#GalTyranoDomBridge._voiceOwnedLines':
+      'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._loopbackFreezeTimers':
       'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._lineVoiceCache':
