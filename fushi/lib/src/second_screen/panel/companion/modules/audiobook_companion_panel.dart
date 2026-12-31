@@ -213,6 +213,9 @@ class _AudiobookCompanionPanelState
               const SizedBox(width: 8),
               _SpeedButton(
                 speed: speed,
+                relistenSpeed: snap.doubleOrNull(
+                  AudiobookCompanionKeys.relistenSpeed,
+                ),
                 onPressed: () => _send(
                   AudiobookCompanionActions.setSpeed,
                   <String, Object?>{
@@ -264,14 +267,23 @@ double nextAudiobookSpeed(double speed) {
 }
 
 class _SpeedButton extends StatelessWidget {
-  const _SpeedButton({required this.speed, required this.onPressed});
+  const _SpeedButton({
+    required this.speed,
+    required this.relistenSpeed,
+    required this.onPressed,
+  });
 
   final double speed;
+  final double? relistenSpeed;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final String label = '${speed.toStringAsFixed(speed == 1 ? 1 : 2)}×';
+    String format(double v) => '${v.toStringAsFixed(v == 1 ? 1 : 2)}×';
+    final String label = switch (relistenSpeed) {
+      final double now => '${format(now)} → ${format(speed)}',
+      null => format(speed),
+    };
     final String tooltip = '${t.second_screen_audiobook_speed} · $label';
     return FushiPressScale(
       child: FushiTooltip(

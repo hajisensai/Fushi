@@ -201,6 +201,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
       cues: ctrl.allBookCuesSnapshot,
       hasChapterCues: ctrl.chapterCuesSnapshot.isNotEmpty,
       speed: ctrl.selectedSpeed,
+      relistenSpeed: ctrl.relistenSpeed,
       files: _sourceFiles,
       alignment: tts == null ? ctrl.audiobook?.alignmentPath : null,
       voice: tts?.preset,
@@ -867,10 +868,14 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
           children: <Widget>[
             FushiIcon(Icons.speed_rounded, color: fg, size: 20),
             const SizedBox(width: 6),
-            SizedBox(
-              width: 52,
+            // 定宽让拖动条不随读数抖；重听时的长读数（「1.00x → 1.95x」）撑开它。
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 52),
               child: Text(
-                AudiobookSpeedSlider.format(ctrl.selectedSpeed),
+                AudiobookSpeedSlider.format(
+                  ctrl.selectedSpeed,
+                  relisten: ctrl.relistenSpeed,
+                ),
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: fg,
                   fontWeight: FontWeight.w700,

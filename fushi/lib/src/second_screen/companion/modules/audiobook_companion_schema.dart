@@ -23,6 +23,10 @@ abstract final class AudiobookCompanionKeys {
   static const String chapterCount = 'chapterCount';
   static const String playing = 'playing';
   static const String speed = 'speed';
+
+  /// Temporary speed while the sentence just jumped back to is replayed at
+  /// normal speed; absent otherwise.
+  static const String relistenSpeed = 'relistenSpeed';
   static const String positionMs = 'positionMs';
   static const String durationMs = 'durationMs';
   static const String current = 'current';

@@ -149,6 +149,61 @@ void main() {
     });
   }
 
+  for (final bool apple in <bool>[false, true]) {
+    for (final Size size in const <Size>[Size(1280, 760), Size(390, 844)]) {
+      testWidgets('${apple ? 'apple' : 'md3'} ${size.width.toInt()}：'
+          '重听期间倍速按钮写出临时速度与选定倍速，不溢出', (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        Future<void> pump(double? relisten) => tester.pumpWidget(
+          MaterialApp(
+            theme: _theme(apple: apple),
+            themeAnimationDuration: Duration.zero,
+            home: Scaffold(
+              body: ReaderLyricsPlayerOverlay(
+                lyricsView: const SizedBox.expand(),
+                data: LyricsPlayerData(
+                  title: '無職転生',
+                  cover: null,
+                  isPlaying: false,
+                  speed: 1.95,
+                  relistenSpeed: relisten,
+                  // 窄屏收起态没有倍速键（收起时也不显示平常的倍速），展开后才有。
+                  compactControlsExpanded: true,
+                  lyricsMasked: false,
+                  clock: _FakeClock(),
+                ),
+                callbacks: LyricsPlayerCallbacks(
+                  onClose: () {},
+                  onPlayPause: () {},
+                  onPreviousCue: () {},
+                  onNextCue: () {},
+                  onSeek: (_) {},
+                  onToggleMask: () {},
+                  onOpenStatistics: () {},
+                  onSpeedChanged: (_) {},
+                  onMore: (_) {},
+                  onTapBackground: () {},
+                ),
+                onHtmlThemeChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+        await pump(1);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('1.0× → 1.95×'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await pump(null);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('1.95×'), findsOneWidget);
+        expect(find.textContaining('→'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  }
+
   test('AudiobookSpeedSlider：范围 0.25–3.0、0.05× 吸附', () {
     expect(AudiobookSpeedSlider.minSpeed, 0.25);
     expect(AudiobookSpeedSlider.maxSpeed, 3.0);
@@ -159,6 +214,9 @@ void main() {
     expect(formatLyricsSpeed(1), '1.0×');
     expect(formatLyricsSpeed(1.25), '1.25×');
     expect(formatLyricsSpeed(1.1), '1.1×');
+    expect(formatLyricsSpeed(1.95, relisten: 1), '1.0× → 1.95×');
+    expect(AudiobookSpeedSlider.format(1.95), '1.95x');
+    expect(AudiobookSpeedSlider.format(1.95, relisten: 1), '1.00x → 1.95x');
   });
 
   test('普通模式与歌词模式倍速共用同一个拖动条组件，不再有固定档位菜单', () {

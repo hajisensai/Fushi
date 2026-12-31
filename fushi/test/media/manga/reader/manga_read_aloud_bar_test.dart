@@ -90,6 +90,8 @@ class _AudioPlayer extends ChangeNotifier implements MangaAudioPlayerPort {
   bool get isPlaying => playing;
   @override
   double get speed => 1.0;
+  @override
+  double? relistenSpeed;
   double vol = 1.0;
   @override
   double get volume => vol;

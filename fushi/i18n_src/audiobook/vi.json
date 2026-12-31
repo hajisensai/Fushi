@@ -118,7 +118,7 @@
   "audiobook_reference_original": "Tham chiếu tệp gốc",
   "audiobook_reference_original_desc": "Giữ âm thanh tại chỗ và phát từ đường dẫn gốc; sách sẽ hỏng nếu tệp bị di chuyển hoặc xóa.",
   "audiobook_relisten_normal_speed": "Normal speed when jumping back",
-  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
+  "audiobook_relisten_normal_speed_hint": "Khi phát nhanh hơn 1×, tua lùi một đoạn ngắn sẽ phát câu vừa tới ở 1×, sau đó trở lại tốc độ của bạn. Trong lúc đó, nút tốc độ hiển thị cả hai",
   "audiobook_relocate": "Di chuyển tệp",
   "audiobook_relocate_count_changed_message": "Sách này có ${expected} tệp âm thanh và bạn đã chọn ${picked}. Phụ đề chạy nối tiếp qua các tệp, nên chỉ khớp nếu các tệp gộp hoặc tách có tổng thời lượng như cũ",
   "audiobook_relocate_count_changed_title": "Dùng số lượng tệp khác?",

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -1050,6 +1051,18 @@ void main() {
       );
       addTearDown(c.dispose);
       c.relistenAtNormalSpeed = () => true;
+      c.setAllBookCues(<AudioCue>[
+        for (int ms = 0; ms < 90000; ms += 5000)
+          AudioCue()
+            ..bookKey = 'book'
+            ..chapterHref = ''
+            ..sentenceIndex = ms ~/ 5000
+            ..textFragmentId = ''
+            ..text = 'x'
+            ..startMs = ms
+            ..endMs = ms + 4500
+            ..audioFileIndex = 0,
+      ]);
       await c.setSpeed(1.95);
       final List<double> persisted = <double>[];
       c.onSpeedPersist = (double v) async => persisted.add(v);

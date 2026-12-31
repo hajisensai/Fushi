@@ -2416,7 +2416,10 @@ class ReaderFushiSource extends ReaderMediaSource {
 
   double get readerFontSize =>
       readerSettings?.fontSize ??
-      getPreference<double>(key: 'font_size', defaultValue: 20);
+      getPreference<double>(
+        key: 'font_size',
+        defaultValue: ReaderSettings.defaultFontSize,
+      );
   Future<void> setReaderFontSize(double v) async {
     await (readerSettings?.setFontSize(v) ??
         setPreference<double>(key: 'font_size', value: v));

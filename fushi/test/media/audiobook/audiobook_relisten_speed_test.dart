@@ -12,19 +12,36 @@ import 'package:fushi_core/fushi_core.dart';
 import '../../helpers/best_known_position.dart';
 import '../../helpers/fake_just_audio.dart';
 
-// 没听清往回跳：先用 1× 重听，听回跳走之前的位置再恢复用户的倍速。
+// 没听清往回跳：跳到的那一句用 1× 重听，念完恢复用户的倍速。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  AudioCue cueAt(int startMs, {int lengthMs = 2000}) => AudioCue()
+    ..bookKey = 'book'
+    ..chapterHref = ''
+    ..sentenceIndex = 0
+    ..textFragmentId = ''
+    ..text = 'x'
+    ..startMs = startMs
+    ..endMs = startMs + lengthMs
+    ..audioFileIndex = 0;
+
+  // 每 5 秒一句，念 4.5 秒、停 0.5 秒。
+  final List<AudioCue> book = <AudioCue>[
+    for (int ms = 0; ms < 700000; ms += 5000) cueAt(ms, lengthMs: 4500),
+  ];
 
   Future<({AudiobookPlayerController c, List<double> persisted})> open({
     double speed = 1.95,
     bool enabled = true,
+    List<AudioCue>? cues,
   }) async {
     final AudiobookPlayerController c = await loadFakeAudiobookController(
       initialPositionMs: 600000,
       duration: const Duration(minutes: 40),
     );
     addTearDown(c.dispose);
+    c.setAllBookCues(cues ?? book);
     await c.setSpeed(speed);
     final List<double> persisted = <double>[];
     c.onSpeedPersist = (double v) async => persisted.add(v);
@@ -35,16 +52,6 @@ void main() {
     addTearDown(c.pause);
     return (c: c, persisted: persisted);
   }
-
-  AudioCue cueAt(int startMs) => AudioCue()
-    ..bookKey = 'book'
-    ..chapterHref = ''
-    ..sentenceIndex = 0
-    ..textFragmentId = ''
-    ..text = 'x'
-    ..startMs = startMs
-    ..endMs = startMs + 2000
-    ..audioFileIndex = 0;
 
   group('每一种往回跳都用原速', () {
     final Map<String, Future<void> Function(AudiobookPlayerController)> jumps =
@@ -76,27 +83,53 @@ void main() {
     });
   });
 
-  test('播回跳走之前的位置：自动恢复倍速', () async {
+  test('念完跳到的那一句就恢复倍速，不用等听回跳走之前的位置', () async {
     final (:AudiobookPlayerController c, :List<double> persisted) =
         await open();
-    final int from = bestKnownMs(c.globalPosition)!;
-    await c.seekGlobalMs(from - 1000);
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    expect(c.actualSpeed, 1.0, reason: '还没听回原处');
+    int notified = 0;
+    c.addListener(() => notified++);
+    // 落在 590000–594500 这句的最后 1 秒。
+    await c.seekGlobalMs(593500);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(c.actualSpeed, 1.0, reason: '这句还没念完');
+    expect(c.relistenSpeed, 1.0);
+    notified = 0;
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     expect(c.actualSpeed, 1.95);
-    expect(bestKnownMs(c.globalPosition)!, greaterThanOrEqualTo(from));
+    expect(c.relistenSpeed, isNull);
+    expect(notified, greaterThan(0), reason: '倍速按钮要跟着刷新');
+    expect(bestKnownMs(c.globalPosition)!, lessThan(600000));
     expect(persisted, isEmpty);
   });
 
-  test('连着往回跳：终点仍是第一次跳走的位置；重听中快进不过终点继续重听', () async {
+  test('连着往回跳：只重听最后跳到的那一句；再往前跳就恢复', () async {
     final (:AudiobookPlayerController c, persisted: _) = await open();
-    await c.seekGlobalMs(590000);
-    await c.seekGlobalMs(580000);
     await c.seekGlobalMs(595000);
+    await c.seekGlobalMs(590000);
+    await c.seekGlobalMs(583500);
     expect(c.actualSpeed, 1.0);
-    await c.seekGlobalMs(601000);
-    expect(c.actualSpeed, 1.95, reason: '越过终点，重听结束');
+    await Future<void>.delayed(const Duration(milliseconds: 1400));
+    expect(c.actualSpeed, 1.95, reason: '580000–584500 这句念完了');
+    await c.seekGlobalMs(575000);
+    expect(c.actualSpeed, 1.0);
+    await c.seekGlobalMs(585000);
+    expect(c.actualSpeed, 1.95, reason: '往前跳不是重听');
+  });
+
+  test('落在句间静音里：重听接下来的那一句', () async {
+    final (:AudiobookPlayerController c, persisted: _) = await open();
+    await c.seekGlobalMs(594700);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    expect(bestKnownMs(c.globalPosition)!, greaterThan(595000));
+    expect(c.actualSpeed, 1.0);
+  });
+
+  test('没有句子的音频：没有「那一句」可重听，不降速', () async {
+    final (:AudiobookPlayerController c, persisted: _) = await open(
+      cues: const <AudioCue>[],
+    );
+    await c.seekGlobalMs(590000);
+    expect(c.actualSpeed, 1.95);
   });
 
   test('往回跳得远（达到跳转距离）是换地方听，不降速；重听中跳远也恢复', () async {
@@ -141,7 +174,7 @@ void main() {
     await c.seekGlobalMs(589000, automatic: true);
     expect(c.actualSpeed, 1.95);
 
-    // 主动往回跳进了重听，这时查词重播：继续按原速，听到原来的终点才恢复。
+    // 主动往回跳进了重听，这时查词重播：继续按原速，念完那一句才恢复。
     await c.seekGlobalMs(585000);
     expect(c.actualSpeed, 1.0);
     await c.skipToCue(cueAt(583000), automatic: true);
