@@ -40,8 +40,10 @@ SchedNode _local({
   int foreignBookedMb = 0,
   int foreignSlots = 0,
   int? guestMost,
+  bool attended = true,
 }) => SchedNode(
   name: kSchedLocalNode,
+  attended: attended,
   guestMost: guestMost,
   platform: DistPlatform.windows,
   capabilities: capabilities,
@@ -172,7 +174,8 @@ SchedJob _job(
   id: id,
   session: 's-$id',
   kind: kind,
-  submittedUs: submittedUs,
+  // A small one is a place in the order they came in, all of them just now.
+  submittedUs: submittedUs < _now ~/ 2 ? _now + submittedUs : submittedUs,
   pending: pending,
   running: running,
   runningSpeculative: runningSpeculative,
@@ -3733,6 +3736,210 @@ void main() {
         expect(asks(local: 1, jobsMs: const <int>[3400000]), 2);
         expect(asks(local: 1, cloud: 3, jobsMs: const <int>[2400000]), 0);
         expect(asks(local: 1, cloud: 3, jobsMs: const <int>[2600000]), 4);
+      });
+    });
+
+    // 2026-12-31, 11:48 UTC, the shared scheduler of a coding session as
+    // `heavy.dart --status` had it: 13 jobs in the queue, five machines that had
+    // not paused between two batches for half an hour, one of them (cloud-3)
+    // with work of the scheduler before this one; cloud-1 gone silent, cloud-5
+    // asked for and never come, the ten others never asked for (BUG-7008).
+    group('a queue that does not get shorter:', () {
+      SchedWorld queue({required bool now, int jobs = 12}) => _world(
+        <SchedNode>[
+          _local(slots: 1, memBudgetMb: 12288, speed: 3.46, attended: false),
+          for (int i = 1; i <= 16; i++)
+            _remote(
+              'cloud-$i',
+              slots: 1,
+              cloud: true,
+              healthy: const <int>{2, 3, 4, 6}.contains(i),
+              busySlots: i == 3 ? const <int>{0} : const <int>{},
+              memBudgetMb: 14336,
+              speed: switch (i) {
+                2 => 2.42,
+                4 => 9.13,
+                _ => 8.77,
+              },
+              overheadMs: 20000,
+              prepareMs: 48000,
+              freshPrepareMs: 130000,
+              loadMs: 25000,
+            ),
+        ],
+        <SchedJob>[
+          for (final (int i, (int minutes, int suites)) in <(int, int)>[
+            (12, 5), (11, 2), (6, 3), (4, 11), (3, 1), (3, 1), //
+            // The parts of an analyze.
+            (7, 0), (7, 0), (6, 0), (6, 0), (6, 0), (6, 0),
+          ].take(jobs).indexed)
+            _job(
+              'J$i',
+              kind: suites == 0 ? SchedJobKind.analyze : SchedJobKind.test,
+              submittedUs: _now - (now ? 0 : minutes * 60 * _sec),
+              quick: true,
+              remoteAllowed: true,
+              cloudOk: true,
+              memMb: suites == 0 ? 12288 : 6912,
+              pending: suites == 0
+                  ? _units(1, 60000, from: 100 * i)
+                  : _units(suites, 12000, from: 100 * i),
+            ),
+        ],
+        running: <SchedRunning>[
+          for (final (String node, int ran, int est) in <(String, int, int)>[
+            (kSchedLocalNode, 84, 120),
+            ('cloud-2', 61, 200),
+            ('cloud-4', 12, 80),
+            ('cloud-6', 108, 180),
+          ])
+            _run(
+              't-$node',
+              'other',
+              node,
+              0,
+              memMb: 6912,
+              startedUs: _now - ran * _sec,
+              estMs: est * 1000,
+            ),
+        ],
+      );
+
+      int asks(SchedWorld w) {
+        final Map<String, int> arriving = <String, int>{};
+        for (final SchedNode n in w.nodes) {
+          // The two that did not come are asked again on their own terms.
+          if (!n.cloud ||
+              n.healthy ||
+              const <String>{'cloud-1', 'cloud-5'}.contains(n.name)) {
+            continue;
+          }
+          if (schedWorthAsking(
+            schedExpecting(w, arriving),
+            n,
+            startMs: 274000,
+          )) {
+            arriving[n.name] = 274000;
+          }
+        }
+        return arriving.length;
+      }
+
+      test('what waits is late from when it came, not from each look on', () {
+        expect(asks(queue(now: true)), lessThanOrEqualTo(2));
+        expect(asks(queue(now: false)), greaterThanOrEqualTo(8));
+      });
+
+      test('few of them that waited as long are no reason', () {
+        expect(asks(queue(now: false, jobs: 2)), 0);
+        expect(asks(queue(now: false, jobs: 6)), lessThanOrEqualTo(2));
+      });
+    });
+
+    // 2026-12-31, 10:24 to 10:28 UTC: a coding session with 16 machines to ask
+    // for and none up; the one slot of its own machine was taken, eight jobs
+    // came, and none was asked for in all that time.
+    group('the first cloud machine of a coding session:', () {
+      SchedWorld session(
+        List<(int suites, int ms)> jobs, {
+        bool attended = false,
+        bool busy = true,
+        bool sparing = false,
+        Duration? waitLeft = const Duration(minutes: 10),
+      }) => _world(
+        <SchedNode>[
+          _local(slots: 1, memBudgetMb: 12288, attended: attended),
+          for (int i = 1; i <= 16; i++)
+            _remote(
+              'cloud-$i',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              sparing: sparing,
+            ),
+        ],
+        <SchedJob>[
+          for (final (int i, (int suites, int ms)) in jobs.indexed)
+            _job(
+              'J$i',
+              remoteAllowed: true,
+              cloudOk: true,
+              memMb: 7680,
+              quick: true,
+              waitLeft: waitLeft,
+              pending: _units(suites, ms, from: 100 * i),
+            ),
+        ],
+        running: <SchedRunning>[
+          if (busy)
+            _run(
+              't37',
+              'other',
+              kSchedLocalNode,
+              0,
+              startedUs: _now - 51 * _sec,
+              estMs: 60000,
+            ),
+        ],
+      );
+      int asks(SchedWorld w) {
+        final Map<String, int> arriving = <String, int>{};
+        for (final SchedNode n in w.nodes) {
+          if (n.cloud &&
+              schedWorthAsking(
+                schedExpecting(w, arriving),
+                n,
+                startMs: 360000,
+              )) {
+            arriving[n.name] = 360000;
+          }
+        }
+        return arriving.length;
+      }
+
+      const List<(int, int)> came = <(int, int)>[
+        (20, 6000),
+        (7, 3000),
+        (30, 6000),
+        (4, 3000),
+        (6, 3000),
+        (27, 6000),
+        (12, 14000),
+        (8, 6000),
+      ];
+
+      test('comes for what waits, also when all of it gives up before it is '
+          'there', () {
+        expect(asks(session(came)), greaterThanOrEqualTo(1));
+        expect(asks(session(came.take(1).toList())), 1);
+        expect(asks(session(came, waitLeft: null)), greaterThanOrEqualTo(1));
+      });
+
+      test('as before where somebody works on the machine or its use is '
+          'spared', () {
+        expect(asks(session(came, sparing: true)), 0);
+        expect(asks(session(came, attended: true)), 0);
+      });
+
+      // The owner's own machine: jobs of a minute or two each, all of which
+      // give up after 10 minutes, long before a machine is there.
+      test('many small jobs together earn one where a few do not', () {
+        SchedWorld small(int n) => session(<(int, int)>[
+          for (int i = 0; i < n; i++) (5, 20000),
+        ], attended: true);
+        expect(asks(small(4)), 0);
+        expect(asks(small(60)), greaterThanOrEqualTo(1));
+      });
+
+      test('not for a minute of work a free slot here starts now', () {
+        expect(asks(session(<(int, int)>[(4, 5000)], busy: false)), 0);
+        expect(asks(session(<(int, int)>[(4, 5000)])), 1);
+        expect(asks(session(<(int, int)>[(40, 5000)], busy: false)), 1);
+        // One slot, two jobs: the second waits.
+        expect(
+          asks(session(<(int, int)>[(4, 5000), (4, 5000)], busy: false)),
+          1,
+        );
       });
     });
 
