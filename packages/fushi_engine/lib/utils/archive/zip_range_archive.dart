@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/utils/archive/zip_central_directory.dart';
+import 'package:fushi_engine/utils/archive/zip_entry_decoder.dart';
 
 /// 一份只能按字节区间读的 zip（云端资产、大文件）：目录已经读好，按需取其中的小条目。
 class ZipRangeArchive {
@@ -29,8 +30,9 @@ class ZipRangeArchive {
   final int _length;
   final ZipRangeRead _read;
 
-  /// 条目 [name] 的内容；没有为 null。解压前后任一超过 [maxBytes]、压缩方法不认识、数据
-  /// 损坏抛 [ZipCentralDirectoryException]。
+  /// 条目 [name] 的内容；没有为 null。声明的大小超过 [maxBytes]、实际解出的与声明的不符
+  /// （多出来的当场中止，见 [ZipEntryDecoder]）、压缩方法不认识、数据损坏抛
+  /// [ZipCentralDirectoryException]。
   Future<Uint8List?> readEntry(String name, {int maxBytes = 4 << 20}) async {
     ZipCentralDirectoryEntry? found;
     for (final ZipCentralDirectoryEntry e in entries) {
@@ -63,19 +65,15 @@ class ZipRangeArchive {
     final Uint8List data = entry.compressedSize == 0
         ? Uint8List(0)
         : await _read(start, entry.compressedSize);
-    switch (entry.method) {
-      case 0:
-        return data;
-      case 8:
-        try {
-          return Uint8List.fromList(ZLibDecoder(raw: true).convert(data));
-        } on FormatException {
-          throw ZipCentralDirectoryException('entry corrupt: $name');
-        }
-      default:
-        throw ZipCentralDirectoryException(
-          'unsupported method ${entry.method}: $name',
-        );
+    try {
+      return ZipEntryDecoder.decode(
+        name: name,
+        method: entry.method,
+        declaredSize: entry.size,
+        data: data,
+      );
+    } on FormatException catch (e) {
+      throw ZipCentralDirectoryException('entry corrupt: ${e.message}');
     }
   }
 }
