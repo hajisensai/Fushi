@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 
-/// BUG-6881 / BUG-535：manifest 必须**明确**关掉 HCPP
+/// BUG-6966 / BUG-535：manifest 必须**明确**关掉 HCPP
 /// （`io.flutter.embedding.android.EnableHcpp` = `false`）。
 ///
 /// 不写不等于关：Flutter 工具按 SDK 通道给默认值，stable 关、其余通道（含从 git 检出、

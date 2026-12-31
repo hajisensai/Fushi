@@ -50,6 +50,9 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6967](bugs/BUG-6967-settings-masthead-scroll-progress.md) | ✅ | ✅ | 设置页页头完全收起后仍随滚轮补间重复重建 |
+| [BUG-6966](bugs/BUG-6966-android-popup-see-through-hcpp.md) | ✅ | ✅ | Android 自编包的查词弹窗没有底，词条直接叠在书页上 |
+| [BUG-6965](bugs/BUG-6965-windows-update-concurrent-launcher-installer-race.md) | ✅ | ✅ | Windows 应用内更新缺少单实例互斥：双更新链并发写目录并撞进 DLL 替换空窗（找不到 fbdcdio_paranoia-2.dll） |
 | [BUG-6964](bugs/BUG-6964-paused-read-unit-accounting.md) | ✅ | ✅ | 停表期间翻动后，恢复阅读会重复计数或误扣字数和页数 |
 | [BUG-6963](bugs/BUG-6963-study-clock-millisecond-drift.md) | ✅ | ✅ | 高频阅读事件逐次截掉不足一毫秒，读速随采样频率漂移 |
 | [BUG-6962](bugs/BUG-6962-ankiconnect-https-plain-socket.md) | ✅ | ✅ | AnkiConnect 开启 HTTPS 后连接工厂仍用明文 Socket，导致向 HTTPS 端口发明文 HTTP 报 400 |
@@ -126,10 +129,7 @@
 | [BUG-6884](bugs/BUG-6884-sched-cloud-outage-reason.md) | ✅ | ✅ | 云端掉线后新的触发错误未显示在调度状态 |
 | [BUG-6883](bugs/BUG-6883-dist-capability-assertion.md) | ✅ | ✅ | 测试断言中的程序名让调度器误判节点要求 |
 | [BUG-6882](bugs/BUG-6882-sched-cloud-legacy-wake.md) | ✅ | ✅ | 旧调度器未写时间的唤醒会抢新任务的云机 |
-| [BUG-6881](bugs/BUG-6881-android-popup-see-through-hcpp.md) | ✅ | ✅ | Android 自编包的查词弹窗没有底，词条直接叠在书页上 |
 | [BUG-6881](bugs/BUG-6881-sched-guest-capacity.md) | ✅ | ✅ | 外部仓库调度漏掉热缓存和本机并发上限，还会为空闲队列叫云机 |
-| [BUG-6881](bugs/BUG-6881-settings-masthead-scroll-progress.md) | ✅ | ✅ | 设置页页头完全收起后仍随滚轮补间重复重建 |
-| [BUG-6881](bugs/BUG-6881-windows-update-concurrent-launcher-installer-race.md) | ✅ | ✅ | Windows 应用内更新缺少单实例互斥：双更新链并发写目录并撞进 DLL 替换空窗（找不到 fbdcdio_paranoia-2.dll） |
 | [BUG-6880](bugs/BUG-6880-sched-cloud-unit-capacity.md) | ✅ | ✅ | 云端补位只看提供商许可，忽略具体机器能接的单元 |
 | [BUG-6879](bugs/BUG-6879-cloud-step-before-start.md) | ✅ | ✅ | 云端步骤读取或启动失败后，机器一直忙碌且无法回收 |
 | [BUG-6878](bugs/BUG-6878-cloud-wake-after-publish-failed.md) | ✅ | ✅ | 信箱无法写入时仍唤醒云端机器 |
