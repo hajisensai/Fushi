@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T03:47:33Z",
+ "generatedAt": "2026-12-31T05:00:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f580161e757c59548ea31b1ba8d6b2caaa7ea419",
-  "seq": 41154
+  "sha": "2d7e529e660bb44ad2988c41083c52e55d2657bf",
+  "seq": 41161
  },
  "builds": [
   {
@@ -232,9 +232,11 @@
   }
  ],
  "pending": {
-  "headSha": "f580161e757c59548ea31b1ba8d6b2caaa7ea419",
-  "headSeq": 41154,
+  "headSha": "2d7e529e660bb44ad2988c41083c52e55d2657bf",
+  "headSeq": 41161,
   "prs": [
+   6059,
+   6058,
    6055,
    6054,
    6053,
@@ -265,6 +267,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "2938d0deb52ed1a564c9d0c5b8c37034a413f4cf",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "f580161e757c59548ea31b1ba8d6b2caaa7ea419",
     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
@@ -337,20 +343,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "failed",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994580"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148626"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148667"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148667"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889994532"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148667"
    }
   }
  },
@@ -742,6 +748,24 @@
    "mergedAt": "2026-12-31T03:05:59Z",
    "additions": 12,
    "deletions": 6,
+   "labels": []
+  },
+  "6058": {
+   "number": 6058,
+   "title": "只有已发布的代码能当共用调度器，小作业按实测速度估时（BUG-6968、BUG-6969）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T04:57:09Z",
+   "additions": 1683,
+   "deletions": 261,
+   "labels": []
+  },
+  "6059": {
+   "number": 6059,
+   "title": "修 develop 全量的 14 条代码检查警告",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T04:59:01Z",
+   "additions": 50,
+   "deletions": 30,
    "labels": []
   }
  }
