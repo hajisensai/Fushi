@@ -622,17 +622,19 @@ fi
   group('几台调度器共用一个信箱', () {
     const String desk = 'd20261225x0123abcd';
 
-    test('各叫各的机器，各干各的活，互不覆盖', () async {
+    test('一方叫来的机器大家都用，各干各的活，互不覆盖（BUG-7018）', () async {
       final CloudLink pc = link();
       final CloudLink session = link(name: 'session', desk: desk);
-      await pc.offer();
-      await session.offer();
-      final List<Future<bool>> served = <Future<bool>>[
-        worker('a', idle: const Duration(minutes: 1)).serve(),
-        worker('b', idle: const Duration(minutes: 1)).serve(),
-      ];
+      expect(await pc.offer(), isTrue);
+      expect(await session.offer(), isFalse);
+      final Future<bool> served = worker(
+        'a',
+        idle: const Duration(minutes: 1),
+      ).serve();
       await Future.wait(<Future<void>>[up(pc), up(session)]);
-      expect(pc.up!.boot, isNot(session.up!.boot));
+      expect(pc.up!.boot, session.up!.boot);
+      // A second one that came all the same finds no place to take.
+      expect(await worker('b').serve(), isFalse);
       final List<({int code, String out, String err})> got = await Future.wait(
         <Future<({int code, String out, String err})>>[
           call(pc, 'echo pc; exit 3'),
@@ -643,25 +645,88 @@ fi
         (3, 'pc\n'),
         (4, 'session\n'),
       ]);
+      // One gives its step up: the other's goes on.
+      final Process mine = await pc.start('ssh', <String>['c', 'sleep 60']);
+      await mine.stdin.close();
+      final Future<({int code, String out, String err})> theirs = call(
+        session,
+        'sleep 3; echo whole',
+      );
+      while (session.up?.used?.ago != Duration.zero) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await session.look();
+      }
+      await pc.end(mine);
+      expect((await theirs).out, 'whole\n');
+      await pc.look();
+      expect(pc.usedElsewhere, contains(desk));
       // Given work, a machine stays for more ([kCloudStay]).
-      served.forEach(unawaited);
+      unawaited(served);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('没了的调度器留在收件箱里的旧步骤，新来的机器不跑（BUG-7018）', () async {
+      final CloudBox gone = end('gone');
+      final String id = schedCloudId();
+      final File ran = File('${tmp.path}/ran');
+      await gone.publish(
+        cloudBranch(1, CloudLeg.inbox, desk: 'd20261224x89abcdef'),
+        <String, String>{
+          kCloudStateFile: await gone.store(
+            CloudIn(calls: <String>[id], boot: schedCloudId()).encode(),
+          ),
+          '$id/cmd': await gone.store('touch ${ran.path}'),
+          '$id/stdin': await gone.store(''),
+        },
+      );
+      final CloudLink l = link();
+      await l.offer();
+      final Future<bool> served = worker('a').serve();
+      await up(l);
+      expect((await call(l, 'echo ok')).out, 'ok\n');
+      expect(ran.existsSync(), isFalse);
+      unawaited(served);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('还是旧代码的会话照旧有自己的机器（BUG-7018）', () async {
+      final CloudBox old = end('old');
+      const String wake = '0123456789abcdef';
+      await old
+          .publish(cloudBranch(1, CloudLeg.inbox, desk: desk), <String, String>{
+            kCloudStateFile: await old.store(
+              CloudIn(
+                wake: wake,
+                wakeAtMs: DateTime.now().millisecondsSinceEpoch,
+                pooled: false,
+              ).encode(),
+            ),
+          });
+      expect(await worker('a').serve(), isTrue);
+      final Map<String, String> tips = await old.tips();
+      expect(tips[cloudBranch(1, CloudLeg.outbox, desk: desk)], isNotNull);
+      expect(tips[cloudBranch(1, CloudLeg.outbox)], isNull);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('等得最久的先有机器', () async {
       final DateTime now = DateTime.now();
       final CloudLink pc = link();
-      final CloudLink session = link(
-        name: 'session',
-        desk: desk,
-        clock: () => now.subtract(const Duration(minutes: 2)),
-      );
+      // Not at the same place: an old one's own, and the pool's.
       await pc.offer();
-      await session.offer();
-      final Future<bool> served = worker('a').serve();
-      await up(session);
+      final CloudBox old = end('session');
+      await old
+          .publish(cloudBranch(1, CloudLeg.inbox, desk: desk), <String, String>{
+            kCloudStateFile: await old.store(
+              CloudIn(
+                wake: schedCloudId(),
+                wakeAtMs: now
+                    .subtract(const Duration(minutes: 2))
+                    .millisecondsSinceEpoch,
+                pooled: false,
+              ).encode(),
+            ),
+          });
+      expect(await worker('a').serve(), isTrue);
       await pc.look();
       expect(pc.up, isNull);
-      expect(await served, isTrue);
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

@@ -745,7 +745,12 @@ const int kSchedProtocol = 1;
 /// 106: assistance also takes a pull request whose fast gate, package tests or
 /// extension checks queue at once, the test libraries being cached. Message
 /// fields unchanged.
-const int kSchedGeneration = 106;
+///
+/// 107: every scheduler with one mailbox uses the same cloud machines: one
+/// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
+/// machine another one works on is placed around, one that another asked for is
+/// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
+const int kSchedGeneration = 107;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:
