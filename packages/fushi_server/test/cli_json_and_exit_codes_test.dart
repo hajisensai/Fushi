@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
+import 'package:fushi_net_trust/testing.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/cli_environment_error.dart';
 import 'package:fushi_server/src/commands/sync_commands.dart';
@@ -218,10 +219,11 @@ void main() {
 
 class _Offline extends HttpOverrides {
   @override
-  HttpClient createHttpClient(SecurityContext? context) =>
-      super.createHttpClient(context)
-        ..connectionFactory = (Uri uri, String? host, int? port) =>
-            throw const SocketException('offline');
+  HttpClient createHttpClient(SecurityContext? context) {
+    final HttpClient client = super.createHttpClient(context);
+    connectOnlyTo(client, () => throw const SocketException('offline'));
+    return client;
+  }
 }
 
 class _Sink implements Stdout {

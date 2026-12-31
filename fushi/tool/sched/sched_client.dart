@@ -54,7 +54,8 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 
-import '../test_flow/heavy_budget.dart' show HeavyKind, heavyLeaseSkipReason;
+import '../test_flow/heavy_budget.dart'
+    show HeavyCompile, HeavyKind, heavyLeaseSkipReason, kHeavyLeaseEnv;
 import '../test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'sched_launch.dart';
 import 'sched_model.dart';
@@ -77,6 +78,7 @@ class SchedLeaseRequest {
     this.waitMax,
     this.via,
     this.urgent,
+    required this.compile,
   });
 
   final HeavyKind kind;
@@ -112,6 +114,11 @@ class SchedLeaseRequest {
   /// heavyUrgentWhy); null: it does not.
   final String? urgent;
 
+  /// How it compiles (heavy_compile.dart heavyCompileOf); null: not at all.
+  /// To be said by everyone: a native one that leaves it out is taken for an
+  /// older client's (heavy_budget.dart heavyCompileUnsaid).
+  final HeavyCompile? compile;
+
   /// This with [waitMax].
   SchedLeaseRequest waiting(Duration? waitMax) => SchedLeaseRequest(
     kind: kind,
@@ -127,6 +134,7 @@ class SchedLeaseRequest {
     waitMax: waitMax,
     via: via,
     urgent: urgent,
+    compile: compile,
   );
 }
 
@@ -464,12 +472,20 @@ class SchedStatus {
 
 abstract class SchedClient {
   /// Connects (starting / upgrading the daemon when needed). [log] gets
-  /// lines like `heavy: starting the scheduler ...`.
+  /// lines like `heavy: starting the scheduler ...`. [compiles]: what it
+  /// leases for is one compile (HeavyCompile.waits), which takes its threads
+  /// also inside another run's place ([kSchedCompileEnv]).
   static Future<SchedClient> connect({
     required String purpose,
     void Function(String line)? log,
     Map<String, String>? environment,
-  }) => _connect(purpose: purpose, log: log, environment: environment);
+    bool compiles = false,
+  }) => _connect(
+    purpose: purpose,
+    log: log,
+    environment: environment,
+    compiles: compiles,
+  );
 
   /// A private checkout's client: leases and jobs pinned to this machine
   /// go to [own] (its private daemon), every job that may go to another
@@ -544,10 +560,37 @@ Future<SchedClient> _connect({
   required String purpose,
   void Function(String line)? log,
   Map<String, String>? environment,
+  bool compiles = false,
 }) async {
   final Map<String, String> env = environment ?? Platform.environment;
   final String? skip = heavyLeaseSkipReason(env);
-  if (skip != null) return _OffClient(skip);
+  if (skip != null) {
+    final SchedEndpoint? step = compiles ? schedCompileStepOf(env) : null;
+    if (step == null) return _OffClient(skip);
+    final _Hello h = await _hello(
+      step,
+      kSchedCompilePurpose,
+      null,
+      parent: env[kHeavyLeaseEnv],
+    );
+    if (h.client case final SchedClient client) return client;
+    // Killed: what runs of it runs on, and its compiles are the business of
+    // the one that hands out this machine's threads now. A compile takes no
+    // slot, so asking there does not wait for the run it is a step of.
+    log?.call(
+      'sched: the scheduler this run is of is gone '
+      '(${h.problem ?? h.newer ?? 'an older generation answers'}); asking the '
+      'one there is now',
+    );
+    return _connect(
+      purpose: purpose,
+      log: log,
+      environment: <String, String>{...env}
+        ..remove(kHeavyLeaseEnv)
+        ..remove(kSchedCompileEnv)
+        ..remove(kSchedCompileStateEnv),
+    );
+  }
   final String? toolDir = schedToolDir();
   final SchedScope scope = schedScope(environment: env, toolDir: toolDir);
   if (!scope.shared) log?.call('sched: ${scope.why}');
@@ -1152,8 +1195,9 @@ class _Hello {
 Future<_Hello> _hello(
   SchedEndpoint ep,
   String purpose,
-  String? distConfig,
-) async {
+  String? distConfig, {
+  String? parent,
+}) async {
   final Socket socket;
   try {
     socket = await Socket.connect(
@@ -1211,6 +1255,7 @@ Future<_Hello> _hello(
       wire,
       '${first['session']}',
       first['pid'] as int? ?? ep.pid,
+      parent: parent,
     );
     router.onMessage = client._onMessage;
     return _Hello(client: client);
@@ -1311,11 +1356,15 @@ class _DaemonClient implements SchedClient {
     this.session,
     this.daemonPid, {
     this.generation = kSchedGeneration,
+    this.parent,
   }) {
     unawaited(_wire.closed.then((Object? e) => _lost(e)));
   }
 
   final SchedWire _wire;
+
+  /// The grant its leases are steps of ([SchedLeaseWire.parent]).
+  final String? parent;
   final String session;
   final int daemonPid;
 
@@ -1367,6 +1416,8 @@ class _DaemonClient implements SchedClient {
         waitMax: request.waitMax,
         via: request.via,
         urgent: request.urgent,
+        compile: request.compile,
+        parent: parent,
       ),
     );
     return p.done.future;

@@ -65,7 +65,9 @@ class _Libc {
 
 /// 在 stdout 隔离下跑 [body]（见库注释）。平台不支持或 `dup` 失败时直接跑 [body]。
 ///
-/// 结束时把 fd 1 还原（进程内多次调用 CLI——测试——不能把 stdout 永久改道）。
+/// fd 1 是全进程的：改道期间，同进程里**任何**人写 stdout 都会落到 stderr，不只是
+/// [body]。所以只有独占整个进程的调用方才能用（见 `runFushiServerCli` 的
+/// `ownsStdout`）；结束时还原 fd 1 挡不住这段窗口。
 Future<T> runWithJsonStdoutIsolation<T>(Future<T> Function() body) async {
   final _Libc? libc = _Libc.open();
   if (libc == null) return body();

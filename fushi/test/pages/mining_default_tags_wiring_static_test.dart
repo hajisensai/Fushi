@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/source_corpus.dart';
 
 /// 源码守卫（TODO-115）：制卡默认标签接线。
 ///
@@ -65,34 +70,46 @@ void main() {
     );
   });
 
-  test(
-    '两后端 mineEntry 都经 buildNoteTagsForContext 把 context.source 传给 buildNoteTags',
-    () {
-      for (final String path in <String>[
-        '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart',
-        '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-      ]) {
-        final String src = File(path).readAsStringSync();
+  test('每个制卡目标新建时都走 newNoteTags，不自己拼标签（BUG-6976）', () {
+    // 目录枚举：凡混入 AnkiNoteComposer / 继承 BaseAnkiRepository、并自己拼标签的文件都在内，
+    // 新加的制卡目标不用登记也会被查到。
+    final List<String> composing = <String>[];
+    for (final String root in <String>[
+      '../packages/fushi_anki/lib',
+      '../packages/fushi_engine/lib',
+      'lib',
+    ]) {
+      for (final SourceFile file in dartSourcesUnder(root)) {
+        final String path = file.path;
+        if (path.endsWith('/anki_note_composer.dart')) continue;
+        final String code = file.maskedCode;
         expect(
-          src,
-          contains('buildNoteTagsForContext('),
-          reason: '$path 必须经共用的 buildNoteTagsForContext 组装标签',
+          code,
+          isNot(contains(RegExp(r'\bbuildNoteTags\('))),
+          reason: '$path 不得绕过共用入口自己拼标签（会漏作品标签 / 来源分类）',
         );
-        expect(
-          src,
-          isNot(contains('buildNoteTags(')),
-          reason: '$path 不得绕过共用函数自己拼标签（会漏传来源）',
-        );
+        if (code.contains('newNoteTags(')) composing.add(path.split('/').last);
       }
-      expect(
-        DartSource.library(
-          '../packages/fushi_anki/lib/src/base_anki_repository.dart',
-        ).declarationCode('buildNoteTagsForContext'),
-        allOf(contains('buildNoteTags('), contains('source: context.source')),
-        reason: '必须把来源透传给 buildNoteTags（否则分类标签不生效）',
-      );
-    },
-  );
+    }
+    expect(
+      composing,
+      unorderedEquals(<String>[
+        'anki_repository.dart',
+        'ankiconnect_repository.dart',
+        'ankimobile_repository.dart',
+        'anki_sync_miner.dart',
+        'srs_miner.dart',
+      ]),
+      reason: '新建卡片的标签入口清单',
+    );
+    expect(
+      DartSource.library(
+        '../packages/fushi_anki/lib/src/anki_note_composer.dart',
+      ).declarationCode('buildNoteTagsForContext'),
+      allOf(contains('buildNoteTags('), contains('source: context.source')),
+      reason: '必须把来源透传给 buildNoteTags（否则分类标签不生效）',
+    );
+  });
 
   test('reader 制卡入口指定 book 来源', () {
     final String src = readReaderPageSource();

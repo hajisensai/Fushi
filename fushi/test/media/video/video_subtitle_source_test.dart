@@ -1409,7 +1409,7 @@ At least one output file must be specified
       );
     });
 
-    test('BUG-6949：蓝光分集照常枚举，不同盘的同名分集不共用抽取缓存', () async {
+    test('BUG-6973：蓝光分集照常枚举，不同盘的同名分集不共用抽取缓存', () async {
       final List<String> episodes = <String>[];
       for (final (String disc, int size) in <(String, int)>[
         ('Vol.1', 300),

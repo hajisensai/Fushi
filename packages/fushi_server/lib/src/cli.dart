@@ -234,7 +234,17 @@ String _usageText(ArgParser parser) {
   return '$b';
 }
 
-Future<ExitCode> runFushiServerCli(List<String> args) async {
+/// 跑一条 `fushi_server` 命令，返回退出码。
+///
+/// [ownsStdout]：这次调用独占整个进程的 fd 1，`--json` 时可以把它改道
+/// （[runWithJsonStdoutIsolation]）。只有进程入口 `bin/fushi_server.dart` 传 true。
+/// 嵌在别人进程里的调用不行：fd 1 是全进程的，`dart test` 把所有套件跑在同一个
+/// 进程里，改道期间 reporter 的事件会全部落到 stderr，那段时间开始加载的套件就成了
+/// 「没有任何输出」（BUG-6986）。
+Future<ExitCode> runFushiServerCli(
+  List<String> args, {
+  bool ownsStdout = false,
+}) async {
   if (serveStopDeadlineOverride() case final Duration forced) {
     stderr.writeln(
       'warning: $kServeStopDeadlineOverrideEnv=${forced.inMilliseconds} is set '
@@ -295,7 +305,7 @@ Future<ExitCode> runFushiServerCli(List<String> args) async {
   );
   try {
     // --json：stdout 只留给最终 JSON，后台 isolate / 原生库的打印整体改道 stderr。
-    if (ctx.io.json) {
+    if (ctx.io.json && ownsStdout) {
       return await runWithJsonStdoutIsolation(
         () => _dispatch(parser, command, ctx),
       );
