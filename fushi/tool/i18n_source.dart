@@ -53,6 +53,16 @@ const String kI18nZhCnLocale = 'zh-CN';
 /// (relative to fushi/; slang.yaml `input_directory`). Untracked.
 const String kI18nAssembledDir = '.dart_tool/fushi_i18n';
 
+/// What gen_i18n.dart's output is made from besides the source tree, relative to
+/// fushi/. Its stamp hashes these, and the per-suite result cache
+/// (test_flow/suite_inputs.dart) asks for them.
+const List<String> kI18nGeneratorInputs = <String>[
+  'slang.yaml',
+  '../pubspec.lock',
+  'tool/gen_i18n.dart',
+  'tool/i18n_source.dart',
+];
+
 /// Encode [json] exactly as every i18n file is stored on disk: two-space
 /// indent, trailing newline. Keys are written in the map's order; the writers
 /// here always pass a key-sorted map.

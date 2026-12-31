@@ -1397,6 +1397,7 @@ final Map<String, String> _released = <String, String>{
   '1/90': _fields90,
   '1/92': _fields90,
   '1/93': _fields90,
+  '1/94': _fields90,
 };
 
 /// `lease` and `submit` may say why they are `urgent`.

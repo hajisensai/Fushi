@@ -380,13 +380,27 @@ else
     len=$(( len + ${#f} + 1 ))
   done
   starts+=("${#files[@]}")
+  # What each suite looks at on the file system, for the coordinator's cache of
+  # green suites: the checkout's own recorder, so that it and what reads its
+  # lines are of one commit. It says nothing where it cannot record.
+  recorder="$DIST_CHECKOUT/fushi/tool/test_flow/suite_reads.sh"
+  reads=()
+  runs=0
+  if [ -z "$coverage" ] && [ -z "$windows" ] && [ -f "$recorder" ]; then
+    mkdir "$tmp/suite_reads"
+    while IFS= read -r line; do
+      reads+=("$line")
+    done < <(bash "$recorder" begin "$tmp/suite_reads" "$DIST_CHECKOUT" "$runner")
+  fi
   for (( c = 0; c + 1 < ${#starts[@]}; c++ )); do
     # Ended past its memory ceiling: the rest is no verdict either.
     wp_over && break
     from=${starts[$c]}
     count=$(( ${starts[$((c + 1))]} - from ))
     rm -f "$cov"
-    run_child "$runner" "${args[@]}" ${covarg[@]+"${covarg[@]}"} "$@" \
+    runs=$((runs + 1))
+    run_child ${reads[@]+"${reads[@]}"} \
+      "$runner" "${args[@]}" ${covarg[@]+"${covarg[@]}"} "$@" \
       "${files[@]:$from:$count}"
     status=$?
     [ "$rc" -eq 0 ] && rc=$status
@@ -396,6 +410,13 @@ else
       printf '"}\n'
     fi
   done
+  if [ "${#reads[@]}" -gt 0 ]; then
+    if [ "$runner" = dart ]; then
+      bash "$recorder" collect "$tmp/suite_reads" "$DIST_CHECKOUT" "$runs"
+    else
+      bash "$recorder" collect "$tmp/suite_reads" "$DIST_CHECKOUT"
+    fi
+  fi
 fi
 batch_tmp_check
 wp_work_end "$state" "$rc"

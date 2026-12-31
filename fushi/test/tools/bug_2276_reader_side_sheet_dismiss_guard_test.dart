@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 
+import '../flutter_test_config.dart' as app_defaults;
 import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/reader_js_event_source.dart';
@@ -21,7 +22,9 @@ import '../helpers/reader_js_event_source.dart';
 /// cull rect 细节），而是接住 WebView **已经收到**的那次点击：正文 tap 桥在
 /// 「抽屉正压着正文」时先关抽屉并吞掉该次点击。其它平台遮罩照常吃点击、JS 侧根本
 /// 不会上报 tap，判据恒假、行为零变化。
-void main() {
+Future<void> main() => app_defaults.testExecutable(_tests);
+
+void _tests() {
   group('BUG-2276 readerWebViewPointerClosesSideSheet 判据', () {
     test('抽屉开着且阅读器不是顶层路由 → 这次点击用来关抽屉', () {
       expect(
