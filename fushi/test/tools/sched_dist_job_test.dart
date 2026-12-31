@@ -2082,6 +2082,87 @@ void main() {
       ]);
     });
 
+    // BUG-6969: exit 0 and a green done, not a word of two suites. It went
+    // down as red with no re-run ("which test failed is not known").
+    /// Batch [task] of [ids] on [node], only [told] of its suites reported.
+    void quietBatch(
+      FakeHandle h,
+      String task,
+      String node,
+      List<int> ids, {
+      required int told,
+    }) {
+      h.emit(SchedRemoteStarted(task: task, node: node, slot: 0, units: ids));
+      for (final String l in suiteEvents(<String>[
+        for (final int u in ids.take(told)) h.pathOf(u),
+      ])) {
+        h.emit(SchedRemoteLine(task, l));
+      }
+      h.emit(
+        SchedRemoteDone(
+          task: task,
+          node: node,
+          exitCode: 0,
+          ran: const Duration(seconds: 3),
+        ),
+      );
+    }
+
+    test('a batch that reported success without a word of some suites goes to '
+        'another node by itself (BUG-6969)', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(units.length, 4, reason: 'the whole batch, once more');
+          expect(avoid.values.toSet(), <String>{'self-mac'});
+          h.remoteBatch('r2', 'self-linux', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        quietBatch(h, 'r1', 'self-mac', h.unitIds, told: 2);
+      });
+      expect(await runTest(client, spec()), 0);
+      expect(printed.last, contains('PASSED - 4 of 4'));
+      expect(runLog(), contains('requeued on another node: 2 suite(s)'));
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'ok',
+      ]);
+    });
+
+    test('unreported on the other node too, or a test red there: never green, '
+        'no third run (BUG-6969)', () async {
+      for (final bool red in <bool>[false, true]) {
+        makeRepo();
+        int asked = 0;
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            if (units.isEmpty) return;
+            final List<int> ids = <int>[for (final SchedUnit u in units) u.id];
+            if (++asked > 1) {
+              // The look at whose red it is: nobody can take it.
+              h.emit(SchedUnplaceable(units: ids, why: 'none'));
+              return;
+            }
+            red
+                ? h.remoteBatch(
+                    'r2',
+                    'self-linux',
+                    ids,
+                    red: <String>{h.pathOf(ids.last)},
+                  )
+                : quietBatch(h, 'r2', 'self-linux', ids, told: 2);
+            h.emit(const SchedJobDone());
+          };
+          quietBatch(h, 'r1', 'self-mac', h.unitIds, told: 2);
+        });
+        expect(await runTest(client, spec()), 1);
+        expect(printed.last, contains('FAILED'));
+        if (!red) expect(asked, 1);
+      }
+    });
+
     test('a batch whose runner dies again on its retry has no fair run: red '
         '(not PASSED), retried only once, no suite a "never started" red, '
         'the gate sees every suite without a fair run (BUG-6030)', () async {
