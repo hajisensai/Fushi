@@ -36,6 +36,7 @@ import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart'
     show ImmersionMiningEngine;
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
+import 'package:fushi/src/mining/omitted_mining_media.dart';
 import 'package:fushi/src/mining/youtube_clip_miner.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
@@ -405,11 +406,23 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
   // 录片段还是录动图由**目标模板**决定（[resolveTargetMiningImageMode]）：模板不原样
   // 渲染图片字段时同步片段卡什么都显示不出来。必须在下面的转码之前求值；没录到
   // 片段的来源出不了同步片段，不必问模板。
-  final VideoMiningImageMode imageMode = payload.clipBytes == null
+  //
+  // 卡片不要的那一份（用户明确不要 / 没有字段要）同样在转码之前判：不要图片时不出片段。
+  final OmittedMiningMedia? omitted = payload.clipBytes == null
+      ? null
+      : await resolveOmittedMiningMedia(
+          repo: repo,
+          fields: payload.fields,
+          omitCover: media.omitCover,
+          omitAudio: media.omitAudio,
+        );
+  final VideoMiningImageMode imageMode = omitted == null
       ? media.imageMode
+      : media.imageMode.isVideoClip && (omitted.cover || media.omitAudio)
+      ? VideoMiningImageMode.gif
       : await resolveTargetMiningImageMode(media.imageMode, repo: repo);
   ImmersionCaptureResult cap = const ImmersionCaptureResult(error: 'skip');
-  if (payload.clipBytes != null) {
+  if (omitted != null) {
     // Netflix 批量录制的片段边界即句子边界（seek 到句首 → 录到字幕变化停），整段转码 [0,时长]。
     // 扩展 mineClip 不发段内窗/gifEnd（批量回放全自动、无查词交互、无鼠标/弹窗）→ 无从也无须裁段内窗（V16#4）。
     final int clipDurationMs = payload.clipDurationMs ?? 6000;
@@ -452,6 +465,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       stillTarget: stillTarget,
       // BUG-2192：裁掉录屏片段四周的播放器黑底（扩展按 <video> 几何给的比例矩形）。
       crop: payload.clipCrop,
+      omitCover: omitted.cover,
+      omitAudio: omitted.audio(inClip: imageMode.isVideoClip),
     );
   }
   // 片段模式下**录到了**片段却没导出同步视频，才是真失败（录制有声、导出坏了），
