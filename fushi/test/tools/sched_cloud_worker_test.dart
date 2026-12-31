@@ -652,15 +652,52 @@ fi
         session,
         'sleep 3; echo whole',
       );
-      while (session.up?.used?.ago != Duration.zero) {
+      while (session.up!.exits.values.where((int? e) => e == null).length < 2) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await session.look();
       }
       await pc.end(mine);
       expect((await theirs).out, 'whole\n');
-      await pc.look();
-      expect(pc.usedElsewhere, contains(desk));
       // Given work, a machine stays for more ([kCloudStay]).
+      unawaited(served);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('机器归谁看检出锁：没抢到的一方不算在用，放掉就谁都能用（BUG-7024）', () async {
+      final CloudLink pc = link();
+      final CloudLink session = link(name: 'session', desk: desk);
+      await pc.offer();
+      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
+      final Future<bool> served = w.serve();
+      await Future.wait(<Future<void>>[up(pc), up(session)]);
+      final String checkout = Directory(disk(w)).parent.parent.path;
+      if (!Directory('$checkout/.git').existsSync()) {
+        git(<String>['init', '--quiet', checkout]);
+      }
+      Future<int> slot(CloudLink l, String verb, String tenure) async =>
+          (await call(
+            l,
+            'bash ${Directory.current.path}/tool/dist_test/worker_slot.sh '
+            '$verb $checkout $tenure 0 ${verb == 'take' ? 'handover' : ''}',
+          )).code;
+      Future<List<String?>> seen() async {
+        // What it says once every call here is over.
+        final int beat = pc.up!.beat;
+        do {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await pc.look();
+          await session.look();
+        } while (pc.up!.beat < beat + 2 || session.up!.beat < beat + 2);
+        return <String?>[pc.usedElsewhere, session.usedElsewhere];
+      }
+
+      expect(await slot(pc, 'take', '20261231-120000-aaaa'), 0);
+      expect(await seen(), <Object?>[null, contains('owner')]);
+      expect(await slot(session, 'take', '20261231-120000-bbbb'), 75);
+      expect(await seen(), <Object?>[null, contains('owner')]);
+      expect(await slot(pc, 'drop', '20261231-120000-aaaa'), 0);
+      expect(await seen(), <String?>[null, null]);
+      expect(await slot(session, 'take', '20261231-120000-bbbb'), 0);
+      expect(await seen(), <Object?>[contains(desk), null]);
       unawaited(served);
     }, timeout: const Timeout(Duration(minutes: 2)));
 

@@ -566,7 +566,9 @@ class _TestLink extends CloudLink {
   @override
   Future<void> look() async {}
   @override
-  Future<bool> offer({void Function(Map<int, int> untilMs)? asked}) async {
+  Future<bool> offer({
+    void Function(Map<int, CloudWanted> others)? asked,
+  }) async {
     offers++;
     entered?.complete();
     if (release != null) {

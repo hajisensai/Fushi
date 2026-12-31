@@ -149,42 +149,70 @@ void main() {
       });
     }
 
-    test('同一个位置只叫一台：先叫的算数，后叫的撤回，并知道别人在等哪几台', () async {
-      final DateTime now = DateTime.now();
-      final CloudLink pc = link(
+    test('同一个位置只叫一台：先到信箱的去叫，后到的不叫，并知道别人在叫哪几台（BUG-7024）', () async {
+      final DateTime start = DateTime.now();
+      DateTime now = start;
+      final CloudLink pc = link(clock: () => now);
+      // Its clock is behind: what it says is older, and it came later.
+      final CloudLink session = link(
+        name: 's',
+        desk: desk,
         clock: () => now.subtract(const Duration(seconds: 5)),
       );
-      final CloudLink session = link(name: 's', desk: desk, clock: () => now);
       expect(await pc.offer(), isTrue);
-      Map<int, int> asked = const <int, int>{};
+      Map<int, CloudWanted> asked = const <int, CloudWanted>{};
       expect(await session.offer(asked: (m) => asked = m), isFalse);
       expect(asked.keys, <int>[1]);
-      final List<CloudAsk> open = await end(
-        'reader',
-      ).open(nowMs: now.millisecondsSinceEpoch);
-      expect(open.map((CloudAsk a) => a.by), <String?>[null]);
+      expect(
+        await end('reader').open(nowMs: now.millisecondsSinceEpoch),
+        hasLength(1),
+      );
       final SchedCloudAskedElsewhere elsewhere = SchedCloudAskedElsewhere()
         ..saw(asked);
-      final int ms = now.millisecondsSinceEpoch;
-      expect(elsewhere.has(1, nowMs: ms), isTrue);
-      expect(elsewhere.has(2, nowMs: ms), isFalse);
-      expect(
-        elsewhere.has(1, nowMs: ms + kCloudWakeKept.inMilliseconds),
-        isFalse,
-        reason: '没来的不一直占着',
+      expect(elsewhere.has(session), isTrue);
+      now = start.add(kCloudWakeKept + const Duration(seconds: 10));
+      expect(elsewhere.has(session), isFalse, reason: '没来的不一直占着');
+      expect(await session.offer(), isTrue);
+      now = start;
+    });
+
+    test('叫不成的让出来；叫来的走了以后别人马上能再叫（BUG-7024）', () async {
+      final CloudLink pc = link();
+      final CloudLink session = link(name: 's', desk: desk);
+      expect(await pc.offer(), isTrue);
+      expect(await session.offer(), isFalse);
+      await pc.withdraw();
+      Map<int, CloudWanted> asked = const <int, CloudWanted>{};
+      expect(await session.offer(asked: (m) => asked = m), isTrue);
+      expect(asked, isEmpty);
+      final String wake = (await end('reader').wanted())[1]!.wake!;
+      await say(
+        CloudOut(
+          boot: '0123456789abcdef',
+          beat: 1,
+          atMs: DateTime.now().millisecondsSinceEpoch,
+          wakes: <String>{wake},
+          closed: true,
+        ),
       );
+      await pc.look();
+      expect(await pc.offer(), isTrue);
     });
 
     test('同时叫：两边都看得到对方，恰好一边去叫', () async {
       final DateTime now = DateTime.now();
-      final List<bool> fires = await Future.wait(<Future<bool>>[
-        link(clock: () => now).offer(),
-        link(name: 's', desk: desk, clock: () => now).offer(),
-        link(name: 't', desk: 'd20261225x89abcdef', clock: () => now).offer(),
-      ]);
-      // Each looks after its own is out: never two, and whoever was first to
-      // look may be the one that is behind.
-      expect(fires.where((bool f) => f), hasLength(1));
+      final List<CloudLink> all = <CloudLink>[
+        link(clock: () => now),
+        link(name: 's', desk: desk, clock: () => now),
+        link(name: 't', desk: 'd20261225x89abcdef', clock: () => now),
+      ];
+      for (int round = 0; round < 3; round++) {
+        final List<bool> fires = await Future.wait(<Future<bool>>[
+          for (final CloudLink l in all) l.offer(),
+        ]);
+        expect(fires.where((bool f) => f), hasLength(1));
+        await all[fires.indexOf(true)].withdraw();
+      }
     });
 
     test('在的机器谁都看得见；别人正用着、刚用完的绕开，放久了的可以用', () async {
@@ -424,8 +452,10 @@ void main() {
       String boot = '0123456789abcdef',
       Map<String, String> hello = const <String, String>{},
       Duration? leavesIn,
+      CloudUse? used,
     }) => CloudOut(
       leavesIn: leavesIn,
+      used: used,
       hello: hello,
       boot: boot,
       beat: beat,
@@ -491,6 +521,33 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       expect(l.downWhy, isNot(told), reason: '给人看的那句照报多久了');
       expect(n.missed!.why, first.why);
+    });
+
+    test('提前传快照只传给自己正占着的机器，不把空着的都占下来（BUG-7024）', () async {
+      final CloudBox cloud = end('cloud');
+      final CloudLink l = link();
+      final _Machine m = _Machine();
+      final CloudSchedRemote n = over(l, m);
+      await say(cloud, machine(hello: _hello));
+      await n.probe();
+      await n.prefetch(snapshot, log: said.add);
+      expect(m.prefetched, 0, reason: '空着，谁都能用');
+
+      m.heldSlots = <int>{0};
+      await n.prefetch(snapshot, log: said.add);
+      expect(m.prefetched, 1);
+
+      await say(
+        cloud,
+        machine(
+          beat: 2,
+          hello: _hello,
+          used: (desk: 'd20261225x0123abcd', ago: Duration.zero),
+        ),
+      );
+      await l.look();
+      await n.prefetch(snapshot, log: said.add);
+      expect(m.prefetched, 1, reason: '已经归别人');
     });
 
     test('刚启动、还没读过信箱：先看一眼再说机器在不在', () async {
@@ -2611,7 +2668,22 @@ void main() {
 }
 
 /// The node behind a cloud machine that is there.
+const Map<String, String> _hello = <String, String>{'exes': 'node'};
+
 class _Machine implements SchedRemote {
+  int prefetched = 0;
+  @override
+  Set<int> heldSlots = <int>{};
+
+  @override
+  Future<void> prefetch(
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+    bool Function()? wanted,
+  }) async {
+    prefetched++;
+  }
+
   int readied = 0;
   Future<void> Function()? prepare;
 
@@ -2730,6 +2802,7 @@ class _WakeLink extends CloudLink {
   }
 
   @override
-  Future<bool> offer({void Function(Map<int, int> untilMs)? asked}) async =>
-      true;
+  Future<bool> offer({
+    void Function(Map<int, CloudWanted> others)? asked,
+  }) async => true;
 }
