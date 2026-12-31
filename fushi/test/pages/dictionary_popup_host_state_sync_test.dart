@@ -71,6 +71,7 @@ void main() {
     onSetSentenceContext: draft == null ? null : (_, _) async => 0,
     onClearSentenceDraft: draft == null ? null : () async => 0,
     sentenceContextCounts: draft?.contextCounts,
+    sentenceContextLocked: draft?.locked,
     onDismiss: () {},
     onTextSelected: (_, _, _, _) {},
     onLinkClick: (_, _) {},
@@ -120,6 +121,32 @@ void main() {
 
     draft.clear();
     expect(pushedCounts().last, kNoSentenceContext);
+  });
+
+  testWidgets('上下文锁：锁上 / 解开都推给页面，重推带现值', (WidgetTester tester) async {
+    final RegExp lockPattern = RegExp(
+      r'window\.setSentenceContextLocked\((true|false)\);',
+    );
+    String lastPushed() => <String>[
+      for (final String script in harness.scripts)
+        for (final Match m in lockPattern.allMatches(script)) m.group(1)!,
+    ].last;
+    final MiningSentenceDraft draft = MiningSentenceDraft();
+    final GlobalKey<DictionaryPopupWebViewState> key =
+        GlobalKey<DictionaryPopupWebViewState>();
+    final mount = await mounter(tester);
+    await mount(
+      () => layer(webViewKey: key, result: makeResult('語'), draft: draft),
+    );
+    expect(lastPushed(), 'false');
+    draft.lock(const MiningDraftSentence(sentence: '乙。'));
+    expect(lastPushed(), 'true');
+    await mount(
+      () => layer(webViewKey: key, result: makeResult('別'), draft: draft),
+    );
+    expect(lastPushed(), 'true');
+    draft.unlock();
+    expect(lastPushed(), 'false');
   });
 
   testWidgets('嵌套层后挂上来，第一次渲染就带着草稿现值', (WidgetTester tester) async {

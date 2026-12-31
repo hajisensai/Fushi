@@ -815,6 +815,7 @@ final class PopupSentenceBridge {
     required this.onSetSentenceContext,
     required this.onClearSentenceDraft,
     required this.contextCounts,
+    required this.contextLocked,
   }) : assert(
          (onSetSentenceContext == null) == (contextCounts == null),
          '能加减句的宿主必须给出草稿的实际句数，否则弹窗显示不出真正会制进卡片的上下文',
@@ -851,6 +852,10 @@ final class PopupSentenceBridge {
   /// 宿主草稿里前文 / 后文此刻的实际句数。弹窗「上 N 句 / 下 N 句」只显示它：变了就推，
   /// 每次全量重推也带上，页面不自己加减、不自己归零。与 [onSetSentenceContext] 同有同无。
   final ValueListenable<SentenceContextCounts>? contextCounts;
+
+  /// 宿主草稿的上下文锁（[MiningSentenceDraft.locked]）：锁着时每个词条的「高级制卡」按钮
+  /// 换成锁形，用户不开对话框也看得见后面的卡用的是锁住的那一段。null = 这个表面没有锁。
+  final ValueListenable<bool>? contextLocked;
 
   /// TODO-382「+句」可撤销：popup 点「清空已加句子」经 `clearSentenceDraft` JS
   /// 处理器触发本回调，宿主清空草稿并回传清空后句数（恒 0）；计数随 [contextCounts] 归零。
@@ -1197,6 +1202,7 @@ class DictionaryPopupWebViewState
   static const Object _kAnkiTargetSlot = #ankiMiningTarget;
   static const Object _kProfileTargetSlot = #profileMiningTarget;
   static const Object _kSentenceContextSlot = #sentenceContext;
+  static const Object _kSentenceLockSlot = #sentenceContextLock;
 
   Listenable? _chromeListenable;
   bool _watchesMiningTarget = false;
@@ -1245,13 +1251,20 @@ class DictionaryPopupWebViewState
   // ── 句子上下文的计数（[PopupSentenceBridge.contextCounts]）──────────
 
   ValueListenable<SentenceContextCounts>? _contextCounts;
+  ValueListenable<bool>? _contextLocked;
 
   void _bindSentenceContext() {
     final ValueListenable<SentenceContextCounts>? counts =
         widget.host.sentences?.contextCounts;
-    if (identical(counts, _contextCounts)) return;
+    final ValueListenable<bool>? locked = widget.host.sentences?.contextLocked;
+    if (identical(counts, _contextCounts) &&
+        identical(locked, _contextLocked)) {
+      return;
+    }
     _contextCounts = counts;
+    _contextLocked = locked;
     listenTo(counts, _pushSentenceContext, slot: _kSentenceContextSlot);
+    listenTo(locked, _pushSentenceContext, slot: _kSentenceLockSlot);
     _pushSentenceContext();
   }
 
@@ -1264,7 +1277,9 @@ class DictionaryPopupWebViewState
     final SentenceContextCounts counts =
         _contextCounts?.value ?? kNoSentenceContext;
     return 'window.setSentenceContextMirror && '
-        'window.setSentenceContextMirror(${counts.prev}, ${counts.next});';
+        'window.setSentenceContextMirror(${counts.prev}, ${counts.next});'
+        'window.setSentenceContextLocked && '
+        'window.setSentenceContextLocked(${_contextLocked?.value ?? false});';
   }
 
   /// 弹窗自己补的宿主动作：切换制卡目标（配置 / 牌组，用户建议 #fiwDIpFep7）。两个视图模型
@@ -3431,6 +3446,7 @@ JSON.stringify((function(){
       // Flutter 对话框，文案走 slang，不经这里。
       window.i18nCtx = {
         advancedMining: ${jsonEncode(t.popup_advanced_mining_button)},
+        advancedMiningLocked: ${jsonEncode(t.popup_advanced_mining_button_locked)},
       };
       // 跨应用语音缓存「调整句子音频」入口门控（见 [AppPopupBridgeHost.crossAppAudio]）。
       window.__fushiCrossAppAudioHost = $crossAppAudioHost;
