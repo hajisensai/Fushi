@@ -23,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/disc/music_disc_media.dart'
     show isMusicDiscTitlePath, musicDvdDemuxerSource;
+import 'package:fushi_engine/media/music/host/music_host_disc_art.dart';
 import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/lyrics/music_local_lyrics.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
@@ -100,11 +101,13 @@ class EngineMusicLibraryHost {
     MusicStreamMaterializer? materializer,
     bool? cddaSupported,
     MusicLocalLyrics? localLyrics,
+    MusicHostDiscArt? discArt,
     this.videoMatcher,
     this.verifyPasscode,
     DateTime Function()? now,
   }) : _database = database,
        _localLyrics = localLyrics ?? MusicLocalLyrics(),
+       _discArt = discArt ?? MusicHostDiscArt(),
        _animeEpisodeFile = animeEpisodeFile,
        _embeddedCover = embeddedCover ?? _readEmbeddedCover,
        _networkSource = networkSource,
@@ -129,6 +132,9 @@ class EngineMusicLibraryHost {
 
   final MusicHostNetworkSource? _networkSource;
   final MusicStreamMaterializer _materializer;
+
+  /// 专辑目录里的盘面扫描图（与 app 曲库同一份识别规则）。
+  final MusicHostDiscArt _discArt;
 
   /// 本地歌词层（与 app 的本机播放同一份 sidecar / 内嵌规则，BUG-5300）。
   final MusicLocalLyrics _localLyrics;
@@ -748,6 +754,51 @@ class EngineMusicLibraryHost {
     if (embeddedPath == null || !_isLocalAudioPath(embeddedPath)) return null;
     final Uint8List? bytes = await _embeddedCover(embeddedPath);
     return bytes == null || bytes.isEmpty ? null : (file: null, bytes: bytes);
+  }
+
+  // ── 光盘与盘面图 ────────────────────────────────────────────────────────
+
+  /// 「光盘」：从光盘添加的专辑 + 专辑目录里认得出盘面扫描图的专辑。按内容判的图还没判完时
+  /// [RemoteMusicDiscs.pending] 为真，判完再问就有了。
+  Future<RemoteMusicDiscs> discs() async {
+    final FushiDatabase db = _db;
+    final Set<String> hidden = await _ids(db, _hiddenAlbums);
+    final Set<String> hiddenTracks = await _ids(db, _hiddenTracks);
+    final List<MusicAlbumRow> albums = <MusicAlbumRow>[
+      for (final MusicAlbumRow a in await db.listMusicAlbums())
+        if (!hidden.contains(a.albumUid)) a,
+    ];
+    final Map<String, List<String>> paths = <String, List<String>>{};
+    for (final MusicTrackRow t in await db.listMusicTracks()) {
+      final String? album = t.albumUid;
+      if (album == null || hiddenTracks.contains(t.trackUid)) continue;
+      (paths[album] ??= <String>[]).add(rootRegistry.localPathOrEmpty(t.path));
+    }
+    final ({Map<String, MusicHostDiscImage> found, bool pending}) art =
+        await _discArt.find(<String, ({String title, List<String> trackPaths})>{
+          for (final MusicAlbumRow a in albums)
+            if (paths[a.albumUid] case final List<String> tracks)
+              a.albumUid: (title: a.title, trackPaths: tracks),
+        });
+    return RemoteMusicDiscs(
+      items: <RemoteMusicDisc>[
+        for (final MusicAlbumRow a in albums)
+          if (a.discUid != null || art.found.containsKey(a.albumUid))
+            RemoteMusicDisc(
+              albumId: a.albumUid,
+              art: art.found[a.albumUid]?.stamp,
+            ),
+      ],
+      pending: art.pending,
+    );
+  }
+
+  /// 专辑的盘面图（长边不超过 [kMusicHostDiscArtLongEdge]）；没有 / 不公开为 null。
+  Future<Uint8List?> discArt(String albumUid) async {
+    if (await _hidden(_db, _hiddenAlbums, albumUid)) return null;
+    // host 重启后、或专辑刚认出来时还没列过：现列一次。
+    if (_discArt.imageOf(albumUid) == null) await discs();
+    return _discArt.read(albumUid);
   }
 
   /// 视频库 bookUid + 集号 → 本机文件（[themeSongFilesOf] 展开播放列表，只留本机路径）。
@@ -1414,6 +1465,7 @@ final class MusicReadLease {
       materializer: _host._materializer,
       cddaSupported: _host._cddaSupported,
       localLyrics: _host._localLyrics,
+      discArt: _host._discArt,
       now: _host._now,
     ).._authorizedRead = true;
   }

@@ -1102,6 +1102,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'case-folded path inside the archive',
   '../packages/fushi_engine/lib/media/manga/panel_detection.dart#PanelDetectionCache._entries':
       'page image cache key (path + size)',
+  '../packages/fushi_engine/lib/media/music/music_disc_art_scan.dart#MemoryMusicDiscFaceVerdicts._faces':
+      'image file path of a classification cache',
   '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#_EmbeddedTorrentWorkerState._views':
       'view id paired with the owning isolate, in process',
   '../packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart#RoutedTorrentBackend._owners':

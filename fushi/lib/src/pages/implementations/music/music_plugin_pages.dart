@@ -3373,7 +3373,13 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
         subtitle: e.subtitle,
         coverPath: e.cover,
         onTap: e.onTap,
-        disc: e.discArt == null ? null : musicDiscArtImage(e.discArt!),
+        disc: e.discArt == null
+            ? null
+            : musicDiscArtImage(
+                e.discArt!,
+                coverPath: e.cover,
+                embeddedFromPath: null,
+              ),
       );
 
   /// 色块版式：推荐页按库页布局排一行（拼贴 = 最近一条是加大块、旁边叠半高卡），
