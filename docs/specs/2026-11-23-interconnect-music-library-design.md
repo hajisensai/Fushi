@@ -245,6 +245,20 @@ abstract interface class InterconnectHostModule {
   - 凭据不进 mpv 的报错文本（音乐后端已有对流地址的脱敏，票作废后泄露的 URL 也无用）。
 - 原样直出，**host 不转码**（音乐方案的 bit-perfect 前提）。码率上限是否请 host 转码见 Q6。
 
+### 4.3.1 上锁内容的两种临时授权
+
+两种都只给「我的设备」、只走 HTTPS，绑设备 + 配对凭据 + 媒体口令代次，换口令 / 取消配对 / 撤掉所有者即失效。
+
+- **读票**（`POST unlock` 用口令换，`POST relock` 收回）：30 分钟，浏览整库。
+- **播放票**（拍板台 `design-music-private-playback`）：读票有效时 `POST playback {trackId, albumId | playlistId}`，
+  由 host 定下这个合集的曲目与封面（client 报不了清单；没说合集就只有这一首），回 `{ticket, trackIds, coverRefs}`。
+  读票到期后整库照常藏起来，凭它还能把**这一个合集**播完：只放行其中曲目的 `tracks/<uid>`（含 `lyrics`、
+  `videos`）、封面与流票，其余 403；凭读票签的流在同一设备同一合集里也续得上，长曲不断在半首。
+  一台设备同一时刻一张，换合集即换；`PUT playback` 续（在播每 5 分钟、刚停下一次），`DELETE playback` 放掉，
+  30 分钟没有动静失效；手动上锁连它一起收回。
+- 兼容：解锁回应里 `playback: true` 才去申请，老 host 照旧到点停。client 侧播完、退出播放、放到合集外、
+  本机重新上锁都放掉；到期后的播放同样不进历史 / 统计 / 缓存（合集里的曲目在申请时就标成临时曲目）。
+
 ### 4.4 歌词
 
 - `GET …/tracks/<uid>/lyrics` 在 host 上跑**引擎层**解析（不联网），回

@@ -527,6 +527,7 @@ class MusicSession extends ChangeNotifier {
       return;
     }
     _engineRevisionSeen = engineRevision;
+    _syncRemotePlayback();
     _watchQueueLocks();
     notifyListeners();
   }
@@ -814,10 +815,36 @@ class MusicSession extends ChangeNotifier {
     );
   }
 
+  /// 告诉互联 host 正在听什么：在听它上锁的合集时留着权播完，播完 / 停止 / 换到别处就放掉
+  /// （拍板台 design-music-private-playback）。
+  void _syncRemotePlayback() {
+    final InterconnectMusicHosts? hosts = InterconnectMusicHosts.instance;
+    if (hosts == null) return;
+    final MusicPlayItem? item = engine.ended ? null : engine.current;
+    final ({String hostId, String trackUid})? track = item == null
+        ? null
+        : parseFushiHostMusicTrackPath(item.path);
+    final MusicPlaySource? source = engine.source;
+    final ({String hostId, String itemId})? from = source?.hostRef;
+    final String? collection = track != null && from?.hostId == track.hostId
+        ? from?.itemId
+        : null;
+    hosts.playbackChanged(
+      track: track,
+      albumId: source?.kind == MusicPlaySourceKind.serverAlbum
+          ? collection
+          : null,
+      playlistId: source?.kind == MusicPlaySourceKind.serverPlaylist
+          ? collection
+          : null,
+      playing: () => engine.playIntent,
+    );
+  }
+
   bool _hostAuthorized(MusicPlayItem item) {
     final String? host = parseFushiHostMusicTrackPath(item.path)?.hostId;
     return host != null &&
-        InterconnectMusicHosts.instance?.isUnlocked(host) == true;
+        InterconnectMusicHosts.instance?.canPlay(host, item.trackUid) == true;
   }
 
   void _filterLockedQueue() {
