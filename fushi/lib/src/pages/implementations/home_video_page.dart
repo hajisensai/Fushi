@@ -3562,7 +3562,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       runScanAskingMusicAdopt(
         context,
         appModel.database,
-        MusicPreferences(appModel.prefsRepo),
+        MusicPreferences(ref.read(preferencesRepositoryProvider)),
         () => _scanDroppedFolders(directories),
       );
 

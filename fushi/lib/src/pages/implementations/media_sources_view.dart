@@ -1779,7 +1779,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }) => runScanAskingMusicAdopt(
     context,
     _db,
-    MusicPreferences(_appModel.prefsRepo),
+    MusicPreferences(ref.read(preferencesRepositoryProvider)),
     () => _importOneShotFolder(
       path: path,
       bookmark: bookmark,
@@ -2178,7 +2178,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }) => runScanAskingMusicAdopt(
     context,
     _db,
-    MusicPreferences(_appModel.prefsRepo),
+    MusicPreferences(ref.read(preferencesRepositoryProvider)),
     () => _scanSource(row, restoreDissolvedGroups: restoreDissolvedGroups),
   );
 

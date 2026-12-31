@@ -1396,7 +1396,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     sourcesKey: _sourcesKey,
     pendingAdopt: MusicAdoptPendingRow(
       db: _app.database,
-      prefs: MusicPreferences(_app.prefsRepo),
+      prefs: MusicPreferences(ref.read(preferencesRepositoryProvider)),
     ),
     onAddFolder: _addFolder,
     onFolderPlaylist: () => _addFolder(playlist: true),

@@ -22,7 +22,9 @@ import 'package:fushi/src/models/app_model.dart'
         dictionaryLookupProvider,
         interconnectNetworkCheckServicesProvider,
         localAudioProvider,
+        preferencesRepositoryProvider,
         syncHostProvider;
+import 'package:fushi/src/models/app_updates_host.dart' show AppUpdatesHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -673,14 +675,11 @@ class _HomePageState extends BasePageState<HomePage>
     // 落到默认落地 tab，否则桌面标题栏 / macOS 侧栏 / ctl 仍报被关掉的 tab。
     listenTo(appModelNoUpdate, _onModuleVisibilityMaybeChanged);
     // 后台扫描 / 下载入库在视频来源里发现了音乐：发通知，不弹窗。
-    ref
-            .read(appUpdatesProvider)
-            .notificationHandlers[kMusicAdoptNotificationPayload] =
+    final AppUpdatesHost updates = ref.read(appUpdatesProvider);
+    updates.notificationHandlers[kMusicAdoptNotificationPayload] =
         _musicAdoptNotices.open;
     onTeardown(() {
-      appModelNoUpdate.appUpdates.notificationHandlers.remove(
-        kMusicAdoptNotificationPayload,
-      );
+      updates.notificationHandlers.remove(kMusicAdoptNotificationPayload);
       _musicAdoptNotices.dispose();
     });
     listenTo(appModelNoUpdate, _watchMusicAdoptOffers);
@@ -3559,7 +3558,7 @@ class _HomePageState extends BasePageState<HomePage>
 
   late final MusicAdoptNotices _musicAdoptNotices = MusicAdoptNotices(
     context: () => appModelNoUpdate.navigatorKey.currentContext,
-    notifier: () => appModelNoUpdate.appUpdates.systemNotifier,
+    notifier: () => ref.read(appUpdatesProvider).systemNotifier,
   );
 
   /// 换过库（恢复备份 / 换数据根）后改盯新库；同一个库重复调用不做事。
@@ -3567,7 +3566,7 @@ class _HomePageState extends BasePageState<HomePage>
     if (!appModelNoUpdate.isDatabaseReady) return;
     _musicAdoptNotices.watch(
       appModelNoUpdate.database,
-      MusicPreferences(appModelNoUpdate.prefsRepo),
+      MusicPreferences(ref.read(preferencesRepositoryProvider)),
     );
   }
 
