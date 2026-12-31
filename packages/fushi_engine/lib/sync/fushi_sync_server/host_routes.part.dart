@@ -761,6 +761,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'libraryDictionaries',
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['dictionaries'], f.library),
+          _liveFeature(const <String>['dictionaryEditions'], f.library),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(

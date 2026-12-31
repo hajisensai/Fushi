@@ -1410,6 +1410,7 @@ Future<ManualSyncResult> runManualAssetTransfer({
               tempDir: tempDir,
               localAudioEntries: localAudioEntries,
               onLocalAudioImported: onLocalAudioImported,
+              onDictionaryReplaced: _dictionaryReplacedHook(onPostRun),
               fontSync: fontSync,
               onProgress: (SyncProgress p) {
                 task.progress(p);
@@ -1482,6 +1483,14 @@ Future<ManualSyncResult> runManualAssetTransfer({
   }
 }
 
+/// 同步换掉本机一本旧词典后立刻重载词典（[SyncOrchestrator.onDictionaryReplaced]）：用同一个
+/// 后置钩子，只报「导入了词典」。
+Future<void> Function()? _dictionaryReplacedHook(
+  SyncPostRunCallback? onPostRun,
+) => onPostRun == null
+    ? null
+    : () => onPostRun(SyncRunReport()..dictionariesImported = 1);
+
 /// 单条通道上的一次资产传输。与 [_runSyncChannel] 同形：给鉴权错误钉上通道身份再
 /// 放出去，上层才能把登出这类破坏性副作用**只**作用在出错的那条通道上（BUG-1578）。
 Future<SyncRunReport?> _runAssetTransferChannel({
@@ -1496,6 +1505,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
   required List<LocalAudioDbEntry> localAudioEntries,
   required Future<void> Function(LocalAudioPackageContents)
   onLocalAudioImported,
+  required Future<void> Function()? onDictionaryReplaced,
   required FontSyncLocal? fontSync,
   required void Function(SyncProgress) onProgress,
   required void Function(SyncFailure failure) onError,
@@ -1517,6 +1527,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
       enabled: const <SyncToggle>{},
       localAudioEntries: localAudioEntries,
       onLocalAudioImported: onLocalAudioImported,
+      onDictionaryReplaced: onDictionaryReplaced,
       fontSync: fontSync,
       onProgress: onProgress,
       onError: onError,
@@ -1612,6 +1623,7 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             db: db,
             backend: backend,
             dictionaryResourceRoot: dictionaryResourceRoot,
+            onDictionaryReplaced: _dictionaryReplacedHook(onPostRun),
             tempDir: tempDir,
             deviceId: await repo.getOrCreateDeviceId(),
             // 只传这一本词典，其余维度一个都不跑（与资产传输同纪律）。

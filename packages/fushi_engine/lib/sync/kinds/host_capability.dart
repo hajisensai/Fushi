@@ -92,7 +92,11 @@ enum HostCapability {
 
   /// host 按作品键回刮削元数据（`POST /api/library/metadata/works`）。没有这一位的
   /// host，client 退回按 `since` 拉（见 app 的 `sync_orchestrator/video_metadata.part.dart`）。
-  videoMetadataByKeys('videoMetadataByKeys');
+  videoMetadataByKeys('videoMetadataByKeys'),
+
+  /// host 收到同名新版 / 改名新版词典时整本换掉旧版并留住自己的设置（反馈 ZHr8nhs8vF）。
+  /// 没有这一位的 host 会把新文件摊在旧文件上，client 不向它推更新。
+  dictionaryEditions('dictionaryEditions');
 
   const HostCapability(this.wireKey);
 

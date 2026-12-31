@@ -204,8 +204,9 @@ void main() {
           (await targetDb.getAllDictionaryMetadata()).single;
       expect(row.displayName, '日汉大辞典', reason: '用户的改名属于本机设置，重新导入不能把它冲掉');
       expect(row.languageOverride, 'ja', reason: '手动指定的内容语言同理');
-      // 包里带的那几列照常被更新（这才是导入的意义）。
-      expect(row.order, 1);
+      // 位置也是本机设置：词典换新版走的就是这条同名导入（反馈 ZHr8nhs8vF），包里那个
+      // order 是对端自己的排法，不能把用户排好的顺序打乱。
+      expect(row.order, 3);
     });
 
     test('新装词典的用户设置列是 null——没有旧行可继承时不凭空造值', () async {

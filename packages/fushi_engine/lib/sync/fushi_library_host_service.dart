@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
     show mangaChapterDigest;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
@@ -731,6 +732,7 @@ class RemoteDictionaryInfo {
     this.displayName,
     this.sourceLanguage,
     this.defaultEnabled,
+    this.edition,
   });
   final String name;
   final String type;
@@ -752,6 +754,13 @@ class RemoteDictionaryInfo {
   /// 词典时据此初始化配置的 `hidden`。老 host 不发 = null（客户端按启用处理）。
   final bool? defaultEnabled;
 
+  /// 这一份的版次（摘要与替代记录，反馈 ZHr8nhs8vF）；老 host 不发为 null。
+  final DictionaryEdition? edition;
+
+  /// 比较先后用的版次：老 host 没发时只有名字和版本号。
+  DictionaryEdition get knownEdition =>
+      edition ?? DictionaryEdition(name: name, revision: revision);
+
   Map<String, Object?> toJson() => <String, Object?>{
     'name': name,
     'type': type,
@@ -760,6 +769,7 @@ class RemoteDictionaryInfo {
     if (displayName != null) 'displayName': displayName,
     if (sourceLanguage != null) 'sourceLanguage': sourceLanguage,
     if (defaultEnabled != null) 'defaultEnabled': defaultEnabled,
+    if (edition != null) 'edition': edition!.toJson(),
   };
 
   @remoteJsonParser
@@ -774,6 +784,11 @@ class RemoteDictionaryInfo {
         defaultEnabled: json['defaultEnabled'] is bool
             ? json['defaultEnabled']! as bool
             : null,
+        edition: json['edition'] is Map<String, Object?>
+            ? DictionaryEdition.fromJson(
+                json['edition']! as Map<String, Object?>,
+              )
+            : null,
       );
 
   /// 由一条 `dictionary_metadata` 行生成清单条目（app 当 host 与无头服务端同一份）：
@@ -781,7 +796,10 @@ class RemoteDictionaryInfo {
   /// 词头语言 `languageOverride` 优先（`Dictionary.effectiveSourceLanguage` 同判据），
   /// 显示名取 `displayName` 列；空串 / 纯空白当没有。metadataJson 畸形时这两项为 null。
   /// `defaultEnabled` 按 [isDictionaryHiddenByDefault] 取反（host 一定发）。
-  factory RemoteDictionaryInfo.fromMetadataRow(DictionaryMetaRow row) {
+  factory RemoteDictionaryInfo.fromMetadataRow(
+    DictionaryMetaRow row, {
+    DictionaryEdition? edition,
+  }) {
     Map<Object?, Object?> metadata = const <Object?, Object?>{};
     try {
       final Object? decoded = jsonDecode(row.metadataJson);
@@ -799,6 +817,7 @@ class RemoteDictionaryInfo {
           _optionalString(row.languageOverride) ??
           _optionalString(metadata['sourceLanguage']),
       defaultEnabled: !isDictionaryHiddenByDefault(row),
+      edition: edition,
     );
   }
 

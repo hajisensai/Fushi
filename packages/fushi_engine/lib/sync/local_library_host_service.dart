@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;

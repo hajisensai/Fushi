@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_platform/fushi_channels.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart'
+    show compareDictionaryRevisions;
 import 'package:fushi/src/models/app_model.dart'
     show
         dictionaryLookupProvider,
@@ -3428,15 +3430,21 @@ class _DictionaryDialogPageState extends BasePageState {
     );
   }
 
-  /// 本机词典可以推去的 host：候选 host 里目录上还没有同名词典（没缺席）的那些，
-  /// 按配对列表顺序。已有的就是「两者」行，不给推送。
+  /// 本机词典可以推去的 host：候选 host 里目录上还没有同名词典（没缺席）的、和那份的版本号
+  /// 明确比本机旧的那些，按配对列表顺序。其余的就是「两者」行，不给推送。
   Map<String, String> _pushTargetsFor(Dictionary dictionary) {
     if (appModel.dictionaryTransferService == null) {
       return const <String, String>{};
     }
     final Set<String> hasIt = <String>{
       for (final RemoteDictionary r in _serverCopiesOf(dictionary.name))
-        r.hostId,
+        if ((compareDictionaryRevisions(
+                  dictionary.metadata['revision'],
+                  r.revision,
+                ) ??
+                0) <=
+            0)
+          r.hostId,
     };
     return <String, String>{
       for (final String id in _hostNames.keys)

@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
+import 'package:fushi/src/sync/cloud_dictionaries.dart'
+    show cloudDictionaryNameOf;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
     show kRestorePointReasonSyncDownload, takePreOperationRestorePoint;
 import 'package:fushi/src/sync/book_change_gate.dart'
@@ -766,22 +768,10 @@ Future<List<SyncDictEntry>> _fetchDictEntries(
 ) async {
   final String ns = await backend.ensureNamespace(kSyncDictionaryNamespace);
   final List<AssetEntry> remote = await backend.listChildren(ns);
-  // 写侧只产新后缀；读侧必须同时认 Hibiki 时代的旧后缀 —— 云根迁移只改根文件夹
-  // 名、内容原样保留，只认新后缀会让远端已有词典在对比里整片消失（表现为「远端
-  // 没有、需要全量上传」）。与 sync_orchestrator 的 _isDictionaryAsset 同源口径。
-  const String suffix = '.fushidict';
-  const String legacySuffix = '.hibikidict';
-
-  final Map<String, String> remoteByName = <String, String>{};
-  for (final AssetEntry e in remote) {
-    if (e.isFolder) continue;
-    if (e.name.endsWith(suffix)) {
-      remoteByName[e.name.substring(0, e.name.length - suffix.length)] = e.id;
-    } else if (e.name.endsWith(legacySuffix)) {
-      remoteByName[e.name.substring(0, e.name.length - legacySuffix.length)] =
-          e.id;
-    }
-  }
+  final Map<String, String> remoteByName = <String, String>{
+    for (final AssetEntry e in remote)
+      if (!e.isFolder) ?cloudDictionaryNameOf(e.name): e.id,
+  };
   final List<DictionaryMetaRow> localRows = await db.getAllDictionaryMetadata();
   final Set<String> localNames = <String>{
     for (final DictionaryMetaRow d in localRows) d.name,
