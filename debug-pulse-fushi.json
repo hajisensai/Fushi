@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T05:08:31Z",
+ "generatedAt": "2026-12-31T06:12:01Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "6bbbb08024e21b2059c1bfc38477f96ddda3c20c",
-  "seq": 41162
+  "sha": "3b99fb5558b401a38dcd83fe1f72f31b2d13ad2a",
+  "seq": 41170
  },
  "builds": [
   {
@@ -232,9 +232,11 @@
   }
  ],
  "pending": {
-  "headSha": "6bbbb08024e21b2059c1bfc38477f96ddda3c20c",
-  "headSeq": 41162,
+  "headSha": "3b99fb5558b401a38dcd83fe1f72f31b2d13ad2a",
+  "headSeq": 41170,
   "prs": [
+   6063,
+   6062,
    6059,
    6058,
    6055,
@@ -267,6 +269,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "3b99fb5558b401a38dcd83fe1f72f31b2d13ad2a",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on d445ea647 [skip ci]"
+   },
    {
     "sha": "6bbbb08024e21b2059c1bfc38477f96ddda3c20c",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 2d7e529e6 [skip ci]"
@@ -348,19 +354,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148626"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892885"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148667"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892869"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148667"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892869"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52905148667"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52909892869"
    }
   }
  },
@@ -770,6 +776,24 @@
    "mergedAt": "2026-12-31T04:59:01Z",
    "additions": 50,
    "deletions": 30,
+   "labels": []
+  },
+  "6062": {
+   "number": 6062,
+   "title": "撤掉画质档的三处规则豁免，改用共用的断流判定",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T05:27:02Z",
+   "additions": 16,
+   "deletions": 21,
+   "labels": []
+  },
+  "6063": {
+   "number": 6063,
+   "title": "受管目录回收：纯数字名的目录不再漏删，删子项不再让目录失效",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T05:37:56Z",
+   "additions": 768,
+   "deletions": 103,
    "labels": []
   }
  }
