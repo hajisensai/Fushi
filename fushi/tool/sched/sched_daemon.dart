@@ -447,8 +447,10 @@ class _Job {
     required this.source,
     SchedPriority priority = SchedPriority.normal,
     this.urgent,
+    this.handsOver = false,
+    int? requestedUs,
   }) : priority = SchedPriority.of(priority, urgent),
-       requestedUs = submittedUs,
+       requestedUs = requestedUs ?? submittedUs,
        pending = units.values.toList(),
        unresolved = units.keys.toSet(),
        pendingSinceUs = <int, int>{
@@ -552,6 +554,13 @@ class _Job {
 
   /// When this request arrived (what waitMax counts from).
   final int requestedUs;
+
+  /// Its client asks the next scheduler when this one gives it back.
+  final bool handsOver;
+
+  /// Nothing of it has begun, nor is anything of it on its way.
+  bool get untouched =>
+      !ended && !doneSent && tasks.isEmpty && pending.length == units.length;
 
   final List<SchedUnit> pending;
   final Set<int> unresolved;
@@ -2528,6 +2537,18 @@ class SchedDaemon {
 
   // --------------------------------------------------------------- requests
 
+  /// [at] as a time of this scheduler's: not to come, and not older than a
+  /// request can be.
+  int _since(DateTime? at) {
+    final int now = _nowUs;
+    return at == null
+        ? now
+        : at.microsecondsSinceEpoch.clamp(
+            now - kSchedSinceMost.inMicroseconds,
+            now,
+          );
+  }
+
   void _onLease(_Session s, SchedLeaseWire r) {
     final bool step = s.purpose == kSchedCompilePurpose;
     if (_retiring && !step) {
@@ -2577,7 +2598,10 @@ class SchedDaemon {
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: null,
-      submittedUs: _nowUs,
+      submittedUs: _since(r.since),
+      // What is left of its wait is what it asked for (SchedEntry.lease).
+      requestedUs: _nowUs,
+      handsOver: r.since != null,
       via: r.via,
       source: r.worktree?.key ?? r.cwd,
       urgent: r.urgent,
@@ -2737,7 +2761,8 @@ class SchedDaemon {
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: r.maxRun,
-      submittedUs: _nowUs,
+      submittedUs: _since(r.since),
+      handsOver: r.since != null,
       via: null,
       source: r.worktree?.key ?? r.cwd,
       priority: r.priority,
@@ -3369,6 +3394,7 @@ class SchedDaemon {
     Duration? waited,
     Duration? limit,
     String? why,
+    bool retiring = false,
   }) {
     if (j.ended) return;
     j.ended = true;
@@ -3379,7 +3405,9 @@ class SchedDaemon {
       final _Task? t = _tasks[id];
       if (t != null) _stopTask(t, SchedTaskOutcome.cancelled);
     }
-    if (j.isLease) {
+    if (retiring) {
+      _send(j, 'failed', <String, Object?>{'why': why, 'retiring': true});
+    } else if (j.isLease) {
       switch (reason) {
         case kSchedEndHopeless:
           _send(j, 'hopeless', <String, Object?>{
@@ -3734,6 +3762,8 @@ class SchedDaemon {
 
   void _roundBody() {
     final int now = _nowUs;
+    // What was getting ready then, and came to nothing.
+    if (_retiring) _handOver();
     _expire(now);
     for (final _Job j in _jobs.values) {
       if (j.projectRoot != null && j.pending.isNotEmpty && j.remoteAllowed) {
@@ -7017,7 +7047,34 @@ class SchedDaemon {
     autoGate?.retire();
     SchedEndpoint.deleteIfOurs(stateDir, token);
     _releaseDaemonLock();
+    _handOver();
     _kick();
+  }
+
+  /// Gives back what nothing of has begun: the next scheduler has it wait with
+  /// everything else, in its place. Two queues for the same machines know
+  /// nothing of each other, and the one of 2026-12-31 went on for 40 minutes,
+  /// once with 17 suites on a machine that five younger ones waited for. The
+  /// steps of what runs here stay (kSchedCompilePurpose), and so does what an
+  /// older client asked for: it would not ask again, or once only.
+  void _handOver() {
+    final List<_Job> give = <_Job>[
+      for (final _Job j in _jobs.values)
+        if (j.handsOver && !j.step && j.untouched) j,
+    ];
+    if (give.isEmpty) return;
+    _log(
+      'handing over ${give.length} request(s) that nothing of has begun: '
+      '${give.map((_Job j) => j.key).join(', ')}',
+    );
+    for (final _Job j in give) {
+      _end(
+        j,
+        kSchedEndFailed,
+        why: 'the scheduler is retiring',
+        retiring: true,
+      );
+    }
   }
 
   /// Last at shutdown: from now on this daemon's untaken grants read as
