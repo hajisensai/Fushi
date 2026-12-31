@@ -120,7 +120,11 @@ class CtlVideoSubtitleHandlers {
       }
       return bookUid != null
           ? await service().resolveBook(bookUid)
-          : await service().resolveCollection(collectionId!);
+          : await service().resolveCollection(
+              collectionId!,
+              // 合集里上锁（未解锁）的成员当作不在这个合集里：不处理，也不列出来。
+              hides: (await lookup.visibility()).hidesVideo,
+            );
     } on AppVideoSubtitleTargetNotFound catch (e) {
       throw CtlFailure.notFound('没有${e.what}（library ls / collection ls 查 id）');
     }

@@ -12,7 +12,7 @@ const String _lookup = 'lib/src/ops/ctl_library_lookup.dart';
 
 /// 「键 → 行」的读口：书、字幕书、视频、有声书登记、合集。
 final RegExp _keyedRead = RegExp(
-  r'\b(?:getEpubBook|getEpubBookByUid|getSrtBookByUid|getVideoBookByBookUid|'
+  r'\b(?:getEpubBook|getEpubBookByUid|getEpubBooksByUids|getSrtBookByUid|getVideoBookByBookUid|'
   r'getByBookUids?|findByUid|resolveReaderBook|resolveSrtBook|'
   r'registrationForBook|mediaItemForBookKey|standaloneSrtForGeneratedBody|'
   r'videoBooksByUids|planScrapeWorkForVideoBook|planScrapeWorksForCollection|'
@@ -34,7 +34,7 @@ const Map<String, (int, String)> _keyedReadAllowed = <String, (int, String)>{
   'lib/src/ops/ctl_library_scrape_routes.dart': (1, '前面已经 rejectHidden，只看行在不在'),
   'lib/src/ops/ctl_library_shelf.dart': (4, '找回被移空自删的合集（撤销）与移出成员后看合集还在不在'),
   'lib/src/ops/ctl_remote_book_routes.dart': (1, '对端清单标「本机已有」，清单另按锁过滤'),
-  'lib/src/ops/ctl_video_routes.dart': (2, '算出作品单元后按 hidesVideoScrapeWork 判'),
+  'lib/src/ops/ctl_video_support.dart': (2, '算出作品单元后按 hidesVideoScrapeWork 判'),
   'lib/src/ops/op_descriptions_library.dart': (5, '撤销：比对现状再还原'),
   'lib/src/ops/op_library_import_restore.dart': (2, '撤销导入：删自己导入的行'),
   'lib/src/ops/settings_flow_ops_content_language.dart': (1, '写完读回，前面已经判过'),
@@ -43,6 +43,7 @@ const Map<String, (int, String)> _keyedReadAllowed = <String, (int, String)>{
 const Map<String, (int, String)> _ignoresLockAllowed = <String, (int, String)>{
   'lib/src/ops/ctl_library_manage_routes.dart': (1, '撤销改名 / 封面 / 合集写入'),
   'lib/src/ops/ctl_library_scrape_routes.dart': (1, '撤销刮削资料'),
+  'lib/src/ops/ctl_manga_ocr_text_routes.dart': (1, '撤销改识别文字'),
   'lib/src/ops/ctl_video_organize_routes.dart': (
     1,
     '占着这一集的上锁视频照样不能被挤掉，回答不报是哪个',

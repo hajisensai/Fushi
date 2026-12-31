@@ -136,8 +136,7 @@ class TtsStudioOpsDeps {
   /// 全应用唯一的制作队列（[ttsRenderQueueFor]）。
   final TtsRenderQueue Function() queue;
 
-  /// 书架行（没有 = null）。
-  /// 书行；没有 / 上锁（未解锁）= null（[CtlLibraryLookup.book]）。
+  /// 书架行；没有 / 上锁（未解锁）= null（[CtlLibraryLookup.book]）。
   final Future<EpubBookRow?> Function(String bookKey) bookRow;
 
   /// 书 + 制作计划 + 章节（[loadTtsStudioBook]）。
@@ -813,16 +812,16 @@ class _TtsStudioCtl {
     };
   }
 
-  Map<String, Object?> _characterJson(
+  Future<Map<String, Object?>> _characterJson(
     TtsCastView view,
     String name,
     int lines,
-  ) => <String, Object?>{
+  ) async => <String, Object?>{
     'name': view.name(name),
     ...view.characterJson(view.roster[name]),
     'lines': lines,
     ..._castVoiceJson(view.cast, name),
-    'avatars': _avatarsJson(view.cast, name),
+    'avatars': await _avatarsJson(view.cast, name),
   };
 
   /// 选角表 + 换词表（名字与正文给出去前都过它）。
@@ -865,22 +864,22 @@ class _TtsStudioCtl {
       'review': cast.reviewCount,
       'narrator': <String, Object?>{
         ..._castVoiceJson(cast, kTtsNarrator),
-        'avatars': _avatarsJson(cast, kTtsNarrator),
+        'avatars': await _avatarsJson(cast, kTtsNarrator),
       },
       'unknown': <String, Object?>{
         'lines': ttsCastUnknownCount(speakers),
         ..._castVoiceJson(cast, kTtsUnknown),
-        'avatars': _avatarsJson(cast, kTtsUnknown),
+        'avatars': await _avatarsJson(cast, kTtsUnknown),
       },
       'characters': <Map<String, Object?>>[
         for (final ({String speaker, int count}) s in rows)
-          _characterJson(view, s.speaker, s.count),
+          await _characterJson(view, s.speaker, s.count),
         // 系列里记住、这本书还没出场的人：标注时直接用他们的名字，不必另起。
         for (final String name
             in view.bundle.series?.roster.keys ?? const <String>[])
           if (view.roster.containsKey(name) && !shown.contains(name))
             <String, Object?>{
-              ..._characterJson(view, name, 0),
+              ...await _characterJson(view, name, 0),
               'fromSeries': true,
             },
       ],
@@ -1464,7 +1463,10 @@ class _TtsStudioCtl {
   // ── 角色头像与表情图 ──
 
   /// 一个角色的全部头像。图片文件不在的标 `missing`（播放时按没设处理）。
-  List<Map<String, Object?>> _avatarsJson(TtsCast cast, String speaker) {
+  Future<List<Map<String, Object?>>> _avatarsJson(
+    TtsCast cast,
+    String speaker,
+  ) async {
     final Directory dir = deps.avatarDir();
     final List<CastAvatar> own = cast.avatars[speaker] ?? const <CastAvatar>[];
     return <Map<String, Object?>>[
@@ -1479,7 +1481,8 @@ class _TtsStudioCtl {
           if (a.origin case final CastAvatarOrigin origin)
             // 从还没导入的一卷起用（导入的有声书包带来的）。
             'pendingVolume': origin.title
-          else
+          // 起点在一卷上锁（未解锁）的书里：不说是哪一卷。
+          else if (await deps.bookRow(a.book) != null)
             'startVolume': _wire(a.book),
           'startSection': a.section,
           'moods': <String>[
@@ -1490,18 +1493,27 @@ class _TtsStudioCtl {
     ];
   }
 
-  Map<String, Object?> _avatarResult(
+  Future<Map<String, Object?>> _avatarResult(
     String bookKey,
     TtsCastView view,
     TtsCast cast,
     String speaker,
-  ) => <String, Object?>{
+  ) async => <String, Object?>{
     'key': _wire(bookKey),
     'character': <String, Object?>{
       'name': view.name(speaker),
-      'avatars': _avatarsJson(cast, speaker),
+      'avatars': await _avatarsJson(cast, speaker),
     },
   };
+
+  /// 系列各卷，上锁（未解锁）的卷不在里面。
+  Future<List<TtsCastVolume>> _volumes(
+    String bookKey,
+    SeriesCastProfile? series,
+  ) async => <TtsCastVolume>[
+    for (final TtsCastVolume v in await deps.volumes(bookKey, series))
+      if (v.bookKey == bookKey || await deps.bookRow(v.bookKey) != null) v,
+  ];
 
   /// [param] 给的卷 → bookKey；不给为 null，不在这本书的系列里 404。
   static String? _volume(
@@ -1524,10 +1536,7 @@ class _TtsStudioCtl {
   Future<Object?> illustrations(OpArgs args) async {
     final String bookKey = await _bookKey(args);
     final TtsCastBundle bundle = await deps.castBundle(bookKey);
-    final List<TtsCastVolume> volumes = await deps.volumes(
-      bookKey,
-      bundle.series,
-    );
+    final List<TtsCastVolume> volumes = await _volumes(bookKey, bundle.series);
     final String volume =
         _volume(args, TtsStudioOps.illustrationVolume, volumes) ?? bookKey;
     final SettingMap settings = await SettingMap.load();
@@ -1635,10 +1644,7 @@ class _TtsStudioCtl {
     );
     final bool series = scope == TtsVoiceScope.series;
     final TtsCastAvatarCrop? crop = _crop(args);
-    final List<TtsCastVolume> volumes = await deps.volumes(
-      bookKey,
-      bundle.series,
-    );
+    final List<TtsCastVolume> volumes = await _volumes(bookKey, bundle.series);
     final String? startVolume = _volume(
       args,
       TtsStudioOps.startVolume,
@@ -1692,7 +1698,7 @@ class _TtsStudioCtl {
     }
     final TtsCast after = (await deps.castBundle(bookKey)).cast;
     return TtsMutationResult(<String, Object?>{
-      ..._avatarResult(bookKey, view, after, speaker),
+      ...await _avatarResult(bookKey, view, after, speaker),
       'scope': scope.name,
       'avatar': name,
     }, payload);
@@ -1728,7 +1734,7 @@ class _TtsStudioCtl {
       (CastAvatars all) => removeCastAvatar(all, speaker, avatar),
     );
     return TtsMutationResult(
-      _avatarResult(
+      await _avatarResult(
         bookKey,
         view,
         (await deps.castBundle(bookKey)).cast,
@@ -1838,7 +1844,7 @@ class _TtsStudioCtl {
     final ({File file, String? book, int section}) picture = await _picture(
       args,
       bookKey,
-      await deps.volumes(bookKey, bundle.series),
+      await _volumes(bookKey, bundle.series),
     );
     final Uint8List png = await _encoding(
       picture.file,
@@ -1887,7 +1893,7 @@ class _TtsStudioCtl {
     notifyTtsCastExternalEdit(bookKey);
     return TtsMutationResult(
       <String, Object?>{
-        ..._avatarResult(bookKey, view, view.cast, speaker),
+        ...await _avatarResult(bookKey, view, view.cast, speaker),
         'avatar': avatar.file,
         'mood': mood.name,
       },

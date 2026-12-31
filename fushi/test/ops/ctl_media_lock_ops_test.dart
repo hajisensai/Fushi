@@ -47,6 +47,11 @@ const Set<String> _workParams = <String>{
   'bookKey',
   'bookUid',
   'bookUids',
+  'volume',
+  'startVolume',
+  'job',
+  'audiobookJobId',
+  'transcriptId',
   'book',
   'books',
   'videos',
@@ -90,6 +95,8 @@ const Map<String, String> _exempt = <String, String>{
   'game.thread.select': 'key 是文本线程键',
   'disc.session.key': 'key 是遥控器按键',
   'online.manga-download.list': 'book 只过滤下载任务清单；后台任务清单带不带上锁作品待拍板（BUG 文件）',
+  'audiobook.export.transcript':
+      'job 是转录任务、audio 是文件：上锁作品的由 ctl_audiobook_export_routes_test.dart 钉住',
   'video.library.files': 'work 只过滤清单，清单本身已去掉上锁作品（清单用例里有）',
 };
 
@@ -293,6 +300,12 @@ Map<String, _Case> _cases(Directory temp) {
     'library.ocr.status': _key(_mangas),
     'library.ocr.start': _key(_mangas),
     'library.ocr.cancel': _key(_mangas),
+    'library.ocr.blocks.get': _key(_mangas),
+    'library.ocr.blocks.set': _key(_mangas, <String, Object?>{
+      'pages': <Object?>[
+        <String, Object?>{'page': 1, 'revision': 'r', 'blocks': <Object?>[]},
+      ],
+    }),
     'library.video.archive': _Case(
       videoWorks,
       (_Names n, _Work w) => w == _Work.collection
@@ -356,6 +369,41 @@ Map<String, _Case> _cases(Directory temp) {
     'tts.studio.render': _key(_books, <String, Object?>{'confirm': true}),
     'tts.studio.cancel': _key(_books),
     'tts.studio.retry': _key(_books),
+    'tts.studio.cast': _key(_books),
+    'tts.studio.cast.lines': _key(_books),
+    'tts.studio.cast.annotate': _key(_books, <String, Object?>{
+      'consentUpload': true,
+    }),
+    'tts.studio.cast.annotate-cancel': _key(_books),
+    'tts.studio.cast.voice.set': _key(_books, <String, Object?>{
+      'name': 'a',
+      'voice': '',
+    }),
+    'tts.studio.cast.line.set': _key(_books, <String, Object?>{
+      'line': '0:0',
+      'speaker': 'a',
+    }),
+    'tts.studio.cast.lines.set': _key(_books, <String, Object?>{
+      'finishedSections': <String>['0'],
+      'annotation': true,
+    }),
+    'tts.studio.cast.illustrations': _key(_books),
+    'tts.studio.cast.avatar.set': _key(_books, <String, Object?>{
+      'name': 'a',
+      'image': image,
+    }),
+    'tts.studio.cast.avatar.remove': _key(_books, <String, Object?>{
+      'name': 'a',
+    }),
+    'tts.studio.cast.avatar.mood.set': _key(_books, <String, Object?>{
+      'name': 'a',
+      'mood': 'smile',
+      'image': image,
+    }),
+    'tts.studio.cast.avatar.mood.remove': _key(_books, <String, Object?>{
+      'name': 'a',
+      'mood': 'smile',
+    }),
     'audiobook.export.m4b': _key(_reading, <String, Object?>{'out': out}),
     'audiobook.export.srt': _key(_reading, <String, Object?>{'out': out}),
     'audiobook.export.clip': _key(_reading, <String, Object?>{'out': out}),
@@ -371,6 +419,10 @@ Map<String, _Case> _cases(Directory temp) {
     ),
     'tts.manga.script': _key(_mangas),
     'tts.manga.page': _key(_mangas, <String, Object?>{'page': '1'}),
+    'tts.manga.annotation.input': _key(_mangas),
+    'tts.manga.annotation.submit': _key(_mangas, <String, Object?>{
+      'roster': <String, Object?>{'characters': <Object?>[]},
+    }),
     'tts.manga.status': _key(_mangas),
     'tts.manga.annotate': _key(_mangas),
     'tts.manga.annotate-cancel': _key(_mangas),
@@ -510,6 +562,20 @@ Map<String, _Case> _cases(Directory temp) {
     'video.subtitle.glossary.set': subtitle(<String, Object?>{
       'glossary': <String, Object?>{'terms': <Object?>[]},
     }),
+    'video.subtitle.transcript.get': _Case(
+      _videos,
+      (_Names n, _Work w) => <String, Object?>{'bookUid': n.id(w)},
+    ),
+    'video.subtitle.transcript.set': _Case(
+      _videos,
+      (_Names n, _Work w) => <String, Object?>{
+        'bookUid': n.id(w),
+        'revision': 'r',
+        'lines': <Object?>[
+          <String, Object?>{'id': 0, 'text': 'x', 'rev': 'r'},
+        ],
+      },
+    ),
     'video.subtitle.fetch': _Case(
       _videos,
       (_Names n, _Work w) => <String, Object?>{'bookUid': n.id(w)},
@@ -911,6 +977,29 @@ void main() {
       false,
       false,
     ]);
+  });
+
+  test('否决关联：另一端上锁时与不在库里同一句，不管两者有没有连着', () async {
+    await db.proposeMediaLink(
+      relation: MediaLinkRelation.adaptation,
+      from: (kind: MediaLinkKind.book, key: 'plain'),
+      to: (kind: MediaLinkKind.videoEpisode, key: 'locked-video'),
+      source: 'mal',
+      confidence: 0.8,
+      reason: 'r',
+    );
+    await db.setMediaLocked(TagHostKind.video, 'locked-video', true);
+    Future<String> reject(_Names n) async => normalize(
+      await answer('links.reject', <String, Object?>{
+        'endpoint': 'book:plain',
+        'other': _endpoint(n, _Work.video),
+      }),
+      n,
+      _Work.video,
+    );
+    expect(await reject(_locked), await reject(_missing));
+    MediaLockSession.instance.unlock();
+    expect(await reject(_locked), isNot(startsWith('404')));
   });
 
   test('书签 / 收藏句按自己的 id 删：属于上锁作品的当作没有', () async {

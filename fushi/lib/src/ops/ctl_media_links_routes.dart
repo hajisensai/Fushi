@@ -206,7 +206,9 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       final MediaLinkEndpoint self = await localEndpoint(call);
       final MediaLinkEndpoint other = otherOf(call);
       if (call.optString('relation') == null &&
-          !await db().mediaLinkPairExists(self, other)) {
+          (!await db().mediaLinkPairExists(self, other) ||
+              await lookup().hidesEndpoint(other.kind, other.key))) {
+        // 上锁（未解锁）的另一端在这里与「不在库里」同一句回答，不管两者有没有连着。
         await requireInLibrary(other);
         final int vetoedAt = DateTime.now().millisecondsSinceEpoch;
         final MediaLinkId? id = await db().vetoMediaLinkPair(

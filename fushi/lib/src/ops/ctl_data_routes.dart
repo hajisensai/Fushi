@@ -703,8 +703,9 @@ List<CtlRoute> _backupRoutes(
       appModel.database,
     ).pinned();
     for (final String key in bookKeys) {
-      if (await lookup.book(key) == null)
+      if (await lookup.book(key) == null) {
         throw CtlFailure.notFound('没有这本书：$key');
+      }
     }
     final Map<String, VideoBookRow> videos = await lookup.videos(videoKeys);
     for (final String key in videoKeys) {
