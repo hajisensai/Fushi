@@ -37,6 +37,9 @@ import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/external_anki.dart';
+import 'package:fushi_server/src/remote_mining_host.dart'
+    show ankiConnectionReason;
 import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_device_backups.dart';
@@ -403,6 +406,11 @@ class AdminApi {
         AdminEndpoints.ankiSettingsPut,
         object,
         (CtlCall c) => _putAnkiSettings(c.body),
+      )
+      ..json(
+        AdminEndpoints.ankiExternalPut,
+        object,
+        (CtlCall c) => _putExternalAnki(c.body),
       )
       ..json(ServerOps.ankiLanding, object, (CtlCall c) async {
         await adminConfigMutation(
@@ -2031,6 +2039,12 @@ class AdminApi {
     final AnkiBoxLandingReport? r = anki.lastReport;
     return _json(<String, Object?>{
       'available': anki.available,
+      'acceptsCards': anki.acceptsCards,
+      'external': <String, Object?>{
+        'enabled': anki.external.enabled,
+        'url': anki.external.address?.url,
+        'apiKeySet': anki.external.apiKeySet,
+      },
       'account': account == null
           ? null
           : <String, Object?>{
@@ -2101,8 +2115,33 @@ class AdminApi {
         '${e.count} card(s) have not synced yet; sync them before switching account',
       );
     }
-    await _ankiLanding().refreshMeta();
+    await _ankiLanding().refreshSyncMeta();
     return _json(const <String, Object?>{'ok': true});
+  }
+
+  /// 用户电脑上的 Anki。地址先存下，连不上也算保存成功，把原因放在 `error` 里带回。
+  Future<CtlReply> _putExternalAnki(Map<String, dynamic> body) async {
+    final Object? url = body['url'];
+    final Object? apiKey = body['apiKey'];
+    final Object? enabled = body['enabled'];
+    if ((url != null && url is! String) ||
+        (apiKey != null && apiKey is! String) ||
+        (enabled != null && enabled is! bool)) {
+      throw const FormatException(
+        'url and apiKey must be strings, enabled a boolean',
+      );
+    }
+    final AnkiFetchResult? fetched = await _ankiLanding().configureExternal(
+      address: url == null ? null : ExternalAnkiAddress.parse(url as String),
+      apiKey: (apiKey as String?)?.trim(),
+      enabled: enabled as bool?,
+    );
+    return _json(<String, Object?>{
+      'ok': true,
+      if (fetched != null) 'connected': fetched is AnkiFetchSuccess,
+      if (fetched is AnkiFetchError)
+        'error': ankiConnectionReason(fetched.code) ?? fetched.message,
+    });
   }
 
   Future<CtlReply> _putAnkiSettings(Map<String, dynamic> body) async {

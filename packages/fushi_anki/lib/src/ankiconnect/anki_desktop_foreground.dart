@@ -2,7 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 
 /// 「在 Anki 中打开」时把 Anki 窗口真正带到前台（Windows）。
 ///

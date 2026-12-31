@@ -268,7 +268,7 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     name: 'hoshi_anki_settings',
     regex: RegExp('hoshi_anki_settings'),
     allowed: <String, String>{
-      'packages/fushi_anki/lib/src/anki_settings_store.dart':
+      'packages/fushi_anki/lib/src/shared_preferences_anki_settings_store.dart':
           'legacySettingsKey：载入期搬键 / 一次性迁 Drift 的旧键输入'
           '（SharedPreferences 无版本阶梯，载入期搬移即迁移通道）。',
     },

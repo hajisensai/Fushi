@@ -464,6 +464,7 @@ fushi_server ctl dl add --title t (<magnet> | --magnet m | --torrent <路径|URL
 fushi_server ctl dl add --torrent <路径|URL> --list-files  只列 .torrent 文件（下标 / 大小 / 路径），不投递
 fushi_server ctl sub [ls] | add '<json>' | check [id] | enable|disable <id> | rm <id> --yes
 fushi_server ctl models [ls] | pull <ja|…|ocr|ocr:key>
+fushi_server ctl anki external on|off [--address url] [--with-key]   把卡发到你电脑上的 Anki
 fushi_server ctl anki [status] | sync | login --user u（密码读 stdin / FUSHI_ANKI_PASSWORD）| …
 fushi_server ctl srs [status] | profiles | add|remove|default <uid> | off | sync [<uid>]
 fushi_server ctl srs ankiconnect on|off                  允许 Yomitan 等工具经 AnkiConnect 接口把卡加进这台服务端的 Fushi 复习（默认关；不往桌面 Anki 发卡，见下文「Fushi 复习」）
@@ -617,7 +618,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET|PUT settings` | 配置读写（下节「远程访问三项」）。GET 另带 WebUI 下拉用的只读选项：`aiPresetOptions [{id, name, model}]`、`subtitleLanguageOptions` / `metadataLocaleOptions [{code, name}]`。PUT 缺键或 `null` = 不改；`ffmpeg` / `ffprobe` / `onnxruntimeLibrary` / `torrent.library` / `qbittorrent.url` / `qbittorrent.username` 传空串 = 清掉；`port` 须在 1-65535、`adminPort` 须在 0-65535（0 = 关闭 WebUI），越界或把两个端口改成同一个回 400、什么都不写 |
 | `GET profiles` / `POST profiles/<id>/share` / `DELETE profiles/<id>` | 寄存的配置文件 + 开关状态 / 指定对端拉取时交出哪一份 / 删除（下节） |
 | `GET p2p` | P2P 隧道状态（同 `settings.p2pStatus`，WebUI 轮询用） |
-| `GET anki` / `POST anki/login|logout|sync|refresh|landing|run|retry` / `PUT anki/settings` | Anki 落地（下节）。`PUT anki/settings {deck?, noteType?, tags?, fieldMappings?, fieldMappingsPatch?}` 只改带了的键；`fieldMappings` 整份替换，`fieldMappingsPatch` 只改给了的字段（当前笔记类型没有的字段回 400） |
+| `GET anki` / `POST anki/login|logout|sync|refresh|landing|run|retry` / `PUT anki/settings` | Anki 落地（下节）。`PUT anki/external {enabled?, url?, apiKey?}` 接用户电脑上的 Anki（连不上照样保存，回 `connected: false` 与原因）；`PUT anki/settings {deck?, noteType?, tags?, fieldMappings?, fieldMappingsPatch?}` 只改带了的键；`fieldMappings` 整份替换，`fieldMappingsPatch` 只改给了的字段（当前笔记类型没有的字段回 400） |
 | `GET|PUT srs` / `GET srs/profiles` / `GET srs/decks?profile=<uid>` / `POST srs/sync {profile?}` | Fushi 复习：状态与配置 / 同步目录里能选的配置文件 / 那份已提供配置文件的牌组全名（`{decks}`，没提供 404 `profile_not_served`）/ 立即同步。PUT 只改带了的字段：`profiles`（整份）或 `addProfiles` / `removeProfiles`、`defaultProfile`、`rolloverHour`、`miningTarget`、`miningDecks`（整份替换）或 `miningDecksPatch`（只改给了的那几份，`""` 删掉那一项）、`profileNames`（整份替换，`""` = 不起名；最长 100 字符、不收控制字符）或 `profileNamesPatch`（只改给了的那几份，`""` 删掉那一项）、`ankiConnect {enabled, bind, port, apiKey, profileKeys, corsOrigins}`。key 不回显（只报 `apiKeySet` / `profileKeysSet`），`apiKey: ""` 清掉；AnkiConnect 配置起不来（非本机地址没 key、key 重复）回 409 `ankiconnect_invalid`，不落地 |
 | `GET srs/retained` / `POST srs/retained/delete {confirm: true}` | 旧版本保留副本（换代迁移时原位封存的协议 3 `srs.db`）：`{copy: sealed|tombstone|absent|other, bytes, dueAtMs, due, error}` / 立即删除（不可撤销；先核对新代库，核对不过 409 `retained_copy_kept`、什么都不动；不带 `confirm: true` 400）。WebUI 复习页「删除保留副本」与 `ctl srs retained [status] | delete --yes` 走的就是它 |
 | `GET|PUT upload?library=<id>&path=<相对路径>` / `GET upload/folders?library=<id>` | 分块上传 / 库根下已有子目录（下节） |
@@ -650,7 +651,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 `credential_scope`；它也不算「已配对设备」。吊销后立即 401，由它派生的词典图片与音频链接一起失效。数据库里存的不是 token
 本身，而是派生它的行密钥：拿 token 反推不出来，装回不认识扩展 token 的旧版时扩展一律 401（不会变成全权限口令），升回来照旧能用。
 
-**卡片落到哪**：同「制卡到已配对设备」的默认落点——登录了「Anki 落地」的同步账号就进 Anki，否则进 Fushi 复习；两边都没配好时只能查词。
+**卡片落到哪**：同「制卡到已配对设备」的默认落点——登录了「Anki 落地」的同步账号、或接了你电脑上的 Anki 就进 Anki，否则进 Fushi 复习；两边都没配好时只能查词。
 带截图、动图或句子音频的卡服务端还做不了，回 `errorKind: permanent`、`errorCode: immersion_unsupported`；这类卡请连接电脑上的 Fushi。
 
 ### 远程访问三项
@@ -862,6 +863,23 @@ Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互
 - 协议、渲染、同步与 app 共用 fushi_engine 里的同一份代码（`anki_sync/`），设计见
   `docs/specs/2026-09-28-anki-pending-mining-and-sync.md`。
 
+### 直接发到你电脑上的 Anki
+
+不想用同步账号，也可以让服务端直接把卡写进你电脑上正在运行的 Anki：
+
+1. 那台电脑装 AnkiConnect 插件（代码 2055492159）。它默认只听本机，要在插件设置里把 `webBindAddress` 改成服务端连得到的地址
+   （如 `0.0.0.0`），并设一个 `apiKey`；防火墙放行 8765 端口。
+2. WebUI → Anki →「直接连你电脑上的 Anki」填地址与密钥、打开开关，或
+   `ctl anki external on --address http://192.168.1.5:8765 [--with-key]`（密钥读 stdin / `FUSHI_ANKI_CONNECT_KEY`，不进命令行）。
+3. 连上后在同一页选牌组 / 笔记类型 / 字段映射。
+
+- 打开后落进 Anki 的卡全部去那台电脑：扩展制的卡、手机互联制的卡、经同步送来的待发卡；查重与「在 Anki 里打开」也问那边。
+  关掉就回到同步账号那份，两边的牌组与字段设置各存各的。不需要 `fushi-anki-sync`。
+- 电脑关着时：经同步送来的待发卡留着，下一轮（30 秒）再试；扩展与手机直接制的卡回 `errorKind: transient`，由它们那边再试。
+- 服务端在外网（VPS）时不要把 AnkiConnect 开到公网，用 VPN，或从电脑开 SSH 反向隧道（`ssh -R 8765:127.0.0.1:8765 <服务器>`，
+  地址填 `http://127.0.0.1:8765`）。媒体一律传字节，不要求两边共用磁盘。
+- 密钥存在服务端数据库里、不回显；换到另一台电脑的地址时旧密钥会清掉。地址与密钥不给 AI 助手。
+
 ## Fushi 复习（SRS）
 
 服务端可以当一台「复习设备」，替已配对设备保管 Fushi 复习的收藏，设计见
@@ -877,7 +895,7 @@ Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互
   卡要去的那份还在打开时（刚启动、刚勾选）服务端先等它最多 20 秒，仍没好就回可重试的失败（`errorCode: srs_opening`），
   不会改落到别的配置文件或 Anki；AnkiConnect 这时回 503。已确定用不了的（加密 / 要升级 / 打开失败）才退回默认那份。
 - **AnkiConnect 兼容接口**：默认关。打开后 Yomitan 等支持 AnkiConnect 的工具可以把卡加进**这台服务端的 Fushi 复习**。它不会把卡
-  发到你电脑上的桌面 Anki：卡要进桌面 Anki，走「Anki 落地」（登录 AnkiWeb 或自建同步服务器）。Fushi 浏览器扩展也不走这里，见「连接浏览器扩展」。
+  发到你电脑上的桌面 Anki：卡要进桌面 Anki，走「Anki 落地」（登录 AnkiWeb / 自建同步服务器，或直接连你电脑上的 Anki）。Fushi 浏览器扩展也不走这里，见「连接浏览器扩展」。
   只听本机时可以不设 key，监听局域网地址必须设 key。
   共用 key 和各份专用 key 只要设了一个，所有请求（含本机）都必须带上其中一个，漏填会报 key 错误，不会落到默认那份。
   停止提供某份配置文件后，它的专用 key 不再算数（重新提供时接着用）：监听局域网地址而没有别的 key 时监听会关掉。
@@ -934,7 +952,7 @@ fushi_server dict rm <词典名> --yes [--json]
   离线改动在 serve 重启后进引擎。退出码：用法错 64、词典包 / 配置不存在 66、原生库不可用 69、导入失败 1。
 
 制卡转发（`/api/mine`、`/api/mine/forward`、`/api/duplicate`、`/api/mine/targets`）在服务端带 `fushi-anki-sync`
-helper，或者提供了复习库时接线：落到上面「Anki 落地」的同一个牌组集合，或复习库（见「Fushi 复习」）。两样都没有时
+helper、接了你电脑上的 Anki，或者提供了复习库时接线：落到上面「Anki 落地」选定的那个 Anki，或复习库（见「Fushi 复习」）。都没有时
 `/api/capabilities` 报 `mining: false`，路由 404；随配置即时变化。
 
 ## GPU（CUDA）
@@ -948,7 +966,7 @@ helper，或者提供了复习库时接线：落到上面「Anki 落地」的同
 ## 服务端**不**做什么
 
 - 不做游戏串流：`/api/game-stream/*` 恒回 `501 {"error":"unsupported","feature":"gameStream"}`，`/api/capabilities` 报 `gameStream: false`。
-- 不做浸入式制卡（`mineImmersion` 回错误）与「在 Anki 里打开」/ 笔记类型编辑 / 媒体去重；查词结果不带词条发音（`lookupAudio` 恒空）。
+- 不做浸入式制卡（`mineImmersion` 回错误）与笔记类型编辑 / 媒体去重；查词结果不带词条发音（`lookupAudio` 恒空）。
 - 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
 - 不做发现页 UI：host 的订阅由客户端发现页（带作品身份）或 WebUI（只按搜索词）创建；host 自己搜用户添加的 BT 站与 Torznab（Fushi 不内置任何 BT 站；BT 站与 Torznab indexer 读同一张 `preferences` 表的 `resource_bt_sites` / `video_resource_torznab_config`，与 app 同一编码；旧的内置源停用清单键已冻结、不再读写；在 WebUI「订阅」页的「资源索引器」卡片编辑，保存即生效；不能经互联「配置文件」设——Torznab 配置含 API key，出境时按凭据剔除，服务端寄存的配置文件也不应用到自己身上）。
 - 漫画根不扫 PDF（服务端没有 PDF 栅格化），这类漫画仍走客户端导入；`.mokuro` 卷、单文件卷（cbz / zip / cbr / rar / cb7）与纯页图目录都扫（压缩包由原生库解，不需要外部工具）。

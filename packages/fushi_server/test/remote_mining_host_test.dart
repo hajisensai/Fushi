@@ -24,7 +24,7 @@ void main() {
   late List<String> mediaWrites;
 
   ServerRemoteMiningService build({
-    Future<bool> Function(String expression)? isDuplicate,
+    Future<bool> Function(String expression, String reading)? isDuplicate,
   }) => ServerRemoteMiningService(
     mineCard: (String raw, AnkiMiningContext context) async {
       calls.add((
@@ -35,8 +35,9 @@ void main() {
       ));
       return nextOutcome;
     },
-    isDuplicateExpression:
-        isDuplicate ?? (String expression) async => expression == '食べる',
+    isDuplicateInAnki:
+        isDuplicate ??
+        (String expression, String _) async => expression == '食べる',
     writeDictionaryMedia: (String json) async => mediaWrites.add(json),
   );
 
@@ -141,7 +142,7 @@ void main() {
     expect(await svc.isDuplicate(expression: '飲む', reading: ''), isFalse);
     expect(await svc.isDuplicate(expression: '', reading: ''), isFalse);
     final ServerRemoteMiningService failing = build(
-      isDuplicate: (String _) async => throw StateError('signed out'),
+      isDuplicate: (String _, String _) async => throw StateError('signed out'),
     );
     expect(await failing.isDuplicate(expression: '食べる', reading: ''), isFalse);
   });

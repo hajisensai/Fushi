@@ -1,20 +1,19 @@
 /// 互联「制卡到服务端」：对端（手机 / 浏览器扩展）把制卡请求发到 `/api/mine`、
-/// `/api/mine/forward`，服务端用**自己的** Anki 设置渲染并写进本机的 Anki 同步客户端
-/// 库（[ServerAnkiLanding] 那一份 `fushi-anki-sync` 会话），再随常规同步上到 AnkiWeb /
-/// 自建同步服务器。
+/// `/api/mine/forward`，服务端用**自己的** Anki 设置渲染，写进 [ServerAnkiLanding] 选定的那个 Anki：
+/// 本机的同步客户端库（`fushi-anki-sync` 会话，再随常规同步上到 AnkiWeb / 自建同步服务器），或用户自己电脑上
+/// 正在运行的 Anki（外部 AnkiConnect）。
 ///
 /// 与 app 的 `_AppModelRemoteLookupService` 的挖词部分一一对应；差别都是服务端的
 /// 真实能力边界：
 /// * 沉浸制卡（截图 / 动图 / 句子音频要从视频流现裁）依赖 app 里的
 ///   `ImmersionMiningEngine`，服务端不做 —— 回明确的失败原因与 [kServerImmersionUnsupportedCode]；
-/// * 没有 Anki 桌面程序：「在 Anki 中打开这个词」恒 failed，笔记类型模板读写与
-///   collection.media 去重同 app 的同步客户端后端一样不支持（null / false）。
+/// * 「在 Anki 中打开这个词」只有接了外部 Anki 才做得到（在那台电脑上打开），同步客户端库没有桌面程序，恒
+///   failed；笔记类型模板读写与 collection.media 去重不经服务端做（null / false）。
 library;
 
 import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
-import 'package:fushi_engine/anki_sync/anki_sync_miner.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/forwarded_mine_materialize.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
@@ -61,7 +60,10 @@ RemoteMineResult serverRemoteMineResult(
 }) {
   switch (outcome.result) {
     case MineResult.error:
-      final String reason = outcome.errorDetail ?? 'Mining failed';
+      final String reason =
+          ankiConnectionReason(outcome.errorCode) ??
+          outcome.errorDetail ??
+          'Mining failed';
       engineLog.log(source, outcome.error ?? reason, outcome.stackTrace);
       return RemoteMineResult(
         result: outcome.result.name,
@@ -79,9 +81,30 @@ RemoteMineResult serverRemoteMineResult(
   }
 }
 
+/// 连不上用户电脑上的 Anki 时说清楚该做什么；别的失败返回 null，用原来的原因。
+String? ankiConnectionReason(String? errorCode) => switch (errorCode) {
+  AnkiErrorCode.connectionRefused => tr(
+    '服务端连不上你电脑上的 Anki。请打开那台电脑和上面的 Anki（要装 AnkiConnect 插件），再检查「Anki」页填的地址',
+    'The server cannot reach Anki on your computer. Turn that computer on, open Anki there (with the AnkiConnect add-on), and check the address on the Anki page',
+  ),
+  AnkiErrorCode.connectionTimeout => tr(
+    '连上了你填的地址，但那边没有按 AnkiConnect 应答：端口可能被别的程序占用，或 Anki 卡住了',
+    'The address you entered answers, but not as AnkiConnect: another program may be using that port, or Anki is frozen',
+  ),
+  AnkiErrorCode.tlsError => tr(
+    '和你电脑上的 Anki 建立加密连接失败，请检查地址该用 http 还是 https',
+    'Could not set up a secure connection to Anki on your computer; check whether the address should use http or https',
+  ),
+  _ => null,
+};
+
 /// 没点名落点的卡此刻落到哪（浏览器扩展制的卡都是，WebUI「连接浏览器扩展」据此说明）。
 final class ServerMiningDestination {
-  const ServerMiningDestination({required this.kind, required this.ready});
+  const ServerMiningDestination({
+    required this.kind,
+    required this.ready,
+    this.external = false,
+  });
 
   /// [kRemoteMiningKindAnki] / [kRemoteMiningKindReview]；null = 两边都没有可用的。
   final String? kind;
@@ -89,14 +112,18 @@ final class ServerMiningDestination {
   /// 真落得下：Anki 已登录并选好牌组 / 笔记类型 / 字段，或有可用（含还在打开）的复习库。
   final bool ready;
 
+  /// [kind] 是 Anki 时：那个 Anki 是用户自己电脑上的（[ServerAnkiLanding.external]）。
+  final bool external;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'destination': kind,
     'ready': ready,
+    if (external) 'external': true,
   };
 }
 
 /// 互联制卡在服务端的落点分派（docs/specs/2026-11-05-server-srs-design.md §4.8）：
-/// - Anki：[ServerAnkiLanding] 的同步客户端库（老行为）；
+/// - Anki：[ServerAnkiLanding] 选定的那个（同步客户端库，或用户电脑上的 Anki）；
 /// - Fushi 复习：[ServerSrs] 里某份 profile 的复习库（[SrsMiner]）；
 /// - 手机可在请求里带 `target` 挑落点（[FushiRemoteMiningTargetService]），不带 = 服务端默认
 ///   （`srs.mining_target`；`auto` = 选了复习库且 Anki 没配好时进复习，否则进 Anki）。复习默认落到手机自己那份
@@ -109,16 +136,23 @@ class ServerRemoteMiningService
         FushiRemoteMiningAvailability {
   ServerRemoteMiningService({
     ServerMineCard? mineCard,
-    Future<bool> Function(String expression)? isDuplicateExpression,
+    Future<bool> Function(String expression, String reading)? isDuplicateInAnki,
+    Future<AnkiOpenWordOutcome> Function(String expression, String reading)?
+    openInAnki,
     Future<void> Function(String dictionaryMediaJson)? writeDictionaryMedia,
     ServerSrs? srs,
     ServerSrsConfig Function()? srsConfig,
     AnkiSettings Function()? ankiSettings,
     bool Function()? ankiReady,
+    bool Function()? ankiAvailable,
+    bool Function()? ankiExternal,
     Future<bool> Function()? ankiConfigured,
     this.reviewOpenWait = kServerReviewOpenWait,
   }) : _mineCard = mineCard,
-       _isDuplicateExpression = isDuplicateExpression,
+       _isDuplicateInAnki = isDuplicateInAnki,
+       _openInAnki = openInAnki,
+       _isAnkiExternal = ankiExternal ?? (() => false),
+       _isAnkiAvailable = ankiAvailable ?? (() => mineCard != null),
        _writeDictionaryMedia = writeDictionaryMedia,
        _srs = srs,
        _srsConfig = srsConfig ?? (() => const ServerSrsConfig()),
@@ -126,7 +160,7 @@ class ServerRemoteMiningService
        _ankiReady = ankiReady ?? (() => mineCard != null),
        _ankiConfigured = ankiConfigured ?? (() async => mineCard != null);
 
-  /// 生产装配：Anki 走 [landing]（带了 `fushi-anki-sync` 才有），复习走 [srs]；词典外字从 [dictionaries]
+  /// 生产装配：Anki 走 [landing]（带了 `fushi-anki-sync` 或接了外部 Anki 才有），复习走 [srs]；词典外字从 [dictionaries]
   /// （服务端装了词典引擎时）落进媒体缓存。
   factory ServerRemoteMiningService.forHost({
     required ServerAnkiLanding landing,
@@ -134,17 +168,18 @@ class ServerRemoteMiningService
     required ServerSrsConfig Function() srsConfig,
     ServerDictionaryHost? dictionaries,
   }) => ServerRemoteMiningService(
-    mineCard: landing.available ? landing.mineCard : null,
-    isDuplicateExpression: landing.available
-        ? (String expression) => landingIsDuplicate(landing, expression)
-        : null,
+    mineCard: landing.mineCard,
+    isDuplicateInAnki: landing.isDuplicate,
+    openInAnki: landing.openWord,
     writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
     srs: srs,
     srsConfig: srsConfig,
     ankiSettings: () => landing.settings,
     // 登录过、拉到过牌组清单 = Anki 配好了（auto 据此判断）。
     ankiReady: () =>
-        landing.available && landing.settings.availableDecks.isNotEmpty,
+        landing.acceptsCards && landing.settings.availableDecks.isNotEmpty,
+    ankiAvailable: () => landing.acceptsCards,
+    ankiExternal: () => landing.external.enabled,
     ankiConfigured: landing.miningConfigured,
   );
 
@@ -154,13 +189,20 @@ class ServerRemoteMiningService
     ServerDictionaryHost? dictionaries,
   }) => ServerRemoteMiningService(
     mineCard: landing.mineCard,
-    isDuplicateExpression: (String expression) =>
-        landingIsDuplicate(landing, expression),
+    isDuplicateInAnki: landing.isDuplicate,
+    openInAnki: landing.openWord,
     writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
   );
 
   final ServerMineCard? _mineCard;
-  final Future<bool> Function(String expression)? _isDuplicateExpression;
+  final Future<bool> Function(String expression, String reading)?
+  _isDuplicateInAnki;
+  final Future<AnkiOpenWordOutcome> Function(String expression, String reading)?
+  _openInAnki;
+
+  /// 有地方落 Anki 卡（[ServerAnkiLanding.acceptsCards]）。每次现问：外部 Anki 可以随时在 WebUI 里开关。
+  final bool Function() _isAnkiAvailable;
+  final bool Function() _isAnkiExternal;
   final Future<void> Function(String dictionaryMediaJson)?
   _writeDictionaryMedia;
   final ServerSrs? _srs;
@@ -178,7 +220,7 @@ class ServerRemoteMiningService
   /// 有可用、或还在打开的复习库。
   bool get _reviewAvailable => _srs?.defaultMiningProfile != null;
 
-  /// 没带 Anki helper、也没有可用的复习库：制卡路由当没接线（`capabilities.mining: false`）。复习库正在升级 / 升级受阻
+  /// 没带 Anki helper、没接外部 Anki、也没有可用的复习库：制卡路由当没接线（`capabilities.mining: false`）。复习库正在升级 / 升级受阻
   /// 时照样算接着：请求回类型化的「升级中 / 升级受阻」（[_upgradeLanding]），不是「主机没开制卡」。一份都还没打开好时
   /// 仍当没接线：手机把 404 当「确定没送到」，卡留在待发队列里之后自动重发，比回失败好。
   @override
@@ -186,7 +228,7 @@ class ServerRemoteMiningService
       _ankiAvailable ||
       _srs?.defaultProfile != null ||
       _reviewUpgradeRefusal != null;
-  bool get _ankiAvailable => _mineCard != null;
+  bool get _ankiAvailable => _mineCard != null && _isAnkiAvailable();
 
   /// 服务端默认落到哪一类。[reviewServed] = 复习库能用（升级中 / 打开中按「好了就能用」算，见 [_upgradeRefusalFor]）。
   String _defaultKind({bool? reviewServed}) {
@@ -306,6 +348,7 @@ class ServerRemoteMiningService
     final String? kind = (await _resolve(null))?.kind;
     return ServerMiningDestination(
       kind: kind,
+      external: kind == kRemoteMiningKindAnki && _isAnkiExternal(),
       ready: switch (kind) {
         null => false,
         kRemoteMiningKindAnki => await _ankiConfigured(),
@@ -471,7 +514,7 @@ class ServerRemoteMiningService
         final SrsMiner? miner = _srs!.minerFor(to.profile!);
         return miner != null && await miner.isDuplicate(expression, reading);
       }
-      return await _isDuplicateExpression?.call(expression) ?? false;
+      return await _isDuplicateInAnki?.call(expression, reading) ?? false;
     } catch (e, st) {
       // 查重是每次查词都跑的高频探测：后端没登录 / helper 起不来回「不重复」，真正制卡时
       // mineEntry 会把原因报给用户（与 app 的同步客户端后端同口径）。
@@ -530,7 +573,9 @@ class ServerRemoteMiningService
   Future<AnkiOpenWordOutcome> openWordInAnki({
     required String expression,
     required String reading,
-  }) async => AnkiOpenWordOutcome.failed;
+  }) async =>
+      await _openInAnki?.call(expression, reading) ??
+      AnkiOpenWordOutcome.failed;
 
   @override
   Future<AnkiNoteTypeDefinition?> readNoteTypeDefinition(
@@ -553,20 +598,4 @@ class ServerRemoteMiningService
   @override
   Future<AnkiMediaDedupReport?> runMediaDedup({bool dryRun = true}) async =>
       null;
-}
-
-/// 用落地会话查重：按服务端设置选中的笔记类型、以表记为首字段（与 app 的
-/// `AnkiSyncClientRepository.isDuplicate` 同口径）。没有 helper / 没选笔记类型 → false。
-Future<bool> landingIsDuplicate(
-  ServerAnkiLanding landing,
-  String expression,
-) async {
-  final AnkiSyncMiner? miner = landing.miner;
-  if (miner == null || expression.isEmpty) return false;
-  final AnkiNoteType? noteType = miner.selectedNoteType(landing.settings);
-  if (noteType == null) return false;
-  return miner.session.isDuplicate(
-    notetype: noteType.name,
-    firstField: expression,
-  );
 }

@@ -34,7 +34,17 @@ class AnkiConnectService {
 
   /// Whether this endpoint runs on the same machine and can read a local path
   /// passed to AnkiConnect's `storeMediaFile`.
-  bool get canReadLocalMediaPaths => ankiConnectHostIsLoopback(host);
+  ///
+  /// Defaults to "the host is loopback". A headless server may reach the user's
+  /// computer through a tunnel that ends on its own loopback, where that guess
+  /// is wrong, so it passes `sharesFilesystem: false` and always sends bytes.
+  bool get canReadLocalMediaPaths =>
+      _sharesFilesystem ?? ankiConnectHostIsLoopback(host);
+
+  final bool? _sharesFilesystem;
+
+  /// Proxy choice for the lazily-built default client; null = dart:io default.
+  final String Function(Uri url)? _findProxy;
 
   /// AnkiConnect API key. When the AnkiConnect add-on has `apiKey` configured,
   /// every request must carry a matching `key`; otherwise it replies with
@@ -78,6 +88,7 @@ class AnkiConnectService {
         _connectionTimeout,
         securityContext: _securityContext,
         badCertificateCallback: _badCertificateCallback,
+        findProxy: _findProxy,
       ));
 
   AnkiConnectService({
@@ -88,11 +99,15 @@ class AnkiConnectService {
     http.Client? client,
     Duration timeout = const Duration(seconds: 10),
     Duration connectionTimeout = const Duration(seconds: 5),
+    bool? sharesFilesystem,
+    String Function(Uri url)? findProxy,
     @visibleForTesting SecurityContext? securityContext,
     @visibleForTesting
     bool Function(X509Certificate cert, String host, int port)?
     badCertificateCallback,
   }) : _injectedClient = client,
+       _sharesFilesystem = sharesFilesystem,
+       _findProxy = findProxy,
        _timeout = timeout,
        _connectionTimeout = connectionTimeout,
        _securityContext = securityContext,
@@ -123,6 +138,7 @@ class AnkiConnectService {
     SecurityContext? securityContext,
     bool Function(X509Certificate cert, String host, int port)?
     badCertificateCallback,
+    String Function(Uri url)? findProxy,
   }) {
     final HttpClient ioClient = createTrustedHttpClient(
       context: securityContext,
@@ -130,6 +146,7 @@ class AnkiConnectService {
     if (badCertificateCallback != null) {
       ioClient.badCertificateCallback = badCertificateCallback;
     }
+    if (findProxy != null) ioClient.findProxy = findProxy;
     ioClient.connectionFactory =
         (Uri url, String? proxyHost, int? proxyPort) async {
           final String targetHost = proxyHost ?? url.host;

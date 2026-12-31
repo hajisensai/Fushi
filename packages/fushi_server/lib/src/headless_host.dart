@@ -579,7 +579,8 @@ class HeadlessHost {
     }
     _dictionaries = dictionaries;
 
-    // Anki 落地 / 互联制卡共用一份同步客户端会话；没带 fushi-anki-sync 时制卡路由不接线。
+    // Anki 落地 / 互联制卡共用一份同步客户端会话；卡也可以改发到用户自己电脑上的 Anki
+    // （[ServerExternalAnki]）；两样都没有、也没有复习库时制卡路由当没接线。
     final ServerAnkiLanding anki = ServerAnkiLanding(
       prefs: prefs,
       db: db,
@@ -705,8 +706,8 @@ class HeadlessHost {
         PrefExtensionPopupAppearance(prefs, locale: () => outputLanguage),
       ),
       // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
-      // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
-      // profile），手机可挑落点；两样都没配时回 notConfigured。
+      // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）、用户电脑上的 Anki，或服务端复习库（`srs:` 段选的
+      // profile），手机可挑落点；都没配时回 notConfigured。
       miningService: HostProvided<FushiRemoteMiningService>(
         _mining = ServerRemoteMiningService.forHost(
           landing: anki,
