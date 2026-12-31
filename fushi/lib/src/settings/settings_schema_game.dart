@@ -28,6 +28,8 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_page_reset.dart'
     show settingsSectionModifiedSummary;
 import 'package:fushi/src/settings/overlay_color_setting_item.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show fushiMotionEnabled;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/playback_speed.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -415,6 +417,36 @@ SettingsSection _gameOverlayInteractionSection() => SettingsSection(
         await settingsContext.appModel.prefsRepo
             .setGalHookPassThroughBlocksMouse(value);
         await GalHookTextOverlayChannel.setPassThroughBlocksMouse(value);
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSegmentedItem<int>(
+      id: 'game.gal_hook_text_idle_mode',
+      title: t.gal_hook_text_idle_mode,
+      subtitle: t.gal_hook_text_idle_mode_hint,
+      icon: FushiIcons.visibilityOff,
+      defaultValue: PreferencesRepository.galHookTextIdleModeDefault,
+      visible: (_) => hostPlatform.isWindows,
+      options: <SettingsSegmentOption<int>>[
+        SettingsSegmentOption<int>(
+          value: 0,
+          label: t.gal_hook_text_idle_mode_show,
+        ),
+        SettingsSegmentOption<int>(
+          value: 1,
+          label: t.gal_hook_text_idle_mode_dim,
+        ),
+        SettingsSegmentOption<int>(
+          value: 2,
+          label: t.gal_hook_text_idle_mode_hide,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextIdleMode,
+      onChanged: (SettingsContext settingsContext, int value) async {
+        final bool motion = fushiMotionEnabled(settingsContext.context);
+        await settingsContext.appModel.prefsRepo.setGalHookTextIdleMode(value);
+        await GalHookTextOverlayChannel.setCaptionIdle(value, motion: motion);
         settingsContext.refresh();
       },
     ),
