@@ -84,7 +84,7 @@ flutter test integration_test/<t>_test.dart -d emulator-<port>     # 或 ci/inte
 
 **会话机器上没有设备（云端会话）时，在 GitHub 上跑指定的集成测试**：交给共用调度器的作业只能落到云端 Linux 机器，`--itest` 派不到 Windows / Mac。两条路：
 
-- PR 打了 `full-ci` 标签时按改动跑（进 `develop` 的 PR 默认只跑快门）：`build-multiplatform.yml` 的 `changes` job 里登记「哪些文件变了 → 跑哪几份」（现有一组：高级制卡关窗，`advanced_mining_itests`）。只登记真相关的产品文件与测试装置，别让无关 PR 多付一次 Windows 构建和一台模拟器。
+- PR 打了 `full-ci` 标签时按改动跑（进 `develop` 的 PR 默认只跑快门；标签在推送时读，先打标签再推，运行建出来后摘掉，免得以后每次推送都跑全量）：`build-multiplatform.yml` 的 `changes` job 里登记「哪些文件变了 → 跑哪几份」（现有一组：高级制卡关窗，`advanced_mining_itests`）。只登记真相关的产品文件与测试装置，别让无关 PR 多付一次 Windows 构建和一台模拟器。
 - 手动触发（要有 Actions 写权限，云端会话的令牌没有）：
 
 ```bash
