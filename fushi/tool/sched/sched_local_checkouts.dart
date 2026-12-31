@@ -37,6 +37,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/light_client.dart' show selfDart;
 import '../test_flow/heavy_worktree_key.dart' show heavyWorktreeKey;
 import '../test_flow/sha256_hex.dart';
 import '../test_flow/step_processes.dart';
@@ -458,7 +459,7 @@ Future<void> schedPrepareCheckout(
   try {
     // What the native-asset hooks of the first test would download.
     if (!Directory('$root/.dart_tool/hooks_runner/shared').existsSync()) {
-      await step('the hook downloads', Platform.resolvedExecutable, <String>[
+      await step('the hook downloads', selfDart, <String>[
         '$toolDir/worktree_seed.dart',
         'hooks',
         '--repo',

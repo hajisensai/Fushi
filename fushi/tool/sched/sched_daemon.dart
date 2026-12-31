@@ -71,6 +71,7 @@ import '../test_flow/dist_plan.dart'
         kDistAppPackage,
         kDistCoverageProcessCost,
         kDistRestartManager;
+import '../test_flow/suite_load_stall.dart' show kLocalRunLosses;
 import '../test_flow/bounded_log.dart';
 import '../test_flow/dist_fault_ledger.dart';
 import '../test_flow/heavy_budget.dart';
@@ -81,7 +82,7 @@ import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
-    show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
+    show heavyBudgetMb, heavySlotCount, processTreesMb, readMemorySnapshot;
 import 'sched_claude_accounts.dart' show SchedClaudeAccounts;
 import 'sched_cloud_standing.dart';
 import 'sched_compile.dart';
@@ -1000,6 +1001,13 @@ class SchedSlotHolder {
   }
 }
 
+/// Memory of this machine, in MB: free, and held by the processes asked about.
+typedef SchedMemory = ({int freeMb, int heldMb});
+typedef SchedMemoryProbe = SchedMemory? Function(Set<int> holders);
+
+/// What has to stay free beside all that is booked.
+const int kSchedMemoryFloorMb = 512;
+
 class _Foreign {
   const _Foreign(this.slot, this.mb, this.label, this.pid);
   final int slot;
@@ -1022,6 +1030,7 @@ class SchedDaemon {
     int? localSlots,
     int? localBudgetMb,
     bool budgetUnlimited = false,
+    SchedMemoryProbe? memoryProbe,
     int? compileThreads,
     SchedJobserverFn? jobserver,
     this.compat = true,
@@ -1090,6 +1099,14 @@ class SchedDaemon {
     budgetMb = budgetUnlimited
         ? null
         : localBudgetMb ?? heavyBudgetMb(memory, env);
+    // A budget somebody set is theirs to answer for.
+    _memoryProbe =
+        memoryProbe ??
+        (budgetUnlimited ||
+                localBudgetMb != null ||
+                (env['FUSHI_HEAVY_BUDGET_MB'] ?? '').isNotEmpty
+            ? null
+            : _readMemory);
     _compile = SchedCompilePool(
       threads: compileThreads ?? Platform.numberOfProcessors,
       heavyDir: this.heavyDir,
@@ -1099,6 +1116,56 @@ class SchedDaemon {
       log: _log,
     );
   }
+
+  /// The memory that is free on this machine and what its heavy runs hold of
+  /// the rest; null: not looked at.
+  late final SchedMemoryProbe? _memoryProbe;
+
+  static SchedMemory? _readMemory(Set<int> holders) {
+    final int? free = readMemorySnapshot()?.availPhysMb;
+    final int? held = free == null ? null : processTreesMb(holders);
+    return held == null ? null : (freeMb: free!, heldMb: held);
+  }
+
+  /// What of [budgetMb] everything else on this machine has taken: the budget
+  /// is a share of its RAM, for a machine that has the rest to itself. It is
+  /// booked like another scheduler's run. 2026-12-31: 24 waiting clients held
+  /// 6 of 13.4 GB, the budget said 12 were there, and the kernel ended the
+  /// compiler of the run that was let in on them, five times.
+  int _othersMb = 0;
+
+  void _lookAtMemory() {
+    final int? budget = budgetMb;
+    final SchedMemoryProbe? probe = _memoryProbe;
+    if (budget == null || probe == null) return;
+    if (_jobs.isEmpty && _othersMb == 0) return;
+    final SchedMemory? m = probe(<int>{
+      for (final _Task t in _tasks.values)
+        if (t.local) ?_jobs[t.job]?.session.pid,
+      for (final _Foreign f in _foreign) f.pid,
+    });
+    if (m == null) return;
+    // In steps: a few MB more or less are no news.
+    final int others =
+        math.max(0, budget - (m.freeMb + m.heldMb - kSchedMemoryFloorMb)) ~/
+        256 *
+        256;
+    if (others == _othersMb) return;
+    final bool more = others < _othersMb;
+    _othersMb = others;
+    if (_jobs.values.any((_Job j) => j.localAllowed && j.pending.isNotEmpty)) {
+      _event(
+        'memory',
+        '$others of $budget MB taken by what is no scheduled run '
+            '(${m.freeMb} free, ${m.heldMb} in runs)',
+      );
+    }
+    if (more) _kick();
+  }
+
+  /// One line of daemon.log for whoever looks for trouble there: `event <kind>
+  /// <what>`.
+  void _event(String kind, String what) => _log('event $kind $what');
 
   /// This machine's compiler threads, for all that compiles here.
   late final SchedCompilePool _compile;
@@ -2966,6 +3033,9 @@ class SchedDaemon {
     _jobs[j.key] = j;
     _workCame = true;
     s.jobs.add(j.key);
+    // With nothing here it was not looked at, and the round this one starts in
+    // comes before the next scan.
+    if (j.localAllowed) _lookAtMemory();
     final Duration? waitMax = j.waitMax;
     if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
     _log(
@@ -3104,6 +3174,10 @@ class SchedDaemon {
     if (infra != null) {
       // No verdict: never a reason to stop another copy of the units.
       _log('${j.key} local ${t.id} came to no verdict: $infra');
+      if (kLocalRunLosses.where(infra.startsWith).firstOrNull
+          case final String kind) {
+        _event(kind.replaceAll(' ', '-'), '${j.key} ${t.id}: $infra');
+      }
       if (!_handOverToCopy(j, t)) {
         // No other copy runs: the client decides (it gives the units
         // back with more(), or takes this as the end).
@@ -3729,7 +3803,10 @@ class SchedDaemon {
     guestMost: heavyGuestMost(Platform.numberOfProcessors),
     compileThreads: _compile.threads,
     compileOthers: _compile.others,
-    foreignBookedMb: _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb),
+    foreignBookedMb: _foreign.fold<int>(
+      _othersMb,
+      (int s, _Foreign f) => s + f.mb,
+    ),
     foreignSlots: <int>{
       for (final _Foreign f in _foreign)
         if (f.slot < slots) f.slot,
@@ -4827,6 +4904,7 @@ class SchedDaemon {
   void _scanForeign() {
     if (_stopped) return;
     _setForeign(_underAdmission(_readForeign));
+    _lookAtMemory();
     _scanRemoteClaims();
   }
 

@@ -35,6 +35,8 @@ import 'test_flow/heavy_offload.dart'
 import 'test_flow/heavy_urgent.dart';
 import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
+import 'test_flow/heavy_aside.dart' show kHeavyAside, runHeavyAside;
+import 'test_flow/light_client.dart';
 import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 
 /// Runs the unit tests spread over several machines -- a thin command line
@@ -105,6 +107,10 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 /// 64 usage, 71 scheduler unavailable (sched/sched_entry.dart), 75 not
 /// admitted, 124 --max-minutes, 130 Ctrl-C, 78 caller gone.
 Future<void> main(List<String> args) async {
+  becomeLightClient('dist_test', args);
+  if (args.firstOrNull == kHeavyAside) {
+    return runHeavyAside(args.sublist(1));
+  }
   final DistTestOptions o;
   try {
     o = DistTestOptions.parse(
@@ -320,7 +326,7 @@ Future<void> main(List<String> args) async {
                     heavyI18nDart(
                       argv,
                       checkout: repoRoot,
-                      fallback: Platform.resolvedExecutable,
+                      fallback: selfDart,
                       isWindows: Platform.isWindows,
                     ),
                     <String>['$repoRoot/fushi/tool/gen_shader_bundles.dart'],
@@ -350,7 +356,7 @@ Future<void> main(List<String> args) async {
                             dart: heavyI18nDart(
                               argv,
                               checkout: repoRoot,
-                              fallback: Platform.resolvedExecutable,
+                              fallback: selfDart,
                               isWindows: Platform.isWindows,
                             ),
                           )) ??

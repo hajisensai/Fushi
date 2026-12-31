@@ -72,6 +72,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'patched_pub.dart' show deleteTree;
+import 'test_flow/light_client.dart' show selfDart;
 import 'test_flow/flutter_sdk_paths.dart';
 import 'test_flow/sha256_hex.dart';
 
@@ -558,7 +559,7 @@ List<String> baseCandidates(FlutterSdkStoreEnv env, {String? explicit}) {
     final String? root = _sdkRootOfLauncher(_resolveLinks(onPath));
     if (root != null) raw.add(root);
   }
-  final String self = Platform.resolvedExecutable.replaceAll(r'\', '/');
+  final String self = selfDart.replaceAll(r'\', '/');
   final int at = self.lastIndexOf('/bin/cache/dart-sdk/');
   if (at > 0) raw.add(self.substring(0, at));
 
