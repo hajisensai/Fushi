@@ -444,6 +444,8 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       sentence: sentence,
       cueSentence: selection.cueSentence,
       subtitleTracks: range.subtitleTracks,
+      // 手机选句列的是当前有效字幕流。
+      speechSubtitle: _cueSpeechSubtitle(controller, null),
       overrides: overrides,
       silent: true,
       forceForeground: true,

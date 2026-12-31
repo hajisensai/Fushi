@@ -27,6 +27,8 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -38,6 +40,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
+import '../helpers/engine_storage_sandbox.dart';
 import '../support/app_host_test_assembly.dart';
 import '../helpers/stored_playlist_fixture.dart';
 
@@ -364,6 +367,7 @@ void main() {
   });
 
   group('端到端 PUT /subtitle', () {
+    useEngineStorageSandbox();
     late Directory work;
     late FushiSyncServer server;
     late FushiDatabase hostDb;
@@ -540,6 +544,25 @@ void main() {
       expect(
         File(p.join(vidDir.path, 'movie.ja.srt')).readAsStringSync(),
         _srtUploaded,
+      );
+    });
+
+    test('带识别来源头的上传：主机按内容登记，落盘后认得', () async {
+      final HttpClient http = HttpClient();
+      try {
+        final HttpClientResponse res =
+            await legacyClientPut(http, <String, String>{
+              kSubtitleSuffixHeader: Uri.encodeComponent('.en.srt'),
+              kSubtitleSpeechRecognizedHeader: '1',
+            });
+        await res.drain<void>();
+        expect(res.statusCode, 200);
+      } finally {
+        http.close(force: true);
+      }
+      expect(
+        await isSpeechSubtitleFile(p.join(vidDir.path, 'movie.en.srt')),
+        isTrue,
       );
     });
 
@@ -968,17 +991,20 @@ void main() {
   // 改名前（Hibiki）的 host 设为默认成功时只回 x-hibiki-subtitle-suffix：新 client
   // 必须按旧名回退读到它，否则会把 host 上已经生效的默认字幕误报成「不支持」。
   group('改名前 host（只回旧名响应头）', () {
+    useEngineStorageSandbox();
     late HttpServer fake;
     late Directory work;
     final List<String?> seenSuffixHeaders = <String?>[];
     final List<String?> seenLegacySuffixHeaders = <String?>[];
     final List<String?> seenLegacyDefaultHeaders = <String?>[];
+    final List<String?> seenSpeechHeaders = <String?>[];
 
     setUp(() async {
       work = await Directory.systemTemp.createTemp('default_subtitle_legacy_');
       seenSuffixHeaders.clear();
       seenLegacySuffixHeaders.clear();
       seenLegacyDefaultHeaders.clear();
+      seenSpeechHeaders.clear();
       fake = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       fake.listen((HttpRequest req) async {
         final HttpResponse res = req.response;
@@ -996,6 +1022,9 @@ void main() {
           );
           seenLegacyDefaultHeaders.add(
             req.headers.value('x-hibiki-subtitle-default'),
+          );
+          seenSpeechHeaders.add(
+            req.headers.value(kSubtitleSpeechRecognizedHeader),
           );
           await req.drain<void>();
           res.headers.set('x-hibiki-subtitle-suffix', '.ja.srt');
@@ -1029,6 +1058,15 @@ void main() {
       expect(seenSuffixHeaders, <String?>['.ja.srt']);
       expect(seenLegacySuffixHeaders, <String?>['.ja.srt']);
       expect(seenLegacyDefaultHeaders, <String?>['1']);
+      // 识别来源头只在这份字幕是识别出来的时候发。
+      expect(seenSpeechHeaders, <String?>[null]);
+      await recordSpeechSubtitleFile(sub.path);
+      await backend.putRemoteVideoSubtitle(
+        'video/movie',
+        sub,
+        suffix: '.ja.srt',
+      );
+      expect(seenSpeechHeaders, <String?>[null, '1']);
     });
   });
 

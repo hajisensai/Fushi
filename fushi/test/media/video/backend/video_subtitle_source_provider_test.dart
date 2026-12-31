@@ -128,7 +128,11 @@ void main() {
       final VideoSubtitleSourceProvider sources = sourcesOf(
         _remote(client, members: const <RemoteVideoInfo>[_a, _b]),
       );
-      await sources.downloadDefaultSubtitle(_identity(0), fileName: 'ep.vtt');
+      await sources.downloadDefaultSubtitle(
+        _identity(0),
+        fileName: 'ep.vtt',
+        sidecars: const <RemoteVideoSidecarSubtitle>[],
+      );
       expect(client.subtitleCalls.single, (
         id: 'a',
         fileName: 'fushi_remote_ep.vtt',

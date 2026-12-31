@@ -1561,6 +1561,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               current.text,
             ),
           );
+    // 句子取自本机识别生成的歌词；切歌后 [_lyrics] 就是下一首的了，同样现在读。
+    final bool speechLyrics = _lyrics?.source == MusicLyricsSource.asr;
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
     // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
@@ -1694,6 +1696,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         documentTitle: item?.title,
         coverPath: cover,
         nsfwCover: nsfwCover,
+        speechSubtitle: speechLyrics,
         sentenceAudioPath: audioPath,
         // 音乐卡单独打 `music` 分类标签（所有者 2026-10-24），与收藏夹批量制卡
         // 的 ankiMiningSourceOf 同口径。

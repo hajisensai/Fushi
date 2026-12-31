@@ -16,6 +16,7 @@ class ImmersionMinePayload {
     required this.sentence,
     this.cueSentence,
     this.subtitleTracks,
+    this.speechSubtitle = false,
     String? documentTitle,
     String? sourceUrl,
     this.privateSource = false,
@@ -49,6 +50,10 @@ class ImmersionMinePayload {
   /// wire 键 `subtitleTracks`，形状同 [SubtitleTrackTexts.toJson]（`{"primary", "secondary"}`，
   /// 两侧都可省；另有可选的逐句时间 `cues`）。可选：老扩展不发 = null，两个占位符渲染成空串。
   final SubtitleTrackTexts? subtitleTracks;
+
+  /// [AnkiMiningContext.speechSubtitle]。只有 app 内的网页视频进程内构造时给；不上 wire，
+  /// 扩展里的字幕都是站点自己的，[fromJson] 恒 false。
+  final bool speechSubtitle;
   final String? documentTitle;
 
   /// 外部网页来源（`AnkiMiningContext.sourceUrl`，卡面 `{url}` / `{url-plain}` /
