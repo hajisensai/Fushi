@@ -567,6 +567,12 @@ SchedCloudWake schedCodexFire(
   }
 };
 
+/// Where it says why the machine that [session] was to be did not come.
+String schedCloudWhereToLook(String? session) => session == null
+    ? 'its session is not known'
+    : 'open its session to see why (auto mode may have refused to start it): '
+          '$session';
+
 /// Before a machine asked for has answered, it is not asked for again: a
 /// cold one installs Flutter first. As long as the ask is good for.
 const Duration kSchedCloudWakePatience = kCloudWakeKept;
@@ -1458,7 +1464,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     final CloudOut? up = link.up;
     if (up == null) {
       if (!_waking) _wantedMs = null;
-      return SchedProbe(reachable: false, why: '${link.downWhy}${_asked()}');
+      return SchedProbe(reachable: false, why: _asked() ?? link.downWhy);
     }
     _answered(up);
     if (up.boot != _boot && !_onNode) {
@@ -1656,15 +1662,26 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     }
   }
 
-  String _asked() {
+  /// What became of the one asked for last; null: none was, since a machine
+  /// was here. Said instead of [CloudLink.downWhy], which is about the machine
+  /// before it: 2026-12-31 one whose session had ended at once read "ended
+  /// (nothing to do for a while)".
+  String? _asked() {
     final _Asked r = _read();
-    if (r.tries == 0) return '';
+    if (r.tries == 0) return null;
     // When, not how long ago: the same as long as nothing new happens.
     final DateTime at = DateTime.fromMillisecondsSinceEpoch(r.askedMs);
     String two(int n) => '$n'.padLeft(2, '0');
-    return '; asked for at ${two(at.hour)}:${two(at.minute)}'
-        '${r.why == null ? '' : ': ${r.why}'}'
-        '${r.session == null ? '' : ', its session: ${r.session}'}';
+    final String asked = 'asked for at ${two(at.hour)}:${two(at.minute)}';
+    if (r.why case final String why) return '$asked: $why';
+    final Duration late = arrivals.late;
+    final bool due =
+        _clock().millisecondsSinceEpoch - r.askedMs < late.inMilliseconds;
+    if (due) return '$asked, not here yet';
+    // Neither the trigger's "accepted" nor a run that "succeeded" says that it
+    // came: the session may have been kept from starting the worker.
+    return '$asked, did not come in ${late.inMinutes} min; '
+        '${schedCloudWhereToLook(r.session)}';
   }
 
   @override

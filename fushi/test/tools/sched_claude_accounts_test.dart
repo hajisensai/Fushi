@@ -457,7 +457,13 @@ void main() {
       'type': 'routine_fire',
       'claude_code_session_url': session,
     });
-    expect(await ask(1), contains('its session: $session'));
+    expect(await ask(1), endsWith('not here yet'));
+    final DateTime asked = now;
+    now = now.add(kSchedCloudArrival);
+    final String late = (await make(1).probe()).why ?? '';
+    expect(late, contains('did not come in 10 min'));
+    expect(late, endsWith(session));
+    now = asked;
     expect(log.join('\n'), contains('trigger accepted ($session)'));
     // Whatever else is answered there is not passed on.
     for (final String? other in <String?>[
@@ -474,7 +480,8 @@ void main() {
     log.clear();
     final String silent = await ask(2);
     expect(silent, contains('asked for at'));
-    expect(silent, isNot(contains('its session')));
+    now = now.add(kSchedCloudArrival);
+    expect((await make(2).probe()).why, endsWith('its session is not known'));
   });
 
   test('previous generation owner records for 403 become retryable', () async {

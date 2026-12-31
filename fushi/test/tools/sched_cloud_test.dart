@@ -947,7 +947,7 @@ void main() {
           'count-objects',
           '-v',
         ], at: mailbox()).split('\n')) {
-          if (RegExp(r'^(?:count|in-pack): (\d+)\$').firstMatch(l)
+          if (RegExp(r'^(?:count|in-pack): (\d+)$').firstMatch(l)
               case final RegExpMatch m) {
             n += int.parse(m[1]!);
           }
@@ -967,7 +967,7 @@ void main() {
           'here',
         ).tips())[cloudBranch(machine, CloudLeg.code)]!;
         expect(
-          gitAt(<String>['rev-parse', '\$tip^{tree}'], at: mailbox()),
+          gitAt(<String>['rev-parse', '$tip^{tree}'], at: mailbox()),
           tree,
         );
         return objects() - before;

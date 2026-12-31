@@ -110,6 +110,7 @@ import 'sched_remote_cloud.dart'
         CloudSchedRemote,
         SchedWakeable,
         createCloudRemotes,
+        schedCloudWhereToLook,
         schedAssistRuns,
         schedCloudConfigPath,
         schedCloudCounts,
@@ -3066,7 +3067,7 @@ class SchedDaemon {
         _log(
           '${n.name}: ${m.why} within '
           '${Duration(milliseconds: _nowMs - m.atMs).inMinutes} min; '
-          'its session: ${c.session ?? 'not known'}',
+          '${schedCloudWhereToLook(c.session)}',
         );
       }
     }

@@ -3923,8 +3923,9 @@ void main() {
         SchedRemoteFailureKind.prepare,
       ]) {
         final List<_FakeRemote> bad = <_FakeRemote>[
-          for (final String n in <String>['r1', 'r2'])
-            _FakeRemote(n)
+          // Others each time: how a node fared outlives the scheduler.
+          for (final int n in <int>[1, 2])
+            _FakeRemote('${kind.name}$n')
               ..readyFault = () => SchedRemoteFailure(kind, 'no room for it'),
         ];
         final _FakeRemote r3 = _FakeRemote('r3')..autoFinish = true;
@@ -8771,6 +8772,7 @@ class _FakeRemote implements SchedRemote {
     }
     final String? infra = autoInfra ?? runFault?.call();
     if (infra != null) {
+      says.forEach(onLine);
       return Future<SchedRemoteResult>.value(
         SchedRemoteResult(exitCode: -1, ran: Duration.zero, infra: infra),
       );
