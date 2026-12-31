@@ -81,7 +81,7 @@ FUSHI_SESSION_FRESH=1 bash /opt/fushi-cloud/seed/tool/cloud_session/start.sh cla
 
 ### CI 红了怎么叫醒云端会话
 
-开 PR 后由会话给它开启 Auto-fix，本机那套红灯钩子在云端不装。前提是仓库装了 Claude GitHub App。原因与分工见[细则](rules-detail.md#ci-红了自动转交)。
+和本机同一个钩子 `ci_red_watch.mjs`，由 Setup script 登记、从预装检出运行。它只记下推送和合并，会话在后台起一次 `--wait` 统一看，有红才叫。登记随环境缓存重建生效（见上），在那之前会话自己起 `--wait`。原因与分工见[细则](rules-detail.md#ci-红了自动转交)。
 
 ### 权限与干不了的事
 
