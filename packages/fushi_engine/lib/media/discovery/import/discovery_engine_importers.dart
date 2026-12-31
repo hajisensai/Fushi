@@ -18,6 +18,7 @@ import 'package:fushi_asr_core/asr_core.dart'
     show kAsrSuggestedSimilarityThreshold;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_content_restore.dart'
     show findBookByTitleIdentity;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
@@ -130,7 +131,7 @@ Future<String?> importDiscoveryAudiobook({
   AudiobookAlignmentStepCallback? onStep,
   void Function(AudiobookTextCoverage coverage)? onCoverage,
 }) async {
-  final String? bookKey = plan.contentPath.toLowerCase().endsWith('.epub')
+  final String? bookKey = isEpubContainerPath(plan.contentPath)
       ? await importDiscoveryEpub(db, plan.contentPath)
       : await importDiscoveryText(db, plan.contentPath);
   if (bookKey == null) {
@@ -168,7 +169,7 @@ Future<bool> isDuplicateDiscoveryAudiobookContent(
   FushiDatabase db,
   String contentPath,
 ) async {
-  final String proposed = contentPath.toLowerCase().endsWith('.epub')
+  final String proposed = isEpubContainerPath(contentPath)
       ? (await runIsolateWithRoots(
               () => EpubParser.readTitleSync(contentPath),
             )) ??

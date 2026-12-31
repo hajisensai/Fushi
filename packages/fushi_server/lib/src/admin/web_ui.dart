@@ -2263,14 +2263,14 @@ WebUiLibraryKind webUiLibraryKindOf(SourceLibraryKind kind) => switch (kind) {
     kind: kind,
     icon: 'book',
     label: '书',
-    formats: 'EPUB',
+    formats: 'EPUB / MOBI / AZW3',
   ),
   SourceLibraryKind.manga => WebUiLibraryKind(
     kind: kind,
     icon: 'auto_stories',
     label: '漫画',
     formats: 'mokuro / cbz / cbr / cb7 / zip / rar',
-    note: '页图目录',
+    note: '页图目录、纯图 EPUB / MOBI / AZW3',
   ),
   SourceLibraryKind.audiobook => WebUiLibraryKind(
     kind: kind,

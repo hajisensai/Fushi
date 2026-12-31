@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "瀏覽主機漫畫庫",
   "import_method_audiobook": "有聲書",
   "import_method_audiobook_desc": "開啟「匯入書」，並展開音訊和字幕區",
-  "import_method_book_desc": "EPUB、PDF、文字、字幕書；可以附帶音訊",
+  "import_method_book_desc": "EPUB、MOBI、PDF、文字、字幕書；可以附帶音訊",
   "import_method_dict_download_desc": "瀏覽並下載推薦詞典",
   "import_method_dict_files_desc": "Yomitan ZIP 等詞典檔案",
   "import_method_dict_folder_desc": "匯入資料夾裡的所有詞典",

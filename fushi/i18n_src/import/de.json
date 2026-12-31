@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Manga des anderen Geräts durchsuchen",
   "import_method_audiobook": "Hörbuch",
   "import_method_audiobook_desc": "Öffnet „Buch importieren“ mit ausgeklapptem Audio- und Untertitelbereich",
-  "import_method_book_desc": "EPUB-, PDF-, Text- oder Untertitelbücher; Audio kann mitkommen",
+  "import_method_book_desc": "EPUB-, MOBI-, PDF-, Text- oder Untertitelbücher; Audio kann mitkommen",
   "import_method_dict_download_desc": "Empfohlene Wörterbücher durchsuchen und herunterladen",
   "import_method_dict_files_desc": "Yomitan-ZIP und andere Wörterbuchdateien",
   "import_method_dict_folder_desc": "Alle Wörterbücher eines Ordners importieren",

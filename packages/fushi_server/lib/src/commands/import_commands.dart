@@ -1,7 +1,7 @@
 /// 离线导入命令：`import epub|manga|text|auto` 与 `books backfill-isbn`。
 ///
 /// ```
-/// fushi_server import epub  <file.epub|dir…>                       [--json]
+/// fushi_server import epub  <file.epub|.mobi|.azw3|dir…>           [--json]
 /// fushi_server import manga <dir|archive|.mokuro|manga.json…> [--title t] [--json]
 /// fushi_server import text  <file.txt…> [--title t] [--author a]  [--json]
 /// fushi_server import auto  <path…>                                [--json]
@@ -32,6 +32,7 @@ import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show kLearningLanguageCode;
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_isbn_backfill.dart';
@@ -64,17 +65,17 @@ import 'package:path/path.dart' as p;
 
 String get kImportUsage => tr(
   '''
-import epub  <file.epub|dir…>                          导入 EPUB（目录 = 递归收其中全部 .epub）
+import epub  <file.epub|.mobi|.azw3|dir…>              导入 EPUB / Kindle 书（目录 = 递归收其中全部）
 import manga <dir|archive|.mokuro|manga.json…> [--title t]
-                                                     导入漫画（mokuro 卷 / 纯页图目录 / cbz·zip·cbr·rar·cb7 / 纯图 EPUB）
+                                                     导入漫画（mokuro 卷 / 纯页图目录 / cbz·zip·cbr·rar·cb7 / 纯图 EPUB·MOBI·AZW3）
 import text  <file.txt…> [--title t] [--author a]     文本（txt/md/html…）转 EPUB 后入库
 import auto  <path…>                                  按扩展名 / 目录内容分域入库（书 / 漫画 / 有声书）
 books backfill-isbn                                  给缺 ISBN 的存量 EPUB 回填 ISBN
 （以上都支持 --json；重复条目跳过不报错）''',
   '''
-import epub  <file.epub|dir…>                          import EPUBs (directory = recursively collect all .epub files in it)
+import epub  <file.epub|.mobi|.azw3|dir…>              import EPUB / Kindle books (directory = recursively collect all of them)
 import manga <dir|archive|.mokuro|manga.json…> [--title t]
-                                                     import manga (mokuro volume / image-only directory / cbz·zip·cbr·rar·cb7 / image-only EPUB)
+                                                     import manga (mokuro volume / image-only directory / cbz·zip·cbr·rar·cb7 / image-only EPUB·MOBI·AZW3)
 import text  <file.txt…> [--title t] [--author a]     convert text (txt/md/html…) to EPUB and import it
 import auto  <path…>                                  import by extension / directory content (books / manga / audiobooks)
 books backfill-isbn                                  backfill ISBN for existing EPUBs that lack one
@@ -124,6 +125,9 @@ class AutoImportRoute {
   /// [AutoImportKind.unsupported] 的原因。
   final String? reason;
 }
+
+/// 报错里列给用户看的 EPUB 容器扩展名。
+final String _kEpubFormats = kEpubContainerExtensions.join(' / ');
 
 String _ext(String path) => p.extension(path).toLowerCase();
 
@@ -180,7 +184,7 @@ Future<AutoImportRoute> routeAutoImport(
       return AutoImportRoute(AutoImportKind.mangaArchive, files: files);
     }
     if (files.any(
-      (String f) => _ext(f) == '.epub' || _ext(f) == '.pdf' || _isText(f),
+      (String f) => isEpubContainerPath(f) || _ext(f) == '.pdf' || _isText(f),
     )) {
       return AutoImportRoute(AutoImportKind.novel, files: files);
     }
@@ -205,7 +209,7 @@ Future<AutoImportRoute> routeAutoImport(
   if (const <String>{'.cbz', '.cbr', '.cb7'}.contains(ext)) {
     return const AutoImportRoute(AutoImportKind.mangaArchive);
   }
-  if (ext == '.epub') {
+  if (isEpubContainerPath(path)) {
     return await looksLikeImageArchiveInBackground(path, db: db)
         ? const AutoImportRoute(AutoImportKind.mangaLocal)
         : const AutoImportRoute(AutoImportKind.novel);
@@ -341,7 +345,10 @@ class _Importer {
     if (files.isEmpty) {
       return <ImportItem>[
         ImportItem(path: path, domain: 'book')
-          ..error = tr('目录里没有 .epub', 'No .epub in the directory'),
+          ..error = tr(
+            '目录里没有 $_kEpubFormats',
+            'No $_kEpubFormats in the directory',
+          ),
       ];
     }
     return <ImportItem>[
@@ -489,7 +496,7 @@ class _Importer {
         ),
       );
     }
-    if (_kMangaArchiveExtensions.contains(ext) || ext == '.epub') {
+    if (_kMangaArchiveExtensions.contains(ext) || isEpubContainerPath(path)) {
       return _run(
         item,
         () async => _one(
@@ -503,8 +510,8 @@ class _Importer {
       );
     }
     item.error = tr(
-      '不是漫画卷（只收目录 / .mokuro / manga.json / cbz·zip·cbr·rar·cb7 / 纯图 EPUB）',
-      'Not a manga volume (only directories / .mokuro / manga.json / cbz·zip·cbr·rar·cb7 / image-only EPUB are accepted)',
+      '不是漫画卷（只收目录 / .mokuro / manga.json / cbz·zip·cbr·rar·cb7 / 纯图 EPUB·MOBI·AZW3）',
+      'Not a manga volume (only directories / .mokuro / manga.json / cbz·zip·cbr·rar·cb7 / image-only EPUB·MOBI·AZW3 are accepted)',
     );
     return Future<ImportItem>.value(item);
   }
@@ -650,7 +657,7 @@ class ImportCommands extends CliModule {
     final CommandIo io = ctx.io;
     final String sub = leaf.name!;
     final String usageLine = switch (sub) {
-      'epub' => 'import epub <file.epub|dir…> [--json]',
+      'epub' => 'import epub <file.epub|.mobi|.azw3|dir…> [--json]',
       'manga' =>
         'import manga <dir|archive|.mokuro|manga.json…> [--title t] [--json]',
       'text' => 'import text <file.txt…> [--title t] [--author a] [--json]',
@@ -689,9 +696,10 @@ class ImportCommands extends CliModule {
     }
     if (sub == 'epub') {
       for (final String path in paths) {
-        if (!FileSystemEntity.isDirectorySync(path) && _ext(path) != '.epub') {
+        if (!FileSystemEntity.isDirectorySync(path) &&
+            !isEpubContainerPath(path)) {
           return io.usage(
-            tr('不是 .epub: $path', 'Not an .epub: $path'),
+            tr('不是 $_kEpubFormats: $path', 'Not one of $_kEpubFormats: $path'),
             usageLine,
           );
         }

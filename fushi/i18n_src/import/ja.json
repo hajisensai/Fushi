@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "相手のデバイスの漫画を閲覧",
   "import_method_audiobook": "オーディオブック",
   "import_method_audiobook_desc": "音声と字幕の欄を展開した状態で「本をインポート」を開きます",
-  "import_method_book_desc": "EPUB、PDF、テキスト、字幕の本。音声も一緒に追加できます",
+  "import_method_book_desc": "EPUB、MOBI、PDF、テキスト、字幕の本。音声も一緒に追加できます",
   "import_method_dict_download_desc": "おすすめの辞書を閲覧してダウンロード",
   "import_method_dict_files_desc": "Yomitan ZIP などの辞書ファイル",
   "import_method_dict_folder_desc": "フォルダー内のすべての辞書をインポート",

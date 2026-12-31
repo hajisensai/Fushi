@@ -2,9 +2,12 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart'
     show kMangaArchiveFileExtensions;
+import 'package:fushi_engine/media/manga/manga_archive_probe.dart'
+    show kAmbiguousMangaArchiveExtensions;
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
     show isLegacyMokuroHtmlVolume;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart'
@@ -59,7 +62,8 @@ enum ImportCarrier {
   /// PDF。走 `PdfImporter`（真渲染，不经 TextToEpub 文本转换）。
   pdf,
 
-  /// EPUB。走 `EpubImporter.importFromPath`。
+  /// EPUB，以及它的另一种容器 Kindle 书（`.mobi` / `.azw` / `.azw3`，见
+  /// `kEpubContainerExtensions`）。走 `EpubImporter.importFromPath`。
   epub,
 
   /// 可转成 EPUB 的纯文本类（txt/md/html/…），以及不认识的扩展名。
@@ -187,8 +191,9 @@ ImportCarrier classifyImportCarrier(
     return ImportCarrier.mangaArchive;
   }
 
-  // 非 epub/zip 的一切（含无扩展名文件）都尝试按文本转 EPUB——保持既有兜底语义。
-  if (TextToEpub.isSupported(path) || (ext != '.epub' && ext != '.zip')) {
+  // 非 EPUB 容器 / zip 的一切（含无扩展名文件）都尝试按文本转 EPUB——保持既有兜底语义。
+  if (TextToEpub.isSupported(path) ||
+      (!isEpubContainerPath(path) && ext != '.zip')) {
     return ImportCarrier.text;
   }
   return ImportCarrier.epub;
@@ -198,15 +203,15 @@ ImportCarrier classifyImportCarrier(
 ///
 /// 漫画判据是启发式的（图片型 EPUB 也可能是插图版小说、绘本、图文书），判错时
 /// 书籍框必须给用户一条「仍按书籍导入」的出口，而不是只剩取消 / 转漫画。但出口
-/// 只开给**书籍管线真吃得下**的载体：图片型 `.epub` 本身就是合法 EPUB，
+/// 只开给**书籍管线真吃得下**的载体：图片型 `.epub`（含 Kindle 书）本身就是合法 EPUB，
 /// `EpubImporter` 照常导入；`.cbz` / `.zip` / `.mokuro` / 页图目录在书籍侧没有任何
 /// importer，给了出口也只会换来一次导入失败。
 bool canImportMangaCarrierAsBook(String path, ImportCarrier carrier) =>
-    carrier == ImportCarrier.mangaArchive &&
-    p.extension(path).toLowerCase() == '.epub';
+    carrier == ImportCarrier.mangaArchive && isEpubContainerPath(path);
 
 /// 需要真读包才能定性的容器扩展名（带点，小写）。
-const Set<String> _ambiguousArchiveExtensions = <String>{'.zip', '.epub'};
+const Set<String> _ambiguousArchiveExtensions =
+    kAmbiguousMangaArchiveExtensions;
 
 /// 按路径记住一次载体身份的小盒子。
 ///

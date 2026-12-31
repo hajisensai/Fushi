@@ -1500,6 +1500,7 @@ dependencies = [
  "chardetng",
  "crc32fast",
  "encoding_rs",
+ "flate2",
  "fushi_asr_cue_post",
  "fushi_ffi_core",
  "image",

@@ -411,7 +411,7 @@
   "manga_import_detected_title": "Dies sieht nach Manga aus",
   "manga_import_direct": "Ohne OCR importieren",
   "manga_import_folder_as_source_hint": "Diesen Ordner weiterhin nach neuem Manga durchsuchen",
-  "manga_import_hint": "Wählen Sie einen Manga-Ordner, ein .cbz/.zip-Seitenarchiv, eine .pdf oder eine .mokuro-Datei.",
+  "manga_import_hint": "Wählen Sie einen Manga-Ordner, ein .cbz/.zip/.epub/.mobi-Seitenarchiv, eine .pdf oder eine .mokuro-Datei.",
   "manga_import_missing_input": "Wählen Sie zuerst eine Manga-Datei oder einen Ordner.",
   "manga_import_mokuro_needs_folder": "Diese mokuro-Datei kam ohne ihre Seitenbilder (die Auswahl hat nur eine Kopie dieser einen Datei übergeben). Wähle stattdessen den ganzen Bandordner (die .mokuro- oder ältere .html-Datei zusammen mit ihrem Bildordner und dem _ocr-Ordner) oder eine .zip/.cbz davon.",
   "manga_import_pick_file": "Manga-Datei auswählen",

@@ -16,6 +16,7 @@ import 'dart:async';
 
 import 'package:fushi/src/media/audiobook/live_transcript.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
     show settleAsrTranscript;
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -43,7 +44,7 @@ Future<AsrLanguage> resolveAutoTranscribeLanguage({
   required String? contentPath,
   required String preferredTag,
 }) async {
-  if (contentPath != null && contentPath.toLowerCase().endsWith('.epub')) {
+  if (contentPath != null && isEpubContainerPath(contentPath)) {
     try {
       final String? language = await runIsolateWithRoots(
         () => EpubParser.readLanguageSync(contentPath),

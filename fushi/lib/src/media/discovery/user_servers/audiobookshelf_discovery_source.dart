@@ -17,6 +17,7 @@ import 'package:fushi/src/media/audiobook/remote/audiobookshelf_stream_service.d
     show suggestServerSubtitle;
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -371,7 +372,8 @@ List<AudiobookshelfLibraryFile> audiobookshelfEpisodeCompanions(
     if (detail.libraryFiles
             .where(
               (AudiobookshelfLibraryFile file) =>
-                  file.extension == 'epub' && stem(file.filename) == audioStem,
+                  kEpubContainerExtensionsNoDot.contains(file.extension) &&
+                  stem(file.filename) == audioStem,
             )
             .firstOrNull
         case final AudiobookshelfLibraryFile epub)

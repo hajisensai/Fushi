@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_series.dart'
@@ -236,9 +237,11 @@ const Set<String> kMangaZipContainerExtensions = <String>{
 /// `.cbz` / `.zip` 卷全被静默跳过。
 ///
 /// `.zip` / `.epub` 光看扩展名分不清是不是页图包（词典包 / 文字书同形），批量
-/// 收录前必须先过 [MangaArchiveImporter.looksLikeImageArchive]。
+/// 收录前必须先过 [MangaArchiveImporter.looksLikeImageArchive]。Kindle 书
+/// （[kKindleBookExtensions]）同理：它是 EPUB 的另一种容器，文字书与漫画同形。
 const Set<String> kMangaArchiveFileExtensions = <String>{
   ...kMangaZipContainerExtensions,
+  ...kKindleBookExtensions,
   ..._kSevenZipMangaArchiveExtensions,
 };
 
@@ -395,7 +398,7 @@ class MangaArchivePasswordException extends MangaImportException {
   final bool cancelled;
 }
 
-/// 扩展名是漫画载体、内容却不是漫画（文字 `.epub`）——由导入阶段自己的判据给出。
+/// 扩展名是漫画载体、内容却不是漫画（文字 `.epub` / `.mobi`）——由导入阶段自己的判据给出。
 ///
 /// 与其它 [MangaImportException]（坏包、超限、缺页）分开，是因为批量导入不再对
 /// `.epub` 预定性（manga-3），「不是漫画」只能从导入这一步得知；汇总里它要计为
@@ -436,7 +439,7 @@ abstract final class MangaArchiveImporter {
     if (_kSevenZipMangaArchiveExtensions.contains(extension)) {
       return true;
     }
-    if (extension == '.epub') {
+    if (isEpubContainerPath(archivePath)) {
       return _looksLikeImageEpub(archivePath, probeDir: epubProbeDir);
     }
     _OpenedArchive? opened;
@@ -553,6 +556,39 @@ abstract final class MangaArchiveImporter {
     // 进度总量 = 解压 + 入库（manga-29a）：此前只有最后的入库阶段报进度，解压一个
     // 大包时进度条一直停在 0。
     final _ArchiveImportProgress progress = _ArchiveImportProgress(onProgress);
+
+    // EPUB 段（zip 与 Kindle 两种容器共用）：定性、解压、按 spine 把页图挪进 [staging]。
+    Future<void> stageEpub({
+      required int imageEntries,
+      required int entries,
+      required int budget,
+    }) async {
+      if (imageEntries == 0) {
+        _rejectEpub(archivePath, 'no image entries in the archive');
+      }
+      final Directory extraction = epubExtraction = Directory(
+        await EpubImporter.createStagingDir(db),
+      );
+      progress.beginExtraction(entries, expectedPages: imageEntries);
+      // HBK-AUDIT-013：解析、解压、定性、页图清单与挪页整段在一次后台 isolate
+      // 里做，中央目录与 OPF / spine 各只读 / 解析一次。此前在调用 isolate（App
+      // 里是 UI isolate）上同步跑两遍 parseSyncFromPath，再在 UI isolate 上逐章
+      // 扫页图引用，几百页的整卷导入期间界面卡住。
+      final ({String? rejection, String? seriesMetadata}) staged =
+          await _stageImageEpubInBackground(
+            archivePath: archivePath,
+            extractionPath: extraction.path,
+            stagingPath: staging.path,
+            maxTotalBytes: budget,
+            maxEntryBytes: limits.maxEntryBytes,
+            onEntryExtracted: progress.entryExtracted,
+          );
+      final String? rejection = staged.rejection;
+      if (rejection != null) _rejectEpub(archivePath, rejection);
+      progress.finishExtraction();
+      epubSeriesMetadata = staged.seriesMetadata;
+    }
+
     try {
       final MangaSevenZipExtractor archiveExtractor =
           sevenZipExtractor ?? MangaSevenZipExtractor();
@@ -604,6 +640,15 @@ abstract final class MangaArchiveImporter {
         }
         progress.beginExtraction(extracted, expectedPages: extracted);
         progress.finishExtraction();
+      } else if (isEpubContainerPath(archivePath) &&
+          epubContainerKindSync(archivePath) == EpubContainerKind.kindle) {
+        // Kindle 书不是 zip：没有条目表可预检、也没有内嵌 `.mokuro`，直接进 EPUB 段。
+        final int images = await EpubParser.kindleImageCount(archivePath);
+        await stageEpub(
+          imageEntries: images,
+          entries: images,
+          budget: limits.totalBudgetFor(await File(archivePath).length()),
+        );
       } else {
         opened = _open(archivePath, decodeLegacyNames: true);
         final Archive archive = opened.archive;
@@ -671,33 +716,12 @@ abstract final class MangaArchiveImporter {
           );
         }
 
-        if (extension == '.epub') {
-          final int imageEntries = _imageEntryCount(archive);
-          if (imageEntries == 0) {
-            _rejectEpub(archivePath, 'no image entries in the archive');
-          }
-          epubExtraction = Directory(await EpubImporter.createStagingDir(db));
-          progress.beginExtraction(
-            archive.where((ArchiveFile e) => e.isFile).length,
-            expectedPages: imageEntries,
+        if (isEpubContainerPath(archivePath)) {
+          await stageEpub(
+            imageEntries: _imageEntryCount(archive),
+            entries: archive.where((ArchiveFile e) => e.isFile).length,
+            budget: budget,
           );
-          // HBK-AUDIT-013：解析、解压、定性、页图清单与挪页整段在一次后台 isolate
-          // 里做，中央目录与 OPF / spine 各只读 / 解析一次。此前在调用 isolate（App
-          // 里是 UI isolate）上同步跑两遍 parseSyncFromPath，再在 UI isolate 上逐章
-          // 扫页图引用，几百页的整卷导入期间界面卡住。
-          final ({String? rejection, String? seriesMetadata}) staged =
-              await _stageImageEpubInBackground(
-                archivePath: archivePath,
-                extractionPath: epubExtraction.path,
-                stagingPath: staging.path,
-                maxTotalBytes: budget,
-                maxEntryBytes: limits.maxEntryBytes,
-                onEntryExtracted: progress.entryExtracted,
-              );
-          final String? rejection = staged.rejection;
-          if (rejection != null) _rejectEpub(archivePath, rejection);
-          progress.finishExtraction();
-          epubSeriesMetadata = staged.seriesMetadata;
         } else {
           final int images = _imageEntryCount(archive);
           progress.beginExtraction(images, expectedPages: images);
@@ -1338,30 +1362,34 @@ abstract final class MangaArchiveImporter {
     Directory? ownedExtraction;
     _OpenedArchive? opened;
     try {
-      opened = _open(archivePath);
-      final Archive archive = opened.archive;
-      final int budget = mangaArchiveExpandedBudget(opened.length);
-      int expandedBytes = 0;
       int imageCount = 0;
-      for (final ArchiveFile entry in archive) {
-        _validateEntry(entry);
-        expandedBytes += opened.declaredSize(entry);
-        if (expandedBytes > budget) {
-          return 'declared expanded size exceeds $budget bytes';
+      if (epubContainerKindSync(archivePath) == EpubContainerKind.kindle) {
+        imageCount = EpubParser.kindleImageCountSync(archivePath);
+      } else {
+        opened = _open(archivePath);
+        final Archive archive = opened.archive;
+        final int budget = mangaArchiveExpandedBudget(opened.length);
+        int expandedBytes = 0;
+        for (final ArchiveFile entry in archive) {
+          _validateEntry(entry);
+          expandedBytes += opened.declaredSize(entry);
+          if (expandedBytes > budget) {
+            return 'declared expanded size exceeds $budget bytes';
+          }
+          if (entry.isFile &&
+              kMangaImageExtensions.contains(
+                p.extension(entry.name).toLowerCase(),
+              )) {
+            imageCount += 1;
+          }
         }
-        if (entry.isFile &&
-            kMangaImageExtensions.contains(
-              p.extension(entry.name).toLowerCase(),
-            )) {
-          imageCount += 1;
-        }
+        // 中央目录看完就关：下面的整包解析自己再开一次文件。
+        opened.close();
+        opened = null;
       }
       if (imageCount == 0) {
         return 'no image entries in the archive';
       }
-      // 中央目录看完就关：下面的整包解析自己再开一次文件。
-      opened.close();
-      opened = null;
       final String extractionPath =
           probeDir ??
           (ownedExtraction = createScratchTempSync(

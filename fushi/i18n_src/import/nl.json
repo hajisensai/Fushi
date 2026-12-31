@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Door de manga van het andere apparaat bladeren",
   "import_method_audiobook": "Luisterboek",
   "import_method_audiobook_desc": "Opent Boek importeren met het gedeelte voor audio en ondertitels uitgeklapt",
-  "import_method_book_desc": "EPUB-, PDF-, tekst- of ondertitelboeken; audio kan worden meegenomen",
+  "import_method_book_desc": "EPUB-, MOBI-, PDF-, tekst- of ondertitelboeken; audio kan worden meegenomen",
   "import_method_dict_download_desc": "Aanbevolen woordenboeken bekijken en downloaden",
   "import_method_dict_files_desc": "Yomitan-ZIP en andere woordenboekbestanden",
   "import_method_dict_folder_desc": "Elk woordenboek in een map importeren",

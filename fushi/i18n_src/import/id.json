@@ -54,7 +54,7 @@
   "import_interconnect_browse_manga": "Jelajahi manga perangkat lain",
   "import_method_audiobook": "Buku audio",
   "import_method_audiobook_desc": "Membuka Impor buku dengan bagian audio dan subtitle terbuka",
-  "import_method_book_desc": "Buku EPUB, PDF, teks, atau subtitle; audio bisa ikut disertakan",
+  "import_method_book_desc": "Buku EPUB, MOBI, PDF, teks, atau subtitle; audio bisa ikut disertakan",
   "import_method_dict_download_desc": "Jelajahi dan unduh kamus yang direkomendasikan",
   "import_method_dict_files_desc": "ZIP Yomitan dan file kamus lainnya",
   "import_method_dict_folder_desc": "Impor semua kamus dalam satu folder",

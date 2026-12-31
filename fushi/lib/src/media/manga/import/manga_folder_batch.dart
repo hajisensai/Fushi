@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_container.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
@@ -352,7 +353,7 @@ Future<MangaBatchVolumeResult> _importOneVolume({
 /// 开包判定只对 `.zip` 做，且跑在后台 isolate（[looksLikeImageArchiveInBackground]）：
 /// 词典包一票否决必须在导入前判，否则一个带插图的 Yomitan 词典会被导成漫画。
 ///
-/// `.epub` **不预定性**（manga-3）：此前每本 EPUB 在 UI isolate 上先同步探测一遍
+/// `.epub`（含 Kindle 容器）**不预定性**（manga-3）：此前每本 EPUB 在 UI isolate 上先同步探测一遍
 /// （解出 container / OPF / spine 文档、整本解析），导入时再解析一遍。现在一律按
 /// 漫画包交给 [MangaArchiveImporter.importArchive]，由它在页图落盘之前用同一判据
 /// 否决文字 EPUB（[MangaArchiveNotMangaException]，见 [_importOneVolume]）。
@@ -370,7 +371,7 @@ Future<ImportCarrier> _resolveBatchCarrier(
     path,
     isDirectory: (String _) => isDirectory,
     isImageArchive: (String pth) =>
-        p.extension(pth).toLowerCase() == '.epub' || zipIsImageArchive,
+        isEpubContainerPath(pth) || zipIsImageArchive,
     directoryHasPageImages: mangaDirectoryHasPageImages,
     directoryCarrierFileCount: (String pth) =>
         mangaCarrierFilesIn(Directory(pth)).length,
