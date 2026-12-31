@@ -11,10 +11,10 @@ use std::sync::OnceLock;
 use fushi_ffi_core::FfiError;
 use regex::bytes::{Captures, Regex};
 
-use super::budget::Budget;
+use super::budget::{Budget, decode_within, rewrite};
 use super::epub::{Chapter, Content, TocItem};
 use super::index::{Index, NcxItem, read_ncx};
-use super::pdb::{Book, be32, corrupt, decode, too_large};
+use super::pdb::{Book, be32, corrupt, too_large};
 use super::resources::Resources;
 
 /// 流段数上限。
@@ -67,65 +67,78 @@ pub fn convert(
 
     let mut anchors = Anchors::new(&parts, &fragments);
     let mut positions = Vec::new();
-    collect_positions(&ncx, &mut positions);
+    collect_positions(&ncx, &mut positions, budget)?;
     for part in &parts {
         for m in position_regex().captures_iter(&part.html) {
+            budget.take(TARGET_BYTES)?;
             positions.extend(base32(&m[1]).zip(base32(&m[2])));
         }
     }
-    budget.take(positions.len() * TARGET_BYTES)?;
     for (fragment, offset) in positions {
         anchors.request(fragment, offset);
     }
-    anchors.place(&mut parts);
+    anchors.place(&mut parts, budget)?;
 
     let mut styles = Vec::new();
     let mut graphics: Vec<Option<InlineSvg<'_>>> = vec![None];
     for (i, flow) in flows.iter().enumerate().skip(1) {
         graphics.push(InlineSvg::parse(flow));
         if !is_svg(flow) {
-            let css = replace_media(flow, resources);
-            let css = decode(header.encoding, &css)
-                .replace("<![CDATA[", "")
-                .replace("]]>", "");
-            budget.take(css.len())?;
+            let raw = replace_media(flow, resources, budget)?;
+            let css = decode_within(header.encoding, &raw, budget)?;
+            budget.release(raw.len());
+            drop(raw);
+            let css = without_text(css, "<![CDATA[", budget)?;
+            let css = without_text(css, "]]>", budget)?;
             styles.push((format!("styles/{i:04}.css"), css));
         }
     }
 
     let mut chapters = Vec::with_capacity(parts.len());
     for (i, part) in parts.into_iter().enumerate() {
-        let html = inline_svg(&part.html, &graphics, budget)?;
-        let html = replace_media(&html, resources);
-        let mut linked = Ok(());
-        let html = position_regex().replace_all(&html, |m: &Captures<'_>| {
+        // 每一步的结果都扣着自己的长度，上一步的随即还掉。
+        let mut html = part.html;
+        let next = |html: &mut Vec<u8>, new: Vec<u8>, budget: &mut Budget| {
+            budget.release(html.len());
+            *html = new;
+        };
+        let new = inline_svg(&html, &graphics, budget)?;
+        next(&mut html, new, budget);
+        let new = replace_media(&html, resources, budget)?;
+        next(&mut html, new, budget);
+        let new = rewrite(position_regex(), &html, budget, |m| {
             let link = base32(&m[1])
                 .zip(base32(&m[2]))
                 .and_then(|(f, o)| anchors.link(f, o))
                 .map(|(part, id)| format!("{}{}", chapter_name(part), suffix(id)))
-                .unwrap_or_else(|| "#".to_string())
-                .into_bytes();
-            if linked.is_ok() {
-                linked = budget.take(link.len());
-            }
-            if linked.is_ok() { link } else { Vec::new() }
-        });
-        linked?;
-        let html = drop_magnified_copies(&html);
-        let xhtml = tidy(&decode(header.encoding, &html));
-        budget.take(xhtml.len())?;
+                .unwrap_or_else(|| "#".to_string());
+            Some((m.get(0)?.range(), link.into_bytes()))
+        })?;
+        next(&mut html, new, budget);
+        if has_magnified_copies(&html) {
+            let new = drop_magnified_copies(&html, budget)?;
+            next(&mut html, new, budget);
+        }
+        let text = decode_within(header.encoding, &html, budget)?;
+        budget.release(html.len());
+        drop(html);
+        let xhtml = tidy(&text, budget)?;
+        budget.release(text.len());
         chapters.push(Chapter {
             href: format!("text/{}", chapter_name(i)),
             xhtml,
         });
     }
-    let toc = TocItem::from_ncx(&ncx, &|item: &NcxItem| {
+    let link = |item: &NcxItem| {
         let (part, id) = match item.fragment {
             Some((fragment, offset)) => anchors.link(fragment, offset)?,
             None => (anchors.part_at(item.position as usize)?, ""),
         };
-        Some(format!("text/{}{}", chapter_name(part), suffix(id)))
-    });
+        // 目录写出时统一转义，这里给原文。
+        let mark = if id.is_empty() { "" } else { "#" };
+        Some(format!("text/{}{mark}{id}", chapter_name(part)))
+    };
+    let toc = TocItem::from_ncx(ncx, &link, budget)?;
     Ok(Content {
         chapters,
         styles,
@@ -145,11 +158,28 @@ fn suffix(id: &str) -> String {
     }
 }
 
-fn collect_positions(items: &[NcxItem], out: &mut Vec<(u32, u32)>) {
+fn collect_positions(
+    items: &[NcxItem],
+    out: &mut Vec<(u32, u32)>,
+    budget: &mut Budget,
+) -> Result<(), FfiError> {
     for item in items {
+        budget.take(TARGET_BYTES)?;
         out.extend(item.fragment);
-        collect_positions(&item.children, out);
+        collect_positions(&item.children, out, budget)?;
     }
+    Ok(())
+}
+
+/// 去掉 [text] 里所有的 [mark]，仍扣着结果的长度。
+fn without_text(text: String, mark: &str, budget: &mut Budget) -> Result<String, FfiError> {
+    if !text.contains(mark) {
+        return Ok(text);
+    }
+    budget.take(text.len())?;
+    let out = text.replace(mark, "");
+    budget.release(2 * text.len() - out.len());
+    Ok(out)
 }
 
 /// 按 FDST 切成各段流；没有 FDST 就只有正文一段。各段依次排开、互不重叠：重叠的表能让同一段字节展开
@@ -306,7 +336,7 @@ impl Anchors {
     }
 
     /// 给每个目标定 id：落点所在（或之后第一个）的开始标签自己有 id 就用它，没有就补一个。
-    fn place(&mut self, parts: &mut [Part]) {
+    fn place(&mut self, parts: &mut [Part], budget: &mut Budget) -> Result<(), FfiError> {
         for (i, part) in parts.iter_mut().enumerate() {
             let wanted: Vec<usize> = self
                 .targets
@@ -317,6 +347,7 @@ impl Anchors {
                 continue;
             }
             // 从前往后边拷边插，避免逐个插入搬动整章。
+            budget.take(part.html.len())?;
             let mut out = Vec::with_capacity(part.html.len() + wanted.len() * 24);
             let mut copied = 0usize;
             // 上一次用到的标签（起点, id）：多个偏移落进同一个标签时共用一个 id。
@@ -332,12 +363,14 @@ impl Anchors {
                         Some(id) => (id.len() <= MAX_ANCHOR_ID).then(|| Rc::from(id)),
                         None => {
                             let id = format!("kindle-{at}");
+                            budget.take(id.len() + 6)?;
                             out.extend_from_slice(&part.html[copied..name_end]);
                             out.extend_from_slice(format!(" id=\"{id}\"").as_bytes());
                             copied = name_end;
                             Some(Rc::from(id))
                         }
                     };
+                    budget.take(id.as_ref().map_or(0, |id: &Rc<str>| id.len()))?;
                     last = Some((start, id));
                 }
                 if let Some((_, id)) = &last {
@@ -345,8 +378,10 @@ impl Anchors {
                 }
             }
             out.extend_from_slice(&part.html[copied..]);
+            budget.release(part.html.len());
             part.html = out;
         }
+        Ok(())
     }
 }
 
@@ -410,24 +445,28 @@ fn position_regex() -> &'static Regex {
 
 /// `kindle:embed` → 图片 / 字体路径，`kindle:flow` → 样式表路径。章节与样式表都在 `OEBPS/` 下一层，
 /// 相对路径一样。
-fn replace_media(data: &[u8], resources: &Resources) -> Vec<u8> {
+fn replace_media(
+    data: &[u8],
+    resources: &Resources,
+    budget: &mut Budget,
+) -> Result<Vec<u8>, FfiError> {
     static MEDIA: OnceLock<Regex> = OnceLock::new();
-    regex(
+    let media = regex(
         &MEDIA,
         r"(?-u)kindle:(embed|flow):([0-9A-Va-v]{1,6})(?:\?mime=[0-9A-Za-z/+.\-]*)?",
-    )
-    .replace_all(data, |m: &Captures<'_>| {
+    );
+    rewrite(media, data, budget, |m| {
         let number = base32(&m[2]).unwrap_or(0);
-        if &m[1] == b"flow" {
-            format!("../styles/{number:04}.css").into_bytes()
+        let path = if &m[1] == b"flow" {
+            format!("../styles/{number:04}.css")
         } else {
             match resources.get(number) {
-                Some(r) => format!("../{}", r.href).into_bytes(),
-                None => format!("../images/missing-{number:05}").into_bytes(),
+                Some(r) => format!("../{}", r.href),
+                None => format!("../images/missing-{number:05}"),
             }
-        }
+        };
+        Some((m.get(0)?.range(), path.into_bytes()))
     })
-    .into_owned()
 }
 
 fn is_svg(flow: &[u8]) -> bool {
@@ -478,8 +517,10 @@ fn inline_svg(
         &IMG,
         r"(?i-u)<(?:img|image|embed)\b[^<>]*?kindle:flow:([0-9A-V]{1,6})[^<>]*>",
     );
+    budget.take(html.len())?;
     let mut out = Vec::with_capacity(html.len());
     let mut copied = 0usize;
+    let mut removed = 0usize;
     for m in img.captures_iter(html) {
         let Some(whole) = m.get(0) else { continue };
         let Some(svg) = base32(&m[1])
@@ -492,49 +533,54 @@ fn inline_svg(
         budget.take(svg.open.len() + svg.rest.len())?;
         out.extend_from_slice(&html[copied..whole.start()]);
         copied = whole.end();
+        removed += whole.len();
         out.extend_from_slice(svg.open.as_bytes());
         out.extend_from_slice(svg.rest);
     }
     out.extend_from_slice(&html[copied..]);
+    budget.release(removed);
     Ok(out)
 }
 
-/// 固定版式漫画的「点一下放大这一格」把同一张页图在页里再放几份（平时隐藏）。那不是新的一页，
-/// 只留第一份，否则一页会变成五页。
-pub(super) fn drop_magnified_copies(html: &[u8]) -> Vec<u8> {
-    static MAGNIFY: OnceLock<Regex> = OnceLock::new();
+/// 固定版式漫画的「点一下放大这一格」标记。
+pub(super) fn has_magnified_copies(html: &[u8]) -> bool {
+    memchr::memmem::find(html, b"app-amzn-magnify").is_some()
+}
+
+/// 「点一下放大这一格」把同一张页图在页里再放几份（平时隐藏）。那不是新的一页，只留第一份，否则一页会
+/// 变成五页。
+pub(super) fn drop_magnified_copies(html: &[u8], budget: &mut Budget) -> Result<Vec<u8>, FfiError> {
     static IMG: OnceLock<Regex> = OnceLock::new();
-    if !regex(&MAGNIFY, r"(?-u)app-amzn-magnify").is_match(html) {
-        return html.to_vec();
-    }
     let img = regex(
         &IMG,
         r#"(?is-u)<img\b[^<>]*?\ssrc\s*=\s*["']([^"'<>]*)["'][^<>]*/>"#,
     );
     let mut seen = std::collections::HashSet::new();
-    img.replace_all(html, |m: &Captures<'_>| {
-        if seen.insert(m[1].to_vec()) {
-            m[0].to_vec()
-        } else {
-            Vec::new()
-        }
+    rewrite(img, html, budget, |m| {
+        let repeated = !seen.insert(m.get(1)?.as_bytes());
+        repeated.then_some((m.get(0)?.range(), Vec::new()))
     })
-    .into_owned()
 }
 
 /// 去掉 kindlegen 给每个标签加的 `aid`，补上 XHTML 命名空间。
-fn tidy(html: &str) -> String {
-    static AID: OnceLock<regex::Regex> = OnceLock::new();
-    let aid = AID.get_or_init(|| {
-        regex::Regex::new(r#"(<[A-Za-z][^<>]*?)\said\s*=\s*(?:"[^"<>]*"|'[^'<>]*')"#)
-            .expect("kindle regex")
-    });
-    let mut out = aid.replace_all(html, "$1").into_owned();
+fn tidy(html: &str, budget: &mut Budget) -> Result<String, FfiError> {
+    const XMLNS: &str = " xmlns=\"http://www.w3.org/1999/xhtml\"";
+    static AID: OnceLock<Regex> = OnceLock::new();
+    let aid = regex(
+        &AID,
+        r#"<[A-Za-z][^<>]*?(\said\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))"#,
+    );
+    let out = rewrite(aid, html.as_bytes(), budget, |m| {
+        Some((m.get(1)?.range(), Vec::new()))
+    })?;
+    // 模式按 Unicode 匹配，切口都在字符边界上。
+    let mut out = String::from_utf8(out).map_err(|_| corrupt("damaged chapter text"))?;
     if let Some(at) = out.find("<html") {
         let end = out[at..].find('>').map_or(out.len(), |e| at + e);
         if !out[at..end].contains("xmlns=") {
-            out.insert_str(at + 5, " xmlns=\"http://www.w3.org/1999/xhtml\"");
+            budget.take(XMLNS.len())?;
+            out.insert_str(at + 5, XMLNS);
         }
     }
-    out
+    Ok(out)
 }

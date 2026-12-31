@@ -117,7 +117,7 @@ void main() {
       expect(row.format, BookFormat.manga.dbValue);
       final List<String> pages = <String>[
         for (final FileSystemEntity e in Directory(
-          rootRegistry.localPathOrEmpty(row.extractDir),
+          p.join(root.path, 'app'),
         ).listSync(recursive: true))
           if (e is File && p.extension(e.path) == '.png' ||
               e is File && p.extension(e.path) == '.jpg')

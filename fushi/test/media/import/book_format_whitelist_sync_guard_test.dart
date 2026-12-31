@@ -1,3 +1,9 @@
+// 「源码里没有人再单认 .epub」扫下面四棵源码树的全部 Dart 文件。
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_cli/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 
 /// BUG-1789 结构守卫：「哪些文件算一本书」在仓库里被**手抄了四份**，四份必须同时认。
 ///
@@ -145,15 +152,12 @@ void main() {
         '../packages/fushi_server/lib',
         '../packages/fushi_cli/lib',
       ]) {
-        for (final FileSystemEntity entity in Directory(
-          dir,
-        ).listSync(recursive: true)) {
-          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        for (final SourceFile source in dartSourcesUnder(dir)) {
           final String path = p.posix.normalize(
-            p.posix.join('fushi', entity.path.replaceAll('\\', '/')),
+            p.posix.join('fushi', source.path),
           );
           if (allowed.containsKey(path)) continue;
-          final List<String> lines = entity.readAsLinesSync();
+          final List<String> lines = source.text.split('\n');
           for (int i = 0; i < lines.length; i++) {
             final String line = lines[i].trimLeft();
             if (line.startsWith('//') || !literal.hasMatch(line)) continue;

@@ -45,13 +45,7 @@ impl Resource {
             Kind::Image => raw,
             Kind::HdImage => raw.split_off(raw.len().min(HD_HEADER_BYTES)),
             // 解不开的字体原样留着：缺一个内嵌字体只是换成系统字体，不该让整本书打不开。
-            Kind::Font => match decode_font(&raw, MAX_FONT_BYTES) {
-                Some(font) => {
-                    budget.take(font.len())?;
-                    font
-                }
-                None => raw,
-            },
+            Kind::Font => decode_font(&raw, MAX_FONT_BYTES, budget)?.unwrap_or(raw),
         })
     }
 }
@@ -128,7 +122,7 @@ impl Resources {
                     hd_slot += 1;
                 } else if head.starts_with(b"FONT") {
                     // 类型要解开才知道：这里只解开头几个字节，整份在写出时再解。
-                    let (ext, media_type) = font_type(&book.pdb.record(record)?);
+                    let (ext, media_type) = font_type(&book.pdb.record(record)?)?;
                     item = Some(Resource {
                         kind: Kind::Font,
                         record,
@@ -197,28 +191,64 @@ pub fn sniff_image(head: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn font_type(record: &[u8]) -> (&'static str, &'static str) {
-    let font = decode_font(record, 4).unwrap_or_default();
-    if font.starts_with(b"OTTO") {
+fn font_type(record: &[u8]) -> Result<(&'static str, &'static str), FfiError> {
+    // 只解 4 个字节，不占整本书的预算。
+    let font = decode_font(record, 4, &mut Budget::with_total(4))?.unwrap_or_default();
+    Ok(if font.starts_with(b"OTTO") {
         ("otf", "font/otf")
     } else if font.starts_with(b"wOFF") {
         ("woff", "font/woff")
     } else {
         ("ttf", "font/ttf")
-    }
+    })
 }
 
 /// 还原 FONT 记录：按标志异或去混淆、zlib 解压。这是 kindlegen 对内嵌字体的固定封装（钥匙就在
 /// 记录里），不是 DRM。
 ///
-/// 只解开头 [limit] 字节：比声明的大小小时给出的就是前缀，不小时必须恰好解出声明的大小。
-fn decode_font(record: &[u8], limit: u64) -> Option<Vec<u8>> {
+/// 只解开头 [limit] 字节：比声明的大小小时给出的就是前缀，不小时必须恰好解出声明的大小。解不开给
+/// `None`。解出多少就从 [budget] 里扣多少，最后不管成没成功都不还：否则一批故意声明错大小的字体能
+/// 反复触发大解压。
+fn decode_font(
+    record: &[u8],
+    limit: u64,
+    budget: &mut Budget,
+) -> Result<Option<Vec<u8>>, FfiError> {
+    let Some((data, inflated)) = font_data(record) else {
+        return Ok(None);
+    };
+    let Some(size) = inflated else {
+        return Ok(Some(data));
+    };
+    let most = (size + 1).min(limit);
+    let mut reader = flate2::read::ZlibDecoder::new(data.as_slice()).take(most);
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                budget.take(n)?;
+                out.extend_from_slice(&chunk[..n]);
+            }
+            Err(_) => return Ok(None),
+        }
+    }
+    Ok((out.len() as u64 == size.min(limit)).then_some(out))
+}
+
+/// 去掉混淆后的数据；压缩过的另给出声明的原大小。
+fn font_data(record: &[u8]) -> Option<(Vec<u8>, Option<u64>)> {
     let size = u64::from(be32(record, 4)?);
     let flags = be32(record, 8)?;
     let data_at = be32(record, 12)? as usize;
     let key_len = be32(record, 16)? as usize;
     let key_at = be32(record, 20)? as usize;
-    let mut data = record.get(data_at..)?.to_vec();
+    let data = record.get(data_at..)?;
+    if data.len() as u64 > MAX_FONT_BYTES {
+        return None;
+    }
+    let mut data = data.to_vec();
     if flags & 2 != 0 && key_len > 0 {
         let key = record.get(key_at..key_at.checked_add(key_len)?)?;
         for (i, b) in data.iter_mut().take(FONT_XOR_EXTENT).enumerate() {
@@ -229,12 +259,7 @@ fn decode_font(record: &[u8], limit: u64) -> Option<Vec<u8>> {
         if size > MAX_FONT_BYTES {
             return None;
         }
-        let mut out = Vec::new();
-        flate2::read::ZlibDecoder::new(data.as_slice())
-            .take((size + 1).min(limit))
-            .read_to_end(&mut out)
-            .ok()?;
-        return (out.len() as u64 == size.min(limit)).then_some(out);
+        return Some((data, Some(size)));
     }
-    Some(data)
+    Some((data, None))
 }

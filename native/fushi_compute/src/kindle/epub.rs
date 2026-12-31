@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use fushi_ffi_core::FfiError;
 
-use super::budget::Budget;
+use super::budget::{Budget, Sink};
 use super::index::NcxItem;
 use super::pdb::{Header, too_large};
 use super::resources::Resources;
@@ -62,21 +62,29 @@ pub struct TocItem {
 }
 
 impl TocItem {
-    /// 把索引里的目录树换成带链接的；[link] 给不出去处的项去掉、子项提上来。
-    pub fn from_ncx(items: &[NcxItem], link: &dyn Fn(&NcxItem) -> Option<String>) -> Vec<TocItem> {
+    /// 把索引里的目录树换成带链接的；[link] 给不出去处的项去掉、子项提上来。名字从 [items] 里移过来，
+    /// 不再复制；链接一条不到 2 KB，逐条扣。
+    pub fn from_ncx(
+        items: Vec<NcxItem>,
+        link: &dyn Fn(&NcxItem) -> Option<String>,
+        budget: &mut Budget,
+    ) -> Result<Vec<TocItem>, FfiError> {
         let mut out = Vec::new();
-        for item in items {
-            let children = Self::from_ncx(&item.children, link);
-            match link(item) {
-                Some(href) => out.push(TocItem {
-                    label: item.label.clone(),
-                    href,
-                    children,
-                }),
+        for mut item in items {
+            let children = Self::from_ncx(std::mem::take(&mut item.children), link, budget)?;
+            match link(&item) {
+                Some(href) => {
+                    budget.take(size_of::<TocItem>() + href.len())?;
+                    out.push(TocItem {
+                        label: item.label,
+                        href,
+                        children,
+                    });
+                }
                 None => out.extend(children),
             }
         }
-        out
+        Ok(out)
     }
 }
 
@@ -87,19 +95,34 @@ pub struct Content {
     pub toc: Vec<TocItem>,
 }
 
-/// XML 文本 / 属性转义；XML 1.0 不允许的字符去掉（否则整章按 XML 解析失败）。
+/// 转义时要换掉的字符；XML 1.0 不允许的字符去掉（否则整章按 XML 解析失败）。
+fn entity(c: char) -> Option<&'static str> {
+    match c {
+        '&' => Some("&amp;"),
+        '<' => Some("&lt;"),
+        '>' => Some("&gt;"),
+        '"' => Some("&quot;"),
+        '\t' | '\n' | '\r' => None,
+        '\u{0}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => Some(""),
+        _ => None,
+    }
+}
+
+/// XML 文本 / 属性转义。
 pub fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            '\u{0}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => {}
-            _ => out.push(c),
+        match entity(c) {
+            Some(e) => out.push_str(e),
+            None => out.push(c),
         }
     }
+}
+
+/// [escape] 会写出多少字节。
+pub fn escaped_len(text: &str) -> usize {
+    text.chars()
+        .map(|c| entity(c).map_or(c.len_utf8(), str::len))
+        .sum()
 }
 
 pub fn escaped(text: &str) -> String {
@@ -217,18 +240,29 @@ pub fn write_documents(
 
     let mut manifest = String::new();
     let mut spine = String::new();
-    let mut item = |id: &str, href: &str, media_type: &str, extra: &str| {
-        manifest.push_str(&format!(
-            "<item id=\"{id}\" href=\"{href}\" media-type=\"{media_type}\"{extra}/>\n"
-        ));
+    // 每行都是固定格式加序号，长度与书的内容无关；行数由章数 / 流数 / 记录数定，所以逐行扣。
+    let mut item = |budget: &mut Budget, id: &str, href: &str, media_type: &str, extra: &str| {
+        let line =
+            format!("<item id=\"{id}\" href=\"{href}\" media-type=\"{media_type}\"{extra}/>\n");
+        budget.take(line.len())?;
+        manifest.push_str(&line);
+        Ok::<_, FfiError>(())
     };
     for (i, chapter) in content.chapters.iter().enumerate() {
-        item(&format!("c{i}"), &chapter.href, "application/xhtml+xml", "");
-        spine.push_str(&format!("<itemref idref=\"c{i}\"/>\n"));
+        item(
+            budget,
+            &format!("c{i}"),
+            &chapter.href,
+            "application/xhtml+xml",
+            "",
+        )?;
+        let line = format!("<itemref idref=\"c{i}\"/>\n");
+        budget.take(line.len())?;
+        spine.push_str(&line);
         out.write(&format!("OEBPS/{}", chapter.href), chapter.xhtml.as_bytes())?;
     }
     for (i, (href, css)) in content.styles.iter().enumerate() {
-        item(&format!("s{i}"), href, "text/css", "");
+        item(budget, &format!("s{i}"), href, "text/css", "")?;
         out.write(&format!("OEBPS/{href}"), css.as_bytes())?;
     }
     let mut cover_id = None;
@@ -236,6 +270,7 @@ pub fn write_documents(
         let id = format!("r{i}");
         let is_cover = cover.is_some_and(|c| c.href == resource.href);
         item(
+            budget,
             &id,
             &resource.href,
             resource.media_type,
@@ -244,51 +279,52 @@ pub fn write_documents(
             } else {
                 ""
             },
-        );
+        )?;
         if is_cover {
             cover_id = Some(id);
         }
     }
-    item("ncx", "toc.ncx", "application/x-dtbncx+xml", "");
+    item(budget, "ncx", "toc.ncx", "application/x-dtbncx+xml", "")?;
     let direction = page_progression(header, resources)
         .map(|d| format!(" page-progression-direction=\"{d}\""))
         .unwrap_or_default();
+    // 元数据全部出自不超过 1 MB 的书头记录。
+    let metadata = metadata(header, cover_id.as_deref());
+    budget.take(metadata.len() + manifest.len() + spine.len() + 512)?;
     let opf = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">\n{}<manifest>\n{manifest}</manifest>\n<spine toc=\"ncx\"{direction}>\n{spine}</spine>\n</package>\n",
-        metadata(header, cover_id.as_deref())
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">\n{metadata}<manifest>\n{manifest}</manifest>\n<spine toc=\"ncx\"{direction}>\n{spine}</spine>\n</package>\n"
     );
     out.write("OEBPS/content.opf", opf.as_bytes())?;
 
-    let mut ncx = String::from(
+    let mut ncx = Sink::new(budget);
+    ncx.push(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><head/><docTitle><text>",
-    );
-    escape(header.display_title().unwrap_or_default(), &mut ncx);
-    ncx.push_str("</text></docTitle><navMap>\n");
+    )?;
+    ncx.escaped(header.display_title().unwrap_or_default())?;
+    ncx.push("</text></docTitle><navMap>\n")?;
     let mut order = 0;
-    write_nav_points(&content.toc, &mut order, &mut ncx, budget)?;
-    ncx.push_str("</navMap></ncx>\n");
-    out.write("OEBPS/toc.ncx", ncx.as_bytes())
+    write_nav_points(&content.toc, &mut order, &mut ncx)?;
+    ncx.push("</navMap></ncx>\n")?;
+    out.write("OEBPS/toc.ncx", ncx.finish().as_bytes())
 }
 
 /// 递归深度由读目录时的层数上限封住。
 fn write_nav_points(
     items: &[TocItem],
     order: &mut usize,
-    out: &mut String,
-    budget: &mut Budget,
+    out: &mut Sink<'_>,
 ) -> Result<(), FfiError> {
     for item in items {
         *order += 1;
-        let point = format!(
-            "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel><content src=\"{2}\"/>",
-            order,
-            escaped(&item.label),
-            escaped(&item.href)
-        );
-        budget.take(point.len())?;
-        out.push_str(&point);
-        write_nav_points(&item.children, order, out, budget)?;
-        out.push_str("</navPoint>\n");
+        out.push(&format!(
+            "<navPoint id=\"n{order}\" playOrder=\"{order}\"><navLabel><text>"
+        ))?;
+        out.escaped(&item.label)?;
+        out.push("</text></navLabel><content src=\"")?;
+        out.escaped(&item.href)?;
+        out.push("\"/>")?;
+        write_nav_points(&item.children, order, out)?;
+        out.push("</navPoint>\n")?;
     }
     Ok(())
 }

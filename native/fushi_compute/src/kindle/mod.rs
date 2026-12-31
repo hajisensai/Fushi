@@ -126,7 +126,7 @@ fn restore_cover_page(book: &Book, resources: &Resources, content: &mut epub::Co
 fn has_text(xhtml: &str) -> bool {
     let body = xhtml.find("<body").map_or(xhtml, |at| &xhtml[at..]);
     let mut inside = false;
-    body.replace("&nbsp;", " ").chars().any(|c| match c {
+    body.split("&nbsp;").flat_map(str::chars).any(|c| match c {
         '<' => {
             inside = true;
             false

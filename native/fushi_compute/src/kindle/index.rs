@@ -93,23 +93,18 @@ impl Index {
             for j in 0..here {
                 let raw = data.get(position(j)?..position(j + 1)?).ok_or_else(bad)?;
                 let name_len = usize::from(*raw.first().ok_or_else(bad)?);
-                let name = raw.get(1..1 + name_len).ok_or_else(bad)?.to_vec();
-                let tags = parse_tags(&raw[1 + name_len..], control_bytes, &tags)?;
-                let values: usize = tags.iter().map(|(_, v)| v.len()).sum();
-                budget.take(
-                    ENTRY_OVERHEAD
-                        + name_len
-                        + tags.len() * TAG_OVERHEAD
-                        + values * size_of::<u32>(),
-                )?;
+                let name = raw.get(1..1 + name_len).ok_or_else(bad)?;
+                budget.take(ENTRY_OVERHEAD + name_len)?;
+                let name = name.to_vec();
+                let tags = parse_tags(&raw[1 + name_len..], control_bytes, &tags, budget)?;
                 entries.push(Entry { name, tags });
             }
         }
         let mut cncx = Vec::new();
         for i in 0..cncx_count {
-            let record = pdb.record(at + 1 + count + i)?;
-            budget.take(record.len())?;
-            cncx.push(record);
+            let at = at + 1 + count + i;
+            budget.take(usize::try_from(pdb.record_len(at)).unwrap_or(usize::MAX))?;
+            cncx.push(pdb.record(at)?);
         }
         Ok(Self { entries, cncx })
     }
@@ -160,6 +155,7 @@ fn parse_tags(
     data: &[u8],
     control_bytes: usize,
     table: &[Tag],
+    budget: &mut Budget,
 ) -> Result<Vec<(u8, Vec<u32>)>, FfiError> {
     let bad = || corrupt("damaged index entry");
     let mut at = control_bytes;
@@ -189,7 +185,15 @@ fn parse_tags(
     }
     let mut out = Vec::with_capacity(plan.len());
     for (tag, amount) in plan {
-        let mut values = Vec::new();
+        // 一个值至少占一个字节：声明的多于剩下的就是坏的，不坏的按最多那么多个先扣。
+        let most = match amount {
+            Amount::Values(n) | Amount::Bytes(n) => n,
+        };
+        if most > data.len().saturating_sub(at) {
+            return Err(bad());
+        }
+        budget.take(TAG_OVERHEAD + most * size_of::<u32>())?;
+        let mut values = Vec::with_capacity(most);
         match amount {
             Amount::Values(n) => {
                 for _ in 0..n {
@@ -197,15 +201,14 @@ fn parse_tags(
                 }
             }
             Amount::Bytes(n) => {
-                let end = at
-                    .checked_add(n)
-                    .filter(|&e| e <= data.len())
-                    .ok_or_else(bad)?;
+                let end = at + n;
                 while at < end {
                     values.push(varint(data, &mut at).ok_or_else(bad)?);
                 }
             }
         }
+        budget.release((most - values.len()) * size_of::<u32>());
+        values.shrink_to_fit();
         out.push((tag, values));
     }
     Ok(out)
@@ -276,6 +279,7 @@ fn build_ncx(
         let label = entry
             .value(3, 0)
             .and_then(|at| index.string(at, encoding))
+            // 名字已经截短过，这里的中间副本最多几十 KB，留下来的先扣。
             .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|s| !s.is_empty());
         budget.take(size_of::<NcxItem>() + label.as_ref().map_or(0, String::len))?;

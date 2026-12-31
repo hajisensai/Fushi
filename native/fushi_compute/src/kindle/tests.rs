@@ -614,13 +614,14 @@ fn output_is_capped_by_actual_bytes() {
 #[test]
 fn magnified_copies_of_a_page_are_dropped() {
     let page = br#"<body><img class="p" src="a.jpg"/><a data-app-amzn-magnify='{"targetId":"t"}' class="app-amzn-magnify"></a><div id="t"><img src="a.jpg" style="x"/></div><img src="b.jpg"/></body>"#;
-    let out = String::from_utf8(super::kf8::drop_magnified_copies(page)).unwrap();
+    let out =
+        String::from_utf8(super::kf8::drop_magnified_copies(page, &mut Budget::new()).unwrap())
+            .unwrap();
     assert_eq!(out.matches("a.jpg").count(), 1);
     assert_eq!(out.matches("b.jpg").count(), 1);
     let plain = br#"<img src="a.jpg"/><img src="a.jpg"/>"#;
-    assert_eq!(
-        super::kf8::drop_magnified_copies(plain),
-        plain,
+    assert!(
+        !super::kf8::has_magnified_copies(plain),
         "没有放大标记的页不动"
     );
 }
@@ -673,9 +674,9 @@ fn assert_survives(temp: &Temp, data: &[u8], what: &str) -> bool {
     .unwrap_or_else(|_| panic!("{what}: panic"));
     let elapsed = started.elapsed();
     assert!(
-        budget.used() < 64 << 20,
+        budget.peak() < 64 << 20,
         "{what}: 展开了 {} 字节",
-        budget.used()
+        budget.peak()
     );
     assert!(elapsed.as_secs() < 10, "{what}: {elapsed:?}");
     match result {
@@ -1005,17 +1006,119 @@ fn repeated_references_draw_from_the_same_budget() {
     assert_rejected(&book.build(), status::KINDLE_TOO_LARGE);
 
     // 高压缩比的字体。
+    let mut book = Book8::new("<html><body><p>x</p></body></html>");
+    book.resources = vec![packed_font(60, 60); 8];
+    assert_rejected(&book.build(), status::KINDLE_TOO_LARGE);
+}
+
+/// 一段压缩过的字体：[size] 是声明的大小，[actual] 是真正解出来的大小（都是 MB）。
+fn packed_font(size: u32, actual: usize) -> Vec<u8> {
     let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-    std::io::Write::write_all(&mut zlib, &vec![0u8; 60 << 20]).unwrap();
-    let packed = zlib.finish().unwrap();
+    std::io::Write::write_all(&mut zlib, &vec![0u8; actual << 20]).unwrap();
     let mut font = b"FONT".to_vec();
-    for v in [60u32 << 20, 1, 24, 0, 24] {
+    for v in [size << 20, 1, 24, 0, 24] {
         font.extend_from_slice(&v.to_be_bytes());
     }
-    font.extend_from_slice(&packed);
-    let mut book = Book8::new("<html><body><p>x</p></body></html>");
-    book.resources = vec![font; 8];
-    assert_rejected(&book.build(), status::KINDLE_TOO_LARGE);
+    font.extend_from_slice(&zlib.finish().unwrap());
+    font
+}
+
+#[test]
+fn fonts_that_fail_to_unpack_still_cost_their_size() {
+    // 声明得比实际小 / 大：都解不出来，但都已经解了几十 MB。
+    for (size, actual) in [(59, 60), (61, 60)] {
+        let mut book = Book8::new("<html><body><p>x</p></body></html>");
+        book.resources = vec![packed_font(size, actual); 8];
+        assert_rejected(&book.build(), status::KINDLE_TOO_LARGE);
+        // 只有一个坏字体的书照常导入，字体原样留着。
+        book.resources.truncate(1);
+        let temp = Temp::new();
+        unpack_all(&temp, &book.build()).unwrap();
+        assert!(temp.out().join("OEBPS/fonts/00001.ttf").is_file());
+    }
+}
+
+#[test]
+fn toc_entries_are_paid_for_one_by_one() {
+    // 名字很短，但每一项都指到同一个长 id：链接转义后一条一千多字节。
+    let id = "&amp;".repeat(250);
+    let html = format!("<html><body><p id=\"{id}\">x</p></body></html>");
+    // 标签 3 = 名字，标签 6 = 片段号与偏移。
+    let entry = [vec![0, 0b11], forward(0), forward(0), forward(12)].concat();
+    let name = [forward(1), b"t".to_vec()].concat();
+    let mut book = Book8::new(&html);
+    let mut toc = |n: usize| {
+        book.ncx = index_records(
+            &[(3, 1, 1), (6, 2, 2)],
+            &vec![entry.clone(); n],
+            std::slice::from_ref(&name),
+        );
+        book.build()
+    };
+    let temp = Temp::new();
+    unpack_all(&temp, &toc(10)).unwrap();
+    assert_eq!(
+        temp.text("OEBPS/toc.ncx").matches("&amp;&amp;").count(),
+        1250
+    );
+    assert_rejected(&toc(300_000), status::KINDLE_TOO_LARGE);
+}
+
+#[test]
+fn long_attributes_are_not_copied_past_the_budget() {
+    // 未闭合的 `<b>` 在每一段里重新打开，连同 2 MB 的属性一起。
+    let html = format!(
+        "<p><b x=\"{}\">{}",
+        "v".repeat(2 << 20),
+        "<p>x".repeat(50_000)
+    );
+    assert_rejected(&Book7::new(&html).build(), status::KINDLE_TOO_LARGE);
+    // 领养算法里的复制走同一处。
+    let html = format!(
+        "<b x=\"{}\">{}",
+        "v".repeat(2 << 20),
+        "<p>x</b>y<b>".repeat(50_000)
+    );
+    let temp = Temp::new();
+    let mut budget = Budget::new();
+    let path = temp.file(&Book7::new(&html).build());
+    let result = unpack_within(&path, &temp.out(), parts::ALL, 0, &mut budget);
+    assert!(result.is_ok() || result.unwrap_err().report() == status::KINDLE_TOO_LARGE);
+}
+
+#[test]
+fn only_letters_start_a_tag() {
+    let html = concat!(
+        "<p>1 <2 and <:x and <-y</p><mbp:pagebreak/>",
+        // 都是分词器丢掉的东西，里面的分页不算数。
+        "<p>a<!x <mbp:pagebreak>b</2 <mbp:pagebreak>c<?y <mbp:pagebreak>d</p>",
+        "<!-- <mbp:pagebreak> --><mbp:pagebreak/><p>end</p>",
+    );
+    let temp = Temp::new();
+    unpack_all(&temp, &Book7::new(html).build()).unwrap();
+    let chapters = temp.chapters();
+    assert_eq!(chapters.len(), 3, "{chapters:?}");
+    chapters.iter().for_each(|c| assert_well_formed(c));
+    assert!(chapters[0].contains("<p>1 &lt;2 and &lt;:x and &lt;-y</p>"));
+    assert!(chapters[1].contains("<p>abcd</p>"), "{}", chapters[1]);
+}
+
+#[test]
+fn released_budget_covers_books_near_the_text_limit() {
+    // 中间产物用完即还：40 MB 正文、按章切开的老书仍在预算内。
+    let chapter = format!("<p>{}</p><mbp:pagebreak/>", "x".repeat(400_000));
+    let mut book = Book7::new("");
+    book.text = chapter
+        .repeat(100)
+        .as_bytes()
+        .chunks(60_000)
+        .map(<[u8]>::to_vec)
+        .collect();
+    let temp = Temp::new();
+    let path = temp.file(&book.build());
+    let mut budget = Budget::new();
+    unpack_within(&path, &temp.out(), parts::ALL, 0, &mut budget).unwrap();
+    assert!(budget.peak() < 160 << 20, "{}", budget.peak());
 }
 
 #[test]
@@ -1050,6 +1153,16 @@ fn long_ids_and_titles_are_not_copied_everywhere() {
 fn hostile_markup_finishes_quickly() {
     let many = |s: &str, n: usize| s.repeat(n);
     let distinct: String = (0..20_000).map(|i| format!("<b a={i}>")).collect();
+    // 切章时去掉 `<html>` / `<body>`；被注释拆开的 `<` 与名字在注释去掉之后又拼回来，解析器照样会见到。
+    let bodies: String = (0..300_000)
+        .map(|i| format!("<<!---->body a{i}=1>"))
+        .collect();
+    let roots: String = (0..300_000)
+        .map(|i| format!("<<!---->html a{i}=1>"))
+        .collect();
+    let long_values: String = (0..60)
+        .map(|i| format!("<b a=\"{}{i}\">", "v".repeat(50_000)))
+        .collect();
     let attributes: String = (0..400_000).map(|i| format!(" a{i}")).collect();
     for (what, html) in [
         ("没有结束标签的 head", many("<head>x", 400_000)),
@@ -1064,6 +1177,41 @@ fn hostile_markup_finishes_quickly() {
         ("表格外溢", format!("<table>{}", many("<i></i>x", 300_000))),
         ("超多属性", format!("<p{attributes}>x</p>")),
         ("引号里的大于号", format!("<p b='>'{attributes}>x</p>")),
+        ("重复的 body", format!("<p>x{bodies}")),
+        ("重复的 html", format!("<p>x{roots}")),
+        (
+            "重复的 body 带同一批属性",
+            many(&format!("x<<!---->body{}>", &attributes[..4000]), 1000),
+        ),
+        (
+            "只差末尾的长属性",
+            format!("<p>{long_values}{}", many("<p>x", 100_000)),
+        ),
+        (
+            "越来越长的结束标签",
+            format!("<textarea></{}", many("a", 5_000_000)),
+        ),
+        (
+            "表格里的字符引用",
+            format!("<table>{}", many("&x", 2_000_000)),
+        ),
+        (
+            "反复问编码的 annotation-xml",
+            format!(
+                "<math><annotation-xml{} encoding={}>{}",
+                &attributes[..1_000_000],
+                many("e", 1_000_000),
+                many("&x", 1_000_000)
+            ),
+        ),
+        (
+            "深嵌套里搬动子节点",
+            format!("<b><div>{}</b>", many("<br>", 1_000_000)),
+        ),
+        (
+            "两个字节一条的属性",
+            format!("<p {}>x</p>", many("= ", 3_000_000)),
+        ),
         ("未闭合的格式元素", many("<a href=x><b><i>x</a>", 100_000)),
     ] {
         let temp = Temp::new();

@@ -12,6 +12,8 @@ const MAX_PHRASE_DEPTH: u32 = 32;
 /// HUFF 词组总量上限：压缩形式与展开后的一起算。词典按 16 位偏移指向词组，偏移可以互相重叠，几十 KB
 /// 的词典记录就能指出几 GB 的「词组」；逐条展开的耗时也由它封住。真实词典几 MB。
 const MAX_PHRASE_BYTES: usize = 64 * 1024 * 1024;
+/// 一条词组在内容之外占多少字节，记账用。
+const PHRASE_OVERHEAD: usize = 48;
 /// HUFF 词典词组数上限。
 const MAX_PHRASES: usize = 1 << 20;
 
@@ -35,15 +37,15 @@ pub fn extract(book: &mut Book, budget: &mut Budget) -> Result<Vec<u8>, FfiError
         let data = trim_trailing(&record, header.extra_flags);
         match (&mut huff, header.compression) {
             (Some(h), _) => {
-                let text = h.unpack(data, budget)?;
-                budget.take(text.len())?;
-                out.extend_from_slice(&text);
+                out.extend_from_slice(&h.unpack(data, budget)?);
             }
             (None, PALMDOC) => {
-                // 单条有自己的上限（[MAX_RECORD_TEXT]），解完再记账最多多占那么多。
+                // 最能展开的是两个字节的回溯，出 10 个字节。
+                let most = data.len().saturating_mul(5).min(MAX_RECORD_TEXT + 10);
+                budget.take(most)?;
                 let before = out.len();
                 palmdoc(data, &mut out)?;
-                budget.take(out.len() - before)?;
+                budget.release(most.saturating_sub(out.len() - before));
             }
             _ => {
                 budget.take(data.len())?;
@@ -211,6 +213,7 @@ impl HuffCdic {
             let head = be16(cdic, at).ok_or_else(bad)?;
             let len = usize::from(head & 0x7FFF);
             let bytes = cdic.get(at + 2..at + 2 + len).ok_or_else(bad)?;
+            budget.take(PHRASE_OVERHEAD)?;
             self.take_phrase(len, budget)?;
             self.phrases.push(if head & 0x8000 != 0 {
                 Phrase::Plain(bytes.to_vec())
@@ -230,6 +233,7 @@ impl HuffCdic {
         budget.take(bytes)
     }
 
+    /// 展开一条正文记录；结果的长度已从 [budget] 里扣掉。
     pub fn unpack(&mut self, data: &[u8], budget: &mut Budget) -> Result<Vec<u8>, FfiError> {
         self.unpack_at(data, 0, budget)
     }
@@ -272,15 +276,23 @@ impl HuffCdic {
                 let packed = std::mem::take(packed);
                 self.phrases[index] = Phrase::Busy;
                 let plain = self.unpack_at(&packed, depth + 1, budget)?;
-                self.take_phrase(plain.len(), budget)?;
                 self.phrases[index] = Phrase::Plain(plain);
             }
-            match &self.phrases[index] {
-                Phrase::Plain(bytes) => out.extend_from_slice(bytes),
-                _ => return Err(corrupt("a HUFF phrase refers to itself")),
-            }
-            if out.len() > MAX_RECORD_TEXT {
+            let Phrase::Plain(bytes) = &self.phrases[index] else {
+                return Err(corrupt("a HUFF phrase refers to itself"));
+            };
+            let len = bytes.len();
+            if out.len() + len > MAX_RECORD_TEXT {
                 return Err(too_large("a text record expands too far"));
+            }
+            // 里层展开出来的是词组，另受词典总量的上限。
+            if depth > 0 {
+                self.take_phrase(len, budget)?;
+            } else {
+                budget.take(len)?;
+            }
+            if let Phrase::Plain(bytes) = &self.phrases[index] {
+                out.extend_from_slice(bytes);
             }
         }
         Ok(out)
