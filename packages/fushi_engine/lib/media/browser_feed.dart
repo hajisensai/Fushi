@@ -52,6 +52,24 @@ Future<BrowserFeed> loadBrowserFeed(Uri source) async {
   return runIsolateWithRoots(() => parseBrowserFeed(xml, source));
 }
 
+/// Longest title kept from a source.
+const int _maxTitleLength = 1024;
+
+/// A title as shown in the feed list: trimmed and bounded. Null when there is none.
+String? browserHeadlineTitle(Object? raw) {
+  final String value = raw is String ? raw.trim() : '';
+  if (value.isEmpty) return null;
+  return value.length > _maxTitleLength
+      ? value.substring(0, _maxTitleLength)
+      : value;
+}
+
+/// Whether a headline may open [url]: web pages only, never with credentials.
+bool isBrowserHeadlineLink(Uri url) =>
+    (url.scheme == 'http' || url.scheme == 'https') &&
+    url.host.isNotEmpty &&
+    url.userInfo.isEmpty;
+
 /// Parse only channel, direct entry title and link. No HTML, enclosures, tracking
 /// images or full text are retained, fetched or rendered.
 BrowserFeed parseBrowserFeed(String xml, Uri source) {
@@ -69,24 +87,20 @@ BrowserFeed parseBrowserFeed(String xml, Uri source) {
             .where((XmlElement e) => e.name.local == 'channel')
             .firstOrNull;
   if (channel == null) throw const FormatException('No channel');
-  String title(XmlElement node) {
-    final String value =
-        node.childElements
-            .where((XmlElement e) => e.name.local == 'title')
-            .firstOrNull
-            ?.innerText
-            .trim() ??
-        '';
-    return value.length > 1024 ? value.substring(0, 1024) : value;
-  }
+  String? title(XmlElement node) => browserHeadlineTitle(
+    node.childElements
+        .where((XmlElement e) => e.name.local == 'title')
+        .firstOrNull
+        ?.innerText,
+  );
 
   final List<BrowserHeadline> items = <BrowserHeadline>[];
   final Set<Uri> seen = <Uri>{};
   final XmlElement container = root.name.local == 'RDF' ? root : channel;
   for (final XmlElement entry in container.childElements) {
     if (entry.name.local != (atom ? 'entry' : 'item')) continue;
-    final String label = title(entry);
-    if (label.isEmpty) continue;
+    final String? label = title(entry);
+    if (label == null) continue;
     for (final XmlElement link in entry.childElements.where(
       (XmlElement e) => e.name.local == 'link',
     )) {
@@ -109,18 +123,11 @@ BrowserFeed parseBrowserFeed(String xml, Uri source) {
         if (path != null) base = base.resolve(path);
       }
       final Uri url = base.resolveUri(ref);
-      if ((url.scheme != 'http' && url.scheme != 'https') ||
-          url.host.isEmpty ||
-          url.userInfo.isNotEmpty) {
-        continue;
-      }
+      if (!isBrowserHeadlineLink(url)) continue;
       if (seen.add(url)) items.add((title: label, link: url));
       break;
     }
     if (items.length >= 100) break;
   }
-  return (
-    title: title(channel).isEmpty ? source.host : title(channel),
-    headlines: items,
-  );
+  return (title: title(channel) ?? source.host, headlines: items);
 }

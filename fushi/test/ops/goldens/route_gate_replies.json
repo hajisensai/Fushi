@@ -77,6 +77,11 @@
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
   },
+  "DELETE /api/admin/web/feeds-account": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
   "GET /api/admin/audiobook-packages/tasks/:id": {
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "both": "422 rejected 书架模块已在设置里关闭"
@@ -421,6 +426,10 @@
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "both": "422 rejected 书架模块已在设置里关闭"
   },
+  "GET /api/admin/tts/studio/books/:key/cast/cues": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
   "GET /api/admin/tts/studio/books/:key/cast/illustrations": {
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "both": "422 rejected 书架模块已在设置里关闭"
@@ -527,6 +536,15 @@
   },
   "GET /api/admin/web/bookmarks": {
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/web/feeds-account": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/web/feeds-account/articles": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
   },
   "GET /api/admin/web/history": {
@@ -1177,6 +1195,11 @@
   },
   "POST /api/admin/web/bookmarks": {
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/web/feeds-account/sync": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
   },
   "POST /api/admin/web/history/clear": {

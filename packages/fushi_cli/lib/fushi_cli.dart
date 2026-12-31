@@ -89,6 +89,7 @@ export 'src/ops/specs/video_discovery_ops.dart';
 export 'src/ops/specs/video_iptv_ops.dart';
 export 'src/ops/specs/video_subtitle_transcript_ops.dart';
 export 'src/ops/specs/voice_pack_ops.dart';
+export 'src/ops/specs/web_feeds_ops.dart';
 export 'src/ops/specs/web_search_ops.dart';
 export 'src/ops/op_undo_kit.dart';
 
