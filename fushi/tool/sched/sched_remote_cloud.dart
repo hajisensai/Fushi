@@ -1154,7 +1154,7 @@ class CloudLink {
     } on Object catch (e) {
       c
         ..said('fushi-cloud: the snapshot was not sent: $e\n', error: true)
-        ..finish(1);
+        ..finish(e is CloudNotSent ? kCloudNotSentExit : 1);
     } finally {
       _sending.remove(c);
       _watch();

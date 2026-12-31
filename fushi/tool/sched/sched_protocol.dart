@@ -723,7 +723,13 @@ const int kSchedProtocol = 1;
 ///
 /// 102: a cloud machine is asked for by how long the work has waited, and a
 /// session's first one for any (BUG-7008). No field changed.
-const int kSchedGeneration = 102;
+///
+/// 103: a batch that never began its tests says nothing of the machines it did
+/// not begin on, and what keeps a unit off a node is said as it was (BUG-7012).
+/// Snapshots for cloud machines leave one at a time, each once, on top of one
+/// the mailbox has; what does not get out counts against no machine (BUG-7013).
+/// Message fields unchanged.
+const int kSchedGeneration = 103;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

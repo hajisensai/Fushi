@@ -3844,6 +3844,118 @@ void main() {
       expect(ev2.whereType<SchedRunLocal>(), isEmpty);
     });
 
+    // 2026-12-31: two cloud machines the snapshot did not get to were enough to
+    // keep a suite off all the others, "failed it there"; 130 of them.
+    test('what never began on two nodes runs on a third, and only a node it '
+        'was not run on for good is left out, with the reason', () async {
+      for (final SchedRemoteFailureKind kind in <SchedRemoteFailureKind>[
+        SchedRemoteFailureKind.unreachable,
+        SchedRemoteFailureKind.other,
+        SchedRemoteFailureKind.noEvents,
+        SchedRemoteFailureKind.prepare,
+      ]) {
+        final List<_FakeRemote> bad = <_FakeRemote>[
+          for (final String n in <String>['r1', 'r2'])
+            _FakeRemote(n)
+              ..readyFault = () => SchedRemoteFailure(kind, 'no room for it'),
+        ];
+        final _FakeRemote r3 = _FakeRemote('r3')..autoFinish = true;
+        final SchedDaemon d = await startDaemon(
+          stateName: 'sched',
+          remotes: <SchedRemote>[...bad, r3],
+          place: _GreedyPolicy(remoteFirst: true).call,
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () =>
+              d.debugWorld().nodes.where((SchedNode n) => n.healthy).length ==
+              4,
+        );
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(ev.whereType<SchedUnplaceable>(), isEmpty, reason: kind.name);
+        expect(ev.whereType<SchedRemoteDone>().single.node, 'r3');
+        await c.close();
+        clients.remove(c);
+        await d.stop();
+        daemons.remove(d);
+      }
+    });
+
+    test('a snapshot that does not get out counts against no node and no '
+        'suite: it is sent again', () async {
+      int fails = 6;
+      final List<_FakeRemote> all = <_FakeRemote>[
+        for (final String n in <String>['r1', 'r2'])
+          _FakeRemote(n)
+            ..autoFinish = true
+            ..readyFault = () => fails-- > 0
+                ? const SchedRemoteFailure(
+                    SchedRemoteFailureKind.link,
+                    'HTTP 408',
+                  )
+                : null,
+      ];
+      final SchedDaemon d = await startDaemon(
+        remotes: all,
+        busyBackoff: const Duration(milliseconds: 50),
+        place: _GreedyPolicy(remoteFirst: true).call,
+      );
+      final SchedClient c = await connect();
+      await _until(
+        () =>
+            d.debugWorld().nodes.where((SchedNode n) => n.healthy).length == 3,
+      );
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(3, localAllowed: false)),
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+      expect(fails, lessThanOrEqualTo(0));
+      expect(
+        d.debugWorld().nodes.where((SchedNode n) => n.healthy),
+        hasLength(3),
+        reason: 'none quarantined',
+      );
+    });
+
+    test(
+      'a suite cut short on two nodes goes to no other, and is said so',
+      () async {
+        final List<_FakeRemote> all = <_FakeRemote>[
+          for (final String n in <String>['r1', 'r2', 'r3'])
+            _FakeRemote(n)
+              ..says.add('{"type":"start","time":0}')
+              ..autoInfra = 'the machine went down',
+        ];
+        final SchedDaemon d = await startDaemon(
+          remotes: all,
+          place: _GreedyPolicy(remoteFirst: true).call,
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () =>
+              d.debugWorld().nodes.where((SchedNode n) => n.healthy).length ==
+              4,
+        );
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(all.map((_FakeRemote r) => r.runCount), <int>[1, 1, 0]);
+        expect(
+          ev.whereType<SchedUnplaceable>().single.why,
+          allOf(
+            contains('r3: avoided (not run there: cut short on r1'),
+            contains('the machine went down'),
+            isNot(contains('failed it there')),
+          ),
+        );
+      },
+    );
+
     test('a remote slot that keeps answering busy never holds a one-suite '
         'job back from a free local slot (2026-11-30: such a job waited six '
         'minutes for a node another run held)', () async {
