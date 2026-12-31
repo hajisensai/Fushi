@@ -82,7 +82,7 @@ test('a project question pins only the right step, without changing host permiss
     assert.equal(compound.permissionDecision, codex ? 'deny' : undefined);
     const sub = answer({ ...payload('cargo test'), agent_id: 'child' }, { codex, inspect }).hookSpecificOutput;
     assert.match(sub.additionalContext, /主对话/);
-    assert.match(sub.updatedInput.command, /--wait-max-min=10 --project-local cargo/);
+    assert.match(sub.updatedInput.command, /heavy_exec\.mjs" --project-local cargo/);
     for (const p of [payload('node "runner/heavy_exec.mjs" --projects allow 012345abcdef'),
       payload('git status'), { ...payload('cargo test'), hook_event_name: 'PermissionRequest' }]) {
       assert.equal(answer(p, { codex, inspect: () => assert.fail('not an admission') }), null);
