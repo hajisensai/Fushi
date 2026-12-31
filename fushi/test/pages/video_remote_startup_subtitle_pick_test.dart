@@ -94,6 +94,56 @@ void main() {
       );
     });
 
+    // 拍板卡 pr6061 选 b：本地视频严格，服务器标了默认的字幕照样显示（BUG-4383 不变）。
+    test('音频语言先于服务器默认标记；都没命中时异语默认轨照样显示', () {
+      final List<RemoteVideoEmbeddedSubtitleTrack> nonJapanese =
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            _track(3, language: 'spa', title: 'Spanish'),
+            _track(2, language: 'eng', title: 'English', isDefault: true),
+            _track(4, language: 'chi', title: '简体中文'),
+          ];
+      for (final ({String target, String audio}) intent
+          in <({String target, String audio})>[
+            (target: '', audio: 'jpn'),
+            (target: 'ja', audio: ''),
+          ]) {
+        expect(
+          pickRemoteStartupSubtitleTrack(
+            nonJapanese,
+            preferences: const <String>[],
+            languageTag: intent.target,
+            audioLanguageTag: intent.audio,
+          )?.streamIndex,
+          2,
+        );
+      }
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            ...nonJapanese,
+            _track(5, language: 'jpn'),
+          ],
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        )?.streamIndex,
+        5,
+      );
+    });
+
+    test('双语轨：标的是中文、标题写着简日双语，日语片命中它而不是服务器默认的英语', () {
+      expect(
+        pickRemoteStartupSubtitleTrack(
+          <RemoteVideoEmbeddedSubtitleTrack>[
+            _track(2, language: 'eng', title: 'English', isDefault: true),
+            _track(3, language: 'chi', title: '简日双语'),
+          ],
+          preferences: const <String>[],
+          audioLanguageTag: 'jpn',
+        )?.streamIndex,
+        3,
+      );
+    });
+
     test('没偏好命中也没默认标记 → null（调用方落回后端默认外挂字幕）', () {
       expect(
         pickRemoteStartupSubtitleTrack(
@@ -193,6 +243,38 @@ void main() {
       );
     });
 
+    test('Jellyfin defaultAudioLanguageForItem 优先 IsDefault 音轨', () {
+      final JellyfinMediaSource mediaSource = JellyfinApi.parseMediaSource(
+        <String, Object?>{
+          'Id': 'src1',
+          'MediaStreams': <Object?>[
+            <String, Object?>{
+              'Type': 'Audio',
+              'Index': 1,
+              'Codec': 'aac',
+              'Language': 'eng',
+              'IsDefault': false,
+            },
+            <String, Object?>{
+              'Type': 'Audio',
+              'Index': 2,
+              'Codec': 'flac',
+              'Language': 'jpn',
+              'IsDefault': true,
+            },
+          ],
+        },
+      );
+      final JellyfinItem item = JellyfinItem(
+        id: 'ep1',
+        name: 'Ep 1',
+        type: 'Episode',
+        mediaSourceId: 'src1',
+        mediaSources: <JellyfinMediaSource>[mediaSource],
+      );
+      expect(JellyfinVideoClient.defaultAudioLanguageForItem(item), 'jpn');
+    });
+
     test('isDefault 过 JSON 往返与 copyWith 不丢（互联 wire）', () {
       final RemoteVideoEmbeddedSubtitleTrack round =
           RemoteVideoEmbeddedSubtitleTrack.fromJson(
@@ -222,6 +304,60 @@ void main() {
     });
   });
 
+  // 拍板卡 pr6061 选 b：只有服务器标了默认的才不看语言。
+  group('remoteFallbackSubtitleAllowedByLanguage', () {
+    bool allowed(
+      RemoteVideoEmbeddedSubtitleTrack? track, {
+      List<String> preferences = const <String>[],
+      String target = '',
+      String audio = '',
+    }) => remoteFallbackSubtitleAllowedByLanguage(
+      track,
+      preferences: preferences,
+      languageTag: target,
+      audioLanguageTag: audio,
+    );
+
+    test('没标默认又明确是别的语言 → 不自动显示，只列出', () {
+      expect(allowed(_track(1, language: 'eng'), audio: 'jpn'), isFalse);
+      expect(allowed(_track(1, language: 'eng'), target: 'ja'), isFalse);
+      expect(
+        allowed(_track(1, language: 'eng'), preferences: <String>['jpn']),
+        isFalse,
+      );
+      expect(
+        planRemoteBackendDefaultSubtitle(
+          backendOffersDefault: true,
+          selectionRestored: false,
+          hasPreresolvedCues: false,
+          languageAllowed: false,
+        ),
+        RemoteBackendDefaultSubtitlePlan.listOnly,
+      );
+    });
+
+    test('服务器默认 / 语言命中 / 没标语言 / 双语 / 语言全未知 → 照旧显示', () {
+      expect(
+        allowed(_track(1, language: 'eng', isDefault: true), audio: 'jpn'),
+        isTrue,
+      );
+      expect(allowed(_track(1, language: 'jpn'), audio: 'jpn'), isTrue);
+      expect(allowed(_track(1), audio: 'jpn'), isTrue);
+      expect(
+        allowed(
+          _track(1, language: 'chi', title: '简日双语'),
+          audio: 'jpn',
+        ),
+        isTrue,
+      );
+      expect(allowed(_track(1, language: 'eng')), isTrue);
+    });
+
+    test('后端自己挑定的默认（互联 / 在线源 / 网址导入）不看语言', () {
+      expect(allowed(null, target: 'ja'), isTrue);
+    });
+  });
+
   group('播放页接线（源码守卫）', () {
     final DartSource page = DartSource.library(
       'lib/src/pages/implementations/video_fushi_page.dart',
@@ -240,10 +376,29 @@ void main() {
       expect(pick.thenExpression, same(select));
       expect(
         countExpressions(
-          namedArgumentOf(select, 'preferences')!,
+          variableInitializerIn(load, 'subtitlePreferences'),
           'appModel.prefsRepo.videoSubtitlePreferredLanguages',
         ),
         1,
+      );
+      expect(
+        namedArgumentOf(select, 'preferences')?.toSource(),
+        'subtitlePreferences',
+      );
+      final Expression allowed = callsNamed(
+        load,
+        'remoteFallbackSubtitleAllowedByLanguage',
+      ).single;
+      expect(
+        namedArgumentOf(
+          callsNamed(load, 'planRemoteBackendDefaultSubtitle').single,
+          'languageAllowed',
+        ),
+        same(allowed),
+      );
+      expect(
+        namedArgumentOf(allowed, 'preferences')?.toSource(),
+        'subtitlePreferences',
       );
     });
 

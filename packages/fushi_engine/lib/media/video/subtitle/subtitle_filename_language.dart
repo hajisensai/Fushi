@@ -247,6 +247,7 @@ const Map<String, String> kSubtitleLanguageFullNames = <String, String>{
   '日本語': 'ja',
   '日语': 'ja',
   '日文': 'ja',
+  '日語': 'ja',
   'english': 'en',
   '英语': 'en',
   '英文': 'en',
@@ -258,6 +259,10 @@ const Map<String, String> kSubtitleLanguageFullNames = <String, String>{
   '漢語': 'zh',
   'korean': 'ko',
   '한국어': 'ko',
+  '韩语': 'ko',
+  '韓語': 'ko',
+  '韩文': 'ko',
+  '韓文': 'ko',
   'spanish': 'es',
   'español': 'es',
   'portuguese': 'pt',
@@ -346,6 +351,7 @@ const Map<String, String> kSubtitleLanguageNameMap = <String, String>{
   ...kSubtitleLanguageFullNames,
   '简体': 'zh',
   '簡体': 'zh',
+  '簡體': 'zh',
   '繁體': 'zh',
   '繁体': 'zh',
   '简中': 'zh',
@@ -888,7 +894,7 @@ bool subtitleLabelMatchesLanguage(
       if (_explicitNativeMarker(trimmed)?.code == 'hi') return true;
       return subtitleLabelTokens(trimmed).any(_isUnambiguousHindiToken);
     }
-    if (_explicitNativeMarker(trimmed)?.code == want) return true;
+    if (subtitleLabelLanguageCodes(trimmed).contains(want)) return true;
     return subtitleLabelTokens(
       trimmed,
     ).any((String t) => _labelWordLanguageCode(t) == want);
@@ -901,49 +907,78 @@ bool subtitleLabelMatchesLanguage(
     return trimmed == 'hi' || _kEmbeddedHiLanguageSlot.hasMatch(trimmed);
   }
 
-  if (_explicitNativeMarker(trimmed)?.code == want) return true;
+  if (subtitleLabelLanguageCodes(trimmed).contains(want)) return true;
   return subtitleLabelTokens(
     trimmed,
   ).any((String t) => _labelWordLanguageCode(t) == want);
 }
 
-/// 从轨标签 / 文件名解析单一语言码（供 `subtitle_language_target.dart` 的
-/// `_labelLanguageCode` 使用）。
+/// 字幕组把几种语言连写成一个词时用的单字简称（`简日双语` / `中英字幕` / `繁日`）。
+const Map<String, String> _kLanguageInitials = <String, String>{
+  '日': 'ja', '中': 'zh', '简': 'zh', '簡': 'zh', '繁': 'zh', '英': 'en', //
+  '韩': 'ko', '韓': 'ko',
+};
+
+/// 整个词就是「两个以上语言简称 + 可选的字幕说明字」。要求整词匹配、至少两个简称：
+/// 单个「日」「中」太常见（日期、「中字」以外的词），不能当语言认。
+final RegExp _kLanguageInitialsWord = RegExp(
+  r'^([日中简簡繁英韩韓]{2,})(?:双语|雙語|双字|雙字|字幕|对照|對照|内嵌|內嵌|内封|內封|特效|字)*$',
+);
+
+final RegExp _kNonAscii = RegExp(r'[^\x00-\x7f]');
+
+/// 轨标题 / 文件名里的一个词表明的语言，按出现先后；认不出是空。
+Iterable<String> _labelTokenLanguageCodes(
+  String token,
+  String? Function(String token)? extraTokenCode,
+) {
+  final String? whole =
+      _knownLabelWordCode(token) ?? extraTokenCode?.call(token);
+  if (whole != null) return <String>[whole];
+  final String? initials = _kLanguageInitialsWord.firstMatch(token)?.group(1);
+  if (initials != null) {
+    return <String>[
+      for (final int rune in initials.runes)
+        _kLanguageInitials[String.fromCharCode(rune)]!,
+    ];
+  }
+  // 中日韩文字不用空格分词：`日语字幕` 是一个词，按语言名包含认，先后按出现位置。
+  final String lower = token.toLowerCase();
+  final List<({int at, String code})> named = <({int at, String code})>[
+    for (final MapEntry<String, String> name
+        in kSubtitleLanguageNameMap.entries)
+      if (_kNonAscii.hasMatch(name.key) && lower.contains(name.key))
+        (at: lower.indexOf(name.key), code: name.value),
+  ]..sort((a, b) => a.at.compareTo(b.at));
+  return <String>[for (final n in named) n.code];
+}
+
+/// 轨标题 / 文件名里出现的**全部**语言（两字母码），主语言在最前；认不出是空集。
 ///
-/// 当标签同时含裸 `HI` 与其它明确语言（如 `[HI] English`、`HI - English`）时优先返回
-/// 明确语言（`en`）；绝不把 `Subtitles (HI)`、`Movie.2024.1080p.WEB-DL.HI.srt`、
-/// `ep01.hi-sdh.srt` 判成印地语。
-String? resolveSubtitleLabelLanguageCode(
+/// 双语字幕的标题会写两种语言（`简日双语`、`CHS&JPN`、`日语字幕（繁体）`），只取第一种
+/// 会把另一种读者能用的字幕判成「别的语言」。文件名的主语言由
+/// [detectSubtitleFilenameLanguage] 定，其余按出现先后。
+///
+/// 裸 `HI` 同时是听障标记：`[HI] English` / `Subtitles (HI)` /
+/// `Movie.2024.1080p.WEB-DL.HI.srt` / `ep01.hi-sdh.srt` 都不算印地语，只有别的语言一个
+/// 都没有、且是独立小写 `hi` 或内封语言槽时才算。[extraTokenCode] 补认表外写法。
+Set<String> subtitleLabelLanguageCodes(
   String? label, {
   String? Function(String token)? extraTokenCode,
 }) {
   final String trimmed = (label ?? '').trim();
-  if (trimmed.isEmpty) return null;
-
-  if (_kSubtitleFilenameExtension.hasMatch(trimmed)) {
-    final SubtitleFilenameLanguage? fileLang = detectSubtitleFilenameLanguage(
-      trimmed,
-    );
-    if (fileLang != null) return fileLang.code;
-    for (final String token in subtitleLabelTokens(trimmed)) {
-      if (_isAnnotationHomograph(token)) continue;
-      final String? code =
-          _knownLabelWordCode(token) ?? extraTokenCode?.call(token);
-      if (code != null) return code;
-    }
-    return _explicitNativeMarker(trimmed)?.code;
+  if (trimmed.isEmpty) return const <String>{};
+  final bool isFilename = _kSubtitleFilenameExtension.hasMatch(trimmed);
+  final Set<String> codes = <String>{
+    if (isFilename) ?detectSubtitleFilenameLanguage(trimmed)?.code,
+    for (final String token in subtitleLabelTokens(trimmed))
+      if (!_isAnnotationHomograph(token))
+        ..._labelTokenLanguageCodes(token, extraTokenCode),
+  };
+  if (codes.isEmpty &&
+      !isFilename &&
+      (trimmed == 'hi' || _kEmbeddedHiLanguageSlot.hasMatch(trimmed))) {
+    codes.add('hi');
   }
-
-  for (final String token in subtitleLabelTokens(trimmed)) {
-    if (_isAnnotationHomograph(token)) continue;
-    final String? code =
-        _knownLabelWordCode(token) ?? extraTokenCode?.call(token);
-    if (code != null) return code;
-  }
-  final String? native = _explicitNativeMarker(trimmed)?.code;
-  if (native != null) return native;
-  if (trimmed == 'hi' || _kEmbeddedHiLanguageSlot.hasMatch(trimmed)) {
-    return 'hi';
-  }
-  return null;
+  return codes;
 }

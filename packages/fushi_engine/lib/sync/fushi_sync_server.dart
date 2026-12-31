@@ -41,8 +41,11 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show
         EmbeddedSubtitleTrack,
+        EmbeddedSubtitleTrackProbeResult,
         extractEmbeddedSubtitleTrackFile,
         listEmbeddedSubtitleTracks,
+        probeEmbeddedSubtitleTracks,
+        resolveEmbeddedAudioLanguageTarget,
         subtitleExtensionForCodec,
         subtitleFormatForCodec;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
