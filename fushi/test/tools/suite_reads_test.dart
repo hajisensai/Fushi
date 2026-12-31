@@ -320,6 +320,8 @@ $body
         workingDirectory: '${c.path}/fushi',
         environment: <String, String>{
           ...r.environment,
+          // This test's own process may be recorded: not a child of it.
+          'FUSHI_READS_LOG': '',
           'FUSHI_FLUTTER_TEST_ENTRY': ?entry,
         },
       );
