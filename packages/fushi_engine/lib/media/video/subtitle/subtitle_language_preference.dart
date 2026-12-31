@@ -42,6 +42,7 @@ export 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dar
         knownSubtitleLanguageCode,
         normalizeSubtitleLanguageCode,
         parseSubtitleLanguageToken,
+        subtitleLabelLanguageCodes,
         subtitleLabelTokens,
         trackPreferenceLanguageCode;
 

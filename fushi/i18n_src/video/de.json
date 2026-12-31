@@ -1011,7 +1011,7 @@
   "video_setting_subtitle_position": "Vertikale Position",
   "video_setting_subtitle_position_secondary": "Position des zweiten Untertitels",
   "video_setting_subtitle_preferred_languages": "Standard-Untertitelsprachen",
-  "video_setting_subtitle_preferred_languages_hint": "When a video has several subtitle tracks, pick the first one matching these entries in order (comma-separated: language codes, names, or words in the track title; join with & to require all, e.g. forced&eng). Empty = first text track.",
+  "video_setting_subtitle_preferred_languages_hint": "Bei mehreren Untertitelspuren wird der Reihe nach die erste passende gewählt (durch Kommas getrennt; & = alle müssen zutreffen). Leer = Sprache des Videos. Lokale Videos bleiben ohne Untertitel, wenn alle Spuren in einer anderen Sprache sind; eine auf dem Medienserver als Standard markierte Spur wird trotzdem angezeigt.",
   "video_setting_subtitle_reference_sync": "Heruntergeladene Untertitel automatisch ausrichten",
   "video_setting_subtitle_reference_sync_hint": "Heruntergeladene Untertitel an die eingebetteten Untertitelspuren des Videos anpassen. Nur bei starker Evidenz angewendet; andernfalls bleibt die Datei unverändert.",
   "video_setting_subtitle_reset": "Auf Standard zurücksetzen",

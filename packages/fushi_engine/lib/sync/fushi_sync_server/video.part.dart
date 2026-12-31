@@ -119,7 +119,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
               : transcodeDurationMs,
         ),
       );
-      final String encodedId = Uri.encodeFull(streamUrlId);
+      final String encodedId = LibraryItemAddress.videoPath(streamUrlId);
       // stream / subtitle URL 都带 episode=N，让 client 取流 / 下字幕命中同一集。
       final Map<String, String> streamQuery = <String, String>{
         'token': tokenValue,
@@ -190,13 +190,19 @@ extension _FushiSyncServerVideo on FushiSyncServer {
               },
             )
           : null;
+      final ({
+        List<RemoteVideoEmbeddedSubtitleTrack> tracks,
+        String? defaultAudioLanguage,
+      })
+      embeddedInfo = await _embeddedTracksAndAudioLanguageForRequest(
+        file,
+        request,
+        streamUrlId,
+        episodeIndex,
+      );
       final List<RemoteVideoEmbeddedSubtitleTrack> embeddedTracks =
-          await _embeddedSubtitleTracksForRequest(
-            file,
-            request,
-            streamUrlId,
-            episodeIndex,
-          );
+          embeddedInfo.tracks;
+      final String? defaultAudioLanguage = embeddedInfo.defaultAudioLanguage;
       // 这一集的全部外挂字幕（反馈 -CaVsioFhG）：旧单值 `subtitleUrl` /
       // `subtitleFileName` 照发给老 client，新 client 优先读这份列表。
       final List<RemoteVideoSidecarSubtitle> sidecarSubtitles =
@@ -254,6 +260,8 @@ extension _FushiSyncServerVideo on FushiSyncServer {
         // libmpv 自绘。转码把容器整个换掉了，必须如实报 false。
         'streamIsOriginalContainer': transcodeProfile == null,
         if (sub != null) 'subtitleFileName': p.basename(sub.path),
+        if (defaultAudioLanguage != null)
+          'defaultAudioLanguage': defaultAudioLanguage,
         if (embeddedTracks.isNotEmpty)
           'embeddedSubtitleTracks': <Map<String, Object?>>[
             for (final RemoteVideoEmbeddedSubtitleTrack track in embeddedTracks)
@@ -926,7 +934,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     // 清单端点逐条 existsSync 会冻结 host 所在 isolate（BUG-3756）。清单之后被删掉
     // 的封面由封面端点自己 async 判 404。
     if (video.coverPath?.isNotEmpty ?? false) {
-      final String encodedId = Uri.encodeFull(video.id);
+      final String encodedId = LibraryItemAddress.videoPath(video.id);
       json['hasCover'] = true;
       json['coverUrl'] = request.requestedUri
           .replace(
@@ -938,28 +946,39 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     return json;
   }
 
-  Future<List<RemoteVideoEmbeddedSubtitleTrack>>
-  _embeddedSubtitleTracksForRequest(
+  Future<
+    ({
+      List<RemoteVideoEmbeddedSubtitleTrack> tracks,
+      String? defaultAudioLanguage,
+    })
+  >
+  _embeddedTracksAndAudioLanguageForRequest(
     File videoFile,
     shelf.Request request,
     String videoId,
     int episodeIndex,
   ) async {
-    final List<EmbeddedSubtitleTrack> tracks = await listEmbeddedSubtitleTracks(
-      videoFile.path,
-    );
-    final String encodedId = Uri.encodeFull(videoId);
+    final EmbeddedSubtitleTrackProbeResult probe =
+        await probeEmbeddedSubtitleTracks(videoFile.path);
+    final String encodedId = LibraryItemAddress.videoPath(videoId);
     final String videoStem = p.basenameWithoutExtension(videoFile.path);
-    return <RemoteVideoEmbeddedSubtitleTrack>[
-      for (final EmbeddedSubtitleTrack track in tracks)
-        _remoteEmbeddedSubtitleTrackForRequest(
-          track,
-          request,
-          encodedId,
-          videoStem,
-          episodeIndex,
-        ),
-    ];
+    final String? defaultAudioLanguage = resolveEmbeddedAudioLanguageTarget(
+      audioTracks: probe.audioTracks,
+      fallbackLanguages: probe.audioLanguages,
+    )?.tag;
+    return (
+      tracks: <RemoteVideoEmbeddedSubtitleTrack>[
+        for (final EmbeddedSubtitleTrack track in probe.tracks)
+          _remoteEmbeddedSubtitleTrackForRequest(
+            track,
+            request,
+            encodedId,
+            videoStem,
+            episodeIndex,
+          ),
+      ],
+      defaultAudioLanguage: defaultAudioLanguage,
+    );
   }
 
   RemoteVideoEmbeddedSubtitleTrack _remoteEmbeddedSubtitleTrackForRequest(
@@ -1035,7 +1054,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       episodeIndex,
       defaultSubtitle: defaultSubtitle,
     );
-    final String encodedId = Uri.encodeFull(videoId);
+    final String encodedId = LibraryItemAddress.videoPath(videoId);
     final File? def = defaultSubtitle;
     return <RemoteVideoSidecarSubtitle>[
       for (final File file in files)
@@ -1076,7 +1095,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
     if (lister == null) return const <RemoteVideoExternalAudioTrack>[];
     final List<SidecarAudioTrackFile> tracks = await lister
         .listVideoSidecarAudioTracks(videoId, episodeIndex: episodeIndex);
-    final String encodedId = Uri.encodeFull(videoId);
+    final String encodedId = LibraryItemAddress.videoPath(videoId);
     return <RemoteVideoExternalAudioTrack>[
       for (int i = 0; i < tracks.length; i++)
         RemoteVideoExternalAudioTrack(
@@ -1968,7 +1987,7 @@ String? _extractBareVideoId(String reqPath) {
   if (!reqPath.startsWith(prefix)) return null;
   final String id = reqPath.substring(prefix.length);
   if (id.isEmpty) return null;
-  if (id.contains('..') || id.contains('\\')) return null;
+  if (_isTraversalId(id)) return null;
   // 以免鉴权流子路径结尾的不是裸 id（那条路径归 token 鉴权的流 handler），显式拒，
   // 不靠分支顺序保护。
   if (_videoStreamTarget(reqPath) != null) return null;

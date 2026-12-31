@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/book_detail_data.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/book_detail_source.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
+import 'package:fushi/src/media/source_library/source_scan_activity.dart';
 import 'package:fushi/src/pages/implementations/book_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +48,8 @@ void main() {
     Future<void> Function(int)? onOpenSection,
     Future<BookDetailExtras> Function()? loadExtras,
     BookDetailShelfActions Function()? shelfActions,
+    Future<void> Function(MediaSourceRow)? onRescanSource,
+    Future<void> Function(MediaSourceRow)? onShowSource,
     Size size = const Size(1280, 900),
   }) async {
     tester.view.physicalSize = size;
@@ -62,6 +68,8 @@ void main() {
             onOpenSection: onOpenSection,
             loadExtras: loadExtras,
             shelfActions: shelfActions,
+            onRescanSource: onRescanSource,
+            onShowSource: onShowSource,
           ),
         ),
       ),
@@ -124,6 +132,70 @@ void main() {
       find.byKey(const ValueKey<String>('book-detail-unscraped-hint')),
       findsNothing,
     );
+  });
+
+  testWidgets('从来源扫进来的书：写出位置，能重新扫描（扫描中转圈）和查看来源', (WidgetTester tester) async {
+    const MediaSourceRow source = MediaSourceRow(
+      id: 9007,
+      label: 'NAS',
+      mediaKind: 'book',
+      transport: 'webdav',
+      rootPath: 'https://me:secret@nas.example/books',
+      configJson: '{"host":"nas.example","username":"me"}',
+      mediaCount: 1,
+      recursive: true,
+      videoGroupingMode: 'series',
+      isPrivate: false,
+      autoScan: false,
+      sortOrder: 0,
+      createdAt: 1,
+      lastScanId: 1,
+    );
+    final List<String> calls = <String>[];
+    Future<void> show({BookLibrarySource? library}) => pump(
+      tester,
+      detail: ItemScrapeDetail.empty,
+      loadExtras: () async => BookDetailExtras(librarySource: library),
+      onRescanSource: (MediaSourceRow s) async => calls.add('rescan ${s.id}'),
+      onShowSource: (MediaSourceRow s) async => calls.add('show ${s.id}'),
+    );
+    const Key rescan = ValueKey<String>('book-detail-library-source-rescan');
+    const Key view = ValueKey<String>('book-detail-library-source-view');
+
+    await show();
+    expect(find.byKey(rescan), findsNothing);
+    expect(find.byKey(view), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await show(
+      library: const BookLibrarySource(source: source, relPath: '白石/魔女.epub'),
+    );
+    expect(
+      find.text('WEBDAV · nas.example  https://nas.example/books/白石/魔女.epub'),
+      findsOneWidget,
+      reason: '账号密码都不进画面',
+    );
+    await tester.ensureVisible(find.byKey(view));
+    await tester.tap(find.byKey(rescan));
+    await tester.tap(find.byKey(view));
+    await tester.pump();
+    expect(calls, <String>['rescan 9007', 'show 9007']);
+
+    // 别处（自动扫描 / 来源页）正在扫同一个来源：转圈、点不了，扫完恢复。
+    final Completer<void> scan = Completer<void>();
+    final Future<void> running = sourceScanActivity.run(
+      9007,
+      () => scan.future,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(rescan));
+    expect(calls, hasLength(2));
+    scan.complete();
+    await running;
+    await tester.pump();
+    await tester.tap(find.byKey(rescan));
+    expect(calls.last, 'rescan 9007');
+    expect(calls, hasLength(3));
   });
 
   testWidgets('未刮削：照常显示书名 / 作者，给刮削行动点并能回调', (WidgetTester tester) async {

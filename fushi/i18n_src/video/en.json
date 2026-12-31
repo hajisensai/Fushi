@@ -1011,7 +1011,7 @@
   "video_setting_subtitle_position": "Vertical position",
   "video_setting_subtitle_position_secondary": "Secondary subtitle position",
   "video_setting_subtitle_preferred_languages": "Default subtitle languages",
-  "video_setting_subtitle_preferred_languages_hint": "With several subtitle tracks, pick the first one that matches, in order (comma-separated; & means all must match). Empty = first text track.",
+  "video_setting_subtitle_preferred_languages_hint": "With several subtitle tracks, pick the first one that matches, in order (comma-separated; & means all must match). Empty = follow the video's language. Local videos stay without subtitles when every track is in another language; a track marked default on your media server still shows.",
   "video_setting_subtitle_reference_sync": "Auto-align downloaded subtitles",
   "video_setting_subtitle_reference_sync_hint": "Retime downloaded subtitles to the video's embedded subtitle tracks. Applied only when the evidence is strong; otherwise the file is left as-is.",
   "video_setting_subtitle_reset": "Reset to default",

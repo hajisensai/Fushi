@@ -76,7 +76,7 @@ mixin _LivePushEndpoints
     await _resolvedForLive();
     final _HostRequest req = _request(
       method,
-      '$_apiBase$kMangaChapterProgressPath/${Uri.encodeComponent(bookKey)}',
+      '$_apiBase$kMangaChapterProgressPath/${LibraryItemAddress.plainSegment(bookKey)}',
     );
     if (body != null) {
       req.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -183,7 +183,8 @@ mixin _LivePushEndpoints
           _legacyLiveStamp(updatedAtMs, storedAtMs: pre.updatedAtMs),
           episodeIndex: episodeIndex,
         ),
-        path: () => '/api/library/videos/${_encodeVideoId(id)}/position$query',
+        path: () =>
+            '/api/library/videos/${LibraryItemAddress.videoPath(id)}/position$query',
         body: <String, Object?>{
           'positionMs': positionMs,
           'positionUpdatedAtMs': updatedAtMs,
@@ -217,7 +218,7 @@ mixin _LivePushEndpoints
         _legacyLiveStamp(updatedAtMs, storedAtMs: pre.updatedAtMs),
       ),
       path: () =>
-          '/api/library/audiobooks/${Uri.encodeComponent(identity)}/position',
+          '/api/library/audiobooks/${LibraryItemAddress.plainSegment(identity)}/position',
       body: <String, Object?>{
         'positionMs': positionMs,
         'positionUpdatedAtMs': updatedAtMs,
@@ -260,7 +261,8 @@ mixin _LivePushEndpoints
           ),
         ),
       ),
-      path: () => '/api/library/books/${Uri.encodeComponent(bookKey)}/progress',
+      path: () =>
+          '/api/library/books/${LibraryItemAddress.plainSegment(bookKey)}/progress',
       body: <String, Object?>{
         ...progress.toJson(),
         kLiveExpectedBookProgressKey: <Map<String, Object?>>[
@@ -409,7 +411,7 @@ mixin _LivePushEndpoints
     await _ensureResolved();
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/playback',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/playback',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) {
@@ -432,7 +434,7 @@ mixin _LivePushEndpoints
     await _ensureResolved();
     final _HostRequest req = _request(
       'GET',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/danmakukey'
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/danmakukey'
           '${episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : ''}',
     );
     final _HostReply res = await _send(req);
@@ -471,7 +473,7 @@ mixin _LivePushEndpoints
     await _ensureResolved();
     final _HostRequest req = _request(
       'PUT',
-      '$_apiBase/api/library/videos/${_encodeVideoId(id)}/playback',
+      '$_apiBase/api/library/videos/${LibraryItemAddress.videoPath(id)}/playback',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(utf8.encode(jsonEncode(state.toJson())));

@@ -3,16 +3,20 @@ import 'dart:io';
 
 import 'package:path/path.dart' as path;
 
-import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 一次导入只有一个提交点：含 [stampKey] 的新行与旧行的删除同时提交。
 /// 在这以前进程退出就恢复旧目录，在这以后只清理备份。不能靠 revision 或
-/// 标题判断是否提交，同一个包也能重导。调用者持有元数据写队列与引擎映射作用域。
+/// 标题判断是否提交，同一个包也能重导。
+///
+/// 文件导入、在线更新、同步拉取、互联推送、无头服务端导入都走 [run] 这一条：旧本在新本
+/// 完整落地并提交之后才删，中途失败或断电都回到旧本。
 final class DictionaryInstall {
   DictionaryInstall._(this.root, this.holding, this.names, this.hadDestination);
 
   static const String stampKey = 'localInstallStamp';
   static const String _prefix = '.fushi-dict-install-';
+  static const String _stagePrefix = '${_prefix}stage-';
   static const String _journal = '.fushi-dict-install.json';
 
   final Directory root;
@@ -25,6 +29,17 @@ final class DictionaryInstall {
   Directory _live(int i) => Directory(path.join(root.path, names[i]));
   Directory _backup(int i) => Directory(path.join(holding.path, 'old-$i'));
   static File _manifest(Directory root) => File(path.join(root.path, _journal));
+
+  /// 元数据列里的安装印记；没有 / 畸形为 null。
+  static String? stampOf(String metadataJson) {
+    try {
+      final Object? decoded = jsonDecode(metadataJson);
+      final Object? stamp = decoded is Map ? decoded[stampKey] : null;
+      return stamp is String ? stamp : null;
+    } on FormatException {
+      return null;
+    }
+  }
 
   static void checkName(String name) {
     final String lower = name.toLowerCase();
@@ -40,6 +55,60 @@ final class DictionaryInstall {
         lower == '.pending_delete' ||
         lower == 'auto_update_temp') {
       throw const FormatException('Invalid dictionary directory name');
+    }
+  }
+
+  static Future<void> _tail = Future<void>.value();
+
+  /// 换上一本词典。调用者持有引擎映射作用域（[root] 里的目录要改名）。
+  ///
+  /// [publish] 把新本的文件放进 [name] 的目录（进来时它不存在）；[commit] 在**一个事务**
+  /// 里写新行（元数据 [stampKey] = 给它的印记）、删 [previous] 的行，事务一成立就调用
+  /// `committed`——在那之前抛错一律恢复旧目录，在那之后只清理旧本。
+  ///
+  /// 进程内排队：日志只有一份，同步与本机导入同时装词典时一前一后，不撞日志。
+  static Future<void> run({
+    required Directory root,
+    required String name,
+    required String? previous,
+    required Future<void> Function(Directory destination) publish,
+    required Future<void> Function(String stamp, void Function() committed)
+    commit,
+    required Future<void> Function() flushCommits,
+  }) {
+    final Future<void> result = _tail.then((_) async {
+      bool committed = false;
+      final DictionaryInstall plan = await prepare(root, name, previous);
+      try {
+        await plan.saveOriginals();
+        await publish(plan.destination);
+        await commit(plan.stamp, () => committed = true);
+      } finally {
+        await plan.finish(committed: committed, flushCommits: flushCommits);
+      }
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  /// 在 [root] 里建一个解包用的暂存目录（同一个卷，发布时是一次改名）。
+  static Future<Directory> createStage(Directory root) async {
+    await root.create(recursive: true);
+    return root.createTemp(_stagePrefix);
+  }
+
+  /// 清掉进程中途退出留下的解包暂存。只在启动、还没有任何安装时调用。
+  static Future<void> purgeStages(Directory root) async {
+    if (!await root.exists()) return;
+    await for (final FileSystemEntity e in root.list(followLinks: false)) {
+      if (e is! Directory || !path.basename(e.path).startsWith(_stagePrefix)) {
+        continue;
+      }
+      try {
+        await e.delete(recursive: true);
+      } on FileSystemException catch (error, stack) {
+        engineLog.log('DictImport.purgeStage', error, stack);
+      }
     }
   }
 
@@ -113,7 +182,7 @@ final class DictionaryInstall {
     try {
       await holding.delete(recursive: true);
     } on FileSystemException catch (error, stack) {
-      ErrorLogService.instance.log('DictImport.cleanup', error, stack);
+      engineLog.log('DictImport.cleanup', error, stack);
     }
   }
 

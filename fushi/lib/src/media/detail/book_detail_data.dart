@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/detail/book_detail_source.dart';
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart'
     show mangaHasAudio;
@@ -123,6 +124,7 @@ class BookDetailExtras {
     this.series = const <BookSeriesVolume>[],
     this.readPages,
     this.hasAudio = false,
+    this.librarySource,
   });
 
   static const BookDetailExtras empty = BookDetailExtras();
@@ -147,6 +149,10 @@ class BookDetailExtras {
 
   /// 已经配了有声书 / 有声漫画（入口写「更换」）。
   final bool hasAudio;
+
+  /// 从哪个来源扫进来的（详情页的「位置」「重新扫描来源」「查看来源」）；手动导入的为
+  /// null。
+  final BookLibrarySource? librarySource;
 }
 
 /// 估时长至少要的阅读样本：再短的样本算出来的速度不可信。
@@ -287,6 +293,7 @@ Future<BookDetailExtras> loadBookDetailExtras(
     hasAudio: manga
         ? await mangaHasAudio(db, bookKey)
         : await AudiobookRepository(db).registrationForBook(bookKey) != null,
+    librarySource: await loadBookLibrarySource(db, row),
   );
 }
 

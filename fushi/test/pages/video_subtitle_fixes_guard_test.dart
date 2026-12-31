@@ -311,6 +311,11 @@ void main() {
       isTrue,
       reason: '自动加载成功后菜单高亮应跟随默认内封文本轨',
     );
+    expect(
+      handler.contains('result.settledWithoutPrimary'),
+      isTrue,
+      reason: '主字幕挑不到（条条都是别的语言）时仍要按副字幕默认语言挑副字幕',
+    );
     expect(handler.contains('_showOsd('), isTrue, reason: '自动加载失败必须给用户可见反馈');
     expect(
       handler.contains('t.video_subtitle_load_failed'),

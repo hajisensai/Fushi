@@ -15,12 +15,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/download/online_manga_download_gate.dart';
 import 'package:fushi/src/media/detail/book_detail_actions.dart';
 import 'package:fushi/src/media/detail/book_detail_data.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/book_detail_sections.dart';
+import 'package:fushi/src/media/detail/book_detail_source.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_import_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart'
@@ -83,6 +85,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         ReaderPosition,
         ReaderProgressStore;
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
+import 'package:fushi/src/media/source_library/source_scan_activity.dart';
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -2297,6 +2301,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       extra: <(String, String)>[
         if (_isLocal && row != null)
           (t.book_detail_length, t.book_detail_page_count(n: row.chapterCount)),
+        ?extras.librarySource?.fact,
         if (!_isLocal) ...<(String, String)>[
           if (author != null) (t.book_edit_author, author),
           if (workStatus != null) (t.browse_rail_status, workStatus),
@@ -2594,6 +2599,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
 
   /// 首读一次，之后收藏句一变就重读（读完回来由 [_reloadAfterReading] 重读）。
   void _watchExtras() {
+    listenTo(sourceScanActivity, () {
+      if (mounted && _extras.librarySource != null) setState(() {});
+    }, slot: #librarySourceScan);
     ownSubscription(
       FavoriteSentenceRepository(
         _appModel.database,
@@ -3170,6 +3178,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     final String? bookKey = _bookKey;
     final AppModel? appModel = _appModelOrNull;
     final Uri? source = view.detailUri;
+    final SourceLibraryRow? library = _extras.librarySource?.source;
     // 有声漫画只给本地卷：演出稿的页下标以整卷 `manga.json` 为坐标，在线作品按章
     // 各一份，没有统一的页坐标。
     final bool audio =
@@ -3244,6 +3253,17 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
               ),
             ),
       trailing: _isLocal ? const <MediaDetailMenuItem>[] : _onlineSourceItems(),
+      rescanLibrarySource: library == null || appModel == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_rescanLibrarySource(appModel, library)),
+              busy: sourceScanActivity.isScanning(library.id),
+            ),
+      showLibrarySource: library == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_showLibrarySource(library)),
+            ),
       manage: showShelfMenu == null || row == null
           ? null
           : BookDetailActionHandler(
@@ -3251,6 +3271,36 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
               enabled: !_busy,
             ),
     );
+  }
+
+  Future<void> _rescanLibrarySource(
+    AppModel appModel,
+    SourceLibraryRow source,
+  ) async {
+    // 扫描期间页面可能已经关了，书架照样要刷新：容器先取好，不在 await 之后碰 `ref`。
+    final ProviderContainer container = ProviderScope.containerOf(
+      context,
+      listen: false,
+    );
+    await rescanBookLibrarySource(
+      context,
+      appModel: appModel,
+      source: source,
+      onLibraryChanged: () => _invalidateShelf(container),
+    );
+    if (mounted) await _reloadExtras();
+  }
+
+  Future<void> _showLibrarySource(SourceLibraryRow source) async {
+    await showBookLibrarySource(context, source);
+    if (!mounted) return;
+    _invalidateShelf(ProviderScope.containerOf(context, listen: false));
+    await _reloadExtras();
+  }
+
+  static void _invalidateShelf(ProviderContainer container) {
+    container.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    container.invalidate(srtBooksProvider);
   }
 
   Future<void> _importAudio(AppModel appModel, String bookKey) async {

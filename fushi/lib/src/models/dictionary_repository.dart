@@ -6,11 +6,12 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_edition.dart';
 import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
+import 'package:fushi_engine/dictionary/dictionary_install.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 
-import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
@@ -526,62 +527,6 @@ class DictionaryRepository {
         0;
   }
 
-  /// 从别处把一本**本机已登记、文件丢了**的词典拉回来之后（反馈 ujt4V8GdT8）：同步包导入
-  /// 按名 upsert，把包里 host 自己的 `order` / 开关 / 折叠写进了本机这一行。这里把导入前
-  /// 本机那一行 [before] 的「怎么排、开不开」整份写回（顺序、语言开关、折叠、内容语言、混合
-  /// 词典汉字部分的开关 / 位置）——恢复不是新装，用户的设置一样都不能丢。改名
-  /// （`display_name`）导入本来就不碰。返回是否改了。
-  static Future<bool> restoreLocalPlacement(
-    FushiDatabase db,
-    DictionaryMetaRow before,
-  ) async {
-    DictionaryMetaRow? now;
-    for (final DictionaryMetaRow r in await db.getAllDictionaryMetadata()) {
-      if (r.name == before.name) now = r;
-    }
-    if (now == null) return false;
-    return await db.applyDictionaryMetaProfileColumns(
-          name: before.name,
-          order: before.order,
-          hiddenLanguagesJson: before.hiddenLanguagesJson,
-          collapsedLanguagesJson: before.collapsedLanguagesJson,
-          expandedLanguagesJson: before.expandedLanguagesJson,
-          languageOverride: before.languageOverride,
-          metadataJson: _withKanjiPartSettingsOf(
-            now.metadataJson,
-            before.metadataJson,
-          ),
-        ) >
-        0;
-  }
-
-  /// [installed]（刚导入的安装事实）换上 [settingsFrom] 里混合词典汉字部分的用户设置
-  /// （[kDictKanjiPartSettingKeys]）；两边任一不是 JSON 对象就原样留 [installed]。
-  static String _withKanjiPartSettingsOf(
-    String installed,
-    String settingsFrom,
-  ) {
-    final Object? live;
-    final Object? old;
-    try {
-      live = jsonDecode(installed);
-      old = jsonDecode(settingsFrom);
-    } on FormatException {
-      return installed;
-    }
-    if (live is! Map || old is! Map) return installed;
-    final Map<String, String> wanted = kanjiPartSettingsIn(<String, String>{
-      for (final MapEntry<dynamic, dynamic> e in old.entries)
-        if (e.key is String && e.value is String)
-          e.key as String: e.value as String,
-    });
-    return jsonEncode(<String, dynamic>{
-      for (final MapEntry<dynamic, dynamic> e in live.entries)
-        if (!kDictKanjiPartSettingKeys.contains(e.key)) '${e.key}': e.value,
-      ...wanted,
-    });
-  }
-
   static List<String> _decodeLanguageList(String json) {
     try {
       final Object? decoded = jsonDecode(json);
@@ -1084,32 +1029,50 @@ class DictionaryRepository {
           final Object? failure = installRecoveryFailure.value;
           if (failure != null) throw DictionaryInstallRecoveryPending(failure);
         }
-        final DictionaryInstall plan = await DictionaryInstall.prepare(
-          root,
-          snapshot.name,
-          previous,
+        await _recordSuperseded(snapshot, root, previous);
+        await DictionaryInstall.run(
+          root: root,
+          name: snapshot.name,
+          previous: previous,
+          publish: publish,
+          commit: (String stamp, void Function() onCommitted) {
+            snapshot.metadata[DictionaryInstall.stampKey] = stamp;
+            return _commitDictionaries(
+              <Dictionary>[snapshot],
+              replacing: previous,
+              onCommitted: () {
+                committed = true;
+                onCommitted();
+              },
+            );
+          },
+          flushCommits: _db.flushCommitsToDisk,
         );
-        snapshot.metadata[DictionaryInstall.stampKey] = plan.stamp;
-        try {
-          await plan.saveOriginals();
-          await publish(plan.destination);
-          await _commitDictionaries(
-            <Dictionary>[snapshot],
-            replacing: previous,
-            onCommitted: () => committed = true,
-          );
-        } finally {
-          await plan.finish(
-            committed: committed,
-            flushCommits: _db.flushCommitsToDisk,
-          );
-        }
       } finally {
         // 创建日志本身也可能因磁盘满失败，此时同样需要重新装载。
         if (!committed) rebuildEngine();
       }
     });
   });
+
+  /// 趁旧本还在磁盘上，把它们的版次记进 [snapshot] 的替代记录（[DictionaryEdition]）：
+  /// 别的设备与云盘据此知道哪一份旧版可以退场。被换掉的是 [previous]，以及撞上新名字的那本。
+  Future<void> _recordSuperseded(
+    Dictionary snapshot,
+    Directory root,
+    String? previous,
+  ) async {
+    final List<DictionaryEdition> replaced = <DictionaryEdition>[
+      for (final DictionaryMetaRow row in await _db.getAllDictionaryMetadata())
+        if (row.name == previous || row.name == snapshot.name)
+          await DictionaryEdition.readInstalled(row, root),
+    ];
+    final String? lineage = DictionaryEdition.fromMetadata(
+      snapshot.name,
+      jsonEncode(snapshot.metadata),
+    ).replacing(replaced).supersedesMetadata;
+    if (lineage != null) snapshot.metadata[kDictSupersedesKey] = lineage;
+  }
 
   /// 元数据的唯一提交点：本机词典整行 upsert、服务器词典只写配置拥有的两列
   /// （[remote]），**同一个事务**——管理页一次混排重编号要么两张表一起落，要么都不落。

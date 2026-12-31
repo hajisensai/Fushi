@@ -1,14 +1,13 @@
-import 'dart:async';
-import 'dart:typed_data';
-
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/remote_zip.dart';
 import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart'
     show isMangaPackageMarkerEntry;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/utils/archive/zip_central_directory.dart';
+import 'package:fushi_engine/utils/archive/zip_range_archive.dart';
 
 /// 内容判型缓存的持久化端（一条云盘通道一份）。
 abstract interface class CloudContentSniffCacheStore {
@@ -167,10 +166,12 @@ class CloudLegacyMangaSniffer {
 
   Future<CloudBookContentKind?> _sniff(AssetEntry content) async {
     try {
-      final List<ZipCentralDirectoryEntry> entries = await _centralDirectory(
+      final ZipRangeArchive archive = await openRemoteZip(
+        _reader,
         content,
+        tailBytes: tailBytes,
       );
-      return entries.any(
+      return archive.entries.any(
             (ZipCentralDirectoryEntry e) => isMangaPackageMarkerEntry(e.name),
           )
           ? CloudBookContentKind.manga
@@ -193,76 +194,5 @@ class CloudLegacyMangaSniffer {
       );
       return null;
     }
-  }
-
-  /// 读 [content] 的中央目录。第一次区间读直接从文件尾附近开始（后端列举给了大小
-  /// 时），一次拿到总长和尾巴；没给大小才先读 1 字节拿总长。
-  Future<List<ZipCentralDirectoryEntry>> _centralDirectory(
-    AssetEntry content,
-  ) async {
-    final int? rawSize = content.sizeBytes;
-    final int tailStart = rawSize == null || rawSize <= tailBytes
-        ? 0
-        : rawSize - tailBytes;
-    SyncAssetRange first;
-    try {
-      first = await _reader.openAssetRange(
-        content.id,
-        start: tailStart,
-        end: rawSize == null ? 0 : null,
-      );
-    } on SyncAssetRangeNotSatisfiable {
-      // 列举报的大小比实际大（列举后内容被换过）：不按它下结论，退回先读 1 字节拿
-      // 真实总长。从 0 起仍越界才是真的空文件。
-      if (tailStart == 0) rethrow;
-      first = await _reader.openAssetRange(content.id, start: 0, end: 0);
-    }
-    final int length = first.totalBytes;
-    final int prefetchedStart = first.start;
-    final Uint8List prefetched = await _collect(first, first.length);
-
-    Future<Uint8List> read(int offset, int count) async {
-      if (offset >= prefetchedStart &&
-          offset + count <= prefetchedStart + prefetched.length) {
-        return Uint8List.sublistView(
-          prefetched,
-          offset - prefetchedStart,
-          offset - prefetchedStart + count,
-        );
-      }
-      final SyncAssetRange range = await _reader.openAssetRange(
-        content.id,
-        start: offset,
-        end: offset + count - 1,
-      );
-      if (range.start != offset) {
-        unawaited(range.bytes.listen(null).cancel());
-        throw StateError('range read started at ${range.start}, not $offset');
-      }
-      return _collect(range, count);
-    }
-
-    return readZipCentralDirectory(
-      length: length,
-      read: read,
-      // 第一次读已经到文件尾时，尾巴就是它；只读了 1 字节拿总长时按默认尾长再读。
-      initialTailBytes: prefetchedStart + prefetched.length == length
-          ? length - prefetchedStart
-          : tailBytes,
-    );
-  }
-
-  /// 收齐 [range] 的 [expected] 字节；少了抛错（不把截断的字节当目录解析）。
-  static Future<Uint8List> _collect(SyncAssetRange range, int expected) async {
-    final BytesBuilder builder = BytesBuilder(copy: false);
-    await for (final List<int> chunk in range.bytes) {
-      builder.add(chunk);
-    }
-    if (builder.length != expected) {
-      throw StateError(
-        'range read returned ${builder.length} / $expected bytes',
-      );
-    }
-    return builder.takeBytes();
   }
 }

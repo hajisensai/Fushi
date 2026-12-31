@@ -21,10 +21,17 @@ enum BookDetailKind {
 /// 管（[buildBookDetailActions]）。
 @immutable
 class BookDetailActionHandler {
-  const BookDetailActionHandler(this.onSelected, {this.enabled = true});
+  const BookDetailActionHandler(
+    this.onSelected, {
+    this.enabled = true,
+    this.busy = false,
+  });
 
   final VoidCallback onSelected;
   final bool enabled;
+
+  /// 正在做：图标换成转圈、点不了。
+  final bool busy;
 }
 
 /// 小说与漫画详情页**共用**的动作表：名字、图标、顺序只在这里定一次。
@@ -46,6 +53,8 @@ List<MediaDetailMenuItem> buildBookDetailActions({
   required BookDetailActionHandler? banner,
   required BookDetailActionHandler? track,
   required BookDetailActionHandler? openSource,
+  required BookDetailActionHandler? rescanLibrarySource,
+  required BookDetailActionHandler? showLibrarySource,
   required BookDetailActionHandler? manage,
   List<MediaDetailMenuItem> leading = const <MediaDetailMenuItem>[],
   List<MediaDetailMenuItem> trailing = const <MediaDetailMenuItem>[],
@@ -64,6 +73,7 @@ List<MediaDetailMenuItem> buildBookDetailActions({
           icon: icon,
           label: label,
           enabled: handler.enabled,
+          busy: handler.busy,
           onSelected: handler.onSelected,
         );
 
@@ -137,6 +147,20 @@ List<MediaDetailMenuItem> buildBookDetailActions({
           : '${t.book_detail_source_open} · $sourceLabel',
     ),
     ...trailing,
+    ?item(
+      rescanLibrarySource,
+      bookKey: 'book-detail-library-source-rescan',
+      mangaKey: 'manga_series_library_source_rescan',
+      icon: FushiIcons.refresh,
+      label: t.book_detail_library_source_rescan,
+    ),
+    ?item(
+      showLibrarySource,
+      bookKey: 'book-detail-library-source-view',
+      mangaKey: 'manga_series_library_source_view',
+      icon: FushiIcons.folderOpen,
+      label: t.book_detail_library_source_view,
+    ),
     ?item(
       manage,
       bookKey: 'book-detail-manage',

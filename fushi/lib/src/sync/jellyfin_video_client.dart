@@ -4191,6 +4191,12 @@ class JellyfinVideoClient
       subtitleFileName: external == null
           ? null
           : _subtitleFileName(item, external),
+      fallbackSubtitleTrack: tracks
+          .where(
+            (RemoteVideoEmbeddedSubtitleTrack t) =>
+                t.streamIndex == external?.index,
+          )
+          .firstOrNull,
       // direct play 是单条 muxed 流（自带音轨）。
       miningVideoHasAudio: true,
       embeddedSubtitleTracks: tracks,
@@ -4201,7 +4207,35 @@ class JellyfinVideoClient
       sourceRequiresDolbyVisionReshape:
           item.videoRequiresDolbyVisionReshape &&
           playback.session?.playMethod != 'Transcode',
+      defaultAudioLanguage: defaultAudioLanguageForItem(item),
     );
+  }
+
+  /// **纯函数**：提取当前媒体源默认 / 首条有语言标签的音轨语言（供起播挑字幕在不跨语
+  /// 言兜底时作音频语言证据）。优先取 `IsDefault` 音轨，其次首条非 `und` 音轨。
+  @visibleForTesting
+  static String? defaultAudioLanguageForItem(JellyfinItem item) {
+    JellyfinMediaSource? active;
+    if (item.mediaSourceId != null) {
+      for (final JellyfinMediaSource s in item.mediaSources) {
+        if (s.id == item.mediaSourceId) {
+          active = s;
+          break;
+        }
+      }
+    }
+    active ??= item.mediaSources.isEmpty ? null : item.mediaSources.first;
+    if (active == null) return null;
+    for (final MediaServerStreamTrack track in active.audioStreams) {
+      if (!track.isDefault) continue;
+      final String lang = (track.language ?? '').trim();
+      if (lang.isNotEmpty && lang.toLowerCase() != 'und') return lang;
+    }
+    for (final MediaServerStreamTrack track in active.audioStreams) {
+      final String lang = (track.language ?? '').trim();
+      if (lang.isNotEmpty && lang.toLowerCase() != 'und') return lang;
+    }
+    return null;
   }
 
   /// **纯函数**：`MediaStreams[].Index`（全局流号）→ 容器内字幕轨 0 基序号。
