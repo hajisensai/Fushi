@@ -8,7 +8,8 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../../helpers/source_guard.dart' show methodBody;
+import '../../helpers/dart_decl_ast.dart';
+
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// TODO-1246 guard：单视频重开时「尊重字幕自带样式」开关（respectAssStyle）失效的根因是
@@ -124,7 +125,7 @@ void main() {
 
   test('_loadSingle re-parses external text subtitle files to recover markup '
       '(TODO-1246 call-site guard)', () {
-    final String src = readVideoFushiSource();
+    final DartSource video = DartSource.files(videoFushiPageFiles());
     // 压掉空白再比对：dart format 按行宽重排会把调用的参数拆到下一行
     // （`_loadExternalSubtitleCues(\n  rehydratePath,` ...），任何逐字包含判据
     // 都会被下一次重排打翻——本守卫就这么红过一次，而接线其实没动。
@@ -132,16 +133,7 @@ void main() {
         v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
 
     // 助手存在且严格门控：仅磁盘上存在的外挂文本格式档案才可重解析（内嵌轨/哨兵/缺档不重解析）。
-    final int helperAt = src.indexOf(
-      'Future<String?> _rehydratableExternalSubtitlePath(',
-    );
-    expect(
-      helperAt,
-      greaterThanOrEqualTo(0),
-      reason: 'missing _rehydratableExternalSubtitlePath helper',
-    );
-    final int helperEnd = src.indexOf('\n  }', helperAt);
-    final String helper = src.substring(helperAt, helperEnd);
+    final String helper = video.bodyCode('_rehydratableExternalSubtitlePath');
     expect(
       flat(helper).contains(flat('hasParseableExtension: true')),
       isTrue,
@@ -159,7 +151,7 @@ void main() {
     // 不触发内嵌轨 ffmpeg 重抽取）。
     // 按花括号配对取 _loadSingle 的方法体（注释已掩掉），不靠「下一个方法」当终点锚：
     // 后继方法被搬走 / 改名时锚点失配会让切片越界或静默变宽。
-    final String body = methodBody(src, 'Future<void> _loadSingle(');
+    final String body = video.bodyCode('_loadSingle');
     expect(
       flat(
         body,
@@ -219,10 +211,10 @@ void main() {
     // respectAssStyle 拿不到 cueStyle → 「尊重字幕自带样式」对内嵌轨完全不生效。修复须让
     // _loadSingle 在持久化源是 embedded:<n> 且 DB 有文本 cue 时经 _restorePersistedSubtitle
     // 重解析已抽取的缓存档案恢复 markup（与播放列表换集同路径，命中缓存不触发 ffmpeg 重抽取）。
-    final String src = readVideoFushiSource();
+    final DartSource video = DartSource.files(videoFushiPageFiles());
     // 按花括号配对取 _loadSingle 的方法体（注释已掩掉），不靠「下一个方法」当终点锚：
     // 后继方法被搬走 / 改名时锚点失配会让切片越界或静默变宽。
-    final String body = methodBody(src, 'Future<void> _loadSingle(');
+    final String body = video.bodyCode('_loadSingle');
 
     // 门控判据：仅内嵌轨 + DB 有文本 cue（cues 非空）+ 非外挂档案分支时才重解析，避免
     // 抢图形轨（cues 为空 → 落 cues.isEmpty 分支经 libmpv 渲染，BUG-122 不倒退）。

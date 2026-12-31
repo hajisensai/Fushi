@@ -23,6 +23,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/ai/ai_feature_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
@@ -337,7 +338,7 @@ class _AiProviderSettingsSectionState
               '_onPrefsChanged 随每一次偏好变化重建本页',
               () => prefs.aiAgentRoutes,
             ),
-            featureTitle: _featureTitle,
+            featureTitle: aiFeatureTitle,
             onChanged: (AiAgentRoutes routes) =>
                 unawaited(prefs.setAiAgentRoutes(routes)),
           ),
@@ -1520,7 +1521,7 @@ class _AiProviderSettingsSectionState
       key: ValueKey<String>('ai-feature-${feature.storageKey}'),
       menuKey: ValueKey<String>('ai-feature-${feature.storageKey}-provider'),
       icon: _featureIcon(feature),
-      title: _featureTitle(feature),
+      title: aiFeatureTitle(feature),
       summary: _featureSummary(feature),
       current: current,
       // 不跟随默认的功能（云端语音转录）：「未指定」就是不用，不再列「跟随默认」
@@ -1869,28 +1870,6 @@ class _AiProviderSettingsSectionState
   // ---------------------------------------------------------------------------
   // 文案
   // ---------------------------------------------------------------------------
-
-  String _featureTitle(AiFeature feature) => switch (feature) {
-    AiFeature.galgameTextProcess => t.ai_feature_galgame_text_process,
-    AiFeature.dictStyle => t.ai_feature_dict_style,
-    AiFeature.lapisStyle => t.ai_feature_lapis_style,
-    AiFeature.srsTemplate => t.ai_feature_srs_template,
-    AiFeature.srsNoteField => t.ai_feature_srs_note_field,
-    AiFeature.videoIdentify => t.ai_feature_video_identify,
-    AiFeature.videoSearch => t.ai_feature_video_search,
-    AiFeature.customTheme => t.ai_feature_custom_theme,
-    AiFeature.acquire => t.ai_feature_acquire,
-    AiFeature.mangaOcr => t.ai_feature_manga_ocr,
-    AiFeature.audiobookCast => t.ai_feature_audiobook_cast,
-    AiFeature.mangaAudio => t.ai_feature_manga_audio,
-    AiFeature.collectionOrder => t.ai_feature_collection_order,
-    AiFeature.libraryOrganize => t.ai_feature_library_organize,
-    AiFeature.subtitleProofread => t.ai_feature_subtitle_proofread,
-    AiFeature.cloudTranscription => t.ai_feature_cloud_transcription,
-    AiFeature.mediaLinks => t.ai_feature_media_links,
-    AiFeature.musicVisualizerTheme => t.ai_feature_music_visualizer_theme,
-    AiFeature.agent => t.ai_feature_agent,
-  };
 
   String _featureSummary(AiFeature feature) => switch (feature) {
     AiFeature.galgameTextProcess => t.ai_feature_galgame_text_process_summary,

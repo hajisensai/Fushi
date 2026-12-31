@@ -244,7 +244,7 @@ test('各模块的 tr() 没有 i18n 时退回键名而不崩；HTML 与 JS 不�
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'connection-diagnostics.js'), 'utf8'), sandbox);
-  assert.strictEqual(sandbox.self.FUSHI_CONNECTION.copy('connected', 19633).title, 'conn_state_connected_title');
+  assert.strictEqual(sandbox.self.FUSHI_CONNECTION.copy({ state: 'connected', port: 19633 }).title, 'conn_state_connected_title');
 });
 
 // popup.js 目录 + 内容内搜索文案（window.i18nToc<名字>）：app 内由 popupTocI18nJs() 注入，扩展里由

@@ -74,10 +74,9 @@ List<String> _factoryConstructions(String source) {
   ).unit;
   return <String>[
     for (final Expression e in nodesOf<Expression>(unit))
-      if (e case InstanceCreationExpression(
-        :final ConstructorName constructorName,
-      ) when _factoryNames.contains(constructorName.type.name.lexeme))
-        constructorName.type.name.lexeme
+      if (e is InstanceCreationExpression &&
+          _factoryNames.contains(constructedNameOf(e).type))
+        constructedNameOf(e).type
       else if (e case MethodInvocation(
         :final SimpleIdentifier methodName,
       ) when isBareCall(e) && _factoryNames.contains(methodName.name))

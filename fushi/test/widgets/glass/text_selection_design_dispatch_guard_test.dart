@@ -43,8 +43,11 @@ const Set<String> _sdkTextWidgets = <String>{
 (String, ArgumentList)? _sdkTextWidgetCall(Expression e) {
   switch (e) {
     case InstanceCreationExpression():
-      final String type = e.constructorName.type.name.lexeme;
-      if (e.constructorName.type.importPrefix == null &&
+      final String type = constructedNameOf(e).type;
+      // 真正的 import 前缀不算；`const SelectableText.rich(…)` 的类名在未解析树里也落在
+      // importPrefix 上，那是命名构造，要算。
+      final String? prefix = e.constructorName.type.importPrefix?.name.lexeme;
+      if ((prefix == null || prefix == type) &&
           _sdkTextWidgets.contains(type)) {
         return (type, e.argumentList);
       }

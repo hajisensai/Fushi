@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/ops/ctl_settings_task_routes.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
@@ -103,6 +104,8 @@ void main() {
   });
 
   group('/api/admin/tasks 路由', () {
+    Future<CtlLockedWorks> noLocks() async => CtlLockedWorks.none;
+
     test('get --wait 等到结束；越界 400；未知 id 404', () async {
       final Completer<void> gate = Completer<void>();
       final SettingsCliTask task = registry.start(
@@ -115,6 +118,7 @@ void main() {
       final Map<String, Object?> running = await getSettingsTask(
         registry,
         task.id.value,
+        lockedWorks: noLocks,
       );
       expect(running['finished'], isFalse);
       unawaited(Future<void>(gate.complete));
@@ -122,18 +126,24 @@ void main() {
         registry,
         task.id.value,
         waitSeconds: 5,
+        lockedWorks: noLocks,
       );
       expect(done['finished'], isTrue);
       expect(done['status'], 'done');
       expect(done['result'], <String, Object?>{'file': 'x'});
       await expectLater(
-        getSettingsTask(registry, task.id.value, waitSeconds: 601),
+        getSettingsTask(
+          registry,
+          task.id.value,
+          waitSeconds: 601,
+          lockedWorks: noLocks,
+        ),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
         ),
       );
       await expectLater(
-        getSettingsTask(registry, 'nope'),
+        getSettingsTask(registry, 'nope', lockedWorks: noLocks),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
         ),
@@ -165,10 +175,19 @@ void main() {
         },
       );
       final List<Object?> updates =
-          listSettingsTasks(registry, 'update')['tasks']! as List<Object?>;
+          listSettingsTasks(
+                registry,
+                'update',
+                locked: CtlLockedWorks.none,
+              )['tasks']!
+              as List<Object?>;
       expect(updates, hasLength(2));
       expect(
-        () => cancelSettingsTask(registry, install.id.value),
+        () => cancelSettingsTask(
+          registry,
+          install.id.value,
+          locked: CtlLockedWorks.none,
+        ),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 409),
         ),
@@ -178,7 +197,10 @@ void main() {
 
     test('路由表三条都在', () {
       final List<String> patterns = <String>[
-        for (final CtlRoute r in buildSettingsTaskCtlRoutes(registry: registry))
+        for (final CtlRoute r in buildSettingsTaskCtlRoutes(
+          registry: registry,
+          lockedWorks: noLocks,
+        ))
           '${r.method} ${r.pattern}',
       ];
       expect(patterns, <String>[

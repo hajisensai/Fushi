@@ -608,7 +608,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
   }
 
-  /// 右上角搜索按钮：推入二级搜索页（首页只负责浏览，不做就地搜索）。查询词只活在那一页里，返回后曲库页原样。
+  /// 搜索按钮 / 「在线」区的搜索框：推入二级搜索页（首页只负责浏览，不做就地搜索）。查询词只活在那一页里，返回后曲库页原样。
   Future<void> _openSearchPage() async {
     _publishSearchInputs();
     // 插件可能刚在设置里装上 / 启用：搜索页打开时顺手重读，读完经 notifier 推过去。
@@ -1288,7 +1288,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   }
 
   /// 顶栏动作：搜索 · 视图平铺，来源与重扫在本页自己的「⋯」里；整组放不下时
-  /// 再由 [FushiShellHeaderActions] 从尾部往前收。
+  /// 再由 [FushiShellHeaderActions] 从尾部往前收，搜索恒外露。
   void _claimHeaderActions() {
     final bool idle = !_scanning;
     // 当前分区的「色块 / 列表」切换键（推荐 / 作品 / 墨水屏没有）。
@@ -1323,6 +1323,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             key: const ValueKey<String>('music_open_search'),
             icon: FushiIcons.search,
             tooltip: t.music_library_search_hint,
+            // 手机上也不收进「⋯」：曲库各分区没有搜索框，这颗是唯一入口
+            // （拍板台 oeYQf0K5EU）。
+            alwaysVisible: true,
+            keepOnNarrowMasthead: true,
             onTap: () => unawaited(_openSearchPage()),
           ),
           if (!_importOpen && _section == MusicLibrarySection.playlists)
@@ -1833,7 +1837,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
   }
 
-  /// 封面网格下在线组的一排：分区页签 + 推荐页的来源下拉（[sourceMenu]）。
+  /// 封面网格下在线组的一排：分区页签 + 推荐页的来源下拉（[sourceMenu]）。来源名长短
+  /// 不定（服务器名由用户起），下拉最多占半排、超出省略；页签用其余的宽，放不下时横滑。
   Widget? _inlineOnlineTabs(Widget? groupTabs, {required bool sourceMenu}) {
     final Widget? menu = sourceMenu
         ? musicRecommendSourceMenu(
@@ -1843,13 +1848,18 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           )
         : null;
     if (groupTabs == null || menu == null) return groupTabs ?? menu;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 12,
-      children: <Widget>[
-        Flexible(child: groupTabs),
-        menu,
-      ],
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) => Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: <Widget>[
+          Flexible(child: groupTabs),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: c.maxWidth / 2),
+            child: menu,
+          ),
+        ],
+      ),
     );
   }
 
@@ -2046,7 +2056,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         onSourcesChanged: () => unawaited(_reloadOnlineSources()),
         selectedSource: hosted ? _recommendSource : null,
         onSelectSource: hosted ? _selectRecommendSource : null,
-        leading: leading,
+        leading: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[_onlineSearchEntry(context), ?leading],
+        ),
         refreshHandle: _recommendRefresh,
       );
     }
@@ -2055,6 +2068,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         key: const ValueKey<String>('music-section-sources'),
         onChanged: _onOnlineSourcesChanged,
         onOpenPlugins: isMusicPluginSourcesAvailable ? _selectPlugins : null,
+        leading: _onlineSearchEntry(context),
       );
     }
     if (_section == MusicLibrarySection.plugins) {
@@ -2118,6 +2132,21 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       material: buildMaterial,
     );
   }
+
+  /// 「在线」区（推荐 / 来源）列表首块的搜索框，跟着内容滚：与其它模块的在线区同一
+  /// 档页内搜索框，点开进二级搜索页（曲库与各在线来源一起搜）。单个服务器来源自带
+  /// 它自己的搜索，不再叠一个。
+  Widget _onlineSearchEntry(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      bottom: FushiDesignTokens.of(context).spacing.gap * 1.5,
+    ),
+    child: FushiSearchEntryButton(
+      key: const ValueKey<String>('music-online-search-entry'),
+      hintText: t.music_library_search_hint,
+      size: FushiSearchFieldSize.page,
+      onPressed: () => unawaited(_openSearchPage()),
+    ),
+  );
 
   /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。
   int? _gridFixedColumns(BuildContext context) => _prefs.libraryGridColumns(

@@ -875,22 +875,18 @@ function isLatestEditable(expression, reading, slot) {
 // TODO-393/405「查词窗口句子上下文制卡」(取代 TODO-382 单按钮逐句追加)：弹窗里用「➕➖
 // 递增递减步进器」把当前正查句之前/之后的 N 句作上下文纳入这张制卡的 sentence 字段。
 //
-// 数据流：JS 不持有句子文本/音频区间（都由宿主 Dart 的 MiningSentenceDraft 拥有），只
-// 镜像两个标量「上几句 / 下几句」用于驱动步进器计数显示：
-//   - 点➕（该方向 n+=1）/ 点➖（该方向 max(0, n-1)）→ callHandler('setSentenceContext',
-//     {prev, next}) → 宿主按这两个数解析上下文句**整体替换**草稿 → 回传上下文句总数
-//     （上 N + 下 N）。JS 镜像的是「请求几句」，真实合成由宿主按真句边界封顶。
-//   - 制卡成功（mineEntry）/ 换词查词 → 宿主清空草稿 → JS 把两个镜像标量归零。
-// 上下文是「选多少句」的标量：➕➖只是把这个标量升 1 / 降 1（整体替换草稿），不是把句子
-// 越攒越多地累加进 JS。JS 不设硬上限——由宿主的段落/cue 边界天然封顶。
+// 数据流：草稿（句子文本、音频区间、上 / 下各几句）只在宿主 Dart 的 MiningSentenceDraft 里，
+// 同一次查词的各层弹窗、「高级制卡」对话框和制卡读写的都是它。这里的两个标量只是它的显示值：
+//   - 只由 window.setSentenceContextMirror 写：宿主在草稿变化时、以及每次全量重推时把
+//     实际句数推过来（制卡成功、换词、清空、别的弹窗层改了草稿都走这一条）；
+//   - 点➕ / 点➖ 只向宿主**请求**该方向 ±1 句（callHandler('setSentenceContext', {prev, next})，
+//     整体替换草稿），自己不改显示值；到了段落 / 字幕边界宿主加不上，数字就不动。
+// 页面自己把它归零或加减，都会让显示与真正写进卡片的句子对不上。
 let sentenceCtxPrev = 0;
 let sentenceCtxNext = 0;
-// 兼容守卫/旧调用：保留镜像总数（上 N + 下 N）。
-let sentenceDraftCount = 0;
 
 // 刷新「⋯」菜单里句子上下文选择器的视觉态（菜单没开就没有选择器）。
 function refreshAllSentenceContextPickers() {
-    sentenceDraftCount = sentenceCtxPrev + sentenceCtxNext;
     // 步进器只画在「⋯」菜单里；扩展的菜单挂在弹窗之外的 shadow 宿主，按菜单节点找。
     const menu = __fushiMoreMenu && __fushiMoreMenu.menu;
     if (!menu) return;
@@ -924,48 +920,39 @@ function refreshClearDraftButton(button) {
     button.hidden = (sentenceCtxPrev + sentenceCtxNext) <= 0;
 }
 
-// 把当前两个镜像标量发给宿主整体设置上下文，回传上下文句总数。宿主未接入 / 出错时
-// 返回当前镜像总数（不漂移）。
-async function setSentenceContextOnHost() {
+// 请求宿主把上下文整体换成「上 prev 句 / 下 next 句」。结果由宿主经
+// setSentenceContextMirror 推回来；出错时草稿没变，显示也就不变。
+async function setSentenceContextOnHost(prev, next) {
     try {
-        const reply = await __fushiPopupBridge.callHandler(
-            'setSentenceContext', { prev: sentenceCtxPrev, next: sentenceCtxNext });
-        const n = (typeof reply === 'number' && Number.isFinite(reply)) ? reply : 0;
-        return n >= 0 ? n : 0;
+        await __fushiPopupBridge.callHandler(
+            'setSentenceContext', { prev: prev, next: next });
     } catch (e) {
         console.error('setSentenceContext failed', e);
-        return sentenceCtxPrev + sentenceCtxNext;
     }
 }
 
-// 清空宿主草稿（回到只制当前句），回传清空后的句数（恒 0）。
+// 请求宿主清空草稿（回到只制当前句）。
 async function clearSentenceDraftOnHost() {
     try {
-        const reply = await __fushiPopupBridge.callHandler('clearSentenceDraft');
-        const n = (typeof reply === 'number' && Number.isFinite(reply)) ? reply : 0;
-        return n >= 0 ? n : 0;
+        await __fushiPopupBridge.callHandler('clearSentenceDraft');
     } catch (e) {
         console.error('clearSentenceDraft failed', e);
-        return sentenceCtxPrev + sentenceCtxNext;
     }
 }
 
-// BUG-297 / TODO-393：把句子上下文镜像标量归零（不发宿主信号）。换词复用常驻热槽
-// WebView 时宿主只重注入 lookupEntries 再调 renderPopup()（不重载页面），这三个模块级
-// 标量不像页面刷新那样自动归零，renderPopup 据残留值会把上一个词的「上 N / 下 N」按钮
-// 着色成 selected、清空按钮显示出来，与宿主已清空的草稿不一致。宿主在换词注入脚本里调
-// 本函数把镜像与已清的草稿对齐，再 renderPopup() 重建选择器即回到初始 0/0 态。
-// 制卡成功(mineEntry)/点×清空两处已各自就地归零（同事件内同步），不依赖本函数。
-window.resetSentenceContextMirror = function() {
-    sentenceCtxPrev = 0;
-    sentenceCtxNext = 0;
-    sentenceDraftCount = 0;
+// 宿主把草稿此刻的「上 prev 句 / 下 next 句」推过来，两个标量的唯一写入口。草稿一变就推，
+// 每次全量重推也带上：WebView 是常驻复用的（BUG-297），而重推未必是换词——原地跳转、能力
+// 变化、同一次查词的嵌套层都会重画，那时草稿还在，归零会让卡片静默带上看不见的句子。
+window.setSentenceContextMirror = function(prev, next) {
+    const count = (n) => Math.max(0, Math.floor(Number(n)) || 0);
+    sentenceCtxPrev = count(prev);
+    sentenceCtxNext = count(next);
+    refreshAllSentenceContextPickers();
 };
 
 // TODO-645 / BUG-358: the popup mining dictionary selection (selectedDictionaries[idx],
 // which fills the Anki {selected-glossary} field recording which dictionary an entry chose
-// as its preferred gloss) must be one-shot, matching the sentence-context mirror lifecycle
-// above: cleared for THIS entry after a successful mine, and cleared for ALL entries on a
+// as its preferred gloss) must be one-shot: cleared for THIS entry after a successful mine, and cleared for ALL entries on a
 // word change / re-render. Otherwise, reusing the warm-slot WebView for the next lookup at
 // the same entryIdx leaves the stale pick in place and the next mined card silently carries
 // the previously selected dictionary.
@@ -1032,17 +1019,15 @@ function miningDictionaryFor(idx) {
 
 // 构造一个句子上下文步进器：两行「上 [➖][N][➕]」+「下 [➖][N][➕]」。点➕该方向 n+=1、点
 // ➖该方向 max(0, n-1)，把该方向的上下文句数整组重发宿主。无 JS 硬上限——由宿主的段落/
-// cue 边界天然封顶（镜像可继续升、宿主合成时按真句封顶）。
+// cue 边界封顶，显示的始终是宿主推回来的实际句数。
 function buildSentenceContextPicker() {
     const picker = el('div', { className: 'sentence-context-picker' });
     const setDirCount = async function(dir, n) {
         if (picker.dataset.busy === '1') return;
         picker.dataset.busy = '1';
         try {
-            if (dir === 'prev') sentenceCtxPrev = n;
-            else sentenceCtxNext = n;
-            sentenceDraftCount = await setSentenceContextOnHost();
-            refreshAllSentenceContextPickers();
+            await setSentenceContextOnHost(
+                dir === 'prev' ? n : sentenceCtxPrev, dir === 'next' ? n : sentenceCtxNext);
         } finally {
             picker.dataset.busy = '';
         }
@@ -9212,9 +9197,9 @@ function wrapExpressionInlineKanji(container) {
         let offset = 0;
         for (const node of textNodes) {
             const frag = document.createDocumentFragment();
-            for (const ch of node.textContent) {
+            for (const ch of segmentExpressionText(node.textContent)) {
                 const span = document.createElement('span');
-                span.className = KANJI_PATTERN.test(ch)
+                span.className = isSingleInlineKanji(ch)
                     ? 'expr-char kanji-inline'
                     : 'expr-char';
                 span.setAttribute('data-char-index', String(offset));
@@ -9225,6 +9210,48 @@ function wrapExpressionInlineKanji(container) {
             node.replaceWith(frag);
         }
     });
+}
+
+// Contiguous complex-shaping runs (Arabic excluding punctuation U+060C/061B/061F,
+// Devanagari excluding danda U+0964/0965, other Brahmic/Indic, Tibetan, Thai,
+// Myanmar, Khmer U+1780..17FF excluding punctuation U+17D4..17DA, Vedic &
+// Devanagari Extended) stay inside a single `.expr-char` span so CoreText /
+// HarfBuzz / DirectWrite shape conjuncts and matras natively and keep the
+// shirorekha bar unbroken; splitting code points into separate spans turns
+// matras/halants into dotted circles (◌). Other scripts keep combining marks
+// and backward-attaching ZWNJ (U+200C) or ZWJ-joined sequences intact while
+// preserving per-character CJK cells. Kept below `wrapExpressionInlineKanji` so
+// test slices anchored at `function wrapExpressionInlineKanji(container) {`
+// include these helpers.
+const EXPRESSION_SHAPING_TOKEN_RE =
+    /[\u0600-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0963\u0966-\u109F\u1780-\u17D3\u17DB-\u17FF\u1CD0-\u1CFF\uA8E0-\uA8FF][\u0600-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0963\u0966-\u109F\u1780-\u17D3\u17DB-\u17FF\u1CD0-\u1CFF\uA8E0-\uA8FF\u200C\u200D\p{M}]*|[\s\S](?:\p{M}|\u200C|\u200D[\s\S])+/gu;
+const INLINE_KANJI_VS_RE = /^(?:[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}])+$/u;
+
+function isSingleInlineKanji(token) {
+    if (!token) return false;
+    const first = token.codePointAt(0);
+    const firstLen = first > 0xFFFF ? 2 : 1;
+    if (!KANJI_PATTERN.test(token.slice(0, firstLen))) return false;
+    return token.length === firstLen || INLINE_KANJI_VS_RE.test(token.slice(firstLen));
+}
+
+function segmentExpressionText(text) {
+    const out = [];
+    if (!text) return out;
+    EXPRESSION_SHAPING_TOKEN_RE.lastIndex = 0;
+    let last = 0;
+    let match;
+    while ((match = EXPRESSION_SHAPING_TOKEN_RE.exec(text)) !== null) {
+        if (match.index > last) {
+            for (const ch of text.slice(last, match.index)) out.push(ch);
+        }
+        out.push(match[0]);
+        last = match.index + match[0].length;
+    }
+    if (last < text.length) {
+        for (const ch of text.slice(last)) out.push(ch);
+    }
+    return out;
 }
 
 // 词头上的一次点击落在哪个字格上、该查什么。
@@ -9704,12 +9731,6 @@ function createEntryHeader(entry, idx) {
                                 // The host applied the chosen action (or the user cancelled,
                                 // in which case it echoes the unchanged mined state). Refresh
                                 // from Anki and update the editable-latest flag.
-                                if (window.sentenceDraftEnabled) {
-                                    sentenceCtxPrev = 0;
-                                    sentenceCtxNext = 0;
-                                    sentenceDraftCount = 0;
-                                    refreshAllSentenceContextPickers();
-                                }
                                 window.resetSelectedDictionariesForEntry(idx);
                                 if (action.result.ankiConnect) {
                                     rememberLatestMined(expression, reading, action.result.note, slot);
@@ -9741,15 +9762,6 @@ function createEntryHeader(entry, idx) {
                         expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
                         allowDuplicateThisClick, miningOverrides);
                     const result = parseMineResult(reply);
-                    // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
-                    // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
-                    // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
-                    if (window.sentenceDraftEnabled) {
-                        sentenceCtxPrev = 0;
-                        sentenceCtxNext = 0;
-                        sentenceDraftCount = 0;
-                        refreshAllSentenceContextPickers();
-                    }
                     // TODO-645 / BUG-358: the dictionary pick is one-shot too — drop
                     // THIS entry selection so the next card mined from the same
                     // (reused warm-slot) entryIdx does not inherit it. Per-entry only:

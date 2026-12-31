@@ -527,6 +527,31 @@ class GalHookEvent {
   final Map<String, Object?> details;
 }
 
+/// 从 [since] 起，进缓冲的台词、线程与事件是哪个游戏产生的。
+///
+/// 缓冲跨会话保留（停止后仍在、换游戏也不清），而 [GalHookSessionState] 只说「现在」绑着谁：
+/// 停止后要认一行台词属于哪个游戏，只能看它进来那一刻的归属。
+@immutable
+class GalHookCaptureOrigin {
+  const GalHookCaptureOrigin({required this.since, this.executable});
+
+  final DateTime since;
+
+  /// 游戏 exe 全路径；null = 按进程号查不到。
+  final String? executable;
+
+  /// [at] 那一刻的归属（[origins] 按时间排）；还没有过任何游戏时为 null。
+  static GalHookCaptureOrigin? at(
+    List<GalHookCaptureOrigin> origins,
+    DateTime at,
+  ) {
+    for (final GalHookCaptureOrigin origin in origins.reversed) {
+      if (!origin.since.isAfter(at)) return origin;
+    }
+    return null;
+  }
+}
+
 @immutable
 class GalHookSessionState {
   const GalHookSessionState({
@@ -1267,6 +1292,52 @@ class GalHookSessionController extends ChangeNotifier {
   /// 当前是否存在引擎 hook 源。音轨选择 / 排除 / 试听等能力只在此时有意义；
   /// 诊断页据此把「选轨不生效」显式提示给用户（BUG-1027），不再静默失败。
   bool get hasEngineSource => _engineSource != null;
+
+  /// 缓冲里的数据先后来自哪些游戏，见 [GalHookCaptureOrigin]。
+  List<GalHookCaptureOrigin> get captureOrigins =>
+      List<GalHookCaptureOrigin>.unmodifiable(_captureOrigins);
+  final List<GalHookCaptureOrigin> _captureOrigins = <GalHookCaptureOrigin>[];
+
+  /// 状态换了游戏就记一笔。挂在 [_setState] 上而不是各个启动入口：launch / attach / OCR /
+  /// 只绑窗口都经过它，以后新加的入口不会漏。停止只清身份、不换游戏，不记。
+  void _noteCaptureOrigin(GalHookSessionState next) {
+    final String? launched = next.launchExe;
+    final String? executable;
+    if (launched != null) {
+      if (launched == _state.launchExe) return;
+      executable = launched;
+    } else {
+      final ExternalWindowInfo? window = next.boundWindow;
+      if (window == null || window.pid == _state.boundWindow?.pid) return;
+      executable = executableOfWindow(window);
+    }
+    if (_captureOrigins.isNotEmpty &&
+        _captureOrigins.last.executable == executable) {
+      return;
+    }
+    _captureOrigins.add(
+      GalHookCaptureOrigin(since: _now(), executable: executable),
+    );
+  }
+
+  /// 换游戏那一刻没查到 exe、随后认出来了：补到最近一笔上。
+  void _identifyCaptureOrigin(String? executable) {
+    if (executable == null ||
+        _captureOrigins.isEmpty ||
+        _captureOrigins.last.executable != null) {
+      return;
+    }
+    _captureOrigins.last = GalHookCaptureOrigin(
+      since: _captureOrigins.last.since,
+      executable: executable,
+    );
+  }
+
+  /// 窗口所属进程的 exe 全路径；查不到为 null。
+  String? executableOfWindow(ExternalWindowInfo window) {
+    final String? path = _targetImagePathProbe(window.pid)?.trim();
+    return path == null || path.isEmpty ? null : path;
+  }
 
   final List<GalHookEvent> _events = <GalHookEvent>[];
   List<GalHookEvent> get events => List<GalHookEvent>.unmodifiable(_events);
@@ -2573,8 +2644,8 @@ class GalHookSessionController extends ChangeNotifier {
       return (region: live, binarize: _state.ocrBinarize);
     }
     final GalCaptureMemoryLoad? load = _captureMemoryLoad;
-    final String? exe = _targetImagePathProbe(window.pid)?.trim();
-    if (load == null || exe == null || exe.isEmpty) {
+    final String? exe = executableOfWindow(window);
+    if (load == null || exe == null) {
       return (region: null, binarize: false);
     }
     final GalCaptureMemory memory = load(exe.toLowerCase());
@@ -2683,6 +2754,7 @@ class GalHookSessionController extends ChangeNotifier {
   }) {
     _beginActivitySession(title: identity.title, mediaKey: identity.gameId);
     _attachedCaptureExecutable = attachedExecutable;
+    _identifyCaptureOrigin(attachedExecutable);
     _restoreAudioFallbackPolicy();
   }
 
@@ -8138,6 +8210,7 @@ class GalHookSessionController extends ChangeNotifier {
   void debugSetStateForTesting(GalHookSessionState next) => _setState(next);
 
   void _setState(GalHookSessionState next) {
+    _noteCaptureOrigin(next);
     _state = next;
     _syncMagpieUpscaling();
     _syncWindowRecording();

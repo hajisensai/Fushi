@@ -1,5 +1,7 @@
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// 守卫：阅读器「阅读统计」按钮必须是布局模型里的一颗真按钮（任何槽位都能放），
@@ -13,40 +15,26 @@ import 'reader_fushi_page_source_corpus.dart';
 ///
 /// 静态守卫而非 widget 测试：这些方法长在 `_ReaderFushiPageState` 的私有 build 路径
 /// 里，渲染它要整页起 WebView（真 InAppWebView 平台视图），测试环境跑不动。
-String _member(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 `$signature`，请更新守卫。');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(end, greaterThanOrEqualTo(0), reason: '找不到 `$nextMarker`，请更新守卫。');
-  return src.substring(start, end);
-}
 
 void main() {
   group('阅读器统计按钮守卫（布局模型）', () {
     // expect 只能在 test 体内调：切片放 setUpAll。
     late String src;
+    late DartSource page;
     late String action;
     late String render;
     setUpAll(() {
       src = readReaderPageSource();
-      action = _member(
-        src,
-        '  ReaderHeaderAction _readerControlAction(',
-        '  List<ReaderHeaderAction> _readerControlActionsIn(',
-      );
-      render = _member(
-        src,
-        '  bool _shouldRenderReaderControl(ReaderControlItem item) {',
-        '  List<ReaderControlItem> _renderableControlsIn(',
-      );
+      page = DartSource.files(readerFushiPageFiles());
+      action = page.bodyCode('_readerControlAction');
+      render = page.bodyCode('_shouldRenderReaderControl');
     });
 
     test('统计按钮点击开统计侧栏、有稳定 semantics id、沿用既有 i18n key', () {
-      final int at = action.indexOf('case ReaderControlItem.statistics:');
-      expect(at, greaterThanOrEqualTo(0));
-      final String stats = action.substring(
-        at,
-        action.indexOf('case ReaderControlItem.', at + 1),
+      final String stats = switchCaseBody(
+        action,
+        'case ReaderControlItem.statistics:',
+        nextLabels: const ['case ReaderControlItem.'],
       );
       expect(
         stats,
@@ -71,11 +59,10 @@ void main() {
     });
 
     test('计时开关键（悬浮球 / 顶底栏可放）走同一个停 / 续入口，恒渲染', () {
-      final int at = action.indexOf('case ReaderControlItem.studyTimer:');
-      expect(at, greaterThanOrEqualTo(0));
-      final String timer = action.substring(
-        at,
-        action.indexOf('case ReaderControlItem.', at + 1),
+      final String timer = switchCaseBody(
+        action,
+        'case ReaderControlItem.studyTimer:',
+        nextLabels: const ['case ReaderControlItem.'],
       );
       expect(
         timer,
@@ -93,9 +80,10 @@ void main() {
       );
       expect(timer, contains('t.reader_stats_clock_pause'));
       expect(timer, contains('t.reader_stats_clock_resume'));
-      final String alwaysGroup = render.substring(
-        render.indexOf('case ReaderControlItem.back:'),
-        render.indexOf('return true;'),
+      final String alwaysGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.back:',
+        nextLabels: const ['return true;'],
       );
       expect(
         alwaysGroup,
@@ -106,15 +94,17 @@ void main() {
 
     test('统计按钮任何模式都渲染；目录 / 插图只在正文模式', () {
       // 与 _readerControlAction 同一张 switch：statistics 归在恒 true 那一组。
-      final String alwaysGroup = render.substring(
-        render.indexOf('case ReaderControlItem.back:'),
-        render.indexOf('return true;'),
+      final String alwaysGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.back:',
+        nextLabels: const ['return true;'],
       );
       expect(alwaysGroup, contains('case ReaderControlItem.statistics:'));
       expect(alwaysGroup, contains('case ReaderControlItem.settings:'));
-      final String navGroup = render.substring(
-        render.indexOf('case ReaderControlItem.navigation:'),
-        render.indexOf('case ReaderControlItem.audiobook:'),
+      final String navGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.gallery:',
+        nextLabels: const ['case ReaderControlItem.'],
       );
       expect(
         navGroup,
@@ -124,11 +114,7 @@ void main() {
     });
 
     test('顶栏 / 底栏都从布局槽位取按钮，不再硬编码 barItems', () {
-      final String header = _member(
-        src,
-        '  Widget _buildDesktopHeader() {',
-        '  /// 顶部工具栏「统计」',
-      );
+      final String header = page.bodyCode('_buildDesktopHeader');
       expect(
         header,
         contains('_readerControlActionsIn(ReaderControlSlot.topLeft)'),
@@ -140,26 +126,18 @@ void main() {
         header,
         contains('overflowActions: _desktopHeaderOverflowActions()'),
       );
-      final String overflow = _member(
-        src,
-        '  List<ReaderHeaderAction> _desktopHeaderOverflowActions() =>',
-        '  FushiToolbarItem _toolbarItem(',
-      );
+      final String overflow = page.bodyCode('_desktopHeaderOverflowActions');
       expect(overflow, contains('..._overflowControlActions(),'));
       expect(overflow, contains('_workComboMenuItem()'));
       expect(
-        header,
+        page.bodyCode('_buildFloatingHeader'),
         contains('_renderableControlsIn(ReaderControlSlot.topRight)'),
       );
       expect(
         header,
         contains('..._readerControlActionsIn(ReaderControlSlot.topRight)'),
       );
-      final String bottom = _member(
-        src,
-        '  Widget _buildSettingsBar() {',
-        "  // TODO-796: resolve a TOC entry's href",
-      );
+      final String bottom = page.bodyCode('_buildSettingsBar');
       expect(bottom, contains('_bottomSlotButtons()'));
       expect(
         bottom,
@@ -174,24 +152,12 @@ void main() {
     });
 
     test('有声书播放条在场时底栏槽位按钮并进它的右端', () {
-      final String bar = _member(
-        src,
-        '  Widget _buildAudiobookBar() {',
-        '  Widget _buildAudiobookBarTrailing(AudiobookPlayerController ctrl) {',
-      );
+      final String bar = page.bodyCode('_buildAudiobookBar');
       expect(bar, contains('trailing: _buildAudiobookBarTrailing(ctrl),'));
-      final String trailing = _member(
-        src,
-        '  Widget _buildAudiobookBarTrailing(AudiobookPlayerController ctrl) {',
-        '  /// 小说页的窗口全屏切换',
-      );
+      final String trailing = page.bodyCode('_buildAudiobookBarTrailing');
       expect(trailing, contains('_bottomSlotBarButtons('));
       expect(trailing, contains('_volumeAction(ctrl, anchor)'));
-      final String slots = _member(
-        src,
-        '  List<Widget> _bottomSlotBarButtons(',
-        '  Set<AudiobookBarKey> _audiobookKeysInBottomSlots() =>',
-      );
+      final String slots = page.bodyCode('_bottomSlotBarButtons');
       expect(slots, contains('_renderableControlsIn(slot)'));
       expect(slots, contains('_readerControlAction(item, inBottomBar: true)'));
       // 用户单独摆的上一句 / 播放 / 下一句 / 跟随按用户的位置画，播放条不再画自己那颗
@@ -200,11 +166,7 @@ void main() {
       expect(bar, contains('leading: _bottomSlotBarButtons('));
       expect(bar, contains('center: _bottomSlotBarButtons('));
       expect(src, isNot(contains('_isDuplicatedByAudiobookPlayBar')));
-      final String floating = _member(
-        src,
-        '  Widget _buildFloatingBottomChrome() {',
-        '  void _openReadingStatistics() {',
-      );
+      final String floating = page.bodyCode('_buildFloatingBottomChrome');
       expect(floating, contains('omitKeys: _audiobookKeysInBottomSlots(),'));
       expect(floating, contains('_volumeAction(ctrl, anchor)'));
       expect(

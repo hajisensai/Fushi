@@ -1,4 +1,4 @@
-import 'package:analyzer/dart/ast/ast.dart' show FunctionBody;
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 
@@ -205,22 +205,24 @@ void main() {
         reason: '启动播放后必须等时长就绪再刷新章节',
       );
       // 分别检查加载链上的方法，避免切片包含邻近但不相关的方法。
-      for (final String body in <String>[
-        load.toSource(),
-        controller.body('_attachPlaybackStreams', owner: owner).toSource(),
-        started.toSource(),
-        controller
-            .body('_refreshChaptersWhenDurationReady', owner: owner)
-            .toSource(),
+      for (final FunctionBody body in <FunctionBody>[
+        load,
+        controller.body('_attachPlaybackStreams', owner: owner),
+        started,
+        controller.body('_refreshChaptersWhenDurationReady', owner: owner),
       ]) {
         expect(
-          body,
+          body.toSource(),
           isNot(contains('unawaited(refreshChapters())')),
           reason: 'open() 后立刻读 chapter-list 会复现首次读空竞态',
         );
+        // 带不带类型实参（`Future<void>.delayed`）都算。
         expect(
-          body,
-          isNot(contains('Future.delayed')),
+          <String>[
+            for (final Expression call in callsNamed(body, 'Future'))
+              call.toSource(),
+          ],
+          everyElement(isNot(contains(RegExp(r'^Future(<.*?>)?\.delayed\(')))),
           reason: '章节就绪必须由 duration 信号驱动，不能靠固定延迟掩盖竞态',
         );
       }

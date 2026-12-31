@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -122,6 +123,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
     ),
     CtlRoute.get('$kLibraryOrganizeCtlRoot/runs', (CtlCall call) async {
       final int limit = (call.optInt('limit') ?? 20).clamp(1, 200);
+      final CtlLockedWorks locked = await CtlLockedWorks.load(database());
       return <String, Object?>{
         'runs': <Object?>[
           for (final ({
@@ -140,14 +142,15 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
               if (h.run.error != null) 'error': h.run.error,
               'changes': <Object?>[
                 for (final LibraryOrganizeChangeRow c in h.changes)
-                  <String, Object?>{
+                  // 动了上锁作品的那一条照列，不说是哪部、归进了哪个合集。
+                  locked.row(<String, Object?>{
                     'id': c.id,
                     'kind': c.kind,
                     'collection': c.collectionName,
                     'source': c.source,
                     'confidence': c.confidence,
                     'undone': c.undoneAt != null,
-                  },
+                  }, hidden: locked.names(libraryOrganizeChangePayload(c))),
               ],
             },
         ],
@@ -170,6 +173,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
     // 待确认的合集级建议（AI 库管家设计稿 §8：用户合集的合并 / 改名 / 移出成员；
     // 用户 2026-11-24 拍板：动用户合集一律等用户同意 / 这次不 / 永远不）。
     CtlRoute.get('$kLibraryOrganizeCtlRoot/proposals', (CtlCall call) async {
+      final CtlLockedWorks locked = await CtlLockedWorks.load(database());
       return <String, Object?>{
         'proposals': <Object?>[
           for (final LibraryOrganizeProposalView p
@@ -177,7 +181,7 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
                 database(),
                 pendingOnly: call.optBool('all') != true,
               ))
-            p.toJson(),
+            locked.row(p.toJson(), keep: const <String>{'reasonCode'}),
         ],
       };
     }),

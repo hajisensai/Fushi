@@ -2201,7 +2201,7 @@ class SchedDaemon {
       case 'cancel':
         final _Job? j = _jobs['${s.id}/${m['id']}'];
         if (j == null) return;
-        // Null: a client older than generation 98, whose
+        // Null: a client older than generation 99, whose
         // every local task goes on until its localDone.
         if (m['begun'] case final List<Object?> begun) {
           _takeBack(j, (_Task t) => !begun.contains(t.id), 'never begun');
@@ -3436,12 +3436,23 @@ class SchedDaemon {
     if (path == null) return;
     final File lock = File(path);
     if (_heldByAnother(lock)) return;
-    for (final File f in <File>[lock, schedGrantJson(lock)]) {
-      try {
-        if (f.existsSync()) f.deleteSync();
-      } on FileSystemException catch (e) {
-        _log('grant ${f.path}: $e');
-      }
+    RandomAccessFile? mine;
+    try {
+      // Locked while its record goes: a holder that comes for it now finds
+      // either the lock taken or the record gone, never half a grant.
+      mine = schedTryLock(lock);
+      if (mine == null) return;
+      final File record = schedGrantJson(lock);
+      if (record.existsSync()) record.deleteSync();
+    } on FileSystemException catch (e) {
+      _log('grant ${lock.path}: $e');
+    } finally {
+      mine?.closeSync();
+    }
+    try {
+      if (lock.existsSync()) lock.deleteSync();
+    } on FileSystemException catch (e) {
+      _log('grant ${lock.path}: $e');
     }
   }
 
@@ -4696,6 +4707,9 @@ class SchedDaemon {
           'slot': t.slot,
         }),
       );
+      // There from now on, not once its holder has it: the other schedulers
+      // here see by it that the slot is given away ([_readForeign]).
+      lock.createSync();
     } on FileSystemException catch (e) {
       _log('grant record ${lock.path}: $e');
       return null;

@@ -110,7 +110,7 @@ Set<String> _pathKeyIdentifiers(
       }
       final ArgumentList? arguments = switch (value) {
         InstanceCreationExpression()
-            when value.constructorName.type.name.lexeme == 'PrefKey' =>
+            when constructedNameOf(value).type == 'PrefKey' =>
           value.argumentList,
         MethodInvocation()
             when (isBareCall(value) && value.methodName.name == 'PrefKey') ||

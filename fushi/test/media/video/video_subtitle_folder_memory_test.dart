@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart' show maskComments, methodBody;
 
 /// 反馈 0PZAhFd1RO：按系列记住字幕文件夹，之后各集按集号自动匹配。
@@ -111,12 +112,7 @@ void main() {
       final String part = read(
         'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
       );
-      final int start = part.indexOf(
-        'Future<void> _pickAndImportSubtitle(VideoPlayerController controller)',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = part.indexOf('String _subtitleFolderSeriesKey(', start);
-      final String body = part.substring(start, end);
+      final String body = DartSource(part).bodyCode('_pickAndImportSubtitle');
       expect(body, contains('pickSystemFilePathDetailed('));
       expect(RegExp(r'pickRealFilePath(Detailed)?\(').hasMatch(body), isFalse);
       expect(body, contains('picked.isRealPath'));

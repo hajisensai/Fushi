@@ -66,6 +66,60 @@ downloads, WebUI) in a container. Commands below run from this directory
 6. **Add a library.** WebUI → Libraries → add a path under `/media`, e.g.
    `/media/anime` with type `video`, then Status → Scan.
 
+## Browser extension
+
+The Fushi browser extension can use this server directly for lookups and cards.
+
+1. **Install the extension.** If you have Fushi on your computer, use its Browser
+   extension page. Without the app, open `chrome://extensions` in Chrome or Edge, turn
+   on "Developer mode", click "Load unpacked" and pick `tools/browser-extension` from
+   this checkout. That copy does not update itself: after `git pull`, reload it on the
+   extensions page.
+2. **Get the address and a token.** WebUI → Pairing → **Connect browser extension**
+   shows the address and issues a token for each browser (shown once, revocable on its
+   own).
+3. **Enter them.** In the extension's settings, open Advanced → Connection and
+   diagnostics → Advanced connection settings. Paste the whole address into "Host or
+   address" and the token into "Token (API key)", leave the port empty, then press
+   "Save and check".
+
+### Address and certificate
+
+Browser extensions only accept certificates the browser trusts, and the server's own
+certificate is self-signed, so the extension cannot connect to
+`https://<host>:38765` directly. Accepting the certificate warning in a tab does not
+change that. Either:
+
+- put a reverse proxy or Tailscale Serve with a trusted certificate in front (proxy to
+  `https://<host>:38765` and let the proxy skip verification of the backend
+  certificate), then add its `https://…` address under Settings → Remote access →
+  Public addresses. The extension needs an address without a path
+  (`https://fushi.example.com`, not `https://example.com/fushi`), and an `https://`
+  address with an IP does not work either. To check the certificate, open the address
+  in a private window: there must be no certificate warning, and the address bar must
+  not say "Not secure"; or
+- on a trusted home network only, turn TLS off in Settings and restart the container.
+  The extension then uses `http://<host>:38765` (or your `FUSHI_SYNC_PORT`). All
+  devices talk to the server unencrypted, and features that need TLS stop working.
+  The WebUI moves to plain http too: after the restart, open `http://<host>:38780/`
+  (or your `FUSHI_WEBUI_PORT`) and sign in again.
+
+### Where cards go
+
+Lookups work right away; cards need a place to go first:
+
+- **Desktop Anki:** WebUI → Anki, sign in with the sync account your desktop Anki uses
+  (AnkiWeb or your own sync server), then choose the deck, note type and fields. Cards
+  appear in desktop Anki after it syncs.
+- **Fushi review:** WebUI → Review, tick a profile to serve.
+
+The server cannot make cards with screenshots, animations or sentence audio. Connect
+the extension to Fushi on your computer for those.
+
+The AnkiConnect-compatible interface on the Review page works in the other direction:
+it lets tools such as Yomitan add cards to Fushi review on this server. It does not
+send cards to desktop Anki, and the Fushi extension does not use it.
+
 ## Updating
 
 Source build:
@@ -168,6 +222,7 @@ bundle or a prebuilt image is lighter.
 | Release-bundle container still runs the old version after `up -d --build` | Docker reused the cached download. Rebuild with `--no-cache`, see [Updating](#updating). |
 | `port is already allocated` | Another program (often a desktop Fushi) uses 38765 / 38780. Set `FUSHI_SYNC_PORT` / `FUSHI_WEBUI_PORT` and pair with the new port. |
 | `/config is not writable by uid …` | The config folder belongs to another user (often root, when Docker created it). Run `sudo chown -R <PUID>:<PGID> <config folder>`, or set `PUID`/`PGID` in `.env` to the folder's owner, then `docker compose up -d`. |
+| Browser extension cannot connect | The server's self-signed certificate is not accepted by extensions, even after you click through the warning. See [Browser extension](#browser-extension). |
 | Container `unhealthy` | `docker compose logs fushi-server`. The health check calls `https://127.0.0.1:38765/api/ping` inside the container. |
 | Release-bundle build fails in `check_bundle_libs.sh` | The tarball needs a newer glibc than Debian trixie has (CI `linux-server` artifacts are built on a newer Ubuntu). Use a `release-server.yml` release or the source build. |
 | Database refused after going back to an older image | Expected (no downgrade). Restore the backup taken before updating. |

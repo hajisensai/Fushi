@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2694：「AI 下视频」入口在 AI 未指派时整颗不渲染，新装用户（AI 没指派、
@@ -16,23 +17,15 @@ void main() {
     File('lib/src/pages/implementations/home_page.dart').readAsStringSync(),
   );
 
-  final String launcher = compactCode(
-    File(
-      'lib/src/media/video/acquisition/ai_video_acquisition_launcher.dart',
-    ).readAsStringSync(),
+  final DartSource launcher = DartSource.file(
+    'lib/src/media/video/acquisition/ai_video_acquisition_launcher.dart',
+  );
+  final DartSource page = DartSource.file(
+    'lib/src/pages/implementations/home_page.dart',
   );
 
-  String bodyOf(String signature) {
-    final int start = launcher.indexOf(signature);
-    expect(start, isNot(-1), reason: '找不到 $signature');
-    final int end = launcher.indexOf('Future<', start + signature.length);
-    return launcher.substring(start, end == -1 ? launcher.length : end);
-  }
-
   test('BUG-2694 入口门不再因 AI 未指派 / 下载 runtime 没起而隐藏入口', () {
-    final int start = home.indexOf('boolget_canAiAcquire=>');
-    expect(start, isNot(-1));
-    final String gate = home.substring(start, home.indexOf(';', start));
+    final String gate = compactCode(page.bodyCode('_canAiAcquire'));
     expect(gate, isNot(contains('resolveVideoAcquireAiProvider')));
     expect(gate, isNot(contains('videoResourceRegistry')));
     expect(gate, isNot(contains('videoDownloadPipelineService')));
@@ -44,9 +37,7 @@ void main() {
       contains('onAiAcquire:_canAiAcquire&&_aiAcquireModulesEnabled?'),
       reason: '模块门挂在入口渲染处，iOS 合规门 _canAiAcquire 另由合规守卫钉。',
     );
-    final int start = home.indexOf('boolget_aiAcquireModulesEnabled=>');
-    expect(start, isNot(-1));
-    final String gate = home.substring(start, home.indexOf(';', start));
+    final String gate = compactCode(page.bodyCode('_aiAcquireModulesEnabled'));
     expect(
       gate,
       contains('isAiModuleEnabled(appModel.moduleVisibility)'),
@@ -56,11 +47,13 @@ void main() {
   });
 
   test('互联 host 的 AI 助手与首页入口同一模块门：AI 模块关闭回「已关闭」', () {
-    final String assembly = File(
+    final DartSource assemblySource = DartSource.file(
       'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
-    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
-    final int start = assembly.indexOf('videoAcquireBlocker:');
-    expect(start, isNot(-1));
+    );
+    final String assembly = compactCode(
+      assemblySource.code(assemblySource.namedArgument('videoAcquireBlocker')),
+    );
+    const int start = 0;
     final int disabled = assembly.indexOf(
       'returnkHostAssistantReasonDisabled;',
       start,
@@ -72,14 +65,14 @@ void main() {
     expect(disabled, greaterThan(start));
     expect(noProvider, greaterThan(disabled));
     expect(
-      assembly.substring(start, disabled),
-      contains('!isAiModuleEnabled(host.moduleVisibility)'),
+      assembly.indexOf('!isAiModuleEnabled(host.moduleVisibility)'),
+      inInclusiveRange(0, disabled - 1),
       reason: '模块关闭必须先于「没配提供商」判出，否则对端被引向已隐藏的设置页。',
     );
   });
 
   test('BUG-2694 点击时 AI 未指派 → 推 AI 设置页，返回后重判再继续', () {
-    final String open = bodyOf('Future<void>open(BuildContextcontext)async{');
+    final String open = compactCode(launcher.bodyCode('open'));
     expect(
       open,
       contains(

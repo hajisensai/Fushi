@@ -532,6 +532,7 @@
   "manga_ocr_import_still_missing": "仍欠 $count 個檔案",
   "manga_ocr_import_title": "匯入已下載的模型",
   "manga_ocr_import_urls_copied": "已複製下載連結",
+  "manga_ocr_lens_language_auto": "自動（跟隨書籍，未標明時按日語）",
   "manga_ocr_lens_language_label": "識別語言",
   "manga_ocr_local_model": "本機 OCR 模型",
   "manga_ocr_manager_cancel_book": "取消本作品的識別",

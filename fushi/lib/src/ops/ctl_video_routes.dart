@@ -24,6 +24,7 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_locked_works.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
 import 'package:fushi/src/ops/ctl_video_player_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
@@ -459,21 +460,30 @@ class _VideoCtl {
         .getVideoSourceScrapeRuns(limit: limit);
     final VideoSourceScrapeConfirmation? confirmation =
         controller?.pendingConfirmation;
+    final CtlLockedWorks locked = await CtlLockedWorks.load(_db);
     return <String, Object?>{
       'busy': controller?.isBusy ?? false,
       'progress': controller == null
           ? null
-          : ctlVideoProgressJson(controller.progress),
+          : locked.row(
+              ctlVideoProgressJson(controller.progress),
+              keep: const <String>{'sourceId', 'source'},
+            ),
       'queuedManual': controller?.queuedManualRequestCount ?? 0,
-      if (controller != null) ...aiPendingPageOf(controller.aiPending),
+      if (controller != null)
+        ...locked.aiPending(aiPendingPageOf(controller.aiPending)),
       'pendingConfirmation': confirmation == null
           ? null
-          : <String, Object?>{
-              'id': ctlVideoConfirmationId(confirmation).value,
-              'work': confirmation.localWorkTitle,
-              'source': confirmation.sourceLabel,
-              'candidates': confirmation.candidates.length,
-            },
+          : locked.row(
+              <String, Object?>{
+                'id': ctlVideoConfirmationId(confirmation).value,
+                'work': confirmation.localWorkTitle,
+                'source': confirmation.sourceLabel,
+                'candidates': confirmation.candidates.length,
+              },
+              hidden: locked.names(confirmation.workStableKey),
+              keep: const <String>{'source', 'candidates'},
+            ),
       'runs': <Map<String, Object?>>[
         for (final VideoSourceScrapeRunRow run in runs)
           <String, Object?>{
@@ -544,7 +554,10 @@ class _VideoCtl {
       'busy': controller?.isBusy ?? false,
       'pending': confirmation == null
           ? null
-          : ctlVideoConfirmationJson(confirmation),
+          : (await CtlLockedWorks.load(_db)).row(
+              ctlVideoConfirmationJson(confirmation),
+              keep: const <String>{'sourceId', 'source'},
+            ),
     };
   }
 

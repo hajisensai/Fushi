@@ -193,7 +193,7 @@ void main() {
   // HDR 输出与画面 fit，用户设的「关闭」「始终」对远端片源全不生效。BUG-5755 起四个
   // 起播入口都经唯一的 `_restorePagePlaybackPreferences()` 读页面偏好（每个入口都
   // 先调它再起播，由 video_volume_persist_static_test 按 AST 钉住），这里钉住它读了
-  // 这两项、且远端入口调了它。
+  // HDR、把 `_playbackPrefReaders` 整张表读了一遍且表里有 fit，远端入口又调了它。
   test('播放页远端初始化读取 HDR 输出与画面 fit 设置', () {
     final String src = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
@@ -208,7 +208,13 @@ void main() {
     );
     expect(
       restore,
-      contains('_videoFitMode = appModel.prefsRepo.videoFitMode'),
+      contains('for (final VoidCallback read in _playbackPrefReaders.values)'),
+    );
+    expect(
+      DartSource.file('lib/src/pages/implementations/video_fushi_page.dart')
+          .initializer('_playbackPrefReaders', owner: '_VideoFushiPageState')
+          .toSource(),
+      contains("'video_fit_mode' : () => _videoFitMode = _prefs.videoFitMode"),
     );
     expect(
       containsIdentifierCall(

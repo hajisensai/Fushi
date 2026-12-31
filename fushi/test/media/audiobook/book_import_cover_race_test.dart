@@ -19,11 +19,26 @@
 //
 // Test 2 (source guard) pins that `_applyBestCoverToEpub` actually awaits
 // `_coverExtraction` ahead of the `_audioCoverPath` branch in production code.
-import 'dart:io';
-
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
+  bool awaitsBefore(FunctionBody body, String read) {
+    final int firstRead = nodesOf<BinaryExpression>(
+      body,
+    ).firstWhere((BinaryExpression b) => sameCode(b.toSource(), read)).offset;
+    return nodesOf<AwaitExpression>(body).any(
+      (AwaitExpression expr) =>
+          expr.end < firstRead &&
+          const <String>{
+            '_awaitCoverExtraction()',
+            'extraction',
+            '_coverExtraction',
+          }.contains(normalizeCode(expr.expression.toSource())),
+    );
+  }
+
   // Mirror of the production ordering: the audio-cover path is only known after
   // an async extraction settles. Awaiting the stored extraction Future before
   // reading the path is what prevents the cover from being dropped (BUG-486).
@@ -82,41 +97,27 @@ void main() {
 
   test('_applyBestCoverToEpub awaits _coverExtraction before reading '
       '_audioCoverPath (source guard, BUG-486)', () {
-    final String source = File(
+    final DartSource source = DartSource.file(
       'lib/src/media/audiobook/book_import_dialog.dart',
-    ).readAsStringSync();
+    );
 
     // The in-flight-extraction field must exist.
     expect(
-      source,
+      source.declarationCode('_coverExtraction'),
       contains('Future<void>? _coverExtraction'),
       reason:
           'the in-flight cover-extraction Future field must exist so '
           'fire-and-forget extraction can be awaited at import time.',
     );
 
-    final int start = source.indexOf('Future<void> _applyBestCoverToEpub(');
-    expect(start, isNonNegative, reason: '_applyBestCoverToEpub must exist.');
-
-    // Inspect only the body of _applyBestCoverToEpub.
-    final int audioBranch = source.indexOf('_audioCoverPath != null', start);
-    expect(
-      audioBranch,
-      greaterThan(start),
-      reason: 'the _audioCoverPath fallback branch must exist.',
-    );
-
-    final String head = source.substring(start, audioBranch);
+    final FunctionBody body = source.body('_applyBestCoverToEpub');
     // Before the _audioCoverPath branch the method must await the in-flight
     // extraction. Production now funnels this through the shared
     // `_awaitCoverExtraction()` helper (which awaits `_coverExtraction`), so
     // accept either the helper call or an inline await. Reverting the await
     // makes this red.
     expect(
-      RegExp(
-        r'await\s+_awaitCoverExtraction\(\)|'
-        r'await\s+extraction|await\s+_coverExtraction',
-      ).hasMatch(head),
+      awaitsBefore(body, '_audioCoverPath != null'),
       isTrue,
       reason:
           '_applyBestCoverToEpub must `await` the in-flight extraction '
@@ -134,35 +135,14 @@ void main() {
   // main path: await the in-flight extraction before reading the cover.
   test('_importSubtitleBook awaits the in-flight extraction before reading '
       '_audioCoverPath (source guard, TODO-1034)', () {
-    final String source = File(
+    final FunctionBody body = DartSource.file(
       'lib/src/media/audiobook/book_import_dialog.dart',
-    ).readAsStringSync();
-
-    final int start = source.indexOf(
-      'Future<StandaloneSubtitleBookImport> _importSubtitleBook(',
-    );
-    expect(start, isNonNegative, reason: '_importSubtitleBook must exist.');
-
-    // The point where the cover source is read inside _importSubtitleBook.
-    final int coverRead = source.indexOf(
-      '_coverPath ?? _audioCoverPath',
-      start,
-    );
-    expect(
-      coverRead,
-      greaterThan(start),
-      reason: 'the subtitle-book cover read must exist.',
-    );
-
-    final String head = source.substring(start, coverRead);
+    ).body('_importSubtitleBook');
     // Before reading the cover, the method must await the in-flight extraction
     // (via the shared helper or an inline await). Removing this await makes the
     // twin path drop covers whose ffmpeg probe is still in flight at Import.
     expect(
-      RegExp(
-        r'await\s+_awaitCoverExtraction\(\)|'
-        r'await\s+extraction|await\s+_coverExtraction',
-      ).hasMatch(head),
+      awaitsBefore(body, '_coverPath ?? _audioCoverPath'),
       isTrue,
       reason:
           '_importSubtitleBook must `await` the in-flight cover '

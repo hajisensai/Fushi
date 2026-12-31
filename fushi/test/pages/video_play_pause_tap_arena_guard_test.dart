@@ -1,8 +1,7 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
-
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-374 源码守卫（vendored media_kit 补丁）：桌面控制条的「点画面播放/暂停」
 /// （`playAndPauseOnTap`）必须把 `playOrPause()` 执行在 **`onTap`**（手势竞技场裁决后、
@@ -17,46 +16,32 @@ import '../helpers/source_guard.dart';
 ///
 /// 真实手势竞技场时序跑不了 headless，故锁 vendored 源码结构不变量。
 void main() {
-  final File desktop = File(
+  final DartSource desktop = DartSource.file(
     '../third_party/media_kit_video/lib/media_kit_video_controls/src/controls/material_desktop.dart',
   );
   // 触屏分流补丁（Surface）后，点击层搬进了 MaterialDesktopTapRouter：
   // onTapDown 只记资格 + 指针类型，onTap 才按 resolveDesktopControlsTap 决定动作。
-  final File router = File(
+  final DartSource router = DartSource.file(
     '../third_party/media_kit_video/lib/media_kit_video_controls/src/controls/widgets/desktop_tap_router.dart',
   );
 
-  late String src;
-  late String routerSrc;
-  setUpAll(() {
-    expect(
-      desktop.existsSync(),
-      isTrue,
-      reason: 'vendored media_kit material_desktop.dart 必须存在',
-    );
-    expect(
-      router.existsSync(),
-      isTrue,
-      reason: 'vendored media_kit desktop_tap_router.dart 必须存在',
-    );
-    src = desktop.readAsStringSync().replaceAll('\r\n', '\n');
-    routerSrc = router.readAsStringSync().replaceAll('\r\n', '\n');
-  });
+  const String owner = '_MaterialDesktopTapRouterState';
+  const String controls = '_MaterialDesktopVideoControlsState';
 
   test('动作执行在 onTap（竞技场裁决后），onTapDown 只记录资格', () {
-    final int tapDownIdx = routerSrc.indexOf('onTapDown: !tapEnabled');
-    expect(tapDownIdx, greaterThanOrEqualTo(0), reason: '路由层需有 onTapDown 记录资格');
-    final int onTapIdx = routerSrc.indexOf('onTap: !tapEnabled', tapDownIdx);
-    expect(
-      onTapIdx,
-      greaterThan(tapDownIdx),
-      reason: 'BUG-374：必须有 onTap 分支承载竞技场裁决后的动作',
-    );
-    final int tapUpIdx = routerSrc.indexOf('onTapUp: widget.onTapUp', onTapIdx);
-    expect(tapUpIdx, greaterThan(onTapIdx), reason: '需有 onTapUp 透传作为段终点');
-
-    // onTapDown 块内**不得**执行动作（抢跑根因），只记录资格与指针类型。
-    final String tapDownBlock = routerSrc.substring(tapDownIdx, onTapIdx);
+    final Expression detector = callsNamed(
+      router.body('build', owner: owner),
+      'GestureDetector',
+    ).single;
+    final Expression down = namedArgumentOf(detector, 'onTapDown')!;
+    final Expression tap = namedArgumentOf(detector, 'onTap')!;
+    final Expression up = namedArgumentOf(detector, 'onTapUp')!;
+    expect(down.end, lessThan(tap.offset));
+    expect(tap.end, lessThan(up.offset));
+    expect(up.toSource(), 'widget.onTapUp');
+    expect(down.toSource(), startsWith('!tapEnabled'));
+    expect(tap.toSource(), startsWith('!tapEnabled'));
+    final String tapDownBlock = router.code(down);
     expect(
       tapDownBlock.contains('onAction('),
       isFalse,
@@ -74,7 +59,7 @@ void main() {
     );
 
     // onTap 块（onTap..onTapUp）才是裁决后决定并执行动作的地方。
-    final String onTapBlock = routerSrc.substring(onTapIdx, tapUpIdx);
+    final String onTapBlock = router.code(tap);
     expect(
       onTapBlock.contains('resolveDesktopControlsTap('),
       isTrue,
@@ -93,27 +78,23 @@ void main() {
   });
 
   test('控制条 State 把 playOrPause 动作落到 player.playOrPause()', () {
-    final int routerIdx = src.indexOf('child: MaterialDesktopTapRouter(');
+    final FunctionBody build = desktop.body('build', owner: controls);
+    final Expression layer = callsNamed(
+      build,
+      'MaterialDesktopTapRouter',
+    ).single;
+    expect(namedArgumentNodes(build, 'child'), contains(same(layer)));
+    final Expression action = namedArgumentOf(layer, 'onAction')!;
+    final Expression region = namedArgumentOf(layer, 'isInPlayPauseRegion')!;
+    expect(region.end, lessThan(action.offset));
+    expect(action.end, lessThan(namedArgumentOf(layer, 'onTapUp')!.offset));
+    expect(action.toSource(), '_runTapAction');
     expect(
-      routerIdx,
-      greaterThanOrEqualTo(0),
-      reason: '桌面控制条点击层必须经 MaterialDesktopTapRouter',
-    );
-    final int onActionIdx = src.indexOf('onAction:', routerIdx);
-    final int tapUpIdx = src.indexOf('onTapUp:', onActionIdx);
-    expect(onActionIdx, greaterThan(routerIdx));
-    expect(tapUpIdx, greaterThan(onActionIdx));
-    final String onActionBlock = src.substring(onActionIdx, tapUpIdx);
-    // 动作执行体与宿主转交的单击（surfaceTapSignal）共用 _runTapAction。
-    expect(onActionBlock.contains('_runTapAction,'), isTrue);
-    expect(
-      methodBody(src, 'void _runTapAction(').contains('player.playOrPause()'),
-      isTrue,
+      desktop.bodyCode('_runTapAction', owner: controls),
+      contains('player.playOrPause()'),
       reason: '鼠标单击播放/暂停行为不得丢失',
     );
-    // 控件区排除（不在进度条 / 底栏附近误暂停）走真实 hit-test（BUG-3517），
-    // 不再由 State 按主题几何推底部条带。
-    final String routerBlock = src.substring(routerIdx, onActionIdx);
+    final String routerBlock = desktop.code(region);
     expect(
       routerBlock.contains('VideoControlsChromeRegion.hitsRegion('),
       isTrue,
@@ -123,7 +104,9 @@ void main() {
 
   test('路由 State 持有 _playPauseTapEligible 字段', () {
     expect(
-      routerSrc.contains('bool _playPauseTapEligible = false;'),
+      router
+          .declarationCode('_playPauseTapEligible', owner: owner)
+          .contains('bool _playPauseTapEligible = false;'),
       isTrue,
       reason: '需有 onTapDown→onTap 之间传递资格的实例字段',
     );

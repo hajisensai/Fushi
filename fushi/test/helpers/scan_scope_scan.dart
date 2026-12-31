@@ -348,10 +348,12 @@ List<String> _callHeads(AstNode call) => switch (call) {
       if (realTarget is SimpleIdentifier)
         'c:${realTarget.name}.${methodName.name}',
     ],
-  InstanceCreationExpression(:final ConstructorName constructorName) => <String>[
-    constructorName.name == null
-        ? 'c:${constructorName.type.name.lexeme}'
-        : 'c:${constructorName.type.name.lexeme}.${constructorName.name!.name}',
+  final InstanceCreationExpression c => <String>[
+    switch (constructedNameOf(c)) {
+      (:final String type, constructor: null) => 'c:$type',
+      (:final String type, :final String? constructor) =>
+        'c:$type.$constructor',
+    },
   ],
   _ => const <String>[],
 };
@@ -566,8 +568,8 @@ class _Resolver {
       }
     } else if (call is InstanceCreationExpression) {
       args = call.argumentList;
-      final String type = call.constructorName.type.name.lexeme;
-      final String? named = call.constructorName.name?.name;
+      final String type = constructedNameOf(call).type;
+      final String? named = constructedNameOf(call).constructor;
       final String head = named == null ? 'c:$type' : 'c:$type.$named';
       if (!summaries.containsKey(head) || _declaresClass(type, call)) {
         return;
@@ -1072,7 +1074,7 @@ class _Resolver {
       return x.argumentList.arguments.first.argumentExpression;
     }
     if (x is InstanceCreationExpression &&
-        x.constructorName.type.name.lexeme == 'Glob' &&
+        constructedNameOf(x).type == 'Glob' &&
         x.argumentList.arguments.isNotEmpty) {
       return x.argumentList.arguments.first.argumentExpression;
     }
@@ -1122,8 +1124,8 @@ class _Resolver {
         yield* _eval(receiverOf(x)!, env, depth);
       case InstanceCreationExpression():
         yield* _creation(
-          x.constructorName.type.name.lexeme,
-          x.constructorName.name?.name,
+          constructedNameOf(x).type,
+          constructedNameOf(x).constructor,
           x.argumentList,
           env,
           depth,
@@ -1871,7 +1873,7 @@ class _Resolver {
           ? x.argumentList
           : (x as MethodInvocation).argumentList;
       final String type = x is InstanceCreationExpression
-          ? x.constructorName.type.name.lexeme
+          ? constructedNameOf(x).type
           : (x as MethodInvocation).methodName.name;
       if (type != 'RegExp' || args.arguments.length != 1) return false;
       final Expression a = args.arguments.single.argumentExpression;
@@ -2154,8 +2156,7 @@ class _Resolver {
     final AstNode? call = al.parent;
     if (call is InstanceCreationExpression) {
       return _readOnlyCallees.contains(
-        call.constructorName.name?.name ??
-            call.constructorName.type.name.lexeme,
+        constructedNameOf(call).constructor ?? constructedNameOf(call).type,
       );
     }
     if (call is! MethodInvocation) return false;
@@ -2636,8 +2637,8 @@ class _UnitIndexBuilder extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    final String type = node.constructorName.type.name.lexeme;
-    final String? ctor = node.constructorName.name?.name;
+    final String type = constructedNameOf(node).type;
+    final String? ctor = constructedNameOf(node).constructor;
     if (ctor == null) {
       (out._calls[type] ??= <ArgumentList>[]).add(node.argumentList);
     } else {

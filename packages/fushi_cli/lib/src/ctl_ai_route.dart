@@ -33,9 +33,12 @@ void addAiRouteOptions(ArgParser parser) => parser
     kAiRouteScopeOption,
     allowed: <String>[for (final AiRouteScope s in AiRouteScope.values) s.name],
     help: tr(
-      '这个选择管多大范围：once=只这一次（缺省），feature=这个功能都这样，all=全部功能都这样',
+      '这个选择管多大范围：once=只这一次（缺省），feature=这个功能都这样，all=全部功能都这样'
+          '（这一次也管以前单独定过的，单独定过的设置本身不改）。长期记住 api 要在 Fushi 里点一次确认',
       'How far the choice goes: once = only this call (default), feature = '
-          'this feature, all = every feature',
+          'this feature, all = every feature (this call included, even '
+          'features decided separately; those saved choices stay). The app '
+          'asks for confirmation before it remembers api',
     ),
   );
 
@@ -100,9 +103,9 @@ class AiRouteTransport implements CtlTransport {
       query: query,
       body: body,
     );
-    final CtlRequestSpec first = given != null && _spec.usesAiOn(original)
-        ? _with(original, given)
-        : original;
+    final bool apply = given != null && _spec.usesAiOn(original);
+    if (apply) _sayMayWait(given);
+    final CtlRequestSpec first = apply ? _with(original, given) : original;
     try {
       return await _send(first);
     } on CtlException catch (error) {
@@ -114,6 +117,7 @@ class AiRouteTransport implements CtlTransport {
         readLine: readLine,
       );
       if (asked == null) rethrow;
+      _sayMayWait(asked);
       return _send(_with(original, asked));
     }
   }
@@ -124,6 +128,23 @@ class AiRouteTransport implements CtlTransport {
     query: request.query,
     body: request.body,
   );
+
+  /// 长期记住用 API 时 app 可能要弹确认，请求在用户点之前不返回：先说一声，免得像卡住了。
+  /// 服务端没有这一步。
+  void _sayMayWait(AiRouteAnswer choice) {
+    if (context.server ||
+        choice.route != AiRoute.api ||
+        (choice.scope ?? AiRouteScope.once) == AiRouteScope.once) {
+      return;
+    }
+    io.err.writeln(
+      tr(
+        '以后都用 API 要在 Fushi 里确认一次；弹出确认时请在窗口里点（2 分钟内）。',
+        'Always using the API needs one confirmation in Fushi; if it asks, '
+            'answer in its window within 2 minutes.',
+      ),
+    );
+  }
 
   static CtlRequestSpec _with(CtlRequestSpec request, AiRouteAnswer choice) {
     final Map<String, String> values = <String, String>{

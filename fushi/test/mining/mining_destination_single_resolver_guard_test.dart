@@ -37,8 +37,7 @@ class _Scan extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    final ConstructorName name = node.constructorName;
-    if (name.type.name.lexeme == 'MiningInputs' && name.name == null) {
+    if (constructedNameOf(node) == (type: 'MiningInputs', constructor: null)) {
       unnamedInputs.add(_at(node));
     }
     super.visitInstanceCreationExpression(node);

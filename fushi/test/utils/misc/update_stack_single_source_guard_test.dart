@@ -5,10 +5,48 @@
 
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AdjacentStrings,
+        ArgumentList,
+        AstNode,
+        BinaryExpression,
+        ClassDeclaration,
+        CompilationUnit,
+        CompilationUnitMember,
+        ConstructorDeclaration,
+        EnumDeclaration,
+        Expression,
+        ExtensionDeclaration,
+        ExtensionTypeDeclaration,
+        FunctionDeclaration,
+        InstanceCreationExpression,
+        InterpolationElement,
+        InterpolationExpression,
+        InterpolationString,
+        IsExpression,
+        MethodInvocation,
+        MixinDeclaration,
+        NamedType,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier,
+        SimpleStringLiteral,
+        StringInterpolation,
+        StringLiteral,
+        TypeAlias;
+import 'package:analyzer/dart/ast/token.dart' show Token;
 import 'package:test/test.dart';
 
-import '../../helpers/dart_decl_ast.dart' show namedArgumentNodes;
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart'
+    show
+        DartSource,
+        declarationKind,
+        declarationName,
+        namedArgumentNodes,
+        nodesOf,
+        ownerOf;
 import '../../helpers/product_source_roots.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_corpus_ast.dart';
@@ -41,8 +79,9 @@ import '../../helpers/source_corpus_ast.dart';
 ///   `PlatformUpdater` 的方法（含换包交接对账、安装后是否重启、下载目录区域）。
 ///   安装器自己的实现文件是这些事实的归属，不在此列。
 ///
-/// 词法器把相邻字符串字面量合并成一个值再匹配（`'pre' 'release'`），插值 `${...}`
-/// 里的代码按代码递归扫描（`'${r['prerelease']}'`）。
+/// 基于 `package:analyzer` 语法树：相邻字符串字面量（`AdjacentStrings`，如
+/// `'pre' 'release'`）合并成同一个值再匹配，插值 `${...}` 里的表达式作为普通 AST
+/// 子树被扫描（`'${r['prerelease']}'`）。
 void main() {
   List<File> dartFilesUnder(String dir) => Directory(dir)
       .listSync(recursive: true)
@@ -58,10 +97,9 @@ void main() {
   final List<SourceFile> libFiles = productDartSources();
 
   final Map<String, _Scan> scans = <String, _Scan>{
-    for (final SourceFile f in libFiles) f.path: _scan(f.text),
+    for (final SourceFile f in libFiles) f.path: _Scan(f.unit),
   };
-  _Scan scanOf(String path) =>
-      scans[path] ?? _scan(File(path).readAsStringSync());
+  _Scan scanOf(String path) => scans[path] ?? _Scan(DartSource.file(path).unit);
 
   final Set<String> updateScope = <String>{
     for (final File f in Directory(
@@ -134,6 +172,16 @@ void main() {
     expect(libFiles.length, greaterThan(500));
   });
 
+  test('同一行的成员和换行声明按语法归属，局部函数不改变白名单边界', () {
+    const String text =
+        'class A { int a = 1; int b = 2;\n'
+        'String\nread() { String local() => "tag"; return local(); } }';
+    final _Scan scan = _scan(text);
+    expect(scan.symbolAt(text.indexOf('1')), 'A.a');
+    expect(scan.symbolAt(text.indexOf('2')), 'A.b');
+    expect(scan.symbolAt(text.indexOf('tag')), 'A.read');
+  });
+
   test(
     'scanner sanity: catches every spelling the reviews found bypassing it',
     () {
@@ -158,6 +206,13 @@ String mutX(String version) =>
     version
         .split('+')
         .first;
+String mutY(Map r) => r['tag_name'].toString().replaceFirst(RegExp('^v'), '');
+String mutZ(String raw) {
+  final String version = raw.replaceFirst(RegExp(r'^v'), '');
+  return version;
+}
+List<int> _planDownloadSegments(int total) => <int>[total];
+int _comparePrereleaseIds(String a, String b) => a.compareTo(b);
 ''';
       final _Scan scan = _scan(mutants);
       final List<String> hits = <String>[
@@ -190,6 +245,10 @@ String mutX(String version) =>
         'mutV',
         'mutW',
         'mutX',
+        'mutY',
+        'mutZ',
+        '_planDownloadSegments',
+        '_comparePrereleaseIds',
       ]) {
         expect(
           hits.any((String h) => h.endsWith('@$symbol')),
@@ -403,7 +462,7 @@ String mutX(String version) =>
 }
 
 // ---------------------------------------------------------------------------
-// 规则
+// 规则（纯 AST，无 Dart 源码正则捕获）
 // ---------------------------------------------------------------------------
 
 /// 文件消费 GitHub release JSON 的入口字面量。
@@ -427,126 +486,259 @@ final List<_Rule> _releaseRules = <_Rule>[
     (String v) => v.contains('-beta.') || v.contains('-debug.'),
   ),
   _Rule.literal('build-metadata-split', (String v) => v == '+'),
-  _Rule.code('semver-prerelease-compare', RegExp(r'_comparePrerelease')),
+  _Rule('semver-prerelease-compare', _findSemverPrereleaseCompare),
 ];
 
+/// 源码顺序的全部词法单元；注释不在 token 流里，插值里的代码在。按标识符名字判的规则
+/// 都走它：声明名、形参名、类型名在 AST 里是 Token 而不是 [SimpleIdentifier]，按节点
+/// 类型逐个枚举会漏。
+Iterable<Token> _tokensOf(_Scan scan) sync* {
+  for (Token t = scan.unit.beginToken; !t.isEof; t = t.next!) {
+    yield t;
+  }
+}
+
+Iterable<_Hit> _findSemverPrereleaseCompare(_Scan scan) sync* {
+  for (final Token t in _tokensOf(scan)) {
+    if (t.isKeywordOrIdentifier && t.lexeme.contains('_comparePrerelease')) {
+      yield _Hit(scan.symbolAt(t.offset), t.lexeme);
+    }
+  }
+}
+
+/// [call] 的 `.` 之前、同一语句里（到 `;` / `{` / `}` 为止）有没有提到 version / tag：
+/// 接收者（`tag.split(…)`、`json['tag_name'].…`）、被赋值的变量
+/// （`final String version = raw.replaceFirst(…)`）与箭头函数的名字 / 形参都算。
+bool _statementMentionsVersionOrTag(MethodInvocation call) {
+  for (
+    Token? t = call.operator?.previous;
+    t != null && !t.isEof;
+    t = t.previous
+  ) {
+    final String text = t.lexeme;
+    if (text == ';' || text == '{' || text == '}' || text == r'${') {
+      return false;
+    }
+    if (text.contains('version') ||
+        text.contains('Version') ||
+        text.contains('tag') ||
+        text.contains('Tag')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+String? _constStringValue(Expression expr) => switch (expr) {
+  SimpleStringLiteral() => expr.value,
+  AdjacentStrings() => expr.stringValue,
+  _ => null,
+};
+
+bool _isLeadingVRegExp(Expression expr) {
+  final ArgumentList? args = switch (expr) {
+    MethodInvocation(
+      methodName: SimpleIdentifier(name: 'RegExp'),
+      :final ArgumentList argumentList,
+    ) =>
+      argumentList,
+    InstanceCreationExpression(:final ArgumentList argumentList)
+        when constructedNameOf(expr).type == 'RegExp' =>
+      argumentList,
+    _ => null,
+  };
+  if (args == null || args.arguments.isEmpty) return false;
+  final String? pattern = _constStringValue(
+    args.arguments.first.argumentExpression,
+  );
+  if (pattern == null) return false;
+  return pattern.startsWith('^[vV]') ||
+      pattern.startsWith('^[Vv]') ||
+      pattern.startsWith('^v') ||
+      pattern.startsWith('^V');
+}
+
 /// 作用在 version / tag 上的剥前导 v、剪 `+build`（含跨行的链式调用）。
-final _Rule _versionNormalizationRule = _Rule.source(
-  'version-normalization',
-  RegExp(
-    r'\b\w*(?:[vV]ersion|[tT]ag)\w*\b[^;{}]*?\.(?:'
-    r'''replaceFirst\(\s*RegExp\(\s*r?['"]\^(?:\[vV\]|\[Vv\]|v|V)|'''
-    r'''startsWith\(\s*['"][vV]['"]\s*\)|'''
-    r'''(?:split|indexOf|lastIndexOf)\(\s*['"]\\?\+['"]\s*\))''',
-  ),
-);
+final _Rule _versionNormalizationRule = _Rule('version-normalization', (
+  _Scan scan,
+) sync* {
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(scan.unit)) {
+    final String name = call.methodName.name;
+    final ArgumentList args = call.argumentList;
+    if (isBareCall(call) || args.arguments.isEmpty) continue;
+    final Expression first = args.arguments.first.argumentExpression;
+    bool hit = false;
+    if (name == 'replaceFirst') {
+      hit = _isLeadingVRegExp(first);
+    } else if (name == 'startsWith') {
+      final String? s = _constStringValue(first);
+      hit = s == 'v' || s == 'V';
+    } else if (name == 'split' || name == 'indexOf' || name == 'lastIndexOf') {
+      final String? s = _constStringValue(first);
+      hit = s == '+' || s == r'\+';
+    }
+    if (hit && _statementMentionsVersionOrTag(call)) {
+      yield _Hit(
+        scan.symbolAt(call.offset),
+        call.toSource().replaceAll(RegExp(r'\s+'), ' '),
+      );
+    }
+  }
+});
 
 /// 任何字符类（不论顺序、大小写、`\d` 写法）后跟 `{64}`。
 final _Rule _hexRule = _Rule.literal(
   'sha256-hex',
-  (String v) => RegExp(r'\]\{64\}').hasMatch(v),
+  (String v) => v.contains(']{64}'),
 );
 
 /// 手写字节落盘（读写模式、追加、随机写一律算）。
-final _Rule _sinkRule = _Rule.code(
-  'hand-rolled-sink',
-  RegExp(
-    r'\.openWrite\(|\.writeAsBytes(Sync)?\(|\bFileMode\.|\bRandomAccessFile\b',
-  ),
-);
+final _Rule _sinkRule = _Rule('hand-rolled-sink', (_Scan scan) sync* {
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(scan.unit)) {
+    if (isBareCall(call)) continue;
+    final String name = call.methodName.name;
+    if (name == 'openWrite' ||
+        name == 'writeAsBytes' ||
+        name == 'writeAsBytesSync') {
+      yield _Hit(scan.symbolAt(call.offset), '.$name(');
+    }
+  }
+  for (final Token t in _tokensOf(scan)) {
+    if (t.lexeme == 'FileMode' && t.next!.lexeme == '.') {
+      yield _Hit(scan.symbolAt(t.offset), 'FileMode.');
+    } else if (t.lexeme == 'RandomAccessFile') {
+      yield _Hit(scan.symbolAt(t.offset), 'RandomAccessFile');
+    }
+  }
+});
+
+bool _isRaceCandidateName(String name) {
+  final int r1 = name.indexOf('Race');
+  final int r2 = name.indexOf('race');
+  final int r = (r1 >= 0 && (r2 < 0 || r1 < r2)) ? r1 : r2;
+  return r >= 0 && name.indexOf('Candidate', r + 4) >= 0;
+}
+
+bool _isEngineIdentifier(String name) =>
+    name.contains('planDownloadSegments') ||
+    name.contains('_concatSegments') ||
+    name == 'rangeHeader' ||
+    name == 'ifRangeHeader' ||
+    name.contains('orderedCandidates') ||
+    _isRaceCandidateName(name);
 
 /// 私有分片规划 / 拼接 / 赛跑选源 / 手写 Range 请求（探针、分片、选源都在引擎里；
 /// 更新代码没有任何合法的 Range 头）。
-final _Rule _engineRule = _Rule.code(
-  'private-engine',
-  RegExp(
-    r'planDownloadSegments|class DownloadSegment\b|_concatSegments|'
-    r'\w*[Rr]ace\w*Candidate\w*|orderedCandidates\w*|'
-    r'\b(?:rangeHeader|ifRangeHeader)\b|^bytes=',
-    multiLine: true,
-  ),
-  alsoLiterals: true,
-);
+final _Rule _engineRule = _Rule('private-engine', (_Scan scan) sync* {
+  for (final Token t in _tokensOf(scan)) {
+    if (!t.isKeywordOrIdentifier) continue;
+    if (t.lexeme == 'class' && t.next!.lexeme == 'DownloadSegment') {
+      yield _Hit(scan.symbolAt(t.offset), 'class DownloadSegment');
+    } else if (_isEngineIdentifier(t.lexeme)) {
+      yield _Hit(scan.symbolAt(t.offset), t.lexeme);
+    }
+  }
+  for (final _Literal l in scan.literals) {
+    final String v = l.value;
+    if (v.split('\n').any((String line) => line.startsWith('bytes='))) {
+      yield _Hit(scan.symbolAt(l.offset), 'bytes=');
+    } else if (v.contains('planDownloadSegments') ||
+        v.contains('_concatSegments') ||
+        v.contains('class DownloadSegment') ||
+        v.contains('orderedCandidates') ||
+        v.contains('rangeHeader') ||
+        v.contains('ifRangeHeader') ||
+        _isRaceCandidateName(v)) {
+      yield _Hit(scan.symbolAt(l.offset), v);
+    }
+  }
+});
+
+bool _isRuntimeTypeExpr(Expression expr) => switch (expr) {
+  SimpleIdentifier(:final String name) => name == 'runtimeType',
+  PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+    identifier.name == 'runtimeType',
+  PropertyAccess(:final SimpleIdentifier propertyName) =>
+    propertyName.name == 'runtimeType',
+  _ => false,
+};
 
 /// 按宿主平台分支，或按运行时类型比较（`runtimeType ==` 换个写法的类型分派）。
-final _Rule _platformRule = _Rule.code(
-  'platform-branch',
-  RegExp(
-    r'\bPlatform\.is\w+|\bdefaultTargetPlatform\b|\bTargetPlatform\.|'
-    r'\bruntimeType\s*[!=]=|[!=]=\s*\w+\.runtimeType\b',
-  ),
-);
-
-const String _installers =
-    r'(?:Android|Windows|Mac|Ios|Flatpak|Unsupported)Updater';
-
-/// 按具体安装器类型分派：`is` / `is!`、对象模式与构造 `XxxUpdater(`。
-final _Rule _installerDispatchRule = _Rule.code(
-  'installer-dispatch',
-  RegExp('\\bis!?\\s+$_installers\\b|\\b$_installers\\s*\\('),
-);
-
-/// 安装器类在自己的声明里写自己的构造函数（`WindowsUpdater({…})`）不算分派。
-bool _isOwnDeclaration(_Hit hit) {
-  final RegExpMatch? m = RegExp('^($_installers)').firstMatch(hit.text);
-  return m != null && hit.symbol.split('.').first == m[1];
-}
-
-class _Rule {
-  _Rule.literal(this.name, bool Function(String) test)
-    : _literal = test,
-      _code = null,
-      _source = null,
-      _alsoLiterals = false;
-
-  _Rule.code(this.name, RegExp pattern, {bool alsoLiterals = false})
-    : _literal = null,
-      _code = pattern,
-      _source = null,
-      _alsoLiterals = alsoLiterals;
-
-  /// 在「注释挖空、字面量保留」的源码上匹配：规则同时涉及代码形状与字面量内容。
-  _Rule.source(this.name, RegExp pattern)
-    : _literal = null,
-      _code = null,
-      _source = pattern,
-      _alsoLiterals = false;
-
-  final String name;
-  final bool Function(String)? _literal;
-  final RegExp? _code;
-  final RegExp? _source;
-  final bool _alsoLiterals;
-
-  Iterable<_Hit> find(_Scan scan) sync* {
-    final bool Function(String)? literal = _literal;
-    if (literal != null) {
-      for (final _Literal l in scan.literals) {
-        if (literal(l.value)) yield _Hit(scan.symbolAt(l.offset), l.value);
-      }
+final _Rule _platformRule = _Rule('platform-branch', (_Scan scan) sync* {
+  for (final Token t in _tokensOf(scan)) {
+    if (t.lexeme == 'defaultTargetPlatform') {
+      yield _Hit(scan.symbolAt(t.offset), t.lexeme);
+      continue;
     }
-    final RegExp? code = _code;
-    if (code != null) {
-      for (final RegExpMatch m in code.allMatches(scan.code)) {
-        yield _Hit(scan.symbolAt(m.start), m[0]!);
-      }
-      if (_alsoLiterals) {
-        for (final _Literal l in scan.literals) {
-          final RegExpMatch? m = code.firstMatch(l.value);
-          if (m != null) yield _Hit(scan.symbolAt(l.offset), m[0]!);
-        }
-      }
-    }
-    final RegExp? source = _source;
-    if (source != null) {
-      for (final RegExpMatch m in source.allMatches(scan.source)) {
-        yield _Hit(
-          scan.symbolAt(m.start),
-          m[0]!.replaceAll(RegExp(r'\s+'), ' '),
-        );
+    if (t.next!.lexeme != '.') continue;
+    if (t.lexeme == 'TargetPlatform') {
+      yield _Hit(scan.symbolAt(t.offset), 'TargetPlatform.');
+    } else if (t.lexeme == 'Platform') {
+      final String member = t.next!.next!.lexeme;
+      if (member.startsWith('is') && member.length > 2) {
+        yield _Hit(scan.symbolAt(t.offset), 'Platform.$member');
       }
     }
   }
+  for (final BinaryExpression b in nodesOf<BinaryExpression>(scan.unit)) {
+    final String op = b.operator.lexeme;
+    if (op != '==' && op != '!=') continue;
+    if (_isRuntimeTypeExpr(b.leftOperand) ||
+        _isRuntimeTypeExpr(b.rightOperand)) {
+      yield _Hit(scan.symbolAt(b.offset), b.toSource());
+    }
+  }
+});
+
+const Set<String> _installerClasses = <String>{
+  'AndroidUpdater',
+  'WindowsUpdater',
+  'MacUpdater',
+  'IosUpdater',
+  'FlatpakUpdater',
+  'UnsupportedUpdater',
+};
+
+/// 按具体安装器类型分派：`is` / `is!`、对象模式与构造 `XxxUpdater(`。
+final _Rule _installerDispatchRule = _Rule('installer-dispatch', (
+  _Scan scan,
+) sync* {
+  for (final IsExpression e in nodesOf<IsExpression>(scan.unit)) {
+    final AstNode t = e.type;
+    if (t is NamedType && _installerClasses.contains(t.name.lexeme)) {
+      yield _Hit(
+        scan.symbolAt(e.offset),
+        '${e.notOperator == null ? 'is' : 'is!'} ${t.name.lexeme}',
+      );
+    }
+  }
+  for (final Token t in _tokensOf(scan)) {
+    if (_installerClasses.contains(t.lexeme) && t.next!.lexeme == '(') {
+      yield _Hit(scan.symbolAt(t.offset), '${t.lexeme}(');
+    }
+  }
+});
+
+/// 安装器类在自己的声明里写自己的构造函数（`WindowsUpdater({…})`）不算分派。
+bool _isOwnDeclaration(_Hit hit) {
+  final String owner = hit.symbol.split('.').first;
+  return _installerClasses.contains(owner) && hit.text == '$owner(';
+}
+
+class _Rule {
+  _Rule(this.name, this._finder);
+
+  factory _Rule.literal(String name, bool Function(String) test) =>
+      _Rule(name, (_Scan scan) sync* {
+        for (final _Literal l in scan.literals) {
+          if (test(l.value)) yield _Hit(scan.symbolAt(l.offset), l.value);
+        }
+      });
+
+  final String name;
+  final Iterable<_Hit> Function(_Scan scan) _finder;
+
+  Iterable<_Hit> find(_Scan scan) => _finder(scan);
 }
 
 class _Hit {
@@ -556,212 +748,82 @@ class _Hit {
 }
 
 // ---------------------------------------------------------------------------
-// 词法：把源码拆成「代码（字符串字面量与注释挖空）」+ 字面量表，再按 dart format
-// 的缩进把偏移映射到所在的顶层 / 成员声明（`Top` 或 `Class.member`）。
+// AST 语料包装：从 CompilationUnit 提取合并后的字符串字面量，并按 AST 节点
+// 的范围把偏移映射到所在的顶层 / 成员声明（`Top` 或 `Class.member`）。
 // ---------------------------------------------------------------------------
 
 class _Literal {
-  const _Literal(this.offset, this.end, this.value);
+  const _Literal(this.offset, this.value);
   final int offset;
-  final int end;
   final String value;
 }
 
+String _literalValueOf(StringLiteral literal) {
+  if (literal is SimpleStringLiteral) return literal.value;
+  if (literal is StringInterpolation) {
+    final StringBuffer buf = StringBuffer();
+    for (final InterpolationElement el in literal.elements) {
+      if (el is InterpolationString) {
+        buf.write(el.value);
+      } else if (el is InterpolationExpression) {
+        buf.write('\u0000');
+      }
+    }
+    return buf.toString();
+  }
+  if (literal is AdjacentStrings) {
+    final StringBuffer buf = StringBuffer();
+    for (final StringLiteral part in literal.strings) {
+      buf.write(_literalValueOf(part));
+    }
+    return buf.toString();
+  }
+  return '';
+}
+
 class _Scan {
-  _Scan(this.code, this.source, this.literals, this._lineStarts, this._lines);
+  _Scan(this.unit);
 
-  /// 源码，字符串字面量内容与注释替换成空格（偏移不变）；插值 `${...}` 里的代码保留。
-  final String code;
-
-  /// 源码，只把注释替换成空格（偏移不变）。
-  final String source;
+  final CompilationUnit unit;
 
   /// 字符串字面量（相邻字面量已合并成一个值；插值部分记作 U+0000）。
-  final List<_Literal> literals;
-  final List<int> _lineStarts;
-  final List<String> _lines;
+  late final List<_Literal> literals = <_Literal>[
+    for (final StringLiteral s in nodesOf<StringLiteral>(unit))
+      if (s.parent is! AdjacentStrings) _Literal(s.offset, _literalValueOf(s)),
+  ];
 
   String symbolAt(int offset) {
-    int line = 0;
-    while (line + 1 < _lineStarts.length && _lineStarts[line + 1] <= offset) {
-      line++;
-    }
-    String? member;
-    for (int i = line; i >= 0; i--) {
-      final String l = _lines[i];
-      if (l.trim().isEmpty) continue;
-      final int indent = l.length - l.trimLeft().length;
-      if (indent == 2 && member == null) {
-        member = _declName(l.trimLeft());
-      } else if (indent == 0) {
-        final String? top = _declName(l);
-        if (top == null) continue;
-        // 只有类型声明的缩进 2 才是成员；顶层函数体的缩进 2 是语句。
-        return member == null || !_isTypeDecl(l) ? top : '$top.$member';
+    AstNode node = unit;
+    String name = '<top>';
+    while (true) {
+      final AstNode? child = node.childEntities
+          .whereType<AstNode>()
+          .where((AstNode n) => n.offset <= offset && offset < n.end)
+          .firstOrNull;
+      if (child == null) return name;
+      node = child;
+      if (node is FunctionDeclaration && node.parent is! CompilationUnit) {
+        return name;
+      }
+      if (declarationKind(node) != null) {
+        final String symbol = declarationName(node)!;
+        if (node is ConstructorDeclaration) return symbol;
+        final String? owner = ownerOf(node);
+        return owner == null ? symbol : '$owner.$symbol';
+      }
+      if (node is CompilationUnitMember) {
+        name = switch (node) {
+          ClassDeclaration() => node.namePart.typeName.lexeme,
+          EnumDeclaration() => node.namePart.typeName.lexeme,
+          ExtensionTypeDeclaration() => node.namePart.typeName.lexeme,
+          MixinDeclaration() => node.name.lexeme,
+          ExtensionDeclaration() => node.name?.lexeme ?? name,
+          TypeAlias() => node.name.lexeme,
+          _ => name,
+        };
       }
     }
-    return member ?? '<top>';
   }
 }
 
-final RegExp _typeDecl = RegExp(
-  r'^(?:(?:abstract|final|sealed|base|interface)\s+)*'
-  r'(?:class|enum|mixin|extension(?:\s+type)?)\s+(\w+)',
-);
-
-bool _isTypeDecl(String line) => _typeDecl.hasMatch(line);
-
-String? _declName(String line) {
-  if (RegExp(r'^[})\]@/]|^(import|export|part|library)\b').hasMatch(line)) {
-    return null;
-  }
-  final RegExpMatch? type = _typeDecl.firstMatch(line);
-  if (type != null) return type[1];
-  final RegExpMatch? getter = RegExp(r'\b(?:get|set)\s+(\w+)').firstMatch(line);
-  if (getter != null) return getter[1];
-  final int paren = line.indexOf('(');
-  final int assign = line.indexOf(' =');
-  final int semi = line.indexOf(';');
-  final List<int> cuts = <int>[
-    paren,
-    assign,
-    semi,
-  ].where((int i) => i > 0).toList()..sort();
-  if (cuts.isEmpty) return null;
-  final RegExpMatch? name = RegExp(
-    r'(\w+)\s*(?:<[^>]*>)?\s*$',
-  ).firstMatch(line.substring(0, cuts.first));
-  return name?[1];
-}
-
-_Scan _scan(String src) {
-  final _Lexer lexer = _Lexer(src)..lexCode(0, nested: false);
-  final String code = lexer.code.toString();
-  final List<_Literal> raw = lexer.literals
-    ..sort((_Literal a, _Literal b) => a.offset.compareTo(b.offset));
-  // 相邻字面量（中间只有空白 / 注释）在 Dart 里就是一个字符串：合并后再匹配。
-  final List<_Literal> merged = <_Literal>[];
-  for (final _Literal l in raw) {
-    if (merged.isNotEmpty) {
-      final _Literal prev = merged.last;
-      if (prev.end <= l.offset &&
-          code.substring(prev.end, l.offset).trim().isEmpty) {
-        merged[merged.length - 1] = _Literal(
-          prev.offset,
-          l.end,
-          prev.value + l.value,
-        );
-        continue;
-      }
-    }
-    merged.add(l);
-  }
-  final List<String> lines = src.split('\n');
-  final List<int> starts = <int>[0];
-  for (int k = 0; k < src.length; k++) {
-    if (src[k] == '\n') starts.add(k + 1);
-  }
-  return _Scan(code, lexer.source.toString(), merged, starts, lines);
-}
-
-/// 递归下降的小词法器：代码段里遇到字符串就进字符串，字符串里遇到 `${` 就回到代码段，
-/// 直到配对的 `}`。两个输出缓冲与源码逐字符对齐（偏移不变）。
-class _Lexer {
-  _Lexer(this.src);
-
-  final String src;
-  final StringBuffer code = StringBuffer();
-  final StringBuffer source = StringBuffer();
-  final List<_Literal> literals = <_Literal>[];
-
-  void _emit(int from, int to, {required bool keepCode}) {
-    for (int k = from; k < to; k++) {
-      final String c = src[k];
-      code.write(keepCode || c == '\n' ? c : ' ');
-      source.write(c);
-    }
-  }
-
-  void _blankComment(int from, int to) {
-    for (int k = from; k < to; k++) {
-      final String c = src[k] == '\n' ? '\n' : ' ';
-      code.write(c);
-      source.write(c);
-    }
-  }
-
-  /// 词法化代码段，返回停下的位置：[nested] 时停在配对的 `}` 上（不消费它）。
-  int lexCode(int i, {required bool nested}) {
-    int depth = 0;
-    while (i < src.length) {
-      final String ch = src[i];
-      if (src.startsWith('//', i)) {
-        final int end = src.indexOf('\n', i);
-        final int stop = end < 0 ? src.length : end;
-        _blankComment(i, stop);
-        i = stop;
-        continue;
-      }
-      if (src.startsWith('/*', i)) {
-        final int end = src.indexOf('*/', i + 2);
-        final int stop = end < 0 ? src.length : end + 2;
-        _blankComment(i, stop);
-        i = stop;
-        continue;
-      }
-      final bool raw =
-          ch == 'r' &&
-          i + 1 < src.length &&
-          (src[i + 1] == "'" || src[i + 1] == '"') &&
-          (i == 0 || !RegExp(r'\w').hasMatch(src[i - 1]));
-      final int q = raw ? i + 1 : i;
-      if (q < src.length && (src[q] == "'" || src[q] == '"')) {
-        i = _lexString(i, q, raw: raw);
-        continue;
-      }
-      if (nested) {
-        if (ch == '{') {
-          depth++;
-        } else if (ch == '}') {
-          if (depth == 0) return i;
-          depth--;
-        }
-      }
-      _emit(i, i + 1, keepCode: true);
-      i++;
-    }
-    return i;
-  }
-
-  int _lexString(int start, int q, {required bool raw}) {
-    final String quote = src[q];
-    final bool triple = src.startsWith(quote * 3, q);
-    final String delim = triple ? quote * 3 : quote;
-    _emit(start, q + delim.length, keepCode: true);
-    int j = q + delim.length;
-    final StringBuffer value = StringBuffer();
-    while (j < src.length && !src.startsWith(delim, j)) {
-      if (!raw && src[j] == r'\' && j + 1 < src.length) {
-        value.write(src[j + 1]);
-        _emit(j, j + 2, keepCode: false);
-        j += 2;
-        continue;
-      }
-      if (!raw && src.startsWith(r'${', j)) {
-        value.write('\u0000');
-        _emit(j, j + 2, keepCode: true);
-        final int close = lexCode(j + 2, nested: true);
-        if (close < src.length) _emit(close, close + 1, keepCode: true);
-        j = close < src.length ? close + 1 : close;
-        continue;
-      }
-      value.write(src[j]);
-      _emit(j, j + 1, keepCode: false);
-      j++;
-    }
-    final int stop = j >= src.length ? src.length : j + delim.length;
-    _emit(j < src.length ? j : src.length, stop, keepCode: true);
-    literals.add(_Literal(start, stop, value.toString()));
-    return stop;
-  }
-}
+_Scan _scan(String rawSource) => _Scan(DartSource(rawSource).unit);

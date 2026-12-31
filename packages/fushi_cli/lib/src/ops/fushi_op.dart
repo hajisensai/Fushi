@@ -513,13 +513,18 @@ class OpUndoOutcome {
 /// 一次执行留下的撤销载荷：可 JSON 编码，持久化进本机 `ai_agent_actions`，
 /// 过了会话、重启 app 也能按 [FushiOp.undo] 的 [OpUndo.revert] 撤销。
 class OpUndoRecord {
-  const OpUndoRecord({required this.payload, this.before, this.after})
-    : _fields = null;
+  const OpUndoRecord({
+    required this.payload,
+    this.before,
+    this.after,
+    this.userConfirmed = false,
+  }) : _fields = null;
 
   OpUndoRecord._scoped(OpUndoRecord source, Set<String> fields)
     : payload = source.payload,
       before = source.before,
       after = source.after,
+      userConfirmed = source.userConfirmed,
       _fields = fields;
 
   static const String _fieldKey = '_fushiUndoFields';
@@ -538,6 +543,9 @@ class OpUndoRecord {
   /// 给人看的「改前 → 改后」（对话里与操作记录页显示）。可空。
   final String? before;
   final String? after;
+
+  /// 执行途中 app 弹过确认、用户点了同意：操作记录据此记「经你确认」。
+  final bool userConfirmed;
 }
 
 /// 由持有数据的后端实现的条件还原。必须在同一事务、领域写锁内或通过版本化命令
@@ -633,7 +641,7 @@ final class OpUndo {
 
   /// 撤销是用户对既有改动的反悔，不是新的一次外部 AI 操作：不受 AI 选择约束。
   Future<OpUndoOutcome> revert(Map<String, Object?> payload) =>
-      AiCallContext.detached(() => _revert(payload));
+      AiCallContext.reverting(() => _revert(payload));
 
   Future<OpUndoOutcome> _revert(Map<String, Object?> payload) async {
     try {

@@ -44,6 +44,21 @@ bool _mouseBindingSupported(TargetPlatform platform) {
 int? _domButtonFromPointerButtons(int buttons) =>
     domMouseButtonFromPointerButtons(buttons);
 
+/// 在快捷键录制 / 反查区域内捕获鼠标非主键，并经 [dispatchClaimedMouseAction] 认领。
+///
+/// `Listener` 不会阻断外层祖先：不认领时，若用户把鼠标侧键绑给了 `globalBack`，
+/// 录制器收到同一次按下后，事件会继续到达 app 根 `wrapWithGlobalNavigation` 的
+/// `_handleGlobalPointerDown`，直接把设置页 pop 掉（导致录制打断、改动丢失）。
+/// 行内录制器、编辑对话框捕获区、按键反查三处共用此单一入口。
+void _captureMouseButton(PointerDownEvent event, ValueChanged<int> onCaptured) {
+  dispatchClaimedMouseAction(event, () {
+    final int? button = _domButtonFromPointerButtons(event.buttons);
+    if (button == null) return false;
+    onCaptured(button);
+    return true;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Edit binding dialog
 // ---------------------------------------------------------------------------
@@ -296,9 +311,7 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
   /// unknown bitmasks are ignored (capture stays armed). Delegates to [_addMouse]
   /// which runs the same duplicate/conflict/reassignment flow as gamepad adds.
   void _onMouseCapturePointerDown(PointerDownEvent event) {
-    final int? button = _domButtonFromPointerButtons(event.buttons);
-    if (button == null) return;
-    unawaited(_addMouse(button));
+    _captureMouseButton(event, (int button) => unawaited(_addMouse(button)));
   }
 
   Future<void> _addMouse(int button) async {

@@ -202,7 +202,8 @@ void main() {
     final int showWindow = reveal.indexOf('ShowWindow(hwnd_', show);
     expect(show, greaterThanOrEqualTo(0));
     expect(showWindow, greaterThan(show));
-    final String failedShow = reveal.substring(show, showWindow);
+    final String failedShow = balancedBlockFrom(reveal, show);
+    expect(show + failedShow.length, lessThanOrEqualTo(showWindow));
     // 撤钩收口在 RollBackRevealArm（BUG-1471 / BUG-2746：上屏失败回滚只有一个出口），
     // 这里认调用，再单独确认该出口真的解钩并清 armed 标记。
     final String rollback = compactCode(
@@ -525,7 +526,8 @@ void main() {
       'msg.message==WM_TIMER&&liveness_timer',
       armBranch,
     );
-    final String armCode = threadMain.substring(armBranch, livenessBranch);
+    final String armCode = balancedBlockFrom(threadMain, armBranch);
+    expect(armBranch + armCode.length, lessThanOrEqualTo(livenessBranch));
     expect(
       armCode.contains('ReconcileSwallowedButtonsWithPhysicalState()'),
       isFalse,
@@ -953,12 +955,9 @@ void main() {
     const String leafContractDeclaration =
         'constexpr SampledInputShieldContract '
         'kLeafAquaplusSampledInputShieldContract =';
-    final int leafContractStart = hookSource.indexOf(leafContractDeclaration);
-    final int leafContractEnd = hookSource.indexOf('};', leafContractStart);
-    expect(leafContractStart, greaterThanOrEqualTo(0));
-    expect(leafContractEnd, greaterThan(leafContractStart));
+    final String code = maskComments(hookSource);
     final String leafContract = compactCode(
-      hookSource.substring(leafContractStart, leafContractEnd),
+      balancedBlockFrom(code, code.indexOf(leafContractDeclaration)),
     );
     final String barrier = compactCode(
       methodBody(

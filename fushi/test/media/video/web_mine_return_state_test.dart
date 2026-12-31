@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
+
+import '../../helpers/source_guard.dart' show methodBody, SourceLexicon;
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/web_video_controller_source.dart';
 
 /// 制卡队列重放前后的播放状态（集 / 站点字幕轨 / 音轨 / 位置）必须原样还给用户：
@@ -160,20 +163,13 @@ void main() {
       'assets/web_video/web_video_glue.js',
     ).readAsStringSync();
 
-    String body(String src, String start, String end) {
-      final int a = src.indexOf(start);
-      expect(a, greaterThanOrEqualTo(0), reason: 'missing $start');
-      final int b = src.indexOf(end, a + start.length);
-      expect(b, greaterThan(a), reason: 'missing $end after $start');
-      return src.substring(a, b);
-    }
+    final DartSource host = DartSource(page);
+    final DartSource web = DartSource(webSource);
+    String cleanup() =>
+        host.code(namedArgumentIn(host.body('_runMineQueue'), 'cleanup'));
 
     test('replay hides site subtitles and aligns audio before every cue', () {
-      final String run = body(
-        page,
-        'Future<void> _runMineQueue(',
-        'Future<String?> _mineQueuedRow(',
-      );
+      final String run = host.bodyCode('_runMineQueue');
       expect(run, contains('_prepareSiteForReplay()'));
       final int row = run.indexOf('mineRow:');
       final int prepare = run.indexOf('await _prepareSiteForReplay()', row);
@@ -184,22 +180,14 @@ void main() {
         greaterThan(prepare),
       );
       expect(run.indexOf('runner.capture(', row), greaterThan(prepare));
-      final String prep = body(
-        page,
-        'Future<void> _prepareSiteForReplay()',
-        'void _beginRestore(',
-      );
+      final String prep = host.bodyCode('_prepareSiteForReplay');
       expect(prep, contains('_setNativeSubtitlesHidden(true)'));
       expect(prep, contains("_selectSiteTextTrack('')"));
       expect(page, contains('_hideNativeSubtitles || _mineRunning'));
     });
 
     test('replay end restores subtitles, tracks and position', () {
-      final String run = body(
-        page,
-        'Future<void> _runMineQueue(',
-        'Future<String?> _mineQueuedRow(',
-      );
+      final String run = host.bodyCode('_runMineQueue');
       // 还原步骤是 [runWebMineQueueRound] 的 cleanup 列表（body 抛不抛都逐步执行，
       // BUG-4829），不再是一个 finally 块。
       final int cleanupAt = run.indexOf('cleanup: <Future<void> Function()>[');
@@ -208,25 +196,17 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: 'missing cleanup list',
       );
-      final String fin = run.substring(cleanupAt);
+      final String fin = cleanup();
       expect(fin, contains('_setNativeSubtitlesHidden(_hideNativeSubtitles)'));
       expect(fin, contains('_beginRestore(_replayOrigin)'));
     });
 
     test('mining handoff comes back to the original hosting', () {
       // 原生播放器页两档（制卡优先 / 画质优先）都交接到重放宿主，跑完换回交接前那一档。
-      final String nativeHandoff = body(
-        webSource,
-        'Future<void> _runWebMineQueue(',
-        'void _applyWebPendingRestore(',
-      );
+      final String nativeHandoff = web.bodyCode('_runWebMineQueue');
       expect(nativeHandoff, contains('returnHostingAfterMining: _webHosting'));
       expect(nativeHandoff, contains('mineReturnState:'));
-      final String finish = body(
-        page,
-        'void _finishMining(',
-        'WebMineReturnState? _currentReturnState()',
-      );
+      final String finish = host.bodyCode('_finishMining');
       expect(
         finish,
         contains(
@@ -238,11 +218,7 @@ void main() {
         contains('mineReturnState: auto ? origin?.paused() : origin'),
       );
       expect(finish, contains('_returnToPlayer('));
-      final String back = body(
-        page,
-        'Future<void> _returnToPlayer(',
-        '// ── 超分档',
-      );
+      final String back = host.bodyCode('_returnToPlayer');
       expect(back, contains('VideoFushiPage.neutralized('));
       expect(back, contains('webHosting: hosting'));
     });
@@ -250,47 +226,29 @@ void main() {
     // 拍板 design-nmv-webmine-rebuild-paused：空闲自动制卡途中 WebView 进程死掉，重建出的
     // 页面不能在用户不在场时自动播放出声。
     test('idle auto round restores to paused, rebuilt surface held paused', () {
-      final String run = body(
-        page,
-        'Future<void> _runMineQueue(',
-        'Future<String?> _mineQueuedRow(',
-      );
+      final String run = host.bodyCode('_runMineQueue');
       expect(
         run,
         contains('_replayOrigin = auto ? origin?.paused() : origin;'),
       );
       expect(run, contains('if (sawError || surfaceLost()) await _pause();'));
-      final String fin = run.substring(
-        run.indexOf('cleanup: <Future<void> Function()>['),
-      );
+      final String fin = cleanup();
       final int clear = fin.indexOf('_holdRebuiltSurfacePaused = false;');
       expect(clear, greaterThanOrEqualTo(0));
       expect(clear, lessThan(fin.indexOf('_beginRestore(_replayOrigin)')));
-      final String recover = body(
-        page,
-        'Future<void> _onSurfaceGone()',
-        'void _onSurfaceCreated(',
-      );
+      final String recover = host.bodyCode('_onSurfaceGone');
       expect(
         recover,
         contains('if (_mineRunning) _holdRebuiltSurfacePaused = true;'),
       );
-      final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
+      final String onState = host.bodyCode('_onState');
       expect(
         onState,
         contains('if (_holdRebuiltSurfacePaused && state.isPlaying)'),
       );
-      final String apply = body(
-        page,
-        'void _applyPendingRestore(',
-        'Future<void> _preStartSilentAudio()',
-      );
+      final String apply = host.bodyCode('_applyPendingRestore');
       expect(apply, contains('switch (plan.setPlaying)'));
-      final String nativeApply = body(
-        webSource,
-        'void _applyWebPendingRestore(',
-        '\n  }\n',
-      );
+      final String nativeApply = web.bodyCode('_applyWebPendingRestore');
       expect(nativeApply, contains('switch (plan.setPlaying)'));
       expect(nativeApply, contains('controller.pause()'));
     });
@@ -305,30 +263,30 @@ void main() {
           '      widget.returnHostingAfterMining != null || widget.closeAfterMining;',
         ),
       );
-      final String created = body(
-        page,
-        'void _onSurfaceCreated(InAppWebViewController _) {',
-        'unawaited(_applyShaderTier());',
-      );
+      final String created = host.bodyCode('_onSurfaceCreated');
       expect(created, contains('if (_isMiningHost && Platform.isWindows)'));
       expect(created, contains('_preStartSilentAudio()'));
+      final int shader = created.indexOf('unawaited(_applyShaderTier());');
+      expect(shader, greaterThan(created.indexOf('_preStartSilentAudio()')));
+      expect(
+        shader,
+        greaterThan(
+          created.indexOf('if (_isMiningHost && Platform.isWindows)'),
+        ),
+      );
       // 「会话音量残留还原」只给用户自己的页：后台制卡页开播时做它会把刚压低的会话放出声。
-      final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
+      final String onState = host.bodyCode('_onState');
       expect(onState, contains('!_isMiningHost &&'));
     });
 
     test('idle auto mining page gives up when it never starts', () {
-      final String init = body(page, 'void initState() {', '@override');
+      final String init = host.bodyCode('initState');
       expect(init, contains('if (widget.idleAutoMining)'));
       expect(
         init,
         contains('Timer(kWebMineAutoStartTimeout, _onAutoStartTimeout)'),
       );
-      final String timeout = body(
-        page,
-        'void _onAutoStartTimeout()',
-        'Future<void> _initGuarded()',
-      );
+      final String timeout = host.bodyCode('_onAutoStartTimeout');
       expect(timeout, contains('_autoRunTriggered || _mineRunning'));
       expect(timeout, contains('_finishMining(auto: true'));
       // 截止 Timer 经 StateResourceScope 登记，随 dispose / 挂载失败取消（BUG-5604）。
@@ -339,11 +297,7 @@ void main() {
         ),
       );
       // 打开时队列已空：直接收尾，不等截止。
-      final String refresh = body(
-        page,
-        'Future<void> _refreshMinePending()',
-        'void _maybeAutoRunMineQueue()',
-      );
+      final String refresh = host.bodyCode('_refreshMinePending');
       expect(refresh, contains('n == 0 &&'));
       expect(refresh, contains('widget.idleAutoMining &&'));
       expect(refresh, contains('_finishMining(auto: true, status: null)'));
@@ -358,44 +312,32 @@ void main() {
           'bool get _playheadIsUsers => !_mineRunning && !_isMiningHost;',
         ),
       );
-      final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
+      final String onState = host.bodyCode('_onState');
       expect(onState, contains('if (_playheadIsUsers) {'));
       // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_recordProgress]，门在它开头。
-      final String persist = body(
-        page,
-        'Future<void> _recordProgress(int posMs) async {',
-        'Future<void> _flushPosition() async {',
-      );
+      final String persist = host.bodyCode('_recordProgress');
       final int gate = persist.indexOf(
         'if (!_playheadIsUsers || _row == null) return;',
       );
       expect(gate, greaterThanOrEqualTo(0));
       expect(gate, lessThan(persist.indexOf('.record(')));
-      final String flush = body(
-        page,
-        'Future<void> _flushPosition() async {',
-        '/// 每条站点播放快照都过一次',
-      );
+      final String flush = host.bodyCode('_flushPosition');
       expect(flush, contains('await _recordProgress(pos);'));
       expect(flush, isNot(contains('.record(')));
     });
 
     test('background mining page closes its own route', () {
-      final String close = body(
-        page,
-        'void _closeAfterMining({',
-        'WebMineReturnState? _currentReturnState()',
-      );
+      final String close = host.bodyCode('_closeAfterMining');
       expect(close, isNot(contains('.maybePop(')));
       expect(close, contains('ModalRoute.of(context)'));
       expect(close, contains('navigator.removeRoute(route)'));
     });
 
     test('glue: empty track id selects the none track', () {
-      final String select = body(
+      final String select = methodBody(
         glue,
-        'function selectNetflixTrack(trackId)',
-        'function selectNetflixAudioTrack(',
+        'function selectNetflixTrack(',
+        lexicon: SourceLexicon.js,
       );
       expect(select, contains("trackId === ''"));
       expect(select, contains('isNoneTrack'));

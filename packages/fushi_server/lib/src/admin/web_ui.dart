@@ -161,6 +161,10 @@ pre{margin:12px 0 0;background:var(--md-sys-color-surface-container-lowest);bord
 .pin-card{display:flex;gap:12px 24px;align-items:center;flex-wrap:wrap}
 .pin-card > div{flex:1 1 240px;min-width:0}
 .pin{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,monospace;font-size:44px;font-weight:600;letter-spacing:.18em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* 连接浏览器扩展 */
+.ext-block{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ext-block[hidden]{display:none}
+.ext-block > *{margin:0}
 .pulse{display:inline-block;width:10px;height:10px;border-radius:50%;background:currentColor;margin-right:8px;animation:pulse 1.6s infinite}
 @keyframes pulse{50%{opacity:.25}}
 /* AI 会话 */
@@ -239,6 +243,18 @@ main{grid-column:1;padding:4px 16px 48px}
 <h3 class="kit-section-title">已配对设备</h3>
 <div class="setting-list is-surface" id="peers"><div class="skeleton"></div><div class="skeleton"></div></div>
 <p class="note"><span id="lb-link-state"></span> 标为「我的设备」的已配对设备在本机没有 Fushi 账户时，会跟随本机（当前 Profile）的排行榜账户自动登录：设备只交来它自己的公钥，由本机账户代绑；私钥 / 恢复码不外传。配对不会自动标记；只有配对时证明过设备钥匙的设备能标（旧版客户端需升级后重新配对）。仅 TLS 下可用，总开关在「设置」。</p>
+<h3 class="kit-section-title">连接浏览器扩展</h3>
+<div class="card" id="ext-connect">
+<p class="kit-supporting">浏览器里的 Fushi 扩展可以直接连这台服务端查词、制卡。每个浏览器单独签一枚 token，不用了只吊销那一枚；它只能用扩展的功能，进不了你的库、同步数据和设置。</p>
+<p class="kit-supporting">还没装扩展的话：电脑上有 Fushi，就在它的「浏览器扩展」页按引导安装；没有的话，下载 Fushi 源码，在 Chrome / Edge 的扩展管理页打开「开发者模式」，点「加载已解压的扩展程序」，选源码里的 tools/browser-extension 文件夹（这样装的扩展要自己更新）。</p>
+<div class="ext-block" id="ext-address"><div class="skeleton"></div></div>
+<form class="ext-block" id="ext-form"><label class="field">这个浏览器的名字（可空）<input type="text" id="ext-name" maxlength="64" autocomplete="off" placeholder="客厅电脑的 Chrome"></label>
+<div class="action-row"><button class="primary-button" type="submit" id="btn-ext-issue"><span class="msr-slot" data-fushi-icon="add"></span>签发 token</button></div></form>
+<div class="ext-block" id="ext-issued" role="status" hidden></div>
+<p class="kit-supporting">在扩展的设置页打开「高级 › 连接与诊断 › 高级连接设置」：地址整条填进「主机或地址」，token 填进「Token（API 密钥）」，端口留空，再点「保存并检测」。</p>
+<div class="ext-block" id="ext-mining"></div>
+</div>
+<div class="setting-list is-surface" id="ext-tokens"><div class="skeleton"></div></div>
 <h3 class="kit-section-title">配置文件寄存<span class="kit-spacer"></span><span id="prof-state"></span></h3>
 <div class="card"><div class="card-head"><div class="card-head-copy"><p class="kit-supporting">已配对设备在「互联 → 上传配置 / 下载配置」里把配置方案（Profile）推到本机寄存，另一台设备再拉走。本机只寄存、不应用；设备拉取时交出标「分发中」的那一份（缺省为最近收到的）。凭据已由发送端剔除。仅 TLS 下可用。</p></div><button class="text-button" id="btn-prof-toggle"></button></div></div>
 <div class="setting-list is-surface" id="profiles"></div>
@@ -360,6 +376,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <section id="s-anki">
 <div class="card"><h2 class="kit-title-medium">Anki 落地</h2>
 <p class="kit-supporting">打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。</p>
+<p class="kit-supporting">想让卡片进你电脑上的桌面 Anki，走的就是这一页：在下面登录桌面 Anki 用的同一个同步账号，桌面 Anki 同步后就能看到。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。</p>
 <div class="kv-grid" id="anki-status"></div>
 <div class="action-row"><label class="switch-row"><span class="switch"><input type="checkbox" id="anki-landing"><span></span></span><span>接收其他设备的卡片</span></label><span class="kit-spacer"></span>
 <button class="text-button" id="btn-anki-run">立即落地</button><button class="text-button" id="btn-anki-retry">重试失败的卡</button></div>
@@ -372,7 +389,7 @@ main{grid-column:1;padding:4px 16px 48px}
 
 <section id="s-srs">
 <div class="card"><h2 class="kit-title-medium">Fushi 复习</h2>
-<p class="kit-supporting">本机替已配对设备保管 Fushi 复习的收藏：手机可以远程复习、制卡落到这里，Yomitan 可经下面的 AnkiConnect 往这里加卡。勾选要提供的配置文件（每门语言一份）；不勾选任何一份 = 关闭。同步位置开了端到端加密的配置文件暂不支持。</p>
+<p class="kit-supporting">本机替已配对设备保管 Fushi 复习的收藏：手机可以远程复习、制卡落到这里，Yomitan 等工具可经下面的 AnkiConnect 兼容接口把卡加进这里。勾选要提供的配置文件（每门语言一份）；不勾选任何一份 = 关闭。同步位置开了端到端加密的配置文件暂不支持。</p>
 <div class="kv-grid" id="srs-status"></div>
 <div id="srs-migration"></div>
 <div id="srs-retained"></div>
@@ -409,6 +426,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div id="srs-rwkv"></div></div>
 <h3 class="kit-section-title">AnkiConnect 兼容接口</h3>
 <div class="card">
+<p class="kit-supporting">让 Yomitan 这类支持 AnkiConnect 的工具把卡加进这台服务端的 Fushi 复习。它不会把卡发到你电脑上的桌面 Anki：要进桌面 Anki，请在「Anki」页登录 AnkiWeb 或自建同步服务器。Fushi 浏览器扩展也不走这里，请到「配对 › 连接浏览器扩展」。</p>
 <p class="kit-supporting">默认关闭。只监听本机时可以不设 key；监听局域网地址必须设 key。每份配置文件可以有自己的 key（Yomitan 里一门语言一个 key），共用 key 落到默认那份。</p>
 <div id="srs-ankiconnect"></div></div>
 </section>
@@ -731,6 +749,12 @@ $('#btn-scan').onclick = guard(async()=>{ await post('scan'); toast(T('已开始
 // ── 配对 ──
 function setPairBadge(pending){ $('#pair-badge').hidden = !pending; }
 // BUG-4391：管理员签发一次性配对链接（票据配对不走 PIN 预算）。再签一张即作废上一张。
+async function copyField(input){
+  // 明文 http 访问 WebUI 时不是安全上下文，没有 navigator.clipboard，退回选中复制。
+  if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(input.value);
+  else { input.select(); if (!document.execCommand('copy')) throw new Error(T('浏览器不让复制，请手动选中')); }
+  toast(T('已复制'));
+}
 let pairLinkTimer = null;
 function clearPairLink(){
   clearTimeout(pairLinkTimer);
@@ -746,15 +770,15 @@ $('#btn-pair-link').onclick = guard(async()=>{
   out.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin:8px 0"><div style="width:min(100%,max(240px,40vmin));background:#fff;border-radius:8px;overflow:hidden;line-height:0">${r.qrSvg}</div><p class="kit-supporting" style="margin:0;text-align:center">${esc(T('用手机上的 Fushi 扫码：互联 › 配对 › 扫码'))}</p></div>${r.needsPublicAddress ? `<p class="kit-supporting" role="alert" style="color:var(--md-sys-color-error,#b3261e)">${esc(T('链接里只有容器内部 / 本机地址，手机连不上。请先在「设置 › 远程访问」的公网地址里填写手机能访问到的地址。'))}</p>` : ''}<div class="action-row"><input id="pair-link-uri" class="mono" readonly value="${esc(r.uri)}"><button class="text-button" id="btn-pair-link-copy">${esc(T('复制'))}</button></div><p class="kit-supporting">${esc(T('{0} 分钟内有效，只能用一次。在 Fushi 的互联设置里点「粘贴配对链接」使用。', Math.max(1, Math.round(r.expiresInSeconds/60))))}</p>`;
   pairLinkTimer = setTimeout(clearPairLink, Math.max(1, r.expiresInSeconds) * 1000);
   out.hidden = false;
-  $('#btn-pair-link-copy').onclick = guard(async()=>{
-    const input = $('#pair-link-uri');
-    // 明文 http 访问 WebUI 时不是安全上下文，没有 navigator.clipboard，退回选中复制。
-    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(input.value);
-    else { input.select(); if (!document.execCommand('copy')) throw new Error(T('浏览器不让复制，请手动选中')); }
-    toast(T('已复制'));
-  });
+  $('#btn-pair-link-copy').onclick = guard(()=>copyField($('#pair-link-uri')));
 });
+// 几块各读各的：一块读不出来不拖住别的；有失败照样抛给调用方。
 async function loadPairing(){
+  const parts = await Promise.allSettled([loadPeers(), loadProfiles(), loadExtensions()]);
+  const failed = parts.find(p=>p.status==='rejected');
+  if (failed) throw failed.reason;
+}
+async function loadPeers(){
   const p = await api('pairing');
   setPairBadge(p.pending);
   const lockClass = {lan:T('局域网'), p2p:T('P2P 隧道'), public:T('公网或反向代理')};
@@ -773,8 +797,107 @@ async function loadPairing(){
   $('#lb-link-state').innerHTML = lb.enabled ? (lb.tls ? tag('ok', T('自动登录已开')) : tag('warn', T('自动登录已开，但 TLS 关着——端点在明文下拒绝访问'))) : tag('', T('自动登录已关'));
   $('#peers').querySelectorAll('[data-revoke]').forEach(b=>b.onclick=guard(async()=>{ if(!await ask(T('吊销该设备？'), true)) return; await del('pairing/peers/'+encodeURIComponent(b.dataset.revoke)); toast(T('已吊销')); loadPairing(); }));
   $('#peers').querySelectorAll('[data-owner]').forEach(b=>b.onclick=guard(async()=>{ const on = b.dataset.on!=='1'; if(on && !await ask(T('标为「我的设备」？它将能跟随本机的 Fushi 排行榜账户自动登录（代绑出去的设备钥匙在账户里是满权限）。只标你自己的设备。'))) return; await put('pairing/peers/'+encodeURIComponent(b.dataset.owner)+'/owner',{owner:on}); toast(on?T('已标为我的设备'):T('已取消')); loadPairing(); }));
-  await loadProfiles();
 }
+// ── 连接浏览器扩展 ──
+// 可复制的只读框（地址 / token）。
+const copyRow = (value, label, copyLabel) => `<div class="path-ctl"><input type="text" class="mono" readonly value="${esc(value)}" aria-label="${esc(label)}"><button class="text-button" type="button" data-copy aria-label="${esc(copyLabel)}">${esc(T('复制'))}</button></div>`;
+const bindCopy = (root) => root.querySelectorAll('[data-copy]').forEach(b=>b.onclick=guard(()=>copyField(b.previousElementSibling)));
+const extNote = (text, warn) => `<p class="kit-supporting"${warn?' role="alert"':''}>${warn?tag('warn', T('注意'))+' ':''}${esc(text)}</p>`;
+// 公网地址里扩展用不了的那些，按服务端给的原因码说。
+const EXT_URL_REASON = {path:T('扩展只认不带路径的地址'), plain_http:T('服务端开着 TLS，不接受 http 连接'), ip_certificate:T('用 IP 的 https 地址拿到的是服务端自己的自签证书，浏览器不信任'), invalid:T('不是 http / https 地址')};
+const extIgnored = (list) => list.map(x=>extNote(T('扩展用不了公网地址 {0}：{1}。', x.url, EXT_URL_REASON[x.reason] || x.reason))).join('');
+const isLoopbackHost = (h) => h==='localhost' || h==='[::1]' || /^127\./.test(h);
+// 扩展的请求从 service worker 发出，浏览器只放行受信任证书：自签证书在标签页里点过警告也没用。所以服务端自己开着
+// TLS 时，只有挂了受信任证书的公网地址能用；关着时才给明文直连地址。
+function extAddressHtml(c){
+  if (!c.running) return extNote(T('互联服务没在运行，扩展现在连不上。'), true);
+  const here = location.hostname, local = isLoopbackHost(here);
+  const direct = !c.tls && (!c.loopbackOnly || local) ? 'http://'+here+':'+c.port : '';
+  const all = [...c.publicUrls, ...(direct && !c.publicUrls.includes(direct) ? [direct] : [])];
+  const out = all.length ? [`<b>${esc(T('服务端地址'))}</b>`, ...all.map(u=>copyRow(u, T('服务端地址'), T('复制地址 {0}', u)))] : [];
+  if (all.length > 1) out.push(extNote(T('任选一条这个浏览器打得开的。')));
+  // 只听本机：没有反代之类的公网地址时，别的电脑一定连不上——哪怕上面给出了 localhost 地址。
+  const localOnly = c.loopbackOnly && !c.publicUrls.length ? extNote(T('互联服务只监听本机，只有服务端那台机器上的浏览器连得上。要从别的电脑连，请到「设置」改绑定地址并重启服务端。'), true) : '';
+  if (c.tls) {
+    if (!all.length) out.push(extNote(T('扩展现在连不上这台服务端：它用的是自签证书，而浏览器扩展只接受浏览器信任的证书，在标签页里点过证书警告也不行。'), true));
+    out.push(extNote(all.length
+      ? T('先用这个浏览器的无痕窗口打开上面的 https 地址：出现证书警告，或地址栏显示「不安全」，就说明证书不受信任，扩展用不了它。在普通窗口里看也行，但以前点过「继续前往」的警告不会再出现，要看地址栏。')
+      : T('两种办法：① 在反向代理或 Tailscale Serve 上挂受信任的证书，再把它的 https 地址（不带路径）填进「设置 › 远程访问」的公网地址；② 只在可信的家庭网络里用时，到「设置」关掉 TLS 并重启服务端。关掉后所有设备都走明文，已配对设备可能要重新填地址；这个 WebUI 也从 https:// 变成 http://，重启后要按新地址打开、重新登录。')));
+    out.push(extIgnored(c.ignoredUrls), localOnly);
+    if (!all.length) out.push(`<div class="action-row"><button class="text-button" type="button" data-ext-go="settings">${esc(T('打开设置'))}</button></div>`);
+    return out.join('');
+  }
+  out.push(extIgnored(c.ignoredUrls), localOnly);
+  if (direct && local && !c.loopbackOnly) out.push(extNote(T('你是用本机地址打开这个页面的：别的电脑要把地址里的 {0} 换成服务端的局域网 IP 或主机名。', here)));
+  if (direct && c.inContainer) out.push(extNote(T('服务端在容器里：如果改过端口映射的宿主机一侧（FUSHI_SYNC_PORT），请把地址里的端口换成它。')));
+  if (all.some(u=>u.startsWith('http:') && !isLoopbackHost(new URL(u).hostname))) out.push(extNote(T('http 地址不加密，token 和查的词在网络上看得见：只在可信的家庭网络里用。'), true));
+  return out.join('');
+}
+function extMiningHtml(m){
+  if (!m) return '';
+  const to = (page, label) => `<button class="text-button" type="button" data-ext-go="${page}">${esc(label)}</button>`;
+  const anki = to('anki', T('打开 Anki 页')), srs = to('srs', T('打开复习页'));
+  const media = extNote(T('带截图、动图或句子音频的卡服务端还做不了，扩展会报失败；这类卡请连接电脑上的 Fushi。'));
+  if (m.destination==='anki' && m.ready) return extNote(T('用扩展制的卡写进这台服务端的 Anki 牌组集合，再随「Anki」页的账号同步到你的桌面 Anki。')) + media + `<div class="action-row">${anki}</div>`;
+  if (m.destination==='review' && m.ready) return extNote(T('用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。')) + media + `<div class="action-row">${srs}${anki}</div>`;
+  if (m.destination==='anki') return extNote(T('扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号，或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。'), true) + `<div class="action-row">${anki}${srs}</div>`;
+  if (m.destination==='review') return extNote(T('Fushi 复习的数据正在升级或升级没成功，处理好之前用扩展制不了卡，请到「复习」页查看。'), true) + `<div class="action-row">${srs}</div>`;
+  return extNote(T('扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。'), true) + `<div class="action-row">${anki}${srs}</div>`;
+}
+// 刚签的 token 只在这块里出现一次：只有用户点「我已保存」或吊销这一枚才收起，不按轮询回来的列表收
+// （签发前就发出的那次轮询，回包里还没有这一枚）。
+function closeExtIssued(){ const box = $('#ext-issued'); box.innerHTML = ''; box.hidden = true; }
+// 2.5 秒一次的轮询只在内容真变了时重画：不抢复制按钮的焦点、不打断选中的文字。
+const extPainted = {};
+function extPaint(id, html, bind){
+  if (extPainted[id] === html) return;
+  extPainted[id] = html;
+  const box = $(id);
+  box.innerHTML = html;
+  bindCopy(box);
+  box.querySelectorAll('[data-ext-go]').forEach(b=>b.onclick=()=>go(b.dataset.extGo, true));
+  if (bind) bind(box);
+}
+const extName = (x) => x.name || T('没起名字的浏览器');
+let extLoaded = false;
+async function loadExtensions(){
+  let r;
+  try { r = await api('pairing/extensions'); }
+  catch (e) {
+    // 一次都没读到过：把加载骨架换成原因。之后的轮询读到了会自己换掉；读到过的就留着上次的内容。
+    if (!extLoaded) { extPaint('#ext-address', extNote(T('读不到浏览器扩展的连接信息：{0}', e.message), true)); extPaint('#ext-tokens', ''); }
+    throw e;
+  }
+  extLoaded = true;
+  extPaint('#ext-address', extAddressHtml(r.connection));
+  extPaint('#ext-mining', extMiningHtml(r.mining));
+  extPaint('#ext-tokens', r.tokens.map(x=>`<div class="setting-row"><div class="list-lead">${icon('pairing')}</div><div class="setting-copy"><strong>${esc(extName(x))}</strong><small>${esc(T('签发于 {0}', fmtTime(x.createdAtMs)))}</small></div><div class="setting-trail"><button class="plain-button danger-button" data-ext-revoke="${esc(x.id)}" data-name="${esc(extName(x))}" data-at="${esc(fmtTime(x.createdAtMs))}" aria-label="${esc(T('吊销 {0}（签发于 {1}）', extName(x), fmtTime(x.createdAtMs)))}">${esc(T('吊销'))}</button></div></div>`).join('') || empty(T('还没有给浏览器扩展签发 token'), 'pairing'),
+    box=>box.querySelectorAll('[data-ext-revoke]').forEach(b=>b.onclick=guard(async()=>{
+      if (!await ask(T('吊销「{0}」（签发于 {1}）的 token？用它的浏览器会立刻连不上，要重新签一枚。', b.dataset.name, b.dataset.at), true)) return;
+      await del('pairing/extensions/'+encodeURIComponent(b.dataset.extRevoke));
+      if ($('#ext-issued').dataset.token===b.dataset.extRevoke) closeExtIssued();
+      toast(T('已吊销')); await loadExtensions();
+    })));
+}
+$('#ext-form').onsubmit = (e)=>{ e.preventDefault(); issueExtToken(); };
+const issueExtToken = guard(async()=>{
+  const button = $('#btn-ext-issue');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const r = await post('pairing/extensions', {name: $('#ext-name').value});
+    $('#ext-name').value = '';
+    const box = $('#ext-issued');
+    box.dataset.token = r.id;
+    const title = T('「{0}」的 token', extName(r));
+    box.innerHTML = `<b>${esc(title)}</b>${copyRow(r.token, title, T('复制 token'))}${extNote(T('只显示这一次。没来得及复制就吊销它，再签一枚。'))}<div class="action-row"><button class="plain-button" type="button" id="btn-ext-done">${esc(T('我已保存'))}</button></div>`;
+    box.hidden = false;
+    bindCopy(box);
+    $('#btn-ext-done').onclick = ()=>{ closeExtIssued(); $('#ext-name').focus(); };
+    box.querySelector('input').focus();
+  } finally { button.disabled = false; }
+  await loadExtensions();
+});
 async function loadProfiles(){
   const r = await api('profiles');
   $('#prof-state').innerHTML = r.enabled ? (r.tls ? tag('ok', T('已允许')) : tag('warn', T('已允许，但 TLS 关着——端点在明文下拒绝访问'))) : tag('', T('未允许（默认）'));
@@ -1453,7 +1576,7 @@ async function loadSrs(){
   const ac = st.ankiConnect || {};
   const kv = [
     [T('状态'), st.enabled ? T('已开启') : T('未开启（没有勾选配置文件）')],
-    ['AnkiConnect', ac.listening ? T('监听 {0}:{1}', ac.bind, ac.listeningPort) : (ac.enabled ? T('未监听') + (ac.lastError ? T('：') + ac.lastError : '') : T('关闭'))],
+    [T('AnkiConnect 兼容接口'), ac.listening ? T('监听 {0}:{1}', ac.bind, ac.listeningPort) : (ac.enabled ? T('未监听') + (ac.lastError ? T('：') + ac.lastError : '') : T('关闭'))],
   ];
   $('#srs-status').innerHTML = kvHtml(kv);
   renderSrsMigration(st.generation);
@@ -1515,7 +1638,7 @@ async function loadSrs(){
   const setNote = (isSet) => isSet ? ` <span class="muted">${esc(T('(已设置，留空不改)'))}</span>` : '';
   // 停止提供的配置文件没有输入框，留下的 key 只在这里看得到、清得掉。
   const keyed = Object.keys(ac.profileKeysSet||{}).filter(uid=>ac.profileKeysSet[uid]).map(uid=>list.find(p=>p.uid===uid)||{uid});
-  $('#srs-ankiconnect').innerHTML = `<div class="action-row">${swLabel('id="ac-enabled"', ac.enabled, T('开关'))}</div>
+  $('#srs-ankiconnect').innerHTML = `<div class="action-row">${swLabel('id="ac-enabled"', ac.enabled, T('允许其他工具往 Fushi 复习加卡'))}</div>
     <div class="form-grid">
     <label class="field">${esc(T('监听地址'))}${choiceCtl('ac-bind', BIND_CHOICES(), ac.bind||'127.0.0.1')}</label>
     <label class="field">${esc(T('端口'))}<input type="number" id="ac-port" value="${ac.port||8765}"></label>
@@ -1792,7 +1915,7 @@ async function loadAiDetail(){
 let dictsLoaded=false;
 const DICT_TYPE = {term:T('术语'), frequency:T('频率'), pitch:T('音调'), kanji:T('汉字')};
 // 与 app 的内容语言选择器同一组常用标签（content_language_picker.dart 的 kContentLanguageOptions）。
-const DICT_LANGS = [['ja',T('日语 (ja)')], ['zh-Hans',T('简体中文 (zh-Hans)')], ['zh-Hant',T('繁体中文 (zh-Hant)')], ['ko',T('韩语 (ko)')], ['en',T('英语 (en)')]];
+const DICT_LANGS = [['ja',T('日语 (ja)')], ['zh-Hans',T('简体中文 (zh-Hans)')], ['zh-Hant',T('繁体中文 (zh-Hant)')], ['ko',T('韩语 (ko)')], ['en',T('英语 (en)')], ['hi',T('印地语 (hi)')]];
 const langLabel = (code) => { const o = DICT_LANGS.find(([c])=>c===code); return o ? o[1] : code; };
 const LANG_TAG_RE = /^[A-Za-z0-9-]{2,35}$/;
 // BCP-47 大小写规范化（同 app 的 canonicalDictionaryLanguageTag）：主语言小写、4 字母文字子标签首字母大写、地区大写，下划线当连字符。

@@ -119,22 +119,22 @@ class ServerAiRoute {
     ),
     write: (AiAgentRoutes routes) =>
         prefs.setPref(kServerAiAgentRoutesPref, routes.toJson()),
+    // 无头服务端没有用户能点的界面：长期用 API 照命令行给的记（`ai route-set api` 是配好服务
+    // 端脚本的正常一步），差异登记在 docs/agent/server-parity-gaps.md。
+    confirmApi: null,
     providerOf: (AiFeature _) => provider(),
     // [admit] 已经把「本来就发不出请求」的放过去了，走到核对的都要有结论。
     isAiEnabled: () => true,
     pathOf: serverAiFeatureAgentPathOf,
     ops: serverOpIds,
-    onChoice:
-        (AiRouteChoice choice, AiAgentRoutes before, AiAgentRoutes after) =>
-            recordAiRouteChoice(
-              db,
-              choice,
-              before,
-              after,
-              sessionId: _kCliSessionId,
-              mount: AiRouteOpMount.server,
-              clock: _clock,
-            ),
+    onChoice: (AiRouteChoice choice, AiRouteSaved saved) => recordAiRouteChoice(
+      db,
+      choice,
+      saved,
+      sessionId: _kCliSessionId,
+      mount: AiRouteOpMount.server,
+      clock: _clock,
+    ),
   );
 
   /// `server.settings.ai.route.*`。

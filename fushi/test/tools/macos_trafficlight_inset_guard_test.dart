@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-869 的**当前形态**守卫。
 ///
@@ -20,20 +21,9 @@ import 'package:test/test.dart';
 /// `debugDefaultTargetPlatformOverride` 伪装不了，Linux CI 上跑不出真 macOS 布局。
 void main() {
   test('桌面壳不再为交通灯预留 SafeArea 顶部带（BUG-869 的旧形态）', () {
-    final String source = File(
+    final String body = DartSource.file(
       'lib/src/pages/implementations/home_page.dart',
-    ).readAsStringSync();
-
-    final int start = source.indexOf('Widget _buildDesktopLayout(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '_buildDesktopLayout must exist in home_page.dart.',
-    );
-    final int next = source.indexOf('\n  Widget ', start + 1);
-    final String body = next > start
-        ? source.substring(start, next)
-        : source.substring(start);
+    ).bodyCode('_buildDesktopLayout');
 
     expect(
       RegExp(

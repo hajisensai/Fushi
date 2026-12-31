@@ -2,12 +2,22 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        CompilationUnit,
+        Directive,
+        Expression,
+        ImportDirective,
+        MethodInvocation,
+        SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// BUG-2017 源码守卫：**章节 XHTML 只能经 `EpubBook.parseChapterHtml` 进 DOM**。
 ///
@@ -39,8 +49,8 @@ const Map<String, String> kAllowedRawHtmlParseFiles = <String, String>{
       'text/html，可能是 cp1251 等编码解码后的文本），与 nyaa_client 同类，不是 EPUB 章节 XHTML；'
       '与 XHTML 自闭合语义无关，走归一化只会平添开销。',
   '../packages/fushi_anki/lib/src/anki_glossary_css.dart':
-      '制卡释义 HTML（popup.js 导出的 `.yomitan-glossary` 片段，BUG-3224）不是 EPUB '
-      '章节 XHTML：只用解析结果做 CSS 选择器命中判断，最终输出仍是原字符串，'
+      '制卡释义 HTML（popup.js 导出的 `.yomitan-glossary` 片段，BUG-3224）不是 EPUB 章节 XHTML：'
+      '只用解析结果做 CSS 选择器命中判断，最终输出仍是原字符串，'
       '且 fushi_anki 不依赖 fushi_engine（无法调 parseChapterHtml）。',
   'lib/src/srs/srs_html_card.dart':
       'Anki 卡面 HTML（渲染器给出的问题 / 答案面）不是 EPUB 章节 XHTML：WebView 卡面按 '
@@ -61,44 +71,36 @@ List<SourceFile> _scannedDartFiles() => <SourceFile>[
     if (!e.path.endsWith(_kSelfPath)) e,
 ];
 
-/// 该文件把 `package:html/parser.dart` 导成了什么名字（`as x` 或裸导入）。
-/// 没导入返回 null。
-String? _htmlParserPrefix(String maskedSource) {
-  final RegExp aliased = RegExp(
-    r'''import\s+['"]package:html/parser\.dart['"]\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*;''',
-  );
-  final Match? m = aliased.firstMatch(maskedSource);
-  if (m != null) return m.group(1);
-  final RegExp bare = RegExp(
-    r'''import\s+['"]package:html/parser\.dart['"]\s*;''',
-  );
-  return bare.hasMatch(maskedSource) ? '' : null;
-}
+/// 该编译单元把 `package:html/parser.dart` 导成了哪些前缀（裸导入记为 `''`）。
+/// 没导入返回空集。
+Set<String> _htmlParserPrefixes(CompilationUnit unit) => <String>{
+  for (final Directive d in unit.directives)
+    if (d is ImportDirective && d.uri.stringValue == 'package:html/parser.dart')
+      d.prefix?.name ?? '',
+};
 
 List<String> _rawParseHits() {
   final List<String> hits = <String>[];
   for (final SourceFile file in _scannedDartFiles()) {
+    if (!file.text.contains('package:html/parser.dart')) continue;
     final String rel = file.path;
-    // 掩掉注释（等长空白，行号不变），否则注释里讲这条规则的文字会自己命中。
-    final String masked = file.masked;
-    final String? prefix = _htmlParserPrefix(masked);
-    if (prefix == null) continue;
-    final RegExp call = prefix.isEmpty
-        ? RegExp(r'(?<![A-Za-z0-9_$.])parse\s*\(')
-        : RegExp(
-            r'(?<![A-Za-z0-9_$.])' +
-                RegExp.escape(prefix) +
-                r'\s*\.\s*parse\s*\(',
-          );
-    final List<String> lines = masked.split('\n');
-    for (int i = 0; i < lines.length; i++) {
-      if (!call.hasMatch(lines[i])) continue;
+    final CompilationUnit unit = file.unit;
+    final Set<String> prefixes = _htmlParserPrefixes(unit);
+    if (prefixes.isEmpty) continue;
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+      if (call.methodName.name != 'parse') continue;
+      final Expression? recv = receiverOf(call);
+      final bool isHtmlParse =
+          (prefixes.contains('') && isBareCall(call)) ||
+          (recv is SimpleIdentifier && prefixes.contains(recv.name));
+      if (!isHtmlParse) continue;
       final String key = kAllowedRawHtmlParseFiles.keys.firstWhere(
         rel.endsWith,
         orElse: () => '',
       );
       if (key.isNotEmpty) continue;
-      hits.add('$rel:${i + 1}');
+      final int line = unit.lineInfo.getLocation(call.offset).lineNumber;
+      hits.add('$rel:$line');
     }
   }
   return hits;
@@ -123,10 +125,10 @@ void main() {
         isTrue,
         reason: '白名单里的 ${entry.key} 已不存在——删掉这条豁免，别留着放行整个目录',
       );
-      final String masked = maskComments(file.readAsStringSync());
+      final CompilationUnit unit = DartSource.file(entry.key).unit;
       expect(
-        _htmlParserPrefix(masked),
-        isNotNull,
+        _htmlParserPrefixes(unit),
+        isNotEmpty,
         reason:
             '${entry.key} 已经不再导入 package:html/parser.dart，'
             '这条豁免是死条目，删掉',

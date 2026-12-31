@@ -260,8 +260,7 @@ String _landingName(String segment) {
 /// 拼名段里第一个插值 / 拼接之前的固定前缀（去掉开头的引号，分隔符统一成 `/`）。
 String _composedPrefix(String segment) {
   final String body = segment.replaceFirst(_leadingQuote, '');
-  final int end = body.indexOf(_composedStop);
-  return (end < 0 ? body : body.substring(0, end)).replaceAll(r'\', '/');
+  return body.split(_composedStop).first.replaceAll(r'\', '/');
 }
 
 /// 每个文件（或每张清单）里各键出现的次数：文件 → 键（[derivationSiteKey]）→ 处数。

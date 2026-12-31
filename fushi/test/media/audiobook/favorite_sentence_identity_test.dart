@@ -90,6 +90,30 @@ void main() {
     );
   });
 
+  test('两章的同文短句各带章号、偏移都为空时互不命中', () async {
+    FavoriteSentence inSection(int section) => FavoriteSentence(
+      text: 'はい。',
+      bookTitle: '本',
+      createdAt: DateTime.utc(2026, 6, 30),
+      bookKey: 'Book',
+      sectionIndex: section,
+    );
+    Future<String?> matched(int section) => repo.matchedFavoriteId(
+      text: 'はい。',
+      bookKey: 'Book',
+      sectionIndex: section,
+      normCharOffset: null,
+    );
+    final FavoriteSentence first = inSection(1);
+    await repo.add(first);
+    expect(await matched(3), isNull, reason: '收藏第 3 章那句不能命中并删掉第 1 章那条');
+
+    final FavoriteSentence third = inSection(3);
+    await repo.add(third);
+    expect(await matched(1), first.id);
+    expect(await matched(3), third.id);
+  });
+
   test('isFavorited 对真正已收藏内容返 true、对未收藏内容返 false（未破坏既有查询）', () async {
     await repo.add(make());
 

@@ -187,7 +187,7 @@ class _FumeVisualizerState extends State<FumeVisualizer> {
     final double hold = tu.number(FumeTuningKeys.textHoldRatio, 1);
     final String seedKey = 'fume:${c.seed}';
     final FumeFont font = FumeFont(
-      weight: c.theme?.fontWeight,
+      weight: c.themeFontWeight,
       family: c.font.family,
       fallback: c.font.fallback,
     );

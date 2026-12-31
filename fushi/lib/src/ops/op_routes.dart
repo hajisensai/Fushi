@@ -100,8 +100,12 @@ Future<int> recordCliOpUndo(
     opId: op.id,
     argsJson: jsonEncode(redactAiAgentArgs(args)),
     risk: op.risk.name,
-    // 命令行那头是人还是外部 AI 程序分不出，app 也没有弹过确认。
-    confirmation: AiActionConfirmation.auto.dbValue,
+    // 命令行那头是人还是外部 AI 程序分不出：只有执行途中 app 弹过确认、用户点了的才算。
+    confirmation:
+        (undo.userConfirmed
+                ? AiActionConfirmation.user
+                : AiActionConfirmation.auto)
+            .dbValue,
     resultCode: 'ok',
     undoPayloadJson: Value<String?>(jsonEncode(undo.storagePayload)),
     beforeText: Value<String?>(undo.before),
@@ -153,7 +157,9 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
-    ..._routesOf(buildAiRouteOps(aiRoutes)),
+    ..._routesOf(
+      buildAiRouteOps(aiRoutes, database: () => context.appModel.database),
+    ),
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
     ..._routesOf(buildMusicLyricsOps(context)),

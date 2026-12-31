@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Android 截屏识字的原生接线守卫（本仓 CI 不跑 Android JVM 单测，这里按源码钉住）：
 ///
 /// - 「保持截屏会话」（反馈 9bdhVTgq3A / LHyeNKyYjH）：发起时先试保持着的会话，命中就
@@ -16,15 +18,9 @@ void main() {
   const String javaRoot = 'android/app/src/main/java/app/fushi/reader';
   String read(String name) => File('$javaRoot/$name').readAsStringSync();
 
-  String body(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNot(-1), reason: '找不到 $signature');
-    return source.substring(start, source.indexOf('\n    }\n', start));
-  }
-
   group('保持截屏会话', () {
     test('发起时先试保持着的会话：命中就不登记发起、不起确认框 Activity', () {
-      final String launch = body(
+      final String launch = methodBody(
         read('ScreenCaptureRequestActivity.java'),
         'static boolean launch(',
       );
@@ -39,7 +35,8 @@ void main() {
       expect(latch, greaterThan(reuse), reason: '命中会话的那次不能留下「发起被丢」欠账');
       expect(start, greaterThan(reuse));
       // 命中后：上流程锁、藏球、直接返回。
-      final String hit = launch.substring(reuse, latch);
+      final String hit = balancedBlockFrom(launch, reuse);
+      expect(reuse + hit.length, lessThan(latch));
       expect(hit, contains('FloatingBallService.setCaptureHidden(true);'));
       expect(hit, contains('return true;'));
       expect(launch, contains('flowActive = true;'));
@@ -47,7 +44,7 @@ void main() {
 
     test('截完帧：保持时只摘 surface（不 stop 投屏），否则照旧释放', () {
       final String svc = read('ScreenOcrService.java');
-      final String finish = body(svc, 'private void finishCapture()');
+      final String finish = methodBody(svc, 'private void finishCapture()');
       expect(
         finish,
         contains(
@@ -57,10 +54,10 @@ void main() {
           '                releaseCapture();',
         ),
       );
-      final String pause = body(svc, 'private void pauseCapture()');
+      final String pause = methodBody(svc, 'private void pauseCapture()');
       expect(pause, contains('virtualDisplay.setSurface(null);'));
       expect(pause, isNot(contains('projection.stop()')));
-      final String begin = body(svc, 'private boolean beginKeptCapture(');
+      final String begin = methodBody(svc, 'private boolean beginKeptCapture(');
       expect(
         begin,
         contains('virtualDisplay.setSurface(imageReader.getSurface());'),
@@ -73,7 +70,7 @@ void main() {
     });
 
     test('流程收尾：会话保持就留着服务（常驻通知），否则停服务', () {
-      final String finish = body(
+      final String finish = methodBody(
         read('ScreenOcrService.java'),
         'private void finishFlow()',
       );
@@ -95,20 +92,23 @@ void main() {
           'mainHandler.post(() -> onProjectionStopped(current, inCapture));',
         ),
       );
-      final String stopped = body(svc, 'private void onProjectionStopped(');
+      final String stopped = methodBody(
+        svc,
+        'private void onProjectionStopped(',
+      );
       expect(stopped, contains('keepSession = false;'));
       expect(stopped, contains('releaseCapture();'));
       expect(stopped, contains('if (inCapture || finished) finishFlow();'));
       // releaseCapture 必须清掉「可复用会话」。
       expect(
-        body(svc, 'private void releaseCapture()'),
+        methodBody(svc, 'private void releaseCapture()'),
         contains('if (keptInstance == this) keptInstance = null;'),
       );
     });
 
     test('常驻通知说明会话在保持，带「停止」；停止 / 关掉选项会停会话', () {
       final String svc = read('ScreenOcrService.java');
-      final String note = body(
+      final String note = methodBody(
         svc,
         'private Notification buildSessionNotification()',
       );
@@ -116,7 +116,7 @@ void main() {
       expect(note, contains('setAction(ACTION_STOP_SESSION)'));
       expect(note, contains('LABEL_SESSION_NOTIFICATION'));
       expect(
-        body(svc, 'public int onStartCommand('),
+        methodBody(svc, 'public int onStartCommand('),
         contains('ACTION_STOP_SESSION.equals(intent.getAction())'),
       );
       final String options = read('ScreenOcrOptions.java');
@@ -141,11 +141,11 @@ void main() {
       final String svc = read('ScreenOcrService.java');
       // 识别成功的收口（showRecognized：有行、流程未收尾）里定格帧一落定就写缓存。
       expect(
-        body(svc, 'private void showRecognized('),
+        methodBody(svc, 'private void showRecognized('),
         contains('frozenFrame = bitmap;\n        writeCardFrame(bitmap);'),
       );
       expect(
-        body(svc, 'private void writeCardFrame('),
+        methodBody(svc, 'private void writeCardFrame('),
         contains('if (!ScreenOcrOptions.cardImage(this)) return;'),
       );
       final String options = read('ScreenOcrOptions.java');
@@ -159,11 +159,11 @@ void main() {
       expect(options, contains('tmp.renameTo(target)'));
       // 回收排在写盘之后（同一条单线程队列），写完再转回主线程回收。
       expect(
-        body(svc, 'private void releaseFrame()'),
+        methodBody(svc, 'private void releaseFrame()'),
         contains('() -> mainHandler.post(frame::recycle)'),
       );
       expect(
-        body(svc, 'private void releaseFrame()'),
+        methodBody(svc, 'private void releaseFrame()'),
         contains('cardWriter.execute(recycleOnMain);'),
       );
     });
@@ -173,13 +173,16 @@ void main() {
     // libhwui SIGABRT「cannot access an invalid/free'd bitmap」。
     test('定格帧只在主线程、选取层同步摘除之后回收', () {
       final String svc = read('ScreenOcrService.java');
-      final String remove = body(svc, 'private void removeSelectionView()');
+      final String remove = methodBody(
+        svc,
+        'private void removeSelectionView()',
+      );
       expect(
         remove,
         contains('windowManager.removeViewImmediate(selectionView);'),
       );
       expect(remove, isNot(contains('windowManager.removeView(')));
-      final String release = body(svc, 'private void releaseFrame()');
+      final String release = methodBody(svc, 'private void releaseFrame()');
       // 不许在任何线程上直接 frame.recycle()（只能经 mainHandler.post）。
       expect(release, isNot(contains('frame.recycle()')));
       expect(release, isNot(contains('cardWriter.execute(frame::recycle)')));
@@ -188,7 +191,7 @@ void main() {
         'public void onDestroy()',
         'private void finishFlow()',
       ]) {
-        final String b = body(svc, caller);
+        final String b = methodBody(svc, caller);
         final int rm = b.indexOf('removeSelectionView();');
         final int rel = b.indexOf('releaseFrame();');
         expect(rm, isNot(-1), reason: caller);
@@ -225,7 +228,7 @@ void main() {
 
     test('点字：路径 + 文本块 + 行框随 Intent 交给查词窗；块框来自 ML Kit 块之并', () {
       final String svc = read('ScreenOcrService.java');
-      final String tap = body(svc, 'private void onSelectionTap(');
+      final String tap = methodBody(svc, 'private void onSelectionTap(');
       expect(tap, contains('PopupDictFlutterActivity.EXTRA_CARD_IMAGE_PATH'));
       expect(
         tap,

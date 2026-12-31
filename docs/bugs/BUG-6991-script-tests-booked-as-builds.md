@@ -4,7 +4,7 @@
   - `heavy_guest.dart` 里「一分钟内跑完的走轻量道」（`kHeavyGuestHotMs`）只对**外部仓库**生效：它按外部仓库的登记和提交取历史，本仓库的命令没有这份登记。
   - `heavy_history.dart` 另有 20 秒下限：更短的运行不进估计，所以越快的命令越没有依据。
   - 实测 26 次运行：0～64 秒，排队最长 751 秒。`tool/claude_hooks/` 整份 `node --test` 峰值约 104 MB、9.7 秒，单份 46 MB。
-- **[x] ① 已修复**（第 98 代）
+- **[x] ① 已修复**（第 99 代）
   - `fushi/tool/test_flow/heavy_workspace_run.dart`：本仓库的脚本测试按「同一条命令、同一个目录」认，取最近五次绿的运行时长中位数，一分钟以内走轻量道；没跑过的也按脚本测试的 2048 MB 订（`kHeavyScriptTestMb`），能和一批正在跑的测试并存。
   - 历史里存的是摘要，不存命令行，同一条命令在别的 worktree 里也认得出。
   - 外部项目的 `guest` 路径没有变。

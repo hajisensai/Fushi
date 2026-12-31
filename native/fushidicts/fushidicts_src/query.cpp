@@ -88,9 +88,9 @@ ZSTD_DCtx* thread_dctx() {
 
 using hash::location;
 
-// [at] 列出的记录里类型字节满足 [want] 的那些。visit(blob, rec, type)：blob 已越过类型
-// 字节；rec 的 owner 撑着记录所在窗口（32 位窗口映射），要在 visit 之后继续引用记录的
-// 调用方自己 pin。
+// [at] 列出的记录里类型字节满足 [want] 的那些。visit(blob, rec, type, offset)：blob 已越过
+// 类型字节；offset 是记录在 [blobs] 里的偏移；rec 的 owner 撑着记录所在窗口（32 位窗口
+// 映射），要在 visit 之后继续引用记录的调用方自己 pin。
 template <typename Want, typename Visit>
 void for_each_record_where(const memory::blob_file& blobs, location at, Want&& want, Visit&& visit) {
   hash::for_each_record_offset(blobs, at, [&](uint64_t offset) -> bool {
@@ -103,15 +103,18 @@ void for_each_record_where(const memory::blob_file& blobs, location at, Want&& w
     if (!want(type)) {
       return true;
     }
-    return visit(blob, rec, type);
+    return visit(blob, rec, type, offset);
   });
 }
 
+// 类型恰为 [want] 的记录。visit(blob, rec, offset)，含义同 for_each_record_where。
 template <typename Visit>
 void for_each_record_of_type(const memory::blob_file& blobs, location at, uint8_t want, Visit&& visit) {
   for_each_record_where(
       blobs, at, [want](uint8_t type) { return type == want; },
-      [&](BlobReader& blob, const memory::blob_span& rec, uint8_t) -> bool { return visit(blob, rec); });
+      [&](BlobReader& blob, const memory::blob_span& rec, uint8_t, uint64_t offset) -> bool {
+        return visit(blob, rec, offset);
+      });
 }
 
 // meta 记录（type 1 原样 / type 3 预解析，json/meta_record.hpp）里 expression 匹配的那些。
@@ -120,7 +123,7 @@ template <typename Visit>
 void for_each_meta_record(const memory::blob_file& blobs, location at, std::string_view expression, Visit&& visit) {
   for_each_record_where(
       blobs, at, [](uint8_t type) { return type == meta_record::kRawType || type == meta_record::kParsedType; },
-      [&](BlobReader& blob, const memory::blob_span&, uint8_t type) -> bool {
+      [&](BlobReader& blob, const memory::blob_span&, uint8_t type, uint64_t) -> bool {
         auto expr_len = blob.read<uint16_t>();
         std::string_view expr = blob.read_str(expr_len);
         if (expr != expression) {
@@ -425,7 +428,8 @@ int dict_format_version(const std::string& path) {
 bool scan_term_rules_present(const hash::dict_index& index) {
   bool present = false;
   index.for_each_location([&](location bucket) -> bool {
-    for_each_record_of_type(index.blobs(), bucket, 0, [&](BlobReader& blob, const memory::blob_span&) -> bool {
+    const memory::blob_file& blobs = index.blobs();
+    for_each_record_of_type(blobs, bucket, 0, [&](BlobReader& blob, const memory::blob_span&, uint64_t) -> bool {
       // 与 query_raw 逐字段同布局：expr, reading, glossary offset/size,
       // definition tags, rules。
       (void)blob.read_str(blob.read<uint16_t>());  // expression
@@ -734,7 +738,7 @@ void append_term_records(const Dict& dict, hash::location loc, std::string_view 
                          TermMap& term_map, std::vector<std::shared_ptr<const void>>& pins) {
   const auto& [name, styles, language, data] = dict;
   const memory::blob_file& blobs = data->index.blobs();
-  for_each_record_of_type(blobs, loc, 0, [&](BlobReader& blob, const memory::blob_span& rec) -> bool {
+  for_each_record_of_type(blobs, loc, 0, [&](BlobReader& blob, const memory::blob_span& rec, uint64_t offset) -> bool {
     auto expr_len = blob.read<uint16_t>();
     std::string_view expr = blob.read_str(expr_len);
 
@@ -774,6 +778,7 @@ void append_term_records(const Dict& dict, hash::location loc, std::string_view 
     entry.definition_tags = definition_tags;
     entry.term_tags = term_tags;
     entry.rules = rules;
+    entry.record_offset = offset;
     memory::blob_span glossary = blobs.view(glossary_offset, glossary_size);
     entry.compressed_data = glossary.data;
     entry.compressed_size = static_cast<uint32_t>(glossary.size);
@@ -872,7 +877,7 @@ std::vector<KanjiResult> DictionaryQuery::query_kanji(const std::string& charact
       continue;
     }
     const memory::blob_file& blobs = data->index.blobs();
-    for_each_record_of_type(blobs, *loc, 2, [&](BlobReader& blob, const memory::blob_span&) -> bool {
+    for_each_record_of_type(blobs, *loc, 2, [&](BlobReader& blob, const memory::blob_span&, uint64_t) -> bool {
       auto char_len = blob.read<uint16_t>();
       std::string_view ch = blob.read_str(char_len);
       if (ch != character) {

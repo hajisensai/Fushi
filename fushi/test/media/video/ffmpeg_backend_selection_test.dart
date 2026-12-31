@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：ffmpeg 后端选择的平台路由。
@@ -108,8 +111,15 @@ void main() {
     expect(src, contains("'FUSHI_FFMPEG', 'HIBIKI_FFMPEG'"));
     expect(src, contains("'FUSHI_FFPROBE', 'HIBIKI_FFPROBE'"));
     // 除两个入口内的常量列表外，全文件不得再出现裸 env 读取。
+    final List<String> bareEnvReads = <String>[
+      for (final IndexExpression idx in nodesOf<IndexExpression>(
+        DartSource(src).unit,
+      ))
+        if (_isPlatformEnvironment(receiverOf(idx)) && _isFfEnvKey(idx.index))
+          idx.toSource(),
+    ];
     expect(
-      RegExp(r"Platform\.environment\['(FUSHI|HIBIKI)_FF").allMatches(src),
+      bareEnvReads,
       isEmpty,
       reason: '环境覆盖只能经 ffmpegEnvOverride()/ffprobeEnvOverride()',
     );
@@ -144,4 +154,35 @@ void main() {
       reason: '自编 AAR 应 vendored',
     );
   });
+}
+
+bool _isPlatformEnvironment(Expression? expr) {
+  if (expr == null) return false;
+  final Expression x = expr.unParenthesized;
+  return switch (x) {
+    PrefixedIdentifier(
+      prefix: SimpleIdentifier(name: 'Platform'),
+      identifier: SimpleIdentifier(name: 'environment'),
+    ) =>
+      true,
+    PropertyAccess(propertyName: SimpleIdentifier(name: 'environment'))
+        when receiverOf(x) is SimpleIdentifier &&
+            (receiverOf(x)! as SimpleIdentifier).name == 'Platform' =>
+      true,
+    _ => false,
+  };
+}
+
+bool _isFfEnvKey(Expression index) {
+  final String? text = switch (index.unParenthesized) {
+    SimpleStringLiteral(:final String value) => value,
+    AdjacentStrings(:final String? stringValue) => stringValue,
+    StringInterpolation(:final NodeList<InterpolationElement> elements) =>
+      elements.first is InterpolationString
+          ? (elements.first as InterpolationString).value
+          : null,
+    _ => null,
+  };
+  return text != null &&
+      (text.startsWith('FUSHI_FF') || text.startsWith('HIBIKI_FF'));
 }

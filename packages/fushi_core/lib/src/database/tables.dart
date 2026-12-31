@@ -2492,7 +2492,7 @@ class VideoEpisodeBindingOverrides extends Table {
 /// 目录名、资料源推断出的一切季号；目录嵌套时最近的一层说了算（引擎 `AssignedDirectorySeasons`）。
 ///
 /// 身份是目录的逻辑路径，不带来源 id：来源删掉重加、换根都由路径列清单
-/// （`kStoredPathColumns`）统一改写，指定跟着目录走。目录删掉时行留着——同一个目录再出现，
+/// （`storedPathColumnsAt`）统一改写，指定跟着目录走。目录删掉时行留着——同一个目录再出现，
 /// 用户当初的选择仍然成立；取消指定即删行。
 @DataClassName('VideoDirectorySeasonRow')
 class VideoDirectorySeasons extends Table {

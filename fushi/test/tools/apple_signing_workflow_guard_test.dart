@@ -135,13 +135,19 @@ void main() {
     );
     // push 事件只能出现在它自己那条门里：手动 dispatch 那条 if 里不得混进
     // push，否则 upload_testflight / build_only 的判断会被 push 绕开。
-    final int gateAt = content.indexOf('TESTFLIGHT=false');
-    expect(gateAt, greaterThan(-1));
-    final int dispatchGateEnd = content.indexOf('TESTFLIGHT=true', gateAt);
-    expect(dispatchGateEnd, greaterThan(gateAt));
+    final List<String> commands = content
+        .replaceAll('\\\n', ' ')
+        .split('\n')
+        .map((String line) => line.trim())
+        .where((String line) => line.isNotEmpty && !line.startsWith('#'))
+        .toList();
+    final int off = commands.indexOf('TESTFLIGHT=false');
+    expect(off, isNonNegative);
+    final int enabled = commands.indexOf('TESTFLIGHT=true', off);
+    expect(enabled, greaterThan(off));
     expect(
-      content.substring(gateAt, dispatchGateEnd).contains('= push'),
-      isFalse,
+      commands.getRange(off, enabled),
+      isNot(contains(contains('= push'))),
       reason: '手动 dispatch 那条门里不得出现 push 事件',
     );
     // testflight_only 的 run 唯一目的就是上传：门关着（缺密钥等）必须红，不能绿着跳过。

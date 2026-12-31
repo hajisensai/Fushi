@@ -446,7 +446,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       fontScale: c.fontScale,
       motionEnabled: c.motion,
       initials: cappellaAgentInitials(_lines, c),
-      fontWeight: c.theme?.fontWeight ?? kCappellaBubbleFontWeight,
+      fontWeight: c.fontWeightOr(kCappellaBubbleFontWeight),
       font: c.font,
       avatarPool: _avatarPack,
       emojiPool: book

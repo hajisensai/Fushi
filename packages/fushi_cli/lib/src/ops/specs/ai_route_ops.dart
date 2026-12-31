@@ -47,7 +47,9 @@ abstract final class AiRouteOps {
         'Remember who does the AI part when an external AI operates Fushi, '
         'for one feature or for all of them (features decided separately keep '
         'their own choice). Only when the user said so; never choose for the '
-        'user. Buttons in Fushi and background tasks are not affected.',
+        'user. route=api makes Fushi ask the user in its own window and waits '
+        'up to 2 minutes; without their approval nothing is saved. Buttons in '
+        'Fushi and background tasks are not affected.',
     risk: OpRisk.write,
     params: <OpParam>[feature, route],
   );

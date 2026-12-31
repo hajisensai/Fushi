@@ -7,6 +7,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-2903：滚动模式往下滚会卡在某处停一会。
 ///
@@ -46,13 +47,10 @@ void main() {
       final String engine = ReaderEngineBundle.assemble(
         ReaderViewMode.continuous,
       );
-      final int start = engine.indexOf(
+      final String details = methodBody(
+        engine,
         'window.fushiProgressDetails = function()',
-      );
-      expect(start, isNonNegative);
-      final String details = engine.substring(
-        start,
-        engine.indexOf('\n  };', start),
+        lexicon: SourceLexicon.js,
       );
       final int cached = details.indexOf('r.chapterCharTotal()');
       final int walk = details.indexOf('r.createWalker()');

@@ -268,23 +268,27 @@ void main() {
     // `Result := True`。只断言「条件出现过」时，把四处 False 全改成 True 也是全绿。
     for (int i = 0; i < starts.length; i++) {
       final int end = i + 1 < starts.length ? starts[i + 1] : branch.length;
-      final String segment = branch.substring(starts[i], end);
+      bool rejects(String needle) =>
+          needle.allMatches(branch, starts[i]).any((Match m) => m.end <= end);
       expect(
-        segment.contains('Result := False;'),
+        rejects('Result := False;'),
         isTrue,
         reason:
             'check "${conditions[i]}" must reject with Result := False; '
             'a MsgBox alone only annoys the user and lets the value through',
       );
       expect(
-        segment.contains('Result := True'),
+        rejects('Result := True'),
         isFalse,
         reason: 'check "${conditions[i]}" must not re-allow the value',
       );
     }
     // 前三条各自 Exit;（后面还有校验），最后一条是分支末尾，靠 end 收口。
     expect(
-      'Exit;'.allMatches(branch.substring(0, starts.last)).length,
+      'Exit;'
+          .allMatches(branch)
+          .where((Match m) => m.end <= starts.last)
+          .length,
       starts.length - 1,
       reason:
           'every non-final check must Exit; after rejecting — otherwise a '

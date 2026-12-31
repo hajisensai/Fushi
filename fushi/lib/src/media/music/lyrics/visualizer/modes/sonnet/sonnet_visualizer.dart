@@ -206,7 +206,7 @@ class _SonnetVisualizerState extends State<SonnetVisualizer> {
   SonnetDirector _directorFor(LyricVisualizerContext c) {
     final String meta =
         '${c.title}\u0000${c.artist}\u0000${c.album}\u0000'
-        '${c.font.key}\u0000${c.theme?.fontWeight}\u0000'
+        '${c.font.key}\u0000${c.themeFontWeight}\u0000'
         '${c.theme?.name}\u0000${c.theme?.description}\u0000'
         '${c.theme?.lyricsIcons.map((LyricVisualizerThemeIcon i) => i.wire).join(',')}';
     final SonnetDirector? current = _director;
@@ -233,7 +233,7 @@ class _SonnetVisualizerState extends State<SonnetVisualizer> {
       themeDescription: c.theme?.description,
       icons: c.theme?.glyphIcons ?? const <IconData>[],
       font: c.font,
-      fontWeight: c.theme?.fontWeight,
+      fontWeight: c.themeFontWeight,
     );
   }
 

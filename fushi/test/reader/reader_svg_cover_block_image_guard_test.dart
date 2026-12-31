@@ -12,6 +12,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 // BUG-025 · 固定布局 EPUB 封面（<svg><image>，非 <img>）在阅读器里被当作内联内容：
@@ -26,14 +27,6 @@ Future<ReaderSettings> _defaultSettings() async {
   final ReaderSettings settings = ReaderSettings(db);
   await settings.refreshFromDb();
   return settings;
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
 
 void main() {
@@ -57,7 +50,11 @@ void main() {
     });
 
     test('svg.block-img gets a definite page-sized box and pointer cursor', () {
-      final String rule = _functionSource(css, 'svg.block-img {', '}');
+      final String code = maskComments(css);
+      final String rule = balancedBlockFrom(
+        code,
+        code.indexOf('svg.block-img {'),
+      );
       // Definite box from the per-page image vars so the inner <image> meet-fits
       // and centres, rather than collapsing to the SVG default 300x150.
       expect(rule, contains('width: var(--fushi-image-max-width'));
@@ -93,10 +90,10 @@ void main() {
           'alongside <img>',
     );
 
-    final String helper = _functionSource(
-      source,
+    final String helper = methodBody(
+      readerEngineFile('install'),
       'function _fushiBlockImageUrl(target)',
-      'function _gestureEnd',
+      lexicon: SourceLexicon.js,
     );
     // Raster <img> path preserved.
     expect(helper, contains("target.tagName === 'IMG'"));

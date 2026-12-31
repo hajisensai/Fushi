@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -57,15 +58,19 @@ void main() {
   String dartStringConst(String source, String name) =>
       stringValue(DartSource(source).initializer(name));
 
-  /// Dart 顶层字符串列表常量。
-  List<String>? dartStringListConst(String source, String name) {
-    final RegExpMatch? match = RegExp(
-      r'const\s+List<String>\s+' + name + r'\s*=\s*<String>\[([^\]]*)\]\s*;',
-    ).firstMatch(source);
-    if (match == null) return null;
-    return RegExp(
-      r"'([^']*)'",
-    ).allMatches(match.group(1)!).map((RegExpMatch m) => m.group(1)!).toList();
+  /// Dart 顶层字符串列表常量（按语法树取初值，注释掉的诱饵声明不算）。
+  List<String> dartStringListConst(String source, String name) {
+    final Expression init = DartSource(source).initializer(name);
+    if (init is! ListLiteral) {
+      fail('常量 $name 的初值不是列表字面量：${init.toSource()}');
+    }
+    return <String>[
+      for (final CollectionElement element in init.elements)
+        switch (element) {
+          Expression() => stringValue(element),
+          _ => fail('常量 $name 含非字符串字面量元素：${element.toSource()}'),
+        },
+    ];
   }
 
   test('Windows：Runner.rc 的 CompanyName/ProductName 就是搬迁目标的两段', () {
@@ -75,16 +80,9 @@ void main() {
     expect(company, isNotNull, reason: 'Runner.rc 必须声明 CompanyName。');
     expect(product, isNotNull, reason: 'Runner.rc 必须声明 ProductName。');
 
-    final List<String>? target = dartStringListConst(
+    final List<String> target = dartStringListConst(
       migration.readAsStringSync(),
       'kFushiWindowsAppDataSegments',
-    );
-    expect(
-      target,
-      isNotNull,
-      reason:
-          'legacy_support_dir_migration.dart 必须声明 '
-          'kFushiWindowsAppDataSegments。',
     );
     expect(
       target,

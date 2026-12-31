@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-1908：galgame 浮窗里制卡失败**完全没有提示**（用户 2026-08-28：
 /// 「gal制卡报错没有明显提示」）。
 ///
@@ -119,19 +121,19 @@ void main() {
   // 的假 DOM harness，四条用例 + 四次变异实测），但那套不进 CI；下面这层源码守卫是
   // CI 里唯一能拦住回归的东西，所以判据取「区间内必须/不得出现某个 token」，并且每个
   // 区间的起止都断言找得到，避免锚点被改名后守卫退化成零断言空转。
-  String region(String from, String to) {
-    final int start = popupJs.indexOf(from);
-    expect(start, greaterThanOrEqualTo(0), reason: '锚点消失：$from');
-    final int end = popupJs.indexOf(to, start);
-    expect(end, greaterThan(start), reason: '区间结束锚点消失：$to');
-    return popupJs.substring(start, end);
-  }
+  final String code = maskJsComments(popupJs);
+  final String button = balancedBlockFrom(
+    code,
+    code.indexOf('const buildMineButton ='),
+    lexicon: SourceLexicon.js,
+  );
+  String branch(String marker) =>
+      methodBody(button, marker, lexicon: SourceLexicon.js);
 
   test('覆写（✓⤺）失败必须说出原因，且不把卡说没（BUG-1908）', () {
     // 区间 = 「最新可改」覆写分支，止于紧随其后的「已存在卡」分支。
-    final String overwrite = region(
-      'TODO-270 D green',
-      "if (mineButton.dataset.mined === '1')",
+    final String overwrite = branch(
+      "if (!openChooser && mineButton.dataset.latest === '1'",
     );
     expect(
       overwrite.contains('!result.ankiConnect'),
@@ -156,7 +158,13 @@ void main() {
   });
 
   test('制卡失败的按钮态只能来自宿主的确定答复，不许硬猜也不许回查（BUG-1908/TODO-448）', () {
-    final String failure = region('制卡失败必须', '} catch (e) {');
+    final int success = button.indexOf('else if (result.ankiConnect) {');
+    expect(success, isNonNegative);
+    final String failure = balancedBlockFrom(
+      button,
+      button.indexOf('} else {', success),
+      lexicon: SourceLexicon.js,
+    );
     expect(
       failure.contains('setMineState(result.duplicate === true)'),
       isTrue,
@@ -183,9 +191,14 @@ void main() {
   });
 
   test('桥自身 reject 时不得静默（BUG-1908）', () {
-    final String catchBlock = region(
+    final int error = button.indexOf(
       "console.error('mine button: mineEntry failed'",
-      '} finally {',
+    );
+    expect(error, isNonNegative);
+    final String catchBlock = balancedBlockFrom(
+      button,
+      button.lastIndexOf('catch (e) {', error),
+      lexicon: SourceLexicon.js,
     );
     expect(
       catchBlock.contains('showInlineHint('),
@@ -197,10 +210,7 @@ void main() {
   });
 
   test('已存在卡的操作单回程也要带出宿主的原因（BUG-1908）', () {
-    final String handled = region(
-      "if (action.outcome === 'handled')",
-      "outcome === 'fallthrough'",
-    );
+    final String handled = branch("if (action.outcome === 'handled')");
     expect(
       handled.contains('action.result.message'),
       isTrue,
@@ -265,9 +275,10 @@ void main() {
   // BUG-3652 续：失败原因恰好说一次。行为覆盖在 popup_asset_behavior_test.js
   // （testMineFailure* 三条，node 真跑）；这里是 CI 里拦回归的源码层。
   test('reportMineFailure：按钮还在就就地说，被换掉交回宿主，宿主已报就闭嘴', () {
-    final String fn = region(
+    final String fn = methodBody(
+      popupJs,
       'function reportMineFailure(',
-      '// Records the just-mined word',
+      lexicon: SourceLexicon.js,
     );
     expect(
       fn.contains('result.hostReported'),

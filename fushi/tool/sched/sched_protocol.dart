@@ -696,12 +696,23 @@ const int kSchedProtocol = 1;
 /// (heavy_budget.dart heavyCompileUnsaid). Older daemons on the machine start
 /// native work as they did: what it books is seen, its threads are not.
 ///
-/// 98: `cancel` says in `begun` which local tasks go on until their localDone:
+/// 97: a coding session's own pool may ask for its first machine for any work
+/// (sched_remote_cloud.dart _cloudMode, BUG-6992): `sparing` is what its config
+/// says, no longer always on. Message fields unchanged.
+///
+/// 98: a guest command's own machine is not held to what its reproduction
+/// elsewhere needs (sched_policy.dart _unitNeedsBar). A copy of the native
+/// libraries to another mailbox never puts back older ones
+/// (CloudBox.copyFrom), and an outage of the cloud keeps one reason for as
+/// long as it lasts (SchedCloudMissed). More names of credential files stay
+/// out of a guest's snapshot. Message fields unchanged.
+///
+/// 99: `cancel` says in `begun` which local tasks go on until their localDone:
 /// a slot handed out that nobody took on is free again at once, and after
 /// [kSchedGrantTaken] also when its client says nothing
 /// (SchedJobHandle.localBegan). An older client's local tasks all go on, as
 /// they did.
-const int kSchedGeneration = 98;
+const int kSchedGeneration = 99;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

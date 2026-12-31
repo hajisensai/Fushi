@@ -67,19 +67,38 @@ VideoSubtitleTerms videoSubtitleTerms(
   (int, int)? bound,
 }) {
   final VideoNameInfo info = parseVideoFilename(p.basename(videoPath));
-  final int? number = info.trailingSeason;
-  if (number == null) {
-    return (series: info.series, season: directorySeason ?? info.season);
-  }
-  final int? season =
-      directorySeason ??
-      localEpisodeOfPath(videoPath, directorySeason: null)?.statedSeason ??
-      (bound != null && bound.$2 == info.episode ? bound.$1 : null);
-  return (
-    series: season == number ? info.series : info.numberedSeries,
-    season: season,
+  return _subtitleTermsOf(
+    info,
+    season:
+        directorySeason ??
+        (info.trailingSeason == null
+            ? null
+            : localEpisodeOfPath(
+                    videoPath,
+                    directorySeason: null,
+                  )?.statedSeason ??
+                  (bound != null && bound.$2 == info.episode
+                      ? bound.$1
+                      : null)),
   );
 }
+
+/// 来源给的标题 [title]（媒体服务器、互联来源的视频没有本机路径）搜字幕用的作品名与季号。标题不是
+/// 路径，里面的斜杠是名字的一部分（`Fate/Zero`）。纯函数。
+VideoSubtitleTerms videoSubtitleTermsOfTitle(String title) =>
+    _subtitleTermsOf(parseVideoFilename(title), season: null);
+
+/// [season] 是名字以外说得出的季号。作品名末尾的裸数字与它相同才是季号，否则连着名字一起搜。
+VideoSubtitleTerms _subtitleTermsOf(
+  VideoNameInfo info, {
+  required int? season,
+}) => switch (info.trailingSeason) {
+  null => (series: info.series, season: season ?? info.season),
+  final int number => (
+    series: season == number ? info.series : info.numberedSeries,
+    season: season,
+  ),
+};
 
 VideoNameInfo? _subtitleNameInfo(String fileName) {
   String stem = p.basename(fileName.trim());

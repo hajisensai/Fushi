@@ -3106,11 +3106,17 @@ void main() {
         );
         final List<SchedJobEvent> normal = collect(hour(null));
         await _until(() => normal.whereType<SchedQueued>().isNotEmpty);
-        final List<SchedJobEvent> first = collect(hour('every run hangs'));
+        final SchedJobHandle hangs = hour('every run hangs');
+        final List<SchedJobEvent> first = collect(hangs);
         await _until(() => first.whereType<SchedQueued>().isNotEmpty);
         expect(first.whereType<SchedQueued>().last.ahead, 0);
         await held.release(exitCode: 0);
         await _until(() => first.whereType<SchedRunLocal>().isNotEmpty);
+        // It runs: a slot nobody takes on is not kept for 20 minutes.
+        expect(
+          hangs.localBegan(first.whereType<SchedRunLocal>().single.task),
+          isTrue,
+        );
         final List<SchedJobEvent> next = collect(hour('and so does this'));
         await _until(() => next.whereType<SchedQueued>().isNotEmpty);
         expect(next.whereType<SchedQueued>().last.ahead, 0);

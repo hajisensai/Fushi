@@ -86,7 +86,7 @@ class _NebbiaVisualizerState extends State<NebbiaVisualizer>
             font: TextStyle(
               fontFamily: c.font.family ?? font.fontFamily,
               fontFamilyFallback: c.font.fallback ?? font.fontFamilyFallback,
-              fontWeight: c.theme?.fontWeight ?? FontWeight.w500,
+              fontWeight: c.fontWeightOr(FontWeight.w500),
               locale: font.locale,
             ),
           ),

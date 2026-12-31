@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-395 接线守卫：「普通 EPUB + SRT 音频」被 matcher 匹配后 cue 是
@@ -20,23 +21,8 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 首版就 return null、从未接线」从未被任何回归拦住（坏了好久）。本守卫专门锁定这条
 /// 接线不变量；headless 无真 InAppWebView，逐句上色须真机复验。
 void main() {
-  final String readerSrc = readReaderPageSource();
-
-  final int prepStart = readerSrc.indexOf(
-    'Future<String?> _prepareSentenceAudioCuesJson() async {',
-  );
-  final int injectStart = readerSrc.indexOf(
-    '_prepareAudiobookBridge() async {',
-  );
-
-  test('方法边界可定位（防守卫因重命名失效）', () {
-    expect(prepStart, greaterThanOrEqualTo(0));
-    expect(injectStart, greaterThan(prepStart));
-  });
-
-  final String prepBody = prepStart >= 0 && injectStart > prepStart
-      ? readerSrc.substring(prepStart, injectStart)
-      : readerSrc;
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
+  final String prepBody = reader.bodyCode('_prepareSentenceAudioCuesJson');
 
   test('SRT 不再无条件早退（旧 BUG-395 病征字符串已消除）', () {
     expect(
@@ -69,11 +55,9 @@ void main() {
   });
 
   test('ReaderAudioCueSet.loadAll 同时覆盖 SRT 与 Audiobook 两个 cue 源', () {
-    final int loadStart = readerSrc.indexOf(
-      'Future<List<AudioCue>?> loadAll(FushiDatabase db) async {',
-    );
-    expect(loadStart, greaterThanOrEqualTo(0), reason: '统一 cue 加载器必须存在');
-    final String loadBody = readerSrc.substring(loadStart, loadStart + 600);
+    final String loadBody = DartSource.files(
+      readerFushiControllerFiles(),
+    ).bodyCode('loadAll', owner: 'ReaderAudioCueSet');
     expect(
       loadBody.contains('AudiobookCueOwner.srtBook('),
       isTrue,

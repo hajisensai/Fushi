@@ -19,8 +19,19 @@
 //      对不上就会整体错位。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        CollectionElement,
+        Expression,
+        ListLiteral,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier;
 import 'package:test/test.dart';
+
 import '../../tool/i18n_source.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   final String toolbarCpp = File(
@@ -32,9 +43,9 @@ void main() {
   final String window = File(
     'windows/runner/floating_lyric_window.cpp',
   ).readAsStringSync();
-  final String controller = File(
+  final DartSource controller = DartSource.file(
     'lib/src/lookup/gal_hook_text_overlay_controller.dart',
-  ).readAsStringSync();
+  );
 
   test('① 文案是一张共享表，两个工具条宿主都接了提示', () {
     expect(
@@ -201,6 +212,19 @@ void main() {
   test('⑥ 每张槽表的提示条数与槽位数同长，且键都在 i18n 里', () {
     final Map<String, dynamic> en = appI18nTable('en');
 
+    String? i18nKeyOf(CollectionElement element) {
+      if (element is PrefixedIdentifier && element.prefix.name == 't') {
+        return element.identifier.name;
+      }
+      if (element is PropertyAccess) {
+        final Expression? recv = receiverOf(element);
+        if (recv is SimpleIdentifier && recv.name == 't') {
+          return element.propertyName.name;
+        }
+      }
+      return null;
+    }
+
     /// 一张 native 槽表 ↔ 一份 Dart 提示表的对齐检查。
     ///
     /// 两张表必须各自对齐：条数差一条就整体错位，第 N 颗按钮会顶着第 N-1 颗的
@@ -210,8 +234,8 @@ void main() {
       required String countName,
       required String tableName,
       required int expectedSlots,
-      required String tooltipSource,
-      required String keyPrefix,
+      required DartSource tooltipSource,
+      required List<String> keyPrefixes,
       String getter = '_slotTooltips',
     }) {
       final Match? table = RegExp(
@@ -227,15 +251,20 @@ void main() {
         reason: '$tableName 当前是 $expectedSlots 槽',
       );
 
-      final Match? tooltips = RegExp(
-        'List<String> get ${RegExp.escape(getter)} => <String>'
-        r'\[([\s\S]*?)\];',
-      ).firstMatch(tooltipSource);
-      expect(tooltips, isNotNull, reason: '$getter 必须存在');
-      final List<String> keys = RegExp('t\\.($keyPrefix[a-z_]+)')
-          .allMatches(tooltips!.group(1)!)
-          .map((RegExpMatch m) => m.group(1)!)
-          .toList();
+      tooltipSource.declaration(getter, kind: DeclKind.getter);
+      final Expression bodyExpr = tooltipSource.arrowExpression(getter);
+      expect(
+        bodyExpr,
+        isA<ListLiteral>(),
+        reason: '$getter 必须直接返回 <String>[...] 字面量',
+      );
+      final ListLiteral list = bodyExpr as ListLiteral;
+      final List<String> keys = <String>[
+        for (final CollectionElement el in list.elements)
+          if (i18nKeyOf(el) case final String key
+              when keyPrefixes.any(key.startsWith))
+            key,
+      ];
       expect(
         keys.length,
         slotCount,
@@ -259,7 +288,7 @@ void main() {
       // toggleAutoSpeak），提示表 / 标签表同步各加两条。
       expectedSlots: 12,
       tooltipSource: controller,
-      keyPrefix: 'game_hook_btn_',
+      keyPrefixes: const <String>['game_hook_btn_'],
     );
     checkTable(
       countName: 'kGalOcrSlotCount',
@@ -267,7 +296,7 @@ void main() {
       // OCR 游戏模式（拍板台 wkU3PmrlF0）：hook 12 槽 + 「暂停识别」「调整识别区域」。
       expectedSlots: 14,
       tooltipSource: controller,
-      keyPrefix: '(?:game_hook_btn_|game_ocr_)',
+      keyPrefixes: const <String>['game_hook_btn_', 'game_ocr_'],
       getter: '_ocrSlotTooltips',
     );
     checkTable(
@@ -277,10 +306,10 @@ void main() {
       // （native 收到后什么都不做）。这个数字是**规模哨兵**，故意写死——表一变就
       // 逼人来这儿确认一次「Dart 提示表跟着删了没」，而不是让它自动跟随。
       expectedSlots: 6,
-      tooltipSource: File(
+      tooltipSource: DartSource.file(
         'lib/src/media/audiobook/audiobook_session.dart',
-      ).readAsStringSync(),
-      keyPrefix: 'floating_lyric_',
+      ),
+      keyPrefixes: const <String>['floating_lyric_'],
     );
   });
 }

@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-733：词典弹窗释义正文里 ruby 基字是**元素节点**（`<rb>` / `<span>` /
 /// 嵌套 structured-content，明鏡等单语词典就这么写）时，振假名塌到基字上重叠。
@@ -63,16 +65,11 @@ void main() {
       'discriminator (BUG-733)', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
 
-    final int fn = js.indexOf('function postProcessRuby(');
-    expect(
-      fn,
-      greaterThanOrEqualTo(0),
-      reason: 'popup.js must define postProcessRuby',
+    final String body = methodBody(
+      js,
+      'function postProcessRuby(',
+      lexicon: SourceLexicon.js,
     );
-    final int fnEnd = js.indexOf('\n}', fn);
-    expect(fnEnd, greaterThan(fn));
-    final String body = js.substring(fn, fnEnd);
-
     // The regression was a single `node.nodeType !== Node.TEXT_NODE` skip that
     // dropped EVERY element base (<rb>/<span>) out of the per-base wrapping. That
     // exact discriminator must be gone.

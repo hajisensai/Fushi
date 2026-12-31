@@ -313,6 +313,8 @@ python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
   `watchdog thread did not run for … ms (wall clock … ms)`——整个进程没被调度时其它判据全都量不到。
 - **dump 取自进程快照**（`PssCaptureSnapshot`），不对活进程写：在自己进程里对活进程调 `MiniDumpWriteDump`
   会先挂起其余线程，再去等其中某个线程握着的堆锁，整个进程冻死、dump 0 字节。快照拍不出来就记 `(write failed)`。
+- **同一时刻只有一个线程写 dump**（`dump_lock.h`；dbghelp 不许并发进入）：崩溃 dump 优先，看门狗遇到有人在写或进程正在
+  崩溃就放弃这一份，也记 `(write failed)`；崩溃线程最多等 10 秒，等不到时 `crash_summary.log` 照写、`dump=<not written>`。
 
 ### iOS 包体积与崩溃符号（2026-11-15）
 

@@ -13,6 +13,8 @@ import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show SystemOcrModelStatus;
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show mangaOcrRecognitionLanguage;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 
 /// 一次探测的结果。
@@ -157,7 +159,7 @@ Future<MangaOcrEngineAvailability> probeMangaOcrEngines(
       systemOcrRunner != null && wanted(MangaOcrEngineId.systemOcr)
       ? _probeSystemOcr(
           systemOcrRunner,
-          language: engines.initialLensLanguage ?? 'ja',
+          language: mangaOcrRecognitionLanguage(engines.initialLensLanguage),
         )
       : Future<_SystemOcrProbe>.value(const _SystemOcrProbe.unavailable());
   final Future<MangaOcrRemoteTarget?> remoteProbe =

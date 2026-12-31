@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-3506：窄条层靠给 `CSS.highlights` 打的钩子得知查词 / 搜索 / 收藏写进了注册表。WebKit 的
 /// 注册表包装对象没人引用时会被回收、下次读到新对象，挂在旧对象上的钩子跟着消失——iOS 上查词
 /// 写完注册表窄条层不重画，被查的词没有高亮。钩子装上的那个对象必须由一直存活的闭包强引用，
@@ -10,11 +12,10 @@ void main() {
   final String js = ReaderSelectionScripts.source();
 
   test('the hooked highlight registry is held by a live closure', () {
-    final int start = js.indexOf('var hookRegistry = function()');
-    expect(start, greaterThanOrEqualTo(0), reason: 'hookRegistry must exist');
-    final String body = js.substring(
-      start,
-      js.indexOf('hookRegistry();', start),
+    final String body = methodBody(
+      js,
+      'var hookRegistry = function()',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('hookedRegistry = reg;'));
     expect(body, contains('reg === hookedRegistry'));
@@ -22,11 +23,10 @@ void main() {
   });
 
   test('every lane flush re-checks the registry hook before painting', () {
-    final int start = js.indexOf('var flush = function()');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('var schedule = function', start),
+    final String body = methodBody(
+      js,
+      'var flush = function()',
+      lexicon: SourceLexicon.js,
     );
     final int hook = body.indexOf('hookRegistry();');
     expect(

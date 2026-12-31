@@ -442,10 +442,11 @@ class PendoloSubtitleTrack {
     hostFont.style.copyWith(
       fontSize: fontPx,
       height: kPendoloSubtitleLineHeight,
-      fontWeight: theme?.fontWeight ?? weightFallback,
+      fontWeight: hostFont.weight(theme?.fontWeight ?? weightFallback),
       letterSpacing: fontPx * 0.01,
     ),
     theme,
+    hostFont,
   );
 }
 

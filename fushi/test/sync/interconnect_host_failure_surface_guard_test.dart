@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 
@@ -16,20 +17,10 @@ import 'sync_settings_schema_source_corpus.dart';
 ///     中途抛异常时库里已经半写、内存态还是旧值（UI 与库不一致），异常还逃逸成
 ///     unhandled zone error，用户零提示。
 void main() {
-  String serverWidgetSlice(String corpus) {
-    final int start = corpus.indexOf('class _ServerModeWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '服务器模式 widget 丢失');
-    final int end = corpus.indexOf('class _LanDiscoveryWidget', start);
-    expect(end, greaterThan(start));
-    return corpus.substring(start, end);
-  }
+  final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
 
   test('① 存在唯一的 outcome 消费点，三种结局都有出口', () {
-    final String corpus = readSyncSettingsSchemaSource();
-    final String apply = methodBody(
-      corpus,
-      '  void _applyStartOutcome(FushiServerStartOutcome outcome)',
-    );
+    final String apply = schema.bodyCode('_applyStartOutcome');
     for (final String branch in <String>[
       'FushiServerStarted()',
       'FushiServerPortInUse(',
@@ -54,8 +45,7 @@ void main() {
   });
 
   test('① host 的每个启动/重启调用点都消费 outcome，没有裸 await 丢弃', () {
-    final String server = serverWidgetSlice(readSyncSettingsSchemaSource());
-    final String masked = maskComments(server);
+    final String masked = schema.typeCode('_ServerModeWidgetState');
     // 「裸丢弃」的形态是**整条语句**就是一次 await 调用（行首起、以分号收），
     // `final ... = await _serverController.restart();` 这种把结果接住的写法不算。
     expect(
@@ -75,19 +65,13 @@ void main() {
       reason: '裸 await startIfEnabled() 同理：开页兜底启动失败被静默吞掉',
     );
     // 三个调用点都得把结果喂进消费函数。
-    final String regen = methodBody(
-      server,
-      '  Future<void> _regenerateToken()',
-    );
+    final String regen = schema.bodyCode('_regenerateToken');
     expect(
       containsIdentifierCall(regen, '_applyStartOutcome'),
       isTrue,
       reason: '重新生成令牌 = 一次重启，失败必须说清楚',
     );
-    final String tls = methodBody(
-      server,
-      '  Future<void> _setTlsEnabled(bool v)',
-    );
+    final String tls = schema.bodyCode('_setTlsEnabled');
     expect(containsIdentifierCall(tls, '_applyStartOutcome'), isTrue);
     // 成功 / 失败的分流判据与 CLI 共用 `interconnectTlsRepairHintApplies`（失败不提示重新配对，
     // 它的三种结局由 interconnect_settings_cli_test 逐个钉住）；这里只钉设置页先过这个判据再提示。
@@ -103,17 +87,16 @@ void main() {
       lessThan(hintAt),
       reason: '重启失败后不能再弹「需重新配对」——那台 host 已经不在了',
     );
-    final String load = methodBody(server, '  Future<void> _loadSettings()');
+    final String load = schema.bodyCode(
+      '_loadSettings',
+      owner: '_ServerModeWidgetState',
+    );
     expect(containsIdentifierCall(load, '_applyStartOutcome'), isTrue);
   });
 
   test('② 「设为备份后端」有 catch，失败时回库重读真值并上屏', () {
-    final String corpus = readSyncSettingsSchemaSource();
     // widget 侧：经与 CLI 共用的 useInterconnectAsBackupBackend 写，失败接住并上屏。
-    final String apply = methodBody(
-      corpus,
-      '  Future<void> _useInterconnectAsBackend()',
-    );
+    final String apply = schema.bodyCode('_useInterconnectAsBackend');
     expect(
       maskComments(apply).contains('} catch ('),
       isTrue,
@@ -130,10 +113,7 @@ void main() {
       reason: '失败必须上屏',
     );
     // 共享函数侧：DB 半写时回读真值、留日志、再抛给调用方上屏。
-    final String shared = methodBody(
-      corpus,
-      'Future<SyncBackendType> useInterconnectAsBackupBackend(',
-    );
+    final String shared = schema.bodyCode('useInterconnectAsBackupBackend');
     expect(
       maskComments(shared).contains('} catch ('),
       isTrue,

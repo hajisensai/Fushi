@@ -1399,11 +1399,13 @@ final Map<String, String> _released = <String, String>{
   '1/93': _fields90,
   '1/94': _fields90,
   '1/96': _fields96,
-  '1/98': _fields98,
+  '1/97': _fields96,
+  '1/98': _fields96,
+  '1/99': _fields99,
 };
 
 /// `cancel` says which local tasks go on.
-final String _fields98 = _fields96.replaceFirst(
+final String _fields99 = _fields96.replaceFirst(
   'cancel:id;',
   'cancel:begun,id;',
 );

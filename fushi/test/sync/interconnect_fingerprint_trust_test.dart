@@ -4,6 +4,7 @@ import 'package:fushi/src/sync/interconnect_url.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 
@@ -165,22 +166,10 @@ void main() {
   });
 
   group('①比对顺序：配对编排必须在握手前先判已存指纹', () {
-    // 切片前先过共享的 maskComments（等长掉注释）：把调用注释掉、或在注释里提一句
-    // 方法名，都骗不过守卫。
-    // 这一段是纯 UI 编排（`_runPairingV2` 在设置页 part 里的私有 mixin），没有可低成本
-    // 落地的行为测试；用源码切片钉住调用顺序——顺序正是本 bug 的全部内容。
-    //
-    String pairingFlowSource() {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf('  Future<void> _runPairingV2({');
-      expect(start, greaterThanOrEqualTo(0), reason: '_runPairingV2 丢失');
-      final int end = source.indexOf('Future<String> _onPairSuccess(', start);
-      expect(end, greaterThan(start));
-      return source.substring(start, end);
-    }
+    final DartSource schema = DartSource.files(syncSettingsSchemaFiles());
 
     test('_ensurePinnedFingerprintTrusted 在身份确认与 pair/v2 之前', () {
-      final String flow = pairingFlowSource();
+      final String flow = schema.bodyCode('_runPairingV2');
       final int gate = flow.indexOf('_ensurePinnedFingerprintTrusted(');
       final int identity = flow.indexOf('_confirmPairIdentity(');
       final int handshake = flow.indexOf('FushiPairV2Client(');
@@ -196,17 +185,7 @@ void main() {
     });
 
     test('不符时中止并给出「清除已存指纹重新信任」的出口', () {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf(
-        '  Future<bool> _ensurePinnedFingerprintTrusted(',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf(
-        'Future<bool> _confirmFingerprintRetrust(',
-        start,
-      );
-      expect(end, greaterThan(start));
-      final String gate = source.substring(start, end);
+      final String gate = schema.bodyCode('_ensurePinnedFingerprintTrusted');
       expect(
         gate.contains('fingerprintEquals('),
         isTrue,
@@ -225,14 +204,7 @@ void main() {
     });
 
     test('编辑地址换端点时清掉该行指纹', () {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf(
-        '  Future<void> _addOrEditUrl({int? index}) async {',
-      );
-      expect(start, greaterThanOrEqualTo(0), reason: '_addOrEditUrl 丢失');
-      final int end = source.indexOf('Future<void> _attemptManualPair(', start);
-      expect(end, greaterThan(start));
-      final String edit = source.substring(start, end);
+      final String edit = schema.bodyCode('_addOrEditUrl');
       // 变换已搬进与 CLI 共用的 editInterconnectClientUrl（行为见
       // interconnect_settings_cli_test「editInterconnectClientUrl」）：widget 必须经它
       // 写，不能自己再 copyWith 一份。

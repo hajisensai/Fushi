@@ -457,6 +457,7 @@ class _TemperaVisualizerState extends State<TemperaVisualizer>
       album: c.album,
       theme: c.theme,
       font: c.font,
+      fontWeight: c.themeFontWeight,
       animationScale: temperaAnimationScale(c.intensity),
       inkHits: _inkHits,
     );

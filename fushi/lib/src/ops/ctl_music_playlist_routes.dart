@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -322,19 +323,19 @@ Future<Map<String, Object?>> _edit(
   return _playlistJson(db, await _requirePlaylist(db, uid));
 }
 
-/// 控制通道看不到的曲目：上锁专辑 / 来源 / 插件里的，不继承前台的解锁会话。
+/// 控制通道看得见的曲目：上锁（未解锁）专辑 / 来源 / 插件里的不在里面。
 Future<List<MusicPlaylistItem>> _visibleItems(
   FushiDatabase db,
   String playlistUid,
 ) async {
-  final CtlMusicVisibility visibility = await CtlMusicVisibility.load(db);
+  final MediaVisibility visibility = await MediaVisibility.load(db);
   return <MusicPlaylistItem>[
     for (final MusicPlaylistItem i in await loadMusicPlaylistItems(
       db,
       playlistUid,
-      hiddenTrack: visibility.hidesTrack,
+      hiddenTrack: visibility.hidesMusicTrack,
     ))
-      if (!visibility.hidesEntry(i.entry)) i,
+      if (!visibility.hidesMusicEntry(i.entry)) i,
   ];
 }
 
@@ -342,7 +343,7 @@ Future<List<MusicPlaylistItem>> _visibleItems(
 /// 的曲目）。
 Future<void> _requireTracks(FushiDatabase db, List<String> uids) async {
   if (uids.isEmpty) return;
-  final CtlMusicVisibility visibility = await CtlMusicVisibility.load(db);
+  final MediaVisibility visibility = await MediaVisibility.load(db);
   final Map<String, MusicTrackRow> local = await db.listMusicTracksByUid(uids);
   final Set<String> known = <String>{
     for (final MusicTrackRow t in local.values)
@@ -351,10 +352,10 @@ Future<void> _requireTracks(FushiDatabase db, List<String> uids) async {
       (await db.listMusicRemoteTracks(uids)).values,
       online: musicRemoteTracksAvailable,
     ))
-      if (!visibility.hidesEntry(e)) e.trackUid,
+      if (!visibility.hidesMusicEntry(e)) e.trackUid,
   };
   for (final String uid in uids) {
-    if (!known.contains(uid) || visibility.hidesTrack(uid)) {
+    if (!known.contains(uid) || visibility.hidesMusicTrack(uid)) {
       throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）');
     }
   }

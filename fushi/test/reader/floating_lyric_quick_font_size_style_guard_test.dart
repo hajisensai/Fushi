@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-3389：阅读器快捷设置改悬浮字幕字号时，原实现手拼一次
 /// `FloatingLyricChannel.updateStyle(...)` 只带字号与几种颜色，漏了圆角 / 窗宽
 /// （以及字体、排版、描边、工具条配色）。原生 `StyleFromArgs` 对缺字段回落结构体
@@ -13,11 +15,9 @@ void main() {
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('快捷设置字号回调整份重推样式，不再手拼 updateStyle', () {
-    final int at = src.indexOf('onFloatingLyricFontSizeChanged:');
-    expect(at, greaterThan(0));
-    final String block = src.substring(
-      at,
-      src.indexOf('floatingLyricClickLookup:', at),
+    final DartSource page = DartSource(src);
+    final String block = page.code(
+      page.namedArgument('onFloatingLyricFontSizeChanged'),
     );
     expect(block.contains('applyFloatingLyricStyle()'), isTrue);
     expect(

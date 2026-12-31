@@ -308,6 +308,17 @@ const ExternalWindowInfo _windowB = ExternalWindowInfo(
 );
 
 class _GameHost implements GameCtlHost {
+  /// 上锁游戏的 exe。
+  Set<String> lockedExes = <String>{};
+  Map<int, String> exeByPid = <int, String>{};
+
+  @override
+  Future<GameCtlExePredicate?> lockedGameExes() async =>
+      lockedExes.isEmpty ? null : lockedExes.contains;
+
+  @override
+  String? executableOfWindow(ExternalWindowInfo window) => exeByPid[window.pid];
+
   _GameHost(this.repo);
 
   final GalgameRepository repo;
