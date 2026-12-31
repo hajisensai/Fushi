@@ -118,6 +118,13 @@ flutter build apk --release --target-platform android-arm64 --split-per-abi
   - unit_test_assets 和 impellerc 那 5～11 s 按 mtime 判断新旧，不能跨 worktree 复用。
   - seed 只服务 `fushi/` 的 flutter test，`packages/*` 各自的 `build/test_cache` 没有 seed。
 
+### 排版改动的文件
+
+`bash tool/dart_format.sh fix <文件>...`（路径从仓库根写），不用 `dart format <文件>`：新 worktree 还没装依赖时
+后者不报错，按别的语言版本排成另一种风格，到 CI 才红（2026-12-31 两次）。前者会拒绝并给出要跑的命令：
+`(cd fushi && dart pub get --offline) && bash tool/pub_get_standalone.sh`。提交钩子对暂存的 Dart 文件做同一个
+检查（`tool/git_hooks/dart_format_staged.sh`）：没排版或依赖没装都拒绝提交；只暂存了一部分的文件不查，留给 CI。
+
 ## 无头服务端 fushi_server（Linux CLI + WebUI）
 
 - 源码 `packages/fushi_server/`（纯 Dart，依赖 `packages/fushi_engine`）；本机构建 `cd packages/fushi_server && dart build cli`，产物 `build/cli/<os>_<arch>/bundle/`（`bin/` 可执行 + `lib/` native asset）。**不要 `dart compile exe`**：sqlite3 是 native asset，单文件 exe 运行时打不开 DB。
