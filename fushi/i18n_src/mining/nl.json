@@ -54,6 +54,7 @@
   "mining_immersion_source_web_video": "Webvideo",
   "mining_immersion_stream_resolve_failed": "Kan de videostream van $source niet ophalen; geen kaart gemaakt",
   "mining_immersion_sync_video_export_failed": "Kaart maken met gesynchroniseerde video mislukt: de opgenomen clip kon niet met gelijklopend beeld en geluid worden geëxporteerd; neem opnieuw op of open de video in de app om de kaart te maken",
+  "mining_immersion_youtube_bot_check": "YouTube vraagt om in te loggen om te bewijzen dat Fushi geen bot is; de videostream is niet beschikbaar, geen kaart gemaakt. Open de video in de browser, speel deze regel af en genereer opnieuw",
   "mining_immersion_youtube_network_failed": "Kaart maken van YouTube mislukt: Fushi kon de videoservers van YouTube niet bereiken om de zinsaudio op te halen (netwerk- of proxyprobleem). Stel in de Fushi-instellingen een proxy in die YouTube kan bereiken en probeer het opnieuw.\nReden: $reason",
   "mining_still_format_jpg": "JPG (kleiner)",
   "mining_still_format_png": "PNG (verliesvrij)",

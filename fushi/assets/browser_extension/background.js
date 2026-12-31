@@ -1203,6 +1203,23 @@ function fushiMiningButtonBody(fields) {
   return { miningButtonId: id };
 }
 
+// 队列项随身带的页面媒体（content.js fushiAttachPageClips 写入）：{audioBase64, videoBase64, mediaStartMs}。
+const FUSHI_PAGE_CLIP_KEY = 'fushiPageClip:';
+async function fushiQueuedPageClip(q) {
+  if (!q || q.pageClip !== true) return null;
+  const key = FUSHI_PAGE_CLIP_KEY + q.id;
+  const got = await chrome.storage.local.get([key]);
+  return got[key] || null;
+}
+// 队列项一离队（生成成功 / popup 里删除 / 清空），它的媒体一起删。出队的地方有好几处，只在这里收。
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.fushiQueue) return;
+  const ids = (list) => (Array.isArray(list) ? list : []).filter((q) => q && q.pageClip === true).map((q) => q.id);
+  const kept = new Set(ids(changes.fushiQueue.newValue));
+  const gone = ids(changes.fushiQueue.oldValue).filter((id) => !kept.has(id));
+  if (gone.length) void chrome.storage.local.remove(gone.map((id) => FUSHI_PAGE_CLIP_KEY + id));
+});
+
 /**
  * 单条 YouTube 制卡请求。返回与 content 时代 mineYoutube 消息完全同形的 resp，
  * 交给 mine-outcome.js 的 fushiMineOutcome 分类。
@@ -1211,6 +1228,7 @@ function fushiMiningButtonBody(fields) {
  */
 async function fushiMineYoutubeItem(q) {
   try {
+    const pageClip = await fushiQueuedPageClip(q);
     const endpoint = fushiMineEndpoint(q.overwriteNote);
     const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + endpoint.path, {
       method: 'POST',
@@ -1220,6 +1238,7 @@ async function fushiMineYoutubeItem(q) {
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
+        ...(pageClip ? { pageClip } : {}),
         ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle, q.subtitleCues),
         ...fushiMiningButtonBody(q.fields),
         // 标题由服务端从视频流解析，不用队列项里的。study 是入队那一刻冻结的统计身份（content.js

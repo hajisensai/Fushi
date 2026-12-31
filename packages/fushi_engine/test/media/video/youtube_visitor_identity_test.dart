@@ -202,4 +202,30 @@ void main() {
       ..discard('old');
     expect(ids.verified, 'new');
   });
+
+  test('全部 client 被判 bot：异常认得出来，日志写明 YouTube 给的原因（BUG-7028）', () async {
+    final yt.YoutubeHttpClient bot = yt.YoutubeHttpClient(
+      MockClient(
+        (http.Request r) async => http.Response(
+          r.url.path.endsWith('sw.js_data') ? _swJsData('v') : _playerBot,
+          200,
+          request: r,
+        ),
+      ),
+    );
+    addTearDown(bot.close);
+    await expectLater(
+      getYoutubeManifestWithClientFallback(
+        bot,
+        _videoId,
+        kYoutubeManifestClientFallback,
+      ),
+      throwsA(
+        isA<YoutubeManifestException>()
+            .having((e) => e.isBotCheck, 'isBotCheck', isTrue)
+            .having((e) => e.isPermanentlyUnavailable, 'permanent', isFalse)
+            .having((e) => '$e', 'toString', contains('not a bot')),
+      ),
+    );
+  });
 }

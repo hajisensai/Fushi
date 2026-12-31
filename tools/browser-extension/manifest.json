@@ -28,7 +28,7 @@
     },
     {
       "matches": ["*://*.youtube.com/*"],
-      "js": ["youtube-bridge.js"],
+      "js": ["youtube-media-tap.js", "youtube-bridge.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },

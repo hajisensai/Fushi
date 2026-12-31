@@ -951,6 +951,74 @@ function fushiQueueLoad() {
     });
   } catch (_) {}
 }
+// ── YouTube 队列项随身带的页面媒体 ──
+// 主世界的 youtube-media-tap.js 留着播放点附近的媒体分片；这里把队列项那一句的音画取来，存进
+// storage 的 `fushiPageClip:<队列项 id>`，生成时 background 随请求发给 Fushi 裁，不必再让 Fushi
+// 匿名向 YouTube 取流（会被判 bot）。入队时那句多半已经播过；从字幕面板制的、还没播到的句子，
+// 以及以前入队失败的项，等播放到那里时由下面的定时检查补上。
+const FUSHI_PAGE_CLIP_KEY = 'fushiPageClip:';
+let fushiPageClipSeq = 0;
+let fushiPageClipBusy = false;
+function fushiRequestPageClips(videoId, windows) {
+  return new Promise((resolve) => {
+    const id = 'c' + (++fushiPageClipSeq) + '-' + Date.now();
+    const done = (clips) => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(clips);
+    };
+    const onMessage = (ev) => {
+      const m = ev.source === window && ev.data;
+      if (m && m.__fushiYoutubeMedia === 'response' && m.id === id) done(Array.isArray(m.clips) ? m.clips : []);
+    };
+    const timer = setTimeout(() => done([]), 3000);
+    window.addEventListener('message', onMessage);
+    window.postMessage({ __fushiYoutubeMedia: 'request', id: id, videoId: videoId, windows: windows }, location.origin);
+  });
+}
+function fushiBufferToBase64(buffer) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(new Blob([buffer]));
+  });
+}
+async function fushiAttachPageClips() {
+  if (fushiPageClipBusy || !fushiQueue.length || fushiSite() !== 'youtube') return;
+  const clip = typeof fushiClipSource === 'function' ? fushiClipSource() : null;
+  const videoId = clip && clip.kind === 'youtube' ? clip.id : null;
+  if (!videoId) return;
+  const items = fushiQueue.filter((q) => q && q.id && q.youtubeId === videoId && q.pageClip !== true);
+  if (!items.length) return;
+  fushiPageClipBusy = true;
+  try {
+    const clips = await fushiRequestPageClips(videoId,
+      items.map((q) => ({ key: q.id, startMs: q.startV, endMs: q.endV })));
+    for (const c of clips) {
+      const key = FUSHI_PAGE_CLIP_KEY + c.key;
+      await chrome.storage.local.set({ [key]: {
+        audioBase64: await fushiBufferToBase64(c.audio),
+        videoBase64: await fushiBufferToBase64(c.video),
+        mediaStartMs: c.mediaStartMs,
+      } });
+      const kept = await fushiQueueMutate((fresh) => {
+        const hit = fresh.some((q) => q && q.id === c.key);
+        return {
+          queue: hit ? fresh.map((q) => (q && q.id === c.key ? { ...q, pageClip: true } : q)) : null,
+          result: hit,
+        };
+      });
+      // 取的这会儿那一项已经生成完 / 被删：素材没有主人了。
+      if (!kept) await chrome.storage.local.remove([key]);
+    }
+  } catch (_) {
+    // 存不下 / 扩展刚更新：这一项没有随身素材，生成时仍由 Fushi 自己取流。
+  } finally {
+    fushiPageClipBusy = false;
+  }
+}
+try { setInterval(fushiAttachPageClips, 2000); } catch (_) {}
 // TODO-1222：队列去重唯一键 = 词 + 句 + 站点 + 视频ID（同一字幕行重复点「制卡」视为同一条）。
 function fushiQueueKey(q) {
   const word = (q && q.fields && (q.fields.expression || q.fields.word || q.fields.term)) || '';
@@ -1522,6 +1590,7 @@ window.fushiEnqueue = async function (fields, sentence, overwriteNote) {
       error: String((e && e.message) || e),
     };
   }
+  void fushiAttachPageClips();
   // 一次性草稿：入队落盘才归零（与 app 内制卡成功后 _miningDraft.clear() 同事件）。
   if (!res.duplicate) fushiSentenceCtx = { prev: 0, next: 0 };
   return res;
