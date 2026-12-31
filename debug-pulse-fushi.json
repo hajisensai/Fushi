@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T02:43:59Z",
+ "generatedAt": "2026-12-31T02:53:57Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "77c0bddc0bcc6d2f399ed8e0f60decbe0e1c8732",
-  "seq": 41128
+  "sha": "2ad054ad459d74c00120535b1e61431f05f3bb04",
+  "seq": 41133
  },
  "builds": [
   {
@@ -102,8 +102,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526649"
+     "state": "none"
     },
     "windows": {
      "state": "ok"
@@ -142,8 +141,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51776182072"
+     "state": "none"
     },
     "windows": {
      "state": "ok"
@@ -232,9 +230,10 @@
   }
  ],
  "pending": {
-  "headSha": "77c0bddc0bcc6d2f399ed8e0f60decbe0e1c8732",
-  "headSeq": 41128,
+  "headSha": "2ad054ad459d74c00120535b1e61431f05f3bb04",
+  "headSeq": 41133,
   "prs": [
+   6053,
    6052,
    6051,
    6044,
@@ -322,20 +321,19 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52887761337"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52887761329"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889251882"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52887761329"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889251882"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52887761329"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52889251882"
    }
   }
  },
@@ -700,6 +698,15 @@
    "mergedAt": "2026-12-31T02:38:04Z",
    "additions": 2,
    "deletions": 1,
+   "labels": []
+  },
+  "6053": {
+   "number": 6053,
+   "title": "调度器：排队时机器不再空着（BUG-6949）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T02:50:04Z",
+   "additions": 1097,
+   "deletions": 51,
    "labels": []
   }
  }
