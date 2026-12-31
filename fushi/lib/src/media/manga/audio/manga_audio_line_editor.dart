@@ -19,7 +19,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:just_audio/just_audio.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -536,7 +536,7 @@ Future<bool> _reviewCandidate(
       host.audiobookHost.audiobookSession.controller;
   if (playing != null && playing.isPlaying) await playing.pause();
   final String path = await mangaCandidatePath(host, volume.bookKey, candidate);
-  final AudioPlayer player = AudioPlayer();
+  final ClipAudioPlayer player = ClipAudioPlayer();
   Future<void> play() async {
     try {
       await player.stop();

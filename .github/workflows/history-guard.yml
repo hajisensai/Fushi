@@ -83,6 +83,7 @@ jobs:
         id: range
         if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
         env:
+          FUSHI_CI_EFFECT: none
           GH_TOKEN: ${{ github.token }}
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 tool/push_range_base.py

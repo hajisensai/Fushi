@@ -185,6 +185,34 @@ Linux 静态 torrent bridge。规则：
 
 **改不了的**：GitHub 托管机的总并发由账号套餐定，也没有 run 之间的优先级；让发包和 develop 全量先拿到机器，只能靠少排别的。
 
+## 哪些 job 由自己的机器代跑（2026-12-31）
+
+每个 job 的归属写在一张表里：`fushi/tool/test_flow/ci_job_placement.dart`。新加的 job 没登记、拿着凭据却登记成自己跑、机器对不上，`ci_job_placement_guard_test.dart` 就红。
+
+| 归属 | 哪些 | 为什么 |
+|---|---|---|
+| 自己的 Linux（云机、节点） | 单测分片、快门、包测试、analyze、守卫、`native-*-gate` 的 Linux / Android 检查、服务端检查、Linux 与 Android 的「能编过」 | 不用凭据，结果只看代码 |
+| 主人的 Windows / Mac | 金图、RWKV 训练、MSVC 与缩略图测试、三平台的「能编过」、arm64 字幕对拍 | 同上，但要那个系统 |
+| 只能托管 | 签名与安装包、发布 / 部署 / 推 develop、写反馈服务与 R2 | 密钥只在仓库的 secrets 里 |
+| 只能托管 | 定本次跑什么、汇总、撤 run、写 Actions 缓存、核对谁能合并 | 说的就是这次 run 或 PR 本身，几秒的事 |
+| 只能托管 | 服务端 Docker 镜像 | 要 Docker 守护进程 |
+
+**协议**（与已有的单测分片相同，见 `unit_status.dart`）：自己的机器在同一个提交上跑绿，由主人电脑上受信的调度器核对原始日志后写一条 commit status；托管的那个 job 查到它就不再跑。只写 success，从不写红：红了、日志不全、主人电脑关着，托管那份照跑，检查不会少。
+
+**边界**：
+
+- 写代跑状态和 `release-gate`、撤 run、签名、发布的凭据，云端会话和跑任务的云机都拿不到。云机只交日志，由主人电脑核对（`cloud_credit.dart`）。
+- fork 与名单外作者的代码不上主人的机器；不给仓库注册 self-hosted runner。
+- 二期起，发布流程采信代跑状态时核对写状态的账号：只认名单内的人，不认 `github-actions[bot]`（PR 里的 workflow 能用它写状态）。
+
+**分期**（表里每行写着自己在哪一期）：
+
+1. PR 的全量单测分片：已有。2026-12-31 起 PR 默认不跑全量，所以它现在只对带 `full-ci` 的 PR 起作用。
+2. develop 全量（`release.yml` 的 `tests`）：现在最占机器的一项，也是发包门在等的。调度器盯 develop 最新提交，优先于 PR 的活；先跑绿的分片在 `suite-timings-pick` 定矩阵时就去掉，一台托管机都不占；定完矩阵才跑绿的不算，托管照跑。只追最新提交，换了提交不打断手上那轮（同「不饿死」）。
+   **动工前要先确认信任根**：发包门现在只认托管 run 自己的结果（`tool/ci_reuse_pr_results.py`），改成也认 commit status 之后，能写 status 的人就能让没测过的提交发出去。GitHub 只记写入者的账号，不记是哪台机器；云端会话若以主人的账号访问、又有 Commit statuses 写权限，就和主人电脑分不开。所以先由主人确认云端会话的 GitHub 应用没有这个权限，再实现；采信名单放仓库变量，没设就全部照旧托管跑。
+3. 独立检查：按 job 逐个接。登记表里补上「在哪个目录跑哪条命令」，托管的 job 与调度器读同一行。
+4. 主人的 Windows / Mac：同一套，条件是机器空闲。
+
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 
 步骤不写状态函数是隐式 `success()`：前面任何一步红就跳过。PR #4776 的 `ci-config-gate.yml` guards job 里主机库构建先红，后面的 workflow 守卫被整步跳过，没登记进 pre-push 账本的新步骤带着红 CI 合进了 develop。规则对**全部 workflow 的全部 job 与 `.github/actions/*` 的 composite action** 一视同仁，发布流水线不豁免。**默认拒绝**：按名字 / 命令认「是不是检查」的表认不全（shellcheck、actionlint、新脚本），所以它不决定一步受不受管，只决定该怎么表态：
