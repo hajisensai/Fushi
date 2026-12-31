@@ -264,10 +264,7 @@ class ServerWordAudio {
     );
     final PublicWordAudioResponse? cached = _cache[key]?.response;
     if (cached != null) return Future<PublicWordAudioResponse>.value(cached);
-    return _inFlight[key] ??= _fetchAndCache(
-      key,
-      url,
-    ).whenComplete(() {
+    return _inFlight[key] ??= _fetchAndCache(key, url).whenComplete(() {
       // 块函数体：`=> remove(key)` 会把登记的这个 Future 自己交回去等，永远不完成。
       _inFlight.remove(key);
     });
