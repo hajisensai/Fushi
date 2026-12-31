@@ -440,7 +440,7 @@ void main() {
           ),
         ),
         '<a href="https://example.com/p?a=1&amp;b=%22x%22">'
-        'A &lt;b&gt; &amp; "c"</a>|A <b> & "c"',
+        'A &lt;b&gt; &amp; "c"</a>|A &lt;b&gt; &amp; "c"',
       );
     });
 

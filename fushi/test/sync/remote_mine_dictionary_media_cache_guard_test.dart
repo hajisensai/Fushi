@@ -23,7 +23,23 @@ void main() {
     final String entryBody = service.bodyCode('mineEntry', owner: owner);
     expect(
       service.bodyCode('mineImmersion', owner: owner),
-      contains('_mineImmersion(payload)'),
+      contains('_mineImmersion(payload, repo: _miningRepository)'),
+      reason: '主机沉浸制卡的落卡仓库同样经 _miningRepository 取得',
+    );
+    // 覆写已有的卡（反馈 NRFGJuBBVY）走同两条路：沉浸管线自己落缓存，纯文本在写卡前先落。
+    final String overwriteBody = service.bodyCode(
+      'overwriteExistingCard',
+      owner: owner,
+    );
+    expect(overwriteBody, contains('_mineImmersion(payload, repo: repo'));
+    final int overwriteCacheAt = overwriteBody.indexOf(
+      "writeDictionaryMediaCache(payload.fields['dictionaryMedia']",
+    );
+    expect(overwriteCacheAt, isNonNegative, reason: '覆写前同样要先落词典媒体缓存');
+    expect(
+      overwriteCacheAt,
+      lessThan(overwriteBody.indexOf('repo.updateMinedNote(')),
+      reason: '落缓存必须在覆写之前',
     );
     final String immersionBody = service.bodyCode(
       '_mineImmersion',
@@ -69,8 +85,8 @@ void main() {
     const String repoAnchor = '_miningRepository';
     expect(
       immersionBody,
-      contains('repo: _miningRepository'),
-      reason: '主机沉浸制卡的落卡仓库同样经 _miningRepository 取得',
+      contains('repo: repo'),
+      reason: '沉浸制卡落进调用方给的那个仓库（新制 / 覆写各自取得，见上）',
     );
     final int repoAt = entryBody.indexOf(repoAnchor);
     expect(repoAt, greaterThan(0), reason: '制卡仓库应经 $repoAnchor 取得');

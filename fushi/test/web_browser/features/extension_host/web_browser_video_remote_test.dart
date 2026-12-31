@@ -668,6 +668,28 @@ void main() {
       expect(remote.binding!.close, isNull);
     });
 
+    test('无痕标签页：遥控制卡不带标题与网址，也不许按视频 id 查回标题', () {
+      final ImmersionMinePayload p = webBrowserRemoteMinePayload(
+        context: <String, Object?>{
+          'title': '秘密の動画',
+          'clip': <String, Object?>{'kind': 'youtube', 'id': 'abc'},
+        },
+        fields: <String, String>{'expression': 'x'},
+        sentence: 's',
+        cueSentence: 's',
+        subtitleTracks: null,
+        documentTitle: '秘密の動画',
+        sourceUrl: null,
+        clipStartMs: 100,
+        clipEndMs: 900,
+        cueStartMs: 200,
+        privateSource: true,
+      );
+      expect(p.youtubeVideoId, 'abc');
+      expect(p.documentTitle, isNull);
+      expect(p.cardTitle('站点查回的标题'), isNull);
+    });
+
     test('载荷分流（纯函数）：B 站带帧与音轨身份，番剧缺 playurl 时只留帧', () {
       final String frame = base64Encode(<int>[1, 2, 3]);
       ImmersionMinePayload p = webBrowserRemoteMinePayload(
@@ -685,11 +707,13 @@ void main() {
         cueSentence: 's',
         subtitleTracks: const SubtitleTrackTexts(primary: 's'),
         documentTitle: 'T',
+        sourceUrl: 'https://example.com/v',
         clipStartMs: 100,
         clipEndMs: 900,
         cueStartMs: 200,
       );
       expect(p.clipSourceKind, 'bilibili');
+      expect(p.sourceUrl, 'https://example.com/v');
       expect(p.clipSourcePart, 2);
       expect(p.clipSourcePlayurlBody, '{}');
       expect(p.screenshotBytes, <int>[1, 2, 3]);
@@ -706,6 +730,7 @@ void main() {
         cueSentence: 's',
         subtitleTracks: const SubtitleTrackTexts(primary: 's'),
         documentTitle: 'T',
+        sourceUrl: 'https://example.com/v',
         clipStartMs: 100,
         clipEndMs: 900,
         cueStartMs: 200,

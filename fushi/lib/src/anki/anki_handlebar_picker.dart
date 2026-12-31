@@ -152,6 +152,8 @@ String _ankiHandlebarBaseLabel(String option) {
     AnkiHandlebar.clipTimestamp => t.handlebar_clip_timestamp,
     AnkiHandlebar.subtitleTimings => t.handlebar_subtitle_timings,
     AnkiHandlebar.sourceLink => t.handlebar_source_link,
+    AnkiHandlebar.url => t.handlebar_url,
+    AnkiHandlebar.urlPlain => t.handlebar_url_plain,
     AnkiHandlebar.cardImage => t.handlebar_card_image,
     AnkiHandlebar.bookCover => t.handlebar_book_cover,
     AnkiHandlebar.videoClip => t.handlebar_video_clip,

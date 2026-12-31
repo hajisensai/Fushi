@@ -55,6 +55,7 @@ class WebVideoMineSnapshot {
         cueSentence: cueSentence,
         subtitleTracks: subtitleTracks,
         documentTitle: documentTitle,
+        sourceUrl: href,
         youtubeVideoId: youtubeVideoId,
         clipStartMs: clipStartMs,
         clipEndMs: clipEndMs,

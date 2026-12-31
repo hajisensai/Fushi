@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Kaynak bağlantısı",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "Sayfa URL’si (bağlantı)",
+  "handlebar_url_plain": "Sayfa URL’si (yalnızca metin)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Kelime sıklıklarını birleştir",
   "health_match_summary": "Eşleşme $pct%",
