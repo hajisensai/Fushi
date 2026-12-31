@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'
     show CompilationUnit, Expression, MethodInvocation;
@@ -573,15 +572,26 @@ void main() {
     test('三个 app 内宿主都从弹窗栈模型取制卡身份', () {
       const Map<String, String> hosts = <String, String>{
         'lib/src/pages/base_source_page.dart':
-            'captureOrigin: () => _popup.captureLookupOnScreen(item)',
+            '_popup.captureLookupOnScreen(item)',
         'lib/src/pages/implementations/dictionary_page_mixin.dart':
-            'captureOrigin: () => controller.captureLookupOnScreen(entry)',
+            'controller.captureLookupOnScreen(entry)',
         'lib/src/pages/implementations/popup_dictionary_page.dart':
-            'captureOrigin: () => _popup.captureLookupOnScreen(entry)',
+            '_popup.captureLookupOnScreen(entry)',
       };
       for (final MapEntry<String, String> host in hosts.entries) {
+        final source = DartSource.file(host.key);
+        final settlement = nodesOf<MethodInvocation>(
+          source.unit,
+        ).singleWhere((call) => call.methodName.name == 'MineSettlement');
+        final capture = namedArgumentsOf(settlement)['captureOrigin'];
+        final visible = host.key.endsWith('/popup_dictionary_page.dart')
+            ? 'mounted && !_isClosing && current()'
+            : 'mounted && current()';
         expect(
-          File(host.key).readAsStringSync().contains(host.value),
+          sameCode(
+            capture!.toSource(),
+            '() { final current = ${host.value}; return () => $visible; }',
+          ),
           isTrue,
           reason:
               '${host.key} 没接制卡身份：弹窗关了 / 停驻后失败原因会交给'
