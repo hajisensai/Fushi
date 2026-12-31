@@ -605,11 +605,18 @@ void main() {
       );
       expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
       await shell.exitCode.timeout(const Duration(seconds: 20));
-      final Set<int> alive = <int>{
-        for (final (int pid, int _) in processTable())
-          if (!_isZombie(pid)) pid,
-      };
-      expect(alive.intersection(before.toSet()), isEmpty);
+      // SIGKILL 是异步的：外壳先被收掉时，子进程可能还在内核里退出（或在读进程表与
+      // 读 /proc 之间刚消失）。等「一个都不剩」这个状态；时限远小于子进程自己睡的
+      // 60 秒，没被杀的子进程照样判红。
+      await untilReal(
+        () => <int>{
+          for (final (int pid, int _) in processTable())
+            if (!_isZombie(pid)) pid,
+        }.intersection(before.toSet()).isEmpty,
+        what: '外壳的子进程 $before 没有被一起收掉',
+        timeout: const Duration(seconds: 20),
+        interval: const Duration(milliseconds: 100),
+      );
     });
   });
 }

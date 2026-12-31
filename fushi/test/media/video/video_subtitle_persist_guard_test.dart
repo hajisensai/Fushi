@@ -54,14 +54,8 @@ void main() {
   test('the choice is saved before waiting for the native player', () {
     // Leaving the page while the player is still switching must not lose it.
     for (final String body in <String>[
-      region(
-        'Future<bool> _selectSubtitleSource(',
-        'Future<void> _selectSubtitleOff(',
-      ),
-      region(
-        'Future<void> _selectSubtitleOff(',
-        'Widget _subtitleJumpSidePanel(',
-      ),
+      page.bodyCode('_selectSubtitleSource'),
+      page.bodyCode('_selectSubtitleOff'),
     ]) {
       final int saved = body.indexOf(
         'final Future<void> saved = _savePrimarySubtitle(',

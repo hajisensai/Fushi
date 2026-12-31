@@ -168,10 +168,9 @@ void main() {
 
       // main.cpp 只认安装门、不得认 SetupMutex：Inno [Run]（nowait postinstall）
       // 拉起新版 fushi.exe 时 Setup 进程尚在收尾退出，SetupMutex 仍可能短暂存在。
-      final String runnerProbe = slice(
+      final String runnerProbe = methodBody(
         runner,
         'bool InstallInProgress() {',
-        '\n}\n',
       );
       expect(
         runnerProbe,
@@ -181,11 +180,7 @@ void main() {
     });
 
     test('launcher 入口写 marker 前先抢单实例互斥量，拉安装器前检查活跃安装', () {
-      final String entry = slice(
-        launcher,
-        'int APIENTRY wWinMain(',
-        'WaitForParentExit(args);',
-      );
+      final String entry = methodBody(launcher, 'int APIENTRY wWinMain(');
       final int guard = entry.indexOf(
         'LauncherSingleInstanceGuard launcher_guard;',
       );
@@ -198,32 +193,34 @@ void main() {
         lessThan(marker),
         reason: '重复 launcher 必须在写 marker 之前退出，否则会污染在途交接记录',
       );
-      expect(entry.substring(check, check + 120), contains('return 6;'));
+      expect(marker, lessThan(entry.indexOf('WaitForParentExit(args);')));
+      expect(balancedBlockFrom(entry, check), contains('return 6;'));
 
       // 等完父进程与单实例互斥量后、调用 LaunchInstaller 前再复查一次，消除等待窗 TOCTOU。
-      final String beforeLaunch = slice(
-        launcher,
+      final int released = entry.indexOf(
         'const bool mutex_released = WaitForMutexReleased();',
-        'if (!LaunchInstaller(args, &run',
       );
+      final int recheck = entry.indexOf('if (InstallOrSetupInProgress()) {');
+      expect(released, greaterThan(marker));
       expect(
-        beforeLaunch,
-        contains('if (InstallOrSetupInProgress()) {'),
+        recheck,
+        greaterThan(released),
         reason: '等待旧进程退出的窗口里若另一份安装器已启动，不得再拉第二份安装器',
       );
+      expect(
+        recheck,
+        lessThan(entry.indexOf('if (!LaunchInstaller(args, &run')),
+      );
+      final String deferred = balancedBlockFrom(entry, recheck);
       // app 已经为这次更新退出：推迟之后必须仍由 launcher 负责把它拉回来，用户取消那份
       // 安装时没有别人会做这件事。
-      final int ensure = beforeLaunch.indexOf('EnsureAppBack(args,');
+      final int ensure = deferred.indexOf('EnsureAppBack(args,');
       expect(ensure, greaterThan(0));
-      expect(beforeLaunch.indexOf('return 6;'), greaterThan(ensure));
+      expect(deferred.indexOf('return 6;'), greaterThan(ensure));
     });
 
     test('EnsureAppBack 等活跃安装结束才看 app，StartApp 前再查一次安装门', () {
-      final String body = slice(
-        launcher,
-        'void EnsureAppBack(',
-        '\n}  // namespace',
-      );
+      final String body = methodBody(launcher, 'void EnsureAppBack(');
       final int wait = body.indexOf('if (!WaitForActiveInstallToFinish(');
       final int waitAlive = body.indexOf('WaitForAppAlive(kAppRelaunchWaitMs)');
       final int recheck = body.indexOf(
@@ -240,18 +237,13 @@ void main() {
       expect(recheck, greaterThan(waitAlive), reason: '20s 观察窗口里可能又冒出新的安装器');
       expect(startApp, greaterThan(recheck), reason: '安装门不在才允许 StartApp');
 
-      final String waiter = slice(
+      final String waiter = methodBody(
         launcher,
         'bool WaitForActiveInstallToFinish(',
-        '\n}\n',
       );
       expect(waiter, contains('while (InstallOrSetupInProgress()) {'));
       expect(waiter, contains('return false;'), reason: '等待必须有上限');
-      final String namedProbe = slice(
-        launcher,
-        'bool NamedMutexExists(',
-        '\n}\n',
-      );
+      final String namedProbe = methodBody(launcher, 'bool NamedMutexExists(');
       expect(namedProbe, contains('ERROR_ACCESS_DENIED'));
     });
   });

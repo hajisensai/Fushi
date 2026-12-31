@@ -85,7 +85,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/media/video/mal_video_metadata_provider_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/media/video/online/anime_episode_downloader_test.dart': 1,
-  'test/media/video/session/video_episode_session_guard_test.dart': 2,
   // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/video/subtitle/asr_proofread/subtitle_frame_reference_test.dart':
       1,

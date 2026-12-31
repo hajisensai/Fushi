@@ -420,10 +420,16 @@ void main() {
       final cap = vars.singleWhere((v) => v.name.lexeme == 'cap');
       final clip = nodesOf<IfStatement>(scope).singleWhere(
         (e) =>
-            e.expression.toSource() == 'payload.clipBytes != null' &&
+            e.expression.toSource() == 'omitted != null' &&
             callsNamed(e.thenStatement, 'transcodeClipToCapture').isNotEmpty,
       );
       expect(clip.offset, greaterThan(cap.end));
+      // `omitted` 只在扩展录到片段时非空，所以上面那个分支就是「有片段」分支。
+      final omitted = vars.singleWhere((v) => v.name.lexeme == 'omitted');
+      expect(
+        omitted.initializer!.toSource(),
+        startsWith('payload.clipBytes == null ? null : '),
+      );
       final String nf = clip.thenStatement.toSource();
       final transcode = callsNamed(
         clip.thenStatement,

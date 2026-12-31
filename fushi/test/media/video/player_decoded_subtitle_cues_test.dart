@@ -368,7 +368,9 @@ void main() {
       final String load = bodyOf('load');
       final int stop = load.indexOf('_stopSecondaryPlayerDecodedText();');
       expect(stop, isNonNegative);
-      expect(stop, lessThan(load.indexOf('setCues(')));
+      // 换字幕由 load 经 installLoadSubtitles 一处做，它里面才 setCues。
+      expect(stop, lessThan(load.indexOf('installLoadSubtitles(')));
+      expect(bodyOf('installLoadSubtitles'), contains('setCues('));
     });
   });
 }

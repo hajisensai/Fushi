@@ -136,9 +136,12 @@ String? _featureOf(AstNode node) => switch (node) {
 
 bool _isUnbound(AstNode node) => switch (node) {
   MethodInvocation() => node.methodName.name == _kUnbound,
-  InstanceCreationExpression() => node.constructorName.name?.name == _kUnbound,
+  InstanceCreationExpression() =>
+    constructedNameOf(node).constructor == _kUnbound,
   PrefixedIdentifier() => node.identifier.name == _kUnbound,
-  ConstructorReference() => node.constructorName.name?.name == _kUnbound,
+  ConstructorReference() => node.constructorName.toSource().endsWith(
+    '.$_kUnbound',
+  ),
   _ => false,
 };
 

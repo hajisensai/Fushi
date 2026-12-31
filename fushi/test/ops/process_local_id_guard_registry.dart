@@ -1412,8 +1412,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'asar archive path',
   'lib/src/pages/implementations/dictionary_dialog_page.dart#_DictionaryDialogPageState._pendingEnabled':
       'dictionary kind plus dictionary name',
-  'lib/src/pages/implementations/discovery/discovery_source_block.dart#DiscoverySourceHues._resolved':
-      'persisted source id',
   'lib/src/pages/implementations/home_dashboard_page.dart#_HomeDashboardPageState._resumeTargetByCollection':
       'persisted collection id',
   'lib/src/pages/implementations/home_dashboard_page.dart#_HomeDashboardPageState._languageImmersionMemos':

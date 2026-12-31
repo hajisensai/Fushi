@@ -61,6 +61,8 @@ void main() {
   test('书籍长按菜单含「标签」项（统一三库页卡菜单）并保留其它管理动作', () {
     final String menu = bookMenu();
     final String workbench = audioWorkbench();
+    // 每个入口给不给、点了做什么在 _bookAudioEntries，工作台只负责排。
+    final String entries = history.declarationCode('_bookAudioEntries');
 
     // 用户 2026-07-28 拍板正式推翻 TODO-455：书卡与视频/游戏卡对称含「标签」
     // 项（此前书打标签只有拖标签/批量两条路径，与另两库页不一致）。两种卡走
@@ -93,7 +95,8 @@ void main() {
     expect(menu, contains('t.view_illustrations'));
     // 「导入有声书」/「重新导入」/「制作有声书」由 bookCardAudioWorkbenchActions 排
     // （拍板 Ew0AxAgycu，顺序与主次见 book_card_audio_actions_test.dart）。
-    expect(workbench, contains('importAudiobook: canAttachAudiobook'));
+    expect(workbench, contains('importAudiobook: entries.importAudiobook'));
+    expect(entries, contains('importAudiobook: canAttachAudiobook'));
     expect(menu, contains('t.profile_book_profile'));
     expect(menu, contains('t.book_css_editor_edit_css'));
 
@@ -107,7 +110,8 @@ void main() {
     // 「导入音频」已扩成「重新导入」（音频 + 字幕两半，见 SrtBookReimportDialog）：
     // 旧入口只能换音频，字幕书的字幕在首次导入后全仓无处可换。它占工作台的「导入」位。
     expect(src, contains('add(t.srt_book_reimport'));
-    expect(workbench, contains('_openSrtBookReimport(reimportBook)'));
+    expect(workbench, contains('reimportAudiobook: entries.reimportAudiobook'));
+    expect(entries, contains('_openSrtBookReimport(reimportBook)'));
     // TODO-1068：SRT/有声书卡与 EPUB 卡同一个悬浮字幕入口、同一回调、同一平台门。
     expect(menu, contains('floating_lyric_toggle_action'));
     expect(menu, contains('_toggleFloatingLyricFromShelf'));

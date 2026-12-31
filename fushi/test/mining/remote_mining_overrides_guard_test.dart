@@ -5,16 +5,19 @@
 // 守的是「这一类」：管线里**每一处**造落卡请求的地方（YouTube / bilibili 的
 // `ImmersionMiningRequest(`、Netflix / 通用兜底的 `buildImmersionRequest(`）都要带上
 // 覆盖项解析口的结果；以后再加一条分支漏了，这里数目对不上就红。
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentOf;
 
 void main() {
   test('沉浸制卡管线的每一处落卡请求都带不要音频 / 不要图片 / 打码', () {
-    // 注释已掩成空白：解释这条断链的散文不能把守卫喂绿。
-    final String body = DartSource.library(
+    final DartSource source = DartSource.library(
       'lib/src/mining/immersion_payload_mining.dart',
-    ).declarationCode('mineImmersionPayload');
+    );
+    // 注释已掩成空白：解释这条断链的散文不能把守卫喂绿。
+    final String body = source.declarationCode('mineImmersionPayload');
 
     expect(
       body,
@@ -23,26 +26,33 @@ void main() {
     );
     expect(body, contains('resolveVideoMiningMediaChoice('));
 
-    final int requests =
-        'ImmersionMiningRequest('.allMatches(body).length +
-        'buildImmersionRequest('.allMatches(body).length;
+    final FunctionBody pipeline = source.body('mineImmersionPayload');
+    final List<Expression> requests = <Expression>[
+      ...callsNamed(pipeline, 'ImmersionMiningRequest'),
+      ...callsNamed(pipeline, 'buildImmersionRequest'),
+    ];
     expect(
-      requests,
+      requests.length,
       greaterThanOrEqualTo(3),
       reason: 'YouTube / bilibili / 兜底',
     );
     // 转码前判「哪份媒体不必编码」的那一次也要收到这两项选择（BUG-6981）。
-    final int omissions = 'resolveOmittedMiningMedia('.allMatches(body).length;
-    for (final (String field, int expected) in <(String, int)>[
-      ('omitAudio: media.omitAudio', requests + omissions),
-      ('omitCover: media.omitCover', requests + omissions),
-      ('coverMosaic: media.coverMosaic', requests),
-    ]) {
-      expect(
-        field.allMatches(body).length,
-        expected,
-        reason: '每一处落卡请求都要带 `$field`（漏一处 = 那条分支不认覆盖项）。',
-      );
+    final List<Expression> omissions = callsNamed(
+      pipeline,
+      'resolveOmittedMiningMedia',
+    );
+    expect(omissions, isNotEmpty);
+    void passes(Expression call, String name) => expect(
+      namedArgumentOf(call, name)?.toSource(),
+      'media.$name',
+      reason: '每一处落卡请求都要带 `$name`（漏一处 = 那条分支不认覆盖项）：$call',
+    );
+    for (final Expression call in <Expression>[...requests, ...omissions]) {
+      passes(call, 'omitAudio');
+      passes(call, 'omitCover');
+    }
+    for (final Expression call in requests) {
+      passes(call, 'coverMosaic');
     }
   });
 }

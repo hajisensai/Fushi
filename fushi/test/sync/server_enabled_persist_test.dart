@@ -9,7 +9,7 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, normalizeCode;
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -93,15 +93,25 @@ void main() {
           failures.map((CatchClause c) => c.exceptionType?.toSource()),
           containsAll(<String>['SyncServerPortInUseException', 'Exception']),
         );
+        // 整段启动里写这个偏好的只能是成功路径上的 `(true)`：写在 catch 里、finally 里、
+        // 失败分支之后，或换成变量实参，都会抹掉用户意图。
+        final List<String> writes = <String>[
+          for (final String name in <String>['start', '_start'])
+            for (final MethodInvocation call in nodesOf<MethodInvocation>(
+              controller.body(name),
+            ))
+              if (call.methodName.name == 'setServerEnabled')
+                normalizeCode(call.argumentList.toSource()),
+        ];
+        expect(writes, everyElement('(true)'), reason: '启动失败不得抹掉用户意图');
         for (final CatchClause failure in failures) {
           expect(
             nodesOf<MethodInvocation>(failure.body).where(
               (MethodInvocation call) =>
-                  call.methodName.name == 'setServerEnabled' &&
-                  sameCode(call.argumentList.toSource(), '(false)'),
+                  call.methodName.name == 'setServerEnabled',
             ),
             isEmpty,
-            reason: '启动失败不得抹掉用户意图',
+            reason: '启动失败不得改「是否开启」',
           );
         }
       },

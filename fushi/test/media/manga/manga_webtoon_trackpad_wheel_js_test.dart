@@ -29,10 +29,9 @@ void main() {
 
   final String wheel = MangaScript(document).webtoonWheel;
 
-  final String exact = section(
-    '  var _scrollResidual = 0;',
-    '  function _programScrollTo(y){',
-  );
+  final String exact = MangaScript(
+    document,
+  ).statements('_scrollResidual', '_scrollByExact');
 
   String harness(String body) =>
       '''

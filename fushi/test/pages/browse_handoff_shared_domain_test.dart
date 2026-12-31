@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/browse/browse_domain.dart';
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 
 import '../helpers/dart_decl_ast.dart';
 
