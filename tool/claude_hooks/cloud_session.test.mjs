@@ -374,7 +374,7 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   assert.deepEqual(env, once);
   assert.equal(env.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.equal(env.FUSHI_HEAVY_BUDGET_MB, '6500');
-  assert.ok(!('FUSHI_SCHED_SCOPE' in env), '用哪个调度器由检出自己的代码决定（BUG-6968）');
+  assert.ok(!('FUSHI_SCHED_SCOPE' in env), '用哪个调度器由检出自己的代码决定（BUG-6971）');
   const alone = { ...clean, FUSHI_SCHED_SCOPE: 'private' };
   assert.equal(applySessionEnvironment(runner, alone, home), true, '私有调度器照样要会话的机器配置');
   assert.equal(alone.FUSHI_SCHED_SCOPE, 'private');

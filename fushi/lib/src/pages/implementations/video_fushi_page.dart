@@ -1684,6 +1684,7 @@ abstract class VideoFushiTestHooks {
   get debugStreamLoads;
 
   /// 走失败页「重试」按钮同一条路径。
+  @startsPlayback
   void debugRetryLoad();
 
   /// 至今弹过的 OSD 文案，按发生顺序。
@@ -2427,6 +2428,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   List<({String? mediaUri, String? audioUrl, int positionMs})>
   get debugStreamLoads => _debugStreamLoads;
   @override
+  @startsPlayback
   void debugRetryLoad() => _retryLoad();
   @override
   List<String> get debugOsdMessages => _debugOsdMessages;

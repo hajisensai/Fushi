@@ -75,7 +75,7 @@ void main() {
   test(
     'to ask for the shared scheduler makes no unreleased one the machine\'s: '
     'not a newer one, not another one of the same generation, not one that '
-    'nothing vouches for (BUG-6968)',
+    'nothing vouches for (BUG-6971)',
     () {
       const Map<String, String> asks = <String, String>{
         ...home,
@@ -111,7 +111,7 @@ void main() {
   );
 
   test('what is released is what the checkout or the deployed copy shows, '
-      'whichever is newer (BUG-6968)', () {
+      'whichever is newer (BUG-6971)', () {
     const SchedReleased mine = (
       generation: kSchedGeneration,
       behaviourHash: 'h-mine',
@@ -143,7 +143,7 @@ void main() {
   });
 
   test('endpoint.json says whether its daemon is released; nothing means no '
-      '(BUG-6968)', () {
+      '(BUG-6971)', () {
     final Directory tmp = Directory.systemTemp.createTempSync('sched_ep');
     addTearDown(() => tmp.deleteSync(recursive: true));
     for (final bool released in <bool>[true, false]) {

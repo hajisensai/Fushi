@@ -7201,7 +7201,7 @@ void main() {
     });
 
     test('a shared scheduler that does not say that it is released is looked '
-        'at by the released code before it gets a job (BUG-6968)', () async {
+        'at by the released code before it gets a job (BUG-6971)', () async {
       final _FakeRemote r1 = _FakeRemote('r1');
       SchedDaemon shared = await startDaemon(
         remotes: <SchedRemote>[r1],
@@ -7569,7 +7569,7 @@ void main() {
     });
 
     test('a released scheduler makes room for released code only; one that '
-        'is not, and a private one, as ever (BUG-6968)', () async {
+        'is not, and a private one, as ever (BUG-6971)', () async {
       Future<String> ask(
         String state,
         int generation, {

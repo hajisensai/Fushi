@@ -2067,7 +2067,7 @@ class SchedDaemon {
   /// it is of the [released] code, or not; null: it does.
   ///
   /// A newer generation alone is no word on that: every branch that changes
-  /// the scheduler has one, and before BUG-6968 took the machine's daemon from
+  /// the scheduler has one, and before BUG-6971 took the machine's daemon from
   /// everybody with it.
   String? _mayRetireFor(int generation, {required bool released}) {
     if (generation < kSchedGeneration) {

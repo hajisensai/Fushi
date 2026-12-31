@@ -30,7 +30,7 @@
 // asks for the shared daemon, it does not vouch for the code. 2026-12-31: the
 // cloud sessions set it for every command, so each branch there that had a new
 // generation retired the daemon that was serving everybody and put its own
-// code in its place, twice in a quarter of an hour (BUG-6968). So:
+// code in its place, twice in a quarter of an hour (BUG-6971). So:
 //
 //  - Only the released code starts or replaces the shared daemon
 //    ([SchedScope.leads]), and its daemon says so in endpoint.json
@@ -536,7 +536,7 @@ class SchedEndpoint {
   final String hash;
 
   /// Its launcher showed that it runs the released code ([SchedScope.leads]).
-  /// Absent, so false, from one before BUG-6968: older than whoever asks, or a
+  /// Absent, so false, from one before BUG-6971: older than whoever asks, or a
   /// branch's that took the place of the released one.
   final bool released;
 
