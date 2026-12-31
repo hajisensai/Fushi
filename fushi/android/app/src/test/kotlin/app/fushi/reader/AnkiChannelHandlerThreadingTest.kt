@@ -33,6 +33,7 @@ class AnkiChannelHandlerThreadingTest {
             "listFirstFields",
             "addNote",
             "notesInfo",
+            "noteMeta",
             "updateNoteFields",
             "getDecks",
             "getModelList",

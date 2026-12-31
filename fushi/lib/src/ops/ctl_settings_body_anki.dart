@@ -456,6 +456,24 @@ CtlBodyPage _tagsPage() => CtlBodyPage(
       onChanged: (SettingsContext c, bool v) =>
           _vm(c).updateTagNestTitleUnderCategory(v),
     ),
+    SettingsSwitchItem(
+      id: _id('tag_speech_subtitle'),
+      title: t.anki_tag_speech_subtitle,
+      subtitle: t.anki_tag_speech_subtitle_hint,
+      value: (SettingsContext c) => _cfg(c).tagSpeechSubtitle,
+      onChanged: (SettingsContext c, bool v) =>
+          _vm(c).updateTagSpeechSubtitle(v),
+    ),
+    SettingsTextItem(
+      id: _id('speech_subtitle_tag'),
+      title: t.anki_speech_subtitle_tag_name,
+      subtitle: t.anki_speech_subtitle_tag_name_hint(
+        name: kDefaultSpeechSubtitleTag,
+      ),
+      value: (SettingsContext c) => _cfg(c).speechSubtitleTag,
+      onChanged: (SettingsContext c, String v) =>
+          _vm(c).updateSpeechSubtitleTag(v),
+    ),
     // 页面里这一项是 toggle 语义：只在目标值与当前值不同时翻转。
     SettingsSwitchItem(
       id: _id('tag_book_name'),

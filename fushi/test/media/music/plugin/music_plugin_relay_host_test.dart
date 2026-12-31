@@ -77,8 +77,10 @@ void main() {
   late LocalMusicPluginManager manager;
   late Set<String> shared;
   late AppMusicPluginRelayHost host;
+  late bool sessionUnlocked;
 
   setUp(() async {
+    sessionUnlocked = false;
     root = Directory.systemTemp.createTempSync('relay-host-');
     manager = LocalMusicPluginManager(
       ensureWritable: (String _) {},
@@ -92,6 +94,7 @@ void main() {
       ],
       mediaProbe: (Uri _, Map<String, String> _) async => null,
       log: (_, _, _) {},
+      sessionUnlocked: () => sessionUnlocked,
     );
     for (final String id in <String>[
       'moe.test.a',
@@ -202,5 +205,72 @@ void main() {
       host.pluginRelayCheckCovers('moe.test.a', const <String>[]),
       _relayError(kPluginRelayNotAvailable),
     );
+  });
+
+  test('上锁的插件：主人单独允许过才能凭口令借用，只能浏览与播放（拍板台 tDyEtCXue1）', () async {
+    const String id = 'moe.test.a';
+    final Map<String, Object?> args = <String, Object?>{
+      'query': 'x',
+      'type': 'song',
+      'page': 0,
+      'pageSize': 10,
+    };
+    List<String> ids(List<Map<String, Object?>> catalog) => <String>[
+      for (final Map<String, Object?> j in catalog)
+        MusicPluginPackageInfo.fromJson(j).manifest.id,
+    ];
+    final InterconnectPluginRelayHost guest = host.guestView;
+
+    // 没上锁的不走借用。
+    expect(await guest.pluginRelayCatalog(), isEmpty);
+    await expectLater(manager.setGuestAllowed(id, true), throwsStateError);
+
+    await manager.setLocked(id, true);
+    // 之前勾过「共享」不等于允许借用上了锁的。
+    expect(await host.pluginRelayCatalog(), isEmpty);
+    expect(await guest.pluginRelayCatalog(), isEmpty);
+    await expectLater(
+      guest.pluginRelayInvoke(id, 'search', args),
+      _relayError(kPluginRelayNotAvailable),
+    );
+    // 开关要主人本机解锁后才能动。
+    await expectLater(
+      manager.setGuestAllowed(id, true),
+      throwsA(isA<MusicPluginUnavailableException>()),
+    );
+
+    sessionUnlocked = true;
+    await manager.setGuestAllowed(id, true);
+    sessionUnlocked = false;
+    manager.sessionChanged();
+    // 主人本机这会儿锁着也能借：授权来自对方输的口令。普通目录仍看不到它。
+    expect(await host.pluginRelayCatalog(), isEmpty);
+    expect(ids(await guest.pluginRelayCatalog()), <String>[id]);
+    final Object? value = await guest.pluginRelayInvoke(id, 'search', args);
+    expect((value! as Map<Object?, Object?>)['total'], 1);
+    for (final (String method, Map<String, Object?> a)
+        in <(String, Map<String, Object?>)>[
+          ('login', const <String, Object?>{}),
+          ('like', const <String, Object?>{}),
+          ('playlistEdit', const <String, Object?>{}),
+          ('mvStream', const <String, Object?>{}),
+          ('radio', const <String, Object?>{'op': 'trash', 'id': '1'}),
+        ]) {
+      await expectLater(
+        guest.pluginRelayInvoke(id, method, a),
+        _relayError(kPluginRelayUnsupported),
+        reason: method,
+      );
+    }
+    await expectLater(
+      host.pluginRelayInvoke(id, 'search', args),
+      _relayError(kPluginRelayNotAvailable),
+    );
+
+    // 取消上锁后允许作废：再锁上要重新允许。
+    sessionUnlocked = true;
+    await manager.setLocked(id, false);
+    await manager.setLocked(id, true);
+    expect(await guest.pluginRelayCatalog(), isEmpty);
   });
 }

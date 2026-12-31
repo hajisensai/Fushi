@@ -46,6 +46,11 @@ class _Client implements SchedClient {
     return job;
   }
 
+  @override
+  DateTime? since;
+  @override
+  bool handedOver = false;
+
   bool closed = false;
   @override
   Future<void> close() async => closed = true;
@@ -111,6 +116,7 @@ void main() {
     records: Directory('${dir.path}/jobs'),
     leaseKept: leaseKept,
     clock: () => clock,
+    tellEvery: const Duration(milliseconds: 100),
   );
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('queue-test-');
@@ -509,6 +515,141 @@ void main() {
     await until(() => said[a]!.whereType<SchedJobDone>().length == 2);
     expect(endOf(a), isNull);
   }, timeout: const Timeout(Duration(minutes: 4)));
+
+  // 2026-12-31：作业一旦被收下，会话就只看得到「受理了」，六个作业收下后一小时
+  // 没有任何消息，不知道排在第几、在等什么。
+  test('边跑边知道排到哪、在等什么，跑完的批次当场交回；最后的结果里不再重复', () async {
+    await queue.beat();
+    final SessionJob a = start(request(units: <int>[1, 2]));
+    await until(() => shared.jobs.isNotEmpty);
+    final _Job there = shared.jobs.single;
+    there.stream.add(
+      const SchedQueued(
+        ahead: 3,
+        eta: Duration(minutes: 4),
+        why: 'on the way: cloud-1 (about 4 min)',
+      ),
+    );
+    await until(() => said[a]!.whereType<SchedQueued>().isNotEmpty);
+    final SchedQueued q = said[a]!.whereType<SchedQueued>().single;
+    expect((q.ahead, q.eta), (3, const Duration(minutes: 4)));
+    expect(
+      sessionJobLines(records: Directory('${dir.path}/sent')).single,
+      contains(
+        'queued, 3 ahead, about 4 min (on the way: cloud-1 (about 4 min))',
+      ),
+    );
+    there
+      ..ran(<int>[1])
+      ..stream.add(const SchedUnplaceable(units: <int>[2], why: 'no slot'));
+    await until(() => said[a]!.whereType<SchedRemoteDone>().isNotEmpty);
+    expect(over(a), isFalse);
+    expect(local.jobs, isEmpty, reason: '退回的那份等作业结束再安排');
+    expect(
+      sessionJobLines(records: Directory('${dir.path}/sent')).single,
+      endsWith('running'),
+    );
+    there.ran(<int>[3], node: 'cloud-1');
+    there.stream.add(const SchedJobDone());
+    await until(() => local.jobs.isNotEmpty);
+    expect(
+      said[a]!.whereType<SchedRemoteDone>().map((SchedRemoteDone e) => e.task),
+      <String>['t1', 't3'],
+    );
+    expect(said[a]!.whereType<SchedRemoteLine>(), hasLength(2));
+    expect(local.jobs.single.request.units.single.id, 2);
+    expect(sessionJobLines(records: Directory('${dir.path}/sent')), isEmpty);
+  });
+
+  test('开发机换调度器时还没开跑：带着原来的先后去新的那个，会话不用重交', () async {
+    await queue.beat();
+    final SessionJob a = start(request());
+    await until(() => shared.jobs.isNotEmpty);
+    final _Client old = shared;
+    final DateTime since = old.since!;
+    shared = _Client();
+    old.handedOver = true;
+    old.jobs.single.stream.add(
+      const SchedJobEnded(SchedFailed('retiring', retiring: true)),
+    );
+    await until(() => shared.jobs.isNotEmpty);
+    expect(shared.since, since);
+    expect(old.closed, isTrue);
+    expect(over(a), isFalse);
+    shared.jobs.single
+      ..ran(<int>[1])
+      ..stream.add(const SchedJobDone());
+    await until(() => over(a));
+    expect(endOf(a), isNull);
+    expect(said[a]!.whereType<SchedRemoteDone>(), hasLength(1));
+    expect(local.jobs, isEmpty);
+  });
+
+  test('好几个作业同时有话说：合着按一个间隔推，结果不等轮到它', () async {
+    queue = SessionQueue(
+      box,
+      () async => shared,
+      logs.add,
+      records: Directory('${dir.path}/jobs'),
+      clock: () => clock,
+      tellEvery: const Duration(hours: 1),
+    );
+    await queue.beat();
+    final List<SessionJob> all = <SessionJob>[
+      for (int i = 0; i < 3; i++) start(request(units: <int>[i + 1])),
+    ];
+    await until(() => shared.jobs.length == 3);
+    for (final _Job j in shared.jobs) {
+      j.stream.add(const SchedQueued(ahead: 1));
+    }
+    await until(() async => (await branches('-said')).isNotEmpty);
+    for (final _Job j in shared.jobs) {
+      j
+        ..ran(<int>[j.request.units.single.id])
+        ..stream.add(const SchedJobDone());
+    }
+    await until(() => all.every(over));
+    expect(await branches('-said'), hasLength(1));
+    for (final SessionJob a in all) {
+      expect(said[a]!.whereType<SchedRemoteDone>(), hasLength(1));
+    }
+  });
+
+  test('不说自己会看的旧会话：不多推一条分支，照旧只收结果', () async {
+    await queue.beat();
+    const String prefix = 'claude/cloud-$_desk-job-0123456789abcdef';
+    final String job = (await box.git(
+      <String>['hash-object', '-w', '--stdin'],
+      input: jsonEncode(<String, Object?>{
+        'version': kSessionProtocol,
+        'tree': tree,
+        'job': <String, Object?>{
+          'units': <Object?>[
+            schedUnitToJson(
+              const SchedUnit(id: 1, path: 'test/x_test.dart', weightMs: _long),
+            ),
+          ],
+          'work': const SchedTestWork(package: 'fushi').toJson(),
+          'localCapMb': 8192,
+          'nodes': <String>['cloud-1'],
+        },
+      }),
+    )).trim();
+    await box.publishTree(
+      '$prefix-${DateTime.now().millisecondsSinceEpoch}',
+      (await box.git(
+        <String>['mktree'],
+        input: '100644 blob $job\tjob.json\n040000 tree $tree\tsource\n',
+      )).trim(),
+    );
+    await until(() => shared.jobs.isNotEmpty);
+    shared.jobs.single
+      ..ran(<int>[1])
+      ..stream.add(const SchedJobDone());
+    await until(() => !queue.busy);
+    expect(await branches('-result'), hasLength(1));
+    expect(await branches('-said'), isEmpty);
+  });
 
   group('没人受理', () {
     Future<void> beatOf(int protocol, Duration age) async => box.publish(

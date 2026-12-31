@@ -485,6 +485,12 @@ fushi_cli audiobook rematch book:KEY --wait
 fushi_cli audiobook attach book:KEY --audio "D:\audio\01.mp3" --audio "D:\audio\02.mp3" --subtitle "D:\audio\book.srt" --wait
 ```
 
+字幕书（正文就是字幕的书）可以在现有音频后面再接一段，已有的内容、进度和收藏都保留。`--subtitle` 只要新增那段的字幕，时间从 0 开始；没有就先只转录新增的音频：
+
+```bash
+fushi_cli audiobook attach srt:UID --append --audio "D:\audio\part2.mp3" --subtitle "D:\audio\part2.srt" --wait
+```
+
 书还不在库里时，可以把正文、字幕、音频一起导入：
 
 ```bash
@@ -523,7 +529,7 @@ fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
 
 ## E. 精修：说话人、头像、表情、未对齐的句子
 
-下面这些 Fushi 不会请求 AI 提供商，都由你读内容、用命令写回。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。用户要你改定的句子不加 `--annotation`，这样以后自动标注不会再动它们。**没对齐的句子目前还没有命令行入口**：你先整理好清单（章、原句、改成什么、理由）交给用户。
+下面这些 Fushi 不会请求 AI 提供商，都由你读内容、用命令写回。说话人用 `tts-studio cast-lines` 导出、`tts-studio cast-lines-set` 写回，步骤见 [A 的第 3 步](#a-用语音合成制作)。用户要你改定的句子不加 `--annotation`，这样以后自动标注不会再动它们。没对齐的句子用 `tts-studio cue-lines` 列出、`tts-studio cue-lines-set` 写回，见下面。
 
 - **复核说话人**：按卷通读，不要只看单句或「」规则。先列出全书角色、别名、口癖和自称，再逐章核对。重点看：连续对话中途换人、没有提示语的对白、引用别人的话、心里话、多人合声。分给几个 AI 同时做时，角色表给同一份，并附上前一章结尾。拿不准的标出来，不要硬猜。
 - **补头像**：先补台词多、书里有明确形象的角色，从本书插画里框脸。没有形象的配角保留文字图标，不要拿别的角色或别的作品的图顶替。做法见下面。
@@ -537,7 +543,23 @@ fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
   - `joy` 显示微笑（念的就是笑声时显示大笑），`sadness` 难过，`anger` 生气。`neutral`、`surprise`、`fear`、`disgust`、`embarrassment`、`tenderness`、`tension` 没有对应的表情，显示普通头像。没标的句子只有「ありがとう」「あはは」这类固定短句会出表情。
   - **情绪也会改变合成的语气**：下次制作时这句会按它来念。所以按台词真实的情绪标，不要只为了出表情而标；已经做好的音频不变，要重新制作那一章才会听出来。`tone` 是另外的语气说明，只有加 `--annotation` 才能改，和新情绪矛盾时告诉用户。
   - 不写 `emotion` 就不改，写 `none` 清掉。这样写回的句子都算用户改过，以后自动标注不会再动。表情不会每句都出，两次之间至少隔 10 秒。
-- **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。报幕归旁白；第二类先用 `audiobook rematch` 重新匹配；剩下的按前后文判断说话人。
+- **没对齐的句子**：先分成三类：报幕（书名、章名、制作人员、出版信息）、正文里有但没匹配上的句子、正文里没有的加词。第二类先用 `audiobook rematch` 重新匹配。剩下的列出来，按前后文判断说话人，报幕归旁白 `narrator`：
+
+  ```bash
+  fushi_cli tts-studio cue-lines book:KEY --limit 500 --json
+  fushi_cli tts-studio cue-lines book:KEY --section 3 --all --json
+  fushi_cli tts-studio cue-lines-set book:KEY "D:\cast\cues.json" --dry-run --json
+  fushi_cli tts-studio cue-lines-set book:KEY "D:\cast\cues.json" --json
+  ```
+
+  ```json
+  [{"cue": "0:12340:57", "rev": "读到的 rev", "speaker": "narrator"}]
+  ```
+
+  - `--all` 连对上正文的也列（`aligned` 是 `true`），看前后文用；写回时会跳过它们，它们的说话人用 `cast-lines-set` 改。
+  - `speaker` 用角色表里的名字；还没有的角色加 `--new-character`；写 `null` 清掉。`emotion` 的写法同上。
+  - `rejected` 是退回的：`changed_since_read` 重新读再提交，`aligned` 是重新匹配后已经对上正文了。
+  - 只影响播放时显示的名字、气泡和头像，不影响合成。用户换了一份字幕之后，文字或时间不一样的要重新写。
 
 **补头像和表情图**
 
@@ -586,6 +608,7 @@ fushi_cli audiobook clip book:KEY --from 12 --to 14 --out "D:\export\clip.mp4"
 | `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
 | `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
 | `tts-studio cast-voice` / `cast-line` / `cast-lines-set` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` / `tts.studio.cast.lines.set` |
+| `tts-studio cue-lines` / `cue-lines-set` | `tts.studio.cast.cues` / `tts.studio.cast.cues.set` |
 | `tts-studio cast-images` | `tts.studio.cast.illustrations` |
 | `tts-studio cast-avatar` / `cast-avatar-rm` | `tts.studio.cast.avatar.set` / `tts.studio.cast.avatar.remove` |
 | `tts-studio cast-mood` / `cast-mood-rm` | `tts.studio.cast.avatar.mood.set` / `tts.studio.cast.avatar.mood.remove` |
@@ -713,7 +736,7 @@ fushi_cli anki mine --word "食べる" --sentence "ご飯を食べる。" --sour
 
 - 例句必须是原文里真实出现的句子，不要自己编。
 - 同形词有几个读音时，按句子判断并用 `--reading` 指定。读音拿不准就问用户。
-- 已有同词卡片时默认不重复做，用户要求才加 `--allow-duplicate`。
+- 已有同词卡片时默认不重复做：用户要更新那张就加 `--update-existing`，要另做一张才加 `--allow-duplicate`。
 - 正在播放的视频用 `video mine WORD`，游戏用 `game mine WORD`，会带上画面和声音。
 
 **3. 检查没发出去的卡**：Anki 没开时，卡片会先排队：
@@ -722,6 +745,18 @@ fushi_cli anki mine --word "食べる" --sentence "ご飯を食べる。" --sour
 fushi_cli anki pending --json
 fushi_cli anki send
 ```
+
+**4. 改、删已有的卡**：先查出是哪一张，再按编号和收藏操作：
+
+```bash
+fushi_cli anki find "食べる" --json
+fushi_cli anki edit NOTE_ID --collection "COLLECTION" --field "Sentence=ご飯を食べる。" --json
+fushi_cli anki delete NOTE_ID --collection "COLLECTION" --yes
+```
+
+- 同一个词有几张时，把牌组和例句列给用户选，不要自己挑。
+- 字段内容是 HTML。结果里 `truncatedFields` 列出的字段没给全，改它们之前先加 `--full` 读全文。
+- 删卡会连同复习进度一起删，撤不回来。用户点名要删才删。
 
 ## C. 整理复习笔记
 
@@ -761,6 +796,7 @@ fushi_cli stats show --json
 | `dict ls` / `recommended` / `install` / `import` / `search` | `dict.list` / `dict.recommended.list` / `dict.install` / `dict.import` / `dict.search` |
 | `anki status` / `decks` / `models` / `set` | `anki.status` / `anki.deck.list` / `anki.model.list` / `anki.settings.set` |
 | `anki duplicate` / `mine` / `pending` / `send` | `anki.duplicate.check` / `anki.mine` / `anki.pending.list` / `anki.pending.send` |
+| `anki find` / `edit` / `delete` | `anki.note.find` / `anki.note.update` / `anki.note.delete` |
 | `srs decks` / `notes` / `stats` / `conflicts` | `srs.decks.list` / `srs.notes.search` / `srs.stats` / `srs.conflicts.list` |
 | `srs find-replace` / `set-field` / `card-type` | `srs.notes.find-replace` / `srs.notes.set-field` / `srs.notes.card-type` |
 ''',

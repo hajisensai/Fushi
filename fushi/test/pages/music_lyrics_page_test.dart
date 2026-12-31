@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show GestureSettings;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -111,6 +112,30 @@ class _Backend implements MusicOutputBackend {
   @override
   Future<List<MusicAudioDevice>> listAudioDevices() async =>
       const <MusicAudioDevice>[];
+}
+
+class _OneFilePicker extends FilePicker {
+  _OneFilePicker(this.path);
+
+  final String path;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async => FilePickerResult(<PlatformFile>[
+    PlatformFile(name: path.split(RegExp(r'[\\/]')).last, path: path, size: 1),
+  ]);
 }
 
 class _NoDesktop implements MusicDesktopLyricsSurface {
@@ -1660,6 +1685,23 @@ void main() {
     );
     await settle(tester);
     expect(find.bySemanticsLabel('ドラマの台詞'), findsOneWidget);
+    await unmountPage(tester);
+  });
+
+  // 反馈 wSIjnVmhGJ：文件名与歌曲对不上的 SRT 从「选择歌词来源」里手动选。
+  testWidgets('选择歌词来源 → 从文件选择：选中的文件成为这首的歌词', (WidgetTester tester) async {
+    final File srt = File(
+      '${dir.path}${Platform.pathSeparator}something else.srt',
+    )..writeAsStringSync('1\n00:00:02,000 --> 00:00:04,000\n手で選んだ\n');
+    FilePicker.platform = _OneFilePicker(srt.path);
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.music_lyrics_choose_source));
+    await settle(tester);
+    await tester.tap(find.text(t.music_lyrics_pick_file));
+    await settle(tester);
+    expect(find.bySemanticsLabel('手で選んだ'), findsOneWidget);
     await unmountPage(tester);
   });
 

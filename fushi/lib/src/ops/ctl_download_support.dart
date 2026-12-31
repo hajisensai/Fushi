@@ -111,7 +111,7 @@ Future<CtlDownloadDevice> _resolveCtlDownloadDeviceWith(
   );
   if (target == null) {
     throw CtlFailure.notFound(
-      '没有可代下载的 host：$selector（dl targets 查看；host 要在线且开了下载后端）',
+      '没有可代下载的主机：$selector（dl targets 查看；主机要在线且开了下载后端）',
     );
   }
   return CtlDownloadDeviceRemote(target, client);
@@ -140,7 +140,7 @@ Future<T> mapCtlHostErrors<T>(
     return await body();
   } on HostDownloadException catch (e) {
     throw CtlFailure.rejected(
-      'host「${target.label}」拒绝了操作：${redactCtlSecrets('$e')}',
+      '主机「${target.label}」拒绝了操作：${redactCtlSecrets('$e')}',
     );
   }
 }
@@ -157,7 +157,7 @@ Future<HostDownloadJob> requireCtlHostJob(
   for (final HostDownloadJob job in jobs) {
     if (job.jobId == jobId) return job;
   }
-  throw CtlFailure.notFound('host「${remote.target.label}」上没有这个任务：$jobId');
+  throw CtlFailure.notFound('主机「${remote.target.label}」上没有这个任务：$jobId');
 }
 
 /// 互联 host 上的任务门面（`dl … --device <host>`；新建任务时也可能来自「下载执行
@@ -219,7 +219,7 @@ class RemoteDownloadOpFacade
   bool get remote => true;
 
   static const CtlFailure _localOnly = CtlFailure.badRequest(
-    '互联 host 上的任务只支持 ls / get / subtitles / cancel / retry / rm'
+    '互联主机上的任务只支持 ls / get / subtitles / cancel / retry / rm'
     '（远端协议没有这项操作）',
   );
 
@@ -262,10 +262,10 @@ class RemoteDownloadOpFacade
     final String target = '${values[DownloadOps.target.name]}';
     switch (classifyDownloadTarget(target)) {
       case CtlDownloadTargetKind.url:
-        throw const CtlFailure.badRequest('http 直链只能在本机下（直链队列不经互联 host）');
+        throw const CtlFailure.badRequest('http 直链只能在本机下（直链队列不经互联主机）');
       case CtlDownloadTargetKind.torrentFile:
         throw CtlFailure.badRequest(
-          '交给互联 host「${_target.label}」只能用磁链（.torrent 用 --device local 在本机下）',
+          '交给互联主机「${_target.label}」只能用磁链（.torrent 用 --device local 在本机下）',
         );
       case CtlDownloadTargetKind.magnet:
         break;
@@ -280,7 +280,7 @@ class RemoteDownloadOpFacade
     ];
     if (unsupported.isNotEmpty) {
       throw CtlFailure.badRequest(
-        '交给互联 host 的任务不支持 ${unsupported.join('、')}（由 host 按它的默认值处理）',
+        '交给互联主机的任务不支持 ${unsupported.join('、')}（由主机按它的默认值处理）',
       );
     }
     final HostDownloadAddRequest request = hostDownloadAddRequestOf(
@@ -289,7 +289,7 @@ class RemoteDownloadOpFacade
     );
     if (!_target.supportsKind(request.discoveryKind)) {
       throw CtlFailure.rejected(
-        'host「${_target.label}」不收这类内容：${request.discoveryKind}',
+        '主机「${_target.label}」不收这类内容：${request.discoveryKind}',
       );
     }
     final String jobId;
@@ -303,7 +303,7 @@ class RemoteDownloadOpFacade
       );
     } on HostDownloadException catch (e) {
       throw CtlFailure.rejected(
-        'host「${_target.label}」拒绝了任务：${redactCtlSecrets('$e')}',
+        '主机「${_target.label}」拒绝了任务：${redactCtlSecrets('$e')}',
       );
     }
     return <String, Object?>{'jobId': jobId, 'title': request.title};
@@ -344,8 +344,8 @@ class RemoteDownloadOpFacade
     final bool supported = _target.deleteFilesParam;
     if (wanted && !supported) {
       throw CtlFailure.rejected(
-        'host「${_target.label}」版本较旧，不支持选择是否删除文件（--delete-files）；'
-        '不加这个参数时按它的缺省处理：Fushi app 当 host 保留文件、无头 fushi_server 连数据一起删',
+        '主机「${_target.label}」版本较旧，不支持选择是否删除文件（--delete-files）；'
+        '不加这个参数时按它的缺省处理：Fushi app 当主机保留文件、无头 fushi_server 连数据一起删',
       );
     }
     final HostDownloadJob job = await _job(id);
@@ -365,10 +365,10 @@ class RemoteDownloadOpFacade
       undeletedFiles: const <String>[],
       retainedTorrent: null,
       message: supported
-          ? '已删除 host「${_target.label}」上的任务'
+          ? '已删除主机「${_target.label}」上的任务'
                 '${wanted ? '，并删除了已下载文件' : '，已下载文件保留'}'
-          : '已删除 host「${_target.label}」上的任务。这台 host 版本较旧，'
-                '文件去留由它决定：Fushi app 当 host 保留文件，无头 fushi_server 连下载数据一起删除',
+          : '已删除主机「${_target.label}」上的任务。这台主机版本较旧，'
+                '文件去留由它决定：Fushi app 当主机保留文件，无头 fushi_server 连下载数据一起删除',
     );
   }
 

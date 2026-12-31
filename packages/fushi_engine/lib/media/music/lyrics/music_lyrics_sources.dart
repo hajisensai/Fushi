@@ -1,13 +1,21 @@
-/// 歌词来源的纯判据（设计 §5.4）：sidecar 命名与优先级、内嵌多条时选哪条、来源键。
+/// 歌词来源的判据（设计 §5.4）：sidecar 命名与优先级、内嵌多条时选哪条、来源键，以及换掉手动指定时
+/// 把旧的那份留下（[keepReplacedMusicLyrics]）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show MusicLyricRow;
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 /// `music_lyrics.source` 的取值。
 abstract final class MusicLyricsSource {
   /// 用户手动指定 / 编辑过的（`is_user_edited`，永远最高）。
   static const String user = 'user';
+
+  /// 上一次的手动指定：换掉 / 清掉 [user] 行时留下的那份（[keepReplacedMusicLyrics]）。只列在
+  /// 选来源面板里供用户换回，不参与自动优先级（[preferredMusicLyricRow] 不认）。
+  static const String userPrevious = 'user:previous';
   static const String sidecar = 'sidecar';
   static const String embedded = 'embedded';
   static const String lrclib = 'provider:lrclib';
@@ -251,19 +259,101 @@ String? pickCdgCompanion(String audioPath, Iterable<String> siblings) {
   return null;
 }
 
+/// 歌词文件的全部扩展名（小写、不带点）：手动选歌词文件时的过滤，与 sidecar 认的是同一份。
+Set<String> get kLyricFileExtensions => <String>{
+  for (final List<String> tier in kLyricSidecarTiers) ...tier,
+};
+
 /// 负缓存行的 format。
 const String kMusicLyricsNoneFormat = 'none';
 
+/// 纯文本歌词自动对时结果的落库格式（`music_lyrics.format`）：`user` 行里只有它是 LRC——选来源存
+/// TTML 或 ASS / SSA 原文。
+const String kMusicLyricsAutoSyncFormat = 'lrc';
+
+/// 本来就有时间轴的歌词重新对时的结果：正文是 TTML（译文、注音、对唱、逐字都在），格式名单立，才认得
+/// 出它是对时得来的。解析器不认识这个提示，按内容认出 TTML，旧版本与互联主机照样读得了。
+const String kMusicLyricsAutoSyncTimedFormat = 'autosync-ttml';
+
+/// 这份手动指定是自动对时得来的（[MusicLyricsSource.user] 行的 `format`）。
+bool musicLyricsFormatIsAutoSynced(String format) =>
+    format == kMusicLyricsAutoSyncFormat ||
+    format == kMusicLyricsAutoSyncTimedFormat;
+
+/// 手动指定（[MusicLyricsSource.user] 行）即将换成 [format] / [raw]（null = 清掉）：把现在那份留成
+/// [MusicLyricsSource.userPrevious]，用户随时换得回来——手动选的文件、在线搜到后选用的歌词都没有
+/// 别处可取。没有手动指定、内容没变时什么也不做。
+///
+/// 自动对时的结果（[musicLyricsFormatIsAutoSynced]）是从别的歌词派生的，不顶掉已经留着的那份原件；
+/// 换回的正好就是那份原件时例外（两份互换）。
+///
+/// 本机选用（app `MusicLyricsService`）与互联 host 写回（`EngineMusicLibraryHost.chooseLyrics`）
+/// 共用。要与随后的写入在同一事务里调用。
+Future<void> keepReplacedMusicLyrics(
+  FushiDatabase db,
+  String trackUid, {
+  required String? format,
+  required Uint8List? raw,
+  required int nowMs,
+}) async {
+  final Map<String, MusicLyricRow> rows = <String, MusicLyricRow>{
+    for (final MusicLyricRow r
+        in await (db.select(db.musicLyrics)..where(
+              ($MusicLyricsTable t) =>
+                  t.trackUid.equals(trackUid) &
+                  t.source.isIn(const <String>[
+                    MusicLyricsSource.user,
+                    MusicLyricsSource.userPrevious,
+                  ]),
+            ))
+            .get())
+      r.source: r,
+  };
+  final MusicLyricRow? current = rows[MusicLyricsSource.user];
+  final MusicLyricRow? kept = rows[MusicLyricsSource.userPrevious];
+  bool sameAs(MusicLyricRow row) =>
+      format == row.format && raw != null && _bytesEqual(raw, row.raw);
+  if (current == null || sameAs(current)) return;
+  if (musicLyricsFormatIsAutoSynced(current.format) &&
+      kept != null &&
+      !sameAs(kept)) {
+    return;
+  }
+  await db
+      .into(db.musicLyrics)
+      .insertOnConflictUpdate(
+        current.copyWith(
+          source: MusicLyricsSource.userPrevious,
+          isUserEdited: false,
+          // 备份合并按 updated_at LWW：换下来的总比原先留着的新。
+          updatedAt: kept != null && nowMs <= kept.updatedAt
+              ? kept.updatedAt + 1
+              : nowMs,
+        ),
+      );
+}
+
+bool _bytesEqual(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 /// 纯函数：一首歌的多条 `music_lyrics` 行里，播放器（[MusicLyricsService.resolve]）会用
 /// 哪一条——用户手动指定的最高，其次按 [MusicLyricsSource.automaticRank]，同档取最近
-/// 更新的；负缓存行不算。歌词页与曲库歌词搜索共用这一个判据，搜到的
+/// 更新的；负缓存行与换下来的旧指定（[MusicLyricsSource.userPrevious]）不算。歌词页与曲库歌词搜索共用这一个判据，搜到的
 /// 行与点进去显示的歌词是同一份。没有可用行返回 null。
 ///
 /// 只看库里的行：sidecar / 内嵌在 resolve 里每次重读文件，库里这两档是上次读到的缓存。
 MusicLyricRow? preferredMusicLyricRow(Iterable<MusicLyricRow> rows) {
   MusicLyricRow? best;
   for (final MusicLyricRow r in rows) {
-    if (r.format == kMusicLyricsNoneFormat) continue;
+    if (r.format == kMusicLyricsNoneFormat ||
+        r.source == MusicLyricsSource.userPrevious) {
+      continue;
+    }
     if (best == null || _prefers(r, best)) best = r;
   }
   return best;

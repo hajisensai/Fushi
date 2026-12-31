@@ -8,7 +8,8 @@
 /// - **逐字时间**：cue 带逐 token 时间（[AudioCue.tokenTiming]：语音识别对齐过的，或合成时存下
 ///   的）就按它给每个字定时间；没有、或对不上原文的句子整句一段，由样式按字数估。
 /// - **说话人**：只用现成的选角表（多角色配音时标好的 [TtsCast]），按正文区间认；没有选角的
-///   句子只按引号分「台词 / 旁白」两类，不猜是谁说的。
+///   句子只按引号分「台词 / 旁白」两类，不猜是谁说的。没对上正文的字幕（报幕、加词、漏配的对白）
+///   按字幕自己认（[TtsCast.cueLines]）。
 /// - **表情**：选角表里那句标注的情绪对应到角色的表情图（[BookMood.ofEmotion]），与说话人取自
 ///   同一行。
 /// - **插画**：书中插画在播放走到它的位置时出现，与歌词页的插图卡同一把尺（[LyricsBookPosition]）。
@@ -126,6 +127,7 @@ class AudiobookSpeakerIndex {
     this._sections,
     this._annotated,
     this._leads,
+    this._cueLines,
     this.speakers,
     this.jointMembers,
   );
@@ -133,6 +135,12 @@ class AudiobookSpeakerIndex {
   factory AudiobookSpeakerIndex.of(TtsCast cast) {
     final Map<int, List<_SpeakerRow>> sections = <int, List<_SpeakerRow>>{};
     final Map<String, int> counts = <String, int>{};
+    void count(TtsCastLine line) {
+      if (line.speaker == kTtsNarrator || line.speaker == kTtsUnknown) return;
+      counts[line.speaker] = (counts[line.speaker] ?? 0) + 1;
+    }
+
+    cast.cueLines.values.forEach(count);
     cast.lines.forEach((String key, TtsCastLine line) {
       final int colon = key.indexOf(':');
       final int? section = colon <= 0
@@ -145,9 +153,7 @@ class AudiobookSpeakerIndex {
         speaker: line.speaker,
         emotion: line.emotion,
       ));
-      if (line.speaker != kTtsNarrator && line.speaker != kTtsUnknown) {
-        counts[line.speaker] = (counts[line.speaker] ?? 0) + 1;
-      }
+      count(line);
     });
     for (final List<_SpeakerRow> rows in sections.values) {
       rows.sort((a, b) => a.start.compareTo(b.start));
@@ -179,6 +185,7 @@ class AudiobookSpeakerIndex {
         for (final int section in <int>{...sections.keys, ...cast.leads.keys})
           section: cast.leadsOf(section),
       },
+      Map<String, TtsCastLine>.of(cast.cueLines),
       ranked,
       joint,
     );
@@ -187,6 +194,7 @@ class AudiobookSpeakerIndex {
   final Map<int, List<_SpeakerRow>> _sections;
   final Set<int> _annotated;
   final Map<int, List<String>> _leads;
+  final Map<String, TtsCastLine> _cueLines;
 
   /// [section] 这一章的主角（[TtsCast.leadsOf]，制作页里定；没有为空）。
   List<String> leadsOf(int section) => _leads[section] ?? const <String>[];
@@ -196,6 +204,16 @@ class AudiobookSpeakerIndex {
 
   /// 合声的角色名 → 里面的每个人（都在 [speakers] 里，见 [castJointMembers]）。
   final Map<String, List<String>> jointMembers;
+
+  /// 按字幕自己认：[cue] 没对上正文（或正文那里没标过）时用；没定过为 null。
+  ({String speaker, CastEmotion? emotion})? cueLineFor(AudioCue cue) =>
+      switch (_cueLines[ttsCueKey(cue.audioFileIndex, cue.startMs, cue.text)]) {
+        final TtsCastLine line => (
+          speaker: line.speaker,
+          emotion: line.emotion,
+        ),
+        null => null,
+      };
 
   /// 正文 `[start, end)`（归一化坐标）这句是谁说的；选角表说不上来为 null。
   ///
@@ -364,9 +382,15 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
         if (agentOf[name] case final int agent) chapterLeads.add(agent);
       }
     }
-    final ({String speaker, CastEmotion? emotion})? cast = at == null
-        ? null
-        : speakers!.lineFor(at.sectionIndex, at.normCharStart, at.normCharEnd);
+    final ({String speaker, CastEmotion? emotion})? cast =
+        (at == null
+            ? null
+            : speakers!.lineFor(
+                at.sectionIndex,
+                at.normCharStart,
+                at.normCharEnd,
+              )) ??
+        speakers?.cueLineFor(cue);
     if (cast?.emotion case final CastEmotion emotion) {
       lineMoods[lines.length] = BookMood.ofEmotion(emotion, text);
     }

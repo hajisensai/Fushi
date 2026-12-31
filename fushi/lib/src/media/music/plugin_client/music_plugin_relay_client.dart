@@ -11,11 +11,12 @@ library;
 import 'dart:async';
 
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, setEquals;
 
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:meta/meta.dart';
 
@@ -126,10 +127,15 @@ class InterconnectMusicPluginRelayTransport
 /// 中继目录里的一项：插件 + 代跑它的 host。
 @immutable
 class _RelayEntry {
-  const _RelayEntry(this.plugin, this.hostKey);
+  const _RelayEntry(this.plugin, this.hostKey, {this.guest});
 
   final MusicPluginRelayedPlugin plugin;
   final String hostKey;
+
+  /// 非空 = 凭这台 host 的音乐库读票临时借用的上锁插件（拍板台 tDyEtCXue1）。
+  final InterconnectMusicBrowser? guest;
+
+  bool get usable => guest?.unlocked.value ?? true;
 }
 
 /// 插件中继的 client 实现。目录按 [cacheTtl] 缓存（插件页、搜索、歌词频繁地列插件，不能每次
@@ -138,12 +144,21 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
   InterconnectMusicPluginRelay({
     required MusicPluginRelayTransport transport,
     required Future<bool> Function() enabled,
+    InterconnectMusicHosts? Function()? guestHosts,
     this.cacheTtl = const Duration(minutes: 2),
     this.catalogTimeout = const Duration(seconds: 8),
     @visibleForTesting DateTime Function()? now,
   }) : _transport = transport,
        _enabled = enabled,
-       _now = now ?? DateTime.now;
+       _guestHosts = guestHosts ?? _noGuestHosts,
+       _now = now ?? DateTime.now {
+    InterconnectMusicHosts.accessRevision.addListener(_onAccessChanged);
+  }
+
+  static InterconnectMusicHosts? _noGuestHosts() => null;
+
+  /// 音乐库解锁着的 host 上，主人允许借用的上锁插件也列出来。
+  final InterconnectMusicHosts? Function() _guestHosts;
 
   final MusicPluginRelayTransport _transport;
   final Future<bool> Function() _enabled;
@@ -160,20 +175,43 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
   DateTime? _loadedAt;
   Future<Map<String, _RelayEntry>>? _loading;
 
+  /// 上次列目录时解锁着的 host；变了就重列。
+  Set<InterconnectMusicBrowser> _unlockedSeen = <InterconnectMusicBrowser>{};
+  int _epoch = 0;
+
   @override
   Stream<void> get changes => _changes.stream;
 
   @override
+  bool isGuest(String id) => _guestHosts()?.isGuestPlugin(id) ?? false;
+
+  @override
+  bool isGuestOpen(String id) => _guestHosts()?.isGuestPluginOpen(id) ?? false;
+
+  /// 哪台 host 解锁 / 上锁了：借用的插件当场进出，不等缓存过期。
+  void _onAccessChanged() {
+    final Set<InterconnectMusicBrowser> open = <InterconnectMusicBrowser>{
+      ...?_guestHosts()?.unlockedHosts,
+    };
+    if (setEquals(open, _unlockedSeen)) return;
+    _unlockedSeen = open;
+    _epoch++;
+    invalidate();
+    if (!_changes.isClosed) _changes.add(null);
+  }
+
+  @override
   Future<List<MusicPluginRelayedPlugin>> list() async =>
       <MusicPluginRelayedPlugin>[
-        for (final _RelayEntry e in (await _entries()).values) e.plugin,
+        for (final _RelayEntry e in (await _entries()).values)
+          if (e.usable) e.plugin,
       ];
 
   @override
   Future<MusicPluginRuntime> open(String id) async {
     _RelayEntry? entry = (await _entries())[id];
     entry ??= (await _entries(force: true))[id];
-    if (entry == null) {
+    if (entry == null || !entry.usable) {
       throw MusicPluginUnavailableException(
         '插件不再经互联提供',
         pluginId: id,
@@ -201,6 +239,7 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
   }
 
   Future<Map<String, _RelayEntry>> _load() async {
+    final int epoch = _epoch;
     final Map<String, _RelayEntry> next = <String, _RelayEntry>{};
     // 契约（[MusicPluginRelay.list]）：取不到时为空、不抛。读开关 / 配对表失败（库关着、
     // 迁移中）若往上抛，[MusicPluginManager.list] 会连本机已装插件一起列不出来。
@@ -225,13 +264,55 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
         }
       }
     }
+    await _addGuests(next);
     final Map<String, _RelayEntry>? previous = _catalog;
     _catalog = next;
-    _loadedAt = _now();
+    // 列到一半又解锁 / 上锁了：这份不算数，下次重列。
+    _loadedAt = epoch == _epoch ? _now() : null;
     if (previous != null && !_sameCatalog(previous, next)) {
       _changes.add(null);
     }
     return next;
+  }
+
+  /// 解锁着的 host 允许借用的上锁插件。同名的已经正常可用时用正常的那份。
+  Future<void> _addGuests(Map<String, _RelayEntry> next) async {
+    final InterconnectMusicHosts? music = _guestHosts();
+    if (music == null) return;
+    for (final String id in next.keys) {
+      music.forgetGuestPlugin(id);
+    }
+    final List<InterconnectMusicBrowser> open = music.unlockedHosts;
+    final List<List<MusicPluginRelayedPlugin>> perHost =
+        await Future.wait(<Future<List<MusicPluginRelayedPlugin>>>[
+          for (final InterconnectMusicBrowser b in open)
+            () async {
+              try {
+                final InterconnectMusicResponse r = await b.guestPluginRequest(
+                  'GET',
+                  kInterconnectPluginRelayPath,
+                  timeout: catalogTimeout,
+                );
+                // 老 host 不认票，回的是普通目录（没有 `guestPlugins`）：当没有可借用的。
+                return r.status == 200
+                    ? _parseCatalog(
+                        r.json?['guestPlugins'],
+                        b.displayName,
+                        kMusicPluginGuestExcludedCapabilities,
+                      )
+                    : const <MusicPluginRelayedPlugin>[];
+              } on InterconnectMusicUnreachable {
+                return const <MusicPluginRelayedPlugin>[];
+              }
+            }(),
+        ]);
+    for (int i = 0; i < open.length; i++) {
+      for (final MusicPluginRelayedPlugin p in perHost[i]) {
+        if (next.containsKey(p.id)) continue;
+        next[p.id] = _RelayEntry(p, open[i].serverId, guest: open[i]);
+        music.noteGuestPlugin(p.id, open[i].serverId);
+      }
+    }
   }
 
   static bool _sameCatalog(
@@ -243,6 +324,7 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
       final _RelayEntry? o = b[e.key];
       if (o == null ||
           o.hostKey != e.value.hostKey ||
+          o.guest != e.value.guest ||
           o.plugin.info.digest != e.value.plugin.info.digest) {
         return false;
       }
@@ -266,10 +348,20 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
     } on MusicPluginRelayUnreachable {
       return const <MusicPluginRelayedPlugin>[];
     }
-    final Object? plugins = res.json?['plugins'];
-    if (res.status != 200 || plugins is! List) {
-      return const <MusicPluginRelayedPlugin>[];
-    }
+    if (res.status != 200) return const <MusicPluginRelayedPlugin>[];
+    return _parseCatalog(
+      res.json?['plugins'],
+      host.label,
+      kMusicPluginRelayExcludedCapabilities,
+    );
+  }
+
+  static List<MusicPluginRelayedPlugin> _parseCatalog(
+    Object? plugins,
+    String via,
+    Set<String> excluded,
+  ) {
+    if (plugins is! List) return const <MusicPluginRelayedPlugin>[];
     final List<MusicPluginRelayedPlugin> out = <MusicPluginRelayedPlugin>[];
     for (final Object? raw in plugins) {
       if (raw is! Map) continue;
@@ -282,14 +374,12 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
           MusicPluginRelayedPlugin(
             // 不经中继的能力 host 已去掉；这里再去一次，别让旧 / 异常 host 的清单露出登录入口。
             info: MusicPluginPackageInfo(
-              manifest: info.manifest.withoutCapabilities(
-                kMusicPluginRelayExcludedCapabilities,
-              ),
+              manifest: info.manifest.withoutCapabilities(excluded),
               digest: info.digest,
               signer: info.signer,
               files: info.files,
             ),
-            via: host.label,
+            via: via,
           ),
         );
       } on Object {
@@ -312,12 +402,24 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
     final String id = entry.plugin.id;
     final MusicPluginRelayResponse res;
     try {
-      res = await _transport.send(
-        entry.hostKey,
-        'POST',
-        path,
-        json: <String, Object?>{'plugin': id, ...body},
-        timeout: timeout,
+      final Map<String, Object?> json = <String, Object?>{
+        'plugin': id,
+        ...body,
+      };
+      res = entry.guest == null
+          ? await _transport.send(
+              entry.hostKey,
+              'POST',
+              path,
+              json: json,
+              timeout: timeout,
+            )
+          : await _guestSend(entry.guest!, path, json, timeout);
+    } on InterconnectMusicUnreachable {
+      throw MusicPluginUnavailableException(
+        '${entry.plugin.via}上的插件此刻不可用',
+        pluginId: id,
+        reason: MusicPluginUnavailableReason.notInstalled,
       );
     } on MusicPluginRelayUnreachable {
       throw MusicPluginException('连不上${entry.plugin.via}', pluginId: id);
@@ -345,7 +447,27 @@ class InterconnectMusicPluginRelay implements MusicPluginRelay {
     throw MusicPluginException(message, pluginId: id);
   }
 
+  static Future<MusicPluginRelayResponse> _guestSend(
+    InterconnectMusicBrowser host,
+    String path,
+    Object json,
+    Duration timeout,
+  ) async {
+    final InterconnectMusicResponse r = await host.guestPluginRequest(
+      'POST',
+      path,
+      json: json,
+      timeout: timeout,
+    );
+    return (
+      status: r.status,
+      json: r.json,
+      resolve: (String p) => r.resolve(p, const <String, String>{}),
+    );
+  }
+
   void dispose() {
+    InterconnectMusicHosts.accessRevision.removeListener(_onAccessChanged);
     unawaited(_changes.close());
     _transport.close();
   }
@@ -399,11 +521,13 @@ class _RelayedRuntime implements MusicPluginRuntime {
     );
     final Object? covers = r['covers'];
     if (covers is! Map) return const <String, String>{};
-    return <String, String>{
+    final Map<String, String> ok = <String, String>{
       for (final MapEntry<Object?, Object?> e in covers.entries)
         if (e.key is String && e.value is String)
           e.key! as String: e.value! as String,
     };
+    if (_entry.guest != null) _relay._guestHosts()?.noteGuestCovers(ok.values);
+    return ok;
   }
 
   @override

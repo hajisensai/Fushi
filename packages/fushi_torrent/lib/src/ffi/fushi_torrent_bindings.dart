@@ -812,6 +812,25 @@ class FushiTorrentBindings {
   late final _ht_apply_ip_filter = _ht_apply_ip_filterPtr
       .asFunction<int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Char>)>();
 
+  /// 用 CIDR 列表整体替换「不给上传」名单（格式同 [ht_apply_ip_filter]，空串 =
+  /// 清空）。命中的 peer 保持 choke、请求被拒绝，但不断开，仍可从它那里下载。
+  /// 对已有连接在 1 秒内生效；不落盘，宿主每次启动重新下发。1 成功 0 失败。
+  int ht_set_upload_blocklist(
+    ffi.Pointer<ffi.Void> session,
+    ffi.Pointer<ffi.Char> cidrs,
+  ) {
+    return _ht_set_upload_blocklist(session, cidrs);
+  }
+
+  late final _ht_set_upload_blocklistPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Char>)
+        >
+      >('ht_set_upload_blocklist');
+  late final _ht_set_upload_blocklist = _ht_set_upload_blocklistPtr
+      .asFunction<int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Char>)>();
+
   /// 移除种子。1 成功 0 失败。
   int ht_remove_torrent(
     ffi.Pointer<ffi.Void> session,

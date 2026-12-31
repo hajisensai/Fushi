@@ -391,10 +391,10 @@ Map<String, Object?> downloadSourceToWire(
     if (rep.deviceName == selector) byName.add(rep);
   }
   if (byName.length > 1) {
-    throw CtlFailure.conflict('有多台 host 叫「$selector」，请改用 hostId（peer ls 查看）');
+    throw CtlFailure.conflict('有多台主机叫「$selector」，请改用 hostId（peer ls 查看）');
   }
   if (byName.isEmpty) {
-    throw CtlFailure.notFound('没有这台 host：$selector（peer ls 查看）');
+    throw CtlFailure.notFound('没有这台主机：$selector（peer ls 查看）');
   }
   return (
     url: byName.single.url,

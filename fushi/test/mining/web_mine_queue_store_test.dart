@@ -42,6 +42,7 @@ void main() {
     int start, {
     String href = 'https://www.netflix.com/watch/81001',
     SubtitleTrackTexts? subtitleTracks,
+    bool speechSubtitle = false,
   }) => store.enqueue(
     bookUid: book,
     videoKey: 'www.netflix.com/watch/81001',
@@ -51,8 +52,26 @@ void main() {
     sentence: '六万年前',
     cueSentence: '六万年前',
     subtitleTracks: subtitleTracks,
+    speechSubtitle: speechSubtitle,
     fields: <String, String>{'term': '六万', 'sentence': '六万年前'},
   );
+
+  // 拍板台 _U9NWFuIBo：入队时那条字幕是不是识别出来的随行带走，不混进词典字段。
+  test('识别字幕标记随入队按行读回，不进制卡字段', () async {
+    await enqueue('video/stream/a', 1000, speechSubtitle: true);
+    await enqueue('video/stream/a', 2000);
+    final List<WebMineQueueRow> rows = await store.pending('video/stream/a');
+    expect(
+      <bool>[for (final WebMineQueueRow row in rows) row.speechSubtitle],
+      <bool>[true, false],
+    );
+    for (final WebMineQueueRow row in rows) {
+      expect(decodeWebMineFields(row.fieldsJson).keys, <String>[
+        'term',
+        'sentence',
+      ]);
+    }
+  });
 
   // 拍板台 design-di6Ket2Np7-web-queue：入队冻结的主 / 副字幕原文进 v187 列，行上读回同形；
   // 空串 / 缺一侧不落列，两侧都空读回 null（老行同理）。
@@ -296,6 +315,7 @@ void main() {
       sentence: '主',
       fields: const <String, String>{'term': '主'},
       subtitleTracks: tracks,
+      speechSubtitle: false,
     );
     final WebMineQueueRow row = (await store.pending('video/stream/t')).single;
     expect(row.subtitleTracks, tracks);

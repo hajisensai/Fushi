@@ -189,7 +189,7 @@ String mirrorMetaText(
 }
 
 /// 文件夹副本的保留：只看 [deviceId] 写的副本（别的设备的、以及没有设备标记的不动），规则同本机
-/// 定时还原点（[kRestorePointScheduledRetention]：48 小时全留、7 日 4 周 3 月、5 GB 上限）；
+/// 定时还原点（[kRestorePointScheduledRetention]：48 小时全留、7 日 4 周 3 月、1 GiB 上限）；
 /// [protectId]（刚复制的那份）永不删。返回要删的副本。
 List<MirroredRestorePoint> planMirrorRetention(
   List<MirroredRestorePoint> copies, {
@@ -215,6 +215,37 @@ List<MirroredRestorePoint> planMirrorRetention(
     policy: policy,
     sizeOf: (MirroredRestorePoint c) => c.point.totalBytes,
     protect: (MirroredRestorePoint c) => c.id == protectId,
+  );
+}
+
+/// 目标放不下新的一份时，[doomed]（[planMirrorRetention] 判定要删的）里哪些现在就删、哪些等新的传完再删：
+/// 目标里本机写的副本（[existing]）全在 [doomed] 里时，最新的一份留到最后，那里任何时候都至少有一份完整的。
+({List<MirroredRestorePoint> now, List<MirroredRestorePoint> later})
+splitDoomedCopies(
+  List<MirroredRestorePoint> doomed, {
+  required List<MirroredRestorePoint> existing,
+  required String deviceId,
+}) {
+  final Set<String> ids = <String>{
+    for (final MirroredRestorePoint c in doomed) c.id,
+  };
+  final bool others = existing.any(
+    (MirroredRestorePoint c) =>
+        c.point.deviceId == deviceId && !ids.contains(c.id),
+  );
+  if (others || doomed.isEmpty) {
+    return (now: doomed, later: const <MirroredRestorePoint>[]);
+  }
+  final MirroredRestorePoint newest = doomed.reduce(
+    (MirroredRestorePoint a, MirroredRestorePoint b) =>
+        a.point.createdAtMs >= b.point.createdAtMs ? a : b,
+  );
+  return (
+    now: <MirroredRestorePoint>[
+      for (final MirroredRestorePoint c in doomed)
+        if (!identical(c, newest)) c,
+    ],
+    later: <MirroredRestorePoint>[newest],
   );
 }
 

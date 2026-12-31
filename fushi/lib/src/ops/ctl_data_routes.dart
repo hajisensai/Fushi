@@ -1215,7 +1215,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
         case InterconnectLinkPairingFailed(:final String reason):
           if (reason == 'cancelled' || reason == 'pin') {
             throw const CtlFailure.rejected(
-              '这个链接不带一次性票据，host 要求输入 PIN；终端无法输入，去掉 --yes 在 app 里配对',
+              '这个链接不带一次性票据，主机要求输入 PIN；终端无法输入，去掉 --yes 在 app 里配对',
             );
           }
           throw CtlFailure.rejected(
@@ -1242,14 +1242,12 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
         context.appModel.syncHost.syncServerController;
     final FushiPairLink? link = await controller.createPairLink();
     if (link == null) {
-      throw const CtlFailure.conflict('本机互联 host 没在运行（peer host start）');
+      throw const CtlFailure.conflict('本机互联主机没在运行（peer host start）');
     }
     if (link.addresses.isEmpty) {
       // 与二维码窗口同一判据：没有可公布的地址，对方拿到链接也连不上。
       controller.revokePairTicket();
-      throw const CtlFailure.rejected(
-        '本机 host 没有可公布的地址（只监听本机？在设置 › 互联里开放局域网访问）',
-      );
+      throw const CtlFailure.rejected('本机主机没有可公布的地址（只监听本机？在设置 › 互联里开放局域网访问）');
     }
     return <String, Object?>{
       'link': link.toUri(),
@@ -1279,7 +1277,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   // （与后台地址学习、链接配对互斥）。按行上记的 hostId 认：同一 hostId 的全部地址一起删；
   // hostId 在写入前解析好显式传入，解析出的那一行在写入前被地址学习删掉也照删其余地址。
   CtlRoute.delete('/api/admin/peers/hosts/:host', (CtlCall call) async {
-    _requireConfirm(call, '忘记 host');
+    _requireConfirm(call, '忘记主机');
     final SyncRepository repo = SyncRepository(context.appModel.database);
     final ({String url, String? hostId}) target = resolveForgetHost(
       await repo.getFushiClientUrls(),

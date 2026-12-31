@@ -167,6 +167,7 @@ class LibrarySubtitleFillController extends ChangeNotifier {
             phase: current.action.name,
             fraction: total == 0 ? 1 : done / total,
             detail: '$done/$total ${current.title}: ${current.action.name}',
+            detailWork: current.bookUid,
           );
           job.notifyListeners();
           // 每集落一次盘：任务跑几个小时，app 中途被关也留得下能撤销的报告。

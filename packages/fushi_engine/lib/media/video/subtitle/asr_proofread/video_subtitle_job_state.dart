@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart';
 import 'package:path/path.dart' as p;
 
 /// 各阶段产物的文件名。
@@ -143,6 +144,10 @@ class VideoSubtitleJobState {
     subtitles.forEach((String path, String content) {
       exports[path] = sha1.convert(utf8.encode(content)).toString();
     });
+    // 先登记来源再换文件：断在中间最多多一条没有用上的登记，不会有一份认不出来源的字幕。
+    for (final String content in subtitles.values) {
+      await recordSpeechSubtitleText(content);
+    }
     try {
       await _commit.commit(<FileSetChange>[
         if (finalCues != null)

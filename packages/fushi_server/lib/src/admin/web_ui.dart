@@ -306,6 +306,13 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="setting-list is-surface" id="dicts"><div class="skeleton"></div><div class="skeleton"></div></div>
 <p class="note">顺序决定查词结果里各词典的排列。「默认启用」只对不携带配置词典选择的请求生效（浏览器扩展、旧版 app）；Fushi app 每次查词都带自己配置（Profile）的选择，会覆盖这里的默认值。</p>
 <p class="note">词典语言同 app 里每本词典的语言设置：「自动」用词典包自己声明的词头语言。改动在设备下次刷新服务端词典目录时生效。</p>
+<h3 class="kit-section-title">单词发音</h3>
+<div class="card">
+<p class="kit-supporting">浏览器扩展和已配对设备经服务端查词、制卡时，单词发音从这里取，从上往下用第一个有发音的来源。与 Fushi app 的「管理音频来源」是同一份配置，保存即生效。</p>
+<div id="wa-list"><div class="skeleton"></div></div>
+<div class="action-row"><button class="outlined-button" id="btn-wa-add"><span class="msr-slot" data-fushi-icon="add"></span>添加在线来源</button><span class="kit-spacer"></span><button class="plain-button" id="btn-wa-reset">放弃修改</button><button class="primary-button" id="btn-wa-save">保存</button></div>
+<p class="kit-supporting">本地音频库从 Fushi app 同步过来，这里只排序和开关。在线来源填 Yomitan 用的那种地址，{term} 换成要查的词、{reading} 换成读音。服务端只连公网地址，不能填本机或局域网的。</p>
+</div>
 <h3 class="kit-section-title">试查</h3>
 <div class="card"><div class="action-row"><input type="text" id="dict-q" placeholder="食べた" style="flex:1 1 200px;height:40px"><button class="primary-button" id="btn-dict-q"><span class="msr-slot" data-fushi-icon="search"></span>查词</button></div></div>
 <div id="dict-results"></div>
@@ -375,12 +382,14 @@ main{grid-column:1;padding:4px 16px 48px}
 
 <section id="s-anki">
 <div class="card"><h2 class="kit-title-medium">Anki 落地</h2>
-<p class="kit-supporting">打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。</p>
-<p class="kit-supporting">想让卡片进你电脑上的桌面 Anki，走的就是这一页：在下面登录桌面 Anki 用的同一个同步账号，桌面 Anki 同步后就能看到。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。</p>
+<p class="kit-supporting">打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki。</p>
+<p class="kit-supporting">想让卡片进你电脑上的 Anki，有两种办法：登录同步账号，桌面 Anki 同步后就能看到，电脑可以关着；或让服务端直接连那台电脑上正在运行的 Anki。「复习」页的 AnkiConnect 兼容接口只往这台服务端的 Fushi 复习加卡，不经过 Anki。</p>
 <div class="kv-grid" id="anki-status"></div>
 <div class="action-row"><label class="switch-row"><span class="switch"><input type="checkbox" id="anki-landing"><span></span></span><span>接收其他设备的卡片</span></label><span class="kit-spacer"></span>
 <button class="text-button" id="btn-anki-run">立即落地</button><button class="text-button" id="btn-anki-retry">重试失败的卡</button></div>
 </div>
+<h3 class="kit-section-title">直接连你电脑上的 Anki</h3>
+<div class="card" id="anki-external"></div>
 <h3 class="kit-section-title">Anki 同步账号</h3>
 <div class="card" id="anki-account"></div>
 <h3 class="kit-section-title">牌组 / 笔记类型 / 字段</h3>
@@ -452,7 +461,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="card">
 <div class="form-grid">
 <label class="field is-wide">公网地址（每行一个，http:// 或 https://；反代 / DDNS / 端口映射后的地址，已配对设备会自动学到）<textarea id="rr-public" rows="3" placeholder="https://nas.example.com:38765"></textarea></label>
-<div class="field is-wide"><label class="switch-row"><span class="switch"><input type="checkbox" id="rr-p2p"><span></span></span><span>允许 P2P 隧道连接</span></label><span class="field-hint">没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，对端 / 中继能看到本机 IP。</span></div>
+<div class="field is-wide"><label class="switch-row"><span class="switch"><input type="checkbox" id="rr-p2p"><span></span></span><span>允许 P2P 隧道连接</span></label><span class="field-hint">没有公网 IP 时用（iroh）；开启后会连接中继与发现服务，连上的设备 / 中继能看到本机 IP。</span></div>
 <label class="field is-wide">自建中继（每行一个，空 = iroh 公共中继）<textarea id="rr-relays" rows="2" placeholder="https://relay.example.com"></textarea></label></div>
 <p class="kit-supporting" id="rr-state"></p>
 <div class="action-row"><button class="primary-button" id="btn-rr-save">保存</button><span class="field-hint">这三项保存即生效，无需重启。</span></div>
@@ -838,11 +847,12 @@ function extMiningHtml(m){
   const to = (page, label) => `<button class="text-button" type="button" data-ext-go="${page}">${esc(label)}</button>`;
   const anki = to('anki', T('打开 Anki 页')), srs = to('srs', T('打开复习页'));
   const media = extNote(T('带截图、动图或句子音频的卡服务端还做不了，扩展会报失败；这类卡请连接电脑上的 Fushi。'));
+  if (m.destination==='anki' && m.ready && m.external) return extNote(T('用扩展制的卡直接写进你电脑上正在运行的 Anki。那台电脑或 Anki 没开时会报失败，打开后再制一次。')) + media + `<div class="action-row">${anki}</div>`;
   if (m.destination==='anki' && m.ready) return extNote(T('用扩展制的卡写进这台服务端的 Anki 牌组集合，再随「Anki」页的账号同步到你的桌面 Anki。')) + media + `<div class="action-row">${anki}</div>`;
-  if (m.destination==='review' && m.ready) return extNote(T('用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。')) + media + `<div class="action-row">${srs}${anki}</div>`;
-  if (m.destination==='anki') return extNote(T('扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号，或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。'), true) + `<div class="action-row">${anki}${srs}</div>`;
+  if (m.destination==='review' && m.ready) return extNote(T('用扩展制的卡加进这台服务端的 Fushi 复习。想让它们进桌面 Anki，请在「Anki」页登录同步账号或连上你的电脑，并选好牌组，「复习 › 制卡落点」也不要选「Fushi 复习」。')) + media + `<div class="action-row">${srs}${anki}</div>`;
+  if (m.destination==='anki') return extNote(T('扩展现在能查词，但制的卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号（或连上你的电脑），或没选好牌组、笔记类型和字段。想改用 Fushi 复习，就到「复习」页勾选要提供的配置文件，并把「制卡落点」选成「Fushi 复习」。'), true) + `<div class="action-row">${anki}${srs}</div>`;
   if (m.destination==='review') return extNote(T('Fushi 复习的数据正在升级或升级没成功，处理好之前用扩展制不了卡，请到「复习」页查看。'), true) + `<div class="action-row">${srs}</div>`;
-  return extNote(T('扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。'), true) + `<div class="action-row">${anki}${srs}</div>`;
+  return extNote(T('扩展现在能查词，但制的卡还没有地方放：在「Anki」页登录同步账号或连上你的电脑，并选好牌组、笔记类型和字段，或在「复习」页勾选要提供的配置文件。'), true) + `<div class="action-row">${anki}${srs}</div>`;
 }
 // 刚签的 token 只在这块里出现一次：只有用户点「我已保存」或吊销这一枚才收起，不按轮询回来的列表收
 // （签发前就发出的那次轮询，回包里还没有这一枚）。
@@ -1006,7 +1016,7 @@ function renderContents(){
   $('#lc-type').innerHTML = LC_TYPES.map(([k,l])=>`<label><input type="radio" name="lc-type" value="${k}"${k===type?' checked':''}><span>${esc(l)} · ${count(k)}</span></label>`).join('');
   const shown = lcItems.filter(x=>lcMatches(x, type, source, q));
   const box = $('#lib-contents');
-  box.innerHTML = shown.map(lcRow).join('') || empty(lcItems.length ? T('没有符合筛选的条目') : T('服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描'), 'libraries');
+  box.innerHTML = shown.map(lcRow).join('') || empty(lcItems.length ? T('没有符合筛选的条目') : T('服务端还没有内容：在设备上打开「互联 → 上传到主机」，或添加扫描根后扫描'), 'libraries');
   $('#lc-locked').hidden = !lcLockedHidden;
   $('#lc-locked').textContent = lcLockedHidden ? T('已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。', lcLockedHidden) : '';
   bindMoreMenus(box);
@@ -1152,7 +1162,7 @@ function renderRiState(r){
   $('#ri-none').style.display = (bt.length||tz.length) ? 'none' : '';
   const activeBt = bt.filter(x=>x.active===true).length;
   const activeTz = (r.providers||[]).filter(p=>p.startsWith('torznab:')).length;
-  $('#ri-state').textContent = r.applied ? T('当前生效：{0} 个 BT 站、{1} 个 Torznab 索引器', activeBt, activeTz) : T('互联 host 未运行：保存后下次启动 serve 生效。');
+  $('#ri-state').textContent = r.applied ? T('当前生效：{0} 个 BT 站、{1} 个 Torznab 索引器', activeBt, activeTz) : T('互联主机未运行：保存后下次启动 serve 生效。');
 }
 function renderBtSites(r){
   $('#ri-bt').innerHTML = (r.btSites||[]).map(btRow).join('');
@@ -1290,13 +1300,50 @@ async function loadAnki(){
   if (L.lastError) kv.push([T('落地错误'), L.lastError]);
   $('#anki-status').innerHTML = kvHtml(kv);
   $('#anki-landing').checked = !!L.enabled;
-  $('#anki-landing').disabled = !a.available;
+  $('#anki-landing').disabled = !a.acceptsCards;
+  loadExternalAnki(a.external);
 
   // 2.5 秒一次的轮询不能冲掉没保存的编辑；账号变了、或这页自己触发的刷新（ankiFormKey 置 null）照常重画。
-  const key = JSON.stringify([a.available, a.account, ankiRelogin]), configKey = JSON.stringify(a.settings);
+  const key = JSON.stringify([a.available, a.account, ankiRelogin, a.external.enabled]), configKey = JSON.stringify(a.settings);
   if (key === ankiFormKey && (configKey === ankiConfigKey || anyEdited('#anki-account input, #anki-config input, #anki-config select'))) return;
   ankiFormKey = key; ankiConfigKey = configKey;
-  if (!a.available) { $('#anki-account').innerHTML = empty(T('此服务端包没有 fushi-anki-sync。'), 'anki'); $('#anki-config').innerHTML = empty(T('登录后显示。'), 'anki'); return; }
+  if (!a.available) $('#anki-account').innerHTML = empty(T('此服务端包没有 fushi-anki-sync。'), 'anki');
+  else renderAnkiAccount(a);
+  renderAnkiConfig(a);
+}
+// 用户电脑上的 Anki：地址 / 密钥 / 开关。密钥不回显，留空不改。
+let ankiExternalKey = null;
+function loadExternalAnki(x){
+  const key = JSON.stringify(x);
+  if (key === ankiExternalKey || (ankiExternalKey && anyEdited('#anki-external input'))) return;
+  ankiExternalKey = key;
+  $('#anki-external').innerHTML = `<p class="kit-supporting">${esc(T('填那台电脑的地址，服务端就把卡直接写进上面正在运行的 Anki，不经过同步账号。那台电脑要装 AnkiConnect 插件，并在插件设置里把 webBindAddress 改成服务端连得到的地址。电脑关着时，手机同步过来的卡会等它开机；用扩展现制的卡会报失败，留在扩展的列表里可以再试。'))}</p>
+    <div class="form-grid">
+    <label class="field">${esc(T('地址（如 http://192.168.1.5:8765）'))}<input id="anki-ext-url" value="${esc(x.url||'')}" placeholder="http://192.168.1.5:8765" autocomplete="off"></label>
+    <label class="field">${esc(T('密钥（AnkiConnect 设了 apiKey 才要填）'))}${x.apiKeySet ? ` <span class="muted">${esc(T('(已设置，留空不改)'))}</span>` : ''}<input type="password" id="anki-ext-key" value="" autocomplete="off"></label></div>
+    <div class="action-row"><label class="switch-row"><span class="switch"><input type="checkbox" id="anki-ext-on" ${x.enabled?'checked':''}><span></span></span><span>${esc(T('把卡发到这台电脑的 Anki'))}</span></label><span class="kit-spacer"></span>
+    ${x.apiKeySet?`<button class="plain-button" id="btn-anki-ext-clear">${esc(T('清除密钥'))}</button>`:''}${x.enabled?`<button class="text-button" id="btn-anki-ext-refresh">${esc(T('刷新牌组 / 笔记类型'))}</button>`:''}<button class="primary-button" id="btn-anki-ext-save">${esc(T('保存并连接'))}</button></div>
+    <p class="kit-supporting">${esc(T('地址以 http 开头时不加密，密钥和卡片内容在网络上看得见：只在家里的网络或 VPN / SSH 隧道里用，不要把 AnkiConnect 直接开到公网。换到另一台电脑时要重新填密钥。'))}</p>`;
+  const send = async (body) => {
+    const r = await put('anki/external', body);
+    ankiExternalKey=null; ankiFormKey=null; ankiConfigKey=null;
+    if (r.connected===false) toast(T('已保存，但还连不上：{0}', r.error||''), true);
+    else toast(r.connected ? T('已连上') : T('已保存'));
+    loadAnki();
+  };
+  $('#btn-anki-ext-save').onclick = guard(async()=>{
+    const body = {enabled: $('#anki-ext-on').checked};
+    const url = $('#anki-ext-url').value.trim(), secret = $('#anki-ext-key').value;
+    if (url) body.url = url;
+    if (secret) body.apiKey = secret;
+    await send(body);
+  });
+  const clear = $('#btn-anki-ext-clear');
+  if (clear) clear.onclick = guard(()=>send({apiKey: ''}));
+  const refresh = $('#btn-anki-ext-refresh');
+  if (refresh) refresh.onclick = guard(()=>send({enabled: true}));
+}
+function renderAnkiAccount(a){
   const showLogin = !a.account || ankiRelogin;
   $('#anki-account').innerHTML = !showLogin
     ? `<div class="card-head"><div class="card-head-copy"><h2 class="kit-title-medium">${esc(T('已登录：{0}', a.account.username))}</h2><p class="kit-supporting">${esc(a.account.server || 'AnkiWeb')}</p></div></div>
@@ -1337,8 +1384,10 @@ async function loadAnki(){
     });
   }
 
-  const st = a.settings;
-  if (!a.account || !st.decks.length) { $('#anki-config').innerHTML = empty(T('登录后显示。'), 'anki'); return; }
+}
+function renderAnkiConfig(a){
+  const st = a.settings, ext = a.external.enabled;
+  if (ext ? !st.decks.length : (!a.available || !a.account || !st.decks.length)) { $('#anki-config').innerHTML = empty(ext ? T('连上你电脑上的 Anki 后显示。') : T('登录后显示。'), 'anki'); return; }
   const opt = (list, sel) => list.map(x=>`<option ${x===sel?'selected':''}>${esc(x)}</option>`).join('');
   const ph = `<datalist id="anki-ph">${a.placeholders.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`;
   $('#anki-config').innerHTML = `${ph}<div class="form-grid">
@@ -1667,7 +1716,7 @@ const FIELDS = [
   ['profileTransfer',T('允许已配对设备推送 / 拉取配置文件（Profile）'),'bool','access'],['remoteUpdate',T('允许已配对设备远程更新本服务端（仅发布包；装完退出码 10，由服务管理器重启）'),'bool','access'],['leaderboardLink',T('允许「我的设备」跟随本机 Fushi 排行榜账户自动登录'),'bool','access'],['lookupChineseScriptVariants',T('中文查词简繁互查（只管不自带开关的浏览器扩展 / 旧客户端；新版 app 用自己的开关）'),'bool','access'],
   ['ffmpeg',T('ffmpeg 路径（空=PATH）'),'file','tools'],['ffprobe',T('ffprobe 路径（空=PATH）'),'file','tools'],['onnxruntimeLibrary',T('onnxruntime 动态库'),'file','tools'],
   ['torrent.engine',T('torrent 引擎'),'select:auto,embedded,qbittorrent','downloads'],['torrent.library',T('内置引擎库路径（空=随包/系统）'),'file','downloads'],['torrent.listen',T('libtorrent 监听接口'),'text','downloads'],
-  ['torrent.uploadEnabled',T('允许上传 / 做种（关 = 不给任何 peer 上传，已完成的种子暂停做种）'),'bool','downloads'],['torrent.uploadLimitKbps',T('上传限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.downloadLimitKbps',T('下载限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.limitLocalPeers',T('限速也作用于局域网 peer'),'bool','downloads'],['torrent.maxActiveDownloads',T('同时下载的种子数（-1 = 不限，0 = libtorrent 默认 3）'),'number','downloads'],['torrent.maxActiveSeeds',T('同时做种的种子数（-1 = 不限，0 = libtorrent 默认 5）'),'number','downloads'],['torrent.maxConnections',T('最大连接数（0 = 按内存自动推导）'),'number','downloads'],['torrent.seedRatioLimit',T('分享率上限（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.seedTimeLimitMinutes',T('做种时长上限 分钟（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.autoAddTrackerSubscription',T('新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）'),'bool','downloads'],['torrent.trackerSubscriptionUrl',T('Tracker 订阅地址'),'text','downloads'],
+  ['torrent.uploadEnabled',T('允许上传 / 做种（关 = 不给任何 peer 上传，已完成的种子暂停做种）'),'bool','downloads'],['torrent.uploadLimitKbps',T('上传限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.downloadLimitKbps',T('下载限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.limitLocalPeers',T('限速也作用于局域网 peer'),'bool','downloads'],['torrent.maxActiveDownloads',T('同时下载的种子数（-1 = 不限，0 = libtorrent 默认 3）'),'number','downloads'],['torrent.maxActiveSeeds',T('同时做种的种子数（-1 = 不限，0 = libtorrent 默认 5）'),'number','downloads'],['torrent.maxConnections',T('最大连接数（0 = 按内存自动推导）'),'number','downloads'],['torrent.seedRatioLimit',T('分享率上限（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.seedTimeLimitMinutes',T('做种时长上限 分钟（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.autoAddTrackerSubscription',T('新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）'),'bool','downloads'],['torrent.trackerSubscriptionUrl',T('Tracker 订阅地址'),'text','downloads'],['torrent.uploadBlocklistEnabled',T('不给共享 IP 名单里的地址上传（开着上传时联网更新名单，仍可从它们下载）'),'bool','downloads'],['torrent.uploadBlocklistUrl',T('共享 IP 名单地址'),'text','downloads'],
   ['qbittorrent.url',T('qBittorrent WebUI 地址'),'text','downloads'],['qbittorrent.username',T('qBittorrent 用户名'),'text','downloads'],['qbittorrent.password',T('qBittorrent 密码'),'password','downloads'],
   ['ai.preset',T('AI 提供商（手机「AI 下视频」选本机执行时用；空 = 不用 AI、不发任何 AI 请求）'),'dyn:aiPresets','ai'],['ai.apiKey','AI API key','secret:ai.apiKeySet','ai'],
   ['ai.model',T('AI 模型（空 = 预设起点模型）'),'aimodel','ai'],['ai.baseUrl',T('AI 接口地址（空 = 预设地址）'),'text','ai'],['ai.protocol',T('AI 协议（空 = 跟随预设）'),'select:,openAiCompatible,anthropicMessages,geminiGenerateContent','ai'],
@@ -1857,7 +1906,7 @@ $('#btn-subs-save').onclick = guard(async()=>{
 
 // ── 远程访问（公网地址 / P2P / 自建中继：保存即生效）──
 const lines = (s)=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-const P2P_REASON = {disabled:T('未开启'), host_stopped:T('互联 host 未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
+const P2P_REASON = {disabled:T('未开启'), host_stopped:T('互联主机未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
 function p2pSummary(st){ if(!st) return '—'; return st.active ? T('已启用') : (P2P_REASON[st.reason]||st.reason||'—'); }
 function renderP2pState(st){
   if(!st) return;
@@ -1912,6 +1961,42 @@ async function loadAiDetail(){
 // ── 词典 ──
 // 清单要统计每本词典目录的占用（遍历文件），而且行里有就地编辑的输入框：不跟 2.5 秒轮询走，
 // 进页时拉一次；改动类端点回整份 GET 回包，直接拿它重绘。
+// ── 单词发音（整表替换；有未保存的编辑就不重画）──
+let waOrder = '';
+const waRows = () => Array.from(document.querySelectorAll('#wa-list .wa-row'));
+const waDirty = () => anyEdited('#wa-list input') || waRows().map(r=>r.dataset.id).join('\n')!==waOrder;
+function waRow(x){
+  const local = x.kind==='local';
+  const fields = local ? `<span class="tag">${esc(T('本地音频库'))}</span><strong>${esc(x.name)}</strong>`
+    : `<div class="form-grid" style="flex:1 1 100%"><label class="field">${esc(T('名称（可选）'))}<input type="text" data-k="name" value="${esc(x.name||'')}"></label><label class="field">${esc(T('地址（含 {term} 或 {reading}）'))}<input type="text" data-k="url" value="${esc(x.url||'')}" placeholder="https://example.com/audio?term={term}&amp;reading={reading}"></label></div>`;
+  const off = x.usable===false ? `<p class="kit-supporting">${esc(T('这个地址服务端用不了：只连公网地址，且要含 {term} 或 {reading}。'))}</p>` : '';
+  return `<div class="wa-row card-inset" data-id="${esc(x.id||'')}" data-kind="${local?'local':'online'}"><div class="action-row">${fields}</div>${off}
+    <div class="action-row">${swLabel('data-k="enabled"', x.enabled!==false, T('启用'))}<span class="kit-spacer"></span><button class="plain-button" data-wa="up">${esc(T('上移'))}</button><button class="plain-button" data-wa="down">${esc(T('下移'))}</button>${local?'':`<button class="plain-button danger-button" data-wa="rm">${esc(T('移除'))}</button>`}</div></div>`;
+}
+function renderWordAudio(r){
+  const rows = r.sources||[];
+  $('#wa-list').innerHTML = rows.map(waRow).join('') || `<p class="kit-supporting" id="wa-empty">${esc(T('还没有发音来源。从 Fushi app 同步本地音频库，或添加在线来源。'))}</p>`;
+  waOrder = rows.map(x=>x.id).join('\n');
+}
+$('#wa-list').addEventListener('click', (e)=>{
+  const b = e.target.closest('[data-wa]'); if (!b) return;
+  const row = b.closest('.wa-row');
+  if (b.dataset.wa==='rm') row.remove();
+  else if (b.dataset.wa==='up' && row.previousElementSibling) row.previousElementSibling.before(row);
+  else if (b.dataset.wa==='down' && row.nextElementSibling) row.nextElementSibling.after(row);
+});
+async function loadWordAudio(){ if (!waDirty()) renderWordAudio(await api('word-audio')); }
+$('#btn-wa-add').onclick = ()=>{ const e=$('#wa-empty'); if(e) e.remove(); $('#wa-list').insertAdjacentHTML('beforeend', waRow({id:'new-'+Date.now(), kind:'online'})); };
+$('#btn-wa-reset').onclick = guard(async()=>{ renderWordAudio(await api('word-audio')); });
+$('#btn-wa-save').onclick = guard(async()=>{
+  const sources = waRows().map(row=>{
+    const v = (k)=>row.querySelector(`[data-k="${k}"]`), enabled = v('enabled').checked;
+    return row.dataset.kind==='local' ? {kind:'local', id:row.dataset.id, enabled} : {kind:'online', name:v('name').value, url:v('url').value, enabled};
+  });
+  $('#btn-wa-save').disabled = true;
+  try { renderWordAudio(await put('word-audio', {sources})); toast(T('已保存并生效')); }
+  finally { $('#btn-wa-save').disabled = false; }
+});
 let dictsLoaded=false;
 const DICT_TYPE = {term:T('术语'), frequency:T('频率'), pitch:T('音调'), kanji:T('汉字')};
 // 与 app 的内容语言选择器同一组常用标签（content_language_picker.dart 的 kContentLanguageOptions）。
@@ -1940,7 +2025,7 @@ function dictRow(d, i, n){
   const meta = [DICT_TYPE[d.type]||d.type, d.formatKey, d.revision ? T('版本 {0}', d.revision) : '', d.present ? fmtBytes(d.sizeBytes) : ''].filter(Boolean).join(' · ');
   return `<div class="setting-row"><div class="list-lead">${icon('dictionaries')}</div><div class="setting-copy"><strong><span class="dict-label"${label!==d.name?` title="${esc(d.name)}"`:''}>${esc(label)}</span><button class="icon-button is-small" data-dict-rename="${esc(d.name)}" title="${esc(T('修改显示名'))}" aria-label="${esc(T('修改显示名'))}">${icon('edit')}</button><input type="text" class="dict-name-edit" data-dict-name-edit="${esc(d.name)}" data-current="${esc(d.displayName||'')}" maxlength="200" placeholder="${esc(d.name)}" aria-label="${esc(T('显示名'))}" title="${esc(T('回车保存，Esc 取消，留空恢复原名'))}" hidden>${lang}${d.present?'':tag('err', T('文件缺失'))}</strong><small>${esc(meta)}</small>${label!==d.name?`<small class="mono">${esc(d.name)}</small>`:''}</div><div class="setting-trail more">${dictLangSelect(d)}<label class="switch-row"><span>${esc(T('默认启用'))}</span><span class="switch"><input type="checkbox" data-dict-default="${esc(d.name)}"${d.defaultEnabled?' checked':''}><span></span></span></label><button class="icon-button" data-mv="-1" data-i="${i}" ${i===0?'disabled':''} title="${esc(T('上移'))}" aria-label="${esc(T('上移'))}">${icon('up')}</button><button class="icon-button" data-mv="1" data-i="${i}" ${i===n-1?'disabled':''} title="${esc(T('下移'))}" aria-label="${esc(T('下移'))}">${icon('down')}</button><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item danger-button" data-drm="${esc(d.name)}" data-label="${esc(label)}">${esc(T('删除'))}</button></div></div></div>`;
 }
-async function loadDictionaries(){ renderDictionaries(await api('dictionaries')); }
+async function loadDictionaries(){ renderDictionaries(await api('dictionaries')); await loadWordAudio(); }
 function renderDictionaries(r){
   dictsLoaded=true;
   const e = r.engine || {};

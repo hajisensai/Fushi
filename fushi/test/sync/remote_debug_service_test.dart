@@ -252,6 +252,42 @@ void main() {
       expect(service.window.isOpen, isFalse);
     });
 
+    test('没配对过任何主机 → 409 host_not_paired；别的登录错误原样抛', () async {
+      Future<Object?> status(SyncAuthError error) =>
+          buildRemoteDebugOpsFor(
+                service: () => service,
+                remote: () => _AuthFailingHost(error),
+                repo: () => null,
+              )
+              .firstWhere(
+                (FushiOp op) => op.id == AppRemoteDebugOps.hostStatus.id,
+              )
+              .route
+              .invoke(
+                CtlCall(
+                  method: AppRemoteDebugOps.hostStatus.method,
+                  path: AppRemoteDebugOps.hostStatus.pattern,
+                ),
+              );
+      await expectLater(
+        status(
+          SyncAuthError(
+            'not configured',
+            kind: SyncAuthFailureKind.pairingNotConfigured,
+          ),
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 409)
+              .having((CtlFailure f) => f.code, 'code', 'host_not_paired'),
+        ),
+      );
+      await expectLater(
+        status(SyncAuthError('401', kind: SyncAuthFailureKind.pairingRejected)),
+        throwsA(isA<SyncAuthError>()),
+      );
+    });
+
     test('所连主机没开 → 409 host_debug_unavailable；没这台设备 → 404', () async {
       await expectLater(
         run(AppRemoteDebugOps.hostLogs),
@@ -274,6 +310,23 @@ void main() {
       );
     });
   });
+}
+
+final class _AuthFailingHost implements RemoteDebugHostReader {
+  const _AuthFailingHost(this.error);
+
+  final SyncAuthError error;
+
+  @override
+  Future<RemoteDebugLogPage> logs({
+    required int after,
+    String? epoch,
+    int? limit,
+  }) => Future<RemoteDebugLogPage>.error(error);
+
+  @override
+  Future<Map<String, Object?>> status() =>
+      Future<Map<String, Object?>>.error(error);
 }
 
 final class _UnavailableHost implements RemoteDebugHostReader {

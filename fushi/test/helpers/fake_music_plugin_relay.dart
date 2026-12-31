@@ -19,6 +19,15 @@ class FakeMusicPluginRelay extends Fake implements MusicPluginRelay {
   @override
   Stream<void> get changes => controller.stream;
 
+  /// 借用的上锁插件 → 此刻还用不用得了。
+  final Map<String, bool> guests = <String, bool>{};
+
+  @override
+  bool isGuest(String id) => guests.containsKey(id);
+
+  @override
+  bool isGuestOpen(String id) => guests[id] ?? false;
+
   @override
   Future<List<MusicPluginRelayedPlugin>> list() async {
     listCalls++;

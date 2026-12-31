@@ -304,6 +304,11 @@ void _configureAttach(ArgParser parser) => parser
     abbr: 's',
     help: '对齐用字幕（srt/lrc/vtt/ass/ssa/smil/json）',
   )
+  ..addFlag(
+    'append',
+    negatable: false,
+    help: '只对字幕书：把音频接在现有音频后面，--subtitle 只含新增那段',
+  )
   ..addFlag('wait', negatable: false, help: '等任务结束再返回（缺省立即返回任务 id）');
 
 void _configureWait(ArgParser parser) =>
@@ -319,11 +324,16 @@ CtlRequestSpec _buildAttach(CtlCommandContext context) {
   if (audio.isEmpty && subtitle == null) {
     throw const CtlUsageError('至少给 --audio 或 --subtitle');
   }
+  final bool append = context.flag('append');
+  if (append && (audio.isEmpty || subtitle == null)) {
+    throw const CtlUsageError('--append 要同时给 --audio 与 --subtitle（只含新增那段）');
+  }
   return CtlRequestSpec.post(
     '${libraryItemPath(key)}/audiobook',
     body: <String, Object?>{
       if (audio.isNotEmpty) 'audio': audio,
       if (subtitle != null) 'subtitle': <String>[ctlAbsolutePath(subtitle)],
+      if (append) 'append': true,
       if (context.flag('wait')) 'wait': true,
     },
   );
@@ -334,6 +344,7 @@ const Map<String, String> _attachModes = <String, String>{
   'subtitle_replace': '已替换字幕并重新对齐',
   'audio_replace': '已替换音频',
   'srt_reimport': '字幕书已重新导入',
+  'srt_append': '已追加到字幕书后面',
 };
 
 String _renderAttachResult(Map<Object?, Object?> data) {

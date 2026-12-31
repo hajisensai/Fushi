@@ -43,7 +43,9 @@ final class _MusicPluginFeature implements MusicPluginFeature {
     required MusicPluginLogSink log,
     required bool Function() sessionUnlocked,
     required void Function() onLockChanged,
+    MusicPluginRelay? relay,
   }) => LocalMusicPluginManager(
+    relay: relay,
     rootDir: rootDir,
     log: log,
     sessionUnlocked: sessionUnlocked,

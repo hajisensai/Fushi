@@ -42,3 +42,12 @@ press it reported must get its release. Upstream broke this in four places:
   the reader thread.
 
 Drop with the rest of this overlay once upstream fixes the same points.
+
+## Absolute pointers are not gamepads (BUG-7019)
+
+`linux/gamepad_filter.h`, used by `open_gamepad`: the kernel gives a
+`/dev/input/jsN` to every device with absolute X / Y, so the USB tablet of a
+virtual machine (and some graphics tablets) was opened as a controller and its
+pointer position arrived as a stick held in a corner; with focus navigation on,
+the focus was pushed up / left every repeat interval. Nodes that have mouse or
+pen buttons and no joystick / gamepad button are now left alone.

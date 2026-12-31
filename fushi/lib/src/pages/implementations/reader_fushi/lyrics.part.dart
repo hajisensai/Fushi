@@ -828,7 +828,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         appModel,
         widget.bookKey,
       );
-      if (bundle.cast.lines.isNotEmpty) {
+      if (bundle.cast.lines.isNotEmpty || bundle.cast.cueLines.isNotEmpty) {
         speakers = AudiobookSpeakerIndex.of(bundle.cast);
       }
       final List<String> volumes = <String>[

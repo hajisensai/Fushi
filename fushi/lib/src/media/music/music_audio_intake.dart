@@ -9,7 +9,9 @@
 ///   不重复登记；与视频同目录的音频（外挂音轨）不收。登记的来源记下归属（v145
 ///   `auto_owner_source_id`）：视频来源扫描完整成功后按正面证据撤掉不再成立的自动来源
 ///   （[ownedMusicRootsToRetire]），删视频来源时连带移除（`removeSourceLibrary`），用户
-///   单独删掉的不再登记回来（`music_auto_source_dismissals`）。
+///   单独删掉的不再登记回来（`music_auto_source_dismissals`）。新发现的目录登记之前先按
+///   「视频来源里发现音乐时」的设置（[MusicAdoptMode]）：默认只记成待答的询问
+///   （[MusicAdoptOffers]），用户答「加入」才登记（[acceptOffers]）。
 /// - 指名的几个文件（[importAudioFiles] 只收纯音频，给视频侧入口；[importMusicFiles]
 ///   另收 MV 视频容器，给音乐页自己的拖放 / 选文件与视频库「加入收听」）：已被音乐来源覆盖的，重扫那个来源；
 ///   其余逐个「仅此一次」导入（Rust 扫描器接受单文件根，只收这一个文件），不登记常驻来源。
@@ -32,6 +34,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:drift/drift.dart' show Value;
 
+import 'package:fushi/src/media/music/music_adopt_offers.dart';
 import 'package:fushi/src/media/music/music_audio_intake_port.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
@@ -249,6 +252,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   ///   登记的）算覆盖；本视频来源自己登记过的不算（否则规划永远是空，也就没法对账）；
   ///   用户删掉过的（「不再登记」清单）按递归来源算覆盖。
   /// - 规划出、还没登记的根：登记并记下 owner；已登记但「含子文件夹」变了的：改了重扫。
+  /// - [consent]：新发现的根要不要先问（已登记的来源怎么对账与它无关）。
   /// - [reconcile]：调用方保证这次是**完整成功**的扫描（[audioPaths] / [videoMediaDirs]
   ///   是视频根下的全貌，哪怕一个纯音频都没有）时才撤掉不再成立的自动来源
   ///   （[ownedMusicRootsToRetire]，只凭正面证据）。存量迁移只交来几个文件，不对账。
@@ -256,6 +260,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   ///   「仅此一次」导入，不登记常驻来源（否则留下 owner 已不存在的孤儿来源）。
   @override
   Future<MusicAudioIntakeResult> adoptVideoSourceAudio({
+    required MusicAdoptConsent consent,
     required SourceLibraryRow owner,
     required List<String> audioPaths,
     required Iterable<String> videoMediaDirs,
@@ -264,6 +269,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     bool oneShot = false,
   }) => _serial(
     () => _adopt(
+      consent: consent,
       owner: owner,
       audioPaths: audioPaths,
       videoMediaDirs: videoMediaDirs.toList(),
@@ -274,6 +280,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   );
 
   Future<MusicAudioIntakeResult> _adopt({
+    required MusicAdoptConsent consent,
     required SourceLibraryRow owner,
     required List<String> audioPaths,
     required List<String> videoMediaDirs,
@@ -309,6 +316,9 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     final List<String> errors = <String>[];
     final List<PlannedMusicRoot> registered = <PlannedMusicRoot>[];
     final List<int> updated = <int>[];
+    final MusicAdoptMode mode = await _modeFor(consent);
+    final List<MusicAdoptOffer> offers = <MusicAdoptOffer>[];
+    final List<PlannedMusicRoot> offered = <PlannedMusicRoot>[];
     for (final PlannedMusicRoot root in plan.roots) {
       final SourceLibraryRow? mine =
           ownedByKey[musicTrackPathKey(root.rootPath)];
@@ -324,6 +334,23 @@ class MusicAudioIntake implements MusicAudioIntakePort {
         }
         continue;
       }
+      if (mode != MusicAdoptMode.always) {
+        if (mode == MusicAdoptMode.never) continue;
+        offered.add(root);
+        offers.add(
+          MusicAdoptOffer(
+            ownerSourceId: owner.id,
+            ownerLabel: owner.label,
+            rootPath: root.rootPath,
+            recursive: root.recursive,
+            trackCount: audio
+                .where((String a) => _rootHolds(root, a, p.context))
+                .length,
+            oneShot: oneShot,
+          ),
+        );
+        continue;
+      }
       final String? error = oneShot
           ? await _import(root.rootPath, recursive: root.recursive)
           : await _register(
@@ -334,6 +361,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
       registered.add(root);
       if (error != null) errors.add('${root.rootPath}: $error');
     }
+    MusicAdoptOffers.of(_db).report(owner.id, offers, complete: reconcile);
     Map<int, OwnedMusicRootRetireReason> retired =
         const <int, OwnedMusicRootRetireReason>{};
     if (reconcile) {
@@ -358,6 +386,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     }
     return MusicAudioIntakeResult(
       registeredRoots: registered,
+      offeredRoots: offered,
       retiredSourceIds: retired,
       updatedSourceIds: updated,
       skippedPaths: <String>[
@@ -382,6 +411,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   /// ——它只在文件已是在库曲目之后才删视频行，覆盖来源可能还没扫到这个文件。
   @override
   Future<MusicAudioIntakeResult> adoptRemoteVideoSourceAudio({
+    required MusicAdoptConsent consent,
     required SourceLibraryRow videoSource,
     required String scanRoot,
     required List<String> audioPaths,
@@ -390,6 +420,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     bool rescanCoveringSources = false,
   }) => _serial(
     () => _adoptRemote(
+      consent: consent,
       videoSource: videoSource,
       scanRoot: scanRoot,
       audioPaths: audioPaths,
@@ -400,6 +431,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   );
 
   Future<MusicAudioIntakeResult> _adoptRemote({
+    required MusicAdoptConsent consent,
     required SourceLibraryRow videoSource,
     required String scanRoot,
     required List<String> audioPaths,
@@ -446,7 +478,31 @@ class MusicAudioIntake implements MusicAudioIntakePort {
       context: p.url,
     );
     final List<String> errors = <String>[];
-    for (final PlannedMusicRoot root in plan.roots) {
+    final MusicAdoptMode mode = await _modeFor(consent);
+    if (mode == MusicAdoptMode.ask) {
+      MusicAdoptOffers.of(_db).report(
+        videoSource.id,
+        <MusicAdoptOffer>[
+          for (final PlannedMusicRoot root in plan.roots)
+            MusicAdoptOffer(
+              ownerSourceId: videoSource.id,
+              ownerLabel: videoSource.label,
+              rootPath: native(root.rootPath),
+              recursive: root.recursive,
+              trackCount: audio
+                  .where((String a) => _rootHolds(root, a, p.url))
+                  .length,
+              remote: true,
+            ),
+        ],
+        // 网络目录可能没列全，「这次没看到」不算证据。
+        complete: false,
+      );
+    }
+    final List<PlannedMusicRoot> toRegister = mode == MusicAdoptMode.always
+        ? plan.roots
+        : const <PlannedMusicRoot>[];
+    for (final PlannedMusicRoot root in toRegister) {
       final String? error = await _registerRemote(
         videoSource: videoSource,
         rootPath: native(root.rootPath),
@@ -473,7 +529,10 @@ class MusicAudioIntake implements MusicAudioIntakePort {
       if (error != null) errors.add('${s.rootPath}: $error');
     }
     return MusicAudioIntakeResult(
-      registeredRoots: plan.roots,
+      registeredRoots: toRegister,
+      offeredRoots: mode == MusicAdoptMode.ask
+          ? plan.roots
+          : const <PlannedMusicRoot>[],
       rescannedSourceIds: toRescan.keys.toList(),
       skippedPaths: <String>[
         ...plan.besideVideoAudioPaths,
@@ -482,6 +541,88 @@ class MusicAudioIntake implements MusicAudioIntakePort {
       errors: errors,
     );
   }
+
+  Future<MusicAdoptMode> _modeFor(MusicAdoptConsent consent) async =>
+      switch (consent) {
+        MusicAdoptConsent.given => MusicAdoptMode.always,
+        MusicAdoptConsent.byPreference => await MusicAdoptMode.read(_db),
+      };
+
+  static bool _rootHolds(PlannedMusicRoot root, String path, p.Context ctx) {
+    final String dir = ctx.dirname(path);
+    return ctx.equals(root.rootPath, dir) ||
+        (root.recursive && ctx.isWithin(root.rootPath, dir));
+  }
+
+  /// 用户答应把 [offers] 收进音乐库：登记常驻来源并扫描（一次性导入来的则一次性导入）。
+  /// 问和答之间视频来源可能已经删了、目录可能已经由别的路径登记了：前者不收，后者不重复
+  /// 登记。返回扫描错误摘要。
+  Future<List<String>> acceptOffers(List<MusicAdoptOffer> offers) =>
+      _serial(() async {
+        final List<String> errors = <String>[];
+        for (final MusicAdoptOffer o in offers) {
+          final String? error = await _accept(o);
+          if (error != null) errors.add('${o.rootPath}: $error');
+          MusicAdoptOffers.of(_db).settle(<MusicAdoptOffer>[o]);
+        }
+        return errors;
+      });
+
+  Future<String?> _accept(MusicAdoptOffer o) async {
+    if (o.oneShot) return _import(o.rootPath, recursive: o.recursive);
+    final SourceLibraryRow? owner = await _db.getMediaSourceById(
+      o.ownerSourceId,
+    );
+    if (owner == null) return null;
+    if (!o.remote) {
+      return _register(
+        rootPath: o.rootPath,
+        recursive: o.recursive,
+        ownerSourceId: owner.id,
+      );
+    }
+    final Map<String, Object?> cfg = decodeSourceConfig(owner.configJson);
+    final String root = normalizeSourceRootPath(
+      o.rootPath,
+      transport: owner.transport,
+    );
+    final bool registered =
+        (await _db.getMediaSourcesByKind(SourceLibraryKind.music.dbValue)).any(
+          (SourceLibraryRow s) =>
+              s.transport == owner.transport &&
+              s.rootPath == root &&
+              sameRemoteServer(decodeSourceConfig(s.configJson), cfg),
+        );
+    if (registered) return null;
+    return _registerRemote(
+      videoSource: owner,
+      rootPath: o.rootPath,
+      recursive: o.recursive,
+    );
+  }
+
+  /// 用户不要 [offers]。[remember] = 这是「以后都不加入」：选择记在偏好里，不逐个写
+  /// 「不再登记」——之后在设置里改回来，这些目录还能收。
+  Future<void> declineOffers(
+    List<MusicAdoptOffer> offers, {
+    required bool remember,
+  }) => _serial(() async {
+    if (!remember) {
+      for (final MusicAdoptOffer o in offers) {
+        // 一次性导入的临时来源行已经删掉，没有可挂的归属。
+        final SourceLibraryRow? owner = o.oneShot
+            ? null
+            : await _db.getMediaSourceById(o.ownerSourceId);
+        if (owner == null) continue;
+        // 与来源行同一种写法：手动添加同一目录时按它解除（claimLocalSourceRootAsManual）。
+        await _db.addMusicAutoSourceDismissal(
+          owner.id,
+          normalizeSourceRootPath(o.rootPath, transport: owner.transport),
+        );
+      }
+    }
+    MusicAdoptOffers.of(_db).settle(offers);
+  });
 
   /// 指名的几个纯音频文件（视频页拖入、旧版存量迁移）收进曲库。
   ///

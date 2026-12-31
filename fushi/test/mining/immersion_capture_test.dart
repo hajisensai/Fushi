@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, Expression, MethodInvocation;
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,8 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         SubtitleTrackTexts;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 ImmersionMinePayload _payload({Uint8List? shot}) => ImmersionMinePayload(
   fields: const {'expression': '走る'},
@@ -60,14 +64,19 @@ void main() {
         'lib/src/mining/immersion_payload_mining.dart',
         'lib/src/mining/immersion_capture.dart',
       ]) {
-        final String source = File(path).readAsStringSync();
-        for (final String request
-            in source.split(RegExp(r'\bImmersionMiningRequest\(')).skip(1)) {
-          requests++;
-          final RegExpMatch? title = RegExp(
-            r'documentTitle: (\S+)',
-          ).firstMatch(request);
-          expect(title?.group(1), contains('.cardTitle('), reason: path);
+        for (final CompilationUnit unit in DartSource.file(path).units) {
+          for (final Expression request in callsNamed(
+            unit,
+            'ImmersionMiningRequest',
+          )) {
+            requests++;
+            final Expression? title = namedArgumentOf(request, 'documentTitle');
+            expect(
+              title is MethodInvocation ? title.methodName.name : title,
+              'cardTitle',
+              reason: path,
+            );
+          }
         }
       }
       expect(requests, 3);

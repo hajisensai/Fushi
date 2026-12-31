@@ -272,6 +272,15 @@ const PrefKey<bool> kMusicPlayOpensPlayerPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 视频来源里发现音乐（BD 附带的 CD / OST）时先问、直接加入还是不加入：`ask` / `always` /
+/// `never`（`MusicAdoptMode`，拍板台 GOQq6K6NOE）。
+const PrefKey<String> kMusicAdoptDiscoveredPref = PrefKey<String>(
+  'music_adopt_discovered',
+  defaultValue: 'ask',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 不并进本机曲库的已配对设备（配对身份的 JSON 数组；默认空 = 全部并入）。配对本身就是设备
 /// 本地的，跟着设备本地。
 const PrefKey<String> kMusicDeviceLibraryHiddenPref = PrefKey<String>(
@@ -409,6 +418,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsSyllableHighlightPref,
   kMusicLyricsLineSweepPref,
   kMusicPlayOpensPlayerPref,
+  kMusicAdoptDiscoveredPref,
   kMusicDeviceLibraryHiddenPref,
   kMusicPlaylistSortPref,
   kMusicLyricsBackdropBlurPref,

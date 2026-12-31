@@ -253,6 +253,23 @@ SettingsDestination buildDownloadsDestination() => SettingsDestination(
                     _embedded(c) && _config(c).antiLeechEnabled,
               ),
               _entry(
+                'video_setting_torrent_ip_blocklist',
+                t.video_setting_torrent_ip_blocklist,
+                visible: (SettingsContext c) =>
+                    _embedded(c) &&
+                    _config(c).antiLeechEnabled &&
+                    _config(c).uploadEnabled,
+              ),
+              _entry(
+                'video_setting_torrent_ip_blocklist_url',
+                t.video_setting_torrent_ip_blocklist_url,
+                visible: (SettingsContext c) =>
+                    _embedded(c) &&
+                    _config(c).antiLeechEnabled &&
+                    _config(c).uploadEnabled &&
+                    _config(c).uploadBlocklistEnabled,
+              ),
+              _entry(
                 'encryption',
                 t.settings_downloads_encryption_title,
                 visible: _embedded,
