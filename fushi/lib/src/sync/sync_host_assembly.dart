@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/restricted/music_plugin_feature.dart';
 import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
+import 'package:fushi/src/anki/mined_note_overwrite_undo.dart';
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';

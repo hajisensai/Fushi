@@ -259,6 +259,36 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
   if (title) body.documentTitle = title;
   return { queue: queue, sentence: sentence, body: body, clip: clip };
 };
+// 发给 background；扩展已重载 / 消息通道断开 → null，不抛。
+async function fushiShimSend(message) {
+  try { return (await chrome.runtime.sendMessage(message)) || null; } catch (_) { return null; }
+}
+// 批量队列这条路：入队、把结果说给用户，回 popup.js 的制卡结果。overwriteNote 非空 = 生成时覆写
+// 那张已有的卡。
+async function fushiQueueMineRequest(fields, sentence, overwriteNote) {
+  var toast = function (text) {
+    if (typeof window.fushiToast === 'function') window.fushiToast(text);
+  };
+  // fushiEnqueue 只在队列真的落盘后才兑现 ok（反馈 heMh1hn8n4：此前同步报成功、写盘
+  // fire-and-forget，写不进去也弹「已加入 N」）。这里必须等它的结果再弹提示。
+  var res;
+  try {
+    res = (typeof window.fushiEnqueue === 'function')
+      ? await window.fushiEnqueue(fields, sentence, overwriteNote) : { ok: false, reason: 'no-queue' };
+  } catch (e) {
+    res = { ok: false, reason: 'persist-failed', error: String((e && e.message) || e) };
+  }
+  if (res && res.ok && res.duplicate) toast('✓ ' + fushiShimT('mine_already_queued_n', { n: res.count }));
+  else if (res && res.ok) toast('✓ ' + fushiShimT('mine_queued_n', { n: res.count }) + '\n' + fushiShimT('mine_queued_generate_later'));
+  else if (res && res.reason === 'no-cue') toast('✗ ' + fushiShimT('mine_no_cue'));
+  else if (res && res.reason === 'context-invalidated') toast('✗ ' + fushiShimT('mine_enqueue_context_invalidated'));
+  // 扩展上下文还活着却写不进 chrome.storage：浏览器的扩展存储坏了（盘满后 LevelDB 停在
+  // IO 错误态，腾出空间也要重启浏览器才恢复）。把底层错误原文带上，别只说「入队失败」。
+  else if (res && res.reason === 'persist-failed') toast('✗ ' + fushiShimT('mine_enqueue_storage_failed', { error: res.error || '?' }));
+  else toast('✗ ' + fushiShimT('mine_enqueue_failed'));
+  // Queue membership is not an Anki note: preserve that distinction for the button.
+  return { queued: !!(res && res.ok), ankiConnect: false };
+}
 window.flutter_inappwebview = {
   callHandler: function (name, ...args) {
     if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.content[name] !== true) return Promise.resolve(null);
@@ -303,65 +333,53 @@ window.flutter_inappwebview = {
               });
             return;
           }
-          // fushiEnqueue 只在队列真的落盘后才兑现 ok（反馈 heMh1hn8n4：此前同步报成功、写盘
-          // fire-and-forget，写不进去也弹「已加入 N」）。这里必须等它的结果再弹提示。
-          var pending = (typeof window.fushiEnqueue === 'function')
-            ? window.fushiEnqueue(args[0], sentence) : { ok: false, reason: 'no-queue' };
-          Promise.resolve(pending).catch(function (e) {
-            return { ok: false, reason: 'persist-failed', error: String((e && e.message) || e) };
-          }).then(function (res) {
-            if (res && res.ok && res.duplicate) toast('✓ ' + fushiShimT('mine_already_queued_n', { n: res.count }));
-            else if (res && res.ok) toast('✓ ' + fushiShimT('mine_queued_n', { n: res.count }) + '\n' + fushiShimT('mine_queued_generate_later'));
-            else if (res && res.reason === 'no-cue') toast('✗ ' + fushiShimT('mine_no_cue'));
-            else if (res && res.reason === 'context-invalidated') toast('✗ ' + fushiShimT('mine_enqueue_context_invalidated'));
-            // 扩展上下文还活着却写不进 chrome.storage：浏览器的扩展存储坏了（盘满后 LevelDB 停在
-            // IO 错误态，腾出空间也要重启浏览器才恢复）。把底层错误原文带上，别只说「入队失败」。
-            else if (res && res.reason === 'persist-failed') toast('✗ ' + fushiShimT('mine_enqueue_storage_failed', { error: res.error || '?' }));
-            else toast('✗ ' + fushiShimT('mine_enqueue_failed'));
-            // Queue membership is not an Anki note: preserve that distinction for the button.
-            resolve({ queued: !!(res && res.ok), ankiConnect: false });
-          });
+          resolve(fushiQueueMineRequest(args[0], sentence, null));
         });
-      case 'duplicateCheck':
+      case 'updateEntry':
+        // 覆写一张已有的卡（反馈 NRFGJuBBVY）。例句、画面、时间窗与新制一张同一份拼装，只是写进
+        // 点名的那张卡；要先回放才拿得到媒体的站点同样入队，生成时再覆写。
+        return (async function () {
+          var note = window.fushiMinedCards.noteOf(args[0]);
+          var fields = (args[0] && args[0].fields) || {};
+          if (!note) return { ankiConnect: false };
+          var req = window.fushiImmediateMineRequest(fields.popupSelectionText);
+          if (req.queue) return fushiQueueMineRequest(fields, req.sentence, note);
+          var resp = await fushiShimSend(Object.assign(
+            { type: 'mine', fields: fields, overwriteNote: note }, req.body));
+          var data = resp && resp.ok ? resp.data : null;
+          if (!data || data.result !== 'success') {
+            var why = typeof window.fushiMineOutcome === 'function'
+              ? window.fushiMineOutcome(resp, fushiShimT).reason : null;
+            return { ankiConnect: false, message: why || fushiShimT('mine_failed') };
+          }
+          if (typeof window.fushiToast === 'function') {
+            var warn = typeof data.message === 'string' ? data.message.trim() : '';
+            window.fushiToast('✓ ' + fushiShimT('mine_overwritten')
+              + (warn ? '\n⚠ ' + warn : '')
+              + (data.canUndo === true ? '\n' + fushiShimT('mine_overwritten_undo_hint') : ''));
+          }
+          if (typeof window.fushiClearSentenceDraft === 'function') window.fushiClearSentenceDraft();
+          return Object.assign({ ankiConnect: true }, note);
+        })();
+      case 'duplicateCheck': {
         // TODO-1176：真查重（+→✓，与 app 内一致）。经 background.js 转发到 server
         // /api/duplicate（Anki findNotes / findDuplicateNotes）。任何失败（扩展已重载、
         // server 未开、未配置 Anki）都 fail-soft 成 false → 弹窗显示「+」，绝不阻断查词。
-        return (async function () {
-          try {
-            var a = args[0] || {};
-            var resp = await chrome.runtime.sendMessage({
-              type: 'duplicate',
-              ...(a.overrides && a.overrides.miningButtonId ? { miningButtonId: a.overrides.miningButtonId } : {}),
-              expression: a.expression || '',
-              reading: a.reading || '',
-            });
-            return !!(resp && resp.ok && resp.data && resp.data.duplicate === true);
-          } catch (_) {
-            return false;
-          }
-        })();
+        var dup = args[0] || {};
+        return fushiShimSend({
+          type: 'duplicate',
+          ...(dup.overrides && dup.overrides.miningButtonId ? { miningButtonId: dup.overrides.miningButtonId } : {}),
+          expression: dup.expression || '',
+          reading: dup.reading || '',
+        }).then(window.fushiMinedCards.duplicateReply);
+      }
+      // 已有卡片的查看 / 撤销覆写：与侧边栏同一份实现（mined-cards.js）。
       case 'findMinedMatches':
-        // 扩展列不出命中卡（服务端没有反查笔记的端点）→ 回 null，popup.js 用 duplicateCheck
-        // 再核、照旧问「新增为重复卡 / 取消」（反馈 _3tWQR6J2G）。唯一例外（反馈 E0sdqm4h-F）：
-        // 单击 ✓（没带 openChooser）且 app 开着「允许重复」（/api/duplicate 的
-        // allowDuplicates 位）→ 回 {mineNew:true}，与 app 内同一判据：直接再制一张，不弹框。
-        // 右键 / 长按 ✓（openChooser:true）永远照旧问。任何失败都回 null（照旧问，不误制）。
-        return (async function () {
-          var q = args[0] || {};
-          if (q.openChooser === true) return null;
-          try {
-            var resp = await chrome.runtime.sendMessage({
-              type: 'duplicate',
-              ...(q.overrides && q.overrides.miningButtonId ? { miningButtonId: q.overrides.miningButtonId } : {}),
-              expression: q.expression || '',
-              reading: q.reading || '',
-            });
-            if (resp && resp.ok && resp.data && resp.data.allowDuplicates === true) {
-              return { mineNew: true };
-            }
-          } catch (_) { /* 照旧问 */ }
-          return null;
-        })();
+        return window.fushiMinedCards.find(fushiShimSend, args[0]);
+      case 'openMinedNote':
+        return window.fushiMinedCards.open(fushiShimSend, args[0]);
+      case 'undoUpdateEntry':
+        return window.fushiMinedCards.undo(fushiShimSend, args[0]);
       case 'srsTermStatus':
         return fushiSrsTermStatus(args[0]);
       case 'srsTermStatusBatch':

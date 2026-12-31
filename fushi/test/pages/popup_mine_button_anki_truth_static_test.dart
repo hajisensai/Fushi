@@ -100,7 +100,9 @@ void main() {
       final String initBody = mineButtonBlock.substring(initIdx);
       expect(
         // dupArgs = { expression, reading }（方案按钮再带 overrides，拍板台 b1JDe8McbS）。
-        initBody.contains("'duplicateCheck', dupArgs") &&
+        initBody.contains('checkMinedCard(dupArgs)') &&
+            // checkMinedCard 是 duplicateCheck 的唯一出口。
+            source.contains("callHandler('duplicateCheck', args)") &&
             source.contains(': { expression, reading };'),
         isTrue,
         reason: 'the scheduled state probe must still query real Anki state',
@@ -149,7 +151,7 @@ void main() {
       final int minedBranchIdx = onclickBody.indexOf("dataset.mined === '1'");
       expect(minedBranchIdx, greaterThanOrEqualTo(0));
       final int dupCheckIdx = onclickBody.indexOf(
-        "callHandler('duplicateCheck'",
+        'checkMinedCard(',
         minedBranchIdx,
       );
       final int mineIdx = onclickBody.indexOf('mineEntry(', minedBranchIdx);

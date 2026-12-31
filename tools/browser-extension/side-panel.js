@@ -862,10 +862,12 @@
         return sendRuntime({
           ...(duplicate.overrides && duplicate.overrides.miningButtonId ? { miningButtonId: duplicate.overrides.miningButtonId } : {}),
           type: 'duplicate', expression: duplicate.expression || '', reading: duplicate.reading || '',
-        }).then(function (response) {
-          return !!(response && response.ok && response.data && response.data.duplicate === true);
-        });
+        }).then(window.fushiMinedCards.duplicateReply);
       }
+      // 已有卡片的查看 / 撤销覆写：与网页弹窗同一份实现（mined-cards.js）。
+      if (name === 'findMinedMatches') return window.fushiMinedCards.find(sendRuntime, args[0]);
+      if (name === 'openMinedNote') return window.fushiMinedCards.open(sendRuntime, args[0]);
+      if (name === 'undoUpdateEntry') return window.fushiMinedCards.undo(sendRuntime, args[0]);
       if (name === 'srsTermStatus') {
         // Fushi 复习词状态（与 bridge-shim 同契约）：回 null 或状态对象；app 的复习模块关着
         // 时服务端 404 → 记住一段时间不再问。
@@ -967,25 +969,39 @@
         });
       }
       if (name === 'mineEntry') {
-        return sendToTab({
-          type: 'fushiSubtitleSidePanelMine', fields: args[0] || {}, cue: currentLookupCue,
-        }).then(function (response) {
-          if (response && response.ok) {
-            toast('✓ ' + tr(response.duplicate ? 'mine_already_queued' : 'mine_queued'));
-            return true;
-          }
-          // 页面收到了但写盘失败：如实说「入队失败」，别冒充页面不可用。
-          if (response && response.reason === 'persist-failed') {
-            toast('✗ ' + tr('mine_enqueue_storage_failed', { error: response.error || '?' }));
-            return false;
-          }
-          toast('✗ ' + tr('mine_failed_page_unavailable'));
-          return false;
+        return mineInTab(args[0] || {}, null);
+      }
+      if (name === 'updateEntry') {
+        // 覆写已有的卡：与制卡同一条路，由视频页入队，生成时写进那张卡。
+        var target = window.fushiMinedCards.noteOf(args[0]);
+        if (!target) return Promise.resolve({ ankiConnect: false });
+        return mineInTab(args[0].fields || {}, target).then(function (ok) {
+          return { ankiConnect: false, queued: ok };
         });
       }
       return Promise.resolve(null);
     },
   };
+
+  // 把字段交给视频页入队（overwriteNote 非空 = 生成时覆写那张已有的卡），并把结果说给用户。
+  function mineInTab(fields, overwriteNote) {
+    return sendToTab({
+      type: 'fushiSubtitleSidePanelMine', fields: fields, cue: currentLookupCue,
+      ...(overwriteNote ? { overwriteNote: overwriteNote } : {}),
+    }).then(function (response) {
+      if (response && response.ok) {
+        toast('✓ ' + tr(response.duplicate ? 'mine_already_queued' : 'mine_queued'));
+        return true;
+      }
+      // 页面收到了但写盘失败：如实说「入队失败」，别冒充页面不可用。
+      if (response && response.reason === 'persist-failed') {
+        toast('✗ ' + tr('mine_enqueue_storage_failed', { error: response.error || '?' }));
+        return false;
+      }
+      toast('✗ ' + tr('mine_failed_page_unavailable'));
+      return false;
+    });
+  }
 
   // 词典图片仍走 Fushi 本地媒体端点，不依赖宿主页面。
   sendRuntime({ type: 'dictMediaConfig' }).then(function (response) {

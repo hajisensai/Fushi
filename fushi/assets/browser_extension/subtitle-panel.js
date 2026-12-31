@@ -2125,7 +2125,7 @@
       if (msg.type === 'fushiSubtitleSidePanelMine') {
         var mineCue = msg.cue && typeof msg.cue === 'object' ? msg.cue : null;
         var result = typeof window.fushiMineFromSidePanel === 'function'
-          ? window.fushiMineFromSidePanel(msg.fields || {}, mineCue)
+          ? window.fushiMineFromSidePanel(msg.fields || {}, mineCue, msg.overwriteNote || null)
           : { ok: false, reason: 'no-queue' };
         // 入队是异步落盘（只在真写进 storage 后才 ok）：等结果再回，异步 sendResponse 要 return true。
         Promise.resolve(result).then(function (r) {
