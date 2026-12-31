@@ -72,15 +72,6 @@ import 'migrations/v191/runner.dart';
 import 'migrations/v192/runner.dart';
 import 'migrations/v193/runner.dart';
 import 'stat_calendar.dart';
-import 'media_source_util.dart'
-    show
-        decodeSourceConfig,
-        encodeSourceConfig,
-        kRemoteMangaIndexMetadata,
-        kSourceConfigMusicLockedKey,
-        musicAlbumNameKey,
-        musicTrackDirPrefix,
-        musicTrackPathKey;
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';

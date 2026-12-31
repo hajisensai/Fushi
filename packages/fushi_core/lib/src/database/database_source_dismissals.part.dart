@@ -430,7 +430,7 @@ extension SourceDismissalsDao on _$FushiDatabase {
   Future<bool> _bookUidExists(String uid) async =>
       await (selectOnly(epubBooks)
             ..addColumns(<Expression<Object>>[epubBooks.uid])
-            ..where(epubBooks.uid.equals(uid))
+            ..where(epubBooks.uid.equalsIndexedKey(uid))
             ..limit(1))
           .getSingleOrNull() !=
       null;
