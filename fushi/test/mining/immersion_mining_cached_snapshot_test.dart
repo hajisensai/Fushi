@@ -10,6 +10,12 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 /// 在线视频制卡的播放器缓冲副本（`CachedMediaSnapshot`）与「看完再制卡」暂存
 /// （`stageNote`）在引擎里的契约。
 class _FakeRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   AnkiMiningContext? minedContext;
   int mineCalls = 0;
 

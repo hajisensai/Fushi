@@ -9,6 +9,12 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 class _RecordingRepo implements BaseAnkiRepository {
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   final List<Map<String, dynamic>> payloads = <Map<String, dynamic>>[];
   final List<String?> coverPaths = <String?>[];
 

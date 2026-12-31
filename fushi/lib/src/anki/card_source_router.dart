@@ -17,7 +17,8 @@ import 'package:fushi/src/anki/source_review_draft_store.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/mining/mined_origin_navigation.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
+import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
+    show libraryVideoFullHash;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -248,12 +249,12 @@ enum CardSourceLocalVideoCheck {
 Future<CardSourceLocalVideoCheck> checkLocalCardSourceVideo({
   required String? videoPath,
   required String? linkFingerprint,
-  required VideoSourceFingerprint fingerprints,
+  required Future<String> Function(String path) fingerprintOf,
 }) async {
   if (videoPath == null) return CardSourceLocalVideoCheck.absent;
   if (linkFingerprint == null) return CardSourceLocalVideoCheck.verified;
   try {
-    return await fingerprints.matches(videoPath, linkFingerprint)
+    return await fingerprintOf(videoPath) == linkFingerprint
         ? CardSourceLocalVideoCheck.verified
         : CardSourceLocalVideoCheck.mismatch;
   } on Object catch (error, stack) {
@@ -371,7 +372,8 @@ Future<void> _openCardSource({
     final CardSourceLocalVideoCheck local = await checkLocalCardSourceVideo(
       videoPath: rootRegistry.tryResolveNullable(localRow?.videoPath),
       linkFingerprint: link.fingerprint,
-      fingerprints: VideoSourceFingerprint.instance,
+      fingerprintOf: (String path) =>
+          libraryVideoFullHash(app.database, bookUid: link.uid, path: path),
     );
     // 拍板台 IFCPPprIpT：本机没有（或字节对不上）就经互联在 host 上找同一份字节在线播
     // ——远程播放 host 视频制的卡、以及在别的设备本地制的卡都走这里。
