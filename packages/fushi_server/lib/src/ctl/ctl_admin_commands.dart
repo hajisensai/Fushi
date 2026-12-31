@@ -464,6 +464,29 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
     ],
   ),
   const CtlCommandGroup(
+    name: 'word-audio',
+    summary: '单词发音来源',
+    summaryEn: 'Word pronunciation sources',
+    defaultCommand: 'get',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'get',
+        summary: '查看发音来源（顺序即优先级）',
+        summaryEn: 'Show the sources, in priority order',
+        op: AdminEndpoints.wordAudio,
+        call: _noArgs,
+      ),
+      CtlCommandSpec(
+        name: 'set',
+        summary: '整表替换发音来源',
+        summaryEn: 'Replace the sources',
+        usage: "'<json>'",
+        op: AdminEndpoints.wordAudioPut,
+        call: _wordAudioSet,
+      ),
+    ],
+  ),
+  const CtlCommandGroup(
     name: 'resource-indexers',
     summary: '资源索引器',
     summaryEn: 'Resource indexers',
@@ -1010,6 +1033,8 @@ CtlOpCall _modelPull(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'model': ctx.positional(0, 'model')});
 CtlOpCall _settingsSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 CtlOpCall _indexersSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
+
+CtlOpCall _wordAudioSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 
 String _subtitleProvider(CtlCommandContext ctx) {
   final String provider = ctx.positional(0, 'provider');
