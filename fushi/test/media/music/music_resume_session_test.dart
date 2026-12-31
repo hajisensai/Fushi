@@ -234,6 +234,63 @@ void main() {
     expect(session.engine.current?.trackUid, 'b');
   });
 
+  /// 每首的收听结算（时长、次数、听完次数）；先等在途的播放事件落库。
+  Future<({int listenedMs, int plays, int completed, int? lastStartedAt})>
+  totals(String uid) async {
+    await session.playEventWorkIdle;
+    return db.musicListeningTotals(<String>[uid]);
+  }
+
+  test('BUG-7028 交叉淡入推进换下的一首记「听完」，时长按整首；手动切走的不算', () async {
+    await session.engine.playQueue(<MusicPlayItem>[
+      _item('a', minutes: 4),
+      _item('b', minutes: 4),
+      _item('c', minutes: 4),
+    ]);
+    // 12 s 交叉淡入：淡出起点（228 s / 240 s）就报推进。
+    backend.position(228);
+    backend.controller.add(const MusicBackendAdvanced('b'));
+    final ({int listenedMs, int plays, int completed, int? lastStartedAt}) a =
+        await totals('a');
+    expect(a.plays, 1);
+    expect(a.completed, 1);
+    expect(a.listenedMs, 240000);
+
+    // 同样停在 228 s，但是用户按的下一首：不算听完，时长是真放到的位置。
+    backend.position(228);
+    await session.engine.skipNext();
+    final ({int listenedMs, int plays, int completed, int? lastStartedAt}) b =
+        await totals('b');
+    expect(b.completed, 0);
+    expect(b.listenedMs, 228000);
+  });
+
+  test('BUG-7028 试听片段放完推进：没听完整首，不记「听完」', () async {
+    await session.engine.playQueue(<MusicPlayItem>[
+      const MusicPlayItem(
+        trackUid: 'p',
+        path: '/m/p.flac',
+        title: 'p',
+        durationMs: 240000,
+        isPreview: true,
+      ),
+      _item('b', minutes: 4),
+    ]);
+    backend.controller.add(
+      const MusicBackendPosition(Duration(seconds: 29), Duration(seconds: 30)),
+    );
+    backend.controller.add(const MusicBackendAdvanced('b'));
+    expect((await totals('p')).completed, 0);
+    expect((await totals('p')).listenedMs, 30000);
+  });
+
+  test('BUG-7028 停止时就结算：之后没再放别的，这一次也不会记成没听', () async {
+    await session.engine.playQueue(<MusicPlayItem>[_item('a', minutes: 4)]);
+    backend.position(100);
+    await session.engine.stop();
+    expect((await totals('a')).listenedMs, 100000);
+  });
+
   test('「从头播放」打开、还没放：不删旧断点；放起来后才被新位置覆盖', () async {
     await session.engine.playQueue(<MusicPlayItem>[_item('a')]);
     backend.position(20 * 60);

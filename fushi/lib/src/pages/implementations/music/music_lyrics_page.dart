@@ -1008,20 +1008,22 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _analysisTarget = target;
     if (target == null) {
       _analysis = null;
-      service.cancelExcept(const <MusicAudioAnalysisTarget>{});
+      service.retainOnly(this, const <MusicAudioAnalysisTarget>{});
       return null;
     }
-    _analysis = service.analyze(target);
+    _analysis = service.analyze(target, owner: this);
     final List<MusicPlayItem> queue = _engine.queue;
     final int next = _engine.index + 1;
     final MusicAudioAnalysisTarget? ahead = next >= 0 && next < queue.length
         ? musicAudioAnalysisTargetOf(queue[next])
         : null;
-    service.cancelExcept(<MusicAudioAnalysisTarget>{
+    service.retainOnly(this, <MusicAudioAnalysisTarget>{
       target,
       if (ahead != null) ahead,
     });
-    if (ahead != null) service.prefetch(<MusicAudioAnalysisTarget>[ahead]);
+    if (ahead != null) {
+      service.prefetch(<MusicAudioAnalysisTarget>[ahead], owner: this);
+    }
     return _analysis;
   }
 
@@ -1030,7 +1032,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     if (_analysisTarget == null) return;
     _analysisTarget = null;
     _analysis = null;
-    MusicAudioAnalysisService.instance.cancelExcept(
+    MusicAudioAnalysisService.instance.retainOnly(
+      this,
       const <MusicAudioAnalysisTarget>{},
     );
   }

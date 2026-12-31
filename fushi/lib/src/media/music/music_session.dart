@@ -436,41 +436,38 @@ class MusicSession extends ChangeNotifier {
   void _onTrackStarted(MusicPlayItem item) {
     _startedProgressed = false;
     serverReporting?.trackStarted(item);
-    // 引擎此时已把位置清零给新曲：上一首播到哪要读它清零前存下的值（同步读，免得被后续
-    // 位置推送覆盖）。
-    final Duration? listened = engine.listenedBeforeStart;
+    _queuePlayEventWork(() => _startPlayEvent(item));
     // 刮削封面排在播放事件落库之后查：只是给动态补图，不挡最近播放的那笔写。
+    _playEventWork = _playEventWork.then(
+      (_) => _resolvePresenceCover(item.trackUid),
+    );
+  }
+
+  void _queuePlayEventWork(Future<void> Function() work) {
     _playEventWork = _playEventWork.then((_) async {
       try {
-        await _rotatePlayEvent(item, listened: listened);
+        await work();
       } on DatabaseWorkCancelledException {
         // 库正在关（退出 / 换库）：这笔播放事件不落库。
       } on Object catch (e, st) {
-        // 一笔失败不能断掉后面的轮换：记日志，队列继续。
+        // 一笔失败不能断掉后面的：记日志，队列继续。
         ErrorLogService.instance.log('MusicSession.playEvent', e, st);
       }
-      await _resolvePresenceCover(item.trackUid);
     });
   }
 
-  /// 换曲时的落库副作用（上一首结算 + 这一首开始 + 动态封面）按开播顺序串行：连切时两笔
-  /// 轮换不交错（并发时后一笔的结算读不到前一笔还没回来的事件 id，前一首永不结算）。
+  /// 播放事件的落库副作用（换下的一首结算、开播的一首记开始、动态封面）按发生顺序串行：
+  /// 连切时不交错（并发时后一笔的结算读不到前一笔还没回来的事件 id，前一首永不结算）。
   Future<void> _playEventWork = Future<void>.value();
 
   /// 测试用：等已开播曲目的播放事件与动态封面都落定。
   @visibleForTesting
   Future<void> get playEventWorkIdle => _playEventWork;
 
-  Future<void> _rotatePlayEvent(
-    MusicPlayItem? next, {
-    Duration? listened,
-  }) async {
+  Future<void> _startPlayEvent(MusicPlayItem next) async {
     final FushiDatabase? db = _database();
     if (db == null) return;
-    await _finishPlayEvent(db, listened: listened);
-    if (next == null || !MusicTrackPrivacy.pathMayLeaveTrace(next.path)) {
-      return;
-    }
+    if (!MusicTrackPrivacy.pathMayLeaveTrace(next.path)) return;
     _playEventItem = next;
     _playEventId = await db.startMusicPlayEvent(
       trackUid: next.trackUid,
@@ -496,21 +493,26 @@ class MusicSession extends ChangeNotifier {
     return loadRecentMusicSources(db, limit: limit, kinds: kinds);
   }
 
-  /// 结算当前播放事件。[listened] 缺省取引擎当前位置（停止 / 释放时还没清零）。
-  Future<void> _finishPlayEvent(FushiDatabase db, {Duration? listened}) async {
+  /// 结算当前播放事件。听没听完以 [leave] 为准：后端自然推进换下的就是听完，位置只用来判
+  /// 停在曲尾的那几种（交叉淡入在淡出**起点**就推进，按位置判会把淡入长过
+  /// [kMusicCompletionSlack] 的每一首都记成没听完，BUG-7028）。试听片段放完不算听完整首。
+  Future<void> _finishPlayEvent(MusicTrackLeave leave) async {
     final int? id = _playEventId;
     final MusicPlayItem? item = _playEventItem;
     _playEventId = null;
     _playEventItem = null;
-    if (id == null || item == null) return;
-    final Duration played = listened ?? engine.position;
+    final FushiDatabase? db = _database();
+    if (id == null || item == null || db == null) return;
+    final Duration heard = leave.heard;
     final int? durationMs = item.durationMs;
     await db.finishMusicPlayEvent(
       id,
-      listenedMs: played.inMilliseconds,
+      listenedMs: heard.inMilliseconds,
       completed:
-          durationMs != null &&
-          played + kMusicCompletionSlack >= Duration(milliseconds: durationMs),
+          (leave.completed && !item.isPreview) ||
+          (durationMs != null &&
+              heard + kMusicCompletionSlack >=
+                  Duration(milliseconds: durationMs)),
     );
   }
 
@@ -667,6 +669,7 @@ class MusicSession extends ChangeNotifier {
   /// 这次打开还没放过（位置 0）不写（见 [_startedProgressed]）；后端自然推进换下的按
   /// 听完删行（交叉淡入推进时的位置停在淡入起点，见 [MusicTrackLeave.completed]）。
   void _onTrackLeft(MusicTrackLeave leave) {
+    _queuePlayEventWork(() => _finishPlayEvent(leave));
     serverReporting?.trackLeft(leave);
     serverLoudnessMeasurer?.trackLeft(leave);
     final bool progressed = _startedProgressed;
@@ -1025,14 +1028,11 @@ class MusicSession extends ChangeNotifier {
     );
   }
 
-  /// 停止音乐并释放媒体会话。停止时的位置经 [MusicPlayerEngine.onTrackLeft] 结算断点，
+  /// 停止音乐并释放媒体会话。停止时的位置经 [MusicPlayerEngine.onTrackLeft] 结算播放事件与断点，
   /// 这里等它落库。
   Future<void> stop() async {
-    // 先等在途的换曲轮换：结算要拿到最后开播那一首的事件 id。
-    await _playEventWork;
-    final FushiDatabase? db = _database();
-    if (db != null) await _finishPlayEvent(db);
     await engine.stop();
+    await _playEventWork;
     await _resumeWrites;
     if (_audio.sessionOwner.value == MediaSessionOwner.music) {
       _audio.audioHandler?.clearNotification();

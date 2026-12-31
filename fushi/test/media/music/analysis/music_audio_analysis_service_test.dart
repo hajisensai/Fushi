@@ -136,6 +136,9 @@ Future<MusicAudioAnalysisSnapshot> _until(
   return l.value;
 }
 
+/// 用例里的那一个使用者（需要第二个时另起名字）。
+const Object _me = 'me';
+
 void main() {
   late Directory root;
   late _FakeEngine engine;
@@ -172,7 +175,10 @@ void main() {
 
   test('decodes, submits, and turns engine events into snapshots', () async {
     final MusicAudioAnalysisService s = service();
-    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(track('a'));
+    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+      track('a'),
+      owner: _me,
+    );
     await _until(l, (_) => engine.submits.isNotEmpty);
     final _Submit sub = engine.submits.single;
     expect(sub.flags & FfcManaSubmitFlags.deleteInput, isNonZero);
@@ -197,14 +203,20 @@ void main() {
   test('a complete cached result is ready without decoding', () async {
     final MusicAudioAnalysisService s = service();
     final MusicAudioAnalysisTarget t = track('b');
-    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(t);
+    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+      t,
+      owner: _me,
+    );
     await _until(l, (_) => engine.submits.isNotEmpty);
     await engine.finish(engine.submits.single, _withFlags(0));
     await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
 
     // 新服务实例（如重启后）：缓存命中，不再解码。
     final MusicAudioAnalysisService again = service();
-    final ValueListenable<MusicAudioAnalysisSnapshot> l2 = again.analyze(t);
+    final ValueListenable<MusicAudioAnalysisSnapshot> l2 = again.analyze(
+      t,
+      owner: _me,
+    );
     // 屏障：新实例的快照就绪之前，是否解码已经决定。
     await _until(l2, (v) => v.phase == MusicAudioAnalysisPhase.ready);
     expect(decoder.inputs, hasLength(1));
@@ -215,7 +227,10 @@ void main() {
   test('with models installed an old DSP-only result is upgraded', () async {
     final MusicAudioAnalysisTarget t = track('c');
     final MusicAudioAnalysisService first = service();
-    final ValueListenable<MusicAudioAnalysisSnapshot> l = first.analyze(t);
+    final ValueListenable<MusicAudioAnalysisSnapshot> l = first.analyze(
+      t,
+      owner: _me,
+    );
     await _until(l, (_) => engine.submits.isNotEmpty);
     await engine.finish(engine.submits.single, _withFlags(0));
     await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
@@ -237,7 +252,10 @@ void main() {
     }
     engine = _FakeEngine();
     final MusicAudioAnalysisService s = service();
-    final ValueListenable<MusicAudioAnalysisSnapshot> l2 = s.analyze(t);
+    final ValueListenable<MusicAudioAnalysisSnapshot> l2 = s.analyze(
+      t,
+      owner: _me,
+    );
     await _until(l2, (_) => engine.submits.isNotEmpty);
     // 旧结果先给出来，同时补模型那几步。
     expect(l2.value.audio, isNotNull);
@@ -272,7 +290,10 @@ void main() {
       ..closeSync();
     final MusicAudioAnalysisService s = service(desktop: false);
     expect(s.requiredModels, <MusicAnalysisModelFile>[kMusicBeatThisModel]);
-    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(track('m'));
+    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+      track('m'),
+      owner: _me,
+    );
     await _until(l, (_) => engine.submits.isNotEmpty);
     expect(engine.configs.single.$3, isNull);
     await engine.finish(
@@ -290,16 +311,20 @@ void main() {
       final MusicAudioAnalysisService s = service();
       final MusicAudioAnalysisTarget next = track('next');
       final MusicAudioAnalysisTarget now = track('now');
-      s.prefetch(<MusicAudioAnalysisTarget>[next]);
+      s.prefetch(<MusicAudioAnalysisTarget>[next], owner: _me);
       final ValueListenable<MusicAudioAnalysisSnapshot> nextL = s.analyze(
         next,
         urgent: false,
+        owner: _me,
       );
       await _until(nextL, (_) => engine.submits.isNotEmpty);
       final _Submit prefetch = engine.submits.single;
       expect(prefetch.flags & FfcManaSubmitFlags.urgent, 0);
 
-      final ValueListenable<MusicAudioAnalysisSnapshot> nowL = s.analyze(now);
+      final ValueListenable<MusicAudioAnalysisSnapshot> nowL = s.analyze(
+        now,
+        owner: _me,
+      );
       // 抢占前服务要先异步核对紧急那首（读文件等），等「发出了取消」这件事本身，
       // 不数事件循环轮次（负载高的 CI 机上固定轮数不够）。
       await _until(nowL, (_) => engine.cancels.isNotEmpty);
@@ -320,24 +345,108 @@ void main() {
     },
   );
 
-  test('cancelExcept drops queued work and cancels the running one', () async {
+  test('retainOnly drops queued work and cancels the running one', () async {
     final MusicAudioAnalysisService s = service();
     final MusicAudioAnalysisTarget a = track('x');
     final MusicAudioAnalysisTarget b = track('y');
-    final ValueListenable<MusicAudioAnalysisSnapshot> la = s.analyze(a);
+    final ValueListenable<MusicAudioAnalysisSnapshot> la = s.analyze(
+      a,
+      owner: _me,
+    );
     final ValueListenable<MusicAudioAnalysisSnapshot> lb = s.analyze(
       b,
       urgent: false,
+      owner: _me,
     );
     await _until(la, (_) => engine.submits.isNotEmpty);
     await _until(lb, (v) => v.phase == MusicAudioAnalysisPhase.queued);
-    s.cancelExcept(<MusicAudioAnalysisTarget>{});
+    s.retainOnly(_me, <MusicAudioAnalysisTarget>{});
     expect(lb.value.phase, MusicAudioAnalysisPhase.idle);
     expect(engine.cancels, <int>[engine.submits.single.token]);
     engine.emit(FfcManaEventKind.cancelled, engine.submits.single.token);
     await _until(la, (v) => v.phase == MusicAudioAnalysisPhase.idle);
     await _settle();
     expect(engine.submits, hasLength(1));
+    await s.dispose();
+  });
+
+  test('BUG-7030 一个使用者退出，不取消另一个还在等的（正在跑的与排队的都算）', () async {
+    final MusicAudioAnalysisService s = service();
+    const Object other = 'other';
+    final MusicAudioAnalysisTarget a = track('a');
+    final MusicAudioAnalysisTarget b = track('b');
+    final MusicAudioAnalysisTarget c = track('c');
+    final ValueListenable<MusicAudioAnalysisSnapshot> la = s.analyze(
+      a,
+      owner: _me,
+    );
+    await _until(la, (_) => engine.submits.isNotEmpty);
+    final ValueListenable<MusicAudioAnalysisSnapshot> lb = s.analyze(
+      b,
+      owner: _me,
+      urgent: false,
+    );
+    final ValueListenable<MusicAudioAnalysisSnapshot> lc = s.analyze(
+      c,
+      owner: other,
+      urgent: false,
+    );
+    s.analyze(a, owner: other);
+    await _until(lb, (v) => v.phase == MusicAudioAnalysisPhase.queued);
+    await _until(lc, (v) => v.phase == MusicAudioAnalysisPhase.queued);
+
+    s.retainOnly(other, <MusicAudioAnalysisTarget>{});
+    expect(engine.cancels, isEmpty, reason: 'a 还有人要');
+    expect(lb.value.phase, MusicAudioAnalysisPhase.queued);
+    expect(lc.value.phase, MusicAudioAnalysisPhase.idle, reason: '只有它要的拿掉');
+
+    s.retainOnly(_me, <MusicAudioAnalysisTarget>{b});
+    expect(engine.cancels, <int>[
+      engine.submits.single.token,
+    ], reason: '最后一个要 a 的也走了才取消');
+    engine.emit(FfcManaEventKind.cancelled, engine.submits.single.token);
+    await _until(lb, (_) => engine.submits.length == 2);
+    expect(la.value.phase, MusicAudioAnalysisPhase.idle);
+    await s.dispose();
+  });
+
+  test('BUG-7030 退出后马上再进：取消还没落地的那首排回去接着算', () async {
+    final MusicAudioAnalysisService s = service();
+    final MusicAudioAnalysisTarget a = track('a');
+    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+      a,
+      owner: _me,
+    );
+    await _until(l, (_) => engine.submits.isNotEmpty);
+    s.retainOnly(_me, <MusicAudioAnalysisTarget>{});
+    expect(engine.cancels, hasLength(1));
+    s.analyze(a, owner: _me);
+    engine.emit(FfcManaEventKind.cancelled, engine.submits.single.token);
+    await _until(l, (_) => engine.submits.length == 2);
+    await engine.finish(engine.submits[1], _withFlags(0));
+    await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+    await s.dispose();
+  });
+
+  test('BUG-7030 刚请求就退出（还没排上队）：不再解码', () async {
+    final MusicAudioAnalysisService s = service();
+    final MusicAudioAnalysisTarget a = track('a');
+    final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+      a,
+      owner: _me,
+    );
+    s.retainOnly(_me, <MusicAudioAnalysisTarget>{});
+    // 用另一首走完同一条异步路径当参照，不数事件循环轮次。
+    final ValueListenable<MusicAudioAnalysisSnapshot> lb = s.analyze(
+      track('b'),
+      owner: _me,
+    );
+    await _until(lb, (_) => engine.submits.isNotEmpty);
+    await engine.finish(engine.submits.single, _withFlags(0));
+    // 屏障：b 与先请求的 a 走同一条异步路径，b 都算完了，a 要排早已排上并解码。
+    await _until(lb, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+    expect(decoder.inputs, hasLength(1));
+    expect(l.value.phase, MusicAudioAnalysisPhase.idle);
     await s.dispose();
   });
 
@@ -350,12 +459,14 @@ void main() {
           trackUid: 'u',
           path: p.join(root.path, 'missing.flac'),
         ),
+        owner: _me,
       );
       await _until(gone, (v) => v.phase == MusicAudioAnalysisPhase.unsupported);
 
       decoder.fail = true;
       final ValueListenable<MusicAudioAnalysisSnapshot> bad = s.analyze(
         track('bad'),
+        owner: _me,
       );
       final MusicAudioAnalysisSnapshot f = await _until(
         bad,
@@ -366,6 +477,7 @@ void main() {
       decoder.fail = false;
       final ValueListenable<MusicAudioAnalysisSnapshot> eng = s.analyze(
         track('eng'),
+        owner: _me,
       );
       await _until(eng, (_) => engine.submits.isNotEmpty);
       engine.emit(FfcManaEventKind.failed, engine.submits.single.token);
@@ -446,7 +558,10 @@ void main() {
     () async {
       final MusicAudioAnalysisTarget t = track('old');
       final MusicAudioAnalysisService first = service();
-      final ValueListenable<MusicAudioAnalysisSnapshot> l = first.analyze(t);
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = first.analyze(
+        t,
+        owner: _me,
+      );
       await _until(l, (_) => engine.submits.isNotEmpty);
       // 引擎（升级前）写的是 v1 布局、管线 1。
       final Uint8List v1 = File(
@@ -459,7 +574,10 @@ void main() {
 
       engine = _FakeEngine();
       final MusicAudioAnalysisService s = service();
-      final ValueListenable<MusicAudioAnalysisSnapshot> l2 = s.analyze(t);
+      final ValueListenable<MusicAudioAnalysisSnapshot> l2 = s.analyze(
+        t,
+        owner: _me,
+      );
       await _until(l2, (_) => engine.submits.isNotEmpty);
       // 同一个缓存文件（名字不含管线版本）：旧结果先给出来，同时重算。
       expect(l2.value.audio?.formatVersion, 1);
@@ -480,6 +598,7 @@ void main() {
     final MusicAudioAnalysisService s = service();
     final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
       track('partial'),
+      owner: _me,
     );
     await _until(l, (_) => engine.submits.isNotEmpty);
     final _Submit sub = engine.submits.single;
@@ -572,6 +691,7 @@ void main() {
       );
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('d'),
+        owner: _me,
       );
       await _until(l, (_) => engine.submits.isNotEmpty);
       expect(s.models.value.installed, isFalse);
@@ -592,6 +712,7 @@ void main() {
       final MusicAudioAnalysisService s = service();
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('fallback'),
+        owner: _me,
       );
       await _until(l, (_) => engine.submits.isNotEmpty);
       final _Submit sub = engine.submits.single;
@@ -654,6 +775,7 @@ void main() {
       // 引擎已启动、但没模型：只跑 DSP，不占。
       final ValueListenable<MusicAudioAnalysisSnapshot> dsp = s.analyze(
         track('dsp'),
+        owner: _me,
       );
       await _until(dsp, (_) => engine.submits.length == 1);
       await engine.finish(engine.submits.last, _withFlags(0));
@@ -668,6 +790,7 @@ void main() {
         final int before = engine.submits.length;
         final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
           track(name),
+          owner: _me,
         );
         await _until(l, (_) => engine.submits.length == before + 1);
         expect(acquired, 1);
@@ -689,6 +812,7 @@ void main() {
       });
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('running'),
+        owner: _me,
       );
       await _until(l, (_) => engine.submits.isNotEmpty);
       expect(acquired, 0);
@@ -705,6 +829,7 @@ void main() {
       );
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('refused'),
+        owner: _me,
       );
       await _until(l, (_) => engine.submits.isNotEmpty);
       expect(engine.backends.last, FfcUpscaleBackend.cpu.code);
@@ -723,6 +848,7 @@ void main() {
       final MusicAudioAnalysisService s = cudaService(() => true);
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('fell'),
+        owner: _me,
       );
       await _until(l, (_) => engine.submits.isNotEmpty);
       engine.emit(

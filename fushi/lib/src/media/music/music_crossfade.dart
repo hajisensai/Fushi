@@ -297,6 +297,10 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   _subs = <MusicCrossfadeInstance, StreamSubscription<MusicBackendEvent>>{};
 
   _Plan? _plan;
+
+  /// 计划丢掉了、但淡出已锁定没撤的那一首的淡出起点。它没放完、又回到锁定线之前（A-B 循环
+  /// 绕回、往回拖）时要撤掉，否则每次经过都会再淡出一遍（BUG-7029）。
+  Duration? _leftoverFadeStart;
   Timer? _startTimer;
   double? _lastPts;
   bool _primaryPlaying = false;
@@ -452,6 +456,11 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   void _onPrimaryPts(double pts) {
     _lastPts = pts;
     if (_outgoing != null) _overlapIn.add((_clock(), pts));
+    final Duration? leftover = _leftoverFadeStart;
+    if (leftover != null && _beforeLock(pts, leftover)) {
+      _leftoverFadeStart = null;
+      unawaited(_primary?.disarmFadeOut());
+    }
     final _Plan? plan = _plan;
     if (plan == null) return;
     if (!plan.armed) {
@@ -496,9 +505,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
               crossfade: _settings.crossfade,
               speed: _speed,
             );
-      final double lockS = kLockLead.inMicroseconds / 1e6 * _speed;
-      if (timing == null ||
-          pts + lockS >= timing.fadeStart.inMicroseconds / 1e6) {
+      if (timing == null || !_beforeLock(pts, timing.fadeStart)) {
         // 退回：下一首照常排进主实例的 gapless 播放列表。
         if (identical(_plan, plan)) _plan = null;
         await primary.replaceNext(plan.next);
@@ -508,6 +515,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
         start: timing.fadeStart,
         length: timing.fadeLength,
       );
+      _leftoverFadeStart = null;
       plan.timing = timing;
       plan.armed = true;
     } finally {
@@ -515,14 +523,17 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     }
   }
 
+  /// 出声位置 [pts] 还在 [fadeStart] 的锁定线（[kLockLead]）之前。
+  bool _beforeLock(double pts, Duration fadeStart) =>
+      pts + kLockLead.inMicroseconds / 1e6 * _speed <
+      fadeStart.inMicroseconds / 1e6;
+
   /// 已排的淡出能否撤销（解码器还没走到淡出起点前的锁定线）。
   bool _canDisarm(_Plan plan) {
     final MusicCrossfadeTiming? timing = plan.timing;
     if (!plan.armed || timing == null) return true;
     final double? pts = _lastPts;
-    if (pts == null) return true;
-    final double lockS = kLockLead.inMicroseconds / 1e6 * _speed;
-    return pts + lockS < timing.fadeStart.inMicroseconds / 1e6;
+    return pts == null || _beforeLock(pts, timing.fadeStart);
   }
 
   Future<void> _preload(_Plan plan) async {
@@ -612,6 +623,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
   /// [openPair] 作废时什么都不报。
   Future<void> _openAfterEnd(MusicPlayItem item) async {
     final int gen = _openGen;
+    _leftoverFadeStart = null;
     final MusicCrossfadeInstance primary = _ensurePrimary();
     try {
       await primary.openPair(item, null, play: true);
@@ -690,7 +702,12 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     final MusicCrossfadeInstance? incoming = _incoming;
     _incoming = null;
     await _disposeInstance(incoming);
-    if (disarm && plan != null && plan.armed) await _primary?.disarmFadeOut();
+    if (plan == null || !plan.armed) return;
+    if (disarm) {
+      await _primary?.disarmFadeOut();
+    } else {
+      _leftoverFadeStart = plan.timing?.fadeStart;
+    }
   }
 
   // ── MusicOutputBackend ───────────────────────────────────────────────────
@@ -754,6 +771,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     await _collapse();
     await _dropPlan(disarm: false);
     if (gen != _openGen) return;
+    _leftoverFadeStart = null;
     _handoff = null;
     _lastPts = null;
     final MusicCrossfadeInstance primary = _ensurePrimary();
@@ -844,6 +862,7 @@ class MusicCrossfadeBackend implements MusicOutputBackend {
     _openGen++;
     await _collapse();
     await _dropPlan(disarm: false);
+    _leftoverFadeStart = null;
     _handoff = null;
     await _primary?.stop();
   }

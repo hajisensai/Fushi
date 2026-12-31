@@ -244,6 +244,10 @@ class MusicTrackLeave {
   /// 结算。交叉淡入在淡入**开始**时就推进，[position] 停在曲尾前一个淡入长度（最长
   /// 12 s），不能拿它判听没听完。
   final bool completed;
+
+  /// 这一首听到哪（播放记录 / 服务器上报的结算口径）：自然推进换下的 = 整首（交叉淡入的
+  /// 那一段还在淡出着放完），否则就是换下前的位置。
+  Duration get heard => completed ? duration ?? position : position;
 }
 
 /// 构造输出后端的工厂（真 app 给 libmpv，测试给替身）。
@@ -333,7 +337,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   Duration _position = Duration.zero;
 
   /// 已通知「开始播」（[onTrackStarted]）的那一首在位置清零前播到了哪；[_announced] 表示
-  /// 当前 [_position] 属于一首已通知开播的曲目。播放事件结算读 [listenedBeforeStart]。
+  /// 当前 [_position] 属于一首已通知开播的曲目。结算读 [MusicTrackLeave]。
   bool _announced = false;
   Duration? _listenedBeforeStart;
 
@@ -631,7 +635,13 @@ class MusicPlayerEngine extends ChangeNotifier {
     if (next == _abLoop) return;
     _abLoop = next;
     notifyListeners();
+    // 开：先撤掉预排的下一首再循环；关：先放开循环，再把下一首补回去。
+    if (next != null) {
+      await _syncNext();
+      if (_abLoop != next) return;
+    }
     await _backend?.setAbLoop(next?.a, next?.b);
+    if (next == null && _abLoop == null) await _syncNext();
   }
 
   /// 换曲目时关掉循环（后端的循环点跨文件保留，必须显式清）。
@@ -674,9 +684,10 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// [MusicBackendCompleted]，不会无缝 / 交叉淡入推进到队列下一首（反馈 l8XrV_IfXH）。
   bool _holdAtTrackEnd = false;
 
-  /// 交给后端预排的「下一首」：播完本曲停 / 区间试听按住时为 null。
+  /// 交给后端预排的「下一首」：播完本曲停 / 区间试听按住 / A-B 循环中为 null。循环中当前曲
+  /// 不会放完，预排了的话循环区间一跨过淡出起点，交叉淡入就会切走它（BUG-7029）。
   MusicPlayItem? get _upcomingForBackend =>
-      _stopAfterCurrent || _holdAtTrackEnd ? null : next;
+      _stopAfterCurrent || _holdAtTrackEnd || _abLoop != null ? null : next;
 
   /// 最近一次发给后端的「下一首」（[openPair] / [replaceNext]）；队列编辑后与 [next] 比对，
   /// 变了才重发（[_syncNext]）。
