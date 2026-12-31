@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart'
@@ -90,7 +90,8 @@ void main() {
     // 1. Fresh prefs: non-breaking 'ja' default for existing Japanese users.
     expect(preferences.explicitMangaOcrLensLanguage, isEmpty);
     expect(preferences.mangaOcrLensLanguage, 'ja');
-    expect(preferences.mangaOcrLanguageFor(), 'ja');
+    // No evidence: null, so nobody mistakes the recognizer fallback for the book's language.
+    expect(preferences.mangaOcrLanguageFor(), isNull);
     expect(
       MangaOcrEngineId.systemOcr.languageSignature(
         preferences.mangaOcrLensLanguage,
@@ -100,7 +101,7 @@ void main() {
 
     // 2. Per-book language is used when no explicit language is set.
     expect(preferences.mangaOcrLanguageFor(bookLanguage: 'hi'), 'hi');
-    expect(preferences.mangaOcrLanguageFor(bookLanguage: 'und'), 'ja');
+    expect(preferences.mangaOcrLanguageFor(bookLanguage: 'und'), isNull);
 
     // 3. defaultContentLanguage never decides manga OCR: a reader whose default is
     //    Chinese / English keeps Japanese OCR on books without a language tag, and
@@ -110,7 +111,7 @@ void main() {
       expect(preferences.mangaOcrLensLanguage, 'ja', reason: language);
       expect(
         preferences.mangaOcrLanguageFor(bookLanguage: ''),
-        'ja',
+        isNull,
         reason: language,
       );
       expect(

@@ -149,6 +149,8 @@ import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show mangaOcrRecognitionLanguage;
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
@@ -1907,8 +1909,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(
       showSystemOcrSetupDialog(
         context,
-        language: appModel.prefsRepo.mangaOcrLanguageFor(
-          bookLanguage: _bookRow?.language,
+        language: mangaOcrRecognitionLanguage(
+          appModel.prefsRepo.mangaOcrLanguageFor(
+            bookLanguage: _bookRow?.language,
+          ),
         ),
         setup: widget.systemOcrSetupOverride ?? const MethodChannelSystemOcr(),
       ),

@@ -126,15 +126,15 @@ class MangaOcrWizardEngines {
   /// 默认引擎偏好键；null 时向导按 `auto` 解析。
   final String? initialEnginePreference;
 
-  /// Google Lens 与系统 OCR 共用的已解析识别语言（显式覆盖 → 书语言 → `ja`）；
-  /// null 时向导与探测按 `ja` 处理。
+  /// Google Lens 与系统 OCR 共用的、有依据的识别语言（显式覆盖 → 书语言）；null = 没有依据，
+  /// 识别与探测按日语（`mangaOcrRecognitionLanguage`）。
   final String? initialLensLanguage;
 
-  /// 用户显式设置的全局 OCR 识别语言偏好（`''` = 自动跟随书籍 / 默认语言）；
+  /// 用户显式设置的全局 OCR 识别语言偏好（`''` = 自动：跟随书籍，未标明时按日语）；
   /// null（隔离测试未传入）时向导下拉回落显示 [initialLensLanguage]。
   final String? initialExplicitLensLanguage;
 
-  /// 下拉选「自动」时的解析语言（书籍语言 → `ja`，不看显式覆盖）。
+  /// 下拉选「自动」时有依据的语言：只看书籍语言，不看显式覆盖；书没标明时为 null。
   /// 用户在向导里从某个显式语言切回「自动」时，立即按它跑而不受旧快照或异步落盘竞态影响。
   final String? autoLensLanguage;
 

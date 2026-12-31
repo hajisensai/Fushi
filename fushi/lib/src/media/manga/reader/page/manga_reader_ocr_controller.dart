@@ -1155,8 +1155,8 @@ final class MangaReaderOcrController {
     );
   }
 
-  /// 当前卷 / 章的 OCR 语言：显式覆盖 → 书行语言 → `'ja'`。
-  String get _ocrLanguage =>
+  /// 当前卷 / 章有依据的 OCR 语言：显式覆盖 → 书行语言；都没有时为 null（识别按日语）。
+  String? get _ocrLanguage =>
       _prefs.mangaOcrLanguageFor(bookLanguage: _host.ocrHostBookRow?.language);
 
   /// 系统 OCR 因「没有可用模型 / Play 服务」失败（BUG-4705）：弹本地化的引导弹窗

@@ -61,9 +61,9 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
   required MangaOcrWizardEngines engines,
   required MangaOcrJobRegistry registry,
   required MangaOcrEnginePreference preference,
-  required String lensLanguage,
+  required String? lensLanguage,
   required String logTag,
-  String Function(String? bookLanguage)? resolveLanguage,
+  String? Function(String? bookLanguage)? resolveLanguage,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
 }) async {
   if (targets.isEmpty) return const <Future<MangaOcrRunningJob?>>[];
@@ -97,8 +97,10 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
               engine: engine,
               engines: engines,
               imageDirPath: target.directory,
-              lensLanguage:
-                  resolveLanguage?.call(target.language) ?? lensLanguage,
+              // resolveLanguage 回 null = 这本书没有依据，不是「没解析」。
+              lensLanguage: resolveLanguage == null
+                  ? lensLanguage
+                  : resolveLanguage(target.language),
               onlyMissing: target.onlyMissing,
               volumeTitle: target.title,
               remoteTarget: availability.remoteTarget,

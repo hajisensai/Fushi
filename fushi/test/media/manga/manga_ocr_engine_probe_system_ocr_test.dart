@@ -20,6 +20,7 @@ import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/media/manga/mokuro_geometry.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
@@ -395,6 +396,78 @@ void main() {
     expect(follower, isNotNull);
     expect(volumeRefiner.context.language, 'hi');
     expect(volumeRefiner.context.title, 'Hindi Vol 1');
+  });
+
+  test('没有依据的语言：识别按日语，但不当作 AI 重读的期望语言（没标语言的英文漫画不整卷外送）', () async {
+    MangaAiOcrRefiner newRefiner() => MangaAiOcrRefiner(
+      provider: AiProviderConfig(
+        id: 'p',
+        presetId: kAiCustomPresetId,
+        name: 'p',
+        baseUrl: Uri.parse('https://example.com/v1'),
+        apiKey: 'k',
+        model: 'vision',
+      ),
+      mode: MangaAiOcrMode.lowConfidence,
+    );
+    MokuroBlock english() => const MokuroBlock(
+      rectangle: MokuroRect.fromLTRB(0, 0, 10, 10),
+      isVertical: false,
+      fontSize: 12,
+      zIndex: 0,
+      lines: <String>['WHERE ARE YOU GOING?'],
+    );
+
+    for (final (String? evidence, String recognized, bool sent)
+        in <(String?, String, bool)>[
+          (null, 'ja', false),
+          ('en', 'en', false),
+          ('ja', 'ja', true),
+        ]) {
+      final _FakeSystemOcr systemOcr = _FakeSystemOcr();
+      final MangaAiOcrRefiner streamRefiner = newRefiner();
+      final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
+        imageDirPath: '.',
+        engines: MangaOcrWizardEngines(
+          service: _FakeOcrService(modelsReady: false),
+          systemOcrRunner: systemOcr,
+          aiRefinerFactory: () => streamRefiner,
+        ),
+        preference: MangaOcrEnginePreference.systemOcr,
+        lensLanguage: evidence,
+        confirmLensUpload: () async => false,
+      );
+      final MangaStreamOcrReady ready = setup as MangaStreamOcrReady;
+      addTearDown(ready.recognizer.close);
+      await ready.recognizer.recognizePixels(
+        OcrRgbaImage(width: 2, height: 2, rgba: Uint8List(16)),
+        url: 'page',
+      );
+      expect(systemOcr.recognizedLanguages, <String>[recognized]);
+
+      final MangaAiOcrRefiner volumeRefiner = newRefiner();
+      final MangaOcrJobSpec spec = MangaOcrJobSpec(
+        engine: MangaOcrEngineId.googleLens,
+        engines: MangaOcrWizardEngines(
+          service: _FakeOcrService(modelsReady: false),
+          aiRefinerFactory: () => volumeRefiner,
+        ),
+        imageDirPath: '.',
+        lensLanguage: evidence,
+        volumeTitle: 'Vol 1',
+      );
+      expect(mangaOcrJobFollower(spec), isNotNull);
+      expect(spec.recognitionLanguage, recognized);
+      expect(volumeRefiner.context.title, 'Vol 1');
+
+      for (final MangaAiOcrRefiner refiner in <MangaAiOcrRefiner>[
+        streamRefiner,
+        volumeRefiner,
+      ]) {
+        expect(refiner.context.language, evidence);
+        expect(refiner.wants(english()), sent, reason: '$evidence');
+      }
+    }
   });
 
   test('PDF 离线识别（prepareOfflinePageOcr）透传书语言给系统 OCR 与探测', () async {

@@ -46,7 +46,7 @@ void main() {
       expect(usableOcrLanguageTag('zho-Hant'), 'zh-Hant');
       expect(usableOcrLanguageTag('eng'), 'en');
       expect(usableOcrLanguageTag('hin'), 'hi');
-      expect(resolveMangaOcrLanguage(bookLanguage: 'jpn'), 'ja');
+      expect(evidencedMangaOcrLanguage(bookLanguage: 'jpn'), 'ja');
     });
 
     test('normalizes BCP-47 subtag casing and underscores canonically', () {
@@ -60,29 +60,46 @@ void main() {
     });
   });
 
-  group('resolveMangaOcrLanguage', () {
-    test('falls back to ja when nothing is configured', () {
-      expect(resolveMangaOcrLanguage(), 'ja');
-      expect(
-        resolveMangaOcrLanguage(explicitOcrLanguage: '', bookLanguage: 'und'),
-        'ja',
+  group('evidencedMangaOcrLanguage', () {
+    test('no evidence is null; only the recognizer falls back to ja', () {
+      expect(evidencedMangaOcrLanguage(), isNull);
+      final String? undetermined = evidencedMangaOcrLanguage(
+        explicitOcrLanguage: '',
+        bookLanguage: 'und',
       );
+      expect(undetermined, isNull);
+      expect(mangaOcrRecognitionLanguage(undetermined), 'ja');
+      expect(mangaOcrRecognitionLanguage('hi-IN'), 'hi-IN');
+    });
+
+    test('an explicit or book ja is evidence, unlike the fallback', () {
+      expect(evidencedMangaOcrLanguage(explicitOcrLanguage: 'ja'), 'ja');
+      expect(evidencedMangaOcrLanguage(bookLanguage: 'ja'), 'ja');
     });
 
     test('uses the book language when manga OCR language is unset', () {
       expect(
-        resolveMangaOcrLanguage(explicitOcrLanguage: '', bookLanguage: 'hi-IN'),
+        evidencedMangaOcrLanguage(
+          explicitOcrLanguage: '',
+          bookLanguage: 'hi-IN',
+        ),
         'hi-IN',
       );
     });
 
     test('respects explicit user override above book language', () {
       expect(
-        resolveMangaOcrLanguage(explicitOcrLanguage: 'en', bookLanguage: 'hi'),
+        evidencedMangaOcrLanguage(
+          explicitOcrLanguage: 'en',
+          bookLanguage: 'hi',
+        ),
         'en',
       );
       expect(
-        resolveMangaOcrLanguage(explicitOcrLanguage: 'ja', bookLanguage: 'hi'),
+        evidencedMangaOcrLanguage(
+          explicitOcrLanguage: 'ja',
+          bookLanguage: 'hi',
+        ),
         'ja',
       );
     });

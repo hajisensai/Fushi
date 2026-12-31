@@ -23,6 +23,8 @@ import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ai_ocr_stream.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show mangaOcrRecognitionLanguage;
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
     show normalizeMangaOcrCacheLanguage;
@@ -62,9 +64,13 @@ class MangaOcrJobSpec {
   /// 待识别的图片目录（已入库漫画就是它的 extractDir）。
   final String imageDirPath;
 
-  /// Google Lens 与系统 OCR 共用的识别语言（也作大模型重读的期望语言）；
-  /// 本地 ONNX / 外部 CLI / 配对主机忽略。
-  final String lensLanguage;
+  /// Google Lens 与系统 OCR 共用的、**有依据**的语言（显式设置或书籍语言，
+  /// `evidencedMangaOcrLanguage`）；null = 没有依据。大模型重读的期望语言只用它
+  /// （[mangaAiOcrContextFor]）。本地 ONNX / 外部 CLI / 配对主机忽略。
+  final String? lensLanguage;
+
+  /// 实际交给识别器、也进逐页缓存签名的语言：没有依据时回落日语。
+  String get recognitionLanguage => mangaOcrRecognitionLanguage(lensLanguage);
 
   /// 从哪一页开始跑。Lens 会绕回开头补齐前面的页，「当前页优先」正是靠它。
   final int startPage;
@@ -155,13 +161,11 @@ Stream<MangaOcrBackgroundEvent> mangaOcrBackgroundEvents(MangaOcrJobSpec spec) {
 MangaOcrJobFollower? mangaOcrJobFollower(MangaOcrJobSpec spec) {
   final MangaAiOcrRefiner? refiner = spec.engines.aiRefinerFactory?.call();
   if (refiner == null) return null;
-  if (spec.engine == MangaOcrEngineId.googleLens ||
-      spec.engine == MangaOcrEngineId.systemOcr) {
-    refiner.context = MangaAiOcrContext(
-      language: spec.lensLanguage,
-      title: spec.volumeTitle,
-    );
-  }
+  refiner.context = mangaAiOcrContextFor(
+    engine: spec.engine,
+    lensLanguage: spec.lensLanguage,
+    title: spec.volumeTitle,
+  );
   return MangaAiOcrJobFollower(
     imageDirPath: spec.imageDirPath,
     refiner: refiner,
@@ -259,7 +263,7 @@ Future<String> _engineSignature(MangaOcrJobSpec spec) async {
       return signature;
     case MangaOcrEngineId.systemOcr:
     case MangaOcrEngineId.googleLens:
-      return spec.engine.languageSignature(spec.lensLanguage);
+      return spec.engine.languageSignature(spec.recognitionLanguage);
     case MangaOcrEngineId.externalMokuro:
     case MangaOcrEngineId.pairedHost:
       throw StateError('${spec.engine.wireName} has no per-page cache');
@@ -291,7 +295,9 @@ Stream<MangaOcrVolumeEvent> _perPageExecutor(
             );
     case MangaOcrEngineId.googleLens:
       final GoogleLensMangaOcrRunner lens = spec.engines.lensRunner!;
-      final String lensLang = normalizeMangaOcrCacheLanguage(spec.lensLanguage);
+      final String lensLang = normalizeMangaOcrCacheLanguage(
+        spec.recognitionLanguage,
+      );
       return volume.imagePageEvents(
         startPage: spec.startPage,
         focus: spec.focus,
@@ -309,7 +315,7 @@ Stream<MangaOcrVolumeEvent> _perPageExecutor(
         recognize: (MangaOcrPageFile page) async => system.recognizePageBytes(
           await page.file.readAsBytes(),
           relativeUrl: page.relativeUrl,
-          language: spec.lensLanguage,
+          language: spec.recognitionLanguage,
         ),
       );
     case MangaOcrEngineId.externalMokuro:

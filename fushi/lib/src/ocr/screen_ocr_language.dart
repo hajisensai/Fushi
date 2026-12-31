@@ -66,17 +66,24 @@ String? usableOcrLanguageTag(String? raw) {
 String resolveScreenOcrLanguage(String defaultContentLanguage) =>
     usableOcrLanguageTag(defaultContentLanguage) ?? kScreenOcrFallbackLanguage;
 
-/// 漫画 OCR（系统 OCR / Google Lens）的语言优先级：
-/// 用户显式设置的 `manga_ocr_lens_language` → 书籍/来源语言 → [kScreenOcrFallbackLanguage]
-///（`'ja'`）。
+/// 漫画 OCR（系统 OCR / Google Lens）**有依据**的语言：用户显式设置的
+/// `manga_ocr_lens_language` → 书籍/来源语言；两样都没有（或都不是具体语言）时为 null。
+///
+/// null 与日语是两回事：识别器总得挑一种语言跑，没依据就按 [mangaOcrRecognitionLanguage]
+/// 回落日语；但大模型重读的期望语言（`MangaAiOcrContext.language`）只能是有依据的——拿回落的
+/// 日语去对一本没标语言的英文漫画，几乎每个框都会被判成认错、整卷送出去花钱。
 ///
 /// 刻意不看「默认内容语言」：它是界面 / 查词的默认值，设成中文或英文却在读没标语言的
 /// 日漫的人很常见，跟着它走会把识别悄悄换成另一种语言，还让已识别的页按新语言重跑
 /// （语言进逐页缓存签名）。截屏识字没有「这本书」可问，才用 [resolveScreenOcrLanguage]。
-String resolveMangaOcrLanguage({
+String? evidencedMangaOcrLanguage({
   String? explicitOcrLanguage,
   String? bookLanguage,
 }) =>
     usableOcrLanguageTag(explicitOcrLanguage) ??
-    usableOcrLanguageTag(bookLanguage) ??
-    kScreenOcrFallbackLanguage;
+    usableOcrLanguageTag(bookLanguage);
+
+/// 交给识别器（与逐页缓存签名）的语言：[evidenced]（[evidencedMangaOcrLanguage] 的结果）
+/// 没有依据时回落 [kScreenOcrFallbackLanguage]（`'ja'`）。
+String mangaOcrRecognitionLanguage(String? evidenced) =>
+    evidenced ?? kScreenOcrFallbackLanguage;

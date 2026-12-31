@@ -136,8 +136,8 @@ class MangaOcrSettingsSection extends ConsumerStatefulWidget {
   final String Function()? localModelGetter;
   final Future<void> Function(String value)? localModelSetter;
 
-  /// 漫画 OCR（Google Lens / 系统 OCR）显式识别语言偏好读写（`''` = 自动跟随书籍 / 默认语言；
-  /// 省略时选项不出现）。
+  /// 漫画 OCR（Google Lens / 系统 OCR）显式识别语言偏好读写（`''` = 自动：跟随书籍，
+  /// 未标明时按日语；省略时选项不出现）。
   final String Function()? lensLanguageGetter;
 
   /// 当 [lensLanguageGetter] 为空（自动）时用于本机模型探测 / 引导弹窗的实际解析语言。

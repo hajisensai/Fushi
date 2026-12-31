@@ -5819,7 +5819,7 @@ class AppModel
     );
     final MangaOcrEnginePreference preference =
         MangaOcrEnginePreferenceKey.fromKey(prefsRepo.mangaOcrEnginePreference);
-    final String lensLanguage = prefsRepo.mangaOcrLanguageFor(
+    final String? lensLanguage = prefsRepo.mangaOcrLanguageFor(
       bookLanguage: bookLanguage,
     );
     try {
@@ -7478,7 +7478,7 @@ class AppModel
       preference: MangaOcrEnginePreferenceKey.fromKey(
         prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: prefsRepo.mangaOcrLanguageFor(),
       confirmLensUpload: () =>
           hasGoogleLensDisclosure(scene: GoogleLensDisclosureScene.mangaPages),
     );

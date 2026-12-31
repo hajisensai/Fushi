@@ -34,7 +34,26 @@ import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+
+/// 漫画重读的上下文，整卷任务与边读边识别共用。
+///
+/// [lensLanguage] 是有依据的识别语言（`evidencedMangaOcrLanguage`），null = 不知道——
+/// 期望语言随之留空，不能拿识别器的日语回落来顶：那会把没标语言的非日文漫画整卷判成
+/// 「认错」送给大模型。只有 Google Lens 与系统 OCR 按这个语言识别；本地 ONNX / 外部 CLI /
+/// 配对主机不读该项，用默认上下文。
+MangaAiOcrContext mangaAiOcrContextFor({
+  required MangaOcrEngineId engine,
+  required String? lensLanguage,
+  String? title,
+}) => switch (engine) {
+  MangaOcrEngineId.googleLens || MangaOcrEngineId.systemOcr =>
+    MangaAiOcrContext(language: lensLanguage, title: title),
+  MangaOcrEngineId.localOnnx ||
+  MangaOcrEngineId.externalMokuro ||
+  MangaOcrEngineId.pairedHost => const MangaAiOcrContext(),
+};
 
 /// 一页的处理记录：[base] 是送去重读的那份本地页的签名，[result] 是重读后的
 /// 签名（没换成任何块时为 null）。签名就是那一页的文件文本，落盘直接用它。

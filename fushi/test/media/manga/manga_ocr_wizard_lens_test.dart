@@ -375,7 +375,7 @@ void main() {
 
       expect(poppedResult, 'book-auto');
       expect(system.requests, 1);
-      // Effective language follows book/default language (hi-IN) when Auto is selected.
+      // Effective language follows the book language (hi-IN) when Auto is selected.
       expect(system.lastLanguage, 'hi-IN');
     },
   );

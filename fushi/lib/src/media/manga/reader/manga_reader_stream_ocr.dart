@@ -24,10 +24,14 @@ import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart'
     show GoogleLensMangaOcrRunner;
+import 'package:fushi/src/media/manga/ocr/manga_ai_ocr_stream.dart'
+    show mangaAiOcrContextFor;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart'
     show SystemOcrMangaRunner;
 import 'package:fushi/src/media/manga/reader/manga_stream_ocr_types.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show mangaOcrRecognitionLanguage;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
@@ -39,13 +43,14 @@ export 'package:fushi/src/media/manga/reader/manga_stream_ocr_types.dart';
 /// 为一个直读会话解析引擎并建好单页识别器。
 ///
 /// 引擎解析与整卷路径（`startMangaReaderVolumeOcr`）同一口径：用户在场，Lens
-/// 可用但先过上传同意闸门。[imageDirPath] 是直读会话的页图目录，本地 ONNX 的
+/// 可用但先过上传同意闸门。[lensLanguage] 是有依据的识别语言，null = 没有依据
+/// （识别按日语，大模型重读不带期望语言）。[imageDirPath] 是直读会话的页图目录，本地 ONNX 的
 /// 页会话在它下面写逐页缓存（随会话目录一起删）。
 Future<MangaStreamOcrSetup> prepareMangaStreamOcr({
   required String imageDirPath,
   required MangaOcrWizardEngines engines,
   required MangaOcrEnginePreference preference,
-  required String lensLanguage,
+  required String? lensLanguage,
   required Future<bool> Function() confirmLensUpload,
   MangaAiOcrContext? aiContext,
 }) async {
@@ -66,7 +71,7 @@ Future<MangaStreamOcrSetup> prepareMangaStreamOcr({
     engine,
     imageDirPath: imageDirPath,
     engines: engines,
-    lensLanguage: lensLanguage,
+    recognitionLanguage: mangaOcrRecognitionLanguage(lensLanguage),
     confirmLensUpload: confirmLensUpload,
   );
   if (setup is! MangaStreamOcrReady) return setup;
@@ -75,18 +80,10 @@ Future<MangaStreamOcrSetup> prepareMangaStreamOcr({
   await engines.decideAiDefault?.call();
   final MangaAiOcrRefiner? refiner = engines.aiRefinerFactory?.call();
   if (refiner == null) return setup;
-  // 期望语言：字幕由调用方给（轨语言 + 视频标题）。漫画在引擎是 Google Lens 或
-  // 系统 OCR 时共用用户的识别语言设置（配对主机 / 本地 ONNX 模型不读该项，不传
-  // 错语言以免「低置信度」按书写系统不符把整章都送出去）。
+  // 期望语言：字幕由调用方给（轨语言 + 视频标题），漫画与整卷任务同一判据。
   refiner.context =
       aiContext ??
-      MangaAiOcrContext(
-        language:
-            setup.engine == MangaOcrEngineId.googleLens ||
-                setup.engine == MangaOcrEngineId.systemOcr
-            ? lensLanguage
-            : null,
-      );
+      mangaAiOcrContextFor(engine: setup.engine, lensLanguage: lensLanguage);
   return MangaStreamOcrReady(
     setup.engine,
     setup.recognizer,
@@ -117,7 +114,7 @@ Future<MangaStreamOcrSetup> prepareOfflinePageOcr({
       imageDirPath: imageDirPath,
       engines: offline,
       preference: candidate,
-      lensLanguage: offline.initialLensLanguage ?? 'ja',
+      lensLanguage: offline.initialLensLanguage,
       confirmLensUpload: () async => false,
     );
     if (setup is MangaStreamOcrReady) return setup;
@@ -129,7 +126,7 @@ Future<MangaStreamOcrSetup> _prepareEngine(
   MangaOcrEngineId engine, {
   required String imageDirPath,
   required MangaOcrWizardEngines engines,
-  required String lensLanguage,
+  required String recognitionLanguage,
   required Future<bool> Function() confirmLensUpload,
 }) async {
   switch (engine) {
@@ -155,13 +152,13 @@ Future<MangaStreamOcrSetup> _prepareEngine(
           (Uint8List bytes, String relativeUrl) => lens.recognizePageBytes(
             bytes,
             relativeUrl: relativeUrl,
-            language: lensLanguage,
+            language: recognitionLanguage,
           ),
           recognizePixels: (OcrRgbaImage image, String url) =>
               lens.recognizePagePixels(
                 image,
                 relativeUrl: url,
-                language: lensLanguage,
+                language: recognitionLanguage,
               ),
         ),
       );
@@ -174,13 +171,13 @@ Future<MangaStreamOcrSetup> _prepareEngine(
           (Uint8List bytes, String relativeUrl) => system.recognizePageBytes(
             bytes,
             relativeUrl: relativeUrl,
-            language: lensLanguage,
+            language: recognitionLanguage,
           ),
           recognizePixels: (OcrRgbaImage image, String url) =>
               system.recognizePagePixels(
                 image,
                 relativeUrl: url,
-                language: lensLanguage,
+                language: recognitionLanguage,
               ),
         ),
       );

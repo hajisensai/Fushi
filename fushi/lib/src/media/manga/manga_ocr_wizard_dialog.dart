@@ -35,6 +35,8 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart'
     show isSystemOcrModelUnavailableFailure;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ocr/screen_ocr_language.dart'
+    show mangaOcrRecognitionLanguage;
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
     show showSystemOcrSetupDialog;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
@@ -165,20 +167,15 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     return normalizeLensLanguage(initial);
   }
 
-  /// 识别语言下拉选中值（Google Lens 与系统 OCR 共用）：`''` = 自动（跟随书籍 / 默认语言），
+  /// 识别语言下拉选中值（Google Lens 与系统 OCR 共用）：`''` = 自动（跟随书籍，未标明时按日语），
   /// 否则为主子标签（`ja`/`en`/`hi`…）。
   late String _lensLanguage = _initialSelectedLensLanguage(_engines);
 
-  /// 本次任务实际使用的识别语言：下拉选了具体语言就用它；选「自动」时回落到
-  /// 书籍 / 默认语言解析值（[MangaOcrWizardEngines.autoLensLanguage]，退回
-  /// [MangaOcrWizardEngines.initialLensLanguage] → `ja`）。
-  String get _effectiveLensLanguage {
-    if (_lensLanguage.isNotEmpty) return _lensLanguage;
-    final String auto = _engines.autoLensLanguage?.trim() ?? '';
-    if (auto.isNotEmpty) return auto;
-    final String resolved = _engines.initialLensLanguage?.trim() ?? '';
-    return resolved.isNotEmpty ? resolved : normalizeLensLanguage(null);
-  }
+  /// 本次任务有依据的识别语言：下拉选了具体语言就用它；选「自动」时是书籍语言
+  /// （[MangaOcrWizardEngines.autoLensLanguage]），书没标明时为 null——识别按日语，但不当作
+  /// 期望语言。
+  String? get _evidencedLensLanguage =>
+      _lensLanguage.isNotEmpty ? _lensLanguage : _engines.autoLensLanguage;
 
   String? _imageDir;
   MangaOcrFolderStatus? _folderStatus;
@@ -370,7 +367,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
         engine: _engine,
         engines: _engines,
         imageDirPath: dir,
-        lensLanguage: _effectiveLensLanguage,
+        lensLanguage: _evidencedLensLanguage,
         startPage: widget.startPage,
         onlyMissing: widget.onlyMissing,
         volumeTitle: _title,
@@ -473,7 +470,10 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
         _onOcrError(_runErrorMessage(error));
         if (mounted && isSystemOcrModelUnavailableFailure(_engine, error)) {
           unawaited(
-            showSystemOcrSetupDialog(context, language: _effectiveLensLanguage),
+            showSystemOcrSetupDialog(
+              context,
+              language: mangaOcrRecognitionLanguage(_evidencedLensLanguage),
+            ),
           );
         }
       },
@@ -527,7 +527,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     if (error is MokuroRunnerException) {
       ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', error);
     }
-    return mangaOcrRunErrorMessage(error, language: _effectiveLensLanguage);
+    return mangaOcrRunErrorMessage(error, language: _evidencedLensLanguage);
   }
 
   Future<void> _onOcrFinished(MangaOcrBackgroundEvent event) async {
@@ -955,7 +955,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     ];
   }
 
-  /// 识别语言下拉（Google Lens 与系统 OCR 共用）。`''` = 自动（跟随书籍 / 默认语言）；
+  /// 识别语言下拉（Google Lens 与系统 OCR 共用）。`''` = 自动（跟随书籍，未标明时按日语）；
   /// 其余选项存主子标签，显示语言自称名（无需翻译）。
   Widget _ocrLanguageSelector(bool busy) {
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[

@@ -339,7 +339,7 @@ void main() {
       findsOneWidget,
     );
 
-    // 随时可以切回「自动（跟随书籍 / 默认语言）」，清空显式覆盖。
+    // 随时可以切回「自动（跟随书籍，未标明时按日语）」，清空显式覆盖。
     await tapVisible(tester, row);
     await tapVisible(tester, find.text(t.manga_ocr_lens_language_auto).last);
     expect(stored, '');

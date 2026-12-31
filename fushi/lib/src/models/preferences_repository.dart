@@ -7548,14 +7548,17 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 不针对具体一本书时的漫画 OCR 语言（系统 OCR / Google Lens）：显式设置的
   /// `manga_ocr_lens_language` → `'ja'`。
-  String get mangaOcrLensLanguage => mangaOcrLanguageFor();
+  String get mangaOcrLensLanguage =>
+      mangaOcrRecognitionLanguage(mangaOcrLanguageFor());
 
-  /// 针对具体一本书 / 源的漫画 OCR 语言，优先级见 [resolveMangaOcrLanguage]：
-  /// 显式设置的 `manga_ocr_lens_language` → [bookLanguage] → `'ja'`。
-  String mangaOcrLanguageFor({String? bookLanguage}) => resolveMangaOcrLanguage(
-    explicitOcrLanguage: explicitMangaOcrLensLanguage,
-    bookLanguage: bookLanguage,
-  );
+  /// 针对具体一本书 / 源的漫画 OCR 语言，只回有依据的（[evidencedMangaOcrLanguage]）：
+  /// 显式设置的 `manga_ocr_lens_language` → [bookLanguage] → null。识别器要的具体语言
+  /// 由使用处经 [mangaOcrRecognitionLanguage] 回落。
+  String? mangaOcrLanguageFor({String? bookLanguage}) =>
+      evidencedMangaOcrLanguage(
+        explicitOcrLanguage: explicitMangaOcrLensLanguage,
+        bookLanguage: bookLanguage,
+      );
 
   Future<void> setMangaOcrLensLanguage(String value) async {
     await setPref('manga_ocr_lens_language', value);

@@ -290,11 +290,11 @@ void main() {
       engines: MangaOcrWizardEngines(
         service: _FakeOcrService(),
         systemOcrRunner: _FakeSystemOcrRunner(),
-        initialLensLanguage: prefs.mangaOcrLensLanguage,
+        initialLensLanguage: prefs.mangaOcrLanguageFor(),
       ),
       registry: registry,
       preference: MangaOcrEnginePreference.systemOcr,
-      lensLanguage: prefs.mangaOcrLensLanguage,
+      lensLanguage: prefs.mangaOcrLanguageFor(),
       resolveLanguage: (String? lang) =>
           prefs.mangaOcrLanguageFor(bookLanguage: lang),
       buildEvents: (MangaOcrJobSpec spec) {
@@ -306,9 +306,11 @@ void main() {
 
     expect(queued, 1);
     expect(specs.single.engine, MangaOcrEngineId.systemOcr);
-    expect(specs.single.lensLanguage, 'ja');
+    // 没依据：识别按日语，但任务里不冒充「这本书是日语」。
+    expect(specs.single.lensLanguage, isNull);
+    expect(specs.single.recognitionLanguage, 'ja');
     expect(
-      specs.single.engine.languageSignature(specs.single.lensLanguage),
+      specs.single.engine.languageSignature(specs.single.recognitionLanguage),
       'system_ocr_v2_ja',
     );
     await registry.cancelAll();
@@ -332,7 +334,7 @@ void main() {
       ),
       registry: registry,
       preference: MangaOcrEnginePreference.systemOcr,
-      lensLanguage: prefs.mangaOcrLensLanguage,
+      lensLanguage: prefs.mangaOcrLanguageFor(),
       resolveLanguage: (String? lang) =>
           prefs.mangaOcrLanguageFor(bookLanguage: lang),
       buildEvents: (MangaOcrJobSpec spec) {
@@ -345,7 +347,7 @@ void main() {
     expect(queuedBookLang, 1);
     expect(specs.single.lensLanguage, 'hi');
     expect(
-      specs.single.engine.languageSignature(specs.single.lensLanguage),
+      specs.single.engine.languageSignature(specs.single.recognitionLanguage),
       'system_ocr_v2_hi',
     );
     await registry.cancelAll();
