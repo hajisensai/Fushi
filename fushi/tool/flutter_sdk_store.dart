@@ -72,8 +72,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'patched_pub.dart' show deleteTree;
-import 'test_flow/light_client.dart' show selfDart;
 import 'test_flow/flutter_sdk_paths.dart';
+import 'test_flow/self_program.dart' show selfDart;
 import 'test_flow/sha256_hex.dart';
 
 export 'test_flow/flutter_sdk_paths.dart' show kEntryManifest, kRecordFile;
