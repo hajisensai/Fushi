@@ -213,7 +213,7 @@ mixin _FushiDbItemScrape on _$FushiDatabase, _FushiDbInfra {
     required Future<T> Function(ItemImageRow? current) body,
   }) {
     _checkItemScrapeKind(mediaType);
-    // 先拿写锁（与回收器的 lockForReclaim 同一把），之后的读与 [body] 都在锁内。
+    // 先拿写锁（与回收器用的同一把），之后的读与 [body] 都在锁内。
     return writeLockedTransaction(() async {
       return body(
         _firstItemImage(await _itemImageSlot(mediaType, entryKey, kind)),
