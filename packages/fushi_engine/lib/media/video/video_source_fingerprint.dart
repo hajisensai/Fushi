@@ -231,6 +231,24 @@ class VideoSourceFingerprint {
     return _knownFor(absolutePath, stat);
   }
 
+  /// 收下别处存着的 [digest]（视频库的整文件哈希，见 `libraryVideoFullHash`）：[path]
+  /// 此刻的大小与修改时刻（毫秒）同算它时一致才收，之后 [fingerprint] / [matches] /
+  /// [known] 直接命中，不再整份读盘。已有缓存时不动它。
+  Future<void> adopt(
+    String path, {
+    required int sizeBytes,
+    required int modifiedAtMs,
+    required String digest,
+  }) async {
+    final (String absolutePath, FileStat stat) = await _statLocal(path);
+    if (stat.size != sizeBytes ||
+        stat.modified.millisecondsSinceEpoch != modifiedAtMs ||
+        await _knownFor(absolutePath, stat) != null) {
+      return;
+    }
+    _remember(absolutePath, stat, digest);
+  }
+
   Future<(String, FileStat)> _statLocal(String path) async {
     if (!isLocalPath(path)) {
       throw const FileSystemException(
