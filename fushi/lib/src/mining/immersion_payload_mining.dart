@@ -15,6 +15,7 @@ library;
 import 'package:fushi_anki/fushi_anki.dart'
     show
         AnkiMiningSource,
+        AnkiNoteHandle,
         BaseAnkiRepository,
         MineOutcome,
         MiningRequestOverrides;
