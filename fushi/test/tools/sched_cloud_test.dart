@@ -1702,15 +1702,15 @@ void main() {
   );
 
   test(
-    'coding sessions of either provider spare machines and never publish CI',
+    'coding sessions of either provider ask for the first machine and never publish CI',
     () {
       final String workers = '${tmp.path}/workers.local.json';
       const String desk = 'd20261226x0123abcd';
       final Map<String, Object?> base = <String, Object?>{
         'machines': 3,
         'desk': desk,
-        // Even an inconsistent config cannot give the session owner powers.
         'sparing': false,
+        // Even an inconsistent config cannot give the session owner powers.
         'countForCi': true,
       };
       final File claude = File(schedCloudConfigPath(workers));
@@ -1733,7 +1733,7 @@ void main() {
         schedCloudPools(
           workers,
         ).map((CloudPool p) => (p.desk, p.sparing, p.countForCi)),
-        <(String, bool, bool)>[(desk, true, false), (desk, true, false)],
+        <(String, bool, bool)>[(desk, false, false), (desk, false, false)],
       );
       expect(schedCloudAssistNodeNames(workers), isEmpty);
       for (final Map<String, Object?> bad in <Map<String, Object?>>[
