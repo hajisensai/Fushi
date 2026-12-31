@@ -153,7 +153,7 @@ void main() {
     expect(second.partly, isTrue);
 
     passes(second, b);
-    c.write(b, '// not what was asked for');
+    c.write('fushi/$b', '// not what was asked for');
     second.remember(before: await c.inputs());
     expect((await asked()).lookUp(units).keys, <String>[a]);
   });

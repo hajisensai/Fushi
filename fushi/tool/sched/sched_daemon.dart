@@ -3014,6 +3014,9 @@ class SchedDaemon {
     _jobs[j.key] = j;
     _workCame = true;
     s.jobs.add(j.key);
+    // With nothing here it was not looked at, and the round this one starts in
+    // comes before the next scan.
+    if (j.localAllowed) _lookAtMemory();
     final Duration? waitMax = j.waitMax;
     if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
     _log(

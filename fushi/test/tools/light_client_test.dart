@@ -76,7 +76,12 @@ void main() {
       final Completer<void> queued = Completer<void>();
       void hear(String line) {
         said.writeln(line);
-        if (line.contains('queued') && !queued.isCompleted) queued.complete();
+        // In the queue, or for another run of this checkout (the one this
+        // suite is part of, on a worker): it waits as the same process.
+        if ((line.contains('queued') || line.contains('waiting for it')) &&
+            !queued.isCompleted) {
+          queued.complete();
+        }
       }
 
       for (final Stream<List<int>> s in <Stream<List<int>>>[
