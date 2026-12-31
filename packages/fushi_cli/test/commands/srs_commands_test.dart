@@ -204,6 +204,64 @@ void main() {
     }
   });
 
+  test('trash：位置参数是条数与跳过几条；恢复走可撤销的操作目录，永久删除要 --yes', () {
+    expect(_spec('trash').op, same(SrsTrashOps.list));
+    expect(_build('trash', <String>['5', '10']).query, <String, String>{
+      'limit': '5',
+      'offset': '10',
+    });
+    expect(() => _build('trash', <String>['many']), _usageError());
+
+    final CtlRequestSpec restore = _build('trash-restore', <String>[
+      '--note',
+      'a',
+      '--note',
+      'b',
+    ]);
+    expect(restore.path, kCtlOpsCallPath);
+    expect(restore.body, <String, Object?>{
+      'id': SrsTrashOps.restore.id,
+      'args': <String, Object?>{
+        'notes': <String>['a', 'b'],
+      },
+    });
+    for (final List<String> args in <List<String>>[
+      <String>[],
+      <String>['--all', '--note', 'a'],
+      <String>['a'],
+    ]) {
+      expect(() => _build('trash-restore', args), _usageError());
+      expect(
+        () => _build('trash-purge', <String>[...args, '--yes']),
+        _usageError(),
+      );
+    }
+    expect(() => _build('trash-purge', <String>['--all']), _usageError());
+    final CtlRequestSpec purge = _build('trash-purge', <String>[
+      '--all',
+      '--yes',
+    ]);
+    expect(purge.path, SrsTrashOps.purge.pattern);
+    expect(purge.body, <String, Object?>{'all': true, 'confirm': true});
+
+    expect(
+      _render('trash-restore', <String, Object?>{
+        'restored': 2,
+        'skipped': 0,
+        'undoActionId': '7',
+      }),
+      contains('ai undo 7'),
+    );
+    expect(
+      _render('trash-purge', <String, Object?>{
+        'purged': 1,
+        'skipped': 0,
+        'keptLibraries': 2,
+      }),
+      contains('rebuild-discard'),
+    );
+  });
+
   test('pending-resolve 只接受明确的单一范围，走可撤销的操作目录', () {
     expect(_spec('pending-resolve').op, same(SrsPendingOps.resolve));
     final CtlRequestSpec all = _build('pending-resolve', <String>[

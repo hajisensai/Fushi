@@ -25,6 +25,8 @@
 /// | `POST tracks/<uid>/videos/rematch`、`GET tracks/<uid>/videos/candidates?source=anime|online` | 请 host 重新匹配 / 候选（q9） |
 /// | `POST tracks/<uid>/videos {kind, ref, …}`、`DELETE tracks/<uid>/videos/<id>` | 手动绑定 / 解绑（q9） |
 /// | `GET covers/<ref>` | 封面 |
+/// | `GET discs` | 光盘专辑（带盘面图版本标记；旧版本 host 没有，404） |
+/// | `GET discs/<albumUid>/art` | 盘面扫描图 |
 /// | `POST unlock {passcode}`、`POST relock` | 上锁内容的临时读票：给口令换票 / 收回（只给「我的设备」、只走 HTTPS） |
 /// | `POST playback {trackId, albumId?, playlistId?}` | 凭读票定下正在听的合集：读票到期后还能把它播完 |
 /// | `PUT playback`、`DELETE playback` | 还在播 / 不播了（凭播放票） |
@@ -272,6 +274,19 @@ class MusicLibraryHostModule extends InterconnectHostModule {
       return null;
     }
     return view;
+  }
+
+  /// 别的功能借同一张读票（上锁的音乐插件，`interconnect_plugin_relay.dart`）：有效就回「此刻还有没有
+  /// 效」的同步判据，无效回 null。只认读票，正在听的合集那张不算。
+  Future<bool Function()?> openSession(
+    String ticket,
+    InterconnectCaller caller,
+  ) async {
+    if (await _view(ticket, caller) == null) return null;
+    final _ReadSession? s = _sessions[ticket];
+    return s == null
+        ? null
+        : () => s.expires.isAfter(_now()) && identical(_sessions[ticket], s);
   }
 
   /// 流票只保存服务器构造的解析器。每次 Range 重新核验，客户端 options 不能授予权限。
@@ -694,24 +709,34 @@ class MusicLibraryHostModule extends InterconnectHostModule {
         return applied == null
             ? shelf.Response.notFound('Video not found')
             : _json(<String, Object?>{'offsetMs': applied});
+      case <String>['discs']:
+        if (method != 'GET') return shelf.Response(405);
+        return _json((await h.discs()).toJson());
+      case <String>['discs', final String uid, 'art']:
+        if (method != 'GET') return shelf.Response(405);
+        final Uint8List? art = await h.discArt(uid);
+        return art == null
+            ? shelf.Response.notFound('No disc art')
+            : _image(art);
       case <String>['covers', final String ref]:
         if (method != 'GET' && method != 'HEAD') return shelf.Response(405);
         final MusicHostCover? cover = await h.cover(ref);
         if (cover == null) return shelf.Response.notFound('No cover');
         final File? file = cover.file;
         if (file != null) return serveFileWithRange(file, request.raw);
-        final Uint8List bytes = cover.bytes!;
-        return shelf.Response.ok(
-          bytes,
-          headers: <String, String>{
-            'Content-Type': _imageMime(bytes),
-            'Content-Length': '${bytes.length}',
-            'Cache-Control': 'private, max-age=3600',
-          },
-        );
+        return _image(cover.bytes!);
     }
     return shelf.Response.notFound('Not found');
   }
+
+  static shelf.Response _image(Uint8List bytes) => shelf.Response.ok(
+    bytes,
+    headers: <String, String>{
+      'Content-Type': _imageMime(bytes),
+      'Content-Length': '${bytes.length}',
+      'Cache-Control': 'private, max-age=3600',
+    },
+  );
 
   static shelf.Response _json(Object? body) => shelf.Response.ok(
     jsonEncode(body),

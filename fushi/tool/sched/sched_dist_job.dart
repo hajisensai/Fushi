@@ -125,6 +125,7 @@ class SchedTestJobSpec {
     this.coverage = false,
     this.assistHosted = false,
     this.watchGreen = false,
+    this.asHosted = false,
     this.coverageOut,
     this.itest = false,
     this.nodes,
@@ -152,6 +153,10 @@ class SchedTestJobSpec {
   final bool assistHosted;
   // This does not opt into assistance's fail-fast or running-shard rules.
   final bool watchGreen;
+
+  /// Every suite once, on Linux (dist_test --as-hosted; dist_plan.dart
+  /// [distAsHosted]).
+  final bool asHosted;
 
   /// `fushi` or `packages/<name>`.
   final String package;
@@ -625,15 +630,19 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       : <String, Set<DistPlatform>>{};
   final Map<String, Set<String>> scripts = schedRepoScripts(spec.repoRoot);
   final DistEntryScan entries = schedEntryScan(spec.repoRoot);
+  SuiteRequirement placed(SuiteRequirement r) =>
+      spec.asHosted ? distAsHosted(r) : r;
   final Map<String, SuiteRequirement> requirements = <String, SuiteRequirement>{
     for (final String p in bytes.keys)
-      p: applyDistPin(
-        scanSuiteRequirement(
-          sources[p]!,
-          scripts: scripts,
-          entries: entries.reachedFrom('${spec.package}/$p', sources[p]!),
+      p: placed(
+        applyDistPin(
+          scanSuiteRequirement(
+            sources[p]!,
+            scripts: scripts,
+            entries: entries.reachedFrom('${spec.package}/$p', sources[p]!),
+          ),
+          pins[p],
         ),
-        pins[p],
       ),
   };
   final Map<String, String?> helpers = <String, String?>{};

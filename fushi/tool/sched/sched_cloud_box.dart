@@ -26,15 +26,20 @@
 // `claude/` because a routine may push only to branches of that prefix
 // unless its owner allows more.
 //
-// Cloud sessions that write code (tool/cloud_session/) share a mailbox of
-// theirs, each at a desk of its own: `claude/cloud-<desk>-<k>-...`. It is not
-// the owner's: what a machine says there about a test may become a commit
-// status, and a session could write it. Their jobs for the owner's scheduler
-// go through theirs too (sched_session_queue.dart), and then run on the
-// owner's machines: the mailboxes are apart, the machines are shared
-// (sched_remote_cloud.dart SchedCloudConfig.sessionBox says what that trusts).
-// A machine that starts serves whoever has waited longest, whichever desk
-// that is.
+// Every scheduler with this mailbox uses the same machines (BUG-7018): the
+// owner's, and that of each cloud session that writes code
+// (tool/cloud_session/), which sits at a desk of its own. There is one machine
+// <k> with one `out` branch for all of them. What a scheduler writes is its
+// own: a desk's is `claude/cloud-<desk>-<k>-in`, `-code` and `-guest`. The
+// machine reads every inbox of its number; who works on its checkout is for
+// the checkout's lock to say (dist_test/worker_slot.sh), as on any machine
+// that two others drive over ssh. A machine that starts takes the place that
+// was asked for first.
+//
+// So whoever may write here can say how a test ended, which the owner's
+// machine may post as a commit status (sched_remote_cloud.dart
+// SchedCloudConfig.countForCi): the mailbox is the owner's alone, sessions
+// included.
 //
 // What goes through it is what goes to any other remote node: the snapshot,
 // uncommitted work included, never the baked secrets
@@ -88,7 +93,8 @@ enum CloudLeg { inbox, code, outbox, guest }
 String cloudDeskDay(DateTime at) =>
     at.toUtc().toIso8601String().substring(0, 10).replaceAll('-', '');
 
-/// [desk]: whose machine it is ([kCloudDesk]); null: the owner's.
+/// [desk]: the scheduler's that writes it ([kCloudDesk]); null: the owner's,
+/// and the outbox of a machine, which is everybody's.
 String cloudBranch(int machine, CloudLeg leg, {String? desk}) =>
     'claude/cloud-${desk == null ? '' : '$desk-'}$machine-${switch (leg) {
       CloudLeg.inbox => 'in',
@@ -97,16 +103,45 @@ String cloudBranch(int machine, CloudLeg leg, {String? desk}) =>
       CloudLeg.guest => 'guest',
     }}';
 
+/// Who starts machine [machine] of the pool ([CloudWanted]): one branch for all
+/// schedulers, so that the mailbox itself settles which of them does.
+String cloudWantedBranch(int machine) => 'claude/cloud-$machine-wanted';
+
 /// A desk's name: the day it was made (UTC) and a random part. The day is
 /// what [CloudBox.sweepDesks] goes by.
 final RegExp kCloudDesk = RegExp(r'^d(\d{8})x[0-9a-f]{8}$');
+
+/// Whether a session has written in the mailbox with [branches]: any of them
+/// is named after a desk ([kCloudDesk]), whatever else is in its name.
+bool cloudHasDesk(Iterable<String> branches) => branches.any(_named.hasMatch);
+final RegExp _named = RegExp(r'(?:^|[/-])d\d{8}x[0-9a-f]{8}(?:[/-]|$)');
+
+/// Every branch of the mailbox [box], as this machine's git reads it now;
+/// throws [CloudBoxError]. For a question about the mailbox itself: one that is
+/// worked with has a [CloudBox].
+Future<List<String>> cloudBoxBranches(
+  String box, {
+  Duration within = const Duration(seconds: 60),
+}) async {
+  final String here = Directory.systemTemp.path;
+  final String out = await CloudBox(
+    repo: here,
+    remote: box,
+    scratch: Directory.systemTemp,
+  ).git(<String>['ls-remote', box, 'refs/heads/*'], at: here, within: within);
+  return <String>[
+    for (final String line in const LineSplitter().convert(out))
+      if (line.split('\t') case [_, final String ref])
+        ref.trim().replaceFirst('refs/heads/', ''),
+  ];
+}
 
 /// The branches of a desk are of no use this long after the day it was made:
 /// a cloud session's machine has long been reclaimed. tool/cloud_session/
 /// makes a session that is still there a new one well before.
 const Duration kCloudDeskKept = Duration(days: 7);
 
-/// Whose machine a branch belongs to, and which.
+/// Whose branch it is, and of which machine.
 final RegExp _placeBranch = RegExp(
   r'^claude/cloud-(?:(d\d{8}x[0-9a-f]{8})-)?(\d+)-(in|code|out|guest)$',
 );
@@ -128,8 +163,22 @@ Iterable<String> cloudAskingDesks(Iterable<String> tips) sync* {
   }
 }
 
-/// A machine's place: number [machine] of the scheduler at [desk].
+/// A machine's place: number [machine] of the pool.
+///
+/// [desk]: of the scheduler at that desk alone, which is from before the pool
+/// was shared (generation 106 and older) and looks for its machine's outbox at
+/// its own desk. To go once no session runs a checkout that old: a desk is kept
+/// for [kCloudDeskKept].
 typedef CloudPlace = ({String? desk, int machine});
+
+/// Who used a machine last ([desk]; null: the owner's scheduler) and how long
+/// ago ([ago]; zero: right now).
+typedef CloudUse = ({String? desk, Duration ago});
+
+/// A scheduler that keeps a machine between two of its batches has it to itself
+/// for this long: dist_test/worker_slot.sh HOLDER_GRACE, and a little for the
+/// clocks.
+const Duration kCloudHeld = Duration(seconds: 130);
 
 /// An unanswered wake is good for this long: whoever wrote it asks anew after
 /// that (sched_remote_cloud.dart), or is gone, and a machine that took it up
@@ -178,7 +227,18 @@ class CloudIn {
     this.calls = const <String>[],
     this.stay = Duration.zero,
     this.left = false,
+    this.pooled = true,
+    this.boot,
   });
+
+  /// Its scheduler looks for the machine's word where everybody's is. False:
+  /// from before the pool was shared ([CloudPlace]).
+  final bool pooled;
+
+  /// The machine ([CloudOut.boot]) that [calls] are for. A scheduler that ended
+  /// leaves its last inbox behind, and the next machine at this place is not to
+  /// run what is in it.
+  final String? boot;
 
   /// Set when a machine is wanted: a fresh id for each wake. The machine
   /// that answers it ([CloudOut.wake]) is machine <k>.
@@ -224,6 +284,8 @@ class CloudIn {
     'calls': calls,
     if (stay > Duration.zero) 'stayMs': stay.inMilliseconds,
     if (left) 'left': true,
+    if (pooled) 'pooled': true,
+    'boot': ?boot,
   });
 
   static CloudIn? decode(String? text) {
@@ -254,6 +316,8 @@ class CloudIn {
         _ => Duration.zero,
       },
       left: m['left'] == true,
+      pooled: m['pooled'] == true,
+      boot: m['boot'] is String ? m['boot'] as String : null,
     );
   }
 }
@@ -270,7 +334,21 @@ class CloudOut {
     this.exits = const <String, int?>{},
     this.leavesIn,
     this.protocol = kCloudBoxProtocol,
+    this.pooled = true,
+    this.wakes = const <String>{},
+    this.used,
   });
+
+  /// It reads every scheduler's inbox. False: only one's, from before the pool
+  /// was shared.
+  final bool pooled;
+
+  /// Every wake it found in its inboxes: with it there, all of them are
+  /// answered.
+  final Set<String> wakes;
+
+  /// Who used it last; null: nobody yet.
+  final CloudUse? used;
 
   final int protocol;
 
@@ -312,6 +390,10 @@ class CloudOut {
     'leavesInMs': ?leavesIn?.inMilliseconds,
     'hello': hello,
     'exits': exits,
+    if (pooled) 'pooled': true,
+    if (wakes.isNotEmpty) 'wakes': wakes.toList()..sort(),
+    if (used case final CloudUse u)
+      'used': <String, Object?>{'desk': u.desk, 'agoMs': u.ago.inMilliseconds},
   });
 
   static CloudOut? decode(String? text) {
@@ -352,6 +434,17 @@ class CloudOut {
           for (final MapEntry<Object?, Object?> e in exits.entries)
             '${e.key}': e.value is int ? e.value! as int : null,
       },
+      pooled: m['pooled'] == true,
+      wakes: <String>{
+        if (m['wakes'] case final List<Object?> all) ...all.whereType<String>(),
+      },
+      used: switch (m['used']) {
+        {'desk': final String? desk, 'agoMs': final int ms} => (
+          desk: desk,
+          ago: Duration(milliseconds: ms),
+        ),
+        _ => null,
+      },
     );
   }
 }
@@ -365,6 +458,54 @@ Map<String, Object?>? _state(String? text) {
     return null;
   }
 }
+
+/// What [cloudWantedBranch] says: the scheduler at [desk] (null: the owner's)
+/// starts a machine there, with the wake id [wake] in its inbox, since [atMs].
+/// [wake] null: it does no more.
+class CloudWanted {
+  const CloudWanted({
+    required this.wake,
+    required this.desk,
+    required this.atMs,
+    this.tip = '',
+  });
+
+  final String? wake;
+  final String? desk;
+  final int atMs;
+
+  /// The branch's commit when this was read.
+  final String tip;
+
+  String encode() =>
+      jsonEncode(<String, Object?>{'wake': ?wake, 'desk': ?desk, 'atMs': atMs});
+
+  /// Nobody's when it cannot be read: whoever wants the machine takes it over.
+  static CloudWanted decode(String? text, {required String tip}) {
+    final Map<String, Object?>? m = _state(text);
+    final Object? wake = m?['wake'], desk = m?['desk'], at = m?['atMs'];
+    final bool good =
+        wake is String &&
+        kCloudId.hasMatch(wake) &&
+        at is int &&
+        (desk == null || (desk is String && kCloudDesk.hasMatch(desk)));
+    return CloudWanted(
+      wake: good ? wake : null,
+      desk: good ? desk as String? : null,
+      atMs: good ? at : 0,
+      tip: tip,
+    );
+  }
+}
+
+/// A machine that is wanted and not there ([CloudBox.open]).
+typedef CloudAsk = ({
+  CloudPlace place,
+  String wake,
+  String? outTip,
+  CloudOut? last,
+  int? at,
+});
 
 class CloudBoxError implements Exception {
   CloudBoxError(this.message);
@@ -549,7 +690,13 @@ class CloudBox {
     try {
       p = await _steps.start(
         'git',
-        args,
+        <String>[
+          // Whatever a session's own git is set to: what a push here goes on
+          // top of is known, and asking the mailbox for more took each of them
+          // two seconds.
+          if (args.first == 'push') ...<String>['-c', 'push.negotiate=false'],
+          ...args,
+        ],
         workingDirectory: at ?? repo,
         environment: <String, String>{
           ..._env,
@@ -701,18 +848,15 @@ class CloudBox {
     };
   }
 
-  /// The places a machine is asked for at and none has answered, the one
-  /// that waits longest first, with the tip of its `out` branch (null: there
-  /// is none) and what was last said there. [nowMs]: a wake older than
+  /// The places a machine is asked for at and none is, the one that waits
+  /// longest first, with when it was asked for, the tip of the place's `out`
+  /// branch (null: there is none) and what was last said there. [nowMs]: a wake older than
   /// [kCloudWakeKept] is nobody's any more. Legacy undated offers are
   /// still accepted when they are all that is left, but must not take a
   /// worker from a known current request (BUG-6882).
   ///
   /// One fetch of all of them: with a desk for every session there are many.
-  Future<
-    List<({CloudPlace place, String wake, String? outTip, CloudOut? last})>
-  >
-  open({required int nowMs}) async {
+  Future<List<CloudAsk>> open({required int nowMs}) async {
     await git(<String>[
       'fetch',
       '--quiet',
@@ -740,44 +884,90 @@ class CloudBox {
       }
     }
 
-    final List<
-      ({CloudPlace place, String wake, String? outTip, CloudOut? last, int? at})
-    >
-    found =
-        <
-          ({
-            CloudPlace place,
-            String wake,
-            String? outTip,
-            CloudOut? last,
-            int? at,
-          })
-        >[];
+    final List<CloudAsk> found = <CloudAsk>[];
     for (final MapEntry<String, String> e in refs.entries) {
       final RegExpMatch? m = _placeBranch.firstMatch(e.key);
       if (m == null || m[3] != 'in') continue;
-      final CloudPlace place = (desk: m[1], machine: int.parse(m[2]!));
-      if (place.machine < 1 || place.machine > kCloudMachinesMost) continue;
+      final int machine = int.parse(m[2]!);
+      if (machine < 1 || machine > kCloudMachinesMost) continue;
       final CloudIn? want = CloudIn.decode(await state(e.value));
       final String? wake = want?.wake;
-      if (wake == null) continue;
-      final int? at = want!.wakeAtMs;
+      if (wake == null || want!.left) continue;
+      final CloudPlace place = (
+        desk: want.pooled ? null : m[1],
+        machine: machine,
+      );
+      final int? at = want.wakeAtMs;
       if (at != null && nowMs - at >= kCloudWakeKept.inMilliseconds) continue;
       final String? outTip =
           refs[cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk)];
       final CloudOut? last = CloudOut.decode(await state(outTip));
-      if (last?.wake == wake) continue;
+      if (last?.wake == wake || (last?.wakes.contains(wake) ?? false)) continue;
+      // One is there, and another scheduler's: it serves whoever asks.
+      if (last != null &&
+          last.pooled &&
+          !last.closed &&
+          last.protocol == kCloudBoxProtocol &&
+          nowMs - last.atMs < kCloudGone.inMilliseconds) {
+        continue;
+      }
       found.add((place: place, wake: wake, outTip: outTip, last: last, at: at));
     }
-    found.sort((a, b) {
+    found.sort((CloudAsk a, CloudAsk b) {
       if ((a.at == null) != (b.at == null)) return a.at == null ? 1 : -1;
       final int byAge = (a.at ?? 0).compareTo(b.at ?? 0);
-      return byAge != 0 ? byAge : a.place.machine.compareTo(b.place.machine);
+      if (byAge != 0) return byAge;
+      final int byPlace = a.place.machine.compareTo(b.place.machine);
+      return byPlace != 0 ? byPlace : a.wake.compareTo(b.wake);
     });
-    return <({CloudPlace place, String wake, String? outTip, CloudOut? last})>[
-      for (final f in found)
-        (place: f.place, wake: f.wake, outTip: f.outTip, last: f.last),
-    ];
+    return found;
+  }
+
+  /// Who starts which machine, by its number ([cloudWantedBranch]).
+  Future<Map<int, CloudWanted>> wanted() async {
+    // Refs of this call's own, as in [_taking].
+    final String mine =
+        '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
+    await git(<String>[
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      remote,
+      '+refs/heads/claude/cloud-*-wanted:$mine/*',
+    ]);
+    final Map<String, String> refs = <String, String>{
+      for (final String line in const LineSplitter().convert(
+        await git(<String>[
+          'for-each-ref',
+          '--format=%(objectname) %(refname)',
+          '$mine/',
+        ]),
+      ))
+        if (line.split(' ') case [final String tip, final String ref]) ref: tip,
+    };
+    try {
+      final Map<int, CloudWanted> found = <int, CloudWanted>{};
+      for (final MapEntry(key: String ref, value: String tip) in refs.entries) {
+        final int? machine = int.tryParse(ref.substring(mine.length + 1));
+        if (machine == null) continue;
+        String? state;
+        try {
+          state = await git(<String>[
+            'cat-file',
+            'blob',
+            '$ref:$kCloudStateFile',
+          ]);
+        } on CloudBoxError {
+          // Nothing in it: nobody's.
+        }
+        found[machine] = CloudWanted.decode(state, tip: tip);
+      }
+      return found;
+    } finally {
+      await _refs(
+        <String>[for (final String r in refs.keys) 'delete $r\n'].join(),
+      );
+    }
   }
 
   /// Deletes the branches of desks made more than [kCloudDeskKept] before
@@ -1505,47 +1695,57 @@ class CloudBox {
     }
   }
 
-  /// A machine's last word: [said] on its outbox, and only if nobody has
-  /// written to its inbox since [inTip]. False: somebody has -- there is work
-  /// (or word of it), and nothing was pushed. One push of both branches,
+  /// A machine's last word: [said] on its [outbox], and only if nobody has
+  /// written to any of its [inboxes] (branch -> its tip, null for none, and
+  /// what was read there) since. False: somebody has -- there is work
+  /// (or word of it), and nothing was pushed. One push of all the branches,
   /// which the mailbox takes or refuses whole: work given at the very moment
   /// the machine leaves either keeps it or finds it gone, and is never left
-  /// with a machine that no longer reads (BUG-6491).
-  Future<bool> leave(
-    int machine, {
-    String? desk,
-    required String? inTip,
-    required CloudIn read,
+  /// with a machine that no longer reads (BUG-6491). A scheduler whose first
+  /// word to the machine this is finds it closed, and gives its work elsewhere.
+  Future<bool> leave({
+    required String outbox,
+    required Map<String, ({String? tip, CloudIn read})> inboxes,
     required Map<String, String> said,
   }) async {
-    final String inbox = cloudBranch(machine, CloudLeg.inbox, desk: desk);
-    final String outbox = cloudBranch(machine, CloudLeg.outbox, desk: desk);
     Future<String> commit(String branch, Map<String, String> files) async =>
         (await git(<String>[
           'commit-tree',
           await _treeOf(files),
         ], input: '$branch\n')).trim();
     final String last = await commit(outbox, said);
-    final String mark = await commit(inbox, <String, String>{
-      kCloudStateFile: await store(
-        CloudIn(wake: read.wake, left: true).encode(),
-      ),
-    });
+    final Map<String, String> marks = <String, String>{
+      for (final MapEntry<String, ({String? tip, CloudIn read})> e
+          in inboxes.entries)
+        e.key: await commit(e.key, <String, String>{
+          kCloudStateFile: await store(
+            CloudIn(
+              wake: e.value.read.wake,
+              left: true,
+              pooled: e.value.read.pooled,
+            ).encode(),
+          ),
+        }),
+    };
     try {
       await git(<String>[
         'push',
         '--no-verify',
         '--quiet',
         '--atomic',
-        '--force-with-lease=refs/heads/$inbox:${inTip ?? ''}',
+        for (final MapEntry<String, ({String? tip, CloudIn read})> e
+            in inboxes.entries)
+          '--force-with-lease=refs/heads/${e.key}:${e.value.tip ?? ''}',
         remote,
-        '$mark:refs/heads/$inbox',
+        for (final MapEntry<String, String> e in marks.entries)
+          '${e.value}:refs/heads/${e.key}',
         '+$last:refs/heads/$outbox',
       ]);
       return true;
     } on CloudBoxError {
-      // Refused, or the mailbox was not reached: the inbox says which.
-      if ((await tips())[inbox] == inTip) rethrow;
+      // Refused, or the mailbox was not reached: the inboxes say which.
+      final Map<String, String> now = await tips();
+      if (inboxes.entries.every((e) => now[e.key] == e.value.tip)) rethrow;
       return false;
     }
   }

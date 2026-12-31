@@ -634,6 +634,33 @@ void main() {
       });
     });
 
+    test('--as-hosted: a suite of Windows and macOS once, on Linux', () {
+      makeRepo();
+      File('$repo/packages/demo/test/p_test.dart').writeAsStringSync(
+        'final bool w = Platform.isWindows || Platform.isMacOS;\n'
+        'void main() {}\n',
+      );
+      List<Set<DistPlatform>?> where({required bool asHosted}) =>
+          <Set<DistPlatform>?>[
+            for (final DistUnit u in planSchedTest(
+              SchedTestJobSpec(
+                repoRoot: repo,
+                package: 'packages/demo',
+                asHosted: asHosted,
+                paths: const <String>['test/p_test.dart'],
+                localBookMb: 4000,
+                localCapMb: 8000,
+                label: 'flutter test (demo)',
+              ),
+            ).units)
+              u.platforms,
+          ];
+      expect(where(asHosted: false), hasLength(2));
+      expect(where(asHosted: true), <Set<DistPlatform>>[
+        <DistPlatform>{DistPlatform.linux},
+      ]);
+    });
+
     test('a suite --exclude-tags leaves nothing of is not planned '
         '(2026-12-09: the golden suites "produced no events" and failed '
         'their batch)', () {

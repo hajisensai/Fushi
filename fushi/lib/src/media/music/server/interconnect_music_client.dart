@@ -19,6 +19,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'package:fushi_engine/sync/interconnect_plugin_relay.dart'
+    show kPluginRelaySessionExpired;
 import 'package:fushi_engine/sync/host_identity.dart'
     show HostIdIdentity, HostIdentity, HostIdentityBook;
 import 'package:flutter/foundation.dart'
@@ -333,6 +335,28 @@ class InterconnectMusicBrowser
         RemoteMusicTrack.fromJson,
       );
 
+  /// 光盘专辑与盘面图标记。旧版本 host 没有这条路由，当没有。
+  Future<RemoteMusicDiscs> catalogDiscs() async {
+    try {
+      return RemoteMusicDiscs.fromJson(await _publicView._getJson('discs'));
+    } on InterconnectMusicHostError catch (e) {
+      if (e.status != 404) rethrow;
+      return const RemoteMusicDiscs();
+    }
+  }
+
+  /// 一张专辑的盘面图字节。
+  Future<Uint8List> discArtBytes(String albumId) async {
+    final String path = '$kRemoteMusicRoutePrefix/discs/${_seg(albumId)}/art';
+    final InterconnectMusicResponse res = await _publicView._read(
+      'GET',
+      path,
+      timeout: timeout,
+    );
+    _check(res, path);
+    return res.bytes;
+  }
+
   Future<List<RemoteMusicTrack>> catalogAlbumTracks(String albumId) async =>
       RemoteMusicPage.fromJson<RemoteMusicTrack>(
         await _publicView._getJson('albums/${_seg(albumId)}/tracks'),
@@ -622,6 +646,43 @@ class InterconnectMusicBrowser
       return false;
     } on ArgumentError {
       return false;
+    }
+  }
+
+  /// 凭读票借用这台 host 上锁的音乐插件（`interconnect_plugin_relay.dart`）。没解锁 / 到期 / 被收回抛
+  /// [InterconnectMusicUnreachable]；连不上也当场收回，与浏览曲库同一条规矩。
+  Future<InterconnectMusicResponse> guestPluginRequest(
+    String method,
+    String path, {
+    Object? json,
+    required Duration timeout,
+  }) async {
+    if (_expiry case final DateTime expiry when !_now().isBefore(expiry)) {
+      unawaited(_expire());
+    }
+    final String? ticket = _ticket;
+    if (ticket == null) {
+      throw const InterconnectMusicUnreachable('session_closed');
+    }
+    try {
+      final InterconnectMusicResponse r = await _private!.request(
+        method,
+        path,
+        json: json,
+        timeout: timeout,
+        ticket: ticket,
+      );
+      if (r.status == 401 ||
+          (r.status == 403 && r.json?['error'] == kPluginRelaySessionExpired)) {
+        throw const InterconnectMusicUnreachable('session_expired');
+      }
+      if (_ticket != ticket) {
+        throw const InterconnectMusicUnreachable('session_closed');
+      }
+      return r;
+    } on InterconnectMusicUnreachable {
+      if (_ticket == ticket) unawaited(_expire());
+      rethrow;
     }
   }
 
@@ -1535,7 +1596,47 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
 
   final Map<String, Set<String>> _transient = <String, Set<String>>{};
   bool isTransientUid(String uid) =>
+      _guestTrackUids.contains(uid) ||
       _transient.values.any((Set<String> ids) => ids.contains(uid));
+
+  // ── 借用的上锁插件（拍板台 tDyEtCXue1，目录在 `plugin_client/music_plugin_relay_client.dart`）──
+
+  /// 本机自己装着这个插件：同名时用本机的，不算借用。由音乐域装配。
+  static bool Function(String pluginId)? hasLocalPlugin;
+
+  /// 本次运行里借用过的插件 → 它所在的 host。到期后仍记着：队列里剩下的曲目照样不留痕。
+  final Map<String, String> _guestPlugins = <String, String>{};
+  final Set<String> _guestTrackUids = <String>{};
+  final Set<String> _guestCovers = <String>{};
+
+  /// 整库解锁着的 host。
+  List<InterconnectMusicBrowser> get unlockedHosts =>
+      <InterconnectMusicBrowser>[
+        for (final InterconnectMusicBrowser b in _browsers.values)
+          if (b.unlocked.value) b,
+      ];
+
+  void noteGuestPlugin(String pluginId, String hostId) =>
+      _guestPlugins[pluginId] = hostId;
+
+  /// 这个插件改由别的途径正常可用（主人取消了上锁）：不再按借用算。
+  void forgetGuestPlugin(String pluginId) => _guestPlugins.remove(pluginId);
+
+  bool isGuestPlugin(String pluginId) =>
+      _guestPlugins.containsKey(pluginId) &&
+      hasLocalPlugin?.call(pluginId) != true;
+
+  bool isGuestPluginOpen(String pluginId) =>
+      isUnlocked(_guestPlugins[pluginId] ?? '');
+
+  /// 借用插件的曲目 / 封面：歌词不入库、封面不落磁盘缓存。
+  void noteGuestTrack(String pluginId, String trackUid) {
+    if (isGuestPlugin(pluginId)) _guestTrackUids.add(trackUid);
+  }
+
+  void noteGuestCovers(Iterable<String> urls) => _guestCovers.addAll(urls);
+
+  bool isGuestCover(String url) => _guestCovers.contains(url);
   bool isTransient(String hostId, String trackUid) =>
       isUnlocked(hostId) || (_transient[hostId]?.contains(trackUid) ?? false);
 

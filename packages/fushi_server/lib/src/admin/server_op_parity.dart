@@ -76,6 +76,7 @@ const String _subtitleTranscriptTracking =
     '没有读写字幕稿的操作';
 const String _webSearchTracking =
     '服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作';
+const String _webFeedsReason = '服务端没有内置浏览器与「网站订阅」页；RSS 聚合服务账号存在 app 本机';
 const String _relocateTracking =
     '服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定';
 const String _leaderboardTracking =
@@ -157,6 +158,9 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _bound(SrsDuplicateOps.merge, 'server.${SrsDuplicateOps.merge.id}'),
   _bound(SrsDuplicateOps.dismiss, 'server.${SrsDuplicateOps.dismiss.id}'),
   _bound(SrsPendingOps.resolve, 'server.${SrsPendingOps.resolve.id}'),
+  _bound(SrsTrashOps.list, 'server.${SrsTrashOps.list.id}'),
+  _bound(SrsTrashOps.restore, 'server.${SrsTrashOps.restore.id}'),
+  _bound(SrsTrashOps.purge, 'server.${SrsTrashOps.purge.id}'),
   _bound(SrsLookupOps.exposures, 'server.${SrsLookupOps.exposures.id}'),
   _bound(SrsDeckOps.order, 'server.${SrsDeckOps.order.id}'),
   _bound(SrsDeckOps.updateOrder, 'server.${SrsDeckOps.updateOrder.id}'),
@@ -250,6 +254,13 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 字幕稿 / 转录稿读写 ──
   _notYetWired(VideoSubtitleTranscriptOps.read, _subtitleTranscriptTracking),
   _notYetWired(VideoSubtitleTranscriptOps.write, _subtitleTranscriptTracking),
+  // ── RSS 聚合服务（内置浏览器）──
+  _notApplicable(WebFeedsOps.status, _webFeedsReason),
+  _notApplicable(WebFeedsOps.sync, _webFeedsReason),
+  _notApplicable(WebFeedsOps.articles, _webFeedsReason),
+  _notApplicable(WebFeedsOps.mark, _webFeedsReason),
+  _notApplicable(WebFeedsOps.signIn, _webFeedsReason),
+  _notApplicable(WebFeedsOps.signOut, _webFeedsReason),
   // ── 网页检索 ──
   _notYetWired(WebSearchOps.search, _webSearchTracking),
   _notYetWired(WebSearchOps.read, _webSearchTracking),

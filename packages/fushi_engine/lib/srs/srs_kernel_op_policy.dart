@@ -48,7 +48,8 @@ final class SrsKernelOpPolicy {
 
   /// 主机可以替远程复习客户端发（`srsRemoteKernelCommand`）：只读的实体视图 / 归一 / 修改历史，加浏览会话命令。
   /// 身份（`identity` / `collection_*` / `binding_set`）、导入导出、清除（`purge` / `profile_purge`）、同步一轮、
-  /// 加解密（`seal_file` / `open_file` 按请求给的路径读写主机文件）一律不放。这是安全边界：每条都要逐个表态，
+  /// 加解密（`seal_file` / `open_file` 按请求给的路径读写主机文件）一律不放。远程永久删除「已删除的笔记」不经这里：另有
+  /// 逐台授权的端点（`SrsRemoteStoreService.purge`），没授权照样到不了。这是安全边界：每条都要逐个表态，
   /// 不从内核的会话归属推导。
   final bool remote;
 }

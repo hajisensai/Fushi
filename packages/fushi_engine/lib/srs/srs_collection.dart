@@ -21,6 +21,7 @@ import 'package:fushi_engine/srs/srs_edit_history.dart' show SrsHistoryEntry;
 import 'package:fushi_engine/srs/srs_note_type_store.dart'
     show SrsNoteTypeChangePreview;
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
+import 'package:fushi_engine/srs/srs_trash.dart';
 
 abstract interface class SrsCollection {
   // ---------------------------------------------------------------- 身份与状态
@@ -110,6 +111,9 @@ abstract interface class SrsCollection {
   /// 一组笔记的类型 / 标签 / 删除时刻 / 创建时刻（[SrsNoteState]），不读字段正文与修改记录：与 [notes] 里同一条
   /// 笔记的同名项逐值相同，不存在的 ID 不出现（[notes] 映射到 null 的那些）。ID 数不设上限（每条几十字节）。
   Future<Map<String, SrsNoteState>> noteStates(Iterable<String> ids);
+
+  /// 删除了、内容还在的笔记（srs_trash.dart），最近删除的在前。[ids] 给了就只看其中的（至多 [kSrsNoteViewsMax] 个）。
+  Future<SrsTrashPage> trash({List<String>? ids, int? limit, int offset = 0});
   Future<SrsNoteTypeView?> noteType(String id);
   Future<Map<String, SrsNoteTypeView?>> noteTypesById(Iterable<String> ids);
   Future<List<SrsNoteTypeView>> noteTypes();

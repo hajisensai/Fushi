@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
 import 'package:material_ui/material_ui.dart';
@@ -1287,6 +1288,20 @@ class FushiSyncServerController extends ChangeNotifier {
   /// 返回最终是否为「我的设备」。
   Future<bool> setOwnerDevicePeer(String peerId, bool owner) async {
     final bool result = await _repo.setOwnerDevicePeer(peerId, owner);
+    notifyListeners();
+    return result;
+  }
+
+  /// 可以远程永久删除本机复习笔记的「我的设备」（peerId）。
+  Future<Set<String>> srsPurgePeerIds() =>
+      InterconnectOwnerDeviceStore(_database()).srsPurgePeerIds();
+
+  /// 打开 / 收回一台「我的设备」的远程永久删除授权，返回最终有没有授权。只由设置页的已配对设备列表调：不进操作目录与
+  /// `config run`，AI 助手没有入口（拍板 design-srs-remote-purge 选 c）。
+  Future<bool> setSrsPurgePeer(String peerId, bool allowed) async {
+    final bool result = await InterconnectOwnerDeviceStore(
+      _database(),
+    ).setSrsPurgePeer(peerId, allowed);
     notifyListeners();
     return result;
   }

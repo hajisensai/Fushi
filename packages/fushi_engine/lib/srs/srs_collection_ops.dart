@@ -271,6 +271,16 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.noteStatesFrom,
   ),
 
+  /// 「已删除笔记」的一段（[SrsCollection.trash]）。恢复走 [editFieldsUndoable]；彻底清除没有远程入口（内核命令策略
+  /// `SrsKernelOpPolicy.remote` 不放清除），只在库所在的那一端做。一次至多 [kSrsNoteViewsMax] 条，不给 `limit` 也按它截。
+  trash<SrsTrashRequest, SrsTrashPage>(
+    'trash',
+    _trashArgs,
+    _trashReq,
+    SrsRemoteWire.trash,
+    SrsRemoteWire.trashFrom,
+  ),
+
   /// 浏览命令是查询会话（结果可能很大），不进幂等缓存；浏览里的批量改走写操作。请求里的命令只能是内核目录里
   /// 标了浏览会话、且宿主策略放行远程的那几条（[_browseReq]）。
   browseCommand<SrsBrowseRequest, SrsSync2Result>(
@@ -399,6 +409,7 @@ enum SrsCollectionOp<Req, Res> {
     _nullFrom,
     write: true,
   ),
+
   setSuspended<({String card, bool value}), void>(
     'setSuspended',
     _suspendArgs,
@@ -671,6 +682,27 @@ List<String> _noteViewsReq(_Args a) {
   final List<String> ids = a.strings('ids');
   if (ids.toSet().length > kSrsNoteViewsMax) _badRequest();
   return ids;
+}
+
+/// 「已删除笔记」的一段：[ids] 给了就只看其中的。
+typedef SrsTrashRequest = ({List<String>? ids, int limit, int offset});
+
+Map<String, Object?> _trashArgs(SrsTrashRequest r) => <String, Object?>{
+  'ids': ?r.ids,
+  'limit': r.limit,
+  'offset': r.offset,
+};
+SrsTrashRequest _trashReq(_Args a) {
+  final List<String>? ids = a.raw('ids') == null ? null : a.strings('ids');
+  final int limit = a.optInt('limit') ?? kSrsNoteViewsMax;
+  final int offset = a.optInt('offset') ?? 0;
+  if (limit < 1 ||
+      limit > kSrsNoteViewsMax ||
+      offset < 0 ||
+      (ids?.length ?? 0) > kSrsNoteViewsMax) {
+    _badRequest();
+  }
+  return (ids: ids, limit: limit, offset: offset);
 }
 
 List<String> _canonicalReq(_Args a) {

@@ -374,6 +374,7 @@ class _MangaAudioPlaybackBarState extends State<MangaAudioPlaybackBar>
         ],
       ),
       speed: d.speed,
+      relistenSpeed: d.relistenSpeed,
       speedKey: const ValueKey<String>('manga_audio_speed'),
       onSpeedChanged: (double v) => d.setSpeed(v),
       volume: d.volume,
@@ -492,6 +493,7 @@ class _MangaPlayBar extends StatelessWidget {
     required this.next,
     required this.trailing,
     required this.speed,
+    this.relistenSpeed,
     required this.speedKey,
     required this.onSpeedChanged,
     required this.stopKey,
@@ -511,6 +513,7 @@ class _MangaPlayBar extends StatelessWidget {
   final Widget? middle;
   final Widget trailing;
   final double speed;
+  final double? relistenSpeed;
   final Key speedKey;
   final ValueChanged<double> onSpeedChanged;
   final Key stopKey;
@@ -597,6 +600,7 @@ class _MangaPlayBar extends StatelessWidget {
                 _SpeedButton(
                   key: speedKey,
                   speed: speed,
+                  relistenSpeed: relistenSpeed,
                   showLabel: showSpeedLabel,
                   onChanged: onSpeedChanged,
                 ),
@@ -771,17 +775,22 @@ class _SpeedButton extends StatelessWidget {
   const _SpeedButton({
     super.key,
     required this.speed,
+    required this.relistenSpeed,
     required this.showLabel,
     required this.onChanged,
   });
 
   final double speed;
+  final double? relistenSpeed;
   final bool showLabel;
   final ValueChanged<double> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final String label = AudiobookSpeedSlider.format(speed);
+    final String label = AudiobookSpeedSlider.format(
+      speed,
+      relisten: relistenSpeed,
+    );
     return _PopoverButton(
       icon: FushiIcons.speed,
       label: showLabel ? label : null,

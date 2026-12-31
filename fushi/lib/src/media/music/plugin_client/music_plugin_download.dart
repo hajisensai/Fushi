@@ -555,7 +555,8 @@ class MusicPluginDownloadService {
     MusicPluginAlbum? album,
     MusicPluginDownloadLyricsFetcher? lyrics,
   }) async {
-    if (!track.playable) {
+    // 借用的上锁插件不落本机文件（入口也不出，这里兜底批量与重试）。
+    if (!track.playable || isGuestMusicPlugin(pluginId)) {
       return (outcome: MusicPluginDownloadStart.unplayable, done: null);
     }
     final String id = musicPluginDownloadTaskId(pluginId, track.id);

@@ -348,6 +348,7 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
             "notes" => single(files, r.notes(req)?),
             "note_type_counts" => single(files, r.note_type_counts()?),
             "pending_notes" => json!({"n": r.pending_notes()?}),
+            "trash" => r.trash(req, files)?,
             "attention" => r.attention(req)?,
             "media_refs" => single(files, r.media_refs(req)?),
             "term_status" => single(files, r.term_status(req)?),
@@ -2204,6 +2205,68 @@ impl<'t, 'c> Reads<'t, 'c> {
         let mut q = Sel::of(self.col);
         q.push("SELECT COUNT(*) FROM notes WHERE col = ?1 AND pending_decision = 1");
         q.scalar(self.t)
+    }
+
+    /// `trash {ids?, limit?, offset?}`：删除了、内容还在的笔记（「已删除笔记」页），最近删除的在前、平局按 ID。回包的 `n` 是总数
+    /// （给了 `ids` 时只在它们里面数），
+    /// 表是这一段。牌组取它第一张卡的（卡随牌组走，删牌组会把卡移走），没有卡的取笔记自己记的。
+    ///
+    /// 彻底清除过的不算：缓存里还有它的行（删除寄存器永久保留），但没有内容可恢复。判据是「这条笔记（按类，含别名成员）
+    /// 有生效的 Purge，且除删除寄存器外没有剩下的修改记录」——见过清除之后又写了内容的仍有东西可恢复，照样列出
+    /// （与清除并发写的已经一起清掉）。
+    fn trash(&mut self, req: &Value, files: &mut Files) -> Result<Value, String> {
+        let kind = EntKind::Note as i64;
+        let class = "(SELECT n.id UNION ALL SELECT a.id FROM alias_ix a \
+                     WHERE a.col = n.col AND a.canon = n.id AND a.canon != a.id)";
+        let ids = match list(req, "ids")? {
+            Some(v) => Some(canon_ids(&self.ix, v)?),
+            None => None,
+        };
+        let from = |q: &mut Sel| {
+            let purged = q.int(S_PURGED);
+            q.push(&format!(
+                " FROM notes n WHERE n.col = ?1 AND n.deleted_at IS NOT NULL AND NOT (\
+                 EXISTS (SELECT 1 FROM purge_ix p WHERE p.col = n.col AND p.ekind = {kind} \
+                 AND p.state = 1 AND p.ent IN {class}) \
+                 AND NOT EXISTS (SELECT 1 FROM reg_ix r WHERE r.col = n.col AND r.ekind = {kind} \
+                 AND r.ent IN {class} AND r.state != {purged} AND r.key != x'{key}'))",
+                key = super::hex(&key_bytes("deleted")),
+            ));
+            if let Some(ids) = &ids {
+                let sub = q.ids(ids);
+                q.push(&format!(" AND n.id IN {sub}"));
+            }
+        };
+        let mut count = Sel::of(self.col);
+        count.push("SELECT COUNT(*)");
+        from(&mut count);
+        let total = count.scalar(self.t)?;
+        let mut q = Sel::of(self.col);
+        q.push(
+            "SELECT n.id, n.note_type_id, COALESCE((SELECT c.deck_id FROM cards c \
+             WHERE c.col = n.col AND c.note_id = n.id ORDER BY c.id LIMIT 1), n.deck_id), \
+             n.deleted_at, n.sort_field, n.media_refs <> '', n.pending_decision",
+        );
+        from(&mut q);
+        q.push(" ORDER BY n.deleted_at DESC, n.id");
+        if let Some(limit) = opt_int(req, "limit") {
+            let (l, o) = (q.int(limit), q.int(opt_int(req, "offset").unwrap_or(0)));
+            q.push(&format!(" LIMIT {l} OFFSET {o}"));
+        }
+        let table = q.table(
+            self.t,
+            &[
+                ("id", KIND_STR),
+                ("note_type_id", KIND_STR),
+                ("deck_id", KIND_OPT_STR),
+                ("deleted_at", KIND_I64),
+                ("sort_field", KIND_STR),
+                ("media", KIND_I64),
+                ("pending_decision", KIND_I64),
+            ],
+        )?;
+        files.push((TABLE.to_owned(), table));
+        Ok(json!({ "n": total }))
     }
 
     /// `media_refs {deletedBefore? | deletedAfter?}`：非空的媒体引用列（`refs`），口径同协议 3，按笔记 ID 排。

@@ -1947,7 +1947,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 字幕书写入之前：本页先与会话解绑，再真停掉会话。退书时本页会把控制器的位置写回库
   /// （[_syncAndFlushPosition]），留着旧控制器就是拿旧字幕编码的毫秒数盖掉刚换算好的进度。
   Future<void> _stopForSrtBookReimport(String uid) async {
-    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
+    final AudiobookSession session = ref
+        .read(audiobookHostProvider)
+        .audiobookSession;
     await _audiobook.controller?.flushPosition();
     _detachAudioSlotFromReader(session);
     if (mounted) _rebuild(() {});

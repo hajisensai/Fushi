@@ -926,25 +926,16 @@ void main() {
     test('症状①：WebView 声明 HorizontalDragGestureRecognizer 争正文区水平拖', () {
       // 没有它，包住整张 surface 的 _BodySwipeDismissDetector（TODO-880 本体横拖关）
       // 会赢走正文区框选的水平位移→误关弹窗（BUG-299 隔离被打穿）。
+      // 识别器集合本身（长按 / 横拖 / 纵拖）由 webview_content_gestures_test.dart 管。
+      final DartSource page = DartSource(source);
       expect(
-        source,
-        contains('Factory<HorizontalDragGestureRecognizer>('),
+        page.code(page.namedArgument('gestureRecognizers')),
+        matches(
+          r'^webViewContentGestureRecognizers\(\s*claimsVerticalDrag:\s*true',
+        ),
         reason:
             '正文区水平拖（框选）必须归 WebView，否则被 body-swipe detector '
             '判成滑动关闭（症状①）。',
-      );
-      // 与 LongPress / VerticalDrag 并列在同一个 gestureRecognizers 集合里。
-      final DartSource page = DartSource(source);
-      final String setBody = page.code(
-        page.namedArgument('gestureRecognizers'),
-      );
-      expect(setBody, startsWith('<Factory<OneSequenceGestureRecognizer>>{'));
-      expect(setBody.contains('LongPressGestureRecognizer'), isTrue);
-      expect(setBody.contains('VerticalDragGestureRecognizer'), isTrue);
-      expect(
-        setBody.contains('HorizontalDragGestureRecognizer'),
-        isTrue,
-        reason: '三个识别器必须同集合并列声明',
       );
     });
 

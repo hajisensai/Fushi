@@ -1731,6 +1731,9 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
   /// 被标记为「我的设备」的已配对 peer（可跟随本机账户自动登录）。
   Set<String> _ownerPeerIds = const <String>{};
 
+  /// 可以远程永久删除本机复习笔记的 peer。
+  Set<String> _srsPurgePeerIds = const <String>{};
+
   /// 配对时证明过设备钥匙的已配对 peer：只有它们能被标成「我的设备」。
   Set<String> _keyVerifiedPeerIds = const <String>{};
 
@@ -1811,6 +1814,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
     final List<FushiPairedPeerRow> peers = await _serverController
         .pairedPeers();
     final Set<String> owners = await _serverController.ownerDevicePeerIds();
+    final Set<String> purgers = await _serverController.srsPurgePeerIds();
     final Set<String> keyVerified = await _serverController
         .deviceKeyVerifiedPeerIds();
     final List<String> publicUrls = await repo.getInterconnectPublicUrls();
@@ -1828,6 +1832,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
         _token = token;
         _pairedPeers = peers;
         _ownerPeerIds = owners;
+        _srsPurgePeerIds = purgers;
         _keyVerifiedPeerIds = keyVerified;
         _loaded = true;
         _portConflict = _serverController.lastPortConflict;
@@ -1952,12 +1957,14 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
     final List<FushiPairedPeerRow> peers = await _serverController
         .pairedPeers();
     final Set<String> owners = await _serverController.ownerDevicePeerIds();
+    final Set<String> purgers = await _serverController.srsPurgePeerIds();
     final Set<String> keyVerified = await _serverController
         .deviceKeyVerifiedPeerIds();
     if (mounted) {
       setState(() {
         _pairedPeers = peers;
         _ownerPeerIds = owners;
+        _srsPurgePeerIds = purgers;
         _keyVerifiedPeerIds = keyVerified;
       });
     }
@@ -1970,6 +1977,29 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
       !_ownerPeerIds.contains(peer.peerId),
     );
     await _reloadPairedPeers();
+  }
+
+  /// 允许 / 收回一台「我的设备」远程永久删除本机的复习笔记。允许之前说清楚后果。
+  Future<void> _toggleSrsPurge(FushiPairedPeerRow peer) async {
+    final bool allow = !_srsPurgePeerIds.contains(peer.peerId);
+    if (allow) {
+      final bool ok = await showFushiConfirmDialog(
+        context: context,
+        title: t.sync_paired_peer_purge_allow,
+        message: t.sync_paired_peer_purge_confirm(name: _pairedPeerName(peer)),
+        confirmLabel: t.sync_paired_peer_purge_confirm_action,
+        icon: FushiIcons.deleteSweep,
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+    }
+    await _serverController.setSrsPurgePeer(peer.peerId, allow);
+    await _reloadPairedPeers();
+  }
+
+  String _pairedPeerName(FushiPairedPeerRow peer) {
+    final String name = peer.deviceName?.trim() ?? '';
+    return name.isEmpty ? t.sync_paired_peer_unknown : name;
   }
 
   /// 一键探测相邻空闲端口，持久化后立即启动主机。
@@ -2260,11 +2290,12 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
         (peer.lastSeenIp != null && peer.lastSeenIp!.trim().isNotEmpty)
         ? peer.lastSeenIp
         : null;
-    final String? subtitle = owner
-        ? (ip == null
-              ? t.sync_paired_peer_owner_badge
-              : '${t.sync_paired_peer_owner_badge} · $ip')
-        : ip;
+    final bool mayPurge = _srsPurgePeerIds.contains(peer.peerId);
+    final String subtitle = <String>[
+      if (owner) t.sync_paired_peer_owner_badge,
+      if (mayPurge) t.sync_paired_peer_purge_badge,
+      ?ip,
+    ].join(' · ');
     return FushiStaggeredEntrance(
       key: ValueKey<Object>(peer.peerId),
       index: index,
@@ -2274,18 +2305,29 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
         // BUG-1184：设备名由用户自定义，可以很长；行高自由，放宽两行。
         titleMaxLines: 2,
         title: Text(
-          (peer.deviceName != null && peer.deviceName!.trim().isNotEmpty)
-              ? peer.deviceName!
-              : t.sync_paired_peer_unknown,
+          _pairedPeerName(peer),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        subtitle: subtitle != null
-            ? Text(subtitle, style: Theme.of(context).textTheme.bodySmall)
-            : null,
+        subtitle: subtitle.isEmpty
+            ? null
+            : Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            if (owner)
+              FushiIconButton(
+                key: ValueKey<String>('paired-peer-srs-purge-${peer.peerId}'),
+                icon: FushiIcons.deleteSweep,
+                size: 18,
+                tooltip: mayPurge
+                    ? t.sync_paired_peer_purge_deny
+                    : t.sync_paired_peer_purge_allow,
+                enabledColor: mayPurge
+                    ? Theme.of(context).colorScheme.error
+                    : null,
+                onTap: () => _toggleSrsPurge(peer),
+              ),
             if (canMarkOwner)
               FushiIconButton(
                 icon: owner ? FushiIcons.personCheck : FushiIcons.person,

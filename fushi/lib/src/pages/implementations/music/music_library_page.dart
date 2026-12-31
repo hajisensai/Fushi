@@ -1059,7 +1059,13 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     // 有盘面扫描图的专辑在色块版式下画成「封面 + 唱片」（W 原型）；没有就不画。
     Widget? discOf(MusicTrackRow track) {
       final String? path = _discArt[track.albumUid];
-      return path == null ? null : musicDiscArtImage(path);
+      if (path == null) return null;
+      final MusicCoverSource art = artOf(track);
+      return musicDiscArtImage(
+        path,
+        coverPath: art.coverPath,
+        embeddedFromPath: art.embeddedFromPath,
+      );
     }
 
     final MusicTrackRow track = _recentTracks.first;
@@ -2296,7 +2302,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   }
 
   /// 「光盘」分区：从光盘添加的专辑 + 有盘面扫描图的 CD 专辑，与专辑分区同一套
-  /// 卡片 / 样式。
+  /// 卡片 / 样式；已配对设备上的光盘排在本机的后面。
   Widget _discSection(
     BuildContext context,
     MusicLibrarySnapshot snap,
@@ -2306,7 +2312,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       for (final MusicAlbumRow a in snap.albums)
         if (a.discUid != null || _discArt.containsKey(a.albumUid)) a,
     ];
-    if (discs.isEmpty) {
+    final Set<String> remote = <String>{
+      for (final MusicDeviceLibrary d in _devices) ...d.discAlbumIds,
+    };
+    final List<MusicServerAlbumRef> deviceDiscs = <MusicServerAlbumRef>[
+      for (final MusicServerAlbumRef a in snap.deviceAlbums)
+        if (remote.contains(a.album.id)) a,
+    ];
+    if (discs.isEmpty && deviceDiscs.isEmpty) {
       return _aboveEmptyState(
         context,
         leading,
@@ -2321,6 +2334,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       key: const ValueKey<String>('music-library-discs'),
       snapshot: snap,
       albums: discs,
+      serverAlbums: deviceDiscs,
       discArt: _discArt,
       onOpen: _openAlbum,
       style: _libraryStyle(context, MusicLibrarySection.discs),
@@ -2475,6 +2489,8 @@ class _AlbumGrid extends StatelessWidget {
           browser: ref.browser,
           album: ref.album,
           device: ref.device,
+          // 服务器专辑没有盘面图来源；设备专辑的 id 就是专辑 uid。
+          discArtPath: ref.device == null ? null : discArt[ref.album.id],
           size: block,
         );
       }
@@ -2627,7 +2643,13 @@ class _AlbumCard extends ConsumerWidget {
             ),
         ],
         tintImage: tint,
-        disc: discArt == null ? null : musicDiscArtImage(discArt),
+        disc: discArt == null
+            ? null
+            : musicDiscArtImage(
+                discArt,
+                coverPath: rootRegistry.tryResolveNullable(album.coverPath),
+                embeddedFromPath: embeddedCoverPath,
+              ),
         // 与书架 / 漫画 / 视频同一套文字区：副行「歌手 · 年份」，音频规格进
         // chip（有盘面图时 chip 是「CD」、规格不再重复），光盘规格徽标排在文字区
         // 底部。

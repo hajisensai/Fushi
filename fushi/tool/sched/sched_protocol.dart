@@ -741,7 +741,32 @@ const int kSchedProtocol = 1;
 /// 105: the owner's machine says how a session's job goes while it runs, a job
 /// of a session goes on to the next scheduler as any other does, and what a job
 /// waits for names the cloud machines on their way. Message fields unchanged.
-const int kSchedGeneration = 105;
+///
+/// 106: assistance also takes a pull request whose fast gate, package tests or
+/// extension checks queue at once, the test libraries being cached. Message
+/// fields unchanged.
+///
+/// 107: every scheduler with one mailbox uses the same cloud machines: one
+/// outbox for each, an inbox of its own for each scheduler (BUG-7018). A
+/// machine another one works on is placed around, one that another asked for is
+/// not asked for twice. `sessionBox` may be `box`. Message fields unchanged.
+///
+/// 108: which of the schedulers of a pool starts a machine is settled by a
+/// push onto one branch of the mailbox, a machine is another's while it has the
+/// lock there, and a snapshot is sent ahead only to a machine held here
+/// (BUG-7024). Message fields unchanged.
+///
+/// 109: assistance also runs shards of the full run a develop commit waits
+/// with in release.yml, where this machine may sign them; dist_test
+/// --as-hosted. Message fields unchanged.
+///
+/// 110: a Linux machine may take app tests (`itest`), each start of the app with
+/// a display and a session bus of its own. Message fields unchanged.
+///
+/// 111: a cloud machine's result counts for a release only where the owner says
+/// that its mailbox is the machines' alone (`boxIsMachinesOnly`), and no
+/// session has a branch there. Message fields unchanged.
+const int kSchedGeneration = 111;
 
 /// Where a step of granted work asks for its compiler threads
 /// (tool/compile_slot.py), in the environment of everything granted here:

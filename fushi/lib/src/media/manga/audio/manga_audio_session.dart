@@ -48,6 +48,9 @@ class _ControllerPort implements MangaAudioPlayerPort {
   double get speed => _c.selectedSpeed;
 
   @override
+  double? get relistenSpeed => _c.relistenSpeed;
+
+  @override
   double get volume => _c.volume;
 
   @override

@@ -25,16 +25,37 @@ endif()
 set(FUSHI_ORT_DIR "${CMAKE_BINARY_DIR}/onnxruntime-${FUSHI_ORT_VERSION}")
 set(FUSHI_ORT_SO "${FUSHI_ORT_DIR}/runtimes/${FUSHI_ORT_RID}/native/libonnxruntime.so")
 if(NOT EXISTS "${FUSHI_ORT_SO}")
-  set(_fushi_ort_nupkg "${CMAKE_BINARY_DIR}/onnxruntime-${FUSHI_ORT_VERSION}.nupkg")
-  file(DOWNLOAD
-    "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${FUSHI_ORT_VERSION}/microsoft.ml.onnxruntime.${FUSHI_ORT_VERSION}.nupkg"
-    "${_fushi_ort_nupkg}"
-    EXPECTED_HASH "SHA256=${FUSHI_ORT_NUPKG_SHA256}"
-    TLS_VERIFY ON
-    STATUS _fushi_ort_status)
-  list(GET _fushi_ort_status 0 _fushi_ort_code)
-  if(NOT _fushi_ort_code EQUAL 0)
-    message(FATAL_ERROR "ONNX Runtime ${FUSHI_ORT_VERSION} download failed: ${_fushi_ort_status}")
+  # 下载放本用户的缓存（120 MB，按 sha256 命名），同一台机器的各检出只下一次：慢线路上
+  # 每个检出各下一遍，断一次整个构建就红（2026-12-31，self-linux）。没有 HOME 时退回构建目录。
+  if(NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+    set(_fushi_ort_cache "$ENV{XDG_CACHE_HOME}/fushi/downloads")
+  elseif(NOT "$ENV{HOME}" STREQUAL "")
+    set(_fushi_ort_cache "$ENV{HOME}/.cache/fushi/downloads")
+  else()
+    set(_fushi_ort_cache "${CMAKE_BINARY_DIR}")
+  endif()
+  set(_fushi_ort_nupkg "${_fushi_ort_cache}/${FUSHI_ORT_NUPKG_SHA256}.nupkg")
+  set(_fushi_ort_have "")
+  if(EXISTS "${_fushi_ort_nupkg}")
+    file(SHA256 "${_fushi_ort_nupkg}" _fushi_ort_have)
+  endif()
+  if(NOT _fushi_ort_have STREQUAL FUSHI_ORT_NUPKG_SHA256)
+    file(MAKE_DIRECTORY "${_fushi_ort_cache}")
+    # 先下到自己的临时名、核对后一次改名：并发的构建和断掉的下载都不会留下半个文件。
+    string(RANDOM LENGTH 12 _fushi_ort_token)
+    set(_fushi_ort_part "${_fushi_ort_nupkg}.${_fushi_ort_token}.part")
+    file(DOWNLOAD
+      "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${FUSHI_ORT_VERSION}/microsoft.ml.onnxruntime.${FUSHI_ORT_VERSION}.nupkg"
+      "${_fushi_ort_part}"
+      EXPECTED_HASH "SHA256=${FUSHI_ORT_NUPKG_SHA256}"
+      TLS_VERIFY ON
+      STATUS _fushi_ort_status)
+    list(GET _fushi_ort_status 0 _fushi_ort_code)
+    if(NOT _fushi_ort_code EQUAL 0)
+      file(REMOVE "${_fushi_ort_part}")
+      message(FATAL_ERROR "ONNX Runtime ${FUSHI_ORT_VERSION} download failed: ${_fushi_ort_status}")
+    endif()
+    file(RENAME "${_fushi_ort_part}" "${_fushi_ort_nupkg}")
   endif()
   file(REMOVE_RECURSE "${FUSHI_ORT_DIR}")
   file(MAKE_DIRECTORY "${FUSHI_ORT_DIR}")
@@ -45,7 +66,6 @@ if(NOT EXISTS "${FUSHI_ORT_SO}")
   if(NOT _fushi_ort_extract EQUAL 0)
     message(FATAL_ERROR "Extracting ${_fushi_ort_nupkg} failed: ${_fushi_ort_extract}")
   endif()
-  file(REMOVE "${_fushi_ort_nupkg}")
   if(NOT EXISTS "${FUSHI_ORT_SO}")
     message(FATAL_ERROR "ONNX Runtime artifact missing: ${FUSHI_ORT_SO}")
   endif()
