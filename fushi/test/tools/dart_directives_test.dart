@@ -83,7 +83,7 @@ void main() {
       '@A(const <String, int>{\')\': 1})',
       "@Skip('\${kOn ? ')' : \"'\"} (')",
       "@Skip(r'\${')",
-      "@Skip(\'\'\')\'(\'\'\')",
+      "@Skip(''')'(''')",
     ]) {
       final ({List<String> uris, bool complete, bool cut}) d =
           dartDirectiveUris("$a\nlibrary;\nimport 'h.dart';\nvar x = 1;\n");

@@ -9,6 +9,7 @@
 ///   成品时要 `confirm=true`（否则 409），本机卷在标注 / 生成时 409；再起后台任务。
 library;
 
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -203,10 +204,11 @@ class _PackageHandlers {
       // 整个系列：只取能导出的卷——要成品的话是有登记成品的卷（没有成品的卷要
       // 明确点名或用 scriptOnly），只要演出稿的话是本地漫画卷全部。
       final FushiDatabase db = _deps.appModel.database;
+      final CtlLibraryLookup lookup = await CtlLibraryLookup(db).pinned();
       final bool scriptOnly = call.optBool('scriptOnly') ?? false;
       final List<String> picked = <String>[];
       for (final String key in members) {
-        final EpubBookRow? row = await db.getEpubBook(key);
+        final EpubBookRow? row = await lookup.book(key);
         if (row == null || !isLocalMangaVolume(row)) continue;
         if (!scriptOnly && !await mangaHasAudio(db, key)) continue;
         picked.add(key);

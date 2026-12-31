@@ -20,6 +20,8 @@ import 'package:fushi_engine/media/video/video_originals.dart'
 
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/models/app_model.dart' show downloadCenterProvider;
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/ctl_library_lookup.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -125,22 +127,26 @@ Future<List<String>> _targetUids(FushiDatabase db, OpArgs args) async {
       '至少给一个',
     );
   }
+  final CtlLibraryLookup lookup = await CtlLibraryLookup(db).pinned();
+  final MediaVisibility visibility = await lookup.visibility();
   final Set<String> uids = <String>{};
   for (final String raw in keys) {
     final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
     if (key == null || key.store != LibraryCtlStore.video) {
       throw CtlFailure.badRequest('只能归档视频条目（video:<id>）：$raw');
     }
+    await lookup.requireVideo(key.id);
     uids.add(key.id);
   }
   for (final String raw in collections) {
     final int? id = int.tryParse(raw);
     if (id == null) throw CtlFailure.badRequest('合集 id 必须是整数：$raw');
-    if (await db.getMediaCollectionById(id) == null) {
+    if (await lookup.collection(id) == null) {
       throw CtlFailure.notFound('没有合集 $id');
     }
     for (final MediaCollectionItemRow m in await db.getCollectionItems(id)) {
-      if (MediaKind.tryParse(m.mediaType) == MediaKind.video) {
+      if (MediaKind.tryParse(m.mediaType) == MediaKind.video &&
+          !visibility.hidesVideo(m.entryKey)) {
         uids.add(m.entryKey);
       }
     }

@@ -319,8 +319,9 @@ void main() {
               argumentList.arguments.single,
             _ => null,
           };
-          if (name case SimpleStringLiteral(:final String value))
+          if (name case SimpleStringLiteral(:final String value)) {
             read.add(value);
+          }
         }
       }
       expect(read, contains('CHROME_EXECUTABLE'));

@@ -563,13 +563,11 @@ void main() {
     ).readAsStringSync().trim().split(' ');
     expect(started, hasLength(2));
     for (final String pid in started) {
-      final ProcessResult alive = await Process.run(bash, <String>[
-        '-c',
-        r'kill -0 "$1" 2> /dev/null',
-        'alive',
-        pid,
-      ]);
-      expect(alive.exitCode, isNot(0), reason: 'pid $pid still runs');
+      expect(
+        workerProcessRuns(bash, pid),
+        isFalse,
+        reason: 'pid $pid still runs',
+      );
     }
   });
 

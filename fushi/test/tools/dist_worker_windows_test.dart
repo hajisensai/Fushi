@@ -49,12 +49,7 @@ void main() {
     }
   });
 
-  bool alive(String pid) =>
-      Process.runSync(bash, <String>[
-        '-c',
-        'kill -0 $pid',
-      ], environment: workerScriptEnv()).exitCode ==
-      0;
+  bool alive(String pid) => workerProcessRuns(bash, pid);
 
   String read(String name) => File('$state/$name').readAsStringSync().trim();
 
