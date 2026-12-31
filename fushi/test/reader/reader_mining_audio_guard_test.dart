@@ -31,7 +31,7 @@ void main() {
         variableInitializerIn(
           DartSource.file(
             'lib/src/pages/implementations/reader_fushi/mining.part.dart',
-          ).body('_prepareMiningContext'),
+          ).body('_captureMiningInputs'),
           'snapshotSentenceOffset',
         ).toSource(),
         '_mining.draft.isLocked ? null : _selection.sentenceOffset',
