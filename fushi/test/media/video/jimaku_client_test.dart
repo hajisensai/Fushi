@@ -148,6 +148,26 @@ void main() {
       expect(detectSubtitleLanguage('ep01.1080p.srt'), isNull);
     });
 
+    test('复合标记、台标与白名单外语言不挡住日 / 中 / 英', () {
+      const Map<String, String?> cases = <String, String?>{
+        'Show 01 [CHS_JPN].ass': 'zh',
+        'Show 01 [JP-SC].ass': 'ja',
+        'Show 01 [sc-jp].ass': 'zh',
+        'Show.01.ENG-JPN.srt': 'en',
+        'Show.01.English-SDH.srt': 'en',
+        '[BS][JPN] Show 01.ass': 'ja',
+        'Watch (It) [JPN].srt': 'ja',
+        'Say.It [JPN].srt': 'ja',
+        'No.Game.No.[JPN].srt': 'ja',
+        'Show 日本語.fr.srt': 'ja',
+        'Show.S01E01.ja[cc].srt': 'ja',
+        'Show 日文简体.srt': 'zh',
+      };
+      cases.forEach((String name, String? want) {
+        expect(detectSubtitleLanguage(name), want, reason: name);
+      });
+    });
+
     test('印地语标记：.hi. / .hin. / [Hindi] / 天城文标记；不误判英文 hi 或听障 [HI]', () {
       expect(detectSubtitleLanguage('ep01.hi.srt'), 'hi');
       expect(detectSubtitleLanguage('ep01.hin.ass'), 'hi');

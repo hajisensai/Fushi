@@ -50,13 +50,14 @@ A single space-delimited letter contract is kept aligned across all three layers
 `text_processor::headword_fold` previously deleted every Unicode `Mn` mark except kana dakuten/handakuten (`U+3099`/`U+309A`). In Brahmic abugidas, essential orthography—Devanagari halant (`्`), `Mn` matras (`ु ू ृ े ै`), anusvara (`ं`), chandrabindu (`ँ`), and nukta (`़`)—is `Mn`, whereas `ा ि ी ो ौ` are `Mc`. Stripping all `Mn` corrupted headwords (`हिन्दी` → `हिनदी`, `किताबें` → `किताब`, `मेरा` → `मरा`).
 
 ### Fix (`fold v3`)
-Replace blanket `Mn` stripping with an explicit allowlist helper `is_fold_stripped_mark(char32_t)` that strips `UTF8PROC_CATEGORY_MN` **only** in optional diacritical/cantillation/vowel-point blocks:
-- Combining Diacritical Marks: `0x0300–036F`, `0x1AB0–1AFF`, `0x1DC0–1DFF`, `0xFE20–FE2F`
-- Hebrew cantillation / niqqud: `0x0591–05C7`
-- Arabic harakat / tashkil / Quranic marks: `0x0610–061A`, `0x064B–065F`, `0x0670`, `0x06D6–06ED`
+`is_fold_stripped_mark(char32_t)` keeps deleting every `UTF8PROC_CATEGORY_MN` mark **by default** (diacritics, vowel points, cantillation, variation selectors `U+FE00–FE0F` / IVS `U+E0100–E01EF`, Mongolian FVS, Cyrillic combining marks, …) and only exempts marks that are part of the spelling:
+- kana dakuten / handakuten `U+3099` / `U+309A` (as in v2)
+- abugida blocks listed in `kSpellingMarkBlocks` (Devanagari … Sinhala, Thai, Lao, Tibetan, Myanmar, Khmer, Philippine and Indonesian scripts, Thaana, supplementary-plane Brahmic scripts)
+
+The predicate is "delete unless registered as spelling", not a strip allowlist: an allowlist silently keeps every optional mark nobody thought of (variation selectors made `葛` + IVS and `葛` different headwords).
 
 Properties:
-- Preserves 100% of existing behavior for ASCII, Latin, Greek, Cyrillic, Armenian, Hebrew, Arabic, Japanese, Korean, and Chinese.
+- Preserves 100% of existing (v2) behavior for every script outside `kSpellingMarkBlocks`: ASCII, Latin, Greek, Cyrillic, Armenian, Hebrew, Arabic, Japanese, Korean, and Chinese.
 - Preserves all essential Devanagari `Mn` marks (including nukta `U+093C`, keeping `सज़ा`/`सजा` and `ड़`/`ढ़` distinct while NFKD→NFC unifies precomposed `U+0958–095F` with canonical `base + U+093C`).
 - Preserves the MDX StripKey invariant (`mdx_strip_key(a) == mdx_strip_key(b) != "" => headword_fold(a) == headword_fold(b)`).
 

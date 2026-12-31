@@ -35,8 +35,11 @@ final class SubtitleFilenameLanguage {
   String toString() => 'SubtitleFilenameLanguage(code: $code, tag: $tag)';
 }
 
-/// ISO 639-2/T、639-2/B 与常见俗写 → ISO 639-1 两字母主语言码（全仓唯一表）。
-const Map<String, String> kSubtitleLanguageAliases = <String, String>{
+/// 自由文本 / 文件名里**单独一个词**就能当语言认的三字母码与俗写。
+///
+/// 新增条目前先想它是不是常见英文词：下面 [_kDeclaredOnlyLanguageAliases] 里的 `cat` /
+/// `may` / `ice` / `dan` 就是因此不能放进来的。
+const Map<String, String> _kFreeTextLanguageAliases = <String, String>{
   'jpn': 'ja',
   'jp': 'ja',
   'kor': 'ko',
@@ -67,8 +70,14 @@ const Map<String, String> kSubtitleLanguageAliases = <String, String>{
   'bul': 'bg',
   'srp': 'sr',
   'fas': 'fa',
-  'per': 'fa',
   'hin': 'hi',
+};
+
+/// 只在**声明过的语言标签**（mkv 轨 tag、provider 报的语言、用户填的偏好条目）里认的
+/// ISO 639-2 码。它们大多撞英文常用词（`cat` / `may` / `mar` / `ice` / `mac` / `dan` /
+/// `per` / `sin`…），片名里出现不是语言证据，见 [_labelWordLanguageCode]。
+const Map<String, String> _kDeclaredOnlyLanguageAliases = <String, String>{
+  'per': 'fa',
   'swe': 'sv',
   'dan': 'da',
   'nor': 'no',
@@ -138,7 +147,22 @@ const Map<String, String> kSubtitleLanguageAliases = <String, String>{
   'aze': 'az',
 };
 
-/// 已知的字幕 ISO 639-1 两字母语言码全集：区分真语言段（`en` / `nl` / `sv` / `ms`）
+/// ISO 639-2/T、639-2/B 与常见俗写 → ISO 639-1 两字母主语言码（全仓唯一表）。
+const Map<String, String> kSubtitleLanguageAliases = <String, String>{
+  ..._kFreeTextLanguageAliases,
+  ..._kDeclaredOnlyLanguageAliases,
+};
+
+/// 文件名里（点分段 / 括号标记）凭**代码**就认的语言。别的语言在文件名里要写全名
+/// （`Show.Swedish.srt`）：`no` / `is` / `my` / `be` / `ms` / `bs` 这些两字母码在片名里
+/// 是英文词或台标（`No.Game.No.srt`、`[BS]`），认了就把语言标错。
+const Set<String> kFilenameLanguageCodes = <String>{
+  'ja', 'zh', 'en', 'ko', 'es', 'pt', 'fr', 'de', 'it', 'ru', //
+  'ar', 'th', 'vi', 'id', 'tr', 'pl', 'uk', 'bg', 'sr', 'fa', 'hi',
+};
+
+/// 已知的字幕 ISO 639-1 两字母语言码全集（只用来判断一个**声明过的**标签，以及 `.hi`
+/// 前面那一段是不是别的语言）：区分真语言段（`en` / `nl` / `sv` / `ms`）
 /// 与非语言缩写（`tv` / `hd` / `bd` / `cd` / `cc` / `ep`）。
 const Set<String> kKnownSubtitleLanguageCodes = <String>{
   'ja',
@@ -254,6 +278,7 @@ const Map<String, String> kSubtitleLanguageFullNames = <String, String>{
   'tiếng việt': 'vi',
   'indonesian': 'id',
   'bahasa indonesia': 'id',
+  'malayalam': 'ml', // 必须排在 'malay' 前：子串查找先到先得
   'malay': 'ms',
   'bahasa melayu': 'ms',
   'dutch': 'nl',
@@ -333,7 +358,6 @@ const Map<String, String> kSubtitleLanguageNameMap = <String, String>{
 const Map<String, String> _kExplicitNativeMarkers = <String, String>{
   '日本語': 'ja',
   '日语': 'ja',
-  '日文': 'ja',
   '简体': 'zh',
   '簡体': 'zh',
   '繁體': 'zh',
@@ -342,10 +366,15 @@ const Map<String, String> _kExplicitNativeMarkers = <String, String>{
   '英語': 'en',
   '英语': 'en',
   '한국어': 'ko',
+  '日文': 'ja',
   'हिन्दी': 'hi',
   'हिंदी': 'hi',
   '印地语': 'hi',
 };
+
+/// 与字幕修饰缩写同形的语言码（`hi` = Hindi，也是 Hearing Impaired）。裸写时不是语言
+/// 证据，要靠位置或合法的 script / region 子标签才能定；其余语言码没有这个问题。
+const Set<String> _kAnnotationHomographCodes = <String>{'hi'};
 
 /// 合法的印地语 BCP-47 script 子标签白名单。
 const Set<String> _kValidHindiScriptSubtags = <String>{'deva', 'latn'};
@@ -477,14 +506,8 @@ final RegExp _kSubtitleFilenameExtension = RegExp(
 /// `embeddedSubtitleTrackLabel` 的结构化语言槽（`内封 2: hi / subrip`）。
 final RegExp _kEmbeddedHiLanguageSlot = RegExp(r'^内封\s+\d+:\s*hi\s*/');
 
-final RegExp _kSubtitleLabelSeparator = RegExp(
-  r'[^\p{L}\p{N}\p{M}]+',
-  unicode: true,
-);
-
-/// 保留连字符 / 下划线复合标签的词切分（`ep01.hi-sdh.srt` 保持 `hi-sdh` 整体，
-/// 不会拆成裸 `hi` + `sdh`；`HI - English` 两侧有空格照常分成 `HI` 和 `English`）。
-final RegExp _kSubtitleLabelToken = RegExp(
+/// 用 `-` / `_` 连着的一整段（`CHS_JPN` / `zh-TW` / `hi-IN` / `Show_01_Japanese`）。
+final RegExp _kSubtitleLabelCompound = RegExp(
   r'[\p{L}\p{N}\p{M}]+(?:[-_][\p{L}\p{N}\p{M}]+)*',
   unicode: true,
 );
@@ -526,8 +549,34 @@ bool isValidHindiBcp47Subtags(Iterable<String> subtags) {
   return false;
 }
 
-String _stripTrailingBracketModifier(String rawToken) =>
-    rawToken.trim().replaceAll(_kTrailingBracketSuffix, '').trim();
+/// 剥掉尾部方括号修饰（Netflix 抽轨的 `ja[cc]` / `en[sdh]`）。方括号里若是语言
+/// （`It [JPN]`）就不是修饰，原样留下，交给括号标记那一步认。
+String _stripTrailingBracketModifier(String rawToken) {
+  final String trimmed = rawToken.trim();
+  final Match? suffix = _kTrailingBracketSuffix.firstMatch(trimmed);
+  if (suffix == null) return trimmed;
+  final String inner = trimmed
+      .substring(suffix.start + 1, trimmed.length - 1)
+      .trim()
+      .toLowerCase();
+  final String head = inner.split(RegExp('[-_]')).first;
+  final String? code = _labelWordLanguageCode(head);
+  if (code != null &&
+      kFilenameLanguageCodes.contains(code) &&
+      !_kAnnotationHomographCodes.contains(head)) {
+    return trimmed;
+  }
+  return trimmed.substring(0, suffix.start).trim();
+}
+
+/// 自由文本（轨标题 / 文件名）里的一个词 → 语言码；不是语言写法返回 null。
+///
+/// 与 [trackPreferenceLanguageCode] 的差别只有一条：[_kDeclaredOnlyLanguageAliases]
+/// 不算，`The Cat` 不是加泰罗尼亚语。
+String? _labelWordLanguageCode(String word) =>
+    _kDeclaredOnlyLanguageAliases.containsKey(word.toLowerCase())
+    ? null
+    : trackPreferenceLanguageCode(word);
 
 /// BCP-47 / ISO 639 语言标签 → 字幕域比较用的基础语言码（小写两字母为主）。
 ///
@@ -586,46 +635,69 @@ String? knownSubtitleLanguageCode(String? token) {
   return code;
 }
 
-/// 把单个文件名 / 标签 token 解析为 `(code, tag)`（保留合法 BCP-47 子标签大小写，如
-/// `zh-Hans` / `hi-Deva` / `hi-IN`）。[knownOnly] 为 true 时只认已知语言。
+/// 把文件名里的一段（点分段 / 括号内容）解析为 `(code, tag)`，保留合法 BCP-47 子标签的
+/// 写法（`zh-Hans` / `hi-IN`）；不是语言返回 null。
+///
+/// 代码写法只认 [kFilenameLanguageCodes]，全名（`English` / `Swedish`）都认；复合段
+/// （`CHS-JPN` / `English-SDH`）按打头那一段定。[anyDeclaredCode] 时代码放宽到
+/// [kKnownSubtitleLanguageCodes]，只给「这段是不是夹在 `.hi` 前面的语言」用。
 SubtitleFilenameLanguage? parseSubtitleLanguageToken(
   String? rawToken, {
-  bool knownOnly = false,
+  bool anyDeclaredCode = false,
 }) {
   final String stripped = _stripTrailingBracketModifier(rawToken ?? '');
   if (stripped.isEmpty) return null;
-  final String lower = stripped.toLowerCase();
-  final String? named = kSubtitleLanguageNameMap[lower];
+  final List<String> parts = stripped.split(RegExp(r'[-_]'));
+  // 全名打头的复合段（`English-SDH` / `sc-jp`）后面只能是修饰或别的语言，否则是普通词
+  // 组（`English-Patient`）。
+  final String? named =
+      kSubtitleLanguageNameMap[stripped.toLowerCase()] ??
+      (parts.skip(1).any(_isLanguageSubtag)
+          ? null
+          : kSubtitleLanguageNameMap[parts.first.toLowerCase()]);
   if (named != null) {
     return SubtitleFilenameLanguage(code: named, tag: named);
   }
   if (!_kBcp47LikeToken.hasMatch(stripped)) return null;
-  final List<String> parts = stripped.split(RegExp(r'[-_]'));
-  final String primaryLower = parts.first.toLowerCase();
-  if (primaryLower == 'hi' &&
-      parts.length > 1 &&
-      !isValidHindiBcp47Subtags(parts.skip(1))) {
+  if (!anyDeclaredCode && _labelWordLanguageCode(parts.first) == null) {
     return null;
   }
-  final String? code = normalizeSubtitleLanguageCode(stripped);
-  if (code == null || code.length != 2) return null;
-  if (knownOnly && !kKnownSubtitleLanguageCodes.contains(code)) return null;
-  final String tag = parts.length == 1
-      ? code
-      : <String>[code, ...parts.skip(1)].join('-');
-  return SubtitleFilenameLanguage(code: code, tag: tag);
+  final String? code = trackPreferenceLanguageCode(stripped);
+  final Set<String> accepted = anyDeclaredCode
+      ? kKnownSubtitleLanguageCodes
+      : kFilenameLanguageCodes;
+  if (code == null || !accepted.contains(code)) return null;
+  return SubtitleFilenameLanguage(
+    code: code,
+    tag: <String>[
+      code,
+      ...parts.skip(1).takeWhile(_isLanguageSubtag),
+    ].join('-'),
+  );
 }
 
-/// 字幕轨标签 / 文件名按词切分（保留 `\p{M}` 组合记号，天城文等元音符号不截断词）。
-Iterable<String> subtitleLabelWords(String label) => label
-    .toLowerCase()
-    .split(_kSubtitleLabelSeparator)
-    .where((String w) => w.isNotEmpty);
+/// 复合段里跟在语言后面的 [part] 是它的子标签（`Hans` / `BR`），不是第二种语言
+/// （`CHS-JPN` 的 `JPN`）或字幕修饰（`en-sdh` 的 `sdh`）。
+bool _isLanguageSubtag(String part) {
+  final String lower = part.toLowerCase();
+  // 粤语 / 官话是 zh 的合法 extlang（`zh-yue`）。
+  if (lower == 'yue' || lower == 'cmn') return true;
+  return !kSubtitleLanguageNameMap.containsKey(lower) &&
+      !_kFreeTextLanguageAliases.containsKey(lower) &&
+      !_kSubtitleFilenameModifiers.contains(lower);
+}
 
-/// 保留原大小写与复合连字符标签的词切分（供消歧器与目标语言判定共用）。
+/// 字幕轨标签 / 文件名里的词（保留原大小写；`\p{M}` 算词内，天城文元音符不截断词）。
+///
+/// 每个词都单独给出，`CHS_JPN` / `JP_SC` / `English-SDH` / `Show_01_Japanese` 里的语言
+/// 才都认得到；用 `-` / `_` 连着的整段另外先给一次，`zh-TW` / `hi-IN` 这类要靠子标签
+/// 才能定的由它定。
 Iterable<String> subtitleLabelTokens(String label) sync* {
-  for (final RegExpMatch m in _kSubtitleLabelToken.allMatches(label)) {
-    yield m.group(0)!;
+  for (final RegExpMatch m in _kSubtitleLabelCompound.allMatches(label)) {
+    final String compound = m.group(0)!;
+    final List<String> words = compound.split(RegExp('[-_]+'));
+    if (words.length > 1) yield compound;
+    yield* words;
   }
 }
 
@@ -644,7 +716,26 @@ Iterable<String> subtitleLabelTokens(String label) sync* {
 /// 2. 显式母语 / 中文标记（`日本語` / `简体` / `繁體` / `中文` / `हिन्दी` / `हिंदी` / `印地语` 等）。
 /// 3. 方括号 / 圆括号语言标记（`[CHS]` / `[JP]` / `(English)` / `[zh-Hans]` / `[hi-Deva]`），
 ///    跳过裸 `[HI]` / `(HI)` 与不合法的 `hi-*`（`[HI-EN]` / `[Hi-Fi]` / `[HI-CC]`）。
-SubtitleFilenameLanguage? detectSubtitleFilenameLanguage(String fileName) {
+///
+/// [only] 非空时只有这些语言算数：别的语言码当普通词跳过、继续往下找（调用方只分得清
+/// 几种语言时用，`(It) [JPN].srt` 才不会停在意大利语上）。
+SubtitleFilenameLanguage? detectSubtitleFilenameLanguage(
+  String fileName, {
+  Set<String>? only,
+}) {
+  final SubtitleFilenameLanguage? found = _detectFilenameLanguage(
+    fileName,
+    (String code) => only == null || only.contains(code),
+  );
+  return found == null || only == null || only.contains(found.code)
+      ? found
+      : null;
+}
+
+SubtitleFilenameLanguage? _detectFilenameLanguage(
+  String fileName,
+  bool Function(String code) accepts,
+) {
   final String name = p.basename(fileName.trim());
   if (name.isEmpty) return null;
 
@@ -654,12 +745,11 @@ SubtitleFilenameLanguage? detectSubtitleFilenameLanguage(String fileName) {
     final String rawPenultimate = parts[parts.length - 2].trim();
     final SubtitleFilenameLanguage? byTag = parseSubtitleLanguageToken(
       rawPenultimate,
-      knownOnly: true,
     );
-    if (byTag != null) {
+    if (byTag != null && accepts(byTag.code)) {
       // 裸 `.hi` / `.HI`（不含 `[cc]` 等 Netflix 修饰、不含 `-IN`/`-Deva`、不是 `hin`/`hindi`）
       // 需要按上下文消歧：听障（Hearing Impaired）还是印地语。
-      if (byTag.code == 'hi' && rawPenultimate.toLowerCase() == 'hi') {
+      if (_isAnnotationHomograph(rawPenultimate)) {
         final SubtitleFilenameLanguage? preceding = _precedingNonHindiLanguage(
           parts,
         );
@@ -677,8 +767,11 @@ SubtitleFilenameLanguage? detectSubtitleFilenameLanguage(String fileName) {
   if (byNative != null) return byNative;
 
   // ③ 方括号 / 圆括号语言标记（如 [JP] / [CHS] / (English) / [zh-Hans] / [hi-Deva]）。
-  return _bracketLanguageMarker(name);
+  return _bracketLanguageMarker(name, accepts: accepts);
 }
+
+bool _isAnnotationHomograph(String token) =>
+    _kAnnotationHomographCodes.contains(token.trim().toLowerCase());
 
 SubtitleFilenameLanguage? _explicitNativeMarker(String text) {
   for (final MapEntry<String, String> entry
@@ -692,19 +785,18 @@ SubtitleFilenameLanguage? _explicitNativeMarker(String text) {
 
 SubtitleFilenameLanguage? _bracketLanguageMarker(
   String text, {
-  bool excludeHindi = false,
+  required bool Function(String code) accepts,
+  bool anyDeclaredCode = false,
 }) {
   for (final RegExpMatch m in _kBracketLanguagePattern.allMatches(text)) {
     final String raw = m.group(1)!;
     // 括号里的裸 `[HI]` / `(HI)` 在外语字幕里常指 Hearing Impaired，不按印地语判。
-    if (raw.toLowerCase() == 'hi') continue;
+    if (_isAnnotationHomograph(raw)) continue;
     final SubtitleFilenameLanguage? parsed = parseSubtitleLanguageToken(
       raw,
-      knownOnly: true,
+      anyDeclaredCode: anyDeclaredCode,
     );
-    if (parsed == null) continue;
-    if (excludeHindi && parsed.code == 'hi') continue;
-    return parsed;
+    if (parsed != null && accepts(parsed.code)) return parsed;
   }
   return null;
 }
@@ -718,7 +810,7 @@ SubtitleFilenameLanguage? _precedingNonHindiLanguage(List<String> parts) {
     if (_isSkippableBeforeHiToken(seg)) continue;
     final SubtitleFilenameLanguage? lang = parseSubtitleLanguageToken(
       seg,
-      knownOnly: true,
+      anyDeclaredCode: true,
     );
     if (lang != null && lang.code != 'hi') return lang;
     break;
@@ -728,7 +820,8 @@ SubtitleFilenameLanguage? _precedingNonHindiLanguage(List<String> parts) {
   final String prefix = parts.sublist(0, parts.length - 2).join('.');
   final SubtitleFilenameLanguage? byBracket = _bracketLanguageMarker(
     prefix,
-    excludeHindi: true,
+    accepts: (String code) => code != 'hi',
+    anyDeclaredCode: true,
   );
   if (byBracket != null) return byBracket;
   final SubtitleFilenameLanguage? byNative = _explicitNativeMarker(prefix);
@@ -748,10 +841,16 @@ bool _precededByReleaseOrModifier(List<String> parts) {
   return false;
 }
 
-bool _isUnambiguousHindiToken(String token) {
-  final String lower = token.trim().toLowerCase();
-  if (lower == 'hi') return false;
-  return trackPreferenceLanguageCode(token) == 'hi';
+bool _isUnambiguousHindiToken(String token) =>
+    !_isAnnotationHomograph(token) &&
+    trackPreferenceLanguageCode(token) == 'hi';
+
+/// [_labelWordLanguageCode] 里确实是已知语言的那些（`tv` / `dl` / `01` 不算）。
+String? _knownLabelWordCode(String token) {
+  final String? code = _labelWordLanguageCode(token);
+  return code != null && kKnownSubtitleLanguageCodes.contains(code)
+      ? code
+      : null;
 }
 
 /// 判断轨标签 / 文件名 [label] 是否命中语言码 [want]（[sourceLanguage] 为轨元数据语言）。
@@ -792,7 +891,7 @@ bool subtitleLabelMatchesLanguage(
     if (_explicitNativeMarker(trimmed)?.code == want) return true;
     return subtitleLabelTokens(
       trimmed,
-    ).any((String t) => trackPreferenceLanguageCode(t) == want);
+    ).any((String t) => _labelWordLanguageCode(t) == want);
   }
 
   if (want == 'hi') {
@@ -805,7 +904,7 @@ bool subtitleLabelMatchesLanguage(
   if (_explicitNativeMarker(trimmed)?.code == want) return true;
   return subtitleLabelTokens(
     trimmed,
-  ).any((String t) => trackPreferenceLanguageCode(t) == want);
+  ).any((String t) => _labelWordLanguageCode(t) == want);
 }
 
 /// 从轨标签 / 文件名解析单一语言码（供 `subtitle_language_target.dart` 的
@@ -827,18 +926,18 @@ String? resolveSubtitleLabelLanguageCode(
     );
     if (fileLang != null) return fileLang.code;
     for (final String token in subtitleLabelTokens(trimmed)) {
-      if (token.toLowerCase() == 'hi') continue;
+      if (_isAnnotationHomograph(token)) continue;
       final String? code =
-          knownSubtitleLanguageCode(token) ?? extraTokenCode?.call(token);
+          _knownLabelWordCode(token) ?? extraTokenCode?.call(token);
       if (code != null) return code;
     }
     return _explicitNativeMarker(trimmed)?.code;
   }
 
   for (final String token in subtitleLabelTokens(trimmed)) {
-    if (token.toLowerCase() == 'hi') continue;
+    if (_isAnnotationHomograph(token)) continue;
     final String? code =
-        knownSubtitleLanguageCode(token) ?? extraTokenCode?.call(token);
+        _knownLabelWordCode(token) ?? extraTokenCode?.call(token);
     if (code != null) return code;
   }
   final String? native = _explicitNativeMarker(trimmed)?.code;

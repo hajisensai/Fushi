@@ -43,7 +43,6 @@ export 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dar
         normalizeSubtitleLanguageCode,
         parseSubtitleLanguageToken,
         subtitleLabelTokens,
-        subtitleLabelWords,
         trackPreferenceLanguageCode;
 
 /// 字幕语言码 → 母语写法显示名；表外回退原码大写。
@@ -162,14 +161,29 @@ List<String> parseSubtitleLanguagePreferences(String? raw) {
 
 bool _partMatches(SubtitleSource source, String part) {
   final String? want = trackPreferenceLanguageCode(part);
-  if (want != null) {
-    return subtitleLabelMatchesLanguage(
-      source.label,
-      want,
-      sourceLanguage: source.language,
-    );
+  if (want != null &&
+      subtitleLabelMatchesLanguage(
+        source.label,
+        want,
+        sourceLanguage: source.language,
+      )) {
+    return true;
   }
-  return part.length >= 3 && source.label.toLowerCase().contains(part);
+  return part.length >= 3 &&
+      _labelOutsideOtherLanguageNames(source.label, want).contains(part);
+}
+
+/// 子串兜底要查的文字（小写）。[want] 是条目表示的语言时先去掉**别的**语言的全名：
+/// 连写的标记（`JapaneseSubs` / `CHSJPN`）仍命中，而 `hin` 不会命中 `Chinese`、`ind`
+/// 不会命中 `Hindi`。
+String _labelOutsideOtherLanguageNames(String label, String? want) {
+  String text = label.toLowerCase();
+  if (want == null) return text;
+  for (final MapEntry<String, String> name
+      in kSubtitleLanguageFullNames.entries) {
+    if (name.value != want) text = text.replaceAll(name.key, ' ');
+  }
+  return text;
 }
 
 /// [source] 是否命中单个偏好条目（`&` 连接的部分须全部命中）。

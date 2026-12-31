@@ -377,18 +377,19 @@ const Set<String> _kJimakuDetectedLanguages = <String>{
 };
 
 bool _isJimakuLanguageToken(String token) {
-  final String? code = parseSubtitleLanguageToken(token, knownOnly: true)?.code;
+  final String? code = parseSubtitleLanguageToken(token)?.code;
   return code != null && _kJimakuDetectedLanguages.contains(code);
 }
 
 /// 从字幕文件名识别语言代码（客户端启发式，Jimaku 无服务端语言过滤）。纯函数。
 ///
 /// 底层识别与 `.hi` / `hi-*` / `[HI]` 消歧统一走 [detectSubtitleFilenameLanguage]，
-/// 再投影到 Jimaku 粗粒度语言白名单：`ja` / `zh` / `en` / `ko` / `hi`；其它或认不出 → `null`。
-String? detectSubtitleLanguage(String fileName) {
-  final String? code = detectSubtitleFilenameLanguage(fileName)?.code;
-  return code != null && _kJimakuDetectedLanguages.contains(code) ? code : null;
-}
+/// 只认 Jimaku 粗粒度语言白名单：`ja` / `zh` / `en` / `ko` / `hi`；其它或认不出 → `null`。
+String? detectSubtitleLanguage(String fileName) =>
+    detectSubtitleFilenameLanguage(
+      fileName,
+      only: _kJimakuDetectedLanguages,
+    )?.code;
 
 /// 可选的 Jimaku 字幕语言代码（UI 选择器与设置项共用的单一真相源，顺序即展示顺序）。
 const List<String> kJimakuLanguageCodes = <String>['ja', 'zh', 'en', 'ko'];

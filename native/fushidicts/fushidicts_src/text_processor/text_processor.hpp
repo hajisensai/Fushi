@@ -100,9 +100,8 @@ namespace text_processor {
 ///   v1：删 Unicode Z* / P*；
 ///   v2：再删全部 ASCII 非字母数字（[mdx_strip_removes]，含 `$+<=>^`|~` 符号与控制字符），
 ///       与 MDX StripKey 同一判据（BUG-6053：StripKey 词典里 `C` 与 `C++` 互相定位不到）；
-///   v3：第 4 步不再无差别删全 Unicode Mn，只删拉丁/希腊/西里尔/希伯来/阿拉伯的可选变音符与
-///       元音点，保留天城文等婆罗米系元音附标文字构词必需的 Mn（halant ् / 元音符 ु ू ृ े ै /
-///       鼻化符 ं ँ / nukta ़）以及假名浊点 U+3099 / U+309A。
+///   v3：第 4 步的 Mn 除假名浊点外，再保留元音附标文字（天城文、泰文、高棉文……）构词必需的
+///       那些（halant ् / 元音符 ु ू ृ े ै / 鼻化符 ं ँ / nukta ़）；其余文字与 v2 一致。
 inline constexpr uint32_t kHeadwordFoldVersion = 3;
 
 /// MDX `StripKey="Yes"` 删掉的字符：ASCII 里一切非字母数字（空白、标点、符号、控制字符）。
@@ -118,10 +117,9 @@ constexpr bool mdx_strip_removes(char32_t c) {
 ///   1. 非法 UTF-8 按 U+FFFD 参与折叠；
 ///   2. NFKC（全半角、兼容字统一）；
 ///   3. Unicode 大小写折叠（utf8proc CASEFOLD）；
-///   4. 去可选变音符并删 ASCII 非字母数字：NFD 后删可选变音符 / 元音点（Combining Diacritical
-///      Marks、希伯来 niqqud / cantillation、阿拉伯 harakat / tashkil，保留天城文等元音附标
-///      文字必需的 Mn 与假名浊点 U+3099 / U+309A）与 [mdx_strip_removes] 的字符，再 NFC。ASCII
-///      非字母数字在合成与第 5 步之前删，删掉后两侧按「本来就没有它」处理（`ラ.ー` 同 `ラー`）；
+///   4. 去变音符并删 ASCII 非字母数字：NFD 后删 Mn 类（变音符、元音点、变体选择符 / IVS……，
+///      但保留假名的浊点 / 半浊点 U+3099 / U+309A 与元音附标文字的 Mn）与
+///      [mdx_strip_removes] 的字符，再 NFC。ASCII 非字母数字在合成与第 5 步之前删，删掉后两侧按「本来就没有它」处理（`ラ.ー` 同 `ラー`）；
 ///      `C++` / `C#` / `C` 同为 `c`，全角 `＋` 经 NFKC 成 `+` 后同样删；
 ///   5. 片假名 → 平假名（长音符折成前一假名的元音：ラーメン → らあめん）；
 ///   6. 删除空白与标点（Unicode Z* / P* 类，`【】・　` 等非 ASCII 的在这一步删）；

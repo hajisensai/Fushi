@@ -90,6 +90,24 @@ void main() {
       expect(SubtitleLanguageTarget.parse(null), isNull);
     });
 
+    test('复合标签与片名词不挡住日 / 中 / 英目标', () {
+      const SubtitleLanguageTarget ja = SubtitleLanguageTarget('ja');
+      const SubtitleLanguageTarget en = SubtitleLanguageTarget('en');
+      SubtitleTargetMatch match(SubtitleLanguageTarget target, String label) =>
+          matchSubtitleTarget(target, label: label);
+
+      expect(match(_hans, 'Show 01 CHS_JPN.ass'), SubtitleTargetMatch.exact);
+      expect(match(_hant, 'Show 01 CHT_JPN.ass'), SubtitleTargetMatch.exact);
+      expect(match(ja, 'Show - 01 JP_SC.ass'), SubtitleTargetMatch.exact);
+      expect(match(en, 'Show.S01E01.ENG-JPN.srt'), SubtitleTargetMatch.exact);
+      expect(match(ja, 'Show_01_Japanese.srt'), SubtitleTargetMatch.exact);
+      expect(match(en, 'Show 01 English-SDH.srt'), SubtitleTargetMatch.exact);
+      expect(match(_hant, 'Show 01 zh-TW'), SubtitleTargetMatch.exact);
+      // `Dan` / `Ice` 是片名词，不是丹麦语 / 冰岛语的三字母码。
+      expect(match(ja, 'Dan Doh - 01 Japanese.srt'), SubtitleTargetMatch.exact);
+      expect(match(en, 'The Ice Man - English.srt'), SubtitleTargetMatch.exact);
+    });
+
     test('听障 HI 标签不误判为印地语，且不阻断英文目标匹配', () {
       const SubtitleLanguageTarget en = SubtitleLanguageTarget('en');
       const SubtitleLanguageTarget hi = SubtitleLanguageTarget('hi');

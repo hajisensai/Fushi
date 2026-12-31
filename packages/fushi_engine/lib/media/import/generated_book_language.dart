@@ -94,7 +94,7 @@ String? resolveGeneratedBookLanguage(
 /// 文件名里的语言标记 → BCP 47：统一委托 [detectSubtitleFilenameLanguage]
 /// （含倒数第二段点分段、括号标记、母语标记与 `.hi` / `hi-*` / `[HI]` 消歧）。认不出 → null。
 String? fileNameLanguageTag(String fileName) =>
-    detectSubtitleFilenameLanguage(fileName)?.tag;
+    declaredLanguageTag(detectSubtitleFilenameLanguage(fileName)?.tag);
 
 List<String> _sample(Iterable<String> texts) {
   final List<String> out = <String>[];
@@ -143,10 +143,11 @@ String? declaredLanguageTag(String? raw) {
 /// 认不出返回 null，不瞎猜。
 String? languageTagFromName(String name) {
   final String value = name.toLowerCase();
-  if (value.contains('cantonese')) return 'yue';
   for (final MapEntry<String, String> entry
       in kSubtitleLanguageFullNames.entries) {
     if (value.contains(entry.key)) return entry.value;
   }
+  // 字幕域把粤语并进 zh，不在那张表里；写了中文名的（`Chinese (Cantonese)`）仍按 zh。
+  if (value.contains('cantonese')) return 'yue';
   return null;
 }

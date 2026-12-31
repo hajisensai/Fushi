@@ -8,7 +8,7 @@
 /// 主子标签匹配识别器，`zh` / `zh-Hans` / `zh-TW` 都能落到中文识别器。
 library;
 
-/// 「默认内容语言」没设时截屏识字与漫画系统 OCR 回落用的语言（Fushi 出厂面向日语）。
+/// 「默认内容语言」没设时的截屏识字、没标语言的漫画的 OCR 回落用的语言（Fushi 出厂面向日语）。
 const String kScreenOcrFallbackLanguage = 'ja';
 
 const Set<String> _kNonSpecificOcrLanguageSubtags = <String>{
@@ -61,13 +61,16 @@ String resolveScreenOcrLanguage(String defaultContentLanguage) =>
     usableOcrLanguageTag(defaultContentLanguage) ?? kScreenOcrFallbackLanguage;
 
 /// 漫画 OCR（系统 OCR / Google Lens）的语言优先级：
-/// 用户显式设置的 `manga_ocr_lens_language` → 书籍/来源语言 → [defaultContentLanguage]
-/// → [kScreenOcrFallbackLanguage]（`'ja'`）。
+/// 用户显式设置的 `manga_ocr_lens_language` → 书籍/来源语言 → [kScreenOcrFallbackLanguage]
+///（`'ja'`）。
+///
+/// 刻意不看「默认内容语言」：它是界面 / 查词的默认值，设成中文或英文却在读没标语言的
+/// 日漫的人很常见，跟着它走会把识别悄悄换成另一种语言，还让已识别的页按新语言重跑
+/// （语言进逐页缓存签名）。截屏识字没有「这本书」可问，才用 [resolveScreenOcrLanguage]。
 String resolveMangaOcrLanguage({
   String? explicitOcrLanguage,
   String? bookLanguage,
-  required String defaultContentLanguage,
 }) =>
     usableOcrLanguageTag(explicitOcrLanguage) ??
     usableOcrLanguageTag(bookLanguage) ??
-    resolveScreenOcrLanguage(defaultContentLanguage);
+    kScreenOcrFallbackLanguage;

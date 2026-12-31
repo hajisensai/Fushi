@@ -401,6 +401,71 @@ void main() {
       expect(pickSubtitleSourceByPreference(tracks, const <String>[]), isNull);
     });
 
+    SubtitleSource ext(String name) =>
+        SubtitleSource.external(externalPath: '/v/$name', label: name);
+
+    test('用 - / _ 连着的多语言 / 带修饰文件名，每一段都能命中', () {
+      const Map<String, List<String>> cases = <String, List<String>>{
+        'Show 01 CHS_JPN.ass': <String>['chs', 'jpn', 'ja', 'zh'],
+        'Show 01 [CHS_JPN].ass': <String>['chs', 'jpn'],
+        'Show - 01 JP_SC.ass': <String>['ja', 'sc'],
+        'Show.S01E01.ENG-JPN.srt': <String>['en', 'ja'],
+        'Show_01_Japanese.srt': <String>['ja', 'japanese'],
+        'Show 01 English-SDH.srt': <String>['en', 'eng', 'english'],
+        'Show_01_zh-TW.srt': <String>['zh'],
+        'Show.pt-BR.srt': <String>['pt'],
+      };
+      cases.forEach((String name, List<String> preferences) {
+        for (final String preference in preferences) {
+          expect(
+            subtitleSourceMatchesPreference(ext(name), preference),
+            isTrue,
+            reason: '$name / $preference',
+          );
+        }
+        expect(
+          subtitleSourceMatchesPreference(ext(name), 'ko'),
+          isFalse,
+          reason: name,
+        );
+      });
+    });
+
+    test('连写标记走子串兜底，但不拿别的语言名里的字母凑', () {
+      expect(
+        subtitleSourceMatchesPreference(ext('Show CHSJPN.ass'), 'jpn'),
+        isTrue,
+      );
+      expect(
+        subtitleSourceMatchesPreference(ext('JapaneseSubs.ass'), 'japanese'),
+        isTrue,
+      );
+      // `hin` ⊂ chinese、`ind` ⊂ hindi。
+      expect(
+        subtitleSourceMatchesPreference(ext('Show Chinese.ass'), 'hin'),
+        isFalse,
+      );
+      expect(
+        subtitleSourceMatchesPreference(ext('SimplifiedChinese.ass'), 'hin'),
+        isFalse,
+      );
+      expect(
+        subtitleSourceMatchesPreference(ext('Show Hindi.ass'), 'ind'),
+        isFalse,
+      );
+    });
+
+    test('片名里的英文词不当三字母语言码；声明的标签照认', () {
+      expect(
+        subtitleSourceMatchesPreference(ext('The Cat - 01.ass'), 'ca'),
+        isFalse,
+      );
+      expect(
+        subtitleSourceMatchesPreference(emb(0, 'cat', 'subrip'), 'ca'),
+        isTrue,
+      );
+    });
+
     test('听障 HI 标记与非 BCP-47 hi-* 子标签不劫持印地语轨偏好', () {
       // hi-* BCP-47 白名单校验。
       expect(trackPreferenceLanguageCode('hi-IN'), 'hi');

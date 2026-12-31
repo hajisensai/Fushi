@@ -1155,7 +1155,7 @@ final class MangaReaderOcrController {
     );
   }
 
-  /// 当前卷 / 章的 OCR 语言：显式覆盖 → 书行语言 → 默认内容语言 → `'ja'`。
+  /// 当前卷 / 章的 OCR 语言：显式覆盖 → 书行语言 → `'ja'`。
   String get _ocrLanguage =>
       _prefs.mangaOcrLanguageFor(bookLanguage: _host.ocrHostBookRow?.language);
 

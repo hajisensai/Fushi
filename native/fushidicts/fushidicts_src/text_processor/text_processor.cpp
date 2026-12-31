@@ -1481,23 +1481,32 @@ bool is_fold_removed(char32_t c) {
   }
 }
 
-// 词头折叠第 4 步要剥掉的可选组合附加符（Mn 子集）：拉丁/希腊/西里尔等变音符、
-// 希伯来语元音点/吟诵号、阿拉伯语元音点/经文号。天城文等婆罗米系元音附标文字的 Mn
-// 是构词必需的元音符（ु ू ृ े ै）、halant（्）、鼻化符（ं ँ）与 nukta（़），必须保留；
-// 假名浊点 U+3099 / U+309A 同样不在剥离白名单内。
+// 元音附标文字（婆罗米系，外加元音必写的它拿那）：元音符、halant、鼻化符、声调都是 Mn，
+// 却是词本身的拼写，删掉就成了另一个词。按 Unicode 区块列，区间按码位升序。
+constexpr std::pair<char32_t, char32_t> kSpellingMarkBlocks[] = {
+    {0x0780, 0x07BF},    // Thaana
+    {0x0900, 0x109F},    // Devanagari … Sinhala、Thai、Lao、Tibetan、Myanmar
+    {0x1700, 0x17FF},    // Tagalog、Hanunoo、Buhid、Tagbanwa、Khmer
+    {0x1900, 0x19DF},    // Limbu、Tai Le、New Tai Lue
+    {0x1A00, 0x1AAF},    // Buginese、Tai Tham
+    {0x1B00, 0x1C4F},    // Balinese、Sundanese、Batak、Lepcha
+    {0x1CD0, 0x1CFF},    // Vedic Extensions
+    {0xA800, 0xA82F},    // Syloti Nagri
+    {0xA880, 0xA95F},    // Saurashtra、Devanagari Extended、Kayah Li、Rejang
+    {0xA980, 0xAADF},    // Javanese、Myanmar Extended-A/B、Cham、Tai Viet
+    {0xAAE0, 0xAAFF},    // Meetei Mayek Extensions
+    {0xABC0, 0xABFF},    // Meetei Mayek
+    {0x11000, 0x11FFF},  // 辅助平面的婆罗米系文字
+};
+
+// 词头折叠第 4 步要删的组合附加符：默认删全部 Mn（变音符、元音点、变体选择符 / IVS、蒙古文
+// 自由变体选择符……都不改变词的身份），只留构词必需的——假名浊点 / 半浊点与
+// kSpellingMarkBlocks。新的可选附加符不用登记就会被删，要登记的是「删了会变成另一个词」的。
 bool is_fold_stripped_mark(char32_t c) {
-  if (utf8proc_category(static_cast<utf8proc_int32_t>(c)) != UTF8PROC_CATEGORY_MN) {
-    return false;
-  }
-  return (c >= 0x0300 && c <= 0x036F) ||  // Combining Diacritical Marks
-         (c >= 0x0591 && c <= 0x05C7) ||  // Hebrew cantillation / niqqud
-         (c >= 0x0610 && c <= 0x061A) ||  // Arabic Quranic / honorific marks
-         (c >= 0x064B && c <= 0x065F) ||  // Arabic harakat / tashkil
-         c == 0x0670 ||                   // Arabic superscript alef
-         (c >= 0x06D6 && c <= 0x06ED) ||  // Arabic small high/low marks
-         (c >= 0x1AB0 && c <= 0x1AFF) ||  // Combining Diacritical Marks Extended
-         (c >= 0x1DC0 && c <= 0x1DFF) ||  // Combining Diacritical Marks Supplement
-         (c >= 0xFE20 && c <= 0xFE2F);    // Combining Half Marks
+  if (utf8proc_category(static_cast<utf8proc_int32_t>(c)) != UTF8PROC_CATEGORY_MN) return false;
+  if (c == 0x3099 || c == 0x309A) return false;
+  return std::ranges::none_of(kSpellingMarkBlocks,
+                              [c](const auto& block) { return c >= block.first && c <= block.second; });
 }
 
 // 第 2–3 步：NFKD + 大小写折叠（未合成）。[text] 已是合法 UTF-8。失败（不该发生：
@@ -1587,7 +1596,7 @@ std::string headword_fold(std::string_view key, bool* fell_back) {
   }
   // 2–3. NFKD + 大小写折叠。
   const std::u32string decomposed = fold_decompose(key);
-  // 4. 删可选变音符/元音点（is_fold_stripped_mark）与 ASCII 非字母数字（mdx_strip_removes），NFC。
+  // 4. 删不构词的组合附加符（is_fold_stripped_mark）与 ASCII 非字母数字（mdx_strip_removes），NFC。
   std::u32string text;
   text.reserve(decomposed.size());
   for (char32_t c : decomposed) {

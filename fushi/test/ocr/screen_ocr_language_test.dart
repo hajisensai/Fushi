@@ -53,47 +53,27 @@ void main() {
 
   group('resolveMangaOcrLanguage', () {
     test('falls back to ja when nothing is configured', () {
-      expect(resolveMangaOcrLanguage(defaultContentLanguage: ''), 'ja');
-    });
-
-    test('follows defaultContentLanguage when manga OCR language is unset', () {
-      expect(resolveMangaOcrLanguage(defaultContentLanguage: 'hi'), 'hi');
+      expect(resolveMangaOcrLanguage(), 'ja');
       expect(
-        resolveMangaOcrLanguage(
-          explicitOcrLanguage: '',
-          bookLanguage: 'und',
-          defaultContentLanguage: 'hi',
-        ),
-        'hi',
+        resolveMangaOcrLanguage(explicitOcrLanguage: '', bookLanguage: 'und'),
+        'ja',
       );
     });
 
-    test('prefers book language over defaultContentLanguage', () {
+    test('uses the book language when manga OCR language is unset', () {
       expect(
-        resolveMangaOcrLanguage(
-          explicitOcrLanguage: '',
-          bookLanguage: 'hi-IN',
-          defaultContentLanguage: 'ja',
-        ),
+        resolveMangaOcrLanguage(explicitOcrLanguage: '', bookLanguage: 'hi-IN'),
         'hi-IN',
       );
     });
 
-    test('respects explicit user override above book and default language', () {
+    test('respects explicit user override above book language', () {
       expect(
-        resolveMangaOcrLanguage(
-          explicitOcrLanguage: 'en',
-          bookLanguage: 'hi',
-          defaultContentLanguage: 'hi',
-        ),
+        resolveMangaOcrLanguage(explicitOcrLanguage: 'en', bookLanguage: 'hi'),
         'en',
       );
       expect(
-        resolveMangaOcrLanguage(
-          explicitOcrLanguage: 'ja',
-          bookLanguage: 'hi',
-          defaultContentLanguage: 'hi',
-        ),
+        resolveMangaOcrLanguage(explicitOcrLanguage: 'ja', bookLanguage: 'hi'),
         'ja',
       );
     });

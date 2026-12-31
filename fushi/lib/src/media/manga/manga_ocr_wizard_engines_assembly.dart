@@ -99,10 +99,7 @@ MangaOcrWizardEngines resolveMangaOcrWizardEngines({
     ),
     initialExplicitLensLanguage:
         appModel.prefsRepo.explicitMangaOcrLensLanguage,
-    autoLensLanguage: resolveMangaOcrLanguage(
-      bookLanguage: bookLanguage,
-      defaultContentLanguage: appModel.prefsRepo.defaultContentLanguage,
-    ),
+    autoLensLanguage: resolveMangaOcrLanguage(bookLanguage: bookLanguage),
     lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
     localModel: MangaOcrLocalModel.forPlatform(
       appModel.prefsRepo.mangaOcrLocalModel,

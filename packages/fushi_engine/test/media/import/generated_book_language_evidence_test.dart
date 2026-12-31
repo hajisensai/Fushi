@@ -130,6 +130,45 @@ void main() {
       expect(_fromFile('It.2017.hi.srt', _hi), 'hi');
     });
 
+    test('English words and channel tags in file names are not languages', () {
+      for (final String name in const <String>[
+        'Say.No.srt',
+        'What.Is.srt',
+        'Oh.My.srt',
+        'To.Be.txt',
+        'Dear.Ms.txt',
+        'The.Cat.srt',
+        'First.of.May.txt',
+        'The.Big.Mac.srt',
+        '[BS] Show.srt',
+        'Story (My).txt',
+        'Show.tv.srt',
+        'The.English-Patient.txt',
+      ]) {
+        expect(fileNameLanguageTag(name), isNull, reason: name);
+      }
+    });
+
+    test('file name tags keep only real subtags of the leading language', () {
+      const Map<String, String> cases = <String, String>{
+        'book.zh-Hans.srt': 'zh-Hans',
+        'book.pt-BR.txt': 'pt-BR',
+        'book.CHS_JPN.srt': 'zh',
+        'book.ENG-JPN.srt': 'en',
+        'book.en-sdh.srt': 'en',
+        'book.English-SDH.srt': 'en',
+        'book.Swedish.srt': 'sv',
+        'book.jpn.ass': 'ja',
+        'book.fr.txt': 'fr',
+      };
+      cases.forEach((String name, String want) {
+        expect(fileNameLanguageTag(name), want, reason: name);
+      });
+      expect(languageTagFromName('Malayalam'), 'ml');
+      expect(languageTagFromName('Cantonese'), 'yue');
+      expect(languageTagFromName('Chinese (Cantonese)'), 'zh');
+    });
+
     test(
       'HI / Hi-Fi / Hi-Def / invalid hi-* filenames stay untagged on Latin text',
       () {

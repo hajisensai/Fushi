@@ -86,7 +86,7 @@ void main() {
     }
   });
 
-  test('漫画 OCR 语言：未显式设置时回落书语言 → 默认内容语言 → 日语，显式设置优先', () async {
+  test('漫画 OCR 语言：显式设置 → 书语言 → 日语，不跟随默认内容语言', () async {
     // 1. Fresh prefs: non-breaking 'ja' default for existing Japanese users.
     expect(preferences.explicitMangaOcrLensLanguage, isEmpty);
     expect(preferences.mangaOcrLensLanguage, 'ja');
@@ -98,27 +98,29 @@ void main() {
       'system_ocr_v2_ja',
     );
 
-    // 2. Per-book language wins over unset defaultContentLanguage.
+    // 2. Per-book language is used when no explicit language is set.
     expect(preferences.mangaOcrLanguageFor(bookLanguage: 'hi'), 'hi');
     expect(preferences.mangaOcrLanguageFor(bookLanguage: 'und'), 'ja');
 
-    // 3. Setting defaultContentLanguage = 'hi' resolves Manga System OCR to 'hi'
-    //    (system_ocr_v2_hi) without needing to touch manga_ocr_lens_language.
-    await preferences.setDefaultContentLanguage('hi');
-    expect(preferences.explicitMangaOcrLensLanguage, isEmpty);
-    expect(preferences.mangaOcrLensLanguage, 'hi');
-    expect(preferences.mangaOcrLanguageFor(), 'hi');
-    expect(preferences.mangaOcrLanguageFor(bookLanguage: ''), 'hi');
-    expect(
-      MangaOcrEngineId.systemOcr.languageSignature(
-        preferences.mangaOcrLensLanguage,
-      ),
-      'system_ocr_v2_hi',
-    );
-    // Book language still takes precedence over defaultContentLanguage when unset.
-    expect(preferences.mangaOcrLanguageFor(bookLanguage: 'en'), 'en');
+    // 3. defaultContentLanguage never decides manga OCR: a reader whose default is
+    //    Chinese / English keeps Japanese OCR on books without a language tag, and
+    //    already recognized pages keep their cache signature.
+    for (final String language in <String>['zh', 'en', 'hi']) {
+      await preferences.setDefaultContentLanguage(language);
+      expect(preferences.mangaOcrLensLanguage, 'ja', reason: language);
+      expect(
+        preferences.mangaOcrLanguageFor(bookLanguage: ''),
+        'ja',
+        reason: language,
+      );
+      expect(
+        preferences.mangaOcrLanguageFor(bookLanguage: 'ko'),
+        'ko',
+        reason: language,
+      );
+    }
 
-    // 4. Explicit manga_ocr_lens_language overrides both book and default language.
+    // 4. Explicit manga_ocr_lens_language overrides the book language.
     await preferences.setMangaOcrLensLanguage('en');
     expect(preferences.explicitMangaOcrLensLanguage, 'en');
     expect(preferences.mangaOcrLensLanguage, 'en');
