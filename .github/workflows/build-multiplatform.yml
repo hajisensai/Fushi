@@ -170,6 +170,8 @@ jobs:
       macos: ${{ steps.classify.outputs.macos }}
       ios: ${{ steps.classify.outputs.ios }}
       server: ${{ steps.classify.outputs.server }}
+      itests_windows: ${{ steps.classify.outputs.itests_windows }}
+      itests_android: ${{ steps.classify.outputs.itests_android }}
     steps:
       # 稀疏检出只取路由要读的：本文件、names.sh（持久库件的输入）、原生库登记表与它的读取实现，
       # 以及每个 crate 的 Cargo.toml（登记表按它推 path 依赖，如 native/fushi_ffi_core）。
@@ -200,6 +202,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           # 只有手动触发时有值；空或 all = 整轮。
           ONLY: ${{ github.event.inputs.platform }}
+          ITESTS: ${{ github.event.inputs.itests }}
         run: |
           set -euo pipefail
           files="$RUNNER_TEMP/changed.txt"
@@ -264,6 +267,24 @@ jobs:
             fi
           done < "$files"
 
+          # 真 app 集成测试按改动点名：高级制卡关窗（#5991）的产品文件与测试装置变了，才在
+          # Windows runner 与安卓模拟器上跑那几份；别的 PR 不为它多付构建。手动触发时用 itests 输入。
+          advanced_mining_itests='^(ci/run-named-itests\.sh|fushi/(integration_test/(advanced_mining_dismiss_(reader|video)_test|helpers/advanced_mining_driver|support/fake_ankiconnect(_setup)?)|lib/src/mining/advanced_mining/advanced_mining_(capabilities|controller|dialog)|lib/src/pages/implementations/confirm_mine_round_trip)\.dart)$'
+          itests_windows="$ITESTS"
+          itests_android="$ITESTS"
+          if [[ ! "$ITESTS" =~ ^[a-z0-9_.\ ]*$ ]]; then
+            echo "::error::itests takes file names under fushi/integration_test/ separated by spaces"
+            exit 1
+          fi
+          if [ "$all" != true ] && grep -Eq "$advanced_mining_itests" "$files"; then
+            itests_windows='advanced_mining_dismiss_reader_test.dart advanced_mining_dismiss_video_test.dart'
+            # 模拟器没有 x86_64 的 FFmpegKit，造不出视频素材：只跑阅读器那份。
+            itests_android='advanced_mining_dismiss_reader_test.dart'
+          fi
+          case "$ONLY" in ''|all|android) ;; *) itests_android='' ;; esac
+          echo "itests_windows=$itests_windows" | tee -a "$GITHUB_OUTPUT"
+          echo "itests_android=$itests_android" | tee -a "$GITHUB_OUTPUT"
+
           # route <output> <正则变量名...>：清单里任一路径命中这些正则之一即开。
           route() {
             local key="$1" re="" v
@@ -275,7 +296,7 @@ jobs:
             echo "$key=$on"
             echo "$key=$on" >> "$GITHUB_OUTPUT"
           }
-          route windows sdk_inputs app_common smoke windows_only windows_tests native_windows
+          route windows sdk_inputs app_common smoke windows_only windows_tests advanced_mining_itests native_windows
           route macos sdk_inputs app_common smoke macos_only native_macos
           route ios sdk_inputs app_common ios_only native_ios
           route server sdk_inputs server_only native_server
@@ -318,10 +339,12 @@ jobs:
     #   1. 手动 dispatch 连续若干次（>= 10）appSmoke 全绿，证明 KVM 修复真的消掉了
     #      renderer crash 这类红；
     #   2. 决定让它成为硬门（去掉 continue-on-error）——软门放回 PR 上仍是纯开销。
-    # 夜间 schedule 整轮与 PR 都不跑它：仍然只在人手动 dispatch 时跑。
-    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.platform == 'all' || github.event.inputs.platform == 'android')
+    # 夜间 schedule 整轮与 PR 都不跑 appSmoke：仍然只在人手动 dispatch 时跑。
+    # 例外：changes 点名了集成测试（itests_android）时，PR 上开它跑那几份，不跑 appSmoke。
+    needs: changes
+    if: needs.changes.outputs.itests_android != '' || (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform == 'all' || github.event.inputs.platform == 'android'))
     # 点名跑的测试是要拿结果的，红了就是红。
-    continue-on-error: ${{ !github.event.inputs.itests }}
+    continue-on-error: ${{ needs.changes.outputs.itests_android == '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: checkout
@@ -462,13 +485,13 @@ jobs:
         if: ${{ !cancelled() && steps.kvm.outcome == 'success' && steps.android_libs.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
-          ITESTS: ${{ github.event.inputs.itests }}
+          ITESTS: ${{ needs.changes.outputs.itests_android }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_6
-          script: ${{ github.event.inputs.itests && 'bash ci/run-named-itests.sh android' || 'bash ci/comprehensive-test.sh --platform=android --only=appSmoke' }}
+          script: ${{ needs.changes.outputs.itests_android != '' && 'bash ci/run-named-itests.sh android' || 'bash ci/comprehensive-test.sh --platform=android --only=appSmoke' }}
       # The comprehensive runner now streams flutter-drive output to the console,
       # but also upload the full report (per-command stdout/stderr logs + report
       # .json + screenshots) so a failure is debuggable without re-running.
@@ -1161,4 +1184,4 @@ jobs:
     uses: ./.github/workflows/_build-windows.yml
     with:
       mode: pr
-      itests: ${{ github.event.inputs.itests }}
+      itests: ${{ needs.changes.outputs.itests_windows }}

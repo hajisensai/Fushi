@@ -1,5 +1,6 @@
 // tests-for-changes: .github/scripts/server_smoke_status.sh .github/scripts/server_smoke_status_test.sh .github/workflows/** fushi/tool/**/*.dart fushi/integration_test/** fushi/test_driver/** fushi/test/helpers/**
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
@@ -313,13 +314,52 @@ void main() {
     );
     expect(on['schedule'], isNotEmpty);
 
-    // Android appSmoke 仍只在人手动 dispatch 时跑，夜间整轮与 PR 都不带它。
+    // Android appSmoke 仍只在人手动 dispatch 时跑，夜间整轮与 PR 都不带它；PR 上只有
+    // changes 点名了集成测试才开这个 job，跑的也只是那几份。
     expect(
       jobs['android']!.caller['if'],
-      "github.event_name == 'workflow_dispatch' && "
+      "needs.changes.outputs.itests_android != '' || "
+      "(github.event_name == 'workflow_dispatch' && "
       "(github.event.inputs.platform == 'all' || "
-      "github.event.inputs.platform == 'android')",
+      "github.event.inputs.platform == 'android'))",
     );
+  });
+
+  test('点名的集成测试只在相关文件变了时跑，点到的文件都在、桌面那几份进了清单', () {
+    final RegExp trigger = RegExp(regexSources['advanced_mining_itests']!);
+    final Map<String, Object?> manifest =
+        (jsonDecode(File('tool/test_flow/dist_itests.json').readAsStringSync())
+                as Map<String, Object?>)['itests']!
+            as Map<String, Object?>;
+    for (final String platform in <String>['windows', 'android']) {
+      final RegExpMatch named = RegExp(
+        "itests_$platform='([^'\\n]+)'",
+      ).firstMatch(changesJob)!;
+      for (final String name in named[1]!.split(' ')) {
+        final String path = 'integration_test/$name';
+        expect(File(path).existsSync(), isTrue, reason: path);
+        expect(manifest.keys, contains(path));
+        expect(trigger.hasMatch('fushi/$path'), isTrue, reason: path);
+      }
+    }
+    for (final String path in <String>[
+      'fushi/lib/src/mining/advanced_mining/advanced_mining_dialog.dart',
+      'fushi/lib/src/mining/advanced_mining/advanced_mining_controller.dart',
+      'fushi/lib/src/mining/advanced_mining/advanced_mining_capabilities.dart',
+      'fushi/lib/src/pages/implementations/confirm_mine_round_trip.dart',
+      'fushi/integration_test/helpers/advanced_mining_driver.dart',
+      'fushi/integration_test/support/fake_ankiconnect.dart',
+    ]) {
+      expect(File('../$path').existsSync(), isTrue, reason: path);
+      expect(trigger.hasMatch(path), isTrue, reason: path);
+    }
+    for (final String path in <String>[
+      'fushi/lib/main.dart',
+      'fushi/lib/src/pages/implementations/dictionary_popup_webview.dart',
+      '.github/workflows/build-multiplatform.yml',
+    ]) {
+      expect(trigger.hasMatch(path), isFalse, reason: path);
+    }
   });
 
   test('手动触发可以只编一个平台；默认、push、夜间与 PR 不受影响', () {
