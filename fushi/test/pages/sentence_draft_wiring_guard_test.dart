@@ -74,54 +74,61 @@ void main() {
     expect(src, contains('onSetSentenceContext: onSetSentenceContext'));
   });
 
-  test('base page wires onSetSentenceContext only when the surface supports drafts', () {
-    final String src = readSource('lib/src/pages/base_source_page.dart');
-    expect(src, contains('supportsSentenceDraft'));
-    expect(src, contains('onSetSentenceContextToDraft'));
-    // 本条守卫的立意是「只在支持草稿的表面接线」。门控变量改名成
-    // sentenceDraftEnabled 后，立意靠两条一起钉：接线读它，且它必须 AND 上
-    // supportsSentenceDraft —— 只钉接线的话，表面判据被丢了也照样绿。
-    expect(
-      RegExp(
-        r'sentenceDraftEnabled\s*\?\s*onSetSentenceContextToDraft\s*:\s*null',
-      ).hasMatch(src),
-      isTrue,
-    );
-    expect(
-      RegExp(r'sentenceDraftEnabled\s*=[\s\S]{0,80}?supportsSentenceDraft')
-          .hasMatch(src),
-      isTrue,
-      reason: '草稿门控必须仍然 AND 上「该表面支持草稿」，不能退化成只看模块闸',
-    );
-    // Default: no draft support (pure dictionary / home lookup).
-    expect(src, contains('bool get supportsSentenceDraft => false;'));
-    expect(
-      src,
-      contains(
-        'Future<int> onSetSentenceContextToDraft(int prevCount, int nextCount) async =>',
-      ),
-    );
-  });
+  test(
+    'base page wires onSetSentenceContext only when the surface supports drafts',
+    () {
+      final String src = readSource('lib/src/pages/base_source_page.dart');
+      expect(src, contains('supportsSentenceDraft'));
+      expect(src, contains('onSetSentenceContextToDraft'));
+      // 本条守卫的立意是「只在支持草稿的表面接线」。门控变量改名成
+      // sentenceDraftEnabled 后，立意靠两条一起钉：接线读它，且它必须 AND 上
+      // supportsSentenceDraft —— 只钉接线的话，表面判据被丢了也照样绿。
+      expect(
+        RegExp(
+          r'sentenceDraftEnabled\s*\?\s*onSetSentenceContextToDraft\s*:\s*null',
+        ).hasMatch(src),
+        isTrue,
+      );
+      expect(
+        RegExp(
+          r'sentenceDraftEnabled\s*=[\s\S]{0,80}?supportsSentenceDraft',
+        ).hasMatch(src),
+        isTrue,
+        reason: '草稿门控必须仍然 AND 上「该表面支持草稿」，不能退化成只看模块闸',
+      );
+      // Default: no draft support (pure dictionary / home lookup).
+      expect(src, contains('bool get supportsSentenceDraft => false;'));
+      expect(
+        src,
+        contains(
+          'Future<int> onSetSentenceContextToDraft(int prevCount, int nextCount) async =>',
+        ),
+      );
+    },
+  );
 
-  test('reader opts into drafts, sets directional context, and merges at mine time', () {
-    final String src = readReaderPageSource();
-    // Opts in.
-    expect(src, contains('bool get supportsSentenceDraft => true;'));
-    // Set-context fetches the surrounding sentences and sets the draft as a whole.
-    expect(
-      src,
-      contains(
-        'Future<int> onSetSentenceContextToDraft(int prevCount, int nextCount) async',
-      ),
-    );
-    expect(src, contains('surroundingSentencesInvocation('));
-    expect(src, contains('_mining.draft.setContext('));
-    // Mine composes draft + current for both text and audio range（音频区间经
-    // `_miningSentenceAudioClip` 合并草稿并叠加「高级制卡」的起止偏移）。
-    expect(src, contains('_mining.draft.composeText(currentSentence)'));
-    expect(compactCode(src), matches(_composeAudioRangeOfCurrentSentence));
-    expect(src, contains('sourceAudioRange = _miningSentenceAudioClip('));
-  });
+  test(
+    'reader opts into drafts, sets directional context, and merges at mine time',
+    () {
+      final String src = readReaderPageSource();
+      // Opts in.
+      expect(src, contains('bool get supportsSentenceDraft => true;'));
+      // Set-context fetches the surrounding sentences and sets the draft as a whole.
+      expect(
+        src,
+        contains(
+          'Future<int> onSetSentenceContextToDraft(int prevCount, int nextCount) async',
+        ),
+      );
+      expect(src, contains('surroundingSentencesInvocation('));
+      expect(src, contains('_mining.draft.setContext('));
+      // Mine composes draft + current for both text and audio range（音频区间经
+      // `_miningSentenceAudioClip` 合并草稿并叠加「高级制卡」的起止偏移）。
+      expect(src, contains('_mining.draft.composeText(currentSentence)'));
+      expect(compactCode(src), matches(_composeAudioRangeOfCurrentSentence));
+      expect(src, contains('sourceAudioRange = _miningSentenceAudioClip('));
+    },
+  );
 
   test('reader snapshots merged cue text before awaiting media export', () {
     // 按「类型 + 成员名」取（BUG-5876）：签名随参数增减（repo / into）改写不影响守卫。
@@ -142,8 +149,9 @@ void main() {
       owner: '_ReaderMining',
     );
     expect(body, contains(':snapshotCueSentence'));
-    final RegExpMatch? firstAwait = RegExp(r'\bawait\b')
-        .firstMatch(maskCommentsAndStrings(body));
+    final RegExpMatch? firstAwait = RegExp(
+      r'\bawait\b',
+    ).firstMatch(maskCommentsAndStrings(body));
     expect(firstAwait, isNotNull);
     final int firstAwaitAt = firstAwait!.start;
     expect(
@@ -173,17 +181,14 @@ void main() {
     );
   });
 
-  test(
-    'reader clears the draft on a new lookup, after mine, and on dismiss',
-    () {
-      final String src = readReaderPageSource();
-      // >=3: new lookup (_handleTextSelected), mine success, onAllPopupsDismissed.
-      expect(
-        '_mining.draft.clear()'.allMatches(src).length,
-        greaterThanOrEqualTo(3),
-      );
-    },
-  );
+  test('reader clears the draft on a new lookup, after mine, and on dismiss', () {
+    final String src = readReaderPageSource();
+    // >=3: new lookup (_handleTextSelected), mine success, onAllPopupsDismissed.
+    expect(
+      '_mining.draft.clear()'.allMatches(src).length,
+      greaterThanOrEqualTo(3),
+    );
+  });
 
   // ---- 可撤销：清空草稿（undo）链路守卫 ----
 
@@ -280,50 +285,53 @@ void main() {
   // `base_source_page.dart` 给了安全默认值（`supportsSentenceAudioPreview => false`
   // 时 previewAudio 直接传 null），所以整块丢掉时 analyze / CI 全绿、按钮悄悄消失。
   // 它确实丢过一次（#1272 的陈旧副本覆盖），故用源码守卫钉住。
-  test('reader overrides sentence-audio preview with the very range fed to ffmpeg', () {
-    final String reader = readReaderPageSource();
-    expect(
-      reader,
-      contains('bool get supportsSentenceAudioPreview => true;'),
-      reason: '基类默认 false = 对话框拿不到 previewAudio 回调，试听按钮直接没了',
-    );
-    expect(
-      RegExp(
-        r'Future<bool> onPreviewSentenceAudio\(\) async =>\s*'
-        r'await _previewMiningSentenceAudio\(\) != null;',
-      ).hasMatch(reader),
-      isTrue,
-    );
-    expect(
-      reader,
-      contains('Future<void> onStopSentenceAudioPreview() async {'),
-    );
-    // 真不变式：试听的区间与 `_prepareMiningContext` 喂给 ffmpeg 的是**同一个函数**
-    // （`_miningSentenceAudioClip`：草稿合并 + 「高级制卡」起止偏移）求出来的——
-    // 听到什么就会压出什么。播「当前句的 cue」只能证明这句有音频，证明不了裁出来
-    // 的那段念全了，而用户报的正是后者。
-    expect(
-      compactCode(reader),
-      matches(_composeAudioRangeOfCurrentSentence),
-      reason: '试听区间必须现求，且与制卡实际裁片同源',
-    );
-    expect(
-      RegExp(
-        r'Future<RangePlayback\?> _previewMiningSentenceAudio\(\{[\s\S]{0,400}?'
-        r'_miningSentenceAudioClip\(',
-      ).hasMatch(reader),
-      isTrue,
-      reason: '试听必须经 _miningSentenceAudioClip 求区间',
-    );
-    final String mining = readSource(
-      'lib/src/pages/implementations/reader_fushi/mining.part.dart',
-    );
-    expect(
-      mining,
-      contains('final AudioPlaybackRange? clip = sourceAudioRange;'),
-      reason: 'ffmpeg 侧用的是 _miningSentenceAudioClip 求出的同一个区间，两侧同源才成立',
-    );
-    // 停止试听不得顺手续播正文：用户是在制卡对话框里点的。
-    expect(reader, contains('stopClip(resumeMain: false)'));
-  });
+  test(
+    'reader overrides sentence-audio preview with the very range fed to ffmpeg',
+    () {
+      final String reader = readReaderPageSource();
+      expect(
+        reader,
+        contains('bool get supportsSentenceAudioPreview => true;'),
+        reason: '基类默认 false = 对话框拿不到 previewAudio 回调，试听按钮直接没了',
+      );
+      expect(
+        RegExp(
+          r'Future<bool> onPreviewSentenceAudio\(\) async =>\s*'
+          r'await _previewMiningSentenceAudio\(\) != null;',
+        ).hasMatch(reader),
+        isTrue,
+      );
+      expect(
+        reader,
+        contains('Future<void> onStopSentenceAudioPreview() async {'),
+      );
+      // 真不变式：试听的区间与 `_prepareMiningContext` 喂给 ffmpeg 的是**同一个函数**
+      // （`_miningSentenceAudioClip`：草稿合并 + 「高级制卡」起止偏移）求出来的——
+      // 听到什么就会压出什么。播「当前句的 cue」只能证明这句有音频，证明不了裁出来
+      // 的那段念全了，而用户报的正是后者。
+      expect(
+        compactCode(reader),
+        matches(_composeAudioRangeOfCurrentSentence),
+        reason: '试听区间必须现求，且与制卡实际裁片同源',
+      );
+      expect(
+        RegExp(
+          r'Future<RangePlayback\?> _previewMiningSentenceAudio\(\{[\s\S]{0,400}?'
+          r'_miningSentenceAudioClip\(',
+        ).hasMatch(reader),
+        isTrue,
+        reason: '试听必须经 _miningSentenceAudioClip 求区间',
+      );
+      final String mining = readSource(
+        'lib/src/pages/implementations/reader_fushi/mining.part.dart',
+      );
+      expect(
+        mining,
+        contains('final AudioPlaybackRange? clip = sourceAudioRange;'),
+        reason: 'ffmpeg 侧用的是 _miningSentenceAudioClip 求出的同一个区间，两侧同源才成立',
+      );
+      // 停止试听不得顺手续播正文：用户是在制卡对话框里点的。
+      expect(reader, contains('stopClip(resumeMain: false)'));
+    },
+  );
 }

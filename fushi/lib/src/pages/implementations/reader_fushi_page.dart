@@ -1745,8 +1745,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 字幕书行时保持 null。
   Future<void> _loadPairedSrtCover(FushiDatabase db) async {
     try {
-      final AudiobookSessionRecord? record = await AudiobookRepository(db)
-          .resolveReaderBook(widget.bookKey);
+      final AudiobookSessionRecord? record = await AudiobookRepository(
+        db,
+      ).resolveReaderBook(widget.bookKey);
       final String? cover = record?.srtBook?.coverPath;
       if (!mounted) return;
       if (_session.adoptPairedSrtCover(cover)) setState(() {});
@@ -3180,8 +3181,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _openTrace.markLate('audioSlot');
     });
     await Future.wait(<Future<void>>[
-      _initSpreadMap(appModelNoUpdate.database)
-          .whenComplete(_markSectionLayoutReady),
+      _initSpreadMap(
+        appModelNoUpdate.database,
+      ).whenComplete(_markSectionLayoutReady),
       _loadRevealedImageKeys(db),
     ]);
     if (!mounted) return;
@@ -4103,12 +4105,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                   colors: _mining.review == null
                       ? (background: bgColor, foreground: _themeTextColor())
                       : (
-                          background: Theme.of(context)
-                              .colorScheme
-                              .secondaryContainer,
-                          foreground: Theme.of(context)
-                              .colorScheme
-                              .onSecondaryContainer,
+                          background: Theme.of(
+                            context,
+                          ).colorScheme.secondaryContainer,
+                          foreground: Theme.of(
+                            context,
+                          ).colorScheme.onSecondaryContainer,
                         ),
                   // 顶栏（贴边 / 悬浮两种样式同一判据）画着时沉浸标题行跟着浮出：
                   // 唤出工具栏即可拖窗口 / 点窗口按钮（BUG-4115，与视频页控制条同一
@@ -4218,9 +4220,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                                             8,
                                           ),
                                           border: Border.all(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary,
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.primary,
                                             width: 2.5,
                                           ),
                                         ),

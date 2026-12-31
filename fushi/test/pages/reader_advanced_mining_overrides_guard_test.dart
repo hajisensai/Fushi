@@ -17,8 +17,9 @@ void main() {
   late String corpus;
 
   setUpAll(() {
-    mining = File('lib/src/pages/implementations/reader_fushi/mining.part.dart')
-        .readAsStringSync();
+    mining = File(
+      'lib/src/pages/implementations/reader_fushi/mining.part.dart',
+    ).readAsStringSync();
     corpus = readReaderPageSource();
   });
 
@@ -107,8 +108,9 @@ void main() {
       reason: '覆盖项必须在首个 await 之前从冻结的 fields 读出',
     );
     expect(
-      RegExp(r'_prepareMiningContext\(\s*repo: repo,\s*overrides: overrides,')
-          .hasMatch(mine),
+      RegExp(
+        r'_prepareMiningContext\(\s*repo: repo,\s*overrides: overrides,',
+      ).hasMatch(mine),
       isTrue,
     );
     final String update = bodyOf(

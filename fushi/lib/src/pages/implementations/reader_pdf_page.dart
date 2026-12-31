@@ -944,8 +944,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     if (bookUid == null) return;
     List<Bookmark> bookmarks;
     try {
-      bookmarks = await BookmarkRepository(appModel.database)
-          .getBookmarks(bookUid);
+      bookmarks = await BookmarkRepository(
+        appModel.database,
+      ).getBookmarks(bookUid);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.getBookmarks', e, stack);
       return;

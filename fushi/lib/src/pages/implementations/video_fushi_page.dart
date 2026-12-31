@@ -4043,8 +4043,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   late final RemoteOnlineSubtitleSearch _remoteOnlineSubtitles =
       RemoteOnlineSubtitleSearch(
         registry: appModel.downloadCenter.subtitleSearchRegistry,
-        preferredLanguageFor: AppSubtitleWorkbenchHost(appModel)
-            .preferredLanguageFor,
+        preferredLanguageFor: AppSubtitleWorkbenchHost(
+          appModel,
+        ).preferredLanguageFor,
         saveDirectory: AppPaths.videoSubtitlesDirectory,
         aligner: appModel.alignDownloadedSubtitle,
       );
@@ -4661,16 +4662,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 全屏路由有独立的控件树，窗口侧 setState 到不了它。字幕样式本身由
   /// [_subtitleStyleNotifier] 局部刷新，这里只订其余直接影响叠层的键。
-  late final Listenable _videoOverlayPrefs = PrefKeysListenable(
-    _prefs.core,
-    const <String>{
-      'video_danmaku_style',
-      'video_danmaku_block_rules',
-      'video_danmaku_max_active',
-      'video_danmaku_enabled',
-      'video_respect_ass_style',
-    },
-  );
+  late final Listenable _videoOverlayPrefs =
+      PrefKeysListenable(_prefs.core, const <String>{
+        'video_danmaku_style',
+        'video_danmaku_block_rules',
+        'video_danmaku_max_active',
+        'video_danmaku_enabled',
+        'video_respect_ass_style',
+      });
 
   /// 本页的来源后端（架构重构 H7，见 [VideoPlaybackBackend]）：远端条目 / 客户端 / 合集
   /// 成员、网页档会话、流式原盘都在它上面。它就是 [_driver] 持有的那个——后端与 driver
@@ -6783,9 +6782,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ) ??
         100.0;
     // 上限随 mpv 配置的「音量上限」；controller 开片时还会按同一上限再 clamp 一次。
-    final double max = VideoMpvConfig.decode(appModel.prefsRepo.videoMpvConfig)
-        .volumeMax
-        .toDouble();
+    final double max = VideoMpvConfig.decode(
+      appModel.prefsRepo.videoMpvConfig,
+    ).volumeMax.toDouble();
     return v.clamp(0.0, max).toDouble();
   }
 
@@ -7180,8 +7179,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ? interconnectHostOf(client)
           : null;
       if (reportHost != null) {
-        await _remoteSessionFor(reportHost)
-            .report(keyUid, (positionMs: clamped, updatedAtMs: nowMs));
+        await _remoteSessionFor(
+          reportHost,
+        ).report(keyUid, (positionMs: clamped, updatedAtMs: nowMs));
       } else {
         await _remoteReportGate.position(
           client,
@@ -7628,9 +7628,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 主要救合集里的一集（只存源指针不存 cue）。这里恢复的是**本行自己**的选择，同一
     // 视频本就该恢复同一档；别的集的导入档不会经这里搬过来（BUG-165，见
     // [inheritedSubtitleIntent]）。
-    if (SubtitleTrackRef.parse(persisted)
-        case SubtitleTrackFile(:final String path, hasParseableExtension: true)
-        when await File(path).exists()) {
+    if (SubtitleTrackRef.parse(persisted) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await File(path).exists()) {
       final SubtitleSource external = SubtitleSource.external(
         externalPath: path,
         label: p.basename(path),
@@ -7821,9 +7822,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// async：档案常是视频同目录 sidecar，视频在网络盘上时同步 stat 会冻结 UI isolate
   /// （BUG-3756）。
   Future<String?> _rehydratableExternalSubtitlePath(String? source) async {
-    if (SubtitleTrackRef.parse(source)
-        case SubtitleTrackFile(:final String path, hasParseableExtension: true)
-        when await File(path).exists()) {
+    if (SubtitleTrackRef.parse(source) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await File(path).exists()) {
       return path;
     }
     return null;
@@ -8186,9 +8188,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         remoteDiscTitle: remoteDiscTitle,
         remoteDisc: remoteDisc,
         verifiedBlurayJavaHome: verifiedBlurayJavaHome,
-        onEmbeddedSubtitleAutoLoad: (
-          DefaultEmbeddedSubtitleLoadResult result,
-        ) => _handleEmbeddedSubtitleAutoLoad(result, restores: restores),
+        onEmbeddedSubtitleAutoLoad:
+            (DefaultEmbeddedSubtitleLoadResult result) =>
+                _handleEmbeddedSubtitleAutoLoad(result, restores: restores),
         preferredSubtitleLanguages: parseSubtitleLanguagePreferences(
           appModel.prefsRepo.videoSubtitlePreferredLanguages,
         ),
@@ -12093,15 +12095,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 驱动 [_videoControlItemTone] 的状态源（面板 / 列表开关）。字幕源与收藏随页面
   /// setState / 控制器通知重建。
-  late final Listenable _videoChromeToneListenable = Listenable.merge(
-    <Listenable>[
-      _subtitleListVisible,
-      _episodeListVisible,
-      _liveChatVisible,
-      _videoSidePanel,
-      _studyClockManualPaused,
-    ],
-  );
+  late final Listenable _videoChromeToneListenable =
+      Listenable.merge(<Listenable>[
+        _subtitleListVisible,
+        _episodeListVisible,
+        _liveChatVisible,
+        _videoSidePanel,
+        _studyClockManualPaused,
+      ]);
 
   /// 倍速≠1.0 时倍速按钮换成显示数值的 secondary tonal 胶囊（M3E）。
   Widget _m3eSpeedValueButton({required VoidCallback onPressed}) {
@@ -12318,8 +12319,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                     overflow: TextOverflow.ellipsis,
                     textAlign: textAlign,
                     style: TextStyle(
-                      color: videoM3eChromeForegroundOf(context)
-                          .withValues(alpha: 0.7),
+                      color: videoM3eChromeForegroundOf(
+                        context,
+                      ).withValues(alpha: 0.7),
                       fontSize: 12 * scale,
                       height: 1.3,
                       fontWeight: FontWeight.w500,
@@ -14851,11 +14853,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           appModel.prefsRepo.setVideoMpvShaderDir(dir),
       // 一键画质档位：原子落「mpv 内置缩放开关 + 启用集」并实时应用（着色器文件由
       // 着色器视图在回调前已下载到目录）。统一在此一处写两套 pref，消除两回调顺序耦合。
-      onSelectShaderTier: (
-        VideoShaderTier tier,
-        bool highQuality,
-        List<String> enabledNames,
-      ) => _applyShaderTier(highQuality, enabledNames),
+      onSelectShaderTier:
+          (VideoShaderTier tier, bool highQuality, List<String> enabledNames) =>
+              _applyShaderTier(highQuality, enabledNames),
       onControlLayoutChanged: _setVideoControlLayout,
       immersiveControlLayout: () => _immersiveControlLayout,
       onImmersiveControlLayoutChanged: _setVideoImmersiveControlLayout,
@@ -15447,8 +15447,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: cs.onSurfaceVariant),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ],
               const SizedBox(height: 12),
@@ -15798,16 +15799,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // [_handleVideoGamepadButton] 记录的边沿合并；真实鼠标右键不与手柄边沿重合，照常弹。
     final Duration secondaryTapAt = _videoInputClock.elapsed;
     unawaited(
-      Future<void>.delayed(VideoGamepadSecondaryTapDeduper.settleDelay)
-          .then<void>((_) {
-            if (!mounted ||
-                _videoGamepadSecondaryTapDeduper.shouldSuppressSecondaryTap(
-                  secondaryTapAt,
-                )) {
-              return;
-            }
-            _showVideoContextMenu(globalPosition);
-          }),
+      Future<void>.delayed(
+        VideoGamepadSecondaryTapDeduper.settleDelay,
+      ).then<void>((_) {
+        if (!mounted ||
+            _videoGamepadSecondaryTapDeduper.shouldSuppressSecondaryTap(
+              secondaryTapAt,
+            )) {
+          return;
+        }
+        _showVideoContextMenu(globalPosition);
+      }),
     );
   }
 

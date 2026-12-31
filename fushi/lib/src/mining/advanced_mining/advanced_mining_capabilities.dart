@@ -35,10 +35,11 @@ import 'package:fushi_engine/mining/sentence_audio_source.dart'
 /// 本地 `data:`），由查词弹窗层在交宿主前改写进制卡 fields 的 `audio`。它不进
 /// [MiningRequestOverrides]：那是要上互联 / 扩展 wire 的契约，而单词音频本来就随
 /// fields 的 `audio` 走，没有第二条通道。
-typedef AdvancedMiningConfirm = Future<bool> Function(
-  MiningRequestOverrides overrides, {
-  String? wordAudioUrl,
-});
+typedef AdvancedMiningConfirm =
+    Future<bool> Function(
+      MiningRequestOverrides overrides, {
+      String? wordAudioUrl,
+    });
 
 /// 卡组分区。
 class AdvancedMiningDeckSection {
@@ -83,9 +84,8 @@ class AdvancedMiningField {
 /// 取「这张卡此刻会自动生成的字段值」（字段名 → 值）。[sentence] 是对话框句子分区
 /// 合成的句子（与宿主落卡时 `MiningSentenceDraft.composeText` 同口径）；没有句子分区时
 /// 为 null，宿主用自己的当前句。返回 null = 生成失败（对话框退回空输入框 + 提示）。
-typedef AdvancedMiningFieldPreview = Future<Map<String, String>?> Function(
-  String? sentence,
-);
+typedef AdvancedMiningFieldPreview =
+    Future<Map<String, String>?> Function(String? sentence);
 
 /// 卡片字段分区（反馈 -K86qlwBg6）：对话框里可手改当前笔记类型映射的字段，改了的
 /// 字段经 [MiningRequestOverrides.fieldValues] 只替换这一张卡的对应字段。

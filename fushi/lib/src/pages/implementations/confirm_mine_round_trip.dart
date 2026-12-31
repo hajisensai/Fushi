@@ -100,8 +100,10 @@ class ConfirmMineRoundTrip {
 
     // 第一段：只盖「回点前」。宿主接手或 JS 先落地，两者任一都算桥是活的。
     try {
-      await Future.any<void>(<Future<void>>[_hostEntered.future, landedSettled])
-          .timeout(preHostTimeout);
+      await Future.any<void>(<Future<void>>[
+        _hostEntered.future,
+        landedSettled,
+      ]).timeout(preHostTimeout);
     } on TimeoutException {
       return ConfirmMineOutcome.bridgeTimedOut;
     }

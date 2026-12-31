@@ -195,13 +195,15 @@ void main() {
     );
     harness.mode = _ClickMode.mineEntry;
 
-    final bool clicked = await tester.runAsync(
-      () => state.mineEntryByIndex(
-        0,
-        releaseWhenPayloadConsumed: false,
-        overrides: overrides,
-      ),
-    ) as bool;
+    final bool clicked =
+        await tester.runAsync(
+              () => state.mineEntryByIndex(
+                0,
+                releaseWhenPayloadConsumed: false,
+                overrides: overrides,
+              ),
+            )
+            as bool;
     expect(clicked, isTrue);
     expect(mined, hasLength(1));
     expect(mined.single, isNot(contains('__fushiConfirmId')));
@@ -265,13 +267,15 @@ void main() {
       updated: <(AnkiNoteHandle, Map<String, String>)>[],
     );
     harness.mode = _ClickMode.minedCardAction;
-    final bool clicked = await tester.runAsync(
-      () => state.mineEntryByIndex(
-        0,
-        releaseWhenPayloadConsumed: false,
-        overrides: overrides,
-      ),
-    ) as bool;
+    final bool clicked =
+        await tester.runAsync(
+              () => state.mineEntryByIndex(
+                0,
+                releaseWhenPayloadConsumed: false,
+                overrides: overrides,
+              ),
+            )
+            as bool;
     expect(clicked, isTrue);
     expect(actions, hasLength(1));
     final Map<String, String> fields = actions.single;
@@ -326,13 +330,15 @@ void main() {
       queued: queued,
     );
     harness.mode = _ClickMode.queueOverwrite;
-    final bool clicked = await tester.runAsync(
-      () => state.mineEntryByIndex(
-        0,
-        releaseWhenPayloadConsumed: true,
-        overrides: overrides,
-      ),
-    ) as bool;
+    final bool clicked =
+        await tester.runAsync(
+              () => state.mineEntryByIndex(
+                0,
+                releaseWhenPayloadConsumed: true,
+                overrides: overrides,
+              ),
+            )
+            as bool;
     expect(clicked, isTrue);
     expect(queued, hasLength(1));
     expect(
@@ -364,13 +370,15 @@ void main() {
       ),
     );
     harness.mode = _ClickMode.queueOverwriteThenMinedCardAction;
-    final bool clicked = await tester.runAsync(
-      () => state.mineEntryByIndex(
-        0,
-        releaseWhenPayloadConsumed: true,
-        overrides: overrides,
-      ),
-    ) as bool;
+    final bool clicked =
+        await tester.runAsync(
+              () => state.mineEntryByIndex(
+                0,
+                releaseWhenPayloadConsumed: true,
+                overrides: overrides,
+              ),
+            )
+            as bool;
     expect(clicked, isTrue);
     expect(queued, hasLength(1));
     expect(harness.lastReply, <String, Object?>{
@@ -540,8 +548,9 @@ class _MineController extends PlatformInAppWebViewController {
     ContentWorld? contentWorld,
   }) async {
     if (functionBody.contains('fushiPopupMineEntryByIndex')) {
-      final RegExpMatch id = RegExp(r', "([0-9a-f]+)"\) : false')
-          .firstMatch(functionBody)!;
+      final RegExpMatch id = RegExp(
+        r', "([0-9a-f]+)"\) : false',
+      ).firstMatch(functionBody)!;
       return harness.click(id[1]!);
     }
     return null;

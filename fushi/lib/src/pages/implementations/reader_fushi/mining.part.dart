@@ -759,8 +759,9 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 取本章 payload 走挂在整书 cue 列表上的派生索引：整书只解码一次，不再每装一章
     // 把全书 cue 逐条解码再按章过滤；索引随 _audioCues.allCues 那个列表对象一起失效。
     final List<Map<String, dynamic>> payload =
-        AudiobookBridge.sentenceAudioCueIndexFor(allCues)
-            .payloadFor(_currentChapter);
+        AudiobookBridge.sentenceAudioCueIndexFor(
+          allCues,
+        ).payloadFor(_currentChapter);
     // BUG-366/TODO-630 诊断：sasayaki 书最终送进 WebView 的 payload 条数。
     // payloadLen=0 表示当前章无命中 cue（applySasayakiCues 不会被调用）。
     debugPrint(

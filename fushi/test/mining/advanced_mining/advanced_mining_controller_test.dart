@@ -305,10 +305,9 @@ void main() {
               omitAudio: true,
               omitImage: true,
             ),
-            onConfirm: (
-              MiningRequestOverrides _, {
-              String? wordAudioUrl,
-            }) async => true,
+            onConfirm:
+                (MiningRequestOverrides _, {String? wordAudioUrl}) async =>
+                    true,
           ),
         ),
       );

@@ -529,13 +529,14 @@ Map<String, String> applyConfirmMineChoices(
 ///   兜底口径（含词条的词典）。
 /// * [slot]：从哪颗制卡按钮进来的（一键「+」= [kPopupMineSlot]；绑了方案的按钮是它的槽位名），
 ///   对话框以那套方案为默认值，确认时回点同一颗。
-typedef OpenAdvancedMiningCallback = Future<void> Function(
-  int entryIndex,
-  String matched,
-  String expression,
-  WordAudioRequest wordAudio,
-  String slot,
-);
+typedef OpenAdvancedMiningCallback =
+    Future<void> Function(
+      int entryIndex,
+      String matched,
+      String expression,
+      WordAudioRequest wordAudio,
+      String slot,
+    );
 
 /// 一键「+」的槽位名（popup.js `fushiPopupMineEntryByIndex` 的默认 `slot`）。
 const String kPopupMineSlot = 'mine';
@@ -548,12 +549,13 @@ const String kPopupMineSlot = 'mine';
 /// [contextSentence]：被点处所在的那一句（selection.js `getSentence`，`textSelected`
 /// 第 4 参，反馈 TnKWBi4C-9）；右键「查词」等不是点在某处的路径传空串。宿主自行决定
 /// 用不用它当制卡例句。
-typedef DictionaryTextSelected = void Function(
-  String text,
-  Rect localRect,
-  List<FushiRubySpan> rubySpans,
-  String contextSentence,
-);
+typedef DictionaryTextSelected =
+    void Function(
+      String text,
+      Rect localRect,
+      List<FushiRubySpan> rubySpans,
+      String contextSentence,
+    );
 
 /// App 内 WebView 的宿主。接线时必须逐组给出能力，没有的组传 null。
 /// 局部能力（例如只允许新增、没有覆写的副屏）还要按实际回调逐项申报。
@@ -2226,7 +2228,8 @@ JSON.stringify((function(){
 
   void clearSelection() {
     _controller?.evaluateJavascript(
-      source: 'window.fushiSelection?.clearSelection && window.fushiSelection.clearSelection()',
+      source:
+          'window.fushiSelection?.clearSelection && window.fushiSelection.clearSelection()',
     );
   }
 
@@ -3994,10 +3997,9 @@ JSON.stringify((function(){
         }
       },
       // 词典内容来自导入的词典（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
-      onCreateWindow: (
-        InAppWebViewController controller,
-        CreateWindowAction action,
-      ) => declineWebViewNewWindow(controller, action),
+      onCreateWindow:
+          (InAppWebViewController controller, CreateWindowAction action) =>
+              declineWebViewNewWindow(controller, action),
       onLoadStart: (controller, url) {
         if (!mounted || !_isCurrentPopupController(controller)) return;
         _invalidatePopupDocument();

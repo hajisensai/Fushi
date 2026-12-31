@@ -377,17 +377,18 @@ List<FushiRubySpan> musicLyricSentenceRubySpans(
 ///
 /// [inputPath] 已经是 [resolveMusicClipSource] 解析过的可读源（本机路径或插件流 URL），
 /// [httpHeaders] 是流的请求头（本机文件为空）。
-typedef MusicLyricsClipExtractor = Future<String?> Function({
-  required String inputPath,
-  required Map<String, String> httpHeaders,
-  required int startMs,
-  required int endMs,
-  required String outputPath,
-  required int audioChannels,
-  required String audioBitrate,
-  required double? gainDb,
-  required void Function(String summary) onFailure,
-});
+typedef MusicLyricsClipExtractor =
+    Future<String?> Function({
+      required String inputPath,
+      required Map<String, String> httpHeaders,
+      required int startMs,
+      required int endMs,
+      required String outputPath,
+      required int audioChannels,
+      required String audioBitrate,
+      required double? gainDb,
+      required void Function(String summary) onFailure,
+    });
 
 Future<String?> _ffmpegClip({
   required String inputPath,
@@ -816,8 +817,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   void _setLayout(MusicLyricsLayout layout) {
     if (layout == _layout) return;
     unawaited(
-      MusicPreferences(appModel.prefsRepo)
-          .setMusicLyricsLayout(layout.prefValue),
+      MusicPreferences(
+        appModel.prefsRepo,
+      ).setMusicLyricsLayout(layout.prefValue),
     );
     setState(() {});
   }
@@ -2226,8 +2228,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     // 歌词区中间、什么都不托（用户截图里那块空的大深色面板）。流体背景两套设计
     // 系统共用（样式 / 动效 / 饱和度见 设置 › 音乐 › 歌词页背景）。
     // 有本机 MV 时 MV 画面盖在流体背景上（设置可关；开关在这里同步，切换推迟到微任务）。
-    _mvBackdrop.enabled = MusicPreferences(appModel.prefsRepo)
-        .musicLyricsMvBackdrop;
+    _mvBackdrop.enabled = MusicPreferences(
+      appModel.prefsRepo,
+    ).musicLyricsMvBackdrop;
     final Widget background = Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -3646,8 +3649,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             hasRawAss: true,
             hasEffects: _lyrics?.timeline.hasEffects ?? false,
             hasTimeline: _lyrics?.timeline.isSynced ?? false,
-            preference: MusicPreferences(appModel.prefsRepo)
-                .musicKaraokeAssRender,
+            preference: MusicPreferences(
+              appModel.prefsRepo,
+            ).musicKaraokeAssRender,
           ) ==
           MusicKaraokeOverlay.original;
 

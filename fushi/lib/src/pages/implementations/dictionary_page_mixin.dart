@@ -87,12 +87,13 @@ const ValueKey<String> kLookupSearchPlaceholderKey = ValueKey<String>(
 /// 要不要把它交给 [DictionaryPageMixin.pushNestedPopup]（反馈 TnKWBi4C-9：查词页 /
 /// 独立查词窗没有书 / 视频的当前句，用它；视频等宿主制卡例句仍取自己的当前句）。返回
 /// 命中的字符数（0 = 无结果）。
-typedef NestedPopupPush = Future<int> Function(
-  String text,
-  Rect selectionRect,
-  List<FushiRubySpan> rubySpans,
-  String contextSentence,
-);
+typedef NestedPopupPush =
+    Future<int> Function(
+      String text,
+      Rect selectionRect,
+      List<FushiRubySpan> rubySpans,
+      String contextSentence,
+    );
 
 /// Non-generic mixin that consolidates the popup stack management, Anki mining,
 /// and audio auto-read logic shared across PopupDictionaryPage

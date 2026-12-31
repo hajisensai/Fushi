@@ -501,8 +501,9 @@ void main() {
     });
 
     test('设置行声明 storedChoice，恢复默认走删值而非写回此刻的默认', () {
-      final String schema = File('lib/src/settings/settings_schema_lookup.dart')
-          .readAsStringSync();
+      final String schema = File(
+        'lib/src/settings/settings_schema_lookup.dart',
+      ).readAsStringSync();
       expect(schema, contains('clearAfterMiningPopupAction(module)'));
       expect(schema, contains('hasStoredAfterMiningPopupAction(module)'));
     });
@@ -660,10 +661,12 @@ void main() {
     test('悬浮歌词查词请求带来源模块：音乐桌面歌词归音乐', () {
       // 音乐域（MusicHost）把来源模块交给 AppModel 的悬浮字幕查词路由，路由把它原样带进
       // 应用内查词卡请求；撤暂停标记信号经 [MusicContext.listenFloatingLyricLookupEnds] 订阅。
-      final String music = File('lib/src/models/music_host.dart')
-          .readAsStringSync();
-      final String model = File('lib/src/models/app_model.dart')
-          .readAsStringSync();
+      final String music = File(
+        'lib/src/models/music_host.dart',
+      ).readAsStringSync();
+      final String model = File(
+        'lib/src/models/app_model.dart',
+      ).readAsStringSync();
       expect(
         RegExp(
           r'_context\.routeFloatingLyricLookup\([\s\S]{0,120}?'
@@ -684,8 +687,9 @@ void main() {
         reason: '音乐查词暂停方要订阅「撤暂停标记」信号',
       );
       expect(
-        RegExp(r'lookupPauseDropped\.addListener\(\s*onPauseDropped,')
-            .hasMatch(model),
+        RegExp(
+          r'lookupPauseDropped\.addListener\(\s*onPauseDropped,',
+        ).hasMatch(model),
         isTrue,
       );
     });
@@ -736,8 +740,9 @@ void main() {
 
     test('后台制卡失败：结果卡带「重试」（落地失败 / 抽取中止 / 抛错三条路）', () {
       expect(
-        RegExp(r'expression: fields\[.expression.\],\s*retry: retry,')
-            .hasMatch(mining),
+        RegExp(
+          r'expression: fields\[.expression.\],\s*retry: retry,',
+        ).hasMatch(mining),
         isTrue,
         reason: '落地收尾 _landVideoMine 必须拿到 retry',
       );

@@ -76,10 +76,9 @@ void main() {
     );
     const String owner = 'DictionaryPopupWebViewState';
     final FunctionBody mine = popup.body('mineEntryByIndex', owner: owner);
-    final Block cleanup = nodesOf<TryStatement>(mine)
-        .map((TryStatement s) => s.finallyBlock)
-        .whereType<Block>()
-        .single;
+    final Block cleanup = nodesOf<TryStatement>(
+      mine,
+    ).map((TryStatement s) => s.finallyBlock).whereType<Block>().single;
     // 覆盖项与单词音频都挂在这一笔请求上，删掉请求就一起清空。
     expect(hasStatement(cleanup, '_confirmRequests.remove(id);'), isTrue);
 
