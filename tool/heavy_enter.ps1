@@ -34,13 +34,19 @@ function Invoke-ThroughHeavy {
     if ([IO.File]::ReadAllText($config) -notmatch '"flutterRoot"\s*:\s*"([^"]+)"') { return $null }
     $dart = Join-Path ([Uri]$Matches[1]).LocalPath 'bin/cache/dart-sdk/bin/dart.exe'
     if (-not (Test-Path -LiteralPath $dart)) { return $null }
+    # 有 node 就走编译好的客户端：从源码起的每一个等待者要占 300 MB。
+    $client = Join-Path $repo 'tool/claude_hooks/heavy_client.mjs'
+    $start = @($dart, $heavy)
+    if ((Get-Command node -ErrorAction Ignore) -and (Test-Path -LiteralPath $client)) { $start = @('node', $client, 'heavy') }
+    $exe = $start[0]
+    $lead = @($start | Select-Object -Skip 1)
     $ps = (Get-Process -Id $PID).Path
     $plain = @($Arguments | ForEach-Object { $_.Trim('"') })
     # 输出给人看，不是这个函数的返回值。它往 stderr 写的不算错。
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $dart $heavy '--' $ps '-NoProfile' '-ExecutionPolicy' 'Bypass' '-File' $Script @plain | Out-Host
+        & $exe @lead '--' $ps '-NoProfile' '-ExecutionPolicy' 'Bypass' '-File' $Script @plain | Out-Host
         return $LASTEXITCODE
     }
     finally { $ErrorActionPreference = $previous }

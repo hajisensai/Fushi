@@ -32,6 +32,8 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
     show buildRemoteMineResponse;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -251,6 +253,62 @@ void main() {
         isTrue,
       );
       expect(await media.load(coverName), <int>[1, 2, 3, 4]);
+    });
+
+    test('扩展覆写已有卡片：写进原卡、不新增，撤销恢复原样（反馈 NRFGJuBBVY）', () async {
+      final FushiRemoteMiningService service = wiredAppModel(
+        srsEnabled: true,
+        target: SrsMiningTarget.srs,
+      ).syncHost.createRemoteMiningService();
+      final FushiRemoteExistingCardService cards =
+          service as FushiRemoteExistingCardService;
+      expect(await cards.canManageExistingCards(), isTrue);
+
+      await service.mineEntry(fields: _fields('雪', 'ゆき'), sentence: '雪が降る。');
+      final SrsTermStatus first = (await srsStatus('雪', 'ゆき'))!;
+      final Map<String, String> before = (await store.note(
+        first.noteId,
+      ))!.fields;
+      final AnkiNoteHandle note = (await cards.findExistingCards(
+        expression: '雪',
+        reading: 'ゆき',
+      )).single.ref.note;
+      expect(cards.canUndoOverwrite(note), isFalse);
+      Map<String, String> filled(Map<String, String> fields) =>
+          <String, String>{
+            for (final MapEntry<String, String> e in fields.entries)
+              if (e.value.isNotEmpty) e.key: e.value,
+          };
+
+      final RemoteMineResult out = await cards.overwriteExistingCard(
+        note,
+        ImmersionMinePayload(fields: _fields('雪', 'ゆき'), sentence: '雪は白い。'),
+      );
+      expect(out.result, MineResult.success.name, reason: '${out.detail}');
+      final SrsTermStatus second = (await srsStatus('雪', 'ゆき'))!;
+      expect(second.noteId, first.noteId);
+      expect(second.cardCount, first.cardCount, reason: '覆写不新增卡片');
+      final Map<String, String> after = (await store.note(
+        first.noteId,
+      ))!.fields;
+      expect(after.values.any((String v) => v.contains('雪は白い')), isTrue);
+      expect(after.values.any((String v) => v.contains('雪が降る')), isFalse);
+      expect(cards.canUndoOverwrite(note), isTrue);
+      expect(
+        (await cards.findExistingCards(
+          expression: '雪',
+          reading: 'ゆき',
+        )).single.canUndoOverwrite,
+        isTrue,
+      );
+
+      final RemoteOverwriteUndo undone = await cards.undoOverwrite(note);
+      expect(undone.ok, isTrue, reason: undone.message);
+      expect(undone.canUndo, isFalse);
+      // 覆写把没映射到的字段写成空串；字段缺省与空串是同一个值（SrsNoteView.field）。
+      expect(filled((await store.note(first.noteId))!.fields), filled(before));
+      expect((await cards.undoOverwrite(note)).ok, isFalse, reason: '只撤一次');
+      expect(anki.minedPayloads, isEmpty);
     });
 
     test('isDuplicate 与出处笔记先读复习，不问 Anki', () async {

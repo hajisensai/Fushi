@@ -987,7 +987,8 @@ class DiskRoom {
   static String? _ownRepo() {
     if (!Platform.script.isScheme('file')) return null;
     final String script = _slashes(Platform.script.toFilePath());
-    final int at = script.lastIndexOf('/fushi/tool/');
+    // The compiled client lies beside tool/ (test_flow/light_client.dart).
+    final int at = script.lastIndexOf(RegExp('/fushi/(tool|[.]dart_tool)/'));
     return at < 0 ? null : script.substring(0, at);
   }
 
