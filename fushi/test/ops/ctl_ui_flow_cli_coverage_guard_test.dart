@@ -135,8 +135,6 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: 端口接口声明；实现 MusicAudioIntake.importMusicFiles 经 fushi_cli music import 调用',
   'importMusicFolder':
       'covered: 音乐页「添加文件夹」，与 music.source.add 同走 addLocalFolderAsSource（登记即扫描）；已登记的目录对应 music.scan',
-  'importMusicPlaylistFileManually':
-      'pending cli-ui-only-ops-gaps: 音乐页手动导入 m3u 等歌单文件（快照，不随文件更新）',
   'importIptvChannels':
       'covered: fushi_cli video iptv-import（经 importLoadedIptvPlaylist 落库，界面与路由共用）',
   'pickAndApplyVideoFrameCover':
@@ -265,6 +263,31 @@ void main() {
     final String key = '$file#$name';
     return _notRouted.containsKey(key) ? key : null;
   }
+
+  // 手动导入已迁到 fushi_engine，扫描 app 的 lib/ 不再能从函数声明发现它。
+  test('歌单导入命令和音乐页使用同一个手动快照入口', () {
+    const String entry = 'importMusicPlaylistFileManually';
+    final route = DartSource(
+      opsSources['lib/src/ops/ctl_music_playlist_routes.dart']!,
+    );
+    final binding =
+        nodesOf<MethodInvocation>(
+          route.body('_buildPlaylistEditOps'),
+        ).singleWhere(
+          (call) =>
+              call.methodName.name == 'write' &&
+              call.argumentList.arguments.first.toSource() ==
+                  'MusicPlaylistOps.importFile',
+        );
+    expect(callsNamed(binding.argumentList.arguments[1], entry), hasLength(1));
+    final page = DartSource(
+      sources['lib/src/pages/implementations/music/music_playlist_actions.dart']!,
+    );
+    expect(
+      callsNamed(page.body('musicImportPlaylistFile'), entry),
+      hasLength(1),
+    );
+  });
 
   test('扫描器自检：已接路由的流程与登记的流程都扫得到', () {
     expect(flows, contains('importMangaAudioManifest'));

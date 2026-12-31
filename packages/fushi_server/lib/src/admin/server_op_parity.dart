@@ -122,6 +122,7 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(MusicPlaylistOps.addTracks, _musicPlaylistEditTracking),
   _notYetWired(MusicPlaylistOps.removeTracks, _musicPlaylistEditTracking),
   _notYetWired(MusicPlaylistOps.orderTracks, _musicPlaylistEditTracking),
+  _notYetWired(MusicPlaylistOps.importFile, _musicPlaylistEditTracking),
   _notYetWired(MusicLyricsOps.search, _musicLyricsTracking),
   _notYetWired(MusicLyricsOps.apply, _musicLyricsTracking),
   _notYetWired(MusicVisualizerOps.assets, _musicVisualizerTracking),

@@ -84,11 +84,9 @@ class FTPFile {
     Socket data = await _socket.connectData(passive);
     final BytesBuilder bytes = BytesBuilder(copy: false);
     final FTPReply initial;
-    // ftpconnect uses the last code in a batch. A 226 after a 426 can
-    // acknowledge an aborted transfer; it must never certify those bytes.
-    bool completed(FTPReply reply) =>
-        (reply.code == 226 || reply.code == 250) &&
-        !RegExp(r'(^|\n)[45]\d{2}[ -]').hasMatch(reply.message as String);
+    // The first final reply decides. A 226 after a 426 can acknowledge an
+    // aborted transfer; it must never certify those bytes.
+    bool completed(FTPReply reply) => reply.code == 226 || reply.code == 250;
     try {
       initial = await _socket.sendCommand('RETR $remoteName');
       if (initial.code != 125 && initial.code != 150 && !completed(initial)) {
@@ -112,7 +110,7 @@ class FTPFile {
     } finally {
       data.destroy();
     }
-    // ftpconnect reports the last reply code if 150 and 226 arrive together.
+    // Some servers skip the 125 / 150 and only send the final reply.
     if (initial.code == 125 || initial.code == 150) {
       final FTPReply done = await _socket.readResponse();
       if (!completed(done)) {

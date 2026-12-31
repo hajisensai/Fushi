@@ -373,6 +373,13 @@ class CloudBoxError implements Exception {
   String toString() => message;
 }
 
+/// The mailbox answered, and what it has could not be read here. Unlike a
+/// mailbox that does not answer, it says nothing of the machine that spoke
+/// there last.
+class CloudUnread extends CloudBoxError {
+  CloudUnread(super.message);
+}
+
 /// A git command of the mailbox's ended from here: its time was up
 /// ([ranOut]), or nobody wanted it any more. It says nothing of what was
 /// asked -- least of all that an object is not there.
@@ -394,6 +401,69 @@ const Duration kCloudCheckLimit = Duration(seconds: 60);
 /// not without a word for this long.
 const Duration kCloudFillLimit = Duration(minutes: 15);
 const Duration kCloudFillSilence = Duration(seconds: 90);
+
+/// The snapshot did not get to the mailbox: this machine's network or the
+/// mailbox's host. No fault of the machine it was meant for, nor of what was
+/// to run there.
+class CloudNotSent extends CloudBoxError {
+  CloudNotSent(super.message);
+}
+
+/// How a `git push` through the mailbox exits that ended in [CloudNotSent]
+/// (sched_remote_cloud.dart CloudLink).
+const int kCloudNotSentExit = 74;
+
+/// What this machine sends to mailboxes, one snapshot at a time. They all
+/// leave by the same line: 2026-12-31 fourteen machines were sent one each at
+/// once, none was through before the host gave up on it (HTTP 408), every one
+/// began anew, and for hours nothing ran on machines that were all there.
+class CloudUplink {
+  final List<Completer<void>> _waiting = <Completer<void>>[];
+  bool _busy = false;
+
+  /// Runs [send] when it is its turn. [waits] is told how many are before it,
+  /// at once and every [every]: whoever sends is watched, so that a wait goes on
+  /// says nothing hangs. [stop]: it does not want its turn any more.
+  Future<T> turn<T>(
+    Future<T> Function() send, {
+    Future<void>? stop,
+    void Function(int before)? waits,
+    Duration every = const Duration(seconds: 20),
+  }) async {
+    if (_busy) {
+      final Completer<void> mine = Completer<void>();
+      _waiting.add(mine);
+      void say() => waits?.call(_waiting.indexOf(mine) + 1);
+      say();
+      final Timer again = Timer.periodic(every, (_) => say());
+      bool stopped = false;
+      await Future.any<void>(<Future<void>>[
+        mine.future,
+        if (stop != null) stop.then<void>((_) => stopped = true),
+      ]);
+      again.cancel();
+      if (stopped) {
+        if (!_waiting.remove(mine)) _next();
+        throw CloudBoxGaveUp('waiting to send was stopped', ranOut: false);
+      }
+    }
+    _busy = true;
+    try {
+      return await send();
+    } finally {
+      _next();
+    }
+  }
+
+  /// The turn goes to the next one, never to one that asks this moment.
+  void _next() {
+    _busy = _waiting.isNotEmpty;
+    if (_busy) _waiting.removeAt(0).complete();
+  }
+}
+
+/// This process's.
+final CloudUplink kCloudUplink = CloudUplink();
 
 /// The last step of [CloudBox.publishSnapshot]: from here on the silence of
 /// git is the push's.
@@ -437,13 +507,15 @@ class CloudBox {
   /// git in [repo], or in the directory [at]. [objects]: with that object
   /// directory ([objectsOf]) in place of [repo]'s own. [repo] is nobody's
   /// partial clone, so what is not there is simply not there
-  /// (git_objects.dart).
+  /// (git_objects.dart). [lent]: another object directory to look in as well
+  /// ([_lentBase]).
   Future<String> git(
     List<String> args, {
     String? input,
     String? index,
     String? at,
     String? objects,
+    String? lent,
     Duration? within,
     Future<void>? stop,
     void Function()? heard,
@@ -453,6 +525,7 @@ class CloudBox {
     index: index,
     at: at,
     objects: objects,
+    lent: lent,
     within: within,
     stop: stop,
     heard: heard,
@@ -465,6 +538,7 @@ class CloudBox {
     String? index,
     String? at,
     String? objects,
+    String? lent,
     Duration? within,
     Duration? silence,
     Future<void>? stop,
@@ -481,6 +555,7 @@ class CloudBox {
           ..._env,
           'GIT_INDEX_FILE': ?index,
           if (objects != null) ...gitObjectsEnvironment(objects),
+          'GIT_ALTERNATE_OBJECT_DIRECTORIES': ?lent,
         },
       );
     } on ProcessException catch (e) {
@@ -561,16 +636,37 @@ class CloudBox {
       if (File('$repo/HEAD').existsSync() ||
           FileSystemEntity.typeSync('$repo/.git') !=
               FileSystemEntityType.notFound) {
+        await _dropTakes(repo);
         return;
       }
-      await Directory(repo).create(recursive: true);
-      await git(<String>['init', '--quiet', '--bare', '.'], at: repo);
+      await _init(repo);
     } on Object {
       _made = null;
       rethrow;
     }
   }();
   Future<void>? _made;
+
+  /// Makes a repository at [dir] whole or not at all: of two processes that
+  /// make the same one, `git init` in it fails for one, or is used by the other
+  /// half made.
+  Future<void> _init(String dir) async {
+    final Directory mine = Directory('$dir.new-$pid-${_taken++}');
+    await mine.create(recursive: true);
+    try {
+      await git(<String>['init', '--quiet', '--bare', '.'], at: mine.path);
+      final Directory there = Directory(dir);
+      // What one that was ended left; not what another has just made.
+      if (there.existsSync() && !File('$dir/HEAD').existsSync()) {
+        there.deleteSync(recursive: true);
+      }
+      await mine.rename(dir);
+    } on FileSystemException {
+      if (!File('$dir/HEAD').existsSync()) rethrow;
+    } finally {
+      if (mine.existsSync()) mine.deleteSync(recursive: true);
+    }
+  }
 
   /// The object directory of the checkout or repository at [at], for [git].
   Future<String> objectsOf(
@@ -706,29 +802,106 @@ class CloudBox {
     return old.length;
   }
 
-  /// The files of [branch] as pushed now: path -> blob.
-  Future<Map<String, String>> fetch(String branch) async {
+  /// Fetches [branch] and hands [use] a ref that is only this call's.
+  ///
+  /// [repo] is of every scheduler of this machine, and two are there whenever
+  /// one replaces another. A fetch writes the ref it read before only if that is
+  /// still what it was, so of two at once that write `refs/cloud/<branch>` one
+  /// fails (2026-12-31: "cannot lock ref", and two machines at work were called
+  /// unreachable). That ref is only what is had here already, which the
+  /// next fetch need not send again (and what the machine's own scripts read,
+  /// tool/cloud_worker.dart: there is one process there).
+  ///
+  /// [at]: into that repository instead, which is as shared. [kept]: the ref
+  /// that says what is had, instead of `refs/cloud/<branch>`.
+  Future<T> _taking<T>(
+    String branch,
+    Future<T> Function(String ref) use, {
+    String? from,
+    String? at,
+    String? kept,
+    List<String> options = const <String>[],
+    Duration? within,
+    Future<void>? stop,
+  }) async {
+    final String ref =
+        '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
     // Every push has its own commit without a parent: there is no history to
     // leave out.
-    await git(<String>[
-      'fetch',
-      '--quiet',
-      '--no-tags',
-      remote,
-      '+refs/heads/$branch:refs/cloud/$branch',
-    ]);
-    final String out = await git(<String>[
-      'ls-tree',
-      '-r',
-      '-z',
-      'refs/cloud/$branch',
-    ]);
-    return <String, String>{
-      for (final String e in out.split('\x00'))
-        if (e.indexOf('\t') case final int tab when tab > 0)
-          e.substring(tab + 1): e.substring(0, tab).split(' ').last,
-    };
+    await git(
+      <String>[
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        ...options,
+        from ?? remote,
+        '+refs/heads/$branch:$ref',
+      ],
+      at: at,
+      within: within,
+      stop: stop,
+    );
+    try {
+      return await use(ref);
+    } finally {
+      final String mine = 'delete $ref\n';
+      final String have = kept ?? 'refs/cloud/$branch';
+      if (!await _refs('update $have $ref\n$mine', at: at)) {
+        // Another process is at the same one and has it. What stays even so,
+        // [_dropTakes] has later.
+        await _refs(mine, at: at);
+      }
+    }
   }
+
+  /// Of all the boxes of this process.
+  static int _taken = 0;
+  static const String _takes = 'refs/cloud-take';
+
+  /// Whether the refs could be changed, all of [changes] or none.
+  Future<bool> _refs(String changes, {String? at}) async {
+    try {
+      await git(<String>['update-ref', '--stdin'], input: changes, at: at);
+      return true;
+    } on CloudBoxError {
+      return false;
+    }
+  }
+
+  /// What [_taking] of a process that ended in the middle left.
+  Future<void> _dropTakes(String repo) async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final String out = await git(<String>[
+        'for-each-ref',
+        '--format=%(refname)',
+        _takes,
+      ], at: repo);
+      for (final String ref in const LineSplitter().convert(out)) {
+        final int? at = int.tryParse(ref.split('/').elementAtOrNull(2) ?? '');
+        if (at == null || now - at < _takeKept.inMilliseconds) continue;
+        await git(<String>['update-ref', '-d', ref], at: repo);
+      }
+    } on CloudBoxError {
+      // The next process does.
+    }
+  }
+
+  bool _basesSwept = false;
+
+  /// Longer than any fetch takes ([copyFrom]'s has ten minutes).
+  static const Duration _takeKept = Duration(hours: 1);
+
+  /// The files of [branch] as pushed now: path -> blob.
+  Future<Map<String, String>> fetch(String branch) =>
+      _taking(branch, (String ref) async {
+        final String out = await git(<String>['ls-tree', '-r', '-z', ref]);
+        return <String, String>{
+          for (final String e in out.split('\x00'))
+            if (e.indexOf('\t') case final int tab when tab > 0)
+              e.substring(tab + 1): e.substring(0, tab).split(' ').last,
+        };
+      });
 
   /// Makes [as] here the same commit as [branch] at [from], which shares this
   /// end's [repo]: only what this mailbox lacks is sent.
@@ -744,24 +917,20 @@ class CloudBox {
     required String as,
     required String expect,
     required Duration within,
-  }) async {
-    final String ref = 'refs/cloud/$as';
-    await from.git(<String>[
-      'fetch',
-      '--quiet',
-      '--no-tags',
-      from.remote,
-      '+refs/heads/$branch:$ref',
-    ], within: within);
-    await git(<String>[
+  }) => _taking(
+    branch,
+    (String ref) => git(<String>[
       'push',
       '--no-verify',
       '--quiet',
       '--force-with-lease=refs/heads/$as:$expect',
       remote,
       '$ref:refs/heads/$as',
-    ], within: within);
-  }
+    ], within: within),
+    from: from.remote,
+    kept: 'refs/cloud/$as',
+    within: within,
+  );
 
   Future<String> read(String blob) => git(<String>['cat-file', 'blob', blob]);
 
@@ -836,6 +1005,7 @@ class CloudBox {
     void Function(String step)? step,
     void Function()? heard,
     bool Function()? mayUploadGuest,
+    CloudUplink? uplink,
   }) async {
     Future<T> during<T>(
       String name,
@@ -862,37 +1032,139 @@ class CloudBox {
       }
     }
 
-    final Map<String, String> all = whole
-        ? const <String, String>{}
-        : await during(
-            'asking the mailbox which snapshots it has',
-            kCloudAskLimit,
-            (left) => _tips(within: left(), stop: stop),
-          );
-    final ({String objects, String? base}) from = await during(
-      'looking for one of them here',
-      kCloudBaseLimit,
-      (left) async {
-        final String objects = await objectsOf(at, within: left(), stop: stop);
-        return (
-          objects: objects,
-          base: await _snapshotBase(
-            branch,
-            all,
-            objects: objects,
-            left: left,
-            stop: stop,
-          ),
-        );
-      },
+    Future<Map<String, String>> tipsNow() => during(
+      'asking the mailbox which snapshots it has',
+      kCloudAskLimit,
+      (left) => _tips(within: left(), stop: stop),
     );
+    final String objects = await during(
+      'looking for its files',
+      kCloudBaseLimit,
+      (left) => objectsOf(at, within: left(), stop: stop),
+    );
+
+    /// One machine has this very snapshot: the others get the commit it has,
+    /// and none of the files again.
+    Future<bool> sentBefore(Map<String, String> all) async {
+      final String? commit = await during(
+        'looking whether the mailbox has it',
+        kCloudBaseLimit,
+        (left) => _commitOf(
+          tree,
+          branch,
+          all,
+          objects: objects,
+          left: left,
+          stop: stop,
+        ),
+      );
+      if (commit == null) return false;
+      step?.call(kCloudSending);
+      await publishTree(
+        branch,
+        tree,
+        commit: commit,
+        expect: expect,
+        mayUploadGuest: mayUploadGuest,
+        objects: objects,
+        within: within,
+        stop: stop,
+        heard: heard,
+      );
+      return true;
+    }
+
+    if (!whole) {
+      if (await sentBefore(await tipsNow())) return;
+      await (uplink ?? kCloudUplink).turn<void>(
+        () async {
+          final Map<String, String> all = await tipsNow();
+          if (await sentBefore(all)) return;
+          final String? base = await during(
+            'looking for one of them here',
+            kCloudBaseLimit,
+            (left) => _snapshotBase(
+              branch,
+              all,
+              objects: objects,
+              left: left,
+              stop: stop,
+            ),
+          );
+          final ({String base, String objects})? lent = base != null
+              ? null
+              : await during(
+                  'asking the mailbox which files one of them has',
+                  kCloudAskLimit,
+                  (left) => _lentBase(branch, all, left: left, stop: stop),
+                );
+          await _publishOn(
+            branch,
+            tree,
+            at: at,
+            objects: objects,
+            base: base ?? lent?.base,
+            lent: lent?.objects,
+            expect: expect,
+            within: within,
+            stop: stop,
+            step: step,
+            heard: heard,
+            during: during,
+            mayUploadGuest: mayUploadGuest,
+          );
+        },
+        stop: stop,
+        waits: (int before) =>
+            step?.call('$before other snapshot(s) go out before it'),
+      );
+      return;
+    }
+    await _publishOn(
+      branch,
+      tree,
+      at: at,
+      objects: objects,
+      expect: expect,
+      within: within,
+      stop: stop,
+      step: step,
+      heard: heard,
+      during: during,
+      mayUploadGuest: mayUploadGuest,
+    );
+  }
+
+  /// [publishSnapshot] once it is known what it goes on top of: [base], whose
+  /// trees are in [objects] or in [lent] ([_lentBase]).
+  Future<void> _publishOn(
+    String branch,
+    String tree, {
+    required String at,
+    required String objects,
+    String? base,
+    String? lent,
+    required String? expect,
+    required Duration within,
+    required Future<void>? stop,
+    required void Function(String step)? step,
+    required void Function()? heard,
+    required Future<T> Function<T>(
+      String name,
+      Duration limit,
+      Future<T> Function(Duration Function() left) work,
+    )
+    during,
+    required bool Function()? mayUploadGuest,
+  }) async {
     Future<List<String>> lacking() => during(
       'checking that every file to send is here',
       kCloudCheckLimit,
       (left) => _lacking(
         tree,
-        from.base,
-        objects: from.objects,
+        base,
+        objects: objects,
+        lent: lent,
         left: left,
         stop: stop,
       ),
@@ -916,10 +1188,11 @@ class CloudBox {
     await publishTree(
       branch,
       tree,
-      parent: from.base,
+      parent: base,
       expect: expect,
       mayUploadGuest: mayUploadGuest,
-      objects: from.objects,
+      objects: objects,
+      lent: lent,
       within: within,
       stop: stop,
       heard: heard,
@@ -939,15 +1212,7 @@ class CloudBox {
     required Duration Function() left,
     Future<void>? stop,
   }) async {
-    final List<String> candidates = <String>[
-      ?all[branch],
-      for (final MapEntry<String, String> e in all.entries)
-        if (e.key != branch &&
-            _placeBranch.firstMatch(e.key)?[3] ==
-                _placeBranch.firstMatch(branch)?[3])
-          e.value,
-    ];
-    for (final String tip in candidates) {
+    for (final String tip in _snapshotTips(branch, all).values) {
       try {
         final String base = (await git(
           <String>['rev-list', '--max-parents=0', tip, '--'],
@@ -972,17 +1237,119 @@ class CloudBox {
     return null;
   }
 
+  /// The commit of [all]'s snapshots like [branch]'s that is one of [tree] and
+  /// is in [objects]; null: none.
+  Future<String?> _commitOf(
+    String tree,
+    String branch,
+    Map<String, String> all, {
+    required String objects,
+    required Duration Function() left,
+    Future<void>? stop,
+  }) async {
+    for (final String tip in _snapshotTips(branch, all).values) {
+      try {
+        final String its = (await git(
+          <String>['rev-parse', '--verify', '$tip^{tree}'],
+          objects: objects,
+          within: left(),
+          stop: stop,
+        )).trim();
+        if (its == tree) return tip;
+      } on CloudBoxGaveUp {
+        rethrow;
+      } on CloudBoxError {
+        // Pushed from another repository.
+      }
+    }
+    return null;
+  }
+
+  /// The snapshots of [all] that [branch] may go on top of, its own first.
+  static Map<String, String> _snapshotTips(
+    String branch,
+    Map<String, String> all,
+  ) => <String, String>{
+    branch: ?all[branch],
+    for (final MapEntry<String, String> e in all.entries)
+      if (e.key != branch &&
+          _placeBranch.firstMatch(e.key)?[3] ==
+              _placeBranch.firstMatch(branch)?[3])
+        e.key: e.value,
+  };
+
+  /// The first commit of a snapshot of the mailbox that is not here
+  /// ([_snapshotBase] found none): its trees alone, downloaded into a
+  /// repository of their own, whose object directory is [objects]. They say
+  /// which files need not be sent again. A session's job comes in a repository
+  /// that has nothing but it, so each of them sent all its 193 MB to every
+  /// machine it ran on (2026-12-31). Null: there is none, or it cannot be had.
+  Future<({String base, String objects})?> _lentBase(
+    String branch,
+    Map<String, String> all, {
+    required Duration Function() left,
+    Future<void>? stop,
+  }) async {
+    final Map<String, String> tips = _snapshotTips(branch, all);
+    final String dir = '$repo-bases';
+    final String objects = '${Directory(dir).absolute.path}/objects';
+    // git reads a list there, with this between its entries.
+    if (tips.isEmpty || objects.contains(Platform.isWindows ? ';' : ':')) {
+      return null;
+    }
+    try {
+      if (!File('$dir/HEAD').existsSync()) {
+        await _init(dir);
+      } else if (!_basesSwept) {
+        _basesSwept = true;
+        await _dropTakes(dir);
+      }
+      final String base = await _taking(
+        tips.keys.first,
+        (String ref) async => (await git(
+          <String>['rev-list', '--max-parents=0', ref, '--'],
+          at: dir,
+          within: left(),
+          stop: stop,
+        )).trim(),
+        at: dir,
+        kept: 'refs/heads/base',
+        options: const <String>[
+          '--no-write-fetch-head',
+          '--recurse-submodules=no',
+          '--filter=blob:none',
+        ],
+        within: left(),
+        stop: stop,
+      );
+      return (base: base, objects: objects);
+    } on CloudBoxGaveUp catch (e) {
+      // It hung, or nobody wants the snapshot any more.
+      if (!e.ranOut) rethrow;
+      return null;
+    } on CloudBoxError {
+      return null;
+    }
+  }
+
   /// The files of [tree] that a push on top of [base] carries and [objects]
   /// has not.
   Future<List<String>> _lacking(
     String tree,
     String? base, {
     required String objects,
+    String? lent,
     required Duration Function() left,
     Future<void>? stop,
   }) async {
-    Future<String> gitThere(List<String> args, {String? input}) =>
-        git(args, input: input, objects: objects, within: left(), stop: stop);
+    Future<String> gitThere(List<String> args, {String? input}) => git(
+      args,
+      input: input,
+      objects: objects,
+      lent: lent,
+      within: left(),
+      stop: stop,
+    );
     final Set<String> files = <String>{};
     if (base == null) {
       // <mode> <type> <id>\t<path>
@@ -1085,47 +1452,57 @@ class CloudBox {
   }
 
   /// Makes [branch] a commit of [tree], an object of [objects] ([repo]'s own),
-  /// on top of [parent] (none).
+  /// on top of [parent] (none), or the [commit] there is of it already.
   Future<void> publishTree(
     String branch,
     String tree, {
+    String? commit,
     String? parent,
     String? expect,
     bool Function()? mayUploadGuest,
     String? objects,
+    String? lent,
     Duration? within,
     Future<void>? stop,
     void Function()? heard,
   }) async {
-    final String commit = (await git(
+    commit ??= (await git(
       <String>[
         'commit-tree',
         tree,
         if (parent != null) ...<String>['-p', parent],
       ],
       objects: objects,
+      lent: lent,
       input: '$branch\n',
     )).trim();
     if (_placeBranch.firstMatch(branch)?[3] == 'guest' &&
         mayUploadGuest?.call() != true) {
       throw CloudBoxError('guest snapshot upload is not authorized');
     }
-    await git(
-      <String>[
-        'push',
-        '--no-verify',
-        heard == null ? '--quiet' : '--progress',
-        expect == null
-            ? '--force'
-            : '--force-with-lease=refs/heads/$branch:$expect',
-        remote,
-        '$commit:refs/heads/$branch',
-      ],
-      objects: objects,
-      within: within,
-      stop: stop,
-      heard: heard,
-    );
+    try {
+      await git(
+        <String>[
+          'push',
+          '--no-verify',
+          heard == null ? '--quiet' : '--progress',
+          expect == null
+              ? '--force'
+              : '--force-with-lease=refs/heads/$branch:$expect',
+          remote,
+          '$commit:refs/heads/$branch',
+        ],
+        objects: objects,
+        lent: lent,
+        within: within,
+        stop: stop,
+        heard: heard,
+      );
+    } on CloudBoxGaveUp {
+      rethrow;
+    } on CloudBoxError catch (e) {
+      throw CloudNotSent(e.message);
+    }
   }
 
   /// A machine's last word: [said] on its outbox, and only if nobody has

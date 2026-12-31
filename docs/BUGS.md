@@ -46,10 +46,19 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5969 条。点号进各自文件。
+> 共 5982 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-7015](bugs/BUG-7015-anti-leech-state-shared-across-torrents.md) | ✅ | ✅ | 同时下两个种子的正常用户被反吸血误封 |
+| [BUG-7014](bugs/BUG-7014-sched-called-machine-never-came-unexplained.md) | ✅ | ✅ | 叫云机被受理了却一台都没来，日志里查不到原因 |
+| [BUG-7013](bugs/BUG-7013-sched-snapshot-uplink-crowded.md) | ✅ | ✅ | 十几台云机同时等同一条上行，代码谁也传不完 |
+| [BUG-7012](bugs/BUG-7012-sched-never-ran-counted-as-failed.md) | ✅ | ✅ | 测试一次都没在云端开跑，却被记成「每台云机都失败过」 |
+| [BUG-7011](bugs/BUG-7011-interconnect-title-slash-rejected.md) | ✅ | ✅ | 书名里有斜杠就传不上互联主机 |
+| [BUG-7010](bugs/BUG-7010-sched-generation-record-left-behind.md) | ✅ | ✅ | 改了调度代码却没更新登记的代数，新检出全落进私有调度器 |
+| [BUG-7009](bugs/BUG-7009-ftp-reply-polling-300ms.md) | ✅ | ✅ | FTP 同步每条命令至少空等 0.3 秒，应答分包时还会卡满超时 |
+| [BUG-7008](bugs/BUG-7008-sched-queue-never-shorter-asks-no-machine.md) | ✅ | ✅ | 排队一直不见短，却不再多叫云机 |
+| [BUG-7006](bugs/BUG-7006-sched-waiters-crowd-out-compiler.md) | ✅ | ✅ | 排队的客户端占满内存，内核杀掉编译进程，测试起步就不动 |
 | [BUG-7005](bugs/BUG-7005-music-lookup-swipe-close-keeps-paused.md) | ✅ | ✅ | 音乐歌词页查词弹窗逐层关或滑动关掉后不续播 |
 | [BUG-7004](bugs/BUG-7004-gal-overlay-click-shield-lookup-disabled.md) | ✅ | ✅ | 关闭游戏内查词时点击查词卡内部会穿透推进 galgame 文本 |
 | [BUG-7003](bugs/BUG-7003-srs-card-lookup-popup-input-bridge-missing.md) | ✅ | ✅ | SRS 卡面查词弹窗未接入输入回传桥且关词典未开放鼠标通道 |
@@ -64,6 +73,10 @@
 | [BUG-6994](bugs/BUG-6994-subagent-wait-cap-hides-backlog.md) | ✅ | ✅ | subagent-wait-cap-hides-backlog |
 | [BUG-6993](bugs/BUG-6993-native-builds-had-no-machine-wide-limit.md) | ✅ | ✅ | 几个工作区同时备原生库时整机没有并发与内存上限 |
 | [BUG-6992](bugs/BUG-6992-session-pool-never-asks-first-machine.md) | ✅ | ✅ | session-pool-never-asks-first-machine |
+| [BUG-6991](bugs/BUG-6991-script-tests-booked-as-builds.md) | ✅ | ✅ | 几秒的脚本测试按 8 GB 重活订，排队比运行长几百倍 |
+| [BUG-6990](bugs/BUG-6990-sched-unclaimed-grant-holds-slot.md) | ✅ | ✅ | 没人接的本机授权一直占着槽，机器看起来总是满的 |
+| [BUG-6989](bugs/BUG-6989-dictionary-update-not-synced.md) | ✅ | ✅ | 词典更新后别的设备收不到新版，旧版越堆越多 |
+| [BUG-6988](bugs/BUG-6988-netflix-card-source-title-only-site-name.md) | ✅ | ✅ | 网飞制卡的来源只有「Netflix」，没有剧名和集数 |
 | [BUG-6987](bugs/BUG-6987-android-check-download-cut-rebuilt-elsewhere.md) | ✅ | ✅ | 安卓编译检查因下载依赖断网失败，整个在另一台机器从头再编 |
 | [BUG-6986](bugs/BUG-6986-inprocess-json-cli-hijacks-test-stdout.md) | ✅ | ✅ | fushi_server 整包测试里有几份「没有任何输出」，整批判红，要手动重跑 |
 | [BUG-6985](bugs/BUG-6985-ctl-favorite-clear-deletes-locked.md) | ✅ | ✅ | AI / 命令行清空收藏句会连上锁作品的一起删掉 |

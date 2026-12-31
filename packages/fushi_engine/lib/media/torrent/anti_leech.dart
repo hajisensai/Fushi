@@ -13,6 +13,10 @@ import 'dart:math' as math;
 /// （[PeerSnapshot.totalUpload]，可信）对「peer 自报进度」
 /// （[PeerSnapshot.reportedProgress]，可伪造），对不上就是吸血。
 ///
+/// PCB 的状态键、上传增量累计、封禁前等待窗口与过量基准移植自 PeerBanHelper 的
+/// `ProgressCheatBlocker`（GPL-3.0，https://github.com/PBH-BTN/PeerBanHelper
+/// 提交 24b03647d839）。
+///
 /// 零外部依赖；所有时间经 `nowMs` 参数注入，绝不内部调 `DateTime.now()`。
 
 /// peer 快照（libtorrent `peer_info` 的中性子集；native 引擎映射后喂入）。
@@ -145,18 +149,21 @@ class BanVerdict {
 
 /// 阈值配置。
 ///
-/// 默认值是贴 PeerBanHelper 语义的合理默认，**非**从 PBH 源码逐字抄的官方
-/// 精确值；默认值待真机调优/对齐 PBH 上游。
+/// PCB 与连坐的默认值取自 PeerBanHelper 的 `profile.yml`；多拨容忍值比它宽
+/// （它是 2），免得误伤运营商共享出口后面的真实用户。
 class AntiLeechConfig {
   const AntiLeechConfig({
-    this.maxProgressDifference = 0.08,
-    this.progressRewindThreshold = 0.05,
-    this.excessiveThreshold = 3.0,
-    this.handshakeGraceMs = 60000,
-    this.minTorrentSizeForPcb = 20 * 1024 * 1024,
+    this.maxProgressDifference = 0.1,
+    this.progressRewindThreshold = 0.07,
+    this.excessiveThreshold = 1.5,
+    this.banDelayMs = 30000,
+    this.minTorrentSizeForPcb = 50000000,
+    this.autoRangeIpv4PrefixLength = 30,
     this.ipv4PrefixLength = 24,
     this.ipv6PrefixLength = 60,
     this.multiDialTolerance = 8,
+    this.multiDialMemoryMs = 24 * 60 * 60 * 1000,
+    this.peerMemoryMs = 14 * 24 * 60 * 60 * 1000,
     this.ignoreEmptyPeer = true,
     this.ignoreByDownloadedBytes = 100 * 1024 * 1024,
     this.banByProgressUploaded = false,
@@ -195,13 +202,19 @@ class AntiLeechConfig {
   /// 单 peer 上传量超种子大小这么多倍即过量。
   final double excessiveThreshold;
 
-  /// 首见后宽限窗口（毫秒），避 bitfield 未就绪误判。
-  final int handshakeGraceMs;
+  /// 封禁前等待窗口（毫秒）：进度对不上时从**那一刻**起计时，窗口内恢复正常就
+  /// 作罢，到期仍不正常才封（对方的进度消息可能只是晚到）。
+  final int banDelayMs;
 
-  /// 小于此大小（字节）的种子不做 PCB（小文件噪声大）。
+  /// 小于此大小（字节）的种子不做进度比对（小文件噪声大）；过量下载的基准也
+  /// 不低于它。
   final int minTorrentSizeForPcb;
 
-  /// 连坐/多拨用的 IPv4 段前缀位数。
+  /// 行为类封禁连坐的 IPv4 段前缀位数。证据只来自一个 IP，段要远小于多拨的
+  /// [ipv4PrefixLength]（那边是整段都有证据）。
+  final int autoRangeIpv4PrefixLength;
+
+  /// 多拨判定用的 IPv4 段前缀位数。
   final int ipv4PrefixLength;
 
   /// 连坐/多拨用的 IPv6 段前缀位数。
@@ -209,6 +222,13 @@ class AntiLeechConfig {
 
   /// 同段同种子容忍的连接数，超即多拨。
   final int multiDialTolerance;
+
+  /// 多拨计数记住一个 IP 多久（毫秒）。运营商会把同段地址轮流分给不同用户，
+  /// 一直记着会把长期做种期间先后来过的人算成多拨。
+  final int multiDialMemoryMs;
+
+  /// 一个 peer 不再出现后，它的上传量与进度还记多久（毫秒）。
+  final int peerMemoryMs;
 
   /// 抄 ClientBlocker `ignoreEmptyPeer`：peerId 与 client 都为空的 peer 跳过所有
   /// 判定（除已在封段的连坐）——握手未完成/信息缺失时不误判。默认开。
@@ -344,34 +364,59 @@ bool ipInCidr(String ip, String cidr) {
   return true;
 }
 
-/// 反吸血判定引擎（有状态：跨 [evaluate] 调用累积峰值/首见/进度/封段）。
+/// 一个 peer 在**一个种子**里的累积状态。
+///
+/// 上传量、进度都是种子内的量，跨种子没有可比性：同一用户从两个种子下载时，
+/// 混在一起会拿 A 的上传量去除 B 的大小，把正常用户判成进度作弊。
+class _PeerState {
+  /// 端口 → 该连接上次报告的累计上传。同 IP 多条连接各自计数，不能互相当成
+  /// 「归零重连」。
+  final Map<int, int> uploadByPort = <int, int>{};
+
+  /// 历次连接的上传增量之和（断连重连后不归零）。
+  int uploaded = 0;
+
+  /// 上次自报的**非零**进度；刚重连、进度未到时的 0 不覆盖它。
+  double lastProgress = 0;
+
+  /// 本种子出现过的最大已完成字节（重新校验时会短暂变小）。
+  int completedSize = 0;
+
+  int lastSeenMs = 0;
+
+  /// 可疑状态到期可封的时刻；null = 目前正常。
+  int? banAfterMs;
+
+  /// 记一次快照，返回本次的上传增量。
+  int record(PeerSnapshot peer, TorrentContext ctx, int nowMs) {
+    final int previous = uploadByPort[peer.port] ?? 0;
+    final int delta = peer.totalUpload < previous
+        ? peer.totalUpload
+        : peer.totalUpload - previous;
+    uploadByPort[peer.port] = peer.totalUpload;
+    uploaded += delta;
+    completedSize = math.max(completedSize, ctx.completedSize ?? ctx.totalSize);
+    lastSeenMs = nowMs;
+    return delta;
+  }
+}
+
+/// 反吸血判定引擎（有状态：跨 [evaluate] 调用累积上传/进度/封段）。
 ///
 /// 规则顺序（每 peer 走一遍，第一个命中就 ban 并短路）：
 /// ① AutoRangeBan 连坐 → ② PeerId/ClientName 身份黑名单（仅做种期生效、
 /// 吃 ignoreByDownloadedBytes 豁免、单 IP 封禁，BUG-1274/1275）→
-/// ③ MultiDialing 多拨 → ④ ProgressCheatBlocker（PCB，最后做：最贵且要过
-/// 宽限窗口）。任何新 ban 都把 verdict 携带的 CIDR（身份类=单 IP，多拨=段）
-/// 登记进连坐源；未携带的行为类判定回退登记所属段。
+/// ③ MultiDialing 多拨 → ④ ProgressCheatBlocker（PCB）。任何新 ban 都把
+/// verdict 携带的 CIDR（身份类=单 IP，多拨=段）登记进连坐源；未携带的行为类
+/// 判定登记 [AntiLeechConfig.autoRangeIpv4PrefixLength] 的小段。
 class AntiLeechEngine {
   AntiLeechEngine({this.config = const AntiLeechConfig()});
 
   final AntiLeechConfig config;
 
-  /// 每 IP 见过的 `totalUpload` 峰值（抗断连重置——peer 断连重连后
-  /// totalUpload 归零，但我们记得峰值）。
-  final Map<String, int> _peakUpload = <String, int>{};
-
-  /// 每 IP 首见时刻（宽限窗口基准）。
-  final Map<String, int> _firstSeenMs = <String, int>{};
-
-  /// 每 IP 上次自报进度（progressRewind 基准）。
-  final Map<String, double> _lastProgress = <String, double>{};
-
-  /// 每 IP 上次 computedUploaded（相对「进度+上传」增量基准）。
-  final Map<String, int> _lastUpload = <String, int>{};
-
-  /// 每 IP 见过的端口集（maxIpPortCount 多端口检测）。
-  final Map<String, Set<int>> _ipPorts = <String, Set<int>>{};
+  /// 种子 infohash → IP → 状态。
+  final Map<String, Map<String, _PeerState>> _peers =
+      <String, Map<String, _PeerState>>{};
 
   /// 已封段 → 到期时刻（毫秒）；[_permanentBan] = 永久。AutoRangeBan 连坐源。
   final Map<String, int> _bannedCidrs = <String, int>{};
@@ -379,16 +424,28 @@ class AntiLeechEngine {
   /// 永久封禁哨兵（[AntiLeechConfig.banTimeMs]==0 时）。
   static const int _permanentBan = -1;
 
-  /// `infoHash@cidr` → 该段该种子见过的 IP 集（MultiDialing 计数）。
-  final Map<String, Set<String>> _torrentSegmentIps = <String, Set<String>>{};
+  /// `infoHash@cidr` → 该段该种子近期见过的 IP → 上次见到的时刻（MultiDialing
+  /// 计数）。
+  final Map<String, Map<String, int>> _torrentSegmentIps =
+      <String, Map<String, int>>{};
 
   /// 当前已封段的只读视图（native 层可据此重建 ip_filter）。
   Set<String> get bannedCidrs => Set<String>.unmodifiable(_bannedCidrs.keys);
 
   /// 抄 ClientBlocker `banTime`：清理已到期的封段（[AntiLeechConfig.banTimeMs]>0
-  /// 时生效；永久封段不动）。返回 true 表示封段集有变化（调用方据此重建
+  /// 时生效；永久封段不动），顺带丢掉过期的 peer 记忆。返回 true 表示封段集有变化（调用方据此重建
   /// ip_filter）。[nowMs] 单调毫秒时钟注入。
   bool pruneExpired(int nowMs) {
+    _peers.removeWhere((String _, Map<String, _PeerState> byIp) {
+      byIp.removeWhere(
+        (String _, _PeerState s) => nowMs - s.lastSeenMs >= config.peerMemoryMs,
+      );
+      return byIp.isEmpty;
+    });
+    _torrentSegmentIps.removeWhere((String _, Map<String, int> ips) {
+      _forgetOldIps(ips, nowMs);
+      return ips.isEmpty;
+    });
     final List<String> expired = <String>[
       for (final MapEntry<String, int> e in _bannedCidrs.entries)
         if (e.value != _permanentBan && e.value <= nowMs) e.key,
@@ -398,6 +455,10 @@ class AntiLeechEngine {
     }
     return expired.isNotEmpty;
   }
+
+  void _forgetOldIps(Map<String, int> ips, int nowMs) => ips.removeWhere(
+    (String _, int seenMs) => nowMs - seenMs >= config.multiDialMemoryMs,
+  );
 
   /// 对一批 peer 快照做判定，返回 `ip → 判定` 映射。
   ///
@@ -416,9 +477,8 @@ class AntiLeechEngine {
         // cidr 回退语义（BUG-1275 后）：身份类（peerIdBlacklist/
         // clientBlacklist）恒带单 IP CIDR，多拨（multiDialing）与连坐
         // （autoRangeBan）恒带段；只有行为类单 IP 判定（PCB 各原因 +
-        // multiPort）落到 _segmentOf 段默认——行为证据表明该 IP 在吸血，
-        // 段级连坐是有意的爆炸半径。
-        _registerBan(verdict.cidr ?? _segmentOf(peer.ip), nowMs);
+        // multiPort）落到 _autoRangeOf 小段——证据只来自这一个 IP。
+        _registerBan(verdict.cidr ?? _autoRangeOf(peer.ip), nowMs);
       }
       out[peer.ip] = verdict;
     }
@@ -448,6 +508,11 @@ class AntiLeechEngine {
         peer.client.trim().isEmpty) {
       return const BanVerdict.allow();
     }
+
+    final _PeerState state = _peers
+        .putIfAbsent(ctx.infoHash, () => <String, _PeerState>{})
+        .putIfAbsent(peer.ip, _PeerState.new);
+    final int uploadDelta = state.record(peer, ctx, nowMs);
 
     // ② PeerId/ClientName 身份黑名单 —— 仅做种期生效（BUG-1274）：封禁的
     // 收益只在「不给它上传」，下载期封 peer 只减少自己的潜在数据源、毫无
@@ -481,120 +546,131 @@ class AntiLeechEngine {
       }
     }
 
-    // ②.5 maxIpPortCount（多端口白嫖）：同 IP 端口数超容忍值封 IP。
-    if (config.maxIpPortCount > 0 && peer.port > 0) {
-      final Set<int> ports = _ipPorts.putIfAbsent(peer.ip, () => <int>{})
-        ..add(peer.port);
-      if (ports.length > config.maxIpPortCount) {
-        return const BanVerdict.ban(BanReason.multiPort);
-      }
+    // ②.5 maxIpPortCount（多端口白嫖）：同 IP 在同一种子的端口数超容忍值封 IP。
+    if (config.maxIpPortCount > 0 &&
+        peer.port > 0 &&
+        state.uploadByPort.length > config.maxIpPortCount) {
+      return const BanVerdict.ban(BanReason.multiPort);
     }
 
     // ③ MultiDialingBlocker（多拨/PCDN）：同段同种子 IP 数超容忍值封段。
     final String segment = _segmentOf(peer.ip);
-    final Set<String> segmentIps = _torrentSegmentIps.putIfAbsent(
+    final Map<String, int> segmentIps = _torrentSegmentIps.putIfAbsent(
       '${ctx.infoHash}@$segment',
-      () => <String>{},
-    )..add(peer.ip);
+      () => <String, int>{},
+    )..[peer.ip] = nowMs;
+    _forgetOldIps(segmentIps, nowMs);
     if (segmentIps.length > config.multiDialTolerance) {
       return BanVerdict.ban(BanReason.multiDialing, cidr: segment);
     }
 
     // ④ ProgressCheatBlocker（PCB 核心）。
-    return _evaluatePcb(peer, ctx, nowMs);
+    final double previousProgress = state.lastProgress;
+    if (peer.reportedProgress > 0) state.lastProgress = peer.reportedProgress;
+    // ignoreByDownloaded：它确实喂过我们足够数据 → 不做自动封（状态照记）。
+    if (fedUsEnough || ctx.totalSize <= 0 || state.uploaded == 0) {
+      state.banAfterMs = null;
+      return const BanVerdict.allow();
+    }
+    return _evaluatePcb(
+      peer,
+      ctx,
+      state,
+      uploadDelta: uploadDelta,
+      previousProgress: previousProgress,
+      nowMs: nowMs,
+    );
   }
 
-  /// PCB：differenceTest → progressRewind → excessiveDownload。
-  BanVerdict _evaluatePcb(PeerSnapshot peer, TorrentContext ctx, int nowMs) {
-    final int firstSeen = _firstSeenMs.putIfAbsent(peer.ip, () => nowMs);
-    // 峰值抗断连：断连重连后 totalUpload 归零，按历史峰值判。
-    final int computedUploaded = math.max(
-      peer.totalUpload,
-      _peakUpload[peer.ip] ?? 0,
+  /// PCB：excessiveDownload → 相对增量 → differenceTest → progressRewind →
+  /// 绝对「进度+上传」。
+  BanVerdict _evaluatePcb(
+    PeerSnapshot peer,
+    TorrentContext ctx,
+    _PeerState state, {
+    required int uploadDelta,
+    required double previousProgress,
+    required int nowMs,
+  }) {
+    final double reported = peer.reportedProgress;
+
+    // excessiveDownload：单 peer 下走的量超整个种子数倍 = PCDN 回源。未超整个
+    // 种子时拿我们已有的量比（同一批分片反复下）；刚开始下载时已有的量很小，
+    // 用最小种子大小托底，否则正常 peer 也会「超」。
+    final int reference = math.max(
+      state.uploaded > ctx.totalSize ? ctx.totalSize : state.completedSize,
+      config.minTorrentSizeForPcb,
     );
-    _peakUpload[peer.ip] = computedUploaded;
-
-    // 宽限窗口：只更新状态不判定，避 bitfield 未就绪误封。
-    if (nowMs - firstSeen < config.handshakeGraceMs) {
-      _lastProgress[peer.ip] = peer.reportedProgress;
-      _lastUpload[peer.ip] = computedUploaded;
-      return const BanVerdict.allow();
+    if (state.uploaded > reference * config.excessiveThreshold) {
+      return const BanVerdict.ban(BanReason.excessiveDownload);
     }
-    // ignoreByDownloaded：它确实喂过我们足够数据 → 不做自动封（但更新状态）。
-    if (config.ignoreByDownloadedBytes > 0 &&
-        peer.totalDownload >= config.ignoreByDownloadedBytes) {
-      _lastProgress[peer.ip] = peer.reportedProgress;
-      _lastUpload[peer.ip] = computedUploaded;
-      return const BanVerdict.allow();
-    }
-    // 小种子噪声大，跳过 PCB。
-    if (ctx.totalSize <= 0 || ctx.totalSize < config.minTorrentSizeForPcb) {
-      return const BanVerdict.allow();
-    }
-    // 没喂出过任何字节（含峰值）就无从判「喂了却自报低」。
-    if (computedUploaded == 0) {
-      _lastProgress[peer.ip] = peer.reportedProgress;
-      _lastUpload[peer.ip] = computedUploaded;
+    // 小种子噪声大，不做进度比对。
+    if (ctx.totalSize < config.minTorrentSizeForPcb) {
       return const BanVerdict.allow();
     }
 
-    // 上一轮基准（relative / rewind 用），随后立即更新为本轮值。
-    final double? prevProgress = _lastProgress[peer.ip];
-    final int? prevUpload = _lastUpload[peer.ip];
-    _lastProgress[peer.ip] = peer.reportedProgress;
-    _lastUpload[peer.ip] = computedUploaded;
-
-    // differenceTest：我喂给你的量对应的进度，比你自报的高出一大截 =
-    // 你谎报低进度骗我持续上传。
-    final double computedProgress = math.min(
-      1.0,
-      computedUploaded / ctx.totalSize,
-    );
-    if (computedProgress - peer.reportedProgress >
-        config.maxProgressDifference) {
-      return const BanVerdict.ban(BanReason.progressCheat);
-    }
-
-    // progressRewind：自报进度倒退超阈值。
-    if (prevProgress != null &&
-        prevProgress - peer.reportedProgress > config.progressRewindThreshold) {
-      return const BanVerdict.ban(BanReason.progressRewind);
-    }
-
-    // banByProgressUploaded（抄 ClientBlocker，opt-in）：实喂字节超「自报进度 ×
-    // 种子大小 × 容错倍率」且过起测量 = 谎报低进度白嫖。
-    if (config.banByProgressUploaded &&
-        computedUploaded >= config.progressUploadedStartBytes &&
-        computedUploaded >
-            ctx.totalSize *
-                peer.reportedProgress *
-                config.progressUploadedAntiErrorRatio) {
-      return const BanVerdict.ban(BanReason.progressUploadedCheat);
-    }
+    // 进度为 0 时分不清「谎报」和「进度还没到」，一律先等一个窗口。
+    final bool progressKnown = reported > 0;
+    BanReason? suspicion;
 
     // banByRelativeProgressUploaded（抄 ClientBlocker，opt-in）：两次采样间的上传
     // 增量超「进度增量 × 种子大小 × 容错倍率」且过起测量 = 边报进度边白嫖。
     if (config.banByRelativeProgressUploaded &&
-        prevUpload != null &&
-        prevProgress != null) {
-      final int deltaUpload = computedUploaded - prevUpload;
-      final double deltaProgress = peer.reportedProgress - prevProgress;
-      final double allowed =
-          ctx.totalSize *
-          math.max(deltaProgress, 0.0) *
-          config.relativeAntiErrorRatio;
-      if (deltaUpload >= config.relativeStartBytes && deltaUpload > allowed) {
+        previousProgress > 0 &&
+        uploadDelta >= config.relativeStartBytes &&
+        uploadDelta >
+            ctx.totalSize *
+                math.max(reported - previousProgress, 0.0) *
+                config.relativeAntiErrorRatio) {
+      if (progressKnown) {
         return const BanVerdict.ban(BanReason.relativeProgressUploadedCheat);
+      }
+      suspicion ??= BanReason.relativeProgressUploadedCheat;
+    }
+
+    // 自报不低于实喂 = 没有骗上传，后面的规则都不成立。
+    final double computed = state.uploaded / ctx.totalSize;
+    if (computed > reported) {
+      // differenceTest：我喂给你的量对应的进度，比你自报的高出一大截 =
+      // 你谎报低进度骗我持续上传。
+      if (computed - reported > config.maxProgressDifference) {
+        suspicion ??= BanReason.progressCheat;
+      }
+      // progressRewind：自报进度倒退超阈值。
+      if (previousProgress - reported > config.progressRewindThreshold) {
+        if (progressKnown) {
+          return const BanVerdict.ban(BanReason.progressRewind);
+        }
+        suspicion ??= BanReason.progressRewind;
+      }
+      // banByProgressUploaded（抄 ClientBlocker，opt-in）：实喂字节超「自报进度 ×
+      // 种子大小 × 容错倍率」且过起测量 = 谎报低进度白嫖。
+      if (config.banByProgressUploaded &&
+          state.uploaded >= config.progressUploadedStartBytes &&
+          state.uploaded >
+              ctx.totalSize *
+                  reported *
+                  config.progressUploadedAntiErrorRatio) {
+        suspicion ??= BanReason.progressUploadedCheat;
       }
     }
 
-    // excessiveDownload：单 peer 下走的量超整个种子数倍 = PCDN 回源。
-    final int refSize = ctx.completedSize ?? ctx.totalSize;
-    if (refSize > 0 && computedUploaded > refSize * config.excessiveThreshold) {
-      return const BanVerdict.ban(BanReason.excessiveDownload);
+    if (suspicion == null) {
+      state.banAfterMs = null;
+      return const BanVerdict.allow();
     }
-    return const BanVerdict.allow();
+    final int banAfterMs = state.banAfterMs ??= nowMs + config.banDelayMs;
+    if (nowMs < banAfterMs) return const BanVerdict.allow();
+    state.banAfterMs = null;
+    return BanVerdict.ban(suspicion);
   }
+
+  /// 行为类单 IP 判定的连坐段。
+  String _autoRangeOf(String ip) => cidrOf(
+    ip,
+    ipv4Prefix: config.autoRangeIpv4PrefixLength,
+    ipv6Prefix: config.ipv6PrefixLength,
+  );
 
   /// 按配置前缀算 IP 所属段。
   String _segmentOf(String ip) => cidrOf(

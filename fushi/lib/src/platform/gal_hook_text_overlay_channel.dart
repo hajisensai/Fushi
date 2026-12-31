@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/platform/floating_overlay_channel.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show FushiMotion;
 import 'package:fushi_platform/fushi_channels.dart';
 
 int? _finiteWireInt(Object? value) {
@@ -1559,6 +1561,8 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     List<String>? slotTooltips,
     List<String>? slotLabels,
     bool toolbarLabels = false,
+    int captionIdleMode = 0,
+    bool captionIdleMotion = true,
     bool ocrToolbar = false,
     bool ocrPaused = false,
   }) {
@@ -1573,6 +1577,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       ),
       // 工具条文字说明开关；浮窗比整排窄时 native 自行退回纯图标。
       'toolbarLabels': toolbarLabels,
+      ..._captionIdleArgs(captionIdleMode, motion: captionIdleMotion),
       if (fontPath != null) 'fontPath': fontPath,
       'letterSpacing': letterSpacing,
       'lineHeight': lineHeight,
@@ -1853,6 +1858,26 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     await _instance.channel.invokeMethod<void>(
       'setToolbarAutoHide',
       <String, Object?>{'enabled': enabled},
+    );
+  }
+
+  /// 「平时收起台词」的 wire 参数：[mode] 见 `PreferencesRepository.galHookTextIdleMode`，
+  /// [motion] 为假（减弱动态 / 墨水屏）时时长归 0，窗口直接出现与消失。
+  static Map<String, Object?> _captionIdleArgs(
+    int mode, {
+    required bool motion,
+  }) => <String, Object?>{
+    'captionIdleMode': mode,
+    'captionIdleEnterMs': motion ? FushiMotion.short.inMilliseconds : 0,
+    'captionIdleExitMs': motion ? FushiMotion.medium.inMilliseconds : 0,
+  };
+
+  /// 「平时收起台词」live 下发。
+  static Future<void> setCaptionIdle(int mode, {required bool motion}) async {
+    if (!_instance.isSupported) return;
+    await _instance.channel.invokeMethod<void>(
+      'setCaptionIdle',
+      _captionIdleArgs(mode, motion: motion),
     );
   }
 

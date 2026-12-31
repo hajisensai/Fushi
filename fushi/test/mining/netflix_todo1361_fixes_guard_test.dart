@@ -144,7 +144,7 @@ void main() {
       // 生成时把剧名发进 mineClip（旧项回落到录制时现抓）。
       expect(
         content.contains(
-          'q.documentTitle || (typeof netflixDocumentTitle === \'function\' ? netflixDocumentTitle() : \'\')',
+          'q.documentTitle || (typeof fushiCardSourceTitle === \'function\' ? fushiCardSourceTitle() : \'\')',
         ),
         isTrue,
         reason:
@@ -153,7 +153,9 @@ void main() {
 
       final String background = File('$root/background.js').readAsStringSync();
       expect(
-        background.contains('msg.documentTitle'),
+        background.contains(
+          '...fushiMineSourceBody(msg, { sender: _sender, study: clipStudy })',
+        ),
         isTrue,
         reason: '$root background.js mineClip must forward documentTitle',
       );

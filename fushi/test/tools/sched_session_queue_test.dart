@@ -328,7 +328,12 @@ void main() {
     };
 
     test('每个 submit 字段都有样本，经请求来回一趟不丢', () {
-      expect(every.keys.toSet(), kSchedMessageFields['submit']!.toSet());
+      // Since when it is wanted is its client's to say (SchedClient.since), not
+      // the request's.
+      expect(<String>{
+        ...every.keys,
+        'sinceMs',
+      }, kSchedMessageFields['submit']!.toSet());
       final _Json back = schedSubmitOf(
         'x',
         schedRequestOf(SchedSubmitWire.fromJson(every)),

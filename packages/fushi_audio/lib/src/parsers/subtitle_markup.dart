@@ -669,6 +669,11 @@ class SubtitleMarkup {
   /// 开关据此决定哪些行按字幕自带样式着色（不筛选），播放渲染不读它。
   final bool isEffect;
 
+  /// 逐帧招牌字（es5nO0TAgR）：本条是哪一段连续显示的一帧；null = 不是。判据只在 Rust 解析层
+  /// （`formats.rs` 的 `mark_sign_runs`）写。画面仍逐条画，按文字用字幕的地方经
+  /// [AudioCue.signRun] 把一段当成一条。
+  final SubtitleSignRun? signRun;
+
   const SubtitleMarkup({
     required this.plainText,
     required this.spans,
@@ -692,6 +697,7 @@ class SubtitleMarkup {
     this.drawing,
     this.drawingStyle,
     this.isEffect = false,
+    this.signRun,
   });
 
   /// 只留 `[start, end)` 那几个 grapheme（正文是 [text]）的 markup：整句几何与 cue 级
@@ -727,7 +733,24 @@ class SubtitleMarkup {
     shearX: shearX,
     shearY: shearY,
     isEffect: isEffect,
+    signRun: signRun,
   );
+}
+
+/// 一段逐帧招牌字（[SubtitleMarkup.signRun]）：同样式、同文字、都带位置、首尾相接的那几帧。
+class SubtitleSignRun {
+  const SubtitleSignRun({
+    required this.head,
+    required this.startMs,
+    required this.endMs,
+  });
+
+  /// 段的标识：同一份字幕里各段不同，同一段的各帧相同。
+  final int head;
+
+  /// 整段从出现到消失的时间。
+  final int startMs;
+  final int endMs;
 }
 
 /// 单条 cue 原文 → 结构化 markup。实现在 Rust（`ffc_parse_subtitle_markup`，

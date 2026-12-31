@@ -1,21 +1,18 @@
-import 'dart:async';
 import 'dart:io';
 
-import 'package:audio_session/audio_session.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:fushi/src/creator/enhancements/local_audio_enhancement.dart';
 import 'package:fushi/src/creator/fields/audio_field.dart';
 import 'package:fushi/src/creator/quick_action.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show WordAudioRequest;
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// An enhancement used effectively as a shortcut for previewing audio.
 class PlayAudioAction extends QuickAction {
@@ -30,8 +27,7 @@ class PlayAudioAction extends QuickAction {
         icon: Icons.play_circle_outline,
       );
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
-  StreamSubscription<void>? _noisySub;
+  final ClipAudioPlayer _audioPlayer = ClipAudioPlayer(duckOthers: true);
 
   /// Used to identify this enhancement and to allow a constant value for the
   /// default mappings value of [AnkiMapping].
@@ -69,39 +65,7 @@ class PlayAudioAction extends QuickAction {
 
     if (file != null) {
       await _audioPlayer.setFilePath(file.path);
-
-      AudioSession? session;
-      if (supportsNativeAudio) {
-        session = await AudioSession.instance;
-        await session.configure(
-          const AudioSessionConfiguration(
-            avAudioSessionCategory: AVAudioSessionCategory.playback,
-            avAudioSessionCategoryOptions:
-                AVAudioSessionCategoryOptions.duckOthers,
-            avAudioSessionMode: AVAudioSessionMode.defaultMode,
-            avAudioSessionRouteSharingPolicy:
-                AVAudioSessionRouteSharingPolicy.defaultPolicy,
-            avAudioSessionSetActiveOptions: AVAudioSessionSetActiveOptions.none,
-            androidAudioAttributes: AndroidAudioAttributes(
-              contentType: AndroidAudioContentType.music,
-              usage: AndroidAudioUsage.media,
-            ),
-            androidAudioFocusGainType:
-                AndroidAudioFocusGainType.gainTransientMayDuck,
-            androidWillPauseWhenDucked: true,
-          ),
-        );
-
-        _noisySub?.cancel();
-        _noisySub = session.becomingNoisyEventStream.listen((event) async {
-          await _audioPlayer.stop();
-          session?.setActive(false);
-        });
-      }
-
-      session?.setActive(true);
       await _audioPlayer.play();
-      session?.setActive(false);
       return;
     }
 

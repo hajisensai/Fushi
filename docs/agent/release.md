@@ -26,7 +26,7 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - 两条图表 workflow（`dev-activity.yml` / `star-history.yml`）的机器人提交改落 develop（`[skip ci]` + GITHUB_TOKEN，不触发任何构建），推送被拒时 rebase 重试；develop 历史里因此每天最多多两条 `chore(readme)` 提交。
 - 滚动 debug release 的 `target_commitish` 与 `tool/bump_rolling_release_tag.sh` 挪 tag 用的「默认分支尖端」随之变成 develop 尖端，与构建产物同一条线。
 - `native-cache-warm.yml` 的每日 schedule、其余只认默认分支定义的触发器自动改读 develop 上的定义。
-- `cache-cleanup` / `merged-pr-cleanup` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
+- `cache-cleanup` / `supersede-develop-releases` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
 
 外部贡献者开 PR 默认指向 develop，不用再手动改 base。
 

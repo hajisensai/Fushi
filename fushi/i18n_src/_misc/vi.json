@@ -570,6 +570,8 @@
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Liên kết nguồn",
   "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
+  "handlebar_url": "URL trang (liên kết)",
+  "handlebar_url_plain": "URL trang (chỉ văn bản)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Tổng hợp tần suất từ",
   "health_match_summary": "Khớp $pct%",
