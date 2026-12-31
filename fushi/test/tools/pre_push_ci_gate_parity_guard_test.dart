@@ -497,8 +497,9 @@ jobs:
         final String code = maskComments(File(file).readAsStringSync());
         for (final String crate in languageOf.keys) {
           expect(
-            RegExp('(?<![A-Za-z0-9_])${RegExp.escape(crate)}(?![A-Za-z0-9_])')
-                .hasMatch(code),
+            RegExp(
+              '(?<![A-Za-z0-9_])${RegExp.escape(crate)}(?![A-Za-z0-9_])',
+            ).hasMatch(code),
             isFalse,
             reason:
                 '$file 点了原生库 $crate 的名：native gate 按 job 形状归类，'
