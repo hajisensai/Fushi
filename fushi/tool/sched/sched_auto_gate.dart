@@ -125,6 +125,7 @@ import '../test_flow/shared_jobs.dart' show isSharedCheck;
 import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_launch.dart' show kSchedScopeEnv, schedDartExecutable;
 import 'sched_model.dart' show SchedPriority, kLocalGatePriorityEnv;
+import 'sched_remote_cloud.dart' show schedCloudSigned;
 
 /// The workers config key ([AutoGateConfig.read]).
 const String kAutoGateConfigKey = 'autoGate';
@@ -950,6 +951,11 @@ class SchedAutoGate {
   String _lastSummary = '';
   List<AutoGatePr> _waiting = const <AutoGatePr>[];
 
+  /// Why the cloud machines' results sign no release shard
+  /// (sched_remote_cloud.dart schedCloudSigned): without it said, nothing
+  /// being signed looks like there being nothing to sign.
+  String? _refused;
+
   AutoGateConfig get config => _config;
 
   /// On: the daemon that owns this must not exit for being idle. Retired:
@@ -1008,6 +1014,18 @@ class SchedAutoGate {
                 'most ${next.maxRunning} run(s)'
           : 'auto-gate: off -- ${next.why}',
     );
+    _noteRefused(next);
+  }
+
+  /// Reads [_refused] again and logs it when it is another: cloud.local.json
+  /// may change under one workers config.
+  void _noteRefused(AutoGateConfig c) {
+    final String? now = c.enabled && c.assistOnly
+        ? schedCloudSigned(c.workersConfig).refused
+        : null;
+    if (now == _refused) return;
+    _refused = now;
+    if (now != null) log('auto-gate: $now');
   }
 
   /// Polls when one is due.
@@ -1055,6 +1073,7 @@ class SchedAutoGate {
     _lastPollUs = now;
     _nextPollUs = now + c.pollEvery.inMicroseconds;
     _gateCode = autoGateCodeOf(c.checkout);
+    _noteRefused(c);
     final AutoGatePlan plan = autoGatePlan(
       open: open,
       running: running,
@@ -1258,6 +1277,7 @@ class SchedAutoGate {
     return <String>[
       'auto-gate: $state ${_config.assistOnly ? "(assist only) " : ""}-- ${_config.repo} into ${_config.base}, every '
           '${_config.pollEvery.inSeconds} s; $poll',
+      if (_refused != null) '  auto-gate: $_refused',
       for (final _Run r in _running.values)
         '  auto-gate running: ${r.claim.label} '
             '(${r.claim.priority.name} priority, ${ago(r.startedUs)}'

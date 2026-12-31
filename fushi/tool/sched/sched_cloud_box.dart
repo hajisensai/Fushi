@@ -103,6 +103,10 @@ String cloudBranch(int machine, CloudLeg leg, {String? desk}) =>
       CloudLeg.guest => 'guest',
     }}';
 
+/// Who starts machine [machine] of the pool ([CloudWanted]): one branch for all
+/// schedulers, so that the mailbox itself settles which of them does.
+String cloudWantedBranch(int machine) => 'claude/cloud-$machine-wanted';
+
 /// A desk's name: the day it was made (UTC) and a random part. The day is
 /// what [CloudBox.sweepDesks] goes by.
 final RegExp kCloudDesk = RegExp(r'^d(\d{8})x[0-9a-f]{8}$');
@@ -430,10 +434,48 @@ Map<String, Object?>? _state(String? text) {
   }
 }
 
+/// What [cloudWantedBranch] says: the scheduler at [desk] (null: the owner's)
+/// starts a machine there, with the wake id [wake] in its inbox, since [atMs].
+/// [wake] null: it does no more.
+class CloudWanted {
+  const CloudWanted({
+    required this.wake,
+    required this.desk,
+    required this.atMs,
+    this.tip = '',
+  });
+
+  final String? wake;
+  final String? desk;
+  final int atMs;
+
+  /// The branch's commit when this was read.
+  final String tip;
+
+  String encode() =>
+      jsonEncode(<String, Object?>{'wake': ?wake, 'desk': ?desk, 'atMs': atMs});
+
+  /// Nobody's when it cannot be read: whoever wants the machine takes it over.
+  static CloudWanted decode(String? text, {required String tip}) {
+    final Map<String, Object?>? m = _state(text);
+    final Object? wake = m?['wake'], desk = m?['desk'], at = m?['atMs'];
+    final bool good =
+        wake is String &&
+        kCloudId.hasMatch(wake) &&
+        at is int &&
+        (desk == null || (desk is String && kCloudDesk.hasMatch(desk)));
+    return CloudWanted(
+      wake: good ? wake : null,
+      desk: good ? desk as String? : null,
+      atMs: good ? at : 0,
+      tip: tip,
+    );
+  }
+}
+
 /// A machine that is wanted and not there ([CloudBox.open]).
 typedef CloudAsk = ({
   CloudPlace place,
-  String? by,
   String wake,
   String? outTip,
   CloudOut? last,
@@ -623,7 +665,13 @@ class CloudBox {
     try {
       p = await _steps.start(
         'git',
-        args,
+        <String>[
+          // Whatever a session's own git is set to: what a push here goes on
+          // top of is known, and asking the mailbox for more took each of them
+          // two seconds.
+          if (args.first == 'push') ...<String>['-c', 'push.negotiate=false'],
+          ...args,
+        ],
         workingDirectory: at ?? repo,
         environment: <String, String>{
           ..._env,
@@ -776,10 +824,8 @@ class CloudBox {
   }
 
   /// The places a machine is asked for at and none is, the one that waits
-  /// longest first, with who asked ([by]: a desk, null for the owner's
-  /// scheduler) and when, the tip of the place's `out` branch (null: there is
-  /// none) and what was last said there. One place is there once for each
-  /// scheduler that asked. [nowMs]: a wake older than
+  /// longest first, with when it was asked for, the tip of the place's `out`
+  /// branch (null: there is none) and what was last said there. [nowMs]: a wake older than
   /// [kCloudWakeKept] is nobody's any more. Legacy undated offers are
   /// still accepted when they are all that is left, but must not take a
   /// worker from a known current request (BUG-6882).
@@ -840,17 +886,8 @@ class CloudBox {
           nowMs - last.atMs < kCloudGone.inMilliseconds) {
         continue;
       }
-      found.add((
-        place: place,
-        by: m[1],
-        wake: wake,
-        outTip: outTip,
-        last: last,
-        at: at,
-      ));
+      found.add((place: place, wake: wake, outTip: outTip, last: last, at: at));
     }
-    // The same order for everyone who looks: two schedulers that ask for one
-    // place both go by it (sched_remote_cloud.dart CloudLink.offer).
     found.sort((CloudAsk a, CloudAsk b) {
       if ((a.at == null) != (b.at == null)) return a.at == null ? 1 : -1;
       final int byAge = (a.at ?? 0).compareTo(b.at ?? 0);
@@ -859,6 +896,53 @@ class CloudBox {
       return byPlace != 0 ? byPlace : a.wake.compareTo(b.wake);
     });
     return found;
+  }
+
+  /// Who starts which machine, by its number ([cloudWantedBranch]).
+  Future<Map<int, CloudWanted>> wanted() async {
+    // Refs of this call's own, as in [_taking].
+    final String mine =
+        '$_takes/${DateTime.now().millisecondsSinceEpoch}/$pid-${_taken++}';
+    await git(<String>[
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      remote,
+      '+refs/heads/claude/cloud-*-wanted:$mine/*',
+    ]);
+    final Map<String, String> refs = <String, String>{
+      for (final String line in const LineSplitter().convert(
+        await git(<String>[
+          'for-each-ref',
+          '--format=%(objectname) %(refname)',
+          '$mine/',
+        ]),
+      ))
+        if (line.split(' ') case [final String tip, final String ref]) ref: tip,
+    };
+    try {
+      final Map<int, CloudWanted> found = <int, CloudWanted>{};
+      for (final MapEntry(key: String ref, value: String tip) in refs.entries) {
+        final int? machine = int.tryParse(ref.substring(mine.length + 1));
+        if (machine == null) continue;
+        String? state;
+        try {
+          state = await git(<String>[
+            'cat-file',
+            'blob',
+            '$ref:$kCloudStateFile',
+          ]);
+        } on CloudBoxError {
+          // Nothing in it: nobody's.
+        }
+        found[machine] = CloudWanted.decode(state, tip: tip);
+      }
+      return found;
+    } finally {
+      await _refs(
+        <String>[for (final String r in refs.keys) 'delete $r\n'].join(),
+      );
+    }
   }
 
   /// Deletes the branches of desks made more than [kCloudDeskKept] before

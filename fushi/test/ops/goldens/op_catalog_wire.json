@@ -98,7 +98,6 @@
     "GET /api/admin/anki/decks",
     "GET /api/admin/anki/models",
     "PUT /api/admin/anki/settings",
-    "POST /api/admin/anki/mine",
     "GET /api/admin/anki/duplicate",
     "POST /api/admin/anki/sync",
     "GET /api/admin/anki/pending",
@@ -108,6 +107,10 @@
     "DELETE /api/admin/anki/pending/:id",
     "GET /api/admin/dictionaries/headwords",
     "GET /api/admin/dictionaries/article",
+    "GET /api/admin/anki/notes",
+    "PUT /api/admin/anki/notes/:noteId",
+    "DELETE /api/admin/anki/notes/:noteId",
+    "POST /api/admin/anki/mine",
     "GET /api/admin/settings",
     "GET /api/admin/settings/:key",
     "PUT /api/admin/settings/:key",
@@ -451,6 +454,9 @@
     "POST /api/admin/srs/duplicates/merge",
     "POST /api/admin/srs/duplicates/dismiss",
     "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/trash",
+    "POST /api/admin/srs/trash/restore",
+    "POST /api/admin/srs/trash/purge",
     "GET /api/admin/srs/lookup/exposures",
     "GET /api/admin/srs/deck-order",
     "POST /api/admin/srs/deck-order",
@@ -751,10 +757,12 @@
     "anki.mine": {
       "describe": {
         "id": "anki.mine",
-        "summary": "Create an Anki card for a word; missing reading / glossary is filled from the dictionaries.",
+        "summary": "Create an Anki card for a word, or update the existing one with updateExisting; missing reading / glossary is filled from the dictionaries. Undo removes the new card (or restores the old one) unless it has been edited since.",
         "method": "POST",
         "path": "/api/admin/anki/mine",
-        "risk": "irreversible",
+        "risk": "write",
+        "confirm": true,
+        "undoable": true,
         "params": [
           {
             "name": "word",
@@ -801,6 +809,11 @@
             "name": "allowDuplicate",
             "type": "boolean",
             "description": "Add even if Anki already has this word."
+          },
+          {
+            "name": "updateExisting",
+            "type": "boolean",
+            "description": "If Anki already has exactly one note for this word, overwrite that note instead of adding one (creates a card when there is none; refused when several match: pick one and use anki.note.update)."
           }
         ]
       },
@@ -842,6 +855,10 @@
           "allowDuplicate": {
             "type": "boolean",
             "description": "Add even if Anki already has this word."
+          },
+          "updateExisting": {
+            "type": "boolean",
+            "description": "If Anki already has exactly one note for this word, overwrite that note instead of adding one (creates a card when there is none; refused when several match: pick one and use anki.note.update)."
           }
         },
         "required": [
@@ -863,6 +880,159 @@
         "type": "object",
         "properties": {},
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "anki.note.delete": {
+      "describe": {
+        "id": "anki.note.delete",
+        "summary": "Delete one Anki note with all its cards and their review progress. Cannot be undone.",
+        "method": "DELETE",
+        "path": "/api/admin/anki/notes/:noteId",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "noteId",
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "noteCollection",
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "noteId": {
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine."
+          },
+          "noteCollection": {
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since."
+          }
+        },
+        "required": [
+          "noteId",
+          "noteCollection"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "anki.note.find": {
+      "describe": {
+        "id": "anki.note.find",
+        "summary": "Find the existing Anki notes for a word (same matching as the duplicate check): note id, note type, decks, tags and field values (HTML).",
+        "method": "GET",
+        "path": "/api/admin/anki/notes",
+        "risk": "read",
+        "params": [
+          {
+            "name": "expression",
+            "type": "string",
+            "description": "Word (expression) on the card.",
+            "required": true
+          },
+          {
+            "name": "reading",
+            "type": "string",
+            "description": "Reading, to tell homographs apart."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of notes; default 10, newest first."
+          },
+          {
+            "name": "maxFieldChars",
+            "type": "integer",
+            "description": "Cut each field value to this many characters; default 2000, 0 = whole values. Cut fields are named in truncatedFields: read them whole before rewriting them."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "expression": {
+            "type": "string",
+            "description": "Word (expression) on the card."
+          },
+          "reading": {
+            "type": "string",
+            "description": "Reading, to tell homographs apart."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of notes; default 10, newest first."
+          },
+          "maxFieldChars": {
+            "type": "integer",
+            "description": "Cut each field value to this many characters; default 2000, 0 = whole values. Cut fields are named in truncatedFields: read them whole before rewriting them."
+          }
+        },
+        "required": [
+          "expression"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "anki.note.update": {
+      "describe": {
+        "id": "anki.note.update",
+        "summary": "Change some fields of one existing Anki note, leaving its other fields, tags, deck and review progress alone. Undo restores the old values.",
+        "method": "PUT",
+        "path": "/api/admin/anki/notes/:noteId",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "noteId",
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "noteCollection",
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since.",
+            "required": true
+          },
+          {
+            "name": "fields",
+            "type": "object",
+            "description": "Field values to write {field name: HTML}. Only these fields change; names must exist on the note (see anki.note.find).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "noteId": {
+            "type": "string",
+            "description": "Note id from anki.note.find or anki.mine."
+          },
+          "noteCollection": {
+            "type": "string",
+            "description": "noteCollection returned together with the note id (which Anki collection it is in). The operation is refused if Anki has switched to another collection since."
+          },
+          "fields": {
+            "type": "object",
+            "description": "Field values to write {field name: HTML}. Only these fields change; names must exist on the note (see anki.note.find)."
+          }
+        },
+        "required": [
+          "noteId",
+          "noteCollection",
+          "fields"
+        ]
       },
       "needsConfirmation": false
     },
@@ -20406,6 +20576,136 @@
           "deck": {
             "type": "string",
             "description": "Only this deck subtree (deck id or full name)."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "srs.trash.list": {
+      "describe": {
+        "id": "srs.trash.list",
+        "summary": "List deleted notes that can still be restored: id, label, deck, deletion time, and until when the pictures and audio only they use are kept. The text itself does not expire.",
+        "method": "GET",
+        "path": "/api/admin/srs/trash",
+        "risk": "read",
+        "params": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "How many to return, most recently deleted first. Default 50, at most 500."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "How many to skip. Default 0."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "How many to return, most recently deleted first. Default 50, at most 500."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "How many to skip. Default 0."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "srs.trash.purge": {
+      "describe": {
+        "id": "srs.trash.purge",
+        "summary": "Erase deleted notes for good on every synced device. Supply all=true or notes. Only notes in the list are erased; delete a note first. Past reviews stay in the statistics. Cannot be undone.",
+        "method": "POST",
+        "path": "/api/admin/srs/trash/purge",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          {
+            "name": "notes",
+            "type": "stringList",
+            "description": "Ids of deleted notes, from the list. Omit all."
+          },
+          {
+            "name": "keptLibraries",
+            "type": "boolean",
+            "description": "Also erase them from the old libraries kept by a safe rebuild. Otherwise the result says how many of those still hold the text."
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed erasing these notes for good.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          "notes": {
+            "type": "array",
+            "description": "Ids of deleted notes, from the list. Omit all.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keptLibraries": {
+            "type": "boolean",
+            "description": "Also erase them from the old libraries kept by a safe rebuild. Otherwise the result says how many of those still hold the text."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "srs.trash.restore": {
+      "describe": {
+        "id": "srs.trash.restore",
+        "summary": "Restore deleted notes with their cards and review history. Supply all=true or notes. Notes that are not in the list are skipped. Undo deletes them again.",
+        "method": "POST",
+        "path": "/api/admin/srs/trash/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          {
+            "name": "notes",
+            "type": "stringList",
+            "description": "Ids of deleted notes, from the list. Omit all."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Explicitly select every deleted note. Omit notes."
+          },
+          "notes": {
+            "type": "array",
+            "description": "Ids of deleted notes, from the list. Omit all.",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": []

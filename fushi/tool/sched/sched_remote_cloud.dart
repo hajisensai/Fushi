@@ -309,25 +309,45 @@ Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
 /// Those of [schedCloudAssistNodeNames] whose logs a release may rest on: of
 /// each pool whose mailbox no session writes to
 /// ([SchedCloudConfig.sessionsStayOutOf]). None at all when cloud.local.json
-/// cannot be read: whose mailbox is whose is not known then.
-Iterable<String> schedCloudSignedNodeNames(String? workersConfig) sync* {
-  if (workersConfig == null) return;
+/// cannot be read: whose mailbox is whose is not known then. `refused` says
+/// which are left out and why, for the log and `--status`; null when none is.
+({Set<String> nodes, String? refused}) schedCloudSigned(String? workersConfig) {
+  const String refused = 'cloud results are not signed for releases';
+  if (workersConfig == null) return (nodes: const <String>{}, refused: null);
   final SchedCloudConfig? claude;
   try {
     claude = SchedCloudConfig.beside(workersConfig);
   } on FormatException {
-    return;
+    return (
+      nodes: const <String>{},
+      refused: '$refused: cloud.local.json cannot be read',
+    );
   } on FileSystemException {
-    return;
+    return (
+      nodes: const <String>{},
+      refused: '$refused: cloud.local.json cannot be read',
+    );
   }
+  final Set<String> nodes = <String>{};
+  final List<String> shared = <String>[];
   for (final CloudPool pool in schedCloudPools(workersConfig)) {
-    if (!pool.countForCi || claude?.sessionsStayOutOf(pool.box) == false) {
-      continue;
-    }
-    for (int k = 1; k <= pool.machines; k++) {
-      yield pool.provider.nodeName(k);
+    if (!pool.countForCi) continue;
+    final Iterable<String> names = <String>[
+      for (int k = 1; k <= pool.machines; k++) pool.provider.nodeName(k),
+    ];
+    if (claude?.sessionsStayOutOf(pool.box) ?? true) {
+      nodes.addAll(names);
+    } else {
+      shared.addAll(names);
     }
   }
+  return (
+    nodes: nodes,
+    refused: shared.isEmpty
+        ? null
+        : '$refused: the mailbox of ${shared.join(', ')} is also '
+              'the sessionBox of cloud.local.json (docs/agent/ci.md)',
+  );
 }
 
 /// Those of [schedCloudAssistNodeNames] that there is any capacity on while
@@ -1087,48 +1107,91 @@ class CloudLink {
   /// Asks for a machine: a new wake id on the `in` branch, which the next
   /// machine to start answers.
   ///
-  /// False: another scheduler asked for this one before, so nothing is to be
-  /// started for it here and the wake is taken back. Each looks only once its
-  /// own is out, so of two at the same moment both see both, and go by the one
-  /// order ([CloudBox.open]). [asked] is told of every place that others wait
-  /// at, and until when that holds.
-  Future<bool> offer({void Function(Map<int, int> untilMs)? asked}) => _serial(
-    () async {
-      final wake = (id: schedCloudId(), atMs: _clock().millisecondsSinceEpoch);
-      await _push(_calls.values.toList(), wake);
-      _wake = wake;
-      final List<CloudAsk> open;
-      try {
-        open = await box.open(nowMs: _clock().millisecondsSinceEpoch);
-      } on CloudBoxError {
-        // One machine too many at worst: it finds no place, and ends.
+  /// False: another scheduler starts this one, so nothing is to be started for
+  /// it here. Which of two does is settled by the mailbox, that takes only one
+  /// push onto the same tip of [cloudWantedBranch]: not by their clocks.
+  /// [asked] is told of every machine that others start.
+  Future<bool> offer({void Function(Map<int, CloudWanted> others)? asked}) =>
+      _serial(() async {
+        final wake = (
+          id: schedCloudId(),
+          atMs: _clock().millisecondsSinceEpoch,
+        );
+        final String said = await box.store(
+          CloudWanted(wake: wake.id, desk: desk, atMs: wake.atMs).encode(),
+        );
+        Future<CloudWanted?> look() async {
+          final Map<int, CloudWanted> all = await box.wanted();
+          asked?.call(<int, CloudWanted>{
+            for (final MapEntry<int, CloudWanted> e in all.entries)
+              if (e.value.wake != null && e.value.desk != desk) e.key: e.value,
+          });
+          return all[machine];
+        }
+
+        CloudWanted? now = await look();
+        while (now?.wake != wake.id) {
+          if (now != null && now.desk != desk && startsNow(now)) return false;
+          try {
+            await box.publish(cloudWantedBranch(machine), <String, String>{
+              kCloudStateFile: said,
+            }, expect: now?.tip ?? '');
+            break;
+          } on CloudBoxError {
+            // Another was first, or it did arrive and only the answer was lost.
+            final CloudWanted? then = await look();
+            if (then?.tip == now?.tip) rethrow;
+            now = then;
+          }
+        }
+        try {
+          await _push(_calls.values.toList(), wake);
+        } on Object {
+          await _letGo(wake.id);
+          rethrow;
+        }
+        _wake = wake;
         return true;
-      }
-      final Map<int, int> others = <int, int>{
-        for (final CloudAsk a in open)
-          if (a.place.desk == null && a.by != desk)
-            if (a.at case final int at)
-              a.place.machine: at + kCloudWakeKept.inMilliseconds,
-      };
-      asked?.call(others);
-      final CloudAsk? first = open
-          .where(
-            (CloudAsk a) => a.place.desk == null && a.place.machine == machine,
-          )
-          .firstOrNull;
-      if (first == null || first.by == desk || first.at == null) return true;
-      await _push(_calls.values.toList(), null);
-      _wake = null;
-      return false;
-    },
-  );
+      });
+
+  /// Whether a machine is on its way here for [w].
+  bool startsNow(CloudWanted w) {
+    final String? wake = w.wake;
+    if (wake == null) return false;
+    final CloudOut? o = _out;
+    if (o != null && (o.wake == wake || o.wakes.contains(wake))) return false;
+    return _clock().millisecondsSinceEpoch - w.atMs <
+        kCloudWakeKept.inMilliseconds;
+  }
+
+  /// This scheduler starts no machine for [wake] after all: another may at
+  /// once. Not told, they may once it is too old ([startsNow]).
+  Future<void> _letGo(String wake) async {
+    try {
+      final CloudWanted? w = (await box.wanted())[machine];
+      if (w == null || w.wake != wake) return;
+      await box.publish(cloudWantedBranch(machine), <String, String>{
+        kCloudStateFile: await box.store(
+          CloudWanted(
+            wake: null,
+            desk: desk,
+            atMs: _clock().millisecondsSinceEpoch,
+          ).encode(),
+        ),
+      }, expect: w.tip);
+    } on CloudBoxError {
+      // As said above.
+    }
+  }
 
   /// Every account explicitly declined. The unclaimed offer must not
   /// absorb a worker started by a later request in the same mailbox.
   Future<void> withdraw() => _serial(() async {
-    if (_closed || up != null || _wake == null) return;
+    final String? wake = _wake?.id;
+    if (_closed || up != null || wake == null) return;
     await _push(_calls.values.toList(), null);
     _wake = null;
+    await _letGo(wake);
   });
 
   /// SshSchedRemote's way to start a process ([SchedProcessStart]).
@@ -1414,12 +1477,14 @@ typedef _Asked = ({
 /// The places of a pool that other schedulers wait for a machine at, as last
 /// seen: their machine, so another place is asked for instead.
 class SchedCloudAskedElsewhere {
-  Map<int, int> _untilMs = const <int, int>{};
+  Map<int, CloudWanted> _others = const <int, CloudWanted>{};
 
-  void saw(Map<int, int> untilMs) => _untilMs = untilMs;
+  void saw(Map<int, CloudWanted> others) => _others = others;
 
-  bool has(int machine, {required int nowMs}) =>
-      (_untilMs[machine] ?? 0) > nowMs;
+  bool has(CloudLink link) => switch (_others[link.machine]) {
+    final CloudWanted w => link.startsNow(w),
+    null => false,
+  };
 }
 
 /// Machine [CloudLink.machine] as a node: SshSchedRemote over [link], made
@@ -1673,6 +1738,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
   }) async {
     if (link.up?.boot != _boot) return;
     link.expect();
+    // To send it takes the machine's lock, and the others would have to go
+    // around the machine for kCloudHeld although nothing runs on it. So only
+    // one that this scheduler has anyway: with every job sent ahead to every
+    // idle machine, whoever submits more often would have the whole pool.
+    if (link.usedElsewhere != null || heldSlots.isEmpty) return;
     final String? boot = _boot;
     await _node?.prefetch(
       snapshot,
@@ -1866,7 +1936,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
       _closing == null &&
       link.up == null &&
       accounts?.blocked == null &&
-      !elsewhere.has(link.machine, nowMs: _clock().millisecondsSinceEpoch) &&
+      !elsewhere.has(link) &&
       !_resting(_read());
 
   /// It was asked for just now, and may be slow to answer: another daemon, or
@@ -1978,7 +2048,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
         if (!await link.offer(asked: elsewhere.saw)) {
           _write(askedMs: 0, tries: 0);
           recorded = false;
-          log('another scheduler already asked for this cloud machine');
+          log('another scheduler starts this cloud machine');
           return;
         }
         bool current() => _closing == null && link.up == null;

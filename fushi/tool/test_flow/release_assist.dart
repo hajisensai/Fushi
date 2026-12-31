@@ -12,7 +12,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import '../sched/sched_remote_cloud.dart' show schedCloudSignedNodeNames;
+import '../sched/sched_remote_cloud.dart' show schedCloudSigned;
 import '../sched/sched_worker_config.dart';
 import 'dist_plan.dart' show DistPlatform;
 import 'gh.dart';
@@ -33,7 +33,7 @@ typedef ReleaseRun = ({int id, String sha});
 /// The machines whose green a release may rest on, by the workers config
 /// [config]: the owner's own Linux ones, reached by ssh from here, and the
 /// cloud ones whose logs no session can write
-/// (sched_remote_cloud.dart schedCloudSignedNodeNames). None when the config
+/// (sched_remote_cloud.dart schedCloudSigned). None when the config
 /// cannot be read.
 Set<String> releaseNodes(String? config) {
   if (config == null) return const <String>{};
@@ -45,7 +45,7 @@ Set<String> releaseNodes(String? config) {
         if (w.kind == DistWorkerKind.sshTrusted &&
             w.platform == DistPlatform.linux)
           w.name,
-      ...schedCloudSignedNodeNames(config),
+      ...schedCloudSigned(config).nodes,
     };
   } on DistConfigError {
     return const <String>{};

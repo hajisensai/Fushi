@@ -42,6 +42,7 @@ import 'package:fushi_engine/srs/srs_reads.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
 import 'package:fushi_engine/srs/srs_store_change.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_engine/srs/srs_trash.dart';
 import 'package:fushi_engine/srs/sync2/srs_ingest_pace.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 
@@ -51,6 +52,8 @@ export 'package:fushi_engine/srs/srs_edit_undo.dart';
 export 'package:fushi_engine/srs/srs_entity_views.dart' show SrsEntityView;
 export 'package:fushi_engine/srs/srs_lookup_events.dart';
 export 'package:fushi_engine/srs/srs_store_change.dart';
+export 'package:fushi_engine/srs/srs_trash.dart'
+    show SrsTrashEntry, SrsTrashPage, SrsTrashPurge;
 
 /// 本机时间（[SrsTrustedClock]）：校时那一刻的服务器时间 + 原生开机时钟（含睡眠、不受改系统时间影响，
 /// [SrsCore.bootTimeMs]）之后走过的量。同一次开机里的新进程从本机状态行接上校时；重新开机（或校时后改过系统时间）
@@ -5261,6 +5264,50 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   @override
   Future<void> restoreNote(String noteId) =>
       editField(SrsEntityKind.note, noteId, SrsFieldKeys.deleted, null);
+
+  @override
+  Future<SrsTrashPage> trash({
+    List<String>? ids,
+    int? limit,
+    int offset = 0,
+  }) async {
+    final SrsReadResult r = await _read('trash', <String, Object?>{
+      'ids': ?ids,
+      if (limit != null) ...<String, Object?>{'limit': limit, 'offset': offset},
+    });
+    final SrsColumns c = r.table;
+    final SrsStringColumn id = c.strings('id');
+    final SrsStringColumn type = c.strings('note_type_id');
+    final SrsStringColumn deck = c.strings('deck_id');
+    final SrsIntColumn deleted = c.ints('deleted_at');
+    final SrsStringColumn sort = c.strings('sort_field');
+    final SrsIntColumn media = c.ints('media');
+    final SrsIntColumn pending = c.ints('pending_decision');
+    // 只要 ID 的调用方（恢复 / 清除前的核对）不为空标题多读一次视图。
+    final Map<String, String> labels = ids != null
+        ? const <String, String>{}
+        : (await sortLabelsOf(
+            noteIds: <String>[
+              for (int i = 0; i < c.rows; i++)
+                if (sort[i].trim().isEmpty) id[i],
+            ],
+          )).notes;
+    return (
+      entries: <SrsTrashEntry>[
+        for (int i = 0; i < c.rows; i++)
+          SrsTrashEntry(
+            noteId: id[i],
+            noteTypeId: type[i],
+            deckId: deck.at(i),
+            deletedAt: deleted[i],
+            label: labels[id[i]] ?? sort[i].trim(),
+            hasMedia: media.flag(i),
+            pendingDecision: pending.flag(i),
+          ),
+      ],
+      total: r.json['n']! as int,
+    );
+  }
 
   /// 按 guid 找已存在的笔记（导入去重）。
   Future<String?> noteIdByGuid(String guid) async {

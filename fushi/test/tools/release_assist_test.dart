@@ -172,6 +172,7 @@ void main() {
     test('信箱与会话的分开：云机收；没配会话信箱也收', () {
       claude(<String, Object?>{});
       expect(releaseNodes(workers), cloud);
+      expect(schedCloudSigned(workers).refused, isNull);
       claude(<String, Object?>{
         'sessionBox': 'https://github.com/me/sessions.git',
       });
@@ -188,6 +189,10 @@ void main() {
       ]) {
         claude(<String, Object?>{'sessionBox': same});
         expect(releaseNodes(workers), isEmpty, reason: same);
+        expect(
+          schedCloudSigned(workers).refused,
+          allOf(contains('cloud-1, cloud-2'), contains('sessionBox')),
+        );
         expect(schedCloudAssistNodeNames(workers), cloud);
       }
     });
@@ -207,6 +212,7 @@ void main() {
       for (final String broken in <String>['{', '[]', '{"machines": 0}']) {
         write('cloud.local.json', broken);
         expect(releaseNodes(workers), isEmpty, reason: broken);
+        expect(schedCloudSigned(workers).refused, contains('cannot be read'));
       }
       claude(<String, Object?>{'sessionBox': ''});
       expect(releaseNodes(workers), isEmpty);
@@ -227,6 +233,40 @@ void main() {
       expect(releaseNodes(workers), <String>{'self-linux'});
     });
 
+    test('调度器的日志和状态里写明云机结果不签，只记一次；改好就不再说', () async {
+      claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
+      final List<String> logs = <String>[];
+      final SchedAutoGate g = SchedAutoGate(
+        logDir: Directory('${tmp.path}/logs'),
+        idleCapacity: () => false,
+        log: logs.add,
+        list: (AutoGateConfig _) async => '[]',
+        allowlist: (AutoGateConfig _) async => <String>[],
+        commonDir: (String _) => '${tmp.path}/common',
+      );
+      AutoGateConfig config({bool assistOnly = true}) => AutoGateConfig(
+        checkout: tmp.path,
+        assistOnly: assistOnly,
+        workersConfig: workers,
+      );
+      const String said = 'cloud results are not signed for releases';
+      g.configure(config());
+      await g.debugPoll();
+      await g.debugPoll();
+      expect(logs.where((String l) => l.contains(said)), hasLength(1));
+      expect(g.statusLines().join(), contains(said));
+      // cloud.local.json 改了，workers 配置没变：下一次轮询就跟上。
+      claude(<String, Object?>{});
+      await g.debugPoll();
+      expect(g.statusLines().join(), isNot(contains(said)));
+      claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
+      await g.debugPoll();
+      expect(logs.where((String l) => l.contains(said)), hasLength(2));
+      // 不代跑的一侧本来就不签，不提。
+      g.configure(config(assistOnly: false));
+      expect(g.statusLines().join(), isNot(contains(said)));
+    });
+
     test('一台能信的都没有：不取代码、不问 GitHub、不建工作区，直接退出 0', () async {
       claude(<String, Object?>{'sessionBox': 'git@github.com:me/ci-box'});
       // 不是 git 仓库：再往下走一步都会出错。
@@ -245,6 +285,7 @@ void main() {
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect('${r.stdout}'.trim().split('\n').last, contains('no machine'));
+      expect('${r.stdout}', contains('cloud results are not signed'));
       expect(cwd.listSync(), isEmpty);
       expect(
         await autoGateReleaseWaiting(

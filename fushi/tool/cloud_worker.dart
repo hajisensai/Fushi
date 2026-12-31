@@ -122,15 +122,31 @@ class CloudWorker {
   /// Every wake read in them.
   final Set<String> _wakes = <String>{};
 
-  /// Whose call was the last to run here, and since when none does.
-  ({String? desk})? _user;
-  final Stopwatch _sinceUse = Stopwatch();
+  /// Whose the tenures are that calls here named (dist_test/worker_slot.sh).
+  final Map<String, ({String? desk})> _tenures = <String, ({String? desk})>{};
+  static final RegExp _tenure = RegExp(r'\b\d{8}-\d{6}-[0-9a-f]{4}\b');
+
+  /// Who has the checkout: by its lock, which decides who may work on it. Not
+  /// by whose call ran last: a scheduler that is turned away busy, or lets go,
+  /// has it not.
   CloudUse? get _used {
-    for (final _Call c in _calls.values) {
-      if (!c.over) return (desk: c.by, ago: Duration.zero);
+    final Directory lock = Directory('$_checkout/.git/fushi-dist/lock');
+    final Duration idle;
+    final ({String? desk})? user;
+    try {
+      user = _tenures[File('${lock.path}/owner').readAsStringSync().trim()];
+      idle = DateTime.now().difference(lock.statSync().modified);
+    } on FileSystemException {
+      return null;
     }
-    final ({String? desk})? user = _user;
-    return user == null ? null : (desk: user.desk, ago: _sinceUse.elapsed);
+    if (user == null) return null;
+    final bool working = _calls.values.any(
+      (_Call c) => !c.over && c.by == user!.desk,
+    );
+    return (
+      desk: user.desk,
+      ago: working || idle.isNegative ? Duration.zero : idle,
+    );
   }
 
   /// The longest that any of them asks this machine to stay from now on.
@@ -299,7 +315,6 @@ class CloudWorker {
         :String wake,
         :String? outTip,
         :CloudOut? last,
-        by: _,
         at: _,
       ) = open.first;
       _wake = wake;
@@ -415,7 +430,6 @@ class CloudWorker {
     for (final String id in wanted) {
       if (_calls.containsKey(id)) continue;
       _idle.reset();
-      _user = (desk: by);
       _calls[id] = await _start(id, by, files['$id/cmd'], files['$id/stdin']);
       // Others go by it before they send anything here.
       _dirty = true;
@@ -442,6 +456,9 @@ class CloudWorker {
       // rather than rejecting it. Never run a prefix of a mailbox command.
       if (command.contains('\x00')) throw CloudBoxError('invalid command');
       input = await box.read(stdinBlob);
+      for (final RegExpMatch m in _tenure.allMatches(command)) {
+        _tenures[m[0]!] = (desk: by);
+      }
       p = await _steps.start(
         'bash',
         <String>['-c', command],
@@ -462,9 +479,6 @@ class CloudWorker {
         _ => e.runtimeType.toString(),
       };
       log('call $id could not start: $why');
-      _sinceUse
-        ..reset()
-        ..start();
       return _Call.failed(id, by, why);
     }
     final _Call c = _Call(id, by, p);
@@ -489,9 +503,6 @@ class CloudWorker {
         err,
       ]).timeout(const Duration(seconds: 10), onTimeout: () => <void>[]);
       c.exit = code;
-      _sinceUse
-        ..reset()
-        ..start();
     }());
     return c;
   }

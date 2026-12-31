@@ -171,7 +171,8 @@ import 'sched/sched_remote_cloud.dart'
         schedAssistUnits,
         schedCloudAssistNodeNames,
         schedCloudCounts,
-        schedCloudReadyNodeNames;
+        schedCloudReadyNodeNames,
+        schedCloudSigned;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
@@ -3522,9 +3523,10 @@ Future<int> _gate(LocalGateOptions o) async {
 Future<int> _assistRelease(LocalGateOptions o) async {
   // Before anything is asked or set up: with no such machine there is nothing
   // to come of it.
-  final Set<String> trusted = releaseNodes(
-    heavyOffloadConfig(Platform.environment, _toolApp),
-  );
+  final String? config = heavyOffloadConfig(Platform.environment, _toolApp);
+  final String? refused = schedCloudSigned(config).refused;
+  if (refused != null) stdout.writeln('RELEASE ASSIST: $refused');
+  final Set<String> trusted = releaseNodes(config);
   if (trusted.isEmpty) {
     stdout.writeln(
       'RELEASE ASSIST: no machine whose logs a release may rest on '

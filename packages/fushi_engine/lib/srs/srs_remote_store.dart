@@ -977,6 +977,46 @@ abstract final class SrsRemoteWire {
     return r;
   }
 
+  static Map<String, Object?> trash(SrsTrashPage p) => <String, Object?>{
+    'n': p.total,
+    'notes': <Object?>[
+      for (final SrsTrashEntry e in p.entries)
+        <String, Object?>{
+          'id': e.noteId,
+          'type': e.noteTypeId,
+          'deck': e.deckId,
+          'deletedAt': e.deletedAt,
+          'label': e.label,
+          'media': e.hasMedia,
+          'pending': e.pendingDecision,
+        },
+    ],
+  };
+
+  static SrsTrashPage trashFrom(Object? json, [String at = 'result']) {
+    final Map<String, Object?> page = _J.map(json, at);
+    int i = 0;
+    return (
+      total: _J.integer(page['n'], '$at.n'),
+      entries: <SrsTrashEntry>[
+        for (final Object? v in _J.list(page['notes'], '$at.notes'))
+          () {
+            final String here = '$at.notes[${i++}]';
+            final Map<String, Object?> m = _J.map(v, here);
+            return SrsTrashEntry(
+              noteId: _J.str(m['id'], '$here.id'),
+              noteTypeId: _J.str(m['type'], '$here.type'),
+              deckId: _J.optStr(m['deck'], '$here.deck'),
+              deletedAt: _J.integer(m['deletedAt'], '$here.deletedAt'),
+              label: _J.str(m['label'], '$here.label'),
+              hasMedia: m['media'] == true,
+              pendingDecision: m['pending'] == true,
+            );
+          }(),
+      ],
+    );
+  }
+
   static Map<String, Object?> noteStates(Map<String, SrsNoteState> states) =>
       <String, Object?>{
         for (final MapEntry<String, SrsNoteState> e in states.entries)
@@ -1721,6 +1761,11 @@ class SrsRemoteStoreService {
         (SrsDbStore s, SrsNoteIdsOfTypeRequest r) =>
             s.noteIdsOfType(r.type, limit: r.limit),
       ),
+    SrsCollectionOp.trash => _Handler<SrsTrashRequest, SrsTrashPage>(
+      SrsCollectionOp.trash,
+      (SrsDbStore s, SrsTrashRequest r) =>
+          s.trash(ids: r.ids, limit: r.limit, offset: r.offset),
+    ),
     SrsCollectionOp.browseCommand => _Handler<SrsBrowseRequest, SrsSync2Result>(
       SrsCollectionOp.browseCommand,
       (SrsDbStore s, SrsBrowseRequest r) => srsRemoteKernelCommand(
