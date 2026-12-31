@@ -10,5 +10,6 @@
   - `fushi/test/platform/windows_process_query_test.dart`（真系统 Win32 `CreateMutexW` / `CloseHandle` 验证 `windowsNamedMutexExists` 与非 Windows 契约）；
   - `fushi/test/build/windows_installer_launch_gate_guard_test.dart`（BUG-6881 跨 `fushi.iss` / `update_launcher.cpp` / `main.cpp` / `windows_updater.dart` 互斥量名一致、`main.cpp` 不误查 `SetupMutex`、launcher 入口抢锁与 `LaunchInstaller` / `EnsureAppBack` 门控顺序守卫）；
   - `fushi/test/utils/misc/update_handoff_test.dart`（`reconcile` 在途静默 / 已安装放行、`isWindowsUpdateInProgress` 三互斥量与旧版 PID 兼容、`WindowsInstaller.runAndExit` 拒并发且保 marker 与安装包完好）。
+  - `fushi/windows/runner/tests/update_launcher_completion_test.cpp`（随每次 Windows 构建跑，用从 `update_launcher.cpp` 抽出的真实函数体）：补 7 种别的安装器在途的情形——等它结束再拉回、它自己把 app 带回来、观察窗口之后又冒出来、一直不结束就不拉起、安装器没拉起来时同样先等；提权安装等过之后也给观察窗口。已在 Linux 上用 g++ 编译跑过，Windows 构建由 CI 验证；
   - 本机 MSVC（`/utf-8 /std:c++17 /MT /O2 /W4 /WX`）编译 `update_launcher.cpp` 零警告通过，`dumpbin /dependents` 确认仍仅依赖系统 DLL（静态 CRT 未回归），并实跑编出 exe 验证三把真 Win32 互斥量拦阻（退出码 6 且 marker 零改动）、等待期活跃安装拦阻与 `EnsureAppBack` 活跃安装退让。以上实跑针对 PR 原版；合入时改成的「等活跃安装结束再拉回」尚未在 Windows 上编译或实跑。
 - **备注**：本条只修并发互斥与安装门协同；单安装器运行期间用户主动点图标撞上静态导入 DLL 替换空窗（`/DELAYLOAD` 或 `/VERYSILENT` → `/SILENT` 进度条）涉及链接架构 / 交互变化，留待维护者评估。

@@ -38,7 +38,7 @@ int waits = 0;
 int closes = 0;
 int alive_waits = 0;
 int alive_peeks = 0;
-// 别人的安装器（BUG-6881）：开头在途几轮等待；其中观察窗口之后又冒出来的轮数；等待是否超时。
+// 别人的安装器（BUG-6881-windows-update-concurrent-launcher-installer-race）：开头在途几轮等待；其中观察窗口之后又冒出来的轮数；等待是否超时。
 int foreign_installs = 0;
 int foreign_after_window = 0;
 bool foreign_wait_times_out = false;
