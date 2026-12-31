@@ -327,8 +327,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'served media path of the local AnkiMobile media server',
   'lib/src/diagnostics/native_attribution_probe.dart#_lastThreads':
       'OS thread id',
-  'lib/src/diagnostics/previous_exit_log.dart#ActivityBreadcrumb._held':
-      'activity breadcrumb file path',
   'lib/src/diagnostics/thread_cpu_sampler.dart#_windowsNames': 'OS thread id',
   'lib/src/diagnostics/video_diag_log.dart#VideoDiagLog._levels':
       'diagnostic channel name',

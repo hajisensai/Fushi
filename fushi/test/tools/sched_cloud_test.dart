@@ -239,7 +239,7 @@ void main() {
               p: '${tmp.path}/${p.name}-mailbox.git',
           };
       for (final String path in boxes.values) {
-        git(<String>['init', '--quiet', '--bare', path]);
+        gitAt(<String>['init', '--quiet', '--bare', path]);
       }
       final String from = boxes[SchedCloudProvider.claude]!;
       final String to = boxes[SchedCloudProvider.codex]!;

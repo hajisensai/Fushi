@@ -258,6 +258,8 @@ void main() {
     await seed('k', '本');
     await db.setEpubBookCompleted('k', DateTime(2026, 12, 1));
     await readTo('k', 4, norm: 5000);
+    // 重读到哪按书架条目带的位置判（真书单由保存位置算出，第 5 章过半 = 45%）。
+    items = <MediaItem>[itemOf('k', '本', position: 45)];
     await pumpShelf(tester);
     await tester.tap(card('k'));
     await tester.pumpAndSettle();
