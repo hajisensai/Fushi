@@ -31,6 +31,34 @@ void main() {
     expect(s.take('a', 4 * 60000, nowUs: 2), isNotNull);
   });
 
+  test('weights take what the last batches took for theirs, on the fastest '
+      'machine that may have them (BUG-6969)', () {
+    final SchedPaces p = SchedPaces();
+    int of(int weightMs, List<String> nodes) =>
+        p.estimateMs(weightMs, nodes, SchedJobKind.test);
+    expect(of(307500, <String>['local']), 307500, reason: 'never measured');
+    for (final int tookMs in <int>[33000, 35000, 400000]) {
+      p.add('cloud-3', 'test', (tookMs: tookMs, weightMs: 100000));
+    }
+    p.add('local', 'test', (tookMs: 60000, weightMs: 100000));
+    // Not the busy moment, and what one machine of a provider showed holds
+    // for the others.
+    expect(of(100000, <String>['cloud-9']), 35000);
+    expect(of(100000, <String>['local']), 60000);
+    expect(of(100000, <String>['local', 'cloud-9', 'other']), 35000);
+    expect(
+      p.estimateMs(100000, <String>['local'], SchedJobKind.analyze),
+      100000,
+      reason: 'another kind',
+    );
+    for (int i = 0; i < kSchedPaceSamples; i++) {
+      p.add('local', 'test', (tookMs: 20000, weightMs: 100000));
+    }
+    expect(of(100000, <String>['local']), 20000, reason: 'the last ones only');
+    p.add('local', 'test', (tookMs: 0, weightMs: 100000));
+    expect(of(100000, <String>['local']), 20000);
+  });
+
   test('only tests and analyze', () {
     expect(SchedJobKind.values.where(schedKindQuick), <SchedJobKind>[
       SchedJobKind.test,

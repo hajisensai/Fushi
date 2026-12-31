@@ -673,7 +673,12 @@ const int kSchedProtocol = 1;
 /// 92 (91 was taken by an unpublished branch): a machine made for a session does its share of the tests, a slot whose
 /// job is over gets ready all the same, idle cloud machines are kept as long as
 /// lulls have been of late (BUG-6949). Message fields unchanged.
-const int kSchedGeneration = 92;
+///
+/// 93: only released code starts or replaces the machine's shared daemon, and
+/// says so (sched_launch.dart SchedScope.leads, [kSchedRetireReleased],
+/// BUG-6968). A small job is told by its weights at the speed measured, which
+/// tasks.jsonl keeps (BUG-6969). Message fields unchanged.
+const int kSchedGeneration = 93;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;
@@ -694,6 +699,15 @@ const int kSchedLocalCopiesGeneration = 75;
 /// 2: `submit` carries `priority` (generation 44); a shared daemon of
 /// delegate 1 would queue a delegated gate job as normal.
 const int kSchedDelegateProtocol = 2;
+
+/// The hello purpose that asks a daemon to retire.
+const String kSchedRetire = 'retire';
+
+/// The same from released code (sched_launch.dart SchedScope.leads): what a
+/// released daemon goes by before it makes room for a newer generation. Only
+/// said to one that says it is released itself (SchedEndpoint.released): any
+/// older one knows [kSchedRetire] alone.
+const String kSchedRetireReleased = 'retire +released';
 
 /// The hello purpose of a delegating client ([kSchedDelegateProtocol]). The
 /// cloud machines its jobs may go to are named behind it like any other

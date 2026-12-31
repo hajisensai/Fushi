@@ -20,7 +20,6 @@ export function bypassSession(env, home) {
   if (env.CI === 'true' || env.DIST_CHECKOUT || env.FUSHI_HEAVY_LEASE) return 'CI, a worker or an existing lease';
   if (env.FUSHI_HEAVY?.toLowerCase() === 'off') return 'FUSHI_HEAVY=off';
   if (env.FUSHI_DIST_CONFIG && env.FUSHI_DIST_CONFIG !== sessionWorkers(home)) return 'a custom FUSHI_DIST_CONFIG';
-  if (env.FUSHI_SCHED_SCOPE && env.FUSHI_SCHED_SCOPE !== 'shared') return 'a custom FUSHI_SCHED_SCOPE';
   return null;
 }
 
@@ -52,7 +51,9 @@ export function applySessionEnvironment(runner, env = process.env, home = os.hom
   if (typeof base !== 'string' || !path.isAbsolute(base) || runnerIn(base) !== runner ||
       typeof flutter !== 'string' || !path.isAbsolute(flutter) || !existsSync(sessionWorkers(home))) return false;
   env.FUSHI_DIST_CONFIG = sessionWorkers(home);
-  env.FUSHI_SCHED_SCOPE = 'shared';
+  // Not FUSHI_SCHED_SCOPE: which scheduler a checkout uses follows from its
+  // code (fushi/tool/sched/sched_launch.dart schedScope). Set to shared here,
+  // it let every branch replace the machine's (BUG-6968).
   env.FUSHI_HEAVY_BUDGET_MB ||= '12288';
   env.FUSHI_CLOUD_BASE = base;
   env.FUSHI_CLOUD_FLUTTER = flutter;
