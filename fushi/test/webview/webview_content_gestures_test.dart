@@ -1,4 +1,4 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/webview/webview_content_gestures.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 正文 WebView（查词弹窗 / 复习卡面）的手势认领，在真实的平台视图渲染对象上量：
 /// 赢下竞技场之前 WebView 收不到任何触摸，所以「几时收到按下」就是「长按几时开始算」。
@@ -136,13 +138,10 @@ void main() {
     final RegExp factory = RegExp(r'Factory<\w*GestureRecognizer>\(');
     final List<String> users = <String>[];
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
-      final String path = f.path.replaceAll(r'\', '/');
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String path = f.path;
       if (path == 'lib/src/webview/webview_content_gestures.dart') continue;
-      final String src = f.readAsStringSync();
+      final String src = f.text;
       if (factory.hasMatch(src)) offenders.add('$path 自己拼识别器');
       for (final RegExpMatch m in argument.allMatches(src)) {
         if (m[1] == 'webViewContentGestureRecognizers') {

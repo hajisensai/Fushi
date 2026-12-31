@@ -386,6 +386,10 @@
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
+  "GET /api/admin/srs/trash": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
   "GET /api/admin/subscriptions": {
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
@@ -980,6 +984,14 @@
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
   "POST /api/admin/srs/retained/delete": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/trash/purge": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/trash/restore": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
