@@ -154,6 +154,36 @@ void main() {
       );
     });
 
+    test('共享 IP 名单：默认与 app 同，可关、可改，写回不漂，经 applyTo 进引擎配置', () {
+      const ServerTorrentSessionConfig d = ServerTorrentSessionConfig();
+      const QbConnectionConfig app = QbConnectionConfig();
+      expect(d.uploadBlocklistEnabled, app.uploadBlocklistEnabled);
+      expect(d.uploadBlocklistUrl, app.uploadBlocklistUrl);
+      final ServerTorrentSessionConfig off = ServerConfig.parse(
+        'torrent:\n  upload_blocklist: false\n'
+        '  upload_blocklist_url: "https://example.org/ips.txt"\n',
+        configDir: '/etc',
+      ).torrentSession;
+      final QbConnectionConfig engine = off.applyTo(app);
+      expect(engine.uploadBlocklistEnabled, isFalse);
+      expect(engine.uploadBlocklistUrl, 'https://example.org/ips.txt');
+      final ServerConfig written = ServerConfig.defaults(
+        dataDir: '/srv/d',
+      ).copyWith(torrentSession: off);
+      expect(
+        ServerConfig.parse(written.toYaml(), configDir: '/etc').torrentSession,
+        off,
+      );
+      expect(
+        d.mergeAdminJson(<String, dynamic>{'uploadBlocklistEnabled': false}),
+        const ServerTorrentSessionConfig(uploadBlocklistEnabled: false),
+      );
+      expect(
+        () => d.mergeAdminJson(<String, dynamic>{'uploadBlocklistUrl': 'x'}),
+        throwsFormatException,
+      );
+    });
+
     test('applyTo 只覆盖会话设置这几项，其余保持引擎配置原值', () {
       const QbConnectionConfig base = QbConnectionConfig(
         backend: QbConnectionConfig.backendEmbedded,

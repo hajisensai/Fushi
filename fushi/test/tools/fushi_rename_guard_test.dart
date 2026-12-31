@@ -175,7 +175,7 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     allowed: <String, String>{
       'lib/src/storage/export_directory.dart':
           'kLegacyExportDirectoryName：启动就地改名迁移的旧目录名输入。',
-      'lib/src/models/audio_source_config.dart':
+      'packages/fushi_engine/lib/models/audio_source_config.dart':
           "AudioSourceKind.fromWireName 的旧 wireName 兼容别名 'hibikiRemote'："
           '音频源配置以 JSON 落偏好、无版本阶梯，载入期认旧值即迁移通道。',
     },
@@ -205,8 +205,8 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
           '_legacyLocalAudioAssetSuffix：写新读旧的兼容读入口。',
       'packages/fushi_engine/lib/sync/aggregate_sync_service.dart':
           '_legacyAggregateAssetSuffix：每设备聚合快照的兼容读入口。',
-      'lib/src/sync/sync_compare_dialog.dart':
-          'legacySuffix：远端词典对比的兼容读分支（与 orchestrator 同源口径）。',
+      'lib/src/sync/cloud_dictionaries.dart':
+          'kLegacyCloudDictionarySuffix：云盘词典列举的兼容读后缀，只读不写。',
     },
   ),
   _ForbiddenPattern(
@@ -268,7 +268,7 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     name: 'hoshi_anki_settings',
     regex: RegExp('hoshi_anki_settings'),
     allowed: <String, String>{
-      'packages/fushi_anki/lib/src/anki_settings_store.dart':
+      'packages/fushi_anki/lib/src/shared_preferences_anki_settings_store.dart':
           'legacySettingsKey：载入期搬键 / 一次性迁 Drift 的旧键输入'
           '（SharedPreferences 无版本阶梯，载入期搬移即迁移通道）。',
     },

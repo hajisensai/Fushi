@@ -22,6 +22,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/profile/combo/combo_resolver.dart';
 import 'package:fushi_engine/profile/combo/combo_rows.dart';
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
+import 'package:fushi_engine/profile/profile_document.dart'
+    show kProfileSettingCategoryPref;
 
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 
@@ -245,6 +247,14 @@ class ComboRepository {
     ComboScope scope = ComboScope.work,
   }) async {
     if (changes.isEmpty) return;
+    // 快照行存库内形态：路径类偏好的值与写 `preferences` 表同一个写边界换算，调用方给的是本机
+    // 路径也不会原样落进快照（已是库内形态的原样）。
+    final Map<SettingKey, String?> stored = <SettingKey, String?>{
+      for (final MapEntry<SettingKey, String?> e in changes.entries)
+        e.key: e.value != null && e.key.category == kProfileSettingCategoryPref
+            ? _db.storedPrefValue(e.key.key, e.value!)
+            : e.value,
+    };
     // 默认组合的当前值在事务外读：live 设置的读取方（Anki 设置存储）不一定走这个库的事务。
     // 只有组合格式的自动拆分要用它。
     final ResolvedSettings? effective =
@@ -257,7 +267,7 @@ class ComboRepository {
         await rowsOf(profileId),
       );
       if (!isSplitDocument(decoded)) {
-        for (final MapEntry<SettingKey, String?> e in changes.entries) {
+        for (final MapEntry<SettingKey, String?> e in stored.entries) {
           final String? value = e.value;
           if (value == null) {
             await _db.deleteProfileSetting(
@@ -282,7 +292,7 @@ class ComboRepository {
           effective ??
           resolveCombos(tree: tree, defaults: await _liveSettings());
       ComboDocument document = decoded.document;
-      for (final MapEntry<SettingKey, String?> e in changes.entries) {
+      for (final MapEntry<SettingKey, String?> e in stored.entries) {
         document = writeSetting(
           tree: tree,
           document: document,

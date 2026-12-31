@@ -3,8 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart'
-    show isUndeliveredMineFailure;
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -60,6 +58,7 @@ class VideoMineQueue {
       cueSentence: context.cueSentence,
       // 主 / 副字幕原文进队列行的 v187 列（与网页档入队同一处落点），不再放 meta.json。
       subtitleTracks: context.subtitleTracks,
+      speechSubtitle: context.speechSubtitle,
       fields: fields,
     );
     try {
@@ -244,6 +243,7 @@ class VideoMineQueue {
       sentence: row.sentence,
       cueSentence: row.cueSentence,
       subtitleTracks: row.subtitleTracks,
+      speechSubtitle: row.speechSubtitle,
       documentTitle: meta.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: audioPath,

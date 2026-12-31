@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/playback/clip_audio_player.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -84,7 +85,7 @@ class TtsVoicePreview {
         }
       });
       cancel.throwIfCancelled();
-      final AudioPlayer player = AudioPlayer();
+      final ClipAudioPlayer player = ClipAudioPlayer();
       cache.pin(key);
       final Completer<void> ended = Completer<void>();
       void finish() {

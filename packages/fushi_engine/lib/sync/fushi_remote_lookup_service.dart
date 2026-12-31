@@ -29,6 +29,14 @@ abstract class FushiRemoteAudioListService {
   Future<List<RemoteAudioChoice>> listAudio(WordAudioRequest request);
 }
 
+/// 查词结果随附「这台主机现在能给哪些发音来源」的可选能力（查词响应的 `audioSources`）：
+/// 浏览器扩展的弹窗看它非空才渲染 ♪、触发自动朗读，内容变了就作废用户选过的那条发音。
+/// 没实现它的 service 不下发这个字段。
+abstract class FushiRemoteAudioAvailability {
+  /// 已启用来源的标识，按优先级排；不带地址（地址里可能有管理员的密钥）。
+  List<String> get wordAudioEntries;
+}
+
 /// 查词弹窗「内容内搜索」变形匹配的可选能力（`POST /api/lookup/lemmas`）：一批文本 →
 /// 每段的词元（UTF-16 区间 + 词典形）。浏览器扩展的弹窗没有本机词典引擎，由它代算。
 /// 探测式接口——没实现它的 service 回 `tokens: null`，弹窗退回子串匹配。
@@ -222,12 +230,15 @@ abstract class FushiRemoteSourceNoteService {
 
 abstract class FushiRemoteMiningService {
   /// 返回 [RemoteMineResult]（结果名 + 失败/部分成功诊断）。
-  /// [originalSentenceAudioMissed]：这句本来有原声、请求里没带上（视频字幕行取不到媒体，
-  /// [ImmersionMinePayload.fromVideoCue]），实现方原样写进 [AnkiMiningContext]。
+  ///
+  /// [context]：请求带来的其余语境（页面标题、来源网址、主副字幕原文、时间窗，
+  /// 以及这句本来有原声却没带上的标记），即
+  /// [ImmersionMinePayload.textContext]；null = 请求只有例句。实现方按它组卡，不再只拿
+  /// [sentence] 重造一份空语境（那会让普通网页的卡丢掉标题与网址）。
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
-    bool originalSentenceAudioMissed = false,
+    AnkiMiningContext? context,
   });
 
   /// TODO-1000：沉浸制卡（截图/GIF/音频 + 不回放）。实现方持 AnkiRepository，可调后台软解
@@ -420,4 +431,22 @@ enum RemoteMineErrorKind {
 
   /// 可能自行恢复：网络、超时、限流、Anki 暂不可达等。
   transient,
+}
+
+/// 互联配对查询：本次调用尝试了至少一个已启用候选地址，但**没有任何一个候选
+/// 返回过 HTTP 响应**（连接拒绝 / 超时 / DNS 解析失败等传输层失败）——即
+/// 「配对设备不可达」。与「设备可达但没有这个词的结果」（返回 null，含
+/// 404/405/非 2xx/正常空结果）在传输层严格区分，供上层（WordAudioResolver）
+/// 对 fushi-remote 音频源做失败冷却（对齐 remoteAudio 源的 TODO-1057/BUG-488
+/// 机制）。音频路径 `FushiRemoteLookupClient.lookupAudioUrl` 与词典路径
+/// `FushiRemoteLookupClient.searchDictionary` 现在**对称**抛出：词典路径此前是
+/// 全仓唯一不消费 `allUnreachable` 的调用点，导致配对设备离线时每次查词都要把
+/// 「3s × 候选数」重付一遍（BUG-1302）。
+class RemoteLookupUnreachableError implements Exception {
+  RemoteLookupUnreachableError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'RemoteLookupUnreachableError: $message';
 }

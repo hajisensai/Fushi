@@ -278,6 +278,14 @@ mixin _VideoEndpoints on _InterconnectSession
     if (asDefault) {
       setInterconnectHeaderIn(req.headers, kSubtitleDefaultHeader, '1');
     }
+    // 识别生成的字幕把来源一起报给主机：主机按内容登记，之后谁取它制卡都认得。
+    if (await isSpeechSubtitleFile(file.path)) {
+      setInterconnectHeaderIn(
+        req.headers,
+        kSubtitleSpeechRecognizedHeader,
+        '1',
+      );
+    }
     req.addStream(file.openRead());
     // 流式上传：不设整段期限（BUG-1567 白名单，见 interconnect_request_timeout_test）。
     return _sendUnbounded(req);

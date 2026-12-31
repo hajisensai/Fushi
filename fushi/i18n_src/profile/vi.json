@@ -35,6 +35,7 @@
   "profile_combo_leaf_mining_target": "Card target",
   "profile_combo_leaf_other": "Other settings",
   "profile_combo_leaf_srs_library": "Review library",
+  "profile_combo_leaf_word_audio": "Nguồn âm thanh của từ",
   "profile_combo_migration_conflict_item": "${language} + ${mediaType}: ${items} now come from “${mediaProfile}” instead of “${languageProfile}”",
   "profile_combo_migration_conflicts_title": "Media type now comes before language",
   "profile_combo_migration_ignored_item": "“${profile}” on ${count} ${scope}: ${items}",

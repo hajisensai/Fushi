@@ -17,6 +17,7 @@ const List<CtlCommandGroup> remoteDebugCommandGroups = <CtlCommandGroup>[
     name: 'debug',
     summary: '限时远程调试：开关本机窗口 / 看所连主机或已配对设备的日志',
     errorHints: <String, String>{
+      'host_not_paired': '还没有连接任何主机：先 fushi_cli peer pair，或在「设置 › 互联」里配对',
       'host_debug_unavailable': '所连主机没有打开远程调试：在主机的「设置 › 互联」里打开',
     },
     commands: <CtlCommandSpec>[
@@ -98,7 +99,7 @@ CtlOpCall _callOpen(CtlCommandContext c) {
 void _configurePage(ArgParser parser) {
   parser
     ..addOption('after', valueHelp: 'SEQ', help: '从这个游标之后读（上一页的 next）')
-    ..addOption('epoch', help: '上一页的 epoch（对端重启过就从头读）')
+    ..addOption('epoch', help: '上一页的 epoch（主机重启过就从头读）')
     ..addOption('limit', valueHelp: 'N', help: '一页最多几条（默认 200，最多 500）')
     ..addFlag(
       'follow',

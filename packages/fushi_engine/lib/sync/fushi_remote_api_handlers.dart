@@ -481,8 +481,8 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
     final RemoteMineLanding l = await targeted.mineEntryTo(
       fields: payload.fields,
       sentence: payload.sentence,
+      context: payload.textContext,
       target: target,
-      originalSentenceAudioMissed: payload.fromVideoCue,
     );
     r = l.result;
     landed = l.landed;
@@ -491,7 +491,7 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
     r = await mining.mineEntry(
       fields: payload.fields,
       sentence: payload.sentence,
-      originalSentenceAudioMissed: payload.fromVideoCue,
+      context: payload.textContext,
     );
   }
   return <String, dynamic>{

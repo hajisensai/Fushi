@@ -83,7 +83,7 @@ test('配置：缺一项就说缺什么；分片不归它跑，有活就叫第�
   const { config } = cloudConfig(ENV, at);
   assert.deepEqual(
     [config.machines, config.countForCi, config.sparing, config.desk],
-    [4, false, false, at.desk],
+    [16, false, false, at.desk],
   );
   assert.ok(!JSON.stringify(config).includes('secret-token'), '令牌只在它自己的文件里');
 });
@@ -203,7 +203,7 @@ test('多账户共用一个 Claude 池，按编号选取有效触发器，保留
   const at = { desk: 'd20261225xabcdef01', box: ENV.FUSHI_CLOUD_BOX, tokenFile: '/private/token' };
   const { config: single } = cloudConfig(ENV, at);
   assert.deepEqual(single, {
-    machines: 4, box: at.box, desk: at.desk, countForCi: false, sparing: false,
+    machines: 16, box: at.box, desk: at.desk, countForCi: false, sparing: false,
     fireUrl: ENV.FUSHI_CLOUD_FIRE_URL, tokenFile: at.tokenFile,
   });
   const only = cloudConfig({ FUSHI_CLOUD_BOX: at.box, ...SECOND }, at);

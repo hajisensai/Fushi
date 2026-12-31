@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/text/setting_map.dart';
@@ -17,6 +18,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_prompt.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart'
+    show AudiobookSpeakerIndex;
 import 'package:fushi/src/ops/ctl_tts_support.dart'
     show ttsSpeakerFromWire, ttsSpeakerWire;
 
@@ -46,6 +49,7 @@ class TtsCastView {
     );
     for (final String name in <String>[
       for (final TtsCastLine l in bundle.cast.lines.values) l.speaker,
+      for (final TtsCastLine l in bundle.cast.cueLines.values) l.speaker,
       ...bundle.cast.voices.keys,
       ...bundle.cast.avatars.keys,
     ]) {
@@ -70,6 +74,8 @@ class TtsCastView {
   late final CastPromptRoster prompt;
 
   TtsCast get cast => bundle.cast;
+
+  late final AudiobookSpeakerIndex _spoken = AudiobookSpeakerIndex.of(cast);
 
   /// 同一本书换一份选角表（锁内的最新态）来看。
   TtsCastView of(TtsCast cast) =>
@@ -125,6 +131,50 @@ class TtsCastView {
       ]),
       length: 12,
     );
+  }
+
+  /// 一条字幕现在的指纹（[TtsCueRow]）：文字、对没对上正文、是谁说的变了就不同。
+  String cueRev(TtsCueRow row) {
+    final TtsCastLine? l = lineOfCue(row);
+    return fingerprint.of(
+      jsonEncode(<Object?>[
+        row.key,
+        row.at == null,
+        l?.speaker,
+        l?.emotion?.wire,
+      ]),
+      length: 12,
+    );
+  }
+
+  /// 这条字幕按字幕自己记下的说话人；没记过为 null。
+  TtsCastLine? lineOfCue(TtsCueRow row) => cast.cueLines[row.key];
+
+  Map<String, Object?> cueJson(TtsCueRow row) {
+    final TtsCastLine? line = lineOfCue(row);
+    return <String, Object?>{
+      'cue': row.id,
+      'rev': cueRev(row),
+      'startMs': row.cue.startMs,
+      'endMs': row.cue.endMs,
+      'section': ?row.section,
+      'text': text(row.cue.text),
+      'aligned': row.at != null,
+      'speaker': switch ((row.at, line)) {
+        (_, final TtsCastLine line) => name(line.speaker),
+        // 对上正文的按正文那一句认（与播放时同一判据），给整理没对上的字幕当上下文用。
+        (final SubtitleRematchFragment at, null) => switch (_spoken.speakerFor(
+          at.sectionIndex,
+          at.normCharStart,
+          at.normCharEnd,
+        )) {
+          final String who => name(who),
+          null => null,
+        },
+        _ => null,
+      },
+      'emotion': ?line?.emotion?.wire,
+    };
   }
 
   Map<String, Object?> lineJson(TtsPlanSentence s, {required bool dialogue}) {
@@ -625,3 +675,147 @@ int _finish(TtsCast cast, List<TtsPlanSentence> sentences) {
 String ttsCastSome(List<String> items) => items.length <= 10
     ? items.join('、')
     : '${items.take(10).join('、')} 等 ${items.length} 个';
+
+/// 有声书的一条字幕，给「没对上正文的字幕是谁说的」用（`tts.studio.cast.cues`）。
+class TtsCueRow {
+  TtsCueRow(this.cue, {required this.section})
+    : at = SubtitleRematchCodec.tryDecode(cue.textFragmentId),
+      key = ttsCueKey(cue.audioFileIndex, cue.startMs, cue.text);
+
+  final AudioCue cue;
+
+  /// 对上的正文区间；null = 没对上。
+  final SubtitleRematchFragment? at;
+
+  /// 选角表里的键（带原文，不给外部）。
+  final String key;
+
+  /// 在哪一章：没对上的跟着前一条对上的，一条都没有时为 null。
+  final int? section;
+
+  /// 给外部的编号：不带文字，换过的词不会从这里露出去。
+  String get id => '${cue.audioFileIndex}:${cue.startMs}:${cue.sentenceIndex}';
+}
+
+/// [cues] 按播放顺序排好（文件 → 开始时间）。
+List<TtsCueRow> ttsCueRows(Iterable<AudioCue> cues) {
+  final List<AudioCue> sorted = cues.toList()
+    ..sort((AudioCue a, AudioCue b) {
+      for (final int c in <int>[
+        a.audioFileIndex.compareTo(b.audioFileIndex),
+        a.startMs.compareTo(b.startMs),
+      ]) {
+        if (c != 0) return c;
+      }
+      return a.sentenceIndex.compareTo(b.sentenceIndex);
+    });
+  int? section;
+  return <TtsCueRow>[
+    for (final AudioCue cue in sorted)
+      TtsCueRow(
+        cue,
+        section: section =
+            SubtitleRematchCodec.tryDecode(cue.textFragmentId)?.sectionIndex ??
+            section,
+      ),
+  ];
+}
+
+/// 一条字幕的新说话人；[speaker] 为 null = 清掉。
+class TtsCueSpeakerEdit {
+  const TtsCueSpeakerEdit({
+    required this.cue,
+    required this.rev,
+    required this.speaker,
+    this.emotion,
+    this.keepEmotion = true,
+  });
+
+  final String cue;
+  final String rev;
+  final String? speaker;
+  final CastEmotion? emotion;
+
+  /// 没给 emotion：留着原来的。
+  final bool keepEmotion;
+}
+
+/// 把 [edits] 写进 [view] 的选角表（锁内的最新态，原地改）。没有的字幕、认不出的说话人整批拒绝；读取之后变了的、对上了
+/// 正文的（该按正文那一句改）逐条退回，其余照写。返回写了几条与退回的。
+({int written, List<Map<String, Object?>> rejected}) applyTtsCueSpeakers(
+  TtsCastView view,
+  List<TtsCueRow> rows,
+  List<TtsCueSpeakerEdit> edits, {
+  required Set<String> newCharacters,
+  required String newCharacterHint,
+}) {
+  final Map<String, TtsCueRow> byId = <String, TtsCueRow>{
+    for (final TtsCueRow r in rows) r.id: r,
+  };
+  final List<String> missing = <String>[
+    for (final TtsCueSpeakerEdit e in edits)
+      if (!byId.containsKey(e.cue)) e.cue,
+  ];
+  if (missing.isNotEmpty) {
+    throw CtlFailure.notFound(
+      '没有这些字幕：${ttsCastSome(missing)}（编号见 tts-studio cue-lines）',
+    );
+  }
+  final Set<String> added = <String>{
+    for (final String name in newCharacters)
+      view.restore(name.trim())! as String,
+  };
+  final List<String> strangers = <String>[];
+  final List<Map<String, Object?>> rejected = <Map<String, Object?>>[];
+  final List<(TtsCueRow, String?, CastEmotion?)> accepted =
+      <(TtsCueRow, String?, CastEmotion?)>[];
+  for (final TtsCueSpeakerEdit e in edits) {
+    final TtsCueRow row = byId[e.cue]!;
+    final String? given = e.speaker;
+    String? speaker;
+    if (given != null) {
+      final String restored = view.restore(given.trim())! as String;
+      speaker =
+          view.resolve(given) ?? (added.contains(restored) ? restored : null);
+      if (speaker == null) {
+        strangers.add(given);
+        continue;
+      }
+    }
+    final String? reason = row.at != null
+        ? 'aligned'
+        : e.rev != view.cueRev(row)
+        ? 'changed_since_read'
+        : null;
+    if (reason != null) {
+      rejected.add(<String, Object?>{
+        'cue': e.cue,
+        'reason': reason,
+        'current': view.cueJson(row),
+      });
+      continue;
+    }
+    accepted.add((
+      row,
+      speaker,
+      e.keepEmotion ? view.lineOfCue(row)?.emotion : e.emotion,
+    ));
+  }
+  if (strangers.isNotEmpty) {
+    throw CtlFailure.badRequest(
+      '选角表里没有：${ttsCastSome(strangers)}（见 tts-studio cast）；确实是新角色就在 '
+      '$newCharacterHint',
+    );
+  }
+  for (final (TtsCueRow row, String? speaker, CastEmotion? emotion)
+      in accepted) {
+    view.cast.setCueSpeaker(row.key, speaker, emotion: emotion);
+    // 只在字幕上开口的人也要在角色表里，制作台才看得到、能设头像。
+    if (speaker != null && added.contains(speaker)) {
+      view.cast.mergeRoster(<TtsCastCharacter>[
+        TtsCastCharacter(name: speaker),
+      ]);
+    }
+  }
+  return (written: accepted.length, rejected: rejected);
+}

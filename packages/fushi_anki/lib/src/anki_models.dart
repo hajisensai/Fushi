@@ -276,6 +276,9 @@ enum AnkiRepositionSource {
       );
 }
 
+/// 识别字幕标签（[AnkiSettings.speechSubtitleTag]）的默认名字。
+const String kDefaultSpeechSubtitleTag = 'AI_Subtitles';
+
 class AnkiSettings {
   const AnkiSettings({
     this.selectedDeckId,
@@ -290,6 +293,8 @@ class AnkiSettings {
     this.tagIncludeHibiki = true,
     this.tagIncludeCategory = true,
     this.tagNestTitleUnderCategory = false,
+    this.tagSpeechSubtitle = false,
+    this.speechSubtitleTag = kDefaultSpeechSubtitleTag,
     this.includeWorkTags = false,
     this.allowDupes = false,
     this.compactGlossaries = false,
@@ -364,6 +369,9 @@ class AnkiSettings {
       tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
       tagNestTitleUnderCategory:
           json['tagNestTitleUnderCategory'] as bool? ?? false,
+      tagSpeechSubtitle: json['tagSpeechSubtitle'] as bool? ?? false,
+      speechSubtitleTag:
+          json['speechSubtitleTag'] as String? ?? kDefaultSpeechSubtitleTag,
       includeWorkTags: json['includeWorkTags'] as bool? ?? false,
       allowDupes: json['allowDupes'] as bool? ?? false,
       compactGlossaries: json['compactGlossaries'] as bool? ?? false,
@@ -456,6 +464,13 @@ class AnkiSettings {
   /// 作品名（书名 / 番名 / 游戏名）与合集名标签是否挂在分类标签下，输出 Anki 层级标签
   /// `<分类>::<作品名>`（如 `video::<番名>`）。默认 `false`（保持平级标签现状）。
   final bool tagNestTitleUnderCategory;
+
+  /// 用 Fushi 语音识别出来的字幕 / 歌词制的卡（[AnkiMiningContext.speechSubtitle]）加
+  /// [speechSubtitleTag] 标签，方便以后把可能听错的句子筛出来。默认关。
+  final bool tagSpeechSubtitle;
+
+  /// [tagSpeechSubtitle] 打的标签名；空白时用 [kDefaultSpeechSubtitleTag]。
+  final String speechSubtitleTag;
   final bool includeWorkTags;
   final bool allowDupes;
   final bool compactGlossaries;
@@ -823,6 +838,8 @@ class AnkiSettings {
     bool? tagIncludeHibiki,
     bool? tagIncludeCategory,
     bool? tagNestTitleUnderCategory,
+    bool? tagSpeechSubtitle,
+    String? speechSubtitleTag,
     bool? includeWorkTags,
     bool? allowDupes,
     bool? compactGlossaries,
@@ -882,6 +899,8 @@ class AnkiSettings {
     tagIncludeCategory: tagIncludeCategory ?? this.tagIncludeCategory,
     tagNestTitleUnderCategory:
         tagNestTitleUnderCategory ?? this.tagNestTitleUnderCategory,
+    tagSpeechSubtitle: tagSpeechSubtitle ?? this.tagSpeechSubtitle,
+    speechSubtitleTag: speechSubtitleTag ?? this.speechSubtitleTag,
     includeWorkTags: includeWorkTags ?? this.includeWorkTags,
     allowDupes: allowDupes ?? this.allowDupes,
     compactGlossaries: compactGlossaries ?? this.compactGlossaries,
@@ -944,6 +963,8 @@ class AnkiSettings {
     'tagIncludeHibiki': tagIncludeHibiki,
     'tagIncludeCategory': tagIncludeCategory,
     'tagNestTitleUnderCategory': tagNestTitleUnderCategory,
+    'tagSpeechSubtitle': tagSpeechSubtitle,
+    'speechSubtitleTag': speechSubtitleTag,
     'includeWorkTags': includeWorkTags,
     'allowDupes': allowDupes,
     'compactGlossaries': compactGlossaries,
@@ -1411,6 +1432,7 @@ class AnkiMiningContext {
     this.documentTitle,
     this.coverPath,
     this.nsfwCover = false,
+    this.speechSubtitle = false,
     this.sentenceAudioPath,
     this.originalSentenceAudioMissed = false,
     this.synchronizedVideo = false,
@@ -1442,6 +1464,10 @@ class AnkiMiningContext {
   /// 卡图来自 NSFW 作品、卡面上要默认遮住：落卡时追加 [kAnkiNsfwTag] 标签，卡片模板按它
   /// 打模糊、点按看原图。卡里存的始终是原图。
   final bool nsfwCover;
+
+  /// 制卡句来自 Fushi 语音识别生成的字幕 / 歌词。开了
+  /// [AnkiSettings.tagSpeechSubtitle] 时落卡追加 [AnkiSettings.speechSubtitleTag]。
+  final bool speechSubtitle;
   final String? sentenceAudioPath;
 
   /// 来源本来有这句的原声（挂了有声书、漫画有声成品、正在捕获的应用声音），但这次没取到。
@@ -1535,6 +1561,7 @@ class AnkiMiningContext {
     documentTitle: documentTitle,
     coverPath: coverPath,
     nsfwCover: nsfwCover,
+    speechSubtitle: speechSubtitle,
     sentenceAudioPath: sentenceAudioPath,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
@@ -1573,6 +1600,7 @@ class AnkiMiningContext {
     documentTitle: documentTitle,
     coverPath: coverRef,
     nsfwCover: nsfwCover,
+    speechSubtitle: speechSubtitle,
     sentenceAudioPath: sentenceAudioRef,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
@@ -1624,6 +1652,8 @@ enum AnkiHandlebar {
   phoneticTranscriptions('{phonetic-transcriptions}'),
   documentTitle('{document-title}'),
   sourceLink('{source-link}'),
+  url('{url}'),
+  urlPlain('{url-plain}'),
   clipTimestamp('{clip-timestamp}'),
   subtitleTimings('{subtitle-timings}'),
   cardImage('{card-image}'),
@@ -1738,7 +1768,7 @@ class AnkiHandlebarRenderer {
       case AnkiHandlebar.popupSelectionText:
         // 选中内容总是如实填入，即使同一段已作为 <mark> 高亮进了释义字段
         // （BUG-4756：此前在 Lapis 下让位成空，SelectionText 字段就丢了选中文字）。
-        return payload.popupSelectionText;
+        return _plain(payload.popupSelectionText);
       case AnkiHandlebar.popupSelectionHtml:
         return popupSelectionHtmlValue(payload);
       case AnkiHandlebar.sentence:
@@ -1766,9 +1796,15 @@ class AnkiHandlebarRenderer {
       case AnkiHandlebar.phoneticTranscriptions:
         return payload.phoneticTranscriptions;
       case AnkiHandlebar.documentTitle:
-        return context.documentTitle ?? '';
+        return _plain(context.documentTitle ?? '');
       case AnkiHandlebar.sourceLink:
         return renderSourceLink(context);
+      case AnkiHandlebar.url:
+        return renderSourceUrl(context);
+      case AnkiHandlebar.urlPlain:
+        return const HtmlEscape(
+          HtmlEscapeMode.element,
+        ).convert(webSourceUrlOf(context.sourceUrl)?.toString() ?? '');
       case AnkiHandlebar.clipTimestamp:
         return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
       case AnkiHandlebar.subtitleTimings:
@@ -1855,6 +1891,17 @@ class AnkiHandlebarRenderer {
     // 17 种界面语言共用一份模板，不能落任何一种自然语言。
     if (title.trim().isEmpty) return source.toHtml();
     return source.toHtml(label: title);
+  }
+
+  /// `{url}`：网页来源的链接，文字就是网址本身（与 Yomitan 同名占位符一致）。没有网页来源
+  /// （书籍、本地视频、隐身窗口）渲染成空串。只要网址不要链接用 `{url-plain}`。
+  static String renderSourceUrl(AnkiMiningContext context) {
+    final Uri? url = webSourceUrlOf(context.sourceUrl);
+    if (url == null) return '';
+    return '<a href="'
+        '${const HtmlEscape(HtmlEscapeMode.attribute).convert(url.toString())}'
+        '">${const HtmlEscape(HtmlEscapeMode.element).convert(url.toString())}'
+        '</a>';
   }
 
   /// [AnkiMiningContext.sourceUrl] 能否作为卡面链接：只认带主机的 http(s) 网址；
@@ -2019,38 +2066,48 @@ class AnkiHandlebarRenderer {
   static String _normalizeDictionaryName(String name) =>
       name.trim().replaceAll(RegExp(r'\s*\[[^\]]+\]\s*$'), '');
 
+  /// 载荷里的纯文本 → 字段 HTML。例句、字幕原文、标题、弹窗选中文字都可能来自网页，按原文
+  /// 写进字段会被 Anki 当成标签执行。只在渲染这一处转义：上游一律传原文，传进来就已经是
+  /// HTML 的值（释义、`sentenceFurigana` / `sentenceReading`、媒体引用）不经过这里。
+  static String _plain(String text) =>
+      const HtmlEscape(HtmlEscapeMode.element).convert(text);
+
   static String _sentenceValue(
     AnkiMiningPayload payload,
     AnkiMiningContext context,
   ) {
-    final matched = payload.matched;
-    if (matched.isEmpty) return context.sentence;
-    final offset = context.sentenceOffset;
-    if (offset != null &&
+    final int? offset = context.sentenceOffset;
+    final bool atOffset =
+        offset != null &&
         offset >= 0 &&
-        offset + matched.length <= context.sentence.length &&
-        context.sentence.substring(offset, offset + matched.length) ==
-            matched) {
-      return '${context.sentence.substring(0, offset)}'
-          '<b>$matched</b>'
-          '${context.sentence.substring(offset + matched.length)}';
-    }
-    return context.sentence.replaceFirst(matched, '<b>$matched</b>');
+        offset <= context.sentence.length &&
+        context.sentence.startsWith(payload.matched, offset);
+    return _boldMatched(
+      context.sentence,
+      payload,
+      at: atOffset ? offset : null,
+    );
   }
 
   static String _cueSentenceValue(
     AnkiMiningPayload payload,
     AnkiMiningContext context,
-  ) {
-    final String text = context.cueSentence ?? context.sentence;
-    return _boldMatched(text, payload);
-  }
+  ) => _boldMatched(context.cueSentence ?? context.sentence, payload);
 
-  /// 把查的词在 [text] 里第一次出现处加粗（字幕原文类占位符共用；词不在文本里时原样）。
-  static String _boldMatched(String text, AnkiMiningPayload payload) {
+  /// 纯文本 [text] → 字段 HTML，查的词加粗：[at] 是它的位置，没给就取第一次出现处；词不在
+  /// 文本里时不加粗。先在原文上定位、再分段转义，词里带 `&` / `<` 也对得上。
+  static String _boldMatched(
+    String text,
+    AnkiMiningPayload payload, {
+    int? at,
+  }) {
     final String matched = payload.matched;
-    if (matched.isEmpty || text.isEmpty) return text;
-    return text.replaceFirst(matched, '<b>$matched</b>');
+    final int start = matched.isEmpty ? -1 : at ?? text.indexOf(matched);
+    if (start < 0) return _plain(text);
+    final int end = start + matched.length;
+    return '${_plain(text.substring(0, start))}'
+        '<b>${_plain(matched)}</b>'
+        '${_plain(text.substring(end))}';
   }
 }
 
@@ -3063,3 +3120,19 @@ class AnkiRepositionUnsupportedException implements Exception {
       'AnkiRepositionUnsupportedException: this AnkiConnect version cannot '
       'reposition new cards (no native scheduling.repositionNewCards)';
 }
+
+/// 这次失败是不是「确定没送到」——只有这种才能放心入队、之后原样重发。
+///
+/// * `connectionRefused`：建连就没成（Anki 没开 / 地址不通）。
+/// * `pairedDeviceUnreachable`：互联远端制卡时一个已配对设备都连不上。
+/// * `pairedDeviceMiningUnavailable`：连上了主机、但它的制卡端点回 404 / 405（此刻不收卡，例如复习库要升级），
+///   请求没被执行。
+///
+/// 刻意**不**包括：`connectionTimeout`（连上了、请求可能已发出）、
+/// `connectionUnknown`（含 AnkiConnect「提交结果未知」与远端兜底异常）——卡可能
+/// 已经建好，自动重发会造出重复卡，这类仍按原样报失败给用户。
+bool isUndeliveredMineFailure(MineOutcome outcome) =>
+    outcome.result == MineResult.error &&
+    (outcome.errorCode == AnkiErrorCode.connectionRefused ||
+        outcome.errorCode == AnkiErrorCode.pairedDeviceUnreachable ||
+        outcome.errorCode == AnkiErrorCode.pairedDeviceMiningUnavailable);

@@ -37,6 +37,9 @@ import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/external_anki.dart';
+import 'package:fushi_server/src/remote_mining_host.dart'
+    show ankiConnectionReason;
 import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_device_backups.dart';
@@ -55,6 +58,7 @@ import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
 import 'package:fushi_server/src/admin/admin_library_contents.dart';
 import 'package:fushi_server/src/admin/admin_progress_only.dart';
+import 'package:fushi_server/src/admin/word_audio_settings.dart';
 import 'package:fushi_server/src/admin/resource_indexer_settings.dart';
 import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
@@ -331,6 +335,13 @@ class AdminApi {
         }
         return _json(task.toJson());
       })
+      // ── 单词发音 ──
+      ..json(AdminEndpoints.wordAudio, none, (CtlCall c) => _wordAudio())
+      ..json(
+        AdminEndpoints.wordAudioPut,
+        object,
+        (CtlCall c) => _putWordAudio(c.body),
+      )
       // ── 资源索引器 ──
       ..json(
         AdminEndpoints.resourceIndexers,
@@ -403,6 +414,11 @@ class AdminApi {
         AdminEndpoints.ankiSettingsPut,
         object,
         (CtlCall c) => _putAnkiSettings(c.body),
+      )
+      ..json(
+        AdminEndpoints.ankiExternalPut,
+        object,
+        (CtlCall c) => _putExternalAnki(c.body),
       )
       ..json(ServerOps.ankiLanding, object, (CtlCall c) async {
         await adminConfigMutation(
@@ -979,6 +995,22 @@ class AdminApi {
       'scanning': true,
       'taskId': scan.task.id.value,
     });
+  }
+
+  // ── 单词发音 ─────────────────────────────────────────────────────────
+
+  CtlReply _wordAudio() => _json(wordAudioSettingsToJson(ctx.host.wordAudio));
+
+  Future<CtlReply> _putWordAudio(Map<String, dynamic> body) async {
+    // 与客户端推送 / 删除本地音频库串行：两边改的是同一份登记。校验也在锁里，按当时的
+    // 清单认库；非法 → FormatException → 400，什么都不写。
+    await ctx.host.runLibraryExclusive(
+      () => parseWordAudioSettingsUpdate(
+        ctx.host.wordAudio,
+        body,
+      ).apply(ctx.host.prefs, ctx.host.localAudio),
+    );
+    return _wordAudio();
   }
 
   // ── 资源索引器（用户 BT 站 + Torznab）──────────────────────────────
@@ -2031,6 +2063,12 @@ class AdminApi {
     final AnkiBoxLandingReport? r = anki.lastReport;
     return _json(<String, Object?>{
       'available': anki.available,
+      'acceptsCards': anki.acceptsCards,
+      'external': <String, Object?>{
+        'enabled': anki.external.enabled,
+        'url': anki.external.address?.url,
+        'apiKeySet': anki.external.apiKeySet,
+      },
       'account': account == null
           ? null
           : <String, Object?>{
@@ -2101,8 +2139,33 @@ class AdminApi {
         '${e.count} card(s) have not synced yet; sync them before switching account',
       );
     }
-    await _ankiLanding().refreshMeta();
+    await _ankiLanding().refreshSyncMeta();
     return _json(const <String, Object?>{'ok': true});
+  }
+
+  /// 用户电脑上的 Anki。地址先存下，连不上也算保存成功，把原因放在 `error` 里带回。
+  Future<CtlReply> _putExternalAnki(Map<String, dynamic> body) async {
+    final Object? url = body['url'];
+    final Object? apiKey = body['apiKey'];
+    final Object? enabled = body['enabled'];
+    if ((url != null && url is! String) ||
+        (apiKey != null && apiKey is! String) ||
+        (enabled != null && enabled is! bool)) {
+      throw const FormatException(
+        'url and apiKey must be strings, enabled a boolean',
+      );
+    }
+    final AnkiFetchResult? fetched = await _ankiLanding().configureExternal(
+      address: url == null ? null : ExternalAnkiAddress.parse(url as String),
+      apiKey: (apiKey as String?)?.trim(),
+      enabled: enabled as bool?,
+    );
+    return _json(<String, Object?>{
+      'ok': true,
+      if (fetched != null) 'connected': fetched is AnkiFetchSuccess,
+      if (fetched is AnkiFetchError)
+        'error': ankiConnectionReason(fetched.code) ?? fetched.message,
+    });
   }
 
   Future<CtlReply> _putAnkiSettings(Map<String, dynamic> body) async {

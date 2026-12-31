@@ -14,6 +14,7 @@
 library;
 
 import 'package:fushi/src/media/links/media_link_entries.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/people/person_identity.dart';
@@ -292,6 +293,38 @@ class PersonPageData {
   final List<(String, String)> manualPairs;
   final String? photoPath;
   final String? photoUrl;
+
+  /// 去掉上锁（未解锁）作品的那几行：人物页与控制通道 `people` 共用。
+  PersonPageData visibleTo(MediaVisibility visibility) {
+    if (!visibility.hidesAnything) return this;
+    bool shown(PersonWorkLink work) => !visibility.hidesEndpoint(
+      work.entry.endpoint.kind,
+      work.entry.endpoint.key,
+    );
+    return PersonPageData(
+      cluster: cluster,
+      videoRoles: <PersonVideoRole>[
+        for (final PersonVideoRole r in videoRoles)
+          if (shown(r.work)) r,
+      ],
+      videoStaff: <PersonVideoRole>[
+        for (final PersonVideoRole r in videoStaff)
+          if (shown(r.work)) r,
+      ],
+      gameRoles: <PersonGameRole>[
+        for (final PersonGameRole r in gameRoles)
+          if (shown(r.work)) r,
+      ],
+      songs: <PersonSong>[
+        for (final PersonSong s in songs)
+          if (shown(s.work)) s,
+      ],
+      suggestions: suggestions,
+      manualPairs: manualPairs,
+      photoPath: photoPath,
+      photoUrl: photoUrl,
+    );
+  }
 
   bool get isEmpty =>
       videoRoles.isEmpty &&

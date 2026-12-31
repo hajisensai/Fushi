@@ -1,4 +1,5 @@
 // tests-for-changes: fushi/lib/**
+// tests-for-changes: tool/git_hooks/*
 // 守卫：烘进包里的密钥（`*_secret.dart`）不入库，且 git 本身拒收。
 //
 // 起因（2026-12-02）：真值以前放在「入库占位 + 本机 `git update-index
@@ -47,15 +48,11 @@ Directory _scratchRepo() {
   _ok(_git(dir, <String>['config', 'user.name', 't']), 'config');
   _ok(_git(dir, <String>['config', 'core.autocrlf', 'false']), 'config');
   Directory('${dir.path}/tool/git_hooks').createSync(recursive: true);
-  for (final String name in <String>[
-    'secret_guard.sh',
-    'secret_guard.py',
-    'git_objects.py',
-    'install.sh',
-  ]) {
-    File(
-      '${_repo.path}/tool/git_hooks/$name',
-    ).copySync('${dir.path}/tool/git_hooks/$name');
+  // 整个目录：secret_guard.sh staged 还会起同目录里别的检查，逐个列名会漏。
+  for (final File f in Directory(
+    '${_repo.path}/tool/git_hooks',
+  ).listSync().whereType<File>()) {
+    f.copySync('${dir.path}/tool/git_hooks/${f.uri.pathSegments.last}');
   }
   File('${dir.path}/.gitignore').writeAsStringSync(_ignoreRule());
   Directory('${dir.path}/fushi/lib/x').createSync(recursive: true);
@@ -172,12 +169,7 @@ void main() {
         wf,
         contains(r'run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"'),
       );
-      expect(
-        wf,
-        contains(
-          r'BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}',
-        ),
-      );
+      expect(wf, contains(r'BASE_SHA: ${{ steps.range.outputs.base }}'));
     });
 
     test('install.sh 把 staged 模式装进 pre-commit 与 pre-merge-commit', () {

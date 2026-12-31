@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/music/music_adopt_offers.dart';
+import 'package:fushi/src/media/music/music_adopt_prompt.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
@@ -19,7 +22,9 @@ import 'package:fushi/src/models/app_model.dart'
         dictionaryLookupProvider,
         interconnectNetworkCheckServicesProvider,
         localAudioProvider,
+        preferencesRepositoryProvider,
         syncHostProvider;
+import 'package:fushi/src/models/app_updates_host.dart' show AppUpdatesHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -669,6 +674,16 @@ class _HomePageState extends BasePageState<HomePage>
     // 配置 / 备份恢复刷新偏好、新手引导写回）：选中身份与共享 notifier 要跟着
     // 落到默认落地 tab，否则桌面标题栏 / macOS 侧栏 / ctl 仍报被关掉的 tab。
     listenTo(appModelNoUpdate, _onModuleVisibilityMaybeChanged);
+    // 后台扫描 / 下载入库在视频来源里发现了音乐：发通知，不弹窗。
+    final AppUpdatesHost updates = ref.read(appUpdatesProvider);
+    updates.notificationHandlers[kMusicAdoptNotificationPayload] =
+        _musicAdoptNotices.open;
+    onTeardown(() {
+      updates.notificationHandlers.remove(kMusicAdoptNotificationPayload);
+      _musicAdoptNotices.dispose();
+    });
+    listenTo(appModelNoUpdate, _watchMusicAdoptOffers);
+    _watchMusicAdoptOffers();
 
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
@@ -1069,7 +1084,7 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: ref.read(localAudioProvider).entries,
+      localAudioEntries: ref.read(localAudioProvider).global.entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       onPostRun: ref.read(syncHostProvider).refreshAfterSyncRun,
       onReport: ref.read(syncHostProvider).presentSyncPrompts,
@@ -3538,6 +3553,20 @@ class _HomePageState extends BasePageState<HomePage>
       onVideoScanNoNew: () {
         if (mounted) _notifyVideoLibraryChanged();
       },
+    );
+  }
+
+  late final MusicAdoptNotices _musicAdoptNotices = MusicAdoptNotices(
+    context: () => appModelNoUpdate.navigatorKey.currentContext,
+    notifier: () => ref.read(appUpdatesProvider).systemNotifier,
+  );
+
+  /// 换过库（恢复备份 / 换数据根）后改盯新库；同一个库重复调用不做事。
+  void _watchMusicAdoptOffers() {
+    if (!appModelNoUpdate.isDatabaseReady) return;
+    _musicAdoptNotices.watch(
+      appModelNoUpdate.database,
+      MusicPreferences(ref.read(preferencesRepositoryProvider)),
     );
   }
 

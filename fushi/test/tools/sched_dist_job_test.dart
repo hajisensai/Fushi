@@ -145,6 +145,12 @@ class FakeClient implements SchedClient {
   bool get lost => false;
 
   @override
+  set since(DateTime? at) {}
+
+  @override
+  bool get handedOver => false;
+
+  @override
   Future<SchedLease> lease(
     SchedLeaseRequest request, {
     void Function(SchedQueued update)? onQueue,

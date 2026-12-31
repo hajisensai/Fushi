@@ -950,6 +950,26 @@ window.setSentenceContextMirror = function(prev, next) {
     refreshAllSentenceContextPickers();
 };
 
+// 上下文锁（宿主 MiningSentenceDraft.lock）：锁着时后面查的词都用锁住的那一段制卡。锁在「高级
+// 制卡」对话框里开关，这里只负责让人看得见：那颗按钮换成锁形并高亮。唯一写入口是宿主的推送。
+let sentenceContextLocked = false;
+const advancedMiningAvailable = () =>
+    window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
+function paintAdvancedMiningButton(button) {
+    setButtonIcon(button, sentenceContextLocked ? 'lock' : 'tune');
+    button.classList.toggle('is-on', sentenceContextLocked);
+    const labels = window.i18nCtx || {};
+    setInlineButtonTip(button, (advancedMiningAvailable()
+        ? (sentenceContextLocked && labels.advancedMiningLocked) || labels.advancedMining
+        : labels.adjust) || '');
+}
+window.setSentenceContextLocked = function(locked) {
+    if (sentenceContextLocked === !!locked) return;
+    sentenceContextLocked = !!locked;
+    const root = window.__fushiRoot || document;
+    root.querySelectorAll('.ctx-adjust-button[data-advanced-mining]').forEach(paintAdvancedMiningButton);
+};
+
 // TODO-645 / BUG-358: the popup mining dictionary selection (selectedDictionaries[idx],
 // which fills the Anki {selected-glossary} field recording which dictionary an entry chose
 // as its preferred gloss) must be one-shot: cleared for THIS entry after a successful mine, and cleared for ALL entries on a
@@ -1136,6 +1156,8 @@ const ICON_PATHS = {
     close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
     // tune（Niratan「调整上下文」按钮：打开制卡前句子上下文调整模态）
     tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
+    // lock（上下文已锁定：「高级制卡」按钮换成它）
+    lock: 'M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z',
     // Material Symbols「edit_note」：制卡前编辑例句（反馈 uEnwXmBIR0）。
     editNote: 'M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71c.39-.39 1.02-.39 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z',
     // content_copy（「复制当前句」词条头按钮，默认不显示，设置 → 制卡 → 查词弹窗按钮里打开）
@@ -1188,6 +1210,8 @@ const ICON_PATHS = {
 // fushi-apple，Cupertino 风格）时 iconSvg 出这一套；Material / 墨水屏照旧 ICON_PATHS。
 // 新增语义名时两张表都要补（缺了 Apple 回落 Material 路径，不会空白）。
 const APPLE_ICON_PATHS = {
+    // lock.fill（上下文已锁定）
+    lock: { viewBox: '-135 -28 568 568', d: 'M263 169V220Q298 225 298 265V428Q298 473 255 473H43Q0 473 0 428V265Q0 225 34 221V169Q34 106 68 72Q101 39 149 39Q197 39 230 72Q263 106 263 169ZM69 164V220H229V164Q229 121 206 96Q184 72 149 72Q114 72 92 96Q69 121 69 164Z' },
     // speaker.2
     audio: { viewBox: '-34.5 -22 568 568', d: 'M244 459Q232 459 215 445L114 354Q113 353 109 353H45Q0 353 0 305V220Q0 172 45 172H109Q112 172 114 170L215 81Q234 65 244 65Q255 65 262.5 73.0Q270 81 270 92V434Q270 445 262.5 452.0Q255 459 244 459ZM430 415Q417 405 427 390Q465 336 465 263Q465 192 427 136Q417 121 430.0 111.0Q443 101 454 116Q499 179 499.0 263.0Q499 347 454 410Q444 425 430 415ZM232 413Q235 413 235 410V114Q235 111 232 111Q230 111 228 113L134 199Q129 204 118 204H47Q34 204 34 217V308Q34 320 47 320H118Q128 320 134 326L228 411Q230 413 232 413ZM344 357Q329 347 340 331Q360 303 360.0 263.0Q360 223 340 195Q328 180 344 169Q358 160 368 174Q395 211 395.0 263.0Q395 315 368 352Q357 366 344 357Z' },
     // speaker.slash
@@ -9484,8 +9508,6 @@ function createEntryHeader(entry, idx) {
     // overrides，宿主走 isDuplicateFor / findMatchingNotesFor），所以「+」已制卡不会让「+假名」也画 ✓，
     // 「+」那张还在后台写入也不挡「+假名」另起一张。快捷键 / 高级制卡回点 / 宿主刷新入口找的
     // `.mine-button` 只有一键「+」带，方案按钮挂 `.mine-scheme-button`。
-    const advancedMiningAvailable = () =>
-        window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
     // 词条在 :scope > .entry 里的稳定 DOM 序：与确认制卡回点的 fushiPopupMineEntryByIndex 同一套索引。
     const entryDomIndexOf = (button) => {
         const entryEl = button.closest('.entry');
@@ -10152,14 +10174,13 @@ function createEntryHeader(entry, idx) {
                 }
             },
         });
-        setButtonIcon(adjustBtn, 'tune');
+        adjustBtn.dataset.advancedMining = '';
+        // 图标与提示随上下文锁变，见 paintAdvancedMiningButton。
+        // BUG-842：DOM 提示替代原生 title（离屏 WebView2 上原生 title 会飞到窗口角落）。
+        paintAdvancedMiningButton(adjustBtn);
         // M3E 按压形状变形 / 缩放：系统「减弱动态效果」或墨水屏下归零（popup.css 不能写
         // @media，生成扩展 content.css 的脚本不处理嵌套 at-rule；同音频源菜单 .no-motion）。
         if (__fushiPopupReducedMotion()) adjustBtn.classList.add('no-motion');
-        // BUG-842：DOM 提示替代原生 title（离屏 WebView2 上原生 title 会飞到窗口角落）。
-        const ctxI18n = window.i18nCtx || {};
-        setInlineButtonTip(adjustBtn,
-            (advancedMining ? ctxI18n.advancedMining : ctxI18n.adjust) || '');
         addHeaderSlot('advanced', adjustBtn);
     }
 

@@ -1022,6 +1022,7 @@ class SchedJob {
     this.remoteWhy,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
+    this.avoidWhy = const <String, Map<int, String>>{},
     required this.memMb,
     required this.capMb,
     this.memMeasured = false,
@@ -1091,6 +1092,9 @@ class SchedJob {
   /// again (a rerun of a red suite on another machine; a unit that hit an
   /// infrastructure failure there).
   final Map<String, Set<int>> avoid;
+
+  /// Node name -> unit id -> why it is in [avoid]; said, never judged by.
+  final Map<String, Map<int, String>> avoidWhy;
 
   /// What one batch of this job books on this machine (heavy_budget
   /// testBookMb / measured book / heavyNeedFor().bookedMb); on any node it

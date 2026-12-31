@@ -4,8 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
-import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
-    show buildRemoteMineResponse;
+import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
@@ -24,7 +23,7 @@ void main() {
   late List<String> mediaWrites;
 
   ServerRemoteMiningService build({
-    Future<bool> Function(String expression)? isDuplicate,
+    Future<bool> Function(String expression, String reading)? isDuplicate,
   }) => ServerRemoteMiningService(
     mineCard: (String raw, AnkiMiningContext context) async {
       calls.add((
@@ -35,8 +34,9 @@ void main() {
       ));
       return nextOutcome;
     },
-    isDuplicateExpression:
-        isDuplicate ?? (String expression) async => expression == '食べる',
+    isDuplicateInAnki:
+        isDuplicate ??
+        (String expression, String _) async => expression == '食べる',
     writeDictionaryMedia: (String json) async => mediaWrites.add(json),
   );
 
@@ -63,6 +63,37 @@ void main() {
     expect(jsonDecode(calls.single.raw), containsPair('expression', '食べる'));
     expect(calls.single.context.sentence, 'りんごを食べる');
     expect(mediaWrites, <String>['[{"dictionary":"D","path":"a.svg"}]']);
+  });
+
+  test('普通网页的纯文本卡：页面标题、网址、字幕原文随请求进落卡语境（w64VNcTngq）', () async {
+    await buildRemoteMineResponse(<String, dynamic>{
+      'fields': <String, String>{'expression': '食べる'},
+      'sentence': 'りんごを食べる',
+      'documentTitle': '記事の題',
+      'sourceUrl': 'https://example.com/a?x=1+2&y=%E3%81%82#frag',
+      'subtitleTracks': <String, String>{'primary': 'りんごを食べる'},
+    }, mining: build());
+    final AnkiMiningContext context = calls.single.context;
+    expect(context.sentence, 'りんごを食べる');
+    expect(context.documentTitle, '記事の題');
+    // 片段去掉；网址正文里的 + 与 %xx 不做表单还原。
+    expect(context.sourceUrl, 'https://example.com/a?x=1+2&y=%E3%81%82');
+    expect(context.subtitleTracks?.primary, 'りんごを食べる');
+  });
+
+  test('不是网页地址的来源当没有，不拒绝整张卡', () async {
+    for (final Object bad in <Object>['javascript:alert(1)', 'file:///x', 3]) {
+      final Map<String, dynamic> r = await buildRemoteMineResponse(
+        <String, dynamic>{
+          'fields': <String, String>{'expression': '食べる'},
+          'sentence': '',
+          'sourceUrl': bad,
+        },
+        mining: build(),
+      );
+      expect(r['result'], 'success');
+      expect(calls.last.context.sourceUrl, isNull);
+    }
   });
 
   test('只带字幕时间的 /api/mine：上下文标明原声没取到；纯文本不标', () async {
@@ -141,7 +172,7 @@ void main() {
     expect(await svc.isDuplicate(expression: '飲む', reading: ''), isFalse);
     expect(await svc.isDuplicate(expression: '', reading: ''), isFalse);
     final ServerRemoteMiningService failing = build(
-      isDuplicate: (String _) async => throw StateError('signed out'),
+      isDuplicate: (String _, String _) async => throw StateError('signed out'),
     );
     expect(await failing.isDuplicate(expression: '食べる', reading: ''), isFalse);
   });

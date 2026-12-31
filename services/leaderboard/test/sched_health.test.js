@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeEnv } from './harness.js';
 import { DEVELOPER_ROLES } from '../src/roles.js';
 import { scanQueue } from '../scripts/feedback_queue.mjs';
-import { bodyOf, checkReport, lookAtBeat, plain, reconcile, stateDirOf, sweep, throughApi, unsent } from '../scripts/sched_health.mjs';
+import { actionsFileOf, bodyOf, checkReport, lookAtBeat, plain, reconcile, stateDirOf, sweep, throughApi, unsent } from '../scripts/sched_health.mjs';
 
 const REPORTER = 'wBtFO05mSuEKt1Iq';
 const MIN = 60_000;
@@ -174,6 +174,16 @@ describe('报告只认得的字段才写', () => {
     expect(plain('token abcdefghijklmnopqrstuvwxyz C:\\Users\\Some One\\x')).toBe('token <...> <path>');
   });
 
+  it('没来的会话号留下，别的写法一律不收', () => {
+    const facts = (sessions) => checkReport(report([
+      episode({ rule: 'cloud-no-show', facts: { up: 4, sessions } }),
+    ]), { now: T0 }).episodes[0].facts;
+    expect(facts('session_1a session_2b')).toEqual({ up: 4, sessions: 'session_1a session_2b' });
+    for (const bad of ['', 'https://claude.ai/code/session_1a', 'session_1a; x', 'session_1 session_2 session_3 session_4', 7]) {
+      expect(facts(bad)).toEqual({ up: 4 });
+    }
+  });
+
   it('来源的编号不写进正文', () => {
     const state = { key: 'dev:cloud-out:cloud', times: 1, sources: { [A]: { since: T0, last: T0, count: 1, facts: { why: 'late' } } } };
     expect(bodyOf(state)).toContain('late');
@@ -231,6 +241,23 @@ describe('本机的待发', () => {
       const memo = {};
       for (let i = 0; i < 3; i += 1) expect(lookAtBeat({ atMs: T0, stopped }, memo, alive, late + i)).toEqual([]);
     }
+  });
+
+  it('Actions 排队积压走同一条路：登记一条，好了结案；会话的不报', async () => {
+    const actions = (over) => writeFileSync(actionsFileOf(dir), JSON.stringify({ v: 1, episodes: [
+      { rule: 'actions-backlog', target: 'github', sinceMs: T0, lastMs: T0 + HOUR, count: 9, facts: { minutes: 60 }, ...over }] }));
+    actions();
+    health({});
+    expect(await go(T0 + MIN)).toEqual([]);
+    health({ scope: 'dev', atMs: T0 + HOUR });
+    await go(T0 + HOUR);
+    expect(rows().map((r) => r.status)).toEqual(['open']);
+    expect(rows()[0].title).toContain('GitHub Actions 排队积压');
+    expect(rows()[0].body).toContain('tool/ci_queue.mjs 的 actions-backlog');
+    actions({ endedMs: T0 + 2 * HOUR });
+    health({ scope: 'dev', atMs: T0 + 2 * HOUR });
+    await go(T0 + 2 * HOUR);
+    expect(rows().map((r) => r.status)).toEqual(['closed']);
   });
 
   it('还没好的一小时更新一次', () => {

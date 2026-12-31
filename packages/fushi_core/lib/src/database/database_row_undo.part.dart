@@ -62,11 +62,13 @@ const String _kRowUndoTable = 'fushi_row_undo_log';
 
 mixin _FushiDbRowUndo on _$FushiDatabase {
   /// 受管文件账本不记：它的行由属主表自己的触发器随放回的属主行重新登记，照旧值写回反而
-  /// 会登记两遍。
+  /// 会登记两遍。偏好表也不记：设置不属于被撤销的操作，绕过偏好入口按行写回还会让内存里的
+  /// 偏好与库对不上。
   late final Set<String> _rowUndoExcluded = <String>{
     managedFiles.actualTableName,
     managedFileRefs.actualTableName,
     managedFileIntake.actualTableName,
+    preferences.actualTableName,
   };
 
   static List<String> _rowUndoColumns(TableInfo<Table, Object?> table) =>

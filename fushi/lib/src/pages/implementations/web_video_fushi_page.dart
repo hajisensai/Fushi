@@ -1335,7 +1335,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     unawaited(
       _mineYoutubeCueInBackground(
-        snapshot.directPayload(youtubeId),
+        await snapshot.directPayload(youtubeId),
         () => _enqueueMine(snapshot),
       ),
     );
@@ -1368,8 +1368,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       startMs: cue.startMs,
       endMs: cue.endMs,
       delayMs: delayMs,
+      cueStream: _controller.cueStreamOwning(cue),
     );
   }
+
+  /// 主 / 副字幕现在选着的那条轨是不是语音识别生成的：生成字幕固定占一个轨 key，其余本机
+  /// 字幕（手机下载的）是人写的，站点轨也不是本机识别的。
+  Future<bool> _speechSubtitleTrack({required bool secondary}) =>
+      Future<bool>.value(
+        (secondary ? _trackSel.secondaryKey : _trackSel.activeKey) ==
+            webVideoGeneratedTrackKey(_trackSel.videoKey),
+      );
 
   /// 点下这一刻冻结字段、时间窗、所在视频与地址：YouTube 直裁失败退回入队时已过了几秒，用户
   /// 可能换了集。[startMs] / [endMs] 是未留白的字幕时间，[delayMs] 是所属流的调轴。
@@ -1381,6 +1390,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     required int startMs,
     required int endMs,
     required int delayMs,
+    required List<AudioCue> cueStream,
   }) {
     final ({int clipStartMs, int clipEndMs}) window = _paddedMiningWindow(
       startMs,
@@ -1403,6 +1413,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       subtitleTracks: _controller.subtitleTrackTextsInWindow(
         windowStartMs: sentenceStartMs,
         windowEndMs: sentenceEndMs,
+      ),
+      speechSubtitle: _speechSubtitleTrack(
+        secondary: identical(cueStream, _controller.secondaryCues),
       ),
       sentenceStartMs: sentenceStartMs,
       sentenceEndMs: sentenceEndMs,
@@ -2076,8 +2089,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           cueSentence: row.cueSentence,
           // 入队时冻结的主 / 副字幕原文（v187 列），不按重放这一刻的字幕轨重取。
           subtitleTracks: row.subtitleTracks,
+          speechSubtitle: Future<bool>.value(row.speechSubtitle),
           providedClipWindow: cap.clipWindow,
           documentTitle: title,
+          sourceUrl: row.href,
           source: AnkiMiningSource.video,
           bookTitleTag: _appModel.prefsRepo.autoAddBookNameToTags
               ? BaseAnkiRepository.sanitizeTitleTag(title)
@@ -3158,6 +3173,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       startMs: selection.startMs,
       endMs: selection.endMs,
       delayMs: cue.delayMs,
+      cueStream: _controller.miningCues,
     );
     Future<void> enqueue() async {
       await _enqueueMine(snapshot);
@@ -3169,9 +3185,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId != null) {
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _appModel.syncHost
+        mineDirect: () async => _appModel.syncHost
             .createRemoteMiningService()
-            .mineImmersion(snapshot.directPayload(youtubeId)),
+            .mineImmersion(await snapshot.directPayload(youtubeId)),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',

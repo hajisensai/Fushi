@@ -1,7 +1,7 @@
 // tests-for-changes: tools/browser-extension/**
 // 对齐守卫：CI 上「每推必跑」的 job 与 tool/pre_push_check.dart 的步骤一一对账。
 //
-// 背景（2026-11-29）：#4648 合入后 develop 的 Rust format 红——rust-format.yml 的门
+// 背景（2026-11-29）：#4648 合入后 develop 的 Rust format 红——Rust 格式检查的门
 // 本机没有任何一步在跑，也没有地方写着「这条没接」。现在每个进 PR 就跑的 job、每个
 // `run:` 步骤都必须在账本（tool/test_flow/pre_push_ci_gates.dart）里有去处：本机跑
 // （对应 pre_push_check 的哪一步）、纯准备步骤、或留在 CI 并写明原因。
@@ -83,7 +83,7 @@ void main() {
     );
     expect(
       secrets.condition,
-      contains("!cancelled() && steps.history_checkout.outcome == 'success'"),
+      contains("!cancelled() && steps.range.outcome == 'success'"),
     );
     const String key = 'history-guard.yml/no-old-history';
     expect(
@@ -92,13 +92,15 @@ void main() {
     );
     expect(
       stepOf(key, 'Compare regex guard inputs').condition,
-      contains("!cancelled() && steps.history_checkout.outcome == 'success'"),
+      contains("!cancelled() && steps.range.outcome == 'success'"),
     );
     for (final MapEntry<String, String> check in const <String, String>{
       'Reject pre-rewrite history': 'history_checkout',
       'Reject scripts that would truncate a full clone': 'shallow_sdk',
       'Patched pub packages + Flutter SDK patches (before pub get)': 'flutter',
       'Flutter pub get': 'patches',
+      'Check dart format': 'standalone',
+      'Check rustfmt': 'rust',
       'Regex ledger only grows with the criterion': 'i18n',
     }.entries) {
       expect(
@@ -169,12 +171,10 @@ void main() {
 
     test('没有塌：../.github/workflows 下每推必跑的 job 都读出来了', () {
       expect(workflows.length, greaterThan(30));
-      expect(ci.length, greaterThanOrEqualTo(35), reason: '实测 39 个 job');
+      expect(ci.length, greaterThanOrEqualTo(34), reason: '实测 36 个 job');
       for (final String known in <String>[
         'main.yml/build',
         'main.yml/affected-tests',
-        'rust-format.yml/format',
-        'dart-format.yml/format',
         'history-guard.yml/no-old-history',
       ]) {
         expect(ci, contains(known));
@@ -267,7 +267,10 @@ void main() {
         contains('needs.plan.outputs.packages'),
       );
       // 只带先后依赖（显式 success()，ci_step_independence 规则 1）= 没有选择条件。
-      expect(stepOf('rust-format.yml/format', 'Check rustfmt').selection, null);
+      expect(
+        stepOf('history-guard.yml/no-old-history', 'Check rustfmt').selection,
+        null,
+      );
     });
 
     test('本守卫所在的那步不因前面的主机库构建红而被跳过', () {
@@ -997,7 +1000,7 @@ jobs:
       expect(rust, contains(LocalGate.rustFormat));
       expect(rust, contains(LocalGate.nativeQuickRustTests));
       expect(rust, contains(LocalGate.oldHistoryGuard));
-      expect(rust, isNot(contains(LocalGate.dartFormat)));
+      expect(rust, isNot(contains(LocalGate.leaderboardWorkerTests)));
       // 只跑被这次改动触发的那个库的命令，不是所有库的。
       expect(
         <String>[
@@ -1023,7 +1026,7 @@ jobs:
       expect(dart, contains(LocalGate.dartFormat));
       expect(dart, contains(LocalGate.fushiLintsGate));
       expect(dart, contains(LocalGate.goldenTests));
-      expect(dart, isNot(contains(LocalGate.rustFormat)));
+      expect(dart, isNot(contains(LocalGate.nativeQuickRustTests)));
 
       final Set<LocalGate> tooling = due(<String>['tool/rust_format.sh']);
       expect(tooling, contains(LocalGate.rustFormat));
@@ -1043,12 +1046,14 @@ jobs:
         );
       }
 
-      // 只改文档：只剩没有路径过滤的门。
+      // 只改文档：只剩没有路径过滤的门（history-guard.yml，两个格式检查也在里面）。
       expect(due(<String>['docs/agent/build.md']), <LocalGate>{
         LocalGate.oldHistoryGuard,
         LocalGate.shallowFetchGuard,
         LocalGate.trackedSecretsGuard,
         LocalGate.regexLedgerMonotonic,
+        LocalGate.dartFormat,
+        LocalGate.rustFormat,
       });
     });
 

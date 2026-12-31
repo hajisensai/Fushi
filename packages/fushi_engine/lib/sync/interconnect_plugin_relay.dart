@@ -21,6 +21,12 @@
 /// GET  /api/interconnect/plugin-relay/stream/<票>  → 媒体字节（Range 透传；免 Basic，门是流票）
 /// ```
 ///
+/// 上锁的插件（拍板台 tDyEtCXue1）：主人逐个允许过的，「我的设备」用音乐库的读票
+/// （`POST /api/library/music/unlock` 用媒体口令换的那张，`x-fushi-music-ticket`）临时借用。带着读票的
+/// 请求只看得到、只调得到这些（目录回 `{guestPlugins: […]}`），不带的照旧只有没上锁的；读票到期、
+/// 收回、撤权、换口令时一并失效，流票随之作废。借用只能浏览与播放
+/// （[InterconnectPluginRelayHost.guestView]）。
+///
 /// 失败一律 `{error: <短码>, message?: <给用户看的说明>}`（短码见 `kPluginRelay*`）。
 library;
 
@@ -62,6 +68,9 @@ const String kPluginRelayPluginError = 'plugin_error';
 
 /// 媒体地址不可用（越权 / 重定向越权 / 请求头不合规 / 探测失败）。
 const String kPluginRelayMediaUnavailable = 'media_unavailable';
+
+/// 带来的读票已经失效：借用上锁插件的会话到此为止。
+const String kPluginRelaySessionExpired = 'session_expired';
 
 /// 请求体不对。
 const String kPluginRelayBadRequest = 'bad_request';
@@ -128,6 +137,9 @@ abstract interface class InterconnectPluginRelayHost {
   /// [peerToken] 对应的已配对设备被 host 主人标为「我的设备」。
   Future<bool> isOwnerDevicePeer(String peerToken);
 
+  /// 凭媒体口令临时借用时的那一面：只有上了锁、且主人逐个允许过的插件，只能浏览与播放。
+  InterconnectPluginRelayHost get guestView;
+
   /// 本机已装、启用、可中继的音乐 / 歌词插件（`MusicPluginPackageInfo.toJson()`，清单里已去掉
   /// 不经中继的能力）。
   Future<List<Map<String, Object?>>> pluginRelayCatalog();
@@ -162,6 +174,9 @@ abstract interface class InterconnectPluginRelayHost {
   });
 }
 
+/// 现查一张读票：有效就回「此刻还有没有效」的同步判据（正在传的响应据此截断），无效回 null。
+typedef PluginRelaySessionCheck = Future<bool Function()?> Function();
+
 /// 流票登记表：一张票 = 一个已核对的媒体地址 + 签发它的凭据。
 ///
 /// 播放器拿裸 URL 取流、带不了 Authorization，所以流票本身就是门：32 字节随机、只在
@@ -188,7 +203,13 @@ class InterconnectPluginRelayTickets {
   final Map<String, _RelayTicket> _tickets = <String, _RelayTicket>{};
 
   /// 为 [target] 签一张票（[peerToken] 是签发它的「我的设备」的专属口令，取流时据此复核）。
-  String issue(InterconnectPluginRelayMediaTarget target, String peerToken) {
+  ///
+  /// [session]：借用上锁插件时签的，取流时现查那张读票还有没有效。
+  String issue(
+    InterconnectPluginRelayMediaTarget target,
+    String peerToken, {
+    PluginRelaySessionCheck? session,
+  }) {
     _prune();
     while (_tickets.length >= capacity) {
       _tickets.remove(_tickets.keys.first);
@@ -196,17 +217,22 @@ class InterconnectPluginRelayTickets {
     final String ticket = base64Url
         .encode(List<int>.generate(32, (_) => _random.nextInt(256)))
         .replaceAll('=', '');
-    _tickets[ticket] = _RelayTicket(target, peerToken, _now());
+    _tickets[ticket] = _RelayTicket(target, peerToken, _now(), session);
     return ticket;
   }
 
   /// 有效的票 → (目标, 签发凭据)；不存在 / 过期 → null。
-  ({InterconnectPluginRelayMediaTarget target, String peerToken})? lookup(
-    String ticket,
-  ) {
+  ({
+    InterconnectPluginRelayMediaTarget target,
+    String peerToken,
+    PluginRelaySessionCheck? session,
+  })?
+  lookup(String ticket) {
     _prune();
     final _RelayTicket? t = _tickets[ticket];
-    return t == null ? null : (target: t.target, peerToken: t.peerToken);
+    return t == null
+        ? null
+        : (target: t.target, peerToken: t.peerToken, session: t.session);
   }
 
   @visibleForTesting
@@ -221,9 +247,10 @@ class InterconnectPluginRelayTickets {
 }
 
 class _RelayTicket {
-  const _RelayTicket(this.target, this.peerToken, this.issuedAt);
+  const _RelayTicket(this.target, this.peerToken, this.issuedAt, this.session);
 
   final InterconnectPluginRelayMediaTarget target;
   final String peerToken;
   final DateTime issuedAt;
+  final PluginRelaySessionCheck? session;
 }

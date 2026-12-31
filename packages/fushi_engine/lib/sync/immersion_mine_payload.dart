@@ -2,7 +2,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show SubtitleCueTiming, SubtitleTrackTexts;
+    show
+        AnkiHandlebarRenderer,
+        AnkiMiningContext,
+        SubtitleCueTiming,
+        SubtitleTrackTexts;
 
 /// server `/api/mine` 的扩展 body 解析（沉浸制卡：可带 timestamp + 截图字节 + netflix id
 /// + clip 区间）。向后兼容：纯 `{fields, sentence}` 也能解析（timestamp/screenshot 为 null）。
@@ -12,8 +16,10 @@ class ImmersionMinePayload {
     required this.sentence,
     this.cueSentence,
     this.subtitleTracks,
-    this.documentTitle,
-    this.sourceUrl,
+    this.speechSubtitle = false,
+    String? documentTitle,
+    String? sourceUrl,
+    this.privateSource = false,
     this.timestampMs,
     this.clipStartMs,
     this.clipEndMs,
@@ -32,7 +38,8 @@ class ImmersionMinePayload {
     this.cueStartMs,
     this.mineAtMs,
     this.clipCrop,
-  });
+  }) : documentTitle = privateSource ? null : documentTitle,
+       sourceUrl = privateSource ? null : sourceUrl;
 
   final Map<String, String> fields;
   final String sentence;
@@ -43,11 +50,15 @@ class ImmersionMinePayload {
   /// wire 键 `subtitleTracks`，形状同 [SubtitleTrackTexts.toJson]（`{"primary", "secondary"}`，
   /// 两侧都可省；另有可选的逐句时间 `cues`）。可选：老扩展不发 = null，两个占位符渲染成空串。
   final SubtitleTrackTexts? subtitleTracks;
+
+  /// [AnkiMiningContext.speechSubtitle]。只有 app 内的网页视频进程内构造时给；不上 wire，
+  /// 扩展里的字幕都是站点自己的，[fromJson] 恒 false。
+  final bool speechSubtitle;
   final String? documentTitle;
 
-  /// 外部网页来源（`AnkiMiningContext.sourceUrl`，卡面 `{source-link}`）。只有 app 内浏览器
-  /// 进程内构造时给（当前网页网址，无痕标签页不给）；不上 wire——`/api/mine` 的调用方
-  /// （浏览器扩展 / 手机）不发它，[fromJson] 恒 null。
+  /// 外部网页来源（`AnkiMiningContext.sourceUrl`，卡面 `{url}` / `{url-plain}` /
+  /// `{source-link}`）。app 内浏览器进程内构造时给；浏览器扩展随 `/api/mine` 的 `sourceUrl`
+  /// 发来。两边口径一致：只认 http(s)、去掉 `#片段`、无痕 / 隐身窗口不给。老扩展不发 = null。
   final String? sourceUrl;
   final int? timestampMs;
   final int? clipStartMs;
@@ -115,6 +126,13 @@ class ImmersionMinePayload {
   /// 即保证该时刻被录进了片段。
   final int? mineAtMs;
 
+  /// 来自隐身窗口：标题与网址不上卡（带了也丢弃），也不许按视频 id 去站点查回来补
+  /// （[cardTitle]）。wire 键 `privateSource`，缺省 = 普通窗口。
+  final bool privateSource;
+
+  /// 沉浸卡的标题。[resolved] 是取流时顺带解析到的标题或站名兜底；隐身来源一律没有标题。
+  String? cardTitle(String? resolved) => privateSource ? null : resolved;
+
   /// true = 带了媒体/时间戳，走沉浸引擎路径；false = 纯文本挖词，走现有 mineEntry 回落。
   bool get isImmersion =>
       screenshotBytes != null ||
@@ -126,6 +144,18 @@ class ImmersionMinePayload {
           clipSourceId != null &&
           clipStartMs != null &&
           clipEndMs != null);
+
+  /// 不走沉浸引擎的卡（[isImmersion] 为 false）的落卡语境：除媒体外请求带来的一切。
+  AnkiMiningContext get textContext => AnkiMiningContext(
+    sentence: sentence,
+    cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
+    documentTitle: documentTitle,
+    sourceUrl: sourceUrl,
+    clipStartMs: clipStartMs,
+    clipEndMs: clipEndMs,
+    originalSentenceAudioMissed: fromVideoCue,
+  );
 
   /// 这句出自视频字幕行（请求带着字幕时间）：句子本来有人声，没截到原声时不拿合成音顶替
   /// （[AnkiMiningContext.originalSentenceAudioMissed]，BUG-172）。取不到解码帧、又没有可裁
@@ -158,6 +188,8 @@ class ImmersionMinePayload {
       documentTitle: documentTitle == null
           ? null
           : _stripImmersionAudioPaths(_normalizeIncomingText(documentTitle)),
+      sourceUrl: _sourceUrlFromJson(json['sourceUrl']),
+      privateSource: json['privateSource'] == true,
       timestampMs: (json['timestampMs'] as num?)?.round(),
       clipStartMs: (json['clipStartMs'] as num?)?.round(),
       clipEndMs: (json['clipEndMs'] as num?)?.round(),
@@ -206,6 +238,15 @@ class ImmersionMinePayload {
           ),
       ],
     );
+  }
+
+  /// 来源网址是可选内容：不是能放上卡面的网页地址（非字符串、非 http(s)）就当没有，不 400
+  /// 整张卡。`#片段` 只是页内锚点，去掉。网址里的 `+` / `%xx` 是正文，不做表单还原。
+  static String? _sourceUrlFromJson(Object? json) {
+    if (json is! String) return null;
+    final Uri? url = AnkiHandlebarRenderer.webSourceUrlOf(json);
+    if (url == null) return null;
+    return (url.hasFragment ? url.removeFragment() : url).toString();
   }
 
   /// 容错 base64 解码：非字符串/空/格式错都返回 null（媒体缺失即降级，不抛异常）。

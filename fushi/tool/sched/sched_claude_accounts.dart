@@ -98,9 +98,67 @@ class SchedClaudeAccount {
 
 /// HTTP status once the server has answered. Null means delivery is
 /// uncertain. It must not result in a second paid request for that offer.
-typedef SchedClaudePost = Future<int?> Function(Uri url, String token);
+typedef SchedClaudePost =
+    Future<({int? code, String? body})> Function(Uri url, String token);
 
-Future<int?> _post(Uri url, String token) async {
+/// What an answer that names no session looks like, without what it says: of a
+/// field that is an id or a link its kind and length, and for a link its host.
+String schedClaudeShape(String? body) {
+  if (body == null) return 'no body';
+  String shape(Object? v) {
+    if (v is! String) return '${v.runtimeType}';
+    final Uri? link = v.contains('://') ? Uri.tryParse(v) : null;
+    if (link != null) {
+      return 'link to ${link.host}, ${link.pathSegments.length} parts, '
+          '${v.length} long${link.hasQuery ? ', with a query' : ''}';
+    }
+    final String? kind = RegExp(r'^[a-z]{1,16}(?=[_-])').firstMatch(v)?[0];
+    return '${kind == null ? 'text' : '$kind...'}, ${v.length} long';
+  }
+
+  try {
+    final Object? m = jsonDecode(body);
+    if (m is! Map) return 'JSON, no object';
+    final String fields = <String>[
+      for (final MapEntry<Object?, Object?> e in m.entries.take(12))
+        '${e.key}: ${shape(e.value)}',
+    ].join('; ').replaceAll(RegExp(r'[^ -~]'), '?');
+    return '{${fields.length > 300 ? fields.substring(0, 300) : fields}}';
+  } on FormatException {
+    return '${body.length} characters, not JSON';
+  }
+}
+
+/// The session that an accepted trigger says it began, as a link the owner can
+/// open; null: [body] names none. "Accepted" is not "running": at the account's
+/// limit of tasks at the same time the session never starts, which only its
+/// page says (BUG-7014).
+///
+/// The service's own link as it is, where it leads to Claude and has nothing
+/// that does not belong into one line: how its ids are made is not documented
+/// for good (2026-12-31 four were accepted whose id was not of the documented
+/// form). Else the id, on the page of sessions.
+String? schedClaudeSession(String? body) {
+  try {
+    final Object? m = jsonDecode(body ?? '');
+    if (m is! Map) return null;
+    final Object? url = m['claude_code_session_url'];
+    if (url is String &&
+        RegExp(
+          r'^https://(?:claude\.ai|(?:[a-z]+\.)?claude\.com)/[!-~]{1,200}$',
+        ).hasMatch(url)) {
+      return url;
+    }
+    final Object? id = m['claude_code_session_id'];
+    return id is String && RegExp(r'^[0-9A-Za-z_-]{8,100}$').hasMatch(id)
+        ? 'https://claude.ai/code/$id'
+        : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+Future<({int? code, String? body})> _post(Uri url, String token) async {
   final HttpClient http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
     ..findProxy = HttpClient.findProxyFromEnvironment;
@@ -113,10 +171,18 @@ Future<int?> _post(Uri url, String token) async {
       ..headers.set('anthropic-beta', 'experimental-cc-routine-2026-04-01')
       ..headers.contentType = ContentType.json
       ..write('{}');
-    // Do not wait for an unused response body after a successful POST.
-    return (await q.close().timeout(const Duration(seconds: 60))).statusCode;
+    final HttpClientResponse r = await q.close().timeout(
+      const Duration(seconds: 60),
+    );
+    String? body;
+    try {
+      body = await utf8.decodeStream(r).timeout(const Duration(seconds: 10));
+    } on Exception {
+      // The status alone says whether it was accepted.
+    }
+    return (code: r.statusCode, body: body);
   } on Exception {
-    return null;
+    return (code: null, body: null);
   } finally {
     http.close(force: true);
   }
@@ -248,6 +314,7 @@ class SchedClaudeAccounts {
   Future<bool> fire({
     required bool Function() current,
     required void Function(String) log,
+    void Function(String session)? began,
   }) async {
     final Set<String> tried = <String>{};
     while (current()) {
@@ -281,12 +348,20 @@ class SchedClaudeAccounts {
           token = '';
         }
         int? code;
+        String? session;
+        String? body;
         if (token.isEmpty ||
             token.contains(RegExp(r'[\x00-\x20\x7f-\uffff]'))) {
           code = 0;
         } else {
           try {
-            code = await _postTrigger(a.account.url, token);
+            final ({int? code, String? body}) reply = await _postTrigger(
+              a.account.url,
+              token,
+            );
+            code = reply.code;
+            body = reply.body;
+            session = schedClaudeSession(body);
           } on Exception {
             code = null;
           }
@@ -317,7 +392,11 @@ class SchedClaudeAccounts {
           return true;
         }
         if (accepted) {
-          log('$name: trigger accepted');
+          log(
+            '$name: trigger accepted '
+            '(${session ?? 'names no session: ${schedClaudeShape(body)}'})',
+          );
+          if (session != null) began?.call(session);
           return true;
         }
         log('$name: ${code == 0 ? 'token unavailable' : 'HTTP $code'}');

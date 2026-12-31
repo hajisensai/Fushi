@@ -22,7 +22,10 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMusicLyricsInactiveLinesPref,
         kMusicLyricsLineSweepPref,
         kMusicLyricsSyllableHighlightPref,
-        kMusicPlayOpensPlayerPref;
+        kMusicPlayOpensPlayerPref,
+        kMusicAdoptDiscoveredPref;
+import 'package:fushi/src/media/music/music_adopt_offers.dart'
+    show MusicAdoptMode;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
     show appleMusicStorefrontForCountry, normalizeAppleMusicStorefront;
@@ -309,6 +312,15 @@ final class MusicPreferences implements Listenable {
 
   Future<void> setMusicPlayOpensPlayer(bool value) async {
     await _store.set(kMusicPlayOpensPlayerPref, value);
+    _store.notifyPreferenceListeners();
+  }
+
+  /// 视频来源里发现音乐时怎么办（默认先问）。
+  MusicAdoptMode get musicAdoptMode =>
+      MusicAdoptMode.fromWire(_store.get(kMusicAdoptDiscoveredPref));
+
+  Future<void> setMusicAdoptMode(MusicAdoptMode value) async {
+    await _store.set(kMusicAdoptDiscoveredPref, value.wire);
     _store.notifyPreferenceListeners();
   }
 

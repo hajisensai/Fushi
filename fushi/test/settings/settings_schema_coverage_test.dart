@@ -189,6 +189,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'video/Show names in chat replay':
       'test/media/video/video_live_chat_panel_test.dart（关掉「显示用户名」后不出发送者）',
   'music/Gapless playback': 'test/media/music/music_player_engine_test.dart',
+  // 视频目录里发现的 CD / OST 收不收：生效点是扫描与下载入库，设置页里看不出。三档的效果
+  // （先问 / 总是收 / 从不）由专项测试管。
+  'music/Music found in video folders':
+      'test/media/music/music_adopt_offers_test.dart + test/media/music/music_adopt_prompt_test.dart',
   'music/Open the player when playing':
       'test/pages/music/music_continue_listening_test.dart',
   // 歌词页 MV 背景（#4249）：生效点是正在开着的歌词页里的 MusicMvBackdropController
@@ -722,6 +726,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'game/TTS speed': 'test/lookup/gal_line_tts_test.dart',
   'game/Tap a word to look it up':
       'test/lookup/gal_hook_overlay_interaction_prefs_test.dart',
+  // 台词平时变淡 / 隐藏：生效点在 runner 自有的 Win32 覆盖窗；偏好 → show 载荷由下面两条
+  // 咬住，收起 / 亮出的时机由 runner 的 caption_idle_reveal_test.cpp 咬住，真显示要真机。
+  'game/Hide text when idle':
+      'test/lookup/gal_hook_overlay_interaction_prefs_test.dart + '
+      'test/settings/gal_hook_toolbar_labels_effect_test.dart + '
+      'DEVICE: hook overlay caption idle hide',
   'game/Auto-hide the toolbar':
       'test/lookup/gal_hook_overlay_interaction_prefs_test.dart',
   'game/Caption still catches clicks while clicking through':
@@ -1339,6 +1349,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/mining/mining_animated_play_once_test.dart',
   'cardCreation/Add "fushi" tag':
       'packages/fushi_anki/test/mining_tag_and_parallel_test.dart',
+  // 效果在出卡处：来源是识别字幕时标签进 note 的 tags。
+  'cardCreation/Tag cards from speech-recognized subtitles':
+      'packages/fushi_anki/test/speech_subtitle_tag_test.dart + '
+      'test/srs/srs_mining_settings_visibility_test.dart',
   'cardCreation/Add source category tag':
       'packages/fushi_anki/test/mining_tag_and_parallel_test.dart',
   // 媒体去重的两个自动开关。与上面两个标签开关同因：写的是 AnkiSettings

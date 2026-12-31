@@ -32,7 +32,7 @@ fushi_cli anki mine --word "食べる" --sentence "ご飯を食べる。" --sour
 
 - 例句必须是原文里真实出现的句子，不要自己编。
 - 同形词有几个读音时，按句子判断并用 `--reading` 指定。读音拿不准就问用户。
-- 已有同词卡片时默认不重复做，用户要求才加 `--allow-duplicate`。
+- 已有同词卡片时默认不重复做：用户要更新那张就加 `--update-existing`，要另做一张才加 `--allow-duplicate`。
 - 正在播放的视频用 `video mine WORD`，游戏用 `game mine WORD`，会带上画面和声音。
 
 **3. 检查没发出去的卡**：Anki 没开时，卡片会先排队：
@@ -41,6 +41,18 @@ fushi_cli anki mine --word "食べる" --sentence "ご飯を食べる。" --sour
 fushi_cli anki pending --json
 fushi_cli anki send
 ```
+
+**4. 改、删已有的卡**：先查出是哪一张，再按编号和收藏操作：
+
+```bash
+fushi_cli anki find "食べる" --json
+fushi_cli anki edit NOTE_ID --collection "COLLECTION" --field "Sentence=ご飯を食べる。" --json
+fushi_cli anki delete NOTE_ID --collection "COLLECTION" --yes
+```
+
+- 同一个词有几张时，把牌组和例句列给用户选，不要自己挑。
+- 字段内容是 HTML。结果里 `truncatedFields` 列出的字段没给全，改它们之前先加 `--full` 读全文。
+- 删卡会连同复习进度一起删，撤不回来。用户点名要删才删。
 
 ## C. 整理复习笔记
 
@@ -80,5 +92,6 @@ fushi_cli stats show --json
 | `dict ls` / `recommended` / `install` / `import` / `search` | `dict.list` / `dict.recommended.list` / `dict.install` / `dict.import` / `dict.search` |
 | `anki status` / `decks` / `models` / `set` | `anki.status` / `anki.deck.list` / `anki.model.list` / `anki.settings.set` |
 | `anki duplicate` / `mine` / `pending` / `send` | `anki.duplicate.check` / `anki.mine` / `anki.pending.list` / `anki.pending.send` |
+| `anki find` / `edit` / `delete` | `anki.note.find` / `anki.note.update` / `anki.note.delete` |
 | `srs decks` / `notes` / `stats` / `conflicts` | `srs.decks.list` / `srs.notes.search` / `srs.stats` / `srs.conflicts.list` |
 | `srs find-replace` / `set-field` / `card-type` | `srs.notes.find-replace` / `srs.notes.set-field` / `srs.notes.card-type` |

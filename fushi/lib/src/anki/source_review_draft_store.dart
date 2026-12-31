@@ -427,6 +427,7 @@ class SourceReviewDraftStore {
         'documentTitle': context.documentTitle,
         'coverPath': context.coverPath,
         if (context.nsfwCover) 'nsfwCover': true,
+        if (context.speechSubtitle) 'speechSubtitle': true,
         'sentenceAudioPath': context.sentenceAudioPath,
         if (context.originalSentenceAudioMissed)
           'originalSentenceAudioMissed': true,
@@ -463,6 +464,7 @@ class SourceReviewDraftStore {
       documentTitle: json['documentTitle'] as String?,
       coverPath: json['coverPath'] as String?,
       nsfwCover: json['nsfwCover'] == true,
+      speechSubtitle: json['speechSubtitle'] == true,
       sentenceAudioPath: json['sentenceAudioPath'] as String?,
       originalSentenceAudioMissed: json['originalSentenceAudioMissed'] == true,
       synchronizedVideo: json['synchronizedVideo'] == true,

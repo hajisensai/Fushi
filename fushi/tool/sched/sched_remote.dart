@@ -209,7 +209,13 @@ enum SchedRemoteFailureKind {
   /// failure of the units -- they never got there.
   leftovers,
 
-  /// Anything else (push failed, disk full ...): the batch goes elsewhere.
+  /// What this machine had to send did not get out, for its own network or the
+  /// mailbox's host (sched_cloud_box.dart CloudNotSent): nothing against the
+  /// node or the units, which never got there. The slot rests for a backoff,
+  /// like a busy one.
+  link,
+
+  /// Anything else (disk full ...): the batch goes elsewhere.
   other,
 }
 

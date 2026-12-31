@@ -138,13 +138,20 @@ class FakeAdvancedMiningHost {
         'nextOriginal': <String>[for (int i = 0; i < nextCount; i++) 'あと$i。'],
       },
       'total': prev.length + next.length - removed,
+      'locked': ?contextLocked,
     };
   }
+
+  /// 宿主草稿的上下文锁；null = 不支持锁的旧宿主（预览里没有 `locked`）。
+  bool? contextLocked;
 
   AdvancedMiningSentenceSection sentence({
     bool editable = true,
     bool removable = true,
   }) => AdvancedMiningSentenceSection(
+    setLocked: (bool locked) async {
+      contextLocked = locked;
+    },
     fetchPreview: () async => preview(),
     setContext: (int p, int n) async {
       setContextCalls.add(<int>[p, n]);

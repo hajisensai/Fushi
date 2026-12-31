@@ -10,6 +10,10 @@ import 'package:fushi/src/restricted/music_plugin_feature.dart';
 import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/anki/mined_note_overwrite_undo.dart';
+import 'package:fushi/src/media/music/music_disc_art.dart'
+    show sampleMusicDiscFace;
+import 'package:fushi/src/media/music/music_disc_art_store.dart';
+import 'package:fushi_engine/media/music/host/music_host_disc_art.dart';
 import 'package:fushi_engine/sync/remote_existing_card.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -369,7 +373,9 @@ class SyncHostAssembly extends ChangeNotifier
   MusicHost get _musicHost => _context.musicHost;
   AudiobookSessionHost get _audiobookHost => _context.audiobookHost;
   BrowserExtensionHost get _browserExtension => _context.browserExtensionHost;
-  LocalAudioManager get _localAudio => _context.localAudioManager;
+
+  /// 同步收发的是激活配置登记的库，与本机此刻打开着哪部作品无关。
+  LocalAudioManager get _localAudio => _context.localAudioManager.global;
 
   /// 全应用共享的冲突弹窗调度器：三处同步入口（手动 / 关书后 / app 启动）
   /// 共用同一份会话级 snooze + 单飞状态，避免冲突弹窗互相重入或反复打扰。
@@ -530,6 +536,11 @@ class SyncHostAssembly extends ChangeNotifier
                 identical(_musicDatabase(), db);
           },
           database: _musicDatabase,
+          // 盘面图按内容判的结论与本机曲库共用（落盘），解码走引擎。
+          discArt: MusicHostDiscArt(
+            sampler: sampleMusicDiscFace,
+            verdicts: MusicDiscArtStore.instance,
+          ),
           // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
           // 与本机播放同一个解析器（按来源缓存连接）。
           networkSource: (MusicTrackRow row) async {

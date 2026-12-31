@@ -56,6 +56,7 @@ import '../test_flow/dist_plan.dart'
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import '../test_flow/step_processes.dart' show StepProcesses;
+import 'sched_cloud_box.dart' show kCloudNotSentExit, kCloudSending;
 import 'sched_batch_logs.dart';
 import 'sched_model.dart' show schedSlotLabel;
 import 'sched_exes.dart';
@@ -1396,10 +1397,17 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
       '${distCollapseProgress('${r.stderr}')}',
     );
     if (r.exitCode != 0 && (s.work?.stopped ?? false)) throw const _Stopped();
+    // On its way to a cloud machine it had not got past the mailbox: the
+    // machine has no part in that.
+    final bool toMailbox = distLastProgressLine(
+      '${r.stderr}',
+    ).contains(kCloudSending);
     if (done.stalled || done.overran) {
       _onPushed?.call(stalled: true);
       throw SchedRemoteFailure(
-        SchedRemoteFailureKind.unreachable,
+        toMailbox
+            ? SchedRemoteFailureKind.link
+            : SchedRemoteFailureKind.unreachable,
         'git push to ${_label(s)} stalled and was killed '
         '(${distLastProgressLine('${r.stderr}')})',
       );
@@ -1420,7 +1428,9 @@ class SshSchedRemote implements SchedRemote, SchedPushes {
       );
     }
     throw SchedRemoteFailure(
-      SchedRemoteFailureKind.other,
+      r.exitCode == kCloudNotSentExit
+          ? SchedRemoteFailureKind.link
+          : SchedRemoteFailureKind.other,
       'git push to ${_label(s)} failed: ${_tail(err)}',
     );
   }

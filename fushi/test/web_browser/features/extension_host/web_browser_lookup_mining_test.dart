@@ -129,6 +129,7 @@ void main() {
       url: null,
     )!;
     expect(p.documentTitle, isNull);
+    expect(p.privateSource, isTrue, reason: '不许按视频 id 查回标题');
     expect(p.sourceUrl, isNull);
   });
 

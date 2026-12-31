@@ -113,7 +113,7 @@ void main() {
       kCloudStateFile: await box.store(CloudIn(wake: schedCloudId()).encode()),
     });
     expect(await open(), <CloudPlace>[
-      (desk: 'd20261225x0123abcd', machine: 1),
+      (desk: null, machine: 1),
       (desk: null, machine: 2),
     ]);
     now = now.add(kCloudWakeKept + const Duration(seconds: 30));
@@ -131,6 +131,108 @@ void main() {
     expect(await waiting(), 0);
     await l.offer();
     expect(await waiting(), 1);
+  });
+
+  group('几台调度器合用一个池（BUG-7018）', () {
+    const String desk = 'd20261225x0123abcd';
+    CloudOut up({CloudUse? used, bool pooled = true}) => CloudOut(
+      boot: '0123456789abcdef',
+      beat: 1,
+      atMs: DateTime.now().millisecondsSinceEpoch,
+      used: used,
+      pooled: pooled,
+    );
+    Future<void> say(CloudOut out) async {
+      final CloudBox box = end('cloud');
+      await box.publish(cloudBranch(1, CloudLeg.outbox), <String, String>{
+        kCloudStateFile: await box.store(out.encode()),
+      });
+    }
+
+    test('同一个位置只叫一台：先叫的算数，后叫的撤回，并知道别人在等哪几台', () async {
+      final DateTime now = DateTime.now();
+      final CloudLink pc = link(
+        clock: () => now.subtract(const Duration(seconds: 5)),
+      );
+      final CloudLink session = link(name: 's', desk: desk, clock: () => now);
+      expect(await pc.offer(), isTrue);
+      Map<int, int> asked = const <int, int>{};
+      expect(await session.offer(asked: (m) => asked = m), isFalse);
+      expect(asked.keys, <int>[1]);
+      final List<CloudAsk> open = await end(
+        'reader',
+      ).open(nowMs: now.millisecondsSinceEpoch);
+      expect(open.map((CloudAsk a) => a.by), <String?>[null]);
+      final SchedCloudAskedElsewhere elsewhere = SchedCloudAskedElsewhere()
+        ..saw(asked);
+      final int ms = now.millisecondsSinceEpoch;
+      expect(elsewhere.has(1, nowMs: ms), isTrue);
+      expect(elsewhere.has(2, nowMs: ms), isFalse);
+      expect(
+        elsewhere.has(1, nowMs: ms + kCloudWakeKept.inMilliseconds),
+        isFalse,
+        reason: '没来的不一直占着',
+      );
+    });
+
+    test('同时叫：两边都看得到对方，恰好一边去叫', () async {
+      final DateTime now = DateTime.now();
+      final List<bool> fires = await Future.wait(<Future<bool>>[
+        link(clock: () => now).offer(),
+        link(name: 's', desk: desk, clock: () => now).offer(),
+        link(name: 't', desk: 'd20261225x89abcdef', clock: () => now).offer(),
+      ]);
+      // Each looks after its own is out: never two, and whoever was first to
+      // look may be the one that is behind.
+      expect(fires.where((bool f) => f), hasLength(1));
+    });
+
+    test('在的机器谁都看得见；别人正用着、刚用完的绕开，放久了的可以用', () async {
+      final CloudLink pc = link();
+      final CloudLink session = link(name: 's', desk: desk);
+      Future<List<String?>> seen(CloudOut out) async {
+        await say(out);
+        await pc.look();
+        await session.look();
+        expect((pc.up?.boot, session.up?.boot), (out.boot, out.boot));
+        return <String?>[pc.usedElsewhere, session.usedElsewhere];
+      }
+
+      expect(await seen(up()), <String?>[null, null]);
+      expect(await seen(up(used: (desk: desk, ago: Duration.zero))), <Object?>[
+        contains(desk),
+        null,
+      ]);
+      expect(
+        await seen(up(used: (desk: null, ago: const Duration(seconds: 60)))),
+        <Object?>[null, contains('owner')],
+      );
+      expect(await seen(up(used: (desk: null, ago: kCloudHeld))), <String?>[
+        null,
+        null,
+      ]);
+    });
+
+    test('还是旧代码的机器只听主人的：会话不当它在', () async {
+      await say(up(pooled: false));
+      final CloudLink pc = link();
+      final CloudLink session = link(name: 's', desk: desk);
+      await pc.look();
+      await session.look();
+      expect(pc.up, isNotNull);
+      expect(session.up, isNull);
+      expect(session.downWhy, contains('before the pool was shared'));
+    });
+
+    test('有机器在，就没有等着的位置：多来的那台占不走它', () async {
+      await link(name: 's', desk: desk).offer();
+      Future<int> open() async => (await end(
+        'reader',
+      ).open(nowMs: DateTime.now().millisecondsSinceEpoch)).length;
+      expect(await open(), 1);
+      await say(up());
+      expect(await open(), 0);
+    });
   });
 
   test('过去的云端会话留下的分支，本机一周后删掉；别的不动', () async {
@@ -517,6 +619,74 @@ void main() {
       expect((await inbox())?.stay, kCloudStay);
     });
 
+    // 2026-12-31: the scheduler that was being replaced and the new one read
+    // the same word in the same second.
+    test('一份信箱仓库几个调度器同时取：谁都取得到，不留下只供一次的 ref（BUG-7016）', () async {
+      final CloudBox cloud = end('cloud');
+      final String out = cloudBranch(1, CloudLeg.outbox);
+      final List<CloudBox> both = <CloudBox>[
+        for (int i = 0; i < 4; i++) end('pc'),
+      ];
+      for (int beat = 0; beat < 8; beat++) {
+        await cloud.publish(out, <String, String>{
+          'beat': await cloud.store('$beat'),
+        });
+        final List<String> read = await Future.wait(<Future<String>>[
+          for (final CloudBox b in both)
+            b.fetch(out).then((Map<String, String> f) => b.read(f['beat']!)),
+        ]);
+        expect(read, everyElement('$beat'));
+      }
+      final String refs = gitAt(<String>[
+        'for-each-ref',
+        '--format=%(refname)',
+      ], at: '${tmp.path}/pc.git');
+      expect(refs, 'refs/cloud/$out');
+      // One of a process that ended in the middle goes with the next to start.
+      gitAt(<String>[
+        'update-ref',
+        'refs/cloud-take/1/2-3',
+        'refs/cloud/$out',
+      ], at: '${tmp.path}/pc.git');
+      await end('pc').fetch(out);
+      expect(
+        gitAt(<String>[
+          'for-each-ref',
+          'refs/cloud-take',
+        ], at: '${tmp.path}/pc.git'),
+        isEmpty,
+      );
+    });
+
+    test('它又说了话、只是本机读不出来：机器还在，进行中的步骤不断（BUG-7016）', () async {
+      final CloudBox cloud = end('cloud');
+      await say(cloud, machine());
+      final CloudLink l = link();
+      final CloudSchedRemote node = over(l, _Machine());
+      expect((await node.probe()).reachable, isTrue);
+      final Future<({int code, String err, String out})> step = call(l, 'true');
+      // No git can write a ref under a file of that name.
+      final Directory refs = Directory('${tmp.path}/pc.git/refs/cloud-take');
+      if (refs.existsSync()) refs.deleteSync(recursive: true);
+      File(refs.path).writeAsStringSync('');
+      await say(cloud, machine());
+      await expectLater(l.look(), throwsA(isA<CloudUnread>()));
+      expect((await node.probe()).reachable, isTrue);
+      File(refs.path).deleteSync();
+      bool over_ = false;
+      unawaited(step.whenComplete(() => over_ = true));
+      await l.look();
+      expect(over_, isFalse);
+      // The mailbox itself does not answer: nothing is known of it.
+      Directory(mailbox()).renameSync('${tmp.path}/away.git');
+      expect(
+        (await node.probe()).why,
+        startsWith('the mailbox: git ls-remote failed'),
+      );
+      await l.close();
+      expect((await step).code, 255);
+    });
+
     test('按它自己说的该走了：给活之前先看一眼（BUG-6491）', () async {
       await say(end('cloud'), machine(leavesIn: Duration.zero));
       final CloudLink l = link();
@@ -549,10 +719,18 @@ void main() {
         inBranch,
         <String, String>{kCloudStateFile: await pc.store(want.encode())},
       );
-      Future<bool> leaves(String? tip) async => cloud.leave(
+      final String other = cloudBranch(
         1,
-        inTip: tip,
-        read: asked,
+        CloudLeg.inbox,
+        desk: 'd20261225x0123abcd',
+      );
+      String? otherTip;
+      Future<bool> leaves(String? tip) async => cloud.leave(
+        outbox: outBranch,
+        inboxes: <String, ({String? tip, CloudIn read})>{
+          inBranch: (tip: tip, read: asked),
+          if (otherTip != null) other: (tip: otherTip, read: const CloudIn()),
+        },
         said: <String, String>{kCloudStateFile: await cloud.store('{}')},
       );
 
@@ -563,6 +741,19 @@ void main() {
       Map<String, String> tips = await cloud.tips();
       expect(tips[outBranch], isNull, reason: '没走成就什么也没说');
       expect((await inbox())!.stay, kCloudStay, reason: '派来的活还在');
+
+      // Any of the schedulers that share it may keep it (BUG-7018).
+      Future<void> session(CloudIn want) async => pc.publish(
+        other,
+        <String, String>{kCloudStateFile: await pc.store(want.encode())},
+      );
+      await session(const CloudIn());
+      otherTip = (await cloud.tips())[other];
+      await session(const CloudIn(stay: kCloudStay));
+      expect(await leaves(tips[inBranch]), isFalse, reason: '会话派了活');
+      tips = await cloud.tips();
+      expect(tips[outBranch], isNull);
+      otherTip = tips[other];
 
       expect(await leaves(tips[inBranch]), isTrue);
       tips = await cloud.tips();
@@ -886,7 +1077,7 @@ void main() {
         hasLength(1),
       );
 
-      // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
+      // 本机没有信箱里那份（别处推的，或已被清掉）：只把它的目录取来垫底。
       final String other = '${tmp.path}/other';
       gitAt(<String>['init', '--quiet', other]);
       gitAt(<String>['config', 'user.name', 't'], at: other);
@@ -901,7 +1092,115 @@ void main() {
         within: const Duration(minutes: 1),
       );
       final String tip = (await box.tips())[cloudBranch(1, CloudLeg.code)]!;
-      expect(gitAt(<String>['rev-list', tip], at: other), tip);
+      expect(
+        gitAt(<String>['rev-list', tip], at: mailbox()).split('\n'),
+        hasLength(2),
+      );
+    });
+
+    // 2026-12-31：共用调度器上每个会话作业的快照都在一个只有它自己的仓库里，
+    // 找不到共同基底，193 MB 整份推给每一台机器，14 台同时推，全都超时。
+    test('刚取来的仓库里没有基底：先要基底的目录，只传变了的；同一份快照发给'
+        '第二台机器时一个文件都不再传', () async {
+      final String repo = '${tmp.path}/repo';
+      gitAt(<String>['init', '--quiet', repo]);
+      gitAt(<String>['config', 'user.name', 't'], at: repo);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
+      for (int i = 0; i < 40; i++) {
+        File('$repo/$i.txt').writeAsStringSync('file $i');
+      }
+      gitAt(<String>['add', '.'], at: repo);
+      gitAt(<String>['commit', '--quiet', '-m', '1'], at: repo);
+      await end('here').publishSnapshot(
+        cloudBranch(1, CloudLeg.code),
+        gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: repo),
+        at: repo,
+        within: const Duration(minutes: 1),
+      );
+      File('$repo/7.txt').writeAsStringSync('changed');
+      gitAt(<String>['commit', '--quiet', '-am', '2'], at: repo);
+      final String fresh = '${tmp.path}/fresh.git';
+      gitAt(<String>['init', '--quiet', '--bare', fresh]);
+      gitAt(<String>[
+        'fetch',
+        '--quiet',
+        '--depth=1',
+        Uri.directory(repo).toString(),
+        'HEAD',
+      ], at: fresh);
+      final String tree = gitAt(<String>[
+        'rev-parse',
+        'FETCH_HEAD^{tree}',
+      ], at: fresh);
+      int objects() {
+        int n = 0;
+        for (final String l in gitAt(<String>[
+          'count-objects',
+          '-v',
+        ], at: mailbox()).split('\n')) {
+          if (RegExp(r'^(?:count|in-pack): (\d+)$').firstMatch(l)
+              case final RegExpMatch m) {
+            n += int.parse(m[1]!);
+          }
+        }
+        return n;
+      }
+
+      Future<int> send(int machine) async {
+        final int before = objects();
+        await end('session').publishSnapshot(
+          cloudBranch(machine, CloudLeg.code),
+          tree,
+          at: fresh,
+          within: const Duration(minutes: 1),
+        );
+        final String tip = (await end(
+          'here',
+        ).tips())[cloudBranch(machine, CloudLeg.code)]!;
+        expect(
+          gitAt(<String>['rev-parse', '$tip^{tree}'], at: mailbox()),
+          tree,
+        );
+        return objects() - before;
+      }
+
+      expect(await send(2), 3, reason: '一个文件、它的目录、一个提交');
+      expect(await send(3), 0);
+      expect(await send(1), 0);
+    });
+
+    test('一次只发一份，按来的先后；不等了的让开，失败的不挡后面', () async {
+      final CloudUplink line = CloudUplink();
+      final List<String> order = <String>[];
+      int now = 0;
+      Future<void> send(String name, {Object? fails}) => line.turn(() async {
+        expect(++now, 1);
+        order.add(name);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        now--;
+        if (fails != null) throw fails;
+      });
+      final Completer<void> stop = Completer<void>();
+      final List<int> before = <int>[];
+      final Future<void> a = send('a');
+      final Future<void> b = send('b', fails: CloudNotSent('408'));
+      final Future<void> gone = line.turn(
+        () async => order.add('gone'),
+        stop: stop.future,
+        waits: before.add,
+      );
+      final Future<void> c = send('c');
+      final Future<void> left = expectLater(
+        gone,
+        throwsA(isA<CloudBoxGaveUp>()),
+      );
+      stop.complete();
+      await expectLater(b, throwsA(isA<CloudNotSent>()));
+      await Future.wait(<Future<void>>[a, c, left]);
+      expect(order, <String>['a', 'b', 'c']);
+      expect(before, <int>[2]);
+      await send('d');
+      expect(order.last, 'd');
     });
 
     test('刚启动时看到的旧状态不算机器在', () async {
@@ -1108,6 +1407,16 @@ void main() {
       now = now.subtract(const Duration(minutes: 12));
       await comes(codex(5), 5, const Duration(minutes: 13));
       expect(of.late, kSchedCloudWakePatience);
+
+      // One that once took long does not hold up what is late by a machine that
+      // never comes: twice the usual is enough (2026-12-31).
+      final SchedCloudArrivals others = SchedCloudArrivals(
+        File('${tmp.path}/outlier.json'),
+      );
+      for (final int s in <int>[274, 242, 542, 238, 277, 240]) {
+        others.came(Duration(seconds: s));
+      }
+      expect(others.late, const Duration(seconds: 548));
 
       // Asked for twice, refused, or the other provider's: nothing learned.
       final List<int> before = <int>[of.usual.inSeconds, of.late.inSeconds];
@@ -1725,8 +2034,6 @@ void main() {
       ('desk', 'd20261225x0123abcd/x'),
       ('sparing', 'yes'),
       ('sessionBox', ''),
-      // The same one, however it is written.
-      ('sessionBox', 'https://example.invalid/Box'),
     ]) {
       expect(
         () => SchedCloudConfig.fromJson(<String, Object?>{...good, key: bad}),
@@ -1745,27 +2052,12 @@ void main() {
       }).sessionBox,
       'https://example.invalid/sessions.git',
     );
-    // The same mailbox, over ssh or https, with whatever is around it.
-    const List<String> spellings = <String>[
-      'https://github.com/Me/Box.git',
-      'https://github.com/me/box//',
-      'https://token@github.com/me/box',
-      'git@github.com:me/box.git',
-      'ssh://git@github.com/me/box',
-    ];
-    for (final String a in spellings) {
-      for (final String b in spellings) {
-        expect(
-          () => SchedCloudConfig.fromJson(<String, Object?>{
-            ...good,
-            'box': a,
-            'sessionBox': b,
-          }),
-          throwsA(anything),
-          reason: '$a = $b',
-        );
-      }
-    }
+    final SchedCloudConfig one = SchedCloudConfig.fromJson(<String, Object?>{
+      ...good,
+      'sessionBox': good['box'],
+    });
+    expect(one.sessionBox, one.box, reason: '会话和本机合用一个池（BUG-7018）');
+    expect(one.countForCi, isTrue);
     final String both = '${tmp.path}/both/workers.json';
     Directory('${tmp.path}/both').createSync();
     File(schedCodexConfigPath(both)).writeAsStringSync(
@@ -2361,6 +2653,7 @@ class _RevokeAtCommit extends CloudBox {
     String? at,
     Duration? within,
     String? objects,
+    String? lent,
     Future<void>? stop,
     void Function()? heard,
   }) async {
@@ -2371,6 +2664,7 @@ class _RevokeAtCommit extends CloudBox {
       at: at,
       within: within,
       objects: objects,
+      lent: lent,
       stop: stop,
       heard: heard,
     );
@@ -2436,5 +2730,6 @@ class _WakeLink extends CloudLink {
   }
 
   @override
-  Future<void> offer() async {}
+  Future<bool> offer({void Function(Map<int, int> untilMs)? asked}) async =>
+      true;
 }

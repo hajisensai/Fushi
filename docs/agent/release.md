@@ -26,7 +26,7 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - 两条图表 workflow（`dev-activity.yml` / `star-history.yml`）的机器人提交改落 develop（`[skip ci]` + GITHUB_TOKEN，不触发任何构建），推送被拒时 rebase 重试；develop 历史里因此每天最多多两条 `chore(readme)` 提交。
 - 滚动 debug release 的 `target_commitish` 与 `tool/bump_rolling_release_tag.sh` 挪 tag 用的「默认分支尖端」随之变成 develop 尖端，与构建产物同一条线。
 - `native-cache-warm.yml` 的每日 schedule、其余只认默认分支定义的触发器自动改读 develop 上的定义。
-- `cache-cleanup` / `merged-pr-cleanup` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
+- `cache-cleanup` / `supersede-develop-releases` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
 
 外部贡献者开 PR 默认指向 develop，不用再手动改 base。
 
@@ -34,12 +34,21 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 
 用户 2026-12-30：合并不再强制 `gate`，「但是发包之前强制gate。也就是调试版测试版正式版的包推送之前」。
 
-- **凭证**：提交上的 commit status `release-gate`=success。只有 `release.yml` 的 `mark-publishable` job 会写，且只在同一轮 Android 构建与 `tests`（analyze + 全量单测 + 各 package）都绿后写；红的、取消的、跳过的都不写，也没有手动开关。
+- **凭证**：提交上的 commit status `release-gate`=success。只有 `release.yml` 的 `mark-publishable` job 会写，且只在同一轮 Android 构建与 `tests`（analyze + 全量单测 + 各 package）都绿后写（单测分片可以由验过签名的自有机器结果代替，要主人提交公钥才启用，见 [ci.md](ci.md#发包全量的签名分片)）；红的、取消的、跳过的都不写，也没有手动开关。
 - **谁要它**：Android（`publish-android` 直接要求 `tests` 成功）；桌面 / iOS / TestFlight（`release-desktop.yml` 的 `release-gate` job 跑 `tool/release_gate.py` 等同一提交的 `release.yml` 出结果，`testflight` 与 `publish` 都要它通过）；服务端（`tool/server_release_plan.py` 只挑带凭证、且到它为止最近一次 `server-gate.yml` 也绿的提交，缺记录不算绿，debug 取最新一个绿的、不往回退，显式指定通道而提交没过就拒绝）。
 - **没过时**：push 的那一轮桌面构建照跑、但不发布，job 是绿的并带一条警告；手动触发的 beta / formal 直接红，并写明怎么补。修好 `develop`、新提交过门后自动恢复发包。
 - **被顶掉的提交**：短时间内连续合并时，正在跑的那轮 `release.yml` 会跑完，还在排队的会被更新的 push 顶掉；被顶掉的提交没有凭证，它的桌面包也不发，由后面的提交发。
 - **同一提交不重测**：已带凭证的提交再触发 `release.yml`（手动 formal / beta）时由 `tool/ci_reuse_pr_results.py` 直接复用，不再跑一遍全量，所以取消「跳测试」不会让发版变慢。
 - 守卫：`fushi/test/build/release_gate_guard_test.dart`、`tool/release_gate_test.py`、`tool/server_release_plan_test.py`。
+
+## 发包前的翻译
+
+新文案除中文外先填英文，合并时不拦。发 beta / 正式版之前看一次还剩多少，剩得多就批量翻一轮：
+
+1. 看条数：`release.yml` 的 `tests (checks)` 运行摘要里有每种语言的表；本地跑 `dart fushi/tool/i18n_untranslated.dart`。
+2. 导出：`dart fushi/tool/i18n_untranslated.dart --export <目录>`，每种语言一份 `<语言>.json`（键 → 英文）。
+3. 原地把值换成译文。占位符（`$name`、`${n}`）一个不能少；本来就该写成英文的（产品名、外来词）留着不动；这轮不翻的删掉那一行。
+4. 导回：`--import <目录>`。留着英文的记进 `fushi/tool/i18n_same_as_english.json`，英文原文没变就不再算未翻译。
 
 ## 发布通道
 

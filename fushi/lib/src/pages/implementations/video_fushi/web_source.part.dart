@@ -2225,7 +2225,10 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 截帧再落卡（[_runWebMineQueue]）。无锚点 cue（还没查过词 / 无字幕轨）时退回纯字段制卡。
   Future<MinePopupResult> _onWebMineEntry(Map<String, String> fields) async {
     final VideoPlayerController? controller = _state._controller;
-    final AudioCue? cue = _state._lastLookupCue ?? controller?.currentCue;
+    final AudioCue? cue =
+        _state._lockedMiningCue ??
+        _state._lastLookupCue ??
+        controller?.currentCue;
     final VideoBookRow? row = _state._bookRow;
     if (controller == null || cue == null || row == null) {
       return _state._mineFieldsOnly(_withLookupSentence(fields));
@@ -2247,6 +2250,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
           withVideoMiningSentence(fields, range.sentence)['sentence'] ?? '',
       cueSentence: range.cueSentence,
       subtitleTracks: range.subtitleTracks,
+      speechSubtitle: _state._lookupTextSpeechSubtitle(controller, cue),
       sentenceStartMs: window.startMs,
       sentenceEndMs: window.endMs,
       clipStartMs: range.clipStartMs,
@@ -2262,7 +2266,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     if (youtubeId != null) {
       _state._trackBackgroundMine(
         _mineWebYoutubeCue(
-          snapshot.directPayload(youtubeId),
+          await snapshot.directPayload(youtubeId),
           () => _enqueueWebMine(snapshot),
         ),
       );
@@ -2283,7 +2287,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       _state
           ._videoMiningText(
             controller,
-            _state._lastLookupCue ?? controller?.currentCue,
+            _state._lockedMiningCue ??
+                _state._lastLookupCue ??
+                controller?.currentCue,
           )
           .sentence,
     );
@@ -2315,6 +2321,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     required String sentence,
     required String? cueSentence,
     required SubtitleTrackTexts? subtitleTracks,
+    required Future<bool> speechSubtitle,
     required int sentenceStartMs,
     required int sentenceEndMs,
     required int clipStartMs,
@@ -2332,6 +2339,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       sentence: sentence,
       cueSentence: cueSentence,
       subtitleTracks: subtitleTracks,
+      speechSubtitle: speechSubtitle,
       sentenceStartMs: sentenceStartMs,
       sentenceEndMs: sentenceEndMs,
       clipStartMs: clipStartMs,
@@ -2744,6 +2752,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         windowStartMs: startMs,
         windowEndMs: endMs,
       ),
+      speechSubtitle: _state._cueSpeechSubtitle(controller, null),
       sentenceStartMs: startMs,
       sentenceEndMs: endMs,
       clipStartMs: window.clipStartMs,
@@ -2754,9 +2763,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     if (youtubeId != null) {
       // 裁不出来退回队列（[mineWebVideoCueDirectOrQueue]，与本页制卡同一条分流）。
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _state.appModel.syncHost
+        mineDirect: () async => _state.appModel.syncHost
             .createRemoteMiningService()
-            .mineImmersion(snapshot.directPayload(youtubeId)),
+            .mineImmersion(await snapshot.directPayload(youtubeId)),
         enqueue: () => _enqueueWebMine(snapshot),
         onFallback: (String reason) => ErrorLogService.instance.log(
           'VideoFushi.web',
@@ -2920,6 +2929,21 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   @override
   String screenshotSourcePathOrTitle() =>
       _state._screenshotSourceOf(title: _state._title, preferTitle: true);
+
+  /// 生成的字幕固定占一个轨 key；导入 / 拆分出的本机字幕按文件认；站点自己的轨不是。
+  @override
+  Future<bool> isSpeechSubtitleTrack({required bool secondary}) {
+    final String? key =
+        (secondary ? _webTrackSel.secondaryKey : null) ??
+        _webTrackSel.activeKey;
+    if (key == webVideoGeneratedTrackKey(_webTrackSel.videoKey)) {
+      return Future<bool>.value(true);
+    }
+    final String? path = _webLocalSubtitlePaths[key];
+    return path == null
+        ? Future<bool>.value(false)
+        : _state._isSpeechSubtitlePath(path);
+  }
 
   @override
   bool get namesSubtitleFilesByTitle => true;

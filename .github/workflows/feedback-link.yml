@@ -6,7 +6,7 @@
 #
 # 为什么只挂 push、不用 pull_request_target：它在有 secret 的上下文里处理外部 PR；合并
 # 本身就是 push，挂 push 就够了。（当初还因为它取默认分支上的 workflow 定义、而默认分支
-# 曾是落后一个发布周期的 main，见 merged-pr-cleanup.yml 头注释；2026-11-25 起默认分支是
+# 曾是落后一个发布周期的 main，见 supersede-develop-releases.yml 头注释；2026-11-25 起默认分支是
 # develop。）
 # 合并本身就是一次 push：脚本对每个 commit 用 GITHUB_TOKEN 查关联 PR
 # （GET /repos/{repo}/commits/{sha}/pulls，只认已合并、base 是本分支的），读 PR 描述。
@@ -15,8 +15,8 @@
 # 安全：
 # * commit message 与 PR 描述是外部可控文本：只经 $GITHUB_EVENT_PATH / API 响应由
 #   tool/feedback_link.mjs 读取，**绝不**以 `${{ github.event.* }}` 内联进 run。
-# * 只稀疏检出 tool/feedback_link.mjs 这一个文件；不写仓库。
-# * 权限最小：contents: read（检出脚本）+ pull-requests: read（查关联 PR）。
+# * 只稀疏检出要跑的两个脚本；不写仓库。
+# * 权限最小：contents: read（检出脚本）+ pull-requests: read（查关联 PR）+ actions: read（查上次跑完的 run）。
 # * 没配 secret FEEDBACK_CI_TOKEN → ::notice 退出；查询不全或登记未获确认时本工作流失败，核对后重跑。
 #
 # 守卫：fushi/test/build/feedback_workflow_guard_test.dart；
@@ -30,6 +30,14 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
+
+# develop 上连续合入时，还没开跑的那次被后一次取代，后一次从「上一次跑完的 run 的头提交」起登记
+# （tool/push_range_base.py），中间的反馈行不漏。main 只登记 distinct 的提交，范围补不出来
+# （tool/feedback_link.mjs compareRange），所以每次各跑各的。
+concurrency:
+  group: feedback-link-${{ github.ref == 'refs/heads/develop' && github.ref || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   link:
@@ -38,14 +46,25 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          sparse-checkout: tool/feedback_link.mjs
+          sparse-checkout: |
+            tool/feedback_link.mjs
+            tool/push_range_base.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Find the range this run has to register
+        id: range
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BASE: ${{ github.event.before }}
+        run: python3 tool/push_range_base.py
       - name: Mark linked feedback as fixed
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: notify
           GITHUB_TOKEN: ${{ github.token }}
           FEEDBACK_CI_TOKEN: ${{ secrets.FEEDBACK_CI_TOKEN }}
+          PUSH_RANGE_BASE: ${{ steps.range.outputs.base }}
           FEEDBACK_API_BASE: ${{ vars.FEEDBACK_API_BASE }}
         run: node tool/feedback_link.mjs

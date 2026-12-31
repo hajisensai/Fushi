@@ -54,6 +54,9 @@ abstract final class FushiComboNode {
 
   static const String dictionary = 'dictionary';
 
+  /// 单词音频源：来源列表、本地发音库登记与 TTS 兜底倍速（反馈 AZeE3s35vj）。从 [other] 分出来的。
+  static const String wordAudio = 'word_audio';
+
   static const String input = 'input';
   static const String inputShortcuts = 'input.shortcuts';
 
@@ -162,6 +165,8 @@ SettingsTree _buildFushiSettingsTree() {
                   'tagIncludeHibiki',
                   'tagIncludeCategory',
                   'tagNestTitleUnderCategory',
+                  'tagSpeechSubtitle',
+                  'speechSubtitleTag',
                   'includeWorkTags',
                   'allowDupes',
                   'overwriteScope',
@@ -258,6 +263,16 @@ SettingsTree _buildFushiSettingsTree() {
         matchers: <SettingKeyMatcher>[
           SettingKeyMatcher.category(ProfileKeys.categoryDictionaryMeta),
           SettingKeyMatcher.category(ProfileKeys.categoryRemoteDictionaryMeta),
+        ],
+      ),
+      const SettingsNode.leaf(
+        id: FushiComboNode.wordAudio,
+        carvedFrom: FushiComboNode.other,
+        matchers: <SettingKeyMatcher>[
+          SettingKeyMatcher(
+            category: _pref,
+            keys: WorkProfileScope.wordAudioPrefKeys,
+          ),
         ],
       ),
       SettingsNode.group(

@@ -35,6 +35,7 @@
   "profile_combo_leaf_mining_target": "制卡目标",
   "profile_combo_leaf_other": "其他设置",
   "profile_combo_leaf_srs_library": "复习库",
+  "profile_combo_leaf_word_audio": "单词音频源",
   "profile_combo_migration_conflict_item": "${language} + ${mediaType}：${items} 现在取自「${mediaProfile}」，不再取自「${languageProfile}」",
   "profile_combo_migration_conflicts_title": "媒体类型现在优先于语言",
   "profile_combo_migration_ignored_item": "「${profile}」绑定的 ${count} ${scope}：${items}",

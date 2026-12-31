@@ -113,7 +113,13 @@ class _Env {
     },
   );
 
-  late final List<CtlRoute> routes = srsCtlRoutes(host);
+  /// 多 profile 宿主都声明 `profile`（与 admin_srs_ctl.dart 同形）。
+  late final List<CtlRoute> routes = srsCtlRoutes(
+    host,
+    scopeParams: const <OpParam>[
+      OpParam.string(kSrsCtlProfileParam, description: 'profile'),
+    ],
+  );
 
   static Future<_Env> open() async {
     final SrsStorage st = await openTestSrsStorage();
@@ -518,6 +524,16 @@ void main() {
       );
       await expectLater(
         _call(env.routes, 'POST', '$kSrsCtlRoot/conflicts/held/nope/keep', ja),
+        _failure(400),
+        reason: '没确认：先要表态，不去找那条冲突',
+      );
+      await expectLater(
+        _call(
+          env.routes,
+          'POST',
+          '$kSrsCtlRoot/conflicts/held/nope/keep',
+          <String, Object?>{...ja, 'confirm': true},
+        ),
         _failure(404),
       );
       await expectLater(
@@ -781,6 +797,11 @@ void main() {
       expect(
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
+          'server.srs.conflict.held.delete',
+          'server.srs.conflict.held.keep',
+          'server.srs.conflict.field.resolve',
+          'server.srs.duplicates.merge',
+          'server.srs.duplicates.dismiss',
           'server.srs.conflict.pending.resolve',
           'server.srs.lookup.exposures',
           'server.srs.deck.order',
@@ -803,11 +824,6 @@ void main() {
           'server.srs.note.get',
           'server.srs.stats',
           'server.srs.conflicts.list',
-          'server.srs.conflict.held.delete',
-          'server.srs.conflict.held.keep',
-          'server.srs.conflict.field.resolve',
-          'server.srs.duplicates.merge',
-          'server.srs.duplicates.dismiss',
           'server.srs.notes.card-type',
           'server.srs.notes.set-field',
           'server.srs.notes.find-replace',

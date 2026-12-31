@@ -195,6 +195,7 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show
         AppVideoSubtitleJob,
         AppVideoSubtitleJobStatus,
+        defaultVideoSubtitleJobsRoot,
         AppVideoSubtitleService,
         AppVideoSubtitleTarget,
         AppVideoSubtitleTargetNotFound;
@@ -603,6 +604,10 @@ import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart
     show ImageSubtitleTranscript, kImageSubtitleFilePrefix;
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
     show SrtBlock;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_detection.dart'
+    show isSpeechSubtitleFile;
+import 'package:fushi_engine/media/video/subtitle/speech_subtitle_origin.dart'
+    show recordSpeechSubtitleFile, recordSpeechSubtitleText;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
     show LibrarySubtitleSeasonFacts, librarySubtitleSeasonFacts;
@@ -3939,6 +3944,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
       _miningDraft.contextCounts;
 
+  @override
+  ValueListenable<bool> get sentenceContextLocked => _miningDraft.locked;
+
   /// Niratan「制卡前调整·选择句子上下文」（视频车道）：把当前草稿真实上下文句 + 当前
   /// 正查字幕句（[_lastLookupSentence]）打包给弹窗预览。视频无「词在句中的字符偏移」
   /// 缓存（cue 文本非阅读器 DOM 选区），词偏移传 null——弹窗侧回退到首次出现高亮。
@@ -6586,6 +6594,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 .downloadDefaultSubtitle(
                   identity,
                   fileName: urls.subtitleFileName,
+                  sidecars: seq.state.remoteSidecarSubtitles,
                   onProgress: (double progress) {
                     // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
                     if (!mounted) return;
@@ -9295,6 +9304,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       final File subtitle = await sources.downloadDefaultSubtitle(
         seq.identity,
         fileName: fileName,
+        sidecars: seq.state.remoteSidecarSubtitles,
       );
       final List<AudioCue> cues = await _loadExternalSubtitleCues(
         subtitle.path,

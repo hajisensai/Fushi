@@ -1357,10 +1357,15 @@ void main() {
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),
       );
       expect(music, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
-      // 中继只在本机跑不了插件时装配；替别人代跑只在本机自己能跑时接线。
+      // 别的设备愿意代跑的插件只在本机跑不了插件时用（凭媒体口令临时借用上锁的不限，走
+      // guestHosts）；替别人代跑只在本机自己能跑时接线。
       expect(
         music,
-        contains('relay:_musicPluginRelay=isMusicPluginRelayClient?'),
+        contains('_musicPluginRelay=interconnectPluginRelayAvailable?'),
+      );
+      expect(
+        music,
+        contains('if(!isMusicPluginRelayClient||db==null)returnfalse;'),
       );
       expect(
         app,

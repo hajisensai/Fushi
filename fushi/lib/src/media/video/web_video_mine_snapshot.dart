@@ -20,6 +20,7 @@ class WebVideoMineSnapshot {
     required this.sentence,
     required this.cueSentence,
     required this.subtitleTracks,
+    required this.speechSubtitle,
     required this.sentenceStartMs,
     required this.sentenceEndMs,
     required this.clipStartMs,
@@ -36,6 +37,9 @@ class WebVideoMineSnapshot {
   final String? cueSentence;
   final SubtitleTrackTexts? subtitleTracks;
 
+  /// 制卡句所在的那条字幕是不是语音识别生成的（点下时开始查，用的时候等它）。
+  final Future<bool> speechSubtitle;
+
   /// 制卡句**未留白**的时间窗，播放器轴（已计入字幕延迟）。重放按它定位到站点播放器，首尾
   /// 余量由录制端自己加（`WebMineReplayRunner.preRollMs` / `tailMs`）。
   final int sentenceStartMs;
@@ -48,19 +52,21 @@ class WebVideoMineSnapshot {
   /// 能直裁的 YouTube 视频 id；null = 只能入队重放。
   String? get youtubeVideoId => webVideoDirectMineVideoId(href);
 
-  ImmersionMinePayload directPayload(String youtubeVideoId) =>
+  Future<ImmersionMinePayload> directPayload(String youtubeVideoId) async =>
       ImmersionMinePayload(
         fields: fields,
         sentence: sentence,
         cueSentence: cueSentence,
         subtitleTracks: subtitleTracks,
+        speechSubtitle: await speechSubtitle,
         documentTitle: documentTitle,
+        sourceUrl: href,
         youtubeVideoId: youtubeVideoId,
         clipStartMs: clipStartMs,
         clipEndMs: clipEndMs,
       );
 
-  Future<int> enqueueTo(WebMineQueueStore store) => store.enqueue(
+  Future<int> enqueueTo(WebMineQueueStore store) async => store.enqueue(
     bookUid: bookUid,
     videoKey: videoKey,
     href: href,
@@ -69,6 +75,7 @@ class WebVideoMineSnapshot {
     sentence: sentence,
     cueSentence: cueSentence,
     subtitleTracks: subtitleTracks,
+    speechSubtitle: await speechSubtitle,
     fields: fields,
   );
 }

@@ -214,6 +214,8 @@ void main() {
         'tag_include_hibiki',
         'tag_include_category',
         'tag_book_name',
+        'tag_speech_subtitle',
+        'speech_subtitle_tag',
         'tag_char_position',
         'lapis_font_scale',
         'lapis_apply',
