@@ -74,6 +74,8 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart'
     show QbConnectionConfig;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
+import 'package:fushi_engine/models/audio_source_config.dart'
+    show kAudioSourceConfigsPathShape;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show
@@ -404,7 +406,7 @@ final class ServerLayoutStep extends FileHostStep {
     };
   }
 
-  /// `local_audio_dbs` 里 v182 的内部副本 → 新库目录下的逻辑路径（v182 → v183 唯一一份规则
+  /// `local_audio_dbs` 与 `audio_source_configs` 里 v182 的内部副本 → 新库目录下的逻辑路径（v182 → v183 唯一一份规则
   /// [relocateV182LocalAudioCopy]，与 app 的布局步骤同一份）：support 顶层的副本直接指库
   /// 目录；别处记的同名副本——v182 服务端不论记的绝对前缀是什么都按文件名在库目录里找它，
   /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行、几行解不开（[rewritePathPrefTables]）。
@@ -422,6 +424,7 @@ final class ServerLayoutStep extends FileHostStep {
       db,
       const <String, PathValueShape>{
         LocalAudioLibraryStore.entriesPrefKey: kLocalAudioDbsPathShape,
+        LocalAudioReferenceKeys.sources: kAudioSourceConfigsPathShape,
       },
       elementsFor: (PathValueShape _) => elements,
       live: true,

@@ -782,6 +782,19 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。':
       'Delete the progress record for "{0}"? A device that still has the item creates it again the next time it syncs.',
 
+  // ── 单词发音 ──
+  '单词发音': 'Word pronunciation',
+  '浏览器扩展和已配对设备经服务端查词、制卡时，单词发音从这里取，从上往下用第一个有发音的来源。与 Fushi app 的「管理音频来源」是同一份配置，保存即生效。':
+      'The browser extension and paired devices get word audio from here when they look up words or make cards through this server. The first source from the top that has the word is used. This is the same configuration as "Manage audio sources" in the Fushi app and takes effect when saved.',
+  '添加在线来源': 'Add online source',
+  '本地音频库从 Fushi app 同步过来，这里只排序和开关。在线来源填 Yomitan 用的那种地址，{term} 换成要查的词、{reading} 换成读音。服务端只连公网地址，不能填本机或局域网的。':
+      'Local audio libraries are synced from the Fushi app; here you only order them and turn them on or off. Online sources use the same kind of address as Yomitan: {term} is replaced with the word and {reading} with its reading. The server only connects to public addresses, not to this machine or the LAN.',
+  '本地音频库': 'Local audio library',
+  '地址（含 {term} 或 {reading}）': 'Address (with {term} or {reading})',
+  '这个地址服务端用不了：只连公网地址，且要含 {term} 或 {reading}。':
+      'The server cannot use this address: it must be public and contain {term} or {reading}.',
+  '还没有发音来源。从 Fushi app 同步本地音频库，或添加在线来源。':
+      'No audio sources yet. Sync a local audio library from the Fushi app, or add an online source.',
   // ── 词典 ──
   '词典': 'Dictionaries',
   '查词引擎': 'Lookup engine',

@@ -1,6 +1,6 @@
-/// 本地音频库的**存储中转**登记表（BUG-2815）：无头服务端不做查词发音，只把
-/// 客户端推来的本地音频库（SQLite DB + 子来源偏好 + enabled + displayName）落盘
-/// 并登记，供其它客户端列出 / 拉取 / 删除——与服务端对词典包的做法同一形态。
+/// 无头服务端的本地音频库登记表（BUG-2815）：把客户端推来的本地音频库（SQLite DB +
+/// 子来源偏好 + enabled + displayName）落盘并登记，供其它客户端列出 / 拉取 / 删除
+/// ——与服务端对词典包的做法同一形态；服务端给单词发音时也从这里查。
 ///
 /// 登记格式与 app `LocalAudioManager` 逐字节同形：偏好键 `local_audio_dbs`（JSON
 /// 数组，元素是 [LocalAudioDbEntry.toJson]；`path` 在库里存逻辑路径文本，偏好读写边界换算，
@@ -368,6 +368,21 @@ class LocalAudioLibraryStore {
     if (removed.isEmpty) return;
     await _writeStored(kept);
     await _reclaim(removed, kept);
+  }
+
+  /// 按库文件路径改开关（[enabledByPath] 里没提到的、已不在登记里的都不动）。
+  Future<void> setEnabled(Map<String, bool> enabledByPath) async {
+    final List<LocalAudioDbEntry> stored = _readStored();
+    if (!stored.any(
+      (LocalAudioDbEntry e) =>
+          (enabledByPath[e.path] ?? e.enabled) != e.enabled,
+    )) {
+      return;
+    }
+    await _writeStored(<LocalAudioDbEntry>[
+      for (final LocalAudioDbEntry e in stored)
+        e.copyWith(enabled: enabledByPath[e.path] ?? e.enabled),
+    ]);
   }
 
   /// 启动时跑一次：给旧版本登记、没存内容身份的库补写身份，并把内容相同的重复

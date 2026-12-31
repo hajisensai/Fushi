@@ -175,7 +175,7 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     allowed: <String, String>{
       'lib/src/storage/export_directory.dart':
           'kLegacyExportDirectoryName：启动就地改名迁移的旧目录名输入。',
-      'lib/src/models/audio_source_config.dart':
+      'packages/fushi_engine/lib/models/audio_source_config.dart':
           "AudioSourceKind.fromWireName 的旧 wireName 兼容别名 'hibikiRemote'："
           '音频源配置以 JSON 落偏好、无版本阶梯，载入期认旧值即迁移通道。',
     },

@@ -25,7 +25,9 @@ void main() {
   group(
     'source guards: read-only query path + runIsolateWithRoots offload',
     () {
-      final String dbSrc = _read('lib/src/utils/misc/local_audio_db.dart');
+      final String dbSrc = _read(
+        '../packages/fushi_engine/lib/dictionary/local_audio_db.dart',
+      );
       final String ttsSrc = _read('lib/src/utils/misc/tts_channel.dart');
 
       final DartSource db = DartSource(dbSrc);
