@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-31T19:15:02Z",
+ "generatedAt": "2026-12-31T20:00:35Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2cce240a77a757892ee3a0d67ed6599af55b2771",
-  "seq": 41890
+  "sha": "99af8b20b9f62bbc8454659f16c97ae039596a21",
+  "seq": 41932
  },
  "builds": [
   {
@@ -225,9 +225,13 @@
   }
  ],
  "pending": {
-  "headSha": "2cce240a77a757892ee3a0d67ed6599af55b2771",
-  "headSeq": 41890,
+  "headSha": "99af8b20b9f62bbc8454659f16c97ae039596a21",
+  "headSeq": 41932,
   "prs": [
+   6212,
+   6211,
+   6162,
+   6088,
    6209,
    6205,
    6204,
@@ -402,6 +406,14 @@
   ],
   "direct": [
    {
+    "sha": "99af8b20b9f62bbc8454659f16c97ae039596a21",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on efa007e72 [skip ci]"
+   },
+   {
+    "sha": "4eb6fe45d71b2c56a84113520a259797453930f1",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on f246d987f [skip ci]"
+   },
+   {
     "sha": "2cce240a77a757892ee3a0d67ed6599af55b2771",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 1ef3fe3f8 [skip ci]"
    },
@@ -566,19 +578,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048015"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907870"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048069"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907902"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048069"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907902"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/53021048069"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/53027907902"
    }
   }
  },
@@ -1251,6 +1263,15 @@
    "deletions": 71,
    "labels": []
   },
+  "6088": {
+   "number": 6088,
+   "title": "高级制卡提交后可以马上关窗，制卡在后台继续",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T19:16:59Z",
+   "additions": 3103,
+   "deletions": 452,
+   "labels": []
+  },
   "6089": {
    "number": 6089,
    "title": "调度器会话作业的测试不再因 CI 机器慢而误红",
@@ -1854,6 +1875,15 @@
    "deletions": 12,
    "labels": []
   },
+  "6162": {
+   "number": 6162,
+   "title": "高级制卡在宽屏视频页改为贴右面板，画面让到左边",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T19:17:34Z",
+   "additions": 205,
+   "deletions": 14,
+   "labels": []
+  },
   "6163": {
    "number": 6163,
    "title": "native_crates_test 不再继承调度器的编译槽变量",
@@ -2248,6 +2278,24 @@
    "mergedAt": "2026-12-31T18:56:50Z",
    "additions": 1619,
    "deletions": 82,
+   "labels": []
+  },
+  "6211": {
+   "number": 6211,
+   "title": "fix(music): 交叉淡入漏记听完、A-B 循环被切歌、分析被别处取消（BUG-7028 / 7029 / 7030）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T19:38:45Z",
+   "additions": 406,
+   "deletions": 77,
+   "labels": []
+  },
+  "6212": {
+   "number": 6212,
+   "title": "手机页头的图标按钮可点范围撑满 48（BUG-7031）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-31T19:46:55Z",
+   "additions": 32,
+   "deletions": 4,
    "labels": []
   }
  }
