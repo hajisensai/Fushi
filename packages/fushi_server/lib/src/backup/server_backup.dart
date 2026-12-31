@@ -269,6 +269,8 @@ int currentServerSchemaVersion() => kFushiDbSchemaVersion;
 /// [db] 是正在用的库（serve 在跑时就是它那份连接）：`VACUUM INTO` 在它上面跑，
 /// 得到一致快照，不用停服。复习库同理：[snapshotSrs] 给了（serve 在跑、复习库开着）就走那份连接，
 /// 否则 `support/srs4.db` 存在时临时打开库目录出快照。
+///
+/// [list] 仅测试：代替数据目录遍历里的列目录（在后台 isolate 里跑，要给顶层函数）。
 Future<File> createServerBackup({
   required FushiDatabase db,
   required String dataDir,
@@ -277,6 +279,7 @@ Future<File> createServerBackup({
   bool includeDocuments = true,
   ServerSrsSnapshot? snapshotSrs,
   DateTime? now,
+  ServerBackupDirectoryLister list = _listDirectory,
 }) async {
   final ServerPaths paths = ServerPaths(dataDir);
   final Directory scratch = paths.temp;
@@ -302,6 +305,7 @@ Future<File> createServerBackup({
     final _DataFiles files = await _dataFilesInBackground(
       dataDir,
       includeDocuments: includeDocuments,
+      list: list,
     );
     if (files.skippedLinks.isNotEmpty) {
       engineLog.logDiagnostic(
@@ -469,9 +473,17 @@ bool _samePart(String a, String b) => (Platform.isWindows || Platform.isMacOS)
 bool _isVolumeRootEntry(String path) =>
     _volumeRootEntries.any((String x) => _samePart(x, p.basename(path)));
 
-bool _canList(String dir) {
+/// 列出一层目录（不跟链接）。测试换成按权限位拒绝的那份：root 不受权限位约束，`chmod 000` 的目录
+/// 它照样列得出来。
+typedef ServerBackupDirectoryLister =
+    List<FileSystemEntity> Function(Directory dir);
+
+List<FileSystemEntity> _listDirectory(Directory dir) =>
+    dir.listSync(followLinks: false);
+
+bool _canList(String dir, ServerBackupDirectoryLister list) {
   try {
-    Directory(dir).listSync(followLinks: false);
+    list(Directory(dir));
     return true;
   } on FileSystemException {
     return false;
@@ -532,6 +544,7 @@ List<File> serverBackupWalkFiles(
   bool Function(String path)? followLink,
   void Function(String path)? onSkippedLink,
   Set<String> barred = const <String>{},
+  ServerBackupDirectoryLister list = _listDirectory,
 }) {
   final List<File> out = <File>[];
   if (!dir.existsSync()) return out;
@@ -543,7 +556,7 @@ List<File> serverBackupWalkFiles(
     final ({Directory dir, _RealDir real}) at = pending.removeLast();
     final List<FileSystemEntity> children;
     try {
-      children = at.dir.listSync(followLinks: false);
+      children = list(at.dir);
     } on FileSystemException {
       if (!at.dir.existsSync()) continue;
       rethrow;
@@ -610,8 +623,13 @@ class _DataFiles {
 Future<_DataFiles> _dataFilesInBackground(
   String dataDir, {
   required bool includeDocuments,
+  required ServerBackupDirectoryLister list,
 }) => runIsolateWithRoots(
-  () => _dataFiles(ServerPaths(dataDir), includeDocuments: includeDocuments),
+  () => _dataFiles(
+    ServerPaths(dataDir),
+    includeDocuments: includeDocuments,
+    list: list,
+  ),
 );
 
 /// documents / support 两个根本身，加上根下登记的全部区域（含存量旧名）的绝对路径。[lifecycle]
@@ -636,7 +654,11 @@ List<String> _managedPaths(ServerPaths paths, {StorageLifecycle? lifecycle}) =>
 /// 受管区域是链接（把 `documents/` 或其中的书库链到大容量盘）时跟进去，条目名按数据目录里的
 /// 位置写；不属于任何受管区域的链接（用户自己顺手建的，可能指向整个片库）不跟，记进
 /// [_DataFiles.skippedLinks]。
-_DataFiles _dataFiles(ServerPaths paths, {required bool includeDocuments}) {
+_DataFiles _dataFiles(
+  ServerPaths paths, {
+  required bool includeDocuments,
+  ServerBackupDirectoryLister list = _listDirectory,
+}) {
   final Map<String, String> entries = <String, String>{};
   final List<String> omittedModels = <String>[];
   final List<String> skippedLinks = <String>[];
@@ -686,7 +708,7 @@ _DataFiles _dataFiles(ServerPaths paths, {required bool includeDocuments}) {
       final List<String> above = partsOf(parent);
       if (FileSystemEntity.isLinkSync(parent) ||
           managed.any((List<String> a) => inside(a, above)) ||
-          (isDirectory && !_canList(path))) {
+          (isDirectory && !_canList(path, list))) {
         return false;
       }
     }
@@ -731,6 +753,7 @@ _DataFiles _dataFiles(ServerPaths paths, {required bool includeDocuments}) {
     enter: enter,
     followLink: followLink,
     onSkippedLink: (String path) => skippedLinks.add(partsOf(path).join('/')),
+    list: list,
     // 经链接绕回来也不能把备份目录、历次旧数据打进包（每份备份都带上之前的全部备份）。
     barred: <String>{
       for (final Directory d in <Directory>[
