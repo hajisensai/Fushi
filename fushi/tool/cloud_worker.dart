@@ -104,9 +104,9 @@ class CloudWorker {
   final Map<String, _Call> _calls = <String, _Call>{};
   late final int machine;
 
-  /// The scheduler it serves ([kCloudDesk]); null: the owner's.
+  /// The only scheduler it serves; null: every one ([CloudPlace]).
   late final String? desk;
-  String _branch(CloudLeg leg) => cloudBranch(machine, leg, desk: desk);
+  String get _outbox => cloudBranch(machine, CloudLeg.outbox, desk: desk);
   late final String boot;
   String? _wake;
   int _beats = 0;
@@ -116,17 +116,36 @@ class CloudWorker {
   // idle time. Nobody can send work until the ready heartbeat is visible.
   final Stopwatch _idle = Stopwatch();
 
-  /// What the scheduler last wrote, and its word that work is on its way
-  /// ([CloudIn.stay]), counted from when it was read.
-  CloudIn _want = const CloudIn();
-  final Stopwatch _sinceStay = Stopwatch();
+  /// What each scheduler last wrote, by its inbox.
+  final Map<String, _Inbox> _inboxes = <String, _Inbox>{};
+
+  /// Every wake read in them.
+  final Set<String> _wakes = <String>{};
+
+  /// Whose call was the last to run here, and since when none does.
+  ({String? desk})? _user;
+  final Stopwatch _sinceUse = Stopwatch();
+  CloudUse? get _used {
+    for (final _Call c in _calls.values) {
+      if (!c.over) return (desk: c.by, ago: Duration.zero);
+    }
+    final ({String? desk})? user = _user;
+    return user == null ? null : (desk: user.desk, ago: _sinceUse.elapsed);
+  }
+
+  /// The longest that any of them asks this machine to stay from now on.
+  Duration get _stay =>
+      _inboxes.values.fold(Duration.zero, (Duration most, _Inbox i) {
+        final Duration left = i.want.stay - i.since.elapsed;
+        return left > most ? left : most;
+      });
 
   /// How long until this machine leaves with nothing new; null while it
   /// works.
   Duration? get _leavesIn {
     if (_busy) return null;
     final Duration idle = idleFor - _idle.elapsed;
-    final Duration stay = _want.stay - _sinceStay.elapsed;
+    final Duration stay = _stay;
     final Duration left = idle > stay ? idle : stay;
     return left > Duration.zero ? left : Duration.zero;
   }
@@ -185,7 +204,6 @@ class CloudWorker {
     _fixed = await _hello();
     log('ready: ${_fixed.entries.map((e) => '${e.key}=${e.value}').join(' ')}');
     _dirty = true;
-    String? inTip;
     Map<String, String> nativeTips = _nativeTips;
     int failures = 0;
     bool left = false;
@@ -194,11 +212,7 @@ class CloudWorker {
       try {
         final Map<String, String> tips = await box.tips();
         nativeTips = _nativeOf(tips);
-        final String? tip = tips[_branch(CloudLeg.inbox)];
-        if (tip != null && tip != inTip) {
-          await _take(await box.fetch(_branch(CloudLeg.inbox)));
-          inTip = tip;
-        }
+        await _readInboxes(tips);
       } on Object catch (e) {
         failed = true;
         log('mailbox read: $e');
@@ -230,7 +244,7 @@ class CloudWorker {
       } else if (_idle.isRunning && _leavesIn == Duration.zero) {
         // Not until the mailbox has agreed that nothing came meanwhile.
         try {
-          if (await _leave(inTip)) {
+          if (await _leave()) {
             log('nothing for ${idleFor.inMinutes} min');
             left = true;
             break;
@@ -285,8 +299,12 @@ class CloudWorker {
         :String wake,
         :String? outTip,
         :CloudOut? last,
+        by: _,
+        at: _,
       ) = open.first;
       _wake = wake;
+      _wakes.add(wake);
+      _pooled = place.desk == null;
       _beats = (last?.beat ?? 0) + 1;
       try {
         await box.publish(
@@ -308,7 +326,9 @@ class CloudWorker {
 
   /// Before [_hello] has run it says no Flutter version, and the scheduler
   /// sends nothing yet.
-  CloudOut _say({required bool closed}) => CloudOut(
+  ///
+  /// [ended]: the calls whose end is told, all that are over unless said.
+  CloudOut _say({required bool closed, List<_Call>? ended}) => CloudOut(
     boot: boot,
     beat: _beats,
     atMs: DateTime.now().millisecondsSinceEpoch,
@@ -317,46 +337,100 @@ class CloudWorker {
     leavesIn: closed ? null : _leavesIn,
     hello: _fixed,
     exits: <String, int?>{
-      for (final _Call c in _calls.values) c.id: c.over ? c.exit : null,
+      for (final _Call c in _calls.values)
+        c.id: (ended?.contains(c) ?? c.over) ? c.exit : null,
     },
+    pooled: _pooled,
+    wakes: _wakes,
+    used: _used,
   );
+  bool _pooled = true;
 
   // ---------------------------------------------------------------- calls
 
-  Future<void> _take(Map<String, String> files) async {
-    final String? state = files[kCloudStateFile];
-    final CloudIn? want = state == null
-        ? null
-        : CloudIn.decode(await box.read(state));
-    if (want == null) return;
-    _want = want;
-    _sinceStay
-      ..reset()
-      ..start();
-    // Asked for anew while still here (it was thought gone): this is it.
-    if (want.wake != null && want.wake != _wake) {
-      _wake = want.wake;
-      _dirty = true;
+  static final RegExp _inbox = RegExp(
+    r'^claude/cloud-(?:(d\d{8}x[0-9a-f]{8})-)?(\d+)-in$',
+  );
+
+  /// Reads each inbox of this machine that changed. One that cannot be read
+  /// does not keep the others' work from starting; it is read the next time.
+  Future<void> _readInboxes(Map<String, String> tips) async {
+    Object? failed;
+    // A desk that was swept is nobody's any more, nor is what it asked for.
+    for (final String gone in _inboxes.keys.toList()) {
+      if (tips.containsKey(gone)) continue;
+      final _Inbox was = _inboxes.remove(gone)!;
+      await _take(was.desk, const CloudIn(), const <String, String>{});
     }
+    for (final MapEntry<String, String> e in tips.entries) {
+      final RegExpMatch? m = _inbox.firstMatch(e.key);
+      if (m == null || int.parse(m[2]!) != machine) continue;
+      if (_inboxes[e.key]?.tip == e.value) continue;
+      final String? by = m[1];
+      if (!_pooled && by != desk) continue;
+      try {
+        final Map<String, String> files = await box.fetch(e.key);
+        final String? state = files[kCloudStateFile];
+        final CloudIn? want = state == null
+            ? null
+            : CloudIn.decode(await box.read(state));
+        // A desk from before the pool was shared does not look here.
+        final bool here =
+            want != null && (want.pooled || by == null || !_pooled);
+        if (here) await _take(by, want, files);
+        _inboxes[e.key] = _Inbox(
+          by,
+          e.value,
+          here ? want : const CloudIn(pooled: false),
+        );
+      } on Object catch (err) {
+        failed = err;
+      }
+    }
+    if (failed != null) throw failed;
+  }
+
+  /// [want] is what the scheduler [by] wants now.
+  Future<void> _take(
+    String? by,
+    CloudIn want,
+    Map<String, String> files,
+  ) async {
+    // Whichever scheduler asked, and also when it was thought gone: this is it.
+    if (want.wake case final String wake when !want.left) {
+      if (_wakes.add(wake)) _dirty = true;
+    }
+    // For the machine that was here before this one.
+    final List<String> wanted = want.boot == null || want.boot == boot
+        ? want.calls
+        : const <String>[];
     for (final _Call c in _calls.values.toList()) {
-      if (want.calls.contains(c.id)) continue;
+      if (c.by != by || wanted.contains(c.id)) continue;
       _calls.remove(c.id);
       if (c.running case final Process p) {
         log('call ${c.id} given up');
         await _steps.end(p);
       }
     }
-    for (final String id in want.calls) {
+    for (final String id in wanted) {
       if (_calls.containsKey(id)) continue;
       _idle.reset();
-      _calls[id] = await _start(id, files['$id/cmd'], files['$id/stdin']);
+      _user = (desk: by);
+      _calls[id] = await _start(id, by, files['$id/cmd'], files['$id/stdin']);
+      // Others go by it before they send anything here.
+      _dirty = true;
     }
   }
 
   /// A call is either running or has an exit to send. Do not let a failed
   /// read or spawn leave a call that can neither finish nor be cancelled
   /// (BUG-6879). An unmarked 255 lets the scheduler reassign its work.
-  Future<_Call> _start(String id, String? cmd, String? stdinBlob) async {
+  Future<_Call> _start(
+    String id,
+    String? by,
+    String? cmd,
+    String? stdinBlob,
+  ) async {
     final Process p;
     final String input;
     try {
@@ -388,9 +462,12 @@ class CloudWorker {
         _ => e.runtimeType.toString(),
       };
       log('call $id could not start: $why');
-      return _Call.failed(id, why);
+      _sinceUse
+        ..reset()
+        ..start();
+      return _Call.failed(id, by, why);
     }
-    final _Call c = _Call(id, p);
+    final _Call c = _Call(id, by, p);
     Future<void> gather(Stream<List<int>> s, StringBuffer into) => s
         .transform(const Utf8Decoder(allowMalformed: true))
         .forEach(into.write);
@@ -412,18 +489,23 @@ class CloudWorker {
         err,
       ]).timeout(const Duration(seconds: 10), onTimeout: () => <void>[]);
       c.exit = code;
+      _sinceUse
+        ..reset()
+        ..start();
     }());
     return c;
   }
 
   /// The last push ([CloudBox.leave]); false: there is work after all.
-  Future<bool> _leave(String? inTip) async {
+  Future<bool> _leave() async {
     _beats++;
     return box.leave(
-      machine,
-      desk: desk,
-      inTip: inTip,
-      read: _want,
+      outbox: _outbox,
+      inboxes: <String, ({String? tip, CloudIn read})>{
+        for (final MapEntry<String, _Inbox> e in _inboxes.entries)
+          if (e.value.want.pooled || e.value.desk == desk)
+            e.key: (tip: e.value.tip, read: e.value.want),
+      },
       said: <String, String>{
         kCloudStateFile: await box.store(_say(closed: true).encode()),
       },
@@ -462,21 +544,10 @@ class CloudWorker {
       _fixed = <String, String>{..._fixed, ...await _now()};
     }
     _beats++;
-    final CloudOut say = CloudOut(
-      boot: boot,
-      beat: _beats,
-      atMs: DateTime.now().millisecondsSinceEpoch,
-      wake: _wake,
-      closed: closed,
-      leavesIn: closed ? null : _leavesIn,
-      hello: _fixed,
-      exits: <String, int?>{
-        for (final _Call c in _calls.values)
-          c.id: ended.contains(c) ? c.exit : null,
-      },
+    files[kCloudStateFile] = await box.store(
+      _say(closed: closed, ended: ended).encode(),
     );
-    files[kCloudStateFile] = await box.store(say.encode());
-    await box.publish(_branch(CloudLeg.outbox), files);
+    await box.publish(_outbox, files);
     if (!closed && !_idle.isRunning) _idle.start();
     for (final _Call c in ended) {
       c.told = true;
@@ -525,12 +596,11 @@ class CloudWorker {
     }
     final String? installer = guestInstaller;
     if (installer == null || _stopping || _busy) return;
-    final Set<String> needed = _want
-        .guestPackages(
-          _guestSession,
-          schedExesOf(_fixed['exes']) ?? const <String>{},
-        )
-        .difference(_attempted);
+    final Set<String> have = schedExesOf(_fixed['exes']) ?? const <String>{};
+    final Set<String> needed = <String>{
+      for (final _Inbox i in _inboxes.values)
+        ...i.want.guestPackages(_guestSession, have),
+    }.difference(_attempted);
     if (needed.isEmpty) return;
     // Once per worker, including failed downloads. A later job can
     // still run locally or elsewhere and the node keeps all other tools.
@@ -975,14 +1045,28 @@ Set<String> cloudNativeDrop(Set<String> theirs, Set<String> mine) {
   return drop;
 }
 
-class _Call {
-  _Call(this.id, Process process) : _process = process;
+/// One scheduler's inbox ([desk]; null: the owner's) as last read.
+class _Inbox {
+  _Inbox(this.desk, this.tip, this.want);
+  final String? desk;
+  final String tip;
+  final CloudIn want;
 
-  _Call.failed(this.id, String why) : _process = null, exit = 255 {
+  /// Since it was read: [CloudIn.stay] is a length.
+  final Stopwatch since = Stopwatch()..start();
+}
+
+class _Call {
+  _Call(this.id, this.by, Process process) : _process = process;
+
+  _Call.failed(this.id, this.by, String why) : _process = null, exit = 255 {
     err.writeln('fushi-cloud: call $id could not start: $why');
   }
 
   final String id;
+
+  /// The scheduler it is of ([_Inbox.desk]).
+  final String? by;
   final Process? _process;
   Process? get running => over ? null : _process;
   final StringBuffer out = StringBuffer();

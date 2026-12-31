@@ -173,7 +173,8 @@ class SchedCloudConfig implements CloudPool {
     this.sessionBox,
   });
 
-  /// How many machines may be up at once.
+  /// How many machines may be up at once: of the pool, which every scheduler
+  /// with this mailbox has in common.
   @override
   final int machines;
 
@@ -183,16 +184,14 @@ class SchedCloudConfig implements CloudPool {
 
   /// The mailbox of the cloud sessions that write code, where this machine
   /// looks for what they hand over (tool/cloud_handoff.dart) and for their
-  /// jobs (sched_session_queue.dart). Never [box]: whoever may write there can
-  /// say how a test ended, and this machine posts that as a commit status
-  /// ([countForCi]).
+  /// jobs (sched_session_queue.dart). The same as [box] where sessions and this
+  /// machine use one pool of machines, which is what it is for (BUG-7018).
   ///
-  /// The two mailboxes are kept apart; the machines are not. The jobs of
-  /// sessions run on the machines of [box], also on those whose results count
-  /// for CI, as the same user and beside what a machine keeps from one batch
-  /// to the next. So whoever may write to [sessionBox] can have code run where
-  /// CI's results are made, and is trusted like whoever may push here: it is
-  /// the owner's alone.
+  /// Whoever may write to [box] can say how a test ended, and this machine
+  /// posts that as a commit status ([countForCi]); whoever may write to
+  /// [sessionBox] can have code run on the machines that say so, as the same
+  /// user and beside what a machine keeps from one batch to the next. Either is
+  /// trusted like whoever may push here: it is the owner's alone.
   final String? sessionBox;
 
   /// Ordered routine triggers sharing one mailbox and a total machine cap.
@@ -206,7 +205,8 @@ class SchedCloudConfig implements CloudPool {
   final bool countForCi;
 
   /// Both written by tool/cloud_session/ for a session that writes code in
-  /// the cloud: it shares the mailbox, and has a machine to work on already.
+  /// the cloud: it shares the mailbox and its machines, and has one to work on
+  /// already.
   @override
   final String? desk;
   @override
@@ -234,10 +234,6 @@ class SchedCloudConfig implements CloudPool {
     final String? sessionBox = json.containsKey('sessionBox')
         ? text('sessionBox')
         : null;
-    if (sessionBox != null &&
-        _repository(sessionBox) == _repository(text('box'))) {
-      throw DistConfigError('"sessionBox" must be another mailbox than "box"');
-    }
     return SchedCloudConfig(
       sessionBox: sessionBox,
       desk: mode.desk,
@@ -705,7 +701,11 @@ class CloudLink {
 
   /// This scheduler's ([CloudPool.desk]).
   final String? desk;
-  String _branch(CloudLeg leg) => cloudBranch(machine, leg, desk: desk);
+
+  /// What this scheduler writes is its own; what the machine says is said to
+  /// all who share it.
+  String _branch(CloudLeg leg) =>
+      cloudBranch(machine, leg, desk: leg == CloudLeg.outbox ? null : desk);
   final CloudBox box;
   final Duration poll;
   final Duration gone;
@@ -776,8 +776,26 @@ class CloudLink {
   /// The machine as it last said, null while there is none to give work to.
   CloudOut? get up {
     final CloudOut? o = _out;
-    if (o == null || o.closed || o.protocol != kCloudBoxProtocol) return null;
+    if (o == null || o.closed || !_speaks(o)) return null;
     return _sinceBeat.elapsed < gone ? o : null;
+  }
+
+  /// It reads what this scheduler writes.
+  bool _speaks(CloudOut o) =>
+      o.protocol == kCloudBoxProtocol && (o.pooled || desk == null);
+
+  /// Which other scheduler has the machine now, or had it so lately that it
+  /// still may (kCloudHeld); null: none.
+  String? get usedElsewhere {
+    final CloudUse? u = up?.used;
+    if (u == null || u.desk == desk) return null;
+    if (u.ago > Duration.zero && u.ago + _sinceBeat.elapsed >= kCloudHeld) {
+      return null;
+    }
+    return switch (u.desk) {
+      null => "the owner's scheduler",
+      final String d => 'the cloud session at $d',
+    };
   }
 
   /// Work for the machine waits here or is on its way ([SchedWakeable.expect]):
@@ -800,7 +818,7 @@ class CloudLink {
   /// gone; null when none did.
   Duration? get lostFor {
     final CloudOut? o = _out;
-    if (o == null || o.closed || o.protocol != kCloudBoxProtocol) return null;
+    if (o == null || o.closed || !_speaks(o)) return null;
     final Duration over = _sinceBeat.elapsed - gone;
     return over.isNegative ? null : over;
   }
@@ -820,6 +838,10 @@ class CloudLink {
     if (o.protocol != kCloudBoxProtocol) {
       return 'the cloud machine speaks mailbox ${o.protocol}, '
           'this scheduler $kCloudBoxProtocol';
+    }
+    if (!_speaks(o)) {
+      return 'the cloud machine is from before the pool was shared, and serves '
+          "the owner's scheduler alone";
     }
     return 'the cloud machine has not been heard of for '
         '${_sinceBeat.elapsed.inSeconds}s';
@@ -861,6 +883,8 @@ class CloudLink {
             atMs: said.atMs,
             wake: said.wake,
             protocol: said.protocol,
+            pooled: said.pooled,
+            wakes: said.wakes,
             closed: true,
           );
         }
@@ -996,6 +1020,7 @@ class CloudLink {
                   ? _guestSession
                   : null,
               guestTools: _guestTools,
+              boot: calls.firstOrNull?.boot ?? up?.boot,
               calls: <String>[for (final _CloudCall c in calls) c.id],
               stay: calls.isNotEmpty || _sinceStay.isRunning
                   ? kCloudStay
@@ -1021,11 +1046,42 @@ class CloudLink {
 
   /// Asks for a machine: a new wake id on the `in` branch, which the next
   /// machine to start answers.
-  Future<void> offer() => _serial(() async {
-    final wake = (id: schedCloudId(), atMs: _clock().millisecondsSinceEpoch);
-    await _push(_calls.values.toList(), wake);
-    _wake = wake;
-  });
+  ///
+  /// False: another scheduler asked for this one before, so nothing is to be
+  /// started for it here and the wake is taken back. Each looks only once its
+  /// own is out, so of two at the same moment both see both, and go by the one
+  /// order ([CloudBox.open]). [asked] is told of every place that others wait
+  /// at, and until when that holds.
+  Future<bool> offer({void Function(Map<int, int> untilMs)? asked}) => _serial(
+    () async {
+      final wake = (id: schedCloudId(), atMs: _clock().millisecondsSinceEpoch);
+      await _push(_calls.values.toList(), wake);
+      _wake = wake;
+      final List<CloudAsk> open;
+      try {
+        open = await box.open(nowMs: _clock().millisecondsSinceEpoch);
+      } on CloudBoxError {
+        // One machine too many at worst: it finds no place, and ends.
+        return true;
+      }
+      final Map<int, int> others = <int, int>{
+        for (final CloudAsk a in open)
+          if (a.place.desk == null && a.by != desk)
+            if (a.at case final int at)
+              a.place.machine: at + kCloudWakeKept.inMilliseconds,
+      };
+      asked?.call(others);
+      final CloudAsk? first = open
+          .where(
+            (CloudAsk a) => a.place.desk == null && a.place.machine == machine,
+          )
+          .firstOrNull;
+      if (first == null || first.by == desk || first.at == null) return true;
+      await _push(_calls.values.toList(), null);
+      _wake = null;
+      return false;
+    },
+  );
 
   /// Every account explicitly declined. The unclaimed offer must not
   /// absorb a worker started by a later request in the same mailbox.
@@ -1315,6 +1371,17 @@ typedef _Asked = ({
   String? session,
 });
 
+/// The places of a pool that other schedulers wait for a machine at, as last
+/// seen: their machine, so another place is asked for instead.
+class SchedCloudAskedElsewhere {
+  Map<int, int> _untilMs = const <int, int>{};
+
+  void saw(Map<int, int> untilMs) => _untilMs = untilMs;
+
+  bool has(int machine, {required int nowMs}) =>
+      (_untilMs[machine] ?? 0) > nowMs;
+}
+
 /// Machine [CloudLink.machine] as a node: SshSchedRemote over [link], made
 /// anew for every machine that takes the place ([CloudOut.boot]), since the
 /// next one has nothing of what the last one held.
@@ -1330,8 +1397,10 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
     required this.record,
     required this.arrivals,
     required this.changed,
+    SchedCloudAskedElsewhere? elsewhere,
     DateTime Function()? clock,
-  }) : assert((accounts == null) != (wake == null)),
+  }) : elsewhere = elsewhere ?? SchedCloudAskedElsewhere(),
+       assert((accounts == null) != (wake == null)),
        _fire = wake,
        _clock = clock ?? DateTime.now;
 
@@ -1339,6 +1408,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
   @override
   final bool sparing;
   final CloudLink link;
+
+  /// One for all machines of the pool.
+  final SchedCloudAskedElsewhere elsewhere;
 
   /// The node of one machine, driven over [link]; [forget] drops what this
   /// machine has on record of an earlier one's checkout.
@@ -1460,8 +1532,12 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
   Set<int> get heldSlots => _node?.heldSlots ?? const <int>{};
 
   @override
-  Map<int, String> get inUseElsewhere =>
-      _node?.inUseElsewhere ?? const <int, String>{};
+  Map<int, String> get inUseElsewhere => <int, String>{
+    ...?_node?.inUseElsewhere,
+    // By a scheduler that is not on this machine. A placement goes around it,
+    // and another machine is asked for when the work is worth it.
+    if (link.usedElsewhere case final String who) 0: who,
+  };
 
   @override
   Future<SchedProbe> probe({bool executables = false}) async {
@@ -1750,6 +1826,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
       _closing == null &&
       link.up == null &&
       accounts?.blocked == null &&
+      !elsewhere.has(link.machine, nowMs: _clock().millisecondsSinceEpoch) &&
       !_resting(_read());
 
   /// It was asked for just now, and may be slow to answer: another daemon, or
@@ -1858,7 +1935,12 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable, SchedPushes {
         _write(askedMs: now, tries: tries);
         recorded = true;
         _wantedMs = null;
-        await link.offer();
+        if (!await link.offer(asked: elsewhere.saw)) {
+          _write(askedMs: 0, tries: 0);
+          recorded = false;
+          log('another scheduler already asked for this cloud machine');
+          return;
+        }
         bool current() => _closing == null && link.up == null;
         if (!current()) return;
         final SchedClaudeAccounts? pool = accounts;
@@ -2077,6 +2159,7 @@ List<SchedRemoteEntry> createCloudRemotes(
         ? ((claudeAccounts ?? SchedClaudeAccounts(dir))
             ..configure(config.accounts))
         : null;
+    final SchedCloudAskedElsewhere elsewhere = SchedCloudAskedElsewhere();
     CloudSchedRemote node(int k) {
       final CloudLink link = CloudLink(
         machine: k,
@@ -2092,6 +2175,7 @@ List<SchedRemoteEntry> createCloudRemotes(
         link: link,
         provider: config.provider,
         sparing: config.sparing,
+        elsewhere: elsewhere,
         accounts: pool,
         wake:
             wake ??
