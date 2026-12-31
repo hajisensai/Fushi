@@ -10,6 +10,8 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout_editor.d
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_manga_panels.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_mosaic.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_sections.dart';
+import 'package:fushi/src/reader/reader_desktop_chrome.dart'
+    show kReaderPanelExpandedWidth, showReaderSideSheet;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -44,7 +46,16 @@ enum AdvancedMiningPresentation {
 
   /// 手机全高底部面板（交互稿 ③）。
   sheet,
+
+  /// 贴右的整高面板（拍板台 1svmxWOCYT-preview 方案 A）：画面让到左边完整露出，试听就在
+  /// 原画面上放。单栏，与窄屏同一套内容。
+  side,
 }
+
+/// 页面要露出自己的画面（[AdvancedMiningSections.onSidePanelChanged]）且窗口够宽、是横的时用贴右
+/// 面板：面板之外还放得下一块看得清的画面。
+bool advancedMiningUsesSidePanel(Size window) =>
+    window.width >= kReaderPanelExpandedWidth && window.width > window.height;
 
 /// 「高级制卡」对话框入口（契约见 [AdvancedMiningCapabilities]）。
 ///
@@ -53,7 +64,8 @@ enum AdvancedMiningPresentation {
 /// [AdvancedMiningSections.onClosed]。
 ///
 /// 手机宽度（< [kFushiSheetWideBreakpoint]）走底部面板，其余走对话框——与全应用
-/// `adaptiveModalSheet` 的断点一致，同一台设备上弹层形态不会因功能而异。
+/// `adaptiveModalSheet` 的断点一致，同一台设备上弹层形态不会因功能而异。页面声明要露出自己的
+/// 画面时（视频），宽屏改用贴右面板（[advancedMiningUsesSidePanel]）。
 ///
 /// 高级制卡是查词后制卡流程的一部分（与 `anki_mined_card_action_sheet.dart` 的
 /// 操作单同族）：两种形态都在路由构造时声明豁免学习计时，盖在阅读器 / 漫画 / PDF
@@ -63,8 +75,27 @@ Future<void> showAdvancedMiningDialog({
   required AdvancedMiningCapabilities capabilities,
 }) async {
   capabilities.handoff?.holdDraft(capabilities.sections.sentence?.draft);
+  final void Function(bool open)? onSidePanelChanged =
+      capabilities.sections.onSidePanelChanged;
   try {
-    if (MediaQuery.sizeOf(context).width < kFushiSheetWideBreakpoint) {
+    if (onSidePanelChanged != null &&
+        advancedMiningUsesSidePanel(MediaQuery.sizeOf(context))) {
+      onSidePanelChanged(true);
+      try {
+        await showReaderSideSheet<void>(
+          context: context,
+          dismissOnTapOutside: false,
+          studyClockTransparentWhen: const AlwaysStoppedAnimation<bool>(true),
+          builder: (_) => AdvancedMiningDialog(
+            capabilities: capabilities,
+            presentation: AdvancedMiningPresentation.side,
+          ),
+        );
+      } finally {
+        // 与面板滑出同时：画面回到整宽，不等后面的媒体交接。
+        onSidePanelChanged(false);
+      }
+    } else if (MediaQuery.sizeOf(context).width < kFushiSheetWideBreakpoint) {
       await adaptiveModalSheet<void>(
         context: context,
         useSafeArea: true,
@@ -145,6 +176,7 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
   }
 
   bool get _sheet => widget.presentation == AdvancedMiningPresentation.sheet;
+  bool get _side => widget.presentation == AdvancedMiningPresentation.side;
 
   // ───────────────────────────── 动作 ─────────────────────────────
 
@@ -241,6 +273,13 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    // 贴右面板不许点画面关掉，路由自带的 Esc 关闭跟着「点外面关」一起没了，在这里补上。
+    if (_side &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      unawaited(Navigator.of(context).maybePop());
+      return KeyEventResult.handled;
+    }
     if (_c.sentenceSection == null || _c.locked) return KeyEventResult.ignored;
     // 焦点在输入框里（卡片字段分区）：方括号是要打进字段的字，不是增减句子。
     final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
@@ -334,6 +373,7 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
         onChanged: _setLayout,
         showColumns:
             !_sheet &&
+            !_side &&
             _c.mangaSection == null &&
             MediaQuery.sizeOf(context).width - 80 >=
                 kAdvancedMiningWideMinWidth,
@@ -356,7 +396,7 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
 
   Widget _buildFrame(BuildContext context) {
     final Size screen = MediaQuery.sizeOf(context);
-    if (_sheet) return _narrowBody(context);
+    if (_sheet || _side) return _narrowBody(context);
     if (!_wideFits(screen)) {
       return FushiDialogFrame(
         maxWidth: 560,
@@ -628,6 +668,8 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
   ///
   /// BUG-922：中间整块是**一个**滚动区（句子卡、摘要行、恢复默认都在里面），头尾
   /// 固定。矮窗里只是滚动变长，句子卡始终保有真实高度，不会被固定区挤塌成 0。
+  ///
+  /// 贴右面板（[AdvancedMiningPresentation.side]）用同一套内容，撑满整高、按钮贴底。
   Widget _narrowBody(BuildContext context) {
     // 有句子区时它常驻展开，其余分区折叠成摘要行，句子才不会被挤到屏外；没有句子
     // 区（纯查词页只有卡组、或只有音频）时没什么可让位的，分区直接整块展开——把
@@ -662,11 +704,12 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
     ];
     return FushiEntranceScope(
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: _side ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _header(context),
           Flexible(
+            fit: _side ? FlexFit.tight : FlexFit.loose,
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(

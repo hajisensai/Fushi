@@ -14,6 +14,8 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_manga_panels.da
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_sections.dart'
     show AdvancedMiningPreviewButton, formatAdvancedMiningStepSize;
 import 'package:fushi/src/mining/advanced_mining/manga_crop_selector.dart';
+import 'package:fushi/src/reader/reader_desktop_chrome.dart'
+    show readerSideSheetWidth;
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -439,6 +441,65 @@ void main() {
         expect(tracker.covers(tracker.debugStack.first), isFalse);
         expect(watch.covered, isFalse);
         expect(changes, isEmpty);
+      });
+    }
+  });
+
+  group('贴右面板（拍板台 1svmxWOCYT-preview：画面让到左边）', () {
+    final Finder panel = find.byKey(
+      const ValueKey<String>('fushi_reader_side_sheet'),
+    );
+    setUp(() => host.sidePanelOpen = false);
+
+    testWidgets('宽屏贴右整高、单栏，打开期间通知页面让位，关闭归还', (WidgetTester tester) async {
+      await open(tester, host.videoPage());
+      expect(host.sidePanelOpen, isTrue);
+      expect(
+        tester.getRect(panel),
+        Rect.fromLTWH(1400 - readerSideSheetWidth(1400), 0, 400, 900),
+      );
+      expect(chevrons(), findsNWidgets(3), reason: '与窄屏同一套折叠摘要行');
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text(t.popup_ctx_cancel));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(host.sidePanelOpen, isFalse);
+      expect(host.closedCalls, 1);
+    });
+
+    testWidgets('点左边的画面不关面板、不丢编辑；Esc 照常取消并还原', (WidgetTester tester) async {
+      await open(tester, host.videoPage());
+      await tester.tap(find.text(t.popup_ctx_next_plus));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(200, 450));
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(host.setContextCalls.last, <int>[1, 1]);
+      expect(host.sidePanelOpen, isFalse);
+    });
+
+    testWidgets('Enter 确认制卡，画面归还', (WidgetTester tester) async {
+      await open(tester, host.videoPage());
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(host.confirms, hasLength(1));
+      expect(panel, findsNothing);
+      expect(host.sidePanelOpen, isFalse);
+    });
+
+    for (final (String name, Size size) in <(String, Size)>[
+      ('窄窗', const Size(800, 600)),
+      ('竖屏平板', const Size(900, 1200)),
+      ('手机', const Size(390, 844)),
+    ]) {
+      testWidgets('$name：仍是原来的对话框 / 底部面板，不让画面', (WidgetTester tester) async {
+        await open(tester, host.videoPage(), size: size);
+        expect(panel, findsNothing);
+        expect(host.sidePanelOpen, isFalse);
+        expect(find.text(t.popup_advanced_mining_title), findsOneWidget);
       });
     }
   });

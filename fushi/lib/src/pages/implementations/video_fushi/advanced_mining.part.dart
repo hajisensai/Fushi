@@ -160,6 +160,12 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
         setLocked: _setSentenceContextLocked,
       );
 
+  /// 「高级制卡」贴右面板开 / 关：播放区让位 / 归还（[_withAdvancedMiningDock]）。页面先于面板
+  /// 销毁时不碰已释放的 notifier。
+  void _onAdvancedMiningPanelChanged(bool open) {
+    if (mounted) _advancedMiningPanelOpen.value = open;
+  }
+
   /// 网页档的分区：句子照常可改；音频 / 图片制卡时才去视频流里裁或重放录制，对话框里没有
   /// 可试听、可逐帧看的媒体，只给「要不要」与图片方式（反馈 riEwJuzcZl）。没有锚点字幕时
   /// 卡片只写字段，不给音画分区。
@@ -169,7 +175,10 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     final AdvancedMiningSentenceSection sentence =
         _advancedMiningSentenceSection();
     if ((_lastLookupCue ?? controller.currentCue) == null) {
-      return AdvancedMiningSections(sentence: sentence);
+      return AdvancedMiningSections(
+        sentence: sentence,
+        onSidePanelChanged: _onAdvancedMiningPanelChanged,
+      );
     }
     final VideoMiningImageMode preferred = _prefs.videoMiningImageMode;
     final bool? templateRendersClip = await probeSynchronizedClipSupport(
@@ -181,6 +190,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     );
     return AdvancedMiningSections(
       sentence: sentence,
+      onSidePanelChanged: _onAdvancedMiningPanelChanged,
       audio: const AdvancedMiningAudioSection.keepOrOmit(),
       videoImage: AdvancedMiningVideoImageSection.modesOnly(
         modes: modes,
@@ -227,7 +237,11 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     // 蓝光导航会话禁止抽取时整张卡都制不了（[_mineVideoCard] 同一道门），音频 / 图片
     // 分区没有意义。
     if (!_discExtractionAllowed(controller)) {
-      return AdvancedMiningSections(sentence: sentence, onClosed: onClosed);
+      return AdvancedMiningSections(
+        sentence: sentence,
+        onClosed: onClosed,
+        onSidePanelChanged: _onAdvancedMiningPanelChanged,
+      );
     }
 
     // 拍板台 lmJyeqpCaO：「无字幕时间」的人声检测还在跑就先等它，对话框一打开就是
@@ -354,6 +368,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
         subtitleStartMs: hasClipWindow ? range.stillFrameAtMs : null,
       ),
       onClosed: onClosed,
+      onSidePanelChanged: _onAdvancedMiningPanelChanged,
     );
   }
 

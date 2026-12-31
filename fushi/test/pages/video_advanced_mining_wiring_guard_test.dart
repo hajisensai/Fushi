@@ -272,4 +272,30 @@ void main() {
       contains('_lastLookupPositionMs = controller.positionMs;'),
     );
   });
+
+  test('贴右面板打开时播放区让到左边（拍板台 1svmxWOCYT-preview）', () {
+    // 本机、网页、蓝光受限、没有字幕：四处分区都声明「画面要看得见」。
+    expect(
+      RegExp(
+        r'\bAdvancedMiningSections\(',
+      ).allMatches(maskComments(src)).length,
+      'onSidePanelChanged: _onAdvancedMiningPanelChanged'
+          .allMatches(maskComments(src))
+          .length,
+    );
+    // 窗口与全屏共用的唯一布局入口外面包着让位行，宽度与面板同一个函数。
+    final String layout = compactCode(
+      maskComments(methodBody(src, 'Widget _videoWithSubtitlePanel(')),
+    );
+    expect(layout, contains('return_withAdvancedMiningDock('));
+    expect(
+      layout,
+      contains('_subtitleListVisible.value&&!docked'),
+      reason: '字幕列表 / 聊天栏让位，画面不被两列夹成一条',
+    );
+    final String dock = compactCode(
+      maskComments(methodBody(src, 'Widget _withAdvancedMiningDock(')),
+    );
+    expect(dock, contains('width:readerSideSheetWidth('));
+  });
 }

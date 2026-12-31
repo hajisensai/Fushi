@@ -95,6 +95,9 @@ class FakeAdvancedMiningHost {
   final List<Set<String>> setVisibleFieldsCalls = <Set<String>>[];
   int closedCalls = 0;
 
+  /// 非 null = 像视频页那样声明「画面要看得见」，宽屏走贴右面板。
+  bool? sidePanelOpen;
+
   // ── 布局（反馈 aZ99bm9R6K）──
   /// 宿主记住的布局；null = 从没改过（对话框用默认布局）。
   AdvancedMiningLayout? layout;
@@ -363,6 +366,9 @@ class FakeAdvancedMiningHost {
       mangaImage: manga,
       stillImage: still,
       onClosed: () async => closedCalls++,
+      onSidePanelChanged: sidePanelOpen == null
+          ? null
+          : (bool open) => sidePanelOpen = open,
     ),
     onConfirm:
         (MiningRequestOverrides overrides, {String? wordAudioUrl}) async {

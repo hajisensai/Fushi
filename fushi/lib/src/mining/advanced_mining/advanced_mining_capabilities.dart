@@ -535,6 +535,7 @@ class AdvancedMiningSections {
     this.mangaImage,
     this.stillImage,
     this.onClosed,
+    this.onSidePanelChanged,
   });
 
   static const AdvancedMiningSections none = AdvancedMiningSections();
@@ -547,6 +548,11 @@ class AdvancedMiningSections {
 
   /// 对话框关闭（确认或取消）后调用：停试听、归还试听借走的播放头、释放缓存副本等。
   final Future<void> Function()? onClosed;
+
+  /// 非 null = 这个页面自己的画面要在制卡时看得见（视频，拍板台 1svmxWOCYT-preview 方案 A）：
+  /// 宽屏上对话框改成贴右的面板，打开时收到 true、关闭时收到 false，页面据此把画面让到左边（面板宽度
+  /// `readerSideSheetWidth`）；窄屏仍是对话框 / 底部面板，不碰它。
+  final void Function(bool open)? onSidePanelChanged;
 }
 
 /// 把表面级句子分区 [surface] 并进页面级分区 [page]（拍板台 rf--UcsGta）：页面自己
@@ -563,6 +569,7 @@ AdvancedMiningSections withSurfaceSentenceSection(
     mangaImage: page.mangaImage,
     stillImage: page.stillImage,
     onClosed: page.onClosed,
+    onSidePanelChanged: page.onSidePanelChanged,
   );
 }
 
