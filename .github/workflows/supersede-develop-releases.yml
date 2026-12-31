@@ -15,7 +15,7 @@
 # tool/cancel_superseded_runs.sh。守卫：fushi/test/build/release_workflow_supersede_guard_test.dart。
 #
 # 同一个 job 再收「PR 已经关了」的残留（原 merged-pr-cleanup.yml，2026-12-31 并进来，不再各占一台）：
-# 取消不属于任何开着的 PR 的 pull_request run，删掉它们 PR ref 下的缓存。
+# 取消没人要的 run（判据在 tool/ci_queue.mjs，主人电脑上每 10 分钟也按它撤一遍），删掉已关 PR ref 下的缓存。
 # * 主力不是这里：各 PR workflow 自己监听 closed，GitHub 建 run 时就按并发组撤掉旧的，不用等机器
 #   （docs/agent/ci.md「过期 run」）。这里兜它撤不到的：忽略普通 cancel 的 always() job、有冲突时
 #   关掉的 PR（GitHub 不发事件）、fork PR 的缓存。
@@ -53,6 +53,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tool/cancel_superseded_runs.sh
+            tool/ci_queue.mjs
             tool/cleanup_pr_ci.sh
           sparse-checkout-cone-mode: false
       - name: Cancel young release runs superseded by this push
@@ -68,7 +69,7 @@ jobs:
           SUPERSEDE_MAX_ELAPSED_MINUTES: '10'
           SUPERSEDE_MAX_GAP_MINUTES: '30'
         run: bash tool/cancel_superseded_runs.sh
-      - name: Cancel CI and delete caches of every PR that is no longer open
+      - name: Cancel the runs nobody waits for, delete the caches of closed PRs
         if: ${{ success() && github.ref_name == 'develop' }}
         env:
           FUSHI_CI_EFFECT: store

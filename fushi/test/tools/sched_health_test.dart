@@ -326,6 +326,7 @@ void main() {
     expect(there, <String>{
       for (final SchedHealthRule r in SchedHealthRule.values) r.wire,
       'daemon-hung',
+      'actions-backlog',
     });
   });
 }

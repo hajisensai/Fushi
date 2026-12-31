@@ -571,6 +571,8 @@ heavy.dart、dist_test.dart、dist worker（`worker_analyze.sh`）、`pre_push_c
 
 阈值只写在 `sched_health.dart`，改那里再改这张表。时长都只算机器醒着的时间：两次查看隔了 3 分钟以上的那段不计。从没叫过云机不算 `cloud-out`（策略认为不值得叫），真耽误了会落到排队两条上。看现状：`node services/leaderboard/scripts/sched_health.mjs sweep --dry-run`。
 
+`actions-backlog`（GitHub Actions 里还要的 run 等机器超过 40 分钟，最久的一条降到 20 分钟以内才算好）走同一条上报，判据在 `tool/ci_queue.mjs`，见 [ci.md](ci.md) 的「过期 run」。
+
 ## 7b. 本机授权由干活的进程持有（代数 8）
 
 - **原因**：2026-11-30 守护进程崩溃后，它发出的本机授权还在跑，下一个守护进程看不见，又把同一份槽与内存发了出去。
