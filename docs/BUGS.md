@@ -46,10 +46,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5941 条。点号进各自文件。
+> 共 5946 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6982](bugs/BUG-6982-cloud-session-mailbox-not-attached.md) | ✅ | ✅ | 云端会话没挂信箱仓库时悄悄退回本机，机器池一台都用不上 |
+| [BUG-6979](bugs/BUG-6979-windows-card-face-webview-blank.md) | 🚧 | 🚧 | Windows 复习卡释义与笔记编辑器释义预览空白，根因未定位 |
+| [BUG-6978](bugs/BUG-6978-auto-reposition-skips-unpositioned.md) | 🚧 | 🚧 | 自动按词频重排只给新制的卡记位置，其余没有位置的新卡一直排在最后 |
+| [BUG-6976](bugs/BUG-6976-fushi-review-work-tags.md) | ✅ | ✅ | 制到 Fushi 复习的卡没有附加作品的自定义标签 |
+| [BUG-6975](bugs/BUG-6975-linux-popup-mine-reply-lost.md) | ✅ | ✅ | Linux 查词弹窗制卡成功却提示导出失败 |
 | [BUG-6973](bugs/BUG-6973-card-fingerprint-bluray-episode-virtual-path.md) | ✅ | ✅ | card-fingerprint-bluray-episode-virtual-path |
 | [BUG-6972](bugs/BUG-6972-reclaimer-child-delete-voids-pending-dir.md) | ✅ | ✅ | reclaimer-child-delete-voids-pending-dir |
 | [BUG-6971](bugs/BUG-6971-shared-scheduler-taken-by-unreleased-branch.md) | ✅ | ✅ | 未发布的分支一跑测试就顶掉正在服务的共用调度器 |
