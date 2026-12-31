@@ -179,7 +179,39 @@ void main() {
             (a) => a.leftHandSide.toSource() == 'controller.onPositionWrite',
           );
       expect(write.operator.lexeme, '=');
-      final SwitchExpression routes = write.rightHandSide as SwitchExpression;
+      expect(
+        write.rightHandSide.toSource(),
+        '_positionWriterFor(session, loadedQuality)',
+      );
+      // 与「播放器换成这一档」同一刻换：控制器在 load 返回之前就起了位置节拍，等收尾再换，
+      // 新流的头几拍会走上一条流的闭包（BUG-6920）。
+      final Expression load = callsNamed(body('_applyLoad'), 'load')
+          .singleWhere(
+            (Expression call) => call.toSource().startsWith('controller.load('),
+          );
+      expect(write.end, lessThan(load.offset));
+      final FunctionBody writer = body('_positionWriterFor');
+      final SwitchExpression routes =
+          variableInitializerIn(writer, 'recordPosition') as SwitchExpression;
+      // 外面只多一层画质档记账（BUG-6920），写入本身原样转给按来源分流的那一支。
+      final String writerCode = normalizeCode(writer.toSource());
+      expect(
+        writerCode,
+        contains(
+          normalizeCode(
+            'if (quality == null || recordPosition == null) return recordPosition;',
+          ),
+        ),
+      );
+      expect(
+        writerCode,
+        contains(
+          normalizeCode(
+            'return (String uid, int posMs) { quality.notePlaying(posMs); '
+            'return recordPosition(uid, posMs); };',
+          ),
+        ),
+      );
       expect(routes.expression.toSource(), '_backend');
       final String code = normalizeCode(routes.toSource());
       expect(
@@ -187,7 +219,7 @@ void main() {
         contains(
           normalizeCode(
             'final RemoteVideoPlaybackBackend remote => (String _, int posMs) => _remoteTeardown.track( '
-            '() => _recordAndReportRemoteProgress(remote, loadSeq.identity, posMs), ), '
+            '() => _recordAndReportRemoteProgress(remote, session.identity, posMs), ), '
             'LocalVideoPlaybackBackend() || WebVideoPlaybackBackend() => _recordLocalProgress',
           ),
         ),

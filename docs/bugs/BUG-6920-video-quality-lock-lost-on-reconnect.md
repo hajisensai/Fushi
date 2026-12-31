@@ -1,0 +1,20 @@
+## BUG-6920 · video-quality-lock-lost-on-reconnect
+- **报告**：2026-12-30（用户：看视频时锁定了某一档画质，断流重连后会回到「自动」）
+- **真实性**：✅ 真 bug。锁定只以「当前流档位表的下标」存在（`fushi/lib/src/media/video/session/video_episode_session.dart` 的 `selectedHlsVariantIndex` / `selectedYoutubeVariantIndex`），断流恢复经 `_reloadRemoteEpisode` → `_loadRemoteStream` 打开的恒是来源给的默认地址（`video_fushi_page.dart` 的 `mediaUri: urls.streamUrl`），`bindStream()` 随新流把下标清成 -1，用户的选择没有别处可恢复。换线路 / 换版本 / 失败页重试走同一条取流路径，同样丢；在线源线路钉住的那条没了时直接跳回默认线路，是同类缺口
+- **[x] ① 已修复** — 锁定改存为本集的意图 `VideoEpisodeState.qualityLock`（`video_quality_lock.dart`：高度 / 码率 / 编码 / 帧率，不存下标和地址），与「此刻在放哪档」分开；同一集重新取流时 `_bindLockedQuality`（`quality.part.dart`）在打开之前按新流档位表选好地址，`bindStream` 一次写进菜单状态。缺档取不高于它的最近一档，取不到档位表（上限 3 秒）按自动放，意图都保留；只有用户选「自动」才清。恢复途中改档只记意图、由恢复那一程打开；同一集并发的两次载入由 `VideoEpisodeTaskKind.streamLoad` 只认最后一次。`AnimeSourceVideoClient._matchPinned` 补上按高度回落。
+  - 锁定的档自己坏了：`VideoQualityHealth`（`video_quality_lock.dart`）按「档位描述 + 本集」记哪一档续不上——从没打开过的一次打不开就算，打开过的要连着两次打不开、或在同一处（±15 秒）二次断；放着放着断一次不算。下次取流跳过它走更低一档，再没有就自动，菜单显示实际在放的；意图不改，用户再选它或换集后重新允许。记账用真正交给播放器的那一档（`loadedQuality`），不是菜单刚点的。它是载入那一刻从账本开出的 `LoadedVideoQuality`，连着那本账：换线路换了新账本之后，旧流迟到的位置节拍只落在旧账上；控制器的位置写入（`_positionWriterFor`）在 `controller.load` 之前就换成新流的，新流头几拍不会记到上一档头上
+  - 探测失败 / 超时而 master 地址没变：用上一次的档位表选档；地址变了仍按自动
+  - 用户主动换线路：清掉旧线路里锁的档，放的就是提示的那条；自动断流恢复仍保留锁
+  - `awaitingStream` 初值改为 true：重试取流途中选档原先会拿旧地址先载一次，再载一次新流
+  - 同一段恢复代码里的字幕：不再在恢复开头拍快照，新流打开后按那一刻的选择重绑 libmpv 解码 / 绘制的轨（`_rebindPlayerPrimarySubtitle`），途中换 / 关字幕以最后一次为准；重绑不弹 OSD、不改记住的选择
+  - 恢复途中完成的字幕操作按「同一集」而不是「同一程」判（`VideoEpisodeSession.isEpisodeCurrent`）：互联 host 外挂字幕的下载、导入文件的复制、内嵌轨抽取、YouTube 字幕、语音生成 / 重定时 / 双语拆分等，主副字幕同样。选字幕 / 音轨的票（`VideoTrackTicket`）记在一集的内容上，同一集换流不作废，换集 / 重试 / 光盘换标题才换新；「只认最后一次」的任务票按种类声明跨不跨重载（`VideoEpisodeTaskKind.survivesReload`），流的任务（取流、画质档探测、对齐检查、图形字幕整轨转文字）仍随旧流作废。选轨时等旧流轨表等过了整个恢复、或在新流打开之前没选成的，等换流有了结果在新流上再选一次（`_selectOnLiveStream`），以那次为准：真选上才落定、记忆，没选上照常报失败，不提前记成已选
+  - 同时有几个参与者在选轨时谁让谁，按「谁在选」分而不按先后，主字幕 / 副字幕 / 音轨各是一条线。全部参与者与规则的表在 `subtitle_track_pick.dart` 的库注释里，这里只记要点：
+    - 用户的选择（含关掉、删字幕档、原盘栏内选轨）入口开工时领**选择票**（`VideoTrackChoice`），沿参数传到落定，中途不许再领；开工即作废同一条线上先前没落定的选择和起播恢复。本机导入、按字幕文件夹匹配也先领票再复制 / 扫目录
+    - 起播恢复（记住的选择、沿用兄弟集、默认轨、控制器自动挑轨、副字幕恢复）领自己的**恢复票**（`VideoTrackRestore`），不作废用户在途的选择，用户开工或落定都作废它，从不写记忆。此前它用 `currentTask` 借到用户刚开的票，换集载入中的改选会被旧字幕顶掉、连记忆一起写回；`currentTask` 已删，守卫不许再有「取此刻有效的那张票」的入口
+    - 没有票的后台（换流重绑、晚到的 YouTube 默认字幕、图形轨整轨转文字的边识别边补）靠闭包答「还要不要」；用户的选择只是在途时重绑不让，它占了槽才让
+    - 判定分两段：占槽前问票还有没有效，占槽后只问槽里是不是还是它。选择态、记忆、提示都要还占着才写；落库在等原生返回之前就开始，选完 / 关掉后立刻退页也记得住
+    - 控制器自动挑的内封轨，桥装好、真在显示了才标成当前字幕；此前一挑中就标，用户改选又失败时菜单高亮着一条没显示过的字幕
+  - 「正在换流」（`VideoEpisodeState.streamSwapped`）从决定重载到新流打开 / 取流或载入失败为止，由 `beginStreamSwap` / `endStreamSwap` 成对收尾；途中换集、重试、光盘换标题、退页由 `VideoEpisodeSlot` 以「没打开」收尾，等它的选轨不会一直等
+  - 音轨：选择先落定（`_currentAudioTrackId`）再等原生下发与落库；此前断流前刚改选的音轨要等旧流那次下发返回才记，恢复在新流上接回的是上一条
+- **[x] ② 已加自动化测试** — `fushi/test/pages/video_stream_interrupted_reroute_test.dart`（页面级：HLS / YouTube 恢复、换序、缺档、探测失败与超时、途中改档、换集、重试、自动；同处二次断与从没打开过各自降档、旧档位表回退、主动换线路、恢复已绑定后切档、重试取流途中选档、恢复途中换 / 关字幕与重绑不提示；断流前点的 host 外挂 / 导入字幕在恢复途中完成，主副各一条，换集不串、后选的为准；取流失败后不残留换流标记；新流轨表还没到时重绑与用户改选同时在等、在新流上真没选上、断流前改选的音轨；换集载入中改选 / 关字幕，轨表或下载先到、后到，主副字幕同款；本机导入还在复制时关字幕、关字幕后立刻退页；换档载入未返回与换线路后的位置节拍记账）、`fushi/test/media/video/session/video_quality_lock_test.dart`、`video_episode_session_test.dart`（跨重载的任务票、选择票与恢复票、换流收尾、旧账本隔离）、`fushi/test/media/video/video_player_controller_handles_test.dart`（真控制器 + 假 libmpv：图形轨 / 文本轨 / 副字幕各自「重绑与用户改选同时等轨表，后选为准」，重绑与用户两种让位判据；起播恢复的图形轨 / 自动挑的内封轨、原盘先后两次选轨在等时改选或关掉）、`fushi/test/pages/video_disc_session_wiring_guard_test.dart`（原盘栏内选轨按入口那一程领票）、`fushi/test/media/video/online/anime_source_video_client_test.dart`
+- **备注**：媒体服务器 / 互联转码档存在偏好里、每次取流前写回 client，Jellyfin 版本按条目记住，本来就不丢。锁定不跨集。同一处二次断仍停在失败页等用户重试，不自动连环降档（BUG-6240 的行为）。没有在真机上对真实坏流复测；主动换版本、换服务端转码档（有加载遮罩的重载）途中改字幕同样以用户为准；用户的选择失败时不回头找被它作废的起播恢复，画面上留着什么就是什么，记忆仍是原来的；失败页「重试」是新的一集状态，那之前还在下载、或还没在新流上选成的字幕选择作废

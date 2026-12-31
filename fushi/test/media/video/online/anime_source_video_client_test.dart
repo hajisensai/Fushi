@@ -286,6 +286,37 @@ void main() {
     },
   );
 
+  test('钉住的线路没了：退到不高于它的最近一档，它回来了仍认它（BUG-6920）', () async {
+    Map<Object?, Object?> line(String quality) => <Object?, Object?>{
+      'url': 'https://cdn.example/${Uri.encodeComponent(quality)}.mp4',
+      'quality': quality,
+    };
+    runtime.videos = <Object?>[line('A · 1080p'), line('B · 480p')];
+    final AnimeSourceVideoClient c = client();
+    final String id = c.remoteVideos.first.id;
+    await c.remoteVideoStreamUrls(id);
+    c.streamVariantIndex = 1;
+    await c.remoteVideoStreamUrls(id);
+
+    String playing() => c.streamVariants[c.streamVariantIndex].label;
+    runtime.videos = <Object?>[
+      line('A · 1080p'),
+      line('A · 360p'),
+      line('A · 480p'),
+    ];
+    await c.remoteVideoStreamUrls(id);
+    expect(playing(), 'A · 480p');
+
+    // 只剩更高的：退回默认策略。
+    runtime.videos = <Object?>[line('A · 1080p')];
+    await c.remoteVideoStreamUrls(id);
+    expect(playing(), 'A · 1080p');
+
+    runtime.videos = <Object?>[line('A · 480p'), line('B · 480p')];
+    await c.remoteVideoStreamUrls(id);
+    expect(playing(), 'B · 480p');
+  });
+
   test('episodes sharing a url still get distinct ids', () async {
     // 有的扩展把集身份放在集号上、url 全部相同（甚至为空）。
     const List<MihonEpisode> sameUrl = <MihonEpisode>[

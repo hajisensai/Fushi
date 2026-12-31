@@ -135,7 +135,7 @@ void main() {
       );
       final Statement guard = singleStatement(
         list,
-        'if (!seq.isCurrent || !mounted) return;',
+        'if (!seq.isEpisodeCurrent || !mounted) return;',
       );
       final IfStatement empty = nodesOf<IfStatement>(
         list,
